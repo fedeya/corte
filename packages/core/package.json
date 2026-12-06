@@ -34,6 +34,7 @@
     "./internal/film-sound": "./src/internal/film-sound.ts",
     "./internal/footage-clip": "./src/internal/footage-clip.ts",
     "./internal/movie": "./src/internal/movie.ts",
+    "./internal/native": "./src/internal/native.ts",
     "./internal/output": "./src/render/output.ts",
     "./internal/rate": "./src/internal/rate.ts",
     "./internal/scenes": "./src/internal/scenes.ts",
@@ -67,6 +68,7 @@
     }
   },
   "optionalDependencies": {
+    "corte-skia-darwin-arm64": "workspace:*",
     "corte-space-darwin-arm64": "workspace:*"
   }
 }

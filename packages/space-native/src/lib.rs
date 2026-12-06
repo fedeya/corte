@@ -9,7 +9,7 @@
 
 use std::sync::{Arc, Condvar, Mutex, OnceLock, RwLock};
 
-use napi::bindgen_prelude::{AsyncTask, Buffer, Error, Float32Array, Result, Uint32Array, Uint8Array};
+use napi::bindgen_prelude::{AsyncTask, Error, Float32Array, Result, Uint32Array, Uint8Array};
 use napi::{Env, Task};
 use napi_derive::napi;
 use serde::Deserialize;
@@ -25,6 +25,9 @@ const DEPTH: wgpu::TextureFormat = wgpu::TextureFormat::Depth32Float;
 const SINGLE: wgpu::TextureFormat = wgpu::TextureFormat::R16Float;
 pub(crate) const OUT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8Unorm;
 const SPOT_SIZE: u32 = 2048;
+/// Samples a pixel where a world asks for smooth edges: each pixel is lit once, and its edges are
+/// covered by four samples, as wgpu draws on every GPU.
+const MSAA: u32 = 4;
 
 /// Floats a vertex: position, normal, texture coordinates, color, a pad, joints and weights.
 const VERTEX_FLOATS: usize = 20;
@@ -47,7 +50,7 @@ type Matrix = [f32; 16];
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct World {
-    samples: u32,
+    antialias: bool,
     view_proj: Matrix,
     view: Matrix,
     eye: Vec3,
@@ -211,7 +214,12 @@ fn four(v: Vec3, w: f32) -> [f32; 4] {
 struct Passes {
     occlusion: wgpu::RenderPipeline,
     smooth: wgpu::RenderPipeline,
-    composite: wgpu::RenderPipeline,
+    /// By samples a pixel: one, then `MSAA`.
+    composite: [wgpu::RenderPipeline; 2],
+    pick_normal: wgpu::RenderPipeline,
+    pick_depth: wgpu::RenderPipeline,
+    /// Each sample composited apart, for clear things drawn over it with several samples.
+    composite_samples: wgpu::RenderPipeline,
     outline: wgpu::RenderPipeline,
     rays: wgpu::RenderPipeline,
     tiles: wgpu::RenderPipeline,
@@ -233,9 +241,14 @@ pub(crate) struct Gpu {
     material_layout: wgpu::BindGroupLayout,
     /// Post layouts by how many textures they read.
     post_layouts: Vec<wgpu::BindGroupLayout>,
-    /// Scene pipelines, solid and clear: culled or not, by winding (counterclockwise, then mirrored).
-    solid: [[wgpu::RenderPipeline; 2]; 2],
-    clear: [[wgpu::RenderPipeline; 2]; 2],
+    /// The layouts of the passes that read samples: the composites', and the pick's.
+    composite_many_layout: wgpu::BindGroupLayout,
+    composite_samples_layout: wgpu::BindGroupLayout,
+    pick_layout: wgpu::BindGroupLayout,
+    /// Scene pipelines, solid and clear: by samples a pixel (one, then `MSAA`), culled or not, by
+    /// winding (counterclockwise, then mirrored).
+    solid: [[[wgpu::RenderPipeline; 2]; 2]; 2],
+    clear: [[[wgpu::RenderPipeline; 2]; 2]; 2],
     shadow: wgpu::RenderPipeline,
     passes: Passes,
     smooth_sampler: wgpu::Sampler,
@@ -248,7 +261,7 @@ pub(crate) struct Gpu {
 }
 
 /// Frames on the GPU at once. More only queue there: each waits longer, and a set of targets is
-/// hundreds of megabytes at 1080p drawn twice a side.
+/// a hundred megabytes at 1080p with four samples a pixel.
 const FRAMES_IN_FLIGHT: usize = 3;
 
 /// The sets of targets: those no frame is drawing on, and how many there are in all.
@@ -320,9 +333,22 @@ fn texture_entry(binding: u32, sample_type: wgpu::TextureSampleType, view_dimens
 }
 
 fn post_layout(device: &wgpu::Device, textures: u32) -> wgpu::BindGroupLayout {
+    sampled_layout(device, &vec![false; textures as usize])
+}
+
+/// A post layout whose textures are read whole, or sample by sample where `multisampled`.
+fn sampled_layout(device: &wgpu::Device, multisampled: &[bool]) -> wgpu::BindGroupLayout {
     let mut entries = vec![uniform_entry(0, wgpu::ShaderStages::FRAGMENT)];
-    for binding in 1..=textures {
-        entries.push(texture_entry(binding, wgpu::TextureSampleType::Float { filterable: false }, wgpu::TextureViewDimension::D2));
+    for (index, multisampled) in multisampled.iter().enumerate() {
+        entries.push(entry(
+            index as u32 + 1,
+            wgpu::ShaderStages::FRAGMENT,
+            wgpu::BindingType::Texture {
+                sample_type: wgpu::TextureSampleType::Float { filterable: false },
+                view_dimension: wgpu::TextureViewDimension::D2,
+                multisampled: *multisampled,
+            },
+        ));
     }
     device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor { label: Some("post"), entries: &entries })
 }
@@ -375,6 +401,9 @@ impl Gpu {
             ],
         });
         let post_layouts = (0..=4).map(|textures| post_layout(&device, textures)).collect::<Vec<_>>();
+        let composite_many_layout = sampled_layout(&device, &[true, true, true, false]);
+        let composite_samples_layout = sampled_layout(&device, &[true, true, true, false, false, false]);
+        let pick_layout = sampled_layout(&device, &[true, true]);
 
         let common = include_str!("common.wgsl");
         let skin = include_str!("skin.wgsl");
@@ -419,7 +448,7 @@ impl Gpu {
             color: wgpu::BlendComponent { src_factor: wgpu::BlendFactor::One, dst_factor: wgpu::BlendFactor::OneMinusSrcAlpha, operation: wgpu::BlendOperation::Add },
             alpha: wgpu::BlendComponent { src_factor: wgpu::BlendFactor::One, dst_factor: wgpu::BlendFactor::OneMinusSrcAlpha, operation: wgpu::BlendOperation::Add },
         };
-        let scene_pipeline = |clear: bool, cull: bool, front_face: wgpu::FrontFace| {
+        let scene_pipeline = |clear: bool, cull: bool, front_face: wgpu::FrontFace, samples: u32| {
             let solid_targets = [Some(COLOR.into()), Some(NORMAL.into()), Some(DEPTH_VIEW.into())];
             let clear_targets = [Some(wgpu::ColorTargetState { format: COLOR, blend: Some(premultiplied), write_mask: wgpu::ColorWrites::ALL })];
             device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
@@ -440,10 +469,15 @@ impl Gpu {
                     stencil: Default::default(),
                     bias: Default::default(),
                 }),
-                multisample: Default::default(),
+                // A cutout covers the samples its alpha does, when there are several.
+                multisample: wgpu::MultisampleState { count: samples, mask: !0, alpha_to_coverage_enabled: !clear && samples > 1 },
                 fragment: Some(wgpu::FragmentState {
                     module: &scene_module,
-                    entry_point: Some(if clear { "fs_clear" } else { "fs_scene" }),
+                    entry_point: Some(match (clear, samples > 1) {
+                        (true, _) => "fs_clear",
+                        (false, false) => "fs_scene",
+                        (false, true) => "fs_scene_covered",
+                    }),
                     compilation_options: Default::default(),
                     targets: if clear { &clear_targets } else { &solid_targets },
                 }),
@@ -452,10 +486,12 @@ impl Gpu {
             })
         };
         let set = |clear: bool| {
-            [
-                [scene_pipeline(clear, true, wgpu::FrontFace::Ccw), scene_pipeline(clear, true, wgpu::FrontFace::Cw)],
-                [scene_pipeline(clear, false, wgpu::FrontFace::Ccw), scene_pipeline(clear, false, wgpu::FrontFace::Cw)],
-            ]
+            [1, MSAA].map(|samples| {
+                [
+                    [scene_pipeline(clear, true, wgpu::FrontFace::Ccw, samples), scene_pipeline(clear, true, wgpu::FrontFace::Cw, samples)],
+                    [scene_pipeline(clear, false, wgpu::FrontFace::Ccw, samples), scene_pipeline(clear, false, wgpu::FrontFace::Cw, samples)],
+                ]
+            })
         };
         let solid = set(false);
         let clear = set(true);
@@ -483,14 +519,14 @@ impl Gpu {
         });
 
         let prelude = include_str!("post/prelude.wgsl");
-        let post_pass = |name: &str, source: &str, entry_point: &str, textures: usize, format: wgpu::TextureFormat, blend: Option<wgpu::BlendState>| {
+        let post_pipeline = |name: &str, source: &str, entry_point: &str, textures: &wgpu::BindGroupLayout, format: wgpu::TextureFormat, blend: Option<wgpu::BlendState>, samples: u32| {
             let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
                 label: Some(name),
                 source: wgpu::ShaderSource::Wgsl(format!("{common}\n{prelude}\n{source}").into()),
             });
             let layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
                 label: Some(name),
-                bind_group_layouts: &[Some(&post_layouts[textures])],
+                bind_group_layouts: &[Some(textures)],
                 immediate_size: 0,
             });
             device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
@@ -499,7 +535,7 @@ impl Gpu {
                 vertex: wgpu::VertexState { module: &module, entry_point: Some("vs_full"), compilation_options: Default::default(), buffers: &[] },
                 primitive: Default::default(),
                 depth_stencil: None,
-                multisample: Default::default(),
+                multisample: wgpu::MultisampleState { count: samples, ..Default::default() },
                 fragment: Some(wgpu::FragmentState {
                     module: &module,
                     entry_point: Some(entry_point),
@@ -510,16 +546,31 @@ impl Gpu {
                 cache: None,
             })
         };
+        let post_pass = |name: &str, source: &str, entry_point: &str, textures: usize, format: wgpu::TextureFormat, blend: Option<wgpu::BlendState>| {
+            post_pipeline(name, source, entry_point, &post_layouts[textures], format, blend, 1)
+        };
         let add = wgpu::BlendState {
             color: wgpu::BlendComponent { src_factor: wgpu::BlendFactor::One, dst_factor: wgpu::BlendFactor::One, operation: wgpu::BlendOperation::Add },
             alpha: wgpu::BlendComponent { src_factor: wgpu::BlendFactor::One, dst_factor: wgpu::BlendFactor::One, operation: wgpu::BlendOperation::Add },
         };
         let blur = include_str!("post/blur.wgsl");
+        let composited = include_str!("post/composite.wgsl");
+        let composite_one = &format!("{composited}\n{}", include_str!("post/composite_one.wgsl"));
+        let composite_many = &format!("{composited}\n{}", include_str!("post/composite_many.wgsl"));
+        let outline_edge = include_str!("post/outline_edge.wgsl");
+        let composite_samples = &format!("{composited}\n{outline_edge}\n{}", include_str!("post/composite_samples.wgsl"));
+        let pick = include_str!("post/pick.wgsl");
         let passes = Passes {
             occlusion: post_pass("occlusion", include_str!("post/occlusion.wgsl"), "fs_occlusion", 2, SINGLE, None),
             smooth: post_pass("smooth", include_str!("post/smooth.wgsl"), "fs_smooth", 3, SINGLE, None),
-            composite: post_pass("composite", include_str!("post/composite.wgsl"), "fs_composite", 4, COLOR, None),
-            outline: post_pass("outline", include_str!("post/outline.wgsl"), "fs_outline", 3, COLOR, None),
+            composite: [
+                post_pass("composite", composite_one, "fs_composite", 4, COLOR, None),
+                post_pipeline("composite", composite_many, "fs_composite", &composite_many_layout, COLOR, None, 1),
+            ],
+            pick_normal: post_pipeline("pick normal", pick, "fs_pick_normal", &pick_layout, NORMAL, None, 1),
+            pick_depth: post_pipeline("pick depth", pick, "fs_pick_depth", &pick_layout, DEPTH_VIEW, None, 1),
+            composite_samples: post_pipeline("composite samples", composite_samples, "fs_composite_sample", &composite_samples_layout, COLOR, None, MSAA),
+            outline: post_pass("outline", &format!("{outline_edge}\n{}", include_str!("post/outline.wgsl")), "fs_outline", 3, COLOR, None),
             rays: post_pass("rays", include_str!("post/rays.wgsl"), "fs_rays", 2, COLOR, None),
             tiles: post_pass("tiles", include_str!("post/tiles.wgsl"), "fs_tiles", 2, SINGLE, None),
             dilate: post_pass("dilate", include_str!("post/dilate.wgsl"), "fs_dilate", 1, SINGLE, None),
@@ -563,6 +614,9 @@ impl Gpu {
             cast_layout,
             material_layout,
             post_layouts,
+            composite_many_layout,
+            composite_samples_layout,
+            pick_layout,
             solid,
             clear,
             shadow,
@@ -645,10 +699,18 @@ struct Size {
 
 struct Targets {
     size: Size,
+    /// What the solid things draw: their color, normals and depths, with `size.samples` samples a
+    /// pixel, and the depth they're tested against.
     color: wgpu::TextureView,
+    drawn_normal: wgpu::TextureView,
+    drawn_depth: wgpu::TextureView,
+    depth: wgpu::TextureView,
+    /// A normal and a depth a pixel, for the passes that read their neighbours: those drawn, or
+    /// picked from the samples where there are several.
     normal: wgpu::TextureView,
     depth_view: wgpu::TextureView,
-    depth: wgpu::TextureView,
+    /// Where clear things are drawn over the image with several samples a pixel.
+    clear: Option<wgpu::TextureView>,
     occlusion_raw: wgpu::TextureView,
     occlusion: wgpu::TextureView,
     /// Two images the passes after the composite take turns drawing from and into.
@@ -668,7 +730,19 @@ struct Targets {
 
 impl Targets {
     fn new(device: &wgpu::Device, size: Size) -> Self {
-        let (w, h) = (size.width * size.samples, size.height * size.samples);
+        let (w, h) = (size.width, size.height);
+        let sampled = |label: &str, format: wgpu::TextureFormat, usage: wgpu::TextureUsages| {
+            device.create_texture(&wgpu::TextureDescriptor {
+                label: Some(label),
+                size: wgpu::Extent3d { width: w, height: h, depth_or_array_layers: 1 },
+                mip_level_count: 1,
+                sample_count: size.samples,
+                dimension: wgpu::TextureDimension::D2,
+                format,
+                usage,
+                view_formats: &[],
+            })
+        };
         let target = |label: &str, width: u32, height: u32, layers: u32, format: wgpu::TextureFormat, usage: wgpu::TextureUsages| {
             device.create_texture(&wgpu::TextureDescriptor {
                 label: Some(label),
@@ -701,12 +775,23 @@ impl Targets {
                 })
             })
             .collect();
+        let many = size.samples > 1;
+        let drawn_normal = view(sampled("normal samples", NORMAL, drawn));
+        let drawn_depth = view(sampled("depth samples", DEPTH_VIEW, drawn));
+        let (normal, depth_view) = if many {
+            (view(target("normal", w, h, 1, NORMAL, drawn)), view(target("depth view", w, h, 1, DEPTH_VIEW, drawn)))
+        } else {
+            (drawn_normal.clone(), drawn_depth.clone())
+        };
         Self {
             size,
-            color: view(target("color", w, h, 1, COLOR, drawn)),
-            normal: view(target("normal", w, h, 1, NORMAL, drawn)),
-            depth_view: view(target("depth view", w, h, 1, DEPTH_VIEW, drawn)),
-            depth: view(target("depth", w, h, 1, DEPTH, wgpu::TextureUsages::RENDER_ATTACHMENT)),
+            color: view(sampled("color", COLOR, drawn)),
+            drawn_normal,
+            drawn_depth,
+            depth: view(sampled("depth", DEPTH, wgpu::TextureUsages::RENDER_ATTACHMENT)),
+            normal,
+            depth_view,
+            clear: many.then(|| view(sampled("clear samples", COLOR, wgpu::TextureUsages::RENDER_ATTACHMENT))),
             occlusion_raw: view(target("occlusion raw", w, h, 1, SINGLE, drawn)),
             occlusion: view(target("occlusion", w, h, 1, SINGLE, drawn)),
             images: [view(target("image a", w, h, 1, COLOR, drawn)), view(target("image b", w, h, 1, COLOR, drawn))],
@@ -829,8 +914,10 @@ impl Stage {
         let meshes = self.meshes.read().map_err(|_| failure("the meshes are unusable after a panic"))?;
         let materials = self.materials.read().map_err(|_| failure("the textures are unusable after a panic"))?;
         let size = targets.size;
-        let samples = size.samples as f32;
-        let (w, h) = ((size.width * size.samples) as f32, (size.height * size.samples) as f32);
+        let many = usize::from(size.samples > 1);
+        // Every pass after the solid things works in the picture's pixels.
+        let samples = 1.0;
+        let (w, h) = (size.width as f32, size.height as f32);
         let shadow = world.shadow.as_ref();
         let shadowed_spots: Vec<&Matrix> = world.lights.iter().filter_map(|lamp| lamp.shadow.as_ref()).collect();
         let mut spot_index = 0.0;
@@ -985,7 +1072,7 @@ impl Stage {
             };
             let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
                 label: Some("solid"),
-                color_attachments: &[clear(&targets.color), clear(&targets.normal), clear(&targets.depth_view)],
+                color_attachments: &[clear(&targets.color), clear(&targets.drawn_normal), clear(&targets.drawn_depth)],
                 depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
                     view: &targets.depth,
                     depth_ops: Some(wgpu::Operations { load: wgpu::LoadOp::Clear(0.0), store: wgpu::StoreOp::Store }),
@@ -996,45 +1083,84 @@ impl Stage {
                 multiview_mask: None,
             });
             pass.set_bind_group(0, &frame_group, &[]);
-            draw(&mut pass, &solids, &solid_buffer, &|batch, mesh| Some(&gpu.solid[usize::from(mesh.double_sided)][usize::from(batch.mirrored)]))?;
+            draw(&mut pass, &solids, &solid_buffer, &|batch, mesh| Some(&gpu.solid[many][usize::from(mesh.double_sided)][usize::from(batch.mirrored)]))?;
         }
 
-        let post_group = |textures: &[&wgpu::TextureView]| {
+        let post_group = |layout: &wgpu::BindGroupLayout, textures: &[&wgpu::TextureView]| {
             let mut entries = vec![wgpu::BindGroupEntry { binding: 0, resource: frame_buffer.as_entire_binding() }];
             for (index, view) in textures.iter().enumerate() {
                 entries.push(wgpu::BindGroupEntry { binding: index as u32 + 1, resource: wgpu::BindingResource::TextureView(view) });
             }
-            device.create_bind_group(&wgpu::BindGroupDescriptor { label: Some("post"), layout: &gpu.post_layouts[textures.len()], entries: &entries })
+            device.create_bind_group(&wgpu::BindGroupDescriptor { label: Some("post"), layout, entries: &entries })
         };
-        let run = |encoder: &mut wgpu::CommandEncoder, label: &str, pipeline: &wgpu::RenderPipeline, target: &wgpu::TextureView, textures: &[&wgpu::TextureView], load: wgpu::LoadOp<wgpu::Color>| {
-            let group = post_group(textures);
+        let run_in = |encoder: &mut wgpu::CommandEncoder, label: &str, pipeline: &wgpu::RenderPipeline, layout: &wgpu::BindGroupLayout, target: &wgpu::TextureView, textures: &[&wgpu::TextureView], load: wgpu::LoadOp<wgpu::Color>| {
+            let group = post_group(layout, textures);
             let mut pass = pass(encoder, label, target, load);
             pass.set_pipeline(pipeline);
             pass.set_bind_group(0, &group, &[]);
             pass.draw(0..3, 0..1);
         };
+        let run = |encoder: &mut wgpu::CommandEncoder, label: &str, pipeline: &wgpu::RenderPipeline, target: &wgpu::TextureView, textures: &[&wgpu::TextureView], load: wgpu::LoadOp<wgpu::Color>| {
+            run_in(encoder, label, pipeline, &gpu.post_layouts[textures.len()], target, textures, load);
+        };
         let clear = wgpu::LoadOp::Clear(wgpu::Color::TRANSPARENT);
+        if many == 1 {
+            let samples = [&targets.drawn_depth, &targets.drawn_normal];
+            run_in(&mut encoder, "pick normal", &gpu.passes.pick_normal, &gpu.pick_layout, &targets.normal, &samples, clear);
+            run_in(&mut encoder, "pick depth", &gpu.passes.pick_depth, &gpu.pick_layout, &targets.depth_view, &samples, clear);
+        }
         if world.occlusion.is_some() {
             run(&mut encoder, "occlusion", &gpu.passes.occlusion, &targets.occlusion_raw, &[&targets.depth_view, &targets.normal], clear);
             run(&mut encoder, "smooth", &gpu.passes.smooth, &targets.occlusion, &[&targets.depth_view, &targets.normal, &targets.occlusion_raw], clear);
         }
-        // From here on, each pass draws the image from one target into the other.
-        let mut current = 0;
-        run(&mut encoder, "composite", &gpu.passes.composite, &targets.images[0], &[&targets.color, &targets.depth_view, &targets.normal, &targets.occlusion], clear);
-        if world.outline.is_some() {
-            run(&mut encoder, "outline", &gpu.passes.outline, &targets.images[1 - current], &[&targets.images[current], &targets.depth_view, &targets.normal], clear);
-            current = 1 - current;
-        }
         // Clear things, back to front, over the image.
         let (clears, clear_data) = batches(instances, |flags| flags & CLEAR != 0, true);
+        // With several samples a pixel and clear things to draw over them, each sample is
+        // composited and outlined on its own, the clear things drawn over it sample by sample and
+        // the samples averaged into the image: a clear thing behind an edge veils only the samples
+        // the edge leaves to it. Otherwise the image is composited and outlined a pixel at a time.
+        let clear_samples = targets.clear.as_ref().filter(|_| !clears.is_empty());
+        // From here on, each pass draws the image from one target into the other.
+        let mut current = 0;
+        match clear_samples {
+            Some(samples) => run_in(
+                &mut encoder,
+                "composite samples",
+                &gpu.passes.composite_samples,
+                &gpu.composite_samples_layout,
+                samples,
+                &[&targets.color, &targets.drawn_depth, &targets.drawn_normal, &targets.occlusion, &targets.depth_view, &targets.normal],
+                clear,
+            ),
+            None => {
+                let composite_layout = if many == 1 { &gpu.composite_many_layout } else { &gpu.post_layouts[4] };
+                run_in(
+                    &mut encoder,
+                    "composite",
+                    &gpu.passes.composite[many],
+                    composite_layout,
+                    &targets.images[0],
+                    &[&targets.color, &targets.drawn_depth, &targets.drawn_normal, &targets.occlusion],
+                    clear,
+                );
+                if world.outline.is_some() {
+                    run(&mut encoder, "outline", &gpu.passes.outline, &targets.images[1 - current], &[&targets.images[current], &targets.depth_view, &targets.normal], clear);
+                    current = 1 - current;
+                }
+            }
+        }
         if !clears.is_empty() {
             let clear_buffer = instance_buffer(&clear_data);
+            let (view, resolve_target) = match clear_samples {
+                Some(samples) => (samples, Some(&targets.images[current])),
+                None => (&targets.images[current], None),
+            };
             let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
                 label: Some("clear"),
                 color_attachments: &[Some(wgpu::RenderPassColorAttachment {
-                    view: &targets.images[current],
+                    view,
                     depth_slice: None,
-                    resolve_target: None,
+                    resolve_target,
                     ops: wgpu::Operations { load: wgpu::LoadOp::Load, store: wgpu::StoreOp::Store },
                 })],
                 depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
@@ -1047,7 +1173,7 @@ impl Stage {
                 multiview_mask: None,
             });
             pass.set_bind_group(0, &frame_group, &[]);
-            draw(&mut pass, &clears, &clear_buffer, &|batch, mesh| Some(&gpu.clear[usize::from(mesh.double_sided)][usize::from(batch.mirrored)]))?;
+            draw(&mut pass, &clears, &clear_buffer, &|batch, mesh| Some(&gpu.clear[many][usize::from(mesh.double_sided)][usize::from(batch.mirrored)]))?;
         }
         if world.rays.is_some() {
             run(&mut encoder, "rays", &gpu.passes.rays, &targets.images[1 - current], &[&targets.images[current], &targets.normal], clear);
@@ -1069,10 +1195,11 @@ impl Stage {
         Ok(())
     }
 
-    fn render(&self, width: u32, height: u32, exposures: &[Exposure], frame_textures: &[(u32, u32, Vec<u8>, bool)]) -> Result<Vec<u8>> {
+    fn render(&self, width: u32, height: u32, exposures: &[Exposure], frame_textures: &[FrameTexture], into: &mut [u8]) -> Result<()> {
         let gpu = gpu()?;
         let device = &gpu.device;
-        let samples = exposures.first().map_or(1, |exposure| exposure.world.samples.clamp(1, 4));
+        // Smooth edges, from `MSAA` samples a pixel, or hard ones.
+        let samples = if exposures.first().is_some_and(|exposure| exposure.world.antialias) { MSAA } else { 1 };
         let shadow = exposures.iter().filter_map(|exposure| exposure.world.shadow.as_ref().map(|shadow| shadow.size)).max().unwrap_or(1);
         let spots = exposures
             .iter()
@@ -1080,24 +1207,24 @@ impl Stage {
             .max()
             .unwrap_or(0);
         let size = Size { width, height, samples, shadow, spots };
-        if width * samples > 8192 || height * samples > 8192 {
-            return Err(failure(format!("{width}×{height} at {samples} samples a side is wider than the GPU draws")));
+        if width > 8192 || height > 8192 {
+            return Err(failure(format!("{width}×{height} is wider than the GPU draws")));
         }
         let targets = gpu.targets.take(device, size)?;
-        let drawn = self.draw(gpu, &targets, width, height, exposures, frame_textures);
+        let drawn = self.draw(gpu, &targets, width, height, exposures, frame_textures, into);
         gpu.targets.give(drawn.is_ok().then_some(targets));
         drawn
     }
 
-    fn draw(&self, gpu: &'static Gpu, targets: &Targets, width: u32, height: u32, exposures: &[Exposure], frame_textures: &[(u32, u32, Vec<u8>, bool)]) -> Result<Vec<u8>> {
+    fn draw(&self, gpu: &'static Gpu, targets: &Targets, width: u32, height: u32, exposures: &[Exposure], frame_textures: &[FrameTexture], into: &mut [u8]) -> Result<()> {
         let device = &gpu.device;
         let scope = device.push_error_scope(wgpu::ErrorFilter::Validation);
         // Textures of this frame, such as screens showing scenes: uploaded for this call only.
         let frame_materials: Vec<wgpu::BindGroup> = frame_textures
             .iter()
-            .map(|(width, height, rgba, pixelated)| {
-                let view = upload_texture(device, &gpu.queue, *width, *height, rgba);
-                material(device, &gpu.material_layout, &view, if *pixelated { &gpu.pixelated_sampler } else { &gpu.smooth_sampler })
+            .map(|texture| {
+                let view = upload_texture(device, &gpu.queue, texture.width, texture.height, &texture.rgba);
+                material(device, &gpu.material_layout, &view, if texture.pixelated { &gpu.pixelated_sampler } else { &gpu.smooth_sampler })
             })
             .collect();
         for (index, exposure) in exposures.iter().enumerate() {
@@ -1144,17 +1271,16 @@ impl Stage {
         // Waits for this frame only: others may be drawing behind it.
         device.poll(wgpu::PollType::Wait { submission_index: Some(submitted), timeout: None }).map_err(failure)?;
         receiver.recv().map_err(failure)?.map_err(failure)?;
-        let mut pixels = vec![0u8; (width * height * 4) as usize];
         {
             let mapped = slice.get_mapped_range().map_err(failure)?;
             let row = (width * 4) as usize;
             for y in 0..height as usize {
                 let from = y * targets.row as usize;
-                pixels[y * row..(y + 1) * row].copy_from_slice(&mapped[from..from + row]);
+                into[y * row..(y + 1) * row].copy_from_slice(&mapped[from..from + row]);
             }
         }
         targets.readback.unmap();
-        Ok(pixels)
+        Ok(())
     }
 }
 
@@ -1165,14 +1291,15 @@ pub struct Render {
     worlds: Vec<String>,
     instances: Vec<Vec<f32>>,
     palettes: Vec<Vec<f32>>,
-    textures: Vec<(u32, u32, Vec<u8>, bool)>,
+    textures: Vec<FrameTexture>,
+    into: Uint8Array,
 }
 
 impl Task for Render {
-    type Output = Vec<u8>;
-    type JsValue = Buffer;
+    type Output = ();
+    type JsValue = ();
 
-    fn compute(&mut self) -> Result<Vec<u8>> {
+    fn compute(&mut self) -> Result<()> {
         if self.worlds.is_empty() || self.worlds.len() != self.instances.len() || self.worlds.len() != self.palettes.len() {
             return Err(failure("every world needs its instances and its palette"));
         }
@@ -1186,11 +1313,14 @@ impl Task for Render {
                 Ok(Exposure { world, instances, palette })
             })
             .collect::<Result<Vec<_>>>()?;
-        self.stage.render(self.width, self.height, &exposures, &self.textures)
+        // SAFETY: `into` is the canvas the frame is drawn for, which JavaScript leaves alone until
+        // this task settles; the task holds a reference to it, so it lives that long.
+        let into = unsafe { self.into.as_mut() };
+        self.stage.render(self.width, self.height, &exposures, &self.textures, into)
     }
 
-    fn resolve(&mut self, _env: Env, output: Vec<u8>) -> Result<Buffer> {
-        Ok(output.into())
+    fn resolve(&mut self, _env: Env, _output: ()) -> Result<()> {
+        Ok(())
     }
 }
 
@@ -1263,8 +1393,8 @@ impl Renderer {
     }
 
     /// Draws `worlds`, each the JSON of a frame with its instances and its skins' joints, averaged
-    /// as exposures, into straight RGBA `width` by `height`, off the main thread. `textures` are
-    /// this frame's own, numbered after the stage's.
+    /// as exposures, into straight RGBA `width` by `height` in `into`, off the main thread. `textures`
+    /// are this frame's own, numbered after the stage's.
     #[napi]
     pub fn render(
         &self,
@@ -1274,9 +1404,13 @@ impl Renderer {
         instances: Vec<Float32Array>,
         palettes: Vec<Float32Array>,
         textures: Vec<FrameTexture>,
+        into: Uint8Array,
     ) -> Result<AsyncTask<Render>> {
         if width == 0 || height == 0 {
             return Err(failure("an empty picture"));
+        }
+        if into.len() != (width * height * 4) as usize {
+            return Err(failure(format!("a {width}×{height} picture can't be drawn into {} bytes", into.len())));
         }
         for texture in &textures {
             if texture.width == 0 || texture.height == 0 || texture.rgba.len() != (texture.width * texture.height * 4) as usize {
@@ -1290,7 +1424,8 @@ impl Renderer {
             worlds,
             instances: instances.iter().map(|rows| rows.to_vec()).collect(),
             palettes: palettes.iter().map(|rows| rows.to_vec()).collect(),
-            textures: textures.into_iter().map(|texture| (texture.width, texture.height, texture.rgba.to_vec(), texture.pixelated)).collect(),
+            textures,
+            into,
         }))
     }
 }

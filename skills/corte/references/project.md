@@ -10,7 +10,6 @@ The structure every corte film so far has converged on, and what `templates/film
 - When the voice sets the pace
 - Shots as views
 - Rendering a long film
-- The plan folder
 - Credits
 
 ## The folder
@@ -30,7 +29,7 @@ The structure every corte film so far has converged on, and what `templates/film
     fonts/       TTF, OTF, WOFF or WOFF2 faces not on Google Fonts, each with its license (OFL.txt)
     images/ models/ video/
     CREDITS.md   where every asset came from, and its license
-  plan/          brief, room, script, boards, review: see below
+  plan/          the decisions behind the film, when the corte-director skill planned it
 ```
 
 Keep one file per concern. When a film passes about 300 lines in a file, split shots by act
@@ -172,18 +171,6 @@ picture. A scene is a shot's own frames, a transition's half included, and each 
 whichever way it's rendered, so the joined scenes are the film, transitions and all. `render.sh`
 runs `corte timeline` first, which lays the film out and says every line once, so the parallel
 renders don't all synthesize the same lines.
-
-## The plan folder
-
-Keep the film's decisions next to its code, so the user (or the next session) can pick it up:
-
-| File | Holds |
-|---|---|
-| `plan/brief.md` | The brief: goal, audience, platform and format, length, tone, must-haves, assets, language |
-| `plan/room.md` | Every pitch, the judge's scores and notes, and why the winner won |
-| `plan/script.md` | The script as a table of shots: time, picture, voice, text on screen, sound |
-| `plan/boards.md` | The storyboard: a still per shot, with its sheet path and what it must show |
-| `plan/review.md` | Each review pass: what was checked, what failed, what changed |
 
 ## Credits
 

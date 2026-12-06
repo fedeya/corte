@@ -9,8 +9,7 @@ import * as Queue from "effect/Queue"
 import * as Schema from "effect/Schema"
 import * as Scope from "effect/Scope"
 import * as Stdio from "effect/Stdio"
-import * as Cards from "./cards/index.ts"
-import * as Footer from "./footer.ts"
+import * as Shown from "./shown.ts"
 
 // The terminal a person runs a command at, while the command runs: a footer that shows what it's
 // doing, lines printed above it, and the card it leaves in the scrollback. OpenTUI draws them all,
@@ -20,13 +19,13 @@ import * as Footer from "./footer.ts"
 /** What the command's thread tells the terminal's. */
 export const Request = Schema.Union([
   /** Shows this at the foot of the terminal, or nothing. */
-  Schema.TaggedStruct("Show", { shows: Schema.NullOr(Footer.Shows) }),
+  Schema.TaggedStruct("Show", { shows: Schema.NullOr(Shown.Shows) }),
   /** Prints a line above the footer, as the console would. */
   Schema.TaggedStruct("Say", { text: Schema.String }),
   /** What the person typed, and what the terminal answered to a question about itself. */
   Schema.TaggedStruct("Keys", { bytes: Schema.Uint8Array }),
   /** Leaves this card in the scrollback, above the footer. */
-  Schema.TaggedStruct("Leave", { shown: Cards.Shown }),
+  Schema.TaggedStruct("Leave", { shown: Shown.Shown }),
   /** Takes the footer away and gives the terminal back as it was. */
   Schema.TaggedStruct("Close", {}),
 ])
@@ -51,9 +50,9 @@ export class Terminal extends Context.Service<
   Terminal,
   {
     /** Shows `shows` at the foot of the terminal, or nothing. */
-    readonly show: (shows: Footer.Shows | undefined) => Effect.Effect<void>
+    readonly show: (shows: Shown.Shows | undefined) => Effect.Effect<void>
     /** Leaves a card in the scrollback; `false` if the terminal couldn't draw it. */
-    readonly leave: (shown: Cards.Shown) => Effect.Effect<boolean>
+    readonly leave: (shown: Shown.Shown) => Effect.Effect<boolean>
   }
 >()("corte/cli/Terminal") {}
 

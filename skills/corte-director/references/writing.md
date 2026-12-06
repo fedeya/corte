@@ -216,8 +216,8 @@ stretch. What holds it:
 - **Escalate along one stated dimension**: speed, color, scale, technology, intensity. Each
   section tops the last on it, and the last image is new or a transformed rhyme of the first.
 
-Check the shape on the render with the rhythm report (`review.md`): its intensity curve should
-have the troughs and the peak where the script put them.
+Check the shape on the render with the rhythm report (the corte skill's `references/review.md`):
+its intensity curve should have the troughs and the peak where the script put them.
 
 ## Devices only code gives you
 
@@ -226,7 +226,7 @@ have the troughs and the peak where the script put them.
   that repeats what's shown.
 - **A cold open from the peak**: the first seconds show a moment from the climax, then the film
   starts from the beginning. In corte it's the peak's part drawn at its own frame
-  (`corte-api.md`, Frames of the film inside the film).
+  (the corte skill's `references/corte-api.md`, Frames of the film inside the film).
 - **The film inside the film**: earlier scenes playing on a screen in a later one, a wall of every
   shot, a TV showing the shot it's in.
 - **The world's own detail**: numbers, names and places that only this world has ("five thousand,

@@ -1,25 +1,12 @@
-import * as Schema from "effect/Schema"
 import * as Moving from "../../reading/motion.ts"
 import * as Screen from "../screen.ts"
 import * as Tui from "../tui.ts"
-import { Png, Written, framed, header, wrote } from "./parts.ts"
+import { framed, header, wrote } from "./parts.ts"
 import { losses } from "./frame.ts"
+import type { Motion } from "../shown.ts"
 
 const { palette } = Screen
 const { warn } = Tui.marks
-
-/** `corte motion`: the frames looked at, the cuts between them, and how each view asked about moved. */
-export const Motion = Schema.TaggedStruct("Motion", {
-  file: Schema.String,
-  fps: Schema.Finite,
-  frames: Moving.Coverage,
-  cuts: Schema.Array(Moving.Cut),
-  views: Schema.Array(Moving.Motion),
-  picture: Schema.optional(Png),
-  written: Schema.optional(Written),
-  warnings: Schema.Array(Schema.String),
-})
-export type Motion = typeof Motion.Type
 
 /** How each view moved: its paths, a line each, and what happened on them, jumps marked. */
 export const motion = <M>(h: Tui.H<M>, facts: Motion, width: number, rows: number) => {

@@ -1,15 +1,8 @@
-import * as Schema from "effect/Schema"
 import * as Screen from "../screen.ts"
 import * as Tui from "../tui.ts"
+import type { Problem } from "../shown.ts"
 
 const { palette } = Screen
-
-/** What went wrong: the message, and what to run or ask next. */
-export const Problem = Schema.TaggedStruct("Problem", {
-  message: Schema.String,
-  next: Schema.optional(Schema.String),
-  ask: Schema.optional(Schema.String),
-})
 
 export const problem = <M>(h: Tui.H<M>, facts: typeof Problem.Type, width: number) => {
   const [first = "", ...rest] = facts.message.split("\n")

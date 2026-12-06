@@ -1,7 +1,7 @@
-import * as Schema from "effect/Schema"
 import * as Screen from "../screen.ts"
 import * as Tui from "../tui.ts"
-import { Decibels, Warning, header } from "./parts.ts"
+import { header } from "./parts.ts"
+import type { Decibels, Listen } from "../shown.ts"
 
 const { palette } = Screen
 const { done, wrong, warn } = Tui.marks
@@ -9,30 +9,6 @@ const { done, wrong, warn } = Tui.marks
 /** A level as a number, infinities included. */
 export const level = (decibels: Decibels) =>
   typeof decibels === "number" ? decibels : decibels === "Infinity" ? Infinity : -Infinity
-
-/** `corte listen`: the mix's loudness, each voice's margin over what plays under it, what was heard. */
-export const Listen = Schema.TaggedStruct("Listen", {
-  file: Schema.String,
-  loudness: Decibels,
-  truePeak: Decibels,
-  platform: Schema.Finite,
-  /** How far a voice must stand over what's under it to be made out, in dB. */
-  clear: Schema.Finite,
-  lines: Schema.Array(
-    Schema.Struct({
-      startFrame: Schema.Int,
-      margin: Decibels,
-      who: Schema.String,
-      text: Schema.String,
-      understood: Schema.optional(Schema.Finite),
-      heard: Schema.optional(Schema.String),
-    }),
-  ),
-  warnings: Schema.Array(Warning),
-  fps: Schema.Finite,
-  hint: Schema.optional(Schema.String),
-})
-export type Listen = typeof Listen.Type
 
 const decibels = (level: number) =>
   Number.isFinite(level) ? `${level >= 0 ? "+" : ""}${level.toFixed(1)}` : level > 0 ? "+∞" : "−∞"

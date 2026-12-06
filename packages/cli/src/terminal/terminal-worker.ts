@@ -13,6 +13,7 @@ import * as Stream from "effect/Stream"
 import * as Renderer from "effect/ui/Renderer"
 import * as Cards from "./cards/index.ts"
 import * as Footer from "./footer.ts"
+import type * as Shown from "./shown.ts"
 import type * as Terminal from "./terminal.ts"
 import { Request } from "./terminal.ts"
 import * as Tui from "./tui.ts"
@@ -64,8 +65,8 @@ const main = Effect.gen(function* () {
   let footer:
     | { readonly scope: Scope.Closeable; readonly root: Renderer.Root<unknown, never, Footer.Props> }
     | undefined
-  let shows: Footer.Shows | null = null
-  const propsNow = (each: Footer.Shows): Footer.Props => ({
+  let shows: Shown.Shows | null = null
+  const propsNow = (each: Shown.Shows): Footer.Props => ({
     shows: each,
     columns: renderer.terminalWidth,
     rows: renderer.terminalHeight,
@@ -74,7 +75,7 @@ const main = Effect.gen(function* () {
     const height = Footer.height(props)
     if (renderer.footerHeight !== height) renderer.footerHeight = height
   }
-  const show = Effect.fnUntraced(function* (next: Footer.Shows | null) {
+  const show = Effect.fnUntraced(function* (next: Shown.Shows | null) {
     shows = next
     if (next === null) {
       if (footer !== undefined) yield* Scope.close(footer.scope, Exit.void)

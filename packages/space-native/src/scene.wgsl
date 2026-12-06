@@ -241,6 +241,23 @@ fn fs_scene(in: Lit, @builtin(front_facing) front: bool) -> Samples {
   return out;
 }
 
+// As `fs_scene`, drawn with several samples a pixel: a texture's cutout covers as many of them as its
+// alpha does across the pixel, so its edge is smooth where `fs_scene` cuts it hard.
+@fragment
+fn fs_scene_covered(in: Lit, @builtin(front_facing) front: bool) -> Samples {
+  let alpha = textureSample(albedo_map, albedo_sampler, in.uv).a;
+  let coverage = clamp((alpha - 0.5) / max(fwidth(alpha), 1e-4) + 0.5, 0.0, 1.0);
+  if (coverage <= 0.0) {
+    discard;
+  }
+  let shaded = shade(in, front);
+  var out: Samples;
+  out.color = vec4<f32>(shaded.color, coverage);
+  out.normal = vec4<f32>((frame.view * vec4<f32>(shaded.normal, 0.0)).xyz, select(1.0, 2.0, in.unlit > 0.5));
+  out.depth = in.depth;
+  return out;
+}
+
 // What light goes through, blended over what's behind it: its opacity, more at a glancing angle,
 // and what it reflects whatever its opacity. Fogged as the samples behind it were.
 @fragment

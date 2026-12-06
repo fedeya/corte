@@ -1,24 +1,10 @@
-import * as Schema from "effect/Schema"
 import * as Screen from "../screen.ts"
 import * as Tui from "../tui.ts"
-import { Span, Warning, header } from "./parts.ts"
+import { header } from "./parts.ts"
+import type { Span, Timeline } from "../shown.ts"
 
 const { palette } = Screen
 const { warn } = Tui.marks
-
-/** `corte timeline`: the shots, the overlays, each role's sounds and lines, and the silences between lines, by frame. */
-export const Timeline = Schema.TaggedStruct("Timeline", {
-  file: Schema.String,
-  frames: Schema.Int,
-  fps: Schema.Finite,
-  shots: Schema.Array(Span),
-  overlays: Schema.Array(Span),
-  tracks: Schema.Array(Schema.Struct({ role: Schema.String, clips: Schema.Array(Span) })),
-  silences: Schema.Array(Span),
-  nests: Schema.Array(Schema.String),
-  warnings: Schema.Array(Warning),
-})
-export type Timeline = typeof Timeline.Type
 
 // Each shot its own colour, around the palette.
 const shotColors: ReadonlyArray<Screen.Rgb> = [0x5b_8c_ff, 0xff_7a_59, 0x3e_c9_a7, 0xc7_7d_ff, 0xff_c8_57, 0x4f_d1_ff]
