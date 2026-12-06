@@ -4,7 +4,7 @@ import { Component } from "effect/ui"
 import { assets } from "../examples/hello-video/settings.ts"
 import { Composition, Cut, Film, Mix, Moment, Sound, Tempo, Video } from "corte"
 import { resvgOver, services } from "./support.ts"
-import { clipsOf } from "./fixtures/mix.ts"
+import { clipsOf, stripsOf } from "./fixtures/mix.ts"
 
 // A film drawn and heard from its timeline: frames from the shot on screen, transitions centred on
 // the cut, sounds from the sample they start on.
@@ -180,7 +180,7 @@ describe("Film.composition", () => {
     }).pipe(Effect.provide(services)),
   )
 
-  it.effect("plays its sounds from the sample they start on, with their gain and their role's fades", () =>
+  it.effect("plays its sounds from the sample they start on, with their gain, and fades their role's sum", () =>
     Effect.gen(function* () {
       const tick = Sound.synth("tick", { length: "50 millis", render: () => 0.5 })
       const bed = Sound.synth("bed", { length: "0.25 seconds", role: "music", render: () => 0.5 })
@@ -197,8 +197,7 @@ describe("Film.composition", () => {
                   yield* Effect.sleep("0.33 seconds")
                   yield* Sound.play(tick)
                   yield* Effect.sleep("0.17 seconds")
-                  yield* Mix.fade("music", { to: 0.5 })
-                  yield* Effect.sleep("0.5 seconds")
+                  yield* Effect.sleep("0.5 seconds").pipe(Mix.fade("music", { to: 0.5 }))
                 }),
               )
             }),
@@ -217,15 +216,15 @@ describe("Film.composition", () => {
       expect(tickAt(1439)).toBe(0)
       expect(tickAt(1440)).toBeCloseTo(full, 3)
       expect(tickAt(1440 + 2399)).toBeCloseTo(full, 3)
-      // The bed loops to the film's end, as music, and halves where the music fades: in its gain,
-      // after its filters, as a fader's automation is.
-      expect(loop).toMatchObject({ startFrame: 0, role: "music", name: "bed" })
+      // The bed loops to the film's end, as music, at its own gain; the music's sum halves where the
+      // music fades, after every sound's filters, as a fader's automation does.
+      expect(loop).toMatchObject({ startFrame: 0, role: "music", name: "bed", gain: 0.8 })
       const bedAt = samples(loop)
       expect(bedAt(23_999)).toBeCloseTo(full, 3)
       expect(bedAt(47_999)).toBeCloseTo(full, 3)
-      const gain = loop?.gain
-      if (typeof gain !== "function") return expect.fail("the music's fade moves its gain")
-      expect([gain(0.49), gain(0.5), gain(0.99)]).toEqual([0.8, 0.4, 0.4])
+      const gain = stripsOf(prepared).music?.gain
+      if (gain === undefined) return expect.fail("the music's fade moves its gain")
+      expect([gain(0.49), gain(0.5), gain(0.99)]).toEqual([1, 0.5, 0.5])
     }).pipe(Effect.provide(services)),
   )
 

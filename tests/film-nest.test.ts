@@ -234,7 +234,7 @@ describe("Film.nest", () => {
         sounds: [],
         lines: [],
         tempo: [],
-        fades: [],
+        changes: [],
         problems: [],
       },
       Moment.FrameRate.make(10),
@@ -440,7 +440,7 @@ describe("Film.nest", () => {
                   Effect.gen(function* () {
                     yield* Sound.play(bed)
                     yield* Effect.sleep("1 second")
-                    yield* Mix.fade("music", { to: 0 })
+                    yield* Mix.fadeScoped("music", { to: 0 })
                     yield* Effect.sleep("1 second")
                   }),
                 ),
@@ -458,20 +458,23 @@ describe("Film.nest", () => {
         undefined,
       )
       const [sound] = prepared.layout?.timing.sounds ?? []
-      // Its second 1, played at half speed: the film's second 2.
-      expect(sound?.nestFades?.map((fades) => fades.map(({ at, to, over }) => [seconds(at), to, over]))).toEqual([
-        [[2, 0, Duration.zero]],
-      ])
+      // From its second 1 to its end, played at half speed: the film's seconds 2 to 4, on the clip
+      // its bed goes out through.
+      expect(
+        sound?.through?.map(({ changes }) =>
+          changes?.map((change) => [change._tag, change.target, seconds(change.start), seconds(change.end)]),
+        ),
+      ).toEqual([[["Fade", "music", 2, 4]]])
       // The film's own music isn't faded.
-      expect(prepared.layout?.timing.fades).toEqual([])
+      expect(prepared.layout?.timing.changes).toEqual([])
       const [clip] = clipsOf(prepared)
       if (clip === undefined) return expect.fail("the bed is heard")
-      // Written at 24 kHz, half its own rate, and heard at 1.9 seconds but not at 2.1: its gain, after
-      // its filters, as a fader's automation is.
+      // Written at 24 kHz, half its own rate, and heard at 1.9 seconds but not at 2.1: on its way out
+      // of the nest, after its filters, as a fader's automation is.
       const view = new DataView(clip.wav.buffer, clip.wav.byteOffset)
       expect(view.getUint32(24, true)).toBe(24_000)
-      const gain = clip.gain
-      if (typeof gain !== "function") return expect.fail("the nest's fade moves its gain")
+      const gain = clip.through?.[0]?.roleStrip?.gain
+      if (gain === undefined) return expect.fail("the nest's fade moves its music")
       expect([gain(1.9), gain(2.1)]).toEqual([1, 0])
     }).pipe(Effect.provide(services)),
   )
@@ -566,7 +569,7 @@ describe("Film.nest", () => {
                   Black,
                   Effect.gen(function* () {
                     yield* Effect.sleep("1 second")
-                    yield* Effect.ignore(Mix.fade("music", { to: -1 }))
+                    yield* Effect.ignore(Mix.fadeScoped("music", { to: -1 }))
                     yield* Effect.sleep("1 second")
                   }),
                 ),
@@ -590,7 +593,7 @@ describe("Film.nest", () => {
       ).toEqual([["InNest", "caught"]])
       // A second into the nest, placed half a second into the film: frame 15.
       expect(prepared.warnings.map(({ frame }) => frame)).toEqual([15])
-      expect(prepared.warnings[0]?.message).toMatch(/^In the nest "caught", in its own time: A fade of music to -1/)
+      expect(prepared.warnings[0]?.message).toMatch(/^In the nest "caught", in its own time: A fade of the music to -1/)
       // Alone, on its own frame.
       const alone = yield* Film.nestOf(prepared, "caught")
       expect(alone.warnings.map(({ frame }) => frame)).toEqual([10])
@@ -610,7 +613,7 @@ describe("Film.nest", () => {
                 Film.shot(
                   Black,
                   Effect.gen(function* () {
-                    yield* Effect.ignore(Mix.fade("music", { to: -1 }))
+                    yield* Effect.ignore(Mix.fadeScoped("music", { to: -1 }))
                     yield* Effect.sleep("1 second")
                   }),
                 ),
@@ -649,7 +652,7 @@ describe("Film.nest", () => {
                       Black,
                       Effect.gen(function* () {
                         yield* Effect.sleep("1 second")
-                        yield* Effect.ignore(Mix.fade("music", { to: -1 }))
+                        yield* Effect.ignore(Mix.fadeScoped("music", { to: -1 }))
                         yield* Effect.sleep("1 second")
                       }),
                     ),
@@ -819,7 +822,16 @@ describe("Film.nest", () => {
         name: "twice",
         at: at(0),
         size: { width: 20, height: 20 },
-        timing: { end: at(1), shots: [], overlays: [], sounds: [sound], lines: [], tempo: [], fades: [], problems: [] },
+        timing: {
+          end: at(1),
+          shots: [],
+          overlays: [],
+          sounds: [sound],
+          lines: [],
+          tempo: [],
+          changes: [],
+          problems: [],
+        },
         drawers: new Map(),
         overlayDrawers: new Map(),
         placements: [],
@@ -829,12 +841,21 @@ describe("Film.nest", () => {
     }),
   )
 
-  it.effect("maps the fades of a nest inside a nest through both placements, innermost first", () =>
+  it.effect("maps the changes of a nest inside a nest through both placements, innermost first", () =>
     Effect.gen(function* () {
       const recorder = makeRecorder(yield* Scope.make())
       const at = (seconds: number) => Moment.makeUnsafe(Duration.seconds(seconds))
-      const fade = (seconds: number) => ({ role: "music" as const, at: at(seconds), to: 0, over: Duration.seconds(1) })
-      // A sound of the outer nest that came from an inner one, its fade already in the outer nest's time.
+      const fade = (seconds: number, target: "music" | "effects" | "master" = "music") => ({
+        _tag: "Fade" as const,
+        target,
+        start: at(seconds),
+        end: at(seconds + 1),
+        to: 0,
+        over: Duration.seconds(1),
+        release: { over: Duration.zero },
+      })
+      // A sound of the outer nest that came from an inner one, heard through its clip, the inner
+      // nest's fade on it already in the outer nest's time.
       const sound = {
         sound: "bed",
         role: "music" as const,
@@ -844,7 +865,7 @@ describe("Film.nest", () => {
         gain: 1,
         loop: false,
         filters: [],
-        nestFades: [[fade(1)]],
+        through: [{ placement: 0, start: at(0), end: at(4), gain: 1, filters: [], changes: [fade(1)] }],
       }
       recorder.nests.set("outer", {
         name: "outer",
@@ -857,7 +878,7 @@ describe("Film.nest", () => {
           sounds: [sound],
           lines: [],
           tempo: [],
-          fades: [fade(3), { ...fade(2), role: "effects" }],
+          changes: [fade(3, "master"), fade(3), fade(2, "effects")],
           problems: [],
         },
         drawers: new Map(),
@@ -866,11 +887,27 @@ describe("Film.nest", () => {
       })
       // Placed a second into the film, at twice its speed.
       recorder.placements.push(placement({ nest: "outer", start: at(1), end: at(3), from: 0, rate: 2 }))
+      // Each clip with its nest's changes: the inner's, then the outer's to the music and its master,
+      // not its effects.
       expect(
-        placedSounds(recorder).sounds.map(({ nestFades }) =>
-          nestFades?.map((fades) => fades.map(({ at, over }) => [seconds(at), Duration.toSeconds(over)])),
+        placedSounds(recorder).sounds.map(({ through }) =>
+          through?.map(({ changes }) =>
+            changes?.map((change) => [
+              change.target,
+              seconds(change.start),
+              change._tag === "Fade" ? Duration.toSeconds(change.over) : undefined,
+            ]),
+          ),
         ),
-      ).toEqual([[[[1.5, 0.5]], [[2.5, 0.5]]]])
+      ).toEqual([
+        [
+          [["music", 1.5, 0.5]],
+          [
+            ["music", 2.5, 0.5],
+            ["master", 2.5, 0.5],
+          ],
+        ],
+      ])
     }),
   )
 

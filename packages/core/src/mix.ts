@@ -1,14 +1,26 @@
 import * as Duration from "effect/Duration"
 import * as Effect from "effect/Effect"
-import * as Option from "effect/Option"
-import type { Level, Time } from "./internal/level.ts"
+import type * as Scope from "effect/Scope"
+import type * as Animation from "./animation.ts"
+import { type Fade, type Level, resolveFade, type Time } from "./internal/level.ts"
 import type { Filter } from "./internal/mix-filter.ts"
-import { gainOf, now, refuse, type Role, Timeline } from "./internal/timeline.ts"
+import {
+  filtersOf,
+  gainOf,
+  type InvalidValueError,
+  now,
+  type OpenChange,
+  refuse,
+  type Target as TimelineTarget,
+  Timeline,
+} from "./internal/timeline.ts"
+import type * as Moment from "./moment.ts"
 
-// The mix over time: a role fades to a gain from now, as a DAW's automation lane; where a sound, a
-// clip or a line is placed in it, its gain and pan moving or not; and the filters it goes through
-// before it's mixed, as a channel strip's inserts, each knob a number or an envelope as a gain is.
-// Chains of them made for a voice, a radio or a hall, are in `Futz`.
+// The mix: where a sound, a clip or a line is placed in it, its gain and pan moving or not; the
+// filters it goes through before it's mixed, as a channel strip's inserts, each knob a number or an
+// envelope as a gain is; and the changes the timeline makes to a role or to the master, lasting as
+// long as an effect runs or a Scope is open, as a DAW's automation does. Chains of filters made for a
+// voice, a radio or a hall, are in `Futz`.
 
 export { type PlacementOptions, Role } from "./internal/timeline.ts"
 export type { Envelope, Fade, Level, Point } from "./internal/level.ts"
@@ -293,29 +305,296 @@ export const tremolo = <At extends string = never>(options: {
 })
 
 /**
- * Fades every sound of `role` to the gain `to`, from now, over `over`: at once without it. Inside
- * `Film.nest` it fades the nest's own sounds, in the nest's time, wherever the film plays it. A gain
- * below 0 or an `over` that isn't a finite Duration fails it with `Film.InvalidValueError`.
+ * What a change acts on: a role, everything that goes out as it, as `"music"`; or `"master"`, every
+ * role, before the film's limiter. Inside `Film.nest`, the nest's own, in the nest's time, wherever
+ * the film plays it.
  *
- * Its gain moves in a straight line, where a placement's `gain` points and its fades move in
- * decibels: halfway from 1 to 0 it's 0.5, about -6 dB, where a placement's is -30 dB. It turns each
- * sound after its filters, as a fader's automation comes after a channel's inserts, so a
- * `Mix.loudness`, a `Mix.gate` or a `Mix.compress` doesn't hear it: a reverb's tail fades with it.
- *
- * @category mixing
+ * @category models
  */
-export const fade = Effect.fnUntraced(function* (
-  role: Role,
-  options: { readonly to: number; readonly over?: Duration.Input | undefined },
+export type Target = TimelineTarget
+
+/**
+ * What a fade or a pan sets, `to`, and how it gets there and back: `over` a length of time, eased by
+ * `easing`, from what's heard where it starts; and back to what's in force when it ends over
+ * `release`, a length of time, or `{ over, easing }` to ease it too. At once without them.
+ *
+ * @category models
+ */
+export interface ChangeOptions {
+  readonly to: number
+  readonly over?: Time | undefined
+  readonly easing?: Animation.EasingName | undefined
+  readonly release?: Fade | undefined
+}
+
+/**
+ * A change lasting until the Scope it was made in closes, or until its `stop`: where it started, and
+ * how to end it sooner. Stopped again, or once over, nothing changes.
+ *
+ * @category models
+ */
+export interface Lasting {
+  readonly start: Moment.Moment
+  readonly stop: Effect.Effect<void, never, Timeline>
+}
+
+/** What yielding a change that wraps an effect says, in a type error and if it's run anyway. */
+type Wraps =
+  'Mix.fade, Mix.pan and Mix.insert wrap the effect they last for: pipe it into them, as Narrator.say("…").pipe(Mix.fade("music", { to: 0.3 })); or yield* their Scoped form, Mix.fadeScoped, which lasts until its Scope closes or you yield its stop'
+
+const wraps: Wraps =
+  'Mix.fade, Mix.pan and Mix.insert wrap the effect they last for: pipe it into them, as Narrator.say("…").pipe(Mix.fade("music", { to: 0.3 })); or yield* their Scoped form, Mix.fadeScoped, which lasts until its Scope closes or you yield its stop'
+
+/**
+ * A change that lasts while the effect it's given runs, as `Effect.updateService`'s does: pipe the
+ * effect into it. What it sets is a value, not a function of what's in force, as a fader's
+ * automation writes one. It isn't an effect itself, and yielding it says so.
+ *
+ * @category models
+ */
+export interface During {
+  <A, E, R>(self: Effect.Effect<A, E, R>): Effect.Effect<A, E | InvalidValueError, R | Timeline>
+  [Symbol.iterator](): Iterator<Wraps, never>
+}
+
+/**
+ * A change in its two forms, as `Function.dual` makes a function: given `target` and what it's
+ * `given`, a `During` to pipe an effect into; given the effect first, made around it.
+ *
+ * @category models
+ */
+export interface Changing<Given> {
+  (target: Target, given: Given): During
+  <A, E, R>(
+    self: Effect.Effect<A, E, R>,
+    target: Target,
+    given: Given,
+  ): Effect.Effect<A, E | InvalidValueError, R | Timeline>
+}
+
+/** What a target is called in a message: "the music", "the master". */
+const named = (target: Target) => `the ${target}`
+
+/** A change's ramps, checked: lengths of time from 0 up, and an easing by its name. */
+const rampsOf = Effect.fnUntraced(function* (
+  kind: "fade" | "pan",
+  what: string,
+  { over, easing, release }: ChangeOptions,
 ) {
-  const recorder = yield* Timeline
-  const to = yield* gainOf(options.to, `A fade of ${role} to ${options.to}: a gain is a number from 0 up`)
-  const over = options.over === undefined ? Option.some(Duration.zero) : Duration.fromInput(options.over)
-  if (Option.isNone(over) || !Duration.isFinite(over.value) || Duration.isNegative(over.value)) {
-    return yield* refuse(
-      "fade",
-      `A fade of ${role} over ${String(options.over)}: a fade takes a finite Duration, or none`,
-    )
-  }
-  recorder.fades.push({ role, at: yield* now, to, over: over.value })
+  const to = resolveFade({ over: over ?? Duration.zero, easing }, what)
+  if (typeof to === "string") return yield* refuse(kind, to)
+  const back = resolveFade(release ?? Duration.zero, `${what} released`)
+  if (typeof back === "string") return yield* refuse(kind, back)
+  return { over: to.over, ...(to.easing === undefined ? {} : { easing: to.easing }), release: back }
 })
+
+/** Records a change from now, open until it's stopped: the stop ends it where it's yielded, once. */
+const begin = Effect.fnUntraced(function* (made: (start: Moment.Moment) => OpenChange) {
+  const recorder = yield* Timeline
+  const start = yield* now
+  const change = made(start)
+  recorder.changes.push(change)
+  const stop = Effect.map(now, (stopped) => {
+    if (change.end === undefined) change.end = stopped
+  })
+  const lasting: Lasting = { start, stop }
+  return lasting
+})
+
+/** A change, made until the Scope closes or it's stopped. */
+const scoped = (made: Effect.Effect<Lasting, InvalidValueError, Timeline>) =>
+  Effect.gen(function* () {
+    const recorder = yield* Timeline
+    const lasting = yield* made
+    yield* Effect.addFinalizer(() => lasting.stop.pipe(Effect.provideService(Timeline, recorder)))
+    return lasting
+  })
+
+/** A change wrapped around an effect: made as it starts, ended as it ends, however it ends. */
+const around = <A, E, R>(self: Effect.Effect<A, E, R>, made: Effect.Effect<Lasting, InvalidValueError, Timeline>) =>
+  Effect.acquireUseRelease(
+    made,
+    () => self,
+    (lasting) => lasting.stop,
+  )
+
+/** A change that waits for the effect it wraps: a function of it, which yielding refuses. */
+const during = (made: Effect.Effect<Lasting, InvalidValueError, Timeline>): During =>
+  Object.assign(<A, E, R>(self: Effect.Effect<A, E, R>) => around(self, made), {
+    [Symbol.iterator](): Iterator<Wraps, never> {
+      throw new Error(wraps)
+    },
+  })
+
+/** A change in both its forms, from how it's made. */
+const changing = <Given>(
+  made: (target: Target, given: Given) => Effect.Effect<Lasting, InvalidValueError, Timeline>,
+) => {
+  function change(target: Target, given: Given): During
+  function change<A, E, R>(
+    self: Effect.Effect<A, E, R>,
+    target: Target,
+    given: Given,
+  ): Effect.Effect<A, E | InvalidValueError, R | Timeline>
+  function change(
+    ...args: [Target, Given] | [Effect.Effect<unknown, unknown, unknown>, Target, Given]
+  ): During | Effect.Effect<unknown, unknown, unknown> {
+    return args.length === 3 ? around(args[0], made(args[1], args[2])) : during(made(args[0], args[1]))
+  }
+  const changes: Changing<Given> = change
+  return changes
+}
+
+const fadeOf = (target: Target, options: ChangeOptions) =>
+  Effect.gen(function* () {
+    const what = `A fade of ${named(target)}`
+    const to = yield* gainOf(options.to, `${what} to ${options.to}: a gain is a number from 0 up`)
+    const ramps = yield* rampsOf("fade", what, options)
+    return yield* begin((start) => ({ _tag: "Fade", target, start, end: undefined, to, ...ramps }))
+  })
+
+const panOf = (target: Target, options: ChangeOptions) =>
+  Effect.gen(function* () {
+    const what = `A pan of ${named(target)}`
+    if (!(Number.isFinite(options.to) && options.to >= -1 && options.to <= 1)) {
+      return yield* refuse("pan", `${what} to ${options.to}: a pan is from -1, left, to 1, right`)
+    }
+    const ramps = yield* rampsOf("pan", what, options)
+    return yield* begin((start) => ({ _tag: "Pan", target, start, end: undefined, to: options.to, ...ramps }))
+  })
+
+const insertOf = (target: Target, filters: Filter<"start"> | ReadonlyArray<Filter<"start">>) =>
+  Effect.gen(function* () {
+    const list: ReadonlyArray<Filter<"start">> = "_tag" in filters ? [filters] : filters
+    const resolved = yield* filtersOf(named(target), list, new Map([["start", Duration.zero]]))
+    return yield* begin((start) => ({ _tag: "Insert", target, start, end: undefined, filters: resolved }))
+  })
+
+/**
+ * Sets the gain of `target` to `to`, from 0 up, while the effect piped into it runs, as a fader's
+ * automation does: the effects down under a line. It gets there `over` a length of time, eased by
+ * `easing`, from what's heard as it starts, and back to what's in force when it ends over `release`;
+ * at once without them. The latest change still lasting wins, so a fade inside a scene's fade is
+ * heard while it lasts, then the scene's again; one that ends as another starts hands over to it.
+ *
+ * It turns the sum of what goes out as `target`, after each sound's filters and after the filters
+ * `Mix.insert` puts on it, and moves in decibels, so a fade sounds even. Everything on the target
+ * hears it, whichever fiber plays it. A gain below 0, or a length that isn't one, fails it with
+ * `Film.InvalidValueError`; one that changes nothing, around an effect that takes no time or to the
+ * gain in force, is a problem `corte timeline` warns of. Its form `fadeScoped` lasts until its Scope
+ * closes instead.
+ *
+ * ```ts
+ * import { Effect } from "effect"
+ * import { Film, Mix, Speech, Video } from "corte"
+ *
+ * class Narrator extends Speech.Voice<Narrator>()("film/Narrator") {}
+ * const Title = Video.view({ name: "Title", view: (h) => h.group() })
+ *
+ * export const dip = Film.shot(
+ *   Title,
+ *   Narrator.say("A ball, on the beat.").pipe(
+ *     Mix.fade("effects", { to: 0.4, over: "0.2 seconds", release: "0.3 seconds" }),
+ *   ),
+ * )
+ * ```
+ *
+ * @category changes
+ */
+export const fade: Changing<ChangeOptions> = changing(fadeOf)
+
+/**
+ * Sets the gain of `target` to `to` from now until the Scope it's made in closes, or until its
+ * `stop`, as `fade` sets it while an effect runs: the music out for the rest of a shot. A change made
+ * in a shot ends at its cut; one meant to end in a later shot is made in a Scope that shot closes.
+ *
+ * ```ts
+ * import { Effect, Exit, Scope } from "effect"
+ * import { Film, Mix, Video } from "corte"
+ *
+ * const Black = Video.view({ name: "Black", view: (h) => h.group() })
+ *
+ * // The music drops out halfway through the first shot, and comes back a second into the second.
+ * export const dropOut = Effect.gen(function* () {
+ *   const silence = yield* Scope.fork(yield* Effect.scope)
+ *   yield* Film.shot(
+ *     Black,
+ *     Effect.gen(function* () {
+ *       yield* Effect.sleep("2 seconds")
+ *       yield* Mix.fadeScoped("music", { to: 0, over: "1 second", release: "2 seconds" }).pipe(Scope.provide(silence))
+ *       yield* Effect.sleep("2 seconds")
+ *     }),
+ *   )
+ *   yield* Film.shot(
+ *     Black,
+ *     Effect.gen(function* () {
+ *       yield* Effect.sleep("1 second")
+ *       yield* Scope.close(silence, Exit.void)
+ *       yield* Effect.sleep("2 seconds")
+ *     }),
+ *   )
+ * })
+ * ```
+ *
+ * @category changes
+ */
+export const fadeScoped = (
+  target: Target,
+  options: ChangeOptions,
+): Effect.Effect<Lasting, InvalidValueError, Timeline | Scope.Scope> => scoped(fadeOf(target, options))
+
+/**
+ * Sets `target` left to right, `to` from -1, left, to 1, right, while the effect piped into it runs,
+ * as `fade` sets its gain: the music to one side while a door opens on the other. Two channels go by
+ * the W3C's stereo pan, as a placement's pan does.
+ *
+ * @category changes
+ */
+export const pan: Changing<ChangeOptions> = changing(panOf)
+
+/**
+ * Sets `target` left to right from now until the Scope it's made in closes, or until its `stop`, as
+ * `pan` does while an effect runs.
+ *
+ * @category changes
+ */
+export const panScoped = (
+  target: Target,
+  options: ChangeOptions,
+): Effect.Effect<Lasting, InvalidValueError, Timeline | Scope.Scope> => scoped(panOf(target, options))
+
+/**
+ * Puts a filter or a chain of them on `target` while the effect piped into it runs: the whole music
+ * through a wall while a door is shut. What goes out as `target` then goes through them, after the
+ * filters inserted before them, and rings on past their end, as a reverb's tail does; their knobs'
+ * points count from where they start, at a length of time or at `"start"`. Inserts don't replace
+ * each other: each comes off when it ends. A filter no mix keeps fails it with
+ * `Film.InvalidValueError`.
+ *
+ * ```ts
+ * import { Effect } from "effect"
+ * import { Film, Mix, Video } from "corte"
+ *
+ * const Black = Video.view({ name: "Black", view: (h) => h.group() })
+ *
+ * // The music opens up from a muffle over eight seconds.
+ * export const sweep = Film.shot(
+ *   Black,
+ *   Effect.sleep("8 seconds").pipe(Mix.insert("music", Mix.lowpass([["start", 300], ["8 seconds", 16_000, "easeIn"]]))),
+ * )
+ * ```
+ *
+ * @category changes
+ */
+export const insert: Changing<Filter<"start"> | ReadonlyArray<Filter<"start">>> = changing(insertOf)
+
+/**
+ * Puts a filter or a chain on `target` from now until the Scope it's made in closes, or until its
+ * `stop`, as `insert` does while an effect runs: the master a little warmer for the whole film.
+ *
+ * @category changes
+ */
+export const insertScoped = (
+  target: Target,
+  filters: Filter<"start"> | ReadonlyArray<Filter<"start">>,
+): Effect.Effect<Lasting, InvalidValueError, Timeline | Scope.Scope> => scoped(insertOf(target, filters))

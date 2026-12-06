@@ -116,7 +116,7 @@ export interface Finding {
 /**
  * A clip `Footage.play` placed whose picture and sound came apart, a warning:
  *
- * - `footage_unseen`: its sound is heard, as the mix plays it, its role's fades included, and no
+ * - `footage_unseen`: its sound is heard, as the mix plays it, the fades of its role and of the master included, and no
  *   frame draws its video while it plays, as when the shot's view never draws the clip with
  *   `h.video.clip`; or a nest is heard and no frame draws the clip `Footage.play` placed it with.
  * - `footage_silent`: past where its sound ended, a frame draws its picture moving on as it was
@@ -490,7 +490,7 @@ interface Watched {
   readonly placed: Clips.Clip
   /** Whether its video has sound. */
   readonly sounds: boolean
-  /** How loud it plays at a moment, in flicks, as the mix plays it: its gain and its role's fades. */
+  /** How loud it plays at a moment, in flicks, as the mix plays it: its gain, and the fades of its role and of the master. */
   readonly loudness: (flicks: number) => number
   /** The frames its sound is heard on. */
   readonly on: Array<number>
@@ -658,7 +658,7 @@ const watchFootage = (prepared: Composition.Prepared<unknown>, nest: string | un
     })
   const clipFindings = (): ReadonlyArray<FootageFinding> =>
     seen.flatMap(({ video, start, end, sounds, loudness, on, drawn, placedOn, past }) => {
-      // Heard: on a frame it plays on, as loud as the mix plays it there, its role's fades included.
+      // Heard: on a frame it plays on, as loud as the mix plays it there, the fades of its role and of the master included.
       const heard = sounds && on.some((frame) => loudness(Math.max(start, frame / fps) * Moment.flicksPerSecond) > 0)
       // Moving: a frame drawn as placed next to another, as a still drawn once at the same time isn't.
       const silent = past.filter((frame) => placedOn.has(frame - 1) || placedOn.has(frame + 1))

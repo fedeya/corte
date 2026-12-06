@@ -222,8 +222,10 @@ export const resolveFade = (fade: Fade, what: string): ResolvedFade | string => 
 // Quieter than this is silence: a gain moves in decibels down to it, and below it is nothing.
 const floor = -60
 
-const decibels = (gain: number) => (gain > 0 ? Math.max(floor, 20 * Math.log10(gain)) : floor)
-const linear = (level: number) => (level <= floor ? 0 : 10 ** (level / 20))
+/** A gain in decibels, silence at the floor, -60 dB. */
+export const decibels = (gain: number) => (gain > 0 ? Math.max(floor, 20 * Math.log10(gain)) : floor)
+/** A gain from decibels, silence at the floor or under it. */
+export const fromDecibels = (level: number) => (level <= floor ? 0 : 10 ** (level / 20))
 
 /** Whether a level is silence all the way: a gain of 0, or of points all 0. */
 export const isSilent = (level: Resolved) =>
@@ -241,7 +243,7 @@ export const valueAt = (level: Resolved, range: Range, scale: Scale): ((seconds:
   const heard = (value: number) =>
     scale === "decibels" ? decibels(value) : scale === "logarithm" ? Math.log(value) : value
   const back = (value: number) =>
-    scale === "decibels" ? linear(value) : scale === "logarithm" ? Math.exp(value) : value
+    scale === "decibels" ? fromDecibels(value) : scale === "logarithm" ? Math.exp(value) : value
   const [first, ...rest] = level
   const points: readonly [readonly [number, number], ...Array<Animation.Point>] = [
     [Duration.toSeconds(first[0]), heard(first[1])],
@@ -265,7 +267,7 @@ export const fadeAt = ({ over, easing }: ResolvedFade): ((seconds: number) => nu
   return (seconds) => {
     if (seconds >= length) return 1
     if (seconds <= 0) return 0
-    return Math.min(1, linear(floor - floor * ease(seconds / length)))
+    return Math.min(1, fromDecibels(floor - floor * ease(seconds / length)))
   }
 }
 

@@ -6,6 +6,7 @@ import * as Effect from "effect/Effect"
 import * as Option from "effect/Option"
 import * as Schema from "effect/Schema"
 import type * as Scope from "effect/Scope"
+import * as Animation from "../animation.ts"
 import * as Moment from "../moment.ts"
 import type * as Assets from "../render/assets.ts"
 import type * as Sound from "../sound.ts"
@@ -134,21 +135,44 @@ export const Overlay = Schema.Struct({
 export type Overlay = typeof Overlay.Type
 
 /**
- * A fade of a role: from `at`, its gain moves to `to` over `over`.
+ * What a change acts on: a role, the sum of what goes out as it, or `"master"`, the sum of every role,
+ * which the film's limiter holds. Inside a nest, the nest's own.
  *
  * @category models
  */
-export const Fade = Schema.Struct({ role: Role, at: Moment.Moment, to: NonNegative, over: Schema.Duration })
-export type Fade = typeof Fade.Type
+export const Target = Schema.Union([Role, Schema.Literal("master")])
+export type Target = typeof Target.Type
+
+const Lasts = {
+  target: Target,
+  /** Where it was made, and where it ended: its Scope closed, it was stopped, or the timing ended. */
+  ...Span,
+}
+const Ramps = {
+  /** How long it takes to get to `to` from what's heard where it starts. */
+  over: Schema.Duration,
+  easing: Schema.optionalKey(Animation.EasingNames),
+  /** How long it takes, once it ends, to get back to what's in force then, and how it's eased. */
+  release: FadeSchema,
+}
 
 /**
- * A fade of a nest a sound plays in, as the film's time places it: from `at`, the nest's gain for the
- * sound's role moves to `to` over `over`.
+ * A change of the mix made from the timeline, lasting from `start` to `end`: a `Fade` sets its
+ * target's gain, a `Pan` its pan, the latest lasting winning; an `Insert` puts filters on it, after
+ * those before it, their points counted from its start.
  *
  * @category models
  */
-export const NestFade = Schema.Struct({ at: Moment.Moment, to: NonNegative, over: Schema.Duration })
-export type NestFade = typeof NestFade.Type
+export const Change = Schema.Union([
+  Schema.TaggedStruct("Fade", { ...Lasts, to: NonNegative, ...Ramps }),
+  Schema.TaggedStruct("Pan", {
+    ...Lasts,
+    to: Schema.Finite.check(Schema.isBetween({ minimum: -1, maximum: 1 })),
+    ...Ramps,
+  }),
+  Schema.TaggedStruct("Insert", { ...Lasts, filters: Schema.Array(Filter) }),
+])
+export type Change = typeof Change.Type
 
 /**
  * A placement's place in the mix, as the timing keeps it: its gain and pan, a number or points from
@@ -174,13 +198,23 @@ const Mixed = {
 }
 
 /**
- * A nest's clip that a sound or a line is heard through, as the film's time places it: its fades,
- * then its filters, gain and pan, after the sound's own. `start` is where its envelopes and fade in
- * count from, and `end`, or `ringsTo` when it was stopped sooner, where its fade out ends.
+ * A nest's clip that a sound or a line is heard through, as the film's time places it: the nest's
+ * own changes to the sound's role and to its master, which the sound goes out through inside the
+ * nest; then the clip's fades, filters, gain and pan, after the sound's own. The sounds of a role
+ * heard through one clip go through it summed, as one: `placement` tells the clip from the nest's
+ * other clips, counting them in the order they were placed. `start` is where its envelopes and fade
+ * in count from, and `end`, or `ringsTo` when it was stopped sooner, where its fade out ends.
  *
  * @category models
  */
-export const Through = Schema.Struct({ ...Span, ...Mixed })
+export const Through = Schema.Struct({
+  /** Which of the timing's placements of a nest this clip is, counted from 0 in the order they were made. */
+  placement: Schema.Int.check(Schema.isGreaterThanOrEqualTo(0)),
+  ...Span,
+  ...Mixed,
+  /** The nest's changes to the sound's role, then to its master, as the film's time places them. */
+  changes: Schema.optionalKey(Schema.Array(Change)),
+})
 export type Through = typeof Through.Type
 
 /**
@@ -207,12 +241,6 @@ export const Placed = Schema.Struct({
    * clip heard through the nest, which is in the nest's own timing.
    */
   footage: Schema.optionalKey(Schema.Literal(true)),
-  /**
-   * The fades of the nests it plays in, its role's, a list for each nest that fades it, as the
-   * film's time places them: a nest's fades are its own sounds', and its gain is each list's times
-   * its role's in the film.
-   */
-  nestFades: Schema.optionalKey(Schema.Array(Schema.Array(NestFade))),
   /** The clips of the nests it plays in, innermost first, each with its own place in the mix. */
   through: Schema.optionalKey(Schema.Array(Through)),
   /**
@@ -249,12 +277,6 @@ export const Spoken = Schema.Struct({
   from: Schema.optionalKey(Schema.Duration),
   /** How many of its take's seconds it plays a film second, when it isn't 1: a nest played slower or faster. */
   rate: Schema.optionalKey(Positive),
-  /**
-   * The fades of the nests it plays in, the dialogue's, a list for each nest that fades it, as the
-   * film's time places them: a nest's fades are its own sounds', and its gain is each list's times
-   * the dialogue's in the film.
-   */
-  nestFades: Schema.optionalKey(Schema.Array(Schema.Array(NestFade))),
   /** The clips of the nests it plays in, innermost first, each with its own place in the mix. */
   through: Schema.optionalKey(Schema.Array(Through)),
   /**
@@ -322,6 +344,16 @@ const Problems = [
   Schema.TaggedStruct("NestNeverPlaced", { nest: Schema.String, at: Moment.Moment }),
   /** An overlay on for no time, started past the film's end or taken off as it starts: it's never seen. */
   Schema.TaggedStruct("OverlayNeverSeen", { key: Schema.String, start: Moment.Moment }),
+  /**
+   * A change that changes nothing: one around an effect that took no time, one to the value in force
+   * where it starts, or an insert of no filter.
+   */
+  Schema.TaggedStruct("ChangeChangesNothing", {
+    target: Target,
+    change: Schema.Literals(["Fade", "Pan", "Insert"]),
+    at: Moment.Moment,
+    because: Schema.Literals(["lastsNoTime", "setsWhatIsInForce", "noFilter"]),
+  }),
   Schema.TaggedStruct("Refused", {
     what: Refusable,
     detail: Schema.String,
@@ -343,8 +375,8 @@ export const Problem = Schema.Union([
 export type Problem = typeof Problem.Type
 
 /**
- * The film laid out: when every shot, sound and line starts and ends, the tempo and the fades, at
- * film moments. Frames, the mix, captions and `corte timeline` read it.
+ * The film laid out: when every shot, sound and line starts and ends, the tempo and the changes to the
+ * mix, at film moments. Frames, the mix, captions and `corte timeline` read it.
  *
  * @category models
  */
@@ -357,8 +389,14 @@ export const Timing = Schema.Struct({
   sounds: Schema.Array(Placed),
   lines: Schema.Array(Spoken),
   tempo: Schema.Array(TempoChange),
-  fades: Schema.Array(Fade),
+  /** The changes made to the mix, in the order they were made. */
+  changes: Schema.Array(Change),
   problems: Schema.Array(Problem),
+  /**
+   * What of the nests' sounds and lines their clips start past: not heard, but mixed in the nest
+   * before the clip, so what the nest's inserts and their own filters leave of them rings on into it.
+   */
+  fed: Schema.optionalKey(Schema.Struct({ sounds: Schema.Array(Placed), lines: Schema.Array(Spoken) })),
 })
 export type Timing = typeof Timing.Type
 
@@ -370,6 +408,13 @@ type Open<T extends { readonly end: Moment.Moment }> = Omit<T, "end" | "ringsTo"
   end: Moment.Moment | undefined
   ringsTo?: Moment.Moment
 }
+
+/** A change still lasting: it ends when its Scope closes or it's stopped, or when the timing does. */
+export type OpenChange = Change extends infer C extends Change
+  ? C extends Change
+    ? Omit<C, "end"> & { end: Moment.Moment | undefined }
+    : never
+  : never
 
 /**
  * Where a placement stopped `at` rings to with its fade out: its fade's length past the stop, no
@@ -516,7 +561,8 @@ export interface Recorder {
   readonly tempoInShots: Array<{ readonly key: string; readonly at: Moment.Moment }>
   /** What waits for a beat or bar line, woken when the tempo changes so it finds the line again. */
   readonly tempoWaiters: Set<() => void>
-  readonly fades: Array<Fade>
+  /** The changes made to the mix, in the order they were made. */
+  readonly changes: Array<OpenChange>
   /** Views, Effect UI keys and sounds, by name. */
   readonly views: Map<string, Component.Any>
   readonly keys: Map<string, Component.SharedKey.Any>
@@ -585,7 +631,8 @@ export interface NestPlacement {
 export const placedSounds = (recorder: Recorder) => {
   const sounds: Array<Placed> = []
   const lines: Array<Spoken> = []
-  for (const placement of recorder.placements) {
+  const fed = { sounds: new Array<Placed>(), lines: new Array<Spoken>() }
+  for (const [index, placement] of recorder.placements.entries()) {
     const nest = recorder.nests.get(placement.nest)
     if (nest === undefined || isSilent(placement.gain)) continue
     const seconds = (moment: Moment.Moment) => moment.flicks / Moment.flicksPerSecond
@@ -609,20 +656,36 @@ export const placedSounds = (recorder: Recorder) => {
       ...fade,
       over: Duration.seconds(Duration.toSeconds(fade.over) / placement.rate),
     })
-    // A fade the nest recorded, where this placement plays it in the film.
-    const fadeInFilm = (fade: NestFade): NestFade => ({
-      to: fade.to,
-      at: mapped(fade.at),
-      over: Duration.seconds(Duration.toSeconds(fade.over) / placement.rate),
-    })
-    // The fades a sound of `role` plays under: those of the nests inside this one, then this one's own.
-    const fadesOf = (role: Role, inner: ReadonlyArray<ReadonlyArray<NestFade>> | undefined) => {
-      const own = nest.timing.fades.filter((fade) => fade.role === role)
-      const lists = [...(inner ?? []), ...(own.length === 0 ? [] : [own])].map((list) => list.map(fadeInFilm))
-      return lists.length === 0 ? {} : { nestFades: lists }
+    // A change the nest recorded, where this placement plays it in the film: its lengths shorter when
+    // it plays faster, and an insert's filters faster.
+    const shorten = (duration: Duration.Duration) => Duration.seconds(Duration.toSeconds(duration) / placement.rate)
+    const changeInFilm = (change: Change): Change =>
+      change._tag === "Insert"
+        ? {
+            ...change,
+            start: mapped(change.start),
+            end: mapped(change.end),
+            filters: change.filters.map((filter) => scaledFilter(filter, placement.rate)),
+          }
+        : {
+            ...change,
+            start: mapped(change.start),
+            end: mapped(change.end),
+            over: shorten(change.over),
+            release: { ...change.release, over: shorten(change.release.over) },
+          }
+    // The nest's changes a sound of `role` goes out through: its role's, then its master's.
+    const changesOf = (role: Role) => {
+      const own = [
+        ...nest.timing.changes.filter((change) => change.target === role),
+        ...nest.timing.changes.filter((change) => change.target === "master"),
+      ].map(changeInFilm)
+      return own.length === 0 ? {} : { changes: own }
     }
-    // This placement's clip, as what's heard through it takes it.
+    // This placement's clip, as what's heard through it takes it, the nest's changes to `role` before it.
+    const clipOf = (role: Role): Through => ({ ...clip, ...changesOf(role) })
     const clip: Through = {
+      placement: index,
       start: placement.start,
       end: placement.end,
       gain: placement.gain,
@@ -634,19 +697,23 @@ export const placedSounds = (recorder: Recorder) => {
     }
     // A sound's or a line's own place in the mix, and the clips it was heard through in the nest, as
     // the film's time places them; then this one.
-    const placeOf = (heard: {
-      readonly start: Moment.Moment
-      readonly gain: Resolved
-      readonly pan?: Resolved
-      readonly fadeIn?: ResolvedFade
-      readonly fadeOut?: ResolvedFade
-      readonly origin?: Moment.Moment
-      readonly filters: ReadonlyArray<Filter>
-      readonly through?: ReadonlyArray<Through>
-    }) => {
+    const placeOf = (
+      heard: {
+        readonly start: Moment.Moment
+        readonly gain: Resolved
+        readonly pan?: Resolved
+        readonly fadeIn?: ResolvedFade
+        readonly fadeOut?: ResolvedFade
+        readonly origin?: Moment.Moment
+        readonly filters: ReadonlyArray<Filter>
+        readonly through?: ReadonlyArray<Through>
+      },
+      role: Role,
+    ) => {
       const by = 1 / placement.rate
       const inner = (heard.through ?? []).map((outer): Through => ({
         ...outer,
+        ...(outer.changes === undefined ? {} : { changes: outer.changes.map(changeInFilm) }),
         start: mapped(outer.start),
         end: mapped(outer.end),
         gain: scaled(outer.gain, by),
@@ -668,26 +735,31 @@ export const placedSounds = (recorder: Recorder) => {
         ...(heard.fadeIn === undefined ? {} : { fadeIn: shorter(heard.fadeIn) }),
         ...(heard.fadeOut === undefined ? {} : { fadeOut: shorter(heard.fadeOut) }),
         origin: mapped(heard.origin ?? heard.start),
-        through: [...inner, clip],
+        through: [...inner, clipOf(role)],
       }
     }
-    const window = (start: Moment.Moment, end: Moment.Moment) => {
-      const from = Math.max(seconds(start), placement.from)
-      const to = Math.min(seconds(end), until)
+    // What of a sound from `start` to `end` falls between two seconds of the nest: by default those
+    // the placement plays.
+    const window = (start: Moment.Moment, end: Moment.Moment, earliest = placement.from, latest = until) => {
+      const from = Math.max(seconds(start), earliest)
+      const to = Math.min(seconds(end), latest)
       return to > from ? { from, to, into: from - seconds(start) } : undefined
     }
     // What of a sound or a line this placement plays, its fade's ring past a stop included, as the
     // film's time places it: cut where the nest has it end, ringing on as far as it's heard, and its
     // fade out ending where the nest has it, whether or not this clip plays that far.
-    const edgesOf = (heard: {
-      readonly start: Moment.Moment
-      readonly end: Moment.Moment
-      readonly ringsTo?: Moment.Moment
-      readonly fadesBy?: Moment.Moment
-      readonly fadeOut?: ResolvedFade
-    }) => {
+    const edgesOf = (
+      heard: {
+        readonly start: Moment.Moment
+        readonly end: Moment.Moment
+        readonly ringsTo?: Moment.Moment
+        readonly fadesBy?: Moment.Moment
+        readonly fadeOut?: ResolvedFade
+      },
+      ...between: [earliest?: number, latest?: number]
+    ) => {
       const to = heard.ringsTo ?? heard.end
-      const played = window(heard.start, to)
+      const played = window(heard.start, to, ...between)
       if (played === undefined) return undefined
       const start = inFilm(played.from)
       const end = inFilm(Math.max(played.from, Math.min(played.to, seconds(heard.end))))
@@ -705,17 +777,17 @@ export const placedSounds = (recorder: Recorder) => {
         },
       }
     }
-    for (const sound of nest.timing.sounds) {
-      const cut = edgesOf(sound)
-      if (cut === undefined) continue
-      const heard = cut.played
+    // A sound of the nest where this placement has it, cut to what of it falls `between` two of the
+    // nest's seconds.
+    const soundOf = (sound: Placed, ...between: [earliest?: number, latest?: number]): Placed | undefined => {
+      const cut = edgesOf(sound, ...between)
+      if (cut === undefined) return undefined
       const own = sound.rate ?? 1
       const rate = own * placement.rate
       // Its own rate composed with the placement's, which may cancel it. A clip of footage is the
       // nest's, whose frames draw it: in the film, its sound is a sound of the nest.
       const {
         rate: _rate,
-        nestFades,
         footage: _footage,
         nest: _nest,
         through: _through,
@@ -723,45 +795,56 @@ export const placedSounds = (recorder: Recorder) => {
         fadesBy: _fadesBy,
         ...placed
       } = sound
-      sounds.push({
+      return {
         ...placed,
-        ...placeOf(sound),
+        ...placeOf(sound, sound.role),
         nest: { name: placement.nest, start: placement.start, end: placement.end },
-        ...fadesOf(sound.role, nestFades),
         ...cut.edges,
-        from: Duration.sum(sound.from, Duration.seconds(heard.into * own)),
+        from: Duration.sum(sound.from, Duration.seconds(cut.played.into * own)),
         ...(rate === 1 ? {} : { rate }),
-      })
+      }
     }
-    for (const line of nest.timing.lines) {
-      const cut = edgesOf(line)
-      if (cut === undefined) continue
-      const heard = cut.played
+    const lineOf = (line: Spoken, ...between: [earliest?: number, latest?: number]): Spoken | undefined => {
+      const cut = edgesOf(line, ...between)
+      if (cut === undefined) return undefined
       const own = line.rate ?? 1
       const rate = own * placement.rate
       const {
         rate: _rate,
         from: _from,
-        nestFades,
         nest: _nest,
         through: _through,
         ringsTo: _ringsTo,
         fadesBy: _fadesBy,
         ...said
       } = line
-      const from = Duration.sum(line.from ?? Duration.zero, Duration.seconds(heard.into * own))
-      lines.push({
+      const from = Duration.sum(line.from ?? Duration.zero, Duration.seconds(cut.played.into * own))
+      return {
         ...said,
-        ...placeOf(line),
+        ...placeOf(line, "dialogue"),
         nest: { name: placement.nest, start: placement.start, end: placement.end },
-        ...fadesOf("dialogue", nestFades),
         ...cut.edges,
         ...(Duration.isZero(from) ? {} : { from }),
         ...(rate === 1 ? {} : { rate }),
-      })
+      }
     }
+    const kept = <A>(list: Array<A>, value: A | undefined) => {
+      if (value !== undefined) list.push(value)
+    }
+    for (const sound of nest.timing.sounds) {
+      kept(sounds, soundOf(sound))
+      // What of it plays before the placement starts, fed to the nest's mix there.
+      kept(fed.sounds, soundOf(sound, Number.NEGATIVE_INFINITY, placement.from))
+    }
+    for (const line of nest.timing.lines) {
+      kept(lines, lineOf(line))
+      kept(fed.lines, lineOf(line, Number.NEGATIVE_INFINITY, placement.from))
+    }
+    // What the nest's own nests were fed, fed on: until the placement's end, as it's never heard itself.
+    for (const sound of nest.timing.fed?.sounds ?? []) kept(fed.sounds, soundOf(sound, Number.NEGATIVE_INFINITY))
+    for (const line of nest.timing.fed?.lines ?? []) kept(fed.lines, lineOf(line, Number.NEGATIVE_INFINITY))
   }
-  return { sounds, lines }
+  return { sounds, lines, fed }
 }
 
 export const makeRecorder = (scope: Scope.Scope, takes: ReadonlyMap<string, Take> = new Map()): Recorder => ({
@@ -776,7 +859,7 @@ export const makeRecorder = (scope: Scope.Scope, takes: ReadonlyMap<string, Take
   tempo: [],
   tempoInShots: [],
   tempoWaiters: new Set(),
-  fades: [],
+  changes: [],
   views: new Map(),
   keys: new Map(),
   soundsByName: new Map(),
@@ -798,7 +881,7 @@ export const makeRecorder = (scope: Scope.Scope, takes: ReadonlyMap<string, Take
 })
 
 /**
- * The recording of a nest inside `parent`'s: its own shots, overlays, sounds, lines, tempo and fades,
+ * The recording of a nest inside `parent`'s: its own shots, overlays, sounds, lines, tempo and changes,
  * from its own zero, and the film's names, takes and nests, which are one film's whatever depth.
  */
 export const makeNestRecorder = (

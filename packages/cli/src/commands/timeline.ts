@@ -136,6 +136,36 @@ const describeSilence = (silence: Silence) =>
     ? ", nothing plays"
     : `, under ${silence.under.map(({ role, source }) => `${role} ${source}`).join(", ")}`)
 
+// What a change sets, in numbers, for whoever reads the timeline as JSON: a fade's or a pan's value
+// and its ramps, in seconds; an insert's filters, by name.
+const settingsOf = (change: Film.Change) =>
+  change._tag === "Insert"
+    ? { filters: change.filters.map(({ _tag }) => _tag.toLowerCase()) }
+    : {
+        to: change.to,
+        overSeconds: Duration.toSeconds(change.over),
+        ...(change.easing === undefined ? {} : { easing: change.easing }),
+        releaseSeconds: Duration.toSeconds(change.release.over),
+        ...(change.release.easing === undefined ? {} : { releaseEasing: change.release.easing }),
+      }
+
+// A change made to the mix, as `corte timeline` lists it: what it does, and how it gets there and back.
+const describeChange = (change: Film.Change) => {
+  const length = (duration: Duration.Duration) => `${Number(Duration.toSeconds(duration).toFixed(3))} s`
+  if (change._tag === "Insert") {
+    return change.filters.length === 0
+      ? "insert nothing"
+      : `insert ${change.filters.map(({ _tag }) => _tag.toLowerCase()).join(", ")}`
+  }
+  const over = Duration.isZero(change.over)
+    ? ""
+    : ` over ${length(change.over)}${change.easing === undefined ? "" : ` (${change.easing})`}`
+  const back = Duration.isZero(change.release.over)
+    ? ""
+    : `, back over ${length(change.release.over)}${change.release.easing === undefined ? "" : ` (${change.release.easing})`}`
+  return `${change._tag === "Fade" ? "fade" : "pan"} to ${change.to}${over}${back}`
+}
+
 // The length a shot was given, in seconds; how far past it a shot of at least that length ran; and
 // how much short of it a shot was cut, by a race or a timeout.
 interface GivenLength {
@@ -197,6 +227,19 @@ export const timeline = Command.make(
       const sounds = timing === undefined ? [] : filmAudio(timing, video)
       // The silences between lines, the beats a scene holds, and what plays under each.
       const silences = silencesOf(sounds)
+      // The changes made to the mix, by where they start, with the frames each lasts and what it sets.
+      const changes = [...(timing?.changes ?? [])]
+        .sort((a, b) => a.start.flicks - b.start.flicks)
+        .map((change) => ({
+          target: change.target,
+          change: change._tag,
+          startFrame: Math.max(0, Moment.toFrame(change.start, video.fps)),
+          endFrame: Math.min(video.durationInFrames, framesBefore(change.end, video.fps)),
+          startSeconds: secondsOf(change.start),
+          endSeconds: secondsOf(change.end),
+          does: describeChange(change),
+          ...settingsOf(change),
+        }))
       // The nests it lays out, each a cut of its own that `--nest` works on.
       const nests = Scenes.nestsOf(prepared).map(([name, nested]) => ({
         name,
@@ -247,6 +290,11 @@ export const timeline = Command.make(
             (row) =>
               `${`[${row.startFrame}, ${row.endFrame})`.padEnd(12)} ${interval(row.startSeconds, row.endSeconds)}  ${row.kind.padEnd(8)}  ${row.text}`,
           ),
+        ...(changes.length > 0 ? ["\nChanges to the mix"] : []),
+        ...changes.map(
+          (change) =>
+            `${`[${change.startFrame}, ${change.endFrame})`.padEnd(12)} ${interval(change.startSeconds, change.endSeconds)}  ${change.target.padEnd(8)}  ${change.does}`,
+        ),
         ...(warnings.length > 0 ? ["\nWarnings"] : []),
         ...warnings.map(({ frame, message }) => `frame ${String(frame).padEnd(8)} ${message}`),
       ]
@@ -267,7 +315,7 @@ export const timeline = Command.make(
             })),
         }))
       yield* answer(
-        { video: withRatio(video), scenes, overlays, nests, sounds, silences, warnings },
+        { video: withRatio(video), scenes, overlays, nests, sounds, silences, changes, warnings },
         lines,
         Effect.succeed<Cards.Shown>({
           _tag: "Timeline",

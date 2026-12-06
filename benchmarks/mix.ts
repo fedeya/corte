@@ -63,8 +63,8 @@ const main = Effect.gen(function* () {
     if (!Composition.isEntry(film)) return yield* Effect.die(`${source} exports no film`)
     const prepared = yield* Composition.prepare(film, undefined)
     if (prepared.layout === undefined) continue
-    const clips = soundtrack(prepared.layout, prepared.video.fps)
-    const { median, timings } = time(() => mix({ clips, video: prepared.video }))
+    const { clips, strips } = soundtrack(prepared.layout, prepared.video.fps)
+    const { median, timings } = time(() => mix({ clips, strips, video: prepared.video }))
     over ||= median > ffmpeg
     yield* Console.log(
       `${source}: ${clips.length} clips, mixed in ${median.toFixed(0)} ms (FFmpeg's graph: ${ffmpeg} ms)` +

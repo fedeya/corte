@@ -619,9 +619,10 @@ export const join = Effect.fn("Movie.join")(function* (
 })
 
 const { sampleRate } = Soundtrack
-// What a prepared film plays, as clips for the mix: nothing for a composition drawn frame by frame.
-const clipsOfPrepared = <E>(prepared: Composition.Prepared<E>): ReadonlyArray<Soundtrack.Clip> =>
-  prepared.layout === undefined ? [] : clipsOf(prepared.layout, prepared.video.fps)
+// What a prepared film plays, as clips for the mix, and the changes made to its roles and its master:
+// nothing for a composition drawn frame by frame.
+const clipsOfPrepared = <E>(prepared: Composition.Prepared<E>): Soundtrack.Mixing =>
+  prepared.layout === undefined ? { clips: [], strips: {} } : clipsOf(prepared.layout, prepared.video.fps)
 
 // The video a segment of a prepared composition is, and where it is in the whole.
 const windowOf = <E>(prepared: Composition.Prepared<E>, segment: Span | undefined) => ({
@@ -636,10 +637,10 @@ const windowOf = <E>(prepared: Composition.Prepared<E>, segment: Span | undefine
 const mixInto = Effect.fnUntraced(function* <E>(
   file: string,
   prepared: Composition.Prepared<E>,
-  clips: ReadonlyArray<Soundtrack.Clip>,
+  { clips, strips }: Soundtrack.Mixing,
   segment: Span | undefined,
 ) {
-  const audio = Soundtrack.mix({ clips, ...windowOf(prepared, segment) })
+  const audio = Soundtrack.mix({ clips, strips, ...windowOf(prepared, segment) })
   yield* (yield* FileSystem.FileSystem).writeFile(file, pcm16(audio, Soundtrack.sampleRate))
 })
 
@@ -665,18 +666,18 @@ export const soundtrack = Effect.fn("Movie.soundtrack")(function* <E>(
   { output, scene, span }: SoundtrackOptions,
 ) {
   const segment = yield* select(prepared, { scene, span })
-  const clips = clipsOfPrepared(prepared)
-  if (clips.length === 0) return false
-  return yield* Output.publish(output, (temporary) => Effect.as(mixInto(temporary, prepared, clips, segment), true))
+  const mixing = clipsOfPrepared(prepared)
+  if (mixing.clips.length === 0) return false
+  return yield* Output.publish(output, (temporary) => Effect.as(mixInto(temporary, prepared, mixing, segment), true))
 })
 
 // A prepared film's sound mixed into a WAV in a directory of its own, for as long as the Scope.
 const mixed = Effect.fnUntraced(function* <E>(prepared: Composition.Prepared<E>, segment?: Span) {
-  const clips = clipsOfPrepared(prepared)
-  if (clips.length === 0) return Option.none<string>()
+  const mixing = clipsOfPrepared(prepared)
+  if (mixing.clips.length === 0) return Option.none<string>()
   const directory = yield* (yield* FileSystem.FileSystem).makeTempDirectoryScoped({ prefix: "corte-mix-" })
   const file = (yield* Path.Path).join(directory, "soundtrack.wav")
-  yield* mixInto(file, prepared, clips, segment)
+  yield* mixInto(file, prepared, mixing, segment)
   return Option.some(file)
 })
 
@@ -1044,7 +1045,7 @@ export const listen = Effect.fn("Movie.listen")(function* <E>(
 ) {
   const segment = yield* select(prepared, { scene, span })
   const { layout } = prepared
-  const clips = clipsOfPrepared(prepared)
+  const { clips, strips } = clipsOfPrepared(prepared)
   const silent: Listening = {
     loudness: Number.NEGATIVE_INFINITY,
     truePeak: Number.NEGATIVE_INFINITY,
@@ -1055,7 +1056,7 @@ export const listen = Effect.fn("Movie.listen")(function* <E>(
   const { fps } = prepared.video
   const { video, window } = windowOf(prepared, segment)
   const offset = segment?.startFrame ?? 0
-  const { audio: mix, voice, under } = Soundtrack.mixApart({ clips, video, window })
+  const { audio: mix, voice, under } = Soundtrack.mixApart({ clips, strips, video, window })
   const weighted = {
     mix: mix.map(Loudness.kWeighted),
     voice: voice.map(Loudness.kWeighted),

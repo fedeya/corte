@@ -34,8 +34,10 @@ import { framesBefore, onLine } from "./internal/frames.ts"
 import * as Rate from "./internal/rate.ts"
 import type { ReadsOnly } from "./internal/reads.ts"
 import { blend } from "./internal/transition.ts"
+import { idleChanges } from "./internal/changes.ts"
 import { whole } from "./internal/whole.ts"
 import {
+  type Change,
   now as filmNow,
   describeTempo,
   invalid,
@@ -86,7 +88,8 @@ export {
   Placed,
   Spoken,
   TempoChange,
-  Fade,
+  Change,
+  Target,
   Problem,
   InvalidValueError,
 } from "./internal/timeline.ts"
@@ -1265,11 +1268,17 @@ const settle = Effect.fnUntraced(function* (recorder: Recorder) {
     ...nested.sounds,
   ]
   const lines = [...recorder.lines.map((line) => ({ ...line, end: line.end ?? line.start })), ...nested.lines]
+  const fed = nested.fed.sounds.length + nested.fed.lines.length === 0 ? {} : { fed: nested.fed }
   // An overlay is on until it's taken off or the film ends, whichever is first; one on for no time
   // is never seen, and warned of.
   const overlays = recorder.overlays.map(({ end: stopped, ...overlay }) => ({
     ...overlay,
     end: Moment.max(overlay.start, Moment.min(stopped ?? end, end)),
+  }))
+  // A change lasts until it's stopped or its Scope closes, by the timing's end at the latest.
+  const changes = recorder.changes.map((change): Change => ({
+    ...change,
+    end: Moment.max(change.start, Moment.min(change.end ?? end, end)),
   }))
   const problems: Array<Timing["problems"][number]> = [
     ...sounds.flatMap((sound) =>
@@ -1302,6 +1311,17 @@ const settle = Effect.fnUntraced(function* (recorder: Recorder) {
           recorder.placed.has(name) ? [] : [{ _tag: "NestNeverPlaced" as const, nest: name, at }],
         )
       : []),
+    ...idleChanges(changes).map((change) => ({
+      _tag: "ChangeChangesNothing" as const,
+      target: change.target,
+      change: change._tag,
+      at: change.start,
+      because: !Moment.isGreaterThan(change.end, change.start)
+        ? ("lastsNoTime" as const)
+        : change._tag === "Insert"
+          ? ("noFilter" as const)
+          : ("setsWhatIsInForce" as const),
+    })),
     ...recorder.nestProblems,
     ...recorder.refused.flatMap(({ what, detail, at, shot }) =>
       at === undefined ? [] : [{ _tag: "Refused" as const, what, detail, at, ...(shot === undefined ? {} : { shot }) }],
@@ -1326,8 +1346,9 @@ const settle = Effect.fnUntraced(function* (recorder: Recorder) {
     sounds,
     lines,
     tempo: recorder.tempo,
-    fades: recorder.fades,
+    changes,
     problems,
+    ...fed,
   }
   return timing
 })
@@ -2314,6 +2335,16 @@ const prepare = Effect.fnUntraced(function* <E, R, Sources extends Pixels.Any, C
       TempoSetInShot: (problem) => ({
         frame: frameOf(problem.at),
         message: `The shot "${problem.key}" changes the tempo inside it, at ${secondsAt(problem.at)}, but its length was worked out before, at the tempo then: set the tempo before the shot, then give it { length: yield* Tempo.bars(n) }`,
+      }),
+      ChangeChangesNothing: (problem) => ({
+        frame: frameOf(problem.at),
+        message: `${problem.change === "Fade" ? "Mix.fade" : problem.change === "Pan" ? "Mix.pan" : "Mix.insert"} on ${problem.target === "master" ? "the master" : `the ${problem.target}`} at ${secondsAt(problem.at)} changes nothing: ${
+          problem.because === "lastsNoTime"
+            ? "it lasts no time, as around an effect that takes none. Wrap it around the effect it's for, or end its Scope later"
+            : problem.because === "noFilter"
+              ? "it puts no filter. Give it the filters it's for, or leave it out"
+              : "it sets the value already in force. Give it another, or leave it out"
+        }`,
       }),
       NestNeverPlaced: (problem) => ({
         frame: frameOf(problem.at),

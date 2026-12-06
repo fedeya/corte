@@ -143,7 +143,9 @@ For a video's own sound, use `Footage.play` instead, which keeps the picture and
 
 ## The mix
 
-Every sound has a **role**: `dialogue`, `music`, `effects` (the default) or `ambience`. Music and ambience dip under dialogue on their own. `Mix.fade(role, { to, over })` changes a role's level from now on, after each sound's filters, as a fader does:
+Every sound has a **role**: `dialogue`, `music`, `effects` (the default) or `ambience`. The mix sums each role, dips the music and the ambience under the dialogue, then sums the roles on the **master**, which holds the film's peaks under -1.5 dB.
+
+The timeline changes a role or the master while it plays, as a fader's automation does. `Mix.fade(target, { to })` sets a gain, `Mix.pan(target, { to })` a place left to right, and `Mix.insert(target, filters)` puts filters on it. Each lasts as long as the effect you pipe into it:
 
 ```ts
 import { Effect } from "effect"
@@ -162,14 +164,44 @@ const Title = Video.view({
 
 export const timeline = Film.shot(
   Title,
-  Effect.gen(function* () {
-    const line = yield* Narrator.say("A ball, on the beat.", { wait: false })
-    yield* Mix.fade("effects", { to: 0.4, over: "0.2 seconds" }) // effects quieter while it's said
-    yield* Film.until(line.end)
-    yield* Mix.fade("effects", { to: 1, over: "0.3 seconds" })
-  }),
+  // The effects quieter while the line is said, and back after it.
+  Narrator.say("A ball, on the beat.").pipe(Mix.fade("effects", { to: 0.4, over: "0.2 seconds", release: "0.3 seconds" })),
 )
 ```
+
+A change gets to what it sets `over` a length of time, eased by `easing`, from what's heard as it starts, and goes back over `release` when it ends, `"1 second"` or `{ over: "1 second", easing: "easeIn" }`; at once without them. What it sets is a value, not a share of what's in force: a dip to 0.4 under a line is 0.4 whatever the scene set the music to. The latest change still lasting wins: a fade inside a scene's fade is heard while it lasts, then the scene's again. A change that ends as another starts hands over to it, so two in a row make a ramp up and down. Inserts don't replace each other: each comes off when it ends, and what went into it rings on, as a reverb's tail does.
+
+`Mix.fadeScoped`, `Mix.panScoped` and `Mix.insertScoped` last until the Scope they're made in closes, or until you yield their `stop`. One made in a shot ends at its cut. To end one in a later shot, make it in a Scope that shot closes:
+
+```ts
+import { Effect, Exit, Scope } from "effect"
+import { Film, Mix, Video } from "corte"
+
+const Black = Video.view({ name: "Black", view: (h) => h.group() })
+
+// The music drops out halfway through the first shot and comes back a second into the second.
+export const dropOut = Effect.gen(function* () {
+  const silence = yield* Scope.fork(yield* Effect.scope)
+  yield* Film.shot(
+    Black,
+    Effect.gen(function* () {
+      yield* Effect.sleep("2 seconds")
+      yield* Mix.fadeScoped("music", { to: 0, over: "1 second", release: "2 seconds" }).pipe(Scope.provide(silence))
+      yield* Effect.sleep("2 seconds")
+    }),
+  )
+  yield* Film.shot(
+    Black,
+    Effect.gen(function* () {
+      yield* Effect.sleep("1 second")
+      yield* Scope.close(silence, Exit.void)
+      yield* Effect.sleep("2 seconds")
+    }),
+  )
+})
+```
+
+`"master"` changes every role, the dialogue too: `yield* Mix.insertScoped("master", Mix.lowShelf({ frequency: 120, gain: 2 }))` warms the whole film. An insert on a role filters the role's sum, not each sound, so `Mix.insert("music", Mix.compress(0.5))` compresses the music as one. Inside `Film.nest`, a change acts on the nest's own roles, in its time, wherever the film plays it; each role of a nest goes out through its clip summed, so a filter on `Footage.play(nest, { filters })` takes the nest's music as one too; an insert on the nest's master takes in all its roles together, as the film's does; and its roles stay apart for the film's. A nest played from partway is mixed from its start, so an echo or a reverb rings on into the clip with what came before it. A change that changes nothing, around an effect that takes no time or to the value already in force, is a warning in `corte timeline`, which lists every change with the frames it lasts.
 
 ### Placing a sound in the mix
 
@@ -221,7 +253,7 @@ A sound or a line can go through `filters` before it's mixed, in order, like ins
 | `Mix.width(amount)` | Narrow two channels, 0 to one, or widen them, up to 2 |
 | `Mix.pitch(semitones)`, `Mix.tremolo({ frequency, depth })` | Shift it, or make it waver |
 
-Every number a filter takes, besides a length of time and a loudness, can move as a gain does: an envelope of points from where the sound starts, at its own points by name. A frequency moves by octaves, so a sweep climbs evenly; a value in decibels, an amount or a depth in a straight line. Lengths of time are words, as `"2 seconds"`. A `wet` is how much of what's heard is the effect, at equal power. A sound's own `fadeIn` and `fadeOut` come before its filters, so a `loudness` measures them and a reverb rings past them; `Mix.fade` and the placement's `gain` come after. A nest played faster plays its sounds' filters faster too: their points, lengths and frequencies of times a second.
+Every number a filter takes, besides a length of time and a loudness, can move as a gain does: an envelope of points from where the sound starts, at its own points by name. A frequency moves by octaves, so a sweep climbs evenly; a value in decibels, an amount or a depth in a straight line. Lengths of time are words, as `"2 seconds"`. A `wet` is how much of what's heard is the effect, at equal power. A sound's own `fadeIn` and `fadeOut` come before its filters, so a `loudness` measures them and a reverb rings past them; its `gain` comes after, and a role's changes after its sum. A nest played faster plays its sounds' filters faster too: their points, lengths and frequencies of times a second.
 
 `Futz` is a catalog of ready-made chains: devices (`telephone`, `radio`, `megaphone`, `walkieTalkie`, `stadium`), spaces (`room`, `hall`, `cathedral`, `cave`, `nextRoom`, `underwater`) and characters (`monster`, `chipmunk`, `robot`, `ghost`). Chains combine: `[...Futz.telephone(), ...Futz.hall()]`.
 

@@ -80,16 +80,15 @@ export const cubo = Effect.gen(function* () {
   yield* say("Spot.", { speed: 0.85, gain: 2 })
   yield* Effect.sleep(frames(3))
   const dont = yield* say("Don't.", { speed: 0.85, gain: 2 })
-  // She eats it: the hum stops, and the pampa with it.
+  // She eats it: the hum stops, and the pampa with it, until the cut.
   yield* hum.stop
   const bite = yield* Sound.play(Sounds.bite)
-  yield* Mix.fade("music", { to: 0 })
+  yield* Mix.fadeScoped("music", { to: 0 })
   return { found: hum.start, wide: hum.at("wide"), pov: hum.at("pov"), dont, bite: bite.start }
 })
 
 export const efecto = Effect.gen(function* () {
   const start = yield* Film.now
-  yield* Mix.fade("music", { to: 1 })
   yield* Effect.sleep(frames(48))
   yield* say("Ah.", { speed: 0.8 })
   yield* Effect.sleep(frames(38))
@@ -161,9 +160,7 @@ export const fin = Effect.gen(function* () {
   const lunge = yield* Film.now
   const bite = yield* Sound.play(Sounds.bite, { offset: frames(13) })
   yield* Film.until(bite.start)
-  yield* Mix.fade("music", { to: 0 })
-  // The title, on the beat that comes back.
-  const title = yield* beatComesIn("Fin", start)
-  yield* Mix.fade("music", { to: 1 })
+  // The music out until the title, on the beat that comes back.
+  const title = yield* beatComesIn("Fin", start).pipe(Mix.fade("music", { to: 0 }))
   return { lunge, bite: bite.start, title }
 })

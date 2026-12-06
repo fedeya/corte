@@ -41,7 +41,7 @@ const heard = <E>(program: Effect.Effect<unknown, E, Film.Timeline>, seconds = 2
     )
     const layout = prepared.layout
     if (layout === undefined) return yield* Effect.die("no layout")
-    const audio = mix({ clips: soundtrack(layout, prepared.video.fps), video: prepared.video })
+    const audio = mix({ ...soundtrack(layout, prepared.video.fps), video: prepared.video })
     const at = (second: number) => {
       const index = Math.round(second * sampleRate)
       return [audio[0]?.[index] ?? 0, audio[1]?.[index] ?? 0] as const
@@ -351,7 +351,7 @@ describe("a line's place in the mix", () => {
       ).pipe(Effect.provide(services))
       const layout = prepared.layout
       if (layout === undefined) return yield* Effect.die("no layout")
-      const audio = mix({ clips: soundtrack(layout, prepared.video.fps), video: prepared.video })
+      const audio = mix({ ...soundtrack(layout, prepared.video.fps), video: prepared.video })
       const at = (second: number) => [audio[0]?.[second * sampleRate] ?? 0, audio[1]?.[second * sampleRate] ?? 0]
       // A take is heard as one channel, 3 dB down in the middle: panned right, all of it in the right.
       expect(at(0.75)[0]).toBeCloseTo(0, 6)
@@ -433,7 +433,7 @@ describe("a nest's clip in the mix", () => {
       ).pipe(Effect.provide(services))
       const layout = prepared.layout
       if (layout === undefined) return yield* Effect.die("no layout")
-      const audio = mix({ clips: soundtrack(layout, prepared.video.fps), video: prepared.video })
+      const audio = mix({ ...soundtrack(layout, prepared.video.fps), video: prepared.video })
       const at = (second: number) => [audio[0]?.[second * sampleRate] ?? 0, audio[1]?.[second * sampleRate] ?? 0]
       // Its own half, one channel, then the clip's pan all the way left, by the same law, and the
       // clip's gain falling 20 dB over its first second.
@@ -472,7 +472,7 @@ describe("a nest's clip in the mix", () => {
       ).pipe(Effect.provide(services))
       const layout = prepared.layout
       if (layout === undefined) return yield* Effect.die("no layout")
-      const audio = mix({ clips: soundtrack(layout, prepared.video.fps), video: prepared.video })
+      const audio = mix({ ...soundtrack(layout, prepared.video.fps), video: prepared.video })
       return (second: number) => [
         audio[0]?.[Math.round(second * sampleRate)] ?? 0,
         audio[1]?.[Math.round(second * sampleRate)] ?? 0,
@@ -544,7 +544,7 @@ describe("a nest's clip in the mix", () => {
       ).pipe(Effect.provide(services))
       const layout = prepared.layout
       if (layout === undefined) return yield* Effect.die("no layout")
-      const audio = mix({ clips: soundtrack(layout, prepared.video.fps), video: prepared.video })
+      const audio = mix({ ...soundtrack(layout, prepared.video.fps), video: prepared.video })
       // Halfway through its fade, 30 dB down, as in the nest alone.
       expect(audio[0]?.[Math.round(0.5 * sampleRate)]).toBeCloseTo(middle * 10 ** (-30 / 20), 6)
     }),

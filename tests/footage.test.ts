@@ -397,7 +397,7 @@ describe("Footage", () => {
         [1, undefined],
         [1.5, 1.9],
       ])
-      const lengths = soundtrack(layout, prepared.video.fps).map(
+      const lengths = soundtrack(layout, prepared.video.fps).clips.map(
         ({ channels, sampleRate }) => (channels[0]?.length ?? 0) / sampleRate,
       )
       expect(lengths[0]).toBeCloseTo(1, 2)
@@ -431,7 +431,7 @@ describe("Footage", () => {
       // Placed as a clip played at that rate, to the film's end.
       const rate = 0.1000625
       const sounds = layout.timing.sounds.map((placed) => ({ ...placed, end: layout.timing.end, rate }))
-      const [clip] = soundtrack({ ...layout, timing: { ...layout.timing, sounds } }, prepared.video.fps)
+      const [clip] = soundtrack({ ...layout, timing: { ...layout.timing, sounds } }, prepared.video.fps).clips
       const wav = clip ?? expect.fail("the sound is mixed")
       const loud = wav.channels[0]?.findIndex((value) => value > 0.25) ?? -1
       // Its picture shows the video's 30 s at 30 / rate film seconds: its sound is heard there too,
@@ -817,7 +817,7 @@ describe("Footage", () => {
           Film.shot(
             Black,
             Effect.gen(function* () {
-              yield* Mix.fade("effects", { to: 0 })
+              yield* Mix.fadeScoped("effects", { to: 0 })
               const clip = yield* Footage.play(Demo, { to: "1 second" })
               yield* Film.until(clip.end)
             }),

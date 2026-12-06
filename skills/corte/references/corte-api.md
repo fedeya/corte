@@ -425,8 +425,18 @@ const line = yield* Narrator.say("And the payoff.")         // { start, end }: a
   changed trim desyncs them. Hold the shot for it with `yield* Film.until(clip.end)`, or with
   `yield* clip.ended` when it may be stopped. See "Footage" below.
 - **Roles:** `effects` (the default), `music`, `ambience` and `dialogue`. Music and ambience duck
-  under dialogue. `Mix.fade(role, { to, over })` fades a role's gain from now, to bring the effects
-  down under a line: `yield* Mix.fade("effects", { to: 0.4, over: "0.2 seconds" })`.
+  under dialogue, and every role sums on the `"master"`.
+- **Changes** to a role or the master, as a fader's automation: `Mix.fade(target, { to, over?,
+  easing?, release? })` sets its gain, `Mix.pan(target, { to, … })` its pan, `Mix.insert(target,
+  filters)` puts filters on its sum. Each lasts while the effect piped into it runs:
+  `Narrator.say("…").pipe(Mix.fade("effects", { to: 0.4, over: "0.2 seconds", release: "0.3 seconds" }))`.
+  `yield* Mix.fade(...)` doesn't compile. `Mix.fadeScoped`, `panScoped`, `insertScoped` last until
+  their Scope closes (a shot's: its cut) or their `stop`, and return `{ start, stop }`; to end one in
+  a later shot, make it in `Scope.fork(yield* Effect.scope)` given with `Scope.provide` and close it
+  there. The latest lasting change wins, and `to` is a value, not a share of what's in force; when it
+  ends the value goes back over `release` (words, or `{ over, easing }`) to what's
+  in force. Inserts stack and ring on past their end. A change that changes nothing is a warning;
+  `corte timeline` lists every change with its frames.
 - **Filters** on a sound or a line, in order: the primitives `Mix.highpass(hertz)`,
   `Mix.lowpass(hertz)`, `Mix.eq({ frequency, gain, width })`, `Mix.lowShelf({ frequency, gain })`,
   `Mix.highShelf({ frequency, gain })`, `Mix.drive(amount)`, `Mix.crush({ bits, sampleRate })`,
@@ -439,7 +449,7 @@ const line = yield* Narrator.say("And the payoff.")         // { start, end }: a
   `Mix.lowpass([["start", 400], ["peak", 12_000, "easeIn"]])` opens up to the hit; frequencies
   move by octaves. Lengths of time (`delay`, `tail`, `release`) are words. `wet` is the effect's
   share at equal power. A sound's own fades come before its filters (a `loudness` measures them);
-  `Mix.fade` and `gain` after, as a fader. And **`Futz`**,
+  `gain` after, and a role's changes after its sum. And **`Futz`**,
   a catalog of chains of them, each a function of its options: devices `telephone`, `radio`,
   `megaphone`, `walkieTalkie`, `stadium` (`{ grit }` or `{ tail, wet }`); spaces `room`, `hall`,
   `cathedral`, `cave`, `nextRoom`, `underwater`; characters `monster({ semitones })`, `chipmunk`,
@@ -789,7 +799,7 @@ and a view draws each placement with `h.video.clip`:
 
 ```ts
 const replay = yield* Film.nest("replay", Effect.gen(function* () {
-  yield* Mix.fade("music", { to: 0.3, over: "0.5 seconds" })   // the nest's own music, in its time
+  yield* Mix.fadeScoped("music", { to: 0.3, over: "0.5 seconds" })   // the nest's own music, in its time
   yield* Film.shot(Kick, Effect.sleep("1 second"), { key: "kick" })
   yield* Film.shot(Goal, Effect.sleep("2 seconds"), { key: "goal" })
 }), { size: { width: 960, height: 540 } })
@@ -870,7 +880,7 @@ with `next: "corte doctor"` when something isn't installed.
 | Error | Means |
 |---|---|
 | `LayoutError` with `NoPictureError`, `ShotsOverlapError`, `EmptyShotError`, `DuplicateShotError`, `TransitionTooLongError`, `NothingToTransitionFromError`, `ShotCutShortError`, … | The timeline can't be laid out; fails in `prepare`, before any frame, and says why: a stretch with nothing on screen, two shots at once, a shot that lasts no time, two shots with one key, a shot too short for its transitions, a first shot that enters with one, a shot raced or timed out before it returned its props. `ShotOverrunError`: a shot given an exact `length` whose program ran past it, by how much, and the lines it waited on that ran past; or one still running when the timeline stopped, which never ends |
-| `Film.InvalidValueError`, then `LayoutError` with it | The timeline gave a value a film can't keep: a sound's point it doesn't have, a gain below 0, a trim past the sound, a filter past hearing, a transition over no time, a count of beats below 0, a tempo that isn't one, a sound file the film doesn't declare, a clip's range past its video or a rate outside 0.1 to 10. The operation given it (`Sound.play`, `Sound.loop`, `Footage.play`, `say`, `Mix.fade`, `Tempo.set`, `Tempo.beats`, `Tempo.bars`, `Film.shot`'s options) fails with it, and its message ends with where: the shot and the second. Uncaught, it's the layout's reason. Caught inside the shot's program, with `Effect.catchTag("InvalidValueError", …)`, the film plays on without what was refused, and `corte timeline` warns of it; caught around a shot that it leaves with nothing to draw, it's still the layout's reason. `Tempo.layer` fails to build with one; a shot's value its Schema doesn't encode fails the layout, not the shot. The message says which value and what to change |
+| `Film.InvalidValueError`, then `LayoutError` with it | The timeline gave a value a film can't keep: a sound's point it doesn't have, a gain below 0, a trim past the sound, a filter past hearing, a transition over no time, a count of beats below 0, a tempo that isn't one, a sound file the film doesn't declare, a clip's range past its video or a rate outside 0.1 to 10. The operation given it (`Sound.play`, `Sound.loop`, `Footage.play`, `say`, `Mix.fade`, `Mix.pan`, `Mix.insert`, `Tempo.set`, `Tempo.beats`, `Tempo.bars`, `Film.shot`'s options) fails with it, and its message ends with where: the shot and the second. Uncaught, it's the layout's reason. Caught inside the shot's program, with `Effect.catchTag("InvalidValueError", …)`, the film plays on without what was refused, and `corte timeline` warns of it; caught around a shot that it leaves with nothing to draw, it's still the layout's reason. `Tempo.layer` fails to build with one; a shot's value its Schema doesn't encode fails the layout, not the shot. The message says which value and what to change |
 | `LayoutError` with `DuplicateNameError` | Two different views, sounds or voices share a name: make each once, as a value |
 | `LayoutError` with `WaitsOutsideError`, `WaitsForeverError`, `StuckError`, `TooLongError` | The timeline waited on a file, a request or a promise (in the shot it names: load it in a Layer the composition provides), or on something in the film that never happens (a `Deferred` nothing completes, `Effect.never`), forever, or never let time move, or ran past six hours |
 | `LayoutError` with `UnsaidError` | A voice couldn't say its lines: its model isn't installed, or failed. Its `cause` says what to do |
