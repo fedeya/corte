@@ -5,7 +5,6 @@ import * as Filters from "../internal/filters.ts"
 import * as Vector from "../internal/vector.ts"
 import { FrameIndex } from "../internal/frame.ts"
 import * as SvgPath from "../internal/path-data.ts"
-import * as Png from "../internal/png.ts"
 import type * as Pixels from "../pixels.ts"
 import * as Scene from "../scene.ts"
 import * as Metrics from "../text/metrics.ts"
@@ -2889,8 +2888,8 @@ const resolveWith = <A, E>(scene: Scene.Frame, fonts: Metrics.Fonts, resolver: R
 /**
  * Draws a frame's layers and its pixels from sources, innermost first, for `render` to show. A
  * rasterizer passes `draw`, which draws a frame whose own layers are already drawn as straight
- * RGBA over transparency, `register`, which makes a PNG an image it can draw, under the href it
- * returns, and the composition's declared `sources`. A frame without either costs one walk of its
+ * RGBA over transparency, `register`, which makes straight RGBA an image it can draw, under the
+ * href it returns, and the composition's declared `sources`. A frame without either costs one walk of its
  * tree. A node out of reach, or text without a font, in a layer or an input is named where it is in
  * `scene`.
  *
@@ -2907,7 +2906,7 @@ export const resolveLayers = <E>({
   readonly fonts: Metrics.Fonts
   readonly sources: ReadonlyMap<string, Pixels.Drawer>
   readonly draw: (frame: Scene.Frame, layers: Layers) => Effect.Effect<Uint8Array, E>
-  readonly register: (png: Uint8Array) => Effect.Effect<string, E>
+  readonly register: (pixels: Pixels.Canvas) => Effect.Effect<string, E>
 }): Effect.Effect<Layers, E | MissingAsset | Pixels.SourceError | OutOfReachError | TextWithoutFontError> =>
   resolveWith<Uint8Array, E | MissingAsset | Pixels.SourceError>(scene, fonts, {
     frame: draw,
@@ -2922,7 +2921,7 @@ export const resolveLayers = <E>({
       if (layer.filters !== undefined) {
         Filters.apply({ rgba, width: plan.columns, height: plan.rows, ...plan.corner }, layer.filters)
       }
-      return yield* register(Png.encode({ width: plan.columns, height: plan.rows, rgba }))
+      return yield* register({ width: plan.columns, height: plan.rows, rgba })
     }),
     pixels: Effect.fnUntraced(function* ({ node }, plan, inputs) {
       const source = sources.get(node.source)
@@ -2932,7 +2931,7 @@ export const resolveLayers = <E>({
         inputs.map(({ input: { name, width, height }, drawn }) => [name, { width, height, rgba: drawn }] as const),
       )
       yield* source.fill(canvas, node.params ?? {}, canvases)
-      return yield* register(Png.encode(canvas))
+      return yield* register(canvas)
     }),
   })
 

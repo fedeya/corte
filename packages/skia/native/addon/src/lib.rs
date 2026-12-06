@@ -6,7 +6,7 @@ use std::sync::{Arc, Mutex, RwLock};
 use napi::bindgen_prelude::{AsyncTask, Buffer, Error, Result, Uint8Array};
 use napi::{Env, Task};
 use napi_derive::napi;
-use video_skia::{Assets, Color, Rasterizer};
+use video_skia::{Assets, Color, Picture, Rasterizer};
 
 fn failure(error: anyhow::Error) -> Error {
     Error::from_reason(format!("{error:#}"))
@@ -138,10 +138,21 @@ impl CpuRasterizer {
             .map_err(|_| Error::from_reason("the Skia assets are unusable after a panic"))
     }
 
-    /// Decodes an image frames can show by `href`, such as a video frame.
+    /// Decodes an image frames can show by `href`, such as a video frame. Frames drawing meanwhile
+    /// wait only while it's filed, not while it's decoded.
     #[napi]
     pub fn add_image(&self, href: String, bytes: Uint8Array) -> Result<()> {
-        self.assets()?.add_image(href, &bytes).map_err(failure)
+        let picture = Picture::decode(&href, &bytes).map_err(failure)?;
+        self.assets()?.insert(href, picture);
+        Ok(())
+    }
+
+    /// Straight RGBA frames can show by `href`, such as a layer drawn this frame.
+    #[napi]
+    pub fn add_pixels(&self, href: String, width: u32, height: u32, rgba: Uint8Array) -> Result<()> {
+        let picture = Picture::pixels(&href, width, height, &rgba).map_err(failure)?;
+        self.assets()?.insert(href, picture);
+        Ok(())
     }
 
     #[napi]

@@ -14,6 +14,7 @@ import {
   type RasterOperation,
   Rasterizer,
 } from "@corte/core/Rasterizer"
+import type * as Pixels from "@corte/core/Pixels"
 import type * as Scene from "@corte/core/Scene"
 import * as Svg from "@corte/core/internal/svg"
 
@@ -24,6 +25,7 @@ const decodeMethods = Schema.decodeUnknownEffect(
     rgba: NativeFunction,
     png: NativeFunction,
     addImage: NativeFunction,
+    addPixels: NativeFunction,
     removeImage: NativeFunction,
     close: NativeFunction,
   }),
@@ -200,13 +202,13 @@ const prepare = (binding: Binding, assets: Assets.Loaded) =>
     // frame of its own size, on a surface of that size.
     const draw = (scene: Scene.Frame, call: (native: unknown, svg: string) => unknown) =>
       Effect.gen(function* () {
-        const registered: Array<{ readonly href: string; readonly png: Uint8Array }> = []
+        const registered: Array<{ readonly href: string; readonly pixels: Pixels.Canvas }> = []
         const placed = new Map<unknown, Set<string>>()
         const prepareTarget = (native: unknown) => {
           const held = placed.get(native) ?? new Set<string>()
-          for (const { href, png } of registered) {
+          for (const { href, pixels } of registered) {
             if (held.has(href)) continue
-            Reflect.apply(methods.addImage, native, [href, png])
+            Reflect.apply(methods.addPixels, native, [href, pixels.width, pixels.height, pixels.rgba])
             held.add(href)
           }
           placed.set(native, held)
@@ -223,10 +225,11 @@ const prepare = (binding: Binding, assets: Assets.Loaded) =>
           sources: assets.sources,
           draw: (frame, layers) =>
             drawWith(frame, layers, (native, svg) => Reflect.apply(methods.rgba, native, [svg, false]), prepareTarget),
-          register: (png) =>
+          // Skia takes the pixels as they are: nothing to encode, and nothing to decode.
+          register: (pixels) =>
             Effect.sync(() => {
               const href = `corte:layer:${nextLayer++}`
-              registered.push({ href, png })
+              registered.push({ href, pixels })
               return href
             }),
         }).pipe(
