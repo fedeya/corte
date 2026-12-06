@@ -139,6 +139,7 @@ const Chess = Video.view({
     const caption = frame < jumpFrom - 10 ? "Then I rotate the board." : "Pawn to e4."
     return h.group(
       h.layer
+        .geometry({ width: "fill", height: "fill" })
         .style({ resolution: 1 / 3, sampling: "pixelated", filters: [Scene.Filter.Dither({ palette: [ink, paper] })] })
         .children(
           h.pixels
@@ -154,7 +155,7 @@ const Chess = Video.view({
                 ],
               }),
             )
-            .geometry({ width, height }),
+            .geometry({ width: "fill", height: "fill" }),
           ...trail,
         ),
       // The label follows the pawn, from the point above it the camera sees.
@@ -168,11 +169,17 @@ const Chess = Video.view({
               .style({ fill: ink })
               .children(h.label.style({ fontSize: 28, fill: paper }).children("PAWN TO E4")),
           ]),
+      // The caption, at the bottom middle of the frame, over the board.
       h.group
-        .geometry({ at: { x: width / 2, y: 1010 }, anchor: { x: "center", y: "baseline" } })
-        .overlap({ padding: { x: 26, y: 14 } })
-        .style({ fill: paper, stroke: { color: ink, width: 3 } })
-        .children(h.label.style({ fontSize: 44, fill: ink, textAlign: "center" }).children(caption)),
+        .geometry({ width: "fill", height: "fill" })
+        .overlap({ padding: { bottom: 44 } })
+        .children(
+          h.group
+            .geometry({ align: { x: "center", y: "end" } })
+            .overlap({ padding: { x: 26, y: 14 } })
+            .style({ fill: paper, stroke: { color: ink, width: 3 } })
+            .children(h.label.style({ fontSize: 44, fill: ink }).children(caption)),
+        ),
     )
   },
 })

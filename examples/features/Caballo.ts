@@ -235,6 +235,7 @@ const Caballo = Video.view({
             : "The queen is the Utah teapot, from 1975."
     return h.group(
       h.layer
+        .geometry({ width: "fill", height: "fill" })
         .style({ resolution: 1 / 3, sampling: "pixelated", filters: [Scene.Filter.Dither({ palette: [ink, paper] })] })
         .children(
           h.pixels
@@ -250,17 +251,23 @@ const Caballo = Video.view({
                 ],
               }),
             )
-            .geometry({ width, height }),
+            .geometry({ width: "fill", height: "fill" }),
         ),
       ...trail,
       ...forks,
       ...tag([cow[0], cow[1] + 1, cow[2]], "spot.obj", ease((frame - 14) / 10) * (1 - ease((frame - jumpFrom) / 8))),
       ...tag(at(3, 2, 0.72), "teapot.obj", ease((frame - queenFrom - 30) / 10) * (1 - ease((frame - pourFrom) / 8))),
+      // The caption, at the bottom middle of the frame, over the board.
       h.group
-        .geometry({ at: { x: width / 2, y: 1000 }, anchor: { x: "center", y: "baseline" } })
-        .overlap({ padding: { x: 28, y: 16 } })
-        .style({ fill: paper, stroke: { color: ink, width: 4 } })
-        .children(h.label.style({ fontSize: 46, fill: ink, textAlign: "center" }).children(caption)),
+        .geometry({ width: "fill", height: "fill" })
+        .overlap({ padding: { bottom: 52 } })
+        .children(
+          h.group
+            .geometry({ align: { x: "center", y: "end" } })
+            .overlap({ padding: { x: 28, y: 16 } })
+            .style({ fill: paper, stroke: { color: ink, width: 4 } })
+            .children(h.label.style({ fontSize: 46, fill: ink }).children(caption)),
+        ),
     )
   },
 })
