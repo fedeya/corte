@@ -1,6 +1,8 @@
 import { expect, it } from "@effect/vitest"
+import { existsSync } from "node:fs"
+import { fileURLToPath } from "node:url"
 import { Effect, Schema } from "effect"
-import { Pixels, Scene } from "corte"
+import { Pixels, Rasterizer, Scene, Skia } from "corte"
 import { fonts, resvg, services } from "./support.ts"
 
 // A layer's filters: corte's own and a film's own, run in order on the layer's pixels, each told
@@ -206,6 +208,63 @@ it.effect("gives a filter and a source params of null as null, not as an empty o
       }),
     )
     expect(hexAt(pixels, 60, 40)).toBe("#FFFFFF")
+  }).pipe(Effect.provide(services)),
+)
+
+// A layer that moves by a fraction of a pixel lands on the frame's pixels as it drew, so a pattern
+// of single pixels stays sharp on every frame instead of blurring to gray on some (#207).
+const skiaBuild =
+  process.platform === "darwin" &&
+  process.arch === "arm64" &&
+  existsSync(fileURLToPath(new URL("../packages/skia-darwin-arm64/corte_skia.node", import.meta.url)))
+
+const dithered = (x: number, filters: ReadonlyArray<Scene.Filter>) =>
+  Scene.Frame({
+    ...viewport,
+    root: Scene.Group({
+      children: [
+        Scene.Rect({ at: { x: 0, y: 0 }, width: 120, height: 80, fill: "#FFFFFF" }),
+        Scene.Group({
+          at: { x, y: 0.25 * x },
+          width: 120,
+          height: 80,
+          layer: { filters },
+          children: [Scene.Rect({ at: { x: 10, y: 10 }, width: 80, height: 50, fill: "#808080" })],
+        }),
+      ],
+    }),
+  })
+
+/** The share of the pixels in the middle of the frame that are neither black nor white. */
+const grayShare = (pixels: Uint8Array) => {
+  let gray = 0
+  let all = 0
+  for (let y = 30; y < 50; y++) {
+    for (let x = 40; x < 80; x++) {
+      const at = (y * viewport.width + x) * 4
+      const r = pixels[at] ?? 0
+      all++
+      if (r !== 0 && r !== 255) gray++
+    }
+  }
+  return gray / all
+}
+
+const ditherBW = Scene.Filter.Dither({ palette: ["#000000", "#FFFFFF"], pattern: "bayer4" })
+
+it.effect("keeps a dithered layer sharp at every fraction of a pixel it moves by, on resvg and Skia", () =>
+  Effect.gen(function* () {
+    const reference = yield* resvg(fonts)
+    const canvases = [reference.canvas]
+    if (skiaBuild) {
+      const skia = yield* Rasterizer.Rasterizer.pipe(Effect.provide(Skia.layer))
+      canvases.push(yield* skia.prepare(reference.loaded))
+    }
+    for (const canvas of canvases) {
+      for (const x of [0, 0.25, 0.5, 0.75, 2.5, 27.5, -3.3]) {
+        expect(grayShare(yield* canvas.rgba(dithered(x, [ditherBW]))), `at ${x}`).toBe(0)
+      }
+    }
   }).pipe(Effect.provide(services)),
 )
 

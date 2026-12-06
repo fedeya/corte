@@ -2080,10 +2080,26 @@ const layersIn = (root: Drawn.Group, fonts: Metrics.Fonts): ReadonlyArray<Placem
 const tolerance = 1e-6
 
 /**
+ * How far past a whole frame pixel a layer's grid starts, in its pixels, when its pixels are the
+ * frame's: shown unturned and at their own size, they land on the frame's pixels as drawn, never
+ * resampled, so a pattern of single pixels stays sharp at any position. Otherwise none.
+ */
+const offsetOf = ({ a, b, c, d, e, f }: Affine, resolution: number) => {
+  const same = (value: number, to: number) => Math.abs(value - to) <= tolerance * Math.max(1, Math.abs(to))
+  if (!(same(a, resolution) && same(d, resolution) && same(b, 0) && same(c, 0))) return { x: 0, y: 0 }
+  const past = (value: number) => {
+    const fraction = value - Math.floor(value)
+    return fraction < tolerance || fraction > 1 - tolerance ? 0 : fraction
+  }
+  return { x: past(e), y: past(f) }
+}
+
+/**
  * Where a layer's pixels go: a frame at least as big as the one the layer is in, so a rasterizer
  * draws it on the surface it already has, with the layer's children on a grid of `resolution`
- * pixels a unit. The grid covers what the frame can show of the layer, from the layer's own
- * origin, and `reach` units more on every side, which its filters read.
+ * pixels a unit. The grid covers what the frame can show of the layer, and `reach` units more on
+ * every side, which its filters read. It starts from the layer's own origin, or, for a layer whose
+ * pixels are the frame's, from the frame pixel the origin falls in, so they land on the frame's.
  */
 const planLayer = (
   { node, layer, toFrame }: Extract<Placement, { readonly kind: "layer" }>,
@@ -2122,13 +2138,21 @@ const planLayer = (
     width: width + 2 * Math.ceil(margin * resolution),
     height: height + 2 * Math.ceil(margin * resolution),
   }
-  const grid = (share: number) => ({
-    x: Math.floor(left * share + tolerance),
-    y: Math.floor(top * share + tolerance),
-    columns: Math.max(1, Math.ceil(right * share - tolerance) - Math.floor(left * share + tolerance)),
-    rows: Math.max(1, Math.ceil(bottom * share - tolerance) - Math.floor(top * share + tolerance)),
+  // In the grid's pixels, `offset` from the layer's origin.
+  const grid = (share: number, offset: { readonly x: number; readonly y: number }) => ({
+    x: Math.floor(left * share + offset.x + tolerance),
+    y: Math.floor(top * share + offset.y + tolerance),
+    columns: Math.max(
+      1,
+      Math.ceil(right * share + offset.x - tolerance) - Math.floor(left * share + offset.x + tolerance),
+    ),
+    rows: Math.max(
+      1,
+      Math.ceil(bottom * share + offset.y - tolerance) - Math.floor(top * share + offset.y + tolerance),
+    ),
   })
-  let cells = grid(resolution)
+  let offset = offsetOf(toFrame, resolution)
+  let cells = grid(resolution, offset)
   // A turned layer can need more pixels than the frame has: it gets as many as fit.
   if (cells.columns > surface.width || cells.rows > surface.height) {
     resolution = Math.min(
@@ -2136,8 +2160,11 @@ const planLayer = (
       Math.max(1, surface.width - 1) / (right - left),
       Math.max(1, surface.height - 1) / (bottom - top),
     )
-    cells = grid(resolution)
+    offset = { x: 0, y: 0 }
+    cells = grid(resolution, offset)
   }
+  // Where the layer's origin is in its pixels.
+  const origin = { x: offset.x - cells.x, y: offset.y - cells.y }
   const columns = Math.min(surface.width, cells.columns)
   const rows = Math.min(surface.height, cells.rows)
   // Its pixels hold what the group draws: its box behind its children, in their zIndex order.
@@ -2147,7 +2174,7 @@ const planLayer = (
       width: surface.width,
       height: surface.height,
       root: Drawn.Group({
-        translate: { x: -cells.x, y: -cells.y },
+        translate: origin,
         transform: { scale: resolution },
         ...(backdrop === undefined ? {} : { backdrop }),
         ...(order === undefined ? {} : { order }),
@@ -2159,14 +2186,19 @@ const planLayer = (
     /** Where the layer's box is in its pixels, which its filters are measured on. */
     placement: {
       box: {
-        left: -cells.x,
-        top: -cells.y,
+        left: origin.x,
+        top: origin.y,
         width: (node.size?.width ?? 0) * resolution,
         height: (node.size?.height ?? 0) * resolution,
       },
       scale: resolution,
     },
-    place: { x: cells.x / resolution, y: cells.y / resolution, width: columns / resolution, height: rows / resolution },
+    place: {
+      x: -origin.x / resolution,
+      y: -origin.y / resolution,
+      width: columns / resolution,
+      height: rows / resolution,
+    },
   }
 }
 

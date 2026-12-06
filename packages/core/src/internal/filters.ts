@@ -97,8 +97,10 @@ const lightAt = (rgba: Uint8Array, at: number) =>
   ((rgba[at] ?? 0) * 0.2126 + (rgba[at + 1] ?? 0) * 0.7152 + (rgba[at + 2] ?? 0) * 0.0722) / 255
 
 // The grid cells of a canvas's top-left pixel, counted from the layer's origin: patterns hold
-// still as the view moves.
-const cornerOf = ({ box }: Pixels.Placed) => ({ column: -box.left, row: -box.top })
+// still as the view moves. A layer whose pixels land on the frame's starts its grid at the frame
+// pixel its origin falls in, less than one of them before it: its patterns move with it in whole
+// pixels.
+const cornerOf = ({ box }: Pixels.Placed) => ({ column: Math.round(-box.left), row: Math.round(-box.top) })
 
 const dither: Pixels.FilterDraw<typeof DitherParams.Type> = (canvas, { palette, pattern = "bayer4", bias = 0 }) => {
   const { rgba, width, height } = canvas
