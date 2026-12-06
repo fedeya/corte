@@ -131,7 +131,8 @@ const followed = (ramps: ReadonlyArray<Ramp>, scale: Scale) => {
     if (ramp === undefined) continue
     if (at !== moment) {
       moment = at
-      before = value(at)
+      // As it's heard: an easing that overshoots goes past the range only on the way, never out loud.
+      before = into(back(value(at)))
     }
     if (starts) {
       const heard = before

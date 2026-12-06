@@ -713,3 +713,16 @@ describe("a nest's inserts, as the film's", () => {
     }),
   )
 })
+
+describe("a change after one that overshoots", () => {
+  it("ramps from what's heard, inside the range", () => {
+    const { curve } = curveOf(
+      [
+        { start: 0, end: 5, to: 1, over: 1, easing: "backOut", release: 0 },
+        { start: 0.6, end: 5, to: 0, over: 1, release: 0 },
+      ],
+      panScale,
+    )
+    expect(curve?.(0.7)).toBeCloseTo(0.9, 6)
+  })
+})
