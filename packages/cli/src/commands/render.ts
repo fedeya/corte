@@ -22,6 +22,7 @@ import { again, answering, flagValue } from "../terminal/report.ts"
 import type * as Shown from "../terminal/shown.ts"
 import * as Monitor from "../terminal/monitor.ts"
 import * as Contents from "../reading/contents.ts"
+import * as Bitrate from "../reading/bitrate.ts"
 import * as Findings from "../reading/findings.ts"
 import * as Position from "../reading/position.ts"
 import * as CliMeasure from "../measure.ts"
@@ -94,8 +95,14 @@ const spentOf = (
   prepared: ReadonlyArray<CliMeasure.Part>,
   drawn: ReadonlyMap<number, Contents.Contents>,
   found: ReadonlyArray<Findings.Finding>,
+  weights: ReadonlyArray<Bitrate.Weight> | undefined,
 ) => {
-  const scenes = shots
+  // Each shot with what its frames weigh in the file, when the file could be read back.
+  const weighed = shots.map((shot, index) => {
+    const weight = weights?.[index]
+    return weight === undefined ? shot : { ...shot, kbps: weight.kbps, bytes: weight.bytes }
+  })
+  const scenes = weighed
     .filter((shot) => shot.frames > 0)
     .map((shot) => ({
       name: shot.name,
@@ -111,6 +118,7 @@ const spentOf = (
       coresBusy: rounded(shot.waitMs > 0 ? shot.cpuMs / shot.waitMs : 0, 2),
       rssMiB: Math.round(shot.rssMiB),
       parts: measurable(shot.parts, shot.frames).map((part) => partJson(part, "msPerFrame", shot.frames)),
+      ...("kbps" in shot ? { bitrateKbps: Math.round(shot.kbps), bytes: shot.bytes } : {}),
     }))
   const slowestFrames = slowest.map((frame) => {
     const contents = drawn.get(frame.frame)
@@ -133,7 +141,7 @@ const spentOf = (
         const scene = scenes[index]
         if (scene === undefined) return ""
         const made = partsLine(shot.parts, shot.frames, 3)
-        return `${scene.name.padEnd(width)}  ${scene.frames} frames · ${scene.fps} fps · scene ${scene.sceneMsPerFrame}ms + raster ${scene.rasterMsPerFrame}ms a frame${made === "" ? "" : ` (${made})`} · ${scene.coresBusy} cores busy · ${scene.rssMiB} MiB`
+        return `${scene.name.padEnd(width)}  ${scene.frames} frames · ${scene.fps} fps · scene ${scene.sceneMsPerFrame}ms + raster ${scene.rasterMsPerFrame}ms a frame${made === "" ? "" : ` (${made})`} · ${scene.coresBusy} cores busy · ${scene.rssMiB} MiB${scene.bitrateKbps === undefined ? "" : ` · ${Screen.bitrate(scene.bitrateKbps)}`}`
       }),
     ...found.map((finding) => `▲ ${finding.message}${finding.next === undefined ? "" : `\n  → ${finding.next}`}`),
     ...slowest.map((frame, index) => {
@@ -151,9 +159,17 @@ const spentOf = (
       findings: found,
     },
     lines,
-    card: { spent: shots, slowest, parts, prepareParts: prepared, findings: found },
+    card: { spent: weighed, slowest, parts, prepareParts: prepared, findings: found },
   }
 }
+
+/** What each shot weighs in the written file, read back from it; nothing when it can't be. */
+const weightsOf = (output: string, render: Screen.Render) =>
+  Bitrate.frameBytes(output).pipe(
+    Effect.map((bytes) =>
+      bytes === undefined ? undefined : Bitrate.perShot(bytes, render.shots, render.count, render.fps),
+    ),
+  )
 
 // A frame that takes longer than this a run isn't measured alone: three runs would add too much.
 const tooLongToMeasure = 10_000
@@ -409,7 +425,13 @@ const inProcesses = Effect.fnUntraced(function* ({
     render,
     alone,
   })
-  const spent = spentOf(breakdown, prepareParts, yield* contentsOf(prepared, breakdown), found)
+  const spent = spentOf(
+    breakdown,
+    prepareParts,
+    yield* contentsOf(prepared, breakdown),
+    found,
+    yield* weightsOf(output, render),
+  )
   const cpu = { ms: cpuMs, cores: yield* coresHere }
   yield* answer(
     {
@@ -652,11 +674,12 @@ export const render = Command.make(
       // render's, before anything is drawn again to report on it.
       const onThreads = new Map(yield* SourceThreads.Drawn)
       const breakdown = Screen.breakdown(render)
-      // A part of a render in processes leaves measuring to the render that joins the parts.
-      const alone =
-        (yield* Monitor.detect).mode === "part"
-          ? undefined
-          : yield* Monitor.spinning("measuring the slowest frame alone", aloneOf(prepared, breakdown))
+      // A part of a render in processes leaves measuring a frame alone and weighing the file to the
+      // render that joins the parts.
+      const part = (yield* Monitor.detect).mode === "part"
+      const alone = part
+        ? undefined
+        : yield* Monitor.spinning("measuring the slowest frame alone", aloneOf(prepared, breakdown))
       const found = Findings.findings({
         ...(yield* commandsOf(composition, yield* coresHere)),
         processes: 1,
@@ -669,7 +692,13 @@ export const render = Command.make(
         render,
         alone,
       })
-      const spent = spentOf(breakdown, measured.prepared(), yield* contentsOf(prepared, breakdown), found)
+      const spent = spentOf(
+        breakdown,
+        measured.prepared(),
+        yield* contentsOf(prepared, breakdown),
+        found,
+        part ? undefined : yield* weightsOf(output, render),
+      )
       yield* answer(
         {
           output,

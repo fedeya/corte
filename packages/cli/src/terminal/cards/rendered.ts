@@ -123,10 +123,12 @@ const shotRows = <M>(h: Tui.H<M>, facts: Rendered, across: number) => {
     Math.max(...shots.map((shot) => Screen.characters(shot.name).length)),
     Math.max(6, Math.min(24, Math.floor((across - 8) / 3))),
   )
-  // ` 12.3 fps  320ms a frame  1.0 cores` after the bar, ` a frame` and the cores where there's room.
+  // ` 12.3 fps  320ms a frame  1.0 cores  4.1 Mb/s` after the bar, ` a frame`, the cores and the
+  // bitrate where there's room.
   const said = across >= 72 ? " a frame" : ""
   const busy = across >= 100
-  const tail = 16 + said.length + (busy ? 12 : 0)
+  const weighed = across >= 116 && shots.some((shot) => shot.kbps !== undefined)
+  const tail = 16 + said.length + (busy ? 12 : 0) + (weighed ? 12 : 0)
   const span = Math.min(32, across - 8 - named - 2 - tail)
   const rows = shots.slice(0, shownShots).map((shot, index) => {
     const fps = shot.waitMs > 0 ? (shot.frames / shot.waitMs) * 1000 : 0
@@ -150,6 +152,7 @@ const shotRows = <M>(h: Tui.H<M>, facts: Rendered, across: number) => {
       ...(busy
         ? [Tui.value(h, (shot.waitMs > 0 ? shot.cpuMs / shot.waitMs : 0).toFixed(1).padStart(6)), Tui.dim(h, " cores")]
         : []),
+      ...(weighed && shot.kbps !== undefined ? [Tui.value(h, Screen.bitrate(shot.kbps).padStart(12))] : []),
     )
   })
   const more = shots.length - shownShots

@@ -199,6 +199,9 @@ export const timecode = (frame: number, fps: number) => {
 }
 
 export const mebibytes = (value: number) => `${value.toFixed(0)} MiB`
+/** A bitrate given in kilobits a second, as `850 kb/s` or `12.4 Mb/s`. */
+export const bitrate = (kbps: number) =>
+  kbps >= 1000 ? `${(kbps / 1000).toFixed(kbps >= 10_000 ? 0 : 1)} Mb/s` : `${Math.round(kbps)} kb/s`
 export const bytes = (value: number) =>
   value >= 1e9
     ? `${(value / 1e9).toFixed(2)} GB`

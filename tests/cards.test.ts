@@ -243,6 +243,7 @@ const cards: ReadonlyArray<Cards.Shown> = [
         cpuMs: 4400,
         rssMiB: 900,
         parts: [],
+        kbps: 850,
       },
       {
         name: "Falling with a name too long for a narrow card",
@@ -254,6 +255,7 @@ const cards: ReadonlyArray<Cards.Shown> = [
         cpuMs: 20_000,
         rssMiB: 3037,
         parts: [{ kind: "source", name: "Rain", ms: 14_000 }],
+        kbps: 4100,
       },
     ],
     slowest: [
@@ -375,8 +377,9 @@ describe("a command's card", () => {
       if (rendered === undefined) return expect.unreachable()
       const text = (yield* drawn(rendered, 120)).join("\n")
       // 100 frames in 4 s, each 20 ms of work; 140 in 20 s, each about 152 ms.
-      expect(text).toMatch(/shots +Title +█+ +25 fps +20ms a frame +1\.1 cores/)
-      expect(text).toMatch(/Falling.* +7\.0 fps +152ms a frame +1\.0 cores/)
+      // And what each weighs in the file: the rain takes many more bits than the title.
+      expect(text).toMatch(/shots +Title +█+ +25 fps +20ms a frame +1\.1 cores +850 kb\/s/)
+      expect(text).toMatch(/Falling.* +7\.0 fps +152ms a frame +1\.0 cores +4\.1 Mb\/s/)
       // The CPU all of it took: 107.6 s in 26.9 s keeps four cores busy.
       expect(text).toMatch(/cpu +1m 47s · 4\.0 of 16 cores busy/)
       // What a frame was made of, over 240 frames, and what preparing was.
