@@ -383,6 +383,8 @@ export const render = Command.make(
                   ),
               ),
               Stream.run(Movie.sink(prepared, { ...selection, output, audio: !silent })),
+              // The encoder takes as many threads as frames are in flight: this process's share of the cores.
+              Effect.provideService(MovieInternal.FramesInFlight, parallel),
             ),
           )
         }),

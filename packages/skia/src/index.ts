@@ -1,6 +1,6 @@
 import * as Effect from "effect/Effect"
 import * as Layer from "effect/Layer"
-import * as Path from "effect/Path"
+import type * as Path from "effect/Path"
 import * as Predicate from "effect/Predicate"
 import * as Schema from "effect/Schema"
 import type * as Assets from "@corte/core/Assets"
@@ -16,6 +16,7 @@ import {
 } from "@corte/core/Rasterizer"
 import type * as Pixels from "@corte/core/Pixels"
 import type * as Scene from "@corte/core/Scene"
+import * as Native from "@corte/core/internal/native"
 import * as Svg from "@corte/core/internal/svg"
 
 const NativeFunction = Schema.declare(Predicate.isFunction)
@@ -34,32 +35,20 @@ const decodeBytes = Schema.decodeUnknownEffect(Schema.Uint8Array)
 
 const skiaError = (reason: RasterError["reason"]) => new RasterError({ backend: "skia-cpu", reason })
 
-/** What a native addon fills in as it loads. */
-interface NativeModule {
-  exports: unknown
-}
-
-// The addon ships in a per-platform package, such as corte-skia-darwin-arm64, which corte lists as
-// an optional dependency: package managers install only the one that fits the machine.
+// The addon opens once a process, through the one opener corte's native modules have: the encoder
+// uses it too.
 const load = Effect.fn("Skia.load")(function* () {
-  const platform = yield* Effect.sync(() => `${process.platform}-${process.arch}`)
-  const href = yield* Effect.try({
-    try: () => import.meta.resolve(`corte-skia-${platform}/corte_skia.node`),
-    catch: (cause) => skiaError(new BackendNotInstalledError({ platform, cause })),
-  })
-  const path = yield* Path.Path
-  const binary = yield* path
-    .fromFileUrl(new URL(href))
-    .pipe(Effect.mapError((cause) => skiaError(new BackendLoadError({ platform, path: href, cause }))))
-  const exports = yield* Effect.try({
-    try: (): unknown => {
-      const module: NativeModule = { exports: {} }
-      process.dlopen(module, binary)
-      return module.exports
-    },
-    catch: (cause) => skiaError(new BackendLoadError({ platform, path: binary, cause })),
-  })
-  const outdated = (cause: unknown) => skiaError(new BackendLoadError({ platform, path: binary, cause }))
+  const { exports, path } = yield* Native.open("corte-skia").pipe(
+    Effect.mapError((cause) =>
+      skiaError(
+        cause._tag === "NativeNotInstalledError"
+          ? new BackendNotInstalledError({ platform: cause.platform, cause: cause.cause })
+          : new BackendLoadError({ platform: cause.platform, path: cause.path, cause: cause.cause }),
+      ),
+    ),
+  )
+  const outdated = (cause: unknown) =>
+    skiaError(new BackendLoadError({ platform: `${process.platform}-${process.arch}`, path, cause }))
   const { CpuRasterizer } = yield* decodeBinding(exports).pipe(Effect.mapError(outdated))
   const methods = yield* decodeMethods(CpuRasterizer.prototype).pipe(Effect.mapError(outdated))
   return { CpuRasterizer, methods }
