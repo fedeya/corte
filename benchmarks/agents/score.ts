@@ -4,17 +4,22 @@ import { ChildProcess, ChildProcessSpawner } from "effect/process"
 import { checkVideo, type Report } from "./check.ts"
 import { Brief } from "./spec.ts"
 
-// Scores every run in a directory of runs named <arm>-<brief>-<session>: each film against its
-// brief, the renders each session ran, what the sessions cost, and what the revision changed in the
-// sources. Usage comes from the harness that ran the sessions, as JSON keyed by run and phase.
+// Scores planned runs named <arm>-<brief>-<session>: each film against its brief, the renders each
+// session ran, what the sessions cost, and what the revision changed. Usage comes from the harness
+// that ran the sessions, as JSON keyed by run and phase.
 //
-//   bun benchmarks/agents/score.ts runs/ usage.json > results.json
+//   bun benchmarks/agents/score.ts runs/ usage.json planned.json > results.json
 
 const Usage = Schema.Record(
   Schema.String,
   Schema.Struct({ tokens: Schema.Finite, toolUses: Schema.Finite, ms: Schema.Finite }),
 )
 const UsageFile = Schema.fromJsonString(Usage)
+
+const runName = /^[a-z]+-(dialogue|beat|footage)-\d+$/
+const PlannedRuns = Schema.fromJsonString(
+  Schema.Array(Schema.String.check(Schema.isPattern(runName))).check(Schema.isMinLength(1), Schema.isUnique()),
+)
 
 /** What a revision changed in the sources: lines, and lines with a number in them, added or removed. */
 interface Diff {
@@ -49,6 +54,22 @@ const scoreRun = Effect.fn("AgentPilot.scoreRun")(function* (runs: string, name:
   const run = path.join(runs, name)
   const [arm = "", briefName = "", session = ""] = name.split("-")
   const brief = yield* Schema.decodeUnknownEffect(Brief)(briefName)
+  const identity = { run: name, arm, brief, session: Number(session) }
+  if (!(yield* fs.exists(run))) {
+    return {
+      ...identity,
+      missing: true,
+      initial: {
+        passed: false,
+        failures: 1,
+        failed: [],
+        passing: [],
+        renders: 0,
+        error: `No run directory at ${run}`,
+        ...usage[`${name}:initial`],
+      },
+    }
+  }
   const git = (...args: ReadonlyArray<string>) =>
     spawner.string(ChildProcess.make("git", [...args], { cwd: run })).pipe(Effect.orElseSucceed(() => ""))
   // When the revision was asked for: renders before it belong to the first session.
@@ -77,10 +98,7 @@ const scoreRun = Effect.fn("AgentPilot.scoreRun")(function* (runs: string, name:
   // intended for the index, they show in the diff, ignored files aside.
   if (revised) yield* git("add", "--intent-to-add", "--all", "--", ".")
   return {
-    run: name,
-    arm,
-    brief,
-    session: Number(session),
+    ...identity,
     initial: { ...initial, renders: log.filter((time) => time < asked).length, ...usage[`${name}:initial`] },
     ...(revision !== undefined
       ? {
@@ -113,14 +131,17 @@ const scoreRun = Effect.fn("AgentPilot.scoreRun")(function* (runs: string, name:
 })
 
 if (import.meta.main) {
-  const [runs = "", usageFile] = process.argv.slice(2)
+  const [runs = "", usageFile, plannedFile] = process.argv.slice(2)
   Effect.gen(function* () {
     const fs = yield* FileSystem.FileSystem
     const usage =
       usageFile === undefined ? {} : yield* Schema.decodeEffect(UsageFile)(yield* fs.readFileString(usageFile))
-    const names = (yield* fs.readDirectory(runs))
-      .filter((name) => /^[a-z]+-(dialogue|beat|footage)-\d+$/.test(name))
-      .sort()
+    // Historical runs may have no manifest. A planned run that never made it through setup still
+    // belongs in the denominator; do not reconstruct a new plan from directories that exist.
+    const names =
+      plannedFile === undefined
+        ? (yield* fs.readDirectory(runs)).filter((name) => runName.test(name)).sort()
+        : yield* Schema.decodeEffect(PlannedRuns)(yield* fs.readFileString(plannedFile))
     const results = []
     for (const name of names) results.push(yield* scoreRun(runs, name, usage))
     yield* Console.log(JSON.stringify(results, null, 2))

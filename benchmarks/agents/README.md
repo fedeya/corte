@@ -25,7 +25,8 @@ whose sound is three frames late or whose picture is taken a tenth of a second a
 ## Running a pilot
 
 From the repository's root, for each arm, brief and session, with `RUNS` a directory outside the
-repository:
+repository. Before starting, save the full list of planned run names in `planned.json`, for example
+`["corte-dialogue-1", "fframes-dialogue-1", "hyperframes-dialogue-1"]`.
 
 ```sh
 RUNS=$(mktemp -d)/pilot-runs
@@ -33,13 +34,23 @@ benchmarks/agents/setup.sh corte dialogue "$RUNS/corte-dialogue-1"
 # a fresh agent session, given the initial prompt in prompt.md
 benchmarks/agents/revise.sh dialogue "$RUNS/corte-dialogue-1"
 # another fresh session, given the revision prompt
-bun benchmarks/agents/score.ts "$RUNS" usage.json > results.json
+bun benchmarks/agents/score.ts "$RUNS" usage.json planned.json > results.json
 ```
 
-The arms are `corte`, `remotion` and `revideo`. Name runs `<arm>-<brief>-<session>`: `score.ts`
-reads the arm and the brief from the name. Usage is what the harness that ran the sessions
+The arms are `corte`, `fframes`, `hyperframes`, `remotion`, `revideo` and `general`.
+`general` has the same local general-purpose tools but no video composition framework or
+video-authoring skill. It does not stand in for the free-choice arm in #61.
+
+Start timing the agent after setup. For `fframes`, setup builds the generated Rust scaffold in
+release mode; its later `./render` calls include any rebuild needed for changes to the film.
+For `hyperframes`, setup installs the pinned CLI and gets its browser ready. Keep the generated
+dependency locks with the run so the initial setup can be identified.
+
+Name runs `<arm>-<brief>-<session>`: `score.ts` reads the arm and the brief from the name. It follows
+the planned list, including a failing row for each project that is missing. For older runs without
+a plan it can still discover the projects on disk. Usage is what the harness that ran the sessions
 reports, as JSON keyed by `<run>:initial` and `<run>:revision`, each with `tokens`, `toolUses` and
-`ms`.
+`ms`. Use `{}` when usage is unavailable.
 
 Runs sit outside the repository, a worktree's included: inside it, an agent finds the repository's
 own skills by walking up from its project, as opencode found `.claude/skills/corte`. To keep a run,
@@ -47,7 +58,7 @@ open a pull request against the [`bench` branch](https://github.com/fedeya/corte
 folder named for its day and what it measured: its `README.md`, `results.json`, usage, and what each
 session wrote as patches, as the runs there do.
 
-What's held fixed: the model, the prompt, the brief and its sounds, and each tool at a pinned
-version with its docs at a pinned commit (see `setup.sh`). What's measured: whether the film passes,
-renders, tokens, tool uses and time, and for a revision, the lines it changed, the lines with a
-number in them, and anything that passed before and fails after.
+What's held fixed: the model, the prompt, the brief and its sounds, and each framework at a pinned
+version with its supplied docs (see `setup.sh`). What's measured: whether the film passes, renders,
+tokens, tool uses and time, and for a revision, the lines it changed, the lines with a number in
+them, and anything that passed before and fails after.

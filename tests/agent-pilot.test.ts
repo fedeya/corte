@@ -1,5 +1,6 @@
 import { describe, expect, it } from "@effect/vitest"
 import { Effect, FileSystem, Path } from "effect"
+import { ChildProcess, ChildProcessSpawner } from "effect/process"
 import { checkVideo } from "../benchmarks/agents/check.ts"
 import { type Faults, writeReference } from "../benchmarks/agents/fixtures.ts"
 import { specOf } from "../benchmarks/agents/spec.ts"
@@ -100,5 +101,37 @@ describe("the agent pilot's checker", () => {
         expect(yield* failed("footage", "picture ahead", { pictureAhead: 0.1 })).toEqual(["footage 1 picture"])
       }).pipe(Effect.scoped, Effect.provide(services)),
     240_000,
+  )
+})
+
+describe("the agent pilot's scorer", () => {
+  it.effect("scores the plan in order, including missing runs and excluding unplanned runs", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem
+      const path = yield* Path.Path
+      const spawner = yield* ChildProcessSpawner.ChildProcessSpawner
+      const runs = yield* fs.makeTempDirectoryScoped()
+      const usage = path.join(runs, "usage.json")
+      const planned = path.join(runs, "planned.json")
+      const delivered = path.join(runs, "corte-dialogue-1", "out")
+      yield* fs.makeDirectory(delivered, { recursive: true })
+      yield* writeReference("dialogue", "initial", path.join(delivered, "film.mp4"))
+      yield* fs.makeDirectory(path.join(runs, "remotion-dialogue-1"))
+      yield* fs.writeFileString(usage, "{}")
+      yield* fs.writeFileString(planned, JSON.stringify(["fframes-dialogue-1", "corte-dialogue-1"]))
+
+      const stdout = yield* spawner.string(
+        ChildProcess.make("bun", ["benchmarks/agents/score.ts", runs, usage, planned]),
+      )
+      const results: unknown = JSON.parse(stdout)
+      expect(results).toEqual([
+        expect.objectContaining({
+          run: "fframes-dialogue-1",
+          missing: true,
+          initial: expect.objectContaining({ passed: false, renders: 0 }),
+        }),
+        expect.objectContaining({ run: "corte-dialogue-1", initial: expect.objectContaining({ passed: true }) }),
+      ])
+    }).pipe(Effect.scoped, Effect.provide(services)),
   )
 })
