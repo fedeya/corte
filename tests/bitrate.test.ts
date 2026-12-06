@@ -71,6 +71,32 @@ describe("what each shot weighs in the file", () => {
     }).pipe(Effect.scoped, Effect.provide(BunServices.layer)),
   )
 
+  it.effect("weighs nothing of a WebM with alpha, whose alpha ffprobe can't weigh", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem
+      const file = yield* fs.makeTempFileScoped({ suffix: ".webm" })
+      const spawner = yield* ChildProcessSpawner.ChildProcessSpawner
+      // As corte writes a WebM: VP9 with its alpha beside each frame.
+      yield* spawner.exitCode(
+        ChildProcess.make("ffmpeg", [
+          "-v",
+          "error",
+          "-y",
+          "-f",
+          "lavfi",
+          "-i",
+          "testsrc2=size=64x36:rate=12:duration=1,format=yuva420p",
+          "-c:v",
+          "libvpx-vp9",
+          "-pix_fmt",
+          "yuva420p",
+          file,
+        ]),
+      )
+      expect(yield* Bitrate.frameBytes(file)).toBeUndefined()
+    }).pipe(Effect.scoped, Effect.provide(BunServices.layer)),
+  )
+
   it.effect("reads nothing from a file that isn't a movie", () =>
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem

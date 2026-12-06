@@ -9,13 +9,26 @@ import * as Schema from "effect/Schema"
 
 // ffprobe's packets of the picture: each one a frame, its time in the stream's units and its size.
 const Packets = Schema.Struct({
-  packets: Schema.Array(Schema.Struct({ pts: Schema.optionalKey(Schema.Finite), size: Schema.FiniteFromString })),
+  packets: Schema.Array(
+    Schema.Struct({
+      pts: Schema.optionalKey(Schema.Finite),
+      size: Schema.FiniteFromString,
+      side_data_list: Schema.optionalKey(
+        Schema.Array(Schema.Struct({ side_data_type: Schema.optionalKey(Schema.String) })),
+      ),
+    }),
+  ),
 })
+
+// A WebM's alpha travels beside each frame as Matroska's BlockAdditional, which ffprobe names but
+// doesn't weigh: a frame's `size` is its colour alone.
+const unweighed = "Matroska BlockAdditional"
 const decodePackets = Schema.decodeUnknownEffect(Schema.fromJsonString(Packets))
 
 /**
  * The size in bytes of each frame of `file`'s picture, in the order they show; nothing when the
- * file can't be read so, as without ffprobe.
+ * file can't be read so, as without ffprobe, or when its frames carry what ffprobe can't weigh, as
+ * a WebM's alpha.
  */
 export const frameBytes = (file: string) =>
   Effect.gen(function* () {
@@ -27,13 +40,16 @@ export const frameBytes = (file: string) =>
         "-select_streams",
         "v:0",
         "-show_entries",
-        "packet=pts,size",
+        "packet=pts,size:packet_side_data=side_data_type",
         "-of",
         "json",
         file,
       ]),
     )
     const { packets } = yield* decodePackets(json)
+    if (packets.some((packet) => packet.side_data_list?.some((each) => each.side_data_type === unweighed))) {
+      return undefined
+    }
     // Packets come in decoding order; a frame's place in the film is its place in showing order.
     return [...packets].sort((a, b) => (a.pts ?? 0) - (b.pts ?? 0)).map((packet) => packet.size)
   }).pipe(Effect.orElseSucceed(() => undefined))
