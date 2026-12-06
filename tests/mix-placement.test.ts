@@ -334,6 +334,11 @@ const steadyVoice: Speech.Voice.Implementation = {
     ),
 }
 
+// A voice whose every take is two seconds of silence, longer than any guess of a short line.
+const longVoice: Speech.Voice.Implementation = {
+  speak: (lines) => Effect.sync(() => lines.map(() => stereoPcm16(24_000, 48_000).bytes)),
+}
+
 describe("a line's place in the mix", () => {
   it.effect("pans a line and fades it in, as a sound", () =>
     Effect.gen(function* () {
@@ -352,6 +357,26 @@ describe("a line's place in the mix", () => {
       expect(at(0.75)[0]).toBeCloseTo(0, 6)
       expect(at(0.75)[1]).toBeCloseTo(8192 / 32_767, 3)
       expect(at(0.25)[1]).toBeCloseTo((8192 / 32_767) * 10 ** (-30 / 20), 3)
+    }),
+  )
+
+  it.effect("checks a line's points against its take, not the guess before it", () =>
+    Effect.gen(function* () {
+      // Guessed shorter than a second, "Hi" is said over two: its end comes after its point at 1 s.
+      const layout = yield* Film.layout(
+        Film.shot(
+          Black,
+          Caller.say("Hi", {
+            gain: [
+              ["0 seconds", 0],
+              ["1 second", 1],
+              ["end", 0],
+            ],
+          }),
+        ),
+      ).pipe(Effect.provide(Layer.merge(Caller.toLayer(longVoice), services)))
+      const gain = layout.timing.lines[0]?.gain
+      expect(typeof gain === "number" ? gain : gain?.map(([time]) => Duration.toSeconds(time))).toEqual([0, 1, 2])
     }),
   )
 
@@ -476,6 +501,52 @@ describe("a nest's clip in the mix", () => {
       // Halfway through its fade, 30 dB down, and silent past it.
       expect(at(0.0)[0]).toBeCloseTo(middle * 10 ** (-30 / 20), 4)
       expect(at(0.3)[0]).toBe(0)
+    }),
+  )
+
+  it.effect("fades a clip of a nest inside another by that one's end, wherever the film plays it", () =>
+    Effect.gen(function* () {
+      const prepared = yield* Composition.prepare(
+        Film.composition({
+          video,
+          timeline: () =>
+            Effect.gen(function* () {
+              const inner = yield* Film.nest(
+                "inner",
+                Film.shot(Black, Effect.andThen(Sound.play(steady("hum")), Effect.sleep("2 seconds"))),
+                { size: { width: 20, height: 20 } },
+              )
+              // A second long: the inner clip, two, is cut at its end, and fades out by it.
+              const outer = yield* Film.nest(
+                "outer",
+                Film.shot(
+                  Show,
+                  Effect.gen(function* () {
+                    const clip = yield* Footage.play(inner, { fadeOut: "1 second" })
+                    yield* Effect.sleep("1 second")
+                    return { clip }
+                  }),
+                ),
+                { size: { width: 20, height: 20 } },
+              )
+              yield* Film.shot(
+                Show,
+                Effect.gen(function* () {
+                  const clip = yield* Footage.play(outer)
+                  yield* Film.until(clip.end)
+                  return { clip }
+                }),
+              )
+              yield* Film.shot(Black, Effect.sleep("1 second"))
+            }),
+        }),
+        undefined,
+      ).pipe(Effect.provide(services))
+      const layout = prepared.layout
+      if (layout === undefined) return yield* Effect.die("no layout")
+      const audio = mix({ clips: soundtrack(layout, prepared.video.fps), video: prepared.video })
+      // Halfway through its fade, 30 dB down, as in the nest alone.
+      expect(audio[0]?.[Math.round(0.5 * sampleRate)]).toBeCloseTo(middle * 10 ** (-30 / 20), 6)
     }),
   )
 

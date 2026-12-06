@@ -710,7 +710,10 @@ export const placedSounds = (recorder: Recorder) => {
         ...(outer.fadeOut === undefined ? {} : { fadeOut: shorter(outer.fadeOut) }),
         ...(outer.origin === undefined ? {} : { origin: mapped(outer.origin) }),
         ...(outer.ringsTo === undefined ? {} : { ringsTo: mapped(outer.ringsTo) }),
-        ...(outer.fadesBy === undefined ? {} : { fadesBy: mapped(outer.fadesBy) }),
+        // Its fade out ends where it did in this nest: by the nest's end at the latest.
+        ...(outer.fadeOut === undefined
+          ? {}
+          : { fadesBy: mapped(Moment.min(outer.fadesBy ?? outer.ringsTo ?? outer.end, nest.timing.end)) }),
       }))
       return {
         gain: scaled(heard.gain, by),

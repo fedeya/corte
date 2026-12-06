@@ -158,6 +158,39 @@ export const resolve = (
   return [[first[0], first[1]], ...rest]
 }
 
+/**
+ * Where a point named `name` may be so that each of `levels` keeps its points in order, the other
+ * names at their `named` times: `around` if it may be there, or the nearest time it may be. For a
+ * point whose time isn't known yet, as a line's end before its take: it's checked where it can be,
+ * and the level again once it's known.
+ */
+export const placeable = (
+  levels: ReadonlyArray<Level<string> | undefined>,
+  name: string,
+  named: PointTimes,
+  around: Duration.Duration,
+): Duration.Duration => {
+  let earliest = Duration.zero
+  let latest = Duration.infinity
+  for (const level of levels) {
+    if (level === undefined || typeof level === "number") continue
+    const times = level.map(([at]) => {
+      if (at === name) return undefined
+      const found = typeof at === "string" ? named.get(at) : undefined
+      if (typeof found === "string") return undefined
+      const time =
+        found !== undefined ? Option.some(found) : typeof at === "string" ? fromWords(at) : Duration.fromInput(at)
+      return Option.getOrUndefined(time)
+    })
+    for (const [index, [at]] of level.entries()) {
+      if (at !== name) continue
+      for (const time of times.slice(0, index)) if (time !== undefined) earliest = Duration.max(earliest, time)
+      for (const time of times.slice(index + 1)) if (time !== undefined) latest = Duration.min(latest, time)
+    }
+  }
+  return Duration.isGreaterThan(earliest, latest) ? around : Duration.max(earliest, Duration.min(latest, around))
+}
+
 /** A fade as the timing keeps it, or why it can't be: a length that isn't a finite Duration from 0 up. */
 export const resolveFade = (fade: Fade, what: string): ResolvedFade | string => {
   const given = typeof fade === "object" && fade !== null && "over" in fade ? fade : { over: fade, easing: undefined }

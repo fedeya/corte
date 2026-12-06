@@ -17,6 +17,7 @@ import {
   Timeline,
   until,
 } from "../internal/timeline.ts"
+import { placeable } from "../internal/level.ts"
 import * as Moment from "../moment.ts"
 import type { Line as SpeechLine, SpeechError } from "./synthesizer.ts"
 
@@ -194,15 +195,15 @@ export const Voice =
       const known = recorder.takes.get(take)
       // A line this run has no take for yet lasts a guess; the layout asks for its take, and runs again.
       const length = known?.length ?? guess(text, speed)
-      // Its envelopes may name its start and its end, which follows its take.
+      // Its envelopes may name its start and its end, which follows its take: without one yet, its
+      // end is where its points let it be nearest the guess, and they're checked again with the take.
+      const opens = new Map([["start", Duration.zero]])
+      const ends = known === undefined ? placeable([line.gain, line.pan], "end", opens, length) : length
       const placement = yield* placementOf(
         `"${key}" says "${text}"`,
         `"${text}"`,
         line,
-        new Map([
-          ["start", Duration.zero],
-          ["end", length],
-        ]),
+        new Map([...opens, ["end", ends]]),
       )
       if (known === undefined) {
         recorder.requests.set(take, {
