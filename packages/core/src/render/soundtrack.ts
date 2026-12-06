@@ -170,8 +170,10 @@ const stereo = (channels: Channels): Channels =>
  */
 const wetOf = (channels: Channels, insert: Insert, at: number) => {
   const { from, to, share } = windowOf(insert)
-  const [first, last] = [Math.max(at, from), Math.min(at + longest(channels), to)]
-  if (last <= first) return undefined
+  // From the insert's own start, silence before what it takes in included, so what moves in time,
+  // a tremolo's swing or a phaser's sweep, is where it would be had it heard everything since.
+  const [first, last] = [from, Math.min(at + longest(channels), to)]
+  if (last <= Math.max(at, from)) return undefined
   const taken = channels.map((samples) => {
     const part = new Float32Array(last - first)
     for (let index = first; index < last; index++) part[index - first] = (samples[index - at] ?? 0) * share(index)
@@ -196,7 +198,7 @@ const inserted = (channels: Channels, insert: Insert, at: number): Channels => {
     const out = new Float32Array(length)
     for (let index = 0; index < samples.length; index++) out[index] = (samples[index] ?? 0) * (1 - share(at + index))
     const added = wetted[channel] ?? new Float32Array(0)
-    for (let index = 0; index < added.length; index++) {
+    for (let index = Math.max(0, at - wet.at); index < added.length; index++) {
       const into = wet.at - at + index
       out[into] = (out[into] ?? 0) + (added[index] ?? 0)
     }
@@ -405,9 +407,9 @@ interface Going extends Placed {
 
 /**
  * Inserts on what several roles give out together, as a nest's master takes them in: their sum goes
- * through each insert, and each role gets back what of it the insert left by, and a share of what
- * its filters give back as large as its share of the loudness there, over the last twentieth of a
- * second. Two channels each.
+ * through each insert, and each role keeps what it gave, plus a share of what the insert changed of
+ * the sum as large as its share of the loudness there, over the last twentieth of a second: an insert
+ * that changes nothing leaves every role as it was. Two channels each.
  */
 const insertedTogether = (parts: ReadonlyArray<Channels>, inserts: ReadonlyArray<Insert>, at: number) => {
   const smoothing = Math.exp(-1 / (0.05 * sampleRate))
@@ -431,14 +433,14 @@ const insertedTogether = (parts: ReadonlyArray<Channels>, inserts: ReadonlyArray
       const total = energies.reduce((all, energy) => all + energy, 0)
       // In silence, the shares stay as they were last heard.
       if (total > 1e-12) shares = energies.map((energy) => energy / total)
-      const dry = 1 - share(at + index)
+      // What the inserts changed of the sum, shared out; what each role gave stays its own.
       const into = index - (wet.at - at)
-      for (const [which, part] of current.entries()) {
-        for (const channel of [0, 1]) {
+      for (const channel of [0, 1]) {
+        const added = into >= 0 ? (wetted[channel]?.[into] ?? 0) : 0
+        const difference = added - (sum[channel]?.[index] ?? 0) * share(at + index)
+        for (const [which, part] of current.entries()) {
           const out = outs[which]?.[channel]
-          if (out === undefined) continue
-          const added = into >= 0 ? (wetted[channel]?.[into] ?? 0) : 0
-          out[index] = (part[channel]?.[index] ?? 0) * dry + added * (shares[which] ?? 0)
+          if (out !== undefined) out[index] = (part[channel]?.[index] ?? 0) + difference * (shares[which] ?? 0)
         }
       }
     }

@@ -651,3 +651,65 @@ describe("a nest played from partway", () => {
     }),
   )
 })
+
+describe("a nest's inserts, as the film's", () => {
+  /** `program` in a four-second nest, played from the film's start in a shot of `after`, and mixed. */
+  const nestedIn = (
+    program: Effect.Effect<unknown, Film.InvalidValueError, Film.Timeline | Scope.Scope>,
+    after: Effect.Effect<unknown, Film.InvalidValueError, Film.Timeline | Scope.Scope> = Effect.void,
+  ) =>
+    Effect.gen(function* () {
+      const prepared = yield* Composition.prepare(
+        Film.composition({
+          video,
+          timeline: () =>
+            Effect.gen(function* () {
+              const inner = yield* Film.nest(
+                "inner",
+                Film.shot(Black, Effect.andThen(program, Effect.sleep("4 seconds"))),
+                { size: { width: 20, height: 20 } },
+              )
+              yield* Film.shot(
+                Black,
+                Effect.gen(function* () {
+                  yield* after
+                  const clip = yield* Footage.play(inner)
+                  yield* Film.until(clip.end)
+                }),
+              )
+            }),
+        }),
+        undefined,
+      ).pipe(Effect.provide(services))
+      const layout = prepared.layout ?? (yield* Effect.die("no layout"))
+      return mix({ ...soundtrack(layout, prepared.video.fps), video: prepared.video })
+    })
+  const rms = (audio: ReadonlyArray<Float32Array>, from: number, to: number) => {
+    const part = (audio[0] ?? new Float32Array(0)).slice(Math.round(from * sampleRate), Math.round(to * sampleRate))
+    return Math.sqrt(part.reduce((sum, sample) => sum + sample * sample, 0) / part.length)
+  }
+
+  it.effect("leave each role its own when the nest's master insert changes nothing", () =>
+    Effect.gen(function* () {
+      const roles = Effect.all([Sound.play(tone("a", 440)), Sound.play(tone("m", 660, "music"))])
+      // The film's music muted: what's left is the nest's effects, as without the master's insert.
+      const muted = Mix.fadeScoped("music", { to: 0 })
+      const plain = yield* nestedIn(roles, muted)
+      const inserted = yield* nestedIn(Effect.andThen(roles, Mix.insertScoped("master", Mix.width(1))), muted)
+      expect(rms(inserted, 0.5, 3.5)).toBeCloseTo(rms(plain, 0.5, 3.5), 4)
+    }),
+  )
+
+  it.effect("swing from where the insert starts, not from where the nest's first sound does", () =>
+    Effect.gen(function* () {
+      const late = Effect.gen(function* () {
+        yield* Mix.insertScoped("effects", Mix.tremolo({ frequency: 1, depth: 1 }))
+        yield* Effect.sleep("0.5 seconds")
+        yield* Sound.play(tone("a", 440))
+      })
+      const inFilm = yield* mixed(late)
+      const inNest = yield* nestedIn(late)
+      expect(rms(inNest, 0.51, 0.6)).toBeCloseTo(inFilm.level(0.51, 0.6), 3)
+    }),
+  )
+})
