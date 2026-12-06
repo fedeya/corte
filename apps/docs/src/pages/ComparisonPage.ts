@@ -3,76 +3,344 @@ import { Html } from "effect/ui/html"
 import {
   authoring,
   benchmarkIssue,
-  benchmarkPullRequest,
   benchmarkSources,
   cuts,
-  dialogueCalibration,
-  dialogueData,
+  dialogue,
+  downloadOf,
+  exportCount,
   externalMeasurements,
-  graphicsExports,
-  graphicsStills,
+  footageChart,
+  graphicsCharts,
   historicalFootage,
   historicalPilot,
   historicalRhythm,
   nextMeasurements,
-  otherExports,
+  orbitChart,
   revisionPilot,
+  stillCharts,
+  stillCount,
 } from "../comparison.ts"
-import { comparisonTitle } from "../pageTitles.ts"
+import { comparisonAgentsTitle, comparisonMethodTitle, comparisonRenderTitle, comparisonTitle } from "../pageTitles.ts"
 import { SiteRoute } from "../routes.ts"
 import * as Seo from "../seo.ts"
 import styles from "./ComparisonPage.module.css"
-import house from "./FeaturesPage.module.css"
 
-const description =
-  "Local video render timings, agent deliveries, and source comparisons for corte, fframes, HyperFrames, Remotion and FFmpeg."
-const longest = Math.max(...cuts.map((cut) => cut.frames))
+const overview = {
+  label: "Overview",
+  title: comparisonTitle,
+  path: SiteRoute.print(SiteRoute.Comparison()),
+  description: "Compare what video tools render, how long edits take, and what coding agents deliver.",
+}
+const render = {
+  label: "Render speed",
+  title: comparisonRenderTitle,
+  path: SiteRoute.print(SiteRoute.ComparisonRender()),
+  description: "Local export and still timings for corte, fframes, HyperFrames and Remotion.",
+}
+const agents = {
+  label: "Agent results",
+  title: comparisonAgentsTitle,
+  path: SiteRoute.print(SiteRoute.ComparisonAgents()),
+  description: "Five coding agents build and revise the same film. See their results and what each changed.",
+}
+const method = {
+  label: "Method & data",
+  title: comparisonMethodTitle,
+  path: SiteRoute.print(SiteRoute.ComparisonMethod()),
+  description: "The fixtures, environment, timing rules, checks and raw trial records behind the benchmarks.",
+}
 
-const ResultTable = <M>(
-  h: Html.H<M>,
-  label: string,
-  columns: ReadonlyArray<string>,
-  rows: ReadonlyArray<readonly [string, ...Array<string>]>,
-) =>
-  h.div
-    .class(styles.tableViewport)
-    .attr("role", "region")
-    .attrs({ "aria-label": label, tabindex: "0" })
+const Navigation = <M>(h: Html.H<M>, current: string) =>
+  h.nav
+    .class(styles.nav)
+    .attr("aria-label", "Benchmark pages")
     .children(
-      h.table
-        .class(styles.results)
+      ...[overview, render, agents, method].map(({ path, label }) =>
+        h.a.attrs({ href: path, "aria-current": current === path ? "page" : undefined }).children(label),
+      ),
+    )
+
+const Heading = <M>(h: Html.H<M>, eyebrow: string, title: string, subtitle: string) =>
+  h.header
+    .class(styles.heading)
+    .children(
+      h.p.class(styles.label).children(eyebrow),
+      h.h1.children(title),
+      h.p.class(styles.lede).children(subtitle),
+    )
+
+const formatSeconds = (ms: number, precision = 2) => `${(ms / 1000).toFixed(precision)} s`
+const shotRoot = "/features/comparison"
+
+const sampleTools = [
+  { id: "corte", label: "corte" },
+  { id: "fframes", label: "fframes" },
+  { id: "hyperframes", label: "HyperFrames" },
+  { id: "remotion", label: "Remotion" },
+]
+
+const Frames = <M>(h: Html.H<M>, file: string, frame: number, description: string, provenance: string) =>
+  h.div
+    .class(styles.samples)
+    .children(
+      h.h3.children(`Same shot, four exports · frame ${frame}`),
+      h.p.children(`${description} ${provenance}`),
+      h.div
+        .class(styles.sampleGrid)
         .children(
-          h.caption.children(label),
-          h.thead.children(h.tr.children(...columns.map((column) => h.th.attr("scope", "col").children(column)))),
-          h.tbody.children(
-            ...rows.map(([name, ...cells]) =>
-              h.tr.children(h.th.attr("scope", "row").children(name), ...cells.map((cell) => h.td.children(cell))),
+          ...sampleTools.map(({ id, label }) =>
+            h.figure.children(
+              h.figcaption.children(label),
+              h.img.attrs({
+                src: `${shotRoot}/${file}-${id}.png`,
+                alt: `${description} Frame ${frame} from ${label}'s measured MP4.`,
+                width: "480",
+                height: "270",
+                loading: "lazy",
+              }),
             ),
           ),
         ),
     )
 
-const seconds = (ms: number) => `${(ms / 1000).toFixed(1)} s`
+const Overview = <M>(h: Html.H<M>) =>
+  h.div.children(
+    Heading(
+      h,
+      "corte / Benchmarks",
+      "How do video tools compare?",
+      "The same footage, graphics and 3D rendered four ways. The same editing brief given to five agent workflows.",
+    ),
+    h.div.class(styles.featured).children(
+      h.a
+        .class(styles.poster)
+        .attr("href", render.path)
+        .children(
+          h.figure
+            .class(styles.cover)
+            .children(
+              h.img.attrs({
+                src: `${shotRoot}/orbit.png`,
+                alt: "An amber piece crosses a teal box as the camera turns.",
+                width: "968",
+                height: "180",
+              }),
+              h.figcaption.children("From corte’s measured 3D export · frames 0, 74, 149"),
+            ),
+          h.div.children(
+            h.p.class(styles.label).children("01 / Performance"),
+            h.h2.children("How long does a render take?"),
+            h.p.children("Compare full exports and the wait for a correct frame after an edit."),
+            h.span.class(styles.action).children("Explore render speed →"),
+          ),
+        ),
+      h.a
+        .class(styles.poster, styles.agentPoster)
+        .attr("href", agents.path)
+        .children(
+          CueMap(h),
+          h.div.children(
+            h.p.class(styles.label).children("02 / Agent workflows"),
+            h.h2.children("Can the agent make the edit?"),
+            h.p.children(
+              "See which deliveries passed, what changed in the code, and whether another take needed another edit.",
+            ),
+            h.span.class(styles.action).children("Explore agent results →"),
+          ),
+        ),
+    ),
+    h.dl
+      .class(styles.counts)
+      .children(
+        h.div.children(h.dt.children("Validated MP4 exports"), h.dd.children(String(exportCount))),
+        h.div.children(h.dt.children("Validated stills"), h.dd.children(String(stillCount))),
+        h.div.children(
+          h.dt.children("Dialogue deliveries rebuilt"),
+          h.dd.children(
+            `${dialogue.filter((run) => run.initial?.replayPassed && run.revision?.replayPassed).length * 2}/${dialogue.length * 2}`,
+          ),
+        ),
+      ),
+    h.div
+      .class(styles.callout)
+      .children(
+        h.div.children(
+          h.h2.children("Read the experiment"),
+          h.p.children(
+            "One Mac for the render timings. One session per workflow and phase in the dialogue study. Each result has its own test and raw records.",
+          ),
+        ),
+        h.a.class(styles.action).attr("href", method.path).children("Methodology & downloads →"),
+      ),
+  )
 
-const CaseFrames = <M>(h: Html.H<M>, name: string, alt: string, caption: string) =>
-  h.figure
-    .class(styles.frames)
-    .children(
-      h.img.attrs({ src: `/features/comparison/${name}.png`, alt, width: "968", height: "180", loading: "lazy" }),
-      h.figcaption.class(styles.meta).children(caption),
-    )
+type ChartData = (typeof graphicsCharts)[number]
+
+const Chart = <M>(h: Html.H<M>, chart: ChartData, limit: number) =>
+  h.figure.class(styles.chart).children(
+    h.figcaption.children(chart.label),
+    h.div
+      .class(styles.axis)
+      .attr("aria-hidden", "true")
+      .children(
+        h.div.children(h.span.children("0"), h.span.children(`${limit / 2000}`), h.span.children(`${limit / 1000} s`)),
+      ),
+    h.ul.class(styles.bars).children(
+      ...chart.rows.map(({ tool, median, values, attempted }) => {
+        const low = values.at(0)
+        const high = values.at(-1)
+        return h.li.children(
+          h.span.class(styles.toolName).children(tool),
+          h.span
+            .class(styles.track)
+            .attr("aria-hidden", "true")
+            .children(
+              median === undefined ? null : h.span.class(styles.bar).style({ width: `${(100 * median) / limit}%` }),
+              ...values.map((value) => h.span.class(styles.dot).style({ left: `${(100 * value) / limit}%` })),
+            ),
+          h.span
+            .class(styles.reading)
+            .children(
+              h.strong.children(median === undefined ? "—" : formatSeconds(median)),
+              h.small.children(
+                low === undefined || high === undefined
+                  ? `0/${attempted} valid`
+                  : `${formatSeconds(low)} – ${formatSeconds(high)}${values.length === attempted ? "" : ` · ${values.length}/${attempted} valid`}`,
+              ),
+            ),
+        )
+      }),
+    ),
+  )
+
+const Charts = <M>(h: Html.H<M>, charts: ReadonlyArray<ChartData>) => {
+  const largest = Math.max(100, ...charts.flatMap((chart) => chart.rows.flatMap((row) => row.values)))
+  const step = largest > 10_000 ? 5000 : largest > 2000 ? 1000 : 500
+  const limit = Math.ceil(largest / step) * step
+  return h.div.class(styles.charts).children(...charts.map((chart) => Chart(h, chart, limit)))
+}
+
+const Download = <M>(h: Html.H<M>, name: string, label = "Raw trials (JSONL)") =>
+  h.a.class(styles.dataLink).attr("href", downloadOf(name)).children(`${label} ↗`)
+
+const RenderResults = <M>(h: Html.H<M>) =>
+  h.div.children(
+    Heading(
+      h,
+      "01 / Render speed",
+      "Time the render. Then time the edit.",
+      "Every tool starts from editable source and makes a new output. A bar shows the median; dots are individual valid runs. Shorter is faster.",
+    ),
+    h.div.class(styles.runline).children("Apple M5 Max · macOS 27.0.1 · Six runs per tool in each test"),
+    h.nav
+      .class(styles.contents)
+      .attr("aria-label", "Render tests")
+      .children(
+        h.a.attr("href", "#graphics").children("2D graphics"),
+        h.a.attr("href", "#footage").children("Footage + audio"),
+        h.a.attr("href", "#orbit").children("3D"),
+        h.a.attr("href", "#stills").children("Single frame"),
+      ),
+    h.section
+      .class(styles.section)
+      .attr("id", "graphics")
+      .children(
+        h.p.class(styles.label).children("Test A / MP4 export"),
+        h.h2.children("2D motion graphics"),
+        h.p
+          .class(styles.intro)
+          .children(
+            "A 12-second silent spot at 1080p, 30 fps. The edit changes the accent color everywhere it appears.",
+          ),
+        Charts(h, graphicsCharts),
+        h.p
+          .class(styles.insight)
+          .children(
+            "fframes reused its Rust binary for a repeat export. After the same color edit it rebuilt that binary; corte reloaded the TypeScript source. Both exported the whole film again.",
+          ),
+        Frames(
+          h,
+          "graphics",
+          180,
+          "The middle shot is a bar chart with the revised blue accent.",
+          "Each thumbnail is extracted from that tool’s timed MP4, edit run 6.",
+        ),
+        Download(h, "graphics-exports"),
+      ),
+    h.section
+      .class(styles.section)
+      .attr("id", "footage")
+      .children(
+        h.p.class(styles.label).children("Test B / MP4 export"),
+        h.h2.children("Trim footage with its audio"),
+        h.p
+          .class(styles.intro)
+          .children(
+            "Six seconds at 640×360, 30 fps. Two solid plates surround a four-second source trim. The checker reads embedded frame numbers and listens for the original tones in sync.",
+          ),
+        Charts(h, [footageChart]),
+        Frames(
+          h,
+          "footage",
+          80,
+          "The black and white cells on the magenta source give the checker the precise frame number.",
+          "Each thumbnail comes from that tool’s timed MP4, repeat run 1.",
+        ),
+        Download(h, "footage-exports"),
+      ),
+    h.section
+      .class(styles.section)
+      .attr("id", "orbit")
+      .children(
+        h.p.class(styles.label).children("Test C / MP4 export"),
+        h.h2.children("Orbit an editable 3D scene"),
+        h.p
+          .class(styles.intro)
+          .children(
+            "Five seconds at 720p, 30 fps. Every tool draws two boxes as the camera orbits. The checker verifies where the foreground object crosses and covers the other one.",
+          ),
+        Charts(h, [orbitChart]),
+        Frames(
+          h,
+          "orbit",
+          74,
+          "The amber piece is halfway across the teal box; compare shading and edges.",
+          "Each thumbnail comes from that tool’s timed MP4, repeat run 1.",
+        ),
+        Download(h, "orbit-exports"),
+      ),
+    h.section
+      .class(styles.section)
+      .attr("id", "stills")
+      .children(
+        h.p.class(styles.label).children("Test D / PNG inspection"),
+        h.h2.children("Get one correct frame"),
+        h.p
+          .class(styles.intro)
+          .children(
+            "Each tool's terminal command writes frame 180 of the 2D spot. The edit clock starts when the accent change is saved. A live editor left open is a separate test.",
+          ),
+        Charts(h, stillCharts),
+        Download(h, "graphics-stills"),
+      ),
+    h.p
+      .class(styles.references)
+      .children(h.a.attr("href", method.path).children("See exactly where the clocks start and stop →")),
+  )
 
 const CueMap = <M>(h: Html.H<M>) =>
   h.figure.class(styles.slate).children(
-    h.figcaption.class(house.eyebrow).children("The dialogue brief · 30 fps"),
+    h.figcaption.children("Dialogue brief · expected cuts"),
     ...cuts.map((cut) =>
       h.div.class(styles.cut).children(
         h.p.children(h.span.children(cut.label), h.code.children(`${cut.frames} frames`)),
         h.div
           .class(styles.strip)
-          .style({ width: `${(cut.frames / longest) * 100}%` })
-          .attr("aria-label", cut.shots.map((shot) => `${shot.color}: ${shot.frames} frames`).join(", "))
-          .attr("role", "img")
+          .style({ width: `${(cut.frames / Math.max(...cuts.map((entry) => entry.frames))) * 100}%` })
+          .attrs({
+            role: "img",
+            "aria-label": cut.shots.map((shot) => `${shot.color}: ${shot.frames} frames`).join(", "),
+          })
           .children(
             ...cut.shots.map((shot) =>
               h.span
@@ -83,308 +351,219 @@ const CueMap = <M>(h: Html.H<M>) =>
           ),
       ),
     ),
-    h.p
-      .class(styles.context)
-      .children("Replace the second take. Insert one silent second. Keep the later cues in sync."),
   )
 
-const Hero = <M>(h: Html.H<M>) =>
-  h.header
-    .class(house.hero, styles.hero)
-    .children(
-      h.div.children(
-        h.p.class(house.eyebrow).children("Video tooling benchmarks"),
-        h.h1.children("Same edit. Different tools."),
-        h.p
-          .class(house.lede)
-          .children(
-            "Compare the time to export the same video, what five agents delivered, and what their code had to change when the edit moved.",
-          ),
-        h.nav
-          .class(styles.jump)
-          .attr("aria-label", "On this page")
-          .children(
-            h.a.attr("href", "#speed").children("Render speed"),
-            h.a.attr("href", "#results").children("Agent results"),
-            h.a.attr("href", "#code").children("Code and workflows"),
-            h.a.attr("href", "#next").children("What we measure next"),
-          ),
-      ),
-      CueMap(h),
-    )
-
-const Speed = <M>(h: Html.H<M>) =>
-  h.section
-    .class(styles.section)
-    .attr("id", "speed")
-    .children(
-      h.p.class(house.eyebrow).children("01 / Local rendering"),
-      h.h2.children("From source to an MP4"),
-      h.p
-        .class(styles.intro)
-        .children(
-          "Four implementations of the same 12-second 2D spot: 1920×1080 at 30 fps, three vector scenes, no audio. Each tool redraws the spot and encodes a new H.264 file. All 48 timed exports passed frame count, dimensions, codec and pixel checks at 10 cue frames.",
-        ),
-      h.p.class(styles.meta).children("Apple M5 Max · 18 cores · 36 GB · macOS 27.0.1 · FFmpeg 9.0.2"),
-      CaseFrames(
-        h,
-        "graphics",
-        "A moving lockup, bars growing on a chart, and the final wipe, all in the blue-accent version.",
-        "Frames 30, 180 and 270 · sampled from the revised corte export",
-      ),
-      ResultTable(
-        h,
-        "Vector spot · seconds, median (observed range) · six blocks per condition",
-        ["Workflow", "Prepared → MP4", "Source edit → MP4", "Valid"],
-        graphicsExports.map((row) => [row.tool, row.prepared, row.edit, row.validated]),
-      ),
-      h.div.class(styles.case).children(
-        h.h3.children("Check just one frame"),
-        h.p
-          .class(styles.intro)
-          .children(
-            "Each tool starts a new command and writes a PNG of the chart at frame 180. The second condition saves the accent edit first. This is the time to a correct still an agent can inspect; live editors have a separate clock.",
-          ),
-        ResultTable(
-          h,
-          "Vector spot stills · seconds, median (observed range) · all 48 stills passed",
-          ["Workflow", "Prepared → PNG", "Source edit → PNG"],
-          graphicsStills.map((row) => [row.tool, row.prepared, row.edit]),
-        ),
-      ),
-      h.div.class(styles.case).children(
-        h.h3.children("Footage and editable 3D"),
-        h.p
-          .class(styles.intro)
-          .children(
-            "The footage case trims a synthetic recording with its original sound, between two plates. The 3D case orbits two lit and unlit boxes, one crossing in front of the other. Every tool rendered the 3D scene from live geometry.",
-          ),
-        ResultTable(
-          h,
-          "Prepared exports · seconds, median (observed range) · all six runs per tool and case passed",
-          ["Workflow", "Footage and audio · 6 s, 640×360", "Editable 3D · 5 s, 1280×720"],
-          otherExports.map((row) => [row.tool, row.footage, row.orbit]),
-        ),
-        CaseFrames(
-          h,
-          "footage",
-          "The red opener, a magenta source frame with its identifying binary code, and the blue closer.",
-          "Frames 10, 80 and 160 · sampled from the corte footage export",
-        ),
-        CaseFrames(
-          h,
-          "orbit",
-          "Three stages of a camera orbit: an amber piece moves from left of the teal body, across its face, and out to the right.",
-          "Frames 0, 74 and 149 · sampled from the corte Space export",
-        ),
-        h.p
-          .class(styles.references)
-          .children(
-            "Footage checks identify frames by their embedded index and check source tones and silence. 3D checks verify the object’s position and occlusion. Lighting and antialiasing differ by renderer. The footage case has no captions, and the 3D case tests opaque geometry rather than a full composited shot.",
-          ),
-      ),
-      h.div
-        .class(styles.notes)
-        .children(
-          h.div.children(
-            h.h3.children("What the clock includes"),
-            h.p.children(
-              "Prepared starts a fresh export process with dependency and project caches warm. The edit clock also includes saving an accent-color change. fframes can reuse its Rust binary in the first case and rebuilds it in the second. Remotion enters through its source and bundles again. Neither a live browser nor a previous MP4 is reused.",
-            ),
-          ),
-          h.div.children(
-            h.h3.children("How to read the numbers"),
-            h.p.children(
-              "The validation runs after export. The range shows every measured run, including slow ones. This is a single-machine calibration with tool-specific raster and encoder paths; passing the oracle does not establish pixel-identical output or equal compression quality.",
-            ),
-          ),
-        ),
-      h.p
-        .class(styles.references)
-        .children(
-          h.a.attr("href", benchmarkSources).children("Fixtures, commands and raw trials"),
-          " · ",
-          h.a.attr("href", benchmarkPullRequest).children("Comparison changes on GitHub"),
-        ),
-    )
-
 const AgentResults = <M>(h: Html.H<M>) =>
-  h.section
-    .class(styles.section)
-    .attr("id", "results")
-    .children(
-      h.p.class(house.eyebrow).children("02 / Agent authoring and revision"),
-      h.h2.children("Five workflows completed the dialogue edit"),
-      h.p
-        .class(styles.intro)
-        .children(
-          "In one common calibration, each agent started with an installed tool and the same three synthetic WAVs. A fresh session then replaced the second take and inserted a silent yellow shot. All five initial deliveries and all five revisions passed the same picture and audio checks, including after a clean rebuild.",
-        ),
-      h.p.class(styles.meta).children(`${dialogueCalibration.date} · ${dialogueCalibration.environment}`),
-      ResultTable(
-        h,
-        "One initial session and one fresh revision session per workflow",
-        ["Workflow", "Initial session", "Revision session", "Rebuilt", "Asset-only retake"],
-        dialogueCalibration.runs.map((run) => [
-          run.tool,
-          seconds(run.initialMs),
-          seconds(run.revisionMs),
-          "2/2",
-          run.retake,
-        ]),
-      ),
-      h.div
-        .class(styles.notes)
-        .children(
-          h.div.children(
-            h.h3.children("What the session time includes"),
-            h.p.children(
-              "The clock includes model work, edits and checking; dependencies were installed before it started. The five sessions overlapped, with an eight-minute limit per phase. fframes used its CPU backend, and the browser sandbox settings differ from the render runs above. One attempt per tool cannot establish a typical time or success rate.",
-            ),
-          ),
-          h.div.children(
-            h.h3.children("One more take, with no code edits"),
-            h.p.children(
-              "We swapped the 1.8-second WAV for a 2.4-second WAV in each revised project. The corte and Bash / FFmpeg deliveries took timing from the file, so the later cues moved. The other three agents’ sources used fixed lengths. This is a property of the submitted code; those tools can express other approaches.",
-            ),
-          ),
-        ),
-      h.p
-        .class(styles.references)
-        .children(
-          "Bash / FFmpeg is the general-purpose arm, without a video framework. ",
-          h.a.attr("href", dialogueData).children("Session and rebuild data"),
-          " include shell calls, token usage and failed retake checks.",
-        ),
-      h.details.class(styles.history).children(
-        h.summary.children("Earlier agent pilots"),
-        h.p
-          .class(styles.references)
-          .children(
-            "corte and Remotion each passed four revisions in the ",
-            h.a.attr("href", historicalPilot).children("OpenCode pilot"),
-            ". In a separate Codex pilot, agents started from handwritten films; all three revised deliveries also passed clean rebuilds.",
-          ),
-        h.p
-          .class(styles.references)
-          .children(
-            "The ",
-            h.a.attr("href", historicalRhythm).children("first dialogue and rhythm batch"),
-            " scored 24/24 valid outputs across corte, Remotion and Revideo. The ",
-            h.a.attr("href", historicalFootage).children("early footage batch"),
-            " scored 8/8 across corte and Remotion, but one session found the corte skill through its working directory. These runs used different setups.",
-          ),
-        ResultTable(
-          h,
-          "Earlier Codex revision-only sessions · high effort",
-          ["Workflow", "Session", "Tool calls", "Render attempts"],
-          revisionPilot.runs.map((run) => [run.tool, `${run.seconds} s`, String(run.tools), String(run.renders)]),
-        ),
-      ),
-    )
-
-const CodeAndWorkflows = <M>(h: Html.H<M>) =>
-  h.section
-    .class(styles.section)
-    .attr("id", "code")
-    .children(
-      h.p.class(house.eyebrow).children("03 / Authoring and capabilities"),
-      h.h2.children("Where does the new second go?"),
-      h.p
-        .class(styles.intro)
-        .children(
-          "Excerpts from the agents’ source changes, with surrounding code omitted. The workflow notes describe the documented paths; they are not performance results.",
-        ),
-      h.div
-        .class(styles.tools)
-        .children(
-          ...authoring.map((tool) =>
-            h.article
-              .class(styles.tool)
-              .children(
-                h.header.children(h.h3.children(tool.name), h.p.class(styles.meta).children(tool.language)),
-                h.figure
-                  .class(styles.snippet)
-                  .children(h.figcaption.children(tool.origin), h.pre.children(h.code.children(tool.code))),
-                h.p.class(styles.change).children(tool.change),
-                h.dl
-                  .class(styles.capabilities)
-                  .children(
-                    h.dt.children("Preview and export"),
-                    h.dd.children(tool.preview),
-                    h.dt.children("Inspection"),
-                    h.dd.children(tool.inspect),
-                    h.dt.children("Footage and captions"),
-                    h.dd.children(tool.media),
-                    h.dt.children("Editable 3D"),
-                    h.dd.children(tool.threeD),
-                  ),
-                h.div.class(styles.sources).children(h.a.attr("href", tool.docs).children("Docs")),
-              ),
-          ),
-        ),
-    )
-
-const OutsideBenchmarks = <M>(h: Html.H<M>) =>
-  h.section
-    .class(styles.section)
-    .attr("id", "references")
-    .children(
-      h.p.class(house.eyebrow).children("04 / Published comparisons"),
-      h.h2.children("What other benchmarks time"),
-      h.p
-        .class(styles.intro)
-        .children(
-          "These are published results from other teams. Their workloads, hardware and clocks differ from the calibration above.",
-        ),
-      h.div
-        .class(styles.notes)
-        .children(
-          ...externalMeasurements.map(({ title, note, source }) =>
-            h.div.children(h.h3.children(h.a.attr("href", source).children(title)), h.p.children(note)),
-          ),
-        ),
-    )
-
-const Next = <M>(h: Html.H<M>) =>
-  h.section
-    .class(styles.section)
-    .attr("id", "next")
-    .children(
-      h.p.class(house.eyebrow).children("05 / Still to measure"),
-      h.h2.children("What the next runs need to tell us"),
-      h.ol
-        .class(styles.pending)
-        .children(
-          ...nextMeasurements.map((item) =>
-            h.li.children(
-              h.h3.children(item.title),
-              h.p.children(item.note),
-              h.p.class(styles.meta).children(item.output),
-            ),
-          ),
-        ),
-      h.div
-        .class(styles.sources)
-        .children(
-          h.a.attr("href", benchmarkIssue).children("Benchmark plan"),
-          h.a.attr("href", "https://github.com/fedeya/corte/issues/229").children("Creative coverage"),
-        ),
-    )
-
-export const ComparisonPage = Html.component({
-  name: "ComparisonPage",
-  model: Schema.Struct({}),
-  message: Schema.Never,
-}).make({
-  init: () => ({}),
-  update: ($) => $.model,
-  head: () => [
-    Seo.description(description),
-    Seo.article({ title: comparisonTitle, description, path: SiteRoute.print(SiteRoute.Comparison()) }),
-  ],
-  view: (h) =>
+  h.div.children(
+    Heading(
+      h,
+      "02 / Agent workflows",
+      "Make a film. Revise it. Rebuild it.",
+      "Five workflows started with the same dialogue brief and three WAVs. Each fresh revision session had to replace the second take and insert a silent yellow shot.",
+    ),
     h.div
-      .class(house.page, styles.page)
-      .children(Hero(h), Speed(h), AgentResults(h), CodeAndWorkflows(h), OutsideBenchmarks(h), Next(h)),
-})
+      .class(styles.agentBrief)
+      .children(
+        h.div.children(
+          h.p.class(styles.label).children("Dialogue / One session per phase"),
+          h.h2.children("All five finished. Two handled another take automatically."),
+          h.p.children(
+            "The third take replaced only the WAV. corte and Bash / FFmpeg read the length from the file; the other three submissions had fixed timings.",
+          ),
+        ),
+        CueMap(h),
+      ),
+    h.div
+      .class(styles.runline)
+      .children("GPT‑6.2 Sol · Medium effort · 8 minutes per phase · Sessions ran concurrently"),
+    h.div.class(styles.agentRows).children(
+      ...dialogue.map(({ tool, initial, revision, retake }) =>
+        h.article.class(styles.agentRow).children(
+          h.h3.children(tool),
+          h.dl.children(
+            ...[
+              { label: "Make the film", run: initial },
+              { label: "Revise the film", run: revision },
+            ].map(({ label, run }) =>
+              run === undefined
+                ? null
+                : h.div.children(
+                    h.dt.children(label),
+                    h.dd.children(run.session === undefined ? "—" : formatSeconds(run.session.ms, 1)),
+                    h.small.children(run.replayPassed ? "Rebuilt and passed" : "Did not pass rebuild"),
+                  ),
+            ),
+            h.div.children(
+              h.dt.children("Swap the WAV only"),
+              h.dd.class(styles.outcome).children(retake?.replayPassed ? "Passed" : "Timing failed"),
+              h.small.children("No agent or source edit"),
+            ),
+          ),
+        ),
+      ),
+    ),
+    h.p
+      .class(styles.references)
+      .children(
+        "Session time includes reading, editing, rendering and checking. ",
+        Download(h, "dialogue-agents", "Session logs and check outcomes"),
+      ),
+    h.section
+      .class(styles.section)
+      .children(
+        h.p.class(styles.label).children("What the agent wrote"),
+        h.h2.children("The same change in five sources"),
+        h.p
+          .class(styles.intro)
+          .children(
+            "Open a workflow to see its edit, how it previews a film, and the tools it has for inspecting output.",
+          ),
+        ...authoring.map((tool) =>
+          h.details
+            .class(styles.disclosure)
+            .children(
+              h.summary.children(h.strong.children(tool.name), h.span.children(tool.language)),
+              h.p.children(tool.change),
+              h.figure
+                .class(styles.code)
+                .children(h.figcaption.children(tool.origin), h.pre.children(h.code.children(tool.code))),
+              h.dl
+                .class(styles.facts)
+                .children(
+                  h.dt.children("Preview and export"),
+                  h.dd.children(tool.preview),
+                  h.dt.children("Inspection"),
+                  h.dd.children(tool.inspect),
+                  h.dt.children("Footage and captions"),
+                  h.dd.children(tool.media),
+                  h.dt.children("Editable 3D"),
+                  h.dd.children(tool.threeD),
+                ),
+              h.a.attr("href", tool.docs).children("Read the docs ↗"),
+            ),
+        ),
+      ),
+    h.details
+      .class(styles.disclosure)
+      .children(
+        h.summary.children(h.strong.children("Earlier agent runs")),
+        h.p.children(
+          "The ",
+          h.a.attr("href", historicalPilot).children("OpenCode dialogue pilot"),
+          " passed four revisions per tool for corte and Remotion. The ",
+          h.a.attr("href", historicalRhythm).children("earlier dialogue and rhythm batch"),
+          " passed 24 of 24 outputs. The ",
+          h.a.attr("href", historicalFootage).children("early footage batch"),
+          " passed 8 of 8; one session found the corte skill through its working directory.",
+        ),
+        h.p.children(
+          "A separate Codex revision-only pilot started with hand-written films. All three revisions passed clean rebuilds:",
+        ),
+        h.ul.children(
+          ...revisionPilot.runs.map((run) =>
+            h.li.children(`${run.tool}: ${run.seconds} s · ${run.tools} tool calls · ${run.renders} exports`),
+          ),
+        ),
+      ),
+  )
+
+const Method = <M>(h: Html.H<M>) =>
+  h.div.children(
+    Heading(
+      h,
+      "03 / Method & data",
+      "What counts as a result?",
+      "The local renderer tests and the agent study have different clocks. This page records what starts the clock, what passes, and what still needs testing.",
+    ),
+    h.section
+      .class(styles.section)
+      .children(
+        h.h2.children("Render tests"),
+        h.dl
+          .class(styles.facts)
+          .children(
+            h.dt.children("Machine"),
+            h.dd.children("Apple M5 Max, 18 CPU cores, 36 GB memory, macOS 27.0.1. FFmpeg 9.0.2 checks the files."),
+            h.dt.children("Versions"),
+            h.dd.children("corte at 2bc5f84d; fframes 1.4.2; HyperFrames 0.10.15; Remotion 4.0.548."),
+            h.dt.children("Repeat export"),
+            h.dd.children(
+              "The export command starts a new process after a warm-up. It can reuse disk caches or a compiled binary. The clock stops when the command returns.",
+            ),
+            h.dt.children("After an edit"),
+            h.dd.children(
+              "The clock also includes saving the same accent-color change. Timing stops at the new MP4 or PNG; the checker runs afterwards.",
+            ),
+            h.dt.children("Run order"),
+            h.dd.children(
+              "Six serial blocks per test, in seeded shuffled order. We publish the median and observed range; the range is not a confidence interval.",
+            ),
+            h.dt.children("Output equivalence"),
+            h.dd.children(
+              "Every tool must pass the same format and case-specific checks. Rasterizers, encoding settings and output size may differ.",
+            ),
+          ),
+        h.p
+          .class(styles.references)
+          .children(h.a.attr("href", benchmarkSources).children("Fixture source, commands and all conditions ↗")),
+      ),
+    h.section
+      .class(styles.section)
+      .children(
+        h.h2.children("Agent study"),
+        h.p
+          .class(styles.intro)
+          .children(
+            "Each workflow gets the same objective brief, assets, session limit and model. Tools and documentation are installed first. The revision runs in a fresh session against the original source with a new WAV. A clean replay uses the saved source and installed dependencies, with no earlier outputs.",
+          ),
+        h.p
+          .class(styles.intro)
+          .children(
+            "The agent prompt disallowed internet access, but the sandbox did not enforce it. fframes used the CPU backend in that sandbox. Bash / FFmpeg was the general-purpose arm, with no video framework. One session per phase is a calibration, not a typical success rate.",
+          ),
+        Download(h, "dialogue-agents", "Download dialogue results"),
+      ),
+    h.section
+      .class(styles.section)
+      .children(
+        h.h2.children("Other published benchmarks"),
+        h.p
+          .class(styles.intro)
+          .children("These projects used different scenes, hardware and clocks. Each result belongs to its own test."),
+        h.div
+          .class(styles.sources)
+          .children(
+            ...externalMeasurements.map(({ title, note, source }) =>
+              h.article.children(h.h3.children(h.a.attr("href", source).children(title)), h.p.children(note)),
+            ),
+          ),
+      ),
+    h.section
+      .class(styles.section)
+      .children(
+        h.h2.children("Still to measure"),
+        h.ul
+          .class(styles.roadmap)
+          .children(
+            ...nextMeasurements.map(({ title, note }) => h.li.children(h.strong.children(title), h.p.children(note))),
+          ),
+        h.a.attr("href", benchmarkIssue).children("Benchmark study plan ↗"),
+      ),
+  )
+
+const benchmarkPage = (
+  name: string,
+  page: { readonly title: string; readonly path: string; readonly description: string },
+  content: typeof Overview,
+) =>
+  Html.component({ name, model: Schema.Struct({}), message: Schema.Never }).make({
+    init: () => ({}),
+    update: ($) => $.model,
+    head: () => [Seo.description(page.description), Seo.article(page)],
+    view: (h) => h.div.class(styles.page).children(Navigation(h, page.path), content(h)),
+  })
+
+export const ComparisonPage = benchmarkPage("ComparisonPage", overview, Overview)
+export const ComparisonRenderPage = benchmarkPage("ComparisonRenderPage", render, RenderResults)
+export const ComparisonAgentsPage = benchmarkPage("ComparisonAgentsPage", agents, AgentResults)
+export const ComparisonMethodPage = benchmarkPage("ComparisonMethodPage", method, Method)

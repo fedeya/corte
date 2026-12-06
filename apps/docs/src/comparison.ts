@@ -1,45 +1,102 @@
-// Benchmark observations and excerpts. Each cohort retains its own starting state and clock.
+import { Schema } from "effect"
+import graphicsLog from "../../../benchmarks/comparison/results/graphics-exports.jsonl?raw"
+import stillsLog from "../../../benchmarks/comparison/results/graphics-stills.jsonl?raw"
+import footageLog from "../../../benchmarks/comparison/results/footage-exports.jsonl?raw"
+import orbitLog from "../../../benchmarks/comparison/results/orbit-exports.jsonl?raw"
+import dialogueLog from "../../../benchmarks/comparison/results/dialogue-agents.jsonl?raw"
+
+// The charts and tables read the same trial records that a reader can download.
 export const benchmarkIssue = "https://github.com/fedeya/corte/issues/61"
 export const historicalPilot = "https://github.com/fedeya/corte/tree/bench/2026-12-05-opencode"
 export const historicalRhythm = "https://github.com/fedeya/corte/tree/bench/2026-12-04"
 export const historicalFootage = "https://github.com/fedeya/corte/tree/bench/2026-12-05-footage"
 export const benchmarkSources = "https://github.com/fedeya/corte/tree/main/benchmarks/comparison"
 export const benchmarkPullRequest = "https://github.com/fedeya/corte/pull/247/files"
-export const dialogueData =
-  "https://github.com/fedeya/corte/blob/main/benchmarks/comparison/results/dialogue-agents.jsonl"
 
-export const dialogueCalibration = {
-  date: "December 6, 2026",
-  environment: "Apple Silicon · Codex CLI 0.172.0 · GPT‑6.2 Sol, medium effort",
-  runs: [
-    { tool: "corte", initialMs: 117_898, revisionMs: 64_496, retake: "Passed" },
-    { tool: "fframes", initialMs: 74_035, revisionMs: 54_895, retake: "Timing stayed fixed" },
-    { tool: "HyperFrames", initialMs: 79_224, revisionMs: 56_359, retake: "Timing stayed fixed" },
-    { tool: "Remotion", initialMs: 174_853, revisionMs: 63_058, retake: "Timing stayed fixed" },
-    { tool: "Bash / FFmpeg", initialMs: 57_775, revisionMs: 45_413, retake: "Passed" },
-  ],
+const toolNames = {
+  corte: "corte",
+  fframes: "fframes",
+  hyperframes: "HyperFrames",
+  remotion: "Remotion",
+  general: "Bash / FFmpeg",
 }
+const renderTools = ["corte", "fframes", "hyperframes", "remotion"] as const
+const RenderTrial = Schema.fromJsonString(
+  Schema.Struct({
+    tool: Schema.Literals(renderTools),
+    phase: Schema.String,
+    block: Schema.Int,
+    renderMs: Schema.Finite,
+    passed: Schema.Boolean,
+  }),
+)
+const AgentTrial = Schema.fromJsonString(
+  Schema.Struct({
+    tool: Schema.Literals([...renderTools, "general"]),
+    phase: Schema.Literals(["initial", "revision", "retake"]),
+    replayPassed: Schema.Boolean,
+    session: Schema.optional(Schema.Struct({ ms: Schema.Finite, delivered: Schema.Boolean })),
+    shellCalls: Schema.optional(Schema.Int),
+    usage: Schema.optional(Schema.Struct({ input_tokens: Schema.Int, output_tokens: Schema.Int })),
+    failed: Schema.Array(Schema.String),
+  }),
+)
 
-export const graphicsExports = [
-  { tool: "corte", prepared: "1.45 (1.04–5.19)", edit: "1.18 (1.03–1.25)", validated: "12/12" },
-  { tool: "fframes", prepared: "1.15 (1.00–3.01)", edit: "6.55 (6.35–17.20)", validated: "12/12" },
-  { tool: "HyperFrames", prepared: "6.11 (4.80–12.03)", edit: "5.74 (5.37–13.99)", validated: "12/12" },
-  { tool: "Remotion", prepared: "4.65 (4.47–13.83)", edit: "4.52 (4.34–5.84)", validated: "12/12" },
-]
+const renderTrials = (log: string) =>
+  log
+    .trim()
+    .split("\n")
+    .map((line) => Schema.decodeSync(RenderTrial)(line))
+    .filter((trial) => trial.block > 0)
 
-export const otherExports = [
-  { tool: "corte", footage: "0.56 (0.56–0.60)", orbit: "1.07 (1.03–1.09)" },
-  { tool: "fframes", footage: "0.67 (0.66–1.03)", orbit: "0.77 (0.76–0.82)" },
-  { tool: "HyperFrames", footage: "4.46 (4.43–4.49)", orbit: "3.95 (3.88–4.06)" },
-  { tool: "Remotion", footage: "2.98 (2.96–3.02)", orbit: "2.99 (2.94–3.01)" },
-]
+const chart = (label: string, trials: ReadonlyArray<typeof RenderTrial.Type>, phase: string) => ({
+  label,
+  rows: renderTools.map((tool) => {
+    const rows = trials.filter((trial) => trial.phase === phase && trial.tool === tool)
+    const values = rows.flatMap((trial) => (trial.passed ? [trial.renderMs] : [])).sort((a, b) => a - b)
+    const lower = values[Math.floor((values.length - 1) / 2)]
+    const upper = values[Math.floor(values.length / 2)]
+    return {
+      tool: toolNames[tool],
+      values,
+      attempted: rows.length,
+      median: lower === undefined || upper === undefined ? undefined : (lower + upper) / 2,
+    }
+  }),
+})
 
-export const graphicsStills = [
-  { tool: "corte", prepared: "0.18 (0.18–0.19)", edit: "0.18 (0.18–0.18)" },
-  { tool: "fframes", prepared: "0.55 (0.51–0.56)", edit: "4.67 (4.66–5.48)" },
-  { tool: "HyperFrames", prepared: "1.12 (1.08–1.15)", edit: "1.09 (1.08–1.14)" },
-  { tool: "Remotion", prepared: "1.53 (1.52–1.56)", edit: "1.57 (1.52–1.59)" },
+const graphics = renderTrials(graphicsLog)
+const stills = renderTrials(stillsLog)
+const footage = renderTrials(footageLog)
+const orbit = renderTrials(orbitLog)
+export const graphicsCharts = [
+  chart("Export again", graphics, "prepared"),
+  chart("Save a color change and export", graphics, "source-edit"),
 ]
+export const stillCharts = [
+  chart("Draw one frame", stills, "still"),
+  chart("Save a color change and draw one frame", stills, "still-edit"),
+]
+export const footageChart = chart("Export picture and sound", footage, "prepared")
+export const orbitChart = chart("Draw the scene and export", orbit, "prepared")
+export const exportCount = [...graphics, ...footage, ...orbit].filter((trial) => trial.passed).length
+export const stillCount = stills.filter((trial) => trial.passed).length
+export const downloadOf = (name: string) =>
+  `https://raw.githubusercontent.com/fedeya/corte/7c20c52814898936666fa4c8381e7ad08a4f60f7/benchmarks/comparison/results/${name}.jsonl`
+
+const dialogueTrials = dialogueLog
+  .trim()
+  .split("\n")
+  .map((line) => Schema.decodeSync(AgentTrial)(line))
+export const dialogue = [...renderTools, "general" as const].map((tool) => {
+  const trials = dialogueTrials.filter((trial) => trial.tool === tool)
+  return {
+    tool: toolNames[tool],
+    initial: trials.find((trial) => trial.phase === "initial"),
+    revision: trials.find((trial) => trial.phase === "revision"),
+    retake: trials.find((trial) => trial.phase === "retake"),
+  }
+})
 
 export const revisionPilot = {
   date: "December 6, 2026",
