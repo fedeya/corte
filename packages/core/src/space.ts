@@ -1,6 +1,7 @@
 import * as Effect from "effect/Effect"
 import * as FileSystem from "effect/FileSystem"
 import * as Path from "effect/Path"
+import * as Predicate from "effect/Predicate"
 import * as Schema from "effect/Schema"
 import * as Stream from "effect/Stream"
 import * as ChildProcess from "effect/process/ChildProcess"
@@ -843,9 +844,12 @@ export const Camera = Schema.Struct({
    * Depth of field: what's `distance` in front of the camera is sharp, the target's distance by
    * default, and the rest blurs the farther it is from there. `blur` is how wide the blur of
    * something infinitely far away is, as a share of the picture's height: 0.01 is a soft
-   * background, 0.03 a portrait's. Things nearer than the focus blur faster.
+   * background, 0.03 a portrait's. Things nearer than the focus blur faster. A blur of 0 is all
+   * sharp, as no `focus` is, so a depth of field can ease down to none; one eased with an easing
+   * that overshoots, as `"backOut"` or a spring does, goes below 0 on the way: hold it there with
+   * `Math.max(0, blur)`.
    */
-  focus: Schema.optionalKey(Schema.Struct({ distance: Schema.optionalKey(Positive), blur: Positive })),
+  focus: Schema.optionalKey(Schema.Struct({ distance: Schema.optionalKey(Positive), blur: NonNegative })),
 })
 export type Camera = typeof Camera.Type
 
@@ -1248,12 +1252,20 @@ export const source = <const Names extends string>(
     readonly textures?: Readonly<Record<string, Texture | ImageFile>>
   },
 ): Pixels.Source<World<Names> | Exposures<Names>, Pixels.Gpu> => {
-  const Params = Schema.Union([World, Exposures])
-  const encode = Schema.encodeSync(Params)
-  const decode = Schema.decodeUnknownEffect(Params)
+  // Encoded and decoded by shape, so a world that doesn't encode or decode is told what's wrong with
+  // it as a world, not also that it lacks the exposures it never meant to have.
+  const encodeWorld = Schema.encodeSync(World)
+  const encodeExposures = Schema.encodeSync(Exposures)
+  const decodeWorld = Schema.decodeUnknownEffect(World)
+  const decodeExposures = Schema.decodeUnknownEffect(Exposures)
+  const decode = (input: unknown): Effect.Effect<World | Exposures, Schema.SchemaError> =>
+    Predicate.hasProperty(input, "exposures") ? decodeExposures(input) : decodeWorld(input)
   return {
     name,
-    with: (value) => ({ source: name, params: toJson(encode(value)) }),
+    with: (value) => ({
+      source: name,
+      params: toJson("exposures" in value ? encodeExposures(value) : encodeWorld(value)),
+    }),
     prepare: Effect.gen(function* () {
       const loaded: Record<string, Mesh> = {}
       const parts: Readonly<Record<string, Mesh | MeshFile | TextShape>> = meshes
