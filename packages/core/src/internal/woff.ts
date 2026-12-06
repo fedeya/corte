@@ -46,10 +46,10 @@ export const unwrapWoff2 = Effect.fnUntraced(function* (bytes: Uint8Array) {
   const file = path.join(root, "fonts", "woff2", `${hash}.ttf`)
   const kept = yield* fs.readFile(file).pipe(Effect.option)
   if (kept._tag === "Some") return { path: file, bytes: kept.value }
-  // Loaded only when a film has a WOFF2: the decoder is WebAssembly, and a third of a megabyte.
+  // Loaded only when a film has a WOFF2: the coder is WebAssembly, and a megabyte.
   const sfnt = yield* Effect.tryPromise({
     try: async () => {
-      const { default: decompress } = await import("wawoff2/decompress.js")
+      const { decompress } = await import("wawoff2")
       return await decompress(bytes)
     },
     catch: (cause): UnwrapFailure => ({ _tag: "Malformed", cause }),

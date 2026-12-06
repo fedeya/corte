@@ -61,5 +61,8 @@
   },
   "optionalDependencies": {
     "corte-space-darwin-arm64": "workspace:*"
+  },
+  "devDependencies": {
+    "@types/wawoff2": "1.0.2"
   }
 }

@@ -5,12 +5,5 @@
     "types": ["vite/client", "effect/ui/html/HtmlServerViteDocument", "effect/ui/html/MarkdownContent"],
     "resolveJsonModule": true
   },
-  "include": [
-    "src/**/*.ts",
-    "og/**/*.ts",
-    "scripts/**/*.ts",
-    "crawlers.ts",
-    "vite.config.ts",
-    "../../packages/core/src/**/*.d.ts"
-  ]
+  "include": ["src/**/*.ts", "og/**/*.ts", "scripts/**/*.ts", "crawlers.ts", "vite.config.ts"]
 }
