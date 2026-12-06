@@ -226,7 +226,9 @@ line clear over the music, does the hit at 0:12 land, is anything too loud?
    P1 (weak) or P2 (polish), each with its frame; fix every P0 and P1. Nothing from "Defaults that
    make a film look generated" is left on any sheet.
 2. **Render** to a new file name: `bunx corte render Film.ts --output out/film.mp4`; a heavy film
-   renders faster with `--processes 4` or the template's `render.sh`.
+   renders faster with `--processes 4` or the template's `render.sh`. When it's slow, its `--json`
+   names the slow shot and frames, and whether building or raster costs more
+   (`references/review.md`, Where a render's time went).
 3. **Verify the file**: duration, codec, sound present, the first frame (it is the thumbnail):
    `ffprobe -v error -show_entries format=duration:stream=codec_name,width,height -of compact out/film.mp4`.
 4. **Deliver**: `scripts/loudness.sh` to −14 LUFS, captions with `corte captions` (burned in for

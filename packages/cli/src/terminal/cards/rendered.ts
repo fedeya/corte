@@ -6,7 +6,7 @@ import type { Rendered } from "../shown.ts"
 
 const { palette } = Screen
 
-export const rendered = <M>(h: Tui.H<M>, facts: typeof Rendered.Type, width: number) => {
+export const rendered = <M>(h: Tui.H<M>, facts: Rendered, width: number) => {
   const across = width - 2
   const filmMs = (facts.count / facts.fps) * 1000
   const strip = Tui.line(h).children(
@@ -72,6 +72,18 @@ export const rendered = <M>(h: Tui.H<M>, facts: typeof Rendered.Type, width: num
           " ",
           Tui.value(h, Screen.perFrame(facts.rasterMs, facts.count)),
         ),
+    ...shotRows(h, facts, across),
+    ...slowestRows(h, facts, across),
+    facts.cpu === undefined
+      ? null
+      : Tui.line(h).children(
+          Tui.dim(h, "cpu     "),
+          Tui.value(h, Screen.clock(facts.cpu.ms)),
+          Tui.dim(
+            h,
+            ` · ${(facts.cpu.ms / Math.max(1, facts.milliseconds)).toFixed(1)} of ${facts.cpu.cores} cores busy`,
+          ),
+        ),
     facts.ffmpeg === undefined
       ? null
       : Tui.line(h).children(
@@ -81,6 +93,87 @@ export const rendered = <M>(h: Tui.H<M>, facts: typeof Rendered.Type, width: num
         ),
     facts.memory === undefined
       ? null
-      : Tui.line(h).children(Tui.dim(h, "memory  "), Tui.value(h, Screen.mebibytes(facts.memory)), Tui.dim(h, " peak")),
+      : Tui.line(h).children(
+          Tui.dim(h, "memory  "),
+          Tui.value(h, Screen.mebibytes(facts.memory)),
+          Tui.dim(h, facts.processes > 1 ? " peak, the processes' added" : " peak"),
+        ),
   ]
+}
+
+// How many shots a card lists; `--json` has them all.
+const shownShots = 12
+
+/** A frame's work as a person reads it: `4.2ms`, `320ms`, `1.20s`. */
+const work = (milliseconds: number) => Screen.perFrame(milliseconds, 1)
+
+/**
+ * Each shot in the order it plays: how fast its frames came, and a bar of what one cost, building
+ * its scene and rasterizing it, against the costliest shot's.
+ */
+const shotRows = <M>(h: Tui.H<M>, facts: Rendered, across: number) => {
+  const shots = facts.spent.filter((shot) => shot.frames > 0)
+  if (shots.length < 2) return []
+  const each = (shot: (typeof shots)[number]) => (shot.sceneMs + shot.rasterMs) / shot.frames
+  const most = Math.max(...shots.map(each), Number.EPSILON)
+  const named = Math.min(
+    Math.max(...shots.map((shot) => Screen.characters(shot.name).length)),
+    Math.max(6, Math.min(24, Math.floor((across - 8) / 3))),
+  )
+  // ` 12.3 fps  320ms a frame  1.0 cores` after the bar, ` a frame` and the cores where there's room.
+  const said = across >= 72 ? " a frame" : ""
+  const busy = across >= 100
+  const tail = 16 + said.length + (busy ? 12 : 0)
+  const span = Math.min(32, across - 8 - named - 2 - tail)
+  const rows = shots.slice(0, shownShots).map((shot, index) => {
+    const fps = shot.waitMs > 0 ? (shot.frames / shot.waitMs) * 1000 : 0
+    const length = span < 3 ? 0 : Math.max(1, Math.round((each(shot) / most) * span))
+    const building = Math.round((shot.sceneMs / Math.max(Number.EPSILON, shot.sceneMs + shot.rasterMs)) * length)
+    return Tui.line(h).children(
+      Tui.dim(h, index === 0 ? "shots   " : " ".repeat(8)),
+      Tui.value(h, Screen.fit(shot.name, named).padEnd(named)),
+      "  ",
+      ...(span < 3
+        ? []
+        : [
+            Tui.fg(h, palette.magenta, "█".repeat(building)),
+            Tui.fg(h, palette.cyan, "█".repeat(length - building)),
+            " ".repeat(span - length),
+          ]),
+      Tui.value(h, fps.toFixed(fps < 10 ? 1 : 0).padStart(5)),
+      Tui.dim(h, " fps "),
+      Tui.value(h, work(each(shot)).padStart(6)),
+      Tui.dim(h, said),
+      ...(busy
+        ? [Tui.value(h, (shot.waitMs > 0 ? shot.cpuMs / shot.waitMs : 0).toFixed(1).padStart(6)), Tui.dim(h, " cores")]
+        : []),
+    )
+  })
+  const more = shots.length - shownShots
+  return more > 0 ? [...rows, Tui.line(h).children(Tui.dim(h, `${" ".repeat(8)}and ${more} more in --json`))] : rows
+}
+
+/** The few frames that took the most work: where they are, and what each part of it took. */
+const slowestRows = <M>(h: Tui.H<M>, facts: Rendered, across: number) => {
+  const slowest = facts.slowest.slice(0, 3)
+  const digits = Math.max(...slowest.map((frame) => String(frame.frame).length), 1)
+  return slowest.map((frame, index) => {
+    const parts = `${work(frame.sceneMs)} scene + ${work(frame.rasterMs)} raster`
+    const room = across - 8 - digits - 2 - parts.length - 2
+    const lead = [
+      Tui.dim(h, index === 0 ? "slowest " : " ".repeat(8)),
+      Tui.value(h, String(frame.frame).padStart(digits)),
+      "  ",
+    ]
+    // Too narrow for both parts: the whole of its work.
+    if (room < 0) return Tui.line(h).children(...lead, Tui.value(h, work(frame.sceneMs + frame.rasterMs)))
+    return Tui.line(h).children(
+      ...lead,
+      frame.shot === undefined || room < 4 ? null : Tui.dim(h, `${Screen.fit(frame.shot, room)}  `),
+      Tui.fg(h, palette.magenta, work(frame.sceneMs)),
+      Tui.dim(h, " scene + "),
+      Tui.fg(h, palette.cyan, work(frame.rasterMs)),
+      Tui.dim(h, " raster"),
+    )
+  })
 }

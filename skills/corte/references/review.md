@@ -12,6 +12,7 @@ against a person's taste, belong to the `corte-director` skill.
 - The checklists
 - Verifying audio you can't hear
 - Verifying the rendered file
+- Where a render's time went
 
 ## Which frames to look at
 
@@ -154,3 +155,32 @@ ffmpeg -v error -ss 0 -i out/film.mp4 -frames:v 1 out/first.png   # the thumbnai
 - There is an audio stream (unless the film is silent on purpose), and its loudness is on target.
 - The first frame is a good thumbnail.
 - Render to a new file name, or check the file's time, so you never review a stale render.
+
+## Where a render's time went
+
+`corte render --json` says where the time went in the render it just did, so a slow film needs no
+second render to find its slow part:
+
+- `scenes`: each shot drawn, in the order it plays, with its `frames`, its `fps` (how fast they
+  came, as one process draws them, so with `--processes` each process's rate), and what a frame
+  cost, `sceneMsPerFrame` building it and `rasterMsPerFrame` drawing its pixels, with their totals.
+  The shot with the lowest `fps` is the slow one; whichever of the two costs is larger is where to
+  look. Building is views and timeline (TypeScript on one thread); raster is drawing, pixel
+  sources, shaders and 3D included. With many frames in flight, a frame's costs are how long it
+  took, the wait for a free rasterizer included, so they add up to more than the render took:
+  compare them with each other, not with the clock.
+- In each shot, `coresBusy`: how many cores its process kept busy while its frames came, every
+  thread's CPU (`cpuSeconds`) over its `seconds`; and `rssMiB`, the most memory the process held
+  meanwhile. A slow shot with about one core busy is waiting on one thread: TypeScript, such as a
+  pixel source that draws on the main thread, and `--processes` speeds it up. One with many busy
+  is using the machine already. One with few busy and a large raster cost is waiting on the GPU.
+  At the top, `cpuSeconds`, `coresBusy` of `cores` and `peakRssMiB` say the same of the whole
+  render; with `--processes`, the parts' added up.
+- `slowestFrames`: the frames that took the most work, each with its `frame` in the film, its
+  `scene` and the two costs. Look at one with `corte frame Film.ts --at <frame>`. Compare it with
+  its shot's per-frame costs first: the first frames a process or a shot draws pay for warming up,
+  so on a light film they top the list without being the problem.
+
+At a terminal the card shows the same: a row per shot with its rate, a bar of a frame's cost,
+building in magenta and raster in cyan, and the cores it kept busy, then the slowest frames, the
+CPU and the memory.

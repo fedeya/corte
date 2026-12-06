@@ -226,6 +226,24 @@ export interface Lane {
   /** The last one it drew, and what it showed. */
   head: number
   picture: Picture | undefined
+  /** When it last gave a frame, or started: what the next frame's wait is counted from. */
+  lastAt: number
+  /** The CPU its process had used then, in milliseconds: what the next frame's CPU is counted from. */
+  lastCpuMs: number
+}
+
+/**
+ * What each frame drawn cost, by its place among them: building its scene and rasterizing it, on
+ * the thread that did, and the wait for it in its process, which with frames in flight is what it
+ * added to the render; the CPU its process used in that wait, every thread's, and how much memory
+ * the process held when it came. `-1` until it's drawn.
+ */
+export interface Spent {
+  readonly sceneMs: Float64Array
+  readonly rasterMs: Float64Array
+  readonly waitMs: Float64Array
+  readonly cpuMs: Float64Array
+  readonly rssMiB: Float64Array
 }
 
 /** Everything the monitor shows, as it stands. */
@@ -251,9 +269,114 @@ export interface Render {
   readonly speeds: Array<number>
   sceneMs: number
   rasterMs: number
+  readonly spent: Spent
   /** What it's doing once the frames are drawn: FFmpeg finishing, the parts being joined. */
   phase: string | undefined
   memory: number
+}
+
+/** What each frame will cost, before any is drawn. */
+export const unspent = (count: number): Spent => ({
+  sceneMs: new Float64Array(count).fill(-1),
+  rasterMs: new Float64Array(count).fill(-1),
+  waitMs: new Float64Array(count).fill(-1),
+  cpuMs: new Float64Array(count).fill(-1),
+  rssMiB: new Float64Array(count).fill(-1),
+})
+
+/** What a shot's frames cost, summed: how many were drawn, the wait for them, and their work. */
+export interface ShotSpent {
+  readonly name: string
+  /** Its first frame drawn, in the composition. */
+  readonly startFrame: number
+  readonly frames: number
+  readonly waitMs: number
+  readonly sceneMs: number
+  readonly rasterMs: number
+  /** The CPU its process used while its frames came, every thread's. */
+  readonly cpuMs: number
+  /** The most memory its process held as its frames came. */
+  readonly rssMiB: number
+}
+
+/** A frame that cost more than the others: where it is in the composition, in which shot, and its work. */
+export interface SlowFrame {
+  readonly frame: number
+  readonly shot?: string | undefined
+  readonly sceneMs: number
+  readonly rasterMs: number
+}
+
+/** Where a render's time went: each shot's frames, and the costliest frames. */
+export interface Breakdown {
+  readonly shots: ReadonlyArray<ShotSpent>
+  readonly slowest: ReadonlyArray<SlowFrame>
+}
+
+/**
+ * Where a render's time went: each shot's frames, in the order they play, and the `slowest` frames
+ * by the work they took, the costliest first. A frame two shots share, in a transition, counts in
+ * both.
+ */
+export const breakdown = (render: Pick<Render, "offset" | "count" | "shots" | "spent">, slowest = 5): Breakdown => {
+  const { sceneMs, rasterMs, waitMs, cpuMs, rssMiB } = render.spent
+  const drawn = (index: number) => (waitMs[index] ?? -1) >= 0
+  const shots = render.shots.map((shot) => {
+    let frames = 0
+    let wait = 0
+    let scene = 0
+    let raster = 0
+    let cpu = 0
+    let rss = 0
+    let first = shot.to
+    for (let index = shot.from; index < shot.to; index++) {
+      if (!drawn(index)) continue
+      first = Math.min(first, index)
+      frames++
+      wait += waitMs[index] ?? 0
+      scene += sceneMs[index] ?? 0
+      raster += rasterMs[index] ?? 0
+      cpu += cpuMs[index] ?? 0
+      rss = Math.max(rss, rssMiB[index] ?? 0)
+    }
+    const spent: ShotSpent = {
+      name: shot.name,
+      startFrame: render.offset + (frames === 0 ? shot.from : first),
+      frames,
+      waitMs: wait,
+      sceneMs: scene,
+      rasterMs: raster,
+      cpuMs: cpu,
+      rssMiB: rss,
+    }
+    return spent
+  })
+  const work = (index: number) => (sceneMs[index] ?? 0) + (rasterMs[index] ?? 0)
+  const costliest: Array<number> = []
+  for (let index = 0; index < render.count; index++) {
+    if (!drawn(index)) continue
+    // The few costliest so far, kept in order: a long film's frames aren't all sorted for five.
+    let at = costliest.length
+    while (at > 0 && work(costliest[at - 1] ?? 0) < work(index)) at--
+    if (at < slowest) {
+      costliest.splice(at, 0, index)
+      if (costliest.length > slowest) costliest.pop()
+    }
+  }
+  return {
+    shots,
+    slowest: costliest.map((index) => {
+      // In a transition, the shot coming in.
+      const shot = render.shots.filter((each) => each.from <= index && index < each.to).at(-1)
+      const frame: SlowFrame = {
+        frame: render.offset + index,
+        ...(shot === undefined ? {} : { shot: shot.name }),
+        sceneMs: sceneMs[index] ?? 0,
+        rasterMs: rasterMs[index] ?? 0,
+      }
+      return frame
+    }),
+  }
 }
 
 export const done = (render: Render) => render.lanes.reduce((sum, lane) => sum + lane.done, 0)
