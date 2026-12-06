@@ -118,7 +118,9 @@ if (import.meta.main) {
     const fs = yield* FileSystem.FileSystem
     const usage =
       usageFile === undefined ? {} : yield* Schema.decodeEffect(UsageFile)(yield* fs.readFileString(usageFile))
-    const names = (yield* fs.readDirectory(runs)).filter((name) => /^[a-z]+-(dialogue|beat)-\d+$/.test(name)).sort()
+    const names = (yield* fs.readDirectory(runs))
+      .filter((name) => /^[a-z]+-(dialogue|beat|footage)-\d+$/.test(name))
+      .sort()
     const results = []
     for (const name of names) results.push(yield* scoreRun(runs, name, usage))
     yield* Console.log(JSON.stringify(results, null, 2))

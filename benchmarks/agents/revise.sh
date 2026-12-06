@@ -5,7 +5,7 @@
 #   benchmarks/agents/revise.sh dialogue /path/to/run
 set -euo pipefail
 
-brief=${1:?brief: dialogue or beat}
+brief=${1:?brief: dialogue, beat or footage}
 run=${2:?the directory of the run}
 here="$(pwd)/benchmarks/agents"
 [ -f "$run/out/film.mp4" ] && cp "$run/out/film.mp4" "$run/out/initial.mp4"

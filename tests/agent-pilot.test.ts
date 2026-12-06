@@ -27,13 +27,13 @@ describe("the agent pilot's checker", () => {
   })
 
   it.effect(
-    "passes a film that does what each brief asks, and fails one with a cut late, a square too big, a hum, a ringing hit or a cut one, shots coloured only round the edge, shots too dark, or sound that plays on past the picture",
+    "passes a film that does what each brief asks, and fails one with a cut late, a square too big, a hum, a ringing hit or a cut one, shots coloured only round the edge, shots too dark, sound that plays on past the picture, or footage whose sound is late, from another second, or behind its picture",
     () =>
       Effect.gen(function* () {
         const fs = yield* FileSystem.FileSystem
         const path = yield* Path.Path
         const directory = yield* fs.makeTempDirectoryScoped()
-        for (const brief of ["dialogue", "beat"] as const) {
+        for (const brief of ["dialogue", "beat", "footage"] as const) {
           for (const version of ["initial", "revision"] as const) {
             const film = path.join(directory, `${brief}-${version}.mp4`)
             yield* writeReference(brief, version, film)
@@ -42,10 +42,15 @@ describe("the agent pilot's checker", () => {
           }
         }
         // What each fault fails, and only that.
-        const failed = Effect.fnUntraced(function* (brief: "dialogue" | "beat", name: string, faults: Faults) {
+        const failed = Effect.fnUntraced(function* (
+          brief: "dialogue" | "beat" | "footage",
+          name: string,
+          faults: Faults,
+          version: "initial" | "revision" = "initial",
+        ) {
           const film = path.join(directory, `${name}.mp4`)
-          yield* writeReference(brief, "initial", film, faults)
-          const report = yield* checkVideo(brief, "initial", film)
+          yield* writeReference(brief, version, film, faults)
+          const report = yield* checkVideo(brief, version, film)
           return report.assertions.filter(({ pass }) => !pass).map(({ name }) => name)
         })
         expect(yield* failed("dialogue", "late", { shift: 0.1 })).toEqual(
@@ -73,6 +78,26 @@ describe("the agent pilot's checker", () => {
         expect(yield* failed("dialogue", "padded", { padded: 20 })).toEqual(["length"])
         // A hit cut off after 30 ms of its 100.
         expect(yield* failed("beat", "cut", { cut: { file: "hit.wav", seconds: 0.03 } })).toEqual(["3000 Hz 1"])
+        // Footage sped up as a tape plays it, its pitch rising with it: as good as one that keeps it.
+        expect(yield* failed("footage", "tape", { tape: true }, "revision")).toEqual([])
+        // Its sound three frames behind its picture: each beep late, and the bed on past the cut.
+        expect(yield* failed("footage", "out of sync", { soundLate: 0.1 })).toEqual([
+          "220 Hz 1",
+          "1000 Hz 1",
+          "1000 Hz 2",
+          "1000 Hz 3",
+          "1000 Hz 4",
+          "nothing else heard",
+        ])
+        // Its sound from the second before its picture's, placed with it: every beep is another second's.
+        expect(yield* failed("footage", "sound a second early", { soundFrom: -1 })).toEqual([
+          "1000 Hz 1",
+          "1000 Hz 2",
+          "1000 Hz 3",
+          "1000 Hz 4",
+        ])
+        // Its picture from a tenth of a second later in the video than its sound.
+        expect(yield* failed("footage", "picture ahead", { pictureAhead: 0.1 })).toEqual(["footage 1 picture"])
       }).pipe(Effect.scoped, Effect.provide(services)),
     240_000,
   )

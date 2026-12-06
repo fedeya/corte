@@ -1,7 +1,7 @@
 import { BunRuntime, BunServices } from "@effect/platform-bun"
 import { Console, Effect, FileSystem, Path, Schema } from "effect"
 import { ChildProcess, ChildProcessSpawner } from "effect/process"
-import { Brief, type Colour, palette, type Spec, specOf, type Tone, Version, video } from "./spec.ts"
+import { Brief, type Colour, demo, palette, type Spec, specOf, type Tone, Version, video } from "./spec.ts"
 
 // Holds a rendered film to its brief without watching it: the frame shrunk to 16×9 cells of 40 px
 // tells its shot from the border's colour, every cell away from the square holding it too, and the
@@ -57,7 +57,7 @@ export interface Report {
 
 const cells = { columns: 16, rows: 9 } as const
 
-const colours: ReadonlyArray<Colour> = ["red", "blue", "green", "yellow", "white", "black"]
+const colours: ReadonlyArray<Colour> = ["red", "blue", "green", "yellow", "white", "black", "magenta"]
 
 // How far a channel may stray from the palette's colour and still be it: the pilot's films, at the
 // square's edges, are up to 61 off; a primary dimmed to 140 is 115 off.
@@ -97,10 +97,22 @@ const squareCells = {
 /** Whether a frame shows the square, none, or something white of another size. */
 type Square = "square" | "none" | "misshapen"
 
+/** What the checker sees of a frame. */
+interface Frame {
+  readonly border: Seen
+  /** Every cell away from the square, and from demo.mp4's code on its frames, has the border's colour. */
+  readonly filled: boolean
+  readonly square: Square
+  /** On a frame of demo.mp4, the index of its frame it shows, from its code: none if the code can't be read. */
+  readonly code?: number
+}
+
+const isCode = (column: number, row: number) => row === demo.code.row && demo.code.columns.includes(column)
+
 /** Each frame's border colour, whether every cell away from the square has it, and whether it shows the square. */
 const framesOf = (raw: Uint8Array) => {
   const size = cells.columns * cells.rows * 3
-  const frames: Array<{ readonly border: Seen; readonly filled: boolean; readonly square: Square }> = []
+  const frames: Array<Frame> = []
   for (let offset = 0; offset + size <= raw.length; offset += size) {
     const at = (column: number, row: number) => {
       const index = offset + (row * cells.columns + column) * 3
@@ -132,12 +144,18 @@ const framesOf = (raw: Uint8Array) => {
     for (let column = 0; column < cells.columns; column++) {
       for (let row = 0; row < cells.rows; row++) {
         const square = column >= 6 && column <= 9 && row >= 3 && row <= 5
-        if (!square && nearest(at(column, row)) !== shot) filled = false
+        if (!square && !(shot === "magenta" && isCode(column, row)) && nearest(at(column, row)) !== shot) filled = false
       }
     }
+    const bits = demo.code.columns.map((column) => nearest(at(column, demo.code.row)))
+    const code =
+      shot === "magenta" && bits.every((bit) => bit === "white" || bit === "black")
+        ? bits.reduce((index, bit) => index * 2 + (bit === "white" ? 1 : 0), 0)
+        : undefined
     frames.push({
       border: shot,
       filled,
+      ...(code === undefined ? {} : { code }),
       square:
         center !== "white"
           ? "none"
@@ -234,7 +252,7 @@ export const assess = (
   spec: Spec,
   measured: {
     readonly format: { readonly width: number; readonly height: number; readonly fps: string; readonly codecs: string }
-    readonly frames: ReadonlyArray<{ readonly border: Seen; readonly filled: boolean; readonly square: Square }>
+    readonly frames: ReadonlyArray<Frame>
     /** How long the file plays, its sound included, in seconds. */
     readonly length: number
     readonly tones: ReadonlyMap<number, ReadonlyArray<{ readonly from: number; readonly to: number }>>
@@ -317,10 +335,34 @@ export const assess = (
         Math.abs(square.to - frameOf(to)) <= pictureTolerance,
     )
   })
+  // Each frame of demo.mp4 shows the frame its stretch places there, to a frame: the first and last
+  // of a stretch aside, which the cuts' own tolerance covers.
+  spec.footage.forEach(({ at, from, to, rate }, index) => {
+    const first = frameOf(at)
+    const last = frameOf(at + (to - from) / rate)
+    const off: Array<{ readonly frame: number; readonly shows: number | undefined; readonly expected: number }> = []
+    for (let frame = first + 1; frame < last - 1; frame++) {
+      const expected = Math.floor((from + (frame / video.fps - at) * rate) * demo.fps + 1e-6)
+      const shows = measured.frames[frame]?.code
+      if (shows === undefined || Math.abs(shows - expected) > pictureTolerance) off.push({ frame, shows, expected })
+    }
+    const [wrong] = off
+    check(
+      `footage ${index + 1} picture`,
+      `demo.mp4's frames ${Math.floor(from * demo.fps)} to ${Math.ceil(to * demo.fps) - 1}, each where its time falls`,
+      wrong === undefined
+        ? "as placed"
+        : `${off.length} frames off, the first ${frames(wrong.frame)} showing ${wrong.shows === undefined ? "no frame of it" : `its frame ${wrong.shows}`} for ${wrong.expected}`,
+      wrong === undefined,
+    )
+  })
   const byHz = new Map<number, Array<Tone>>()
   for (const tone of spec.tones) byHz.set(tone.hz, [...(byHz.get(tone.hz) ?? []), tone])
   for (const [hz, expected] of byHz) {
-    const heard = measured.tones.get(hz) ?? []
+    // Footage played faster or slower may keep its pitch or move with its speed: whichever is heard.
+    const pitched = expected[0]?.pitched
+    const own = measured.tones.get(hz) ?? []
+    const heard = own.length === 0 && pitched !== undefined ? (measured.tones.get(pitched) ?? []) : own
     check(`${hz} Hz count`, `${expected.length}`, `${heard.length}`, heard.length === expected.length)
     expected.forEach(({ from, to }, index) => {
       const run = heard[index]
@@ -407,7 +449,7 @@ export const checkVideo = Effect.fn("AgentPilot.check")(function* (brief: Brief,
   }
   const pictures = framesOf(yield* fs.readFile(raw))
   const spec = specOf(brief, version)
-  const hertz = [...new Set(spec.tones.map(({ hz }) => hz))]
+  const hertz = [...new Set(spec.tones.flatMap(({ hz, pitched }) => (pitched === undefined ? [hz] : [hz, pitched])))]
   const assertions = assess(spec, {
     format: {
       width: picture?.width ?? 0,
