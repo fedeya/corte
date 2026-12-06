@@ -1,25 +1,10 @@
-import * as Schema from "effect/Schema"
 import * as Screen from "../screen.ts"
 import * as Tui from "../tui.ts"
 import { header } from "./parts.ts"
+import type { Doctor } from "../shown.ts"
 
 const { palette } = Screen
 const { done, wrong } = Tui.marks
-
-/** `corte doctor`: what this machine can do, each thing ready or how to get it. */
-export const Doctor = Schema.TaggedStruct("Doctor", {
-  platform: Schema.String,
-  checks: Schema.Array(
-    Schema.Struct({
-      id: Schema.String,
-      ok: Schema.Boolean,
-      detail: Schema.String,
-      for: Schema.String,
-      next: Schema.optional(Schema.String),
-    }),
-  ),
-  summary: Schema.String,
-})
 
 export const doctor = <M>(h: Tui.H<M>, facts: typeof Doctor.Type, width: number) => {
   const name = Math.max(...facts.checks.map(({ id }) => id.length)) + 2

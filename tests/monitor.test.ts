@@ -3,6 +3,7 @@ import { OpenTuiTest } from "@effect/ui-opentui/testing"
 import { describe, expect, it } from "@effect/vitest"
 import { ConfigProvider, Console, Effect, Sink, Stdio, Stream } from "effect"
 import * as Footer from "../packages/cli/src/terminal/footer.ts"
+import type * as Shown from "../packages/cli/src/terminal/shown.ts"
 import * as Monitor from "../packages/cli/src/terminal/monitor.ts"
 import * as Screen from "../packages/cli/src/terminal/screen.ts"
 import * as Terminal from "../packages/cli/src/terminal/terminal.ts"
@@ -21,7 +22,7 @@ const picture = (width = 16, height = 9): Screen.Picture => {
 }
 
 // A render as the footer is shown it: `lanes` processes, thirty frames into their shares each.
-const renderingOf = (lanes: number, count = 240): Footer.Rendering => ({
+const renderingOf = (lanes: number, count = 240): Shown.Rendering => ({
   _tag: "Rendering",
   file: "examples/turbina/Turbina.ts",
   width: 1920,
@@ -51,7 +52,7 @@ const renderingOf = (lanes: number, count = 240): Footer.Rendering => ({
 
 // The footer in a terminal `width` wide, told it's `columns × rows`: its text, row by row, and its
 // colours.
-const drawn = (shows: Footer.Shows, columns: number, rows: number, width = columns) =>
+const drawn = (shows: Shown.Shows, columns: number, rows: number, width = columns) =>
   Effect.scoped(
     Effect.gen(function* () {
       const props = { shows, columns, rows }
@@ -161,7 +162,7 @@ describe("a render's parts", () => {
 const run = <A, E>(effect: Effect.Effect<A, E, Stdio.Stdio | Terminal.Terminal>, terminal: boolean) =>
   Effect.gen(function* () {
     const said: Array<string> = []
-    const shown: Array<Footer.Shows | undefined> = []
+    const shown: Array<Shown.Shows | undefined> = []
     const say = (...args: ReadonlyArray<unknown>) => {
       said.push(args.map(String).join(" "))
     }
