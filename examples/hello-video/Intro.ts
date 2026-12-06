@@ -26,24 +26,31 @@ type IntroProps = typeof IntroProps.Type
 export const IntroMessage = UiSchema.TaggedEnum({ UpdatedTitle: { title: Title } })
 type IntroMessage = typeof IntroMessage.Type
 
-const background = { x: 0, y: 0, width: video.width, height: video.height, radius: 0 } satisfies Scene.RectGeometry
+const background = { width: video.width, height: video.height } satisfies Scene.Geometry
 const night = { fill: "#111525" } satisfies Scene.ShapeStyle
-const mint = { fill: "#95F1C5" } satisfies Scene.ShapeStyle
+const mint = { fill: "#95F1C5", radius: 3 } satisfies Pick<Scene.Rect, "fill" | "radius">
 
-const inset = { x: 72, y: 0 } satisfies Scene.Translation
+const inset = { x: 72, y: 0 } satisfies Scene.Position
 
 /** Where the bar and the title are at `frame`, and how the title looks as it fades in. */
 const motionAt = (frame: IntroFrame) => {
   const progress = frame / (video.durationInFrames - 1)
   const eased = 1 - (1 - progress) ** 3
   return {
-    bar: { x: 0, y: 321, width: 44 + 198 * eased, height: 6, radius: 3 } satisfies Scene.RectGeometry,
-    title: { x: 0, y: 272 + 31 * (1 - eased) } satisfies Scene.TextGeometry,
-    titleStyle: { fontSize: 68, opacity: 0.38 + 0.62 * eased, fill: "#EAF6F5" } satisfies Scene.TextStyle,
+    bar: { at: { x: 0, y: 321 }, width: 44 + 198 * eased, height: 6 } satisfies Scene.Geometry,
+    title: { at: { x: 0, y: 272 + 31 * (1 - eased) }, anchor: { y: "baseline" } } satisfies TitleGeometry,
+    titleStyle: { fontSize: 68, opacity: 0.38 + 0.62 * eased, fill: "#EAF6F5" } satisfies TitleStyle,
   }
 }
 
-const IntroTitleProps = Schema.Struct({ title: Title, geometry: Scene.TextGeometry, style: Scene.TextStyle })
+/** Where the title goes: pinned at a point, by its first line's baseline. */
+const TitleGeometry = Schema.Struct({ at: Scene.Position, anchor: Scene.Anchor })
+type TitleGeometry = typeof TitleGeometry.Type
+/** How the title looks, and how much of it shows. */
+const TitleStyle = Schema.Struct({ ...Scene.TextStyle.fields, opacity: Scene.Effects.fields.opacity })
+type TitleStyle = typeof TitleStyle.Encoded
+
+const IntroTitleProps = Schema.Struct({ title: Title, geometry: TitleGeometry, style: TitleStyle })
 
 const IntroTitle = Video.component({
   name: "IntroTitle",
@@ -69,7 +76,7 @@ export const Intro = Video.component({
     return h.group(
       h.rect.geometry(background).style(night),
       h.group
-        .translateBy(inset)
+        .geometry({ at: inset })
         .children(
           h.rect.geometry(motion.bar).style(mint),
           IntroTitle(h, { props: { title: model.title, geometry: motion.title, style: motion.titleStyle } }),
@@ -102,7 +109,7 @@ export const direct = (frame: IntroFrame, model: IntroModel): Scene.Frame => {
       children: [
         Scene.Rect({ ...background, ...night }),
         Scene.Group({
-          translate: inset,
+          at: inset,
           children: [
             Scene.Rect({ ...motion.bar, ...mint }),
             Scene.Text({ ...motion.title, ...motion.titleStyle, text: model.title }),

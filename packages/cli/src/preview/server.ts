@@ -135,7 +135,11 @@ export const serve = Effect.fn("CLI.preview.serve")(function* <E, R>({
           })
     const png = yield* canvas
       .png(sized)
-      .pipe(Effect.catchTag(["OutOfReachError", "TextWithoutFontError"], (error) => Effect.fail(error.inFrame(index))))
+      .pipe(
+        Effect.catchTag(["OutOfReachError", "TextWithoutFontError", "FrameLayoutError"], (error) =>
+          Effect.fail(error.inFrame(index)),
+        ),
+      )
     return HttpServerResponse.uint8Array(png, { contentType: "image/png", headers: { "cache-control": "no-store" } })
   }).pipe(Effect.catch((error) => Effect.succeed(failure(error))))
 

@@ -10,8 +10,7 @@ A frame is a tree of a few primitives. You build it with the elements on `h`, an
 
 | Element | Draws |
 |---|---|
-| `h.group` | Its children, moved, transformed, faded, clipped or blurred together |
-| `h.stack` | Its children laid out in a row or a column (see [Text and layout](/docs/text-and-layout)) |
+| `h.group` | Its children, over each other or in a row, a column or a grid (see [Text and layout](/docs/text-and-layout)), moved, faded, clipped or blurred together, its box painted behind them |
 | `h.layer` | A group drawn to its own pixels first, at a lower resolution if you like |
 | `h.mask` | Inside a group: shows the group's other children only where the mask draws |
 | `h.rect` | A rectangle, with rounded corners if it has a `radius` |
@@ -22,7 +21,7 @@ A frame is a tree of a few primitives. You build it with the elements on `h`, an
 | `h.video` | A frame of a video file |
 | `h.pixels` | Pixels drawn by code, a shader or a 3D world (see [Pixels and 3D](/docs/pixels-and-3d)) |
 
-Each shape has a **geometry**, where it is and what shape it has, and a **style**, how it looks. `.geometry()` is required: a shape without one doesn't compile. `.style()` is optional. Every method returns the element, so you can call them in any order, and a helper can return a shape for its caller to style.
+Every node has a **geometry**, where it goes in its group and how big it is, and a **style**, how it looks. A path needs its `d`, and an image or a video its source; a rect or an ellipse without a size is as big as nothing, unless its group stretches it. Every method returns the element, so you can call them in any order, and a helper can return a shape for its caller to place and style.
 
 ```ts
 import { Scene, Video } from "corte"
@@ -30,27 +29,28 @@ import { Scene, Video } from "corte"
 export const Card = Video.view({
   name: "Card",
   view: (h) =>
-    h.group.opacity(0.9).clip({ x: 0, y: 0, width: 640, height: 360, radius: 16 }).children(
-      h.rect.geometry({ x: 0, y: 0, width: 640, height: 360 }).style({
-        fill: Scene.Gradient.Linear({
-          from: { x: 0, y: 0 },
-          to: { x: 640, y: 0 },
-          stops: [
-            { offset: 0, color: "#5B3DD5" },
-            { offset: 1, color: "#FF6443" },
-          ],
+    h.group
+      .geometry({ width: 640, height: 360 })
+      .style({ opacity: 0.9, radius: 16, clip: "box" })
+      .children(
+        h.rect.geometry({ width: "fill", height: "fill" }).style({
+          fill: Scene.Gradient.Linear({
+            from: { x: 0, y: 0 },
+            to: { x: "100%", y: 0 },
+            stops: [
+              { offset: 0, color: "#5B3DD5" },
+              { offset: 1, color: "#FF6443" },
+            ],
+          }),
         }),
-      }),
-      h.path
-        .geometry({ d: "M 40 300 C 200 200 440 400 600 300" })
-        .style({ stroke: { color: "#FFFAED", width: 4, cap: "round" } }),
-    ),
+        h.path.d("M 40 300 C 200 200 440 400 600 300").style({ stroke: { color: "#FFFAED", width: 4, cap: "round" } }),
+      ),
 })
 ```
 
 Calling `.style()` twice merges the two. Setting a key to `undefined` removes it, so a condition reads naturally: `.style({ stroke: selected ? ring : undefined })`.
 
-Text without a style is 16 pixels and black, as in CSS. Geometry must be finite numbers. Values that animation pushes slightly out of range, such as an opacity of 1.04 or a width of -0.0001, are clamped instead of rejected.
+Text without a style is 16 pixels and black, as in CSS. A rect behind the whole frame is `h.rect.geometry({ width: "fill", height: "fill" })`. Geometry must be finite numbers. Values that animation pushes slightly out of range, such as an opacity of 1.04 or a width of -0.0001, are clamped instead of rejected.
 
 ## Fills and strokes
 
@@ -61,7 +61,7 @@ A shape without `fill` has a clear inside, and without `stroke` no outline. A fi
 - `Scene.Gradient.Linear({ from, to, stops })`
 - `Scene.Gradient.Radial({ center, radius, radiusY, stops })`
 
-Gradients use the same coordinates as the shape's `x` and `y`, not the shape's box. A radial gradient with a `radiusY` is elliptical, which makes a good vignette:
+A gradient is in the painted node's own box: (0, 0) is its top-left corner, and each coordinate is pixels or a share of the box (`"50%"`), as CSS places one, so a card fades from its top to its bottom at any size. A radial gradient with a `radiusY` is elliptical, which makes a good vignette:
 
 ```ts
 import { Scene, Video } from "corte"
@@ -69,9 +69,9 @@ import { Scene, Video } from "corte"
 export const Vignette = Video.view({
   name: "Vignette",
   view: (h) =>
-    h.rect.geometry({ x: 0, y: 0, width: 1920, height: 1080 }).style({
+    h.rect.geometry({ width: "fill", height: "fill" }).style({
       fill: Scene.Gradient.Radial({
-        center: { x: 960, y: 540 },
+        center: { x: "50%", y: "50%" },
         radius: 1200,
         radiusY: 675,
         stops: [
@@ -94,16 +94,18 @@ export const Signature = Video.view({
   view: (h) => {
     const length = 660 // the curve is about 656 pixels long: a dash a little longer hides all of it
     const drawn = Animation.progress(h.reads.time.frame, 0, 45, "easeInOut")
-    return h.path.geometry({ d: "M 100 300 C 250 100 400 500 700 300" }).style({
-      stroke: { color: "#DCFF47", width: 8, cap: "round", dash: [length, length], dashOffset: length * (1 - drawn) },
-    })
+    return h.path
+      .d("M 100 300 C 250 100 400 500 700 300")
+      .style({
+        stroke: { color: "#DCFF47", width: 8, cap: "round", dash: [length, length], dashOffset: length * (1 - drawn) },
+      })
   },
 })
 ```
 
 ## Transforms
 
-`.translateBy({ x, y })` moves a group. `.transform({ ... })` scales, slants and rotates it around an `origin`, which is the group's (0, 0) unless you give one. Angles are in degrees.
+Every node's style takes `translate: { x, y }`, which moves it from where layout put it, and `transform`, which scales, slants and turns it around its `origin`, the center of its box unless you give another. Neither moves its siblings, as CSS's `translate` and `transform` don't. Angles are in degrees.
 
 | Field | Does |
 |---|---|
@@ -111,7 +113,7 @@ export const Signature = Video.view({
 | `scaleX`, `scaleY` | One axis, multiplied by `scale` |
 | `skewX`, `skewY` | Slants, as italic type leans |
 | `rotation` | Turns clockwise |
-| `origin` | The point the above happen around |
+| `origin` | The point of its box the above happen around: `"center"` (the default), `{ x: "center", y: "end" }` for a bar that grows from its foot, or pixels or shares |
 | `matrix` | An SVG matrix `[a, b, c, d, e, f]`, in place of the fields above |
 
 For a different order of operations, nest groups. An isometric floor is a grid rotated 45° inside a group squashed to half its height:
@@ -125,28 +127,30 @@ export const Floor = Video.view({
     const tiles = Array.from({ length: 16 }, (_, index) =>
       h.rect
         .key(String(index))
-        .geometry({ x: (index % 4) * 100 - 200, y: Math.floor(index / 4) * 100 - 200, width: 96, height: 96 })
+        .geometry({ width: 96, height: 96 })
         .style({ fill: index % 2 === Math.floor(index / 4) % 2 ? "#CBBFA9" : "#6E5F4B" }),
     )
-    return h.group.translateBy({ x: 960, y: 540 }).transform({ scaleY: 0.5 }).children(
-      h.group.transform({ rotation: 45 }).children(...tiles),
-    )
+    return h.group
+      .geometry({ align: "center" })
+      .style({ transform: { scaleY: 0.5 } })
+      .children(h.group.grid({ columns: 4, gap: 4 }).style({ transform: { rotation: 45 } }).children(...tiles))
   },
 })
 ```
 
 ## Effects
 
-Effects apply to a whole group, after its children are drawn.
+Effects go in a node's style, and apply to all of it, a group's children and all, after it's drawn.
 
-| Method | Does |
+| Style | Does |
 |---|---|
-| `.opacity(o)` | Fades the group |
-| `.blur(px)` | A Gaussian blur |
-| `.shadow({ x, y, blur, color, opacity })` | A drop shadow of everything in the group |
-| `.blend(mode)` | How the group mixes with what's under it: `multiply`, `screen`, `overlay`, `difference`, `saturation` and the rest of CSS's blend modes |
-| `.clip({ x, y, width, height, radius })` or `.clip({ d })` | Draws only inside a rectangle or a path |
-| `.saturate(s)`, `.brightness(b)`, `.contrast(c)`, `.hueRotate(deg)` | Color adjustments, as CSS filters do them. 1 (or 0 degrees) leaves the group unchanged |
+| `opacity` | Fades it as one layer |
+| `blur` | A Gaussian blur, in pixels |
+| `shadow: { x, y, blur, color, opacity }` | A drop shadow of everything it draws |
+| `blend` | How it mixes with what's under it: `multiply`, `screen`, `overlay`, `difference`, `saturation` and the rest of CSS's blend modes |
+| `clip` | Draws only inside its own box (`"box"`, with its radius), a rectangle in it (`{ x, y, width, height, radius }`, in pixels or shares) or a path (`{ d }`) |
+| `color: { saturate, brightness, contrast, hueRotate }` | Color adjustments, as CSS filters do them. 1 (or 0 degrees) leaves it unchanged |
+| `zIndex` | Draws it over its siblings with a lower one |
 
 A mask is softer than a clip: the group shows its other children through the mask's alpha. A gradient from opaque to clear fades a picture out:
 
@@ -160,7 +164,7 @@ export const Faded = Video.view({
   view: (h) =>
     h.group(
       h.mask(
-        h.rect.geometry({ x: 0, y: 0, width: 600, height: 400 }).style({
+        h.rect.geometry({ at: { x: 0, y: 0 }, width: 600, height: 400 }).style({
           fill: Scene.Gradient.Linear({
             from: { x: 0, y: 0 },
             to: { x: 600, y: 0 },
@@ -171,7 +175,10 @@ export const Faded = Video.view({
           }),
         }),
       ),
-      h.image.source(Orbit).geometry({ x: 0, y: 0, width: 600, height: 400 }).style({ fit: "cover" }),
+      h.image
+        .source(Orbit)
+        .geometry({ at: { x: 0, y: 0 }, width: 600, height: 400 })
+        .style({ fit: "cover" }),
     ),
 })
 ```
@@ -192,15 +199,22 @@ export const Retro = Video.view({
   view: (h) =>
     h.group(
       h.layer
-        .resolution(1 / 8)
-        .pixelated()
-        .filters(Scene.Filter.Dither({ palette: ["#0F380F", "#306230", "#8BAC0F", "#9BBC0F"] }))
+        .style({
+          resolution: 1 / 8,
+          sampling: "pixelated",
+          filters: [Scene.Filter.Dither({ palette: ["#0F380F", "#306230", "#8BAC0F", "#9BBC0F"] })],
+        })
         .children(
-          h.rect.geometry({ x: 0, y: 0, width: 1920, height: 1080 }).style({ fill: "#5B3DD5" }),
-          h.ellipse.geometry({ cx: 400 + h.reads.time.frame * 8, cy: 540, rx: 200, ry: 200 }).style({ fill: "#FFD048" }),
+          h.rect.geometry({ at: { x: 0, y: 0 }, width: 1920, height: 1080 }).style({ fill: "#5B3DD5" }),
+          h.ellipse
+            .geometry({ at: { x: 400 + h.reads.time.frame * 8, y: 540 }, anchor: "center", width: 400, height: 400 })
+            .style({ fill: "#FFD048" }),
         ),
       // Outside the layer, the caption stays sharp.
-      h.label.geometry({ x: 960, y: 1000 }).style({ fontSize: 48, fill: "#FFFFFF", anchor: "middle" }).children("Okay. Pawn to e3."),
+      h.label
+        .geometry({ at: { x: 960, y: 1000 }, anchor: { x: "center", y: "baseline" } })
+        .style({ fontSize: 48, fill: "#FFFFFF", textAlign: "center" })
+        .children("Okay. Pawn to e3."),
     ),
 })
 ```
@@ -224,7 +238,11 @@ const Logo = Assets.image("Logo", new URL("./logo.svg", import.meta.url))
 
 const Title = Video.view({
   name: "Title",
-  view: (h) => h.image.source(Logo).geometry({ x: 760, y: 340, width: 400, height: 400 }).style({ fit: "contain" }),
+  view: (h) =>
+    h.image
+      .source(Logo)
+      .geometry({ at: { x: 760, y: 340 }, width: 400, height: 400 })
+      .style({ fit: "contain" }),
 })
 
 export default Composition.entry(
@@ -256,7 +274,11 @@ export const Background = Video.view({
   reads: { time: Video.Time },
   view: (h) => {
     const { frame, fps } = h.reads.time
-    return h.video.source(Crowd).time(frame / fps).geometry({ x: 0, y: 0, width: 1920, height: 1080 }).style({ fit: "cover" })
+    return h.video
+      .source(Crowd)
+      .time(frame / fps)
+      .geometry({ at: { x: 0, y: 0 }, width: 1920, height: 1080 })
+      .style({ fit: "cover" })
   },
 })
 ```
@@ -279,8 +301,11 @@ const Screen = Video.view({
   reads: { time: Video.Time },
   view: (h, { clip, title }) =>
     h.group(
-      h.video.clip(clip, h.reads.time).geometry({ x: 0, y: 0, width: 1920, height: 1080 }),
-      h.label.geometry({ x: 80, y: 980 }).style({ fontSize: 64, fill: "#FFFFFF" }).children(title),
+      h.video.clip(clip, h.reads.time).geometry({ at: { x: 0, y: 0 }, width: 1920, height: 1080 }),
+      h.label
+        .geometry({ at: { x: 80, y: 980 }, anchor: { y: "baseline" } })
+        .style({ fontSize: 64, fill: "#FFFFFF" })
+        .children(title),
     ),
 })
 
@@ -325,8 +350,15 @@ export const frame = Scene.Frame({
   height: 1080,
   root: Scene.Group({
     children: [
-      Scene.Rect({ x: 0, y: 0, width: 1920, height: 1080, fill: "#101018" }),
-      Scene.Text({ x: 960, y: 560, fontSize: 96, fill: "#FFFFFF", anchor: "middle", text: "Hola" }),
+      Scene.Rect({ at: { x: 0, y: 0 }, width: 1920, height: 1080, fill: "#101018" }),
+      Scene.Text({
+        at: { x: 960, y: 560 },
+        anchor: { x: "center", y: "baseline" },
+        fontSize: 96,
+        fill: "#FFFFFF",
+        text: "Hola",
+        textAlign: "center",
+      }),
     ],
   }),
 })

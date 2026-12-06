@@ -8,6 +8,7 @@ import * as Composition from "@corte/core/Composition"
 import * as MovieInternal from "@corte/core/internal/movie"
 import * as Output from "@corte/core/internal/output"
 import * as Rasterizer from "@corte/core/Rasterizer"
+import * as Layout from "@corte/core/internal/layout"
 import * as Svg from "@corte/core/internal/svg"
 import * as Still from "@corte/core/internal/still"
 import * as Focus from "../reading/focus.ts"
@@ -70,7 +71,7 @@ export const motion = Command.make(
             shot: prepared.scenes.find(
               ({ startFrame: start, durationInFrames: length }) => index >= start && index < start + length,
             )?.name,
-            instances: Focus.instances(Svg.layout(picture, prepared.assets.fonts)),
+            instances: Focus.instances(Svg.layout(picture, prepared.assets.fonts, Layout.sizesOf(prepared.assets))),
           })),
         ),
       )
@@ -96,7 +97,7 @@ export const motion = Command.make(
             const done = yield* Monitor.spinning(
               "drawing the paths",
               Still.draw(canvas, picture, still.format, still.quality).pipe(
-                Effect.catchTag(["OutOfReachError", "TextWithoutFontError"], (error) =>
+                Effect.catchTag(["OutOfReachError", "TextWithoutFontError", "FrameLayoutError"], (error) =>
                   Effect.fail(error.inFrame(startFrame)),
                 ),
               ),

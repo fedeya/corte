@@ -14,13 +14,13 @@ const ink = "#17110C"
 // 1878 ------------------------------------------------------------------------------------------
 
 /** The card, "The Horse in Motion", contained in the frame, and where its twelve photographs are. */
-const card = { x: 84, y: 0, width: 1752, height: 1080 }
+const card = { at: { x: 84, y: 0 }, width: 1752, height: 1080 }
 const sheetWidth = 5694
 const toCard = card.width / sheetWidth
 const panel = (index: number) => {
   const x = [145, 1506, 2867, 4234][index % 4] ?? 0
   const y = [156, 1042, 1934][Math.floor(index / 4)] ?? 0
-  return { x: card.x + x * toCard, y: card.y + y * toCard, width: 1290 * toCard, height: 820 * toCard }
+  return { at: { x: card.at.x + x * toCard, y: card.at.y + y * toCard }, width: 1290 * toCard, height: 820 * toCard }
 }
 
 /** The clapperboard that starts the film: its stick claps on frame 9. */
@@ -30,53 +30,67 @@ const Clapper = (h: Video.H, frame: number) => {
   const knock = frame >= 9 ? 10 * Math.exp(-(frame - 9) / 3) * Math.sin(frame * 2.4) : 0
   const stripes = (y: number) =>
     Array.from({ length: 7 }, (_, index) =>
-      h.path.geometry({ d: `M ${index * 140 - 20} ${y} l 70 0 l 60 70 l -70 0 Z` }).style({ fill: "#F2F2F2" }),
+      h.path.d(`M ${index * 140 - 20} ${y} l 70 0 l 60 70 l -70 0 Z`).style({ fill: "#F2F2F2" }),
     )
   const line = (y: number, label: string, value: string) =>
     h.label
-      .geometry({ x: 70, y })
+      .geometry({ at: { x: 70, y: y }, anchor: { y: "baseline" } })
       .style({ fontSize: 46, fill: "#EDEDED", font: Fell })
       .children(label, h.span.style({ fill: "#FFFFFF", fontSize: 64, font: FellItalic }).children(`  ${value}`))
   return h.group(
-    h.rect.geometry(full).style({ fill: "#0A0A0A" }),
-    h.rect.geometry(full).style({
-      fill: Scene.Gradient.Radial({
-        center: { x: 960, y: 520 },
-        radius: 900,
-        stops: [
-          { offset: 0, color: "#3A3A3A" },
-          { offset: 1, color: "#0A0A0A" },
-        ],
-      }),
-    }),
+    h.rect.style({ fill: "#0A0A0A" }).geometry(full),
+    h.rect
+      .style({
+        fill: Scene.Gradient.Radial({
+          center: { x: 960, y: 520 },
+          radius: 900,
+          stops: [
+            { offset: 0, color: "#3A3A3A" },
+            { offset: 1, color: "#0A0A0A" },
+          ],
+        }),
+      })
+      .geometry(full),
     h.group
-      .translateBy({ x: 510, y: 250 + knock })
-      .transform({ rotation: knock * 0.15 })
+      .geometry({ at: { x: 510, y: 250 + knock } })
+      .style({ transform: { origin: { x: 0, y: 0 }, rotation: knock * 0.15 } })
       .children(
         h.rect
-          .geometry({ x: 0, y: 70, width: 900, height: 560, radius: 10 })
-          .style({ fill: "#1C1C1C", stroke: { color: "#D8D8D8", width: 4 } }),
-        h.rect.geometry({ x: 0, y: 0, width: 900, height: 70 }).style({ fill: "#111111" }),
-        h.group.clip({ x: 0, y: 0, width: 900, height: 70 }).children(...stripes(0)),
+          .geometry({ at: { x: 0, y: 70 }, width: 900, height: 560 })
+          .style({ fill: "#1C1C1C", stroke: { color: "#D8D8D8", width: 4 }, radius: 10 }),
+        h.rect.geometry({ at: { x: 0, y: 0 }, width: 900, height: 70 }).style({ fill: "#111111" }),
+        h.group.style({ clip: { x: 0, y: 0, width: 900, height: 70 } }).children(...stripes(0)),
         h.group
-          .transform({ rotation: angle, origin: { x: 0, y: 0 } })
+          .style({ transform: { rotation: angle, origin: { x: 0, y: 0 } } })
           .children(
-            h.rect.geometry({ x: 0, y: -72, width: 900, height: 70 }).style({ fill: "#111111" }),
-            h.group.clip({ x: 0, y: -72, width: 900, height: 70 }).children(...stripes(-72)),
+            h.rect.geometry({ at: { x: 0, y: -72 }, width: 900, height: 70 }).style({ fill: "#111111" }),
+            h.group.style({ clip: { x: 0, y: -72, width: 900, height: 70 } }).children(...stripes(-72)),
           ),
         h.label
-          .geometry({ x: 450, y: 210 })
-          .style({ fontSize: 92, fill: "#FFFFFF", font: Fell, anchor: "middle", letterSpacing: 18 })
+          .geometry({ at: { x: 450, y: 210 }, anchor: { x: "center", y: "baseline" } })
+          .style({ fontSize: 92, fill: "#FFFFFF", font: Fell, letterSpacing: 18, textAlign: "center" })
           .children("CUADRO"),
-        h.rect.geometry({ x: 40, y: 250, width: 820, height: 3 }).style({ fill: "#BDBDBD" }),
+        h.rect.geometry({ at: { x: 40, y: 250 }, width: 820, height: 3 }).style({ fill: "#BDBDBD" }),
         line(340, "SCENE", "1878"),
         line(430, "TAKE", "1"),
         line(520, "DIRECTOR", "corte"),
-        h.rect.geometry({ x: 450, y: 250, width: 3, height: 360 }).style({ fill: "#BDBDBD" }),
-        h.label.geometry({ x: 500, y: 340 }).style({ fontSize: 40, fill: "#EDEDED", font: Fell }).children("ROLL"),
-        h.label.geometry({ x: 500, y: 430 }).style({ fontSize: 40, fill: "#EDEDED", font: Fell }).children("FPS"),
-        h.label.geometry({ x: 660, y: 430 }).style({ fontSize: 64, fill: "#FFFFFF", font: FellItalic }).children("30"),
-        h.label.geometry({ x: 660, y: 340 }).style({ fontSize: 64, fill: "#FFFFFF", font: FellItalic }).children("A"),
+        h.rect.geometry({ at: { x: 450, y: 250 }, width: 3, height: 360 }).style({ fill: "#BDBDBD" }),
+        h.label
+          .geometry({ at: { x: 500, y: 340 }, anchor: { y: "baseline" } })
+          .style({ fontSize: 40, fill: "#EDEDED", font: Fell })
+          .children("ROLL"),
+        h.label
+          .geometry({ at: { x: 500, y: 430 }, anchor: { y: "baseline" } })
+          .style({ fontSize: 40, fill: "#EDEDED", font: Fell })
+          .children("FPS"),
+        h.label
+          .geometry({ at: { x: 660, y: 430 }, anchor: { y: "baseline" } })
+          .style({ fontSize: 64, fill: "#FFFFFF", font: FellItalic })
+          .children("30"),
+        h.label
+          .geometry({ at: { x: 660, y: 340 }, anchor: { y: "baseline" } })
+          .style({ fontSize: 64, fill: "#FFFFFF", font: FellItalic })
+          .children("A"),
       ),
   )
 }
@@ -121,27 +135,27 @@ const Gallop = (h: Video.H, now: Video.Now, ctx: Ctx) => {
   // The camera moves into the first photograph until it fills the frame.
   const zoom = Animation.progress(f, 78, 42, "easeInOut")
   const first = panel(0)
-  const target = { x: first.x + first.width / 2, y: first.y + first.height / 2 }
+  const target = { x: first.at.x + first.width / 2, y: first.at.y + first.height / 2 }
   const scale = (width / first.width) ** zoom
   const focus = { x: lerp(width / 2, target.x, zoom), y: lerp(height / 2, target.y, zoom) }
   const matrix = [scale, 0, 0, scale, width / 2 - scale * focus.x, height / 2 - scale * focus.y] as const
   // Twelve cameras, tripped one after another.
   const flashes = Array.from({ length: 12 }, (_, index) => {
     const age = f - (42 + index * 3)
-    return age < 0 ? [] : [h.rect.geometry(panel(index)).style({ fill: "#FFFFFF", opacity: 0.85 * Math.exp(-age / 4) })]
+    return age < 0 ? [] : [h.rect.style({ fill: "#FFFFFF", opacity: 0.85 * Math.exp(-age / 4) }).geometry(panel(index))]
   }).flat()
   const running = f - 120
   const video = clamp01(running / 6)
   const lamp = clamp01(f / 5)
   return h.group(
-    h.rect.geometry(full).style({ fill: "#000000" }),
+    h.rect.style({ fill: "#000000" }).geometry(full),
     Film(
       h,
       Moment.toFrame(now.at, now.fps),
       { sepia: 0.7, grain: 0.18 },
-      h.group.opacity(lamp).children(
-        h.rect.geometry(full).style({ fill: "#D9D2C3" }),
-        h.group.transform({ matrix }).children(h.image.source(HorseCard).geometry(card), ...flashes),
+      h.group.style({ opacity: lamp }).children(
+        h.rect.style({ fill: "#D9D2C3" }).geometry(full),
+        h.group.style({ transform: { matrix } }).children(h.image.source(HorseCard).geometry(card), ...flashes),
         h.video
           .source(GallopClip)
           .time((photo(running) + 0.5) / 12)
@@ -168,19 +182,18 @@ const Gallop = (h: Video.H, now: Video.Now, ctx: Ctx) => {
       const done = code >= length(gallopCode)
       const caret = Video.textWidth(ctx.fonts, shown, 40, Mono)
       return h.group
-        .translateBy({ x: 0, y: 80 * (1 - panelIn) })
-        .opacity(clamp01(panelIn * 1.5))
-        .shadow({ x: 0, y: 18, blur: 30, color: "#000000", opacity: 0.6 })
+        .geometry({ at: { x: 0, y: 80 * (1 - panelIn) } })
+        .style({ opacity: clamp01(panelIn * 1.5), shadow: { x: 0, y: 18, blur: 30, color: "#000000", opacity: 0.6 } })
         .children(
           h.rect
-            .geometry({ x: 96, y: 720, width: 1290, height: done ? 196 : 120, radius: 22 })
-            .style({ fill: "#0E0C16", opacity: 0.92, stroke: { color: "#3A3550", width: 2 } }),
+            .geometry({ at: { x: 96, y: 720 }, width: 1290, height: done ? 196 : 120 })
+            .style({ fill: "#0E0C16", opacity: 0.92, stroke: { color: "#3A3550", width: 2 }, radius: 22 }),
           h.label
-            .geometry({ x: 132, y: 794 })
+            .geometry({ at: { x: 132, y: 794 }, anchor: { y: "baseline" } })
             .style({ fontSize: 40, fill: plain, font: Mono })
             .children(...Typed(h, gallopCode, code)),
           h.rect
-            .geometry({ x: 134 + caret, y: 758, width: 4, height: 46 })
+            .geometry({ at: { x: 134 + caret, y: 758 }, width: 4, height: 46 })
             .style({
               fill: "#DCFF47",
               opacity: done && Math.floor(Moment.toFrame(now.at, now.fps) / 8) % 2 === 0 ? 0 : 1,
@@ -188,7 +201,7 @@ const Gallop = (h: Video.H, now: Video.Now, ctx: Ctx) => {
           ...(done
             ? [
                 h.label
-                  .geometry({ x: 132, y: 870 })
+                  .geometry({ at: { x: 132, y: 870 }, anchor: { y: "baseline" } })
                   .style({ fontSize: 34, fill: muted, font: Mono })
                   .children(
                     `// frame ${String(Moment.toFrame(now.at, now.fps)).padStart(3, "0")}  →  `,
@@ -212,21 +225,25 @@ export const resumeAt = 150
 const Scissors = (h: Video.H, open: number) => {
   const blade = (sign: number) =>
     h.group
-      .transform({ rotation: sign * open })
+      .style({ transform: { origin: { x: 0, y: 0 }, rotation: sign * open } })
       .children(
         h.path
-          .geometry({ d: "M -6 -9 L 120 -3 Q 128 0 120 3 L -6 9 Z" })
+          .d("M -6 -9 L 120 -3 Q 128 0 120 3 L -6 9 Z")
           .style({ fill: "#E9E4DA", stroke: { color: ink, width: 3, join: "round" } }),
-        h.ellipse.geometry({ cx: -62, cy: 0, rx: 30, ry: 20 }).style({ stroke: { color: ink, width: 14 } }),
-        h.ellipse.geometry({ cx: -62, cy: 0, rx: 30, ry: 20 }).style({ stroke: { color: "#C2332B", width: 9 } }),
-        h.path
-          .geometry({ d: "M -36 -4 L -6 -4 L -6 4 L -36 4 Z" })
-          .style({ fill: "#C2332B", stroke: { color: ink, width: 2 } }),
+        h.ellipse
+          .geometry({ at: { x: -62, y: 0 }, anchor: "center", width: 60, height: 40 })
+          .style({ stroke: { color: ink, width: 14 } }),
+        h.ellipse
+          .geometry({ at: { x: -62, y: 0 }, anchor: "center", width: 60, height: 40 })
+          .style({ stroke: { color: "#C2332B", width: 9 } }),
+        h.path.d("M -36 -4 L -6 -4 L -6 4 L -36 4 Z").style({ fill: "#C2332B", stroke: { color: ink, width: 2 } }),
       )
   return h.group(
     blade(-1),
     blade(1),
-    h.ellipse.geometry({ cx: 0, cy: 0, rx: 6, ry: 6 }).style({ fill: "#8A8A8A", stroke: { color: ink, width: 2 } }),
+    h.ellipse
+      .geometry({ at: { x: 0, y: 0 }, anchor: "center", width: 12, height: 12 })
+      .style({ fill: "#8A8A8A", stroke: { color: ink, width: 2 } }),
   )
 }
 
@@ -241,7 +258,7 @@ const Marker = (h: Video.H, center: { x: number; y: number }, radius: { x: numbe
   const d = `M ${points.join(" L ")}`
   const total = 2 * Math.PI * Math.sqrt((radius.x ** 2 + radius.y ** 2) / 2) * 1.15
   return h.path
-    .geometry({ d })
+    .d(d)
     .style({
       stroke: {
         color: "#FF2D2D",
@@ -267,13 +284,13 @@ export const Jam: Part = (h, { frame }, ctx) => {
   const shake = frame >= jamAt && frame < resumeAt ? 9 * Animation.noise(frame * 1.7, 5) : 0
   const picture = slipping
     ? h.group
-        .translateBy({ x: shake, y: roll })
+        .geometry({ at: { x: shake, y: roll } })
         .children(
           street,
-          h.rect.geometry({ x: 0, y: -46, width, height: 46 }).style({ fill: "#050403" }),
-          h.group.translateBy({ x: 0, y: -height - 46 }).children(street),
+          h.rect.geometry({ at: { x: 0, y: -46 }, width, height: 46 }).style({ fill: "#050403" }),
+          h.group.geometry({ at: { x: 0, y: -height - 46 } }).children(street),
         )
-    : h.group.translateBy({ x: shake, y: 0 }).children(street)
+    : h.group.geometry({ at: { x: shake, y: 0 } }).children(street)
   const burning = frame >= burnAt && frame < resumeAt
   const dark = frame >= resumeAt - 6 && frame < resumeAt
   const hearse = { x: 770, y: 600 }
@@ -284,7 +301,7 @@ export const Jam: Part = (h, { frame }, ctx) => {
   const travel = Animation.progress(frame, 268, 30, "easeIn")
   const diagonal = (Math.atan2(-height, width) * 180) / Math.PI
   return h.group(
-    h.rect.geometry(full).style({ fill: "#000000" }),
+    h.rect.style({ fill: "#000000" }).geometry(full),
     ...(dark
       ? []
       : [
@@ -292,7 +309,7 @@ export const Jam: Part = (h, { frame }, ctx) => {
             h,
             frame,
             { sepia: 0.75, grain: 0.2, flicker: frame >= resumeAt && frame < resumeAt + 10 ? 3 : 1 },
-            h.group.transform(push).children(picture),
+            h.group.style({ transform: push }).children(picture),
             ...(burning
               ? [
                   h.pixels
@@ -303,7 +320,7 @@ export const Jam: Part = (h, { frame }, ctx) => {
               : []),
           ),
         ]),
-    ...(frame === resumeAt - 1 ? [h.rect.geometry(full).style({ fill: "#FFF6E0" })] : []),
+    ...(frame === resumeAt - 1 ? [h.rect.style({ fill: "#FFF6E0" }).geometry(full)] : []),
     Stamp(h, frame, ctx, {
       text: "1896",
       font: Fell,
@@ -316,7 +333,7 @@ export const Jam: Part = (h, { frame }, ctx) => {
       ? []
       : [
           h.label
-            .geometry({ x: 64, y: 196 })
+            .geometry({ at: { x: 64, y: 196 }, anchor: { y: "baseline" } })
             .style({
               fontSize: 34,
               fill: cream,
@@ -329,30 +346,28 @@ export const Jam: Part = (h, { frame }, ctx) => {
     ...(frame < 176
       ? []
       : [
-          h.group.transform(push).children(
+          h.group.style({ transform: push }).children(
             Marker(h, hearse, { x: 430, y: 300 }, circled),
             ...(frame < 194
               ? []
               : [
                   h.group
-                    .translateBy({ x: 1180, y: 300 })
-                    .transform({ rotation: -6, scale: label })
+                    .geometry({ at: { x: 1180, y: 300 } })
+                    .style({ transform: { origin: { x: 0, y: 0 }, rotation: -6, scale: label } })
                     .children(
                       h.path
-                        .geometry({ d: "M -40 60 Q -90 110 -150 150" })
+                        .d("M -40 60 Q -90 110 -150 150")
                         .style({ stroke: { color: "#FF2D2D", width: 9, cap: "round" } }),
                       h.path
-                        .geometry({ d: "M -150 150 l 18 -40 M -150 150 l 42 -8" })
+                        .d("M -150 150 l 18 -40 M -150 150 l 42 -8")
                         .style({ stroke: { color: "#FF2D2D", width: 9, cap: "round" } }),
-                      h.label
-                        .geometry({ x: 0, y: 40 })
-                        .style({
-                          fontSize: 64,
-                          fill: "#FFFFFF",
-                          font: Black,
-                          box: { fill: "#FF2D2D", padding: { x: 22, y: 10 }, radius: 8 },
-                        })
-                        .children("THIS WAS A BUS"),
+                      h.group
+                        .geometry({ at: { x: -22, y: 40 }, anchor: { y: "baseline" } })
+                        .overlap({ padding: { x: 22, y: 10 } })
+                        .style({ fill: "#FF2D2D", radius: 8 })
+                        .children(
+                          h.label.style({ fontSize: 64, fill: "#FFFFFF", font: Black }).children("THIS WAS A BUS"),
+                        ),
                     ),
                 ]),
           ),
@@ -361,12 +376,14 @@ export const Jam: Part = (h, { frame }, ctx) => {
       ? []
       : [
           h.path
-            .geometry({ d: `M 0 ${height} L ${width} 0` })
+            .d(`M 0 ${height} L ${width} 0`)
             .style({ stroke: { color: "#FFFFFF", width: 6, dash: [26, 18], dashOffset: -frame * 2, opacity: cut } }),
           h.group
-            .translateBy({ x: lerp(-80, width + 80, travel), y: lerp(height + 45, -45, travel) })
-            .transform({ rotation: diagonal, scale: 1.3 })
-            .shadow({ x: 0, y: 10, blur: 14, color: "#000000", opacity: 0.6 })
+            .geometry({ at: { x: lerp(-80, width + 80, travel), y: lerp(height + 45, -45, travel) } })
+            .style({
+              shadow: { x: 0, y: 10, blur: 14, color: "#000000", opacity: 0.6 },
+              transform: { origin: { x: 0, y: 0 }, rotation: diagonal, scale: 1.3 },
+            })
             .children(Scissors(h, 4 + 14 * Math.abs(Math.sin(frame * 0.55)))),
         ]),
   )
@@ -378,12 +395,11 @@ const moonCenter = { x: 1170, y: 500 }
 const moonRadius = 400
 const moonScale = moonRadius / 603
 const moonBox = {
-  x: moonCenter.x - 627 * moonScale,
-  y: moonCenter.y - 627 * moonScale,
+  at: { x: moonCenter.x - 627 * moonScale, y: moonCenter.y - 627 * moonScale },
   width: 1254 * moonScale,
   height: 1254 * moonScale,
 }
-const eye = { x: moonBox.x + 423 * moonScale, y: moonBox.y + 525 * moonScale }
+const eye = { x: moonBox.at.x + 423 * moonScale, y: moonBox.at.y + 525 * moonScale }
 const launchAt = 16
 /** The frame the rocket hits the Moon's eye. */
 export const hitAt = 105
@@ -399,13 +415,15 @@ const flight = (share: number) => ({
 const Rocket = (h: Video.H) =>
   h.group(
     h.path
-      .geometry({ d: "M -150 -30 L -40 -30 Q 30 -30 60 0 Q 30 30 -40 30 L -150 30 Z" })
+      .d("M -150 -30 L -40 -30 Q 30 -30 60 0 Q 30 30 -40 30 L -150 30 Z")
       .style({ fill: "#C9A15B", stroke: { color: ink, width: 5, join: "round" } }),
     h.path
-      .geometry({ d: "M -150 -30 L -190 -62 L -170 -30 Z M -150 30 L -190 62 L -170 30 Z" })
+      .d("M -150 -30 L -190 -62 L -170 -30 Z M -150 30 L -190 62 L -170 30 Z")
       .style({ fill: "#B8452F", stroke: { color: ink, width: 4, join: "round" } }),
-    h.rect.geometry({ x: -120, y: -30, width: 14, height: 60 }).style({ fill: "#B8452F" }),
-    h.ellipse.geometry({ cx: -40, cy: 0, rx: 14, ry: 14 }).style({ fill: "#2B3E55", stroke: { color: ink, width: 4 } }),
+    h.rect.geometry({ at: { x: -120, y: -30 }, width: 14, height: 60 }).style({ fill: "#B8452F" }),
+    h.ellipse
+      .geometry({ at: { x: -40, y: 0 }, anchor: "center", width: 28, height: 28 })
+      .style({ fill: "#2B3E55", stroke: { color: ink, width: 4 } }),
   )
 
 export const Moon: Part = (h, { frame }, ctx) => {
@@ -423,10 +441,10 @@ export const Moon: Part = (h, { frame }, ctx) => {
     const size = 1 + Animation.random(11, index, 2) ** 4 * 4
     return h.ellipse
       .geometry({
-        cx: Animation.random(11, index, 0) * width,
-        cy: Animation.random(11, index, 1) * height,
-        rx: size,
-        ry: size,
+        at: { x: Animation.random(11, index, 0) * width, y: Animation.random(11, index, 1) * height },
+        anchor: "center",
+        width: 2 * size,
+        height: 2 * size,
       })
       .style({ fill: "#FFF4D8", opacity: twinkle })
   })
@@ -437,10 +455,13 @@ export const Moon: Part = (h, { frame }, ctx) => {
           const speed = 7 + Animation.random(13, index, 1) * 9
           return h.ellipse
             .geometry({
-              cx: eye.x + Math.cos(angle) * speed * after,
-              cy: eye.y + Math.sin(angle) * speed * after + 0.35 * after * after,
-              rx: 9,
-              ry: 9,
+              at: {
+                x: eye.x + Math.cos(angle) * speed * after,
+                y: eye.y + Math.sin(angle) * speed * after + 0.35 * after * after,
+              },
+              anchor: "center",
+              width: 18,
+              height: 18,
             })
             .style({ fill: "#F1E6C8", opacity: 1 - after / 40 })
         })
@@ -451,64 +472,73 @@ export const Moon: Part = (h, { frame }, ctx) => {
       h,
       frame,
       { color: true, sepia: 0.25, grain: 0.18, seed: 19 },
-      h.group.translateBy({ x: shake * Animation.noise(frame, 3), y: shake * Animation.noise(frame, 4) }).children(
-        h.rect.geometry(full).style({
-          fill: Scene.Gradient.Radial({
-            center: { x: 1100, y: 480 },
-            radius: 1300,
-            stops: [
-              { offset: 0, color: "#1B2A4A" },
-              { offset: 1, color: "#05070D" },
-            ],
-          }),
-        }),
+      h.group.geometry({ at: { x: shake * Animation.noise(frame, 3), y: shake * Animation.noise(frame, 4) } }).children(
+        h.rect
+          .style({
+            fill: Scene.Gradient.Radial({
+              center: { x: 1100, y: 480 },
+              radius: 1300,
+              stops: [
+                { offset: 0, color: "#1B2A4A" },
+                { offset: 1, color: "#05070D" },
+              ],
+            }),
+          })
+          .geometry(full),
         ...stars,
         h.group
-          .translateBy({ x: 0, y: 8 * Animation.noise(frame / 40, 9) })
-          .transform({ scaleX: 1 + 0.07 * wobble, scaleY: 1 - 0.07 * wobble, origin: moonCenter })
+          .geometry({ at: { x: 0, y: 8 * Animation.noise(frame / 40, 9) } })
+          .style({ transform: { scaleX: 1 + 0.07 * wobble, scaleY: 1 - 0.07 * wobble, origin: moonCenter } })
           .children(
-            h.group.children(
+            h.group(
               h.mask(
-                h.ellipse.geometry({ cx: moonCenter.x, cy: moonCenter.y, rx: moonRadius, ry: moonRadius }).style({
-                  fill: Scene.Gradient.Radial({
-                    center: moonCenter,
-                    radius: moonRadius,
-                    stops: [
-                      { offset: 0.94, color: "#FFFFFF" },
-                      { offset: 1, color: "#FFFFFF", opacity: 0 },
-                    ],
+                h.ellipse
+                  .geometry({
+                    at: { x: moonCenter.x, y: moonCenter.y },
+                    anchor: "center",
+                    width: 2 * moonRadius,
+                    height: 2 * moonRadius,
+                  })
+                  .style({
+                    fill: Scene.Gradient.Radial({
+                      center: { x: "50%", y: "50%" },
+                      radius: moonRadius,
+                      stops: [
+                        { offset: 0.94, color: "#FFFFFF" },
+                        { offset: 1, color: "#FFFFFF", opacity: 0 },
+                      ],
+                    }),
                   }),
-                }),
               ),
               h.image.source(MoonPhoto).geometry(moonBox),
               // Tinted by hand, as prints of the film were, frame by frame.
               h.group
-                .blend("color")
-                .opacity(0.55)
-                .children(h.rect.geometry(moonBox).style({ fill: "#E8CF86" })),
+                .style({ blend: "color", opacity: 0.55 })
+                .children(h.rect.style({ fill: "#E8CF86" }).geometry(moonBox)),
             ),
             ...(hit
               ? [
                   h.group
-                    .translateBy(eye)
-                    .transform({ rotation: heading, scale: 0.78 })
-                    .children(h.group.translateBy({ x: -24, y: 0 }).children(Rocket(h))),
+                    .geometry({ at: eye })
+                    .style({ transform: { origin: { x: 0, y: 0 }, rotation: heading, scale: 0.78 } })
+                    .children(h.group.geometry({ at: { x: -24, y: 0 } }).children(Rocket(h))),
                   // The eye closes over the nose: the moon drawn again, only round the eye.
-                  h.group.clip({ d: `M ${eye.x - 34} ${eye.y} a 34 26 0 1 0 68 0 a 34 26 0 1 0 -68 0 Z` }).children(
-                    h.image.source(MoonPhoto).geometry(moonBox),
-                    h.group
-                      .blend("color")
-                      .opacity(0.55)
-                      .children(h.rect.geometry(moonBox).style({ fill: "#E8CF86" })),
-                    h.ellipse
-                      .geometry({ cx: eye.x, cy: eye.y, rx: 30, ry: 22 })
-                      .style({ fill: "#1A120B", opacity: 0.55 }),
-                  ),
+                  h.group
+                    .style({ clip: { d: `M ${eye.x - 34} ${eye.y} a 34 26 0 1 0 68 0 a 34 26 0 1 0 -68 0 Z` } })
+                    .children(
+                      h.image.source(MoonPhoto).geometry(moonBox),
+                      h.group
+                        .style({ blend: "color", opacity: 0.55 })
+                        .children(h.rect.style({ fill: "#E8CF86" }).geometry(moonBox)),
+                      h.ellipse
+                        .geometry({ at: { x: eye.x, y: eye.y }, anchor: "center", width: 60, height: 44 })
+                        .style({ fill: "#1A120B", opacity: 0.55 }),
+                    ),
                 ]
               : []),
           ),
         h.path
-          .geometry({ d: `M ${trail.map(({ x, y }) => `${x} ${y}`).join(" L ")}` })
+          .d(`M ${trail.map(({ x, y }) => `${x} ${y}`).join(" L ")}`)
           .style({
             stroke: {
               color: "#F6E7C1",
@@ -522,16 +552,15 @@ export const Moon: Part = (h, { frame }, ctx) => {
           ? []
           : [
               h.group
-                .translateBy(at)
-                .transform({ rotation: heading, scale: lerp(0.55, 0.85, flying) })
+                .geometry({ at: at })
+                .style({ transform: { origin: { x: 0, y: 0 }, rotation: heading, scale: lerp(0.55, 0.85, flying) } })
                 .children(Rocket(h)),
             ]),
         ...splash,
-        h.group.shadow({ x: 0, y: 6, blur: 10, color: "#000000", opacity: 0.9 }).children(
+        h.group.style({ shadow: { x: 0, y: 6, blur: 10, color: "#000000", opacity: 0.9 } }).children(
           h.label
             .geometry({
-              x: moonCenter.x,
-              y: moonCenter.y + 30,
+              at: { x: moonCenter.x, y: moonCenter.y + 30 },
               path: {
                 d: `M ${-moonRadius - 70} 0 A ${moonRadius + 70} ${moonRadius + 70} 0 0 1 ${moonRadius + 70} 0`,
                 offset: lerp(0.12, 0.5, title),
@@ -541,14 +570,14 @@ export const Moon: Part = (h, { frame }, ctx) => {
               fontSize: 78,
               fill: "#F6E9C8",
               font: Fell,
-              anchor: "middle",
               letterSpacing: 8,
               opacity: clamp01(title * 3),
+              textAlign: "center",
             })
             .children("LE VOYAGE DANS LA LUNE"),
         ),
       ),
-      ...(hit && after < 3 ? [h.rect.geometry(full).style({ fill: "#FFFFFF", opacity: 0.8 })] : []),
+      ...(hit && after < 3 ? [h.rect.style({ fill: "#FFFFFF", opacity: 0.8 }).geometry(full)] : []),
     ),
     Vignette(h, 0.4),
     Stamp(h, frame, ctx, {

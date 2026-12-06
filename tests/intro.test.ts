@@ -18,7 +18,7 @@ it.effect("preserves child order and object-valued props in the versioned scene"
     expect(scene).toEqual(direct(frame, model))
     expect(scene.root.children.map((node) => node._tag)).toEqual(["Rect", "Group"])
     expect(scene.root.children[1]).toMatchObject({
-      translate: { x: 72, y: 0 },
+      at: { x: 72, y: 0 },
       children: [{ _tag: "Rect" }, { _tag: "Text", text: title }],
     })
   }),

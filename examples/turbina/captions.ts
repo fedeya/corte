@@ -27,26 +27,28 @@ export const Caption = Video.view({
     const wobble = wild ? 3 * Math.sin(time * 10) : 0
     const glow = wild ? `hsl(${time * 270} 100% 55%)` : ink
     return h.group
-      .opacity(Math.min(enter, leave))
-      .translateBy({ x: 0, y: 8 * (1 - enter) })
+      .geometry({ at: { x: 0, y: 8 * (1 - enter) } })
+      .style({ opacity: Math.min(enter, leave) })
       .children(
         h.group
-          .transform({ rotation: wobble * 0.3, origin: { x: 960, y: 990 } })
-          .shadow({ x: wild ? 4 : 0, y: wild ? 4 : 2, blur: wild ? 0 : 12, color: glow, opacity: wild ? 1 : 0.85 })
+          .style({
+            shadow: { x: wild ? 4 : 0, y: wild ? 4 : 2, blur: wild ? 0 : 12, color: glow, opacity: wild ? 1 : 0.85 },
+            transform: { rotation: wobble * 0.3, origin: { x: 960, y: 990 } },
+          })
           .children(
             translation === undefined
               ? h.label
-                  .geometry({ x: 960, y: 1010 })
-                  .style({ fontSize: 46, fill: cream, anchor: "middle", baseline: "last", maxWidth: 1500 })
+                  .geometry({ at: { x: 960, y: 1010 }, anchor: { x: "center", y: "lastBaseline" }, maxWidth: 1500 })
+                  .style({ fontSize: 46, fill: cream, textAlign: "center" })
                   .children(line)
               : h.group(
                   h.label
-                    .geometry({ x: 960, y: 958 })
-                    .style({ fontSize: 52, fill: cream, anchor: "middle" })
+                    .geometry({ at: { x: 960, y: 958 }, anchor: { x: "center", y: "baseline" } })
+                    .style({ fontSize: 52, fill: cream, textAlign: "center" })
                     .children(line),
                   h.label
-                    .geometry({ x: 960, y: 1012 })
-                    .style({ fontSize: 38, fill: "#E9DCC8", anchor: "middle", font: CrimsonItalic })
+                    .geometry({ at: { x: 960, y: 1012 }, anchor: { x: "center", y: "baseline" } })
+                    .style({ fontSize: 38, fill: "#E9DCC8", font: CrimsonItalic, textAlign: "center" })
                     .children(translation),
                 ),
           ),

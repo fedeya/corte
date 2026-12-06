@@ -26,30 +26,34 @@ const Showcase = Video.view({
     const counter = String(frame + 1).padStart(3, "0")
 
     return h.group(
-      h.rect.geometry({ x: 0, y: 0, width: video.width, height: video.height, radius: 0 }).style({ fill: "#0B121D" }),
+      h.rect
+        .geometry({ at: { x: 0, y: 0 }, width: video.width, height: video.height })
+        .style({ fill: "#0B121D", radius: 0 }),
       h.label
-        .geometry({ x: 144, y: 219 })
+        .geometry({ at: { x: 144, y: 219 }, anchor: { y: "baseline" } })
         .style({ fontSize: 28, fill: "#89EAC6", opacity: 1 })
         .children("01  /  CORTE"),
-      h.image.source(Wave).geometry({ x: 1094, y: 193 + drift, width: 682, height: 682 }),
-      h.group.translateBy({ x: 144, y: (1 - enter) * 38 }).children(
+      h.image.source(Wave).geometry({ at: { x: 1094, y: 193 + drift }, width: 682, height: 682 }),
+      h.group.geometry({ at: { x: 144, y: (1 - enter) * 38 } }).children(
         h.label
-          .geometry({ x: 0, y: 515 })
+          .geometry({ at: { x: 0, y: 515 }, anchor: { y: "baseline" } })
           .style({ fontSize: 88, fill: "#ECF7F4", opacity: 0.3 + enter * 0.7 })
           .children(title),
         h.label
-          .geometry({ x: 0, y: 587 })
+          .geometry({ at: { x: 0, y: 587 }, anchor: { y: "baseline" } })
           .style({ fontSize: 34, fill: "#A6BAC3", opacity: enter })
           .children("Programmatic video in TypeScript."),
       ),
-      h.rect.geometry({ x: 144, y: 911, width: 1632, height: 4, radius: 2 }).style({ fill: "#263743" }),
-      h.rect.geometry({ x: 144, y: 911, width: 1632 * progress, height: 4, radius: 2 }).style({ fill: "#89EAC6" }),
+      h.rect.geometry({ at: { x: 144, y: 911 }, width: 1632, height: 4 }).style({ fill: "#263743", radius: 2 }),
+      h.rect
+        .geometry({ at: { x: 144, y: 911 }, width: 1632 * progress, height: 4 })
+        .style({ fill: "#89EAC6", radius: 2 }),
       h.label
-        .geometry({ x: 144, y: 976 })
+        .geometry({ at: { x: 144, y: 976 }, anchor: { y: "baseline" } })
         .style({ fontSize: 24, fill: "#A6BAC3", opacity: 1 })
         .children("NATIVE RENDER PIPELINE"),
       h.label
-        .geometry({ x: 1570, y: 976 })
+        .geometry({ at: { x: 1570, y: 976 }, anchor: { y: "baseline" } })
         .style({ fontSize: 24, fill: "#A6BAC3", opacity: 1 })
         .children(`FRAME ${counter} / ${video.durationInFrames}`),
     )

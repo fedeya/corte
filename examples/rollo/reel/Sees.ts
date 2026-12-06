@@ -82,24 +82,24 @@ const Evidence = (h: Video.H, x: number, ground: number, tall: number, squash: n
   const box = openingBox
   const floorAt = box.y + box.height * 0.69
   return h.group
-    .translateBy({ x, y: ground })
-    .transform({ scaleY: squash, scaleX: 2 - squash })
+    .geometry({ at: { x, y: ground } })
+    .style({ transform: { origin: { x: 0, y: 0 }, scaleY: squash, scaleX: 2 - squash } })
     .children(
       h.group
-        .translateBy({ x: (-showSize.width / 2) * scale, y: -showSize.height * scale })
-        .transform({ scale })
+        .geometry({ at: { x: (-showSize.width / 2) * scale, y: -showSize.height * scale } })
+        .style({ transform: { origin: { x: 0, y: 0 }, scale } })
         .children(
           h.group
-            .clip({ d: opening })
+            .style({ clip: { d: opening } })
             .children(
               h.rect
-                .geometry({ x: box.x, y: box.y, width: box.width, height: box.height })
+                .geometry({ at: { x: box.x, y: box.y }, width: box.width, height: box.height })
                 .style({ fill: color.light }),
               h.rect
-                .geometry({ x: box.x, y: floorAt, width: box.width, height: box.y + box.height - floorAt })
+                .geometry({ at: { x: box.x, y: floorAt }, width: box.width, height: box.y + box.height - floorAt })
                 .style({ fill: color.mid }),
               h.path
-                .geometry({ d: `M ${box.x} ${floorAt} L ${box.x + box.width} ${floorAt}` })
+                .d(`M ${box.x} ${floorAt} L ${box.x + box.width} ${floorAt}`)
                 .style({ stroke: { color: color.ink, width: 16 } }),
               Beret(h, box.x + box.width * 0.62, floorAt, 0, box.width * 0.36),
             ),
@@ -138,11 +138,11 @@ const Stage3 = (h: Video.H, f: Format, at: Staging, t: number, frame: number) =>
         const x = m.x - 120 * m.size + index * 70 + Math.sin(age * 6 + index) * 30
         const y = m.ground - 430 * m.size + age * age * 900 * (0.7 + index * 0.1)
         return h.group
-          .translateBy({ x, y })
-          .transform({ rotation: age * 300 * (index % 2 === 0 ? 1 : -1) })
+          .geometry({ at: { x, y } })
+          .style({ transform: { origin: { x: 0, y: 0 }, rotation: age * 300 * (index % 2 === 0 ? 1 : -1) } })
           .children(
             h.rect
-              .geometry({ x: -27, y: -20, width: 54, height: 40 })
+              .geometry({ at: { x: -27, y: -20 }, width: 54, height: 40 })
               .style({ fill: color.paper, stroke: { color: color.ink, width: 3 } }),
           )
       })

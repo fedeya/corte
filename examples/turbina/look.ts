@@ -59,6 +59,8 @@ export const pulse = (cut: Cut.Shape, now: Video.Now, frames = 6): number =>
   })
 
 export const frameBox = { x: 0, y: 0, width, height }
+/** The frame's size, as a node's geometry: what fills the frame from its top-left corner. */
+export const frameSize = { width, height }
 
 const hex = (value: number) =>
   Math.max(0, Math.min(255, Math.round(value)))
@@ -82,17 +84,17 @@ export const Vane = (h: Video.H, name = "vane") =>
     .name(name)
     .geometry({ width: 512, height: 256 })
     .children(
-      h.rect.geometry({ x: 0, y: 0, width: 512, height: 256 }).style({ fill: "#C8C0AE" }),
+      h.rect.geometry({ at: { x: 0, y: 0 }, width: 512, height: 256 }).style({ fill: "#C8C0AE" }),
       h.rect
-        .geometry({ x: 10, y: 10, width: 492, height: 236 })
+        .geometry({ at: { x: 10, y: 10 }, width: 492, height: 236 })
         .style({ fill: "#C8C0AE", stroke: { color: "#8E2A1F", width: 6 } }),
       h.label
-        .geometry({ x: 256, y: 160 })
-        .style({ fontSize: 88, fill: "#9B2B20", anchor: "middle", font: Bungee })
+        .geometry({ at: { x: 256, y: 160 }, anchor: { x: "center", y: "baseline" } })
+        .style({ fontSize: 88, fill: "#9B2B20", font: Bungee, textAlign: "center" })
         .children("TURBINA"),
       h.label
-        .geometry({ x: 256, y: 214 })
-        .style({ fontSize: 24, fill: "#5C4A3A", anchor: "middle", font: Inter, letterSpacing: 6 })
+        .geometry({ at: { x: 256, y: 214 }, anchor: { x: "center", y: "baseline" } })
+        .style({ fontSize: 24, fill: "#5C4A3A", font: Inter, letterSpacing: 6, textAlign: "center" })
         .children("AYACUCHO · 1931"),
     )
 
@@ -105,27 +107,29 @@ export const PampaView = (
 ) =>
   h.pixels
     .source(Pampa.with(world))
-    .geometry(box)
+    .geometry({ at: { x: box.x, y: box.y }, width: box.width, height: box.height })
     .children(Vane(h), ...textures)
 
 /** `content` seen through the trip: drawn first to a texture, then bent by `Viaje`. */
 export const TripView = (h: Video.H, params: Trip, content: ReadonlyArray<Video.Content>, resolution = 1) =>
   h.pixels
     .source(Viaje.with(params))
-    .geometry(frameBox)
+    .geometry(frameSize)
     .style({ resolution })
     .children(
       h.texture
         .name("in")
         .geometry({ width: Math.round(width * resolution), height: Math.round(height * resolution) })
         .children(
-          resolution === 1 ? h.group(...content) : h.group.transform({ scale: resolution }).children(...content),
+          resolution === 1
+            ? h.group(...content)
+            : h.group.style({ transform: { origin: { x: 0, y: 0 }, scale: resolution } }).children(...content),
         ),
     )
 
 /** A soft dark edge round the frame. */
 export const Vignette = (h: Video.H, strength = 0.45) =>
-  h.rect.geometry({ x: 0, y: 0, width, height }).style({
+  h.rect.geometry({ at: { x: 0, y: 0 }, width, height }).style({
     fill: Scene.Gradient.Radial({
       center: { x: width / 2, y: height / 2 },
       radius: width * 0.62,

@@ -117,7 +117,7 @@ fn shade(uv: vec2f) -> vec4f {
 export const Printed = (h: Video.H, f: Format, now: Video.Now, scene: Video.Content) =>
   h.pixels
     .source(Print.with({ frame: now.frame }))
-    .geometry({ x: 0, y: 0, width: f.width, height: f.height })
+    .geometry({ at: { x: 0, y: 0 }, width: f.width, height: f.height })
     .children(h.texture.name("in").geometry({ width: f.width, height: f.height }).children(scene))
 
 /** Dust on the print: a few specks a drawing, dark and light, and now and then a hair. */
@@ -130,10 +130,10 @@ export const Dust = (h: Video.H, f: Format, frame: number) => {
     const size = 1.5 + random(1, index) ** 3 * 6
     return h.ellipse
       .geometry({
-        cx: random(2, index) * width,
-        cy: random(3, index) * height,
-        rx: size,
-        ry: size * (0.5 + random(4, index) * 0.5),
+        at: { x: random(2, index) * width, y: random(3, index) * height },
+        anchor: "center",
+        width: 2 * size,
+        height: 2 * (size * (0.5 + random(4, index) * 0.5)),
       })
       .style({ fill: random(5, index) > 0.3 ? color.ink : color.paper, opacity: 0.8 })
   }).filter((speck) => speck !== undefined)
@@ -141,7 +141,7 @@ export const Dust = (h: Video.H, f: Format, frame: number) => {
     random(9) > 0.8
       ? [
           h.path
-            .geometry({ d: `M ${random(10) * width} ${random(11) * height * 0.6} q 24 50 -8 110 t 14 90` })
+            .d(`M ${random(10) * width} ${random(11) * height * 0.6} q 24 50 -8 110 t 14 90`)
             .style({ stroke: { color: color.ink, width: 1.6, cap: "round" }, opacity: 0.7 }),
         ]
       : []

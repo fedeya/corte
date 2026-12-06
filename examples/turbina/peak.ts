@@ -2,7 +2,7 @@ import { Animation, Cut, Moment, Space, Video } from "corte"
 import { Option, Schema } from "effect"
 import { mill } from "./act1.ts"
 import { Fractal } from "./fractal.ts"
-import { beatNow, filmTime, frameBox, into, PampaView, pulse, TripView, Vignette } from "./look.ts"
+import { beatNow, filmTime, frameSize, into, PampaView, pulse, TripView, Vignette } from "./look.ts"
 import { Skin } from "./skin.ts"
 import { Tele } from "./tele.ts"
 import { avance } from "./timeline.ts"
@@ -217,7 +217,7 @@ export const Turbina = Video.view({
     const { cut } = h.reads
     const beat = beatNow(cut, now)
     const beats = beat.index + beat.phase
-    if (beats >= 40) return h.rect.geometry(frameBox).style({ fill: "#FFFFFF" })
+    if (beats >= 40) return h.rect.style({ fill: "#FFFFFF" }).geometry(frameSize)
     const white = Animation.progress(beats, 38.5, 1.5, "easeIn")
     const flash = beats >= montage.from && beats < montage.to && beat.index % 2 === 1
     const dropped = Video.since(now, drop)
@@ -225,8 +225,8 @@ export const Turbina = Video.view({
       flash ? Flashback(h, now, cut, beat.index, beat.phase * beat.frames) : Peak(h, now, cut, drop),
       Vignette(h, 0.5),
       h.rect
-        .geometry(frameBox)
-        .style({ fill: "#FFFFFF", opacity: Math.max(white, dropped >= 0 && dropped < 2 ? 0.9 : 0) }),
+        .style({ fill: "#FFFFFF", opacity: Math.max(white, dropped >= 0 && dropped < 2 ? 0.9 : 0) })
+        .geometry(frameSize),
     )
   },
 })

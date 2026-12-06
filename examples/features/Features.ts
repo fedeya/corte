@@ -17,10 +17,10 @@ const Wave = Assets.image("Wave", new URL("../showcase/assets/wave.png", import.
 const Bars = Assets.video("Bars", new URL("./assets/bars.mp4", import.meta.url))
 
 const Chip = (h: Video.H, word: string, fill: string) =>
-  h.label
-    .geometry({ x: 0, y: 0 })
-    .style({ fontSize: 20, fill: ink, box: { fill, padding: { x: 12, y: 5 }, radius: 8 } })
-    .children(word)
+  h.group
+    .overlap({ padding: { x: 12, y: 5 } })
+    .style({ fill, radius: 8 })
+    .children(h.label.style({ fontSize: 20, fill: ink }).children(word))
 
 const Tour = Video.view({
   name: "FeatureTour",
@@ -31,55 +31,59 @@ const Tour = Video.view({
     const draw = Animation.progress(frame, 20, 60, "easeInOut")
     const length = 620
     return h.group(
-      h.rect.geometry({ x: 0, y: 0, width: video.width, height: video.height }).style({ fill: ink }),
+      h.rect.geometry({ at: { x: 0, y: 0 }, width: video.width, height: video.height }).style({ fill: ink }),
       // A stack centered on x = 640: a title, a line under it, and a row of chips.
-      h.stack
-        .gap(14)
-        .align("center")
-        .translateBy({ x: 640, y: 36 })
-        .transform({ scale: enter, origin: { x: 0, y: 60 } })
+      h.group
+        .column({ gap: 14, align: "center" })
+        .geometry({ at: { x: 640, y: 36 }, anchor: { x: "center", y: "start" } })
+        .style({ transform: { scale: enter, origin: { x: "center", y: 60 } } })
         .children(
-          h.label.geometry({ x: 0, y: 0 }).style({ fontSize: 60, fill: paper }).children("Nothing measured."),
-          h.label
-            .geometry({ x: 0, y: 0 })
-            .style({ fontSize: 24, fill: lilac })
-            .children("Text wraps, boxes fit, stacks stack."),
-          h.stack
-            .row()
-            .gap(10)
-            .children(Chip(h, "stack", lime), Chip(h, "wrap", solar), Chip(h, "badge", lilac)),
+          h.label.style({ fontSize: 60, fill: paper }).children("Nothing measured."),
+          h.label.style({ fontSize: 24, fill: lilac }).children("Text wraps, boxes fit, stacks stack."),
+          h.group.row({ gap: 10 }).children(Chip(h, "stack", lime), Chip(h, "wrap", solar), Chip(h, "badge", lilac)),
         ),
       // Wrapped text in a box that grows upward from its baseline.
-      h.label
-        .geometry({ x: 60, y: 420 })
-        .style({
-          fontSize: 28,
-          fill: paper,
-          maxWidth: 380,
-          baseline: "last",
-          lineHeight: 1.3,
-          box: { fill: "#24213A", padding: 18, radius: 14 },
-        })
+      h.group
+        .geometry({ at: { x: 42, y: 420 }, anchor: { y: "lastBaseline" } })
+        .overlap({ padding: 18 })
+        .style({ fill: "#24213A", radius: 14 })
         .children(
-          "A caption long enough to wrap, with ",
-          h.span.style({ fill: lime }).children("a styled word"),
-          " inside it.",
+          h.label
+            .geometry({ maxWidth: 380 })
+            .style({ fontSize: 28, fill: paper, lineHeight: 1.3 })
+            .children(
+              "A caption long enough to wrap, with ",
+              h.span.style({ fill: lime }).children("a styled word"),
+              " inside it.",
+            ),
         ),
       // A blurred glow, a card with a shadow, and light blended over it.
-      h.group.blur(18).children(h.ellipse.geometry({ cx: 640, cy: 360, rx: 90, ry: 90 }).style({ fill: violet })),
       h.group
-        .shadow({ x: 0, y: 14, blur: 12, color: "#000000", opacity: 0.6 })
-        .children(h.rect.geometry({ x: 560, y: 290, width: 160, height: 140, radius: 18 }).style({ fill: paper })),
+        .style({ blur: 18 })
+        .children(
+          h.ellipse
+            .geometry({ at: { x: 640, y: 360 }, anchor: "center", width: 180, height: 180 })
+            .style({ fill: violet }),
+        ),
       h.group
-        .blend("multiply")
-        .children(h.ellipse.geometry({ cx: 680, cy: 330, rx: 60, ry: 60 }).style({ fill: orange })),
+        .style({ shadow: { x: 0, y: 14, blur: 12, color: "#000000", opacity: 0.6 } })
+        .children(
+          h.rect.geometry({ at: { x: 560, y: 290 }, width: 160, height: 140 }).style({ fill: paper, radius: 18 }),
+        ),
+      h.group
+        .style({ blend: "multiply" })
+        .children(
+          h.ellipse
+            .geometry({ at: { x: 680, y: 330 }, anchor: "center", width: 120, height: 120 })
+            .style({ fill: orange }),
+        ),
       // A picture that fades out to the right through a mask.
-      h.group.children(
+      h.group(
         h.mask(
-          h.rect.geometry({ x: 60, y: 480, width: 380, height: 200 }).style({
+          h.rect.geometry({ at: { x: 60, y: 480 }, width: 380, height: 200 }).style({
             fill: Scene.Gradient.Linear({
-              from: { x: 60, y: 0 },
-              to: { x: 440, y: 0 },
+              from: { x: 0, y: -480 },
+              to: { x: 380, y: -480 },
               stops: [
                 { offset: 0.4, color: "#FFFFFF" },
                 { offset: 1, color: "#FFFFFF", opacity: 0 },
@@ -87,36 +91,46 @@ const Tour = Video.view({
             }),
           }),
         ),
-        h.image.source(Wave).geometry({ x: 60, y: 480, width: 380, height: 200 }).style({ fit: "cover" }),
+        h.image
+          .source(Wave)
+          .geometry({ at: { x: 60, y: 480 }, width: 380, height: 200 })
+          .style({ fit: "cover" }),
       ),
       // A line that draws itself, with a dash as long as the curve.
       h.path
-        .geometry({ d: "M 500 650 C 600 470 760 470 860 650" })
+        .d("M 500 650 C 600 470 760 470 860 650")
         .style({
           stroke: { color: lime, width: 8, cap: "round", dash: [length, length], dashOffset: length * (1 - draw) },
         }),
       // A video clip, played from its start, inside a rounded clip.
-      h.group.clip({ x: 880, y: 460, width: 340, height: 200, radius: 16 }).children(
+      h.group.style({ clip: { x: 880, y: 460, width: 340, height: 200, radius: 16 } }).children(
         h.video
           .source(Bars)
           .time(frame / video.fps)
-          .geometry({ x: 880, y: 460, width: 340, height: 200 })
+          .geometry({ at: { x: 880, y: 460 }, width: 340, height: 200 })
           .style({ fit: "cover" }),
       ),
       // A layer with an eighth of the frame's pixels across, as squares from the frame's corner: the
       // ball rolls over them, and the clip around them stays sharp. The card's edges are on the grid.
       h.layer
-        .resolution(1 / 8)
-        .pixelated()
-        .clip({ x: 896, y: 168, width: 320, height: 224, radius: 16 })
+        .style({
+          resolution: 1 / 8,
+          sampling: "pixelated",
+          clip: { x: 896, y: 168, width: 320, height: 224, radius: 16 },
+        })
         .children(
-          h.rect.geometry({ x: 896, y: 168, width: 320, height: 224 }).style({ fill: "#24213A" }),
+          h.rect.geometry({ at: { x: 896, y: 168 }, width: 320, height: 224 }).style({ fill: "#24213A" }),
           h.label
-            .geometry({ x: 1056, y: 300 })
-            .style({ fontSize: 64, fill: lilac, anchor: "middle" })
+            .geometry({ at: { x: 1056, y: 300 }, anchor: { x: "center", y: "baseline" } })
+            .style({ fontSize: 64, fill: lilac, textAlign: "center" })
             .children("pixels"),
           h.ellipse
-            .geometry({ cx: 936 + 240 * Animation.progress(frame, 0, 120, "easeInOut"), cy: 350, rx: 26, ry: 26 })
+            .geometry({
+              at: { x: 936 + 240 * Animation.progress(frame, 0, 120, "easeInOut"), y: 350 },
+              anchor: "center",
+              width: 52,
+              height: 52,
+            })
             .style({ fill: lime }),
         ),
     )

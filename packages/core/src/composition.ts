@@ -223,15 +223,15 @@ type WithProps<Props, E, P, R, Sources extends Pixels.Any> = Definition<Props, E
  *             height: 1080,
  *             root: Scene.Group({
  *               children: [
- *                 Scene.Rect({ x: 0, y: 0, width: 1920, height: 1080, fill: "#101018" }),
+ *                 Scene.Rect({ at: { x: 0, y: 0 }, width: 1920, height: 1080, fill: "#101018" }),
  *                 Scene.Text({
- *                   x: 960,
- *                   y: 560,
+ *                   at: { x: 960, y: 560 },
+ *                   anchor: { x: "center", y: "baseline" },
  *                   fontSize: 96,
  *                   fill: "#FFFFFF",
- *                   anchor: "middle",
  *                   opacity: frame / 89,
  *                   text: title,
+ *                   textAlign: "center",
  *                 }),
  *               ],
  *             }),
@@ -283,7 +283,10 @@ export function make<Props, E, P, R, Sources extends Pixels.Any>(
  * const Title = Video.view({
  *   name: "Title",
  *   view: (h) =>
- *     h.label.geometry({ x: 960, y: 540 }).style({ fontSize: 96, fill: "#FFFFFF", anchor: "middle" }).children("corte"),
+ *     h.label
+ *       .geometry({ at: { x: 960, y: 540 }, anchor: { x: "center", y: "baseline" } })
+ *       .style({ fontSize: 96, fill: "#FFFFFF", textAlign: "center" })
+ *       .children("corte"),
  * })
  *
  * // What `corte render Film.ts` runs: the module's default export.
@@ -352,7 +355,7 @@ export const isEntry = (value: unknown): value is Entry =>
  *       const scene = Scene.Frame({
  *         width: 1920,
  *         height: 1080,
- *         root: Scene.Group({ children: [Scene.Rect({ x: 0, y: 0, width: 1920, height: 1080, fill: ground })] }),
+ *         root: Scene.Group({ children: [Scene.Rect({ at: { x: 0, y: 0 }, width: 1920, height: 1080, fill: ground })] }),
  *       })
  *       return () => Effect.succeed(scene)
  *     }),

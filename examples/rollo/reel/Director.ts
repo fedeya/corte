@@ -75,21 +75,19 @@ const Built = (h: Video.H, f: Format, at: Staging, t: number, frame: number, cla
     waving
       ? h.group(
           h.group
-            .translateBy({ x: stands.x, y: stands.ground })
-            .transform({ rotation: (Math.floor(t * 6) % 2 === 0 ? -1 : 1) * 5 })
+            .geometry({ at: { x: stands.x, y: stands.ground } })
+            .style({ transform: { origin: { x: 0, y: 0 }, rotation: (Math.floor(t * 6) % 2 === 0 ? -1 : 1) * 5 } })
             .children(Crowned(h, "clac-wave", 0, 0, 560 * stands.size)),
           ...[0, 1].map((index) =>
             h.path
-              .geometry({
-                d: `M ${stands.x + 120 + index * 40} ${stands.ground - 650 * stands.size - index * 20} q 40 -30 80 0`,
-              })
+              .d(`M ${stands.x + 120 + index * 40} ${stands.ground - 650 * stands.size - index * 20} q 40 -30 80 0`)
               .style({ stroke: { color: "#141311", width: 6, cap: "round" } }),
           ),
         )
       : Crowned(h, "clac-idle", stands.x, stands.ground, 560 * stands.size, 1 - 0.02 * bob),
     Shadow(h, f, x, 190 * machine.size, machine.ground + 4),
     h.group
-      .translateBy({ x: 0, y: -hop })
+      .geometry({ at: { x: 0, y: -hop } })
       .children(Typewriter(h, x, machine.ground, t, frame, lines, 420 * machine.size)),
     ...(t >= (lines[0]?.at ?? 0) - 0.4
       ? [
@@ -140,8 +138,13 @@ export const director = (f: Format) => {
                       ? h.group(
                           Stage(h, f, false),
                           h.group
-                            .translateBy({ x: close.x, y: close.y })
-                            .transform({ scale: (1 + 0.05 * linear(t, 13, 14.5)) * close.size })
+                            .geometry({ at: { x: close.x, y: close.y } })
+                            .style({
+                              transform: {
+                                origin: { x: 0, y: 0 },
+                                scale: (1 + 0.05 * linear(t, 13, 14.5)) * close.size,
+                              },
+                            })
                             .children(Crowned(h, "clac-dark", 0, 0, 1091)),
                           Flat(h, f, "#000000").style({ opacity: 0.38 }),
                         )

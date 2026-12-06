@@ -21,7 +21,9 @@ const Fill = Video.view({
   props: Schema.Struct({ color: Schema.String }),
   reads: { size: Video.Size },
   view: (h, { color }) =>
-    h.rect.geometry({ x: 0, y: 0, width: h.reads.size.width, height: h.reads.size.height }).style({ fill: color }),
+    h.rect
+      .geometry({ at: { x: 0, y: 0 }, width: h.reads.size.width, height: h.reads.size.height })
+      .style({ fill: color }),
 })
 
 const Black = Video.view({ name: "Black", view: (h) => h.group() })
@@ -33,8 +35,8 @@ const Split = Video.view({
   reads: { time: Video.Time },
   view: (h, { left, right }) =>
     h.group(
-      h.video.clip(left, h.reads.time).geometry({ x: 0, y: 0, width: 20, height: 20 }),
-      h.video.clip(right, h.reads.time).geometry({ x: 20, y: 0, width: 20, height: 20 }),
+      h.video.clip(left, h.reads.time).geometry({ at: { x: 0, y: 0 }, width: 20, height: 20 }),
+      h.video.clip(right, h.reads.time).geometry({ at: { x: 20, y: 0 }, width: 20, height: 20 }),
     ),
 })
 
@@ -122,8 +124,8 @@ describe("Film.nest", () => {
               { onNone: () => "#000000", onSome: (key) => (key === "green" ? "#FF0000" : "#FFFF00") },
             )
           return h.group(
-            h.rect.geometry({ x: 0, y: 0, width: 20, height: 20 }).style({ fill: color(left) }),
-            h.rect.geometry({ x: 20, y: 0, width: 20, height: 20 }).style({ fill: color(right) }),
+            h.rect.geometry({ at: { x: 0, y: 0 }, width: 20, height: 20 }).style({ fill: color(left) }),
+            h.rect.geometry({ at: { x: 20, y: 0 }, width: 20, height: 20 }).style({ fill: color(right) }),
           )
         },
       })

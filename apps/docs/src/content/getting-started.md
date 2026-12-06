@@ -32,11 +32,13 @@ const Title = Video.view({
     const { frame, fps } = h.reads.time
     const pop = Animation.spring({ frame, fps, damping: 10 })
     return h.group(
-      h.rect.geometry({ x: 0, y: 0, width: 1280, height: 720 }).style({ fill: "#141222" }),
-      h.ellipse.geometry({ cx: 640, cy: 360, rx: 220 * pop, ry: 220 * pop }).style({ fill: "#5B3DD5" }),
+      h.rect.geometry({ at: { x: 0, y: 0 }, width: 1280, height: 720 }).style({ fill: "#141222" }),
+      h.ellipse
+        .geometry({ at: { x: 640, y: 360 }, anchor: "center", width: 2 * (220 * pop), height: 2 * (220 * pop) })
+        .style({ fill: "#5B3DD5" }),
       h.label
-        .geometry({ x: 640, y: 384 })
-        .style({ fontSize: 72, fill: "#FFFAED", anchor: "middle" })
+        .geometry({ at: { x: 640, y: 384 }, anchor: { x: "center", y: "baseline" } })
+        .style({ fontSize: 72, fill: "#FFFAED", textAlign: "center" })
         .children("HELLO, WORLD."),
     )
   },
@@ -102,7 +104,7 @@ Then ask your agent for a video, for example "use the corte skill to make a 30-s
 - [Films](/docs/compositions): views, the moment, the timeline, shots, transitions and the beat.
 - [Drawing](/docs/drawing): shapes, fills, effects, layers, images and video.
 - [Pixels and 3D](/docs/pixels-and-3d): pixels from code, shaders and 3D worlds.
-- [Text and layout](/docs/text-and-layout): fonts, wrapping, badges and stacks.
+- [Text and layout](/docs/text-and-layout): fonts, wrapping, badges, rows, columns and grids.
 - [Animation](/docs/animation): easing, interpolation, springs and randomness.
 - [Audio and captions](/docs/audio-and-captions): sounds, voices, mixing and subtitles.
 - [Rendering](/docs/rendering): the CLI, formats, backends and rendering from your own program.

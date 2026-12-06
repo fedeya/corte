@@ -20,7 +20,7 @@ export const LowerThird = Video.view({
   reads: { time: Video.Time },
   view: (h, { name }) =>
     h.label
-      .geometry({ x: 96, y: 960 })
+      .geometry({ at: { x: 96, y: 960 }, anchor: { y: "baseline" } })
       .style({ fontSize: 56, fill: "#FFFAED", opacity: Animation.progress(h.reads.time.frame, 0, 12) })
       .children(name),
 })
@@ -44,17 +44,27 @@ import { Video } from "corte"
 
 const Card = (h: Video.H, title: string) =>
   h.group(
-    h.rect.geometry({ x: 0, y: 0, width: 400, height: 200, radius: 12 }).style({ fill: "#FFFAED" }),
-    h.label.geometry({ x: 24, y: 48 }).style({ fontSize: 32, fill: "#141222" }).children(title),
+    h.rect.geometry({ at: { x: 0, y: 0 }, width: 400, height: 200 }).style({ fill: "#FFFAED", radius: 12 }),
+    h.label
+      .geometry({ at: { x: 24, y: 48 }, anchor: { y: "baseline" } })
+      .style({ fontSize: 32, fill: "#141222" })
+      .children(title),
   )
 
 export const Board = Video.view({
   name: "Board",
-  view: (h) => h.group(Card(h, "Brief"), h.group.translateBy({ x: 440, y: 0 }).opacity(0.8).children(Card(h, "Due Friday"))),
+  view: (h) =>
+    h.group(
+      Card(h, "Brief"),
+      h.group
+        .geometry({ at: { x: 440, y: 0 } })
+        .style({ opacity: 0.8 })
+        .children(Card(h, "Due Friday")),
+    ),
 })
 ```
 
-Leave the return type off. If you annotate it as `Video.Content`, callers can no longer chain methods like `.opacity()` on the result.
+Leave the return type off. If you annotate it as `Video.Content`, callers can no longer chain methods like `.style()` on the result.
 
 ## The moment
 
@@ -85,8 +95,10 @@ const Ball = Video.view({
   view: (h, { drop, land }) => {
     const fall = Moment.progress(h.reads.time.at, { from: drop, to: land, easing: "easeIn" })
     return h.group(
-      h.rect.geometry({ x: 0, y: 0, width: 1280, height: 720 }).style({ fill: "#101018" }),
-      h.ellipse.geometry({ cx: 640, cy: 80 + 460 * fall, rx: 60, ry: 60 }).style({ fill: "#E8543A" }),
+      h.rect.geometry({ at: { x: 0, y: 0 }, width: 1280, height: 720 }).style({ fill: "#101018" }),
+      h.ellipse
+        .geometry({ at: { x: 640, y: 80 + 460 * fall }, anchor: "center", width: 120, height: 120 })
+        .style({ fill: "#E8543A" }),
     )
   },
 })
@@ -128,8 +140,22 @@ By default, a shot lasts as long as its program. The `length` option changes tha
 import { Effect } from "effect"
 import { Film, Tempo, Video } from "corte"
 
-const Title = Video.view({ name: "Title", view: (h) => h.label.geometry({ x: 640, y: 360 }).style({ fontSize: 72, anchor: "middle", fill: "#FFFFFF" }).children("Title") })
-const Credits = Video.view({ name: "Credits", view: (h) => h.label.geometry({ x: 640, y: 360 }).style({ fontSize: 72, anchor: "middle", fill: "#FFFFFF" }).children("Fin") })
+const Title = Video.view({
+  name: "Title",
+  view: (h) =>
+    h.label
+      .geometry({ at: { x: 640, y: 360 }, anchor: { x: "center", y: "baseline" } })
+      .style({ fontSize: 72, fill: "#FFFFFF", textAlign: "center" })
+      .children("Title"),
+})
+const Credits = Video.view({
+  name: "Credits",
+  view: (h) =>
+    h.label
+      .geometry({ at: { x: 640, y: 360 }, anchor: { x: "center", y: "baseline" } })
+      .style({ fontSize: 72, fill: "#FFFFFF", textAlign: "center" })
+      .children("Fin"),
+})
 
 export const timeline = Effect.gen(function* () {
   yield* Film.shot(Title, Effect.void, { length: "3 seconds" }) // exactly 3 seconds
@@ -152,8 +178,14 @@ A shot enters with `enter: { kind, over }`. The transition is centered on the cu
 import { Effect } from "effect"
 import { Film, Video } from "corte"
 
-const Day = Video.view({ name: "Day", view: (h) => h.rect.geometry({ x: 0, y: 0, width: 1280, height: 720 }).style({ fill: "#FFD048" }) })
-const Night = Video.view({ name: "Night", view: (h) => h.rect.geometry({ x: 0, y: 0, width: 1280, height: 720 }).style({ fill: "#141222" }) })
+const Day = Video.view({
+  name: "Day",
+  view: (h) => h.rect.geometry({ at: { x: 0, y: 0 }, width: 1280, height: 720 }).style({ fill: "#FFD048" }),
+})
+const Night = Video.view({
+  name: "Night",
+  view: (h) => h.rect.geometry({ at: { x: 0, y: 0 }, width: 1280, height: 720 }).style({ fill: "#141222" }),
+})
 
 export const timeline = Effect.gen(function* () {
   yield* Film.shot(Day, Effect.sleep("2 seconds"))
@@ -182,12 +214,26 @@ An overlay is a view drawn on top of the picture: a logo, a watermark, a name ov
 import { Effect, Schema } from "effect"
 import { Film, Video } from "corte"
 
-const Interview = Video.view({ name: "Interview", view: (h) => h.rect.geometry({ x: 0, y: 0, width: 1920, height: 1080 }).style({ fill: "#22203A" }) })
-const Logo = Video.view({ name: "Logo", view: (h) => h.label.geometry({ x: 1840, y: 80 }).style({ fontSize: 28, anchor: "end", fill: "#FFFFFF" }).children("corte") })
+const Interview = Video.view({
+  name: "Interview",
+  view: (h) => h.rect.geometry({ at: { x: 0, y: 0 }, width: 1920, height: 1080 }).style({ fill: "#22203A" }),
+})
+const Logo = Video.view({
+  name: "Logo",
+  view: (h) =>
+    h.label
+      .geometry({ at: { x: 1840, y: 80 }, anchor: { x: "end", y: "baseline" } })
+      .style({ fontSize: 28, fill: "#FFFFFF", textAlign: "end" })
+      .children("corte"),
+})
 const Name = Video.view({
   name: "Name",
   props: Schema.Struct({ name: Schema.String }),
-  view: (h, { name }) => h.label.geometry({ x: 96, y: 960 }).style({ fontSize: 56, fill: "#FFFFFF" }).children(name),
+  view: (h, { name }) =>
+    h.label
+      .geometry({ at: { x: 96, y: 960 }, anchor: { y: "baseline" } })
+      .style({ fontSize: 56, fill: "#FFFFFF" })
+      .children(name),
 })
 
 export const timeline = Effect.gen(function* () {
@@ -219,7 +265,10 @@ To play something on every beat, use `Tempo.lines`. A sleep of one beat in a loo
 import { Effect, Stream } from "effect"
 import { Composition, Film, Foley, Sound, Tempo, Video } from "corte"
 
-const Floor = Video.view({ name: "Floor", view: (h) => h.rect.geometry({ x: 0, y: 0, width: 1280, height: 720 }).style({ fill: "#141222" }) })
+const Floor = Video.view({
+  name: "Floor",
+  view: (h) => h.rect.geometry({ at: { x: 0, y: 0 }, width: 1280, height: 720 }).style({ fill: "#141222" }),
+})
 
 // Sixteen beats, at whatever the tempo is when each comes, then hold to the next beat.
 const groove = Tempo.lines("beat", { orNow: true }).pipe(
@@ -251,7 +300,14 @@ export const Pulse = Video.view({
       onNone: () => 0,
       onSome: ({ beat, phase }) => (beat === 0 ? 1 : 0.5) * (1 - phase) ** 4,
     })
-    return h.ellipse.geometry({ cx: 640, cy: 360, rx: 120 + 40 * swell, ry: 120 + 40 * swell }).style({ fill: "#5B3DD5" })
+    return h.ellipse
+      .geometry({
+        at: { x: 640, y: 360 },
+        anchor: "center",
+        width: 2 * (120 + 40 * swell),
+        height: 2 * (120 + 40 * swell),
+      })
+      .style({ fill: "#5B3DD5" })
   },
 })
 ```
@@ -276,16 +332,23 @@ import { Video } from "corte"
 const Credits = Video.view({
   name: "Credits",
   reads: { time: Video.Time },
-  view: (h) => h.label.geometry({ x: 640, y: 680 }).style({ fontSize: 24, fill: "#FFFFFF", anchor: "middle", opacity: Math.min(1, h.reads.time.frame / 15) }).children("A film by Ada"),
+  view: (h) =>
+    h.label
+      .geometry({ at: { x: 640, y: 680 }, anchor: { x: "center", y: "baseline" } })
+      .style({ fontSize: 24, fill: "#FFFFFF", opacity: Math.min(1, h.reads.time.frame / 15), textAlign: "center" })
+      .children("A film by Ada"),
 })
 
 export const Reveal = Video.view({
   name: "Reveal",
   view: (h) =>
     h.group(
-      h.rect.geometry({ x: 0, y: 0, width: 1280, height: 720 }).style({ fill: "#141222" }),
+      h.rect.geometry({ at: { x: 0, y: 0 }, width: 1280, height: 720 }).style({ fill: "#141222" }),
       Video.during(h, { from: 30, durationInFrames: 45 }, (now) =>
-        h.label.geometry({ x: 640, y: 360 }).style({ fontSize: 96, fill: "#FFFAED", anchor: "middle", opacity: now.frame / 45 }).children("Una pelota"),
+        h.label
+          .geometry({ at: { x: 640, y: 360 }, anchor: { x: "center", y: "baseline" } })
+          .style({ fontSize: 96, fill: "#FFFAED", opacity: now.frame / 45, textAlign: "center" })
+          .children("Una pelota"),
       ),
       Video.during(h, { from: 90 }, () => Credits(h, {})),
     ),
@@ -309,7 +372,10 @@ import { Film, Footage, Video } from "corte"
 const Card = Video.view({
   name: "Card",
   reads: { size: Video.Size },
-  view: (h) => h.rect.geometry({ x: 0, y: 0, width: h.reads.size.width, height: h.reads.size.height }).style({ fill: "#22203A" }),
+  view: (h) =>
+    h.rect
+      .geometry({ at: { x: 0, y: 0 }, width: h.reads.size.width, height: h.reads.size.height })
+      .style({ fill: "#22203A" }),
 })
 
 const Split = Video.view({
@@ -318,13 +384,15 @@ const Split = Video.view({
   reads: { time: Video.Time },
   view: (h, { left, right }) =>
     h.group(
-      h.video.clip(left, h.reads.time).geometry({ x: 0, y: 0, width: 960, height: 1080 }),
-      h.video.clip(right, h.reads.time).geometry({ x: 960, y: 0, width: 960, height: 1080 }),
+      h.video.clip(left, h.reads.time).geometry({ at: { x: 0, y: 0 }, width: 960, height: 1080 }),
+      h.video.clip(right, h.reads.time).geometry({ at: { x: 960, y: 0 }, width: 960, height: 1080 }),
     ),
 })
 
 export const timeline = Effect.gen(function* () {
-  const edit = yield* Film.nest("edit", Film.shot(Card, Effect.sleep("4 seconds")), { size: { width: 960, height: 1080 } })
+  const edit = yield* Film.nest("edit", Film.shot(Card, Effect.sleep("4 seconds")), {
+    size: { width: 960, height: 1080 },
+  })
   yield* Film.shot(
     Split,
     Effect.gen(function* () {
@@ -350,7 +418,11 @@ import { Composition, Film, Video } from "corte"
 const Title = Video.view({
   name: "Title",
   props: Schema.Struct({ text: Schema.String }),
-  view: (h, { text }) => h.label.geometry({ x: 540, y: 540 }).style({ fontSize: 96, anchor: "middle", fill: "#FFFFFF" }).children(text),
+  view: (h, { text }) =>
+    h.label
+      .geometry({ at: { x: 540, y: 540 }, anchor: { x: "center", y: "baseline" } })
+      .style({ fontSize: 96, fill: "#FFFFFF", textAlign: "center" })
+      .children(text),
 })
 
 export default Composition.entry(
@@ -379,7 +451,14 @@ import { Composition, Film, Video } from "corte"
 
 class Stats extends Context.Service<Stats, { readonly visitors: number }>()("Stats") {}
 
-const Count = Video.view({ name: "Count", view: (h) => h.label.geometry({ x: 640, y: 360 }).style({ fontSize: 72, anchor: "middle", fill: "#FFFFFF" }).children("…") })
+const Count = Video.view({
+  name: "Count",
+  view: (h) =>
+    h.label
+      .geometry({ at: { x: 640, y: 360 }, anchor: { x: "center", y: "baseline" } })
+      .style({ fontSize: 72, fill: "#FFFFFF", textAlign: "center" })
+      .children("…"),
+})
 
 export default Film.composition({
   video: { width: 1280, height: 720, fps: 30 },
@@ -413,8 +492,15 @@ export default Composition.entry(
             height: 1080,
             root: Scene.Group({
               children: [
-                Scene.Rect({ x: 0, y: 0, width: 1080, height: 1080, fill: `hsl(${frame * 4} 60% 20%)` }),
-                Scene.Text({ x: 540, y: 540, fontSize: 96, fill: "#FFFFFF", anchor: "middle", text: title }),
+                Scene.Rect({ at: { x: 0, y: 0 }, width: 1080, height: 1080, fill: `hsl(${frame * 4} 60% 20%)` }),
+                Scene.Text({
+                  at: { x: 540, y: 540 },
+                  anchor: { x: "center", y: "baseline" },
+                  fontSize: 96,
+                  fill: "#FFFFFF",
+                  text: title,
+                  textAlign: "center",
+                }),
               ],
             }),
           }),
@@ -443,15 +529,25 @@ A film that can't be laid out fails with a `LayoutError`. Its `reason` says why:
 import { Console, Effect } from "effect"
 import { Composition, Film, Video } from "corte"
 
-const Title = Video.view({ name: "Title", view: (h) => h.label.geometry({ x: 640, y: 360 }).style({ fontSize: 72, anchor: "middle", fill: "#FFFFFF" }).children("Title") })
+const Title = Video.view({
+  name: "Title",
+  view: (h) =>
+    h.label
+      .geometry({ at: { x: 640, y: 360 }, anchor: { x: "center", y: "baseline" } })
+      .style({ fontSize: 72, fill: "#FFFFFF", textAlign: "center" })
+      .children("Title"),
+})
 
 const film = Film.composition({
   video: { width: 1280, height: 720, fps: 30 },
-  timeline: () => Effect.andThen(Film.shot(Title, Effect.sleep("1 second")), Film.shot(Title, Effect.sleep("1 second"))),
+  timeline: () =>
+    Effect.andThen(Film.shot(Title, Effect.sleep("1 second")), Film.shot(Title, Effect.sleep("1 second"))),
 })
 
 export const program = Composition.prepare(film).pipe(
-  Effect.catchReason("LayoutError", "DuplicateShotError", ({ key }) => Console.error(`Two shots have the key "${key}"`)),
+  Effect.catchReason("LayoutError", "DuplicateShotError", ({ key }) =>
+    Console.error(`Two shots have the key "${key}"`),
+  ),
 )
 ```
 

@@ -265,9 +265,8 @@ it.effect("draws a pixels node's inputs before its source, and hands them over b
           children: [
             {
               _tag: "Pixels",
+              at: { x: 0, y: 0 },
               ...Mirror.with({ width: 1, height: 1 }),
-              x: 0,
-              y: 0,
               width: 40,
               height: 20,
               inputs: [
@@ -276,8 +275,8 @@ it.effect("draws a pixels node's inputs before its source, and hands them over b
                   width: 4,
                   height: 2,
                   children: [
-                    Scene.Rect({ x: 0, y: 0, width: 2, height: 2, fill: "#FF0000" }),
-                    Scene.Rect({ x: 2, y: 0, width: 2, height: 2, fill: "#0000FF" }),
+                    Scene.Rect({ at: { x: 0, y: 0 }, width: 2, height: 2, fill: "#FF0000" }),
+                    Scene.Rect({ at: { x: 2, y: 0 }, width: 2, height: 2, fill: "#0000FF" }),
                   ],
                 },
               ],

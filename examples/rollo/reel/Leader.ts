@@ -31,22 +31,26 @@ const Countdown = (
   const y = cy - Math.cos(a) * r * 1.6
   const large = sweep > 0.5 ? 1 : 0
   return h.group(
-    h.rect.geometry({ x: 0, y: 0, width, height }).style({ fill: color.light }),
+    h.rect.geometry({ at: { x: 0, y: 0 }, width, height }).style({ fill: color.light }),
     h.path
-      .geometry({ d: `M ${cx} ${cy} L ${cx} ${cy - r * 1.6} A ${r * 1.6} ${r * 1.6} 0 ${large} 1 ${x} ${y} Z` })
+      .d(`M ${cx} ${cy} L ${cx} ${cy - r * 1.6} A ${r * 1.6} ${r * 1.6} 0 ${large} 1 ${x} ${y} Z`)
       .style({ fill: color.mid, opacity: 0.55 }),
     h.path
-      .geometry({ d: `M 0 ${cy} L ${width} ${cy} M ${cx} 0 L ${cx} ${height}` })
+      .d(`M 0 ${cy} L ${width} ${cy} M ${cx} 0 L ${cx} ${height}`)
       .style({ stroke: { color: color.ink, width: 4 } }),
-    h.ellipse.geometry({ cx, cy, rx: r, ry: r }).style({ stroke: { color: color.paper, width: 14 } }),
-    h.ellipse.geometry({ cx, cy, rx: r - 40, ry: r - 40 }).style({ stroke: { color: color.ink, width: 6 } }),
+    h.ellipse
+      .geometry({ at: { x: cx, y: cy }, anchor: "center", width: 2 * r, height: 2 * r })
+      .style({ stroke: { color: color.paper, width: 14 } }),
+    h.ellipse
+      .geometry({ at: { x: cx, y: cy }, anchor: "center", width: 2 * (r - 40), height: 2 * (r - 40) })
+      .style({ stroke: { color: color.ink, width: 6 } }),
     h.group
-      .translateBy({ x: numberAt[0], y: numberAt[1] })
-      .transform({ rotation: numberTurn })
+      .geometry({ at: { x: numberAt[0], y: numberAt[1] } })
+      .style({ transform: { origin: { x: 0, y: 0 }, rotation: numberTurn } })
       .children(
         h.label
-          .geometry({ x: 0, y: (r * 150) / 330 })
-          .style({ font: font.sign, fontSize: (r * 430) / 330, fill: color.ink, anchor: "middle" })
+          .geometry({ at: { x: 0, y: (r * 150) / 330 }, anchor: { x: "center", y: "baseline" } })
+          .style({ font: font.sign, fontSize: (r * 430) / 330, fill: color.ink, textAlign: "center" })
           .children(number),
       ),
   )
@@ -119,21 +123,21 @@ const Title = (h: Video.H, f: Format, enter: number) => {
   return h.group(
     Card(h, f, [], 80),
     h.label
-      .geometry({ x: width / 2, y: middle - 195 })
-      .style({ font: cardFont, fontSize: 72, fill: color.paper, anchor: "middle" })
+      .geometry({ at: { x: width / 2, y: middle - 195 }, anchor: { x: "center", y: "baseline" } })
+      .style({ font: cardFont, fontSize: 72, fill: color.paper, textAlign: "center" })
       .children("a"),
     h.group
-      .translateBy({ x: width / 2, y: middle + 85 })
-      .transform({ scale: 0.6 + 0.4 * enter, rotation: -4 })
+      .geometry({ at: { x: width / 2, y: middle + 85 } })
+      .style({ transform: { origin: { x: 0, y: 0 }, scale: 0.6 + 0.4 * enter, rotation: -4 } })
       .children(
         h.label
-          .geometry({ x: 0, y: 0 })
-          .style({ font: font.sign, fontSize: name, fill: color.paper, anchor: "middle", letterSpacing: 10 })
+          .geometry({ at: { x: 0, y: 0 }, anchor: { x: "center", y: "baseline" } })
+          .style({ font: font.sign, fontSize: name, fill: color.paper, letterSpacing: 10, textAlign: "center" })
           .children("CLAC"),
       ),
     h.label
-      .geometry({ x: width / 2, y: middle + 265 })
-      .style({ font: cardFont, fontSize: 72, fill: color.paper, anchor: "middle", letterSpacing: 6 })
+      .geometry({ at: { x: width / 2, y: middle + 265 }, anchor: { x: "center", y: "baseline" } })
+      .style({ font: cardFont, fontSize: 72, fill: color.paper, letterSpacing: 6, textAlign: "center" })
       .children("cartoon"),
   )
 }

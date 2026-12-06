@@ -34,9 +34,8 @@ export const Typewriter = (
   tall = 420,
 ) =>
   h.group
-    .translateBy({
-      x: typing(lines, t) ? shakeOf(frame, 2) : 0,
-      y: typing(lines, t) ? -Math.abs(shakeOf(frame, 3)) : 0,
+    .geometry({
+      at: { x: typing(lines, t) ? shakeOf(frame, 2) : 0, y: typing(lines, t) ? -Math.abs(shakeOf(frame, 3)) : 0 },
     })
     .children(Key(h, "typewriter", x, ground, tall))
 
@@ -63,14 +62,14 @@ export const Sheet = (
   const blink = Math.floor(t * 4) % 2 === 0
   return h.group(
     h.rect
-      .geometry({ x: x - sheet / 2, y: top, width: sheet, height: bottom - top })
+      .geometry({ at: { x: x - sheet / 2, y: top }, width: sheet, height: bottom - top })
       .style({ fill: color.paper, stroke: { color: color.ink, width: 4 } }),
     ...shown.map((line, index) => {
       const count = Math.min(line.text.length, Math.floor((t - line.at) * pace))
       const typed = line.text.slice(0, count)
       const cursor = line === last && blink ? "_" : ""
       return h.label
-        .geometry({ x: x - sheet / 2 + 30, y: top + 30 + (index + 0.8) * rowHeight })
+        .geometry({ at: { x: x - sheet / 2 + 30, y: top + 30 + (index + 0.8) * rowHeight }, anchor: { y: "baseline" } })
         .style({ font: typeFont, fontSize: size, fill: color.ink })
         .children(typed + cursor)
     }),
@@ -96,16 +95,16 @@ export const Curtains = (h: Video.H, f: Format, drop: number, bob: number) => {
   const narrow = per(f, { wide: 1, tall: 0.72 })
   const drape = (x: number, flip: boolean) =>
     h.group
-      .translateBy({ x, y: floor + 40 })
-      .transform({ scaleX: narrow, scaleY: hang })
+      .geometry({ at: { x, y: floor + 40 } })
+      .style({ transform: { origin: { x: 0, y: 0 }, scaleX: narrow, scaleY: hang } })
       .children(Key(h, "curtain", 0, 0, 1040, flip))
   return h.group
-    .translateBy({ x: 0, y })
+    .geometry({ at: { x: 0, y } })
     .children(
       drape(off, false),
       drape(width - off, true),
       h.path
-        .geometry({ d: `M 0 -10 L ${width} -10 L ${width} 96 ${scallops} Z` })
+        .d(`M 0 -10 L ${width} -10 L ${width} 96 ${scallops} Z`)
         .style({ fill: color.dark, stroke: { color: color.ink, width: 5 } }),
     )
 }
@@ -114,13 +113,13 @@ export const Curtains = (h: Video.H, f: Format, drop: number, bob: number) => {
 export const Boards = (h: Video.H, f: Format, reveal: number) => {
   const { width, height, floor } = f
   return h.group(
-    h.rect.geometry({ x: 0, y: floor, width: width * reveal, height: height - floor + 50 }).style({ fill: color.mid }),
-    h.path
-      .geometry({ d: `M 0 ${floor} L ${width * reveal} ${floor}` })
-      .style({ stroke: { color: color.ink, width: 4 } }),
+    h.rect
+      .geometry({ at: { x: 0, y: floor }, width: width * reveal, height: height - floor + 50 })
+      .style({ fill: color.mid }),
+    h.path.d(`M 0 ${floor} L ${width * reveal} ${floor}`).style({ stroke: { color: color.ink, width: 4 } }),
     ...seams(f).map((below) =>
       h.path
-        .geometry({ d: `M 0 ${floor + below} L ${width * reveal} ${floor + below}` })
+        .d(`M 0 ${floor + below} L ${width * reveal} ${floor + below}`)
         .style({ stroke: { color: color.dark, width: 2, opacity: 0.5 } }),
     ),
   )
@@ -130,10 +129,12 @@ export const Boards = (h: Video.H, f: Format, reveal: number) => {
 export const Spotlight = (h: Video.H, f: Format, x: number, on: number, spread = 230, floor = f.floor) => {
   const { width, height } = f
   return h.group(
-    h.rect.geometry({ x: 0, y: 0, width, height: height + 50 }).style({ fill: color.ink, opacity: 0.3 * on }),
+    h.rect.geometry({ at: { x: 0, y: 0 }, width, height: height + 50 }).style({ fill: color.ink, opacity: 0.3 * on }),
     h.path
-      .geometry({ d: `M ${x - 60} -20 L ${x + 60} -20 L ${x + spread} ${floor + 30} L ${x - spread} ${floor + 30} Z` })
+      .d(`M ${x - 60} -20 L ${x + 60} -20 L ${x + spread} ${floor + 30} L ${x - spread} ${floor + 30} Z`)
       .style({ fill: color.paper, opacity: 0.32 * on }),
-    h.ellipse.geometry({ cx: x, cy: floor + 22, rx: spread, ry: 34 }).style({ fill: color.paper, opacity: 0.35 * on }),
+    h.ellipse
+      .geometry({ at: { x: x, y: floor + 22 }, anchor: "center", width: 2 * spread, height: 68 })
+      .style({ fill: color.paper, opacity: 0.35 * on }),
   )
 }

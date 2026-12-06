@@ -27,21 +27,24 @@ export const lineOr = (ctx: Ctx, name: string, fallback: Said): Said => ctx.line
 
 export const clamp01 = (value: number) => Math.max(0, Math.min(1, value))
 export const lerp = (from: number, to: number, share: number) => from + (to - from) * share
-export const full = { x: 0, y: 0, width, height }
+/** The whole frame, as a node's geometry: a node with no `at` starts at the top-left corner. */
+export const full = { width, height }
 
 /** A dark edge round the frame, as old lenses and tubes give. */
 export const Vignette = (h: Video.H, strength = 0.55, color = "#000000") =>
-  h.rect.geometry(full).style({
-    fill: Scene.Gradient.Radial({
-      center: { x: width / 2, y: height / 2 },
-      radius: width * 0.62,
-      radiusY: height * 0.66,
-      stops: [
-        { offset: 0.55, color, opacity: 0 },
-        { offset: 1, color, opacity: strength },
-      ],
-    }),
-  })
+  h.rect
+    .style({
+      fill: Scene.Gradient.Radial({
+        center: { x: width / 2, y: height / 2 },
+        radius: width * 0.62,
+        radiusY: height * 0.66,
+        stops: [
+          { offset: 0.55, color, opacity: 0 },
+          { offset: 1, color, opacity: strength },
+        ],
+      }),
+    })
+    .geometry(full)
 
 /** Scratches and dust: a few, different every frame, as a print that has been run many times. */
 const Wear = (h: Video.H, frame: number, seed: number): ReadonlyArray<Video.Content> => {
@@ -50,17 +53,17 @@ const Wear = (h: Video.H, frame: number, seed: number): ReadonlyArray<Video.Cont
     const x = random(1, index) * width
     const light = random(2, index) > 0.4
     return h.rect
-      .geometry({ x, y: 0, width: 1 + random(3, index) * 2.5, height })
+      .geometry({ at: { x: x, y: 0 }, width: 1 + random(3, index) * 2.5, height })
       .style({ fill: light ? "#FFFFFF" : "#000000", opacity: 0.18 + 0.3 * random(4, index) })
   })
   const dust = Array.from({ length: 7 }, (_, index) => {
     const size = 1.5 + random(5, index) ** 3 * 9
     return h.ellipse
       .geometry({
-        cx: random(6, index) * width,
-        cy: random(7, index) * height,
-        rx: size,
-        ry: size * (0.5 + random(8, index)),
+        at: { x: random(6, index) * width, y: random(7, index) * height },
+        anchor: "center",
+        width: 2 * size,
+        height: 2 * (size * (0.5 + random(8, index))),
       })
       .style({ fill: random(9, index) > 0.5 ? "#000000" : "#FFFFFF", opacity: 0.25 + 0.4 * random(10, index) })
   })
@@ -89,28 +92,30 @@ export const Film = (h: Video.H, frame: number, stock: Stock, ...children: Reado
   const light = 1 - flicker * (0.04 + 0.1 * Animation.random(seed, frame, 99))
   const drift = { x: weave * Animation.noise(frame / 3, seed), y: weave * 1.4 * Animation.noise(frame / 2.5, seed + 1) }
   return h.group(
-    h.group.translateBy(drift).children(
-      h.layer
-        .filters(Scene.Filter.Grain({ amount: grain, seed: frame }))
-        .brightness(light)
-        .contrast(1.1)
-        .children(
-          color ? h.group(...children) : h.group.saturate(0).children(...children),
-          ...(sepia <= 0
-            ? []
-            : [
-                h.group
-                  .blend("color")
-                  .opacity(sepia)
-                  .children(
-                    h.rect
-                      .geometry({ x: -40, y: -40, width: width + 80, height: height + 80 })
-                      .style({ fill: "#8C5B2E" }),
-                  ),
-              ]),
-          ...Wear(h, frame, seed),
-        ),
-    ),
+    h.group
+      .geometry({ at: drift })
+      .children(
+        h.layer
+          .style({
+            filters: [Scene.Filter.Grain({ amount: grain, seed: frame })],
+            color: { brightness: light, contrast: 1.1 },
+          })
+          .children(
+            color ? h.group(...children) : h.group.style({ color: { saturate: 0 } }).children(...children),
+            ...(sepia <= 0
+              ? []
+              : [
+                  h.group
+                    .style({ blend: "color", opacity: sepia })
+                    .children(
+                      h.rect
+                        .geometry({ at: { x: -40, y: -40 }, width: width + 80, height: height + 80 })
+                        .style({ fill: "#8C5B2E" }),
+                    ),
+                ]),
+            ...Wear(h, frame, seed),
+          ),
+      ),
     Vignette(h, 0.7),
   )
 }
@@ -145,27 +150,28 @@ export const Stamp = (h: Video.H, frame: number, ctx: Ctx, options: StampProps) 
   const x = lerp(width / 2, 64 + measured(small) / 2, move)
   const y = lerp(height / 2 + size * 0.34, top, move)
   const rule = Animation.progress(age, 34, 14, "easeOut")
-  return h.group.shadow({ x: 0, y: 4, blur: 12, color: "#000000", opacity: 0.75 }).children(
+  return h.group.style({ shadow: { x: 0, y: 4, blur: 12, color: "#000000", opacity: 0.75 } }).children(
     h.group
-      .translateBy({ x, y })
-      .transform({ scale: 0.6 + 0.4 * pop })
-      .opacity(Math.min(1, pop * 1.4))
+      .geometry({ at: { x, y } })
+      .style({ opacity: Math.min(1, pop * 1.4), transform: { origin: { x: 0, y: 0 }, scale: 0.6 + 0.4 * pop } })
       .children(
         h.label
-          .geometry({ x: 0, y: 0 })
+          .geometry({ at: { x: 0, y: 0 }, anchor: { x: "center", y: "baseline" } })
           .style({
             fontSize,
             fill,
             font,
-            anchor: "middle",
             letterSpacing: letterSpacing * (fontSize / size),
             ...(stroke === undefined
               ? {}
               : { stroke: { ...stroke, width: stroke.width * (fontSize / size), join: "round" } }),
+            textAlign: "center",
           })
           .children(text),
       ),
-    h.rect.geometry({ x: 64, y: top + 20, width: measured(small) * rule, height: 4 }).style({ fill, opacity: rule }),
+    h.rect
+      .geometry({ at: { x: 64, y: top + 20 }, width: measured(small) * rule, height: 4 })
+      .style({ fill, opacity: rule }),
   )
 }
 

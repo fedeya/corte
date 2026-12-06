@@ -165,7 +165,10 @@ export const at = (cut: Shape, moment: Moment.Moment): Option.Option<Placement> 
  * import { Option, Schema } from "effect"
  * import { Captions, Cut, Video } from "corte"
  *
- * const Night = Video.view({ name: "Night", view: (h) => h.rect.geometry({ x: 0, y: 0, width: 1920, height: 1080 }) })
+ * const Night = Video.view({
+ *   name: "Night",
+ *   view: (h) => h.rect.geometry({ at: { x: 0, y: 0 }, width: 1920, height: 1080 }),
+ * })
  *
  * // A caption that turns gold over the night shot.
  * export const Caption = Video.view({
@@ -175,8 +178,8 @@ export const at = (cut: Shape, moment: Moment.Moment): Option.Option<Placement> 
  *   view: (h, { caption }) => {
  *     const night = Option.exists(Cut.at(h.reads.cut, h.reads.time.at), Cut.is(Night))
  *     return h.label
- *       .geometry({ x: 960, y: 1000 })
- *       .style({ fontSize: 44, fill: night ? "#FFD048" : "#FFFFFF", anchor: "middle" })
+ *       .geometry({ at: { x: 960, y: 1000 }, anchor: { x: "center", y: "baseline" } })
+ *       .style({ fontSize: 44, fill: night ? "#FFD048" : "#FFFFFF", textAlign: "center" })
  *       .children(caption.text)
  *   },
  * })
@@ -295,8 +298,12 @@ export interface Nested {
  *       Cut.is(Goal),
  *     )
  *     return h.group(
- *       h.video.clip(replay, h.reads.time).geometry({ x: 0, y: 0, width: 1920, height: 1080 }),
- *       goal && h.label.geometry({ x: 960, y: 1000 }).style({ fontSize: 44, anchor: "middle" }).children("GOAL"),
+ *       h.video.clip(replay, h.reads.time).geometry({ at: { x: 0, y: 0 }, width: 1920, height: 1080 }),
+ *       goal &&
+ *         h.label
+ *           .geometry({ at: { x: 960, y: 1000 }, anchor: { x: "center", y: "baseline" } })
+ *           .style({ fontSize: 44, textAlign: "center" })
+ *           .children("GOAL"),
  *     )
  *   },
  * })
@@ -374,8 +381,13 @@ export type BeatPosition = typeof BeatPosition.Type
  *     const flash = Option.exists(beat, (on) => on.beat % 2 === 1 && Video.since(now, on.from) < 3)
  *     const r = 200 + 40 * swell
  *     return h.group(
- *       h.ellipse.geometry({ cx: 960, cy: 540, rx: r, ry: r }).style({ stroke: { width: 8, color: "#FFFFFF" } }),
- *       flash && h.ellipse.geometry({ cx: 960, cy: 540, rx: 20, ry: 20 }).style({ fill: "#FFFFFF" }),
+ *       h.ellipse
+ *         .geometry({ at: { x: 960, y: 540 }, anchor: "center", width: 2 * r, height: 2 * r })
+ *         .style({ stroke: { width: 8, color: "#FFFFFF" } }),
+ *       flash &&
+ *         h.ellipse
+ *           .geometry({ at: { x: 960, y: 540 }, anchor: "center", width: 40, height: 40 })
+ *           .style({ fill: "#FFFFFF" }),
  *     )
  *   },
  * })

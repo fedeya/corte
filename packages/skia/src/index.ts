@@ -16,6 +16,8 @@ import {
 } from "@corte/core/Rasterizer"
 import type * as Pixels from "@corte/core/Pixels"
 import type * as Scene from "@corte/core/Scene"
+import type * as Drawn from "@corte/core/internal/drawn"
+import * as Layout from "@corte/core/internal/layout"
 import * as Native from "@corte/core/internal/native"
 import * as Svg from "@corte/core/internal/svg"
 
@@ -129,7 +131,7 @@ const prepare = (binding: Binding, assets: Assets.Loaded) =>
 
     // A frame whose layers are drawn.
     const drawWith = (
-      scene: Scene.Frame,
+      scene: Drawn.Frame,
       layers: Svg.Layers,
       call: (native: unknown, svg: string) => unknown,
       prepareTarget: (native: unknown) => void = () => {},
@@ -189,8 +191,10 @@ const prepare = (binding: Binding, assets: Assets.Loaded) =>
     // until that frame is drawn. A layer draws on the surface of its frame's size.
     // A layer is registered on every surface that draws a frame showing it: a source's input is a
     // frame of its own size, on a surface of that size.
-    const draw = (scene: Scene.Frame, call: (native: unknown, svg: string) => unknown) =>
+    const sizes = Layout.sizesOf(assets)
+    const draw = (frame: Scene.Frame, call: (native: unknown, svg: string) => unknown) =>
       Effect.gen(function* () {
+        const scene = yield* Layout.laidOut(frame, assets.fonts, sizes)
         const registered: Array<{ readonly href: string; readonly pixels: Pixels.Canvas }> = []
         const placed = new Map<unknown, Set<string>>()
         const prepareTarget = (native: unknown) => {

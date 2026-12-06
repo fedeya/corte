@@ -417,7 +417,17 @@ export const trail = (
 ): Scene.Frame => {
   const scale = Math.max(1, Math.hypot(reference.width, reference.height) / 1000)
   const label = (x: number, y: number, text: string, fill: string): ReadonlyArray<Scene.Node> =>
-    labeled ? [Scene.Text({ x: x + 6 * scale, y: y - 6 * scale, fontSize: 13 * scale, fill, text })] : []
+    labeled
+      ? [
+          Scene.Text({
+            at: { x: x + 6 * scale, y: y - 6 * scale },
+            anchor: { y: "baseline" },
+            fontSize: 13 * scale,
+            fill,
+            text,
+          }),
+        ]
+      : []
   const drawn = motions.flatMap((motion, at) => {
     const color = trailColors[at % trailColors.length] ?? "#FFFFFF"
     const paths = motion.paths.flatMap((path): ReadonlyArray<Scene.Node> => {
@@ -429,8 +439,7 @@ export const trail = (
         .filter((_, index) => index % every === 0 || index === path.samples.length - 1)
         .map(({ box }) =>
           Scene.Rect({
-            x: box.left,
-            y: box.top,
+            at: { x: box.left, y: box.top },
             width: Math.max(1, box.right - box.left),
             height: Math.max(1, box.bottom - box.top),
             stroke: { color, width: scale },
@@ -443,7 +452,7 @@ export const trail = (
           ? [Scene.Path({ d: line.join(" "), stroke: { color, width: 2 * scale, join: "round", cap: "round" } })]
           : []),
         ...path.samples.map(({ center }) =>
-          Scene.Ellipse({ cx: center.x, cy: center.y, rx: 2.5 * scale, ry: 2.5 * scale, fill: color }),
+          Scene.Ellipse({ at: center, anchor: "center", width: 5 * scale, height: 5 * scale, fill: color }),
         ),
         ...label(first.center.x, first.center.y, `${motion.view} ${first.frame}`, color),
         ...(path.samples.length > 1 ? label(last.center.x, last.center.y, `${last.frame}`, color) : []),
@@ -466,8 +475,13 @@ export const trail = (
     height: reference.height,
     root: Scene.Group({
       children: [
-        reference.root,
-        Scene.Rect({ x: 0, y: 0, width: reference.width, height: reference.height, fill: "#000000", opacity: 0.55 }),
+        // A root is the frame's size; nested, it's told so.
+        {
+          ...reference.root,
+          width: reference.root.width ?? reference.width,
+          height: reference.root.height ?? reference.height,
+        },
+        Scene.Rect({ width: "fill", height: "fill", fill: "#000000", opacity: 0.55 }),
         ...drawn,
       ],
     }),

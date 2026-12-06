@@ -441,7 +441,11 @@ export const isImageFile = (u: unknown): u is ImageFile => Predicate.hasProperty
  *
  * const Card = Video.view({
  *   name: "Card",
- *   view: (h) => h.image.source(Logo).geometry({ x: 660, y: 240, width: 600, height: 600 }).style({ fit: "contain" }),
+ *   view: (h) =>
+ *     h.image
+ *       .source(Logo)
+ *       .geometry({ at: { x: 660, y: 240 }, width: 600, height: 600 })
+ *       .style({ fit: "contain" }),
  * })
  *
  * export default Film.composition({
@@ -537,7 +541,11 @@ type Points = Readonly<Record<string, Duration.Input>> & { readonly start?: neve
  * const Dark = Video.view({ name: "Dark", view: (h) => h.group() })
  * const Title = Video.view({
  *   name: "Title",
- *   view: (h) => h.label.geometry({ x: 960, y: 540 }).style({ fontSize: 120, anchor: "middle" }).children("Drop"),
+ *   view: (h) =>
+ *     h.label
+ *       .geometry({ at: { x: 960, y: 540 }, anchor: { x: "center", y: "baseline" } })
+ *       .style({ fontSize: 120, textAlign: "center" })
+ *       .children("Drop"),
  * })
  *
  * export default Film.composition({

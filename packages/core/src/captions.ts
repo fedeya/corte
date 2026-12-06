@@ -134,18 +134,25 @@ export const box =
     const named = speaker ? caption.speaker : undefined
     const center = x ?? width / 2
     const widest = Math.min(width * 0.8, 2 * Math.min(center, width - center) - fontSize)
-    const line = Scene.Text({
-      x: center,
-      y: height - bottom,
-      fontSize,
-      fill,
-      anchor: "middle",
-      baseline: "last",
-      maxWidth: maxWidth ?? Math.max(fontSize, widest),
-      family: font?.name,
-      box: { fill: background, opacity, padding: { x: fontSize * 0.5, y: fontSize * 0.3 }, radius: fontSize * 0.3 },
-      text: named === undefined ? caption.text : `${named}  ${caption.text}`,
-      runs: named === undefined ? undefined : [{ text: `${named}  `, fill: speakerFill }, { text: caption.text }],
+    // Its lines on a box sized to them, the box's last line's baseline `bottom` above the frame's foot.
+    const line = Scene.Group({
+      at: { x: center, y: height - bottom },
+      anchor: { x: "center", y: "lastBaseline" },
+      layout: { direction: "overlap", padding: { x: fontSize * 0.5, y: fontSize * 0.3 } },
+      fill: background,
+      ...(opacity === undefined ? {} : { fillOpacity: opacity }),
+      radius: fontSize * 0.3,
+      children: [
+        Scene.Text({
+          maxWidth: maxWidth ?? Math.max(fontSize, widest),
+          fontSize,
+          fill,
+          textAlign: "center",
+          family: font?.name,
+          text: named === undefined ? caption.text : `${named}  ${caption.text}`,
+          runs: named === undefined ? undefined : [{ text: `${named}  `, fill: speakerFill }, { text: caption.text }],
+        }),
+      ],
     })
     return Effect.succeed(Scene.Frame({ width, height, root: Scene.Group({ children: [line] }) }))
   }
@@ -217,7 +224,10 @@ type CaptionReads<S> = ReadsOnly<
  * import { Captions, Cut, Video } from "corte"
  * import { Option, Schema } from "effect"
  *
- * const Night = Video.view({ name: "Night", view: (h) => h.rect.geometry({ x: 0, y: 0, width: 1920, height: 1080 }) })
+ * const Night = Video.view({
+ *   name: "Night",
+ *   view: (h) => h.rect.geometry({ at: { x: 0, y: 0 }, width: 1920, height: 1080 }),
+ * })
  *
  * // White, and gold over the night shot.
  * const Caption = Video.view({
@@ -227,8 +237,8 @@ type CaptionReads<S> = ReadsOnly<
  *   view: (h, { caption }) => {
  *     const night = Option.exists(Cut.at(h.reads.cut, h.reads.time.at), Cut.is(Night))
  *     return h.label
- *       .geometry({ x: 960, y: 1000 })
- *       .style({ fontSize: 44, fill: night ? "#FFD048" : "#FFFFFF", anchor: "middle" })
+ *       .geometry({ at: { x: 960, y: 1000 }, anchor: { x: "center", y: "baseline" } })
+ *       .style({ fontSize: 44, fill: night ? "#FFD048" : "#FFFFFF", textAlign: "center" })
  *       .children(caption.text)
  *   },
  * })

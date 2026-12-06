@@ -29,7 +29,10 @@ const Rings = Pixels.source("Rings", {
 const Hypnosis = Video.view({
   name: "Hypnosis",
   reads: { time: Video.Time },
-  view: (h) => h.pixels.source(Rings.with({ phase: h.reads.time.frame / 10 })).geometry({ x: 0, y: 0, width: 1280, height: 720 }),
+  view: (h) =>
+    h.pixels
+      .source(Rings.with({ phase: h.reads.time.frame / 10 }))
+      .geometry({ at: { x: 0, y: 0 }, width: 1280, height: 720 }),
 })
 
 export default Composition.entry(
@@ -73,11 +76,17 @@ export const Melting = Video.view({
   view: (h) =>
     h.pixels
       .source(Melt.with({ t: h.reads.time.frame / 30, drip: 0.2, tint: "#FFD0F0" }))
-      .geometry({ x: 0, y: 0, width: 1920, height: 1080 })
+      .geometry({ at: { x: 0, y: 0 }, width: 1920, height: 1080 })
       .children(
-        h.texture.name("picture").geometry({ width: 1920, height: 1080 }).children(
-          h.label.geometry({ x: 960, y: 560 }).style({ fontSize: 200, fill: "#FFFFFF", anchor: "middle" }).children("MELT"),
-        ),
+        h.texture
+          .name("picture")
+          .geometry({ width: 1920, height: 1080 })
+          .children(
+            h.label
+              .geometry({ at: { x: 960, y: 560 }, anchor: { x: "center", y: "baseline" } })
+              .style({ fontSize: 200, fill: "#FFFFFF", textAlign: "center" })
+              .children("MELT"),
+          ),
       ),
 })
 ```
@@ -98,7 +107,15 @@ Shaders and 3D run on corte's GPU renderer, which today is built for macOS on Ap
 import { Space, Video } from "corte"
 
 const pawn = Space.lathe({
-  profile: [[0, 0], [0.34, 0], [0.3, 0.12], [0.12, 0.52], [0.2, 0.58], [0.12, 0.86], [0, 0.9]],
+  profile: [
+    [0, 0],
+    [0.34, 0],
+    [0.3, 0.12],
+    [0.12, 0.52],
+    [0.2, 0.58],
+    [0.12, 0.86],
+    [0, 0.9],
+  ],
 })
 
 export const Board = Space.source("Board", { meshes: { square: Space.box(), pawn } })
@@ -122,7 +139,7 @@ export const Chess = Video.view({
           ],
         }),
       )
-      .geometry({ x: 0, y: 0, width: 1920, height: 1080 })
+      .geometry({ at: { x: 0, y: 0 }, width: 1920, height: 1080 })
   },
 })
 ```
@@ -233,7 +250,10 @@ A texture can also be a live scene. Inside the `h.pixels` that shows a world, `h
 import { Space, Video } from "corte"
 
 export const Room = Space.source("Room", {
-  meshes: { floor: Space.plane({ width: 20, height: 20, repeat: [10, 10] }), screen: Space.plane({ width: 3.2, height: 1.8 }) },
+  meshes: {
+    floor: Space.plane({ width: 20, height: 20, repeat: [10, 10] }),
+    screen: Space.plane({ width: 3.2, height: 1.8 }),
+  },
   textures: { tiles: Space.image(new URL("./tiles.png", import.meta.url), { sampling: "pixelated" }) },
 })
 
@@ -252,12 +272,18 @@ export const Living = Video.view({
           ],
         }),
       )
-      .geometry({ x: 0, y: 0, width: 1920, height: 1080 })
+      .geometry({ at: { x: 0, y: 0 }, width: 1920, height: 1080 })
       .children(
-        h.texture.name("screen").geometry({ width: 960, height: 540 }).children(
-          h.rect.geometry({ x: 0, y: 0, width: 960, height: 540 }).style({ fill: "#151020" }),
-          h.label.geometry({ x: 480, y: 300 }).style({ fontSize: 120, fill: "#DCFF47", anchor: "middle" }).children(`frame ${h.reads.time.frame}`),
-        ),
+        h.texture
+          .name("screen")
+          .geometry({ width: 960, height: 540 })
+          .children(
+            h.rect.geometry({ at: { x: 0, y: 0 }, width: 960, height: 540 }).style({ fill: "#151020" }),
+            h.label
+              .geometry({ at: { x: 480, y: 300 }, anchor: { x: "center", y: "baseline" } })
+              .style({ fontSize: 120, fill: "#DCFF47", textAlign: "center" })
+              .children(`frame ${h.reads.time.frame}`),
+          ),
       ),
 })
 ```
@@ -274,7 +300,12 @@ import { Space, Video } from "corte"
 const Stage = Space.source("Stage", { meshes: { box: Space.box() } })
 
 const worldAt = (frame: number): Space.World<"box"> => ({
-  camera: { position: [0, 2, 6], target: [0, 0.5, 0], projection: { kind: "perspective", fov: 35 }, focus: { blur: 0.02 } },
+  camera: {
+    position: [0, 2, 6],
+    target: [0, 0.5, 0],
+    projection: { kind: "perspective", fov: 35 },
+    focus: { blur: 0.02 },
+  },
   light: { direction: [-0.5, 1, 0.7] },
   things: [{ mesh: "box", position: [Math.sin(frame / 8) * 2, 0.5, 0], rotation: [0, frame * 6, 0], color: "#E8574A" }],
 })
@@ -285,7 +316,7 @@ export const Spin = Video.view({
   view: (h) =>
     h.pixels
       .source(Stage.with(Space.shutter({ samples: 8, open: 0.5 }, (offset) => worldAt(h.reads.time.frame + offset))))
-      .geometry({ x: 0, y: 0, width: 1920, height: 1080 }),
+      .geometry({ at: { x: 0, y: 0 }, width: 1920, height: 1080 }),
 })
 ```
 
@@ -319,11 +350,17 @@ export const Walk = Video.view({
           light: { direction: [-0.4, 1, 0.5], shadow: { softness: 0.1 } },
           things: [
             { mesh: "ground", color: "#7FA55A" },
-            { mesh: "fox", position: [-4 + frame / 30, 0, 0], rotation: [0, 90, 0], color: "#FFFFFF", animation: { clip: "Walk", time: frame / fps } },
+            {
+              mesh: "fox",
+              position: [-4 + frame / 30, 0, 0],
+              rotation: [0, 90, 0],
+              color: "#FFFFFF",
+              animation: { clip: "Walk", time: frame / fps },
+            },
           ],
         }),
       )
-      .geometry({ x: 0, y: 0, width: 1920, height: 1080 })
+      .geometry({ at: { x: 0, y: 0 }, width: 1920, height: 1080 })
   },
 })
 ```
@@ -346,7 +383,10 @@ export const Callout = Video.view({
     const top = Space.project(camera, box, [0.5, 1.2, 2.5])
     return top === undefined
       ? h.group()
-      : h.label.geometry({ x: top.x, y: top.y }).style({ fontSize: 28, fill: "#FFFFFF", anchor: "middle" }).children("PAWN TO E4")
+      : h.label
+          .geometry({ at: { x: top.x, y: top.y }, anchor: { x: "center", y: "baseline" } })
+          .style({ fontSize: 28, fill: "#FFFFFF", textAlign: "center" })
+          .children("PAWN TO E4")
   },
 })
 ```

@@ -29,7 +29,8 @@ export const size = { hero: 168, title: 104, body: 60, small: 42 } as const
 /** How far from every edge anything that matters stays: 5 percent of a 1920×1080 frame. */
 export const safe = { x: 96, y: 54 } as const
 
-export const full = { x: 0, y: 0, width, height }
+/** The whole frame, as a node's geometry: a node with no `at` starts at the top-left corner. */
+export const full = { width, height }
 export const center = { x: width / 2, y: height / 2 }
 
 export const clamp01 = (value: number) => Math.max(0, Math.min(1, value))

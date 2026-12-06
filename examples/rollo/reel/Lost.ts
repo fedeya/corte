@@ -27,8 +27,8 @@ const Sorry = Video.view({
       h.group(
         Stage(h, wide, false),
         h.group
-          .translateBy({ x: 720, y: dark ? 1400 : 1240 })
-          .transform({ scale: dark ? 1.12 : 1, rotation: dark ? 0 : 1.2 * breathe })
+          .geometry({ at: { x: 720, y: dark ? 1400 : 1240 } })
+          .style({ transform: { origin: { x: 0, y: 0 }, scale: dark ? 1.12 : 1, rotation: dark ? 0 : 1.2 * breathe } })
           .children(
             dark ? Crowned(h, "clac-dark", 0, 0, 1091) : Crowned(h, "clac-sweet2", 0, 0, 1000, 1 + 0.008 * breathe),
           ),

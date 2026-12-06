@@ -66,10 +66,10 @@ const Title = Video.view({
       onSome: ({ beat, phase }) => (beat === 0 ? 1 : 0.5) * (1 - phase) ** 4,
     })
     return h.group(
-      h.rect.geometry({ x: 0, y: 0, width, height }).style({ fill: "#101018" }),
+      h.rect.geometry({ at: { x: 0, y: 0 }, width, height }).style({ fill: "#101018" }),
       h.label
-        .geometry({ x: width / 2, y: height / 2 + 30 })
-        .style({ fontSize: 96 + 24 * swell, fill: "#F4F1EA", anchor: "middle" })
+        .geometry({ at: { x: width / 2, y: height / 2 + 30 }, anchor: { x: "center", y: "baseline" } })
+        .style({ fontSize: 96 + 24 * swell, fill: "#F4F1EA", textAlign: "center" })
         .children(text),
     )
   },
@@ -87,14 +87,14 @@ const Falling = Video.view({
     const squash = Moment.isGreaterThanOrEqualTo(at, land) ? Math.sin(Math.PI * after) * 0.35 : 0
     const radius = 60
     return h.group(
-      h.rect.geometry({ x: 0, y: 0, width, height }).style({ fill: "#101018" }),
-      h.rect.geometry({ x: 0, y: ground, width, height: height - ground }).style({ fill: "#2A2A38" }),
+      h.rect.geometry({ at: { x: 0, y: 0 }, width, height }).style({ fill: "#101018" }),
+      h.rect.geometry({ at: { x: 0, y: ground }, width, height: height - ground }).style({ fill: "#2A2A38" }),
       h.ellipse
         .geometry({
-          cx: width / 2,
-          cy: 80 + (ground - radius - 80) * fall * fall + radius * squash,
-          rx: radius * (1 + squash),
-          ry: radius * (1 - squash),
+          at: { x: width / 2, y: 80 + (ground - radius - 80) * fall * fall + radius * squash },
+          anchor: "center",
+          width: 2 * (radius * (1 + squash)),
+          height: 2 * (radius * (1 - squash)),
         })
         .style({ fill: "#E8543A" }),
     )

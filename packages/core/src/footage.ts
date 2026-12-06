@@ -156,8 +156,11 @@ export type PlayRange =
  *   reads: { time: Video.Time },
  *   view: (h, { clip, title }) =>
  *     h.group(
- *       h.video.clip(clip, h.reads.time).geometry({ x: 0, y: 0, width: 1920, height: 1080 }),
- *       h.label.geometry({ x: 80, y: 980 }).style({ fontSize: 64 }).children(title),
+ *       h.video.clip(clip, h.reads.time).geometry({ at: { x: 0, y: 0 }, width: 1920, height: 1080 }),
+ *       h.label
+ *         .geometry({ at: { x: 80, y: 980 }, anchor: { y: "baseline" } })
+ *         .style({ fontSize: 64 })
+ *         .children(title),
  *     ),
  * })
  *

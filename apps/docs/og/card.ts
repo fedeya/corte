@@ -21,7 +21,7 @@ const soft = "#cbc7be"
 const muted = "#8b8881"
 
 // The stage, 1440 × 1050, at two thirds: Clac stands in the right half, beret to shoes.
-const stage = { x: 285, y: -40, width: 960, height: 700 }
+const stage = { at: { x: 285, y: -40 }, width: 960, height: 700 }
 // The board ends here, and fades into the stage's wall over `fade`.
 const edge = 620
 const fade = 200
@@ -43,51 +43,40 @@ const Card = Video.view({
   props: CardProps,
   view: (h, { eyebrow, title, summary }) =>
     h.group(
-      h.rect.geometry({ x: 0, y: 0, width, height }).style({ fill: board }),
+      h.rect.geometry({ at: { x: 0, y: 0 }, width, height }).style({ fill: board }),
       h.image.source(Stage).geometry(stage).style({ fit: "fill" }),
-      h.rect.geometry({ x: 0, y: 0, width: edge, height }).style({ fill: board }),
-      h.rect.geometry({ x: edge, y: 0, width: fade, height }).style({
+      h.rect.geometry({ at: { x: 0, y: 0 }, width: edge, height }).style({ fill: board }),
+      h.rect.geometry({ at: { x: edge, y: 0 }, width: fade, height }).style({
         fill: Scene.Gradient.Linear({
-          from: { x: edge, y: 0 },
-          to: { x: edge + fade, y: 0 },
+          from: { x: 0, y: 0 },
+          to: { x: fade, y: 0 },
           stops: [
             { offset: 0, color: board },
             { offset: 1, color: board, opacity: 0 },
           ],
         }),
       }),
-      h.stack
-        .size({ width: edge - margin - gutter, height: 420 })
-        .translateBy({ x: margin, y: 70 })
-        .gap(22)
+      h.group
+        .column({ gap: 22 })
+        .geometry({ at: { x: margin, y: 70 }, width: edge - margin - gutter, height: 420 })
         .children(
+          h.label.style({ font: Mono, fontSize: 17, fill: muted, letterSpacing: 4 }).children(eyebrow),
           h.label
-            .geometry({ x: 0, y: 0 })
-            .style({ font: Mono, fontSize: 17, fill: muted, letterSpacing: 4 })
-            .children(eyebrow),
-          h.label
-            .geometry({ x: 0, y: 0 })
             .style({ font: Limelight, fontSize: 80, minFontSize: 52, lineHeight: 1.02, fill: chalk })
             .children(title),
           h.label
-            .geometry({ x: 0, y: 0 })
             .style({ font: Archivo, fontSize: 25, minFontSize: 19, lineHeight: 1.38, fill: soft })
             .children(summary),
         ),
-      h.stack
-        .row()
-        .gap(16)
-        .align("center")
-        .translateBy({ x: margin, y: footer })
+      h.group
+        .row({ gap: 16, align: "center" })
+        .geometry({ at: { x: margin, y: footer }, anchor: { x: "start", y: "center" } })
         .children(
           h.group
-            .clip({ x: 0, y: 0, width: 52, height: 52, radius: 12 })
-            .children(h.image.source(Mark).geometry({ x: 0, y: 0, width: 52, height: 52 })),
-          h.label.geometry({ x: 0, y: 0 }).style({ font: Limelight, fontSize: 34, fill: chalk }).children("corte"),
-          h.label
-            .geometry({ x: 0, y: 0 })
-            .style({ font: Mono, fontSize: 17, fill: muted, letterSpacing: 1 })
-            .children("corte.fedeya.sh"),
+            .style({ clip: { x: 0, y: 0, width: 52, height: 52, radius: 12 } })
+            .children(h.image.source(Mark).geometry({ at: { x: 0, y: 0 }, width: 52, height: 52 })),
+          h.label.style({ font: Limelight, fontSize: 34, fill: chalk }).children("corte"),
+          h.label.style({ font: Mono, fontSize: 17, fill: muted, letterSpacing: 1 }).children("corte.fedeya.sh"),
         ),
     ),
 })

@@ -104,14 +104,14 @@ const Singing = (h: Video.H, f: Format, at: Staging, t: number) => {
     Spotlight(h, f, s.x, 1, 300, s.ground),
     Shadow(h, f, s.x, 200 * s.size, s.ground + 4),
     h.group
-      .translateBy({ x: shake, y: 0 })
+      .geometry({ at: { x: shake, y: 0 } })
       .children(Crowned(h, "clac-sing", s.x, s.ground, (640 + 30 * swell) * s.size)),
     h.rect
-      .geometry({ x: s.x - 420, y: s.ground + 40, width: 840, height: 76, radius: 6 })
-      .style({ fill: "#050505", opacity: 0.85 }),
+      .geometry({ at: { x: s.x - 420, y: s.ground + 40 }, width: 840, height: 76 })
+      .style({ fill: "#050505", opacity: 0.85, radius: 6 }),
     h.label
-      .geometry({ x: s.x, y: s.ground + 92 })
-      .style({ font: typeFont, fontSize: 44, fill: color.paper, anchor: "middle" })
+      .geometry({ at: { x: s.x, y: s.ground + 92 }, anchor: { x: "center", y: "baseline" } })
+      .style({ font: typeFont, fontSize: 44, fill: color.paper, textAlign: "center" })
       .children(t < sing + 1.2 ? "~ Laaa… ~" : t < sing + 2 ? "~ La-la-laaaAAA! ~" : "~ LAAAAAAAAAAH!!! ~"),
   )
 }
@@ -124,13 +124,13 @@ const Mostly = (h: Video.H, f: Format, t: number) => {
   const bounce = t >= 16.95 ? Math.abs(Math.sin((t - 16.95) * 14)) * Math.exp(-(t - 16.95) * 8) * 30 : 0
   // The one light card of the reel, so the beret shows on it.
   return h.group(
-    h.rect.geometry({ x: 0, y: 0, width, height }).style({ fill: color.paper }),
+    h.rect.geometry({ at: { x: 0, y: 0 }, width, height }).style({ fill: color.paper }),
     h.rect
-      .geometry({ x: 70, y: 70, width: width - 140, height: height - 140, radius: 6 })
-      .style({ stroke: { color: color.ink, width: 5 } }),
+      .geometry({ at: { x: 70, y: 70 }, width: width - 140, height: height - 140 })
+      .style({ stroke: { color: color.ink, width: 5 }, radius: 6 }),
     h.label
-      .geometry({ x: width / 2, y: middle - 5 })
-      .style({ font: cardFont, fontSize: 96, fill: color.ink, anchor: "middle" })
+      .geometry({ at: { x: width / 2, y: middle - 5 }, anchor: { x: "center", y: "baseline" } })
+      .style({ font: cardFont, fontSize: 96, fill: color.ink, textAlign: "center" })
       .children("(Mostly.)"),
     ...(t >= 16.6 ? [Beret(h, width / 2, -120 + (middle + 295 + 120) * fall - bounce, 0, 230)] : []),
   )
@@ -143,8 +143,8 @@ const Laughing = (h: Video.H, f: Format, t: number) => {
   return h.group(
     Stage(h, f, false),
     h.group
-      .translateBy({ x: close.x, y: close.y - 14 * chuckle })
-      .transform({ scale: (1.08 + 0.06 * linear(t, laughAt, 20)) * close.size })
+      .geometry({ at: { x: close.x, y: close.y - 14 * chuckle } })
+      .style({ transform: { origin: { x: 0, y: 0 }, scale: (1.08 + 0.06 * linear(t, laughAt, 20)) * close.size } })
       .children(Crowned(h, "clac-dark", 0, 0, 1091, 1 - 0.012 * chuckle)),
     Flat(h, f, "#000000").style({ opacity: 0.4 }),
   )

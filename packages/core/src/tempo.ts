@@ -213,7 +213,10 @@ const untilNextLine = (of: "beat" | "bar", orNow: boolean): Effect.Effect<void, 
  * import { Effect } from "effect"
  * import { Film, Speech, Tempo, Video } from "corte"
  *
- * const Card = Video.view({ name: "Card", view: (h) => h.label.geometry({ x: 640, y: 360 }).children("Tres") })
+ * const Card = Video.view({
+ *   name: "Card",
+ *   view: (h) => h.label.geometry({ at: { x: 640, y: 360 }, anchor: { y: "baseline" } }).children("Tres"),
+ * })
  * class Narrator extends Speech.Voice<Narrator>()("film/Narrator") {}
  *
  * // The card lasts until the first downbeat half a bar or more after its line ends.

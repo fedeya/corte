@@ -59,8 +59,8 @@ const Sign = (h: Video.H, f: Format, at: CloseUps, t: number) => {
   const second = "corte".slice(0, Math.max(0, written - 8))
   const chalk = (text: string, y: number) =>
     h.label
-      .geometry({ x: bx, y })
-      .style({ font: typeFont, fontSize: 44 * at.sign.size, fill: color.paper, anchor: "middle" })
+      .geometry({ at: { x: bx, y: y }, anchor: { x: "center", y: "baseline" } })
+      .style({ font: typeFont, fontSize: 44 * at.sign.size, fill: color.paper, textAlign: "center" })
       .children(text)
   return h.group(
     Stage(h, f, false),
@@ -104,16 +104,16 @@ export const cut = (f: Format) => {
             ? h.group(
                 Stage(h, f, false),
                 h.group
-                  .translateBy({ x, y: at.dark.y })
-                  .transform({ scale: 1.1 * at.dark.size })
+                  .geometry({ at: { x, y: at.dark.y } })
+                  .style({ transform: { origin: { x: 0, y: 0 }, scale: 1.1 * at.dark.size } })
                   .children(Crowned(h, "clac-dark", 0, 0, 1091)),
                 Flat(h, f, "#000000").style({ opacity: 0.4 }),
               )
             : h.group(
                 Stage(h, f, false),
                 h.group
-                  .translateBy({ x, y: at.sweet.y })
-                  .transform({ scale: at.sweet.size, rotation: 1.2 * breathe })
+                  .geometry({ at: { x, y: at.sweet.y } })
+                  .style({ transform: { origin: { x: 0, y: 0 }, scale: at.sweet.size, rotation: 1.2 * breathe } })
                   .children(Crowned(h, "clac-sweet2", 0, 0, 1000, 1 + 0.008 * breathe)),
               )
           : t < 4
@@ -126,8 +126,13 @@ export const cut = (f: Format) => {
                   ? h.group(
                       Stage(h, f, false),
                       h.group
-                        .translateBy({ x, y: at.dark.y })
-                        .transform({ scale: (1 + 0.06 * linear(t, darkAt, lungeAt)) * at.dark.size })
+                        .geometry({ at: { x, y: at.dark.y } })
+                        .style({
+                          transform: {
+                            origin: { x: 0, y: 0 },
+                            scale: (1 + 0.06 * linear(t, darkAt, lungeAt)) * at.dark.size,
+                          },
+                        })
                         .children(Crowned(h, "clac-dark", 0, 0, 1091)),
                       Flat(h, f, "#000000").style({ opacity: 0.3 }),
                       Iris(h, f, x, at.iris.y, (760 - 430 * ramp(t, darkAt, lungeAt)) * at.iris.size),
@@ -136,8 +141,13 @@ export const cut = (f: Format) => {
                     ? h.group(
                         Flat(h, f, "#050505"),
                         h.group
-                          .translateBy({ x, y: at.lunge.y + 200 * at.lunge.size * linear(t, lungeAt, snapAt) })
-                          .transform({ scale: (1 + 1.1 * ramp(t, lungeAt, snapAt)) * at.lunge.size })
+                          .geometry({ at: { x, y: at.lunge.y + 200 * at.lunge.size * linear(t, lungeAt, snapAt) } })
+                          .style({
+                            transform: {
+                              origin: { x: 0, y: 0 },
+                              scale: (1 + 1.1 * ramp(t, lungeAt, snapAt)) * at.lunge.size,
+                            },
+                          })
                           .children(Crowned(h, "clac-lunge", 0, 0, 1000)),
                       )
                     : t < 12
@@ -145,21 +155,25 @@ export const cut = (f: Format) => {
                       : h.group(
                           Card(h, f, [], 80, true),
                           h.group
-                            .translateBy({
-                              x: f.width / 2,
-                              y: last.middle - ((last.lines.length - 1) * last.size * 1.05) / 2,
+                            .geometry({
+                              at: { x: f.width / 2, y: last.middle - ((last.lines.length - 1) * last.size * 1.05) / 2 },
                             })
-                            .transform({ scale: 0.8 + 0.2 * ramp(t, 12, 12.3), rotation: -3 })
+                            .style({
+                              transform: { origin: { x: 0, y: 0 }, scale: 0.8 + 0.2 * ramp(t, 12, 12.3), rotation: -3 },
+                            })
                             .children(
                               ...last.lines.map((line, index) =>
                                 h.label
-                                  .geometry({ x: 0, y: index * last.size * 1.05 })
+                                  .geometry({
+                                    at: { x: 0, y: index * last.size * 1.05 },
+                                    anchor: { x: "center", y: "baseline" },
+                                  })
                                   .style({
                                     font: font.sign,
                                     fontSize: last.size,
                                     fill: color.paper,
-                                    anchor: "middle",
                                     letterSpacing: 6,
+                                    textAlign: "center",
                                   })
                                   .children(line),
                               ),

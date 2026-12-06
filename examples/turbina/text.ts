@@ -29,22 +29,19 @@ export const LowerThird = (
   const show = Math.min(enter, leave)
   if (show <= 0) return h.group()
   const rule = 420 * Animation.progress(frame, from, 30, "easeInOut")
-  return h.group
-    .opacity(show)
-    .shadow({ x: 0, y: 2, blur: 10, color: ink, opacity: 0.55 })
-    .children(
-      h.rect.geometry({ x, y: y - 64, width: rule, height: 2 }).style({ fill: cream }),
-      h.group.translateBy({ x: 24 * (1 - enter), y: 0 }).children(
-        h.label
-          .geometry({ x, y: y - 10 })
-          .style({ fontSize: 52, fill: cream, font: CrimsonBold, letterSpacing: 9 })
-          .children(title),
-        h.label
-          .geometry({ x, y: y + 42 })
-          .style({ fontSize: 34, fill: "#E9DCC8", font: CrimsonItalic })
-          .children(subtitle),
-      ),
-    )
+  return h.group.style({ opacity: show, shadow: { x: 0, y: 2, blur: 10, color: ink, opacity: 0.55 } }).children(
+    h.rect.geometry({ at: { x: x, y: y - 64 }, width: rule, height: 2 }).style({ fill: cream }),
+    h.group.geometry({ at: { x: 24 * (1 - enter), y: 0 } }).children(
+      h.label
+        .geometry({ at: { x: x, y: y - 10 }, anchor: { y: "baseline" } })
+        .style({ fontSize: 52, fill: cream, font: CrimsonBold, letterSpacing: 9 })
+        .children(title),
+      h.label
+        .geometry({ at: { x: x, y: y + 42 }, anchor: { y: "baseline" } })
+        .style({ fontSize: 34, fill: "#E9DCC8", font: CrimsonItalic })
+        .children(subtitle),
+    ),
+  )
 }
 
 /** A clock in the corner, as wildlife cameras stamp their footage. */
@@ -57,10 +54,13 @@ export const Stamp = (
   const seconds = start.hour * 3600 + start.minute * 60 + start.second + Math.floor(frame / 30)
   const pad = (value: number) => String(value).padStart(2, "0")
   const text = `${pad(Math.floor(seconds / 3600) % 24)}:${pad(Math.floor(seconds / 60) % 60)}:${pad(seconds % 60)}`
-  return h.group
-    .opacity(opacity)
-    .children(
-      h.ellipse.geometry({ cx: 1722, cy: 82, rx: 9, ry: 9 }).style({ fill: frame % 30 < 18 ? "#E5322D" : "#5A1A18" }),
-      h.label.geometry({ x: 1744, y: 92 }).style({ fontSize: 30, fill: cream, font: Mono }).children(`REC ${text}`),
-    )
+  return h.group.style({ opacity: opacity }).children(
+    h.ellipse
+      .geometry({ at: { x: 1722, y: 82 }, anchor: "center", width: 18, height: 18 })
+      .style({ fill: frame % 30 < 18 ? "#E5322D" : "#5A1A18" }),
+    h.label
+      .geometry({ at: { x: 1744, y: 92 }, anchor: { y: "baseline" } })
+      .style({ fontSize: 30, fill: cream, font: Mono })
+      .children(`REC ${text}`),
+  )
 }

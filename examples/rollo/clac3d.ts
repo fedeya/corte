@@ -123,5 +123,5 @@ export const Clac3DShot = (
         ],
       }),
     )
-    .geometry({ x: 0, y: 0, width: size.width, height: size.height })
+    .geometry({ at: { x: 0, y: 0 }, width: size.width, height: size.height })
 }

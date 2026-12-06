@@ -61,9 +61,68 @@ export const PlainText = Schema.String.check(
 )
 
 /**
- * How far a group moves its children: `x` across and `y` down.
+ * A share of a box, as CSS writes one: `"37%"`. A point may lie outside its box, so a coordinate
+ * takes any finite share, `"-20%"` and `"110%"` included; a size clamps its share to `"0%"`–`"100%"`.
  *
- * @category groups
+ * @category layout
+ */
+export const Percent = Schema.TemplateLiteral([Schema.Finite, "%"])
+const shareOf = (share: Percent) => Number(share.slice(0, -1))
+// A size's share: what animation takes past an edge, a spring's 1e-7% or an undershoot's -0.4%,
+// clamps there, as a size in pixels does.
+const SizeShare = Percent.pipe(
+  Schema.decodeTo(
+    Percent.check(Schema.makeFilter((share: Percent) => shareOf(share) >= 0 && shareOf(share) <= 100)),
+    SchemaTransformation.transform({
+      decode: (share: Percent): Percent => `${Math.min(100, Math.max(0, shareOf(share)))}%`,
+      encode: (share: Percent) => share,
+    }),
+  ),
+)
+export type Percent = typeof Percent.Type
+
+/**
+ * A coordinate in a node's own box, from its top-left corner: pixels, or a share of the box's
+ * width (for `x`) or height (for `y`).
+ *
+ * @category layout
+ */
+export const Coordinate = Schema.Union([Schema.Finite, Percent])
+export type Coordinate = typeof Coordinate.Type
+
+/**
+ * A point of a box in its own coordinates: `{ x, y }`, each in pixels or a share of the box.
+ *
+ * @category layout
+ */
+export const Position = Schema.Struct({ x: Coordinate, y: Coordinate })
+export type Position = typeof Position.Type
+
+/**
+ * Where along an axis: its start (left or top), its middle, or its end (right or bottom).
+ *
+ * @category layout
+ */
+export const Point = Schema.Literals(["start", "center", "end"])
+export type Point = typeof Point.Type
+
+/**
+ * The point of a box that turns and scales stay on: a point both ways (`"center"`), or each axis
+ * apart, as a word, pixels or a share: `{ x: "center", y: "end" }` for a bar that grows from its
+ * foot.
+ *
+ * @category layout
+ */
+export const Origin = Schema.Union([
+  Point,
+  Schema.Struct({ x: Schema.Union([Point, Coordinate]), y: Schema.Union([Point, Coordinate]) }),
+])
+export type Origin = typeof Origin.Type
+
+/**
+ * How far a node is moved after layout: `x` across and `y` down, in pixels.
+ *
+ * @category effects
  */
 export const Translation = Schema.Struct({ x: Schema.Finite, y: Schema.Finite })
 export type Translation = typeof Translation.Type
@@ -74,11 +133,11 @@ const Skew = Schema.Finite.pipe(
 )
 
 /**
- * Scales, slants and turns a group around `origin`, in that order: a point is scaled, then slanted
+ * Scales, slants and turns a node about `origin`, in that order: a point is scaled, then slanted
  * by `skewX` and then `skewY`, then turned by `rotation`. Angles are in degrees. Nest groups for
  * another order: an isometric floor is a grid turned 45° inside a group with `scaleY: 0.5`.
  *
- * @category groups
+ * @category effects
  */
 export const TransformParts = Schema.Struct({
   /** Any factor: 0 collapses the group, a negative one mirrors it. */
@@ -92,15 +151,18 @@ export const TransformParts = Schema.Struct({
   /** Slants what's level: positive angles push what is further right down. */
   skewY: Schema.optional(Skew),
   rotation: Schema.optional(Schema.Finite),
-  origin: Schema.optional(Translation),
+  /** The point of its box it turns and scales about: its middle by default, as CSS's `transform-origin`. */
+  origin: Schema.optional(Origin),
 })
 export type TransformParts = typeof TransformParts.Type
 
 /**
- * Any affine map, as SVG writes `matrix(a b c d e f)`: the point (x, y) goes to
- * (a x + c y + e, b x + d y + f). For a map worked out elsewhere, such as a projection.
+ * Any affine map, as SVG writes `matrix(a b c d e f)`: the point (x, y) of the node's box goes to
+ * (a x + c y + e, b x + d y + f), about the box's top-left corner: a matrix has no `origin`, so
+ * `{ rotation: 30 }` turns about the middle and the matrix of a 30° turn about the corner. For a
+ * map worked out elsewhere, such as a projection.
  *
- * @category groups
+ * @category effects
  */
 export const Matrix = Schema.Struct({
   matrix: Schema.Tuple([Schema.Finite, Schema.Finite, Schema.Finite, Schema.Finite, Schema.Finite, Schema.Finite]),
@@ -108,12 +170,12 @@ export const Matrix = Schema.Struct({
 export type Matrix = typeof Matrix.Type
 
 /**
- * How a group maps its children, after its `translate`: by parts, or as a matrix.
+ * How a node is mapped after layout, after its `translate`: by parts, or as a matrix.
  *
- * It has no tag, unlike a node: a view writes a transform on nearly every group it animates,
+ * It has no tag, unlike a node: a view writes a transform on nearly every node it animates,
  * `{ scale, rotation }`, the two shapes share no key, and decoding rejects a value that mixes them.
  *
- * @category groups
+ * @category effects
  */
 export const Transform = Schema.Union([TransformParts, Matrix])
 export type Transform = typeof Transform.Type
@@ -127,17 +189,17 @@ const Stop = Schema.Struct({ offset: Unit, color: Color, opacity: Schema.optiona
 const Stops = Schema.Array(Stop).check(Schema.isMinLength(1))
 
 /**
- * A gradient, along a line from `from` to `to` or out from a `center`, in the coordinates the
- * painted node's own `x` and `y` are in, not its box: a rect at y 600 that fades from its top
- * starts `from` at y 600. Each is built with its constructor, which doesn't check it, or written
- * with its `_tag`:
+ * A gradient, along a line from `from` to `to` or out from a `center`, in the painted node's own
+ * box: (0, 0) is its top-left corner, and each coordinate is pixels or a share of the box, as CSS
+ * places one. A card that fades from its top to its bottom does so at any size. Each is built with
+ * its constructor, which doesn't check it, or written with its `_tag`:
  *
  * ```ts
  * import { Scene } from "corte"
  *
  * const sky = Scene.Gradient.Linear({
  *   from: { x: 0, y: 0 },
- *   to: { x: 0, y: 1080 },
+ *   to: { x: 0, y: "100%" },
  *   stops: [
  *     { offset: 0, color: "#1D2B53" },
  *     { offset: 1, color: "#FF77A8" },
@@ -145,7 +207,7 @@ const Stops = Schema.Array(Stop).check(Schema.isMinLength(1))
  * })
  * const vignette: Scene.Gradient = {
  *   _tag: "Radial",
- *   center: { x: 960, y: 540 },
+ *   center: { x: "50%", y: "50%" },
  *   radius: 1100,
  *   radiusY: 620,
  *   stops: [{ offset: 1, color: "#000000", opacity: 0.6 }],
@@ -156,9 +218,9 @@ const Stops = Schema.Array(Stop).check(Schema.isMinLength(1))
  */
 export const Gradient = taggedEnum(
   {
-    Linear: { from: Translation, to: Translation, stops: Stops },
+    Linear: { from: Position, to: Position, stops: Stops },
     Radial: {
-      center: Translation,
+      center: Position,
       radius: Length,
       /** Vertical radius for an elliptical gradient, such as a vignette on a wide frame. */
       radiusY: Schema.optional(Length),
@@ -204,72 +266,6 @@ export const Stroke = Schema.Struct({
 })
 export type Stroke = typeof Stroke.Type
 
-// Every drawn thing is its geometry, which says where it is and what shape it has, and its style,
-// which says how it looks. The split is SVG's: geometry properties (`x`, `cx`, `rx`, `d`, …) on one
-// side, presentation properties (`fill`, `stroke`, `font-size`, …) on the other. The vocabulary sets
-// them apart, `h.rect.geometry(box).style({ fill })`, and a node holds both side by side.
-
-/**
- * How a rect or an ellipse is painted, whatever its geometry. With neither fill nor stroke it draws
- * nothing.
- *
- * @category style
- */
-export const ShapeStyle = Schema.Struct({
-  /** Omit to leave the interior unpainted. */
-  fill: Schema.optional(Fill),
-  /** Fades the fill without fading the stroke. Defaults to 1. */
-  fillOpacity: Schema.optional(Unit),
-  /** Omit to leave the outline unpainted. */
-  stroke: Schema.optional(Stroke),
-  /** Fades the painted figure as a whole. Defaults to 1. */
-  opacity: Schema.optional(Unit),
-})
-export type ShapeStyle = typeof ShapeStyle.Type
-
-/**
- * How a path is painted: as a rect or an ellipse is, and how its overlapping or nested contours
- * fill.
- *
- * @category style
- */
-export const PathStyle = Schema.Struct({
-  ...ShapeStyle.fields,
-  /** `nonzero`, the default, or `evenodd`, which makes a nested contour a hole whichever way it runs. */
-  fillRule: Schema.optional(Schema.Literals(["nonzero", "evenodd"])),
-})
-export type PathStyle = typeof PathStyle.Type
-
-/**
- * A rectangle in its parent's coordinates: where a picture, a source's pixels or a clip goes.
- *
- * @category geometry
- */
-export const Box = Schema.Struct({ x: Schema.Finite, y: Schema.Finite, width: Length, height: Length })
-export type Box = typeof Box.Type
-
-/**
- * Where a rect is, and how round its corners are.
- *
- * @category geometry
- */
-export const RectGeometry = Schema.Struct({
-  ...Box.fields,
-  /** Corner radius on both axes, or just the horizontal one when `radiusY` is set. */
-  radius: Schema.optional(Length),
-  /** Vertical corner radius. A single radius sets both axes; without either the corners are square. */
-  radiusY: Schema.optional(Length),
-})
-export type RectGeometry = typeof RectGeometry.Type
-
-/**
- * An ellipse's center and radii; a circle has equal radii.
- *
- * @category geometry
- */
-export const EllipseGeometry = Schema.Struct({ cx: Schema.Finite, cy: Schema.Finite, rx: Length, ry: Length })
-export type EllipseGeometry = typeof EllipseGeometry.Type
-
 /**
  * SVG path data beginning with a move (`M` or `m`).
  *
@@ -283,16 +279,345 @@ export const PathData = Schema.String.check(
   ),
 )
 
+// Every node takes part in layout. It says three things apart, as the vocabulary does: its
+// geometry, where it goes in its group and how big it is; its style, how it looks and how it moves
+// once laid out; and, on a group, how it places its children. A node holds them side by side.
+
+// --- Layout ----------------------------------------------------------------------------------------
+
 /**
- * A path's outline, as SVG path data.
+ * A point of a box: the same along both axes (`"center"`), or each axis apart
+ * (`{ x: "end", y: "start" }`), where an axis left out is its group's.
+ *
+ * @category layout
+ */
+export const Align = Schema.Union([Point, Schema.Struct({ x: Schema.optional(Point), y: Schema.optional(Point) })])
+export type Align = typeof Align.Type
+
+/**
+ * Which point of a node sits where it's pinned: a point both ways, or each axis apart, where down
+ * also takes the first line's baseline (`"baseline"`) or the last's (`"lastBaseline"`). An axis
+ * left out is the point it's aligned to, so `align: "center"` centers it, or its start when it's
+ * pinned `at` a point.
+ *
+ * @category layout
+ */
+export const Anchor = Schema.Union([
+  Point,
+  Schema.Struct({
+    x: Schema.optional(Point),
+    y: Schema.optional(Schema.Literals(["start", "center", "end", "baseline", "lastBaseline"])),
+  }),
+])
+export type Anchor = typeof Anchor.Type
+
+/**
+ * How big a node is along an axis: pixels, a share of its group's inside (`"37%"`), or all its
+ * group gives it (`"fill"`). Without one, it's as big as what it holds.
+ *
+ * @category layout
+ */
+export const Extent = Schema.Union([Length, SizeShare, Schema.Literal("fill")])
+export type Extent = typeof Extent.Type
+
+/**
+ * Where a node goes in its group, and how big it is. A node is placed by its group, aligned by
+ * `align`, or pinned: at a point of its group's inside (`at`), or by its `anchor` to the `align`
+ * point of the inside. Pinned by `at`, it sizes its group only by how far it reaches; pinned by
+ * `align`, not at all.
+ *
+ * @category layout
+ */
+export const Geometry = Schema.Struct({
+  /** A point of its group's inside, from its top-left corner, that its `anchor` sits on. */
+  at: Schema.optional(Position),
+  /** Where its group places it, over the group's own `align`, axis by axis. */
+  align: Schema.optional(Align),
+  /** Which point of it sits at `at`, or at its `align` point when it's pinned there. */
+  anchor: Schema.optional(Anchor),
+  width: Schema.optional(Extent),
+  height: Schema.optional(Extent),
+  minWidth: Schema.optional(Length),
+  minHeight: Schema.optional(Length),
+  maxWidth: Schema.optional(Length),
+  maxHeight: Schema.optional(Length),
+  /** Its share of what a row or a column leaves along it: 2 takes twice what 1 does, 0 nothing. */
+  grow: Schema.optional(Length),
+  /** Width over height: the axis it isn't given follows the one it is. */
+  aspect: Schema.optional(Positive),
+})
+export type Geometry = typeof Geometry.Type
+
+/**
+ * Space inside a group, around what it lays out: the same on every side, or by axis and by side,
+ * `{ x, y }`, `{ top, left }`, a side's own over its axis's, the rest 0.
+ *
+ * @category layout
+ */
+export const Padding = Schema.Union([
+  Length,
+  Schema.Struct({
+    x: Schema.optional(Length),
+    y: Schema.optional(Length),
+    top: Schema.optional(Length),
+    right: Schema.optional(Length),
+    bottom: Schema.optional(Length),
+    left: Schema.optional(Length),
+  }),
+])
+export type Padding = typeof Padding.Type
+
+/** How a row or a column spreads its children along it. */
+const Justify = Schema.Literals(["start", "center", "end", "between", "around", "evenly"])
+
+/**
+ * Children side by side, `gap` apart, placed along by `justify` and across by `align`, which a
+ * row also takes as `"baseline"`. With `wrap`, a child that doesn't fit starts a new line.
+ *
+ * @category layout
+ */
+export const Row = Schema.Struct({
+  direction: Schema.Literal("row"),
+  gap: Schema.optional(Length),
+  align: Schema.optional(Schema.Literals(["start", "center", "end", "baseline"])),
+  justify: Schema.optional(Justify),
+  padding: Schema.optional(Padding),
+  wrap: Schema.optional(Schema.Boolean),
+})
+export type Row = typeof Row.Type
+
+/**
+ * Children one under another, `gap` apart, placed along by `justify` and across by `align`.
+ *
+ * @category layout
+ */
+export const Column = Schema.Struct({
+  direction: Schema.Literal("column"),
+  gap: Schema.optional(Length),
+  align: Schema.optional(Point),
+  justify: Schema.optional(Justify),
+  padding: Schema.optional(Padding),
+})
+export type Column = typeof Column.Type
+
+/**
+ * Children over each other, the first at the back, each placed by `align`, top-left by default.
+ * With `fit: "expand"`, each placed child takes the whole inside, tight, along each axis the group
+ * knows: how a parent makes a component fill.
+ *
+ * @category layout
+ */
+export const Overlap = Schema.Struct({
+  direction: Schema.Literal("overlap"),
+  align: Schema.optional(Align),
+  padding: Schema.optional(Padding),
+  fit: Schema.optional(Schema.Literal("expand")),
+})
+export type Overlap = typeof Overlap.Type
+
+/**
+ * A grid's columns: how many, how narrow one may be (`{ min: 560 }`, as many as fit), or each
+ * column's width, in pixels, `"auto"` (its widest cell's) or `"fill"` (a share of what's left).
+ *
+ * @category layout
+ */
+export const Columns = Schema.Union([
+  Schema.Int.check(Schema.isGreaterThanOrEqualTo(1)),
+  Schema.Struct({ min: Positive }),
+  Schema.NonEmptyArray(Schema.Union([Length, Schema.Literals(["auto", "fill"])])),
+])
+export type Columns = typeof Columns.Type
+
+/**
+ * Children in cells, left to right and then down. A cell's content fills its cell along each axis
+ * `align` doesn't give, but for what keeps an aspect of its own.
+ *
+ * @category layout
+ */
+export const Grid = Schema.Struct({
+  direction: Schema.Literal("grid"),
+  columns: Columns,
+  gap: Schema.optional(Length),
+  align: Schema.optional(Align),
+  padding: Schema.optional(Padding),
+})
+export type Grid = typeof Grid.Type
+
+/**
+ * How a group places its children: over each other (the default), in a row, in a column, or in a
+ * grid.
+ *
+ * @category layout
+ */
+export const Layout = Schema.Union([Overlap, Row, Column, Grid])
+export type Layout = typeof Layout.Type
+
+// --- Effects ---------------------------------------------------------------------------------------
+
+/**
+ * A corner radius: the same both ways, or `{ x, y }` for an elliptical corner.
+ *
+ * @category style
+ */
+export const Radius = Schema.Union([Length, Schema.Struct({ x: Length, y: Length })])
+export type Radius = typeof Radius.Type
+
+/**
+ * What's outside this rectangle, in the node's own box, in pixels or shares of it, is not drawn:
+ * `{ x: 0, y: 0, width: "50%", height: "100%" }` shows its left half at any size.
+ *
+ * @category effects
+ */
+export const ClipRect = Schema.Struct({
+  x: Coordinate,
+  y: Coordinate,
+  width: Coordinate,
+  height: Coordinate,
+  radius: Schema.optional(Length),
+})
+/**
+ * What's outside this path, in the node's own box, is not drawn.
+ *
+ * @category effects
+ */
+export const ClipPath = Schema.Struct({ d: PathData })
+/**
+ * What a node is clipped to: its own box (`"box"`, with its radius), a rectangle in it, or a path.
+ *
+ * @category effects
+ */
+export const Clip = Schema.Union([Schema.Literal("box"), ClipRect, ClipPath])
+export type Clip = typeof Clip.Type
+
+const Amount = Schema.Finite.check(Schema.isGreaterThanOrEqualTo(0))
+
+/**
+ * Every color the node draws, adjusted as CSS filters do it. `saturate` 0 is black and white, 1
+ * untouched, 2 twice as vivid; `brightness` 0 is black; `contrast` 0 is flat gray; `hueRotate`
+ * turns every hue around the color wheel, in degrees.
+ *
+ * @category effects
+ */
+export const ColorAdjust = Schema.Struct({
+  saturate: Schema.optional(Amount),
+  brightness: Schema.optional(Amount),
+  contrast: Schema.optional(Amount),
+  hueRotate: Schema.optional(Schema.Finite),
+})
+export type ColorAdjust = typeof ColorAdjust.Type
+
+/**
+ * A drop shadow cast by everything a node draws: moved `x` across and `y` down, blurred, in a
+ * color.
+ *
+ * @category effects
+ */
+export const Shadow = Schema.Struct({
+  x: Schema.Finite,
+  y: Schema.Finite,
+  /** Blur radius, in pixels. */
+  blur: Length,
+  color: Color,
+  opacity: Schema.optional(Unit),
+})
+export type Shadow = typeof Shadow.Type
+
+/**
+ * How a node mixes with what's under it. The last four take one quality from the node and the
+ * rest from below: a gray rect with `saturation` turns everything under it black and white.
+ *
+ * @category effects
+ */
+export const BlendMode = Schema.Literals([
+  "normal",
+  "multiply",
+  "screen",
+  "overlay",
+  "darken",
+  "lighten",
+  "color-dodge",
+  "color-burn",
+  "hard-light",
+  "soft-light",
+  "difference",
+  "exclusion",
+  "hue",
+  "saturation",
+  "color",
+  "luminosity",
+])
+export type BlendMode = typeof BlendMode.Type
+
+/**
+ * How a node moves, fades and mixes once it's laid out: every node takes them, and none of them
+ * moves another node. `translate` and `transform` move what's drawn from where layout put it, as
+ * CSS's `translate` and `transform` do.
+ *
+ * @category effects
+ */
+export const Effects = Schema.Struct({
+  /** Fades the node as a whole, as one layer. */
+  opacity: Schema.optional(Unit),
+  translate: Schema.optional(Translation),
+  transform: Schema.optional(Transform),
+  clip: Schema.optional(Clip),
+  /** Gaussian blur over the whole node, in pixels. */
+  blur: Schema.optional(Length),
+  shadow: Schema.optional(Shadow),
+  blend: Schema.optional(BlendMode),
+  color: Schema.optional(ColorAdjust),
+  /** Drawn over its siblings with a lower one, and in the view's order among equals. */
+  zIndex: Schema.optional(Schema.Finite),
+})
+export type Effects = typeof Effects.Type
+
+// --- Paint -----------------------------------------------------------------------------------------
+
+/**
+ * How a rect, an ellipse or a group's box is painted. With neither fill nor stroke it draws
+ * nothing.
+ *
+ * @category style
+ */
+export const ShapeStyle = Schema.Struct({
+  /** Omit to leave the interior unpainted. */
+  fill: Schema.optional(Fill),
+  /** Fades the fill without fading the stroke. Defaults to 1. */
+  fillOpacity: Schema.optional(Unit),
+  /** Omit to leave the outline unpainted. */
+  stroke: Schema.optional(Stroke),
+})
+export type ShapeStyle = typeof ShapeStyle.Type
+
+/**
+ * How a path is painted: as a rect is, and how its overlapping or nested contours fill.
+ *
+ * @category style
+ */
+export const PathStyle = Schema.Struct({
+  ...ShapeStyle.fields,
+  /** `nonzero`, the default, or `evenodd`, which makes a nested contour a hole whichever way it runs. */
+  fillRule: Schema.optional(Schema.Literals(["nonzero", "evenodd"])),
+})
+export type PathStyle = typeof PathStyle.Type
+
+/**
+ * The part of a path's coordinates its box shows, stretched to the box, as SVG's `viewBox` with
+ * `preserveAspectRatio="none"`.
  *
  * @category geometry
  */
-export const PathGeometry = Schema.Struct({ d: PathData })
-export type PathGeometry = typeof PathGeometry.Type
+export const ViewBox = Schema.Struct({
+  x: Schema.optional(Schema.Finite),
+  y: Schema.optional(Schema.Finite),
+  width: Positive,
+  height: Positive,
+})
+export type ViewBox = typeof ViewBox.Type
 
 /**
- * A background drawn behind text, sized to it from the declared fonts' metrics.
+ * A background drawn behind a stretch of text, sized to it from the declared fonts' metrics, as a
+ * badge or a key cap inside a line; and behind a caption.
  *
  * @category style
  */
@@ -315,11 +640,13 @@ export type TextBox = typeof TextBox.Type
 export const GlyphStyle = Schema.Struct({
   fontSize: Length.pipe(Schema.withDecodingDefaultType(Effect.succeed(16))),
   fill: Fill.pipe(Schema.withDecodingDefaultType(Effect.succeed<Fill>("#000000"))),
-  opacity: Schema.optional(Unit),
   /** A font key declared in the composition assets. Text without one uses the default font. */
   family: Schema.optional(Schema.NonEmptyString),
-  /** Which point of the text sits at its place: at `x` on each line, or at `offset` along a curve. Defaults to `start`. */
-  anchor: Schema.optional(Schema.Literals(["start", "middle", "end"])),
+  /**
+   * Where its lines sit in its box, or, along a curve, which point of it sits at its offset.
+   * Defaults to `start`.
+   */
+  textAlign: Schema.optional(Point),
   /** Extra space after every character, in pixels: tracked-out titles and labels. */
   letterSpacing: Schema.optional(Schema.Finite),
   /** An outline around the glyphs. */
@@ -328,7 +655,8 @@ export const GlyphStyle = Schema.Struct({
 export type GlyphStyle = typeof GlyphStyle.Type
 
 /**
- * How text in lines looks, wraps and sits on its place: its glyphs' style, and its lines'.
+ * How text in lines looks and wraps: its glyphs' style, and its lines'. It wraps at its box's
+ * width, which its room gives it, or its own `width` or `maxWidth`.
  *
  * @category style
  */
@@ -336,64 +664,34 @@ export const TextStyle = Schema.Struct({
   ...GlyphStyle.fields,
   /** Distance between baselines as a multiple of `fontSize`, for text on several lines. Defaults to 1.2. */
   lineHeight: Schema.optional(Positive),
-  /** Wraps the text at spaces into lines no wider than this, measured with the declared fonts. */
-  maxWidth: Schema.optional(Positive),
   /**
-   * Fits the text in this height: while its lines are taller, or a word is wider than `maxWidth`,
-   * its size shrinks, down to `minFontSize`. Still too big there, it overflows.
+   * At most this many lines: what doesn't fit ends in "…", after shrinking to `minFontSize` when
+   * it has one. `corte check` reports every cut.
    */
-  maxHeight: Schema.optional(Positive),
+  maxLines: Schema.optional(Schema.Int.check(Schema.isGreaterThanOrEqualTo(1))),
   /**
-   * The smallest size fitting shrinks text to, half its `fontSize` by default. Set alone, the text
-   * shrinks to keep each word inside `maxWidth`, and in a column with a height, to fit the height
-   * the rest of the column leaves it.
+   * The smallest size it shrinks to, to fit: until no word is wider than its box, its lines are
+   * no taller than its box, and it has no more than `maxLines`.
    */
   minFontSize: Schema.optional(Positive),
-  /**
-   * Which line's baseline sits at `y`: the first (the default), or the last, so text that wraps
-   * grows upward from `y`, as a subtitle does from the bottom of the frame.
-   */
-  baseline: Schema.optional(Schema.Literals(["first", "last"])),
-  /** A background sized to the text, such as a caption pill or a badge. */
-  box: Schema.optional(TextBox),
 })
 export type TextStyle = typeof TextStyle.Type
 
 /**
- * Where text in lines starts: its first line's baseline at `y`, its `anchor` at `x`.
- *
- * @category geometry
- */
-export const TextGeometry = Schema.Struct({
-  x: Schema.Finite,
-  /** The first line's baseline, or the last's with `baseline: "last"`. */
-  y: Schema.Finite,
-})
-export type TextGeometry = typeof TextGeometry.Type
-
-/**
- * A curve for text to run along: SVG path data, in the text's coordinates moved by its `x` and `y`.
+ * A curve for text to run along: SVG path data, in the text's own box.
  *
  * @category geometry
  */
 export const TextCurve = Schema.Struct({
   d: PathData,
   /**
-   * Where along the curve the text's `anchor` sits, as a share of the curve's length: 0, the
-   * default, is its start and 1 its end. Animated, the text slides along the curve; what runs
-   * past either end isn't drawn.
+   * Where along the curve the text sits, by its `textAlign` point, as a share of the curve's
+   * length: 0, the default, is its start and 1 its end. Animated, the text slides along the
+   * curve; what runs past either end isn't drawn.
    */
   offset: Schema.optional(Schema.Finite),
 })
 export type TextCurve = typeof TextCurve.Type
-
-/**
- * The curve text runs along, moved across by `x` and down by `y`.
- *
- * @category geometry
- */
-export const TextPathGeometry = Schema.Struct({ x: Schema.Finite, y: Schema.Finite, path: TextCurve })
-export type TextPathGeometry = typeof TextPathGeometry.Type
 
 /**
  * How a stretch of text differs from the rest of its label: its own fill, family, size, opacity or
@@ -450,15 +748,11 @@ export const Sampling = Schema.Literals(["smooth", "pixelated"])
 export type Sampling = typeof Sampling.Type
 
 /**
- * How an image or a video clip fills its box, and how much of it shows.
+ * How an image or a video clip fills its box.
  *
  * @category style
  */
-export const PictureStyle = Schema.Struct({
-  fit: Schema.optional(Fit),
-  sampling: Schema.optional(Sampling),
-  opacity: Schema.optional(Unit),
-})
+export const PictureStyle = Schema.Struct({ fit: Schema.optional(Fit), sampling: Schema.optional(Sampling) })
 export type PictureStyle = typeof PictureStyle.Type
 
 /**
@@ -475,8 +769,7 @@ export const PixelsSource = Schema.Struct({
 export type PixelsSource = typeof PixelsSource.Type
 
 /**
- * How finely a source's pixels are drawn, how they're scaled to the box, and how much of them
- * shows.
+ * How finely a source's pixels are drawn, and how they're scaled to the box.
  *
  * @category style
  */
@@ -484,167 +777,8 @@ export const PixelsStyle = Schema.Struct({
   /** How finely it's drawn, as a share of the frame's pixels: 1, the default, is as sharp as the frame. */
   resolution: Schema.optional(Unit),
   sampling: Schema.optional(Sampling),
-  opacity: Schema.optional(Unit),
 })
 export type PixelsStyle = typeof PixelsStyle.Type
-
-/**
- * Children outside this rectangle, in the group's own coordinates, are not drawn.
- *
- * @category groups
- */
-export const ClipRect = Schema.Struct({ ...Box.fields, radius: Schema.optional(Length) })
-/**
- * Children outside this path, in the group's own coordinates, are not drawn.
- *
- * @category groups
- */
-export const ClipPath = Schema.Struct({ d: PathData })
-/**
- * What a group clips its children to: a rectangle or a path.
- *
- * It has no tag, unlike a node: the two shapes share no key, and decoding rejects a value that
- * mixes them.
- *
- * @category groups
- */
-export const Clip = Schema.Union([ClipRect, ClipPath])
-export type Clip = typeof Clip.Type
-
-const Amount = Schema.Finite.check(Schema.isGreaterThanOrEqualTo(0))
-
-/**
- * Every color the group draws, adjusted as CSS filters do it. `saturate` 0 is black and white, 1
- * untouched, 2 twice as vivid; `brightness` 0 is black; `contrast` 0 is flat gray; `hueRotate`
- * turns every hue around the color wheel, in degrees.
- *
- * @category groups
- */
-export const ColorAdjust = Schema.Struct({
-  saturate: Schema.optional(Amount),
-  brightness: Schema.optional(Amount),
-  contrast: Schema.optional(Amount),
-  hueRotate: Schema.optional(Schema.Finite),
-})
-export type ColorAdjust = typeof ColorAdjust.Type
-
-/**
- * A drop shadow cast by everything a group draws: moved `x` across and `y` down, blurred, in a
- * color.
- *
- * @category groups
- */
-export const Shadow = Schema.Struct({
-  x: Schema.Finite,
-  y: Schema.Finite,
-  /** Blur radius, in pixels. */
-  blur: Length,
-  color: Color,
-  opacity: Schema.optional(Unit),
-})
-export type Shadow = typeof Shadow.Type
-
-/**
- * How a group mixes with what's under it. The last four take one quality from the group and the
- * rest from below: a gray rect with `saturation` turns everything under it black and white.
- *
- * @category groups
- */
-export const BlendMode = Schema.Literals([
-  "normal",
-  "multiply",
-  "screen",
-  "overlay",
-  "darken",
-  "lighten",
-  "color-dodge",
-  "color-burn",
-  "hard-light",
-  "soft-light",
-  "difference",
-  "exclusion",
-  "hue",
-  "saturation",
-  "color",
-  "luminosity",
-])
-export type BlendMode = typeof BlendMode.Type
-
-/**
- * Space inside a box, around what it lays out: the same on every side, or by axis and by side,
- * `{ x, y }`, `{ top, left }`, a side's own over its axis's, the rest 0.
- *
- * @category groups
- */
-export const Padding = Schema.Union([
-  Length,
-  Schema.Struct({
-    x: Schema.optional(Length),
-    y: Schema.optional(Length),
-    top: Schema.optional(Length),
-    right: Schema.optional(Length),
-    bottom: Schema.optional(Length),
-    left: Schema.optional(Length),
-  }),
-])
-export type Padding = typeof Padding.Type
-
-/**
- * How a stack's box is drawn behind its children, as a rect is: its fill, stroke and corners.
- *
- * @category groups
- */
-export const StackBox = Schema.Struct({
-  ...ShapeStyle.fields,
-  /** Corner radius on both axes, or just the horizontal one when `radiusY` is set. */
-  radius: Schema.optional(Length),
-  /** Vertical corner radius. */
-  radiusY: Schema.optional(Length),
-})
-export type StackBox = typeof StackBox.Type
-
-/**
- * Lays the children out one after another, top to bottom or side by side, in a box, so nothing
- * needs measuring.
- *
- * The box is `width` by `height`, and along an axis without one, as big as what it holds; `padding`
- * is inside it. `align` places the children across the box and `justify` along it, and each places
- * the box on the stack's origin the same way, as `anchor` places text: with `start` the origin is
- * the box's top-left corner, with `center` its middle. So a stack without a size, centered, centers
- * what it holds on its origin, and giving it a size keeps that middle where it was.
- *
- * In a box with a size along it, `justify` can spread the children, `between` with the space left
- * between them, `around` with half as much at either end, `evenly` with as much at the ends as
- * between; a child stack with `grow` takes that share of the space its siblings leave, whatever it
- * holds, as CSS's `flex: n`; and text with a `minFontSize` in a column fits the height they leave,
- * each text taking what it needs at its own size and those that need more sharing what's left.
- * `align: "stretch"` sizes a child stack, rect, image or video to the box across, and text in a
- * column with a width, without a `maxWidth` of its own, wraps at it.
- *
- * Children are placed by their own boxes: a child group's `translate` and `transform` move it from
- * its place without moving the others, as CSS transforms do, to animate it, and turn and scale it
- * about its middle unless it names an `origin`. What doesn't fit overflows, from where it's placed.
- * `box` draws the box behind the children, as a card's background.
- *
- * @category groups
- */
-export const Stack = Schema.Struct({
-  direction: Schema.optional(Schema.Literals(["column", "row"])),
-  gap: Schema.optional(Length),
-  align: Schema.optional(Schema.Literals(["start", "center", "end", "stretch"])),
-  justify: Schema.optional(Schema.Literals(["start", "center", "end", "between", "around", "evenly"])),
-  /** The box's width; without one, as wide as what it holds. */
-  width: Schema.optional(Length),
-  /** The box's height; without one, as tall as what it holds. */
-  height: Schema.optional(Length),
-  /** Space inside the box, around the children. */
-  padding: Schema.optional(Padding),
-  /** Inside a stack with a size along its direction, the share of the space left that this one takes. */
-  grow: Schema.optional(Length),
-  /** Draws the stack's box behind its children. */
-  box: Schema.optional(StackBox),
-})
-export type Stack = typeof Stack.Type
 
 /** A share from -1 to 1, clamped like the others. */
 const Signed = Schema.Finite.pipe(
@@ -712,10 +846,12 @@ export const Layer = Schema.Struct({
 })
 export type Layer = typeof Layer.Type
 
-// Nodes. Each is the Schema of a tagged struct, its geometry and its style side by side, and is
-// called as its constructor, as Effect UI's Canvas makes its shapes: `Scene.Rect({ x, y, width,
-// height, fill })` adds the tag and checks nothing, so it costs what the literal does, and decoding
-// the frame checks it.
+// --- Nodes -----------------------------------------------------------------------------------------
+
+// Each node is the Schema of a tagged struct, its geometry, its effects and its paint side by
+// side, and is called as its constructor, as Effect UI's Canvas makes its shapes:
+// `Scene.Rect({ width: 400, height: 240, fill })` adds the tag and checks nothing, so it costs what
+// the literal does, and decoding the frame checks it.
 
 /** Whether a constructor has a Schema's members, through its prototype. */
 const inherits = <F extends (...args: never) => object, S>(construct: F, schema: S): construct is F & S =>
@@ -740,16 +876,37 @@ const sameByTag = <S extends Schema.Top & { readonly Type: { readonly _tag: stri
     return (a, b) => a._tag === b._tag && same[a._tag]?.(a, b) === true
   })
 
-const RectSchema = Schema.TaggedStruct("Rect", { ...RectGeometry.fields, ...ShapeStyle.fields })
+/** What every node has: the key its view gave it, its geometry and its effects. */
+const NodeFields = {
+  /** The key a view gave it, which layout errors and `corte inspect` name it by. */
+  key: Schema.optional(Schema.String),
+  ...Geometry.fields,
+  ...Effects.fields,
+}
+
+/** A node at a point and aligned at once: one of them would have no say. */
+const placedOnce = Schema.makeFilter(
+  (node: { readonly at?: unknown; readonly align?: unknown }) =>
+    node.at === undefined ||
+    node.align === undefined ||
+    "Expected a node placed at a point (at) or aligned (align), not both: remove one",
+)
+
+const RectSchema = Schema.TaggedStruct("Rect", {
+  ...NodeFields,
+  ...ShapeStyle.fields,
+  radius: Schema.optional(Radius),
+}).check(placedOnce)
 
 /**
- * A rect: where it is, how round its corners are, and how it's painted. Its export is its Schema
- * and its constructor, which doesn't check what it's given; decoding the frame does.
+ * A rect: its box, how round its corners are, and how it's painted. Without a width or a height
+ * it fills its group that way, as a shape has no content to size it. Its export is its Schema and
+ * its constructor, which doesn't check what it's given; decoding the frame does.
  *
  * ```ts
  * import { Scene } from "corte"
  *
- * const card = Scene.Rect({ x: 40, y: 40, width: 400, height: 240, radius: 24, fill: "#FFF1E8" })
+ * const card = Scene.Rect({ at: { x: 40, y: 40 }, width: 400, height: 240, radius: 24, fill: "#FFF1E8" })
  * ```
  *
  * @category nodes
@@ -760,11 +917,12 @@ export const Rect: typeof RectSchema & ((fields: Omit<Rect, "_tag">) => Rect) = 
 )
 export type Rect = (typeof RectSchema)["Type"]
 
-const EllipseSchema = Schema.TaggedStruct("Ellipse", { ...EllipseGeometry.fields, ...ShapeStyle.fields })
+const EllipseSchema = Schema.TaggedStruct("Ellipse", { ...NodeFields, ...ShapeStyle.fields }).check(placedOnce)
 
 /**
- * An ellipse, or a circle with equal radii: its center, its radii and how it's painted. Built with
- * `Scene.Ellipse({ cx, cy, rx, ry, fill })`, which doesn't check what it's given.
+ * An ellipse filling its box, a circle in a square one, and how it's painted. Built with
+ * `Scene.Ellipse({ at, anchor: "center", width, height, fill })`, which doesn't check what it's
+ * given.
  *
  * @category nodes
  */
@@ -774,11 +932,19 @@ export const Ellipse: typeof EllipseSchema & ((fields: Omit<Ellipse, "_tag">) =>
 )
 export type Ellipse = (typeof EllipseSchema)["Type"]
 
-const PathSchema = Schema.TaggedStruct("Path", { ...PathGeometry.fields, ...PathStyle.fields })
+const PathSchema = Schema.TaggedStruct("Path", {
+  ...NodeFields,
+  /** Its outline, in its own box's coordinates. */
+  d: PathData,
+  /** The part of its coordinates its box shows, stretched to the box. */
+  viewBox: Schema.optional(ViewBox),
+  ...PathStyle.fields,
+}).check(placedOnce)
 
 /**
- * A path: its outline as SVG path data, and how it's painted. Built with `Scene.Path({ d, fill })`,
- * which doesn't check what it's given.
+ * A path: its outline as SVG path data, in its own box, and how it's painted. Without a `viewBox`
+ * its box spans from (0, 0) to its outline's far edges; with one, it's stretched to its box. Built
+ * with `Scene.Path({ d, fill })`, which doesn't check what it's given.
  *
  * @category nodes
  */
@@ -789,23 +955,24 @@ export const Path: typeof PathSchema & ((fields: Omit<Path, "_tag">) => Path) = 
 export type Path = (typeof PathSchema)["Type"]
 
 const TextSchema = Schema.TaggedStruct("Text", {
-  ...TextGeometry.fields,
+  ...NodeFields,
   ...TextStyle.fields,
   /** The whole text; `\n` starts a line. */
   text: PlainText,
   /** When present, split `text` into stretches in styles of their own. */
   runs: Schema.optional(Schema.NonEmptyArray(Run)),
-})
+}).check(placedOnce)
 
 /**
- * Text in lines from (`x`, `y`): wrapped, boxed and laid out from the declared fonts' metrics.
- * Decoding gives text without a size or a fill 16 pixels and black; built with its constructor,
- * which doesn't decode, it needs both:
+ * Text in lines, wrapped at its box's width and laid out from the declared fonts' metrics. Its box
+ * is as big as its lines, and its first line's baseline is its `"baseline"` anchor. Decoding gives
+ * text without a size or a fill 16 pixels and black; built with its constructor, which doesn't
+ * decode, it needs both:
  *
  * ```ts
  * import { Scene } from "corte"
  *
- * const title = Scene.Text({ x: 960, y: 540, anchor: "middle", fontSize: 96, fill: "#FFFFFF", text: "Hola" })
+ * const title = Scene.Text({ align: "center", fontSize: 96, fill: "#FFFFFF", text: "Hola" })
  * ```
  *
  * @category nodes
@@ -817,25 +984,24 @@ export const Text: typeof TextSchema & ((fields: Omit<Text, "_tag">) => Text) = 
 export type Text = (typeof TextSchema)["Type"]
 
 const TextPathSchema = Schema.TaggedStruct("TextPath", {
-  ...TextPathGeometry.fields,
+  ...NodeFields,
   ...GlyphStyle.fields,
+  /** The curve it runs along, in its own box. */
+  path: TextCurve,
   text: PlainText,
-})
+}).check(placedOnce)
 
 /**
  * Text along a curve, in one line and one style: an arched title, a name that follows a road. It
- * runs the way the curve is drawn, so reversing the path sets it on the curve's other side. Its
- * style is its glyphs' alone, as it has no lines to wrap, box or set on a baseline. As `Text`, its
- * constructor needs a size and a fill.
+ * runs the way the curve is drawn, so reversing the path sets it on the curve's other side. Its box
+ * is the curve's, as a path's is. As `Text`, its constructor needs a size and a fill.
  *
  * ```ts
  * import { Scene } from "corte"
  *
  * const arch = Scene.TextPath({
- *   x: 0,
- *   y: 0,
  *   path: { d: "M 200 400 Q 600 100 1000 400", offset: 0.5 },
- *   anchor: "middle",
+ *   textAlign: "center",
  *   fontSize: 64,
  *   fill: "#FFEC27",
  *   text: "over the hill",
@@ -850,11 +1016,14 @@ export const TextPath: typeof TextPathSchema & ((fields: Omit<TextPath, "_tag">)
 )
 export type TextPath = (typeof TextPathSchema)["Type"]
 
-const ImageSchema = Schema.TaggedStruct("Image", { asset: AssetId, ...Box.fields, ...PictureStyle.fields })
+const ImageSchema = Schema.TaggedStruct("Image", { ...NodeFields, asset: AssetId, ...PictureStyle.fields }).check(
+  placedOnce,
+)
 
 /**
- * A declared image, the box it fills, and how it fills it. Built with
- * `Scene.Image({ asset, x, y, width, height })`, which doesn't check what it's given.
+ * A declared image, and how it fills its box. Without a size it's its natural size, scaled down
+ * into its room; with one side, the other follows its aspect. Built with `Scene.Image({ asset })`,
+ * which doesn't check what it's given.
  *
  * @category nodes
  */
@@ -865,16 +1034,16 @@ export const Image: typeof ImageSchema & ((fields: Omit<Image, "_tag">) => Image
 export type Image = (typeof ImageSchema)["Type"]
 
 const VideoSchema = Schema.TaggedStruct("Video", {
+  ...NodeFields,
   asset: AssetId,
-  ...Box.fields,
   /** Seconds into the video: `frame / fps` plays it from the start. Past its end, the last frame holds. */
   time: Length,
   ...PictureStyle.fields,
-})
+}).check(placedOnce)
 
 /**
- * One frame of a declared video, at `time` seconds in, the box it fills, and how it fills it. Built
- * with `Scene.Video({ asset, x, y, width, height, time })`, which doesn't check what it's given.
+ * One frame of a declared video, at `time` seconds in, and how it fills its box, sized as an
+ * image is. Built with `Scene.Video({ asset, time })`, which doesn't check what it's given.
  *
  * @category nodes
  */
@@ -888,35 +1057,36 @@ export type Video = (typeof VideoSchema)["Type"]
 // for decoded nodes and once for encoded ones. Assertions below hold the decoded ones to their
 // Schemas.
 
-interface GroupOf<Child> {
+interface NodeOf extends Geometry, Effects {
+  readonly key?: string | undefined
+}
+
+interface GroupOf<Child> extends NodeOf, ShapeStyle {
   readonly _tag: "Group"
-  readonly translate?: Translation | undefined
-  readonly transform?: Transform | undefined
-  readonly opacity?: number | undefined
-  readonly clip?: Clip | undefined
-  readonly blur?: number | undefined
-  readonly shadow?: Shadow | undefined
-  readonly blend?: BlendMode | undefined
-  readonly color?: ColorAdjust | undefined
+  readonly layout?: Layout | undefined
+  readonly radius?: Radius | undefined
   readonly mask?: ReadonlyArray<Child> | undefined
-  readonly stack?: Stack | undefined
   readonly layer?: Layer | undefined
   readonly children: ReadonlyArray<Child>
 }
 
 /**
- * Nodes drawn together, and moved, transformed, clipped, filtered or laid out as one. Built with
- * `Scene.Group({ children })`, which doesn't check what it's given; a frame's root is one.
+ * Nodes drawn together, placed as its `layout` says, over each other when it says nothing, and
+ * moved, faded, clipped or filtered as one. Its box can be painted behind its children, as a
+ * card's. Built with `Scene.Group({ children })`, which doesn't check what it's given; a frame's
+ * root is one, and gets the frame's size.
  *
  * ```ts
  * import { Scene } from "corte"
  *
- * const badge = Scene.Group({
- *   translate: { x: 120, y: 80 },
- *   transform: { rotation: -4 },
+ * const card = Scene.Group({
+ *   layout: { direction: "column", gap: 8, padding: 32 },
+ *   fill: "#FF004D",
+ *   radius: 24,
+ *   align: "center",
  *   children: [
- *     Scene.Rect({ x: 0, y: 0, width: 240, height: 80, radius: 40, fill: "#FF004D" }),
- *     Scene.Text({ x: 120, y: 52, anchor: "middle", fontSize: 32, fill: "#FFFFFF", text: "NEW" }),
+ *     Scene.Text({ fontSize: 48, fill: "#FFFFFF", text: "NEW" }),
+ *     Scene.Text({ fontSize: 24, fill: "#FFFFFF", text: "this week" }),
  *   ],
  * })
  * ```
@@ -928,7 +1098,7 @@ export type Group = GroupOf<Node>
 /**
  * What a source of pixels is given to draw with, besides its params: children drawn to pixels of
  * their own first, `width` by `height`, under a `name` the source knows them by, such as a scene
- * on a screen in a 3D world.
+ * on a screen in a 3D world. Its children are laid out in those pixels, as a frame's root is.
  *
  * @category nodes
  */
@@ -939,16 +1109,16 @@ export interface PixelsInput<Child = Node> {
   readonly children: ReadonlyArray<Child>
 }
 
-interface PixelsOf<Child> extends PixelsSource, Box, PixelsStyle {
+interface PixelsOf<Child> extends NodeOf, PixelsSource, PixelsStyle {
   readonly _tag: "Pixels"
   readonly inputs?: ReadonlyArray<PixelsInput<Child>> | undefined
 }
 
 /**
  * Pixels drawn by code: a source the composition declares in `assets.sources`, given `params` as
- * data, fills the box. It's drawn with as many pixels as the frame shows the box with, or a
- * `resolution` share of them, like a layer. Built with `Scene.Pixels({ source, x, y, width,
- * height })`, which doesn't check what it's given.
+ * data, fills its box, which fills its group when it has no size, as a shape's does. It's drawn
+ * with as many pixels as the frame shows the box with, or a `resolution` share of them, like a
+ * layer. Built with `Scene.Pixels({ source })`, which doesn't check what it's given.
  *
  * @category nodes
  */
@@ -963,7 +1133,7 @@ export type Pixels = PixelsOf<Node>
  *
  * const describe = Scene.Node.match({
  *   Group: ({ children }) => `a group of ${children.length}`,
- *   Rect: ({ width, height }) => `a rect ${width} by ${height}`,
+ *   Rect: () => "a rect",
  *   Ellipse: () => "an ellipse",
  *   Path: () => "a path",
  *   Text: ({ text }) => `the text ${text}`,
@@ -995,8 +1165,8 @@ type EncodedNode =
 const Child = Schema.suspend((): Schema.Codec<Node, EncodedNode> => Node)
 
 const PixelsSchema = Schema.TaggedStruct("Pixels", {
+  ...NodeFields,
   ...PixelsSource.fields,
-  ...Box.fields,
   ...PixelsStyle.fields,
   inputs: Schema.optional(
     Schema.Array(
@@ -1008,7 +1178,7 @@ const PixelsSchema = Schema.TaggedStruct("Pixels", {
       }),
     ),
   ),
-})
+}).check(placedOnce)
 
 export const Pixels: typeof PixelsSchema & ((fields: Omit<Pixels, "_tag">) => Pixels) = callable(
   PixelsSchema,
@@ -1016,25 +1186,17 @@ export const Pixels: typeof PixelsSchema & ((fields: Omit<Pixels, "_tag">) => Pi
 )
 
 const GroupSchema = Schema.TaggedStruct("Group", {
-  translate: Schema.optional(Translation),
-  transform: Schema.optional(Transform),
-  opacity: Schema.optional(Unit),
-  clip: Schema.optional(Clip),
-  /** Gaussian blur over the whole group, in pixels. */
-  blur: Schema.optional(Length),
-  /** A drop shadow cast by everything the group draws. */
-  shadow: Schema.optional(Shadow),
-  /** How the group mixes with what is drawn under it. */
-  blend: Schema.optional(BlendMode),
-  /** Its colors adjusted: saturation, brightness, contrast and hue. */
-  color: Schema.optional(ColorAdjust),
+  ...NodeFields,
+  /** How it places its children: over each other when it has none. */
+  layout: Schema.optional(Layout),
+  ...ShapeStyle.fields,
+  radius: Schema.optional(Radius),
   /** Shows the children only where these nodes draw, through their alpha: soft reveals and cutouts. */
   mask: Schema.optional(Schema.Array(Child)),
-  stack: Schema.optional(Stack),
   /** Draws the children to pixels of their own first: at a lower resolution, pixelated, … */
   layer: Schema.optional(Layer),
   children: Schema.Array(Child),
-})
+}).check(placedOnce)
 
 export const Group: typeof GroupSchema & ((fields: Omit<Group, "_tag">) => Group) = callable(
   GroupSchema,
@@ -1088,16 +1250,16 @@ export type Viewport = typeof Viewport.Type
 // The root as the type written out above, rather than as its Schema's own.
 const GroupCodec: Schema.Codec<Group, GroupOf<EncodedNode>> = GroupSchema
 
-const Version = Schema.Literal(2).annotate({
-  message: "This frame is of another version of the Scene IR than corte draws, 2: build it again with this corte",
+const Version = Schema.Literal(3).annotate({
+  message: "This frame is of another version of the Scene IR than corte draws, 3: build it again with this corte",
 })
 
 const FrameSchema = Schema.Struct({ version: Version, ...Viewport.fields, root: GroupCodec })
 
 /**
- * One frame of a scene: its size, and the group at its root, in version 2 of the Scene IR. Built
- * with `Scene.Frame({ width, height, root })`, which fills in the version and checks nothing;
- * `Scene.decode` checks it.
+ * One frame of a scene: its size, and the group at its root, which gets that size, in version 3
+ * of the Scene IR. Built with `Scene.Frame({ width, height, root })`, which fills in the version
+ * and checks nothing; `Scene.decode` checks it.
  *
  * ```ts
  * import { Scene } from "corte"
@@ -1105,7 +1267,7 @@ const FrameSchema = Schema.Struct({ version: Version, ...Viewport.fields, root: 
  * const frame = Scene.Frame({
  *   width: 1920,
  *   height: 1080,
- *   root: Scene.Group({ children: [Scene.Rect({ x: 0, y: 0, width: 1920, height: 1080, fill: "#000000" })] }),
+ *   root: Scene.Group({ fill: "#000000", children: [] }),
  * })
  * ```
  *
@@ -1113,7 +1275,7 @@ const FrameSchema = Schema.Struct({ version: Version, ...Viewport.fields, root: 
  */
 export const Frame: typeof FrameSchema & ((fields: Omit<Frame, "version">) => Frame) = callable(
   FrameSchema,
-  (fields: Omit<Frame, "version">): Frame => ({ ...fields, version: 2 }),
+  (fields: Omit<Frame, "version">): Frame => ({ ...fields, version: 3 }),
 )
 export type Frame = (typeof FrameSchema)["Type"]
 

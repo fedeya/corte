@@ -20,7 +20,7 @@ export const Slide = Video.view({
   reads: { time: Video.Time },
   view: (h) => {
     const slide = Animation.progress(h.reads.time.frame, 30, 20, "easeOut") // frames 30 to 50
-    return h.rect.geometry({ x: 120 + 600 * slide, y: 300, width: 120, height: 120 }).style({ fill: "#FF6443" })
+    return h.rect.geometry({ at: { x: 120 + 600 * slide, y: 300 }, width: 120, height: 120 }).style({ fill: "#FF6443" })
   },
 })
 ```
@@ -39,13 +39,28 @@ export const Card = Video.view({
   reads: { time: Video.Time },
   view: (h) => {
     const { frame } = h.reads.time
-    const y = Animation.interpolate(frame, [[0, 720], [24, 360], [90, 360], [110, -200]], "easeInOut")
+    const y = Animation.interpolate(
+      frame,
+      [
+        [0, 720],
+        [24, 360],
+        [90, 360],
+        [110, -200],
+      ],
+      "easeInOut",
+    )
     // A point can carry the easing of the way to it.
-    const lift = Animation.interpolate(frame, [[84, 0], [87, -0.08, "easeOut"], [108, 1, "backOut"]])
+    const lift = Animation.interpolate(frame, [
+      [84, 0],
+      [87, -0.08, "easeOut"],
+      [108, 1, "backOut"],
+    ])
     return h.group
-      .translateBy({ x: 960, y })
-      .transform({ scale: 1 + 0.2 * lift })
-      .children(h.rect.geometry({ x: -200, y: -120, width: 400, height: 240, radius: 16 }).style({ fill: "#FFFAED" }))
+      .geometry({ at: { x: 960, y } })
+      .style({ transform: { origin: { x: 0, y: 0 }, scale: 1 + 0.2 * lift } })
+      .children(
+        h.rect.geometry({ at: { x: -200, y: -120 }, width: 400, height: 240 }).style({ fill: "#FFFAED", radius: 16 }),
+      )
   },
 })
 ```
@@ -77,9 +92,13 @@ export const Pop = Video.view({
     const { frame, fps } = h.reads.time
     const scale = Animation.spring({ frame, fps, delay: 12, damping: 9 })
     return h.group
-      .translateBy({ x: 960, y: 540 })
-      .transform({ scale })
-      .children(h.ellipse.geometry({ cx: 0, cy: 0, rx: 200, ry: 200 }).style({ fill: "#5B3DD5" }))
+      .geometry({ at: { x: 960, y: 540 } })
+      .style({ transform: { origin: { x: 0, y: 0 }, scale } })
+      .children(
+        h.ellipse
+          .geometry({ at: { x: 0, y: 0 }, anchor: "center", width: 400, height: 400 })
+          .style({ fill: "#5B3DD5" }),
+      )
   },
 })
 ```
@@ -98,7 +117,7 @@ export const Typing = Video.view({
   reads: { time: Video.Time },
   view: (h) =>
     h.label
-      .geometry({ x: 160, y: 540 })
+      .geometry({ at: { x: 160, y: 540 }, anchor: { y: "baseline" } })
       .style({ fontSize: 72, fill: "#FFFAED" })
       .children(Animation.typewriter("HELLO, WORLD. 👋", h.reads.time.frame, { start: 12, perFrame: 0.5 })),
 })
@@ -126,7 +145,7 @@ export const Sky = Video.view({
       ...stars.map((star, index) =>
         h.ellipse
           .key(String(index))
-          .geometry({ cx: star.x, cy: star.y, rx: star.size, ry: star.size })
+          .geometry({ at: { x: star.x, y: star.y }, anchor: "center", width: 2 * star.size, height: 2 * star.size })
           // A flicker that changes every frame, and is the same every render.
           .style({ fill: "#FFFFFF", opacity: 0.6 + 0.4 * Animation.random(index, frame) }),
       ),
@@ -148,11 +167,13 @@ export const Handheld = Video.view({
     const hit = 45
     const shake = frame < hit ? 0 : 6 * Math.max(0, 1 - (frame - hit) / 20)
     return h.group
-      .translateBy({
-        x: 12 * Animation.noise(frame / 40, 1) + shake * Animation.noise(frame / 2, 3),
-        y: 8 * Animation.noise(frame / 40, 2) + shake * Animation.noise(frame / 2, 4),
+      .geometry({
+        at: {
+          x: 12 * Animation.noise(frame / 40, 1) + shake * Animation.noise(frame / 2, 3),
+          y: 8 * Animation.noise(frame / 40, 2) + shake * Animation.noise(frame / 2, 4),
+        },
       })
-      .children(h.rect.geometry({ x: -40, y: -40, width: 2000, height: 1160 }).style({ fill: "#22203A" }))
+      .children(h.rect.geometry({ at: { x: -40, y: -40 }, width: 2000, height: 1160 }).style({ fill: "#22203A" }))
   },
 })
 ```

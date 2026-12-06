@@ -72,12 +72,12 @@ export const Key = (h: Video.H, name: KeyName, x: number, ground: number, height
   const [w, hh] = sizes[name]
   const width = (height * w) / hh
   return h.group
-    .translateBy({ x, y: ground })
-    .transform({ scaleX: flip ? -1 : 1 })
+    .geometry({ at: { x, y: ground } })
+    .style({ transform: { origin: { x: 0, y: 0 }, scaleX: flip ? -1 : 1 } })
     .children(
       h.image
         .source(keyImage(name))
-        .geometry({ x: -width / 2, y: -height, width, height })
+        .geometry({ at: { x: -width / 2, y: -height }, width, height })
         .style({ fit: "contain" }),
     )
 }

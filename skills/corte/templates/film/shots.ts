@@ -12,15 +12,11 @@ import { Said } from "./script.ts"
 
 /** The placeholder tag, top left: what this shot is for. */
 const Tag = (h: Video.H, text: string) =>
-  h.label
-    .geometry({ x: safe.x, y: safe.y + 34 })
-    .style({
-      fontSize: 30,
-      font: font.body,
-      fill: "#FFFFFF",
-      box: { fill: color.placeholder, padding: { x: 14, y: 8 }, radius: 6 },
-    })
-    .children(`PLACEHOLDER · ${text}`)
+  h.group
+    .geometry({ at: { x: safe.x - 14, y: safe.y + 34 }, anchor: { y: "baseline" } })
+    .overlap({ padding: { x: 14, y: 8 } })
+    .style({ fill: color.placeholder, radius: 6 })
+    .children(h.label.style({ fontSize: 30, font: font.body, fill: "#FFFFFF" }).children(`PLACEHOLDER · ${text}`))
 
 /** A shake that starts `age` frames after a hit and dies out within half a second: noise, so every render matches. */
 const shake = (age: number, amount: number) => {
@@ -46,14 +42,14 @@ export const Hook = Video.view({
     })
     const jolt = shake(Video.since(now, punch), 10)
     return h.group(
-      h.rect.geometry(full).style({ fill: color.ground }),
+      h.rect.style({ fill: color.ground }).geometry(full),
       h.group
-        .translateBy({ x: center.x + jolt.x, y: center.y + jolt.y })
-        .transform({ scale: pop })
+        .geometry({ at: { x: center.x + jolt.x, y: center.y + jolt.y } })
+        .style({ transform: { origin: { x: 0, y: 0 }, scale: pop } })
         .children(
           h.label
-            .geometry({ x: 0, y: size.hero * 0.35 })
-            .style({ fontSize: size.hero, font: font.display, fill: color.ink, anchor: "middle" })
+            .geometry({ at: { x: 0, y: size.hero * 0.35 }, anchor: { x: "center", y: "baseline" } })
+            .style({ fontSize: size.hero, font: font.display, fill: color.ink, textAlign: "center" })
             .children("HOOK"),
         ),
       Tag(h, "hook: a specific image, moving, on frame 0"),
@@ -78,7 +74,7 @@ export const Turn = Video.view({
     const word = (text: string, from: Moment.Moment, y: number) =>
       Moment.isGreaterThanOrEqualTo(now.at, from) &&
       h.label
-        .geometry({ x: center.x + 260, y })
+        .geometry({ at: { x: center.x + 260, y: y }, anchor: { y: "baseline" } })
         .style({
           fontSize: size.title,
           font: font.display,
@@ -87,20 +83,14 @@ export const Turn = Video.view({
         })
         .children(text)
     return h.group(
-      h.rect.geometry(full).style({ fill: color.ground }),
+      h.rect.style({ fill: color.ground }).geometry(full),
       h.group
-        .translateBy({ x: center.x - 420, y: center.y })
-        .transform({ rotation: 90 * morph, scale: beat })
+        .geometry({ at: { x: center.x - 420, y: center.y } })
+        .style({ transform: { origin: { x: 0, y: 0 }, rotation: 90 * morph, scale: beat } })
         .children(
           h.rect
-            .geometry({
-              x: -side / 2,
-              y: -side / 2,
-              width: side,
-              height: side,
-              radius: lerp(12, side / 2, clamp01(morph)),
-            })
-            .style({ fill: morph > 0.5 ? color.accent : color.surface }),
+            .geometry({ at: { x: -side / 2, y: -side / 2 }, width: side, height: side })
+            .style({ fill: morph > 0.5 ? color.accent : color.surface, radius: lerp(12, side / 2, clamp01(morph)) }),
         ),
       word("ONE", setup.start, center.y - 20),
       word("CHANGED", change.start, center.y + 100),
@@ -121,18 +111,17 @@ export const Button = Video.view({
     const flash = age < 0 ? 0 : Math.exp(-age / 3)
     const jolt = shake(age, 18)
     return h.group(
-      h.rect.geometry(full).style({ fill: color.ground }),
+      h.rect.style({ fill: color.ground }).geometry(full),
       h.group
-        .translateBy({ x: center.x + jolt.x, y: center.y + jolt.y })
-        .transform({ scale: lerp(1.5, 1, slam) })
-        .opacity(slam)
+        .geometry({ at: { x: center.x + jolt.x, y: center.y + jolt.y } })
+        .style({ opacity: slam, transform: { origin: { x: 0, y: 0 }, scale: lerp(1.5, 1, slam) } })
         .children(
           h.label
-            .geometry({ x: 0, y: size.hero * 0.35 })
-            .style({ fontSize: size.hero, font: font.display, fill: color.accent, anchor: "middle" })
+            .geometry({ at: { x: 0, y: size.hero * 0.35 }, anchor: { x: "center", y: "baseline" } })
+            .style({ fontSize: size.hero, font: font.display, fill: color.accent, textAlign: "center" })
             .children("PAYOFF"),
         ),
-      h.rect.geometry(full).style({ fill: "#FFFFFF", opacity: 0.5 * flash }),
+      h.rect.style({ fill: "#FFFFFF", opacity: 0.5 * flash }).geometry(full),
       Tag(h, "button: stillness, then the hit"),
     )
   },
@@ -157,11 +146,11 @@ export const Landing = Video.view({
       return Video.at(h, { key: "hook", now }, () => Hook(h, { key: "hook", props: shot.props }))
     })
     return h.group(
-      h.rect.geometry(full).style({ fill: color.surface }),
+      h.rect.style({ fill: color.surface }).geometry(full),
       h.group
-        .translateBy({ x: center.x * (1 - scale), y: center.y * (1 - scale) })
-        .transform({ scale })
-        .children(h.group.clip({ ...full, radius: 24 }).children(Option.getOrNull(hook))),
+        .geometry({ at: { x: center.x * (1 - scale), y: center.y * (1 - scale) } })
+        .style({ transform: { origin: { x: 0, y: 0 }, scale } })
+        .children(h.group.style({ clip: { x: 0, y: 0, ...full, radius: 24 } }).children(Option.getOrNull(hook))),
       Tag(h, "landing: the ending answers the opening"),
     )
   },

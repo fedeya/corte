@@ -1,0 +1,215 @@
+import { expect, it } from "@effect/vitest"
+import { Effect } from "effect"
+import { Scene } from "corte"
+import * as Layout from "../packages/core/src/render/layout.ts"
+import { resvg, services } from "./support.ts"
+
+const rect = (more: Partial<Scene.Rect> = {}) => Scene.Rect({ fill: "#FFFFFF", ...more })
+
+/** A frame 400 by 200 whose root holds `children`, laid out: where each node lands, and what's found. */
+const laidOut = Effect.fnUntraced(function* (...children: ReadonlyArray<Scene.Node>) {
+  const { loaded } = yield* resvg()
+  const frame = Scene.Frame({ width: 400, height: 200, root: Scene.Group({ children }) })
+  const laid = Layout.lay(frame, loaded.fonts, new Map())
+  return {
+    laid,
+    /** Where a node landed, in its group's coordinates. */
+    box: (node: Scene.Node) => laid.boxes.get(node),
+    problems: laid.errors.map(({ problem, node }) => [problem, node]),
+    found: laid.findings.map(({ kind, node }) => [kind, node]),
+  }
+})
+
+it.effect("places a child by align and anchor, or pins it at a point by its anchor", () =>
+  Effect.gen(function* () {
+    const centered = rect({ align: "center", width: 100, height: 50 })
+    const pinned = rect({ at: { x: 100, y: 100 }, anchor: "center", width: 20, height: 20 })
+    const corner = rect({ align: { x: "end", y: "start" }, width: 40, height: 40 })
+    const { box } = yield* laidOut(centered, pinned, corner)
+    expect(box(centered)).toEqual({ x: 150, y: 75, width: 100, height: 50 })
+    expect(box(pinned)).toEqual({ x: 90, y: 90, width: 20, height: 20 })
+    expect(box(corner)).toEqual({ x: 360, y: 0, width: 40, height: 40 })
+  }).pipe(Effect.provide(services)),
+)
+
+it.effect("sizes in pixels, shares of the inside and fill, bounded by its least and most, or by its aspect", () =>
+  Effect.gen(function* () {
+    const half = rect({ width: "50%", height: "fill" })
+    const capped = rect({ width: "fill", maxWidth: 100, height: 10 })
+    const floored = rect({ width: 10, minWidth: 30, height: 10 })
+    const wide = rect({ width: 100, aspect: 2 })
+    const group = Scene.Group({
+      layout: { direction: "overlap", padding: 10 },
+      width: 400,
+      height: 200,
+      children: [half, capped, floored, wide],
+    })
+    const { box } = yield* laidOut(group)
+    // Inside the padding: 380 by 180.
+    expect(box(half)).toEqual({ x: 10, y: 10, width: 190, height: 180 })
+    expect(box(capped)?.width).toBe(100)
+    expect(box(floored)?.width).toBe(30)
+    expect(box(wide)).toMatchObject({ width: 100, height: 50 })
+  }).pipe(Effect.provide(services)),
+)
+
+it.effect("shares what a row leaves by grow, and fixes first what can't take its share", () =>
+  Effect.gen(function* () {
+    const one = rect({ grow: 1, height: 10 })
+    const two = rect({ grow: 2, height: 10 })
+    const fixed = rect({ width: 60, height: 10 })
+    const growing = yield* laidOut(
+      Scene.Group({ layout: { direction: "row" }, width: 300, children: [one, two, fixed] }),
+    )
+    expect([growing.box(one)?.width, growing.box(two)?.width, growing.box(fixed)?.x]).toEqual([80, 160, 240])
+
+    // Two that want more than half: the one held to 50 takes 50, and the other the 250 left, not
+    // an even 150 that leaves 100 unused.
+    const held = Scene.Group({ maxWidth: 50, children: [rect({ width: 200, height: 10 })] })
+    const wide = Scene.Group({ children: [rect({ width: 400, height: 10 })] })
+    const sharing = yield* laidOut(Scene.Group({ layout: { direction: "row" }, width: 300, children: [held, wide] }))
+    expect([sharing.box(held)?.width, sharing.box(wide)?.width]).toEqual([50, 250])
+    // What it holds is wider than the 250 it gets, so it says so.
+    expect(sharing.found).toEqual([["overflow", "r.0.1"]])
+  }).pipe(Effect.provide(services)),
+)
+
+it.effect("leaves no gap beside what draws nothing in a column, and wraps a row onto new lines", () =>
+  Effect.gen(function* () {
+    const first = rect({ width: 10, height: 10 })
+    const last = rect({ width: 10, height: 10 })
+    const column = yield* laidOut(
+      Scene.Group({ layout: { direction: "column", gap: 10 }, children: [first, Scene.Group({ children: [] }), last] }),
+    )
+    expect(column.box(last)?.y).toBe(20)
+
+    const cells = [rect({ width: 40, height: 10 }), rect({ width: 40, height: 10 }), rect({ width: 40, height: 10 })]
+    const row = yield* laidOut(
+      Scene.Group({ layout: { direction: "row", gap: 10, wrap: true }, width: 100, children: cells }),
+    )
+    expect(cells.map((cell) => row.box(cell))).toMatchObject([
+      { x: 0, y: 0 },
+      { x: 50, y: 0 },
+      { x: 0, y: 20 },
+    ])
+  }).pipe(Effect.provide(services)),
+)
+
+it.effect("lays cells out in a grid's columns, as many as fit when it names their least width", () =>
+  Effect.gen(function* () {
+    const cells = () => [rect({ height: 20 }), rect({ height: 20 }), rect({ height: 20 }), rect({ height: 20 })]
+    const two = cells()
+    const grid = yield* laidOut(
+      Scene.Group({ layout: { direction: "grid", columns: 2, gap: 10 }, width: 210, children: two }),
+    )
+    // Each cell's content fills its cell across; the rows are as tall as their tallest cell.
+    expect(two.map((cell) => grid.box(cell))).toEqual([
+      { x: 0, y: 0, width: 100, height: 20 },
+      { x: 110, y: 0, width: 100, height: 20 },
+      { x: 0, y: 30, width: 100, height: 20 },
+      { x: 110, y: 30, width: 100, height: 20 },
+    ])
+    const fitting = cells()
+    const atLeast = yield* laidOut(
+      Scene.Group({ layout: { direction: "grid", columns: { min: 100 }, gap: 10 }, width: 350, children: fitting }),
+    )
+    expect(fitting.map((cell) => atLeast.box(cell)?.x)).toEqual([0, 120, 240, 0])
+  }).pipe(Effect.provide(services)),
+)
+
+it.effect("sizes a group by how far what's pinned in it reaches, and places a pinned root", () =>
+  Effect.gen(function* () {
+    const pinned = Scene.Group({ children: [rect({ at: { x: 50, y: 5 }, width: 10, height: 10 })] })
+    const after = rect({ width: 10, height: 10 })
+    const { box } = yield* laidOut(Scene.Group({ layout: { direction: "row" }, children: [pinned, after] }))
+    expect(box(pinned)).toMatchObject({ width: 60, height: 15 })
+    expect(box(after)?.x).toBe(60)
+
+    const { loaded } = yield* resvg()
+    const root = Scene.Group({ at: { x: 30, y: 40 }, children: [rect({ width: 10, height: 10 })] })
+    const laid = Layout.lay(Scene.Frame({ width: 400, height: 200, root }), loaded.fonts, new Map())
+    expect(laid.frame.root.children[0]).toMatchObject({ _tag: "Group", translate: { x: 30, y: 40 } })
+  }).pipe(Effect.provide(services)),
+)
+
+it.effect("draws by zIndex, then in the view's order", () =>
+  Effect.gen(function* () {
+    const { look } = yield* resvg()
+    const over = (red: Partial<Scene.Rect>) =>
+      look(
+        Scene.Frame({
+          width: 20,
+          height: 20,
+          root: Scene.Group({
+            children: [
+              rect({ width: 20, height: 20, fill: "#FF0000", ...red }),
+              rect({ width: 20, height: 20, fill: "#00FF00" }),
+            ],
+          }),
+        }),
+      )
+    expect((yield* over({})).at(10, 10)).toEqual([0, 255, 0])
+    expect((yield* over({ zIndex: 1 })).at(10, 10)).toEqual([255, 0, 0])
+  }).pipe(Effect.provide(services)),
+)
+
+it.effect("cuts text at maxLines with an ellipsis, and says what it lost", () =>
+  Effect.gen(function* () {
+    const text = Scene.Text({
+      width: 100,
+      fontSize: 20,
+      maxLines: 1,
+      fill: "#FFFFFF",
+      text: "a line far too long for its box",
+    })
+    const { laid, found } = yield* laidOut(text)
+    expect(found).toEqual([["cut", "r.0"]])
+    expect(laid.findings[0]?.detail).toContain("far too long for its box")
+    expect(laid.frame.root.children[0]).toMatchObject({ _tag: "Text", text: expect.stringMatching(/…$/) })
+  }).pipe(Effect.provide(services)),
+)
+
+it.effect("says what has no say where it is, and an aspect its room couldn't keep", () =>
+  Effect.gen(function* () {
+    const ignored = yield* laidOut(rect({ grow: 1, width: 10, height: 10 }))
+    expect(ignored.found).toEqual([["ignored", "r.0"]])
+    const lost = yield* laidOut(
+      Scene.Group({
+        layout: { direction: "grid", columns: 1 },
+        width: 100,
+        height: 100,
+        children: [rect({ aspect: 4, width: "fill", height: "fill" })],
+      }),
+    )
+    expect(lost.found).toEqual([["aspectLost", "r.0.0"]])
+    const curve = Scene.TextPath({
+      maxWidth: 50,
+      fontSize: 20,
+      fill: "#FFFFFF",
+      path: { d: "M 0 0 L 300 0" },
+      text: "a",
+    })
+    const curved = yield* laidOut(curve)
+    expect(curved.found).toEqual([["ignored", "r.0"]])
+    expect(curved.box(curve)?.width).toBe(300)
+  }).pipe(Effect.provide(services)),
+)
+
+it.effect("fails what contradicts itself, naming the node and what to change", () =>
+  Effect.gen(function* () {
+    const row = (...children: ReadonlyArray<Scene.Node>) => Scene.Group({ layout: { direction: "row" }, children })
+    const pinned = yield* laidOut(row(rect({ at: { x: 5, y: 5 }, width: 10, height: 10 })))
+    expect(pinned.problems).toEqual([["PinnedInFlow", "r.0.0"]])
+    expect(pinned.laid.errors[0]?.message).toContain("remove them")
+    expect((yield* laidOut(row(rect({ width: "fill", height: 10 })))).problems).toEqual([["GrowWithoutRoom", "r.0.0"]])
+    expect((yield* laidOut(row(rect({ width: "50%", height: 10 })))).problems).toEqual([["ShareWithoutRoom", "r.0.0"]])
+    expect((yield* laidOut(row(Scene.Group({ children: [rect({ width: "fill", height: 10 })] })))).problems).toEqual([
+      ["FillWithoutRoom", "r.0.0.0"],
+    ])
+    expect(
+      (yield* laidOut(
+        row(Scene.Group({ layout: { direction: "grid", columns: 2 }, children: [rect({ height: 10 })] })),
+      )).problems,
+    ).toEqual([["GridWithoutWidth", "r.0.0"]])
+  }).pipe(Effect.provide(services)),
+)
