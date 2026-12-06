@@ -1090,7 +1090,12 @@ export const listen = Effect.fn("Movie.listen")(function* <E>(
   const { fps } = prepared.video
   const { video, window } = windowOf(prepared, segment)
   const offset = segment?.startFrame ?? 0
-  const { audio: mix, voice, under, peak } = Soundtrack.mixApart({ clips, strips, video, window, loudness: delivery })
+  const {
+    audio: mix,
+    voice,
+    under,
+    pulled: squeezed,
+  } = Soundtrack.mixApart({ clips, strips, video, window, loudness: delivery })
   const weighted = {
     mix: mix.map(Meter.kWeighted),
     voice: voice.map(Meter.kWeighted),
@@ -1225,9 +1230,10 @@ export const listen = Effect.fn("Movie.listen")(function* <E>(
     })
   }
   const truePeak = Meter.truePeak(mix)
-  // How far the limiter pulls the loudest it hears, between samples too, down to its ceiling, to the
-  // 0.1 dB it's said in: as far as a delivery turns a mix up, and no further, isn't worth a word.
-  const pulled = Math.max(0, Math.round(200 * Math.log10(peak / Soundtrack.limitCeiling)) / 10)
+  // How far the limiter pulls what's listened to down at most, its release from a peak before it
+  // included, to the 0.1 dB it's said in: as far as a delivery turns a mix up, and no further, isn't
+  // worth a word.
+  const pulled = Math.round(10 * squeezed) / 10
   if (pulled > Meter.squashing) {
     warnings.push({
       frame: Composition.FrameIndex.make(0),

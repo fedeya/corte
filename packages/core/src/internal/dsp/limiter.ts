@@ -76,8 +76,9 @@ const sliding = (back: number, ahead: number, lower: boolean) => {
  * A limiter for a sound `length` samples long that comes in a block at a time: `push` takes the
  * next `count` samples of each channel, and `emit` is given each run of samples as they're done, with
  * the index of the first, in order; `finish` gives the rest. Every channel takes the same gain.
- * `loudest` is the loudest level it held down from, between samples too, among the samples from
- * `watch.from` up to `watch.to` (all of them by default): over the ceiling, how far it pulled them down.
+ * Among the samples from `watch.from` up to `watch.to` (all of them by default), `loudest` is the
+ * loudest level it heard, between samples too, and `deepest` the least gain it gave any, its release
+ * from a peak before them included.
  */
 export const limiting = (
   sampleRate: number,
@@ -131,6 +132,7 @@ export const limiting = (
   let reduction = 0
   let reducing = 0
   let heard = 0
+  let deepest = 1
 
   // Room for `more` samples: what no point or window reads any more is dropped from the front.
   const room = (more: number) => {
@@ -190,6 +192,7 @@ export const limiting = (
       // The running sum drifts by rounding, so when nothing in the window is down it is zero again.
       if (reducing === 0) reduction = 0
       const gain = reducing === 0 ? 1 : 1 - reduction / ahead
+      if (index >= watch.from && index < watch.to && gain < deepest) deepest = gain
       for (let channel = 0; channel < channels; channel++) {
         const target = out[channel]
         const source = samples[channel]
@@ -233,6 +236,7 @@ export const limiting = (
 
   return {
     loudest: () => heard,
+    deepest: () => deepest,
     push: (block: Channels, count: number) => {
       room(count)
       const at = received - base

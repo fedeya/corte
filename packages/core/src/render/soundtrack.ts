@@ -151,6 +151,8 @@ export interface Stems {
    * its ceiling: over the ceiling, how far it pulls it down.
    */
   readonly peak: number
+  /** How far the limiter pulls what's given back down at most, in dB: its release from a peak before it included. */
+  readonly pulled: number
 }
 
 // A clip as its filters take it: one channel 3 dB down, as the middle of the constant-power pan law
@@ -269,9 +271,6 @@ const stage = (
 // The ceiling the mix is held under, -1.5 dB, with room left for an encoder; its look-ahead and
 // release, quick enough not to be heard pumping.
 const ceiling = { ceiling: 0.84, attack: 4, release: 65 }
-
-/** The ceiling the limiter holds the mix under, linear, between samples too. */
-export const limitCeiling = ceiling.ceiling
 
 // A knob at each sample of a clip whose first is sample `at` of the film: a number as it is, points
 // counted from `origin`, a second of the film, moving as the knob does.
@@ -888,7 +887,7 @@ const run = (
     limit.push(sum, count)
   }, apart)
   limit.finish()
-  return { audio, voice, under, peak: limit.loudest() }
+  return { audio, voice, under, peak: limit.loudest(), pulled: -20 * Math.log10(limit.deepest()) }
 }
 
 /** What's mixed, for how long, and how loud it's delivered. */

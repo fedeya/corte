@@ -128,6 +128,28 @@ it.effect("counts a peak between samples in the 3 dB of limiting, as the limiter
   }).pipe(Effect.provide(services)),
 )
 
+it.effect("says how far the limiter pulls a span down as it comes back from a hit just before it", () =>
+  Effect.gen(function* () {
+    // A hum, and a hit 40 ms long at +6 dBFS ending 10 ms before the span: the limiter is still coming
+    // back up from it when the span starts.
+    const hit = tone(1000, 2, 0.04)
+    const prepared = yield* prepare(
+      movie(
+        Effect.gen(function* () {
+          yield* Sound.play(sine("hum", 0.03))
+          yield* at(1.95)
+          yield* Sound.play(Sound.fromSamples("hit", { sampleRate: 48_000, channels: [hit, hit] }))
+        }),
+      ),
+      undefined,
+    )
+    const heard = yield* Movie.listen(prepared, { span: { startFrame: 20, durationInFrames: 1 } })
+    expect(heard.warnings.map(({ message }) => message)).toContainEqual(
+      expect.stringMatching(/^The limiter pulls the mix's peaks down \d+\.\d dB: it may sound squashed/),
+    )
+  }).pipe(Effect.provide(services)),
+)
+
 it.effect("measures the whole film: a span gets the film's gain, and sounds as it does in the film", () =>
   Effect.gen(function* () {
     // Quiet for two seconds, then 20 dB louder for two: the quiet half is gated out of the whole.
