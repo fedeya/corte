@@ -475,12 +475,14 @@ export const trail = (
     height: reference.height,
     root: Scene.Group({
       children: [
-        // A root is the frame's size; nested, it's told so.
-        {
-          ...reference.root,
-          width: reference.root.width ?? reference.width,
-          height: reference.root.height ?? reference.height,
-        },
+        // The reference's root, in a group the frame's size that lays it out as the frame does: one
+        // placed by its align or anchor stays there, one that isn't fills it.
+        Scene.Group({
+          width: reference.width,
+          height: reference.height,
+          layout: { direction: "overlap", fit: "expand" },
+          children: [reference.root],
+        }),
         Scene.Rect({ width: "fill", height: "fill", fill: "#000000", opacity: 0.55 }),
         ...drawn,
       ],

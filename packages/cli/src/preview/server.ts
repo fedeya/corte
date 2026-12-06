@@ -131,7 +131,14 @@ export const serve = Effect.fn("CLI.preview.serve")(function* <E, R>({
         : Scene.Frame({
             width: Math.max(1, Math.round(scene.width * scale)),
             height: Math.max(1, Math.round(scene.height * scale)),
-            root: Scene.Group({ transform: { scale }, children: [scene.root] }),
+            // The root laid out at the frame's size, as it is alone, then scaled from its corner.
+            root: Scene.Group({
+              width: scene.width,
+              height: scene.height,
+              layout: { direction: "overlap", fit: "expand" },
+              transform: { scale, origin: "start" },
+              children: [scene.root],
+            }),
           })
     const png = yield* canvas
       .png(sized)
