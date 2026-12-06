@@ -8,15 +8,21 @@ import { Black, Mono, Pixel, Term } from "./fonts.ts"
 // Computers learn to draw: one bit, then four greens, then the demoscene's tunnels, then whole
 // worlds of triangles.
 
-/** The horse of 1878 again, as a sprite: its paper burned to white, its silhouette to black. */
-const Sprite = (h: Video.H, frame: number, box: { x: number; y: number; width: number; height: number }) =>
-  h.group.style({ color: { contrast: 2.6, brightness: 1.35, saturate: 0 } }).children(
-    h.video
-      .source(GallopClip)
-      .time(((Math.floor(frame / 2) % 11) + 0.5) / 12)
-      .geometry({ at: { x: box.x, y: box.y }, width: box.width, height: box.height })
-      .style({ fit: "cover" }),
-  )
+/**
+ * The horse of 1878 again, as a sprite: its paper burned to white, its silhouette to black. It fills
+ * what holds it, or runs in `box`.
+ */
+const Sprite = (h: Video.H, frame: number, box?: { x: number; y: number; width: number; height: number }) =>
+  h.group
+    .geometry(box === undefined ? full : {})
+    .style({ color: { contrast: 2.6, brightness: 1.35, saturate: 0 } })
+    .children(
+      h.video
+        .source(GallopClip)
+        .time(((Math.floor(frame / 2) % 11) + 0.5) / 12)
+        .geometry(box === undefined ? full : { at: { x: box.x, y: box.y }, width: box.width, height: box.height })
+        .style({ fit: "cover" }),
+    )
 
 // 1984 ------------------------------------------------------------------------------------------
 
@@ -35,7 +41,6 @@ export const PixelEra: Part = (h, now, ctx) => {
   const steps = [1 / 160, 1 / 96, 1 / 48, 1 / 24, 1 / 12, 1 / 6]
   const fine = steps[Math.min(steps.length - 1, Math.floor(frame / beat))] ?? 1
   const mac = frame < 90
-  const window = { at: { x: 330, y: 190 }, width: 1260, height: 760 }
   const travel = { x: 1300 + 260 * Animation.noise(frame / 25, 51), y: 700 + 160 * Animation.noise(frame / 25, 52) }
   const game = frame - 90
   const scroll = game * 18
@@ -55,60 +60,71 @@ export const PixelEra: Part = (h, now, ctx) => {
   return h.group(
     mac
       ? h.layer
+          .geometry(full)
           .style({
             resolution: 1 / 4,
             sampling: "pixelated",
             filters: [Scene.Filter.Dither({ palette: ["#000000", "#FFFFFF"] })],
           })
           .children(
-            h.rect.style({ fill: "#7F7F7F" }).geometry(full),
-            h.rect.geometry({ at: { x: 0, y: 0 }, width, height: 56 }).style({ fill: "#FFFFFF" }),
-            h.label
-              .geometry({ at: { x: 40, y: 44 }, anchor: { y: "baseline" } })
-              .style({ fontSize: 32, fill: "#000000", font: Pixel })
-              .children("*  File  Edit  View  Special"),
-            h.rect.geometry({ at: { x: 0, y: 56 }, width, height: 4 }).style({ fill: "#000000" }),
             h.group
-              .style({ shadow: { x: 16, y: 16, blur: 0, color: "#000000", opacity: 1 } })
-              .children(h.rect.style({ fill: "#FFFFFF", stroke: { color: "#000000", width: 6 } }).geometry(window)),
-            ...Array.from({ length: 6 }, (_, index) =>
-              h.rect
-                .geometry({
-                  at: { x: window.at.x + 12, y: window.at.y + 14 + index * 10 },
-                  width: window.width - 24,
-                  height: 4,
-                })
-                .style({ fill: "#000000" }),
-            ),
-            h.group
-              .geometry({ at: { x: 960, y: window.at.y + 58 }, anchor: { x: "center", y: "baseline" } })
-              .overlap({ padding: { x: 18, y: 8 } })
-              .style({ fill: "#FFFFFF" })
+              .geometry(full)
+              .column()
+              .style({ fill: "#7F7F7F" })
               .children(
-                h.label.style({ fontSize: 32, fill: "#000000", font: Pixel, textAlign: "center" }).children("GALLOP"),
-              ),
-            h.rect
-              .geometry({ at: { x: window.at.x, y: window.at.y + 80 }, width: window.width, height: 6 })
-              .style({ fill: "#000000" }),
-            h.group
-              .style({
-                clip: { x: window.at.x + 6, y: window.at.y + 86, width: window.width - 12, height: window.height - 92 },
-              })
-              .children(
-                h.layer
-                  .style({ resolution: fine, sampling: "pixelated" })
+                h.group
+                  .geometry({ width: "fill", height: 56 })
+                  .overlap({ padding: { left: 40 }, align: { y: "center" } })
+                  .style({ fill: "#FFFFFF" })
                   .children(
-                    Sprite(h, frame, {
-                      x: window.at.x + 6,
-                      y: window.at.y + 86,
-                      width: window.width - 12,
-                      height: window.height - 92,
-                    }),
+                    h.label
+                      .style({ fontSize: 32, fill: "#000000", font: Pixel })
+                      .children("*  File  Edit  View  Special"),
                   ),
+                h.rect.geometry({ width: "fill", height: 4 }).style({ fill: "#000000" }),
+                // The window, in the middle of the desktop: its title bar, and the picture in it.
+                h.group.geometry({ width: "fill", height: "fill" }).children(
+                  h.group
+                    .geometry({ align: "center", width: 1260, height: 760 })
+                    .column({ padding: { x: 6, bottom: 6 } })
+                    .style({
+                      fill: "#FFFFFF",
+                      stroke: { color: "#000000", width: 6 },
+                      shadow: { x: 16, y: 16, blur: 0, color: "#000000", opacity: 1 },
+                    })
+                    .children(
+                      h.group.geometry({ width: "fill", height: 80 }).children(
+                        h.group
+                          .geometry({ width: "fill" })
+                          .column({ gap: 6, padding: { x: 6, top: 14 } })
+                          .children(
+                            ...Array.from({ length: 6 }, () =>
+                              h.rect.geometry({ width: "fill", height: 4 }).style({ fill: "#000000" }),
+                            ),
+                          ),
+                        h.group
+                          .geometry({ align: { x: "center" } })
+                          .overlap({ padding: { x: 18, y: 8 } })
+                          .style({ fill: "#FFFFFF" })
+                          .children(h.label.style({ fontSize: 32, fill: "#000000", font: Pixel }).children("GALLOP")),
+                      ),
+                      h.rect.geometry({ width: "fill", height: 6 }).style({ fill: "#000000" }),
+                      h.group
+                        .geometry({ width: "fill", height: "fill" })
+                        .style({ clip: "box" })
+                        .children(
+                          h.layer
+                            .geometry(full)
+                            .style({ resolution: fine, sampling: "pixelated" })
+                            .children(Sprite(h, frame)),
+                        ),
+                    ),
+                ),
               ),
             h.group.geometry({ at: travel }).children(Pointer(h)),
           )
       : h.layer
+          .geometry(full)
           .style({
             resolution: game >= 45 ? 1 / 8 : 1 / 12,
             sampling: "pixelated",
@@ -131,40 +147,35 @@ export const PixelEra: Part = (h, now, ctx) => {
               .geometry({ at: { x: 1540, y: 230 }, anchor: "center", width: 220, height: 220 })
               .style({ fill: "#FFFFFF", stroke: { color: "#9A9A9A", width: 14 } }),
             ...hills,
-            h.rect.geometry({ at: { x: 0, y: 880 }, width, height: 200 }).style({ fill: "#5A5A5A" }),
+            h.rect.geometry({ align: { y: "end" }, width: "fill", height: 200 }).style({ fill: "#5A5A5A" }),
             ...stripes,
             h.group.style({ blend: "multiply" }).children(Sprite(h, game, { x: 560, y: 380, width: 800, height: 510 })),
-            h.label
-              .geometry({ at: { x: width - 120, y: 150 }, anchor: { x: "end", y: "baseline" } })
-              .style({ fontSize: 64, fill: "#1E1E1E", font: Pixel, textAlign: "end" })
-              .children(`SCORE ${String(1878 + game * 7).padStart(6, "0")}`),
-            ...(ready
-              ? [
-                  h.label
-                    .geometry({ at: { x: 960, y: 360 }, anchor: { x: "center", y: "baseline" } })
-                    .style({
-                      fontSize: 96,
-                      fill: "#000000",
-                      font: Pixel,
-                      opacity: blink ? 1 : 0.15,
-                      textAlign: "center",
-                    })
-                    .children("PLAYER 1 READY"),
-                ]
-              : game >= 6
-                ? [
-                    h.label
-                      .geometry({ at: { x: 960, y: 360 }, anchor: { x: "center", y: "baseline" } })
-                      .style({
-                        fontSize: 80,
-                        fill: "#141414",
-                        font: Pixel,
-                        opacity: blink ? 1 : 0,
-                        textAlign: "center",
-                      })
-                      .children("INSERT COIN"),
-                  ]
-                : []),
+            h.group
+              .geometry(full)
+              .overlap({ padding: { right: 120, top: 100 }, align: { x: "end", y: "start" } })
+              .children(
+                h.label
+                  .style({ fontSize: 64, fill: "#1E1E1E", font: Pixel })
+                  .children(`SCORE ${String(1878 + game * 7).padStart(6, "0")}`),
+              ),
+            h.group
+              .geometry(full)
+              .overlap({ padding: { top: 290 }, align: { x: "center", y: "start" } })
+              .children(
+                ...(ready
+                  ? [
+                      h.label
+                        .style({ fontSize: 96, fill: "#000000", font: Pixel, opacity: blink ? 1 : 0.15 })
+                        .children("PLAYER 1 READY"),
+                    ]
+                  : game >= 6
+                    ? [
+                        h.label
+                          .style({ fontSize: 80, fill: "#141414", font: Pixel, opacity: blink ? 1 : 0 })
+                          .children("INSERT COIN"),
+                      ]
+                    : []),
+              ),
           ),
     Stamp(h, frame, ctx, {
       text: "1984",
@@ -257,28 +268,31 @@ export const Demo: Part = (h, { frame }, ctx) => {
     ...(tunnel
       ? []
       : [
-          h.group.style({ shadow: { x: 10, y: 14, blur: 0, color: "#000000", opacity: 0.8 } }).children(
-            ...logo.map((letter, index) => {
-              const bounce = Math.abs(Math.sin(frame * 0.16 + index * 0.6)) * 70
-              return h.group
-                .geometry({ at: { x: width / 2 + (index - (logo.length - 1) / 2) * spacing, y: 560 - bounce } })
-                .style({
-                  transform: { origin: { x: 0, y: 0 }, scaleX: 1 + 0.12 * Math.sin(frame * 0.2 + index), skewX: -10 },
-                })
+          // The logo, a letter every `spacing` pixels, each bouncing and stretching on its own.
+          h.group
+            .geometry(full)
+            .overlap({ align: "center", padding: { bottom: 120 } })
+            .children(
+              h.group
+                .row()
+                .style({ shadow: { x: 10, y: 14, blur: 0, color: "#000000", opacity: 0.8 } })
                 .children(
-                  h.label
-                    .geometry({ at: { x: 0, y: 0 }, anchor: { x: "center", y: "baseline" } })
-                    .style({
-                      fontSize: 230,
-                      fill: chrome,
-                      font: Black,
-                      stroke: { color: "#0B0B2E", width: 8, join: "round" },
-                      textAlign: "center",
-                    })
-                    .children(letter),
-                )
-            }),
-          ),
+                  ...logo.map((letter, index) =>
+                    h.label
+                      .geometry({ width: spacing })
+                      .style({
+                        fontSize: 230,
+                        fill: chrome,
+                        font: Black,
+                        stroke: { color: "#0B0B2E", width: 8, join: "round" },
+                        textAlign: "center",
+                        translate: { x: 0, y: -Math.abs(Math.sin(frame * 0.16 + index * 0.6)) * 70 },
+                        transform: { scaleX: 1 + 0.12 * Math.sin(frame * 0.2 + index), skewX: -10 },
+                      })
+                      .children(letter),
+                  ),
+                ),
+            ),
         ]),
     h.group.style({ shadow: { x: 6, y: 6, blur: 0, color: "#000000", opacity: 1 } }).children(
       h.label
@@ -431,10 +445,14 @@ export const Triangles: Part = (h, { frame }, ctx) => {
       Animation.progress(frame, 24, 14, "easeOut"),
     ),
     ...gizmo,
-    h.label
-      .geometry({ at: { x: width - 64, y: 112 }, anchor: { x: "end", y: "baseline" } })
-      .style({ fontSize: 26, fill: "#FFFFFF", font: Mono, opacity: 0.8, textAlign: "end" })
-      .children("PERSPECTIVE · ", h.span.style({ fill: "#DCFF47" }).children(smooth ? "SMOOTH" : "FLAT")),
+    h.group
+      .geometry(full)
+      .overlap({ padding: { right: 64, top: 86 }, align: { x: "end", y: "start" } })
+      .children(
+        h.label
+          .style({ fontSize: 26, fill: "#FFFFFF", font: Mono, opacity: 0.8 })
+          .children("PERSPECTIVE · ", h.span.style({ fill: "#DCFF47" }).children(smooth ? "SMOOTH" : "FLAT")),
+      ),
     Vignette(h, 0.45),
     Stamp(h, frame, ctx, {
       text: "1995",

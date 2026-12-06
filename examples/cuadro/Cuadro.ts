@@ -218,12 +218,12 @@ const Caption = Video.view({
   view: (h, { caption }) => {
     const look = looks[eraAt(h.reads.time.frame).era]
     const rise = Math.min(1, caption.age / 6)
+    // At the foot of the frame, in the middle.
     return h.group
-      .geometry({ at: { x: 0, y: 14 * (1 - rise) } })
-      .style({ opacity: Math.min(rise, caption.remaining / 4) })
+      .overlap({ padding: { bottom: 42 }, align: { x: "center", y: "end" } })
+      .style({ opacity: Math.min(rise, caption.remaining / 4), translate: { x: 0, y: 14 * (1 - rise) } })
       .children(
         h.group
-          .geometry({ at: { x: width / 2, y: 1014 }, anchor: { x: "center", y: "lastBaseline" } })
           .overlap({ padding: look.box.padding ?? 0 })
           .style(boxPaint(look.box))
           .children(

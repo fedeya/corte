@@ -67,7 +67,7 @@ const Clapper = (h: Video.H, frame: number) => {
           bar(),
           h.group
             .geometry({ width: "fill", height: 560 })
-            .column({ align: "center", gap: 30, padding: { x: 40, top: 62, bottom: 20 } })
+            .column({ align: "center", gap: 30, padding: { x: 40, top: 52, bottom: 20 } })
             .style({ fill: "#1C1C1C", stroke: { color: "#D8D8D8", width: 4 }, radius: 10 })
             .children(
               h.label.style({ fontSize: 92, fill: "#FFFFFF", font: Fell, letterSpacing: 18 }).children("CUADRO"),
@@ -78,25 +78,31 @@ const Clapper = (h: Video.H, frame: number) => {
                   rule({ width: "fill", height: 3 }),
                   h.group
                     .geometry({ width: "fill", height: "fill" })
-                    .row({ gap: 47 })
+                    .row({ gap: 40 })
                     .children(
                       h.group
-                        .geometry({ width: 363 })
-                        .column({ gap: 12, padding: { left: 30, top: 18 } })
+                        .geometry({ width: "fill" })
+                        .column({ gap: 12, padding: { left: 30, top: 8 } })
                         .children(line("SCENE", "1878"), line("TAKE", "1"), line("DIRECTOR", "corte")),
                       rule({ width: 3, height: "fill" }),
                       h.group
-                        .geometry({ width: "fill" })
+                        .geometry({ width: 260 })
                         .grid({
                           columns: ["auto", "auto"],
                           gap: 12,
                           align: { x: "start", y: "end" },
-                          padding: { top: 18 },
+                          padding: { top: 8 },
                         })
                         .children(
-                          h.label.style({ fontSize: 40, fill: "#EDEDED", font: Fell }).children("ROLL"),
+                          h.label
+                            .geometry({ width: 150 })
+                            .style({ fontSize: 40, fill: "#EDEDED", font: Fell })
+                            .children("ROLL"),
                           h.label.style({ fontSize: 64, fill: "#FFFFFF", font: FellItalic }).children("A"),
-                          h.label.style({ fontSize: 40, fill: "#EDEDED", font: Fell }).children("FPS"),
+                          h.label
+                            .geometry({ width: 150 })
+                            .style({ fontSize: 40, fill: "#EDEDED", font: Fell })
+                            .children("FPS"),
                           h.label.style({ fontSize: 64, fill: "#FFFFFF", font: FellItalic }).children("30"),
                         ),
                     ),
@@ -164,15 +170,18 @@ const Gallop = (h: Video.H, now: Video.Now, ctx: Ctx) => {
       h,
       Moment.toFrame(now.at, now.fps),
       { sepia: 0.7, grain: 0.18 },
-      h.group.style({ opacity: lamp }).children(
-        h.rect.style({ fill: "#D9D2C3" }).geometry(full),
-        h.group.style({ transform: { matrix } }).children(h.image.source(HorseCard).geometry(card), ...flashes),
-        h.video
-          .source(GallopClip)
-          .time((photo(running) + 0.5) / 12)
-          .geometry(full)
-          .style({ fit: "cover", opacity: video }),
-      ),
+      h.group
+        .geometry(full)
+        .style({ opacity: lamp })
+        .children(
+          h.rect.style({ fill: "#D9D2C3" }).geometry(full),
+          h.group.style({ transform: { matrix } }).children(h.image.source(HorseCard).geometry(card), ...flashes),
+          h.video
+            .source(GallopClip)
+            .time((photo(running) + 0.5) / 12)
+            .geometry(full)
+            .style({ fit: "cover", opacity: video }),
+        ),
     ),
     Stamp(h, f, ctx, {
       text: "1878",
@@ -189,7 +198,7 @@ const Gallop = (h: Video.H, now: Video.Now, ctx: Ctx) => {
       const done = code >= length(gallopCode)
       return h.group
         .geometry(full)
-        .overlap({ padding: { left: 96, bottom: 164 }, align: { x: "start", y: "end" } })
+        .overlap({ padding: { left: 96, bottom: 240 }, align: { x: "start", y: "end" } })
         .style({
           opacity: clamp01(panelIn * 1.5),
           translate: { x: 0, y: 80 * (1 - panelIn) },

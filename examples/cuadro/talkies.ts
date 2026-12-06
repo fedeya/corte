@@ -359,7 +359,7 @@ const Bars = (h: Video.H) => {
     ["#090909", 0.33],
     ["#131313", 0.33],
     ["#1D1D1D", 0.34],
-    ["#131313", 1],
+    ["#131313", 0.75],
   ]
   /** A band of bars `height` tall, each as wide as its share of a seventh. */
   const band = (height: `${number}%`, bars: ReadonlyArray<readonly [string, number]>) =>
