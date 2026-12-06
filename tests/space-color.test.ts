@@ -134,6 +134,19 @@ it.effect.skipIf(!spaceBuild)("shows colors through a curve as its docs say, and
     near(yield* shown("#FFFFFF", { exposure: -1 }), "#BCBCBC")
     // And brings white back up under AgX.
     near(yield* shown("#FFFFFF", { tone: "agx", exposure: 1 }), "#E0E0E0")
+    // Light past what the picture holds, from the most exposure or a vast emission, shows as the
+    // brightest light does under every curve, not as the black of a NaN.
+    for (const tone of ["agx", "neutral"] as const) {
+      for (const channel of yield* shown("#FFFFFF", { tone, exposure: 16 })) expect(channel).toBeGreaterThan(230)
+      const blazing = yield* drawn({
+        tone,
+        things: [{ mesh: "card", color: "#FFFFFF", material: { unlit: true, emission: 1e30 } }],
+      })
+      for (const channel of blazing(20, 20)) expect(channel).toBeGreaterThan(230)
+    }
+    // Past 16 stops, light would run past what a float holds: refused.
+    const overexposed = yield* Effect.flip(shown("#FFFFFF", { tone: "neutral", exposure: 128 }))
+    expect(overexposed.message).toContain("exposure")
   }).pipe(Effect.provide(withGpu)),
 )
 

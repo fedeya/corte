@@ -72,7 +72,9 @@ fn fs_straight(@builtin(position) position: vec4<f32>) -> @location(0) vec4<f32>
   if (color.a <= 0.0) {
     return vec4<f32>(0.0);
   }
-  var light = max(color.rgb / color.a, vec3<f32>(0.0)) * exp2(frame.look.y);
+  // Held to the brightest light the picture's half floats hold, so an endless one, from a vast
+  // emission or exposure, rolls off as the brightest does instead of turning the curves to NaN.
+  var light = clamp(color.rgb / color.a * exp2(frame.look.y), vec3<f32>(0.0), vec3<f32>(65504.0));
   if (frame.look.x > 1.5) {
     light = neutral(light);
   } else if (frame.look.x > 0.5) {

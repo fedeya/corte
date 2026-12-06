@@ -1646,9 +1646,10 @@ export const World = Schema.Struct({
   tone: Schema.optionalKey(Schema.Literals(["agx", "neutral"])),
   /**
    * How much brighter the picture's light is before its `tone`, in stops, as a camera's
-   * exposure: 1 doubles it, -1 halves it, 0 by default. Bloom sees the light before it.
+   * exposure: 1 doubles it, -1 halves it, 0 by default, from -16 to 16. Bloom sees the light
+   * before it.
    */
-  exposure: Schema.optionalKey(Schema.Finite),
+  exposure: Schema.optionalKey(Schema.Finite.check(Schema.isBetween({ minimum: -16, maximum: 16 }))),
 })
 /**
  * A world for a source whose meshes are `Names`, as its `with` takes it: `Space.World<"cow">`.
