@@ -172,6 +172,38 @@ it.effect.skipIf(!spaceBuild)(
     }).pipe(Effect.provide(withGpu)),
 )
 
+it.effect.skipIf(!spaceBuild)("veils only what's behind a smooth edge with a clear thing behind it", () =>
+  Effect.gen(function* () {
+    // A ball before a black glass plane on nothing: the plane hides nothing of the ball, so the
+    // ball's edge keeps its color, outlined or not; only the uncovered part of each edge pixel shows
+    // the plane.
+    const ball: Space.Thing = { mesh: "ball", color: "#FFFFFF", position: [0, 0, 1] }
+    const glass: Space.Thing = {
+      mesh: "cube",
+      color: "#000000",
+      scale: [4, 4, 0.1],
+      material: { opacity: 0.5, roughness: 1 },
+    }
+    // A pixel's color premultiplied, as the edge's share of it.
+    const premultiplied = (rgba: Uint8Array, index: number) => ((rgba[index] ?? 0) * (rgba[index + 3] ?? 0)) / 255
+    for (const outline of [undefined, { color: "#FF0000", width: 1 }] as const) {
+      const looks = outline === undefined ? {} : { outline }
+      const bare = yield* drawn({ camera: front, things: [ball], ...looks })
+      const veiled = yield* drawn({ camera: front, things: [ball, glass], ...looks })
+      let edges = 0
+      let darkest = 0
+      for (let index = 0; index < bare.canvas.rgba.length; index += 4) {
+        const alpha = bare.canvas.rgba[index + 3] ?? 0
+        if (alpha === 0 || alpha === 255) continue
+        edges++
+        darkest = Math.max(darkest, premultiplied(bare.canvas.rgba, index) - premultiplied(veiled.canvas.rgba, index))
+      }
+      expect(edges).toBeGreaterThan(20)
+      expect(darkest).toBeLessThan(3)
+    }
+  }).pipe(Effect.provide(withGpu)),
+)
+
 it.effect.skipIf(!spaceBuild)("draws a world in a frame through a rasterizer, under a layer's dither", () =>
   Effect.gen(function* () {
     const { look } = yield* resvg({ ...fonts, sources: [World] })

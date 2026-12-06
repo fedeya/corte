@@ -218,7 +218,8 @@ struct Passes {
     composite: [wgpu::RenderPipeline; 2],
     pick_normal: wgpu::RenderPipeline,
     pick_depth: wgpu::RenderPipeline,
-    spread: wgpu::RenderPipeline,
+    /// Each sample composited apart, for clear things drawn over it with several samples.
+    composite_samples: wgpu::RenderPipeline,
     outline: wgpu::RenderPipeline,
     rays: wgpu::RenderPipeline,
     tiles: wgpu::RenderPipeline,
@@ -240,8 +241,9 @@ pub(crate) struct Gpu {
     material_layout: wgpu::BindGroupLayout,
     /// Post layouts by how many textures they read.
     post_layouts: Vec<wgpu::BindGroupLayout>,
-    /// The layouts of the passes that read samples: the composite's, and the pick's.
+    /// The layouts of the passes that read samples: the composites', and the pick's.
     composite_many_layout: wgpu::BindGroupLayout,
+    composite_samples_layout: wgpu::BindGroupLayout,
     pick_layout: wgpu::BindGroupLayout,
     /// Scene pipelines, solid and clear: by samples a pixel (one, then `MSAA`), culled or not, by
     /// winding (counterclockwise, then mirrored).
@@ -400,6 +402,7 @@ impl Gpu {
         });
         let post_layouts = (0..=4).map(|textures| post_layout(&device, textures)).collect::<Vec<_>>();
         let composite_many_layout = sampled_layout(&device, &[true, true, true, false]);
+        let composite_samples_layout = sampled_layout(&device, &[true, true, true, false, false, false]);
         let pick_layout = sampled_layout(&device, &[true, true]);
 
         let common = include_str!("common.wgsl");
@@ -554,6 +557,8 @@ impl Gpu {
         let composited = include_str!("post/composite.wgsl");
         let composite_one = &format!("{composited}\n{}", include_str!("post/composite_one.wgsl"));
         let composite_many = &format!("{composited}\n{}", include_str!("post/composite_many.wgsl"));
+        let outline_edge = include_str!("post/outline_edge.wgsl");
+        let composite_samples = &format!("{composited}\n{outline_edge}\n{}", include_str!("post/composite_samples.wgsl"));
         let pick = include_str!("post/pick.wgsl");
         let passes = Passes {
             occlusion: post_pass("occlusion", include_str!("post/occlusion.wgsl"), "fs_occlusion", 2, SINGLE, None),
@@ -564,8 +569,8 @@ impl Gpu {
             ],
             pick_normal: post_pipeline("pick normal", pick, "fs_pick_normal", &pick_layout, NORMAL, None, 1),
             pick_depth: post_pipeline("pick depth", pick, "fs_pick_depth", &pick_layout, DEPTH_VIEW, None, 1),
-            spread: post_pipeline("spread", include_str!("post/spread.wgsl"), "fs_spread", &post_layouts[1], COLOR, None, MSAA),
-            outline: post_pass("outline", include_str!("post/outline.wgsl"), "fs_outline", 3, COLOR, None),
+            composite_samples: post_pipeline("composite samples", composite_samples, "fs_composite_sample", &composite_samples_layout, COLOR, None, MSAA),
+            outline: post_pass("outline", &format!("{outline_edge}\n{}", include_str!("post/outline.wgsl")), "fs_outline", 3, COLOR, None),
             rays: post_pass("rays", include_str!("post/rays.wgsl"), "fs_rays", 2, COLOR, None),
             tiles: post_pass("tiles", include_str!("post/tiles.wgsl"), "fs_tiles", 2, SINGLE, None),
             dilate: post_pass("dilate", include_str!("post/dilate.wgsl"), "fs_dilate", 1, SINGLE, None),
@@ -610,6 +615,7 @@ impl Gpu {
             material_layout,
             post_layouts,
             composite_many_layout,
+            composite_samples_layout,
             pick_layout,
             solid,
             clear,
@@ -1107,34 +1113,46 @@ impl Stage {
             run(&mut encoder, "occlusion", &gpu.passes.occlusion, &targets.occlusion_raw, &[&targets.depth_view, &targets.normal], clear);
             run(&mut encoder, "smooth", &gpu.passes.smooth, &targets.occlusion, &[&targets.depth_view, &targets.normal, &targets.occlusion_raw], clear);
         }
-        // From here on, each pass draws the image from one target into the other.
-        let mut current = 0;
-        let composite_layout = if many == 1 { &gpu.composite_many_layout } else { &gpu.post_layouts[4] };
-        run_in(
-            &mut encoder,
-            "composite",
-            &gpu.passes.composite[many],
-            composite_layout,
-            &targets.images[0],
-            &[&targets.color, &targets.drawn_depth, &targets.drawn_normal, &targets.occlusion],
-            clear,
-        );
-        if world.outline.is_some() {
-            run(&mut encoder, "outline", &gpu.passes.outline, &targets.images[1 - current], &[&targets.images[current], &targets.depth_view, &targets.normal], clear);
-            current = 1 - current;
-        }
         // Clear things, back to front, over the image.
         let (clears, clear_data) = batches(instances, |flags| flags & CLEAR != 0, true);
+        // With several samples a pixel and clear things to draw over them, each sample is
+        // composited and outlined on its own, the clear things drawn over it sample by sample and
+        // the samples averaged into the image: a clear thing behind an edge veils only the samples
+        // the edge leaves to it. Otherwise the image is composited and outlined a pixel at a time.
+        let clear_samples = targets.clear.as_ref().filter(|_| !clears.is_empty());
+        // From here on, each pass draws the image from one target into the other.
+        let mut current = 0;
+        match clear_samples {
+            Some(samples) => run_in(
+                &mut encoder,
+                "composite samples",
+                &gpu.passes.composite_samples,
+                &gpu.composite_samples_layout,
+                samples,
+                &[&targets.color, &targets.drawn_depth, &targets.drawn_normal, &targets.occlusion, &targets.depth_view, &targets.normal],
+                clear,
+            ),
+            None => {
+                let composite_layout = if many == 1 { &gpu.composite_many_layout } else { &gpu.post_layouts[4] };
+                run_in(
+                    &mut encoder,
+                    "composite",
+                    &gpu.passes.composite[many],
+                    composite_layout,
+                    &targets.images[0],
+                    &[&targets.color, &targets.drawn_depth, &targets.drawn_normal, &targets.occlusion],
+                    clear,
+                );
+                if world.outline.is_some() {
+                    run(&mut encoder, "outline", &gpu.passes.outline, &targets.images[1 - current], &[&targets.images[current], &targets.depth_view, &targets.normal], clear);
+                    current = 1 - current;
+                }
+            }
+        }
         if !clears.is_empty() {
             let clear_buffer = instance_buffer(&clear_data);
-            // With several samples a pixel, they're drawn over the image spread into its samples, and
-            // averaged back into the other image.
-            let (view, resolve_target) = match &targets.clear {
-                Some(samples) => {
-                    run(&mut encoder, "spread", &gpu.passes.spread, samples, &[&targets.images[current]], clear);
-                    current = 1 - current;
-                    (samples, Some(&targets.images[current]))
-                }
+            let (view, resolve_target) = match clear_samples {
+                Some(samples) => (samples, Some(&targets.images[current])),
                 None => (&targets.images[current], None),
             };
             let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
