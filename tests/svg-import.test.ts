@@ -142,6 +142,53 @@ describe("SVG images", () => {
     }).pipe(Effect.scoped, Effect.provide(services)),
   )
 
+  it.effect.skipIf(!skiaBuild)("blends an SVG's shapes within the group that isolates them on Skia, as on resvg", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem
+      const path = yield* Path.Path
+      const directory = yield* fs.makeTempDirectoryScoped()
+      const multiply = `<rect width="10" height="10" fill="#FF0000" style="mix-blend-mode:multiply"/>`
+      // Red multiplied over the transparency it's isolated on stays red; over blue it would be black.
+      // The SVG's own viewport isolates the first; a filter that does nothing isolates the second
+      // from the blue the SVG draws under it.
+      const files = {
+        Viewport: `<svg xmlns="http://www.w3.org/2000/svg" width="10" height="10">${multiply}</svg>`,
+        Filtered:
+          `<svg xmlns="http://www.w3.org/2000/svg" width="10" height="10">` +
+          `<filter id="f" filterUnits="userSpaceOnUse" x="0" y="0" width="10" height="10"><feOffset/></filter>` +
+          `<rect width="10" height="10" fill="#0000FF"/><g filter="url(#f)">${multiply}</g></svg>`,
+      }
+      const images = []
+      for (const [name, svg] of Object.entries(files)) {
+        const file = path.join(directory, `${name}.svg`)
+        yield* fs.writeFileString(file, svg)
+        images.push(Assets.image(name, file))
+      }
+      const { canvas: resvgCanvas, loaded } = yield* resvg({ fonts: [Assets.font("Inter", inter)], images })
+      const skia = yield* (yield* Rasterizer.Rasterizer.pipe(Effect.provide(Skia.layer))).prepare(loaded)
+      for (const name of Object.keys(files)) {
+        const frame = Scene.Frame({
+          width: 20,
+          height: 20,
+          root: Scene.Group({
+            children: [
+              Scene.Rect({ x: 0, y: 0, width: 20, height: 20, fill: "#0000FF" }),
+              Scene.Image({ asset: Scene.AssetId.make(name), x: 0, y: 0, width: 20, height: 20 }),
+            ],
+          }),
+        })
+        for (const [backend, drawn] of [
+          ["resvg", yield* resvgCanvas.rgba(frame)],
+          ["Skia", yield* skia.rgba(frame)],
+        ] as const) {
+          expect([...drawn.subarray((10 * 20 + 10) * 4, (10 * 20 + 10) * 4 + 3)], `${name} on ${backend}`).toEqual([
+            255, 0, 0,
+          ])
+        }
+      }
+    }).pipe(Effect.scoped, Effect.provide(services)),
+  )
+
   it.effect("reads a gzipped SVG, and fits its viewBox in its size as the file does", () =>
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem

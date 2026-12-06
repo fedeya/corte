@@ -77,7 +77,9 @@ fn blend_mode(mode: usvg::BlendMode) -> BlendMode {
 // A group draws on a layer of its own when it must, as resvg's does: its filters, then its clip,
 // then its mask apply to that layer, which then lands with the group's opacity and blend. Two cases
 // need no layer of their own, as they cut what's drawn rather than change it: a filter that only
-// bounds its group, which corte writes to keep resvg's layers small, and a clip by one path.
+// bounds its group, which corte writes to keep resvg's layers small, and a clip by one path, such as
+// a nested `<svg>`'s viewport. Either keeps its layer when something inside blends, since that layer
+// is the backdrop it blends with: an imported SVG's `mix-blend-mode` blends within the SVG.
 fn group(group: &usvg::Group, canvas: &sk::Canvas, context: &Context) {
     canvas.save();
     canvas.concat(&matrix(group.transform()));
@@ -108,7 +110,8 @@ fn group(group: &usvg::Group, canvas: &sk::Canvas, context: &Context) {
     let clip = group.clip_path().filter(|_| clipped.is_none());
     let composited = group.opacity().get() != 1.0
         || group.blend_mode() != usvg::BlendMode::Normal
-        || group.isolate();
+        || group.isolate()
+        || ((bound.is_some() || clipped.is_some()) && blends(group));
     let mut look = Paint::default();
     look.set_alpha_f(group.opacity().get());
     look.set_blend_mode(blend_mode(group.blend_mode()));
@@ -155,6 +158,14 @@ fn group(group: &usvg::Group, canvas: &sk::Canvas, context: &Context) {
         }
     }
     canvas.restore();
+}
+
+// Whether a group inside `parent` blends with what's beneath it rather than draw over it.
+fn blends(parent: &usvg::Group) -> bool {
+    parent.children().iter().any(|node| match node {
+        usvg::Node::Group(group) => group.blend_mode() != usvg::BlendMode::Normal || blends(group),
+        _ => false,
+    })
 }
 
 // A clip made of one visible path, which Skia clips to directly: the path in the clip's units.
