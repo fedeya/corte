@@ -240,6 +240,15 @@ describe("corte find", () => {
     expect(Find.filmChanges([moving], right, size, sides)).toEqual([
       { frame: 2, box: box(80, 0, 100, 100), video: moving },
     ])
+    // Played fast, 0, 6, 12, then again from 7: black from 7 on shows first where the fast playing
+    // skips to 12, against its 6, not where the replay starts already past it, which shows none.
+    const black: Find.Change = { ...change, frames: [7, 7] }
+    const replayed: ReadonlyArray<Find.Shown> = [
+      ...[0, 6, 12].map((source, frame) => ({ frame, source, time: source / 10, placement })),
+      ...[7, 8].map((source, at) => ({ frame: 10 + at, source, time: source / 10, placement })),
+    ]
+    expect(Find.filmChanges([black], replayed, size, [])).toEqual([{ frame: 2, box: box(5, 5, 6, 6), video: black }])
+    expect(Find.filmChanges([black], replayed.slice(3), size, [])).toEqual([])
     // Drawn twice at once, at two places: an occurrence each, over every frame, not one a frame.
     const beside = { ...placement, box: box(100, 0, 200, 100), shows: box(100, 0, 200, 100) }
     const twice: ReadonlyArray<Find.Shown> = [0, 1, 2].flatMap((frame) => [
@@ -513,16 +522,16 @@ describe("corte find", () => {
     // playing a second behind, still its own.
     const twice = [0, 1, 2].map((frame) => ({ frame, source: 2 * frame, time: (2 * frame) / 30, placement }))
     const doubled = twice.find(({ frame }) => frame === 1)
-    expect(doubled && Seen.before(2, doubled, Seen.byFrame(twice))).toBe(0)
+    expect(doubled && Find.before(2, doubled, Find.byFrame(twice))).toBe(0)
     const two = Array.from({ length: 21 }, (_, frame) => [
       { frame, source: frame, time: frame / 10, placement },
       { frame, source: Math.max(0, frame - 10), time: Math.max(0, frame - 10) / 10, placement },
     ]).flat()
     const late = two.find(({ frame, source }) => frame === 20 && source === 20)
-    expect(late && Seen.before(20, late, Seen.byFrame(two))).toBeCloseTo(1.9)
+    expect(late && Find.before(20, late, Find.byFrame(two))).toBeCloseTo(1.9)
     // A playing the film doesn't draw before the change: none.
     const start = twice.find(({ frame }) => frame === 0)
-    expect(start && Seen.before(0, start, Seen.byFrame(twice))).toBeUndefined()
+    expect(start && Find.before(0, start, Find.byFrame(twice))).toBeUndefined()
     expect(drawn).toBeGreaterThan(20)
   })
 })

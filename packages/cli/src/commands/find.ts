@@ -249,10 +249,13 @@ export const find = Command.make(
       }
       const videoFile = decoded.from.startsWith("file:") ? yield* path.fromFileUrl(new URL(decoded.from)) : decoded.from
       const media = yield* Media.probe(videoFile)
+      // For changes, from the film's start: a change shows against what its playing showed before,
+      // though that's before the frames asked for.
+      const fromFrame = wantChanges ? 0 : startFrame
       const drawn = yield* Monitor.spinning(
-        `finding ${name} over ${endFrame - startFrame} frames`,
+        `finding ${name} over ${endFrame - fromFrame} frames`,
         Effect.forEach(
-          Array.from({ length: endFrame - startFrame }, (_, at) => startFrame + at),
+          Array.from({ length: endFrame - fromFrame }, (_, at) => fromFrame + at),
           (index) =>
             Effect.map(prepared.sceneAt(Composition.FrameIndex.make(index)), (picture) =>
               Svg.layout(picture, prepared.assets.fonts)
@@ -277,7 +280,9 @@ export const find = Command.make(
             : Find.within(laid.box, frameSize)
         return laid.texture === undefined && shows === undefined ? [] : [{ frame, laid, shows }]
       })
-      if (draws.length === 0) return yield* new FootageNotShownError({ footage: name, declared, startFrame, endFrame })
+      if (!draws.some(({ frame }) => frame >= startFrame)) {
+        return yield* new FootageNotShownError({ footage: name, declared, startFrame, endFrame })
+      }
       const looked = yield* regionIn(media, region)
       const found = yield* look(media, looked, {
         changes: wantChanges,
@@ -292,19 +297,7 @@ export const find = Command.make(
         ...(laid.texture === undefined ? {} : { texture: laid.texture.name }),
       }))
       const size = { width: media.width, height: media.height }
-      // The frames of the video the film shows, compared with each other: the film may skip the
-      // frame a change is on, or a change that comes and goes.
-      const sources = [...new Set(shown.map(({ source }) => source))].sort((one, other) => one - other)
-      const skips = sources.length < found.scanned.times.length
-      const compared =
-        wantChanges && skips
-          ? (yield* Monitor.spinning(
-              `comparing the ${sources.length} frames of ${name} the film shows`,
-              Media.scan(media, looked, new Set(sources)),
-            )).steps
-          : found.scanned.steps
-      const scan = Media.scanOf(looked)
-      const between = skips ? Find.shownChanges(compared, found.scanned.times, sources, scan) : found.changes
+      const asked = shown.filter(({ frame }) => frame >= startFrame)
       // Where the model says each shows, kept where the frames as drawn show it.
       const canvas = yield* (yield* Rasterizer.Rasterizer).prepare(prepared.assets)
       const drawnFrames = {
@@ -333,9 +326,14 @@ export const find = Command.make(
       }
       const seenChanges = wantChanges
         ? yield* Monitor.spinning(
-            `checking the film's frames for ${between.length} ${between.length === 1 ? "change" : "changes"}`,
+            `checking the film's frames for ${found.changes.length} ${found.changes.length === 1 ? "change" : "changes"}`,
             Seen.seenChanges(
-              Find.changeCandidates(between, shown, size, Find.areasOf(compared, scan)),
+              Find.changeCandidates(
+                found.changes,
+                shown,
+                size,
+                Find.areasOf(found.scanned.steps, Media.scanOf(looked)),
+              ).map((candidates) => candidates.filter(({ found }) => found.frame >= startFrame)),
               shown,
               drawnFrames,
             ),
@@ -350,7 +348,7 @@ export const find = Command.make(
               `reading "${looking.wanted}" on the film's frames`,
               Effect.flatMap(Ocr.reading(looking.reader, looking.wanted), (read) =>
                 Seen.seenOccurrences(
-                  Find.filmOccurrences(looking.occurrences, shown, size),
+                  Find.filmOccurrences(looking.occurrences, asked, size),
                   looking.wanted,
                   drawnFrames,
                   read,
@@ -360,7 +358,7 @@ export const find = Command.make(
       const occurrences = seenText?.occurrences
       const rate = Find.rateOf(found.scanned.times, media.headerRate)
       const warnings = Find.rateWarnings(rate)
-      const shownFrames = [...new Set(shown.map(({ frame }) => frame))]
+      const shownFrames = [...new Set(asked.map(({ frame }) => frame))]
       const facts = `${name} (${yield* near(videoFile)}), ${media.width}×${media.height}, drawn on ${shownFrames.length} of frames ${startFrame}–${endFrame - 1}`
       const lines = [
         `${shownFile} · ${facts}`,

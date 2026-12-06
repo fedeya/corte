@@ -98,38 +98,6 @@ export const cropScene = (frame: Scene.Frame, box: Find.Box, root: Scene.Group =
     root: Scene.Group({ translate: { x: -box.left, y: -box.top }, children: [root] }),
   })
 
-/**
- * When the playing of the video drawn at `at` last showed a frame from before `first`: followed back
- * a film frame at a time, as the film drew it, at whatever rate it plays, to the last frame it shows
- * one from before; none when the film doesn't draw it that far back. A playing a frame earlier is
- * the one drawn then at the nearest time not past its own: another playing is further back, or ahead.
- */
-export const before = (
-  first: number,
-  at: Find.Shown,
-  byFrame: ReadonlyMap<number, ReadonlyArray<Find.Shown>>,
-): number | undefined => {
-  let current = at
-  for (let frame = at.frame - 1; ; frame--) {
-    const previous = (byFrame.get(frame) ?? [])
-      .filter((drawn) => drawn.texture === at.texture && drawn.time <= current.time + 1e-9)
-      .reduce<Find.Shown | undefined>(
-        (best, drawn) => (best === undefined || drawn.time > best.time ? drawn : best),
-        undefined,
-      )
-    if (previous === undefined) return undefined
-    if (previous.source < first) return previous.time
-    current = previous
-  }
-}
-
-/** The drawings of the video by the film frame they're on. */
-export const byFrame = (shown: ReadonlyArray<Find.Shown>): ReadonlyMap<number, ReadonlyArray<Find.Shown>> => {
-  const frames = new Map<number, Array<Find.Shown>>()
-  for (const drawn of shown) frames.set(drawn.frame, [...(frames.get(drawn.frame) ?? []), drawn])
-  return frames
-}
-
 /** A text's box with room round it, for a reader that finds lines by what's round them. */
 export const roomAround = (box: Find.Box): Find.Box => {
   const room = Math.max(6, (box.bottom - box.top) / 2)
@@ -149,15 +117,14 @@ export const readAt = (found: Find.Box, box: Find.Box) => {
  * may show each, in order, the first whose box differs from itself drawn with that playing of the
  * video taken back to before the change, with the box of what differs. All else drawn the same, only
  * the video's change can differ there: one the film draws something over isn't seen, though what's
- * over it changes too. A change on a texture, or one its playing never showed before, is taken as the
- * model says.
+ * over it changes too. A change on a texture is taken as the model says.
  */
 export const seenChanges = Effect.fnUntraced(function* <E>(
   candidates: ReadonlyArray<ReadonlyArray<Find.ChangeCandidate>>,
   shown: ReadonlyArray<Find.Shown>,
   drawn: Drawn<E>,
 ) {
-  const frames = byFrame(shown)
+  const frames = Find.byFrame(shown)
   const seen: Array<Find.FilmChange> = []
   let count = 0
   const crop = (frame: number, box: Find.Box, back?: { readonly time: number; readonly then: number }) =>
@@ -167,12 +134,14 @@ export const seenChanges = Effect.fnUntraced(function* <E>(
     })
   for (const each of candidates) {
     for (const { found, at } of each) {
-      const box = found.box === undefined ? undefined : pixelBox(found.box, drawn.width, drawn.height)
-      const then = before(found.video.frames[0], at, frames)
-      if (box === undefined || then === undefined) {
+      if (found.box === undefined) {
         seen.push(found)
         break
       }
+      const box = pixelBox(found.box, drawn.width, drawn.height)
+      // Its playing as it was before the change: a candidate always has one, else it shows none.
+      const then = Find.before(found.video.frames[0], at, frames)
+      if (box === undefined || then === undefined) continue
       const earlier = yield* crop(found.frame, box, { time: at.time, then })
       const now = yield* crop(found.frame, box)
       const changed = changedIn(earlier, now)

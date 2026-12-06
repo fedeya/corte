@@ -404,24 +404,6 @@ export const onFrame = (
   return cut.right > cut.left && cut.bottom > cut.top ? rounded(cut) : undefined
 }
 
-/**
- * The changes as a film shows them: between the frames of the video it shows, `shown`, in order,
- * from a scan that compared those frames only. A change on a frame the film skips shows on the
- * next it shows; one that comes and goes between two it shows doesn't. Each change's frames are
- * the video's.
- */
-export const shownChanges = (
-  steps: ReadonlyArray<Step>,
-  times: ReadonlyArray<number>,
-  shown: ReadonlyArray<number>,
-  scan: Scan,
-): ReadonlyArray<Change> =>
-  changesOf(
-    shown.map((frame) => steps[frame] ?? { changed: 0, box: undefined, brightness: 0 }),
-    shown.map((frame) => times[frame] ?? 0),
-    scan,
-  ).map((change) => ({ ...change, frames: [shown[change.frames[0]] ?? 0, shown[change.frames[1]] ?? 0] as const }))
-
 /** What of `box` a frame of `size` holds: none when it lies past the frame's edges. */
 export const within = (box: Box, { width, height }: { readonly width: number; readonly height: number }) => {
   const cut = {
@@ -534,30 +516,84 @@ export const filmOccurrences = (
     }))
   })
 
+/** The drawings of the video by the film frame they're on. */
+export const byFrame = (shown: ReadonlyArray<Shown>): ReadonlyMap<number, ReadonlyArray<Shown>> => {
+  const frames = new Map<number, Array<Shown>>()
+  for (const drawn of shown) frames.set(drawn.frame, [...(frames.get(drawn.frame) ?? []), drawn])
+  return frames
+}
+
 /**
- * The film frames that may show each of the video's changes, by the model of where the film draws
- * it, in order: each that shows a frame of it where what changed so far isn't cropped or clipped
- * away, a frame held over several or another placement of the video included, with where on the
- * frame. `areas` are where each of the video's frames changed. Whether the film draws something
- * over it, the frames as drawn say: see `Seen.seenChanges`.
+ * The same playing of the video on the film's frame before `at`'s: the drawing there, in the same
+ * texture or none, at the nearest time not past `at`'s; another playing is further back, or ahead.
+ * None when that frame doesn't draw it.
+ */
+export const previousOf = (at: Shown, byFrame: ReadonlyMap<number, ReadonlyArray<Shown>>): Shown | undefined =>
+  (byFrame.get(at.frame - 1) ?? [])
+    .filter((drawn) => drawn.texture === at.texture && drawn.time <= at.time + 1e-9)
+    .reduce<Shown | undefined>(
+      (best, drawn) => (best === undefined || drawn.time > best.time ? drawn : best),
+      undefined,
+    )
+
+/**
+ * When the playing of the video drawn at `at` last showed a frame from before `first`: followed back
+ * a film frame at a time, as the film drew it, at whatever rate it plays; none when the film doesn't
+ * draw it that far back, as when it first shows the video already past `first`.
+ */
+export const before = (
+  first: number,
+  at: Shown,
+  byFrame: ReadonlyMap<number, ReadonlyArray<Shown>>,
+): number | undefined => {
+  for (let previous = previousOf(at, byFrame); previous !== undefined; previous = previousOf(previous, byFrame)) {
+    if (previous.source < first) return previous.time
+  }
+  return undefined
+}
+
+/**
+ * The film frames that may show each of the video's changes, in order, by the model: for each
+ * playing of the video that showed it before the change, the frames it shows the change on, from the
+ * first, which may be past it, where the film skips the frames it's on, to the change's last frame or
+ * that first one, if later; with where on the frame. A playing the film first shows already past the
+ * change shows none. `areas` are where each of the video's frames changed. Whether it shows, a flash
+ * between two frames the film shows or something the film draws over, the frames as drawn say: see
+ * `Seen.seenChanges`.
  */
 export const changeCandidates = (
   changes: ReadonlyArray<Change>,
   shown: ReadonlyArray<Shown>,
   size: { readonly width: number; readonly height: number },
   areas: ReadonlyArray<Box | undefined>,
-): ReadonlyArray<ReadonlyArray<ChangeCandidate>> =>
-  changes.map((change) => {
+): ReadonlyArray<ReadonlyArray<ChangeCandidate>> => {
+  const frames = byFrame(shown)
+  const inOrder = [...shown].sort((one, other) => one.frame - other.frame)
+  // Each drawing's playing: the one on the frame before, followed, or a new one.
+  const playing = new Map<Shown, number>()
+  for (const at of inOrder) {
+    const previous = previousOf(at, frames)
+    playing.set(at, (previous === undefined ? undefined : playing.get(previous)) ?? playing.size)
+  }
+  return changes.map((change) => {
+    const [first, last] = change.frames
     // What changed by each of its frames: a change that moves shows where its part so far is seen.
     const sofar: Array<Box> = []
-    for (let frame = change.frames[0]; frame <= change.frames[1]; frame++) {
+    for (let frame = first; frame <= last; frame++) {
       const area = areas[frame]
-      const before = sofar.at(-1)
-      sofar.push(area === undefined ? (before ?? change.box) : before === undefined ? area : union(before, area))
+      const earlier = sofar.at(-1)
+      sofar.push(area === undefined ? (earlier ?? change.box) : earlier === undefined ? area : union(earlier, area))
     }
-    return shown.flatMap((at) => {
-      if (at.source < change.frames[0] || at.source > change.frames[1]) return []
-      const changed = sofar[at.source - change.frames[0]] ?? change.box
+    // How far each playing's frames may show it from: the change's last frame, or the first it shows.
+    const reach = new Map<number, number>()
+    for (const at of inOrder) {
+      const which = playing.get(at) ?? 0
+      if (at.source >= first && !reach.has(which)) reach.set(which, Math.max(last, at.source))
+    }
+    return inOrder.flatMap((at) => {
+      if (at.source < first || at.source > (reach.get(playing.get(at) ?? 0) ?? last)) return []
+      if (before(first, at, frames) === undefined) return []
+      const changed = sofar[Math.min(at.source, last) - first] ?? change.box
       const box = at.placement === undefined ? undefined : onFrame(changed, size, at.placement)
       if (at.placement !== undefined && box === undefined) return []
       const found: FilmChange = {
@@ -569,6 +605,7 @@ export const changeCandidates = (
       return [{ found, at }]
     })
   })
+}
 
 /** A film frame that may show a change, by the model: where, and the drawing of the video it's on. */
 export interface ChangeCandidate {

@@ -166,6 +166,17 @@ describe("corte find", () => {
           "0:30",
         ])
         expect(before.answer).toMatchObject({ ok: true, changes: [] })
+        // One that starts on the second: shown there, against the frame before, out of the range.
+        const onIt = yield* corte(folder, [
+          "find",
+          "Film.ts",
+          "--footage",
+          "Recording",
+          "--changes",
+          "--range",
+          "70:80",
+        ])
+        expect(onIt.answer).toMatchObject({ ok: true, changes: [{ frame: 70, box: halvedSecond }] })
         // A card the film draws over where the second change shows hides it: the frames as drawn say so.
         yield* fs.writeFileString(
           `${folder}/Film.ts`,
@@ -180,6 +191,17 @@ describe("corte find", () => {
         const covered = yield* corte(folder, ["find", "Film.ts", "--footage", "Recording", "--changes"])
         expect(covered.answer).toMatchObject({ ok: true, changes: [{ frame: 31, box: halved }] })
         expect(covered.answer).toHaveProperty("changes.length", 1)
+        // Looked for from the frame it's on, it's still checked against the frame before: hidden.
+        const fromIt = yield* corte(folder, [
+          "find",
+          "Film.ts",
+          "--footage",
+          "Recording",
+          "--changes",
+          "--range",
+          "70:80",
+        ])
+        expect(fromIt.answer).toMatchObject({ ok: true, changes: [] })
         // Drawn past the frame's right edge, from x = 400: the first change shows, at its place moved
         // by 300; the second, at 500, would be past the edge, and doesn't.
         yield* fs.writeFileString(`${folder}/Film.ts`, film.replace("x: 100, y: 50", "x: 400, y: 50"))
@@ -376,7 +398,8 @@ describe("corte find", () => {
       const through = yield* corte(folder, ["find", "Film.ts", "--footage", "Recording", "--changes"])
       expect(through.answer).toMatchObject({
         ok: true,
-        changes: [{ frame: 1, box: { left: 120, top: 70, right: 150, bottom: 85 }, video: { frames: [2, 2] } }],
+        // On the film's frame 1, which shows the video's 2; the change is the video's frame 1.
+        changes: [{ frame: 1, box: { left: 120, top: 70, right: 150, bottom: 85 }, video: { frames: [1, 1] } }],
       })
     }).pipe(Effect.scoped, Effect.provide(services)),
   )

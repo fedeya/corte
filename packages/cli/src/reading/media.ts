@@ -133,9 +133,8 @@ export interface Scanned {
  * Every frame of `region` of the video, in the order the file has it, each at its own time: how
  * each differs from the last frame that changed, or the first, so a fade too slow to tell from one
  * frame to the next still changes once it adds up. Never more than two frames held at once.
- * With `compared`, only those frames are compared, with each other: the others step by nothing.
  */
-export const scan = Effect.fn("Media.scan")(function* (media: Media, region: Find.Box, compared?: ReadonlySet<number>) {
+export const scan = Effect.fn("Media.scan")(function* (media: Media, region: Find.Box) {
   const spawner = yield* ChildProcessSpawner.ChildProcessSpawner
   const { width, height } = scanOf(region)
   const size = width * height
@@ -180,13 +179,12 @@ export const scan = Effect.fn("Media.scan")(function* (media: Media, region: Fin
       filled += part
       offset += part
       if (filled === size) {
-        const skipped = compared !== undefined && !compared.has(steps.length)
         const step =
-          reference === undefined || skipped
+          reference === undefined
             ? { changed: 0, box: undefined, brightness: Find.brightnessOf(current) }
             : Find.step(reference, current, width)
         steps.push(step)
-        if (!skipped && (reference === undefined || step.changed >= Find.fewestPixels)) {
+        if (reference === undefined || step.changed >= Find.fewestPixels) {
           reference = current
           current = new Uint8Array(size)
         }
