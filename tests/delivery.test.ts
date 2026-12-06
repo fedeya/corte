@@ -185,6 +185,8 @@ it.effect(
         clean: Sound.play(sine("clean", 0.1)),
         hot: Sound.play(sine("hot", 10)),
         faint: Sound.play(sine("faint", 0.001)),
+        // Half a second, then silence: turned down, its quiet edges fall under the gate.
+        brief: Sound.play(sine("brief", 0.1, 0.5)),
         hits: Effect.gen(function* () {
           yield* Sound.play(sine("hum", 0.03))
           yield* at(2)
@@ -193,7 +195,7 @@ it.effect(
       }
       for (const [name, play] of Object.entries(mixes)) {
         const prepared = yield* prepare(movie(play), undefined)
-        for (const loudness of [-6, -14, -23, -40]) {
+        for (const loudness of [-6, -14, -23, -40, -69]) {
           const heard = yield* Movie.listen(prepared, { loudness })
           const short = heard.warnings.some(({ message }) => message.startsWith(`Delivered at ${loudness} LUFS`))
           const landed = Math.abs(heard.loudness - loudness) < 0.1
@@ -202,7 +204,7 @@ it.effect(
         }
       }
     }).pipe(Effect.provide(services)),
-  // Sixteen deliveries, each a few mixes.
+  // Twenty-five deliveries, each a few mixes.
   60_000,
 )
 
