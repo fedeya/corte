@@ -153,10 +153,12 @@ it.effect("says how far the limiter pulls a span down as it comes back from a hi
 it.effect("turns a mix held hard by the limiter down to its loudness, and not past it into silence", () =>
   Effect.gen(function* () {
     // A sine at +20 dBFS, which the limiter holds at its ceiling: brought to -23, it's turned down
-    // about 43 dB, where the limiter no longer touches it.
+    // about 43 dB, and to -6 about 26, where the limiter no longer touches it.
     const prepared = yield* prepare(movie(Sound.play(sine("hot", 10))), undefined)
-    const heard = yield* Movie.listen(prepared, { loudness: -23 })
-    expect(heard.loudness).toBeCloseTo(-23, 1)
+    for (const loudness of [-23, -6]) {
+      const heard = yield* Movie.listen(prepared, { loudness })
+      expect(heard.loudness).toBeCloseTo(loudness, 1)
+    }
   }).pipe(Effect.provide(services)),
 )
 
@@ -172,6 +174,36 @@ it.effect("delivers silence, and a mix too quiet for BS.1770 to measure, as they
     expect(heard.loudness).toBe(Number.NEGATIVE_INFINITY)
     expect(heard.truePeak).toBeCloseTo(-100, 0)
   }).pipe(Effect.provide(services)),
+)
+
+it.effect(
+  "lands every mix on its loudness, or under it at the limit with a warning, never over",
+  () =>
+    Effect.gen(function* () {
+      const hit = tone(1000, 0.5, 0.005)
+      const mixes = {
+        clean: Sound.play(sine("clean", 0.1)),
+        hot: Sound.play(sine("hot", 10)),
+        faint: Sound.play(sine("faint", 0.001)),
+        hits: Effect.gen(function* () {
+          yield* Sound.play(sine("hum", 0.03))
+          yield* at(2)
+          yield* Sound.play(Sound.fromSamples("hit", { sampleRate: 48_000, channels: [hit, hit] }))
+        }),
+      }
+      for (const [name, play] of Object.entries(mixes)) {
+        const prepared = yield* prepare(movie(play), undefined)
+        for (const loudness of [-6, -14, -23, -40]) {
+          const heard = yield* Movie.listen(prepared, { loudness })
+          const short = heard.warnings.some(({ message }) => message.startsWith(`Delivered at ${loudness} LUFS`))
+          const landed = Math.abs(heard.loudness - loudness) < 0.1
+          expect({ name, loudness, over: heard.loudness > loudness + 0.1 }).toEqual({ name, loudness, over: false })
+          expect({ name, loudness, landed: landed || short }).toEqual({ name, loudness, landed: true })
+        }
+      }
+    }).pipe(Effect.provide(services)),
+  // Sixteen deliveries, each a few mixes.
+  60_000,
 )
 
 it.effect("measures the whole film: a span gets the film's gain, and sounds as it does in the film", () =>

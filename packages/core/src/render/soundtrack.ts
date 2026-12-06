@@ -153,6 +153,8 @@ export interface Stems {
   readonly peak: number
   /** How far the limiter pulls what's given back down at most, in dB: its release from a peak before it included. */
   readonly pulled: number
+  /** The whole film's integrated loudness before the limiter, in LUFS, when the mix was asked to measure it. */
+  readonly unlimited?: number | undefined
 }
 
 // A clip as its filters take it: one channel 3 dB down, as the middle of the constant-power pan law
@@ -735,6 +737,7 @@ const run = (
   },
   apart: boolean,
   delivery: number,
+  metered = false,
 ): Stems => {
   const { samplesAt, totalSamples } = extent(video, window)
   // What's given back: the part of the film the window is, or all of it.
@@ -857,6 +860,7 @@ const run = (
       each(other, start, count)
     }
   }
+  const meter = metered ? Meter.metering() : undefined
   const limit = limiting(
     sampleRate,
     ceiling,
@@ -884,10 +888,18 @@ const run = (
   beforeMaster((sum, start, count) => {
     throughStrip(sum, start, count, master, masterWets)
     scaled(sum, count, delivery)
+    meter?.push(sum, count)
     limit.push(sum, count)
   }, apart)
   limit.finish()
-  return { audio, voice, under, peak: limit.loudest(), pulled: -20 * Math.log10(limit.deepest()) }
+  return {
+    audio,
+    voice,
+    under,
+    peak: limit.loudest(),
+    pulled: -20 * Math.log10(limit.deepest()),
+    unlimited: meter?.integrated(),
+  }
 }
 
 /** What's mixed, for how long, and how loud it's delivered. */
@@ -902,15 +914,22 @@ export interface MixOptions {
 
 // How close to its loudness a delivered mix is brought, and in how many mixes at most. It's measured
 // over the whole film, whatever part of it is given back, so a scene sounds as it does in the film.
-// Before the limiter, a mix's loudness follows its gain decibel for decibel; the limiter takes back
-// some of what reaches its ceiling, so each mix after the first is turned by how far the last two
-// fell short, as far as their loudness moved for their gain: three mixes for most films. It's turned
-// up no further than where the limiter would pull its peaks down `squashing` dB, and stays short of its
-// loudness there. The limiter hears a peak between samples only once it's over the ceiling, so each
-// mix may find one the last didn't: the most it may be turned up is the least any mix has found.
+// Before the limiter, a mix's loudness follows its gain decibel for decibel, and the limiter only ever
+// takes loudness away: turned to where it measures its loudness before the limiter, a mix measures
+// that or less, and turned up by d dB it gets at most d louder. So every pass after the first lands
+// on one side of the loudness or on it, and once a pass has landed on each side the next is worked
+// out between them, closing in. It's turned up no further than where the limiter would pull its
+// peaks down `squashing` dB, and stays short of its loudness there. The limiter hears a peak between
+// samples only once it's over the ceiling, so each pass may find one the last didn't: the most it may
+// be turned up is the least any pass has found.
 const tolerance = 0.05
-const passes = 6
+const passes = 8
 const ceilingDb = 20 * Math.log10(ceiling.ceiling)
+
+interface Pass {
+  readonly gain: number
+  readonly measured: number
+}
 
 const delivered = (options: MixOptions, apart: boolean): Stems => {
   const { loudness, window, video } = options
@@ -919,46 +938,61 @@ const delivered = (options: MixOptions, apart: boolean): Stems => {
     window === undefined
       ? options
       : { ...options, video: { ...video, durationInFrames: window.totalFrames }, window: undefined }
-  // Each pass mixes the whole film and keeps only how loud it came out and the peak the limiter heard,
-  // so no more than one film's mix is held at once.
+  // Each pass mixes the whole film and keeps only how loud it came out, before the limiter too, and
+  // the peak the limiter heard, so no more than one film's mix is held at once.
   const pass = (gain: number) => {
-    const stems = run(whole, false, 10 ** (gain / 20))
-    return { gain, measured: Meter.integrated(stems.audio.map(Meter.kWeighted)), peak: stems.peak, stems }
+    const stems = run(whole, false, 10 ** (gain / 20), true)
+    return { gain, measured: Meter.integrated(stems.audio.map(Meter.kWeighted)), stems }
   }
   // The most a mix turned by `gain` dB may be turned, by the peak the limiter heard in it: none further
   // up when it's squashed already.
-  const mostFor = (gain: number, peak: number) =>
-    peak > 0 ? gain + ceilingDb + Meter.squashing - 20 * Math.log10(peak) : Number.POSITIVE_INFINITY
+  const mostFor = ({ gain, stems }: ReturnType<typeof pass>) =>
+    stems.peak > 0 ? gain + ceilingDb + Meter.squashing - 20 * Math.log10(stems.peak) : Number.POSITIVE_INFINITY
   let last = pass(0)
   // Silence, or a mix too quiet for BS.1770 to measure at all, is delivered as it's mixed.
   if (!Number.isFinite(last.measured)) {
     return window === undefined && !apart ? last.stems : run(options, apart, 1)
   }
-  let most = Math.max(0, mostFor(0, last.peak))
-  // How far its loudness moves for a decibel of gain, and what each pass came out as.
+  let most = Math.max(0, mostFor(last))
+  // Where it would measure its loudness before the limiter: there or further up.
+  const linear = loudness - (last.stems.unlimited ?? last.measured)
+  // The nearest passes under and over its loudness, and what each came out as.
+  let under: Pass | undefined
+  let over: Pass | undefined
+  const tried: Array<Pass> = []
+  const keep = ({ gain, measured }: Pass) => {
+    tried.push({ gain, measured })
+    if (measured < loudness && (under === undefined || gain > under.gain)) under = { gain, measured }
+    if (measured > loudness && (over === undefined || gain < over.gain)) over = { gain, measured }
+  }
+  keep(last)
+  // How far its loudness moved for a decibel of gain on the last turn up: turned up by as much again,
+  // it lands near its loudness, and if past it, the next pass closes in between.
   let slope = 1
-  const tried: Array<{ readonly gain: number; readonly measured: number }> = [
-    { gain: last.gain, measured: last.measured },
-  ]
   for (let count = 1; count < passes; count++) {
-    const { gain, measured } = last
-    if (Math.abs(loudness - measured) < tolerance && gain <= most) break
-    // Turned down, a mix gets quieter by as much as it's turned at most, and by less while the limiter
-    // was holding it: turned down by how far it's over, it lands on its loudness or still over it, so
-    // it never falls past it into silence. Turned up, by how far it moved for the last turn.
-    const next = Math.min(most, gain + (loudness - measured) / (measured > loudness ? 1 : slope))
-    if (Math.abs(next - gain) < 0.01) break
+    if (Math.abs(loudness - last.measured) < tolerance && last.gain <= most) break
+    const wanted =
+      under !== undefined && over !== undefined
+        ? between(under, over, loudness)
+        : over !== undefined
+          ? Math.min(over.gain, linear)
+          : last.gain + (loudness - last.measured) / slope
+    const next = Math.min(most, wanted)
+    if (Math.abs(next - last.gain) < 0.005) break
+    const before = last
     last = pass(next)
-    slope = Math.min(1, Math.max(0.25, (last.measured - measured) / (next - gain)))
-    most = Math.min(most, Math.max(0, mostFor(next, last.peak)))
-    tried.push({ gain: last.gain, measured: last.measured })
+    if (next > before.gain) {
+      slope = Math.min(1, Math.max(0.25, (last.measured - before.measured) / (next - before.gain)))
+    }
+    most = Math.min(most, Math.max(0, mostFor(last)))
+    keep(last)
   }
   // The pass nearest its loudness among those its peaks let be: if a later pass found them louder than
   // the one it would be, one more, turned only as far as they let it.
   const fits = tried.filter(({ gain, measured }) => gain <= most + 0.01 && Number.isFinite(measured))
   if (last.gain > most + 0.01) {
     last = pass(most)
-    fits.push(last)
+    fits.push({ gain: last.gain, measured: last.measured })
   }
   const best = fits.reduce((nearest, each) =>
     Math.abs(loudness - each.measured) < Math.abs(loudness - nearest.measured) ? each : nearest,
@@ -966,6 +1000,16 @@ const delivered = (options: MixOptions, apart: boolean): Stems => {
   return window === undefined && !apart && best.gain === last.gain
     ? last.stems
     : run(options, apart, 10 ** (best.gain / 20))
+}
+
+// A gain between a pass under its loudness and one over it: where the line through them meets it,
+// or halfway when that's at either end or can't be drawn.
+const between = (under: Pass, over: Pass, loudness: number) => {
+  const reached = Number.isFinite(under.measured)
+    ? under.gain + ((loudness - under.measured) * (over.gain - under.gain)) / (over.measured - under.measured)
+    : Number.NaN
+  const room = (over.gain - under.gain) / 10
+  return reached > under.gain + room && reached < over.gain - room ? reached : (under.gain + over.gain) / 2
 }
 
 /**
