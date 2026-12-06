@@ -32,67 +32,78 @@ const Clapper = (h: Video.H, frame: number) => {
     Array.from({ length: 7 }, (_, index) =>
       h.path.d(`M ${index * 140 - 20} ${y} l 70 0 l 60 70 l -70 0 Z`).style({ fill: "#F2F2F2" }),
     )
-  const line = (y: number, label: string, value: string) =>
+  const line = (label: string, value: string) =>
     h.label
-      .geometry({ at: { x: 70, y: y }, anchor: { y: "baseline" } })
       .style({ fontSize: 46, fill: "#EDEDED", font: Fell })
       .children(label, h.span.style({ fill: "#FFFFFF", fontSize: 64, font: FellItalic }).children(`  ${value}`))
-  return h.group(
-    h.rect.style({ fill: "#0A0A0A" }).geometry(full),
-    h.rect
-      .style({
-        fill: Scene.Gradient.Radial({
-          center: { x: 960, y: 520 },
-          radius: 900,
-          stops: [
-            { offset: 0, color: "#3A3A3A" },
-            { offset: 1, color: "#0A0A0A" },
-          ],
-        }),
-      })
-      .geometry(full),
+  const rule = (geometry: { readonly width: number | "fill"; readonly height: number | "fill" }) =>
+    h.rect.geometry(geometry).style({ fill: "#BDBDBD" })
+  const bar = (rotation = 0) =>
     h.group
-      .geometry({ at: { x: 510, y: 250 + knock } })
-      .style({ transform: { origin: { x: 0, y: 0 }, rotation: knock * 0.15 } })
-      .children(
-        h.rect
-          .geometry({ at: { x: 0, y: 70 }, width: 900, height: 560 })
-          .style({ fill: "#1C1C1C", stroke: { color: "#D8D8D8", width: 4 }, radius: 10 }),
-        h.rect.geometry({ at: { x: 0, y: 0 }, width: 900, height: 70 }).style({ fill: "#111111" }),
-        h.group.style({ clip: { x: 0, y: 0, width: 900, height: 70 } }).children(...stripes(0)),
-        h.group
-          .style({ transform: { rotation: angle, origin: { x: 0, y: 0 } } })
-          .children(
-            h.rect.geometry({ at: { x: 0, y: -72 }, width: 900, height: 70 }).style({ fill: "#111111" }),
-            h.group.style({ clip: { x: 0, y: -72, width: 900, height: 70 } }).children(...stripes(-72)),
-          ),
-        h.label
-          .geometry({ at: { x: 450, y: 210 }, anchor: { x: "center", y: "baseline" } })
-          .style({ fontSize: 92, fill: "#FFFFFF", font: Fell, letterSpacing: 18, textAlign: "center" })
-          .children("CUADRO"),
-        h.rect.geometry({ at: { x: 40, y: 250 }, width: 820, height: 3 }).style({ fill: "#BDBDBD" }),
-        line(340, "SCENE", "1878"),
-        line(430, "TAKE", "1"),
-        line(520, "DIRECTOR", "corte"),
-        h.rect.geometry({ at: { x: 450, y: 250 }, width: 3, height: 360 }).style({ fill: "#BDBDBD" }),
-        h.label
-          .geometry({ at: { x: 500, y: 340 }, anchor: { y: "baseline" } })
-          .style({ fontSize: 40, fill: "#EDEDED", font: Fell })
-          .children("ROLL"),
-        h.label
-          .geometry({ at: { x: 500, y: 430 }, anchor: { y: "baseline" } })
-          .style({ fontSize: 40, fill: "#EDEDED", font: Fell })
-          .children("FPS"),
-        h.label
-          .geometry({ at: { x: 660, y: 430 }, anchor: { y: "baseline" } })
-          .style({ fontSize: 64, fill: "#FFFFFF", font: FellItalic })
-          .children("30"),
-        h.label
-          .geometry({ at: { x: 660, y: 340 }, anchor: { y: "baseline" } })
-          .style({ fontSize: 64, fill: "#FFFFFF", font: FellItalic })
-          .children("A"),
-      ),
-  )
+      .geometry({ width: "fill", height: 70 })
+      .style({ fill: "#111111", clip: "box", transform: { rotation, origin: { x: "start", y: "end" } } })
+      .children(...stripes(0))
+  return h.group
+    .geometry(full)
+    .style({
+      fill: Scene.Gradient.Radial({
+        center: { x: "50%", y: "48%" },
+        radius: 900,
+        stops: [
+          { offset: 0, color: "#3A3A3A" },
+          { offset: 1, color: "#0A0A0A" },
+        ],
+      }),
+    })
+    .children(
+      // The board knocks when the stick lands, and turns about its top corner.
+      h.group
+        .geometry({ align: "center", width: 900 })
+        .column({ gap: 2 })
+        .style({ translate: { x: 0, y: knock }, transform: { origin: "start", rotation: knock * 0.15 } })
+        .children(
+          // The stick, hinged on its foot's left end, over the bar.
+          bar(angle),
+          bar(),
+          h.group
+            .geometry({ width: "fill", height: 560 })
+            .column({ align: "center", gap: 30, padding: { x: 40, top: 62, bottom: 20 } })
+            .style({ fill: "#1C1C1C", stroke: { color: "#D8D8D8", width: 4 }, radius: 10 })
+            .children(
+              h.label.style({ fontSize: 92, fill: "#FFFFFF", font: Fell, letterSpacing: 18 }).children("CUADRO"),
+              h.group
+                .geometry({ width: "fill", height: "fill" })
+                .column({ gap: 0 })
+                .children(
+                  rule({ width: "fill", height: 3 }),
+                  h.group
+                    .geometry({ width: "fill", height: "fill" })
+                    .row({ gap: 47 })
+                    .children(
+                      h.group
+                        .geometry({ width: 363 })
+                        .column({ gap: 12, padding: { left: 30, top: 18 } })
+                        .children(line("SCENE", "1878"), line("TAKE", "1"), line("DIRECTOR", "corte")),
+                      rule({ width: 3, height: "fill" }),
+                      h.group
+                        .geometry({ width: "fill" })
+                        .grid({
+                          columns: ["auto", "auto"],
+                          gap: 12,
+                          align: { x: "start", y: "end" },
+                          padding: { top: 18 },
+                        })
+                        .children(
+                          h.label.style({ fontSize: 40, fill: "#EDEDED", font: Fell }).children("ROLL"),
+                          h.label.style({ fontSize: 64, fill: "#FFFFFF", font: FellItalic }).children("A"),
+                          h.label.style({ fontSize: 40, fill: "#EDEDED", font: Fell }).children("FPS"),
+                          h.label.style({ fontSize: 64, fill: "#FFFFFF", font: FellItalic }).children("30"),
+                        ),
+                    ),
+                ),
+            ),
+        ),
+    )
 }
 
 const keyword = "#C792EA"
@@ -121,7 +132,7 @@ const gallopCode: ReadonlyArray<Token> = [
 const photo = (frame: number) => Math.floor(Math.max(0, frame) / 2) % 11
 
 export const Horse: Part = (h, _, ctx) =>
-  h.group(
+  h.group.geometry(full).children(
     Video.during(h, { key: "slate", durationInFrames: 22 }, ({ frame }) => Clapper(h, frame)),
     Video.during(h, { key: "gallop", from: 22 }, (now) => Gallop(h, now, ctx)),
   )
@@ -147,7 +158,7 @@ const Gallop = (h: Video.H, now: Video.Now, ctx: Ctx) => {
   const running = f - 120
   const video = clamp01(running / 6)
   const lamp = clamp01(f / 5)
-  return h.group(
+  return h.group.geometry(full).children(
     h.rect.style({ fill: "#000000" }).geometry(full),
     Film(
       h,
@@ -175,40 +186,45 @@ const Gallop = (h: Video.H, now: Video.Now, ctx: Ctx) => {
     Video.during(h, { key: "code", from: 154 }, (now) => {
       const panelIn = Animation.spring({ frame: now.frame, fps: now.fps, damping: 16 })
       const code = Math.max(0, (now.frame - 6) * 1.6)
-      const shown = gallopCode
-        .flatMap(([text]) => [text])
-        .join("")
-        .slice(0, Math.floor(code))
       const done = code >= length(gallopCode)
-      const caret = Video.textWidth(ctx.fonts, shown, 40, Mono)
       return h.group
-        .geometry({ at: { x: 0, y: 80 * (1 - panelIn) } })
-        .style({ opacity: clamp01(panelIn * 1.5), shadow: { x: 0, y: 18, blur: 30, color: "#000000", opacity: 0.6 } })
+        .geometry(full)
+        .overlap({ padding: { left: 96, bottom: 164 }, align: { x: "start", y: "end" } })
+        .style({
+          opacity: clamp01(panelIn * 1.5),
+          translate: { x: 0, y: 80 * (1 - panelIn) },
+          shadow: { x: 0, y: 18, blur: 30, color: "#000000", opacity: 0.6 },
+        })
         .children(
-          h.rect
-            .geometry({ at: { x: 96, y: 720 }, width: 1290, height: done ? 196 : 120 })
-            .style({ fill: "#0E0C16", opacity: 0.92, stroke: { color: "#3A3550", width: 2 }, radius: 22 }),
-          h.label
-            .geometry({ at: { x: 132, y: 794 }, anchor: { y: "baseline" } })
-            .style({ fontSize: 40, fill: plain, font: Mono })
-            .children(...Typed(h, gallopCode, code)),
-          h.rect
-            .geometry({ at: { x: 134 + caret, y: 758 }, width: 4, height: 46 })
-            .style({
-              fill: "#DCFF47",
-              opacity: done && Math.floor(Moment.toFrame(now.at, now.fps) / 8) % 2 === 0 ? 0 : 1,
-            }),
-          ...(done
-            ? [
-                h.label
-                  .geometry({ at: { x: 132, y: 870 }, anchor: { y: "baseline" } })
-                  .style({ fontSize: 34, fill: muted, font: Mono })
-                  .children(
-                    `// frame ${String(Moment.toFrame(now.at, now.fps)).padStart(3, "0")}  →  `,
-                    h.span.style({ fill: "#DCFF47" }).children(`photos[${photo(running)}]`),
-                  ),
-              ]
-            : []),
+          h.group.geometry({ width: 1290 }).children(
+            h.rect
+              .geometry(full)
+              .style({ fill: "#0E0C16", opacity: 0.92, stroke: { color: "#3A3550", width: 2 }, radius: 22 }),
+            h.group.column({ gap: 22, padding: { x: 36, y: 34 } }).children(
+              // The caret stands after what's typed, and blinks once it's all there.
+              h.group
+                .row({ gap: 2, align: "center" })
+                .children(
+                  h.label.style({ fontSize: 40, fill: plain, font: Mono }).children(...Typed(h, gallopCode, code)),
+                  h.rect
+                    .geometry({ width: 4, height: 46 })
+                    .style({
+                      fill: "#DCFF47",
+                      opacity: done && Math.floor(Moment.toFrame(now.at, now.fps) / 8) % 2 === 0 ? 0 : 1,
+                    }),
+                ),
+              ...(done
+                ? [
+                    h.label
+                      .style({ fontSize: 34, fill: muted, font: Mono })
+                      .children(
+                        `// frame ${String(Moment.toFrame(now.at, now.fps)).padStart(3, "0")}  →  `,
+                        h.span.style({ fill: "#DCFF47" }).children(`photos[${photo(running)}]`),
+                      ),
+                  ]
+                : []),
+            ),
+          ),
         )
     }),
   )
@@ -272,7 +288,7 @@ const Marker = (h: Video.H, center: { x: number; y: number }, radius: { x: numbe
 }
 
 export const Jam: Part = (h, { frame }, ctx) => {
-  const push = { scale: 1.02 + (0.05 * frame) / 300, origin: { x: 960, y: 560 } }
+  const push = { scale: 1.02 + (0.05 * frame) / 300, origin: { x: "50%", y: "52%" } } as const
   const before = frame < resumeAt
   const street = h.image
     .source(before ? Street : Hearse)
@@ -282,15 +298,22 @@ export const Jam: Part = (h, { frame }, ctx) => {
   const slipping = frame >= jamAt && frame < burnAt
   const roll = slipping ? ((frame - jamAt) * 97) % (height + 46) : 0
   const shake = frame >= jamAt && frame < resumeAt ? 9 * Animation.noise(frame * 1.7, 5) : 0
-  const picture = slipping
-    ? h.group
-        .geometry({ at: { x: shake, y: roll } })
-        .children(
-          street,
-          h.rect.geometry({ at: { x: 0, y: -46 }, width, height: 46 }).style({ fill: "#050403" }),
-          h.group.geometry({ at: { x: 0, y: -height - 46 } }).children(street),
-        )
-    : h.group.geometry({ at: { x: shake, y: 0 } }).children(street)
+  // Slipping, the frame before it shows above it, past the line between them.
+  const picture = h.group
+    .geometry(full)
+    .style({ translate: { x: shake, y: roll } })
+    .children(
+      street,
+      ...(slipping
+        ? [
+            h.rect.geometry({ at: { x: 0, y: -46 }, width: "fill", height: 46 }).style({ fill: "#050403" }),
+            h.group
+              .geometry(full)
+              .style({ translate: { x: 0, y: -height - 46 } })
+              .children(street),
+          ]
+        : []),
+    )
   const burning = frame >= burnAt && frame < resumeAt
   const dark = frame >= resumeAt - 6 && frame < resumeAt
   const hearse = { x: 770, y: 600 }
@@ -300,7 +323,7 @@ export const Jam: Part = (h, { frame }, ctx) => {
   const cut = Animation.progress(frame, 262, 16, "easeOut")
   const travel = Animation.progress(frame, 268, 30, "easeIn")
   const diagonal = (Math.atan2(-height, width) * 180) / Math.PI
-  return h.group(
+  return h.group.geometry(full).children(
     h.rect.style({ fill: "#000000" }).geometry(full),
     ...(dark
       ? []
@@ -309,7 +332,7 @@ export const Jam: Part = (h, { frame }, ctx) => {
             h,
             frame,
             { sepia: 0.75, grain: 0.2, flicker: frame >= resumeAt && frame < resumeAt + 10 ? 3 : 1 },
-            h.group.style({ transform: push }).children(picture),
+            h.group.geometry(full).style({ transform: push }).children(picture),
             ...(burning
               ? [
                   h.pixels
@@ -332,45 +355,52 @@ export const Jam: Part = (h, { frame }, ctx) => {
     ...(frame < 40 || frame >= jamAt
       ? []
       : [
-          h.label
-            .geometry({ at: { x: 64, y: 196 }, anchor: { y: "baseline" } })
-            .style({
-              fontSize: 34,
-              fill: cream,
-              font: FellItalic,
-              opacity: Animation.progress(frame, 40, 10, "easeOut"),
-            })
-            .children("Georges Méliès, Paris"),
+          // Under the year in its corner.
+          h.group
+            .overlap({ padding: { left: 64, top: 166 } })
+            .children(
+              h.label
+                .style({
+                  fontSize: 34,
+                  fill: cream,
+                  font: FellItalic,
+                  opacity: Animation.progress(frame, 40, 10, "easeOut"),
+                })
+                .children("Georges Méliès, Paris"),
+            ),
         ]),
     // Over the print, in today's red marker: what changed in the cut.
     ...(frame < 176
       ? []
       : [
-          h.group.style({ transform: push }).children(
-            Marker(h, hearse, { x: 430, y: 300 }, circled),
-            ...(frame < 194
-              ? []
-              : [
-                  h.group
-                    .geometry({ at: { x: 1180, y: 300 } })
-                    .style({ transform: { origin: { x: 0, y: 0 }, rotation: -6, scale: label } })
-                    .children(
-                      h.path
-                        .d("M -40 60 Q -90 110 -150 150")
-                        .style({ stroke: { color: "#FF2D2D", width: 9, cap: "round" } }),
-                      h.path
-                        .d("M -150 150 l 18 -40 M -150 150 l 42 -8")
-                        .style({ stroke: { color: "#FF2D2D", width: 9, cap: "round" } }),
-                      h.group
-                        .geometry({ at: { x: -22, y: 40 }, anchor: { y: "baseline" } })
-                        .overlap({ padding: { x: 22, y: 10 } })
-                        .style({ fill: "#FF2D2D", radius: 8 })
-                        .children(
-                          h.label.style({ fontSize: 64, fill: "#FFFFFF", font: Black }).children("THIS WAS A BUS"),
-                        ),
-                    ),
-                ]),
-          ),
+          h.group
+            .geometry(full)
+            .style({ transform: push })
+            .children(
+              Marker(h, hearse, { x: 430, y: 300 }, circled),
+              ...(frame < 194
+                ? []
+                : [
+                    h.group
+                      .geometry({ at: { x: 1180, y: 300 } })
+                      .style({ transform: { origin: { x: 0, y: 0 }, rotation: -6, scale: label } })
+                      .children(
+                        h.path
+                          .d("M -40 60 Q -90 110 -150 150")
+                          .style({ stroke: { color: "#FF2D2D", width: 9, cap: "round" } }),
+                        h.path
+                          .d("M -150 150 l 18 -40 M -150 150 l 42 -8")
+                          .style({ stroke: { color: "#FF2D2D", width: 9, cap: "round" } }),
+                        h.group
+                          .geometry({ at: { x: -22, y: 40 }, anchor: { y: "baseline" } })
+                          .overlap({ padding: { x: 22, y: 10 } })
+                          .style({ fill: "#FF2D2D", radius: 8 })
+                          .children(
+                            h.label.style({ fontSize: 64, fill: "#FFFFFF", font: Black }).children("THIS WAS A BUS"),
+                          ),
+                      ),
+                  ]),
+            ),
         ]),
     ...(frame < 262
       ? []
@@ -441,7 +471,7 @@ export const Moon: Part = (h, { frame }, ctx) => {
     const size = 1 + Animation.random(11, index, 2) ** 4 * 4
     return h.ellipse
       .geometry({
-        at: { x: Animation.random(11, index, 0) * width, y: Animation.random(11, index, 1) * height },
+        at: { x: `${Animation.random(11, index, 0) * 100}%`, y: `${Animation.random(11, index, 1) * 100}%` },
         anchor: "center",
         width: 2 * size,
         height: 2 * size,
@@ -467,116 +497,121 @@ export const Moon: Part = (h, { frame }, ctx) => {
         })
       : []
   const title = Animation.progress(frame, 112, 30, "easeOut")
-  return h.group(
+  return h.group.geometry(full).children(
     Film(
       h,
       frame,
       { color: true, sepia: 0.25, grain: 0.18, seed: 19 },
-      h.group.geometry({ at: { x: shake * Animation.noise(frame, 3), y: shake * Animation.noise(frame, 4) } }).children(
-        h.rect
-          .style({
-            fill: Scene.Gradient.Radial({
-              center: { x: 1100, y: 480 },
-              radius: 1300,
-              stops: [
-                { offset: 0, color: "#1B2A4A" },
-                { offset: 1, color: "#05070D" },
-              ],
-            }),
-          })
-          .geometry(full),
-        ...stars,
-        h.group
-          .geometry({ at: { x: 0, y: 8 * Animation.noise(frame / 40, 9) } })
-          .style({ transform: { scaleX: 1 + 0.07 * wobble, scaleY: 1 - 0.07 * wobble, origin: moonCenter } })
-          .children(
-            h.group(
-              h.mask(
-                h.ellipse
-                  .geometry({
-                    at: { x: moonCenter.x, y: moonCenter.y },
-                    anchor: "center",
-                    width: 2 * moonRadius,
-                    height: 2 * moonRadius,
-                  })
-                  .style({
-                    fill: Scene.Gradient.Radial({
-                      center: { x: "50%", y: "50%" },
-                      radius: moonRadius,
-                      stops: [
-                        { offset: 0.94, color: "#FFFFFF" },
-                        { offset: 1, color: "#FFFFFF", opacity: 0 },
-                      ],
-                    }),
-                  }),
-              ),
-              h.image.source(MoonPhoto).geometry(moonBox),
-              // Tinted by hand, as prints of the film were, frame by frame.
-              h.group
-                .style({ blend: "color", opacity: 0.55 })
-                .children(h.rect.style({ fill: "#E8CF86" }).geometry(moonBox)),
-            ),
-            ...(hit
-              ? [
-                  h.group
-                    .geometry({ at: eye })
-                    .style({ transform: { origin: { x: 0, y: 0 }, rotation: heading, scale: 0.78 } })
-                    .children(h.group.geometry({ at: { x: -24, y: 0 } }).children(Rocket(h))),
-                  // The eye closes over the nose: the moon drawn again, only round the eye.
-                  h.group
-                    .style({ clip: { d: `M ${eye.x - 34} ${eye.y} a 34 26 0 1 0 68 0 a 34 26 0 1 0 -68 0 Z` } })
-                    .children(
-                      h.image.source(MoonPhoto).geometry(moonBox),
-                      h.group
-                        .style({ blend: "color", opacity: 0.55 })
-                        .children(h.rect.style({ fill: "#E8CF86" }).geometry(moonBox)),
-                      h.ellipse
-                        .geometry({ at: { x: eye.x, y: eye.y }, anchor: "center", width: 60, height: 44 })
-                        .style({ fill: "#1A120B", opacity: 0.55 }),
-                    ),
-                ]
-              : []),
-          ),
-        h.path
-          .d(`M ${trail.map(({ x, y }) => `${x} ${y}`).join(" L ")}`)
-          .style({
-            stroke: {
-              color: "#F6E7C1",
-              width: 5,
-              cap: "round",
-              dash: [20, 16],
-              opacity: hit ? Math.max(0, 1 - after / 20) : 0.85,
-            },
-          }),
-        ...(hit
-          ? []
-          : [
-              h.group
-                .geometry({ at: at })
-                .style({ transform: { origin: { x: 0, y: 0 }, rotation: heading, scale: lerp(0.55, 0.85, flying) } })
-                .children(Rocket(h)),
-            ]),
-        ...splash,
-        h.group.style({ shadow: { x: 0, y: 6, blur: 10, color: "#000000", opacity: 0.9 } }).children(
-          h.label
-            .geometry({
-              at: { x: moonCenter.x, y: moonCenter.y + 30 },
-              path: {
-                d: `M ${-moonRadius - 70} 0 A ${moonRadius + 70} ${moonRadius + 70} 0 0 1 ${moonRadius + 70} 0`,
-                offset: lerp(0.12, 0.5, title),
-              },
-            })
+      h.group
+        .geometry(full)
+        .style({ translate: { x: shake * Animation.noise(frame, 3), y: shake * Animation.noise(frame, 4) } })
+        .children(
+          h.rect
             .style({
-              fontSize: 78,
-              fill: "#F6E9C8",
-              font: Fell,
-              letterSpacing: 8,
-              opacity: clamp01(title * 3),
-              textAlign: "center",
+              fill: Scene.Gradient.Radial({
+                center: { x: "57%", y: "44%" },
+                radius: 1300,
+                stops: [
+                  { offset: 0, color: "#1B2A4A" },
+                  { offset: 1, color: "#05070D" },
+                ],
+              }),
             })
-            .children("LE VOYAGE DANS LA LUNE"),
+            .geometry(full),
+          ...stars,
+          h.group
+            .style({
+              translate: { x: 0, y: 8 * Animation.noise(frame / 40, 9) },
+              transform: { scaleX: 1 + 0.07 * wobble, scaleY: 1 - 0.07 * wobble, origin: moonCenter },
+            })
+            .children(
+              h.group(
+                h.mask(
+                  h.ellipse
+                    .geometry({
+                      at: { x: moonCenter.x, y: moonCenter.y },
+                      anchor: "center",
+                      width: 2 * moonRadius,
+                      height: 2 * moonRadius,
+                    })
+                    .style({
+                      fill: Scene.Gradient.Radial({
+                        center: { x: "50%", y: "50%" },
+                        radius: moonRadius,
+                        stops: [
+                          { offset: 0.94, color: "#FFFFFF" },
+                          { offset: 1, color: "#FFFFFF", opacity: 0 },
+                        ],
+                      }),
+                    }),
+                ),
+                h.image.source(MoonPhoto).geometry(moonBox),
+                // Tinted by hand, as prints of the film were, frame by frame.
+                h.group
+                  .style({ blend: "color", opacity: 0.55 })
+                  .children(h.rect.style({ fill: "#E8CF86" }).geometry(moonBox)),
+              ),
+              ...(hit
+                ? [
+                    h.group
+                      .geometry({ at: eye })
+                      .style({ transform: { origin: { x: 0, y: 0 }, rotation: heading, scale: 0.78 } })
+                      .children(h.group.geometry({ at: { x: -24, y: 0 } }).children(Rocket(h))),
+                    // The eye closes over the nose: the moon drawn again, only round the eye.
+                    h.group
+                      .style({ clip: { d: `M ${eye.x - 34} ${eye.y} a 34 26 0 1 0 68 0 a 34 26 0 1 0 -68 0 Z` } })
+                      .children(
+                        h.image.source(MoonPhoto).geometry(moonBox),
+                        h.group
+                          .style({ blend: "color", opacity: 0.55 })
+                          .children(h.rect.style({ fill: "#E8CF86" }).geometry(moonBox)),
+                        h.ellipse
+                          .geometry({ at: { x: eye.x, y: eye.y }, anchor: "center", width: 60, height: 44 })
+                          .style({ fill: "#1A120B", opacity: 0.55 }),
+                      ),
+                  ]
+                : []),
+            ),
+          h.path
+            .d(`M ${trail.map(({ x, y }) => `${x} ${y}`).join(" L ")}`)
+            .style({
+              stroke: {
+                color: "#F6E7C1",
+                width: 5,
+                cap: "round",
+                dash: [20, 16],
+                opacity: hit ? Math.max(0, 1 - after / 20) : 0.85,
+              },
+            }),
+          ...(hit
+            ? []
+            : [
+                h.group
+                  .geometry({ at: at })
+                  .style({ transform: { origin: { x: 0, y: 0 }, rotation: heading, scale: lerp(0.55, 0.85, flying) } })
+                  .children(Rocket(h)),
+              ]),
+          ...splash,
+          h.group.style({ shadow: { x: 0, y: 6, blur: 10, color: "#000000", opacity: 0.9 } }).children(
+            h.label
+              .geometry({
+                at: { x: moonCenter.x, y: moonCenter.y + 30 },
+                path: {
+                  d: `M ${-moonRadius - 70} 0 A ${moonRadius + 70} ${moonRadius + 70} 0 0 1 ${moonRadius + 70} 0`,
+                  offset: lerp(0.12, 0.5, title),
+                },
+              })
+              .style({
+                fontSize: 78,
+                fill: "#F6E9C8",
+                font: Fell,
+                letterSpacing: 8,
+                opacity: clamp01(title * 3),
+                textAlign: "center",
+              })
+              .children("LE VOYAGE DANS LA LUNE"),
+          ),
         ),
-      ),
       ...(hit && after < 3 ? [h.rect.style({ fill: "#FFFFFF", opacity: 0.8 }).geometry(full)] : []),
     ),
     Vignette(h, 0.4),

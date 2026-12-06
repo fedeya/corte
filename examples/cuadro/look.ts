@@ -27,15 +27,15 @@ export const lineOr = (ctx: Ctx, name: string, fallback: Said): Said => ctx.line
 
 export const clamp01 = (value: number) => Math.max(0, Math.min(1, value))
 export const lerp = (from: number, to: number, share: number) => from + (to - from) * share
-/** The whole frame, as a node's geometry: a node with no `at` starts at the top-left corner. */
-export const full = { width, height }
+/** A node as big as what holds it: in a part of the film, the whole frame. */
+export const full = { width: "fill", height: "fill" } as const
 
 /** A dark edge round the frame, as old lenses and tubes give. */
 export const Vignette = (h: Video.H, strength = 0.55, color = "#000000") =>
   h.rect
     .style({
       fill: Scene.Gradient.Radial({
-        center: { x: width / 2, y: height / 2 },
+        center: { x: "50%", y: "50%" },
         radius: width * 0.62,
         radiusY: height * 0.66,
         stops: [
@@ -50,17 +50,16 @@ export const Vignette = (h: Video.H, strength = 0.55, color = "#000000") =>
 const Wear = (h: Video.H, frame: number, seed: number): ReadonlyArray<Video.Content> => {
   const random = (...keys: ReadonlyArray<number>) => Animation.random(seed, frame, ...keys)
   const scratches = Array.from({ length: Math.floor(random(0) * 3) }, (_, index) => {
-    const x = random(1, index) * width
     const light = random(2, index) > 0.4
     return h.rect
-      .geometry({ at: { x: x, y: 0 }, width: 1 + random(3, index) * 2.5, height })
+      .geometry({ at: { x: `${random(1, index) * 100}%`, y: 0 }, width: 1 + random(3, index) * 2.5, height: "fill" })
       .style({ fill: light ? "#FFFFFF" : "#000000", opacity: 0.18 + 0.3 * random(4, index) })
   })
   const dust = Array.from({ length: 7 }, (_, index) => {
     const size = 1.5 + random(5, index) ** 3 * 9
     return h.ellipse
       .geometry({
-        at: { x: random(6, index) * width, y: random(7, index) * height },
+        at: { x: `${random(6, index) * 100}%`, y: `${random(7, index) * 100}%` },
         anchor: "center",
         width: 2 * size,
         height: 2 * (size * (0.5 + random(8, index))),
@@ -91,27 +90,30 @@ export const Film = (h: Video.H, frame: number, stock: Stock, ...children: Reado
   const { sepia = 0.75, grain = 0.16, flicker = 1, weave = 3, color = false, seed = 7 } = stock
   const light = 1 - flicker * (0.04 + 0.1 * Animation.random(seed, frame, 99))
   const drift = { x: weave * Animation.noise(frame / 3, seed), y: weave * 1.4 * Animation.noise(frame / 2.5, seed + 1) }
-  return h.group(
+  // The picture weaves in the gate; its tint reaches past the frame, so no edge shows as it does.
+  return h.group.geometry(full).children(
     h.group
-      .geometry({ at: drift })
+      .geometry(full)
+      .style({ translate: drift })
       .children(
         h.layer
+          .geometry(full)
           .style({
             filters: [Scene.Filter.Grain({ amount: grain, seed: frame })],
             color: { brightness: light, contrast: 1.1 },
           })
           .children(
-            color ? h.group(...children) : h.group.style({ color: { saturate: 0 } }).children(...children),
+            h.group
+              .geometry(full)
+              .style(color ? {} : { color: { saturate: 0 } })
+              .children(...children),
             ...(sepia <= 0
               ? []
               : [
                   h.group
+                    .geometry(full)
                     .style({ blend: "color", opacity: sepia })
-                    .children(
-                      h.rect
-                        .geometry({ at: { x: -40, y: -40 }, width: width + 80, height: height + 80 })
-                        .style({ fill: "#8C5B2E" }),
-                    ),
+                    .children(h.rect.geometry(full).style({ fill: "#8C5B2E", transform: { scale: 1.04 } })),
                 ]),
             ...Wear(h, frame, seed),
           ),

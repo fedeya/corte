@@ -16,7 +16,7 @@ const gold = "#E6C36A"
 const Curtain = (h: Video.H, side: 1 | -1) => {
   const folds = Array.from({ length: 8 }, (_, index) => {
     const x = index * 58
-    return h.rect.geometry({ at: { x: x, y: 0 }, width: 62, height }).style({
+    return h.rect.geometry({ at: { x: x, y: 0 }, width: 62, height: "fill" }).style({
       fill: Scene.Gradient.Linear({
         from: { x: 0, y: 0 },
         to: { x: 62, y: 0 },
@@ -30,10 +30,13 @@ const Curtain = (h: Video.H, side: 1 | -1) => {
   })
   const edge = "M 0 0 L 470 0 Q 380 520 300 1080 L 0 1080 Z"
   return h.group
-    .geometry({ at: { x: side === 1 ? 0 : width, y: 0 } })
-    .style({ transform: { origin: { x: 0, y: 0 }, scaleX: side } })
+    .geometry({ align: { x: side === 1 ? "start" : "end" }, width: 470, height: "fill" })
+    .style({ transform: { scaleX: side } })
     .children(
-      h.group.style({ clip: { d: edge } }).children(...folds),
+      h.group
+        .geometry(full)
+        .style({ clip: { d: edge } })
+        .children(...folds),
       h.path.d("M 470 0 Q 380 520 300 1080").style({ stroke: { color: "#0C0C0C", width: 10 } }),
     )
 }
@@ -61,7 +64,7 @@ const Valance = (h: Video.H) => {
 /** Light from the projector's era: rays from behind the stage, turning slowly. */
 const Sunburst = (h: Video.H, frame: number) =>
   h.group
-    .geometry({ at: { x: 960, y: 760 } })
+    .geometry({ at: { x: "50%", y: 760 } })
     .style({ opacity: 0.5, transform: { origin: { x: 0, y: 0 }, rotation: frame * 0.12 } })
     .children(
       ...Array.from({ length: 24 }, (_, index) => {
@@ -96,11 +99,13 @@ const Soundtrack = (h: Video.H, frame: number, speaking: (at: number) => boolean
       .geometry({ at: { x: 14, y: ((((index * 60 - frame * 4) % 1140) + 1140) % 1140) - 60 }, width: 26, height: 36 })
       .style({ fill: "#D8D8D8", radius: 5 }),
   )
-  return h.group(
-    h.rect.geometry({ at: { x: 0, y: 0 }, width: 186, height }).style({ fill: "#050505", opacity: 0.92 }),
-    ...holes,
-    h.path.d(`M ${right} L ${left} Z`).style({ fill: "#F2F2F2" }),
-  )
+  return h.group
+    .geometry({ width: 186, height: "fill" })
+    .children(
+      h.rect.geometry(full).style({ fill: "#050505", opacity: 0.92 }),
+      ...holes,
+      h.path.d(`M ${right} L ${left} Z`).style({ fill: "#F2F2F2" }),
+    )
 }
 
 export const Talkie: Part = (h, now, ctx) => {
@@ -131,7 +136,7 @@ export const Talkie: Part = (h, now, ctx) => {
             .style({ stroke: { color: "#FFFFFF", width: 6, opacity: 1 - age } })
         })
       : []
-  return h.group(
+  return h.group.geometry(full).children(
     Film(
       h,
       frame,
@@ -141,7 +146,7 @@ export const Talkie: Part = (h, now, ctx) => {
       h.rect
         .style({
           fill: Scene.Gradient.Radial({
-            center: { x: 960, y: 700 },
+            center: { x: "50%", y: 700 },
             radius: 900,
             stops: [
               { offset: 0.3, color: "#0B0B0B", opacity: 0 },
@@ -241,13 +246,6 @@ export const Talkie: Part = (h, now, ctx) => {
       Valance(h),
       Soundtrack(h, frame, speaking),
     ),
-    // A frame round the screen, as the picture palaces had.
-    h.rect
-      .geometry({ at: { x: 236, y: 186 }, width: 1448, height: 860 })
-      .style({ stroke: { color: gold, width: 3, opacity: 0.6 }, fill: "#000000", opacity: 0 }),
-    h.rect
-      .geometry({ at: { x: 248, y: 198 }, width: 1424, height: 836 })
-      .style({ stroke: { color: gold, width: 1.5, opacity: 0.6 }, fill: "#000000", opacity: 0 }),
     Stamp(h, frame, ctx, { text: "1927", font: Deco, fill: gold, letterSpacing: 16, start: 2 }),
   )
 }
@@ -282,54 +280,58 @@ export const Color: Part = (h, now, ctx) => {
             clamp01(Math.hypot(x - city.x, y - city.y) < radius ? 1 : 0)
           return Glint(h, x, y, 10 + 26 * Animation.random(31, index, 2), twinkle)
         })
-  return h.group(
-    h.group.style({ transform: push }).children(
-      Film(h, frame, { sepia: 0.55, grain: 0.16, flicker: 0.5, seed: 37 }, valley),
-      h.group(
-        h.mask(
-          h.ellipse
-            .geometry({
-              at: { x: city.x, y: city.y },
-              anchor: "center",
-              width: 2 * Math.max(1, radius),
-              height: 2 * Math.max(1, radius),
-            })
-            .style({
-              fill: Scene.Gradient.Radial({
-                center: { x: "50%", y: "50%" },
-                radius: Math.max(1, radius),
-                stops: [
-                  { offset: 0.72, color: "#FFFFFF" },
-                  { offset: 1, color: "#FFFFFF", opacity: 0 },
-                ],
+  return h.group.geometry(full).children(
+    h.group
+      .geometry(full)
+      .style({ transform: push })
+      .children(
+        Film(h, frame, { sepia: 0.55, grain: 0.16, flicker: 0.5, seed: 37 }, valley),
+        h.group.geometry(full).children(
+          h.mask(
+            h.ellipse
+              .geometry({
+                at: { x: city.x, y: city.y },
+                anchor: "center",
+                width: 2 * Math.max(1, radius),
+                height: 2 * Math.max(1, radius),
+              })
+              .style({
+                fill: Scene.Gradient.Radial({
+                  center: { x: "50%", y: "50%" },
+                  radius: Math.max(1, radius),
+                  stops: [
+                    { offset: 0.72, color: "#FFFFFF" },
+                    { offset: 1, color: "#FFFFFF", opacity: 0 },
+                  ],
+                }),
               }),
-            }),
+          ),
+          h.layer
+            .geometry(full)
+            .style({
+              filters: [Scene.Filter.Grain({ amount: 0.05, seed: frame })],
+              color: { saturate: 1.35, contrast: 1.06 },
+            })
+            .children(valley),
         ),
-        h.layer
-          .style({
-            filters: [Scene.Filter.Grain({ amount: 0.05, seed: frame })],
-            color: { saturate: 1.35, contrast: 1.06 },
-          })
-          .children(valley),
+        ...(frame < bloomAt
+          ? []
+          : [
+              h.group
+                .style({ blend: "screen", opacity: 0.55 * (1 - bloom * 0.6), blur: 30 })
+                .children(
+                  h.ellipse
+                    .geometry({
+                      at: { x: city.x, y: city.y },
+                      anchor: "center",
+                      width: 2 * Math.max(1, radius * 0.8),
+                      height: 2 * Math.max(1, radius * 0.8),
+                    })
+                    .style({ stroke: { color: "#FFF3C4", width: 90 } }),
+                ),
+            ]),
+        h.group.style({ blend: "screen" }).children(...sparkles),
       ),
-      ...(frame < bloomAt
-        ? []
-        : [
-            h.group
-              .style({ blend: "screen", opacity: 0.55 * (1 - bloom * 0.6), blur: 30 })
-              .children(
-                h.ellipse
-                  .geometry({
-                    at: { x: city.x, y: city.y },
-                    anchor: "center",
-                    width: 2 * Math.max(1, radius * 0.8),
-                    height: 2 * Math.max(1, radius * 0.8),
-                  })
-                  .style({ stroke: { color: "#FFF3C4", width: 90 } }),
-              ),
-          ]),
-      h.group.style({ blend: "screen" }).children(...sparkles),
-    ),
     Vignette(h, 0.35),
     Stamp(h, frame, ctx, {
       text: "1939",
@@ -348,7 +350,6 @@ const tvCenter = { x: screen.x + screen.width / 2, y: screen.y + screen.height /
 
 /** The test card between programs: color bars, as the networks sent them with a steady tone. */
 const Bars = (h: Video.H) => {
-  const { width: w, height: hh } = screen
   const top = ["#C0C0C0", "#C0C000", "#00C0C0", "#00C000", "#C000C0", "#C00000", "#0000C0"]
   const middle = ["#0000C0", "#131313", "#C000C0", "#131313", "#00C0C0", "#131313", "#C0C0C0"]
   const bottom: ReadonlyArray<readonly [string, number]> = [
@@ -361,45 +362,51 @@ const Bars = (h: Video.H) => {
     ["#1D1D1D", 0.34],
     ["#131313", 1],
   ]
-  const each = w / 7
-  let x = 0
-  return h.group(
-    ...top.map((fill, index) =>
-      h.rect.geometry({ at: { x: index * each, y: 0 }, width: each + 1, height: hh * 0.67 }).style({ fill }),
-    ),
-    ...middle.map((fill, index) =>
-      h.rect.geometry({ at: { x: index * each, y: hh * 0.67 }, width: each + 1, height: hh * 0.08 }).style({ fill }),
-    ),
-    ...bottom.map(([fill, share]) => {
-      const rect = h.rect
-        .geometry({ at: { x: x, y: hh * 0.75 }, width: each * share + 1, height: hh * 0.25 })
-        .style({ fill })
-      x += each * share
-      return rect
-    }),
-  )
+  /** A band of bars `height` tall, each as wide as its share of a seventh. */
+  const band = (height: `${number}%`, bars: ReadonlyArray<readonly [string, number]>) =>
+    h.group
+      .geometry({ width: "fill", height })
+      .row()
+      .children(
+        ...bars.map(([fill, share]) =>
+          h.rect.geometry({ width: `${(share / 7) * 100}%`, height: "fill" }).style({ fill }),
+        ),
+      )
+  return h.group
+    .geometry(full)
+    .column()
+    .children(
+      band(
+        "67%",
+        top.map((fill) => [fill, 1] as const),
+      ),
+      band(
+        "8%",
+        middle.map((fill) => [fill, 1] as const),
+      ),
+      band("25%", bottom),
+    )
 }
 
 /** What the network sends: snow, the bars, then the Moon, live. In the screen's own coordinates. */
 const Broadcast = (h: Video.H, frame: number) => {
   const { width: w, height: hh } = screen
+  // The tube warms up: a line in the middle that opens to the whole screen.
   if (frame < 8) {
     const open = Animation.progress(frame, 1, 6, "easeOut")
-    return h.group(
-      h.rect.geometry({ at: { x: 0, y: 0 }, width: w, height: hh }).style({ fill: "#000000" }),
-      h.rect
-        .geometry({
-          at: { x: w / 2 - (w * clamp01(frame / 2)) / 2, y: hh / 2 - lerp(1, hh, open) / 2 },
-          width: w * clamp01(frame / 2),
-          height: lerp(1, hh, open),
-        })
-        .style({ fill: "#F4F8FF" }),
-    )
+    return h.group
+      .geometry(full)
+      .style({ fill: "#000000" })
+      .children(
+        h.rect
+          .geometry({ align: "center", width: w * clamp01(frame / 2), height: lerp(1, hh, open) })
+          .style({ fill: "#F4F8FF" }),
+      )
   }
   if (frame < 22) {
     return h.pixels
       .source(Snow.with({ seed: frame, roll: frame / 12 }))
-      .geometry({ at: { x: 0, y: 0 }, width: w, height: hh })
+      .geometry(full)
       .style({ resolution: 0.35 })
   }
   if (frame < 42) return Bars(h)
@@ -448,13 +455,15 @@ const Broadcast = (h: Video.H, frame: number) => {
       { mesh: "ball", position: [7, 6.5, -22], scale: 4, color: "#E0E0E0" },
     ],
   })
-  const tube = { at: { x: 0, y: 0 }, width: w, height: hh }
   const scanlines = Array.from({ length: 96 }, (_, index) =>
-    h.rect.geometry({ at: { x: 0, y: index * 4 }, width: w, height: 1.6 }).style({ fill: "#000000", opacity: 0.35 }),
+    h.rect
+      .geometry({ at: { x: 0, y: index * 4 }, width: "fill", height: 1.6 })
+      .style({ fill: "#000000", opacity: 0.35 }),
   )
   const hum = ((live * 3) % (hh + 120)) - 60
-  return h.group(
+  return h.group.geometry(full).children(
     h.layer
+      .geometry(full)
       .style({
         resolution: 0.5,
         filters: [Scene.Filter.Grain({ amount: 0.22, seed: frame })],
@@ -462,13 +471,14 @@ const Broadcast = (h: Video.H, frame: number) => {
         color: { saturate: 0, contrast: 1.25, brightness: 1.1 },
       })
       .children(
-        h.pixels.source(world).geometry(tube),
+        h.pixels.source(world).geometry(full),
+        // A ghost of the picture, a little to the right, as a weak signal shows.
         h.group
-          .geometry({ at: { x: 7, y: 0 } })
-          .style({ opacity: 0.22, blend: "screen" })
-          .children(h.pixels.source(world).geometry(tube)),
+          .geometry(full)
+          .style({ opacity: 0.22, blend: "screen", translate: { x: 7, y: 0 } })
+          .children(h.pixels.source(world).geometry(full)),
       ),
-    h.rect.geometry({ at: { x: 0, y: hum }, width: w, height: 60 }).style({
+    h.rect.geometry({ at: { x: 0, y: hum }, width: "fill", height: 60 }).style({
       fill: Scene.Gradient.Linear({
         from: { x: 0, y: 0 },
         to: { x: 0, y: 60 },
@@ -481,15 +491,19 @@ const Broadcast = (h: Video.H, frame: number) => {
     }),
     ...scanlines,
     h.group
-      .geometry({ at: { x: 12, y: hh - 26 }, anchor: { y: "baseline" } })
-      .overlap({ padding: { x: 10, y: 6 } })
-      .style({ fill: "#000000", fillOpacity: 0.6 })
+      .geometry(full)
+      .overlap({ padding: { left: 12, bottom: 14 }, align: { x: "start", y: "end" } })
       .children(
-        h.label
-          .style({ fontSize: 15, fill: "#FFFFFF", font: Michroma, letterSpacing: 2 })
+        h.group
+          .overlap({ padding: { x: 10, y: 6 } })
+          .style({ fill: "#000000", fillOpacity: 0.6 })
           .children(
-            h.span.style({ fill: "#000000", box: { fill: "#FFFFFF", padding: { x: 6, y: 2 } } }).children("LIVE"),
-            "  FROM THE MOON",
+            h.label
+              .style({ fontSize: 15, fill: "#FFFFFF", font: Michroma, letterSpacing: 2 })
+              .children(
+                h.span.style({ fill: "#000000", box: { fill: "#FFFFFF", padding: { x: 6, y: 2 } } }).children("LIVE"),
+                "  FROM THE MOON",
+              ),
           ),
       ),
   )
@@ -612,20 +626,17 @@ export const Tv: Part = (h, { frame }, ctx) => {
   const focus = { x: lerp(tvCenter.x, 960, back), y: lerp(tvCenter.y, 540, back) }
   const matrix = [scale, 0, 0, scale, width / 2 - scale * focus.x, height / 2 - scale * focus.y] as const
   const glow = frame < 8 ? 0 : 0.8 + 0.2 * Animation.noise(frame / 2, 47)
-  return h.group(
+  return h.group.geometry(full).children(
     h.group.style({ transform: { matrix } }).children(
       Room(h, frame, glow),
       h.group
-        .geometry({ at: { x: screen.x, y: screen.y } })
-        .style({ clip: { x: 0, y: 0, width: screen.width, height: screen.height, radius: 40 } })
+        .geometry({ at: { x: screen.x, y: screen.y }, width: screen.width, height: screen.height })
+        .style({ fill: "#000000", clip: { x: 0, y: 0, width: "100%", height: "100%", radius: 40 } })
         .children(
-          h.rect
-            .geometry({ at: { x: 0, y: 0 }, width: screen.width, height: screen.height })
-            .style({ fill: "#000000" }),
           Broadcast(h, frame),
-          h.rect.geometry({ at: { x: 0, y: 0 }, width: screen.width, height: screen.height }).style({
+          h.rect.geometry(full).style({
             fill: Scene.Gradient.Radial({
-              center: { x: screen.width / 2, y: screen.height / 2 },
+              center: { x: "50%", y: "50%" },
               radius: screen.width * 0.62,
               radiusY: screen.height * 0.66,
               stops: [
