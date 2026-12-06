@@ -51,9 +51,8 @@ say tsc --noEmit
 bun --bun tsc --noEmit --pretty false -p . || true
 
 # A colour with alpha, which compiles, and the check that finds it.
-say corte check Seethrough.ts --json
-corte check Seethrough.ts --json || true
-echo
+say 'corte check Seethrough.ts --json | jq'
+corte check Seethrough.ts --json | jq || true
 
 # What a frame shows: where each node landed, and the frame itself.
 cd "$root/apps/docs/features"
@@ -110,6 +109,7 @@ say corte listen Sound.ts
 corte listen Sound.ts
 say corte captions Sound.ts --output sound.srt
 corte captions Sound.ts --output sound.srt
+say cat sound.srt
 cat sound.srt
 rm sound.srt
 

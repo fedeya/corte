@@ -1,7 +1,9 @@
 /* The For agents page (AgentsPage.ts), over the Features page's styles (FeaturesPage.module.css):
-   its loop, a storyboard in three steps, and the printouts beside what they're of. A printout here
-   wraps its lines, as an agent reads them, and is as tall as what it printed: the code or the
-   picture beside it takes that height. */
+   its loop, a storyboard in three steps, then each section's steps, a title and a sentence over the
+   code or picture and what a command printed of it. A printout is coloured as a terminal colours
+   it, a colour to a meaning as Heroku's CLI gives them: what was typed on a band of its own, a pass
+   green, a failure red, a warning amber, a hint teal. What to look at is marked in gold in the
+   output and the code, as Code Hike marks a line: a tint, and an edge. */
 
 /* The loop: three steps in a row, numbered as a storyboard's panels are; each picture over what
    was printed of it. On a narrow screen they go down the page. */
@@ -34,7 +36,7 @@
   white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
-.step {
+.loopStep {
   display: flex;
   align-items: baseline;
   gap: 12px;
@@ -42,7 +44,7 @@
   font-family: "Limelight", serif;
   font-size: 19px;
 }
-.step::before {
+.loopStep::before {
   content: counter(step);
   display: inline-grid;
   place-items: center;
@@ -56,41 +58,173 @@
   font-weight: 600;
 }
 
-/* A picture or the code, and what a command printed of it. */
+/* A section's steps, each a title and a sentence on what to look at, then what it shows. */
+.beats {
+  display: grid;
+  gap: 72px;
+}
+.step {
+  min-width: 0;
+}
+.stepHead {
+  max-width: 780px;
+  margin: 0 0 18px;
+}
+.stepHead h3 {
+  margin: 0 0 6px;
+  font-size: 22px;
+  font-weight: 600;
+  line-height: 1.3;
+  color: var(--fg);
+}
+.stepHead p {
+  margin: 0;
+  font-size: 17px;
+  line-height: 1.55;
+  color: var(--soft);
+}
+.stepHead code {
+  padding: 1px 5px;
+  border: 1px solid var(--rule);
+  background: var(--panel);
+  font-family: var(--mono);
+  font-size: 0.84em;
+  color: var(--fg);
+}
 .beat {
   min-height: 280px;
 }
-.beats {
-  display: grid;
-  gap: 24px;
+/* A picture shorter than what's beside it stands in the middle of its half, the command that made
+   it at the bottom. */
+.beat > figure > img {
+  margin-block: auto;
 }
-.printout {
+.beat > figure > figcaption {
+  margin-top: 0;
+}
+
+/* What a command printed, a row a line. A line longer than the screen wraps under itself, indented,
+   so it still reads as one line. */
+/* On the blackboard, not the Features page's black behind a picture: the class twice outweighs
+   that rule, which is another module's. */
+.printout.printout {
   background: var(--ink);
-}
-/* As tall as its lines, not a picture's shape as the Features page's `.output > .terminal` makes it:
-   none is cut. The class twice outweighs that rule, which is another module's. */
-.printout.printout > pre {
-  aspect-ratio: auto;
 }
 .printout > pre {
   flex: 1;
+  margin: 0;
+  padding: 0 0 14px;
+  overflow-x: auto;
+  border: 0;
+  background: transparent;
+  font-family: var(--mono);
   font-size: 13px;
+  line-height: 1.65;
+  color: #c9d1d9;
+}
+.line {
+  display: block;
+  padding: 0 18px 0 calc(18px + 2ch);
+  text-indent: -2ch;
   white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
+/* What was typed, on a band, apart from what it printed. */
+.typed {
+  margin: 0 0 8px;
+  padding-top: 7px;
+  padding-bottom: 7px;
+  border-bottom: 1px solid rgb(237 231 215 / 0.08);
+  background: rgb(237 231 215 / 0.06);
+}
+.line + .typed {
+  margin-top: 12px;
+  border-top: 1px solid rgb(237 231 215 / 0.08);
+}
+.typed + .typed {
+  margin-top: -8px;
+  border-top: 0;
+}
 
-/* The fix, a diff of one line, in chalk, as the code beside every film is. */
+/* A colour to a meaning, GitHub's dark ones. */
+.muted {
+  color: #8b949e;
+}
+.program,
+.heading {
+  font-weight: 700;
+  color: #f0f6fc;
+}
+.command {
+  color: #d2a8ff;
+}
+.flag,
+.number,
+.literal {
+  color: #79c0ff;
+}
+.string {
+  color: #a5d6ff;
+}
+.path {
+  color: #ffa657;
+}
+.key {
+  color: #7ee787;
+}
+.ok {
+  font-weight: 700;
+  color: #3fb950;
+}
+.error {
+  font-weight: 700;
+  color: #ff7b72;
+}
+.warn {
+  font-weight: 700;
+  color: #e3b341;
+}
+.hint {
+  color: #56d4dd;
+}
+/* What to look at in an output: tinted, edged. */
+.mark {
+  border-radius: 3px;
+  background: rgb(227 179 65 / 0.16);
+  box-shadow: 0 0 0 1px rgb(227 179 65 / 0.5);
+  color: inherit;
+  -webkit-box-decoration-break: clone;
+  box-decoration-break: clone;
+}
+
+/* A film's code, as tall as its lines; the lines to look at tinted and edged on the left. */
+.source {
+  min-height: 0;
+}
+.source .code {
+  flex: 1;
+  margin: 0;
+  padding: 14px 0;
+  border: 0;
+  background: transparent;
+  font-size: 12.5px;
+  line-height: 1.65;
+}
+.codeLine {
+  display: block;
+  box-sizing: border-box;
+  width: fit-content;
+  min-width: 100%;
+  min-height: 1lh;
+  padding: 0 18px;
+}
+.markedLine {
+  background: rgb(227 179 65 / 0.12);
+  box-shadow: inset 3px 0 0 rgb(227 179 65);
+}
+
+/* The fix, a diff: what the line was, on red, and what it is, on green, as GitHub shows a change. */
 .fix {
-  --tok-text: #ede7d7;
-  --tok-punctuation: #a9a498;
-  --tok-keyword: #ffffff;
-  --tok-comment: #8f8a7f;
-  --tok-function: #ede7d7;
-  --tok-type: #ddd7c9;
-  --tok-string: #cbc5b6;
-  --tok-number: #ede7d7;
-  --tok-property: #ede7d7;
-  --tok-parameter: #ede7d7;
   margin: 0;
   overflow: hidden;
   border: 3px solid var(--ink);
@@ -107,27 +241,32 @@
 }
 .fix pre {
   margin: 0;
-  padding: 16px 18px;
+  padding: 12px 0;
   overflow: auto;
   border: 0;
   background: transparent;
   font-size: 14px;
   line-height: 1.8;
-  color: var(--tok-text);
+}
+.was,
+.is {
+  display: block;
+  padding: 2px 18px;
 }
 .was {
-  opacity: 0.45;
-  text-decoration: line-through;
+  background: rgb(248 81 73 / 0.15);
 }
 .is {
-  font-weight: 600;
+  background: rgb(46 160 67 / 0.2);
 }
 
-/* A beat with nothing beside it: what was printed, or a picture, the width of the page. */
+/* A step with nothing beside it: what was printed, or a picture, the width of the page. */
 .solo {
   overflow: hidden;
   border: 3px solid var(--ink);
+  border-radius: 14px / 12px;
   background: var(--ink);
+  box-shadow: 0 0 0 1px rgb(237 231 215 / 0.18);
 }
 .solo > figure {
   height: 100%;
@@ -188,14 +327,32 @@
   }
 }
 
-@media (max-width: 520px) {
-  .contents ol {
-    grid-template-columns: minmax(0, 1fr);
-  }
-}
-
 @media (max-width: 680px) {
   .beat {
     min-height: 0;
+  }
+  .beats {
+    gap: 56px;
+  }
+  /* The code first, what it printed after, and all of it: the house puts a film's code under its
+     picture at a height of its own. Three classes outweigh that rule's two. */
+  .beat > .source.source {
+    order: 0;
+    height: auto;
+    min-height: 0;
+    border-top: 0;
+    border-bottom: 1px solid var(--rule);
+  }
+  .stepHead h3 {
+    font-size: 20px;
+  }
+  .stepHead p {
+    font-size: 16px;
+  }
+}
+
+@media (max-width: 520px) {
+  .contents ol {
+    grid-template-columns: minmax(0, 1fr);
   }
 }

@@ -3,7 +3,7 @@ import { Array, Data, Effect, FileSystem, Layer, Option, Order, Path, Schema } f
 import { MarkdownParser } from "effect/ui/html"
 import type { Plugin } from "vite"
 import { shownOf } from "./content.ts"
-import { type Beat, films as agentFilms, loop, page as agentsPage, sections, skills } from "./src/agents.ts"
+import { type Beat, films as agentFilms, loop, page as agentsPage, sections } from "./src/agents.ts"
 import { departments, page as featuresPage, tabs } from "./src/features.ts"
 import { GuideFrontmatter, GuideIslands } from "./src/markdown.ts"
 import { inlineMarkdown, ReferenceJson } from "./src/reference.ts"
@@ -276,7 +276,11 @@ const agentsAsMarkdown = (films: ReadonlyMap<string, string>) => {
     made === undefined ? `A picture: ${alt}.` : `A picture, made by \`${made}\`: ${alt}.`,
     "",
   ]
-  const beat = ({ left, right, made }: Beat) => [
+  const beat = ({ title, note, left, right, made }: Beat) => [
+    `### ${title}`,
+    "",
+    note,
+    "",
     ...(left === undefined
       ? []
       : left._tag === "Film"
@@ -314,13 +318,6 @@ const agentsAsMarkdown = (films: ReadonlyMap<string, string>) => {
       "",
       ...section.beats.flatMap(beat),
     ]),
-    `## ${skills.title}`,
-    "",
-    `Runs: ${skills.commands}.`,
-    "",
-    skills.lede,
-    "",
-    ...[skills.install, skills.doctor, skills.generate].flatMap((terminal) => [fenced("text", terminal.text), ""]),
   ].join("\n")
 }
 

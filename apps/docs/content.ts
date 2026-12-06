@@ -8,7 +8,8 @@ import shellscript from "shiki/langs/shellscript.mjs"
 import typescript from "shiki/langs/typescript.mjs"
 import type { Plugin } from "vite"
 import { type Highlights, highlightKey, languageOf, type TokenKind, tokenKinds } from "./src/highlights.ts"
-import { films as agentFilms, changes } from "./src/agents.ts"
+import { films as agentFilms, changes, printouts } from "./src/agents.ts"
+import { unmarked } from "./src/printout.ts"
 import { hero, install, tabs } from "./src/features.ts"
 import { GuideFrontmatter, GuideIslands } from "./src/markdown.ts"
 import { type FontCatalog, FontFamily, importsOf, Module, plainText, ReferenceJson } from "./src/reference.ts"
@@ -61,6 +62,13 @@ interface Options {
 export class RegionError extends Data.TaggedError("RegionError")<{ readonly file: string }> {
   override get message() {
     return `${this.file} has no lines between "// #region show" and "// #endregion" for its page to show`
+  }
+}
+
+/** A piece the For agents page marks that isn't whole on any line of what it marks, so it would mark nothing. */
+export class MarkError extends Data.TaggedError("MarkError")<{ readonly where: string; readonly mark: string }> {
+  override get message() {
+    return `${this.where} has no line holding ${JSON.stringify(this.mark)}, which src/agents.ts marks in it`
   }
 }
 
@@ -326,6 +334,20 @@ export const content = (options: Options): Plugin => {
           return Effect.map(shownOf(file, code), (shown) => [name, shown] as const)
         }),
       )
+      // What the For agents page marks, each in the film or the output it marks.
+      const shown = new Map(sources)
+      const marked = [
+        ...agentFilms.map((film) => ({ where: film.path, text: shown.get(film.path) ?? "", marks: film.marks })),
+        ...printouts.map(({ terminal, marks }) => ({
+          where: terminal.text.split("\n")[0] ?? "",
+          text: terminal.text,
+          marks,
+        })),
+      ]
+      for (const { where, text, marks } of marked) {
+        const [mark] = unmarked(text, marks)
+        if (mark !== undefined) return yield* new MarkError({ where, mark })
+      }
       const highlights = yield* highlight([
         ...sources.map(([, code]) => ({ code, language: "ts" })),
         { code: install, language: "sh" },
