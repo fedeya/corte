@@ -306,7 +306,7 @@ big it is, and the group places it. Nothing is measured in the view.
   the frame at its size. `h.label.geometry({ align: "center" })` centers a title,
   `h.group.style({ fill })` paints the frame, and
   `h.group.overlap({ padding: 64, align: { x: "center", y: "end" } })` holds a caption at the
-  bottom middle, 64 pixels in. A shot's view and an overlay are laid out as the root is.
+  bottom middle, 64 pixels in. A shot's view, an overlay and what a texture holds are laid out as the root is.
 - A label wraps at its box's width: its room, or its own `width` or `maxWidth`. `textAlign:
   "start" | "center" | "end"` places its lines in its box, `lineHeight` (1.2) spaces them, `\n`
   breaks; aligned to the bottom (`align: { y: "end" }`), wrapped text grows upward (subtitles).

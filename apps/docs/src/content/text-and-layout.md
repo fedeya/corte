@@ -49,7 +49,7 @@ Every node has a box. A group lays its children out in its own, the way Flutter 
 
 - A **size** is pixels, a share of the group's inside (`"50%"`), or `"fill"`: all the room the group gives. Without one, a node is as big as what it holds: a label its lines, a group its children. `minWidth`, `maxWidth`, `minHeight` and `maxHeight` bound it, and `aspect` keeps width over height.
 - A **place** is up to its group. In a row or a column, the group places it. Anywhere, `align` places it in the group's inside (`"center"`, `{ x: "end", y: "start" }`), and in a group whose children overlap, `at` pins it at a point. `anchor` says which point of the node sits there: its `"center"`, `{ x: "end" }`, or `{ y: "baseline" }` for text.
-- The frame's root has the frame's size, unless it has an `align` of its own: then it's as big as it is, placed in the frame. So `h.label.geometry({ align: "center" })` is a title in the middle of the frame, and so is a column with `align: "center"`. A shot's view and an overlay are laid out as the root is.
+- The frame's root has the frame's size, unless it has an `align` of its own: then it's as big as it is, placed in the frame. So `h.label.geometry({ align: "center" })` is a title in the middle of the frame, and so is a column with `align: "center"`. A shot's view, an overlay and what a texture holds are laid out as the root is.
 
 ## Lines
 

@@ -59,6 +59,28 @@ it.effect("expands what it places to its whole inside, but places an aligned chi
   }).pipe(Effect.provide(services)),
 )
 
+it.effect("lays a texture's contents out as the frame lays its root", () =>
+  Effect.gen(function* () {
+    const { loaded } = yield* resvg()
+    // A group of a ground and a pin fills the texture, as a root fills the frame; an aligned
+    // child is placed in it at its own size.
+    const held = Scene.Group({
+      children: [rect({ width: "fill", height: "fill" }), rect({ at: { x: 10, y: 10 }, width: 20, height: 20 })],
+    })
+    const title = rect({ align: "center", width: 40, height: 20 })
+    const pixels = Scene.Pixels({
+      source: "Print",
+      width: 400,
+      height: 200,
+      inputs: [{ name: "in", width: 300, height: 150, children: [held, title] }],
+    })
+    const frame = Scene.Frame({ width: 400, height: 200, root: Scene.Group({ children: [pixels] }) })
+    const laid = Layout.lay(frame, loaded.fonts, new Map())
+    expect(laid.boxes.get(held)).toEqual({ x: 0, y: 0, width: 300, height: 150 })
+    expect(laid.boxes.get(title)).toEqual({ x: 130, y: 65, width: 40, height: 20 })
+  }).pipe(Effect.provide(services)),
+)
+
 it.effect("sizes in pixels, shares of the inside and fill, bounded by its least and most, or by its aspect", () =>
   Effect.gen(function* () {
     const half = rect({ width: "50%", height: "fill" })

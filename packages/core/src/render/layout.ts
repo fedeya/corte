@@ -739,10 +739,15 @@ const layFrame = (frame: Scene.Frame, fonts: Metrics.Fonts, sizes: Sizes): Laid 
           name: input.name,
           width: input.width,
           height: input.height,
-          children: layInside(input.children, input.width, input.height, {
-            at: `${where.at} › texture[${index}] "${input.name}"`,
-            node: `${where.node}:${index}`,
-          }),
+          // A texture is its contents' frame: what it holds is laid out there as a frame's root is.
+          children: layInside(
+            input.children,
+            input.width,
+            input.height,
+            { at: `${where.at} › texture[${index}] "${input.name}"`, node: `${where.node}:${index}` },
+            ".",
+            { direction: "overlap", fit: "expand" },
+          ),
         }))
         return {
           _tag: "Pixels",
@@ -768,8 +773,9 @@ const layFrame = (frame: Scene.Frame, fonts: Metrics.Fonts, sizes: Sizes): Laid 
     height: number,
     where: Where,
     sign = ".",
+    layout?: Scene.Overlap,
   ): ReadonlyArray<Drawn.Node> => {
-    const inside: Scene.Group = { _tag: "Group", width, height, children }
+    const inside: Scene.Group = { _tag: "Group", width, height, children, ...(layout === undefined ? {} : { layout }) }
     const laid = layGroup(inside, tightRoom(width, height), where, sign)
     const drawn = laid.emit(0, 0)
     return drawn._tag === "Group" ? drawn.children : [drawn]
