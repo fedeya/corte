@@ -26,35 +26,45 @@ type IntroProps = typeof IntroProps.Type
 export const IntroMessage = UiSchema.TaggedEnum({ UpdatedTitle: { title: Title } })
 type IntroMessage = typeof IntroMessage.Type
 
-const background = { x: 0, y: 0, width: video.width, height: video.height, radius: 0 } satisfies Scene.RectGeometry
 const night = { fill: "#111525" } satisfies Scene.ShapeStyle
-const mint = { fill: "#95F1C5" } satisfies Scene.ShapeStyle
+const mint = { fill: "#95F1C5", radius: 3 } satisfies Pick<Scene.Rect, "fill" | "radius">
 
-const inset = { x: 72, y: 0 } satisfies Scene.Translation
+/** The title over its bar, 18 pixels apart, 72 pixels in from the frame's left. */
+const column = { gap: 18, padding: { left: 72 } } satisfies Omit<Scene.Column, "direction">
+/** At the left of the frame's middle. */
+const left = { x: "start", y: "center" } satisfies Scene.Align
 
-/** Where the bar and the title are at `frame`, and how the title looks as it fades in. */
+/** How long the bar is at `frame`, and how the title looks as it rises and fades in. */
 const motionAt = (frame: IntroFrame) => {
   const progress = frame / (video.durationInFrames - 1)
   const eased = 1 - (1 - progress) ** 3
   return {
-    bar: { x: 0, y: 321, width: 44 + 198 * eased, height: 6, radius: 3 } satisfies Scene.RectGeometry,
-    title: { x: 0, y: 272 + 31 * (1 - eased) } satisfies Scene.TextGeometry,
-    titleStyle: { fontSize: 68, opacity: 0.38 + 0.62 * eased, fill: "#EAF6F5" } satisfies Scene.TextStyle,
+    bar: { width: 44 + 198 * eased, height: 6 } satisfies Scene.Geometry,
+    titleStyle: {
+      fontSize: 68,
+      fill: "#EAF6F5",
+      opacity: 0.38 + 0.62 * eased,
+      translate: { x: 0, y: 31 * (1 - eased) },
+    } satisfies TitleStyle,
   }
 }
 
-const IntroTitleProps = Schema.Struct({ title: Title, geometry: Scene.TextGeometry, style: Scene.TextStyle })
+/** How the title looks, how much of it shows, and how far below its place it still is. */
+const TitleStyle = Schema.Struct({
+  ...Scene.TextStyle.fields,
+  opacity: Scene.Effects.fields.opacity,
+  translate: Scene.Effects.fields.translate,
+})
+type TitleStyle = typeof TitleStyle.Encoded
+
+const IntroTitleProps = Schema.Struct({ title: Title, style: TitleStyle })
 
 const IntroTitle = Video.component({
   name: "IntroTitle",
   props: IntroTitleProps,
   model: Schema.Struct({}),
   message: Schema.Never,
-}).make({
-  init: () => ({}),
-  update: {},
-  view: (h) => h.label.geometry(h.props.geometry).style(h.props.style).children(h.props.title),
-})
+}).make({ init: () => ({}), update: {}, view: (h) => h.label.style(h.props.style).children(h.props.title) })
 
 export const Intro = Video.component({
   name: "Intro",
@@ -66,13 +76,13 @@ export const Intro = Video.component({
   update: { UpdatedTitle: ($, { title }) => $.evolve({ title }) },
   view: (h, model) => {
     const motion = motionAt(h.props.frame)
-    return h.group(
-      h.rect.geometry(background).style(night),
+    return h.group.style(night).children(
       h.group
-        .translateBy(inset)
+        .column(column)
+        .geometry({ align: left })
         .children(
+          IntroTitle(h, { props: { title: model.title, style: motion.titleStyle } }),
           h.rect.geometry(motion.bar).style(mint),
-          IntroTitle(h, { props: { title: model.title, geometry: motion.title, style: motion.titleStyle } }),
         ),
     )
   },
@@ -99,14 +109,12 @@ export const direct = (frame: IntroFrame, model: IntroModel): Scene.Frame => {
     width: video.width,
     height: video.height,
     root: Scene.Group({
+      ...night,
       children: [
-        Scene.Rect({ ...background, ...night }),
         Scene.Group({
-          translate: inset,
-          children: [
-            Scene.Rect({ ...motion.bar, ...mint }),
-            Scene.Text({ ...motion.title, ...motion.titleStyle, text: model.title }),
-          ],
+          layout: { direction: "column", ...column },
+          align: left,
+          children: [Scene.Text({ ...motion.titleStyle, text: model.title }), Scene.Rect({ ...motion.bar, ...mint })],
         }),
       ],
     }),

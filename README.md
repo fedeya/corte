@@ -49,10 +49,11 @@ const Title = Video.view({
     const now = h.reads.time
     const pop = Animation.spring({ frame: now.frame, fps: now.fps, delay: 6, damping: 12 })
     return h.group(
-      h.rect.geometry({ x: 0, y: 0, width: 1280, height: 720 }).style({ fill: "#141222" }),
-      h.group.translateBy({ x: 640, y: 384 }).transform({ scale: pop }).children(
-        h.label.geometry({ x: 0, y: 0 }).style({ fontSize: 72, fill: "#FFFAED", anchor: "middle" }).children("HELLO, WORLD."),
-      ),
+      h.rect.geometry({ width: "fill", height: "fill" }).style({ fill: "#141222" }),
+      h.label
+        .geometry({ align: "center" })
+        .style({ fontSize: 72, fill: "#FFFAED", transform: { scale: pop } })
+        .children("HELLO, WORLD."),
     )
   },
 })

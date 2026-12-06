@@ -11,7 +11,7 @@ const filled = (fill: Scene.Fill) =>
   Scene.Frame({
     width: viewport.width,
     height: viewport.height,
-    root: Scene.Group({ children: [Scene.Rect({ x: 0, y: 0, width: 40, height: 20, fill })] }),
+    root: Scene.Group({ children: [Scene.Rect({ at: { x: 0, y: 0 }, width: 40, height: 20, fill })] }),
   })
 const fillOf = (frame: Scene.Frame) => {
   const [first] = frame.root.children

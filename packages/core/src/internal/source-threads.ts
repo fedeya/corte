@@ -55,6 +55,12 @@ export const Threads = Context.Reference<Threads | undefined>("corte/internal/Th
   defaultValue: () => undefined,
 })
 
+/**
+ * Whether sources draw here whatever their place: measuring a frame alone, its sources' own work,
+ * without their pixels travelling and without moving them or counting their draws.
+ */
+export const Here = Context.Reference<boolean>("corte/internal/SourceThreads/Here", { defaultValue: () => false })
+
 // How many slow draws in a row here make a source worth a thread: one can be slow only because it
 // ran before the code was compiled, or the garbage collector ran in the middle of it.
 const inARow = 3
@@ -80,16 +86,20 @@ export const spread = (threads: Threads, name: string, here: Pixels.Drawer): Pix
           Effect.asVoid,
         )
       : here.fill(canvas, params, inputs)
+  const drawn = (canvas: Pixels.Canvas, params: unknown, inputs: Pixels.Inputs) =>
+    place === "there"
+      ? threads.fill(name, canvas, params, inputs).pipe(
+          Effect.flatMap((drawn) => {
+            if (drawn) return Effect.void
+            place = "only here"
+            return drawHere(canvas, params, inputs)
+          }),
+        )
+      : drawHere(canvas, params, inputs)
   return {
     fill: (canvas, params, inputs = new Map()) =>
-      place === "there"
-        ? threads.fill(name, canvas, params, inputs).pipe(
-            Effect.flatMap((drawn) => {
-              if (drawn) return Effect.void
-              place = "only here"
-              return drawHere(canvas, params, inputs)
-            }),
-          )
-        : drawHere(canvas, params, inputs),
+      Effect.gen(function* () {
+        return (yield* Here) ? yield* here.fill(canvas, params, inputs) : yield* drawn(canvas, params, inputs)
+      }),
   }
 }

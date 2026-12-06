@@ -27,11 +27,11 @@ const sampleOf = (frame: bigint, frames: bigint) => (2n * frame * BigInt(sampleR
 
 const Red = Video.view({
   name: "Red",
-  view: (h) => h.rect.geometry({ x: 0, y: 0, width: 32, height: 18 }).style({ fill: "#FF0000" }),
+  view: (h) => h.rect.geometry({ at: { x: 0, y: 0 }, width: 32, height: 18 }).style({ fill: "#FF0000" }),
 })
 const Blue = Video.view({
   name: "Blue",
-  view: (h) => h.rect.geometry({ x: 0, y: 0, width: 32, height: 18 }).style({ fill: "#0000FF" }),
+  view: (h) => h.rect.geometry({ at: { x: 0, y: 0 }, width: 32, height: 18 }).style({ fill: "#0000FF" }),
 })
 
 // A tenth of a second of a 1 kHz tone, loud from its first sample.

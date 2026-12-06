@@ -29,7 +29,10 @@ const Rings = Pixels.source("Rings", {
 const Hypnosis = Video.view({
   name: "Hypnosis",
   reads: { time: Video.Time },
-  view: (h) => h.pixels.source(Rings.with({ phase: h.reads.time.frame / 10 })).geometry({ x: 0, y: 0, width: 1280, height: 720 }),
+  view: (h) =>
+    h.pixels
+      .source(Rings.with({ phase: h.reads.time.frame / 10 }))
+      .geometry({ width: "fill", height: "fill" }),
 })
 
 export default Composition.entry(
@@ -73,11 +76,14 @@ export const Melting = Video.view({
   view: (h) =>
     h.pixels
       .source(Melt.with({ t: h.reads.time.frame / 30, drip: 0.2, tint: "#FFD0F0" }))
-      .geometry({ x: 0, y: 0, width: 1920, height: 1080 })
+      .geometry({ width: "fill", height: "fill" })
       .children(
-        h.texture.name("picture").geometry({ width: 1920, height: 1080 }).children(
-          h.label.geometry({ x: 960, y: 560 }).style({ fontSize: 200, fill: "#FFFFFF", anchor: "middle" }).children("MELT"),
-        ),
+        h.texture
+          .name("picture")
+          .geometry({ width: 1920, height: 1080 })
+          .children(
+            h.label.geometry({ align: "center" }).style({ fontSize: 200, fill: "#FFFFFF" }).children("MELT"),
+          ),
       ),
 })
 ```
@@ -98,7 +104,15 @@ Shaders and 3D run on corte's GPU renderer, which today is built for macOS on Ap
 import { Space, Video } from "corte"
 
 const pawn = Space.lathe({
-  profile: [[0, 0], [0.34, 0], [0.3, 0.12], [0.12, 0.52], [0.2, 0.58], [0.12, 0.86], [0, 0.9]],
+  profile: [
+    [0, 0],
+    [0.34, 0],
+    [0.3, 0.12],
+    [0.12, 0.52],
+    [0.2, 0.58],
+    [0.12, 0.86],
+    [0, 0.9],
+  ],
 })
 
 export const Board = Space.source("Board", { meshes: { square: Space.box(), pawn } })
@@ -122,7 +136,7 @@ export const Chess = Video.view({
           ],
         }),
       )
-      .geometry({ x: 0, y: 0, width: 1920, height: 1080 })
+      .geometry({ width: "fill", height: "fill" })
   },
 })
 ```
@@ -181,7 +195,7 @@ A thing or group built outside of `with` names its meshes in its type, as `Space
 
 ### Materials
 
-Without a `material`, a thing is matte, like clay. With one, it reflects the sky and the lights:
+Without a `material`, a thing is matte, like clay. Given `roughness` or `metalness`, or glass's `opacity`, it reflects the sky and the lights; a `coat` reflects them over whatever is under it, matte included:
 
 ```ts
 import { Space } from "corte"
@@ -192,15 +206,18 @@ export const things: ReadonlyArray<Space.Thing<"ball" | "box">> = [
   { mesh: "ball", position: [1, 1, 0], color: "#BFE6FF", material: { roughness: 0.05, opacity: 0.2 } }, // glass
   { mesh: "box", position: [3, 0.5, 0], color: "#4AF2FF", material: { emission: 4 } }, // neon, with bloom
   { mesh: "ball", position: [5, 1, 0], color: "#FFFFFF", material: { toon: 3 } }, // cel shading
+  { mesh: "ball", position: [7, 1, 0], color: "#B0102A", material: { roughness: 0.5, metalness: 0.8, coat: {} } }, // car paint
+  { mesh: "box", position: [9, 0.5, 0], color: "#7A4A22", material: { roughness: 0.9, coat: { roughness: 0.15 } } }, // varnished wood
 ]
 ```
 
 | Field | Says |
 |---|---|
-| `roughness` | From 0, a mirror, to 1, chalk. 0.5 by default |
+| `roughness` | From 0, a mirror, to 1, chalk. 0.5 by default once it shines |
 | `metalness` | From 0 to 1. Metal reflects in its own color |
 | `emission` | Glows in its own color. Above 1 it blooms, with `bloom` on |
 | `opacity` | Below 1 it's glass |
+| `coat` | A clear coat on top, as lacquer or varnish: a sharp glint and the sky reflected over whatever is under it, more at a glancing angle. `roughness` is the coat's own, 0.03 by default; `strength`, from 0 to 1, how much coat, 1 by default |
 | `toon` | Light in this many hard bands |
 | `unlit` | Shows its color and texture exactly, ignoring every light: a screen, a sign, a sprite |
 
@@ -233,7 +250,10 @@ A texture can also be a live scene. Inside the `h.pixels` that shows a world, `h
 import { Space, Video } from "corte"
 
 export const Room = Space.source("Room", {
-  meshes: { floor: Space.plane({ width: 20, height: 20, repeat: [10, 10] }), screen: Space.plane({ width: 3.2, height: 1.8 }) },
+  meshes: {
+    floor: Space.plane({ width: 20, height: 20, repeat: [10, 10] }),
+    screen: Space.plane({ width: 3.2, height: 1.8 }),
+  },
   textures: { tiles: Space.image(new URL("./tiles.png", import.meta.url), { sampling: "pixelated" }) },
 })
 
@@ -252,12 +272,18 @@ export const Living = Video.view({
           ],
         }),
       )
-      .geometry({ x: 0, y: 0, width: 1920, height: 1080 })
+      .geometry({ width: "fill", height: "fill" })
       .children(
-        h.texture.name("screen").geometry({ width: 960, height: 540 }).children(
-          h.rect.geometry({ x: 0, y: 0, width: 960, height: 540 }).style({ fill: "#151020" }),
-          h.label.geometry({ x: 480, y: 300 }).style({ fontSize: 120, fill: "#DCFF47", anchor: "middle" }).children(`frame ${h.reads.time.frame}`),
-        ),
+        h.texture
+          .name("screen")
+          .geometry({ width: 960, height: 540 })
+          .children(
+            h.rect.geometry({ width: "fill", height: "fill" }).style({ fill: "#151020" }),
+            h.label
+              .geometry({ align: "center" })
+              .style({ fontSize: 120, fill: "#DCFF47" })
+              .children(`frame ${h.reads.time.frame}`),
+          ),
       ),
 })
 ```
@@ -274,7 +300,12 @@ import { Space, Video } from "corte"
 const Stage = Space.source("Stage", { meshes: { box: Space.box() } })
 
 const worldAt = (frame: number): Space.World<"box"> => ({
-  camera: { position: [0, 2, 6], target: [0, 0.5, 0], projection: { kind: "perspective", fov: 35 }, focus: { blur: 0.02 } },
+  camera: {
+    position: [0, 2, 6],
+    target: [0, 0.5, 0],
+    projection: { kind: "perspective", fov: 35 },
+    focus: { blur: 0.02 },
+  },
   light: { direction: [-0.5, 1, 0.7] },
   things: [{ mesh: "box", position: [Math.sin(frame / 8) * 2, 0.5, 0], rotation: [0, frame * 6, 0], color: "#E8574A" }],
 })
@@ -285,7 +316,7 @@ export const Spin = Video.view({
   view: (h) =>
     h.pixels
       .source(Stage.with(Space.shutter({ samples: 8, open: 0.5 }, (offset) => worldAt(h.reads.time.frame + offset))))
-      .geometry({ x: 0, y: 0, width: 1920, height: 1080 }),
+      .geometry({ width: "fill", height: "fill" }),
 })
 ```
 
@@ -319,11 +350,17 @@ export const Walk = Video.view({
           light: { direction: [-0.4, 1, 0.5], shadow: { softness: 0.1 } },
           things: [
             { mesh: "ground", color: "#7FA55A" },
-            { mesh: "fox", position: [-4 + frame / 30, 0, 0], rotation: [0, 90, 0], color: "#FFFFFF", animation: { clip: "Walk", time: frame / fps } },
+            {
+              mesh: "fox",
+              position: [-4 + frame / 30, 0, 0],
+              rotation: [0, 90, 0],
+              color: "#FFFFFF",
+              animation: { clip: "Walk", time: frame / fps },
+            },
           ],
         }),
       )
-      .geometry({ x: 0, y: 0, width: 1920, height: 1080 })
+      .geometry({ width: "fill", height: "fill" })
   },
 })
 ```
@@ -346,7 +383,10 @@ export const Callout = Video.view({
     const top = Space.project(camera, box, [0.5, 1.2, 2.5])
     return top === undefined
       ? h.group()
-      : h.label.geometry({ x: top.x, y: top.y }).style({ fontSize: 28, fill: "#FFFFFF", anchor: "middle" }).children("PAWN TO E4")
+      : h.label
+          .geometry({ at: { x: top.x, y: top.y }, anchor: { x: "center", y: "baseline" } })
+          .style({ fontSize: 28, fill: "#FFFFFF", textAlign: "center" })
+          .children("PAWN TO E4")
   },
 })
 ```

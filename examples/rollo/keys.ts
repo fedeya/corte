@@ -71,13 +71,8 @@ const sizes: Record<KeyName, readonly [number, number]> = {
 export const Key = (h: Video.H, name: KeyName, x: number, ground: number, height: number, flip = false) => {
   const [w, hh] = sizes[name]
   const width = (height * w) / hh
-  return h.group
-    .translateBy({ x, y: ground })
-    .transform({ scaleX: flip ? -1 : 1 })
-    .children(
-      h.image
-        .source(keyImage(name))
-        .geometry({ x: -width / 2, y: -height, width, height })
-        .style({ fit: "contain" }),
-    )
+  return h.image
+    .source(keyImage(name))
+    .geometry({ at: { x, y: ground }, anchor: { x: "center", y: "end" }, width, height })
+    .style({ fit: "contain", transform: { scaleX: flip ? -1 : 1 } })
 }

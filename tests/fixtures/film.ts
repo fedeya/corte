@@ -8,15 +8,15 @@ import { stereoPcm16 } from "./wav.ts"
 
 const Red = Video.view({
   name: "Red",
-  view: (h) => h.rect.geometry({ x: 0, y: 0, width: 40, height: 20 }).style({ fill: "#E05050" }),
+  view: (h) => h.rect.geometry({ at: { x: 0, y: 0 }, width: 40, height: 20 }).style({ fill: "#E05050" }),
 })
 const Blue = Video.view({
   name: "Blue",
-  view: (h) => h.rect.geometry({ x: 0, y: 0, width: 40, height: 20 }).style({ fill: "#3070E0" }),
+  view: (h) => h.rect.geometry({ at: { x: 0, y: 0 }, width: 40, height: 20 }).style({ fill: "#3070E0" }),
 })
 const Badge = Video.view({
   name: "Badge",
-  view: (h) => h.rect.geometry({ x: 0, y: 0, width: 4, height: 4 }).style({ fill: "#FFFFFF" }),
+  view: (h) => h.rect.geometry({ at: { x: 0, y: 0 }, width: 4, height: 4 }).style({ fill: "#FFFFFF" }),
 })
 const tick = Sound.synth("tick", { length: "50 millis", render: () => 0.5 })
 
