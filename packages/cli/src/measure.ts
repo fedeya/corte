@@ -1,8 +1,11 @@
+import * as Duration from "effect/Duration"
 import * as Effect from "effect/Effect"
 import type * as Exit from "effect/Exit"
 import * as Schema from "effect/Schema"
 import * as Tracer from "effect/Tracer"
+import type * as Composition from "@corte/core/Composition"
 import * as Measure from "@corte/core/internal/measure"
+import type * as Rasterizer from "@corte/core/Rasterizer"
 
 // What a command learns from the spans corte opens round the parts of its work that can be slow:
 // how long each part took in each frame, and in preparing. A tracer of its own records them as they
@@ -109,4 +112,49 @@ export const make = Effect.sync((): Measured => {
     },
     prepared: () => added(prepare),
   }
+})
+
+/** What a frame took alone, warm: building it, drawing it, and the parts of drawing it. */
+export interface Alone {
+  readonly sceneMs: number
+  readonly rasterMs: number
+  readonly parts: ReadonlyArray<Part>
+  readonly runs: number
+}
+
+// How many times a frame is drawn again to measure it; the middle run is the one told.
+const runs = 3
+
+/**
+ * What building and drawing a frame takes alone, with nothing else in flight, once it's warm: the
+ * middle of a few runs, and the parts of drawing it. Measured during a render, where frames in
+ * flight wait on each other and on the main thread, a frame's parts take some of that wait; alone,
+ * they're its own.
+ */
+export const frameAlone = Effect.fnUntraced(function* <E>(
+  prepared: Composition.Prepared<E>,
+  canvas: Rasterizer.Canvas,
+  frame: Composition.FrameIndex,
+) {
+  const measured = yield* make
+  const once = Effect.gen(function* () {
+    const [sceneTime, built] = yield* Effect.timed(prepared.sceneAt(frame))
+    const [rasterTime] = yield* Effect.timed(
+      canvas
+        .rgba(built, { background: "#000000" })
+        .pipe(
+          Effect.catchTag(["OutOfReachError", "TextWithoutFontError"], (error) => Effect.fail(error.inFrame(frame))),
+        ),
+    )
+    return { sceneMs: Duration.toMillis(sceneTime), rasterMs: Duration.toMillis(rasterTime) }
+  }).pipe(
+    Effect.withSpan(Measure.frame, { attributes: { frame } }),
+    Effect.withTracer(measured.tracer),
+    Effect.map((took) => ({ ...took, parts: measured.take(frame) })),
+  )
+  const all = yield* Effect.forEach(Array.from({ length: runs }), () => once)
+  const sorted = [...all].sort((a, b) => a.sceneMs + a.rasterMs - (b.sceneMs + b.rasterMs))
+  const middle = sorted[Math.floor(sorted.length / 2)] ?? { sceneMs: 0, rasterMs: 0, parts: [] }
+  const alone: Alone = { ...middle, runs }
+  return alone
 })

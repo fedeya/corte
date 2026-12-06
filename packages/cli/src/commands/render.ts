@@ -16,12 +16,13 @@ import * as MovieInternal from "@corte/core/internal/movie"
 import * as Rate from "@corte/core/internal/rate"
 import * as Movie from "@corte/core/Movie"
 import * as Rasterizer from "@corte/core/Rasterizer"
-import { answer, written } from "../terminal/answer.ts"
+import { answer, near, written } from "../terminal/answer.ts"
 import type * as Cards from "../terminal/cards/index.ts"
 import { answering } from "../terminal/report.ts"
 import type * as Shown from "../terminal/shown.ts"
 import * as Monitor from "../terminal/monitor.ts"
 import * as Contents from "../reading/contents.ts"
+import * as Findings from "../reading/findings.ts"
 import * as Position from "../reading/position.ts"
 import * as CliMeasure from "../measure.ts"
 import * as Screen from "../terminal/screen.ts"
@@ -92,6 +93,7 @@ const spentOf = (
   { shots, slowest, parts }: Screen.Breakdown,
   prepared: ReadonlyArray<CliMeasure.Part>,
   drawn: ReadonlyMap<number, Contents.Contents>,
+  found: ReadonlyArray<Findings.Finding>,
 ) => {
   const scenes = shots
     .filter((shot) => shot.frames > 0)
@@ -133,6 +135,7 @@ const spentOf = (
         const made = partsLine(shot.parts, shot.frames, 3)
         return `${scene.name.padEnd(width)}  ${scene.frames} frames · ${scene.fps} fps · scene ${scene.sceneMsPerFrame}ms + raster ${scene.rasterMsPerFrame}ms a frame${made === "" ? "" : ` (${made})`} · ${scene.coresBusy} cores busy · ${scene.rssMiB} MiB`
       }),
+    ...found.map((finding) => `▲ ${finding.message}${finding.next === undefined ? "" : `\n  → ${finding.next}`}`),
     ...slowest.map((frame, index) => {
       const contents = drawn.get(frame.frame)
       const made = partsLine(frame.parts, 1, 3)
@@ -145,11 +148,66 @@ const spentOf = (
       parts: measurable(parts).map((part) => partJson(part, "seconds", 1000)),
       scenes,
       slowestFrames,
+      findings: found,
     },
     lines,
-    card: { spent: shots, slowest, parts, prepareParts: prepared },
+    card: { spent: shots, slowest, parts, prepareParts: prepared, findings: found },
   }
 }
+
+// A frame that takes longer than this a run isn't measured alone: three runs would add too much.
+const tooLongToMeasure = 10_000
+
+/**
+ * The slowest shot's slowest frame, measured alone once the render is done: what it's made of
+ * without the wait frames in flight put on each other. Nothing when it would take too long, or when
+ * it fails: the render said what it could.
+ */
+const aloneOf = <E>(prepared: Composition.Prepared<E>, breakdown: Screen.Breakdown) =>
+  Effect.gen(function* () {
+    const chosen = Findings.frameToMeasure(breakdown)
+    if (chosen === undefined || chosen.shot.waitMs / chosen.shot.frames > tooLongToMeasure) return undefined
+    const canvas = yield* (yield* Rasterizer.Rasterizer).prepare(prepared.assets)
+    const took = yield* CliMeasure.frameAlone(prepared, canvas, Composition.FrameIndex.make(chosen.frame))
+    return { frame: chosen.frame, shot: chosen.shot.name, took }
+  }).pipe(
+    Effect.scoped,
+    Effect.orElseSucceed(() => undefined),
+  )
+
+/**
+ * What a render was given that a command to run it again repeats: its nest, and its frames, as the
+ * scene it was given or, for a range, the film's frames it drew.
+ */
+const againOf = (selection: {
+  readonly nest: string | undefined
+  readonly scene: string | undefined
+  readonly span: Movie.Span | undefined
+  readonly offset: number
+  readonly count: number
+}) => [
+  ...(selection.nest === undefined ? [] : ["--nest", selection.nest]),
+  ...(selection.span !== undefined
+    ? ["--range", `${selection.offset}:${selection.offset + selection.count}`]
+    : selection.scene === undefined
+      ? []
+      : ["--scene", selection.scene]),
+]
+
+/** The frame measured alone, as `--json` gives it. */
+const aloneJson = (alone: Findings.Facts["alone"]) =>
+  alone === undefined
+    ? {}
+    : {
+        slowestFrameAlone: {
+          frame: alone.frame,
+          scene: alone.shot,
+          sceneMs: rounded(alone.took.sceneMs, 1),
+          rasterMs: rounded(alone.took.rasterMs, 1),
+          parts: measurable(alone.took.parts).map((part) => partJson(part, "ms")),
+          runs: alone.took.runs,
+        },
+      }
 
 /** What the slowest frames draw, built again: a frame that fails to build again is left out. */
 const contentsOf = <E>(prepared: Composition.Prepared<E>, breakdown: Screen.Breakdown) =>
@@ -329,7 +387,21 @@ const inProcesses = Effect.fnUntraced(function* ({
   const cpuMs =
     (yield* Monitor.cpuTime) - cpuBefore + render.spent.cpuMs.reduce((sum, each) => sum + Math.max(0, each), 0)
   const breakdown = Screen.breakdown(render)
-  const spent = spentOf(breakdown, prepareParts, yield* contentsOf(prepared, breakdown))
+  const alone = yield* aloneOf(prepared, breakdown)
+  const found = Findings.findings({
+    composition: yield* near(composition),
+    output: yield* near(output),
+    again: againOf({ nest, scene, span, offset, count }),
+    processes: shares,
+    cores: yield* coresHere,
+    milliseconds,
+    prepareMs,
+    prepareParts,
+    breakdown,
+    render,
+    alone,
+  })
+  const spent = spentOf(breakdown, prepareParts, yield* contentsOf(prepared, breakdown), found)
   // This process's memory and its parts', the most each held, added up as if they peaked at once.
   const partsMiB = render.lanes.reduce((sum, lane) => {
     let most = 0
@@ -349,6 +421,7 @@ const inProcesses = Effect.fnUntraced(function* ({
       peakRssMiB: memory,
       processes: shares,
       ...spent.json,
+      ...aloneJson(alone),
     },
     [
       `Wrote ${output} · ${seconds(finished - started)} in ${shares} processes`,
@@ -427,7 +500,7 @@ const planOf = Effect.fnUntraced(function* ({
 /** The card a render leaves on a terminal: its barcode, the file, and where the time went. */
 const renderedOf = Effect.fnUntraced(function* (
   render: Screen.Render,
-  spent: Pick<Shown.Rendered, "spent" | "slowest" | "parts" | "prepareParts">,
+  spent: Pick<Shown.Rendered, "spent" | "slowest" | "parts" | "prepareParts" | "findings">,
   facts: {
     readonly output: string
     readonly milliseconds: number
@@ -577,7 +650,21 @@ export const render = Command.make(
       // Sources slow enough to draw on threads, and how many of their frames did.
       const onThreads = yield* SourceThreads.Drawn
       const breakdown = Screen.breakdown(render)
-      const spent = spentOf(breakdown, measured.prepared(), yield* contentsOf(prepared, breakdown))
+      const alone = yield* Monitor.spinning("measuring the slowest frame alone", aloneOf(prepared, breakdown))
+      const found = Findings.findings({
+        composition: yield* near(composition),
+        output: yield* near(output),
+        again: againOf({ nest: Option.getOrUndefined(nest), scene: named, span, offset, count }),
+        processes: 1,
+        cores: yield* coresHere,
+        milliseconds: prepMs + wallMs,
+        prepareMs: prepMs,
+        prepareParts: measured.prepared(),
+        breakdown,
+        render,
+        alone,
+      })
+      const spent = spentOf(breakdown, measured.prepared(), yield* contentsOf(prepared, breakdown), found)
       yield* answer(
         {
           output,
@@ -590,6 +677,7 @@ export const render = Command.make(
           ...(onThreads.size === 0 ? {} : { sourcesOnThreads: Object.fromEntries(onThreads) }),
           peakRssMiB: rss,
           ...spent.json,
+          ...aloneJson(alone),
         },
         [
           `Wrote ${output} · ${seconds(prepMs + wallMs)} total`,
