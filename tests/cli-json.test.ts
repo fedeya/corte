@@ -215,7 +215,7 @@ describe("the CLI answers in JSON", () => {
             generated: true,
             take: 1,
             credits: "assets/CREDITS.md",
-            sheet: "out/sheets/a-red-kite.png",
+            sheet: expect.stringMatching(/^out\/sheets\/a-red-kite-[\da-f]{8}\.png$/),
           },
         })
         expect(Generate.pngSize(yield* fs.readFile(path.join(film, "assets/img/a-red-kite.png")))).toEqual({
@@ -256,7 +256,7 @@ describe("the CLI answers in JSON", () => {
         expect(takes.answer).toMatchObject({
           ok: true,
           takes: [
-            { take: 1, generated: true, file: "out/takes/lantern-1.png" },
+            { take: 1, generated: true, file: expect.stringMatching(/^out\/takes\/lantern-[\da-f]{8}-1\.png$/) },
             { take: 2, generated: true },
           ],
           next: `corte generate image 'a lantern' --size 200x200 --transparent --output assets/lantern.png --with ${program} --json --take <n>`,
@@ -496,29 +496,75 @@ describe("the CLI answers in JSON", () => {
         const film = yield* fs.makeTempDirectoryScoped()
         yield* fs.makeDirectory(path.join(film, "assets"))
         const program = yield* painter(film)
-        const made = yield* corte(film, [
-          "generate",
-          "image",
-          "a kite",
-          "--size",
-          "100x100",
-          "--output",
-          "out/sheets/hero.png",
-          "--with",
-          program,
-          "--json",
-        ])
-        expect(made.answer).toMatchObject({
-          ok: true,
-          output: "out/sheets/hero.png",
-          sheet: "out/sheets/hero-sheet.png",
-        })
+        // A plan's sheet is named after the plan: here, the file its one picture goes to.
+        yield* fs.writeFileString(
+          path.join(film, "assets/hero.json"),
+          JSON.stringify({
+            with: program,
+            size: "100x100",
+            images: [{ prompt: "a kite", output: "out/sheets/hero.png" }],
+          }),
+        )
+        const made = yield* corte(film, ["generate", "images", "assets/hero.json", "--json"])
+        expect(made.answer).toMatchObject({ ok: true, sheet: "out/sheets/hero-sheet.png" })
         expect(Generate.pngSize(yield* fs.readFile(path.join(film, "out/sheets/hero.png")))).toEqual({
           width: 100,
           height: 100,
         })
       }).pipe(Effect.scoped, Effect.provide(services)),
     120_000,
+  )
+
+  it.effect(
+    "never hands back another prompt's takes, when two prompts start alike",
+    () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem
+        const path = yield* Path.Path
+        const film = yield* fs.makeTempDirectoryScoped()
+        yield* fs.makeDirectory(path.join(film, "assets"))
+        const program = yield* painter(film)
+        const Answer = Schema.Struct({
+          sheet: Schema.String,
+          takes: Schema.Array(Schema.Struct({ file: Schema.String })),
+        })
+        const run = (prompt: string) =>
+          corte(film, [
+            "generate",
+            "image",
+            prompt,
+            "--size",
+            "100x100",
+            "--with",
+            program,
+            "--takes",
+            "2",
+            "--json",
+          ]).pipe(Effect.flatMap(({ answer }) => Schema.decodeUnknownEffect(Answer)(answer)))
+        const files = (answer: typeof Answer.Type) => [answer.sheet, ...answer.takes.map((take) => take.file)]
+        // The same six first words, so the same slug; at once and one after the other.
+        const prompts = [
+          "Image 1 is the model sheet of Clac waving",
+          "Image 1 is the model sheet of Clac running",
+          "Image 1 is the model sheet of Clac sleeping",
+        ]
+        const [waving, running] = yield* Effect.forEach(prompts.slice(0, 2), run, { concurrency: 2 })
+        const sleeping = yield* run(prompts[2] ?? "")
+        const answers = [waving, running, sleeping].filter((answer) => answer !== undefined)
+        expect(answers).toHaveLength(3)
+        const all = answers.flatMap(files)
+        expect(new Set(all).size).toBe(all.length)
+        for (const file of all) expect(yield* fs.exists(path.join(film, file))).toBe(true)
+        // The takes of one request share its name with their sheet.
+        for (const answer of answers) {
+          const id = /-([\da-f]{8})-takes\.png$/.exec(answer.sheet)?.[1]
+          expect(id).toBeDefined()
+          for (const take of answer.takes) expect(take.file).toContain(`-${id}-`)
+        }
+        // The same request again names the same files.
+        expect(files(yield* run(prompts[2] ?? ""))).toEqual(files(sleeping))
+      }).pipe(Effect.scoped, Effect.provide(services)),
+    180_000,
   )
 
   it.effect(
@@ -544,7 +590,10 @@ describe("the CLI answers in JSON", () => {
         const takes = yield* corte(outside, [...ask, "--takes", "2", "--json"])
         expect(takes.answer).toMatchObject({
           ok: true,
-          takes: [{ file: "film/out/takes/lantern-1.png" }, { file: "film/out/takes/lantern-2.png" }],
+          takes: [
+            { file: expect.stringMatching(/^film\/out\/takes\/lantern-[\da-f]{8}-1\.png$/) },
+            { file: expect.stringMatching(/^film\/out\/takes\/lantern-[\da-f]{8}-2\.png$/) },
+          ],
         })
         const pick = yield* corte(outside, [...ask, "--take", "2", "--json"])
         expect(pick.answer).toMatchObject({ ok: true, output: "film/assets/lantern.png", generated: false, take: 2 })

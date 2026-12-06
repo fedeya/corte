@@ -275,15 +275,26 @@ const generateImage = Command.make(
         size: input.size,
         background: input.transparent ? "transparent" : "opaque",
         references: input.references,
-        output: several ? path.join(film, "out", "takes", `${name}-${input.take + index}.png`) : output,
+        output,
         take: input.take + index,
       }))
-      const looks = yield* Effect.forEach(wishes, Generate.look, { concurrency: 4 })
+      const generator = yield* Generate.Generator
+      const asked = yield* Effect.forEach(wishes, Generate.look, { concurrency: 4 })
+      const [first] = asked
+      if (first === undefined) return
+      // What it hands back to look at is named after the whole request, not only its first words,
+      // so another prompt's run, even one at the same time, never writes over its takes or sheet.
+      const id = yield* Generate.requestId(generator.id, first.request)
+      const looks = several
+        ? asked.map((each): Generate.Look => ({
+            ...each,
+            wish: { ...each.wish, output: path.join(film, "out", "takes", `${name}-${id}-${each.wish.take}.png`) },
+          }))
+        : asked
       if (input.dryRun) {
         const { result, lines } = yield* planned(looks)
         return yield* say(result, lines)
       }
-      const generator = yield* Generate.Generator
       yield* Generate.consent(looks, ask)
       const started = yield* Effect.clockWith((clock) => clock.currentTimeMillis)
       const toMake = looks.filter((looked) => !looked.cached).length
@@ -308,7 +319,7 @@ const generateImage = Command.make(
         })),
         yield* sheetPath(
           film,
-          `${name}${several ? "-takes" : ""}`,
+          `${name}-${id}${several ? "-takes" : ""}`,
           delivered.map(({ looked }) => looked.wish.output),
         ),
       )
