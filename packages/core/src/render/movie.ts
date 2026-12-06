@@ -1114,9 +1114,9 @@ const listenedOf = (
   fps: Moment.FrameRate,
   segment: Span | undefined,
 ): ReadonlyArray<Listened> => {
-  const { sounds, takes } = layout
+  const { sounds, takes, nests } = layout
   const of = (timing: Timing, window: { readonly start: number; readonly end: number }, nest?: string) => {
-    const heard = heardOf({ timing, sounds, takes }, fps)
+    const heard = heardOf({ timing, sounds, takes, nests }, fps)
     return timing.listenings.flatMap(({ id }): ReadonlyArray<Listened> => {
       const own = heard[id]
       if (own === undefined) return []

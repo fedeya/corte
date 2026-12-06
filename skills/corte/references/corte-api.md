@@ -448,7 +448,8 @@ const line = yield* Narrator.say("And the payoff.")         // { start, end }: a
 - **A picture that follows the sound**: `Mix.listen(of, { hz })` in the timeline listens to
   `"mix"` (the soundtrack, ducked and limited), a role (`"music"`), a voice's class (`Narrator`),
   what `Sound.play` or `Sound.loop` returned (that placement) or what `Footage.play` returned
-  (that clip's sound, a nest's sounds and lines), each as it goes into the mix; `hz: { from: 30, to: 150 }` hears only
+  (that clip's sound: a video's, or a nest's whole mix; a nest's lines aren't heard by their voice
+  in the film), each as it goes into the mix; `hz: { from: 30, to: 150 }` hears only
   the kick. It returns a `Mix.Listening`: return it in the shot's props, typed `Mix.Listening`, and
   read it in the view with the cut, `reads: { cut: Cut.Cut }`:
   `Cut.level(cut, music, now.at, { relative: true })` (0 at the listening's quiet, 1 at its loud,
@@ -583,7 +584,7 @@ yield* Film.shot(Screen, Effect.gen(function* () {
 - **`rate`** from 0.1 to 10: its sound goes as fast and its **pitch follows** (an octave up at 2),
   as a tape's does; mute it with `gain: 0` if that's not wanted.
 - **`role`, `gain`, `pan`, `fadeIn`, `fadeOut`, `filters`** for its sound, as `Sound.play`'s;
-  effects by default. A nest's clip plays its sounds and lines through its own, after theirs. A video
+  effects by default. A nest's clip plays the nest's own mix, a stem for each role, through its own. A video
   without sound plays silent: `(yield* Assets.info(Demo)).sound` says whether it has one.
 - **It lasts for its Scope:** a shot that ends before the clip cuts its sound there too. `stop`
   cuts its sound and ends `ended`; `start` and `end` stay where it was placed, so a view drawn from
@@ -878,13 +879,16 @@ yield* Film.shot(Split, Effect.gen(function* () {
 ```
 
 - **The name is required and unique.** It names the nest in `corte timeline`, in warnings
-  (`In the nest "replay", …`), in `--nest` and in `Film.still`. No video the film declares may
-  share it.
+  (`In the nest "replay", …`), in `--nest` and in `Film.still`. No video or sound the film
+  declares may share it.
 - **Its time is its own.** Its shots aren't the film's: `Cut.find` and `--scene` don't see them.
   A moment it returns or marks is in its own time: `placed.at(mark)` gives the film's.
-- **Its sound plays in each placement,** each sound in its own role, mapped through the
-  placement's in point and rate, at its gain. Its fades fade only its own sounds. It can't wait
-  on the film's marks or tempo: it fails with `NestError`.
+- **Its sound is mixed once, alone, in its own time,** as a film's is: its groups, voices, fades
+  and master's inserts are its own. Each placement plays that mix, a stem for each role, as a clip
+  of footage plays a video's sound: from its in point, at its rate (echoes and tremolos faster
+  with it), through its gain, pan, fades and filters, each stem out as its role, so the film's
+  changes to that role and its ducking take it. It can't wait on the film's marks or tempo: it
+  fails with `NestError`.
 - **Which of its shots a placement shows:** `Cut.nested(h.reads.cut, clip, h.reads.time)` is
   an `Option` of `{ cut, at }`, the nest's cut and its moment on screen, for `Cut.at`, `Cut.time`
   and `Cut.beat`.

@@ -89,25 +89,27 @@ export type PlayOptions = {
 /**
  * Which part of a nest plays and how, as a video's: from its time `from` to its time `to`, or for
  * `length` of the film, at `rate`, and its sound's place in the mix: `gain`, `pan`, `fadeIn`,
- * `fadeOut` and `filters`, which its sounds and lines go through after their own.
+ * `fadeOut` and `filters`. Its sound is the nest's own mix, made once, a stem for each role: the
+ * filters take in every stem together, as a video's take in its whole sound, and each stem goes out
+ * as its role.
  *
  * @category models
  */
 export type NestPlayOptions = {
   /**
-   * The video's time it starts at, its in point: its start by default. A span in words or a
+   * The nest's time it starts at, its in point: its start by default. A span in words or a
    * `Duration`, `"2 seconds"`: a bare number, which Effect reads as milliseconds, doesn't compile.
    */
   readonly from?: Span | undefined
   /**
-   * How many of the video's seconds it plays a film second: 1 by default, as it was shot, 2 twice as
-   * fast, from 0.1 to 10. Its sound goes as fast, and its pitch follows, as a tape's does: an
-   * octave higher at 2.
+   * How many of the nest's seconds it plays a film second: 1 by default, 2 twice as fast, from 0.1
+   * to 10. Its mix goes as fast, and its pitch follows, as a tape's does: an octave higher at 2, its
+   * echoes and tremolos faster with it.
    */
   readonly rate?: number | undefined
-  /** None: each sound and line in the nest keeps its own role, so its dialogue is still dialogue. */
+  /** None: the nest's mix goes out a stem for each of its roles, so its dialogue is still dialogue. */
   readonly role?: undefined
-  /** None: the nest goes out as the roles inside it, through its own groups there. */
+  /** None: the nest's groups are its own, mixed inside it before its stems come out. */
   readonly through?: undefined
 } & Timeline.PlacementOptions<"start" | "end"> &
   PlayRange
@@ -119,7 +121,7 @@ export type NestPlayOptions = {
  */
 export type PlayRange =
   | {
-      /** The video's time it ends at, its out point: the video's end by default. */
+      /** The video's or the nest's time it ends at, its out point: its end by default. */
       readonly to?: Span | undefined
       readonly length?: undefined
     }
@@ -199,7 +201,7 @@ export function play(
 ): Effect.Effect<Playing, Timeline.InvalidValueError, Timeline.Timeline | Assets.Assets | Scope.Scope>
 /**
  * Plays a nest, a cut the film edits itself with `Film.nest`, as it plays a video: its picture, drawn
- * with `h.video.clip`, and its sounds and lines, each in its own role, mapped as its picture is.
+ * with `h.video.clip`, and its own mix, made once, a stem for each role, mapped as its picture is.
  * It needs no `assets.videos` entry.
  */
 export function play(
@@ -221,7 +223,7 @@ export function play(
 const playNest = Effect.fnUntraced(function* (nest: Nest<unknown>, options: PlayOptions | NestPlayOptions) {
   const recorder = yield* Timeline.Timeline
   const name = `The nest "${nest.name}"`
-  const laidOut = recorder.nests.get(nest.name)
+  const laidOut = recorder.film.nests.get(nest.name)
   if (laidOut === undefined) {
     return yield* Timeline.refuse(
       "nest",
@@ -239,25 +241,21 @@ const playNest = Effect.fnUntraced(function* (nest: Nest<unknown>, options: Play
   const mixed = yield* Timeline.placementOf(`${name} plays its sound`, name, options, edgesOf(from, to, rate))
   const start = yield* Timeline.now
   const end = Moment.add(start, Duration.seconds((to - from) / rate))
-  const placement: Timeline.NestPlacement = {
+  const placement: Timeline.OpenNest = {
     nest: nest.name,
     start,
     end,
-    ends: end,
-    stopped: undefined,
-    from,
-    rate,
-    gain: mixed.gain,
-    pan: mixed.pan,
-    filters: mixed.filters,
-    fadeIn: mixed.fadeIn,
-    fadeOut: mixed.fadeOut,
+    from: Duration.seconds(from),
+    ...(rate === 1 ? {} : { rate }),
+    ...mixed,
   }
   recorder.placements.push(placement)
-  recorder.placed.add(nest.name)
+  recorder.film.placed.add(nest.name)
   const made = yield* playing(nest.name, start, end, from, rate, (at) => {
     placement.end = at
-    placement.stopped = at
+    // Stopped sooner, its fade out rings past the stop, as a video's sound does.
+    const rung = Timeline.ringsTo(placement, at, end)
+    if (rung !== undefined) placement.ringsTo = rung
   })
   Timeline.registerListenable(made, { _tag: "Nest", recorder, placement })
   return made

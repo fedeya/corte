@@ -25,6 +25,7 @@ import * as Decoded from "./internal/decoded.ts"
 import * as DrawnBy from "./internal/drawn-by.ts"
 import * as Measure from "./internal/measure.ts"
 import { type Nest, NestTypeId } from "./internal/nest.ts"
+import * as Nests from "./internal/nests.ts"
 import { type Draw, type Drawer, drawerOf } from "./internal/film-render.ts"
 import { nestFrame } from "./internal/footage-clip.ts"
 import { findNest, outsideScene, overlayFrames } from "./internal/scenes.ts"
@@ -53,7 +54,7 @@ import {
   pickShot,
   type Filter,
   type Placed,
-  placedSounds,
+  type PlacedNest,
   type Recorder,
   registerKey,
   registerNest,
@@ -67,7 +68,6 @@ import {
   targetKey,
   Timeline,
   voiceTarget,
-  type NestPlacement,
   type Problem,
   type Timing,
   Transition,
@@ -94,6 +94,7 @@ export {
   ShotLength,
   Overlay,
   Placed,
+  PlacedNest,
   Spoken,
   TempoChange,
   Change,
@@ -1025,13 +1026,14 @@ const run = Effect.fnUntraced(function* <E, R>(timeline: Effect.Effect<void, E, 
     // A run that met every take is the layout; so is one that can't be a film whatever its takes, so
     // a voice isn't asked for takes for nothing. What a run refused after a line it met without its
     // take may be the guess's, timed from it: say the takes and run again.
-    if (recorder.requests.size === 0 || final(recorder, outcome)) return yield* finish(recorder, outcome, context)
+    const { requests } = recorder.film
+    if (requests.size === 0 || final(recorder, outcome)) return yield* finish(recorder, outcome, context)
     if (round === runs) {
       return yield* fail(
-        new TakesKeepChangingError({ runs, lines: [...recorder.requests.values()].map(({ line }) => line.text) }),
+        new TakesKeepChangingError({ runs, lines: [...requests.values()].map(({ line }) => line.text) }),
       )
     }
-    yield* sayRequested(recorder.requests, takes)
+    yield* sayRequested(requests, takes)
   }
 })
 
@@ -1045,7 +1047,7 @@ const final = <E>(recorder: Recorder, outcome: FilmTime.Outcome<void, E>) => {
   const at = refused.value.at
   // A nest timed from a guess may have moved anything after it: a placement's bounds, the film's cuts.
   if (recorder.guessedInNests) return false
-  const guessed = recorder.lines.filter(({ take }) => recorder.requests.has(take))
+  const guessed = recorder.lines.filter(({ take }) => recorder.film.requests.has(take))
   return at !== undefined && guessed.every(({ start }) => Moment.isGreaterThan(start, at))
 }
 
@@ -1177,28 +1179,28 @@ const finish = Effect.fnUntraced(function* <E, R>(
     }
   }
   const timing = yield* settle(recorder)
-  // The takes its lines play, and its nests' own, which a nest alone plays though the film may not.
+  const { film } = recorder
+  // The takes its lines play, and its nests' own.
   const takes = new Map(
-    [...timing.lines, ...[...recorder.nests.values()].flatMap((nest) => nest.timing.lines)].flatMap(({ take }) => {
-      const said = recorder.takes.get(take)
+    [...timing.lines, ...[...film.nests.values()].flatMap((nest) => nest.timing.lines)].flatMap(({ take }) => {
+      const said = film.takes.get(take)
       return said === undefined ? [] : [[take, said.wav] as const]
     }),
   )
   const laidOut: Layout = {
     timing,
-    views: recorder.views,
-    keys: recorder.keys,
-    sounds: recorder.soundsByName,
+    views: film.views,
+    keys: film.keys,
+    sounds: film.soundsByName,
     takes,
-    nests: new Map([...recorder.nests].map(([name, { size, timing: nested }]) => [name, { size, timing: nested }])),
+    nests: new Map([...film.nests].map(([name, { size, timing: nested }]) => [name, { size, timing: nested }])),
   }
   return {
     layout: laidOut,
     drawers: recorder.drawers,
     overlayDrawers: recorder.overlayDrawers,
-    footage: recorder.footage,
-    nests: recorder.nests,
-    placements: recorder.placements,
+    footage: film.footage,
+    nests: film.nests,
   }
 })
 
@@ -1270,14 +1272,9 @@ const settle = Effect.fnUntraced(function* (recorder: Recorder) {
     covered = shot.end
   }
   const end = covered
-  // What the nests it placed play there, with what it plays itself.
-  const nested = placedSounds(recorder)
-  const sounds = [
-    ...recorder.sounds.map((sound) => ({ ...sound, end: Moment.max(sound.start, sound.end ?? end) })),
-    ...nested.sounds,
-  ]
-  const lines = [...recorder.lines.map((line) => ({ ...line, end: line.end ?? line.start })), ...nested.lines]
-  const fed = nested.fed.sounds.length + nested.fed.lines.length === 0 ? {} : { fed: nested.fed }
+  const sounds = recorder.sounds.map((sound) => ({ ...sound, end: Moment.max(sound.start, sound.end ?? end) }))
+  const lines = recorder.lines.map((line) => ({ ...line, end: line.end ?? line.start }))
+  const nests = recorder.placements.map((placed): PlacedNest => ({ ...placed }))
   // An overlay is on until it's taken off or the film ends, whichever is first; one on for no time
   // is never seen, and warned of.
   const overlays = recorder.overlays.map(({ end: stopped, ...overlay }) => ({
@@ -1316,8 +1313,8 @@ const settle = Effect.fnUntraced(function* (recorder: Recorder) {
     ),
     // Checked once the film is laid out, as a nest may be placed inside another one laid out after it.
     ...(recorder.nest === undefined
-      ? [...recorder.nests.values()].flatMap(({ name, at }) =>
-          recorder.placed.has(name) ? [] : [{ _tag: "NestNeverPlaced" as const, nest: name, at }],
+      ? [...recorder.film.nests.values()].flatMap(({ name, at }) =>
+          recorder.film.placed.has(name) ? [] : [{ _tag: "NestNeverPlaced" as const, nest: name, at }],
         )
       : []),
     ...idleChanges(changes, (target) => recorder.strips.get(targetKey(target))).map((change) => ({
@@ -1338,19 +1335,16 @@ const settle = Effect.fnUntraced(function* (recorder: Recorder) {
       at: change.start,
       because: "nothingGoesThrough" as const,
     })),
-    ...recorder.nestProblems,
+    ...silentListenings(recorder),
     ...recorder.refused.flatMap(({ what, detail, at, shot }) =>
       at === undefined ? [] : [{ _tag: "Refused" as const, what, detail, at, ...(shot === undefined ? {} : { shot }) }],
     ),
   ]
-  // The strips its sounds and lines go through and its changes act on, here or in its nests.
+  // The strips its sounds and lines go through and its changes act on.
   const used = new Set<string>()
-  for (const placed of [...sounds, ...lines, ...nested.fed.sounds, ...nested.fed.lines]) {
+  for (const placed of [...sounds, ...lines]) {
     if ("voice" in placed) used.add(targetKey(voiceTarget(placed.voice)))
     if (placed.group !== undefined) used.add(targetKey(groupTarget(placed.group)))
-    for (const change of (placed.through ?? []).flatMap((through) => through.changes ?? [])) {
-      used.add(targetKey(change.target))
-    }
   }
   for (const change of changes) used.add(targetKey(change.target))
   const strips = [...recorder.strips].flatMap(([key, strip]) => (used.has(key) ? [strip] : []))
@@ -1372,10 +1366,10 @@ const settle = Effect.fnUntraced(function* (recorder: Recorder) {
     overlays,
     sounds,
     lines,
+    nests,
     tempo: recorder.tempo,
     changes,
     problems,
-    ...fed,
     ...(strips.length === 0 ? {} : { strips }),
     listenings: [...recorder.listenings.values()],
   }
@@ -1389,6 +1383,38 @@ const settle = Effect.fnUntraced(function* (recorder: Recorder) {
  * reverb or an echo of its own, of its voice's, of its group's or inserted on either, may still be
  * heard after it ends, so it goes through every change from its start on.
  */
+// What a cut listens to of a voice none of its own lines say, and whether a nest it places, at any
+// depth, says them.
+const silentListenings = (recorder: Recorder) => {
+  const said = new Set(recorder.lines.map(({ voice }) => voice))
+  const inNests = new Set<string>()
+  const met = new Set<string>()
+  const walk = (names: ReadonlyArray<string>) => {
+    for (const name of names) {
+      if (met.has(name)) continue
+      met.add(name)
+      const nest = recorder.film.nests.get(name)
+      if (nest === undefined) continue
+      for (const line of nest.timing.lines) inNests.add(line.voice)
+      walk(nest.timing.nests.map((placed) => placed.nest))
+    }
+  }
+  walk(recorder.placements.map((placed) => placed.nest))
+  return [...recorder.listenings.values()].flatMap((listened) =>
+    listened.of._tag === "Voice" && !said.has(listened.of.voice)
+      ? [
+          {
+            _tag: "ListensToNoLine" as const,
+            id: listened.id,
+            voice: listened.of.voice,
+            inNest: inNests.has(listened.of.voice),
+            at: Moment.zero,
+          },
+        ]
+      : [],
+  )
+}
+
 const unheardChanges = (
   changes: ReadonlyArray<Change>,
   sounds: ReadonlyArray<Placed>,
@@ -1403,7 +1429,6 @@ const unheardChanges = (
       (change) => change._tag === "Insert" && targetKey(change.target) === targetKey(target) && rings(change.filters),
     )
   const own = [...sounds, ...lines].flatMap((placed) => {
-    if (placed.through !== undefined && placed.through.length > 0) return []
     const path = [
       ...("voice" in placed ? [voiceTarget(placed.voice)] : []),
       ...(placed.group === undefined ? [] : [groupTarget(placed.group)]),
@@ -1530,6 +1555,11 @@ const isNestName = Schema.is(Scene.AssetId)
  * - **Its name** is required: tools print it and errors name it, never code, which passes the value.
  *   It's a valid asset id, `^[\w-]+$`, and no video, sound or other nest of the film has it.
  * - **Its size** is required, as a film's is: its shots' views read it in `Video.Size`.
+ * - **Its sound** is mixed once, alone, in its own time, as a film's is: its groups, voices, fades
+ *   and master's inserts are its own. Each placement plays that mix, a stem for each role, as a clip
+ *   of footage plays a video's sound: from its in point, at its rate, through its own gain, pan,
+ *   fades and filters, each stem out as its role, under the film's changes to that role and ducked
+ *   with it. Its captions are the film's where a placement plays its lines.
  * - **Its value**: what the program returns, in the nest's own time. A moment of it, a shot's start
  *   it marked, is turned into the film's by the placement that plays it: `placed.at(nest.value.mark)`.
  * - **Its keys**: shot keys are the nest's own, so one program can be nested twice.
@@ -1630,7 +1660,7 @@ export const nest = <A, E, R>(
       },
     )
     // A nest timed from a guess makes the cut that laid it out guessed too, whatever it ends in.
-    if (recorder.guessedInNests || recorder.lines.some(({ take }) => recorder.requests.has(take))) {
+    if (recorder.guessedInNests || recorder.lines.some(({ take }) => recorder.film.requests.has(take))) {
       parent.guessedInNests = true
     }
     const refused = (reason: LayoutError["reason"]) => Effect.fail(new NestError({ nest: name, reason }))
@@ -1654,19 +1684,7 @@ export const nest = <A, E, R>(
     // What the program failed with is the film's to handle, as a shot's is.
     const value = yield* outcome.exit
     const timing = yield* settle(recorder).pipe(Effect.mapError(({ reason }) => new NestError({ nest: name, reason })))
-    registerNest(parent, {
-      name,
-      at,
-      size,
-      timing,
-      drawers: recorder.drawers,
-      overlayDrawers: recorder.overlayDrawers,
-      placements: recorder.placements,
-    })
-    // What it found likely wrong is the film's to report, named by the nest, or by a nest inside it.
-    for (const problem of timing.problems) {
-      parent.nestProblems.push(problem._tag === "InNest" ? problem : { _tag: "InNest", nest: name, problem })
-    }
+    registerNest(parent, { name, at, size, timing, drawers: recorder.drawers, overlayDrawers: recorder.overlayDrawers })
     const made: Nest<A> = {
       [NestTypeId]: NestTypeId,
       name,
@@ -1678,9 +1696,6 @@ export const nest = <A, E, R>(
   }).pipe(Effect.withSpan("Film.nest"))
 
 const isSide = (side: number) => Number.isSafeInteger(side) && side > 0
-
-// How deep nests are drawn inside each other: one past it can only be drawn inside itself.
-const maxNesting = 32
 
 // What a node of a frame says about where it goes and what it does, kept when a nest's video is
 // drawn as the nest's frame in its place.
@@ -2030,7 +2045,6 @@ const prepare = Effect.fnUntraced(function* <E, R, Sources extends Pixels.Any, C
     overlayDrawers,
     footage,
     nests,
-    placements,
   } = yield* run(timeline.pipe(Effect.provideService(Assets.Assets, assets))).pipe(
     Effect.withSpan(Measure.preparing.timeline),
   )
@@ -2288,7 +2302,7 @@ const prepare = Effect.fnUntraced(function* <E, R, Sources extends Pixels.Any, C
         case "Video": {
           const nested = nestPictures.get(given.asset)
           if (nested === undefined) return Effect.succeed(given)
-          if (depth >= maxNesting) return Effect.die(`The nest "${given.asset}" is drawn inside itself`)
+          if (depth >= Nests.maxNesting) return Effect.die(`The nest "${given.asset}" is drawn inside itself`)
           const index = nestFrame(given.time, fps, nested.end)
           return nested.picture.withOverlays(Composition.FrameIndex.make(index)).pipe(
             Effect.flatMap((drawn) => {
@@ -2397,7 +2411,7 @@ const prepare = Effect.fnUntraced(function* <E, R, Sources extends Pixels.Any, C
   // A problem's warning, in a cut that ends at `end`, its moments on the film's frames `frameOf` gives,
   // and what runs past its end on `last`.
   const warningOf = (
-    problem: Exclude<Problem, { readonly _tag: "InNest" }>,
+    problem: Problem,
     end: Moment.Moment,
     frameOf: (moment: Moment.Moment) => Composition.FrameIndex,
     last: Composition.FrameIndex,
@@ -2439,6 +2453,14 @@ const prepare = Effect.fnUntraced(function* <E, R, Sources extends Pixels.Any, C
                 : "it sets the value already in force. Give it another, or leave it out"
         }`,
       }),
+      ListensToNoLine: (problem) => ({
+        frame: frameOf(problem.at),
+        message: `Mix.listen of the voice ${problem.voice} hears nothing: ${
+          problem.inNest
+            ? 'its lines are said in a Film.nest, whose mix the film hears as the clip Footage.play gave. Listen to that clip, or to "dialogue", or listen to the voice inside the nest'
+            : "it says no line here. Listen to a voice that speaks, or leave it out"
+        }`,
+      }),
       NestNeverPlaced: (problem) => ({
         frame: frameOf(problem.at),
         message: `The nest "${problem.nest}" is laid out but placed nowhere: no frame shows it and nothing of it is heard. Play it with Footage.play, or leave it out`,
@@ -2448,68 +2470,43 @@ const prepare = Effect.fnUntraced(function* <E, R, Sources extends Pixels.Any, C
         message: `${new InvalidValueError(refused).message}. The timeline caught it and played on without it: give it a value a film keeps, or catch only what you mean to`,
       }),
     })
-  // Where a nest's moment plays in a cut whose own placements are `placed`: through its first
-  // placement there, or through one inside a nest the cut plays, nest by nest. None when the cut
-  // doesn't play it.
-  const momentIn = (
-    placed: ReadonlyArray<NestPlacement>,
-    name: string,
-    moment: Moment.Moment,
-    depth = 0,
-  ): Moment.Moment | undefined => {
-    const through = (placement: NestPlacement) =>
-      Moment.fromFlicksUnsafe(
-        Math.round(
-          Math.max(
-            0,
-            placement.start.flicks + (moment.flicks - placement.from * Moment.flicksPerSecond) / placement.rate,
-          ),
-        ),
-      )
-    const own = placed.find(({ nest }) => nest === name)
-    if (own !== undefined) return through(own)
-    if (depth >= maxNesting) return undefined
-    for (const [outer, laid] of nests) {
-      const inner = laid.placements.find(({ nest }) => nest === name)
-      const found = inner === undefined ? undefined : momentIn(placed, outer, through(inner), depth + 1)
-      if (found !== undefined) return found
-    }
-    return undefined
-  }
-  // What a cut's layout found likely wrong, the film's or a nest's, on its own frames: a nest's
-  // problems on the frame the cut plays it on, its first when it doesn't; and its overlays no frame shows.
+  // What one cut's layout found likely wrong, at its own moments, on the frames `frameOf` gives them,
+  // what runs past its end on `last`; and its overlays no frame shows.
+  const ownWarnings = (
+    timing: Timing,
+    overlays: Picture["overlays"],
+    frameOf: (moment: Moment.Moment) => Composition.FrameIndex,
+    last: Composition.FrameIndex,
+  ) => [
+    ...timing.problems.map((problem) => warningOf(problem, timing.end, frameOf, last)),
+    // An overlay on for some time, but within a frame: no frame shows it.
+    ...overlays
+      .filter(({ overlay, first, last }) => first === last && Moment.isLessThan(overlay.start, overlay.end))
+      .map(({ overlay }) => ({ frame: frameOf(overlay.start), message: neverSeen(overlay.key, overlay.start) })),
+  ]
+  // What a cut, the film's or a nest's, found likely wrong, on its own frames, and what each nest it
+  // places at any depth found, in the nest's own time, on the frame its first placement plays it on.
   const warningsOf = (cut: {
     readonly timing: Timing
     readonly durationInFrames: number
     readonly overlays: Picture["overlays"]
-    readonly placements: ReadonlyArray<NestPlacement>
   }) => {
     const last = Composition.FrameIndex.make(Math.max(0, cut.durationInFrames - 1))
     const frameOf = (moment: Moment.Moment) =>
       Composition.FrameIndex.make(Math.min(last, Math.max(0, Moment.toFrame(moment, fps))))
-    const found = cut.timing.problems.map((problem) => {
-      if (problem._tag !== "InNest") return warningOf(problem, cut.timing.end, frameOf, last)
-      const nestEnd = nests.get(problem.nest)?.timing.end ?? cut.timing.end
-      const inNest = (moment: Moment.Moment) => {
-        const at = momentIn(cut.placements, problem.nest, moment)
-        return at === undefined ? Composition.FrameIndex.make(0) : frameOf(at)
-      }
-      const warning = warningOf(problem.problem, nestEnd, inNest, inNest(nestEnd))
-      return { frame: warning.frame, message: `In the nest "${problem.nest}", in its own time: ${warning.message}` }
+    const inNests = [...Nests.firstPlayed(cut.timing, nests)].flatMap(([name, played]) => {
+      const laid = nests.get(name)
+      const picture = nestPictures.get(name)
+      if (laid === undefined || picture === undefined) return []
+      const inNest = (moment: Moment.Moment) => frameOf(played(moment))
+      return ownWarnings(laid.timing, picture.picture.overlays, inNest, inNest(laid.timing.end)).map((warning) => ({
+        frame: warning.frame,
+        message: `In the nest "${name}", in its own time: ${warning.message}`,
+      }))
     })
-    // An overlay on for some time, but within a frame: no frame shows it.
-    const withinAFrame = cut.overlays.filter(
-      ({ overlay, first, last }) => first === last && Moment.isLessThan(overlay.start, overlay.end),
-    )
-    return [
-      ...found,
-      ...withinAFrame.map(({ overlay }) => ({
-        frame: frameOf(overlay.start),
-        message: neverSeen(overlay.key, overlay.start),
-      })),
-    ]
+    return [...ownWarnings(cut.timing, cut.overlays, frameOf, last), ...inNests]
   }
-  const warnings = warningsOf({ timing, durationInFrames: video.durationInFrames, overlays, placements })
+  const warnings = warningsOf({ timing, durationInFrames: video.durationInFrames, overlays })
   // Each line with a caption, from the frame it's heard on, while it's heard and a little after: from
   // the timeline's lines, so neither burning them in nor exporting them waits for the mix.
   const linger = options.captions?.linger
@@ -2558,6 +2555,17 @@ const prepare = Effect.fnUntraced(function* <E, R, Sources extends Pixels.Any, C
       height: nested.size.height,
       durationInFrames: nested.frames,
     })
+    // The film's names and sounds, with the nest's timing and only the nests it places, at any depth.
+    const nestLayout: Layout = {
+      ...laidOut,
+      timing: laid.timing,
+      nests: new Map(
+        Nests.reachableFrom(laid.timing, laidOut.nests).flatMap((inner) => {
+          const found = laidOut.nests.get(inner)
+          return found === undefined ? [] : [[inner, found] as const]
+        }),
+      ),
+    }
     nestCompositions.set(name, {
       video: nestVideo,
       assets,
@@ -2570,14 +2578,9 @@ const prepare = Effect.fnUntraced(function* <E, R, Sources extends Pixels.Any, C
             )
           : Effect.flatMap(nested.picture.withOverlays(frame), withNests),
       scenes: scenesOf(nested.picture),
-      layout: { ...laidOut, timing: laid.timing },
-      captions: captionsOf({ ...laidOut, timing: laid.timing }, fps, nested.frames, lingerFrames),
-      warnings: warningsOf({
-        timing: laid.timing,
-        durationInFrames: nested.frames,
-        overlays: nested.picture.overlays,
-        placements: laid.placements,
-      }),
+      layout: nestLayout,
+      captions: captionsOf(nestLayout, fps, nested.frames, lingerFrames),
+      warnings: warningsOf({ timing: laid.timing, durationInFrames: nested.frames, overlays: nested.picture.overlays }),
       [Internal.StillId]: stillOf(nested.picture),
       [Internal.UnnestedId]: nested.picture.withOverlays,
     })

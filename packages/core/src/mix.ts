@@ -757,10 +757,11 @@ const listenedOf = Effect.fnUntraced(function* (of: unknown, recorder: Timeline[
  *   `loudness` turns it.
  * - A role, `"music"`, hears every sound of that role; a voice's class, `Narrator`, every line it
  *   says; what `Sound.play` or `Sound.loop` returned, that placement; what `Footage.play` returned, that clip's
- *   sound, a nest's sounds and lines too. Each as it goes into the mix, as though it played alone:
- *   through its gain, fades, filters and pan, its voice's and its group's strips, the nests it plays
- *   in and its role's changes, before the mix ducks it and the master takes it: the music heard this
- *   way doesn't dip under a line.
+ *   sound, a video's or a nest's whole mix. Each as it goes into the mix, as though it played alone:
+ *   through its gain, fades, filters and pan, its voice's and its group's strips and its role's
+ *   changes, before the mix ducks it and the master takes it: the music heard this way doesn't dip
+ *   under a line. A nest's sounds and lines are heard in the film as its clip's stems, by role, in
+ *   `"mix"` or as the clip, not by their voice: a voice the film listens to is one its own lines say.
  * - `hz` hears only those frequencies, four poles at each edge: a kick is `{ from: 30, to: 150 }`.
  *
  * The film analyses what it listens to once, when it's prepared, and only that: a film that listens

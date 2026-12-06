@@ -258,7 +258,7 @@ export const timeline = Film.shot(
 )
 ```
 
-A clip of a nest plays the nest's sounds and lines through its own `gain`, `pan`, fades and `filters`, after theirs: a whole scene turned down, or moved to one side.
+A clip of a nest plays the nest's own mix. The nest is mixed once, alone, in its own time, as a film is: its groups, voices, fades and master's inserts are its own. Its mix comes out a stem for each role, and each clip plays those stems as a clip of footage plays a video's sound, through its own `gain`, `pan`, fades and `filters`: a whole scene turned down, moved to one side, or played twice as fast, its echoes with it. The film's changes to a role, and its ducking, take the nest's stem of that role with the film's own sounds.
 
 ### Filters
 
@@ -451,7 +451,7 @@ What it listens to:
 - `"mix"`: the soundtrack as it's heard, the music ducked under the voices.
 - A role, `"music"`: every sound of that role.
 - A voice's class, `Narrator`: every line it says.
-- What `Sound.play` or `Sound.loop` returned: that placement. What `Footage.play` returned: that clip's sound, or a nest's sounds and lines.
+- What `Sound.play` or `Sound.loop` returned: that placement. What `Footage.play` returned: that clip's sound, a video's or a nest's whole mix. A nest's lines are heard in the film in its mix, not by their voice.
 
 Each of the last three is heard as it goes into the mix, through its gain, fades, filters and pan, before the mix ducks it. `hz` hears only a range of frequencies, four poles at each edge.
 

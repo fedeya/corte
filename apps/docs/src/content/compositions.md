@@ -399,7 +399,7 @@ export const timeline = Effect.gen(function* () {
 })
 ```
 
-A nest takes no time on the film's timeline. Every command takes `--nest <name>` to work on one nest alone: `corte frame Film.ts --nest edit --at 1s`.
+A nest takes no time on the film's timeline. Its sound is mixed once, alone, in its own time, as a film's is, and each placement plays that mix, a stem for each role, as a clip of footage plays a video's sound. Every command takes `--nest <name>` to work on one nest alone: `corte frame Film.ts --nest edit --at 1s`.
 
 ## Props
 

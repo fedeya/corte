@@ -685,3 +685,53 @@ describe("Mix.listen and the cut's readers", () => {
     }).pipe(Effect.provide(services)),
   )
 })
+
+describe("Movie.listen of a nest", () => {
+  it.effect("lists what the nest listens to once, and none of what its siblings do", () =>
+    Effect.gen(function* () {
+      const tone = samples("tone", 1, (t) => 0.5 * Math.sin(2 * Math.PI * 440 * t))
+      const listening = (name: string) =>
+        Film.nest(
+          name,
+          Film.shot(
+            Floor,
+            Effect.gen(function* () {
+              yield* Effect.sleep("0.2 seconds")
+              yield* Mix.listen(yield* Sound.play(tone))
+              yield* Effect.sleep("1 second")
+            }),
+          ),
+          { size: { width: 20, height: 20 } },
+        )
+      const prepared = yield* Composition.prepare(
+        Film.composition({
+          video: { width: 40, height: 20, fps: 10 },
+          assets,
+          timeline: () =>
+            Effect.gen(function* () {
+              const one = yield* listening("one")
+              const two = yield* listening("two")
+              yield* Film.shot(
+                Floor,
+                Effect.gen(function* () {
+                  const first = yield* Footage.play(one)
+                  yield* Footage.play(two)
+                  yield* Film.until(first.end)
+                }),
+              )
+            }),
+        }),
+      )
+      const whole = yield* Movie.listen(prepared)
+      expect(whole.listened.map(({ id, nest }) => [id, nest])).toEqual([
+        ["one: tone #0", "one"],
+        ["two: tone #0", "two"],
+      ])
+      const alone = yield* Film.nestOf(prepared, "one")
+      for (const options of [{}, { span: { startFrame: 0, durationInFrames: 5 } }]) {
+        const { listened } = yield* Movie.listen(alone, options)
+        expect(listened.map(({ id, nest, onsets }) => [id, nest, onsets])).toEqual([["one: tone #0", undefined, [2]]])
+      }
+    }).pipe(Effect.provide(services)),
+  )
+})

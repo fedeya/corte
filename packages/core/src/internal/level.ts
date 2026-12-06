@@ -270,14 +270,3 @@ export const fadeAt = ({ over, easing }: ResolvedFade): ((seconds: number) => nu
     return Math.min(1, fromDecibels(floor - floor * ease(seconds / length)))
   }
 }
-
-/** A level's points `by` times as far apart: a nest played faster brings them closer. */
-export const scaled = (level: Resolved, by: number): Resolved => {
-  if (typeof level === "number" || by === 1) return level
-  const time = (at: Duration.Duration) => Duration.seconds(Duration.toSeconds(at) * by)
-  const [first, ...rest] = level
-  return [
-    [time(first[0]), first[1]],
-    ...rest.map(([at, value, easing]): Step => (easing === undefined ? [time(at), value] : [time(at), value, easing])),
-  ]
-}

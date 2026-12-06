@@ -245,61 +245,167 @@ describe("a filter's knobs moving", () => {
   it.effect("plays a nest's sound's filters faster when its clip plays faster: points, lengths and LFOs", () =>
     Effect.gen(function* () {
       const steady = Sound.synth("nested", { length: "2 seconds", render: () => 0.2 })
-      const layout = yield* Film.layout(
-        Effect.gen(function* () {
-          const bed = yield* Film.nest(
-            "bed",
-            Film.shot(
-              Black,
-              Effect.andThen(
-                Sound.play(steady, {
-                  filters: [
-                    Mix.reverb({
-                      tail: "1 second",
-                      wet: [
-                        ["0 seconds", 0],
-                        ["1 second", 1],
-                      ],
-                    }),
-                    Mix.echo({ delay: "300 millis", decay: 0.5 }),
-                    Mix.tremolo({
-                      frequency: [
-                        ["0 seconds", 4],
-                        ["1 second", 8],
-                      ],
-                      depth: 0.5,
-                    }),
-                  ],
-                }),
-                Effect.sleep("2 seconds"),
-              ),
-            ),
-            { size: { width: 20, height: 20 } },
-          )
-          yield* Film.shot(
-            Show,
+      const prepared = yield* Composition.prepare(
+        Film.composition({
+          video,
+          timeline: () =>
             Effect.gen(function* () {
-              const clip = yield* Footage.play(bed, { rate: 2 })
-              yield* Film.until(clip.end)
-              return { clip }
+              const bed = yield* Film.nest(
+                "bed",
+                Film.shot(
+                  Black,
+                  Effect.andThen(
+                    Sound.play(steady, {
+                      filters: [
+                        Mix.reverb({
+                          tail: "1 second",
+                          wet: [
+                            ["0 seconds", 0],
+                            ["1 second", 1],
+                          ],
+                        }),
+                        Mix.echo({ delay: "300 millis", decay: 0.5 }),
+                        Mix.tremolo({
+                          frequency: [
+                            ["0 seconds", 4],
+                            ["1 second", 8],
+                          ],
+                          depth: 0.5,
+                        }),
+                      ],
+                    }),
+                    Effect.sleep("2 seconds"),
+                  ),
+                ),
+                { size: { width: 20, height: 20 } },
+              )
+              yield* Film.shot(
+                Show,
+                Effect.gen(function* () {
+                  const clip = yield* Footage.play(bed, { rate: 2 })
+                  yield* Film.until(clip.end)
+                  return { clip }
+                }),
+              )
             }),
-          )
         }),
+        undefined,
       ).pipe(Effect.provide(services))
-      const [reverb, echoed, wobble] = layout.timing.sounds[0]?.filters ?? []
-      const wet = reverb?._tag === "Reverb" ? reverb.wet : undefined
-      expect(typeof wet === "number" ? wet : wet?.map(([time]) => Duration.toSeconds(time))).toEqual([0, 0.5])
-      expect(reverb?._tag === "Reverb" ? Duration.toSeconds(reverb.tail) : undefined).toBe(0.5)
-      expect(echoed?._tag === "Echo" ? Duration.toSeconds(echoed.delay) : undefined).toBe(0.15)
-      const frequency = wobble?._tag === "Tremolo" ? wobble.frequency : undefined
+      const alone = yield* Film.nestOf(prepared, "bed")
+      const mixOf = (of: typeof prepared) => {
+        const layout = of.layout
+        return layout === undefined ? [] : mix({ ...soundtrack(layout, of.video.fps), video: of.video })
+      }
+      const [film, nest] = [mixOf(prepared)[0], mixOf(alone)[0]]
+      // The nest's mix, its filters in its own time, played twice as fast: the film's second is the
+      // nest's two, its reverb's swell, its echo and its tremolo with them, as a recording sped up.
+      for (const second of [0.1, 0.23, 0.37, 0.5, 0.64, 0.81, 0.95]) {
+        const [inFilm, inNest] = [film?.[Math.round(second * sampleRate)], nest?.[Math.round(second * 2 * sampleRate)]]
+        expect(inFilm).toBeCloseTo(inNest ?? Number.NaN, 2)
+      }
+    }),
+  )
+})
+
+describe("a nest's mix", () => {
+  it.effect("is made once, its master's inserts on all of it, and played whole by each placement", () =>
+    Effect.gen(function* () {
+      const quiet = Sound.synth("quiet", { length: "1 second", render: (t) => 0.05 * Math.sin(2 * Math.PI * 337 * t) })
+      const prepared = yield* Composition.prepare(
+        Film.composition({
+          video,
+          timeline: () =>
+            Effect.gen(function* () {
+              // An echo on the nest's master, over all it plays: what rings past its sound is the nest's.
+              const echoed = yield* Film.nest(
+                "echoed",
+                Film.shot(
+                  Black,
+                  Effect.andThen(
+                    Sound.play(quiet),
+                    Effect.sleep("2 seconds").pipe(
+                      Mix.insert("master", [Mix.echo({ delay: "250 millis", decay: 0.5 })]),
+                    ),
+                  ),
+                ),
+                { size: { width: 20, height: 20 } },
+              )
+              yield* Film.shot(
+                Show,
+                Effect.gen(function* () {
+                  // Twice at once, the second from a second in: each plays the nest's mix whole.
+                  const clip = yield* Footage.play(echoed)
+                  yield* Footage.play(echoed, { from: "1 second" })
+                  yield* Film.until(clip.end)
+                  return { clip }
+                }),
+              )
+            }),
+        }),
+        undefined,
+      ).pipe(Effect.provide(services))
+      const alone = yield* Film.nestOf(prepared, "echoed")
+      const mixOf = (of: typeof prepared) => {
+        const layout = of.layout
+        return layout === undefined ? [] : mix({ ...soundtrack(layout, of.video.fps), video: of.video })
+      }
+      const [film, nest] = [mixOf(prepared)[0], mixOf(alone)[0]]
+      const at = (channel: Float32Array | undefined, second: number) => channel?.[Math.round(second * sampleRate)] ?? 0
+      // The first placement's echo past its sound, and the second's from a second in, summed.
+      const seconds = [0.13, 0.42, 0.61, 0.88, 1.1, 1.27, 1.6]
+      for (const second of seconds) {
+        expect(at(film, second)).toBeCloseTo(at(nest, second) + (second < 1 ? at(nest, second + 1) : 0), 3)
+      }
+      // The echo rings past the sound's end, in the nest and through the placement.
       expect(
-        typeof frequency === "number"
-          ? frequency
-          : frequency?.map(([time, value]) => [Duration.toSeconds(time), value]),
-      ).toEqual([
-        [0, 8],
-        [0.5, 16],
-      ])
+        Math.max(...seconds.flatMap((second) => (second > 1 ? [Math.abs(at(nest, second))] : []))),
+      ).toBeGreaterThan(0.001)
+    }),
+  )
+
+  it.effect("goes through its clip's filters together, as a video's sound does", () =>
+    Effect.gen(function* () {
+      // Music under the gate's threshold alone, under a hit over it: the sum opens the gate.
+      const bed = Sound.synth("bed", {
+        length: "1 second",
+        role: "music",
+        render: (t) => 0.01 * Math.sin(2 * Math.PI * 337 * t),
+      })
+      const hit = Sound.synth("hit", { length: "1 second", render: (t) => 0.3 * Math.sin(2 * Math.PI * 440 * t) })
+      const prepared = yield* Composition.prepare(
+        Film.composition({
+          video,
+          timeline: () =>
+            Effect.gen(function* () {
+              const scene = yield* Film.nest(
+                "scene",
+                Film.shot(
+                  Black,
+                  Effect.andThen(Effect.all([Sound.play(bed), Sound.play(hit)]), Effect.sleep("1 second")),
+                ),
+                { size: { width: 20, height: 20 } },
+              )
+              yield* Film.shot(
+                Show,
+                Effect.gen(function* () {
+                  const clip = yield* Footage.play(scene, { filters: [Mix.gate({ threshold: -30 })] })
+                  yield* Film.until(clip.end)
+                  return { clip }
+                }),
+              )
+            }),
+        }),
+        undefined,
+      ).pipe(Effect.provide(services))
+      const alone = yield* Film.nestOf(prepared, "scene")
+      const mixOf = (of: typeof prepared) => {
+        const layout = of.layout
+        return layout === undefined ? [] : mix({ ...soundtrack(layout, of.video.fps), video: of.video })
+      }
+      const [film, nest] = [mixOf(prepared)[0], mixOf(alone)[0]]
+      const at = (channel: Float32Array | undefined, second: number) => channel?.[Math.round(second * sampleRate)] ?? 0
+      // The gate open all along: the music comes through with the hit, as in the nest.
+      for (const second of [0.21, 0.43, 0.67, 0.89]) expect(at(film, second)).toBeCloseTo(at(nest, second), 3)
     }),
   )
 })
