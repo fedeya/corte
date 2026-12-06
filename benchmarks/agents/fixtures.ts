@@ -108,6 +108,8 @@ export interface Faults {
   readonly soundLate?: number
   /** demo.mp4's picture taken from this many seconds later than its sound. */
   readonly pictureAhead?: number
+  /** demo.mp4's sound taken from this many seconds away from its picture, both placed where they should be. */
+  readonly soundFrom?: number
   /** Not a fault: demo.mp4's sound played faster or slower as a tape plays it, its pitch following. */
   readonly tape?: boolean
 }
@@ -177,7 +179,7 @@ export const writeReference = Effect.fn("AgentPilot.writeReference")(function* (
           const delay = (moved(footage.at) + (faults.soundLate ?? 0)).toFixed(6)
           return [
             `anullsrc=r=48000:cl=stereo:d=${delay}[fz]`,
-            `[${demoInput}:a]atrim=${footage.from.toFixed(6)}:${footage.to.toFixed(6)},asetpts=N/SR/TB,${faults.tape === true ? `asetrate=${48_000 * footage.rate},aresample=48000` : `atempo=${footage.rate}`},aformat=sample_rates=48000:channel_layouts=stereo[fc]`,
+            `[${demoInput}:a]atrim=${(footage.from + (faults.soundFrom ?? 0)).toFixed(6)}:${(footage.to + (faults.soundFrom ?? 0)).toFixed(6)},asetpts=N/SR/TB,${faults.tape === true ? `asetrate=${48_000 * footage.rate},aresample=48000` : `atempo=${footage.rate}`},aformat=sample_rates=48000:channel_layouts=stereo[fc]`,
             "[fz][fc]concat=n=2:v=0:a=1[f]",
           ]
         })()

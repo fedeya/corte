@@ -46,11 +46,14 @@ export interface Fixture {
   readonly tones: ReadonlyArray<Tone>
 }
 
+// Times are rounded to the microsecond, so a sum of tenths compares equal to the tenth it makes.
+const exact = (seconds: number) => Math.round(seconds * 1e6) / 1e6
+
 /**
  * The video the footage brief supplies: 8 seconds at 30 fps, 640×360, each frame magenta round its
  * own index, written in binary in eight 40 px cells of the eighth row, white for a 1, the first cell
- * the highest bit; its sound a quiet 220 Hz bed throughout and a 1 kHz beep of 0.1 s half a second
- * into each second.
+ * the highest bit; its sound a quiet 220 Hz bed throughout and a 1 kHz beep a second, each second's
+ * at its own place and length, so its sound tells which second it is, as its picture does.
  */
 /** A video a brief supplies, drawn as a code of its frames' indices, and its sound. */
 export interface Source {
@@ -73,7 +76,13 @@ export const demo: Source = {
     seconds: 8,
     tones: [
       { hz: 220, from: 0, to: 8, gain: 0.1 },
-      ...Array.from({ length: 8 }, (_, second) => ({ hz: 1000, from: second + 0.5, to: second + 0.6 })),
+      // A beep a second, each placed and timed apart from the others: second k's starts 0.3 + 0.04k
+      // s in and lasts 0.1 + 0.02k s, so sound taken a second from where the picture is starts every
+      // beep 40 ms off, 27 ms at 1.5 times, past the checker's 20.
+      ...Array.from({ length: 8 }, (_, second) => {
+        const from = exact(second + 0.3 + 0.04 * second)
+        return { hz: 1000, from, to: exact(from + 0.1 + 0.02 * second) }
+      }),
     ],
   },
 }
@@ -134,9 +143,6 @@ const placed = (brief: Brief, version: Version, file: string, at: number): Reado
     from: at + from,
     to: at + to,
   }))
-
-// Times are rounded to the microsecond, so a sum of tenths compares equal to the tenth it makes.
-const exact = (seconds: number) => Math.round(seconds * 1e6) / 1e6
 
 /**
  * Dialogue: three lines, a.wav, b.wav and c.wav, over a red, a blue and a green shot, with a white

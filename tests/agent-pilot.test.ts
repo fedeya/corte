@@ -27,7 +27,7 @@ describe("the agent pilot's checker", () => {
   })
 
   it.effect(
-    "passes a film that does what each brief asks, and fails one with a cut late, a square too big, a hum, a ringing hit or a cut one, shots coloured only round the edge, shots too dark, sound that plays on past the picture, or footage whose sound or picture is off",
+    "passes a film that does what each brief asks, and fails one with a cut late, a square too big, a hum, a ringing hit or a cut one, shots coloured only round the edge, shots too dark, sound that plays on past the picture, or footage whose sound is late, from another second, or behind its picture",
     () =>
       Effect.gen(function* () {
         const fs = yield* FileSystem.FileSystem
@@ -88,6 +88,13 @@ describe("the agent pilot's checker", () => {
           "1000 Hz 3",
           "1000 Hz 4",
           "nothing else heard",
+        ])
+        // Its sound from the second before its picture's, placed with it: every beep is another second's.
+        expect(yield* failed("footage", "sound a second early", { soundFrom: -1 })).toEqual([
+          "1000 Hz 1",
+          "1000 Hz 2",
+          "1000 Hz 3",
+          "1000 Hz 4",
         ])
         // Its picture from a tenth of a second later in the video than its sound.
         expect(yield* failed("footage", "picture ahead", { pictureAhead: 0.1 })).toEqual(["footage 1 picture"])
