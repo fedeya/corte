@@ -147,12 +147,13 @@ describe("what a command logs above the footer", () => {
 
 describe("a render's parts", () => {
   it("tell their parent each frame and a picture of it, and anything else passes through", () => {
-    const frame = Monitor.readPart(Monitor.framePart({ index: 12, color: 0x33_66_99, sceneMs: 1.5, rasterMs: 40 }))
-    expect(frame).toEqual({ _tag: "Frame", index: 12, color: 0x33_66_99, sceneMs: 1.5, rasterMs: 40 })
-    const sent = picture()
-    const read = Monitor.readPart(Monitor.picturePart(3, sent))
+    const sent = { index: 12, color: 0x33_66_99, sceneMs: 1.5, rasterMs: 40, waitMs: 12.5 }
+    const frame = Monitor.readPart(Monitor.framePart(sent))
+    expect(frame).toEqual({ _tag: "Frame", ...sent })
+    const shown = picture()
+    const read = Monitor.readPart(Monitor.picturePart(3, shown))
     expect(read._tag).toBe("Picture")
-    if (read._tag === "Picture") expect([...read.picture.rgba]).toEqual([...sent.rgba])
+    if (read._tag === "Picture") expect([...read.picture.rgba]).toEqual([...shown.rgba])
     expect(Monitor.readPart("Warning: a font fell back")).toEqual({ _tag: "Said", line: "Warning: a font fell back" })
     expect(Monitor.readPart("\u001ecorte {broken")._tag).toBe("Said")
   })
@@ -230,6 +231,85 @@ describe("watching a render", () => {
         for (const lane of shows.lanes) expect(lane.picture?.width ?? 0).toBeLessThanOrEqual(192)
       }
       expect(shown.at(-1)).toBeUndefined()
+    }),
+  )
+})
+
+describe("where a render's time went", () => {
+  // Frames 2 to 9 of a film, in three shots; Swap's first two frames are Open's last two.
+  const film = {
+    offset: 2,
+    count: 8,
+    shots: [
+      { name: "Open", from: 0, to: 4 },
+      { name: "Swap", from: 2, to: 6 },
+      { name: "End", from: 6, to: 8 },
+    ],
+  }
+  const spentOf = (costs: ReadonlyArray<readonly [scene: number, raster: number, wait: number]>) => {
+    const spent = Screen.unspent(film.count)
+    costs.forEach(([scene, raster, wait], index) => {
+      spent.sceneMs[index] = scene
+      spent.rasterMs[index] = raster
+      spent.waitMs[index] = wait
+    })
+    return spent
+  }
+
+  it("sums each shot's frames, counting a transition's in both, and finds the costliest frames", () => {
+    const spent = spentOf([
+      [1, 10, 20],
+      [1, 10, 20],
+      [2, 50, 60],
+      [2, 40, 60],
+      [1, 5, 10],
+      [1, 5, 10],
+      [30, 1, 40],
+      [1, 1, 5],
+    ])
+    const { shots, slowest } = Screen.breakdown({ ...film, spent }, 3)
+    expect(shots).toEqual([
+      { name: "Open", startFrame: 2, frames: 4, waitMs: 160, sceneMs: 6, rasterMs: 110 },
+      { name: "Swap", startFrame: 4, frames: 4, waitMs: 140, sceneMs: 6, rasterMs: 100 },
+      { name: "End", startFrame: 8, frames: 2, waitMs: 45, sceneMs: 31, rasterMs: 2 },
+    ])
+    // By the work, scene and raster, in the film's frames; in a transition, the shot coming in.
+    expect(slowest).toEqual([
+      { frame: 4, shot: "Swap", sceneMs: 2, rasterMs: 50 },
+      { frame: 5, shot: "Swap", sceneMs: 2, rasterMs: 40 },
+      { frame: 8, shot: "End", sceneMs: 30, rasterMs: 1 },
+    ])
+  })
+
+  it("leaves out the frames not drawn", () => {
+    const spent = spentOf([
+      [1, 1, 1],
+      [9, 9, 9],
+    ])
+    const { shots, slowest } = Screen.breakdown({ ...film, spent })
+    expect(shots.map((shot) => shot.frames)).toEqual([2, 0, 0])
+    expect(slowest.map((frame) => frame.frame)).toEqual([3, 2])
+  })
+
+  it.effect("is kept for every frame the monitor is told of, and a part's own wait is kept as it measured it", () =>
+    Effect.gen(function* () {
+      const {
+        result: { render },
+      } = yield* run(
+        Monitor.watch(plan, (monitor) =>
+          Effect.gen(function* () {
+            yield* drawAll(monitor)
+            yield* monitor.drawn({ lane: 0, index: 7, sceneMs: 3, rasterMs: 400, waitMs: 1234 })
+          }),
+        ),
+        false,
+      )
+      const { shots, slowest } = Screen.breakdown(render)
+      expect(shots).toEqual([
+        expect.objectContaining({ name: "Only", startFrame: 0, frames: 95, sceneMs: 95 + 2, rasterMs: 2 * 94 + 400 }),
+      ])
+      expect(render.spent.waitMs[7]).toBe(1234)
+      expect(slowest[0]).toEqual({ frame: 7, shot: "Only", sceneMs: 3, rasterMs: 400 })
     }),
   )
 })

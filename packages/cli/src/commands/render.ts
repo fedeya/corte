@@ -19,9 +19,10 @@ import * as Rasterizer from "@corte/core/Rasterizer"
 import { answer, written } from "../terminal/answer.ts"
 import type * as Cards from "../terminal/cards/index.ts"
 import { answering } from "../terminal/report.ts"
+import type * as Shown from "../terminal/shown.ts"
 import * as Monitor from "../terminal/monitor.ts"
 import * as Position from "../reading/position.ts"
-import type * as Screen from "../terminal/screen.ts"
+import * as Screen from "../terminal/screen.ts"
 import { backend, namedScene, range, sourceArgs } from "../flags.ts"
 import { prepare, rasterizer } from "../film.ts"
 import * as SourceThreads from "../sources/threads.ts"
@@ -48,6 +49,52 @@ const processes = Flag.Int("processes").pipe(
 )
 
 const seconds = (milliseconds: number) => `${(milliseconds / 1000).toFixed(3)}s`
+const rounded = (value: number, places: number) => Number(value.toFixed(places))
+
+/**
+ * Where a render's time went, as `--json` gives it and as lines: each scene's frames in the order
+ * they play, how fast they came and what one cost, building its scene and rasterizing it; and the
+ * frames that cost the most, for `corte frame --at` to look at.
+ */
+const spentOf = (render: Screen.Render) => {
+  const { shots, slowest } = Screen.breakdown(render)
+  const drawn = shots.filter((shot) => shot.frames > 0)
+  const scenes = drawn.map((shot) => ({
+    name: shot.name,
+    startFrame: shot.startFrame,
+    frames: shot.frames,
+    seconds: rounded(shot.waitMs / 1000, 3),
+    fps: rounded(shot.waitMs > 0 ? (shot.frames / shot.waitMs) * 1000 : 0, 2),
+    sceneSeconds: rounded(shot.sceneMs / 1000, 3),
+    rasterSeconds: rounded(shot.rasterMs / 1000, 3),
+    sceneMsPerFrame: rounded(shot.sceneMs / shot.frames, 1),
+    rasterMsPerFrame: rounded(shot.rasterMs / shot.frames, 1),
+  }))
+  const slowestFrames = slowest.map((frame) => ({
+    frame: frame.frame,
+    ...(frame.shot === undefined ? {} : { scene: frame.shot }),
+    sceneMs: rounded(frame.sceneMs, 1),
+    rasterMs: rounded(frame.rasterMs, 1),
+  }))
+  const width = Math.max(0, ...scenes.map((scene) => scene.name.length))
+  const lines = [
+    ...scenes.map(
+      (scene) =>
+        `${scene.name.padEnd(width)}  ${scene.frames} frames · ${scene.fps} fps · scene ${scene.sceneMsPerFrame}ms + raster ${scene.rasterMsPerFrame}ms a frame`,
+    ),
+    ...(slowestFrames.length === 0
+      ? []
+      : [
+          `Slowest frames: ${slowestFrames
+            .map(
+              (frame) =>
+                `${frame.frame}${frame.scene === undefined ? "" : ` (${frame.scene})`} scene ${frame.sceneMs}ms + raster ${frame.rasterMs}ms`,
+            )
+            .join(" · ")}`,
+        ]),
+  ]
+  return { json: { scenes, slowestFrames }, lines, card: { spent: shots, slowest } }
+}
 const peakRssMiB = Effect.sync(() => process.resourceUsage().maxRSS / 1024)
 
 /**
@@ -175,6 +222,7 @@ const inProcesses = Effect.fnUntraced(function* ({
                   color: read.color < 0 ? undefined : read.color,
                   sceneMs: read.sceneMs,
                   rasterMs: read.rasterMs,
+                  waitMs: read.waitMs,
                 })
               }
               if (read._tag === "Picture") return monitor.picture(index, read.picture)
@@ -201,10 +249,23 @@ const inProcesses = Effect.fnUntraced(function* ({
   )
   const finished = yield* Effect.clockWith((clock) => clock.currentTimeMillis)
   const milliseconds = finished - started + prepareMs
+  const spent = spentOf(render)
   yield* answer(
-    { output, seconds: milliseconds / 1000, processes: shares },
-    [`Wrote ${output} · ${seconds(finished - started)} in ${shares} processes`],
-    renderedOf(render, {
+    {
+      output,
+      seconds: milliseconds / 1000,
+      prepareSeconds: prepareMs / 1000,
+      sceneSeconds: render.sceneMs / 1000,
+      rasterSeconds: render.rasterMs / 1000,
+      processes: shares,
+      ...spent.json,
+    },
+    [
+      `Wrote ${output} · ${seconds(finished - started)} in ${shares} processes`,
+      `Prepare ${seconds(prepareMs)} · scene ${seconds(render.sceneMs)} · raster ${seconds(render.rasterMs)}`,
+      ...spent.lines,
+    ],
+    renderedOf(render, spent.card, {
       output,
       milliseconds,
       prepareMs,
@@ -261,6 +322,7 @@ const planOf = Effect.fnUntraced(function* ({
 /** The card a render leaves on a terminal: its barcode, the file, and where the time went. */
 const renderedOf = Effect.fnUntraced(function* (
   render: Screen.Render,
+  spent: Pick<Shown.Rendered, "spent" | "slowest">,
   facts: {
     readonly output: string
     readonly milliseconds: number
@@ -288,6 +350,7 @@ const renderedOf = Effect.fnUntraced(function* (
     ...(facts.ffmpeg === undefined ? {} : { ffmpeg: facts.ffmpeg }),
     processes: facts.processes,
     ...(facts.memory === undefined ? {} : { memory: facts.memory }),
+    ...spent,
   }
   return card
 })
@@ -394,6 +457,7 @@ export const render = Command.make(
       const rss = yield* peakRssMiB
       // Sources slow enough to draw on threads, and how many of their frames did.
       const onThreads = yield* SourceThreads.Drawn
+      const spent = spentOf(render)
       yield* answer(
         {
           output,
@@ -404,6 +468,7 @@ export const render = Command.make(
           ...(encoder === undefined ? {} : { ffmpeg: encoder }),
           ...(onThreads.size === 0 ? {} : { sourcesOnThreads: Object.fromEntries(onThreads) }),
           peakRssMiB: rss,
+          ...spent.json,
         },
         [
           `Wrote ${output} · ${seconds(prepMs + wallMs)} total`,
@@ -419,8 +484,9 @@ export const render = Command.make(
                 `Drawn on threads: ${Array.from(onThreads, ([source, frames]) => `${source} ${frames} frames`).join(", ")}`,
               ]),
           `Bun peak RSS: ${rss.toFixed(1)} MiB`,
+          ...spent.lines,
         ],
-        renderedOf(render, {
+        renderedOf(render, spent.card, {
           output,
           milliseconds: prepMs + wallMs,
           prepareMs: prepMs,

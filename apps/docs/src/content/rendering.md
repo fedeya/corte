@@ -42,6 +42,19 @@ It also warns of footage that's heard and never drawn, or drawn on after its sou
 
 `render` draws one frame per core at a time; `--concurrency` changes that. The output is the same either way.
 
+Each render says where its time went. At a terminal, its card has a row for each shot, with how fast its frames came and a bar of what one cost to build (magenta) and to rasterize (cyan), then the slowest frames. Under `--json`, `scenes` gives each shot's `frames`, `fps`, `sceneMsPerFrame` and `rasterMsPerFrame`, and `slowestFrames` the costliest frames, each with its `frame` and `scene`, for `corte frame --at` to look at:
+
+```json
+{
+  "scenes": [
+    { "name": "Title", "startFrame": 0, "frames": 150, "seconds": 2.254, "fps": 66.55, "sceneSeconds": 0.163, "rasterSeconds": 2.086, "sceneMsPerFrame": 1.1, "rasterMsPerFrame": 13.9 }
+  ],
+  "slowestFrames": [{ "frame": 11, "scene": "Title", "sceneMs": 0.8, "rasterMs": 131.1 }]
+}
+```
+
+A frame's costs are how long each part took it, waiting included while other frames are in flight, so they add up to more than the render took; compare them with each other. With `--processes`, a shot's `fps` is how fast one process drew it.
+
 A pixel source given `draw` that takes a while is drawn on threads of its own, one for each frame drawn at once; `--json` counts its frames there in `sourcesOnThreads`. Views, and sources given `prepare`, run on one thread per process. When they're the bottleneck, `--processes 4` splits the frames among four processes and joins the parts without re-encoding. A GIF always renders in one process, since its palette comes from every frame.
 
 ```sh

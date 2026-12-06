@@ -114,6 +114,8 @@ export interface Monitor {
     readonly color?: Screen.Rgb | undefined
     readonly sceneMs?: number | undefined
     readonly rasterMs?: number | undefined
+    /** How long its process waited for it, when a part measured that itself. */
+    readonly waitMs?: number | undefined
   }) => Effect.Effect<void>
   /** A picture of a frame a process drew, without counting it: what a part sends now and then. */
   readonly picture: (lane: number, picture: Screen.Picture) => Effect.Effect<void>
@@ -170,13 +172,20 @@ export const watch = <A, E, R>(plan: Plan, body: (monitor: Monitor) => Effect.Ef
     const startedAt = yield* Clock.currentTimeMillis
     const render: Screen.Render = {
       ...plan,
-      lanes: plan.shares.map((share) => ({ ...share, done: 0, head: share.from, picture: undefined })),
+      lanes: plan.shares.map((share) => ({
+        ...share,
+        done: 0,
+        head: share.from,
+        picture: undefined,
+        lastAt: startedAt,
+      })),
       colors: new Int32Array(plan.count).fill(-1),
       startedAt,
       stamps: [],
       speeds: [],
       sceneMs: 0,
       rasterMs: 0,
+      spent: Screen.unspent(plan.count),
       phase: undefined,
       memory: 0,
     }
@@ -215,6 +224,14 @@ export const watch = <A, E, R>(plan: Plan, body: (monitor: Monitor) => Effect.Ef
         if (frame.picture !== undefined) lane.picture = frame.picture
         render.sceneMs += frame.sceneMs ?? 0
         render.rasterMs += frame.rasterMs ?? 0
+        // What this frame cost: its work, and the wait for it since its process's last one.
+        const waitMs = frame.waitMs ?? Math.max(0, now - lane.lastAt)
+        lane.lastAt = now
+        if (frame.index >= 0 && frame.index < render.count) {
+          render.spent.sceneMs[frame.index] = frame.sceneMs ?? 0
+          render.spent.rasterMs[frame.index] = frame.rasterMs ?? 0
+          render.spent.waitMs[frame.index] = waitMs
+        }
         render.stamps.push(now)
         if (render.stamps.length > 240) render.stamps.splice(0, render.stamps.length - 240)
         if (mode === "part") {
@@ -231,6 +248,7 @@ export const watch = <A, E, R>(plan: Plan, body: (monitor: Monitor) => Effect.Ef
               color: color ?? -1,
               sceneMs: frame.sceneMs ?? 0,
               rasterMs: frame.rasterMs ?? 0,
+              waitMs,
             }),
           )
         } else if (mode === "lines") {
@@ -293,6 +311,8 @@ const PartFrame = Schema.TaggedStruct("Frame", {
   color: Schema.Int,
   sceneMs: Schema.Finite,
   rasterMs: Schema.Finite,
+  /** How long the part waited for it, from its last frame or from when it started drawing. */
+  waitMs: Schema.Finite,
 })
 
 /** A small picture of a frame a part drew, opaque RGBA, in Base64 on the wire. */

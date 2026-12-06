@@ -251,7 +251,29 @@ export const Rendered = Schema.TaggedStruct("Rendered", {
   ffmpeg: Schema.optional(Schema.Struct({ cpuSeconds: Schema.Finite, wallSeconds: Schema.Finite })),
   processes: Schema.Int,
   memory: Schema.optional(Schema.Finite),
+  /** Each shot's frames: how many, the wait for them, and their work, in the order they play. */
+  spent: Schema.Array(
+    Schema.Struct({
+      name: Schema.String,
+      startFrame: Schema.Int,
+      frames: Schema.Int,
+      waitMs: Schema.Finite,
+      sceneMs: Schema.Finite,
+      rasterMs: Schema.Finite,
+    }),
+  ),
+  /** The frames that took the most work, the costliest first. */
+  slowest: Schema.Array(
+    Schema.Struct({
+      frame: Schema.Int,
+      shot: Schema.optional(Schema.String),
+      sceneMs: Schema.Finite,
+      rasterMs: Schema.Finite,
+    }),
+  ),
 })
+
+export type Rendered = typeof Rendered.Type
 
 /** A command's card. */
 export const Shown = Schema.Union([
