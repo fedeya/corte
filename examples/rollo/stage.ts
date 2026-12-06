@@ -1,7 +1,7 @@
 import { type Assets, GoogleFonts, Scene, Sound, type Video } from "corte"
 import { Effect } from "effect"
 import { Key, type KeyName } from "./keys.ts"
-import { color, type Format, per } from "./look.ts"
+import { color, type Format, per, Picture } from "./look.ts"
 
 // What every short of the reel shares: the stage, the timing on the band's beat, the intertitles,
 // the iris, and the pieces of business a held drawing is moved with.
@@ -29,36 +29,43 @@ export const during = (t: number, from: number, to: number) => t >= from && t < 
 /** How far below the floor each of the boards' seams runs: more of them on a tall stage. */
 export const seams = (f: Format) => per(f, { wide: [60, 110], tall: [70, 170, 310, 480] })
 
-/** The wall, washed lighter toward the floor, and the boards. */
-export const Stage = (h: Video.H, f: Format, boards = true) => {
-  const { width, height, floor } = f
-  return h.group(
-    h.rect.geometry({ x: 0, y: 0, width, height: boards ? floor : height }).style({
-      fill: Scene.Gradient.Linear({
-        from: { x: 0, y: 0 },
-        to: { x: 0, y: boards ? floor : height },
-        stops: [
-          { offset: 0, color: color.light },
-          { offset: 1, color: color.paper },
-        ],
+/** The wall, washed lighter toward the floor, over the boards, which start at the format's floor. */
+export const Stage = (h: Video.H, f: Format, boards = true) =>
+  h.group
+    .column()
+    .geometry({ width: "fill", height: "fill" })
+    .children(
+      h.rect.geometry({ width: "fill", height: boards ? f.floor : "fill" }).style({
+        fill: Scene.Gradient.Linear({
+          from: { x: 0, y: 0 },
+          to: { x: 0, y: "100%" },
+          stops: [
+            { offset: 0, color: color.light },
+            { offset: 1, color: color.paper },
+          ],
+        }),
       }),
-    }),
-    ...(boards
-      ? [
-          h.rect.geometry({ x: 0, y: floor, width, height: height - floor }).style({ fill: color.mid }),
-          h.path.geometry({ d: `M 0 ${floor} L ${width} ${floor}` }).style({ stroke: { color: color.ink, width: 4 } }),
-          ...seams(f).map((below) =>
-            h.path
-              .geometry({ d: `M 0 ${floor + below} L ${width} ${floor + below}` })
-              .style({ stroke: { color: color.dark, width: 2, opacity: 0.5 } }),
-          ),
-        ]
-      : []),
-  )
-}
+      ...(boards
+        ? [
+            h.group
+              .geometry({ width: "fill", height: "fill" })
+              .style({ fill: color.mid })
+              .children(
+                h.path.d(`M 0 0 L ${f.width} 0`).style({ stroke: { color: color.ink, width: 4 } }),
+                ...seams(f).map((below) =>
+                  h.path
+                    .d(`M 0 ${below} L ${f.width} ${below}`)
+                    .style({ stroke: { color: color.dark, width: 2, opacity: 0.5 } }),
+                ),
+              ),
+          ]
+        : []),
+    )
 
 export const Shadow = (h: Video.H, f: Format, x: number, rx: number, y = f.floor + 4) =>
-  h.ellipse.geometry({ cx: x, cy: y, rx, ry: rx * 0.08 + 4 }).style({ fill: color.dark, opacity: 0.6 })
+  h.ellipse
+    .geometry({ at: { x: x, y: y }, anchor: "center", width: 2 * rx, height: 2 * (rx * 0.08 + 4) })
+    .style({ fill: color.dark, opacity: 0.6 })
 
 /** Lines bursting out from (`x`, `y`) over `from` to `to` degrees, `hit` from 1 (just struck) to 0. */
 export const Burst = (h: Video.H, x: number, y: number, from: number, to: number, hit: number, reach = 1) =>
@@ -67,17 +74,15 @@ export const Burst = (h: Video.H, x: number, y: number, from: number, to: number
     const near = (40 + 30 * (1 - hit)) * reach
     const far = near + 55 * hit * reach
     return h.path
-      .geometry({
-        d: `M ${x + Math.cos(a) * near} ${y + Math.sin(a) * near} L ${x + Math.cos(a) * far} ${y + Math.sin(a) * far}`,
-      })
+      .d(`M ${x + Math.cos(a) * near} ${y + Math.sin(a) * near} L ${x + Math.cos(a) * far} ${y + Math.sin(a) * far}`)
       .style({ stroke: { color: color.ink, width: 8, cap: "round" } })
   })
 
 /** A key drawing standing at (`x`, `ground`), squashed or stretched from its feet. */
 export const Pose = (h: Video.H, name: KeyName, x: number, ground: number, tall: number, squash = 1, flip = false) =>
   h.group
-    .translateBy({ x, y: ground })
-    .transform({ scaleY: squash, scaleX: 2 - squash })
+    .geometry({ at: { x, y: ground } })
+    .style({ transform: { origin: { x: 0, y: 0 }, scaleY: squash, scaleX: 2 - squash } })
     .children(Key(h, name, 0, 0, tall, flip))
 
 /**
@@ -111,8 +116,8 @@ export const Crowned = (
 ) => {
   const crown = crowns[name]
   return h.group
-    .translateBy({ x, y: ground })
-    .transform({ scaleY: squash, scaleX: (2 - squash) * (flip ? -1 : 1) })
+    .geometry({ at: { x, y: ground } })
+    .style({ transform: { origin: { x: 0, y: 0 }, scaleY: squash, scaleX: (2 - squash) * (flip ? -1 : 1) } })
     .children(
       Key(h, name, 0, 0, tall),
       ...(crown === undefined ? [] : [Beret(h, crown[0] * tall, -crown[1] * tall, crown[2], crown[3] * tall)]),
@@ -122,8 +127,8 @@ export const Crowned = (
 /** The director's beret, `size` wide, sitting on (`x`, `y`), tilted by `tilt` degrees. */
 export const Beret = (h: Video.H, x: number, y: number, tilt: number, size: number) =>
   h.group
-    .translateBy({ x, y })
-    .transform({ rotation: tilt })
+    .geometry({ at: { x, y } })
+    .style({ transform: { origin: { x: 0, y: 0 }, rotation: tilt } })
     .children(Key(h, "beret", 0, size * 0.06, size / 1.458))
 
 /** About how wide a line of the cards' letters is, in shares of its size (Limelight with its spacing measures 0.46): to keep it inside the rule. */
@@ -136,44 +141,52 @@ const cardWidth = (line: string) => line.length * 0.48
  * they stand further apart.
  */
 export const Card = (h: Video.H, f: Format, lines: ReadonlyArray<string>, asked = 74, dark = false) => {
-  const { width, height } = f
   const inset = 70
-  const room = width - (inset + 60) * 2
+  const room = f.width - (inset + 60) * 2
   const longest = Math.max(1, ...lines.map(cardWidth))
   const size = Math.min(asked, room / longest)
-  const leaf = (x: number, y: number, sx: number, sy: number) =>
+  // A leaf drawn into the top-left corner, and mirrored into the others.
+  const leaf = (x: "start" | "end", y: "start" | "end") =>
     h.path
-      .geometry({
-        d: `M ${x} ${y + sy * 70} Q ${x} ${y} ${x + sx * 70} ${y} M ${x + sx * 18} ${y + sy * 50} Q ${x + sx * 18} ${y + sy * 18} ${x + sx * 50} ${y + sy * 18}`,
+      .d("M 0 70 Q 0 0 70 0 M 18 50 Q 18 18 50 18")
+      .geometry({ align: { x, y } })
+      .style({
+        stroke: { color: color.paper, width: 4, cap: "round" },
+        transform: { scaleX: x === "end" ? -1 : 1, scaleY: y === "end" ? -1 : 1 },
       })
-      .style({ stroke: { color: color.paper, width: 4, cap: "round" } })
+  // Rows stand `rowHeight` apart, baseline to baseline; a label is 1.2 of its size tall.
   const rowHeight = size * per(f, { wide: 1.3, tall: 1.6 })
-  const top = height / 2 - ((lines.length - 1) * rowHeight) / 2 + size * 0.35
-  return h.group(
-    h.rect.geometry({ x: 0, y: 0, width, height }).style({ fill: dark ? "#050505" : color.ink }),
-    h.rect
-      .geometry({ x: inset, y: inset, width: width - inset * 2, height: height - inset * 2, radius: 6 })
-      .style({ stroke: { color: color.paper, width: 5 } }),
-    h.rect
-      .geometry({
-        x: inset + 18,
-        y: inset + 18,
-        width: width - (inset + 18) * 2,
-        height: height - (inset + 18) * 2,
-        radius: 4,
-      })
-      .style({ stroke: { color: color.paper, width: 2 } }),
-    leaf(inset + 40, inset + 40, 1, 1),
-    leaf(width - inset - 40, inset + 40, -1, 1),
-    leaf(inset + 40, height - inset - 40, 1, -1),
-    leaf(width - inset - 40, height - inset - 40, -1, -1),
-    ...lines.map((line, index) =>
-      h.label
-        .geometry({ x: width / 2, y: top + index * rowHeight })
-        .style({ font: cardFont, fontSize: size, fill: color.paper, anchor: "middle", letterSpacing: 2 })
-        .children(line),
-    ),
-  )
+  // The card, `inset` into the frame; its rule, and a finer one 18 inside it; the leaves 22 further
+  // in, in its corners; and the lines in its middle.
+  return Picture(h)
+    .overlap({ padding: inset })
+    .style({ fill: dark ? "#050505" : color.ink })
+    .children(
+      h.group
+        .geometry({ width: "fill", height: "fill" })
+        .overlap({ padding: 18 })
+        .style({ stroke: { color: color.paper, width: 5 }, radius: 6 })
+        .children(
+          h.rect
+            .geometry({ width: "fill", height: "fill" })
+            .style({ stroke: { color: color.paper, width: 2 }, radius: 4 }),
+          h.group
+            .geometry({ width: "fill", height: "fill" })
+            .overlap({ padding: 22 })
+            .children(leaf("start", "start"), leaf("end", "start"), leaf("start", "end"), leaf("end", "end")),
+          h.group
+            .column({ gap: rowHeight - size * 1.2, align: "center" })
+            .geometry({ align: "center" })
+            .children(
+              ...lines.map((line) =>
+                h.label
+                  .key(line)
+                  .style({ font: cardFont, fontSize: size, fill: color.paper, letterSpacing: 2 })
+                  .children(line),
+              ),
+            ),
+        ),
+    )
 }
 
 /**
@@ -183,13 +196,13 @@ export const Card = (h: Video.H, f: Format, lines: ReadonlyArray<string>, asked 
 export const Iris = (h: Video.H, f: Format, x: number, y: number, radius: number) => {
   const ring = Math.hypot(f.width, f.height) * 1.2
   return h.ellipse
-    .geometry({ cx: x, cy: y, rx: radius + ring / 2, ry: radius + ring / 2 })
+    .geometry({ at: { x: x, y: y }, anchor: "center", width: 2 * (radius + ring / 2), height: 2 * (radius + ring / 2) })
     .style({ stroke: { color: "#050505", width: ring } })
 }
 
 /** The whole frame in one flat color: a white flash, a black cut. */
 export const Flat = (h: Video.H, f: Format, fill: string) =>
-  h.rect.geometry({ x: -20, y: -20, width: f.width + 40, height: f.height + 40 }).style({ fill })
+  h.rect.geometry({ at: { x: -20, y: -20 }, width: f.width + 40, height: f.height + 40 }).style({ fill })
 
 /** A shake on twos, `amount` either way: a typewriter's hammering, a scream. */
 export const shakeOf = (frame: number, amount: number) => ((Math.floor(frame / 2) % 2) * 2 - 1) * amount

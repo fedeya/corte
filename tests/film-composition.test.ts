@@ -18,9 +18,9 @@ const Red = Video.view({
   reads: { time: Video.Time },
   view: (h) =>
     h.group(
-      h.rect.geometry({ x: 0, y: 0, width: 40, height: 20 }).style({ fill: "#800000" }),
+      h.rect.geometry({ at: { x: 0, y: 0 }, width: 40, height: 20 }).style({ fill: "#800000" }),
       h.rect
-        .geometry({ x: 0, y: 18, width: Math.max(0, h.reads.time.frame + 1), height: 2 })
+        .geometry({ at: { x: 0, y: 18 }, width: Math.max(0, h.reads.time.frame + 1), height: 2 })
         .style({ fill: "#FFFFFF" }),
     ),
 })
@@ -30,9 +30,9 @@ const Blue = Video.view({
   reads: { time: Video.Time },
   view: (h) =>
     h.group(
-      h.rect.geometry({ x: 0, y: 0, width: 40, height: 20 }).style({ fill: "#000080" }),
+      h.rect.geometry({ at: { x: 0, y: 0 }, width: 40, height: 20 }).style({ fill: "#000080" }),
       h.rect
-        .geometry({ x: 0, y: 18, width: Moment.toFrame(h.reads.time.at, h.reads.time.fps) + 1, height: 2 })
+        .geometry({ at: { x: 0, y: 18 }, width: Moment.toFrame(h.reads.time.at, h.reads.time.fps) + 1, height: 2 })
         .style({ fill: "#FFFFFF" }),
     ),
 })
@@ -152,9 +152,11 @@ describe("Film.composition", () => {
         reads: { bar: Width, cut: Cut.Cut },
         view: (h) =>
           h.group(
-            h.rect.geometry({ x: 0, y: 0, width: h.reads.bar.width, height: 10 }).style({ fill: "#FFFFFF" }),
+            h.rect.geometry({ at: { x: 0, y: 0 }, width: h.reads.bar.width, height: 10 }).style({ fill: "#FFFFFF" }),
             // As many columns below as the film has shots.
-            h.rect.geometry({ x: 0, y: 10, width: h.reads.cut.shots.length, height: 10 }).style({ fill: "#FFFFFF" }),
+            h.rect
+              .geometry({ at: { x: 0, y: 10 }, width: h.reads.cut.shots.length, height: 10 })
+              .style({ fill: "#FFFFFF" }),
           ),
       })
       const Stage = Video.view({ name: "Stage", view: (h) => h.group(Bar(h, {})) })
@@ -415,11 +417,11 @@ describe("Cut.beat", () => {
 // Plain grounds, for what a transition shows of each.
 const Scarlet = Video.view({
   name: "Scarlet",
-  view: (h) => h.rect.geometry({ x: 0, y: 0, width: 40, height: 20 }).style({ fill: "#FF0000" }),
+  view: (h) => h.rect.geometry({ at: { x: 0, y: 0 }, width: 40, height: 20 }).style({ fill: "#FF0000" }),
 })
 const Navy = Video.view({
   name: "Navy",
-  view: (h) => h.rect.geometry({ x: 0, y: 0, width: 40, height: 20 }).style({ fill: "#0000FF" }),
+  view: (h) => h.rect.geometry({ at: { x: 0, y: 0 }, width: 40, height: 20 }).style({ fill: "#0000FF" }),
 })
 
 describe("Film.layout's transitions", () => {

@@ -165,7 +165,10 @@ export const at = (cut: Shape, moment: Moment.Moment): Option.Option<Placement> 
  * import { Option, Schema } from "effect"
  * import { Captions, Cut, Video } from "corte"
  *
- * const Night = Video.view({ name: "Night", view: (h) => h.rect.geometry({ x: 0, y: 0, width: 1920, height: 1080 }) })
+ * const Night = Video.view({
+ *   name: "Night",
+ *   view: (h) => h.group.style({ fill: "#0B0B1E" }),
+ * })
  *
  * // A caption that turns gold over the night shot.
  * export const Caption = Video.view({
@@ -174,10 +177,9 @@ export const at = (cut: Shape, moment: Moment.Moment): Option.Option<Placement> 
  *   reads: { time: Video.Time, cut: Cut.Cut },
  *   view: (h, { caption }) => {
  *     const night = Option.exists(Cut.at(h.reads.cut, h.reads.time.at), Cut.is(Night))
- *     return h.label
- *       .geometry({ x: 960, y: 1000 })
- *       .style({ fontSize: 44, fill: night ? "#FFD048" : "#FFFFFF", anchor: "middle" })
- *       .children(caption.text)
+ *     return h.group
+ *       .overlap({ padding: 64, align: { x: "center", y: "end" } })
+ *       .children(h.label.style({ fontSize: 44, fill: night ? "#FFD048" : "#FFFFFF" }).children(caption.text))
  *   },
  * })
  * ```
@@ -294,10 +296,12 @@ export interface Nested {
  *       Option.flatMap(Cut.nested(h.reads.cut, replay, h.reads.time), ({ cut, at }) => Cut.at(cut, at)),
  *       Cut.is(Goal),
  *     )
- *     return h.group(
- *       h.video.clip(replay, h.reads.time).geometry({ x: 0, y: 0, width: 1920, height: 1080 }),
- *       goal && h.label.geometry({ x: 960, y: 1000 }).style({ fontSize: 44, anchor: "middle" }).children("GOAL"),
- *     )
+ *     return h.group
+ *       .overlap({ padding: 64, align: { x: "center", y: "end" } })
+ *       .children(
+ *         h.video.clip(replay, h.reads.time).geometry({ width: "fill", height: "fill" }),
+ *         goal && h.label.style({ fontSize: 44 }).children("GOAL"),
+ *       )
  *   },
  * })
  * ```
@@ -373,10 +377,12 @@ export type BeatPosition = typeof BeatPosition.Type
  *     })
  *     const flash = Option.exists(beat, (on) => on.beat % 2 === 1 && Video.since(now, on.from) < 3)
  *     const r = 200 + 40 * swell
- *     return h.group(
- *       h.ellipse.geometry({ cx: 960, cy: 540, rx: r, ry: r }).style({ stroke: { width: 8, color: "#FFFFFF" } }),
- *       flash && h.ellipse.geometry({ cx: 960, cy: 540, rx: 20, ry: 20 }).style({ fill: "#FFFFFF" }),
- *     )
+ *     return h.group
+ *       .overlap({ align: "center" })
+ *       .children(
+ *         h.ellipse.geometry({ width: 2 * r, height: 2 * r }).style({ stroke: { width: 8, color: "#FFFFFF" } }),
+ *         flash && h.ellipse.geometry({ width: 40, height: 40 }).style({ fill: "#FFFFFF" }),
+ *       )
  *   },
  * })
  * ```

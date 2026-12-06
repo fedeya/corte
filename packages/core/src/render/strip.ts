@@ -108,7 +108,9 @@ export const write: <E>(
         const png = yield* canvas
           .png(yield* prepared.sceneAt(frame))
           .pipe(
-            Effect.catchTag(["OutOfReachError", "TextWithoutFontError"], (error) => Effect.fail(error.inFrame(frame))),
+            Effect.catchTag(["OutOfReachError", "TextWithoutFontError", "FrameLayoutError"], (error) =>
+              Effect.fail(error.inFrame(frame)),
+            ),
           )
         const id = Scene.AssetId.make(`frame-${frame}`)
         const x = gutter + (i % columns) * (pictureWidth + gutter)
@@ -121,15 +123,15 @@ export const write: <E>(
         const label = active === undefined ? `Frame ${frame}` : `${active.name} / ${frame - active.startFrame}`
         const node = Scene.Group({
           children: [
-            Scene.Rect({ x, y, width: pictureWidth, height: pictureHeight, fill: "#000000" }),
-            Scene.Image({ asset: id, x, y, width: pictureWidth, height: pictureHeight }),
+            Scene.Rect({ at: { x, y }, width: pictureWidth, height: pictureHeight, fill: "#000000" }),
+            Scene.Image({ asset: id, at: { x, y }, width: pictureWidth, height: pictureHeight }),
             // Labelled in the film's own default font: a film with no font has frames without labels.
             ...(prepared.assets.fonts.defaultFamily === undefined
               ? []
               : [
                   Scene.Text({
-                    x: x + 8,
-                    y: y + pictureHeight + 22,
+                    at: { x: x + 8, y: y + pictureHeight + 22 },
+                    anchor: { y: "baseline" },
                     fontSize: 17,
                     fill: "#F4EFFF",
                     text: `${label}  ·  ${(frame / video.fps).toFixed(2)}s`,
@@ -144,9 +146,7 @@ export const write: <E>(
 
     const sheet = Scene.Frame({
       ...viewport,
-      root: Scene.Group({
-        children: [Scene.Rect({ x: 0, y: 0, ...viewport, fill: "#161420" }), ...tiles.map(({ node }) => node)],
-      }),
+      root: Scene.Group({ fill: "#161420", children: tiles.map(({ node }) => node) }),
     })
     const montage = yield* rasterizer.prepare({
       ...prepared.assets,

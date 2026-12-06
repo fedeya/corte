@@ -3,6 +3,7 @@ import { fileURLToPath } from "node:url"
 import { Effect, Layer } from "effect"
 import { BunServices } from "@effect/platform-bun"
 import type { Pixels } from "corte"
+import * as CoreThreads from "../packages/core/src/internal/source-threads.ts"
 import * as SourceThreads from "../packages/cli/src/sources/threads.ts"
 import { Ready, Twin, Where } from "./fixtures/threads.ts"
 
@@ -50,6 +51,19 @@ it.layer(threads, { excludeTestServices: true })("source threads", (it) => {
       // It grew.
       expect(yield* tried(draw)).toEqual([red, red, red])
       expect(yield* draw({ shade: 1, wait: 0 })).toEqual([0, 255, 1, 255])
+    }),
+  )
+
+  it.effect("draw here, uncounted, a source on threads while a frame is measured alone, and leave it there", () =>
+    Effect.gen(function* () {
+      const draw = yield* prepared(Where)
+      yield* tried(draw)
+      expect(yield* draw({ shade: 1, wait: 0 })).toEqual([0, 255, 1, 255])
+      const before = (yield* SourceThreads.Drawn).get("Where") ?? 0
+      const alone = yield* draw({ shade: 2, wait: 0 }).pipe(Effect.provideService(CoreThreads.Here, true))
+      expect(alone).toEqual(red)
+      expect((yield* SourceThreads.Drawn).get("Where") ?? 0).toBe(before)
+      expect(yield* draw({ shade: 3, wait: 0 })).toEqual([0, 255, 3, 255])
     }),
   )
 

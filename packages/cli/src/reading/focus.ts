@@ -134,9 +134,18 @@ export const focus = Effect.fnUntraced(function* (
   const drawn = Scene.Frame({
     width: width * scale,
     height: height * scale,
+    // The frame's root laid out at the frame's size, as it is alone, then cropped and scaled.
     root: Scene.Group({
-      transform: { matrix: [scale, 0, 0, scale, -crop.left * scale, -crop.top * scale] },
-      children: [picture.root],
+      children: [
+        Scene.Group({
+          at: { x: 0, y: 0 },
+          width: picture.width,
+          height: picture.height,
+          layout: { direction: "overlap", fit: "expand" },
+          transform: { matrix: [scale, 0, 0, scale, -crop.left * scale, -crop.top * scale] },
+          children: [picture.root],
+        }),
+      ],
     }),
   })
   return { crop, scale, views: chosen, picture: drawn }

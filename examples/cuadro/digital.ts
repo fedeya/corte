@@ -8,17 +8,19 @@ import { Black, Mono, Pixel, Term } from "./fonts.ts"
 // Computers learn to draw: one bit, then four greens, then the demoscene's tunnels, then whole
 // worlds of triangles.
 
-/** The horse of 1878 again, as a sprite: its paper burned to white, its silhouette to black. */
-const Sprite = (h: Video.H, frame: number, box: { x: number; y: number; width: number; height: number }) =>
+/**
+ * The horse of 1878 again, as a sprite: its paper burned to white, its silhouette to black. It fills
+ * what holds it, or runs in `box`.
+ */
+const Sprite = (h: Video.H, frame: number, box?: { x: number; y: number; width: number; height: number }) =>
   h.group
-    .contrast(2.6)
-    .brightness(1.35)
-    .saturate(0)
+    .geometry(box === undefined ? full : {})
+    .style({ color: { contrast: 2.6, brightness: 1.35, saturate: 0 } })
     .children(
       h.video
         .source(GallopClip)
         .time(((Math.floor(frame / 2) % 11) + 0.5) / 12)
-        .geometry(box)
+        .geometry(box === undefined ? full : { at: { x: box.x, y: box.y }, width: box.width, height: box.height })
         .style({ fit: "cover" }),
     )
 
@@ -30,7 +32,7 @@ const arcade = ["#05010F", "#1B1464", "#6A1B9A", "#E5097F", "#FF6F3C", "#FFD23F"
 /** A pointer, drawn the way the first ones were, point at the origin. */
 const Pointer = (h: Video.H) =>
   h.path
-    .geometry({ d: "M 0 0 L 0 54 L 13 41 L 23 64 L 33 60 L 23 38 L 41 38 Z" })
+    .d("M 0 0 L 0 54 L 13 41 L 23 64 L 33 60 L 23 38 L 41 38 Z")
     .style({ fill: "#000000", stroke: { color: "#FFFFFF", width: 4, join: "miter" } })
 
 export const PixelEra: Part = (h, now, ctx) => {
@@ -39,17 +41,18 @@ export const PixelEra: Part = (h, now, ctx) => {
   const steps = [1 / 160, 1 / 96, 1 / 48, 1 / 24, 1 / 12, 1 / 6]
   const fine = steps[Math.min(steps.length - 1, Math.floor(frame / beat))] ?? 1
   const mac = frame < 90
-  const window = { x: 330, y: 190, width: 1260, height: 760 }
   const travel = { x: 1300 + 260 * Animation.noise(frame / 25, 51), y: 700 + 160 * Animation.noise(frame / 25, 52) }
   const game = frame - 90
   const scroll = game * 18
   const hills = Array.from({ length: 6 }, (_, index) => {
     const x = ((((index * 520 - scroll * 0.35) % 3120) + 3120) % 3120) - 600
-    return h.ellipse.geometry({ cx: x, cy: 820, rx: 420, ry: 260 }).style({ fill: "#8A8A8A" })
+    return h.ellipse
+      .geometry({ at: { x: x, y: 820 }, anchor: "center", width: 840, height: 520 })
+      .style({ fill: "#8A8A8A" })
   })
   const stripes = Array.from({ length: 16 }, (_, index) => {
     const x = ((((index * 160 - scroll) % 2560) + 2560) % 2560) - 320
-    return h.rect.geometry({ x, y: 880, width: 80, height: 200 }).style({ fill: "#3A3A3A" })
+    return h.rect.geometry({ at: { x: x, y: 880 }, width: 80, height: 200 }).style({ fill: "#3A3A3A" })
   })
   const palette = game >= 45 ? arcade : gameBoy
   const blink = Math.floor(frame / 8) % 2 === 0
@@ -57,96 +60,122 @@ export const PixelEra: Part = (h, now, ctx) => {
   return h.group(
     mac
       ? h.layer
-          .resolution(1 / 4)
-          .pixelated()
-          .filters(Scene.Filter.Dither({ palette: ["#000000", "#FFFFFF"] }))
+          .geometry(full)
+          .style({
+            resolution: 1 / 4,
+            sampling: "pixelated",
+            filters: [Scene.Filter.Dither({ palette: ["#000000", "#FFFFFF"] })],
+          })
           .children(
-            h.rect.geometry(full).style({ fill: "#7F7F7F" }),
-            h.rect.geometry({ x: 0, y: 0, width, height: 56 }).style({ fill: "#FFFFFF" }),
-            h.label
-              .geometry({ x: 40, y: 44 })
-              .style({ fontSize: 32, fill: "#000000", font: Pixel })
-              .children("*  File  Edit  View  Special"),
-            h.rect.geometry({ x: 0, y: 56, width, height: 4 }).style({ fill: "#000000" }),
             h.group
-              .shadow({ x: 16, y: 16, blur: 0, color: "#000000", opacity: 1 })
-              .children(h.rect.geometry(window).style({ fill: "#FFFFFF", stroke: { color: "#000000", width: 6 } })),
-            ...Array.from({ length: 6 }, (_, index) =>
-              h.rect
-                .geometry({ x: window.x + 12, y: window.y + 14 + index * 10, width: window.width - 24, height: 4 })
-                .style({ fill: "#000000" }),
-            ),
-            h.label
-              .geometry({ x: 960, y: window.y + 58 })
-              .style({
-                fontSize: 32,
-                fill: "#000000",
-                font: Pixel,
-                anchor: "middle",
-                box: { fill: "#FFFFFF", padding: { x: 18, y: 8 } },
-              })
-              .children("GALLOP"),
-            h.rect
-              .geometry({ x: window.x, y: window.y + 80, width: window.width, height: 6 })
-              .style({ fill: "#000000" }),
-            h.group
-              .clip({ x: window.x + 6, y: window.y + 86, width: window.width - 12, height: window.height - 92 })
+              .geometry(full)
+              .column()
+              .style({ fill: "#7F7F7F" })
               .children(
-                h.layer
-                  .resolution(fine)
-                  .pixelated()
+                h.group
+                  .geometry({ width: "fill", height: 56 })
+                  .overlap({ padding: { left: 40 }, align: { y: "center" } })
+                  .style({ fill: "#FFFFFF" })
                   .children(
-                    Sprite(h, frame, {
-                      x: window.x + 6,
-                      y: window.y + 86,
-                      width: window.width - 12,
-                      height: window.height - 92,
-                    }),
+                    h.label
+                      .style({ fontSize: 32, fill: "#000000", font: Pixel })
+                      .children("*  File  Edit  View  Special"),
                   ),
+                h.rect.geometry({ width: "fill", height: 4 }).style({ fill: "#000000" }),
+                // The window, in the middle of the desktop: its title bar, and the picture in it.
+                h.group.geometry({ width: "fill", height: "fill" }).children(
+                  h.group
+                    .geometry({ align: "center", width: 1260, height: 760 })
+                    .column({ padding: { x: 6, bottom: 6 } })
+                    .style({
+                      fill: "#FFFFFF",
+                      stroke: { color: "#000000", width: 6 },
+                      shadow: { x: 16, y: 16, blur: 0, color: "#000000", opacity: 1 },
+                    })
+                    .children(
+                      h.group.geometry({ width: "fill", height: 80 }).children(
+                        h.group
+                          .geometry({ width: "fill" })
+                          .column({ gap: 6, padding: { x: 6, top: 14 } })
+                          .children(
+                            ...Array.from({ length: 6 }, () =>
+                              h.rect.geometry({ width: "fill", height: 4 }).style({ fill: "#000000" }),
+                            ),
+                          ),
+                        h.group
+                          .geometry({ align: { x: "center" } })
+                          .overlap({ padding: { x: 18, y: 8 } })
+                          .style({ fill: "#FFFFFF" })
+                          .children(h.label.style({ fontSize: 32, fill: "#000000", font: Pixel }).children("GALLOP")),
+                      ),
+                      h.rect.geometry({ width: "fill", height: 6 }).style({ fill: "#000000" }),
+                      h.group
+                        .geometry({ width: "fill", height: "fill" })
+                        .style({ clip: "box" })
+                        .children(
+                          h.layer
+                            .geometry(full)
+                            .style({ resolution: fine, sampling: "pixelated" })
+                            .children(Sprite(h, frame)),
+                        ),
+                    ),
+                ),
               ),
-            h.group.translateBy(travel).children(Pointer(h)),
+            h.group.geometry({ at: travel }).children(Pointer(h)),
           )
       : h.layer
-          .resolution(game >= 45 ? 1 / 8 : 1 / 12)
-          .pixelated()
-          .filters(Scene.Filter.Dither({ palette, pattern: "bayer4" }))
+          .geometry(full)
+          .style({
+            resolution: game >= 45 ? 1 / 8 : 1 / 12,
+            sampling: "pixelated",
+            filters: [Scene.Filter.Dither({ palette, pattern: "bayer4" })],
+          })
           .children(
-            h.rect.geometry(full).style({
-              fill: Scene.Gradient.Linear({
-                from: { x: 0, y: 0 },
-                to: { x: 0, y: 900 },
-                stops: [
-                  { offset: 0, color: "#F2F2F2" },
-                  { offset: 1, color: "#BDBDBD" },
-                ],
-              }),
-            }),
+            h.rect
+              .style({
+                fill: Scene.Gradient.Linear({
+                  from: { x: 0, y: 0 },
+                  to: { x: 0, y: 900 },
+                  stops: [
+                    { offset: 0, color: "#F2F2F2" },
+                    { offset: 1, color: "#BDBDBD" },
+                  ],
+                }),
+              })
+              .geometry(full),
             h.ellipse
-              .geometry({ cx: 1540, cy: 230, rx: 110, ry: 110 })
+              .geometry({ at: { x: 1540, y: 230 }, anchor: "center", width: 220, height: 220 })
               .style({ fill: "#FFFFFF", stroke: { color: "#9A9A9A", width: 14 } }),
             ...hills,
-            h.rect.geometry({ x: 0, y: 880, width, height: 200 }).style({ fill: "#5A5A5A" }),
+            h.rect.geometry({ align: { y: "end" }, width: "fill", height: 200 }).style({ fill: "#5A5A5A" }),
             ...stripes,
-            h.group.blend("multiply").children(Sprite(h, game, { x: 560, y: 380, width: 800, height: 510 })),
-            h.label
-              .geometry({ x: width - 120, y: 150 })
-              .style({ fontSize: 64, fill: "#1E1E1E", font: Pixel, anchor: "end" })
-              .children(`SCORE ${String(1878 + game * 7).padStart(6, "0")}`),
-            ...(ready
-              ? [
-                  h.label
-                    .geometry({ x: 960, y: 360 })
-                    .style({ fontSize: 96, fill: "#000000", font: Pixel, anchor: "middle", opacity: blink ? 1 : 0.15 })
-                    .children("PLAYER 1 READY"),
-                ]
-              : game >= 6
-                ? [
-                    h.label
-                      .geometry({ x: 960, y: 360 })
-                      .style({ fontSize: 80, fill: "#141414", font: Pixel, anchor: "middle", opacity: blink ? 1 : 0 })
-                      .children("INSERT COIN"),
-                  ]
-                : []),
+            h.group.style({ blend: "multiply" }).children(Sprite(h, game, { x: 560, y: 380, width: 800, height: 510 })),
+            h.group
+              .geometry(full)
+              .overlap({ padding: { right: 120, top: 100 }, align: { x: "end", y: "start" } })
+              .children(
+                h.label
+                  .style({ fontSize: 64, fill: "#1E1E1E", font: Pixel })
+                  .children(`SCORE ${String(1878 + game * 7).padStart(6, "0")}`),
+              ),
+            h.group
+              .geometry(full)
+              .overlap({ padding: { top: 290 }, align: { x: "center", y: "start" } })
+              .children(
+                ...(ready
+                  ? [
+                      h.label
+                        .style({ fontSize: 96, fill: "#000000", font: Pixel, opacity: blink ? 1 : 0.15 })
+                        .children("PLAYER 1 READY"),
+                    ]
+                  : game >= 6
+                    ? [
+                        h.label
+                          .style({ fontSize: 80, fill: "#141414", font: Pixel, opacity: blink ? 1 : 0 })
+                          .children("INSERT COIN"),
+                      ]
+                    : []),
+              ),
           ),
     Stamp(h, frame, ctx, {
       text: "1984",
@@ -174,17 +203,21 @@ const Starfield = (h: Video.H, frame: number): ReadonlyArray<Video.Content> =>
     const y = (Animation.random(61, index, 1) - 0.5) * 2
     const size = (1 - depth) * 7 + 1
     return h.rect
-      .geometry({ x: width / 2 + (x / depth) * 500, y: height / 2 + (y / depth) * 300, width: size, height: size })
+      .geometry({
+        at: { x: width / 2 + (x / depth) * 500, y: height / 2 + (y / depth) * 300 },
+        width: size,
+        height: size,
+      })
       .style({ fill: "#FFFFFF", opacity: clamp01((1 - depth) * 1.4) })
   })
 
 const Copper = (h: Video.H, frame: number): ReadonlyArray<Video.Content> =>
   ["#FF2E63", "#FF9F1C", "#F9F871", "#2EC4B6", "#3A86FF", "#B517FF"].map((color, index) => {
     const y = height / 2 + Math.sin(frame * 0.06 + index * 0.55) * 330
-    return h.rect.geometry({ x: 0, y: y - 22, width, height: 44 }).style({
+    return h.rect.geometry({ at: { x: 0, y: y - 22 }, width, height: 44 }).style({
       fill: Scene.Gradient.Linear({
-        from: { x: 0, y: y - 22 },
-        to: { x: 0, y: y + 22 },
+        from: { x: 0, y: 0 },
+        to: { x: 0, y: 44 },
         stops: [
           { offset: 0, color: "#000000" },
           { offset: 0.5, color },
@@ -203,9 +236,11 @@ const wave = (phase: number) => {
   return `M ${points.join(" L ")}`
 }
 
+// In the letter's box, whose top is 223 px above its baseline at 230 px: from 150 above the
+// baseline to 20 below it.
 const chrome: Scene.Fill = Scene.Gradient.Linear({
-  from: { x: 0, y: -150 },
-  to: { x: 0, y: 20 },
+  from: { x: 0, y: 73 },
+  to: { x: 0, y: 243 },
   stops: [
     { offset: 0, color: "#FFFFFF" },
     { offset: 0.45, color: "#9AD8FF" },
@@ -221,7 +256,7 @@ export const Demo: Part = (h, { frame }, ctx) => {
   const spacing = 190
   const scroll = lerp(1.05, -1.9, frame / 180)
   return h.group(
-    h.rect.geometry(full).style({ fill: "#000000" }),
+    h.rect.style({ fill: "#000000" }).geometry(full),
     ...(tunnel
       ? [
           h.pixels
@@ -229,40 +264,39 @@ export const Demo: Part = (h, { frame }, ctx) => {
             .geometry(full)
             .style({ resolution: 1 / 3, sampling: "pixelated" }),
         ]
-      : [
-          ...Starfield(h, frame),
-          h.group
-            .blend("screen")
-            .opacity(0.85)
-            .children(...Copper(h, frame)),
-        ]),
+      : [...Starfield(h, frame), h.group.style({ blend: "screen", opacity: 0.85 }).children(...Copper(h, frame))]),
     ...(tunnel
       ? []
       : [
-          h.group.shadow({ x: 10, y: 14, blur: 0, color: "#000000", opacity: 0.8 }).children(
-            ...logo.map((letter, index) => {
-              const bounce = Math.abs(Math.sin(frame * 0.16 + index * 0.6)) * 70
-              return h.group
-                .translateBy({ x: width / 2 + (index - (logo.length - 1) / 2) * spacing, y: 560 - bounce })
-                .transform({ scaleX: 1 + 0.12 * Math.sin(frame * 0.2 + index), skewX: -10 })
+          // The logo, a letter every `spacing` pixels, each bouncing and stretching on its own.
+          h.group
+            .geometry(full)
+            .overlap({ align: "center", padding: { bottom: 120 } })
+            .children(
+              h.group
+                .row()
+                .style({ shadow: { x: 10, y: 14, blur: 0, color: "#000000", opacity: 0.8 } })
                 .children(
-                  h.label
-                    .geometry({ x: 0, y: 0 })
-                    .style({
-                      fontSize: 230,
-                      fill: chrome,
-                      font: Black,
-                      anchor: "middle",
-                      stroke: { color: "#0B0B2E", width: 8, join: "round" },
-                    })
-                    .children(letter),
-                )
-            }),
-          ),
+                  ...logo.map((letter, index) =>
+                    h.label
+                      .geometry({ width: spacing })
+                      .style({
+                        fontSize: 230,
+                        fill: chrome,
+                        font: Black,
+                        stroke: { color: "#0B0B2E", width: 8, join: "round" },
+                        textAlign: "center",
+                        translate: { x: 0, y: -Math.abs(Math.sin(frame * 0.16 + index * 0.6)) * 70 },
+                        transform: { scaleX: 1 + 0.12 * Math.sin(frame * 0.2 + index), skewX: -10 },
+                      })
+                      .children(letter),
+                  ),
+                ),
+            ),
         ]),
-    h.group.shadow({ x: 6, y: 6, blur: 0, color: "#000000", opacity: 1 }).children(
+    h.group.style({ shadow: { x: 6, y: 6, blur: 0, color: "#000000", opacity: 1 } }).children(
       h.label
-        .geometry({ x: 0, y: 930, path: { d: wave(frame * 0.25), offset: scroll } })
+        .geometry({ at: { x: 0, y: 930 }, path: { d: wave(frame * 0.25), offset: scroll } })
         .style({
           fontSize: 52,
           fill: Scene.Gradient.Linear({
@@ -296,7 +330,7 @@ export const Triangles: Part = (h, { frame }, ctx) => {
     target: [0, 1.0, 0],
     projection: { kind: "perspective", fov: 36 },
   }
-  const box = full
+  const box = { x: 0, y: 0, width, height }
   const appear = Animation.spring({ frame: frame - 60, fps: 30, damping: 11 })
   const floor: ReadonlyArray<StageThing> = Array.from({ length: 144 }, (_, index) => ({
     mesh: "box",
@@ -336,27 +370,26 @@ export const Triangles: Part = (h, { frame }, ctx) => {
     side = at.x < 640 ? 1 : at.x > width - 640 ? -1 : side
     const end = { x: at.x + side * 90, y: at.y - 80 }
     return [
-      h.ellipse.geometry({ cx: at.x, cy: at.y, rx: 7, ry: 7 }).style({ fill: "#FFFFFF" }),
+      h.ellipse
+        .geometry({ at: { x: at.x, y: at.y }, anchor: "center", width: 14, height: 14 })
+        .style({ fill: "#FFFFFF" }),
       h.path
-        .geometry({ d: `M ${at.x} ${at.y} L ${end.x} ${end.y} L ${end.x + side * 30} ${end.y}` })
+        .d(`M ${at.x} ${at.y} L ${end.x} ${end.y} L ${end.x + side * 30} ${end.y}`)
         .style({ stroke: { color: "#FFFFFF", width: 3, dash: [400, 400], dashOffset: 400 * (1 - shown) } }),
-      h.label
-        .geometry({ x: end.x + side * 40, y: end.y + 11 })
-        .style({
-          fontSize: 30,
-          fill: "#FFFFFF",
-          font: Mono,
-          anchor: side === 1 ? "start" : "end",
-          opacity: clamp01(shown * 2 - 1),
-          box: {
-            fill: "#0B0B1A",
-            padding: { x: 14, y: 8 },
-            radius: 4,
-            opacity: 0.85,
-            stroke: { color: "#FFFFFF", width: 2, opacity: 0.6 },
-          },
+      h.group
+        .geometry({
+          at: { x: end.x + side * (40 - 14), y: end.y + 11 },
+          anchor: { x: side === 1 ? "start" : "end", y: "baseline" },
         })
-        .children(text),
+        .overlap({ padding: { x: 14, y: 8 } })
+        .style({
+          fill: "#0B0B1A",
+          radius: 4,
+          stroke: { color: "#FFFFFF", width: 2, opacity: 0.6 * 0.85 },
+          fillOpacity: 0.85,
+          opacity: clamp01(shown * 2 - 1),
+        })
+        .children(h.label.style({ fontSize: 30, fill: "#FFFFFF", font: Mono }).children(text)),
     ]
   }
   // The axes, as a modeller draws them in the corner of its viewport.
@@ -377,30 +410,33 @@ export const Triangles: Part = (h, { frame }, ctx) => {
           const length = Math.hypot(dx, dy) || 1
           const end = { x: 120 + (dx / length) * 64, y: 960 + (dy / length) * 64 }
           return [
-            h.path
-              .geometry({ d: `M 120 960 L ${end.x} ${end.y}` })
-              .style({ stroke: { color, width: 5, cap: "round" } }),
+            h.path.d(`M 120 960 L ${end.x} ${end.y}`).style({ stroke: { color, width: 5, cap: "round" } }),
             h.label
-              .geometry({ x: end.x + (dx / length) * 18, y: end.y + (dy / length) * 18 + 9 })
-              .style({ fontSize: 24, fill: color, font: Mono, anchor: "middle" })
+              .geometry({
+                at: { x: end.x + (dx / length) * 18, y: end.y + (dy / length) * 18 + 9 },
+                anchor: { x: "center", y: "baseline" },
+              })
+              .style({ fontSize: 24, fill: color, font: Mono, textAlign: "center" })
               .children(name),
           ]
         })
   return h.group(
-    h.rect.geometry(full).style({
-      fill: Scene.Gradient.Linear({
-        from: { x: 0, y: 0 },
-        to: { x: 0, y: height },
-        stops: [
-          { offset: 0, color: "#160C33" },
-          { offset: 0.55, color: "#3A1C71" },
-          { offset: 1, color: "#0E3B4A" },
-        ],
-      }),
-    }),
+    h.rect
+      .style({
+        fill: Scene.Gradient.Linear({
+          from: { x: 0, y: 0 },
+          to: { x: 0, y: height },
+          stops: [
+            { offset: 0, color: "#160C33" },
+            { offset: 0.55, color: "#3A1C71" },
+            { offset: 1, color: "#0E3B4A" },
+          ],
+        }),
+      })
+      .geometry(full),
     h.pixels
       .source(Stage.with({ camera, light: { direction: [-0.9, 1.4, -0.5], ambient: 0.45 }, things }))
-      .geometry(box),
+      .geometry(full),
     ...label([0, 1.45, 0], "UTAH TEAPOT · 1975", 1, Animation.progress(frame, 72, 14, "easeOut")),
     ...label(
       [sphere[0], 2.2, sphere[2]],
@@ -409,10 +445,14 @@ export const Triangles: Part = (h, { frame }, ctx) => {
       Animation.progress(frame, 24, 14, "easeOut"),
     ),
     ...gizmo,
-    h.label
-      .geometry({ x: width - 64, y: 112 })
-      .style({ fontSize: 26, fill: "#FFFFFF", font: Mono, anchor: "end", opacity: 0.8 })
-      .children("PERSPECTIVE · ", h.span.style({ fill: "#DCFF47" }).children(smooth ? "SMOOTH" : "FLAT")),
+    h.group
+      .geometry(full)
+      .overlap({ padding: { right: 64, top: 86 }, align: { x: "end", y: "start" } })
+      .children(
+        h.label
+          .style({ fontSize: 26, fill: "#FFFFFF", font: Mono, opacity: 0.8 })
+          .children("PERSPECTIVE · ", h.span.style({ fill: "#DCFF47" }).children(smooth ? "SMOOTH" : "FLAT")),
+      ),
     Vignette(h, 0.45),
     Stamp(h, frame, ctx, {
       text: "1995",

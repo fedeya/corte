@@ -170,14 +170,18 @@ const Caballo = Video.view({
       frame < jumpFrom || gone <= 0
         ? []
         : [
-            h.group.opacity(gone).children(
+            h.group.style({ opacity: gone }).children(
               ...Array.from({ length: 9 }, (_, step) => step / 8)
                 .filter((progress) => progress <= jumped)
                 .flatMap((progress) => {
                   const point = project(jumpAt(progress))
                   return point === undefined
                     ? []
-                    : [h.ellipse.geometry({ cx: point.x, cy: point.y, rx: 9, ry: 9 }).style({ fill: ink })]
+                    : [
+                        h.ellipse
+                          .geometry({ at: { x: point.x, y: point.y }, anchor: "center", width: 18, height: 18 })
+                          .style({ fill: ink }),
+                      ]
                 }),
             ),
           ]
@@ -191,13 +195,13 @@ const Caballo = Video.view({
             const length = Math.hypot(to.x - from.x, to.y - from.y)
             return [
               h.path
-                .geometry({ d: `M ${from.x} ${from.y} L ${to.x} ${to.y}` })
+                .d(`M ${from.x} ${from.y} L ${to.x} ${to.y}`)
                 .style({ stroke: { color: ink, width: 6, dash: [length, length], dashOffset: length * (1 - drawn) } }),
               h.group
-                .opacity(drawn)
+                .style({ opacity: drawn })
                 .children(
                   h.ellipse
-                    .geometry({ cx: to.x, cy: to.y, rx: 16, ry: 16 })
+                    .geometry({ at: { x: to.x, y: to.y }, anchor: "center", width: 32, height: 32 })
                     .style({ fill: paper, stroke: { color: ink, width: 6 } }),
                 ),
             ]
@@ -208,14 +212,15 @@ const Caballo = Video.view({
       return spot === undefined || shown <= 0
         ? []
         : [
-            h.group.opacity(shown).children(
+            h.group.style({ opacity: shown }).children(
               h.path
-                .geometry({ d: `M ${spot.x} ${spot.y} L ${spot.x + 44} ${spot.y - 52}` })
+                .d(`M ${spot.x} ${spot.y} L ${spot.x + 44} ${spot.y - 52}`)
                 .style({ stroke: { color: ink, width: 4 } }),
-              h.label
-                .geometry({ x: spot.x + 50, y: spot.y - 58 })
-                .style({ fontSize: 30, fill: paper, box: { fill: ink, padding: { x: 14, y: 9 } } })
-                .children(text),
+              h.group
+                .geometry({ at: { x: spot.x + 50 - 14, y: spot.y - 58 }, anchor: { y: "baseline" } })
+                .overlap({ padding: { x: 14, y: 9 } })
+                .style({ fill: ink })
+                .children(h.label.style({ fontSize: 30, fill: paper }).children(text)),
             ),
           ]
     }
@@ -230,9 +235,8 @@ const Caballo = Video.view({
             : "The queen is the Utah teapot, from 1975."
     return h.group(
       h.layer
-        .resolution(1 / 3)
-        .pixelated()
-        .filters(Scene.Filter.Dither({ palette: [ink, paper] }))
+        .geometry({ width: "fill", height: "fill" })
+        .style({ resolution: 1 / 3, sampling: "pixelated", filters: [Scene.Filter.Dither({ palette: [ink, paper] })] })
         .children(
           h.pixels
             .source(
@@ -248,21 +252,23 @@ const Caballo = Video.view({
                 ],
               }),
             )
-            .geometry(box),
+            .geometry({ width: "fill", height: "fill" }),
         ),
       ...trail,
       ...forks,
       ...tag([cow[0], cow[1] + 1, cow[2]], "spot.obj", ease((frame - 14) / 10) * (1 - ease((frame - jumpFrom) / 8))),
       ...tag(at(3, 2, 0.72), "teapot.obj", ease((frame - queenFrom - 30) / 10) * (1 - ease((frame - pourFrom) / 8))),
-      h.label
-        .geometry({ x: width / 2, y: 1000 })
-        .style({
-          fontSize: 46,
-          fill: ink,
-          anchor: "middle",
-          box: { fill: paper, padding: { x: 28, y: 16 }, stroke: { color: ink, width: 4 } },
-        })
-        .children(caption),
+      // The caption, at the bottom middle of the frame, over the board.
+      h.group
+        .geometry({ width: "fill", height: "fill" })
+        .overlap({ padding: { bottom: 52 } })
+        .children(
+          h.group
+            .geometry({ align: { x: "center", y: "end" } })
+            .overlap({ padding: { x: 28, y: 16 } })
+            .style({ fill: paper, stroke: { color: ink, width: 4 } })
+            .children(h.label.style({ fontSize: 46, fill: ink }).children(caption)),
+        ),
     )
   },
 })

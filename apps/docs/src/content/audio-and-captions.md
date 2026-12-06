@@ -20,7 +20,14 @@ const pad = Sound.synth("pad", {
   render: (age) => 0.1 * Math.sin((Math.PI * age) / 2.5) ** 2 * Math.sin(2 * Math.PI * 220 * age),
 })
 
-const Logo = Video.view({ name: "Logo", view: (h) => h.label.geometry({ x: 640, y: 380 }).style({ fontSize: 96, anchor: "middle", fill: "#FFFFFF" }).children("corte") })
+const Logo = Video.view({
+  name: "Logo",
+  view: (h) =>
+    h.label
+      .geometry({ align: "center" })
+      .style({ fontSize: 96, fill: "#FFFFFF" })
+      .children("corte"),
+})
 
 export default Composition.entry(
   Film.composition({
@@ -105,8 +112,18 @@ const Track = Assets.sound("Track", new URL("./track.mp3", import.meta.url), {
   points: { drop: "12.4 seconds" },
 })
 
-const Intro = Video.view({ name: "Intro", view: (h) => h.rect.geometry({ x: 0, y: 0, width: 1280, height: 720 }).style({ fill: "#141222" }) })
-const Title = Video.view({ name: "Title", view: (h) => h.label.geometry({ x: 640, y: 380 }).style({ fontSize: 96, anchor: "middle", fill: "#FFFFFF" }).children("DROP") })
+const Intro = Video.view({
+  name: "Intro",
+  view: (h) => h.group.style({ fill: "#141222" }),
+})
+const Title = Video.view({
+  name: "Title",
+  view: (h) =>
+    h.label
+      .geometry({ align: "center" })
+      .style({ fontSize: 96, fill: "#FFFFFF" })
+      .children("DROP"),
+})
 
 export default Composition.entry(
   Film.composition({
@@ -134,7 +151,14 @@ import { Film, Mix, Speech, Video } from "corte"
 
 class Narrator extends Speech.Voice<Narrator>()("film/Narrator") {}
 
-const Title = Video.view({ name: "Title", view: (h) => h.label.geometry({ x: 640, y: 380 }).style({ fontSize: 72, anchor: "middle", fill: "#FFFFFF" }).children("Una pelota") })
+const Title = Video.view({
+  name: "Title",
+  view: (h) =>
+    h.label
+      .geometry({ align: "center" })
+      .style({ fontSize: 72, fill: "#FFFFFF" })
+      .children("Una pelota"),
+})
 
 export const timeline = Film.shot(
   Title,
@@ -233,7 +257,10 @@ import { Composition, Film, Speech, Video } from "corte"
 class Director extends Speech.Voice<Director>()("film/Director", { speaker: "DIRECTOR" }) {}
 class Narrator extends Speech.Voice<Narrator>()("film/Narrator") {}
 
-const Stage = Video.view({ name: "Stage", view: (h) => h.rect.geometry({ x: 0, y: 0, width: 1280, height: 720 }).style({ fill: "#22203A" }) })
+const Stage = Video.view({
+  name: "Stage",
+  view: (h) => h.group.style({ fill: "#22203A" }),
+})
 
 export default Film.composition({
   video: { width: 1280, height: 720, fps: 30 },
@@ -300,15 +327,21 @@ const Caption = Video.view({
   name: "Caption",
   props: Schema.Struct({ caption: Captions.Active }),
   view: (h, { caption }) =>
-    h.group.opacity(Animation.progress(caption.age, 0, 6)).children(
-      h.label
-        .geometry({ x: 640, y: 660 })
-        .style({ fontSize: 36, fill: "#FFFAED", anchor: "middle", box: { fill: "#0E0C18", padding: { x: 20, y: 14 }, radius: 14 } })
-        .children(caption.text),
-    ),
+    h.group
+      .overlap({ padding: 40, align: { x: "center", y: "end" } })
+      .style({ opacity: Animation.progress(caption.age, 0, 6) })
+      .children(
+        h.group
+          .overlap({ padding: { x: 20, y: 14 } })
+          .style({ fill: "#0E0C18", radius: 14 })
+          .children(h.label.style({ fontSize: 36, fill: "#FFFAED" }).children(caption.text)),
+      ),
 })
 
-const Stage = Video.view({ name: "Stage", view: (h) => h.rect.geometry({ x: 0, y: 0, width: 1280, height: 720 }).style({ fill: "#22203A" }) })
+const Stage = Video.view({
+  name: "Stage",
+  view: (h) => h.group.style({ fill: "#22203A" }),
+})
 
 export default Film.composition({
   video: { width: 1280, height: 720, fps: 30 },

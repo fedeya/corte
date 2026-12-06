@@ -1,6 +1,6 @@
 import { Composition, Film, Video } from "corte"
 import { keyAssets } from "../keys.ts"
-import { Dust, font, type Format, fps, onTwos, per, Print, Printed, wide } from "../look.ts"
+import { Dust, font, type Format, fps, onTwos, per, Print, Printed, Picture, wide } from "../look.ts"
 import { foley, foleyAssets, key } from "../sounds.ts"
 import {
   Card,
@@ -65,7 +65,7 @@ const Built = (h: Video.H, f: Format, at: Staging, t: number, frame: number, cla
   const light = t >= lineEnd(2) ? 1 : 0
   const waving = clac === "wave"
   const stands = waving ? at.wave : at.clac
-  return h.group(
+  return Picture(h).children(
     Stage(h, f, false),
     Boards(h, f, boards),
     Curtains(h, f, curtains, curtainBob),
@@ -73,23 +73,21 @@ const Built = (h: Video.H, f: Format, at: Staging, t: number, frame: number, cla
     Shadow(h, f, stands.x, 170 * stands.size, stands.ground + 4),
     // Waving: the whole drawing rocks from its feet, on twos, and the glove's arcs show the wave.
     waving
-      ? h.group(
+      ? Picture(h).children(
           h.group
-            .translateBy({ x: stands.x, y: stands.ground })
-            .transform({ rotation: (Math.floor(t * 6) % 2 === 0 ? -1 : 1) * 5 })
+            .geometry({ at: { x: stands.x, y: stands.ground } })
+            .style({ transform: { origin: { x: 0, y: 0 }, rotation: (Math.floor(t * 6) % 2 === 0 ? -1 : 1) * 5 } })
             .children(Crowned(h, "clac-wave", 0, 0, 560 * stands.size)),
           ...[0, 1].map((index) =>
             h.path
-              .geometry({
-                d: `M ${stands.x + 120 + index * 40} ${stands.ground - 650 * stands.size - index * 20} q 40 -30 80 0`,
-              })
+              .d(`M ${stands.x + 120 + index * 40} ${stands.ground - 650 * stands.size - index * 20} q 40 -30 80 0`)
               .style({ stroke: { color: "#141311", width: 6, cap: "round" } }),
           ),
         )
       : Crowned(h, "clac-idle", stands.x, stands.ground, 560 * stands.size, 1 - 0.02 * bob),
     Shadow(h, f, x, 190 * machine.size, machine.ground + 4),
     h.group
-      .translateBy({ x: 0, y: -hop })
+      .geometry({ at: { x: 0, y: -hop } })
       .children(Typewriter(h, x, machine.ground, t, frame, lines, 420 * machine.size)),
     ...(t >= (lines[0]?.at ?? 0) - 0.4
       ? [
@@ -137,16 +135,21 @@ export const director = (f: Format) => {
                   : t < 13
                     ? Card(h, f, blind, 78)
                     : t < 14.5
-                      ? h.group(
+                      ? Picture(h).children(
                           Stage(h, f, false),
                           h.group
-                            .translateBy({ x: close.x, y: close.y })
-                            .transform({ scale: (1 + 0.05 * linear(t, 13, 14.5)) * close.size })
+                            .geometry({ at: { x: close.x, y: close.y } })
+                            .style({
+                              transform: {
+                                origin: { x: 0, y: 0 },
+                                scale: (1 + 0.05 * linear(t, 13, 14.5)) * close.size,
+                              },
+                            })
                             .children(Crowned(h, "clac-dark", 0, 0, 1091)),
                           Flat(h, f, "#000000").style({ opacity: 0.38 }),
                         )
                       : Card(h, f, ["I like that", "in a boss."], 86, true)
-      return Printed(h, f, now, h.group(scene, Dust(h, f, now.frame)))
+      return Printed(h, f, now, Picture(h).children(scene, Dust(h, f, now.frame)))
     },
   })
   return Film.composition({

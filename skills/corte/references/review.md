@@ -12,6 +12,7 @@ against a person's taste, belong to the `corte-director` skill.
 - The checklists
 - Verifying audio you can't hear
 - Verifying the rendered file
+- Where a render's time went
 
 ## Which frames to look at
 
@@ -24,7 +25,7 @@ against a person's taste, belong to the `corte-director` skill.
 | Reading on a phone | `corte frame`, then shrink it: `sips -Z 640 f.png --out small.png` (macOS) or `ffmpeg -i f.png -vf scale=640:-1 small.png` | Read every word at the size a phone shows a 16:9 video in a feed (640 wide), or 360 wide for 9:16 |
 | What a revision broke | `corte snapshot save Film.ts --scene <shot> --frames ...` before an edit, `corte snapshot check Film.ts --json` after | Frames approved by their shot and their frame in it, drawn again and compared pixel by pixel: changed ones with the box of the change and a picture of it, and missing ones when a shot is gone or shorter. Approve what a note meant to change with `save` again |
 | Where a thing moves | `corte motion Film.ts --view Ball [--scene <shot>] --output out/paths.png` | Every frame of the run, read rather than drawn: each instance's path with its box, center and speed, where it enters or leaves the frame, every cut, and every jump, a step (or two in a row, as a thing gone for one frame and back) far longer than the steps either side; an ease, however fast, isn't one. A cut ends a path, so it's never a jump. `--output` draws the paths over the run's first frame; look at it. With `--every 4` it's quicker and says what it can't be sure of |
-| What a recording shows, and when | `corte find screen.mp4 --text "Allow once"`, `corte find screen.mp4 --changes --region 0,0,470,1040` | A video's pixels a film can't name: each place the words show, from when to when, and their box; each run of frames a region changes in, how much, where, darker or lighter after; and the rate its frames really came at, which a recorder's header may not say. In its own time and pixels, which `clip.at` and `--region` take. Measure overlays and cuts with it rather than by eye |
+| What a recording shows, and when | `corte find screen.mp4 --text "Allow once"`, `corte find screen.mp4 --changes --region 0,0,470,1040`; through the film, `corte find Film.ts --footage Screen --text "Allow once"` | A video's pixels a film can't name: each place the words show, from when to when, and their box; each run of frames a region changes in, how much, where, darker or lighter after; and the rate its frames really came at, which a recorder's header may not say. On a file, in its own time and pixels, which `clip.at` and `--region` take; through a film, the film's frames that show it and the box there, checked on the frames as drawn, so a card over it hides it. Measure overlays and cuts with it rather than by eye |
 | One part up close | `corte frame Film.ts --at <frame> --focus Hand --output out/hand.png` | The frame cropped round a view, wherever it moved, and scaled up: joints, gaps and edges you'd miss at full size. `--json`'s `views` gives each view's box, to measure a gap without guessing |
 | Positions and sizes | `corte inspect Film.ts --at <frame> --json` | Font sizes, positions against the safe margins, what's off frame; its `layout` gives each node's box in the frame, the size text is drawn at, and what doesn't fit its box |
 | Timing of sound | `corte timeline Film.ts` | Every shot, sound and line with its frames, and the warnings |
@@ -88,6 +89,11 @@ Read these against the sheets. Each failure becomes a note with its frame.
 - Every color is one of `look.ts`'s. Every face and size is one of its type sizes.
 - Text contrasts with what's behind it, at every frame the text shows, not only where it lands.
 - Shots look like one film: the same palette, faces, line weights and motion.
+- A drawn character holds together at every pose. Crop each part with `corte frame --focus` at
+  the poses its shot holds and between them, and compare each crop with the character's model
+  sheet or reference: which side of a hand the thumb and palm show, joints, where a limb meets a
+  shoe or a body, a held thing inside the hand, and what is in front of what where parts overlap.
+  A full frame hides all of these.
 
 **Motion**
 - Entrances are staggered with a reason, not all at once and not in a metronome row.
@@ -154,3 +160,64 @@ ffmpeg -v error -ss 0 -i out/film.mp4 -frames:v 1 out/first.png   # the thumbnai
 - There is an audio stream (unless the film is silent on purpose), and its loudness is on target.
 - The first frame is a good thumbnail.
 - Render to a new file name, or check the file's time, so you never review a stale render.
+
+## Where a render's time went
+
+`corte render --json` says where the time went in the render it just did, so a slow film needs no
+second render to find its slow part:
+
+- `scenes`: each shot drawn, in the order it plays, with its `frames`, its `fps` (how fast they
+  came, as one process draws them, so with `--processes` each process's rate), and what a frame
+  cost, `sceneMsPerFrame` building it and `rasterMsPerFrame` drawing its pixels, with their totals.
+  The shot with the lowest `fps` is the slow one; whichever of the two costs is larger is where to
+  look. Building is views and timeline (TypeScript on one thread); raster is drawing, pixel
+  sources, shaders and 3D included. With many frames in flight, a frame's costs are how long it
+  took, the wait for a free rasterizer included, so they add up to more than the render took:
+  compare them with each other, not with the clock.
+- In each shot, `coresBusy`: how many cores its process kept busy while its frames came, every
+  thread's CPU (`cpuSeconds`) over its `seconds`; and `rssMiB`, the most memory the process held
+  meanwhile. A slow shot with about one core busy is waiting on one thread: TypeScript, such as a
+  pixel source that draws on the main thread, and `--processes` speeds it up. One with many busy
+  is using the machine already. One with few busy and a large raster cost is waiting on the GPU.
+  At the top, `cpuSeconds`, `coresBusy` of `cores` and `peakRssMiB` say the same of the whole
+  render; with `--processes`, the parts' added up.
+- In each shot, `parts`: what drawing a frame was made of, in milliseconds a frame, the longest
+  first: each `source` by `name` (`Pixels.source`, 3D and shaders included), `filters` (a layer's,
+  run in TypeScript), `footage` by asset (frames of video decoded), `svg` (the frame written for the
+  rasterizer: text and paths laid out, in TypeScript) and `raster` (the rasterizer drawing it, off
+  the main thread). The longest part is what to make cheaper: a source drawn at a lower resolution
+  or cached, a filter on a smaller layer, footage scaled down before it's declared. At the top,
+  `parts` adds them up for the whole render, and `prepareParts` says the same of preparing:
+  `modules`, `fonts`, `video`, `sound`, `source` (a source made ready), `timeline` (a film's
+  timeline run), `voices` (its lines spoken) and `footage`.
+- `slowestFrames`: the frames that took the most work, each with its `frame` in the film, its
+  `scene`, the two costs, its `parts` and its `contents`: what it draws, counted (nodes, shapes,
+  texts, images, videos, each source with the pixels it fills, blurs and the widest, shadows,
+  masks, layers and their filters, blends). Look at one with `corte frame Film.ts --at <frame>`.
+  Compare it with its shot's per-frame costs first: the first frames a process or a shot draws pay
+  for warming up, so on a light film they top the list without being the problem. While a source
+  drawn in TypeScript holds the main thread, the other frames in flight wait, and their wait shows
+  as scene or raster time they didn't spend: trust a shot's `fps` and its `parts` over one frame's
+  split.
+- `bitrateKbps` and `bytes` on each scene: what its frames weigh in the written file, read back
+  with ffprobe (not for a WebM, whose alpha ffprobe can't weigh). A shot of grain, noise, rain or fast detail takes many more bits than a still one;
+  when the file is too big, or a platform's bitrate cap would blur it, this names the shot to calm.
+- `slowestFrameAlone`: once the render is done, the slowest shot's slowest frame drawn again alone,
+  warm, three times: its building, its drawing and its `parts`, the middle run's, without the wait
+  of a render, its sources drawn on the main thread as `corte frame --measure` draws them. This is
+  what the frame costs.
+- `findings`: what the measures show, each with a `code`, a `message` and, when there's one, the
+  command to run `next`. `one_thread`: a shot that took a fifth of the drawing or more kept under
+  1.5 cores busy, so it waits on one thread or on the GPU; `next` renders again in processes, which
+  helps views and sources given `prepare`, drawn on one thread a process (run it, and compare). `slow_frame`: what `slowestFrameAlone`
+  found, and the `corte frame … --measure` that measures it again. `memory_grows`: memory that
+  kept growing over the second half of a process's frames, likely a cache in a source that keeps
+  every frame. `preparing`: preparing took much of the render, and what most of it was.
+
+To make a slow frame cheaper, measure it alone before and after each change:
+`corte frame Film.ts --at <frame> --output out/slow.png --measure --json` gives its `measure`, with
+`sceneMs`, `rasterMs` and `parts`, in a few seconds instead of a render.
+
+At a terminal the card shows the same: a row per shot with its rate, a bar of a frame's cost,
+building in magenta and raster in cyan, and the cores it kept busy, then the slowest frames, the
+CPU and the memory.

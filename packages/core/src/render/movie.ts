@@ -18,11 +18,13 @@ import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner"
 import { linesHeard, recordingsHeard, soundtrack as clipsOf } from "../internal/film-sound.ts"
 import { FfmpegUnavailableError } from "../internal/ffmpeg.ts"
 import * as Loudness from "../internal/loudness.ts"
+import * as Measure from "../internal/measure.ts"
 import {
   clearMargin,
   defaultConcurrency,
   formatOf,
   FramesInFlight,
+  KeyframesAt,
   platformLoudness,
   select,
   transparent,
@@ -341,6 +343,16 @@ export const write = Effect.fn("Movie.write")(function* <E>({
             }
       const frameBytes = width * height * 4
       const threads = (yield* FramesInFlight) ?? (yield* defaultConcurrency)
+      // Keyframes where they're asked for, each starting a group of pictures none before it refer to.
+      const keyframes = (yield* KeyframesAt)?.filter((frame) => frame > 0 && frame < durationInFrames) ?? []
+      const cuts =
+        keyframes.length === 0 || format === "gif"
+          ? []
+          : [
+              "-force_key_frames",
+              `expr:${keyframes.map((frame) => `eq(n,${frame})`).join("+")}`,
+              ...(format === "mp4" ? ["-forced-idr", "1"] : []),
+            ]
       const toYuv = format === "mp4" ? yield* Yuv.toYuv420 : Option.none<Yuv.ToYuv420>()
       yield* Effect.annotateCurrentSpan({
         "corte.encoder.threads": threads,
@@ -423,6 +435,7 @@ export const write = Effect.fn("Movie.write")(function* <E>({
           "-threads",
           String(threads),
           ...videoArgs(format, Option.isSome(toYuv)),
+          ...cuts,
           temporary,
         ],
         { stdin, stdout: "ignore", forceKillAfter: "2 seconds" },
@@ -782,8 +795,11 @@ export const frames = <E>(
         }
         return drawn
       })
+      // Each frame in a span of its own, which what draws it reports to.
+      const traced = (index: number) =>
+        draw(index).pipe(Effect.withSpan(Measure.frame, { attributes: { frame: startFrame + index } }))
       // Ordered concurrency keeps at most `parallel` frames in flight, behind whoever pulls them.
-      return Stream.range(0, count - 1, 1).pipe(Stream.mapEffect(draw, { concurrency: parallel }))
+      return Stream.range(0, count - 1, 1).pipe(Stream.mapEffect(traced, { concurrency: parallel }))
     }),
   ).pipe(Stream.withSpan("Movie.frames"))
 
