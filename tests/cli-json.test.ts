@@ -1243,9 +1243,23 @@ describe("the CLI answers in JSON", () => {
           folder: "snapshots/Film",
           approved: 4,
           saved: [
-            { shot: "Roll", frame: 2, filmFrame: 2, file: "Roll@2.png", width: 80, height: 40, fps: 10 },
+            {
+              shot: "Roll",
+              frame: 2,
+              filmFrame: 2,
+              file: expect.stringMatching(/^Roll@2\.[0-9a-f]{8}\.png$/),
+              width: 80,
+              height: 40,
+              fps: 10,
+            },
             { shot: "Roll", frame: 8, filmFrame: 8 },
-            { shot: "Red", frame: 2, filmFrame: 12, file: "Red@2.png", backend: "resvg" },
+            {
+              shot: "Red",
+              frame: 2,
+              filmFrame: 12,
+              file: expect.stringMatching(/^Red@2\.[0-9a-f]{8}\.png$/),
+              backend: "resvg",
+            },
             { shot: "Red", frame: 8, filmFrame: 18 },
           ],
         })
@@ -1270,15 +1284,27 @@ describe("the CLI answers in JSON", () => {
               filmFrame: 17,
               sample: { shot: "Red", frame: 2 },
               difference: { pixels: 0.025, box: { left: 60, top: 4, right: 70, bottom: 12 } },
-              diff: "diffs/Red@2.diff.png",
+              diff: expect.stringMatching(/^diffs\/Red@2\.[0-9a-f]{8}\.diff\.png$/),
             },
             { status: "changed", filmFrame: 23, sample: { shot: "Red", frame: 8 } },
           ],
         })
-        const diff = yield* fs.readFile(`${folder}/diffs/Red@2.diff.png`)
+        const picture = (name: string) => `${folder}/snapshots/Film/${name}`
+        const files = yield* fs.readDirectory(`${folder}/snapshots/Film`)
+        const red2 = files.find((name) => name.startsWith("Red@2.")) ?? "Red@2"
+        const diff = yield* fs.readFile(`${folder}/diffs/${red2.replace(/\.png$/, ".diff.png")}`)
         const size = new DataView(diff.buffer, diff.byteOffset)
         expect(size.getUint32(16)).toBeGreaterThan(80 * 3)
         // The approved frames weren't touched: a check never approves.
+        expect((yield* check()).answer).toMatchObject({ counts: { changed: 2 } })
+        // Nor does a save that fails on a frame: frame 99 isn't in the shot, so nothing is written.
+        const approved = yield* fs.readFile(picture(red2))
+        const failed = yield* snapshot("save", "--scene", "Red", "--frames", "2,99")
+        expect(failed.code).not.toBe(0)
+        expect(yield* fs.readFile(picture(red2))).toEqual(approved)
+        expect((yield* fs.readDirectory(`${folder}/snapshots/Film`)).filter((name) => name.endsWith(".new"))).toEqual(
+          [],
+        )
         expect((yield* check()).answer).toMatchObject({ counts: { changed: 2 } })
 
         // Approve the square, as meant: saved again, by where the frames are now.
@@ -1299,7 +1325,7 @@ describe("the CLI answers in JSON", () => {
         // Cut on purpose: forget its frames, and the rest pass.
         const forgot = yield* snapshot("forget", "--scene", "Red")
         expect(forgot.answer).toMatchObject({ forgotten: ["Red@2", "Red@8"], approved: 2 })
-        expect(yield* fs.exists(`${folder}/snapshots/Film/Red@2.png`)).toBe(false)
+        expect(yield* fs.exists(picture(red2))).toBe(false)
         expect((yield* check()).answer).toMatchObject({ ok: true, counts: { unchanged: 2 } })
 
         // Another rate is another film: not compared, and said why.

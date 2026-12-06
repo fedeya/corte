@@ -56,8 +56,13 @@ describe("snapshot", () => {
 
   it("keys a sample by its shot and its frame there, and approves it again in its place", () => {
     expect(Snapshot.keyOf({ shot: "Méliès moon", frame: 30 })).toBe("Méliès moon@30")
-    expect(Snapshot.fileOf({ shot: "Méliès moon", frame: 30 })).toBe("Méliès-moon@30.png")
-    expect(Snapshot.fileOf({ frame: 12 })).toBe("12.png")
+    expect(Snapshot.fileOf({ shot: "Méliès moon", frame: 30 })).toMatch(/^Méliès-moon@30\.[0-9a-f]{8}\.png$/)
+    expect(Snapshot.fileOf({ frame: 12 })).toMatch(/^12\.[0-9a-f]{8}\.png$/)
+    // Keys that read alike as a file name, or alike to a disk that doesn't tell case apart.
+    const lower = (key: { shot: string; frame: number }) => Snapshot.fileOf(key).toLowerCase()
+    expect(lower({ shot: "A B", frame: 0 })).not.toBe(lower({ shot: "A-B", frame: 0 }))
+    expect(lower({ shot: "Moon", frame: 0 })).not.toBe(lower({ shot: "moon", frame: 0 }))
+    expect(Snapshot.fileOf({ shot: "A B", frame: 0 })).toBe(Snapshot.fileOf({ shot: "A B", frame: 0 }))
     const kept = [sample("A", 0, 0), sample("B", 2, 22), sample("A", 9, 9)]
     const again = { ...sample("B", 2, 32), input: "def" }
     expect(Snapshot.merge(kept, [again, sample("C", 0, 40)]).map((each) => [Snapshot.keyOf(each), each.input])).toEqual(
@@ -68,6 +73,16 @@ describe("snapshot", () => {
         ["C@0", "abc"],
       ],
     )
+  })
+
+  it("picks a shot's samples to forget, or a film's without shots, all or at some frames", () => {
+    const samples = [sample("A", 0, 0), sample("A", 9, 9), sample(undefined, 3, 3), sample(undefined, 7, 7)]
+    const keys = (shot: string | undefined, frames?: ReadonlyArray<number>) =>
+      Snapshot.chosen(samples, shot, frames).map(Snapshot.keyOf)
+    expect(keys("A")).toEqual(["A@0", "A@9"])
+    expect(keys("A", [9])).toEqual(["A@9"])
+    expect(keys(undefined)).toEqual(["3", "7"])
+    expect(keys(undefined, [7])).toEqual(["7"])
   })
 
   it("says what makes a frame not comparable, and suggests the backend it was approved with", () => {

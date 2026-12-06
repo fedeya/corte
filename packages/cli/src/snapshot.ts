@@ -40,13 +40,37 @@ export type Manifest = typeof Manifest.Type
 /** The manifest as a file: decoded from JSON, written as JSON a person can read and diff. */
 export const ManifestJson = Schema.fromJsonString(Manifest)
 
+/**
+ * The samples `forget` picks: a shot's, or with no shot named, those of a film without shots; all
+ * of them, or only those at `frames`.
+ */
+export const chosen = (
+  samples: ReadonlyArray<Sample>,
+  shot: string | undefined,
+  frames: ReadonlyArray<number> | undefined,
+): ReadonlyArray<Sample> =>
+  samples.filter((sample) => sample.shot === shot && (frames === undefined || frames.includes(sample.frame)))
+
 /** What tells a sample apart: its shot and its frame in it. */
 export const keyOf = ({ shot, frame }: { readonly shot?: string | undefined; readonly frame: number }) =>
   shot === undefined ? `${frame}` : `${shot}@${frame}`
 
-/** A sample's file name: its key, with what a file name can't hold made a dash. */
-export const fileOf = (sample: { readonly shot?: string | undefined; readonly frame: number }) =>
-  `${keyOf(sample).replaceAll(/[^\p{L}\p{N}_@.-]+/gu, "-")}.png`
+/** FNV-1a over a string's UTF-16 code units, as 8 hex digits: a short, stable name for a key. */
+const fingerprint = (text: string) => {
+  let hash = 0x81_1c_9d_c5
+  for (let at = 0; at < text.length; at++) hash = Math.imul(hash ^ text.charCodeAt(at), 0x01_00_01_93) >>> 0
+  return hash.toString(16).padStart(8, "0")
+}
+
+/**
+ * A sample's file name: its key, readable, with what a file name can't hold made a dash, and the
+ * key's fingerprint, so two keys that read alike as a file name, `A B` and `A-B`, or `Moon` and
+ * `moon` on a disk that doesn't tell case apart, never share a file.
+ */
+export const fileOf = (sample: { readonly shot?: string | undefined; readonly frame: number }) => {
+  const key = keyOf(sample)
+  return `${key.replaceAll(/[^\p{L}\p{N}_@.-]+/gu, "-")}.${fingerprint(key)}.png`
+}
 
 /** The samples kept, with `saved` in place of any of the same key, in the order of the film. */
 export const merge = (samples: ReadonlyArray<Sample>, saved: ReadonlyArray<Sample>): ReadonlyArray<Sample> => {

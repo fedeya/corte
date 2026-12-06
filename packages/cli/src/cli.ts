@@ -1762,7 +1762,7 @@ const snapshotSave = Command.make(
       const path = yield* Path.Path
       yield* fs.makeDirectory(where.folder, { recursive: true })
       const canvas = yield* (yield* Rasterizer.Rasterizer).prepare(prepared.assets)
-      const saved = yield* Monitor.spinning(
+      const drawn = yield* Monitor.spinning(
         `approving ${frames.length} ${frames.length === 1 ? "frame" : "frames"}`,
         Effect.forEach(frames, (position) =>
           Effect.gen(function* () {
@@ -1783,7 +1783,6 @@ const snapshotSave = Command.make(
                 ),
               )
             const name = Snapshot.fileOf(at)
-            yield* fs.writeFile(path.join(where.folder, name), png)
             const sample: Snapshot.Sample = {
               ...at,
               filmFrame: index,
@@ -1794,11 +1793,20 @@ const snapshotSave = Command.make(
               backend,
               input: digest,
             }
-            return sample
+            return { sample, png }
           }),
         ),
       )
+      // Nothing is written until every frame is drawn: a frame that fails leaves the approvals as
+      // they were. Each picture goes in under a name of its own, then takes the approved one's place.
       const before = yield* readManifest(where.manifest)
+      yield* Effect.forEach(drawn, ({ sample, png }) =>
+        fs.writeFile(path.join(where.folder, `${sample.file}.new`), png),
+      )
+      yield* Effect.forEach(drawn, ({ sample }) =>
+        fs.rename(path.join(where.folder, `${sample.file}.new`), path.join(where.folder, sample.file)),
+      )
+      const saved = drawn.map(({ sample }) => sample)
       const samples = Snapshot.merge(Option.match(before, { onNone: () => [], onSome: (kept) => kept.samples }), saved)
       yield* writeManifest(where.manifest, { version: 1, film: where.film, samples })
       const folder = yield* near(where.folder)
@@ -2002,12 +2010,17 @@ const snapshotForget = Command.make(
   "forget",
   {
     composition: sourceArgs.composition,
-    scene: Flag.String("scene").pipe(Flag.withDescription("The shot whose approved frames to forget")),
+    scene: Flag.String("scene").pipe(
+      Flag.withDescription(
+        "The shot whose approved frames to forget; without it, those of a film whose frames aren't in named shots",
+      ),
+      Flag.optional,
+    ),
     frames: Flag.String("frames").pipe(
       Flag.withSchema(
         Schema.String.check(Schema.isPattern(/^\d+(,\d+)*$/, { message: "Frames in the shot, comma separated: 0,30" })),
       ),
-      Flag.withDescription("Only these frames of the shot, comma separated; all of them without it"),
+      Flag.withDescription("Only these frames (of the shot, with --scene), comma separated; all of them without it"),
       Flag.optional,
     ),
     snapshots: snapshotFolder,
@@ -2018,17 +2031,17 @@ const snapshotForget = Command.make(
       const where = yield* snapshotsOf(composition, snapshots)
       const manifest = yield* readManifest(where.manifest)
       if (Option.isNone(manifest)) return yield* new NoSnapshotsError({ folder: yield* near(where.folder) })
-      const chosen = Option.map(frames, (list) => list.split(",").map(Number))
-      const forgotten = manifest.value.samples.filter(
-        (sample) =>
-          sample.shot === scene &&
-          Option.match(chosen, { onNone: () => true, onSome: (list) => list.includes(sample.frame) }),
+      const forgotten = Snapshot.chosen(
+        manifest.value.samples,
+        Option.getOrUndefined(scene),
+        Option.getOrUndefined(Option.map(frames, (list) => list.split(",").map(Number))),
       )
       const fs = yield* FileSystem.FileSystem
       const path = yield* Path.Path
-      yield* Effect.forEach(forgotten, (sample) => fs.remove(path.join(where.folder, sample.file), { force: true }))
       const samples = manifest.value.samples.filter((sample) => !forgotten.includes(sample))
+      // The manifest first: a picture left behind is only a file, an approval without one a failure.
       yield* writeManifest(where.manifest, { ...manifest.value, samples })
+      yield* Effect.forEach(forgotten, (sample) => fs.remove(path.join(where.folder, sample.file), { force: true }))
       const lines = [
         ...forgotten.map((sample) => `forgot ${Snapshot.keyOf(sample)}`),
         `${samples.length} ${samples.length === 1 ? "frame" : "frames"} approved`,
@@ -2050,7 +2063,7 @@ const snapshotForget = Command.make(
   ),
 ).pipe(
   Command.withDescription(
-    "Forget approved frames of a shot, all of them or some: for a shot cut or shortened on purpose, after a check says they're missing",
+    "Forget approved frames of a shot, or of a film without shots, all of them or some: for what was cut or shortened on purpose, after a check says they're missing",
   ),
 )
 
