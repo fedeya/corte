@@ -17,7 +17,7 @@ Frames are at 30 fps. The API is in `corte-api.md`; files and licenses in `tools
 
 ## The sound plan
 
-Write it in `plan/script.md` before building, as part of the design:
+Write it down before building, beside the script, as part of the design:
 
 - **Music**: which (a track the user may use, one from a library with its license, or a score
   synthesized on the grid), its BPM and first downbeat, and how it changes with the story: where
@@ -27,8 +27,8 @@ Write it in `plan/script.md` before building, as part of the design:
 - **Effects**: one for every visible hit, and the bed under each place (a room tone, a crowd, a
   machine).
 
-The film should work muted (`writing.md`), and sound should reward whoever unmutes it: music that
-turns with the story, hits you feel, voices with character.
+Most feed video autoplays muted, so the film should work muted, and sound should reward whoever
+unmutes it: music that turns with the story, hits you feel, voices with character.
 
 ## Where a sound comes from
 

@@ -12,12 +12,13 @@ over the music.
 
 ```sh
 bun add corte
-corte install skill    # corte's skill, for the coding agent in this project
+corte install skill    # corte's skills, for the coding agent in this project
 ```
 
-Then ask for a film ("use the corte skill to make a 30-second sketch about our launch"). The skill
-works like a small studio: it pitches three films and you pick one, writes a timed script, designs
-the look and the sound, builds every shot, checks its own frames and mix, and renders.
+Then ask for a film ("use the corte skill to make a 30-second sketch about our launch"). The
+`corte` skill knows the library: it builds every shot, checks its own frames and mix, and renders.
+`corte-director`, experimental, works like a small studio on top of it: it pitches three films and
+you pick one, writes a timed script, and designs the look and the sound with you.
 
 Underneath, you compose video as [Effect UI](https://github.com/Effect-TS/effect/tree/main/packages/effect/src/ui) components, where
 every frame is a pure function of its frame number, preview it live, and render it to MP4, MOV,
