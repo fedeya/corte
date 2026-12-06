@@ -51,43 +51,90 @@ it("turns round x, then y, then z, each counterclockwise seen from its positive 
   expectNear(turned([0, 90, 90])([0, 0, 1]), [0, 1, 0])
 })
 
-it("aims a thing's front along a direction and its top toward up, as the source places it", () => {
+/** Where a thing's own front, top and side land in the world, and its own origin. */
+const axes = (toWorld: (point: Vec3) => Vec3) => {
+  const origin = toWorld([0, 0, 0])
+  return {
+    origin,
+    front: subtract(toWorld([0, 0, 1]), origin),
+    top: subtract(toWorld([0, 1, 0]), origin),
+    side: subtract(toWorld([1, 0, 0]), origin),
+  }
+}
+
+const ups: ReadonlyArray<Vec3> = [
+  [0, 1, 0],
+  [1, 0, 0],
+  [0.3, -0.5, 0.8],
+  [0, 0, -2],
+]
+
+/** Its front faces `forward` and its top leans toward `up`, as a target and up say. */
+const expectFacing = (
+  { front, top, side }: ReturnType<typeof axes>,
+  forward: Vec3,
+  up: Vec3,
+  size = 1,
+  tolerance = 1e-9,
+) => {
+  expectNear(front, scale(unit(forward), size), tolerance)
+  expectNear(side, scale(cross(unit(top), unit(front)), size), tolerance)
+  expect(length(top)).toBeCloseTo(size, 9)
+  if (length(cross(unit(up), unit(forward))) >= 1e-9) {
+    // Its top is `up` made square to its front.
+    const square = unit(subtract(unit(up), scale(unit(forward), dot(unit(forward), unit(up)))))
+    expectNear(top, scale(square, size), tolerance * 10)
+  } else {
+    expect(Math.abs(dot(unit(top), unit(front)))).toBeLessThan(1e-9)
+  }
+}
+
+it("faces a thing's front at its target and its top toward up", () => {
   for (const forward of directions) {
-    for (const up of [
-      [0, 1, 0],
-      [1, 0, 0],
-      [0.3, -0.5, 0.8],
-      [0, 0, -2],
-    ] as const) {
-      const toWorld = turned(Space.aim(forward, up))
-      const [front, top, side] = [toWorld([0, 0, 1]), toWorld([0, 1, 0]), toWorld([1, 0, 0])]
-      expectNear(front, unit(forward))
-      expectNear(side, cross(top, front))
-      if (length(cross(unit(up), unit(forward))) >= 1e-9) {
-        // Its top is `up` made square to its front.
-        expectNear(top, unit(subtract(unit(up), scale(unit(forward), dot(unit(forward), unit(up))))), 1e-8)
-      } else {
-        // `up` lies along the front: the least turn from facing +z, round the line square to both.
-        const hinge = cross([0, 0, 1], unit(forward))
-        if (length(hinge) > 1e-9) expectNear(toWorld(unit(hinge)), unit(hinge))
-        expect(Math.abs(dot(top, front))).toBeLessThan(1e-9)
+    for (const up of ups) {
+      const position: Vec3 = [1, -2, 3]
+      const thing = { position, target: add(position, scale(forward, 4)), up }
+      const placed = axes(Space.placement([thing]))
+      expectNear(placed.origin, position)
+      expectFacing(placed, forward, up)
+      // `up` along the front: the least turn from facing +z, round the line square to both.
+      const hinge = cross([0, 0, 1], unit(forward))
+      if (length(cross(unit(up), unit(forward))) < 1e-9 && length(hinge) > 1e-9) {
+        expectNear(Space.placement([{ ...thing, position: [0, 0, 0], target: forward }])(unit(hinge)), unit(hinge))
       }
     }
   }
-  // Facing straight up it lies on its back, straight down on its face, and away on -z it's turned
-  // round y. With no front, it isn't turned.
-  expectNear(turned(Space.aim([0, 1, 0]))([0, 1, 0]), [0, 0, -1])
-  expectNear(turned(Space.aim([0, -1, 0]))([0, 1, 0]), [0, 0, 1])
-  expect(Space.aim([0, 0, -2], [0, 0, 1])).toEqual([0, 180, 0])
-  expect(Space.aim([0, 0, 0])).toEqual([0, 0, 0])
-  // The turns a person would write: a level front is a turn round y alone.
-  expect(Space.aim([1, 0, 0])).toEqual([0, 90, 0])
-  expect(Space.aim([0, 0, -1])).toEqual([0, 180, 0])
-  for (let degrees = -179; degrees <= 180; degrees += 7) {
-    const [x, y, z] = Space.aim([Math.sin((degrees * Math.PI) / 180), 0, Math.cos((degrees * Math.PI) / 180)])
-    expect([x, z]).toEqual([0, 0])
-    expect(y).toBeCloseTo(degrees, 9)
+  // Facing straight up it lies on its back, straight down on its face. A target where it stands
+  // leaves it unturned.
+  expectNear(axes(Space.placement([{ target: [0, 5, 0] }])).top, [0, 0, -1])
+  expectNear(axes(Space.placement([{ target: [0, -5, 0] }])).top, [0, 0, 1])
+  expectNear(axes(Space.placement([{ position: [1, 1, 1], target: [1, 1, 1] }])).front, [0, 0, 1])
+})
+
+it("faces its target wherever its group moves, turns and sizes it, its own turn first", () => {
+  const groups: ReadonlyArray<Space.Group> = [
+    { rotation: [0, 90, 0], things: [] },
+    { position: [3, -1, 2], rotation: [30, -70, 115], scale: 2, things: [] },
+    { position: [-4, 0, 0], rotation: [180, 0, 0], scale: 0.5, things: [] },
+  ]
+  const target: Vec3 = [5, 2, -3]
+  for (const group of groups) {
+    for (const up of ups) {
+      const size = typeof group.scale === "number" ? group.scale : 1
+      // A head at a neck in the group, looking at a point of the world.
+      const head = { position: [0, 1.6, 0.2] as Vec3, target, up }
+      const placed = axes(Space.placement([group, head]))
+      expectNear(placed.origin, Space.placement([group])(head.position))
+      expectFacing(placed, subtract(target, placed.origin), up, size, 1e-8)
+      // Its own turn comes first: turned so its +y is its front, its +y is what faces the target.
+      const cone = axes(Space.placement([group, { ...head, rotation: [90, 0, 0] }]))
+      expectNear(cone.top, scale(unit(subtract(target, placed.origin)), size), 1e-8)
+    }
   }
+  // A group faces a target as a thing does, and carries what's in it along.
+  const face = { position: [0, 0, 1] as Vec3 }
+  const head: Space.Group = { position: [2, 0, 0], target: [2, 0, -10], things: [] }
+  expectNear(Space.placement([head, face])([0, 0, 0]), [2, 0, -1])
 })
 
 it("stands a thing's +y along a direction without spinning it, and spans two points", () => {
@@ -102,6 +149,13 @@ it("stands a thing's +y along a direction without spinning it, and spans two poi
   expect(Space.along([0, -3, 0])).toEqual([180, 0, 0])
   expect(Space.along([1, 0, 0])).toEqual([0, 0, -90])
   expect(Space.along([0, 0, 0])).toEqual([0, 0, 0])
+  // What isn't a number gives a rotation that isn't one, which the world refuses, not a believable turn.
+  for (const wrong of [
+    [Number.NaN, 0, 0],
+    [Number.POSITIVE_INFINITY, 0, 0],
+  ] satisfies ReadonlyArray<Vec3>) {
+    expect(Space.along(wrong).every(Number.isNaN)).toBe(true)
+  }
 
   const pairs: ReadonlyArray<readonly [Vec3, Vec3]> = [
     ...directions.map((direction, index): readonly [Vec3, Vec3] => {
@@ -118,12 +172,12 @@ it("stands a thing's +y along a direction without spinning it, and spans two poi
     ],
   ]
   for (const [a, b] of pairs) {
-    const { position, rotation, length: reach } = Space.between(a, b)
-    expect(reach).toBeCloseTo(length(subtract(b, a)), 12)
-    // A mesh one unit along y, centered, scaled to the length, reaches from one to the other.
-    const toWorld = Space.placement([{ position, rotation, scale: [1, reach, 1] }])
+    // A mesh one unit long and wide, centered, spread with it, reaches from one to the other,
+    // `width` across.
+    const toWorld = Space.placement([{ ...Space.between(a, b, 0.2) }])
     expectNear(toWorld([0, -0.5, 0]), a)
     expectNear(toWorld([0, 0.5, 0]), b)
+    expect(length(subtract(toWorld([0.5, 0, 0]), toWorld([0, 0, 0])))).toBeCloseTo(0.1, 9)
   }
 })
 
@@ -134,62 +188,58 @@ const cone = Space.lathe({
     [0, 1],
   ],
 })
-const Aimed = Space.source("aimed", {
-  meshes: {
-    ball: Space.sphere(),
-    cone,
-    // The cone laid with its tip to +z, its front.
-    dart: Space.combine([{ mesh: cone, rotation: [90, 0, 0] }]),
-    rod: Space.cylinder(),
-  },
-})
+const Aimed = Space.source("aimed", { meshes: { ball: Space.sphere(), cone, rod: Space.cylinder() } })
 
 it.effect.skipIf(!spaceBuild)(
-  "draws cones aimed at a mark pointing at it from every side, and a rod between two points",
+  "draws cones pointed at a mark from every side, one in a turned group, and a rod between two points",
   () =>
     Effect.gen(function* () {
       const size = 240
       const box = { x: 0, y: 0, width: size, height: size }
       const camera: Space.Camera = { position: [5, 3.5, 7], projection: { kind: "perspective", fov: 45 } }
       const mark: Vec3 = [0.3, 0.2, -0.1]
-      // Darts aimed by their front, straight up and down among them, and a cone stood along its line.
+      // Cones faced at the mark, their tips, +y, turned to their fronts first: straight up and down
+      // among them, one inside a turned and moved group, and one stood along its line instead.
       const pointers = [
-        { mesh: "dart", from: add(mark, [2.2, 0, 0]), color: [255, 255, 0] },
-        { mesh: "dart", from: add(mark, [-2.2, 0, 0]), color: [0, 255, 255] },
-        { mesh: "dart", from: add(mark, [0, 2.2, 0]), color: [255, 0, 255] },
-        { mesh: "dart", from: add(mark, [0, -2.2, 0]), color: [0, 255, 0] },
-        { mesh: "dart", from: add(mark, [0, 0, 2.2]), color: [0, 0, 255] },
-        { mesh: "cone", from: add(mark, [1.3, 1.3, -1.3]), color: [255, 128, 0] },
+        { from: add(mark, [2.2, 0, 0]), color: [255, 255, 0], by: "target" },
+        { from: add(mark, [-2.2, 0, 0]), color: [0, 255, 255], by: "target" },
+        { from: add(mark, [0, 2.2, 0]), color: [255, 0, 255], by: "target" },
+        { from: add(mark, [0, -2.2, 0]), color: [0, 255, 0], by: "target" },
+        { from: add(mark, [0, 0, 2.2]), color: [0, 0, 255], by: "group" },
+        { from: add(mark, [1.3, 1.3, -1.3]), color: [255, 128, 0], by: "along" },
       ] as const
       const [a, b]: readonly [Vec3, Vec3] = [
         [-2.4, -1.6, 0.4],
         [-0.6, -1.9, 1.6],
       ]
-      const rod = Space.between(a, b)
       const flat = { unlit: true }
       const hex = (color: ReadonlyArray<number>) =>
         `#${color.map((channel) => channel.toString(16).padStart(2, "0")).join("")}`
+      const turn = { position: [1, -0.5, 0.3], rotation: [20, 75, -30] } as const satisfies Space.Placement
       const canvas = { width: size, height: size, rgba: new Uint8Array(size * size * 4) }
       yield* (yield* Aimed.prepare).fill(canvas, {
         camera,
         background: "#202020",
         things: [
           { mesh: "ball", position: mark, scale: 0.3, color: "#FF0000", material: flat },
-          ...pointers.map(({ mesh, from, color }): Space.Thing => ({
-            mesh,
-            position: from,
-            rotation: mesh === "dart" ? Space.aim(subtract(mark, from)) : Space.along(subtract(mark, from)),
-            color: hex(color),
-            material: flat,
-          })),
-          {
-            mesh: "rod",
-            position: rod.position,
-            rotation: rod.rotation,
-            scale: [0.12, rod.length, 0.12],
-            color: "#FFFFFF",
-            material: flat,
-          },
+          ...pointers.map(({ from, color, by }): Space.Thing | Space.Group => {
+            const thing = { mesh: "cone", color: hex(color), material: flat }
+            if (by === "along") return { ...thing, position: from, rotation: Space.along(subtract(mark, from)) }
+            if (by === "target") return { ...thing, position: from, rotation: [90, 0, 0], target: mark }
+            // Where `from` is in the group's coordinates: the group only moves and turns it.
+            const inGroup = Space.placement([turn])
+            const back = (point: Vec3): Vec3 => {
+              const [o, x, y, z] = [inGroup([0, 0, 0]), inGroup([1, 0, 0]), inGroup([0, 1, 0]), inGroup([0, 0, 1])]
+              const d = subtract(point, o)
+              return [dot(d, subtract(x, o)), dot(d, subtract(y, o)), dot(d, subtract(z, o))]
+            }
+            return {
+              position: turn.position,
+              rotation: turn.rotation,
+              things: [{ ...thing, position: back(from), rotation: [90, 0, 0], target: mark }],
+            }
+          }),
+          { mesh: "rod", ...Space.between(a, b, 0.12), color: "#FFFFFF", material: flat },
         ],
       })
       const at = (point: Vec3) => {
@@ -207,7 +257,7 @@ it.effect.skipIf(!spaceBuild)(
         expect(at(add(from, scale(toward, -0.5)))).toEqual(background)
       }
       const span = unit(subtract(b, a))
-      for (const inside of [rod.position, add(a, scale(span, 0.15)), add(b, scale(span, -0.15))]) {
+      for (const inside of [scale(add(a, b), 0.5), add(a, scale(span, 0.15)), add(b, scale(span, -0.15))]) {
         expect(at(inside)).toEqual([255, 255, 255, 255])
       }
       for (const outside of [add(a, scale(span, -0.25)), add(b, scale(span, 0.25))]) {

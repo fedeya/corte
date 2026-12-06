@@ -56,6 +56,8 @@ interface Placed {
   readonly position?: Vec
   readonly rotation?: Vec
   readonly scale?: number | Vec
+  readonly target?: Vec
+  readonly up?: Vec
 }
 
 export const affine = ({ position, rotation, scale }: Placed): Affine => {
@@ -135,6 +137,57 @@ export const swing = (from: Vec, to: Vec, pivot: Vec): Basis => {
     ]
   }
   return [turn([1, 0, 0]), turn([0, 1, 0]), turn([0, 0, 1])]
+}
+
+/**
+ * The turn that faces +z along `forward` with +y as near `up` as it goes. Where `up` lies along
+ * `forward` it can't say which way the top goes, so it turns the least it can from facing +z:
+ * facing up, its top goes to -z, as a thing on its back; facing down, to +z, as a thing on its
+ * face. No `forward` at all leaves it unturned.
+ */
+export const facing = (forward: Vec, up: Vec): Basis => {
+  const z = unit(forward)
+  if (z[0] === 0 && z[1] === 0 && z[2] === 0) {
+    return [
+      [1, 0, 0],
+      [0, 1, 0],
+      [0, 0, 1],
+    ]
+  }
+  const left = cross(unit(up), z)
+  if (Math.hypot(left[0], left[1], left[2]) < 1e-12) return swing([0, 0, 1], z, [0, 1, 0])
+  const x = unit(left)
+  return [x, cross(z, x), z]
+}
+
+/**
+ * Where `placed` is in the world, inside a group placed at `parent`. With a `target`, a point of
+ * the world, it's moved to its `position` in the group, then faced at the target with its top
+ * toward `up`, a direction in the world, whatever the group turns; it keeps the group's size, and
+ * its own `rotation` and `scale` come first, in its own axes.
+ */
+export const placeIn = (parent: Affine, placed: Placed): Affine => {
+  if (placed.target === undefined) return compose(parent, affine(placed))
+  const p = (index: number) => parent[index] ?? 0
+  const [x, y, z] = placed.position ?? [0, 0, 0]
+  const at: Vec = [
+    p(0) * x + p(1) * y + p(2) * z + p(3),
+    p(4) * x + p(5) * y + p(6) * z + p(7),
+    p(8) * x + p(9) * y + p(10) * z + p(11),
+  ]
+  const volume =
+    p(0) * (p(5) * p(10) - p(6) * p(9)) - p(1) * (p(4) * p(10) - p(6) * p(8)) + p(2) * (p(4) * p(9) - p(5) * p(8))
+  const size = Math.cbrt(Math.abs(volume))
+  const [right, top, front] = facing(subtract(placed.target, at), placed.up ?? [0, 1, 0])
+  const faced: Affine = [0, 1, 2].flatMap((row) => [
+    (right[row] ?? 0) * size,
+    (top[row] ?? 0) * size,
+    (front[row] ?? 0) * size,
+    at[row] ?? 0,
+  ])
+  // Its own turn and size, without its move, which `at` already holds.
+  const own = affine(placed).map((value, index) => (index % 4 === 3 ? 0 : value))
+  return compose(faced, own)
 }
 
 /** `a` after `b`: a point placed by `b`, then by `a`. */

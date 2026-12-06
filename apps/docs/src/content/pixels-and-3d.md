@@ -245,7 +245,7 @@ It's carried from point to point by parallel transport, the least turn that keep
 |---|---|
 | `camera` | `position`, the `target` it looks at, `up`, and a `projection`: `orthographic` with the `height` it shows, or `perspective` with a `fov`. Optional `focus` for depth of field |
 | `light` | The sun: its `direction`, `color`, `ambient` share, the `sky` and `ground` colors that tint ambient light, and `shadow` |
-| `things` | Each a `mesh` with `position`, `rotation` (degrees, see Turning and aiming), `scale`, `color`, and optionally `texture`, `material`, `animation`, `shadow`. A thing with `things` instead of a `mesh` is a group |
+| `things` | Each a `mesh` with `position`, `rotation` (degrees, see Turning and aiming), `scale`, `color`, and optionally a `target` to face with its `up`, `texture`, `material`, `animation`, `shadow`. A thing with `things` instead of a `mesh` is a group |
 | `lights` | Lamps besides the sun: `point` and `spot` lights |
 | `sky` | A sky drawn behind everything, which also lights the world and shows in reflections |
 | `background` | The color behind everything; clear without it |
@@ -289,51 +289,54 @@ A thing is sized by its `scale`, then turned by its `rotation`, then moved to it
 | `[0, 90, 0]` | round y, +z toward +x | turns to face the right of the picture |
 | `[0, 0, 90]` | round z, +x toward +y | spins counterclockwise in the picture |
 
-Degrees worked out by hand are guesswork once things follow a track or look at each other. Three helpers give the `rotation` from directions and points instead:
+Degrees worked out by hand are guesswork once things follow a track or look at each other. To face a point, a thing or a group takes a `target`, as the camera does: a point of the world, not of its group, that its front faces wherever its group moves and turns it. `up`, a direction of the world, +y by default, is where its top leans; turn it to roll the thing, as a car banks into a turn. Its own `rotation` turns it first, in its own axes, so `[90, 0, 0]` makes its +y, the tip of a cone, the side that faces. To animate where it looks, move the target: the turn follows by itself and never spins the long way round.
 
 ```ts
 import { Space } from "corte"
 
-type Vec3 = readonly [number, number, number]
+// A head on a body that turns as it walks: it follows the fly all the same.
+export const walker = (heading: number, fly: Space.Vec3): Space.Group<"body" | "head"> => ({
+  rotation: [0, heading, 0],
+  things: [
+    { mesh: "body", color: "#3C6E71" },
+    { mesh: "head", position: [0, 1.6, 0], target: fly, color: "#F2C9A0" },
+  ],
+})
 
-// A car on a track: its front along the track, its top along the track's up.
-export const car = (here: Vec3, tangent: Vec3, normal: Vec3): Space.Thing<"car"> => ({
+// A car on a track: its nose at the next point, its top along the track's up.
+export const car = (here: Space.Vec3, next: Space.Vec3, normal: Space.Vec3): Space.Thing<"car"> => ({
   mesh: "car",
   position: here,
-  rotation: Space.aim(tangent, normal),
+  target: next,
+  up: normal,
   color: "#C8312B",
 })
 
-// A head that turns to look at a point: its top as near +y as it goes.
-export const head = (neck: Vec3, [x, y, z]: Vec3): Space.Thing<"head"> => ({
-  mesh: "head",
-  position: neck,
-  rotation: Space.aim([x - neck[0], y - neck[1], z - neck[2]]),
-  color: "#F2C9A0",
-})
-
-// A cone pointing along a line: cylinders and lathes stand along +y.
-export const cone = (base: Vec3): Space.Thing<"cone"> => ({
+// A cone pointing its tip, +y, at a mark.
+export const pointer = (base: Space.Vec3, mark: Space.Vec3): Space.Thing<"cone"> => ({
   mesh: "cone",
   position: base,
-  rotation: Space.along([1, 1, 0]),
+  rotation: [90, 0, 0],
+  target: mark,
   color: "#E8574A",
 })
 
-// A rod from one point to another: a cylinder one unit tall, its length scaled to the gap.
-export const rod = (a: Vec3, b: Vec3): Space.Thing<"rod"> => {
-  const { position, rotation, length } = Space.between(a, b)
-  return { mesh: "rod", position, rotation, scale: [0.1, length, 0.1], color: "#D9DDE3" }
-}
+// A rod from one point to another, 0.1 thick: a cylinder one unit tall and wide, placed and sized.
+export const rod = (a: Space.Vec3, b: Space.Vec3): Space.Thing<"rod"> => ({
+  mesh: "rod",
+  ...Space.between(a, b, 0.1),
+  color: "#D9DDE3",
+})
 ```
 
-| Helper | Gives |
+| Field or helper | Says |
 |---|---|
-| `Space.aim(forward, up)` | The turns that point the thing's front, +z, along `forward`, and its top, +y, as near `up` as it can go while square to it: +y by default. Its +x points along up × forward, the thing's own left. Roll it round `forward` by turning `up`. Aimed along `up` itself, straight up or down with the default, it turns the least it can from facing +z: on its back facing up, on its face facing down |
-| `Space.along(direction)` | The turns that stand the thing's +y along `direction`, tipping it over round a level line without spinning it round its length; straight down, half a turn round x. To spin it too, put it in a group that `along` turns and turn it round y inside |
-| `Space.between(a, b)` | The `position` halfway from `a` to `b`, the `rotation` that stands +y along from `a` to `b`, and the `length` between: a mesh centered on its origin and one unit along y, scaled `length` in y, spans the two |
+| `target` | A point of the world the front, +z, faces, inside any group; the thing keeps its group's size. Facing straight up or down along `up`, it turns the least it can from facing +z: on its back facing up, on its face facing down |
+| `up` | With a `target`, the world direction the top, +y, leans toward: +y by default |
+| `Space.along(direction)` | The `rotation` that stands +y along `direction` in its group's axes, tipping it over round a level line without spinning it round its length; straight down, half a turn round x |
+| `Space.between(a, b, width)` | The `position`, `rotation` and `scale` of a rod from `a` to `b` in its group's coordinates, `width` thick, for a mesh centered on its origin and one unit long and wide, as `Space.cylinder()` and `Space.box()` are: spread it into the thing |
 
-They give the plainer of the two sets of degrees every turn has, the way a person writes them: `Space.aim([1, 0, 0])` is `[0, 90, 0]`, and `Space.aim([0, 0, -1])` is `[0, 180, 0]`. They work with the same turns the renderer and `Space.placement` use, so `Space.placement([{ rotation: Space.aim(forward) }])` carries a thing's `[0, 0, 1]` onto `forward`.
+`Space.placement` places things as the renderer does, `target` included, so `Space.placement([group, thing])([0, 0, 1])` is where a thing's front ends up in the world.
 
 ### Materials
 
