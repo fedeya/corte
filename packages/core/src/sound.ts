@@ -8,6 +8,7 @@ import * as Result from "effect/Result"
 import * as Schema from "effect/Schema"
 import type * as Scope from "effect/Scope"
 import type * as Types from "effect/Types"
+import * as Clips from "./internal/footage-clip.ts"
 import * as Timeline from "./internal/timeline.ts"
 import * as Moment from "./moment.ts"
 import * as Assets from "./render/assets.ts"
@@ -400,12 +401,28 @@ export interface Playing<P extends string> {
 }
 
 /**
- * Where a sound is placed: which of its points lines up with now, `sync`, how far off, `offset`,
- * how much of its start isn't heard, `trimStart`, and how loud, `gain`.
+ * Where a sound is placed: which of its points lines up with now, `sync`, how far off, `offset`, how
+ * much of its start isn't heard, `trimStart`, how fast it plays, `rate`, the role it goes out as,
+ * `role`, and its place in the mix: `gain`, `pan`, `fadeIn`, `fadeOut` and `filters`. Its `gain` and
+ * its `pan` may move, as points counted from where it's heard from, each at a Duration or at one of
+ * its points by name, `"start"`, `"end"` or one it names, so a longer sound or another rate keeps
+ * them on it: a car going by is `pan: [["start", -1], ["end", 1]]`.
+ *
+ * ```ts
+ * import { Foley, Sound } from "corte"
+ *
+ * // Its peak on now, coming from the left, loudest there, gone right by its end.
+ * export const by = Sound.play(Foley.whoosh({ length: "1.5 seconds" }), {
+ *   sync: "peak",
+ *   pan: [["start", -1], ["end", 1, "easeInOut"]],
+ *   gain: [["start", 0.2], ["peak", 1], ["end", 0.2]],
+ *   fadeOut: "0.2 seconds",
+ * })
+ * ```
  *
  * @category models
  */
-export interface PlayOptions<P extends string> {
+export interface PlayOptions<P extends string> extends Timeline.PlacementOptions<Point<P>> {
   /** The point that plays now: the sound's start by default, its end, or one it names. */
   readonly sync?: Point<P> | undefined
   /** From now; negative is before, as a sound that leads into a cut. */
@@ -415,9 +432,14 @@ export interface PlayOptions<P extends string> {
    * which is its `start` now, and its other points stay where they are in it. None by default.
    */
   readonly trimStart?: Duration.Input | undefined
-  readonly gain?: number | undefined
-  /** What it goes through before it's mixed, in order: `Futz.radio()`, or filters of your own. */
-  readonly filters?: ReadonlyArray<Timeline.Filter> | undefined
+  /**
+   * How many of its seconds it plays a film second, from 0.1 to 10: 2 twice as fast and an octave
+   * higher, as a tape's. `trimStart` and its points count in its own time, its envelopes and fades
+   * in the film's; an envelope's point at one of its points by name is where that point plays.
+   */
+  readonly rate?: number | undefined
+  /** The role it goes out as, instead of its own: a chime that is music in this scene. */
+  readonly role?: Timeline.Role | undefined
 }
 
 // Each decoded file's sound, made once: a film finds one sound under its name however often it's
@@ -494,6 +516,17 @@ export function play<P extends string>(
     : Effect.flatMap(fileSound(sound), (made) => playSound(made, options))
 }
 
+/** A rate a sound plays at, when it's one, as a clip of footage's. */
+const rateOf = (sound: Sound, rate: number | undefined): Effect.Effect<number, Timeline.InvalidValueError> =>
+  rate === undefined
+    ? Effect.succeed(1)
+    : Number.isFinite(rate) && rate >= Clips.rates.minimum && rate <= Clips.rates.maximum
+      ? Effect.succeed(rate)
+      : Timeline.refuse(
+          "sound",
+          `"${sound.name}" plays at a rate of ${rate}: a rate is from ${Clips.rates.minimum} to ${Clips.rates.maximum}, 1 as it is and 2 twice as fast`,
+        )
+
 const playSound = Effect.fnUntraced(function* <P extends string>(sound: Sound<P>, options: PlayOptions<P>) {
   const recorder = yield* Timeline.Timeline
   const length = yield* lengthOf(sound)
@@ -508,26 +541,39 @@ const playSound = Effect.fnUntraced(function* <P extends string>(sound: Sound<P>
     )
   }
   const offset = options.offset === undefined ? Duration.zero : yield* offsetFrom(sound, options.offset)
-  const gain = yield* Timeline.gainOf(
-    options.gain ?? 1,
-    `"${sound.name}" plays at a gain of ${options.gain}: a gain is a number from 0 up`,
-  )
-  const filters = yield* Timeline.filtersOf(`"${sound.name}"`, options.filters)
+  const rate = yield* rateOf(sound, options.rate)
+  // Its own time in the film's: played faster, each of its seconds takes less of the film.
+  const inFilm = (duration: Duration.Duration) => Duration.seconds(Duration.toSeconds(duration) / rate)
+  // Its points, where an envelope may name them: in the film, from where it's heard.
+  const named = new Map<string, Duration.Duration | string>([
+    ["start", Duration.zero],
+    ["end", inFilm(Duration.subtract(length, trim))],
+  ])
+  for (const [point, at] of sound.points) {
+    const into = Duration.min(at, length)
+    named.set(
+      point,
+      Duration.isLessThan(into, trim)
+        ? `${Duration.format(into)} into it, which its trimStart of ${Duration.format(trim)} cuts`
+        : inFilm(Duration.subtract(into, trim)),
+    )
+  }
+  const placement = yield* Timeline.placementOf(`"${sound.name}" plays`, `"${sound.name}"`, options, named)
   Timeline.registerSound(recorder, sound)
   const here = yield* Timeline.now
   // Where the sound's own start falls, heard or not.
-  const zero = Moment.subtract(Moment.add(here, offset), synced)
-  const start = Moment.add(zero, trim)
-  const end = Moment.add(zero, length)
+  const zero = Moment.subtract(Moment.add(here, offset), inFilm(synced))
+  const start = Moment.add(zero, inFilm(trim))
+  const end = Moment.add(zero, inFilm(length))
   const record: Timeline.OpenSound = {
     sound: sound.name,
-    role: sound.role,
+    role: options.role ?? sound.role,
     start,
     end,
     from: trim,
-    gain,
+    ...placement,
     loop: false,
-    filters,
+    ...(rate === 1 ? {} : { rate }),
   }
   recorder.sounds.push(record)
   // A point's start is where it's heard from. A point its type names that the sound lacks, as a
@@ -541,7 +587,7 @@ const playSound = Effect.fnUntraced(function* <P extends string>(sound: Sound<P>
     }
     return found ?? Duration.zero
   }
-  const at = (point: Point<P>) => Moment.add(zero, into(point))
+  const at = (point: Point<P>) => Moment.add(zero, inFilm(into(point)))
   // Completed by `stop`, which may come from any fiber: what waits on the sound wakes there.
   const stopped = yield* Deferred.make<void>()
   const endsAt = () => record.end ?? end
@@ -553,7 +599,11 @@ const playSound = Effect.fnUntraced(function* <P extends string>(sound: Sound<P>
     at,
     stop: Effect.gen(function* () {
       const here = yield* Timeline.now
-      if (record.end === undefined || Moment.isLessThan(here, record.end)) record.end = Moment.max(start, here)
+      if (record.end === undefined || Moment.isLessThan(here, record.end)) {
+        record.end = Moment.max(start, here)
+        const rung = Timeline.ringsTo(record, here, end)
+        if (rung !== undefined) record.ringsTo = rung
+      }
       yield* Deferred.succeed(stopped, undefined)
     }),
     ended: Effect.map(untilOrStopped(end), endsAt),
@@ -580,14 +630,33 @@ export interface Looping {
 }
 
 /**
- * How loud a loop plays, `gain`, and what it goes through before it's mixed.
+ * A loop's place in the mix: `gain`, `pan`, `fadeIn`, `fadeOut`, which starts where its Scope closes
+ * or it's stopped and rings past it, by the film's end at the latest, and `filters`; the role it goes
+ * out as, `role`; and how fast it plays, `rate`. Its envelopes' points are Durations from its start.
+ *
+ * ```ts
+ * import { Effect } from "effect"
+ * import { Film, Sound, Video } from "corte"
+ *
+ * const Black = Video.view({ name: "Black", view: (h) => h.group() })
+ * const hiss = Sound.synth("hiss", { length: "1 second", role: "ambience", render: (t) => Math.sin(t * 9e4) * 0.05 })
+ *
+ * export const tape = Film.shot(
+ *   Black,
+ *   Effect.gen(function* () {
+ *     yield* Sound.loop(hiss, { gain: 0.6, pan: -0.3, fadeIn: "2 seconds", fadeOut: "3 seconds" })
+ *     yield* Effect.sleep("8 seconds")
+ *   }),
+ * )
+ * ```
  *
  * @category models
  */
-export interface LoopOptions {
-  readonly gain?: number | undefined
-  /** What it goes through before it's mixed, in order: `Futz.radio()`, or filters of your own. */
-  readonly filters?: ReadonlyArray<Timeline.Filter> | undefined
+export interface LoopOptions extends Timeline.PlacementOptions {
+  /** How many of its seconds it plays a film second, from 0.1 to 10, as `play`'s `rate`. */
+  readonly rate?: number | undefined
+  /** The role it goes out as, instead of its own. */
+  readonly role?: Timeline.Role | undefined
 }
 
 /**
@@ -617,26 +686,26 @@ export function loop(
 const loopSound = Effect.fnUntraced(function* (sound: Sound, options: LoopOptions) {
   const recorder = yield* Timeline.Timeline
   yield* lengthOf(sound)
-  const gain = yield* Timeline.gainOf(
-    options.gain ?? 1,
-    `"${sound.name}" loops at a gain of ${options.gain}: a gain is a number from 0 up`,
-  )
-  const filters = yield* Timeline.filtersOf(`"${sound.name}"`, options.filters)
+  const rate = yield* rateOf(sound, options.rate)
+  const placement = yield* Timeline.placementOf(`"${sound.name}" loops`, `"${sound.name}"`, options)
   Timeline.registerSound(recorder, sound)
   const start = yield* Timeline.now
   const record: Timeline.OpenSound = {
     sound: sound.name,
-    role: sound.role,
+    role: options.role ?? sound.role,
     start,
     end: undefined,
     from: Duration.zero,
-    gain,
+    ...placement,
     loop: true,
-    filters,
+    ...(rate === 1 ? {} : { rate }),
   }
   recorder.sounds.push(record)
   const stop = Effect.map(Timeline.now, (stopped) => {
-    if (record.end === undefined) record.end = stopped
+    if (record.end !== undefined) return
+    record.end = stopped
+    const rung = Timeline.ringsTo(record, stopped, undefined)
+    if (rung !== undefined) record.ringsTo = rung
   })
   yield* Effect.addFinalizer(() => stop.pipe(Effect.provideService(Timeline.Timeline, recorder)))
   const looping: Looping = { start, stop }

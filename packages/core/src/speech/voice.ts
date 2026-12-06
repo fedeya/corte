@@ -5,18 +5,19 @@ import * as Effect from "effect/Effect"
 import * as Layer from "effect/Layer"
 import type * as Scope from "effect/Scope"
 import {
-  type Filter,
-  filtersOf,
-  gainOf,
   type InvalidValueError,
   now,
   type OpenLine,
+  placementOf,
+  type PlacementOptions,
   registerCast,
+  ringsTo,
   refuse,
   registerVoice,
   Timeline,
   until,
 } from "../internal/timeline.ts"
+import { placeable } from "../internal/level.ts"
 import * as Moment from "../moment.ts"
 import type { Line as SpeechLine, SpeechError } from "./synthesizer.ts"
 
@@ -80,21 +81,29 @@ export declare namespace Voice {
   }
 
   /**
-   * How a line is said: whether `say` waits for it, its pace, how loud, its caption, and what it
-   * goes through before it's mixed, as a voice on the radio.
+   * How a line is said: whether `say` waits for it, its pace, its caption, and its place in the mix:
+   * `gain`, `pan`, `fadeIn`, `fadeOut` and `filters`, as a voice on the radio, a call from the left.
+   * Points of its `gain` and `pan` may name its `"start"` and its `"end"`, which follows its take:
+   * `pan: [["start", -1], ["end", 1]]` crosses the room however long the line comes out.
+   *
+   * ```ts
+   * import { Effect } from "effect"
+   * import { Futz, Speech } from "corte"
+   *
+   * class Caller extends Speech.Voice<Caller>()("film/Caller") {}
+   *
+   * export const call = Effect.asVoid(Caller.say("Are you there?", { pan: -0.6, filters: Futz.radio() }))
+   * ```
    *
    * @category voices
    */
-  export interface SayOptions {
+  export interface SayOptions extends PlacementOptions<"start" | "end"> {
     /** Whether `say` waits until the line is said: it does unless this is `false`. */
     readonly wait?: boolean | undefined
     /** 1 is the voice's own pace; above is faster. */
     readonly speed?: number | undefined
-    readonly gain?: number | undefined
     /** What captions show while it's said, such as a translation: its text unless set, none with `false`. */
     readonly caption?: string | false | undefined
-    /** What the line goes through before it's mixed, in order: `Futz.radio()`, `Futz.hall()`, or filters of your own. */
-    readonly filters?: ReadonlyArray<Filter> | undefined
   }
 
   /**
@@ -181,16 +190,21 @@ export const Voice =
       if (speed !== undefined && !(Number.isFinite(speed) && speed > 0)) {
         return yield* refuse("line", `"${key}" says "${text}" at a speed of ${speed}: a speed is a number above 0`)
       }
-      const gain = yield* gainOf(
-        line.gain ?? 1,
-        `"${key}" says "${text}" at a gain of ${line.gain}: a gain is a number from 0 up`,
-      )
-      const filters = yield* filtersOf(`"${text}"`, line.filters)
-      const start = yield* now
       // A take is the voice, the line and its pace: a voice is cast once, so that's who says it.
       const take = JSON.stringify([key, text, speed ?? null])
       const known = recorder.takes.get(take)
       // A line this run has no take for yet lasts a guess; the layout asks for its take, and runs again.
+      const length = known?.length ?? guess(text, speed)
+      // Its envelopes may name its start and its end, which follows its take: without one yet, its
+      // end is where its points let it be nearest the guess, and they're checked again with the take.
+      const opens = new Map([["start", Duration.zero]])
+      const ends = known === undefined ? placeable([line.gain, line.pan], "end", opens, length) : length
+      const placement = yield* placementOf(
+        `"${key}" says "${text}"`,
+        `"${text}"`,
+        line,
+        new Map([...opens, ["end", ends]]),
+      )
       if (known === undefined) {
         recorder.requests.set(take, {
           voice: key,
@@ -198,7 +212,8 @@ export const Voice =
           line: { text, ...(speed === undefined ? {} : { speed }) },
         })
       }
-      const end = Moment.add(start, known?.length ?? guess(text, speed))
+      const start = yield* now
+      const end = Moment.add(start, length)
       const caption = line.caption === false ? undefined : (line.caption ?? text)
       const record: OpenLine = {
         voice: key,
@@ -209,15 +224,18 @@ export const Voice =
         start,
         end,
         take,
-        gain,
-        filters,
+        ...placement,
       }
       recorder.lines.push(record)
       // Cut now, if it's still being said, waking what waits for its end.
       const stopped = yield* Deferred.make<void>()
       const cut = Effect.gen(function* () {
         const here = yield* now
-        if (record.end === undefined || Moment.isLessThan(here, record.end)) record.end = Moment.max(start, here)
+        if (record.end === undefined || Moment.isLessThan(here, record.end)) {
+          record.end = Moment.max(start, here)
+          const rung = ringsTo(record, here, end)
+          if (rung !== undefined) record.ringsTo = rung
+        }
         yield* Deferred.succeed(stopped, undefined)
       })
       const ended = Effect.map(Effect.raceFirst(until(end), Deferred.await(stopped)), () => record.end ?? end)

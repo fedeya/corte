@@ -356,6 +356,46 @@ describe("Footage", () => {
     }).pipe(Effect.scoped, Effect.provide(services)),
   )
 
+  it.effect("fades its sound out by its out point, not past it, and rings past a stop", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem
+      const directory = yield* fs.makeTempDirectoryScoped()
+      const { file } = yield* recording(directory, "demo", { rate: "30" })
+      const Demo = Assets.video("Demo", file)
+      const prepared = yield* prepare([Demo], () =>
+        Effect.gen(function* () {
+          // Cut at its out point, a second in, of a four-second recording: its fade ends there.
+          yield* shotOf(Footage.play(Demo, { to: "1 second", fadeOut: "0.4 seconds" }), "trimmed")
+          // Stopped half a second in: its fade rings 0.4 s past the stop.
+          yield* Film.shot(
+            Screen,
+            Effect.gen(function* () {
+              const clip = yield* Footage.play(Demo, { fadeOut: "0.4 seconds" })
+              yield* Effect.sleep("0.5 seconds")
+              yield* clip.stop
+              yield* Effect.sleep("1 second")
+              return { clip, title: "stopped" }
+            }),
+          )
+        }),
+      )
+      const layout = prepared.layout
+      if (layout === undefined) return yield* Effect.die("no layout")
+      const sounds = layout.timing.sounds
+      expect(
+        sounds.map(({ end, ringsTo }) => [seconds(end), ringsTo === undefined ? undefined : seconds(ringsTo)]),
+      ).toEqual([
+        [1, undefined],
+        [1.5, 1.9],
+      ])
+      const lengths = soundtrack(layout, prepared.video.fps).map(
+        ({ channels, sampleRate }) => (channels[0]?.length ?? 0) / sampleRate,
+      )
+      expect(lengths[0]).toBeCloseTo(1, 2)
+      expect(lengths[1]).toBeCloseTo(0.9, 2)
+    }).pipe(Effect.scoped, Effect.provide(services)),
+  )
+
   it.effect("keeps its sound on its picture at a rate that isn't a whole number of samples a second", () =>
     Effect.gen(function* () {
       // 40 s at 8,000 Hz, silent until 30 s and loud from there: 0.1000625x is 800.5 samples a second.

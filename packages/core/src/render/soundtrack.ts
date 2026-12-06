@@ -10,24 +10,37 @@ import * as Rate from "../internal/rate.ts"
 import { Filter, type Role } from "../internal/timeline.ts"
 
 // The film's sound, mixed: each sound and line as a clip, rendered ahead with its fades in it, taken
-// to the mix's rate and to stereo, through its filters, turned by its gain and placed on the sample it
-// starts on; summed on two buses, the voices and everything under them, the music ducked under the
-// voices; and the sum held under a ceiling between samples too. The buses go through the film a block
-// at a time, so the mix holds the clips and what it gives back, and not a bus of the whole film.
+// to the mix's rate, through its filters, turned by its gain and set left to right by its pan, then
+// through the clips of the nests it plays in, each the same way, and placed on the sample it starts
+// on; summed on two buses, the voices and everything under them, the music ducked under the voices;
+// and the sum held under a ceiling between samples too. The buses go through the film a block at a
+// time, so the mix holds the clips and what it gives back, and not a bus of the whole film.
+
+/** A number over time, at a second of the film. */
+export type Curve = (seconds: number) => number
+
+/** A clip's way into the mix after its own: a nest's clip, faded at its edges, filtered, turned and panned. */
+export interface Stage {
+  /** What its fades leave of the sound, at each second of the film, before its filters. */
+  readonly fade?: Curve | undefined
+  readonly filters: ReadonlyArray<Filter>
+  readonly gain: number | Curve
+  readonly pan?: number | Curve | undefined
+}
 
 /**
  * One placement of a sound or a line, as the mix plays it: its samples at their own rate, from the
- * frame it starts on, with its gain, its role and what it goes through before it's mixed.
+ * frame it starts on, its fades in them; its role, what it goes through, its gain and its pan; and
+ * the nests' clips it's heard through, innermost first.
  */
-export interface Clip {
+export interface Clip extends Stage {
   readonly channels: Channels
   readonly sampleRate: number
   /** The sound's name or the line's voice, for tests and for whoever reads a mix. */
   readonly name: string
   readonly startFrame: number
-  readonly gain: number
   readonly role: Role
-  readonly filters: ReadonlyArray<Filter>
+  readonly through?: ReadonlyArray<Stage> | undefined
 }
 
 /** Part of a film: `video.durationInFrames` of its `totalFrames`, from `startFrame`. */
@@ -46,16 +59,60 @@ export interface Stems {
   readonly under: Channels
 }
 
-// A clip in stereo. One channel is heard from the middle, 3 dB down in each ear so it's as loud as
-// it was alone (the constant-power pan law); of more than two, the front pair is.
-const stereo = (channels: Channels): Channels => {
+// A clip as its filters take it: one channel 3 dB down, as the middle of the constant-power pan law
+// hears it in each ear, so it stays one channel until its pan; of more than two, the front pair.
+const sourceOf = (channels: Channels): Channels => {
   const [left, right] = channels
   if (left === undefined) return []
-  if (right === undefined) {
-    const centre = left.map((sample) => sample * Math.SQRT1_2)
-    return [centre, centre.slice()]
-  }
+  if (right === undefined) return [left.map((sample) => sample * Math.SQRT1_2)]
   return [left, right]
+}
+
+// A clip set left to right at `pan`, from -1 to 1, at each of its samples, the first of which is
+// sample `at` of the film. One channel, 3 dB down, goes by the constant-power pan law: all of it in
+// one ear at a side, as much in each in the middle. Two go by the W3C's StereoPannerNode: in the
+// middle as they are, toward a side the other ear's channel folded into that one's, by the same law.
+const panned = (channels: Channels, pan: number | Curve | undefined, at: number): Channels => {
+  const [left, right] = channels
+  if (left === undefined) return []
+  // Unpanned, one channel stays one, so a pan further on, a nest's, still pans it by its own law.
+  if (pan === undefined || pan === 0) return channels
+  const panAt = typeof pan === "number" ? () => pan : (index: number) => pan((at + index) / sampleRate)
+  const length = Math.max(left.length, right?.length ?? 0)
+  const [toLeft, toRight] = [new Float32Array(length), new Float32Array(length)]
+  for (let index = 0; index < length; index++) {
+    const p = Math.min(1, Math.max(-1, panAt(index)))
+    if (right === undefined) {
+      const angle = ((p + 1) * Math.PI) / 4
+      const sample = (left[index] ?? 0) * Math.SQRT2
+      toLeft[index] = sample * Math.cos(angle)
+      toRight[index] = sample * Math.sin(angle)
+      continue
+    }
+    const angle = ((p <= 0 ? p + 1 : p) * Math.PI) / 2
+    const [l, r] = [left[index] ?? 0, right[index] ?? 0]
+    if (p <= 0) {
+      toLeft[index] = l + r * Math.cos(angle)
+      toRight[index] = r * Math.sin(angle)
+    } else {
+      toLeft[index] = l * Math.cos(angle)
+      toRight[index] = r + l * Math.sin(angle)
+    }
+  }
+  return [toLeft, toRight]
+}
+
+// A clip turned by `curve` at each of its samples, the first of which is sample `at` of the film.
+const turned = (channels: Channels, curve: Curve, at: number): Channels =>
+  channels.map((samples) => samples.map((sample, index) => sample * curve((at + index) / sampleRate)))
+
+// A clip through one stage of the way into the mix: its fades, its filters, its gain and its pan.
+const stage = (channels: Channels, { fade, filters, gain, pan }: Stage, at: number): Channels => {
+  const faded = fade === undefined ? channels : turned(channels, fade, at)
+  const filtered = filters.reduce(through, faded)
+  const louder =
+    typeof gain === "number" ? (gain === 1 ? filtered : turned(filtered, () => gain, at)) : turned(filtered, gain, at)
+  return panned(louder, pan, at)
 }
 
 // The ceiling the mix is held under, -1.5 dB, with room left for an encoder; its look-ahead and
@@ -82,7 +139,13 @@ const through = (channels: Channels, filter: Filter): Channels =>
         release: 80,
         makeup: 12 * amount,
       }),
-    Reverb: ({ tail, wet }) => reverb(channels, sampleRate, { tail: Duration.toSeconds(tail), wet }),
+    // A room is heard in both ears, each its own: one channel rings in both.
+    Reverb: ({ tail, wet }) =>
+      reverb(
+        channels.length === 1 ? [channels[0] ?? new Float32Array(0), channels[0] ?? new Float32Array(0)] : channels,
+        sampleRate,
+        { tail: Duration.toSeconds(tail), wet },
+      ),
     Pitch: ({ semitones }) => pitch(channels, semitones, sampleRate),
     Tremolo: ({ frequency, depth }) => tremolo(channels, sampleRate, { frequency, depth }),
     // Pushed into a soft clipper, then brought back down near its own level.
@@ -151,13 +214,20 @@ const run = (
   }
 
   const placed = clips.map((clip) => {
+    const at = samplesAt(clip.startFrame)
     const atRate = clip.sampleRate === sampleRate ? clip.channels : resample(clip.channels, clip.sampleRate, sampleRate)
-    return {
-      at: samplesAt(clip.startFrame),
-      channels: clip.filters.reduce(through, stereo(atRate)),
-      gain: clip.gain,
-      bus: busOf(clip.role),
-    }
+    // A gain that doesn't move, with nothing after it but its pan, is applied as the clip is summed:
+    // the same products, without a copy of the clip.
+    const steady = typeof clip.gain === "number" && (clip.through ?? []).length === 0 ? clip.gain : 1
+    const own = stage(
+      sourceOf(atRate),
+      { filters: clip.filters, gain: steady === 1 ? clip.gain : 1, pan: clip.pan },
+      at,
+    )
+    const [left, right] = (clip.through ?? []).reduce((channels, outer) => stage(channels, outer, at), own)
+    // Never panned, one channel is heard as much in each ear, as the middle of the pan law has it.
+    const channels = left === undefined ? [] : [left, right ?? left]
+    return { at, channels, gain: steady, bus: busOf(clip.role) }
   })
   const voices = stereoBlock()
   const music = stereoBlock()

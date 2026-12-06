@@ -65,7 +65,8 @@ export type Span = Exclude<Duration.Input, number | bigint>
 
 /**
  * Which part of a video plays and how: from its time `from` to its time `to`, or for `length` of
- * the film, at `rate`, its sound at `gain`, in `role`, through `filters`.
+ * the film, at `rate`, and its sound's place in the mix: `role`, `gain`, `pan`, `fadeIn`, `fadeOut`
+ * and `filters`, as a sound's.
  *
  * @category models
  */
@@ -81,17 +82,15 @@ export type PlayOptions = {
    * octave higher at 2.
    */
   readonly rate?: number | undefined
-  /** How loud its sound plays: 1 by default, 0 for none. A video without sound plays silent. */
-  readonly gain?: number | undefined
   /** Its sound's place in the mix: effects by default. */
   readonly role?: Timeline.Role | undefined
-  /** What its sound goes through before it's mixed, in order: `Futz.radio()`, or filters of your own. */
-  readonly filters?: ReadonlyArray<Timeline.Filter> | undefined
-} & PlayRange
+} & Timeline.PlacementOptions<"start" | "end"> &
+  PlayRange
 
 /**
  * Which part of a nest plays and how, as a video's: from its time `from` to its time `to`, or for
- * `length` of the film, at `rate`, its sound at `gain`, through `filters`.
+ * `length` of the film, at `rate`, and its sound's place in the mix: `gain`, `pan`, `fadeIn`,
+ * `fadeOut` and `filters`, which its sounds and lines go through after their own.
  *
  * @category models
  */
@@ -107,13 +106,10 @@ export type NestPlayOptions = {
    * octave higher at 2.
    */
   readonly rate?: number | undefined
-  /** How loud its sound plays: 1 by default, 0 for none. Each sound and line in the nest plays at its own gain times this. */
-  readonly gain?: number | undefined
   /** None: each sound and line in the nest keeps its own role, so its dialogue is still dialogue. */
   readonly role?: undefined
-  /** What its sounds go through before they're mixed, after their own: `Futz.radio()`, or filters of your own. */
-  readonly filters?: ReadonlyArray<Timeline.Filter> | undefined
-} & PlayRange
+} & Timeline.PlacementOptions<"start" | "end"> &
+  PlayRange
 
 /**
  * Where a clip ends: at its time `to`, or after `length` of the film, one or the other.
@@ -237,20 +233,37 @@ const playNest = Effect.fnUntraced(function* (nest: Nest<unknown>, options: Play
     options.length === undefined
       ? yield* outPointOf(name, options.to, from, length)
       : yield* lengthOf(name, options.length, from, rate, length)
-  const gain = yield* Timeline.gainOf(
-    options.gain ?? 1,
-    `${name} plays its sound at a gain of ${options.gain}: a gain is a number from 0 up, 0 for none`,
-  )
-  const filters = yield* Timeline.filtersOf(name, options.filters)
+  const mixed = yield* Timeline.placementOf(`${name} plays its sound`, name, options, edgesOf(from, to, rate))
   const start = yield* Timeline.now
   const end = Moment.add(start, Duration.seconds((to - from) / rate))
-  const placement: Timeline.NestPlacement = { nest: nest.name, start, end, from, rate, gain, filters }
+  const placement: Timeline.NestPlacement = {
+    nest: nest.name,
+    start,
+    end,
+    ends: end,
+    stopped: undefined,
+    from,
+    rate,
+    gain: mixed.gain,
+    pan: mixed.pan,
+    filters: mixed.filters,
+    fadeIn: mixed.fadeIn,
+    fadeOut: mixed.fadeOut,
+  }
   recorder.placements.push(placement)
   recorder.placed.add(nest.name)
   return yield* playing(nest.name, start, end, from, rate, (at) => {
     placement.end = at
+    placement.stopped = at
   })
 })
+
+/** A clip's start and end, where its envelopes may name them: from its start, in the film. */
+const edgesOf = (from: number, to: number, rate: number): ReadonlyMap<string, Duration.Duration> =>
+  new Map([
+    ["start", Duration.zero],
+    ["end", Duration.seconds((to - from) / rate)],
+  ])
 
 const playVideo = Effect.fnUntraced(function* (video: Assets.VideoFile, options: PlayOptions) {
   const recorder = yield* Timeline.Timeline
@@ -263,11 +276,7 @@ const playVideo = Effect.fnUntraced(function* (video: Assets.VideoFile, options:
     options.length === undefined
       ? yield* outPointOf(name, options.to, from, length)
       : yield* lengthOf(name, options.length, from, rate, length)
-  const gain = yield* Timeline.gainOf(
-    options.gain ?? 1,
-    `${name} plays its sound at a gain of ${options.gain}: a gain is a number from 0 up, 0 for none`,
-  )
-  const filters = yield* Timeline.filtersOf(name, options.filters)
+  const placement = yield* Timeline.placementOf(`${name} plays its sound`, name, options, edgesOf(from, to, rate))
   const start = yield* Timeline.now
   const end = Moment.add(start, Duration.seconds((to - from) / rate))
   // Its sound, when it has one: placed as a sound is, in the video's samples, at its rate.
@@ -280,9 +289,8 @@ const playVideo = Effect.fnUntraced(function* (video: Assets.VideoFile, options:
           start,
           end,
           from: Duration.seconds(from),
-          gain,
+          ...placement,
           loop: false,
-          filters,
           ...(rate === 1 ? {} : { rate }),
           footage: true,
         }
@@ -291,7 +299,10 @@ const playVideo = Effect.fnUntraced(function* (video: Assets.VideoFile, options:
     recorder.sounds.push(record)
   }
   return yield* playing(video.name, start, end, from, rate, (at) => {
-    if (record !== undefined) record.end = at
+    if (record === undefined) return
+    record.end = at
+    const rung = Timeline.ringsTo(record, at, end)
+    if (rung !== undefined) record.ringsTo = rung
   })
 })
 
