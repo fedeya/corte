@@ -155,17 +155,20 @@ type VisibleNode = Exclude<Renderer.ServerNode, { readonly _tag: "Range" }>
 // drew a value the scene doesn't take.
 type Drawers = WeakMap<object, string>
 
-// The scene nodes that are a view's root, one per instance drawn.
-const roots = new WeakSet<object>()
+// The view instances each scene node starts: a view's root element, and the views whose ranges
+// open on it.
+type Starts = WeakMap<object, ReadonlyArray<DrawnBy.Instance>>
 
-// Nodes as drawn, each with the path of the innermost view instance it's in: a range is one.
+// Nodes as drawn, each with the path of the innermost view instance it's in, and the ranges that
+// open on it, outermost first: a range is one instance, the nodes it holds at its top its own.
 function* visible(
   nodes: ReadonlyArray<Renderer.ServerNode>,
   view: string,
-): IterableIterator<readonly [VisibleNode, string]> {
+  opening: ReadonlyArray<string> = [],
+): IterableIterator<readonly [VisibleNode, string, ReadonlyArray<string>]> {
   for (const node of nodes) {
-    if (node._tag === "Range") yield* visible(node.children, node.path)
-    else yield [node, view]
+    if (node._tag === "Range") yield* visible(node.children, node.path, [...opening, node.path])
+    else yield [node, view, opening]
   }
 }
 
@@ -186,9 +189,11 @@ const sceneNode = Effect.fnUntraced(function* (
   node: VisibleNode,
   view: string,
   drawers: Drawers,
+  starts: Starts,
+  opening: ReadonlyArray<string>,
 ): Effect.fn.Return<unknown, SceneTreeError> {
   const at = drawnIn(node, view)
-  const built = yield* sceneNodeOf(node, at, drawers).pipe(
+  const built = yield* sceneNodeOf(node, at, drawers, starts).pipe(
     // What's wrong where it's drawn is the innermost view's: a view inside it named it already.
     Effect.mapError((error) =>
       error.reason._tag === "InvalidTreeError" && error.reason.view === undefined
@@ -198,8 +203,13 @@ const sceneNode = Effect.fnUntraced(function* (
   )
   if (typeof built === "object" && built !== null) {
     drawers.set(built, at)
-    // A view's root element: where one instance of it starts.
-    if (node._tag === "Element" && Predicate.isString(node.props[viewProp])) roots.add(built)
+    // Where instances start: the views whose ranges open here, and a view's root element.
+    const named = node._tag === "Element" ? node.props[viewProp] : undefined
+    const opened = DrawnBy.ranges(opening)
+    // A view in a range of its own whose root is an element names it twice: one instance.
+    const own = Predicate.isString(named) && opened.at(-1)?.view !== named ? [{ view: named }] : []
+    const instances = [...opened, ...own]
+    if (instances.length > 0) starts.set(built, instances)
   }
   return built
 })
@@ -221,6 +231,7 @@ const sceneNodeOf = Effect.fnUntraced(function* (
   node: VisibleNode,
   view: string,
   drawers: Drawers,
+  starts: Starts,
 ): Effect.fn.Return<unknown, SceneTreeError> {
   if (node._tag === "Text") return yield* treeError("Text belongs inside a video label")
   // Video elements draw what their methods set, such as `geometry` and `style`; HTML attributes would be lost.
@@ -236,12 +247,12 @@ const sceneNodeOf = Effect.fnUntraced(function* (
     case "layer": {
       const masks: Array<unknown> = []
       const children: Array<unknown> = []
-      for (const [child, at] of visible(node.children, view)) {
+      for (const [child, at, opening] of visible(node.children, view)) {
         if (child._tag === "Element" && child.tag === "mask") {
-          for (const [shape, inMask] of visible(child.children, drawnIn(child, at))) {
-            masks.push(yield* sceneNode(shape, inMask, drawers))
+          for (const [shape, inMask, inside] of visible(child.children, drawnIn(child, at))) {
+            masks.push(yield* sceneNode(shape, inMask, drawers, starts, inside))
           }
-        } else children.push(yield* sceneNode(child, at, drawers))
+        } else children.push(yield* sceneNode(child, at, drawers, starts, opening))
       }
       const color = definedProps(node.props, colorProps)
       return {
@@ -273,8 +284,8 @@ const sceneNodeOf = Effect.fnUntraced(function* (
         // A texture a view returns is that view's, its own fields as well as what it holds.
         const texture = drawnIn(child, at)
         const children: Array<unknown> = []
-        for (const [inner, inTexture] of visible(child.children, texture)) {
-          children.push(yield* sceneNode(inner, inTexture, drawers))
+        for (const [inner, inTexture, opening] of visible(child.children, texture)) {
+          children.push(yield* sceneNode(inner, inTexture, drawers, starts, opening))
         }
         const input = { ...fieldsOf(paint), children }
         drawers.set(input, texture)
@@ -357,9 +368,10 @@ const compile = Effect.fnUntraced(function* (
   if (first === undefined || rest.length !== 0) {
     return yield* treeError("A video view must render exactly one root element")
   }
-  const [root, view] = first
+  const [root, view, opening] = first
   const drawers: Drawers = new WeakMap()
-  const node = yield* sceneNode(root, view, drawers)
+  const starts: Starts = new WeakMap()
+  const node = yield* sceneNode(root, view, drawers, starts, opening)
   // A view may draw a lone label or shape, such as a caption; a frame's root is always a group.
   const group =
     root._tag === "Element" && (root.tag === "group" || root.tag === "stack" || root.tag === "layer")
@@ -368,11 +380,7 @@ const compile = Effect.fnUntraced(function* (
   const scene = { version: 2, width, height, root: group }
   const decoded = yield* Scene.decode(scene).pipe(Effect.mapError((cause) => invalidScene(scene, cause, drawers)))
   // What drew each node, kept by the decoded node, for `corte frame` to say where each view landed.
-  DrawnBy.remember(group, decoded.root, (raw) => {
-    if (!Predicate.isObject(raw)) return undefined
-    const view = drawers.get(raw)
-    return view === undefined ? undefined : { view: viewName(view), root: roots.has(raw) }
-  })
+  DrawnBy.remember(group, decoded.root, (raw) => (Predicate.isObject(raw) ? starts.get(raw) : undefined))
   return decoded
 })
 

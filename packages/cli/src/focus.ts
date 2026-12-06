@@ -4,8 +4,8 @@ import * as Scene from "@corte/core/Scene"
 import type * as Svg from "@corte/core/internal/svg"
 
 // Where each view landed on a frame, and the frame cropped round some of them: `corte frame --focus
-// Hand` shows a hand up close without guessing where it moved to. An instance of a view is the node
-// its view drew as its root: its box covers all the view drew, the views inside it included.
+// Hand` shows a hand up close without guessing where it moved to. An instance of a view covers what
+// the nodes it starts paint, the views inside it included.
 
 /** A box in the frame's pixels. */
 export interface Box {
@@ -15,7 +15,10 @@ export interface Box {
   readonly bottom: number
 }
 
-/** One instance of a view on a frame: its view's name, the node its root is, and what it covers. */
+/**
+ * One instance of a view on a frame: its view's name, the first node it starts, and what it paints,
+ * strokes, blur and shadows included, where the frame or a clip doesn't cut it, off the frame too.
+ */
 export interface Placed {
   readonly view: string
   readonly node: string
@@ -25,22 +28,39 @@ export interface Placed {
 const tenth = (value: number) => Math.round(value * 10) / 10
 
 /** The views drawn on a frame, each instance in the order the frame draws them, with its box. */
-export const placed = (layout: ReadonlyArray<Svg.Laid>): ReadonlyArray<Placed> =>
-  layout.flatMap(({ node, view, box, texture }) =>
-    view === undefined || view.node !== node || box === undefined || texture !== undefined
-      ? []
-      : [
-          {
-            view: view.name,
-            node,
-            box: { left: tenth(box.left), top: tenth(box.top), right: tenth(box.right), bottom: tenth(box.bottom) },
-          },
-        ],
-  )
+export const placed = (layout: ReadonlyArray<Svg.Laid>): ReadonlyArray<Placed> => {
+  const found = new Map<string, { view: string; node: string; box: Box }>()
+  for (const { node, views, painted, box, texture } of layout) {
+    const covers = painted ?? box
+    if (views === undefined || covers === undefined || texture !== undefined) continue
+    for (const { name, instance } of views) {
+      const known = found.get(instance)
+      found.set(
+        instance,
+        known === undefined
+          ? { view: name, node, box: covers }
+          : {
+              ...known,
+              box: {
+                left: Math.min(known.box.left, covers.left),
+                top: Math.min(known.box.top, covers.top),
+                right: Math.max(known.box.right, covers.right),
+                bottom: Math.max(known.box.bottom, covers.bottom),
+              },
+            },
+      )
+    }
+  }
+  return [...found.values()].map(({ view, node, box }) => ({
+    view,
+    node,
+    box: { left: tenth(box.left), top: tenth(box.top), right: tenth(box.right), bottom: tenth(box.bottom) },
+  }))
+}
 
 /**
- * A `--focus` that names a view the frame doesn't draw, or one drawn where it covers nothing: what
- * the frame draws instead.
+ * A `--focus` that names a view the frame doesn't show: one it doesn't draw, or draws wholly off
+ * the frame. What the frame shows instead.
  */
 export class FocusError extends Schema.TaggedError<FocusError>("corte/cli/FocusError")("FocusError", {
   missing: Schema.Array(Schema.String),
@@ -50,7 +70,7 @@ export class FocusError extends Schema.TaggedError<FocusError>("corte/cli/FocusE
   override get message(): string {
     const missing = this.missing.map((name) => `"${name}"`).join(", ")
     const drawn = this.drawn.length === 0 ? "none" : this.drawn.join(", ")
-    return `Frame ${this.frame} draws no ${missing} with anything to see. The views it draws: ${drawn}`
+    return `Frame ${this.frame} shows no ${missing}. The views it shows: ${drawn}`
   }
 }
 
@@ -67,10 +87,20 @@ export const focus = Effect.fnUntraced(function* (
   names: ReadonlyArray<string>,
   frame: number,
 ) {
-  const chosen = views.filter(({ view }) => names.includes(view))
+  // What of each instance is on the frame: one wholly off it shows nothing to focus on.
+  const shown = views.flatMap((placed) => {
+    const box = {
+      left: Math.max(0, placed.box.left),
+      top: Math.max(0, placed.box.top),
+      right: Math.min(picture.width, placed.box.right),
+      bottom: Math.min(picture.height, placed.box.bottom),
+    }
+    return box.left < box.right && box.top < box.bottom ? [{ ...placed, box }] : []
+  })
+  const chosen = shown.filter(({ view }) => names.includes(view))
   const missing = names.filter((name) => !chosen.some(({ view }) => view === name))
   if (missing.length > 0) {
-    return yield* new FocusError({ missing, frame, drawn: [...new Set(views.map(({ view }) => view))] })
+    return yield* new FocusError({ missing, frame, drawn: [...new Set(shown.map(({ view }) => view))] })
   }
   const around = {
     left: Math.min(...chosen.map(({ box }) => box.left)),

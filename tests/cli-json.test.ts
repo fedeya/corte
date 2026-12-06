@@ -810,7 +810,63 @@ describe("the CLI answers in JSON", () => {
         expect(foot.answer).toMatchObject({
           ok: false,
           code: "focus_error",
-          message: 'Frame 5 draws no "Foot" with anything to see. The views it draws: Stage, Arm, Hand',
+          message: 'Frame 5 shows no "Foot". The views it shows: Stage, Arm, Hand',
+        })
+      }).pipe(Effect.scoped, Effect.provide(services)),
+    60_000,
+  )
+
+  it.effect(
+    "frame: views a root element doesn't name, what strokes paint, what's off the frame, and a nest's",
+    () =>
+      Effect.gen(function* () {
+        const root = fileURLToPath(new URL("..", import.meta.url))
+        const fs = yield* FileSystem.FileSystem
+        yield* fs.makeDirectory(`${root}/out`, { recursive: true })
+        const folder = yield* fs.makeTempDirectoryScoped({ directory: `${root}/out` })
+        const shot = (...more: ReadonlyArray<string>) =>
+          corte(root, [
+            "frame",
+            "tests/fixtures/views-wrapped.ts",
+            "--at",
+            "3",
+            "--output",
+            `${folder}/f.png`,
+            ...more,
+            "--json",
+          ])
+        // A view returning another starts on the same node; one returning a window of time, one a
+        // stack stretches, and a stroke's reach, as they're drawn; one off the frame, where it is.
+        const placed = yield* shot()
+        expect(placed.answer).toMatchObject({
+          views: [
+            { view: "Root", node: "r", box: { left: 10, top: 10, right: 520, bottom: 90 } },
+            { view: "Stage", node: "r.0", box: { left: 10, top: 10, right: 30, bottom: 30 } },
+            { view: "Shadow", node: "r.0", box: { left: 10, top: 10, right: 30, bottom: 30 } },
+            { view: "Timed", node: "r.1", box: { left: 50, top: 10, right: 70, bottom: 30 } },
+            { view: "Bar", node: "r.2.0", box: { left: 100, top: 10, right: 140, bottom: 20 } },
+            { view: "Ring", node: "r.3", box: { left: 180, top: 30, right: 240, bottom: 90 } },
+            { view: "Gone", node: "r.4", box: { left: 500, top: 50, right: 520, bottom: 70 } },
+          ],
+        })
+        const stage = yield* shot("--focus", "Stage")
+        expect(stage.answer).toMatchObject({ focus: { crop: { left: 2, top: 2, right: 38, bottom: 38 } } })
+        const ring = yield* shot("--focus", "Ring")
+        expect(ring.answer).toMatchObject({ focus: { crop: { left: 172, top: 22, right: 248, bottom: 98 } } })
+        // Wholly off the frame, nothing of it is there to see.
+        const gone = yield* shot("--focus", "Gone")
+        expect(gone.answer).toMatchObject({
+          ok: false,
+          code: "focus_error",
+          message: 'Frame 3 shows no "Gone". The views it shows: Root, Stage, Shadow, Timed, Bar, Ring',
+        })
+        // The view that plays a nest holds what the nest draws, in its place.
+        const nest = yield* corte(root, ["inspect", "tests/fixtures/nest.ts", "--at", "2", "--json"])
+        expect(nest.answer).toMatchObject({
+          views: [
+            { view: "Screen", node: "r.0", box: { left: 10, top: 0, right: 30, bottom: 20 } },
+            { view: "Red", node: "r.0.0.0.0.0" },
+          ],
         })
       }).pipe(Effect.scoped, Effect.provide(services)),
     60_000,
