@@ -392,6 +392,11 @@ export const Timing = Schema.Struct({
   /** The changes made to the mix, in the order they were made. */
   changes: Schema.Array(Change),
   problems: Schema.Array(Problem),
+  /**
+   * What of the nests' sounds and lines their clips start past: not heard, but mixed in the nest
+   * before the clip, so what the nest's inserts and their own filters leave of them rings on into it.
+   */
+  fed: Schema.optionalKey(Schema.Struct({ sounds: Schema.Array(Placed), lines: Schema.Array(Spoken) })),
 })
 export type Timing = typeof Timing.Type
 
@@ -626,6 +631,7 @@ export interface NestPlacement {
 export const placedSounds = (recorder: Recorder) => {
   const sounds: Array<Placed> = []
   const lines: Array<Spoken> = []
+  const fed = { sounds: new Array<Placed>(), lines: new Array<Spoken>() }
   for (const [index, placement] of recorder.placements.entries()) {
     const nest = recorder.nests.get(placement.nest)
     if (nest === undefined || isSilent(placement.gain)) continue
@@ -732,23 +738,28 @@ export const placedSounds = (recorder: Recorder) => {
         through: [...inner, clipOf(role)],
       }
     }
-    const window = (start: Moment.Moment, end: Moment.Moment) => {
-      const from = Math.max(seconds(start), placement.from)
-      const to = Math.min(seconds(end), until)
+    // What of a sound from `start` to `end` falls between two seconds of the nest: by default those
+    // the placement plays.
+    const window = (start: Moment.Moment, end: Moment.Moment, earliest = placement.from, latest = until) => {
+      const from = Math.max(seconds(start), earliest)
+      const to = Math.min(seconds(end), latest)
       return to > from ? { from, to, into: from - seconds(start) } : undefined
     }
     // What of a sound or a line this placement plays, its fade's ring past a stop included, as the
     // film's time places it: cut where the nest has it end, ringing on as far as it's heard, and its
     // fade out ending where the nest has it, whether or not this clip plays that far.
-    const edgesOf = (heard: {
-      readonly start: Moment.Moment
-      readonly end: Moment.Moment
-      readonly ringsTo?: Moment.Moment
-      readonly fadesBy?: Moment.Moment
-      readonly fadeOut?: ResolvedFade
-    }) => {
+    const edgesOf = (
+      heard: {
+        readonly start: Moment.Moment
+        readonly end: Moment.Moment
+        readonly ringsTo?: Moment.Moment
+        readonly fadesBy?: Moment.Moment
+        readonly fadeOut?: ResolvedFade
+      },
+      ...between: [earliest?: number, latest?: number]
+    ) => {
       const to = heard.ringsTo ?? heard.end
-      const played = window(heard.start, to)
+      const played = window(heard.start, to, ...between)
       if (played === undefined) return undefined
       const start = inFilm(played.from)
       const end = inFilm(Math.max(played.from, Math.min(played.to, seconds(heard.end))))
@@ -766,10 +777,11 @@ export const placedSounds = (recorder: Recorder) => {
         },
       }
     }
-    for (const sound of nest.timing.sounds) {
-      const cut = edgesOf(sound)
-      if (cut === undefined) continue
-      const heard = cut.played
+    // A sound of the nest where this placement has it, cut to what of it falls `between` two of the
+    // nest's seconds.
+    const soundOf = (sound: Placed, ...between: [earliest?: number, latest?: number]): Placed | undefined => {
+      const cut = edgesOf(sound, ...between)
+      if (cut === undefined) return undefined
       const own = sound.rate ?? 1
       const rate = own * placement.rate
       // Its own rate composed with the placement's, which may cancel it. A clip of footage is the
@@ -783,19 +795,18 @@ export const placedSounds = (recorder: Recorder) => {
         fadesBy: _fadesBy,
         ...placed
       } = sound
-      sounds.push({
+      return {
         ...placed,
         ...placeOf(sound, sound.role),
         nest: { name: placement.nest, start: placement.start, end: placement.end },
         ...cut.edges,
-        from: Duration.sum(sound.from, Duration.seconds(heard.into * own)),
+        from: Duration.sum(sound.from, Duration.seconds(cut.played.into * own)),
         ...(rate === 1 ? {} : { rate }),
-      })
+      }
     }
-    for (const line of nest.timing.lines) {
-      const cut = edgesOf(line)
-      if (cut === undefined) continue
-      const heard = cut.played
+    const lineOf = (line: Spoken, ...between: [earliest?: number, latest?: number]): Spoken | undefined => {
+      const cut = edgesOf(line, ...between)
+      if (cut === undefined) return undefined
       const own = line.rate ?? 1
       const rate = own * placement.rate
       const {
@@ -807,18 +818,33 @@ export const placedSounds = (recorder: Recorder) => {
         fadesBy: _fadesBy,
         ...said
       } = line
-      const from = Duration.sum(line.from ?? Duration.zero, Duration.seconds(heard.into * own))
-      lines.push({
+      const from = Duration.sum(line.from ?? Duration.zero, Duration.seconds(cut.played.into * own))
+      return {
         ...said,
         ...placeOf(line, "dialogue"),
         nest: { name: placement.nest, start: placement.start, end: placement.end },
         ...cut.edges,
         ...(Duration.isZero(from) ? {} : { from }),
         ...(rate === 1 ? {} : { rate }),
-      })
+      }
     }
+    const kept = <A>(list: Array<A>, value: A | undefined) => {
+      if (value !== undefined) list.push(value)
+    }
+    for (const sound of nest.timing.sounds) {
+      kept(sounds, soundOf(sound))
+      // What of it plays before the placement starts, fed to the nest's mix there.
+      kept(fed.sounds, soundOf(sound, Number.NEGATIVE_INFINITY, placement.from))
+    }
+    for (const line of nest.timing.lines) {
+      kept(lines, lineOf(line))
+      kept(fed.lines, lineOf(line, Number.NEGATIVE_INFINITY, placement.from))
+    }
+    // What the nest's own nests were fed, fed on: until the placement's end, as it's never heard itself.
+    for (const sound of nest.timing.fed?.sounds ?? []) kept(fed.sounds, soundOf(sound, Number.NEGATIVE_INFINITY))
+    for (const line of nest.timing.fed?.lines ?? []) kept(fed.lines, lineOf(line, Number.NEGATIVE_INFINITY))
   }
-  return { sounds, lines }
+  return { sounds, lines, fed }
 }
 
 export const makeRecorder = (scope: Scope.Scope, takes: ReadonlyMap<string, Take> = new Map()): Recorder => ({

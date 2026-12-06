@@ -94,6 +94,7 @@ const stageOf = (outer: Through, filmEnd: Moment.Moment): NestClip => {
   const out = fadesBy(outer, filmEnd)
   return {
     placement: outer.placement,
+    heard: { from: seconds(outer.start), to: seconds(outer.ringsTo ?? outer.end) },
     ...nestStrips(outer.changes),
     fade: fadesOf(outer.fadeIn, outer.fadeOut, origin, out),
     origin: seconds(origin),
@@ -180,6 +181,15 @@ export const soundtrack = (
     const clip = say(line, takes, timing.end, fps)
     if (clip !== undefined) clips.push(clip)
   }
+  // What the nests' clips start past, mixed in their nests before them, before the film's start too.
+  for (const placed of timing.fed?.sounds ?? []) {
+    const clip = place(placed, sounds, passFor, timing.end, fps, true)
+    if (clip !== undefined) clips.push(clip)
+  }
+  for (const line of timing.fed?.lines ?? []) {
+    const clip = say(line, takes, timing.end, fps, true)
+    if (clip !== undefined) clips.push(clip)
+  }
   return { clips, strips: stripsOf(timing) }
 }
 
@@ -187,7 +197,13 @@ export const soundtrack = (
  * A placement's samples as the mix hears them, its own fades in them but not its gain nor its role's
  * fades, from the frame it starts on; and the loudest of them. Nothing when nothing of it is heard.
  */
-const samplesOf = (placed: Placed, { rate: own, channels }: Pass, filmEnd: Moment.Moment, fps: Moment.FrameRate) => {
+const samplesOf = (
+  placed: Placed,
+  { rate: own, channels }: Pass,
+  filmEnd: Moment.Moment,
+  fps: Moment.FrameRate,
+  beforeStart = false,
+) => {
   const length = channels.reduce((longest, channel) => Math.max(longest, channel.length), 0)
   if (length === 0) return undefined
   // Played faster or slower, its samples go by as many times faster: they're written at that rate,
@@ -203,8 +219,10 @@ const samplesOf = (placed: Placed, { rate: own, channels }: Pass, filmEnd: Momen
   // there unless a nest's clip cut it before.
   const out = seconds(placed.ringsTo ?? placed.end)
   const edges = fadesOf(placed.fadeIn, placed.fadeOut, placed.origin ?? placed.start, fadesBy(placed, filmEnd))
-  // What's heard of it: from the film's start, or its own, to the film's end, or its own.
-  const first = Math.max(0, Math.ceil(placed.start.flicks / perSample))
+  // What's heard of it: from the film's start, or its own, to the film's end, or its own. Fed to a
+  // nest, from its own start, before the film's too.
+  const startsOn = Math.ceil(placed.start.flicks / perSample)
+  const first = beforeStart ? startsOn : Math.max(0, startsOn)
   const last = Math.min(Moment.toSample(filmEnd, rate), Math.ceil((out * Moment.flicksPerSecond) / perSample))
   if (last <= first) return undefined
   // The clip starts on the frame that sample falls in, and waits the rest in silence.
@@ -252,10 +270,11 @@ const place = (
   passFor: (sound: Sound.Sound) => Pass,
   filmEnd: Moment.Moment,
   fps: Moment.FrameRate,
+  fed = false,
 ): Clip | undefined => {
   const sound = sounds.get(placed.sound)
   if (sound === undefined || unheard(placed)) return undefined
-  const heard = samplesOf(placed, passFor(sound), filmEnd, fps)
+  const heard = samplesOf(placed, passFor(sound), filmEnd, fps, fed)
   if (heard === undefined) return undefined
   return {
     channels: heard.out,
@@ -277,6 +296,7 @@ const heardOf = (
   filmEnd: Moment.Moment,
   fps: Moment.FrameRate,
   ringing = false,
+  beforeStart = false,
 ) => {
   // A line a nest plays slower or faster is written at that rate, which the mix resamples, as an
   // clip's sound is; one placed from partway through starts that far into its take.
@@ -288,7 +308,8 @@ const heardOf = (
   const left = Math.max(0, (take.channels[0]?.length ?? 0) - into)
   // Written at `rate`, each output sample is one of the take's: what's left of it is as many.
   const available = Math.floor((left * rate) / (own * speed))
-  const first = Math.max(0, Math.ceil(line.start.flicks / perSample))
+  const startsOn = Math.ceil(line.start.flicks / perSample)
+  const first = beforeStart ? startsOn : Math.max(0, startsOn)
   // Where it's heard to: its end, or in the mix, stopped sooner, as far as its fade out rings.
   const out = seconds((ringing ? line.ringsTo : undefined) ?? line.end)
   const last = Math.min(
@@ -444,11 +465,12 @@ const say = (
   takes: ReadonlyMap<string, Uint8Array>,
   filmEnd: Moment.Moment,
   fps: Moment.FrameRate,
+  fed = false,
 ): Clip | undefined => {
   const wav = takes.get(line.take)
   const take = wav === undefined ? undefined : read(wav)
   if (take === undefined || unheard(line)) return undefined
-  const heard = heardOf(line, take, filmEnd, fps, true)
+  const heard = heardOf(line, take, filmEnd, fps, true, fed)
   if (heard === undefined) return undefined
   const { rate, perSample, first, last, lead, sampleAt } = heard
   const edges = fadesOf(line.fadeIn, line.fadeOut, line.origin ?? line.start, fadesBy(line, filmEnd))

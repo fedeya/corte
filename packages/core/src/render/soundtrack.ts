@@ -84,6 +84,11 @@ export interface Stage {
  */
 export interface NestClip extends Stage {
   readonly placement: number
+  /**
+   * The seconds of the film the clip plays, from the moment it starts to where it's heard to: what
+   * the nest gives out before them was fed to it, and is heard only as what rings on into them.
+   */
+  readonly heard: { readonly from: number; readonly to: number }
 }
 
 /**
@@ -522,7 +527,16 @@ const throughNests = (sounds: ReadonlyArray<Going>): ReadonlyArray<Placed & { re
               const part = summed[index]
               return part === undefined ? [] : [{ ...part, at: first, channels }]
             })
-      for (const { role, clip, rest, at: from, channels } of together) {
+      for (const { role, clip, rest, at: placedAt, channels: uncut } of together) {
+        // What the nest gives out while the clip plays: what it was fed before only rings into it.
+        const [cutFrom, cutTo] = [Math.round(clip.heard.from * sampleRate), Math.round(clip.heard.to * sampleRate)]
+        const from = Math.max(placedAt, cutFrom)
+        const count = Math.max(0, Math.min(placedAt + longest(uncut), cutTo) - from)
+        if (count === 0) continue
+        const channels =
+          from === placedAt && count === longest(uncut)
+            ? uncut
+            : uncut.map((samples) => samples.slice(from - placedAt, from - placedAt + count))
         const masterStrip = clip.masterStrip === undefined ? undefined : { ...clip.masterStrip, inserts: [] }
         next.push({
           at: from,

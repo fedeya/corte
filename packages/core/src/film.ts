@@ -1260,6 +1260,7 @@ const settle = Effect.fnUntraced(function* (recorder: Recorder) {
     ...nested.sounds,
   ]
   const lines = [...recorder.lines.map((line) => ({ ...line, end: line.end ?? line.start })), ...nested.lines]
+  const fed = nested.fed.sounds.length + nested.fed.lines.length === 0 ? {} : { fed: nested.fed }
   // An overlay is on until it's taken off or the film ends, whichever is first; one on for no time
   // is never seen, and warned of.
   const overlays = recorder.overlays.map(({ end: stopped, ...overlay }) => ({
@@ -1339,6 +1340,7 @@ const settle = Effect.fnUntraced(function* (recorder: Recorder) {
     tempo: recorder.tempo,
     changes,
     problems,
+    ...fed,
   }
   return timing
 })

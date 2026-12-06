@@ -608,3 +608,46 @@ describe("a nest's master insert after a role's", () => {
     }),
   )
 })
+
+describe("a nest played from partway", () => {
+  it.effect("rings on with what its inserts left of what played before its clip", () =>
+    Effect.gen(function* () {
+      const blip = Sound.synth("blip", { length: "1 second", render: (t) => 0.1 * Math.sin(2 * Math.PI * 440 * t) })
+      const program = Effect.gen(function* () {
+        yield* Sound.play(blip)
+        yield* Mix.insertScoped("effects", Mix.echo({ delay: "0.5 seconds", decay: 0.5 }))
+      })
+      const prepared = yield* Composition.prepare(
+        Film.composition({
+          video,
+          timeline: () =>
+            Effect.gen(function* () {
+              const inner = yield* Film.nest(
+                "inner",
+                Film.shot(Black, Effect.andThen(program, Effect.sleep("4 seconds"))),
+                { size: { width: 20, height: 20 } },
+              )
+              yield* Film.shot(
+                Black,
+                Effect.gen(function* () {
+                  const clip = yield* Footage.play(inner, { from: "1 second" })
+                  yield* Film.until(clip.end)
+                }),
+              )
+            }),
+        }),
+        undefined,
+      ).pipe(Effect.provide(services))
+      const layout = prepared.layout ?? (yield* Effect.die("no layout"))
+      // The blip itself isn't heard: it's over before the clip starts.
+      expect(layout.timing.sounds).toEqual([])
+      const audio = mix({ ...soundtrack(layout, prepared.video.fps), video: prepared.video })
+      const peak = (from: number, to: number) =>
+        (audio[0] ?? new Float32Array(0))
+          .slice(Math.round(from * sampleRate), Math.round(to * sampleRate))
+          .reduce((loudest, sample) => Math.max(loudest, Math.abs(sample)), 0)
+      // Its echoes, from the nest's second 1 on, are the film's from 0.
+      expect(peak(0.05, 0.45)).toBeGreaterThan(0.01)
+    }),
+  )
+})
