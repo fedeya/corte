@@ -33,18 +33,32 @@ import { Boards, Curtains, type Line, Sheet, Spotlight, strokes, Typewriter } fr
  * down onto it.
  */
 const stagingOf = (f: Format) =>
-  per(f, {
+  per<{
+    readonly clac: Spot
+    readonly machine: Spot
+    readonly machineInFront: boolean
+    /** When the film cuts in close on the frame Clac shows, if it does. */
+    readonly insert?: { readonly from: number; readonly to: number }
+  }>(f, {
     wide: {
       clac: { x: 500, ground: f.floor, size: 1 },
       machine: { x: 1080, ground: f.floor, size: 1 },
       machineInFront: false,
     },
+    // On a phone the frame is a few pixels across from where Clac stands: the film cuts in on it,
+    // as a silent picture cut to an insert of a letter, and back before the machine types.
     tall: {
       clac: { x: 250, ground: f.floor, size: 1 },
       machine: { x: 770, ground: f.front, size: 1.2 },
       machineInFront: true,
+      insert: { from: 0.9, to: 2.4 },
     },
   })
+interface Spot {
+  readonly x: number
+  readonly ground: number
+  readonly size: number
+}
 type Staging = ReturnType<typeof stagingOf>
 
 const lines: ReadonlyArray<Line> = [
@@ -93,7 +107,23 @@ const Evidence = (h: Video.H, x: number, ground: number, tall: number, squash: n
     )
 }
 
+/**
+ * Close on the frame Clac shows: its inside, as wide as most of the picture, in the middle of it, the
+ * gloves at its corners. The camera creeps in while it holds.
+ */
+const Insert = (h: Video.H, f: Format, t: number, from: number, to: number) => {
+  const scale = ((f.width * 0.66) / openingBox.width) * (1 + 0.05 * ramp(t, from, to))
+  const tall = showSize.height * scale
+  // The drawing placed so the frame's inside is in the middle of the picture.
+  const x = f.width / 2 - (openingBox.x + openingBox.width / 2 - showSize.width / 2) * scale
+  const ground = f.height * 0.46 + (showSize.height - (openingBox.y + openingBox.height / 2)) * scale
+  return h.group(Stage(h, f, false), Crowned(h, "clac-show", x, ground, tall), Evidence(h, x, ground, tall, 1))
+}
+
 const Stage3 = (h: Video.H, f: Format, at: Staging, t: number, frame: number) => {
+  if (at.insert !== undefined && during(t, at.insert.from, at.insert.to)) {
+    return Insert(h, f, t, at.insert.from, at.insert.to)
+  }
   const { clac: c, machine: m } = at
   /** Over the machine, where Clac lands to clap the sheet. */
   const overX = m.x - 90 * m.size
@@ -182,7 +212,7 @@ export const sees = (f: Format) => {
 
 /** The film's sounds, each at its second: the page plays each as the scroll passes it. */
 export const sounds: ReadonlyArray<Cue> = [
-  { at: 0.5, sound: foley.tock, gain: 0.5 },
+  { at: 0.5, sound: foley.tock, gain: 1.4 },
   ...strokes(lines).map((at) => ({ at, sound: key, gain: 0.6 })),
   { at: snapAt - 0.3, sound: foley.slideUp, gain: 0.6 },
   { at: snapAt, sound: foley.clap, gain: 1.0 },

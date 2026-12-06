@@ -140,8 +140,9 @@ const Title = (h: Video.H, f: Format, enter: number) => {
 
 /** The film's sounds, each at its second: the page plays each as the scroll passes it. */
 export const sounds: ReadonlyArray<Cue> = [
-  ...[0, 1, 2, 3, 4].map((n) => ({ at: n * beat, sound: Foley.click(), gain: 0.8 })),
-  { at: steal, sound: Foley.click(), gain: 0.8 },
+  // The leader's clicks are short: loud enough to be heard over the band the page plays.
+  ...[0, 1, 2, 3, 4].map((n) => ({ at: n * beat, sound: Foley.click(), gain: 3 })),
+  { at: steal, sound: Foley.click(), gain: 3 },
   { at: steal + beat, sound: foley.tock, gain: 0.9 },
   { at: steal + 1.25 * beat, sound: foley.slideUp, gain: 0.7 },
   // Whoever took the 3 snickers, off screen: the first anyone hears of it.
