@@ -8,6 +8,7 @@ import type * as Scope from "effect/Scope"
 import type * as ChildProcessSpawner from "effect/process/ChildProcessSpawner"
 import * as Css from "./internal/color.ts"
 import { Gpu, GpuError } from "./internal/gpu.ts"
+import * as SourceThreads from "./internal/source-threads.ts"
 import { SpaceError } from "./internal/space-errors.ts"
 import type * as Scene from "./scene.ts"
 
@@ -257,7 +258,11 @@ export type Error<S extends Any> = S extends Source<never, infer _R, infer E> ? 
 export type Platform = FileSystem.FileSystem | Path.Path | ChildProcessSpawner.ChildProcessSpawner
 
 /**
- * How a source draws a frame: a pure function of the canvas, its params and its inputs.
+ * How a source draws a frame: a pure function of the canvas, its params and its inputs. `corte
+ * render` may run it on threads of its own, each of which loads the film's module again, so it
+ * reads nothing else: a value the module makes as it loads, such as a seed from `Math.random()`,
+ * or one the film changes later is another on each thread. Take randomness from
+ * `Animation.random(seed, ...keys)`, with the seed in the params.
  *
  * @category sources
  */
@@ -269,6 +274,11 @@ const toJson = Schema.decodeUnknownSync(Schema.Json)
  * A source named `name`, whose params `params` decodes, drawn into a canvas as many pixels across
  * as the frame shows it. Drawing must be a pure function of the canvas and the params, so the same
  * frame draws the same on every render: give it the frame number as a param for pixels that move.
+ * When a source given `draw` takes a while, `corte render` draws it on threads of its own, as
+ * many as the frames it draws at once, each of which loads the film's module again: so `draw`
+ * reads only the canvas, the params and the inputs. `corte render --json` counts the frames each
+ * source drew there, in `sourcesOnThreads`. A source given `prepare`, or made twice under its name,
+ * draws on the render's own thread.
  * A source that needs files, such as models, reads them in `prepare`, once a preparation, and
  * returns its `draw`; it may run processes, as FFmpeg decodes images, and fail with errors of its
  * own, which loading the composition's assets fails with unchanged. It may need a service of the
@@ -380,25 +390,37 @@ export function source<S extends Schema.Codec<unknown, unknown>, E, R>(
   const encode = Schema.encodeSync(options.params)
   const decode = Schema.decodeUnknownEffect(options.params)
   const failed = sourceError(name)
-  const ready: Effect.Effect<Draw<S["Type"]>, E, R> = "draw" in options ? Effect.succeed(options.draw) : options.prepare
-  return {
-    name,
-    with: (value) => ({ source: name, params: toJson(encode(options.params.make(value))) }),
-    prepare: ready.pipe(
-      Effect.map((draw): Drawer => ({
-        fill: (canvas, input, inputs = new Map()) =>
-          decode(input).pipe(
-            Effect.mapError(({ message }) => failed(new InvalidParamsError({ issue: message }))),
-            Effect.flatMap((value) =>
-              Effect.try({
-                try: () => draw(canvas, value, inputs),
-                catch: (cause) => failed(new DrawFailedError({ cause })),
-              }),
-            ),
-          ),
-      })),
-    ),
+  const filling =
+    (draw: Draw<S["Type"]>) =>
+    (canvas: Canvas, input: unknown, inputs: Inputs): Effect.Effect<void, SourceError> =>
+      decode(input).pipe(
+        Effect.mapError(({ message }) => failed(new InvalidParamsError({ issue: message }))),
+        Effect.flatMap((value) =>
+          Effect.try({
+            try: () => draw(canvas, value, inputs),
+            catch: (cause) => failed(new DrawFailedError({ cause })),
+          }),
+        ),
+      )
+  const drawer = (draw: Draw<S["Type"]>): Drawer => {
+    const fill = filling(draw)
+    return { fill: (canvas, input, inputs = new Map()) => fill(canvas, input, inputs) }
   }
+  const prepare: Source<S["~type.make.in"], R, E>["prepare"] =
+    "draw" in options
+      ? Effect.gen(function* () {
+          // Drawing needs only the params, so a render's threads can draw it, each from the film's
+          // module, when this is the only source of its name the module made and it's slow enough.
+          const here = drawer(options.draw)
+          const threads = yield* SourceThreads.Threads
+          if (threads === undefined || SourceThreads.find(name) !== listed) {
+            return here
+          }
+          return SourceThreads.spread(threads, name, here)
+        })
+      : options.prepare.pipe(Effect.map(drawer))
+  const listed = "draw" in options ? SourceThreads.list(name, { draw: filling(options.draw) }) : undefined
+  return { name, with: (value) => ({ source: name, params: toJson(encode(options.params.make(value))) }), prepare }
 }
 
 // Shaders: sources whose drawing is a fragment shader in WGSL, run on the GPU. Their params are a

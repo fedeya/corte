@@ -575,6 +575,17 @@ it.effect.skipIf(!skiaBuild)("draws layers on Skia as resvg does", () =>
     }
     // Each frame lets go of its layers' pixels once it's drawn; drawing on still works after many.
     for (let round = 0; round < 3; round++) yield* canvas.png(frame(pixelated(1 / 4, disc)))
+    // Frames of many sizes, at once and one after another, as crops are: a size let go of draws
+    // as it did when drawn again.
+    const sized = (width: number) =>
+      Scene.Frame({
+        width,
+        height: 40,
+        root: Scene.Group({ children: [black, { ...disc, at: { x: 20, y: 20 }, width: 30, height: 30 }] }),
+      })
+    const first = yield* canvas.rgba(sized(40))
+    yield* Effect.forEach([41, 42, 43, 44, 45, 46, 47], (width) => canvas.rgba(sized(width)), { concurrency: 4 })
+    expect(difference(yield* canvas.rgba(sized(40)), first)).toBe(0)
   }).pipe(Effect.scoped, Effect.provide(services)),
 )
 

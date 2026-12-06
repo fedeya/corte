@@ -8,6 +8,7 @@ import * as Schedule from "effect/Schedule"
 import * as Schema from "effect/Schema"
 import * as Scope from "effect/Scope"
 import * as Stdio from "effect/Stdio"
+import * as Measure from "../measure.ts"
 import type * as Shown from "./shown.ts"
 import * as Screen from "./screen.ts"
 import { Terminal } from "./terminal.ts"
@@ -46,6 +47,12 @@ export const detect = Effect.gen(function* () {
 })
 
 const memory = Effect.sync(() => process.memoryUsage().rss / 1024 / 1024)
+
+/** The CPU this process has used, every thread's, in milliseconds. */
+export const cpuTime = Effect.sync(() => {
+  const { user, system } = process.cpuUsage()
+  return (user + system) / 1000
+})
 
 /** Shows `shows` at the foot of the terminal while `body` runs. */
 const showing = <A, E, R>(shows: Shown.Shows, body: Effect.Effect<A, E, R>) =>
@@ -114,11 +121,25 @@ export interface Monitor {
     readonly color?: Screen.Rgb | undefined
     readonly sceneMs?: number | undefined
     readonly rasterMs?: number | undefined
+    /**
+     * How long its process waited for it, the CPU it used meanwhile and the memory it held, when a
+     * part measured them itself.
+     */
+    readonly waitMs?: number | undefined
+    readonly cpuMs?: number | undefined
+    readonly rssMiB?: number | undefined
+    /** What drawing it was made of, as the spans round its parts measured it. */
+    readonly parts?: ReadonlyArray<Measure.Part> | undefined
   }) => Effect.Effect<void>
   /** A picture of a frame a process drew, without counting it: what a part sends now and then. */
   readonly picture: (lane: number, picture: Screen.Picture) => Effect.Effect<void>
   /** What it's doing besides drawing frames, or `undefined` once it's drawing them again. */
   readonly phase: (text: string | undefined) => Effect.Effect<void>
+  /**
+   * Frames start coming now: what came before, such as mixing the soundtrack, isn't a frame's
+   * wait or CPU.
+   */
+  readonly begin: Effect.Effect<void>
 }
 
 // How small a picture a part sends its parent, and how often.
@@ -168,15 +189,24 @@ export const watch = <A, E, R>(plan: Plan, body: (monitor: Monitor) => Effect.Ef
   Effect.gen(function* () {
     const { mode } = yield* detect
     const startedAt = yield* Clock.currentTimeMillis
+    const startedCpu = yield* cpuTime
     const render: Screen.Render = {
       ...plan,
-      lanes: plan.shares.map((share) => ({ ...share, done: 0, head: share.from, picture: undefined })),
+      lanes: plan.shares.map((share) => ({
+        ...share,
+        done: 0,
+        head: share.from,
+        picture: undefined,
+        lastAt: startedAt,
+        lastCpuMs: startedCpu,
+      })),
       colors: new Int32Array(plan.count).fill(-1),
       startedAt,
       stamps: [],
       speeds: [],
       sceneMs: 0,
       rasterMs: 0,
+      spent: Screen.unspent(plan.count),
       phase: undefined,
       memory: 0,
     }
@@ -215,6 +245,22 @@ export const watch = <A, E, R>(plan: Plan, body: (monitor: Monitor) => Effect.Ef
         if (frame.picture !== undefined) lane.picture = frame.picture
         render.sceneMs += frame.sceneMs ?? 0
         render.rasterMs += frame.rasterMs ?? 0
+        // What this frame cost: its work, and the wait for it since its process's last one, with
+        // the CPU the process used meanwhile and the memory it holds now.
+        const waitMs = frame.waitMs ?? Math.max(0, now - lane.lastAt)
+        lane.lastAt = now
+        const cpuNow = frame.cpuMs === undefined ? yield* cpuTime : lane.lastCpuMs
+        const cpuMs = frame.cpuMs ?? Math.max(0, cpuNow - lane.lastCpuMs)
+        lane.lastCpuMs = cpuNow
+        const rssMiB = frame.rssMiB ?? (yield* memory)
+        if (frame.index >= 0 && frame.index < render.count) {
+          render.spent.sceneMs[frame.index] = frame.sceneMs ?? 0
+          render.spent.rasterMs[frame.index] = frame.rasterMs ?? 0
+          render.spent.waitMs[frame.index] = waitMs
+          render.spent.cpuMs[frame.index] = cpuMs
+          render.spent.rssMiB[frame.index] = rssMiB
+          render.spent.parts[frame.index] = frame.parts
+        }
         render.stamps.push(now)
         if (render.stamps.length > 240) render.stamps.splice(0, render.stamps.length - 240)
         if (mode === "part") {
@@ -231,6 +277,10 @@ export const watch = <A, E, R>(plan: Plan, body: (monitor: Monitor) => Effect.Ef
               color: color ?? -1,
               sceneMs: frame.sceneMs ?? 0,
               rasterMs: frame.rasterMs ?? 0,
+              waitMs,
+              cpuMs,
+              rssMiB,
+              parts: frame.parts ?? [],
             }),
           )
         } else if (mode === "lines") {
@@ -253,7 +303,15 @@ export const watch = <A, E, R>(plan: Plan, body: (monitor: Monitor) => Effect.Ef
         if (mode === "lines" && text !== undefined) yield* Console.error(text.charAt(0).toUpperCase() + text.slice(1))
         else yield* show(true)
       })
-    const monitor: Monitor = { mode, render, drawn, picture, phase }
+    const begin = Effect.gen(function* () {
+      const now = yield* Clock.currentTimeMillis
+      const cpuNow = yield* cpuTime
+      for (const lane of render.lanes) {
+        lane.lastAt = now
+        lane.lastCpuMs = cpuNow
+      }
+    })
+    const monitor: Monitor = { mode, render, drawn, picture, phase, begin }
     if (terminal === undefined) return { result: yield* body(monitor), render }
     // Now and then, the speed and the memory, for the sparkline and the numbers.
     const sample = Effect.gen(function* () {
@@ -293,6 +351,13 @@ const PartFrame = Schema.TaggedStruct("Frame", {
   color: Schema.Int,
   sceneMs: Schema.Finite,
   rasterMs: Schema.Finite,
+  /** How long the part waited for it, from its last frame or from when it started drawing. */
+  waitMs: Schema.Finite,
+  /** The CPU the part used in that wait, every thread's, and the memory it held when it came. */
+  cpuMs: Schema.Finite,
+  rssMiB: Schema.Finite,
+  /** What drawing it was made of. */
+  parts: Schema.Array(Measure.Part),
 })
 
 /** A small picture of a frame a part drew, opaque RGBA, in Base64 on the wire. */

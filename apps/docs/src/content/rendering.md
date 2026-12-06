@@ -10,18 +10,19 @@ order: 7
 |---|---|
 | `corte preview` | Serves a live preview that redraws when you save |
 | `corte render` | Renders the film, or one `--scene`, to MP4, MOV, WebM or GIF |
-| `corte frame` | Renders one frame to PNG, or with `--focus Hand` the part round a view, wherever it moved, scaled up; `--json` says where each view landed. The output's extension picks the format: `.png`, `.jpg` or `.webp`, with `--quality` for the last two |
+| `corte frame` | Renders one frame to PNG, or with `--focus Hand` the part round a view, wherever it moved, scaled up; `--json` says where each view landed, and `--measure` what the frame takes to build and draw alone, and its parts. The output's extension picks the format: `.png`, `.jpg` or `.webp`, with `--quality` for the last two |
 | `corte strip` | Lays chosen `--frames` out as one contact sheet, a PNG, JPEG or WebP by its extension |
 | `corte timeline` | Lists shots, sounds and lines with their frames, and warns of likely mistakes |
 | `corte inspect` | Prints the scene IR of one frame |
 | `corte snapshot` | `save` approves frames, kept by their shot and their frame in it; `check` draws only those and says which changed, with a picture of each change, and which are missing; `forget` drops a cut shot's |
 | `corte motion` | Follows `--view Ball` over a run of frames: its path, speed, entrances, exits and jumps, a cut told apart from a jump; `--output` draws the paths over a frame |
+| `corte find` | Finds what is where, and when, in a video or a picture: where `--text` shows and when a `--region` changes, at the frames' own times; through a film, `--footage Screen`, on the frames that show it, checked as they're drawn, so what the film draws over it hides it |
 | `corte check` | Builds every frame without drawing it, and reports what's wrong (see below) |
 | `corte captions` | Writes the captions as SRT or VTT |
 | `corte listen` | Measures the mix: loudness, how far each voice stands over the music, and what a speech recognizer hears |
 | `corte generate image` | Asks an image generator for a picture, cut to the size you need and credited |
 | `corte doctor` | Says what this machine can do with corte, and how to install what's missing |
-| `corte install` | Downloads speech models (`speech`), the speech recognizer (`hearing`), or adds corte's skill for coding agents (`skill`) |
+| `corte install` | Downloads speech models (`speech`), the speech recognizer (`hearing`), the text readers `corte find --text` uses (`reading`, the accurate one or the fast one), or adds corte's skill for coding agents (`skill`) |
 
 Every command takes `--json` and then prints one JSON object on stdout: `ok` and what it made, or `ok: false` with a `code`, a `message` and, when there is one, `next`, a command that fixes the problem. Progress goes to stderr. That's how an agent or a script reads corte's output.
 
@@ -41,7 +42,30 @@ It also warns of what a group places past its box or holds past its room, of tex
 
 `render` draws one frame per core at a time; `--concurrency` changes that. The output is the same either way.
 
-Views and pixel sources written in TypeScript run on one thread per process. When they're the bottleneck, `--processes 4` splits the frames among four processes and joins the parts without re-encoding. A GIF always renders in one process, since its palette comes from every frame.
+Each render says where its time went. At a terminal, its card has a row for each shot, with how fast its frames came, a bar of what one cost to build (magenta) and to rasterize (cyan) and how many cores it kept busy, then the slowest frames, the CPU and the memory. Under `--json`, `scenes` gives each shot's `frames`, `fps`, `sceneMsPerFrame` and `rasterMsPerFrame`, `coresBusy` and `rssMiB`, and `slowestFrames` the costliest frames, each with its `frame` and `scene`, for `corte frame --at` to look at; `cpuSeconds`, `coresBusy` of `cores` and `peakRssMiB` describe the whole render:
+
+```json
+{
+  "cpuSeconds": 73.398,
+  "cores": 18,
+  "coresBusy": 1.1,
+  "peakRssMiB": 1797.5,
+  "scenes": [
+    { "name": "Fractal", "startFrame": 2733, "frames": 90, "seconds": 61.419, "fps": 1.47, "sceneSeconds": 0.116, "rasterSeconds": 188.084, "sceneMsPerFrame": 1.3, "rasterMsPerFrame": 2089.8, "cpuSeconds": 67.389, "coresBusy": 1.1, "rssMiB": 1765 }
+  ],
+  "slowestFrames": [{ "frame": 2812, "scene": "Fractal", "sceneMs": 1.2, "rasterMs": 3894.1 }]
+}
+```
+
+Each shot's `parts` say what drawing a frame was made of, in milliseconds a frame: each `source` by name (3D and shaders included), a layer's `filters`, `footage` decoded, the `svg` written for the rasterizer and the `raster` itself. `parts` and `prepareParts` at the top add up the render's and what preparing was made of (modules, fonts, videos, sounds, sources made ready, the timeline, voices). Each of the slowest frames has its `parts` too, and its `contents`: what it draws, counted, from nodes to blurs, masks, layers and sources.
+
+Each scene also says what its frames weigh in the written file, `bitrateKbps` and `bytes`, read back with ffprobe (not for a WebM, whose alpha ffprobe can't weigh): grain, noise and fast detail take many more bits than a still title, so when the file is too big, or a platform's bitrate cap would blur it, it names the shot to calm.
+
+Once the frames are drawn, the slowest shot's slowest frame is drawn again alone, warm, and `slowestFrameAlone` says what it takes without the wait of a render. `findings` says what the measures show, each with a `code`, a `message` and the command to run `next`: a shot that waits on one thread (`one_thread`, with the command that renders it in processes), the slowest frame alone (`slow_frame`), memory that keeps growing (`memory_grows`) and a long prepare (`preparing`). `corte frame --at 2811 --measure` measures one frame the same way, to compare it before and after a change.
+
+A frame's costs are how long each part took it, waiting included while other frames are in flight, so they add up to more than the render took; compare them with each other. A slow shot with about one core busy waits on one thread, such as a pixel source drawn in TypeScript, which `--processes` speeds up. With `--processes`, a shot's `fps` and `coresBusy` are one process's, and the totals are the processes' added up.
+
+A pixel source given `draw` that takes a while is drawn on threads of its own, one for each frame drawn at once; `--json` counts its frames there in `sourcesOnThreads`. Views, and sources given `prepare`, run on one thread per process. When they're the bottleneck, `--processes 4` splits the frames among four processes and joins the parts without re-encoding. A GIF always renders in one process, since its palette comes from every frame.
 
 ```sh
 corte render Film.ts --output film.mp4 --backend skia-cpu --processes 4

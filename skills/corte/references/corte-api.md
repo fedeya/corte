@@ -376,7 +376,7 @@ yield* Sound.loop(rain, { gain: 0.3 })                      // until its shot en
 const line = yield* Narrator.say("And the payoff.")         // { start, end }: a mark for the picture
 ```
 
-- **`Sound.play(sound, { sync, offset, trimStart, gain, filters })`** starts a sound where the
+- **`Sound.play(sound, { sync, offset, trimStart, rate, role, gain, pan, fadeIn, fadeOut, filters })`** starts a sound where the
   timeline is and goes on at once; it returns `{ start, end, at(point), stop, ended, heard(point) }`. `sync` is the
   point that plays now: its `start` by default, its `end`, or one it names (`Foley.whoosh`'s
   `"peak"`), so a whoosh played at the start of a shot with `sync: "peak"` peaks on the cut: it's
@@ -385,8 +385,22 @@ const line = yield* Narrator.say("And the payoff.")         // { start, end }: a
   from its chorus. **A sound isn't cut at its shot's end**: a whoosh across a cut, a sound that
   leads the next shot in (a J-cut) or trails one out (an L-cut), a reverb tail, a riser into the
   next shot need nothing but the moment they start.
-- **`Sound.loop(sound, { gain, filters })`** repeats until its Scope closes: its shot's, or the
-  film's when it starts outside every shot, as a score's bed does.
+- **`Sound.loop(sound, { role, rate, gain, pan, fadeIn, fadeOut, filters })`** repeats until its Scope
+  closes: its shot's, or the film's when it starts outside every shot, as a score's bed does.
+- **A placement's place in the mix**, the same on `Sound.play`, `Sound.loop`, `Footage.play` and
+  `say`: `gain` (1 as it is, 0 none), `pan` (-1 left, 1 right, 0 the middle), `fadeIn` and
+  `fadeOut` (`"0.5 seconds"` or `{ over, easing }`, before its filters, so a tail rings out), and
+  `filters`. `gain` and `pan` may be **envelopes**, points `[at, value, easing?]` counted from
+  where it starts, held before the first and after the last, a gain moving in decibels. Put a
+  point **at a point by name** rather than a Duration when it belongs to the sound: `"start"`,
+  `"end"`, or one the sound names, as a whoosh's `"peak"`; a line's and a clip's `"start"` and
+  `"end"`. Then a longer sound, another `rate` or a line's new take keeps it on the sound: a car
+  going by is `pan: [["start", -1], ["end", 1, "easeInOut"]]`. A Duration is words,
+  `"1 second"`: a bare number doesn't compile. A sound stopped early, or a loop whose Scope
+  closes, fades out from the stop over `fadeOut`, ringing past it; a fade out ends by the film's
+  end at the latest, so a score playing to the end is heard fading. `rate` plays a sound faster or
+  slower, pitch following; `trimStart` and its points count in its own time. `role` sends it out
+  as another role than its own.
 - **`Foley`, corte's catalog of sound effects**, synthesized, nothing to license, each a function
   of its options: the hits and clicks `Foley.impact()`, `chop`, `clack`, `click`, `snip`, `pop`,
   `shing`, `zap`, `powerDown`, each with a `rate`, as a tape's (2 an octave up and half as long), and
@@ -427,7 +441,7 @@ const line = yield* Narrator.say("And the payoff.")         // { start, end }: a
   The film casts each once, in `Composition.provide`:
   `Narrator.toLayer(Speech.model("kokoro", { voice: "bm_george", speed: 0.95 }))`. A voice that
   isn't cast stays in the film's type, and `Composition.entry` doesn't compile.
-  `Narrator.say(text, { wait, speed, gain, caption, filters })` waits until the line is said and
+  `Narrator.say(text, { wait, speed, caption, gain, pan, fadeIn, fadeOut, filters })` waits until the line is said and
   returns `{ start, end, stop, ended }`; with `wait: false` it goes on at once. Keep `{ start, end }` for
   a view's props (a Schema of two `Moment.Moment`s): `stop` isn't data.
 - **Placed, and where it ended.** A line's or a sound's `start`, `end` and points are where it was
@@ -513,10 +527,11 @@ yield* Film.shot(Screen, Effect.gen(function* () {
   milliseconds.
 - **`clip.at("15.2 seconds")`** is the film's moment the video's 15.2 s is placed at: wait for it
   (`yield* Film.until(clip.at(...))`) to time a callout to what happens in the recording, and a
-  changed trim or rate keeps it there.
+  changed trim or rate keeps it there. `corte find screen.mp4 --text "Allow once"` gives that time.
 - **`rate`** from 0.1 to 10: its sound goes as fast and its **pitch follows** (an octave up at 2),
   as a tape's does; mute it with `gain: 0` if that's not wanted.
-- **`gain`, `role`, `filters`** for its sound, as `Sound.play`'s; effects by default. A video
+- **`role`, `gain`, `pan`, `fadeIn`, `fadeOut`, `filters`** for its sound, as `Sound.play`'s;
+  effects by default. A nest's clip plays its sounds and lines through its own, after theirs. A video
   without sound plays silent: `(yield* Assets.info(Demo)).sound` says whether it has one.
 - **It lasts for its Scope:** a shot that ends before the clip cuts its sound there too. `stop`
   cuts its sound and ends `ended`; `start` and `end` stay where it was placed, so a view drawn from
@@ -542,8 +557,11 @@ yield* Film.shot(Screen, Effect.gen(function* () {
   leaves its film takes the film as a prefix, as Effect UI's `"notes/SaveNote"` does:
   `Space.source("cubo/World", …)`. Declare it in `assets.sources`, show it with
   `h.pixels.source(Source.with(params)).geometry({ width: "fill", height: "fill" }).style({ resolution, sampling })`. `draw`
-  must be pure; pass the frame (or seconds) as a param for pixels that move. `prepare` instead of
-  `draw` reads files once a preparation, and may read a service of the film's own (the
+  must be pure; pass the frame (or seconds) as a param for pixels that move. A slow `draw` runs on
+  `corte render`'s threads, each loading the film's file again, so it reads only its canvas, params
+  and inputs (a seed picked at load with `Math.random()` differs per thread: use
+  `Animation.random(seed, …keys)` with the seed as a param); `--json` counts its frames there in
+  `sourcesOnThreads`. `prepare` instead of `draw` (drawn on the render's own thread) reads files once a preparation, and may read a service of the film's own (the
   composition then needs it, for `Composition.provide`) or hold a resource with
   `Effect.acquireRelease` until the preparation closes. `resolution` (a share of the pixels, such as 0.5) makes a costly
   source affordable while you iterate, and `sampling: "pixelated"` keeps its pixels square.
@@ -807,12 +825,15 @@ Run it as `bunx corte <command>` in a project (`bun run corte <command>` inside 
 | `corte snapshot check Film.ts [--tolerance 0.001] [--diffs out/snapshots/Film] [--json]` | Draws only the approved frames, each at its frame in its shot wherever the shot is now, and answers `counts` and `samples`, each `unchanged`, `changed` (`difference`: `pixels`, the share that differ by more than 2 of 255; `mean`; `max`; `box`, round the change; and `diff`, a picture of approved, now and the change in red), `missing` (`reason`: `shot_gone`, `past_shot_end`, `past_film_end` or `picture_gone`) or `incomparable` (`differs`: size, fps, backend or input). Fails with `snapshot_mismatch` unless every one is unchanged |
 | `corte snapshot forget Film.ts [--scene Hook] [--frames 0,30]` | Forget a shot's approved frames, all or those frames of it, or without `--scene` those of a film without named shots: for what was cut or shortened on purpose. A save that fails on any frame writes nothing |
 | `corte motion Film.ts --view Ball,Kite [--scene Hook] [--range 1s:3s] [--every 1] [--output out/paths.png] [--json]` | How views move over a run of frames, from where each frame places them, transforms included, and no pixels: per view its `paths`, one an instance seen sample after sample within a shot, each sample's `box`, `center`, `onFrame` and `speed` (px/s), and `events`: `enters` and `exits` (`nowhere`, drawn or not, or `offFrame`) and `jump`, a step, or two in a row, at least six times the longer of the steps either side, so a thing gone for one frame and back is two and an ease, however fast, is none, with `from`, `to`, `pixels` and `around`, that longer step. `cuts` lists where each shot starts, exact however sparse the samples; a cut ends every path rather than jump. With `--every n` an event's `within` gives the frames it happened in and `warnings` says what sparse samples can't see; a path of one step claims no jump. `--output` draws the paths over the run's first frame, jumps in red. A name no frame draws fails with `motion_error` and the views it does draw |
+| `corte find screen.mp4 [--text "Allow once"] [--reader pp-ocrv6-tiny] [--changes] [--region 0,0,470,1040] [--json]` | What a video or a picture shows, and when, in its own time and pixels: `frames`, `rate` (`header`, what its header says; `frames`, the rate its frames came at; `steady`), `changes`, each run of changed frames with `start` and `end` (seconds, each frame's own time from the file's start, what `clip.at` and `from` take), `frames`, `share` of the region, `box` and `brightness` before and after; and `text.occurrences`, each place the words show, case, accents and spacing aside, with `line`, all that was read on it, `start`, `end`, `frames`, `box` (the words', not the line's) and `confidence`. Text is read by a PP-OCRv6 reader, in 50 languages, the same on every machine, after `corte install reading`: `pp-ocrv6-medium`, the recommended and most accurate, about 1 s a 1280×720 frame, or `pp-ocrv6-tiny`, three times as fast and misses more of small or compressed text. It reads with the recommended one when it's installed, or `--reader`'s; `text.reader` says which. Without one, `--text` fails with `reader_missing_error` and the command to install it. `warnings` when its header's rate isn't its frames', or its frames came unevenly: then a frame's time is its own, never its number over a rate |
+| `corte find Film.ts --footage Screen [--text ...] [--changes] [--region ...] [--scene Hook] [--range 1s:3s] [--backend skia-cpu] [--json]` | The same, on the film's frames that draw the video `Screen`: each occurrence's film `frames` and `box` on the frame, as the film fits, moves and clips it, and each change's first film `frame` showing it and its `box`, with the video's own under `video`. Each is checked on the frames as the film draws them, a text read there and a change in their pixels, so what the film draws over the footage hides it; `frames.drawn` counts the frames drawn to check. Inside a texture a source draws, `texture` instead of a box. A video the film doesn't declare or never draws fails with `footage_not_shown_error` |
 | `corte check Film.ts [--safe-area 0.05] [--json]` | Builds and lays out every frame, as a render does, without drawing it, and names each font, image, video or source a frame draws that the assets don't declare, with the frames it's on, each frame that fails to build, and each node resvg couldn't draw. Run it before a render: the render stops at the first of them. Its `picture` findings: `layout_error` and `text_overflow` (errors: a layout that contradicts itself, and text that doesn't fit its box even at its `minFontSize`); `layout_overflow`, `text_cut`, `layout_ignored` and `aspect_lost` (warnings: what a group places past its box or holds past its room, text `maxLines` cut, a setting with no say where it is, an aspect its room couldn't keep); `text_off_frame`, `text_off_safe_area` and `text_off_texture` (warnings: text whose lines hold still past the frame's edge, the safe area's, or the edge of the `h.texture` a source draws it from; one moving across it, as an entrance, isn't reported); `text_missing_glyphs` (warning: characters the font has no glyph for, which draw as an empty box or nothing); `text_without_font` (error: text that names no font in a film that declares none). Each has its node, text, shot, frames, box and the box it should be within. Its `footage` findings, warnings: `footage_unseen` (a clip `Footage.play` placed is heard and no frame draws its video while it plays: the view never drew it with `h.video.clip`) and `footage_silent` (a clip's sound was stopped and its picture plays on without it in the same shot), each with its video, where its sound plays, its shot and frames. `--safe-area` takes one share for every edge, or four, top,right,bottom,left: `0.15,0.18,0.35,0.11` is what TikTok, Reels and Shorts leave clear at 9:16 |
 | `corte render Film.ts --output out/film.mp4 [--scene Hook] [--backend skia-cpu] [--processes 4]` | Export `.mp4` (H.264, no alpha), `.mov` (ProRes 4444, alpha), `.webm` (VP9, alpha) or `.gif` |
 | `corte captions Film.ts --output out/film.srt` | Subtitles as SRT or VTT |
 | `corte listen Film.ts [--scene Hook] [--json]` | Measure the mix: its loudness (LUFS) and true peak (dBTP), how far each voice line stands over what plays under it, and, after `corte install hearing`, the words a speech model hears in each line; with warnings for a buried or misheard line, a mix far from −14 LUFS, and a true peak over −1 |
 | `corte install speech [models]` | Download speech models once |
 | `corte install hearing` | Download the model `corte listen` hears the words of each line with |
+| `corte install reading [readers]` | Download the readers `corte find --text` reads the words on a recording with: asks which, or takes `pp-ocrv6-medium` (78 MB, recommended) or `pp-ocrv6-tiny` (6 MB); without a terminal, the recommended one |
 | `corte install skill [-s corte] [-a claude-code] [--global] [-y]` | Install corte's skills for coding agents: asks which skills, in this project or for every project, and for which agents (`npx skills`' names); without a terminal or with `-y`, both skills in the project for the agents found here |
 | `corte doctor [--json]` | What this machine can do: FFmpeg, the GPU (3D and shaders), voices, image generators, Blender, uv, and how to get what's missing |
 | `corte generate image "<prompt>" [--json]` | Make a picture with a generator on this machine (`tools.md`) |
@@ -823,7 +844,7 @@ own time, its shots as scenes: `corte timeline Film.ts --nest replay` lists them
 
 `--backend skia-cpu` (macOS ARM64) decodes images once and is faster on image-heavy films; it is
 also what the preview and strips use when passed. `--processes 4` renders a film whose frames are
-costly to build (sources of pixels, 3D) in four processes, each its share of the frames, joined
+costly to build (views, sources given `prepare`) in four processes, each its share of the frames, joined
 without encoding again. `--scene` renders one shot, its transition included, so scene renders
 joined with FFmpeg's concat demuxer and one soundtrack from `Movie.soundtrack` make the same film:
 see `project.md`.

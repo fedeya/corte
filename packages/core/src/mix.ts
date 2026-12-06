@@ -3,11 +3,13 @@ import * as Effect from "effect/Effect"
 import * as Option from "effect/Option"
 import { Filter, gainOf, now, refuse, type Role, Timeline } from "./internal/timeline.ts"
 
-// The mix over time: a role fades to a gain from now, as a DAW's automation lane, and the filters a
-// sound or a line goes through before it's mixed, as a channel strip's inserts. Chains of them made
+// The mix over time: a role fades to a gain from now, as a DAW's automation lane; where a sound, a
+// clip or a line is placed in it, its gain and pan moving or not; and the filters it goes through
+// before it's mixed, as a channel strip's inserts. Chains of them made
 // for a voice, a radio or a hall, are in `Futz`.
 
-export { Filter, Role } from "./internal/timeline.ts"
+export { Filter, type PlacementOptions, Role } from "./internal/timeline.ts"
+export type { Envelope, Fade, Level, Point } from "./internal/level.ts"
 
 // Built unchecked: the film checks every filter a sound or a line goes through, and fails with a
 // readable error naming it, where a Schema's `make` would throw.
@@ -119,6 +121,9 @@ export const tremolo = (options: { readonly frequency: number; readonly depth: n
  * Fades every sound of `role` to the gain `to`, from now, over `over`: at once without it. Inside
  * `Film.nest` it fades the nest's own sounds, in the nest's time, wherever the film plays it. A gain
  * below 0 or an `over` that isn't a finite Duration fails it with `Film.InvalidValueError`.
+ *
+ * Its gain moves in a straight line, where a placement's `gain` points and its fades move in
+ * decibels: halfway from 1 to 0 it's 0.5, about -6 dB, where a placement's is -30 dB.
  *
  * @category mixing
  */

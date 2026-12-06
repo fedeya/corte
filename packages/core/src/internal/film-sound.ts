@@ -3,11 +3,12 @@ import type * as Captions from "../captions.ts"
 import type * as Film from "../film.ts"
 import * as Moment from "../moment.ts"
 import * as Rate from "./rate.ts"
-import type { Clip } from "../render/soundtrack.ts"
+import type { Clip, Curve, Stage } from "../render/soundtrack.ts"
 import type * as Sound from "../sound.ts"
-import type { NestFade, Placed, Role, Spoken, Timing } from "./timeline.ts"
+import { fadeAt, gainRange, isSilent, panRange, type Resolved, type ResolvedFade, valueAt } from "./level.ts"
+import type { NestFade, Placed, Role, Spoken, Through, Timing } from "./timeline.ts"
 import * as Synth from "./synth.ts"
-import { mono16, pcm16, read } from "./wav.ts"
+import { read } from "./wav.ts"
 
 // What a film's timeline plays, as the mix takes it: every placement of a sound rendered on its own,
 // from the sample it starts on, with its gain and its role's fades in it. The mix sums them as clips,
@@ -60,19 +61,83 @@ const withNests = (
   return (flicks) => envelopes.reduce((product, nest) => product * nest(flicks), gain(flicks))
 }
 
+const seconds = (moment: Moment.Moment) => moment.flicks / Moment.flicksPerSecond
+
+/** A level at each second of the film, counted from `origin`: a number, or the curve it moves on. */
+const levelOf = (level: Resolved | undefined, origin: Moment.Moment, gain: boolean): number | Curve => {
+  if (level === undefined) return gain ? 1 : 0
+  if (typeof level === "number") return level
+  const value = valueAt(level, gain ? gainRange : panRange, gain)
+  const from = seconds(origin)
+  return (at) => value(at - from)
+}
+
+/**
+ * What a placement's fades leave of it at each second of the film: in from `start` over its fade in,
+ * out over its fade out to `out`, where that ends. Nothing when it has neither.
+ */
+const fadesOf = (
+  fadeIn: ResolvedFade | undefined,
+  fadeOut: ResolvedFade | undefined,
+  start: Moment.Moment,
+  out: number,
+): Curve | undefined => {
+  if (fadeIn === undefined && fadeOut === undefined) return undefined
+  const coming = fadeIn === undefined ? () => 1 : fadeAt(fadeIn)
+  const going = fadeOut === undefined ? () => 1 : fadeAt(fadeOut)
+  const from = seconds(start)
+  return (at) => coming(at - from) * going(out - at)
+}
+
+/** A nest's clip a sound or a line is heard through, as a stage of its way into the mix. */
+const stageOf = (outer: Through, filmEnd: Moment.Moment): Stage => {
+  const origin = outer.origin ?? outer.start
+  const out = fadesBy(outer, filmEnd)
+  return {
+    fade: fadesOf(outer.fadeIn, outer.fadeOut, origin, out),
+    filters: outer.filters,
+    gain: levelOf(outer.gain, origin, true),
+    pan: levelOf(outer.pan, origin, false),
+  }
+}
+
+/**
+ * Where a placement's fade out ends, in seconds of the film: where it's heard to, past a stop as far
+ * as it rings, or where a nest has it; by the film's end at the latest, so one that plays to the end
+ * is heard fading.
+ */
+const fadesBy = (
+  placed: { readonly end: Moment.Moment; readonly ringsTo?: Moment.Moment; readonly fadesBy?: Moment.Moment },
+  filmEnd: Moment.Moment,
+) => seconds(Moment.min(placed.fadesBy ?? placed.ringsTo ?? placed.end, filmEnd))
+
+/** A level's value at a second of the film. */
+const at = (level: number | Curve, second: number) => (typeof level === "number" ? level : level(second))
+
 /**
  * How loud a sound or a line placed in `timing` plays at a moment, in flicks, as the mix plays it:
- * its gain, times its role's fades in the cut, times those of the nests it plays in.
+ * its gain, times its role's fades in the cut, times those of the nests it plays in and their clips'
+ * gains.
  */
 export const gainOf = (
   timing: Pick<Timing, "fades">,
-  placed: { readonly role?: Role; readonly gain: number; readonly nestFades?: ReadonlyArray<ReadonlyArray<NestFade>> },
+  placed: Pick<Placed, "start" | "gain"> & {
+    readonly role?: Role
+    readonly origin?: Moment.Moment
+    readonly nestFades?: ReadonlyArray<ReadonlyArray<NestFade>>
+    readonly through?: ReadonlyArray<Through>
+  },
 ): ((flicks: number) => number) => {
   const role = withNests(
     envelope(timing.fades.filter((fade) => fade.role === (placed.role ?? "dialogue"))),
     placed.nestFades,
   )
-  return (flicks) => placed.gain * role(flicks)
+  const own = levelOf(placed.gain, placed.origin ?? placed.start, true)
+  const outer = (placed.through ?? []).map((through) => levelOf(through.gain, through.origin ?? through.start, true))
+  return (flicks) => {
+    const second = flicks / Moment.flicksPerSecond
+    return outer.reduce<number>((gain, level) => gain * at(level, second), at(own, second) * role(flicks))
+  }
 }
 
 /**
@@ -83,16 +148,6 @@ export const gainOf = (
 const startOf = (first: number, rate: number, fps: Moment.FrameRate) => {
   const startFrame = Rate.frameOfSample(first, rate, fps)
   return { startFrame, lead: Math.max(0, first - Rate.firstSample(startFrame, rate, fps)) }
-}
-
-/** Samples scaled into -1 to 1, a WAV's range: what's above full is given back as the clip's gain. */
-const fit = (channels: ReadonlyArray<Float32Array>, loudest: number) => {
-  const above = Math.max(1, loudest)
-  if (above === 1) return above
-  for (const channel of channels) {
-    for (let index = 0; index < channel.length; index++) channel[index] = (channel[index] ?? 0) / above
-  }
-  return above
 }
 
 /** The film's sounds and lines as clips for the mix, at `fps` frames a second: none when nothing plays. */
@@ -148,28 +203,53 @@ const samplesOf = (
   const speed = own * (placed.rate ?? 1)
   const rate = placed.rate === undefined ? own : Math.max(1, Math.round(speed))
   const perSample = Moment.flicksPerSecond / rate
+  // How far into its samples it starts, at their own rate.
+  const into = Duration.toSeconds(placed.from) * own
+  // Where it's heard to: its end, or past a stop as far as it rings; and where its fade out ends,
+  // there unless a nest's clip cut it before.
+  const out = seconds(placed.ringsTo ?? placed.end)
+  const edges = fadesOf(placed.fadeIn, placed.fadeOut, placed.origin ?? placed.start, fadesBy(placed, filmEnd))
   // What's heard of it: from the film's start, or its own, to the film's end, or its own.
   const first = Math.max(0, Math.ceil(placed.start.flicks / perSample))
-  const last = Math.min(Moment.toSample(filmEnd, rate), Math.ceil(placed.end.flicks / perSample))
+  const last = Math.min(Moment.toSample(filmEnd, rate), Math.ceil((out * Moment.flicksPerSecond) / perSample))
   if (last <= first) return undefined
   // The clip starts on the frame that sample falls in, and waits the rest in silence.
   const { startFrame, lead } = startOf(first, rate, fps)
-  // How far into its samples it starts, at their own rate.
-  const into = Duration.toSeconds(placed.from) * own
-  const out = channels.map(() => new Float32Array(lead + last - first))
+  const heard = channels.map(() => new Float32Array(lead + last - first))
   let loudest = 0
   for (let index = first; index < last; index++) {
     const age = Math.round(((index * perSample - placed.start.flicks) / Moment.flicksPerSecond) * speed + into)
     const at = placed.loop ? ((age % length) + length) % length : age
-    const gain = fade(index * perSample)
+    const gain =
+      fade(index * perSample) * (edges === undefined ? 1 : edges((index * perSample) / Moment.flicksPerSecond))
     for (const [channel, samples] of channels.entries()) {
       const value = (samples[at] ?? 0) * gain
-      const target = out[channel]
+      const target = heard[channel]
       if (target !== undefined) target[lead + index - first] = value
       loudest = Math.max(loudest, Math.abs(value))
     }
   }
-  return { out, rate, startFrame, lead, first, last, loudest }
+  return { out: heard, rate, startFrame, lead, first, last, loudest }
+}
+
+/** Whether a placement is heard at no gain all along, its own or a nest clip's it plays through. */
+export const unheard = (placed: Pick<Placed, "gain" | "through">) =>
+  isSilent(placed.gain) || (placed.through ?? []).some((outer) => isSilent(outer.gain))
+
+/** A placement's own way into the mix, and the nests' clips it's heard through. */
+const mixOf = (
+  placed: Pick<Placed, "start" | "gain" | "pan" | "filters" | "origin" | "through">,
+  filmEnd: Moment.Moment,
+) => {
+  const origin = placed.origin ?? placed.start
+  return {
+    filters: placed.filters,
+    gain: levelOf(placed.gain, origin, true),
+    pan: levelOf(placed.pan, origin, false),
+    ...(placed.through === undefined || placed.through.length === 0
+      ? {}
+      : { through: placed.through.map((outer) => stageOf(outer, filmEnd)) }),
+  }
 }
 
 const place = (
@@ -181,18 +261,16 @@ const place = (
   fps: Moment.FrameRate,
 ): Clip | undefined => {
   const sound = sounds.get(placed.sound)
-  if (sound === undefined || placed.gain === 0) return undefined
+  if (sound === undefined || unheard(placed)) return undefined
   const heard = samplesOf(placed, passFor(sound), withNests(gainOf(placed.role), placed.nestFades), filmEnd, fps)
   if (heard === undefined) return undefined
-  // A WAV holds -1 to 1: a fade above full is taken out of the samples and given as the clip's gain.
-  const above = fit(heard.out, heard.loudest)
   return {
-    wav: pcm16(heard.out, heard.rate),
+    channels: heard.out,
+    sampleRate: heard.rate,
     name: placed.sound,
     startFrame: heard.startFrame,
-    gain: placed.gain * above,
     role: placed.role,
-    filters: placed.filters,
+    ...mixOf(placed, filmEnd),
   }
 }
 
@@ -205,6 +283,7 @@ const heardOf = (
   take: { readonly sampleRate: number; readonly channels: ReadonlyArray<Float32Array> },
   filmEnd: Moment.Moment,
   fps: Moment.FrameRate,
+  ringing = false,
 ) => {
   // A line a nest plays slower or faster is written at that rate, which the mix resamples, as an
   // clip's sound is; one placed from partway through starts that far into its take.
@@ -217,14 +296,21 @@ const heardOf = (
   // Written at `rate`, each output sample is one of the take's: what's left of it is as many.
   const available = Math.floor((left * rate) / (own * speed))
   const first = Math.max(0, Math.ceil(line.start.flicks / perSample))
-  const last = Math.min(Math.ceil(Moment.min(line.end, filmEnd).flicks / perSample), first + available)
+  // Where it's heard to: its end, or in the mix, stopped sooner, as far as its fade out rings.
+  const out = seconds((ringing ? line.ringsTo : undefined) ?? line.end)
+  const last = Math.min(
+    Math.ceil(Math.min(out * Moment.flicksPerSecond, filmEnd.flicks) / perSample),
+    first + available,
+  )
   // Which of the take's samples the output's `index` is.
   const sampleAt =
     line.rate === undefined && line.from === undefined
       ? (index: number) => index - first
       : (index: number) =>
           Math.round(((index * perSample - line.start.flicks) / Moment.flicksPerSecond) * own * speed + into)
-  return last <= first ? undefined : { rate, perSample, first, last, available, sampleAt, ...startOf(first, rate, fps) }
+  return last <= first
+    ? undefined
+    : { rate, perSample, first, last, available, sampleAt, out, ...startOf(first, rate, fps) }
 }
 
 /**
@@ -252,7 +338,7 @@ export const linesHeard = (
     readonly to: number
   }> = []
   for (const line of timing.lines) {
-    const wav = line.gain === 0 ? undefined : takes.get(line.take)
+    const wav = unheard(line) ? undefined : takes.get(line.take)
     const take = wav === undefined ? undefined : read(wav)
     const at = take === undefined ? undefined : heardOf(line, take, timing.end, fps)
     if (at === undefined) continue
@@ -306,7 +392,7 @@ export const recordingsHeard = (
   timing.sounds
     .flatMap((placed) => {
       const sound = sounds.get(placed.sound)
-      if (sound === undefined || placed.role !== "dialogue" || placed.gain === 0) return []
+      if (sound === undefined || placed.role !== "dialogue" || unheard(placed)) return []
       const heard = samplesOf(placed, passOf(sound), () => 1, timing.end, fps)
       if (heard === undefined) return []
       const { out, startFrame, lead, first, last, rate } = heard
@@ -369,28 +455,27 @@ const say = (
 ): Clip | undefined => {
   const wav = takes.get(line.take)
   const take = wav === undefined ? undefined : read(wav)
-  if (take === undefined || line.gain === 0) return undefined
-  const heard = heardOf(line, take, filmEnd, fps)
+  if (take === undefined || unheard(line)) return undefined
+  const heard = heardOf(line, take, filmEnd, fps, true)
   if (heard === undefined) return undefined
   const { rate, perSample, first, last, lead, sampleAt } = heard
+  const edges = fadesOf(line.fadeIn, line.fadeOut, line.origin ?? line.start, fadesBy(line, filmEnd))
   const channels = take.channels
   const samples = new Float32Array(lead + last - first)
-  let loudest = 0
   for (let index = first; index < last; index++) {
     // A take of several channels is heard as one, the mean of them.
     let sum = 0
     for (const channel of channels) sum += channel[sampleAt(index)] ?? 0
-    const value = (sum / channels.length) * fade(index * perSample)
-    samples[lead + index - first] = value
-    loudest = Math.max(loudest, Math.abs(value))
+    const flicks = index * perSample
+    const edge = edges === undefined ? 1 : edges(flicks / Moment.flicksPerSecond)
+    samples[lead + index - first] = (sum / channels.length) * fade(flicks) * edge
   }
-  const above = fit([samples], loudest)
   return {
-    wav: mono16(samples, rate),
+    channels: [samples],
+    sampleRate: rate,
     name: line.voice,
     startFrame: heard.startFrame,
-    gain: line.gain * above,
     role: "dialogue",
-    filters: line.filters,
+    ...mixOf(line, filmEnd),
   }
 }

@@ -128,7 +128,7 @@ build on it.
 | `timeline` | List shots, transitions, sounds and lines with their frames, and warnings |
 | `check [--safe-area]` | Find, without drawing, what a render would stop at and what doesn't fit |
 | `strip --frames … \| --samples n` | A labeled contact sheet of up to 24 frames: the fastest review of motion |
-| `frame --at … [--focus View]` | One frame as PNG, or cropped round a view and scaled up, for joints, gaps and edges |
+| `frame --at … [--focus View] [--measure]` | One frame as PNG, or cropped round a view and scaled up, for joints, gaps and edges; `--measure` says what it takes to build and draw alone, and its parts |
 | `motion --view Ball [--output paths.png]` | Where views move over a run of frames: paths, speeds, entrances, exits and jumps |
 | `inspect --at … --json` | One frame's scene as the renderer sees it: boxes, font sizes, what's off frame |
 | `snapshot save \| check \| forget` | Approve frames, then find what a revision changed, pixel by pixel |
@@ -226,7 +226,9 @@ line clear over the music, does the hit at 0:12 land, is anything too loud?
    P1 (weak) or P2 (polish), each with its frame; fix every P0 and P1. Nothing from "Defaults that
    make a film look generated" is left on any sheet.
 2. **Render** to a new file name: `bunx corte render Film.ts --output out/film.mp4`; a heavy film
-   renders faster with `--processes 4` or the template's `render.sh`.
+   renders faster with `--processes 4` or the template's `render.sh`. When it's slow, its `--json`
+   names the slow shot and frames, what they're made of, and in `findings` what to try, each with
+   the command (`references/review.md`, Where a render's time went).
 3. **Verify the file**: duration, codec, sound present, the first frame (it is the thumbnail):
    `ffprobe -v error -show_entries format=duration:stream=codec_name,width,height -of compact out/film.mp4`.
 4. **Deliver**: `scripts/loudness.sh` to −14 LUFS, captions with `corte captions` (burned in for

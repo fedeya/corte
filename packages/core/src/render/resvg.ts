@@ -2,6 +2,7 @@ import { renderAsync } from "@resvg/resvg-js"
 import * as Effect from "effect/Effect"
 import * as Layer from "effect/Layer"
 import * as Base64 from "effect/encoding/Base64"
+import * as Measure from "../internal/measure.ts"
 import * as Png from "../internal/png.ts"
 import type * as Scene from "../scene.ts"
 import type { Loaded } from "./assets.ts"
@@ -62,7 +63,9 @@ const make = (assets: Loaded) => {
     for (const { asset, time } of Svg.videoFrames(scene, layers)) {
       const clip = assets.videos.get(asset)
       if (clip === undefined || frames.has(`${asset}@${time}`)) continue
-      const { bytes, type } = yield* clip.frameAt(time)
+      const { bytes, type } = yield* clip
+        .frameAt(time)
+        .pipe(Effect.withSpan(Measure.drawing.footage, { attributes: { [Measure.name]: asset } }))
       frames.set(`${asset}@${time}`, `data:${type};base64,${Base64.encode(bytes)}`)
     }
     return yield* Svg.render({
@@ -71,13 +74,13 @@ const make = (assets: Loaded) => {
       hrefs: { image: (id) => images.get(id), video: (id, time) => frames.get(`${id}@${time}`) },
       layers,
       backend: "resvg",
-    })
+    }).pipe(Effect.withSpan(Measure.drawing.svg))
   })
   const raster = (markup: string, background?: string) =>
     Effect.tryPromise({
       try: (signal) => renderAsync(markup, background === undefined ? { font } : { font, background }, signal),
       catch: failed("rasterize"),
-    })
+    }).pipe(Effect.withSpan(Measure.drawing.raster))
   const sizes = Layout.sizesOf(assets)
   const drawn = (laid: Drawn.Frame) =>
     Svg.resolveLayers({

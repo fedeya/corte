@@ -19,6 +19,7 @@ import type * as Scene from "@corte/core/Scene"
 import type * as Drawn from "@corte/core/internal/drawn"
 import * as Layout from "@corte/core/internal/layout"
 import * as Native from "@corte/core/internal/native"
+import * as Measure from "@corte/core/internal/measure"
 import * as Svg from "@corte/core/internal/svg"
 
 const NativeFunction = Schema.declare(Predicate.isFunction)
@@ -63,6 +64,8 @@ const failed = (operation: RasterOperation) => (cause: unknown) =>
 // Video frames stay registered while frames that show them draw, and a few after, for frames
 // drawn out of order.
 const keptVideoFrames = 16
+// How many sizes keep a renderer of their own, the last used.
+const keptRenderers = 4
 
 /**
  * Skia, ready for frames that use these assets. Frames of each size draw on surfaces the addon
@@ -91,9 +94,11 @@ const prepare = (binding: Binding, assets: Assets.Loaded) =>
       )
     }
     const hrefs = decoded.map(({ href }) => href)
+    // A renderer for each size drawn, the last few used kept: a size drawn once, as a crop is, lets
+    // go of its surface and video frames once others are drawn, and one that's drawing never does.
     const renderers = new Map<
       string,
-      { readonly native: unknown; readonly videos: Map<string, number>; readonly order: Array<string> }
+      { readonly native: unknown; readonly videos: Map<string, number>; readonly order: Array<string>; drawing: number }
     >()
     let closed = false
     let nextLayer = 0
@@ -112,7 +117,12 @@ const prepare = (binding: Binding, assets: Assets.Loaded) =>
           if (closed) throw new Error("Skia renderer is closed")
           const key = `${width}x${height}`
           const existing = renderers.get(key)
-          if (existing !== undefined) return existing
+          if (existing !== undefined) {
+            // The most recently used last.
+            renderers.delete(key)
+            renderers.set(key, existing)
+            return existing
+          }
           const native: unknown = Reflect.construct(CpuRasterizer, [
             width,
             height,
@@ -121,8 +131,14 @@ const prepare = (binding: Binding, assets: Assets.Loaded) =>
             hrefs,
             decoded.map(({ bytes }) => bytes),
           ])
-          const created = { native, videos: new Map<string, number>(), order: [] }
+          const created = { native, videos: new Map<string, number>(), order: [], drawing: 0 }
           renderers.set(key, created)
+          for (const [size, kept] of renderers) {
+            if (renderers.size <= keptRenderers) break
+            if (kept === created || kept.drawing > 0) continue
+            Reflect.apply(methods.close, kept.native, [])
+            renderers.delete(size)
+          }
           return created
         },
         catch: failed("createSurface"),
@@ -130,13 +146,27 @@ const prepare = (binding: Binding, assets: Assets.Loaded) =>
 
     // A frame whose layers are drawn.
     const drawWith = (scene: Drawn.Frame, layers: Svg.Layers, call: (native: unknown, svg: string) => unknown) =>
+      Effect.acquireUseRelease(
+        // Counted as drawing while it does, so it's never let go of then.
+        Effect.tap(renderer(scene.width, scene.height), (target) => Effect.sync(() => (target.drawing += 1))),
+        (target) => drawOn(target, scene, layers, call),
+        (target) => Effect.sync(() => (target.drawing -= 1)),
+      )
+
+    const drawOn = (
+      target: { readonly native: unknown; readonly videos: Map<string, number>; readonly order: Array<string> },
+      scene: Drawn.Frame,
+      layers: Svg.Layers,
+      call: (native: unknown, svg: string) => unknown,
+    ) =>
       Effect.gen(function* () {
-        const target = yield* renderer(scene.width, scene.height)
         const frames = new Map<string, { readonly href: string; readonly bytes: Uint8Array }>()
         for (const { asset, time } of Svg.videoFrames(scene, layers)) {
           const clip = assets.videos.get(asset)
           if (clip === undefined || frames.has(`${asset}@${time}`)) continue
-          const { index, bytes } = yield* clip.frameAt(time)
+          const { index, bytes } = yield* clip
+            .frameAt(time)
+            .pipe(Effect.withSpan(Measure.drawing.footage, { attributes: { [Measure.name]: asset } }))
           frames.set(`${asset}@${time}`, { href: `corte:video:${asset}:${index}`, bytes })
         }
         const svg = yield* Svg.render({
@@ -145,7 +175,7 @@ const prepare = (binding: Binding, assets: Assets.Loaded) =>
           hrefs: { image: (id) => shownAs.get(id), video: (id, time) => frames.get(`${id}@${time}`)?.href },
           layers,
           backend: "skia-cpu",
-        })
+        }).pipe(Effect.withSpan(Measure.drawing.svg))
         const shown = [...new Set([...frames.values()].map(({ href }) => href))]
         // Register what this frame shows and count it in use until the frame is drawn.
         yield* Effect.try({
@@ -176,7 +206,7 @@ const prepare = (binding: Binding, assets: Assets.Loaded) =>
         const bytes = yield* Effect.tryPromise({
           try: (): Promise<unknown> => Promise.resolve(call(target.native, svg)),
           catch: failed("draw"),
-        }).pipe(Effect.ensuring(release))
+        }).pipe(Effect.withSpan(Measure.drawing.raster), Effect.ensuring(release))
         return yield* decodeBytes(bytes).pipe(Effect.mapError(failed("readPixels")))
       })
 

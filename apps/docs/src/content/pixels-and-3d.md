@@ -44,9 +44,9 @@ export default Composition.entry(
 )
 ```
 
-`draw` must be a pure function of the canvas and the params, so a frame always draws the same. For pixels that move, pass the frame (or anything derived from it) as a param.
+`draw` must be a pure function of the canvas and the params, so a frame always draws the same. For pixels that move, pass the frame (or anything derived from it) as a param. When a source takes a while to draw, `corte render` draws it on threads of its own, one for each frame it draws at once, so a source in TypeScript uses every core; `--json` counts its frames there in `sourcesOnThreads`. Each thread loads the film's file again and finds the source by its name, so `draw` reads only its canvas, params and inputs: a seed the file picks with `Math.random()` as it loads, or a value the film changes later, is another on each thread. Take randomness from `Animation.random(seed, ...keys)`, with the seed as a param.
 
-A source that needs to load something first, such as a model or a table of data, gives `prepare` instead of `draw`: an Effect that returns the `draw` function. It runs once, when the assets load, so a missing file fails the render before the first frame.
+A source that needs to load something first, such as a model or a table of data, gives `prepare` instead of `draw`: an Effect that returns the `draw` function. It runs once, when the assets load, so a missing file fails the render before the first frame. Such a source draws on the render's own thread.
 
 A source draws only as many pixels as its box covers in the frame. `.style({ resolution, sampling: "pixelated" })` draws fewer and scales them up as squares. Inside a layer, a source draws at the layer's resolution, and the layer's filters apply to it: a 3D world in one bit is a source inside a dithered layer, its world with `antialias: false` so its edges step like the layer's pixels.
 

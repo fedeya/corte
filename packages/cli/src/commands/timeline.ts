@@ -4,6 +4,7 @@ import * as Command from "effect/cli/Command"
 import type * as Composition from "@corte/core/Composition"
 import type * as Film from "@corte/core/Film"
 import type * as Mix from "@corte/core/Mix"
+import * as FilmSound from "@corte/core/internal/film-sound"
 import * as Rate from "@corte/core/internal/rate"
 import * as Scenes from "@corte/core/internal/scenes"
 import * as Moment from "@corte/core/Moment"
@@ -45,16 +46,18 @@ const filmAudio = (timing: Film.Timing, video: Composition.Spec): ReadonlyArray<
   })
   // Between two frames, one that ends as it starts would still span the frame it's in; one at no gain
   // is placed, and plays nothing.
-  const heardAt = ({ start, end, gain }: Pick<Film.Timing["sounds"][number], "start" | "end" | "gain">) =>
-    gain > 0 && Moment.isGreaterThan(end, start)
+  // Heard to its end, or past a stop as far as its fade out rings.
+  const heardTo = (placed: Pick<Film.Timing["sounds"][number], "end" | "ringsTo">) => placed.ringsTo ?? placed.end
+  const heardAt = (placed: Pick<Film.Timing["sounds"][number], "start" | "end" | "ringsTo" | "gain" | "through">) =>
+    !FilmSound.unheard(placed) && Moment.isGreaterThan(heardTo(placed), placed.start)
   const heard: ReadonlyArray<Heard> = [
     ...timing.sounds
       .filter(heardAt)
-      .map((sound) => ({ ...span(sound.start, sound.end), role: sound.role, source: sound.sound })),
+      .map((sound) => ({ ...span(sound.start, heardTo(sound)), role: sound.role, source: sound.sound })),
     ...timing.lines
       .filter(heardAt)
       .map((line) => ({
-        ...span(line.start, line.end),
+        ...span(line.start, heardTo(line)),
         role: "dialogue" as const,
         ...(line.speaker === undefined ? {} : { speaker: line.speaker }),
         caption: line.caption ?? line.text,

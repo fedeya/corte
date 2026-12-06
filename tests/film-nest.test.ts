@@ -6,7 +6,7 @@ import { assets } from "../examples/hello-video/settings.ts"
 import { Assets, Composition, Cut, Film, Footage, Mix, Moment, type Scene, Sound, Speech, Tempo, Video } from "corte"
 import { clipsOf } from "./fixtures/mix.ts"
 import { resvgOver, services } from "./support.ts"
-import { makeRecorder, placedSounds } from "../packages/core/src/internal/timeline.ts"
+import { makeRecorder, type NestPlacement, placedSounds } from "../packages/core/src/internal/timeline.ts"
 
 // A nest: a cut the film edits itself, laid out once in its own time, and placed as footage, as
 // often as the film likes, each placement with its own in point, rate and gain.
@@ -65,6 +65,18 @@ const fake = (asked: Array<ReadonlyArray<string>>): Speech.Voice.Implementation 
       asked.push(lines.map(({ text }) => text))
       return lines.map(({ text }) => takeOf(text))
     }),
+})
+
+// A nest placed at full gain in the middle, with no filters or fades: what a test sets, the rest as `Footage.play` leaves it.
+const placement = (placed: Pick<NestPlacement, "nest" | "start" | "end" | "from" | "rate">): NestPlacement => ({
+  ...placed,
+  ends: placed.end,
+  stopped: undefined,
+  gain: 1,
+  pan: undefined,
+  filters: [],
+  fadeIn: undefined,
+  fadeOut: undefined,
 })
 
 describe("Film.nest", () => {
@@ -810,7 +822,7 @@ describe("Film.nest", () => {
         overlayDrawers: new Map(),
         placements: [],
       })
-      recorder.placements.push({ nest: "twice", start: at(0), end: at(2), from: 0, rate: 0.5, gain: 1, filters: [] })
+      recorder.placements.push(placement({ nest: "twice", start: at(0), end: at(2), from: 0, rate: 0.5 }))
       expect(placedSounds(recorder).sounds.map(({ rate }) => rate)).toEqual([undefined])
     }),
   )
@@ -851,7 +863,7 @@ describe("Film.nest", () => {
         placements: [],
       })
       // Placed a second into the film, at twice its speed.
-      recorder.placements.push({ nest: "outer", start: at(1), end: at(3), from: 0, rate: 2, gain: 1, filters: [] })
+      recorder.placements.push(placement({ nest: "outer", start: at(1), end: at(3), from: 0, rate: 2 }))
       expect(
         placedSounds(recorder).sounds.map(({ nestFades }) =>
           nestFades?.map((fades) => fades.map(({ at, over }) => [seconds(at), Duration.toSeconds(over)])),

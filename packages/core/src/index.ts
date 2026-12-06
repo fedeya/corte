@@ -74,8 +74,9 @@ export * as Futz from "./futz.ts"
  */
 export * as GoogleFonts from "./google-fonts.ts"
 /**
- * The mix over time and what goes into it: `Mix.fade` a role's gain from the film's moment now,
- * and the filters a sound or a line goes through, `Mix.lowpass(900)` or `Mix.reverb({ tail: "2 seconds" })`.
+ * The mix over time and what goes into it: `Mix.fade` a role's gain from the film's moment now; a
+ * placement's gain and pan, a number or an `Envelope` moving over time; and the filters a sound or a
+ * line goes through, `Mix.lowpass(900)` or `Mix.reverb({ tail: "2 seconds" })`.
  *
  * @category authoring
  */
