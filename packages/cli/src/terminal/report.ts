@@ -5,6 +5,7 @@ import * as Fiber from "effect/Fiber"
 import * as Predicate from "effect/Predicate"
 import * as Schema from "effect/Schema"
 import * as Stdio from "effect/Stdio"
+import * as EffectTerminal from "effect/Terminal"
 import * as CliError from "effect/cli/CliError"
 import * as Flag from "effect/cli/Flag"
 import * as GlobalFlag from "effect/cli/GlobalFlag"
@@ -175,6 +176,10 @@ export const answering = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
       Effect.gen(function* () {
         if (Cause.hasInterruptsOnly(cause)) return yield* Effect.interrupt
         const error = Cause.squash(cause)
+        // A prompt left with Escape or Ctrl-C is the person saying no, not a problem: it stops as
+        // Effect's CLI stops it, with no card, which would open the screen as the process ends,
+        // and the line the prompt was left on ends, so the shell's prompt starts on its own.
+        if (EffectTerminal.isQuitError(error)) return yield* Effect.andThen(Console.error(""), Effect.interrupt)
         const problem = problemOfCause(error)
         const json = yield* Json
         // An error whose report is out already adds nothing to stdout.

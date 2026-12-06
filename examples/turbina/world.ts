@@ -507,7 +507,6 @@ export const air = (
   fog: { color: sky.fog, near: 25, far: 260, height: { base: 0.3, falloff: 0.35 } },
   occlusion: { radius: 0.4, strength: 0.7 },
   rays: { strength: 0.35 },
-  samples: 2,
   ...extra,
   things,
 })

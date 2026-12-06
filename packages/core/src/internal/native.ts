@@ -1,11 +1,59 @@
 import * as Effect from "effect/Effect"
 import * as Option from "effect/Option"
+import * as Path from "effect/Path"
 import * as Schema from "effect/Schema"
 
-// The platform corte's native addons are built for, as their packages name it: corte-space-<platform>
-// and corte-skia-<platform>, which corte lists as optional dependencies so a package manager installs
-// only the one that fits. Named the way napi-rs names platforms, so Linux says which C library a
-// build is for (gnu, musl) and Windows which toolchain (msvc).
+// corte's native modules. Each ships in a package of its own a platform, such as
+// corte-skia-linux-x64-gnu, which corte lists as an optional dependency: package managers install
+// only the one that fits the machine. Platforms are named the way napi-rs names them, so Linux says
+// which C library a build is for (gnu, musl) and Windows which toolchain (msvc). A native module registers itself once a process, and opened
+// a second time it gives empty exports, so every module is opened here and nowhere else, and its
+// first open, whatever came of it, is kept for the process.
+
+/**
+ * One of corte's native modules: `corte-skia` draws vectors and converts frames for the encoder,
+ * `corte-space` draws 3D and shaders on the GPU.
+ *
+ * @category models
+ */
+export const Module = Schema.Literals(["corte-skia", "corte-space"])
+export type Module = typeof Module.Type
+
+/**
+ * The module has no build for this platform, or corte was installed without its optional
+ * dependencies.
+ *
+ * @category errors
+ */
+export class NativeNotInstalledError extends Schema.TaggedError<NativeNotInstalledError>()("NativeNotInstalledError", {
+  module: Module,
+  platform: Schema.String,
+  cause: Schema.Defect(),
+}) {}
+
+/**
+ * The module is installed and couldn't be opened.
+ *
+ * @category errors
+ */
+export class NativeLoadError extends Schema.TaggedError<NativeLoadError>()("NativeLoadError", {
+  module: Module,
+  platform: Schema.String,
+  path: Schema.String,
+  cause: Schema.Defect(),
+}) {}
+
+/**
+ * A native module's exports, undecoded, and the file they came from.
+ *
+ * @category models
+ */
+export interface Opened {
+  readonly exports: unknown
+  readonly path: string
+  /** The platform it was built for, as its package names it. */
+  readonly platform: string
+}
 
 // A process report says which glibc runs the process, and says nothing on musl.
 const Report = Schema.Struct({ header: Schema.Struct({ glibcVersionRuntime: Schema.optionalKey(Schema.String) }) })
@@ -18,13 +66,57 @@ const glibc = (): boolean =>
     onSome: ({ header }) => header.glibcVersionRuntime !== undefined,
   })
 
-/**
- * The platform of this machine as native packages name it: `darwin-arm64`, `linux-x64-gnu`,
- * `win32-x64-msvc`.
- */
-export const nativePlatform: Effect.Effect<string> = Effect.sync(() => {
+/** This machine's platform as native packages name it: `darwin-arm64`, `linux-x64-gnu`, `win32-x64-msvc`. */
+const platformName = (): string => {
   const { platform, arch } = process
   if (platform === "linux") return `linux-${arch}-${glibc() ? "gnu" : "musl"}`
   if (platform === "win32") return `win32-${arch}-msvc`
   return `${platform}-${arch}`
-})
+}
+
+/**
+ * The platform of this machine as native packages name it: `darwin-arm64`, `linux-x64-gnu`,
+ * `win32-x64-msvc`.
+ */
+export const nativePlatform: Effect.Effect<string> = Effect.sync(platformName)
+
+/** What a native addon fills in as it loads. */
+interface Loaded {
+  exports: unknown
+}
+
+const load = (module: Module) =>
+  Effect.gen(function* () {
+    const platform = platformName()
+    const href = yield* Effect.try({
+      try: () => import.meta.resolve(`${module}-${platform}/${module.replace("-", "_")}.node`),
+      catch: (cause) => new NativeNotInstalledError({ module, platform, cause }),
+    })
+    const path = yield* Path.Path
+    const binary = yield* path
+      .fromFileUrl(new URL(href))
+      .pipe(Effect.mapError((cause) => new NativeLoadError({ module, platform, path: href, cause })))
+    return yield* Effect.try({
+      try: (): Opened => {
+        const loaded: Loaded = { exports: {} }
+        process.dlopen(loaded, binary)
+        return { exports: loaded.exports, path: binary, platform }
+      },
+      catch: (cause) => new NativeLoadError({ module, platform, path: binary, cause }),
+    })
+  })
+
+// Making the caches opens nothing: each module opens the first time something asks for it.
+const opened: Record<Module, Effect.Effect<Opened, NativeNotInstalledError | NativeLoadError, Path.Path>> = {
+  "corte-skia": Effect.runSync(Effect.cached(load("corte-skia"))),
+  "corte-space": Effect.runSync(Effect.cached(load("corte-space"))),
+}
+
+/**
+ * A native module, opened the first time it's asked for and the same every time after in a
+ * process. Decode what you use of its exports at your own boundary.
+ *
+ * @category constructors
+ */
+export const open = (module: Module): Effect.Effect<Opened, NativeNotInstalledError | NativeLoadError, Path.Path> =>
+  opened[module]

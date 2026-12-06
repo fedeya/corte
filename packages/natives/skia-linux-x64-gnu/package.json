@@ -1,7 +1,7 @@
 {
   "name": "corte-skia-linux-x64-gnu",
   "version": "0.1.0",
-  "description": "The Skia CPU rasterizer of corte, built for Linux on x64 with glibc 2.30 or later. Installed by corte when it fits.",
+  "description": "The Skia CPU rasterizer of corte, and its frame converter for the encoder, built for Linux on x64 with glibc 2.30 or later. Installed by corte when it fits.",
   "license": "MIT",
   "repository": {
     "type": "git",

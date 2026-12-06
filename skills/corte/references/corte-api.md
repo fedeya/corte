@@ -561,7 +561,7 @@ h.pixels.source(Bend.with({ t: frame / 30, swirl: 1.5 }))
   `{ kind: "perspective", fov }` or `{ kind: "orthographic", height }`, `focus: { blur }`),
   `light` (`direction`, `color`, `ambient`, `sky`, `ground`, `shadow: { softness }`), `things`
   (each `{ mesh, position, rotation, scale, color, texture, material, animation: { clip, time }, shadow }`,
-  or a group with `things`), `lights` (`point`, `spot`), `sky`, `background`, `samples`, `fog`,
+  or a group with `things`), `lights` (`point`, `spot`), `sky`, `background`, `antialias`, `fog`,
   `occlusion`, `bloom`, `outline`, `rays`.
 - Materials: `{ roughness, metalness, emission, opacity, toon }`: chrome is
   `{ roughness: 0.15, metalness: 1 }`, glass `{ roughness: 0.05, opacity: 0.2 }`, neon
@@ -569,8 +569,9 @@ h.pixels.source(Bend.with({ t: frame / 30, swirl: 1.5 }))
 - `Space.shutter({ samples, open }, (offset) => worldAt(frame + offset))` is motion blur.
 - `Space.project(camera, box, point)` gives where a 3D point lands in the picture, to pin sharp
   labels and captions to 3D things. It is `undefined` behind a perspective camera.
-- A 3D world inside `h.layer.resolution(1 / 3).pixelated().filters(Scene.Filter.Dither({ palette }))`
-  is a 1-bit or Game Boy world, with sharp text outside the layer.
+- A 3D world with `antialias: false` inside
+  `h.layer.resolution(1 / 3).pixelated().filters(Scene.Filter.Dither({ palette }))` is a 1-bit or
+  Game Boy world, with sharp text outside the layer: its edges step like the pixels around them.
 
 ## The moment and marks
 
@@ -764,7 +765,7 @@ Run it as `bunx corte <command>` in a project (`bun run corte <command>` inside 
 | `corte listen Film.ts [--scene Hook] [--json]` | Measure the mix: its loudness (LUFS) and true peak (dBTP), how far each voice line stands over what plays under it, and, after `corte install hearing`, the words a speech model hears in each line; with warnings for a buried or misheard line, a mix far from −14 LUFS, and a true peak over −1 |
 | `corte install speech [models]` | Download speech models once |
 | `corte install hearing` | Download the model `corte listen` hears the words of each line with |
-| `corte install skill` | Add this skill to a project, for coding agents |
+| `corte install skill [-s corte] [-a claude-code] [--global] [-y]` | Install corte's skills for coding agents: asks which skills, in this project or for every project, and for which agents (`npx skills`' names); without a terminal or with `-y`, both skills in the project for the agents found here |
 | `corte doctor [--json]` | What this machine can do: FFmpeg, the GPU (3D and shaders), voices, image generators, Blender, uv, and how to get what's missing |
 | `corte generate image "<prompt>" [--json]` | Make a picture with a generator on this machine (`tools.md`) |
 

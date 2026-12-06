@@ -45,7 +45,7 @@ fn main() -> Result<()> {
     let args: Vec<_> = env::args().skip(1).collect();
     let [backend, directory, remaining @ ..] = args.as_slice() else {
         bail!(
-            "usage: video-skia-benchmark <skia-cpu|skia-metal> <fixture-directory> [sample-directory]"
+            "usage: video-skia-benchmark skia-cpu <fixture-directory> [sample-directory]"
         );
     };
     ensure!(
@@ -78,8 +78,6 @@ fn main() -> Result<()> {
     }
     let mut renderer = match backend.as_str() {
         "skia-cpu" => Rasterizer::cpu(manifest.width, manifest.height)?,
-        #[cfg(target_os = "macos")]
-        "skia-metal" => Rasterizer::metal(manifest.width, manifest.height)?,
         _ => bail!("unknown backend {backend}"),
     };
     let mut pixels = vec![0; renderer.frame_bytes()];

@@ -6,11 +6,11 @@ import * as Predicate from "effect/Predicate"
 import * as Schema from "effect/Schema"
 import * as Semaphore from "effect/Semaphore"
 import type { Canvas } from "../pixels.ts"
-import { nativePlatform } from "./native.ts"
+import * as Native from "./native.ts"
 
 // The GPU that 3D and shaders draw on, as a service: what Space and shaders use of it, typed. Its
 // layer is corte's native renderer, a module that draws with wgpu and ships in a package of its own
-// a platform, such as corte-space-linux-x64-gnu, which corte lists as an optional dependency. The
+// a platform, such as corte-space-darwin-arm64, which corte lists as an optional dependency. The
 // layer decodes the module's exports here, at its boundary, and nowhere else.
 
 // Why the GPU failed: it isn't installed, isn't the one corte expects, or refused what it was asked.
@@ -71,7 +71,7 @@ export class GpuOutdatedError extends Schema.TaggedError<GpuOutdatedError>("cort
   override get message(): string {
     return this.feature === "space"
       ? "The 3D renderer isn't the one corte expects: reinstall corte"
-      : "The GPU renderer predates shaders: reinstall corte"
+      : "The GPU renderer is older than this corte: reinstall corte"
   }
 }
 
@@ -144,13 +144,11 @@ export class GpuError extends Schema.TaggedError<GpuError>("corte/Pixels/GpuErro
  * @category services
  */
 export interface Shader {
-  /** Draws a frame `width` by `height` into straight RGBA: `params` are its uniform struct's floats, `inputs` in the order it names them. */
-  readonly draw: (
-    width: number,
-    height: number,
-    params: Float32Array,
-    inputs: ReadonlyArray<Canvas>,
-  ) => Effect.Effect<Uint8Array, GpuError>
+  /**
+   * Draws a frame into `canvas`, straight RGBA at its size, off the main thread: `params` are its
+   * uniform struct's floats, `inputs` in the order it names them.
+   */
+  readonly draw: (canvas: Canvas, params: Float32Array, inputs: ReadonlyArray<Canvas>) => Effect.Effect<void, GpuError>
 }
 
 /**
@@ -179,13 +177,15 @@ export interface Stage {
   ) => Effect.Effect<number, GpuError>
   /** A texture of straight RGBA, numbered like meshes. */
   readonly addTexture: (texture: Canvas, pixelated: boolean) => Effect.Effect<number, GpuError>
-  /** Draws `frames`, averaged as exposures, into straight RGBA; `textures` are this frame's own, numbered after the stage's. */
+  /**
+   * Draws `frames`, averaged as exposures, into `canvas`, straight RGBA at its size, off the main
+   * thread; `textures` are this frame's own, numbered after the stage's.
+   */
   readonly render: (
-    width: number,
-    height: number,
+    canvas: Canvas,
     frames: ReadonlyArray<WorldFrame>,
     textures: ReadonlyArray<Canvas>,
-  ) => Effect.Effect<Uint8Array, GpuError>
+  ) => Effect.Effect<void, GpuError>
 }
 
 /**
@@ -240,34 +240,17 @@ const fail = (reason: GpuError["reason"]) => new GpuError({ reason })
 const callFailed = (operation: GpuOperation, answered: boolean) => (cause: unknown) =>
   fail(new GpuCallError({ operation, answered, cause }))
 
-/** What a native addon fills in as it loads. */
-interface NativeModule {
-  exports: unknown
-}
-
-const open = Effect.gen(function* () {
-  const platform = yield* nativePlatform
-  const href = yield* Effect.try({
-    try: () => import.meta.resolve(`corte-space-${platform}/corte_space.node`),
-    catch: (cause) => fail(new GpuNotInstalledError({ platform, cause })),
-  })
-  const path = yield* Path.Path
-  const binary = yield* path
-    .fromFileUrl(new URL(href))
-    .pipe(Effect.mapError((cause) => fail(new GpuLoadError({ platform, path: href, cause }))))
-  return yield* Effect.try({
-    try: (): unknown => {
-      const module: NativeModule = { exports: {} }
-      process.dlopen(module, binary)
-      return module.exports
-    },
-    catch: (cause) => fail(new GpuLoadError({ platform, path: binary, cause })),
-  })
-})
-
-// A native module registers itself once a process: opened again, it gives empty exports. So the
-// first open is kept for the process, whichever layer asks; making the cache opens nothing.
-const opened = Effect.runSync(Effect.cached(open))
+// A native module opens once a process, whichever layer asks first.
+const opened = Native.open("corte-space").pipe(
+  Effect.mapError((cause) =>
+    fail(
+      cause._tag === "NativeNotInstalledError"
+        ? new GpuNotInstalledError({ platform: cause.platform, cause: cause.cause })
+        : new GpuLoadError({ platform: cause.platform, path: cause.path, cause: cause.cause }),
+    ),
+  ),
+  Effect.map(({ exports }) => exports),
+)
 
 const NativeFunction = Schema.declare(Predicate.isFunction)
 const decodeSpace = Schema.decodeUnknownEffect(Schema.Struct({ Renderer: NativeFunction, textMesh: NativeFunction }))
@@ -277,7 +260,6 @@ const decodeStage = Schema.decodeUnknownEffect(
 const decodeShaders = Schema.decodeUnknownEffect(Schema.Struct({ Shader: NativeFunction }))
 const decodeShader = Schema.decodeUnknownEffect(Schema.Struct({ render: NativeFunction }))
 const decodeIndex = Schema.decodeUnknownEffect(Schema.Int)
-const decodeBytes = Schema.decodeUnknownEffect(Schema.Uint8Array)
 const decodeSolidText = Schema.decodeUnknownEffect(SolidText)
 
 /** The compiler's report, without wgpu's wrapping, pointing at `label`'s own lines. */
@@ -304,13 +286,27 @@ const call = <A>(
  */
 const framesInFlight = 3
 
-/** A native call that draws off the main thread, its pixels decoded, once the GPU has room for it. */
-const drawn = (permits: Semaphore.Semaphore, run: () => unknown) =>
+const decodeDrawn = Schema.decodeUnknownEffect(Schema.Undefined)
+
+/**
+ * A native call that draws into a canvas off the main thread, once the GPU has room for it. The
+ * canvas is the caller's, and the draw writes into it until it's done: it can't be stopped, so an
+ * interrupted caller waits for it, holding its permit, rather than get its canvas back half
+ * written. A renderer built before draws wrote into the canvas answers with the pixels instead,
+ * and leaves the canvas as it was: that's an outdated renderer, not a clear frame.
+ */
+const drawn = (permits: Semaphore.Semaphore, feature: GpuOutdatedError["feature"], run: () => unknown) =>
   permits
     .withPermits(1)(
-      Effect.tryPromise({ try: (): Promise<unknown> => Promise.resolve(run()), catch: callFailed("draw", false) }),
+      Effect.uninterruptible(
+        Effect.tryPromise({ try: (): Promise<unknown> => Promise.resolve(run()), catch: callFailed("draw", false) }),
+      ),
     )
-    .pipe(Effect.flatMap((pixels) => decodeBytes(pixels).pipe(Effect.mapError(callFailed("draw", true)))))
+    .pipe(
+      Effect.flatMap((answer) =>
+        decodeDrawn(answer).pipe(Effect.mapError((cause) => fail(new GpuOutdatedError({ feature, cause })))),
+      ),
+    )
 
 /** The renderer's exports as the service: each part decoded once, the first time it's used. */
 const renderer = Effect.fnUntraced(function* (addon: Effect.Effect<unknown, GpuError>) {
@@ -346,13 +342,14 @@ const renderer = Effect.fnUntraced(function* (addon: Effect.Effect<unknown, GpuE
       try: (): unknown => Reflect.construct(Shader, [label, wgsl, inputs]),
       catch: (cause) => fail(new ShaderCompileError({ shader: label, report: report(label, cause), cause })),
     })
-    const draw = (width: number, height: number, params: Float32Array, frameInputs: ReadonlyArray<Canvas>) =>
-      drawn(permits, (): unknown =>
+    const draw = (canvas: Canvas, params: Float32Array, frameInputs: ReadonlyArray<Canvas>) =>
+      drawn(permits, "shaders", (): unknown =>
         Reflect.apply(methods.render, compiled, [
-          width,
-          height,
+          canvas.width,
+          canvas.height,
           params,
           frameInputs.map(({ width, height, rgba }) => ({ width, height, rgba })),
+          canvas.rgba,
         ]),
       )
     return { draw }
@@ -373,15 +370,16 @@ const renderer = Effect.fnUntraced(function* (addon: Effect.Effect<unknown, GpuE
         call("addTexture", decodeIndex, (): unknown =>
           Reflect.apply(methods.addTexture, made, [width, height, rgba, pixelated]),
         ),
-      render: (width: number, height: number, frames: ReadonlyArray<WorldFrame>, textures: ReadonlyArray<Canvas>) =>
-        drawn(permits, (): unknown =>
+      render: (canvas: Canvas, frames: ReadonlyArray<WorldFrame>, textures: ReadonlyArray<Canvas>) =>
+        drawn(permits, "space", (): unknown =>
           Reflect.apply(methods.render, made, [
-            width,
-            height,
+            canvas.width,
+            canvas.height,
             frames.map(({ json }) => json),
             frames.map(({ rows }) => rows),
             frames.map(({ palette }) => palette),
             textures.map(({ width, height, rgba }) => ({ width, height, rgba, pixelated: false })),
+            canvas.rgba,
           ]),
         ),
     }

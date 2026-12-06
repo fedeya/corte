@@ -1,33 +1,17 @@
 import * as Schema from "effect/Schema"
 import * as Tui from "../tui.ts"
-import { Frame, Strip, frame, strip } from "./frame.ts"
-import { Timeline, timeline } from "./timeline.ts"
-import { Inspect, inspect } from "./inspect.ts"
-import { Motion, motion } from "./motion.ts"
-import { Snapshot, snapshot } from "./snapshot.ts"
-import { Listen, listen } from "./listen.ts"
-import { Check, check } from "./check.ts"
-import { Captions, captions } from "./captions.ts"
-import { Doctor, doctor } from "./doctor.ts"
-import { Problem, problem } from "./problem.ts"
-import { Rendered, rendered } from "./rendered.ts"
-
-/** A command's card. */
-export const Shown = Schema.Union([
-  Frame,
-  Strip,
-  Timeline,
-  Inspect,
-  Motion,
-  Snapshot,
-  Listen,
-  Check,
-  Captions,
-  Doctor,
-  Problem,
-  Rendered,
-])
-export type Shown = typeof Shown.Type
+import { Shown } from "../shown.ts"
+import { frame, strip } from "./frame.ts"
+import { timeline } from "./timeline.ts"
+import { inspect } from "./inspect.ts"
+import { motion } from "./motion.ts"
+import { snapshot } from "./snapshot.ts"
+import { listen } from "./listen.ts"
+import { check } from "./check.ts"
+import { captions } from "./captions.ts"
+import { doctor } from "./doctor.ts"
+import { problem } from "./problem.ts"
+import { rendered } from "./rendered.ts"
 
 /** What a card is given: which, and the terminal's size. */
 export const Props = Schema.Struct({ shown: Shown, columns: Schema.Int, rows: Schema.Int })
@@ -74,6 +58,7 @@ export const Card = Tui.component({ name: "Card", props: Props, model: Schema.St
   },
 )
 
+export * from "../shown.ts"
 export * from "./parts.ts"
 export * from "./listen.ts"
 export * from "./frame.ts"

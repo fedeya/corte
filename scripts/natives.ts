@@ -126,7 +126,8 @@ const sync = Effect.fn("Natives.sync")(function* (check: boolean) {
   const named = (name: Addon["name"]) => natives.filter(({ addon }) => addon.name === name).map(({ name }) => name)
   const lists = [
     { file: `${corte}/package.json`, names: natives.map(({ name }) => name) },
-    { file: "packages/core/package.json", names: named("space") },
+    // core opens both: Space draws 3D, and Skia's addon converts frames for the encoder.
+    { file: "packages/core/package.json", names: natives.map(({ name }) => name) },
     { file: "packages/skia/package.json", names: named("skia") },
   ]
   for (const { file, names } of lists) {

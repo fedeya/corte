@@ -144,6 +144,7 @@ const Chess = Video.view({
               Board.with({
                 camera,
                 background: "#FFFFFF",
+                antialias: false,
                 light: { direction: [-0.6, 1.4, 0.8], ambient: 0.35 },
                 things: [
                   { mesh: "base", position: [0, -0.35, 0], scale: [8.6, 0.5, 8.6], color: "#2E211C" },

@@ -8,7 +8,7 @@ import * as Schedule from "effect/Schedule"
 import * as Schema from "effect/Schema"
 import * as Scope from "effect/Scope"
 import * as Stdio from "effect/Stdio"
-import type * as Footer from "./footer.ts"
+import type * as Shown from "./shown.ts"
 import * as Screen from "./screen.ts"
 import { Terminal } from "./terminal.ts"
 
@@ -48,7 +48,7 @@ export const detect = Effect.gen(function* () {
 const memory = Effect.sync(() => process.memoryUsage().rss / 1024 / 1024)
 
 /** Shows `shows` at the foot of the terminal while `body` runs. */
-const showing = <A, E, R>(shows: Footer.Shows, body: Effect.Effect<A, E, R>) =>
+const showing = <A, E, R>(shows: Shown.Shows, body: Effect.Effect<A, E, R>) =>
   Effect.gen(function* () {
     const terminal = yield* Terminal
     yield* terminal.show(shows)
@@ -129,7 +129,7 @@ const shownWidth = 192
 
 /** The render as it stands at `now`, for the footer: its pictures shrunk to what it shows. */
 const snapshot = (render: Screen.Render, now: number, shrunk: (picture: Screen.Picture) => Screen.Picture) => {
-  const rendering: Footer.Rendering = {
+  const rendering: Shown.Rendering = {
     _tag: "Rendering",
     file: render.file,
     ...(render.scene === undefined ? {} : { scene: render.scene }),
