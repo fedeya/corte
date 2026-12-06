@@ -55,7 +55,9 @@ render() { # the command ./render runs, after logging it
   cat > "$run/render" <<EOF
 #!/usr/bin/env bash
 # Renders the film with $arm. Each call is logged for the benchmark.
-echo "\$(date +%s) \$*" >> "$run/.bench/renders.log"
+cd "\$(dirname "\$0")" || exit 1
+mkdir -p .bench || exit 1
+echo "\$(date +%s) \$*" >> .bench/renders.log || exit 1
 $1
 EOF
   chmod +x "$run/render"
