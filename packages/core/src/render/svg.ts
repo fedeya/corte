@@ -2365,20 +2365,26 @@ const sightOf = (node: Scene.Group, inside: Affine, seen: Bounds | undefined, fo
  *
  * @category rendering
  */
-// A group's blur and shadow, and how its coordinates map to the frame's.
+// What a group does to what it holds as it draws it: cuts it to its clip and its mask, then blurs it
+// and casts its shadow, all in its own coordinates, which `inside` maps to the frame's.
 interface Filter {
   readonly inside: Affine
+  readonly region: Bounds | undefined
   readonly blur: number
   readonly shadow: Scene.Group["shadow"]
 }
 
-// What a box in the frame's pixels spreads to through the blurs and shadows around it, innermost
-// first, each in its group's coordinates, as `paintedOf` measures a group's own.
-const spread = (box: Bounds, filters: ReadonlyArray<Filter>): Bounds =>
-  filters.reduceRight((reach, { inside, blur, shadow }) => {
+// Where a box in the frame's pixels shows once the groups around it draw it, innermost first, as
+// `drawGroup` does and `paintedOf` measures a group's own: cut, then spread. Nothing for what the
+// cuts leave nothing of.
+const spread = (box: Bounds, filters: ReadonlyArray<Filter>): Bounds | undefined =>
+  filters.reduceRight<Bounds | undefined>((reach, { inside, region, blur, shadow }) => {
     const back = invert(inside)
-    if (back === undefined) return reach
-    const blurred = grow(through(reach, back), 3 * Math.max(0, blur))
+    if (reach === undefined || back === undefined) return undefined
+    const own = through(reach, back)
+    const cut = region === undefined ? own : touch(own, region)
+    if (cut === undefined) return undefined
+    const blurred = grow(cut, 3 * Math.max(0, blur))
     const filtered =
       shadow === undefined
         ? blurred
@@ -2415,8 +2421,8 @@ export const layout = (scene: Scene.Frame, fonts: Metrics.Fonts): ReadonlyArray<
       instance: range === undefined ? path : `${parent} ${range}`,
     }))
     const paint = starts.length === 0 ? undefined : paintedOf(node, fonts)
-    const reach = paint === undefined ? undefined : spread(through(paint, outside), filters)
-    const painted = reach === undefined || seen === undefined ? reach : meet(reach, seen)
+    // Cut and spread by each group around it in turn: a clip cuts before its group's shadow casts.
+    const painted = paint === undefined ? undefined : spread(through(paint, outside), filters)
     const add = (entry: Laid) => {
       const viewed = views.length === 0 ? entry : { ...entry, views, ...(painted === undefined ? {} : { painted }) }
       found.push(texture === undefined ? viewed : { ...viewed, texture })
@@ -2494,7 +2500,10 @@ export const layout = (scene: Scene.Frame, fonts: Metrics.Fonts): ReadonlyArray<
     if (sight === undefined) return
     const { back, region, children: shownWithin } = sight
     const { blur = 0, shadow } = node
-    const within = blur > 0 || shadow !== undefined ? [...filters, { inside, blur, shadow }] : filters
+    const within =
+      region !== undefined || blur > 0 || shadow !== undefined
+        ? [...filters, { inside, region, blur, shadow }]
+        : filters
     // A mask is drawn in the group's coordinates, stack or not, cut by the clip, not by itself.
     const visitMask = () =>
       node.mask?.forEach((child, index) => visit(child, maskPath(path, index), inside, sight.mask, texture, filters))
