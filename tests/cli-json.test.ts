@@ -759,6 +759,64 @@ describe("the CLI answers in JSON", () => {
   )
 
   it.effect(
+    "frame: where each view landed, and a crop round the views named, wherever they moved",
+    () =>
+      Effect.gen(function* () {
+        const root = fileURLToPath(new URL("..", import.meta.url))
+        const fs = yield* FileSystem.FileSystem
+        yield* fs.makeDirectory(`${root}/out`, { recursive: true })
+        const folder = yield* fs.makeTempDirectoryScoped({ directory: `${root}/out` })
+        const shot = (at: string, ...more: ReadonlyArray<string>) =>
+          corte(root, [
+            "frame",
+            "tests/fixtures/views.ts",
+            "--at",
+            at,
+            "--output",
+            `${folder}/f.png`,
+            ...more,
+            "--json",
+          ])
+        // Each instance by its view and the node its root is: the arm 10 px along at frame 5, its two
+        // hands told apart by where they are.
+        const placed = yield* shot("5")
+        expect(placed.answer).toMatchObject({
+          ok: true,
+          width: 320,
+          height: 180,
+          views: [
+            { view: "Stage", node: "r", box: { left: 0, top: 0, right: 320, bottom: 180 } },
+            { view: "Arm", node: "r.1", box: { left: 10, top: 50, right: 170, bottom: 70 } },
+            { view: "Hand", node: "r.1.1", box: { left: 110, top: 50, right: 130, bottom: 70 } },
+            { view: "Hand", node: "r.1.2", box: { left: 150, top: 50, right: 170, bottom: 70 } },
+          ],
+        })
+        // Both hands up close, with a margin, scaled up to be seen; the arm has moved on at frame 9.
+        const hands = yield* shot("9", "--focus", "Hand")
+        expect(hands.answer).toMatchObject({
+          width: 76 * 7,
+          height: 36 * 7,
+          focus: { views: ["Hand"], crop: { left: 110, top: 42, right: 186, bottom: 78 }, scale: 7 },
+        })
+        const png = yield* fs.readFile(`${folder}/f.png`)
+        const size = new DataView(png.buffer, png.byteOffset)
+        expect([size.getUint32(16), size.getUint32(20)]).toEqual([76 * 7, 36 * 7])
+        // Through a fade and an overlay, as a film composes them: each shot's view, and the badge over the second.
+        const fade = yield* corte(root, ["inspect", "tests/fixtures/film.ts", "--at", "9", "--json"])
+        expect(fade.answer).toMatchObject({ views: [{ view: "Red" }, { view: "Blue" }, { view: "Badge" }] })
+        // A view the frame doesn't draw names those it does.
+        const foot = yield* shot("5", "--focus", "Hand,Foot")
+        expect(foot.code).not.toBe(0)
+        expect(foot.answer).toMatchObject({
+          ok: false,
+          code: "focus_error",
+          message: 'Frame 5 draws no "Foot" with anything to see. The views it draws: Stage, Arm, Hand',
+        })
+      }).pipe(Effect.scoped, Effect.provide(services)),
+    60_000,
+  )
+
+  it.effect(
     "doctor: what this machine has, and how to get what's missing",
     () =>
       Effect.gen(function* () {

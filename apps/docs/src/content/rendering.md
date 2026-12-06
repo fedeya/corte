@@ -10,7 +10,7 @@ order: 7
 |---|---|
 | `corte preview` | Serves a live preview that redraws when you save |
 | `corte render` | Renders the film, or one `--scene`, to MP4, MOV, WebM or GIF |
-| `corte frame` | Renders one frame to PNG |
+| `corte frame` | Renders one frame to PNG, or with `--focus Hand` the part round a view, wherever it moved, scaled up; `--json` says where each view landed |
 | `corte strip` | Lays chosen `--frames` out as one PNG contact sheet |
 | `corte timeline` | Lists shots, sounds and lines with their frames, and warns of likely mistakes |
 | `corte inspect` | Prints the scene IR of one frame |

@@ -1,5 +1,6 @@
 import * as Effect from "effect/Effect"
 import * as Schema from "effect/Schema"
+import * as DrawnBy from "../internal/drawn-by.ts"
 import * as Filters from "../internal/filters.ts"
 import * as Vector from "../internal/vector.ts"
 import { FrameIndex } from "../internal/frame.ts"
@@ -2292,6 +2293,11 @@ export interface Laid {
    * source draws it on the frame as it likes, so its boxes are in the texture's pixels.
    */
   readonly texture?: { readonly node: string; readonly name: string; readonly width: number; readonly height: number }
+  /**
+   * The innermost view instance it's in: the view's name, and the node its instance's root is, which
+   * tells two instances of one view apart. Nothing for what a frame built by hand holds.
+   */
+  readonly view?: { readonly name: string; readonly node: string }
 }
 
 /**
@@ -2355,9 +2361,14 @@ export const layout = (scene: Scene.Frame, fonts: Metrics.Fonts): ReadonlyArray<
     outside: Affine,
     seen: Bounds | undefined,
     texture: Laid["texture"],
+    drawnIn: Laid["view"],
   ): void => {
+    // The innermost view instance it's in: one that starts here, or the one around it.
+    const by = DrawnBy.of(node)
+    const view = by?.root === true ? { name: by.view, node: path } : drawnIn
     const add = (entry: Laid) => {
-      found.push(texture === undefined ? entry : { ...entry, texture })
+      const viewed = view === undefined ? entry : { ...entry, view }
+      found.push(texture === undefined ? viewed : { ...viewed, texture })
     }
     if (fadedOut(node)) return
     const ink = boundsOf(node, fonts)
@@ -2425,7 +2436,7 @@ export const layout = (scene: Scene.Frame, fonts: Metrics.Fonts): ReadonlyArray<
           // As the frame's own, its boxes aren't cut at its edges, so what runs past them shows.
           const into = { node: path, name, width, height }
           children.forEach((child, index) =>
-            visit(child, childPath(inputPath(path, input), index), identity, undefined, into),
+            visit(child, childPath(inputPath(path, input), index), identity, undefined, into, view),
           )
         })
       }
@@ -2437,10 +2448,10 @@ export const layout = (scene: Scene.Frame, fonts: Metrics.Fonts): ReadonlyArray<
     const { back, region, children: shownWithin } = sight
     // A mask is drawn in the group's coordinates, stack or not, cut by the clip, not by itself.
     const visitMask = () =>
-      node.mask?.forEach((child, index) => visit(child, maskPath(path, index), inside, sight.mask, texture))
+      node.mask?.forEach((child, index) => visit(child, maskPath(path, index), inside, sight.mask, texture, view))
     if (node.stack === undefined) {
       add({ node: path, kind: node._tag, box })
-      node.children.forEach((child, index) => visit(child, childPath(path, index), inside, shownWithin, texture))
+      node.children.forEach((child, index) => visit(child, childPath(path, index), inside, shownWithin, texture, view))
       visitMask()
       return
     }
@@ -2498,11 +2509,11 @@ export const layout = (scene: Scene.Frame, fonts: Metrics.Fonts): ReadonlyArray<
       add({ node: path, kind: node._tag, box, stack: { box: through(laid.box, inside), overflows } })
     } else add({ node: path, kind: node._tag, box })
     laid.placed.forEach(({ child, offset }, index) =>
-      visit(child, childPath(path, index), compose(inside, moved(offset.x, offset.y)), shownWithin, texture),
+      visit(child, childPath(path, index), compose(inside, moved(offset.x, offset.y)), shownWithin, texture, view),
     )
     visitMask()
   }
-  visit(scene.root, rootPath, identity, undefined, undefined)
+  visit(scene.root, rootPath, identity, undefined, undefined, undefined)
   return found
 }
 

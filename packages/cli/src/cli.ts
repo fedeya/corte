@@ -40,6 +40,7 @@ import * as Svg from "@corte/core/internal/svg"
 import * as Speech from "@corte/core/Speech"
 import * as Strip from "@corte/core/internal/strip"
 import * as Check from "./check.ts"
+import * as Focus from "./focus.ts"
 import { doctor } from "./doctor.ts"
 import { generate } from "./make.ts"
 import { again, answering, flagValue, Hinted, Json, say } from "./report.ts"
@@ -193,16 +194,28 @@ const withMeant =
     })
 const meantAt = withMeant(({ meant }) => Effect.succeed({ "--at": String(meant) }))
 
+const focusViews = Flag.String("focus").pipe(
+  Flag.withDescription(
+    "Crop round the views named, comma separated (Hand,Hose), wherever they are on the frame, scaled up when small",
+  ),
+  Flag.optional,
+)
+
 const frame = Command.make(
   "frame",
-  { ...sourceArgs, at, scene: namedScene, output: pngPath, backend },
+  { ...sourceArgs, at, scene: namedScene, focus: focusViews, output: pngPath, backend },
   Effect.fn("CLI.frame")(
-    function* ({ composition, input, nest, at, output, scene }) {
+    function* ({ composition, input, nest, at, output, scene, focus }) {
       const prepared = yield* prepare(composition, input, nest)
       const { fps } = prepared.video
       const selected = Option.isSome(scene) ? yield* Scenes.findScene(prepared, scene.value) : undefined
       const index = yield* Scenes.globalFrame(selected, yield* Position.toFrame(at, fps))
-      const picture = yield* prepared.sceneAt(index)
+      const whole = yield* prepared.sceneAt(index)
+      // Where each view landed, after every transform, in the frame's pixels.
+      const views = Focus.placed(Svg.layout(whole, prepared.assets.fonts))
+      const names = Option.isSome(focus) ? focus.value.split(",").map((name) => name.trim()) : []
+      const focused = names.length === 0 ? undefined : yield* Focus.focus(whole, views, names, index)
+      const picture = focused?.picture ?? whole
       const canvas = yield* (yield* Rasterizer.Rasterizer).prepare(prepared.assets)
       const png = yield* canvas
         .png(picture)
@@ -211,9 +224,26 @@ const frame = Command.make(
         )
       const fs = yield* FileSystem.FileSystem
       yield* Output.publish(output, (path) => fs.writeFile(path, png))
-      yield* say({ output, frame: index, time: index / fps, width: picture.width, height: picture.height }, [
-        `${output} · ${Position.describe(index, fps)} · ${picture.width}×${picture.height}`,
-      ])
+      const { crop, scale } = focused ?? {}
+      yield* say(
+        {
+          output,
+          frame: index,
+          time: index / fps,
+          width: picture.width,
+          height: picture.height,
+          views,
+          ...(crop === undefined ? {} : { focus: { views: names, crop, scale } }),
+        },
+        [
+          `${output} · ${Position.describe(index, fps)} · ${picture.width}×${picture.height}`,
+          ...(crop === undefined
+            ? []
+            : [
+                `${names.join(", ")}: [${crop.left}, ${crop.top}]–[${crop.right}, ${crop.bottom}] of the frame, ${scale}×`,
+              ]),
+        ],
+      )
     },
     (effect, { backend }) => effect.pipe(Effect.provide(rasterizer(backend)), Effect.scoped, meantAt, answering),
   ),
@@ -224,7 +254,11 @@ const frame = Command.make(
     { command: "corte frame Film.ts --at 1.6s --output out/thud.png", description: "The frame 1.6 seconds in" },
     {
       command: "corte frame Film.ts --scene title --at 0 --output out/title.png --json",
-      description: "The first frame of the shot named title",
+      description: "The first frame of the shot named title, and where each view landed on it",
+    },
+    {
+      command: "corte frame Film.ts --at 3.05s --focus Hand,Hose --output out/hand.png",
+      description: "Where the arm meets its glove, up close",
     },
   ]),
 )
@@ -247,6 +281,7 @@ const inspect = Command.make(
         video: withRatio(prepared.video),
         scene,
         layout,
+        views: Focus.placed(layout),
         ...(selected === undefined ? {} : { segment: selected, localFrame }),
       }
       const unfit = layout.flatMap(({ node, text, stack }) => [

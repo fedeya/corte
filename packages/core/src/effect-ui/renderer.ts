@@ -17,6 +17,7 @@ import { CutProvider } from "../internal/cut-provider.ts"
 import type { ReadsOnly } from "../internal/reads.ts"
 import * as Scene from "../scene.ts"
 import * as Moment from "../moment.ts"
+import * as DrawnBy from "../internal/drawn-by.ts"
 import * as Metrics from "../text/metrics.ts"
 import { component as define, type Drawn, type Elements, name, viewProp } from "./elements.ts"
 import * as Host from "./host.ts"
@@ -154,6 +155,9 @@ type VisibleNode = Exclude<Renderer.ServerNode, { readonly _tag: "Range" }>
 // drew a value the scene doesn't take.
 type Drawers = WeakMap<object, string>
 
+// The scene nodes that are a view's root, one per instance drawn.
+const roots = new WeakSet<object>()
+
 // Nodes as drawn, each with the path of the innermost view instance it's in: a range is one.
 function* visible(
   nodes: ReadonlyArray<Renderer.ServerNode>,
@@ -192,7 +196,11 @@ const sceneNode = Effect.fnUntraced(function* (
         : error,
     ),
   )
-  if (typeof built === "object" && built !== null) drawers.set(built, at)
+  if (typeof built === "object" && built !== null) {
+    drawers.set(built, at)
+    // A view's root element: where one instance of it starts.
+    if (node._tag === "Element" && Predicate.isString(node.props[viewProp])) roots.add(built)
+  }
   return built
 })
 
@@ -311,12 +319,7 @@ const sceneNodeOf = Effect.fnUntraced(function* (
   }
 })
 
-// A view instance's name, from its path: `/Frame/TimeProvider[]/Title[]` is "Title".
-const viewName = (path: string) => {
-  const last = path.split("/").at(-1) ?? ""
-  const bracket = last.indexOf("[")
-  return bracket === -1 ? last : last.slice(0, bracket)
-}
+const viewName = DrawnBy.viewName
 
 // A value as an error shows it: text quoted and cut short, a number as it is.
 const shown = (value: unknown) => {
@@ -363,7 +366,14 @@ const compile = Effect.fnUntraced(function* (
       ? node
       : { _tag: "Group", children: [node] }
   const scene = { version: 2, width, height, root: group }
-  return yield* Scene.decode(scene).pipe(Effect.mapError((cause) => invalidScene(scene, cause, drawers)))
+  const decoded = yield* Scene.decode(scene).pipe(Effect.mapError((cause) => invalidScene(scene, cause, drawers)))
+  // What drew each node, kept by the decoded node, for `corte frame` to say where each view landed.
+  DrawnBy.remember(group, decoded.root, (raw) => {
+    if (!Predicate.isObject(raw)) return undefined
+    const view = drawers.get(raw)
+    return view === undefined ? undefined : { view: viewName(view), root: roots.has(raw) }
+  })
+  return decoded
 })
 
 type Members<Name extends string, Props, Model, Msg, Events, R> = Component.Members<
