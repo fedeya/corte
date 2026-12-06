@@ -9,7 +9,7 @@ browser, no Chromium.
 
 ```sh
 bun add corte
-corte install skill    # corte's skills, for the coding agent in this project
+corte install skill    # corte's skills, for your coding agents
 ```
 
 Ask the agent for a video and it builds every shot, checks its own frames and renders; with the

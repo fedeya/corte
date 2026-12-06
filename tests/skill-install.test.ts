@@ -1,33 +1,91 @@
 import { expect, it } from "@effect/vitest"
-import { Effect, FileSystem, Path } from "effect"
+import { Array as Arr, Effect, FileSystem, Order, Path } from "effect"
 import * as Skill from "../packages/cli/src/skill.ts"
 import { services } from "./support.ts"
 
-it.effect("installs corte's skills once for every agent, linked for Claude Code, and replaces older ones", () =>
+it.effect(
+  "installs the skills once in .agents/skills, linked for the agents that read them elsewhere, and replaces older ones",
+  () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem
+      const path = yield* Path.Path
+      const project = yield* fs.makeTempDirectoryScoped()
+      const cwd = yield* fs.realPath(project)
+      const from = yield* Skill.source
+      const options = { cwd, scope: "project", agents: ["claude-code", "codex"] } as const
+
+      const first = yield* Skill.install(from, options)
+      expect(first.skipped).toEqual([])
+      expect(
+        Arr.sort(
+          first.placed.map(({ skill, agent, linked }) => `${skill} ${agent} ${linked}`),
+          Order.String,
+        ),
+      ).toEqual([
+        "corte claude-code true",
+        "corte codex false",
+        "corte-director claude-code true",
+        "corte-director codex false",
+      ])
+      for (const name of ["corte", "corte-director"]) {
+        const skill = yield* fs.readFileString(path.join(cwd, `.agents/skills/${name}/SKILL.md`))
+        expect(skill).toMatch(new RegExp(`^---\\nname: ${name}\\n`))
+        expect(yield* fs.readLink(path.join(cwd, `.claude/skills/${name}`))).toBe(`../../.agents/skills/${name}`)
+        expect(yield* fs.readFileString(path.join(cwd, `.claude/skills/${name}/SKILL.md`))).toBe(skill)
+      }
+      // Nothing for agents nobody named, and no lock file.
+      expect(Arr.sort(yield* fs.readDirectory(cwd), Order.String)).toEqual([".agents", ".claude"])
+
+      // A file left over from an older skill goes with it, and a copy an older corte left becomes a link.
+      yield* fs.writeFileString(path.join(cwd, ".agents/skills/corte/stale.md"), "old")
+      yield* fs.remove(path.join(cwd, ".claude/skills/corte"))
+      yield* fs.makeDirectory(path.join(cwd, ".claude/skills/corte"))
+      yield* fs.writeFileString(path.join(cwd, ".claude/skills/corte/SKILL.md"), "old copy")
+      yield* Skill.install(from, options)
+      expect(yield* fs.exists(path.join(cwd, ".agents/skills/corte/stale.md"))).toBe(false)
+      expect(yield* fs.readLink(path.join(cwd, ".claude/skills/corte"))).toBe("../../.agents/skills/corte")
+      expect(yield* fs.exists(path.join(cwd, ".claude/skills/corte/templates/film/Film.ts"))).toBe(true)
+    }).pipe(Effect.scoped, Effect.provide(services)),
+)
+
+it.effect("installs only the skills asked for", () =>
   Effect.gen(function* () {
     const fs = yield* FileSystem.FileSystem
-    const path = yield* Path.Path
-    const project = yield* fs.makeTempDirectoryScoped()
-    const from = yield* Skill.source
-
-    const first = yield* Skill.install(from, project)
-    expect(first.map((skill) => skill.name)).toEqual(["corte", "corte-director"])
-    expect(first.every((skill) => skill.linked && !skill.replaced)).toBe(true)
-    for (const name of ["corte", "corte-director"]) {
-      const skill = yield* fs.readFileString(path.join(project, `.agents/skills/${name}/SKILL.md`))
-      expect(skill).toMatch(new RegExp(`^---\\nname: ${name}\\n`))
-      expect(yield* fs.readLink(path.join(project, `.claude/skills/${name}`))).toBe(`../../.agents/skills/${name}`)
-      expect(yield* fs.readFileString(path.join(project, `.claude/skills/${name}/SKILL.md`))).toBe(skill)
-    }
-
-    // A file left over from an older skill goes with it.
-    yield* fs.writeFileString(path.join(project, ".agents/skills/corte/stale.md"), "old")
-    const second = yield* Skill.install(from, project)
-    expect(second.every((skill) => skill.linked && skill.replaced)).toBe(true)
-    expect(yield* fs.exists(path.join(project, ".agents/skills/corte/stale.md"))).toBe(false)
-    expect(yield* fs.exists(path.join(project, ".claude/skills/corte/templates/film/Film.ts"))).toBe(true)
-    expect(yield* fs.exists(path.join(project, ".claude/skills/corte-director/references/writers-room.md"))).toBe(true)
+    const cwd = yield* fs.realPath(yield* fs.makeTempDirectoryScoped())
+    const { placed } = yield* Skill.install(yield* Skill.source, {
+      cwd,
+      scope: "project",
+      skills: ["corte"],
+      agents: ["codex"],
+    })
+    expect(placed.map(({ skill }) => skill)).toEqual(["corte"])
+    expect(yield* fs.readDirectory(`${cwd}/.agents/skills`)).toEqual(["corte"])
   }).pipe(Effect.scoped, Effect.provide(services)),
+)
+
+it.effect("names the agents and skills it has when asked for one it doesn't, before writing anything", () =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem
+    const cwd = yield* fs.realPath(yield* fs.makeTempDirectoryScoped())
+    const from = yield* Skill.source
+    const agent = yield* Effect.flip(Skill.install(from, { cwd, scope: "project", agents: ["claude"] }))
+    expect(agent.diagnostic).toBe("SKILLS_INVALID_AGENTS")
+    expect(agent.message).toContain("claude-code")
+    const skill = yield* Effect.flip(
+      Skill.install(from, { cwd, scope: "project", skills: ["nope"], agents: ["codex"] }),
+    )
+    expect(skill.diagnostic).toBe("SKILLS_NO_MATCHING_SKILLS")
+    expect(skill.message).toContain("corte-director")
+    expect(yield* fs.readDirectory(cwd)).toEqual([])
+  }).pipe(Effect.scoped, Effect.provide(services)),
+)
+
+it.effect("says in a line what every skill it ships is for", () =>
+  Effect.gen(function* () {
+    const offered = yield* Skill.offered(yield* Skill.source)
+    expect(offered).toEqual(["corte", "corte-director"])
+    for (const name of offered) expect(Skill.summaries.get(name)).toBeTruthy()
+  }).pipe(Effect.provide(services)),
 )
 
 // A skill names files by the path it has inside its own folder, or inside the other skill's: every
