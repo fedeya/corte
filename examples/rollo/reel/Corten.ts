@@ -1,4 +1,6 @@
 import { Composition, Film, Foley, Video } from "corte"
+import { gloveAssets, Hand } from "../hands.ts"
+import { Hose } from "../ink.ts"
 import { keyAssets, type KeyName } from "../keys.ts"
 import { color, Dust, font, type Format, fps, onTwos, per, Print, Printed, wide } from "../look.ts"
 import { foley, foleyAssets } from "../sounds.ts"
@@ -18,20 +20,31 @@ import {
   shakeOf,
   Stage,
 } from "../stage.ts"
+import { Roll } from "../strip.ts"
 
-// Reel A, part 1: ¡Corten! The director shouts, Clac claps, and what Clac cuts is gone: the
-// director with it, all but his beret. Clac introduces itself, sweetly; for four frames, it isn't
-// sweet at all. Then it takes the beret.
+// Part 1: ¡Corten! The director shouts, Clac claps, and the film is cut: the picture
+// slips in the gate, a splice goes by, and the director is gone, all but his beret. Clac smiles;
+// for four frames, it doesn't. The card says who Clac is, and Clac's glove edits the card until
+// it says what Clac means. Then it takes the beret.
 //
-//   bun run corte render examples/rollo/reel/Corten.ts --output examples/rollo/out/reel/1.mp4
-//   bun run corte render examples/rollo/reel/tall/Corten.ts --output examples/rollo/out/tall/1.mp4
+//   bun run corte render examples/rollo/reel/Corten.ts --output examples/rollo/out/reel/1-corten.mp4
+//   bun run corte render examples/rollo/reel/tall/Corten.ts --output examples/rollo/out/tall/1-corten.mp4
 
 const shoutAt = 1.5
 const clapAt = 2.5
 const goneAt = clapAt + 2 / 24
 const landAt = 3.0
 const darkFrom = 5.0
-const crowned = 12.25
+/** The two words the glove takes off the card, and when it has them. */
+const grabs = [7.25, 8.75] as const
+/** How long the glove takes to reach a word, and to pull it off the card. */
+const reach = 0.4
+const pull = 0.5
+/** When the card is left saying it, and goes dark. */
+const saidAt = grabs[1] + pull
+const darkCard = saidAt + 0.25
+const crowned = 11.75
+export const length = 12.5
 
 /**
  * Where everyone stands, and how big. Wide, Clac and the director face each other across the stage;
@@ -156,7 +169,7 @@ const Smile = (h: Video.H, f: Format, t: number, frame: number) => {
 const Takes = (h: Video.H, f: Format, at: Staging, t: number) => {
   const { beretX, taker } = at
   const bob = Math.abs(Math.sin(Math.PI * t * 2))
-  const bending = during(t, 11.5, crowned)
+  const bending = during(t, 11, crowned)
   const worn = t >= crowned
   const pop = worn ? Math.exp(-(t - crowned) * 10) : 0
   return h.group(
@@ -171,45 +184,202 @@ const Takes = (h: Video.H, f: Format, at: Staging, t: number) => {
   )
 }
 
+/**
+ * The card's words, as the glove leaves them: each piece and the moment the glove has it. A piece
+ * it has is a hole in the line until the line is set again without it.
+ */
+const pieces: ReadonlyArray<{ readonly text: string; readonly taken: number }> = [
+  { text: "Clac is corte", taken: Infinity },
+  { text: "'s", taken: grabs[1] },
+  { text: " friendly", taken: grabs[0] },
+  { text: " mascot", taken: grabs[1] },
+  { text: ".", taken: Infinity },
+]
+
+/**
+ * About how wide `text` is in the card's letters at `size`: Limelight's capitals and lower case,
+ * its narrow i, l and stops, and the tracking, measured against its frames. Enough to put a glove
+ * on a word.
+ */
+const widthOf = (text: string, size: number) =>
+  1.18 *
+  Array.from(text).reduce(
+    (sum, c) =>
+      sum +
+      2 +
+      size *
+        (c === " "
+          ? 0.26
+          : "il.'".includes(c)
+            ? 0.24
+            : "mw".includes(c)
+              ? 0.7
+              : c === c.toUpperCase() && c !== c.toLowerCase()
+                ? 0.62
+                : 0.47),
+    0,
+  )
+
+type Piece = (typeof pieces)[number]
+
+/** The text of a row of pieces, without the space its first word brought from the line before. */
+const textOf = (row: ReadonlyArray<Piece>) =>
+  row
+    .map((piece) => piece.text)
+    .join("")
+    .trimStart()
+
+/**
+ * The pieces in rows no wider than `room`: a row breaks only before a word, so "'s" and the stop
+ * stay with the word before them.
+ */
+const rowsOf = (kept: ReadonlyArray<Piece>, size: number, room: number) => {
+  const rows: Array<Array<Piece>> = []
+  for (const piece of kept) {
+    const row = rows.at(-1)
+    if (row === undefined || (piece.text.startsWith(" ") && widthOf(textOf([...row, piece]), size) > room)) {
+      rows.push([piece])
+    } else row.push(piece)
+  }
+  return rows
+}
+
+/**
+ * "Clac is corte's friendly mascot.", and a white glove that reaches in from the right twice, as
+ * it took the leader's 3, and takes a word off the card each time. What it leaves: "Clac is
+ * corte." The card goes dark under it. The words are set in rows no wider than `room`, set again
+ * each time the glove has taken one.
+ */
+const EditedCard = (h: Video.H, f: Format, t: number, size: number, room: number) => {
+  const { width, height } = f
+  const kept = pieces.filter((piece) => t < piece.taken + pull)
+  const rows = rowsOf(kept, size, room)
+  const leading = size * 1.3
+  const rowY = (index: number) => height / 2 + size * 0.35 + (index - (rows.length - 1) / 2) * leading
+  const grab = grabs.find((at) => during(t, at - reach, at + pull))
+  // The piece the glove is after: its row, and where it is in the row.
+  const inRow = rows.findIndex((row) => row.some((piece) => piece.taken === grab))
+  const row = rows[inRow] ?? []
+  const wanted = row.filter((piece) => piece.taken === grab)
+  const first = wanted[0]
+  const before = first === undefined ? [] : row.slice(0, row.indexOf(first))
+  const left = width / 2 - widthOf(textOf(row), size) / 2
+  const fromX = left + widthOf(textOf(before), size)
+  const word = wanted.map((piece) => piece.text).join("")
+  const lead = before.length === 0 ? "" : word.slice(0, word.length - word.trimStart().length)
+  const wordX = fromX + widthOf(lead, size) + widthOf(word.trim(), size) / 2 - size * 0.12
+  const y = rowY(Math.max(0, inRow))
+  const dark = t >= darkCard
+  const grow = 1 + 0.12 * ramp(t, darkCard, darkCard + 1.2)
+  const glove =
+    grab === undefined || first === undefined
+      ? []
+      : (() => {
+          const reached = ramp(t, grab - reach, grab)
+          const away = ramp(t, grab, grab + pull)
+          const held = t >= grab
+          const wrist: readonly [number, number] = [
+            width + 140 - reached * (width + 140 - wordX - 40) + away * 900,
+            y - size * 0.55 - away * 60,
+          ]
+          const fist: readonly [number, number] = [wrist[0], wrist[1] + 30]
+          // The word goes with the fist from where it stood in the line.
+          const moved = { x: away * 900, y: -away * 60 }
+          return [
+            ...(held
+              ? [
+                  h.group
+                    .translateBy({ x: wordX + moved.x, y: y + moved.y })
+                    .transform({ rotation: -14 * away })
+                    .children(
+                      h.label
+                        .geometry({ x: 0, y: 0 })
+                        .style({
+                          font: cardFont,
+                          fontSize: size,
+                          fill: color.paper,
+                          anchor: "middle",
+                          letterSpacing: 2,
+                        })
+                        .children(word.trim()),
+                    ),
+                ]
+              : []),
+            Hose(h, [width + 300, y + 220], held ? [fist[0], fist[1] - 26] : wrist, -0.12, 40, color.paper),
+            held ? Hand(h, "fist", "right", fist, -60 - 20 * away, 170) : Hand(h, "open", "left", wrist, -90, 170),
+          ]
+        })()
+  return h.group(
+    Card(h, f, [], size, dark),
+    h.group
+      .translateBy({ x: width / 2, y: height / 2 })
+      .transform({ scale: grow })
+      .children(
+        ...rows.map((pieces, index) =>
+          h.label
+            .geometry({ x: 0, y: rowY(index) - height / 2 })
+            .style({ font: cardFont, fontSize: size, fill: color.paper, anchor: "middle", letterSpacing: 2 })
+            .children(
+              // The word in the glove leaves its place in the line empty: inked in the card's black.
+              ...pieces.map((piece, at) => {
+                const text = at === 0 ? piece.text.trimStart() : piece.text
+                return grab !== undefined && piece.taken === grab && t >= grab
+                  ? h.span.style({ fill: dark ? "#050505" : color.ink }).children(text)
+                  : text
+              }),
+            ),
+        ),
+      ),
+    ...glove,
+  )
+}
+
+/** The director shouting ¡Corten!, as he was before the cut: for a film that runs the reel again. */
+export const Shouting = (h: Video.H, f: Format, frame: number) => Wide(h, f, stagingOf(f), shoutAt + 0.3, frame)
+
 export const corten = (f: Format) => {
   const at = stagingOf(f)
-  const hi = per(f, {
-    wide: ["Hi! I'm Clac,", "corte's friendly mascot!"],
-    tall: ["Hi! I'm Clac,", "corte's friendly", "mascot!"],
-  })
-  const was = per(f, { wide: ["That was our director."], tall: ["That was", "our director."] })
+  // Wide, the card in one line; tall, bigger, in as many rows as it needs.
+  const card = per(f, { wide: { size: 70, room: f.width }, tall: { size: 66, room: 900 } })
   const Corten = Video.view({
     name: "Corten",
     reads: { time: Video.Time },
     view: (h) => {
       const now = h.reads.time
       const t = onTwos(now) / fps
+      // The splice: four frames on ones, the picture with the director in it sliding up out of
+      // the gate and the one without him coming up after it.
+      const spliced = now.frame - Math.round(clapAt * fps)
       const scene =
-        t < 4
-          ? Wide(h, f, at, t, now.frame)
-          : t < 6
-            ? Smile(h, f, t, now.frame)
-            : t < 8
-              ? Card(h, f, hi, 78)
-              : t < 9
-                ? Takes(h, f, at, t)
-                : t < 10.5
-                  ? Card(h, f, was, 78)
-                  : t < 11.5
-                    ? Card(h, f, ["Was."], 150, true)
-                    : Takes(h, f, at, t)
-      // The cut: one frame of pure white, over the print, the moment the director goes.
-      const flash = now.frame === Math.round(clapAt * fps) + 2
-      return h.group(
-        Printed(h, f, now, h.group(scene, Dust(h, f, now.frame))),
-        ...(flash ? [Flat(h, f, "#FFFFFF")] : []),
-      )
+        spliced >= 0 && spliced < 4
+          ? Roll(
+              h,
+              f,
+              [0.18, 0.42, 0.68, 0.9][spliced] ?? 1,
+              Wide(h, f, at, clapAt - 0.05, now.frame),
+              Wide(h, f, at, goneAt + 0.1, now.frame),
+            )
+          : t < 4
+            ? Wide(h, f, at, t, now.frame)
+            : t < 6
+              ? Smile(h, f, t, now.frame)
+              : t < 11
+                ? EditedCard(h, f, t, card.size, card.room)
+                : Takes(h, f, at, t)
+      // The picture lands a little hard after the splice.
+      const bump = spliced >= 4 && spliced < 7 ? ([10, -5, 2][spliced - 4] ?? 0) : 0
+      return Printed(h, f, now, h.group(h.group.translateBy({ x: 0, y: bump }).children(scene), Dust(h, f, now.frame)))
     },
   })
   return Film.composition({
     video: { width: f.width, height: f.height, fps },
-    assets: { fonts: [font.sign, cardFont], images: keyAssets, sources: [Print], sounds: foleyAssets },
-    timeline: () => Film.shot(Corten, cues(sounds), { length: "16 seconds" }),
+    assets: {
+      fonts: [font.sign, cardFont],
+      images: [...keyAssets, ...gloveAssets],
+      sources: [Print],
+      sounds: foleyAssets,
+    },
+    timeline: () => Film.shot(Corten, cues(sounds), { length: `${length} seconds` }),
   })
 }
 
@@ -218,14 +388,19 @@ export const sounds: ReadonlyArray<Cue> = [
   { at: shoutAt, sound: foley.shout, gain: 0.9 },
   { at: shoutAt + 0.05, sound: foley.slideUp, gain: 0.5 },
   { at: clapAt, sound: foley.clap, gain: 1.0 },
-  { at: clapAt, sound: foley.thud, gain: 0.5 },
-  { at: goneAt, sound: Foley.pop(), gain: 0.8 },
+  { at: clapAt, sound: Foley.snip(), gain: 0.9 },
+  { at: clapAt + 0.04, sound: foley.thud, gain: 0.5 },
   { at: goneAt + 0.02, sound: foley.slideDown, gain: 0.7 },
   { at: landAt, sound: foley.tock, gain: 0.5 },
   { at: darkFrom, sound: foley.stab, gain: 0.8 },
-  { at: 10.5, sound: foley.stab, gain: 0.55 },
-  // "Was.": a snicker, close this time.
-  { at: 10.7, sound: foley.chuckle1, gain: 0.7 },
+  // The glove, twice: in on a slide, a pop as it takes the word, and off.
+  ...grabs.flatMap((at) => [
+    { at: at - reach, sound: foley.slideUp, gain: 0.45 },
+    { at, sound: Foley.pop(), gain: 0.8 },
+    { at: at + 0.1, sound: foley.slideDown, gain: 0.45 },
+  ]),
+  { at: darkCard, sound: foley.stab, gain: 0.6 },
+  { at: darkCard + 0.2, sound: foley.chuckle1, gain: 0.8 },
   { at: crowned, sound: foley.tock, gain: 1.4 },
 ]
 

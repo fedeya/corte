@@ -1,5 +1,5 @@
 #!/bin/bash
-# Makes the reel the home page scrubs through, from the six films reel.sh rendered: the films as
+# Makes the reel the home page scrubs through, from the three films reel.sh rendered: the films as
 # stills, twelve a second, their sounds as one track, and the times each sound starts at. With
 # FORMAT=tall, only the tall films' stills, at a phone's size, into frames-tall: the sounds and
 # their times are the wide reel's, the same.
@@ -16,7 +16,7 @@ case "$format" in
 esac
 list=$films/list.txt
 : > "$list"
-for name in 0-leader 1-corten 2-director 3-sees 4-cast 5-cut; do echo "file '$PWD/$films/$name.mp4'" >> "$list"; done
+for name in 0-leader 1-corten 2-cut; do echo "file '$PWD/$films/$name.mp4'" >> "$list"; done
 ffmpeg -hide_banner -loglevel error -y -f concat -safe 0 -i "$list" -c copy "$films/joined.mp4"
 if [ "$format" = wide ]; then
   ffmpeg -hide_banner -loglevel error -y -i "$films/joined.mp4" -vn -af aresample=async=1 -c:a libmp3lame -b:a 128k "$docs/public/rollo/reel/reel.mp3"

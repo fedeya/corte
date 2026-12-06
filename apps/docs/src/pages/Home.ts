@@ -33,7 +33,7 @@ const preroll = 900
 const track = trackOf(parts, slows, perSecond)
 
 /** The cartoon, in seconds of the reel: one chapter, the whole of it. */
-const chapters = [{ from: 0, to: 94 }] as const
+const chapters = [{ from: 0, to: 34.5 }] as const
 
 const pixelOf = (second: number) => track.pixelAt(0, second)
 const lengthOf = (chapter: (typeof chapters)[number]) => pixelOf(chapter.to) - pixelOf(chapter.from)
@@ -157,13 +157,13 @@ const Projection = Mount.makeStream(
                 scrolled < entry.top + preroll + lengthOf(entry.chapter) + window.innerHeight * 0.5,
             ),
         }
-        // The reel staged wide, or tall on a phone held upright: the same 1128 stills, in the same time.
+        // The reel staged wide, or tall on a phone held upright: the same 414 stills, in the same time.
         const picture = pictureFor(window.matchMedia(upright), (tall) =>
           stillsPicture(
             document.body,
             tall
-              ? { folder: "/rollo/frames-tall", count: 1128, fps: 12, width: 720, height: 1280 }
-              : { folder: "/rollo/frames", count: 1128, fps: 12, width: 1440, height: 1050 },
+              ? { folder: "/rollo/frames-tall", count: 414, fps: 12, width: 720, height: 1280 }
+              : { folder: "/rollo/frames", count: 414, fps: 12, width: 1440, height: 1050 },
           ),
         )
         const projector = makeProjector(parts, { darks, silences, end, track: onPage, picture })

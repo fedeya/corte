@@ -5,7 +5,7 @@ import { color, Dust, font, type Format, fps, onTwos, per, Print, Printed, wide 
 import { foley, foleyAssets } from "../sounds.ts"
 import { beat, Card, cardFont, cues, type Cue, during, Flat, linear, ramp } from "../stage.ts"
 
-// Reel A, part 0: the leader counts down, a white glove reaches in and steals the 3, and the
+// Part 0: the leader counts down, a white glove reaches in and steals the 3, and the
 // picture presents itself.
 //
 //   bun run corte render examples/rollo/reel/Leader.ts --output examples/rollo/out/reel/0.mp4
