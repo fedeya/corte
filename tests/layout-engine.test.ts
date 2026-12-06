@@ -582,3 +582,32 @@ it.effect("fills across the inside its least gives a row, and stretches a grid's
     expect(box(cell)?.height).toBe(45)
   }).pipe(Effect.provide(services)),
 )
+
+it.effect("fills a group that only its least sizes", () =>
+  Effect.gen(function* () {
+    const ground = rect({ width: "fill", height: "fill" })
+    const card = Scene.Group({ minWidth: 100, minHeight: 100, children: [ground] })
+    const { box, laid } = yield* laidWith([card])
+    expect(laid.errors).toEqual([])
+    expect(box(ground)).toEqual({ x: 0, y: 0, width: 100, height: 100 })
+  }).pipe(Effect.provide(services)),
+)
+
+it.effect("keeps a padding a spring overshoots below zero when another layout call merges", () =>
+  Effect.gen(function* () {
+    const View = Video.view({
+      name: "Overshot",
+      view: (h) =>
+        h.group
+          .row({ padding: { x: -1, y: 24 } })
+          .row({ gap: 8 })
+          .children(h.rect.geometry({ width: 10, height: 10 })),
+    })
+    const { scene } = yield* VideoUI.prerender(View, {}, { width: 100, height: 100 })
+    expect(scene.root._tag === "Group" ? scene.root.layout : undefined).toEqual({
+      direction: "row",
+      padding: { x: 0, y: 24 },
+      gap: 8,
+    })
+  }).pipe(Effect.provide(services)),
+)

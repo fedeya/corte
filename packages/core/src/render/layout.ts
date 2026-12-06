@@ -1152,8 +1152,13 @@ const layFrame = (frame: Scene.Frame, fonts: Metrics.Fonts, sizes: Sizes): Laid 
       })
       inW = settle("width", innerW, Math.max(0, ...reached.map(({ right }) => right)), padX)
       inH = settle("height", innerH, Math.max(0, ...reached.map(({ bottom }) => bottom)), padY)
+      // Whether it has a size along an axis to fill: its own, what it holds, or its least.
+      const roomAlong = (axis: Axis) =>
+        (axis === "width" ? innerW : innerH) !== undefined ||
+        reached.length > 0 ||
+        (axis === "width" ? node.minWidth : node.minHeight) !== undefined
       for (const { child, index } of [...flowing, ...atPinned].filter(({ child }) => waits(child))) {
-        if (reached.length === 0) {
+        if ((fills(child, "width") && !roomAlong("width")) || (fills(child, "height") && !roomAlong("height"))) {
           fail(
             childAt(child, index),
             "FillWithoutRoom",
@@ -1166,8 +1171,8 @@ const layFrame = (frame: Scene.Frame, fonts: Metrics.Fonts, sizes: Sizes): Laid 
       // Pinned to a point of its inside, it may take up to the inside, as SwiftUI's `overlay`
       // proposes its base's size; a group nothing sized has no inside to offer.
       for (const { child, index } of alignPinned) {
-        const width = reached.length === 0 && innerW === undefined ? undefined : inW
-        const height = reached.length === 0 && innerH === undefined ? undefined : inH
+        const width = roomAlong("width") ? inW : undefined
+        const height = roomAlong("height") ? inH : undefined
         laid.set(
           index,
           lay(child, roomOf(width, fills(child, "width"), height, fills(child, "height")), childAt(child, index)),

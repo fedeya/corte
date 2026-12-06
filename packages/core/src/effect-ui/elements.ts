@@ -213,9 +213,11 @@ const laidOut = <B extends View.ElementBuilder<unknown, unknown, any, any>>(
     typeof held === "object" && held !== null ? Object.entries(held) : []
   const given: ReadonlyArray<readonly [string, unknown]> = Object.entries(options)
   const fields: Readonly<Record<string, Schema.Top>> = layouts[direction].fields
+  // What earlier calls set is as given, not yet decoded: a negative padding a spring overshoots
+  // to is still one, which decoding clamps.
   const takes = (key: string, value: unknown) => {
     const field = key === "direction" ? undefined : fields[key]
-    return field !== undefined && Schema.is(field)(value)
+    return field !== undefined && Schema.is(Schema.toEncoded(field))(value)
   }
   const isGiven = (key: string) => given.some(([name]) => name === key)
   // What the new layout takes too, unless given again, then what's given, but for what it unsets.
