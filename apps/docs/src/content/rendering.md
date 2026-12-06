@@ -71,6 +71,18 @@ A pixel source given `draw` that takes a while is drawn on threads of its own, o
 corte render Film.ts --output film.mp4 --backend skia-cpu --processes 4
 ```
 
+### Rendering a revision
+
+A film is revised more often than it's written: the music lowered, a title changed, a shot cut shorter. `--reuse` keeps the frames a render draws in corte's cache, and the next `--reuse` render reads back every frame drawn the same, drawing only the rest.
+
+```sh
+corte render Film.ts --output film-v2.mp4 --reuse --json
+```
+
+A frame is the same when what it's drawn from is: its Scene IR, the bytes of the images it shows and of the fonts its text is set in, its size, its background, the backend and the version of corte that draws it. Not its frame number, so the frames of a shot moved later by an edit before it are read back too, nor an asset's path, so a font or a picture replaced under the same name draws its frames again. A transition's frames hold both shots, and draw again when either changes. The sound is mixed again every time, so a change to the mix alone reads every frame back. Frames that show a source of pixels, 3D or a video clip are drawn every time.
+
+`reuse` in `--json` counts the frames read back (`hits`), drawn (`misses`) and drawn without looking (`bypassed`), and says how big the cache is. It keeps 8 GiB, dropping the frames read longest ago; `CORTE_CACHE` moves it. An entry that can't be read, or doesn't check out, is drawn again: a reused render is the frames a clean one draws. Writing frames costs a first `--reuse` render about a fifth more, and reading them back is worth it when frames take longer to draw than to read: a film that draws hundreds of frames a second gains nothing.
+
 ## Preview
 
 ```sh

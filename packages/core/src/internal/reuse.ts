@@ -1,0 +1,522 @@
+import { constants, zstdCompress, zstdDecompress } from "node:zlib"
+import * as Clock from "effect/Clock"
+import * as Deferred from "effect/Deferred"
+import * as Effect from "effect/Effect"
+import * as Exit from "effect/Exit"
+import * as FiberSet from "effect/FiberSet"
+import * as FileSystem from "effect/FileSystem"
+import * as Option from "effect/Option"
+import * as Path from "effect/Path"
+import * as Ref from "effect/Ref"
+import * as Schema from "effect/Schema"
+import * as Digest from "effect/crypto/Digest"
+import type * as Scene from "../scene.ts"
+import type { Loaded } from "../render/assets.ts"
+import { type Canvas, type DrawError, Rasterizer } from "../render/rasterizer.ts"
+import * as Cache from "./cache.ts"
+
+// Frames rasterized once and reused across renders: a render that asks for it looks each frame up by
+// a key made of everything its pixels depend on, after its Scene IR is built and before it's drawn.
+// The key is the frame as data, the bytes of the images it draws and of the fonts its text is set
+// in, the backend, the background, and the code that draws: the same key, the same pixels. A frame
+// whose pixels depend on what the key can't see, a source of pixels or a video's frame, is drawn
+// every time. An entry that can't be read, or reads wrong, is drawn again: never a stale frame.
+
+/** Bumped when an entry, or what a key is made of, changes: older entries are then never read. */
+const format = 1
+
+/**
+ * What's kept on disk by default, the least recently used dropped first: 8 GiB, room for the frames
+ * of a long film with grain, about 4 MiB each at 1080p, so a render doesn't drop its own frames.
+ */
+export const defaultLimit = 8 * 1024 ** 3
+
+/** Why a frame wasn't looked up: what it draws depends on more than its Scene IR says. */
+export type Bypass = "pixels" | "video"
+
+/** What reusing frames did in a render, or in a part of one, which tells its parent. */
+export const Stats = Schema.Struct({
+  /** Frames read from the cache, or shared with a frame like them drawn at the same time. */
+  hits: Schema.Int,
+  /** Frames drawn because no entry had them that could be read. */
+  misses: Schema.Int,
+  /** Of the misses, those whose entry was there and couldn't be read or read wrong: dropped, and drawn again. */
+  rejected: Schema.Int,
+  /** Frames drawn without looking, by what they draw. */
+  bypassed: Schema.Struct({ pixels: Schema.Int, video: Schema.Int }),
+  /** Frames written to the cache, and those that couldn't be. */
+  stored: Schema.Int,
+  unstored: Schema.Int,
+  /** Time spent making keys, reading entries and writing them, added across frames. */
+  keyMs: Schema.Finite,
+  readMs: Schema.Finite,
+  storeMs: Schema.Finite,
+})
+export type Stats = typeof Stats.Type
+
+/** Two parts' stats as one render's. */
+export const add = (a: Stats, b: Stats): Stats => ({
+  hits: a.hits + b.hits,
+  misses: a.misses + b.misses,
+  rejected: a.rejected + b.rejected,
+  bypassed: { pixels: a.bypassed.pixels + b.bypassed.pixels, video: a.bypassed.video + b.bypassed.video },
+  stored: a.stored + b.stored,
+  unstored: a.unstored + b.unstored,
+  keyMs: a.keyMs + b.keyMs,
+  readMs: a.readMs + b.readMs,
+  storeMs: a.storeMs + b.storeMs,
+})
+
+/** The cache after a render, pruned to its limit. */
+export interface Kept {
+  readonly directory: string
+  readonly entries: number
+  readonly bytes: number
+  readonly limit: number
+  /** Entries dropped to stay under the limit, the least recently used first. */
+  readonly evicted: number
+}
+
+export const empty: Stats = {
+  hits: 0,
+  misses: 0,
+  rejected: 0,
+  bypassed: { pixels: 0, video: 0 },
+  stored: 0,
+  unstored: 0,
+  keyMs: 0,
+  readMs: 0,
+  storeMs: 0,
+}
+
+// --- What a frame's pixels depend on --------------------------------------------------------------
+
+interface Needs {
+  readonly images: Set<string>
+  text: boolean
+  bypass: Bypass | undefined
+}
+
+const walk = (node: Scene.Node, needs: Needs): void => {
+  switch (node._tag) {
+    case "Group":
+      for (const child of node.children) walk(child, needs)
+      for (const child of node.mask ?? []) walk(child, needs)
+      return
+    case "Pixels":
+      needs.bypass ??= "pixels"
+      return
+    case "Video":
+      needs.bypass ??= "video"
+      return
+    case "Image":
+      needs.images.add(node.asset)
+      return
+    case "Text":
+    case "TextPath":
+      needs.text = true
+      return
+    case "Rect":
+    case "Ellipse":
+    case "Path":
+      return
+  }
+}
+
+const needsOf = (frame: Scene.Frame): Needs => {
+  const needs: Needs = { images: new Set(), text: false, bypass: undefined }
+  walk(frame.root, needs)
+  return needs
+}
+
+// --- Digests --------------------------------------------------------------------------------------
+
+const encoder = new TextEncoder()
+
+// SHA-256 with WebCrypto, which every runtime corte runs on has.
+const sha256 = (bytes: Uint8Array) => Digest.Digest.use((digest) => digest.digestHex(Digest.sha256, bytes))
+
+/** Parts in order, each with its length, so no two lists of parts run together the same. */
+const joined = (parts: ReadonlyArray<Uint8Array>): Uint8Array => {
+  const total = parts.reduce((sum, part) => sum + 8 + part.length, 0)
+  const out = new Uint8Array(total)
+  const view = new DataView(out.buffer)
+  let at = 0
+  for (const part of parts) {
+    view.setFloat64(at, part.length)
+    out.set(part, at + 8)
+    at += 8 + part.length
+  }
+  return out
+}
+
+/** Files that are code, or say which code: what draws a frame is made of them. */
+const isCode = (name: string) =>
+  /\.(?:[cm]?[jt]s|node|wasm)$/.test(name) || name === "package.json" || name === "Cargo.lock"
+
+/** Directories that hold no code corte runs, or too much to read: built Rust, tests, dependencies. */
+const skipped = new Set(["node_modules", "target", "test", ".git", ".turbo"])
+
+/**
+ * The code that draws frames, as one digest: corte's own files, every package of its workspace when
+ * it runs from one, and the native backend it loads. A change to any of them makes every key new.
+ */
+const codeIdentity = Effect.gen(function* () {
+  const fs = yield* FileSystem.FileSystem
+  const path = yield* Path.Path
+  let root = path.dirname(yield* path.fromFileUrl(new URL(import.meta.url)))
+  while (!(yield* fs.exists(path.join(root, "package.json")))) {
+    const up = path.dirname(root)
+    if (up === root) break
+    root = up
+  }
+  // Run from corte's workspace, the code that draws is spread over its packages: all of them.
+  if (path.basename(path.dirname(root)) === "packages") root = path.dirname(root)
+  const files: Array<string> = []
+  const visit = (directory: string): Effect.Effect<void, never> =>
+    fs.readDirectoryEntries(directory).pipe(
+      Effect.orElseSucceed(() => []),
+      Effect.flatMap((entries) =>
+        Effect.forEach(
+          [...entries].sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0)),
+          (entry) => {
+            const at = path.join(directory, entry.name)
+            if (entry.type === "Directory") return skipped.has(entry.name) ? Effect.void : visit(at)
+            if (isCode(entry.name)) files.push(at)
+            return Effect.void
+          },
+          { discard: true },
+        ),
+      ),
+    )
+  yield* visit(root)
+  // The native backend for this machine, installed as a package of its own outside corte's.
+  const platform = `${process.platform}-${process.arch}`
+  const addon = yield* Effect.try(() => import.meta.resolve(`corte-skia-${platform}/corte_skia.node`)).pipe(
+    Effect.flatMap((href) => path.fromFileUrl(new URL(href))),
+    Effect.option,
+  )
+  if (Option.isSome(addon) && !files.includes(addon.value)) files.push(addon.value)
+  const digests = yield* Effect.forEach(
+    files,
+    (file) =>
+      fs.readFile(file).pipe(
+        Effect.flatMap(sha256),
+        Effect.map((digest) => `${path.relative(root, file)} ${digest}`),
+        Effect.orElseSucceed(() => `${path.relative(root, file)} unreadable`),
+      ),
+    { concurrency: 16 },
+  )
+  return yield* sha256(encoder.encode(digests.join("\n")))
+})
+
+/** The digest of each image's bytes, by its id, and of the fonts' names and bytes in fallback order. */
+const assetDigests = Effect.fnUntraced(function* (assets: Loaded) {
+  const images = new Map<string, string>()
+  const vectors = new Set<string>()
+  for (const [id, image] of assets.images) {
+    images.set(id, yield* sha256(joined([encoder.encode(image.type), image.bytes])))
+    if (image.type === "image/svg+xml") vectors.add(id)
+  }
+  const fonts = yield* sha256(joined(assets.files.flatMap((font) => [encoder.encode(font.name), font.bytes])))
+  return { images, vectors, fonts }
+})
+
+// --- Entries --------------------------------------------------------------------------------------
+
+// An entry: "CRTF", the format, the width and the height, then the RGBA compressed with Zstandard
+// with its checksum, which reading checks.
+const magic = [0x43, 0x52, 0x54, 0x46]
+const headerLength = 16
+
+/** Zstandard couldn't pack a frame, or an entry can't be trusted: drawn again either way. */
+class EntryError extends Schema.TaggedError<EntryError>()("EntryError", {
+  reason: Schema.Literals(["compress", "decompress", "header", "size"]),
+  cause: Schema.optional(Schema.Defect()),
+}) {}
+
+const compress = (rgba: Uint8Array) =>
+  Effect.callback<Uint8Array, EntryError>((resume) => {
+    zstdCompress(
+      rgba,
+      { params: { [constants.ZSTD_c_compressionLevel]: 1, [constants.ZSTD_c_checksumFlag]: 1 } },
+      (error, out) =>
+        resume(
+          error === null ? Effect.succeed(out) : Effect.fail(new EntryError({ reason: "compress", cause: error })),
+        ),
+    )
+  })
+
+// Read back on the thread pool: the main thread builds the frames.
+const decompress = (bytes: Uint8Array) =>
+  Effect.callback<Uint8Array, EntryError>((resume) => {
+    zstdDecompress(bytes, (error, out) =>
+      resume(
+        error === null ? Effect.succeed(out) : Effect.fail(new EntryError({ reason: "decompress", cause: error })),
+      ),
+    )
+  })
+
+const entryOf = (width: number, height: number, packed: Uint8Array) => {
+  const entry = new Uint8Array(headerLength + packed.length)
+  const view = new DataView(entry.buffer)
+  entry.set(magic)
+  view.setUint32(4, format)
+  view.setUint32(8, width)
+  view.setUint32(12, height)
+  entry.set(packed, headerLength)
+  return entry
+}
+
+/** The frame's RGBA from an entry, or why it can't be trusted. */
+const pixelsOf = (entry: Uint8Array, width: number, height: number) =>
+  Effect.gen(function* () {
+    const view = new DataView(entry.buffer, entry.byteOffset, entry.byteLength)
+    if (
+      entry.length < headerLength ||
+      magic.some((byte, index) => entry[index] !== byte) ||
+      view.getUint32(4) !== format ||
+      view.getUint32(8) !== width ||
+      view.getUint32(12) !== height
+    ) {
+      return yield* new EntryError({ reason: "header" })
+    }
+    const rgba = yield* decompress(entry.subarray(headerLength))
+    if (rgba.length !== width * height * 4) return yield* new EntryError({ reason: "size" })
+    // A plain Uint8Array, as a backend gives one.
+    return new Uint8Array(rgba.buffer, rgba.byteOffset, rgba.byteLength)
+  })
+
+// --- The cache ------------------------------------------------------------------------------------
+
+/** Frames reused across renders, and how a rasterizer draws through them. */
+export interface Reuse {
+  /** `rasterizer` drawing through the cache: what it draws for a frame is looked up first. */
+  readonly through: (rasterizer: Rasterizer["Service"]) => Rasterizer["Service"]
+  /** What it did so far, once the frames being written are written. */
+  readonly stats: Effect.Effect<Stats>
+  /** Drops the least recently used entries until the cache is under its limit. */
+  readonly prune: Effect.Effect<Kept>
+}
+
+export interface Options {
+  /** Where entries are kept: `frames` in corte's cache by default. */
+  readonly directory?: string | undefined
+  /** How many bytes of entries are kept: `defaultLimit` by default. */
+  readonly limit?: number | undefined
+}
+
+/** Where entries are kept. */
+const directoryOf = (options: Options) =>
+  options.directory === undefined
+    ? Effect.flatMap(Path.Path, (path) =>
+        Effect.map(Cache.directory, (cache) => path.join(cache, "frames", `v${format}`)),
+      )
+    : Effect.succeed(options.directory)
+
+/** Drops the least recently used entries in `directory` until they're under `limit` bytes. */
+const pruned = Effect.fnUntraced(function* (
+  fs: FileSystem.FileSystem,
+  path: Path.Path,
+  directory: string,
+  limit: number,
+) {
+  const shards = yield* fs.readDirectory(directory).pipe(Effect.orElseSucceed(() => []))
+  const entries: Array<{ readonly file: string; readonly bytes: number; readonly time: number }> = []
+  for (const shard of shards) {
+    if (shard.startsWith(".")) continue
+    const names = yield* fs.readDirectory(path.join(directory, shard)).pipe(Effect.orElseSucceed(() => []))
+    for (const name of names) {
+      const file = path.join(directory, shard, name)
+      const info = yield* fs.stat(file).pipe(Effect.option)
+      if (Option.isNone(info) || info.value.type !== "File") continue
+      entries.push({
+        file,
+        bytes: Number(info.value.size),
+        time: Option.match(info.value.mtime, { onNone: () => 0, onSome: (date) => date.getTime() }),
+      })
+    }
+  }
+  let bytes = entries.reduce((sum, entry) => sum + entry.bytes, 0)
+  let evicted = 0
+  for (const entry of [...entries].sort((a, b) => a.time - b.time)) {
+    if (bytes <= limit) break
+    yield* fs.remove(entry.file).pipe(Effect.ignore)
+    bytes -= entry.bytes
+    evicted++
+  }
+  const kept: Kept = { directory, entries: entries.length - evicted, bytes, limit, evicted }
+  return kept
+})
+
+/** Drops the least recently used entries until the cache is under its limit. */
+export const prune = Effect.fnUntraced(function* (options: Options = {}) {
+  const fs = yield* FileSystem.FileSystem
+  const path = yield* Path.Path
+  return yield* pruned(fs, path, yield* directoryOf(options), options.limit ?? defaultLimit)
+})
+
+/** A cache of frames, for the life of the scope, which keeps its scratch files. */
+export const make = Effect.fnUntraced(function* (options: Options = {}) {
+  const fs = yield* FileSystem.FileSystem
+  const path = yield* Path.Path
+  const directory = yield* directoryOf(options)
+  const scratchRoot = path.join(directory, ".scratch")
+  yield* fs.makeDirectory(scratchRoot, { recursive: true })
+  const scratch = yield* fs.makeTempDirectoryScoped({ directory: scratchRoot })
+  // Frames being written, which what reports on the cache waits for.
+  const storing = yield* FiberSet.make<void, never>()
+  // WebCrypto's SHA-256, which every runtime corte runs on has: made once, for every key.
+  const digest = yield* Effect.provide(Effect.service(Digest.Digest), Digest.layerWebCrypto)
+  const code = yield* codeIdentity.pipe(Effect.provideService(Digest.Digest, digest))
+  const stats = yield* Ref.make(empty)
+  const written = yield* Ref.make(0)
+  // Frames being drawn now, by key: a frame like one in flight waits for it rather than drawing too.
+  const inFlight = new Map<string, Deferred.Deferred<Uint8Array, DrawError>>()
+  const count = (change: (stats: Stats) => Stats) => Ref.update(stats, change)
+  const since = (start: number) => Effect.map(Clock.currentTimeMillis, (now) => now - start)
+
+  const fileOf = (key: string) => path.join(directory, key.slice(0, 2), key)
+
+  // Entries read in this render, touched when it's pruned: the last to be dropped.
+  const read: Set<string> = new Set()
+  const lookUp = (key: string, frame: Scene.Frame) =>
+    Effect.gen(function* () {
+      const file = fileOf(key)
+      const bytes = yield* fs.readFile(file).pipe(Effect.option)
+      if (Option.isNone(bytes)) return Option.none<Uint8Array>()
+      const pixels = yield* pixelsOf(bytes.value, frame.width, frame.height).pipe(Effect.option)
+      if (Option.isNone(pixels)) {
+        yield* count((s) => ({ ...s, rejected: s.rejected + 1 }))
+        yield* fs.remove(file).pipe(Effect.ignore)
+        return pixels
+      }
+      read.add(file)
+      return pixels
+    })
+
+  const store = (key: string, frame: Scene.Frame, rgba: Uint8Array) =>
+    Effect.gen(function* () {
+      const entry = entryOf(frame.width, frame.height, yield* compress(rgba))
+      const file = fileOf(key)
+      const temporary = path.join(scratch, String(yield* Ref.getAndUpdate(written, (n) => n + 1)))
+      yield* fs.makeDirectory(path.dirname(file), { recursive: true })
+      yield* fs.writeFile(temporary, entry)
+      // Moved into place whole: a reader sees the entry or nothing.
+      yield* fs.rename(temporary, file)
+    }).pipe(
+      Effect.exit,
+      Effect.flatMap((exit) =>
+        count((s) => (Exit.isSuccess(exit) ? { ...s, stored: s.stored + 1 } : { ...s, unstored: s.unstored + 1 })),
+      ),
+    )
+
+  const through = (rasterizer: Rasterizer["Service"]): Rasterizer["Service"] =>
+    Rasterizer.of({
+      backend: rasterizer.backend,
+      prepare: (assets: Loaded) =>
+        Effect.gen(function* () {
+          const canvas = yield* rasterizer.prepare(assets)
+          const digests = yield* assetDigests(assets).pipe(Effect.provideService(Digest.Digest, digest))
+          const drawn: Canvas = {
+            png: canvas.png,
+            rgba: (frame, drawOptions) =>
+              Effect.gen(function* () {
+                const draw = canvas.rgba(frame, drawOptions)
+                const started = yield* Clock.currentTimeMillis
+                const needs = needsOf(frame)
+                if (needs.bypass !== undefined) {
+                  const bypass = needs.bypass
+                  yield* count((s) => ({ ...s, bypassed: { ...s.bypassed, [bypass]: s.bypassed[bypass] + 1 } }))
+                  return yield* draw
+                }
+                const ids = Array.from(needs.images).sort()
+                const images = ids.map((id) => [id, digests.images.get(id) ?? "missing"] as const)
+                const text = needs.text || ids.some((id) => digests.vectors.has(id))
+                const key = yield* sha256(
+                  encoder.encode(
+                    JSON.stringify([
+                      format,
+                      code,
+                      rasterizer.backend,
+                      drawOptions?.background ?? null,
+                      text ? digests.fonts : null,
+                      images,
+                      frame,
+                    ]),
+                  ),
+                ).pipe(Effect.provideService(Digest.Digest, digest))
+                const keyed = yield* Clock.currentTimeMillis
+                yield* count((s) => ({ ...s, keyMs: s.keyMs + (keyed - started) }))
+                // A frame like one being read or drawn now waits for it, rather than drawing too.
+                const pending = inFlight.get(key)
+                if (pending !== undefined) {
+                  const shared = yield* Deferred.await(pending)
+                  yield* count((s) => ({ ...s, hits: s.hits + 1 }))
+                  // A copy: whoever takes a frame may write on its pixels.
+                  return shared.slice()
+                }
+                const deferred = yield* Deferred.make<Uint8Array, DrawError>()
+                inFlight.set(key, deferred)
+                const resolved = Effect.gen(function* () {
+                  const found = yield* lookUp(key, frame)
+                  const readMs = yield* since(keyed)
+                  yield* count((s) => ({ ...s, readMs: s.readMs + readMs }))
+                  if (Option.isSome(found)) {
+                    yield* count((s) => ({ ...s, hits: s.hits + 1 }))
+                    return { rgba: found.value, drawn: false }
+                  }
+                  const rgba = yield* draw
+                  yield* count((s) => ({ ...s, misses: s.misses + 1 }))
+                  return { rgba, drawn: true }
+                })
+                // Whatever comes of it, interrupted too, whoever waits on it is told.
+                const { rgba, drawn } = yield* resolved.pipe(
+                  Effect.onExit((done) =>
+                    Deferred.done(
+                      deferred,
+                      Exit.map(done, ({ rgba }) => rgba),
+                    ),
+                  ),
+                  Effect.onError(() => Effect.sync(() => inFlight.delete(key))),
+                )
+                if (!drawn) {
+                  inFlight.delete(key)
+                  return rgba
+                }
+                // Kept while the frame goes on to the encoder, from a copy of its own: whoever takes
+                // the frame may write on its pixels. Until it's kept, a frame like it waits for this one.
+                const kept = rgba.slice()
+                yield* FiberSet.run(
+                  storing,
+                  Effect.gen(function* () {
+                    const started = yield* Clock.currentTimeMillis
+                    yield* store(key, frame, kept)
+                    const storeMs = yield* since(started)
+                    yield* count((s) => ({ ...s, storeMs: s.storeMs + storeMs }))
+                  }).pipe(Effect.ensuring(Effect.sync(() => inFlight.delete(key)))),
+                )
+                return rgba
+              }),
+          }
+          return drawn
+        }),
+    })
+
+  const touched = Effect.gen(function* () {
+    const now = new Date(yield* Clock.currentTimeMillis)
+    yield* Effect.forEach(read, (file) => fs.utimes(file, now, now).pipe(Effect.ignore), {
+      concurrency: 16,
+      discard: true,
+    })
+  })
+  const reuse: Reuse = {
+    through,
+    stats: Effect.andThen(FiberSet.awaitEmpty(storing), Ref.get(stats)),
+    prune: FiberSet.awaitEmpty(storing).pipe(
+      Effect.andThen(touched),
+      Effect.andThen(pruned(fs, path, directory, options.limit ?? defaultLimit)),
+    ),
+  }
+  return reuse
+})

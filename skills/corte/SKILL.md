@@ -134,7 +134,7 @@ build on it.
 | `snapshot save \| check \| forget` | Approve frames, then find what a revision changed, pixel by pixel |
 | `listen` | The mix's loudness and true peak, how far each line stands over the music, the words heard |
 | `preview` | A live page that redraws on save, for the user to watch and hear |
-| `render --output film.mp4 [--scene] [--processes n]` | Encode MP4, MOV or WebM (alpha), or GIF |
+| `render --output film.mp4 [--scene] [--processes n] [--reuse]` | Encode MP4, MOV or WebM (alpha), or GIF; `--reuse` draws a revision's changed frames only |
 | `captions --output film.srt` | Subtitles as SRT or VTT |
 | `install speech \| hearing \| skill` | Voices, the ears behind `listen`, or the skills, in this project |
 | `generate image "<prompt>"` | A picture from a generator on this machine (`references/tools.md`) |
@@ -226,7 +226,8 @@ line clear over the music, does the hit at 0:12 land, is anything too loud?
    P1 (weak) or P2 (polish), each with its frame; fix every P0 and P1. Nothing from "Defaults that
    make a film look generated" is left on any sheet.
 2. **Render** to a new file name: `bunx corte render Film.ts --output out/film.mp4`; a heavy film
-   renders faster with `--processes 4` or the template's `render.sh`. When it's slow, its `--json`
+   renders faster with `--processes 4` or the template's `render.sh`, and a revision of a film
+   rendered before with `--reuse` (`references/project.md`, Rendering a revision). When it's slow, its `--json`
    names the slow shot and frames, what they're made of, and in `findings` what to try, each with
    the command (`references/review.md`, Where a render's time went).
 3. **Verify the file**: duration, codec, sound present, the first frame (it is the thumbnail):

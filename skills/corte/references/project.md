@@ -172,6 +172,25 @@ whichever way it's rendered, so the joined scenes are the film, transitions and 
 runs `corte timeline` first, which lays the film out and says every line once, so the parallel
 renders don't all synthesize the same lines.
 
+## Rendering a revision
+
+After a note, `bunx corte render Film.ts --output out/film-v2.mp4 --reuse` reads from corte's cache
+every frame an earlier `--reuse` render drew the same, and draws only the rest. A frame is the same
+when what it's drawn from is: its scene as the renderer sees it, the bytes of the images it shows and
+of the fonts its text is set in, its size, its background and the renderer, never its frame number or
+its file name. So lowering the music, changing one shot's title or cutting a shot early leaves the
+other frames to the cache, a shot moved later included, and a frame a transition blends draws again
+when either side changes. The sound is mixed again every time. Frames with a source of pixels, 3D
+or a video clip are drawn every time; `reuse.bypassed` in `--json` counts them.
+
+`reuse` in `--json` says how many frames were read (`hits`), drawn (`misses`) and bypassed, and how
+big the cache is; it keeps 8 GiB, the frames read longest ago dropped first. A `--reuse` render
+that finds nothing costs about a fifth more than a plain one, writing its frames for the next, so
+render with `--reuse` from the first render of a film you expect to revise, and for frames that
+take time to draw: a film that draws hundreds of frames a second gains nothing. An unreadable entry is drawn again, never shown.
+The deliverable is the same file either way; when the result matters, render once without `--reuse`
+too and compare them, or check approved frames with `corte snapshot check`.
+
 ## Credits
 
 `assets/CREDITS.md` lists every file the film didn't make itself: what it is, where it came from

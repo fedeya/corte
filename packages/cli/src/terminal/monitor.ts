@@ -8,6 +8,7 @@ import * as Schedule from "effect/Schedule"
 import * as Schema from "effect/Schema"
 import * as Scope from "effect/Scope"
 import * as Stdio from "effect/Stdio"
+import * as Reuse from "@corte/core/internal/reuse"
 import * as Measure from "../measure.ts"
 import type * as Shown from "./shown.ts"
 import * as Screen from "./screen.ts"
@@ -368,8 +369,11 @@ const PartPicture = Schema.TaggedStruct("Picture", {
   rgba: Schema.Uint8ArrayFromBase64,
 })
 
+/** What reusing frames did in a part, which its parent adds up. */
+const PartReused = Schema.TaggedStruct("Reused", { stats: Reuse.Stats })
+
 /** What a part tells its parent, one JSON object a line after the marker. */
-const PartMessage = Schema.fromJsonString(Schema.Union([PartFrame, PartPicture]))
+const PartMessage = Schema.fromJsonString(Schema.Union([PartFrame, PartPicture, PartReused]))
 const encodePart = Schema.encodeSync(PartMessage)
 const decodePart = Schema.decodeUnknownOption(PartMessage)
 
@@ -380,9 +384,13 @@ export const framePart = (frame: Omit<typeof PartFrame.Type, "_tag">) => marker 
 export const picturePart = (index: number, picture: Screen.Picture) =>
   marker + encodePart(PartPicture.make({ index, width: picture.width, height: picture.height, rgba: picture.rgba }))
 
-/** A line from a part, read: a frame it drew, a picture of one, or anything else it said. */
+/** A part's line with what reusing frames did in it. */
+export const reusedPart = (stats: Reuse.Stats) => marker + encodePart(PartReused.make({ stats }))
+
+/** A line from a part, read: a frame it drew, a picture of one, what it reused, or anything else it said. */
 export type PartLine =
   | typeof PartFrame.Type
+  | typeof PartReused.Type
   | { readonly _tag: "Picture"; readonly index: number; readonly picture: Screen.Picture }
   | { readonly _tag: "Said"; readonly line: string }
 
@@ -391,7 +399,7 @@ export const readPart = (line: string): PartLine => {
   const message = decodePart(line.slice(marker.length))
   if (Option.isNone(message)) return { _tag: "Said", line }
   const read = message.value
-  if (read._tag === "Frame") return read
+  if (read._tag === "Frame" || read._tag === "Reused") return read
   return read.rgba.length === read.width * read.height * 4
     ? {
         _tag: "Picture",
