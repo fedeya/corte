@@ -144,13 +144,11 @@ export class GpuError extends Schema.TaggedError<GpuError>("corte/Pixels/GpuErro
  * @category services
  */
 export interface Shader {
-  /** Draws a frame `width` by `height` into straight RGBA: `params` are its uniform struct's floats, `inputs` in the order it names them. */
-  readonly draw: (
-    width: number,
-    height: number,
-    params: Float32Array,
-    inputs: ReadonlyArray<Canvas>,
-  ) => Effect.Effect<Uint8Array, GpuError>
+  /**
+   * Draws a frame into `canvas`, straight RGBA at its size, off the main thread: `params` are its
+   * uniform struct's floats, `inputs` in the order it names them.
+   */
+  readonly draw: (canvas: Canvas, params: Float32Array, inputs: ReadonlyArray<Canvas>) => Effect.Effect<void, GpuError>
 }
 
 /**
@@ -179,13 +177,15 @@ export interface Stage {
   ) => Effect.Effect<number, GpuError>
   /** A texture of straight RGBA, numbered like meshes. */
   readonly addTexture: (texture: Canvas, pixelated: boolean) => Effect.Effect<number, GpuError>
-  /** Draws `frames`, averaged as exposures, into straight RGBA; `textures` are this frame's own, numbered after the stage's. */
+  /**
+   * Draws `frames`, averaged as exposures, into `canvas`, straight RGBA at its size, off the main
+   * thread; `textures` are this frame's own, numbered after the stage's.
+   */
   readonly render: (
-    width: number,
-    height: number,
+    canvas: Canvas,
     frames: ReadonlyArray<WorldFrame>,
     textures: ReadonlyArray<Canvas>,
-  ) => Effect.Effect<Uint8Array, GpuError>
+  ) => Effect.Effect<void, GpuError>
 }
 
 /**
@@ -260,7 +260,6 @@ const decodeStage = Schema.decodeUnknownEffect(
 const decodeShaders = Schema.decodeUnknownEffect(Schema.Struct({ Shader: NativeFunction }))
 const decodeShader = Schema.decodeUnknownEffect(Schema.Struct({ render: NativeFunction }))
 const decodeIndex = Schema.decodeUnknownEffect(Schema.Int)
-const decodeBytes = Schema.decodeUnknownEffect(Schema.Uint8Array)
 const decodeSolidText = Schema.decodeUnknownEffect(SolidText)
 
 /** The compiler's report, without wgpu's wrapping, pointing at `label`'s own lines. */
@@ -287,13 +286,16 @@ const call = <A>(
  */
 const framesInFlight = 3
 
-/** A native call that draws off the main thread, its pixels decoded, once the GPU has room for it. */
+/**
+ * A native call that draws into a canvas off the main thread, once the GPU has room for it. The
+ * canvas is the caller's, which waits for the draw, so nothing else touches it meanwhile.
+ */
 const drawn = (permits: Semaphore.Semaphore, run: () => unknown) =>
   permits
     .withPermits(1)(
       Effect.tryPromise({ try: (): Promise<unknown> => Promise.resolve(run()), catch: callFailed("draw", false) }),
     )
-    .pipe(Effect.flatMap((pixels) => decodeBytes(pixels).pipe(Effect.mapError(callFailed("draw", true)))))
+    .pipe(Effect.asVoid)
 
 /** The renderer's exports as the service: each part decoded once, the first time it's used. */
 const renderer = Effect.fnUntraced(function* (addon: Effect.Effect<unknown, GpuError>) {
@@ -329,13 +331,14 @@ const renderer = Effect.fnUntraced(function* (addon: Effect.Effect<unknown, GpuE
       try: (): unknown => Reflect.construct(Shader, [label, wgsl, inputs]),
       catch: (cause) => fail(new ShaderCompileError({ shader: label, report: report(label, cause), cause })),
     })
-    const draw = (width: number, height: number, params: Float32Array, frameInputs: ReadonlyArray<Canvas>) =>
+    const draw = (canvas: Canvas, params: Float32Array, frameInputs: ReadonlyArray<Canvas>) =>
       drawn(permits, (): unknown =>
         Reflect.apply(methods.render, compiled, [
-          width,
-          height,
+          canvas.width,
+          canvas.height,
           params,
           frameInputs.map(({ width, height, rgba }) => ({ width, height, rgba })),
+          canvas.rgba,
         ]),
       )
     return { draw }
@@ -356,15 +359,16 @@ const renderer = Effect.fnUntraced(function* (addon: Effect.Effect<unknown, GpuE
         call("addTexture", decodeIndex, (): unknown =>
           Reflect.apply(methods.addTexture, made, [width, height, rgba, pixelated]),
         ),
-      render: (width: number, height: number, frames: ReadonlyArray<WorldFrame>, textures: ReadonlyArray<Canvas>) =>
+      render: (canvas: Canvas, frames: ReadonlyArray<WorldFrame>, textures: ReadonlyArray<Canvas>) =>
         drawn(permits, (): unknown =>
           Reflect.apply(methods.render, made, [
-            width,
-            height,
+            canvas.width,
+            canvas.height,
             frames.map(({ json }) => json),
             frames.map(({ rows }) => rows),
             frames.map(({ palette }) => palette),
             textures.map(({ width, height, rgba }) => ({ width, height, rgba, pixelated: false })),
+            canvas.rgba,
           ]),
         ),
     }

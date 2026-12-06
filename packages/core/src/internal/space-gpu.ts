@@ -536,8 +536,6 @@ export const stage = Effect.fnUntraced(function* (
       try: () => worlds.map((world) => frameOf(world, canvas.width, canvas.height, staged, named)),
       catch: (cause) => new Pixels.SourceError({ source, reason: new Pixels.DrawFailedError({ cause }) }),
     })
-    canvas.rgba.set(
-      yield* staging.render(canvas.width, canvas.height, frames, frameTextures).pipe(Effect.mapError(failed)),
-    )
+    yield* staging.render(canvas, frames, frameTextures).pipe(Effect.mapError(failed))
   })
 })
