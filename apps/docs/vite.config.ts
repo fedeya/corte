@@ -2,6 +2,7 @@ import { plugin as serverRender } from "effect/ui/html/HtmlServerVite"
 import { Config, Effect } from "effect"
 import { defineConfig } from "vite"
 import { patchCssModules } from "vite-css-modules"
+import { analytics } from "./analytics.ts"
 import { content } from "./content.ts"
 import { crawlers } from "./crawlers.ts"
 import { inlineStyles } from "./inline-styles.ts"
@@ -12,6 +13,14 @@ const origin = Effect.runSync(
   Config.String("SITE_URL").pipe(
     Config.withDefault("https://corte.fedeya.sh"),
     Config.map((url) => url.replace(/\/+$/, "")),
+  ),
+)
+
+// Vercel's deployment kind: Rybbit counts visits on `production` only, not on previews.
+const production = Effect.runSync(
+  Config.String("VERCEL_ENV").pipe(
+    Config.map((env) => env === "production"),
+    Config.withDefault(false),
   ),
 )
 
@@ -31,5 +40,6 @@ export default defineConfig(({ command }) => ({
     content({ content: "src/content", reference: "src/generated/api.json" }),
     crawlers({ origin, content: "src/content", reference: "src/generated/api.json" }),
     inlineStyles(),
+    analytics({ enabled: production }),
   ],
 }))

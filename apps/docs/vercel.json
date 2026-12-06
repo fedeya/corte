@@ -5,6 +5,25 @@
   "outputDirectory": "dist",
   "cleanUrls": true,
   "trailingSlash": false,
+  "rewrites": [
+    { "source": "/_fm/script.js", "destination": "https://rybbit.fedeminaya.com/api/script.js" },
+    { "source": "/_fm/replay.js", "destination": "https://rybbit.fedeminaya.com/api/replay.js" },
+    { "source": "/_fm/metrics.js", "destination": "https://rybbit.fedeminaya.com/api/metrics.js" },
+    { "source": "/_fm/track", "destination": "https://rybbit.fedeminaya.com/api/track" },
+    { "source": "/_fm/identify", "destination": "https://rybbit.fedeminaya.com/api/identify" },
+    {
+      "source": "/_fm/site/tracking-config/:siteId",
+      "destination": "https://rybbit.fedeminaya.com/api/site/tracking-config/:siteId"
+    },
+    {
+      "source": "/_fm/site/:siteId/feature-flags/evaluate",
+      "destination": "https://rybbit.fedeminaya.com/api/site/:siteId/feature-flags/evaluate"
+    },
+    {
+      "source": "/_fm/session-replay/record/:siteId",
+      "destination": "https://rybbit.fedeminaya.com/api/session-replay/record/:siteId"
+    }
+  ],
   "headers": [
     {
       "source": "/assets/(.*)",
