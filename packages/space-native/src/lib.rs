@@ -50,7 +50,7 @@ type Matrix = [f32; 16];
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct World {
-    samples: u32,
+    antialias: bool,
     view_proj: Matrix,
     view: Matrix,
     eye: Vec3,
@@ -1180,8 +1180,8 @@ impl Stage {
     fn render(&self, width: u32, height: u32, exposures: &[Exposure], frame_textures: &[FrameTexture], into: &mut [u8]) -> Result<()> {
         let gpu = gpu()?;
         let device = &gpu.device;
-        // Smooth edges, from `MSAA` samples a pixel, or none.
-        let samples = if exposures.first().is_some_and(|exposure| exposure.world.samples > 1) { MSAA } else { 1 };
+        // Smooth edges, from `MSAA` samples a pixel, or hard ones.
+        let samples = if exposures.first().is_some_and(|exposure| exposure.world.antialias) { MSAA } else { 1 };
         let shadow = exposures.iter().filter_map(|exposure| exposure.world.shadow.as_ref().map(|shadow| shadow.size)).max().unwrap_or(1);
         let spots = exposures
             .iter()

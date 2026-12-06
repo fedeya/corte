@@ -142,7 +142,7 @@ it.effect.skipIf(!spaceBuild)("projects a point where the picture draws it", () 
 )
 
 it.effect.skipIf(!spaceBuild)(
-  "smooths edges with more samples, draws the same twice, and names a mesh it doesn't have",
+  "smooths edges unless told not to, draws the same twice, and names a mesh it doesn't have",
   () =>
     Effect.gen(function* () {
       const world: Space.World = {
@@ -156,9 +156,15 @@ it.effect.skipIf(!spaceBuild)(
       const again = yield* drawn(world)
       expect(again.canvas.rgba).toEqual(once.canvas.rgba)
       const alphas = (rgba: Uint8Array) => new Set(rgba.filter((_, index) => index % 4 === 3))
-      expect(alphas(once.canvas.rgba)).toEqual(new Set([0, 255]))
-      const smooth = yield* drawn({ ...world, samples: 3 })
-      expect(alphas(smooth.canvas.rgba).size).toBeGreaterThan(2)
+      expect(alphas(once.canvas.rgba).size).toBeGreaterThan(2)
+      const hard = yield* drawn({ ...world, antialias: false })
+      expect(alphas(hard.canvas.rgba)).toEqual(new Set([0, 255]))
+      // A shutter's moments are averaged into one picture, so they draw their edges alike.
+      const canvas = { width: 10, height: 10, rgba: new Uint8Array(400) }
+      const mixed = Space.shutter({ samples: 2 }, (offset) => ({ ...world, antialias: offset > 0 }))
+      const disagree = yield* Effect.flip((yield* World.prepare).fill(canvas, mixed))
+      expect(disagree).toMatchObject({ _tag: "SourceError", reason: { _tag: "InvalidParamsError" } })
+      expect(disagree.message).toContain("same antialias")
 
       const missing = yield* Effect.flip(drawn({ camera: front, things: [{ mesh: "teapot", color: "#FFFFFF" }] }))
       expect(missing).toMatchObject({ _tag: "SourceError", source: "World", reason: { _tag: "DrawFailedError" } })

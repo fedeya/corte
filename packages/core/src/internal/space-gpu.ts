@@ -403,7 +403,7 @@ const frameOf = (
   const skyDrawn = world.sky
   const sunSize = ((skyDrawn?.sun?.size ?? 1.5) * Math.PI) / 360
   const settings = {
-    samples: world.samples ?? 1,
+    antialias: world.antialias ?? true,
     viewProj: columns(multiply(projection, viewRows)),
     view: columns(viewRows),
     eye,

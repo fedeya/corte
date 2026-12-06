@@ -71,7 +71,7 @@ export class GpuOutdatedError extends Schema.TaggedError<GpuOutdatedError>("cort
   override get message(): string {
     return this.feature === "space"
       ? "The 3D renderer isn't the one corte expects: reinstall corte"
-      : "The GPU renderer predates shaders: reinstall corte"
+      : "The GPU renderer is older than this corte: reinstall corte"
   }
 }
 
@@ -286,16 +286,27 @@ const call = <A>(
  */
 const framesInFlight = 3
 
+const decodeDrawn = Schema.decodeUnknownEffect(Schema.Undefined)
+
 /**
  * A native call that draws into a canvas off the main thread, once the GPU has room for it. The
- * canvas is the caller's, which waits for the draw, so nothing else touches it meanwhile.
+ * canvas is the caller's, and the draw writes into it until it's done: it can't be stopped, so an
+ * interrupted caller waits for it, holding its permit, rather than get its canvas back half
+ * written. A renderer built before draws wrote into the canvas answers with the pixels instead,
+ * and leaves the canvas as it was: that's an outdated renderer, not a clear frame.
  */
-const drawn = (permits: Semaphore.Semaphore, run: () => unknown) =>
+const drawn = (permits: Semaphore.Semaphore, feature: GpuOutdatedError["feature"], run: () => unknown) =>
   permits
     .withPermits(1)(
-      Effect.tryPromise({ try: (): Promise<unknown> => Promise.resolve(run()), catch: callFailed("draw", false) }),
+      Effect.uninterruptible(
+        Effect.tryPromise({ try: (): Promise<unknown> => Promise.resolve(run()), catch: callFailed("draw", false) }),
+      ),
     )
-    .pipe(Effect.asVoid)
+    .pipe(
+      Effect.flatMap((answer) =>
+        decodeDrawn(answer).pipe(Effect.mapError((cause) => fail(new GpuOutdatedError({ feature, cause })))),
+      ),
+    )
 
 /** The renderer's exports as the service: each part decoded once, the first time it's used. */
 const renderer = Effect.fnUntraced(function* (addon: Effect.Effect<unknown, GpuError>) {
@@ -332,7 +343,7 @@ const renderer = Effect.fnUntraced(function* (addon: Effect.Effect<unknown, GpuE
       catch: (cause) => fail(new ShaderCompileError({ shader: label, report: report(label, cause), cause })),
     })
     const draw = (canvas: Canvas, params: Float32Array, frameInputs: ReadonlyArray<Canvas>) =>
-      drawn(permits, (): unknown =>
+      drawn(permits, "shaders", (): unknown =>
         Reflect.apply(methods.render, compiled, [
           canvas.width,
           canvas.height,
@@ -360,7 +371,7 @@ const renderer = Effect.fnUntraced(function* (addon: Effect.Effect<unknown, GpuE
           Reflect.apply(methods.addTexture, made, [width, height, rgba, pixelated]),
         ),
       render: (canvas: Canvas, frames: ReadonlyArray<WorldFrame>, textures: ReadonlyArray<Canvas>) =>
-        drawn(permits, (): unknown =>
+        drawn(permits, "space", (): unknown =>
           Reflect.apply(methods.render, made, [
             canvas.width,
             canvas.height,
