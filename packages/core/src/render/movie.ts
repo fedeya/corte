@@ -18,10 +18,19 @@ import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner"
 import { linesHeard, recordingsHeard, soundtrack as clipsOf } from "../internal/film-sound.ts"
 import { FfmpegUnavailableError } from "../internal/ffmpeg.ts"
 import * as Loudness from "../internal/loudness.ts"
-import { clearMargin, defaultConcurrency, formatOf, platformLoudness, select, transparent } from "../internal/movie.ts"
+import {
+  clearMargin,
+  defaultConcurrency,
+  formatOf,
+  FramesInFlight,
+  platformLoudness,
+  select,
+  transparent,
+} from "../internal/movie.ts"
 import * as Rate from "../internal/rate.ts"
 import { pcm16 } from "../internal/wav.ts"
 import * as Words from "../internal/words.ts"
+import * as Yuv from "../internal/yuv.ts"
 import type { Sound, SpeechError } from "../speech/synthesizer.ts"
 import * as Composition from "../composition.ts"
 import * as Output from "./output.ts"
@@ -195,12 +204,18 @@ const bt709 = [
   "-vf",
   "setparams=color_primaries=bt709:color_trc=iec61966-2-1,scale=out_color_matrix=bt709:out_range=tv",
 ]
+// Frames corte converted to YUV itself are already BT.709 in the limited range: they're only marked.
+const markedBt709 = ["-vf", "setparams=color_primaries=bt709:color_trc=iec61966-2-1:colorspace=bt709:range=tv"]
 
-const videoArgs = (format: Format): ReadonlyArray<string> => {
+// Frames converting to YUV at once. One takes under a millisecond at 1080p, so two keep ahead of
+// any encoder, and each one more would only hold another frame's pixels.
+const framesConverting = 2
+
+const videoArgs = (format: Format, converted: boolean): ReadonlyArray<string> => {
   switch (format) {
     case "mp4":
       return [
-        ...bt709,
+        ...(converted ? markedBt709 : bt709),
         "-c:v",
         "libx264",
         "-preset",
@@ -325,6 +340,12 @@ export const write = Effect.fn("Movie.write")(function* <E>({
               ],
             }
       const frameBytes = width * height * 4
+      const threads = (yield* FramesInFlight) ?? (yield* defaultConcurrency)
+      const toYuv = format === "mp4" ? yield* Yuv.toYuv420 : Option.none<Yuv.ToYuv420>()
+      yield* Effect.annotateCurrentSpan({
+        "corte.encoder.threads": threads,
+        "corte.encoder.converts": Option.isSome(toYuv) ? "corte" : "ffmpeg",
+      })
       const supplied = yield* Ref.make(0)
       const frameFailure = yield* Ref.make(Option.none<Cause.Cause<E | EncoderError>>())
       const stdin = frames.pipe(
@@ -343,6 +364,14 @@ export const write = Effect.fn("Movie.write")(function* <E>({
             return bytes
           }),
         ),
+        // An MP4's frames go to FFmpeg as YUV 4:2:0, converted here off the main thread and still in
+        // order, so FFmpeg's one thread that converts doesn't hold back the ones that encode.
+        (checked) =>
+          Option.match(toYuv, {
+            onNone: () => checked,
+            onSome: (convert) =>
+              checked.pipe(Stream.mapEffect((rgba) => convert(rgba, width, height), { concurrency: framesConverting })),
+          }),
         // The process API takes only PlatformError on stdin; keep the original to report it unchanged,
         // whole: a failure of a stream run into a Sink reaches here as a defect that Stream.run restores.
         Stream.tapCause((cause) => Ref.set(frameFailure, Option.some(cause))),
@@ -379,7 +408,7 @@ export const write = Effect.fn("Movie.write")(function* <E>({
           "-f",
           "rawvideo",
           "-pixel_format",
-          "rgba",
+          Option.isSome(toYuv) ? "yuv420p" : "rgba",
           "-video_size",
           `${width}x${height}`,
           "-framerate",
@@ -392,8 +421,8 @@ export const write = Effect.fn("Movie.write")(function* <E>({
           ...sound.output,
           ...(title === undefined ? [] : ["-metadata", `title=${title}`]),
           "-threads",
-          "4",
-          ...videoArgs(format),
+          String(threads),
+          ...videoArgs(format, Option.isSome(toYuv)),
           temporary,
         ],
         { stdin, stdout: "ignore", forceKillAfter: "2 seconds" },
@@ -884,7 +913,9 @@ export const render = Effect.fn("Movie.render")(function* <E>(
     ),
   )
   // The sound is mixed first, into a WAV the encoder lays under the picture: the wall time counts both.
-  const [wallTime, timings] = yield* Effect.timed(Stream.run(drawn, sink(prepared, options)))
+  const [wallTime, timings] = yield* Effect.timed(
+    Stream.run(drawn, sink(prepared, options)).pipe(Effect.provideService(FramesInFlight, parallel)),
+  )
   return {
     ...(yield* Ref.get(stages)),
     wallMs: Duration.toMillis(wallTime),

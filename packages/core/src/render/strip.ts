@@ -9,10 +9,12 @@ import * as Scene from "../scene.ts"
 import type { Image } from "./assets.ts"
 import * as Output from "./output.ts"
 import { type DrawError, type RasterError, Rasterizer } from "./rasterizer.ts"
+import * as Still from "./still.ts"
 
 /**
  * A contact sheet of a prepared composition: how many evenly spaced frames, or which ones, of the
- * whole or of one scene, written to `output`.
+ * whole or of one scene, written to `output` in the format its extension names: `.png`, `.jpg` or
+ * `.webp`.
  *
  * @category contact sheets
  */
@@ -24,6 +26,8 @@ export interface WriteOptions {
   readonly scene?: string | undefined
   /** Frames to show instead of `samples` evenly spaced ones. */
   readonly frames?: ReadonlyArray<FrameIndex> | undefined
+  /** A JPEG's or a WebP's quality, from 1 to 100. */
+  readonly quality?: number | undefined
 }
 
 /**
@@ -34,22 +38,31 @@ export interface WriteOptions {
 export const Samples = Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 24 }))
 const decodeSamples = Schema.decodeUnknownEffect(Samples)
 
-type WriteError = DrawError | RasterError | FrameError | Schema.SchemaError | PlatformError.PlatformError
+type WriteError =
+  | DrawError
+  | RasterError
+  | FrameError
+  | Still.StillError
+  | Schema.SchemaError
+  | PlatformError.PlatformError
+/** The sheet as written: its bytes, and a PNG of it. */
+type Sheet = Still.Drawn
 
 const tile = 480
 const labelHeight = 32
 const gutter = 8
 
 /**
- * A labeled contact sheet of a composition's frames, drawn by the `Rasterizer`.
+ * A labeled contact sheet of a composition's frames, drawn by the `Rasterizer`. It returns the
+ * sheet as written.
  *
  * @category contact sheets
  */
 export const write: <E>(
   prepared: Prepared<E>,
   options: WriteOptions,
-) => Effect.Effect<void, E | WriteError, FileSystem.FileSystem | Path.Path | Rasterizer> = Effect.fn("Strip.write")(
-  function* <E>(prepared: Prepared<E>, { output, samples = 6, scene, frames }: WriteOptions) {
+) => Effect.Effect<Sheet, E | WriteError, FileSystem.FileSystem | Path.Path | Rasterizer> = Effect.fn("Strip.write")(
+  function* <E>(prepared: Prepared<E>, { output, samples = 6, scene, frames, quality }: WriteOptions) {
     const fs = yield* FileSystem.FileSystem
     const rasterizer = yield* Rasterizer
     const { video } = prepared
@@ -140,8 +153,9 @@ export const write: <E>(
       images: new Map(tiles.map(({ image }) => [image.id, image])),
       videos: new Map(),
     })
-    const png = yield* montage.png(sheet)
-    yield* Output.publish(output, (temporary) => fs.writeFile(temporary, png))
+    const drawn = yield* Still.draw(montage, sheet, Still.formatOf(output) ?? "png", quality)
+    yield* Output.publish(output, (temporary) => fs.writeFile(temporary, drawn.bytes))
+    return drawn
   },
   Effect.scoped,
 )

@@ -1,0 +1,61 @@
+import * as Schema from "effect/Schema"
+import * as Argument from "effect/cli/Argument"
+import * as Flag from "effect/cli/Flag"
+import * as Still from "@corte/core/internal/still"
+import * as Position from "./reading/position.ts"
+
+// The flags more than one command takes: the film and its input, when, where to, drawn how.
+
+export const sourceArgs = {
+  composition: Argument.File("composition", { mustExist: true }).pipe(
+    Argument.withDescription("Local TypeScript module exporting a Composition as default"),
+  ),
+  input: Flag.FileSchema("input", Schema.Json, { format: "json" }).pipe(
+    Flag.withDescription("JSON for the film's props, which its `props` Schema decodes; without it, {}"),
+    Flag.optional,
+  ),
+  nest: Flag.String("nest").pipe(
+    Flag.withDescription(
+      "Work on one nest the film lays out, by the name Film.nest gave it: at its size, in its own time, its shots as scenes",
+    ),
+    Flag.optional,
+  ),
+}
+
+export const at = Flag.String("at").pipe(
+  Flag.withSchema(Position.PositionText),
+  Flag.withDescription("Where: a zero-based frame (48), seconds (1.6s) or a timecode (00:00:01:18)"),
+)
+export const namedScene = Flag.String("scene").pipe(
+  Flag.withDescription("Select one named scene; frames are relative to it"),
+  Flag.optional,
+)
+export const stillPath = Flag.File("output").pipe(
+  Flag.withSchema(
+    Schema.String.check(
+      Schema.isPattern(Still.pattern, { message: "The picture's name must end in .png, .jpg, .jpeg or .webp" }),
+    ),
+  ),
+  Flag.withDescription(
+    "Path for the picture: .png (keeps transparency), .jpg or .jpeg (smallest; transparency shows black, as in an MP4), or .webp (small, keeps transparency)",
+  ),
+)
+export const quality = Flag.Int("quality").pipe(
+  Flag.withSchema(Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 100 }))),
+  Flag.withDescription(
+    `How a .jpg or .webp trades size for detail, from 1 to 100 (default ${Still.defaultQuality}); a PNG is lossless`,
+  ),
+  Flag.optional,
+)
+export const backend = Flag.Literals("backend", ["resvg", "skia-cpu"]).pipe(
+  Flag.withDescription("Rasterizer: resvg everywhere, or skia-cpu (macOS ARM64), which decodes images once"),
+  Flag.withDefault("resvg"),
+)
+
+export const range = Flag.String("range").pipe(
+  Flag.withSchema(Position.RangeText),
+  Flag.withDescription(
+    "Only start up to end, not counting it (local to --scene): frames, seconds or timecodes, 120:480, 1s:3.5s",
+  ),
+  Flag.optional,
+)
