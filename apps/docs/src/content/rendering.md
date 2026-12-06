@@ -14,6 +14,7 @@ order: 7
 | `corte strip` | Lays chosen `--frames` out as one contact sheet, a PNG, JPEG or WebP by its extension |
 | `corte timeline` | Lists shots, sounds and lines with their frames, and warns of likely mistakes |
 | `corte inspect` | Prints the scene IR of one frame |
+| `corte motion` | Follows `--view Ball` over a run of frames: its path, speed, entrances, exits and jumps, a cut told apart from a jump; `--output` draws the paths over a frame |
 | `corte check` | Builds every frame without drawing it, and reports what's wrong (see below) |
 | `corte captions` | Writes the captions as SRT or VTT |
 | `corte listen` | Measures the mix: loudness, how far each voice stands over the music, and what a speech recognizer hears |
