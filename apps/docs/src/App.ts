@@ -2,6 +2,7 @@ import "./global.css"
 import { Command, Head, Router, UiSchema } from "effect/ui"
 import { Html, HtmlHead } from "effect/ui/html"
 import { Schema } from "effect"
+import { guides as guideIndex } from "./guides.ts"
 import { Home } from "./pages/Home.ts"
 import { agentsPage, featuresPage, guidePages, referencePages } from "./pages/lazy.ts"
 import docs from "./pages/docs.module.css"
@@ -17,6 +18,28 @@ const features = SiteRoute.print(SiteRoute.Features())
 const agents = SiteRoute.print(SiteRoute.Agents())
 const guides = SiteRoute.print(SiteRoute.Guide({ params: { slug: "getting-started" } }))
 const api = SiteRoute.print(SiteRoute.Reference({ params: { module: "composition" } }))
+
+/** The footer's columns: every page a reader may look for. */
+const footerColumns: ReadonlyArray<{
+  readonly title: string
+  readonly links: ReadonlyArray<{ readonly label: string; readonly href: string }>
+}> = [
+  {
+    title: "Features",
+    links: [
+      { label: "Features", href: features },
+      { label: "For agents", href: agents },
+    ],
+  },
+  {
+    title: "Guides",
+    links: guideIndex.map((guide) => ({
+      label: guide.title,
+      href: SiteRoute.print(SiteRoute.Guide({ params: { slug: guide.slug } })),
+    })),
+  },
+  { title: "Reference", links: [{ label: "API reference", href: api }] },
+]
 
 /** A guide or a module the build doesn't have. */
 const Missing = <M>(h: Html.H<M>, title: string) =>
@@ -120,22 +143,43 @@ export const App = Html.component({
           NotFound: () => Lost(h, AppMessage.ClickedHome()),
         }),
       ),
-      h.footer
-        .class(styles.footer)
-        .children(
-          h.p
-            .class(styles.footerBrand)
-            .children(
-              h.img.attrs({ src: "/brand/clac-seal.svg", alt: "Corte Pictures, est. 2026", width: "64", height: "64" }),
-              "corte",
+      h.footer.class(styles.footer).children(
+        h.div
+          .class(styles.footerBrand)
+          .children(
+            h.a
+              .attr("href", home)
+              .children(
+                h.img.attrs({
+                  src: "/brand/clac-seal.svg",
+                  alt: "Corte Pictures, est. 2026",
+                  width: "64",
+                  height: "64",
+                }),
+                "corte",
+              ),
+            h.p.children("Give your agent a film studio."),
+          ),
+        h.nav
+          .class(styles.footerLinks)
+          .attr("aria-label", "Every page")
+          .children(
+            ...footerColumns.map((column) =>
+              h.div.children(
+                h.h2.children(column.title),
+                h.ul.children(
+                  ...column.links.map((link) => h.li.children(h.a.attr("href", link.href).children(link.label))),
+                ),
+              ),
             ),
-          h.p
-            .class(styles.footerAuthor)
-            .children(
-              "Made by ",
-              h.a.attrs({ href: "https://fedeminaya.com", rel: "author" }).children("Federico Minaya"),
-            ),
-        ),
+          ),
+        h.p
+          .class(styles.footerAuthor)
+          .children(
+            "Made by ",
+            h.a.attrs({ href: "https://fedeminaya.com", rel: "author" }).children("Federico Minaya"),
+          ),
+      ),
     )
   },
 })

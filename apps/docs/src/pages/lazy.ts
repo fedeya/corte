@@ -3,8 +3,8 @@ import { guides, loadGuide } from "../guides.ts"
 import { loadModule, modules } from "../modules.ts"
 import { SiteRoute } from "../routes.ts"
 
-// The Features and For agents pages, each guide's page and each module's in a chunk of its own, with the page's code: a page loads
-// what it shows and nothing of the rest. The prerendered page stays on the screen while its chunk
+// The Features and For agents pages, each guide's page and each module's in a chunk of its own, with
+// the page's code: a page loads what it shows and nothing of the rest. The prerendered page stays on the screen while its chunk
 // loads, and a link to one loads it on hover (App's `Router.prefetch`).
 
 /** A page's chunk didn't load: the network dropped it, or the build has no such page. */

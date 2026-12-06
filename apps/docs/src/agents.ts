@@ -349,7 +349,7 @@ export const skills = {
   commands: "corte install skill · doctor · generate",
   title: "Your agent, set up",
   cameo: { pose: "mega-teach", side: "right" } satisfies Cameo,
-  lede: "`corte install skill` teaches Claude Code, Codex, Cursor, opencode and others to use corte. `corte doctor` says what's installed and how to get what's missing. `corte generate image` makes pictures: every Clac and Mega on this page.",
+  lede: "`corte install skill` teaches Claude Code, Codex, Cursor, opencode and others to use corte. `corte doctor` says what's installed and how to get what's missing. `corte generate image` makes pictures: every Clac and Mega on this page. To have an agent read up on corte, point it at `corte.fedeya.sh/llms.txt`, which says what corte is and where every page is.",
   install: terminal(
     "$ corte install skill -a claude-code -y",
     "Installed corte in .claude/skills/corte, for claude-code",
