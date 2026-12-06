@@ -6,7 +6,7 @@ import * as Result from "effect/Result"
 import * as Schema from "effect/Schema"
 import * as Base64 from "effect/encoding/Base64"
 import type { Bone, Clip, Material, Mesh, MeshFile, Skin, Surface, Track, Vec3 } from "../space.ts"
-import { decoded as linearOf } from "./space-math.ts"
+import { laysBy, decoded as linearOf } from "./space-math.ts"
 import {
   InvalidGltfError,
   InvalidObjError,
@@ -524,21 +524,22 @@ const fromGltf = (
               m(8) * (m(1) * m(6) - m(2) * m(5)) <
             0
           for (let item = 0; item < position.count; item++) {
-            const [x, y, z, w] = [0, 1, 2, 3].map((k) => along.value(item, k))
-            // A file's tangent that's no direction, as on a degenerate triangle, can't be laid by:
-            // its mesh's tangents are made instead, as MikkTSpace makes them for every vertex.
-            if (!(Math.hypot(x ?? 0, y ?? 0, z ?? 0) > 1e-6)) {
+            const [x = 0, y = 0, z = 0, w = 1] = [0, 1, 2, 3].map((k) => along.value(item, k))
+            const turned: Vec3 = [
+              m(0) * x + m(4) * y + m(8) * z,
+              m(1) * x + m(5) * y + m(9) * z,
+              m(2) * x + m(6) * y + m(10) * z,
+            ]
+            const at = (base + item) * 3
+            const normal: Vec3 = [normals[at] ?? 0, normals[at + 1] ?? 0, normals[at + 2] ?? 0]
+            const side = w < 0 !== mirror ? -1 : 1
+            // A file's tangent that can't lay a map, no direction as on a degenerate triangle, or
+            // one along the normal, makes its mesh's tangents be made instead, as MikkTSpace makes them.
+            if (!laysBy([...turned, side], normal)) {
               everyTangent = false
               break
             }
-            tangents.push(
-              ...normalize([
-                m(0) * (x ?? 0) + m(4) * (y ?? 0) + m(8) * (z ?? 0),
-                m(1) * (x ?? 0) + m(5) * (y ?? 0) + m(9) * (z ?? 0),
-                m(2) * (x ?? 0) + m(6) * (y ?? 0) + m(10) * (z ?? 0),
-              ]),
-              (w ?? 1) < 0 !== mirror ? -1 : 1,
-            )
+            tangents.push(...normalize(turned), side)
           }
         }
         const material = primitive.material === undefined ? undefined : document.materials?.[primitive.material]

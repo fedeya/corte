@@ -29,12 +29,13 @@ const glbOf = (json: string, binary: Uint8Array) => {
 const bumps = new Uint8Array([137, 80, 78, 71, 5, 6, 7, 8])
 
 // A square facing +z with texture coordinates, its tangents along +x when `tangents`, the first
-// none when `degenerate`, under a node that `turns` it a quarter round z or `mirrors` it across x,
+// none when `degenerate` or along the normal when `upright`, under a node that `turns` it a quarter round z or `mirrors` it across x,
 // made of a material whose normal map is `bumps`, read by `texCoord` and scaled by `scale`, or unlit.
 const relieved = (
   options: {
     readonly tangents?: boolean
     readonly degenerate?: boolean
+    readonly upright?: boolean
     readonly node?: "turns" | "mirrors"
     readonly texCoord?: number
     readonly scale?: number
@@ -46,6 +47,7 @@ const relieved = (
   const coordinates = new Float32Array([0, 1, 1, 1, 1, 0, 0, 0])
   const tangents = new Float32Array([1, 0, 0, 1, 1, 0, 0, 1, 1, 0, 0, 1, 1, 0, 0, 1])
   if (options.degenerate === true) tangents.fill(0, 0, 3)
+  if (options.upright === true) tangents.set([0, 0, 1], 0)
   const parts = [positions, indices, coordinates, tangents, bumps]
   const offsets = [0]
   for (const [index, part] of parts.entries()) offsets.push((offsets[index] ?? 0) + Math.ceil(part.byteLength / 4) * 4)
@@ -119,9 +121,10 @@ it.effect("reads a glTF material's normal map, its scale, and the tangents its m
     // glTF's scale of 1, said or not, is the map as it was made: nothing to say.
     expect((yield* MeshFiles.glb(relieved())).surfaces?.[0]?.material).toEqual({ roughness: 0.6, metalness: 0 })
     // Without tangents of its own, it holds none, and they're made when it's drawn; so too when
-    // one of the file's is no direction, as on a degenerate triangle.
+    // one of the file's is no direction, as on a degenerate triangle, or points along the normal.
     expect((yield* MeshFiles.glb(relieved())).tangents).toBeUndefined()
     expect((yield* MeshFiles.glb(relieved({ tangents: true, degenerate: true }))).tangents).toBeUndefined()
+    expect((yield* MeshFiles.glb(relieved({ tangents: true, upright: true }))).tangents).toBeUndefined()
     // A node turns its tangents as it turns its points, and mirrored, `v` goes the other way.
     const turned = yield* MeshFiles.glb(relieved({ tangents: true, node: "turns" }))
     expect(rounded(turned.tangents).slice(0, 4)).toEqual([0, 1, 0, 1])
@@ -234,6 +237,24 @@ it.effect.skipIf(!spaceBuild)(
       const ripples = new Map([["ripples", flat(218, 128, 218)]])
       expect(yield* lit(right, { normalMap: "ripples" }, ripples)).toBe(yield* lit(right, { normalMap: "right" }))
       expect(yield* lit(right, { texture: "ripples" }, ripples)).toBeGreaterThan(0)
+      // So it is in a source that holds no normal map of its own: its meshes have tangents anyway.
+      const plain = yield* Space.source("Plain", { meshes: { card } }).prepare
+      const plainLit = (thing: Partial<Space.Thing>) =>
+        Effect.gen(function* () {
+          const canvas = { width: 40, height: 40, rgba: new Uint8Array(40 * 40 * 4) }
+          yield* plain.fill(
+            canvas,
+            {
+              camera: { position: [0, 0, 6], projection: { kind: "orthographic", height: 4 } },
+              light: { direction: right, ambient: 0 },
+              things: [{ mesh: "card", color: "#FFFFFF", ...thing }],
+            },
+            ripples,
+          )
+          return canvas.rgba[(20 * 40 + 20) * 4] ?? 0
+        })
+      expect(yield* plainLit({ normalMap: "ripples" })).toBe(yield* lit(right, { normalMap: "right" }))
+      expect(yield* plainLit({ normalMap: "ripples" })).toBeGreaterThan(yield* plainLit({}))
       const both = yield* Effect.flip(
         drawer.fill(
           { width: 4, height: 4, rgba: new Uint8Array(64) },
@@ -286,6 +307,14 @@ it.effect.skipIf(!spaceBuild)("refuses tangents that aren't four numbers a verte
     expect(three.message).toContain("Its tangents are 12 numbers; its 4 vertices need four each")
     const none = yield* wrong(new Float32Array(16))
     expect(none.message).toContain("Vertex 0's tangent is [0, 0, 0, 0]: it needs a direction")
+    // One that isn't a finite number, or points along the normal, lays no map either.
+    const [nx = 0, ny = 0, nz = 0] = card.normals
+    const endless = yield* wrong(Float32Array.from({ length: 16 }, (_, index) => [Infinity, 0, 0, 1][index % 4] ?? 0))
+    expect(endless.message).toContain(
+      "Vertex 0's tangent is [Infinity, 0, 0, 1]: it needs a direction along the surface",
+    )
+    const upright = yield* wrong(Float32Array.from({ length: 16 }, (_, index) => [nx, ny, nz, 1][index % 4] ?? 0))
+    expect(upright.message).toContain("not along its normal")
     // Four a vertex, each a direction and a side, draw.
     const given = Float32Array.from({ length: 16 }, (_, index) => (index % 4 === 1 ? 0 : 1))
     yield* Space.source("Tangents", { meshes: { card: { ...card, tangents: given } } }).prepare

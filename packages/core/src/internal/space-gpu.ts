@@ -661,8 +661,9 @@ export const stage = Effect.fnUntraced(function* (
       // A finish and a normal map need texture coordinates to be laid by; without them they go unread.
       const finish = mesh.uvs === undefined ? -1 : yield* data(run.finish)
       const normalMap = mesh.uvs === undefined ? -1 : yield* data(run.normalMap)
-      // Tangents are made where a normal map may tilt the surface and its mesh holds none of its own.
-      const makeTangents = mesh.uvs !== undefined && mesh.tangents === undefined && (normalMap >= 0 || reliefs.size > 0)
+      // Tangents are made for every mesh with texture coordinates and none of its own: any frame's
+      // own h.texture can become a thing's normal map, so which meshes will need them isn't known here.
+      const makeTangents = mesh.uvs !== undefined && mesh.tangents === undefined
       const index = yield* staging
         .addMesh(interleave(piece), piece.triangles, mesh.doubleSided === true, finish, makeTangents)
         .pipe(Effect.mapError(failed))

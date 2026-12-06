@@ -1100,7 +1100,7 @@ const surfacesIssue = (mesh: Mesh): string | undefined => {
  * What's wrong with a mesh's tangents, if anything: four numbers a vertex, a direction and a side
  * of 1 or -1.
  */
-const tangentsIssue = ({ tangents, positions }: Mesh): string | undefined => {
+const tangentsIssue = ({ tangents, positions, normals }: Mesh): string | undefined => {
   if (tangents === undefined) return undefined
   const vertices = positions.length / 3
   if (tangents.length !== vertices * 4) {
@@ -1108,8 +1108,9 @@ const tangentsIssue = ({ tangents, positions }: Mesh): string | undefined => {
   }
   for (let vertex = 0; vertex < vertices; vertex++) {
     const t = (k: number) => tangents[vertex * 4 + k] ?? 0
-    if (!(Math.hypot(t(0), t(1), t(2)) > 1e-6) || Math.abs(t(3)) !== 1) {
-      return `Vertex ${vertex}'s tangent is [${[0, 1, 2, 3].map(t).join(", ")}]: it needs a direction, the way its texture's u grows along the surface, and a side of 1 or -1. Leave tangents out to have them made`
+    const n = (k: number) => normals[vertex * 3 + k] ?? 0
+    if (!M.laysBy([t(0), t(1), t(2), t(3)], [n(0), n(1), n(2)])) {
+      return `Vertex ${vertex}'s tangent is [${[0, 1, 2, 3].map(t).join(", ")}]: it needs a direction along the surface, the way its texture's u grows, not along its normal, and a side of 1 or -1. Leave tangents out to have them made`
     }
   }
   return undefined

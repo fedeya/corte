@@ -13,6 +13,17 @@ export const cross = (a: Vec, b: Vec): Vec => [
   a[0] * b[1] - a[1] * b[0],
 ]
 export const dot = (a: Vec, b: Vec) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
+
+/**
+ * Whether a tangent can lay a normal map: a finite direction with a part along the surface, square
+ * to the normal (the part the shader keeps), and a side of 1 or -1.
+ */
+export const laysBy = (tangent: readonly [number, number, number, number], normal: Vec): boolean => {
+  const along = Math.hypot(tangent[0], tangent[1], tangent[2])
+  const across = dot([tangent[0], tangent[1], tangent[2]], normal) / (Math.hypot(...normal) || 1)
+  const flat = Math.sqrt(Math.max(0, along * along - across * across))
+  return Number.isFinite(along) && flat > 1e-6 * along && Math.abs(tangent[3]) === 1
+}
 export const unit = (a: Vec): Vec => {
   const length = Math.hypot(a[0], a[1], a[2])
   return length === 0 ? [0, 0, 0] : [a[0] / length, a[1] / length, a[2] / length]
