@@ -120,6 +120,25 @@ export const value = <M>(h: H<M>, text: string) => fg(h, palette.white, text)
 /** A line of text that never wraps: what doesn't fit is cut at the edge. */
 export const line = <M>(h: H<M>) => h.text.style({ wrapMode: "none" })
 
+/** What a line holds: text, or a styled span of it. */
+export type Child<M> = View.Input<M, never>
+
+/**
+ * `text` that must be read whole, in rows `width` wide broken only between words: `lead`, `indent`
+ * columns wide, before the first row and as many spaces before the rest, each row drawn by `draw`.
+ */
+export const wrapped = <M>(
+  h: H<M>,
+  width: number,
+  lead: ReadonlyArray<Child<M>>,
+  indent: number,
+  text: string,
+  draw: (row: string) => Child<M>,
+) =>
+  Screen.wrap(text, width - indent).map((row, index) =>
+    line(h).children(...(index === 0 ? lead : [" ".repeat(indent)]), draw(row)),
+  )
+
 /** An empty row. */
 export const blank = <M>(h: H<M>) => h.box.style({ height: 1 })
 

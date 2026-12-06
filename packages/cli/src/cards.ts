@@ -230,15 +230,19 @@ const header = <M>(h: Tui.H<M>, width: number, command: string, subject: string,
     )
 
 /** What a command wrote: a file, as a link, and how big it is. */
-const wrote = <M>(h: Tui.H<M>, written: typeof Written.Type) =>
-  Tui.line(h).children(
-    done(h),
-    " ",
-    Tui.strong(h, palette.white, "wrote"),
-    " ",
-    h.a.href(written.url).children(h.b.children(...Tui.glow(h, written.shown))),
-    written.size === undefined ? null : Tui.dim(h, `  ${Screen.bytes(written.size)}`),
-  )
+const wrote = <M>(h: Tui.H<M>, written: typeof Written.Type, width: number) => {
+  const lead = [done(h), " ", Tui.strong(h, palette.white, "wrote"), " "]
+  const link = (row: string) => h.a.href(written.url).children(h.b.children(...Tui.glow(h, row)))
+  const size = written.size === undefined ? "" : `  ${Screen.bytes(written.size)}`
+  // A long path is broken where a row ends, rather than cut: it says where the file is.
+  if (Screen.characters(`${written.shown}${size}`).length <= width - 8) {
+    return [Tui.line(h).children(...lead, link(written.shown), size === "" ? null : Tui.dim(h, size))]
+  }
+  return [
+    ...Tui.wrapped(h, width, lead, 8, written.shown, link),
+    ...(size === "" ? [] : [Tui.line(h).children(" ".repeat(6), Tui.dim(h, size))]),
+  ]
+}
 
 /** A PNG in a viewfinder's corner marks, as big as fits. */
 const framed = <M>(h: Tui.H<M>, picture: typeof Png.Type, columns: number, rows: number) => {
@@ -265,7 +269,7 @@ const frame = <M>(h: Tui.H<M>, facts: typeof Frame.Type, width: number, rows: nu
     Tui.blank(h),
     facts.picture === undefined ? null : framed(h, facts.picture, Math.min(width - 8, 120), Math.max(6, rows - 9)),
     facts.picture === undefined ? null : Tui.blank(h),
-    wrote(h, facts.written),
+    ...wrote(h, facts.written, width),
   ]
 }
 
@@ -274,7 +278,7 @@ const strip = <M>(h: Tui.H<M>, facts: typeof Strip.Type, width: number, rows: nu
   Tui.blank(h),
   facts.picture === undefined ? null : framed(h, facts.picture, Math.min(width - 8, 160), Math.max(6, rows - 8)),
   facts.picture === undefined ? null : Tui.blank(h),
-  wrote(h, facts.written),
+  ...wrote(h, facts.written, width),
 ]
 
 // --- The timeline ------------------------------------------------------------------------------
@@ -396,15 +400,12 @@ const timeline = <M>(h: Tui.H<M>, facts: Timeline, width: number) => {
       ? []
       : [
           Tui.blank(h),
-          ...facts.warnings.map((warning) =>
-            Tui.line(h).children(
-              warn(h),
-              " ",
-              Tui.dim(h, `frame ${warning.frame}`.padEnd(name - 2)),
-              " ",
-              Tui.fg(h, palette.amber, warning.message),
-            ),
-          ),
+          ...facts.warnings.flatMap((warning) => {
+            const at = `frame ${warning.frame}`.padEnd(name - 2)
+            return Tui.wrapped(h, width, [warn(h), " ", Tui.dim(h, at), " "], at.length + 3, warning.message, (row) =>
+              Tui.fg(h, palette.amber, row),
+            )
+          }),
         ]),
   ]
 }
@@ -506,7 +507,12 @@ const inspect = <M>(h: Tui.H<M>, facts: typeof Inspect.Type, width: number) => [
   ...tree(h, facts.root),
   ...(facts.unfit.length === 0
     ? []
-    : [Tui.blank(h), ...facts.unfit.map((each) => Tui.line(h).children(warn(h), " ", Tui.fg(h, palette.amber, each)))]),
+    : [
+        Tui.blank(h),
+        ...facts.unfit.flatMap((each) =>
+          Tui.wrapped(h, width, [warn(h), " "], 2, each, (row) => Tui.fg(h, palette.amber, row)),
+        ),
+      ]),
 ]
 
 // --- The mix -----------------------------------------------------------------------------------
@@ -548,7 +554,7 @@ const listen = <M>(h: Tui.H<M>, facts: Listen, width: number) => {
       : [
           Tui.blank(h),
           Tui.line(h).children(Tui.dim(h, "voices, in dB over what plays under them")),
-          ...facts.lines.map((each) => {
+          ...facts.lines.flatMap((each) => {
             const margin = level(each.margin)
             const clear = margin >= facts.clear
             const mark =
@@ -559,7 +565,9 @@ const listen = <M>(h: Tui.H<M>, facts: Listen, width: number) => {
                 : each.understood >= 0.75 && clear
                   ? done(h)
                   : wrong(h)
-            return Tui.line(h).children(
+            // What's said, and what was heard instead, wrap under the meter's end.
+            const indent = 11 + 1 + voice + 1 + 5 + 3
+            const lead = [
               Tui.dim(h, Screen.timecode(each.startFrame, facts.fps)),
               " ",
               ...Tui.meter(h, margin, 0, 24, facts.clear, voice),
@@ -568,25 +576,46 @@ const listen = <M>(h: Tui.H<M>, facts: Listen, width: number) => {
               " ",
               mark,
               " ",
-              Tui.value(h, `${each.who}${each.text.replaceAll("\n", " / ")}`),
-              each.heard === undefined ? null : Tui.fg(h, palette.rec, `  heard “${each.heard}”`),
-            )
+            ]
+            const said = `${each.who}${each.text.replaceAll("\n", " / ")}`
+            const heard = each.heard === undefined ? undefined : `heard “${each.heard}”`
+            const together =
+              Screen.characters(heard === undefined ? said : `${said}  ${heard}`).length <= width - indent
+            if (together) {
+              return [
+                Tui.line(h).children(
+                  ...lead,
+                  Tui.value(h, said),
+                  heard === undefined ? null : Tui.fg(h, palette.rec, `  ${heard}`),
+                ),
+              ]
+            }
+            return [
+              ...Tui.wrapped(h, width, lead, indent, said, (row) => Tui.value(h, row)),
+              ...(heard === undefined
+                ? []
+                : Tui.wrapped(h, width, [" ".repeat(indent)], indent, heard, (row) => Tui.fg(h, palette.rec, row))),
+            ]
           }),
         ]),
     ...(facts.warnings.length === 0
       ? []
       : [
           Tui.blank(h),
-          ...facts.warnings.map((warning) =>
-            Tui.line(h).children(
-              warn(h),
-              " ",
-              Tui.dim(h, `${(warning.frame / facts.fps).toFixed(1)}s`.padEnd(7)),
-              Tui.fg(h, palette.amber, warning.message),
+          ...facts.warnings.flatMap((warning) =>
+            Tui.wrapped(
+              h,
+              width,
+              [warn(h), " ", Tui.dim(h, `${(warning.frame / facts.fps).toFixed(1)}s`.padEnd(7))],
+              9,
+              warning.message,
+              (row) => Tui.fg(h, palette.amber, row),
             ),
           ),
         ]),
-    ...(facts.hint === undefined ? [] : [Tui.blank(h), Tui.line(h).children(Tui.dim(h, facts.hint))]),
+    ...(facts.hint === undefined
+      ? []
+      : [Tui.blank(h), ...Tui.wrapped(h, width, [], 0, facts.hint, (row) => Tui.dim(h, row))]),
   ]
 }
 
@@ -619,13 +648,19 @@ const check = <M>(h: Tui.H<M>, facts: Check, width: number) => {
         : [
             Tui.blank(h),
             Tui.line(h).children(Tui.strong(h, palette.white, section.title)),
-            ...section.findings.map((finding) =>
-              Tui.line(h).children(
-                finding.severity === "error" ? wrong(h) : warn(h),
-                " ",
-                Tui.dim(h, Screen.timecode(finding.frame, facts.fps)),
-                "  ",
-                Tui.value(h, finding.text),
+            ...section.findings.flatMap((finding) =>
+              Tui.wrapped(
+                h,
+                width,
+                [
+                  finding.severity === "error" ? wrong(h) : warn(h),
+                  " ",
+                  Tui.dim(h, Screen.timecode(finding.frame, facts.fps)),
+                  "  ",
+                ],
+                15,
+                finding.text,
+                (row) => Tui.value(h, row),
               ),
             ),
           ],
@@ -638,16 +673,21 @@ const check = <M>(h: Tui.H<M>, facts: Check, width: number) => {
 const captions = <M>(h: Tui.H<M>, facts: typeof Captions.Type, width: number) => [
   header(h, width, "captions", facts.file, `${facts.cues.length} captions`),
   Tui.blank(h),
-  ...facts.cues.map((cue) =>
-    Tui.line(h).children(
-      Tui.dim(h, `${Screen.timecode(cue.startFrame, facts.fps)} → ${Screen.timecode(cue.endFrame, facts.fps)}`),
-      "  ",
-      Tui.value(h, cue.text.replaceAll("\n", " / ")),
+  ...facts.cues.flatMap((cue) =>
+    Tui.wrapped(
+      h,
+      width,
+      [Tui.dim(h, `${Screen.timecode(cue.startFrame, facts.fps)} → ${Screen.timecode(cue.endFrame, facts.fps)}`), "  "],
+      27,
+      cue.text.replaceAll("\n", " / "),
+      (row) => Tui.value(h, row),
     ),
   ),
-  facts.note === undefined ? null : Tui.line(h).children(warn(h), " ", Tui.fg(h, palette.amber, facts.note)),
+  ...(facts.note === undefined
+    ? []
+    : Tui.wrapped(h, width, [warn(h), " "], 2, facts.note, (row) => Tui.fg(h, palette.amber, row))),
   facts.cues.length === 0 && facts.note === undefined ? null : Tui.blank(h),
-  wrote(h, facts.written),
+  ...wrote(h, facts.written, width),
 ]
 
 const doctor = <M>(h: Tui.H<M>, facts: typeof Doctor.Type, width: number) => {
@@ -656,20 +696,32 @@ const doctor = <M>(h: Tui.H<M>, facts: typeof Doctor.Type, width: number) => {
   return [
     header(h, width, "doctor", facts.platform, `${ready} of ${facts.checks.length} ready`),
     Tui.blank(h),
-    ...facts.checks.flatMap((item) => [
-      Tui.line(h).children(
+    ...facts.checks.flatMap((item) => {
+      // What it is and what it's for, on one row when they fit; how to get it, read whole.
+      const lead = [
         item.ok ? done(h) : wrong(h),
         " ",
         Tui.strong(h, item.ok ? palette.white : palette.label, item.id.padEnd(name)),
-        Tui.value(h, item.detail),
-        Tui.dim(h, ` · ${item.for}`),
-      ),
-      item.next === undefined
-        ? null
-        : Tui.line(h).children(`  ${" ".repeat(name)}`, Tui.fg(h, palette.cyan, `→ ${item.next}`)),
-    ]),
+      ]
+      const indent = name + 2
+      const room = width - indent
+      const together = Screen.characters(`${item.detail} · ${item.for}`).length <= room
+      return [
+        ...(together
+          ? [Tui.line(h).children(...lead, Tui.value(h, item.detail), Tui.dim(h, ` · ${item.for}`))]
+          : [
+              ...Tui.wrapped(h, width, lead, indent, item.detail, (row) => Tui.value(h, row)),
+              ...Tui.wrapped(h, width, [" ".repeat(indent)], indent, `· ${item.for}`, (row) => Tui.dim(h, row)),
+            ]),
+        ...(item.next === undefined
+          ? []
+          : Tui.wrapped(h, width, [" ".repeat(indent), Tui.fg(h, palette.cyan, "→ ")], indent + 2, item.next, (row) =>
+              Tui.fg(h, palette.cyan, row),
+            )),
+      ]
+    }),
     Tui.blank(h),
-    Tui.line(h).children(Tui.dim(h, facts.summary)),
+    ...Tui.wrapped(h, width, [], 0, facts.summary, (row) => Tui.dim(h, row)),
   ]
 }
 
@@ -712,7 +764,7 @@ const rendered = <M>(h: Tui.H<M>, facts: typeof Rendered.Type, width: number) =>
   const work = facts.sceneMs + facts.rasterMs
   const building = work > 0 ? Math.round((facts.sceneMs / work) * span) : 0
   return [
-    wrote(h, facts.written),
+    ...wrote(h, facts.written, width),
     Tui.blank(h),
     Footer.shotNames(h, { shots: facts.shots, count: facts.count }, across),
     strip,

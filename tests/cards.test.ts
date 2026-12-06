@@ -268,6 +268,52 @@ describe("a command's card", () => {
     }),
   )
 
+  it.effect("shows what's to be read or run whole, wrapped between words, at 40 columns", () =>
+    Effect.gen(function* () {
+      const install = "curl -LsSf https://astral.sh/uv/install.sh | sh"
+      const texts: ReadonlyArray<readonly [Cards.Shown, ReadonlyArray<string>]> = [
+        [
+          {
+            _tag: "Doctor",
+            platform: "linux-x64",
+            summary: "No image generator is ready: the pictures you bring still work.",
+            checks: [
+              { id: "uv", ok: false, detail: "not found on PATH", for: "running models in Python", next: install },
+            ],
+          },
+          [install, "running models in Python", "the pictures you bring still work."],
+        ],
+        [checked, ["font Inter isn't declared", "footage_unseen: heard, never drawn"]],
+        [listened, ["The mix is quiet", "Too quiet to hear."]],
+        [timeline, ["Two sounds start on the same frame"]],
+        [
+          {
+            _tag: "Captions",
+            file: "Film.ts",
+            fps: 30,
+            cues: [{ startFrame: 0, endFrame: 45, text: "A ball, on the beat, falls all the way down the stairs" }],
+            note: "It's drawn frame by frame, so it has none: captions come from the lines a film's voices say",
+            written,
+          },
+          ["falls all the way down the stairs", "captions come from the lines a film's voices say"],
+        ],
+      ]
+      // A path with no spaces in it is broken where a row ends, not cut.
+      const path = "out/a/folder/deep/enough/to/pass/forty/columns/film.srt"
+      const rows = yield* drawn(
+        { _tag: "Captions", file: "Film.ts", fps: 30, cues: [], written: { ...written, shown: path } },
+        40,
+      )
+      expect(rows.join("").replaceAll(/\s/g, "")).toContain(path)
+      for (const [card, wanted] of texts) {
+        const shown = (yield* drawn(card, 40)).join(" ").split(/\s+/)
+        for (const text of wanted) {
+          for (const word of text.split(" ")) expect(shown, `${card._tag}: ${word}`).toContain(word)
+        }
+      }
+    }),
+  )
+
   it("crosses to the terminal's thread as it is", () => {
     const encode = Schema.encodeSync(Terminal.Request)
     const decode = Schema.decodeUnknownSync(Terminal.Request)
