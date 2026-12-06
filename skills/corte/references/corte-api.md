@@ -497,8 +497,11 @@ yield* Film.shot(Screen, Effect.gen(function* () {
   leaves its film takes the film as a prefix, as Effect UI's `"notes/SaveNote"` does:
   `Space.source("cubo/World", …)`. Declare it in `assets.sources`, show it with
   `h.pixels.source(Source.with(params)).geometry({ x, y, width, height }).style({ resolution, sampling })`. `draw`
-  must be pure; pass the frame (or seconds) as a param for pixels that move. `prepare` instead of
-  `draw` reads files once a preparation, and may read a service of the film's own (the
+  must be pure; pass the frame (or seconds) as a param for pixels that move. A slow `draw` runs on
+  `corte render`'s threads, each loading the film's file again, so it reads only its canvas, params
+  and inputs (a seed picked at load with `Math.random()` differs per thread: use
+  `Animation.random(seed, …keys)` with the seed as a param); `--json` counts its frames there in
+  `sourcesOnThreads`. `prepare` instead of `draw` (drawn on the render's own thread) reads files once a preparation, and may read a service of the film's own (the
   composition then needs it, for `Composition.provide`) or hold a resource with
   `Effect.acquireRelease` until the preparation closes. `resolution` (a share of the pixels, such as 0.5) makes a costly
   source affordable while you iterate, and `sampling: "pixelated"` keeps its pixels square.
@@ -775,7 +778,7 @@ own time, its shots as scenes: `corte timeline Film.ts --nest replay` lists them
 
 `--backend skia-cpu` (macOS ARM64) decodes images once and is faster on image-heavy films; it is
 also what the preview and strips use when passed. `--processes 4` renders a film whose frames are
-costly to build (sources of pixels, 3D) in four processes, each its share of the frames, joined
+costly to build (views, sources given `prepare`) in four processes, each its share of the frames, joined
 without encoding again. `--scene` renders one shot, its transition included, so scene renders
 joined with FFmpeg's concat demuxer and one soundtrack from `Movie.soundtrack` make the same film:
 see `project.md`.
