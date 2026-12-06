@@ -1,4 +1,5 @@
 import { Schema } from "effect"
+import { Command, Router, UiSchema } from "effect/ui"
 import { Html } from "effect/ui/html"
 import {
   agentFollowups,
@@ -298,10 +299,10 @@ const Download = <M>(h: Html.H<M>, name: keyof typeof trialFiles, label = "Downl
 type RenderCase = {
   readonly id: RenderTest
   readonly title: string
-  readonly subtitle: string
+  readonly task: string
   readonly spec: string
   readonly clock: string
-  readonly setup: string
+  readonly measurement: string
   readonly checks: string
   readonly timings: ReadonlyArray<TimingGroup>
   readonly log: keyof typeof trialFiles
@@ -313,11 +314,11 @@ const renderCases: ReadonlyArray<RenderCase> = [
   {
     id: "graphics",
     title: "2D motion graphics",
-    subtitle: "Export the spot, then change its accent color and export again.",
+    task: "Export a silent motion-graphics spot. Then change its accent color in the source and export the whole spot again.",
     spec: "MP4 · 1080p · 30 fps · 12 s",
     clock: "Repeat export vs. export after a color edit",
-    setup:
-      "The repeat command can use a prepared project. The edit clock includes writing the source change and any recompilation it triggers.",
+    measurement:
+      "From launching the export command, or just before saving the edit, until the command exits. Any recompilation is included.",
     checks: "360 frames and the expected colors in the chart, cuts, wipe and end card.",
     timings: toolTimings(...graphicsCharts),
     log: "graphics-exports",
@@ -332,10 +333,11 @@ const renderCases: ReadonlyArray<RenderCase> = [
   {
     id: "footage",
     title: "Footage + audio",
-    subtitle: "Trim four seconds from the source clip and keep its original audio in sync.",
+    task: "Take seconds 2–6 of a test clip, keep its original audio, and put a one-second color plate on either side.",
     spec: "MP4 · 640×360 · 30 fps · 6 s",
     clock: "Export the trimmed clip and its audio",
-    setup: "A prepared project starts a new export. The four-second trim sits between two one-second color plates.",
+    measurement:
+      "From launching the export command on a prepared project until it exits. This includes decoding, trimming and encoding the new MP4.",
     checks: "Embedded source frame numbers and the timing of the source audio tones.",
     timings: toolTimings(footageChart),
     log: "footage-exports",
@@ -349,10 +351,11 @@ const renderCases: ReadonlyArray<RenderCase> = [
   {
     id: "orbit",
     title: "Editable 3D orbit",
-    subtitle: "Draw two boxes from editable geometry as a camera moves around them.",
+    task: "Render two editable 3D boxes as the camera orbits. The foreground box passes in front of the other one.",
     spec: "MP4 · 720p · 30 fps · 5 s",
     clock: "Render and encode the 3D scene",
-    setup: "A new export draws the scene from the tool’s editable 3D source.",
+    measurement:
+      "From launching the export command until it exits, including drawing each frame from the 3D scene and encoding the MP4.",
     checks: "The foreground piece crosses and covers the other box at the expected poses.",
     timings: toolTimings(orbitChart),
     log: "orbit-exports",
@@ -366,10 +369,11 @@ const renderCases: ReadonlyArray<RenderCase> = [
   {
     id: "hybrid",
     title: "Footage, 3D + captions",
-    subtitle: "Put an editable 3D orbit and two captions over the same footage and audio trim.",
+    task: "Take the same trimmed clip and audio, layer an editable 3D orbit over it, and show two timed captions.",
     spec: "MP4 · 640×360 · 30 fps · 6 s",
     clock: "Composite and encode all layers",
-    setup: "A new export layers a transparent 3D scene and timed text over a prepared footage edit.",
+    measurement:
+      "From launching the export command on a prepared project until it exits. All three visual layers and the audio go into the timed MP4.",
     checks: "Audio sync, source frame number, foreground movement, transparency and caption changes.",
     timings: toolTimings(hybridChart),
     log: "hybrid-exports",
@@ -384,10 +388,10 @@ const renderCases: ReadonlyArray<RenderCase> = [
   {
     id: "stills",
     title: "Terminal still",
-    subtitle: "Get one correct frame from the command line, before and after the color edit.",
+    task: "Write frame 180 of the 2D spot to a PNG from the terminal. Repeat after changing the accent color in the source.",
     spec: "PNG · 1080p · Frame 180",
     clock: "PNG from the same source vs. after a color edit",
-    setup: "The CLI writes a PNG and exits. After an edit, writing the source change is on the clock too.",
+    measurement: "From launching the still command, or just before saving the edit, until the still command exits.",
     checks: "The PNG must show the expected design and accent at frame 180.",
     timings: toolTimings(...stillCharts),
     log: "graphics-stills",
@@ -395,12 +399,12 @@ const renderCases: ReadonlyArray<RenderCase> = [
   {
     id: "live-preview",
     title: "Live preview",
-    subtitle: "Wait for the correct frame on open, then change the accent with the tab still open.",
+    task: "Open the 2D spot in a browser editor, then change its accent color without closing the tab. fframes’ native window wasn’t tested here.",
     spec: "Live browser · Chrome already open",
     clock: "Time to the first correct frame",
-    setup:
-      "Open includes starting the server. Save starts just before the file change. The native fframes window is outside this browser test.",
-    checks: "A screenshot must show the expected colors. Server readiness alone does not count.",
+    measurement:
+      "From launching the server with Chrome already running, or just before saving the edit, until capturing the first correct screenshot.",
+    checks: "The screenshot must contain the expected rendered colors. Server readiness alone does not count.",
     timings: toolTimings(...previewCharts),
     log: "graphics-preview",
     result:
@@ -409,11 +413,11 @@ const renderCases: ReadonlyArray<RenderCase> = [
   {
     id: "incremental",
     title: "Incremental export",
-    subtitle: "Edit only the end card, then compare a full export with one that reuses cached frames.",
+    task: "Change only the 2D spot’s end card. In corte, export it once from scratch and once using frames cached by a previous export.",
     spec: "corte only · Two MP4 export modes",
     clock: "Same end-card edit, two export modes",
-    setup:
-      "Both paths time the save and a new MP4. The incremental path starts from a seeded cache; seeding is timed separately in the raw trials.",
+    measurement:
+      "From just before saving the edit until the export command exits in each mode. The first export that fills the cache is timed separately.",
     checks: "Only the closing accent changes. All earlier cues must stay the same.",
     timings: incrementalCharts.map(({ label, rows }) => ({
       label,
@@ -425,13 +429,15 @@ const renderCases: ReadonlyArray<RenderCase> = [
   {
     id: "variants",
     title: "Five variants",
-    subtitle: "Make five MP4s from runtime color inputs without editing the source.",
+    task: "Export the same 2D spot five times with different accent colors, passed in as inputs without changing any source files.",
     spec: "Five MP4s per batch · Three batches per tool",
     clock: "Total render time for five MP4s",
-    setup: `The clock sums five commands. fframes reused its binary (built in ${formatSeconds(variantPreparation.fframes)}); Remotion reused its bundle (built in ${formatSeconds(variantPreparation.remotion)}) and started Chrome for each export.`,
+    measurement:
+      "Add the time from launch to exit of each of the five export commands. One-time project preparation is outside this total.",
     checks: "Each MP4 must pass the 2D checks with its own distinct accent.",
     timings: toolTimings(variantChart),
     log: "graphics-variants",
+    result: `fframes reused its binary (build: ${formatSeconds(variantPreparation.fframes)}). Remotion reused its bundle (build: ${formatSeconds(variantPreparation.remotion)}) and started Chrome for each export.`,
   },
 ]
 
@@ -445,31 +451,26 @@ const RenderCaseView = <M>(h: Html.H<M>, test: RenderCase, index: number) =>
         .children(
           h.p.class(styles.label).children(`${String(index + 1).padStart(2, "0")} / ${test.spec}`),
           h.h2.attr("id", `${test.id}-title`).children(test.title),
-          h.p.children(test.subtitle),
+        ),
+      h.dl
+        .class(styles.caseNotes)
+        .children(
+          h.div.children(h.dt.children("The task"), h.dd.children(test.task)),
+          h.div.children(h.dt.children("What we timed"), h.dd.children(test.measurement)),
+          h.div.children(h.dt.children("How we checked it"), h.dd.children(test.checks)),
         ),
       test.result === undefined ? null : h.p.class(styles.caseResult).children(test.result),
       h.div
         .class(styles.caseEvidence)
-        .children(
-          TimingPlot(h, test.clock, test.timings),
-          h.div
-            .class(styles.caseContext)
-            .children(
-              test.sample === undefined ? null : Frames(h, test.sample),
-              h.dl
-                .class(styles.caseNotes)
-                .children(
-                  h.div.children(h.dt.children("What’s on the clock"), h.dd.children(test.setup)),
-                  h.div.children(h.dt.children("What counts as a pass"), h.dd.children(test.checks)),
-                ),
-            ),
-        ),
+        .children(TimingPlot(h, test.clock, test.timings), test.sample === undefined ? null : Frames(h, test.sample)),
       h.footer
         .class(styles.caseFooter)
         .children(Download(h, test.log), h.a.attr("href", method.path).children("How timings are measured →")),
     )
 
-const RenderResults = <M>(h: Html.H<M>, active: RenderTest) =>
+const RenderMessage = UiSchema.TaggedEnum({ SelectedTest: { test: RenderTest } })
+
+const RenderResults = (h: Html.H<typeof RenderMessage.Type>, active: RenderTest) =>
   h.div.children(
     h.div
       .class(styles.renderHero)
@@ -490,7 +491,7 @@ const RenderResults = <M>(h: Html.H<M>, active: RenderTest) =>
       ),
     h.div
       .class(styles.renderExplorer)
-      .attr("id", "render-tests")
+      .attr("id", "render-explorer")
       .children(
         h.nav
           .class(styles.caseNav)
@@ -502,6 +503,14 @@ const RenderResults = <M>(h: Html.H<M>, active: RenderTest) =>
                 h.li.children(
                   h.a
                     .attrs({ href: renderTestHref(id), "aria-current": id === active ? "true" : undefined })
+                    .on(
+                      "click",
+                      ({ button, alt, ctrl, meta, shift }) =>
+                        button === 0 && !alt && !ctrl && !meta && !shift
+                          ? RenderMessage.SelectedTest({ test: id })
+                          : undefined,
+                      { preventDefault: true },
+                    )
                     .children(h.span.attr("aria-hidden", "true").children(String(index + 1).padStart(2, "0")), title),
                 ),
               ),
@@ -941,10 +950,13 @@ export const ComparisonRenderPage = Html.component({
   name: "ComparisonRenderPage",
   props: Schema.Struct({ test: Schema.optional(RenderTest) }),
   model: Schema.Struct({}),
-  message: Schema.Never,
+  message: RenderMessage,
 }).make({
   init: () => ({}),
-  update: ($) => $.model,
+  update: ($, { test }) =>
+    $.run(
+      Router.patchSearch(SiteRoute, SiteRoute.ComparisonRender(), { test }, { history: "push" }).pipe(Command.asNoop),
+    ),
   head: () => [Seo.description(render.description), Seo.article(render)],
   view: (h) =>
     h.div.class(styles.page).children(Navigation(h, render.path), RenderResults(h, h.props.test ?? "graphics")),

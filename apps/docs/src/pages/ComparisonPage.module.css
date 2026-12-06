@@ -274,7 +274,6 @@
   align-items: start;
   padding-top: 14px;
   border-top: 1px solid var(--rule);
-  min-height: calc(100svh - 84px);
 }
 
 .caseNav {
@@ -337,11 +336,6 @@
     serif;
 }
 
-.caseHeading p:last-child {
-  margin: 8px 0 0;
-  color: var(--soft);
-}
-
 .caseResult {
   margin: 12px 0;
   padding: 2px 0 2px 11px;
@@ -358,18 +352,25 @@
   margin-top: 12px;
 }
 
-.caseContext {
-  display: grid;
-  gap: 12px;
+.caseEvidence:has(> :only-child) {
+  grid-template-columns: minmax(0, 760px);
 }
 
 .caseNotes {
   display: grid;
-  gap: 12px;
-  margin: 0;
-  padding: 12px 14px;
-  border: 1px solid var(--rule);
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  margin: 0 0 12px;
+  border: solid var(--rule);
+  border-width: 0 1px 1px;
   font-size: 14px;
+}
+
+.caseNotes > div {
+  padding: 12px 14px;
+}
+
+.caseNotes > div + div {
+  border-left: 1px solid var(--rule);
 }
 
 .caseNotes dt {
@@ -868,8 +869,14 @@
 }
 
 @media (max-width: 660px) {
-  .caseEvidence {
+  .caseEvidence,
+  .caseNotes {
     grid-template-columns: minmax(0, 1fr);
+  }
+
+  .caseNotes > div + div {
+    border-left: 0;
+    border-top: 1px solid var(--rule);
   }
 
   .caseNav ol {

@@ -28,5 +28,4 @@ export const SiteRoute = Route.union({
 })
 export type SiteRoute = typeof SiteRoute.Type
 
-export const renderTestHref = (test: RenderTest) =>
-  `${SiteRoute.print(SiteRoute.ComparisonRender({ search: { test } }))}#render-tests`
+export const renderTestHref = (test: RenderTest) => SiteRoute.print(SiteRoute.ComparisonRender({ search: { test } }))
