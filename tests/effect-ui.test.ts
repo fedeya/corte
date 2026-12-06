@@ -318,12 +318,21 @@ it.effect("lays a view out at another size, where it's placed", () =>
       view: (h) =>
         h.group(
           Video.sized(h, { key: "left", width: 20, height: 24 }, () => Card(h, {})),
-          Video.sized(h, { key: "right", width: 20, height: 24 }, () => Card(h, {})).geometry({ at: { x: 20, y: 0 } }),
+          // Sized wider after, its box is wider, and what it draws is still laid out at 20 by 24.
+          Video.sized(h, { key: "right", width: 20, height: 24 }, () => Card(h, {})).geometry({
+            at: { x: 20, y: 0 },
+            width: 30,
+          }),
         ),
     })
-    const { scene } = yield* VideoUI.prerender(Split, {}, { width: 40, height: 24 })
+    const { scene } = yield* VideoUI.prerender(Split, {}, { width: 50, height: 24 })
     expect(rectsOf(scene).map((rect) => rect.width === 20)).toEqual([true, true])
-    expect(scene.root.children[1]).toMatchObject({ key: "right", at: { x: 20, y: 0 }, width: 20, height: 24 })
+    expect(scene.root.children[1]).toMatchObject({
+      key: "right",
+      at: { x: 20, y: 0 },
+      width: 30,
+      children: [{ width: 20, height: 24 }],
+    })
   }),
 )
 

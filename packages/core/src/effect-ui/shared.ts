@@ -377,8 +377,9 @@ export function at<Msg, R = never>(
  * Draws at another size: a group `width` by `height`, which lays out what it holds in that size, as
  * the frame lays out its root, and gives it that size when it reads `Video.Size`, as `Video.at`
  * gives it another moment. Place it as any group, `.geometry({ at })` included; it clips nothing,
- * so `.style({ clip: "box" })` cuts what spills. An `h.texture` does this for what it holds, at its
- * own size.
+ * so `.style({ clip: "box" })` cuts what spills. Its size stays the one given here: a width or a
+ * height given it after sizes the box around what it draws, which is still laid out, and reads
+ * `Video.Size`, at this size. An `h.texture` does this for what it holds, at its own size.
  *
  * ```ts
  * import { Video } from "corte"
@@ -413,11 +414,17 @@ export const sized = <Msg, R = never>(
 ): Group<Msg, Exclude<R, Component.Shared<"SizeProvider">>> => {
   const { key, ...given } = size
   const named = key ?? `sized ${given.width}×${given.height}`
+  // The group returned is what's placed, at `given` unless sized again after; what it holds is laid
+  // out at `given`, the size `Video.Size` reads inside, whatever size the group is given after.
   return h.group
     .key(named)
     .geometry(given)
-    .overlap({ fit: "expand" })
     .children(
-      SizeProvider(h, { key: named, props: { size: given }, view: () => countingTextures(h, () => draw(given)) }),
+      h.group
+        .geometry(given)
+        .overlap({ fit: "expand" })
+        .children(
+          SizeProvider(h, { key: named, props: { size: given }, view: () => countingTextures(h, () => draw(given)) }),
+        ),
     )
 }

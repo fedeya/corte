@@ -635,3 +635,35 @@ it.effect("says what runs past a group its most holds smaller than what it place
     expect(found).toContain("overflow")
   }).pipe(Effect.provide(services)),
 )
+
+it.effect("lays what Video.sized draws out at its size, though it's sized again after", () =>
+  Effect.gen(function* () {
+    const { loaded } = yield* resvg()
+    const Fills = Video.view({
+      name: "Fills",
+      reads: { size: Video.Size },
+      view: (h) =>
+        h.group(
+          h.rect.key("fill").geometry({ width: "fill", height: "fill" }),
+          h.rect.key("read").geometry({ width: h.reads.size.width, height: 1 }),
+        ),
+    })
+    const Wide = Video.view({
+      name: "Wide",
+      view: (h) => h.group(Video.sized(h, { width: 20, height: 24 }, () => Fills(h, {})).geometry({ width: 30 })),
+    })
+    const { scene } = yield* VideoUI.prerender(Wide, {}, { width: 40, height: 24 })
+    const keyed = (node: Scene.Node, key: string): Scene.Node | undefined =>
+      node.key === key
+        ? node
+        : node._tag === "Group"
+          ? node.children.map((child) => keyed(child, key)).find((found) => found !== undefined)
+          : undefined
+    const laid = Layout.lay(scene, loaded.fonts, new Map())
+    const width = (key: string) => {
+      const node = keyed(scene.root, key)
+      return node === undefined ? undefined : laid.boxes.get(node)?.width
+    }
+    expect([width("fill"), width("read")]).toEqual([20, 20])
+  }).pipe(Effect.provide(services)),
+)
