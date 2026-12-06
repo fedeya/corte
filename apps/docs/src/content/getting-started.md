@@ -4,7 +4,7 @@ summary: Install corte, write a film, preview it live and render your first MP4.
 order: 1
 ---
 
-corte turns a TypeScript file into a video. You draw each frame with Effect UI views, and you edit the film as an Effect program: shots one after another, sounds and voices placed in time. Every frame is a pure function of its moment, so any frame can be rendered on its own, in any order.
+corte turns a TypeScript file into a video. You draw each frame with Effect UI views, and you edit the film as an Effect program: shots one after another, sounds and voices placed in time. Every frame is a pure function of its moment, so any frame can be rendered on its own, in any order. [Features](/features) shows everything it does.
 
 ## Install
 
@@ -98,6 +98,7 @@ Then ask your agent for a video, for example "use the corte skill to make a 30-s
 
 ## Where next
 
+- [Features](/features): everything corte does, by department, and the commands that check it.
 - [Films](/docs/compositions): views, the moment, the timeline, shots, transitions and the beat.
 - [Drawing](/docs/drawing): shapes, fills, effects, layers, images and video.
 - [Pixels and 3D](/docs/pixels-and-3d): pixels from code, shaders and 3D worlds.

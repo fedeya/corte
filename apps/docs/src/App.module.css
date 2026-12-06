@@ -1,4 +1,4 @@
-/* The site around every page: the top bar, with the brand and the two sections, and the footer. */
+/* The site around every page: the top bar, with the brand and the three sections, and the footer. */
 
 .site {
   min-height: 100vh;
@@ -51,6 +51,24 @@
 .links a.active {
   background: var(--fg);
   color: var(--bg);
+}
+/* On a phone the brand and the three links share 320 pixels: both draw closer. */
+@media (max-width: 420px) {
+  .brand {
+    gap: 8px;
+    font-size: 22px;
+  }
+  .brand .clacMark {
+    height: 32px;
+  }
+  .links {
+    gap: 2px;
+    font-size: 12px;
+    letter-spacing: 0.02em;
+  }
+  .links a {
+    padding: 6px 8px;
+  }
 }
 
 /* Clac, the brand: the mark in the top bar, the badge in the footer. */

@@ -1,0 +1,718 @@
+/* The Features page (FeaturesPage.ts): a hero with its film's code beside the film, a grid of cards,
+   tabs of examples, the commands that check a film, and everything else listed. It's the home
+   page's picture palace with the house lights down: only what's projected is lit, the films' frames
+   and the code, as rounded screens edged with a hairline of light; the code is chalk on a
+   blackboard, whatever the highlighter colours it, so the only colour is in the films; the headings
+   are a silent film's intertitles, the cartoon's cast standing in them; the way in is a ticket and
+   the way out a lobby card. Code always sits beside something its own height: its window scrolls,
+   and the picture beside it sets the height. */
+
+.page {
+  --ink: #141311;
+  --chalk: #ede7d7;
+  position: relative;
+  isolation: isolate;
+  width: var(--page);
+  margin: 0 auto;
+  padding: 56px 0 112px;
+}
+/* The house's dark is a film's: grain over the whole of it, boiling on twos, behind everything on
+   the page, so the frames and the code stay clean. It holds still for a reader who asked for less
+   motion. */
+.page::before {
+  content: "";
+  position: fixed;
+  inset: -50%;
+  z-index: -1;
+  background: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='220' height='220'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.8' numOctaves='2' stitchTiles='stitch'/%3E%3CfeColorMatrix values='0 0 0 0 1 0 0 0 0 1 0 0 0 0 1 1.6 0 0 0 -.62'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)'/%3E%3C/svg%3E");
+  opacity: 0.16;
+  animation: grain 0.5s steps(1) infinite;
+  pointer-events: none;
+}
+@keyframes grain {
+  0% {
+    transform: translate(0, 0);
+  }
+  25% {
+    transform: translate(-7%, 4%);
+  }
+  50% {
+    transform: translate(5%, -6%);
+  }
+  75% {
+    transform: translate(-3%, -8%);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .page::before {
+    animation: none;
+  }
+}
+
+/* A slate's field label: small capitals in mono. */
+.eyebrow {
+  margin: 0 0 14px;
+  font-family: var(--mono);
+  font-size: 12px;
+  font-weight: 500;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+
+/* Code and printouts are chalk on a blackboard, as Clac holds it in the cartoon. */
+.install,
+.window,
+.terminal,
+.film figcaption,
+.output figcaption,
+.checks .bar {
+  --tok-text: #ede7d7;
+  --tok-punctuation: #a9a498;
+  --tok-keyword: #ffffff;
+  --tok-comment: #8f8a7f;
+  --tok-function: #ede7d7;
+  --tok-type: #ddd7c9;
+  --tok-string: #cbc5b6;
+  --tok-number: #ede7d7;
+  --tok-property: #ede7d7;
+  --tok-parameter: #ede7d7;
+  --muted: #9c978b;
+  --rule: #2e2c28;
+  --soft: #d8d2c4;
+  --fg: #ede7d7;
+}
+
+/* What's projected: a rounded screen, edged with a hairline of light, its edges falling into
+   shadow. */
+.pair,
+.cardShow,
+.checks li {
+  border-radius: 14px / 12px;
+  box-shadow: 0 0 0 1px rgb(237 231 215 / 0.18);
+}
+.film,
+.output,
+.cardShow,
+.checkShow {
+  position: relative;
+}
+.film::after,
+.output::after,
+.cardShow::after,
+.checkShow::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  box-shadow: inset 0 0 60px 6px rgb(0 0 0 / 0.5);
+  pointer-events: none;
+}
+
+/* ---------- The hero ---------- */
+
+.heroCopy {
+  max-width: 980px;
+}
+/* Titles are set as the top bar's mark and the home page's are: Limelight, a marquee's face. */
+.hero h1 {
+  margin: 0 0 24px;
+  font-family: "Limelight", serif;
+  font-size: clamp(44px, 6.2vw, 88px);
+  font-weight: 400;
+  line-height: 1.02;
+  letter-spacing: 0.01em;
+  text-wrap: balance;
+}
+.lede {
+  max-width: 760px;
+  margin: 0 0 30px;
+  font-size: 21px;
+  line-height: 1.5;
+  color: var(--soft);
+}
+.actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 12px;
+}
+.button {
+  display: inline-block;
+  padding: 12px 20px;
+  border: 2px solid var(--fg);
+  font-family: var(--mono);
+  font-size: 13px;
+  font-weight: 600;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--fg);
+  text-decoration: none;
+}
+.button:hover {
+  background: var(--fg);
+  color: var(--bg);
+}
+/* The command on a blackboard, as on the home page, its prompt set before it. */
+.install {
+  padding: 12px 16px;
+  border: 3px solid var(--ink);
+  border-radius: 4px;
+  background: var(--ink);
+  box-shadow: inset 0 0 0 2px var(--chalk);
+  font-family: var(--mono);
+  font-size: 13.5px;
+  color: var(--tok-text);
+}
+.install::before {
+  content: "$ ";
+  color: var(--muted);
+}
+
+/* The way in, as the home page sells it: a ticket, admit one, its ends notched and a dashed line
+   inside, tilted as if just torn off. It hops, on twos, under the pointer. Chalk in the dark;
+   on the lobby card, ink. */
+.ticket {
+  --notch: 8px;
+  position: relative;
+  display: inline-grid;
+  justify-items: center;
+  gap: 4px;
+  padding: 9px 30px 11px;
+  background: var(--chalk);
+  color: var(--ink);
+  text-decoration: none;
+  rotate: -2deg;
+  mask:
+    radial-gradient(circle var(--notch) at 0 50%, #0000 97%, #000) left / 51% 100% no-repeat,
+    radial-gradient(circle var(--notch) at 100% 50%, #0000 97%, #000) right / 51% 100% no-repeat;
+}
+.ticket::before {
+  content: "";
+  position: absolute;
+  inset: 4px calc(var(--notch) + 4px);
+  border: 1.5px dashed rgb(20 19 17 / 0.5);
+  pointer-events: none;
+}
+.ticket small {
+  font: 600 9px/1 var(--mono);
+  letter-spacing: 0.32em;
+  text-transform: uppercase;
+  opacity: 0.8;
+}
+.ticket span {
+  font-family: "Limelight", serif;
+  font-size: 21px;
+  line-height: 1;
+  white-space: nowrap;
+}
+.ticket:hover,
+.ticket:focus-visible {
+  animation: global(clac-hop) 0.42s steps(3) 1;
+}
+
+/* ---------- Code beside what it makes ---------- */
+
+/* Two halves, one screen: the right half sets the height, the code scrolls within it. */
+.pair {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  overflow: hidden;
+  border: 3px solid var(--ink);
+  background: var(--ink);
+}
+.heroPair {
+  margin-top: 56px;
+  grid-template-columns: minmax(0, 1.25fr) minmax(0, 1fr);
+}
+.window {
+  position: relative;
+  min-width: 0;
+  min-height: 280px;
+  display: flex;
+  flex-direction: column;
+  border-right: 1px solid var(--rule);
+}
+.bar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 9px 14px;
+  border-bottom: 1px solid var(--rule);
+  font-family: var(--mono);
+  font-size: 11.5px;
+  letter-spacing: 0.08em;
+  color: var(--muted);
+}
+/* The window's corner: three tally lights, off. */
+.bar::before {
+  content: "";
+  flex: none;
+  width: 34px;
+  height: 8px;
+  background: radial-gradient(circle, var(--rule) 3.5px, transparent 4px) 0 0 / 13px 8px repeat-x;
+}
+/* The code takes no height of its own: it fills what its neighbour leaves, and scrolls. */
+.scroll {
+  position: relative;
+  flex: 1;
+}
+.scroll::after {
+  content: "";
+  position: absolute;
+  right: 0;
+  bottom: 0;
+  left: 0;
+  height: 48px;
+  background: linear-gradient(transparent, var(--ink));
+  pointer-events: none;
+}
+.scroll > pre {
+  position: absolute;
+  inset: 0;
+  margin: 0;
+  padding-bottom: 48px;
+  overflow: auto;
+  border: 0;
+  background: transparent;
+  font-size: 12.5px;
+  line-height: 1.65;
+}
+.film,
+.output {
+  margin: 0;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  background: #000;
+}
+.film video,
+.output > img {
+  display: block;
+  width: 100%;
+  height: auto;
+}
+.film figcaption,
+.output figcaption {
+  margin-top: auto;
+  padding: 9px 14px;
+  border-top: 1px solid var(--rule);
+  background: var(--ink);
+}
+.film figcaption code,
+.output figcaption code {
+  font-family: var(--mono);
+  font-size: 11.5px;
+  color: var(--muted);
+}
+/* A printout keeps a picture's shape, so every tab is one height. */
+.output > .terminal {
+  aspect-ratio: 16 / 9;
+  background: var(--ink);
+}
+
+/* What a command printed. */
+.terminal {
+  margin: 0;
+  padding: 16px 18px;
+  overflow: auto;
+  border: 0;
+  background: transparent;
+  font-family: var(--mono);
+  font-size: 12px;
+  line-height: 1.65;
+  white-space: pre;
+  color: var(--soft);
+}
+.prompt {
+  color: var(--fg);
+}
+
+/* ---------- Sections ---------- */
+
+/* Room for a heading's cast to stand clear of what's above it. */
+.section {
+  margin-top: 200px;
+}
+/* Headings are a silent film's intertitles: chalk on black inside a double rule, a banner across
+   the page, and one of the cast standing in it, breaking through its top edge. */
+.head {
+  display: grid;
+  margin-bottom: 44px;
+  text-align: center;
+}
+.titleCard {
+  position: relative;
+  display: grid;
+  justify-items: center;
+  gap: 14px;
+  padding: 40px 250px 44px;
+  background: var(--ink);
+  box-shadow:
+    inset 0 0 0 4px var(--ink),
+    inset 0 0 0 5.5px var(--chalk),
+    inset 0 0 0 10px var(--ink),
+    inset 0 0 0 11px var(--chalk);
+}
+.titleCard .eyebrow {
+  margin: 0;
+  color: var(--chalk);
+  opacity: 0.7;
+}
+.titleCard h2 {
+  margin: 0;
+  font-family: "Limelight", serif;
+  font-size: clamp(32px, 3.8vw, 50px);
+  font-weight: 400;
+  line-height: 1.05;
+  letter-spacing: 0.01em;
+  text-wrap: balance;
+  color: var(--chalk);
+}
+/* In the dark, the cast are cut out of the paper they were drawn on: a rim of chalk round each. */
+.cameo {
+  position: absolute;
+  bottom: -20px;
+  width: 200px;
+  height: auto;
+  filter: drop-shadow(3px 0 0 var(--chalk)) drop-shadow(-3px 0 0 var(--chalk)) drop-shadow(0 3px 0 var(--chalk))
+    drop-shadow(0 -3px 0 var(--chalk));
+  pointer-events: none;
+}
+.cameoLeft {
+  left: 34px;
+}
+.cameoRight {
+  right: 34px;
+}
+.headLede {
+  max-width: 720px;
+  margin: 22px auto 0;
+  font-size: 18px;
+  line-height: 1.55;
+  color: var(--soft);
+}
+.headLede code,
+.cards p code,
+.panelText code {
+  padding: 1px 5px;
+  border: 1px solid var(--rule);
+  background: var(--panel);
+  font-family: var(--mono);
+  font-size: 0.84em;
+  color: var(--fg);
+}
+
+/* ---------- What's in the box: a grid of cards, some two wide ---------- */
+
+.cards {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  grid-auto-flow: dense;
+  gap: 16px;
+}
+.card {
+  margin: 0;
+  min-width: 0;
+}
+.wide {
+  grid-column: span 2;
+}
+.card a {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  color: inherit;
+  text-decoration: none;
+}
+/* A card's picture is a fixed height, so a row lines up whether it's one wide or two. It tilts, on
+   twos, under the pointer. */
+.cardShow {
+  height: 200px;
+  overflow: hidden;
+  background: #000;
+  transition: rotate 0.2s steps(2);
+}
+.card a:hover .cardShow {
+  rotate: -1deg;
+}
+.cardShow img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  transition: transform 0.4s;
+}
+.card a:hover .cardShow img {
+  transform: scale(1.04);
+}
+.cardShow .terminal {
+  height: 100%;
+  padding: 14px 16px;
+  font-size: 11px;
+  overflow: hidden;
+}
+.card h3 {
+  margin: 14px 2px 4px;
+  font-family: "Limelight", serif;
+  font-size: 20px;
+  font-weight: 400;
+  line-height: 1.15;
+}
+.card p {
+  margin: 0 2px 6px;
+  font-size: 14.5px;
+  line-height: 1.5;
+  color: var(--soft);
+}
+
+/* ---------- Write it: tabs of examples ---------- */
+
+.tabs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-bottom: 12px;
+}
+/* Each tab a little title card. */
+.tab {
+  padding: 12px 20px;
+  border: 2px solid var(--fg);
+  background: transparent;
+  font-family: "Limelight", serif;
+  font-size: 17px;
+  font-weight: 400;
+  letter-spacing: 0.02em;
+  color: var(--fg);
+  cursor: pointer;
+}
+.tab.selected {
+  background: var(--chalk);
+  color: var(--ink);
+}
+/* The selected tab's example, under the tabs. */
+.panel {
+  min-width: 0;
+}
+.panelText {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 12px 40px;
+  margin-top: 20px;
+}
+.panelText p {
+  max-width: 760px;
+  margin: 0;
+  font-size: 17px;
+  line-height: 1.55;
+  color: var(--soft);
+}
+.more {
+  font-family: var(--mono);
+  font-size: 12px;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  color: var(--muted);
+  text-decoration: none;
+}
+.more:hover {
+  color: var(--fg);
+}
+
+/* ---------- Check it: commands, and what they printed ---------- */
+
+.checks {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 16px;
+}
+.checks li {
+  margin: 0;
+  min-width: 0;
+  overflow: hidden;
+  border: 3px solid var(--ink);
+  background: var(--ink);
+}
+.checks .bar::before {
+  display: none;
+}
+.checks .bar span {
+  color: var(--fg);
+  letter-spacing: 0.02em;
+}
+/* Pictures and printouts alike are one height, so the two columns line up. */
+.checkShow {
+  aspect-ratio: 16 / 9;
+  overflow: hidden;
+  border-bottom: 1px solid var(--rule);
+  background: #000;
+}
+.checkShow img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+}
+.checkShow .terminal {
+  height: 100%;
+  background: var(--ink);
+}
+.checks p {
+  margin: 14px 18px 16px;
+  font-size: 14.5px;
+  line-height: 1.5;
+  color: #d8d2c4;
+}
+
+/* ---------- And the rest: everything, by department ---------- */
+
+.everything {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 40px 32px;
+}
+.everything h3 {
+  margin: 0 0 12px;
+  font-family: "Limelight", serif;
+  font-size: 22px;
+  font-weight: 400;
+}
+.everything h3 a {
+  color: var(--fg);
+  text-decoration: none;
+}
+.everything h3 a:hover {
+  text-decoration: underline;
+}
+.everything ul {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+.everything li {
+  margin: 0;
+  padding: 5px 0;
+  border-bottom: 1px solid var(--rule);
+  font-size: 14.5px;
+  color: var(--soft);
+}
+.modules {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin: 12px 0 0;
+}
+.modules a {
+  padding: 2px 7px;
+  border: 1px solid var(--rule);
+  font-family: var(--mono);
+  font-size: 11.5px;
+  color: var(--muted);
+  text-decoration: none;
+}
+.modules a:hover {
+  border-color: var(--fg);
+  color: var(--fg);
+}
+
+/* ---------- The way out: a lobby card, the one thing on paper, for Clac's ink needs the light ---------- */
+
+.next {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 32px;
+  margin-top: 120px;
+  padding: 24px 64px 24px 40px;
+  border-radius: 22px / 18px;
+  background: var(--chalk);
+  color: var(--ink);
+  box-shadow:
+    inset 0 0 0 6px var(--chalk),
+    inset 0 0 0 7.5px var(--ink),
+    inset 0 0 0 11px var(--chalk),
+    inset 0 0 0 12px var(--ink);
+}
+.next p {
+  margin: 0;
+  font-family: "Limelight", serif;
+  font-size: clamp(26px, 3vw, 40px);
+  font-weight: 400;
+  color: var(--ink);
+}
+.next .ticket {
+  background: var(--ink);
+  color: var(--chalk);
+}
+.next .ticket::before {
+  border-color: rgb(237 231 215 / 0.55);
+}
+.clac {
+  display: block;
+  width: 210px;
+  height: auto;
+}
+
+@media (max-width: 1000px) {
+  .cards {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .everything {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .heroPair {
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  }
+  /* No room beside a heading for the cast: they leave, and the heading takes the width. */
+  .cameo {
+    display: none;
+  }
+  .section {
+    margin-top: 120px;
+  }
+  .titleCard {
+    padding: 34px 48px 38px;
+  }
+}
+
+@media (max-width: 680px) {
+  .page {
+    padding-top: 36px;
+  }
+  /* On a phone the halves stack: the picture first, then its code at a height of its own. */
+  .pair,
+  .heroPair {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .pair > .window {
+    order: 1;
+    height: 360px;
+    border-right: 0;
+    border-top: 1px solid var(--rule);
+  }
+  .cards,
+  .checks,
+  .everything {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .wide {
+    grid-column: auto;
+  }
+  .titleCard {
+    padding: 28px 28px 32px;
+  }
+  .next {
+    grid-template-columns: minmax(0, 1fr);
+    justify-items: center;
+    padding: 24px;
+    text-align: center;
+  }
+}
