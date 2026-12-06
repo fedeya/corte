@@ -666,7 +666,18 @@ const renderedOf = Effect.fnUntraced(function* (
 
 export const render = Command.make(
   "render",
-  { ...sourceArgs, scene: namedScene, range, output: moviePath, backend, concurrency, silent, loudness, processes, incremental },
+  {
+    ...sourceArgs,
+    scene: namedScene,
+    range,
+    output: moviePath,
+    backend,
+    concurrency,
+    silent,
+    loudness,
+    processes,
+    incremental,
+  },
   Effect.fn("CLI.render")(
     function* ({
       composition,
