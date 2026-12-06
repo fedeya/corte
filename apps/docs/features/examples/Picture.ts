@@ -8,29 +8,25 @@ const greens = ["#0F380F", "#306230", "#8BAC0F", "#9BBC0F"]
 // #region show
 const Retro = Video.view({
   name: "Retro",
-  reads: { time: Video.Time },
   view: (h) =>
-    h.group(
+    h.group.column().children(
       // Drawn at a quarter of the size, then dithered to four greens.
       h.layer
-        .resolution(1 / 4)
-        .pixelated()
-        .filters(Scene.Filter.Dither({ palette: greens }))
+        .overlap({ align: "center" })
+        .geometry({ width: "fill", grow: 1 })
+        .style({ fill: light, resolution: 1 / 4, sampling: "pixelated" })
+        .style({ filters: [Scene.Filter.Dither({ palette: greens })] })
+        .children(h.image.source(ClacPlays).geometry({ height: 540 })),
+      // Outside the layer, the status bar stays sharp.
+      h.group
+        .overlap({ align: "center", padding: 20 })
+        .geometry({ width: "fill" })
+        .style({ fill: greens[0] })
         .children(
-          h.rect
-            .geometry({ x: 0, y: 0, width: 1280, height: 720 })
-            .style({ fill: light }),
-          h.image
-            .source(ClacPlays)
-            .geometry({ x: 440, y: 30, width: 400, height: 600 })
-            .style({ fit: "contain" }),
+          h.label
+            .style({ font: Mono, fontSize: 36, fill: greens[3] })
+            .children("PLAYER 1: CLAC"),
         ),
-      // Outside the layer, the caption stays sharp.
-      h.label
-        .geometry({ x: 640, y: 680 })
-        .style({ font: Mono, fontSize: 36, fill: "#0F380F" })
-        .style({ anchor: "middle" })
-        .children("PLAYER 1: CLAC"),
     ),
 })
 // #endregion

@@ -118,7 +118,7 @@ const Turn = Video.view({
           ],
         }),
       )
-      .geometry({ x: 0, y: 0, width: 1280, height: 720 })
+      .geometry({ width: "fill", height: "fill" })
   },
 })
 // #endregion

@@ -9,19 +9,13 @@ class Clac extends Speech.Voice<Clac>()("film/Clac", { speaker: "CLAC" }) {}
 const Stage = Video.view({
   name: "Stage",
   view: (h) =>
-    h.group(
-      h.rect
-        .geometry({ x: 0, y: 0, width: 1280, height: 720 })
-        .style({ fill: light }),
-      h.image
-        .source(MegaShouts)
-        .geometry({ x: 160, y: 140, width: 420, height: 520 })
-        .style({ fit: "contain" }),
-      h.image
-        .source(ClacFlinches)
-        .geometry({ x: 720, y: 160, width: 380, height: 500 })
-        .style({ fit: "contain" }),
-    ),
+    h.group
+      .row({ align: "end", justify: "center", gap: 140, padding: 60 })
+      .style({ fill: light })
+      .children(
+        h.image.source(MegaShouts).geometry({ height: 520 }),
+        h.image.source(ClacFlinches).geometry({ height: 500 }),
+      ),
 })
 
 export default Film.composition({

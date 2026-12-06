@@ -18,27 +18,20 @@ const Stage = (
   pose: Assets.ImageFile,
   facing: "left" | "right",
   fill: string,
-) => {
-  const [drawn, named] = facing === "right" ? [140, 880] : [720, 400]
-  return Video.view({
+) =>
+  Video.view({
     name,
-    view: (h) =>
-      h.group(
-        h.rect
-          .geometry({ x: 0, y: 0, width: 1280, height: 720 })
-          .style({ fill }),
-        h.image
-          .source(pose)
-          .geometry({ x: drawn, y: 90, width: 440, height: 560 })
-          .style({ fit: "contain" }),
-        h.label
-          .geometry({ x: named, y: 430 })
-          .style({ font: Display, fontSize: 170, fill: ink })
-          .style({ anchor: "middle" })
-          .children(name),
-      ),
+    view: (h) => {
+      const drawn = h.image.source(pose).geometry({ height: 560 })
+      const named = h.label
+        .style({ font: Display, fontSize: 170, fill: ink })
+        .children(name)
+      return h.group
+        .row({ align: "center", justify: "center", gap: 120 })
+        .style({ fill })
+        .children(...(facing === "right" ? [drawn, named] : [named, drawn]))
+    },
   })
-}
 // #region show
 const Clac = Stage("Clac", ClacAction, "right", light)
 const Mega = Stage("Mega", MegaDirects, "left", mid)

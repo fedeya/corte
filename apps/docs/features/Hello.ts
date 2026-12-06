@@ -16,34 +16,30 @@ const Hello = Video.view({
     const { frame, fps } = h.reads.time
     const pop = Animation.spring({ frame, fps, damping: 9 })
     const rise = Animation.spring({ frame, fps, delay: 8, damping: 14 })
-    return h.group(
-      h.rect
-        .geometry({ x: 0, y: 0, width: 1080, height: 1080 })
-        .style({ fill: light }),
-      // A spotlight on the boards, and Clac springing into it: ta-da.
-      h.ellipse
-        .geometry({ cx: 540, cy: 690, rx: 260 * pop, ry: 50 * pop })
-        .style({ fill: paper }),
-      h.group
-        .translateBy({ x: 540, y: 700 })
-        .transform({ scaleX: pop, scaleY: pop })
-        .children(
+    return h.group
+      .column({ align: "center", justify: "center", gap: 40 })
+      .style({ fill: light })
+      .children(
+        // A spotlight on the boards, and Clac springing into it: ta-da.
+        h.group.overlap({ align: { x: "center", y: "end" } }).children(
+          h.ellipse
+            .geometry({ width: 520 * pop, height: 100 * pop })
+            .style({ fill: paper, translate: { x: 0, y: 40 } }),
           h.image
             .source(ClacTaDa)
-            .geometry({ x: -250, y: -560, width: 500, height: 560 })
-            .style({ fit: "contain" }),
+            .geometry({ height: 560 })
+            .style({
+              transform: { scale: pop, origin: { x: "center", y: "end" } },
+            }),
         ),
-      h.label
-        .geometry({ x: 540, y: 860 - 60 * (1 - rise) })
-        .style({ font: Display, fontSize: 120, fill: ink })
-        .style({ anchor: "middle", opacity: rise })
-        .children("Hello, film."),
-      h.label
-        .geometry({ x: 540, y: 970 })
-        .style({ font: Mono, fontSize: 28, fill: mid })
-        .style({ anchor: "middle" })
-        .children(`frame ${frame} · ${(frame / fps).toFixed(2)} s`),
-    )
+        h.label
+          .style({ font: Display, fontSize: 120, fill: ink })
+          .style({ opacity: rise, translate: { x: 0, y: 60 * (1 - rise) } })
+          .children("Hello, film."),
+        h.label
+          .style({ font: Mono, fontSize: 28, fill: mid })
+          .children(`frame ${frame} · ${(frame / fps).toFixed(2)} s`),
+      )
   },
 })
 // #endregion

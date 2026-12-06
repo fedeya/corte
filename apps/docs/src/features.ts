@@ -224,7 +224,7 @@ export const tabs: ReadonlyArray<Tab> = [
     file: "Picture.ts",
     output: picture(
       "/features/tabs/picture.webp",
-      "Clac playing a handheld game, dithered to four Game Boy greens, under a sharp caption",
+      "Clac playing a handheld game, dithered to four Game Boy greens, over a sharp status bar",
     ),
     made: "corte frame Picture.ts --at 1s",
   },
