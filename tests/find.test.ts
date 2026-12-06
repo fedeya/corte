@@ -221,6 +221,25 @@ describe("corte find", () => {
     expect(Ocr.lineOf(line, "deny", { left: 0, top: 0 }).matched).toEqual([box(140, 2, 180, 22)])
     expect(Ocr.lineOf(line, "allow", { left: 0, top: 0 }).matched).toEqual([box(0, 2, 50, 22)])
     expect(Ocr.lineOf(line, "accept", { left: 0, top: 0 })).not.toHaveProperty("matched")
+    // A line the detector cut in two is one again, words looked for across the cut found; a word a
+    // column away, or on the row below, stays apart.
+    const piece = (words: string, left: number, top: number): Reading.Line => ({
+      text: words,
+      confidence: 0.8,
+      box: box(left, top, left + words.length * 10, top + 20),
+      characters: Array.from(words, (character, index) => ({
+        text: character,
+        left: left + index * 10,
+        right: left + index * 10 + 10,
+      })),
+    })
+    const rows = Ocr.rowsOf([piece("once", 62, 4), piece("Deny", 400, 2), piece("Allow", 0, 2), piece("or", 0, 30)])
+    expect(rows.map(({ text, box }) => ({ text, box }))).toEqual([
+      { text: "Allow once", box: box(0, 2, 102, 24) },
+      { text: "or", box: box(0, 30, 20, 50) },
+      { text: "Deny", box: box(400, 2, 440, 22) },
+    ])
+    expect(Ocr.lineOf(rows[0] ?? line, "allow once", { left: 0, top: 0 }).matched).toEqual([box(0, 2, 102, 24)])
     // A character that holds an accent is one character, wherever the match starts.
     const accented: Reading.Line = {
       ...line,
