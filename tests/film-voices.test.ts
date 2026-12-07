@@ -350,16 +350,19 @@ describe("A voice that acts", () => {
     }),
   )
 
-  it.effect("hands a model's cast an intensity only for a model that acts it, which none corte installs does yet", () =>
+  it.effect("hands a model's cast an intensity only for a model that acts it, naming one that does", () =>
     Effect.gen(function* () {
       const synthesizer = yield* Speech.Synthesizer.pipe(Effect.provide(Speech.layer()))
       const error = yield* Effect.flip(synthesizer.speak([{ text: "Die.", model: "kokoro", intensity: 2 }]))
-      expect(error.message).toBe(
-        'Kokoro 82M doesn\'t act an intensity, asked of "Die."; no model corte installs does yet',
-      )
+      expect(error.message).toBe('Kokoro 82M doesn\'t act an intensity, asked of "Die."; chatterbox does')
     }).pipe(Effect.provide(services)),
   )
 })
+
+// Chatterbox acts an intensity, for its cast and for each line, and copies a voice from a recording.
+export const chatterbox = Villain.toLayer(
+  Speech.model("chatterbox", { language: "es", intensity: 1.3, voice: new URL("./villain.wav", import.meta.url) }),
+)
 
 // A voice whose lines act is cast only with what acts them: the error names what's missing.
 // @ts-expect-error Kokoro doesn't act an intensity

@@ -225,8 +225,8 @@ export declare namespace Voice {
  *
  * A voice whose lines are acted says so with `acts`: `["intensity"]` lets a line say how much, from
  * 0, flat, to 2, a shout, and casts the voice only with what acts it, so casting one that can't
- * doesn't compile. None of the models `corte install speech` downloads acts yet; an engine of your
- * own lists what it acts in its own `acts`.
+ * doesn't compile. Of the models `corte install speech` downloads, Chatterbox acts it
+ * (`Speech.model("chatterbox")`); an engine of your own lists what it acts in its own `acts`.
  *
  * ```ts
  * import { Speech } from "corte-video"

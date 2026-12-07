@@ -515,17 +515,24 @@ const line = yield* Narrator.say("And the payoff.")         // { start, end }: a
   Its lines take `intensity`, 0 flat, 1 the voice's own, 2 the most (a shout):
   `Villain.say("Every one of you will die.", { intensity: 2 })`. Only a cast that acts it plays
   it: an engine of your own lists `acts: ["intensity"]` and reads `line.intensity`; casting one
-  that can't is a type error at `toLayer`, `"this cast cannot act": "intensity"`. None of the
-  installed models acts yet, and a voice without `acts` takes no `intensity`.
+  that can't is a type error at `toLayer`, `"this cast cannot act": "intensity"`. Of the
+  installed models, `chatterbox` acts it: `Villain.toLayer(Speech.model("chatterbox", { language: "es", intensity: 1.2 }))`,
+  the cast's for every line, a line's own winning. A voice without `acts` takes no `intensity`.
+- **A voice copied from a recording**: `chatterbox` takes `voice: new URL("./villain.wav", import.meta.url)`,
+  a few seconds of a WAV, and speaks in that voice; recorded again, its lines are said again. Only a
+  voice you have the right to use.
 
 | Model | Speaks | Voices |
 |---|---|---|
 | `supertonic-3` | 31 languages, `language: "es"`, `"fr"`, `"de"`, `"pt"`, `"ja"`, … | `F1`–`F5`, `M1`–`M5` |
 | `kokoro` | English (US `af_*`, `am_*`; UK `bf_*`, `bm_*`) | `af_heart`, `af_bella`, `af_nova`, `am_michael`, `am_puck`, `bm_george`, `bm_fable`, … |
 | `kitten-nano` | English, the lightest | `Bella`, `Luna`, `Rosie`, `Kiki`, `Jasper`, `Bruno`, `Hugo`, `Leo` |
+| `chatterbox` | 19 languages (`ar da de el en es fi fr hi it ms nl no pl pt ru sv sw tr`); acts `intensity`; no `speed` | `default`, or a WAV's file URL to copy |
 
   Install once with `corte install speech supertonic-3 kokoro kitten-nano` and add the runtimes to
-  the project: `bun add onnxruntime-node phonemizer` (Kokoro and Kitten need `phonemizer`).
+  the project: `bun add onnxruntime-node phonemizer` (Kokoro and Kitten need `phonemizer`;
+  Chatterbox, a 1.6 GB download, needs `@huggingface/tokenizers` and says a second in three to
+  five).
   Supertonic's license asks you to say the voice is machine-generated, in the credits for
   example, and to impersonate no one.
 - **Captions** come from the lines, under each voice's `speaker`. Burn them in with

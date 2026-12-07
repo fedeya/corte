@@ -92,11 +92,15 @@
   },
   "peerDependencies": {
     "@effect/platform-bun": "^4.2.0",
+    "@huggingface/tokenizers": ">=0.2.0",
     "effect": "^4.2.0",
-    "onnxruntime-node": ">=1.21.0",
+    "onnxruntime-node": ">=1.30.0",
     "phonemizer": ">=1.2.1"
   },
   "peerDependenciesMeta": {
+    "@huggingface/tokenizers": {
+      "optional": true
+    },
     "onnxruntime-node": {
       "optional": true
     },

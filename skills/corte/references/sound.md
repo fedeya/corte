@@ -74,6 +74,7 @@ never the film's signature.
 | `supertonic-3` | Anything not in English: Spanish, French, German, Portuguese, Japanese and 26 more; ten voices, `F1`–`F5` and `M1`–`M5` |
 | `kokoro` | English narration: `af_heart`, `af_bella`, `am_michael`, `bm_george` and more, American and British |
 | `kitten-nano` | Small English parts and characters: `Bella`, `Luna`, `Rosie`, `Kiki`, `Jasper`, `Bruno`, `Hugo`, `Leo` |
+| `chatterbox` | A part that has to act: a villain's threat, a scream, a whisper, in 19 languages; `intensity` from 0 flat to 2 a shout; any voice copied from a recording. Slow, so keep it for the lines that need it |
 
 - **Cast** like a director: one narrator for the whole film; every character a voice of their own
   that you'd tell apart with your eyes closed; a filter for where they are (`Futz.radio()` for a
@@ -87,6 +88,7 @@ never the film's signature.
   | A bright or young character | `kitten-nano` `Kiki`, `Bella`, `Jasper` |
   | An announcer, an arcade, a robot | `kitten-nano` through `Futz.megaphone()`, `Futz.stadium()` or `Futz.robot()` |
   | A monster, a ghost, a chipmunk | any voice through `Futz.monster()`, `Futz.ghost()`, `Futz.chipmunk()` |
+  | A line that shouts, threatens or breaks | `chatterbox` with `intensity` 1.5 to 2 on that line, its voice declaring `acts: ["intensity"]` |
   | Spanish, French, German, Portuguese, Japanese… | `supertonic-3` with `language`, `F1`–`F5` or `M1`–`M5` |
 
 - **Audition**: you can't hear the voices, the user can. Before the script gate, say one line of

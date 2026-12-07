@@ -52,6 +52,8 @@ export interface Model<Acts extends Voice.Acting = never> extends Download {
   readonly language: string
   /** How it can act a line, as its `Speech.Cast` entry types it: none unless set. */
   readonly acts?: ReadonlyArray<Acts>
+  /** Whether it copies a voice from a recording, named by its file URL, besides its own voices. */
+  readonly copies?: boolean
   /**
    * Raised when corte changes how the model says a line, as a fix does: it keys the cache, so
    * takes said the old way are said again.

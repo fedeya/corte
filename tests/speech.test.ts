@@ -1,10 +1,12 @@
 import { expect, it } from "@effect/vitest"
 import { join } from "node:path"
+import { pathToFileURL } from "node:url"
 import { ConfigProvider, Effect, FileSystem, Layer } from "effect"
 import { stereoPcm16, wavSeconds } from "./fixtures/wav.ts"
 import { inter } from "../examples/hello-video/settings.ts"
 import { Assets, Composition, Film, Speech, Video } from "corte-video"
 import { services } from "./support.ts"
+import * as Chatterbox from "../packages/core/src/speech/chatterbox.ts"
 import * as SpeechInstall from "../packages/core/src/speech/install.ts"
 
 const video = { width: 32, height: 16, fps: 10 }
@@ -81,14 +83,26 @@ it.effect("checks every line's model, voice and language before loading anything
       const refusal = (line: Speech.Line) =>
         Effect.flip(synthesizer.speak([{ text: "Hi." }, line])).pipe(Effect.map((error) => error.message))
       expect(yield* refusal({ text: "Hi.", model: "tortoise" })).toBe(
-        'There is no speech model "tortoise": use supertonic-3, kokoro, kitten-nano',
+        'There is no speech model "tortoise": use supertonic-3, kokoro, kitten-nano, chatterbox',
+      )
+      expect(yield* refusal({ text: "Hi.", model: "chatterbox", voice: "villain" })).toBe(
+        'Chatterbox Multilingual has no voice "villain": use default, or a WAV\'s file URL to copy its voice',
+      )
+      expect(yield* refusal({ text: "Hi.", model: "kokoro", voice: "file:///villain.wav" })).toContain(
+        'Kokoro 82M has no voice "file:///villain.wav"',
+      )
+      expect(yield* refusal({ text: "Hi.", model: "kokoro", intensity: 2 })).toBe(
+        'Kokoro 82M doesn\'t act an intensity, asked of "Hi."; chatterbox does',
+      )
+      expect(yield* refusal({ text: "Hi.", model: "chatterbox", intensity: 2.5 })).toBe(
+        '"Hi." is acted at an intensity of 2.5: an intensity goes from 0 to 2',
       )
       expect(yield* refusal({ text: "Hi.", voice: "Z9" })).toContain('Supertonic 3 has no voice "Z9": use F1, F2')
       expect(yield* refusal({ text: "Hi.", model: "kokoro", voice: "F1" })).toContain(
         'Kokoro 82M has no voice "F1": use af_alloy',
       )
       expect(yield* refusal({ text: "Hola.", model: "kitten-nano", language: "es" })).toBe(
-        'Kitten TTS Nano doesn\'t speak "es"; supertonic-3 does',
+        'Kitten TTS Nano doesn\'t speak "es"; supertonic-3 and chatterbox do',
       )
       expect(yield* refusal({ text: "Hi.", language: "tlh" })).toBe('Supertonic 3 doesn\'t speak "tlh"')
       expect(yield* fs.readDirectory(directory)).toEqual([])
@@ -180,6 +194,58 @@ const lines: ReadonlyArray<readonly [Speech.Model, Speech.Line, Speech.Line]> = 
     { text: "Cut! That's the one.", model: "kitten-nano", voice: "Bella" },
   ],
 ]
+
+it("acts corte's intensity as Chatterbox's exaggeration: flat, its own, and the most", () => {
+  expect([undefined, 0, 0.5, 1, 1.5, 2].map(Chatterbox.exaggeration)).toEqual([0.5, 0.25, 0.375, 0.5, 1.25, 2])
+})
+
+it.effect("says a recorded voice's lines again when the recording changes", () =>
+  withCache((directory) =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem
+      const recording = join(directory, "villain.wav")
+      const tone = (level: number) => {
+        const wav = stereoPcm16(24_000, 24_000)
+        for (let i = 0; i < 24_000; i++) wav.write(i, level, level)
+        return wav.bytes
+      }
+      yield* fs.writeFile(recording, tone(4000))
+      const spoken: Array<string> = []
+      class Villain extends Speech.Voice<Villain>()("film/Villain", { acts: ["intensity"] }) {}
+      const cast = Villain.toLayer(Speech.model("chatterbox", { voice: pathToFileURL(recording) })).pipe(
+        Layer.provide(toneSynthesizer(spoken)),
+      )
+      const layout = Film.layout(Film.shot(Black, Villain.say("Die.", { intensity: 2 }))).pipe(Effect.provide(cast))
+      yield* layout
+      yield* layout
+      expect(spoken).toEqual(["Die."])
+      // Recorded again, it's another voice.
+      yield* fs.writeFile(recording, tone(8000))
+      yield* layout
+      expect(spoken).toEqual(["Die.", "Die."])
+    }),
+  ).pipe(Effect.provide(services)),
+)
+
+it.effect.skipIf(!present("chatterbox"))(
+  "says lines with chatterbox, acted and the same every time, and keeps its own pace",
+  () =>
+    Effect.gen(function* () {
+      const synthesizer = yield* Speech.Synthesizer.pipe(Effect.provide(Speech.layer({ model: "chatterbox" })))
+      const calm = { text: "Hello there." }
+      const shout = { text: "¡Corten!", language: "es", intensity: 2 }
+      const [one, two] = yield* synthesizer.speak([calm, shout])
+      const [again] = yield* synthesizer.speak([calm])
+      const seconds = (wav: Uint8Array | undefined) => (wav === undefined ? 0 : (wavSeconds(wav) ?? 0))
+      expect(voiced(two)).toBeLessThan(0.95)
+      expect(seconds(one)).toBeGreaterThan(0.5)
+      expect(seconds(two)).toBeGreaterThan(0.3)
+      expect(one?.every((byte, index) => byte === again?.[index])).toBe(true)
+      const paced = yield* Effect.flip(synthesizer.speak([{ text: "Slowly.", speed: 0.8 }]))
+      expect(paced.message).toContain("Chatterbox keeps its own pace")
+    }).pipe(Effect.provide(services)),
+  600_000,
+)
 
 for (const [name, first, second] of lines) {
   it.effect.skipIf(!present(name))(

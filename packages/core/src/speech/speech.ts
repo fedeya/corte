@@ -8,6 +8,7 @@ import * as Schema from "effect/Schema"
 import { pcm16 } from "../internal/wav.ts"
 import * as Measure from "../internal/measure.ts"
 import * as Cache from "./cache.ts"
+import type * as Chatterbox from "./chatterbox.ts"
 import type * as Kitten from "./kitten.ts"
 import type * as Kokoro from "./kokoro.ts"
 import * as Models from "./model.ts"
@@ -26,12 +27,13 @@ export { Voice } from "./voice.ts"
  *
  * @category speech models
  */
-export const Model = Schema.Literals(["supertonic-3", "kokoro", "kitten-nano"])
+export const Model = Schema.Literals(["supertonic-3", "kokoro", "kitten-nano", "chatterbox"])
 export type Model = typeof Model.Type
 
 /**
  * What each model's lines can ask for: its voices, its languages, and how it acts a line, which
- * `Speech.Voice`'s `acts` asks of it. None of today's acts.
+ * `Speech.Voice`'s `acts` asks of it. Chatterbox acts an intensity, and copies a voice from a
+ * recording: a WAV's file URL, `new URL("./villain.wav", import.meta.url)`.
  *
  * @category speech models
  */
@@ -43,10 +45,18 @@ export interface Cast {
   }
   readonly kokoro: { readonly voice: Kokoro.Voice; readonly language: "en"; readonly acts: never }
   readonly "kitten-nano": { readonly voice: Kitten.Voice; readonly language: "en"; readonly acts: never }
+  readonly chatterbox: {
+    readonly voice: (typeof Chatterbox.voices)[number] | URL
+    readonly language: Chatterbox.Language
+    readonly acts: "intensity"
+  }
 }
 
 const megabytes = (model: Models.Download) => `${Math.round(Models.size(model) / 1e6)} MB`
 const failed = (message: string) => new SpeechError({ message })
+
+// The models that do something, as a message names them: "kokoro does", "kokoro and chatterbox do".
+const these = (models: ReadonlyArray<Model>) => `${models.join(" and ")} ${models.length === 1 ? "does" : "do"}`
 
 // How a model acts a line, as any of them might.
 const actsOf = (name: Model): ReadonlyArray<Voice.Acting> => registry[name].acts ?? []
@@ -60,16 +70,19 @@ const settle = (line: Line, fallback: Model) => {
   }
   const engine = registry[model]
   const voice = line.voice ?? engine.voice
-  if (!engine.voices.includes(voice)) {
-    return Effect.fail(failed(`${engine.title} has no voice "${voice}": use ${engine.voices.join(", ")}`))
+  const recorded = engine.copies === true && voice.startsWith("file:")
+  if (!engine.voices.includes(voice) && !recorded) {
+    return Effect.fail(
+      failed(
+        `${engine.title} has no voice "${voice}": use ${engine.voices.join(", ")}${engine.copies === true ? ", or a WAV's file URL to copy its voice" : ""}`,
+      ),
+    )
   }
   const language = line.language ?? engine.language
   if (!engine.languages.includes(language)) {
     const speakers = Model.literals.filter((other) => registry[other].languages.includes(language))
     return Effect.fail(
-      failed(
-        `${engine.title} doesn't speak "${language}"${speakers.length === 0 ? "" : `; ${speakers.join(" and ")} does`}`,
-      ),
+      failed(`${engine.title} doesn't speak "${language}"${speakers.length === 0 ? "" : `; ${these(speakers)}`}`),
     )
   }
   if (line.speed !== undefined && !(Number.isFinite(line.speed) && line.speed > 0)) {
@@ -79,7 +92,7 @@ const settle = (line: Line, fallback: Model) => {
     const actors = Model.literals.filter((other) => actsOf(other).includes("intensity"))
     return Effect.fail(
       failed(
-        `${engine.title} doesn't act an intensity, asked of "${line.text}"; ${actors.length === 0 ? "no model corte installs does yet" : `${actors.join(" and ")} does`}`,
+        `${engine.title} doesn't act an intensity, asked of "${line.text}"; ${actors.length === 0 ? "no model corte installs does yet" : these(actors)}`,
       ),
     )
   }
@@ -131,8 +144,8 @@ const speakAll = Effect.fnUntraced(function* (lines: ReadonlyArray<Line>, fallba
 /**
  * Says lines with the models `corte install speech` downloads, each with the model it names, or
  * `model` (Supertonic 3 unless set) when it names none. A model loads only when a line needs it,
- * and needs `onnxruntime-node`; Kokoro and Kitten also need `phonemizer`. Supertonic's license asks
- * you to say the voice is machine-generated.
+ * and needs `onnxruntime-node`; Kokoro and Kitten also need `phonemizer`, Chatterbox
+ * `@huggingface/tokenizers`. Supertonic's license asks you to say the voice is machine-generated.
  *
  * @category layers
  */
@@ -279,7 +292,7 @@ export const trimSilence = (wav: Uint8Array): Uint8Array => {
 }
 
 // A take is the line, its settings, what said it, and how corte trims it.
-const takeKey = (engine: string, line: Line) =>
+const takeKey = (engine: string, line: Line, recording: string | undefined) =>
   createHash("sha256")
     .update(
       JSON.stringify([
@@ -290,8 +303,9 @@ const takeKey = (engine: string, line: Line) =>
         line.voice ?? null,
         line.language ?? null,
         line.speed ?? null,
-        // Only when set, so a take said before intensities keeps its key.
+        // Only when set, so a take said before intensities or recorded voices keeps its key.
         ...(line.intensity === undefined ? [] : [line.intensity]),
+        ...(recording === undefined ? [] : [recording]),
       ]),
     )
     .digest("hex")
@@ -307,9 +321,21 @@ const takes = Effect.fnUntraced(function* (synthesizer: Synthesizer["Service"], 
   const failed = (message: string) => (cause: unknown) => new SpeechError({ message, cause })
   const directory = path.join(yield* Cache.directory, "speech")
   yield* fs.makeDirectory(directory, { recursive: true }).pipe(Effect.mapError(failed(`Cannot create ${directory}`)))
+  // A voice copied from a recording is the recording's bytes: recorded again, its lines are said again.
+  const recordings = new Map<string, string>()
+  for (const voice of new Set(lines.flatMap(({ voice }) => (voice?.startsWith("file:") === true ? [voice] : [])))) {
+    const file = yield* Effect.try({ try: () => new URL(voice), catch: failed(`"${voice}" isn't a file URL`) }).pipe(
+      Effect.flatMap((url) => path.fromFileUrl(url).pipe(Effect.mapError(failed(`"${voice}" isn't a file URL`)))),
+    )
+    const bytes = yield* fs.readFile(file).pipe(Effect.mapError(failed(`Cannot read the voice ${file}`)))
+    recordings.set(voice, createHash("sha256").update(bytes).digest("hex"))
+  }
   const files = lines.map((line) => ({
     line,
-    file: path.join(directory, `${takeKey(synthesizer.id(line), line)}.wav`),
+    file: path.join(
+      directory,
+      `${takeKey(synthesizer.id(line), line, line.voice === undefined ? undefined : recordings.get(line.voice))}.wav`,
+    ),
   }))
   const missing = yield* Effect.filter(files, ({ file }) =>
     fs.exists(file).pipe(
@@ -357,25 +383,38 @@ const takes = Effect.fnUntraced(function* (synthesizer: Synthesizer["Service"], 
  */
 export const model = Effect.fnUntraced(function* <const M extends Model>(
   name: M,
-  options: {
-    /** Supertonic's are `F1`–`F5` and `M1`–`M5`; Kokoro's, `af_heart` and 27 more; Kitten's, `Leo` and 7 more. */
+  given?: {
+    /**
+     * Supertonic's are `F1`–`F5` and `M1`–`M5`; Kokoro's, `af_heart` and 27 more; Kitten's, `Leo`
+     * and 7 more; Chatterbox's, `default`, or a WAV's file URL, whose voice it copies.
+     */
     readonly voice?: Cast[M]["voice"] | undefined
     /** An ISO 639-1 code, such as `en` or `es`. */
     readonly language?: Cast[M]["language"] | undefined
-    /** 1 is the model's own pace; above is faster. A line's own speed wins. */
+    /** 1 is the model's own pace; above is faster. A line's own speed wins. Chatterbox keeps its own. */
     readonly speed?: number | undefined
-  } & Pick<Voice.Acted, Cast[M]["acts"]> = {},
+  } & Pick<Voice.Acted, Cast[M]["acts"]>,
 ): Effect.fn.Return<Voice.Implementation<Cast[M]["acts"]>, never, Synthesizer | FileSystem.FileSystem | Path.Path> {
+  // Read as any model's: what the types allowed this one is checked again when a line is said.
+  const options: {
+    readonly voice?: string | URL | undefined
+    readonly language?: string | undefined
+    readonly speed?: number | undefined
+    readonly intensity?: number | undefined
+  } = given ?? {}
   const synthesizer = yield* Synthesizer
   const platform = yield* Effect.context<FileSystem.FileSystem | Path.Path>()
   const engine = registry[name]
   const settings = {
     model: name,
-    ...(options.voice === undefined ? {} : { voice: options.voice }),
+    // A recording's voice goes by its file URL.
+    ...(options.voice === undefined
+      ? {}
+      : { voice: typeof options.voice === "string" ? options.voice : options.voice.href }),
     ...(options.language === undefined ? {} : { language: options.language }),
   }
   // How the cast acts every line that doesn't say: a line's own wins, as its speed does.
-  const castIntensity = "intensity" in options && typeof options.intensity === "number" ? options.intensity : undefined
+  const castIntensity = options.intensity
   const implementation: Voice.Implementation<Cast[M]["acts"]> = {
     language: options.language ?? engine.language,
     acts: engine.acts ?? [],

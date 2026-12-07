@@ -41,8 +41,10 @@ import { spring } from "corte-video/Animation"
   and `install`. It runs on Bun, which loads your TypeScript compositions as they are.
 - Voices: a film's lines are said on your machine by a model that `corte install speech`
   downloads once: Supertonic 3 (31 languages, OpenRAIL-M, which asks you to say the voice is
-  machine-generated), Kokoro or Kitten (English, Apache-2.0). They run on `onnxruntime-node`, and
-  Kokoro and Kitten on `phonemizer` too: optional peers, which only projects that speak install.
+  machine-generated), Kokoro or Kitten (English, Apache-2.0), or Chatterbox (19 languages, MIT),
+  which acts a line from flat to a shout and copies a voice from a recording. They run on
+  `onnxruntime-node`, Kokoro and Kitten on `phonemizer` too, and Chatterbox on
+  `@huggingface/tokenizers`: optional peers, which only projects that speak install.
 
 Rendering needs FFmpeg on your `PATH`, with libx264 for MP4 and libvpx for WebM.
 

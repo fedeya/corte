@@ -361,8 +361,9 @@ bun add onnxruntime-node phonemizer      # their runtimes
 | `supertonic-3` | 31 languages, Spanish among them | `F1`–`F5`, `M1`–`M5` | 401 MB | OpenRAIL-M |
 | `kokoro` | English, American and British | `af_heart` and 27 more | 340 MB | Apache-2.0 |
 | `kitten-nano` | English, the lightest | `Leo`, `Bella` and 6 more | 28 MB | Apache-2.0 |
+| `chatterbox` | 19 languages, Spanish among them; acts a line | `default`, or one copied from a recording | 1.6 GB | MIT |
 
-All three run on the CPU, faster than real time, and say a line the same way every time. Supertonic's license asks you to disclose that the voice is machine-generated and not to impersonate anyone without consent.
+All four run on the CPU and say a line the same way every time. The first three are faster than real time; Chatterbox is slower, three to five seconds for each second it says, and keeps its own pace, so its lines take no `speed`. Chatterbox reads text through `@huggingface/tokenizers`: `bun add onnxruntime-node @huggingface/tokenizers`. Supertonic's license asks you to disclose that the voice is machine-generated and not to impersonate anyone without consent.
 
 For another engine, such as a cloud service, pass `toLayer` your own `{ language, speak }`: `speak` returns one WAV per line. `Speech.wav({ sampleRate, channels })` encodes samples as a WAV.
 
@@ -395,7 +396,19 @@ export const cast = Villain.toLayer({
 })
 ```
 
-None of the models `corte install speech` downloads acts yet. A voice that asks for nothing, as every voice above, takes any cast. Each take is cached by its intensity too.
+Chatterbox acts an intensity. Its cast can set one for every line, and a line's own wins. It speaks in its own voice, or in one it copies from a few seconds of a recording, a WAV named by its file URL:
+
+```ts
+import { Speech } from "corte-video"
+
+class Villain extends Speech.Voice<Villain>()("film/Villain", { acts: ["intensity"] }) {}
+
+export const cast = Villain.toLayer(
+  Speech.model("chatterbox", { language: "es", voice: new URL("./villain.wav", import.meta.url), intensity: 1.2 }),
+)
+```
+
+Copy only a voice you have the right to use. A voice that asks for nothing, as every voice above, takes any cast. Each take is cached by its intensity too, and by the recording's bytes: record it again and its lines are said again.
 
 ## A picture that follows the sound
 
