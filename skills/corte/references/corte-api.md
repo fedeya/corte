@@ -76,7 +76,7 @@ export const Title = Video.view({
   That is how films grow: one function per part, called from a few views.
 - A component is drawn inside another as a child: `Title(h, { key: "title", props: {} })`.
 - One view alone is a film of one shot:
-  `Film.composition({ video, assets, timeline: () => Film.shot(Title, Effect.void, { length: "3 seconds" }) })`.
+  `Film.composition({ video, assets, timeline: () => Film.shot(Title, { length: "3 seconds" }) })`.
   Every film is `Film.composition`, so adding a sound or a second shot later is a line in its timeline.
 
 ## A film from its timeline
@@ -144,6 +144,7 @@ export default Film.composition({
   nothing is counted by hand: a shot that says a line lasts as long as its take. What the program
   returns is the view's props, checked by its Schema: return the marks the picture keys to.
   `Film.shot` returns it too, so a later shot can use an earlier one's moment.
+  When the view takes no props and there is nothing to do in the shot, use `Film.shot(View, { length })`.
 - **The film lasts as long as its picture:** its `video` has no `durationInFrames`. A stretch with
   nothing on screen, two shots at once or a shot that lasts no time fails with a `LayoutError`
   that says which.

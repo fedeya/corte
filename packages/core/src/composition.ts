@@ -268,7 +268,6 @@ export function make<Props, E, P, R, Sources extends Pixels.Any>(
  * the check can't be skipped.
  *
  * ```ts
- * import { Effect } from "effect"
  * import { Composition, Film, Video } from "corte"
  *
  * const Title = Video.view({
@@ -281,7 +280,7 @@ export function make<Props, E, P, R, Sources extends Pixels.Any>(
  * export default Composition.entry(
  *   Film.composition({
  *     video: { width: 1920, height: 1080, fps: 30 },
- *     timeline: () => Film.shot(Title, Effect.void, { length: "3 seconds" }),
+ *     timeline: () => Film.shot(Title, { length: "3 seconds" }),
  *   }),
  * )
  * ```

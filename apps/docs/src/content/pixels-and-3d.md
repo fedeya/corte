@@ -8,10 +8,10 @@ Shapes, text and pictures cover most frames. When you need pixels no shape makes
 
 ## Sources of pixels
 
-`Pixels.source` takes a name, a Schema for its params and a `draw` function. `draw` fills a canvas of straight RGBA, as many pixels across as the frame shows. Declare the source in `assets.sources`, and show it with `h.pixels`:
+`Pixels.source` takes a name, a Schema for its params and a `draw` function. `draw` fills a canvas of straight RGBA, as many pixels across as the frame shows. Declare the source in `assets.sources`, and show it with `h.pixels`. With no geometry, it fills the room it is given: here, the whole frame.
 
 ```ts
-import { Effect, Schema } from "effect"
+import { Schema } from "effect"
 import { Composition, Film, Pixels, Video } from "corte"
 
 const Rings = Pixels.source("Rings", {
@@ -29,17 +29,14 @@ const Rings = Pixels.source("Rings", {
 const Hypnosis = Video.view({
   name: "Hypnosis",
   reads: { time: Video.Time },
-  view: (h) =>
-    h.pixels
-      .source(Rings.with({ phase: h.reads.time.frame / 10 }))
-      .geometry({ width: "fill", height: "fill" }),
+  view: (h) => h.pixels.source(Rings.with({ phase: h.reads.time.frame / 10 })),
 })
 
 export default Composition.entry(
   Film.composition({
     video: { width: 1280, height: 720, fps: 30 },
     assets: { sources: [Rings] },
-    timeline: () => Film.shot(Hypnosis, Effect.void, { length: "4 seconds" }),
+    timeline: () => Film.shot(Hypnosis, { length: "4 seconds" }),
   }),
 )
 ```
