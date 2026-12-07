@@ -26,14 +26,14 @@ corte render ./Film.ts --output film.mp4
 Every module is a namespace of `"corte-video"`, as in Effect, and also its own entry point:
 
 ```ts
-import { Animation, Composition, Film, Movie, Resvg, Scene, Skia, Video, VideoUI } from "corte-video"
+import { Animation, Composition, Film, Movie, Scene, Skia, Video, VideoUI } from "corte-video"
 import { spring } from "corte-video/Animation"
 ```
 
 - Authoring: `Video` (the Effect UI vocabulary and `Video.view`), `VideoUI`, `Scene`,
   `Composition`, `Film`, `Moment`, `Tempo`, `Cut`, `Mix`, `Animation`, `Sound`, `Speech`,
   `Captions`, `Replay`, and the catalogs `Foley` and `Futz`.
-- Rendering: `Movie.render` and the `Encoder` service, `Resvg` and `Skia` behind the same
+- Rendering: `Movie.render` and the `Encoder` service, `Skia` behind the
   `Rasterizer` service, `Assets`. Skia's native addon comes in an
   optional, per-platform package (macOS, Linux with glibc and Windows, on x64 and ARM64) that
   your package manager installs only where it runs.

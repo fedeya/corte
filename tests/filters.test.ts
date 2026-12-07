@@ -1,7 +1,7 @@
 import { expect, it } from "@effect/vitest"
 import { Effect, Schema } from "effect"
-import { Pixels, Rasterizer, Scene, Skia } from "corte-video"
-import { fonts, resvg, services, skiaBuild } from "./support.ts"
+import { Pixels, Scene } from "corte-video"
+import { fonts, services, skia } from "./support.ts"
 
 // A layer's filters: corte's own and a film's own, run in order on the layer's pixels, each told
 // where the layer's box is in them.
@@ -67,7 +67,7 @@ const card = (at: { readonly x: number; readonly y: number }, scale: number, fil
 
 it.effect("tells a film's filter where the layer's box is as the layer moves, scales and runs off the frame", () =>
   Effect.gen(function* () {
-    const { canvas } = yield* resvg({ ...fonts, sources: [Middle] })
+    const { canvas } = yield* skia({ ...fonts, sources: [Middle] })
     // Scaled about its middle, a card's middle stays where its box's is.
     for (const [x, y, scale] of [
       [10, 10, 1],
@@ -83,7 +83,7 @@ it.effect("tells a film's filter where the layer's box is as the layer moves, sc
 
 it.effect("starts a filter from the layer as it drew, and runs a layer's filters in order", () =>
   Effect.gen(function* () {
-    const { canvas } = yield* resvg({ ...fonts, sources: [Nothing, Middle] })
+    const { canvas } = yield* skia({ ...fonts, sources: [Nothing, Middle] })
     const plain = yield* canvas.rgba(card({ x: 30, y: 20 }, 1, []))
     expect(yield* canvas.rgba(card({ x: 30, y: 20 }, 1, [Nothing.with({})]))).toEqual(plain)
     // Posterized to two levels, the middle's red stays red, and gray becomes white.
@@ -97,7 +97,7 @@ it.effect("starts a filter from the layer as it drew, and runs a layer's filters
 
 it.effect("draws a layer as far past the frame as its filters read", () =>
   Effect.gen(function* () {
-    const { canvas } = yield* resvg({ ...fonts, sources: [Shift, ShiftBlind] })
+    const { canvas } = yield* skia({ ...fonts, sources: [Shift, ShiftBlind] })
     // Red just past the frame's right edge, in a layer as big as the frame.
     const past = (filter: Scene.Filter) =>
       canvas.rgba(
@@ -121,7 +121,7 @@ it.effect("draws a layer as far past the frame as its filters read", () =>
 
 it.effect("maps a layer's light along colors, and posterizes it to even steps", () =>
   Effect.gen(function* () {
-    const { canvas } = yield* resvg(fonts)
+    const { canvas } = yield* skia(fonts)
     const ramp = (filter: Scene.Filter) =>
       canvas.rgba(
         Scene.Frame({
@@ -162,14 +162,14 @@ it.effect("maps a layer's light along colors, and posterizes it to even steps", 
 
 it.effect("fails a frame whose filter isn't declared, and a declaration that takes a name corte's own have", () =>
   Effect.gen(function* () {
-    const { canvas } = yield* resvg(fonts)
+    const { canvas } = yield* skia(fonts)
     const missing = yield* Effect.flip(canvas.rgba(card({ x: 30, y: 20 }, 1, [Middle.with({})])))
     expect(missing.message).toBe(
       'Filter "Middle" is not declared in the composition assets: declare it in assets.sources',
     )
 
     const Taken = Pixels.filter("corte/Dither", { params: Schema.Struct({}), draw: () => {} })
-    const taken = yield* Effect.flip(resvg({ ...fonts, sources: [Taken] }))
+    const taken = yield* Effect.flip(skia({ ...fonts, sources: [Taken] }))
     expect(taken.message).toContain('Two filters are both named "corte/Dither"')
   }).pipe(Effect.provide(services)),
 )
@@ -183,7 +183,7 @@ it.effect("keeps a filter's params as given, and fails the frame that draws ones
     // Written, it's data; drawn, its params decode, and the error names the filter and the layer.
     const over = Fade.with({ amount: 2 })
     expect(over).toEqual({ filter: "Fade", params: { amount: 2 } })
-    const { canvas } = yield* resvg({ ...fonts, sources: [Fade] })
+    const { canvas } = yield* skia({ ...fonts, sources: [Fade] })
     const failed = yield* Effect.flip(canvas.rgba(card({ x: 30, y: 20 }, 1, [over])))
     expect(failed.message).toMatch(/^The filter "Fade" on the layer at .+: Its params don't fit/)
   }).pipe(Effect.provide(services)),
@@ -193,7 +193,7 @@ it.effect("gives a filter and a source params of null as null, not as an empty o
   Effect.gen(function* () {
     const Bare = Pixels.filter("Bare", { params: Schema.Null, draw: () => {} })
     const Blank = Pixels.source("Blank", { params: Schema.Null, draw: ({ rgba }) => rgba.fill(255) })
-    const { canvas } = yield* resvg({ ...fonts, sources: [Bare, Blank] })
+    const { canvas } = yield* skia({ ...fonts, sources: [Bare, Blank] })
     const pixels = yield* canvas.rgba(
       Scene.Frame({
         ...viewport,
@@ -245,18 +245,11 @@ const grayShare = (pixels: Uint8Array) => {
 
 const ditherBW = Scene.Filter.Dither({ palette: ["#000000", "#FFFFFF"], pattern: "bayer4" })
 
-it.effect("keeps a dithered layer sharp at every fraction of a pixel it moves by, on resvg and Skia", () =>
+it.effect("keeps a dithered layer sharp at every fraction of a pixel it moves by", () =>
   Effect.gen(function* () {
-    const reference = yield* resvg(fonts)
-    const canvases = [reference.canvas]
-    if (skiaBuild) {
-      const skia = yield* Rasterizer.Rasterizer.pipe(Effect.provide(Skia.layer))
-      canvases.push(yield* skia.prepare(reference.loaded))
-    }
-    for (const canvas of canvases) {
-      for (const x of [0, 0.25, 0.5, 0.75, 2.5, 27.5, -3.3]) {
-        expect(grayShare(yield* canvas.rgba(dithered(x, [ditherBW]))), `at ${x}`).toBe(0)
-      }
+    const { canvas } = yield* skia(fonts)
+    for (const x of [0, 0.25, 0.5, 0.75, 2.5, 27.5, -3.3]) {
+      expect(grayShare(yield* canvas.rgba(dithered(x, [ditherBW]))), `at ${x}`).toBe(0)
     }
   }).pipe(Effect.provide(services)),
 )

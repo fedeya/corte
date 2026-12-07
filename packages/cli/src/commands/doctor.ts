@@ -101,15 +101,12 @@ export const checks = Effect.gen(function* () {
     )
   })
   const skia = Effect.gen(function* () {
-    const ready = check(
-      "skia",
-      "the rasterizer renders use unless --backend resvg, several times faster; resvg draws without it",
-      addon("build:skia"),
-    )
+    const ready = check("skia", "drawing every frame: nothing renders without it", addon("build:skia"))
     return yield* Effect.tryPromise(() => import("@corte/skia")).pipe(
       Effect.flatMap((module) => Layer.build(module.layer)),
       Effect.as(ready(true, `corte-skia-${platform}`)),
-      Effect.orElseSucceed(() => ready(false, `no Skia build for ${platform}; resvg draws everything`)),
+      // Why it doesn't load: no build for this machine, or one installed that won't open.
+      Effect.catch((error) => Effect.succeed(ready(false, error.message))),
       Effect.scoped,
     )
   })
@@ -257,7 +254,9 @@ export const doctor = Command.make(
     const ready = (id: string) => list.some((item) => item.id === id && item.ok)
     // What a film can use here, at a glance.
     const can = {
-      render: ready("ffmpeg"),
+      // Every frame is drawn with Skia; a movie is encoded with FFmpeg.
+      draw: ready("skia"),
+      render: ready("skia") && ready("ffmpeg"),
       threeD: ready("gpu"),
       generate: generators,
       voices: list
@@ -289,7 +288,7 @@ export const doctor = Command.make(
   }, answering),
 ).pipe(
   Command.withDescription(
-    "Say what this machine can do with corte: FFmpeg, the GPU, voices, image generators, Blender, uv, and how to get what's missing",
+    "Say what this machine can do with corte: Skia, FFmpeg, the GPU, voices, image generators, Blender, uv, and how to get what's missing",
   ),
   Command.withExamples([
     { command: "corte doctor", description: "A list a person reads" },

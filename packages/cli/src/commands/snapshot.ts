@@ -18,7 +18,7 @@ import type * as Cards from "../terminal/cards/index.ts"
 import { answering, Json } from "../terminal/report.ts"
 import * as Monitor from "../terminal/monitor.ts"
 import * as Position from "../reading/position.ts"
-import { backend, namedScene, sourceArgs } from "../flags.ts"
+import { namedScene, sourceArgs } from "../flags.ts"
 import { meantAt, prepare, rasterizer } from "../film.ts"
 
 const snapshotFolder = Flag.Directory("snapshots").pipe(
@@ -81,7 +81,6 @@ const snapshotSave = Command.make(
       ),
     ),
     snapshots: snapshotFolder,
-    backend,
   },
   Effect.fn("CLI.snapshotSave")(
     function* ({ composition, input, nest, scene, frames, snapshots }) {
@@ -112,21 +111,12 @@ const snapshotSave = Command.make(
             const png = yield* canvas
               .png(picture)
               .pipe(
-                Effect.catchTag(["OutOfReachError", "TextWithoutFontError", "FrameLayoutError"], (error) =>
+                Effect.catchTag(["TextWithoutFontError", "FrameLayoutError"], (error) =>
                   Effect.fail(error.inFrame(index)),
                 ),
               )
             const name = Snapshot.fileOf(at)
-            const sample: Snapshot.Sample = {
-              ...at,
-              filmFrame: index,
-              file: name,
-              width,
-              height,
-              fps,
-              backend: drawer.backend,
-              input: digest,
-            }
+            const sample: Snapshot.Sample = { ...at, filmFrame: index, file: name, width, height, fps, input: digest }
             return { sample, png }
           }),
         ),
@@ -171,7 +161,7 @@ const snapshotSave = Command.make(
         }),
       )
     },
-    (effect, { backend }) => effect.pipe(Effect.provide(rasterizer(backend)), Effect.scoped, meantAt, answering),
+    (effect) => effect.pipe(Effect.provide(rasterizer), Effect.scoped, meantAt, answering),
   ),
 ).pipe(
   Command.withDescription(
@@ -205,7 +195,6 @@ const snapshotCheck = Command.make(
       Flag.withDescription("The share of a frame's pixels that may differ and still pass, from 0 to 1; 0 by default"),
       Flag.withDefault(0),
     ),
-    backend,
   },
   Effect.fn("CLI.snapshotCheck")(
     function* ({ composition, input, nest, snapshots, diffs, tolerance }) {
@@ -217,8 +206,7 @@ const snapshotCheck = Command.make(
       const prepared = yield* Monitor.spinning(`preparing ${file}`, prepare(composition, input, nest))
       const { fps, width, height, durationInFrames } = prepared.video
       const drawer = yield* Rasterizer.Rasterizer
-      // The rasterizer that draws now, as chosen: asked for, or the one this machine has.
-      const now = { width, height, fps, backend: drawer.backend, input: yield* inputDigest(input, nest) }
+      const now = { width, height, fps, input: yield* inputDigest(input, nest) }
       const fs = yield* FileSystem.FileSystem
       const path = yield* Path.Path
       const out = Option.isSome(diffs) ? path.resolve(diffs.value) : path.resolve("out", "snapshots", where.stem)
@@ -260,7 +248,7 @@ const snapshotCheck = Command.make(
             const actual = yield* canvas
               .rgba(yield* prepared.sceneAt(index))
               .pipe(
-                Effect.catchTag(["OutOfReachError", "TextWithoutFontError", "FrameLayoutError"], (error) =>
+                Effect.catchTag(["TextWithoutFontError", "FrameLayoutError"], (error) =>
                   Effect.fail(error.inFrame(index)),
                 ),
               )
@@ -329,7 +317,7 @@ const snapshotCheck = Command.make(
       else yield* answer(report, lines, card)
       return yield* new SnapshotMismatch({ message, reported: true })
     },
-    (effect, { backend }) => effect.pipe(Effect.provide(rasterizer(backend)), Effect.scoped, meantAt, answering),
+    (effect) => effect.pipe(Effect.provide(rasterizer), Effect.scoped, meantAt, answering),
   ),
 ).pipe(
   Command.withDescription(

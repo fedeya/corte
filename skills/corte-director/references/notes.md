@@ -81,7 +81,7 @@ a screening side by side, and let them pick. The pick goes in the taste file's v
 - After the edit, `corte snapshot check Film.ts --json` draws only those frames: `unchanged`,
   `changed` (with `difference.box`, where, and a `diff` picture: approved, now, and the change in
   red), `missing` (the shot is gone, or shorter than the frame) or `incomparable` (another size,
-  rate, backend or input). It never approves. Look at every diff: a change the note asked for is
+  rate or input). It never approves. Look at every diff: a change the note asked for is
   approved again with `corte snapshot save` for those frames, a cut shot's frames with
   `corte snapshot forget Film.ts --scene <shot>`; anything else is a regression to fix. A change
   over the whole frame, each pixel a little off (`pixels` near 1, `mean` low), is often grain or

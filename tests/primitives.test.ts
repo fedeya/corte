@@ -1,17 +1,17 @@
 import { expect, it } from "@effect/vitest"
-import { Effect, FileSystem, Path, Schema } from "effect"
+import { Effect, FileSystem, Layer, Path, Schema } from "effect"
 import { assets } from "../examples/hello-video/settings.ts"
 import { Easing, interpolate, noise, progress, random, spring, Track, typewriter } from "corte-video/Animation"
 import { FrameIndex, make, prepare } from "corte-video/Composition"
-import { Assets, Rasterizer, Resvg, Scene, Skia, Video, VideoUI } from "corte-video"
+import { Assets, type Rasterizer, Scene, Skia, Video, VideoUI } from "corte-video"
 import * as Strip from "../packages/core/src/render/strip.ts"
-import { fonts as declared, mono, Mono, resvg, services, skiaBuild, withCache } from "./support.ts"
+import { fonts as declared, mono, Mono, services, skia, withCache } from "./support.ts"
 
 const viewport = { width: 200, height: 100 }
 const black = Scene.Rect({ at: { x: 0, y: 0 }, width: 200, height: 100, fill: "#000000" })
 
 const raster = Effect.fnUntraced(function* (...nodes: ReadonlyArray<Scene.Node>) {
-  const { look } = yield* resvg()
+  const { look } = yield* skia()
   return yield* look(
     Scene.Frame({ width: viewport.width, height: viewport.height, root: Scene.Group({ children: [black, ...nodes] }) }),
   )
@@ -146,22 +146,13 @@ const outlines = (canvas: Rasterizer.Canvas) =>
 
 it.effect("draws a rect without a fill as its outline", () =>
   Effect.gen(function* () {
-    const { canvas } = yield* resvg()
+    const { canvas } = yield* skia()
     yield* outlines(canvas)
   }).pipe(Effect.provide(services)),
 )
 
-// Where the addon isn't built (bun run build:skia), this test is skipped.
-it.effect.skipIf(!skiaBuild)("draws a rect without a fill as its outline on Skia", () =>
-  Effect.gen(function* () {
-    const { loaded } = yield* resvg()
-    const skia = yield* Rasterizer.Rasterizer.pipe(Effect.provide(Skia.layer))
-    yield* outlines(yield* skia.prepare(loaded))
-  }).pipe(Effect.provide(services)),
-)
-
 // White at half opacity: a canvas's pixels are straight, as a PNG's are, so the colour stays white
-// and only the alpha halves, whichever backend draws it.
+// and only the alpha halves.
 const halfWhite = (canvas: Rasterizer.Canvas) =>
   Effect.gen(function* () {
     const frame = Scene.Frame({
@@ -181,18 +172,46 @@ const halfWhite = (canvas: Rasterizer.Canvas) =>
     expect(opaque).toBe(255)
   })
 
-it.effect("gives a frame's pixels straight, not multiplied by their alpha, on resvg", () =>
+it.effect("gives a frame's pixels straight, not multiplied by their alpha", () =>
   Effect.gen(function* () {
-    const { loaded } = yield* resvg()
-    yield* halfWhite(Resvg.prepare(loaded))
+    const { canvas } = yield* skia()
+    yield* halfWhite(canvas)
   }).pipe(Effect.provide(services)),
 )
 
-it.effect.skipIf(!skiaBuild)("gives a frame's pixels straight, not multiplied by their alpha, on Skia", () =>
+it.effect("draws a frame over the background it's given, of any color, and fails on one that isn't", () =>
   Effect.gen(function* () {
-    const { loaded } = yield* resvg()
-    const skia = yield* Rasterizer.Rasterizer.pipe(Effect.provide(Skia.layer))
-    yield* halfWhite(yield* skia.prepare(loaded))
+    const { canvas } = yield* skia()
+    const empty = Scene.Frame({ width: 2, height: 2, root: Scene.Group({ children: [] }) })
+    const pixel = (rgba: Uint8Array) => [...rgba.subarray(0, 4)]
+    expect(pixel(yield* canvas.rgba(empty))).toEqual([0, 0, 0, 0])
+    expect(pixel(yield* canvas.rgba(empty, { background: "#FF0000" }))).toEqual([255, 0, 0, 255])
+    expect(pixel(yield* canvas.rgba(empty, { background: "rgb(0 128 255)" }))).toEqual([0, 128, 255, 255])
+    const error = yield* Effect.flip(canvas.rgba(empty, { background: "not a color" }))
+    expect(error._tag).toBe("RasterError")
+    expect(error.message).toContain("not a color")
+  }).pipe(Effect.provide(services)),
+)
+
+it.effect("writes the same SVG for the same frame, its layers named in the frame", () =>
+  Effect.gen(function* () {
+    const { canvas } = yield* skia()
+    const layered = Scene.Frame({
+      width: 8,
+      height: 8,
+      root: Scene.Group({
+        children: [
+          {
+            _tag: "Group",
+            layer: { resolution: 1 / 2 },
+            children: [Scene.Rect({ at: { x: 0, y: 0 }, width: 8, height: 8, fill: "#FFFFFF" })],
+          },
+        ],
+      }),
+    })
+    const first = yield* canvas.svg(layered)
+    expect(first).toContain("corte:layer:0")
+    expect(yield* canvas.svg(layered)).toBe(first)
   }).pipe(Effect.provide(services)),
 )
 
@@ -435,7 +454,7 @@ it.effect("draws exact frames of a scene in a strip, counted from the scene's st
       undefined,
     )
     yield* Strip.write(fontless, { output, frames: [FrameIndex.make(0)] })
-  }).pipe(withCache, Effect.scoped, Effect.provide([Resvg.layer, services])),
+  }).pipe(withCache, Effect.scoped, Effect.provide(Skia.layer.pipe(Layer.provideMerge(services)))),
 )
 
 it.effect("sizes a group around its label, pinned by its anchor", () =>

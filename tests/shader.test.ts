@@ -1,7 +1,7 @@
 import { expect, it } from "@effect/vitest"
 import { Effect, Schema } from "effect"
 import { Pixels, Scene } from "corte-video"
-import { fonts, resvg, spaceBuild, withGpu } from "./support.ts"
+import { fonts, skia, spaceBuild, withGpu } from "./support.ts"
 
 // Pixels.shader: WGSL on the GPU, with its params as a uniform struct laid out from their Schema.
 
@@ -76,7 +76,7 @@ const Flip = Pixels.shader("Flip", {
 
 it.effect.skipIf(!spaceBuild)("reads a frame's input by name, drawn from the scene under it", () =>
   Effect.gen(function* () {
-    const { look } = yield* resvg({ ...fonts, sources: [Flip] })
+    const { look } = yield* skia({ ...fonts, sources: [Flip] })
     const viewport = { width: 40, height: 40 }
     const shown = yield* look(
       Scene.Frame({

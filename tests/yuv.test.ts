@@ -3,10 +3,7 @@ import { Effect, FileSystem, Option, Path, Stream } from "effect"
 import { ChildProcess, ChildProcessSpawner } from "effect/process"
 import { Movie } from "corte-video"
 import { type ToYuv420, toYuv420, yuv420Bytes } from "../packages/core/src/internal/yuv.ts"
-import { services, skiaBuild } from "./support.ts"
-
-// Where the addon isn't built (bun run build:skia), FFmpeg converts, and the tests of corte's own
-// conversion are skipped.
+import { services } from "./support.ts"
 
 const converter = toYuv420.pipe(
   Effect.flatMap((found) => Option.match(found, { onNone: () => Effect.die("no converter"), onSome: Effect.succeed })),
@@ -71,33 +68,31 @@ const worst = (convert: ToYuv420, rgba: Uint8Array, width: number, height: numbe
     return { y, u, v }
   })
 
-it.effect.skipIf(!skiaBuild)("converts frames to YUV 4:2:0 with corte's module when it's installed", () =>
+it.effect("converts frames to YUV 4:2:0 with corte's module when it's installed", () =>
   Effect.gen(function* () {
     expect(Option.isSome(yield* toYuv420)).toBe(true)
   }).pipe(Effect.provide(services)),
 )
 
-it.effect.skipIf(!skiaBuild)(
-  "converts every row and column with BT.709's limited range, chroma the mean of each 2×2 block",
-  () =>
-    Effect.gen(function* () {
-      const convert = yield* converter
-      // 34 wide, so each chroma row is 17 samples, odd; and an odd frame, whose last block is cut.
-      for (const [width, height] of [
-        [34, 18],
-        [64, 32],
-        [5, 3],
-      ] as const) {
-        const { y, u, v } = yield* worst(convert, noise(width, height), width, height)
-        // Rounded to the nearest, with fixed-point coefficients a hair off the formula's.
-        expect(y, `luma at ${width}×${height}`).toBeLessThanOrEqual(0.51)
-        expect(u, `U at ${width}×${height}`).toBeLessThanOrEqual(1)
-        expect(v, `V at ${width}×${height}`).toBeLessThanOrEqual(1)
-      }
-    }).pipe(Effect.provide(services)),
+it.effect("converts every row and column with BT.709's limited range, chroma the mean of each 2×2 block", () =>
+  Effect.gen(function* () {
+    const convert = yield* converter
+    // 34 wide, so each chroma row is 17 samples, odd; and an odd frame, whose last block is cut.
+    for (const [width, height] of [
+      [34, 18],
+      [64, 32],
+      [5, 3],
+    ] as const) {
+      const { y, u, v } = yield* worst(convert, noise(width, height), width, height)
+      // Rounded to the nearest, with fixed-point coefficients a hair off the formula's.
+      expect(y, `luma at ${width}×${height}`).toBeLessThanOrEqual(0.51)
+      expect(u, `U at ${width}×${height}`).toBeLessThanOrEqual(1)
+      expect(v, `V at ${width}×${height}`).toBeLessThanOrEqual(1)
+    }
+  }).pipe(Effect.provide(services)),
 )
 
-it.effect.skipIf(!skiaBuild)("ignores alpha when it converts, as an MP4 has none", () =>
+it.effect("ignores alpha when it converts, as an MP4 has none", () =>
   Effect.gen(function* () {
     const convert = yield* converter
     const opaque = yield* convert(noise(34, 18), 34, 18)

@@ -829,11 +829,7 @@ export const frames = <E>(
         const [rasterTime, rgba] = yield* Effect.timed(
           canvas
             .rgba(scene, background)
-            .pipe(
-              Effect.catchTag(["OutOfReachError", "TextWithoutFontError"], (error) =>
-                Effect.fail(error.inFrame(frame)),
-              ),
-            ),
+            .pipe(Effect.catchTag("TextWithoutFontError", (error) => Effect.fail(error.inFrame(frame)))),
         )
         const drawn: Frame = {
           frame,
@@ -970,7 +966,6 @@ export const render = Effect.fn("Movie.render")(function* <E>(
   prepared: Composition.Prepared<E>,
   options: RenderOptions,
 ) {
-  const rasterizer = yield* Rasterizer
   const format = formatOf(options.output)
   if (format === undefined) return yield* encoderError(new UnsupportedFormatError({ output: options.output }))
   const parallel = yield* decodeConcurrency(options.concurrency ?? (yield* defaultConcurrency))
@@ -985,13 +980,7 @@ export const render = Effect.fn("Movie.render")(function* <E>(
   const [wallTime, timings] = yield* Effect.timed(
     Stream.run(drawn, sink(prepared, options)).pipe(Effect.provideService(FramesInFlight, parallel)),
   )
-  return {
-    ...(yield* Ref.get(stages)),
-    wallMs: Duration.toMillis(wallTime),
-    encoder: timings,
-    backend: rasterizer.backend,
-    concurrency: parallel,
-  }
+  return { ...(yield* Ref.get(stages)), wallMs: Duration.toMillis(wallTime), encoder: timings, concurrency: parallel }
 })
 
 // Listening: the mix measured as platforms and ears take it.

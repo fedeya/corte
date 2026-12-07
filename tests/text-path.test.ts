@@ -1,7 +1,7 @@
 import { expect, it } from "@effect/vitest"
 import { Effect, Schema } from "effect"
-import { Rasterizer, Scene, Skia, Video, VideoUI } from "corte-video"
-import { resvg, services, skiaBuild } from "./support.ts"
+import { Scene, Video, VideoUI } from "corte-video"
+import { services, skia } from "./support.ts"
 
 const viewport = { width: 400, height: 200 }
 const black = Scene.Rect({ at: { x: 0, y: 0 }, width: 400, height: 200, fill: "#000000" })
@@ -14,7 +14,7 @@ const along = (path: Scene.TextCurve, more: Partial<Scene.TextPath> = {}) =>
 
 it.effect("runs text along a curve, its anchor at an offset along it", () =>
   Effect.gen(function* () {
-    const { look } = yield* resvg()
+    const { look } = yield* skia()
     const centered = yield* look(frame(along({ d: arch, offset: 0.5 }, { textAlign: "center" })))
     expect(centered.svg).toContain("<textPath")
     expect(centered.svg).toContain('startOffset="50%"')
@@ -42,7 +42,7 @@ it.effect("runs text along a curve, its anchor at an offset along it", () =>
 
 it.effect("paints a gradient in the curve's own coordinates, wherever `at` puts it", () =>
   Effect.gen(function* () {
-    const { look } = yield* resvg()
+    const { look } = yield* skia()
     // Red at the letters' tops, 28 above the curve, to blue on it: moved down 150, still so.
     const fill = Scene.Gradient.Linear({
       from: { x: 0, y: -28 },
@@ -70,7 +70,7 @@ it.effect("paints a gradient in the curve's own coordinates, wherever `at` puts 
 
 it.effect("gives a row the curve's box, as a path's, its letters running past it as a stroke does", () =>
   Effect.gen(function* () {
-    const { look } = yield* resvg()
+    const { look } = yield* skia()
     // A straight curve 100 long takes 100 of the row: the square after it starts at 100.
     const { at } = yield* look(
       frame({
@@ -127,31 +127,34 @@ it.effect("compiles a label with a path, and refuses spans on one, or the fields
   }).pipe(Effect.provide(services)),
 )
 
-// Where the addon isn't built (bun run build:skia), this comparison is skipped.
-it.effect.skipIf(!skiaBuild)("sets text along a curve on Skia as on resvg", () =>
+it.effect("spaces the letters along a curve, and strokes them", () =>
   Effect.gen(function* () {
-    const reference = yield* resvg()
-    const skia = yield* Rasterizer.Rasterizer.pipe(Effect.provide(Skia.layer))
-    const canvas = yield* skia.prepare(reference.loaded)
-    const pictures = [
+    const { look } = yield* skia()
+    const span = (columns: ReadonlyArray<number>) => (columns.at(-1) ?? 0) - (columns[0] ?? 0)
+    const plain = (yield* look(frame(along({ d: arch, offset: 0.5 }, { textAlign: "center" })))).inkColumns()
+    const spaced = (yield* look(
       frame(along({ d: arch, offset: 0.5 }, { textAlign: "center", letterSpacing: 6 })),
-      frame(
-        along(
-          { d: "M 400 0 Q 200 -150 0 0", offset: 0.5 },
-          { textAlign: "center", stroke: { color: "#FF0000", width: 3 } },
-        ),
-      ),
-    ]
-    for (const picture of pictures) {
-      const [expected, actual] = [yield* reference.canvas.rgba(picture), yield* canvas.rgba(picture)]
-      let differing = 0
-      for (let index = 0; index < expected.length; index += 4) {
-        const delta = Math.max(
-          ...[0, 1, 2].map((channel) => Math.abs((expected[index + channel] ?? 0) - (actual[index + channel] ?? 0))),
-        )
-        if (delta > 48) differing++
+    )).inkColumns()
+    // Three gaps between four letters, each 6 wider: about 18 more across, a little less on the arch.
+    expect(span(spaced) - span(plain)).toBeGreaterThan(12)
+    expect(span(spaced) - span(plain)).toBeLessThan(24)
+
+    // Under the arch, a white word with a red outline 3 wide: red around it, white inside.
+    const under = { d: "M 400 0 Q 200 -150 0 0", offset: 0.5 }
+    const bare = yield* look(frame(along(under, { textAlign: "center" })))
+    const stroked = yield* look(frame(along(under, { textAlign: "center", stroke: { color: "#FF0000", width: 3 } })))
+    const count = (pixels: Uint8Array, [red, green, blue]: readonly [number, number, number]) => {
+      let found = 0
+      for (let index = 0; index < pixels.length; index += 4) {
+        const near = (channel: number, value: number) => Math.abs((pixels[index + channel] ?? 0) - value) < 40
+        if (near(0, red) && near(1, green) && near(2, blue)) found++
       }
-      expect(differing / (expected.length / 4)).toBeLessThan(0.01)
+      return found
     }
-  }).pipe(Effect.scoped, Effect.provide(services)),
+    expect(count(bare.pixels, [255, 0, 0])).toBe(0)
+    expect(count(stroked.pixels, [255, 0, 0])).toBeGreaterThan(200)
+    expect(count(stroked.pixels, [255, 255, 255])).toBeGreaterThan(100)
+    // The outline reaches past the letters' edges, half its width on each side.
+    expect(span(stroked.inkColumns()) - span(bare.inkColumns())).toBeGreaterThanOrEqual(2)
+  }).pipe(Effect.provide(services)),
 )

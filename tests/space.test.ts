@@ -1,7 +1,7 @@
 import { expect, it } from "@effect/vitest"
 import { Effect } from "effect"
 import { Scene, Space } from "corte-video"
-import { fonts, resvg, spaceBuild, withGpu } from "./support.ts"
+import { fonts, skia, spaceBuild, withGpu } from "./support.ts"
 
 const meshes = {
   cube: Space.box(),
@@ -206,7 +206,7 @@ it.effect.skipIf(!spaceBuild)("veils only what's behind a smooth edge with a cle
 
 it.effect.skipIf(!spaceBuild)("draws a world in a frame through a rasterizer, under a layer's dither", () =>
   Effect.gen(function* () {
-    const { look } = yield* resvg({ ...fonts, sources: [World] })
+    const { look } = yield* skia({ ...fonts, sources: [World] })
     const ink = "#2A1A17"
     const paper = "#E9DEC8"
     const world = {

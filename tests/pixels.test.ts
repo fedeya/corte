@@ -1,7 +1,9 @@
 import { expect, it } from "@effect/vitest"
 import { Effect, Schema } from "effect"
-import { Pixels, Rasterizer, Scene, Skia, Video, VideoUI } from "corte-video"
-import { fonts, resvg, services, skiaBuild } from "./support.ts"
+import { type Assets, Pixels, Scene, Video, VideoUI } from "corte-video"
+import * as Layout from "../packages/core/src/render/layout.ts"
+import * as Svg from "../packages/core/src/render/svg.ts"
+import { fonts, services, skia } from "./support.ts"
 
 const viewport = { width: 120, height: 80 }
 const black = Scene.Rect({ at: { x: 0, y: 0 }, width: 120, height: 80, fill: "#000000" })
@@ -28,22 +30,36 @@ const Broken = Pixels.source("Broken", {
   },
 })
 
-/** The sizes of the PNGs a frame's SVG embeds. */
-const embedded = (svg: string) =>
-  [...svg.matchAll(/data:image\/png;base64,([A-Za-z0-9+/=]+)/g)].map(([, data = ""]) => {
-    const png = Buffer.from(data, "base64")
-    return [png.readUInt32BE(16), png.readUInt32BE(20)]
+/** The sizes, in pixels, of the sources and layers a frame draws, innermost first. */
+const drawnSizes = (loaded: Assets.Loaded) =>
+  Effect.fnUntraced(function* (scene: Scene.Frame) {
+    const sizes: Array<[number, number]> = []
+    yield* Svg.resolveLayers({
+      scene: yield* Layout.laidOut(scene, loaded.fonts, new Map()),
+      fonts: loaded.fonts,
+      sources: loaded.sources,
+      filters: loaded.filters,
+      draw: (frame) => Effect.succeed(new Uint8Array(frame.width * frame.height * 4)),
+      register: ({ width, height }) =>
+        Effect.sync(() => {
+          sizes.push([width, height])
+          return `drawn:${sizes.length}`
+        }),
+    })
+    return sizes
   })
 
 const declared = { ...fonts, sources: [Stripes, Broken] }
 
 it.effect("fills a box with a declared source's pixels, as many as the frame shows it with", () =>
   Effect.gen(function* () {
-    const { look } = yield* resvg(declared)
-    const shown = yield* look(
-      frame(Scene.Pixels({ at: { x: 20, y: 10 }, ...Stripes.with({ count: 2 }), width: 80, height: 40 })),
+    const { look, loaded } = yield* skia(declared)
+    const sized = drawnSizes(loaded)
+    const shownFrame = frame(
+      Scene.Pixels({ at: { x: 20, y: 10 }, ...Stripes.with({ count: 2 }), width: 80, height: 40 }),
     )
-    expect(embedded(shown.svg)).toEqual([[80, 40]])
+    const shown = yield* look(shownFrame)
+    expect(yield* sized(shownFrame)).toEqual([[80, 40]])
     // Four stripes 20 wide: white, red, white, red.
     expect(shown.at(25, 30)).toEqual([255, 255, 255])
     expect(shown.at(45, 30)).toEqual([255, 0, 0])
@@ -53,49 +69,46 @@ it.effect("fills a box with a declared source's pixels, as many as the frame sho
     expect(shown.at(10, 5)).toEqual([0, 0, 0])
 
     // A quarter of the pixels, or as many as a half-size group shows.
-    const coarse = yield* look(
-      frame(
-        Scene.Pixels({
-          at: { x: 20, y: 10 },
-          ...Stripes.with({ count: 2 }),
-          width: 80,
-          height: 40,
-          resolution: 0.25,
-          sampling: "pixelated",
-        }),
-      ),
-    )
-    expect(embedded(coarse.svg)).toEqual([[20, 10]])
-    const shrunk = yield* look(
-      frame({
-        _tag: "Group",
-        transform: { origin: { x: 0, y: 0 }, scale: 0.5 },
-        children: [Scene.Pixels({ at: { x: 0, y: 0 }, ...Stripes.with({ count: 2 }), width: 80, height: 40 })],
+    const coarse = frame(
+      Scene.Pixels({
+        at: { x: 20, y: 10 },
+        ...Stripes.with({ count: 2 }),
+        width: 80,
+        height: 40,
+        resolution: 0.25,
+        sampling: "pixelated",
       }),
     )
-    expect(embedded(shrunk.svg)).toEqual([[40, 20]])
+    expect(yield* sized(coarse)).toEqual([[20, 10]])
+    const shrunk = frame({
+      _tag: "Group",
+      transform: { origin: { x: 0, y: 0 }, scale: 0.5 },
+      children: [Scene.Pixels({ at: { x: 0, y: 0 }, ...Stripes.with({ count: 2 }), width: 80, height: 40 })],
+    })
+    expect(yield* sized(shrunk)).toEqual([[40, 20]])
     // A box out of the frame draws nothing.
-    const away = yield* look(
-      frame(Scene.Pixels({ at: { x: 500, y: 10 }, ...Stripes.with({ count: 2 }), width: 80, height: 40 })),
-    )
-    expect(embedded(away.svg)).toEqual([])
+    const away = frame(Scene.Pixels({ at: { x: 500, y: 10 }, ...Stripes.with({ count: 2 }), width: 80, height: 40 }))
+    expect(yield* sized(away)).toEqual([])
+    expect((yield* look(away)).at(60, 40)).toEqual([0, 0, 0])
   }).pipe(Effect.provide(services)),
 )
 
 it.effect("draws a source inside a layer at the layer's resolution, under its filters", () =>
   Effect.gen(function* () {
-    const { look } = yield* resvg(declared)
+    const { look, loaded } = yield* skia(declared)
     const ink = "#2A1A17"
     const paper = "#E9DEC8"
-    const { svg, pixels } = yield* look(
-      frame({
-        _tag: "Group",
-        layer: { resolution: 1 / 4, sampling: "pixelated", filters: [Scene.Filter.Dither({ palette: [ink, paper] })] },
-        children: [Scene.Pixels({ at: { x: 0, y: 0 }, ...Stripes.with({ count: 3 }), width: 120, height: 80 })],
-      }),
-    )
-    // The layer's 30 by 20 pixels are all the frame embeds: the source drew into them.
-    expect(embedded(svg)).toEqual([[30, 20]])
+    const layered = frame({
+      _tag: "Group",
+      layer: { resolution: 1 / 4, sampling: "pixelated", filters: [Scene.Filter.Dither({ palette: [ink, paper] })] },
+      children: [Scene.Pixels({ at: { x: 0, y: 0 }, ...Stripes.with({ count: 3 }), width: 120, height: 80 })],
+    })
+    const { pixels } = yield* look(layered)
+    // The source drew the layer's 30 by 20 pixels, no more, and the layer is drawn from them.
+    expect(yield* drawnSizes(loaded)(layered)).toEqual([
+      [30, 20],
+      [30, 20],
+    ])
     const colors = new Set<string>()
     for (let index = 0; index < pixels.length; index += 4) {
       colors.add([pixels[index], pixels[index + 1], pixels[index + 2]].join())
@@ -106,7 +119,7 @@ it.effect("draws a source inside a layer at the layer's resolution, under its fi
 
 it.effect("draws a source the clips around it hide, where its group's shadow shows it", () =>
   Effect.gen(function* () {
-    const { look } = yield* resvg(declared)
+    const { look } = yield* skia(declared)
     // The source is at x 50 to 70, past the clip around it at 40; its group casts a green shadow 30
     // to the left, from 20 to 40, which shows.
     const cast = yield* look(
@@ -130,7 +143,7 @@ it.effect("draws a source the clips around it hide, where its group's shadow sho
 
 it.effect("fails with the source that's missing, the params that don't fit, or what a drawing threw", () =>
   Effect.gen(function* () {
-    const { canvas } = yield* resvg(declared)
+    const { canvas } = yield* skia(declared)
     const missing = yield* Effect.flip(
       canvas.rgba(frame(Scene.Pixels({ at: { x: 0, y: 0 }, source: "nowhere", width: 10, height: 10 }))),
     )
@@ -176,15 +189,12 @@ it.effect("compiles h.pixels to a pixels node whose params are data", () =>
   }),
 )
 
-// Where the addon isn't built (bun run build:skia), this comparison is skipped.
-it.effect.skipIf(!skiaBuild)("draws sources on Skia as on resvg", () =>
+it.effect("fades a source's pixels, and draws one stretched as squares in a layer", () =>
   Effect.gen(function* () {
-    const reference = yield* resvg(declared)
-    const skia = yield* Rasterizer.Rasterizer.pipe(Effect.provide(Skia.layer))
-    const canvas = yield* skia.prepare(reference.loaded)
+    const { look } = yield* skia(declared)
     const picture = frame(
       Scene.Pixels({ at: { x: 10, y: 10 }, ...Stripes.with({ count: 3 }), width: 60, height: 40, opacity: 0.8 }),
-      // Whole pixels at whole scales: the two blend the edges of a stretched picture each their own way.
+      // Whole pixels at whole scales.
       {
         _tag: "Group",
         layer: { resolution: 1 / 4, sampling: "pixelated" },
@@ -199,14 +209,19 @@ it.effect.skipIf(!skiaBuild)("draws sources on Skia as on resvg", () =>
         ],
       },
     )
-    const [expected, actual] = [yield* reference.canvas.rgba(picture), yield* canvas.rgba(picture)]
-    let differing = 0
-    for (let index = 0; index < expected.length; index += 4) {
-      const delta = Math.max(
-        ...[0, 1, 2].map((channel) => Math.abs((expected[index + channel] ?? 0) - (actual[index + channel] ?? 0))),
-      )
-      if (delta > 48) differing++
-    }
-    expect(differing / (expected.length / 4)).toBeLessThan(0.01)
+    const { at } = yield* look(picture)
+    const near = (actual: ReadonlyArray<number>, expected: ReadonlyArray<number>) =>
+      expected.forEach((value, channel) => expect(Math.abs((actual[channel] ?? 0) - value)).toBeLessThanOrEqual(1))
+    // Six stripes 10 wide, white then red, at 0.8 of their light over black.
+    near(at(15, 30), [204, 204, 204])
+    near(at(25, 30), [204, 0, 0])
+    near(at(65, 30), [204, 0, 0])
+    // Four stripes 10 wide, white then red, drawn on the layer's squares of 4.
+    expect([at(74, 30), at(86, 30), at(96, 30), at(108, 30)]).toEqual([
+      [255, 255, 255],
+      [255, 0, 0],
+      [255, 255, 255],
+      [255, 0, 0],
+    ])
   }).pipe(Effect.scoped, Effect.provide(services)),
 )

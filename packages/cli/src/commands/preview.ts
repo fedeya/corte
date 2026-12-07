@@ -5,7 +5,7 @@ import * as Command from "effect/cli/Command"
 import * as Flag from "effect/cli/Flag"
 import { answering, Json } from "../terminal/report.ts"
 import * as Preview from "../preview/server.ts"
-import { backend, sourceArgs } from "../flags.ts"
+import { sourceArgs } from "../flags.ts"
 import { prepare, rasterizer } from "../film.ts"
 
 const port = Flag.Int("port").pipe(
@@ -16,7 +16,7 @@ const port = Flag.Int("port").pipe(
 
 export const preview = Command.make(
   "preview",
-  { ...sourceArgs, port, backend },
+  { ...sourceArgs, port },
   Effect.fn("CLI.preview")(
     function* ({ composition, input, nest, port }) {
       if (!(yield* Preview.isServer)) {
@@ -36,6 +36,6 @@ export const preview = Command.make(
         json: yield* Json,
       })
     },
-    (effect, { backend }) => effect.pipe(Effect.provide(rasterizer(backend)), Effect.scoped, answering),
+    (effect) => effect.pipe(Effect.provide(rasterizer), Effect.scoped, answering),
   ),
 ).pipe(Command.withDescription("Preview a composition in the browser; it reloads when you save"))

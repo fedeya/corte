@@ -16,7 +16,7 @@ import { answering } from "../terminal/report.ts"
 import * as Monitor from "../terminal/monitor.ts"
 import * as Position from "../reading/position.ts"
 import * as CliMeasure from "../measure.ts"
-import { at, backend, namedScene, quality, sourceArgs, stillPath } from "../flags.ts"
+import { at, namedScene, quality, sourceArgs, stillPath } from "../flags.ts"
 import { stillFacts, stillOf } from "../still.ts"
 import { meantAt, prepare, rasterizer } from "../film.ts"
 
@@ -36,7 +36,7 @@ const measure = Flag.Boolean("measure").pipe(
 
 export const frame = Command.make(
   "frame",
-  { ...sourceArgs, at, scene: namedScene, focus: focusViews, output: stillPath, quality, backend, measure },
+  { ...sourceArgs, at, scene: namedScene, focus: focusViews, output: stillPath, quality, measure },
   Effect.fn("CLI.frame")(
     function* ({ composition, input, nest, at, output, scene, focus, quality, measure }) {
       const still = yield* stillOf(output, quality)
@@ -55,9 +55,7 @@ export const frame = Command.make(
       const drawn = yield* Monitor.spinning(
         `drawing frame ${index}`,
         Still.draw(canvas, picture, still.format, still.quality).pipe(
-          Effect.catchTag(["OutOfReachError", "TextWithoutFontError", "FrameLayoutError"], (error) =>
-            Effect.fail(error.inFrame(index)),
-          ),
+          Effect.catchTag(["TextWithoutFontError", "FrameLayoutError"], (error) => Effect.fail(error.inFrame(index))),
         ),
       )
       const took = measure
@@ -138,7 +136,7 @@ export const frame = Command.make(
         }),
       )
     },
-    (effect, { backend }) => effect.pipe(Effect.provide(rasterizer(backend)), Effect.scoped, meantAt, answering),
+    (effect) => effect.pipe(Effect.provide(rasterizer), Effect.scoped, meantAt, answering),
   ),
 ).pipe(
   Command.withDescription("Render a single frame to a picture: PNG, JPEG or WebP, by the output's extension"),

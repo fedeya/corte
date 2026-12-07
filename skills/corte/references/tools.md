@@ -284,8 +284,7 @@ rest (the music's license doesn't change).
 A Google Fonts family needs no file: `GoogleFonts.Inter({ weight: 700 })` downloads a static
 instance of that face once, into corte's cache, and the Open Font License travels with Google's
 own copy. A face that isn't on Google Fonts is a file, `Assets.font(name, url)`: a TTF, OTF, WOFF or WOFF2,
-a **static** one, since a variable font draws differently in resvg and in Skia, and its
-measurements don't match what's drawn.
+a **static** one, since a variable font's measurements don't match what's drawn.
 
 1. Download from the google/fonts repository, which keeps each family under `ofl/<family>/`
    (`apache/` and `ufl/` for a few) with its license:

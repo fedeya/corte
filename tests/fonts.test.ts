@@ -4,8 +4,8 @@ import { fileURLToPath } from "node:url"
 import { inter } from "../examples/hello-video/settings.ts"
 import { HttpClient } from "effect/http"
 import { TestClock } from "effect/testing"
-import { Assets, GoogleFonts, Rasterizer, Scene, Skia, Video } from "corte-video"
-import { fonts, google, Inter, mono, resvg, services, skiaBuild, withCache } from "./support.ts"
+import { Assets, GoogleFonts, Scene, Video } from "corte-video"
+import { fonts, google, Inter, mono, services, skia, withCache } from "./support.ts"
 import * as Metrics from "../packages/core/src/text/metrics.ts"
 
 const line = (family?: string) =>
@@ -29,7 +29,7 @@ const line = (family?: string) =>
 
 it.effect("sets text in an extra font and rejects undeclared ones", () =>
   Effect.gen(function* () {
-    const { look } = yield* resvg()
+    const { look } = yield* skia()
     const proportional = yield* look(line())
     const monospaced = yield* look(line(mono.family))
     expect(monospaced.svg).toContain('font-family="JetBrains Mono" font-weight="500"')
@@ -45,13 +45,13 @@ it.effect("sets text in an extra font and rejects undeclared ones", () =>
 it.effect("names fonts by any key: the SVG names the face the file holds", () =>
   Effect.gen(function* () {
     // "Heading" isn't the file's family; renderers match JetBrains Mono, weight 500, all the same.
-    const aliased = yield* resvg({ fonts: [Assets.font("Body", inter), Assets.font("Heading", mono.path)] })
+    const aliased = yield* skia({ fonts: [Assets.font("Body", inter), Assets.font("Heading", mono.path)] })
     const heading = yield* aliased.look(line("Heading"))
     expect(heading.svg).toContain('font-family="JetBrains Mono" font-weight="500"')
     expect(heading.svg).toContain(
       '<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="320" height="80" viewBox="0 0 320 80" font-family="Inter" font-weight="600">',
     )
-    const { look } = yield* resvg()
+    const { look } = yield* skia()
     const named = yield* look(line(mono.family))
     expect(heading.inkColumns()).toEqual(named.inkColumns())
 
@@ -72,7 +72,7 @@ it.effect("draws a film without text with no font offline, and names the text an
   withCache(
     Effect.gen(function* () {
       // Offline, with nothing cached, the default Inter isn't there: the film loads without a font.
-      const { look } = yield* resvg({})
+      const { look } = yield* skia({})
       const blank = yield* look(
         Scene.Frame({
           width: 40,
@@ -372,11 +372,11 @@ it.effect("unwraps a WOFF2 and a WOFF into corte's cache once, and sets each as 
       expect(yield* kept(woff.files[1]?.path)).toEqual([name(woff.files[1]?.path)])
       expect(yield* kept(first.files[1]?.path)).toEqual([name(first.files[1]?.path)])
       // Set as the TrueType they were made from is.
-      const ttfLine = yield* (yield* resvg({
+      const ttfLine = yield* (yield* skia({
         fonts: [Assets.font("Inter", inter), Assets.font("Web", mono.path)],
       })).look(line("Web"))
-      expect((yield* (yield* resvg(options)).look(line("Web"))).inkColumns()).toEqual(ttfLine.inkColumns())
-      expect((yield* (yield* resvg(old)).look(line("Web"))).inkColumns()).toEqual(ttfLine.inkColumns())
+      expect((yield* (yield* skia(options)).look(line("Web"))).inkColumns()).toEqual(ttfLine.inkColumns())
+      expect((yield* (yield* skia(old)).look(line("Web"))).inkColumns()).toEqual(ttfLine.inkColumns())
 
       // A cache corte can't write to is said to be one, and not taken for a font it can't read.
       yield* fs.writeFile(`${folder}/file`, new Uint8Array())
@@ -426,8 +426,8 @@ it.effect("cuts the face `face` names out of a collection, under any name, and l
       expect(loaded.files[0]?.path).toMatch(/fonts\/collection\/[0-9a-f]{64}-1\.ttf$/)
       expect(loaded.files[1]?.path).toMatch(/fonts\/collection\/[0-9a-f]{64}-0\.ttf$/)
       // Set as the file the face came from is.
-      const cut = yield* resvg({ fonts: [Assets.font("Code", ttc, { face: "JetBrains Mono Medium" })] })
-      const whole = yield* resvg({ fonts: [Assets.font("Code", mono.path)] })
+      const cut = yield* skia({ fonts: [Assets.font("Code", ttc, { face: "JetBrains Mono Medium" })] })
+      const whole = yield* skia({ fonts: [Assets.font("Code", mono.path)] })
       expect((yield* cut.look(line("Code"))).inkColumns()).toEqual((yield* whole.look(line("Code"))).inkColumns())
 
       const faces = '"Inter SemiBold" (Inter-SemiBold), "JetBrains Mono Medium" (JetBrainsMono-Medium)'
@@ -475,8 +475,8 @@ it.effect("sets text in Google's Inter when a film declares no font, downloaded 
       expect(first.files[0]?.path).toMatch(/fonts\/google\/Inter\/400\.ttf$/)
       const again = yield* Assets.fonts({})
       expect(again.files.map(({ path }) => path)).toEqual(first.files.map(({ path }) => path))
-      const { look } = yield* resvg({})
-      const declared = yield* resvg({ fonts: [Assets.font("Inter", inter)] })
+      const { look } = yield* skia({})
+      const declared = yield* skia({ fonts: [Assets.font("Inter", inter)] })
       expect((yield* look(line())).inkColumns()).toEqual((yield* declared.look(line())).inkColumns())
     }),
   ).pipe(Effect.scoped, Effect.provide(services)),
@@ -611,44 +611,14 @@ it.effect("tells a font's missing characters from its character map, past those 
   }).pipe(Effect.provide(services)),
 )
 
-it.effect.skipIf(!skiaBuild)("draws a film without text with no font on Skia too", () =>
-  withCache(
-    Effect.gen(function* () {
-      const loaded = yield* Assets.load({}, { fps: 30, width: 40 })
-      const skia = yield* Rasterizer.Rasterizer.pipe(Effect.provide(Skia.layer))
-      const canvas = yield* skia.prepare(loaded)
-      const frame = Scene.Frame({
-        width: 40,
-        height: 20,
-        root: Scene.Group({ children: [Scene.Rect({ at: { x: 0, y: 0 }, width: 40, height: 20, fill: "#FF0000" })] }),
-      })
-      const rgba = yield* canvas.rgba(frame)
-      expect([...rgba.subarray((10 * 40 + 20) * 4, (10 * 40 + 20) * 4 + 3)]).toEqual([255, 0, 0])
-      const error = yield* Effect.flip(canvas.rgba(Scene.Frame({ width: 40, height: 20, root: line().root })))
-      expect(error).toMatchObject({ _tag: "TextWithoutFontError", node: "r.1" })
-    }),
-  ).pipe(Effect.scoped, Effect.provide(services)),
-)
-
-it.effect.skipIf(!skiaBuild)("sets a family CSS reads only quoted, such as Press Start 2P, on both backends", () =>
+it.effect("sets a family CSS reads only quoted, such as Press Start 2P", () =>
   Effect.gen(function* () {
-    // `2P` isn't a CSS identifier, so the family is quoted: read bare, usvg falls back to Inter.
+    // `2P` isn't a CSS identifier, so the family is quoted: read bare, it would fall back to Inter.
     const pixel = new URL("../examples/cuadro/assets/fonts/PressStart2P-Regular.ttf", import.meta.url)
-    const options = { fonts: [Inter, Assets.font("Pixel", pixel)] }
-    const { look, loaded } = yield* resvg(options)
-    const frame = line("Pixel")
-    const drawn = yield* look(frame)
+    const { look } = yield* skia({ fonts: [Inter, Assets.font("Pixel", pixel)] })
+    const drawn = yield* look(line("Pixel"))
     expect(drawn.svg).toContain(`font-family="'Press Start 2P'"`)
-    const skia = yield* (yield* Rasterizer.Rasterizer.pipe(Effect.provide(Skia.layer))).prepare(loaded)
-    const rgba = yield* skia.rgba(frame)
-    const lastInk = (pixels: Uint8Array) => {
-      for (let x = frame.width - 1; x >= 0; x--) {
-        for (let y = 0; y < frame.height; y++) if ((pixels[(y * frame.width + x) * 4] ?? 0) > 128) return x
-      }
-      return -1
-    }
-    // Eight glyphs of a wide pixel face run far past where Inter's would end, on both backends alike.
-    expect(lastInk(drawn.pixels)).toBeGreaterThan(250)
-    expect(Math.abs(lastInk(rgba) - lastInk(drawn.pixels))).toBeLessThanOrEqual(1)
+    // Eight glyphs of a wide pixel face run far past where Inter's would end.
+    expect(drawn.inkColumns().at(-1) ?? 0).toBeGreaterThan(250)
   }).pipe(Effect.scoped, Effect.provide(services)),
 )

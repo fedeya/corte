@@ -1,7 +1,7 @@
 import { expect, it } from "@effect/vitest"
 import { Effect } from "effect"
-import { Rasterizer, Scene, Skia } from "corte-video"
-import { resvg, services, skiaBuild } from "./support.ts"
+import { Scene } from "corte-video"
+import { services, skia } from "./support.ts"
 
 const viewport = { width: 200, height: 120 }
 const frame = (...nodes: ReadonlyArray<Scene.Node>) =>
@@ -14,7 +14,7 @@ const frame = (...nodes: ReadonlyArray<Scene.Node>) =>
   })
 const white = "#FFFFFF"
 
-// Every effect, drawn the same way by both backends.
+// Every effect.
 const effects = frame(
   { _tag: "Group", blur: 4, children: [Scene.Rect({ at: { x: 10, y: 10 }, width: 30, height: 30, fill: white })] },
   {
@@ -43,7 +43,7 @@ const effects = frame(
 
 it.effect("blurs, casts shadows, blends, masks, clips to paths and dashes strokes", () =>
   Effect.gen(function* () {
-    const { look } = yield* resvg()
+    const { look } = yield* skia()
     const { svg, at } = yield* look(effects)
     expect(svg).toContain("<feGaussianBlur")
     expect(svg).toContain("<feDropShadow")
@@ -70,7 +70,6 @@ it.effect("blurs, casts shadows, blends, masks, clips to paths and dashes stroke
   }).pipe(Effect.provide(services)),
 )
 
-// Where the addon isn't built (bun run build:skia), this comparison is skipped.
 // Colors adjusted as CSS filters do: black and white, darker, flat, and turned around the wheel.
 const colors = frame(
   {
@@ -102,7 +101,7 @@ const colors = frame(
 
 it.effect("adjusts saturation, brightness, contrast and hue", () =>
   Effect.gen(function* () {
-    const { look } = yield* resvg()
+    const { look } = yield* skia()
     const { svg, at } = yield* look(colors)
     expect(svg).toContain('<feColorMatrix type="saturate" values="0"/>')
     expect(svg).toContain('<feColorMatrix type="hueRotate" values="120"/>')
@@ -152,7 +151,7 @@ const turned = frame(
 
 it.effect("turns and scales shadows and blurs with the transforms around them", () =>
   Effect.gen(function* () {
-    const { look } = yield* resvg()
+    const { look } = yield* skia()
     const { at } = yield* look(turned)
     // Cast to the right in the group's own units, the shadow falls below once it's turned.
     expect(at(100, 60)).toEqual([255, 255, 255])
@@ -180,7 +179,7 @@ const cut = frame({
 
 it.effect("clips and masks a turned group before it blurs it", () =>
   Effect.gen(function* () {
-    const { look } = yield* resvg()
+    const { look } = yield* skia()
     const { at } = yield* look(cut)
     // The disc the mask lets through, inside the clip, at half its opacity.
     expect(at(150, 60)[0]).toBeGreaterThan(120)
@@ -194,7 +193,7 @@ it.effect("clips and masks a turned group before it blurs it", () =>
 
 it.effect("fades a boxed label and a label's badges along with its text", () =>
   Effect.gen(function* () {
-    const { look } = yield* resvg()
+    const { look } = yield* skia()
     const label = (opacity: number) =>
       frame(
         Scene.Group({
@@ -222,25 +221,5 @@ it.effect("fades a boxed label and a label's badges along with its text", () =>
     const shown = yield* look(label(1))
     expect(shown.at(12, 70)).toEqual([255, 0, 0])
     expect(shown.at(140, 50)).toEqual([0, 255, 0])
-  }).pipe(Effect.provide(services)),
-)
-
-it.effect.skipIf(!skiaBuild)("draws every effect on Skia as resvg does", () =>
-  Effect.gen(function* () {
-    const reference = yield* resvg()
-    const skia = yield* Rasterizer.Rasterizer.pipe(Effect.provide(Skia.layer))
-    const canvas = yield* skia.prepare(reference.loaded)
-    for (const picture of [effects, colors, turned, cut]) {
-      const [expected, actual] = [yield* reference.canvas.rgba(picture), yield* canvas.rgba(picture)]
-      let differing = 0
-      for (let index = 0; index < expected.length; index += 4) {
-        const delta = Math.max(
-          ...[0, 1, 2].map((channel) => Math.abs((expected[index + channel] ?? 0) - (actual[index + channel] ?? 0))),
-        )
-        if (delta > 48) differing++
-      }
-      // Antialiasing and blur kernels differ a little; the pictures don't.
-      expect(differing / (expected.length / 4)).toBeLessThan(0.01)
-    }
   }).pipe(Effect.provide(services)),
 )

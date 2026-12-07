@@ -390,7 +390,7 @@ export const sections: ReadonlyArray<Section> = [
         note: "Each shot's speed, time a frame, memory and bitrate, then the slowest frame and the command that measures it alone.",
         right: terminal(
           "$ corte render Editing.ts --output editing.mp4",
-          "Rendering 120 frames · 1280×720 at 30 fps · resvg · 16 at once",
+          "Rendering 120 frames · 1280×720 at 30 fps · 16 at once",
           "FFmpeg is finishing the file",
           "Prepare 0.033s · scene 0.043s · raster 1.284s",
           "Preparing: modules 17ms · composition 11ms · timeline 2.9ms · fonts 1.6ms",

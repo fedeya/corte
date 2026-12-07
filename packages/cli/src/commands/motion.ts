@@ -18,7 +18,7 @@ import type * as Cards from "../terminal/cards/index.ts"
 import { answering } from "../terminal/report.ts"
 import * as Monitor from "../terminal/monitor.ts"
 import * as Position from "../reading/position.ts"
-import { backend, namedScene, range, sourceArgs, stillPath } from "../flags.ts"
+import { namedScene, range, sourceArgs, stillPath } from "../flags.ts"
 import { meantAt, prepare, rasterizer } from "../film.ts"
 import { stillFacts, stillOf } from "../still.ts"
 
@@ -46,7 +46,6 @@ export const motion = Command.make(
       ),
       Flag.optional,
     ),
-    backend,
   },
   Effect.fn("CLI.motion")(
     function* ({ composition, input, nest, view, scene, range, every, output }) {
@@ -97,7 +96,7 @@ export const motion = Command.make(
             const done = yield* Monitor.spinning(
               "drawing the paths",
               Still.draw(canvas, picture, still.format, still.quality).pipe(
-                Effect.catchTag(["OutOfReachError", "TextWithoutFontError", "FrameLayoutError"], (error) =>
+                Effect.catchTag(["TextWithoutFontError", "FrameLayoutError"], (error) =>
                   Effect.fail(error.inFrame(startFrame)),
                 ),
               ),
@@ -138,7 +137,7 @@ export const motion = Command.make(
         }),
       )
     },
-    (effect, { backend }) => effect.pipe(Effect.provide(rasterizer(backend)), Effect.scoped, meantAt, answering),
+    (effect) => effect.pipe(Effect.provide(rasterizer), Effect.scoped, meantAt, answering),
   ),
 ).pipe(
   Command.withDescription(

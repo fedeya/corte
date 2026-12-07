@@ -9,7 +9,7 @@ import type * as Cards from "../terminal/cards/index.ts"
 import { answering, flagValue } from "../terminal/report.ts"
 import * as Monitor from "../terminal/monitor.ts"
 import * as Position from "../reading/position.ts"
-import { backend, namedScene, quality, sourceArgs, stillPath } from "../flags.ts"
+import { namedScene, quality, sourceArgs, stillPath } from "../flags.ts"
 import { stillFacts, stillOf } from "../still.ts"
 import { prepare, rasterizer, withMeant } from "../film.ts"
 
@@ -28,7 +28,7 @@ const frameList = Flag.String("frames").pipe(
 
 export const strip = Command.make(
   "strip",
-  { ...sourceArgs, scene: namedScene, samples, frames: frameList, output: stillPath, quality, backend },
+  { ...sourceArgs, scene: namedScene, samples, frames: frameList, output: stillPath, quality },
   Effect.fn("CLI.strip")(
     function* ({ composition, input, nest, scene, samples, frames, output, quality }) {
       const still = yield* stillOf(output, quality)
@@ -74,7 +74,7 @@ export const strip = Command.make(
         }),
       )
     },
-    (effect, { backend }) => effect.pipe(Effect.provide(rasterizer(backend)), Effect.scoped, answering),
+    (effect) => effect.pipe(Effect.provide(rasterizer), Effect.scoped, answering),
   ),
 ).pipe(
   Command.withDescription("Render a labeled contact sheet: PNG, JPEG or WebP, by the output's extension"),
