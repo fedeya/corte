@@ -1,3 +1,4 @@
+import * as Chatterbox from "./chatterbox.ts"
 import * as Kitten from "./kitten.ts"
 import * as Kokoro from "./kokoro.ts"
 import type * as Models from "./model.ts"
@@ -13,4 +14,5 @@ export const registry: Registry = {
   "supertonic-3": Supertonic.model,
   kokoro: Kokoro.model,
   "kitten-nano": Kitten.model,
+  chatterbox: Chatterbox.model,
 }

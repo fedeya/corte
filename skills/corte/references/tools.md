@@ -227,8 +227,8 @@ rest (the music's license doesn't change).
 
 ## Voices and word timings
 
-- corte's local voices (`Speech.model`: Supertonic, Kokoro, Kitten) come first: free, offline,
-  cached, and each line lasts as long as its take.
+- corte's local voices (`Speech.model`: Supertonic, Kokoro, Kitten, and Chatterbox for lines that
+  act) come first: free, offline, cached, and each line lasts as long as its take.
 - Cloud voices (ElevenLabs, OpenAI's speech models) cast a voice as a model does, with an engine
   of your own: `Narrator.toLayer({ language: "en", speak: (lines) => … })`, an Effect that gives
   one WAV for each line, in order, calling the service with `HttpClient`. Their lines are still

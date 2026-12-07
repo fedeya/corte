@@ -33,7 +33,7 @@ export interface Info {
 
 /**
  * Every model corte can install: Supertonic 3, the default, speaks 31 languages; Kokoro and Kitten,
- * English.
+ * English; Chatterbox, 19, and acts them.
  */
 export const models: ReadonlyArray<Info> = Model.literals.map((name) => {
   const model = registry[name]
