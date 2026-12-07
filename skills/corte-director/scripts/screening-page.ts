@@ -6,8 +6,10 @@ const escape = (text: string): string =>
 
 /** The page for a film, with its screenings and notes as JSON that the page's script reads. */
 export const page = (film: string, data: unknown): string => {
-  // The data goes in as JSON in a script tag: "<" escaped so no reel's text can close the tag.
-  const json = JSON.stringify(data).replaceAll("<", String.raw`<`)
+  // The data goes in as JSON in a script tag: every "<" becomes JSON's escape for it (a backslash,
+  // then u003c), so no reel's text or note can close the tag. The backslash is built from its code
+  // point: written as an escape sequence, the formatter turned it back into a bare "<".
+  const json = JSON.stringify(data).replaceAll("<", `${String.fromCodePoint(0x5c)}u003c`)
   return `<!doctype html>
 <html lang="en">
 <head>
@@ -79,6 +81,8 @@ const isBlind = (screening) => screening.blind && !revealed.has(screening.id)
 function playInTurn(screening) {
   const queue = screening.reels.filter((r) => r.exists)
   const overlay = document.getElementById("overlay"), big = document.getElementById("big"), now = document.getElementById("now")
+  // The reels playing inline stop, so only the one on the big screen is heard.
+  document.querySelectorAll("#room video").forEach((video) => video.pause())
   let at = 0
   const next = () => {
     if (at >= queue.length) { big.pause(); overlay.style.display = "none"; return }
