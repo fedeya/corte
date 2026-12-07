@@ -247,19 +247,31 @@ const director = (
     }).pipe(Effect.ensuring(Effect.sync(() => element.removeAttribute("data-cut-wanted"))))
   }
 
+  /**
+   * Waits for take `n`'s page to be drawn: its path, and a title that isn't `before`, since the
+   * guide and the API page load their code first and show nothing meanwhile. A page that doesn't
+   * come (its code never loaded) ends the cut there, the reader back home and the site as it was,
+   * rather than cutting an empty page.
+   */
+  const arrive = (n: Take, before: HTMLElement | undefined) =>
+    Effect.gen(function* () {
+      for (let waited = 0; waited < 20_000; waited += 50) {
+        const now = title()
+        if (location.pathname === pathOf[n] && now !== undefined && now !== before) return
+        yield* sleep(50)
+      }
+      yield* send(CutMessage.Finished())
+      return yield* Effect.never
+    })
+
   /** Moves the site to take `n`'s page, and waits for the page to be there. */
   const go = (n: Take) =>
     Effect.gen(function* () {
       take = n
-      const path = pathOf[n]
       const before = title()
       yield* send(CutMessage.MovedOn({ take: n }))
-      if (location.pathname !== path) {
-        for (let waited = 0; waited < 4000; waited += 50) {
-          yield* sleep(50)
-          const now = title()
-          if (location.pathname === path && now !== undefined && now !== before) break
-        }
+      if (location.pathname !== pathOf[n]) {
+        yield* arrive(n, before)
         yield* sleep(120)
       }
       for (const fallen of all("[data-cut-fall]")) fallen.removeAttribute("data-cut-fall")
@@ -286,6 +298,7 @@ const director = (
     dark,
     snip,
     want,
+    arrive,
     go,
     take: () => take,
     read,
@@ -818,7 +831,9 @@ const show = (d: Director, hands: Bench, sound: CutSound["Service"], from: Take)
   Effect.gen(function* () {
     const music: Music = { bed: undefined, band: undefined }
     yield* jump(0)
-    if (location.pathname !== pathOf[from]) yield* d.go(from)
+    // Loaded fresh, the page may still be on its way.
+    if (location.pathname === pathOf[from]) yield* d.arrive(from, undefined)
+    else yield* d.go(from)
     yield* aftermath(d, sound, from)
     // A fresh page: the reader rolls it.
     yield* slate(d, sound, from, true)
