@@ -344,7 +344,7 @@ export default Film.composition({
 - A voice's class takes its own `gain`, `pan`, `filters` and the dialogue group it goes `through`, for every line it says (see [The mix](#the-mix)).
 - A voice that isn't cast is a compile error at `Composition.entry`, naming the voice.
 
-Each take is cached by its text, voice and speed, so a line is synthesized once until you change it.
+Each take is cached by its text, voice, speed and intensity, so a line is synthesized once until you change it.
 
 ### Speech models
 
@@ -365,6 +365,37 @@ bun add onnxruntime-node phonemizer      # their runtimes
 All three run on the CPU, faster than real time, and say a line the same way every time. Supertonic's license asks you to disclose that the voice is machine-generated and not to impersonate anyone without consent.
 
 For another engine, such as a cloud service, pass `toLayer` your own `{ language, speak }`: `speak` returns one WAV per line. `Speech.wav({ sampleRate, channels })` encodes samples as a WAV.
+
+### A voice that acts
+
+Some engines act a line: they can say it flat, or shout it. A voice whose lines ask for that says so in its class, with `acts: ["intensity"]`. Its lines then take an `intensity`, from 0, flat, through 1, the voice's own way, to 2, the most it gives, and only a cast that acts an intensity can play it. Cast it with one that can't and it doesn't compile: the error names what's missing, `"this cast cannot act": "intensity"`, at the line that casts it.
+
+```ts
+import { Effect } from "effect"
+import { Film, Speech, Video } from "corte-video"
+
+class Villain extends Speech.Voice<Villain>()("film/Villain", { speaker: "VORGOTH", acts: ["intensity"] }) {}
+
+const Sky = Video.view({ name: "Sky", view: (h) => h.group() })
+
+export const timeline = Film.shot(
+  Sky,
+  Effect.gen(function* () {
+    yield* Villain.say("People of Earth.", { intensity: 0.4 })
+    yield* Villain.say("Every one of you will die.", { intensity: 2 })
+  }),
+)
+
+// An engine of your own lists what it acts, and gets each line's intensity.
+declare const shout: (text: string, intensity: number) => Uint8Array
+
+export const cast = Villain.toLayer({
+  acts: ["intensity"],
+  speak: (lines) => Effect.sync(() => lines.map(({ text, intensity }) => shout(text, intensity ?? 1))),
+})
+```
+
+None of the models `corte install speech` downloads acts yet. A voice that asks for nothing, as every voice above, takes any cast. Each take is cached by its intensity too.
 
 ## A picture that follows the sound
 

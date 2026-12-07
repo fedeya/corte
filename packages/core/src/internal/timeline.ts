@@ -523,8 +523,8 @@ export interface Take {
 /** A line a run met whose take it doesn't have yet: the layout asks its voice for it before the next. */
 export interface Request {
   readonly voice: string
-  readonly implementation: Speech.Voice.Implementation
-  readonly line: Speech.Voice.Line
+  readonly implementation: Speech.Voice.Implementation<Speech.Voice.Acting>
+  readonly line: Speech.Voice.Line<Speech.Voice.Acting>
 }
 
 /** What has a name in a layout: the renderer and the mix find each by it, so one name is one thing. */
@@ -622,7 +622,7 @@ export interface FilmRecords {
   /** Each voice's class, by its key. */
   readonly voices: Map<string, unknown>
   /** Who plays each voice, by its key: one for each, all film long. */
-  readonly casts: Map<string, Speech.Voice.Implementation>
+  readonly casts: Map<string, Speech.Voice.Implementation<Speech.Voice.Acting>>
   /** The takes said before this run, by key. */
   readonly takes: ReadonlyMap<string, Take>
   /** The lines this run met without a take, by the key their take will have. */
@@ -979,7 +979,7 @@ export const routeOf = Effect.fnUntraced(function* (says: string, options: Route
 export const registerCast = Effect.fnUntraced(function* (
   recorder: Recorder,
   key: string,
-  implementation: Speech.Voice.Implementation,
+  implementation: Speech.Voice.Implementation<Speech.Voice.Acting>,
 ) {
   const known = recorder.film.casts.get(key)
   if (known === undefined) recorder.film.casts.set(key, implementation)

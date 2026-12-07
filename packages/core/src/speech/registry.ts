@@ -2,13 +2,15 @@ import * as Kitten from "./kitten.ts"
 import * as Kokoro from "./kokoro.ts"
 import type * as Models from "./model.ts"
 import * as Supertonic from "./supertonic.ts"
-import type { Model } from "./speech.ts"
+import type { Cast, Model } from "./speech.ts"
 
-// Each speech model by its name: what `Speech.model` speaks with and `corte install speech` downloads.
-export const registry = {
+/** Each speech model by its name, acting what its `Cast` entry says it acts. */
+export type Registry = { readonly [M in Model]: Models.Model<Cast[M]["acts"]> }
+
+// What `Speech.model` speaks with and `corte install speech` downloads. Typed as `Registry`, so a
+// model's entry, picked by a name `Speech.model` is generic in, still acts what its `Cast` says.
+export const registry: Registry = {
   "supertonic-3": Supertonic.model,
   kokoro: Kokoro.model,
   "kitten-nano": Kitten.model,
-} satisfies {
-  readonly [M in Model]: Models.Model
 }

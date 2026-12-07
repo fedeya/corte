@@ -3,8 +3,8 @@ import type * as Effect from "effect/Effect"
 import * as Schema from "effect/Schema"
 
 /**
- * A line for a voice to say. `model`, `voice`, `language` and `speed` mean what the synthesizer
- * says they mean.
+ * A line for a voice to say. `model`, `voice`, `language`, `speed` and `intensity` mean what the
+ * synthesizer says they mean.
  *
  * @category lines
  */
@@ -14,6 +14,7 @@ export const Line = Schema.Struct({
   voice: Schema.optionalKey(Schema.NonEmptyString),
   language: Schema.optionalKey(Schema.NonEmptyString),
   speed: Schema.optionalKey(Schema.Finite),
+  intensity: Schema.optionalKey(Schema.Finite),
 })
 export type Line = typeof Line.Type
 
