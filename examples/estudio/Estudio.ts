@@ -1,5 +1,5 @@
 import { Effect } from "effect"
-import { Composition, Film, Space, Video } from "corte"
+import { Composition, Film, Space, Video } from "corte-video"
 
 // Estudio: three things on a turntable in a photo studio, lit by the studio alone. The studio is a
 // panorama made in code, a dark room with two tall softboxes and a long one overhead, brighter than
