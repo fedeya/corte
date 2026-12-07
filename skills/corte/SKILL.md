@@ -86,8 +86,8 @@ closest.
    shaders), each voice, the image generators that are ready, Blender and `uv`, and how to get
    what's missing. Don't plan what this machine can't build.
 2. **Create the project**: `bunx --package corte-video corte new my-film --json`, then work in
-   `my-film`. It installs the dependencies and leaves one animated shot in `Film.ts`. Open it with
-   `bun run preview`.
+   `my-film`. It installs the dependencies and the `corte` skill in the project, and leaves
+   one animated shot in `Film.ts`. Open it with `bun run preview`.
 3. For a film with multiple shots, voices and music, see `templates/film/` in this skill's folder
    for a larger example. Its magenta placeholders demonstrate marks, the beat and a callback.
    `references/project.md` says what each file holds. To run that example's narrator, use
@@ -120,7 +120,7 @@ build on it.
 
 | Command | Use it to |
 |---|---|
-| `new <directory>` | Create a project with one animated shot and install its dependencies |
+| `new <directory>` | Create a project with one animated shot and install its dependencies and the `corte` skill |
 | `doctor` | See what this machine can do, and how to get what's missing |
 | `timeline` | List shots, transitions, sounds and lines with their frames, and warnings |
 | `check [--safe-area]` | Find, without drawing, what a render would stop at and what doesn't fit |

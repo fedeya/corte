@@ -26,13 +26,13 @@ frame, a contact sheet, the timeline, how each line sits over the music.
 ```sh
 bunx --package corte-video corte new my-film
 cd my-film
-bunx corte install skill
 ```
 
-Then ask your agent for a film: _"use the corte skill to make a 30-second sketch about our
-launch"_. The `corte` skill builds every shot, checks its own frames and mix, and renders.
-`corte-director` (experimental) has three directors each prove a different film in a short
-playable pilot, screens them side by side for you to choose, and develops the chosen one.
+`new` installs the `corte` skill in the project. Ask your agent for a film: _"use the corte
+skill to make a 30-second sketch about our launch"_. It builds every shot, checks its own
+frames and mix, and renders. The optional `corte-director` skill (experimental) has three
+directors each prove a different film in a short playable pilot, screens them side by side
+for you to choose, and develops the chosen one.
 
 ## A film
 

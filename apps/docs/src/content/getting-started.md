@@ -18,7 +18,7 @@ bun run preview
 
 The package is `corte-video`; its command is `corte`.
 
-`new` creates a directory, installs the dependencies, and writes a `Film.ts` with one animated shot. The preview redraws when you save `Film.ts` or anything it imports. Run `bun run check` to type-check your changes.
+`new` creates a directory, installs the dependencies and the `corte` skill for coding agents, and writes a `Film.ts` with one animated shot. The preview redraws when you save `Film.ts` or anything it imports. Run `bun run check` to type-check your changes.
 
 To export `film.mp4`, install FFmpeg with libx264 (`brew install ffmpeg` on macOS or `apt install ffmpeg` on Debian and Ubuntu) and run `bun run render`.
 
@@ -91,6 +91,10 @@ Run `strip` after every change. A sheet of eight frames shows timing problems fa
 :::
 
 ## With a coding agent
+
+If you started with `new`, your project already has the `corte` skill. Add the experimental director with `bunx corte install skill -s corte-director -y`.
+
+In an existing project, run:
 
 ```sh
 bunx corte install skill

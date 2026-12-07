@@ -13,10 +13,10 @@ cd my-film
 bun run preview
 ```
 
-Use `bunx corte install skill` to give your coding agent corte's skills.
-Ask the agent for a video and it builds every shot, checks its own frames and renders; with the
-experimental `corte-director` skill it first has several directors each prove a different film
-in a short pilot, screens them for you to choose, and develops the chosen one. Or drive it yourself:
+`new` installs the `corte` skill in the project. Ask your coding agent for a video and it
+builds every shot, checks its own frames and renders. The experimental `corte-director` skill
+screens competing pilots and develops the one you choose. Add it with
+`bunx corte install skill -s corte-director -y`. Or drive it yourself:
 
 ```sh
 corte preview ./Film.ts

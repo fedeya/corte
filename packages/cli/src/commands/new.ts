@@ -28,6 +28,10 @@ class ProjectInstallFailed extends Schema.TaggedError<ProjectInstallFailed>("cor
   { message: Schema.String, next: Schema.String },
 ) {}
 
+class ProjectSkillInstallFailed extends Schema.TaggedError<ProjectSkillInstallFailed>(
+  "corte/cli/ProjectSkillInstallFailed",
+)("ProjectSkillInstallFailed", { message: Schema.String, next: Schema.String }) {}
+
 const packageFromCheckout = import.meta.url.endsWith(".ts")
 
 export const newProject = Command.make(
@@ -46,13 +50,13 @@ export const newProject = Command.make(
       const output = path.resolve(directory)
       const changeDirectory = `cd -- ${quoted(output)}`
 
-      const skills = yield* Skill.source
-      const starter = path.join(skills, "corte", "templates", "starter")
+      const skillSource = yield* Skill.source
+      const starter = path.join(skillSource, "corte", "templates", "starter")
       const [film, tsconfig] = yield* Effect.all([
         fs.readFileString(path.join(starter, "Film.ts")),
         fs.readFileString(path.join(starter, "tsconfig.json")),
       ])
-      const packageRoot = path.dirname(skills)
+      const packageRoot = path.dirname(skillSource)
       const distribution = packageFromCheckout ? path.join(packageRoot, "packages", "corte", "dist") : packageRoot
       const manifest = yield* fs.readFileString(path.join(distribution, "package.json")).pipe(
         Effect.mapError((error) =>
@@ -118,21 +122,36 @@ export const newProject = Command.make(
       })
 
       yield* Console.error("Installing project dependencies…")
+      const installSkill = "bunx corte install skill -s corte -y"
       const installFailed = (detail: string) =>
         new ProjectInstallFailed({
           message: `Created ${output}, but could not install its dependencies: ${detail}`,
-          next: `${changeDirectory} && bun install`,
+          next: `${changeDirectory} && bun install && ${installSkill}`,
         })
       const code = yield* bun(["install"], output).pipe(Effect.mapError((error) => installFailed(error.message)))
       if (code !== 0) return yield* installFailed(`bun install exited with code ${code}`)
 
+      const { placed } = yield* Skill.install(skillSource, { cwd: output, scope: "project", skills: ["corte"] }).pipe(
+        Effect.mapError(
+          (error) =>
+            new ProjectSkillInstallFailed({
+              message: `Created ${output}, but could not install the corte skill: ${error.message}`,
+              next: `${changeDirectory} && ${installSkill}`,
+            }),
+        ),
+      )
+      const skills = [...new Set(placed.map(({ path }) => path))]
       const next = `${changeDirectory} && bun run preview`
-      yield* say({ directory: output, entry, next }, [`Created ${output}`, `Next: ${next}`])
+      yield* say({ directory: output, entry, skills, next }, [
+        `Created ${output}`,
+        ...skills.map((folder) => `Installed the corte skill in ${folder}`),
+        `Next: ${next}`,
+      ])
     },
     Effect.scoped,
     answering,
   ),
 ).pipe(
-  Command.withDescription("Create a new corte project and install its dependencies"),
+  Command.withDescription("Create a new corte project and install its dependencies and coding skill"),
   Command.withExamples([{ command: "corte new my-film", description: "Start a project with one animated shot" }]),
 )
