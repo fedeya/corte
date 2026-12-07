@@ -16,6 +16,7 @@ import { effects, KeepSecret, left, level, Secreto, SecretStore, uncut } from ".
 import { CutCopies, cutLinks, Floor, Greet, Signed } from "./secreto/site.ts"
 import secreto from "./secreto/site.module.css"
 import { Sfx } from "./secreto/sound.ts"
+import { Under } from "./secreto/Under.ts"
 import * as Seo from "./seo.ts"
 import styles from "./App.module.css"
 
@@ -122,12 +123,16 @@ export const AppNoDeps = Html.component({
         const page = referencePages.get(params.module)
         return page === undefined ? [] : [Router.page(page)]
       },
+      Under: () => [],
       NotFound: () => [],
     }),
   ],
   head: ({ model: { route, tab } }) => {
     if (tab === "away") return [Head.title("come back")]
     if (tab === "back") return [Head.title("I cut the part where you left.")]
+    if (route._tag === "Under") {
+      return [Head.title(`under the page · ${Seo.siteName}`), HtmlHead.lang("en"), Seo.noindex]
+    }
     // The route already has enough information to title the page while its chunk loads.
     const title = SiteRoute.match(route, {
       Home: () => "TypeScript video library for coding agents",
@@ -138,6 +143,7 @@ export const AppNoDeps = Html.component({
         const module = modules.find(({ slug }) => slug === params.module)
         return module === undefined ? undefined : referenceTitle(module.name)
       },
+      Under: () => undefined,
       NotFound: () => undefined,
     })
     return [
@@ -163,82 +169,81 @@ export const AppNoDeps = Html.component({
     const linkClass = (href: string, active: boolean) =>
       [active ? styles.active : "", cut.has(href) ? secreto.cut : ""].filter((name) => name !== "").join(" ")
     const fallen = footerColumns.flatMap((column) => column.links).filter((link) => cut.has(link.href))
+    const site = h.div.class(styles.site).onMount(KeepSecret().pipe(Mount.map((never) => never)))
 
-    return h.div
-      .class(styles.site)
-      .onMount(KeepSecret().pipe(Mount.map((never) => never)))
-      .children(
-        h.header.class(styles.topbar).children(
-          ClacLogo(h, { key: "logo", props: { href: home, home: section === "Home" } }),
-          h.nav.class(styles.links).children(
-            h.a
-              .class(linkClass(features, section === "Features" || section === "Agents"))
-              .attr("href", features)
-              .children("Features"),
-            h.a
-              .class(linkClass(guides, section === "Guide"))
-              .attr("href", guides)
-              .children("Docs"),
-            h.a
-              .class(linkClass(api, section === "Reference"))
-              .attr("href", api)
-              .children("API"),
+    // Under the page there's no site: only the terminal.
+    if (route._tag === "Under") return site.children(Under(h, { key: "under" }))
+    return site.children(
+      h.header.class(styles.topbar).children(
+        ClacLogo(h, { key: "logo", props: { href: home, home: section === "Home" } }),
+        h.nav.class(styles.links).children(
+          h.a
+            .class(linkClass(features, section === "Features" || section === "Agents"))
+            .attr("href", features)
+            .children("Features"),
+          h.a
+            .class(linkClass(guides, section === "Guide"))
+            .attr("href", guides)
+            .children("Docs"),
+          h.a
+            .class(linkClass(api, section === "Reference"))
+            .attr("href", api)
+            .children("API"),
+        ),
+      ),
+      h.main.onMount(CutCopies({ on: effects(secret).tiny }).pipe(Mount.map((never) => never))).children(
+        SiteRoute.match(route, {
+          Home: () => Home(h, { key: "home" }),
+          Features: () => featuresPage(h, { key: features, fallback: () => Loading(h) }),
+          Agents: () => agentsPage(h, { key: agents, fallback: () => Loading(h) }),
+          Guide: (route) => {
+            const page = guidePages.get(route.params.slug)
+            return page === undefined
+              ? Missing(h, "No such guide")
+              : page(h, { key: SiteRoute.printPath(route), fallback: () => Loading(h) })
+          },
+          Reference: (route) => {
+            const page = referencePages.get(route.params.module)
+            return page === undefined
+              ? Missing(h, "No such module")
+              : page(h, { key: SiteRoute.printPath(route), fallback: () => Loading(h) })
+          },
+          Under: () => null,
+          NotFound: () => Lost(h, AppMessage.ClickedHome()),
+        }),
+      ),
+      h.footer.class(styles.footer).children(
+        h.div
+          .class(styles.footerBrand)
+          .children(
+            ClacSeal(h, { key: "seal", props: { href: home } }),
+            h.p.children("Give your agent a film studio."),
           ),
-        ),
-        h.main.onMount(CutCopies({ on: effects(secret).tiny }).pipe(Mount.map((never) => never))).children(
-          SiteRoute.match(route, {
-            Home: () => Home(h, { key: "home" }),
-            Features: () => featuresPage(h, { key: features, fallback: () => Loading(h) }),
-            Agents: () => agentsPage(h, { key: agents, fallback: () => Loading(h) }),
-            Guide: (route) => {
-              const page = guidePages.get(route.params.slug)
-              return page === undefined
-                ? Missing(h, "No such guide")
-                : page(h, { key: SiteRoute.printPath(route), fallback: () => Loading(h) })
-            },
-            Reference: (route) => {
-              const page = referencePages.get(route.params.module)
-              return page === undefined
-                ? Missing(h, "No such module")
-                : page(h, { key: SiteRoute.printPath(route), fallback: () => Loading(h) })
-            },
-            NotFound: () => Lost(h, AppMessage.ClickedHome()),
-          }),
-        ),
-        h.footer.class(styles.footer).children(
-          h.div
-            .class(styles.footerBrand)
-            .children(
-              ClacSeal(h, { key: "seal", props: { href: home } }),
-              h.p.children("Give your agent a film studio."),
-            ),
-          h.nav
-            .class(styles.footerLinks)
-            .attr("aria-label", "Every page")
-            .children(
-              ...footerColumns.map((column) =>
-                h.div.children(
-                  h.h2.children(column.title),
-                  h.ul.children(
-                    ...column.links.map((link) =>
-                      h.li.children(
-                        h.a.class(linkClass(link.href, false)).attr("href", link.href).children(link.label),
-                      ),
-                    ),
+        h.nav
+          .class(styles.footerLinks)
+          .attr("aria-label", "Every page")
+          .children(
+            ...footerColumns.map((column) =>
+              h.div.children(
+                h.h2.children(column.title),
+                h.ul.children(
+                  ...column.links.map((link) =>
+                    h.li.children(h.a.class(linkClass(link.href, false)).attr("href", link.href).children(link.label)),
                   ),
                 ),
               ),
             ),
-          Floor(h, fallen),
-          effects(secret).signed ? Signed(h, AppMessage.ClickedUncut()) : null,
-          h.p
-            .class(styles.footerAuthor)
-            .children(
-              "Made by ",
-              h.a.attrs({ href: "https://fedeminaya.com", rel: "author" }).children("Federico Minaya"),
-            ),
-        ),
-      )
+          ),
+        Floor(h, fallen),
+        effects(secret).signed ? Signed(h, AppMessage.ClickedUncut()) : null,
+        h.p
+          .class(styles.footerAuthor)
+          .children(
+            "Made by ",
+            h.a.attrs({ href: "https://fedeminaya.com", rel: "author" }).children("Federico Minaya"),
+          ),
+      ),
+    )
   },
 })
 

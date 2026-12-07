@@ -151,6 +151,16 @@ picture.heroStage img {
 .chapter.dim .heroCopy {
   visibility: hidden;
 }
+/* Where Clac on the stage takes pokes (secreto/HeroDoor.ts): only him, and only while the lights are up. */
+.doorway {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  --poke: none;
+}
+.chapter.lit .doorway {
+  --poke: auto;
+}
 .heroCopy h1 {
   margin: 0;
   font-family: "Limelight", serif;

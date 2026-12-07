@@ -1,0 +1,164 @@
+/* Under the page: black, the whole window, a terminal and nothing else. */
+.root {
+  --paper: #f1eee6;
+  --light: #c9c4b8;
+  --mid: #8d877c;
+  --dark: #3b3833;
+  position: fixed;
+  inset: 0;
+  z-index: 200;
+  background: #000;
+  color-scheme: dark;
+  -webkit-font-smoothing: antialiased;
+  -webkit-tap-highlight-color: transparent;
+}
+
+.under {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  padding: max(5vh, 24px) max(6vw, 18px) max(4vh, 18px);
+  font:
+    400 clamp(12.5px, 1.15vw, 15px) / 1.55 var(--mono),
+    monospace;
+  color: var(--paper);
+}
+
+/* The log keeps its last line in view: reversed, it scrolls from the bottom, and its lines sit at the
+   top until they fill it. */
+.term {
+  flex: 1;
+  display: flex;
+  flex-direction: column-reverse;
+  overflow-y: auto;
+  white-space: pre-wrap;
+  word-break: break-word;
+  scrollbar-width: none;
+  -webkit-user-select: text;
+  user-select: text;
+}
+.log {
+  margin-bottom: auto;
+}
+.line {
+  min-height: 1.55em;
+}
+.dim {
+  color: var(--mid);
+}
+.clac {
+  color: var(--light);
+  font-style: italic;
+}
+.json {
+  color: #d6d1c4;
+}
+.wrong {
+  background: rgba(241, 238, 230, 0.12);
+  color: #fff;
+  animation: wrong 0.4s steps(2) 4;
+}
+@keyframes wrong {
+  50% {
+    background: rgba(241, 238, 230, 0.35);
+  }
+}
+.err {
+  color: var(--mid);
+}
+.ok {
+  color: #fff;
+  font-weight: 700;
+}
+.heard {
+  color: #fff;
+  font-weight: 600;
+}
+.echo {
+  color: #fff;
+  margin-top: 0.8em;
+}
+.ps,
+.prompt label {
+  color: var(--mid);
+}
+.cmd {
+  color: #fff;
+}
+
+.chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding: 12px 0 10px;
+  opacity: 0;
+  transition: opacity 0.6s;
+}
+.chip {
+  font:
+    500 12px var(--mono),
+    monospace;
+  padding: 8px 11px;
+  border-radius: 4px;
+  border: 1px solid var(--dark);
+  background: #0b0a09;
+  color: var(--light);
+  cursor: pointer;
+}
+.chip:hover {
+  border-color: var(--mid);
+  color: #fff;
+}
+.glow {
+  border-color: var(--paper);
+  color: #fff;
+  animation: glow 1.4s ease-in-out infinite alternate;
+}
+@keyframes glow {
+  to {
+    box-shadow: 0 0 18px rgba(241, 238, 230, 0.35);
+  }
+}
+
+.prompt {
+  display: flex;
+  gap: 10px;
+  align-items: center;
+  border-top: 1px solid #1d1b18;
+  padding-top: 10px;
+  opacity: 0;
+  transition: opacity 0.6s;
+}
+.in {
+  opacity: 1;
+}
+.prompt input {
+  flex: 1;
+  background: transparent;
+  border: 0;
+  outline: none;
+  color: #fff;
+  font: inherit;
+  caret-color: #fff;
+}
+
+/* The flash of Clac's other face, and the lights going down as you leave. */
+.flash {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+}
+.dark {
+  background: #000 url("/under/clac-dark.webp") center / contain no-repeat;
+}
+.out {
+  background: #000;
+  opacity: 0;
+  animation: out 1.2s ease-in forwards;
+}
+@keyframes out {
+  to {
+    opacity: 1;
+  }
+}
