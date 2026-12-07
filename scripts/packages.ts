@@ -93,7 +93,7 @@ export const platforms: ReadonlyArray<Platform> = [
     os: "darwin",
     cpu: "arm64",
     target: "aarch64-apple-darwin",
-    runner: "macos-15",
+    runner: "macos-26",
     label: "macOS on Apple silicon",
   },
   {
@@ -101,7 +101,7 @@ export const platforms: ReadonlyArray<Platform> = [
     os: "darwin",
     cpu: "x64",
     target: "x86_64-apple-darwin",
-    runner: "macos-15",
+    runner: "macos-26",
     label: "macOS on Intel",
   },
   {
