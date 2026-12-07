@@ -1,7 +1,7 @@
 import { expect, it } from "@effect/vitest"
 import { Effect } from "effect"
 import showcase, { files } from "../examples/showcase/Showcase.ts"
-import { Composition, type Scene } from "corte"
+import { Composition, type Scene } from "corte-video"
 import { provided, resvg, services } from "./support.ts"
 
 const labels = (node: Scene.Node): ReadonlyArray<string> => {

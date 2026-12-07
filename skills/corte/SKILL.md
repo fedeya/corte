@@ -90,7 +90,7 @@ closest.
    Its shots are placeholders tagged in magenta that show the mechanics (marks, the beat, a
    callback), not a look: none of them survive into the film. `references/project.md` says what
    each file holds.
-3. **Dependencies**, once per project: `bun add corte@npm:corte-video effect @effect/platform-bun` and
+3. **Dependencies**, once per project: `bun add corte-video effect @effect/platform-bun` and
    `bun add -d typescript @types/node`. The template's narrator is cast with a speech model:
    `bunx corte install speech kokoro` and `bun add onnxruntime-node phonemizer` (Bun blocks
    onnxruntime-node's postinstall, which corte doesn't need).

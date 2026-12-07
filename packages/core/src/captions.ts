@@ -221,7 +221,7 @@ type CaptionReads<S> = ReadsOnly<
  * cut falls on, halfway through: a caption styled by it changes there, at once.
  *
  * ```ts
- * import { Captions, Cut, Video } from "corte"
+ * import { Captions, Cut, Video } from "corte-video"
  * import { Option, Schema } from "effect"
  *
  * const Night = Video.view({

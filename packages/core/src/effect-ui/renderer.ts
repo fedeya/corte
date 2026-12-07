@@ -686,7 +686,7 @@ const modelAt = <Model>(
  * choose; a shot of a film, as the film draws it, is `Film.still`'s.
  *
  * ```ts
- * import { Video, VideoUI } from "corte"
+ * import { Video, VideoUI } from "corte-video"
  * import { Component } from "effect/ui"
  * import { Schema } from "effect"
  *
@@ -877,7 +877,7 @@ export interface Mounted<Model, Msg, Props> {
  * once under values you choose, use `VideoUI.prerender`.
  *
  * ```ts
- * import { Video, VideoUI } from "corte"
+ * import { Video, VideoUI } from "corte-video"
  * import { Effect, Schema } from "effect"
  *
  * // Reads the moment, so it isn't mounted itself.

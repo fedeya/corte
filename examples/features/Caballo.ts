@@ -1,6 +1,6 @@
 import { Effect } from "effect"
-import { Animation, Assets, Composition, Film, Scene, Space, Video } from "corte"
-import type { MeshName, Thing, Vec3 } from "corte/Space"
+import { Animation, Assets, Composition, Film, Scene, Space, Video } from "corte-video"
+import type { MeshName, Thing, Vec3 } from "corte-video/Space"
 import { inter } from "../hello-video/settings.ts"
 
 // Caballo: a chess endgame played with the models every renderer draws first. We had no knights,

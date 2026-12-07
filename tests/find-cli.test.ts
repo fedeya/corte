@@ -67,7 +67,7 @@ const recording = (cwd: string) =>
 // A film at 30 fps that shows the recording, from its start, at half its size at (100, 50).
 const film = [
   'import { Effect, Schema } from "effect"',
-  'import { Assets, Composition, Film, Footage, Video } from "corte"',
+  'import { Assets, Composition, Film, Footage, Video } from "corte-video"',
   'const Recording = Assets.video("Recording", new URL("./screen.mp4", import.meta.url))',
   "const Monitor = Video.view({",
   '  name: "Monitor",',
@@ -440,7 +440,7 @@ describe("corte find", () => {
           `${folder}/Prompt.ts`,
           [
             'import { Effect } from "effect"',
-            'import { Composition, Film, Video } from "corte"',
+            'import { Composition, Film, Video } from "corte-video"',
             'import { assets } from "../../examples/hello-video/settings.ts"',
             "const Prompt = Video.view({",
             '  name: "Prompt",',
@@ -538,7 +538,7 @@ describe("corte find", () => {
         const playing = (cover: boolean) =>
           [
             'import { Effect, Schema } from "effect"',
-            'import { Assets, Composition, Film, Footage, Video } from "corte"',
+            'import { Assets, Composition, Film, Footage, Video } from "corte-video"',
             'const Recording = Assets.video("Recording", new URL("./prompt.mp4", import.meta.url))',
             "const Monitor = Video.view({",
             '  name: "Monitor",',

@@ -9,7 +9,7 @@ import { type Entry, Group, type Module, ReferenceJson } from "../apps/docs/src/
 // Reads corte with the TypeScript compiler and writes the docs site's API reference: every module
 // `corte` exports, with the summary its barrel comment gives, and every export of each, with its
 // kind, signature, TSDoc and `@category`. TSDoc is Markdown, and each `ts` code block in it is an
-// example, type-checked as a module of its own that imports `corte`, as is each `ts` block of the
+// example, type-checked as a module of its own that imports `corte-video`, as is each `ts` block of the
 // docs site's guides. It fails, listing what's missing, when a module or an export has no TSDoc or
 // category, or an example doesn't compile.
 
@@ -413,7 +413,7 @@ const program = Effect.gen(function* () {
     }
   }
 
-  // Each example compiles on its own, against corte as a film imports it: from "corte".
+  // Each example compiles on its own, against corte as a film imports it: from "corte-video".
   const files = new Map(examples.map((example, index) => [path.join(root, "scripts/examples", `${index}.ts`), example]))
   const host = ts.createCompilerHost(options)
   const checked = ts.createProgram({

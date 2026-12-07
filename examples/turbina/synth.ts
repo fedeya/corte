@@ -1,4 +1,4 @@
-import { Animation, Speech } from "corte"
+import { Animation, Speech } from "corte-video"
 
 // Turbina's instruments, synthesized in TypeScript: wind and lapwings over the pampa, a cowbell, a
 // cow, and acid house: a 303 through a ladder filter, 909 drums, an 808 cowbell, a hoover. Each is

@@ -1,4 +1,4 @@
-import { Animation, type Video } from "corte"
+import { Animation, type Video } from "corte-video"
 import { cream, full, ink } from "./look.ts"
 import { CrimsonBold, CrimsonItalic } from "./fonts.ts"
 

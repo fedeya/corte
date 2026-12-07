@@ -1,5 +1,5 @@
 import { Effect } from "effect"
-import { Composition, Film, Speech, Video } from "corte"
+import { Composition, Film, Speech, Video } from "corte-video"
 import { ClacFlinches, MegaShouts, light } from "../cast.ts"
 
 // #region show

@@ -1,5 +1,5 @@
 import { Effect } from "effect"
-import { Composition, Film, GoogleFonts, Scene, Video } from "corte"
+import { Composition, Film, GoogleFonts, Scene, Video } from "corte-video"
 import { ClacPlays, light } from "../cast.ts"
 
 const Mono = GoogleFonts.JetBrains_Mono({ weight: 500 })

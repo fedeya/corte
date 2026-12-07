@@ -4,7 +4,7 @@ import { Atom } from "effect/reactivity"
 import { Component, UiAtom, UiSchema } from "effect/ui"
 import { Duration, Effect, Option, Schema } from "effect"
 import { assets } from "../examples/hello-video/settings.ts"
-import { Assets, Captions, Composition, Cut, Film, Moment, Replay, Scene, Speech, Video, VideoUI } from "corte"
+import { Assets, Captions, Composition, Cut, Film, Moment, Replay, Scene, Speech, Video, VideoUI } from "corte-video"
 import { services } from "./support.ts"
 
 const viewport = { width: 40, height: 24 }

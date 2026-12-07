@@ -1,4 +1,4 @@
-import { Animation, Cut, Moment, Scene, type Space, Video } from "corte"
+import { Animation, Cut, Moment, Scene, type Space, Video } from "corte-video"
 import { Option, Schema } from "effect"
 import { landscape, mill, missing, spinAt } from "./act1.ts"
 import {

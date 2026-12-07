@@ -1,4 +1,4 @@
-import { Animation, Scene, Space, Video } from "corte"
+import { Animation, Scene, Space, Video } from "corte-video"
 import { clamp01, Film, full, lerp, type Part, Stamp, type Token, Typed } from "./look.ts"
 import { Stage, type StageThing } from "./sources.ts"
 import { bar, type Era, eras, height, startOf, total, width } from "./timeline.ts"

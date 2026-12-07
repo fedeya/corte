@@ -42,7 +42,7 @@ Keep one file per concern. When a film passes about 300 lines in a file, split s
    project, or `examples/<name>/` inside the corte repository. Its shots are placeholders with a
    magenta tag that show the mechanics (marks, the beat, a callback), not a look: none of them
    should survive into the film. In a project of its own, `bun add
-   corte@npm:corte-video effect @effect/platform-bun`: the template imports both, and corte uses the project's copy.
+   corte-video effect @effect/platform-bun`: the template imports both, and corte uses the project's copy.
 2. Set the faces you chose in `look.ts`: `GoogleFonts.<Family>({ weight })` for a Google family,
    which corte downloads once into its cache, or `Assets.font(name, url)` for a file in
    `assets/fonts/` (see `tools.md`). Two names can't hold the same face: corte refuses it.

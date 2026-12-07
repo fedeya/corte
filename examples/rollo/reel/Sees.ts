@@ -1,4 +1,4 @@
-import { Composition, Film, Foley, Video } from "corte"
+import { Composition, Film, Foley, Video } from "corte-video"
 import { keyAssets } from "../keys.ts"
 import { opening, openingBox, showSize } from "./held.ts"
 import { color, Dust, font, type Format, fps, onTwos, per, Print, Printed, Picture, wide } from "../look.ts"

@@ -1,4 +1,4 @@
-import { Animation, Cut, Video } from "corte"
+import { Animation, Cut, Video } from "corte-video"
 import { beatNow, filmTime, full, pulse, Vignette } from "./look.ts"
 import { Fractal as Mandelbrot } from "./shaders.ts"
 

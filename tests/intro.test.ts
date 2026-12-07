@@ -2,7 +2,7 @@ import { expect, it } from "@effect/vitest"
 import { Effect, Equal } from "effect"
 import { Intro, IntroFrame, IntroMessage, direct, prepareIntro, video } from "../examples/hello-video/Intro.ts"
 import { assets, title } from "../examples/hello-video/settings.ts"
-import { VideoUI } from "corte"
+import { VideoUI } from "corte-video"
 import { resvg, services } from "./support.ts"
 
 // Whoever draws the intro decides its frame: a seek is a new `frame` prop, and the Model keeps its title.

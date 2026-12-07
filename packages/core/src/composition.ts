@@ -206,7 +206,7 @@ type WithProps<Props, E, P, R, Sources extends Pixels.Any> = Definition<Props, E
  * with, each inferred on its own.
  *
  * ```ts
- * import { Composition, Scene } from "corte"
+ * import { Composition, Scene } from "corte-video"
  * import { Effect, Schema } from "effect"
  *
  * const video = { width: 1920, height: 1080, fps: 30, durationInFrames: 90 }
@@ -268,7 +268,7 @@ export function make<Props, E, P, R, Sources extends Pixels.Any>(
  * the check can't be skipped.
  *
  * ```ts
- * import { Composition, Film, Video } from "corte"
+ * import { Composition, Film, Video } from "corte-video"
  *
  * const Title = Video.view({
  *   name: "Title",
@@ -326,7 +326,7 @@ export const isEntry = (value: unknown): value is Entry =>
  * A Layer that fails fails the preparation.
  *
  * ```ts
- * import { Composition, Scene } from "corte"
+ * import { Composition, Scene } from "corte-video"
  * import { Context, Effect, Layer } from "effect"
  *
  * // What the film needs that the command doesn't provide.

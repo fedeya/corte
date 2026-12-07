@@ -1,4 +1,4 @@
-import { Composition, Film, Video } from "corte"
+import { Composition, Film, Video } from "corte-video"
 import { Clac3D, Clac3DShot } from "../clac3d.ts"
 import { keyAssets } from "../keys.ts"
 import { color, Dust, font, type Format, fps, onTwos, per, Print, Printed, Picture, wide } from "../look.ts"

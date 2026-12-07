@@ -1,4 +1,4 @@
-import { Animation, GoogleFonts, Pixels, type Video } from "corte"
+import { Animation, GoogleFonts, Pixels, type Video } from "corte-video"
 import { Effect, Schema } from "effect"
 
 // The look of a 1928 sound cartoon: characters inked and painted flat in black, white and two

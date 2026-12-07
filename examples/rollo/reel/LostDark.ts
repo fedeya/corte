@@ -1,4 +1,4 @@
-import { Composition, Film, Video } from "corte"
+import { Composition, Film, Video } from "corte-video"
 import { keyAssets } from "../keys.ts"
 import { Dust, font, fps, Print, Printed, Picture, wide } from "../look.ts"
 import { Crowned, cues, Flat, Stage } from "../stage.ts"

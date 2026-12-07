@@ -1,6 +1,6 @@
 import { expect, it } from "@effect/vitest"
 import { Effect, Schema } from "effect"
-import { Pixels, Scene, Space } from "corte"
+import { Pixels, Scene, Space } from "corte-video"
 import { services } from "./support.ts"
 
 // The GPU is a service: what Space and shaders use of it, typed. These tests stand others in for

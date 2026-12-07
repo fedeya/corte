@@ -1,4 +1,4 @@
-import type { Video } from "corte"
+import type { Video } from "corte-video"
 import { color } from "./look.ts"
 
 // The pen and the hose. A 1928 cartoon was inked with one pen at one size on every drawing, so a

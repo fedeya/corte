@@ -5,7 +5,7 @@ import { fileURLToPath } from "node:url"
 import { inter } from "../examples/hello-video/settings.ts"
 import { HttpClient } from "effect/http"
 import { TestClock } from "effect/testing"
-import { Assets, GoogleFonts, Rasterizer, Scene, Skia, Video } from "corte"
+import { Assets, GoogleFonts, Rasterizer, Scene, Skia, Video } from "corte-video"
 import { fonts, google, Inter, mono, resvg, services, withCache } from "./support.ts"
 import * as Metrics from "../packages/core/src/text/metrics.ts"
 

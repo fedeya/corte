@@ -24,11 +24,6 @@ const Source = Schema.fromJsonString(
 )
 const Versioned = Schema.fromJsonString(Schema.Struct({ name: Schema.String, version: Schema.String }))
 
-// The name npm knows corte by. `corte` on npm belongs to someone else until it is handed over, so
-// corte publishes as corte-video, and a project installs it under its own name to keep its imports
-// and its command: `bun add corte@npm:corte-video`.
-const npmName = "corte-video"
-
 class ManifestError extends Schema.TaggedError<ManifestError>()("ManifestError", { message: Schema.String }) {}
 
 const program = Effect.gen(function* () {
@@ -73,7 +68,7 @@ const program = Effect.gen(function* () {
   )
 
   const published = {
-    name: npmName,
+    name: source.name,
     version: source.version,
     description: source.description,
     license: source.license,
@@ -96,7 +91,7 @@ const program = Effect.gen(function* () {
   // corte's skills for coding agents, which `corte install skill` installs from here.
   yield* fs.copy(path.join(root, "skills"), path.join(dist, "skills"), { overwrite: true })
   for (const file of Object.values(bin)) yield* fs.chmod(path.join(dist, file), 0o755)
-  yield* Console.log(`Wrote dist/package.json for ${npmName}@${source.version}`)
+  yield* Console.log(`Wrote dist/package.json for ${source.name}@${source.version}`)
 })
 
 BunRuntime.runMain(program.pipe(Effect.provide(BunServices.layer)))

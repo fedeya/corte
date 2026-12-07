@@ -7,7 +7,7 @@
       "dependencies": {
         "@effect/platform-bun": "4.2.0",
         "@resvg/resvg-js": "2.6.2",
-        "corte": "workspace:*",
+        "corte-video": "workspace:*",
         "effect": "4.2.0",
       },
       "devDependencies": {
@@ -84,7 +84,7 @@
       ],
     },
     "packages/corte": {
-      "name": "corte",
+      "name": "corte-video",
       "version": "0.1.0",
       "bin": {
         "corte": "./src/cli.ts",
@@ -525,11 +525,11 @@
 
     "comma-separated-tokens": ["comma-separated-tokens@2.0.3", "", {}, "sha512-Fu4hJdvzeylCfQPp9SGWidpzrMs7tTrlu6Vb8XGaRGck8QSNZJJp538Wrb60Lax4fPwR64ViY468OIUTbRlGZg=="],
 
-    "corte": ["corte@workspace:packages/corte"],
-
     "corte-skia-darwin-arm64": ["corte-skia-darwin-arm64@workspace:packages/skia-darwin-arm64"],
 
     "corte-space-darwin-arm64": ["corte-space-darwin-arm64@workspace:packages/space-darwin-arm64"],
+
+    "corte-video": ["corte-video@workspace:packages/corte"],
 
     "cross-spawn": ["cross-spawn@7.1.1", "", { "dependencies": { "path-key": "^3.1.0", "shebang-command": "^2.0.0", "which": "^2.0.1" } }, "sha512-5C1f5EJPk6MZcJQRmWrfv8T5Vo+9H/OIZTOJdrTAZlmQDeMdmZxMQD6IHJMkvmF253SajbDvJ8UHJy3xjj9tyA=="],
 

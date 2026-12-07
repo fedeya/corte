@@ -225,7 +225,7 @@ export interface ShotOptions {
  *
  * ```ts
  * import { Effect, Schema } from "effect"
- * import { Film, Moment, Video } from "corte"
+ * import { Film, Moment, Video } from "corte-video"
  *
  * const Ball = Video.view({
  *   name: "Ball",
@@ -442,7 +442,7 @@ const InShot = Context.Reference<string | undefined>("corte/Film/InShot", { defa
  *
  * ```ts
  * import { Effect, Schema } from "effect"
- * import { Film, Video } from "corte"
+ * import { Film, Video } from "corte-video"
  *
  * const Logo = Video.view({
  *   name: "Logo",
@@ -1622,7 +1622,7 @@ const isNestName = Schema.is(Scene.AssetId)
  *
  * ```ts
  * import { Effect, Schema } from "effect"
- * import { Film, Footage, Video } from "corte"
+ * import { Film, Footage, Video } from "corte-video"
  *
  * const Card = Video.view({
  *   name: "Card",
@@ -1844,7 +1844,7 @@ export type Needs<R> = Exclude<Exclude<Exclude<R, Assets.Assets>, Scope.Scope>, 
  *
  * ```ts
  * import { Effect, Schema } from "effect"
- * import { Animation, Composition, Film, Moment, Sound, Tempo, Video } from "corte"
+ * import { Animation, Composition, Film, Moment, Sound, Tempo, Video } from "corte-video"
  *
  * const Title = Video.view({
  *   name: "Title",
@@ -1960,7 +1960,7 @@ export function composition<Props, E, R, Sources extends Pixels.Any, C>(
  * it, a `Composition.FrameError` says so; a composition that isn't a film has no shots.
  *
  * ```ts
- * import { Composition, Film, Video } from "corte"
+ * import { Composition, Film, Video } from "corte-video"
  * import { Effect, Schema } from "effect"
  *
  * const Title = Video.view({
@@ -2020,7 +2020,7 @@ export const still = <E>(
  * such nest, a `Composition.FrameError` lists the ones it does.
  *
  * ```ts
- * import { Composition, Film, Video } from "corte"
+ * import { Composition, Film, Video } from "corte-video"
  * import { Effect } from "effect"
  *
  * const Goal = Video.view({ name: "Goal", view: (h) => h.group() })

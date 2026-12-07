@@ -1,7 +1,7 @@
 import { describe, expect, it } from "@effect/vitest"
 import { Effect } from "effect"
 import { TestClock } from "effect/testing"
-import { Scene } from "corte"
+import { Scene } from "corte-video"
 import * as Layout from "../packages/core/src/render/layout.ts"
 import * as Measure from "../packages/cli/src/measure.ts"
 import * as Contents from "../packages/cli/src/reading/contents.ts"

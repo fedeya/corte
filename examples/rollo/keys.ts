@@ -1,4 +1,4 @@
-import { Assets, type Video } from "corte"
+import { Assets, type Video } from "corte-video"
 
 // The key poses: whole drawings of each character in one pose, generated from its model sheet
 // (assets/ref) and traced with vtracer into assets/keys. Between keys a drawing is held, as a 1928

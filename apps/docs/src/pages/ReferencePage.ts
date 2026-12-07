@@ -1,6 +1,7 @@
 import { UiSchema } from "effect/ui"
 import { Html, Markdown } from "effect/ui/html"
 import { Schema } from "effect"
+import { packageName } from "@corte/core/internal/package-name"
 import { moduleCard } from "../cards.ts"
 import { Code, codeBlock, CodeSpans } from "../code.ts"
 import { Highlights } from "../highlights.ts"
@@ -108,7 +109,7 @@ const ReferenceMessage = UiSchema.TaggedEnum({ TypedFilter: { value: Schema.Stri
  */
 export const referencePage = (data: unknown) => {
   const { module: current, highlights, catalog } = Schema.decodeUnknownSync(ModuleData)(data)
-  const description = `corte/${current.name}: ${plainText(current.summary)}`
+  const description = `${packageName}/${current.name}: ${plainText(current.summary)}`
   const imports = importsOf(current.name)
   const total =
     current.categories.reduce((sum, { entries }) => sum + entries.length, 0) + (catalog?.families.length ?? 0)

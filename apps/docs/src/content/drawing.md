@@ -24,7 +24,7 @@ A frame is a tree of a few primitives. You build it with the elements on `h`, an
 Every node has a **geometry**, where it goes in its group and how big it is, and a **style**, how it looks. A path needs its `d`, and an image or a video its source; a rect or an ellipse without a size is as big as nothing, unless its group stretches it. Every method returns the element, so you can call them in any order, and a helper can return a shape for its caller to place and style.
 
 ```ts
-import { Scene, Video } from "corte"
+import { Scene, Video } from "corte-video"
 
 export const Card = Video.view({
   name: "Card",
@@ -64,7 +64,7 @@ A shape without `fill` has a clear inside, and without `stroke` no outline. A fi
 A gradient is in the painted node's own box: (0, 0) is its top-left corner, and each coordinate is pixels or a share of the box (`"50%"`), as CSS places one, so a card fades from its top to its bottom at any size. A radial gradient with a `radiusY` is elliptical, which makes a good vignette:
 
 ```ts
-import { Scene, Video } from "corte"
+import { Scene, Video } from "corte-video"
 
 export const Vignette = Video.view({
   name: "Vignette",
@@ -86,7 +86,7 @@ export const Vignette = Video.view({
 A stroke has a `color` and a `width`, and optionally a `cap` (`butt`, `round`, `square`), a `join` (`miter`, `round`, `bevel`) and a `dash` pattern. A single dash at least as long as the path, offset by what's left to draw, draws a line on:
 
 ```ts
-import { Animation, Video } from "corte"
+import { Animation, Video } from "corte-video"
 
 export const Signature = Video.view({
   name: "Signature",
@@ -119,7 +119,7 @@ Every node's style takes `translate: { x, y }`, which moves it from where layout
 For a different order of operations, nest groups. An isometric floor is a grid rotated 45° inside a group squashed to half its height:
 
 ```ts
-import { Video } from "corte"
+import { Video } from "corte-video"
 
 export const Floor = Video.view({
   name: "Floor",
@@ -155,7 +155,7 @@ Effects go in a node's style, and apply to all of it, a group's children and all
 A mask is softer than a clip: the group shows its other children through the mask's alpha. A gradient from opaque to clear fades a picture out:
 
 ```ts
-import { Assets, Scene, Video } from "corte"
+import { Assets, Scene, Video } from "corte-video"
 
 export const Orbit = Assets.image("Orbit", new URL("./orbit.jpg", import.meta.url))
 
@@ -192,7 +192,7 @@ Most of a frame is drawn once, as shapes, at the frame's full resolution. A laye
 A layer at its full resolution, moved but not turned or scaled, has the frame's pixels: they land on the frame's as drawn, at any fraction of a pixel it moves by, so a dither or a grain stays as sharp on every frame. A layer that's turned or scaled, or drawn at a lower `resolution`, is resampled into the frame, smoothly unless `sampling: "pixelated"`.
 
 ```ts
-import { Scene, Video } from "corte"
+import { Scene, Video } from "corte-video"
 
 export const Retro = Video.view({
   name: "Retro",
@@ -239,7 +239,7 @@ An image is a value: make it once with `Assets.image`, declare it in the film's 
 
 ```ts
 import { Effect } from "effect"
-import { Assets, Composition, Film, Video } from "corte"
+import { Assets, Composition, Film, Video } from "corte-video"
 
 const Logo = Assets.image("Logo", new URL("./logo.svg", import.meta.url))
 
@@ -272,7 +272,7 @@ SVG files are drawn as vectors, sharp at any size. Their text is set in the film
 `Assets.video` declares a video file. `h.video.source(Demo).time(seconds)` draws the frame at that time. Past the end, the last frame holds.
 
 ```ts
-import { Assets, Video } from "corte"
+import { Assets, Video } from "corte-video"
 
 export const Crowd = Assets.video("Crowd", new URL("./crowd.mp4", import.meta.url))
 
@@ -298,7 +298,7 @@ corte decodes only the seconds around each frame it draws, so a frame an hour in
 
 ```ts
 import { Effect, Schema } from "effect"
-import { Assets, Film, Footage, Video } from "corte"
+import { Assets, Film, Footage, Video } from "corte-video"
 
 const Demo = Assets.video("Demo", new URL("./demo.mp4", import.meta.url))
 
@@ -350,7 +350,7 @@ export const timeline = Effect.gen(function* () {
 `corte inspect` prints a frame as the renderers see it: a tree of plain, tagged nodes with absolute positions, such as `{ _tag: "Rect", x, y, width, height, fill }`. You can build frames directly with `Scene.Frame`, `Scene.Group`, `Scene.Rect`, `Scene.Text` and the rest, as `Composition.make` does (see [Films](/docs/compositions)). corte checks them like any other frame.
 
 ```ts
-import { Scene } from "corte"
+import { Scene } from "corte-video"
 
 export const frame = Scene.Frame({
   width: 1920,

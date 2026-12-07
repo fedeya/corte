@@ -12,7 +12,7 @@ A font face is a value, like an image: make it once, declare it in `assets.fonts
 
 ```ts
 import { Effect } from "effect"
-import { Assets, Composition, Film, GoogleFonts, Video } from "corte"
+import { Assets, Composition, Film, GoogleFonts, Video } from "corte-video"
 
 const Body = GoogleFonts.Inter()
 const Bold = GoogleFonts.Inter({ weight: 700 })
@@ -62,7 +62,7 @@ Every node has a box. A group lays its children out in its own, the way Flutter 
 - `minFontSize` lets it shrink to fit: until no word is wider than its box and its lines are no taller than it. `maxLines` keeps at most that many lines, the last ending in "…".
 
 ```ts
-import { Video } from "corte"
+import { Video } from "corte-video"
 
 export const Headline = Video.view({
   name: "Headline",
@@ -85,7 +85,7 @@ export const Headline = Video.view({
 A group paints its box behind what it holds: `fill`, `stroke` and `radius` in its style. With `padding`, the box is its children's plus that space, so a label in a padded group is a caption box measured around its lines in every font. A span with a `box` of its own is a badge: it never wraps, and it's centered on its line.
 
 ```ts
-import { Video } from "corte"
+import { Video } from "corte-video"
 
 export const Subtitle = Video.view({
   name: "Subtitle",
@@ -116,7 +116,7 @@ The frame's root holds the caption 56 pixels over the frame's bottom, in its mid
 Give a label's geometry a `path` and the text follows it. `offset` places the text's `textAlign` point along the curve, as a share of its length: with `textAlign: "center"` and `offset: 0.5`, the text is centered on it.
 
 ```ts
-import { Video } from "corte"
+import { Video } from "corte-video"
 
 export const Arch = Video.view({
   name: "Arch",
@@ -141,7 +141,7 @@ The text runs in the direction the path is drawn, so reversing the path hangs th
 A group's children overlap by default, the first at the back. `.row()`, `.column()` and `.grid()` lay them out instead, one after another, `gap` apart.
 
 ```ts
-import { Video } from "corte"
+import { Video } from "corte-video"
 
 const tags = ["Effect", "TypeScript", "Video"]
 
@@ -182,7 +182,7 @@ Give a group a size and it lays its children out inside it. Text wraps at its ro
 
 ```ts
 import { Schema } from "effect"
-import { Video } from "corte"
+import { Video } from "corte-video"
 
 export const Card = Video.view({
   name: "Card",
@@ -208,7 +208,7 @@ A grid sizes its cells for you. Each cell's content fills its cell, so cards in 
 
 ```ts
 import { Schema } from "effect"
-import { Video } from "corte"
+import { Video } from "corte-video"
 
 export const Grid = Video.view({
   name: "Grid",
@@ -247,7 +247,7 @@ For the rare layout groups don't cover, such as a shape that starts where a word
 
 ```ts
 import { Schema } from "effect"
-import { Video } from "corte"
+import { Video } from "corte-video"
 
 export const Underlined = Video.view({
   name: "Underlined",

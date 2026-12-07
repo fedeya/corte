@@ -1,7 +1,7 @@
 import { describe, expect, it } from "@effect/vitest"
 import { Effect, Schema, type Scope } from "effect"
 import { assets } from "../examples/hello-video/settings.ts"
-import { Composition, Film, Moment, type Scene, Video } from "corte"
+import { Composition, Film, Moment, type Scene, Video } from "corte-video"
 import { services } from "./support.ts"
 
 // A view drawn over the shots for as long as the Scope it started in: a logo all film long, a name

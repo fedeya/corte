@@ -1,6 +1,6 @@
 import { expect, it } from "@effect/vitest"
 import { Effect, Schema } from "effect"
-import { Scene } from "corte"
+import { Scene } from "corte-video"
 import { resvg, services } from "./support.ts"
 
 const describe = Scene.Node.match({

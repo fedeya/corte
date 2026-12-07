@@ -1,5 +1,5 @@
 import { Effect } from "effect"
-import { Composition, Film, Video } from "corte"
+import { Composition, Film, Video } from "corte-video"
 
 // A film for the CLI's tests whose views are where a view's root element doesn't name them: one
 // that returns another view, one that returns a window of time, one a column stretches, one whose

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "@effect/vitest"
 import { Duration, Effect, Schema } from "effect"
-import { Composition, Film, Footage, Mix, Moment, Sound, Speech, Video } from "corte"
+import { Composition, Film, Footage, Mix, Moment, Sound, Speech, Video } from "corte-video"
 import { chorus, phaser } from "../packages/core/src/internal/dsp/modulation.ts"
 import { gate, loudness } from "../packages/core/src/internal/dsp/dynamics.ts"
 import { echo, lowpass, shelf, width, crush } from "../packages/core/src/internal/dsp/filters.ts"

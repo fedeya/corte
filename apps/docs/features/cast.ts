@@ -1,4 +1,4 @@
-import { Assets, Space } from "corte"
+import { Assets, Space } from "corte-video"
 
 // The cast of the Features page's films: Clac and Mega, the home page's cartoon, in poses drawn for
 // these films (assets/, from the cartoon's model sheet: assets/CREDITS.md) and one of the cartoon's

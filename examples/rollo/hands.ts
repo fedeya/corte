@@ -1,4 +1,4 @@
-import { Assets, type Video } from "corte"
+import { Assets, type Video } from "corte-video"
 
 // The gloves, traced: each drawing of the hand model sheet (assets/ref/gloves.png), cut out and traced with vtracer into assets/gloves. A pose names one; a hand draws it at its wrist.
 

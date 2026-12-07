@@ -1,5 +1,5 @@
 import { Effect } from "effect"
-import { Composition, Film, GoogleFonts, Video } from "corte"
+import { Composition, Film, GoogleFonts, Video } from "corte-video"
 import { MegaShouts, ink, light, paper } from "../cast.ts"
 
 const Display = GoogleFonts.Limelight()

@@ -3,7 +3,7 @@ import { fileURLToPath } from "node:url"
 import { BunServices } from "@effect/platform-bun"
 import { ConfigProvider, Effect, FileSystem, Layer } from "effect"
 import { HttpClient, HttpClientError, HttpClientResponse } from "effect/http"
-import { Assets, Pixels, Resvg, type Scene, Speech } from "corte"
+import { Assets, Pixels, Resvg, type Scene, Speech } from "corte-video"
 import { inter } from "../examples/hello-video/settings.ts"
 
 export const mono = { path: new URL("./fixtures/JetBrainsMono-Medium.ttf", import.meta.url), family: "JetBrains Mono" }

@@ -1,8 +1,8 @@
 import { expect, it } from "@effect/vitest"
 import { Duration, Effect, FileSystem, Layer, Path, Stream } from "effect"
 import { assets } from "../examples/hello-video/settings.ts"
-import { Composition, Film, Moment, Movie, Resvg, Sound, Speech, Video } from "corte"
-import { prepare } from "corte/Composition"
+import { Composition, Film, Moment, Movie, Resvg, Sound, Speech, Video } from "corte-video"
+import { prepare } from "corte-video/Composition"
 import * as Loudness from "../packages/core/src/internal/loudness.ts"
 import { services } from "./support.ts"
 

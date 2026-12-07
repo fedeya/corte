@@ -1,6 +1,6 @@
 import { expect, it } from "@effect/vitest"
 import { Effect, Schema } from "effect"
-import { Pixels, Scene } from "corte"
+import { Pixels, Scene } from "corte-video"
 import { fonts, resvg, spaceBuild, withGpu } from "./support.ts"
 
 // Pixels.shader: WGSL on the GPU, with its params as a uniform struct laid out from their Schema.
