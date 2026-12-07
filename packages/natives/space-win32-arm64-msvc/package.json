@@ -2,10 +2,21 @@
   "name": "corte-space-win32-arm64-msvc",
   "version": "0.1.0",
   "description": "The GPU renderer behind corte's 3D, built for Windows on ARM64. Installed by corte when it fits.",
+  "keywords": [
+    "arm64",
+    "corte",
+    "space",
+    "win32"
+  ],
+  "homepage": "https://corte.fedeya.sh",
+  "bugs": {
+    "url": "https://github.com/fedeya/corte/issues"
+  },
   "license": "MIT",
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/fedeya/corte.git"
+    "url": "git+https://github.com/fedeya/corte.git",
+    "directory": "packages/natives/space-win32-arm64-msvc"
   },
   "files": [
     "corte_space.node",
@@ -19,6 +30,8 @@
     "arm64"
   ],
   "exports": {
-    "./corte_space.node": "./corte_space.node"
-  }
+    "./corte_space.node": "./corte_space.node",
+    "./package.json": "./package.json"
+  },
+  "preferUnplugged": true
 }

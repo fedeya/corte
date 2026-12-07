@@ -5,7 +5,8 @@ import { corte, natives } from "./packages.ts"
 
 // After `bun run build`: every published entry point exists, `bun pm pack` ships it, the bundle
 // no longer imports the internal @corte/* packages, which never reach npm, and every manifest names
-// corte's repository, which npm's trusted publishing requires of a package the workflow publishes.
+// corte's repository, which npm's trusted publishing requires of a package the workflow publishes,
+// and its site and issues, which npm's page links.
 //   bun scripts/pack-check.ts             skips the native packages not built on this machine
 //   bun scripts/pack-check.ts --natives   requires every platform's, as a release does
 const publishable = [`${corte}/dist`, ...natives.map(({ directory }) => directory)]
@@ -17,9 +18,16 @@ const Manifest = Schema.fromJsonString(
     exports: Schema.optionalKey(Schema.Record(Schema.String, Target)),
     bin: Schema.optionalKey(Schema.Record(Schema.String, Schema.String)),
     repository: Schema.optionalKey(Schema.Struct({ url: Schema.String })),
+    homepage: Schema.optionalKey(Schema.String),
+    bugs: Schema.optionalKey(Schema.Struct({ url: Schema.String })),
   }),
 )
-const Source = Schema.fromJsonString(Schema.Struct({ repository: Schema.Struct({ url: Schema.String }) }))
+const Links = Schema.Struct({
+  repository: Schema.Struct({ url: Schema.String }),
+  homepage: Schema.String,
+  bugs: Schema.Struct({ url: Schema.String }),
+})
+const Source = Schema.fromJsonString(Links)
 
 class PackError extends Schema.TaggedError<PackError>()("PackError", { message: Schema.String }) {}
 
@@ -55,14 +63,27 @@ const nativeBuilds = new Map<string, NativeBuild>(
   ]),
 )
 
-const check = Effect.fn("PackCheck.package")(function* (directory: string, allNatives: boolean, repository: string) {
+const check = Effect.fn("PackCheck.package")(function* (
+  directory: string,
+  allNatives: boolean,
+  links: typeof Links.Type,
+) {
   const fs = yield* FileSystem.FileSystem
   const path = yield* Path.Path
   const spawner = yield* ChildProcessSpawner.ChildProcessSpawner
   const manifest = yield* Schema.decodeEffect(Manifest)(yield* fs.readFileString(path.join(directory, "package.json")))
-  if (manifest.repository?.url !== repository) {
+  if (manifest.repository?.url !== links.repository.url) {
     return yield* new PackError({
-      message: `${manifest.name}: its manifest's repository is ${manifest.repository?.url ?? "missing"}, not ${repository}: the release can't publish it through trusted publishing`,
+      message: `${manifest.name}: its manifest's repository is ${manifest.repository?.url ?? "missing"}, not ${links.repository.url}: the release can't publish it through trusted publishing`,
+    })
+  }
+  const unlinked = [
+    ...(manifest.homepage === links.homepage ? [] : [`homepage ${links.homepage}`]),
+    ...(manifest.bugs?.url === links.bugs.url ? [] : [`bugs ${links.bugs.url}`]),
+  ]
+  if (unlinked.length > 0) {
+    return yield* new PackError({
+      message: `${manifest.name}: its manifest lacks corte's ${unlinked.join(" and ")}, which its npm page links`,
     })
   }
   const native = nativeBuilds.get(directory)
@@ -111,8 +132,8 @@ const check = Effect.fn("PackCheck.package")(function* (directory: string, allNa
 const program = Effect.gen(function* () {
   const allNatives = (yield* (yield* Stdio.Stdio).args).includes("--natives")
   const fs = yield* FileSystem.FileSystem
-  const { repository } = yield* Schema.decodeEffect(Source)(yield* fs.readFileString(`${corte}/package.json`))
-  yield* Effect.forEach(publishable, (directory) => check(directory, allNatives, repository.url), { discard: true })
+  const links = yield* Schema.decodeEffect(Source)(yield* fs.readFileString(`${corte}/package.json`))
+  yield* Effect.forEach(publishable, (directory) => check(directory, allNatives, links), { discard: true })
 })
 
 BunRuntime.runMain(program.pipe(Effect.scoped, Effect.provide(BunServices.layer)))

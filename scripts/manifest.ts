@@ -14,7 +14,9 @@ const Source = Schema.fromJsonString(
     type: Schema.Literal("module"),
     sideEffects: Schema.Boolean,
     keywords: Schema.Array(Schema.String),
-    repository: Schema.Struct({ type: Schema.Literal("git"), url: Schema.String }),
+    homepage: Schema.String,
+    bugs: Schema.Struct({ url: Schema.String }),
+    repository: Schema.Struct({ type: Schema.Literal("git"), url: Schema.String, directory: Schema.String }),
     engines: Dependencies,
     exports: Schema.Record(Schema.String, Schema.String),
     bin: Schema.Record(Schema.String, Schema.String),
@@ -60,7 +62,8 @@ const program = Effect.gen(function* () {
   for (const [command, target] of Object.entries(source.bin)) {
     const file = built(target)
     if (file === undefined) return yield* new ManifestError({ message: `Bin ${command} does not point at ./src/*.ts` })
-    bin[command] = `${file}.js`
+    // Without the leading ./, which npm strips on publish with a warning.
+    bin[command] = `${file.replace(/^\.\//, "")}.js`
   }
   const optionalDependencies = Object.fromEntries(
     Object.entries(source.optionalDependencies).map(([name, range]) => [
@@ -75,12 +78,15 @@ const program = Effect.gen(function* () {
     description: source.description,
     license: source.license,
     keywords: source.keywords,
+    homepage: source.homepage,
+    bugs: source.bugs,
     // npm's trusted publishing checks that a release from CI comes from this repository.
     repository: source.repository,
     type: source.type,
     sideEffects: source.sideEffects,
     engines: source.engines,
-    exports,
+    // Tools that read a package's manifest by its own specifier find it too.
+    exports: { ...exports, "./package.json": "./package.json" },
     bin,
     dependencies: source.dependencies,
     optionalDependencies,

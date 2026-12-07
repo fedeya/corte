@@ -27,7 +27,15 @@ import {
 class NativesError extends Schema.TaggedError<NativesError>()("NativesError", { message: Schema.String }) {}
 
 const Json = Schema.fromJsonString(Schema.Record(Schema.String, Schema.Unknown))
-const Versioned = Schema.fromJsonString(Schema.Struct({ name: Schema.String, version: Schema.String }))
+const Corte = Schema.fromJsonString(
+  Schema.Struct({
+    name: Schema.String,
+    version: Schema.String,
+    homepage: Schema.String,
+    bugs: Schema.Struct({ url: Schema.String }),
+    repository: Schema.Struct({ type: Schema.String, url: Schema.String }),
+  }),
+)
 
 const root = (path: Path.Path) => path.resolve(import.meta.dirname, "..")
 
@@ -35,17 +43,24 @@ const json = (value: unknown) => `${JSON.stringify(value, null, 2)}\n`
 
 // ─── sync ──────────────────────────────────────────────────────────────────────────────────────
 
-const manifestOf = (addon: Addon, platform: Platform, version: string) => ({
+const manifestOf = (addon: Addon, platform: Platform, directory: string, corteManifest: typeof Corte.Type) => ({
   name: nativeName(addon, platform),
-  version,
+  version: corteManifest.version,
   description: addon.description.replace("{platform}", platform.label),
+  // Sorted, as the formatter sorts them.
+  keywords: ["corte", addon.name, platform.os, platform.cpu].sort(),
+  homepage: corteManifest.homepage,
+  bugs: corteManifest.bugs,
+  // npm's trusted publishing checks that a release from CI comes from this repository.
+  repository: { type: corteManifest.repository.type, url: corteManifest.repository.url, directory },
   license: "MIT",
-  repository: { type: "git", url: "git+https://github.com/fedeya/corte.git" },
   files: [addon.file, "LICENSE", "README.md"],
   os: [platform.os],
   cpu: [platform.cpu],
   ...(platform.libc === undefined ? {} : { libc: [platform.libc] }),
-  exports: { [`./${addon.file}`]: `./${addon.file}` },
+  exports: { [`./${addon.file}`]: `./${addon.file}`, "./package.json": "./package.json" },
+  // Yarn's Plug'n'Play keeps packages zipped, and a native addon can only be opened from a file.
+  preferUnplugged: true,
 })
 
 const readmeOf = (addon: Addon, platform: Platform) => {
@@ -113,16 +128,15 @@ const sync = Effect.fn("Natives.sync")(function* (check: boolean) {
   const spawner = yield* ChildProcessSpawner.ChildProcessSpawner
   const base = root(path)
   const at = (file: string) => path.join(base, file)
-  // corte's name, as npm has it, and its version, which the native packages share.
-  const { name: corteName, version } = yield* Schema.decodeEffect(Versioned)(
-    yield* fs.readFileString(at(`${corte}/package.json`)),
-  )
+  // corte's name, as npm has it, its version, which the native packages share, and its links.
+  const corteManifest = yield* Schema.decodeEffect(Corte)(yield* fs.readFileString(at(`${corte}/package.json`)))
+  const corteName = corteManifest.name
   const license = yield* fs.readFileString(at("LICENSE"))
 
   // Every file as it should be.
   const wanted = new Map<string, string>()
   for (const { addon, platform, directory } of natives) {
-    wanted.set(`${directory}/package.json`, json(manifestOf(addon, platform, version)))
+    wanted.set(`${directory}/package.json`, json(manifestOf(addon, platform, directory, corteManifest)))
     wanted.set(`${directory}/README.md`, readmeOf(addon, platform))
     wanted.set(`${directory}/LICENSE`, license)
   }

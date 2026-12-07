@@ -4,18 +4,30 @@
   "private": true,
   "description": "A film studio for your coding agent: picture, 3D, voices, music and captions in TypeScript, rendered natively.",
   "keywords": [
+    "3d",
     "animation",
+    "bun",
+    "captions",
+    "coding-agent",
     "effect",
     "effect-ui",
+    "ffmpeg",
+    "film",
     "motion-graphics",
     "mp4",
+    "text-to-speech",
     "typescript",
     "video"
   ],
+  "homepage": "https://corte.fedeya.sh",
+  "bugs": {
+    "url": "https://github.com/fedeya/corte/issues"
+  },
   "license": "MIT",
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/fedeya/corte.git"
+    "url": "git+https://github.com/fedeya/corte.git",
+    "directory": "packages/corte"
   },
   "bin": {
     "corte": "./src/cli.ts"
@@ -102,6 +114,6 @@
     "corte-space-win32-x64-msvc": "workspace:*"
   },
   "engines": {
-    "node": ">=20.6"
+    "bun": ">=1.4.3"
   }
 }
