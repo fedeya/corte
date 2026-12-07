@@ -8,20 +8,22 @@ its own frames and its own mix before you watch. Rendered natively to MP4, MOV, 
 browser, no Chromium.
 
 ```sh
-bun add corte-video
-corte install skill    # corte's skills, for your coding agents
+bunx --package corte-video corte new my-film
+cd my-film
+bun run preview
 ```
 
-Ask the agent for a video and it builds every shot, checks its own frames and renders; with the
-experimental `corte-director` skill it first has several directors each prove a different film
-in a short pilot, screens them for you to choose, and develops the chosen one. Or drive it yourself:
+`new` installs the `corte` skill in the project. Ask your coding agent for a video and it
+builds every shot, checks its own frames and renders. The experimental `corte-director` skill
+screens competing pilots and develops the one you choose. Add it with
+`bunx corte install skill -s corte-director -y`. Or drive it yourself:
 
 ```sh
 corte preview ./Film.ts
 corte render ./Film.ts --output film.mp4
 ```
 
-Every module is a namespace of `"corte"`, as in Effect, and also its own entry point:
+Every module is a namespace of `"corte-video"`, as in Effect, and also its own entry point:
 
 ```ts
 import { Animation, Composition, Film, Movie, Resvg, Scene, Skia, Video, VideoUI } from "corte-video"
@@ -35,7 +37,7 @@ import { spring } from "corte-video/Animation"
   `Rasterizer` service, `Assets`. Skia's native addon comes in an
   optional, per-platform package (macOS, Linux with glibc and Windows, on x64 and ARM64) that
   your package manager installs only where it runs.
-- The `corte` command: `preview`, `render`, `frame`, `strip`, `timeline`, `inspect`, `captions`
+- The `corte` command: `new`, `preview`, `render`, `frame`, `strip`, `timeline`, `inspect`, `captions`
   and `install`. It runs on Bun, which loads your TypeScript compositions as they are.
 - Voices: a film's lines are said on your machine by a model that `corte install speech`
   downloads once: Supertonic 3 (31 languages, OpenRAIL-M, which asks you to say the voice is

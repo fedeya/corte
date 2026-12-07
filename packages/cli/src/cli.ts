@@ -25,6 +25,7 @@ import { captions } from "./commands/captions.ts"
 import { listen } from "./commands/listen.ts"
 import { preview } from "./commands/preview.ts"
 import { install } from "./commands/install.ts"
+import { newProject } from "./commands/new.ts"
 
 const cli = Command.make("corte").pipe(
   Command.withDescription("Render TypeScript compositions with Effect UI"),
@@ -33,7 +34,7 @@ const cli = Command.make("corte").pipe(
     { group: "Look at a film", commands: [frame, strip, inspect, motion, timeline, listen, find] },
     { group: "Check it", commands: [check, snapshot] },
     { group: "Deliver it", commands: [render, captions, preview] },
-    { group: "Set up", commands: [generate, install, doctor] },
+    { group: "Set up", commands: [newProject, generate, install, doctor] },
   ]),
   Command.withGlobalFlags([Json]),
   Command.run({ version: "0.0.0" }),
