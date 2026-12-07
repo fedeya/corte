@@ -10,7 +10,8 @@ const fonts = google({
   "Inter 600": inter,
   "Inter 700": new URL("../examples/cuadro/assets/fonts/Inter-Bold.otf", import.meta.url),
 })
-import { beats, fps, shots, startOf, total } from "../skills/corte/templates/film/timeline.ts"
+import * as Grid from "../packages/core/src/internal/grid.ts"
+import { fps, shots, startOf, total } from "../skills/corte/templates/film/timeline.ts"
 import { BunServices } from "@effect/platform-bun"
 import { google, resvgOver } from "./support.ts"
 import { clipsOf } from "./fixtures/mix.ts"
@@ -72,7 +73,11 @@ it.effect(
         expect(prepared.scenes.map(({ name, startFrame }) => ({ name, startFrame }))).toEqual(
           shots.map(({ name }) => ({ name, startFrame: Math.round(startOf(name) * fps) })),
         )
-        expect(beats().length).toBe(shots.reduce((sum, shot) => sum + shot.bars * 4, 0))
+        // The grid the film keeps, as corte rhythm reads it, has every beat of every shot's bars.
+        const timing = prepared.layout?.timing
+        expect(timing === undefined ? 0 : Grid.linesOf(timing.tempo, timing.end.flicks).length).toBe(
+          shots.reduce((sum, shot) => sum + shot.bars * 4, 0),
+        )
 
         // The score from the start, and a hit two frames after the title punches in and the payoff starts.
         const captions = prepared.captions

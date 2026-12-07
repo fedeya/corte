@@ -1,6 +1,6 @@
 ---
 name: corte
-description: Writes, checks and renders videos in TypeScript with corte (Effect UI views drawn frame by frame, a timeline in film time, FFmpeg encoding). Use whenever the user wants a video, animation, motion graphic, explainer, launch or product video, ad, social clip, title card, music video, data story or any rendered MP4 made with corte, or asks to change, fix, check, speed up or render a corte film (Video.view, Film.composition, corte preview, corte render), even if they don't name corte. Covers starting a project from the film template, the API, design and motion that don't look generated, sound, voices, music, captions and 3D, and checking the result without watching or hearing it, in frames, contact sheets, motion paths, snapshots, loudness and a rhythm report. To develop an idea into a film first (competing pilots screened side by side, story reels, critique, the person's taste), pair it with the corte-director skill.
+description: Writes, checks and renders videos in TypeScript with corte (Effect UI views drawn frame by frame, a timeline in film time, FFmpeg encoding). Use whenever the user wants a video, animation, motion graphic, explainer, launch or product video, ad, social clip, title card, music video, data story or any rendered MP4 made with corte, or asks to change, fix, check, speed up or render a corte film (Video.view, Film.composition, corte preview, corte render), even if they don't name corte. Covers starting a project from the film template, the API, design and motion that don't look generated, sound, voices, music, captions and 3D, and checking the result without watching or hearing it, in frames, contact sheets, motion paths, snapshots, loudness and its rhythm over time (corte rhythm). To develop an idea into a film first (competing pilots screened side by side, story reels, critique, the person's taste), pair it with the corte-director skill.
 license: MIT
 compatibility: Requires Bun, FFmpeg and the corte package. 3D (Space) draws on macOS, Linux (Vulkan) and Windows. Spoken lines need `corte install speech`.
 metadata:
@@ -83,8 +83,8 @@ closest.
 ## Start a project
 
 1. **Preflight**: `bunx --package corte-video corte doctor --json` lists FFmpeg, the GPU (3D and
-   shaders), each voice, the image generators that are ready, Blender and `uv`, and how to get
-   what's missing. Don't plan what this machine can't build.
+   shaders), each voice, the image generators that are ready, Blender and `uv` (for the outside
+   tools in `references/tools.md`), and how to get what's missing. Don't plan what this machine can't build.
 2. **Create the project**: `bunx --package corte-video corte new my-film --json`, then work in
    `my-film`. It installs the dependencies and the `corte` skill in the project, and leaves
    one animated shot in `Film.ts`. Open it with `bun run preview`.
@@ -220,8 +220,8 @@ line clear over the music, does the hit at 0:12 land, is anything too loud?
 ## Finish
 
 1. **Review** (`references/review.md`): sheets of every shot and every cut, `corte motion` on what
-   moves, the rhythm report from `scripts/rhythm.py` (motion, cuts, loudness and intensity over
-   time, the part stills can't show), and the checklists. Notes are P0 (broken, wrong, illegible),
+   moves, `corte rhythm Film.ts out/film.mp4` on a render (motion, cuts against the beat, loudness
+   and intensity over time, the part stills can't show), and the checklists. Notes are P0 (broken, wrong, illegible),
    P1 (weak) or P2 (polish), each with its frame; fix every P0 and P1. Nothing from "Defaults that
    make a film look generated" is left on any sheet.
 2. **Render** to a new file name at the loudness it's delivered at:
@@ -254,7 +254,6 @@ render does.
 | `references/sound.md` | The sound plan, the world's own sounds, voices and casting, effects, the mix, loudness |
 | `references/score.md` | Writing the music: motif, spotting, tempo map, form, synthesis recipes, mixing |
 | `references/tools.md` | Blender, image generation, asset libraries, transcription, fonts, FFmpeg recipes |
-| `references/review.md` | Which frames to look at, the rhythm report, the checklists, verifying sound and the file |
+| `references/review.md` | Which frames to look at, `corte rhythm`, the checklists, verifying sound and the file |
 | `templates/film/` | A four-shot film from its timeline: tempo map, scripts that return marks, a motif-first score, animatic and render scripts |
-| `scripts/rhythm.py` | A rendered film's rhythm: motion, cuts, loudness, beats and intensity over time, and flags |
 | `scripts/loudness.sh` | Measures a file's loudness, and normalizes one corte didn't make to −14 LUFS without touching the picture |

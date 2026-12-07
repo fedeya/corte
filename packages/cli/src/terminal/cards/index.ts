@@ -8,6 +8,7 @@ import { motion } from "./motion.ts"
 import { snapshot } from "./snapshot.ts"
 import { find } from "./find.ts"
 import { listen } from "./listen.ts"
+import { rhythm } from "./rhythm.ts"
 import { check } from "./check.ts"
 import { captions } from "./captions.ts"
 import { doctor } from "./doctor.ts"
@@ -44,6 +45,8 @@ export const Card = Tui.component({ name: "Card", props: Props, model: Schema.St
             return find(h, shown, width)
           case "Listen":
             return listen(h, shown, width)
+          case "Rhythm":
+            return rhythm(h, shown, width, rows)
           case "Check":
             return check(h, shown, width)
           case "Captions":
@@ -64,6 +67,7 @@ export const Card = Tui.component({ name: "Card", props: Props, model: Schema.St
 export * from "../shown.ts"
 export * from "./parts.ts"
 export * from "./listen.ts"
+export * from "./rhythm.ts"
 export * from "./frame.ts"
 export * from "./timeline.ts"
 export * from "./inspect.ts"

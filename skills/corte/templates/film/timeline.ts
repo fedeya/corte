@@ -54,9 +54,3 @@ export const startOf = (name: ShotName): number => starts[shots.findIndex((shot)
 
 /** The whole film, in seconds. */
 export const total = starts[shots.length] ?? 0
-
-/** Every beat of the film, in seconds: for the rhythm report's `--beats`. */
-export const beats = (): ReadonlyArray<number> =>
-  shots.flatMap((shot, index) =>
-    Array.from({ length: shot.bars * 4 }, (_, beat) => (starts[index] ?? 0) + beat * beatSeconds(index)),
-  )

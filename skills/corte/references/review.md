@@ -41,35 +41,34 @@ can still pop.
 ## Seeing rhythm, motion and sound
 
 Stills and scripts favor films made of words: a review from them alone under-rates a film that
-lives on movement and music. So once there is a render, measure it with this skill's
-`scripts/rhythm.py` (in a project, `.agents/skills/corte/scripts/rhythm.py`):
+lives on movement and music. So once there is a render, measure it with `corte rhythm`, which reads the film
+for what it plans and the render for what came out:
 
 ```sh
-bunx corte timeline Film.ts --json > out/timeline.json
-uv run --script .agents/skills/corte/scripts/rhythm.py out/film.mp4 out/rhythm --timeline out/timeline.json --bpm 120
+bunx corte rhythm Film.ts out/film.mp4 --output out/rhythm.png
 ```
 
-It writes `rhythm.md` (a summary, one digit a second for motion, cuts, loudness, onsets and
-intensity, flags, and a row a second with the shot's name) and `rhythm.png` (thumbnails, a
-motiongram with the cuts, loudness with the beats, and the intensity curve). Read both:
+The cuts are the film's own shots, and the beats its own tempo, exactly: there's no grid to pass
+and no tracker to guess. It prints a summary, one digit a second for motion, cuts, loudness,
+onsets, beats and intensity, the flags, and a row a second with the shot on screen; `--json` has
+every value, and `--output` draws the frames, the motion with the cuts, the loudness with the
+beats and the intensity on one time axis. Read both:
 
 - **The intensity curve** is the film's shape. A story rises to its climax; a trip rises in
   stages to its peak and lands; a flat line is a film that doesn't build. Compare it with the
   shape the script intended.
-- **Cuts on beats** against the chance rate it prints next to them: a film cut on the music shows
-  far more than chance. Pass the film's own grid (`--bpm`, `--beat0`, or `--beats` with every
-  beat's time when the tempo changes): beat trackers guess badly when it does.
-- **Flags**: static stretches, black frames, silences, sudden drops, clipping, long and flash
-  shots, cuts that miss the beat, a planned cut the picture doesn't show (two shots that look
-  alike), flashing past three times a second.
+- **Cuts and hits on beats and onsets** against the chance rate printed next to them: a film cut
+  on the music shows far more than chance. A film with no tempo shows them against the onsets
+  only; give it one, `Tempo.layer({ bpm })`, when the music has a beat.
+- **Flags**: static stretches, black frames, silences, sudden drops, clipping, a true peak over
+  −1 dBTP, long and flash shots, cuts that miss the beat in a film cut on it, a planned cut the
+  picture doesn't show (two shots that look alike), the picture jumping inside a shot off the beat
+  (a pop), and flashing past three times a second.
 - **Picture and sound**: whether motion follows the onsets, and loudness follows activity.
 
-Without uv, a single image of the film's color, motion and waveform comes from FFmpeg alone
-(`N` is the duration in tenths of a second):
-
-```sh
-ffmpeg -i out/film.mp4 -filter_complex "[0:v]fps=10,scale=160:90,split[a][b];[a]scale=1:90:flags=area,tile=${N}x1,scale=1600:90:flags=neighbor[bar];[b]tblend=all_mode=difference,eq=contrast=4,scale=1:90:flags=area,tile=${N}x1,scale=1600:90:flags=neighbor,format=gray[mot];[0:a]showwavespic=s=1600x120:colors=white:scale=sqrt[wav];[bar][mot][wav]vstack=3,format=rgb24" -frames:v 1 out/strip.png
-```
+A render of one `--scene` or a `--range` is read with the same flag. A render that isn't as long
+as the film is refused, with the render to make; one of an older version of the same length isn't
+caught that way, so render again after every change before reading it.
 
 ## The checklists
 

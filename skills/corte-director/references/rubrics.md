@@ -50,8 +50,8 @@ passes every item can still be the median film.
 history that is a spectacle): judge it on the universal items and the items of each kind it
 declares, and don't fail it for the rules of a kind it isn't.
 
-**On a cut, not only on paper.** Once a pilot, reel or cut exists, answer from it (the frames, the
-rhythm report, `corte listen`), with timecodes, and say what you couldn't perceive.
+**On a cut, not only on paper.** Once a pilot, reel or cut exists, answer from it (the frames,
+`corte rhythm`, `corte listen`), with timecodes, and say what you couldn't perceive.
 
 ## Where the rules come from
 
@@ -347,7 +347,7 @@ same; the best image spent at the start.
 2. **gate** Each main sound (kick, bass, lead, pad, voice) has a named visual carrier, and the
    mapping holds.
 3. Each section of the song has its own visual state; the break brings a new space or palette.
-4. Cuts and motion land on beats or onsets (the rhythm report shows far more than chance); the
+4. Cuts and motion land on beats or onsets (`corte rhythm` shows far more than chance); the
    off-beat ones are deliberate.
 5. The cut rate rises in builds and drops and falls in breaks, in runs rather than shot by shot.
 6. At least one moment where separate motions line up on a downbeat.
@@ -390,7 +390,7 @@ with no twist of its own.
 5. At least three handoffs where one thing becomes another through a shared shape or motion, not
    a dissolve.
 6. The comedown passes through familiar-but-wrong images before rest, and something has changed.
-7. The rhythm report shows at least two dips before the peak, and the peak in the final third.
+7. `corte rhythm`'s intensity shows at least two dips before the peak, and the peak in the final third.
 8. No look returns untransformed; no explaining in words inside the trip.
 
 ## Spectacle

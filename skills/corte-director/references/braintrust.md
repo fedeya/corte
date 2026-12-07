@@ -2,7 +2,7 @@
 
 How a film gets better between passes: viewers who didn't make it say what they saw and felt, with
 the second it happened, and the director decides what to do. The corte skill's
-`references/review.md` says which frames to look at, how to read the rhythm report, the
+`references/review.md` says which frames to look at, how to read `corte rhythm`, the
 checklists, and how to verify sound and the delivered file; those catch what's broken. This file is
 about what's weak, dull or unclear in a film that isn't broken.
 
@@ -40,19 +40,19 @@ Say exactly what each critic got, and never let a critic, or yourself, claim to 
 heard what was only inferred.
 
 - **An agent that takes video and audio natively** (some models accept a video file): give it the
-  render. Still give it the timeline and the rhythm report, and ask it to cite timecodes.
+  render. Still give it the timeline and `corte rhythm`'s report, and ask it to cite timecodes.
 - **An agent that sees images and reads text** (most): it can't watch, so give it what time looks
   like in pictures and numbers:
   - contact sheets of every shot and every cut (`corte strip`), and a whole-film sheet;
-  - dense samples where things happen, not only at even spacing: around each cut, each onset the
-    rhythm report flags, each motion peak and each line of dialogue;
+  - dense samples where things happen, not only at even spacing: around each cut, each flag and
+    hit `corte rhythm` gives, each motion peak and each line of dialogue;
   - motion paths of the things that move (`corte motion --output`);
-  - the rhythm report (`rhythm.md` and `rhythm.png`): motion, cuts, loudness and intensity, second
-    by second;
+  - the rhythm, `corte rhythm Film.ts out/film.mp4 --output out/rhythm.png`, its text and its
+    picture: motion, cuts, loudness and intensity, second by second;
   - `corte timeline` for every sound and line, and `corte listen --json` for the mix: loudness,
     each line's margin over the music, and the words a transcriber actually heard.
 - **Nobody heard the music.** Without native audio, the score is judged from its plan (`score.ts`,
-  the tempo map), the rhythm report and `corte listen`. Say so in the note: "from the loudness
+  the tempo map), `corte rhythm` and `corte listen`. Say so in the note: "from the loudness
   curve, the drop at 0:42 is 3 LU", not "the drop feels weak".
 
 In every critique, list what was inspected at the top (which sheets, which samples, which reports),
@@ -63,7 +63,7 @@ so a note can be traced to its evidence.
 ```text
 You are seeing a short film for the first time. You know nothing about it beyond what's here.
 <What you can perceive: the video file, or: contact sheets of every shot with timecodes, dense
-samples round each cut and each event, its rhythm report, and a transcript of every line with its
+samples round each cut and each event, its rhythm from corte rhythm, and a transcript of every line with its
 time, from corte listen.> Look at all of it, in order, as if watching.
 
 Then answer, citing the second for each:
@@ -86,7 +86,7 @@ Pick the critics the film needs, not all of them:
 | Specialist | Looks at | Most useful when |
 |---|---|---|
 | Story | Point, setups and payoffs, the turns, the ending; whether it fails muted | Anything with a story or an argument |
-| Editing | Shot lengths, where cuts land, joins, the shape of the rhythm report | Always past the rough cut |
+| Editing | Shot lengths, where cuts land, joins, the shape `corte rhythm` shows | Always past the rough cut |
 | Animation | Anticipation, weight, timing, holds, arcs; poses at full size (`corte frame --focus`) | Characters or objects that act |
 | Cinematography | Framing, lens, camera moves, light, depth, where the eye goes | Space, 3D, staged scenes |
 | Art direction | Palette, type, texture, consistency with `plan/look.md` | Every film at the fine cut |
