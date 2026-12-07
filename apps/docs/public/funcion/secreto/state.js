@@ -1,0 +1,74 @@
+// How far the visitor went down the secret path, kept in local storage so every page of the site
+// and the terminal under it (/funcion/under/) read and raise the same thing.
+//
+// level 0    the home, as it is
+// level 1–4  how many of the four pokes were found (POKES); each one leaves Clac a little more loose
+//            on the site (site-infect.js)
+// level 5    Clac cut the site, and it was spliced back: it's signed "Projectionist: you"
+
+const KEY = "corte-secreto"
+
+const blank = () => ({ level: 0, found: [], visits: 0, since: Date.now() })
+
+/**
+ * The pokes on the real site (site-pokes.js), found in any order: the top bar's logo tapped three
+ * times, the hero's Clac tapped three times, the moth on the cartoon, the footer's seal tapped three
+ * times. Each one found raises the level by one; all four, and Clac cuts the site.
+ */
+export const POKES = ["logo", "hero", "moth", "seal"]
+
+/** The visitor's state, as stored, or a blank one. */
+export const read = () => {
+  try {
+    const raw = JSON.parse(localStorage.getItem(KEY) ?? "null")
+    if (raw && typeof raw.level === "number") return { ...blank(), ...raw }
+  } catch {
+    // Unreadable, or storage blocked: start blank.
+  }
+  return blank()
+}
+
+const write = (state) => {
+  localStorage.setItem(KEY, JSON.stringify(state))
+  window.dispatchEvent(new CustomEvent("corte-secreto", { detail: state }))
+  return state
+}
+
+/** Raises the level to at least `level`; never lowers it. */
+export const raise = (level) => {
+  const state = read()
+  return state.level >= level ? state : write({ ...state, level })
+}
+
+/** Keeps a poke found, and raises the level to how many are found; never lowers it. */
+export const find = (poke) => {
+  const state = read()
+  const found = Array.isArray(state.found) ? state.found : []
+  if (found.includes(poke)) return state
+  const next = [...found, poke]
+  return write({ ...state, found: next, level: Math.max(state.level, next.length) })
+}
+
+/** Whether `poke` has been found. */
+export const hasFound = (poke, state = read()) => Array.isArray(state.found) && state.found.includes(poke)
+
+/** Counts a visit to the real site (once per tab session). */
+export const visit = () => {
+  if (sessionStorage.getItem(KEY)) return read()
+  sessionStorage.setItem(KEY, "1")
+  const state = read()
+  return write({ ...state, visits: state.visits + 1 })
+}
+
+/** Forgets everything: the "uncut" link. */
+export const reset = () => {
+  localStorage.removeItem(KEY)
+  sessionStorage.removeItem(KEY)
+  return write(blank())
+}
+
+/** Where each door leads, so every page links the same ones. */
+export const doors = { home: "/", terminal: "/funcion/under/", cut: "/?corte=cut" }
+
+// For poking at it from the console while building: `secreto.read()`, `secreto.raise(3)`.
+window.secreto = { read, raise, reset, doors, find, hasFound, POKES }

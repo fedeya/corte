@@ -1,0 +1,259 @@
+/* The site layer of the secret path: what site.js draws over the real site. */
+
+#secreto-page > *,
+#secreto-screen > * {
+  position: absolute;
+  left: 0;
+  top: 0;
+  will-change: transform;
+}
+#secreto-page [hidden],
+#secreto-screen [hidden] {
+  display: none !important;
+}
+
+/* 1: the eyes, drawn over the mark's own. */
+.secreto-eyes {
+  overflow: visible;
+}
+
+/* The moth door: a print's burned-in timecode, and a moth in the beam. */
+.secreto-timecode {
+  font:
+    600 12px/1 ui-monospace,
+    "SF Mono",
+    Menlo,
+    monospace;
+  letter-spacing: 0.22em;
+  color: #ece6d6;
+  padding: 3px 6px 3px 7px;
+  background: rgba(10, 9, 8, 0.38);
+  text-shadow: 0 0 2px rgba(255, 238, 200, 0.5);
+  filter: blur(0.25px);
+}
+.secreto-moth {
+  /* The hand needn't land on the moth: anywhere near it catches it. */
+  width: 96px;
+  height: 96px;
+  border-radius: 50%;
+  padding: 0;
+  margin: 0;
+  border: 0;
+  background: none;
+  display: grid;
+  place-items: center;
+  pointer-events: auto;
+  cursor: pointer;
+  -webkit-tap-highlight-color: transparent;
+}
+.secreto-moth:focus {
+  outline: none;
+}
+.secreto-moth-body {
+  width: 38px;
+  height: 35px;
+  display: block;
+  filter: drop-shadow(0 0 3px rgba(255, 244, 214, 0.55));
+}
+.secreto-moth-shadow {
+  width: 100px;
+  height: 90px;
+  opacity: 0.18;
+  filter: brightness(0) blur(3px);
+}
+.secreto-wings {
+  transform-origin: 0 0;
+  transform-box: view-box;
+  animation: secreto-flap 0.085s ease-in-out infinite alternate;
+}
+@keyframes secreto-flap {
+  from {
+    transform: scaleX(1);
+  }
+  to {
+    transform: scaleX(0.2) scaleY(0.92);
+  }
+}
+
+/* The burn, then white. */
+.secreto-white {
+  position: fixed;
+  inset: 0;
+  background: #fffdf4;
+  opacity: 0;
+  z-index: 2147483001;
+  pointer-events: none;
+}
+
+/* The pokes: a blink, the hero's flinch and dark face, the lights, the splice to the title. */
+.secreto-lid {
+  z-index: 2147480002;
+  background: #141311;
+  border-radius: 45%;
+  pointer-events: none;
+  transform: scaleY(0);
+}
+.secreto-flinch,
+.secreto-darkface {
+  z-index: 2147479000;
+  pointer-events: none;
+}
+.secreto-dark {
+  position: fixed;
+  inset: 0;
+  background: #0b0a09;
+  opacity: 0;
+  z-index: 2147482000;
+  pointer-events: none;
+}
+.secreto-splice {
+  position: fixed;
+  inset: 0;
+  background: #fffdf4;
+  opacity: 0;
+  z-index: 2147482000;
+  pointer-events: none;
+}
+.secreto-jumper,
+.secreto-falling {
+  pointer-events: none;
+  z-index: 2147480001;
+}
+.secreto-falling {
+  will-change: transform;
+}
+.secreto-scar {
+  pointer-events: none;
+}
+
+/* The title being crossed out and lettered over, while you watch. */
+.secreto-writing .secreto-strike path {
+  stroke-dasharray: 100;
+  stroke-dashoffset: 100;
+  animation: secreto-stroke 0.28s ease-out 0.35s forwards;
+}
+.secreto-writing .secreto-strike path + path {
+  animation-delay: 0.62s;
+}
+.secreto-writing .secreto-cut {
+  clip-path: inset(0 100% 0 0);
+  animation: secreto-letter 0.5s ease-out 0.95s forwards;
+}
+@keyframes secreto-stroke {
+  to {
+    stroke-dashoffset: 0;
+  }
+}
+@keyframes secreto-letter {
+  to {
+    clip-path: inset(0 0 0 0);
+  }
+}
+
+/* 2: the tiny Clac. */
+.secreto-tiny {
+  filter: drop-shadow(0 1px 0 rgba(20, 19, 17, 0.15));
+}
+.secreto-tiny .secreto-leg-a,
+.secreto-tiny .secreto-leg-b {
+  transform-box: fill-box;
+  transform-origin: 50% 0;
+  animation: secreto-swing 1.3s ease-in-out infinite alternate;
+}
+.secreto-tiny .secreto-leg-b {
+  animation-delay: -0.65s;
+}
+@keyframes secreto-swing {
+  from {
+    transform: rotate(-12deg);
+  }
+  to {
+    transform: rotate(14deg);
+  }
+}
+
+/* 3: the links he cut, fallen to the bottom of the page. */
+.secreto-floor {
+  position: relative;
+  height: 96px;
+  margin: 0 var(--gutter, 24px);
+  border-top: 1px dashed color-mix(in srgb, currentColor 22%, transparent);
+  color: rgb(109, 106, 100);
+}
+.secreto-fallen {
+  position: absolute;
+  left: var(--x);
+  bottom: calc(14px + var(--y));
+  transform: rotate(var(--turn));
+  transform-origin: 50% 100%;
+  font-family: var(--mono, ui-monospace, monospace);
+  font-size: 13px;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: inherit;
+  text-decoration: none;
+  white-space: nowrap;
+  padding: 4px 8px;
+  border: 1px solid color-mix(in srgb, currentColor 30%, transparent);
+  border-radius: 6px;
+  background: var(--bg, #f4f1ea);
+}
+.secreto-fallen:hover {
+  color: #141311;
+}
+
+/* 4: the title's last word, crossed out, and "cut" lettered over it. */
+.secreto-reletter {
+  pointer-events: none;
+}
+.secreto-strike {
+  position: absolute;
+  left: -4%;
+  top: 0;
+  width: 108%;
+  height: 100%;
+  overflow: visible;
+}
+.secreto-strike path {
+  fill: none;
+  stroke: #141311;
+  stroke-width: calc(var(--h) * 0.075);
+  stroke-linecap: round;
+  vector-effect: non-scaling-stroke;
+  opacity: 0.9;
+}
+.secreto-cut {
+  position: absolute;
+  left: 50%;
+  bottom: calc(100% - var(--h) * 0.18);
+  height: calc(var(--h) * 0.78);
+  transform: translateX(-46%) rotate(-5deg);
+  opacity: 0.94;
+}
+.secreto-beside .secreto-cut {
+  left: calc(100% + var(--h) * 0.35);
+  bottom: 6%;
+  height: calc(var(--h) * 0.72);
+  transform: rotate(-6deg);
+}
+
+/* 5: signed. */
+.secreto-signed {
+  margin: -18px var(--gutter, 24px) 0;
+  padding: 0 0 28px;
+  font-family: var(--mono, ui-monospace, monospace);
+  font-size: 13px;
+  color: rgb(109, 106, 100);
+}
+.secreto-signed button {
+  font: inherit;
+  color: inherit;
+  background: none;
+  border: 0;
+  padding: 0;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+  text-decoration-color: color-mix(in srgb, currentColor 35%, transparent);
+  cursor: pointer;
+  opacity: 0.7;
+}

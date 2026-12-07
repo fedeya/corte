@@ -64,9 +64,10 @@ const longest = 4
  * The mix. The effects come off the reel as corte mixed them, under where a band would be, so the
  * page lifts them (`lift`, 6 dB), and the band steps back while one plays (`duck`, 12 dB), as a
  * mixer rides a music bed under a line: each gag lands over the band, not in it. A limiter on the
- * whole keeps the lift from clipping.
+ * whole keeps the lift from clipping. The band sits well under the gags (`band`, about 6 dB down;
+ * its other face, `dark`, as loud), and lower still while the reader is away from the reel (`away`).
  */
-const mix = { lift: 2, duck: 0.25, attack: 0.015, release: 0.25 } as const
+const mix = { lift: 2, duck: 0.25, attack: 0.015, release: 0.25, band: 0.5, dark: 0.55, away: 0.14 } as const
 
 /** The reel's length in seconds. */
 export const lengthOf = (parts: ReadonlyArray<Part>) => parts.reduce((sum, part) => sum + part.seconds, 0)
@@ -368,7 +369,7 @@ export const makeProjector = (
     limiter.connect(audio.destination)
     master = gain(limiter, 0)
     bed = gain(master, 1)
-    band = gain(bed, 0.8)
+    band = gain(bed, mix.band)
     darkBand = gain(bed, 0)
     effects = gain(master, mix.lift)
     clatter = gain(master, 0)
@@ -414,11 +415,13 @@ export const makeProjector = (
     const inside = (list: ReadonlyArray<readonly [number, number]>) => list.some(([from, to]) => at >= from && at < to)
     const next = away ? "away" : inside(silences) ? "silent" : inside(darks) ? "dark" : "open"
     if (next === mood || band === undefined || darkBand === undefined) return
+    const was = mood
     mood = next
     const now = audio.currentTime
-    const time = next === "silent" ? 0.004 : next === "away" ? 0.4 : 0.04
-    band.gain.setTargetAtTime(next === "open" ? 0.8 : next === "away" ? 0.22 : 0, now, time)
-    darkBand.gain.setTargetAtTime(next === "dark" ? 0.9 : 0, now, time)
+    // The cut to silence is a cut; the other face's music creeps in and out, never jumps.
+    const time = next === "silent" ? 0.004 : next === "away" ? 0.4 : next === "dark" || was === "dark" ? 0.25 : 0.04
+    band.gain.setTargetAtTime(next === "open" ? mix.band : next === "away" ? mix.away : 0, now, time)
+    darkBand.gain.setTargetAtTime(next === "dark" ? mix.dark : 0, now, time)
   }
 
   /**

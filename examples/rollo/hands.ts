@@ -2,7 +2,7 @@ import { Assets, type Video } from "corte-video"
 
 // The gloves, traced: each drawing of the hand model sheet (assets/ref/gloves.png), cut out and traced with vtracer into assets/gloves. A pose names one; a hand draws it at its wrist.
 
-export const gloveNames = ["open", "back", "fist", "wave"] as const
+export const gloveNames = ["open", "back", "fist", "wave", "down"] as const
 export type GloveName = (typeof gloveNames)[number]
 
 /** Each glove's drawing, as a declared image. */
@@ -38,6 +38,8 @@ const wrists: Record<GloveName, readonly [number, number, number, Side]> = {
   back: [-0.02, 0.38, 0, "left"],
   fist: [-0.05, 0.37, 0, "left"],
   wave: [-0.1, 0.33, 0, "right"],
+  // The back of a hand reaching down from above, its fingers hanging: the cuff on top.
+  down: [0.01, -0.4, 180, "right"],
 }
 
 /**

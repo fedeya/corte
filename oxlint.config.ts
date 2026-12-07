@@ -123,6 +123,12 @@ export default defineConfig({
       rules: { "eslint/no-console": "off" },
     },
     {
+      // The site's secret path: Clac talks to whoever opens the browser's console, so its lines are
+      // logged on purpose.
+      files: ["apps/docs/public/funcion/secreto/**"],
+      rules: { "eslint/no-console": "off" },
+    },
+    {
       // The rule doesn't read types, so it takes a pixel source's Drawer.fill(canvas, params) for
       // Array#fill with a shared object; these files call only that fill.
       files: ["packages/core/src/render/svg.ts", "tests/**"],

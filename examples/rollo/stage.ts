@@ -102,6 +102,7 @@ const crowns: Partial<Record<KeyName, readonly [x: number, y: number, tilt: numb
   "clac-dark": [0.04, 0.955, 6, 0.34],
   "clac-lunge": [0.03, 0.905, -2, 0.35],
   "clac-scheme": [0.08, 0.952, -18, 0.26],
+  "clac-joy": [0.04, 0.86, -30, 0.22],
 }
 
 /** A key drawing of Clac wearing the director's beret, `squash`ed from its feet. */
@@ -122,6 +123,44 @@ export const Crowned = (
       Key(h, name, 0, 0, tall),
       ...(crown === undefined ? [] : [Beret(h, crown[0] * tall, -crown[1] * tall, crown[2], crown[3] * tall)]),
     )
+}
+
+/**
+ * Where the idle pose's eyes are, in its drawing's pixels with the drawing 1024 high: each white's
+ * middle and its radii, a little inside its ink, and where its pupil is as drawn (to its side, our
+ * right), with its radii.
+ */
+const idleEyes = [
+  { white: [435, 231, 50, 63], pupil: [460, 235, 23, 50] },
+  { white: [608, 231, 49, 63], pupil: [630, 235, 23, 50] },
+] as const
+const ellipse = (cx: number, cy: number, rx: number, ry: number) =>
+  `M ${cx - rx} ${cy} a ${rx} ${ry} 0 1 0 ${2 * rx} 0 a ${rx} ${ry} 0 1 0 ${-2 * rx} 0 Z`
+
+/**
+ * The idle pose's eyes, drawn again over it so they can move: `look` 0 is at us, each pupil in the
+ * middle of its white; 1 is to its side, our right, as the drawing has them. Children for a pose's
+ * own frame, its foot at (0, 0) and `tall` high: put them in Crowned's group, or one placed and
+ * squashed as it is.
+ */
+export const IdleEyes = (h: Video.H, tall: number, look: number) => {
+  const s = tall / 1024
+  const x = (px: number) => (px - 512) * s
+  const y = (py: number) => (py - 1024) * s
+  return idleEyes.map(({ white, pupil }) => {
+    const [wx, wy, wrx, wry] = white
+    const [px, py, prx, pry] = pupil
+    const cx = x(wx + (px - wx) * look)
+    const cy = y(py)
+    // The pie cut: a wedge of white into the pupil from its inner side.
+    const cut = `M ${cx - prx * s} ${cy - 20 * s} L ${cx - s} ${cy} L ${cx - prx * s} ${cy + 20 * s} Z`
+    return h.group.style({ clip: { d: ellipse(x(wx), y(wy), wrx * s, wry * s) } }).children(
+      // The pupil as drawn, painted out.
+      h.path.d(ellipse(x(px), y(py), (prx + 5) * s, (pry + 6) * s)).style({ fill: color.paper }),
+      h.path.d(ellipse(cx, cy, prx * s, pry * s)).style({ fill: color.ink }),
+      h.path.d(cut).style({ fill: color.paper }),
+    )
+  })
 }
 
 /** The director's beret, `size` wide, sitting on (`x`, `y`), tilted by `tilt` degrees. */

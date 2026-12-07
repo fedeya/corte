@@ -2,10 +2,12 @@
 // General SoundFont (MIT), through FluidSynth, then FFmpeg's narrow band, as a 1928 optical track.
 //
 //   bun examples/rollo/scripts/band.ts <the docs app>
+//   ONLY=stab,pluck bun examples/rollo/scripts/band.ts <the docs app>
 //
 // Writes the home page's two band loops, Clac's theme and its other face, to <docs>/public/rollo,
 // and the foley the films play to examples/rollo/assets/foley. Needs `fluidsynth` and `ffmpeg`, and
-// the SoundFont at $SOUNDFONT or in corte's cache.
+// the SoundFont at $SOUNDFONT or in corte's cache. ONLY names the loops and sounds to make again
+// (`chuckle` for the three laughs), and leaves the rest as they are.
 import { spawnSync } from "node:child_process"
 import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs"
 import { homedir, tmpdir } from "node:os"
@@ -17,6 +19,9 @@ const soundFont = process.env.SOUNDFONT ?? join(homedir(), ".cache/corte/sounds/
 const foley = join(import.meta.dirname, "../assets/foley")
 const work = mkdtempSync(join(tmpdir(), "rollo-band-"))
 mkdirSync(foley, { recursive: true })
+const only = process.env.ONLY?.split(",")
+/** Whether to make `name` this time. */
+const wanted = (name: string) => only === undefined || only.includes(name)
 
 // --- MIDI -----------------------------------------------------------------------------------------
 
@@ -457,6 +462,7 @@ const dark = (): Score => {
  * cut out with half a second either side, the page looping the middle (src/rollo/cinema.ts).
  */
 const bandLoop = (name: string, score: () => Score, loudness: number, room: Room, chain: string) => {
+  if (!wanted(name)) return
   const wav = render(name, repeated(score(), 3), room)
   const pad = 0.5
   const out = join(docs, "public/rollo", `${name}.mp3`)
@@ -503,6 +509,7 @@ bandLoop("clac-dark", dark, -22, "hall", open)
 
 /** A sound for the films, as a score of its own, written to assets/foley/<name>.flac. */
 const sound = (name: string, score: Score, peak = -3, room: Room = "dry", chain = optical) => {
+  if (!wanted(name)) return
   const wav = render(`foley-${name}`, score, room)
   const out = join(foley, `${name}.flac`)
   run([
@@ -606,7 +613,8 @@ sound(
 )
 
 // The other face: the organ, every stop out, on a cluster at the bottom of the pedals, a tam-tam
-// and the bass drum under it, hanging in the hall.
+// and the bass drum under it, hanging in the hall. It comes in over 50 ms rather than at once, and
+// without the rumble under 45 Hz that only beats in the ear: the fright, not the headache.
 sound(
   "stab",
   {
@@ -622,14 +630,14 @@ sound(
   },
   -2,
   "hall",
-  open,
+  "highpass=f=45,lowpass=f=11000,afade=t=in:st=0:d=0.05",
 )
 
 /**
  * Clac's laugh, said (scripts/Laugh.ts): a snicker, a chuckle and the whole thing, each taken lower
  * and slower than the one before, and hung in the hall.
  */
-{
+if (wanted("chuckle")) {
   const said = join(work, "laugh.mp4")
   const cli = join(import.meta.dirname, "../../../packages/cli/src/cli.ts")
   run(["bun", cli, "render", join(import.meta.dirname, "Laugh.ts"), "--output", said])
@@ -726,26 +734,26 @@ sound("opera", {
   tail: 0.6,
 })
 
-// Shave and a haircut… two bits: the band's sign-off, brass over the snare.
-const sign: ReadonlyArray<readonly [number, number, number]> = [
-  [0, 0.9, 65],
-  [1, 0.45, 60],
-  [1.5, 0.45, 60],
-  [2, 0.9, 62],
-  [3, 0.9, 60],
-  [5, 0.9, 64],
-  [6, 1.6, 65],
-]
-sound("two-bits", {
-  tempo: 150,
-  programs: { 0: 56, 1: 57, 2: 58 },
-  notes: [
-    ...sign.map(([at, length, key]) => ({ at, length, key: key + 12, velocity: 0.95, channel: 0 })),
-    ...sign.map(([at, length, key]) => ({ at, length, key, velocity: 0.8, channel: 1 })),
-    { at: 5, length: 0.9, key: 36, velocity: 0.9, channel: 2 },
-    { at: 6, length: 1.6, key: 29, velocity: 1, channel: 2 },
-    ...[5, 6].map((at) => hit(38, 1, at)),
-    hit(49, 0.9, 6),
-  ],
-  tail: 1.5,
-})
+// The sign-off, from the bite under "THAT'S A CUT.": Clac's motif alone on the other face's music box,
+// a hair flat, slowing, the last note left ringing.
+sound(
+  "music-box",
+  {
+    tempo: 96,
+    programs: { 0: 10 },
+    notes: [
+      [0, 72],
+      [0.55, 69],
+      [1.15, 65],
+      [1.8, 69],
+      [2.6, 72],
+      [3.6, 73],
+      [4.8, 74],
+    ].map(([at, key]) => ({ at: at ?? 0, length: 1.2, key: key ?? 72, velocity: 0.55, channel: 0 })),
+    controls: [{ at: 0, channel: 0, bend: -0.06 }],
+    tail: 3,
+  },
+  -5,
+  "hall",
+  open,
+)
