@@ -1,0 +1,172 @@
+//! What a frame says, in JSON: the camera, the sun and the lights, the sky, and the looks.
+//!
+//! TypeScript writes it to the types `typescript.rs` makes from these, and a setting this doesn't
+//! know fails the frame rather than being dropped.
+
+use serde::Deserialize;
+
+pub(crate) type Vec3 = [f32; 3];
+pub(crate) type Matrix = [f32; 16];
+
+#[derive(Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[serde(deny_unknown_fields)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct World {
+    pub(crate) antialias: bool,
+    pub(crate) view_proj: Matrix,
+    pub(crate) view: Matrix,
+    pub(crate) eye: Vec3,
+    pub(crate) right: Vec3,
+    pub(crate) up: Vec3,
+    pub(crate) forward: Vec3,
+    /// How view space projects: x scale, y scale, and 1 for perspective.
+    pub(crate) projection: Vec3,
+    pub(crate) light: Light,
+    pub(crate) shadow: Option<Shadow>,
+    pub(crate) lights: Vec<Lamp>,
+    pub(crate) sky: Option<Sky>,
+    pub(crate) picture: Option<PictureSky>,
+    pub(crate) fog: Option<Fog>,
+    pub(crate) occlusion: Option<Occlusion>,
+    pub(crate) focus: Option<Focus>,
+    pub(crate) background: Option<Vec3>,
+    pub(crate) bloom: Option<Bloom>,
+    pub(crate) outline: Option<Outline>,
+    pub(crate) rays: Option<Rays>,
+    /// The curve light goes through on its way to the picture: 0 none, 1 AgX, 2 Khronos PBR Neutral.
+    pub(crate) tone: f32,
+    /// Stops the light is brightened by before the curve: 1 doubles it.
+    pub(crate) exposure: f32,
+}
+
+#[derive(Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[serde(deny_unknown_fields)]
+pub(crate) struct Light {
+    pub(crate) toward: Vec3,
+    pub(crate) ambient: f32,
+    pub(crate) sun: Vec3,
+    pub(crate) sky: Vec3,
+    pub(crate) ground: Vec3,
+}
+
+#[derive(Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[serde(deny_unknown_fields)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct Shadow {
+    pub(crate) view_proj: Matrix,
+    pub(crate) texel: f32,
+    pub(crate) radius: f32,
+    pub(crate) size: u32,
+    pub(crate) depth: f32,
+}
+
+#[derive(Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[serde(deny_unknown_fields)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct Lamp {
+    pub(crate) spot: bool,
+    pub(crate) position: Vec3,
+    pub(crate) direction: Vec3,
+    pub(crate) color: Vec3,
+    pub(crate) range: f32,
+    pub(crate) cos_outer: f32,
+    pub(crate) cos_inner: f32,
+    pub(crate) shadow: Option<Matrix>,
+}
+
+#[derive(Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[serde(deny_unknown_fields)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct Sky {
+    pub(crate) zenith: Vec3,
+    pub(crate) horizon: Vec3,
+    pub(crate) below: Vec3,
+    pub(crate) sun_radius: f32,
+    pub(crate) glow: f32,
+    /// Drawn where nothing covers; otherwise it only lights things.
+    pub(crate) shown: bool,
+}
+
+/// A sky from one of the stage's pictures.
+#[derive(Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[serde(deny_unknown_fields)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct PictureSky {
+    /// Which of the stage's skies, in the order they were added.
+    pub(crate) index: u32,
+    /// How bright its light is: 1 as the picture holds it.
+    pub(crate) strength: f32,
+    /// Turns a direction of the world into one of the picture: three rows.
+    pub(crate) turn: [f32; 9],
+    /// The angle a pixel of the frame covers at its middle, in radians: the picture is drawn from
+    /// the level whose texels are as wide, so it doesn't shimmer when it's drawn smaller.
+    pub(crate) pixel: f32,
+    /// How blurred it's drawn, from 0 to 1.
+    pub(crate) blur: f32,
+    pub(crate) shown: bool,
+}
+
+#[derive(Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[serde(deny_unknown_fields)]
+pub(crate) struct Fog {
+    pub(crate) color: Vec3,
+    pub(crate) near: f32,
+    pub(crate) far: f32,
+    pub(crate) base: f32,
+    pub(crate) falloff: f32,
+}
+
+#[derive(Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[serde(deny_unknown_fields)]
+pub(crate) struct Occlusion {
+    pub(crate) radius: f32,
+    pub(crate) strength: f32,
+}
+
+#[derive(Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[serde(deny_unknown_fields)]
+pub(crate) struct Focus {
+    pub(crate) distance: f32,
+    /// In pixels of the picture: the blur of what's infinitely far, and the widest any gets.
+    pub(crate) blur: f32,
+    pub(crate) widest: f32,
+}
+
+#[derive(Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[serde(deny_unknown_fields)]
+pub(crate) struct Bloom {
+    pub(crate) strength: f32,
+    pub(crate) threshold: f32,
+    /// In pixels of the picture.
+    pub(crate) radius: f32,
+}
+
+#[derive(Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[serde(deny_unknown_fields)]
+pub(crate) struct Outline {
+    pub(crate) color: Vec3,
+    pub(crate) width: f32,
+    pub(crate) depth: f32,
+    pub(crate) normal: f32,
+}
+
+#[derive(Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[serde(deny_unknown_fields)]
+pub(crate) struct Rays {
+    pub(crate) strength: f32,
+    pub(crate) decay: f32,
+    pub(crate) sun: [f32; 2],
+    pub(crate) visible: bool,
+}

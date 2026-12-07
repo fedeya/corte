@@ -25,7 +25,7 @@ fn fs_focus(@builtin(position) position: vec4<f32>) -> @location(0) vec4<f32> {
     let k = sqrt((f32(index) + 0.5) / f32(count));
     let around = f32(index) * 2.39996 + angle;
     let offset = vec2<f32>(cos(around), sin(around)) * k * radius;
-    let at = clamp(pixel + vec2<i32>(round(offset)), vec2<i32>(0), vec2<i32>(frame.size.xy) - vec2<i32>(1));
+    let at = clamp(pixel + vec2<i32>(round(offset)), vec2<i32>(0), vec2<i32>(frame.size) - vec2<i32>(1));
     let apart = k * radius;
     let there_covered = textureLoad(normal_map, at, 0).w > 0.5;
     let there_z = select(1e30, textureLoad(depth_map, at, 0).r, there_covered);

@@ -1,0 +1,226 @@
+//! The GPU, made once a process and shared by every stage: the device, the layouts of what the
+//! shaders bind that the passes share, the samplers, and the passes, each with its pipelines.
+
+use std::sync::{Arc, OnceLock};
+
+use napi::bindgen_prelude::Result;
+
+use crate::failure;
+use crate::frame::Passes;
+use crate::sky;
+use crate::store::{Holds, SkyResources, material, upload_texture};
+use crate::targets::Pool;
+
+pub(crate) const COLOR: wgpu::TextureFormat = wgpu::TextureFormat::Rgba16Float;
+pub(crate) const NORMAL: wgpu::TextureFormat = wgpu::TextureFormat::Rgba16Float;
+pub(crate) const DEPTH_VIEW: wgpu::TextureFormat = wgpu::TextureFormat::R32Float;
+pub(crate) const DEPTH: wgpu::TextureFormat = wgpu::TextureFormat::Depth32Float;
+pub(crate) const SINGLE: wgpu::TextureFormat = wgpu::TextureFormat::R16Float;
+pub(crate) const OUT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8Unorm;
+pub(crate) const SPOT_SIZE: u32 = 2048;
+/// Where the sky's four bindings start in the frame's group, after the frame's own.
+pub(crate) const FRAME_SKY: u32 = 7;
+/// Samples a pixel where a world asks for smooth edges: each pixel is lit once, and its edges are
+/// covered by four samples, as wgpu draws on every GPU.
+pub(crate) const MSAA: u32 = 4;
+
+/// The layouts of what the shaders bind that more than one pass, or a stage, binds by.
+pub(crate) struct Layouts {
+    /// A view of a world: the frame's uniform, the shadow maps, the lamps, the joints and the sky.
+    pub(crate) frame: wgpu::BindGroupLayout,
+    /// A shadow map's: the matrix it's seen through, and the joints.
+    pub(crate) cast: wgpu::BindGroupLayout,
+    /// A texture and how it's sampled.
+    pub(crate) material: wgpu::BindGroupLayout,
+    /// A sky from a picture: its reflected levels, the picture, how they're sampled, and its light
+    /// from everywhere as harmonics.
+    pub(crate) sky: wgpu::BindGroupLayout,
+    /// The passes over the whole picture, by how many textures they read whole.
+    pub(crate) post: Vec<wgpu::BindGroupLayout>,
+}
+
+pub(crate) struct Gpu {
+    pub(crate) device: wgpu::Device,
+    pub(crate) queue: wgpu::Queue,
+    pub(crate) adapter: String,
+    pub(crate) layouts: Layouts,
+    pub(crate) passes: Passes,
+    pub(crate) sky_sampler: wgpu::Sampler,
+    /// What a world without a picture sky binds there.
+    pub(crate) no_sky: SkyResources,
+    pub(crate) smooth_sampler: wgpu::Sampler,
+    pub(crate) pixelated_sampler: wgpu::Sampler,
+    pub(crate) shadow_sampler: wgpu::Sampler,
+    pub(crate) white: wgpu::BindGroup,
+    /// The sets of targets frames draw on, each frame on one of its own, so one frame's textures go
+    /// up and another's pixels come back while the GPU draws a third.
+    pub(crate) targets: Pool,
+}
+
+static GPU: OnceLock<std::result::Result<Gpu, String>> = OnceLock::new();
+
+pub(crate) fn gpu() -> Result<&'static Gpu> {
+    GPU.get_or_init(|| pollster::block_on(Gpu::new())).as_ref().map_err(failure)
+}
+
+/// What every pass shares and the sky's functions, the sky's bindings where each pipeline has room
+/// for them: after the frame's own in the scene, in a group of their own after a composite's
+/// textures. Passes that never read the sky leave them unbound.
+pub(crate) fn common(group: u32, first: u32) -> String {
+    let mut sky = include_str!("sky.wgsl").replace("SKY_GROUP", &group.to_string());
+    for index in 0..4 {
+        sky = sky.replace(&format!("SKY_BINDING_{index}"), &(first + index).to_string());
+    }
+    format!("{}\n{sky}", include_str!("common.wgsl"))
+}
+
+fn entry(binding: u32, visibility: wgpu::ShaderStages, ty: wgpu::BindingType) -> wgpu::BindGroupLayoutEntry {
+    wgpu::BindGroupLayoutEntry { binding, visibility, ty, count: None }
+}
+
+fn uniform_entry(binding: u32, visibility: wgpu::ShaderStages) -> wgpu::BindGroupLayoutEntry {
+    entry(binding, visibility, wgpu::BindingType::Buffer { ty: wgpu::BufferBindingType::Uniform, has_dynamic_offset: false, min_binding_size: None })
+}
+
+fn storage_entry(binding: u32, visibility: wgpu::ShaderStages) -> wgpu::BindGroupLayoutEntry {
+    entry(binding, visibility, wgpu::BindingType::Buffer { ty: wgpu::BufferBindingType::Storage { read_only: true }, has_dynamic_offset: false, min_binding_size: None })
+}
+
+fn texture_entry(binding: u32, sample_type: wgpu::TextureSampleType, view_dimension: wgpu::TextureViewDimension) -> wgpu::BindGroupLayoutEntry {
+    entry(binding, wgpu::ShaderStages::FRAGMENT, wgpu::BindingType::Texture { sample_type, view_dimension, multisampled: false })
+}
+
+/// A pass over the whole picture's layout: the frame's uniform, then its textures, read whole, or
+/// sample by sample where `multisampled`.
+pub(crate) fn sampled_layout(device: &wgpu::Device, multisampled: &[bool]) -> wgpu::BindGroupLayout {
+    let mut entries = vec![uniform_entry(0, wgpu::ShaderStages::FRAGMENT)];
+    for (index, multisampled) in multisampled.iter().enumerate() {
+        entries.push(entry(
+            index as u32 + 1,
+            wgpu::ShaderStages::FRAGMENT,
+            wgpu::BindingType::Texture {
+                sample_type: wgpu::TextureSampleType::Float { filterable: false },
+                view_dimension: wgpu::TextureViewDimension::D2,
+                multisampled: *multisampled,
+            },
+        ));
+    }
+    device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor { label: Some("post"), entries: &entries })
+}
+
+impl Layouts {
+    fn new(device: &wgpu::Device) -> Self {
+        let both = wgpu::ShaderStages::VERTEX_FRAGMENT;
+        let fragment = wgpu::ShaderStages::FRAGMENT;
+        // A sky's reflected levels, its picture, how they're sampled, and its harmonics, from `first` on.
+        let filtered = wgpu::TextureSampleType::Float { filterable: true };
+        let sky_entries = |first: u32| {
+            [
+                texture_entry(first, filtered, wgpu::TextureViewDimension::D2),
+                texture_entry(first + 1, filtered, wgpu::TextureViewDimension::D2),
+                entry(first + 2, fragment, wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering)),
+                uniform_entry(first + 3, fragment),
+            ]
+        };
+        let mut frame_entries = vec![
+            uniform_entry(0, both),
+            texture_entry(1, wgpu::TextureSampleType::Depth, wgpu::TextureViewDimension::D2),
+            entry(2, fragment, wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Comparison)),
+            storage_entry(3, fragment),
+            texture_entry(4, wgpu::TextureSampleType::Depth, wgpu::TextureViewDimension::D2Array),
+            storage_entry(5, fragment),
+            storage_entry(6, wgpu::ShaderStages::VERTEX),
+        ];
+        frame_entries.extend(sky_entries(FRAME_SKY));
+        Layouts {
+            frame: device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor { label: Some("frame"), entries: &frame_entries }),
+            cast: device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+                label: Some("cast"),
+                entries: &[uniform_entry(0, wgpu::ShaderStages::VERTEX), storage_entry(1, wgpu::ShaderStages::VERTEX)],
+            }),
+            material: device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+                label: Some("material"),
+                entries: &[texture_entry(0, filtered, wgpu::TextureViewDimension::D2), entry(1, fragment, wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering))],
+            }),
+            sky: device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor { label: Some("sky"), entries: &sky_entries(0) }),
+            post: (0..=4).map(|textures| sampled_layout(device, &vec![false; textures])).collect(),
+        }
+    }
+}
+
+impl Gpu {
+    async fn new() -> std::result::Result<Self, String> {
+        let instance = wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle());
+        let adapter = instance
+            .request_adapter(&wgpu::RequestAdapterOptions { power_preference: wgpu::PowerPreference::HighPerformance, ..Default::default() })
+            .await
+            .map_err(|error| {
+                format!("No GPU to draw 3D on ({error}). On Linux without one, a Vulkan driver such as Mesa's lavapipe draws on the CPU.")
+            })?;
+        let info = adapter.get_info();
+        let (device, queue) = adapter
+            .request_device(&wgpu::DeviceDescriptor {
+                label: Some("corte space"),
+                required_features: wgpu::Features::empty(),
+                required_limits: wgpu::Limits { max_texture_dimension_2d: 8192, ..wgpu::Limits::default() }.using_resolution(adapter.limits()),
+                ..Default::default()
+            })
+            .await
+            .map_err(|error| format!("The GPU {} won't draw: {error}", info.name))?;
+        // Errors outside a frame's scope are reported, not fatal: a frame's own fail it.
+        device.on_uncaptured_error(Arc::new(|error| eprintln!("corte space: {error}")));
+
+        let layouts = Layouts::new(&device);
+        let passes = Passes::new(&device, &layouts);
+        let sampler = |mag: wgpu::FilterMode, anisotropy: u16| {
+            device.create_sampler(&wgpu::SamplerDescriptor {
+                label: Some("material"),
+                address_mode_u: wgpu::AddressMode::Repeat,
+                address_mode_v: wgpu::AddressMode::Repeat,
+                address_mode_w: wgpu::AddressMode::Repeat,
+                mag_filter: mag,
+                min_filter: wgpu::FilterMode::Linear,
+                mipmap_filter: wgpu::MipmapFilterMode::Linear,
+                anisotropy_clamp: anisotropy,
+                ..Default::default()
+            })
+        };
+        let smooth_sampler = sampler(wgpu::FilterMode::Linear, 8);
+        let pixelated_sampler = sampler(wgpu::FilterMode::Nearest, 1);
+        let shadow_sampler = device.create_sampler(&wgpu::SamplerDescriptor {
+            label: Some("shadow"),
+            mag_filter: wgpu::FilterMode::Linear,
+            min_filter: wgpu::FilterMode::Linear,
+            compare: Some(wgpu::CompareFunction::LessEqual),
+            ..Default::default()
+        });
+        let white_view = upload_texture(&device, &queue, 1, 1, &[255, 255, 255, 255], Holds::Data);
+        let white = material(&device, &layouts.material, &white_view, &smooth_sampler);
+        // Round the horizon the picture goes on; at the poles it holds.
+        let sky_sampler = device.create_sampler(&wgpu::SamplerDescriptor {
+            label: Some("sky"),
+            address_mode_u: wgpu::AddressMode::Repeat,
+            address_mode_v: wgpu::AddressMode::ClampToEdge,
+            mag_filter: wgpu::FilterMode::Linear,
+            min_filter: wgpu::FilterMode::Linear,
+            mipmap_filter: wgpu::MipmapFilterMode::Linear,
+            ..Default::default()
+        });
+        let dark = || [sky::Picture { width: 1, height: 1, rgb: vec![[0.0; 3]] }];
+        let no_sky = SkyResources::new(&device, &queue, &layouts.sky, &sky_sampler, &dark(), &dark(), &[[0.0; 4]; 9]);
+        Ok(Self {
+            adapter: format!("{} ({:?})", info.name, info.backend),
+            device,
+            queue,
+            layouts,
+            passes,
+            sky_sampler,
+            no_sky,
+            smooth_sampler,
+            pixelated_sampler,
+            shadow_sampler,
+            white,
+            targets: Pool::new(),
+        })
+    }
+}

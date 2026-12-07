@@ -20,7 +20,7 @@ fn fs_composite_sample(@builtin(position) position: vec4<f32>, @builtin(sample_i
     textureLoad(depth_map, pixel, at).r,
     textureLoad(occlusion_map, pixel, 0).r,
   );
-  if (frame.outline.w <= 0.0) {
+  if (frame.outline_width <= 0.0) {
     return image;
   }
   // The line is the pixel's, the same in each sample: averaged, it's the line over the average.

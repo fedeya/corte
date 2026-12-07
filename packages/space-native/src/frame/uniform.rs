@@ -1,0 +1,128 @@
+//! A world's settings as the shaders read them: the frame's uniform and its lamps.
+
+use bytemuck::Zeroable;
+
+use crate::layout::{FrameUniform, LampUniform};
+use crate::store::StagedSky;
+use crate::world::{Matrix, PictureSky, World};
+
+fn flag(on: bool) -> f32 {
+    if on { 1.0 } else { 0.0 }
+}
+
+/// The lamps, each with the layer of the spot shadow maps it casts into, or -1.
+pub(super) fn lamps(world: &World) -> Vec<LampUniform> {
+    let mut spot_index = 0.0;
+    world
+        .lights
+        .iter()
+        .map(|lamp| {
+            let layer = if lamp.shadow.is_some() {
+                spot_index += 1.0;
+                spot_index - 1.0
+            } else {
+                -1.0
+            };
+            LampUniform {
+                position: lamp.position,
+                spot: flag(lamp.spot),
+                direction: lamp.direction,
+                cos_outer: lamp.cos_outer,
+                color: lamp.color,
+                range: lamp.range,
+                cos_inner: lamp.cos_inner,
+                layer,
+                ..Zeroable::zeroed()
+            }
+        })
+        .collect()
+}
+
+/// The matrices of the spots that cast shadows, in the order of their layers.
+pub(super) fn shadowed_spots(world: &World) -> Vec<&Matrix> {
+    world.lights.iter().filter_map(|lamp| lamp.shadow.as_ref()).collect()
+}
+
+/// The frame's uniform for a world drawn `width` by `height`, one exposure of `exposures`, under
+/// `picture`, its sky from a picture if it has one.
+pub(super) fn frame(world: &World, picture: Option<(&PictureSky, &StagedSky)>, width: u32, height: u32, exposures: u32) -> FrameUniform {
+    // Every pass after the solid things works in the picture's pixels.
+    let samples = 1.0;
+    let shadow = world.shadow.as_ref();
+    let sky = world.sky.as_ref();
+    let fog = world.fog.as_ref();
+    let occlusion = world.occlusion.as_ref();
+    let focus = world.focus.as_ref();
+    let bloom = world.bloom.as_ref();
+    let outline = world.outline.as_ref();
+    let rays = world.rays.as_ref();
+    // 0 no sky, the light's sky and ground colors instead; 1 a drawn sky; 2 one from a picture.
+    let sky_kind = if picture.is_some() { 2.0 } else if sky.is_some() { 1.0 } else { 0.0 };
+    let shown = picture.map_or(sky.is_some_and(|sky| sky.shown), |(picture, _)| picture.shown);
+    let turn = picture.map_or([1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0], |(picture, _)| picture.turn);
+    let mut frame = FrameUniform {
+        view_proj: world.view_proj,
+        view: world.view,
+        sun_view_proj: shadow.map_or([0.0; 16], |shadow| shadow.view_proj),
+        eye: world.eye,
+        right: world.right,
+        up: world.up,
+        forward: world.forward,
+        projection: world.projection,
+        size: [width as f32, height as f32],
+        samples,
+        weight: 1.0 / exposures as f32,
+        toward: world.light.toward,
+        ambient: world.light.ambient,
+        sun: world.light.sun,
+        sun_shadows: flag(shadow.is_some()),
+        sky: world.light.sky,
+        sky_kind,
+        ground: world.light.ground,
+        sky_shown: flag(shown),
+        lights: world.lights.len() as f32,
+        shadowed_spots: shadowed_spots(world).len() as f32,
+        tone: world.tone,
+        exposure: world.exposure,
+        picture_x: [turn[0], turn[1], turn[2]],
+        picture_y: [turn[3], turn[4], turn[5]],
+        picture_z: [turn[6], turn[7], turn[8]],
+        ..Zeroable::zeroed()
+    };
+    if let Some(shadow) = shadow {
+        (frame.shadow_texel, frame.shadow_radius, frame.shadow_size, frame.shadow_depth) = (shadow.texel, shadow.radius, shadow.size as f32, shadow.depth);
+    }
+    if let Some(sky) = sky {
+        (frame.zenith, frame.sun_radius, frame.horizon, frame.sun_glow, frame.below) = (sky.zenith, sky.sun_radius, sky.horizon, sky.glow, sky.below);
+    }
+    if let Some(color) = world.background {
+        (frame.background, frame.background_on) = (color, 1.0);
+    }
+    if let Some(fog) = fog {
+        (frame.fog, frame.fog_on, frame.fog_near, frame.fog_far, frame.fog_base, frame.fog_falloff) = (fog.color, 1.0, fog.near, fog.far, fog.base, fog.falloff);
+    }
+    if let Some(occlusion) = occlusion {
+        (frame.occlusion_radius, frame.occlusion_strength, frame.occlusion_on) = (occlusion.radius, occlusion.strength, 1.0);
+    }
+    if let Some(focus) = focus {
+        (frame.focus_distance, frame.focus_blur, frame.focus_widest, frame.focus_on) = (focus.distance, focus.blur * samples, focus.widest * samples, 1.0);
+    }
+    if let Some(bloom) = bloom {
+        (frame.bloom_strength, frame.bloom_threshold, frame.bloom_radius, frame.bloom_on) = (bloom.strength, bloom.threshold, bloom.radius * samples / 4.0, 1.0);
+    }
+    if let Some(outline) = outline {
+        (frame.outline, frame.outline_width, frame.outline_depth, frame.outline_normal) = (outline.color, outline.width * samples, outline.depth, outline.normal);
+    }
+    if let Some(rays) = rays {
+        (frame.rays_strength, frame.rays_decay, frame.rays_sun, frame.rays_on, frame.rays_visible) = (rays.strength, rays.decay, rays.sun, 1.0, flag(rays.visible));
+    }
+    if let Some((picture, staged)) = picture {
+        // The level whose texels are as wide as the frame's pixels, so it doesn't shimmer.
+        let texel = std::f32::consts::TAU / staged.width as f32;
+        frame.picture_strength = picture.strength;
+        frame.picture_level = (picture.pixel / texel).log2().clamp(0.0, (staged.levels - 1) as f32);
+        frame.picture_blur = picture.blur;
+        frame.picture_last = (staged.reflected - 1) as f32;
+    }
+    frame
+}

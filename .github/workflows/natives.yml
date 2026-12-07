@@ -8,6 +8,7 @@ on:
     paths:
       - packages/skia/native/**
       - packages/space-native/**
+      - packages/core/src/internal/generated/**
       - packages/natives/**
       - packages/core/src/internal/native.ts
       - scripts/natives.ts
@@ -19,6 +20,15 @@ permissions:
   contents: read
 
 jobs:
+  # The Space renderer's own tests: its data laid out as its shaders read it, and the TypeScript
+  # it writes for corte (packages/core/src/internal/generated) current with its types.
+  space:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
+      - run: cargo test --manifest-path packages/space-native/Cargo.toml
+
   matrix:
     runs-on: ubuntu-latest
     outputs:

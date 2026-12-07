@@ -7,10 +7,14 @@ use std::collections::HashMap;
 
 use bevy_mikktspace::{Geometry, TangentSpace, generate_tangents};
 
-use crate::VERTEX_FLOATS;
+use std::mem::offset_of;
 
-/// Where a vertex's tangent starts among its floats.
-const TANGENT: usize = 20;
+use crate::layout::{VERTEX_FLOATS, Vertex};
+
+/// Where a vertex's normal, texture coordinates and tangent start among its floats.
+const NORMAL: usize = offset_of!(Vertex, normal) / 4;
+const UV: usize = offset_of!(Vertex, uv) / 4;
+const TANGENT: usize = offset_of!(Vertex, tangent) / 4;
 
 struct Triangles<'a> {
     vertices: &'a [f32],
@@ -40,12 +44,12 @@ impl Geometry for Triangles<'_> {
     }
 
     fn normal(&self, face: usize, vert: usize) -> [f32; 3] {
-        let at = self.at(face, vert, 3);
+        let at = self.at(face, vert, NORMAL);
         [self.vertices[at], self.vertices[at + 1], self.vertices[at + 2]]
     }
 
     fn tex_coord(&self, face: usize, vert: usize) -> [f32; 2] {
-        let at = self.at(face, vert, 6);
+        let at = self.at(face, vert, UV);
         [self.vertices[at], self.vertices[at + 1]]
     }
 
