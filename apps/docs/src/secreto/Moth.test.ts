@@ -1,7 +1,9 @@
 import { assert, describe, it } from "@effect/vitest"
 import { Effect } from "effect"
-import { Component } from "effect/ui"
+import { Command, Component, Router } from "effect/ui"
 import { Story } from "effect/ui/testing"
+import { SiteRoute } from "../routes.ts"
+import { routeOf } from "./cut/door.ts"
 import { Say } from "./marks.ts"
 import { darkAt, MothMessage, MothNoDeps, PlayMothSound, reel } from "./Moth.ts"
 import { burned, lines, Secreto, untouched } from "./Secret.ts"
@@ -22,10 +24,13 @@ describe("Moth", () => {
       s.send(MothMessage.CaughtMoth({ x: 0, y: 0 }))
       assert.deepStrictEqual(s.model.burning, at)
       const found = burned(opened, hole)
+      // Burned: the hole kept, Clac's line, and the cut's door, every time.
+      const door = Router.push(SiteRoute, routeOf(1)).pipe(Command.asNoop)
       s.send(MothMessage.Burned({ hole }))
-        .expectExact(Secreto.set(found), Say.make({ lines: lines(found, "moth") }))
+        .expectExact(Secreto.set(found), Say.make({ lines: lines(found, "moth") }), door)
         .resolve(Secreto.set(found), Component.noop)
         .resolve(Say, Component.noop)
+        .resolve(door, "navigated")
       assert.strictEqual(s.model.burning, null)
       // Back, and caught again: it burns again.
       s.shared(Secreto, found)
@@ -35,9 +40,10 @@ describe("Moth", () => {
       const again = { ...hole, seed: 8 }
       const twice = burned(found, again)
       s.send(MothMessage.Burned({ hole: again }))
-        .expectExact(Secreto.set(twice), Say.make({ lines: lines(twice, "moth") }))
+        .expectExact(Secreto.set(twice), Say.make({ lines: lines(twice, "moth") }), door)
         .resolve(Secreto.set(twice), Component.noop)
         .resolve(Say, Component.noop)
+        .resolve(door, "navigated")
     }),
   )
 

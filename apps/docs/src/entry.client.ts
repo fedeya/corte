@@ -32,7 +32,9 @@ if (container !== null) {
   Effect.runFork(
     openPage.pipe(
       Effect.andThen(Layer.launch(HtmlHydrate.hydrate(App, Router.props(SiteRoute), container, state))),
-      Effect.provide(BrowserRouter.layer({ routes: SiteRoute, base: import.meta.env.BASE_URL })),
+      // The cut holds the site's links shut, but not the tab: a reload starts its take again, from
+      // the slate, rather than ask the reader to stay.
+      Effect.provide(BrowserRouter.layer({ routes: SiteRoute, base: import.meta.env.BASE_URL, warnOnUnload: false })),
     ),
   )
 }

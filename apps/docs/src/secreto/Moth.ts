@@ -3,11 +3,13 @@
 // the film in the gate and the lamp burns through it where it was; the film runs on with the hole
 // left in it. A door: it opens every time.
 
-import { Command, Component, Mount, UiSchema } from "effect/ui"
+import { Command, Component, Mount, Router, UiSchema } from "effect/ui"
 import { Html } from "effect/ui/html"
 import { Effect, Layer, Queue, Schema, Stream } from "effect"
 import { upright } from "../rollo/cinema.ts"
+import { SiteRoute } from "../routes.ts"
 import { burnSeconds, heldAt, heldSeconds, holeOf, paintBurn, paintScar } from "./burn.ts"
+import { routeOf } from "./cut/door.ts"
 import { Say } from "./marks.ts"
 import { burned, effects, Hole, lines, Secreto } from "./Secret.ts"
 import { Sfx, Sound } from "./sound.ts"
@@ -295,11 +297,13 @@ export const MothNoDeps = Html.component({
   update: {
     CaughtMoth: ($, { x, y }) =>
       $.model.burning !== null ? $.model : $.evolve({ burning: { x, y } }).run(PlayMothSound.make({ sound: "burn" })),
+    // The film burned: "now I cut the rest", and the cut's door opens, every time.
     Burned: ($, { hole }) => {
       const found = burned($.reads.secreto, hole)
       return $.evolve({ burning: null })
         .run(Secreto.set(found))
         .run(Say.make({ lines: lines(found, "moth") }))
+        .run(Router.push(SiteRoute, routeOf(1)).pipe(Command.asNoop))
     },
   },
   view: (h, { burning }) => {

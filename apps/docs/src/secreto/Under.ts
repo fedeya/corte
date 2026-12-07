@@ -1,18 +1,21 @@
 // Under the page: a black terminal, where Clac's door on the home's stage leads (HeroDoor.ts).
 // Nothing to see; you look by typing, as an agent does with corte. `corte frame` says what a frame
-// shows, `corte listen` how a film sounds and the words in it, and `bun add corte-video` takes you
-// back up to the home. Each command's output is a Stream of the lines it prints, as they arrive.
+// shows, `corte listen` how a film sounds and the words in it, `bun add corte-video` takes you back
+// up to the home, and `corte cut --site`, Clac's own, takes you up to the cut. Each command's output
+// is a Stream of the lines it prints, as they arrive.
 
 import { Command, Component, Mount, Router, Subscription, UiSchema } from "effect/ui"
 import { Html, HtmlCommand } from "effect/ui/html"
 import { type Cause, Clock, Effect, Layer, Option, Queue, Schema, Stream } from "effect"
 import { SiteRoute } from "../routes.ts"
+import { routeOf } from "./cut/door.ts"
 import { UnderSound } from "./underSound.ts"
 import styles from "./Under.module.css"
 
 export const FRAME = "corte frame page.ts --at 5.02s --json"
 export const LISTEN = "corte listen can.ts --json"
 export const INSTALL = "bun add corte-video"
+export const CUT = "corte cut --site"
 
 /** How a line is printed: plain, dim, in Clac's voice, JSON, the JSON field that shouldn't be there… */
 const Kind = Schema.Literals(["out", "dim", "clac", "json", "wrong", "err", "ok", "heard", "echo", "help"])
@@ -34,6 +37,9 @@ const Ran = Schema.Literals(["help", "ls", "frame", "listen"])
 /** How the screen is lit: as it is, Clac's dark face flashed on it, or the lights going down as you leave. */
 const Flash = Schema.Literals(["none", "dark", "out"])
 
+/** Where the terminal leaves for: the home, or the cut's door on it. */
+const Exit = Schema.Literals(["home", "cut"])
+
 const Run = Schema.Struct({ id: Schema.Int, command: Schema.String })
 
 export const UnderMessage = UiSchema.TaggedEnum({
@@ -43,7 +49,7 @@ export const UnderMessage = UiSchema.TaggedEnum({
   Cleared: {},
   Finished: {},
   Arrived: {},
-  Left: {},
+  Left: { to: Exit },
   Typed: { value: Schema.String },
   /** A chip's command, typed into the prompt a key at a time. */
   TypedChip: { value: Schema.String },
@@ -64,6 +70,7 @@ export type Reply =
   | "frame"
   | "listen"
   | "install"
+  | "cut"
   | "corte"
   | "whoami"
   | "pwd"
@@ -95,6 +102,7 @@ export const reply = (command: string): Reply => {
   if (lower.startsWith("corte frame")) return "frame"
   if (lower.startsWith("corte listen")) return "listen"
   if (/^(bun add|bun i|npm i|npm install|pnpm add|yarn add)\b.*\bcorte(-video)?\b/.test(lower)) return "install"
+  if (lower.startsWith("corte cut")) return "cut"
   if (lower === "corte" || lower.startsWith("corte ")) return "corte"
   const answer = answers.get(lower)
   if (answer !== undefined) return answer
@@ -159,12 +167,13 @@ const teller = (id: number, queue: Queue.Queue<UnderMessage, Cause.Done>, sound:
     yield* sleep(170)
     yield* send(UnderMessage.Flashed({ flash: "none" }))
   })
-  /** The lights go down, and the terminal leaves for the home. */
-  const leave = Effect.gen(function* () {
-    yield* send(UnderMessage.Flashed({ flash: "out" }))
-    yield* sleep(1300)
-    yield* send(UnderMessage.Left())
-  })
+  /** The lights go down, and the terminal leaves for the home, or for the cut. */
+  const leave = (to: typeof Exit.Type) =>
+    Effect.gen(function* () {
+      yield* send(UnderMessage.Flashed({ flash: "out" }))
+      yield* sleep(1300)
+      yield* send(UnderMessage.Left({ to }))
+    })
   return { send, sleep, print, typed, json, dark, leave }
 }
 type Teller = ReturnType<typeof teller>
@@ -175,6 +184,7 @@ const help = (t: Teller) =>
       ["corte frame <film> --at <time>", "say what a frame shows"],
       ["corte listen <film>", "say how a film sounds, and the words in it"],
       ["ls", "what's down here"],
+      [CUT, "cut the site up there to pieces"],
       [INSTALL, "get out"],
     ] as const,
     ([command, what]) => Effect.andThen(t.print("help", command.padEnd(32, " "), what), t.sleep(40)),
@@ -284,7 +294,19 @@ const install = (t: Teller, sound: UnderSound["Service"]) =>
     yield* Option.match(band, { onNone: () => Effect.void, onSome: (playing) => playing.rate(1) })
     yield* t.sleep(900)
     yield* Option.match(band, { onNone: () => Effect.void, onSome: (playing) => playing.fade })
-    yield* t.leave
+    yield* t.leave("home")
+  })
+
+/** `corte cut --site`: Clac's own command. He takes the reader up, scissors first. */
+const cut = (t: Teller) =>
+  Effect.gen(function* () {
+    yield* t.print("clac", "finally. somebody asked.")
+    yield* t.sleep(700)
+    yield* t.print("dim", "cutting the site up there · take 1 of 4")
+    yield* t.sleep(500)
+    yield* t.dark
+    yield* t.sleep(400)
+    yield* t.leave("cut")
   })
 
 /** What `command` prints, as it prints it. */
@@ -303,6 +325,8 @@ const output = (t: Teller, sound: UnderSound["Service"], command: string): Effec
       return listen(t, sound)
     case "install":
       return install(t, sound)
+    case "cut":
+      return cut(t)
     case "corte":
       return Effect.andThen(
         t.print("out", "corte can do more than this, up there. down here it frames and listens."),
@@ -454,6 +478,8 @@ export const chipsOf = (ran: ReadonlyArray<typeof Ran.Type>) => [
   { label: FRAME, glow: false },
   { label: LISTEN, glow: false },
   ...(ran.includes("ls") ? [] : [{ label: "ls", glow: false }]),
+  // Clac's own command, once help has shown it.
+  ...(ran.includes("help") ? [{ label: CUT, glow: false }] : []),
   // The way up, once you've looked or listened; lit once you've done both.
   ...(ran.includes("frame") || ran.includes("listen")
     ? [{ label: INSTALL, glow: ran.includes("frame") && ran.includes("listen") }]
@@ -502,7 +528,8 @@ export const UnderNoDeps = Html.component({ name: "Under", model, message: Under
       return waiting({ ...$.model, ran, running: null })
     },
     Arrived: ($) => $.evolve(waiting({ ...$.model, arrived: true })).run(FinePointer.make()),
-    Left: ($) => $.run(Router.push(SiteRoute, SiteRoute.Home()).pipe(Command.asNoop)),
+    Left: ($, { to }) =>
+      $.run(Router.push(SiteRoute, to === "cut" ? routeOf(1) : SiteRoute.Home()).pipe(Command.asNoop)),
     // Each key typed clicks, as it would on a real one.
     Typed: ($, { value }) => $.evolve({ draft: value }).run(ClickKey.make()),
     TypedChip: ($, { value }) => $.evolve({ draft: value }),
