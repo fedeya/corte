@@ -40,7 +40,7 @@ const skiaError = (reason: RasterError["reason"]) => new RasterError({ backend: 
 // The addon opens once a process, through the one opener corte's native modules have: the encoder
 // uses it too.
 const load = Effect.fn("Skia.load")(function* () {
-  const { exports, path } = yield* Native.open("corte-skia").pipe(
+  const { exports, path, platform } = yield* Native.open("corte-skia").pipe(
     Effect.mapError((cause) =>
       skiaError(
         cause._tag === "NativeNotInstalledError"
@@ -49,8 +49,7 @@ const load = Effect.fn("Skia.load")(function* () {
       ),
     ),
   )
-  const outdated = (cause: unknown) =>
-    skiaError(new BackendLoadError({ platform: `${process.platform}-${process.arch}`, path, cause }))
+  const outdated = (cause: unknown) => skiaError(new BackendLoadError({ platform, path, cause }))
   const { CpuRasterizer } = yield* decodeBinding(exports).pipe(Effect.mapError(outdated))
   const methods = yield* decodeMethods(CpuRasterizer.prototype).pipe(Effect.mapError(outdated))
   return { CpuRasterizer, methods }

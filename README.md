@@ -71,7 +71,8 @@ corte preview Title.ts                      # live preview, redraws on save
 corte render Title.ts --output title.mp4    # or .mov, .webm, .gif
 ```
 
-No browser, no Chromium: frames are drawn with resvg or Skia and streamed to FFmpeg.
+No browser, no Chromium: frames are drawn with resvg or Skia and streamed to FFmpeg, on macOS, Linux
+and Windows, x64 and ARM64.
 
 ## What's in it
 

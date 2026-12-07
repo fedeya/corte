@@ -20,7 +20,9 @@ The package is `corte-video`; its command is `corte`.
 
 `new` creates a directory, installs the dependencies and the `corte` skill for coding agents, and writes a `Film.ts` with one animated shot. The preview redraws when you save `Film.ts` or anything it imports. Run `bun run check` to type-check your changes.
 
-To export `film.mp4`, install FFmpeg with libx264 (`brew install ffmpeg` on macOS or `apt install ffmpeg` on Debian and Ubuntu) and run `bun run render`.
+corte runs on macOS, on Linux with glibc 2.30 or later and on Windows, on x64 and ARM64: its 3D renderer and its Skia rasterizer come built for each, and your package manager installs the ones for your machine. 3D draws with Metal on macOS, Vulkan on Linux, and Direct3D 12 or Vulkan on Windows; a Linux server without a GPU draws it with Mesa's software driver (`apt install mesa-vulkan-drivers`). `corte doctor` says what your machine has.
+
+To export `film.mp4`, install FFmpeg with libx264 (`brew install ffmpeg` on macOS, `apt install ffmpeg` on Debian and Ubuntu, or `winget install Gyan.FFmpeg` on Windows) and run `bun run render`.
 
 ## A title card from scratch
 

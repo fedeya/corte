@@ -1,24 +1,24 @@
 {
-  "name": "corte-skia-darwin-arm64",
+  "name": "corte-space-win32-arm64-msvc",
   "version": "0.1.0",
-  "description": "The Skia CPU rasterizer of corte, built for macOS ARM64. Installed by corte when it fits.",
+  "description": "The GPU renderer behind corte's 3D, built for Windows on ARM64. Installed by corte when it fits.",
   "license": "MIT",
   "repository": {
     "type": "git",
     "url": "git+https://github.com/fedeya/corte.git"
   },
   "files": [
-    "corte_skia.node",
+    "corte_space.node",
     "LICENSE",
     "README.md"
   ],
   "os": [
-    "darwin"
+    "win32"
   ],
   "cpu": [
     "arm64"
   ],
   "exports": {
-    "./corte_skia.node": "./corte_skia.node"
+    "./corte_space.node": "./corte_space.node"
   }
 }

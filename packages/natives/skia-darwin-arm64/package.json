@@ -1,0 +1,24 @@
+{
+  "name": "corte-skia-darwin-arm64",
+  "version": "0.1.0",
+  "description": "The Skia CPU rasterizer of corte, and its frame converter for the encoder, built for macOS on Apple silicon. Installed by corte when it fits.",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/fedeya/corte.git"
+  },
+  "files": [
+    "corte_skia.node",
+    "LICENSE",
+    "README.md"
+  ],
+  "os": [
+    "darwin"
+  ],
+  "cpu": [
+    "arm64"
+  ],
+  "exports": {
+    "./corte_skia.node": "./corte_skia.node"
+  }
+}

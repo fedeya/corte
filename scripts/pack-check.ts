@@ -1,10 +1,14 @@
 import { BunRuntime, BunServices } from "@effect/platform-bun"
-import { Console, Effect, FileSystem, Path, Schema } from "effect"
+import { Console, Effect, FileSystem, Path, Schema, Stdio } from "effect"
 import { ChildProcess, ChildProcessSpawner } from "effect/process"
+import { corte, natives } from "./packages.ts"
 
-// After `bun run build`: every published entry point exists, `bun pm pack` ships it, and the
-// bundle no longer imports the internal @corte/* packages, which never reach npm.
-const publishable = ["packages/corte/dist", "packages/skia-darwin-arm64", "packages/space-darwin-arm64"]
+// After `bun run build`: every published entry point exists, `bun pm pack` ships it, the bundle
+// no longer imports the internal @corte/* packages, which never reach npm, and every manifest names
+// corte's repository, which npm's trusted publishing requires of a package the workflow publishes.
+//   bun scripts/pack-check.ts             skips the native packages not built on this machine
+//   bun scripts/pack-check.ts --natives   requires every platform's, as a release does
+const publishable = [`${corte}/dist`, ...natives.map(({ directory }) => directory)]
 
 const Target = Schema.Union([Schema.String, Schema.Record(Schema.String, Schema.String)])
 const Manifest = Schema.fromJsonString(
@@ -12,15 +16,17 @@ const Manifest = Schema.fromJsonString(
     name: Schema.String,
     exports: Schema.optionalKey(Schema.Record(Schema.String, Target)),
     bin: Schema.optionalKey(Schema.Record(Schema.String, Schema.String)),
+    repository: Schema.optionalKey(Schema.Struct({ url: Schema.String })),
   }),
 )
+const Source = Schema.fromJsonString(Schema.Struct({ repository: Schema.Struct({ url: Schema.String }) }))
 
 class PackError extends Schema.TaggedError<PackError>()("PackError", { message: Schema.String }) {}
 
 // Files a package ships besides its entry points.
 const assets = new Map<string, ReadonlyArray<string>>([
   [
-    "packages/corte/dist",
+    `${corte}/dist`,
     // The CLI starts the threads that draw the terminal and a render's sources from these files,
     // next to its own.
     [
@@ -41,19 +47,29 @@ interface NativeBuild {
   readonly build: string
 }
 
-// The addons only build on their own platform; elsewhere, such as Linux CI, skip their packages.
-const nativeBuilds = new Map<string, NativeBuild>([
-  ["packages/skia-darwin-arm64", { file: "corte_skia.node", build: "bun run build:skia" }],
-  ["packages/space-darwin-arm64", { file: "corte_space.node", build: "bun run build:space" }],
-])
+// An addon builds on its own platform (or, for macOS, on either Mac), so a machine has a few.
+const nativeBuilds = new Map<string, NativeBuild>(
+  natives.map(({ addon, platform, directory }) => [
+    directory,
+    { file: addon.file, build: `bun scripts/natives.ts build ${addon.name} --platform ${platform.key}` },
+  ]),
+)
 
-const check = Effect.fn("PackCheck.package")(function* (directory: string) {
+const check = Effect.fn("PackCheck.package")(function* (directory: string, allNatives: boolean, repository: string) {
   const fs = yield* FileSystem.FileSystem
   const path = yield* Path.Path
   const spawner = yield* ChildProcessSpawner.ChildProcessSpawner
   const manifest = yield* Schema.decodeEffect(Manifest)(yield* fs.readFileString(path.join(directory, "package.json")))
+  if (manifest.repository?.url !== repository) {
+    return yield* new PackError({
+      message: `${manifest.name}: its manifest's repository is ${manifest.repository?.url ?? "missing"}, not ${repository}: the release can't publish it through trusted publishing`,
+    })
+  }
   const native = nativeBuilds.get(directory)
   if (native !== undefined && !(yield* fs.exists(path.join(directory, native.file)))) {
+    if (allNatives) {
+      return yield* new PackError({ message: `${manifest.name}: ${native.file} isn't built (${native.build})` })
+    }
     return yield* Console.log(
       `${manifest.name}: skipped, ${native.file} is not built on this machine (${native.build})`,
     )
@@ -92,6 +108,11 @@ const check = Effect.fn("PackCheck.package")(function* (directory: string) {
   yield* Console.log(`${manifest.name}: ${targets.length} entry points and files, all shipped`)
 })
 
-BunRuntime.runMain(
-  Effect.forEach(publishable, check, { discard: true }).pipe(Effect.scoped, Effect.provide(BunServices.layer)),
-)
+const program = Effect.gen(function* () {
+  const allNatives = (yield* (yield* Stdio.Stdio).args).includes("--natives")
+  const fs = yield* FileSystem.FileSystem
+  const { repository } = yield* Schema.decodeEffect(Source)(yield* fs.readFileString(`${corte}/package.json`))
+  yield* Effect.forEach(publishable, (directory) => check(directory, allNatives, repository.url), { discard: true })
+})
+
+BunRuntime.runMain(program.pipe(Effect.scoped, Effect.provide(BunServices.layer)))

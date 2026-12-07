@@ -1,9 +1,7 @@
 import { expect, it } from "@effect/vitest"
-import { existsSync } from "node:fs"
-import { fileURLToPath } from "node:url"
 import { Effect, Schema } from "effect"
 import { Pixels, Rasterizer, Scene, Skia } from "corte-video"
-import { fonts, resvg, services } from "./support.ts"
+import { fonts, resvg, services, skiaBuild } from "./support.ts"
 
 // A layer's filters: corte's own and a film's own, run in order on the layer's pixels, each told
 // where the layer's box is in them.
@@ -213,11 +211,6 @@ it.effect("gives a filter and a source params of null as null, not as an empty o
 
 // A layer that moves by a fraction of a pixel lands on the frame's pixels as it drew, so a pattern
 // of single pixels stays sharp on every frame instead of blurring to gray on some (#207).
-const skiaBuild =
-  process.platform === "darwin" &&
-  process.arch === "arm64" &&
-  existsSync(fileURLToPath(new URL("../packages/skia-darwin-arm64/corte_skia.node", import.meta.url)))
-
 const dithered = (x: number, filters: ReadonlyArray<Scene.Filter>) =>
   Scene.Frame({
     ...viewport,

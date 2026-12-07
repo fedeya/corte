@@ -1,16 +1,16 @@
 name: Release
 
 # On every push to main. While changesets are pending, Changesets opens or updates a "Version
-# packages" pull request. Once that is merged the repo's version isn't on npm yet, so the publish
-# job builds the addons on macOS ARM64, the one platform they are built for, stages the three
-# packages on npm through trusted publishing (no token: npm trusts this workflow, release.yml, of
-# fedeya/corte), and tags the release on GitHub with corte's changelog.
+# packages" pull request. Once that is merged the repo's version isn't on npm yet, so the addons
+# are built on every platform (natives.yml), and the publish job stages every package on npm
+# through trusted publishing (no token: npm trusts this workflow, release.yml, of fedeya/corte),
+# and tags the release on GitHub with corte's changelog.
 #
 # Staged, not published: nothing is public until a maintainer approves each package on npmjs.com
 # (Staged Packages) or with `npm stage approve`, with 2FA, the platform packages before corte. So
 # whoever can push to this repo can propose a release, and only a maintainer's second factor makes
-# it one. The tag marks a version as staged: a push that finds it, or finds npm up to date, never
-# starts the macOS runner.
+# it one. The tag marks a version as staged: a push that finds it, or finds npm up to date, builds
+# nothing.
 on:
   push:
     branches: [main]
@@ -43,30 +43,38 @@ jobs:
         if: steps.changesets.outputs.hasChangesets == 'false'
         run: bun scripts/unreleased.ts >> "$GITHUB_OUTPUT"
 
-  publish:
+  natives:
     needs: version
     if: needs.version.outputs.publish == 'true'
-    runs-on: macos-14
+    permissions:
+      contents: read
+    uses: ./.github/workflows/natives.yml
+
+  publish:
+    needs: natives
+    runs-on: ubuntu-latest
     permissions:
       contents: write
       id-token: write
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: ./.github/actions/setup
-      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
       # No registry-url: setup-node would set a token, and a token keeps npm from trusting the workflow.
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 24
       # Staging through trusted publishing needs npm 11.15.0 or later.
       - run: npm install --global npm@^11.15.0
-      - name: Build the Skia addon
-        run: bun run build:skia
-      - name: Build the 3D renderer
-        run: bun run build:space
+      # Every platform's addons, each into its package.
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: natives-*
+          merge-multiple: true
+          path: packages/natives
       - run: bun run build
-      # Checks what each package ships, and stages what npm doesn't have yet.
-      - run: bun run pack:check
+      # Checks what each package ships, every platform's addon included, and stages what npm
+      # doesn't have yet.
+      - run: bun scripts/pack-check.ts --natives
       - run: bun scripts/publish.ts --stage
       - name: Tag the release on GitHub
         env:

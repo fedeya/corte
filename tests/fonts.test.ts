@@ -1,12 +1,11 @@
 import { expect, it } from "@effect/vitest"
 import { ConfigProvider, Effect, FileSystem, Layer } from "effect"
-import { existsSync } from "node:fs"
 import { fileURLToPath } from "node:url"
 import { inter } from "../examples/hello-video/settings.ts"
 import { HttpClient } from "effect/http"
 import { TestClock } from "effect/testing"
 import { Assets, GoogleFonts, Rasterizer, Scene, Skia, Video } from "corte-video"
-import { fonts, google, Inter, mono, resvg, services, withCache } from "./support.ts"
+import { fonts, google, Inter, mono, resvg, services, skiaBuild, withCache } from "./support.ts"
 import * as Metrics from "../packages/core/src/text/metrics.ts"
 
 const line = (family?: string) =>
@@ -611,11 +610,6 @@ it.effect("tells a font's missing characters from its character map, past those 
     expect(Metrics.missing(metrics, "✓\uFE0F ✓\uFE0E")).toEqual([])
   }).pipe(Effect.provide(services)),
 )
-
-const skiaBuild =
-  process.platform === "darwin" &&
-  process.arch === "arm64" &&
-  existsSync(fileURLToPath(new URL("../packages/skia-darwin-arm64/corte_skia.node", import.meta.url)))
 
 it.effect.skipIf(!skiaBuild)("draws a film without text with no font on Skia too", () =>
   withCache(

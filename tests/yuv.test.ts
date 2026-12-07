@@ -1,18 +1,12 @@
-import { existsSync } from "node:fs"
-import { fileURLToPath } from "node:url"
 import { expect, it } from "@effect/vitest"
 import { Effect, FileSystem, Option, Path, Stream } from "effect"
 import { ChildProcess, ChildProcessSpawner } from "effect/process"
 import { Movie } from "corte-video"
 import { type ToYuv420, toYuv420, yuv420Bytes } from "../packages/core/src/internal/yuv.ts"
-import { services } from "./support.ts"
+import { services, skiaBuild } from "./support.ts"
 
-// The addon is built only on macOS ARM64 (bun run build:skia); elsewhere FFmpeg converts, and the
-// tests of corte's own conversion are skipped.
-const skiaBuild =
-  process.platform === "darwin" &&
-  process.arch === "arm64" &&
-  existsSync(fileURLToPath(new URL("../packages/skia-darwin-arm64/corte_skia.node", import.meta.url)))
+// Where the addon isn't built (bun run build:skia), FFmpeg converts, and the tests of corte's own
+// conversion are skipped.
 
 const converter = toYuv420.pipe(
   Effect.flatMap((found) => Option.match(found, { onNone: () => Effect.die("no converter"), onSome: Effect.succeed })),

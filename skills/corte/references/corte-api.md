@@ -664,12 +664,12 @@ h.pixels
   `bilinear` and `nearest` are samplers. `with` takes the params as the Schema's `make` does: a
   field with a constructor default may be left out, an optional one is 0 in the shader. A compile
   error fails the source with the line in `wgsl`. It's still pure: pass the time as a param, no
-  state carries between frames. It runs where `Space` does (macOS on Apple silicon today) and
+  state carries between frames. It runs where `Space` does (macOS, Linux, Windows) and
   costs about 3 ms a 1080p frame; the input's own drawing usually costs more. Keep a
   `Pixels.source` on the CPU for what isn't a pixel at a time (sorting a column) or needs doubles
   (a deep fractal zoom).
 - `Space.source(name, { meshes, textures, normalMaps })` is a 3D world drawn on the GPU (native addon,
-  macOS on Apple silicon today). Meshes: `Space.box({ width, height, depth, radius })`,
+  macOS, Linux and Windows). Meshes: `Space.box({ width, height, depth, radius })`,
   `plane({ width, height, repeat })`, `sphere`, `cylinder`, `lathe({ profile })`,
   `extrude({ shape, depth })`, `tube({ points, radius, segments, up, closed, caps, repeat })`,
   `sweep({ points, shape, scale, ... })`, `combine(parts)` (each part may have its own
@@ -956,7 +956,7 @@ Every command that takes a film also takes `--nest <name>`, to work on one nest 
 own time, its shots as scenes: `corte timeline Film.ts --nest replay` lists them, and
 `corte render Film.ts --nest replay --output out/replay.mp4` renders it alone, its sound included.
 
-Every command draws with Skia (`skia-cpu`, macOS ARM64) where it's installed, several times
+Every command draws with Skia (`skia-cpu`) where it's installed, several times
 faster than resvg, and with resvg elsewhere; `--backend resvg` or `--backend skia-cpu` asks for one. `--processes 4` renders a film whose frames are
 costly to build (views, sources given `prepare`) in four processes, each its share of the frames, joined
 without encoding again. `--scene` renders one shot, its transition included, so scene renders

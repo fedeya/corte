@@ -1,10 +1,8 @@
 import { expect, it } from "@effect/vitest"
 import { Effect, Schema } from "effect"
-import { existsSync } from "node:fs"
-import { fileURLToPath } from "node:url"
 import { Assets, Rasterizer, Scene, Skia, Video, VideoUI } from "corte-video"
 import { expectTypeOf } from "vitest"
-import { resvg, services } from "./support.ts"
+import { resvg, services, skiaBuild } from "./support.ts"
 
 const viewport = { width: 180, height: 100 }
 const nested = "M64 10H106V50H64Z M76 22H94V38H76Z"
@@ -213,11 +211,6 @@ it.effect("renders the shared shape paint and both path fill rules with resvg", 
     yield* checkPixels(canvas, scene)
   }).pipe(Effect.provide(services)),
 )
-
-const skiaBuild =
-  process.platform === "darwin" &&
-  process.arch === "arm64" &&
-  existsSync(fileURLToPath(new URL("../packages/skia-darwin-arm64/corte_skia.node", import.meta.url)))
 
 it.effect.skipIf(!skiaBuild)("renders the shared shape paint and both path fill rules with Skia", () =>
   Effect.gen(function* () {

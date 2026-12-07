@@ -11,6 +11,7 @@ import { answer } from "../terminal/answer.ts"
 import type * as Cards from "../terminal/cards/index.ts"
 import * as Monitor from "../terminal/monitor.ts"
 import { answering } from "../terminal/report.ts"
+import { nativePlatform } from "@corte/core/internal/native"
 import { packageName } from "@corte/core/internal/package-name"
 import * as SpeechInstall from "@corte/core/internal/speech-install"
 
@@ -60,14 +61,18 @@ const has = (name: string) =>
 
 /** Every check, run at once. */
 export const checks = Effect.gen(function* () {
-  const platform = `${process.platform}-${process.arch}`
-  const mac = platform.startsWith("darwin-")
+  const platform = yield* nativePlatform
+  // How to install a tool, on this machine's operating system.
+  const install = (how: { readonly mac: string; readonly linux: string; readonly windows: string }) =>
+    platform.startsWith("darwin-") ? how.mac : platform.startsWith("win32-") ? how.windows : how.linux
+  const addon = (script: string) =>
+    `bun add ${packageName} with its optional dependencies (in corte's own checkout: bun run ${script})`
   const ffmpeg = Effect.gen(function* () {
     const spawner = yield* ChildProcessSpawner.ChildProcessSpawner
     const ready = check(
       "ffmpeg",
       "rendering movies, reading video and sound",
-      mac ? "brew install ffmpeg" : "install FFmpeg with libx264",
+      install({ mac: "brew install ffmpeg", linux: "apt install ffmpeg", windows: "winget install Gyan.FFmpeg" }),
     )
     const version = yield* versionOf("ffmpeg", ["-version"])
     if (Option.isNone(version)) return ready(false, "not found")
@@ -84,7 +89,11 @@ export const checks = Effect.gen(function* () {
     const ready = check(
       "gpu",
       "3D (Space) and shaders",
-      `bun add ${packageName} with its optional dependencies (in corte's own checkout: bun run build:space)`,
+      install({
+        mac: addon("build:space"),
+        linux: `a Vulkan driver (without a GPU: apt install mesa-vulkan-drivers), and ${addon("build:space")}`,
+        windows: addon("build:space"),
+      }),
     )
     return yield* (yield* Pixels.Gpu).stage.pipe(
       Effect.as(ready(true, `corte-space-${platform}`)),
@@ -95,7 +104,7 @@ export const checks = Effect.gen(function* () {
     const ready = check(
       "skia",
       "the rasterizer renders use unless --backend resvg, several times faster; resvg draws without it",
-      `bun add ${packageName} with its optional dependencies (in corte's own checkout: bun run build:skia)`,
+      addon("build:skia"),
     )
     return yield* Effect.tryPromise(() => import("@corte/skia")).pipe(
       Effect.flatMap((module) => Layer.build(module.layer)),
@@ -167,7 +176,11 @@ export const checks = Effect.gen(function* () {
       return check(
         "generate:chatgpt",
         "corte generate --with chatgpt, on a ChatGPT plan",
-        "brew install --cask codex && codex login",
+        install({
+          mac: "brew install --cask codex && codex login",
+          linux: "npm install --global @openai/codex && codex login",
+          windows: "npm install --global @openai/codex && codex login",
+        }),
       )(false, "Codex isn't installed")
     }
     const signedIn = yield* Generators.codexSignedIn("codex")
@@ -182,7 +195,11 @@ export const checks = Effect.gen(function* () {
       check(
         "blender",
         "making and converting 3D models",
-        mac ? "brew install --cask blender" : "install Blender from blender.org",
+        install({
+          mac: "brew install --cask blender",
+          linux: "install Blender from blender.org",
+          windows: "winget install BlenderFoundation.Blender",
+        }),
       )(
         Option.isSome(version),
         Option.getOrElse(version, () => "not found"),
@@ -194,7 +211,11 @@ export const checks = Effect.gen(function* () {
       check(
         "uv",
         "the skill's Python tools, such as the rhythm report",
-        mac ? "brew install uv" : "curl -LsSf https://astral.sh/uv/install.sh | sh",
+        install({
+          mac: "brew install uv",
+          linux: "curl -LsSf https://astral.sh/uv/install.sh | sh",
+          windows: 'powershell -c "irm https://astral.sh/uv/install.ps1 | iex"',
+        }),
       )(
         Option.isSome(version),
         Option.getOrElse(version, () => "not found"),

@@ -1,10 +1,12 @@
 import * as Effect from "effect/Effect"
+import * as Option from "effect/Option"
 import * as Path from "effect/Path"
 import * as Schema from "effect/Schema"
 
 // corte's native modules. Each ships in a package of its own a platform, such as
-// corte-skia-darwin-arm64, which corte lists as an optional dependency: package managers install
-// only the one that fits the machine. A native module registers itself once a process, and opened
+// corte-skia-linux-x64-gnu, which corte lists as an optional dependency: package managers install
+// only the one that fits the machine. Platforms are named the way napi-rs names them, so Linux says
+// which C library a build is for (gnu, musl) and Windows which toolchain (msvc). A native module registers itself once a process, and opened
 // a second time it gives empty exports, so every module is opened here and nowhere else, and its
 // first open, whatever came of it, is kept for the process.
 
@@ -49,7 +51,34 @@ export class NativeLoadError extends Schema.TaggedError<NativeLoadError>()("Nati
 export interface Opened {
   readonly exports: unknown
   readonly path: string
+  /** The platform it was built for, as its package names it. */
+  readonly platform: string
 }
+
+// A process report says which glibc runs the process, and says nothing on musl.
+const Report = Schema.Struct({ header: Schema.Struct({ glibcVersionRuntime: Schema.optionalKey(Schema.String) }) })
+const decodeReport = Schema.decodeUnknownOption(Report)
+
+/** Whether this Linux runs on glibc rather than musl, as napi-rs tells them apart. */
+const glibc = (): boolean =>
+  Option.match(decodeReport(process.report.getReport()), {
+    onNone: () => false,
+    onSome: ({ header }) => header.glibcVersionRuntime !== undefined,
+  })
+
+/** This machine's platform as native packages name it: `darwin-arm64`, `linux-x64-gnu`, `win32-x64-msvc`. */
+const platformName = (): string => {
+  const { platform, arch } = process
+  if (platform === "linux") return `linux-${arch}-${glibc() ? "gnu" : "musl"}`
+  if (platform === "win32") return `win32-${arch}-msvc`
+  return `${platform}-${arch}`
+}
+
+/**
+ * The platform of this machine as native packages name it: `darwin-arm64`, `linux-x64-gnu`,
+ * `win32-x64-msvc`.
+ */
+export const nativePlatform: Effect.Effect<string> = Effect.sync(platformName)
 
 /** What a native addon fills in as it loads. */
 interface Loaded {
@@ -58,7 +87,7 @@ interface Loaded {
 
 const load = (module: Module) =>
   Effect.gen(function* () {
-    const platform = `${process.platform}-${process.arch}`
+    const platform = platformName()
     const href = yield* Effect.try({
       try: () => import.meta.resolve(`${module}-${platform}/${module.replace("-", "_")}.node`),
       catch: (cause) => new NativeNotInstalledError({ module, platform, cause }),
@@ -71,7 +100,7 @@ const load = (module: Module) =>
       try: (): Opened => {
         const loaded: Loaded = { exports: {} }
         process.dlopen(loaded, binary)
-        return { exports: loaded.exports, path: binary }
+        return { exports: loaded.exports, path: binary, platform }
       },
       catch: (cause) => new NativeLoadError({ module, platform, path: binary, cause }),
     })

@@ -1,9 +1,7 @@
 import { expect, it } from "@effect/vitest"
-import { existsSync } from "node:fs"
-import { fileURLToPath } from "node:url"
 import { Effect, Schema } from "effect"
 import { Rasterizer, Scene, Skia, Video, VideoUI } from "corte-video"
-import { resvg, services } from "./support.ts"
+import { resvg, services, skiaBuild } from "./support.ts"
 
 const viewport = { width: 400, height: 200 }
 const black = Scene.Rect({ at: { x: 0, y: 0 }, width: 400, height: 200, fill: "#000000" })
@@ -129,12 +127,7 @@ it.effect("compiles a label with a path, and refuses spans on one, or the fields
   }).pipe(Effect.provide(services)),
 )
 
-// The addon is built only on macOS ARM64 (bun run build:skia); elsewhere this comparison is skipped.
-const skiaBuild =
-  process.platform === "darwin" &&
-  process.arch === "arm64" &&
-  existsSync(fileURLToPath(new URL("../packages/skia-darwin-arm64/corte_skia.node", import.meta.url)))
-
+// Where the addon isn't built (bun run build:skia), this comparison is skipped.
 it.effect.skipIf(!skiaBuild)("sets text along a curve on Skia as on resvg", () =>
   Effect.gen(function* () {
     const reference = yield* resvg()

@@ -50,7 +50,7 @@ export const quality = Flag.Int("quality").pipe(
 )
 export const backend = Flag.Literals("backend", ["resvg", "skia-cpu"]).pipe(
   Flag.withDescription(
-    "Rasterizer: skia-cpu (macOS ARM64), several times faster, or resvg, which draws everywhere (default: skia-cpu where it's installed, else resvg)",
+    "Rasterizer: skia-cpu, several times faster, or resvg, which draws everywhere (default: skia-cpu where it's installed, else resvg)",
   ),
   Flag.optional,
 )

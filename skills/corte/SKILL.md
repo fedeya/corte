@@ -2,7 +2,7 @@
 name: corte
 description: Writes, checks and renders videos in TypeScript with corte (Effect UI views drawn frame by frame, a timeline in film time, FFmpeg encoding). Use whenever the user wants a video, animation, motion graphic, explainer, launch or product video, ad, social clip, title card, music video, data story or any rendered MP4 made with corte, or asks to change, fix, check, speed up or render a corte film (Video.view, Film.composition, corte preview, corte render), even if they don't name corte. Covers starting a project from the film template, the API, design and motion that don't look generated, sound, voices, music, captions and 3D, and checking the result without watching or hearing it, in frames, contact sheets, motion paths, snapshots, loudness and a rhythm report. To develop an idea into a film first (competing pilots screened side by side, story reels, critique, the person's taste), pair it with the corte-director skill.
 license: MIT
-compatibility: Requires Bun, FFmpeg and the corte package. 3D (Space) draws on macOS with Apple silicon. Spoken lines need `corte install speech`.
+compatibility: Requires Bun, FFmpeg and the corte package. 3D (Space) draws on macOS, Linux (Vulkan) and Windows. Spoken lines need `corte install speech`.
 metadata:
   version: "0.1.0"
 ---
@@ -180,8 +180,9 @@ Gotchas:
   every shot.
 - A film says every line when it's laid out, before its first frame, so the first `strip` is
   slow; later ones read the cache.
-- Space (3D) needs the native renderer that ships for macOS on Apple silicon; elsewhere it fails
-  with a `SourceError` whose reason is `GpuFailedError`, before the first frame.
+- Space (3D) needs the native renderer, which ships for macOS, Linux and Windows; on Linux it needs
+  a Vulkan driver (`mesa-vulkan-drivers` draws without a GPU). Where it can't open it fails with a
+  `SourceError` whose reason is `GpuFailedError`, before the first frame; `corte doctor` says what to install.
 - MP4 has no alpha; MOV and WebM keep it. GIF has no sound.
 
 ## Making it look good
