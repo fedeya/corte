@@ -1240,6 +1240,13 @@ export const listen = Effect.fn("Movie.listen")(function* <E>(
     return { samples, sampleRate, language: line.language }
   })
   const transcripts = transcribe === undefined ? undefined : yield* transcribe(sounds)
+  // How each language the lines speak says numbers, loaded once a language.
+  const languages = transcripts === undefined ? [] : [...new Set(measured.map(({ line }) => line.language))]
+  const spellers = new Map(
+    yield* Effect.forEach(languages, (language) =>
+      Effect.map(Words.speller(language), (speller) => [language, speller] as const),
+    ),
+  )
 
   const lines = measured.map(({ line, start, end, voice: loud, under: quiet, margin }, index): Heard => {
     const transcript = transcripts?.[index]
@@ -1252,7 +1259,10 @@ export const listen = Effect.fn("Movie.listen")(function* <E>(
           text: line.text,
           ...(transcript === undefined
             ? {}
-            : { transcript, understood: Words.understood(line.text, transcript, line.language) }),
+            : {
+                transcript,
+                understood: Words.understood(line.text, transcript, spellers.get(line.language), line.language),
+              }),
         }
       : { _tag: "Recording", ...audible, name: line.recording, ...(transcript === undefined ? {} : { transcript }) }
   })

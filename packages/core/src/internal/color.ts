@@ -1,85 +1,24 @@
-// Colors as CSS writes the opaque ones: `#rgb`, `#rrggbb`, `rgb(…)` and `hsl(…)`, each read into
-// the `#rrggbb` every renderer takes. Transparency belongs to `opacity`, so there's no alpha here.
+import { clampRgb, formatHex, parse as parseCss, toGamut } from "culori"
 
-const hex = (value: number) =>
-  Math.round(Math.max(0, Math.min(255, value)))
-    .toString(16)
-    .padStart(2, "0")
-    .toUpperCase()
+// Colors as CSS Color 4 writes the opaque ones, read by culori: `#rgb`, `#rrggbb`, names such as
+// `tomato`, `rgb(…)`, `hsl(…)`, `hwb(…)`, `lab(…)`, `oklch(…)`, `color(display-p3 …)` and the rest,
+// each into the `#rrggbb` every renderer takes. Transparency belongs to `opacity`, so a color with
+// alpha under 1 isn't one this reads.
 
-/** A number, or a percentage of `full`. */
-const amount = (token: string, full: number): number | undefined => {
-  const match = /^(-?(?:\d+\.?\d*|\.\d+))(%?)$/.exec(token)
-  if (match === null) return undefined
-  const value = Number(match[1])
-  return match[2] === "%" ? (value / 100) * full : value
-}
-
-/** A hue in degrees, from a bare number, `deg` or `turn`. */
-const hue = (token: string): number | undefined => {
-  const match = /^(-?(?:\d+\.?\d*|\.\d+))(deg|turn)?$/.exec(token)
-  if (match === null) return undefined
-  const value = Number(match[1])
-  return match[2] === "turn" ? value * 360 : value
-}
-
-/** The three arguments of `name(…)`, separated by commas or spaces; undefined with any other count. */
-const args = (input: string, name: string): ReadonlyArray<string> | undefined => {
-  const match = new RegExp(`^${name}\\(\\s*([^)]*?)\\s*\\)$`, "i").exec(input)
-  if (match === null) return undefined
-  const parts = (match[1] ?? "").split(/\s*,\s*|\s+/).filter((part) => part.length > 0)
-  return parts.length === 3 ? parts : undefined
-}
-
-/** `h` in degrees, `s` and `l` from 0 to 1, as red, green and blue from 0 to 255. */
-const fromHsl = (h: number, s: number, l: number): readonly [number, number, number] => {
-  const turn = (((h % 360) + 360) % 360) / 60
-  const chroma = (1 - Math.abs(2 * l - 1)) * s
-  const x = chroma * (1 - Math.abs((turn % 2) - 1))
-  const [r, g, b] =
-    turn < 1
-      ? [chroma, x, 0]
-      : turn < 2
-        ? [x, chroma, 0]
-        : turn < 3
-          ? [0, chroma, x]
-          : turn < 4
-            ? [0, x, chroma]
-            : turn < 5
-              ? [x, 0, chroma]
-              : [chroma, 0, x]
-  const m = l - chroma / 2
-  return [(r + m) * 255, (g + m) * 255, (b + m) * 255]
-}
+// A color past sRGB, as `oklch(…)` or display-p3 can be, is brought into it as CSS Color 4 says a
+// browser does: chroma lowered in OKLCH, keeping its lightness and hue, until it fits.
+const intoSrgb = toGamut("rgb", "oklch")
 
 /** A color as `#RRGGBB`, or undefined when it isn't one this reads. `#rrggbb` comes back as written. */
 export const parse = (input: string): string | undefined => {
   const text = input.trim()
   if (/^#[0-9a-f]{6}$/i.test(text)) return text
-  const short = /^#([0-9a-f])([0-9a-f])([0-9a-f])$/i.exec(text)
-  if (short !== null) {
-    return `#${short
-      .slice(1, 4)
-      .map((digit) => `${digit}${digit}`)
-      .join("")}`.toUpperCase()
-  }
-  const rgb = args(text, "rgb")
-  if (rgb !== undefined) {
-    const channels = rgb.map((token) => amount(token, 255))
-    if (channels.some((channel) => channel === undefined)) return undefined
-    return `#${channels.map((channel) => hex(channel ?? 0)).join("")}`
-  }
-  const hsl = args(text, "hsl")
-  if (hsl !== undefined) {
-    const [h, s, l] = [hue(hsl[0] ?? ""), amount(hsl[1] ?? "", 1), amount(hsl[2] ?? "", 1)]
-    if (h === undefined || s === undefined || l === undefined) return undefined
-    // Saturation and lightness are percentages; a bare number counts as one too, as CSS's newer syntax has it.
-    const share = (value: number, token: string) => Math.max(0, Math.min(1, token.endsWith("%") ? value : value / 100))
-    return `#${fromHsl(h, share(s, hsl[1] ?? ""), share(l, hsl[2] ?? ""))
-      .map(hex)
-      .join("")}`
-  }
-  return undefined
+  // CSS's names and functions are case-insensitive; culori reads them in lower case only.
+  const color = parseCss(text.toLowerCase())
+  if (color === undefined || (color.alpha !== undefined && color.alpha < 1)) return undefined
+  // sRGB's own forms clamp each channel, as CSS does with `rgb(300 0 0)`; the others map into it.
+  const srgb = color.mode === "rgb" || color.mode === "hsl" || color.mode === "hwb" ? clampRgb(color) : intoSrgb(color)
+  return formatHex(srgb).toUpperCase()
 }
 
 /** A color's red, green and blue, from 0 to 1. */

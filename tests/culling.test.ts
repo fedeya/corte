@@ -19,6 +19,39 @@ const lit = (pixels: Uint8Array) => {
   return count
 }
 
+// A path alone needs no fonts; loading the system's would take most of each draw.
+const alone = { font: { loadSystemFonts: false } }
+
+/** Whether any of a path's ink, moved by `move`, lands on the frame, as resvg draws the path alone. */
+const inkShows = (d: string, move: { readonly x: number; readonly y: number }) => {
+  const { pixels } = new Resvg(
+    `<svg xmlns="http://www.w3.org/2000/svg" width="${viewport.width}" height="${viewport.height}"><path transform="translate(${move.x} ${move.y})" d="${d}" fill="#fff"/></svg>`,
+    alone,
+  ).render()
+  for (let i = 3; i < pixels.length; i += 4) if ((pixels[i] ?? 0) > 0) return true
+  return false
+}
+
+/** The whole pixels a path's ink covers, drawn alone on a canvas wide enough for any random path. */
+const inkBox = (d: string) => {
+  const [size, middle] = [1200, 600]
+  const { pixels } = new Resvg(
+    `<svg xmlns="http://www.w3.org/2000/svg" width="${size}" height="${size}"><path transform="translate(${middle} ${middle})" d="${d}" fill="#fff"/></svg>`,
+    alone,
+  ).render()
+  let [left, top, right, bottom] = [size, size, -1, -1]
+  for (let y = 0; y < size; y++) {
+    for (let x = 0; x < size; x++) {
+      if ((pixels[(y * size + x) * 4 + 3] ?? 0) === 0) continue
+      left = Math.min(left, x)
+      top = Math.min(top, y)
+      right = Math.max(right, x + 1)
+      bottom = Math.max(bottom, y + 1)
+    }
+  }
+  return right < 0 ? undefined : { x: left - middle, y: top - middle, width: right - left, height: bottom - top }
+}
+
 // A fixed sequence of numbers, so every run draws the same paths.
 const sequence = (seed: number) => {
   let state = seed
@@ -189,26 +222,30 @@ describe("Culling", () => {
         const { look } = yield* resvg()
         const random = sequence(7)
         const missed: Array<string> = []
-        for (let i = 0; i < 60; i++) {
+        let shown = 0
+        for (let i = 0; i < 200; i++) {
           const d = randomPath(random)
-          // resvg's own box of its ink.
-          const box = new Resvg(
-            `<svg xmlns="http://www.w3.org/2000/svg" width="10" height="10"><path d="${d}" fill="#fff"/></svg>`,
-          ).getBBox()
-          if (box === undefined || box.width < 1 || box.height < 1) continue
-          // Moved so that box overlaps each edge of the frame by half a pixel.
+          // The whole pixels its ink covers, drawn alone: resvg's `getBBox` is loose round a quadratic.
+          const box = inkBox(d)
+          if (box === undefined || box.width < 2 || box.height < 2) continue
+          // Moved so that box overlaps each edge of the frame by a pixel; whether the ink shows there,
+          // in part of that pixel, is what resvg draws of the path alone.
           const moves = [
-            { x: 120 - box.x - 0.5, y: 40 - box.y - box.height / 2 },
-            { x: 0.5 - box.x - box.width, y: 40 - box.y - box.height / 2 },
-            { x: 60 - box.x - box.width / 2, y: 80 - box.y - 0.5 },
-            { x: 60 - box.x - box.width / 2, y: 0.5 - box.y - box.height },
+            { x: 120 - box.x - 1, y: 40 - box.y - box.height / 2 },
+            { x: 1 - box.x - box.width, y: 40 - box.y - box.height / 2 },
+            { x: 60 - box.x - box.width / 2, y: 80 - box.y - 1 },
+            { x: 60 - box.x - box.width / 2, y: 1 - box.y - box.height },
           ]
           for (const move of moves) {
+            if (!inkShows(d, move)) continue
+            shown++
             const { svg } = yield* look(frame(Scene.Group({ at: move, children: [Scene.Path({ d, fill: white })] })))
             if (!svg.includes(`d="${d}"`)) missed.push(`${d} moved by ${JSON.stringify(move)}`)
           }
         }
         expect(missed).toEqual([])
+        // Most of the moves put ink on the frame, so the check isn't empty.
+        expect(shown).toBeGreaterThan(400)
       }).pipe(Effect.provide(services)),
     30_000,
   )

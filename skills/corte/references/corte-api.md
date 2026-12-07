@@ -251,8 +251,9 @@ Blend modes: `multiply`, `screen`, `overlay`, `darken`, `lighten`, `color-dodge`
 
 ## Style fields that trip people up
 
-- **Colors are opaque CSS colors:** `#RRGGBB`, `#RGB`, `rgb(...)` or `hsl(...)`; no names, no
-  alpha. Transparency is `opacity`, on the node, the group, a gradient stop or a stroke, and
+- **Colors are opaque CSS colors:** `#RRGGBB`, `#RGB`, a name (`tomato`), `rgb(...)`, `hsl(...)`,
+  `oklch(...)` or any other CSS Color 4 form, read into `#RRGGBB`; a color past sRGB is mapped
+  into it as a browser does. No alpha: `rgb(0 0 0 / 50%)`, `#RRGGBBAA` and `transparent` fail. Transparency is `opacity`, on the node, the group, a gradient stop or a stroke, and
   `fillOpacity` for a shape's inside alone.
 - A rect, an ellipse, a path or a group's box without `fill` leaves its inside clear; with only a
   `stroke` it is an outline.
