@@ -10,6 +10,7 @@ import * as Layout from "@corte/core/internal/layout"
 import * as Svg from "@corte/core/internal/svg"
 import * as Still from "@corte/core/internal/still"
 import * as Focus from "../reading/focus.ts"
+import * as Grid from "../reading/grid.ts"
 import { answer, near, written } from "../terminal/answer.ts"
 import type * as Cards from "../terminal/cards/index.ts"
 import { answering } from "../terminal/report.ts"
@@ -27,6 +28,13 @@ const focusViews = Flag.String("focus").pipe(
   Flag.optional,
 )
 
+const grid = Flag.Boolean("grid").pipe(
+  Flag.withDescription(
+    "Draw the frame's coordinates over it: a line every round number of pixels, with its number, to place things by numbers. With --focus, the frame's coordinates over the crop",
+  ),
+  Flag.withDefault(false),
+)
+
 const measure = Flag.Boolean("measure").pipe(
   Flag.withDescription(
     "Also build and draw the frame again, warm, three times, and say what the middle run took and what drawing it was made of: to compare a slow frame before and after a change",
@@ -36,9 +44,9 @@ const measure = Flag.Boolean("measure").pipe(
 
 export const frame = Command.make(
   "frame",
-  { ...sourceArgs, at, scene: namedScene, focus: focusViews, output: stillPath, quality, backend, measure },
+  { ...sourceArgs, at, scene: namedScene, focus: focusViews, grid, output: stillPath, quality, backend, measure },
   Effect.fn("CLI.frame")(
-    function* ({ composition, input, nest, at, output, scene, focus, quality, measure }) {
+    function* ({ composition, input, nest, at, output, scene, focus, grid, quality, measure }) {
       const still = yield* stillOf(output, quality)
       const file = yield* near(composition)
       const prepared = yield* Monitor.spinning(`preparing ${file}`, prepare(composition, input, nest))
@@ -50,7 +58,16 @@ export const frame = Command.make(
       const views = Focus.placed(Svg.layout(whole, prepared.assets.fonts, Layout.sizesOf(prepared.assets)))
       const names = Option.isSome(focus) ? focus.value.split(",").map((name) => name.trim()) : []
       const focused = names.length === 0 ? undefined : yield* Focus.focus(whole, views, names, index)
-      const picture = focused?.picture ?? whole
+      const shown = focused?.picture ?? whole
+      // The frame's coordinates over what it shows: the crop's, with --focus.
+      const gridded = grid
+        ? Grid.over(
+            shown,
+            focused?.crop ?? { left: 0, top: 0, right: whole.width, bottom: whole.height },
+            focused?.scale ?? 1,
+          )
+        : undefined
+      const picture = gridded?.picture ?? shown
       const canvas = yield* (yield* Rasterizer.Rasterizer).prepare(prepared.assets)
       const drawn = yield* Monitor.spinning(
         `drawing frame ${index}`,
@@ -78,6 +95,7 @@ export const frame = Command.make(
           height,
           views,
           ...(crop === undefined ? {} : { focus: { views: names, crop, scale } }),
+          ...(gridded === undefined ? {} : { grid: { step: gridded.step } }),
           ...(took === undefined
             ? {}
             : {
@@ -98,6 +116,7 @@ export const frame = Command.make(
             : [
                 `${names.join(", ")}: [${crop.left}, ${crop.top}]–[${crop.right}, ${crop.bottom}] of the frame, ${scale}×`,
               ]),
+          ...(gridded === undefined ? [] : [`A line every ${gridded.step} px of the frame`]),
           ...(took === undefined
             ? []
             : [
@@ -156,6 +175,10 @@ export const frame = Command.make(
     {
       command: "corte frame Film.ts --at 3.05s --focus Hand,Hose --output out/hand.png",
       description: "Where the arm meets its glove, up close",
+    },
+    {
+      command: "corte frame Film.ts --at 3.05s --focus Hand --grid --output out/hand.png",
+      description: "The hand up close, with the frame's coordinates over it, to place a glove on its wrist",
     },
     {
       command: "corte frame Card.ts --at 0 --output public/og.jpg --quality 80",

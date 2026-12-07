@@ -1,4 +1,5 @@
 import * as Effect from "effect/Effect"
+import * as FileSystem from "effect/FileSystem"
 import * as Option from "effect/Option"
 import * as Path from "effect/Path"
 import * as Schema from "effect/Schema"
@@ -17,6 +18,7 @@ import * as Reading from "@corte/core/internal/reading"
 import * as Ocr from "../reading/ocr.ts"
 import * as Position from "../reading/position.ts"
 import * as Seen from "../reading/seen.ts"
+import * as Shapes from "../reading/shapes.ts"
 import { answer, near } from "../terminal/answer.ts"
 import type * as Cards from "../terminal/cards/index.ts"
 import { answering } from "../terminal/report.ts"
@@ -62,6 +64,16 @@ export class StillHasNoChangesError extends Schema.TaggedError<StillHasNoChanges
 )("StillHasNoChangesError", { file: Schema.String }) {
   override get message(): string {
     return `${this.file} is a picture, which doesn't change: --changes is for a video. Look for text on it with --text`
+  }
+}
+
+/** `--point` asked with something else to look for: it answers alone. */
+export class PointAloneError extends Schema.TaggedError<PointAloneError>("corte/cli/PointAloneError")(
+  "PointAloneError",
+  { file: Schema.String },
+) {
+  override get message(): string {
+    return `--point lists the shapes under a point of an SVG, and answers alone: leave out --text, --changes, --region and --footage, or ask for them in a run of their own`
   }
 }
 
@@ -144,6 +156,13 @@ export const find = Command.make(
       ),
       Flag.withDefault(false),
     ),
+    point: Flag.String("point").pipe(
+      Flag.withSchema(Shapes.PointText),
+      Flag.withDescription(
+        "In an SVG: the shapes under this point, x,y in the drawing's pixels, top first, each with its fill, its box and its outline as a path, to clip or place by",
+      ),
+      Flag.optional,
+    ),
     region: Flag.String("region").pipe(
       Flag.withSchema(Find.RegionText),
       Flag.withDescription(
@@ -156,9 +175,51 @@ export const find = Command.make(
     backend,
   },
   Effect.fn("CLI.find")(
-    function* ({ file: target, input, nest, footage, text, reader, changes: wantChanges, region, scene, range }) {
+    function* ({
+      file: target,
+      input,
+      nest,
+      footage,
+      text,
+      reader,
+      changes: wantChanges,
+      point,
+      region,
+      scene,
+      range,
+    }) {
       const path = yield* Path.Path
       const shownFile = yield* near(target)
+      if (Option.isSome(point)) {
+        if (Option.isSome(footage) || Option.isSome(text) || wantChanges || Option.isSome(region)) {
+          return yield* new PointAloneError({ file: shownFile })
+        }
+        const fs = yield* FileSystem.FileSystem
+        const bytes = yield* fs.readFile(target)
+        const asked = point.value
+        const found = yield* Monitor.spinning(
+          `finding the shapes at ${asked.x},${asked.y}`,
+          Shapes.under(bytes, asked, shownFile),
+        )
+        const facts = `${shownFile} · ${found.width}×${found.height}`
+        const lines = [
+          facts,
+          found.shapes.length === 0
+            ? `Nothing is drawn at ${asked.x},${asked.y}`
+            : `${found.shapes.length} ${found.shapes.length === 1 ? "shape" : "shapes"} at ${asked.x},${asked.y}, top first; --json gives each one's outline as a path`,
+          ...found.shapes.map(Shapes.describe),
+        ]
+        return yield* answer(
+          { file: shownFile, width: found.width, height: found.height, point: asked, shapes: found.shapes },
+          lines,
+          Effect.succeed<Cards.Shown>({
+            _tag: "Find",
+            file: shownFile,
+            facts: facts.slice(shownFile.length + 3),
+            rows: lines.slice(1).map((row) => ({ mark: "done" as const, text: row })),
+          }),
+        )
+      }
       if (Option.isNone(footage)) {
         const media = yield* Media.probe(target).pipe(
           Effect.catchTag("MediaError", (error) =>
@@ -422,7 +483,7 @@ export const find = Command.make(
   ),
 ).pipe(
   Command.withDescription(
-    "Find what is where, and when, in a video or a picture: when a region changes, where a text shows. Through a film, on the frames that show it, as they're drawn",
+    "Find what is where, and when, in a video or a picture: when a region changes, where a text shows, which shapes of an SVG lie under a point. Through a film, on the frames that show it, as they're drawn",
   ),
   Command.withExamples([
     {
@@ -436,6 +497,10 @@ export const find = Command.make(
     {
       command: 'corte find Film.ts --footage Screen --text "Allow once"',
       description: "The film's frames that show the words, and where on them",
+    },
+    {
+      command: "corte find assets/clac-show.svg --point 2000,1200 --json",
+      description: "The shapes a traced drawing has under a point, top first, each one's outline a path to clip to",
     },
     { command: "corte find screen.mp4", description: "Its size, length and the rate its frames really came at" },
   ]),

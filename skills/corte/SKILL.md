@@ -129,7 +129,8 @@ build on it.
 | `timeline` | List shots, transitions, sounds and lines with their frames, and warnings |
 | `check [--safe-area]` | Find, without drawing, what a render would stop at and what doesn't fit |
 | `strip --frames … \| --samples n` | A labeled contact sheet of up to 24 frames: the fastest review of motion |
-| `frame --at … [--focus View] [--measure]` | One frame as PNG, or cropped round a view and scaled up, for joints, gaps and edges; `--measure` says what it takes to build and draw alone, and its parts |
+| `frame --at … [--focus View] [--grid] [--measure]` | One frame as PNG, or cropped round a view and scaled up, for joints, gaps and edges; `--grid` draws the frame's coordinates over it, to place a thing by numbers at the first try; `--measure` says what it takes to build and draw alone, and its parts |
+| `find drawing.svg --point x,y` | The shapes an SVG draws under a point, top first, with each one's outline as a path in the drawing's pixels: clip a picture to "the frame's inside" of a traced drawing rather than guess its box |
 | `motion --view Ball [--output paths.png]` | Where views move over a run of frames: paths, speeds, entrances, exits and jumps |
 | `inspect --at … --json` | One frame's scene as the renderer sees it: boxes, font sizes, what's off frame |
 | `snapshot save \| check \| forget` | Approve frames, then find what a revision changed, pixel by pixel |
