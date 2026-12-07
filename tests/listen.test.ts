@@ -172,24 +172,37 @@ it.effect("hands each line, from the finished mix, to whatever hears, and compar
   }).pipe(Effect.provide([services, ears])),
 )
 
-it("reads numbers as the line's language says them", () => {
-  expect(
-    Words.understood("Tiene unos quinientos millones de neuronas", "Tiene unos 500 millones de neuronas", "es"),
-  ).toBe(1)
-  expect(Words.understood("Tres.", "3, 2, 1.", "es")).toBe(1)
-  expect(Words.understood("Veintiún mil cuatrocientos treinta y dos", "21.432", "es")).toBe(1)
-  expect(Words.understood("Five thousand.", "5,000.", "en")).toBe(1)
-  // "Una" is "uno" as a number spells it, and a language corte doesn't spell takes a number for its words.
-  expect(Words.understood("Una vaca", "1 vaca", "es")).toBe(1)
-  expect(Words.understood("Cinq cents vaches", "500 vaches", "fr")).toBeGreaterThanOrEqual(0.75)
-  expect(Words.understood("500 vaches", "cinq cents vaches", "fr")).toBeGreaterThanOrEqual(0.75)
-  expect(Words.understood("Cinq cents vaches", "500 chats", "fr")).toBeLessThan(0.75)
-  expect(Words.understood("Les vaches dorment 5", "5", "fr")).toBeLessThan(0.75)
-  // Another number in digits is another number.
-  expect(Words.understood("500", "2", "fr")).toBe(0)
-  expect(Words.understood("Il a 500 vaches", "Il a 2 vaches", "fr")).toBe(0.75)
-  expect(Words.understood("Il a 500 vaches", "Il a 0500 vaches", "fr")).toBe(1)
-})
+it.effect("reads numbers as the line's language says them", () =>
+  Effect.gen(function* () {
+    const understood = (said: string, heard: string, language?: string) =>
+      Effect.map(Words.speller(language), (speller) => Words.understood(said, heard, speller, language))
+    expect(
+      yield* understood("Tiene unos quinientos millones de neuronas", "Tiene unos 500 millones de neuronas", "es"),
+    ).toBe(1)
+    expect(yield* understood("Tres.", "3, 2, 1.", "es")).toBe(1)
+    expect(yield* understood("Veintiún mil cuatrocientos treinta y dos", "21.432", "es")).toBe(1)
+    expect(yield* understood("Five thousand.", "5,000.", "en")).toBe(1)
+    expect(yield* understood("Five thousand.", "5,000.")).toBe(1)
+    // "Una" is "uno" as a number spells it.
+    expect(yield* understood("Una vaca", "1 vaca", "es")).toBe(1)
+    // Two trillion is "dos billones" in Spanish, not a million millions.
+    expect(yield* understood("Dos billones de estrellas", "2000000000000 de estrellas", "es")).toBe(1)
+    // Any language n2words spells, by its whole tag or by its language alone.
+    expect(yield* understood("Cinq cents vaches", "500 vaches", "fr")).toBe(1)
+    expect(yield* understood("500 vaches", "cinq cents vaches", "fr-CA")).toBe(1)
+    expect(yield* understood("Ich habe einundzwanzig Kühe", "Ich habe 21 Kühe", "de")).toBe(1)
+    expect(yield* understood("Cinq cents vaches", "500 chats", "fr")).toBeLessThan(0.75)
+    expect(yield* understood("Les vaches dorment 5", "5", "fr")).toBeLessThan(0.75)
+    // A number heard as another number isn't understood, written in digits or in words.
+    expect(yield* understood("500", "2", "fr")).toBe(0)
+    expect(yield* understood("Il a 500 vaches", "Il a deux vaches", "fr")).toBe(0.6)
+    expect(yield* understood("Il a 500 vaches", "Il a 0500 vaches", "fr")).toBe(1)
+    // A language n2words doesn't spell takes a number for any words, but not for another number.
+    expect(yield* understood("Mu 500 inek", "Mu beş yüz inek", "zz")).toBeGreaterThanOrEqual(0.75)
+    expect(yield* understood("500", "2", "zz")).toBe(0)
+    expect(yield* understood("Mu 500 inek", "Mu 0500 inek", "../en")).toBe(1)
+  }),
+)
 
 // A transcriber that writes down each sound as a word it wasn't told.
 const garbled = Layer.succeed(

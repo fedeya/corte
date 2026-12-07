@@ -503,6 +503,29 @@ it.effect("grows a path in a viewBox to its least, keeping its aspect", () =>
   }).pipe(Effect.provide(services)),
 )
 
+it("measures a path by where its curves and arcs reach, not by where their control points are", () => {
+  // A cubic's control points reach 100 down; its curve only 75.
+  expect(SvgPath.extent("M0 0 C 0 100 100 100 100 0")).toEqual({ left: 0, top: 0, right: 100, bottom: 75 })
+  // Half a circle over its chord, turned: it reaches the circle's top, not its whole box.
+  const half = SvgPath.extent("M10 50 A40 40 30 0 1 90 50")
+  expect(half?.top).toBeCloseTo(10)
+  expect(half?.bottom).toBeCloseTo(50)
+  // A quadratic reaches half its control's height, and a smooth one reflects that control.
+  expect(SvgPath.extent("M0 0 Q 50 100 100 0 T 200 0")).toEqual({ left: 0, top: -50, right: 200, bottom: 50 })
+  for (const wrong of ["", "  ", "L0 0", "M0 0 L", "M0 0 A10 10 0 2 1 20 0", "M1e999 0", "M0 0 Z 5 5"]) {
+    expect(SvgPath.isPathData(wrong), wrong).toBe(false)
+    expect(SvgPath.extent(wrong), wrong).toBeUndefined()
+  }
+})
+
+it.effect("sizes a path without a viewBox by where its curve reaches", () =>
+  Effect.gen(function* () {
+    const bump = Scene.Path({ d: "M0 0 C 0 100 100 100 100 0", stroke: { color: "#FFFFFF", width: 1 } })
+    const { box } = yield* laidWith([bump])
+    expect(box(bump)).toEqual({ x: 0, y: 0, width: 100, height: 75 })
+  }).pipe(Effect.provide(services)),
+)
+
 it.effect("breaks a wrapping row as it places it: what's empty takes no gap", () =>
   Effect.gen(function* () {
     const [first, last] = [rect({ width: 40, height: 10 }), rect({ width: 40, height: 10 })]

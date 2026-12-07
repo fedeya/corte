@@ -54,7 +54,7 @@ Text without a style is 16 pixels and black, as in CSS. The frame's ground is it
 
 ## Fills and strokes
 
-Colors are written as in CSS: `#FF00DC`, `#F0D`, `rgb(255 0 220)` or `hsl(308 100% 50%)`. For transparency, use `fillOpacity`, `stroke.opacity` or `opacity`.
+Colors are written as in CSS: `#FF00DC`, `#F0D`, `tomato`, `rgb(255 0 220)`, `hsl(308 100% 50%)`, `oklch(70% 0.15 200)` or any other opaque CSS color. A color past sRGB, such as a vivid `oklch(…)`, is brought into it as a browser does, keeping its lightness and hue. For transparency, use `fillOpacity`, `stroke.opacity` or `opacity`; a color with alpha fails.
 
 A shape without `fill` has a clear inside, and without `stroke` no outline. A fill is a color or a gradient:
 

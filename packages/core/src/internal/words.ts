@@ -1,135 +1,154 @@
+import * as Effect from "effect/Effect"
+
 // Comparing what a line says with what a model heard: both reduced to plain words, numbers
-// spelled out as the line's language says them, then counted against each other word by word.
+// spelled out as the line's language says them, by n2words, then counted against each other word
+// by word. n2words spells 50 languages and their regions, each a module of its own, so only a
+// line's is loaded.
 
-const ones = [
-  "zero",
-  "one",
-  "two",
-  "three",
-  "four",
-  "five",
-  "six",
-  "seven",
-  "eight",
-  "nine",
-  "ten",
-  "eleven",
-  "twelve",
-  "thirteen",
-  "fourteen",
-  "fifteen",
-  "sixteen",
-  "seventeen",
-  "eighteen",
-  "nineteen",
-]
-const tens = ["", "", "twenty", "thirty", "forty", "fifty", "sixty", "seventy", "eighty", "ninety"]
+/** How a language says a whole number written in digits. */
+export type Speller = (digits: string) => string
 
-const below1000 = (value: number): string => {
-  const hundreds = Math.floor(value / 100)
-  const rest = value % 100
-  const tail =
-    rest === 0
-      ? ""
-      : rest < 20
-        ? (ones[rest] ?? "")
-        : `${tens[Math.floor(rest / 10)] ?? ""}${rest % 10 === 0 ? "" : ` ${ones[rest % 10] ?? ""}`}`
-  return [hundreds > 0 ? `${ones[hundreds] ?? ""} hundred` : "", hundreds > 0 && rest > 0 ? "and" : "", tail]
-    .filter((part) => part !== "")
-    .join(" ")
-}
+/** n2words's modules, by the tag each spells: a language, or a language in a region. */
+const languages = new Map<string, () => Promise<{ readonly toCardinal: (value: bigint) => string }>>([
+  ["am-ET", () => import("n2words/am-ET")],
+  ["am-Latn-ET", () => import("n2words/am-Latn-ET")],
+  ["ar", () => import("n2words/ar")],
+  ["ar-SA", () => import("n2words/ar-SA")],
+  ["az", () => import("n2words/az")],
+  ["az-AZ", () => import("n2words/az-AZ")],
+  ["bn", () => import("n2words/bn")],
+  ["bn-BD", () => import("n2words/bn-BD")],
+  ["cs", () => import("n2words/cs")],
+  ["cs-CZ", () => import("n2words/cs-CZ")],
+  ["da", () => import("n2words/da")],
+  ["da-DK", () => import("n2words/da-DK")],
+  ["de", () => import("n2words/de")],
+  ["de-DE", () => import("n2words/de-DE")],
+  ["el", () => import("n2words/el")],
+  ["el-GR", () => import("n2words/el-GR")],
+  ["en", () => import("n2words/en")],
+  ["en-AU", () => import("n2words/en-AU")],
+  ["en-BD", () => import("n2words/en-BD")],
+  ["en-CA", () => import("n2words/en-CA")],
+  ["en-GB", () => import("n2words/en-GB")],
+  ["en-GH", () => import("n2words/en-GH")],
+  ["en-IE", () => import("n2words/en-IE")],
+  ["en-IN", () => import("n2words/en-IN")],
+  ["en-KE", () => import("n2words/en-KE")],
+  ["en-MY", () => import("n2words/en-MY")],
+  ["en-NG", () => import("n2words/en-NG")],
+  ["en-NZ", () => import("n2words/en-NZ")],
+  ["en-PH", () => import("n2words/en-PH")],
+  ["en-PK", () => import("n2words/en-PK")],
+  ["en-SG", () => import("n2words/en-SG")],
+  ["en-US", () => import("n2words/en-US")],
+  ["en-ZA", () => import("n2words/en-ZA")],
+  ["es", () => import("n2words/es")],
+  ["es-ES", () => import("n2words/es-ES")],
+  ["es-MX", () => import("n2words/es-MX")],
+  ["es-US", () => import("n2words/es-US")],
+  ["fa", () => import("n2words/fa")],
+  ["fa-IR", () => import("n2words/fa-IR")],
+  ["fi", () => import("n2words/fi")],
+  ["fi-FI", () => import("n2words/fi-FI")],
+  ["fil", () => import("n2words/fil")],
+  ["fil-PH", () => import("n2words/fil-PH")],
+  ["fr", () => import("n2words/fr")],
+  ["fr-BE", () => import("n2words/fr-BE")],
+  ["fr-FR", () => import("n2words/fr-FR")],
+  ["gu", () => import("n2words/gu")],
+  ["gu-IN", () => import("n2words/gu-IN")],
+  ["ha", () => import("n2words/ha")],
+  ["ha-NG", () => import("n2words/ha-NG")],
+  ["hbo", () => import("n2words/hbo")],
+  ["hbo-IL", () => import("n2words/hbo-IL")],
+  ["he", () => import("n2words/he")],
+  ["he-IL", () => import("n2words/he-IL")],
+  ["hi", () => import("n2words/hi")],
+  ["hi-IN", () => import("n2words/hi-IN")],
+  ["hr", () => import("n2words/hr")],
+  ["hr-HR", () => import("n2words/hr-HR")],
+  ["hu", () => import("n2words/hu")],
+  ["hu-HU", () => import("n2words/hu-HU")],
+  ["id", () => import("n2words/id")],
+  ["id-ID", () => import("n2words/id-ID")],
+  ["it", () => import("n2words/it")],
+  ["it-IT", () => import("n2words/it-IT")],
+  ["ja", () => import("n2words/ja")],
+  ["ja-JP", () => import("n2words/ja-JP")],
+  ["ka", () => import("n2words/ka")],
+  ["ka-GE", () => import("n2words/ka-GE")],
+  ["kn", () => import("n2words/kn")],
+  ["kn-IN", () => import("n2words/kn-IN")],
+  ["ko", () => import("n2words/ko")],
+  ["ko-KR", () => import("n2words/ko-KR")],
+  ["lt", () => import("n2words/lt")],
+  ["lt-LT", () => import("n2words/lt-LT")],
+  ["lv", () => import("n2words/lv")],
+  ["lv-LV", () => import("n2words/lv-LV")],
+  ["mr", () => import("n2words/mr")],
+  ["mr-IN", () => import("n2words/mr-IN")],
+  ["ms", () => import("n2words/ms")],
+  ["ms-MY", () => import("n2words/ms-MY")],
+  ["nb", () => import("n2words/nb")],
+  ["nb-NO", () => import("n2words/nb-NO")],
+  ["nl", () => import("n2words/nl")],
+  ["nl-NL", () => import("n2words/nl-NL")],
+  ["pa", () => import("n2words/pa")],
+  ["pa-IN", () => import("n2words/pa-IN")],
+  ["pl", () => import("n2words/pl")],
+  ["pl-PL", () => import("n2words/pl-PL")],
+  ["pt-BR", () => import("n2words/pt-BR")],
+  ["pt-PT", () => import("n2words/pt-PT")],
+  ["ro", () => import("n2words/ro")],
+  ["ro-MD", () => import("n2words/ro-MD")],
+  ["ro-RO", () => import("n2words/ro-RO")],
+  ["ru", () => import("n2words/ru")],
+  ["ru-RU", () => import("n2words/ru-RU")],
+  ["sr-Cyrl-RS", () => import("n2words/sr-Cyrl-RS")],
+  ["sr-Latn-RS", () => import("n2words/sr-Latn-RS")],
+  ["sv", () => import("n2words/sv")],
+  ["sv-SE", () => import("n2words/sv-SE")],
+  ["sw", () => import("n2words/sw")],
+  ["sw-KE", () => import("n2words/sw-KE")],
+  ["ta", () => import("n2words/ta")],
+  ["ta-IN", () => import("n2words/ta-IN")],
+  ["te", () => import("n2words/te")],
+  ["te-IN", () => import("n2words/te-IN")],
+  ["th", () => import("n2words/th")],
+  ["th-TH", () => import("n2words/th-TH")],
+  ["tr", () => import("n2words/tr")],
+  ["tr-TR", () => import("n2words/tr-TR")],
+  ["uk", () => import("n2words/uk")],
+  ["uk-UA", () => import("n2words/uk-UA")],
+  ["ur", () => import("n2words/ur")],
+  ["ur-PK", () => import("n2words/ur-PK")],
+  ["vi", () => import("n2words/vi")],
+  ["vi-VN", () => import("n2words/vi-VN")],
+  ["yo", () => import("n2words/yo")],
+  ["yo-NG", () => import("n2words/yo-NG")],
+  ["zh-Hans-CN", () => import("n2words/zh-Hans-CN")],
+  ["zh-Hant-TW", () => import("n2words/zh-Hant-TW")],
+])
+const byTag = new Map([...languages].map(([tag, load]) => [tag.toLowerCase(), load]))
 
-/** A whole number in English words, as a narrator says it: 5856, "five thousand eight hundred and fifty six". */
-export const spelled = (value: number): string => {
-  if (!Number.isSafeInteger(value) || value < 0) return String(value)
-  if (value === 0) return "zero"
-  const scales = ["", "thousand", "million", "billion", "trillion"]
-  const groups: Array<string> = []
-  for (let rest = value, scale = 0; rest > 0; rest = Math.floor(rest / 1000), scale++) {
-    const group = rest % 1000
-    if (group > 0) groups.unshift(`${below1000(group)}${scale > 0 ? ` ${scales[scale] ?? ""}` : ""}`)
-  }
-  return groups.join(" ")
-}
-
-const unidades = [
-  "cero",
-  "uno",
-  "dos",
-  "tres",
-  "cuatro",
-  "cinco",
-  "seis",
-  "siete",
-  "ocho",
-  "nueve",
-  "diez",
-  "once",
-  "doce",
-  "trece",
-  "catorce",
-  "quince",
-  "dieciseis",
-  "diecisiete",
-  "dieciocho",
-  "diecinueve",
-  "veinte",
-  "veintiuno",
-  "veintidos",
-  "veintitres",
-  "veinticuatro",
-  "veinticinco",
-  "veintiseis",
-  "veintisiete",
-  "veintiocho",
-  "veintinueve",
-]
-const decenas = ["", "", "", "treinta", "cuarenta", "cincuenta", "sesenta", "setenta", "ochenta", "noventa"]
-const centenas = [
-  "",
-  "ciento",
-  "doscientos",
-  "trescientos",
-  "cuatrocientos",
-  "quinientos",
-  "seiscientos",
-  "setecientos",
-  "ochocientos",
-  "novecientos",
-]
-
-const bajoMil = (value: number): string => {
-  if (value === 100) return "cien"
-  const rest = value % 100
-  const tail =
-    rest === 0
-      ? ""
-      : rest < 30
-        ? (unidades[rest] ?? "")
-        : `${decenas[Math.floor(rest / 10)] ?? ""}${rest % 10 === 0 ? "" : ` y ${unidades[rest % 10] ?? ""}`}`
-  return [centenas[Math.floor(value / 100)] ?? "", tail].filter((part) => part !== "").join(" ")
-}
-
-/** A whole number in Spanish words, unaccented: 500000000, "quinientos millones". */
-export const deletreado = (value: number): string => {
-  if (!Number.isSafeInteger(value) || value < 0) return String(value)
-  if (value === 0) return "cero"
-  const millones = Math.floor(value / 1_000_000)
-  const miles = Math.floor(value / 1000) % 1000
-  const resto = value % 1000
-  return [
-    millones === 0 ? "" : millones === 1 ? "un millon" : `${deletreado(millones).replace(/uno$/, "un")} millones`,
-    miles === 0 ? "" : miles === 1 ? "mil" : `${bajoMil(miles).replace(/uno$/, "un")} mil`,
-    resto === 0 ? "" : bajoMil(resto),
-  ]
-    .filter((part) => part !== "")
-    .join(" ")
-}
-
-// How a language says a number, for the languages corte spells: a line without one is English.
-const spellerOf = (language: string | undefined): ((value: number) => string) | undefined => {
-  const code = language?.toLowerCase()
-  return code === undefined || code.startsWith("en") ? spelled : code.startsWith("es") ? deletreado : undefined
+/**
+ * How a line's language says numbers: by its whole tag, `pt-BR`; else by its language alone, `de`,
+ * or the first region n2words has of it, `pt` as `pt-BR`. A line without one is English; none for
+ * a language n2words doesn't spell.
+ */
+export const speller = (language: string | undefined): Effect.Effect<Speller | undefined> => {
+  const tag = (language ?? "en").toLowerCase().replaceAll("_", "-")
+  const primary = tag.split("-")[0] ?? tag
+  const load =
+    byTag.get(tag) ?? byTag.get(primary) ?? [...byTag].find(([other]) => other.startsWith(`${primary}-`))?.[1]
+  if (load === undefined) return Effect.undefined
+  return Effect.map(
+    Effect.promise(load),
+    ({ toCardinal }): Speller =>
+      (digits) =>
+        toCardinal(BigInt(digits)),
+  )
 }
 
 /**
@@ -139,24 +158,34 @@ const spellerOf = (language: string | undefined): ((value: number) => string) | 
 const numeral = (digits: string) => `#${digits.replace(/^0+(?=\d)/, "")}`
 const isNumeral = (word: string) => word.startsWith("#")
 
+/** A number in words, or as a numeral when there's no speller or it can't say this one. */
+const spell = (digits: string, speller: Speller | undefined) => {
+  if (speller === undefined) return numeral(digits)
+  try {
+    return speller(digits)
+  } catch {
+    return numeral(digits)
+  }
+}
+
 /**
- * Text as plain lowercase words: accents, punctuation and "and" dropped, numbers spelled out in
- * English or Spanish as `language` says, and in another language left as a number that stands for
- * a word or more. In Spanish, "un" and "una" are "uno", as a number spells it.
+ * Text as plain lowercase words: numbers spelled out by `speller`, or left as a number that
+ * stands for a word or more without one, then accents, punctuation and "and" dropped. With
+ * `language` Spanish, "un" and "una" are "uno", as a number spells it.
  */
-export const plain = (text: string, language?: string): ReadonlyArray<string> => {
-  const speller = spellerOf(language)
+export const plain = (text: string, speller: Speller | undefined, language?: string): ReadonlyArray<string> => {
   const words = text
+    .replaceAll(/(?<=\d)[,.](?=\d{3}\b)/g, "")
+    .replaceAll(/\d+/g, (digits) => ` ${spell(digits, speller)} `)
     .toLowerCase()
     .normalize("NFD")
     .replaceAll(/\p{M}/gu, "")
-    .replaceAll(/(?<=\d)[,.](?=\d{3}\b)/g, "")
-    .replaceAll(/\d+/g, (digits) => ` ${speller === undefined ? numeral(digits) : speller(Number(digits))} `)
     .replaceAll(/[^\p{L}\p{N}'#\s]+/gu, " ")
     .replaceAll("'", "")
     .split(/\s+/)
     .filter((word) => word !== "" && word !== "and")
-  return speller === deletreado ? words.map((word) => (word === "un" || word === "una" ? "uno" : word)) : words
+  const spanish = speller !== undefined && /^es\b/i.test(language ?? "")
+  return spanish ? words.map((word) => (word === "un" || word === "una" ? "uno" : word)) : words
 }
 
 /** Letters apart: how many to change, add or drop to make one word the other. */
@@ -184,10 +213,11 @@ const same = (a: string, b: string) => a === b || (Math.min(a.length, b.length) 
 /**
  * How much of what was said was heard: the share of its words found, in order, in what a model
  * wrote down, which may run on into the next line or start in the one before. 1 is every word.
+ * Numbers are spelled by `speller`, the line's language's.
  */
-export const understood = (said: string, heard: string, language?: string): number => {
-  const expected = plain(said, language)
-  const got = plain(heard, language)
+export const understood = (said: string, heard: string, speller: Speller | undefined, language?: string): number => {
+  const expected = plain(said, speller, language)
+  const got = plain(heard, speller, language)
   if (expected.length === 0) return 1
   // Free to skip what was heard before the line starts, and after it ends.
   let previous = Array.from({ length: got.length + 1 }, () => 0)

@@ -29,9 +29,12 @@ const Unit = Schema.Finite.pipe(
 const Positive = Schema.Finite.check(Schema.isGreaterThan(0))
 const Dimension = Schema.Int.check(Schema.isGreaterThan(0))
 /**
- * A color, as CSS writes opaque ones: `#rrggbb`, `#rgb`, `rgb(255 100 0)` or `hsl(320 90% 60%)`,
- * commas or not. Decoding turns each into `#rrggbb`, which is what every renderer draws, so a view
- * can turn a hue with the frame: `hsl(${frame * 3} 90% 60%)`. Transparency is `opacity`'s.
+ * A color, as CSS Color 4 writes opaque ones: `#rrggbb`, `#rgb`, a name such as `tomato`,
+ * `rgb(255 100 0)`, `hsl(320 90% 60%)`, `oklch(70% 0.15 200)`, `lab(…)`, `hwb(…)` or
+ * `color(display-p3 1 0 0)`, commas or not. Decoding turns each into `#rrggbb`, which is what every
+ * renderer draws, so a view can turn a hue with the frame: `oklch(70% 0.15 ${frame * 3})`. A color
+ * past sRGB is brought into it as a browser does, keeping its lightness and hue. Transparency is
+ * `opacity`'s, so a color with alpha under 1 isn't one.
  *
  * @category style
  */
@@ -39,7 +42,7 @@ export const Color = Schema.String.check(
   Schema.makeFilter(
     (input) =>
       Css.parse(input) !== undefined ||
-      `Expected a color, such as #FF00DC, #F0D, rgb(255 0 220) or hsl(308 100% 50%), without alpha; got ${JSON.stringify(input)}`,
+      `Expected an opaque CSS color, such as #FF00DC, #F0D, tomato, rgb(255 0 220), hsl(308 100% 50%) or oklch(70% 0.15 200); got ${JSON.stringify(input)}. For transparency, set opacity`,
   ),
 ).pipe(
   Schema.decodeTo(
@@ -275,7 +278,7 @@ export type Stroke = typeof Stroke.Type
 export const PathData = Schema.String.check(
   Schema.makeFilter(
     (d) =>
-      SvgPath.scan(d) ||
+      SvgPath.isPathData(d) ||
       "Expected SVG path data beginning with a move (M or m), with complete commands and finite coordinates",
   ),
 )
