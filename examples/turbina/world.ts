@@ -1,4 +1,4 @@
-import { Animation, Space } from "corte"
+import { Animation, Space } from "corte-video"
 
 // The pampa: the meshes and textures every 3D shot draws from, and the world they make at dawn,
 // at dusk, or anywhere in between. One unit is a metre.

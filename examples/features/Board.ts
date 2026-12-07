@@ -1,6 +1,6 @@
 import { Effect } from "effect"
-import { Animation, Assets, Composition, Film, Scene, Space, Video } from "corte"
-import type { MeshName, Thing } from "corte/Space"
+import { Animation, Assets, Composition, Film, Scene, Space, Video } from "corte-video"
+import type { MeshName, Thing } from "corte-video/Space"
 import { inter } from "../hello-video/settings.ts"
 
 // A chessboard in 3D, drawn in one bit: the camera turns a quarter of the way round the board,

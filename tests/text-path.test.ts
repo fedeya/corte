@@ -2,7 +2,7 @@ import { expect, it } from "@effect/vitest"
 import { existsSync } from "node:fs"
 import { fileURLToPath } from "node:url"
 import { Effect, Schema } from "effect"
-import { Rasterizer, Scene, Skia, Video, VideoUI } from "corte"
+import { Rasterizer, Scene, Skia, Video, VideoUI } from "corte-video"
 import { resvg, services } from "./support.ts"
 
 const viewport = { width: 400, height: 200 }

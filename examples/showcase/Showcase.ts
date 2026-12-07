@@ -1,6 +1,6 @@
 import { Effect, Schema } from "effect"
-import { FrameIndex, type Spec } from "corte/Composition"
-import { Assets, Composition, Scene, Video, VideoUI } from "corte"
+import { FrameIndex, type Spec } from "corte-video/Composition"
+import { Assets, Composition, Scene, Video, VideoUI } from "corte-video"
 import { assets, titleAt } from "../hello-video/settings.ts"
 
 export const video = Object.freeze({

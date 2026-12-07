@@ -84,7 +84,7 @@ const colorAt = Effect.fnUntraced(function* (file: string, frame: number) {
 const film = (card: string) =>
   [
     'import { Effect, Schema } from "effect"',
-    'import { Composition, Film, Sound, Video } from "corte"',
+    'import { Composition, Film, Sound, Video } from "corte-video"',
     'const tick = Sound.synth("tick", { length: "50 millis", render: () => 0.5 })',
     "const Card = Video.view({",
     '  name: "Card",',

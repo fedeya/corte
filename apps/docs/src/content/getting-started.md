@@ -11,10 +11,12 @@ corte turns a TypeScript file into a video. You draw each frame with Effect UI v
 With Bun installed, create a project and open its live preview:
 
 ```sh
-bunx corte new my-film
+bunx --package corte-video corte new my-film
 cd my-film
 bun run preview
 ```
+
+The package is `corte-video`; its command is `corte`.
 
 `new` creates a directory, installs the dependencies, and writes a `Film.ts` with one animated shot. The preview redraws when you save `Film.ts` or anything it imports. Run `bun run check` to type-check your changes.
 
@@ -25,7 +27,7 @@ To export `film.mp4`, install FFmpeg with libx264 (`brew install ffmpeg` on macO
 Try writing a second film in the same project. Save this as `Title.ts`:
 
 ```ts
-import { Animation, Composition, Film, GoogleFonts, Video } from "corte"
+import { Animation, Composition, Film, GoogleFonts, Video } from "corte-video"
 
 const TitleFont = GoogleFonts.Inter()
 

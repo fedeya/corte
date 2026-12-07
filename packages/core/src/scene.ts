@@ -196,7 +196,7 @@ const Stops = Schema.Array(Stop).check(Schema.isMinLength(1))
  * its constructor, which doesn't check it, or written with its `_tag`:
  *
  * ```ts
- * import { Scene } from "corte"
+ * import { Scene } from "corte-video"
  *
  * const sky = Scene.Gradient.Linear({
  *   from: { x: 0, y: 0 },
@@ -857,7 +857,7 @@ const withMembers = <S extends Schema.Top, M extends object>(schema: S, members:
  * cells are its pixels, and in the layer's own units for a filter that says so.
  *
  * ```ts
- * import { Scene } from "corte"
+ * import { Scene } from "corte-video"
  *
  * const filters: ReadonlyArray<Scene.Filter> = [
  *   Scene.Filter.Grain({ amount: 0.1, seed: 12 }),
@@ -948,7 +948,7 @@ const RectSchema = Schema.TaggedStruct("Rect", {
  * its constructor, which doesn't check what it's given; decoding the frame does.
  *
  * ```ts
- * import { Scene } from "corte"
+ * import { Scene } from "corte-video"
  *
  * const card = Scene.Rect({ align: "center", width: 400, height: 240, radius: 24, fill: "#FFF1E8" })
  * ```
@@ -1014,7 +1014,7 @@ const TextSchema = Schema.TaggedStruct("Text", {
  * decode, it needs both:
  *
  * ```ts
- * import { Scene } from "corte"
+ * import { Scene } from "corte-video"
  *
  * const title = Scene.Text({ align: "center", fontSize: 96, fill: "#FFFFFF", text: "Hola" })
  * ```
@@ -1041,7 +1041,7 @@ const TextPathSchema = Schema.TaggedStruct("TextPath", {
  * is the curve's, as a path's is. As `Text`, its constructor needs a size and a fill.
  *
  * ```ts
- * import { Scene } from "corte"
+ * import { Scene } from "corte-video"
  *
  * const arch = Scene.TextPath({
  *   path: { d: "M 200 400 Q 600 100 1000 400", offset: 0.5 },
@@ -1121,7 +1121,7 @@ interface GroupOf<Child> extends NodeOf, ShapeStyle {
  * root is one, and gets the frame's size.
  *
  * ```ts
- * import { Scene } from "corte"
+ * import { Scene } from "corte-video"
  *
  * const card = Scene.Group({
  *   layout: { direction: "column", gap: 8, padding: 32 },
@@ -1173,7 +1173,7 @@ export type Pixels = PixelsOf<Node>
  * `_tag`, with a `switch`, `Node.match` or `Node.isAnyOf`:
  *
  * ```ts
- * import { Scene } from "corte"
+ * import { Scene } from "corte-video"
  *
  * const describe = Scene.Node.match({
  *   Group: ({ children }) => `a group of ${children.length}`,
@@ -1306,7 +1306,7 @@ const FrameSchema = Schema.Struct({ version: Version, ...Viewport.fields, root: 
  * and checks nothing; `Scene.decode` checks it.
  *
  * ```ts
- * import { Scene } from "corte"
+ * import { Scene } from "corte-video"
  *
  * const frame = Scene.Frame({
  *   width: 1920,

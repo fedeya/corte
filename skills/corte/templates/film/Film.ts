@@ -1,4 +1,4 @@
-import { Captions, Composition, Film, Sound, Tempo } from "corte"
+import { Captions, Composition, Film, Sound, Tempo } from "corte-video"
 import { Effect } from "effect"
 import { color, font } from "./look.ts"
 import { score } from "./score.ts"

@@ -1,6 +1,6 @@
 import { Effect, type Schema } from "effect"
 import showcase, { files, prepare, video } from "../examples/showcase/Showcase.ts"
-import { entry, FrameIndex, make } from "corte/Composition"
+import { entry, FrameIndex, make } from "corte-video/Composition"
 
 export default entry(
   make({

@@ -1,6 +1,6 @@
 import { expect, it } from "@effect/vitest"
 import { Effect } from "effect"
-import { Space } from "corte"
+import { Space } from "corte-video"
 import { spaceBuild, withGpu } from "./support.ts"
 
 // Color in 3D: every color named comes in as sRGB and is lit as linear light, then encoded back

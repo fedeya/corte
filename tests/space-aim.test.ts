@@ -1,6 +1,6 @@
 import { expect, it } from "@effect/vitest"
 import { Effect } from "effect"
-import { Space } from "corte"
+import { Space } from "corte-video"
 import { spaceBuild, withGpu } from "./support.ts"
 
 type Vec3 = Space.Vec3

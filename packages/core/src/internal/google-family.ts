@@ -1,6 +1,6 @@
 import * as Fonts from "./fonts.ts"
 
-// What every function of `corte/GoogleFonts` is: a Google Fonts family, whose call makes one of its
+// What every function of `corte-video/GoogleFonts` is: a Google Fonts family, whose call makes one of its
 // faces. The family's weights, upright and italic, are its type, so a face it lacks doesn't compile.
 
 /** A face of a family: a weight it has, upright or italic, and the name it goes by. */

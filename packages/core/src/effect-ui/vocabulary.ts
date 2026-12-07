@@ -55,7 +55,7 @@ export type ViewReads = {
  * `reads: { time: Video.Time }`, as `h.reads.time`. Read it once, as `now`.
  *
  * ```ts
- * import { Animation, Video } from "corte"
+ * import { Animation, Video } from "corte-video"
  * import { Schema } from "effect"
  *
  * const Title = Video.view({

@@ -2,7 +2,7 @@ import { expect, it } from "@effect/vitest"
 import { Deferred, Effect, Fiber, FileSystem, Path, Schema, Stream } from "effect"
 import { ChildProcess, ChildProcessSpawner } from "effect/process"
 import { stereoPcm16 } from "./fixtures/wav.ts"
-import { Movie } from "corte"
+import { Movie } from "corte-video"
 import { services } from "./support.ts"
 
 const video = { width: 64, height: 32, fps: 2, durationInFrames: 3 }

@@ -62,7 +62,7 @@ case "$arm" in
     fi
     cat > "$run/package.json" <<EOF
 { "name": "film", "private": true, "type": "module",
-  "dependencies": { "corte": "file:$tarball", "effect": "4.2.0", "@effect/platform-bun": "4.2.0" },
+  "dependencies": { "corte-video": "file:$tarball", "effect": "4.2.0", "@effect/platform-bun": "4.2.0" },
   "devDependencies": { "typescript": "6.0.3", "@types/bun": "1.4.5" } }
 EOF
     cat > "$run/tsconfig.json" <<'EOF'

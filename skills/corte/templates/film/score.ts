@@ -1,4 +1,4 @@
-import { Sound } from "corte"
+import { Sound } from "corte-video"
 import { beatSeconds, type ShotName, shots, total } from "./timeline.ts"
 
 // The score, built the way references/score.md says: a motif first, instruments as functions of

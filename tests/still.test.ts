@@ -1,7 +1,7 @@
 import { describe, expect, it } from "@effect/vitest"
 import { Effect, FileSystem, Stream } from "effect"
 import { ChildProcess, ChildProcessSpawner } from "effect/process"
-import { Scene, type Rasterizer } from "corte"
+import { Scene, type Rasterizer } from "corte-video"
 import * as Still from "../packages/core/src/render/still.ts"
 import { services } from "./support.ts"
 

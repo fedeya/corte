@@ -1,8 +1,8 @@
 import { expect, it } from "@effect/vitest"
 import { Duration, Effect } from "effect"
 import { assets } from "../examples/hello-video/settings.ts"
-import { Captions, Composition, Film, Moment, Speech, Video } from "corte"
-import type { Scene } from "corte"
+import { Captions, Composition, Film, Moment, Speech, Video } from "corte-video"
+import type { Scene } from "corte-video"
 import { services } from "./support.ts"
 
 const Black = Video.view({ name: "Black", view: (h) => h.group() })

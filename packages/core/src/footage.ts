@@ -144,7 +144,7 @@ export type PlayRange =
  * `assets.videos`, and its sound is decoded once the film is laid out, only when a clip plays it.
  *
  * ```ts
- * import { Assets, Composition, Film, Footage, Video } from "corte"
+ * import { Assets, Composition, Film, Footage, Video } from "corte-video"
  * import { Effect, Schema } from "effect"
  *
  * const Demo = Assets.video("Demo", new URL("./demo.mp4", import.meta.url))

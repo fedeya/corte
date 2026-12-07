@@ -82,11 +82,12 @@ closest.
 
 ## Start a project
 
-1. **Preflight**: `bunx corte doctor --json` lists FFmpeg, the GPU (3D and shaders), each voice,
-   the image generators that are ready, Blender and `uv`, and for each missing one the command
-   that brings it. Don't plan what this machine can't build.
-2. **Create the project**: `bunx corte new my-film --json`, then work in `my-film`. It installs
-   the dependencies and leaves one animated shot in `Film.ts`. Open it with `bun run preview`.
+1. **Preflight**: `bunx --package corte-video corte doctor --json` lists FFmpeg, the GPU (3D and
+   shaders), each voice, the image generators that are ready, Blender and `uv`, and how to get
+   what's missing. Don't plan what this machine can't build.
+2. **Create the project**: `bunx --package corte-video corte new my-film --json`, then work in
+   `my-film`. It installs the dependencies and leaves one animated shot in `Film.ts`. Open it with
+   `bun run preview`.
 3. For a film with multiple shots, voices and music, see `templates/film/` in this skill's folder
    for a larger example. Its magenta placeholders demonstrate marks, the beat and a callback.
    `references/project.md` says what each file holds. To run that example's narrator, use

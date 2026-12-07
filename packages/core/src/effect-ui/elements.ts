@@ -683,7 +683,7 @@ export const component = Component.withElements(vocabulary)
  * what layout doesn't decide, such as a type size that follows the frame's.
  *
  * ```ts
- * import { Video } from "corte"
+ * import { Video } from "corte-video"
  *
  * // A title in the bottom middle, a tenth of the frame's height up, set to the frame's size.
  * export const Lower = Video.view({

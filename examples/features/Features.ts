@@ -1,5 +1,5 @@
 import { Effect } from "effect"
-import { Animation, Assets, Composition, Film, Scene, Video } from "corte"
+import { Animation, Assets, Composition, Film, Scene, Video } from "corte-video"
 import { inter } from "../hello-video/settings.ts"
 
 // A tour of what corte draws without measuring: a title over a grid of what it does, wrapped text,

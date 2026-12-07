@@ -1,5 +1,5 @@
 import { Effect, Schema } from "effect"
-import { Composition, Film, Video } from "corte"
+import { Composition, Film, Video } from "corte-video"
 
 // A film for `corte motion`, at 10 fps: a ball rolls right 10 px a frame and skips 80 px at frame
 // 12, a post stands still, a bird flies in at frame 5 and goes at frame 15, a kite flies off the

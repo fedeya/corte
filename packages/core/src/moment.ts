@@ -190,7 +190,7 @@ export const toDuration = (self: Moment): Duration.Duration => Duration.seconds(
  * and doesn't type-check.
  *
  * ```ts
- * import { Moment } from "corte"
+ * import { Moment } from "corte-video"
  *
  * const ntsc = Moment.FrameRate.make(30000 / 1001)
  * // Ten seconds of 29.97 fps is 299 frames and a bit: the moment is in frame 299.
@@ -223,7 +223,7 @@ export const toSample: { (rate: number): (self: Moment) => number; (self: Moment
  * way.
  *
  * ```ts
- * import { Moment } from "corte"
+ * import { Moment } from "corte-video"
  *
  * const ntsc = Moment.FrameRate.make(30000 / 1001)
  * // Frame 300 at 29.97 fps: "00:00:10:00", ten timecode seconds, 10.01 seconds of film.
@@ -296,7 +296,7 @@ export interface Motion {
  * there: 0 before `to`, 1 from it.
  *
  * ```ts
- * import { Moment } from "corte"
+ * import { Moment } from "corte-video"
  *
  * const drop = Moment.makeUnsafe("1 second")
  * const land = Moment.makeUnsafe("1.6 seconds")

@@ -2,7 +2,7 @@ import { expect, it } from "@effect/vitest"
 import { Effect, FileSystem, Path, Schema, Stream } from "effect"
 import { ChildProcess, ChildProcessSpawner } from "effect/process"
 import { inter } from "../examples/hello-video/settings.ts"
-import { Assets, Composition, Film, Movie, Scene, Sound, Video } from "corte"
+import { Assets, Composition, Film, Movie, Scene, Sound, Video } from "corte-video"
 import { resvg, services } from "./support.ts"
 
 const ffmpeg = Effect.fnUntraced(function* (args: ReadonlyArray<string>) {

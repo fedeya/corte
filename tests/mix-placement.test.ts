@@ -1,6 +1,6 @@
 import { describe, expect, it } from "@effect/vitest"
 import { Duration, Effect, Layer, Schema } from "effect"
-import { Composition, Film, Footage, Moment, Sound, Speech, Video } from "corte"
+import { Composition, Film, Footage, Moment, Sound, Speech, Video } from "corte-video"
 import { soundtrack } from "../packages/core/src/internal/film-sound.ts"
 import { GainSchema, PanSchema } from "../packages/core/src/internal/level.ts"
 import { mix, sampleRate } from "../packages/core/src/render/soundtrack.ts"

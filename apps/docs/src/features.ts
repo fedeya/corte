@@ -5,6 +5,7 @@
 // Every picture is corte's own output, which features/stills.sh renders into public/features: the
 // films in features/, each of which compiles with the site, and frames of the example films.
 
+import { packageName } from "@corte/core/internal/package-name"
 import { featuresTitle } from "./pageTitles.ts"
 
 /** A picture corte made, in public/, and what it shows. */
@@ -498,4 +499,4 @@ export const departments: ReadonlyArray<Department> = [
 ]
 
 /** The one command the page highlights that isn't a film: how to install corte. */
-export const install = "bun add corte effect @effect/platform-bun"
+export const install = `bun add ${packageName} effect @effect/platform-bun`

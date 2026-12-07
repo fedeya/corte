@@ -1,6 +1,6 @@
 import { expect, it } from "@effect/vitest"
 import { Effect, Schema } from "effect"
-import { Pixels, Scene, Video, VideoUI } from "corte"
+import { Pixels, Scene, Video, VideoUI } from "corte-video"
 import * as SvgPath from "../packages/core/src/internal/path-data.ts"
 import * as Layout from "../packages/core/src/render/layout.ts"
 import * as Svg from "../packages/core/src/render/svg.ts"

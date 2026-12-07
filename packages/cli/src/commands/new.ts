@@ -1,3 +1,4 @@
+import { packageName } from "@corte/core/internal/package-name"
 import * as Console from "effect/Console"
 import * as Effect from "effect/Effect"
 import * as FileSystem from "effect/FileSystem"
@@ -12,7 +13,7 @@ import { answering, quoted, say } from "../terminal/report.ts"
 
 const Manifest = Schema.fromJsonString(
   Schema.Struct({
-    name: Schema.Literal("corte"),
+    name: Schema.Literal(packageName),
     version: Schema.String,
     peerDependencies: Schema.Struct({ effect: Schema.String, "@effect/platform-bun": Schema.String }),
   }),
@@ -68,10 +69,9 @@ export const newProject = Command.make(
       const bun = (args: ReadonlyArray<string>, cwd: string) =>
         spawner.exitCode(ChildProcess.make(process.execPath, args, { cwd, stdin: "ignore", stderr: "inherit" }))
 
-      // An unreleased build needs a tarball so it resolves its peers in the new project.
-      const archive = `corte-${manifest.version}.tgz`
-      const staging =
-        packageFromCheckout || manifest.version === "0.0.0" ? yield* fs.makeTempDirectoryScoped() : undefined
+      // A checkout needs a tarball so the build resolves its peers in the new project.
+      const archive = `${packageName}-${manifest.version}.tgz`
+      const staging = packageFromCheckout ? yield* fs.makeTempDirectoryScoped() : undefined
       if (staging !== undefined) {
         const code = yield* bun(["pm", "pack", "--destination", staging], distribution)
         if (code !== 0) {
@@ -104,7 +104,7 @@ export const newProject = Command.make(
           check: "tsc --noEmit",
         },
         dependencies: {
-          corte: staging === undefined ? manifest.version : `file:./${archive}`,
+          [packageName]: staging === undefined ? manifest.version : `file:./${archive}`,
           ...manifest.peerDependencies,
         },
         devDependencies: { typescript: "^5.9.3", "@types/node": "^26.6.11" },

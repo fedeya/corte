@@ -1,4 +1,4 @@
-import { Animation, Captions, Cut, Video } from "corte"
+import { Animation, Captions, Cut, Video } from "corte-video"
 import { Option, Schema } from "effect"
 import { Fractal } from "./fractal.ts"
 import { cream, filmTime, ink } from "./look.ts"

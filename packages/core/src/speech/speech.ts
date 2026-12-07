@@ -168,7 +168,7 @@ export const transcriber: Layer.Layer<Transcriber, never, FileSystem.FileSystem 
  * `Sound.fromSamples` takes them for a sound. A shorter channel is padded with silence.
  *
  * ```ts
- * import { Speech } from "corte"
+ * import { Speech } from "corte-video"
  * import { Effect } from "effect"
  *
  * // A voice that hums a second of A for whatever it's given to say.
@@ -317,7 +317,7 @@ const takes = Effect.fnUntraced(function* (synthesizer: Synthesizer["Service"], 
  * your own, given to `toLayer` as it is.
  *
  * ```ts
- * import { Speech } from "corte"
+ * import { Speech } from "corte-video"
  *
  * class Narrator extends Speech.Voice<Narrator>()("film/Narrator") {}
  *

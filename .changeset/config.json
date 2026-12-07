@@ -2,10 +2,10 @@
   "$schema": "https://unpkg.com/@changesets/config@3.1.4/schema.json",
   "changelog": "@changesets/cli/changelog",
   "commit": false,
-  "fixed": [["corte", "corte-skia-darwin-arm64", "corte-space-darwin-arm64"]],
+  "fixed": [["corte-video", "corte-skia-darwin-arm64", "corte-space-darwin-arm64"]],
   "linked": [],
   "access": "public",
   "baseBranch": "main",
   "updateInternalDependencies": "patch",
-  "ignore": ["@corte/core", "@corte/cli", "@corte/skia"]
+  "ignore": ["@corte/core", "@corte/cli", "@corte/skia", "@corte/docs"]
 }

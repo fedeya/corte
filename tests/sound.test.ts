@@ -1,7 +1,7 @@
 import { expect, it } from "@effect/vitest"
 import { Effect } from "effect"
 import { assets } from "../examples/hello-video/settings.ts"
-import { Composition, Film, Foley, Sound, Speech, Video } from "corte"
+import { Composition, Film, Foley, Sound, Speech, Video } from "corte-video"
 import { clipsOf } from "./fixtures/mix.ts"
 import { wavSeconds } from "./fixtures/wav.ts"
 import { services } from "./support.ts"

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "@effect/vitest"
 import { Duration, Effect, Equal, Option, Schema } from "effect"
-import { Animation, Moment } from "corte"
+import { Animation, Moment } from "corte-video"
 
 const at = (seconds: number) => Moment.makeUnsafe(Duration.seconds(seconds))
 const rate = Moment.FrameRate.make

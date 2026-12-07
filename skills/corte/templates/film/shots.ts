@@ -1,4 +1,4 @@
-import { Animation, Cut, Moment, Video } from "corte"
+import { Animation, Cut, Moment, Video } from "corte-video"
 import { Option, Schema } from "effect"
 import { clamp01, color, font, Frame, lerp, pulse, Safe, size } from "./look.ts"
 import { Said } from "./script.ts"

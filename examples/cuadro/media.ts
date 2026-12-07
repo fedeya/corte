@@ -1,4 +1,4 @@
-import { Assets } from "corte"
+import { Assets } from "corte-video"
 
 // The photographs and the clip the film draws, made once, as values: the parts draw them and
 // Cuadro.ts declares them.

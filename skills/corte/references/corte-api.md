@@ -4,7 +4,7 @@ What you need to write a film with corte, with the shapes that the Schemas check
 signature, read the module's types in `node_modules/corte/<Module>.d.ts`, which re-exports them
 from a chunk beside it (in the corte repository, `packages/core/src`), or let the type checker
 say: the template's `tsconfig.json` and `bunx tsc` (see the template). Import every module from `"corte"`:
-`import { Animation, Assets, Captions, Composition, Cut, Film, Foley, Footage, Futz, Mix, Moment, Movie, Pixels, Scene, Sound, Space, Speech, Tempo, Video, VideoUI } from "corte"`.
+`import { Animation, Assets, Captions, Composition, Cut, Film, Foley, Footage, Futz, Mix, Moment, Movie, Pixels, Scene, Sound, Space, Speech, Tempo, Video, VideoUI } from "corte-video"`.
 
 ## Contents
 
@@ -43,7 +43,7 @@ cores. So:
 ## A view
 
 ```ts
-import { Animation, Video } from "corte"
+import { Animation, Video } from "corte-video"
 
 export const Title = Video.view({
   name: "Title",
@@ -82,7 +82,7 @@ export const Title = Video.view({
 ## A film from its timeline
 
 ```ts
-import { Captions, Composition, Film, Foley, GoogleFonts, Moment, Sound, Speech, Tempo } from "corte"
+import { Captions, Composition, Film, Foley, GoogleFonts, Moment, Sound, Speech, Tempo } from "corte-video"
 import { Effect } from "effect"
 
 class Narrator extends Speech.Voice<Narrator>()("film/Narrator", { speaker: "NARRATOR" }) {}
@@ -766,7 +766,7 @@ a line's `{ start, end }`. The view takes them as props and counts from them, so
 moves the picture with it:
 
 ```ts
-import { Animation, Moment, Video } from "corte"
+import { Animation, Moment, Video } from "corte-video"
 import { Schema } from "effect"
 
 const Said = Schema.Struct({ start: Moment.Moment, end: Moment.Moment })

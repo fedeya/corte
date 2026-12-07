@@ -1,4 +1,4 @@
-import { Composition, Film, Foley, Video } from "corte"
+import { Composition, Film, Foley, Video } from "corte-video"
 import { gloveAssets, Hand } from "../hands.ts"
 import { Hose } from "../ink.ts"
 import { color, Dust, font, type Format, fps, onTwos, per, Print, Printed, Picture, wide } from "../look.ts"

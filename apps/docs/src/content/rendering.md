@@ -121,7 +121,7 @@ Use MOV or WebM for overlays and lower thirds you'll place in an editor. MP4, MO
 import { BunRuntime, BunServices } from "@effect/platform-bun"
 import { Effect } from "effect"
 import { FetchHttpClient } from "effect/http"
-import { Composition, Film, Movie, Resvg, Video } from "corte"
+import { Composition, Film, Movie, Resvg, Video } from "corte-video"
 
 const Title = Video.view({
   name: "Title",
@@ -152,7 +152,7 @@ A film with a shader or a 3D world also needs `Pixels.Gpu.layer`, which opens th
 
 ```ts
 import { Console, Effect, Stream } from "effect"
-import { Composition, Movie } from "corte"
+import { Composition, Movie } from "corte-video"
 
 export const render = <E>(prepared: Composition.Prepared<E>) =>
   Movie.frames(prepared).pipe(
@@ -165,7 +165,7 @@ For one frame, ask the `Rasterizer` for a canvas and draw the scene at that fram
 
 ```ts
 import { Effect } from "effect"
-import { Composition, Rasterizer } from "corte"
+import { Composition, Rasterizer } from "corte-video"
 
 export const png = Effect.fn(function* <E>(prepared: Composition.Prepared<E>, frame: number) {
   const rasterizer = yield* Rasterizer.Rasterizer
@@ -178,7 +178,7 @@ export const png = Effect.fn(function* <E>(prepared: Composition.Prepared<E>, fr
 - `Movie.join` joins parts rendered separately without re-encoding them, with a soundtrack under them. It's what `--processes` does.
 - `Movie.listen` is `corte listen` from a program.
 
-Every module is a namespace of `corte` and also its own entry point: `import { Movie } from "corte"` and `import * as Movie from "corte/Movie"` are the same module.
+Every module is a namespace of `corte-video` and also its own entry point: `import { Movie } from "corte-video"` and `import * as Movie from "corte-video/Movie"` are the same module.
 
 ## Errors
 

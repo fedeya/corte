@@ -3,7 +3,20 @@ import { Duration, Effect, FileSystem, Option, Path, Schema } from "effect"
 import { ChildProcess, ChildProcessSpawner } from "effect/process"
 import { stereoPcm16 } from "./fixtures/wav.ts"
 import { assets } from "../examples/hello-video/settings.ts"
-import { Assets, Composition, Cut, Film, Footage, Mix, Moment, type Scene, Sound, Speech, Tempo, Video } from "corte"
+import {
+  Assets,
+  Composition,
+  Cut,
+  Film,
+  Footage,
+  Mix,
+  Moment,
+  type Scene,
+  Sound,
+  Speech,
+  Tempo,
+  Video,
+} from "corte-video"
 import { clipsOf } from "./fixtures/mix.ts"
 import { resvgOver, services } from "./support.ts"
 

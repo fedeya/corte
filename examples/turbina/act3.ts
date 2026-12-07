@@ -1,4 +1,4 @@
-import { Animation, Cut, Moment, type Space, Video } from "corte"
+import { Animation, Cut, Moment, type Space, Video } from "corte-video"
 import { Schema } from "effect"
 import { landscape, missing } from "./act1.ts"
 import { beatNow, cream, filmTime, full, ink, magenta, PampaView, pulse, Vignette } from "./look.ts"

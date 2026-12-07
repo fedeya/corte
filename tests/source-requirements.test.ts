@@ -1,6 +1,6 @@
 import { describe, expect, expectTypeOf, it } from "@effect/vitest"
 import { Context, Effect, Layer, Schema, type Scope } from "effect"
-import { Assets, Composition, Film, Pixels, Video } from "corte"
+import { Assets, Composition, Film, Pixels, Video } from "corte-video"
 import { fonts, resvgOver, services } from "./support.ts"
 
 // A source of pixels gets ready with what it needs: a service of the film's own, which the

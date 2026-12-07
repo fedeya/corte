@@ -1,4 +1,4 @@
-import { type Assets, Captions, Composition, Cut, Film, Moment, Sound, Tempo, Video, type Scene } from "corte"
+import { type Assets, Captions, Composition, Cut, Film, Moment, Sound, Tempo, Video, type Scene } from "corte-video"
 import { Effect, Option, Schema } from "effect"
 import { Demo, PixelEra, Triangles } from "./digital.ts"
 import { Corte, Now } from "./finale.ts"

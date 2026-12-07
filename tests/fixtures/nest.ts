@@ -1,5 +1,5 @@
 import { Effect, Schema } from "effect"
-import { Composition, Film, Footage, Video } from "corte"
+import { Composition, Film, Footage, Video } from "corte-video"
 import { assets } from "../../examples/hello-video/settings.ts"
 
 // A film for the CLI's tests that lays out a nest of two shots, 20 by 20, and plays it at half speed.

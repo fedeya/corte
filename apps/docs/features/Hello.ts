@@ -1,5 +1,11 @@
 import { Effect } from "effect"
-import { Animation, Composition, Film, GoogleFonts, Video } from "corte"
+import {
+  Animation,
+  Composition,
+  Film,
+  GoogleFonts,
+  Video,
+} from "corte-video"
 import { ClacTaDa, ink, light, mid, paper } from "./cast.ts"
 
 // The film the Features page opens on: its code beside it, between the region's marks, and the

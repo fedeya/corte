@@ -1,4 +1,4 @@
-import { Animation, Composition, Film, Video } from "corte"
+import { Animation, Composition, Film, Video } from "corte-video"
 
 const Roll = Video.view({
   name: "Roll",
