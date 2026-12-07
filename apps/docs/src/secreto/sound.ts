@@ -22,6 +22,8 @@ export const Sound = Schema.Literals([
   "fall",
   /** The house lights going down: a low hum dying away. */
   "lightsDown",
+  /** The film jamming in the gate, the lamp burning through it, and the gate starting up again. */
+  "burn",
 ])
 export type Sound = typeof Sound.Type
 
@@ -141,6 +143,39 @@ export class Sfx extends Context.Service<
       lightsDown: () => {
         tone("sawtooth", 120, 40, 0, 1.6, 0.12)
         hiss(0, 1.4, 0.08, 300, 0.7, "lowpass")
+      },
+      burn: () => {
+        // The gate chattering, slowing to a stop: a click a frame, frames getting longer.
+        let at = 0
+        let gap = 1 / 24
+        while (at < 0.5) {
+          hiss(at, 0.018, 0.9, 1800 + Math.random() * 600, 3)
+          at += gap
+          gap *= 1.12
+        }
+        // The motor groaning down, and the clunk as it sticks.
+        tone("sawtooth", 96, 28, 0, 0.6, 0.25)
+        tone("sine", 110, 45, 0.48, 0.27, 0.8)
+        hiss(0.48, 0.12, 0.6, 400, 0.7)
+        // The burn: a hiss swelling, and crackles.
+        hiss(0.5, 1.4, 0.3, 2400, 0.7, "highpass")
+        for (let i = 0; i < 50; i++) {
+          hiss(
+            0.55 + Math.pow(Math.random(), 0.7) * 1.1,
+            0.004 + Math.random() * 0.01,
+            0.6,
+            2500 + Math.random() * 4500,
+            2,
+          )
+        }
+        // The film rethreaded: the gate chattering back up to speed.
+        at = 1.7
+        gap = 1 / 6
+        while (at < 2.6) {
+          hiss(at, 0.016, 0.6, 1900 + Math.random() * 500, 3)
+          at += gap
+          gap = Math.max(1 / 24, gap * 0.8)
+        }
       },
     }
 
