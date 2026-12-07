@@ -1,4 +1,3 @@
-import { createRequire } from "node:module"
 import { fileURLToPath } from "node:url"
 import { describe, expect, it } from "@effect/vitest"
 import { Cause, Effect, Exit, FileSystem, Path, Schema, Stream, Terminal } from "effect"
@@ -10,24 +9,15 @@ import * as Make from "../packages/cli/src/commands/generate.ts"
 import * as Motion from "../packages/cli/src/reading/motion.ts"
 import { answering, Json, problemOf } from "../packages/cli/src/terminal/report.ts"
 import * as Sheet from "../packages/cli/src/generate/sheet.ts"
-import { services } from "./support.ts"
-
-// Whether this machine has Skia's addon, as corte looks for it: then it's what commands draw with.
-const skiaHere = (() => {
-  try {
-    createRequire(new URL("../packages/core/package.json", import.meta.url)).resolve(
-      `corte-skia-${process.platform}-${process.arch}/corte_skia.node`,
-    )
-    return true
-  } catch {
-    return false
-  }
-})()
+import { nativePlatform } from "../packages/core/src/internal/native.ts"
+import { services, skiaBuild } from "./support.ts"
 
 const cli = fileURLToPath(new URL("../packages/cli/src/cli.ts", import.meta.url))
 const png = fileURLToPath(new URL("../packages/core/src/internal/png.ts", import.meta.url))
 
-describe("answers", () => {
+// Each describe's tests run at once, each in its own folder and process, and on CI's four cores they
+// wait on each other: a minute each, not the default 5 s.
+describe.concurrent("answers", { timeout: 60_000 }, () => {
   it("names every error by its tag, and carries what to do next", () => {
     expect(
       problemOf(new Generate.GenerateError({ message: "OpenAI needs an API key", next: "export OPENAI_API_KEY=…" })),
@@ -95,7 +85,7 @@ describe("answers", () => {
   )
 })
 
-describe("sheets", () => {
+describe.concurrent("sheets", { timeout: 60_000 }, () => {
   const tile = (label: string, transparent: boolean): Sheet.Tile => ({
     label,
     width: 60,
@@ -122,7 +112,7 @@ describe("sheets", () => {
   })
 })
 
-describe("plans", () => {
+describe.concurrent("plans", { timeout: 60_000 }, () => {
   it.effect("reads a plan's pictures from the film's folder, its takes to choose from, and its defaults", () =>
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem
@@ -205,7 +195,7 @@ const painter = Effect.fnUntraced(function* (folder: string) {
   return file
 })
 
-describe("the CLI answers in JSON", () => {
+describe.concurrent("the CLI answers in JSON", { timeout: 60_000 }, () => {
   it.effect(
     "generate image: makes, keeps, takes, a dry run, and a plan",
     () =>
@@ -1294,7 +1284,7 @@ describe("the CLI answers in JSON", () => {
               filmFrame: 12,
               file: expect.stringMatching(/^Red@2\.[0-9a-f]{8}\.png$/),
               // Drawn with Skia where it's installed, as every command draws unless asked otherwise.
-              backend: skiaHere ? "skia-cpu" : "resvg",
+              backend: skiaBuild ? "skia-cpu" : "resvg",
             },
             { shot: "Red", frame: 8, filmFrame: 18 },
           ],
@@ -1389,11 +1379,7 @@ describe("the CLI answers in JSON", () => {
         const film = yield* (yield* FileSystem.FileSystem).makeTempDirectoryScoped()
         const { answer, code } = yield* corte(film, ["doctor", "--json"])
         expect(code).toBe(0)
-        expect(answer).toMatchObject({
-          ok: true,
-          platform: `${process.platform}-${process.arch}`,
-          can: { render: true },
-        })
+        expect(answer).toMatchObject({ ok: true, platform: yield* nativePlatform, can: { render: true } })
         const { checks } = yield* Schema.decodeUnknownEffect(
           Schema.Struct({
             checks: Schema.Array(
