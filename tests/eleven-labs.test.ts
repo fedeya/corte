@@ -130,6 +130,22 @@ it.effect("says why ElevenLabs refused a line, in its own words", () =>
   ).pipe(Effect.provide(services)),
 )
 
+it.effect("refuses a speed v4 wouldn't apply, before asking for it", () =>
+  withCache(() =>
+    Effect.gen(function* () {
+      const asked: Array<Asked> = []
+      const paced = Villain.toLayer(ElevenLabs.voice("voice-1", { model: "eleven_v4" }))
+      const error = yield* Effect.flip(
+        Film.layout(timeline).pipe(Effect.provide(paced), Effect.provideService(FetchHttpClient.Fetch, service(asked))),
+      )
+      expect(reason(error)).toBe(
+        'eleven_v4 keeps its own pace, and "Kneel." is said at a speed of 0.9: use eleven_multilingual_v2 or eleven_flash_v2_5, which apply one, or leave speed out',
+      )
+      expect(asked).toHaveLength(0)
+    }),
+  ).pipe(Effect.provide(services)),
+)
+
 it.live("asks again, a second later, when ElevenLabs is busy", () =>
   withCache(() =>
     Effect.gen(function* () {

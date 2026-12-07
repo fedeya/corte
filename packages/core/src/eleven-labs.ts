@@ -44,7 +44,7 @@ export interface Options {
   readonly model?: Model | undefined
   /** An ISO 639-1 code, such as `en` or `es`: what `corte listen` hears the lines in. */
   readonly language?: string | undefined
-  /** 1 is the voice's own pace; ElevenLabs takes from 0.7 to 1.2. */
+  /** 1 is the voice's own pace; ElevenLabs takes from 0.7 to 1.2. v4 keeps its own, and refuses one. */
   readonly speed?: number | undefined
   /** From 0, flat, through 1, the voice's own, to 2, the most it gives. */
   readonly intensity?: number | undefined
@@ -136,6 +136,13 @@ export const voice = (
 ): Effect.Effect<Speech.Voice.Implementation<"intensity">, never, FileSystem.FileSystem | Path.Path> => {
   const model = options.model ?? "eleven_multilingual_v2"
   const say = Effect.fnUntraced(function* (line: Speech.Voice.Line<"intensity">) {
+    const speed = line.speed ?? options.speed
+    // v4 doesn't apply a speed, ElevenLabs says: a slower line would come out at its own pace, paid for.
+    if (speed !== undefined && speed !== 1 && model.startsWith("eleven_v4")) {
+      return yield* new Speech.SpeechError({
+        message: `${model} keeps its own pace, and "${line.text}" is said at a speed of ${speed}: use eleven_multilingual_v2 or eleven_flash_v2_5, which apply one, or leave speed out`,
+      })
+    }
     const key = yield* Config.Redacted("ELEVENLABS_API_KEY").pipe(
       Effect.mapError(
         (cause) =>
@@ -145,7 +152,6 @@ export const voice = (
           }),
       ),
     )
-    const speed = line.speed ?? options.speed
     const request = HttpClientRequest.post(`${endpoint}/${encodeURIComponent(id)}`).pipe(
       HttpClientRequest.setUrlParam("output_format", `pcm_${sampleRate}`),
       HttpClientRequest.setHeader("xi-api-key", Redacted.value(key)),
