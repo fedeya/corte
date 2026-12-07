@@ -32,7 +32,7 @@ struct Shared {
 
 #[derive(Clone, Copy)]
 enum Output {
-    Rgba { opaque: bool },
+    Rgba { background: Option<Color> },
     Png,
 }
 
@@ -90,11 +90,11 @@ impl Task for Render {
                 .get_mut(&shared.id)
                 .ok_or_else(|| Error::from_reason("the Skia surface is missing"))?;
             match self.output {
-                Output::Rgba { opaque } => {
+                Output::Rgba { background } => {
                     // Each frame owns its bytes while FFmpeg's stdin is draining.
                     let mut pixels = vec![0; renderer.frame_bytes()];
                     renderer
-                        .draw(&tree, &mut pixels, opaque.then_some(Color::BLACK))
+                        .draw(&tree, &mut pixels, background)
                         .map_err(failure)?;
                     Ok(pixels)
                 }
@@ -172,11 +172,12 @@ impl CpuRasterizer {
         Ok(())
     }
 
-    /// The frame's RGBA pixels, over black when `opaque`, over transparency otherwise. `pixels` are
-    /// what it shows of its own, besides the images registered.
+    /// The frame's RGBA pixels, over `background`, a color as 0xRRGGBB, when given, over transparency
+    /// otherwise. `pixels` are what it shows of its own, besides the images registered.
     #[napi]
-    pub fn rgba(&self, svg: String, opaque: bool, pixels: Vec<Pixels>) -> AsyncTask<Render> {
-        AsyncTask::new(Render { shared: Arc::clone(&self.shared), svg, pixels, output: Output::Rgba { opaque } })
+    pub fn rgba(&self, svg: String, background: Option<u32>, pixels: Vec<Pixels>) -> AsyncTask<Render> {
+        let background = background.map(|rgb| Color::from_rgb((rgb >> 16) as u8, (rgb >> 8) as u8, rgb as u8));
+        AsyncTask::new(Render { shared: Arc::clone(&self.shared), svg, pixels, output: Output::Rgba { background } })
     }
 
     #[napi]
@@ -251,6 +252,28 @@ impl Task for ToYuv420 {
     fn resolve(&mut self, _env: Env, output: Vec<u8>) -> Result<Buffer> {
         Ok(output.into())
     }
+}
+
+/// An SVG file as usvg writes it back plain, its size, and the pictures it links to.
+#[napi(object)]
+pub struct PlainSvg {
+    pub svg: String,
+    pub width: f64,
+    pub height: f64,
+    pub linked: Vec<String>,
+}
+
+/// Reads an SVG file as a film draws it: with the film's fonts, by path, and `family`, the face a
+/// family it names and lacks falls back to. Fails with why usvg can't read it.
+#[napi]
+pub fn read_svg(text: String, font_files: Vec<String>, family: Option<String>) -> Result<PlainSvg> {
+    let plain = video_skia::plain(&text, &font_files, family.as_deref()).map_err(failure)?;
+    Ok(PlainSvg {
+        svg: plain.svg,
+        width: f64::from(plain.width),
+        height: f64::from(plain.height),
+        linked: plain.linked,
+    })
 }
 
 #[napi]

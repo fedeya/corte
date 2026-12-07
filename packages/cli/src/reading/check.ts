@@ -19,8 +19,7 @@ import { problemOf } from "../terminal/report.ts"
 
 // What `corte check` finds without drawing a pixel: it builds every frame's Scene IR, as a render
 // would, and names what a frame draws that the composition never declared, and the frames that
-// don't build, or that resvg, the rasterizer every platform has, couldn't draw. A render would stop at the first of
-// them, at its frame; this lists them all at once. It also lays each frame out as the renderer
+// don't build or can't be written. A render would stop at the first of them, at its frame; this lists them all at once. It also lays each frame out as the renderer
 // does, and names what can't be laid out, what lays out but likely isn't meant, such as a node past
 // its group's box, and text cut by the frame's edge.
 
@@ -861,22 +860,18 @@ export const check = Effect.fnUntraced(function* <E>(prepared: Composition.Prepa
     }
     // The picture, as the renderer lays it out: what can't be laid out is found below, node by node.
     const layout = Layout.lay(built.value, assets.fonts, sizes)
-    // Written as a render writes it for resvg, without the pictures: a node resvg couldn't reach, or
-    // text it couldn't set, once for each node.
+    // Written as a render writes it, without the pictures: text it couldn't set, once for each node.
     const stopped =
       layout.errors.length > 0
         ? undefined
-        : yield* Svg.reach({
+        : yield* Svg.write({
             scene: layout.frame,
             fonts: assets.fonts,
             hrefs: placeholders(assets),
             filters: assets.filters,
           }).pipe(
             Effect.as(undefined),
-            Effect.catchTags({
-              OutOfReachError: (error) => Effect.succeed(error),
-              TextWithoutFontError: (error) => Effect.succeed(error),
-            }),
+            Effect.catchTag("TextWithoutFontError", (error) => Effect.succeed(error)),
             // What else stops writing it, a name it doesn't declare, is found below.
             Effect.orElseSucceed(() => undefined),
           )

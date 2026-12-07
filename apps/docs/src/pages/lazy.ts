@@ -56,5 +56,6 @@ export const pageOf = (route: SiteRoute) =>
     Agents: () => agentsPage,
     Guide: ({ params }) => guidePages.get(params.slug),
     Reference: ({ params }) => referencePages.get(params.module),
+    Under: () => undefined,
     NotFound: () => undefined,
   })

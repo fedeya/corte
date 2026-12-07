@@ -4,13 +4,13 @@ import { Composition, Film, Scene, Video, VideoUI } from "corte-video"
 import * as Layout from "../packages/core/src/render/layout.ts"
 import * as Svg from "../packages/core/src/render/svg.ts"
 import { assets } from "../examples/hello-video/settings.ts"
-import { Mono, mono, resvg, services } from "./support.ts"
+import { Mono, mono, skia, services } from "./support.ts"
 
 const Size = Schema.Struct({ width: Schema.Finite, height: Schema.Finite })
 
 /** A scene drawn over black, and where each color lands: the box around its pixels. */
 const drawn = Effect.fnUntraced(function* (scene: Scene.Frame) {
-  const { look } = yield* resvg()
+  const { look } = yield* skia()
   const viewport = { width: scene.width, height: scene.height }
   const backdrop = Scene.Rect({ at: { x: 0, y: 0 }, width: viewport.width, height: viewport.height, fill: "#000000" })
   const frame = Scene.Frame({
@@ -410,7 +410,7 @@ it.effect("fits text with a smallest size to the height the rest of its column l
 
 /** A frame laid out: each node as `Svg.layout` says it lands, and what layout found. */
 const laidOf = Effect.fnUntraced(function* (scene: Scene.Frame) {
-  const { loaded } = yield* resvg()
+  const { loaded } = yield* skia()
   const laid = Svg.layout(scene, loaded.fonts, new Map())
   return {
     laid,

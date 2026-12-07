@@ -108,9 +108,7 @@ export const write: <E>(
         const png = yield* canvas
           .png(yield* prepared.sceneAt(frame))
           .pipe(
-            Effect.catchTag(["OutOfReachError", "TextWithoutFontError", "FrameLayoutError"], (error) =>
-              Effect.fail(error.inFrame(frame)),
-            ),
+            Effect.catchTag(["TextWithoutFontError", "FrameLayoutError"], (error) => Effect.fail(error.inFrame(frame))),
           )
         const id = Scene.AssetId.make(`frame-${frame}`)
         const x = gutter + (i % columns) * (pictureWidth + gutter)

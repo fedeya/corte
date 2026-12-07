@@ -2,7 +2,7 @@ import { expect, it } from "@effect/vitest"
 import { Duration, Effect, FileSystem, Path, Schema, Stream } from "effect"
 import { ChildProcess, ChildProcessSpawner } from "effect/process"
 import { assets } from "../examples/hello-video/settings.ts"
-import { Composition, Film, Futz, Mix, Moment, Movie, Resvg, Sound, Video } from "corte-video"
+import { Composition, Film, Futz, Mix, Moment, Movie, Skia, Sound, Video } from "corte-video"
 import { services } from "./support.ts"
 
 const format = { width: 64, height: 32, fps: 25 }
@@ -124,7 +124,7 @@ it.live(
         ),
         undefined,
       )
-      yield* Movie.render(prepared, { output }).pipe(Effect.provide([Resvg.layer, Movie.Encoder.layer]))
+      yield* Movie.render(prepared, { output }).pipe(Effect.provide([Skia.layer, Movie.Encoder.layer]))
       // The soundtrack mixed for it is gone.
       expect(yield* fs.readDirectory(directory)).toEqual(["video.mp4"])
 
@@ -208,7 +208,7 @@ it.live("filters each sound on its own: a megaphone thins a hum, a hall rings af
       ),
       undefined,
     )
-    yield* Movie.render(prepared, { output }).pipe(Effect.provide([Resvg.layer, Movie.Encoder.layer]))
+    yield* Movie.render(prepared, { output }).pipe(Effect.provide([Skia.layer, Movie.Encoder.layer]))
     const rms = yield* decoded(output)
     expect(rms(1, 0.1, 0.5)).toBeGreaterThan(0.1)
     expect(rms(0, 0.1, 0.5)).toBeLessThan(rms(1, 0.1, 0.5) * 0.25)

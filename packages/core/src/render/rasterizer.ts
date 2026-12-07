@@ -7,42 +7,25 @@ import type * as Scene from "../scene.ts"
 import type { SourceError } from "../pixels.ts"
 import type { AssetError, Loaded } from "./assets.ts"
 import type { FrameLayoutError } from "./layout.ts"
-import type { MissingAsset, OutOfReachError, TextWithoutFontError } from "./svg.ts"
+import type { MissingAsset, TextWithoutFontError } from "./svg.ts"
 
-// What drawing a frame fails with before a backend sees it, as SVG is laid out: the errors a
-// canvas's methods name, so a program can match them.
+// What drawing a frame fails with before Skia sees it, as SVG is laid out: the errors a canvas's
+// methods name, so a program can match them.
 export { FrameLayoutError } from "./layout.ts"
-export { MissingAsset, OutOfReachError, TextWithoutFontError } from "./svg.ts"
+export { MissingAsset, TextWithoutFontError } from "./svg.ts"
+
+// Why Skia couldn't draw: its addon isn't installed, or it failed at one of its steps.
 
 /**
- * The rasterizers there are: resvg, and Skia on the CPU.
- *
- * @category models
- */
-export const Backend = Schema.Literals(["resvg", "skia-cpu"])
-export type Backend = typeof Backend.Type
-
-// Why a backend couldn't draw: it isn't installed, or it failed at one of its steps.
-
-/**
- * What a backend was doing when it failed.
+ * What Skia was doing when it failed.
  *
  * @category errors
  */
-export const RasterOperation = Schema.Literals([
-  "rasterize",
-  "readPixels",
-  "encodePng",
-  "createSurface",
-  "registerImage",
-  "draw",
-])
+export const RasterOperation = Schema.Literals(["readPixels", "createSurface", "registerImage", "draw"])
 export type RasterOperation = typeof RasterOperation.Type
 
 const operations: Record<RasterOperation, string> = {
-  rasterize: "Could not rasterize the SVG frame",
-  readPixels: "Could not read the rasterized pixels",
-  encodePng: "Could not encode the frame as PNG",
+  readPixels: "Could not read the drawn pixels",
   createSurface: "Could not make a surface to draw on",
   registerImage: "Could not register an image",
   draw: "Could not draw the frame",
@@ -52,7 +35,7 @@ const textOf = (cause: unknown) =>
   Predicate.hasProperty(cause, "message") && Predicate.isString(cause.message) ? cause.message : String(cause)
 
 /**
- * A step of the backend failed.
+ * A step of Skia's drawing failed.
  *
  * @category errors
  */
@@ -66,73 +49,64 @@ export class RasterFailedError extends Schema.TaggedError<RasterFailedError>("co
 }
 
 /**
- * A native backend has no build for this machine, or was installed without it.
+ * Skia's addon has no build for this machine, or was installed without it.
  *
  * @category errors
  */
-export class BackendNotInstalledError extends Schema.TaggedError<BackendNotInstalledError>(
-  "corte/Rasterizer/BackendNotInstalledError",
-)("BackendNotInstalledError", { platform: Schema.String, cause: Schema.Defect() }) {
-  /** Installing corte again, with its optional dependencies, fixes it, or another backend avoids it. */
+export class SkiaNotInstalledError extends Schema.TaggedError<SkiaNotInstalledError>(
+  "corte/Rasterizer/SkiaNotInstalledError",
+)("SkiaNotInstalledError", { platform: Schema.String, cause: Schema.Defect() }) {
+  /** Installing corte again, with its optional dependencies, fixes it where corte has a build. */
   get needsInstall(): boolean {
     return true
   }
 
   override get message(): string {
-    return `This backend has no build for ${this.platform}`
+    return `no build for ${this.platform}: corte draws on macOS, Linux (glibc) and Windows, on x64 and ARM64`
   }
 }
 
 /**
- * A native backend is installed and couldn't be opened, or isn't the one corte expects.
+ * Skia's addon is installed and couldn't be opened, or isn't the one corte expects.
  *
  * @category errors
  */
-export class BackendLoadError extends Schema.TaggedError<BackendLoadError>("corte/Rasterizer/BackendLoadError")(
-  "BackendLoadError",
+export class SkiaLoadError extends Schema.TaggedError<SkiaLoadError>("corte/Rasterizer/SkiaLoadError")(
+  "SkiaLoadError",
   { platform: Schema.String, path: Schema.String, cause: Schema.Defect() },
 ) {
-  /** Installing corte again fixes it, or another backend avoids it. */
+  /** Installing corte again fixes it. */
   get needsInstall(): boolean {
     return true
   }
 
   override get message(): string {
-    return `Could not load the backend's addon (${this.path}): reinstall corte`
+    return `could not load its addon (${this.path}): reinstall corte`
   }
 }
 
 /**
- * A backend couldn't draw. `backend` names it, and `reason` says why.
+ * Skia couldn't draw, and `reason` says why.
  *
  * @category errors
  */
 export class RasterError extends Schema.TaggedError<RasterError>("corte/Rasterizer/RasterError")("RasterError", {
-  backend: Backend,
-  reason: Schema.Union([RasterFailedError, BackendNotInstalledError, BackendLoadError]),
+  reason: Schema.Union([RasterFailedError, SkiaNotInstalledError, SkiaLoadError]),
 }) {
   override readonly cause = this.reason
 
   override get message(): string {
-    return `${this.backend}: ${this.reason.message}`
+    return `Skia: ${this.reason.message}`
   }
 }
 
 /**
- * Why a frame couldn't be drawn: the backend failed, the frame names an asset that isn't there,
- * a source of pixels couldn't draw, resvg couldn't reach a group in it, or a node in it can't be
- * laid out.
+ * Why a frame couldn't be drawn: Skia failed, the frame names an asset that isn't there, a source of
+ * pixels couldn't draw, or a node in it can't be laid out.
  *
  * @category errors
  */
-export type DrawError =
-  | RasterError
-  | MissingAsset
-  | OutOfReachError
-  | TextWithoutFontError
-  | FrameLayoutError
-  | AssetError
-  | SourceError
+export type DrawError = RasterError | MissingAsset | TextWithoutFontError | FrameLayoutError | AssetError | SourceError
 
 /**
  * A rasterizer ready for the frames of one composition, with its assets loaded.
@@ -141,8 +115,9 @@ export type DrawError =
  */
 export interface Canvas {
   /**
-   * The frame's RGBA pixels, over `background` when given and transparent otherwise. Straight, as
-   * a PNG's are: a colour isn't multiplied by its alpha.
+   * The frame's RGBA pixels, over `background`, any color `Scene.Color` reads, when given, and
+   * transparent otherwise. Straight, as a PNG's are: a colour isn't multiplied by its alpha. A
+   * background that isn't a color fails with a `RasterError`.
    */
   readonly rgba: (
     frame: Scene.Frame,
@@ -150,18 +125,24 @@ export interface Canvas {
   ) => Effect.Effect<Uint8Array, DrawError>
   /** The frame as a PNG, transparent where nothing is drawn. */
   readonly png: (frame: Scene.Frame) => Effect.Effect<Uint8Array, DrawError>
+  /**
+   * The SVG of the frame, to read what it draws, its layers and its pixels from sources drawn first
+   * to get it. It names its pictures by `corte:image:<name>`, a video's frame by
+   * `corte:video:<name>@<seconds>` and a layer's or source's pixels by `corte:layer:<n>`, numbered
+   * in the frame: the same frame gives the same SVG.
+   */
+  readonly svg: (frame: Scene.Frame) => Effect.Effect<string, DrawError>
 }
 
 /**
- * Draws scene frames. `Resvg.layer` and `Skia.layer` provide it; the export, `frame`, `strip`
- * and `preview` all draw through it, so a backend is one layer away.
+ * Draws scene frames. `Skia.layer` provides it; the export, `frame`, `strip` and `preview` all draw
+ * through it.
  *
  * @category services
  */
 export class Rasterizer extends Context.Service<
   Rasterizer,
   {
-    readonly backend: Backend
     /** A canvas for frames that use these assets, for the life of the scope. */
     readonly prepare: (assets: Loaded) => Effect.Effect<Canvas, RasterError, Scope.Scope>
   }

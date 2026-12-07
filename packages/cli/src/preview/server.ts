@@ -107,7 +107,6 @@ export const serve = Effect.fn("CLI.preview.serve")(function* <E, R>({
     return yield* HttpServerResponse.json({
       file,
       build,
-      backend: rasterizer.backend,
       video: prepared.video,
       // The rate as a person reads it, `29.97 fps (30000/1001)`, for the page to show.
       frameRate: Rate.format(prepared.video.fps),
@@ -143,11 +142,7 @@ export const serve = Effect.fn("CLI.preview.serve")(function* <E, R>({
           })
     const png = yield* canvas
       .png(sized)
-      .pipe(
-        Effect.catchTag(["OutOfReachError", "TextWithoutFontError", "FrameLayoutError"], (error) =>
-          Effect.fail(error.inFrame(index)),
-        ),
-      )
+      .pipe(Effect.catchTag(["TextWithoutFontError", "FrameLayoutError"], (error) => Effect.fail(error.inFrame(index))))
     return HttpServerResponse.uint8Array(png, { contentType: "image/png", headers: { "cache-control": "no-store" } })
   }).pipe(Effect.catch((error) => Effect.succeed(failure(error))))
 

@@ -17,6 +17,7 @@ import {
   plainText,
 } from "../reference.ts"
 import { SiteRoute } from "../routes.ts"
+import { CutTitle } from "../secreto/CutTitle.ts"
 import * as Seo from "../seo.ts"
 import docs from "./docs.module.css"
 import styles from "./ReferencePage.module.css"
@@ -186,7 +187,7 @@ export const referencePage = (data: unknown) => {
           ),
         h.article.class(`${docs.prose} ${styles.reference}`).children(
           h.p.class(docs.eyebrow).children("API reference"),
-          h.h1.children(h.code.children(current.name)),
+          CutTitle(h, { key: "title", props: { text: current.name, code: true } }),
           h.div.class(docs.summary).children(prose(h, current.summary)),
           h.dl
             .class(styles.moduleSlate)

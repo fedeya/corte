@@ -5,7 +5,7 @@ import { Scene } from "corte-video"
 import * as Layout from "../packages/core/src/render/layout.ts"
 import * as Measure from "../packages/cli/src/measure.ts"
 import * as Contents from "../packages/cli/src/reading/contents.ts"
-import { resvg, services } from "./support.ts"
+import { skia, services } from "./support.ts"
 
 // A span corte opens round `ms` on the test clock of its own, then `inner`.
 const part = (
@@ -62,7 +62,7 @@ describe("measuring a render's parts", () => {
 describe("what a frame draws", () => {
   it.effect("counts its nodes, and what costs a rasterizer most, laid out", () =>
     Effect.gen(function* () {
-      const { loaded } = yield* resvg()
+      const { loaded } = yield* skia()
       const frame = Scene.Frame({
         width: 1920,
         height: 1080,

@@ -1,7 +1,7 @@
 import { expect, it } from "@effect/vitest"
 import { Effect, Schema } from "effect"
 import { Scene } from "corte-video"
-import { resvg, services } from "./support.ts"
+import { skia, services } from "./support.ts"
 
 const describe = Scene.Node.match({
   Group: ({ children }) => `a group of ${children.length}`,
@@ -163,7 +163,7 @@ it("needs a size and a fill for text built by hand", () => {
 
 it.effect("draws a shape whose fill is undefined without a fill", () =>
   Effect.gen(function* () {
-    const { look } = yield* resvg()
+    const { look } = yield* skia()
     const selected = false
     const ring = Scene.Rect({
       at: { x: 10, y: 10 },

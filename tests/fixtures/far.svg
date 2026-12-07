@@ -1,7 +1,0 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="120" height="80" viewBox="0 0 120 80">
-  <!-- A backdrop reaching far before the picture, under a fading disc in it. -->
-  <g opacity="0.8">
-    <rect x="-1000" y="0" width="1120" height="80" fill="#224466"/>
-    <circle cx="60" cy="40" r="10" fill="#ffffff" opacity="0.5"/>
-  </g>
-</svg>

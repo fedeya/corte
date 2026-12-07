@@ -10,7 +10,7 @@ import * as Motion from "../packages/cli/src/reading/motion.ts"
 import { answering, Json, problemOf } from "../packages/cli/src/terminal/report.ts"
 import * as Sheet from "../packages/cli/src/generate/sheet.ts"
 import { nativePlatform } from "../packages/core/src/internal/native.ts"
-import { services, skiaBuild } from "./support.ts"
+import { services } from "./support.ts"
 
 const cli = fileURLToPath(new URL("../packages/cli/src/cli.ts", import.meta.url))
 const png = fileURLToPath(new URL("../packages/core/src/internal/png.ts", import.meta.url))
@@ -1278,14 +1278,7 @@ describe.concurrent("the CLI answers in JSON", { timeout: 60_000 }, () => {
               fps: 10,
             },
             { shot: "Roll", frame: 8, filmFrame: 8 },
-            {
-              shot: "Red",
-              frame: 2,
-              filmFrame: 12,
-              file: expect.stringMatching(/^Red@2\.[0-9a-f]{8}\.png$/),
-              // Drawn with Skia where it's installed, as every command draws unless asked otherwise.
-              backend: skiaBuild ? "skia-cpu" : "resvg",
-            },
+            { shot: "Red", frame: 2, filmFrame: 12, file: expect.stringMatching(/^Red@2\.[0-9a-f]{8}\.png$/) },
             { shot: "Red", frame: 8, filmFrame: 18 },
           ],
         })

@@ -18,7 +18,7 @@ import {
   Video,
 } from "corte-video"
 import { clipsOf } from "./fixtures/mix.ts"
-import { resvgOver, services } from "./support.ts"
+import { services, skiaOver } from "./support.ts"
 
 // A nest: a cut the film edits itself, laid out once in its own time, and placed as footage, as
 // often as the film likes, each placement with its own in point, rate and gain.
@@ -102,7 +102,7 @@ describe("Film.nest", () => {
       })
       const prepared = yield* Composition.prepare(film, undefined)
       expect(prepared.video.durationInFrames).toBe(20)
-      const { look } = resvgOver(prepared.assets)
+      const { look } = yield* skiaOver(prepared.assets)
       const pixelsAt = Effect.fnUntraced(function* (frame: number) {
         const pixels = yield* look(yield* prepared.sceneAt(Composition.FrameIndex.make(frame)))
         return [pixels.at(10, 10), pixels.at(30, 10)]
@@ -168,7 +168,7 @@ describe("Film.nest", () => {
         }),
         undefined,
       )
-      const { look } = resvgOver(prepared.assets)
+      const { look } = yield* skiaOver(prepared.assets)
       const pixelsAt = Effect.fnUntraced(function* (frame: number) {
         const pixels = yield* look(yield* prepared.sceneAt(Composition.FrameIndex.make(frame)))
         return [pixels.at(10, 10), pixels.at(30, 10)]
@@ -582,7 +582,7 @@ describe("Film.nest", () => {
             : 0
       const still = yield* Film.still(prepared, Split)
       expect(videos(still.root)).toBe(0)
-      const { look } = resvgOver(prepared.assets)
+      const { look } = yield* skiaOver(prepared.assets)
       expect((yield* look(still)).at(10, 10)).toEqual([0, 255, 0])
       // One of the nest's own shots, alone, at the nest's size, half a second in.
       const nest = yield* Film.nestOf(prepared, "colors")
@@ -963,7 +963,7 @@ it.effect("fits a nest inside a nest into the box its frame lays it out in", () 
         }),
     })
     const prepared = yield* Composition.prepare(film, undefined)
-    const { look } = resvgOver(prepared.assets)
+    const { look } = yield* skiaOver(prepared.assets)
     const pixels = yield* look(yield* prepared.sceneAt(Composition.FrameIndex.make(2)))
     expect(pixels.at(7, 2)).toEqual([0, 0, 255])
   }).pipe(Effect.provide(services)),

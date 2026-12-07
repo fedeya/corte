@@ -22,7 +22,6 @@
     "corte": "bun packages/cli/src/cli.ts",
     "demo": "bun examples/hello-video/main.ts",
     "benchmark": "bun examples/hello-video/benchmark.ts",
-    "benchmark:raster": "bun benchmarks/raster.ts",
     "benchmark:mix": "bun benchmarks/mix.ts",
     "benchmark:nest-mix": "bun benchmarks/nest-mix.ts",
     "version": "changeset version && bun install",
@@ -32,7 +31,6 @@
   },
   "dependencies": {
     "@effect/platform-bun": "4.2.0",
-    "@resvg/resvg-js": "2.6.2",
     "corte-video": "workspace:*",
     "effect": "4.2.0"
   },
@@ -46,6 +44,7 @@
     "@gltf-transform/extensions": "4.5.1",
     "@huggingface/tokenizers": "0.2.0",
     "@opentui/core": "0.9.13",
+    "@resvg/resvg-js": "2.6.2",
     "@types/draco3dgltf": "1.4.3",
     "@types/node": "26.6.11",
     "draco3dgltf": "1.5.9",

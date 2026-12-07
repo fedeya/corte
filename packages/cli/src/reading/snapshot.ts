@@ -5,10 +5,6 @@ import * as Schema from "effect/Schema"
 // check draws only these frames and compares them, pixel by pixel, with what was approved. The
 // film's TypeScript stays what the film is: these are what a review saw, not a second source.
 
-/** The renderer a frame was drawn with: frames are compared only with frames drawn alike. */
-export const Backend = Schema.Literals(["resvg", "skia-cpu"])
-export type Backend = typeof Backend.Type
-
 /** One approved frame: where it is, the picture approved, and how it was drawn. */
 export const Sample = Schema.Struct({
   /** The shot it's in, by name; none for a film whose frames aren't in named shots. */
@@ -22,7 +18,6 @@ export const Sample = Schema.Struct({
   width: Schema.Int,
   height: Schema.Int,
   fps: Schema.Finite,
-  backend: Backend,
   /** A digest of the film's `--input`: another input is another film. */
   input: Schema.String,
 })
@@ -194,7 +189,7 @@ export const Result = Schema.Union([
     reason: Schema.Literals(["shot_gone", "past_shot_end", "past_film_end", "picture_gone"]),
     message: Schema.String,
   }),
-  /** Drawn unlike it was approved: another size, rate, renderer or input, each said. */
+  /** Drawn unlike it was approved: another size, rate or input, each said. */
   Schema.Struct({ status: Schema.Literal("incomparable"), sample: Sample, differs: Schema.Array(Schema.String) }),
 ])
 export type Result = typeof Result.Type
@@ -202,21 +197,12 @@ export type Result = typeof Result.Type
 /** What tells this frame's drawing from the sample's: each a line, none when they're alike. */
 export const differences = (
   sample: Sample,
-  now: {
-    readonly width: number
-    readonly height: number
-    readonly fps: number
-    readonly backend: Backend
-    readonly input: string
-  },
+  now: { readonly width: number; readonly height: number; readonly fps: number; readonly input: string },
 ): ReadonlyArray<string> => [
   ...(sample.width === now.width && sample.height === now.height
     ? []
     : [`size: ${sample.width}×${sample.height} approved, ${now.width}×${now.height} now`]),
   ...(sample.fps === now.fps ? [] : [`fps: ${sample.fps} approved, ${now.fps} now`]),
-  ...(sample.backend === now.backend
-    ? []
-    : [`backend: ${sample.backend} approved, ${now.backend} now: check with --backend ${sample.backend}`]),
   ...(sample.input === now.input ? [] : ["input: the film's --input isn't the one it was approved with"]),
 ]
 

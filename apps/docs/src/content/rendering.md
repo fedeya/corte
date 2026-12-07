@@ -1,6 +1,6 @@
 ---
 title: Rendering
-summary: The CLI, the live preview, movie formats, the resvg and Skia backends, and rendering from your own Effect program.
+summary: The CLI, the live preview, movie formats, Skia, and rendering from your own Effect program.
 order: 7
 ---
 
@@ -81,7 +81,7 @@ A film is revised more often than it's written: the music lowered, a title chang
 corte render Film.ts --output film-v2.mp4 --incremental --json
 ```
 
-A frame is the same when what it's drawn from is: its Scene IR, the bytes of the images it shows and of the fonts its text is set in, its size, its background, the backend and the version of corte that draws it. Not its frame number, so the frames of a shot moved later by an edit before it are reused too, nor an asset's path, so a font or a picture replaced under the same name draws its frames again. A transition's frames hold both shots, and draw again when either changes. The sound is mixed again every time, so a change to the mix alone reuses every frame.
+A frame is the same when what it's drawn from is: its Scene IR, the bytes of the images it shows and of the fonts its text is set in, its size, its background and the version of corte that draws it. Not its frame number, so the frames of a shot moved later by an edit before it are reused too, nor an asset's path, so a font or a picture replaced under the same name draws its frames again. A transition's frames hold both shots, and draw again when either changes. The sound is mixed again every time, so a change to the mix alone reuses every frame.
 
 What a frame draws from code, a source of pixels or 3D, and the video frames it shows, aren't in its key. As a frame is drawn, each source's pixels and each video frame are kept with it, as digests; before it's reused, they're asked for again, a fraction of drawing the frame, and it's reused only if each gives the same. A source whose code changed under the same name and params draws its frames again, and so does a video file replaced under its name. A source must be a pure function of its params, as `Pixels.source` asks; one that draws from inputs, such as a scene on a screen in 3D, draws its frames every time.
 
@@ -110,19 +110,19 @@ The output's extension picks the format:
 
 Use MOV or WebM for overlays and lower thirds you'll place in an editor. MP4, MOV and WebM are tagged as BT.709, so players and editors show the colors the film drew.
 
-## Backends
+## Skia
 
-**Skia** (`skia-cpu`) is what the CLI draws with where it's installed: it decodes images and video frames once instead of every frame, and draws several frames at once on worker threads, several times faster than resvg (Turbina renders in about half the time). **resvg** runs wherever resvg-js does, and the CLI draws with it where Skia has no build, or when asked with `--backend resvg`. Both draw the same scene IR, though not to the same pixel: a snapshot approved with one is checked with the same one. The backend a command chose is in its output.
+Every frame is drawn by Skia, on the CPU, through its native addon, which comes in a package for each platform (macOS, Linux with glibc and Windows, on x64 and ARM64). It decodes images and video frames once instead of every frame, and draws several frames at once on worker threads. `corte doctor` says whether it loads on this machine.
 
 ## From your own program
 
-`Composition.prepare` loads a film's assets and lays it out. `Movie.render` renders a prepared film, with a `Rasterizer` (`Resvg.layer` or `Skia.layer`) and an `Encoder` (`Movie.Encoder.layer`):
+`Composition.prepare` loads a film's assets and lays it out. `Movie.render` renders a prepared film, with a `Rasterizer` (`Skia.layer`) and an `Encoder` (`Movie.Encoder.layer`):
 
 ```ts
 import { BunRuntime, BunServices } from "@effect/platform-bun"
 import { Effect } from "effect"
 import { FetchHttpClient } from "effect/http"
-import { Composition, Film, Movie, Resvg, Video } from "corte-video"
+import { Composition, Film, Movie, Skia, Video } from "corte-video"
 
 const Title = Video.view({
   name: "Title",
@@ -140,7 +140,7 @@ const program = Effect.gen(function* () {
   yield* Movie.render(prepared, { output: "title.mp4" })
 }).pipe(
   Effect.scoped,
-  Effect.provide([Resvg.layer, Movie.Encoder.layer]),
+  Effect.provide([Skia.layer, Movie.Encoder.layer]),
   Effect.provide([BunServices.layer, FetchHttpClient.layer]),
 )
 

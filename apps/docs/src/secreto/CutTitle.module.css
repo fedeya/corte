@@ -1,0 +1,86 @@
+/* A page's title, its last word crossed out and "cut" lettered over it by hand. */
+
+.word {
+  position: relative;
+  white-space: nowrap;
+}
+
+.strike {
+  position: absolute;
+  left: -4%;
+  top: 0;
+  width: 108%;
+  height: 100%;
+  overflow: visible;
+  pointer-events: none;
+}
+.strike path {
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 0.075em;
+  stroke-linecap: round;
+  vector-effect: non-scaling-stroke;
+  opacity: 0.9;
+}
+
+/* Lettered above the word it replaces, as a proofreader would. */
+.cut {
+  position: absolute;
+  left: 50%;
+  bottom: 82%;
+  height: 0.78em;
+  width: auto;
+  transform: translateX(-46%) rotate(-5deg);
+  opacity: 0.94;
+  pointer-events: none;
+}
+/* On a dark page, the ink is the page's light. */
+@media (prefers-color-scheme: dark) {
+  .cut {
+    filter: invert(1);
+  }
+}
+
+/* The pen, while the reader watches: two strokes through the word, then the new one lettered. */
+.writing .strike path {
+  stroke-dasharray: 100;
+  stroke-dashoffset: 100;
+  animation: stroke 0.28s ease-out 0.35s forwards;
+}
+.writing .strike path + path {
+  animation-delay: 0.62s;
+}
+.writing .cut {
+  clip-path: inset(0 100% 0 0);
+  animation: letter 0.5s ease-out 0.95s forwards;
+}
+@keyframes stroke {
+  to {
+    stroke-dashoffset: 0;
+  }
+}
+@keyframes letter {
+  to {
+    clip-path: inset(0 0 0 0);
+  }
+}
+
+/* The tiny Clac, leaning back on the last word: his feet on its baseline. */
+.tiny {
+  --tall: clamp(20px, 0.55em, 36px);
+  display: inline-block;
+  width: calc(var(--tall) * 34 / 44);
+  height: var(--tall);
+  margin-left: 0.14em;
+  vertical-align: baseline;
+  line-height: 0;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .writing .strike path,
+  .writing .cut {
+    animation: none;
+    stroke-dashoffset: 0;
+    clip-path: none;
+  }
+}

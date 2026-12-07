@@ -3,7 +3,7 @@ import { Effect, Fiber, FileSystem, Layer, Option, Path, Ref, Schema, Stream } f
 import { TestClock } from "effect/testing"
 import { assets } from "../examples/hello-video/settings.ts"
 import { FrameIndex, make, prepare } from "corte-video/Composition"
-import { Movie, Resvg, Scene } from "corte-video"
+import { Movie, Scene, Skia } from "corte-video"
 import { Rasterizer } from "corte-video/Rasterizer"
 import { services } from "./support.ts"
 
@@ -57,7 +57,7 @@ it.live("keeps a frame's own error, with its tag, through the MP4 export", () =>
       undefined,
     )
     const error = yield* Effect.flip(
-      Movie.render(prepared, { output }).pipe(Effect.provide([Resvg.layer, Movie.Encoder.layer])),
+      Movie.render(prepared, { output }).pipe(Effect.provide([Skia.layer, Movie.Encoder.layer])),
     )
     if (error._tag !== "Glitch") return yield* Effect.die(error)
     // The frame's own error, typed: no cast needed to read its frame.
@@ -74,10 +74,10 @@ it.live("rasterizes frames concurrently and hands them to the encoder in order",
     const peak = yield* Ref.make(0)
     // Later frames finish first, so only the stream's ordering can put them back.
     const rasterizer = Rasterizer.of({
-      backend: "resvg",
       prepare: () =>
         Effect.succeed({
           png: () => Effect.succeed(new Uint8Array()),
+          svg: () => Effect.succeed(""),
           rgba: (scene) =>
             Effect.gen(function* () {
               const frame = Number(/"x":(\d+)/.exec(JSON.stringify(scene.root))?.[1])
@@ -111,9 +111,12 @@ it.effect("counts mixing the sound in the render's wall time, as writing the mov
   Effect.gen(function* () {
     const prepared = yield* prepare(film([["only", 2]]), undefined)
     const rasterizer = Rasterizer.of({
-      backend: "resvg",
       prepare: () =>
-        Effect.succeed({ png: () => Effect.succeed(new Uint8Array()), rgba: () => Effect.succeed(new Uint8Array()) }),
+        Effect.succeed({
+          png: () => Effect.succeed(new Uint8Array()),
+          svg: () => Effect.succeed(""),
+          rgba: () => Effect.succeed(new Uint8Array()),
+        }),
     })
     // Mixing takes a second of the test's clock, and writing none.
     const encoder = Movie.Encoder.of({
@@ -139,9 +142,12 @@ it.effect("writes only the frames a sink is for, drawn for its format, and says 
       undefined,
     )
     const rasterizer = Rasterizer.of({
-      backend: "resvg",
       prepare: () =>
-        Effect.succeed({ png: () => Effect.succeed(new Uint8Array()), rgba: () => Effect.succeed(new Uint8Array()) }),
+        Effect.succeed({
+          png: () => Effect.succeed(new Uint8Array()),
+          svg: () => Effect.succeed(""),
+          rgba: () => Effect.succeed(new Uint8Array()),
+        }),
     })
     const encoder = Movie.Encoder.of({
       mix: () => Effect.succeedNone,

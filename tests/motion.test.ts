@@ -3,7 +3,7 @@ import { Effect } from "effect"
 import { Scene } from "corte-video"
 import * as Motion from "../packages/cli/src/reading/motion.ts"
 import * as Layout from "../packages/core/src/render/layout.ts"
-import { resvg, services } from "./support.ts"
+import { skia, services } from "./support.ts"
 
 // How a view's motion is read from where frames place it, without a film: frames made by hand.
 
@@ -161,7 +161,7 @@ describe("motion", () => {
 
 it.effect("draws the trail over its frame laid out as it was, an aligned root where it was", () =>
   Effect.gen(function* () {
-    const { loaded } = yield* resvg()
+    const { loaded } = yield* skia()
     const box = Scene.Rect({ width: 100, height: 50, fill: "#FFFFFF" })
     const reference = Scene.Frame({ width: 400, height: 200, root: Scene.Group({ align: "center", children: [box] }) })
     const laid = Layout.lay(Motion.trail(reference, [], { labeled: false }), loaded.fonts, new Map())

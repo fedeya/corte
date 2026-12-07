@@ -3,7 +3,7 @@ import { Duration, Effect, Option, pipe, Schema } from "effect"
 import { Component } from "effect/ui"
 import { assets } from "../examples/hello-video/settings.ts"
 import { Composition, Cut, Film, Mix, Moment, Sound, Tempo, Video } from "corte-video"
-import { resvgOver, services } from "./support.ts"
+import { services, skiaOver } from "./support.ts"
 import { clipsOf, stripsOf } from "./fixtures/mix.ts"
 
 // A film drawn and heard from its timeline: frames from the shot on screen, transitions centred on
@@ -63,7 +63,7 @@ describe("Film.composition", () => {
           transition: { kind: "fade", startFrame: 8, durationInFrames: 4 },
         },
       ])
-      const { look } = resvgOver(prepared.assets)
+      const { look } = yield* skiaOver(prepared.assets)
       const frame = Effect.fnUntraced(function* (index: number) {
         return yield* look(yield* prepared.sceneAt(Composition.FrameIndex.make(index)))
       })
@@ -121,7 +121,7 @@ describe("Film.composition", () => {
           transition: { kind: "fade", startFrame: 8, durationInFrames: 4 },
         },
       ])
-      const { look } = resvgOver(prepared.assets)
+      const { look } = yield* skiaOver(prepared.assets)
       const [, , blue = 0] = (yield* look(yield* prepared.sceneAt(Composition.FrameIndex.make(12)))).at(20, 5)
       expect(blue).toBe(128)
       // The tick it plays as it starts is heard in frame 10, 0.05 s in.
@@ -171,7 +171,7 @@ describe("Film.composition", () => {
             }),
         }),
       )
-      const { look } = resvgOver(prepared.assets)
+      const { look } = yield* skiaOver(prepared.assets)
       const first = yield* look(yield* prepared.sceneAt(Composition.FrameIndex.make(3)))
       expect(first.at(6, 5)).toEqual([255, 255, 255])
       expect(first.at(7, 5)).toEqual([0, 0, 0])
@@ -440,7 +440,7 @@ describe("Film.layout's transitions", () => {
               }),
           }),
         )
-        return yield* resvgOver(prepared.assets).look(yield* prepared.sceneAt(Composition.FrameIndex.make(10)))
+        return yield* (yield* skiaOver(prepared.assets)).look(yield* prepared.sceneAt(Composition.FrameIndex.make(10)))
       })
       // The wipe has come from the left; the slide pushes the last shot out to the left.
       const wipe = yield* middle("wipe")

@@ -2,7 +2,7 @@ import { expect, it } from "@effect/vitest"
 import { Effect, Exit, Schema } from "effect"
 import { Scene, Space } from "corte-video"
 import * as Filters from "../packages/core/src/internal/filters.ts"
-import { resvg, spaceBuild, withGpu, services } from "./support.ts"
+import { skia, spaceBuild, withGpu, services } from "./support.ts"
 
 // Colors as CSS writes them, read into the `#rrggbb` every renderer draws; gradients and palettes
 // worked out in loops.
@@ -65,7 +65,7 @@ it.effect("reads names and CSS Color 4's other forms, and maps what's past sRGB 
 
 it.effect("turns a hue with the frame, and draws what it reads", () =>
   Effect.gen(function* () {
-    const { look } = yield* resvg()
+    const { look } = yield* skia()
     const red = yield* look(yield* Scene.decode(filled("hsl(0 100% 50%)")))
     const blue = yield* look(yield* Scene.decode(filled(`hsl(${2 * 120} 100% 50%)`)))
     expect(red.at(20, 10)).toEqual([255, 0, 0])

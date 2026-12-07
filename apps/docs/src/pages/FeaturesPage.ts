@@ -5,6 +5,7 @@ import { featuresCard } from "../cards.ts"
 import { CodeSpans } from "../code.ts"
 import { type Card, cards, checks, departments, hero, install, page, type Tab, tabs } from "../features.ts"
 import { SiteRoute } from "../routes.ts"
+import { CutTitle } from "../secreto/CutTitle.ts"
 import * as Seo from "../seo.ts"
 import {
   CodeWindow,
@@ -42,7 +43,7 @@ export const featuresPage = (data: unknown) => {
     h.section.class(styles.hero).children(
       h.div.class(styles.heroCopy).children(
         h.p.class(styles.eyebrow).children(page.title),
-        h.h1.children(page.headline),
+        CutTitle(h, { key: "title", props: { text: page.headline, code: false } }),
         h.p.class(styles.lede).children(page.summary),
         h.div.class(styles.actions).children(
           GetStarted(h),

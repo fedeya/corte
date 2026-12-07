@@ -260,7 +260,7 @@ export interface Render {
   readonly width: number
   readonly height: number
   readonly fps: number
-  /** How the frames are drawn: the backend and how many at once. */
+  /** How the frames are drawn: how many at once, and in how many processes. */
   readonly how: string
   /** The composition's frame the first one drawn is. */
   readonly offset: number

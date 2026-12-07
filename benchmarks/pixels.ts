@@ -2,22 +2,20 @@ import { BunRuntime, BunServices } from "@effect/platform-bun"
 import { Clock, Console, Effect, FileSystem, Path, Ref, Schedule, Schema, Stdio, Stream } from "effect"
 import { FetchHttpClient } from "effect/http"
 import { ChildProcess, ChildProcessSpawner } from "effect/process"
-import { Composition, Movie, Pixels, Resvg, Skia, Speech } from "corte-video"
+import { Composition, Movie, Pixels, Skia, Speech } from "corte-video"
 
 // How fast films that draw pixels of their own render, next to one that draws only vectors: a slice
 // of Turbina in 3D on the GPU, one through its trip (a shader over a scene drawn to a texture), and
 // all of Pelota. Each case runs in a process of its own, so its peak memory is its own.
 //
-//   bun benchmarks/pixels.ts                    every case, on both backends, as a table
-//   bun benchmarks/pixels.ts skia-cpu pampas    one case, as a line of JSON
+//   bun benchmarks/pixels.ts           every case, as a table
+//   bun benchmarks/pixels.ts pampas    one case, as a line of JSON
 
-const Backend = Schema.Literals(["resvg", "skia-cpu"])
 const Case = Schema.Literals(["pampas", "trip", "pelota"])
-const Args = Schema.Union([Schema.Tuple([]), Schema.Tuple([Backend, Case])])
+const Args = Schema.Union([Schema.Tuple([]), Schema.Tuple([Case])])
 
 const Milliseconds = Schema.Finite.check(Schema.isGreaterThanOrEqualTo(0))
 const Result = Schema.Struct({
-  backend: Backend,
   case: Case,
   frames: Schema.Int,
   wallMs: Milliseconds,
@@ -52,7 +50,7 @@ const watchMainThread = Effect.fn("PixelsBenchmark.watch")(function* (longest: R
   }).pipe(Effect.repeat(Schedule.spaced("10 millis")))
 })
 
-const one = Effect.fn("PixelsBenchmark.one")(function* (backend: typeof Backend.Type, name: typeof Case.Type) {
+const one = Effect.fn("PixelsBenchmark.one")(function* (name: typeof Case.Type) {
   const fs = yield* FileSystem.FileSystem
   const path = yield* Path.Path
   const { film, span } = cases[name]
@@ -61,11 +59,10 @@ const one = Effect.fn("PixelsBenchmark.one")(function* (backend: typeof Backend.
   const longest = yield* Ref.make(0)
   yield* Effect.forkScoped(watchMainThread(longest))
   const rendered = yield* Movie.render(prepared, { output, span, audio: false }).pipe(
-    Effect.provide([backend === "skia-cpu" ? Skia.layer : Resvg.layer, Movie.Encoder.layer]),
+    Effect.provide([Skia.layer, Movie.Encoder.layer]),
   )
   const frames = span?.durationInFrames ?? prepared.video.durationInFrames
   const result: Result = {
-    backend,
     case: name,
     frames,
     wallMs: Math.round(rendered.wallMs),
@@ -76,10 +73,10 @@ const one = Effect.fn("PixelsBenchmark.one")(function* (backend: typeof Backend.
   yield* Console.log(JSON.stringify(result))
 })
 
-const run = Effect.fn("PixelsBenchmark.run")(function* (backend: typeof Backend.Type, name: typeof Case.Type) {
+const run = Effect.fn("PixelsBenchmark.run")(function* (name: typeof Case.Type) {
   const spawner = yield* ChildProcessSpawner.ChildProcessSpawner
   const script = yield* (yield* Path.Path).fromFileUrl(new URL(import.meta.url))
-  const child = yield* spawner.spawn(ChildProcess.make("bun", [script, backend, name], { forceKillAfter: "2 seconds" }))
+  const child = yield* spawner.spawn(ChildProcess.make("bun", [script, name], { forceKillAfter: "2 seconds" }))
   const [code, stdout, stderr] = yield* Effect.all(
     [
       child.exitCode,
@@ -89,11 +86,11 @@ const run = Effect.fn("PixelsBenchmark.run")(function* (backend: typeof Backend.
     { concurrency: 3 },
   )
   if (code !== 0) {
-    return yield* new BenchmarkError({ message: `${backend} ${name} exited with code ${code}\n${stderr.trim()}` })
+    return yield* new BenchmarkError({ message: `${name} exited with code ${code}\n${stderr.trim()}` })
   }
   const line = stdout.trim().split("\n").at(-1) ?? ""
   return yield* decodeResult(line).pipe(
-    Effect.mapError((cause) => new BenchmarkError({ message: `${backend} ${name} printed no result`, cause })),
+    Effect.mapError((cause) => new BenchmarkError({ message: `${name} printed no result`, cause })),
   )
 }, Effect.scoped)
 
@@ -101,30 +98,23 @@ const main = Effect.gen(function* () {
   const stdio = yield* Stdio.Stdio
   const args = yield* Schema.decodeUnknownEffect(Args)(yield* stdio.args).pipe(
     Effect.mapError(
-      (cause) =>
-        new BenchmarkError({
-          message: "Usage: bun benchmarks/pixels.ts [<resvg|skia-cpu> <pampas|trip|pelota>]",
-          cause,
-        }),
+      (cause) => new BenchmarkError({ message: "Usage: bun benchmarks/pixels.ts [<pampas|trip|pelota>]", cause }),
     ),
   )
-  if (args.length === 2) return yield* one(...args)
-  yield* Console.log("backend   case    frames  wall      fps    longest block  peak RSS")
+  if (args.length === 1) return yield* one(...args)
+  yield* Console.log("case    frames  wall      fps    longest block  peak RSS")
   for (const name of Case.literals) {
-    for (const backend of Backend.literals) {
-      const result = yield* run(backend, name)
-      yield* Console.log(
-        [
-          backend.padEnd(9),
-          name.padEnd(7),
-          String(result.frames).padStart(6),
-          `${(result.wallMs / 1000).toFixed(1)} s`.padStart(8),
-          String(result.framesPerSecond).padStart(6),
-          `${result.longestBlockMs} ms`.padStart(14),
-          `${result.peakRssMiB} MiB`.padStart(9),
-        ].join("  "),
-      )
-    }
+    const result = yield* run(name)
+    yield* Console.log(
+      [
+        name.padEnd(7),
+        String(result.frames).padStart(6),
+        `${(result.wallMs / 1000).toFixed(1)} s`.padStart(8),
+        String(result.framesPerSecond).padStart(6),
+        `${result.longestBlockMs} ms`.padStart(14),
+        `${result.peakRssMiB} MiB`.padStart(9),
+      ].join("  "),
+    )
   }
 }).pipe(
   Effect.scoped,

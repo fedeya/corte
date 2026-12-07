@@ -18,7 +18,6 @@ const sample = (shot: string | undefined, frame: number, filmFrame: number): Sna
   width: 4,
   height: 2,
   fps: 10,
-  backend: "resvg",
   input: "abc",
 })
 
@@ -85,14 +84,12 @@ describe("snapshot", () => {
     expect(keys(undefined, [7])).toEqual(["7"])
   })
 
-  it("says what makes a frame not comparable, and suggests the backend it was approved with", () => {
-    const now = { width: 4, height: 2, fps: 10, backend: "resvg" as const, input: "abc" }
+  it("says what makes a frame not comparable", () => {
+    const now = { width: 4, height: 2, fps: 10, input: "abc" }
     expect(Snapshot.differences(sample("A", 0, 0), now)).toEqual([])
-    expect(
-      Snapshot.differences({ ...sample("A", 0, 0), backend: "skia-cpu" }, { ...now, width: 8, input: "x" }),
-    ).toEqual([
+    expect(Snapshot.differences(sample("A", 0, 0), { ...now, width: 8, fps: 30, input: "x" })).toEqual([
       "size: 4×2 approved, 8×2 now",
-      "backend: skia-cpu approved, resvg now: check with --backend skia-cpu",
+      "fps: 10 approved, 30 now",
       "input: the film's --input isn't the one it was approved with",
     ])
   })

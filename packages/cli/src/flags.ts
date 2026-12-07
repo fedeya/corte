@@ -48,13 +48,6 @@ export const quality = Flag.Int("quality").pipe(
   ),
   Flag.optional,
 )
-export const backend = Flag.Literals("backend", ["resvg", "skia-cpu"]).pipe(
-  Flag.withDescription(
-    "Rasterizer: skia-cpu, several times faster, or resvg, which draws everywhere (default: skia-cpu where it's installed, else resvg)",
-  ),
-  Flag.optional,
-)
-
 export const loudness = Flag.Finite("loudness").pipe(
   Flag.withSchema(Movie.Loudness),
   Flag.withDescription(

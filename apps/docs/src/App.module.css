@@ -21,17 +21,7 @@
   backdrop-filter: blur(12px);
   border-bottom: 1px solid var(--rule);
 }
-/* The name in the cartoon's own letters, as its title cards set it. */
-.brand {
-  display: inline-flex;
-  align-items: center;
-  gap: 10px;
-  font-family: "Limelight", serif;
-  font-size: 27px;
-  font-weight: 400;
-  letter-spacing: 0.01em;
-  text-decoration: none;
-}
+/* The brand, Clac's mark and the name, is secreto/marks.ts's. */
 .links {
   display: flex;
   gap: 6px;
@@ -54,13 +44,6 @@
 }
 /* On a phone the brand and the three links share 320 pixels: both draw closer. */
 @media (max-width: 420px) {
-  .brand {
-    gap: 8px;
-    font-size: 22px;
-  }
-  .brand .clacMark {
-    height: 32px;
-  }
   .links {
     gap: 2px;
     font-size: 12px;
@@ -69,25 +52,6 @@
   .links a {
     padding: 6px 8px;
   }
-}
-
-/* Clac, the brand: the mark in the top bar, the badge in the footer. */
-.clacMark {
-  height: 40px;
-  width: auto;
-  transform-origin: 50% 100%;
-}
-.brand:hover .clacMark {
-  /* The hop is global.css's, shared with the home's ticket. */
-  animation: global(clac-hop) 0.42s steps(3) 1;
-}
-/* After the cartoon's cut (pages/Home.ts marks the page `clac-cut`), the mark wears the other face. */
-.clacMark.dark,
-:global(html.clac-cut) .clacMark:not(.dark) {
-  display: none;
-}
-:global(html.clac-cut) .clacMark.dark {
-  display: inline-block;
 }
 
 /* The footer: the seal and what corte is, a column of links for each part of the site, and who made

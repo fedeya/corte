@@ -476,12 +476,12 @@ export const departments: ReadonlyArray<Department> = [
   {
     name: "Rendering",
     guide: "rendering",
-    modules: ["Movie", "Rasterizer", "Resvg"],
+    modules: ["Movie", "Rasterizer", "Skia"],
     features: [
       { title: "A live preview", text: "The picture, a scrubber, the shots and the sound, redrawn when you save." },
       { title: "Formats", text: "MP4, MOV and WebM, the last two with transparency, and GIF." },
       { title: "Speed", text: "Frames drawn several at once, across processes when views are the bottleneck." },
-      { title: "Two backends", text: "resvg everywhere, and Skia, faster on films heavy with images." },
+      { title: "Skia", text: "Every frame drawn by Skia, with images and video frames decoded once." },
       { title: "From your own program", text: "The rasterizer, the encoder and the assets are Effect services." },
     ],
   },

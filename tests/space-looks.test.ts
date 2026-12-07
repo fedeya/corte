@@ -1,7 +1,7 @@
 import { expect, it } from "@effect/vitest"
 import { Effect } from "effect"
 import { Pixels, Scene, Space } from "corte-video"
-import { fonts, resvg, spaceBuild, withGpu } from "./support.ts"
+import { fonts, skia, spaceBuild, withGpu } from "./support.ts"
 
 // Materials, lamps, glass, toon and outlines, the sky, low fog, bloom, rays, 3D text and the
 // frame's own textures: each against a picture drawn with it and without it.
@@ -317,7 +317,7 @@ it.effect("draws a pixels node's inputs before its source, and hands them over b
         }
       },
     })
-    const { look } = yield* resvg({ ...fonts, sources: [Mirror] })
+    const { look } = yield* skia({ ...fonts, sources: [Mirror] })
     const { pixels } = yield* look(
       Scene.Frame({
         width: 40,

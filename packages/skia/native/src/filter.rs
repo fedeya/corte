@@ -332,7 +332,7 @@ fn alpha_only(source: Option<ImageFilter>) -> Option<ImageFilter> {
 // picture in a group whose id it makes up, `image` and a number no element of the document has,
 // holding the image itself, or, when it's sliced, a group that does. An element named by id comes
 // with its own id, or none, and never holds an image straight away.
-fn is_picture(root: &usvg::Group) -> bool {
+pub(crate) fn is_picture(root: &usvg::Group) -> bool {
     let [usvg::Node::Group(group)] = root.children() else {
         return false;
     };

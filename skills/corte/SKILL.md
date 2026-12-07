@@ -83,8 +83,8 @@ closest.
 
 ## Start a project
 
-1. **Preflight**: `bunx --package corte-video corte doctor --json` lists FFmpeg, the GPU (3D and
-   shaders), each voice, the image generators that are ready, Blender and `uv` (for the outside
+1. **Preflight**: `bunx --package corte-video corte doctor --json` lists Skia (which draws every
+   frame: nothing renders without it), FFmpeg, the GPU (3D and shaders), each voice, the image generators that are ready, Blender and `uv` (for the outside
    tools in `references/tools.md`), and how to get what's missing. Don't plan what this machine can't build.
 2. **Create the project**: `bunx --package corte-video corte new my-film --json`, then work in
    `my-film`. It installs the dependencies and the `corte` skill in the project, and leaves
@@ -161,7 +161,7 @@ Gotchas:
 - Colors are `#RRGGBB` only. Transparency is `opacity`, on the node, group, stop or stroke.
 - Fonts are values declared in `assets.fonts`, one face each: `GoogleFonts.Inter({ weight: 700 })`
   downloads once into corte's cache; `Assets.font("Brand", url)` is a **static** TTF, OTF, WOFF
-  or WOFF2 file of your own (a variable font draws differently in resvg and Skia:
+  or WOFF2 file of your own (a variable font's measurements don't match what's drawn:
   `references/tools.md`). Set one with `.style({ font: Bold })`; the first declared is the
   default, and a film that declares none is set in Google's Inter. corte never reads system
   fonts. Text `y` is the baseline, not the top.

@@ -1,6 +1,6 @@
 export * from "@corte/core"
 /**
- * The Skia CPU rasterizer, behind the same `Rasterizer` service as resvg.
+ * Skia on the CPU, which draws every frame: `Skia.layer` provides the `Rasterizer` service.
  *
  * @category rendering
  */

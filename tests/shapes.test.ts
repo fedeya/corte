@@ -1,8 +1,8 @@
 import { expect, it } from "@effect/vitest"
 import { Effect, Schema } from "effect"
-import { Assets, Rasterizer, Scene, Skia, Video, VideoUI } from "corte-video"
+import { Assets, type Rasterizer, Scene, Video, VideoUI } from "corte-video"
 import { expectTypeOf } from "vitest"
-import { resvg, services, skiaBuild } from "./support.ts"
+import { services, skia } from "./support.ts"
 
 const viewport = { width: 180, height: 100 }
 const nested = "M64 10H106V50H64Z M76 22H94V38H76Z"
@@ -204,27 +204,18 @@ it("accepts compact SVG path syntax and rejects malformed geometry at decode tim
   }
 })
 
-it.effect("renders the shared shape paint and both path fill rules with resvg", () =>
+it.effect("renders the shared shape paint and both path fill rules", () =>
   Effect.gen(function* () {
     const { scene } = yield* prerender()
-    const { canvas } = yield* resvg()
+    const { canvas } = yield* skia()
     yield* checkPixels(canvas, scene)
-  }).pipe(Effect.provide(services)),
-)
-
-it.effect.skipIf(!skiaBuild)("renders the shared shape paint and both path fill rules with Skia", () =>
-  Effect.gen(function* () {
-    const { scene } = yield* prerender()
-    const { loaded } = yield* resvg()
-    const skia = yield* Rasterizer.Rasterizer.pipe(Effect.provide(Skia.layer))
-    yield* checkPixels(yield* skia.prepare(loaded), scene)
   }).pipe(Effect.provide(services)),
 )
 
 it.effect("writes shape paint to the export SVG", () =>
   Effect.gen(function* () {
     const { scene } = yield* prerender()
-    const { look } = yield* resvg()
+    const { look } = yield* skia()
     const { svg } = yield* look(scene)
     for (const attribute of [
       'rx="16"',

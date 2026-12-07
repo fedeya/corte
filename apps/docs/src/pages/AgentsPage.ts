@@ -7,6 +7,7 @@ import codeStyles from "../code.module.css"
 import type { Terminal } from "../features.ts"
 import { type PrintKind, printout, type PrintToken } from "../printout.ts"
 import { SiteRoute } from "../routes.ts"
+import { CutTitle } from "../secreto/CutTitle.ts"
 import * as Seo from "../seo.ts"
 import styles from "./AgentsPage.module.css"
 import { FeaturesData, GetStarted, Inline, PictureView, SectionHead } from "./featureParts.ts"
@@ -155,7 +156,7 @@ export const agentsPage = (data: unknown) => {
         .class(house.heroCopy)
         .children(
           h.p.class(house.eyebrow).children(page.title),
-          h.h1.children(page.headline),
+          CutTitle(h, { key: "title", props: { text: page.headline, code: false } }),
           h.p.class(house.lede).children(page.summary),
           h.div
             .class(house.actions)

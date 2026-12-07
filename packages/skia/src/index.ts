@@ -5,8 +5,8 @@ import * as Predicate from "effect/Predicate"
 import * as Schema from "effect/Schema"
 import type * as Assets from "@corte/core/Assets"
 import {
-  BackendLoadError,
-  BackendNotInstalledError,
+  SkiaLoadError,
+  SkiaNotInstalledError,
   type Canvas,
   type DrawError,
   RasterError,
@@ -15,7 +15,7 @@ import {
   Rasterizer,
 } from "@corte/core/Rasterizer"
 import type * as Pixels from "@corte/core/Pixels"
-import type * as Scene from "@corte/core/Scene"
+import * as Scene from "@corte/core/Scene"
 import type * as Drawn from "@corte/core/internal/drawn"
 import * as Layout from "@corte/core/internal/layout"
 import * as Native from "@corte/core/internal/native"
@@ -35,7 +35,7 @@ const decodeMethods = Schema.decodeUnknownEffect(
 )
 const decodeBytes = Schema.decodeUnknownEffect(Schema.Uint8Array)
 
-const skiaError = (reason: RasterError["reason"]) => new RasterError({ backend: "skia-cpu", reason })
+const skiaError = (reason: RasterError["reason"]) => new RasterError({ reason })
 
 // The addon opens once a process, through the one opener corte's native modules have: the encoder
 // uses it too.
@@ -44,12 +44,12 @@ const load = Effect.fn("Skia.load")(function* () {
     Effect.mapError((cause) =>
       skiaError(
         cause._tag === "NativeNotInstalledError"
-          ? new BackendNotInstalledError({ platform: cause.platform, cause: cause.cause })
-          : new BackendLoadError({ platform: cause.platform, path: cause.path, cause: cause.cause }),
+          ? new SkiaNotInstalledError({ platform: cause.platform, cause: cause.cause })
+          : new SkiaLoadError({ platform: cause.platform, path: cause.path, cause: cause.cause }),
       ),
     ),
   )
-  const outdated = (cause: unknown) => skiaError(new BackendLoadError({ platform, path, cause }))
+  const outdated = (cause: unknown) => skiaError(new SkiaLoadError({ platform, path, cause }))
   const { CpuRasterizer } = yield* decodeBinding(exports).pipe(Effect.mapError(outdated))
   const methods = yield* decodeMethods(CpuRasterizer.prototype).pipe(Effect.mapError(outdated))
   return { CpuRasterizer, methods }
@@ -59,6 +59,16 @@ type Binding = Effect.Success<ReturnType<typeof load>>
 
 const failed = (operation: RasterOperation) => (cause: unknown) =>
   skiaError(new RasterFailedError({ operation, cause }))
+
+// A background as Skia takes it, 0xRRGGBB, from any color `Scene.Color` reads.
+const decodeColor = Schema.decodeUnknownEffect(Scene.Color)
+const backgroundOf = (background: string | undefined): Effect.Effect<number | undefined, RasterError> =>
+  background === undefined
+    ? Effect.undefined
+    : decodeColor(background).pipe(
+        Effect.map((hex) => Number.parseInt(hex.slice(1), 16)),
+        Effect.mapError(failed("draw")),
+      )
 
 // Video frames stay registered while frames that show them draw, and a few after, for frames
 // drawn out of order.
@@ -100,7 +110,6 @@ const prepare = (binding: Binding, assets: Assets.Loaded) =>
       { readonly native: unknown; readonly videos: Map<string, number>; readonly order: Array<string>; drawing: number }
     >()
     let closed = false
-    let nextLayer = 0
     yield* Effect.addFinalizer(() =>
       Effect.sync(() => {
         closed = true
@@ -173,7 +182,6 @@ const prepare = (binding: Binding, assets: Assets.Loaded) =>
           fonts: assets.fonts,
           hrefs: { image: (id) => shownAs.get(id), video: (id, time) => frames.get(`${id}@${time}`)?.href },
           layers,
-          backend: "skia-cpu",
         }).pipe(Effect.withSpan(Measure.drawing.svg))
         const shown = [...new Set([...frames.values()].map(({ href }) => href))]
         // Register what this frame shows and count it in use until the frame is drawn.
@@ -218,18 +226,21 @@ const prepare = (binding: Binding, assets: Assets.Loaded) =>
       pixels: ReadonlyArray<Pixels.Canvas & { readonly href: string }>,
     ) => unknown
     const sizes = Layout.sizesOf(assets)
-    const draw = (frame: Scene.Frame, call: Call) =>
+    // A frame laid out, with its layers and its pixels from sources drawn, as Skia draws them.
+    const resolved = (frame: Scene.Frame) =>
       Effect.gen(function* () {
         const scene = yield* Layout.laidOut(frame, assets.fonts, sizes)
         const registered: Array<Pixels.Canvas & { readonly href: string }> = []
-        return yield* Svg.resolveLayers({
+        // Numbered in the frame, so the same frame is the same SVG; each draw takes its own.
+        let nextLayer = 0
+        const layers = yield* Svg.resolveLayers({
           scene,
           fonts: assets.fonts,
           sources: assets.sources,
           filters: assets.filters,
           draw: (frame, layers) =>
             drawWith(frame, layers, (native, svg) =>
-              Reflect.apply(methods.rgba, native, [svg, false, registered.slice()]),
+              Reflect.apply(methods.rgba, native, [svg, undefined, registered.slice()]),
             ),
           // Skia takes the pixels as they are: nothing to encode, and nothing to decode.
           register: (pixels) =>
@@ -238,29 +249,42 @@ const prepare = (binding: Binding, assets: Assets.Loaded) =>
               registered.push({ href, width: pixels.width, height: pixels.height, rgba: pixels.rgba })
               return href
             }),
-        }).pipe(Effect.flatMap((layers) => drawWith(scene, layers, (native, svg) => call(native, svg, registered))))
+        })
+        return { scene, layers, registered }
       })
+    const draw = (frame: Scene.Frame, call: Call) =>
+      Effect.flatMap(resolved(frame), ({ scene, layers, registered }) =>
+        drawWith(scene, layers, (native, svg) => call(native, svg, registered)),
+      )
 
     const canvas: Canvas = {
       rgba: (scene, options): Effect.Effect<Uint8Array, DrawError> =>
-        draw(scene, (native, svg, pixels) =>
-          Reflect.apply(methods.rgba, native, [svg, options?.background !== undefined, pixels]),
+        Effect.flatMap(backgroundOf(options?.background), (background) =>
+          draw(scene, (native, svg, pixels) => Reflect.apply(methods.rgba, native, [svg, background, pixels])),
         ),
       png: (scene): Effect.Effect<Uint8Array, DrawError> =>
         draw(scene, (native, svg, pixels) => Reflect.apply(methods.png, native, [svg, pixels])),
+      svg: (frame): Effect.Effect<string, DrawError> =>
+        Effect.flatMap(resolved(frame), ({ scene, layers }) =>
+          Svg.render({
+            scene,
+            fonts: assets.fonts,
+            // Pictures by the hrefs Skia knows them by; a video's frame by its time, as nothing decodes it.
+            hrefs: { image: (id) => shownAs.get(id), video: (id, time) => `corte:video:${id}@${time}` },
+            layers,
+          }),
+        ),
     }
     return canvas
   })
 
 /**
- * Skia CPU as the `Rasterizer`. It decodes images once instead of on every frame, so frames with
- * images take a fraction of resvg's time, and it draws several frames at once on the libuv pool.
+ * Skia on the CPU as the `Rasterizer`. It decodes images once, when a composition's assets load, and
+ * draws several frames at once on the libuv pool.
  *
  * @category layers
  */
 export const layer: Layer.Layer<Rasterizer, RasterError, Path.Path> = Layer.effect(
   Rasterizer,
-  Effect.map(load(), (binding) =>
-    Rasterizer.of({ backend: "skia-cpu", prepare: (assets) => prepare(binding, assets) }),
-  ),
+  Effect.map(load(), (binding) => Rasterizer.of({ prepare: (assets) => prepare(binding, assets) })),
 )

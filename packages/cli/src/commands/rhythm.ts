@@ -19,7 +19,7 @@ import { answer, near, picture, written } from "../terminal/answer.ts"
 import type * as Cards from "../terminal/cards/index.ts"
 import { answering, flagValue, Hinted, quoted } from "../terminal/report.ts"
 import * as Monitor from "../terminal/monitor.ts"
-import { backend, namedScene, range, sourceArgs, stillPath } from "../flags.ts"
+import { namedScene, range, sourceArgs, stillPath } from "../flags.ts"
 import { prepare, rasterizer } from "../film.ts"
 import { stillFacts, stillOf } from "../still.ts"
 
@@ -164,7 +164,6 @@ export const rhythm = Command.make(
       ),
       Flag.optional,
     ),
-    backend,
   },
   Effect.fn("CLI.rhythm")(
     function* ({ composition, input, nest, render: movie, scene, range, output }) {
@@ -333,7 +332,7 @@ export const rhythm = Command.make(
         }),
       )
     },
-    (effect, { backend }) => effect.pipe(Effect.provide(rasterizer(backend)), Effect.scoped, answering),
+    (effect) => effect.pipe(Effect.provide(rasterizer), Effect.scoped, answering),
   ),
 ).pipe(
   Command.withDescription(

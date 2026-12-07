@@ -1,0 +1,867 @@
+/*
+ * The cut: its layer over the real site, in stacking order the colors draining, the holes in the
+ * picture, the cutting-room floor and the scissors' lines (the bench, which paper.ts fills), Clac and
+ * his bubble, the 1930 film (grain and flicker), the black, the celluloid scrollbar, and the slate,
+ * the table and the end. Then the marks the cut leaves on the site, which are the site's own nodes
+ * marked `data-cut`, never removed.
+ */
+
+.cut {
+  --paper: #ebe3cf;
+  --paper-hi: #f5efe0;
+  --ink: #15120e;
+  --serif: "Iowan Old Style", "Palatino Linotype", Palatino, Georgia, serif;
+  --deco: "Limelight", var(--serif);
+  --mono: "JetBrains Mono", ui-monospace, Menlo, monospace;
+  /* Clac's size, scaled up while he stands in for his own picture; and the table's height. */
+  --ch: calc(178px * var(--s, 1));
+  --cw: calc(var(--ch) * 0.8);
+  --table: calc(clamp(92px, 15vw, 132px) + 112px);
+  /* A manual popover, in the top layer: the whole window, without the popover's own box. */
+  position: fixed;
+  inset: 0;
+  width: auto;
+  height: auto;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  overflow: visible;
+  background: transparent;
+  /* Seen when the site under it is hidden, in the ruin. */
+  visibility: visible;
+  z-index: 2147483000;
+  pointer-events: none;
+  font-family: var(--serif);
+  color: var(--ink);
+}
+.cut * {
+  box-sizing: border-box;
+}
+.defs {
+  position: absolute;
+  width: 0;
+  height: 0;
+}
+
+.drain {
+  position: fixed;
+  inset: 0;
+  backdrop-filter: grayscale(var(--level)) sepia(calc(var(--level) * 0.28)) contrast(calc(1 + var(--level) * 0.18));
+  background: radial-gradient(ellipse at 50% 45%, transparent 45%, rgba(10, 8, 5, calc(var(--level) * 0.55)) 100%);
+}
+
+/* The bench: the holes, the floor and the scissors' lines, made and filled by paper.ts. */
+.bench {
+  position: fixed;
+  inset: 0;
+}
+.holes {
+  position: fixed;
+  inset: 0;
+}
+.hole {
+  position: absolute;
+  background: radial-gradient(ellipse at 50% 40%, #1b1611, #050403 70%);
+  box-shadow: inset 0 0 30px #000;
+}
+.floor {
+  position: fixed;
+  inset: 0;
+  overflow: hidden;
+  filter: grayscale(var(--level)) sepia(calc(var(--level) * 0.2));
+  transition: transform 0.6s cubic-bezier(0.2, 1.1, 0.4, 1);
+}
+.cut.tabled .floor {
+  transform: translateY(calc(-1 * var(--table, 0px) + 18px));
+}
+.scrap {
+  position: absolute;
+  left: 0;
+  top: 0;
+  transform-origin: 50% 50%;
+  filter: drop-shadow(0 1.5px 0 rgba(120, 110, 90, 0.55)) drop-shadow(0 8px 10px rgba(0, 0, 0, 0.28));
+  will-change: transform;
+}
+.paper {
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+}
+.flyer {
+  z-index: 3;
+}
+.fx {
+  position: fixed;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  overflow: visible;
+}
+.cutline {
+  fill: none;
+  stroke: var(--ink);
+  stroke-width: 1.7;
+  stroke-dasharray: 6 5;
+}
+
+/* ——— Clac ——— */
+
+.clac {
+  position: fixed;
+  left: 0;
+  top: 0;
+  width: var(--cw);
+  height: var(--ch);
+  /* `--x` and `--y` are where his feet are; the drawing hangs above them. */
+  transform: translate(calc(var(--x) - var(--cw) / 2), calc(var(--y) - var(--ch)));
+  transition: opacity 0.15s;
+}
+.clac.hidden {
+  opacity: 0;
+}
+/* Two names for the one hop, taken in turn, so a hop right after another plays again. */
+.clac.hopping {
+  animation: hop var(--ms) cubic-bezier(0.4, 0, 0.4, 1) both;
+}
+.clac.hoppingAgain {
+  animation: hopAgain var(--ms) cubic-bezier(0.4, 0, 0.4, 1) both;
+}
+@keyframes hop {
+  from {
+    transform: translate(calc(var(--fx) - var(--cw) / 2), calc(var(--fy) - var(--ch)));
+  }
+  50% {
+    transform: translate(calc(var(--mx) - var(--cw) / 2), calc(var(--my) - var(--ch)));
+  }
+  to {
+    transform: translate(calc(var(--x) - var(--cw) / 2), calc(var(--y) - var(--ch)));
+  }
+}
+@keyframes hopAgain {
+  from {
+    transform: translate(calc(var(--fx) - var(--cw) / 2), calc(var(--fy) - var(--ch)));
+  }
+  50% {
+    transform: translate(calc(var(--mx) - var(--cw) / 2), calc(var(--my) - var(--ch)));
+  }
+  to {
+    transform: translate(calc(var(--x) - var(--cw) / 2), calc(var(--y) - var(--ch)));
+  }
+}
+.flip {
+  width: 100%;
+  height: 100%;
+  position: relative;
+  transition: transform 0.18s;
+}
+.flip.left {
+  transform: scaleX(-1);
+}
+.landing {
+  animation: land 0.16s ease-out var(--ms) both;
+}
+.landingAgain {
+  animation: landAgain 0.16s ease-out var(--ms) both;
+}
+@keyframes land {
+  from {
+    scale: 1.06 0.9;
+  }
+  to {
+    scale: 1 1;
+  }
+}
+@keyframes landAgain {
+  from {
+    scale: 1.06 0.9;
+  }
+  to {
+    scale: 1 1;
+  }
+}
+.pose {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+  object-position: 50% 100%;
+  visibility: hidden;
+  filter: drop-shadow(0 6px 6px rgba(0, 0, 0, 0.22));
+}
+.pose.on {
+  visibility: visible;
+}
+.beret {
+  position: absolute;
+  width: 40%;
+  left: 26%;
+  top: 6%;
+  opacity: 0;
+  transform: translateY(-60vh) rotate(-30deg);
+  transition:
+    transform 0.55s cubic-bezier(0.3, 1.4, 0.5, 1),
+    opacity 0.1s;
+}
+.crowned .beret {
+  opacity: 1;
+  transform: rotate(-8deg);
+}
+
+.bubble {
+  position: fixed;
+  max-width: min(300px, 74vw);
+  padding: 11px 16px;
+  background: var(--paper-hi);
+  border: 2.5px solid var(--ink);
+  box-shadow: 4px 4px 0 var(--ink);
+  border-radius: 20px;
+  font: 700 16px/1.35 var(--serif);
+  color: var(--ink);
+  white-space: pre-line;
+  animation: rise 0.15s ease-out both;
+}
+.bubble.above {
+  translate: -50% calc(-100% - 12px);
+}
+@keyframes rise {
+  from {
+    opacity: 0;
+    transform: translateY(6px);
+  }
+}
+
+/* ——— 1930 ——— */
+
+.film {
+  position: fixed;
+  inset: 0;
+}
+.grain {
+  position: fixed;
+  inset: -40px;
+  opacity: 0;
+  mix-blend-mode: multiply;
+}
+.flicker {
+  position: fixed;
+  inset: 0;
+  background: #000;
+  opacity: 0;
+}
+.black {
+  position: fixed;
+  inset: 0;
+  background: #000;
+  opacity: var(--black);
+}
+.black.fade {
+  transition: opacity 0.5s;
+}
+.spot {
+  position: fixed;
+  inset: 0;
+  background:
+    radial-gradient(
+      ellipse 34vmax 46vmax at 50% 64%,
+      rgba(235, 227, 207, 0.3),
+      rgba(235, 227, 207, 0.06) 55%,
+      transparent 75%
+    ),
+    linear-gradient(to bottom, transparent 70%, rgba(235, 227, 207, 0.08));
+  animation: sway 4s ease-in-out infinite;
+}
+@keyframes sway {
+  50% {
+    transform: translateX(1.5vw);
+    opacity: 0.85;
+  }
+}
+
+.strip {
+  position: fixed;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  width: 22px;
+  background-color: #14110d;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='22' height='16'%3E%3Crect x='2' y='4' width='4' height='7' rx='1.2' fill='%23ebe3cf'/%3E%3Crect x='16' y='4' width='4' height='7' rx='1.2' fill='%23ebe3cf'/%3E%3C/svg%3E");
+  background-repeat: repeat-y;
+  transform: translateX(110%);
+  transition: transform 0.6s cubic-bezier(0.2, 1.3, 0.4, 1);
+}
+.strip.on {
+  transform: none;
+}
+.thumb {
+  position: absolute;
+  left: 7px;
+  right: 7px;
+  top: 0;
+  min-height: 34px;
+  background: var(--paper);
+  box-shadow: 0 0 0 1px #000;
+  display: grid;
+  place-items: center;
+  font: 700 8px/1 var(--mono);
+  color: var(--ink);
+  writing-mode: vertical-rl;
+}
+
+/* ——— the stage: the slate, the table, the end ——— */
+
+.stage {
+  pointer-events: auto;
+}
+
+.slate {
+  position: fixed;
+  inset: 0;
+  background: #070605;
+  display: grid;
+  place-items: center;
+  cursor: pointer;
+  border: 0;
+  padding: 0;
+  font: inherit;
+  color: inherit;
+}
+.slate.quick {
+  background: rgba(7, 6, 5, 0.96);
+  cursor: default;
+}
+.board {
+  width: min(560px, 88vw);
+  color: #efe8d6;
+  font-family: var(--mono);
+  user-select: none;
+  filter: drop-shadow(0 18px 30px rgba(0, 0, 0, 0.6));
+  animation: hang 3.2s ease-in-out infinite;
+  text-align: left;
+}
+@keyframes hang {
+  50% {
+    transform: rotate(-0.8deg) translateY(2px);
+  }
+}
+.stick {
+  display: block;
+  height: clamp(34px, 7vw, 46px);
+  background: repeating-linear-gradient(115deg, #efe8d6 0 34px, #14110d 34px 68px);
+  border: 3px solid #efe8d6;
+  border-radius: 4px 4px 0 0;
+  transform-origin: 3% 100%;
+  transform: rotate(-21deg);
+}
+.stick.shut {
+  transition: transform 0.09s cubic-bezier(0.7, 0, 1, 0.6);
+  transform: rotate(0deg);
+}
+.slateBody {
+  background: #1d1a16;
+  border: 3px solid #efe8d6;
+  border-top-width: 0;
+  padding: clamp(14px, 3vw, 22px) clamp(16px, 4vw, 28px) clamp(16px, 3vw, 24px);
+  display: grid;
+  gap: 12px;
+}
+.slateRow {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  border-bottom: 2px solid rgba(239, 232, 214, 0.5);
+}
+.slateRow > span {
+  padding: 4px 8px 6px;
+  border-right: 2px solid rgba(239, 232, 214, 0.5);
+}
+.slateRow > span:last-child {
+  border-right: 0;
+}
+.board small {
+  display: block;
+  font-size: 10px;
+  letter-spacing: 0.18em;
+  opacity: 0.6;
+}
+.board b {
+  display: block;
+  font:
+    400 clamp(20px, 4.4vw, 30px) / 1.1 "Limelight",
+    Georgia,
+    serif;
+}
+.command {
+  font-size: clamp(16px, 3.6vw, 22px);
+  padding: 6px 2px;
+  white-space: nowrap;
+}
+.command i {
+  font-style: normal;
+  opacity: 0.55;
+}
+.go {
+  font-size: 13px;
+  letter-spacing: 0.24em;
+  text-transform: uppercase;
+  opacity: 0.75;
+  animation: blink 1.2s steps(2) infinite;
+}
+@keyframes blink {
+  50% {
+    opacity: 0.2;
+  }
+}
+.flash {
+  position: fixed;
+  inset: 0;
+  background: #fffcf0;
+  animation: flash 0.16s linear both;
+}
+@keyframes flash {
+  to {
+    opacity: 0;
+  }
+}
+
+.table {
+  position: fixed;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  padding: 18px clamp(12px, 3vw, 36px) 22px;
+  background: linear-gradient(#1a1612f2, #0d0b09);
+  border-top: 3px solid #000;
+  box-shadow: 0 -20px 60px rgba(0, 0, 0, 0.6);
+  color: #efe8d6;
+  font-family: var(--mono);
+  animation: tableUp 0.6s cubic-bezier(0.2, 1.1, 0.4, 1) both;
+  touch-action: none;
+}
+.table.down {
+  animation: tableDown 0.5s ease-in both;
+}
+@keyframes tableUp {
+  from {
+    transform: translateY(105%);
+  }
+}
+@keyframes tableDown {
+  to {
+    transform: translateY(105%);
+  }
+}
+.tableHead {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  font-size: 11px;
+  letter-spacing: 0.18em;
+  text-transform: uppercase;
+  margin: 0 0 12px;
+  gap: 12px;
+}
+.tableHead b {
+  font:
+    400 18px/1 "Limelight",
+    Georgia,
+    serif;
+  letter-spacing: 0.02em;
+  text-transform: none;
+}
+.tableHead span {
+  opacity: 0.6;
+}
+.tableHead i {
+  font-style: normal;
+}
+.track {
+  position: relative;
+  display: flex;
+  height: clamp(92px, 15vw, 132px);
+  background: #000;
+  padding: 14px 0;
+  border-radius: 3px;
+  background-image:
+    url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='16' height='10'%3E%3Crect x='4' y='2' width='8' height='6' rx='1.2' fill='%23ebe3cf'/%3E%3C/svg%3E"),
+    url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='16' height='10'%3E%3Crect x='4' y='2' width='8' height='6' rx='1.2' fill='%23ebe3cf'/%3E%3C/svg%3E");
+  background-repeat: repeat-x;
+  background-position:
+    0 2px,
+    0 calc(100% - 2px);
+}
+.clip {
+  position: relative;
+  flex: 1 1 0;
+  min-width: 0;
+  margin: 0 2px;
+  background: var(--paper);
+  color: var(--ink);
+  border: 2px solid #000;
+  display: grid;
+  grid-template-rows: auto 1fr;
+  overflow: hidden;
+  cursor: grab;
+  user-select: none;
+  touch-action: none;
+  transition:
+    box-shadow 0.15s,
+    outline-color 0.15s,
+    transform 0.16s;
+  outline: 3px solid transparent;
+  outline-offset: 2px;
+  padding: 0;
+  font: inherit;
+  text-align: center;
+}
+.clip.lift {
+  z-index: 3;
+  cursor: grabbing;
+  box-shadow: 0 16px 24px rgba(0, 0, 0, 0.6);
+  transition: none;
+}
+.clip.picked {
+  outline-color: #efe8d6;
+}
+.clip:focus-visible {
+  outline-color: #efe8d6;
+  outline-style: dashed;
+}
+.clip.lit {
+  outline-color: #fffcf0;
+  background: #fffcf0;
+}
+.clip small {
+  display: block;
+  font: 700 9px/1 var(--mono);
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  padding: 5px 6px;
+  background: var(--ink);
+  color: var(--paper);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.clip > span {
+  display: grid;
+  place-items: center;
+  padding: 4px 6px;
+  font:
+    400 clamp(11px, 1.6vw, 17px) / 1.1 "Limelight",
+    Georgia,
+    serif;
+  overflow: hidden;
+}
+.clip img {
+  width: 34%;
+  max-width: 44px;
+  display: block;
+  margin: 0 auto 2px;
+}
+.clip.taped::after {
+  content: "";
+  position: absolute;
+  right: -9px;
+  top: 50%;
+  width: 16px;
+  height: 30px;
+  margin-top: -15px;
+  background: rgba(255, 252, 235, 0.75);
+  border: 1px solid rgba(0, 0, 0, 0.2);
+  transform: rotate(4deg);
+  z-index: 2;
+}
+.clip.taped:last-of-type::after {
+  display: none;
+}
+.playhead {
+  position: absolute;
+  top: -6px;
+  bottom: -6px;
+  width: 3px;
+  background: #e8412c;
+  box-shadow: 0 0 0 1px #000;
+  z-index: 5;
+  pointer-events: none;
+  animation: play 1.5s linear both;
+}
+@keyframes play {
+  from {
+    left: var(--from);
+  }
+  to {
+    left: var(--to);
+  }
+}
+.hint {
+  margin: 12px 0 0;
+  font-size: 12px;
+  opacity: 0.75;
+  min-height: 1.3em;
+}
+
+.end {
+  position: fixed;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  background: #0a0806;
+  color: #efe8d6;
+  text-align: center;
+  animation: endIn 0.4s ease-out both;
+}
+@keyframes endIn {
+  from {
+    opacity: 0;
+  }
+}
+.end b {
+  display: block;
+  font:
+    400 clamp(54px, 12vw, 120px) / 1 "Limelight",
+    Georgia,
+    serif;
+}
+.end small {
+  display: block;
+  margin-top: 14px;
+  font: 600 12px/1.6 var(--mono);
+  letter-spacing: 0.24em;
+  text-transform: uppercase;
+  opacity: 0.7;
+}
+
+@property --r {
+  syntax: "<length>";
+  inherits: false;
+  initial-value: 150vmax;
+}
+.iris {
+  position: fixed;
+  inset: 0;
+  background: #000;
+  mask: radial-gradient(circle at 50% 50%, transparent var(--r), #000 calc(var(--r) + 1px));
+  animation: iris 0.9s ease-in both;
+}
+@keyframes iris {
+  from {
+    --r: 120vmax;
+  }
+  to {
+    --r: 0vmax;
+  }
+}
+
+/* ——— what the cut does to the site ——— */
+
+.word {
+  display: inline;
+}
+.ransom {
+  display: inline-block;
+  background: #fffdf3;
+  color: #15120e !important;
+  -webkit-text-fill-color: #15120e !important;
+  padding: 0 0.08em;
+  margin: 0 0.04em;
+  box-shadow: 0 2px 5px rgba(0, 0, 0, 0.25);
+  font-family: "Limelight", Georgia, serif;
+  font-weight: 400;
+  letter-spacing: 0;
+  line-height: 1.05;
+  transition: opacity 0.1s;
+}
+.ransom + .ransom {
+  margin-left: 0;
+}
+.ransom.alt {
+  font-family: "Iowan Old Style", Georgia, serif;
+  font-weight: 800;
+  background: #f3e9cf;
+}
+
+:global([data-cut="hide"]),
+:global([data-cut="going"]) {
+  visibility: hidden !important;
+}
+:global([data-cut="going"]) {
+  overflow: hidden !important;
+  white-space: nowrap !important;
+  padding-left: 0 !important;
+  padding-right: 0 !important;
+  margin-left: 0 !important;
+  margin-right: 0 !important;
+}
+:global([data-cut="gone"]) {
+  display: none !important;
+}
+:global([data-cut="hole"]) {
+  color: transparent !important;
+  -webkit-text-fill-color: transparent !important;
+  background: rgba(21, 18, 14, 0.08) !important;
+  outline: 1.5px dashed rgba(21, 18, 14, 0.55);
+  outline-offset: -1px;
+  box-shadow: none !important;
+  border-color: transparent !important;
+}
+:global([data-cut="hole"] *) {
+  visibility: hidden !important;
+}
+:global([data-cut="seam"]) {
+  overflow: hidden !important;
+  position: relative !important;
+  padding-top: 0 !important;
+  padding-bottom: 0 !important;
+  min-height: 0 !important;
+  border-color: transparent !important;
+  background: transparent !important;
+  box-shadow: none !important;
+  color: transparent !important;
+  top: auto !important;
+}
+:global([data-cut="seam"] > *) {
+  visibility: hidden !important;
+}
+:global([data-cut="seam"])::before {
+  content: "" !important;
+  position: absolute !important;
+  left: 0;
+  right: 0;
+  top: 50%;
+  border-top: 1.5px dashed rgba(21, 18, 14, 0.5);
+  background: none !important;
+}
+:global([data-cut="seam"])::after {
+  content: "" !important;
+  position: absolute !important;
+  left: 50%;
+  top: 50%;
+  width: 46px;
+  height: 16px;
+  margin: -8px 0 0 -23px;
+  background:
+    radial-gradient(circle, rgba(0, 0, 0, 0.18) 1.5px, transparent 2px) 0 0 / 8px 8px,
+    rgba(255, 252, 235, 0.7) !important;
+  border: 1px solid rgba(0, 0, 0, 0.15);
+  transform: rotate(-2deg);
+}
+
+:global([data-cut-wanted]),
+:global([data-cut-wanted] *) {
+  cursor:
+    url("/cut/art/scissors.svg") 18 16,
+    crosshair !important;
+}
+:global([data-cut-wanted]) {
+  outline: 2.5px dashed rgba(21, 18, 14, 0.8) !important;
+  outline-offset: 5px;
+  animation: want 0.9s steps(2) infinite;
+}
+@keyframes want {
+  50% {
+    outline-color: rgba(21, 18, 14, 0.25);
+  }
+}
+:global(html[data-cut-paper] [data-cut-wanted]) {
+  outline-color: rgba(21, 18, 14, 0.9) !important;
+}
+
+:global([data-cut-inked]) {
+  --tok-text: #15120e;
+  --tok-comment: #6b6152;
+  --tok-punctuation: #4a4236;
+  --tok-keyword: #15120e;
+  --tok-function: #15120e;
+  --tok-type: #3b342a;
+  --tok-string: #3b342a;
+  --tok-number: #15120e;
+  --tok-property: #15120e;
+  --tok-parameter: #15120e;
+}
+:global([data-cut-inked]:is(h1, h2, h3)),
+:global([data-cut-inked] :is(h1, h2, h3)) {
+  font-family: "Limelight", var(--serif, Georgia), serif !important;
+  font-weight: 400 !important;
+  letter-spacing: 0 !important;
+  filter: url(#cut-boil);
+}
+:global([data-cut-inked] :is(p, li, dd, dt, td, th, blockquote)),
+:global([data-cut-inked]:is(p, li)) {
+  font-family: "Iowan Old Style", "Palatino Linotype", Palatino, Georgia, serif !important;
+}
+:global([data-cut-inked] :is(pre, code)) {
+  background-color: #e2d9c4 !important;
+  border-color: #15120e !important;
+}
+:global([data-cut-inked] :is(nav a, header a)) {
+  font-family: "Iowan Old Style", "Palatino Linotype", Palatino, Georgia, serif !important;
+  font-style: italic;
+}
+
+/* The page falling away between takes. */
+:global([data-cut-fall]) {
+  transition:
+    transform 0.7s cubic-bezier(0.5, 0, 0.9, 0.6),
+    opacity 0.7s !important;
+  transform: translateY(105vh) rotate(4deg) !important;
+  transform-origin: 30% 0;
+}
+
+/* The scrollbar is a strip of film now; the ruin leaves nothing of the site. */
+:global(html[data-cut-strip]) {
+  scrollbar-width: none;
+}
+:global(html[data-cut-strip])::-webkit-scrollbar {
+  display: none;
+}
+:global(html[data-cut-ruin]),
+:global(html[data-cut-ruin] body) {
+  background: #0a0806 !important;
+}
+:global(html[data-cut-ruin] #app) {
+  visibility: hidden !important;
+}
+/* A page the cut has just moved to, until what was cut from it is gone again. */
+:global(html[data-cut-away] #app main) {
+  visibility: hidden !important;
+}
+
+@media (max-width: 760px) {
+  .cut {
+    --ch: calc(118px * var(--s, 1));
+  }
+  .strip {
+    width: 14px;
+    background-size: 14px 12px;
+    background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='14' height='12'%3E%3Crect x='1' y='3' width='3' height='5' rx='1' fill='%23ebe3cf'/%3E%3Crect x='10' y='3' width='3' height='5' rx='1' fill='%23ebe3cf'/%3E%3C/svg%3E");
+  }
+  .thumb {
+    left: 4px;
+    right: 4px;
+    font-size: 0;
+  }
+  .bubble {
+    font-size: 15px;
+    max-width: min(250px, 70vw);
+  }
+  .tableHead i {
+    display: none;
+  }
+  .clip small {
+    font-size: 7.5px;
+    padding: 4px 3px;
+    letter-spacing: 0.06em;
+  }
+}
+
+/* For a reader who asked for less motion, the cut cuts at once: no hops, no hang, no sway. */
+@media (prefers-reduced-motion: reduce) {
+  .clac.hopping,
+  .clac.hoppingAgain,
+  .landing,
+  .landingAgain,
+  .board,
+  .spot {
+    animation: none;
+  }
+}

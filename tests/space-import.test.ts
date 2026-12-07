@@ -1,8 +1,8 @@
 import { expect, it } from "@effect/vitest"
 import { Effect, FileSystem, Path } from "effect"
 import { ChildProcess, ChildProcessSpawner } from "effect/process"
-import { Assets, Resvg, Scene, Space } from "corte-video"
-import { fonts, services, spaceBuild, withGpu } from "./support.ts"
+import { Assets, Scene, Space } from "corte-video"
+import { fonts, services, skiaOver, spaceBuild, withGpu } from "./support.ts"
 import * as MeshFiles from "../packages/core/src/internal/mesh-files.ts"
 
 // A square two units across, facing +z, as glTF: four corners, two triangles, a red material,
@@ -219,7 +219,7 @@ it.effect.skipIf(!spaceBuild)("loads models from files with the composition's as
       },
     })
     const loaded = yield* Assets.load({ ...fonts, sources: [Models] }, { fps: 30, width: 120 })
-    const canvas = Resvg.prepare(loaded)
+    const { canvas } = yield* skiaOver(loaded)
     const camera: Space.Camera = { position: [0, 0, 6], projection: { kind: "orthographic", height: 4 } }
     for (const mesh of ["cube", "split", "packed"] as const) {
       const pixels = yield* canvas.rgba(

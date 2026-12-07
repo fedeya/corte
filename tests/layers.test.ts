@@ -1,9 +1,9 @@
 import { expect, it } from "@effect/vitest"
 import { Effect, FileSystem, Path, Schema } from "effect"
-import { Assets, Rasterizer, Resvg, Scene, Skia, Video, VideoUI } from "corte-video"
+import { Assets, Scene, Video, VideoUI } from "corte-video"
 import * as Layout from "../packages/core/src/render/layout.ts"
 import * as Svg from "../packages/core/src/render/svg.ts"
-import { fonts, resvg, services, skiaBuild } from "./support.ts"
+import { fonts, services, skia } from "./support.ts"
 
 const viewport = { width: 120, height: 80 }
 const white = "#FFFFFF"
@@ -41,11 +41,23 @@ const difference = (a: Uint8Array, b: Uint8Array) => {
   return largest
 }
 
-/** The sizes of the PNGs a frame's SVG embeds, which are its drawn layers. */
-const embedded = (svg: string) =>
-  [...svg.matchAll(/data:image\/png;base64,([A-Za-z0-9+/=]+)/g)].map(([, data = ""]) => {
-    const png = Buffer.from(data, "base64")
-    return [png.readUInt32BE(16), png.readUInt32BE(20)]
+/** The sizes, in pixels, of the layers a frame draws, innermost first. */
+const layerSizes = (loaded: Assets.Loaded) =>
+  Effect.fnUntraced(function* (scene: Scene.Frame) {
+    const sizes: Array<[number, number]> = []
+    yield* Svg.resolveLayers({
+      scene: yield* Layout.laidOut(scene, loaded.fonts, new Map()),
+      fonts: loaded.fonts,
+      sources: loaded.sources,
+      filters: loaded.filters,
+      draw: (frame) => Effect.succeed(new Uint8Array(frame.width * frame.height * 4)),
+      register: ({ width, height }) =>
+        Effect.sync(() => {
+          sizes.push([width, height])
+          return `layer:${sizes.length}`
+        }),
+    })
+    return sizes
   })
 
 const lit = (pixels: Uint8Array) => pixels.some((value, index) => index % 4 === 0 && value > 128)
@@ -54,12 +66,12 @@ it.effect(
   "draws a layer with fewer pixels, scaled back up as squares or smoothly, and leaves the rest of the frame sharp",
   () =>
     Effect.gen(function* () {
-      const { look } = yield* resvg()
+      const { look, loaded } = yield* skia()
       const squares = yield* look(frame(pixelated(1 / 4, disc)))
       expect(lit(squares.pixels)).toBe(true)
       expect(blocky(squares.pixels, 4)).toBe(true)
       // A layer a quarter as fine has a quarter of the frame's pixels across.
-      expect(embedded(squares.svg)).toEqual([[30, 20]])
+      expect(yield* layerSizes(loaded)(frame(pixelated(1 / 4, disc)))).toEqual([[30, 20]])
 
       const smooth = yield* look(frame(layer({ resolution: 1 / 4 }, [disc])))
       expect(blocky(smooth.pixels, 4)).toBe(false)
@@ -78,7 +90,7 @@ it.effect(
 
 it.effect("draws a layer's own box and its children's zIndex into its pixels", () =>
   Effect.gen(function* () {
-    const { look } = yield* resvg()
+    const { look } = yield* skia()
     const red = "#FF0000"
     const card = (children: ReadonlyArray<Scene.Node>) =>
       layer({ resolution: 1 / 4, sampling: "pixelated" }, children, { width: 120, height: 80, fill: red })
@@ -100,7 +112,7 @@ it.effect("draws a layer's own box and its children's zIndex into its pixels", (
 
 it.effect("draws a full-resolution layer as the group would be drawn, transparency included", () =>
   Effect.gen(function* () {
-    const { canvas } = yield* resvg()
+    const { canvas } = yield* skia()
     const content: ReadonlyArray<Scene.Node> = [
       Scene.Ellipse({ at: { x: 40, y: 40 }, anchor: "center", width: 48, height: 36, fill: "#FF4B3A", opacity: 0.5 }),
       Scene.Text({ at: { x: 70, y: 50 }, anchor: { y: "baseline" }, fontSize: 28, fill: "#DCFF47", text: "Hi" }),
@@ -128,7 +140,7 @@ it.effect(
   "moves and scales a layer's pixels with the transforms on it, and moves what's drawn on them with the ones inside",
   () =>
     Effect.gen(function* () {
-      const { look } = yield* resvg()
+      const { look, loaded } = yield* skia()
       // Twice as big, the layer's squares are 8 pixels across.
       const doubled = yield* look(
         frame({
@@ -154,33 +166,31 @@ it.effect(
       // A preview at half size draws the frame scaled by a half: the layer has the same pixels as in
       // the render, each half as big.
       const preview = { width: 60, height: 40 }
-      const halved = yield* look(
-        Scene.Frame({
-          width: preview.width,
-          height: preview.height,
-          root: Scene.Group({
-            children: [
-              {
-                _tag: "Group",
-                transform: { origin: { x: 0, y: 0 }, scale: 0.5 },
-                children: [black, pixelated(1 / 4, disc)],
-              },
-            ],
-          }),
+      const halvedFrame = Scene.Frame({
+        width: preview.width,
+        height: preview.height,
+        root: Scene.Group({
+          children: [
+            {
+              _tag: "Group",
+              transform: { origin: { x: 0, y: 0 }, scale: 0.5 },
+              children: [black, pixelated(1 / 4, disc)],
+            },
+          ],
         }),
-      )
-      expect(embedded(halved.svg)).toEqual([[30, 20]])
+      })
+      const halved = yield* look(halvedFrame)
+      expect(yield* layerSizes(loaded)(halvedFrame)).toEqual([[30, 20]])
       expect(blocky(halved.pixels, 2, preview)).toBe(true)
 
       // Shown at a quarter of its size, a full-resolution layer is drawn with the frame's pixels, no more.
-      const shrunk = yield* look(
-        frame({
-          _tag: "Group",
-          transform: { origin: { x: 0, y: 0 }, scale: 0.25 },
-          children: [layer({}, [Scene.Rect({ at: { x: 0, y: 0 }, width: 480, height: 320, fill: white })])],
-        }),
-      )
-      expect(embedded(shrunk.svg)).toEqual([[120, 80]])
+      const shrunkFrame = frame({
+        _tag: "Group",
+        transform: { origin: { x: 0, y: 0 }, scale: 0.25 },
+        children: [layer({}, [Scene.Rect({ at: { x: 0, y: 0 }, width: 480, height: 320, fill: white })])],
+      })
+      const shrunk = yield* look(shrunkFrame)
+      expect(yield* layerSizes(loaded)(shrunkFrame)).toEqual([[120, 80]])
       expect(shrunk.at(60, 40)).toEqual([255, 255, 255])
     }).pipe(Effect.provide(services)),
 )
@@ -189,16 +199,17 @@ it.effect(
   "draws a layer inside another at its own resolution, never finer than the one around it, and keeps a layer's place in a stack",
   () =>
     Effect.gen(function* () {
-      const { look, canvas } = yield* resvg()
+      const { look, canvas, loaded } = yield* skia()
       // Resolutions are in the frame's units: a quarter inside a half is a quarter, not an eighth.
       const coarser = yield* look(frame(pixelated(1 / 2, pixelated(1 / 4, disc))))
       expect(blocky(coarser.pixels, 4)).toBe(true)
       expect(blocky(coarser.pixels, 8)).toBe(false)
-      expect(embedded(coarser.svg)).toEqual([[60, 40]])
+      // The frame shows the outer layer's pixels, the inner one drawn on them.
+      expect((yield* layerSizes(loaded)(frame(pixelated(1 / 2, pixelated(1 / 4, disc))))).at(-1)).toEqual([60, 40])
       // A half inside a quarter has only the quarter's pixels to be drawn on.
       const finer = yield* look(frame(pixelated(1 / 4, pixelated(1 / 2, disc))))
       expect(blocky(finer.pixels, 4)).toBe(true)
-      expect(embedded(finer.svg)).toEqual([[30, 20]])
+      expect((yield* layerSizes(loaded)(frame(pixelated(1 / 4, pixelated(1 / 2, disc))))).at(-1)).toEqual([30, 20])
 
       const square = (fill: string) => Scene.Rect({ width: 20, height: 20, fill })
       const row = (middle: Scene.Node) =>
@@ -225,7 +236,7 @@ it.effect(
 
 it.effect("fades, clips and masks a layer's pixels with its group's own effects", () =>
   Effect.gen(function* () {
-    const { look } = yield* resvg()
+    const { look } = yield* skia()
     const { at } = yield* look(
       frame(
         layer(
@@ -267,7 +278,7 @@ it.effect("scales images smoothly or as hard-edged pixels", () =>
     const path = yield* Path.Path
     const directory = yield* fs.makeTempDirectoryScoped()
     // Two pixels, red and blue, drawn by corte itself.
-    const reference = yield* resvg()
+    const reference = yield* skia()
     const pair = path.join(directory, "pair.png")
     yield* fs.writeFile(
       pair,
@@ -284,7 +295,7 @@ it.effect("scales images smoothly or as hard-edged pixels", () =>
         }),
       ),
     )
-    const { look } = yield* resvg({ ...fonts, images: [Assets.image("pair", pair)] })
+    const { look } = yield* skia({ ...fonts, images: [Assets.image("pair", pair)] })
     const drawn = (sampling: Scene.Sampling) =>
       look(
         Scene.Frame({
@@ -387,7 +398,7 @@ it.effect(
   "dithers a layer to its palette: patterns for the shades between, the nearest color without one, and a bias that fades",
   () =>
     Effect.gen(function* () {
-      const { canvas } = yield* resvg()
+      const { canvas } = yield* skia()
       const dithered = (filter: Scene.Filter) =>
         canvas.rgba(
           Scene.Frame({
@@ -429,7 +440,7 @@ it.effect(
 
 it.effect("dithers half-transparent pixels to opaque or clear, and keeps the pattern on the layer as it moves", () =>
   Effect.gen(function* () {
-    const { canvas } = yield* resvg()
+    const { canvas } = yield* skia()
     const filters: ReadonlyArray<Scene.Filter> = [Scene.Filter.Dither({ palette: [ink, paper] })]
     const veiled = yield* canvas.rgba(
       Scene.Frame({
@@ -474,7 +485,7 @@ it.effect("dithers half-transparent pixels to opaque or clear, and keeps the pat
 
 it.effect("adds grain that is the same for the same seed", () =>
   Effect.gen(function* () {
-    const { canvas } = yield* resvg()
+    const { canvas } = yield* skia()
     const grainy = (grain: Scene.Filter) =>
       canvas.rgba(
         Scene.Frame({
@@ -513,7 +524,7 @@ it.effect(
         { filter: "corte/Dither", params: { palette: [ink, paper], bias: -2 } },
       ])
 
-      const { canvas } = yield* resvg()
+      const { canvas } = yield* skia()
       const dithered = (filter: Scene.Filter) =>
         canvas.rgba(
           Scene.Frame({
@@ -536,47 +547,9 @@ it.effect(
     }).pipe(Effect.provide(services)),
 )
 
-// Where the addon isn't built (bun run build:skia), this comparison is skipped.
-it.effect.skipIf(!skiaBuild)("draws layers on Skia as resvg does", () =>
+it.effect("lets go of a frame's layers once it's drawn, and draws frames of many sizes at once", () =>
   Effect.gen(function* () {
-    const reference = yield* resvg()
-    const skia = yield* Rasterizer.Rasterizer.pipe(Effect.provide(Skia.layer))
-    const canvas = yield* skia.prepare(reference.loaded)
-    const pictures = [
-      frame(pixelated(1 / 4, disc)),
-      frame(layer({ resolution: 1 / 4 }, [disc])),
-      frame(pixelated(1 / 2, pixelated(1 / 2, disc))),
-      frame({
-        _tag: "Group",
-        transform: { scale: 2, rotation: 10, origin: { x: 60, y: 40 } },
-        children: [pixelated(1 / 8, disc)],
-      }),
-      frame(layer({ resolution: 1 / 4, sampling: "pixelated" }, [disc], { opacity: 0.5, blur: 1 })),
-      frame(
-        layer(
-          {
-            resolution: 1 / 3,
-            sampling: "pixelated",
-            filters: [Scene.Filter.Grain({ amount: 0.1, seed: 3 }), Scene.Filter.Dither({ palette: [ink, paper] })],
-          },
-          [gradient(), disc],
-        ),
-      ),
-    ]
-    for (const picture of pictures) {
-      const [expected, actual] = [
-        yield* reference.canvas.rgba(picture, { background: "#000000" }),
-        yield* canvas.rgba(picture, { background: "#000000" }),
-      ]
-      let differing = 0
-      for (let index = 0; index < expected.length; index += 4) {
-        const delta = Math.max(
-          ...[0, 1, 2].map((channel) => Math.abs((expected[index + channel] ?? 0) - (actual[index + channel] ?? 0))),
-        )
-        if (delta > 48) differing++
-      }
-      expect(differing / (expected.length / 4)).toBeLessThan(0.01)
-    }
+    const { canvas } = yield* skia()
     // Each frame lets go of its layers' pixels once it's drawn; drawing on still works after many.
     for (let round = 0; round < 3; round++) yield* canvas.png(frame(pixelated(1 / 4, disc)))
     // Frames of many sizes, at once and one after another, as crops are: a size let go of draws
@@ -595,27 +568,26 @@ it.effect.skipIf(!skiaBuild)("draws layers on Skia as resvg does", () =>
 
 it.effect("writes a layer as a plain group for a rasterizer that doesn't draw layers", () =>
   Effect.gen(function* () {
-    const { loaded } = yield* resvg()
+    const { canvas, loaded } = yield* skia()
     const scene = frame(pixelated(1 / 4, disc))
     const plain = yield* Svg.render({
       scene: yield* Layout.laidOut(scene, loaded.fonts, new Map()),
       fonts: loaded.fonts,
       hrefs: { image: () => undefined, video: () => undefined },
-      backend: "skia-cpu",
     })
     expect(plain).toContain("<ellipse")
     expect(plain).not.toContain("<image")
-    // resvg draws it, and embeds its pixels, scaled up as squares.
-    const drawn = yield* Resvg.svg(loaded)(scene)
+    // Drawn, the layer shows its pixels in its children's place, scaled up as squares.
+    const drawn = yield* canvas.svg(scene)
     expect(drawn).not.toContain("<ellipse")
     expect(drawn).toContain('preserveAspectRatio="none" image-rendering="optimizeSpeed"')
   }).pipe(Effect.provide(services)),
 )
 
 // A still filmed as phone footage: zoomed far past the frame, turned, softened by a blur, in a
-// layer. resvg once drew the filter on a box grown from everything the group held and clamped the
-// groups inside to a few frames around it, so a clipped picture in the shot came out cut in two.
-it.effect("blurs a zoomed, turned picture in a layer as it draws it sharp, on every backend", () =>
+// layer. A renderer once drew the filter on a box grown from everything the group held and clamped
+// the groups inside to a few frames around it, so a clipped picture in the shot came out cut in two.
+it.effect("blurs a zoomed, turned picture in a layer as it draws it sharp", () =>
   Effect.gen(function* () {
     const fs = yield* FileSystem.FileSystem
     const path = yield* Path.Path
@@ -636,7 +608,7 @@ it.effect("blurs a zoomed, turned picture in a layer as it draws it sharp, on ev
     ]
     yield* fs.writeFile(
       still,
-      yield* (yield* resvg()).canvas.png(
+      yield* (yield* skia()).canvas.png(
         Scene.Frame({
           width: 145,
           height: 255,
@@ -653,7 +625,7 @@ it.effect("blurs a zoomed, turned picture in a layer as it draws it sharp, on ev
         }),
       ),
     )
-    const reference = yield* resvg({ ...fonts, images: [Assets.image("still", still)] })
+    const { canvas } = yield* skia({ ...fonts, images: [Assets.image("still", still)] })
     const asset = Scene.AssetId.make("still")
     // A quarter of a 1080 × 1920 shot: the picture 1.9 times as big and turned 2.4 degrees, with
     // a smaller copy of it, clipped and turned, on top.
@@ -703,11 +675,7 @@ it.effect("blurs a zoomed, turned picture in a layer as it draws it sharp, on ev
       (blur: number) => filmed(blurred(blur, [zoomed([picture])])),
       (blur: number) => filmed(zoomed([blurred(blur / 1.9, [picture])])),
     ]
-    const canvases = [reference.canvas]
-    if (skiaBuild) {
-      canvases.push(yield* (yield* Rasterizer.Rasterizer.pipe(Effect.provide(Skia.layer))).prepare(reference.loaded))
-    }
-    for (const [canvas, shot] of canvases.flatMap((canvas) => shots.map((shot) => [canvas, shot] as const))) {
+    for (const shot of shots) {
       const [sharp, soft] = [yield* canvas.rgba(shot(0)), yield* canvas.rgba(shot(0.6))]
       const at = (x: number, y: number) => {
         const index = (y * shown.width + x) * 4
@@ -737,16 +705,11 @@ it.effect("blurs a zoomed, turned picture in a layer as it draws it sharp, on ev
   }).pipe(Effect.scoped, Effect.provide(services)),
 )
 
-it.effect("draws a layer at a fraction of a pixel as its children would draw without it, on resvg and Skia", () =>
+it.effect("draws a layer at a fraction of a pixel as its children would draw without it", () =>
   Effect.gen(function* () {
     // Its pixels are the frame's: they land on them as drawn, and its children keep their place to
     // a fraction of a pixel, as they would without the layer.
-    const reference = yield* resvg()
-    const canvases = [reference.canvas]
-    if (skiaBuild) {
-      const skia = yield* Rasterizer.Rasterizer.pipe(Effect.provide(Skia.layer))
-      canvases.push(yield* skia.prepare(reference.loaded))
-    }
+    const { canvas } = yield* skia()
     const shape = Scene.Ellipse({ at: { x: 60, y: 40 }, anchor: "center", width: 37, height: 23, fill: "#E04020" })
     const at = (x: number, layered: boolean) =>
       frame({
@@ -757,10 +720,8 @@ it.effect("draws a layer at a fraction of a pixel as its children would draw wit
         ...(layered ? { layer: {} } : {}),
         children: [shape],
       })
-    for (const canvas of canvases) {
-      for (const x of [0.25, 0.5, 2.7, -3.3]) {
-        expect(difference(yield* canvas.rgba(at(x, true)), yield* canvas.rgba(at(x, false))), `at ${x}`).toBe(0)
-      }
+    for (const x of [0.25, 0.5, 2.7, -3.3]) {
+      expect(difference(yield* canvas.rgba(at(x, true)), yield* canvas.rgba(at(x, false))), `at ${x}`).toBe(0)
     }
   }).pipe(Effect.provide(services)),
 )

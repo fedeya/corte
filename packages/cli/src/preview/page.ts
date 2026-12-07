@@ -163,7 +163,7 @@ async function refresh(reason) {
   cache = new Map();
   fail("");
   $("file").textContent = next.file;
-  $("spec").textContent = next.video.width + "×" + next.video.height + " · " + next.frameRate + " · " + total() + " frames · " + next.backend;
+  $("spec").textContent = next.video.width + "×" + next.video.height + " · " + next.frameRate + " · " + total() + " frames";
   $("scrub").max = total() - 1;
   sizeCanvas();
   const scenes = $("scenes");

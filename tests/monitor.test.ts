@@ -29,7 +29,7 @@ const renderingOf = (lanes: number, count = 240): Shown.Rendering => ({
   width: 1920,
   height: 1080,
   fps: 30,
-  how: "resvg · 16 at once",
+  how: "16 at once",
   offset: 0,
   count,
   shots: [
@@ -204,7 +204,7 @@ const plan: Monitor.Plan = {
   width: 1920,
   height: 1080,
   fps: 30,
-  how: "resvg · 4 at once",
+  how: "4 at once",
   offset: 0,
   count: 95,
   shots: [{ name: "Only", from: 0, to: 95 }],
