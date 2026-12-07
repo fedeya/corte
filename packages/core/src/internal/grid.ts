@@ -54,3 +54,28 @@ export const placeOf = (changes: ReadonlyArray<TempoChange>, until: number): Pla
   }
   return undefined
 }
+
+/** A line of the grid: where a beat starts, in flicks, and whether a bar starts there too. */
+export interface Line {
+  readonly flicks: number
+  readonly downbeat: boolean
+}
+
+/**
+ * Every line of the grid of `changes` before `end`, in flicks, as `placeOf` places them: each change
+ * starts a grid with a downbeat where it happens, and the last of two at one moment holds.
+ */
+export const linesOf = (changes: ReadonlyArray<TempoChange>, end: number): ReadonlyArray<Line> => {
+  const sorted = [...changes].sort((a, b) => Moment.Order(a.at, b.at))
+  const lines: Array<Line> = []
+  for (const [position, change] of sorted.entries()) {
+    const until = Math.min(end, sorted[position + 1]?.at.flicks ?? Number.POSITIVE_INFINITY)
+    const beatLength = (60 / change.bpm) * Moment.flicksPerSecond
+    for (let beat = 0; ; beat++) {
+      const flicks = change.at.flicks + Math.round(beat * beatLength)
+      if (flicks >= until) break
+      lines.push({ flicks, downbeat: beat % change.beatsPerBar === 0 })
+    }
+  }
+  return lines
+}

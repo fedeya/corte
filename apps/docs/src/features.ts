@@ -469,6 +469,7 @@ export const departments: ReadonlyArray<Department> = [
       { title: "corte inspect", text: "The scene a frame is made of, as data." },
       { title: "corte snapshot", text: "Approved frames, and which ones an edit changed." },
       { title: "corte listen", text: "Loudness, each voice over the music, and a transcription." },
+      { title: "corte rhythm", text: "A render's pacing: cuts on the beat, motion, loudness and intensity over time." },
       { title: "--json", text: "On every command: what it made, or an error's `code` and the `next` command." },
     ],
   },

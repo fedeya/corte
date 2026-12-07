@@ -16,6 +16,7 @@ use serde::Deserialize;
 use wgpu::util::DeviceExt;
 
 mod shader;
+mod sky;
 mod tangents;
 mod text;
 
@@ -26,6 +27,8 @@ const DEPTH: wgpu::TextureFormat = wgpu::TextureFormat::Depth32Float;
 const SINGLE: wgpu::TextureFormat = wgpu::TextureFormat::R16Float;
 pub(crate) const OUT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8Unorm;
 const SPOT_SIZE: u32 = 2048;
+/// Where the sky's four bindings start in the frame's group, after the frame's own.
+const FRAME_SKY: u32 = 7;
 /// Samples a pixel where a world asks for smooth edges: each pixel is lit once, and its edges are
 /// covered by four samples, as wgpu draws on every GPU.
 const MSAA: u32 = 4;
@@ -65,6 +68,7 @@ struct World {
     shadow: Option<Shadow>,
     lights: Vec<Lamp>,
     sky: Option<Sky>,
+    picture: Option<PictureSky>,
     fog: Option<Fog>,
     occlusion: Option<Occlusion>,
     focus: Option<Focus>,
@@ -118,6 +122,26 @@ struct Sky {
     below: Vec3,
     sun_radius: f32,
     glow: f32,
+    /// Drawn where nothing covers; otherwise it only lights things.
+    shown: bool,
+}
+
+/// A sky from one of the stage's pictures.
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct PictureSky {
+    /// Which of the stage's skies, in the order they were added.
+    index: u32,
+    /// How bright its light is: 1 as the picture holds it.
+    strength: f32,
+    /// Turns a direction of the world into one of the picture: three rows.
+    turn: [f32; 9],
+    /// The angle a pixel of the frame covers at its middle, in radians: the picture is drawn from
+    /// the level whose texels are as wide, so it doesn't shimmer when it's drawn smaller.
+    pixel: f32,
+    /// How blurred it's drawn, from 0 to 1.
+    blur: f32,
+    shown: bool,
 }
 
 #[derive(Deserialize)]
@@ -201,6 +225,10 @@ struct FrameUniform {
     rays: [f32; 4],
     rays_on: [f32; 4],
     look: [f32; 4],
+    picture: [f32; 4],
+    picture_x: [f32; 4],
+    picture_y: [f32; 4],
+    picture_z: [f32; 4],
 }
 
 #[repr(C)]
@@ -246,6 +274,12 @@ pub(crate) struct Gpu {
     frame_layout: wgpu::BindGroupLayout,
     cast_layout: wgpu::BindGroupLayout,
     material_layout: wgpu::BindGroupLayout,
+    /// A sky from a picture: its reflected levels, the picture, how they're sampled, and its light
+    /// from everywhere as harmonics.
+    sky_layout: wgpu::BindGroupLayout,
+    sky_sampler: wgpu::Sampler,
+    /// What a world without a picture sky binds there.
+    no_sky: SkyResources,
     /// Post layouts by how many textures they read.
     post_layouts: Vec<wgpu::BindGroupLayout>,
     /// The layouts of the passes that read samples: the composites', and the pick's.
@@ -384,18 +418,27 @@ impl Gpu {
 
         let both = wgpu::ShaderStages::VERTEX_FRAGMENT;
         let fragment = wgpu::ShaderStages::FRAGMENT;
-        let frame_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
-            label: Some("frame"),
-            entries: &[
-                uniform_entry(0, both),
-                texture_entry(1, wgpu::TextureSampleType::Depth, wgpu::TextureViewDimension::D2),
-                entry(2, fragment, wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Comparison)),
-                storage_entry(3, fragment),
-                texture_entry(4, wgpu::TextureSampleType::Depth, wgpu::TextureViewDimension::D2Array),
-                storage_entry(5, fragment),
-                storage_entry(6, wgpu::ShaderStages::VERTEX),
-            ],
-        });
+        // A sky's reflected levels, its picture, how they're sampled, and its harmonics, from `first` on.
+        let filtered = wgpu::TextureSampleType::Float { filterable: true };
+        let sky_entries = |first: u32| {
+            [
+                texture_entry(first, filtered, wgpu::TextureViewDimension::D2),
+                texture_entry(first + 1, filtered, wgpu::TextureViewDimension::D2),
+                entry(first + 2, fragment, wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering)),
+                uniform_entry(first + 3, fragment),
+            ]
+        };
+        let mut frame_entries = vec![
+            uniform_entry(0, both),
+            texture_entry(1, wgpu::TextureSampleType::Depth, wgpu::TextureViewDimension::D2),
+            entry(2, fragment, wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Comparison)),
+            storage_entry(3, fragment),
+            texture_entry(4, wgpu::TextureSampleType::Depth, wgpu::TextureViewDimension::D2Array),
+            storage_entry(5, fragment),
+            storage_entry(6, wgpu::ShaderStages::VERTEX),
+        ];
+        frame_entries.extend(sky_entries(FRAME_SKY));
+        let frame_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor { label: Some("frame"), entries: &frame_entries });
         let cast_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("cast"),
             entries: &[uniform_entry(0, wgpu::ShaderStages::VERTEX), storage_entry(1, wgpu::ShaderStages::VERTEX)],
@@ -407,16 +450,26 @@ impl Gpu {
                 entry(1, fragment, wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering)),
             ],
         });
+        let sky_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor { label: Some("sky"), entries: &sky_entries(0) });
         let post_layouts = (0..=4).map(|textures| post_layout(&device, textures)).collect::<Vec<_>>();
         let composite_many_layout = sampled_layout(&device, &[true, true, true, false]);
         let composite_samples_layout = sampled_layout(&device, &[true, true, true, false, false, false]);
         let pick_layout = sampled_layout(&device, &[true, true]);
 
-        let common = include_str!("common.wgsl");
+        // The sky's bindings, where each pipeline has room for them: after the frame's own in the
+        // scene, in a group of their own after a composite's textures. Passes that never read the
+        // sky leave them unbound.
+        let common_at = |group: u32, first: u32| {
+            let mut sky = include_str!("sky.wgsl").replace("SKY_GROUP", &group.to_string());
+            for index in 0..4 {
+                sky = sky.replace(&format!("SKY_BINDING_{index}"), &(first + index).to_string());
+            }
+            format!("{}\n{sky}", include_str!("common.wgsl"))
+        };
         let skin = include_str!("skin.wgsl");
         let scene_module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("scene"),
-            source: wgpu::ShaderSource::Wgsl(format!("{common}\n{skin}\n{}", include_str!("scene.wgsl")).into()),
+            source: wgpu::ShaderSource::Wgsl(format!("{}\n{skin}\n{}", common_at(0, FRAME_SKY), include_str!("scene.wgsl")).into()),
         });
         let shadow_module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("shadow"),
@@ -530,14 +583,17 @@ impl Gpu {
         });
 
         let prelude = include_str!("post/prelude.wgsl");
-        let post_pipeline = |name: &str, source: &str, entry_point: &str, textures: &wgpu::BindGroupLayout, format: wgpu::TextureFormat, blend: Option<wgpu::BlendState>, samples: u32| {
+        let common = common_at(1, 0);
+        // A composite draws the sky where nothing covers: it binds the sky after its textures.
+        let post_pipeline = |name: &str, source: &str, entry_point: &str, textures: &wgpu::BindGroupLayout, format: wgpu::TextureFormat, blend: Option<wgpu::BlendState>, samples: u32, sky: bool| {
             let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
                 label: Some(name),
                 source: wgpu::ShaderSource::Wgsl(format!("{common}\n{prelude}\n{source}").into()),
             });
+            let groups = [Some(textures), Some(&sky_layout)];
             let layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
                 label: Some(name),
-                bind_group_layouts: &[Some(textures)],
+                bind_group_layouts: if sky { &groups } else { &groups[..1] },
                 immediate_size: 0,
             });
             device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
@@ -558,7 +614,7 @@ impl Gpu {
             })
         };
         let post_pass = |name: &str, source: &str, entry_point: &str, textures: usize, format: wgpu::TextureFormat, blend: Option<wgpu::BlendState>| {
-            post_pipeline(name, source, entry_point, &post_layouts[textures], format, blend, 1)
+            post_pipeline(name, source, entry_point, &post_layouts[textures], format, blend, 1, false)
         };
         let add = wgpu::BlendState {
             color: wgpu::BlendComponent { src_factor: wgpu::BlendFactor::One, dst_factor: wgpu::BlendFactor::One, operation: wgpu::BlendOperation::Add },
@@ -575,12 +631,12 @@ impl Gpu {
             occlusion: post_pass("occlusion", include_str!("post/occlusion.wgsl"), "fs_occlusion", 2, SINGLE, None),
             smooth: post_pass("smooth", include_str!("post/smooth.wgsl"), "fs_smooth", 3, SINGLE, None),
             composite: [
-                post_pass("composite", composite_one, "fs_composite", 4, COLOR, None),
-                post_pipeline("composite", composite_many, "fs_composite", &composite_many_layout, COLOR, None, 1),
+                post_pipeline("composite", composite_one, "fs_composite", &post_layouts[4], COLOR, None, 1, true),
+                post_pipeline("composite", composite_many, "fs_composite", &composite_many_layout, COLOR, None, 1, true),
             ],
-            pick_normal: post_pipeline("pick normal", pick, "fs_pick_normal", &pick_layout, NORMAL, None, 1),
-            pick_depth: post_pipeline("pick depth", pick, "fs_pick_depth", &pick_layout, DEPTH_VIEW, None, 1),
-            composite_samples: post_pipeline("composite samples", composite_samples, "fs_composite_sample", &composite_samples_layout, COLOR, None, MSAA),
+            pick_normal: post_pipeline("pick normal", pick, "fs_pick_normal", &pick_layout, NORMAL, None, 1, false),
+            pick_depth: post_pipeline("pick depth", pick, "fs_pick_depth", &pick_layout, DEPTH_VIEW, None, 1, false),
+            composite_samples: post_pipeline("composite samples", composite_samples, "fs_composite_sample", &composite_samples_layout, COLOR, None, MSAA, true),
             outline: post_pass("outline", &format!("{outline_edge}\n{}", include_str!("post/outline.wgsl")), "fs_outline", 3, COLOR, None),
             rays: post_pass("rays", include_str!("post/rays.wgsl"), "fs_rays", 2, COLOR, None),
             tiles: post_pass("tiles", include_str!("post/tiles.wgsl"), "fs_tiles", 2, SINGLE, None),
@@ -617,6 +673,18 @@ impl Gpu {
         });
         let white_view = upload_texture(&device, &queue, 1, 1, &[255, 255, 255, 255], Holds::Data);
         let white = material(&device, &material_layout, &white_view, &smooth_sampler);
+        // Round the horizon the picture goes on; at the poles it holds.
+        let sky_sampler = device.create_sampler(&wgpu::SamplerDescriptor {
+            label: Some("sky"),
+            address_mode_u: wgpu::AddressMode::Repeat,
+            address_mode_v: wgpu::AddressMode::ClampToEdge,
+            mag_filter: wgpu::FilterMode::Linear,
+            min_filter: wgpu::FilterMode::Linear,
+            mipmap_filter: wgpu::MipmapFilterMode::Linear,
+            ..Default::default()
+        });
+        let dark = || [sky::Picture { width: 1, height: 1, rgb: vec![[0.0; 3]] }];
+        let no_sky = SkyResources::new(&device, &queue, &sky_layout, &sky_sampler, &dark(), &dark(), &[[0.0; 4]; 9]);
         Ok(Self {
             adapter: format!("{} ({:?})", info.name, info.backend),
             device,
@@ -624,6 +692,9 @@ impl Gpu {
             frame_layout,
             cast_layout,
             material_layout,
+            sky_layout,
+            sky_sampler,
+            no_sky,
             post_layouts,
             composite_many_layout,
             composite_samples_layout,
@@ -710,6 +781,72 @@ fn upload_texture(device: &wgpu::Device, queue: &wgpu::Queue, width: u32, height
         (w, h) = (nw, nh);
     }
     texture.create_view(&Default::default())
+}
+
+/// Half-float levels of a picture, widest first, as one texture.
+fn upload_levels(device: &wgpu::Device, queue: &wgpu::Queue, label: &str, levels: &[sky::Picture]) -> wgpu::TextureView {
+    let texture = device.create_texture(&wgpu::TextureDescriptor {
+        label: Some(label),
+        size: wgpu::Extent3d { width: levels[0].width as u32, height: levels[0].height as u32, depth_or_array_layers: 1 },
+        mip_level_count: levels.len() as u32,
+        sample_count: 1,
+        dimension: wgpu::TextureDimension::D2,
+        format: wgpu::TextureFormat::Rgba16Float,
+        usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+        view_formats: &[],
+    });
+    for (mip, level) in levels.iter().enumerate() {
+        let (w, h) = (level.width as u32, level.height as u32);
+        queue.write_texture(
+            wgpu::TexelCopyTextureInfo { texture: &texture, mip_level: mip as u32, origin: wgpu::Origin3d::ZERO, aspect: wgpu::TextureAspect::All },
+            bytemuck::cast_slice(&sky::halves(level)),
+            wgpu::TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(8 * w), rows_per_image: Some(h) },
+            wgpu::Extent3d { width: w, height: h, depth_or_array_layers: 1 },
+        );
+    }
+    texture.create_view(&Default::default())
+}
+
+/// A sky on the GPU: its reflected levels, the picture drawn where nothing covers, and its light
+/// from everywhere, bound in the frame's group for the scene and in a group of their own for a
+/// composite.
+struct SkyResources {
+    reflected: wgpu::TextureView,
+    picture: wgpu::TextureView,
+    harmonics: wgpu::Buffer,
+    group: wgpu::BindGroup,
+}
+
+impl SkyResources {
+    fn new(gpu_device: &wgpu::Device, queue: &wgpu::Queue, layout: &wgpu::BindGroupLayout, sampler: &wgpu::Sampler, reflected: &[sky::Picture], picture: &[sky::Picture], harmonics: &[[f32; 4]; 9]) -> Self {
+        let reflected = upload_levels(gpu_device, queue, "sky reflected", reflected);
+        let picture = upload_levels(gpu_device, queue, "sky picture", picture);
+        let harmonics = gpu_device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+            label: Some("sky light"),
+            contents: bytemuck::cast_slice(harmonics),
+            usage: wgpu::BufferUsages::UNIFORM,
+        });
+        let group = gpu_device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("sky"),
+            layout,
+            entries: &sky_bindings(0, &reflected, &picture, sampler, &harmonics),
+        });
+        Self { reflected, picture, harmonics, group }
+    }
+
+    /// Its bindings from `first` on.
+    fn bindings<'a>(&'a self, first: u32, sampler: &'a wgpu::Sampler) -> [wgpu::BindGroupEntry<'a>; 4] {
+        sky_bindings(first, &self.reflected, &self.picture, sampler, &self.harmonics)
+    }
+}
+
+fn sky_bindings<'a>(first: u32, reflected: &'a wgpu::TextureView, picture: &'a wgpu::TextureView, sampler: &'a wgpu::Sampler, harmonics: &'a wgpu::Buffer) -> [wgpu::BindGroupEntry<'a>; 4] {
+    [
+        wgpu::BindGroupEntry { binding: first, resource: wgpu::BindingResource::TextureView(reflected) },
+        wgpu::BindGroupEntry { binding: first + 1, resource: wgpu::BindingResource::TextureView(picture) },
+        wgpu::BindGroupEntry { binding: first + 2, resource: wgpu::BindingResource::Sampler(sampler) },
+        wgpu::BindGroupEntry { binding: first + 3, resource: harmonics.as_entire_binding() },
+    ]
 }
 
 fn material(device: &wgpu::Device, layout: &wgpu::BindGroupLayout, view: &wgpu::TextureView, sampler: &wgpu::Sampler) -> wgpu::BindGroup {
@@ -866,6 +1003,17 @@ struct Mesh {
 struct Stage {
     meshes: RwLock<Vec<Mesh>>,
     materials: RwLock<Vec<wgpu::BindGroup>>,
+    skies: RwLock<Vec<StagedSky>>,
+}
+
+/// A sky from a picture, on the GPU.
+struct StagedSky {
+    resources: SkyResources,
+    /// How wide the picture it draws is, and how many levels it has.
+    width: u32,
+    levels: u32,
+    /// How many reflected levels, a mirror's to chalk's.
+    reflected: u32,
 }
 
 /// One run of things that share a mesh, a texture, a normal map and a way of being drawn.
@@ -980,6 +1128,26 @@ impl Stage {
             })
             .collect();
         let sky = world.sky.as_ref();
+        let skies = self.skies.read().map_err(|_| failure("the skies are unusable after a panic"))?;
+        let picture = match world.picture.as_ref() {
+            Some(picture) => {
+                let staged = skies.get(picture.index as usize).ok_or_else(|| failure(format!("no sky {}", picture.index)))?;
+                Some((picture, staged))
+            }
+            None => None,
+        };
+        let sky_resources = picture.map_or(&gpu.no_sky, |(_, staged)| &staged.resources);
+        let sky_group = &sky_resources.group;
+        // 0 no sky, the light's sky and ground colors instead; 1 a drawn sky; 2 one from a picture.
+        let sky_kind = if picture.is_some() { 2.0 } else if sky.is_some() { 1.0 } else { 0.0 };
+        let shown = picture.map_or(sky.is_some_and(|sky| sky.shown), |(picture, _)| picture.shown);
+        let picture_values = picture.map_or([0.0; 4], |(picture, staged)| {
+            // The level whose texels are as wide as the frame's pixels, so it doesn't shimmer.
+            let texel = std::f32::consts::TAU / staged.width as f32;
+            let level = (picture.pixel / texel).log2().clamp(0.0, (staged.levels - 1) as f32);
+            [picture.strength, level, picture.blur, (staged.reflected - 1) as f32]
+        });
+        let turn = picture.map_or([1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0], |(picture, _)| picture.turn);
         let frame = FrameUniform {
             view_proj: world.view_proj,
             view: world.view,
@@ -992,13 +1160,13 @@ impl Stage {
             projection: four(world.projection, 0.0),
             toward: four(world.light.toward, world.light.ambient),
             sun: four(world.light.sun, if shadow.is_some() { 1.0 } else { 0.0 }),
-            sky: four(world.light.sky, if sky.is_some() { 1.0 } else { 0.0 }),
-            ground: four(world.light.ground, 0.0),
+            sky: four(world.light.sky, sky_kind),
+            ground: four(world.light.ground, if shown { 1.0 } else { 0.0 }),
             shadow: shadow.map_or([0.0; 4], |shadow| [shadow.texel, shadow.radius, shadow.size as f32, shadow.depth]),
             counts: [lamps.len() as f32, shadowed_spots.len() as f32, 0.0, 0.0],
             zenith: sky.map_or([0.0; 4], |sky| four(sky.zenith, sky.sun_radius)),
             horizon: sky.map_or([0.0; 4], |sky| four(sky.horizon, sky.glow)),
-            below: sky.map_or([0.0, 0.0, 0.0, if world.background.is_some() { 1.0 } else { 0.0 }], |sky| four(sky.below, 0.0)),
+            below: sky.map_or([0.0; 4], |sky| four(sky.below, 0.0)),
             background: world.background.map_or([0.0; 4], |color| four(color, 1.0)),
             fog: world.fog.as_ref().map_or([0.0; 4], |fog| four(fog.color, 1.0)),
             fog_range: world.fog.as_ref().map_or([0.0; 4], |fog| [fog.near, fog.far, fog.base, fog.falloff]),
@@ -1010,6 +1178,10 @@ impl Stage {
             rays: world.rays.as_ref().map_or([0.0; 4], |rays| [rays.strength, rays.decay, rays.sun[0], rays.sun[1]]),
             rays_on: world.rays.as_ref().map_or([0.0; 4], |rays| [1.0, 0.0, if rays.visible { 1.0 } else { 0.0 }, 0.0]),
             look: [world.tone, world.exposure, 0.0, 0.0],
+            picture: picture_values,
+            picture_x: [turn[0], turn[1], turn[2], 0.0],
+            picture_y: [turn[3], turn[4], turn[5], 0.0],
+            picture_z: [turn[6], turn[7], turn[8], 0.0],
         };
         let frame_buffer = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
             label: Some("frame"),
@@ -1087,19 +1259,17 @@ impl Stage {
             cast(&mut encoder, matrix, target)?;
         }
 
-        let frame_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
-            label: Some("frame"),
-            layout: &gpu.frame_layout,
-            entries: &[
-                wgpu::BindGroupEntry { binding: 0, resource: frame_buffer.as_entire_binding() },
-                wgpu::BindGroupEntry { binding: 1, resource: wgpu::BindingResource::TextureView(&targets.sun) },
-                wgpu::BindGroupEntry { binding: 2, resource: wgpu::BindingResource::Sampler(&gpu.shadow_sampler) },
-                wgpu::BindGroupEntry { binding: 3, resource: lights.as_entire_binding() },
-                wgpu::BindGroupEntry { binding: 4, resource: wgpu::BindingResource::TextureView(&targets.spots) },
-                wgpu::BindGroupEntry { binding: 5, resource: spot_buffer.as_entire_binding() },
-                wgpu::BindGroupEntry { binding: 6, resource: palette.as_entire_binding() },
-            ],
-        });
+        let mut frame_entries = vec![
+            wgpu::BindGroupEntry { binding: 0, resource: frame_buffer.as_entire_binding() },
+            wgpu::BindGroupEntry { binding: 1, resource: wgpu::BindingResource::TextureView(&targets.sun) },
+            wgpu::BindGroupEntry { binding: 2, resource: wgpu::BindingResource::Sampler(&gpu.shadow_sampler) },
+            wgpu::BindGroupEntry { binding: 3, resource: lights.as_entire_binding() },
+            wgpu::BindGroupEntry { binding: 4, resource: wgpu::BindingResource::TextureView(&targets.spots) },
+            wgpu::BindGroupEntry { binding: 5, resource: spot_buffer.as_entire_binding() },
+            wgpu::BindGroupEntry { binding: 6, resource: palette.as_entire_binding() },
+        ];
+        frame_entries.extend(sky_resources.bindings(FRAME_SKY, &gpu.sky_sampler));
+        let frame_group = device.create_bind_group(&wgpu::BindGroupDescriptor { label: Some("frame"), layout: &gpu.frame_layout, entries: &frame_entries });
 
         // The solid things, lit, into samples: color, normal and depth.
         let (solids, solid_data) = batches(instances, |flags| flags & CLEAR == 0, false);
@@ -1136,21 +1306,25 @@ impl Stage {
             }
             device.create_bind_group(&wgpu::BindGroupDescriptor { label: Some("post"), layout, entries: &entries })
         };
-        let run_in = |encoder: &mut wgpu::CommandEncoder, label: &str, pipeline: &wgpu::RenderPipeline, layout: &wgpu::BindGroupLayout, target: &wgpu::TextureView, textures: &[&wgpu::TextureView], load: wgpu::LoadOp<wgpu::Color>| {
+        // A composite also binds the sky, which it draws where nothing covers.
+        let run_in = |encoder: &mut wgpu::CommandEncoder, label: &str, pipeline: &wgpu::RenderPipeline, layout: &wgpu::BindGroupLayout, target: &wgpu::TextureView, textures: &[&wgpu::TextureView], load: wgpu::LoadOp<wgpu::Color>, composite: bool| {
             let group = post_group(layout, textures);
             let mut pass = pass(encoder, label, target, load);
             pass.set_pipeline(pipeline);
             pass.set_bind_group(0, &group, &[]);
+            if composite {
+                pass.set_bind_group(1, sky_group, &[]);
+            }
             pass.draw(0..3, 0..1);
         };
         let run = |encoder: &mut wgpu::CommandEncoder, label: &str, pipeline: &wgpu::RenderPipeline, target: &wgpu::TextureView, textures: &[&wgpu::TextureView], load: wgpu::LoadOp<wgpu::Color>| {
-            run_in(encoder, label, pipeline, &gpu.post_layouts[textures.len()], target, textures, load);
+            run_in(encoder, label, pipeline, &gpu.post_layouts[textures.len()], target, textures, load, false);
         };
         let clear = wgpu::LoadOp::Clear(wgpu::Color::TRANSPARENT);
         if many == 1 {
             let samples = [&targets.drawn_depth, &targets.drawn_normal];
-            run_in(&mut encoder, "pick normal", &gpu.passes.pick_normal, &gpu.pick_layout, &targets.normal, &samples, clear);
-            run_in(&mut encoder, "pick depth", &gpu.passes.pick_depth, &gpu.pick_layout, &targets.depth_view, &samples, clear);
+            run_in(&mut encoder, "pick normal", &gpu.passes.pick_normal, &gpu.pick_layout, &targets.normal, &samples, clear, false);
+            run_in(&mut encoder, "pick depth", &gpu.passes.pick_depth, &gpu.pick_layout, &targets.depth_view, &samples, clear, false);
         }
         if world.occlusion.is_some() {
             run(&mut encoder, "occlusion", &gpu.passes.occlusion, &targets.occlusion_raw, &[&targets.depth_view, &targets.normal], clear);
@@ -1174,6 +1348,7 @@ impl Stage {
                 samples,
                 &[&targets.color, &targets.drawn_depth, &targets.drawn_normal, &targets.occlusion, &targets.depth_view, &targets.normal],
                 clear,
+                true,
             ),
             None => {
                 let composite_layout = if many == 1 { &gpu.composite_many_layout } else { &gpu.post_layouts[4] };
@@ -1185,6 +1360,7 @@ impl Stage {
                     &targets.images[0],
                     &[&targets.color, &targets.drawn_depth, &targets.drawn_normal, &targets.occlusion],
                     clear,
+                    true,
                 );
                 if world.outline.is_some() {
                     run(&mut encoder, "outline", &gpu.passes.outline, &targets.images[1 - current], &[&targets.images[current], &targets.depth_view, &targets.normal], clear);
@@ -1395,7 +1571,7 @@ impl Renderer {
     #[napi(constructor)]
     pub fn new() -> Result<Self> {
         gpu()?;
-        Ok(Self { stage: Arc::new(Stage { meshes: RwLock::new(Vec::new()), materials: RwLock::new(Vec::new()) }) })
+        Ok(Self { stage: Arc::new(Stage { meshes: RwLock::new(Vec::new()), materials: RwLock::new(Vec::new()), skies: RwLock::new(Vec::new()) }) })
     }
 
     /// The GPU it draws on, and through what.
@@ -1453,6 +1629,33 @@ impl Renderer {
         let mut materials = self.stage.materials.write().map_err(|_| failure("the textures are unusable after a panic"))?;
         materials.push(group);
         Ok(materials.len() as u32 - 1)
+    }
+
+    /// A sky from a picture: an equirectangular panorama, `width` by `height`, of linear light,
+    /// three floats a texel, row by row from the top. Its number is the order it was added in.
+    #[napi]
+    pub fn add_panorama(&self, width: u32, height: u32, rgb: Float32Array) -> Result<u32> {
+        let gpu = gpu()?;
+        if width == 0 || height == 0 || rgb.len() != (width * height * 3) as usize {
+            return Err(failure(format!("a {width}×{height} sky needs {} floats; it has {}", width * height * 3, rgb.len())));
+        }
+        let picture = sky::Picture {
+            width: width as usize,
+            height: height as usize,
+            rgb: rgb.chunks_exact(3).map(|texel| [texel[0], texel[1], texel[2]].map(|c| if c.is_finite() { c.max(0.0) } else { 0.0 })).collect(),
+        };
+        let prepared = sky::prepare(&picture);
+        // As wide as the GPU takes, drawn sharp from a level as wide as the frame's pixels.
+        let drawn = sky::mipmaps(sky::fitted(picture, 8192));
+        let staged = StagedSky {
+            width: drawn[0].width as u32,
+            levels: drawn.len() as u32,
+            reflected: prepared.reflected.len() as u32,
+            resources: SkyResources::new(&gpu.device, &gpu.queue, &gpu.sky_layout, &gpu.sky_sampler, &prepared.reflected, &drawn, &prepared.harmonics),
+        };
+        let mut skies = self.stage.skies.write().map_err(|_| failure("the skies are unusable after a panic"))?;
+        skies.push(staged);
+        Ok(skies.len() as u32 - 1)
     }
 
     /// Draws `worlds`, each the JSON of a frame with its instances and its skins' joints, averaged

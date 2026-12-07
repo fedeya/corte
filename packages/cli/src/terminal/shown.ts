@@ -174,6 +174,18 @@ export const Find = Schema.TaggedStruct("Find", {
   rows: Schema.Array(Schema.Struct({ mark: Schema.Literals(["done", "warn"]), text: Schema.String })),
 })
 
+/** `corte rhythm`: what the render is, the summary, a digit a second for each measure, the flags, the picture. */
+export const Rhythm = Schema.TaggedStruct("Rhythm", {
+  file: Schema.String,
+  facts: Schema.String,
+  summary: Schema.Array(Schema.String),
+  strips: Schema.Array(Schema.Struct({ label: Schema.String, digits: Schema.String })),
+  flags: Schema.Array(Schema.String),
+  picture: Schema.optional(Png),
+  written: Schema.optional(Written),
+})
+export type Rhythm = typeof Rhythm.Type
+
 /** `corte listen`: the mix's loudness, each voice's margin over what plays under it, what was heard. */
 export const Listen = Schema.TaggedStruct("Listen", {
   file: Schema.String,
@@ -322,6 +334,7 @@ export const Shown = Schema.Union([
   Snapshot,
   Find,
   Listen,
+  Rhythm,
   Check,
   Captions,
   Doctor,

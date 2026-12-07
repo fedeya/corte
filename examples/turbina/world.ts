@@ -503,7 +503,13 @@ export const air = (
 ): Space.World<Mesh> => ({
   camera,
   light: { direction: sky.sun, color: sky.sunColor, ambient: 0.21, shadow: { softness: 0.06 } },
-  sky: { zenith: sky.zenith, horizon: sky.horizon, ground: sky.ground, sun: { size: 2.2, glow: sky.glow } },
+  sky: {
+    kind: "gradient",
+    zenith: sky.zenith,
+    horizon: sky.horizon,
+    ground: sky.ground,
+    sun: { size: 2.2, glow: sky.glow },
+  },
   fog: { color: sky.fog, near: 25, far: 260, height: { base: 0.3, falloff: 0.35 } },
   occlusion: { radius: 0.4, strength: 0.7 },
   rays: { strength: 0.35 },

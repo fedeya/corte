@@ -1,7 +1,7 @@
 import * as Effect from "effect/Effect"
 import * as Pixels from "../pixels.ts"
 import * as Result from "effect/Result"
-import type { Exposures, Group, Material, Mesh, Texture, Thing, World } from "../space.ts"
+import type { Exposures, Group, Material, Mesh, Panorama, Texture, Thing, World } from "../space.ts"
 import { Gpu, type GpuError } from "./gpu.ts"
 import { InvalidSurfacesError, SpaceError } from "./space-errors.ts"
 import * as M from "./space-math.ts"
@@ -145,6 +145,8 @@ interface Frame {
 interface Pictures {
   readonly textures: ReadonlyMap<string, number>
   readonly normalMaps: ReadonlyMap<string, number>
+  /** The source's panoramas, numbered apart from its textures. */
+  readonly panoramas: ReadonlyMap<string, number>
   readonly inputs: ReadonlyMap<string, number>
   readonly uses: Map<string, "texture" | "normalMap">
 }
@@ -358,7 +360,7 @@ const NEAR = 1e-3
 
 /** A frame as the renderer reads it: its settings, a row of floats a thing, and its joints. */
 const frameOf = (
-  world: World,
+  world: World<string, string>,
   width: number,
   height: number,
   meshes: ReadonlyMap<string, Staged>,
@@ -401,6 +403,9 @@ const frameOf = (
     ]
   }
   const light = world.light
+  // A panorama sky lights the world alone, unless the world has a light: then a sun too.
+  const pictured = world.sky?.kind === "panorama" ? world.sky : undefined
+  const sunless = pictured !== undefined && light === undefined
   const toward = M.unit(light?.direction ?? [-1, 2, 1.5])
   const sky = light?.sky ?? "#FFFFFF"
   // The sun's shadow map covers what casts shadows, square, and as deep as everything is from the light.
@@ -515,8 +520,27 @@ const frameOf = (
   // A blur of 0 is all sharp, as no focus is.
   const focus = world.camera.focus?.blur === 0 ? undefined : world.camera.focus
   const blur = focus === undefined ? 0 : focus.blur * height
-  const skyDrawn = world.sky
+  const skyDrawn = world.sky?.kind === "gradient" ? world.sky : undefined
   const sunSize = ((skyDrawn?.sun?.size ?? 1.5) * Math.PI) / 360
+  let picture: object | null = null
+  if (pictured !== undefined) {
+    const index = pictures.panoramas.get(pictured.panorama)
+    if (index === undefined) {
+      throw new Error(`No panorama is named "${pictured.panorama}"; ${holding(pictures.panoramas.keys(), "panoramas")}`)
+    }
+    // A direction of the world as one of the picture: the picture's turn, undone.
+    const [a, b, c, , d, e, f, , g, h, i] = M.affine({ rotation: pictured.rotation ?? [0, 0, 0] })
+    picture = {
+      index,
+      strength: pictured.strength ?? 1,
+      turn: [a, d, g, b, e, h, c, f, i],
+      // The angle a pixel covers at the middle of the frame; a camera without perspective sees the
+      // sky in one direction everywhere.
+      pixel: view.perspective ? 1 / (view.scale * height) : 0,
+      blur: pictured.blur ?? 0,
+      shown: pictured.shown ?? true,
+    }
+  }
   const settings = {
     antialias: world.antialias ?? true,
     viewProj: columns(multiply(projection, viewRows)),
@@ -528,8 +552,9 @@ const frameOf = (
     projection: [sx, sy, view.perspective ? 1 : 0],
     light: {
       toward,
-      ambient: light?.ambient ?? 0.07,
-      sun: M.linear(light?.color ?? "#FFFFFF"),
+      // Under a picture there's no share: the picture lights at its strength, the sun at its whole.
+      ambient: pictured === undefined ? (light?.ambient ?? 0.07) : 0,
+      sun: sunless ? [0, 0, 0] : M.linear(light?.color ?? "#FFFFFF"),
       sky: M.linear(sky),
       ground: M.linear(light?.ground ?? sky),
     },
@@ -544,7 +569,9 @@ const frameOf = (
             below: M.linear(skyDrawn.ground ?? "#9AA3AD"),
             sunRadius: Math.cos(sunSize),
             glow: skyDrawn.sun?.glow ?? 1,
+            shown: skyDrawn.shown ?? true,
           },
+    picture,
     fog:
       world.fog === undefined
         ? null
@@ -605,8 +632,8 @@ const frameOf = (
 /**
  * Gets a source's meshes and textures onto the GPU, and returns how it draws a world, or the
  * average of its exposures, into a canvas, with the frame's own textures, its inputs, by name.
- * `own` are the pictures meshes hold, by mesh, and `held` the finishes and normal maps their
- * surfaces hold, decoded.
+ * `own` are the pictures meshes hold, by mesh, `held` the finishes and normal maps their
+ * surfaces hold, decoded, and `panoramas` its pictures of all round, of linear light.
  */
 export const stage = Effect.fnUntraced(function* (
   source: string,
@@ -615,6 +642,7 @@ export const stage = Effect.fnUntraced(function* (
   normalMaps: Readonly<Record<string, Texture>>,
   own: Readonly<Record<string, Texture>>,
   held: ReadonlyMap<Uint8Array, Texture>,
+  panoramas: Readonly<Record<string, Panorama>>,
 ) {
   const failed = failedSource(source)
   const gpu = yield* Gpu
@@ -634,6 +662,10 @@ export const stage = Effect.fnUntraced(function* (
   for (const [name, texture] of Object.entries(textures)) pictures.set(name, yield* add(texture))
   const reliefs = new Map<string, number>()
   for (const [name, texture] of Object.entries(normalMaps)) reliefs.set(name, yield* add(texture, false))
+  const allRound = new Map<string, number>()
+  for (const [name, { width, height, rgb }] of Object.entries(panoramas)) {
+    allRound.set(name, yield* staging.addPanorama(width, height, rgb).pipe(Effect.mapError(failed)))
+  }
   // Each picture a surface holds once, however many surfaces read it.
   const uploaded = new Map<Uint8Array, number>()
   const data = Effect.fnUntraced(function* (bytes: Uint8Array | undefined) {
@@ -687,7 +719,11 @@ export const stage = Effect.fnUntraced(function* (
     const picture = own[name]
     staged.set(name, { mesh, pieces, names, texture: picture === undefined ? -1 : yield* add(picture) })
   }
-  return Effect.fnUntraced(function* (canvas: Pixels.Canvas, shot: World | Exposures, inputs: Pixels.Inputs) {
+  return Effect.fnUntraced(function* (
+    canvas: Pixels.Canvas,
+    shot: World<string, string> | Exposures<string, string>,
+    inputs: Pixels.Inputs,
+  ) {
     const worlds = "exposures" in shot ? shot.exposures : [shot]
     // The frame's own textures come after the source's, numbered on from them.
     const named = new Map(pictures)
@@ -696,7 +732,7 @@ export const stage = Effect.fnUntraced(function* (
       named.set(name, statics + index)
       drawn.set(name, statics + index)
     }
-    const used: Pictures = { textures: named, normalMaps: reliefs, inputs: drawn, uses: new Map() }
+    const used: Pictures = { textures: named, normalMaps: reliefs, panoramas: allRound, inputs: drawn, uses: new Map() }
     const frames = yield* Effect.try({
       try: () => worlds.map((world) => frameOf(world, canvas.width, canvas.height, staged, used)),
       catch: (cause) => new Pixels.SourceError({ source, reason: new Pixels.DrawFailedError({ cause }) }),

@@ -152,11 +152,12 @@ const differingIn = ({ clips, strips, spans }: ReturnType<typeof mixOf>) => {
 }
 
 describe("what of a nest's mix a span needs", () => {
+  // Eighty mixes take about 2 s alone, and more beside other test files: past the default 5 s.
   it("is enough to make the span as the whole mix has it, for random mixes", () => {
     for (let seed = 1; seed <= 80; seed++) {
       expect({ seed, differing: differingIn(mixOf(seed)) }).toEqual({ seed, differing: 0 })
     }
-  })
+  }, 30_000)
 
   it("takes in what goes through a group whose insert rings past it, to the insert's end", () => {
     // A burst of 5 ms at 0.1 s through a group with a 20 Hz low-pass put on it until 0.9 s: what the

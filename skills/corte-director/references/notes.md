@@ -59,10 +59,10 @@ Locks).
 
 | Note | Check |
 |---|---|
-| "Meh", "boring" | Does intensity rise (the corte skill's `scripts/rhythm.py`)? Is there a section that looks and sounds new? An image they haven't seen before? A dead stretch with no change? Is it about the tool rather than something else? |
+| "Meh", "boring" | Does intensity rise (`corte rhythm`)? Is there a section that looks and sounds new? An image they haven't seen before? A dead stretch with no change? Is it about the tool rather than something else? |
 | "Make it pop" | Which thing should stand out, against what? Then contrast, scale, saturation, a motion accent on the hit, a sound on it |
 | "It feels off" | Walk Murch's list from the top: is the emotion right, the story clear, the rhythm right? Then the taste file |
-| "It drags" | Find the stretch in the rhythm report; cut beats, not frames: remove the weakest beat whole |
+| "It drags" | Find the stretch in `corte rhythm`; cut beats, not frames: remove the weakest beat whole |
 | "Too much" | Remove one accessory per shot (a glow, a label, a second move), then look again |
 | "I don't get it" | The story fails muted, or the setup is missing: show it before saying it |
 

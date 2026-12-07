@@ -210,7 +210,7 @@ export const checks = Effect.gen(function* () {
     Effect.map((version) =>
       check(
         "uv",
-        "the skill's Python tools, such as the rhythm report",
+        "outside tools the skill suggests, such as cutting out a subject or splitting a song's stems",
         install({
           mac: "brew install uv",
           linux: "curl -LsSf https://astral.sh/uv/install.sh | sh",

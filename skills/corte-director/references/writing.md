@@ -223,7 +223,7 @@ stretch. What holds it:
 - **Escalate along one stated dimension**: speed, color, scale, technology, intensity. Each
   section tops the last on it, and the last image is new or a transformed rhyme of the first.
 
-Check the shape on the render with the rhythm report (the corte skill's `references/review.md`):
+Check the shape on the render with `corte rhythm` (the corte skill's `references/review.md`):
 its intensity curve should have the troughs and the peak where the script put them.
 
 ## Devices only code gives you

@@ -42,6 +42,7 @@ const recording = (color: readonly [number, number, number, number]) => {
     stage: Effect.sync(() => ({
       addMesh: () => Effect.sync(() => asked.meshes++),
       addTexture: () => Effect.succeed(0),
+      addPanorama: () => Effect.succeed(0),
       render: (canvas, frames) =>
         Effect.sync(() => {
           asked.frames.push(frames)

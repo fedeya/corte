@@ -133,7 +133,37 @@ export class TextureSizeError extends Schema.TaggedError<TextureSizeError>("cort
 }
 
 /**
- * A mesh or a texture file couldn't be read: its format, its data or its numbers are wrong.
+ * A texture's file holds light brighter than white, an HDR or an EXR, which a texture can't: such a
+ * picture is one of a source's `panoramas`, to light a world with.
+ *
+ * @category errors
+ */
+export class TextureRangeError extends Schema.TaggedError<TextureRangeError>("corte/Space/TextureRangeError")(
+  "TextureRangeError",
+  { path: Schema.String, codec: Schema.String },
+) {
+  override get message(): string {
+    return `${this.path} is ${this.codec.toUpperCase()}, light brighter than white a texture would clip: give it to the source's panoramas to light a world with it, or save it as a PNG to paint with`
+  }
+}
+
+/**
+ * A panorama that can't be all round: it isn't twice as wide as it's high, or its numbers don't
+ * fill its size.
+ *
+ * @category errors
+ */
+export class InvalidPanoramaError extends Schema.TaggedError<InvalidPanoramaError>("corte/Space/InvalidPanoramaError")(
+  "InvalidPanoramaError",
+  { issue: Schema.String },
+) {
+  override get message(): string {
+    return this.issue
+  }
+}
+
+/**
+ * A mesh, a texture or a panorama couldn't be read: its format, its data or its numbers are wrong.
  *
  * @category errors
  */
@@ -149,6 +179,8 @@ export class SpaceError extends Schema.TaggedError<SpaceError>("corte/Space/Spac
     TextureUnreadableError,
     TextureDecodeError,
     TextureSizeError,
+    TextureRangeError,
+    InvalidPanoramaError,
   ]),
 }) {
   override readonly cause = this.reason

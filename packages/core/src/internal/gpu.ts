@@ -94,13 +94,14 @@ export class ShaderCompileError extends Schema.TaggedError<ShaderCompileError>("
  *
  * @category services
  */
-export const GpuOperation = Schema.Literals(["start", "addMesh", "addTexture", "draw", "solidText"])
+export const GpuOperation = Schema.Literals(["start", "addMesh", "addTexture", "addPanorama", "draw", "solidText"])
 export type GpuOperation = typeof GpuOperation.Type
 
 const operations: Record<GpuOperation, string> = {
   start: "The 3D renderer couldn't start",
   addMesh: "The renderer didn't take a mesh",
   addTexture: "The renderer didn't take a texture",
+  addPanorama: "The renderer didn't take a panorama",
   draw: "The renderer couldn't draw",
   solidText: "The renderer couldn't make the text solid",
 }
@@ -199,6 +200,12 @@ export interface Stage {
    */
   readonly addTexture: (texture: Canvas, pixelated: boolean, color: boolean) => Effect.Effect<number, GpuError>
   /**
+   * A panorama, `width` by `height` texels of linear light, three floats each, made ready to light
+   * worlds with: its light from everywhere, and the picture as each roughness reflects it.
+   * Numbered apart from textures, in the order added.
+   */
+  readonly addPanorama: (width: number, height: number, rgb: Float32Array) => Effect.Effect<number, GpuError>
+  /**
    * Draws `frames`, averaged as exposures, into `canvas`, straight RGBA at its size, off the main
    * thread; `textures` are this frame's own, numbered after the stage's, each holding colors or,
    * not `color`, numbers read as they are, as a normal map's.
@@ -277,7 +284,12 @@ const opened = Native.open("corte-space").pipe(
 const NativeFunction = Schema.declare(Predicate.isFunction)
 const decodeSpace = Schema.decodeUnknownEffect(Schema.Struct({ Renderer: NativeFunction, textMesh: NativeFunction }))
 const decodeStage = Schema.decodeUnknownEffect(
-  Schema.Struct({ addMesh: NativeFunction, addTexture: NativeFunction, render: NativeFunction }),
+  Schema.Struct({
+    addMesh: NativeFunction,
+    addTexture: NativeFunction,
+    addPanorama: NativeFunction,
+    render: NativeFunction,
+  }),
 )
 const decodeShaders = Schema.decodeUnknownEffect(Schema.Struct({ Shader: NativeFunction }))
 const decodeShader = Schema.decodeUnknownEffect(Schema.Struct({ render: NativeFunction }))
@@ -398,6 +410,8 @@ const renderer = Effect.fnUntraced(function* (addon: Effect.Effect<unknown, GpuE
         call("addTexture", decodeIndex, (): unknown =>
           Reflect.apply(methods.addTexture, made, [width, height, rgba, pixelated, color]),
         ),
+      addPanorama: (width: number, height: number, rgb: Float32Array) =>
+        call("addPanorama", decodeIndex, (): unknown => Reflect.apply(methods.addPanorama, made, [width, height, rgb])),
       render: (canvas: Canvas, frames: ReadonlyArray<WorldFrame>, textures: ReadonlyArray<FrameTexture>) =>
         drawn(permits, "space", (): unknown =>
           Reflect.apply(methods.render, made, [

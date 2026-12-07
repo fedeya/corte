@@ -29,7 +29,7 @@ arrangement table, a bus.
    a theremin, a sound chip, a 303 and a 909, a music box, a church organ. List them in the sound
    plan with the section each belongs to.
 3. **A shape**: where the music builds, drops out, turns, ends. Write it as an energy curve, one
-   number per section, and check the render against it with the rhythm report.
+   number per section, and check the render against it with `corte rhythm`.
 
 ## Spotting: where music starts, stops and hits
 
@@ -174,7 +174,8 @@ Every instrument is a function of time, called once a sample, in order. At 48 kH
   little off, pads and strings wide. Keep everything under 120 Hz mono.
 - Music at least 10 LU under the voice (practitioners go 18 to 24 dB), ambience 15 under.
 - Check the shape: write the score alone (`bun soundtrack.ts` with the voices at gain 0) and
-  measure short-term loudness per section with the rhythm report or `ebur128`: breakdowns must
+  measure short-term loudness per section with FFmpeg's `ebur128`, or render the film with the
+  voices at gain 0 and read `corte rhythm`'s loudness row: breakdowns must
   measure clearly below drops, and the sections must follow the energy curve you planned.
 
 ## Harmony and melody shortcuts

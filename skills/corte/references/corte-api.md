@@ -704,7 +704,7 @@ h.pixels
   `Space.World<Space.MeshName<typeof Stage>>`, or by only the names it uses,
   `Space.Thing<"cow">`, which fits every source with a `cow`. A plain `Space.World`, or a helper
   left to infer `mesh: string`, names any mesh, which `Stage.with` refuses. A helper for any 3D
-  source is generic: `<N extends string>(source: Pixels.Source<Space.World<N> | Space.Exposures<N>, Pixels.Gpu>)`.
+  source is generic: `<N extends string, P extends string>(source: Pixels.Source<Space.World<N, P> | Space.Exposures<N, P>, Pixels.Gpu>)`.
   Meshes made in a loop go in a record typed by its keys, `Record<"c" | "o", Space.Mesh>`: one
   typed `Record<string, Space.Mesh>` loses its names when it's spread into `meshes`, and no
   thing can name them. Textures, normal maps and animation clips stay strings, checked when a frame draws.
@@ -714,6 +714,19 @@ h.pixels
   (each `{ mesh, position, rotation, scale, color, texture, normalMap, material, materials, animation: { clip, time }, shadow }`,
   or a group with `things`), `lights` (`point`, `spot`), `sky`, `background`, `antialias`, `fog`,
   `occlusion`, `bloom`, `outline`, `rays`, `tone`, `exposure`.
+- A sky says its `kind`: `{ kind: "gradient", zenith, horizon, ground, sun }`, or
+  `{ kind: "panorama", panorama }`, one of the source's `panoramas` by name (another doesn't
+  compile): an equirectangular HDR or EXR read with `Space.image` (Poly Haven's HDRIs), or a
+  `Space.Panorama` of linear light made in code, twice as wide as it's high. A panorama lights
+  things from everywhere at its own `strength` (which brightens it where it's drawn too), so a
+  light's `ambient`, `sky` and `ground` are refused under it; it shows sharp in chrome and soft in
+  rough things, turns with `rotation` (turn by seconds, `frame / fps`, not by frames), is drawn
+  `blur`red behind the world, and without a `light` there's no sun: add one toward the panorama's
+  sun for shadows, and turn it with the panorama. A panorama can't change while the film plays;
+  show another one. `shown: false` keeps its light and draws the `background` (or nothing)
+  instead; a shown sky with a `background` is an error that says so. A world typed apart from
+  `with` names them: `Space.World<Space.MeshName<typeof S>, Space.PanoramaName<typeof S>>`.
+  For a product shot, a studio HDRI and `tone: "neutral"` do more than any number of lamps.
 - Color: Space lights in linear light, as Blender and three.js do. Every color and texture is
   sRGB, decoded, lit, and encoded back, so `background` and `unlit` things show exactly as named.
   Half the light shows as `#BCBCBC`, not `#808080`, so `ambient` (0.07 by default, `#4B4B4B` on
@@ -947,6 +960,7 @@ Run it as `bunx corte <command>` in a project (`bun run corte <command>` inside 
 | `corte listen Film.ts [--scene Hook] [--loudness -14] [--json]` | Measure the mix, as delivered at `--loudness`: its loudness (LUFS) and true peak (dBTP), how far each voice line stands over what plays under it, and, after `corte install hearing`, the words a speech model hears in each line; with warnings for a buried or misheard line, a mix far from −14 LUFS or short of the loudness it's delivered at, and a true peak over −1 |
 | `corte install speech [models]` | Download speech models once |
 | `corte listen Film.ts` (a film with `Mix.listen`) | Also lists each listening: how loud it runs where it's heard, its quiet and loud in dBFS (10th and 90th percentile, what `relative` reads as 0 and 1), and the frames of its onsets |
+| `corte rhythm Film.ts out/film.mp4 [--scene Hook] [--range 4s:16s] [--output out/rhythm.png] [--json]` | A render's rhythm, read against the film: shot lengths; how much the picture moves and where it hits; the film's cuts and the picture's hits against its own beats (from its tempo) and the sound's onsets, against chance; loudness, onsets and intensity a digit a second; and flags for still and black stretches, silences, drops, clipping, a true peak over −1, long and flash shots, off-beat and soft cuts, jumps inside a shot and flashing. `--scene` and `--range` read a render of that part; `--output` draws it |
 | `corte install hearing` | Download the model `corte listen` hears the words of each line with |
 | `corte install reading [readers]` | Download the readers `corte find --text` reads the words on a recording with: asks which, or takes `pp-ocrv6-medium` (78 MB, recommended) or `pp-ocrv6-tiny` (6 MB); without a terminal, the recommended one |
 | `corte install skill [-s corte] [-a claude-code] [--global] [-y]` | Install corte's skills for coding agents: asks which skills, in this project or for every project, and for which agents (`npx skills`' names); without a terminal or with `-y`, both skills in the project for the agents found here |
