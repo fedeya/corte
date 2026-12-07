@@ -1,4 +1,4 @@
-import { Head, UiSchema } from "effect/ui"
+import { UiSchema } from "effect/ui"
 import { Html, Markdown } from "effect/ui/html"
 import { Schema } from "effect"
 import { moduleCard } from "../cards.ts"
@@ -141,7 +141,6 @@ export const referencePage = (data: unknown) => {
     update: ($, message) =>
       ReferenceMessage.match(message, { TypedFilter: ({ value }) => ({ ...$.model, filter: value }) }),
     head: () => [
-      Head.title(`${current.name} API`),
       Seo.description(description),
       ...Seo.card(
         moduleCard(current.slug),

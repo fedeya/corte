@@ -231,7 +231,11 @@ it.effect.skipIf(!spaceBuild)("draws a world in a frame through a rasterizer, un
           children: [
             {
               _tag: "Group",
-              layer: { resolution: 1 / 2, sampling: "pixelated", filters: [{ _tag: "Dither", palette: [ink, paper] }] },
+              layer: {
+                resolution: 1 / 2,
+                sampling: "pixelated",
+                filters: [Scene.Filter.Dither({ palette: [ink, paper] })],
+              },
               children: [Scene.Pixels(world)],
             },
           ],

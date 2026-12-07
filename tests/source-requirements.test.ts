@@ -39,7 +39,7 @@ const Tinted = Pixels.source("Tinted", {
 
 const Shown = Video.view({
   name: "Shown",
-  view: (h) => h.pixels.source(Gray.with({})).geometry({ x: 0, y: 0, width: 20, height: 20 }),
+  view: (h) => h.pixels.source(Gray.with({})).geometry({ at: { x: 0, y: 0 }, width: 20, height: 20 }),
 })
 
 const film = Film.composition({

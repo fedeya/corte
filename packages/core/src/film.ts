@@ -12,6 +12,7 @@ import * as Result from "effect/Result"
 import * as Schema from "effect/Schema"
 import * as SchemaAST from "effect/SchemaAST"
 import * as Scope from "effect/Scope"
+import * as Struct from "effect/Struct"
 import { Easing } from "./animation.ts"
 import * as Captions from "./captions.ts"
 import * as Composition from "./composition.ts"
@@ -22,19 +23,26 @@ import type { Provided } from "./effect-ui/shared.ts"
 import * as Internal from "./internal/composition.ts"
 import * as Decoded from "./internal/decoded.ts"
 import * as DrawnBy from "./internal/drawn-by.ts"
+import * as Measure from "./internal/measure.ts"
 import { type Nest, NestTypeId } from "./internal/nest.ts"
+import * as Nests from "./internal/nests.ts"
 import { type Draw, type Drawer, drawerOf } from "./internal/film-render.ts"
 import { nestFrame } from "./internal/footage-clip.ts"
 import { findNest, outsideScene, overlayFrames } from "./internal/scenes.ts"
-import { captionsOf } from "./internal/film-sound.ts"
+import { captionsOf, unheard } from "./internal/film-sound.ts"
 import * as FilmTime from "./internal/film-time.ts"
 import { framesBefore, onLine } from "./internal/frames.ts"
 import * as Rate from "./internal/rate.ts"
 import type { ReadsOnly } from "./internal/reads.ts"
 import { blend } from "./internal/transition.ts"
+import { idleChanges } from "./internal/changes.ts"
+import { whole } from "./internal/whole.ts"
 import {
+  type Change,
   now as filmNow,
+  describeTarget,
   describeTempo,
+  groupTarget,
   invalid,
   InvalidValueError,
   isTempo,
@@ -44,7 +52,9 @@ import {
   type OpenShot,
   type ShotLength,
   pickShot,
-  placedSounds,
+  type Filter,
+  type Placed,
+  type PlacedNest,
   type Recorder,
   registerKey,
   registerNest,
@@ -52,9 +62,12 @@ import {
   registerView,
   type Request,
   Spoken,
+  type Strip,
   type Take,
+  type Target,
+  targetKey,
   Timeline,
-  type NestPlacement,
+  voiceTarget,
   type Problem,
   type Timing,
   Transition,
@@ -63,6 +76,7 @@ import * as Wav from "./internal/wav.ts"
 import * as Moment from "./moment.ts"
 import type * as Pixels from "./pixels.ts"
 import * as Assets from "./render/assets.ts"
+import * as Laying from "./render/layout.ts"
 import * as Scene from "./scene.ts"
 import * as Sound from "./sound.ts"
 import * as Speech from "./speech/speech.ts"
@@ -80,9 +94,12 @@ export {
   ShotLength,
   Overlay,
   Placed,
+  PlacedNest,
   Spoken,
   TempoChange,
-  Fade,
+  Change,
+  Target,
+  Strip,
   Problem,
   InvalidValueError,
 } from "./internal/timeline.ts"
@@ -125,21 +142,31 @@ export type View<Name extends string, Props, Model, Msg, Events, S = never> = Co
   Elements
 >
 
+// A union can have no common keys and still require props in every branch.
+type PropsKeys<Props> = Props extends unknown ? keyof Props : never
+
+type FieldlessProps<Props> = [Props, PropsKeys<Props>] extends [object, never]
+  ? Record<never, never> extends Props
+    ? true
+    : false
+  : false
+
 /**
  * What a shot's program returns for its view: the props, or anything for a view whose Schema has no fields.
  *
  * @category type-level
  */
-export type ShotValue<Props> = [keyof Props] extends [never] ? unknown : Props
+export type ShotValue<Props> = FieldlessProps<Props> extends true ? unknown : Props
 
 /**
  * A view whose Schema has no fields: the only kind a shot that shares a value draws.
  *
  * @category type-level
  */
-export type WithoutProps<Props> = [keyof Props] extends [never]
-  ? unknown
-  : { readonly "a shot that shares a value draws a view without props": never }
+export type WithoutProps<Props> =
+  FieldlessProps<Props> extends true
+    ? unknown
+    : { readonly "a shot that shares a value draws a view without props": never }
 
 // What every shot's view is given.
 type Given = Provided | Component.Shared<"CutProvider">
@@ -186,10 +213,15 @@ export interface ShotOptions {
  * waiting play on past the cut, as long as they are. It returns what its program returns, so a
  * later shot can use a moment from an earlier one.
  *
+ * If the view takes no props and nothing needs to happen in the shot, give it just a `length`:
+ * `Film.shot(Title, { length: "3 seconds" })`. Add a program before the options when the shot
+ * needs to play a sound, say a line, or give its view props.
+ *
  * A shot cut short from outside, by `Effect.race` or a timeout, ends there, and one whose view
  * needs a value fails the layout unless its program returned it first. To cut an action short and
  * keep the shot's props, race inside the program and return them after it, or give the shot a
  * `length`: its program returns its props, and the shot holds them to its length.
+ * The shot ends after its Scope closes, so cleanup that waits in film time can delay the cut.
  *
  * ```ts
  * import { Effect, Schema } from "effect"
@@ -221,7 +253,7 @@ export function shot<
   Model,
   Msg,
   Events,
-  A extends ShotValue<Props>,
+  A extends NoInfer<ShotValue<Props>>,
   E = never,
   R = never,
   S = never,
@@ -233,8 +265,27 @@ export function shot<
       "a shot's view needs no service and no atom: give it what it needs as props, or share it"
     >,
   program: Effect.Effect<A, E, R>,
-  options?: ShotOptions,
+  options?: ShotOptions & { readonly shares?: never },
 ): Effect.Effect<A, E | InvalidValueError, Exclude<R, Scope.Scope> | Timeline>
+/**
+ * A shot with a length and no program. Its view takes no props.
+ */
+export function shot<const Name extends string, Props, Model, Msg, Events, S = never>(
+  view: View<Name, Props, Model, Msg, Events, S> &
+    ReadsOnly<
+      Exclude<S, Given>,
+      "a shot without a program reads only Video.Time, Video.Fonts, Video.Size and Cut.Cut",
+      "a shot's view needs no service and no atom: give it what it needs as props, or share it"
+    > &
+    (FieldlessProps<Props> extends true
+      ? unknown
+      : { readonly "give this shot a program that returns its view's props": never }),
+  options: ShotOptions & {
+    readonly length: NonNullable<ShotOptions["length"]>
+    readonly shares?: never
+    readonly [Effect.TypeId]?: never
+  },
+): Effect.Effect<void, InvalidValueError, Timeline>
 /**
  * A shot that shares what its program returns with every component inside it, at any depth, under
  * the Effect UI key `shares`: they read it with `reads`, as they read `Video.Time`. Its view takes
@@ -266,28 +317,42 @@ export function shot<
 // shot has, and a key's value is decoded with its own Schema.
 export function shot<Props, A, E, R>(
   view: View<string, Props, unknown, unknown, unknown>,
-  program: Effect.Effect<A, E, R>,
-  options: ShotOptions & { readonly shares?: Component.SharedKey<string, unknown> | undefined } = {},
-): Effect.Effect<A, E | InvalidValueError, Exclude<R, Scope.Scope> | Timeline> {
+  programOrOptions: Effect.Effect<A, E, R> | ShotOptions,
+  programOptions?: ShotOptions & { readonly shares?: Component.SharedKey<string, unknown> | undefined },
+): Effect.Effect<A | void, E | InvalidValueError, Exclude<R, Scope.Scope> | Timeline> {
+  const hasProgram = Effect.isEffect(programOrOptions)
+  const program: Effect.Effect<A | void, E, R> = hasProgram ? programOrOptions : Effect.void
+  const options = hasProgram ? (programOptions ?? {}) : programOrOptions
   return Effect.gen(function* () {
     const recorder = yield* Timeline
     const name = view.definition.name
-    registerView(recorder, name, view)
-    const shares = options.shares
-    if (shares !== undefined) registerKey(recorder, shares)
     const key = options.key ?? name
+    if (hasProgram && programOptions === undefined && "length" in programOrOptions) {
+      return yield* refuse(
+        "shot",
+        `The shot "${key}" was given an Effect with a length: put the length in a separate options object`,
+      )
+    }
+    const needsProps = hasFields(view.props)
+    if (!hasProgram && needsProps) {
+      return yield* refuse("shot", `The shot "${key}" needs a program that returns its view's props`)
+    }
+    registerView(recorder, name, view)
+    const shares = hasProgram ? programOptions?.shares : undefined
+    if (shares !== undefined) registerKey(recorder, shares)
     const enter = options.enter === undefined ? undefined : yield* entrance(key, options.enter)
-    const length = options.length === undefined ? undefined : yield* lengthOf(key, options.length)
+    const start = yield* filmNow
+    const planned = options.length === undefined ? undefined : yield* lengthOf(key, start, options.length)
     const record: OpenShot = {
       key,
       view: name,
-      needsValue: shares !== undefined || hasFields(view.props),
-      start: yield* filmNow,
+      needsValue: shares !== undefined || needsProps,
+      start,
       end: undefined,
       value: undefined,
       outcome: "running",
       ...(enter === undefined ? {} : { enter }),
-      ...(length === undefined ? {} : { length }),
+      ...(planned === undefined ? {} : { length: planned.length }),
     }
     recorder.shots.push(record)
     if (!recorder.drawers.has(record.key)) {
@@ -305,7 +370,7 @@ export function shot<Props, A, E, R>(
       if (Result.isFailure(encoded)) yield* invalid("shot", encoded.failure)
       else if (shares !== undefined) record.value = { _tag: "Shares", shares: shares.name, value: encoded.success }
       else record.value = { _tag: "Props", props: encoded.success }
-      if (length !== undefined) yield* until(Moment.add(record.start, length.duration))
+      if (planned !== undefined) yield* until(planned.due)
       return value
     })
     // However it ends, the shot ends there: returned, failed, or cut short.
@@ -379,11 +444,15 @@ const InShot = Context.Reference<string | undefined>("corte/Film/InShot", { defa
  * import { Effect, Schema } from "effect"
  * import { Film, Video } from "corte"
  *
- * const Logo = Video.view({ name: "Logo", view: (h) => h.label.geometry({ x: 1180, y: 60 }).children("corte") })
+ * const Logo = Video.view({
+ *   name: "Logo",
+ *   view: (h) => h.group.overlap({ padding: 40, align: { x: "end", y: "start" } }).children(h.label.children("corte")),
+ * })
  * const Title = Video.view({
  *   name: "Title",
  *   props: Schema.Struct({ name: Schema.String }),
- *   view: (h, { name }) => h.label.geometry({ x: 120, y: 620 }).children(name),
+ *   view: (h, { name }) =>
+ *     h.group.overlap({ padding: { x: 120, y: 80 }, align: { x: "start", y: "end" } }).children(h.label.children(name)),
  * })
  * const Black = Video.view({ name: "Black", view: (h) => h.group() })
  *
@@ -479,13 +548,21 @@ const unreadSpan = (input: unknown) =>
 // A shot's length, some time and finite. Another fails the shot.
 const lengthOf = (
   key: string,
+  start: Moment.Moment,
   length: NonNullable<ShotOptions["length"]>,
-): Effect.Effect<ShotLength, InvalidValueError> => {
+): Effect.Effect<{ readonly length: ShotLength; readonly due: Moment.Moment }, InvalidValueError> => {
   const input = isAtLeast(length) ? length.atLeast : length
   const span = Duration.fromInput(input)
   if (Option.isNone(span)) return refuse("shot", `The shot "${key}" lasts ${unreadSpan(input)}`)
   if (Duration.isFinite(span.value) && Duration.toMillis(span.value) > 0) {
-    return Effect.succeed({ _tag: isAtLeast(length) ? "AtLeast" : "Exactly", duration: span.value })
+    const due = Option.flatMap(Moment.make(span.value), (offset) => Moment.fromFlicks(start.flicks + offset.flicks))
+    if (Option.isNone(due)) {
+      return refuse("shot", `The shot "${key}" lasts ${String(input)}: its end is too far into the film`)
+    }
+    return Effect.succeed({
+      length: { _tag: isAtLeast(length) ? "AtLeast" : "Exactly", duration: span.value },
+      due: due.value,
+    })
   }
   return refuse(
     "shot",
@@ -689,7 +766,7 @@ export class DuplicateShotError extends Schema.TaggedError<DuplicateShotError>("
  */
 export class DuplicateNameError extends Schema.TaggedError<DuplicateNameError>("corte/Film/DuplicateNameError")(
   "DuplicateNameError",
-  { kind: Schema.Literals(["view", "key", "sound", "voice", "footage", "nest"]), named: Schema.String },
+  { kind: Schema.Literals(["view", "key", "sound", "voice", "group", "footage", "nest"]), named: Schema.String },
 ) {
   override get message(): string {
     if (this.kind === "nest") {
@@ -1005,13 +1082,14 @@ const run = Effect.fnUntraced(function* <E, R>(timeline: Effect.Effect<void, E, 
     // A run that met every take is the layout; so is one that can't be a film whatever its takes, so
     // a voice isn't asked for takes for nothing. What a run refused after a line it met without its
     // take may be the guess's, timed from it: say the takes and run again.
-    if (recorder.requests.size === 0 || final(recorder, outcome)) return yield* finish(recorder, outcome, context)
+    const { requests } = recorder.film
+    if (requests.size === 0 || final(recorder, outcome)) return yield* finish(recorder, outcome, context)
     if (round === runs) {
       return yield* fail(
-        new TakesKeepChangingError({ runs, lines: [...recorder.requests.values()].map(({ line }) => line.text) }),
+        new TakesKeepChangingError({ runs, lines: [...requests.values()].map(({ line }) => line.text) }),
       )
     }
-    yield* sayRequested(recorder.requests, takes)
+    yield* sayRequested(requests, takes)
   }
 })
 
@@ -1025,7 +1103,7 @@ const final = <E>(recorder: Recorder, outcome: FilmTime.Outcome<void, E>) => {
   const at = refused.value.at
   // A nest timed from a guess may have moved anything after it: a placement's bounds, the film's cuts.
   if (recorder.guessedInNests) return false
-  const guessed = recorder.lines.filter(({ take }) => recorder.requests.has(take))
+  const guessed = recorder.lines.filter(({ take }) => recorder.film.requests.has(take))
   return at !== undefined && guessed.every(({ start }) => Moment.isGreaterThan(start, at))
 }
 
@@ -1157,28 +1235,28 @@ const finish = Effect.fnUntraced(function* <E, R>(
     }
   }
   const timing = yield* settle(recorder)
-  // The takes its lines play, and its nests' own, which a nest alone plays though the film may not.
+  const { film } = recorder
+  // The takes its lines play, and its nests' own.
   const takes = new Map(
-    [...timing.lines, ...[...recorder.nests.values()].flatMap((nest) => nest.timing.lines)].flatMap(({ take }) => {
-      const said = recorder.takes.get(take)
+    [...timing.lines, ...[...film.nests.values()].flatMap((nest) => nest.timing.lines)].flatMap(({ take }) => {
+      const said = film.takes.get(take)
       return said === undefined ? [] : [[take, said.wav] as const]
     }),
   )
   const laidOut: Layout = {
     timing,
-    views: recorder.views,
-    keys: recorder.keys,
-    sounds: recorder.soundsByName,
+    views: film.views,
+    keys: film.keys,
+    sounds: film.soundsByName,
     takes,
-    nests: new Map([...recorder.nests].map(([name, { size, timing: nested }]) => [name, { size, timing: nested }])),
+    nests: new Map([...film.nests].map(([name, { size, timing: nested }]) => [name, { size, timing: nested }])),
   }
   return {
     layout: laidOut,
     drawers: recorder.drawers,
     overlayDrawers: recorder.overlayDrawers,
-    footage: recorder.footage,
-    nests: recorder.nests,
-    placements: recorder.placements,
+    footage: film.footage,
+    nests: film.nests,
   }
 })
 
@@ -1250,18 +1328,19 @@ const settle = Effect.fnUntraced(function* (recorder: Recorder) {
     covered = shot.end
   }
   const end = covered
-  // What the nests it placed play there, with what it plays itself.
-  const nested = placedSounds(recorder)
-  const sounds = [
-    ...recorder.sounds.map((sound) => ({ ...sound, end: Moment.max(sound.start, sound.end ?? end) })),
-    ...nested.sounds,
-  ]
-  const lines = [...recorder.lines.map((line) => ({ ...line, end: line.end ?? line.start })), ...nested.lines]
+  const sounds = recorder.sounds.map((sound) => ({ ...sound, end: Moment.max(sound.start, sound.end ?? end) }))
+  const lines = recorder.lines.map((line) => ({ ...line, end: line.end ?? line.start }))
+  const nests = recorder.placements.map((placed): PlacedNest => ({ ...placed }))
   // An overlay is on until it's taken off or the film ends, whichever is first; one on for no time
   // is never seen, and warned of.
   const overlays = recorder.overlays.map(({ end: stopped, ...overlay }) => ({
     ...overlay,
     end: Moment.max(overlay.start, Moment.min(stopped ?? end, end)),
+  }))
+  // A change lasts until it's stopped or its Scope closes, by the timing's end at the latest.
+  const changes = recorder.changes.map((change): Change => ({
+    ...change,
+    end: Moment.max(change.start, Moment.min(change.end ?? end, end)),
   }))
   const problems: Array<Timing["problems"][number]> = [
     ...sounds.flatMap((sound) =>
@@ -1290,15 +1369,41 @@ const settle = Effect.fnUntraced(function* (recorder: Recorder) {
     ),
     // Checked once the film is laid out, as a nest may be placed inside another one laid out after it.
     ...(recorder.nest === undefined
-      ? [...recorder.nests.values()].flatMap(({ name, at }) =>
-          recorder.placed.has(name) ? [] : [{ _tag: "NestNeverPlaced" as const, nest: name, at }],
+      ? [...recorder.film.nests.values()].flatMap(({ name, at }) =>
+          recorder.film.placed.has(name) ? [] : [{ _tag: "NestNeverPlaced" as const, nest: name, at }],
         )
       : []),
-    ...recorder.nestProblems,
+    ...idleChanges(changes, (target) => recorder.strips.get(targetKey(target))).map((change) => ({
+      _tag: "ChangeChangesNothing" as const,
+      target: change.target,
+      change: change._tag,
+      at: change.start,
+      because: !Moment.isGreaterThan(change.end, change.start)
+        ? ("lastsNoTime" as const)
+        : change._tag === "Insert"
+          ? ("noFilter" as const)
+          : ("setsWhatIsInForce" as const),
+    })),
+    ...unheardChanges(changes, sounds, lines, (target) => recorder.strips.get(targetKey(target))).map((change) => ({
+      _tag: "ChangeChangesNothing" as const,
+      target: change.target,
+      change: change._tag,
+      at: change.start,
+      because: "nothingGoesThrough" as const,
+    })),
+    ...silentListenings(recorder),
     ...recorder.refused.flatMap(({ what, detail, at, shot }) =>
       at === undefined ? [] : [{ _tag: "Refused" as const, what, detail, at, ...(shot === undefined ? {} : { shot }) }],
     ),
   ]
+  // The strips its sounds and lines go through and its changes act on.
+  const used = new Set<string>()
+  for (const placed of [...sounds, ...lines]) {
+    if ("voice" in placed) used.add(targetKey(voiceTarget(placed.voice)))
+    if (placed.group !== undefined) used.add(targetKey(groupTarget(placed.group)))
+  }
+  for (const change of changes) used.add(targetKey(change.target))
+  const strips = [...recorder.strips].flatMap(([key, strip]) => (used.has(key) ? [strip] : []))
   const timing: Timing = {
     end,
     shots: shots.map(({ key, view, start, end, value, enter, length }) => {
@@ -1317,12 +1422,92 @@ const settle = Effect.fnUntraced(function* (recorder: Recorder) {
     overlays,
     sounds,
     lines,
+    nests,
     tempo: recorder.tempo,
-    fades: recorder.fades,
+    changes,
     problems,
+    ...(strips.length === 0 ? {} : { strips }),
+    listenings: [...recorder.listenings.values()],
   }
   return timing
 })
+
+/**
+ * The changes to a group or a voice that nothing of their own timing goes through while they last,
+ * their release included: a sound or a line said in a nest goes through the nest's strips, not the
+ * film's. A change that already lasts no time is left to that warning. What rings on, through a
+ * reverb or an echo of its own, of its voice's, of its group's or inserted on either, may still be
+ * heard after it ends, so it goes through every change from its start on.
+ */
+// What a cut listens to of a voice none of its own lines say, and whether a nest it places, at any
+// depth, says them.
+const silentListenings = (recorder: Recorder) => {
+  const said = new Set(recorder.lines.map(({ voice }) => voice))
+  const inNests = new Set<string>()
+  const met = new Set<string>()
+  const walk = (names: ReadonlyArray<string>) => {
+    for (const name of names) {
+      if (met.has(name)) continue
+      met.add(name)
+      const nest = recorder.film.nests.get(name)
+      if (nest === undefined) continue
+      for (const line of nest.timing.lines) inNests.add(line.voice)
+      walk(nest.timing.nests.map((placed) => placed.nest))
+    }
+  }
+  walk(recorder.placements.map((placed) => placed.nest))
+  return [...recorder.listenings.values()].flatMap((listened) =>
+    listened.of._tag === "Voice" && !said.has(listened.of.voice)
+      ? [
+          {
+            _tag: "ListensToNoLine" as const,
+            id: listened.id,
+            voice: listened.of.voice,
+            inNest: inNests.has(listened.of.voice),
+            at: Moment.zero,
+          },
+        ]
+      : [],
+  )
+}
+
+const unheardChanges = (
+  changes: ReadonlyArray<Change>,
+  sounds: ReadonlyArray<Placed>,
+  lines: ReadonlyArray<Spoken>,
+  stripOf: (target: Target) => Strip | undefined,
+): ReadonlyArray<Change> => {
+  const rings = (filters: ReadonlyArray<Filter>) =>
+    filters.some((filter) => filter._tag === "Reverb" || filter._tag === "Echo")
+  const ringsOn = (target: Target) =>
+    rings(stripOf(target)?.filters ?? []) ||
+    changes.some(
+      (change) => change._tag === "Insert" && targetKey(change.target) === targetKey(target) && rings(change.filters),
+    )
+  const own = [...sounds, ...lines].flatMap((placed) => {
+    const path = [
+      ...("voice" in placed ? [voiceTarget(placed.voice)] : []),
+      ...(placed.group === undefined ? [] : [groupTarget(placed.group)]),
+    ]
+    return [
+      { placed, heardTo: rings(placed.filters) || path.some(ringsOn) ? undefined : (placed.ringsTo ?? placed.end) },
+    ]
+  })
+  return changes.filter((change) => {
+    const { target } = change
+    if (typeof target === "string" || !Moment.isGreaterThan(change.end, change.start)) return false
+    const until = change._tag === "Insert" ? change.end : Moment.add(change.end, change.release.over)
+    return !own.some(({ placed, heardTo }) => {
+      const through =
+        target._tag === "Group" ? placed.group === target.name : "voice" in placed && placed.voice === target.voice
+      return (
+        through &&
+        Moment.isLessThan(placed.start, until) &&
+        (heardTo === undefined || Moment.isGreaterThan(heardTo, change.start))
+      )
+    })
+  })
+}
 
 // Past a moment by more than a microsecond: a beat or bar line is at its nearest flick, and a length
 // in bars lands within a flick of it, so a program that ends on the line is on time.
@@ -1426,6 +1611,11 @@ const isNestName = Schema.is(Scene.AssetId)
  * - **Its name** is required: tools print it and errors name it, never code, which passes the value.
  *   It's a valid asset id, `^[\w-]+$`, and no video, sound or other nest of the film has it.
  * - **Its size** is required, as a film's is: its shots' views read it in `Video.Size`.
+ * - **Its sound** is mixed once, alone, in its own time, as a film's is: its groups, voices, fades
+ *   and master's inserts are its own. Each placement plays that mix, a stem for each role, as a clip
+ *   of footage plays a video's sound: from its in point, at its rate, through its own gain, pan,
+ *   fades and filters, each stem out as its role, under the film's changes to that role and ducked
+ *   with it. Its captions are the film's where a placement plays its lines.
  * - **Its value**: what the program returns, in the nest's own time. A moment of it, a shot's start
  *   it marked, is turned into the film's by the placement that plays it: `placed.at(nest.value.mark)`.
  * - **Its keys**: shot keys are the nest's own, so one program can be nested twice.
@@ -1436,9 +1626,7 @@ const isNestName = Schema.is(Scene.AssetId)
  *
  * const Card = Video.view({
  *   name: "Card",
- *   reads: { size: Video.Size },
- *   view: (h) =>
- *     h.rect.geometry({ x: 0, y: 0, width: h.reads.size.width, height: h.reads.size.height }).style({ fill: "#222" }),
+ *   view: (h) => h.group.style({ fill: "#222" }),
  * })
  *
  * // One edit in two halves of the frame, the right one at half speed and silent.
@@ -1447,10 +1635,12 @@ const isNestName = Schema.is(Scene.AssetId)
  *   props: Schema.Struct({ left: Footage.Clip, right: Footage.Clip }),
  *   reads: { time: Video.Time },
  *   view: (h, { left, right }) =>
- *     h.group(
- *       h.video.clip(left, h.reads.time).geometry({ x: 0, y: 0, width: 960, height: 1080 }),
- *       h.video.clip(right, h.reads.time).geometry({ x: 960, y: 0, width: 960, height: 1080 }),
- *     ),
+ *     h.group
+ *       .row()
+ *       .children(
+ *         h.video.clip(left, h.reads.time).geometry({ width: "fill", height: "fill" }),
+ *         h.video.clip(right, h.reads.time).geometry({ width: "fill", height: "fill" }),
+ *       ),
  * })
  *
  * export const timeline = Effect.gen(function* () {
@@ -1526,7 +1716,7 @@ export const nest = <A, E, R>(
       },
     )
     // A nest timed from a guess makes the cut that laid it out guessed too, whatever it ends in.
-    if (recorder.guessedInNests || recorder.lines.some(({ take }) => recorder.requests.has(take))) {
+    if (recorder.guessedInNests || recorder.lines.some(({ take }) => recorder.film.requests.has(take))) {
       parent.guessedInNests = true
     }
     const refused = (reason: LayoutError["reason"]) => Effect.fail(new NestError({ nest: name, reason }))
@@ -1550,19 +1740,7 @@ export const nest = <A, E, R>(
     // What the program failed with is the film's to handle, as a shot's is.
     const value = yield* outcome.exit
     const timing = yield* settle(recorder).pipe(Effect.mapError(({ reason }) => new NestError({ nest: name, reason })))
-    registerNest(parent, {
-      name,
-      at,
-      size,
-      timing,
-      drawers: recorder.drawers,
-      overlayDrawers: recorder.overlayDrawers,
-      placements: recorder.placements,
-    })
-    // What it found likely wrong is the film's to report, named by the nest, or by a nest inside it.
-    for (const problem of timing.problems) {
-      parent.nestProblems.push(problem._tag === "InNest" ? problem : { _tag: "InNest", nest: name, problem })
-    }
+    registerNest(parent, { name, at, size, timing, drawers: recorder.drawers, overlayDrawers: recorder.overlayDrawers })
     const made: Nest<A> = {
       [NestTypeId]: NestTypeId,
       name,
@@ -1575,31 +1753,37 @@ export const nest = <A, E, R>(
 
 const isSide = (side: number) => Number.isSafeInteger(side) && side > 0
 
-// How deep nests are drawn inside each other: one past it can only be drawn inside itself.
-const maxNesting = 32
+// What a node of a frame says about where it goes and what it does, kept when a nest's video is
+// drawn as the nest's frame in its place.
+const placedKeys = ["key", ...Struct.keys(Scene.Geometry.fields), ...Struct.keys(Scene.Effects.fields)] as const
 
-// A nest's frame in the box a placement gives it: clipped to its canvas, scaled as the placement's
-// fit says, `contain` when it says none, as a video's is, and clipped to the box.
-const placement = (video: Scene.Video, size: Scene.Viewport, root: Scene.Group): Scene.Group => {
-  const across = video.width / size.width
-  const down = video.height / size.height
+// A nest's frame in the box layout gave its video: a group that goes where the video went, as big
+// along each axis it gave no size as layout made it, holding the nest's frame clipped to its canvas,
+// scaled as the video's fit says, `contain` when it says none, and clipped to the box.
+const placement = (video: Scene.Video, box: Laying.Box, size: Scene.Viewport, root: Scene.Group): Scene.Group => {
+  const kept = Struct.pick(video, placedKeys)
+  const across = box.width / size.width
+  const down = box.height / size.height
   const fit = video.fit ?? "contain"
   const scale = fit === "cover" ? Math.max(across, down) : Math.min(across, down)
   const scaleX = fit === "fill" ? across : scale
   const scaleY = fit === "fill" ? down : scale
-  const left = video.x + (video.width - size.width * scaleX) / 2
-  const top = video.y + (video.height - size.height * scaleY) / 2
+  // The nested picture, cut to its own frame and fitted into the box: a matrix moves what's drawn,
+  // and its clip is in the picture's own pixels.
+  const canvas = whole(size, {
+    at: { x: 0, y: 0 },
+    transform: {
+      matrix: [scaleX, 0, 0, scaleY, (box.width - size.width * scaleX) / 2, (box.height - size.height * scaleY) / 2],
+    },
+    clip: "box",
+    children: [root],
+  })
   return {
+    ...kept,
     _tag: "Group",
-    clip: { x: video.x, y: video.y, width: video.width, height: video.height },
-    ...(video.opacity === undefined ? {} : { opacity: video.opacity }),
-    children: [
-      {
-        _tag: "Group",
-        transform: { matrix: [scaleX, 0, 0, scaleY, left, top] },
-        children: [{ _tag: "Group", clip: { x: 0, y: 0, width: size.width, height: size.height }, children: [root] }],
-      },
-    ],
+    width: video.width ?? box.width,
+    height: video.height ?? box.height,
+    children: [{ _tag: "Group", clip: "box", width: "fill", height: "fill", children: [canvas] }],
   }
 }
 
@@ -1668,8 +1852,8 @@ export type Needs<R> = Exclude<Exclude<Exclude<R, Assets.Assets>, Scope.Scope>, 
  *   reads: { time: Video.Time },
  *   view: (h, { text }) =>
  *     h.label
- *       .geometry({ x: 960, y: 540 })
- *       .style({ fontSize: 96, fill: "#FFFFFF", anchor: "middle", opacity: Animation.progress(h.reads.time.frame, 0, 12) })
+ *       .geometry({ align: "center" })
+ *       .style({ fontSize: 96, fill: "#FFFFFF", opacity: Animation.progress(h.reads.time.frame, 0, 12) })
  *       .children(text),
  * })
  *
@@ -1679,7 +1863,9 @@ export type Needs<R> = Exclude<Exclude<Exclude<R, Assets.Assets>, Scope.Scope>, 
  *   reads: { time: Video.Time },
  *   view: (h, { drop, land }) => {
  *     const fall = Moment.progress(h.reads.time.at, { from: drop, to: land })
- *     return h.ellipse.geometry({ cx: 960, cy: 100 + 800 * fall * fall, rx: 60, ry: 60 }).style({ fill: "#FFFFFF" })
+ *     return h.ellipse
+ *       .geometry({ at: { x: "50%", y: 100 + 800 * fall * fall }, anchor: "center", width: 120, height: 120 })
+ *       .style({ fill: "#FFFFFF" })
  *   },
  * })
  *
@@ -1781,7 +1967,8 @@ export function composition<Props, E, R, Sources extends Pixels.Any, C>(
  *   name: "Title",
  *   props: Schema.Struct({ text: Schema.String }),
  *   reads: { time: Video.Time },
- *   view: (h, { text }) => h.label.geometry({ x: 0, y: 40 }).children(`${text} ${h.reads.time.frame}`),
+ *   view: (h, { text }) =>
+ *     h.label.children(`${text} ${h.reads.time.frame}`),
  * })
  *
  * const film = Film.composition({
@@ -1884,7 +2071,7 @@ const withFootage = Effect.fnUntraced(function* (layout: Layout, footage: Readon
   // What the film hears, and what each nest does alone.
   const heard = new Set(
     [layout.timing, ...[...layout.nests.values()].map(({ timing }) => timing)].flatMap(({ sounds }) =>
-      sounds.filter(({ gain }) => gain > 0).map(({ sound }) => sound),
+      sounds.filter((placed) => !unheard(placed)).map(({ sound }) => sound),
     ),
   )
   const sounds = new Map(layout.sounds)
@@ -1914,17 +2101,22 @@ const prepare = Effect.fnUntraced(function* <E, R, Sources extends Pixels.Any, C
     overlayDrawers,
     footage,
     nests,
-    placements,
-  } = yield* run(timeline.pipe(Effect.provideService(Assets.Assets, assets)))
+  } = yield* run(timeline.pipe(Effect.provideService(Assets.Assets, assets))).pipe(
+    Effect.withSpan(Measure.preparing.timeline),
+  )
   // A nest is drawn where a picture names it, so no video the film declares may have its name.
   for (const { id } of assets.videos.values()) {
     if (nests.has(id)) return yield* fail(new DuplicateNameError({ kind: "nest", named: id }))
   }
-  const laidOut = yield* withFootage(timed, footage)
+  const laidOut = yield* withFootage(timed, footage).pipe(Effect.withSpan(Measure.preparing.footage))
   const { timing } = laidOut
   const video: Composition.Spec = Object.freeze({ ...format, durationInFrames: framesBefore(timing.end, fps) })
-  // Every nest's cut, by name, for `Cut.nested`: in the film's cut and in each nest's.
-  const nestCuts = Cut.fromLayout(laidOut, fps).nests
+  // Every nest's cut, by name, for `Cut.nested`: in the film's cut and in each nest's; and what the
+  // film and each nest heard of what they listened to.
+  const laidCut = yield* Effect.sync(() => Cut.fromLayout(laidOut, fps)).pipe(
+    Effect.withSpan(Measure.preparing.listening),
+  )
+  const nestCuts = laidCut.nests
   // A cut's picture, the film's or a nest's: its shots on the frames they're on, through their
   // transitions, and the overlays on at each frame over them, drawn at its size.
   const pictureOf = Effect.fnUntraced(function* (
@@ -1933,8 +2125,13 @@ const prepare = Effect.fnUntraced(function* <E, R, Sources extends Pixels.Any, C
     overlayDrawers: ReadonlyMap<string, Drawer>,
     viewport: Scene.Viewport,
     durationInFrames: number,
+    heard: Cut.Shape["heard"],
   ) {
-    const cut: Cut.Shape = { ...Cut.fromTiming(timing, fps), nests: nestCuts }
+    const cut: Cut.Shape = {
+      ...Cut.fromTiming(timing, fps),
+      nests: nestCuts,
+      ...(heard === undefined || Object.keys(heard).length === 0 ? {} : { heard }),
+    }
     const ordered = [...timing.shots].sort((a, b) => Moment.Order(a.start, b.start))
     // A shot is on screen from the frame its start falls in, so a cut shows on the frame it happens in,
     // and what starts with the shot is heard in that frame; the last shot runs to the film's last frame.
@@ -2033,7 +2230,7 @@ const prepare = Effect.fnUntraced(function* <E, R, Sources extends Pixels.Any, C
       const group = Scene.Frame({
         width: viewport.width,
         height: viewport.height,
-        root: Scene.Group({ children: [picture.root, ...drawn.map(({ root }) => root)] }),
+        root: whole(viewport, { children: [picture.root, ...drawn.map(({ root }) => root)] }),
       })
       // Built only from checked frames.
       return Decoded.has(picture) && drawn.every(Decoded.has) ? Decoded.mark(group) : group
@@ -2102,7 +2299,7 @@ const prepare = Effect.fnUntraced(function* <E, R, Sources extends Pixels.Any, C
 
     return { cut, ordered, shots, entrances, overlays, drawShot, withOverlays }
   })
-  const film = yield* pictureOf(timing, drawers, overlayDrawers, format, video.durationInFrames)
+  const film = yield* pictureOf(timing, drawers, overlayDrawers, format, video.durationInFrames, laidCut.heard)
   const { cut, overlays } = film
 
   // Each nest's picture, at its own size, from its own zero.
@@ -2114,26 +2311,45 @@ const prepare = Effect.fnUntraced(function* <E, R, Sources extends Pixels.Any, C
   >()
   for (const [name, laid] of nests) {
     const frames = Math.max(1, framesBefore(laid.timing.end, fps))
-    const picture = yield* pictureOf(laid.timing, laid.drawers, laid.overlayDrawers, laid.size, frames)
+    const picture = yield* pictureOf(
+      laid.timing,
+      laid.drawers,
+      laid.overlayDrawers,
+      laid.size,
+      frames,
+      nestCuts[name]?.heard,
+    )
     nestPictures.set(name, { size: laid.size, end: laid.timing.end, frames, picture })
   }
   // A frame with each placement of a nest drawn in: the nest's frame its time falls in, as a video's
   // is, held before its first and past its last, clipped to its canvas, then fitted into its box and
   // clipped to it. A nest's frame may place nests of its own, drawn in the same way.
+  // The natural sizes layout sizes pictures by: the declared images' and videos', and each nest's.
+  const sizes: Laying.Sizes = new Map([
+    ...Laying.sizesOf(assets),
+    ...[...nests].map(([name, laid]) => [name, laid.size] as const),
+  ])
   const withNests = (picture: Scene.Frame): Effect.Effect<Scene.Frame, PictureError> => {
     if (nestPictures.size === 0) return Effect.succeed(picture)
     let checked = Decoded.has(picture)
-    const node = (given: Scene.Node, depth: number): Effect.Effect<Scene.Node, PictureError> => {
+    // Where each video goes is layout's to say: each frame laid out once, a placement's box in it is
+    // the nest's, and a nest's own frame says where the nests it places go.
+    const boxesOf = (frame: Scene.Frame) => Laying.lay(frame, assets.fonts, sizes).boxes
+    const node = (
+      given: Scene.Node,
+      depth: number,
+      boxes: Laying.Laid["boxes"],
+    ): Effect.Effect<Scene.Node, PictureError> => {
       switch (given._tag) {
         case "Group":
-          return group(given, depth)
+          return group(given, depth, boxes)
         case "Pixels":
           return given.inputs === undefined
             ? Effect.succeed(given)
             : Effect.map(
                 Effect.forEach(given.inputs, (input) =>
                   Effect.map(
-                    Effect.forEach(input.children, (child) => node(child, depth)),
+                    Effect.forEach(input.children, (child) => node(child, depth, boxes)),
                     (children) => ({ ...input, children }),
                   ),
                 ),
@@ -2142,30 +2358,42 @@ const prepare = Effect.fnUntraced(function* <E, R, Sources extends Pixels.Any, C
         case "Video": {
           const nested = nestPictures.get(given.asset)
           if (nested === undefined) return Effect.succeed(given)
-          if (depth >= maxNesting) return Effect.die(`The nest "${given.asset}" is drawn inside itself`)
+          if (depth >= Nests.maxNesting) return Effect.die(`The nest "${given.asset}" is drawn inside itself`)
           const index = nestFrame(given.time, fps, nested.end)
           return nested.picture.withOverlays(Composition.FrameIndex.make(index)).pipe(
             Effect.flatMap((drawn) => {
               checked &&= Decoded.has(drawn)
-              return group(drawn.root, depth + 1)
+              return group(drawn.root, depth + 1, boxesOf(drawn))
             }),
             // The view that drew the video draws the nest in its place.
-            Effect.map((root) => DrawnBy.carry(given, placement(given, nested.size, root))),
+            Effect.map((root) =>
+              DrawnBy.carry(
+                given,
+                placement(given, boxes.get(given) ?? { x: 0, y: 0, ...nested.size }, nested.size, root),
+              ),
+            ),
           )
         }
         default:
           return Effect.succeed(given)
       }
     }
-    const group = (given: Scene.Group, depth: number): Effect.Effect<Scene.Group, PictureError> =>
+    const group = (
+      given: Scene.Group,
+      depth: number,
+      boxes: Laying.Laid["boxes"],
+    ): Effect.Effect<Scene.Group, PictureError> =>
       Effect.map(
         Effect.all({
-          children: Effect.forEach(given.children, (child) => node(child, depth)),
-          mask: given.mask === undefined ? Effect.undefined : Effect.forEach(given.mask, (child) => node(child, depth)),
+          children: Effect.forEach(given.children, (child) => node(child, depth, boxes)),
+          mask:
+            given.mask === undefined
+              ? Effect.undefined
+              : Effect.forEach(given.mask, (child) => node(child, depth, boxes)),
         }),
         ({ children, mask }) => DrawnBy.carry(given, { ...given, children, ...(mask === undefined ? {} : { mask }) }),
       )
-    return Effect.map(group(picture.root, 0), (root) => {
+    return Effect.map(group(picture.root, 0, boxesOf(picture)), (root) => {
       const drawn = Scene.Frame({ width: picture.width, height: picture.height, root })
       return checked ? Decoded.mark(drawn) : drawn
     })
@@ -2239,7 +2467,7 @@ const prepare = Effect.fnUntraced(function* <E, R, Sources extends Pixels.Any, C
   // A problem's warning, in a cut that ends at `end`, its moments on the film's frames `frameOf` gives,
   // and what runs past its end on `last`.
   const warningOf = (
-    problem: Exclude<Problem, { readonly _tag: "InNest" }>,
+    problem: Problem,
     end: Moment.Moment,
     frameOf: (moment: Moment.Moment) => Composition.FrameIndex,
     last: Composition.FrameIndex,
@@ -2269,6 +2497,26 @@ const prepare = Effect.fnUntraced(function* <E, R, Sources extends Pixels.Any, C
         frame: frameOf(problem.at),
         message: `The shot "${problem.key}" changes the tempo inside it, at ${secondsAt(problem.at)}, but its length was worked out before, at the tempo then: set the tempo before the shot, then give it { length: yield* Tempo.bars(n) }`,
       }),
+      ChangeChangesNothing: (problem) => ({
+        frame: frameOf(problem.at),
+        message: `${problem.change === "Fade" ? "Mix.fade" : problem.change === "Pan" ? "Mix.pan" : "Mix.insert"} on ${describeTarget(problem.target)} at ${secondsAt(problem.at)} changes nothing: ${
+          problem.because === "lastsNoTime"
+            ? "it lasts no time, as around an effect that takes none. Wrap it around the effect it's for, or end its Scope later"
+            : problem.because === "noFilter"
+              ? "it puts no filter. Give it the filters it's for, or leave it out"
+              : problem.because === "nothingGoesThrough"
+                ? "nothing goes through it while it lasts. Play what it's for through it while it lasts; a line or a sound in a Film.nest goes through the nest's own, so change it inside the nest"
+                : "it sets the value already in force. Give it another, or leave it out"
+        }`,
+      }),
+      ListensToNoLine: (problem) => ({
+        frame: frameOf(problem.at),
+        message: `Mix.listen of the voice ${problem.voice} hears nothing: ${
+          problem.inNest
+            ? 'its lines are said in a Film.nest, whose mix the film hears as the clip Footage.play gave. Listen to that clip, or to "dialogue", or listen to the voice inside the nest'
+            : "it says no line here. Listen to a voice that speaks, or leave it out"
+        }`,
+      }),
       NestNeverPlaced: (problem) => ({
         frame: frameOf(problem.at),
         message: `The nest "${problem.nest}" is laid out but placed nowhere: no frame shows it and nothing of it is heard. Play it with Footage.play, or leave it out`,
@@ -2278,68 +2526,47 @@ const prepare = Effect.fnUntraced(function* <E, R, Sources extends Pixels.Any, C
         message: `${new InvalidValueError(refused).message}. The timeline caught it and played on without it: give it a value a film keeps, or catch only what you mean to`,
       }),
     })
-  // Where a nest's moment plays in a cut whose own placements are `placed`: through its first
-  // placement there, or through one inside a nest the cut plays, nest by nest. None when the cut
-  // doesn't play it.
-  const momentIn = (
-    placed: ReadonlyArray<NestPlacement>,
-    name: string,
-    moment: Moment.Moment,
-    depth = 0,
-  ): Moment.Moment | undefined => {
-    const through = (placement: NestPlacement) =>
-      Moment.fromFlicksUnsafe(
-        Math.round(
-          Math.max(
-            0,
-            placement.start.flicks + (moment.flicks - placement.from * Moment.flicksPerSecond) / placement.rate,
-          ),
-        ),
-      )
-    const own = placed.find(({ nest }) => nest === name)
-    if (own !== undefined) return through(own)
-    if (depth >= maxNesting) return undefined
-    for (const [outer, laid] of nests) {
-      const inner = laid.placements.find(({ nest }) => nest === name)
-      const found = inner === undefined ? undefined : momentIn(placed, outer, through(inner), depth + 1)
-      if (found !== undefined) return found
-    }
-    return undefined
-  }
-  // What a cut's layout found likely wrong, the film's or a nest's, on its own frames: a nest's
-  // problems on the frame the cut plays it on, its first when it doesn't; and its overlays no frame shows.
-  const warningsOf = (cut: {
-    readonly timing: Timing
-    readonly durationInFrames: number
-    readonly overlays: Picture["overlays"]
-    readonly placements: ReadonlyArray<NestPlacement>
-  }) => {
+  // What one cut's layout found likely wrong, at its own moments, on the frames `frameOf` gives them,
+  // what runs past its end on `last`; and its overlays no frame shows.
+  const ownWarnings = (
+    timing: Timing,
+    overlays: Picture["overlays"],
+    frameOf: (moment: Moment.Moment) => Composition.FrameIndex,
+    last: Composition.FrameIndex,
+  ) => [
+    ...timing.problems.map((problem) => warningOf(problem, timing.end, frameOf, last)),
+    // An overlay on for some time, but within a frame: no frame shows it.
+    ...overlays
+      .filter(({ overlay, first, last }) => first === last && Moment.isLessThan(overlay.start, overlay.end))
+      .map(({ overlay }) => ({ frame: frameOf(overlay.start), message: neverSeen(overlay.key, overlay.start) })),
+  ]
+  // What a cut, the film's or a nest's, found likely wrong, on its own frames, and what each nest it
+  // places at any depth found, in the nest's own time, on the frame its first placement plays it on.
+  // The film's also tells what a nest it never plays found, on its first frame.
+  const warningsOf = (
+    cut: { readonly timing: Timing; readonly durationInFrames: number; readonly overlays: Picture["overlays"] },
+    unplayed: boolean,
+  ) => {
     const last = Composition.FrameIndex.make(Math.max(0, cut.durationInFrames - 1))
     const frameOf = (moment: Moment.Moment) =>
       Composition.FrameIndex.make(Math.min(last, Math.max(0, Moment.toFrame(moment, fps))))
-    const found = cut.timing.problems.map((problem) => {
-      if (problem._tag !== "InNest") return warningOf(problem, cut.timing.end, frameOf, last)
-      const nestEnd = nests.get(problem.nest)?.timing.end ?? cut.timing.end
-      const inNest = (moment: Moment.Moment) => {
-        const at = momentIn(cut.placements, problem.nest, moment)
-        return at === undefined ? Composition.FrameIndex.make(0) : frameOf(at)
-      }
-      const warning = warningOf(problem.problem, nestEnd, inNest, inNest(nestEnd))
-      return { frame: warning.frame, message: `In the nest "${problem.nest}", in its own time: ${warning.message}` }
+    const played = Nests.firstPlayed(cut.timing, nests)
+    const first = Composition.FrameIndex.make(0)
+    const named = unplayed ? [...nests.keys()] : [...played.keys()]
+    const inNests = named.flatMap((name) => {
+      const laid = nests.get(name)
+      const picture = nestPictures.get(name)
+      if (laid === undefined || picture === undefined) return []
+      const toFilm = played.get(name)
+      const inNest = (moment: Moment.Moment) => (toFilm === undefined ? first : frameOf(toFilm(moment)))
+      return ownWarnings(laid.timing, picture.picture.overlays, inNest, inNest(laid.timing.end)).map((warning) => ({
+        frame: warning.frame,
+        message: `In the nest "${name}", in its own time: ${warning.message}`,
+      }))
     })
-    // An overlay on for some time, but within a frame: no frame shows it.
-    const withinAFrame = cut.overlays.filter(
-      ({ overlay, first, last }) => first === last && Moment.isLessThan(overlay.start, overlay.end),
-    )
-    return [
-      ...found,
-      ...withinAFrame.map(({ overlay }) => ({
-        frame: frameOf(overlay.start),
-        message: neverSeen(overlay.key, overlay.start),
-      })),
-    ]
+    return [...ownWarnings(cut.timing, cut.overlays, frameOf, last), ...inNests]
   }
-  const warnings = warningsOf({ timing, durationInFrames: video.durationInFrames, overlays, placements })
+  const warnings = warningsOf({ timing, durationInFrames: video.durationInFrames, overlays }, true)
   // Each line with a caption, from the frame it's heard on, while it's heard and a little after: from
   // the timeline's lines, so neither burning them in nor exporting them waits for the mix.
   const linger = options.captions?.linger
@@ -2371,7 +2598,7 @@ const prepare = Effect.fnUntraced(function* <E, R, Sources extends Pixels.Any, C
       Scene.Frame({
         width: video.width,
         height: video.height,
-        root: Scene.Group({ children: [picture.root, overlay.root] }),
+        root: whole(video, { children: [picture.root, overlay.root] }),
       }),
     )
   })
@@ -2388,6 +2615,17 @@ const prepare = Effect.fnUntraced(function* <E, R, Sources extends Pixels.Any, C
       height: nested.size.height,
       durationInFrames: nested.frames,
     })
+    // The film's names and sounds, with the nest's timing and only the nests it places, at any depth.
+    const nestLayout: Layout = {
+      ...laidOut,
+      timing: laid.timing,
+      nests: new Map(
+        Nests.reachableFrom(laid.timing, laidOut.nests).flatMap((inner) => {
+          const found = laidOut.nests.get(inner)
+          return found === undefined ? [] : [[inner, found] as const]
+        }),
+      ),
+    }
     nestCompositions.set(name, {
       video: nestVideo,
       assets,
@@ -2400,14 +2638,12 @@ const prepare = Effect.fnUntraced(function* <E, R, Sources extends Pixels.Any, C
             )
           : Effect.flatMap(nested.picture.withOverlays(frame), withNests),
       scenes: scenesOf(nested.picture),
-      layout: { ...laidOut, timing: laid.timing },
-      captions: captionsOf({ ...laidOut, timing: laid.timing }, fps, nested.frames, lingerFrames),
-      warnings: warningsOf({
-        timing: laid.timing,
-        durationInFrames: nested.frames,
-        overlays: nested.picture.overlays,
-        placements: laid.placements,
-      }),
+      layout: nestLayout,
+      captions: captionsOf(nestLayout, fps, nested.frames, lingerFrames),
+      warnings: warningsOf(
+        { timing: laid.timing, durationInFrames: nested.frames, overlays: nested.picture.overlays },
+        false,
+      ),
       [Internal.StillId]: stillOf(nested.picture),
       [Internal.UnnestedId]: nested.picture.withOverlays,
     })

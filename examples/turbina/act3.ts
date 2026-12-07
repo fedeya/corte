@@ -1,7 +1,7 @@
 import { Animation, Cut, Moment, type Space, Video } from "corte"
 import { Schema } from "effect"
 import { landscape, missing } from "./act1.ts"
-import { beatNow, cream, filmTime, frameBox, ink, magenta, PampaView, pulse, Vignette } from "./look.ts"
+import { beatNow, cream, filmTime, full, ink, magenta, PampaView, pulse, Vignette } from "./look.ts"
 import { Said } from "./script.ts"
 import { Skin, type Eyes } from "./skin.ts"
 import { air, cow, dusk, type Entry, heading, type Mesh, type Vec3 } from "./world.ts"
@@ -126,7 +126,7 @@ export const Bajon = Video.view({
     return h.group(
       PampaView(h, world, [Skin(h, { frame, eyes })]),
       Vignette(h, 0.5),
-      h.rect.geometry(frameBox).style({ fill: "#FFFFFF", opacity: 1 - Animation.progress(frame, 0, 40, "easeOut") }),
+      h.rect.style({ fill: "#FFFFFF", opacity: 1 - Animation.progress(frame, 0, 40, "easeOut") }).geometry(full),
     )
   },
 })
@@ -167,7 +167,7 @@ const FinOutro = (h: Video.H, frame: number, lunged: number) => {
       ],
     }),
     {
-      bloom: { strength: 0.6, threshold: 0.95, radius: 24 },
+      bloom: { strength: 0.6, threshold: 0.89, radius: 24 },
       lights: [{ kind: "point", position: [3.4, 1.6, 0.2], color: "#FFB88A", intensity: 1.6, range: 8 }],
     },
   )
@@ -181,48 +181,42 @@ const TitleCard = (h: Video.H, now: Video.Now, cut: Cut.Shape, age: number) => {
   const pop = Animation.spring({ frame: age, fps: now.fps, damping: 8 })
   const glow = `hsl(${filmTime(now) * 180} 100% 60%)`
   const letters = "TURBINA".split("")
-  return h.group(
-    h.rect.geometry(frameBox).style({ fill: ink }),
+  return h.group.style({ fill: ink }).children(
     h.group
-      .translateBy({ x: 960, y: 520 })
-      .transform({ scale: Math.max(0.001, pop * (1 + 0.04 * kick)) })
+      .geometry({ align: "center" })
+      .column({ align: "center", gap: 0, padding: { top: 32 } })
       .children(
+        // The name pops in on a spring and kicks on the beat, over its own glow.
         h.group
-          .blur(18)
-          .opacity(0.85)
+          .style({ transform: { scale: Math.max(0.001, pop * (1 + 0.04 * kick)) } })
           .children(
+            h.group
+              .style({ blur: 18, opacity: 0.85 })
+              .children(h.label.style({ fontSize: 250, fill: glow, font: Monoton }).children("TURBINA")),
             h.label
-              .geometry({ x: 0, y: 70 })
-              .style({ fontSize: 250, fill: glow, anchor: "middle", font: Monoton })
-              .children("TURBINA"),
+              .style({ fontSize: 250, fill: cream, font: Monoton })
+              .children(
+                ...letters.map((letter, index) =>
+                  h.span.style({ fill: beat.index % letters.length === index ? magenta : cream }).children(letter),
+                ),
+              ),
           ),
-        h.label
-          .geometry({ x: 0, y: 70 })
-          .style({ fontSize: 250, fill: cream, anchor: "middle", font: Monoton })
+        h.group
+          .column({ align: "center", gap: 20 })
+          .style({ opacity: Animation.progress(age, 14, 18, "easeOut") })
           .children(
-            ...letters.map((letter, index) =>
-              h.span.style({ fill: beat.index % letters.length === index ? magenta : cream }).children(letter),
-            ),
+            h.label.style({ fontSize: 40, fill: "#E9DCC8", font: CrimsonItalic }).children("a nature documentary"),
+            h.label
+              .style({ fontSize: 30, fill: "#B8AAC8", font: Mono, letterSpacing: 4 })
+              .children("every frame drawn in TypeScript with corte"),
           ),
       ),
     h.group
-      .opacity(Animation.progress(age, 14, 18, "easeOut"))
+      .overlap({ padding: { bottom: 44 }, align: { x: "center", y: "end" } })
+      .style({ opacity: 0.75 * Animation.progress(age, 30, 18, "easeOut") })
       .children(
         h.label
-          .geometry({ x: 960, y: 700 })
-          .style({ fontSize: 40, fill: "#E9DCC8", anchor: "middle", font: CrimsonItalic })
-          .children("a nature documentary"),
-        h.label
-          .geometry({ x: 960, y: 770 })
-          .style({ fontSize: 30, fill: "#B8AAC8", anchor: "middle", font: Mono, letterSpacing: 4 })
-          .children("every frame drawn in TypeScript with corte"),
-      ),
-    h.group
-      .opacity(0.75 * Animation.progress(age, 30, 18, "easeOut"))
-      .children(
-        h.label
-          .geometry({ x: 960, y: 1004 })
-          .style({ fontSize: 19, fill: "#8C809C", anchor: "middle", font: Inter, lineHeight: 1.45 })
+          .style({ fontSize: 19, fill: "#8C809C", font: Inter, lineHeight: 1.45, textAlign: "center" })
           .children(
             "Spot by Keenan Crane, public domain · Fox by PixelMannen (CC0), rigged and animated by tomkranis, glTF by AsoboStudio and scurest (CC BY 4.0)\nThe voices are machine-generated · Fonts under the SIL Open Font License",
           ),
@@ -239,7 +233,7 @@ export const Fin = Video.view({
     const now = h.reads.time
     const titled = Video.since(now, title)
     if (titled >= 0) return TitleCard(h, now, h.reads.cut, titled)
-    if (Video.since(now, bite) >= 0) return h.rect.geometry(frameBox).style({ fill: "#000000" })
+    if (Video.since(now, bite) >= 0) return h.rect.style({ fill: "#000000" }).geometry(full)
     return FinOutro(h, now.frame, Video.since(now, lunge))
   },
 })

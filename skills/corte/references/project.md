@@ -17,19 +17,20 @@ The structure every corte film so far has converged on, and what `templates/film
 ```text
 <film>/
   Film.ts        the default export: Film.composition, the assets, the timeline, the captions, the cast
-  timeline.ts    fps, size, the tempo map, the shot list (bars, tempo, board frame), the beats
+  timeline.ts    fps, size, the tempo map, the shot list (bars, tempo, key poses), the beats
   look.ts        palette, type keys and sizes, safe margins, pulse(), shared drawing
   script.ts      the voices and their cast, and each shot's script: its lines and sounds, and the marks it returns
   score.ts       the music: a file you may use, or one synthesized on the grid
   shots.ts       the shots, as views that take their marks as props (one file per act when it grows)
   soundtrack.ts  writes the mixed sound alone, for render.sh and the animatic
   render.sh      renders scenes in parallel and joins them, for long or heavy films
-  animatic.sh    one still per shot over the whole soundtrack: the timing, in seconds
+  animatic.sh    each shot's key poses, each held until the next, over the whole soundtrack: the timing and staging, in seconds
   assets/
     fonts/       TTF, OTF, WOFF or WOFF2 faces not on Google Fonts, each with its license (OFL.txt)
     images/ models/ video/
     CREDITS.md   where every asset came from, and its license
   plan/          the decisions behind the film, when the corte-director skill planned it
+  studio/        the directions, pilots and screening room the corte-director skill explored
 ```
 
 Keep one file per concern. When a film passes about 300 lines in a file, split shots by act
@@ -49,8 +50,9 @@ Keep one file per concern. When a film passes about 300 lines in a file, split s
    narrator is cast with a speech model: `bunx corte install speech kokoro` and
    `bun add onnxruntime-node phonemizer`. Without them the film fails with an `UnsaidError` that
    says what to install.
-4. Set the shot list, the tempo map and the lines from the script; run `./animatic.sh` for the
-   timing; then replace the placeholder shots and the score one shot at a time, checking each.
+4. Set the shot list, the tempo map and the lines from the script, and each shot's key `poses`;
+   run `./animatic.sh` for the timing and the staging; then replace the placeholder shots and
+   the score one shot at a time, checking each.
 
 ## One clock: the beat grid
 
@@ -132,7 +134,7 @@ that says its lines lasts as long as they do. Then:
   `landing.ts`), and, if you can start subagents, give each act to a builder that shares
   `look.ts`, `timeline.ts` and the motif, and works only in its act's files. You review every
   act's sheets and keep the joins.
-- **Iterate cheap**: `strip` with `--backend skia-cpu`, `resolution` below 1 on heavy pixel
+- **Iterate cheap**: `strip`, `resolution` below 1 on heavy pixel
   sources and 3D while you work, the animatic for timing, full renders only at the gates.
 - **Snapshot at each gate**: commit, or copy the film's folder, so a rejected change can be undone.
 
@@ -160,9 +162,9 @@ shot can call it and chain on what it returns.
 
 ## Rendering a long film
 
-`bunx corte render Film.ts --output out/film.mp4` renders frames in parallel, one per core. A film
-whose frames are costly to build in TypeScript (sources of pixels, 3D) renders faster in several
-processes, `--processes 4`, each its share of the frames, joined without encoding again.
+`bunx corte render Film.ts --output out/film.mp4` renders frames in parallel, one per core. A slow
+source of pixels given `draw` draws on every core on its own (`sourcesOnThreads` in `--json`). A film whose views are costly to build in
+TypeScript renders faster in several processes, `--processes 4`, each its share of the frames, joined without encoding again.
 
 The template's `render.sh` (`./render.sh out/film.mp4 4`) does the same scene by scene, several
 scenes at once, and keeps each scene, so after a change only the shots that changed render again;
@@ -171,6 +173,38 @@ picture. A scene is a shot's own frames, a transition's half included, and each 
 whichever way it's rendered, so the joined scenes are the film, transitions and all. `render.sh`
 runs `corte timeline` first, which lays the film out and says every line once, so the parallel
 renders don't all synthesize the same lines.
+
+## Rendering a revision
+
+After a note, `bunx corte render Film.ts --output out/film-v2.mp4 --incremental` draws and encodes only
+what the note changed. An `--incremental` render keeps in corte's cache the frames it draws and the
+stretches of movie it encodes. The next one keys every frame first. It joins each stretch whose
+frames are all the same as a kept one's, as it was encoded, and reads back the other frames it has.
+Only the rest is drawn and encoded. A frame is the same when what it's drawn from is: its scene as the
+renderer sees it, the bytes of the images it shows and of the fonts its text is set in, its size,
+its background and the renderer, never its frame number or its file name. So lowering the music,
+changing one shot's title or cutting a shot early leaves the other frames to the cache, a shot moved
+later included. A frame a transition blends draws again when either side changes. The sound is mixed
+again every time. A frame with a source of pixels, 3D or a video clip keeps what each gave it: it's
+reused only if each, asked again, gives the same, which costs a fraction of drawing the frame. A
+source must be a pure function of its params, as `Pixels.source` asks: one that isn't draws its
+frames again every time. A source that draws from inputs, such as a scene on a screen in 3D, draws
+its frames every time.
+
+The movie is cut into stretches of one to six seconds, at each shot's start and where its frames
+say, so a stretch an edit moves is found again; each starts on a keyframe of its own. The frames are
+the ones a clean render draws, encoded the same way, but the file isn't a plain render's byte for
+byte. A GIF, and each part of a render in `--processes`, reuse frames only.
+
+`incremental` in `--json` says how many frames were reused (`rasterizationsAvoided`): in stretches joined
+as they were kept (`segments.framesReused`) or read back (`hits`). It also says how many were drawn
+(`misses`), how many had a source or video that gave otherwise (`changed`), and how big the cache is.
+The cache keeps 8 GiB of frames and 2 GiB of stretches, those read longest ago dropped first. A first
+`--incremental` render costs about a tenth more than a plain one, writing for the next; so render with
+`--incremental` from the first render of a film you expect to revise. Cuadro, 86 seconds of 3D, video and
+grain, renders in 124 s, again unchanged in 9 s, and with one subtitle changed in 10 s. An unreadable
+entry is made again, never shown. When the result matters, render the final cut once without
+`--incremental`, or check approved frames with `corte snapshot check`.
 
 ## Credits
 

@@ -36,9 +36,10 @@ palette, faces and textures from them.
    boldness in one place (a sketch, an ad: one bold move, the rest quiet) or everywhere,
    escalating (a trip, a history told era by era, a spectacle: each section bolder than the last).
 3. Render one board with `corte frame` and look at it before drawing the rest. For anything
-   longer than a title card, run the look room (the corte-director skill's
-   `references/look-room.md`): two or three directions, each proven with two style frames, and
-   the user picks.
+   longer than a title card, the corte-director skill chooses the look in motion, on short
+   pilots of competing films (the corte-director skill's `references/directors.md`), and can
+   test open questions of a look in style frames first (the corte-director skill's
+   `references/look-room.md`).
 
 **A look per section.** When the story travels (eras, states of mind, worlds within worlds),
 design tokens per section, each its own palette, faces and texture, and keep one invariant
@@ -133,7 +134,7 @@ X's 512 MB: re-encode it smaller (`tools.md`, FFmpeg).
 **Variants.** A composition has one size, so each format is a composition of its own:
 
 - **Re-laid out** (best): shots that read the frame's size, `reads: { size: Video.Size }`, and lay
-  out from it in sized stacks rather than from literal pixels, and a second `Film-vertical.ts`
+  out from it in rows, columns and grids that fill the frame rather than from literal pixels, and a second `Film-vertical.ts`
   that sets 1080×1920 and moves what doesn't fit. Design for the main format first.
 - **Framed** (fast): the 16:9 picture in the middle of a 9:16 frame over a blurred, darkened copy
   of itself, with the shot's title above it and big captions below, all in the safe box.

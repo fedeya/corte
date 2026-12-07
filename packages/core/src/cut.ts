@@ -6,10 +6,14 @@ import * as Record from "effect/Record"
 import * as Schema from "effect/Schema"
 import type { Now } from "./effect-ui/shared.ts"
 import type { Layout, View } from "./film.ts"
+import * as Duration from "effect/Duration"
 import { frameEnd, framesBefore, onLine } from "./internal/frames.ts"
+import { heardOf } from "./internal/heard.ts"
+import * as Listening from "./internal/listening.ts"
 import { type Clip, nestFrame, timeAt } from "./internal/footage-clip.ts"
 import { placeOf } from "./internal/grid.ts"
 import { pickShot, Shot, TempoChange, type Timing } from "./internal/timeline.ts"
+import type { Listening as Listened } from "./mix.ts"
 import * as Moment from "./moment.ts"
 
 // The laid-out film as Effect UI shared state, for the parts of the picture that read across time:
@@ -17,8 +21,9 @@ import * as Moment from "./moment.ts"
 // root shares it; a view reads it with `reads: { cut: Cut.Cut }`.
 
 /**
- * A nest's cut, as `Film.nest` laid it out, in its own time: its end, its shots and its tempo's
- * changes. `Cut.nested` gives it, with the film's frame rate, where a placement plays it.
+ * A nest's cut, as `Film.nest` laid it out, in its own time: its end, its shots, its tempo's
+ * changes and what its own timeline listened to. `Cut.nested` gives it, with the film's frame rate,
+ * where a placement plays it.
  *
  * @category models
  */
@@ -26,13 +31,15 @@ export const NestCut = Schema.Struct({
   end: Moment.Moment,
   shots: Schema.Array(Shot),
   tempo: Schema.Array(TempoChange),
+  heard: Schema.optionalKey(Listening.HeardById),
 })
 export type NestCut = typeof NestCut.Type
 
 /**
  * The cut a view reads: the film's end, its frame rate, its shots laid out, its tempo's changes, for
- * `Cut.beat`, and the nests it lays out, by name, for `Cut.nested`: none when left out, as a cut built
- * by hand for a test usually has. A frame shows what happens in it, so `Cut.at` and `Cut.beat` read a
+ * `Cut.beat`, the nests it lays out, by name, for `Cut.nested`, and what it heard of what its
+ * timeline listened to, by `Mix.Listening`, for `Cut.level`, `Cut.spectrum`, `Cut.waveform` and
+ * `Cut.onset`: none when left out, as a cut built by hand for a test usually has. A frame shows what happens in it, so `Cut.at` and `Cut.beat` read a
  * moment by the frame it falls in. A nest's views read the nest's cut, in its own time, the film's
  * nests in it.
  *
@@ -44,6 +51,7 @@ export const Shape = Schema.Struct({
   shots: Schema.Array(Shot),
   tempo: Schema.Array(TempoChange),
   nests: Schema.optionalKey(Schema.Record(Schema.String, NestCut)),
+  heard: Schema.optionalKey(Listening.HeardById),
 })
 export type Shape = typeof Shape.Type
 
@@ -69,22 +77,30 @@ export const fromTiming = (timing: Timing, fps: Moment.FrameRate): Shape => ({
 
 /**
  * The cut a film's layout gives, drawn at `fps` frames a second, with the nests it lays out, by name,
- * for `Cut.nested`, always there, though none: the cut its views read, for a Story or a Scene of one.
+ * for `Cut.nested`, always there, though none, and what it and each nest heard of what their
+ * timelines listened to: the cut its views read, for a Story or a Scene of one. A layout made with
+ * `Film.layout` has no footage's sound, which `Film.composition` decodes once it's laid out.
  *
  * @category constructors
  */
 export const fromLayout = (
-  layout: Pick<Layout, "timing" | "nests">,
+  layout: Pick<Layout, "timing" | "nests" | "sounds" | "takes">,
   fps: Moment.FrameRate,
-): Shape & { readonly nests: { readonly [name: string]: NestCut } } => ({
-  ...fromTiming(layout.timing, fps),
-  nests: Object.fromEntries(
-    [...layout.nests].map(([name, { timing }]) => [
-      name,
-      { end: timing.end, shots: timing.shots, tempo: timing.tempo },
-    ]),
-  ),
-})
+): Shape & { readonly nests: { readonly [name: string]: NestCut } } => {
+  const { sounds, takes, nests } = layout
+  const heard = heardOf({ timing: layout.timing, sounds, takes, nests }, fps)
+  return {
+    ...fromTiming(layout.timing, fps),
+    nests: Object.fromEntries(
+      [...layout.nests].map(([name, { timing }]) => {
+        const own = heardOf({ timing, sounds, takes, nests }, fps)
+        const nest: NestCut = { end: timing.end, shots: timing.shots, tempo: timing.tempo, heard: own }
+        return [name, nest]
+      }),
+    ),
+    ...(Object.keys(heard).length === 0 ? {} : { heard }),
+  }
+}
 
 /**
  * A shot as the cut has it: its key, its view's name and its span. `start` and `end` are exact
@@ -165,7 +181,10 @@ export const at = (cut: Shape, moment: Moment.Moment): Option.Option<Placement> 
  * import { Option, Schema } from "effect"
  * import { Captions, Cut, Video } from "corte"
  *
- * const Night = Video.view({ name: "Night", view: (h) => h.rect.geometry({ x: 0, y: 0, width: 1920, height: 1080 }) })
+ * const Night = Video.view({
+ *   name: "Night",
+ *   view: (h) => h.group.style({ fill: "#0B0B1E" }),
+ * })
  *
  * // A caption that turns gold over the night shot.
  * export const Caption = Video.view({
@@ -174,10 +193,9 @@ export const at = (cut: Shape, moment: Moment.Moment): Option.Option<Placement> 
  *   reads: { time: Video.Time, cut: Cut.Cut },
  *   view: (h, { caption }) => {
  *     const night = Option.exists(Cut.at(h.reads.cut, h.reads.time.at), Cut.is(Night))
- *     return h.label
- *       .geometry({ x: 960, y: 1000 })
- *       .style({ fontSize: 44, fill: night ? "#FFD048" : "#FFFFFF", anchor: "middle" })
- *       .children(caption.text)
+ *     return h.group
+ *       .overlap({ padding: 64, align: { x: "center", y: "end" } })
+ *       .children(h.label.style({ fontSize: 44, fill: night ? "#FFD048" : "#FFFFFF" }).children(caption.text))
  *   },
  * })
  * ```
@@ -294,10 +312,12 @@ export interface Nested {
  *       Option.flatMap(Cut.nested(h.reads.cut, replay, h.reads.time), ({ cut, at }) => Cut.at(cut, at)),
  *       Cut.is(Goal),
  *     )
- *     return h.group(
- *       h.video.clip(replay, h.reads.time).geometry({ x: 0, y: 0, width: 1920, height: 1080 }),
- *       goal && h.label.geometry({ x: 960, y: 1000 }).style({ fontSize: 44, anchor: "middle" }).children("GOAL"),
- *     )
+ *     return h.group
+ *       .overlap({ padding: 64, align: { x: "center", y: "end" } })
+ *       .children(
+ *         h.video.clip(replay, h.reads.time).geometry({ width: "fill", height: "fill" }),
+ *         goal && h.label.style({ fontSize: 44 }).children("GOAL"),
+ *       )
  *   },
  * })
  * ```
@@ -317,7 +337,8 @@ export const nested: {
   const nest = found.value
   const frame = nestFrame(timeAt(clip, now), fps, nest.end)
   // The film's nests, the nest's own end, shots and tempo, on the frames `now` samples, as `at` is.
-  return Option.some({ cut: { ...cut, ...nest, fps }, at: Moment.fromFrameUnsafe(frame, fps) })
+  // What it heard is its own: the film's sound isn't the nest's.
+  return Option.some({ cut: { ...cut, ...nest, heard: nest.heard ?? {}, fps }, at: Moment.fromFrameUnsafe(frame, fps) })
 })
 
 /**
@@ -373,10 +394,12 @@ export type BeatPosition = typeof BeatPosition.Type
  *     })
  *     const flash = Option.exists(beat, (on) => on.beat % 2 === 1 && Video.since(now, on.from) < 3)
  *     const r = 200 + 40 * swell
- *     return h.group(
- *       h.ellipse.geometry({ cx: 960, cy: 540, rx: r, ry: r }).style({ stroke: { width: 8, color: "#FFFFFF" } }),
- *       flash && h.ellipse.geometry({ cx: 960, cy: 540, rx: 20, ry: 20 }).style({ fill: "#FFFFFF" }),
- *     )
+ *     return h.group
+ *       .overlap({ align: "center" })
+ *       .children(
+ *         h.ellipse.geometry({ width: 2 * r, height: 2 * r }).style({ stroke: { width: 8, color: "#FFFFFF" } }),
+ *         flash && h.ellipse.geometry({ width: 40, height: 40 }).style({ fill: "#FFFFFF" }),
+ *       )
  *   },
  * })
  * ```
@@ -404,3 +427,301 @@ export const beat: {
     beatsPerBar: change.beatsPerBar,
   })
 })
+
+// ---------------------------------------------------------------------------
+// What the film heard.
+// ---------------------------------------------------------------------------
+
+// What a cut heard of a listening, and the frame a moment falls in, in the film: none for a listening
+// it doesn't have, or a moment outside it.
+const heardAt = (cut: Shape, listening: Listened, moment: Moment.Moment) => {
+  const heard = cut.heard === undefined ? Option.none() : Record.get(cut.heard, listening)
+  const frame = Moment.toFrame(moment, cut.fps)
+  const frames = Math.min(
+    framesBefore(cut.end, cut.fps),
+    Option.match(heard, { onNone: () => 0, onSome: (own) => own.levels.length }),
+  )
+  if (Option.isNone(heard) || moment.flicks < 0 || frame >= frames) return Option.none()
+  return Option.some({ heard: heard.value, frame })
+}
+
+// A count a reader takes, whole and in its range, as `Array.makeBy` takes its length.
+const countOf = (count: number, most: number) => Math.min(most, Math.max(1, Math.round(count) || 1))
+
+/**
+ * How a level is read: in dBFS, or, with `relative`, from 0 at the listening's quiet to 1 at its
+ * loud, the 10th and 90th percentile of its frames where it's heard, as `corte listen` lists them.
+ *
+ * @category listening
+ */
+export interface LevelOptions {
+  readonly relative?: boolean | undefined
+}
+
+/**
+ * How loud what's listened to is in the frame the moment falls in, in dBFS: the RMS of its samples
+ * there, both ears together, so a full-scale sine reads 0 wherever it's panned and silence −120, the
+ * least it reads, in steps of 0.6 dB. The whole mix reads at most about −1.5, where its ceiling
+ * holds it; a role, a voice or a placement, read before the mix ducks and holds it, may read above
+ * 0, up to +33.
+ * `None` for a listening this cut doesn't have, as a hand-built cut or the film's in a nest's view
+ * doesn't, and for a moment outside the film, as `Cut.time` is.
+ *
+ * With `{ relative: true }` it reads from 0 at the listening's quiet to 1 at its loud, held there: a
+ * picture that follows how the sound moves, whatever its gain in the mix, so turning the music down
+ * for a line doesn't shrink what swells with it. In dBFS it follows what's heard, so a quieter mix
+ * moves it less: map that with `Animation.interpolate`, from a level you'd call quiet to one you'd
+ * call loud, which `corte listen` gives for every listening.
+ *
+ * ```ts
+ * import { Option, Schema } from "effect"
+ * import { Cut, Mix, Video } from "corte"
+ *
+ * // A mouth that opens with a voice: shut where it's quiet, wide where it's loud.
+ * export const Mouth = Video.view({
+ *   name: "Mouth",
+ *   props: Schema.Struct({ voice: Mix.Listening }),
+ *   reads: { time: Video.Time, cut: Cut.Cut },
+ *   view: (h, { voice }) => {
+ *     const open = Option.getOrElse(Cut.level(h.reads.cut, voice, h.reads.time.at, { relative: true }), () => 0)
+ *     return h.ellipse.geometry({ width: 120, height: 8 + 90 * open, align: "center" }).style({ fill: "#200000" })
+ *   },
+ * })
+ * ```
+ *
+ * @category listening
+ */
+export const level: {
+  (listening: Listened, moment: Moment.Moment, options?: LevelOptions): (cut: Shape) => Option.Option<number>
+  (cut: Shape, listening: Listened, moment: Moment.Moment, options?: LevelOptions): Option.Option<number>
+} = Function.dual(
+  (args) => Predicate.hasProperty(args[0], "shots"),
+  (cut: Shape, listening: Listened, moment: Moment.Moment, options: LevelOptions = {}): Option.Option<number> =>
+    Option.map(heardAt(cut, listening, moment), ({ heard, frame }) => {
+      const db = Listening.fromByte(heard.levels[frame] ?? 0)
+      return options.relative === true ? Listening.relative(db, heard.level) : db
+    }),
+)
+
+/**
+ * What `Cut.spectrum` reads: how many bands, from 1 to 64, rounded and held there as `Array.makeBy`
+ * holds its length, and, with `relative`, each from 0 to 1 as `Cut.level` reads one.
+ *
+ * @category listening
+ */
+export interface SpectrumOptions extends LevelOptions {
+  readonly bands: number
+}
+
+/**
+ * What's listened to across its frequencies in the frame the moment falls in: `bands` bands,
+ * spaced evenly in pitch from 20 Hz to 20 kHz, or over the listening's `hz`, low first, each in dBFS
+ * on `Cut.level`'s scale. Read in windows of 2048 samples, 43 ms, a quarter apart, every one that
+ * reaches into the frame, averaged: a steady sound's bands add up to its level, and a hit reads the
+ * same anywhere in the frame, its bands a few dB under its level, as the windows reach round it.
+ * Below about 200 Hz a band is finer than a window tells apart, and neighbours share what's there.
+ * `None` as `Cut.level` is.
+ *
+ * With `{ relative: true }` each band reads from 0 to 1 as `Cut.level` does, as loud as the whole
+ * would be if every band were as loud as it: a sound as loud in every band reads its level in each,
+ * the bass stays taller than the hats as it's heard, and a gain in the mix moves none of them.
+ *
+ * ```ts
+ * import { Option, Schema } from "effect"
+ * import { Animation, Cut, Mix, Video } from "corte"
+ *
+ * // 32 bars of the music, empty at −60 dBFS, full at −6: the music's gain moves them.
+ * export const Bars = Video.view({
+ *   name: "Bars",
+ *   props: Schema.Struct({ music: Mix.Listening }),
+ *   reads: { time: Video.Time, cut: Cut.Cut },
+ *   view: (h, { music }) => {
+ *     const bands = Option.getOrElse(Cut.spectrum(h.reads.cut, music, h.reads.time.at, { bands: 32 }), () => [])
+ *     return h.group.row({ gap: 8, align: "end" }).children(
+ *       ...bands.map((db) =>
+ *         h.rect.geometry({ width: 24, height: Animation.interpolate(db, [[-60, 8], [-6, 540]]) }).style({ fill: "#F2E8D5" }),
+ *       ),
+ *     )
+ *   },
+ * })
+ * ```
+ *
+ * @category listening
+ */
+export const spectrum: {
+  (
+    listening: Listened,
+    moment: Moment.Moment,
+    options: SpectrumOptions,
+  ): (cut: Shape) => Option.Option<ReadonlyArray<number>>
+  (
+    cut: Shape,
+    listening: Listened,
+    moment: Moment.Moment,
+    options: SpectrumOptions,
+  ): Option.Option<ReadonlyArray<number>>
+} = Function.dual(
+  4,
+  (
+    cut: Shape,
+    listening: Listened,
+    moment: Moment.Moment,
+    options: SpectrumOptions,
+  ): Option.Option<ReadonlyArray<number>> => {
+    const bands = countOf(options.bands, Listening.bands)
+    return Option.map(heardAt(cut, listening, moment), ({ heard, frame }) => {
+      const merged = Listening.merged(heard, frame, bands)
+      if (options.relative !== true) return merged
+      // Each band as loud as the whole would be if every band were as loud as it, on the level's range.
+      // Silence stays silence: it's lifted by nothing.
+      const whole = 10 * Math.log10(bands)
+      return merged.map((db) => (db <= Listening.floor ? 0 : Listening.relative(db + whole, heard.level)))
+    })
+  },
+)
+
+/**
+ * A slice of a waveform: its lowest and highest sample, from −1 to 1.
+ *
+ * @category listening
+ */
+export const Slice = Schema.Struct({
+  min: Schema.Finite.check(Schema.isBetween({ minimum: -1, maximum: 1 })),
+  max: Schema.Finite.check(Schema.isBetween({ minimum: -1, maximum: 1 })),
+})
+export type Slice = typeof Slice.Type
+
+/**
+ * What's listened to as a waveform: the `over` that ends with the frame the moment falls in, in
+ * `points` slices, oldest first, each its lowest and highest sample, the middle of both ears, so a
+ * sound played in the middle is as it is. Kept a millisecond at a time: a slice shorter than one
+ * gives the millisecond it's in. What's before the film's start is silence. `None` as `Cut.level`
+ * is. `points` is rounded and held at 1 or more, as `Array.makeBy` holds its length; an `over` that
+ * isn't a finite Duration above 0 is a defect that says what it takes.
+ *
+ * ```ts
+ * import { Option, Schema } from "effect"
+ * import { Cut, Mix, Video } from "corte"
+ *
+ * // The last two seconds of a recording's sound, scrolling by.
+ * export const Scope = Video.view({
+ *   name: "Scope",
+ *   props: Schema.Struct({ sound: Mix.Listening }),
+ *   reads: { time: Video.Time, cut: Cut.Cut },
+ *   view: (h, { sound }) => {
+ *     const slices = Cut.waveform(h.reads.cut, sound, h.reads.time.at, { over: "2 seconds", points: 200 })
+ *     return h.group.row({ gap: 2, align: "center" }).children(
+ *       ...Option.getOrElse(slices, () => []).map(({ min, max }) =>
+ *         h.rect.geometry({ width: 4, height: 4 + 300 * (max - min) }).style({ fill: "#99EEFF" }),
+ *       ),
+ *     )
+ *   },
+ * })
+ * ```
+ *
+ * @category listening
+ */
+export const waveform: {
+  (
+    listening: Listened,
+    moment: Moment.Moment,
+    options: { readonly over: Duration.Input; readonly points: number },
+  ): (cut: Shape) => Option.Option<ReadonlyArray<Slice>>
+  (
+    cut: Shape,
+    listening: Listened,
+    moment: Moment.Moment,
+    options: { readonly over: Duration.Input; readonly points: number },
+  ): Option.Option<ReadonlyArray<Slice>>
+} = Function.dual(
+  4,
+  (
+    cut: Shape,
+    listening: Listened,
+    moment: Moment.Moment,
+    options: { readonly over: Duration.Input; readonly points: number },
+  ): Option.Option<ReadonlyArray<Slice>> => {
+    const points = countOf(options.points, Number.MAX_SAFE_INTEGER)
+    const over = Option.getOrUndefined(Duration.fromInput(options.over))
+    if (over === undefined || !Duration.isFinite(over) || !Duration.isPositive(over)) {
+      throw new RangeError(`Cut.waveform reads over a finite Duration above 0: ${String(options.over)} isn't one`)
+    }
+    return Option.map(heardAt(cut, listening, moment), ({ heard }) => {
+      const end = (frameEnd(moment, cut.fps) + 1) / Moment.flicksPerSecond
+      const length = Duration.toSeconds(over)
+      const slices = heard.waveform.length / 2
+      return Array.from({ length: points }, (_, point) => {
+        const from = end - length + (length * point) / points
+        const to = end - length + (length * (point + 1)) / points
+        const first = Math.floor(from * Listening.slicesPerSecond)
+        const last = Math.max(first + 1, Math.ceil(to * Listening.slicesPerSecond))
+        // What's kept of it, read slice by slice; what's outside, silence, once.
+        const outside = first < 0 || last > slices
+        let min = outside ? 0 : 1
+        let max = outside ? 0 : -1
+        for (let slice = Math.max(0, first); slice < Math.min(slices, last); slice++) {
+          min = Math.min(min, Listening.sampleFromByte(heard.waveform[2 * slice] ?? 128))
+          max = Math.max(max, Listening.sampleFromByte(heard.waveform[2 * slice + 1] ?? 128))
+        }
+        return { min, max }
+      })
+    })
+  },
+)
+
+/**
+ * An onset of what's listened to and the next one, as `Cut.BeatPosition`'s `from` and `to` are a
+ * beat and the next. After the last there's no next, and no `to`: what's heard after a last hit is
+ * the hit dying away, as long as it rings, not a span to the film's end. Count from `from` for what
+ * follows a hit, `Video.since(now, onset.from)`; for how far to the next, check `to` first.
+ *
+ * @category listening
+ */
+export const Onset = Schema.Struct({ from: Moment.Moment, to: Schema.optionalKey(Moment.Moment) })
+export type Onset = typeof Onset.Type
+
+/**
+ * The onset the moment falls after, and the next: one whose moment falls in the moment's frame is
+ * the one, as a beat's line is, so a flash keyed to it is on the frame the hit is heard in. `None`
+ * before the first, and as `Cut.level` is.
+ *
+ * An onset is a sharp rise across what's listened to's frequencies, found to 10 ms: SuperFlux (Böck
+ * and Widmer, 2013), over the listening's `hz` when it has one, so a kick is an onset of the lows
+ * and a hat isn't. It's found from the sound around it alone: one more than 20 dB under the loudest
+ * of the second around it is lost in it, and what's added further away moves none. `corte listen`
+ * lists them.
+ *
+ * ```ts
+ * import { Option, Schema } from "effect"
+ * import { Cut, Mix, Video } from "corte"
+ *
+ * // White for four frames from every kick.
+ * export const Flash = Video.view({
+ *   name: "Flash",
+ *   props: Schema.Struct({ kick: Mix.Listening }),
+ *   reads: { time: Video.Time, cut: Cut.Cut },
+ *   view: (h, { kick }) => {
+ *     const now = h.reads.time
+ *     const lit = Option.exists(Cut.onset(h.reads.cut, kick, now.at), (onset) => Video.since(now, onset.from) < 4)
+ *     return h.rect.geometry({ width: "fill", height: "fill" }).style({ fill: lit ? "#FFFFFF" : "#000000" })
+ *   },
+ * })
+ * ```
+ *
+ * @category listening
+ */
+export const onset: {
+  (listening: Listened, moment: Moment.Moment): (cut: Shape) => Option.Option<Onset>
+  (cut: Shape, listening: Listened, moment: Moment.Moment): Option.Option<Onset>
+} = Function.dual(3, (cut: Shape, listening: Listened, moment: Moment.Moment): Option.Option<Onset> =>
+  Option.flatMap(heardAt(cut, listening, moment), ({ heard }) => {
+    const by = frameEnd(moment, cut.fps)
+    const { onsets } = heard
+    let last = -1
+    for (let index = 0; index < onsets.length && (onsets[index]?.flicks ?? Infinity) <= by; index++) last = index
+    const from = onsets[last]
+    if (from === undefined) return Option.none()
+    const to = onsets[last + 1]
+    return Option.some(to === undefined ? { from } : { from, to })
+  }),
+)

@@ -13,6 +13,7 @@ const Mono = Assets.font("Mono", new URL("./fixtures/JetBrainsMono-Medium.ttf", 
 const Bungee = Assets.font("Bungee", new URL("../examples/turbina/assets/fonts/Bungee-Regular.ttf", import.meta.url))
 const VT = Assets.font("VT", new URL("../examples/cuadro/assets/fonts/VT323-Regular.ttf", import.meta.url))
 const Stripes = Pixels.source("Stripes", { params: Schema.Struct({}), draw: ({ rgba }) => rgba.fill(255) })
+const Glow = Pixels.filter("Glow", { params: Schema.Struct({}), draw: () => {} })
 
 const Busy = Video.view({
   name: "Busy",
@@ -21,9 +22,16 @@ const Busy = Video.view({
     const { frame } = h.reads.time
     if (frame === 7) throw new Error("The pen ran dry")
     return h.group(
-      h.label.geometry({ x: 0, y: 10 }).style({ font: Mono }).children("code"),
-      frame < 5 ? h.image.source(Wave).geometry({ x: 0, y: 0, width: 10, height: 10 }) : null,
-      h.pixels.source(Stripes.with({})).geometry({ x: 0, y: 0, width: 10, height: 10 }),
+      h.label
+        .geometry({ at: { x: 0, y: 10 }, anchor: { y: "baseline" } })
+        .style({ font: Mono })
+        .children("code"),
+      frame < 5 ? h.image.source(Wave).geometry({ at: { x: 0, y: 0 }, width: 10, height: 10 }) : null,
+      // corte's own filters are always declared; a film's own is declared in assets.sources.
+      h.layer
+        .geometry({ at: { x: 0, y: 0 }, width: 10, height: 10 })
+        .style({ filters: [Scene.Filter.Grain({ amount: 0.1 }), Glow.with({})] })
+        .children(h.pixels.source(Stripes.with({})).geometry({ at: { x: 0, y: 0 }, width: 10, height: 10 })),
     )
   },
 })
@@ -53,7 +61,7 @@ const prepare = (declared: Assets.Options) =>
   )
 
 describe("corte check", () => {
-  it.effect("names each undeclared font, image and source once, with its frames, and each frame that fails", () =>
+  it.effect("names each undeclared font, image, filter and source once, and each frame that fails", () =>
     Effect.gen(function* () {
       const report = yield* Check.check(yield* prepare(assets))
       expect(report.frames).toBe(10)
@@ -68,8 +76,12 @@ describe("corte check", () => {
       ).toEqual([
         ["font", "Mono", 0, 9, 9],
         ["image", "Wave", 0, 4, 5],
+        ["filter", "Glow", 0, 9, 9],
         ["source", "Stripes", 0, 9, 9],
       ])
+      expect(report.undeclared[2]?.message).toBe(
+        'Filter "Glow" isn\'t declared: add the filter it names to assets.sources',
+      )
       expect(report.undeclared[1]?.message).toBe(
         'Image "Wave" isn\'t declared: add the value Assets.image("Wave", …) makes to assets.images',
       )
@@ -86,13 +98,13 @@ describe("corte check", () => {
           name: "Titled",
           view: (h) =>
             h.group(
-              h.rect.geometry({ x: 0, y: 0, width: 80, height: 40 }).style({ fill: "#0000FF" }),
+              h.rect.geometry({ at: { x: 0, y: 0 }, width: 80, height: 40 }).style({ fill: "#0000FF" }),
               title
                 ? clipped
                   ? h.group
-                      .clip({ x: 0, y: 0, width: 80, height: 40 })
-                      .children(h.label.geometry({ x: 10, y: 20 }).children("Hi"))
-                  : h.label.geometry({ x: 0, y: 20 }).children("Hi")
+                      .style({ clip: { x: 0, y: 0, width: 80, height: 40 } })
+                      .children(h.label.geometry({ at: { x: 10, y: 20 }, anchor: { y: "baseline" } }).children("Hi"))
+                  : h.label.geometry({ at: { x: 0, y: 20 }, anchor: { y: "baseline" } }).children("Hi")
                 : null,
             ),
         })
@@ -124,10 +136,10 @@ describe("corte check", () => {
         name: "Hidden",
         view: (h) =>
           h.group
-            .clip({ x: 0, y: 0, width: 40, height: 40 })
+            .style({ clip: { x: 0, y: 0, width: 40, height: 40 } })
             .children(
-              h.mask(h.label.geometry({ x: 1000, y: 20 }).children("Hi")),
-              h.rect.geometry({ x: 0, y: 0, width: 40, height: 40 }).style({ fill: "#0000FF" }),
+              h.mask(h.label.geometry({ at: { x: 1000, y: 20 }, anchor: { y: "baseline" } }).children("Hi")),
+              h.rect.geometry({ at: { x: 0, y: 0 }, width: 40, height: 40 }).style({ fill: "#0000FF" }),
             ),
       })
       const hidden = yield* Composition.prepare(
@@ -150,10 +162,12 @@ describe("corte check", () => {
         reads: { time: Video.Time },
         view: (h) =>
           h.group
-            .shadow({ x: h.reads.time.frame < 3 ? -20 : -200, y: 0, blur: 0, color: "#FFFFFF" })
+            .style({ shadow: { x: h.reads.time.frame < 3 ? -20 : -200, y: 0, blur: 0, color: "#FFFFFF" } })
             .children(
-              h.rect.geometry({ x: 0, y: 30, width: 80, height: 10 }).style({ fill: "#224466" }),
-              h.ellipse.geometry({ cx: 230, cy: 20, rx: 4, ry: 4 }).style({ fill: "#FFFFFF", opacity: 0.5 }),
+              h.rect.geometry({ at: { x: 0, y: 30 }, width: 80, height: 10 }).style({ fill: "#224466" }),
+              h.ellipse
+                .geometry({ at: { x: 230, y: 20 }, anchor: "center", width: 8, height: 8 })
+                .style({ fill: "#FFFFFF", opacity: 0.5 }),
             ),
       })
       const prepared = yield* Composition.prepare(
@@ -179,11 +193,13 @@ describe("corte check", () => {
         name: "Layered",
         view: (h) =>
           h.group
-            .shadow({ x: -228, y: 0, blur: 0, color: "#FFFFFF" })
+            .style({ shadow: { x: -228, y: 0, blur: 0, color: "#FFFFFF" } })
             .children(
               h.layer(
-                h.rect.geometry({ x: 0, y: 30, width: 80, height: 10 }).style({ fill: "#224466" }),
-                h.ellipse.geometry({ cx: 305, cy: 20, rx: 4, ry: 4 }).style({ fill: "#FFFFFF", opacity: 0.5 }),
+                h.rect.geometry({ at: { x: 0, y: 30 }, width: 80, height: 10 }).style({ fill: "#224466" }),
+                h.ellipse
+                  .geometry({ at: { x: 305, y: 20 }, anchor: "center", width: 8, height: 8 })
+                  .style({ fill: "#FFFFFF", opacity: 0.5 }),
               ),
             ),
       })
@@ -210,18 +226,20 @@ describe("corte check", () => {
         name: "Cast",
         view: (h) =>
           h.group
-            .shadow({ x: -228, y: 0, blur: 0, color: "#FFFFFF" })
+            .style({ shadow: { x: -228, y: 0, blur: 0, color: "#FFFFFF" } })
             .children(
-              h.rect.geometry({ x: 0, y: 70, width: 120, height: 10 }).style({ fill: "#224466" }),
-              h.ellipse.geometry({ cx: 305, cy: 40, rx: 5, ry: 5 }).style({ fill: "#FFFFFF", opacity: 0.5 }),
+              h.rect.geometry({ at: { x: 0, y: 70 }, width: 120, height: 10 }).style({ fill: "#224466" }),
+              h.ellipse
+                .geometry({ at: { x: 305, y: 40 }, anchor: "center", width: 10, height: 10 })
+                .style({ fill: "#FFFFFF", opacity: 0.5 }),
             ),
       })
       const Layered = Video.view({
         name: "Layered",
         view: (h) =>
           h.group(
-            h.rect.geometry({ x: 0, y: 0, width: 120, height: 80 }).style({ fill: "#000000" }),
-            h.layer(h.group(h.rect.geometry({ x: 0, y: 0, width: 10, height: 10 }), Cast(h, {}))),
+            h.rect.geometry({ at: { x: 0, y: 0 }, width: 120, height: 80 }).style({ fill: "#000000" }),
+            h.layer(h.group(h.rect.geometry({ at: { x: 0, y: 0 }, width: 10, height: 10 }), Cast(h, {}))),
           ),
       })
       const Fed = Video.view({
@@ -229,7 +247,7 @@ describe("corte check", () => {
         view: (h) =>
           h.pixels
             .source(Stripes.with({}))
-            .geometry({ x: 0, y: 0, width: 120, height: 80 })
+            .geometry({ at: { x: 0, y: 0 }, width: 120, height: 80 })
             .children(h.texture.name("in").geometry({ width: 120, height: 80 }).children(Cast(h, {}))),
       })
       for (const view of [Layered, Fed]) {
@@ -255,7 +273,7 @@ describe("corte check", () => {
 
   it.effect("finds nothing once all of it is declared", () =>
     Effect.gen(function* () {
-      const declared = { fonts: [...(assets.fonts ?? []), Mono], images: [Wave], sources: [Stripes] }
+      const declared = { fonts: [...(assets.fonts ?? []), Mono], images: [Wave], sources: [Stripes, Glow] }
       const report = yield* Check.check(yield* prepare(declared))
       expect(report.undeclared).toEqual([])
       expect(report.broken.map(({ firstFrame }) => firstFrame)).toEqual([7])
@@ -279,42 +297,44 @@ describe("corte check", () => {
                   : "A title"
               return h.group(
                 h.group
-                  .translateBy({ x: 20, y: 10 })
-                  .transform({ scale: 1.5 })
+                  .geometry({ at: { x: 20, y: 10 } })
+                  .style({ transform: { origin: { x: 0, y: 0 }, scale: 1.5 } })
                   .children(
-                    h.stack
-                      .size({ width: 120, height: 40 })
+                    h.group
+                      .column()
+                      .geometry({ width: 120, height: 40 })
                       .children(
                         h.label
-                          .geometry({ x: 0, y: 0 })
-                          .style({ fontSize: 16, fill: "#FFFFFF", maxHeight: 40, minFontSize: 12 })
+                          .geometry({ maxHeight: 40 })
+                          .style({ fontSize: 16, fill: "#FFFFFF", minFontSize: 12 })
                           .children(title),
                       ),
                   ),
                 // A label wrapped to fit, and one that enters across the left edge: nothing to report.
                 h.label
-                  .geometry({ x: 20, y: 120 })
-                  .style({ fontSize: 14, fill: "#FFFFFF", maxWidth: 120 })
+                  .geometry({ at: { x: 20, y: 120 }, anchor: { y: "baseline" }, maxWidth: 120 })
+                  .style({ fontSize: 14, fill: "#FFFFFF" })
                   .children("Wrapped, as it should be, inside the frame"),
                 h.label
-                  .geometry({ x: -150 + frame * 12, y: 160 })
+                  .geometry({ at: { x: -150 + frame * 12, y: 160 }, anchor: { y: "baseline" } })
                   .style({ fontSize: 14, fill: "#FFFFFF" })
                   .children("Coming in"),
                 // One that holds still inside the frame, but nearer its edge than the safe area allows.
                 h.label
-                  .geometry({ x: fixed ? 30 : 4, y: 60 })
+                  .geometry({ at: { x: fixed ? 30 : 4, y: 60 }, anchor: { y: "baseline" } })
                   .style({ fontSize: 12, fill: "#FFFFFF" })
                   .children("Near the edge"),
                 // One that holds still past the right edge.
                 h.label
-                  .geometry({ x: fixed ? 200 : 280, y: 100 })
+                  .geometry({ at: { x: fixed ? 200 : 280, y: 100 }, anchor: { y: "baseline" } })
                   .style({ fontSize: 14, fill: "#FFFFFF" })
                   .children("Cut off"),
                 // One whose words are inside the safe area, with only its box's padding past it.
-                h.label
-                  .geometry({ x: 20, y: 140 })
-                  .style({ fontSize: 12, fill: "#FFFFFF", box: { fill: "#AA00AA", padding: { x: 8, y: 4 } } })
-                  .children("Tagged"),
+                h.group
+                  .geometry({ at: { x: 12, y: 140 }, anchor: { y: "baseline" } })
+                  .overlap({ padding: { x: 8, y: 4 } })
+                  .style({ fill: "#AA00AA" })
+                  .children(h.label.style({ fontSize: 12, fill: "#FFFFFF" }).children("Tagged")),
               )
             },
           })
@@ -340,21 +360,15 @@ describe("corte check", () => {
         ).toEqual([
           ["text_off_safe_area", "warning", "Near the edge", 0, 19, 20],
           ["text_off_frame", "warning", "Cut off", 0, 19, 20],
-          ["stack_overflow", "error", undefined, 5, 14, 10],
           ["text_overflow", "error", "A title much too long for this box, which keeps going and going on", 5, 14, 10],
         ])
         const overflow = picture.find(({ code }) => code === "text_overflow")
-        expect(overflow?.message).toContain("doesn't fit its maxWidth and maxHeight even at 12.0 px")
-        // Measured where the scaled group draws it: from 20, 10 in the frame, 1.5 times as big.
+        expect(overflow?.message).toContain("lines at 12 px are")
+        expect(overflow?.message).toContain("past the 40 it has")
+        // Measured where the scaled group draws its lines: from 20, 10 in the frame, 1.5 times as big.
         expect(overflow?.box.left).toBeCloseTo(20, 0)
         expect(overflow?.box.right).toBeLessThanOrEqual(20 + 120 * 1.5 + 1)
         expect(overflow?.box.bottom).toBeGreaterThan(10 + 40 * 1.5)
-        expect(picture.find(({ code }) => code === "stack_overflow")?.within).toEqual({
-          left: 20,
-          top: 10,
-          right: 200,
-          bottom: 70,
-        })
         expect(picture.find(({ code }) => code === "text_off_frame")?.message).toMatch(
           /^Text "Cut off" at r\.[\d.]+ runs past the frame's right by \d+ px/,
         )
@@ -372,7 +386,7 @@ describe("corte check", () => {
         reads: { time: Video.Time },
         view: (h) =>
           h.label
-            .geometry({ x: 20, y: 60 })
+            .geometry({ at: { x: 20, y: 60 }, anchor: { y: "baseline" } })
             .style({ fontSize: 20, fill: "#FFFFFF", font: h.reads.time.frame < 2 ? Bungee : VT })
             .children("→№"),
       })
@@ -408,10 +422,14 @@ describe("corte check", () => {
           view: (h) =>
             h.group(
               // Something before it from frame 5 moves it from r.0 to r.1 in the tree.
-              h.reads.time.frame >= 5 ? h.rect.geometry({ x: 0, y: 0, width: 4, height: 4 }) : null,
+              h.reads.time.frame >= 5 ? h.rect.geometry({ at: { x: 0, y: 0 }, width: 4, height: 4 }) : null,
               h.label
-                .geometry(curved ? { x: 20, y: 60, path: { d: "M 0 0 Q 100 -40 200 0" } } : { x: 20, y: 60 })
                 .style({ fontSize: 20, fill: "#FFFFFF", font: Bungee })
+                .geometry(
+                  curved
+                    ? { at: { x: 20, y: 60 }, path: { d: "M 0 0 Q 100 -40 200 0" } }
+                    : { at: { x: 20, y: 60 }, anchor: { y: "baseline" } },
+                )
                 .children(fixed ? "Done!" : "Done ✓"),
             ),
         })
@@ -443,12 +461,14 @@ describe("corte check", () => {
           name: "Screen",
           view: (h) =>
             h.group
-              .clip(hidden ? { x: 0, y: 0, width: 10, height: 10 } : { x: 0, y: 0, width: 320, height: 180 })
+              .style({ clip: hidden ? { x: 0, y: 0, width: 10, height: 10 } : { x: 0, y: 0, width: 320, height: 180 } })
               .children(
                 h.pixels
                   .source(Stripes.with({}))
                   .geometry(
-                    hidden ? { x: 100, y: 100, width: 100, height: 50 } : { x: 0, y: 0, width: 320, height: 180 },
+                    hidden
+                      ? { at: { x: 100, y: 100 }, width: 100, height: 50 }
+                      : { at: { x: 0, y: 0 }, width: 320, height: 180 },
                   )
                   .children(
                     h.texture
@@ -456,7 +476,7 @@ describe("corte check", () => {
                       .geometry({ width: 100, height: 40 })
                       .children(
                         h.label
-                          .geometry({ x: 4, y: 24 })
+                          .geometry({ at: { x: 4, y: 24 }, anchor: { y: "baseline" } })
                           .style({ fontSize: fixed ? 7 : 24, fill: "#FFFFFF" })
                           .children("THE LAST LIGHTHOUSE"),
                       ),
@@ -496,8 +516,8 @@ describe("corte check", () => {
           view: (h) => {
             const { width, height } = h.reads.size
             return h.label
-              .geometry({ x: width / 2, y: height * 0.9 })
-              .style({ fontSize: height / 10, anchor: "middle", fill: "#FFFFFF" })
+              .geometry({ at: { x: width / 2, y: height * 0.9 }, anchor: { x: "center", y: "baseline" } })
+              .style({ fontSize: height / 10, fill: "#FFFFFF", textAlign: "center" })
               .children("hi")
           },
         })
@@ -506,8 +526,8 @@ describe("corte check", () => {
           name: "Placed",
           view: (h) =>
             h.label
-              .geometry({ x: 160, y: 162 })
-              .style({ fontSize: 18, anchor: "middle", fill: "#FFFFFF" })
+              .geometry({ at: { x: 160, y: 162 }, anchor: { x: "center", y: "baseline" } })
+              .style({ fontSize: 18, fill: "#FFFFFF", textAlign: "center" })
               .children("hi"),
         })
         const Screen = (inside: typeof Caption | typeof Placed) =>
@@ -516,7 +536,7 @@ describe("corte check", () => {
             view: (h) =>
               h.pixels
                 .source(Stripes.with({}))
-                .geometry({ x: 0, y: 0, width: 320, height: 180 })
+                .geometry({ at: { x: 0, y: 0 }, width: 320, height: 180 })
                 .children(h.texture.name("screen").geometry({ width: 100, height: 40 }).children(inside(h, {}))),
           })
         const checked = (inside: typeof Caption | typeof Placed) =>
@@ -541,8 +561,8 @@ describe("corte check", () => {
           name: "Resized",
           view: (h) => {
             const screen = h.texture
-              .name("screen")
               .key("s")
+              .name("screen")
               .geometry({ width: 100, height: 40 })
               .children(Caption(h, {}))
             // @ts-expect-error a texture's size and key are given before its children
@@ -568,14 +588,23 @@ describe("corte check", () => {
           view: (h) =>
             h.group(
               h.label
-                .geometry({ x: 20, y: 60 })
+                .geometry({ at: { x: 20, y: 60 }, anchor: { y: "baseline" } })
                 .style({ fontSize: 20, fill: "#FFFFFF", font: Bungee })
                 .children(`${h.reads.time.frame} ✓`),
               // Two of the same text, both past the frame's right.
-              h.label.geometry({ x: 300, y: 100 }).style({ fontSize: 30, fill: "#FFFFFF" }).children("GO GO"),
-              h.label.geometry({ x: 300, y: 150 }).style({ fontSize: 30, fill: "#FFFFFF" }).children("GO GO"),
+              h.label
+                .geometry({ at: { x: 300, y: 100 }, anchor: { y: "baseline" } })
+                .style({ fontSize: 30, fill: "#FFFFFF" })
+                .children("GO GO"),
+              h.label
+                .geometry({ at: { x: 300, y: 150 }, anchor: { y: "baseline" } })
+                .style({ fontSize: 30, fill: "#FFFFFF" })
+                .children("GO GO"),
               // And one past the bottom, which wrapping wouldn't bring in.
-              h.label.geometry({ x: 20, y: 190 }).style({ fontSize: 30, fill: "#FFFFFF" }).children("low"),
+              h.label
+                .geometry({ at: { x: 20, y: 190 }, anchor: { y: "baseline" } })
+                .style({ fontSize: 30, fill: "#FFFFFF" })
+                .children("low"),
             ),
         })
         const { picture } = yield* Composition.prepare(
@@ -633,7 +662,7 @@ describe("corte check", () => {
           view: (h) =>
             h.group(
               ...Array.from({ length: copies }, (_, copy) =>
-                h.image.source(Logo).geometry({ x: 20, y: 20 + copy * 70, width: 200, height: 60 }),
+                h.image.source(Logo).geometry({ at: { x: 20, y: 20 + copy * 70 }, width: 200, height: 60 }),
               ),
             ),
         })
@@ -734,8 +763,11 @@ describe("corte check", () => {
         view: (h) =>
           h.group(
             // From frame 5, something before it moves it from r.0 to r.1.
-            h.reads.time.frame >= 5 ? h.rect.geometry({ x: 0, y: 0, width: 4, height: 4 }) : null,
-            h.label.geometry({ x: 280, y: 100 }).style({ fontSize: 30, fill: "#FFFFFF" }).children("EDGE"),
+            h.reads.time.frame >= 5 ? h.rect.geometry({ at: { x: 0, y: 0 }, width: 4, height: 4 }) : null,
+            h.label
+              .geometry({ at: { x: 280, y: 100 }, anchor: { y: "baseline" } })
+              .style({ fontSize: 30, fill: "#FFFFFF" })
+              .children("EDGE"),
           ),
       })
       const { picture } = yield* Composition.prepare(
@@ -757,17 +789,19 @@ describe("corte check", () => {
       const Cropped = Video.view({
         name: "Cropped",
         view: (h) =>
-          h.group.translateBy({ x: 10, y: 10 }).children(
-            h.stack
-              .size({ width: 100, height: 40 })
-              .clip({ x: 0, y: 0, width: 100, height: 40 })
-              .children(h.rect.geometry({ x: 0, y: 0, width: 100, height: 100 }).style({ fill: "#FFFFFF" })),
+          h.group.geometry({ at: { x: 10, y: 10 } }).children(
+            h.group
+              .column()
+              .geometry({ width: 100, height: 40 })
+              .style({ clip: { x: 0, y: 0, width: 100, height: 40 } })
+              .children(h.rect.geometry({ width: 100, height: 100 }).style({ fill: "#FFFFFF" })),
             // The same, clipped a little lower than its box: what shows past it is still reported.
-            h.group.translateBy({ x: 0, y: 60 }).children(
-              h.stack
-                .size({ width: 100, height: 40 })
-                .clip({ x: 0, y: 0, width: 100, height: 50 })
-                .children(h.rect.geometry({ x: 0, y: 0, width: 100, height: 100 }).style({ fill: "#FFFFFF" })),
+            h.group.geometry({ at: { x: 0, y: 60 } }).children(
+              h.group
+                .column()
+                .geometry({ width: 100, height: 40 })
+                .style({ clip: { x: 0, y: 0, width: 100, height: 50 } })
+                .children(h.rect.geometry({ width: 100, height: 100 }).style({ fill: "#FFFFFF" })),
             ),
           ),
       })
@@ -780,7 +814,7 @@ describe("corte check", () => {
       )
       const { picture } = yield* Check.check(prepared)
       expect(picture.map(({ code, within }) => [code, within])).toEqual([
-        ["stack_overflow", { left: 10, top: 70, right: 110, bottom: 110 }],
+        ["layout_overflow", { left: 10, top: 70, right: 110, bottom: 110 }],
       ])
     }).pipe(Effect.provide(services)),
   )
@@ -790,14 +824,12 @@ describe("corte check", () => {
       const Collapsed = Video.view({
         name: "Collapsed",
         view: (h) =>
-          h.group
-            .transform({ scale: 0 })
-            .children(
-              h.label
-                .geometry({ x: 10, y: 20 })
-                .style({ fontSize: 20, fill: "#FFFFFF", maxWidth: 1, maxHeight: 1, minFontSize: 20 })
-                .children("Hello"),
-            ),
+          h.group.style({ transform: { origin: { x: 0, y: 0 }, scale: 0 } }).children(
+            h.label
+              .geometry({ at: { x: 10, y: 20 }, anchor: { y: "baseline" }, maxWidth: 1, maxHeight: 1 })
+              .style({ fontSize: 20, fill: "#FFFFFF", minFontSize: 20 })
+              .children("Hello"),
+          ),
       })
       const prepared = yield* Composition.prepare(
         Film.composition({
@@ -817,10 +849,13 @@ describe("corte check", () => {
         name: "Masked",
         view: (h) =>
           h.group(
-            h.mask(h.rect.geometry({ x: 0, y: 0, width: 200, height: 100 }).style({ fill: "#FFFFFF", opacity: 0 })),
-            h.stack
-              .size({ width: 100, height: 40 })
-              .children(h.rect.geometry({ x: 0, y: 0, width: 100, height: 100 }).style({ fill: "#FFFFFF" })),
+            h.mask(
+              h.rect.geometry({ at: { x: 0, y: 0 }, width: 200, height: 100 }).style({ fill: "#FFFFFF", opacity: 0 }),
+            ),
+            h.group
+              .column()
+              .geometry({ width: 100, height: 40 })
+              .children(h.rect.geometry({ width: 100, height: 100 }).style({ fill: "#FFFFFF" })),
           ),
       })
       const prepared = yield* Composition.prepare(
@@ -842,44 +877,44 @@ describe("corte check", () => {
         view: (h) =>
           h.group(
             // A shape faded out.
-            h.stack
-              .size({ width: 100, height: 40 })
-              .children(
-                h.rect.geometry({ x: 0, y: 0, width: 100, height: 100 }).style({ fill: "#FFFFFF", opacity: 0 }),
-              ),
+            h.group
+              .column()
+              .geometry({ width: 100, height: 40 })
+              .children(h.rect.geometry({ width: 100, height: 100 }).style({ fill: "#FFFFFF", opacity: 0 })),
             // A group faded out.
-            h.group
-              .translateBy({ x: 0, y: 50 })
-              .children(
-                h.stack
-                  .size({ width: 100, height: 40 })
-                  .children(
-                    h.group
-                      .opacity(0)
-                      .children(h.rect.geometry({ x: 0, y: 0, width: 100, height: 100 }).style({ fill: "#FFFFFF" })),
-                  ),
-              ),
-            // A group whose big shape is faded out, and its small one fits.
-            h.group
-              .translateBy({ x: 0, y: 100 })
-              .children(
-                h.stack
-                  .size({ width: 100, height: 40 })
-                  .children(
-                    h.group(
-                      h.rect.geometry({ x: 0, y: 0, width: 100, height: 100 }).style({ fill: "#FFFFFF", opacity: 0 }),
-                      h.rect.geometry({ x: 0, y: 0, width: 20, height: 20 }).style({ fill: "#FFFFFF" }),
+            h.group.geometry({ at: { x: 0, y: 50 } }).children(
+              h.group
+                .column()
+                .geometry({ width: 100, height: 40 })
+                .children(
+                  h.group
+                    .style({ opacity: 0 })
+                    .children(
+                      h.rect.geometry({ at: { x: 0, y: 0 }, width: 100, height: 100 }).style({ fill: "#FFFFFF" }),
                     ),
+                ),
+            ),
+            // A group whose big shape is faded out, and its small one fits.
+            h.group.geometry({ at: { x: 0, y: 100 } }).children(
+              h.group
+                .column()
+                .geometry({ width: 100, height: 40 })
+                .children(
+                  h.group(
+                    h.rect
+                      .geometry({ at: { x: 0, y: 0 }, width: 100, height: 100 })
+                      .style({ fill: "#FFFFFF", opacity: 0 }),
+                    h.rect.geometry({ at: { x: 0, y: 0 }, width: 20, height: 20 }).style({ fill: "#FFFFFF" }),
                   ),
-              ),
+                ),
+            ),
             // Drawn, the same shape is reported.
-            h.group
-              .translateBy({ x: 0, y: 150 })
-              .children(
-                h.stack
-                  .size({ width: 100, height: 40 })
-                  .children(h.rect.geometry({ x: 0, y: 0, width: 100, height: 100 }).style({ fill: "#FFFFFF" })),
-              ),
+            h.group.geometry({ at: { x: 0, y: 150 } }).children(
+              h.group
+                .column()
+                .geometry({ width: 100, height: 40 })
+                .children(h.rect.geometry({ width: 100, height: 100 }).style({ fill: "#FFFFFF" })),
+            ),
           ),
       })
       const prepared = yield* Composition.prepare(
@@ -891,7 +926,7 @@ describe("corte check", () => {
       )
       const { picture } = yield* Check.check(prepared)
       expect(picture.map(({ code, within }) => [code, within])).toEqual([
-        ["stack_overflow", { left: 0, top: 150, right: 100, bottom: 190 }],
+        ["layout_overflow", { left: 0, top: 150, right: 100, bottom: 190 }],
       ])
     }).pipe(Effect.provide(services)),
   )
@@ -906,15 +941,15 @@ describe("corte check", () => {
           const { frame } = h.reads.time
           return h.group(
             h.label
-              .geometry({ x: 190, y: 20 })
+              .geometry({ at: { x: 190, y: 20 }, anchor: { y: "baseline" } })
               .style({ fontSize: 14, fill: "#FFFFFF" })
               .children(`${100 + frame}`),
             h.label
-              .geometry({ x: 10, y: 50 })
-              .style({ fontSize: 14, fill: "#FFFFFF", anchor: "end" })
+              .geometry({ at: { x: 10, y: 50 }, anchor: { x: "end", y: "baseline" } })
+              .style({ fontSize: 14, fill: "#FFFFFF", textAlign: "end" })
               .children(`00:0${frame}`),
             h.label
-              .geometry({ x: 190, y: 80 })
+              .geometry({ at: { x: 190, y: 80 }, anchor: { y: "baseline" } })
               .style({ fontSize: 14, fill: "#FFFFFF" })
               .children("9".repeat(frame + 1)),
           )
@@ -951,7 +986,10 @@ describe("corte check", () => {
           return h.group(
             frame === 2 || frame === 3
               ? null
-              : h.label.geometry({ x: 190, y: 20 }).style({ fontSize: 14, fill: "#FFFFFF" }).children("Back"),
+              : h.label
+                  .geometry({ at: { x: 190, y: 20 }, anchor: { y: "baseline" } })
+                  .style({ fontSize: 14, fill: "#FFFFFF" })
+                  .children("Back"),
           )
         },
       })
@@ -977,7 +1015,7 @@ describe("corte check", () => {
         reads: { time: Video.Time },
         view: (h) =>
           h.label
-            .geometry({ x: -20 + h.reads.time.frame * 0.25, y: 40 })
+            .geometry({ at: { x: -20 + h.reads.time.frame * 0.25, y: 40 }, anchor: { y: "baseline" } })
             .style({ fontSize: 20, fill: "#FFFFFF" })
             .children("Slowly"),
       })
@@ -1000,9 +1038,9 @@ describe("corte check", () => {
         name: "Clipped",
         reads: { time: Video.Time },
         view: (h) =>
-          h.group.clip({ x: -10, y: 0, width: 400, height: 80 }).children(
+          h.group.style({ clip: { x: -10, y: 0, width: 400, height: 80 } }).children(
             h.label
-              .geometry({ x: -40 + h.reads.time.frame * 5, y: 40 })
+              .geometry({ at: { x: -40 + h.reads.time.frame * 5, y: 40 }, anchor: { y: "baseline" } })
               .style({ fontSize: 20, fill: "#FFFFFF" })
               .children("Sliding in"),
           ),
@@ -1024,8 +1062,8 @@ describe("corte check", () => {
         name: "Long",
         view: (h) =>
           h.label
-            .geometry({ x: 0, y: 20 })
-            .style({ fontSize: 16, fill: "#FFFFFF", maxWidth: 30, maxHeight: 20, minFontSize: 14 })
+            .geometry({ at: { x: 0, y: 20 }, anchor: { y: "baseline" }, maxWidth: 30, maxHeight: 20 })
+            .style({ fontSize: 16, fill: "#FFFFFF", minFontSize: 14 })
             .children("Much too long to fit"),
       })
       const Empty = Video.view({ name: "Empty", view: (h) => h.group })

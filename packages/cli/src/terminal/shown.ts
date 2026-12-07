@@ -1,5 +1,6 @@
 import * as Schema from "effect/Schema"
 import * as Scene from "@corte/core/Scene"
+import * as Measure from "../measure.ts"
 import * as Moving from "../reading/motion.ts"
 
 // What a command shows, as data: the card it leaves and what the footer shows while it works.
@@ -97,6 +98,15 @@ export const Frame = Schema.TaggedStruct("Frame", {
   shot: Schema.optional(Schema.String),
   written: Written,
   warnings: Schema.Array(Schema.String),
+  /** With `--measure`: what building and drawing it took, warm, and what drawing it was made of. */
+  measure: Schema.optional(
+    Schema.Struct({
+      sceneMs: Schema.Finite,
+      rasterMs: Schema.Finite,
+      parts: Schema.Array(Measure.Part),
+      runs: Schema.Int,
+    }),
+  ),
 })
 export type Frame = typeof Frame.Type
 
@@ -157,12 +167,21 @@ export const Snapshot = Schema.TaggedStruct("Snapshot", {
   written: Schema.optional(Written),
 })
 
+/** `corte find`: what the file is, then each change or place a text shows, and what to know. */
+export const Find = Schema.TaggedStruct("Find", {
+  file: Schema.String,
+  facts: Schema.String,
+  rows: Schema.Array(Schema.Struct({ mark: Schema.Literals(["done", "warn"]), text: Schema.String })),
+})
+
 /** `corte listen`: the mix's loudness, each voice's margin over what plays under it, what was heard. */
 export const Listen = Schema.TaggedStruct("Listen", {
   file: Schema.String,
   loudness: Decibels,
   truePeak: Decibels,
   platform: Schema.Finite,
+  /** The loudness it's delivered at, when one was asked for: the mark its loudness is held against. */
+  delivery: Schema.optional(Schema.Finite),
   /** How far a voice must stand over what's under it to be made out, in dB. */
   clear: Schema.Finite,
   lines: Schema.Array(
@@ -173,6 +192,16 @@ export const Listen = Schema.TaggedStruct("Listen", {
       text: Schema.String,
       understood: Schema.optional(Schema.Finite),
       heard: Schema.optional(Schema.String),
+    }),
+  ),
+  /** What the film listens to with `Mix.listen`: how loud each runs, in dBFS, and its onsets' frames. */
+  listened: Schema.Array(
+    Schema.Struct({
+      id: Schema.String,
+      nest: Schema.optional(Schema.String),
+      quiet: Decibels,
+      loud: Decibels,
+      onsets: Schema.Array(Schema.Int),
     }),
   ),
   warnings: Schema.Array(Warning),
@@ -244,7 +273,44 @@ export const Rendered = Schema.TaggedStruct("Rendered", {
   ffmpeg: Schema.optional(Schema.Struct({ cpuSeconds: Schema.Finite, wallSeconds: Schema.Finite })),
   processes: Schema.Int,
   memory: Schema.optional(Schema.Finite),
+  /** The CPU the render's processes used, every thread's, and the machine's cores. */
+  cpu: Schema.optional(Schema.Struct({ ms: Schema.Finite, cores: Schema.Int })),
+  /** Each shot's frames: how many, the wait for them, and their work, in the order they play. */
+  spent: Schema.Array(
+    Schema.Struct({
+      name: Schema.String,
+      startFrame: Schema.Int,
+      frames: Schema.Int,
+      waitMs: Schema.Finite,
+      sceneMs: Schema.Finite,
+      rasterMs: Schema.Finite,
+      cpuMs: Schema.Finite,
+      rssMiB: Schema.Finite,
+      parts: Schema.Array(Measure.Part),
+      /** Its picture's bitrate in the written file, in kilobits a second, when it could be read back. */
+      kbps: Schema.optional(Schema.Finite),
+    }),
+  ),
+  /** The frames that took the most work, the costliest first. */
+  slowest: Schema.Array(
+    Schema.Struct({
+      frame: Schema.Int,
+      shot: Schema.optional(Schema.String),
+      sceneMs: Schema.Finite,
+      rasterMs: Schema.Finite,
+      parts: Schema.Array(Measure.Part),
+    }),
+  ),
+  /** What drawing the frames was made of, and preparing, added up, the longest first. */
+  parts: Schema.Array(Measure.Part),
+  prepareParts: Schema.Array(Measure.Part),
+  /** What the measures show, with the command to run next when there's one. */
+  findings: Schema.Array(
+    Schema.Struct({ code: Schema.String, message: Schema.String, next: Schema.optional(Schema.String) }),
+  ),
 })
+
+export type Rendered = typeof Rendered.Type
 
 /** A command's card. */
 export const Shown = Schema.Union([
@@ -254,6 +320,7 @@ export const Shown = Schema.Union([
   Inspect,
   Motion,
   Snapshot,
+  Find,
   Listen,
   Check,
   Captions,

@@ -11,6 +11,7 @@ import * as Flag from "effect/cli/Flag"
 import * as Prompt from "effect/cli/Prompt"
 import * as TerminalCapabilities from "effect/cli/TerminalCapabilities"
 import * as Speech from "@corte/core/Speech"
+import * as Reading from "@corte/core/internal/reading"
 import { answering, Json, say } from "../terminal/report.ts"
 import * as Skill from "../skill.ts"
 import * as SpeechInstall from "@corte/core/internal/speech-install"
@@ -107,6 +108,62 @@ const installHearing = Command.make(
   Command.withDescription(
     `Download the ears behind corte listen once, ${SpeechInstall.hearing.title} (${megabytes(SpeechInstall.hearing.size)})`,
   ),
+)
+
+const recommendedReaders = SpeechInstall.readers.filter((reader) => reader.recommended).map((reader) => reader.name)
+
+const askForReaders = Effect.gen(function* () {
+  const installed = yield* Effect.forEach(SpeechInstall.readers, (reader) => SpeechInstall.readerInstalled(reader.name))
+  return yield* Prompt.run(
+    Prompt.MultiSelect<Reading.Name>({
+      message: "Which readers should corte find --text read with?",
+      choices: SpeechInstall.readers.map((reader, index) => ({
+        title: `${reader.name}${reader.recommended ? " (recommended)" : ""}`,
+        value: reader.name,
+        description: `${reader.description} · ${megabytes(reader.size)} · ${reader.license}${installed[index] === true ? " · installed" : ""}`,
+        selected: reader.recommended,
+      })),
+      min: 1,
+    }),
+  )
+})
+
+const installReading = Command.make(
+  "reading",
+  {
+    readers: Argument.Literals("reader", Reading.Name.literals).pipe(
+      Argument.variadic(),
+      Argument.withDescription(
+        `Which: ${SpeechInstall.readers.map((reader) => `${reader.name} (${megabytes(reader.size)}${reader.recommended ? ", recommended" : ""})`).join(", ")}. Without one, corte asks; without a terminal to ask in, ${recommendedReaders.join(", ")}`,
+      ),
+    ),
+  },
+  Effect.fn("CLI.installReading")(function* ({ readers }) {
+    const chosen: ReadonlyArray<Reading.Name> =
+      readers.length > 0 ? readers : (yield* asking(false)) ? yield* askForReaders : recommendedReaders
+    const picked = SpeechInstall.readers.filter((reader) => chosen.includes(reader.name))
+    const installed: Array<{ readonly name: string; readonly path: string }> = []
+    for (const reader of picked) {
+      yield* Console.error(`${reader.title}: ${megabytes(reader.size)}, ${reader.license}`)
+      const where = yield* SpeechInstall.installReader(reader.name)
+      installed.push({ name: reader.name, path: where.recognizer })
+    }
+    const missing = yield* missingPackages(picked.flatMap((reader) => reader.packages))
+    yield* say({ installed, ...(missing.length === 0 ? {} : { next: `bun add ${missing.join(" ")}` }) }, [
+      ...installed.map(({ name, path }) => `Installed ${name} in ${path}`),
+      ...(missing.length === 0
+        ? []
+        : [`It also needs ${missing.join(" and ")} in your project: bun add ${missing.join(" ")}`]),
+    ])
+  }, answering),
+).pipe(
+  Command.withDescription(
+    "Download the readers behind corte find --text once, PP-OCRv6 in 50 languages: the most accurate, recommended, or the fastest",
+  ),
+  Command.withExamples([
+    { command: "corte install reading", description: "Asks which, the recommended one chosen" },
+    { command: "corte install reading pp-ocrv6-tiny", description: "The fastest, 6 MB" },
+  ]),
 )
 
 // A folder as a person reads it: in this project from its root, in the home folder from `~`.
@@ -238,7 +295,7 @@ const installSkill = Command.make(
         ),
       ),
       ...skipped.map(({ skill, agent }) => `Skipped ${skill} for ${agent}: it isn't installed here`),
-      `Ask your agent to "use the corte skill to make a video about …", or type /corte in Claude Code${names.includes("corte-director") ? "; corte-director, experimental, takes an idea from pitches to a film" : ""}`,
+      `Ask your agent to "use the corte skill to make a video about …", or type /corte in Claude Code${names.includes("corte-director") ? "; corte-director, experimental, takes an idea from competing pilots to a film" : ""}`,
     ])
   }, answering),
 ).pipe(
@@ -257,7 +314,7 @@ const installSkill = Command.make(
 
 export const install = Command.make("install").pipe(
   Command.withDescription(
-    "Download optional models once, or add corte's skills for coding agents: corte install speech [models], corte install hearing, corte install skill",
+    "Download optional models once, or add corte's skills for coding agents: corte install speech [models], corte install hearing, corte install reading, corte install skill",
   ),
-  Command.withSubcommands([installSpeech, installHearing, installSkill]),
+  Command.withSubcommands([installSpeech, installHearing, installReading, installSkill]),
 )

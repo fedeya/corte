@@ -2,10 +2,13 @@ import "./global.css"
 import { Command, Head, Router, UiSchema } from "effect/ui"
 import { Html, HtmlHead } from "effect/ui/html"
 import { Schema } from "effect"
+import { findGuide, guides as guideIndex } from "./guides.ts"
+import { modules } from "./modules.ts"
 import { Home } from "./pages/Home.ts"
-import { guidePages, referencePages } from "./pages/lazy.ts"
+import { agentsPage, featuresPage, guidePages, referencePages } from "./pages/lazy.ts"
 import docs from "./pages/docs.module.css"
 import { Lost } from "./pages/Lost.ts"
+import { agentsTitle, featuresTitle, referenceTitle } from "./pageTitles.ts"
 import { SiteRoute } from "./routes.ts"
 import * as Seo from "./seo.ts"
 import styles from "./App.module.css"
@@ -13,8 +16,32 @@ import styles from "./App.module.css"
 export const AppMessage = UiSchema.TaggedEnum({ ChangedRoute: { route: SiteRoute }, ClickedHome: {} })
 
 const home = SiteRoute.print(SiteRoute.Home())
+const features = SiteRoute.print(SiteRoute.Features())
+const agents = SiteRoute.print(SiteRoute.Agents())
 const guides = SiteRoute.print(SiteRoute.Guide({ params: { slug: "getting-started" } }))
 const api = SiteRoute.print(SiteRoute.Reference({ params: { module: "composition" } }))
+
+/** The footer's columns: every page a reader may look for. */
+const footerColumns: ReadonlyArray<{
+  readonly title: string
+  readonly links: ReadonlyArray<{ readonly label: string; readonly href: string }>
+}> = [
+  {
+    title: "Features",
+    links: [
+      { label: "Features", href: features },
+      { label: "For agents", href: agents },
+    ],
+  },
+  {
+    title: "Guides",
+    links: guideIndex.map((guide) => ({
+      label: guide.title,
+      href: SiteRoute.print(SiteRoute.Guide({ params: { slug: guide.slug } })),
+    })),
+  },
+  { title: "Reference", links: [{ label: "API reference", href: api }] },
+]
 
 /** A guide or a module the build doesn't have. */
 const Missing = <M>(h: Html.H<M>, title: string) =>
@@ -37,9 +64,11 @@ export const App = Html.component({
     }),
   subscriptions: ({ model }) => [
     Router.subscription(SiteRoute, model.route, (route) => AppMessage.ChangedRoute({ route })),
-    // A link to a guide or a module loads its page's chunk as the reader points at it.
+    // A link to the Features page, a guide or a module loads its page's chunk as the reader points at it.
     Router.prefetch(SiteRoute, {
       Home: () => [],
+      Features: () => [Router.page(featuresPage)],
+      Agents: () => [Router.page(agentsPage)],
       Guide: ({ params }) => {
         const page = guidePages.get(params.slug)
         return page === undefined ? [] : [Router.page(page)]
@@ -51,20 +80,29 @@ export const App = Html.component({
       NotFound: () => [],
     }),
   ],
-  // The home's title is the site's: "corte" and what it is. A page under it says what it is first,
-  // the site after; the lost page says so. Every page is known by its route's path, but the lost
-  // one, which no search should list. A page gives its own title and description, and `Seo.mirror`
-  // writes them into the card a link unfurls as.
-  head: ($) => [
-    Head.title($.model.route._tag === "NotFound" ? "Page not found · corte" : "corte — Give your agent a film studio"),
-    Head.titleTemplate((title) => `${title} · corte`),
-    HtmlHead.lang("en"),
-    Seo.description(Seo.siteDescription),
-    $.model.route._tag === "NotFound" ? Seo.noindex : Seo.canonical(SiteRoute.print($.model.route)),
-    HtmlHead.meta({ property: "og:type", content: $.model.route._tag === "Home" ? "website" : "article" }),
-    ...Seo.site,
-    Seo.mirror,
-  ],
+  head: ({ model: { route } }) => {
+    // The route already has enough information to title the page while its chunk loads.
+    const title = SiteRoute.match(route, {
+      Home: () => "TypeScript video library for coding agents",
+      Features: () => featuresTitle,
+      Agents: () => agentsTitle,
+      Guide: ({ params }) => findGuide(params.slug)?.title,
+      Reference: ({ params }) => {
+        const module = modules.find(({ slug }) => slug === params.module)
+        return module === undefined ? undefined : referenceTitle(module.name)
+      },
+      NotFound: () => undefined,
+    })
+    return [
+      Head.title(`${title ?? "Page not found"} · ${Seo.siteName}`),
+      HtmlHead.lang("en"),
+      Seo.description(Seo.siteDescription),
+      title === undefined ? Seo.noindex : Seo.canonical(SiteRoute.print(route)),
+      HtmlHead.meta({ property: "og:type", content: route._tag === "Home" ? "website" : "article" }),
+      ...Seo.site,
+      Seo.mirror,
+    ]
+  },
   view: (h, { route }) => {
     const section = route._tag
 
@@ -83,6 +121,10 @@ export const App = Html.component({
           ),
         h.nav.class(styles.links).children(
           h.a
+            .class(section === "Features" || section === "Agents" ? styles.active : "")
+            .attr("href", features)
+            .children("Features"),
+          h.a
             .class(section === "Guide" ? styles.active : "")
             .attr("href", guides)
             .children("Docs"),
@@ -95,6 +137,8 @@ export const App = Html.component({
       h.main.children(
         SiteRoute.match(route, {
           Home: () => Home(h, { key: "home" }),
+          Features: () => featuresPage(h, { key: features, fallback: () => Loading(h) }),
+          Agents: () => agentsPage(h, { key: agents, fallback: () => Loading(h) }),
           Guide: (route) => {
             const page = guidePages.get(route.params.slug)
             return page === undefined
@@ -110,22 +154,43 @@ export const App = Html.component({
           NotFound: () => Lost(h, AppMessage.ClickedHome()),
         }),
       ),
-      h.footer
-        .class(styles.footer)
-        .children(
-          h.p
-            .class(styles.footerBrand)
-            .children(
-              h.img.attrs({ src: "/brand/clac-seal.svg", alt: "Corte Pictures, est. 2026", width: "64", height: "64" }),
-              "corte",
+      h.footer.class(styles.footer).children(
+        h.div
+          .class(styles.footerBrand)
+          .children(
+            h.a
+              .attr("href", home)
+              .children(
+                h.img.attrs({
+                  src: "/brand/clac-seal.svg",
+                  alt: "Corte Pictures, est. 2026",
+                  width: "64",
+                  height: "64",
+                }),
+                "corte",
+              ),
+            h.p.children("Give your agent a film studio."),
+          ),
+        h.nav
+          .class(styles.footerLinks)
+          .attr("aria-label", "Every page")
+          .children(
+            ...footerColumns.map((column) =>
+              h.div.children(
+                h.h2.children(column.title),
+                h.ul.children(
+                  ...column.links.map((link) => h.li.children(h.a.attr("href", link.href).children(link.label))),
+                ),
+              ),
             ),
-          h.p
-            .class(styles.footerAuthor)
-            .children(
-              "Made by ",
-              h.a.attrs({ href: "https://fedeminaya.com", rel: "author" }).children("Federico Minaya"),
-            ),
-        ),
+          ),
+        h.p
+          .class(styles.footerAuthor)
+          .children(
+            "Made by ",
+            h.a.attrs({ href: "https://fedeminaya.com", rel: "author" }).children("Federico Minaya"),
+          ),
+      ),
     )
   },
 })

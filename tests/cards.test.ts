@@ -59,6 +59,10 @@ const listened: Cards.Listen = {
     { startFrame: 200, margin: "Infinity", who: "", text: "Alone at last." },
     { startFrame: 220, margin: "-Infinity", who: "", text: "Too quiet to hear." },
   ],
+  listened: [
+    { id: "music", quiet: -31.5, loud: -14, onsets: [0, 15, 30] },
+    { id: "phone: Track #0 30–150 Hz", nest: "phone", quiet: "-Infinity", loud: -20, onsets: [] },
+  ],
 }
 
 const checked: Cards.Check = {
@@ -73,7 +77,7 @@ const checked: Cards.Check = {
   ],
 }
 
-// A frame written as a JPEG, which showed its transparency black.
+// A frame written as a JPEG, which showed its transparency black, and measured alone.
 const framedAsJpeg: Cards.Frame = {
   _tag: "Frame",
   file: "Film.ts",
@@ -85,6 +89,15 @@ const framedAsJpeg: Cards.Frame = {
   shot: "Title",
   written,
   warnings: ["50.0% of the picture is transparent, which a JPEG can't be: it shows black there, as an MP4 does"],
+  measure: {
+    sceneMs: 0.6,
+    rasterMs: 685.3,
+    parts: [
+      { kind: "source", name: "Fractal", ms: 626.3 },
+      { kind: "raster", ms: 52.2 },
+    ],
+    runs: 3,
+  },
 }
 
 const box = (x: number) => ({ left: x - 10, top: 130, right: x + 10, bottom: 150 })
@@ -154,6 +167,21 @@ const cards: ReadonlyArray<Cards.Shown> = [
     summary: "2 of 3 approved frames not as approved: 1 changed, 1 missing, 0 not comparable",
     picture: { png, width: 64, height: 36 },
   },
+  {
+    _tag: "Find",
+    file: "screen.mp4",
+    facts: "video, 2560×1440, 41.200 s, 1030 frames at 25 fps, unevenly",
+    rows: [
+      {
+        mark: "done",
+        text: '"Allow once" from 15.240 s to 18.000 s (frames 381–449) at [551, 1360, 779, 1400], 98% sure',
+      },
+      {
+        mark: "warn",
+        text: "Its frames didn't come evenly, as a screen recording's under load: a frame's time is its own, not its number over a rate",
+      },
+    ],
+  },
   { _tag: "Strip", file: "Film.ts", picture: { png, width: 64, height: 36 }, written, warnings: [] },
   {
     _tag: "Inspect",
@@ -162,11 +190,19 @@ const cards: ReadonlyArray<Cards.Shown> = [
     fps: 30,
     width: 1280,
     height: 720,
-    version: 2,
+    version: 3,
     root: {
       _tag: "Group",
       children: [
-        { _tag: "Text", x: 640, y: 390, fontSize: 96.3, fill: "#F4F1EA", anchor: "middle", text: "Una pelota" },
+        {
+          _tag: "Text",
+          at: { x: 640, y: 390 },
+          anchor: { x: "center", y: "baseline" },
+          fontSize: 96.3,
+          fill: "#F4F1EA",
+          text: "Una pelota",
+          textAlign: "center",
+        },
       ],
     },
     unfit: [],
@@ -213,6 +249,54 @@ const cards: ReadonlyArray<Cards.Shown> = [
     ffmpeg: { cpuSeconds: 11.4, wallSeconds: 24 },
     processes: 1,
     memory: 3037,
+    cpu: { ms: 107_600, cores: 16 },
+    spent: [
+      {
+        name: "Title",
+        startFrame: 0,
+        frames: 100,
+        waitMs: 4000,
+        sceneMs: 500,
+        rasterMs: 1500,
+        cpuMs: 4400,
+        rssMiB: 900,
+        parts: [],
+        kbps: 850,
+      },
+      {
+        name: "Falling with a name too long for a narrow card",
+        startFrame: 100,
+        frames: 140,
+        waitMs: 20_000,
+        sceneMs: 1820,
+        rasterMs: 19_500,
+        cpuMs: 20_000,
+        rssMiB: 3037,
+        parts: [{ kind: "source", name: "Rain", ms: 14_000 }],
+        kbps: 4100,
+      },
+    ],
+    slowest: [
+      { frame: 233, shot: "Falling with a name too long for a narrow card", sceneMs: 14.2, rasterMs: 312, parts: [] },
+      { frame: 101, shot: "Falling with a name too long for a narrow card", sceneMs: 9, rasterMs: 290, parts: [] },
+    ],
+    parts: [
+      { kind: "source", name: "Rain", ms: 14_000 },
+      { kind: "raster", ms: 6000 },
+      { kind: "svg", ms: 480 },
+    ],
+    prepareParts: [
+      { kind: "voices", name: "kokoro", ms: 1900 },
+      { kind: "timeline", ms: 600 },
+    ],
+    findings: [
+      {
+        code: "one_thread",
+        message:
+          "Falling took 83% of the drawing and kept 1.0 of 16 cores busy: its frames wait on one thread, or on the GPU",
+        next: "corte render Film.ts --output out/film.mp4 --processes 8",
+      },
+    ],
   },
 ]
 
@@ -280,6 +364,33 @@ describe("a command's card", () => {
     }),
   )
 
+  it.effect("holds the loudness to the one it's delivered at, when one was asked for", () =>
+    Effect.gen(function* () {
+      // -18 is near enough what platforms play at; delivered at -14, -15.2 isn't.
+      const asIs = (yield* drawn(listened)).find((line) => line.includes("LUFS")) ?? ""
+      expect(asIs).toMatch(/✓ platforms play at -14\s*$/)
+      const delivered = (yield* drawn({ ...listened, loudness: -14, delivery: -14 })).find((line) =>
+        line.includes("LUFS"),
+      )
+      expect(delivered).toMatch(/-14\.0 LUFS {2}✓ delivered at -14\s*$/)
+      const short = (yield* drawn({ ...listened, loudness: -15.2, delivery: -14 })).find((line) =>
+        line.includes("LUFS"),
+      )
+      expect(short).toMatch(/-15\.2 LUFS {2}▲ delivered at -14\s*$/)
+    }),
+  )
+
+  it.effect("says how loud what the film listens to runs, and its onsets", () =>
+    Effect.gen(function* () {
+      const text = (yield* drawn(listened)).join("\n")
+      // The frames of each onset, to draw with `corte frame --at`.
+      expect(text).toContain("-31.5 to -14.0")
+      expect(text).toContain("onsets at frames 0 15 30")
+      expect(text).toContain("phone: Track #0 30–150 Hz")
+      expect(text).toContain("no onsets")
+    }),
+  )
+
   it.effect("says how many things there are to fix, each at its frame", () =>
     Effect.gen(function* () {
       const text = (yield* drawn(checked)).join("\n")
@@ -305,12 +416,42 @@ describe("a command's card", () => {
     }),
   )
 
+  it.effect("says where a render's time went: each shot's rate and cost, and the slowest frames", () =>
+    Effect.gen(function* () {
+      const rendered = cards.find((card) => card._tag === "Rendered")
+      if (rendered === undefined) return expect.unreachable()
+      const text = (yield* drawn(rendered, 120)).join("\n")
+      // 100 frames in 4 s, each 20 ms of work; 140 in 20 s, each about 152 ms.
+      // And what each weighs in the file: the rain takes many more bits than the title.
+      expect(text).toMatch(/shots +Title +█+ +25 fps +20ms a frame +1\.1 cores +850 kb\/s/)
+      expect(text).toMatch(/Falling.* +7\.0 fps +152ms a frame +1\.0 cores +4\.1 Mb\/s/)
+      // The CPU all of it took: 107.6 s in 26.9 s keeps four cores busy.
+      expect(text).toMatch(/cpu +1m 47s · 4\.0 of 16 cores busy/)
+      // What a frame was made of, over 240 frames, and what preparing was.
+      expect(text).toMatch(/parts +source Rain 58ms · raster 25ms · svg 2\.0ms a frame/)
+      expect(text).toMatch(/prepare +voices kokoro 1\.90s · timeline 600ms/)
+      // What the measures show, read whole, and the command that tries the fix.
+      expect(text.replaceAll(/\s+/g, " ")).toContain("▲ Falling took 83% of the drawing and kept 1.0 of 16 cores busy")
+      expect(text).toContain("→ corte render Film.ts --output out/film.mp4 --processes 8")
+      expect(text).toMatch(/slowest +233 +Falling.*14ms scene \+ 312ms raster/)
+      expect(text).toMatch(/ +101 +Falling.*9\.0ms scene \+ 290ms raster/)
+    }),
+  )
+
+  it.effect("says what a frame measured alone took, and what drawing it was made of", () =>
+    Effect.gen(function* () {
+      const text = (yield* drawn(framedAsJpeg, 120)).join("\n")
+      expect(text).toMatch(/took +scene 0\.6ms · raster 685ms · warm, the middle of 3/)
+      expect(text).toMatch(/parts +source Fractal 626ms · raster 52ms/)
+    }),
+  )
+
   it.effect("draws a scene as a tree of its nodes", () =>
     Effect.gen(function* () {
       const inspect = cards.find((card) => card._tag === "Inspect")
       if (inspect === undefined) return expect.unreachable()
       expect((yield* drawn(inspect)).join("\n")).toContain(
-        '└─ Text  x 640  y 390  fontSize 96.3  fill ■#F4F1EA  anchor middle  "Una pelota"',
+        '└─ Text  at 640, 390  anchor center, baseline  fontSize 96.3  fill ■#F4F1EA  "Una pelota"  textAlign center',
       )
     }),
   )
@@ -336,15 +477,14 @@ describe("a command's card", () => {
         fps: 30,
         width: 40,
         height: 40,
-        version: 2,
+        version: 3,
         root: {
           _tag: "Group",
           children: [
             {
               _tag: "Pixels",
+              at: { x: 0, y: 0 },
               source: "Flip",
-              x: 0,
-              y: 0,
               width: 40,
               height: 40,
               inputs: [
@@ -352,7 +492,7 @@ describe("a command's card", () => {
                   name: "picture",
                   width: 40,
                   height: 40,
-                  children: [{ _tag: "Rect", x: 0, y: 0, width: 40, height: 20, fill: "#FF0000" }],
+                  children: [{ _tag: "Rect", at: { x: 0, y: 0 }, width: 40, height: 20, fill: "#FF0000" }],
                 },
               ],
             },
@@ -360,9 +500,9 @@ describe("a command's card", () => {
         },
         unfit: [],
       })).join("\n")
-      expect(text).toContain("└─ Pixels  source Flip")
+      expect(text).toContain("└─ Pixels  at 0, 0  source Flip")
       expect(text).toContain("└─ input picture  40×40")
-      expect(text).toMatch(/└─ Rect {2}x 0 {2}y 0 {2}width 40 {2}height 20/)
+      expect(text).toMatch(/└─ Rect {2}at 0, 0 {2}width 40 {2}height 20/)
     }),
   )
 
@@ -385,6 +525,10 @@ describe("a command's card", () => {
         [listened, ["The mix is quiet", "Too quiet to hear."]],
         [timeline, ["Two sounds start on the same frame"]],
         [framedAsJpeg, ["which a JPEG can't be: it shows black there, as an MP4 does"]],
+        [
+          cards.find((card) => card._tag === "Find") ?? moved,
+          ["at [551, 1360, 779, 1400], 98% sure", "not its number over a rate"],
+        ],
         [
           cards.find((card) => card._tag === "Snapshot") ?? moved,
           ["Red is 5 frames now, and this was its frame 8", "diffs/Red@2.diff.png"],

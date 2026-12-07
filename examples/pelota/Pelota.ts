@@ -11,7 +11,8 @@ import { assets } from "../hello-video/settings.ts"
 
 const width = 1280
 const height = 720
-const ground = 600
+/** How tall the floor the ball lands on is. */
+const floor = 120
 
 // ---------------------------------------------------------------------------
 // Sounds, made in TypeScript.
@@ -65,11 +66,10 @@ const Title = Video.view({
       onNone: () => 0,
       onSome: ({ beat, phase }) => (beat === 0 ? 1 : 0.5) * (1 - phase) ** 4,
     })
-    return h.group(
-      h.rect.geometry({ x: 0, y: 0, width, height }).style({ fill: "#101018" }),
+    return h.group.style({ fill: "#101018" }).children(
       h.label
-        .geometry({ x: width / 2, y: height / 2 + 30 })
-        .style({ fontSize: 96 + 24 * swell, fill: "#F4F1EA", anchor: "middle" })
+        .geometry({ align: "center" })
+        .style({ fontSize: 96 + 24 * swell, fill: "#F4F1EA" })
         .children(text),
     )
   },
@@ -86,18 +86,26 @@ const Falling = Video.view({
     const after = Moment.progress(at, { from: land, to: Moment.add(land, "200 millis") })
     const squash = Moment.isGreaterThanOrEqualTo(at, land) ? Math.sin(Math.PI * after) * 0.35 : 0
     const radius = 60
-    return h.group(
-      h.rect.geometry({ x: 0, y: 0, width, height }).style({ fill: "#101018" }),
-      h.rect.geometry({ x: 0, y: ground, width, height: height - ground }).style({ fill: "#2A2A38" }),
-      h.ellipse
-        .geometry({
-          cx: width / 2,
-          cy: 80 + (ground - radius - 80) * fall * fall + radius * squash,
-          rx: radius * (1 + squash),
-          ry: radius * (1 - squash),
-        })
-        .style({ fill: "#E8543A" }),
-    )
+    // The sky over the floor; the ball falls from a quarter of the way down the sky to its bottom,
+    // where it sits on the floor, squashed flat against it, at any size of frame.
+    return h.group
+      .column()
+      .style({ fill: "#101018" })
+      .children(
+        h.group
+          .geometry({ width: "fill", height: "fill" })
+          .children(
+            h.ellipse
+              .geometry({
+                at: { x: "50%", y: `${25 + 75 * fall * fall}%` },
+                anchor: { x: "center", y: "end" },
+                width: 2 * radius * (1 + squash),
+                height: 2 * radius * (1 - squash),
+              })
+              .style({ fill: "#E8543A" }),
+          ),
+        h.rect.geometry({ width: "fill", height: floor }).style({ fill: "#2A2A38" }),
+      )
   },
 })
 
@@ -115,10 +123,9 @@ const timeline = Effect.gen(function* () {
       yield* Effect.forkScoped(Effect.forever(Effect.andThen(Sound.play(kick, { gain: 0.8 }), Tempo.next("beat"))))
       // Said over the kicks, which go on, quieter while it's said; the shot then ends on the second
       // bar line after it.
-      const line = yield* Narrator.say("A ball, on the beat.", { wait: false, gain: 2 })
-      yield* Mix.fade("effects", { to: 0.4, over: "0.2 seconds" })
-      yield* Film.until(line.end)
-      yield* Mix.fade("effects", { to: 1, over: "0.3 seconds" })
+      yield* Narrator.say("A ball, on the beat.", { gain: 2 }).pipe(
+        Mix.fade("effects", { to: 0.4, over: "0.2 seconds", release: "0.3 seconds" }),
+      )
       yield* Tempo.next("bar")
       yield* Tempo.next("bar")
       return { text: "Una pelota" }

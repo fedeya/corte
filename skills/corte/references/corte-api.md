@@ -51,12 +51,14 @@ export const Title = Video.view({
   view: (h) => {
     const now = h.reads.time
     const pop = Animation.spring({ frame: now.frame, fps: now.fps, delay: 6, damping: 12 })
-    return h.group(
-      h.rect.geometry({ x: 0, y: 0, width: 1920, height: 1080 }).style({ fill: "#141222" }),
-      h.group.translateBy({ x: 960, y: 560 }).transform({ scale: pop }).children(
-        h.label.geometry({ x: 0, y: 0 }).style({ fontSize: 120, fill: "#FFFAED", anchor: "middle" }).children("Hello."),
-      ),
-    )
+    return h.group
+      .style({ fill: "#141222" })
+      .children(
+        h.label
+          .geometry({ align: "center" })
+          .style({ fontSize: 120, fill: "#FFFAED", transform: { scale: pop } })
+          .children("Hello."),
+      )
   },
 })
 ```
@@ -70,11 +72,11 @@ export const Title = Video.view({
 - Parts of a view live outside it as view functions, as in Effect UI: named in CapitalCase like
   components, `h` first, and returning the builder, with no `: Video.Content` on them, so a caller
   can chain on it: `const Card = (h: Video.H, title: string) => h.group(…)`, then
-  `Card(h, "Brief").opacity(0.8)`. Only a recursive one writes its return type out.
+  `Card(h, "Brief").style({ opacity: 0.8 })`. Only a recursive one writes its return type out.
   That is how films grow: one function per part, called from a few views.
 - A component is drawn inside another as a child: `Title(h, { key: "title", props: {} })`.
 - One view alone is a film of one shot:
-  `Film.composition({ video, assets, timeline: () => Film.shot(Title, Effect.void, { length: "3 seconds" }) })`.
+  `Film.composition({ video, assets, timeline: () => Film.shot(Title, { length: "3 seconds" }) })`.
   Every film is `Film.composition`, so adding a sound or a second shot later is a line in its timeline.
 
 ## A film from its timeline
@@ -142,6 +144,7 @@ export default Film.composition({
   nothing is counted by hand: a shot that says a line lasts as long as its take. What the program
   returns is the view's props, checked by its Schema: return the marks the picture keys to.
   `Film.shot` returns it too, so a later shot can use an earlier one's moment.
+  When the view takes no props and there is nothing to do in the shot, use `Film.shot(View, { length })`.
 - **The film lasts as long as its picture:** its `video` has no `durationInFrames`. A stretch with
   nothing on screen, two shots at once or a shot that lasts no time fails with a `LayoutError`
   that says which.
@@ -210,32 +213,38 @@ export default Film.composition({
 
 | Element | Draws |
 |---|---|
-| `h.group(...)` / `h.group.<method>(...).children(...)` | Children, with `.translateBy({x,y})`, `.transform({...})`, `.opacity(n)`, `.clip(rect or {d})`, `.blur(px)`, `.shadow({x,y,blur,color,opacity})`, `.blend(mode)`, `.saturate(n)` (0 is black and white), `.brightness(n)`, `.contrast(n)`, `.hueRotate(deg)` |
-| `h.stack` | A group that lays children out: `.row()`, `.gap(px)`, `.align("start" \| "center" \| "end" \| "stretch")`, `.justify(... \| "between" \| "around" \| "evenly")`, `.size({ width, height })`, `.padding(...)`, `.grow(n)`, `.box({ fill, radius?, stroke? })` |
-| `h.layer` | A group drawn to its own pixels first: `.resolution(share)`, `.pixelated()`, `.filters(Scene.Filter.Dither({ palette, pattern, bias }), Scene.Filter.Grain({ amount, seed }))` |
+| `h.group(...)` / `h.group.<layout>(...).children(...)` | Children over each other (the default, `.overlap({ align, padding, fit })`), or `.row({ gap, align, justify, padding, wrap })`, `.column({ gap, align, justify, padding })`, `.grid({ columns, gap, align, padding })`. Its style paints its box behind them: `fill`, `stroke`, `radius` |
+| `h.layer` | A group drawn to its own pixels first: `.style({ resolution: share, sampling: "pixelated", filters: [Scene.Filter.Dither({ palette, pattern, bias }), Scene.Filter.Grain({ amount, seed }), Scene.Filter.Posterize({ levels }), Scene.Filter.GradientMap({ colors }), Own.with(params)] })`, in order |
 | `h.mask(...)` | Inside a group: shows the group's other children only where the mask draws, by its alpha |
-| `h.rect.geometry({ x, y, width, height, radius?, radiusY? })` | Rectangle |
-| `h.ellipse.geometry({ cx, cy, rx, ry })` | Ellipse, or a circle |
-| `h.path.geometry({ d })` | SVG path data |
-| `.style({ fill?, fillOpacity?, stroke?, opacity? })` | How a rect, an ellipse or a path is painted; a path also takes `fillRule` |
-| `h.label.geometry({ x, y }).style({...}).children("text", h.span.style({...}).children("styled"))` | Text in lines, or along a curve with `geometry({ x, y, path })` |
-| `h.image.source(Logo).geometry({ x, y, width, height }).style({ fit, sampling, opacity })` | An image made with `Assets.image` and declared in `assets.images` |
+| `h.rect.geometry({ width, height })` | Rectangle; its style takes `radius` |
+| `h.ellipse.geometry({ width, height })` | Ellipse, or a circle |
+| `h.path.d("M 0 0 L 100 0")` | SVG path data, in its own box from (0, 0) |
+| `h.label.style({...}).children("text", h.span.style({...}).children("styled"))` | Text in lines, or along a curve with `geometry({ path: { d, offset } })` |
+| `h.image.source(Logo).geometry({ width, height }).style({ fit, sampling, opacity })` | An image made with `Assets.image` and declared in `assets.images` |
 | `h.video.source(Demo).time(seconds).geometry(box).style({ fit })` | A frame of a video made with `Assets.video` and declared in `assets.videos`, `time` in seconds into it. Decoded two seconds at a time around what's drawn, so a long recording costs only what's shown; a video with alpha (ProRes 4444, PNG or Animation `.mov`, VP9 `.webm`) keeps it |
 | `h.video.clip(clip, h.reads.time).geometry(box).style({ fit })` | The picture of a clip `Footage.play` placed, at the frame drawn: it gives `source` and `time` from the same value its sound follows, so the view does no trim or speed math. See "Footage" below |
 | `h.pixels.source(Source.with(params)).geometry(box).style({ resolution, sampling })` | A pixel source, 3D included |
 | `h.texture.name("screen").geometry({ width, height }).children(...)` | Inside `h.pixels`: a scene drawn as a texture the source can use |
 
-What draws needs its `.geometry(...)` (and an image or video its `.source(...)`, a video its
-`.time(...)`, or both from `.clip(...)`) before it's content: a view that leaves one out doesn't compile. `.style(...)` is
-optional, adds to an earlier `.style(...)`, and unsets a key given `undefined`:
+Every node takes a `.geometry(...)`, where it goes in its group and how big it is, and a
+`.style(...)`, how it looks. A path needs its `.d(...)`, an image or a video its `.source(...)`, a
+video its `.time(...)`, or both from `.clip(...)`, before it's content: a view that leaves one out
+doesn't compile. A rect or an ellipse without a size is as big as nothing, unless its group
+stretches it. `.style(...)` adds to an earlier `.style(...)` and unsets a key given `undefined`:
 `.style({ stroke: selected ? ring : undefined })`. Every method returns the element, so the order
-is free and a helper can return `h.rect.geometry(box)` for its caller to style. Groups, stacks,
-layers and masks hold no bare text: it goes in an `h.label`.
+is free and a helper can return `h.rect.geometry(box)` for its caller to style. Groups, layers and
+masks hold no bare text: it goes in an `h.label`.
+
+Every node's style also takes its effects, applied to all of it, children and all, after layout:
+`opacity`, `translate: { x, y }`, `transform`, `clip` (`"box"`, its own box with its radius; a
+rectangle in it, `{ x, y, width, height, radius }`, in pixels or shares; or a path, `{ d }`),
+`blur` (px), `shadow: { x, y, blur, color, opacity }`, `blend`, `color: { saturate, brightness,
+contrast, hueRotate }` (saturate 0 is black and white) and `zIndex`.
 
 Transforms: `{ scale, scaleX, scaleY, skewX, skewY, rotation, origin }` (degrees, clockwise,
-around `origin`, the group's (0, 0) by default), or `{ matrix: [a, b, c, d, e, f] }`, not both.
-For another order, nest groups. `translateBy` moves children; put the transform on an inner
-group to scale around a point you moved to.
+around `origin`, the center of the node's box by default: `"center"`, `{ x: "center", y: "end" }`,
+or pixels or shares of the box), or `{ matrix: [a, b, c, d, e, f] }`, not both. For another order,
+nest groups.
 
 Blend modes: `multiply`, `screen`, `overlay`, `darken`, `lighten`, `color-dodge`, `color-burn`,
 `hard-light`, `soft-light`, `difference`, `exclusion`, `hue`, `saturation`, `color`, `luminosity`.
@@ -245,11 +254,12 @@ Blend modes: `multiply`, `screen`, `overlay`, `darken`, `lighten`, `color-dodge`
 - **Colors are opaque CSS colors:** `#RRGGBB`, `#RGB`, `rgb(...)` or `hsl(...)`; no names, no
   alpha. Transparency is `opacity`, on the node, the group, a gradient stop or a stroke, and
   `fillOpacity` for a shape's inside alone.
-- A rect, an ellipse or a path without `fill` leaves its inside clear; with only a `stroke` it is
-  an outline.
+- A rect, an ellipse, a path or a group's box without `fill` leaves its inside clear; with only a
+  `stroke` it is an outline.
 - Gradients: `Scene.Gradient.Linear({ from: {x,y}, to: {x,y}, stops: [{ offset, color, opacity? }] })`
-  and `Scene.Gradient.Radial({ center, radius, radiusY?, stops })`, in the coordinates the node's `x`
-  and `y` are in, not its box: a rect at y 600 that fades from its top starts `from` at y 600.
+  and `Scene.Gradient.Radial({ center, radius, radiusY?, stops })`, in the painted node's own box:
+  (0, 0) is its top-left corner, and a coordinate is pixels or a share of it, so
+  `to: { x: 0, y: "100%" }` fades a card from its top to its bottom at any size.
 - Strokes: `{ color, width, cap, join, miterLimit, dash: [on, off], dashOffset, opacity }`. A line draws on
   with `dash: [length, length]` and `dashOffset: length * (1 - progress)`.
 - Path data starts with a move (`M` or `m`) and allows only complete SVG path commands.
@@ -265,9 +275,13 @@ Blend modes: `multiply`, `screen`, `overlay`, `darken`, `lighten`, `color-dodge`
   embeds fails the load.
 - Text without a style is 16 pixels and black, as in CSS: give a label its `fontSize` and `fill`.
 - `fit` is `contain` (default), `cover` or `fill`. `sampling: "pixelated"` for pixel art.
-- Text `y` is the **baseline** of the first line, not its top.
+- A label pinned with `at` sits there by its box's top-left. To put its **baseline** on a point,
+  give it `anchor: { y: "baseline" }`.
 
 ## Text and layout
+
+Layout works as Flutter's does: a group tells each child how much room it has, the child says how
+big it is, and the group places it. Nothing is measured in the view.
 
 - A font face is a value, declared in `assets.fonts: [Body, Bold]` and set by value,
   `.style({ font: Bold })` on a label or a span. `GoogleFonts` has a function per Google Fonts
@@ -279,30 +293,59 @@ Blend modes: `multiply`, `screen`, `overlay`, `darken`, `lighten`, `color-dodge`
   Bold" })`. The name is yours, whatever the file calls its face. One value is one face, so bold is a value of its
   own, and a span's face replaces its label's. The first declared face is the default; a film
   that declares none is set in Google's Inter. corte never reads system fonts.
-- `anchor: "start" | "middle" | "end"` aligns each line to `x`; centering needs no measuring.
-- `maxWidth` wraps at spaces, `lineHeight` (1.2) spaces lines, `\n` breaks, `baseline: "last"`
-  makes `y` the last line's baseline, so text grows upward (subtitles).
-- `letterSpacing` in pixels, `stroke` outlines the glyphs.
-- `box: { fill, padding: { x, y }, radius, stroke, opacity }` puts a measured background behind
-  the label. A boxed `h.span` is a badge that never wraps.
-- `path: { d, offset }` sets one line of text along a curve; animate `offset` to slide it.
-- `h.stack` lays out children by their bounds, so a title, a subtitle and a row of tags line up
-  without measuring.
-- A stack is a box: `.size({ width, height })`, or as big as what it holds along an axis without
-  one. `align` and `justify` place the children in it and place it on the stack's origin the same
-  way: `start` puts its top-left on the origin, `center` its middle. Use a sized stack whenever a
-  layout has to fit a frame: the same view makes 16:9 and 9:16 by its size alone, the frame's,
-  `.size(h.reads.size)` with `reads: { size: Video.Size }`, and a longer title pushes the rest
-  down instead of overlapping it. In one: `padding`, `justify` spreads
-  (`between`, `around`, `evenly`), `align("stretch")` (stacks, rects, pictures), cells with
-  `.grow(1)` that split the space whatever they hold, text in the column wrapping at its width,
-  and `.box({ fill, radius })` for a card's background.
-- A child group's `translateBy` and `transform` move it from its place without moving the others,
-  as in CSS: animate a card in a grid with them. They turn and scale about its middle.
-- `maxHeight` on text shrinks it to fit, down to `minFontSize` (half its size by default); past
-  that it overflows. Text with a `minFontSize` in a sized column fits the height the rest leaves.
+- **Geometry.** A size is pixels, a share of the group's inside (`"50%"`) or `"fill"`, all the room
+  the group gives; without one, a node is as big as what it holds. `minWidth`, `maxWidth`,
+  `minHeight`, `maxHeight` bound it; `aspect` keeps width over height; `grow` takes a share of
+  what a row or a column leaves. A node is placed by its row, column or grid; or by `align`
+  (`"center"`, `{ x: "end", y: "start" }`) in its group's inside; or, in a group whose children
+  overlap, pinned at a point, `at: { x, y }`. `anchor` says which of its points sits there:
+  `"center"`, `{ x: "end" }`, `{ y: "baseline" }` or `"lastBaseline"` for text. Lay a frame out
+  with groups and `align`, and keep `at` for what moves along a path of its own or follows a
+  point (a ball in flight, a tag on a 3D point): a title, a caption or a card placed by pixels
+  breaks at another aspect.
+- The frame's root has the frame's size, unless it has an `align` of its own: then it's placed in
+  the frame at its size. `h.label.geometry({ align: "center" })` centers a title,
+  `h.group.style({ fill })` paints the frame, and
+  `h.group.overlap({ padding: 64, align: { x: "center", y: "end" } })` holds a caption at the
+  bottom middle, 64 pixels in. A shot's view, an overlay and what a texture holds are laid out as the root is.
+- A label wraps at its box's width: its room, or its own `width` or `maxWidth`. `textAlign:
+  "start" | "center" | "end"` places its lines in its box, `lineHeight` (1.2) spaces them, `\n`
+  breaks; aligned to the bottom (`align: { y: "end" }`), wrapped text grows upward (subtitles).
+  Without `textAlign`, lines follow where the label is placed: centered by `align`, a centered
+  column or an anchor's `x: "center"`, they're centered. A label without a width, pinned `at` a
+  point with no anchor across, is pinned by its `textAlign` point: either one centers it there.
+- `minFontSize` lets text shrink to fit its box: no word wider than it, no lines taller. `maxLines`
+  keeps at most that many, the last ending in "…". `letterSpacing` in pixels, `stroke` outlines
+  the glyphs.
+- A caption box is a padded group around a label:
+  `h.group.overlap({ padding: { x: 20, y: 14 } }).style({ fill, radius }).children(h.label...)`.
+  A group's baseline is its highest text's, so `anchor: { y: "baseline" }` sits the box's text on
+  the point. A `h.span` with a `box: { fill, padding, radius }` of its own is a badge that never
+  wraps.
+- `path: { d, offset }` in a label's geometry sets one line of text along a curve, its
+  `textAlign` point at `offset`; animate `offset` to slide it.
+- Rows, columns and grids lay out what they hold, so a title, a subtitle and a row of tags line up
+  without measuring. A row's `align: "baseline"` lines up its children's text; `justify` spreads
+  them (`between`, `around`, `evenly`); `wrap: true` starts a new line when one doesn't fit. A
+  grid's `columns` is a count, `{ min: 560 }` for as many as fit, or each column's width; a cell's
+  content fills its cell, so cards in a grid line up.
+- Use groups that fill the frame whenever a layout has to fit it: the same view makes 16:9 and
+  9:16 by the frame's size alone, `.column({ padding: 96, gap: 32 }).geometry({ width: "fill",
+  height: "fill" })`, and a longer title pushes the rest down instead of overlapping it. Text in it
+  wraps at its width, text with a `minFontSize` fits the height the rest leaves, and children with
+  `grow: 1` split the space whatever they hold.
+- A child's `translate` and `transform` move it from its place without moving the others, as in
+  CSS: animate a card in a grid with them. They turn and scale about its middle.
+- A row, a column or a grid places its children, so `at` or `anchor` on one of them has no say:
+  it's placed anyway, and `corte check` warns `layout_ignored`. A `"fill"` or a share where nothing
+  bounds the room is a `FrameLayoutError` that says what to change.
+- `corte check` reports what doesn't fit, frame by frame: `layout_overflow` (a child its group
+  placed past the group's box, or a group holding more than its room; what you pin with `at` or
+  move with `translate` isn't reported), `text_overflow` (text past its box even at its
+  `minFontSize`), `text_cut` (what `maxLines` cut), `layout_ignored` (a setting with no say where
+  it is) and `aspect_lost`.
 - `corte inspect Film.ts --at <frame> --json` prints `layout`: each node's box in the frame, the
-  size each text is drawn at and whether it fits, and the stacks whose contents overflow them.
+  size each text is drawn at and whether it fits, and what layout found.
 - When nothing else fits, measure: read the fonts, `reads: { fonts: Video.Fonts }`, and call
   `Video.textWidth(h.reads.fonts, text, fontSize, Bold)`. Kerning isn't applied.
 
@@ -334,7 +377,7 @@ yield* Sound.loop(rain, { gain: 0.3 })                      // until its shot en
 const line = yield* Narrator.say("And the payoff.")         // { start, end }: a mark for the picture
 ```
 
-- **`Sound.play(sound, { sync, offset, trimStart, gain, filters })`** starts a sound where the
+- **`Sound.play(sound, { sync, offset, trimStart, rate, role or through, gain, pan, fadeIn, fadeOut, filters })`** starts a sound where the
   timeline is and goes on at once; it returns `{ start, end, at(point), stop, ended, heard(point) }`. `sync` is the
   point that plays now: its `start` by default, its `end`, or one it names (`Foley.whoosh`'s
   `"peak"`), so a whoosh played at the start of a shot with `sync: "peak"` peaks on the cut: it's
@@ -343,8 +386,22 @@ const line = yield* Narrator.say("And the payoff.")         // { start, end }: a
   from its chorus. **A sound isn't cut at its shot's end**: a whoosh across a cut, a sound that
   leads the next shot in (a J-cut) or trails one out (an L-cut), a reverb tail, a riser into the
   next shot need nothing but the moment they start.
-- **`Sound.loop(sound, { gain, filters })`** repeats until its Scope closes: its shot's, or the
-  film's when it starts outside every shot, as a score's bed does.
+- **`Sound.loop(sound, { role or through, rate, gain, pan, fadeIn, fadeOut, filters })`** repeats until its Scope
+  closes: its shot's, or the film's when it starts outside every shot, as a score's bed does.
+- **A placement's place in the mix**, the same on `Sound.play`, `Sound.loop`, `Footage.play` and
+  `say`: `gain` (1 as it is, 0 none), `pan` (-1 left, 1 right, 0 the middle), `fadeIn` and
+  `fadeOut` (`"0.5 seconds"` or `{ over, easing }`, before its filters, so a tail rings out), and
+  `filters`. `gain` and `pan` may be **envelopes**, points `[at, value, easing?]` counted from
+  where it starts, held before the first and after the last, a gain moving in decibels. Put a
+  point **at a point by name** rather than a Duration when it belongs to the sound: `"start"`,
+  `"end"`, or one the sound names, as a whoosh's `"peak"`; a line's and a clip's `"start"` and
+  `"end"`. Then a longer sound, another `rate` or a line's new take keeps it on the sound: a car
+  going by is `pan: [["start", -1], ["end", 1, "easeInOut"]]`. A Duration is words,
+  `"1 second"`: a bare number doesn't compile. A sound stopped early, or a loop whose Scope
+  closes, fades out from the stop over `fadeOut`, ringing past it; a fade out ends by the film's
+  end at the latest, so a score playing to the end is heard fading. `rate` plays a sound faster or
+  slower, pitch following; `trimStart` and its points count in its own time. `role` sends it out
+  as another role than its own; `through` sends it through a group instead, one or the other.
 - **`Foley`, corte's catalog of sound effects**, synthesized, nothing to license, each a function
   of its options: the hits and clicks `Foley.impact()`, `chop`, `clack`, `click`, `snip`, `pop`,
   `shing`, `zap`, `powerDown`, each with a `rate`, as a tape's (2 an octave up and half as long), and
@@ -369,12 +426,61 @@ const line = yield* Narrator.say("And the payoff.")         // { start, end }: a
   changed trim desyncs them. Hold the shot for it with `yield* Film.until(clip.end)`, or with
   `yield* clip.ended` when it may be stopped. See "Footage" below.
 - **Roles:** `effects` (the default), `music`, `ambience` and `dialogue`. Music and ambience duck
-  under dialogue. `Mix.fade(role, { to, over })` fades a role's gain from now, to bring the effects
-  down under a line: `yield* Mix.fade("effects", { to: 0.4, over: "0.2 seconds" })`.
+  under dialogue, and every role sums on the `"master"`.
+- **Groups:** `const Church = Mix.group("Church", { role: "music", gain?, pan?, filters? })`, made
+  once, as a value: a sound, a clip, a voice or a line goes `through: Church`, is summed there with
+  the rest, through its filters, gain and pan, and goes out as the group's role. One reverb on a
+  group is one room for all of it; a `"dialogue"` group makes what goes through it dialogue. A
+  strip's own gain, pan and filters are numbers (a filter whose knob moves is refused: move it with
+  `Mix.insert`). Two groups of one name fail the layout.
+- **Changes** to a role, a group, a voice's class or the master, as a fader's automation: `Mix.fade(target, { to, over?,
+  easing?, release? })` sets its gain, `Mix.pan(target, { to, … })` its pan, `Mix.insert(target,
+  filters)` puts filters on its sum. Each lasts while the effect piped into it runs:
+  `Narrator.say("…").pipe(Mix.fade("effects", { to: 0.4, over: "0.2 seconds", release: "0.3 seconds" }))`.
+  `yield* Mix.fade(...)` doesn't compile. `Mix.fadeScoped`, `panScoped`, `insertScoped` last until
+  their Scope closes (a shot's: its cut) or their `stop`, and return `{ start, stop }`; to end one in
+  a later shot, make it in `Scope.fork(yield* Effect.scope)` given with `Scope.provide` and close it
+  there. The latest lasting change wins, and `to` is a value, not a share of what's in force; when it
+  ends the value goes back over `release` (words, or `{ over, easing }`) to what's
+  in force: a group's or a voice's own gain and pan, a role's 1 and the middle. Inserts stack and
+  ring on past their end. A nest's groups and voices are its own: change a voice's lines in a nest
+  inside the nest. A change that changes nothing (nothing going through its group or voice, too) is a warning;
+  `corte timeline` lists every change with its frames.
+- **A picture that follows the sound**: `Mix.listen(of, { hz })` in the timeline listens to
+  `"mix"` (the soundtrack, ducked and limited), a role (`"music"`), a voice's class (`Narrator`),
+  what `Sound.play` or `Sound.loop` returned (that placement) or what `Footage.play` returned
+  (that clip's sound: a video's, or a nest's whole mix; a nest's lines aren't heard by their voice
+  in the film), each as it goes into the mix; `hz: { from: 30, to: 150 }` hears only
+  the kick. It returns a `Mix.Listening`: return it in the shot's props, typed `Mix.Listening`, and
+  read it in the view with the cut, `reads: { cut: Cut.Cut }`:
+  `Cut.level(cut, music, now.at, { relative: true })` (0 at the listening's quiet, 1 at its loud,
+  whatever its gain; without `relative`, dBFS: a full-scale sine 0, silence −120),
+  `Cut.spectrum(cut, music, now.at, { bands: 32, relative: true })` (per band, low first, 1 to 64),
+  `Cut.waveform(cut, sound, now.at, { over: "2 seconds", points: 200 })` (`{ min, max }` slices,
+  −1 to 1, oldest first) and `Cut.onset(cut, bass, now.at)` (`{ from, to }`, the last hit and the
+  next, `to` left out after the last: a flash for three frames from each kick is
+  `Option.exists(Cut.onset(cut, bass, now.at), (on) => Video.since(now, on.from) < 3)`). Each
+  is an `Option`, none for a listening the cut doesn't have. **Read `relative` by default**: the
+  picture then survives the mix being turned up or down. Read dBFS only for a picture that should
+  follow the level as heard (a meter), mapped with `Animation.interpolate(db, [[-40, 0], [-10, 1]])`
+  from the range `corte listen` gives, never guessed. Never compute a level from samples in a view,
+  or hard-code a beat the music already has. In the timeline, `yield* track.onsets({ hz })` gives
+  where a placement's own hits fall in the film, `hz` as the film plays it, to cut on them:
+  `Film.until(kick)`. The film analyses only what it listens to, once, when
+  it's prepared.
 - **Filters** on a sound or a line, in order: the primitives `Mix.highpass(hertz)`,
-  `Mix.lowpass(hertz)`, `Mix.eq({ frequency, gain, width })`, `Mix.drive(amount)`,
-  `Mix.crush({ bits, sampleRate })`, `Mix.compress(amount)`, `Mix.echo({ delay, decay })`,
-  `Mix.reverb({ tail, wet })`, `Mix.pitch(semitones)`, `Mix.tremolo({ frequency, depth })`; and **`Futz`**,
+  `Mix.lowpass(hertz)`, `Mix.eq({ frequency, gain, width })`, `Mix.lowShelf({ frequency, gain })`,
+  `Mix.highShelf({ frequency, gain })`, `Mix.drive(amount)`, `Mix.crush({ bits, sampleRate })`,
+  `Mix.compress(amount)`, `Mix.gate({ threshold, release })` (dB), `Mix.limit(ceiling)` (dB),
+  `Mix.loudness(lufs)`, `Mix.chorus({ depth, frequency, wet })`, `Mix.phaser({ depth, frequency })`,
+  `Mix.width(amount)` (0 one channel, 1 as is, 2 wider; one channel stays one),
+  `Mix.echo({ delay, decay, spread })`,
+  `Mix.reverb({ tail, wet })`, `Mix.pitch(semitones)`, `Mix.tremolo({ frequency, depth })`. Every
+  number but a loudness may be an envelope, as a gain is, its points at the sound's own by name:
+  `Mix.lowpass([["start", 400], ["peak", 12_000, "easeIn"]])` opens up to the hit; frequencies
+  move by octaves. Lengths of time (`delay`, `tail`, `release`) are words. `wet` is the effect's
+  share at equal power. A sound's own fades come before its filters (a `loudness` measures them);
+  `gain` after, and a role's changes after its sum. And **`Futz`**,
   a catalog of chains of them, each a function of its options: devices `telephone`, `radio`,
   `megaphone`, `walkieTalkie`, `stadium` (`{ grit }` or `{ tail, wet }`); spaces `room`, `hall`,
   `cathedral`, `cave`, `nextRoom`, `underwater`; characters `monster({ semitones })`, `chipmunk`,
@@ -384,8 +490,10 @@ const line = yield* Narrator.say("And the payoff.")         // { start, end }: a
   `class Narrator extends Speech.Voice<Narrator>()("film/Narrator", { speaker: "NARRATOR" }) {}`.
   The film casts each once, in `Composition.provide`:
   `Narrator.toLayer(Speech.model("kokoro", { voice: "bm_george", speed: 0.95 }))`. A voice that
-  isn't cast stays in the film's type, and `Composition.entry` doesn't compile.
-  `Narrator.say(text, { wait, speed, gain, caption, filters })` waits until the line is said and
+  isn't cast stays in the film's type, and `Composition.entry` doesn't compile. A voice's class is
+  a strip: `Speech.Voice<Pilot>()("film/Pilot", { gain, pan, filters, through: Radio })` sets every
+  line it says, `through` a `"dialogue"` group only, and `Mix.fade(Pilot, { to })` changes it.
+  `Narrator.say(text, { wait, speed, caption, gain, pan, fadeIn, fadeOut, filters, through })` waits until the line is said and
   returns `{ start, end, stop, ended }`; with `wait: false` it goes on at once. Keep `{ start, end }` for
   a view's props (a Schema of two `Moment.Moment`s): `stop` isn't data.
 - **Placed, and where it ended.** A line's or a sound's `start`, `end` and points are where it was
@@ -425,7 +533,9 @@ const line = yield* Narrator.say("And the payoff.")         // { start, end }: a
   `Cut.isAnyOf([Efecto, Bit])` for several views; `Video.since(now, shot.start)` counts the frames
   since the cut. Over a transition the shot changes on the cut's frame, halfway through it.
   `corte captions Film.ts --output film.srt` writes them as SRT or VTT.
-- `Movie.soundtrack(prepared, { output })` writes the mixed sound alone, as a WAV.
+- `Movie.soundtrack(prepared, { output })` writes the mixed sound alone, as a WAV. `loudness: -14`,
+  there and on `Movie.render` and `Movie.listen`, delivers it at that integrated loudness in LUFS,
+  measured over the whole film, turned before the limiter, and up no further than 3 dB of limiting.
 - A script that prepares a composition with `Space` or `Pixels.shader` in it provides
   `Pixels.Gpu.layer` beside `BunServices.layer` (the template's `soundtrack.ts` does); the `corte`
   command provides it already.
@@ -433,7 +543,7 @@ const line = yield* Narrator.say("And the payoff.")         // { start, end }: a
 ## Footage
 
 ```ts
-const Demo = Assets.video("Demo", new URL("./demo.mp4", import.meta.url))   // in assets.videos
+const Demo = Assets.video("Demo", new URL("./demo.mp4", import.meta.url)) // in assets.videos
 
 const Screen = Video.view({
   name: "Screen",
@@ -441,13 +551,16 @@ const Screen = Video.view({
   reads: { time: Video.Time },
   view: (h, { clip, title }) =>
     h.group(
-      h.video.clip(clip, h.reads.time).geometry({ x: 0, y: 0, width: 1920, height: 1080 }),
-      h.label.geometry({ x: 80, y: 980 }).style({ fontSize: 64 }).children(title),
+      h.video.clip(clip, h.reads.time).geometry({ width: "fill", height: "fill" }),
+      h.group
+        .geometry({ width: "fill", height: "fill" })
+        .overlap({ padding: 80, align: { x: "start", y: "end" } })
+        .children(h.label.style({ fontSize: 64 }).children(title)),
     ),
 })
 
 yield* Film.shot(Screen, Effect.gen(function* () {
-  const clip = yield* Footage.play(Demo, { from: "2 seconds", to: "5 seconds" })   // 3 s as shot
+  const clip = yield* Footage.play(Demo, { from: "2 seconds", to: "5 seconds" }) // 3 s as shot
   yield* Film.until(clip.end)
   return { clip, title: "Sign in" }
 }))
@@ -468,10 +581,11 @@ yield* Film.shot(Screen, Effect.gen(function* () {
   milliseconds.
 - **`clip.at("15.2 seconds")`** is the film's moment the video's 15.2 s is placed at: wait for it
   (`yield* Film.until(clip.at(...))`) to time a callout to what happens in the recording, and a
-  changed trim or rate keeps it there.
+  changed trim or rate keeps it there. `corte find screen.mp4 --text "Allow once"` gives that time.
 - **`rate`** from 0.1 to 10: its sound goes as fast and its **pitch follows** (an octave up at 2),
   as a tape's does; mute it with `gain: 0` if that's not wanted.
-- **`gain`, `role`, `filters`** for its sound, as `Sound.play`'s; effects by default. A video
+- **`role`, `gain`, `pan`, `fadeIn`, `fadeOut`, `filters`** for its sound, as `Sound.play`'s;
+  effects by default. A nest's clip plays the nest's own mix, a stem for each role, through its own. A video
   without sound plays silent: `(yield* Assets.info(Demo)).sound` says whether it has one.
 - **It lasts for its Scope:** a shot that ends before the clip cuts its sound there too. `stop`
   cuts its sound and ends `ended`; `start` and `end` stay where it was placed, so a view drawn from
@@ -496,12 +610,23 @@ yield* Film.shot(Screen, Effect.gen(function* () {
   `const Bend = Pixels.source("Bend", …)`. Names are unique in a composition, so a source that
   leaves its film takes the film as a prefix, as Effect UI's `"notes/SaveNote"` does:
   `Space.source("cubo/World", …)`. Declare it in `assets.sources`, show it with
-  `h.pixels.source(Source.with(params)).geometry({ x, y, width, height }).style({ resolution, sampling })`. `draw`
-  must be pure; pass the frame (or seconds) as a param for pixels that move. `prepare` instead of
-  `draw` reads files once a preparation, and may read a service of the film's own (the
+  `h.pixels.source(Source.with(params)).geometry({ width: "fill", height: "fill" }).style({ resolution, sampling })`. `draw`
+  must be pure; pass the frame (or seconds) as a param for pixels that move. A slow `draw` runs on
+  `corte render`'s threads, each loading the film's file again, so it reads only its canvas, params
+  and inputs (a seed picked at load with `Math.random()` differs per thread: use
+  `Animation.random(seed, …keys)` with the seed as a param); `--json` counts its frames there in
+  `sourcesOnThreads`. `prepare` instead of `draw` (drawn on the render's own thread) reads files once a preparation, and may read a service of the film's own (the
   composition then needs it, for `Composition.provide`) or hold a resource with
   `Effect.acquireRelease` until the preparation closes. `resolution` (a share of the pixels, such as 0.5) makes a costly
   source affordable while you iterate, and `sampling: "pixelated"` keeps its pixels square.
+- **A filter of your own: `Pixels.filter`.** Written like a source, declared in `assets.sources`,
+  run in a layer's `filters` with `Own.with(params)` among corte's own. `draw: (canvas, params,
+  layer) => void`: `canvas` starts as a copy of the layer; write what changes and read neighbours
+  from `layer`. The canvas is what the frame shows of the layer, so measure from `canvas.box`
+  (the layer's box in these pixels, which can start before the canvas) in units of `canvas.scale`,
+  never from `width / 2`, and the effect stays on the layer as it moves. A filter that reads around
+  a pixel says how far with `reach: (params) => units`. A source isn't a filter: its `with` doesn't
+  fit a layer's `filters`.
 - **A shader over any scene: `Pixels.shader`.** A fragment shader in WGSL on the GPU, declared
   and shown like any source. A source's `inputs` are the `h.texture` children of its `h.pixels`,
   each drawn to RGBA first, so a shader can bend whatever a shot draws: fold it into a
@@ -527,8 +652,9 @@ const Bend = Pixels.shader("Bend", {
 })
 
 // In a shot: draw the scene into the texture "in", and the shader bends it.
-h.pixels.source(Bend.with({ t: frame / 30, swirl: 1.5 }))
-  .geometry({ x: 0, y: 0, width: 1920, height: 1080 })
+h.pixels
+  .source(Bend.with({ t: frame / 30, swirl: 1.5 }))
+  .geometry({ width: "fill", height: "fill" })
   .children(h.texture.name("in").geometry({ width: 1920, height: 1080 }).children(scene))
 ```
 
@@ -542,13 +668,37 @@ h.pixels.source(Bend.with({ t: frame / 30, swirl: 1.5 }))
   costs about 3 ms a 1080p frame; the input's own drawing usually costs more. Keep a
   `Pixels.source` on the CPU for what isn't a pixel at a time (sorting a column) or needs doubles
   (a deep fractal zoom).
-- `Space.source(name, { meshes, textures })` is a 3D world drawn on the GPU (native addon,
+- `Space.source(name, { meshes, textures, normalMaps })` is a 3D world drawn on the GPU (native addon,
   macOS on Apple silicon today). Meshes: `Space.box({ width, height, depth, radius })`,
   `plane({ width, height, repeat })`, `sphere`, `cylinder`, `lathe({ profile })`,
-  `extrude({ shape, depth })`, `combine(parts)`, `text(text, { font, depth })`,
-  `file(url, { size })` for OBJ, glTF and GLB (skins and animation clips included);
+  `extrude({ shape, depth })`, `tube({ points, radius, segments, up, closed, caps, repeat })`,
+  `sweep({ points, shape, scale, ... })`, `combine(parts)` (each part may have its own
+  `material`, and a `name` that a thing's `materials` reach it by), `text(text, { font, depth })`,
+  `file(url, { size })` for OBJ, glTF and GLB (skins, animation clips and each part's material
+  included, metal and roughness textures read pixel by pixel, normal maps and their `scale` too;
+  a thing's `material` goes over the
+  file's, field by field, and its `materials` over the parts of one name, as the file names its
+  materials: `materials: { Tires: { roughness: 1 } }`; a name the model lacks fails, listing the
+  names it has);
   `Space.read(file)` reads one into a `Mesh` for your own code, sized as the source sizes it.
-  Textures: RGBA from code, or `Space.image(url, { sampling })`. A thing's `mesh` is one of the
+- `Space.tube` is one mesh along any path of 3D points, with no joints: rails, cables, rope, a
+  horn (`radius: (along) => 0.3 * (1 - along)` tapers it, `along` 0 to 1 by length, so the taper
+  holds however many points the path has), a neck; `closed: true` for a loop of track. It sits
+  where its points are; give a curve many points, since three make an elbow. Frames go by
+  parallel transport, so it never flips; the texture's u runs round it and v along it.
+  `Space.tube({ points: Array.from({ length: 181 }, (_, i) => [Math.cos(i * Math.PI / 30), i / 120, Math.sin(i * Math.PI / 30)]), radius: 0.05 })`
+  is three turns of a spring. `Space.sweep` carries any polygon the same way, sharp where it
+  turns more than 30°, as `extrude` is, and smooth elsewhere (repeat a point to make any corner
+  sharp): an I-section rail, a beam.
+  Textures: RGBA from code, or `Space.image(url, { sampling })`. Normal maps go apart, in
+  `normalMaps` (their pixels are directions, read as numbers, not colors): a thing's
+  `normalMap: "grain"` lays one by its texture coordinates, as `texture` does, for leather, weave,
+  scratches or brushed metal without the triangles, or names an `h.texture` drawn every frame for
+  moving relief (ripples); red tilts toward the picture's right, green toward its top (take
+  `_NormalGL` maps; a DirectX one silently shows dents for bumps: flip its green with
+  `-vf lutrgb=g=negval`), `#8080FF` is flat, and `material.normalScale` (1 by default, 0 flat)
+  says how much. It shades, it doesn't move outlines, shadows or a clear coat. Tangents are made as MikkTSpace
+  does unless the mesh holds its own `tangents`. A thing's `mesh` is one of the
   source's keys, checked by the compiler; a world or a thing built in a helper is typed
   `Space.World<Space.MeshName<typeof Stage>>`, or by only the names it uses,
   `Space.Thing<"cow">`, which fits every source with a `cow`. A plain `Space.World`, or a helper
@@ -556,16 +706,39 @@ h.pixels.source(Bend.with({ t: frame / 30, swirl: 1.5 }))
   source is generic: `<N extends string>(source: Pixels.Source<Space.World<N> | Space.Exposures<N>, Pixels.Gpu>)`.
   Meshes made in a loop go in a record typed by its keys, `Record<"c" | "o", Space.Mesh>`: one
   typed `Record<string, Space.Mesh>` loses its names when it's spread into `meshes`, and no
-  thing can name them. Textures and animation clips stay strings, checked when a frame draws.
+  thing can name them. Textures, normal maps and animation clips stay strings, checked when a frame draws.
 - Each frame passes a `World`: `camera` (`position`, `target`, `up`, `projection`:
   `{ kind: "perspective", fov }` or `{ kind: "orthographic", height }`, `focus: { blur }`),
   `light` (`direction`, `color`, `ambient`, `sky`, `ground`, `shadow: { softness }`), `things`
-  (each `{ mesh, position, rotation, scale, color, texture, material, animation: { clip, time }, shadow }`,
+  (each `{ mesh, position, rotation, scale, color, texture, normalMap, material, materials, animation: { clip, time }, shadow }`,
   or a group with `things`), `lights` (`point`, `spot`), `sky`, `background`, `antialias`, `fog`,
-  `occlusion`, `bloom`, `outline`, `rays`.
-- Materials: `{ roughness, metalness, emission, opacity, toon }`: chrome is
-  `{ roughness: 0.15, metalness: 1 }`, glass `{ roughness: 0.05, opacity: 0.2 }`, neon
-  `{ emission: 4 }` with `bloom`, cel shading `{ toon: 3 }` with `outline`.
+  `occlusion`, `bloom`, `outline`, `rays`, `tone`, `exposure`.
+- Color: Space lights in linear light, as Blender and three.js do. Every color and texture is
+  sRGB, decoded, lit, and encoded back, so `background` and `unlit` things show exactly as named.
+  Half the light shows as `#BCBCBC`, not `#808080`, so `ambient` (0.07 by default, `#4B4B4B` on
+  white) and bloom's `threshold` are light: 0.2 already shows as `#7C7C7C`.
+  Light past white clips; `tone: "agx"` (cinematic, Blender's; white shows as `#CACACA`, so pair it
+  with `exposure`, in stops: 1 doubles the light) or `"neutral"` (keeps hues, white shows as
+  `#F0F0F0`, deepens the darks, Khronos's) rolls it off, the background and unlit things included.
+- Turning: a thing is scaled, then turned, then moved. `rotation` is degrees round x first, then
+  y, then z, each round the world's (or its group's) axes, counterclockwise seen from the axis's
+  positive end: round x carries +y toward +z (the front nods down), round y +z toward +x, round z
+  +x toward +y (counterclockwise in the picture). +y is up and a mesh's front is +z (planes, text,
+  glTF models), so a camera on +z sees an unturned thing face it with +x to the right, and
+  `[0, 90, 0]` turns it to face +x. Don't guess degrees to face something: give the thing or
+  group a `target`, a point of the world (not of its group), and its front (+z) faces it wherever
+  its group carries it, its top (+y) toward `up`, a world direction, +y by default (roll it by
+  turning `up`; facing straight up it lies on its back, straight down on its face). Its own
+  `rotation` turns it first: `{ mesh: "cone", rotation: [90, 0, 0], target: mark }` points a cone's
+  tip (+y) at the mark. Animate a look by moving the target, never by easing degrees.
+  `Space.along(direction)` stands +y along a direction in the group's axes, without spinning it;
+  `{ mesh: "rod", ...Space.between(a, b, 0.1) }` on `Space.cylinder()` is a rod from `a` to `b`,
+  0.1 thick. Check a placement with `Space.placement([group, thing])(point)`.
+- Materials: `{ roughness, metalness, coat, emission, opacity, toon }`: chrome is
+  `{ roughness: 0.15, metalness: 1 }`, glass `{ roughness: 0.05, opacity: 0.2 }`, car paint
+  `{ roughness: 0.5, metalness: 0.8, coat: {} }` (a clear coat over the base, with its own
+  `roughness` and `strength`), neon `{ emission: 4 }` with `bloom`, cel shading `{ toon: 3 }`
+  with `outline`.
 - `Space.shutter({ samples, open }, (offset) => worldAt(frame + offset))` is motion blur.
 - `Space.project(camera, box, point)` gives where a 3D point lands in the picture, to pin sharp
   labels and captions to 3D things. It is `undefined` behind a perspective camera.
@@ -605,12 +778,14 @@ export const Reveal = Video.view({
   view: (h, { slam, line }) => {
     const now = h.reads.time
     const pop = Animation.spring({ frame: Video.since(now, slam), fps: now.fps, damping: 12 }) // from the hit on
-    const read = Moment.progress(now.at, { from: line.start, to: line.end })            // through the line
+    const read = Moment.progress(now.at, { from: line.start, to: line.end }) // through the line
     return h.group(
-      h.group.translateBy({ x: 960, y: 540 }).transform({ scale: pop }).children(
-        h.label.geometry({ x: 0, y: 0 }).style({ fontSize: 120, fill: "#FFFAED", anchor: "middle" }).children("THERE"),
-      ),
-      h.rect.geometry({ x: 0, y: 1060, width: 1920 * read, height: 20 }).style({ fill: "#FFFAED" }),
+      h.label
+        .geometry({ align: "center" })
+        .style({ fontSize: 120, fill: "#FFFAED", transform: { scale: pop } })
+        .children("THERE"),
+      // Along the bottom, as far as the line has been said.
+      h.rect.geometry({ align: { x: "start", y: "end" }, width: `${100 * read}%`, height: 20 }).style({ fill: "#FFFAED" }),
     )
   },
 })
@@ -712,7 +887,7 @@ and a view draws each placement with `h.video.clip`:
 
 ```ts
 const replay = yield* Film.nest("replay", Effect.gen(function* () {
-  yield* Mix.fade("music", { to: 0.3, over: "0.5 seconds" })   // the nest's own music, in its time
+  yield* Mix.fadeScoped("music", { to: 0.3, over: "0.5 seconds" })   // the nest's own music, in its time
   yield* Film.shot(Kick, Effect.sleep("1 second"), { key: "kick" })
   yield* Film.shot(Goal, Effect.sleep("2 seconds"), { key: "goal" })
 }), { size: { width: 960, height: 540 } })
@@ -726,13 +901,16 @@ yield* Film.shot(Split, Effect.gen(function* () {
 ```
 
 - **The name is required and unique.** It names the nest in `corte timeline`, in warnings
-  (`In the nest "replay", …`), in `--nest` and in `Film.still`. No video the film declares may
-  share it.
+  (`In the nest "replay", …`), in `--nest` and in `Film.still`. No video or sound the film
+  declares may share it.
 - **Its time is its own.** Its shots aren't the film's: `Cut.find` and `--scene` don't see them.
   A moment it returns or marks is in its own time: `placed.at(mark)` gives the film's.
-- **Its sound plays in each placement,** each sound in its own role, mapped through the
-  placement's in point and rate, at its gain. Its fades fade only its own sounds. It can't wait
-  on the film's marks or tempo: it fails with `NestError`.
+- **Its sound is mixed once, alone, in its own time,** as a film's is: its groups, voices, fades
+  and master's inserts are its own. Each placement plays that mix, a stem for each role, as a clip
+  of footage plays a video's sound: from its in point, at its rate (echoes and tremolos faster
+  with it), through its gain, pan, fades and filters, each stem out as its role, so the film's
+  changes to that role and its ducking take it. It can't wait on the film's marks or tempo: it
+  fails with `NestError`.
 - **Which of its shots a placement shows:** `Cut.nested(h.reads.cut, clip, h.reads.time)` is
   an `Option` of `{ cut, at }`, the nest's cut and its moment on screen, for `Cut.at`, `Cut.time`
   and `Cut.beat`.
@@ -755,16 +933,20 @@ Run it as `bunx corte <command>` in a project (`bun run corte <command>` inside 
 | `corte strip Film.ts [--scene Hook] --frames 0,12,1.5s --output out/s.png` | A labeled contact sheet of chosen frames (up to 24, frames or moments), or `--samples 8` evenly spaced: the fastest review of motion |
 | `corte timeline Film.ts [--json]` | Every shot's frame range and transition, every nest it lays out, every sound and line where it plays, at the length it turned out, and warnings (a voice over its own last line, a sound before or past the film) |
 | `corte inspect Film.ts --at 120 [--json]` | The scene IR of one frame: positions, sizes and text as the renderer sees them |
-| `corte snapshot save Film.ts [--scene Hook] --frames 0,2s [--snapshots dir] [--backend skia-cpu]` | Approve frames: each kept as a PNG in `snapshots/<Film>/`, next to the film, by the shot it's in and its frame there (without `--scene`, the frames are the film's, each given to the shot it falls in), with `manifest.json` saying the size, rate, backend and a digest of `--input`. Saving a frame again approves it as it is now; nothing else does |
+| `corte snapshot save Film.ts [--scene Hook] --frames 0,2s [--snapshots dir] [--backend resvg]` | Approve frames: each kept as a PNG in `snapshots/<Film>/`, next to the film, by the shot it's in and its frame there (without `--scene`, the frames are the film's, each given to the shot it falls in), with `manifest.json` saying the size, rate, backend and a digest of `--input`. Saving a frame again approves it as it is now; nothing else does |
 | `corte snapshot check Film.ts [--tolerance 0.001] [--diffs out/snapshots/Film] [--json]` | Draws only the approved frames, each at its frame in its shot wherever the shot is now, and answers `counts` and `samples`, each `unchanged`, `changed` (`difference`: `pixels`, the share that differ by more than 2 of 255; `mean`; `max`; `box`, round the change; and `diff`, a picture of approved, now and the change in red), `missing` (`reason`: `shot_gone`, `past_shot_end`, `past_film_end` or `picture_gone`) or `incomparable` (`differs`: size, fps, backend or input). Fails with `snapshot_mismatch` unless every one is unchanged |
 | `corte snapshot forget Film.ts [--scene Hook] [--frames 0,30]` | Forget a shot's approved frames, all or those frames of it, or without `--scene` those of a film without named shots: for what was cut or shortened on purpose. A save that fails on any frame writes nothing |
 | `corte motion Film.ts --view Ball,Kite [--scene Hook] [--range 1s:3s] [--every 1] [--output out/paths.png] [--json]` | How views move over a run of frames, from where each frame places them, transforms included, and no pixels: per view its `paths`, one an instance seen sample after sample within a shot, each sample's `box`, `center`, `onFrame` and `speed` (px/s), and `events`: `enters` and `exits` (`nowhere`, drawn or not, or `offFrame`) and `jump`, a step, or two in a row, at least six times the longer of the steps either side, so a thing gone for one frame and back is two and an ease, however fast, is none, with `from`, `to`, `pixels` and `around`, that longer step. `cuts` lists where each shot starts, exact however sparse the samples; a cut ends every path rather than jump. With `--every n` an event's `within` gives the frames it happened in and `warnings` says what sparse samples can't see; a path of one step claims no jump. `--output` draws the paths over the run's first frame, jumps in red. A name no frame draws fails with `motion_error` and the views it does draw |
-| `corte check Film.ts [--safe-area 0.05] [--json]` | Builds and lays out every frame, as a render does, without drawing it, and names each font, image, video or source a frame draws that the assets don't declare, with the frames it's on, each frame that fails to build, and each node resvg couldn't draw. Run it before a render: the render stops at the first of them. Its `picture` findings: `text_overflow` and `stack_overflow` (errors: text or a sized stack's contents that don't fit the box); `text_off_frame`, `text_off_safe_area` and `text_off_texture` (warnings: text whose lines hold still past the frame's edge, the safe area's, or the edge of the `h.texture` a source draws it from; one moving across it, as an entrance, isn't reported); `text_missing_glyphs` (warning: characters the font has no glyph for, which draw as an empty box or nothing); `text_without_font` (error: text that names no font in a film that declares none). Each has its node, text, shot, frames, box and the box it should be within. Its `footage` findings, warnings: `footage_unseen` (a clip `Footage.play` placed is heard and no frame draws its video while it plays: the view never drew it with `h.video.clip`) and `footage_silent` (a clip's sound was stopped and its picture plays on without it in the same shot), each with its video, where its sound plays, its shot and frames. `--safe-area` takes one share for every edge, or four, top,right,bottom,left: `0.15,0.18,0.35,0.11` is what TikTok, Reels and Shorts leave clear at 9:16 |
-| `corte render Film.ts --output out/film.mp4 [--scene Hook] [--backend skia-cpu] [--processes 4]` | Export `.mp4` (H.264, no alpha), `.mov` (ProRes 4444, alpha), `.webm` (VP9, alpha) or `.gif` |
+| `corte find screen.mp4 [--text "Allow once"] [--reader pp-ocrv6-tiny] [--changes] [--region 0,0,470,1040] [--json]` | What a video or a picture shows, and when, in its own time and pixels: `frames`, `rate` (`header`, what its header says; `frames`, the rate its frames came at; `steady`), `changes`, each run of changed frames with `start` and `end` (seconds, each frame's own time from the file's start, what `clip.at` and `from` take), `frames`, `share` of the region, `box` and `brightness` before and after; and `text.occurrences`, each place the words show, case, accents and spacing aside, with `line`, all that was read on it, `start`, `end`, `frames`, `box` (the words', not the line's) and `confidence`. Text is read by a PP-OCRv6 reader, in 50 languages, the same on every machine, after `corte install reading`: `pp-ocrv6-medium`, the recommended and most accurate, about 1 s a 1280×720 frame, or `pp-ocrv6-tiny`, three times as fast and misses more of small or compressed text. It reads with the recommended one when it's installed, or `--reader`'s; `text.reader` says which. Without one, `--text` fails with `reader_missing_error` and the command to install it. `warnings` when its header's rate isn't its frames', or its frames came unevenly: then a frame's time is its own, never its number over a rate |
+| `corte find Film.ts --footage Screen [--text ...] [--changes] [--region ...] [--scene Hook] [--range 1s:3s] [--backend resvg] [--json]` | The same, on the film's frames that draw the video `Screen`: each occurrence's film `frames` and `box` on the frame, as the film fits, moves and clips it, and each change's first film `frame` showing it and its `box`, with the video's own under `video`. Each is checked on the frames as the film draws them, a text read there and a change in their pixels, so what the film draws over the footage hides it; `frames.drawn` counts the frames drawn to check. Inside a texture a source draws, `texture` instead of a box. A video the film doesn't declare or never draws fails with `footage_not_shown_error` |
+| `corte check Film.ts [--safe-area 0.05] [--json]` | Builds and lays out every frame, as a render does, without drawing it, and names each font, image, video, source or filter a frame draws that the assets don't declare, with the frames it's on, each frame that fails to build, and each node resvg couldn't draw. Run it before a render: the render stops at the first of them. Its `picture` findings: `layout_error` and `text_overflow` (errors: a layout that contradicts itself, and text that doesn't fit its box even at its `minFontSize`); `layout_overflow`, `text_cut`, `layout_ignored` and `aspect_lost` (warnings: what a group places past its box or holds past its room, text `maxLines` cut, a setting with no say where it is, an aspect its room couldn't keep); `text_off_frame`, `text_off_safe_area` and `text_off_texture` (warnings: text whose lines hold still past the frame's edge, the safe area's, or the edge of the `h.texture` a source draws it from; one moving across it, as an entrance, isn't reported); `text_missing_glyphs` (warning: characters the font has no glyph for, which draw as an empty box or nothing); `text_without_font` (error: text that names no font in a film that declares none). Each has its node, text, shot, frames, box and the box it should be within. Its `footage` findings, warnings: `footage_unseen` (a clip `Footage.play` placed is heard and no frame draws its video while it plays: the view never drew it with `h.video.clip`) and `footage_silent` (a clip's sound was stopped and its picture plays on without it in the same shot), each with its video, where its sound plays, its shot and frames. `--safe-area` takes one share for every edge, or four, top,right,bottom,left: `0.15,0.18,0.35,0.11` is what TikTok, Reels and Shorts leave clear at 9:16 |
+| `corte render Film.ts --output out/film.mp4 [--scene Hook] [--loudness -14] [--backend resvg] [--processes 4]` | Export `.mp4` (H.264, no alpha), `.mov` (ProRes 4444, alpha), `.webm` (VP9, alpha) or `.gif` |
 | `corte captions Film.ts --output out/film.srt` | Subtitles as SRT or VTT |
-| `corte listen Film.ts [--scene Hook] [--json]` | Measure the mix: its loudness (LUFS) and true peak (dBTP), how far each voice line stands over what plays under it, and, after `corte install hearing`, the words a speech model hears in each line; with warnings for a buried or misheard line, a mix far from −14 LUFS, and a true peak over −1 |
+| `corte listen Film.ts [--scene Hook] [--loudness -14] [--json]` | Measure the mix, as delivered at `--loudness`: its loudness (LUFS) and true peak (dBTP), how far each voice line stands over what plays under it, and, after `corte install hearing`, the words a speech model hears in each line; with warnings for a buried or misheard line, a mix far from −14 LUFS or short of the loudness it's delivered at, and a true peak over −1 |
 | `corte install speech [models]` | Download speech models once |
+| `corte listen Film.ts` (a film with `Mix.listen`) | Also lists each listening: how loud it runs where it's heard, its quiet and loud in dBFS (10th and 90th percentile, what `relative` reads as 0 and 1), and the frames of its onsets |
 | `corte install hearing` | Download the model `corte listen` hears the words of each line with |
+| `corte install reading [readers]` | Download the readers `corte find --text` reads the words on a recording with: asks which, or takes `pp-ocrv6-medium` (78 MB, recommended) or `pp-ocrv6-tiny` (6 MB); without a terminal, the recommended one |
 | `corte install skill [-s corte] [-a claude-code] [--global] [-y]` | Install corte's skills for coding agents: asks which skills, in this project or for every project, and for which agents (`npx skills`' names); without a terminal or with `-y`, both skills in the project for the agents found here |
 | `corte doctor [--json]` | What this machine can do: FFmpeg, the GPU (3D and shaders), voices, image generators, Blender, uv, and how to get what's missing |
 | `corte generate image "<prompt>" [--json]` | Make a picture with a generator on this machine (`tools.md`) |
@@ -773,9 +955,9 @@ Every command that takes a film also takes `--nest <name>`, to work on one nest 
 own time, its shots as scenes: `corte timeline Film.ts --nest replay` lists them, and
 `corte render Film.ts --nest replay --output out/replay.mp4` renders it alone, its sound included.
 
-`--backend skia-cpu` (macOS ARM64) decodes images once and is faster on image-heavy films; it is
-also what the preview and strips use when passed. `--processes 4` renders a film whose frames are
-costly to build (sources of pixels, 3D) in four processes, each its share of the frames, joined
+Every command draws with Skia (`skia-cpu`, macOS ARM64) where it's installed, several times
+faster than resvg, and with resvg elsewhere; `--backend resvg` or `--backend skia-cpu` asks for one. `--processes 4` renders a film whose frames are
+costly to build (views, sources given `prepare`) in four processes, each its share of the frames, joined
 without encoding again. `--scene` renders one shot, its transition included, so scene renders
 joined with FFmpeg's concat demuxer and one soundtrack from `Movie.soundtrack` make the same film:
 see `project.md`.
@@ -790,14 +972,14 @@ with `next: "corte doctor"` when something isn't installed.
 | Error | Means |
 |---|---|
 | `LayoutError` with `NoPictureError`, `ShotsOverlapError`, `EmptyShotError`, `DuplicateShotError`, `TransitionTooLongError`, `NothingToTransitionFromError`, `ShotCutShortError`, … | The timeline can't be laid out; fails in `prepare`, before any frame, and says why: a stretch with nothing on screen, two shots at once, a shot that lasts no time, two shots with one key, a shot too short for its transitions, a first shot that enters with one, a shot raced or timed out before it returned its props. `ShotOverrunError`: a shot given an exact `length` whose program ran past it, by how much, and the lines it waited on that ran past; or one still running when the timeline stopped, which never ends |
-| `Film.InvalidValueError`, then `LayoutError` with it | The timeline gave a value a film can't keep: a sound's point it doesn't have, a gain below 0, a trim past the sound, a filter past hearing, a transition over no time, a count of beats below 0, a tempo that isn't one, a sound file the film doesn't declare, a clip's range past its video or a rate outside 0.1 to 10. The operation given it (`Sound.play`, `Sound.loop`, `Footage.play`, `say`, `Mix.fade`, `Tempo.set`, `Tempo.beats`, `Tempo.bars`, `Film.shot`'s options) fails with it, and its message ends with where: the shot and the second. Uncaught, it's the layout's reason. Caught inside the shot's program, with `Effect.catchTag("InvalidValueError", …)`, the film plays on without what was refused, and `corte timeline` warns of it; caught around a shot that it leaves with nothing to draw, it's still the layout's reason. `Tempo.layer` fails to build with one; a shot's value its Schema doesn't encode fails the layout, not the shot. The message says which value and what to change |
+| `Film.InvalidValueError`, then `LayoutError` with it | The timeline gave a value a film can't keep: a sound's point it doesn't have, a gain below 0, a trim past the sound, a filter past hearing, a transition over no time, a count of beats below 0, a tempo that isn't one, a sound file the film doesn't declare, a clip's range past its video or a rate outside 0.1 to 10. The operation given it (`Sound.play`, `Sound.loop`, `Footage.play`, `say`, `Mix.fade`, `Mix.pan`, `Mix.insert`, `Tempo.set`, `Tempo.beats`, `Tempo.bars`, `Film.shot`'s options) fails with it, and its message ends with where: the shot and the second. Uncaught, it's the layout's reason. Caught inside the shot's program, with `Effect.catchTag("InvalidValueError", …)`, the film plays on without what was refused, and `corte timeline` warns of it; caught around a shot that it leaves with nothing to draw, it's still the layout's reason. `Tempo.layer` fails to build with one; a shot's value its Schema doesn't encode fails the layout, not the shot. The message says which value and what to change |
 | `LayoutError` with `DuplicateNameError` | Two different views, sounds or voices share a name: make each once, as a value |
 | `LayoutError` with `WaitsOutsideError`, `WaitsForeverError`, `StuckError`, `TooLongError` | The timeline waited on a file, a request or a promise (in the shot it names: load it in a Layer the composition provides), or on something in the film that never happens (a `Deferred` nothing completes, `Effect.never`), forever, or never let time move, or ran past six hours |
 | `LayoutError` with `UnsaidError` | A voice couldn't say its lines: its model isn't installed, or failed. Its `cause` says what to do |
 | `ShotBetweenFramesError` | A shot so short that no frame starts in it |
 | `FrameError` with `InvalidSceneError` ("Frame N is not a valid scene: …") | A geometry or style field has the wrong shape: a color that isn't `#RRGGBB`, a NaN from a division by zero, path data that doesn't start with a move or leaves a command unfinished. The message names the field |
 | `FrameError` with `FrameOutOfRangeError` or `OutsideSceneError` | A frame past the end of the film or of the `--scene`; frames count from 0 |
-| `OutOfReachError` | resvg, the default backend, would draw a node more than twice the frame's size from the pixels it joins, under a group's opacity, blend, clip, mask, blur or shadow: a shadow cast from far outside the frame, say. Its message names the node's tag, its place in `corte inspect --json`'s tree and the pixels it would cover. Bring what lies far outside the frame nearer it or leave it out, or shorten the shadow's offset or the blur. `corte check` names every one before a render |
+| `OutOfReachError` | resvg (the backend where Skia isn't installed, or with `--backend resvg`) would draw a node more than twice the frame's size from the pixels it joins, under a group's opacity, blend, clip, mask, blur or shadow: a shadow cast from far outside the frame, say. Its message names the node's tag, its place in `corte inspect --json`'s tree and the pixels it would cover. Bring what lies far outside the frame nearer it or leave it out, or shorten the shadow's offset or the blur. `corte check` names every one before a render |
 | `MissingAsset` | Text names a font key, or an image or video names an id, that `assets` doesn't declare. `corte check` names every one before a render |
 | `TextWithoutFontError` | Text names no font in a film that declares none: declare the font to set it in. Its message names the text, its node and the frame. `corte check` names every one before a render (`text_without_font`) |
 | `SceneTreeError` with `InvalidTreeError` | A view drew something the scene doesn't take: a `NaN` or `Infinity` in a position or a path, an element where it can't go. The message names the view by its `Video.view` name, the value, `got "M 12 NaN L 40 NaN"`, and where in the scene: fix the arithmetic that made it, often a division by a length that can be 0 |
@@ -805,7 +987,7 @@ with `next: "corte doctor"` when something isn't installed.
 | `AssetError` with `NoDefaultFontError`, `NoFontsError` (an SVG draws text and the film declares no font), `SameFaceError`, `AssetUnreadableError`, `NotAFontError`, `NotAnImageError`, `NoSoundError`, `SoundDecodeError`, `AssetNameTakenError`, `FfmpegUnavailableError`, … | A declared font, image, video or sound file can't load; fails before the first frame, naming the asset and its file |
 | `SourceError` with `InvalidParamsError`, `DrawFailedError`, `PartUnreadableError`, `GpuFailedError`, … | A pixel source or 3D world failed, named by `source`. `PartUnreadableError` holds the `SpaceError` of the mesh or texture it couldn't read; `GpuFailedError` holds the `GpuError`, whose `GpuNotInstalledError` means the native 3D renderer isn't on this machine |
 | `SpaceError` with `InvalidObjError`, `InvalidGltfError`, `MeshUnreadableError`, `UnknownMeshFormatError`, … | A `Space.file` can't be read into a mesh, by its source or `Space.read`. In a render it arrives inside a `SourceError`'s `PartUnreadableError` |
-| `RasterError` with `RasterFailedError`, `BackendNotInstalledError`, `BackendLoadError`, … | The rasterizer couldn't draw; `BackendNotInstalledError` means the skia-cpu backend has no build here: use `--backend resvg` |
+| `RasterError` with `RasterFailedError`, `BackendNotInstalledError`, `BackendLoadError`, … | The rasterizer couldn't draw; `BackendNotInstalledError` means `--backend skia-cpu` was asked for where it has no build: leave `--backend` out, or ask for `resvg`; `BackendLoadError` means it's installed and won't load: reinstall corte, or use `--backend resvg` |
 | `EncoderError` with `FfmpegFailedError` or `FfmpegUnavailableError` | FFmpeg isn't on `PATH`, or lacks libx264 or libvpx; the end of its log is attached |
 
 A view that reads more than where it's drawn gives fails at the call, with a property named for what

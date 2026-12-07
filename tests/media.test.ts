@@ -52,7 +52,9 @@ it.effect("draws a video clip's frame at any time, holding its last one past the
           width: 64,
           height: 36,
           root: Scene.Group({
-            children: [Scene.Video({ asset: Scene.AssetId.make("clip"), x: 0, y: 0, width: 64, height: 36, time })],
+            children: [
+              Scene.Video({ at: { x: 0, y: 0 }, asset: Scene.AssetId.make("clip"), width: 64, height: 36, time }),
+            ],
           }),
         }),
       )
@@ -71,7 +73,9 @@ it.effect("draws a video clip's frame at any time, holding its last one past the
           width: 64,
           height: 36,
           root: Scene.Group({
-            children: [Scene.Video({ asset: Scene.AssetId.make("other"), x: 0, y: 0, width: 64, height: 36, time: 0 })],
+            children: [
+              Scene.Video({ at: { x: 0, y: 0 }, asset: Scene.AssetId.make("other"), width: 64, height: 36, time: 0 }),
+            ],
           }),
         }),
       ),
@@ -97,7 +101,7 @@ it.effect("reads JPEG images as well as PNG", () =>
         width: 16,
         height: 16,
         root: Scene.Group({
-          children: [Scene.Image({ asset: Scene.AssetId.make("green"), x: 0, y: 0, width: 16, height: 16 })],
+          children: [Scene.Image({ at: { x: 0, y: 0 }, asset: Scene.AssetId.make("green"), width: 16, height: 16 })],
         }),
       }),
     )

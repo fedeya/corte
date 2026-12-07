@@ -8,10 +8,10 @@ Shapes, text and pictures cover most frames. When you need pixels no shape makes
 
 ## Sources of pixels
 
-`Pixels.source` takes a name, a Schema for its params and a `draw` function. `draw` fills a canvas of straight RGBA, as many pixels across as the frame shows. Declare the source in `assets.sources`, and show it with `h.pixels`:
+`Pixels.source` takes a name, a Schema for its params and a `draw` function. `draw` fills a canvas of straight RGBA, as many pixels across as the frame shows. Declare the source in `assets.sources`, and show it with `h.pixels`. With no geometry, it fills the room it is given: here, the whole frame.
 
 ```ts
-import { Effect, Schema } from "effect"
+import { Schema } from "effect"
 import { Composition, Film, Pixels, Video } from "corte"
 
 const Rings = Pixels.source("Rings", {
@@ -29,23 +29,71 @@ const Rings = Pixels.source("Rings", {
 const Hypnosis = Video.view({
   name: "Hypnosis",
   reads: { time: Video.Time },
-  view: (h) => h.pixels.source(Rings.with({ phase: h.reads.time.frame / 10 })).geometry({ x: 0, y: 0, width: 1280, height: 720 }),
+  view: (h) => h.pixels.source(Rings.with({ phase: h.reads.time.frame / 10 })),
 })
 
 export default Composition.entry(
   Film.composition({
     video: { width: 1280, height: 720, fps: 30 },
     assets: { sources: [Rings] },
-    timeline: () => Film.shot(Hypnosis, Effect.void, { length: "4 seconds" }),
+    timeline: () => Film.shot(Hypnosis, { length: "4 seconds" }),
   }),
 )
 ```
 
-`draw` must be a pure function of the canvas and the params, so a frame always draws the same. For pixels that move, pass the frame (or anything derived from it) as a param.
+`draw` must be a pure function of the canvas and the params, so a frame always draws the same. For pixels that move, pass the frame (or anything derived from it) as a param. When a source takes a while to draw, `corte render` draws it on threads of its own, one for each frame it draws at once, so a source in TypeScript uses every core; `--json` counts its frames there in `sourcesOnThreads`. Each thread loads the film's file again and finds the source by its name, so `draw` reads only its canvas, params and inputs: a seed the file picks with `Math.random()` as it loads, or a value the film changes later, is another on each thread. Take randomness from `Animation.random(seed, ...keys)`, with the seed as a param.
 
-A source that needs to load something first, such as a model or a table of data, gives `prepare` instead of `draw`: an Effect that returns the `draw` function. It runs once, when the assets load, so a missing file fails the render before the first frame.
+A source that needs to load something first, such as a model or a table of data, gives `prepare` instead of `draw`: an Effect that returns the `draw` function. It runs once, when the assets load, so a missing file fails the render before the first frame. Such a source draws on the render's own thread.
 
 A source draws only as many pixels as its box covers in the frame. `.style({ resolution, sampling: "pixelated" })` draws fewer and scales them up as squares. Inside a layer, a source draws at the layer's resolution, and the layer's filters apply to it: a 3D world in one bit is a source inside a dithered layer, its world with `antialias: false` so its edges step like the layer's pixels.
+
+## Filters of your own
+
+A layer's `filters` take corte's own, such as `Scene.Filter.Dither`, and yours. `Pixels.filter` is written like a source, but it draws a layer anew: its canvas starts as a copy of the layer's pixels, and it gets the layer as it drew too, to read from. The canvas holds what the frame shows of the layer, so `canvas.box` says where the layer's box is in it, and `canvas.scale` how many pixels a unit of the layer is. Measure from them and what the filter draws stays on the layer as it moves, scales and runs off the frame:
+
+```ts
+import { Effect, Schema } from "effect"
+import { Composition, Film, Pixels, Scene, Video } from "corte"
+
+// A vignette: the layer darker toward the edges of its box, wherever it is.
+const Vignette = Pixels.filter("Vignette", {
+  params: Schema.Struct({ amount: Schema.Finite }),
+  draw: ({ width, height, rgba, box }, { amount }) => {
+    const middle = { x: box.left + box.width / 2, y: box.top + box.height / 2 }
+    for (let y = 0; y < height; y++) {
+      for (let x = 0; x < width; x++) {
+        const far = Math.hypot((x - middle.x) / box.width, (y - middle.y) / box.height) * 2
+        const shade = 1 - amount * Math.min(1, far * far)
+        const at = (y * width + x) * 4
+        for (let channel = at; channel < at + 3; channel++) rgba[channel] = (rgba[channel] ?? 0) * shade
+      }
+    }
+  },
+})
+
+const Postcard = Video.view({
+  name: "Postcard",
+  reads: { time: Video.Time },
+  view: (h) =>
+    h.layer
+      .geometry({ at: { x: 160 + h.reads.time.frame * 4, y: 160 }, width: 640, height: 400 })
+      .style({
+        fill: "#E8D5B0",
+        filters: [Scene.Filter.Grain({ amount: 0.08, seed: h.reads.time.frame }), Vignette.with({ amount: 0.6 })],
+      })
+      .children(h.label.geometry({ align: "center" }).style({ fontSize: 72, fill: "#3A2A1A" }).children("Greetings")),
+})
+
+export default Composition.entry(
+  Film.composition({
+    video: { width: 1280, height: 720, fps: 30 },
+    assets: { sources: [Vignette] },
+    timeline: () => Film.shot(Postcard, Effect.void, { length: "4 seconds" }),
+  }),
+)
+```
+
+Declare it in `assets.sources`, beside your sources. It draws where a source draws, on threads when it's slow, with the same rules for `draw` and `prepare`. A filter that reads pixels around the one it writes, such as a blur or a smear, says how far with `reach: (params) => units`: the layer is then drawn that much past what the frame shows, so what it reads at the frame's edge is the layer. The reaches of a layer's filters add up.
 
 ## Shaders
 
@@ -73,11 +121,14 @@ export const Melting = Video.view({
   view: (h) =>
     h.pixels
       .source(Melt.with({ t: h.reads.time.frame / 30, drip: 0.2, tint: "#FFD0F0" }))
-      .geometry({ x: 0, y: 0, width: 1920, height: 1080 })
+      .geometry({ width: "fill", height: "fill" })
       .children(
-        h.texture.name("picture").geometry({ width: 1920, height: 1080 }).children(
-          h.label.geometry({ x: 960, y: 560 }).style({ fontSize: 200, fill: "#FFFFFF", anchor: "middle" }).children("MELT"),
-        ),
+        h.texture
+          .name("picture")
+          .geometry({ width: 1920, height: 1080 })
+          .children(
+            h.label.geometry({ align: "center" }).style({ fontSize: 200, fill: "#FFFFFF" }).children("MELT"),
+          ),
       ),
 })
 ```
@@ -98,7 +149,15 @@ Shaders and 3D run on corte's GPU renderer, which today is built for macOS on Ap
 import { Space, Video } from "corte"
 
 const pawn = Space.lathe({
-  profile: [[0, 0], [0.34, 0], [0.3, 0.12], [0.12, 0.52], [0.2, 0.58], [0.12, 0.86], [0, 0.9]],
+  profile: [
+    [0, 0],
+    [0.34, 0],
+    [0.3, 0.12],
+    [0.12, 0.52],
+    [0.2, 0.58],
+    [0.12, 0.86],
+    [0, 0.9],
+  ],
 })
 
 export const Board = Space.source("Board", { meshes: { square: Space.box(), pawn } })
@@ -115,14 +174,14 @@ export const Chess = Video.view({
             position: [12 * Math.cos(angle), 10, 12 * Math.sin(angle)],
             projection: { kind: "orthographic", height: 9 },
           },
-          light: { direction: [-0.6, 1.4, 0.8], ambient: 0.35, shadow: { softness: 0.05 } },
+          light: { direction: [-0.6, 1.4, 0.8], ambient: 0.1, shadow: { softness: 0.05 } },
           things: [
             { mesh: "square", position: [0, -0.1, 0], scale: [8, 0.2, 8], color: "#CBBFA9" },
             { mesh: "pawn", position: [0.5, 0, 2.5], color: "#FFFFFF" },
           ],
         }),
       )
-      .geometry({ x: 0, y: 0, width: 1920, height: 1080 })
+      .geometry({ width: "fill", height: "fill" })
   },
 })
 ```
@@ -137,9 +196,45 @@ Things name their mesh by the source's keys, so a typo in `mesh` doesn't compile
 | `Space.cylinder({ radius, height })` | A cylinder |
 | `Space.lathe({ profile })` | `[radius, height]` points turned around the y axis: chess pieces, vases |
 | `Space.extrude({ shape, depth })` | A flat polygon of `[x, y]` points made solid: arrows, logos |
+| `Space.tube({ points, radius, segments, up, closed, caps, repeat })` | A circle swept through 3D `points`, smooth, its `radius` one for all or a function of how far along it is, 0 to 1, so it tapers: cables, rope, rails, a horn. `closed` makes a loop; otherwise its ends are capped unless `caps` is false |
+| `Space.sweep({ points, shape, scale, up, closed, caps, repeat })` | Any `[x, y]` polygon swept along `points` as a tube sweeps a circle, sharp where it turns more than 30° and smooth elsewhere: rails with an I-section, beams, mouldings |
 | `Space.text(text, { font, depth })` | Solid text from a font file's outlines |
 | `Space.combine(parts)` | Several meshes merged into one, so a crowd of a thousand characters is a thousand things, not a thousand times their parts |
 | `Space.file(path, { size })` | An OBJ, glTF or GLB file (see below) |
+
+A tube is one mesh, however long, with no joints: a helix of track, a cable hung between two towers. It sits where its points are, and a smooth curve takes many of them: three points make an elbow.
+
+```ts
+import { Space } from "corte"
+
+// Three turns of a spring, 60 points a turn.
+export const spring = Space.tube({
+  points: Array.from({ length: 181 }, (_, i) => {
+    const angle = (i / 60) * Math.PI * 2
+    return [Math.cos(angle), i / 120, Math.sin(angle)] as const
+  }),
+  radius: 0.05,
+})
+
+// A cable hung between two towers 4 apart, sagging 0.6 in the middle.
+export const cable = Space.tube({
+  points: Array.from({ length: 41 }, (_, i) => {
+    const x = i / 10 - 2
+    return [x, 3 - 0.6 * (Math.cosh(1) - Math.cosh(x / 2)) / (Math.cosh(1) - 1), 0] as const
+  }),
+  radius: 0.02,
+})
+
+// A party horn, wide at its mouth and to a point at its end, however many points it has.
+export const horn = Space.tube({
+  points: Array.from({ length: 41 }, (_, i) => [i / 20, Math.sin(i / 8) * 0.3, 0] as const),
+  radius: (along) => 0.3 * (1 - along),
+})
+```
+
+It's carried from point to point by parallel transport, the least turn that keeps it square to the path, so it doesn't twist or flip on a curve, and it keeps its width round a corner of up to 120°; sharper, it narrows, and turned straight back it folds. `up` is the way its top faces where it starts. `radius` is one number, or a function of how far along the tube a point is, 0 at the start to 1 at the end by length, so a taper stays put when the path gets more points. A texture wraps round it once, its middle along the top and its seam beneath, and runs its length once from the start, or `repeat: [round, along]` times: stripes on a scarf, ties under a rail.
+
+`Space.sweep` carries any polygon the same way. A corner of the polygon that turns more than 30° stays sharp, as `Space.extrude`'s do, and gentler ones shade smooth, so a square makes a beam and a 16-sided polygon a round rod; repeat a point to make any corner sharp.
 
 ### The world
 
@@ -147,7 +242,7 @@ Things name their mesh by the source's keys, so a typo in `mesh` doesn't compile
 |---|---|
 | `camera` | `position`, the `target` it looks at, `up`, and a `projection`: `orthographic` with the `height` it shows, or `perspective` with a `fov`. Optional `focus` for depth of field |
 | `light` | The sun: its `direction`, `color`, `ambient` share, the `sky` and `ground` colors that tint ambient light, and `shadow` |
-| `things` | Each a `mesh` with `position`, `rotation` (degrees), `scale`, `color`, and optionally `texture`, `material`, `animation`, `shadow`. A thing with `things` instead of a `mesh` is a group |
+| `things` | Each a `mesh` with `position`, `rotation` (degrees, see Turning and aiming), `scale`, `color`, and optionally a `target` to face with its `up`, `texture`, `normalMap`, `material`, `animation`, `shadow`. A thing with `things` instead of a `mesh` is a group |
 | `lights` | Lamps besides the sun: `point` and `spot` lights |
 | `sky` | A sky drawn behind everything, which also lights the world and shows in reflections |
 | `background` | The color behind everything; clear without it |
@@ -156,6 +251,8 @@ Things name their mesh by the source's keys, so a typo in `mesh` doesn't compile
 | `bloom` | What's brighter than a `threshold` glows |
 | `outline` | Lines where things end and surfaces turn, for a drawn look |
 | `rays` | Sunbeams through the gaps between things |
+| `tone` | A curve light goes through on its way to the picture, `"agx"` or `"neutral"`; none by default (see Light and color) |
+| `exposure` | How much brighter the light is before the curve, in stops: 1 doubles it |
 | `antialias` | Smooth edges, on by default; `false` for hard, stepped ones |
 
 A group moves, turns and scales its things together. Groups nest, so an arm can swing from a shoulder that turns with a body:
@@ -179,9 +276,70 @@ export const walker = (x: number, heading: number, swing: number): Space.Group<"
 
 A thing or group built outside of `with` names its meshes in its type, as `Space.Group<"body" | "arm">` does here, so the source can check them.
 
+### Turning and aiming
+
+The world is right-handed, with +y up, and a mesh's front is its +z: a plane faces +z, text reads from +z, and glTF models face +z by their format's rule. A camera on +z looking at the origin sees an unturned thing face it, +x to the right of the picture.
+
+A thing is sized by its `scale`, then turned by its `rotation`, then moved to its `position`. The `rotation` is three turns in degrees: round x first, then round y, then round z, each round the axes of the world, or of the group it's in, not the thing's own turned ones. Each turn is counterclockwise seen from the positive end of its axis, by the right hand:
+
+| `rotation` | Turns | A thing facing a camera on +z |
+|---|---|---|
+| `[90, 0, 0]` | round x, +y toward +z | nods its front down to the floor, its top toward the camera |
+| `[0, 90, 0]` | round y, +z toward +x | turns to face the right of the picture |
+| `[0, 0, 90]` | round z, +x toward +y | spins counterclockwise in the picture |
+
+Degrees worked out by hand are guesswork once things follow a track or look at each other. To face a point, a thing or a group takes a `target`, as the camera does: a point of the world, not of its group, that its front faces wherever its group moves and turns it. `up`, a direction of the world, +y by default, is where its top leans; turn it to roll the thing, as a car banks into a turn. Its own `rotation` turns it first, in its own axes, so `[90, 0, 0]` makes its +y, the tip of a cone, the side that faces. To animate where it looks, move the target: the turn follows by itself and never spins the long way round.
+
+```ts
+import { Space } from "corte"
+
+// A head on a body that turns as it walks: it follows the fly all the same.
+export const walker = (heading: number, fly: Space.Vec3): Space.Group<"body" | "head"> => ({
+  rotation: [0, heading, 0],
+  things: [
+    { mesh: "body", color: "#3C6E71" },
+    { mesh: "head", position: [0, 1.6, 0], target: fly, color: "#F2C9A0" },
+  ],
+})
+
+// A car on a track: its nose at the next point, its top along the track's up.
+export const car = (here: Space.Vec3, next: Space.Vec3, normal: Space.Vec3): Space.Thing<"car"> => ({
+  mesh: "car",
+  position: here,
+  target: next,
+  up: normal,
+  color: "#C8312B",
+})
+
+// A cone pointing its tip, +y, at a mark.
+export const pointer = (base: Space.Vec3, mark: Space.Vec3): Space.Thing<"cone"> => ({
+  mesh: "cone",
+  position: base,
+  rotation: [90, 0, 0],
+  target: mark,
+  color: "#E8574A",
+})
+
+// A rod from one point to another, 0.1 thick: a cylinder one unit tall and wide, placed and sized.
+export const rod = (a: Space.Vec3, b: Space.Vec3): Space.Thing<"rod"> => ({
+  mesh: "rod",
+  ...Space.between(a, b, 0.1),
+  color: "#D9DDE3",
+})
+```
+
+| Field or helper | Says |
+|---|---|
+| `target` | A point of the world the front, +z, faces, inside any group; the thing keeps its group's size. Facing straight up or down along `up`, it turns the least it can from facing +z: on its back facing up, on its face facing down |
+| `up` | With a `target`, the world direction the top, +y, leans toward: +y by default |
+| `Space.along(direction)` | The `rotation` that stands +y along `direction` in its group's axes, tipping it over round a level line without spinning it round its length; straight down, half a turn round x |
+| `Space.between(a, b, width)` | The `position`, `rotation` and `scale` of a rod from `a` to `b` in its group's coordinates, `width` thick, for a mesh centered on its origin and one unit long and wide, as `Space.cylinder()` and `Space.box()` are: spread it into the thing |
+
+`Space.placement` places things as the renderer does, `target` included, so `Space.placement([group, thing])([0, 0, 1])` is where a thing's front ends up in the world.
+
 ### Materials
 
-Without a `material`, a thing is matte, like clay. With one, it reflects the sky and the lights:
+Without a `material`, a thing is matte, like clay, unless it's a model whose file says what it's made of (see [Models from files](#models-from-files)). Given `roughness` or `metalness`, or glass's `opacity`, it reflects the sky and the lights; a `coat` reflects them over whatever is under it, matte included:
 
 ```ts
 import { Space } from "corte"
@@ -192,17 +350,21 @@ export const things: ReadonlyArray<Space.Thing<"ball" | "box">> = [
   { mesh: "ball", position: [1, 1, 0], color: "#BFE6FF", material: { roughness: 0.05, opacity: 0.2 } }, // glass
   { mesh: "box", position: [3, 0.5, 0], color: "#4AF2FF", material: { emission: 4 } }, // neon, with bloom
   { mesh: "ball", position: [5, 1, 0], color: "#FFFFFF", material: { toon: 3 } }, // cel shading
+  { mesh: "ball", position: [7, 1, 0], color: "#B0102A", material: { roughness: 0.5, metalness: 0.8, coat: {} } }, // car paint
+  { mesh: "box", position: [9, 0.5, 0], color: "#7A4A22", material: { roughness: 0.9, coat: { roughness: 0.15 } } }, // varnished wood
 ]
 ```
 
 | Field | Says |
 |---|---|
-| `roughness` | From 0, a mirror, to 1, chalk. 0.5 by default |
+| `roughness` | From 0, a mirror, to 1, chalk. 0.5 by default once it shines |
 | `metalness` | From 0 to 1. Metal reflects in its own color |
 | `emission` | Glows in its own color. Above 1 it blooms, with `bloom` on |
 | `opacity` | Below 1 it's glass |
+| `coat` | A clear coat on top, as lacquer or varnish: a sharp glint and the sky reflected over whatever is under it, more at a glancing angle. `roughness` is the coat's own, 0.03 by default; `strength`, from 0 to 1, how much coat, 1 by default |
 | `toon` | Light in this many hard bands |
 | `unlit` | Shows its color and texture exactly, ignoring every light: a screen, a sign, a sprite |
+| `normalScale` | How much the thing's normal map tilts its light (see Normal maps): 1 by default, 0 flat, 2 twice as deep, below 0 ridges turned into grooves |
 
 ### Lamps and the sky
 
@@ -223,6 +385,26 @@ export const dusk: Pick<Space.World, "lights" | "sky" | "fog" | "bloom" | "rays"
 
 The sun sits in the sky where the `light` comes from.
 
+### Light and color
+
+Space lights in linear light, as Blender, three.js and glTF do: every color it's given, `#E8574A` or a texture's, is sRGB, decoded to light, lit, and encoded back as sRGB. So a color shows exactly as it's named wherever nothing changes its light, as the `background` and an `unlit` thing do, and light adds up as light does: with no `ambient`, a white surface the sun strikes at 60°, half the light it gets facing it, shows as `#BCBCBC`, not `#808080`. Shadows lit by `ambient` alone show brighter for it than the share's number suggests: the default 0.07 shows as about `#4B4B4B` on white, 0.1 as `#595959`, 0.2 as `#7C7C7C`. A bloom's `threshold` is light too: 1 is white, and `#808080` is 0.22.
+
+Light brighter than white clips to white. A `tone` curve rolls it off instead, as a camera's film does:
+
+```ts
+import { Space } from "corte"
+
+export const sunset: Pick<Space.World, "light" | "tone" | "exposure"> = {
+  light: { direction: [1, 0.3, 0.5], color: "#FFB070", ambient: 0.1 },
+  tone: "agx",
+  exposure: 0.7,
+}
+```
+
+`"agx"`, Blender's, desaturates the brightest light toward white and softens every color on the way, for a cinematic look: white shows as `#CACACA` under it and `#E8574A` as `#CD7465`, so raise the world's `exposure`, in stops as a camera's, to bring the picture back up: `exposure: 1` doubles the light before the curve, and white shows as `#E0E0E0`. `"neutral"`, Khronos's, keeps hues, for products and brands, rolls white off only a little, to `#F0F0F0`, and deepens the darks as print does: `#808080` shows as `#747474` and `#202020` as `#040404`. A curve shapes the whole picture, the background and `unlit` things too. To keep a background exact, draw the world clear over a layer that paints it.
+
+A mesh's own `colors` and a glTF's colors are linear light already, as glTF says; an OBJ file's vertex colors are sRGB, as three.js reads them.
+
 ### Textures and screens
 
 A thing's `texture` names a picture the source holds: straight RGBA made in code, or an image file through `Space.image`. White things show a texture as it is; a `color` tints it. Clear parts of a texture are holes, so a sprite on a card is a cutout that casts its own shadow.
@@ -233,7 +415,10 @@ A texture can also be a live scene. Inside the `h.pixels` that shows a world, `h
 import { Space, Video } from "corte"
 
 export const Room = Space.source("Room", {
-  meshes: { floor: Space.plane({ width: 20, height: 20, repeat: [10, 10] }), screen: Space.plane({ width: 3.2, height: 1.8 }) },
+  meshes: {
+    floor: Space.plane({ width: 20, height: 20, repeat: [10, 10] }),
+    screen: Space.plane({ width: 3.2, height: 1.8 }),
+  },
   textures: { tiles: Space.image(new URL("./tiles.png", import.meta.url), { sampling: "pixelated" }) },
 })
 
@@ -245,22 +430,54 @@ export const Living = Video.view({
       .source(
         Room.with({
           camera: { position: [0, 1.6, 5], target: [0, 1, 0], projection: { kind: "perspective", fov: 40 } },
-          light: { direction: [0.4, 1, 0.6], ambient: 0.4 },
+          light: { direction: [0.4, 1, 0.6], ambient: 0.13 },
           things: [
             { mesh: "floor", rotation: [-90, 0, 0], color: "#FFFFFF", texture: "tiles" },
             { mesh: "screen", position: [0, 1.2, 0], color: "#FFFFFF", texture: "screen", material: { unlit: true } },
           ],
         }),
       )
-      .geometry({ x: 0, y: 0, width: 1920, height: 1080 })
+      .geometry({ width: "fill", height: "fill" })
       .children(
-        h.texture.name("screen").geometry({ width: 960, height: 540 }).children(
-          h.rect.geometry({ x: 0, y: 0, width: 960, height: 540 }).style({ fill: "#151020" }),
-          h.label.geometry({ x: 480, y: 300 }).style({ fontSize: 120, fill: "#DCFF47", anchor: "middle" }).children(`frame ${h.reads.time.frame}`),
-        ),
+        h.texture
+          .name("screen")
+          .geometry({ width: 960, height: 540 })
+          .children(
+            h.rect.geometry({ width: "fill", height: "fill" }).style({ fill: "#151020" }),
+            h.label
+              .geometry({ align: "center" })
+              .style({ fontSize: 120, fill: "#DCFF47" })
+              .children(`frame ${h.reads.time.frame}`),
+          ),
       ),
 })
 ```
+
+### Normal maps
+
+A normal map gives a surface the fine relief its triangles don't have: the weave of a fabric, the grain of leather, scratches, brushed metal, letters pressed into a plate. Light falls on it as if the relief were there, and moves over it as the thing turns or the light does, but its outline and its shadows stay those of its triangles, so keep real shapes, a lid or a handle, in the mesh. Give the source the pictures in `normalMaps`, beside its `textures`, and a thing names one as its `normalMap`; it's laid by the mesh's texture coordinates, as a `texture` is, and tiled the same way by a plane's `repeat`:
+
+```ts
+import { Space } from "corte"
+
+export const Shop = Space.source("Shop", {
+  meshes: { bag: Space.box({ width: 1.2, height: 0.8, depth: 0.4, radius: 0.05 }) },
+  textures: { leather: Space.image(new URL("./leather.jpg", import.meta.url)) },
+  normalMaps: { grain: Space.image(new URL("./leather-normal.png", import.meta.url)) },
+})
+
+export const bag: Space.Thing<"bag"> = {
+  mesh: "bag",
+  color: "#FFFFFF",
+  texture: "leather",
+  normalMap: "grain",
+  material: { roughness: 0.6, normalScale: 1.5 },
+}
+```
+
+Each pixel of a normal map is a direction, as glTF, three.js and Blender keep them: red tilts the surface toward the right of the picture, green toward its top, and blue is how much it still faces out, so the flat lilac-blue `#8080FF` leaves it as it is. Its numbers are read as they are, not as colors, which is why normal maps go apart from textures; a name in the wrong one fails, saying where it goes. A map made the other way up, green toward the bottom as DirectX's are, shows its relief upside down along one direction, and nothing fails to say so: libraries such as Poly Haven and ambientCG offer both, so take the OpenGL one (`_NormalGL`), or flip a DirectX map's green with FFmpeg's `-vf lutrgb=g=negval`. `material.normalScale` says how much it tilts the light, 1 as the map was made. A clear coat lies smooth over the relief, as varnish over wood grain.
+
+A normal map can also be made in code, as any texture: a `Space.Texture` whose pixels are the directions. Or it can be drawn every frame, for relief that moves, ripples on water or a flag's folds: a thing's `normalMap` names an `h.texture` inside the `h.pixels`, as `texture` names a screen, and its pixels are read as directions. One `h.texture` is either a picture or a normal map in a frame; to use one drawing as both, draw it twice.
 
 ### Focus and motion blur
 
@@ -274,7 +491,12 @@ import { Space, Video } from "corte"
 const Stage = Space.source("Stage", { meshes: { box: Space.box() } })
 
 const worldAt = (frame: number): Space.World<"box"> => ({
-  camera: { position: [0, 2, 6], target: [0, 0.5, 0], projection: { kind: "perspective", fov: 35 }, focus: { blur: 0.02 } },
+  camera: {
+    position: [0, 2, 6],
+    target: [0, 0.5, 0],
+    projection: { kind: "perspective", fov: 35 },
+    focus: { blur: 0.02 },
+  },
   light: { direction: [-0.5, 1, 0.7] },
   things: [{ mesh: "box", position: [Math.sin(frame / 8) * 2, 0.5, 0], rotation: [0, frame * 6, 0], color: "#E8574A" }],
 })
@@ -285,7 +507,7 @@ export const Spin = Video.view({
   view: (h) =>
     h.pixels
       .source(Stage.with(Space.shutter({ samples: 8, open: 0.5 }, (offset) => worldAt(h.reads.time.frame + offset))))
-      .geometry({ x: 0, y: 0, width: 1920, height: 1080 }),
+      .geometry({ width: "fill", height: "fill" }),
 })
 ```
 
@@ -294,6 +516,25 @@ export const Spin = Video.view({
 ### Models from files
 
 `Space.file` loads an `.obj`, `.gltf` or `.glb` file when the assets load. `size` scales the model so its longest side is that many units, centered and standing on y = 0.
+
+A glTF model is drawn as its materials say, each part of it apart: how metal and how rough it is, its clear coat, or unlit. Where its file keeps metal and roughness in a texture, they're read from it pixel by pixel, so rust on a bumper stays rough and the chrome around it shines, and its normal maps lay its seams, rivets and vents on its parts, as deep as the file's `scale` says; a thing's `normalMap` lays its own instead. A thing's own `material` goes over the model's, field by field, so `{ metalness: 1 }` makes all of it metal and keeps each part's roughness. Its `materials` go over the parts of one name, as the file names its materials, and a name the model doesn't have fails, saying which it has:
+
+```ts
+import { Space } from "corte"
+
+export const Garage = Space.source("Garage", {
+  meshes: { car: Space.file(new URL("./car.glb", import.meta.url), { size: 4 }) },
+})
+
+export const car: Space.Thing<"car"> = {
+  mesh: "car",
+  color: "#FFFFFF",
+  material: { coat: { strength: 1 } },
+  materials: { Tires: { roughness: 1, metalness: 0, coat: { strength: 0 } } },
+}
+```
+
+The car is lacquered and its tires are rubber: what `material` says reaches every part, so the tires take the coat off again. A mesh you build yourself names its parts with `combine`, each part's `name` naming its surfaces. OBJ files bring no materials.
 
 A glTF model with a skeleton brings its animations. A thing plays one with `animation: { clip, time }`, in seconds; it loops.
 
@@ -319,16 +560,22 @@ export const Walk = Video.view({
           light: { direction: [-0.4, 1, 0.5], shadow: { softness: 0.1 } },
           things: [
             { mesh: "ground", color: "#7FA55A" },
-            { mesh: "fox", position: [-4 + frame / 30, 0, 0], rotation: [0, 90, 0], color: "#FFFFFF", animation: { clip: "Walk", time: frame / fps } },
+            {
+              mesh: "fox",
+              position: [-4 + frame / 30, 0, 0],
+              rotation: [0, 90, 0],
+              color: "#FFFFFF",
+              animation: { clip: "Walk", time: frame / fps },
+            },
           ],
         }),
       )
-      .geometry({ x: 0, y: 0, width: 1920, height: 1080 })
+      .geometry({ width: "fill", height: "fill" })
   },
 })
 ```
 
-Base color textures come with the model. Morph targets and compressed meshes aren't supported. A file that can't be read fails with a `SpaceError` that says what's wrong.
+Base color textures and normal maps come with the model, and its tangents when the file has them; without them, Space makes them as MikkTSpace does, as Blender bakes its maps. A normal map or a metal and roughness texture laid by a second set of texture coordinates (`texCoord` above 0) isn't read. Morph targets and compressed meshes aren't supported. A file that can't be read fails with a `SpaceError` that says what's wrong.
 
 ## Following a 3D point
 
@@ -346,7 +593,10 @@ export const Callout = Video.view({
     const top = Space.project(camera, box, [0.5, 1.2, 2.5])
     return top === undefined
       ? h.group()
-      : h.label.geometry({ x: top.x, y: top.y }).style({ fontSize: 28, fill: "#FFFFFF", anchor: "middle" }).children("PAWN TO E4")
+      : h.label
+          .geometry({ at: { x: top.x, y: top.y }, anchor: { x: "center", y: "baseline" } })
+          .style({ fontSize: 28, fill: "#FFFFFF", textAlign: "center" })
+          .children("PAWN TO E4")
   },
 })
 ```

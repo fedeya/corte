@@ -29,8 +29,8 @@ describe("Film.InvalidValueError", () => {
             refused(Sound.play(thud, { filters: [Mix.highpass(5)] })),
             refused(Tempo.set({ bpm: 0 })),
             refused(Tempo.bars(Number.NaN)),
-            refused(Mix.fade("music", { to: 0.5, over: "-1 second" })),
-            refused(Mix.fade("music", { to: -2 })),
+            refused(Mix.fadeScoped("music", { to: 0.5, over: "-1 second" })),
+            refused(Mix.fadeScoped("music", { to: -2 })),
             refused(Narrator.say("   ")),
             refused(Narrator.say("Hola", { speed: 0 })),
           ])
@@ -76,9 +76,9 @@ describe("Film.InvalidValueError", () => {
         {
           _tag: "InvalidValueError",
           what: "fade",
-          detail: "A fade of music over -1 second: a fade takes a finite Duration, or none",
+          detail: 'A fade of the music over "-1 second": a fade takes a finite Duration from 0 up, as "1 second"',
         },
-        { _tag: "InvalidValueError", what: "gain", detail: "A fade of music to -2: a gain is a number from 0 up" },
+        { _tag: "InvalidValueError", what: "gain", detail: "A fade of the music to -2: a gain is a number from 0 up" },
         { _tag: "InvalidValueError", what: "line", detail: '"invalid/Narrator" says an empty line: a line has words' },
         {
           _tag: "InvalidValueError",
@@ -86,10 +86,10 @@ describe("Film.InvalidValueError", () => {
           detail: '"invalid/Narrator" says "Hola" at a speed of 0: a speed is a number above 0',
         },
       ])
-      // Caught, each left nothing behind: no sound, no line, no fade, no tempo change.
+      // Caught, each left nothing behind: no sound, no line, no change, no tempo change.
       expect(timing.sounds).toEqual([])
       expect(timing.lines).toEqual([])
-      expect(timing.fades).toEqual([])
+      expect(timing.changes).toEqual([])
       expect(timing.tempo.map(({ bpm }) => bpm)).toEqual([120])
       expect(Moment.toSeconds(timing.end)).toBe(1.5)
       // Each is a problem of the layout, where it was given, as corte timeline warns.
@@ -210,14 +210,15 @@ describe("Film.InvalidValueError", () => {
           const said = yield* Narrator.say("Hola.", { wait: false })
           // The music is gone two seconds before the line ends.
           const over = Duration.subtract(Moment.distance(yield* Film.now, said.end), Duration.seconds(2))
-          yield* Mix.fade("music", { to: 0, over })
-          yield* Film.until(said.end)
+          yield* Film.until(said.end).pipe(Mix.fade("music", { to: 0, over }))
         }),
       )
       const { timing } = yield* Film.layout(timeline).pipe(
         Effect.provide(Narrator.toLayer({ speak: (lines) => Effect.sync(() => lines.map(take)) })),
       )
-      expect(timing.fades.map(({ over }) => Duration.toSeconds(over))).toEqual([2])
+      expect(
+        timing.changes.map((change) => (change._tag === "Fade" ? Duration.toSeconds(change.over) : undefined)),
+      ).toEqual([2])
       expect(timing.problems).toEqual([])
     }),
   )

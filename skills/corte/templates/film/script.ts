@@ -56,6 +56,3 @@ export const button = Effect.gen(function* () {
   const payoff = yield* say("And the payoff.")
   return { payoff }
 })
-
-/** The landing says nothing: the picture calls back to the hook. */
-export const landing = Effect.void

@@ -5,7 +5,7 @@ import { framesBefore } from "../internal/frames.ts"
 import * as Rate from "../internal/rate.ts"
 import * as MomentValue from "../moment.ts"
 import * as Metrics from "../text/metrics.ts"
-import { component, countingTextures, type Drawn, type H, type Size, SizeProvider } from "./elements.ts"
+import { component, countingTextures, type Drawn, type Group, type H, type Size, SizeProvider } from "./elements.ts"
 
 export { Size, SizeProvider } from "./elements.ts"
 
@@ -50,7 +50,8 @@ export type Now = typeof Now.Type
  * import { Video } from "corte"
  *
  * // A reel of 24 fps footage inside a film, at its own frame: half the film's, in slow motion.
- * const Reel = (h: Video.H, now: Video.Now) => h.label.geometry({ x: 960, y: 540 }).children(`reel ${now.frame}`)
+ * const Reel = (h: Video.H, now: Video.Now) =>
+ *   h.label.geometry({ align: "center" }).children(`reel ${now.frame}`)
  *
  * export const Screen = Video.view({
  *   name: "Screen",
@@ -100,10 +101,7 @@ const decodeMade = Schema.decodeUnknownSync(Now.mapFields(({ at: _, ...fields })
  *   view: (h, { hit }) => {
  *     const now = h.reads.time
  *     const scale = Animation.spring({ frame: Video.since(now, hit), fps: now.fps, from: 2, to: 1 })
- *     return h.group
- *       .translateBy({ x: 960, y: 540 })
- *       .transform({ scale })
- *       .children(h.label.geometry({ x: 0, y: 0 }).style({ fontSize: 120, anchor: "middle" }).children("30 fps"))
+ *     return h.label.geometry({ align: "center" }).style({ fontSize: 120, transform: { scale } }).children("30 fps")
  *   },
  * })
  * ```
@@ -298,11 +296,11 @@ export const FontsProvider = component({
  * // Parts of a view, drawn at the moment they're given.
  * const Title = (h: Video.H, now: Video.Now) =>
  *   h.label
- *     .geometry({ x: 960, y: 540 })
- *     .style({ fontSize: 96, fill: "#FFFFFF", anchor: "middle", opacity: Animation.progress(now.frame, 0, 15) })
+ *     .geometry({ align: "center" })
+ *     .style({ fontSize: 96, fill: "#FFFFFF", opacity: Animation.progress(now.frame, 0, 15) })
  *     .children("corte")
  * const Credits = (h: Video.H) =>
- *   h.label.geometry({ x: 960, y: 540 }).style({ fontSize: 48, fill: "#FFFFFF", anchor: "middle" }).children("fin")
+ *   h.label.geometry({ align: "center" }).style({ fontSize: 48, fill: "#FFFFFF" }).children("fin")
  *
  * // The title for the first two seconds, from its own frame 0; the credits from then on.
  * const Film = Video.view({
@@ -376,10 +374,12 @@ export function at<Msg, R = never>(
 }
 
 /**
- * Draws at another size: what reads `Video.Size` inside gets `width` and `height` instead of the
- * frame's, as `Video.at` gives it another moment. It's drawn in the frame's coordinates still,
- * from its top-left corner: place it with a group, and clip it there if it spills. An `h.texture`
- * does this for what it holds, at its own size.
+ * Draws at another size: a group `width` by `height`, which lays out what it holds in that size, as
+ * the frame lays out its root, and gives it that size when it reads `Video.Size`, as `Video.at`
+ * gives it another moment. Place it as any group, `.geometry({ at })` included; it clips nothing,
+ * so `.style({ clip: "box" })` cuts what spills. Its size stays the one given here: a width or a
+ * height given it after sizes the box around what it draws, which is still laid out, and reads
+ * `Video.Size`, at this size. An `h.texture` does this for what it holds, at its own size.
  *
  * ```ts
  * import { Video } from "corte"
@@ -388,21 +388,17 @@ export function at<Msg, R = never>(
  * const Card = Video.view({
  *   name: "Card",
  *   reads: { size: Video.Size },
- *   view: (h) => {
- *     const { width, height } = h.reads.size
- *     return h.label.geometry({ x: width / 2, y: height / 2 }).style({ fontSize: width / 12, anchor: "middle" }).children("hi")
- *   },
+ *   view: (h) =>
+ *     h.group.overlap({ align: "center" }).children(h.label.style({ fontSize: h.reads.size.width / 12 }).children("hi")),
  * })
  *
  * // A split screen: each half lays the card out for 960×1080, not for the whole frame.
  * export const Split = Video.view({
  *   name: "Split",
  *   view: (h) =>
- *     h.group(
+ *     h.group.row().children(
  *       Video.sized(h, { key: "left", width: 960, height: 1080 }, () => Card(h, {})),
- *       h.group.translateBy({ x: 960, y: 0 }).children(
- *         Video.sized(h, { key: "right", width: 960, height: 1080 }, () => Card(h, {})),
- *       ),
+ *       Video.sized(h, { key: "right", width: 960, height: 1080 }, () => Card(h, {})),
  *     ),
  * })
  * ```
@@ -415,11 +411,20 @@ export const sized = <Msg, R = never>(
   h: H<Msg>,
   size: Size & { readonly key?: string | undefined },
   draw: (size: Size) => Drawn<Msg, R>,
-) => {
+): Group<Msg, Exclude<R, Component.Shared<"SizeProvider">>> => {
   const { key, ...given } = size
-  return SizeProvider(h, {
-    key: key ?? `sized ${given.width}×${given.height}`,
-    props: { size: given },
-    view: () => countingTextures(h, () => draw(given)),
-  })
+  const named = key ?? `sized ${given.width}×${given.height}`
+  // The group returned is what's placed, at `given` unless sized again after; what it holds is laid
+  // out at `given`, the size `Video.Size` reads inside, whatever size the group is given after.
+  return h.group
+    .key(named)
+    .geometry(given)
+    .children(
+      h.group
+        .geometry(given)
+        .overlap({ fit: "expand" })
+        .children(
+          SizeProvider(h, { key: named, props: { size: given }, view: () => countingTextures(h, () => draw(given)) }),
+        ),
+    )
 }

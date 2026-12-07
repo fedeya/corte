@@ -4,7 +4,6 @@ import { ChildProcess, ChildProcessSpawner } from "effect/process"
 import { assets } from "../examples/hello-video/settings.ts"
 import { Assets, Composition, Film, Footage, Mix, Moment, Movie, Resvg, Sound, Video } from "corte"
 import { soundtrack } from "../packages/core/src/internal/film-sound.ts"
-import { read } from "../packages/core/src/internal/wav.ts"
 import { clipsOf } from "./fixtures/mix.ts"
 import * as Check from "../packages/cli/src/reading/check.ts"
 import { services } from "./support.ts"
@@ -16,7 +15,7 @@ import { services } from "./support.ts"
 
 const fps = 30
 const video = { width: 64, height: 36, fps }
-const full = { x: 0, y: 0, width: 64, height: 36 }
+const full = { width: 64, height: 36 }
 
 const ffmpeg = Effect.fnUntraced(function* (args: ReadonlyArray<string>) {
   const spawner = yield* ChildProcessSpawner.ChildProcessSpawner
@@ -108,7 +107,10 @@ const Screen = Video.view({
   view: (h, { clip, title }) =>
     h.group(
       h.video.clip(clip, h.reads.time).geometry(full),
-      h.label.geometry({ x: 2, y: 34 }).style({ fontSize: 6, fill: "#FF0000" }).children(title),
+      h.label
+        .geometry({ at: { x: 2, y: 34 }, anchor: { y: "baseline" } })
+        .style({ fontSize: 6, fill: "#FF0000" })
+        .children(title),
     ),
 })
 const Black = Video.view({ name: "Black", view: (h) => h.group() })
@@ -118,8 +120,14 @@ const Split = (mutedFirst: boolean) =>
     props: Schema.Struct({ heard: Footage.Clip, muted: Footage.Clip }),
     reads: { time: Video.Time },
     view: (h, { heard, muted }) => {
-      const left = h.video.clip(heard, h.reads.time).geometry({ x: 0, y: 0, width: 32, height: 36 }).key("heard")
-      const right = h.video.clip(muted, h.reads.time).geometry({ x: 32, y: 0, width: 32, height: 36 }).key("muted")
+      const left = h.video
+        .clip(heard, h.reads.time)
+        .key("heard")
+        .geometry({ at: { x: 0, y: 0 }, width: 32, height: 36 })
+      const right = h.video
+        .clip(muted, h.reads.time)
+        .key("muted")
+        .geometry({ at: { x: 32, y: 0 }, width: 32, height: 36 })
       return mutedFirst ? h.group(right, left) : h.group(left, right)
     },
   })
@@ -357,6 +365,46 @@ describe("Footage", () => {
     }).pipe(Effect.scoped, Effect.provide(services)),
   )
 
+  it.effect("fades its sound out by its out point, not past it, and rings past a stop", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem
+      const directory = yield* fs.makeTempDirectoryScoped()
+      const { file } = yield* recording(directory, "demo", { rate: "30" })
+      const Demo = Assets.video("Demo", file)
+      const prepared = yield* prepare([Demo], () =>
+        Effect.gen(function* () {
+          // Cut at its out point, a second in, of a four-second recording: its fade ends there.
+          yield* shotOf(Footage.play(Demo, { to: "1 second", fadeOut: "0.4 seconds" }), "trimmed")
+          // Stopped half a second in: its fade rings 0.4 s past the stop.
+          yield* Film.shot(
+            Screen,
+            Effect.gen(function* () {
+              const clip = yield* Footage.play(Demo, { fadeOut: "0.4 seconds" })
+              yield* Effect.sleep("0.5 seconds")
+              yield* clip.stop
+              yield* Effect.sleep("1 second")
+              return { clip, title: "stopped" }
+            }),
+          )
+        }),
+      )
+      const layout = prepared.layout
+      if (layout === undefined) return yield* Effect.die("no layout")
+      const sounds = layout.timing.sounds
+      expect(
+        sounds.map(({ end, ringsTo }) => [seconds(end), ringsTo === undefined ? undefined : seconds(ringsTo)]),
+      ).toEqual([
+        [1, undefined],
+        [1.5, 1.9],
+      ])
+      const lengths = soundtrack(layout, prepared.video.fps).clips.map(
+        ({ channels, sampleRate }) => (channels[0]?.length ?? 0) / sampleRate,
+      )
+      expect(lengths[0]).toBeCloseTo(1, 2)
+      expect(lengths[1]).toBeCloseTo(0.9, 2)
+    }).pipe(Effect.scoped, Effect.provide(services)),
+  )
+
   it.effect("keeps its sound on its picture at a rate that isn't a whole number of samples a second", () =>
     Effect.gen(function* () {
       // 40 s at 8,000 Hz, silent until 30 s and loud from there: 0.1000625x is 800.5 samples a second.
@@ -383,8 +431,8 @@ describe("Footage", () => {
       // Placed as a clip played at that rate, to the film's end.
       const rate = 0.1000625
       const sounds = layout.timing.sounds.map((placed) => ({ ...placed, end: layout.timing.end, rate }))
-      const [clip] = soundtrack({ ...layout, timing: { ...layout.timing, sounds } }, prepared.video.fps)
-      const wav = read(clip?.wav ?? expect.fail("the sound is mixed")) ?? expect.fail("a clip is a WAV")
+      const [clip] = soundtrack({ ...layout, timing: { ...layout.timing, sounds } }, prepared.video.fps).clips
+      const wav = clip ?? expect.fail("the sound is mixed")
       const loud = wav.channels[0]?.findIndex((value) => value > 0.25) ?? -1
       // Its picture shows the video's 30 s at 30 / rate film seconds: its sound is heard there too,
       // within two of the clip's samples, not 0.19 s early from a rate rounded to 801 samples a second.
@@ -554,6 +602,38 @@ describe("Footage", () => {
         expect(
           nestUndrawn.footage.map(({ code, video, nest, shot, frames }) => ({ code, video, nest, shot, frames })),
         ).toEqual([{ code: "footage_unseen", video: "inset", nest: undefined, shot: "forgot the nest", frames: 30 }])
+        // The same, its master turned all the way down inside it: nothing of it is heard, so its
+        // picture isn't missed.
+        const nestMuted = yield* Effect.flatMap(
+          Composition.prepare(
+            Film.composition({
+              video,
+              assets: { ...assets, videos: [Demo] },
+              timeline: () =>
+                Effect.gen(function* () {
+                  const inset = yield* Film.nest(
+                    "inset",
+                    Effect.gen(function* () {
+                      yield* Mix.fadeScoped("master", { to: 0, over: "0 seconds" })
+                      yield* shotOf(Footage.play(Demo, { to: "1 second" }), "inside")
+                    }),
+                    { size: { width: 64, height: 36 } },
+                  )
+                  yield* Film.shot(
+                    Black,
+                    Effect.gen(function* () {
+                      const clip = yield* Footage.play(inset)
+                      yield* Film.until(clip.end)
+                    }),
+                    { key: "forgot the nest" },
+                  )
+                }),
+            }),
+            undefined,
+          ),
+          (prepared) => Check.check(prepared),
+        )
+        expect(nestMuted.footage).toEqual([])
         // The same nest in two shots: drawn in the first, not in the second, which is unseen alone.
         const nestTwice = yield* Effect.flatMap(
           Composition.prepare(
@@ -705,7 +785,11 @@ describe("Footage", () => {
         // doesn't move, and a sound named as the video, played as a sound, isn't footage.
         const still = Video.view({
           name: "Still",
-          view: (h) => h.video.source(Demo).time(1).geometry({ x: 0, y: 0, width: 64, height: 36 }),
+          view: (h) =>
+            h.video
+              .source(Demo)
+              .time(1)
+              .geometry({ at: { x: 0, y: 0 }, width: 64, height: 36 }),
         })
         const notMoving = yield* footageOf(() =>
           Effect.gen(function* () {
@@ -746,7 +830,7 @@ describe("Footage", () => {
             return h.video
               .source(Demo)
               .time(frame / fps)
-              .geometry({ x: 0, y: 0, width: 64, height: 36 })
+              .geometry({ at: { x: 0, y: 0 }, width: 64, height: 36 })
           },
         })
         const pastItsEnd = yield* footageOf(() =>
@@ -765,7 +849,7 @@ describe("Footage", () => {
           Film.shot(
             Black,
             Effect.gen(function* () {
-              yield* Mix.fade("effects", { to: 0 })
+              yield* Mix.fadeScoped("effects", { to: 0 })
               const clip = yield* Footage.play(Demo, { to: "1 second" })
               yield* Film.until(clip.end)
             }),

@@ -1,6 +1,6 @@
 import { Composition, Film, Video } from "corte"
 import { keyAssets } from "../keys.ts"
-import { color, Dust, font, type Format, fps, onTwos, per, Print, Printed, wide } from "../look.ts"
+import { color, Dust, font, type Format, fps, onTwos, per, Print, Printed, Picture, wide } from "../look.ts"
 import { foley, foleyAssets } from "../sounds.ts"
 import { Card, cardFont, Crowned, cues, type Cue, during, Flat, Iris, linear, ramp, Stage, typeFont } from "../stage.ts"
 import { Curtains, Spotlight } from "../typewriter.ts"
@@ -54,23 +54,22 @@ const Sign = (h: Video.H, f: Format, at: CloseUps, t: number) => {
   // The chalkboard in its hands: its middle as shares of the drawing, from its feet.
   const bx = at.x + 0.006 * tall
   const by = ground - 0.435 * tall * squash
-  // corte is on npm as corte-video for now: the alias installs it under its own name.
-  const lines = ["bun add", "corte@npm:", "corte-video"]
+  const lines = ["bun add", "corte-video"]
   const letters = lines.join("").length
-  const written = Math.floor(linear(t, 4.3, 5.8) * letters)
+  const written = Math.floor(linear(t, 4.3, 5.5) * letters)
   const chalk = (text: string, y: number) =>
     h.label
-      .geometry({ x: bx, y })
-      .style({ font: typeFont, fontSize: 34 * at.sign.size, fill: color.paper, anchor: "middle" })
+      .geometry({ at: { x: bx, y: y }, anchor: { x: "center", y: "baseline" } })
+      .style({ font: typeFont, fontSize: 38 * at.sign.size, fill: color.paper, textAlign: "center" })
       .children(text)
-  return h.group(
+  return Picture(h).children(
     Stage(h, f, false),
     Curtains(h, f, 1, 0),
     Spotlight(h, f, at.x, 1, 420 * at.sign.size),
     Crowned(h, "clac-sign", at.x, ground, tall, squash),
     ...lines.map((line, index) => {
       const before = lines.slice(0, index).join("").length
-      return chalk(line.slice(0, Math.max(0, written - before)), by + (index * 38 - 22) * at.sign.size)
+      return chalk(line.slice(0, Math.max(0, written - before)), by + (index * 48 - 8) * at.sign.size)
     }),
   )
 }
@@ -87,12 +86,12 @@ export const cut = (f: Format) => {
     tall: ["And if anything", "in your film", "isn't needed…"],
   })
   /**
-   * The last card's words: one line wide, two tall, as big as they fit, round `middle` down the card.
-   * Tall, they stand in its upper part: the page writes the way in under them.
+   * The last card's words: one line wide, two tall, as big as they fit, their middle `middle` down
+   * the card. Tall, they stand in its upper part: the page writes the way in under them.
    */
   const last = per(f, {
-    wide: { lines: ["THAT'S A CUT."], size: 150, middle: f.height / 2 + 35 },
-    tall: { lines: ["THAT'S", "A CUT."], size: 200, middle: f.height * 0.34 },
+    wide: { lines: ["THAT'S A CUT."], size: 150, middle: "48.4%" as const },
+    tall: { lines: ["THAT'S", "A CUT."], size: 200, middle: "30.4%" as const },
   })
   const CutView = Video.view({
     name: "Cut",
@@ -104,19 +103,19 @@ export const cut = (f: Format) => {
       const scene =
         t < 2
           ? now.frame >= slipAt && now.frame < slipAt + 2
-            ? h.group(
+            ? Picture(h).children(
                 Stage(h, f, false),
                 h.group
-                  .translateBy({ x, y: at.dark.y })
-                  .transform({ scale: 1.1 * at.dark.size })
+                  .geometry({ at: { x, y: at.dark.y } })
+                  .style({ transform: { origin: { x: 0, y: 0 }, scale: 1.1 * at.dark.size } })
                   .children(Crowned(h, "clac-dark", 0, 0, 1091)),
                 Flat(h, f, "#000000").style({ opacity: 0.4 }),
               )
-            : h.group(
+            : Picture(h).children(
                 Stage(h, f, false),
                 h.group
-                  .translateBy({ x, y: at.sweet.y })
-                  .transform({ scale: at.sweet.size, rotation: 1.2 * breathe })
+                  .geometry({ at: { x, y: at.sweet.y } })
+                  .style({ transform: { origin: { x: 0, y: 0 }, scale: at.sweet.size, rotation: 1.2 * breathe } })
                   .children(Crowned(h, "clac-sweet2", 0, 0, 1000, 1 + 0.008 * breathe)),
               )
           : t < 4
@@ -126,51 +125,52 @@ export const cut = (f: Format) => {
               : t < darkAt
                 ? Card(h, f, needed, 74)
                 : t < lungeAt
-                  ? h.group(
+                  ? Picture(h).children(
                       Stage(h, f, false),
                       h.group
-                        .translateBy({ x, y: at.dark.y })
-                        .transform({ scale: (1 + 0.06 * linear(t, darkAt, lungeAt)) * at.dark.size })
+                        .geometry({ at: { x, y: at.dark.y } })
+                        .style({
+                          transform: {
+                            origin: { x: 0, y: 0 },
+                            scale: (1 + 0.06 * linear(t, darkAt, lungeAt)) * at.dark.size,
+                          },
+                        })
                         .children(Crowned(h, "clac-dark", 0, 0, 1091)),
                       Flat(h, f, "#000000").style({ opacity: 0.3 }),
                       Iris(h, f, x, at.iris.y, (760 - 430 * ramp(t, darkAt, lungeAt)) * at.iris.size),
                     )
                   : t < snapAt
-                    ? h.group(
+                    ? Picture(h).children(
                         Flat(h, f, "#050505"),
                         h.group
-                          .translateBy({ x, y: at.lunge.y + 200 * at.lunge.size * linear(t, lungeAt, snapAt) })
-                          .transform({ scale: (1 + 1.1 * ramp(t, lungeAt, snapAt)) * at.lunge.size })
+                          .geometry({ at: { x, y: at.lunge.y + 200 * at.lunge.size * linear(t, lungeAt, snapAt) } })
+                          .style({
+                            transform: {
+                              origin: { x: 0, y: 0 },
+                              scale: (1 + 1.1 * ramp(t, lungeAt, snapAt)) * at.lunge.size,
+                            },
+                          })
                           .children(Crowned(h, "clac-lunge", 0, 0, 1000)),
                       )
                     : t < 12
                       ? Flat(h, f, "#050505")
-                      : h.group(
+                      : Picture(h).children(
                           Card(h, f, [], 80, true),
-                          h.group
-                            .translateBy({
-                              x: f.width / 2,
-                              y: last.middle - ((last.lines.length - 1) * last.size * 1.05) / 2,
+                          h.label
+                            .geometry({ at: { x: "50%", y: last.middle }, anchor: "center" })
+                            .style({
+                              font: font.sign,
+                              fontSize: last.size,
+                              lineHeight: 1.05,
+                              fill: color.paper,
+                              letterSpacing: 6,
+                              transform: { scale: 0.8 + 0.2 * ramp(t, 12, 12.3), rotation: -3 },
                             })
-                            .transform({ scale: 0.8 + 0.2 * ramp(t, 12, 12.3), rotation: -3 })
-                            .children(
-                              ...last.lines.map((line, index) =>
-                                h.label
-                                  .geometry({ x: 0, y: index * last.size * 1.05 })
-                                  .style({
-                                    font: font.sign,
-                                    fontSize: last.size,
-                                    fill: color.paper,
-                                    anchor: "middle",
-                                    letterSpacing: 6,
-                                  })
-                                  .children(line),
-                              ),
-                            ),
+                            .children(last.lines.join("\n")),
                         )
       const flash = now.frame === Math.round(snapAt * fps)
-      return h.group(
-        Printed(h, f, now, h.group(scene, ...(during(t, 11, 12) ? [] : [Dust(h, f, now.frame)]))),
+      return Picture(h).children(
+        Printed(h, f, now, Picture(h).children(scene, ...(during(t, 11, 12) ? [] : [Dust(h, f, now.frame)]))),
         ...(flash ? [Flat(h, f, "#FFFFFF")] : []),
       )
     },

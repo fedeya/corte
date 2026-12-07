@@ -1,9 +1,14 @@
 # The look room
 
-How the look of a film gets chosen: art directors propose directions, each proven with two
-style frames rendered in corte, a judge checks them, and the user picks one of two or three
-before anything is animated. It is the writers' room for the picture, modeled on how motion
-studios work (references, style frames, a locked look, then boards and animatic).
+How a look gets decided in stills: art directors propose looks, each proven with two style frames
+rendered in corte, and a judge checks them. It's the writers' room for the picture, modeled on how
+motion studios work (references, style frames, a locked look, then boards and animatic).
+
+In this studio the look is part of each director's whole film, and it's chosen on the pilot, in
+motion, not on stills. So the look room is a **study** (`directors.md`, Fidelity) a director runs
+when its look has an open question before the pilot ("engraving or 1-bit?"), or that you run after a
+direction is chosen, to extend the pilot's look to sections the pilot didn't show. Its frames are
+never screened against another direction's pilot.
 
 ## Contents
 
@@ -11,7 +16,7 @@ studios work (references, style frames, a locked look, then boards and animatic)
 - Before the room: the look question
 - Round 1: directions
 - Round 2: the look judge
-- The gate: two or three directions
+- Choosing
 - Locking the look
 - Films made of several looks
 
@@ -25,12 +30,14 @@ shot, and one contrasting shot (busy against calm, day against night). Studios s
 directions, never more: with six, clients compare frames with each other instead of with the
 brief. And never show a direction you wouldn't want picked.
 
-Approval of a style frame is approval of the look. Giant Ant: "Once we go through a gate, like
-the style frame phase, the intention is to never go back through that gate."
+Studios treat approval of a style frame as approval of the look: Giant Ant runs its process as
+gates it intends never to go back through. Here a still can't prove how a look moves, so the look
+is approved with the pilot, and the style frames serve the director's own choice before it.
 
 ## Before the room: the look question
 
-Write `plan/look.md` from the script, before any frame:
+Write the look question from the treatment (or, after a direction is chosen, the script), before
+any frame, in `look.md` in the folder whose look it decides:
 
 1. **Five answers** (Caroline Le): who it's for, who the protagonist is, what changes, the
    tone, and which images carry the most weight, literal or as metaphor.
@@ -39,7 +46,8 @@ Write `plan/look.md` from the script, before any frame:
    rendering glitch?
 3. **Wrong for this film**: two directions that would fail, and why. When you can name what's
    wrong, you can aim.
-4. **Banned**: the defaults of `SKILL.md` and the dislikes in the taste file (`taste.md`).
+4. **Banned**: the defaults that make a film look generated (the corte skill's SKILL.md lists
+   them), `plan/research.md`'s banned list, and the dislikes in the taste file (`taste.md`).
 
 Look for what the picture is made of in the subject before looking at other films: starting from
 references, "you're apt to repeat what somebody else has already done" (Diego Contreras), and
@@ -47,7 +55,8 @@ references, "you're apt to repeat what somebody else has already done" (Diego Co
 
 ## Round 1: directions
 
-Art directors, subagents in parallel, one angle each:
+Art directors, subagents in parallel (or passes, one after another, without them), one angle
+each; two or three angles are enough for a study:
 
 | Angle | Asks |
 |---|---|
@@ -60,8 +69,8 @@ Art directors, subagents in parallel, one angle each:
 Art director prompt:
 
 ```text
-You are an art director proposing one visual direction for a short film. Script:
-<plan/script.md>. Look question: <plan/look.md>. Taste of the person it's for: <taste.md>.
+You are an art director proposing one visual direction for a short film. Treatment or script:
+<treatment.md or plan/script.md>. Look question: <look.md>. Taste of the person it's for: <taste.md>.
 Your angle: <angle>. Banned: <list>.
 
 Propose one direction: a name, one sentence on the idea, and its tokens as numbers: four to six
@@ -95,23 +104,26 @@ Then it compares the survivors in pairs, both orders, and gives two separate ver
 from `taste.md`, with its confidence). A low-confidence prediction goes to the user as a
 question, not as a pick.
 
-## The gate: two or three directions
+## Choosing
 
-Show the user two or three directions at most: each by name, the hero and contrast frames side by
-side, one line on what it is, and your pick first. If they want to combine ("the colors of A
-with the type of B"), merge the tokens in `look.ts` and render the two frames again; don't paste
-frames together. Record the choice, and why, in the taste file's verdict log.
+The director who ran the study chooses, with the judge's notes, and builds the pilot in that look.
+To combine ("the colors of A with the type of B"), merge the tokens in `look.ts` and render the two
+frames again; don't paste frames together. Keep the frames: the user may ask why the pilot looks as
+it does. When the user wants a say in a look before the pilot (a brand with strict rules, say),
+show them two or three directions at most, each by name with its two frames side by side, and
+record the choice in the taste file's verdict log.
 
 ## Locking the look
 
-The chosen direction becomes:
+The look is locked with the chosen pilot, and becomes:
 
-- `look.ts`: its tokens, for every shot to use;
-- the art bible in `plan/look.md`: its rules, do's and don'ts, what may never appear;
+- `look.ts`: the pilot's tokens, for every shot to use;
+- the art bible in `plan/look.md`: its rules, do's and don'ts, what may never appear, with frames
+  from the pilot as the reference;
 - a color script: one small flat frame per shot, laid on one `corte strip`, mapping the color
   and light of the film from start to end, so the arc of the look is seen whole.
 
-The boards (`SKILL.md`, step 5) are drawn in the locked look. Reopening it needs the user's say.
+The story reels are drawn in the locked look. Reopening it takes evidence (`development.md`, Locks).
 
 ## Films made of several looks
 

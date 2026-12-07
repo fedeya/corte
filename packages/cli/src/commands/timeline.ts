@@ -4,6 +4,8 @@ import * as Command from "effect/cli/Command"
 import type * as Composition from "@corte/core/Composition"
 import type * as Film from "@corte/core/Film"
 import type * as Mix from "@corte/core/Mix"
+import * as FilmSound from "@corte/core/internal/film-sound"
+import * as Nests from "@corte/core/internal/nests"
 import * as Rate from "@corte/core/internal/rate"
 import * as Scenes from "@corte/core/internal/scenes"
 import * as Moment from "@corte/core/Moment"
@@ -21,10 +23,18 @@ interface Heard {
   readonly startSeconds: number
   readonly endSeconds: number
   readonly role: Mix.Role
+  /** The group it goes through, by name, which it goes out as the role of. */
+  readonly group?: string
   readonly speaker?: string
   readonly caption?: string
   readonly source: string
+  /** The placements of nests it's heard through, as `intro #0 / phone #1`, when it's a nest's. */
+  readonly nest?: string
 }
+
+// What a change acts on, as `corte timeline` lists it: a role, the master, a group or a voice.
+const targetLabel = (target: Film.Change["target"]) =>
+  typeof target === "string" ? target : target._tag === "Group" ? `group ${target.name}` : `voice ${target.voice}`
 
 // Seconds to the microsecond, as a timeline gives them, and a span of them as text.
 const interval = (start: number, end: number) => `${start.toFixed(3)}–${end.toFixed(3)} s`
@@ -33,34 +43,50 @@ const secondsOf = (moment: Moment.Moment) => Number(Moment.toSeconds(moment).toF
 const framesBefore = (moment: Moment.Moment, fps: Moment.FrameRate) =>
   moment.flicks <= 0 ? 0 : Moment.toFrame(Moment.fromFlicksUnsafe(moment.flicks - 1), fps) + 1
 
-// A film's sounds and lines, exactly: from the frame each starts in to the first frame it's over by,
-// and the seconds between. One the film doesn't play any of, wholly before or after it, stopped as it
-// starts, or muted, isn't heard, as the soundtrack leaves it out; the warnings say so.
-const filmAudio = (timing: Film.Timing, video: Composition.Spec): ReadonlyArray<Heard> => {
-  const span = (start: Moment.Moment, end: Moment.Moment) => ({
-    startFrame: Math.max(0, Moment.toFrame(start, video.fps)),
-    endFrame: Math.min(video.durationInFrames, framesBefore(end, video.fps)),
-    startSeconds: secondsOf(start),
-    endSeconds: secondsOf(end),
-  })
-  // Between two frames, one that ends as it starts would still span the frame it's in; one at no gain
-  // is placed, and plays nothing.
-  const heardAt = ({ start, end, gain }: Pick<Film.Timing["sounds"][number], "start" | "end" | "gain">) =>
-    gain > 0 && Moment.isGreaterThan(end, start)
-  const heard: ReadonlyArray<Heard> = [
+// A film's sounds and lines, its nests' included where each placement plays them, exactly: from the
+// frame each starts in to the first frame it's over by, and the seconds between. One the film doesn't
+// play any of, wholly before or after it, stopped as it starts, or muted, isn't heard, as the
+// soundtrack leaves it out; the warnings say so.
+const filmAudio = (layout: Pick<Film.Layout, "timing" | "nests">, video: Composition.Spec): ReadonlyArray<Heard> => {
+  // Heard to its end, or past a stop as far as its fade out rings; one at no gain is placed, and
+  // plays nothing.
+  const heardTo = (placed: Pick<Film.Timing["sounds"][number], "end" | "ringsTo">) => placed.ringsTo ?? placed.end
+  const heardAt = (placed: Pick<Film.Timing["sounds"][number], "start" | "end" | "ringsTo" | "gain">) =>
+    !FilmSound.unheard(placed) && Moment.isGreaterThan(heardTo(placed), placed.start)
+  const own = (timing: Film.Timing) => [
     ...timing.sounds
       .filter(heardAt)
-      .map((sound) => ({ ...span(sound.start, sound.end), role: sound.role, source: sound.sound })),
+      .map((sound) => ({
+        start: sound.start,
+        end: heardTo(sound),
+        role: sound.role,
+        ...(sound.group === undefined ? {} : { group: sound.group }),
+        source: sound.sound,
+      })),
     ...timing.lines
       .filter(heardAt)
       .map((line) => ({
-        ...span(line.start, line.end),
+        start: line.start,
+        end: heardTo(line),
         role: "dialogue" as const,
+        ...(line.group === undefined ? {} : { group: line.group }),
         ...(line.speaker === undefined ? {} : { speaker: line.speaker }),
         caption: line.caption ?? line.text,
         source: line.voice,
       })),
   ]
+  const heard: ReadonlyArray<Heard> = Nests.heardIn(
+    layout.timing,
+    layout.nests,
+    own,
+    (placed) => !FilmSound.unheard(placed),
+  ).map(({ start, end, cut: _, through: __, ...clip }) => ({
+    ...clip,
+    startFrame: Math.max(0, Moment.toFrame(start, video.fps)),
+    endFrame: Math.min(video.durationInFrames, framesBefore(end, video.fps)),
+    startSeconds: secondsOf(start),
+    endSeconds: secondsOf(end),
+  }))
   return heard.filter(({ startFrame, endFrame }) => startFrame < endFrame)
 }
 
@@ -133,6 +159,36 @@ const describeSilence = (silence: Silence) =>
     ? ", nothing plays"
     : `, under ${silence.under.map(({ role, source }) => `${role} ${source}`).join(", ")}`)
 
+// What a change sets, in numbers, for whoever reads the timeline as JSON: a fade's or a pan's value
+// and its ramps, in seconds; an insert's filters, by name.
+const settingsOf = (change: Film.Change) =>
+  change._tag === "Insert"
+    ? { filters: change.filters.map(({ _tag }) => _tag.toLowerCase()) }
+    : {
+        to: change.to,
+        overSeconds: Duration.toSeconds(change.over),
+        ...(change.easing === undefined ? {} : { easing: change.easing }),
+        releaseSeconds: Duration.toSeconds(change.release.over),
+        ...(change.release.easing === undefined ? {} : { releaseEasing: change.release.easing }),
+      }
+
+// A change made to the mix, as `corte timeline` lists it: what it does, and how it gets there and back.
+const describeChange = (change: Film.Change) => {
+  const length = (duration: Duration.Duration) => `${Number(Duration.toSeconds(duration).toFixed(3))} s`
+  if (change._tag === "Insert") {
+    return change.filters.length === 0
+      ? "insert nothing"
+      : `insert ${change.filters.map(({ _tag }) => _tag.toLowerCase()).join(", ")}`
+  }
+  const over = Duration.isZero(change.over)
+    ? ""
+    : ` over ${length(change.over)}${change.easing === undefined ? "" : ` (${change.easing})`}`
+  const back = Duration.isZero(change.release.over)
+    ? ""
+    : `, back over ${length(change.release.over)}${change.release.easing === undefined ? "" : ` (${change.release.easing})`}`
+  return `${change._tag === "Fade" ? "fade" : "pan"} to ${change.to}${over}${back}`
+}
+
 // The length a shot was given, in seconds; how far past it a shot of at least that length ran; and
 // how much short of it a shot was cut, by a race or a timeout.
 interface GivenLength {
@@ -191,9 +247,33 @@ export const timeline = Command.make(
         }
       })
       // Every sound and line where it plays, lines at the length they were said: the frames to cut on.
-      const sounds = timing === undefined ? [] : filmAudio(timing, video)
+      const sounds = prepared.layout === undefined ? [] : filmAudio(prepared.layout, video)
       // The silences between lines, the beats a scene holds, and what plays under each.
       const silences = silencesOf(sounds)
+      // The changes made to the mix, by where they start, with the frames each lasts and what it sets.
+      const changes = [...(timing?.changes ?? [])]
+        .sort((a, b) => a.start.flicks - b.start.flicks)
+        .map((change) => ({
+          target: change.target,
+          change: change._tag,
+          startFrame: Math.max(0, Moment.toFrame(change.start, video.fps)),
+          endFrame: Math.min(video.durationInFrames, framesBefore(change.end, video.fps)),
+          startSeconds: secondsOf(change.start),
+          endSeconds: secondsOf(change.end),
+          does: describeChange(change),
+          ...settingsOf(change),
+        }))
+      // The column a change's target takes: as wide as the widest, a role's at least.
+      const targetWidth = changes.reduce((widest, change) => Math.max(widest, targetLabel(change.target).length), 8)
+      // The groups and voices its sounds and lines go through, each with its own place in the mix.
+      const strips = (timing?.strips ?? []).map((strip) => ({
+        kind: strip._tag === "Group" ? ("group" as const) : ("voice" as const),
+        name: strip._tag === "Group" ? strip.name : strip.voice,
+        ...(strip._tag === "Group" ? { role: strip.role } : {}),
+        gain: strip.gain,
+        pan: strip.pan,
+        filters: strip.filters.map(({ _tag }) => _tag.toLowerCase()),
+      }))
       // The nests it lays out, each a cut of its own that `--nest` works on.
       const nests = Scenes.nestsOf(prepared).map(([name, nested]) => ({
         name,
@@ -235,7 +315,9 @@ export const timeline = Command.make(
         ...[
           ...sounds.map((clip) => {
             const who = clip.speaker === undefined ? "" : `${clip.speaker}: `
-            return { ...clip, kind: clip.role, text: `${who}${clip.caption ?? clip.source}` }
+            const through = clip.group === undefined ? "" : ` · through ${clip.group}`
+            const nested = clip.nest === undefined ? "" : ` · in ${clip.nest}`
+            return { ...clip, kind: clip.role, text: `${who}${clip.caption ?? clip.source}${through}${nested}` }
           }),
           ...silences.map((silence) => ({ ...silence, kind: "silence", text: describeSilence(silence) })),
         ]
@@ -244,6 +326,17 @@ export const timeline = Command.make(
             (row) =>
               `${`[${row.startFrame}, ${row.endFrame})`.padEnd(12)} ${interval(row.startSeconds, row.endSeconds)}  ${row.kind.padEnd(8)}  ${row.text}`,
           ),
+        ...(strips.length > 0 ? ["\nGroups and voices"] : []),
+        ...strips.map(
+          (strip) =>
+            `${`${strip.kind} ${strip.name}`}${"role" in strip ? ` · out as ${strip.role}` : ""} · gain ${strip.gain} · pan ${strip.pan}` +
+            (strip.filters.length === 0 ? "" : ` · ${strip.filters.join(", ")}`),
+        ),
+        ...(changes.length > 0 ? ["\nChanges to the mix"] : []),
+        ...changes.map(
+          (change) =>
+            `${`[${change.startFrame}, ${change.endFrame})`.padEnd(12)} ${interval(change.startSeconds, change.endSeconds)}  ${targetLabel(change.target).padEnd(targetWidth)}  ${change.does}`,
+        ),
         ...(warnings.length > 0 ? ["\nWarnings"] : []),
         ...warnings.map(({ frame, message }) => `frame ${String(frame).padEnd(8)} ${message}`),
       ]
@@ -264,7 +357,7 @@ export const timeline = Command.make(
             })),
         }))
       yield* answer(
-        { video: withRatio(video), scenes, overlays, nests, sounds, silences, warnings },
+        { video: withRatio(video), scenes, overlays, nests, sounds, silences, strips, changes, warnings },
         lines,
         Effect.succeed<Cards.Shown>({
           _tag: "Timeline",

@@ -2,6 +2,9 @@ import { BunFileSystem, BunPath } from "@effect/platform-bun"
 import { Array, Data, Effect, FileSystem, Layer, Option, Order, Path, Schema } from "effect"
 import { MarkdownParser } from "effect/ui/html"
 import type { Plugin } from "vite"
+import { shownOf } from "./content.ts"
+import { type Beat, films as agentFilms, loop, page as agentsPage, sections } from "./src/agents.ts"
+import { departments, page as featuresPage, tabs } from "./src/features.ts"
 import { GuideFrontmatter, GuideIslands } from "./src/markdown.ts"
 import { inlineMarkdown, ReferenceJson } from "./src/reference.ts"
 import { SiteRoute } from "./src/routes.ts"
@@ -11,9 +14,9 @@ import { SiteRoute } from "./src/routes.ts"
 // - `sitemap.xml`, every prerendered page by its canonical URL, read from the page itself, so it
 //   lists exactly what was built and nothing a page keeps out of search (`noindex`);
 // - `robots.txt`, which lets everything in and points at the sitemap;
-// - `llms.txt` (https://llmstxt.org), what corte is and where each guide and module is, for an
-//   agent; each guide as Markdown at its own path plus `.md`, and every guide in one
-//   `llms-full.txt`.
+// - `llms.txt` (https://llmstxt.org), what corte is and where the Features and For agents pages,
+//   each guide and each module are, for an agent; those pages and each guide as Markdown at its own
+//   path plus `.md`, and all of them in one `llms-full.txt`.
 //
 // It also fails the build while a page points at a card that og/cards.ts hasn't rendered.
 
@@ -43,6 +46,8 @@ interface Options {
   readonly content: string
   /** The API reference `scripts/api.ts` writes, from the project's root. */
   readonly reference: string
+  /** The For agents page's films, from the project's root. */
+  readonly features: string
 }
 
 /** The platform the build runs on: Vite runs in Node, and these Bun layers are Node's. */
@@ -79,6 +84,19 @@ const write = Effect.fnUntraced(function* (options: Options & { readonly root: s
   if (missing.length > 0) return yield* missingCards(missing)
 
   const guides = yield* readGuides(path.resolve(options.root, options.content))
+  const features = { ...featuresPage, markdown: featuresAsMarkdown(guideMarkdown) }
+  const featuresLink = absolute(`${SiteRoute.print(SiteRoute.Features())}.md`)
+  // The For agents page's films, as it shows them, by their path under features/.
+  const featuresFolder = path.resolve(options.root, options.features)
+  const films = new Map(
+    yield* Effect.forEach(Array.dedupe(agentFilms.map((film) => film.path)), (film) =>
+      Effect.flatMap(fs.readFileString(path.join(featuresFolder, film)), (code) =>
+        Effect.map(shownOf(film, code), (shown) => [film, shown] as const),
+      ),
+    ),
+  )
+  const agents = { ...agentsPage, markdown: agentsAsMarkdown(films) }
+  const agentsLink = absolute(`${SiteRoute.print(SiteRoute.Agents())}.md`)
   const modules = yield* Schema.decodeEffect(ReferenceJson)(
     yield* fs.readFileString(path.resolve(options.root, options.reference)),
   )
@@ -92,6 +110,11 @@ const write = Effect.fnUntraced(function* (options: Options & { readonly root: s
   ]
   const llms = [
     ...intro,
+    "",
+    "## Features",
+    "",
+    `- [${features.title}](${featuresLink}): ${features.summary}`,
+    `- [${agents.title}](${agentsLink}): ${agents.summary} Every check an agent can run, with real output.`,
     "",
     "## Guides",
     "",
@@ -107,7 +130,7 @@ const write = Effect.fnUntraced(function* (options: Options & { readonly root: s
     ]),
     "## Optional",
     "",
-    `- [Every guide in one file](${absolute("/llms-full.txt")}): the guides above, in order, as Markdown`,
+    `- [Every page in one file](${absolute("/llms-full.txt")}): the Features and For agents pages and the guides above, in order, as Markdown`,
     "",
   ]
   // By URL: a prefix sorts before what extends it, so the home comes first.
@@ -123,7 +146,12 @@ const write = Effect.fnUntraced(function* (options: Options & { readonly root: s
       text: ["User-agent: *", "Allow: /", "", `Sitemap: ${absolute("/sitemap.xml")}`, ""].join("\n"),
     },
     { file: "llms.txt", text: llms.join("\n") },
-    { file: "llms-full.txt", text: [...intro, "", ...guides.map((guide) => guide.markdown)].join("\n") },
+    {
+      file: "llms-full.txt",
+      text: [...intro, "", features.markdown, agents.markdown, ...guides.map((guide) => guide.markdown)].join("\n"),
+    },
+    { file: "features.md", text: features.markdown },
+    { file: "features/agents.md", text: agents.markdown },
     ...guides.map((guide) => ({ file: `docs/${guide.slug}.md`, text: guide.markdown })),
   ]
   yield* Effect.forEach(
@@ -195,6 +223,103 @@ export const readGuides = Effect.fnUntraced(function* (content: string) {
     Order.mapInput(Order.Number, (guide: (typeof guides)[number]) => guide.order),
   )
 })
+
+/**
+ * The Features page as Markdown that stands alone: its title and summary, then each department,
+ * with its guide at `guideMarkdown`.
+ */
+const featuresAsMarkdown = (guideMarkdown: (slug: string) => string) =>
+  [
+    `# ${featuresPage.title}`,
+    "",
+    `> ${featuresPage.summary}`,
+    "",
+    ...tabs.flatMap((tab) => [`## ${tab.name}`, "", tab.lede, "", `Guide: ${guideMarkdown(tab.guide)}.`, ""]),
+    "## Everything, by department",
+    "",
+    ...departments.flatMap((department) => [
+      `### ${department.name}`,
+      "",
+      ...department.features.map((feature) => `- **${feature.title}.** ${feature.text}`),
+      "",
+      [
+        `Guide: ${guideMarkdown(department.guide)}`,
+        ...(department.modules.length === 0
+          ? []
+          : [`Modules: ${department.modules.map((name) => `\`corte/${name}\``).join(", ")}`]),
+      ].join(". ") + ".",
+      "",
+    ]),
+  ].join("\n")
+
+/** Text in a fence of its own: one longer than any run of backticks in it. */
+const fenced = (language: string, text: string) => {
+  const fence = "`".repeat(Math.max(3, ...[...text.matchAll(/`+/g)].map(([run]) => run.length + 1)))
+  return [`${fence}${language}`, text, fence].join("\n")
+}
+
+/**
+ * The For agents page as Markdown that stands alone: its title and summary, its loop, then each
+ * section with its films' code, the lines it changed and what each command printed, by `films`, the
+ * shown code of each film by its path under features/.
+ */
+const agentsAsMarkdown = (films: ReadonlyMap<string, string>) => {
+  const fileName = (file: string) => file.slice(file.lastIndexOf("/") + 1)
+  const film = (file: string) => [`\`${fileName(file)}\`:`, "", fenced("ts", films.get(file) ?? ""), ""]
+  const change = (file: string, note: string, was: string, is: string) => [
+    `In \`${file}\`, ${note}:`,
+    "",
+    fenced("diff", `- ${was}\n+ ${is}`),
+    "",
+  ]
+  const picture = (alt: string, made: string | undefined) => [
+    made === undefined ? `A picture: ${alt}.` : `A picture, made by \`${made}\`: ${alt}.`,
+    "",
+  ]
+  const beat = ({ title, note, left, right, made }: Beat) => [
+    `### ${title}`,
+    "",
+    note,
+    "",
+    ...(left === undefined
+      ? []
+      : left._tag === "Film"
+        ? film(left.path)
+        : left._tag === "Change"
+          ? change(left.file, left.note, left.was, left.is)
+          : picture(left.alt, made)),
+    ...(right._tag === "Terminal" ? [fenced("text", right.text), ""] : picture(right.alt, made)),
+  ]
+  return [
+    `# ${agentsPage.title}: ${agentsPage.headline}`,
+    "",
+    `> ${agentsPage.summary}`,
+    "",
+    "## The loop",
+    "",
+    "An agent writes a film and checks it; it changes what the check said to, and checks it again.",
+    "",
+    // The film as the check first found it: before the line it changed.
+    `\`${fileName(loop.film.path)}\`:`,
+    "",
+    fenced("ts", (films.get(loop.film.path) ?? "").replace(loop.fix.is, loop.fix.was)),
+    "",
+    fenced("text", loop.found.text),
+    "",
+    ...change(loop.fix.file, loop.fix.note, loop.fix.was, loop.fix.is),
+    fenced("text", loop.passed.text),
+    "",
+    ...sections.flatMap((section) => [
+      `## ${section.title}`,
+      "",
+      `Runs: ${section.commands}.`,
+      "",
+      section.lede,
+      "",
+      ...section.beats.flatMap(beat),
+    ]),
+  ].join("\n")
+}
 
 /** The site's `:::Callout{tone="tip"}` islands as the blockquotes any Markdown reader knows. */
 const callouts = (markdown: string) =>

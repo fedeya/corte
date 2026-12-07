@@ -2,12 +2,15 @@ import * as Effect from "effect/Effect"
 import * as FileSystem from "effect/FileSystem"
 import * as Path from "effect/Path"
 import * as Predicate from "effect/Predicate"
+import * as Result from "effect/Result"
 import * as Schema from "effect/Schema"
 import * as Stream from "effect/Stream"
 import * as ChildProcess from "effect/process/ChildProcess"
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner"
 import { FfmpegUnavailableError } from "./internal/ffmpeg.ts"
 import {
+  InvalidSurfacesError,
+  InvalidTangentsError,
   MeshUnreadableError,
   SpaceError,
   TextureDecodeError,
@@ -17,6 +20,7 @@ import {
 import { load } from "./internal/mesh-files.ts"
 import * as Gpu from "./internal/space-gpu.ts"
 import * as M from "./internal/space-math.ts"
+import { materialOver, type Run, runsOf, surfaceOf } from "./internal/space-surfaces.ts"
 import * as Pixels from "./pixels.ts"
 import { Color } from "./scene.ts"
 
@@ -36,7 +40,10 @@ export interface Mesh {
   readonly positions: Float32Array
   readonly normals: Float32Array
   readonly triangles: Uint32Array
-  /** Colors of its own, three numbers from 0 to 1 a vertex, which a thing's `color` tints. */
+  /**
+   * Colors of its own, three numbers from 0 to 1 a vertex, which a thing's `color` tints: linear
+   * light, as glTF's are, so 0.5 is half the light, not a color named `#808080`, which is 0.22.
+   */
   readonly colors?: Float32Array
   /**
    * Texture coordinates, two numbers a vertex: `u` across a texture from its left edge, `v` down
@@ -45,10 +52,26 @@ export interface Mesh {
    */
   readonly uvs?: Float32Array
   /**
+   * Tangents, four numbers a vertex, as glTF's `TANGENT` holds them: the direction its texture's
+   * `u` grows along the surface, and 1 or -1, the side `v` grows to, crossed from the normal to
+   * the tangent. A normal map tilts the surface's light by them. Read from glTF files that hold
+   * them; without them, Space makes them from the texture coordinates as MikkTSpace does, the
+   * tangents Blender and other bakers make normal maps against, so a mesh needs them only when
+   * its normal map was baked against others.
+   */
+  readonly tangents?: Float32Array
+  /**
    * Draws both sides of every triangle: for meshes made elsewhere, whose triangles may face
    * either way or leave holes to look through. Imported meshes are, and so are planes.
    */
   readonly doubleSided?: boolean
+  /**
+   * What its triangles are made of, run by run: the first surface is its first `triangles`
+   * triangles, the next the ones after them, and so on; triangles past the last surface have
+   * nothing of their own. A glTF file's are read from its materials, a car's lacquered body apart
+   * from its rubber tires, and `combine` keeps each part's.
+   */
+  readonly surfaces?: ReadonlyArray<Surface>
   /** A skeleton its vertices follow, as a model's character walks: read from glTF files. */
   readonly skin?: Skin
   /**
@@ -61,6 +84,36 @@ export interface Mesh {
    * fits a skinned mesh without moving the vertices its skeleton expects.
    */
   readonly placed?: ReadonlyArray<number>
+}
+
+/**
+ * A run of a mesh's triangles and what they're made of, as a glTF model's parts are: its body,
+ * its tires, its glass. A thing's `material` goes over every surface's, field by field, and its
+ * `materials` over the surfaces of one `name`.
+ *
+ * @category meshes
+ */
+export interface Surface {
+  /** How many triangles it takes, after the ones the surfaces before it took. */
+  readonly triangles: number
+  /** What its file calls what it's made of, as `materials` names it: `"Tires"`, `"Paint"`. */
+  readonly name?: string
+  readonly material?: Material
+  /**
+   * Its roughness and metalness pixel by pixel, as a glTF material's metallic-roughness texture
+   * holds them: a picture encoded as a PNG or a JPEG, painted by the mesh's texture coordinates,
+   * whose green is the roughness and blue the metalness, times the material's own when it says
+   * them. Rust on a bumper, worn paint. A thing whose `material` or `materials` say a roughness or
+   * a metalness sets that one all over, and the picture's goes unread.
+   */
+  readonly finish?: Uint8Array
+  /**
+   * Its normal map, as a glTF material's `normalTexture` holds it: a picture encoded as a PNG or a
+   * JPEG, laid by the mesh's texture coordinates, whose every pixel is a direction that tilts the
+   * surface's light there, as `Thing.normalMap` says. Its material's `normalScale` says how much;
+   * a thing with a `normalMap` of its own lays that one instead.
+   */
+  readonly normalMap?: Uint8Array
 }
 
 /**
@@ -123,7 +176,9 @@ export interface Skin {
   readonly clips: Readonly<Record<string, Clip>>
 }
 
+const plus = (a: Vec3, b: Vec3): Vec3 => [a[0] + b[0], a[1] + b[1], a[2] + b[2]]
 const subtract = (a: Vec3, b: Vec3): Vec3 => [a[0] - b[0], a[1] - b[1], a[2] - b[2]]
+const times = (a: Vec3, factor: number): Vec3 => [a[0] * factor, a[1] * factor, a[2] * factor]
 const cross = (a: Vec3, b: Vec3): Vec3 => [
   a[1] * b[2] - a[2] * b[1],
   a[2] * b[0] - a[0] * b[2],
@@ -506,6 +561,387 @@ export const extrude = ({
   return mesh.build()
 }
 
+// Meshes swept along a path: a shape carried through points in 3D, turned from each point to the
+// next by parallel transport, the least turn that keeps it square to the path, so it neither
+// twists nor flips where the path bends.
+
+/**
+ * How a swept mesh's path ends. `closed` joins its last point to its first, a loop with no ends:
+ * a ring, a track that comes round. Otherwise each end is capped flat, unless `caps` is false and
+ * it's left open to see into; an end made 0 wide comes to a point instead.
+ *
+ * @category models
+ */
+export type Ends =
+  | { readonly closed: true; readonly caps?: never }
+  | { readonly closed?: false; readonly caps?: boolean }
+
+/** `vector`, square to the unit `axis`, turned `angle` radians round it. */
+const turn = (vector: Vec3, axis: Vec3, angle: number): Vec3 =>
+  plus(times(vector, Math.cos(angle)), times(cross(axis, vector), Math.sin(angle)))
+
+/** A width along a path: one for all of it, or one for each fraction of its length, 0 to 1. */
+const widthsOf =
+  (width: number | ((along: number) => number)) =>
+  (along: number): number =>
+    typeof width === "number" ? width : width(along)
+
+/**
+ * `profile` with each corner that turns more than 30° repeated, so it stays sharp; a corner already
+ * repeated stays as it is.
+ */
+const creased = (profile: ReadonlyArray<readonly [number, number]>) => {
+  const sides = profile.length
+  const same = (a: readonly [number, number], b: readonly [number, number]) => a[0] === b[0] && a[1] === b[1]
+  const at = (index: number) => profile[((index % sides) + sides) % sides] ?? [0, 0]
+  // The nearest point that isn't `index`'s own, looking one way round.
+  const apart = (index: number, step: 1 | -1) => {
+    for (let offset = 1; offset < sides; offset++) {
+      const other = at(index + step * offset)
+      if (!same(other, at(index))) return other
+    }
+    return at(index)
+  }
+  return profile.flatMap((point, index) => {
+    if (same(at(index - 1), point) || same(at(index + 1), point)) return [point]
+    const [before, after] = [apart(index, -1), apart(index, 1)]
+    const into = [point[0] - before[0], point[1] - before[1]] as const
+    const out = [after[0] - point[0], after[1] - point[1]] as const
+    const cosine = (into[0] * out[0] + into[1] * out[1]) / (Math.hypot(...into) * Math.hypot(...out))
+    return cosine < Math.cos(Math.PI / 6) ? [point, point] : [point]
+  })
+}
+
+const still: Vec3 = [0, 0, 0]
+const ahead: Vec3 = [0, 0, 1]
+
+/** A unit direction square to the unit `direction`: the world's up made square to it, or +z. */
+const squareTo = (direction: Vec3): Vec3 => {
+  const [square = ahead] = ([[0, 1, 0], ahead] as const).flatMap((hint) => {
+    const rest = subtract(hint, times(direction, dot(hint, direction)))
+    return Math.hypot(...rest) > 1e-6 ? [rest] : []
+  })
+  return normalize(square)
+}
+
+/** `vector` reflected in the plane square to `across`. */
+const reflect = (vector: Vec3, across: Vec3) =>
+  subtract(vector, times(across, (2 * dot(across, vector)) / dot(across, across)))
+
+/**
+ * `profile` swept along `points`, sized by `widths`. The profile runs clockwise seen with the path
+ * coming toward you, x to its right and y up: the way a texture's u runs round it seen from
+ * outside, so the texture shows the right way round, with v along the path from its start.
+ */
+const sweepAlong = (
+  profile: ReadonlyArray<readonly [number, number]>,
+  options: {
+    readonly points: ReadonlyArray<Vec3>
+    readonly widths: (along: number) => number
+    readonly up: Vec3 | undefined
+    readonly repeat: readonly [number, number]
+    readonly ends: Ends
+  },
+): Mesh => {
+  const mesh = builder()
+  const loop = options.ends.closed === true
+  // The path, less any point that repeats the one before; a loop's last point needn't repeat its
+  // first.
+  const path: Array<Vec3> = []
+  const apart = (a: Vec3, b: Vec3) => Math.hypot(...subtract(a, b)) > 1e-9
+  for (const point of options.points) {
+    const previous = path.at(-1)
+    if (previous === undefined || apart(point, previous)) path.push(point)
+  }
+  const [first, last] = [path[0], path.at(-1)]
+  if (loop && path.length > 1 && first !== undefined && last !== undefined && !apart(first, last)) {
+    path.pop()
+  }
+  // A loop of two points has no way round: it's a straight piece, capped.
+  const closed = loop && path.length > 2
+  const capped = loop ? !closed : (options.ends.caps ?? true)
+  const count = path.length
+  const sides = profile.length
+  if (count < 2 || sides < 3) return mesh.build()
+  const pointAt = (index: number): Vec3 => path[index % count] ?? still
+
+  // Where the path goes from each point to the next, and how far it has come at each point.
+  const spans = closed ? count : count - 1
+  const directions = Array.from({ length: spans }, (_, index) =>
+    normalize(subtract(pointAt(index + 1), pointAt(index))),
+  )
+  const along = [0]
+  for (let index = 0; index < spans; index++) {
+    along.push((along[index] ?? 0) + Math.hypot(...subtract(pointAt(index + 1), pointAt(index))))
+  }
+  const total = along[spans] ?? 1
+  // Each point's width, from how far along the path it is.
+  const widthAt = (index: number) => Math.max(0, options.widths((along[index % count] ?? 0) / total))
+  const widths = path.map((_, index) => widthAt(index))
+
+  // At each point the way on, halfway between the way in and the way out. Where the path bends
+  // the ring there is stretched across the bend, as a miter is, so the tube keeps its width round
+  // a corner: up to twice, a turn of 120°. Where it turns straight back, the way on is square to
+  // it, as it is a hair short of that, so the ring folds the tube back rather than turning it
+  // inside out.
+  const joints = path.map((_, index) => {
+    const before = closed || index > 0 ? directions[(index + spans - 1) % spans] : undefined
+    const after = closed || index < count - 1 ? directions[index % spans] : undefined
+    const into = before ?? after ?? ahead
+    const out = after ?? into
+    const sum = plus(into, out)
+    const tangent = Math.hypot(...sum) > 1e-6 ? normalize(sum) : squareTo(into)
+    return { tangent, bend: normalize(subtract(out, into)), stretch: 1 / Math.max(0.5, dot(tangent, out)) }
+  })
+  const tangentAt = (index: number): Vec3 => joints[index % count]?.tangent ?? ahead
+
+  // The frame's top at the start: `up`, or +y, or +z where the path starts along it, made square
+  // to the path; then carried point to point by two reflections (Wang, Jüttler, Zheng and Liu's
+  // rotation-minimizing frames), which turn it no more than the path turns.
+  const start = tangentAt(0)
+  const hints: ReadonlyArray<Vec3> = [...(options.up === undefined ? [] : [normalize(options.up)]), [0, 1, 0], ahead]
+  const square = hints
+    .map((hint) => subtract(hint, times(start, dot(hint, start))))
+    .find((hint) => Math.hypot(...hint) > 1e-6)
+  const carried: Array<Vec3> = [normalize(square ?? [0, 1, 0])]
+  for (let index = 0; index < spans; index++) {
+    const [up = start, tangent, next] = [carried[index], tangentAt(index), tangentAt(index + 1)]
+    const step = subtract(pointAt(index + 1), pointAt(index))
+    const rest = subtract(next, reflect(tangent, step))
+    const moved = dot(rest, rest) > 1e-12 ? reflect(reflect(up, step), rest) : reflect(up, step)
+    carried.push(normalize(subtract(moved, times(next, dot(moved, next)))))
+  }
+  // Round a loop the frame comes back turned by however much the path twists; that turn is undone
+  // a little at a time along the way, so the ends meet.
+  const [home = start, back = home] = [carried[0], carried[count]]
+  const twist = closed ? Math.atan2(dot(cross(home, back), start), dot(home, back)) : 0
+  const ups = carried.map((up, index) => turn(up, tangentAt(index), (-twist * (along[index] ?? 0)) / total))
+
+  // Each ring's frame: its top, its right, square to the top and the way on, and its joint.
+  const frameAt = (ring: number) => {
+    const up = ups[ring % count] ?? start
+    return { up, right: cross(up, tangentAt(ring)), joint: joints[ring % count] }
+  }
+
+  // u round the profile by its length, v along the path by its length.
+  const lengths = profile.map(([x, y], index) => {
+    const [nx = x, ny = y] = profile[(index + 1) % sides] ?? []
+    return Math.hypot(nx - x, ny - y)
+  })
+  const perimeter = lengths.reduce((sum, length) => sum + length, 0) || 1
+  const round = [0]
+  for (let index = 0; index < sides; index++) round.push((round[index] ?? 0) + (lengths[index] ?? 0))
+  const [across, down] = options.repeat
+
+  // A ring of the profile at each point, and one more to close a loop, each with a copy of its
+  // first vertex at its end: the seam, where the texture's edges meet.
+  const rings = closed ? count + 1 : count
+  const grid = Array.from({ length: rings }, (_, ring) => {
+    const { up, right, joint } = frameAt(ring)
+    const [bend, stretch] = [joint?.bend ?? still, joint?.stretch ?? 1]
+    const width = widths[ring % count] ?? 0
+    return Array.from({ length: sides + 1 }, (_, side) => {
+      const [x = 0, y = 0] = profile[side % sides] ?? []
+      const offset = plus(times(right, x), times(up, y))
+      const mitered = plus(offset, times(bend, (stretch - 1) * dot(offset, bend)))
+      const uv = [((round[side] ?? 0) / perimeter) * across, ((along[ring] ?? 0) / total) * down] as const
+      return mesh.vertex(plus(pointAt(ring), times(mitered, width)), still, uv)
+    })
+  })
+
+  // Each quad adds the cross of its diagonals to its four corners, so a vertex weighs the quads
+  // round it alike and a straight tube's normals point straight out. A quad of no size, where a
+  // profile point repeats, adds nothing and draws nothing: that's a sharp edge.
+  const normals = mesh.normals
+  const normalAt = (index: number): Vec3 => [
+    normals[index * 3] ?? 0,
+    normals[index * 3 + 1] ?? 0,
+    normals[index * 3 + 2] ?? 0,
+  ]
+  const setNormal = (index: number, normal: Vec3) => normals.splice(index * 3, 3, ...normal)
+  const face = (a: number, b: number, c: number) => {
+    const [ab, ac] = [subtract(mesh.point(b), mesh.point(a)), subtract(mesh.point(c), mesh.point(a))]
+    if (Math.hypot(...cross(ab, ac)) > 1e-9 * Math.hypot(...ab) * Math.hypot(...ac)) mesh.triangle(a, b, c)
+  }
+  for (let ring = 0; ring + 1 < rings; ring++) {
+    for (let side = 0; side < sides; side++) {
+      const [a = 0, b = 0, c = 0, d = 0] = [
+        grid[ring]?.[side],
+        grid[ring]?.[side + 1],
+        grid[ring + 1]?.[side + 1],
+        grid[ring + 1]?.[side],
+      ]
+      const normal = cross(subtract(mesh.point(d), mesh.point(b)), subtract(mesh.point(c), mesh.point(a)))
+      for (const corner of [a, b, c, d]) setNormal(corner, plus(normalAt(corner), normal))
+      face(a, d, c)
+      face(a, c, b)
+    }
+  }
+  // Copies on a seam share their sums, so it doesn't show.
+  const share = (one: number, other: number) => {
+    const sum = plus(normalAt(one), normalAt(other))
+    setNormal(one, sum)
+    setNormal(other, sum)
+  }
+  for (const ring of grid) share(ring[0] ?? 0, ring[sides] ?? 0)
+  if (closed) for (let side = 0; side <= sides; side++) share(grid[0]?.[side] ?? 0, grid[count]?.[side] ?? 0)
+  // A vertex no quad of any size touches, as where the path is 0 wide twice running, faces the
+  // way its profile does there.
+  const facing = profile.map(([x, y], index) => {
+    const [px = x, py = y] = profile[(index + sides - 1) % sides] ?? []
+    const [nx = x, ny = y] = profile[(index + 1) % sides] ?? []
+    const length = Math.hypot(nx - px, ny - py)
+    return length > 0 ? ([(py - ny) / length, (nx - px) / length] as const) : ([0, 1] as const)
+  })
+  grid.forEach((vertices, ring) => {
+    const { up, right } = frameAt(ring)
+    vertices.forEach((vertex, side) => {
+      const [x = 0, y = 1] = facing[side % sides] ?? []
+      const normal = normalize(normalAt(vertex))
+      setNormal(vertex, dot(normal, normal) > 0.5 ? normal : plus(times(right, x), times(up, y)))
+    })
+  })
+
+  // Caps: the profile at each end, less its repeats, filled flat and facing on along the path,
+  // each showing the texture once, upright and the right way round seen from outside.
+  const corners = profile.flatMap(([x, y], index) => {
+    const [px, py] = profile[(index + sides - 1) % sides] ?? []
+    return px === x && py === y ? [] : [index]
+  })
+  // Counterclockwise, as triangulate takes a polygon.
+  const outline = [...corners].reverse()
+  // Only an end that's capped and has some width: a loop, an open end or a point needs none.
+  const caps = [
+    { ring: 0, outward: times(start, -1), mirrored: true },
+    { ring: count - 1, outward: tangentAt(count - 1), mirrored: false },
+  ].filter(({ ring }) => capped && corners.length >= 3 && (widths[ring] ?? 0) > 0)
+  const pieces = caps.length > 0 ? triangulate(outline.map((side) => profile[side] ?? [0, 0])) : []
+  const [left, right, bottom, top] = profile.reduce(
+    ([l, r, b, t], [x, y]) => [Math.min(l, x), Math.max(r, x), Math.min(b, y), Math.max(t, y)] as const,
+    [Infinity, -Infinity, Infinity, -Infinity] as const,
+  )
+  const [wide, tall] = [right - left || 1, top - bottom || 1]
+  for (const { ring, outward, mirrored } of caps) {
+    const cap = outline.map((side) => {
+      const [x = 0, y = 0] = profile[side] ?? []
+      const u = mirrored ? (right - x) / wide : (x - left) / wide
+      return mesh.vertex(mesh.point(grid[ring]?.[side] ?? 0), outward, [u, (top - y) / tall])
+    })
+    for (const [a, b, c] of pieces) mesh.triangle(cap[a] ?? 0, cap[b] ?? 0, cap[c] ?? 0, outward)
+  }
+  // An open end shows the inside, so both sides of its walls are drawn.
+  return { ...mesh.build(), ...(!closed && !capped ? { doubleSided: true } : {}) }
+}
+
+/** The polygon `shape`, clockwise as `sweepAlong` takes it, from the same first point. */
+const clockwise = (shape: ReadonlyArray<readonly [number, number]>) => {
+  const signed = shape.reduce((sum, [x, y], index) => {
+    const [nx = x, ny = y] = shape[(index + 1) % shape.length] ?? []
+    return sum + x * ny - nx * y
+  }, 0)
+  return signed > 0 ? [...shape.slice(0, 1), ...shape.slice(1).reverse()] : shape
+}
+
+/**
+ * A tube through `points`: a circle of `radius` swept along them in `segments` steps round,
+ * smooth all along. It sits where its points are, not centered on its origin. It's carried from
+ * point to point by parallel transport, so it neither twists nor flips where the path bends, and
+ * keeps its width round a corner of up to 120°; sharper, it narrows, and turned straight back it
+ * folds. `radius` is one for all of it, or a function of how far along it is, 0 at its first
+ * point to 1 at its last by length, so a taper holds however many points the path has. `up` is
+ * where its top faces at the start, +y by default. Cables, rope, rails, a party horn, a long
+ * neck; `closed`, a ring or a loop of track. A texture wraps round it once, its middle along the
+ * top and its seam beneath, and runs its length once from its top at the start, or `repeat`
+ * times round and along: stripes on a scarf, ties under a rail. A smooth curve takes many points:
+ * three make an elbow.
+ *
+ * ```ts
+ * import { Space } from "corte"
+ *
+ * // Three turns of a spring, 60 points a turn.
+ * export const spring = Space.tube({
+ *   points: Array.from({ length: 181 }, (_, i) => {
+ *     const angle = (i / 60) * Math.PI * 2
+ *     return [Math.cos(angle), i / 120, Math.sin(angle)] as const
+ *   }),
+ *   radius: 0.05,
+ * })
+ *
+ * // A party horn: wide at its mouth, to a point at its end.
+ * export const horn = Space.tube({
+ *   points: Array.from({ length: 41 }, (_, i) => [i / 20, Math.sin(i / 8) * 0.3, 0] as const),
+ *   radius: (along) => 0.3 * (1 - along),
+ * })
+ * ```
+ *
+ * @category meshes
+ */
+export const tube = ({
+  points,
+  radius = 0.1,
+  segments = 32,
+  up,
+  repeat = [1, 1],
+  ...ends
+}: {
+  readonly points: ReadonlyArray<Vec3>
+  /** One radius for all of it, or one for how far along it is, 0 to 1 by length: 0.1 by default. */
+  readonly radius?: number | ((along: number) => number)
+  /** How many steps round: 32 by default. */
+  readonly segments?: number
+  /** Where its top faces where it starts: +y, or +z where it starts upright. */
+  readonly up?: Vec3
+  /** How many times its texture shows round it and along it. */
+  readonly repeat?: readonly [number, number]
+} & Ends): Mesh => {
+  const sides = Math.max(3, Math.round(segments))
+  // Clockwise from the bottom, so the texture's middle runs along the top.
+  const circle = Array.from({ length: sides }, (_, side) => {
+    const angle = -Math.PI / 2 - (side / sides) * Math.PI * 2
+    return [Math.cos(angle), Math.sin(angle)] as const
+  })
+  return sweepAlong(circle, { points, widths: widthsOf(radius), up, repeat, ends })
+}
+
+/**
+ * A shape swept along `points`, as a tube sweeps a circle: `shape` is a simple polygon of `[x, y]`
+ * points, x to the right of the path and y up, seen with the path coming toward you, made
+ * `scale` times its size, or a function of how far along it is, 0 to 1 by length. A corner of the
+ * shape that turns more than 30° stays sharp, as `extrude`'s do, and gentler ones shade smooth, so
+ * an I-section has crisp edges and a many-sided round shape stays round; repeat a point to make
+ * any corner sharp. Rails with an I-section, a beam, a moulding, a ribbon of candy. Carried and
+ * capped as a tube is; a texture runs round it from its first point.
+ *
+ * ```ts
+ * import { Space } from "corte"
+ *
+ * // A rail with an I-section along a gentle curve.
+ * export const rail = Space.sweep({
+ *   points: Array.from({ length: 41 }, (_, i) => [i / 4, 0, Math.sin(i / 10)] as const),
+ *   shape: [[-0.1, -0.1], [0.1, -0.1], [0.1, -0.07], [0.02, -0.07], [0.02, 0.07], [0.1, 0.07], [0.1, 0.1], [-0.1, 0.1], [-0.1, 0.07], [-0.02, 0.07], [-0.02, -0.07], [-0.1, -0.07]],
+ * })
+ * ```
+ *
+ * @category meshes
+ */
+export const sweep = ({
+  points,
+  shape,
+  scale = 1,
+  up,
+  repeat = [1, 1],
+  ...ends
+}: {
+  readonly points: ReadonlyArray<Vec3>
+  readonly shape: ReadonlyArray<readonly [number, number]>
+  /** One scale for all of it, or one for how far along it is, 0 to 1 by length: 1 by default. */
+  readonly scale?: number | ((along: number) => number)
+  /** Where the shape's +y faces where it starts: +y, or +z where it starts upright. */
+  readonly up?: Vec3
+  /** How many times its texture shows round it and along it. */
+  readonly repeat?: readonly [number, number]
+} & Ends): Mesh => sweepAlong(creased(clockwise(shape)), { points, widths: widthsOf(scale), up, repeat, ends })
+
 /**
  * A part of a combined mesh: a mesh placed, turned, sized and colored as a thing is.
  *
@@ -514,17 +950,27 @@ export const extrude = ({
 export interface Part {
   readonly mesh: Mesh
   readonly position?: Vec3
-  /** Turns in degrees around x, then y, then z. */
+  /** Turns in degrees round x, then y, then z, as a thing's `rotation` turns. */
   readonly rotation?: Vec3
   readonly scale?: number | Vec3
   /** Its color, which its own colors are tinted by: white by default. */
   readonly color?: string
+  /** What it's made of, over what its mesh's surfaces are made of, field by field. */
+  readonly material?: Material
+  /**
+   * The name of every surface it brings, over the names they had, as a thing's `materials` reach
+   * it: `"Tires"`. However its mesh changes, the name stays on its triangles.
+   */
+  readonly name?: string
 }
 
 /**
- * Meshes put together into one, each part placed and colored: a character built from boxes, a
- * tree from a trunk and a crown. One mesh draws as one thing, so a crowd of a thousand built from
- * one costs a thousand things, not a thousand times its parts. Texture coordinates come along.
+ * Meshes put together into one, each part placed, colored and made of its own material: a
+ * character built from boxes, a tree from a trunk and a crown, a car's lacquered body on rubber
+ * wheels. One mesh draws as one thing, so a crowd of a thousand built from one costs a thousand
+ * things, not a thousand times its parts, though a part of its own material is drawn apart.
+ * Texture coordinates and its meshes' surfaces come along, normal maps included, and tangents
+ * when every part has its own.
  *
  * @category meshes
  */
@@ -533,14 +979,34 @@ export const combine = (parts: ReadonlyArray<Part>): Mesh => {
   const normals: Array<number> = []
   const colors: Array<number> = []
   const uvs: Array<number> = []
+  const tangents: Array<number> = []
   const triangles: Array<number> = []
+  const surfaces: Array<Surface> = []
   let doubleSided = false
+  // Tangents come along when every part has its own; otherwise they're made for the whole.
+  const ownTangents = parts.length > 0 && parts.every(({ mesh }) => mesh.tangents !== undefined)
   for (const part of parts) {
+    // Its mesh's surfaces, each under the part's own material; surfaces that don't fit their mesh,
+    // which drawing it would refuse, count as none, so nothing moves onto another part.
+    const runs = runsOf(part.mesh)
+    const own: ReadonlyArray<Run> = Result.isSuccess(runs)
+      ? runs.success
+      : [{ from: 0, to: part.mesh.triangles.length / 3 }]
+    for (const { material: inner, ...run } of own) {
+      const material = materialOver(part.material, inner)
+      surfaces.push(
+        surfaceOf({
+          ...run,
+          ...(part.name === undefined ? {} : { name: part.name }),
+          ...(material === undefined ? {} : { material }),
+        }),
+      )
+    }
     const matrix = M.affine(part)
     const { normal, mirrored } = M.normalsOf(matrix)
     const m = (index: number) => matrix[index] ?? 0
     const k = (index: number) => normal[index] ?? 0
-    const tint = M.channels(part.color ?? "#FFFFFF")
+    const tint = M.linear(part.color ?? "#FFFFFF")
     const { mesh } = part
     const base = positions.length / 3
     for (let index = 0; index < mesh.positions.length; index += 3) {
@@ -563,6 +1029,18 @@ export const combine = (parts: ReadonlyArray<Part>): Mesh => {
       }
       const vertex = index / 3
       uvs.push(mesh.uvs?.[vertex * 2] ?? 0, mesh.uvs?.[vertex * 2 + 1] ?? 0)
+      if (ownTangents) {
+        // A tangent lies along the surface, so it turns as its points do; mirrored, `v` goes the other way.
+        const t = (k: number) => mesh.tangents?.[vertex * 4 + k] ?? 0
+        tangents.push(
+          ...normalize([
+            m(0) * t(0) + m(1) * t(1) + m(2) * t(2),
+            m(4) * t(0) + m(5) * t(1) + m(6) * t(2),
+            m(8) * t(0) + m(9) * t(1) + m(10) * t(2),
+          ]),
+          mirrored ? -t(3) : t(3),
+        )
+      }
     }
     for (let index = 0; index + 2 < mesh.triangles.length; index += 3) {
       const [a, b, c] = [
@@ -581,8 +1059,10 @@ export const combine = (parts: ReadonlyArray<Part>): Mesh => {
     normals: Float32Array.from(normals),
     colors: Float32Array.from(colors),
     uvs: Float32Array.from(uvs),
+    ...(ownTangents ? { tangents: Float32Array.from(tangents) } : {}),
     triangles: Uint32Array.from(triangles),
     ...(doubleSided ? { doubleSided } : {}),
+    ...(surfaces.some((surface) => Object.keys(surface).length > 1) ? { surfaces } : {}),
   }
 }
 
@@ -591,6 +1071,8 @@ export const combine = (parts: ReadonlyArray<Part>): Mesh => {
 export {
   InvalidGltfError,
   InvalidObjError,
+  InvalidSurfacesError,
+  InvalidTangentsError,
   MeshUnreadableError,
   SpaceError,
   TextureDecodeError,
@@ -601,6 +1083,38 @@ export {
 export { FfmpegUnavailableError } from "./internal/ffmpeg.ts"
 
 const spaceError = (reason: SpaceError["reason"]) => new SpaceError({ reason })
+
+/** What's wrong with a mesh's surfaces, if anything: their count, or a material that isn't one. */
+const surfacesIssue = (mesh: Mesh): string | undefined => {
+  const runs = runsOf(mesh)
+  if (Result.isFailure(runs)) return runs.failure
+  for (const [index, { material }] of (mesh.surfaces ?? []).entries()) {
+    if (material === undefined) continue
+    const decoded = Schema.decodeResult(Material)(material)
+    if (Result.isFailure(decoded)) return `Surface ${index}'s material is wrong: ${decoded.failure.message}`
+  }
+  return undefined
+}
+
+/**
+ * What's wrong with a mesh's tangents, if anything: four numbers a vertex, a direction and a side
+ * of 1 or -1.
+ */
+const tangentsIssue = ({ tangents, positions, normals }: Mesh): string | undefined => {
+  if (tangents === undefined) return undefined
+  const vertices = positions.length / 3
+  if (tangents.length !== vertices * 4) {
+    return `Its tangents are ${tangents.length} numbers; its ${vertices} vertices need four each, x, y, z and a side of 1 or -1`
+  }
+  for (let vertex = 0; vertex < vertices; vertex++) {
+    const t = (k: number) => tangents[vertex * 4 + k] ?? 0
+    const n = (k: number) => normals[vertex * 3 + k] ?? 0
+    if (!M.laysBy([t(0), t(1), t(2), t(3)], [n(0), n(1), n(2)])) {
+      return `Vertex ${vertex}'s tangent is [${[0, 1, 2, 3].map(t).join(", ")}]: it needs a direction along the surface, the way its texture's u grows, not along its normal, and a side of 1 or -1. Leave tangents out to have them made`
+    }
+  }
+  return undefined
+}
 
 /**
  * A mesh in a file, read when its source gets ready: OBJ, glTF or GLB, by its extension.
@@ -862,7 +1376,10 @@ export type Camera = typeof Camera.Type
 export const Light = Schema.Struct({
   /** Where the light comes from, as a direction from the world toward it. */
   direction: Vector,
-  /** The share of light every surface gets whichever way it faces: 0.3 by default. */
+  /**
+   * The share of light every surface gets whichever way it faces: 0.07 by default. It's light, so
+   * a shadow on white shows brighter than its number: 0.07 as `#4B4B4B`, 0.2 as `#7C7C7C`.
+   */
   ambient: Schema.optionalKey(Share),
   /** The sunlight's color: white by default. */
   color: Schema.optionalKey(Color),
@@ -880,23 +1397,61 @@ export type Light = typeof Light.Type
 
 const placed = {
   position: Schema.optionalKey(Vector),
-  /** Turns in degrees around x, then y, then z. */
+  /**
+   * Turns in degrees: first round x, then round y, then round z, each round the axes of the world
+   * or of the group it's in, not its own turned ones. A positive turn is counterclockwise seen
+   * from the axis's positive end, by the right hand: round x it carries +y toward +z, nodding a
+   * thing's front down; round y +z toward +x, turning its front to the right of a camera on +z;
+   * round z +x toward +y. Space is right-handed with +y up, and a mesh's front is its +z, so a
+   * camera on +z looking at the origin sees things face it, +x to its right. `Space.along` and
+   * `Space.between` work these out from directions and points. With a `target`, it turns it in
+   * its own axes before it's faced there: `[90, 0, 0]` makes its +y the side that faces.
+   */
   rotation: Schema.optionalKey(Vector),
   /** One factor for every axis, or one each. */
   scale: Schema.optionalKey(Schema.Union([Schema.Finite, Vector])),
+  /**
+   * A point of the world, not of its group, that its front, its +z, faces, as a camera's target
+   * is: wherever its group moves and turns it, it looks there. Its `rotation` turns it in its own
+   * axes first, and it keeps its group's size. A head that follows a fly, an arrow at its mark, a
+   * car's nose along its track.
+   */
+  target: Schema.optionalKey(Vector),
+  /**
+   * With a `target`, which way its top, its +y, leans, as a direction of the world: +y by
+   * default. Turn it to roll the thing round the way it faces: a car banking into a turn. Where it
+   * lies along the way it faces, the thing turns the least it can from facing +z: facing straight
+   * up, it lies on its back, its top to -z; straight down, on its face, its top to +z.
+   */
+  up: Schema.optionalKey(Vector),
 }
 
 /**
- * What a thing is made of. Without a material it's matte, as chalk or clay; with one it shines,
- * and reflects the sky around it, sharp when smooth and soft when rough.
+ * What a thing is made of. Without one, it's matte, as chalk or clay, unless its mesh's surfaces
+ * say otherwise, as a glTF model's do. Given `roughness` or `metalness`, or below full `opacity`,
+ * it shines, and reflects the sky around it, sharp when smooth and soft when rough; without them
+ * it stays matte under its glow, toon bands or coat.
  *
  * @category worlds
  */
 export const Material = Schema.Struct({
-  /** How rough its surface is, from 0, a mirror, to 1, chalk: 0.5 by default. */
+  /**
+   * How rough its surface is, from 0, a mirror, to 1, chalk. Once it shines, 0.5 by default.
+   */
   roughness: Schema.optionalKey(Share),
   /** How much of a metal it is, from 0 to 1: metal reflects in its own color. 0 by default. */
   metalness: Schema.optionalKey(Share),
+  /**
+   * A clear coat over it, as lacquer on a car's paint, varnish on wood or the gloss on a phone:
+   * a smooth glint and a sharp reflection of the sky on top of whatever is under it, stronger at
+   * a glancing angle, where it hides more of what's under it, its glow included. `roughness` is
+   * the coat's own, 0.03 by default as in Blender; `strength`, from 0 to 1, how much coat there
+   * is, 1 by default, and 0 as if there were none. Under a coat, a rough or matte surface still
+   * looks rough or matte. An `unlit` thing has no coat.
+   */
+  coat: Schema.optionalKey(
+    Schema.Struct({ roughness: Schema.optionalKey(Share), strength: Schema.optionalKey(Share) }),
+  ),
   /** How much it glows in its own color, lit or not: 0 by default. Above 1 it blooms, with `bloom`. */
   emission: Schema.optionalKey(NonNegative),
   /**
@@ -912,11 +1467,53 @@ export const Material = Schema.Struct({
    * scene, a sign, a sprite, a backdrop. `emission` still makes it glow on top.
    */
   unlit: Schema.optionalKey(Schema.Boolean),
+  /**
+   * How much its normal map tilts its light, as a glTF normal map's `scale` and Blender's Normal
+   * Map strength say: 1 by default, as the map was made; 0 flat, as if it had none; 2 twice as
+   * deep. Below 0 it turns ridges into grooves. A glTF model's surfaces say their own, which this
+   * goes over: `materials: { Visor: { normalScale: 0 } }` smooths a helmet's scratched visor. A
+   * thing's own `normalMap` is as deep as the thing says, not as the file said for its own maps.
+   */
+  normalScale: Schema.optionalKey(Schema.Finite),
 })
 export type Material = typeof Material.Type
 
 /**
  * One thing in the world: a mesh by name, placed, turned, sized and colored.
+ *
+ * Its mesh is sized by `scale` first, then turned by `rotation`, then moved to `position`. The
+ * turns are degrees round x, then y, then z, each round the axes of the world or its group, and
+ * each counterclockwise seen from the axis's positive end: round x, +y goes toward +z; round y, +z
+ * toward +x; round z, +x toward +y. The world is right-handed, +y up; a mesh's front is its +z and
+ * its top its +y, so a camera on +z looking at the origin sees an unturned thing face it, +x to
+ * the camera's right, and `rotation: [0, 90, 0]` turns it to face +x.
+ *
+ * To face a point, give it a `target`, a point of the world, and it looks there wherever its group
+ * carries it, its top toward `up`; `rotation` then turns it in its own axes first. To animate where
+ * it looks, move the target. `Space.along(direction)` stands +y along a direction, and
+ * `Space.between(a, b, width)` places a rod from `a` to `b`.
+ *
+ * ```ts
+ * import { Space } from "corte"
+ *
+ * // A head on a body that turns as it walks: it follows the fly all the same.
+ * export const walker = (heading: number, fly: Space.Vec3): Space.Group<"body" | "head"> => ({
+ *   rotation: [0, heading, 0],
+ *   things: [
+ *     { mesh: "body", color: "#3C6E71" },
+ *     { mesh: "head", position: [0, 1.6, 0], target: fly, color: "#F2C9A0" },
+ *   ],
+ * })
+ *
+ * // A cone, its tip along +y, pointing its tip at a mark: turned so its +y is its front, then faced.
+ * export const pointer = (base: Space.Vec3, mark: Space.Vec3): Space.Thing<"cone"> => ({
+ *   mesh: "cone",
+ *   position: base,
+ *   rotation: [90, 0, 0],
+ *   target: mark,
+ *   color: "#E8574A",
+ * })
+ * ```
  *
  * @category worlds
  */
@@ -929,9 +1526,34 @@ export const Thing = Schema.Struct({
    * one the source holds, or one of the frame's own, an `h.texture` inside the `h.pixels`.
    */
   texture: Schema.optionalKey(Schema.NonEmptyString),
+  /**
+   * A normal map by name, laid over the mesh by its texture coordinates as `texture` is: one the
+   * source holds in its `normalMaps`, or one of the frame's own, an `h.texture` inside the
+   * `h.pixels`, for relief that moves, as ripples on water. It's the fine relief of a surface, its
+   * weave, grain, scratches or brushing, as light falls on it, without the triangles to make it.
+   * Each pixel is a direction, red across the picture, green up it and blue out of the surface, as
+   * glTF, three.js and Blender's maps hold them: the flat blue of `#8080FF` leaves the surface as
+   * it is. It shades the surface and its reflections, not its outline, its shadows or a clear coat
+   * over it; `material.normalScale` says how much. It goes over the normal maps its mesh's surfaces
+   * hold, as a glTF model's do, on every surface.
+   */
+  normalMap: Schema.optionalKey(Schema.NonEmptyString),
   /** Whether it casts a shadow when the lights cast them: true by default. A floor needn't. */
   shadow: Schema.optionalKey(Schema.Boolean),
+  /**
+   * What it's made of. A mesh whose surfaces say what they're made of, as a glTF model's do, is
+   * drawn as they say; this goes over each of them, field by field: `{ metalness: 1 }` makes the
+   * whole model metal and keeps each surface's roughness and coat.
+   */
   material: Schema.optionalKey(Material),
+  /**
+   * What the surfaces of each name are made of, over what they say and over `material`, field by
+   * field: `{ Tires: { roughness: 1 } }` makes a car's tires rubber and leaves its paint alone.
+   * What `material` says reaches them too unless this says it again: under a coat all over, the
+   * tires' `coat: { strength: 0 }` takes it off. A name its mesh's surfaces don't have fails,
+   * saying which they have. A glTF's names are its materials'; `combine` names a part's.
+   */
+  materials: Schema.optionalKey(Schema.Record(Schema.String, Material)),
   /**
    * For a mesh with a skin: the clip its skeleton plays, by name, and how far into it, in
    * seconds; it loops. Without it the mesh stands as it was bound.
@@ -947,15 +1569,21 @@ export type Thing<Names extends string = string> = Omit<typeof Thing.Type, "mesh
 /**
  * Things placed together: moved, turned and sized as one, each inside it placed relative to it.
  * A character whose arms swing from its shoulders is a group of a body and two arms, each arm a
- * group turned at the shoulder.
+ * group turned at the shoulder. A group faces a `target` as a thing does: a head with its eyes,
+ * following a fly.
  *
  * @category worlds
  */
 export interface Group<Names extends string = string> {
   readonly things: ReadonlyArray<Thing<Names> | Group<Names>>
   readonly position?: Vec3
+  /** Turns in degrees round x, then y, then z, as a thing's `rotation` turns. */
   readonly rotation?: Vec3
   readonly scale?: number | Vec3
+  /** A point of the world its +z faces, as a thing's `target` does. */
+  readonly target?: Vec3
+  /** With a `target`, which way its +y leans, as a thing's `up` does. */
+  readonly up?: Vec3
 }
 
 export const Group: Schema.Codec<Group> = Schema.Struct({
@@ -1050,7 +1678,10 @@ export const World = Schema.Struct({
       ),
     }),
   ),
-  /** What's brighter than `threshold` glows, `radius` pixels round, by `strength`. */
+  /**
+   * What's brighter than `threshold` glows, `radius` pixels round, by `strength`. The threshold is
+   * light, as `ambient` is: 1 is white, and `#808080` is 0.22.
+   */
   bloom: Schema.optionalKey(
     Schema.Struct({
       strength: Schema.optionalKey(NonNegative),
@@ -1074,6 +1705,26 @@ export const World = Schema.Struct({
   rays: Schema.optionalKey(
     Schema.Struct({ strength: Schema.optionalKey(NonNegative), decay: Schema.optionalKey(Share) }),
   ),
+  /**
+   * A curve light goes through on its way to the picture, so light brighter than white rolls off
+   * instead of clipping, as a camera's film does. Without one, every color the world names shows
+   * as it's named, and light past white clips.
+   * - `"agx"`, Blender's: desaturates the brightest light toward white and softens every color on
+   *   the way, for a cinematic look. White shows as `#CACACA` under it, so raise `exposure` to
+   *   bring the picture back up: at 1, white shows as `#E0E0E0`.
+   * - `"neutral"`, Khronos's: keeps hues, for products and brands, rolls white off only a little,
+   *   to `#F0F0F0`, and deepens the darks: `#808080` shows as `#747474`.
+   *
+   * Everything goes through it, the background and `unlit` things too. Draw the world clear over a
+   * layer to keep a background exact under a curve.
+   */
+  tone: Schema.optionalKey(Schema.Literals(["agx", "neutral"])),
+  /**
+   * How much brighter the picture's light is before its `tone`, in stops, as a camera's
+   * exposure: 1 doubles it, -1 halves it, 0 by default, from -16 to 16. Bloom sees the light
+   * before it.
+   */
+  exposure: Schema.optionalKey(Schema.Finite.check(Schema.isBetween({ minimum: -16, maximum: 16 }))),
 })
 /**
  * A world for a source whose meshes are `Names`, as its `with` takes it: `Space.World<"cow">`.
@@ -1085,7 +1736,8 @@ export type World<Names extends string = string> = Omit<typeof World.Type, "thin
 
 /**
  * A world seen at several moments, averaged into one picture: what moves blurs along its path.
- * Its moments draw their edges alike: smooth in all of them, or hard in all.
+ * Its moments draw their edges alike, smooth in all of them or hard in all, and share one `tone`
+ * and `exposure`.
  *
  * @category motion blur
  */
@@ -1094,6 +1746,11 @@ export const Exposures = Schema.Struct({ exposures: Schema.NonEmptyArray(World) 
     ({ exposures }) =>
       new Set(exposures.map((world) => world.antialias ?? true)).size === 1 ||
       "A shutter's worlds must all have the same antialias: its moments are averaged into one picture",
+  ),
+  Schema.makeFilter(
+    ({ exposures }) =>
+      new Set(exposures.map((world) => `${world.tone} ${world.exposure ?? 0}`)).size === 1 ||
+      "A shutter's worlds must all have the same tone and exposure: its moments are averaged into one picture, shown through one curve",
   ),
 )
 /** A world for a source whose meshes are `Names`, seen at several moments. */
@@ -1136,7 +1793,7 @@ export type MeshName<S> =
  *   view: (h) =>
  *     h.pixels
  *       .source(Fan.with(Space.shutter({ samples: 8 }, (offset) => worldAt(h.reads.time.frame + offset))))
- *       .geometry({ x: 0, y: 0, width: 1920, height: 1080 }),
+ *       .geometry({ width: "fill", height: "fill" }),
  * })
  * ```
  *
@@ -1158,9 +1815,13 @@ export const shutter = <Names extends string = string>(
  */
 export interface Placement {
   readonly position?: Vec3
-  /** Turns in degrees around x, then y, then z. */
+  /** Turns in degrees round x, then y, then z, as a thing's `rotation` turns. */
   readonly rotation?: Vec3
   readonly scale?: number | Vec3
+  /** A point of the world it faces, as a thing's `target` is. */
+  readonly target?: Vec3
+  /** With a `target`, which way its top leans, as a thing's `up` does. */
+  readonly up?: Vec3
 }
 
 /**
@@ -1184,13 +1845,85 @@ export interface Placement {
  * @category projection
  */
 export const placement = (placements: ReadonlyArray<Placement>): ((point: Vec3) => Vec3) => {
-  const matrix = placements.reduce<M.Affine>((outer, inner) => M.compose(outer, M.affine(inner)), M.identity)
+  const matrix = placements.reduce<M.Affine>((outer, inner) => M.placeIn(outer, inner), M.identity)
   const m = (index: number) => matrix[index] ?? 0
   return ([x, y, z]) => [
     m(0) * x + m(1) * y + m(2) * z + m(3),
     m(4) * x + m(5) * y + m(6) * z + m(7),
     m(8) * x + m(9) * y + m(10) * z + m(11),
   ]
+}
+
+// Turns from directions, in a group's own axes: what a thing's `rotation` takes to stand along a
+// line or span two points, so nobody guesses at degrees. To face a point, a thing has `target`.
+
+/**
+ * The `rotation` that stands a thing's +y along `direction`, in its group's axes: the axis
+ * `Space.cylinder` and `Space.lathe` are made round, so a rod, a cone, a column or a beam lies
+ * along a line. It tips the thing over the least it can, round a level line, without spinning it
+ * round its own length; straight down, it's half a turn round x. A `direction` of no length leaves
+ * it unturned, and one that isn't a number makes a `rotation` that isn't one, which the world
+ * refuses. To point a thing's +y at a point of the world wherever its group carries it, give it a
+ * `target` and `rotation: [90, 0, 0]`, which turns its +y to its front first.
+ *
+ * ```ts
+ * import { Space } from "corte"
+ *
+ * export const cone = (base: Space.Vec3): Space.Thing<"cone"> => ({
+ *   mesh: "cone",
+ *   position: base,
+ *   rotation: Space.along([1, 1, 0]),
+ *   color: "#E8574A",
+ * })
+ * ```
+ *
+ * @category worlds
+ */
+export const along = (direction: Vec3): Vec3 => {
+  if (!direction.every(Number.isFinite)) return [Number.NaN, Number.NaN, Number.NaN]
+  const y = normalize(direction)
+  if (y[0] === 0 && y[1] === 0 && y[2] === 0) return [0, 0, 0]
+  return M.turnsOf(M.swing([0, 1, 0], y, [1, 0, 0]))
+}
+
+/**
+ * Where a rod that spans two points goes, as `Space.between` places it: a placement with all three
+ * parts, to spread into a thing.
+ *
+ * @category models
+ */
+export interface Span extends Placement {
+  readonly position: Vec3
+  readonly rotation: Vec3
+  readonly scale: Vec3
+}
+
+/**
+ * Where a rod from `a` to `b`, `width` thick, is placed, `a` and `b` in its group's coordinates:
+ * halfway, its +y stood along from `a` to `b` as `Space.along` stands it, and scaled `width` across
+ * and the distance between them along. Spread into a thing whose mesh is centered on its origin
+ * and one unit long and wide, as `Space.cylinder()` and `Space.box()` are, it reaches from one to
+ * the other: rails, struts, bones, the rods of a molecule.
+ *
+ * ```ts
+ * import { Space } from "corte"
+ *
+ * export const rod = (a: Space.Vec3, b: Space.Vec3): Space.Thing<"rod"> => ({
+ *   mesh: "rod",
+ *   ...Space.between(a, b, 0.1),
+ *   color: "#D9DDE3",
+ * })
+ * ```
+ *
+ * @category worlds
+ */
+export const between = (a: Vec3, b: Vec3, width: number): Span => {
+  const span = subtract(b, a)
+  return {
+    position: [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2, (a[2] + b[2]) / 2],
+    rotation: along(span),
+    scale: [width, Math.hypot(span[0], span[1], span[2]), width],
+  }
 }
 
 /**
@@ -1246,7 +1979,7 @@ export const project = (
  *           ],
  *         }),
  *       )
- *       .geometry({ x: 0, y: 0, width: 1920, height: 1080 }),
+ *       .geometry({ width: "fill", height: "fill" }),
  * })
  * ```
  *
@@ -1257,9 +1990,16 @@ export const source = <const Names extends string>(
   {
     meshes,
     textures = {},
+    normalMaps = {},
   }: {
     readonly meshes: Readonly<Record<Names, Mesh | MeshFile | TextShape>>
     readonly textures?: Readonly<Record<string, Texture | ImageFile>>
+    /**
+     * Normal maps, by the name a thing's `normalMap` gives: pictures whose pixels are read as
+     * directions, as they are, where a texture's are colors. Their alpha goes unread: a normal map
+     * makes no holes. Take a map made green up, OpenGL's way, as `_NormalGL` files are.
+     */
+    readonly normalMaps?: Readonly<Record<string, Texture | ImageFile>>
   },
 ): Pixels.Source<World<Names> | Exposures<Names>, Pixels.Gpu> => {
   // Encoded and decoded by shape, so a world that doesn't encode or decode is told what's wrong with
@@ -1290,48 +2030,73 @@ export const source = <const Names extends string>(
             ? yield* load(mesh).pipe(Effect.mapError(failed))
             : yield* shapeText(name, mesh).pipe(Effect.mapError(failed))
       }
-      const pictures: Record<string, Texture> = {}
-      for (const [key, texture] of Object.entries(textures)) {
-        pictures[key] =
-          "kind" in texture
-            ? yield* decodeImage(texture).pipe(
-                Effect.mapError(
-                  (cause) =>
-                    new Pixels.SourceError({
-                      source: name,
-                      reason: new Pixels.PartUnreadableError({ part: key, cause }),
-                    }),
-                ),
-              )
-            : texture
-      }
-      // A mesh's own picture, from its file, decoded as images are.
-      const own: Record<string, Texture> = {}
-      for (const [key, mesh] of Object.entries(loaded)) {
-        if (mesh.image === undefined) continue
-        const bytes = mesh.image
-        own[key] = yield* Effect.scoped(
+      const decodeAll = Effect.fnUntraced(function* (given: Readonly<Record<string, Texture | ImageFile>>) {
+        const decoded: Record<string, Texture> = {}
+        for (const [key, texture] of Object.entries(given)) {
+          decoded[key] =
+            "kind" in texture
+              ? yield* decodeImage(texture).pipe(
+                  Effect.mapError(
+                    (cause) =>
+                      new Pixels.SourceError({
+                        source: name,
+                        reason: new Pixels.PartUnreadableError({ part: key, cause }),
+                      }),
+                  ),
+                )
+              : texture
+        }
+        return decoded
+      })
+      const pictures = yield* decodeAll(textures)
+      const reliefs = yield* decodeAll(normalMaps)
+      // A picture a mesh holds, encoded as its file held it, decoded as images are.
+      const decodeHeld = (part: string, bytes: Uint8Array) =>
+        Effect.scoped(
           Effect.gen(function* () {
             const fs = yield* FileSystem.FileSystem
             const path = yield* Path.Path
             const file = yield* fs.makeTempDirectoryScoped({ prefix: "corte-texture-" }).pipe(
               Effect.map((directory) => path.join(directory, "image")),
               Effect.tap((file) => fs.writeFile(file, bytes)),
-              Effect.mapError((cause) => spaceError(new TextureUnreadableError({ path: `${key}'s texture`, cause }))),
+              Effect.mapError((cause) => spaceError(new TextureUnreadableError({ path: part, cause }))),
             )
             return yield* decodeImage({ kind: "image", path: file })
           }),
         ).pipe(
           Effect.mapError(
             (cause) =>
-              new Pixels.SourceError({
-                source: name,
-                reason: new Pixels.PartUnreadableError({ part: `${key}'s texture`, cause }),
-              }),
+              new Pixels.SourceError({ source: name, reason: new Pixels.PartUnreadableError({ part, cause }) }),
           ),
         )
+      const own: Record<string, Texture> = {}
+      const held = new Map<Uint8Array, Texture>()
+      for (const [key, mesh] of Object.entries(loaded)) {
+        const surfaces = surfacesIssue(mesh)
+        const tangents = tangentsIssue(mesh)
+        const wrong =
+          surfaces !== undefined
+            ? new InvalidSurfacesError({ issue: surfaces })
+            : tangents !== undefined
+              ? new InvalidTangentsError({ issue: tangents })
+              : undefined
+        if (wrong !== undefined) {
+          return yield* new Pixels.SourceError({
+            source: name,
+            reason: new Pixels.PartUnreadableError({ part: key, cause: spaceError(wrong) }),
+          })
+        }
+        if (mesh.image !== undefined) own[key] = yield* decodeHeld(`${key}'s texture`, mesh.image)
+        for (const { finish, normalMap } of mesh.surfaces ?? []) {
+          if (finish !== undefined && !held.has(finish)) {
+            held.set(finish, yield* decodeHeld(`${key}'s finish`, finish))
+          }
+          if (normalMap !== undefined && !held.has(normalMap)) {
+            held.set(normalMap, yield* decodeHeld(`${key}'s normal map`, normalMap))
+          }
+        }
       }
-      const draw = yield* Gpu.stage(name, loaded, pictures, own)
+      const draw = yield* Gpu.stage(name, loaded, pictures, reliefs, own, held)
       return {
         fill: (canvas, input, inputs = new Map()) =>
           decode(input).pipe(

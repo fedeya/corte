@@ -17,7 +17,7 @@ import type * as SkiaModule from "@corte/skia"
 // What a command does with a film first: load it, prepare it, choose its rasterizer, give its
 // format, and when a frame is past a shot's end, say the frame likely meant.
 
-// Skia brings a native addon; load it only when asked for.
+// Skia brings a native addon; load it only when a command draws.
 const skia = Layer.unwrap(
   Effect.tryPromise({
     try: (): Promise<typeof SkiaModule> => import("@corte/skia"),
@@ -25,7 +25,20 @@ const skia = Layer.unwrap(
   }).pipe(Effect.map((module) => module.layer)),
 )
 
-export const rasterizer = (backend: Rasterizer.Backend) => (backend === "skia-cpu" ? skia : Resvg.layer)
+// Skia unless asked for resvg: it draws several times faster. Where it has no build, as on a
+// platform it isn't made for, resvg draws instead; one that's installed and won't load is an error
+// that says to fix it or ask for resvg.
+const preferred = skia.pipe(
+  Layer.catchTag("RasterError", (error): Layer.Layer<Rasterizer.Rasterizer, Rasterizer.RasterError> =>
+    error.reason._tag === "BackendNotInstalledError" ? Resvg.layer : Layer.unwrap(Effect.fail(error)),
+  ),
+)
+
+/** The rasterizer a command draws with: the one asked for, or Skia where it's installed, else resvg. */
+export const rasterizer = (
+  backend: Option.Option<Rasterizer.Backend>,
+): Layer.Layer<Rasterizer.Rasterizer, Rasterizer.RasterError | CliError.UserError, Path.Path> =>
+  Option.match(backend, { onNone: () => preferred, onSome: (asked) => (asked === "skia-cpu" ? skia : Resvg.layer) })
 
 const load = Effect.fn("CLI.loadComposition")(function* (source: string) {
   const path = yield* Path.Path
