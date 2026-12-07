@@ -3,10 +3,10 @@
 
 fn composited(position: vec2<f32>, color: vec3<f32>, drawn: f32, z: f32, open: f32) -> vec4<f32> {
   if (drawn < 0.5) {
-    if (frame.sky.w > 0.5) {
+    if (frame.ground.w > 0.5) {
       return vec4<f32>(sky_color(ray_of(position)), 1.0);
     }
-    if (frame.below.w > 0.5) {
+    if (frame.background.w > 0.5) {
       return vec4<f32>(frame.background.rgb, 1.0);
     }
     return vec4<f32>(0.0);

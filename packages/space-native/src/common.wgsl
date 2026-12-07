@@ -18,7 +18,8 @@ struct Frame {
   toward: vec4<f32>,
   // The sun's color; w 1 when it casts shadows.
   sun: vec4<f32>,
-  // Ambient light from above and below; sky.w 1 when the sky is drawn.
+  // Ambient light from above and below; sky.w 0 without a sky, 1 for a drawn one, 2 for one from
+  // a picture; ground.w 1 when the sky is drawn where nothing covers.
   sky: vec4<f32>,
   ground: vec4<f32>,
   // The sun's shadow map: world units a texel, the edge's spread in texels, its size, its depth.
@@ -26,10 +27,11 @@ struct Frame {
   // How many lights, and how many of them cast shadows.
   counts: vec4<f32>,
   // The drawn sky: its color overhead (w the cosine of the sun's radius), at the horizon (w the
-  // sun's glow), and below it (w 1 when a background is painted instead).
+  // sun's glow), and below it.
   zenith: vec4<f32>,
   horizon: vec4<f32>,
   below: vec4<f32>,
+  // What's painted where nothing covers and no sky is drawn: w 1 when something is.
   background: vec4<f32>,
   // Fog: its color (w 1 when on), near, far, the height it thins from, and how fast.
   fog: vec4<f32>,
@@ -50,6 +52,12 @@ struct Frame {
   // x the curve light goes through on its way to the picture: 0 none, 1 AgX, 2 Khronos PBR Neutral;
   // y the stops it's brightened by before it.
   look: vec4<f32>,
+  // A sky from a picture: its strength, the level it's drawn sharp at, how blurred it's drawn, and
+  // its last reflected level; then the rows that turn a direction of the world into one of it.
+  picture: vec4<f32>,
+  picture_x: vec4<f32>,
+  picture_y: vec4<f32>,
+  picture_z: vec4<f32>,
 }
 
 @group(0) @binding(0) var<uniform> frame: Frame;
@@ -58,8 +66,12 @@ fn noise(pixel: vec2<f32>) -> f32 {
   return fract(52.9829189 * fract(dot(pixel, vec2<f32>(0.06711056, 0.00583715))));
 }
 
-// The drawn sky in a direction: overhead to the horizon, the ground below it, and the sun.
+// The sky in a direction, as it's drawn where nothing covers: its picture, or overhead to the
+// horizon, the ground below it, and the sun.
 fn sky_color(direction: vec3<f32>) -> vec3<f32> {
+  if (pictured()) {
+    return picture_drawn(direction);
+  }
   let up = direction.y;
   var color = mix(frame.horizon.rgb, frame.zenith.rgb, smoothstep(0.0, 0.55, up));
   color = mix(color, frame.below.rgb, smoothstep(0.0, 0.12, -up));
@@ -77,6 +89,24 @@ fn surround(direction: vec3<f32>) -> vec3<f32> {
     return mix(above, frame.below.rgb, smoothstep(0.0, 0.12, -up));
   }
   return mix(frame.ground.rgb, frame.sky.rgb, 0.5 + 0.5 * direction.y);
+}
+
+// The light a matte surface facing `normal` gets from everywhere: a picture's at its strength, or
+// the ambient share of the sky round it.
+fn ambient_light(normal: vec3<f32>) -> vec3<f32> {
+  if (pictured()) {
+    return picture_light(normal);
+  }
+  return frame.toward.w * surround(normal);
+}
+
+// What a surface facing `normal`, as rough as `roughness`, reflects in `direction`: a picture
+// blurred as the roughness blurs it, or the sky there, toward its average as it roughens.
+fn reflected_light(direction: vec3<f32>, normal: vec3<f32>, roughness: f32) -> vec3<f32> {
+  if (pictured()) {
+    return picture_reflected(direction, roughness);
+  }
+  return mix(surround(direction), surround(normal), roughness * roughness);
 }
 
 // How much fog there is in front of a point `z` deep, `height` above the ground.

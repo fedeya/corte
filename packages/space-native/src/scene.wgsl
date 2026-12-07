@@ -238,7 +238,7 @@ fn shade(in: Lit, front: bool) -> Shaded {
   }
   let sunshine = banded(max(lambert, 0.0) * shadowed, bands);
   let coat_sunshine = banded(max(surface_lambert, 0.0) * shadowed, bands);
-  var light = ambient * surround(normal) + (1.0 - ambient) * frame.sun.rgb * sunshine;
+  var light = ambient_light(normal) + (1.0 - ambient) * frame.sun.rgb * sunshine;
   var glint = vec3<f32>(0.0);
   var coat_glint = vec3<f32>(0.0);
   let sun_glinting = frame.sun.rgb * (1.0 - ambient) * 3.14159265;
@@ -293,14 +293,14 @@ fn shade(in: Lit, front: bool) -> Shaded {
   // off the coat as smooth as the coat is, and off what's under it through the rest.
   let reflection = reflect(-toward_eye, normal);
   if (in.shiny > 0.5) {
-    let around = mix(surround(reflection), surround(normal), roughness * roughness);
+    let around = reflected_light(reflection, normal, roughness);
     let fresnel = f0 + (max(vec3<f32>(1.0 - roughness), f0) - f0) * glancing_eye;
     out.reflected = around * fresnel * mix(1.0, 0.5, roughness) * under;
     out.fresnel = glancing_eye * (1.0 - roughness);
   }
   if (coated) {
     let coat_reflection = reflect(-toward_eye, surface);
-    let coat_around = mix(surround(coat_reflection), surround(surface), coat_roughness * coat_roughness);
+    let coat_around = reflected_light(coat_reflection, surface, coat_roughness);
     out.reflected += coat_around * coat_fresnel * mix(1.0, 0.5, coat_roughness);
     out.fresnel = max(out.fresnel, coat * coat_glancing * (1.0 - coat_roughness));
   }
