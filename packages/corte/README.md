@@ -46,4 +46,7 @@ import { spring } from "corte-video/Animation"
 
 Rendering needs FFmpeg on your `PATH`, with libx264 for MP4 and libvpx for WebM.
 
+Guides, examples and the API reference are at [corte.fedeya.sh](https://corte.fedeya.sh); an agent
+reads them all from [corte.fedeya.sh/llms.txt](https://corte.fedeya.sh/llms.txt).
+
 MIT licensed.
