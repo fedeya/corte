@@ -32,6 +32,8 @@ const assets = new Map<string, ReadonlyArray<string>>([
     [
       "./skills/corte/SKILL.md",
       "./skills/corte/templates/film/Film.ts",
+      "./skills/corte/templates/starter/Film.ts",
+      "./skills/corte/templates/starter/tsconfig.json",
       "./skills/corte-director/SKILL.md",
       "./source-worker.js",
       "./terminal-worker.js",
