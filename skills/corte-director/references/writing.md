@@ -39,8 +39,9 @@ film someone chose to watch (a link, a channel, a screening) can open on a slow,
 as long as it is already specific and already promises something; the hook still has to be there,
 it can just whisper.
 
-People give a feed item about 1.7 seconds on a phone (Meta's "Capturing Attention in Feed"), and
-the share of an ad's value that lands in the first three seconds is close to half. So:
+People give a feed item about 1.7 seconds on a phone, and the share of an ad's value that lands in
+the first three seconds is close to half (both from Meta's own research on its feeds, "Capturing
+Attention in Feed": platform figures, true of feeds). So, in a feed:
 
 - **Frame 0 shows something**, bright and moving: the result, the product, the character, the
   strange thing. It is also the thumbnail.
@@ -161,12 +162,14 @@ subtitle the written form: `Narrator.say("veinticuatro mil candidatas", { captio
 
 ## Muted or sound on
 
-Most feed video autoplays muted: in surveys, nine in ten people on phones say they watch with
-the sound off, and captions add to view time. TikTok is the exception, watched with sound on, and
-music above 120 BPM raises view-through there.
+Most feed video autoplays muted, and publishers and platforms have long reported that much of it is
+watched that way, with captions adding to view time; the exact share varies by survey and platform,
+so treat it as "a large part of the audience", not a number. TikTok is the exception, watched with
+sound on; TikTok's own marketing research reports that music above 120 BPM raises view-through
+there (a platform figure).
 
-- The story must work muted. Watch the animatic with the sound off: if it doesn't make sense,
-  the picture is relying on the narration.
+- In a feed, the story must work muted. Watch the story reel with the sound off: if it doesn't
+  make sense, the picture is relying on the narration.
 - With sound on (YouTube, TikTok, a presentation), don't put the narration on screen word for
   word: verbatim captions over narrated graphics add almost nothing (Mayer). Show short, reworded
   keywords instead.
@@ -178,16 +181,20 @@ music above 120 BPM raises view-through there.
 
 ## Pace
 
-- Something new every two to four seconds: a fact, a turn, a cut, a reveal.
-- Average shot length in films today is under four seconds; social cuts faster. Cut fastest in
-  the hook, hold longest on text, reactions and the reveal.
+Pace belongs to the kind of film: a feed piece and a trip shouldn't breathe alike. These are
+starting points, to be judged on the story reel, not rules.
+
+- In feeds, something new every two to four seconds: a fact, a turn, a cut, a reveal.
+- Average shot length in Hollywood films has fallen to about four seconds (James Cutting's
+  measurements); social cuts faster, and a contemplative film far slower. Cut fastest in the hook,
+  hold longest on text, reactions and the reveal.
 - On the beat grid, shots are bars: at 120 BPM a bar is two seconds, so a punch is one bar, a
   line of narration two, and a scene that has to earn its time four or more.
 - Watch for dead air: a stretch with no new information and no reason to wait. A deadpan hold,
   the calm before a drop or a setup the rest pays off is not dead air: it is earned stillness,
   and contrast makes what follows land harder.
-- Build an animatic (boards with voices and music) before animating anything. It is where pace
-  gets fixed, at a minute a change instead of an hour.
+- Build a story reel (boards and blocked shots with scratch voices and music, `development.md`)
+  before animating anything. It is where pace gets fixed, at a minute a change instead of an hour.
 
 ## Films of one to three minutes
 

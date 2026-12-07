@@ -14,17 +14,22 @@ works.
 
 ## Reactions first
 
-Before fixing anything, get the reaction whole (Liz Lerman's Critical Response Process):
+Before fixing anything, get the reaction whole (after Liz Lerman's Critical Response Process,
+whose steps are statements of meaning, the artist's questions, neutral questions, then opinions
+offered with permission):
 
 1. **What struck them**: ask what stayed with them, where they leaned in, where they drifted.
-   Write their words verbatim, with timecodes, in `plan/review.md`.
+   The easiest way is the screening room (`screening.md`): the new version beside the last, a note
+   typed at the second it's about. Write their words verbatim, with timecodes, in `plan/review.md`,
+   and in `studio/notes.jsonl` when they gave them in chat.
 2. **Your questions, neutral ones**: "what did you expect after the cube appeared?", not "was
-   the cube too long?". Ask which film it should feel more like.
-3. **Reflect back** what you heard ("what I'm hearing is: the trip is great, and the setup
+   the cube too long?". Ask which pilot or film it should feel more like.
+3. **Their opinions**: now what they'd change, if they want to say.
+4. **Reflect back** what you heard ("what I'm hearing is: the trip is great, and the setup
    before it takes too long") and let them correct it.
 
-Record what struck them in the taste file (`taste.md`): reactions to a finished film are the best
-evidence of taste there is.
+Record what struck them in the taste file (`taste.md`): reactions to a film they watched are among
+the best evidence of taste there is.
 
 ## Diagnose, don't obey
 
@@ -40,14 +45,15 @@ Walter Murch ranks what a cut must serve: emotion, story, rhythm, eye trace, the
 screen, space. Never give up a higher one for a lower one. File every note under one layer and
 fix the layers in order:
 
-1. **Emotion and story**: reopens the script and the animatic.
+1. **Emotion and story**: reopens the script and the story reel.
 2. **Rhythm and timing**: shot lengths, holds, where hits land. Then the timing is locked.
 3. **Picture**: composition, hierarchy, eye trace, color.
 4. **Sound**: music, voices, effects, the mix.
 5. **Polish**.
 
-Don't polish a shot whose beat may still change, and don't reopen a locked gate (the look, the
-timing) without saying so.
+Don't polish a shot whose beat may still change, and don't reopen a locked decision (the
+direction, the timing) without the evidence and the cost, said in one line (`development.md`,
+Locks).
 
 ## Vague notes, translated
 
@@ -60,13 +66,15 @@ timing) without saying so.
 | "Too much" | Remove one accessory per shot (a glow, a label, a second move), then look again |
 | "I don't get it" | The story fails muted, or the setup is missing: show it before saying it |
 
-When they can't say what they want, render two versions of the frame or the shot (an A/B strip)
-and let them pick. The pick goes in the taste file's verdict log.
+When they can't say what they want, render two versions of the shot or the sequence, put them in
+a screening side by side, and let them pick. The pick goes in the taste file's verdict log.
 
 ## Making the changes
 
-- Write the notes as P0 (broken), P1 (weak) and P2 (polish), each with its frame, layer and fix.
-- One consolidated round per gate, two at most, then deliver.
+- Write each note as a defect, a weakness or a taste (`braintrust.md`, How a note is written), with
+  its timecode, its layer and the fix you chose.
+- Consolidate the notes into one round of changes, then screen the result. Run another round while
+  the person still has notes that matter and the budget allows; say what each round costs.
 - Before the round, approve frames of what works, in each shot a note leaves alone and in the ones
   it touches: `corte snapshot save Film.ts --scene ending --frames 0,2s,4s`. Each is kept by its
   shot and its frame there, so a shot added or cut before it doesn't lose it.
@@ -84,4 +92,6 @@ and let them pick. The pick goes in the taste file's verdict log.
   `--incremental` render drew the same is reused, and only what the note changed is drawn and encoded,
   whichever shots that reaches (`incremental.rasterizationsAvoided` and `misses` in `--json`). Compare the sheets of the
   shots it touched before and after, so a fix doesn't break what worked.
-- Number the versions (`out/film-v2.mp4`) and keep a changelog at the end of `plan/review.md`.
+- Number the versions (`out/film-v2.mp4`), add each to the screening room beside the one before,
+  and keep a changelog at the end of `plan/review.md`.
+- Write what the round taught in `lessons.md` (`taste.md`, Lessons): which fix worked, which didn't.

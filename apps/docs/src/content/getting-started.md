@@ -92,9 +92,9 @@ corte install skill
 It asks which skills to install, whether in this project or in your home folder for every project, and for which agents, with the ones it finds on your machine already chosen. Each skill is copied once into `.agents/skills`, which most agents read, and linked from the folder of each agent that reads another one, such as `.claude/skills` for Claude Code. Flags say the same without asking: `corte install skill -a claude-code -a codex --global -y`. There are two skills:
 
 - `corte` knows the library. It starts a film from a template, builds each shot, checks its own frames with `strip` and `check`, measures the mix, and renders.
-- `corte-director` is experimental. It takes an idea to a film: it pitches ideas, writes a script, picks a look with you from style frames, and hands the build to `corte`. It stops to ask you to pick an idea, a look, the animatic, and to listen to the result.
+- `corte-director` is experimental. It takes an idea to a film the way a small studio would: several directors each propose a different film and prove it with a short pilot made in corte, a screening room plays the pilots side by side (blind first) for you to choose, and the chosen one grows through story reels and cuts, with `corte` doing the building. It stops for you to choose a pilot, approve the story reel and watch the result, or, if you say "just make it", chooses on its own and shows you what it weighed.
 
-Then ask your agent for a video, for example "use the corte skill to make a 30-second sketch about our launch", or "use corte-director to pitch me three films about our launch".
+Then ask your agent for a video, for example "use the corte skill to make a 30-second sketch about our launch", or "use corte-director to show me three pilots for a film about our launch".
 
 ## Where next
 

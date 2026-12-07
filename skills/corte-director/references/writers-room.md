@@ -1,10 +1,17 @@
 # The writers' room
 
-How to get a script worth building out of a brief. Many writers pitch from different angles, a
-checklist gate cuts the pile down, a judge who wrote none of it compares the finalists blind, and
-the winner goes through draft, punch-up and a table read. It is modeled on how comedy rooms work
-(The Onion runs about 16 headlines of 600 pitched; SNL keeps about 11 sketches of 40 to 50 read
-aloud) and on what research found about language models writing and judging creative work.
+A way to find the story, the jokes and the lines of a film. Many writers pitch from different
+angles, a checklist gate cuts the pile down, a judge who wrote none of it compares the finalists
+blind, and the winner goes through draft, punch-up and a table read. It is modeled on how comedy
+rooms work (The Onion runs about 16 headlines of 600 pitched; SNL keeps about 11 sketches of 40 to 50
+read aloud) and on what research found about language models writing and judging creative work.
+
+It's a tool, not the studio's only road. A director may run a room inside its own direction
+(`directors.md`) to find its premise before writing the treatment, especially for a sketch, a
+comedy or anything that lives on its writing; another director may start from an image, a song or a
+form and never pitch a logline. After a direction is chosen, the draft, punch-up and table read
+(Round 4) serve the chosen film whichever road it came by. Every file the room writes goes in the
+director's folder: `studio/<label>/room.md`.
 
 ## Contents
 
@@ -14,12 +21,12 @@ aloud) and on what research found about language models writing and judging crea
 - Round 1: loglines
 - Round 2: the gate
 - Round 3: pitches and the final judge
-- The gate: three films
+- The room's pick
 - Round 4: draft, punch-up, table read
 - Jokes
 - Without subagents
 - How much room a film needs
-- plan/room.md
+- room.md
 
 ## Why a room
 
@@ -33,16 +40,16 @@ What research on language models found, and what the room does about it:
 | Asking for several candidates with how likely each is raises diversity 1.6 to 2.1 times | Asks writers for the unlikely ones |
 | Planning before writing beats writing straight through, but agents that write freely double the length | Plans beats first, then writes to a word budget |
 | Model judges are biased toward the first option, toward longer text and toward their own writing, and don't fix their reasoning without outside feedback | Judges blind, in a fresh context, at equal length, both orders |
-| Pairwise verdicts flip far more often than checklist scores when distractors are added; no model judge agrees with experts about creativity in general | Uses checklists as the gate and pairs only for the last few; the user makes the final call |
+| Pairwise verdicts flip far more often than absolute scores when a distracting feature is added (35 against 9 percent of cases, Tripathi et al., 2025); no model judge agrees with experts about creativity in general | Uses checklists as the gate and pairs only for the last few; the pilots, not the pitches, decide which film is made |
 
-The judge diagnoses with evidence and has no authority over the fix: you decide, as the director
-does in Pixar's braintrust.
+The judge diagnoses with evidence and has no authority over the fix: the director decides, as in
+Pixar's braintrust.
 
 ## Roles
 
 | Role | Who | Does |
 |---|---|---|
-| Showrunner | You | Owns the brief, runs the rounds, decides every fix, talks to the user |
+| Showrunner | The director running the room (you, after a direction is chosen) | Owns the brief, runs the rounds, decides every fix |
 | Writers | Subagents in parallel, one angle each | Pitch loglines, develop the finalists, draft the script |
 | Judge | A subagent that wrote nothing in this room, started fresh every round | Checks the rubric with quoted evidence, compares finalists in both orders, gives notes |
 | Punch-up | A subagent | Writes alternatives for every line that has to land |
@@ -55,7 +62,8 @@ wrote: models favor text like their own.
 
 ## Before the room: the world and the banned list
 
-Write two lists at the top of `plan/room.md`:
+Start from `plan/research.md`, which has both lists; copy them to the top of the room's `room.md`
+and add to them:
 
 - **The subject's world**: what it is made of. Its objects, jargon, rituals, places, history,
   failures, materials, the people in it and what they want. Specific ideas come from here.
@@ -194,15 +202,13 @@ described image, motion or sound counts as much as a written joke.
 Ask every pair in both orders, and count a win only when both orders agree. With a panel, a pitch
 moves on when most judges agree.
 
-## The gate: three films
+## The room's pick
 
-Show the user the three films, a few lines each: title, length, logline, the first three
-seconds, the peak and the ending, with your pick first and why. Make one of the three the swing,
-labeled as such: the boldest idea in the room, so the user always sees the option a cautious room
-would have dropped. If you can, draw one mood frame for each with `corte frame` (rough is fine):
-people choose films by pictures more than by sentences. Ask them to choose or to mix ("the second, with the ending
-of the first"). If they asked you to decide, choose and say why in one line. Record everything in
-`plan/room.md`.
+The director running the room takes one of the three strongest as its direction and writes it up
+as the treatment (`directors.md`); the room doesn't go to the user, the pilot does. Weigh the swing,
+the boldest idea in the room, seriously: a cautious room drops it, and a director exists to take
+one risk worth taking. The runners-up that are still good go to `studio/ideas.md`, with their
+logline and the room's notes. Record everything in `room.md`.
 
 ## Round 4: draft, punch-up, table read
 
@@ -213,8 +219,9 @@ much.
 
 **Notes.** A fresh judge reads the draft against the full rubric plus the timing rules (words a
 second, text holds, the first three seconds, one idea a shot) and gives notes with quoted
-evidence, not rewrites. You decide which notes to take. At most two rounds: stop sooner when
-every item is a yes or a round finds nothing new.
+evidence, not rewrites. You decide which notes to take. Run another round while one still finds
+something that matters; stop when a round finds nothing new. The story reel, not the page, has the
+last word on whether the script works.
 
 **Punch-up.** For every line that has to land (the hook, each joke, the reveal, the button, the
 call to action), write an intent note ("this line is where the boss realizes the intern is the
@@ -240,7 +247,7 @@ original when it wins: punch-up is a search, not a rule that new is better.
    again with the voice column removed: does the film still work muted?
 
 **Cut late.** Write a little more than fits, as SNL keeps an extra half hour of material each
-week, and cut in the animatic, where you see the timing.
+week, and cut in the story reel, where you see the timing (`development.md`).
 
 ## Jokes
 
@@ -254,8 +261,9 @@ For every joke in the script, whoever writes or judges it:
   there was no joke.
 - **Writes the punchline first** (Joe Toplyn): pick the topic's two handles, list associations of
   each, find a punchline that links one association of each in a surprising way, write the setup
-  that leads there, then cut what isn't needed and put the key word last. Run on a language model,
-  this method nearly doubled how often its output was judged a joke (46 percent against 25).
+  that leads there, then cut what isn't needed and put the key word last. Toplyn reports that,
+  run on a language model, this method nearly doubled how often its output was judged a joke (46
+  percent against 25); a single author's study, so treat it as a promising method, not a law.
 - **Scores visual gags as gags.** A direction like "he keeps nodding as the room fills with water"
   is a joke even though no one says it.
 
@@ -265,15 +273,16 @@ Run the same rounds yourself, one after another, writing each to a file before t
 Write each angle's loglines without rereading the others. Judge in a separate pass that reads only
 the files, shuffled and relabeled, one checklist item at a time, quotes before answers. Ask each
 pair twice in both orders. Write the notes down before changing anything. It's less blind, so
-ban the obvious more strictly, and lean harder on the user's pick at the gate.
+ban the obvious more strictly, and lean harder on the pilots.
 
 ## How much room a film needs
 
 | Film | Room |
 |---|---|
 | A title card, a lower third, a logo moment | None: brief, design, build |
-| 15 to 30 seconds | Two writers, six loglines each; gate to three; you or the user pick; punch-up |
-| 30 to 90 seconds | Four writers; gate to five; pitches; final judge; three films to the user; draft with up to two note rounds; punch-up; table read |
+| A direction that lives on its writing, in Quick mode | Two writers, six loglines each; gate to three; the director picks |
+| A direction that lives on its writing, in Studio mode | Four writers; gate to five; pitches; final judge; the director picks |
+| The chosen film, whichever road it came by | Round 4: draft, notes while they find something, punch-up, table read |
 | Over 90 seconds, or a series | The full room, a panel of three judges, and a beat outline judged before the script |
 
 The room takes time: writers working in parallel took about fifteen minutes for a round of
@@ -281,7 +290,10 @@ loglines in testing, and a judge a few more. Tell the user what's happening and 
 it takes, and while it runs, do what doesn't depend on the pick: the brief's open questions, the
 subject's world, fonts and assets the film will need whichever idea wins.
 
-## plan/room.md
+## room.md
+
+`studio/<label>/room.md` holds a direction's room; `plan/room.md` holds the chosen film's draft
+notes, punch-up and table read.
 
 ```markdown
 # Room
@@ -292,7 +304,7 @@ subject's world, fonts and assets the film will need whichever idea wins.
 ## Gate (per item: quotes and yes / partly / no)
 ## Pitches (the five finalists)
 ## Final judge (rubric with quotes; pairs, both orders)
-## Three films offered, and the choice
+## The room's pick, and the runners-up sent to studio/ideas.md
 ## Draft notes (each round, and which you took)
 ## Punch-up (line, intent, alternatives, winner)
 ## Table read (lengths from corte timeline; the first viewer's notes)

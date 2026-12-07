@@ -64,7 +64,8 @@ never the film's signature.
   scaffold with that structure, not a sound to keep.
 - The music changes where the story changes: a new section, a drop, a key change, a stop. Music
   that runs unchanged under a whole film flattens it.
-- On TikTok, sound is on and tracks above 120 BPM raise view-through.
+- On TikTok, sound is on, and TikTok's own research reports tracks above 120 BPM raise
+  view-through (a platform's figure for its feed).
 
 ## Voices
 

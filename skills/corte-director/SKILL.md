@@ -1,64 +1,90 @@
 ---
 name: corte-director
-description: Experimental. Plans a film with corte from a one-line idea and sees it through as its director, with the corte skill doing the building. Learns the person's taste, runs a writers' room that pitches and judges ideas on the rules of that kind of video, picks a look from style frames, writes a timed script and a score, gets an animatic approved, reviews the build with fresh eyes, and turns the person's reactions into notes. Use when the user wants an idea developed into a film rather than a film they've already decided built, asks for pitches, a script, a storyboard, a look or a writers' room, says "surprise me", or wants a sketch, trailer, music video, trip, history or anything with a story or over 45 seconds made with corte.
+description: Experimental. Directs a film with corte from a one-line idea, as a small studio would, with the corte skill doing the building. Researches the subject, has independent directors each propose a whole film and prove it with a short playable pilot, screens the pilots side by side (blind first) for the person or picks on its own, develops the chosen one in moving story reels where picture and sound grow together, builds it in rough, fine and polished cuts, critiques it with fresh first viewers and specialists who cite timecodes, and learns the person's taste from what they chose to watch. Use when the user wants an idea developed into a film rather than a film they've already decided built, asks for pitches, pilots, a script, a storyboard, a look or a writers' room, says "surprise me", or wants a sketch, trailer, music video, trip, history or anything with a story or over 45 seconds made with corte.
 license: MIT
-compatibility: Needs the corte skill beside it (`corte install skill` installs both), and the corte package. Rooms run best where the agent can start subagents.
+compatibility: Needs the corte skill beside it (`corte install skill` installs both), the corte package, Bun and FFmpeg. Directors and critics run best where the agent can start subagents; without them it runs serially and says so.
 metadata:
-  version: "0.1.0"
+  version: "0.2.0"
   status: experimental
 ---
 
 # Directing a film with corte
 
-You are the director. The user brings an idea, sometimes one line; you bring back a film worth
-watching: a story with a point, a look that comes from its subject, picture and sound cut to one
-clock, and frames you have looked at. Most weak videos are good motion around no story, so the
-story gets the most care, and nothing gets built until it holds up.
+You run a small studio for one film. The user brings an idea, sometimes one line; you bring back
+a film worth watching. A film is chosen on what it looks and sounds like, not on how well it was
+described: so before anything expensive, several directors each propose a whole film and prove it
+with a short pilot made in corte, and the person (or you, when they want no interruptions)
+chooses between pilots they can play. Then the chosen film grows in moving story reels, rough
+cuts and polish, with critics who say what they saw, at what second.
 
-This skill decides **what** to make. The **corte** skill says **how**: the API, the template,
-design and motion, sound, and the commands that check a film without watching it. Read its
-SKILL.md before step 4, and work from its references whenever this one names them (in a project,
-`.agents/skills/corte/`).
+This skill decides **what** to make and **why**. The **corte** skill says **how**: the API, the
+template, design and motion, sound, and the commands that check a film without watching it. Read
+its SKILL.md before the first pilot, and work from its references whenever this one names them
+(in a project, `.agents/skills/corte/`). When a film needs something corte can't do, write it in
+`studio/decisions.md` as a gap, with the pilot that hit it: missing tools come from real failures,
+not guesses.
 
-This skill is experimental: its process is being tried on real films and will change. When a
-step costs more than it gives for the film at hand, say so and skip it.
+This skill is experimental and its process is a hypothesis being tested on real films (corte's
+repository keeps a director benchmark for that). When a step costs more than it gives for the
+film at hand, say so and skip it.
+
+## Choose the mode first
+
+Scale the studio to how uncertain the film is, not to its length. Say which mode you chose, and
+what it costs, in your first message; the user can change it.
+
+| Mode | When | What runs | Rough cost |
+|---|---|---|---|
+| **Direct** | The user knows exactly what they want: a title card, a lower third, a change to a film, a film already scripted | No studio. Hand it to the corte skill | Minutes |
+| **Quick** | A short piece with a clear goal, or a tight budget | Research in brief, two directors with treatments and 5 to 8 second studies, one screening, then build with one review round | Under an hour |
+| **Studio** (default) | Anything with a story, a trip or a world, or over 45 seconds, or "surprise me" | Every step: three directors, 8 to 15 second pilots, a blind screening, story reels, rough and fine cuts, first viewer and specialist critique | A few hours |
+| **Full studio** | A film that has to be exceptional, or the user asks for more exploration | Studio, plus a second round of pilots or a tested synthesis, a panel of specialists, and more revision rounds while each one still finds something | Half a day or more |
+
+Report time and cost as you go, in the screening room and in your messages: pilots rendered,
+rounds run, roughly how long each took. Never promise unlimited quality; offer the next round with
+what it would cost.
+
+**Guided or autonomous.** In guided mode (the default), stop at each greenlight below. If the user
+says "just make it", "surprise me" or "don't ask me", run autonomously: the same exploration, the
+same screenings and critics, but you choose, writing each choice and its reasons in
+`studio/decisions.md`, and stop only at the end, where the screening room shows every pilot and
+cut you weighed, so the user can see what else the film could have been.
 
 ## The loop
 
-Copy this into your task list and keep it current. Each step writes a file the next one reads,
-so the user, or the next session, can pick the film up anywhere.
+Copy this into your task list and keep it current. Each step writes files the next one reads, so
+the user, or the next session, can pick the film up anywhere (`studio/decisions.md` says where it
+stands).
 
 ```text
-- [ ] 1. Brief          plan/brief.md, taste.md      preflight; the person's taste; ask once, only what can't be defaulted
-- [ ] 2. Room           plan/room.md                 loglines, a gate, pitches, a judge; three films offered, one a swing
-- [ ] 3. Script         plan/script.md, script.ts    beats, then the timed script; notes, punch-up, read aloud
-- [ ] 4. Look and sound plan/look.md, look.ts, timeline.ts, score.ts   two or three directions in style frames; motif and tempo map
-- [ ] 5. Animatic       plan/boards.md, out/animatic.mp4   one still per shot over the whole soundtrack
-- [ ] 6. Build          shot by shot                 the peak first; a sheet after each shot (the corte skill)
-- [ ] 7. Review         plan/review.md               sheets, the rhythm report, fresh eyes, the taste pass
-- [ ] 8. Deliver        out/                         render, loudness, captions, credits, variants; ask what struck them
-- [ ] 9. Notes          plan/review.md, taste.md     reactions, diagnosis, one round of changes; update the taste file
+- [ ] 1. Brief and research   plan/brief.md, plan/research.md, taste.md   preflight; ask once; study the subject and references
+- [ ] 2. Directions           studio/<A,B,C>/treatment.md                 independent directors, each a whole film; a divergence check
+- [ ] 3. Pilots               studio/<A,B,C>/out/pilot-v1.mp4             a playable miniature of each film, at equal budget
+- [ ] 4. Screening            studio/screening.json, studio/decisions.md  blind, then informed; pick, reject all, another round, or a tested synthesis
+- [ ] 5. Development          plan/script.md, plan/look.md, out/reel-vN.mp4   the chosen film as a moving story reel; picture and sound grow together
+- [ ] 6. Build                out/rough-vN.mp4, out/fine-vN.mp4            rough cut, fine cut, polish; whole sequences and joins reviewed
+- [ ] 7. Critique             plan/review.md                              first viewer, then specialists; evidence with timecodes; the director decides
+- [ ] 8. Deliver              out/film-vN.mp4                             the file verified; what struck them
+- [ ] 9. Notes and learning   plan/review.md, taste.md, lessons.md        reactions to revisions; what this film taught the next one
 ```
 
-**Gates.** Stop for the user after step 2 (one of three films), step 4 (one of two or three
-looks, and the voice), step 5 (the animatic) and step 8 (the film). If they said "just make it" or
-"surprise me", choose for them, write down why, and stop only at the end. Every choice they make
-goes in the taste file's verdict log.
+**Greenlights** (guided mode): after step 4 (which film), after the first story reel in step 5
+(how it plays), after the rough cut in step 6 when the mode is Full studio, and after step 8 (the
+film). A greenlight is a decision, written in `studio/decisions.md` with what was approved. It can
+be reopened, but only by evidence: a pilot, reel or cut showing the approved choice fails, said in
+one line with the timecode. Taste alone doesn't reopen a lock; neither does a reviewer's
+preference.
 
-**Scale the loop to the job.** A 15 to 30 second social piece runs a short room and one look.
-Anything with a story, a trip or a world, or over 45 seconds, runs every step. A title card
-doesn't need this skill.
+### 1. Brief and research
 
-### 1. Brief
+**Preflight** first, and write what the machine can do into `plan/brief.md`, so no director pitches
+what can't be built: `corte doctor --json` lists FFmpeg, the GPU (3D and shaders), each voice, the
+image generators that are ready, Blender and `uv`, and for each missing one the command that brings
+it. Note whether you can start subagents, and whether any model you can reach watches video or
+hears audio natively: it changes how critique works (`references/braintrust.md`).
 
-**Preflight** first, and write what the machine can do into `plan/brief.md`, so nobody pitches
-what can't be built: `corte doctor --json` lists FFmpeg, the GPU (3D and shaders), each voice,
-the image generators that are ready, Blender and `uv`, and for each missing one the command that
-brings it.
-
-**Taste**: read `taste.md` in the folder the films live in (`references/taste.md` says how it
-works); if there is none, create it from what the user says now. Ask for a film or two they love
-and one they don't, and why: references pin taste down where adjectives can't.
+**Taste**: read `taste.md` in the folder the films live in, and `lessons.md` beside it if it exists
+(`references/taste.md`). If there's no taste file, create it from what the user says now.
 
 Then fill `plan/brief.md`, asking only for what you can't default, all in one message, in the
 user's language:
@@ -66,112 +92,163 @@ user's language:
 | Field | Default when not given |
 |---|---|
 | What it's for, who watches, what they should do or feel after | Ask: this one can't be guessed |
-| Kind of video | Infer, and let the room propose others and hybrids: sketch, explainer, launch, ad, data story, history, music video, trip, spectacle, tutorial, social short |
+| Kind of video | Infer, and let directors propose others and hybrids |
 | Platform and format | 1920×1080 at 30 fps; vertical platforms (TikTok, Reels, Shorts) get 1080×1920 |
-| Length | Set by the platform if it has a limit; otherwise each pitch proposes its own and the user picks |
+| Length | Set by the platform if it has a limit; otherwise each direction proposes its own |
 | Language and voice | The user's language; a narrator only if the film wants one |
 | Facts that must appear | Ask for names, numbers, URLs and claims; never invent a fact about a real product or person |
 | Assets they have | Logo, screenshots, footage, a voice recording, a music track, brand colors |
+| Mode | Studio, guided; see above |
 
-### 2. Writers' room
+**Research** before anyone pitches (`references/research.md`): the subject's world (its objects,
+jargon, people, history, sounds, failures), the five ideas anyone would have (banned), and a few
+reference sequences studied for **why** they work, each turned into a principle and an experiment a
+director can try. Write it to `plan/research.md`; every director reads it.
 
-Don't write the first idea down and build it: a first idea is the one everyone would have, and
-model-written ideas cluster at the median. Pitch wide, cut hard, then let the person choose. Run
-the room in `references/writers-room.md` with the rubrics in `references/rubrics.md`:
+### 2. Directions
 
-1. List the subject's world (its objects, jargon, people, history) and ban the five ideas anyone
-   would have.
-2. Writers in parallel, one angle each (a hybrid of kinds is an angle), pitch loglines with their
-   kind and natural length; remove duplicates.
-3. A fresh judge checks the gate items, quoting evidence before each answer: a hard "no" is out,
-   the five strongest go on, and the swing (the boldest) always goes on.
-4. The five become pitches of equal length, with their look, sound and escalation; a fresh judge
-   compares them in pairs, both orders, and predicts the person's pick from the taste file.
-5. Offer three different films, one of them the swing, with a mood frame each if you can, and
-   your pick. The judge diagnoses; you and the person decide.
+Start three directors (two in Quick mode), each in its own folder, `studio/A/`, `studio/B/`,
+`studio/C/`, without seeing each other's work (`references/directors.md`). Each owns a whole film,
+not one aspect of it: premise and point of view, the organizing principle (a story, a game, a train,
+a song's form, a journey), the world and what's on screen, the visual language, how things move,
+the editing rhythm, and the sound, plus one risk worth taking. Each writes `treatment.md` in the
+same form and length. A director may run the writers' room (`references/writers-room.md`) or the
+look room (`references/look-room.md`) inside its own direction; none has to.
 
-### 3. Script
+Then a **divergence check**: a fresh judge reads the treatments side by side and flags any two that
+share a premise, an organizing principle or a peak, or differ only in palette or tone. A flagged
+direction is sent back with the overlap named. Different films, not variants of one.
 
-Break the chosen pitch into beats, then write `plan/script.md`: a table of shots with time,
-picture, voice, text on screen and sound, and put the lines in `script.ts`. Then:
+### 3. Pilots
 
-- Time it (`references/writing.md`): narration runs about 150 words a minute; text holds half a
-  second plus a third of a second a word. A film over a minute needs a shape: sequences, a train,
-  troughs before the peak, a peak in the final third, an ending written as carefully as the peak.
-- Notes from a fresh judge, one or two rounds; punch-up on every line that has to land.
-- Read it aloud for real: `bunx corte timeline` says every line at its real length.
+Each director proves its film with a **pilot**: 8 to 15 seconds (5 to 8 in Quick mode) of real
+corte, playable with sound, built in its own folder from the corte skill's `templates/film/`. A pilot
+is a representative miniature of the film, not its opening and not a polished still: the most
+important moment, at least one transition that shows how the film joins its shots, the motion
+language, and the sound where the film has sound. Every director gets the same budget: the same
+length range, the same time, the same fidelity. Pilots are auditions, not finished work: they must
+be comparable, and polish waits for the chosen film (`references/directors.md`, Fidelity).
 
-### 4. Look and sound
+A pilot that fails to render is reported as such, with what failed; the others go on.
 
-Run the look room (`references/look-room.md`): art directors propose directions, each proven with
-two style frames rendered in corte (the hero shot and a contrasting one), and the user picks one
-of two or three. The pick becomes `look.ts`, an art bible in `plan/look.md` and a color script.
-A film that travels (eras, stages) gets a look per section and one invariant across them. The
-corte skill's `references/design.md` has the numbers each direction must keep.
+### 4. Screening
 
-Then the sound (the corte skill's `references/sound.md`, and for the music the corte skill's
-`references/score.md`): the motif,
-the instruments of the subject's world, the tempo map in `timeline.ts`, the sounds only this
-world makes, and the voices, auditioned for the user since you can't hear them.
+Put every pilot in the screening room (`references/screening.md`): `studio/screening.json` lists
+them, and `scripts/screening.ts` builds a page that plays them side by side with sound, a poster
+and a duration each, and a text index for anyone without a browser. Show it to the user with the
+command to open it.
 
-### 5. Animatic
+The first screening is **blind**: labels only, no treatments, no director, no recommendation, so
+pitches don't decide what the pictures should. The user (or a fresh first viewer, in autonomous
+mode) leaves timecoded notes and a first preference. Then reveal the treatments and your
+recommendation, and decide:
 
-Start from the corte skill's `templates/film/`, set the shot list, the tempo map, the lines and a
-still for each shot, and run `./animatic.sh`: one still per shot over the whole soundtrack, in
-seconds, however heavy the film. Put a `corte strip` of the stills in `plan/boards.md` and show
-the user both. Changing a board costs a minute; an animated shot, an hour.
+- **Pick one**, and carry its strongest ideas forward;
+- **Reject all**, and say what was missing; a new round starts from that;
+- **Another round** on one or two directions, with a note each;
+- **A synthesis** ("A's world with C's editing"), written as a new direction of its own and proven
+  with its own pilot before it's chosen: a mix that wasn't tested isn't a choice.
+
+Write the decision, the notes and why in `studio/decisions.md`, and the strongest ideas of the
+directions not chosen in `studio/ideas.md`, so they can come back. Every choice goes in the taste
+file's verdict log, as a choice between films the person watched.
+
+### 5. Development
+
+The chosen pilot becomes the film's seed: keep its code, its look and its sound, and grow the rest
+around it (`references/development.md`). Write the treatment out into `plan/script.md` (beats, then
+the timed shots, `references/writing.md`) and `plan/look.md` (the look as the pilot set it). Then
+build a **story reel**: the whole film at its real timing, moving, cheap to change. Boards with
+several poses per shot over the soundtrack (the corte skill's `templates/film/animatic.sh`), then
+blocked shots (placeholder shapes at their key poses, real camera moves, real transitions), with
+scratch voices, temp music and effects. Picture and sound change together here: no voice-over and
+no score is locked before the reel shows the picture works with it.
+
+Test the riskiest idea at full fidelity now (a 3D sequence, a generated character, a sound that
+carries the film), not at the end.
 
 ### 6. Build
 
-Build with the corte skill's loop: the peak, or the riskiest shot, first, as a proof; then the
-rest in story order, a sheet after every shot. Past a minute, split the shots by act and, if you
-can start subagents, give each act to a builder that shares `look.ts`, `timeline.ts` and the motif
-and loads the corte skill (the corte skill's `references/project.md`, Building a long film). You
-review every act's sheets and keep the joins. Get assets with the corte skill's
-`references/tools.md`, and record each in `assets/CREDITS.md`.
+Build in passes, each one a whole film rendered and reviewed before the next (`references/development.md`):
 
-### 7. Review
+1. **Rough cut**: every shot blocked at its real timing, scratch sound; judged on story and rhythm.
+2. **Fine cut**: motion splined and timed, the look on every shot, the real voices and score;
+   judged on picture and sound, and on every join between shots.
+3. **Polish**: texture, finishing touches, the mix; judged frame by frame.
 
-Render, then look at the film three ways: sheets of every shot and every cut, the rhythm report
-and the checklists (the corte skill's `references/review.md`); then the taste pass and a fresh
-reviewer, a subagent if you can, with the brief, the script and the taste file
-(`references/review.md` here). Never score the film out of ten. Fix every P0 and P1.
+Within a pass, use the corte skill's loop: the peak, or the riskiest shot, first; a sheet after every
+shot. Past a minute, split the shots by sequence and, if you can start subagents, give each to a
+builder that shares `look.ts`, `timeline.ts` and the motif and loads the corte skill. You review
+every sequence whole and keep the joins. Get assets with the corte skill's `references/tools.md`,
+and record each in `assets/CREDITS.md`.
+
+### 7. Critique
+
+After each cut, a braintrust (`references/braintrust.md`): first a **first viewer** that knows
+nothing of the brief or the script and says what it understood, expected, remembered and felt, and
+where it got lost or bored; then **specialists** chosen for this film (story, editing, animation,
+cinematography, art direction, sound, originality), with the brief. Every note cites a timecode and
+what was inspected, and says whether it is a defect, a weakness or a taste. Nobody claims to have
+watched or heard what they only inferred from stills. You decide what to change: notes diagnose,
+they don't vote.
+
+Revise in rounds while each round still finds something that matters; stop when a round finds no
+defect and no weakness a viewer would notice, when the budget is spent, or when the user says so.
+Compare before and after on the renders themselves (the screening room plays versions side by side),
+and check that a fix didn't break what worked.
 
 ### 8. Deliver
 
-Deliver as the corte skill's Finish says: the file verified, the sound at −14 LUFS, captions,
-the platforms' variants, the credits. Hand it over with the command to watch it, and ask: what
-struck you? Which film should it have felt more like? What do you never want again? Their answers
-go in the taste file.
+Deliver as the corte skill's Finish says: the file verified, the sound at −14 LUFS, captions, the
+platforms' variants, the credits. Add the final film to the screening room beside the chosen pilot,
+so the user can see what the pilot promised and what the film kept. Hand it over with the command to
+watch it, and ask: what struck you, and at what moment? Which pilot or film should it have felt
+more like? What do you never want again?
 
-### 9. Notes
+### 9. Notes and learning
 
-When the person reacts, follow `references/notes.md`: their reactions first, verbatim; then a
-diagnosis for each note (symptom, cause, two fixes), fixed in order (story, timing, picture,
-sound, polish); one consolidated round; only the changed shots rendered again; a numbered version.
+When the person reacts, follow `references/notes.md`: reactions first, verbatim and timecoded;
+then a diagnosis for each note (symptom, cause, two fixes), fixed in order (story, timing, picture,
+sound, polish); only the changed shots rendered again; a numbered version in the screening room.
 
-## The plan folder
+Before the session ends, update the taste file with what the person chose and rejected, marked as
+lasting, for this film only, or a guess (`references/taste.md`), and write in `lessons.md` what this
+film taught: what was tried, what happened, and whether to try it again.
 
-Keep the film's decisions next to its code, in `plan/` beside `Film.ts`, so the user (or the next
-session) can pick it up:
+## The folders
+
+Keep the film's decisions next to its code, so the user, or the next session, can pick it up:
 
 | File | Holds |
 |---|---|
-| `plan/brief.md` | The brief: goal, audience, platform and format, length, tone, must-haves, assets, language |
-| `plan/room.md` | Every pitch, the judge's scores and notes, and why the winner won |
-| `plan/script.md` | The script as a table of shots: time, picture, voice, text on screen, sound |
-| `plan/look.md` | The art bible: the chosen direction, its style frames, the color script |
-| `plan/boards.md` | The storyboard: a still per shot, with its sheet path and what it must show |
-| `plan/review.md` | Each review pass: what was checked, what failed, what changed; the person's reactions |
+| `plan/brief.md` | The brief, the mode, what the machine can do |
+| `plan/research.md` | The subject's world, the banned ideas, reference sequences and the principles taken from them |
+| `plan/script.md` | The chosen film's script: the point, beats, and a table of timed shots |
+| `plan/room.md` | The script's draft notes, punch-up and table read (`references/writers-room.md`) |
+| `plan/look.md` | The art bible: the look as the pilot set it, the color script |
+| `plan/review.md` | Each critique: who saw what, the notes with timecodes, what changed; the person's reactions |
+| `studio/<label>/` | Each direction's own film folder: `treatment.md`, its pilot's code, `out/` |
+| `studio/screening.json` | Every pilot, reel and cut screened, with its version and what it is for |
+| `studio/screening.html`, `studio/screening.md` | The screening room, built from it; the text index |
+| `studio/notes.jsonl` | Timecoded notes and decisions left in the screening room |
+| `studio/decisions.md` | Where the film stands, every greenlight, choice and reopened lock, with why; the gaps corte showed |
+| `studio/ideas.md` | The strongest ideas of directions not chosen, for this film or the next |
+
+The chosen direction's folder becomes the film: either build on in `studio/<label>/` or move its
+files to the project's root; say which in `studio/decisions.md`.
 
 ## References
 
 | Read | When |
 |---|---|
-| `references/taste.md` | The taste file: what it holds, how judges use it, how it grows |
-| `references/writers-room.md` | Running the room: roles, prompts for writers and judges, rounds, and when to stop |
-| `references/rubrics.md` | The rules for each kind of video, trips and spectacle included, as checklists a judge answers |
-| `references/writing.md` | Hooks, structures, comedy, timing, films of one to three minutes, devices, endings |
-| `references/look-room.md` | Choosing the look: directions, style frames, the judge, locking it, a look per section |
-| `references/review.md` | The taste pass, and the brief for a fresh reviewer |
+| `references/research.md` | Researching the subject and references, and turning them into principles and experiments |
+| `references/directors.md` | Independent directors, treatments, the divergence check, pilots, fidelity and budgets, choosing |
+| `references/screening.md` | The screening room: building it, blind and informed screenings, notes, decisions |
+| `references/development.md` | Story reels, blocking, risk tests, rough to fine to polish, picture and sound together, locks |
+| `references/braintrust.md` | Critique: first viewers, specialists, evidence, perception limits, revision rounds |
+| `references/taste.md` | The taste file and the lessons file: what they hold, how they grow, how judges use them |
+| `references/writers-room.md` | A writers' room, when a direction wants one: loglines, a gate, pitches, punch-up, table reads |
+| `references/look-room.md` | Style frames as studies, when a direction's look needs one decided before the pilot |
+| `references/rubrics.md` | What each kind of video tends to need, as questions a critic answers, and how to break them on purpose |
+| `references/writing.md` | Hooks, structures, comedy, timing, films of one to three minutes, endings, the script format |
 | `references/notes.md` | After the person watches: reactions, diagnosis, the order of passes, vague notes translated |

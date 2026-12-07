@@ -17,19 +17,20 @@ The structure every corte film so far has converged on, and what `templates/film
 ```text
 <film>/
   Film.ts        the default export: Film.composition, the assets, the timeline, the captions, the cast
-  timeline.ts    fps, size, the tempo map, the shot list (bars, tempo, board frame), the beats
+  timeline.ts    fps, size, the tempo map, the shot list (bars, tempo, key poses), the beats
   look.ts        palette, type keys and sizes, safe margins, pulse(), shared drawing
   script.ts      the voices and their cast, and each shot's script: its lines and sounds, and the marks it returns
   score.ts       the music: a file you may use, or one synthesized on the grid
   shots.ts       the shots, as views that take their marks as props (one file per act when it grows)
   soundtrack.ts  writes the mixed sound alone, for render.sh and the animatic
   render.sh      renders scenes in parallel and joins them, for long or heavy films
-  animatic.sh    one still per shot over the whole soundtrack: the timing, in seconds
+  animatic.sh    each shot's key poses, each held until the next, over the whole soundtrack: the timing and staging, in seconds
   assets/
     fonts/       TTF, OTF, WOFF or WOFF2 faces not on Google Fonts, each with its license (OFL.txt)
     images/ models/ video/
     CREDITS.md   where every asset came from, and its license
   plan/          the decisions behind the film, when the corte-director skill planned it
+  studio/        the directions, pilots and screening room the corte-director skill explored
 ```
 
 Keep one file per concern. When a film passes about 300 lines in a file, split shots by act
@@ -49,8 +50,9 @@ Keep one file per concern. When a film passes about 300 lines in a file, split s
    narrator is cast with a speech model: `bunx corte install speech kokoro` and
    `bun add onnxruntime-node phonemizer`. Without them the film fails with an `UnsaidError` that
    says what to install.
-4. Set the shot list, the tempo map and the lines from the script; run `./animatic.sh` for the
-   timing; then replace the placeholder shots and the score one shot at a time, checking each.
+4. Set the shot list, the tempo map and the lines from the script, and each shot's key `poses`;
+   run `./animatic.sh` for the timing and the staging; then replace the placeholder shots and
+   the score one shot at a time, checking each.
 
 ## One clock: the beat grid
 
