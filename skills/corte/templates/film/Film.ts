@@ -11,7 +11,7 @@ import { bpmAt, fps, frames, height, type ShotName, shots, width } from "./timel
 //
 //   bunx corte strip Film.ts --scene Hook --frames 0,6,12,30,60,119 --output out/hook.png
 //   bunx corte timeline Film.ts
-//   ./animatic.sh            one still per shot over the soundtrack, in seconds
+//   ./animatic.sh            each shot's key poses over the soundtrack, in seconds
 //   bunx corte render Film.ts --output out/film.mp4
 
 const assets = {

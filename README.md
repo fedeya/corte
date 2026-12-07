@@ -30,8 +30,8 @@ bunx corte install skill
 
 Then ask your agent for a film: _"use the corte skill to make a 30-second sketch about our
 launch"_. The `corte` skill builds every shot, checks its own frames and mix, and renders.
-`corte-director` (experimental) pitches three films, writes a timed script, and designs the look
-and sound with you.
+`corte-director` (experimental) has three directors each prove a different film in a short
+playable pilot, screens them side by side for you to choose, and develops the chosen one.
 
 ## A film
 

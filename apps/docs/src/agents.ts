@@ -437,7 +437,7 @@ export const sections: ReadonlyArray<Section> = [
           "$ corte install skill -a claude-code -y",
           "Installed corte in .claude/skills/corte, for claude-code",
           "Installed corte-director in .claude/skills/corte-director, for claude-code",
-          `Ask your agent to "use the corte skill to make a video about …", or type /corte in Claude Code; corte-director, experimental, takes an idea from pitches to a film`,
+          `Ask your agent to "use the corte skill to make a video about …", or type /corte in Claude Code; corte-director, experimental, takes an idea from competing pilots to a film`,
         ),
       },
       {

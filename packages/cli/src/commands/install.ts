@@ -295,7 +295,7 @@ const installSkill = Command.make(
         ),
       ),
       ...skipped.map(({ skill, agent }) => `Skipped ${skill} for ${agent}: it isn't installed here`),
-      `Ask your agent to "use the corte skill to make a video about …", or type /corte in Claude Code${names.includes("corte-director") ? "; corte-director, experimental, takes an idea from pitches to a film" : ""}`,
+      `Ask your agent to "use the corte skill to make a video about …", or type /corte in Claude Code${names.includes("corte-director") ? "; corte-director, experimental, takes an idea from competing pilots to a film" : ""}`,
     ])
   }, answering),
 ).pipe(

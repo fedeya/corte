@@ -1,6 +1,6 @@
 ---
 name: corte
-description: Writes, checks and renders videos in TypeScript with corte (Effect UI views drawn frame by frame, a timeline in film time, FFmpeg encoding). Use whenever the user wants a video, animation, motion graphic, explainer, launch or product video, ad, social clip, title card, music video, data story or any rendered MP4 made with corte, or asks to change, fix, check, speed up or render a corte film (Video.view, Film.composition, corte preview, corte render), even if they don't name corte. Covers starting a project from the film template, the API, design and motion that don't look generated, sound, voices, music, captions and 3D, and checking the result without watching or hearing it, in frames, contact sheets, motion paths, snapshots, loudness and a rhythm report. To develop an idea into a film first (pitches, a look chosen from style frames, the person's taste), pair it with the corte-director skill.
+description: Writes, checks and renders videos in TypeScript with corte (Effect UI views drawn frame by frame, a timeline in film time, FFmpeg encoding). Use whenever the user wants a video, animation, motion graphic, explainer, launch or product video, ad, social clip, title card, music video, data story or any rendered MP4 made with corte, or asks to change, fix, check, speed up or render a corte film (Video.view, Film.composition, corte preview, corte render), even if they don't name corte. Covers starting a project from the film template, the API, design and motion that don't look generated, sound, voices, music, captions and 3D, and checking the result without watching or hearing it, in frames, contact sheets, motion paths, snapshots, loudness and a rhythm report. To develop an idea into a film first (competing pilots screened side by side, story reels, critique, the person's taste), pair it with the corte-director skill.
 license: MIT
 compatibility: Requires Bun, FFmpeg and the corte package. 3D (Space) draws on macOS with Apple silicon. Spoken lines need `corte install speech`.
 metadata:
@@ -42,7 +42,8 @@ Don't open the template and start animating. First:
 
 A film with a story, a trip or a world, anything over 45 seconds, or an idea the user wants
 developed rather than built, is planned with the **corte-director** skill when it is installed:
-it pitches, writes, picks a look with the user and hands this skill a script to build.
+its directors prove competing films in short pilots built with this skill, the user chooses one in
+a screening room, and it grows into the film in story reels and cuts this skill builds.
 
 ### Defaults that make a film look generated
 
