@@ -69,12 +69,22 @@ export const run = ({ texts, restore }) =>
       const s = document.createElement("small")
       s.textContent = label[key]
       clip.append(s, body(key))
+      // The keyboard does what the hand does: Enter or Space picks a clip and swaps it with the
+      // one picked; the arrows move it a place along.
+      clip.tabIndex = 0
+      clip.setAttribute("role", "button")
+      clip.setAttribute("aria-label", `${label[key]}: Enter to pick or swap, arrows to move`)
       clip.addEventListener("pointerdown", grab)
+      clip.addEventListener("keydown", key_)
       clips[key] = clip
     }
     const lay = () => {
+      // Moving a clip in the page drops its focus: give it back.
+      const focused = document.activeElement
       for (const key of order) track.append(clips[key])
       track.append(head)
+      if (focused instanceof HTMLElement && focused.isConnected && track.contains(focused))
+        focused.focus({ preventScroll: true })
     }
     lay()
 
@@ -128,6 +138,50 @@ export const run = ({ texts, restore }) =>
       void changed()
     }
 
+    /** A tap, or Enter: pick the clip, put it back, or swap it with the one picked. */
+    const tap = (key) => {
+      const clip = clips[key]
+      if (!picked) {
+        picked = key
+        clip.classList.add("picked")
+        A.play("tock", { gain: 0.5, rate: 1.3 })
+      } else if (picked === key) {
+        clip.classList.remove("picked")
+        picked = undefined
+      } else {
+        const other = picked
+        clips[other].classList.remove("picked")
+        picked = undefined
+        swap(other, key)
+      }
+    }
+
+    /** Moves `key` to place `to`, the others closing up behind it. */
+    const place = (key, to) => {
+      const from = order.indexOf(key)
+      if (to === from || to < 0 || to >= order.length) return
+      const before = rects()
+      order.splice(from, 1)
+      order.splice(to, 0, key)
+      lay()
+      moved(before)
+      void changed()
+    }
+
+    function key_(e) {
+      if (solved) return
+      const key = e.currentTarget.dataset.key
+      if (e.key === "Enter" || e.key === " ") {
+        e.preventDefault()
+        tap(key)
+      } else if (e.key === "ArrowLeft" || e.key === "ArrowRight") {
+        e.preventDefault()
+        if (picked) clips[picked].classList.remove("picked")
+        picked = undefined
+        place(key, order.indexOf(key) + (e.key === "ArrowLeft" ? -1 : 1))
+      }
+    }
+
     function grab(e) {
       if (solved) return
       const clip = e.currentTarget
@@ -137,6 +191,7 @@ export const run = ({ texts, restore }) =>
       const startX = e.clientX
       const all = rects()
       let dragging = false
+      let ended = false
       let to = order.indexOf(key)
       const from = to
       const w = all[key].width
@@ -164,41 +219,27 @@ export const run = ({ texts, restore }) =>
           clips[k].style.transform = shift ? `translateX(${shift}px)` : ""
         })
       }
-      const up = () => {
+      // A gesture ends once, by whichever comes first; both of its listeners go with it, so a later
+      // gesture on the same clip never meets this one's leftovers.
+      const end = (event) => {
+        if (ended) return
+        ended = true
         clip.removeEventListener("pointermove", move)
+        clip.removeEventListener("pointerup", end)
+        clip.removeEventListener("pointercancel", end)
         for (const k of order) {
           clips[k].style.transition = ""
           clips[k].style.transform = ""
         }
         clip.classList.remove("lift")
-        if (!dragging) {
-          // A tap: pick it, or swap it with the one picked.
-          if (!picked) {
-            picked = key
-            clip.classList.add("picked")
-            A.play("tock", { gain: 0.5, rate: 1.3 })
-          } else if (picked === key) {
-            clip.classList.remove("picked")
-            picked = undefined
-          } else {
-            const other = picked
-            clips[other].classList.remove("picked")
-            picked = undefined
-            swap(other, key)
-          }
-          return
-        }
-        if (to === from) return
-        const before = rects()
-        order.splice(from, 1)
-        order.splice(to, 0, key)
-        lay()
-        moved(before)
-        void changed()
+        // A canceled gesture (the browser took the pointer) leaves the clips as they were.
+        if (event.type === "pointercancel") return
+        if (!dragging) tap(key)
+        else place(key, to)
       }
       clip.addEventListener("pointermove", move)
-      clip.addEventListener("pointerup", up, { once: true })
-      clip.addEventListener("pointercancel", up, { once: true })
+      clip.addEventListener("pointerup", end)
+      clip.addEventListener("pointercancel", end)
     }
 
     const nag = setInterval(() => {

@@ -34,9 +34,13 @@ const write = (state) => {
   return state
 }
 
-/** Raises the level to at least `level`; never lowers it. */
+/**
+ * Raises the level to at least `level`; never lowers it. At 5 the site is spliced back clean, so
+ * the effects woken before it go too; a poke done after wakes its own again.
+ */
 export const raise = (level) => {
   const state = read()
+  if (level >= 5) sessionStorage.removeItem(WOKEN)
   return state.level >= level ? state : write({ ...state, level })
 }
 

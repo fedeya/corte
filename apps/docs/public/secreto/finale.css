@@ -574,6 +574,10 @@ html.finale-paper [data-finale-wanted] {
 .finale-clip.picked {
   outline-color: #efe8d6;
 }
+.finale-clip:focus-visible {
+  outline-color: #efe8d6;
+  outline-style: dashed;
+}
 .finale-clip.lit {
   outline-color: #fffcf0;
   background: #fffcf0;
