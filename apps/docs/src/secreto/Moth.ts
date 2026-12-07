@@ -7,7 +7,7 @@ import { Command, Component, Mount, UiSchema } from "effect/ui"
 import { Html } from "effect/ui/html"
 import { Effect, Layer, Queue, Schema, Stream } from "effect"
 import { upright } from "../rollo/cinema.ts"
-import { burnSeconds, holeOf, paintBurn, paintScar } from "./burn.ts"
+import { burnSeconds, heldAt, heldSeconds, holeOf, paintBurn, paintScar } from "./burn.ts"
 import { Say } from "./marks.ts"
 import { burned, effects, Hole, lines, Secreto } from "./Secret.ts"
 import { Sfx, Sound } from "./sound.ts"
@@ -43,6 +43,8 @@ export const reel = {
   beam: { wide: { x: 0.7, y: 0.2 }, tall: { x: 0.74, y: 0.27 } },
   /** The beam where it moves, by the dark stretch's first still: on the black card, clear of its words. */
   beams: new Map<number, Beam>([[463, { wide: { x: 0.62, y: 0.24 }, tall: { x: 0.66, y: 0.26 } }]]),
+  /** Where it rests, out of the beam, while the reader asks for less motion: a corner clear of the cards' words. */
+  perch: { wide: { x: 0.2, y: 0.22 }, tall: { x: 0.22, y: 0.2 } },
   timecode: "05:02",
 } as const
 
@@ -59,16 +61,18 @@ const beamOf = (from: number | null): Beam | null => {
 /**
  * Moves the moth every frame while it's out: wandering the whole picture, slow enough to catch, with
  * a little flutter (the wings do the fast part); into the beam while there's one, and drifting back
- * out after.
+ * out after. While the reader asks for less motion it rests, still, where it would fly to: in the
+ * beam while there's one, at its perch otherwise.
  */
 const Flutter = Mount.makeStream(
   "SecretoFlutter",
-  { args: { beam: Schema.NullOr(Beam) } },
+  { args: { beam: Schema.NullOr(Beam), still: Schema.Boolean } },
   (node: HTMLElement, args, changes) =>
     Stream.callback<never>(() =>
       Effect.gen(function* () {
         const tall = window.matchMedia(upright)
         let beam = args.beam
+        let still = args.still
         /** The beam it last flew to, kept while it drifts back out. */
         let lamp = beam
         /** How far it has gone toward the beam: 0 wandering, 1 in it. */
@@ -78,7 +82,15 @@ const Flutter = Mount.makeStream(
         let frame = 0
         const fly = (time: number) => {
           const box = node.parentElement?.getBoundingClientRect()
-          if (box !== undefined && box.width > 0) {
+          if (box !== undefined && box.width > 0 && still) {
+            const wide = !(tall.matches || box.width < 600)
+            const rest = beam === null ? reel.perch : beam
+            const to = wide ? rest.wide : rest.tall
+            node.style.transform = `translate(${(box.width * to.x).toFixed(1)}px, ${(box.height * to.y).toFixed(1)}px)`
+            lamp = beam
+            pull = beam === null ? 0 : 1
+            then = 0
+          } else if (box !== undefined && box.width > 0) {
             const t = time / 1000
             const step = Math.min(0.1, then === 0 ? 0 : (time - then) / 1000)
             then = time
@@ -105,7 +117,12 @@ const Flutter = Mount.makeStream(
         }
         frame = requestAnimationFrame(fly)
         yield* Effect.addFinalizer(() => Effect.sync(() => cancelAnimationFrame(frame)))
-        yield* Stream.runForEach(changes, (next) => Effect.sync(() => (beam = next.beam))).pipe(Effect.forkScoped)
+        yield* Stream.runForEach(changes, (next) =>
+          Effect.sync(() => {
+            beam = next.beam
+            still = next.still
+          }),
+        ).pipe(Effect.forkScoped)
       }),
     ),
 )
@@ -133,11 +150,12 @@ const Scar = Mount.makeStream("SecretoScar", { args: { hole: Hole } }, (node: HT
 /**
  * The burn, over the screen, from the point the moth was caught at (in the window): the frame on the
  * screen jams in the gate, the lamp burns through it, and the film runs on. The page holds still
- * while it burns. Gives the hole it left, once the film runs again.
+ * while it burns. Gives the hole it left, once the film runs again. While the reader asks for less
+ * motion, the burned frame shows still, for a moment, instead.
  */
 const Burning = Mount.makeStream(
   "SecretoBurning",
-  { args: { x: Schema.Finite, y: Schema.Finite } },
+  { args: { x: Schema.Finite, y: Schema.Finite, still: Schema.Boolean } },
   (node: HTMLCanvasElement, args) =>
     Stream.callback<Hole>((queue) =>
       Effect.gen(function* () {
@@ -163,10 +181,14 @@ const Burning = Mount.makeStream(
         document.documentElement.style.overflow = "hidden"
         let frame = 0
         const begun = performance.now()
+        // Held, the frame shows once, where the lamp has burned through it, and stays put.
+        if (args.still) paintBurn(node, box.width, box.height, still, at, seed, heldAt, 0)
         const draw = (time: number) => {
           const t = (time - begun) / 1000
-          node.style.opacity = String(paintBurn(node, box.width, box.height, still, at, seed, t, Math.random()))
-          if (t < burnSeconds) frame = requestAnimationFrame(draw)
+          if (!args.still) {
+            node.style.opacity = String(paintBurn(node, box.width, box.height, still, at, seed, t, Math.random()))
+          }
+          if (t < (args.still ? heldSeconds : burnSeconds)) frame = requestAnimationFrame(draw)
           else {
             Queue.offerUnsafe(queue, holeOf(at, seed))
             Queue.endUnsafe(queue)
@@ -256,11 +278,12 @@ const MothShape = <M>(h: Html.H<M>) =>
 
 /**
  * The moth over the home's film, on its screen. `dark` is the dark stretch the reel is in, by its
- * first still, or `null`; `film` whether the screen shows the cartoon, not the stage before it.
+ * first still, or `null`; `film` whether the screen shows the cartoon, not the stage before it;
+ * `still` whether the reader asked for less motion, when it rests and burns without moving.
  */
 export const MothNoDeps = Html.component({
   name: "Moth",
-  props: Schema.Struct({ dark: Schema.NullOr(Schema.Int), film: Schema.Boolean }),
+  props: Schema.Struct({ dark: Schema.NullOr(Schema.Int), film: Schema.Boolean, still: Schema.Boolean }),
   model: Schema.Struct({
     /** Where in the window the moth was caught, while the film burns. */
     burning: Schema.NullOr(Point),
@@ -280,7 +303,7 @@ export const MothNoDeps = Html.component({
     },
   },
   view: (h, { burning }) => {
-    const { dark, film } = h.props
+    const { dark, film, still } = h.props
     const secret = h.reads.secreto
     const hole = secret.hole
     // Each part keyed, so one coming or going doesn't make the others again.
@@ -295,7 +318,7 @@ export const MothNoDeps = Html.component({
         ? h.div
             .key("moth")
             .class(styles.flier)
-            .onMount(Flutter({ beam: beamOf(dark) }))
+            .onMount(Flutter({ beam: beamOf(dark), still }))
             .children(
               h.div.class(styles.shadow).children(MothShape(h)),
               // The hand needn't land on the moth: anywhere near it catches it.
@@ -312,7 +335,7 @@ export const MothNoDeps = Html.component({
             .key("burn")
             .class(styles.burn)
             .attr("aria-hidden", "true")
-            .onMount(Burning(burning).pipe(Mount.map((hole) => MothMessage.Burned({ hole })))),
+            .onMount(Burning({ ...burning, still }).pipe(Mount.map((hole) => MothMessage.Burned({ hole })))),
     )
   },
 })

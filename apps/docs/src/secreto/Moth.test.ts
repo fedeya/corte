@@ -13,7 +13,7 @@ const hole = { x: 0.41, y: 0.24, r: 0.085, seed: 7 }
 describe("Moth", () => {
   it.effect("caught, burns the picture once, keeps the hole and comes back, every time", () =>
     Effect.gen(function* () {
-      const s = yield* Story.make(MothNoDeps, { dark: null, film: true })
+      const s = yield* Story.make(MothNoDeps, { dark: null, film: true, still: false })
       s.shared(Secreto, opened)
       s.send(MothMessage.CaughtMoth(at)).expectExact(PlayMothSound.make({ sound: "burn" }))
       assert.deepStrictEqual(s.model.burning, at)

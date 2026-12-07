@@ -395,7 +395,7 @@ export const Home = Html.component({
                       )
                   : null,
                 // A moth loose on the film, the whole film long.
-                index === 0 ? Moth(h, { key: "moth", props: { dark, film } }) : null,
+                index === 0 ? Moth(h, { key: "moth", props: { dark, film, still: still !== false } }) : null,
               ),
               // On a phone the screen is too small for the words written on it: they go under it
               // (beside it, held sideways), and only the title stays on the stage.

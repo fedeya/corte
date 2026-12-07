@@ -86,6 +86,9 @@ export const paintScar = (canvas: HTMLCanvasElement, width: number, height: numb
 
 /** How long the burn takes, from the jam to the film running again, in seconds. */
 export const burnSeconds = 2.25
+/** For a reader who asked for less motion: the moment of the burn shown still, and for how long. */
+export const heldAt = 1.45
+export const heldSeconds = 1.2
 /** The widest the hole opens, as a fraction of the screen's shorter side. */
 const widest = 0.085
 
