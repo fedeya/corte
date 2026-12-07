@@ -165,7 +165,7 @@ export const timeline = Effect.gen(function* () {
 
 A program that runs past a fixed `length` fails the layout with a `ShotOverrunError` that says by how much, so a later cut never moves without you noticing.
 
-When a shot ends, its Scope closes: a loop or an overlay started in it stops at the cut. A sound played once keeps playing to its end.
+At the end of a shot, its Scope closes: a loop or an overlay started in it stops at the cut. A sound played once keeps playing to its end. Cleanup that waits in film time can delay the cut.
 
 Two shots of the same view need different `key`s. The key also names the shot in `corte timeline` and in `--scene`.
 

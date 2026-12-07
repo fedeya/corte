@@ -142,21 +142,31 @@ export type View<Name extends string, Props, Model, Msg, Events, S = never> = Co
   Elements
 >
 
+// A union can have no common keys and still require props in every branch.
+type PropsKeys<Props> = Props extends unknown ? keyof Props : never
+
+type FieldlessProps<Props> = [Props, PropsKeys<Props>] extends [object, never]
+  ? Record<never, never> extends Props
+    ? true
+    : false
+  : false
+
 /**
  * What a shot's program returns for its view: the props, or anything for a view whose Schema has no fields.
  *
  * @category type-level
  */
-export type ShotValue<Props> = [keyof Props] extends [never] ? unknown : Props
+export type ShotValue<Props> = FieldlessProps<Props> extends true ? unknown : Props
 
 /**
  * A view whose Schema has no fields: the only kind a shot that shares a value draws.
  *
  * @category type-level
  */
-export type WithoutProps<Props> = [keyof Props] extends [never]
-  ? unknown
-  : { readonly "a shot that shares a value draws a view without props": never }
+export type WithoutProps<Props> =
+  FieldlessProps<Props> extends true
+    ? unknown
+    : { readonly "a shot that shares a value draws a view without props": never }
 
 // What every shot's view is given.
 type Given = Provided | Component.Shared<"CutProvider">
@@ -211,6 +221,7 @@ export interface ShotOptions {
  * needs a value fails the layout unless its program returned it first. To cut an action short and
  * keep the shot's props, race inside the program and return them after it, or give the shot a
  * `length`: its program returns its props, and the shot holds them to its length.
+ * The shot ends after its Scope closes, so cleanup that waits in film time can delay the cut.
  *
  * ```ts
  * import { Effect, Schema } from "effect"
@@ -242,7 +253,7 @@ export function shot<
   Model,
   Msg,
   Events,
-  A extends ShotValue<Props>,
+  A extends NoInfer<ShotValue<Props>>,
   E = never,
   R = never,
   S = never,
@@ -254,19 +265,26 @@ export function shot<
       "a shot's view needs no service and no atom: give it what it needs as props, or share it"
     >,
   program: Effect.Effect<A, E, R>,
-  options?: ShotOptions,
+  options?: ShotOptions & { readonly shares?: never },
 ): Effect.Effect<A, E | InvalidValueError, Exclude<R, Scope.Scope> | Timeline>
 /**
  * A shot with a length and no program. Its view takes no props.
  */
-export function shot<const Name extends string, Model, Msg, Events, S = never>(
-  view: View<Name, Record<never, never>, Model, Msg, Events, S> &
+export function shot<const Name extends string, Props, Model, Msg, Events, S = never>(
+  view: View<Name, Props, Model, Msg, Events, S> &
     ReadsOnly<
       Exclude<S, Given>,
       "a shot without a program reads only Video.Time, Video.Fonts, Video.Size and Cut.Cut",
       "a shot's view needs no service and no atom: give it what it needs as props, or share it"
-    >,
-  options: ShotOptions & { readonly length: Exclude<ShotOptions["length"], undefined>; readonly shares?: never },
+    > &
+    (FieldlessProps<Props> extends true
+      ? unknown
+      : { readonly "give this shot a program that returns its view's props": never }),
+  options: ShotOptions & {
+    readonly length: NonNullable<ShotOptions["length"]>
+    readonly shares?: never
+    readonly [Effect.TypeId]?: never
+  },
 ): Effect.Effect<void, InvalidValueError, Timeline>
 /**
  * A shot that shares what its program returns with every component inside it, at any depth, under
@@ -300,30 +318,41 @@ export function shot<
 export function shot<Props, A, E, R>(
   view: View<string, Props, unknown, unknown, unknown>,
   programOrOptions: Effect.Effect<A, E, R> | ShotOptions,
-  programOptions: ShotOptions & { readonly shares?: Component.SharedKey<string, unknown> | undefined } = {},
+  programOptions?: ShotOptions & { readonly shares?: Component.SharedKey<string, unknown> | undefined },
 ): Effect.Effect<A | void, E | InvalidValueError, Exclude<R, Scope.Scope> | Timeline> {
   const hasProgram = Effect.isEffect(programOrOptions)
   const program: Effect.Effect<A | void, E, R> = hasProgram ? programOrOptions : Effect.void
-  const options = hasProgram ? programOptions : programOrOptions
+  const options = hasProgram ? (programOptions ?? {}) : programOrOptions
   return Effect.gen(function* () {
     const recorder = yield* Timeline
     const name = view.definition.name
-    registerView(recorder, name, view)
-    const shares = hasProgram ? programOptions.shares : undefined
-    if (shares !== undefined) registerKey(recorder, shares)
     const key = options.key ?? name
+    if (hasProgram && programOptions === undefined && "length" in programOrOptions) {
+      return yield* refuse(
+        "shot",
+        `The shot "${key}" was given an Effect with a length: put the length in a separate options object`,
+      )
+    }
+    const needsProps = hasFields(view.props)
+    if (!hasProgram && needsProps) {
+      return yield* refuse("shot", `The shot "${key}" needs a program that returns its view's props`)
+    }
+    registerView(recorder, name, view)
+    const shares = hasProgram ? programOptions?.shares : undefined
+    if (shares !== undefined) registerKey(recorder, shares)
     const enter = options.enter === undefined ? undefined : yield* entrance(key, options.enter)
-    const length = options.length === undefined ? undefined : yield* lengthOf(key, options.length)
+    const start = yield* filmNow
+    const planned = options.length === undefined ? undefined : yield* lengthOf(key, start, options.length)
     const record: OpenShot = {
       key,
       view: name,
-      needsValue: shares !== undefined || hasFields(view.props),
-      start: yield* filmNow,
+      needsValue: shares !== undefined || needsProps,
+      start,
       end: undefined,
       value: undefined,
       outcome: "running",
       ...(enter === undefined ? {} : { enter }),
-      ...(length === undefined ? {} : { length }),
+      ...(planned === undefined ? {} : { length: planned.length }),
     }
     recorder.shots.push(record)
     if (!recorder.drawers.has(record.key)) {
@@ -336,12 +365,12 @@ export function shot<Props, A, E, R>(
     const held = Effect.gen(function* () {
       const value = yield* Effect.provideService(program, InShot, record.key)
       const encoded = record.needsValue
-        ? encode(record.key, shares !== undefined ? shares.sharesSchema : view.props, hasProgram ? value : {})
+        ? encode(record.key, shares !== undefined ? shares.sharesSchema : view.props, value)
         : Result.succeed({})
       if (Result.isFailure(encoded)) yield* invalid("shot", encoded.failure)
       else if (shares !== undefined) record.value = { _tag: "Shares", shares: shares.name, value: encoded.success }
       else record.value = { _tag: "Props", props: encoded.success }
-      if (length !== undefined) yield* until(Moment.add(record.start, length.duration))
+      if (planned !== undefined) yield* until(planned.due)
       return value
     })
     // However it ends, the shot ends there: returned, failed, or cut short.
@@ -519,13 +548,21 @@ const unreadSpan = (input: unknown) =>
 // A shot's length, some time and finite. Another fails the shot.
 const lengthOf = (
   key: string,
+  start: Moment.Moment,
   length: NonNullable<ShotOptions["length"]>,
-): Effect.Effect<ShotLength, InvalidValueError> => {
+): Effect.Effect<{ readonly length: ShotLength; readonly due: Moment.Moment }, InvalidValueError> => {
   const input = isAtLeast(length) ? length.atLeast : length
   const span = Duration.fromInput(input)
   if (Option.isNone(span)) return refuse("shot", `The shot "${key}" lasts ${unreadSpan(input)}`)
   if (Duration.isFinite(span.value) && Duration.toMillis(span.value) > 0) {
-    return Effect.succeed({ _tag: isAtLeast(length) ? "AtLeast" : "Exactly", duration: span.value })
+    const due = Option.flatMap(Moment.make(span.value), (offset) => Moment.fromFlicks(start.flicks + offset.flicks))
+    if (Option.isNone(due)) {
+      return refuse("shot", `The shot "${key}" lasts ${String(input)}: its end is too far into the film`)
+    }
+    return Effect.succeed({
+      length: { _tag: isAtLeast(length) ? "AtLeast" : "Exactly", duration: span.value },
+      due: due.value,
+    })
   }
   return refuse(
     "shot",
