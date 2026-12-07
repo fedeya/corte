@@ -35,6 +35,24 @@ const scene = (text: string, length: Film.ShotOptions["length"]) =>
   }).pipe(Effect.provide([Tempo.layer({ bpm: 90 }), narrator]))
 
 describe("Film.shot's length", () => {
+  it.effect("plays a view without a program and keeps the same cuts when a program is added", () =>
+    Effect.gen(function* () {
+      const options = {
+        key: "After",
+        length: { atLeast: "2 seconds" },
+        enter: { kind: "fade", over: "1 second" },
+      } satisfies Film.ShotOptions
+      const before = Film.shot(Black, { length: "3 seconds" })
+      const short = yield* Film.layout(Effect.andThen(before, Film.shot(Black, options)))
+      const revised = yield* Film.layout(Effect.andThen(before, Film.shot(Black, Effect.sleep("1 second"), options)))
+      expect(spans(short.timing)).toEqual([
+        ["Black", 0, 3],
+        ["After", 3, 5],
+      ])
+      expect(short.timing.shots).toEqual(revised.timing.shots)
+    }),
+  )
+
   it.effect("holds a shot to exactly its length, and fails one whose program runs past it, by how much", () =>
     Effect.gen(function* () {
       const bars = Duration.toSeconds(Duration.seconds((2 * 4 * 60) / 90))
@@ -294,3 +312,22 @@ describe("Film.shot's length", () => {
     }),
   )
 })
+
+const shared = Component.sharedKey({ name: "ShortShotShared", schema: Schema.String })
+const Shared = Video.view({ name: "Shared", reads: { shared }, view: (h) => h.group() })
+const Union = Video.view({
+  name: "Union",
+  props: Schema.Union([Schema.Struct({ left: Schema.String }), Schema.Struct({ right: Schema.String })]),
+  view: (h) => h.group(),
+})
+
+// @ts-expect-error A shot without a program must have a length.
+export const missingLength = Film.shot(Black, { key: "NoLength" })
+// @ts-expect-error The program has to return the view's props.
+export const missingProps = Film.shot(Line, { length: "1 second" })
+// @ts-expect-error A union of props still needs a program, even if its branches share no keys.
+export const missingUnionProps = Film.shot(Union, { length: "1 second" })
+// @ts-expect-error A program must supply the shared value.
+export const missingSharedValue = Film.shot(Black, { length: "1 second", shares: shared })
+// @ts-expect-error The short form can't use a view with an unprovided read either.
+export const missingRead = Film.shot(Shared, { length: "1 second" })

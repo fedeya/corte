@@ -133,7 +133,7 @@ A few rules:
 
 ### How long a shot lasts
 
-By default, a shot lasts as long as its program. The `length` option changes that:
+When a view takes no props and nothing happens during its shot, give it just a `length`. When a shot has a program, it lasts as long as the program unless `length` says otherwise:
 
 ```ts
 import { Effect } from "effect"
@@ -157,8 +157,8 @@ const Credits = Video.view({
 })
 
 export const timeline = Effect.gen(function* () {
-  yield* Film.shot(Title, Effect.void, { length: "3 seconds" }) // exactly 3 seconds
-  yield* Film.shot(Title, Effect.void, { key: "again", length: yield* Tempo.bars(2) }) // two bars at the current tempo
+  yield* Film.shot(Title, { length: "3 seconds" }) // exactly 3 seconds
+  yield* Film.shot(Title, { key: "again", length: yield* Tempo.bars(2) }) // two bars at the current tempo
   yield* Film.shot(Credits, Effect.sleep("2 seconds"), { length: { atLeast: "4 seconds" } }) // 4 seconds, or longer if the program runs longer
 })
 ```

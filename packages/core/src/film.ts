@@ -203,6 +203,10 @@ export interface ShotOptions {
  * waiting play on past the cut, as long as they are. It returns what its program returns, so a
  * later shot can use a moment from an earlier one.
  *
+ * If the view takes no props and nothing needs to happen in the shot, give it just a `length`:
+ * `Film.shot(Title, { length: "3 seconds" })`. Add a program before the options when the shot
+ * needs to play a sound, say a line, or give its view props.
+ *
  * A shot cut short from outside, by `Effect.race` or a timeout, ends there, and one whose view
  * needs a value fails the layout unless its program returned it first. To cut an action short and
  * keep the shot's props, race inside the program and return them after it, or give the shot a
@@ -253,6 +257,18 @@ export function shot<
   options?: ShotOptions,
 ): Effect.Effect<A, E | InvalidValueError, Exclude<R, Scope.Scope> | Timeline>
 /**
+ * A shot with a length and no program. Its view takes no props.
+ */
+export function shot<const Name extends string, Model, Msg, Events, S = never>(
+  view: View<Name, Record<never, never>, Model, Msg, Events, S> &
+    ReadsOnly<
+      Exclude<S, Given>,
+      "a shot without a program reads only Video.Time, Video.Fonts, Video.Size and Cut.Cut",
+      "a shot's view needs no service and no atom: give it what it needs as props, or share it"
+    >,
+  options: ShotOptions & { readonly length: Exclude<ShotOptions["length"], undefined>; readonly shares?: never },
+): Effect.Effect<void, InvalidValueError, Timeline>
+/**
  * A shot that shares what its program returns with every component inside it, at any depth, under
  * the Effect UI key `shares`: they read it with `reads`, as they read `Video.Time`. Its view takes
  * no props. A component that reads a key its shot doesn't share doesn't compile.
@@ -283,14 +299,17 @@ export function shot<
 // shot has, and a key's value is decoded with its own Schema.
 export function shot<Props, A, E, R>(
   view: View<string, Props, unknown, unknown, unknown>,
-  program: Effect.Effect<A, E, R>,
-  options: ShotOptions & { readonly shares?: Component.SharedKey<string, unknown> | undefined } = {},
-): Effect.Effect<A, E | InvalidValueError, Exclude<R, Scope.Scope> | Timeline> {
+  programOrOptions: Effect.Effect<A, E, R> | ShotOptions,
+  programOptions: ShotOptions & { readonly shares?: Component.SharedKey<string, unknown> | undefined } = {},
+): Effect.Effect<A | void, E | InvalidValueError, Exclude<R, Scope.Scope> | Timeline> {
+  const hasProgram = Effect.isEffect(programOrOptions)
+  const program: Effect.Effect<A | void, E, R> = hasProgram ? programOrOptions : Effect.void
+  const options = hasProgram ? programOptions : programOrOptions
   return Effect.gen(function* () {
     const recorder = yield* Timeline
     const name = view.definition.name
     registerView(recorder, name, view)
-    const shares = options.shares
+    const shares = hasProgram ? programOptions.shares : undefined
     if (shares !== undefined) registerKey(recorder, shares)
     const key = options.key ?? name
     const enter = options.enter === undefined ? undefined : yield* entrance(key, options.enter)
@@ -317,7 +336,7 @@ export function shot<Props, A, E, R>(
     const held = Effect.gen(function* () {
       const value = yield* Effect.provideService(program, InShot, record.key)
       const encoded = record.needsValue
-        ? encode(record.key, shares !== undefined ? shares.sharesSchema : view.props, value)
+        ? encode(record.key, shares !== undefined ? shares.sharesSchema : view.props, hasProgram ? value : {})
         : Result.succeed({})
       if (Result.isFailure(encoded)) yield* invalid("shot", encoded.failure)
       else if (shares !== undefined) record.value = { _tag: "Shares", shares: shares.name, value: encoded.success }
