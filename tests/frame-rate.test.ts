@@ -2,7 +2,7 @@ import { describe, expect, it } from "@effect/vitest"
 import { Effect, FileSystem, Path, Schema, Stream } from "effect"
 import { ChildProcess, ChildProcessSpawner } from "effect/process"
 import { assets } from "../examples/hello-video/settings.ts"
-import { Composition, Film, Moment, Movie, Resvg, Sound, Video } from "corte-video"
+import { Composition, Film, Moment, Movie, Skia, Sound, Video } from "corte-video"
 import * as Position from "../packages/cli/src/reading/position.ts"
 import { extent } from "../packages/core/src/render/soundtrack.ts"
 import { clipsOf } from "./fixtures/mix.ts"
@@ -206,7 +206,7 @@ describe("frame rates", () => {
           const directory = yield* fs.makeTempDirectoryScoped()
           const output = path.join(directory, "film.mp4")
           const prepared = yield* Composition.prepare(fixture(fps))
-          yield* Movie.render(prepared, { output }).pipe(Effect.provide([Resvg.layer, Movie.Encoder.layer]))
+          yield* Movie.render(prepared, { output }).pipe(Effect.provide([Skia.layer, Movie.Encoder.layer]))
 
           // 2.5 seconds is the frames that start before it: 60 at 23.976, 75 at 29.97, 2.5025 s.
           const count = Number(frameOf(25n * (flicksPerSecond / 10n) - 1n, frames) + 1n)

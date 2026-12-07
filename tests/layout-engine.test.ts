@@ -4,13 +4,13 @@ import { Pixels, Scene, Video, VideoUI } from "corte-video"
 import * as SvgPath from "../packages/core/src/internal/path-data.ts"
 import * as Layout from "../packages/core/src/render/layout.ts"
 import * as Svg from "../packages/core/src/render/svg.ts"
-import { resvg, services } from "./support.ts"
+import { skia, services } from "./support.ts"
 
 const rect = (more: Partial<Scene.Rect> = {}) => Scene.Rect({ fill: "#FFFFFF", ...more })
 
 /** A frame 400 by 200 whose root holds `children`, laid out: where each node lands, and what's found. */
 const laidOut = Effect.fnUntraced(function* (...children: ReadonlyArray<Scene.Node>) {
-  const { loaded } = yield* resvg()
+  const { loaded } = yield* skia()
   const frame = Scene.Frame({ width: 400, height: 200, root: Scene.Group({ children }) })
   const laid = Layout.lay(frame, loaded.fonts, new Map())
   return {
@@ -36,7 +36,7 @@ it.effect("places a child by align and anchor, or pins it at a point by its anch
 
 it.effect("expands what it places to its whole inside, but places an aligned child at its own size", () =>
   Effect.gen(function* () {
-    const { loaded } = yield* resvg()
+    const { loaded } = yield* skia()
     const held = () => rect({ width: 100, height: 50 })
     const [first, second, third] = [held(), held(), held()]
     const stretched = Scene.Group({ children: [first] })
@@ -63,7 +63,7 @@ it.effect("expands what it places to its whole inside, but places an aligned chi
 
 it.effect("lays a texture's contents out as the frame lays its root", () =>
   Effect.gen(function* () {
-    const { loaded } = yield* resvg()
+    const { loaded } = yield* skia()
     // A group of a ground and a pin fills the texture, as a root fills the frame; an aligned
     // child is placed in it at its own size.
     const held = Scene.Group({
@@ -85,7 +85,7 @@ it.effect("lays a texture's contents out as the frame lays its root", () =>
 
 it.effect("lays several children of an h.texture out as it lays one", () =>
   Effect.gen(function* () {
-    const { loaded } = yield* resvg()
+    const { loaded } = yield* skia()
     const Plain = Pixels.source("Plain", { params: Schema.Struct({}), draw: ({ rgba }) => rgba.fill(255) })
     // A ground in a group of its own, and a title in the middle: the group takes the whole texture,
     // and the title its own size.
@@ -212,7 +212,7 @@ it.effect("sizes a group by how far what's pinned in it reaches, and places a pi
     expect(box(pinned)).toMatchObject({ width: 60, height: 15 })
     expect(box(after)?.x).toBe(60)
 
-    const { loaded } = yield* resvg()
+    const { loaded } = yield* skia()
     const root = Scene.Group({ at: { x: 30, y: 40 }, children: [rect({ width: 10, height: 10 })] })
     const laid = Layout.lay(Scene.Frame({ width: 400, height: 200, root }), loaded.fonts, new Map())
     expect(laid.frame.root.children[0]).toMatchObject({ _tag: "Group", translate: { x: 30, y: 40 } })
@@ -258,7 +258,7 @@ it.effect("centers a text's lines where it's centered, and pins text as wide as 
 
 it.effect("draws by zIndex, then in the view's order", () =>
   Effect.gen(function* () {
-    const { look } = yield* resvg()
+    const { look } = yield* skia()
     const over = (red: Partial<Scene.Rect>) =>
       look(
         Scene.Frame({
@@ -348,7 +348,7 @@ const laidWith = Effect.fnUntraced(function* (
   children: ReadonlyArray<Scene.Node>,
   sizes: ReadonlyMap<string, Scene.Viewport> = new Map(),
 ) {
-  const { loaded } = yield* resvg()
+  const { loaded } = yield* skia()
   const frame = Scene.Frame({ width: 400, height: 200, root: Scene.Group({ children }) })
   const laid = Layout.lay(frame, loaded.fonts, sizes)
   return { laid, box: (node: Scene.Node) => laid.boxes.get(node), found: laid.findings.map(({ kind }) => kind) }
@@ -444,7 +444,7 @@ it.effect("gives text the height a tight room holds it to", () =>
 
 it.effect("places a leaf with effects where layout put it, in its group's coordinates", () =>
   Effect.gen(function* () {
-    const { loaded } = yield* resvg()
+    const { loaded } = yield* skia()
     const plain = rect({ at: { x: 50, y: 20 }, width: 10, height: 10 })
     const blurred = rect({ at: { x: 50, y: 20 }, width: 10, height: 10, blur: 1 })
     const places = [plain, blurred].map((node) => {
@@ -457,7 +457,7 @@ it.effect("places a leaf with effects where layout put it, in its group's coordi
 
 it.effect("clips to a box with corners of two radii", () =>
   Effect.gen(function* () {
-    const { look } = yield* resvg()
+    const { look } = yield* skia()
     const card = Scene.Group({
       width: 100,
       height: 100,
@@ -661,7 +661,7 @@ it.effect("says what runs past a group its most holds smaller than what it place
 
 it.effect("lays what Video.sized draws out at its size, though it's sized again after", () =>
   Effect.gen(function* () {
-    const { loaded } = yield* resvg()
+    const { loaded } = yield* skia()
     const Fills = Video.view({
       name: "Fills",
       reads: { size: Video.Size },

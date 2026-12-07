@@ -21,7 +21,7 @@ import { answer, near } from "../terminal/answer.ts"
 import type * as Cards from "../terminal/cards/index.ts"
 import { answering } from "../terminal/report.ts"
 import * as Monitor from "../terminal/monitor.ts"
-import { backend, namedScene, range, sourceArgs } from "../flags.ts"
+import { namedScene, range, sourceArgs } from "../flags.ts"
 import { prepare, rasterizer } from "../film.ts"
 
 // `corte find`: what is where, and when, in a picture or a video, a screen recording above all,
@@ -153,7 +153,6 @@ export const find = Command.make(
     ),
     scene: namedScene,
     range,
-    backend,
   },
   Effect.fn("CLI.find")(
     function* ({ file: target, input, nest, footage, text, reader, changes: wantChanges, region, scene, range }) {
@@ -320,7 +319,7 @@ export const find = Command.make(
                 { background: "#000000" },
               )
               .pipe(
-                Effect.catchTag(["OutOfReachError", "TextWithoutFontError"], (error) =>
+                Effect.catchTag("TextWithoutFontError", (error) =>
                   Effect.fail(error.inFrame(Composition.FrameIndex.make(index))),
                 ),
               ),
@@ -418,7 +417,7 @@ export const find = Command.make(
         }),
       )
     },
-    (effect, { backend }) => effect.pipe(Effect.provide(rasterizer(backend)), Effect.scoped, answering),
+    (effect) => effect.pipe(Effect.provide(rasterizer), Effect.scoped, answering),
   ),
 ).pipe(
   Command.withDescription(

@@ -2,7 +2,7 @@ import { expect, it } from "@effect/vitest"
 import { Effect } from "effect"
 import showcase, { files } from "../examples/showcase/Showcase.ts"
 import { Composition, type Scene } from "corte-video"
-import { provided, resvg, services } from "./support.ts"
+import { provided, skia, services } from "./support.ts"
 
 const labels = (node: Scene.Node): ReadonlyArray<string> => {
   switch (node._tag) {
@@ -47,13 +47,13 @@ it.effect("rasterizes the bundled image and reports undeclared image IDs", () =>
   Effect.gen(function* () {
     const { sceneAt } = yield* Composition.prepare(showcase, undefined)
     const scene = yield* sceneAt(Composition.FrameIndex.make(150))
-    const { look } = yield* resvg(files)
+    const { look } = yield* skia(files)
     const raster = yield* look(scene)
     const center = (540 * scene.width + 1435) * 4
-    expect(raster.svg).toContain("data:image/png;base64,")
+    expect(raster.svg).toContain('xlink:href="corte:image:Wave"')
     expect([...raster.pixels.subarray(center, center + 4)]).not.toEqual([11, 18, 29, 255])
 
-    const missing = yield* resvg({ fonts: files.fonts })
+    const missing = yield* skia({ fonts: files.fonts })
     const error = yield* Effect.flip(missing.look(scene))
     expect(error.message).toBe('Image "Wave" is not declared in the composition assets')
   }).pipe(Effect.provide(services)),

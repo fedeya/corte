@@ -52,7 +52,6 @@
     "./Pixels": "./src/Pixels.ts",
     "./Rasterizer": "./src/Rasterizer.ts",
     "./Replay": "./src/Replay.ts",
-    "./Resvg": "./src/Resvg.ts",
     "./Scene": "./src/Scene.ts",
     "./Skia": "./src/Skia.ts",
     "./Sound": "./src/Sound.ts",

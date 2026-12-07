@@ -109,6 +109,6 @@ export const check = Command.make(
   ),
 ).pipe(
   Command.withDescription(
-    "Build and lay out every frame, as a render does without drawing it, and name the fonts, images, videos and sources a frame draws that the composition doesn't declare, the frames that fail, the nodes resvg couldn't draw, layouts that contradict themselves, text that doesn't fit its box, what a group places past its box, text maxLines cut, text cut by the frame's edge, its texture's or, with --safe-area, the safe area's, characters a font lacks, and footage heard but never drawn or drawn on after its sound was stopped",
+    "Build and lay out every frame, as a render does without drawing it, and name the fonts, images, videos and sources a frame draws that the composition doesn't declare, the frames that fail, layouts that contradict themselves, text that doesn't fit its box, what a group places past its box, text maxLines cut, text cut by the frame's edge, its texture's or, with --safe-area, the safe area's, characters a font lacks, and footage heard but never drawn or drawn on after its sound was stopped",
   ),
 )

@@ -1,7 +1,7 @@
 import { describe, expect, expectTypeOf, it } from "@effect/vitest"
 import { Context, Effect, Layer, Schema, type Scope } from "effect"
 import { Assets, Composition, Film, Pixels, Video } from "corte-video"
-import { fonts, resvgOver, services } from "./support.ts"
+import { fonts, services, skiaOver } from "./support.ts"
 
 // A source of pixels gets ready with what it needs: a service of the film's own, which the
 // composition then needs, and a resource held until the preparation closes.
@@ -84,7 +84,7 @@ describe("What a source of pixels needs", () => {
         Effect.gen(function* () {
           const { sceneAt, assets } = yield* Composition.prepare(provided)
           expect(opened).toEqual(["lamp on"])
-          const { look } = resvgOver(assets)
+          const { look } = yield* skiaOver(assets)
           const shown = yield* look(yield* sceneAt(Composition.FrameIndex.make(0)))
           expect(shown.at(10, 10)).toEqual([200, 200, 200])
         }),

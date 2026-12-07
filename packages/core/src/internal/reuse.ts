@@ -22,14 +22,14 @@ import { nativePlatform } from "./native.ts"
 // Frames rasterized once and reused across renders: a render that asks for it looks each frame up by
 // a key made of everything its pixels depend on, after its Scene IR is built and before it's drawn.
 // The key is the frame as data, the bytes of the images it draws and of the fonts its text is set
-// in, the backend, the background, and the code that draws: the same key, the same pixels, but for
+// in, the background, and the code that draws: the same key, the same pixels, but for
 // what the frame draws from code a key can't see. Its sources of pixels and its video frames are
 // traced as it's drawn, each with a digest of what it gave, and kept with it: before an entry is
 // read, those are asked for again, a cheap part of drawing it, and it's read only if each gives the
 // same. An entry that can't be read, or reads wrong, is drawn again: never a stale frame.
 
 /** Bumped when an entry, or what a key is made of, changes: older entries are then never read. */
-const format = 2
+const format = 3
 
 /** A canvas `width` by `height`, clear, for a source to draw on again. */
 const clear = (width: number, height: number) => ({ width, height, rgba: new Uint8Array(width * height * 4) })
@@ -228,7 +228,7 @@ const skipped = new Set(["node_modules", "target", "test", ".git", ".turbo"])
 
 /**
  * The code that draws frames, as one digest: corte's own files, every package of its workspace when
- * it runs from one, and the native backend it loads. A change to any of them makes every key new.
+ * it runs from one, and the Skia addon it loads. A change to any of them makes every key new.
  */
 const codeIdentity = Effect.gen(function* () {
   const fs = yield* FileSystem.FileSystem
@@ -259,7 +259,7 @@ const codeIdentity = Effect.gen(function* () {
       ),
     )
   yield* visit(root)
-  // The native backend for this machine, installed as a package of its own outside corte's.
+  // The Skia addon for this machine, installed as a package of its own outside corte's.
   const platform = yield* nativePlatform
   const addon = yield* Effect.try(() => import.meta.resolve(`corte-skia-${platform}/corte_skia.node`)).pipe(
     Effect.flatMap((href) => path.fromFileUrl(new URL(href))),
@@ -365,7 +365,7 @@ const pixelsOf = (packed: Uint8Array, width: number, height: number) =>
   Effect.gen(function* () {
     const rgba = yield* decompress(packed)
     if (rgba.length !== width * height * 4) return yield* new EntryError({ reason: "size" })
-    // A plain Uint8Array, as a backend gives one.
+    // A plain Uint8Array, as Skia gives one.
     return new Uint8Array(rgba.buffer, rgba.byteOffset, rgba.byteLength)
   })
 
@@ -449,12 +449,11 @@ export interface Reuse {
   /** `rasterizer` drawing through the cache: what it draws for a frame is looked up first. */
   readonly through: (rasterizer: Rasterizer["Service"]) => Rasterizer["Service"]
   /**
-   * How a frame drawn from `assets` by `backend` is keyed, as `through` keys it: what cutting a
-   * movie into segments goes by, before any of it is drawn.
+   * How a frame drawn from `assets` is keyed, as `through` keys it: what cutting a movie into
+   * segments goes by, before any of it is drawn.
    */
   readonly keys: (
     assets: Loaded,
-    backend: string,
   ) => Effect.Effect<(frame: Scene.Frame, background: string | undefined) => Effect.Effect<string>>
   readonly segments: {
     /** The key of a segment: how it's encoded, and its frames' keys in order. */
@@ -607,7 +606,7 @@ export const make = Effect.fnUntraced(function* (options: Options = {}) {
     })
 
   /**
-   * The assets a backend draws from, its sources of pixels and its videos recording what each gave
+   * The assets Skia draws from, its sources of pixels and its videos recording what each gave
    * into the frame's recording, when it has one.
    */
   const traced = (assets: Loaded): Loaded => ({
@@ -729,7 +728,7 @@ export const make = Effect.fnUntraced(function* (options: Options = {}) {
 
   // Each film's assets digested once, for every frame's key.
   const digested = new WeakMap<Loaded, Effect.Success<ReturnType<typeof assetDigests>>>()
-  const keys: Reuse["keys"] = (assets, backend) =>
+  const keys: Reuse["keys"] = (assets) =>
     Effect.gen(function* () {
       const known = digested.get(assets)
       const digests = known ?? (yield* assetDigests(assets).pipe(Effect.provideService(Digest.Digest, digest)))
@@ -741,7 +740,7 @@ export const make = Effect.fnUntraced(function* (options: Options = {}) {
         const text = needs.text || ids.some((id) => digests.vectors.has(id))
         return hash(
           encoder.encode(
-            JSON.stringify([format, code, backend, background ?? null, text ? digests.fonts : null, images, frame]),
+            JSON.stringify([format, code, background ?? null, text ? digests.fonts : null, images, frame]),
           ),
         )
       }
@@ -749,13 +748,13 @@ export const make = Effect.fnUntraced(function* (options: Options = {}) {
 
   const through = (rasterizer: Rasterizer["Service"]): Rasterizer["Service"] =>
     Rasterizer.of({
-      backend: rasterizer.backend,
       prepare: (assets: Loaded) =>
         Effect.gen(function* () {
           const canvas = yield* rasterizer.prepare(traced(assets))
-          const keyOf = yield* keys(assets, rasterizer.backend)
+          const keyOf = yield* keys(assets)
           const drawn: Canvas = {
             png: canvas.png,
+            svg: canvas.svg,
             rgba: (frame, drawOptions) =>
               Effect.gen(function* () {
                 const started = yield* Clock.currentTimeMillis

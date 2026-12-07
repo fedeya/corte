@@ -13,7 +13,7 @@ const fonts = google({
 import * as Grid from "../packages/core/src/internal/grid.ts"
 import { fps, shots, startOf, total } from "../skills/corte/templates/film/timeline.ts"
 import { BunServices } from "@effect/platform-bun"
-import { google, resvgOver } from "./support.ts"
+import { google, skiaOver } from "./support.ts"
 import { clipsOf } from "./fixtures/mix.ts"
 
 // The skill's film template is what agents copy to start a film, so it has to run on the API as it
@@ -87,7 +87,7 @@ it.effect(
         expect(placed("film/score")).toEqual([0])
         expect(placed("corte/impact")).toEqual([2, (payoff?.startFrame ?? 0) + 2])
 
-        const { look } = resvgOver(prepared.assets)
+        const { look } = yield* skiaOver(prepared.assets)
         const frames = prepared.scenes.flatMap(({ startFrame, durationInFrames }) => [
           startFrame,
           startFrame + Math.floor(durationInFrames / 2),

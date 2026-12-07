@@ -166,7 +166,7 @@ export const render = Effect.fnUntraced(function* <E>({
   yield* monitor.phase("keying frames")
   const [planTime, keys] = yield* Effect.timed(
     Effect.gen(function* () {
-      const keyOf = yield* cache.keys(prepared.assets, rasterizer.backend)
+      const keyOf = yield* cache.keys(prepared.assets)
       return yield* Effect.forEach(
         Array.from({ length: span.durationInFrames }, (_, index) => index),
         (index) =>

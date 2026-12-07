@@ -661,7 +661,7 @@ export type RasterType = "image/png" | "image/jpeg" | "image/webp" | "image/gif"
 /**
  * An SVG image, read to draw inline in a frame, as vectors at any size: its markup, written plain,
  * its CSS applied, its shapes and text turned to paths with the film's fonts and its ids its own, and
- * the pictures it embeds, which its markup names by index for a backend to give each an href,
+ * the pictures it embeds, which its markup names by index for the rasterizer to give each an href,
  * `Svg.inline`.
  *
  * @category models

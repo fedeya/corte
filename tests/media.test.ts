@@ -3,7 +3,7 @@ import { Effect, FileSystem, Path, Schema, Stream } from "effect"
 import { ChildProcess, ChildProcessSpawner } from "effect/process"
 import { inter } from "../examples/hello-video/settings.ts"
 import { Assets, Composition, Film, Movie, Scene, Sound, Video } from "corte-video"
-import { resvg, services } from "./support.ts"
+import { skia, services } from "./support.ts"
 
 const ffmpeg = Effect.fnUntraced(function* (args: ReadonlyArray<string>) {
   const spawner = yield* ChildProcessSpawner.ChildProcessSpawner
@@ -40,10 +40,7 @@ it.effect("draws a video clip's frame at any time, holding its last one past the
     const fs = yield* FileSystem.FileSystem
     const directory = yield* fs.makeTempDirectoryScoped()
     const file = yield* clip(directory)
-    const { look, loaded } = yield* resvg({
-      fonts: [Assets.font("Inter", inter)],
-      videos: [Assets.video("clip", file)],
-    })
+    const { look, loaded } = yield* skia({ fonts: [Assets.font("Inter", inter)], videos: [Assets.video("clip", file)] })
     const shown = loaded.videos.get(Scene.AssetId.make("clip"))
     expect(shown?.frames).toBe(60)
     const at = (time: number) =>
@@ -91,7 +88,7 @@ it.effect("reads JPEG images as well as PNG", () =>
     const directory = yield* fs.makeTempDirectoryScoped()
     const jpeg = path.join(directory, "green.jpg")
     yield* ffmpeg(["-f", "lavfi", "-i", "color=c=lime:s=16x16:d=0.04", "-frames:v", "1", jpeg])
-    const { look, loaded } = yield* resvg({
+    const { look, loaded } = yield* skia({
       fonts: [Assets.font("Inter", inter)],
       images: [Assets.image("green", jpeg)],
     })
@@ -105,7 +102,8 @@ it.effect("reads JPEG images as well as PNG", () =>
         }),
       }),
     )
-    expect(svg).toContain("data:image/jpeg;base64,")
+    // The SVG names the picture; Skia draws it from the decoded JPEG.
+    expect(svg).toContain('xlink:href="corte:image:green"')
     expect(at(8, 8)[1]).toBeGreaterThan(200)
   }).pipe(Effect.provide(services)),
 )

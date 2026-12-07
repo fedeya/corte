@@ -2,13 +2,11 @@ import { BunRuntime, BunServices } from "@effect/platform-bun"
 import { Console, Deferred, Duration, Effect, Fiber, FileSystem, Layer, Path, Schema, Stdio, Stream } from "effect"
 import { FetchHttpClient } from "effect/http"
 import showcase from "../examples/showcase/Showcase.ts"
-import { Composition, Movie, Resvg, Skia } from "corte-video"
+import { Composition, Movie, Skia } from "corte-video"
 import { RasterError, RasterFailedError, Rasterizer } from "corte-video/Rasterizer"
 
-const Args = Schema.Union([
-  Schema.Tuple([Schema.Literal("verify")]),
-  Schema.Tuple([Schema.Literals(["resvg", "skia-cpu"]), Schema.NonEmptyString]),
-])
+// `verify`, or where to write the movie.
+const Args = Schema.Tuple([Schema.NonEmptyString])
 class ProbeError extends Schema.TaggedError<ProbeError>()("ProbeError", {
   message: Schema.String,
   cause: Schema.optionalKey(Schema.Defect()),
@@ -39,10 +37,7 @@ const verify = Effect.fn("SkiaProbe.verify")(function* () {
               ),
               Stream.run(Movie.sink(prepared, { output })),
               Effect.provide([
-                Layer.succeed(
-                  Rasterizer,
-                  Rasterizer.of({ backend: "skia-cpu", prepare: () => Effect.succeed(canvas) }),
-                ),
+                Layer.succeed(Rasterizer, Rasterizer.of({ prepare: () => Effect.succeed(canvas) })),
                 Movie.Encoder.layer,
               ]),
             ),
@@ -55,16 +50,15 @@ const verify = Effect.fn("SkiaProbe.verify")(function* () {
         } else {
           let supplied = 0
           const failing = Rasterizer.of({
-            backend: "skia-cpu",
             prepare: () =>
               Effect.succeed({
                 png: canvas.png,
+                svg: canvas.svg,
                 rgba: (frame, options) =>
                   supplied++ === 0
                     ? canvas.rgba(frame, options)
                     : Effect.fail(
                         new RasterError({
-                          backend: "skia-cpu",
                           reason: new RasterFailedError({ operation: "draw", cause: "injected failure" }),
                         }),
                       ),
@@ -95,18 +89,16 @@ const verify = Effect.fn("SkiaProbe.verify")(function* () {
 
 const main = Effect.gen(function* () {
   const stdio = yield* Stdio.Stdio
-  const [backend, output] = yield* Schema.decodeUnknownEffect(Args)(yield* stdio.args).pipe(
+  const [mode] = yield* Schema.decodeUnknownEffect(Args)(yield* stdio.args).pipe(
     Effect.mapError(
-      (cause) =>
-        new ProbeError({ message: "Usage: bun benchmarks/encode.ts <resvg|skia-cpu> <output.mp4> | verify", cause }),
+      (cause) => new ProbeError({ message: "Usage: bun benchmarks/encode.ts <output.mp4> | verify", cause }),
     ),
   )
-  if (backend === "verify") return yield* verify()
+  if (mode === "verify") return yield* verify()
+  const output = mode
 
   const [preparation, prepared] = yield* Effect.timed(Composition.prepare(showcase, undefined))
-  const result = yield* Movie.render(prepared, { output }).pipe(
-    Effect.provide([backend === "skia-cpu" ? Skia.layer : Resvg.layer, Movie.Encoder.layer]),
-  )
+  const result = yield* Movie.render(prepared, { output }).pipe(Effect.provide([Skia.layer, Movie.Encoder.layer]))
   const prepareMs = Duration.toMillis(preparation)
   const peakRssMiB = yield* Effect.sync(() => process.resourceUsage().maxRSS / 1024)
   yield* Console.log(JSON.stringify({ ...result, prepareMs, totalMs: prepareMs + result.wallMs, peakRssMiB }))

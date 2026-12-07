@@ -1,5 +1,5 @@
 //! corte's Skia renderer: usvg reads a frame's SVG into a tree, and this crate draws that tree with
-//! Skia, following resvg's semantics so frames match corte's other backend.
+//! Skia, following resvg's semantics, the reference for how SVG draws.
 
 mod filter;
 mod render;

@@ -52,7 +52,7 @@ export const Rendering = Schema.TaggedStruct("Rendering", {
   width: Schema.Int,
   height: Schema.Int,
   fps: Schema.Finite,
-  /** How the frames are drawn: the backend and how many at once. */
+  /** How the frames are drawn: how many at once, and in how many processes. */
   how: Schema.String,
   /** The composition's frame the first one drawn is. */
   offset: Schema.Int,

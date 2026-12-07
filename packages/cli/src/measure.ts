@@ -144,9 +144,7 @@ export const frameAlone = Effect.fnUntraced(function* <E>(
     const [rasterTime] = yield* Effect.timed(
       canvas
         .rgba(built, { background: "#000000" })
-        .pipe(
-          Effect.catchTag(["OutOfReachError", "TextWithoutFontError"], (error) => Effect.fail(error.inFrame(frame))),
-        ),
+        .pipe(Effect.catchTag("TextWithoutFontError", (error) => Effect.fail(error.inFrame(frame)))),
     )
     return { sceneMs: Duration.toMillis(sceneTime), rasterMs: Duration.toMillis(rasterTime) }
   }).pipe(

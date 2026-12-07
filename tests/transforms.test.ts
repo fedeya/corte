@@ -1,7 +1,7 @@
 import { expect, it } from "@effect/vitest"
 import { Effect } from "effect"
-import { Rasterizer, Scene, Skia } from "corte-video"
-import { resvg, services, skiaBuild } from "./support.ts"
+import { Scene } from "corte-video"
+import { services, skia } from "./support.ts"
 
 const viewport = { width: 120, height: 80 }
 const white = "#FFFFFF"
@@ -30,7 +30,7 @@ const difference = (a: Uint8Array, b: Uint8Array) => {
 
 it.effect("stretches a group across and down on their own, and slants it", () =>
   Effect.gen(function* () {
-    const { look } = yield* resvg()
+    const { look } = yield* skia()
     // Three times as wide and half as tall: 30 by 5.
     const squashed = yield* look(frame(transformed({ scaleX: 3, scaleY: 0.5 }, [square()])))
     expect(squashed.inkColumns()).toEqual(Array.from({ length: 30 }, (_, x) => x))
@@ -54,7 +54,7 @@ it.effect("stretches a group across and down on their own, and slants it", () =>
 
 it.effect("draws a matrix as the parts it's made of, around the same origin", () =>
   Effect.gen(function* () {
-    const { canvas } = yield* resvg()
+    const { canvas } = yield* skia()
     const content = [
       square(20, 50, 30),
       Scene.Ellipse({ at: { x: 60, y: 40 }, anchor: "center", width: 12, height: 12, fill: "#FF0000" }),
@@ -77,7 +77,7 @@ it.effect("draws a matrix as the parts it's made of, around the same origin", ()
 
 it.effect("lays out a stack by its children's own boxes, their transforms moving them from there", () =>
   Effect.gen(function* () {
-    const { look } = yield* resvg()
+    const { look } = yield* skia()
     // From 10, in places 10 wide, 4 apart: 0, 14, 28 and 42. A square stretched to 20 wide about its
     // middle spreads over its place, from 5 to 25, under the next, which starts at 24 as it would
     // have; a moved one moves alone, 30 on; the last stays at 52.
@@ -101,7 +101,7 @@ it.effect("lays out a stack by its children's own boxes, their transforms moving
 
 it.effect("stretches a layer's pixels with the transforms on it", () =>
   Effect.gen(function* () {
-    const { look } = yield* resvg()
+    const { look } = yield* skia()
     const { pixels } = yield* look(
       frame(
         transformed({ scaleX: 2 }, [
@@ -141,33 +141,4 @@ it.effect("clamps a slant short of a right angle, and refuses a transform that i
     const both = yield* Effect.flip(Scene.decode(root({ scale: 2, matrix: [1, 0, 0, 1, 0, 0] })))
     expect(both.message).toContain("matrix")
   }),
-)
-
-// Where the addon isn't built (bun run build:skia), this comparison is skipped.
-it.effect.skipIf(!skiaBuild)("transforms on Skia as on resvg", () =>
-  Effect.gen(function* () {
-    const reference = yield* resvg()
-    const skia = yield* Rasterizer.Rasterizer.pipe(Effect.provide(Skia.layer))
-    const canvas = yield* skia.prepare(reference.loaded)
-    const pictures = [
-      frame(transformed({ scaleX: 3, scaleY: 0.5, skewX: 30 }, [square(20)], { x: 20, y: 20 })),
-      frame(transformed({ matrix: [1, 0.5, -1, 0.5, 60, 10] }, [square(30)])),
-      frame(
-        transformed({ skewY: -20, rotation: 15, origin: { x: 60, y: 40 } }, [
-          { _tag: "Group", layer: { resolution: 1 / 4, sampling: "pixelated" }, children: [square(40, 40, 20)] },
-        ]),
-      ),
-    ]
-    for (const picture of pictures) {
-      const [expected, actual] = [yield* reference.canvas.rgba(picture), yield* canvas.rgba(picture)]
-      let differing = 0
-      for (let index = 0; index < expected.length; index += 4) {
-        const delta = Math.max(
-          ...[0, 1, 2].map((channel) => Math.abs((expected[index + channel] ?? 0) - (actual[index + channel] ?? 0))),
-        )
-        if (delta > 48) differing++
-      }
-      expect(differing / (expected.length / 4)).toBeLessThan(0.01)
-    }
-  }).pipe(Effect.scoped, Effect.provide(services)),
 )

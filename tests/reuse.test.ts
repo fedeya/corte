@@ -1,6 +1,6 @@
 import { expect, it } from "@effect/vitest"
 import { Duration, Effect, FileSystem, Path, Schema, Stream } from "effect"
-import { Assets, Composition, Film, Movie, Resvg, Scene, Video } from "corte-video"
+import { Assets, Composition, Film, Movie, Scene, Skia, Video } from "corte-video"
 import type { Pixels } from "corte-video"
 import { Rasterizer } from "corte-video/Rasterizer"
 import * as Reuse from "../packages/core/src/internal/reuse.ts"
@@ -20,15 +20,15 @@ const logo = Scene.Image({ asset: Scene.AssetId.make("logo"), width: 8, height: 
 /**
  * A rasterizer that counts what it draws and draws each frame a colour of its own, so a frame read
  * from the cache is told from one drawn again. It asks for the sources and the videos the frame's
- * top nodes show, as a backend does.
+ * top nodes show, as Skia does.
  */
-const counting = (backend: Rasterizer["Service"]["backend"] = "resvg") => {
+const counting = () => {
   const drawn = { count: 0 }
   const rasterizer = Rasterizer.of({
-    backend,
     prepare: (loaded) =>
       Effect.succeed({
         png: () => Effect.succeed(new Uint8Array()),
+        svg: () => Effect.succeed(""),
         rgba: (frame) =>
           Effect.gen(function* () {
             for (const node of frame.root.children) {
@@ -122,21 +122,16 @@ it.live("reads a frame drawn by an earlier render, and draws one it hasn't seen"
   }).pipe(Effect.scoped, Effect.provide(services)),
 )
 
-it.live("keys a frame by its background and its backend", () =>
+it.live("keys a frame by its background", () =>
   Effect.gen(function* () {
     const directory = yield* temporary
     const loaded = yield* loadedWith()
     const frame = frameOf(rect("#FF0000"))
-    const resvg = counting("resvg")
-    const one = yield* through(directory, resvg.rasterizer, loaded)
+    const { drawn, rasterizer } = counting()
+    const one = yield* through(directory, rasterizer, loaded)
     yield* one.canvas.rgba(frame)
     yield* one.canvas.rgba(frame, { background: "#000000" })
-    expect(resvg.drawn.count).toBe(2)
-
-    const skia = counting("skia-cpu")
-    const other = yield* through(directory, skia.rasterizer, loaded)
-    yield* other.canvas.rgba(frame)
-    expect(skia.drawn.count).toBe(1)
+    expect(drawn.count).toBe(2)
   }).pipe(Effect.scoped, Effect.provide(services)),
 )
 
@@ -235,7 +230,7 @@ it.live("draws again a frame whose entry is corrupt, cut short or gone, and neve
     const first = yield* through(directory, rasterizer, loaded)
     yield* first.canvas.rgba(frame)
     yield* first.cache.stats
-    const frames = path.join(directory, "frames", "v2")
+    const frames = path.join(directory, "frames", "v3")
     const [shard] = (yield* fs.readDirectory(frames)).filter((name) => !name.startsWith("."))
     const [name] = yield* fs.readDirectory(path.join(frames, shard!))
     const file = path.join(frames, shard!, name!)
@@ -269,7 +264,7 @@ it.live("draws again a frame whose entry keeps its source's params or canvas dam
     const first = yield* through(directory, rasterizer, loaded)
     yield* first.canvas.rgba(frame)
     yield* first.cache.stats
-    const frames = path.join(directory, "frames", "v2")
+    const frames = path.join(directory, "frames", "v3")
     const [shard] = (yield* fs.readDirectory(frames)).filter((name) => !name.startsWith("."))
     const [name] = yield* fs.readDirectory(path.join(frames, shard!))
     const file = path.join(frames, shard!, name!)
@@ -334,7 +329,7 @@ it.live("asks sources again at most as many at once as it's allowed, for frames 
       frameOf(Scene.Pixels({ source: "fill", params: { phase }, width: 8, height: 8 })),
     )
     const first = yield* through(directory, rasterizer, loaded)
-    const keyOf = yield* first.cache.keys(loaded, rasterizer.backend)
+    const keyOf = yield* first.cache.keys(loaded)
     const keys = yield* Effect.forEach(frames, (frame) => keyOf(frame, undefined))
     yield* Effect.forEach(frames, (frame) => first.canvas.rgba(frame), { concurrency: "unbounded" })
     const movie = path.join(directory, "segment.mp4")
@@ -404,8 +399,8 @@ it.live("keeps the entries a part of a render read, when the parent prunes after
     yield* first.canvas.rgba(green)
     yield* first.cache.stats
     // Both written long ago, the red one first: pruned without being marked, it would go.
-    const keyOf = yield* first.cache.keys(loaded, rasterizer.backend)
-    const fileOf = (key: string) => path.join(directory, "frames", "v2", key.slice(0, 2), key)
+    const keyOf = yield* first.cache.keys(loaded)
+    const fileOf = (key: string) => path.join(directory, "frames", "v3", key.slice(0, 2), key)
     const redFile = fileOf(yield* keyOf(red, undefined))
     const greenFile = fileOf(yield* keyOf(green, undefined))
     yield* fs.utimes(redFile, new Date(0), new Date(0))
@@ -468,7 +463,7 @@ it.live("keeps the cache under its limit, dropping the entries read longest ago"
   }).pipe(Effect.scoped, Effect.provide(services)),
 )
 
-// A film of two shots, the second fading in over the first, drawn by resvg.
+// A film of two shots, the second fading in over the first, drawn by Skia.
 
 const Card = Video.view({
   name: "Card",
@@ -501,14 +496,14 @@ const film = ({ lead, first, second }: { readonly lead: number; readonly first: 
 /** Each frame's RGBA as `Movie.frames` draws it, through a cache in `directory` when one is given. */
 const framesOf = Effect.fnUntraced(function* (composition: ReturnType<typeof film>, directory?: string) {
   const prepared = yield* Composition.prepare(composition, undefined)
-  const resvg = yield* Effect.service(Rasterizer).pipe(Effect.provide(Resvg.layer))
+  const skia = yield* Effect.service(Rasterizer).pipe(Effect.provide(Skia.layer))
   const cache = directory === undefined ? undefined : yield* Reuse.make({ directory })
   const frames = yield* Movie.frames(prepared, { concurrency: 4 }).pipe(
     Stream.map(({ rgba }) => rgba),
     Stream.runCollect,
-    Effect.provideService(Rasterizer, cache === undefined ? resvg : cache.through(resvg)),
+    Effect.provideService(Rasterizer, cache === undefined ? skia : cache.through(skia)),
   )
-  // Their bytes, whichever kind of array the backend or the cache gave.
+  // Their bytes, whichever kind of array Skia or the cache gave.
   const bytes = Array.from(frames, (rgba) => Buffer.from(rgba.buffer, rgba.byteOffset, rgba.byteLength))
   return { frames: bytes, stats: cache === undefined ? Reuse.empty : yield* cache.stats }
 })
@@ -574,7 +569,7 @@ it.live("joins a kept segment while its frames' sources give what they gave, and
     // A render draws both frames, so its cache knows what each asked for, and keeps their segment.
     const loaded = yield* loadedWith([], drawers(1, 1))
     const first = yield* through(directory, rasterizer, loaded)
-    const keyOf = yield* first.cache.keys(loaded, rasterizer.backend)
+    const keyOf = yield* first.cache.keys(loaded)
     const keys = [yield* keyOf(pixels, undefined), yield* keyOf(plain, undefined)]
     yield* first.canvas.rgba(pixels)
     yield* first.canvas.rgba(plain)

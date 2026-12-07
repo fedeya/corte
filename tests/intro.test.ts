@@ -3,7 +3,7 @@ import { Effect, Equal } from "effect"
 import { Intro, IntroFrame, IntroMessage, direct, prepareIntro, video } from "../examples/hello-video/Intro.ts"
 import { assets, title } from "../examples/hello-video/settings.ts"
 import { VideoUI } from "corte-video"
-import { resvg, services } from "./support.ts"
+import { skia, services } from "./support.ts"
 
 // Whoever draws the intro decides its frame: a seek is a new `frame` prop, and the Model keeps its title.
 const seek = (frame: number) => ({ props: { frame: IntroFrame.make(frame), initialModel: { title } } })
@@ -29,7 +29,7 @@ it.effect("preserves child order and object-valued props in the versioned scene"
 it.effect("renders identical pixels and PNGs across fresh and persistent seeks", () =>
   Effect.gen(function* () {
     const intro = yield* prepareIntro({ title, titleEdits: [] })
-    const { canvas } = yield* resvg(assets)
+    const { canvas } = yield* skia(assets)
     const rasterize = Effect.fnUntraced(function* (scene: Parameters<typeof canvas.png>[0]) {
       return {
         png: yield* canvas.png(scene),
@@ -114,7 +114,7 @@ it.effect("freezes export inputs and replays title edits in frame order", () =>
       if (number === 15) expect(exported.scene).toEqual(live.scene)
     }
 
-    const { look } = yield* resvg(assets)
+    const { look } = yield* skia(assets)
     const frame = yield* look(live.scene)
     expect(frame.svg).toContain("Live &lt;edit&gt; &amp; title")
   }).pipe(Effect.provide(services)),

@@ -118,4 +118,4 @@ Then ask your agent for a video, for example "use the corte skill to make a 30-s
 - [Text and layout](/docs/text-and-layout): fonts, wrapping, badges, rows, columns and grids.
 - [Animation](/docs/animation): easing, interpolation, springs and randomness.
 - [Audio and captions](/docs/audio-and-captions): sounds, voices, mixing and subtitles.
-- [Rendering](/docs/rendering): the CLI, formats, backends and rendering from your own program.
+- [Rendering](/docs/rendering): the CLI, formats, Skia and rendering from your own program.

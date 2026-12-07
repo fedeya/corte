@@ -30,7 +30,7 @@ import * as Findings from "../reading/findings.ts"
 import * as Position from "../reading/position.ts"
 import * as CliMeasure from "../measure.ts"
 import * as Screen from "../terminal/screen.ts"
-import { backend, loudness, namedScene, range, sourceArgs } from "../flags.ts"
+import { loudness, namedScene, range, sourceArgs } from "../flags.ts"
 import { prepare, rasterizer } from "../film.ts"
 import * as SourceThreads from "../sources/threads.ts"
 import * as Segments from "../segments.ts"
@@ -206,7 +206,7 @@ const aloneOf = <E>(prepared: Composition.Prepared<E>, breakdown: Screen.Breakdo
   )
 
 // The flags a render and `corte frame` share that make one film drawn one way.
-const sharedWithFrame = ["--input", "--nest", "--backend"] as const
+const sharedWithFrame = ["--input", "--nest"] as const
 
 /**
  * What a command needs to look again at the film a render drew: the render again, as typed, in the
@@ -273,7 +273,6 @@ const inProcesses = Effect.fnUntraced(function* ({
   silent,
   loudness,
   processes,
-  backend,
   concurrency,
   incremental,
   prepared,
@@ -292,7 +291,6 @@ const inProcesses = Effect.fnUntraced(function* ({
   readonly silent: boolean
   readonly loudness: number | undefined
   readonly processes: number
-  readonly backend: Rasterizer.Backend
   readonly concurrency: number | undefined
   readonly incremental: boolean
   readonly prepared: Composition.Prepared<unknown>
@@ -330,7 +328,7 @@ const inProcesses = Effect.fnUntraced(function* ({
     scene,
     offset,
     count,
-    how: `${backend} · ${shares} processes × ${each}`,
+    how: `${shares} processes × ${each}`,
     shares: parts,
   })
   // What reusing frames did in each part, added up as they tell it.
@@ -367,8 +365,6 @@ const inProcesses = Effect.fnUntraced(function* ({
                 composition,
                 "--output",
                 file,
-                "--backend",
-                backend,
                 "--silent",
                 "--range",
                 `${asked + from}:${asked + to}`,
@@ -666,18 +662,7 @@ const renderedOf = Effect.fnUntraced(function* (
 
 export const render = Command.make(
   "render",
-  {
-    ...sourceArgs,
-    scene: namedScene,
-    range,
-    output: moviePath,
-    backend,
-    concurrency,
-    silent,
-    loudness,
-    processes,
-    incremental,
-  },
+  { ...sourceArgs, scene: namedScene, range, output: moviePath, concurrency, silent, loudness, processes, incremental },
   Effect.fn("CLI.render")(
     function* ({
       composition,
@@ -723,8 +708,6 @@ export const render = Command.make(
           silent,
           loudness: Option.getOrUndefined(loudness),
           processes,
-          // Each part draws with the rasterizer this one chose, so a film is drawn one way.
-          backend: (yield* Rasterizer.Rasterizer).backend,
           concurrency: Option.getOrUndefined(concurrency),
           incremental,
           prepared,
@@ -737,7 +720,6 @@ export const render = Command.make(
       }
       const parallel = Option.getOrUndefined(concurrency) ?? (yield* MovieInternal.defaultConcurrency)
       const rasterizing = yield* Rasterizer.Rasterizer
-      const { backend } = rasterizing
       // With --incremental, frames are drawn through the cache: those it has are read, the rest drawn and kept.
       const cache = incremental ? Option.some(yield* Reuse.make()) : Option.none<Reuse.Reuse>()
       const plan = yield* planOf({
@@ -746,7 +728,7 @@ export const render = Command.make(
         scene: named,
         offset,
         count,
-        how: `${backend} · ${parallel} at once`,
+        how: `${parallel} at once`,
         shares: [{ from: 0, to: count }],
       })
       const selection = { scene: named, span }
@@ -760,7 +742,7 @@ export const render = Command.make(
         Effect.gen(function* () {
           if (monitor.mode === "lines") {
             yield* Console.error(
-              `Rendering ${named === undefined ? "" : `${named} · `}${count} frames · ${width}×${height} at ${Rate.format(fps)} · ${backend} · ${parallel} at once`,
+              `Rendering ${named === undefined ? "" : `${named} · `}${count} frames · ${width}×${height} at ${Rate.format(fps)} · ${parallel} at once`,
             )
           }
           // Reusing, a movie that can be joined from pieces is rendered in segments, kept encoded;
@@ -913,10 +895,10 @@ export const render = Command.make(
         }),
       )
     },
-    (effect, { backend, composition, concurrency }) =>
+    (effect, { composition, concurrency }) =>
       effect.pipe(
         Effect.provide([
-          rasterizer(backend),
+          rasterizer,
           Movie.Encoder.layer,
           SourceThreads.layer(composition, Option.getOrUndefined(concurrency)),
         ]),

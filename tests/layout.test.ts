@@ -1,7 +1,7 @@
 import { expect, it } from "@effect/vitest"
 import { Effect } from "effect"
 import { Scene } from "corte-video"
-import { mono, resvg, services } from "./support.ts"
+import { mono, skia, services } from "./support.ts"
 
 const viewport = { width: 400, height: 240 }
 const frame = (...nodes: ReadonlyArray<Scene.Node>) =>
@@ -15,7 +15,7 @@ const frame = (...nodes: ReadonlyArray<Scene.Node>) =>
 
 it.effect("breaks text at newlines and wraps it at a width, a line height apart", () =>
   Effect.gen(function* () {
-    const { look } = yield* resvg()
+    const { look } = yield* skia()
     const lines = yield* look(
       frame(
         Scene.Text({
@@ -73,7 +73,7 @@ it.effect("breaks text at newlines and wraps it at a width, a line height apart"
 
 it.effect("keeps a badge whole when wrapping, and boxes every line", () =>
   Effect.gen(function* () {
-    const { look } = yield* resvg()
+    const { look } = yield* skia()
     const badge = { fill: "#FF0000", padding: { x: 6, y: 2 } } as const
     const { svg } = yield* look(
       frame(
@@ -108,7 +108,7 @@ it.effect("keeps a badge whole when wrapping, and boxes every line", () =>
 
 it.effect("tracks letters out and measures them that wide", () =>
   Effect.gen(function* () {
-    const { look } = yield* resvg()
+    const { look } = yield* skia()
     const tight = (yield* look(
       frame(
         Scene.Text({ at: { x: 20, y: 60 }, anchor: { y: "baseline" }, fontSize: 30, fill: "#FFFFFF", text: "TRACK" }),
@@ -134,7 +134,7 @@ it.effect("tracks letters out and measures them that wide", () =>
 
 it.effect("lays a column out centered across, and a row with gaps, by what each child measures", () =>
   Effect.gen(function* () {
-    const { look } = yield* resvg()
+    const { look } = yield* skia()
     const bar = (width: number, fill: string) => Scene.Rect({ width, height: 20, fill })
     const column = yield* look(
       frame({
@@ -207,7 +207,7 @@ it.effect("clamps animation overshoot instead of failing the frame, and defaults
     expect(nan._tag).toBe("SchemaError")
 
     // A rect with no radius is square and text with no opacity is opaque; zero-size nodes draw nothing.
-    const { look } = yield* resvg()
+    const { look } = yield* skia()
     const { svg, at } = yield* look(
       frame(
         Scene.Rect({ at: { x: 10, y: 10 }, width: 20, height: 20, fill: "#FFFFFF" }),

@@ -3,7 +3,8 @@ import { fileURLToPath } from "node:url"
 import { BunServices } from "@effect/platform-bun"
 import { ConfigProvider, Effect, FileSystem, Layer } from "effect"
 import { HttpClient, HttpClientError, HttpClientResponse } from "effect/http"
-import { Assets, Pixels, Resvg, type Scene, Speech } from "corte-video"
+import { Assets, Pixels, type Scene, Skia, Speech } from "corte-video"
+import { Rasterizer } from "corte-video/Rasterizer"
 import { inter } from "../examples/hello-video/settings.ts"
 import { nativePlatform } from "../packages/core/src/internal/native.ts"
 
@@ -73,18 +74,23 @@ export const Mono = Assets.font(mono.family, mono.path)
 /** Inter, the default, and JetBrains Mono. */
 export const fonts: Assets.Options = { fonts: [Inter, Mono] }
 
-/** resvg over these assets, to look at frames: their SVG, their pixels, and where they have ink. */
-export const resvg = Effect.fnUntraced(function* <Sources extends Pixels.Any = never>(
+/** Skia, as a render draws with it. */
+const drawing = Skia.layer.pipe(Layer.provide(BunServices.layer))
+
+/** Skia over these assets, to look at frames: their SVG, their pixels, and where they have ink. */
+export const skia = Effect.fnUntraced(function* <Sources extends Pixels.Any = never>(
   options?: Assets.Options<Sources>,
 ) {
   const format = { fps: 30, width: 1920 }
-  return resvgOver(yield* options === undefined ? Assets.load(fonts, format) : Assets.load(options, format))
+  return yield* skiaOver(yield* options === undefined ? Assets.load(fonts, format) : Assets.load(options, format))
 })
 
-/** resvg over assets already loaded, such as a prepared composition's. */
-export const resvgOver = (loaded: Assets.Loaded) => {
-  const canvas = Resvg.prepare(loaded)
-  const toSvg = Resvg.svg(loaded)
+/** Skia over assets already loaded, such as a prepared composition's, for as long as the scope is open. */
+export const skiaOver = Effect.fnUntraced(function* (loaded: Assets.Loaded) {
+  const canvas = yield* Rasterizer.pipe(
+    Effect.flatMap((rasterizer) => rasterizer.prepare(loaded)),
+    Effect.provide(drawing),
+  )
   const look = Effect.fnUntraced(function* (scene: Scene.Frame) {
     const pixels = yield* canvas.rgba(scene)
     const { width, height } = scene
@@ -115,21 +121,17 @@ export const resvgOver = (loaded: Assets.Loaded) => {
       }
       return rows
     }
-    return { svg: yield* toSvg(scene), pixels, at, inkColumns, inkRows }
+    return { svg: yield* canvas.svg(scene), pixels, at, inkColumns, inkRows }
   })
   return { loaded, canvas, look }
-}
-
-/** Whether an addon is built here, in its package for this machine's platform. */
-const built = (addon: "skia" | "space") =>
-  existsSync(fileURLToPath(new URL(`../packages/natives/${addon}-${nativeHere}/corte_${addon}.node`, import.meta.url)))
-const nativeHere = Effect.runSync(nativePlatform)
+})
 
 /**
- * Whether Space's GPU renderer is built here (`bun run build:space`). Where it isn't, such as CI
- * without a GPU, tests that draw 3D are skipped.
+ * Whether Space's GPU renderer is built here (`bun run build:space`), in its package for this
+ * machine's platform. Where it isn't, such as CI without a GPU, tests that draw 3D are skipped.
  */
-export const spaceBuild = built("space")
-
-/** Whether the Skia addon is built here (`bun run build:skia`); where it isn't, its comparisons are skipped. */
-export const skiaBuild = built("skia")
+export const spaceBuild = existsSync(
+  fileURLToPath(
+    new URL(`../packages/natives/space-${Effect.runSync(nativePlatform)}/corte_space.node`, import.meta.url),
+  ),
+)

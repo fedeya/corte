@@ -104,7 +104,7 @@ export * as Movie from "./render/movie.ts"
  */
 export * as Pixels from "./pixels.ts"
 /**
- * The `Rasterizer` service, which draws scene frames to RGBA pixels, and how its backends fail.
+ * The `Rasterizer` service, which draws scene frames to RGBA pixels, and how it fails.
  *
  * @category rendering
  */
@@ -117,14 +117,8 @@ export * as Rasterizer from "./render/rasterizer.ts"
  */
 export * as Replay from "./effect-ui/replay.ts"
 /**
- * resvg as the `Rasterizer`: portable, prebuilt for every platform resvg-js supports.
- *
- * @category rendering
- */
-export * as Resvg from "./render/resvg.ts"
-/**
  * The scene IR every frame is made of: groups, shapes, text, pictures and pixels, as plain data
- * that any backend draws.
+ * that Skia draws.
  *
  * @category authoring
  */

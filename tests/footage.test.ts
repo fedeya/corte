@@ -2,7 +2,7 @@ import { describe, expect, it } from "@effect/vitest"
 import { Duration, Effect, FileSystem, Option, Path, Schema, type Scope, Stream } from "effect"
 import { ChildProcess, ChildProcessSpawner } from "effect/process"
 import { assets } from "../examples/hello-video/settings.ts"
-import { Assets, Composition, Film, Footage, Mix, Moment, Movie, Resvg, Sound, Video } from "corte-video"
+import { Assets, Composition, Film, Footage, Mix, Moment, Movie, Skia, Sound, Video } from "corte-video"
 import { soundtrack } from "../packages/core/src/internal/film-sound.ts"
 import { clipsOf } from "./fixtures/mix.ts"
 import * as Check from "../packages/cli/src/reading/check.ts"
@@ -85,7 +85,7 @@ const seenAndHeard = Effect.fnUntraced(function* (prepared: Composition.Prepared
   const path = yield* Path.Path
   const output = path.join(directory, "film.mp4")
   const wav = path.join(directory, "film.wav")
-  yield* Movie.render(prepared, { output, audio: false }).pipe(Effect.provide([Resvg.layer, Movie.Encoder.layer]))
+  yield* Movie.render(prepared, { output, audio: false }).pipe(Effect.provide([Skia.layer, Movie.Encoder.layer]))
   yield* Movie.soundtrack(prepared, { output: wav })
   const pixels = yield* decode(["-i", output, "-f", "rawvideo", "-pix_fmt", "gray"])
   const size = video.width * video.height
