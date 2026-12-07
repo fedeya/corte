@@ -258,48 +258,52 @@ export const CutNoDeps = Html.component({
   ],
   view: (h, model) => {
     const { clac, table, slate } = model
-    return h.div
-      .class(table === null || table.down ? styles.cut : `${styles.cut} ${styles.tabled}`)
-      .attrs({
-        popover: "manual",
-        "aria-hidden": "true",
-        style: `--level:${model.ink};--black:${model.black};--s:${clac.scale}`,
-      })
-      .onMount(Dress({ paper: model.ink >= 0.5, strip: model.strip, ruin: model.ruin }))
-      .children(
-        h.div.key("drain").class(styles.drain).children(),
-        model.ruin ? h.div.key("spot").class(styles.spot).children() : null,
-        h.div
-          .key("bench")
-          .class(styles.bench)
-          .onMount(Workbench({ take: model.take, rolled: model.rolled, solved: table?.solved === true })),
-        Actor(h, clac),
-        model.line === null || !clac.shown ? null : Bubble(h, clac, model.line),
-        h.div
-          .key("film")
-          .class(styles.film)
-          .onMount(Film({ level: model.ink, weave: !model.steady, ruin: model.ruin })),
-        h.div
-          .key("black")
-          .class(model.fade ? `${styles.black} ${styles.fade}` : styles.black)
-          .children(),
-        h.div
-          .key("strip")
-          .class(model.strip ? `${styles.strip} ${styles.on}` : styles.strip)
-          .onMount(Celluloid()),
-        slate === null ? null : Slate(h, slate),
-        model.flash ? h.div.key("flash").class(styles.flash).children() : null,
-        table === null ? null : TableView(h, table, model.texts),
-        model.end
-          ? h.div
-              .key("end")
-              .class(`${styles.end} ${styles.stage}`)
-              .children(
-                h.div.children(h.b.children("The End"), h.small.children("corte cut --site · projectionist: you")),
-              )
-          : null,
-        model.iris ? h.div.key("iris").class(styles.iris).children() : null,
-      )
+    return (
+      h.div
+        .class(table === null || table.down ? styles.cut : `${styles.cut} ${styles.tabled}`)
+        .attrs({ popover: "manual", style: `--level:${model.ink};--black:${model.black};--s:${clac.scale}` })
+        .onMount(Dress({ paper: model.ink >= 0.5, strip: model.strip, ruin: model.ruin }))
+        // Only the picture is hidden from assistive technology: what Clac says, the slate, the table
+        // and the end are there for every reader, as the cut holds the way out shut until they're done.
+        .children(
+          h.div.key("drain").class(styles.drain).attr("aria-hidden", "true").children(),
+          model.ruin ? h.div.key("spot").class(styles.spot).attr("aria-hidden", "true").children() : null,
+          h.div
+            .key("bench")
+            .class(styles.bench)
+            .attr("aria-hidden", "true")
+            .onMount(Workbench({ take: model.take, rolled: model.rolled, solved: table?.solved === true })),
+          Actor(h, clac),
+          model.line === null || !clac.shown ? null : Bubble(h, clac, model.line),
+          h.div
+            .key("film")
+            .class(styles.film)
+            .attr("aria-hidden", "true")
+            .onMount(Film({ level: model.ink, weave: !model.steady, ruin: model.ruin })),
+          h.div
+            .key("black")
+            .class(model.fade ? `${styles.black} ${styles.fade}` : styles.black)
+            .attr("aria-hidden", "true")
+            .children(),
+          h.div
+            .key("strip")
+            .class(model.strip ? `${styles.strip} ${styles.on}` : styles.strip)
+            .attr("aria-hidden", "true")
+            .onMount(Celluloid()),
+          slate === null ? null : Slate(h, slate),
+          model.flash ? h.div.key("flash").class(styles.flash).attr("aria-hidden", "true").children() : null,
+          table === null ? null : TableView(h, table, model.texts),
+          model.end
+            ? h.div
+                .key("end")
+                .class(`${styles.end} ${styles.stage}`)
+                .children(
+                  h.div.children(h.b.children("The End"), h.small.children("corte cut --site · projectionist: you")),
+                )
+            : null,
+          model.iris ? h.div.key("iris").class(styles.iris).attr("aria-hidden", "true").children() : null,
+        )
+    )
   },
 })
 
@@ -336,6 +340,7 @@ const Actor = <M>(h: Html.H<M>, clac: typeof Model.Type.clac) => {
       : `;--fx:${leap.fromX}px;--fy:${leap.fromY}px;--mx:${(leap.fromX + clac.x) / 2}px;--my:${Math.min(leap.fromY, clac.y) - leap.height}px;--ms:${leap.ms}ms`
   return h.div
     .key("clac")
+    .attr("aria-hidden", "true")
     .class(
       [
         styles.clac,
@@ -387,7 +392,7 @@ const Slate = (h: Html.H<CutMessage>, slate: NonNullable<typeof Model.Type.slate
   h.button
     .key(`slate-${slate.take}`)
     .class(slate.click ? `${styles.slate} ${styles.stage}` : `${styles.slate} ${styles.quick} ${styles.stage}`)
-    .attrs({ type: "button", tabindex: "0", "aria-hidden": "false", "aria-label": "Roll the take" })
+    .attrs({ type: "button", "aria-label": "Roll the take" })
     .on("click", CutMessage.ClickedSlate())
     .children(
       h.span
@@ -416,7 +421,7 @@ const TableView = (h: Html.H<CutMessage>, table: Table, texts: typeof Model.Type
   return h.div
     .key("table")
     .class(table.down ? `${styles.table} ${styles.down} ${styles.stage}` : `${styles.table} ${styles.stage}`)
-    .attrs({ "data-cut-table": "", "aria-hidden": "false" })
+    .attrs({ "data-cut-table": "", role: "group", "aria-label": "The cutting table" })
     .children(
       h.div
         .class(styles.tableHead)
