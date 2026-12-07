@@ -6,6 +6,7 @@ import { type Guide, guides } from "../guides.ts"
 import { Highlights } from "../highlights.ts"
 import { GuideIslands } from "../markdown.ts"
 import { SiteRoute } from "../routes.ts"
+import { CutTitle } from "../secreto/CutTitle.ts"
 import * as Seo from "../seo.ts"
 import docs from "./docs.module.css"
 import styles from "./GuidePage.module.css"
@@ -62,7 +63,7 @@ export const guidePage = (guide: Guide, data: unknown) => {
           .class(docs.prose)
           .children(
             h.p.class(docs.eyebrow).children(`Guide ${index + 1} of ${guides.length}`),
-            h.h1.children(guide.title),
+            CutTitle(h, { key: "title", props: { text: guide.title, code: false } }),
             h.p.class(docs.summary).children(guide.summary),
             Markdown.view(h, document, {
               views: { CodeBlock },

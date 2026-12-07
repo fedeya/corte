@@ -1,7 +1,8 @@
 import "./global.css"
-import { Command, Head, Router, UiSchema } from "effect/ui"
-import { Html, HtmlHead } from "effect/ui/html"
-import { Schema } from "effect"
+import { Command, Component, Head, Mount, Router, Subscription, UiSchema } from "effect/ui"
+import { Html, HtmlHead, HtmlSubscription } from "effect/ui/html"
+import { Effect, Layer, Schema, Stream } from "effect"
+import { AtomRegistry } from "effect/reactivity"
 import { findGuide, guides as guideIndex } from "./guides.ts"
 import { modules } from "./modules.ts"
 import { Home } from "./pages/Home.ts"
@@ -10,10 +11,27 @@ import docs from "./pages/docs.module.css"
 import { Lost } from "./pages/Lost.ts"
 import { agentsTitle, featuresTitle, referenceTitle } from "./pageTitles.ts"
 import { SiteRoute } from "./routes.ts"
+import { ClacLogo, ClacSeal } from "./secreto/marks.ts"
+import { effects, KeepSecret, left, level, Secreto, SecretStore, uncut } from "./secreto/Secret.ts"
+import { CutCopies, cutLinks, Floor, Greet, Signed } from "./secreto/site.ts"
+import secreto from "./secreto/site.module.css"
+import { Sfx } from "./secreto/sound.ts"
 import * as Seo from "./seo.ts"
 import styles from "./App.module.css"
 
-export const AppMessage = UiSchema.TaggedEnum({ ChangedRoute: { route: SiteRoute }, ClickedHome: {} })
+export const AppMessage = UiSchema.TaggedEnum({
+  ChangedRoute: { route: SiteRoute },
+  ClickedHome: {},
+  /** The secret path was read from the browser, as the site opened. */
+  LoadedSecret: {},
+  ClickedUncut: {},
+  LeftTab: {},
+  ReturnedToTab: {},
+  SettledTab: {},
+})
+
+/** Whether the reader is on the tab: Clac minds being left. */
+const Tab = Schema.Literals(["here", "away", "back"])
 
 const home = SiteRoute.print(SiteRoute.Home())
 const features = SiteRoute.print(SiteRoute.Features())
@@ -50,19 +68,46 @@ const Missing = <M>(h: Html.H<M>, title: string) =>
 /** Where a page is while its chunk loads, on a client navigation: a prerendered page stays as it is. */
 const Loading = <M>(h: Html.H<M>) => h.div.class(docs.docs).attr("aria-busy", "true").children()
 
-export const App = Html.component({
+export const AppNoDeps = Html.component({
   name: "App",
   props: Schema.Struct({ route: SiteRoute }),
-  model: Schema.Struct({ route: SiteRoute }),
+  model: Schema.Struct({
+    route: SiteRoute,
+    tab: Tab,
+    /** Whether Clac has greeted the reader in the console, once the path was read. */
+    greeted: Schema.Boolean,
+  }),
   message: AppMessage,
+  reads: { secreto: { owner: Secreto, onChange: (secret) => (secret.loaded ? AppMessage.LoadedSecret() : undefined) } },
 }).make({
-  init: ($) => ({ route: $.props.route }),
+  init: ($) => ({ route: $.props.route, tab: "here" as const, greeted: false }),
   update: ($, message) =>
     AppMessage.match(message, {
-      ChangedRoute: ({ route }) => ({ route }),
+      ChangedRoute: ({ route }) => $.evolve({ route }),
       ClickedHome: () => $.run(Router.push(SiteRoute, SiteRoute.Home()).pipe(Command.asNoop)),
+      LoadedSecret: () =>
+        $.model.greeted
+          ? $.model
+          : $.evolve({ greeted: true }).run(
+              // A new reader is nudged toward the moth, the path's way in.
+              Greet.make({
+                level: level($.reads.secreto),
+                next: level($.reads.secreto) === 0 ? "moth" : (left($.reads.secreto)[0] ?? null),
+              }),
+            ),
+      ClickedUncut: () => $.run(Secreto.set(uncut($.reads.secreto))),
+      // Clac minds being left, until the site is spliced back.
+      LeftTab: () => ($.reads.secreto.loaded && level($.reads.secreto) < 5 ? $.evolve({ tab: "away" }) : $.model),
+      ReturnedToTab: () => $.evolve({ tab: $.model.tab === "away" ? "back" : $.model.tab }),
+      SettledTab: () => $.evolve({ tab: "here" }),
     }),
   subscriptions: ({ model }) => [
+    HtmlSubscription.onWindow("blur", AppMessage.LeftTab()),
+    HtmlSubscription.onWindow("focus", AppMessage.ReturnedToTab()),
+    model.tab === "back" &&
+      Subscription.make("settle-tab", 0, () =>
+        Stream.fromEffect(Effect.as(Effect.sleep("2600 millis"), AppMessage.SettledTab())),
+      ),
     Router.subscription(SiteRoute, model.route, (route) => AppMessage.ChangedRoute({ route })),
     // A link to the Features page, a guide or a module loads its page's chunk as the reader points at it.
     Router.prefetch(SiteRoute, {
@@ -80,7 +125,9 @@ export const App = Html.component({
       NotFound: () => [],
     }),
   ],
-  head: ({ model: { route } }) => {
+  head: ({ model: { route, tab } }) => {
+    if (tab === "away") return [Head.title("come back")]
+    if (tab === "back") return [Head.title("I cut the part where you left.")]
     // The route already has enough information to title the page while its chunk loads.
     const title = SiteRoute.match(route, {
       Home: () => "TypeScript video library for coding agents",
@@ -105,92 +152,98 @@ export const App = Html.component({
   },
   view: (h, { route }) => {
     const section = route._tag
+    const secret = h.reads.secreto
+    const cut = cutLinks(secret, {
+      features,
+      agents,
+      api,
+      guides: guideIndex.map((guide) => SiteRoute.print(SiteRoute.Guide({ params: { slug: guide.slug } }))),
+    })
+    /** A link's class: whether it's the section's, and whether Clac cut it. */
+    const linkClass = (href: string, active: boolean) =>
+      [active ? styles.active : "", cut.has(href) ? secreto.cut : ""].filter((name) => name !== "").join(" ")
+    const fallen = footerColumns.flatMap((column) => column.links).filter((link) => cut.has(link.href))
 
-    return h.div.class(styles.site).children(
-      h.header.class(styles.topbar).children(
-        h.a
-          .class(styles.brand)
-          .attr("href", home)
-          .children(
-            h.img.class(styles.clacMark).attrs({ src: "/brand/clac-icon.png", alt: "", width: "40", height: "40" }),
-            // The other face, for after the cartoon's cut (pages/Home.ts).
-            h.img
-              .class(`${styles.clacMark} ${styles.dark}`)
-              .attrs({ src: "/brand/clac-icon-dark.png", alt: "", width: "40", height: "40" }),
-            "corte",
-          ),
-        h.nav.class(styles.links).children(
-          h.a
-            .class(section === "Features" || section === "Agents" ? styles.active : "")
-            .attr("href", features)
-            .children("Features"),
-          h.a
-            .class(section === "Guide" ? styles.active : "")
-            .attr("href", guides)
-            .children("Docs"),
-          h.a
-            .class(section === "Reference" ? styles.active : "")
-            .attr("href", api)
-            .children("API"),
-        ),
-      ),
-      h.main.children(
-        SiteRoute.match(route, {
-          Home: () => Home(h, { key: "home" }),
-          Features: () => featuresPage(h, { key: features, fallback: () => Loading(h) }),
-          Agents: () => agentsPage(h, { key: agents, fallback: () => Loading(h) }),
-          Guide: (route) => {
-            const page = guidePages.get(route.params.slug)
-            return page === undefined
-              ? Missing(h, "No such guide")
-              : page(h, { key: SiteRoute.printPath(route), fallback: () => Loading(h) })
-          },
-          Reference: (route) => {
-            const page = referencePages.get(route.params.module)
-            return page === undefined
-              ? Missing(h, "No such module")
-              : page(h, { key: SiteRoute.printPath(route), fallback: () => Loading(h) })
-          },
-          NotFound: () => Lost(h, AppMessage.ClickedHome()),
-        }),
-      ),
-      h.footer.class(styles.footer).children(
-        h.div
-          .class(styles.footerBrand)
-          .children(
+    return h.div
+      .class(styles.site)
+      .onMount(KeepSecret().pipe(Mount.map((never) => never)))
+      .children(
+        h.header.class(styles.topbar).children(
+          ClacLogo(h, { key: "logo", props: { href: home, home: section === "Home" } }),
+          h.nav.class(styles.links).children(
             h.a
-              .attr("href", home)
-              .children(
-                h.img.attrs({
-                  src: "/brand/clac-seal.svg",
-                  alt: "Corte Pictures, est. 2026",
-                  width: "64",
-                  height: "64",
-                }),
-                "corte",
-              ),
-            h.p.children("Give your agent a film studio."),
+              .class(linkClass(features, section === "Features" || section === "Agents"))
+              .attr("href", features)
+              .children("Features"),
+            h.a
+              .class(linkClass(guides, section === "Guide"))
+              .attr("href", guides)
+              .children("Docs"),
+            h.a
+              .class(linkClass(api, section === "Reference"))
+              .attr("href", api)
+              .children("API"),
           ),
-        h.nav
-          .class(styles.footerLinks)
-          .attr("aria-label", "Every page")
-          .children(
-            ...footerColumns.map((column) =>
-              h.div.children(
-                h.h2.children(column.title),
-                h.ul.children(
-                  ...column.links.map((link) => h.li.children(h.a.attr("href", link.href).children(link.label))),
+        ),
+        h.main.onMount(CutCopies({ on: effects(secret).tiny }).pipe(Mount.map((never) => never))).children(
+          SiteRoute.match(route, {
+            Home: () => Home(h, { key: "home" }),
+            Features: () => featuresPage(h, { key: features, fallback: () => Loading(h) }),
+            Agents: () => agentsPage(h, { key: agents, fallback: () => Loading(h) }),
+            Guide: (route) => {
+              const page = guidePages.get(route.params.slug)
+              return page === undefined
+                ? Missing(h, "No such guide")
+                : page(h, { key: SiteRoute.printPath(route), fallback: () => Loading(h) })
+            },
+            Reference: (route) => {
+              const page = referencePages.get(route.params.module)
+              return page === undefined
+                ? Missing(h, "No such module")
+                : page(h, { key: SiteRoute.printPath(route), fallback: () => Loading(h) })
+            },
+            NotFound: () => Lost(h, AppMessage.ClickedHome()),
+          }),
+        ),
+        h.footer.class(styles.footer).children(
+          h.div
+            .class(styles.footerBrand)
+            .children(
+              ClacSeal(h, { key: "seal", props: { href: home } }),
+              h.p.children("Give your agent a film studio."),
+            ),
+          h.nav
+            .class(styles.footerLinks)
+            .attr("aria-label", "Every page")
+            .children(
+              ...footerColumns.map((column) =>
+                h.div.children(
+                  h.h2.children(column.title),
+                  h.ul.children(
+                    ...column.links.map((link) =>
+                      h.li.children(
+                        h.a.class(linkClass(link.href, false)).attr("href", link.href).children(link.label),
+                      ),
+                    ),
+                  ),
                 ),
               ),
             ),
-          ),
-        h.p
-          .class(styles.footerAuthor)
-          .children(
-            "Made by ",
-            h.a.attrs({ href: "https://fedeminaya.com", rel: "author" }).children("Federico Minaya"),
-          ),
-      ),
-    )
+          Floor(h, fallen),
+          effects(secret).signed ? Signed(h, AppMessage.ClickedUncut()) : null,
+          h.p
+            .class(styles.footerAuthor)
+            .children(
+              "Made by ",
+              h.a.attrs({ href: "https://fedeminaya.com", rel: "author" }).children("Federico Minaya"),
+            ),
+        ),
+      )
   },
 })
+
+/**
+ * The site, with what its secret path needs: the path shared by every part that changes with it,
+ * where the browser keeps it, and the path's sounds.
+ */
+export const App = AppNoDeps.pipe(Component.provide(Layer.mergeAll(AtomRegistry.layer, SecretStore.layer, Sfx.layer)))

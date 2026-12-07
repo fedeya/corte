@@ -1,0 +1,261 @@
+/* Clac's two marks, the top bar's logo and the footer's seal, and what the secret path does to them. */
+
+.logo {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  font-family: "Limelight", serif;
+  font-size: 27px;
+  font-weight: 400;
+  letter-spacing: 0.01em;
+  text-decoration: none;
+}
+
+/* The picture and whatever is drawn over it, wobbled together. */
+.mark {
+  position: relative;
+  display: inline-block;
+  line-height: 0;
+  transform-origin: 50% 100%;
+}
+
+.face {
+  height: 40px;
+  width: auto;
+}
+.logo:hover .face {
+  /* The hop is global.css's, shared with the home's ticket. */
+  animation: global(clac-hop) 0.42s steps(3) 1;
+}
+/* After the cartoon's cut (pages/Home.ts marks the page `clac-cut`), the mark wears the other face. */
+.face.dark,
+:global(html.clac-cut) .face:not(.dark) {
+  display: none;
+}
+:global(html.clac-cut) .face.dark {
+  display: inline-block;
+}
+
+/* On a phone the brand and the three links share 320 pixels: both draw closer. */
+@media (max-width: 420px) {
+  .logo {
+    gap: 8px;
+    font-size: 22px;
+  }
+  .face {
+    height: 32px;
+  }
+}
+
+/* The footer lays the seal's link out (App.module.css): the seal knocks, the word beside it goes home. */
+.seal {
+  cursor: pointer;
+}
+
+/* A knock's wobble, wider with each: each has a twin, so a knock like the one before plays again. */
+.wobble1 {
+  animation: wobble1 0.45s ease-out;
+}
+.wobble1.again {
+  animation-name: wobble1-again;
+}
+.wobble2 {
+  animation: wobble2 0.54s ease-out;
+}
+.wobble2.again {
+  animation-name: wobble2-again;
+}
+.wobble3 {
+  animation: wobble3 0.63s ease-out;
+}
+.wobble3.again {
+  animation-name: wobble3-again;
+}
+/* The seal's third knock spins it. */
+.seal.wobble3 {
+  animation-name: spin;
+}
+.seal.wobble3.again {
+  animation-name: spin-again;
+}
+
+@keyframes wobble1 {
+  25% {
+    transform: rotate(-11deg) scale(1.04, 0.96);
+  }
+  50% {
+    transform: rotate(7.7deg) scale(0.97, 1.05);
+  }
+  75% {
+    transform: rotate(-3.3deg);
+  }
+}
+@keyframes wobble1-again {
+  25% {
+    transform: rotate(-11deg) scale(1.04, 0.96);
+  }
+  50% {
+    transform: rotate(7.7deg) scale(0.97, 1.05);
+  }
+  75% {
+    transform: rotate(-3.3deg);
+  }
+}
+@keyframes wobble2 {
+  25% {
+    transform: rotate(-16deg) scale(1.08, 0.92);
+  }
+  50% {
+    transform: rotate(11.2deg) scale(0.94, 1.1);
+  }
+  75% {
+    transform: rotate(-4.8deg);
+  }
+}
+@keyframes wobble2-again {
+  25% {
+    transform: rotate(-16deg) scale(1.08, 0.92);
+  }
+  50% {
+    transform: rotate(11.2deg) scale(0.94, 1.1);
+  }
+  75% {
+    transform: rotate(-4.8deg);
+  }
+}
+@keyframes wobble3 {
+  25% {
+    transform: rotate(-21deg) scale(1.12, 0.88);
+  }
+  50% {
+    transform: rotate(14.7deg) scale(0.91, 1.15);
+  }
+  75% {
+    transform: rotate(-6.3deg);
+  }
+}
+@keyframes wobble3-again {
+  25% {
+    transform: rotate(-21deg) scale(1.12, 0.88);
+  }
+  50% {
+    transform: rotate(14.7deg) scale(0.91, 1.15);
+  }
+  75% {
+    transform: rotate(-6.3deg);
+  }
+}
+@keyframes spin {
+  33% {
+    transform: rotate(-42deg) scale(1.06);
+  }
+  66% {
+    transform: rotate(21deg);
+  }
+}
+@keyframes spin-again {
+  33% {
+    transform: rotate(-42deg) scale(1.06);
+  }
+  66% {
+    transform: rotate(21deg);
+  }
+}
+
+/* Clac's eyes, drawn over the mark's own: they follow the reader (marks.ts). */
+.eyes {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  overflow: visible;
+  pointer-events: none;
+  transform-origin: 50% 61%;
+  animation: open-slow 0.9s ease-out;
+}
+.eyes.opening {
+  animation: open-wide 0.52s ease-out;
+}
+.white {
+  fill: #f1eee6;
+}
+.pupil {
+  fill: #141311;
+}
+@keyframes open-slow {
+  from {
+    transform: scaleY(0.05);
+  }
+}
+@keyframes open-wide {
+  from {
+    transform: scaleY(0.05);
+  }
+  60% {
+    transform: scaleY(1.25);
+  }
+}
+
+/* A blink: lids drawn down over the eyes, a beat after the first knock. */
+.lid {
+  position: absolute;
+  background: #141311;
+  border-radius: 45%;
+  pointer-events: none;
+  transform: scaleY(0);
+  animation: blink 0.26s 0.4s;
+}
+.lid.logo {
+  left: 26.7%;
+  top: 51.7%;
+  width: 46%;
+  height: 19%;
+}
+.lid.seal {
+  left: 39.5%;
+  top: 47.75%;
+  width: 20%;
+  height: 9.5%;
+}
+@keyframes blink {
+  40%,
+  60% {
+    transform: scaleY(1);
+  }
+}
+
+/* The tiny Clac astride the seal's rim, while the seal is a poke still to find. */
+.astride {
+  position: absolute;
+  left: calc(50% - 1px);
+  top: -16px;
+  width: 22px;
+  height: 26px;
+  line-height: 0;
+  pointer-events: none;
+}
+
+/* The splice to the page's top: a white flash, the page jumping under it. */
+.splice {
+  position: fixed;
+  inset: 0;
+  z-index: 2147482000;
+  background: #fffdf4;
+  pointer-events: none;
+  opacity: 0;
+  animation: splice 0.42s;
+}
+@keyframes splice {
+  30%,
+  50% {
+    opacity: 1;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .mark,
+  .eyes,
+  .splice {
+    animation: none;
+  }
+}

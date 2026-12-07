@@ -32,6 +32,7 @@
           "effect/http",
           "effect/http-api",
           "effect/net",
+          "effect/persistence",
           "effect/process",
           "effect/ui",
           "effect/reactivity",
