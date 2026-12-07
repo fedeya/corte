@@ -1,7 +1,7 @@
 import { expect, it } from "@effect/vitest"
 import { join } from "node:path"
 import { pathToFileURL } from "node:url"
-import { ConfigProvider, Effect, FileSystem, Layer } from "effect"
+import { ConfigProvider, Context, Effect, FileSystem, Layer } from "effect"
 import { stereoPcm16, wavSeconds } from "./fixtures/wav.ts"
 import { inter } from "../examples/hello-video/settings.ts"
 import { Assets, Composition, Film, Speech, Video } from "corte-video"
@@ -215,6 +215,108 @@ it("says a long line in parts Chatterbox finishes: sentences, then clauses, then
     `${clause}.`,
   ])
 })
+
+// An engine of your own that says each line as a short tone, and counts what it was asked.
+const counting = (asked: Array<string>): Speech.Voice.Implementation<"intensity"> => ({
+  language: "en",
+  acts: ["intensity"],
+  speak: (lines) =>
+    Effect.sync(() =>
+      lines.map(({ text, intensity }) => {
+        asked.push(intensity === undefined ? text : `${text}@${intensity}`)
+        const tone = stereoPcm16(48_000, 4800)
+        for (let i = 0; i < 4800; i++) tone.write(i, 4000, 4000)
+        return tone.bytes
+      }),
+    ),
+})
+
+it.effect("keeps an engine's takes by its id: said once, and again when the line or the id change", () =>
+  withCache((directory) =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem
+      const asked: Array<string> = []
+      class Villain extends Speech.Voice<Villain>()("film/Villain", { acts: ["intensity"] }) {}
+      const timeline = Film.shot(
+        Black,
+        Effect.gen(function* () {
+          yield* Villain.say("Kneel.")
+          yield* Villain.say("Die.", { intensity: 2 })
+        }),
+      )
+      const layout = (id: string) =>
+        Film.layout(timeline).pipe(Effect.provide(Villain.toLayer(Speech.cached(id, counting(asked)))))
+      const first = yield* layout("counting/v1")
+      yield* layout("counting/v1")
+      expect(asked).toEqual(["Kneel.", "Die.@2"])
+      expect(yield* fs.readDirectory(join(directory, "speech"))).toHaveLength(2)
+      // The takes it kept are the ones it said, and last as long.
+      const again = yield* layout("counting/v1")
+      expect(again.timing.lines.map(({ end }) => end)).toEqual(first.timing.lines.map(({ end }) => end))
+      // Another id is another engine, as far as corte can tell: its lines are said again.
+      yield* layout("counting/v2")
+      expect(asked).toEqual(["Kneel.", "Die.@2", "Kneel.", "Die.@2"])
+    }),
+  ).pipe(Effect.provide(services)),
+)
+
+it.effect("keeps the takes of an engine built as an Effect, with what it needs", () =>
+  withCache(() =>
+    Effect.gen(function* () {
+      const asked: Array<string> = []
+      class Narrator extends Speech.Voice<Narrator>()("film/Narrator") {}
+      class Service extends Context.Service<Service, { readonly asked: Array<string> }>()("test/Service") {}
+      const engine = Effect.map(Service, ({ asked: list }) => counting(list))
+      const layout = Film.layout(Film.shot(Black, Narrator.say("Hello."))).pipe(
+        Effect.provide(
+          Narrator.toLayer(Speech.cached("service/v1", engine)).pipe(Layer.provide(Layer.succeed(Service, { asked }))),
+        ),
+      )
+      yield* layout
+      yield* layout
+      expect(asked).toEqual(["Hello."])
+    }),
+  ).pipe(Effect.provide(services)),
+)
+
+it.effect("keeps the takes of an engine written as a class, its methods called on it", () =>
+  withCache(() =>
+    Effect.gen(function* () {
+      class Engine implements Speech.Voice.Implementation {
+        readonly asked: Array<string> = []
+        get language() {
+          return "en"
+        }
+        speak(lines: ReadonlyArray<Speech.Voice.Line>) {
+          return Effect.sync(() => lines.map(({ text }) => this.say(text)))
+        }
+        say(text: string) {
+          this.asked.push(text)
+          const tone = stereoPcm16(48_000, 4800)
+          for (let i = 0; i < 4800; i++) tone.write(i, 4000, 4000)
+          return tone.bytes
+        }
+      }
+      const engine = new Engine()
+      class Narrator extends Speech.Voice<Narrator>()("film/Narrator") {}
+      const cast = Narrator.toLayer(Speech.cached("class/v1", engine))
+      const layout = Film.layout(Film.shot(Black, Narrator.say("Hello."))).pipe(Effect.provide(cast))
+      yield* layout
+      yield* layout
+      expect(engine.asked).toEqual(["Hello."])
+      const implementation = yield* Speech.cached("class/v1", engine)
+      expect(implementation.language).toBe("en")
+    }),
+  ).pipe(Effect.provide(services)),
+)
+
+// A cached engine still acts only what it acts.
+class Shouter extends Speech.Voice<Shouter>()("film/Shouter", { acts: ["intensity"] }) {}
+export const actingCast = Shouter.toLayer(Speech.cached("counting/v1", counting([])))
+export const flatCast = Shouter.toLayer(
+  // @ts-expect-error an engine that doesn't act an intensity doesn't play a voice that asks for one
+  Speech.cached("flat/v1", { speak: (lines) => Effect.succeed(lines.map(() => new Uint8Array())) }),
+)
 
 it.effect("says a recorded voice's lines again when the recording changes", () =>
   withCache((directory) =>

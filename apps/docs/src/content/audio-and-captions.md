@@ -365,7 +365,25 @@ bun add onnxruntime-node phonemizer      # their runtimes
 
 All four run on the CPU and say a line the same way every time. The first three are faster than real time; Chatterbox is slower, three to five seconds for each second it says, and keeps its own pace, so its lines take no `speed`. Chatterbox reads text through `@huggingface/tokenizers`: `bun add onnxruntime-node @huggingface/tokenizers`. Supertonic's license asks you to disclose that the voice is machine-generated and not to impersonate anyone without consent.
 
-For another engine, such as a cloud service, pass `toLayer` your own `{ language, speak }`: `speak` returns one WAV per line. `Speech.wav({ sampleRate, channels })` encodes samples as a WAV.
+For another engine, such as a cloud service, pass `toLayer` your own `{ language, speak }`: `speak` returns one WAV per line. `Speech.wav({ sampleRate, channels })` encodes samples as a WAV. corte asks an engine of your own for its lines every time it lays the film out, unless you give it an id with `Speech.cached`: then its takes are kept in corte's cache as a model's are, and a render doesn't pay a service again for lines it already said.
+
+```ts
+import { Effect } from "effect"
+import { Speech } from "corte-video"
+
+class Narrator extends Speech.Voice<Narrator>()("film/Narrator") {}
+
+declare const say: (text: string) => Effect.Effect<Uint8Array, Speech.SpeechError>
+
+export const cast = Narrator.toLayer(
+  Speech.cached("my-voice-service/v2/narrator", {
+    language: "en",
+    speak: (lines) => Effect.forEach(lines, ({ text }) => say(text)),
+  }),
+)
+```
+
+A take is kept by the id, the line's text, its speed and its intensity. corte can't see inside the engine, so change the id when it would say a line differently: another voice, another model, other settings.
 
 ### A voice that acts
 
