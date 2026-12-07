@@ -1,4 +1,4 @@
-import { Animation, Moment, type Space, Video } from "corte"
+import { Animation, Moment, type Space, Video } from "corte-video"
 import { Context, Layer, Schema } from "effect"
 import { filmTime, frameBox, full, PampaView, Vignette } from "./look.ts"
 import { Said } from "./script.ts"

@@ -257,7 +257,7 @@ rest (the music's license doesn't change).
   ```ts
   // ffmpeg -i clip.mp4 -vn -ac 1 -ar 16000 -f f32le clip.f32 && bun find-words.ts clip.f32
   import { BunRuntime, BunServices } from "@effect/platform-bun"
-  import { Speech } from "corte"
+  import { Speech } from "corte-video"
   import { Console, Effect, FileSystem, Layer } from "effect"
 
   const rate = 16_000

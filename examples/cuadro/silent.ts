@@ -1,4 +1,4 @@
-import { Animation, Moment, Scene, Video } from "corte"
+import { Animation, Moment, Scene, Video } from "corte-video"
 import { GallopClip, Hearse, HorseCard, MoonPhoto, Street } from "./media.ts"
 import { Burn } from "./sources.ts"
 import { clamp01, type Ctx, Film, full, length, lerp, type Part, Stamp, type Token, Typed, Vignette } from "./look.ts"

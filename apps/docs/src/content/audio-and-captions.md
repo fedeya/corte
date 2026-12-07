@@ -12,7 +12,7 @@ A film's sound is whatever its timeline plays: sounds, and the lines its voices 
 
 ```ts
 import { Effect } from "effect"
-import { Composition, Film, Foley, Sound, Video } from "corte"
+import { Composition, Film, Foley, Sound, Video } from "corte-video"
 
 const pad = Sound.synth("pad", {
   length: "2.5 seconds",
@@ -81,7 +81,7 @@ Every effect is built with `Sound.make` from corte's public API, so you can copy
 
 ```ts
 import { Schema } from "effect"
-import { Sound } from "corte"
+import { Sound } from "corte-video"
 
 /** A thud whose hit point, 15 ms in, is what lines up with an impact on screen. */
 export const thud = Sound.synth("thud", {
@@ -105,7 +105,7 @@ corte finds a sound by its name, so make each one once, as a value, rather than 
 
 ```ts
 import { Effect } from "effect"
-import { Assets, Composition, Film, Sound, Video } from "corte"
+import { Assets, Composition, Film, Sound, Video } from "corte-video"
 
 const Track = Assets.sound("Track", new URL("./track.mp3", import.meta.url), {
   role: "music",
@@ -149,7 +149,7 @@ Before its role, a sound can go `through` a **group**, made with `Mix.group(name
 
 ```ts
 import { Effect } from "effect"
-import { Film, Foley, Mix, Sound, Speech, Video } from "corte"
+import { Film, Foley, Mix, Sound, Speech, Video } from "corte-video"
 
 const Church = Mix.group("Church", { role: "music", filters: [Mix.reverb({ tail: "3 seconds", wet: 0.5 })] })
 const Radio = Mix.group("Radio", { role: "dialogue", filters: [Mix.highpass(500), Mix.lowpass(3000)] })
@@ -173,7 +173,7 @@ The timeline changes a role, a group, a voice or the master while it plays, as a
 
 ```ts
 import { Effect } from "effect"
-import { Film, Mix, Speech, Video } from "corte"
+import { Film, Mix, Speech, Video } from "corte-video"
 
 class Narrator extends Speech.Voice<Narrator>()("film/Narrator") {}
 
@@ -199,7 +199,7 @@ A change gets to what it sets `over` a length of time, eased by `easing`, from w
 
 ```ts
 import { Effect, Exit, Scope } from "effect"
-import { Film, Mix, Video } from "corte"
+import { Film, Mix, Video } from "corte-video"
 
 const Black = Video.view({ name: "Black", view: (h) => h.group() })
 
@@ -241,7 +241,7 @@ A point's `at` is a Duration, `"1 second"`, or a point by name: a sound's `"star
 
 ```ts
 import { Effect } from "effect"
-import { Film, Foley, Sound, Video } from "corte"
+import { Film, Foley, Sound, Video } from "corte-video"
 
 const Road = Video.view({ name: "Road", view: (h) => h.group() })
 
@@ -283,7 +283,7 @@ Every number a filter takes, besides a length of time and a loudness, can move a
 
 ```ts
 import { Effect } from "effect"
-import { Foley, Futz, Mix, Sound, Speech } from "corte"
+import { Foley, Futz, Mix, Sound, Speech } from "corte-video"
 
 class Arcade extends Speech.Voice<Arcade>()("film/Arcade", { speaker: "ARCADE" }) {}
 
@@ -308,7 +308,7 @@ A voice is a role in the film, declared as a class, the way an Effect service is
 
 ```ts
 import { Effect } from "effect"
-import { Composition, Film, Speech, Video } from "corte"
+import { Composition, Film, Speech, Video } from "corte-video"
 
 class Director extends Speech.Voice<Director>()("film/Director", { speaker: "DIRECTOR" }) {}
 class Narrator extends Speech.Voice<Narrator>()("film/Narrator") {}
@@ -372,7 +372,7 @@ A visualizer, a ring that swells with the bass, a mouth that opens with a voice:
 
 ```ts
 import { Effect, Option, Schema } from "effect"
-import { Composition, Cut, Film, Mix, Sound, Video } from "corte"
+import { Composition, Cut, Film, Mix, Sound, Video } from "corte-video"
 
 const kick = Sound.synth("kick", {
   length: "0.3 seconds",
@@ -476,7 +476,7 @@ To burn captions into the picture, give the film `captions.draw`. `Captions.box(
 
 ```ts
 import { Effect, Schema } from "effect"
-import { Animation, Captions, Composition, Film, Speech, Video } from "corte"
+import { Animation, Captions, Composition, Film, Speech, Video } from "corte-video"
 
 class Narrator extends Speech.Voice<Narrator>()("film/Narrator") {}
 

@@ -1,6 +1,6 @@
 import { Effect, Layer } from "effect"
 import { Base64 } from "effect/encoding"
-import { Assets, Rasterizer, Resvg, Scene, Skia } from "corte"
+import { Assets, Rasterizer, Resvg, Scene, Skia } from "corte-video"
 import { fonts, services } from "./support.ts"
 
 // Frames resvg used to abort the whole process on, with a node out of the frame. Run as a script,

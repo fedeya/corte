@@ -1,6 +1,6 @@
 import { describe, expect, it } from "@effect/vitest"
 import { Duration, Effect, Exit, Scope } from "effect"
-import { Composition, Film, Footage, Futz, Mix, Moment, Sound, Video } from "corte"
+import { Composition, Film, Footage, Futz, Mix, Moment, Sound, Video } from "corte-video"
 import { curveOf, gainScale, panScale } from "../packages/core/src/internal/changes.ts"
 import { soundtrack } from "../packages/core/src/internal/film-sound.ts"
 import { integrated, kWeighted } from "../packages/core/src/internal/loudness.ts"

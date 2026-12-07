@@ -1029,7 +1029,7 @@ export const filtersOf = (
  * film's end at the latest: a score that plays to the end fades over its last `fadeOut`.
  *
  * ```ts
- * import { Foley, Sound } from "corte"
+ * import { Foley, Sound } from "corte-video"
  *
  * // A car going by: in from the left, loudest at its peak, out to the right by its end.
  * export const by = Sound.play(Foley.whoosh({ length: "2 seconds" }), {

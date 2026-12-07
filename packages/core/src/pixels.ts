@@ -377,7 +377,7 @@ const unchecked = { disableChecks: true }
  * assets are loaded, so it can't read `Assets.Assets`: declare a file it reads as its own.
  *
  * ```ts
- * import { Composition, Film, Pixels, Video } from "corte"
+ * import { Composition, Film, Pixels, Video } from "corte-video"
  * import { Effect, Schema } from "effect"
  *
  * // Rings rippling out from the middle, moved along by `phase`.
@@ -415,7 +415,7 @@ const unchecked = { disableChecks: true }
  * it until `Composition.provide` gives it:
  *
  * ```ts
- * import { Composition, Film, Pixels, Video } from "corte"
+ * import { Composition, Film, Pixels, Video } from "corte-video"
  * import { Context, Effect, Layer, Schema } from "effect"
  *
  * class Palette extends Context.Service<Palette, ReadonlyArray<readonly [number, number, number]>>()("film/Palette") {}
@@ -550,7 +550,7 @@ const lengthOf = (reach: number): number => (Number.isNaN(reach) ? 0 : Math.max(
  * edge is the layer and not the edge. The reaches of a layer's filters add up.
  *
  * ```ts
- * import { Composition, Film, Pixels, Video } from "corte"
+ * import { Composition, Film, Pixels, Video } from "corte-video"
  * import { Effect, Schema } from "effect"
  *
  * // Darker rings round the middle of the layer, `spacing` units apart, wherever the layer is.
@@ -830,7 +830,7 @@ const pack = (fields: ReadonlyArray<Field>, floats: number, params: Readonly<Rec
  * Compile errors fail the source, with the line in `wgsl` they're on.
  *
  * ```ts
- * import { Pixels, Scene, Video } from "corte"
+ * import { Pixels, Scene, Video } from "corte-video"
  * import { Schema } from "effect"
  *
  * const Tint = Pixels.shader("Tint", {

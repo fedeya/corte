@@ -4,7 +4,7 @@ import { existsSync, readFileSync } from "node:fs"
 import { gzipSync } from "node:zlib"
 import { fileURLToPath } from "node:url"
 import { Effect, FileSystem, Path } from "effect"
-import { Assets, Rasterizer, Scene, Skia } from "corte"
+import { Assets, Rasterizer, Scene, Skia } from "corte-video"
 import { inter } from "../examples/hello-video/settings.ts"
 import { mono, resvg, services } from "./support.ts"
 

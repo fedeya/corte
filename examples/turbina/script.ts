@@ -1,5 +1,5 @@
 import { Duration, Effect, Schema } from "effect"
-import { Film, Mix, Moment, Sound, Speech, Tempo } from "corte"
+import { Film, Mix, Moment, Sound, Speech, Tempo } from "corte-video"
 import * as Sounds from "./sounds.ts"
 import { moo, voiceWav } from "./synth.ts"
 import { frames, type ShotName, shot } from "./timeline.ts"

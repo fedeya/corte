@@ -91,7 +91,7 @@ export declare namespace Voice {
    *
    * ```ts
    * import { Effect } from "effect"
-   * import { Futz, Speech } from "corte"
+   * import { Futz, Speech } from "corte-video"
    *
    * class Caller extends Speech.Voice<Caller>()("film/Caller") {}
    *
@@ -152,7 +152,7 @@ export declare namespace Voice {
  * and the other changes act on it.
  *
  * ```ts
- * import { Film, Speech, Video } from "corte"
+ * import { Film, Speech, Video } from "corte-video"
  * import { Effect } from "effect"
  *
  * class Narrator extends Speech.Voice<Narrator>()("film/Narrator") {}

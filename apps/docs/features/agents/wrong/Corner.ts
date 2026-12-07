@@ -1,5 +1,5 @@
 import { Effect } from "effect"
-import { Composition, Film, Video } from "corte"
+import { Composition, Film, Video } from "corte-video"
 import { MegaShouts, light } from "../../cast.ts"
 
 // #region show

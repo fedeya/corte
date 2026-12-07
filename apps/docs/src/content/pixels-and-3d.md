@@ -12,7 +12,7 @@ Shapes, text and pictures cover most frames. When you need pixels no shape makes
 
 ```ts
 import { Schema } from "effect"
-import { Composition, Film, Pixels, Video } from "corte"
+import { Composition, Film, Pixels, Video } from "corte-video"
 
 const Rings = Pixels.source("Rings", {
   params: Schema.Struct({ phase: Schema.Finite }),
@@ -53,7 +53,7 @@ A layer's `filters` take corte's own, such as `Scene.Filter.Dither`, and yours. 
 
 ```ts
 import { Effect, Schema } from "effect"
-import { Composition, Film, Pixels, Scene, Video } from "corte"
+import { Composition, Film, Pixels, Scene, Video } from "corte-video"
 
 // A vignette: the layer darker toward the edges of its box, wherever it is.
 const Vignette = Pixels.filter("Vignette", {
@@ -103,7 +103,7 @@ A shader can take inputs: other parts of the frame, drawn first into textures wi
 
 ```ts
 import { Schema } from "effect"
-import { Pixels, Scene, Video } from "corte"
+import { Pixels, Scene, Video } from "corte-video"
 
 export const Melt = Pixels.shader("Melt", {
   params: Schema.Struct({ t: Schema.Finite, drip: Schema.Finite, tint: Scene.Color }),
@@ -146,7 +146,7 @@ Shaders and 3D run on corte's GPU renderer, which today is built for macOS on Ap
 `Space.source` is a source that draws a 3D world on the GPU, with light at every pixel, shadows, fog, focus and motion blur. You declare the meshes once, then describe the world each frame as data:
 
 ```ts
-import { Space, Video } from "corte"
+import { Space, Video } from "corte-video"
 
 const pawn = Space.lathe({
   profile: [
@@ -205,7 +205,7 @@ Things name their mesh by the source's keys, so a typo in `mesh` doesn't compile
 A tube is one mesh, however long, with no joints: a helix of track, a cable hung between two towers. It sits where its points are, and a smooth curve takes many of them: three points make an elbow.
 
 ```ts
-import { Space } from "corte"
+import { Space } from "corte-video"
 
 // Three turns of a spring, 60 points a turn.
 export const spring = Space.tube({
@@ -258,7 +258,7 @@ It's carried from point to point by parallel transport, the least turn that keep
 A group moves, turns and scales its things together. Groups nest, so an arm can swing from a shoulder that turns with a body:
 
 ```ts
-import { Space } from "corte"
+import { Space } from "corte-video"
 
 export const walker = (x: number, heading: number, swing: number): Space.Group<"body" | "arm"> => ({
   position: [x, 0, 0],
@@ -291,7 +291,7 @@ A thing is sized by its `scale`, then turned by its `rotation`, then moved to it
 Degrees worked out by hand are guesswork once things follow a track or look at each other. To face a point, a thing or a group takes a `target`, as the camera does: a point of the world, not of its group, that its front faces wherever its group moves and turns it. `up`, a direction of the world, +y by default, is where its top leans; turn it to roll the thing, as a car banks into a turn. Its own `rotation` turns it first, in its own axes, so `[90, 0, 0]` makes its +y, the tip of a cone, the side that faces. To animate where it looks, move the target: the turn follows by itself and never spins the long way round.
 
 ```ts
-import { Space } from "corte"
+import { Space } from "corte-video"
 
 // A head on a body that turns as it walks: it follows the fly all the same.
 export const walker = (heading: number, fly: Space.Vec3): Space.Group<"body" | "head"> => ({
@@ -342,7 +342,7 @@ export const rod = (a: Space.Vec3, b: Space.Vec3): Space.Thing<"rod"> => ({
 Without a `material`, a thing is matte, like clay, unless it's a model whose file says what it's made of (see [Models from files](#models-from-files)). Given `roughness` or `metalness`, or glass's `opacity`, it reflects the sky and the lights; a `coat` reflects them over whatever is under it, matte included:
 
 ```ts
-import { Space } from "corte"
+import { Space } from "corte-video"
 
 export const things: ReadonlyArray<Space.Thing<"ball" | "box">> = [
   { mesh: "ball", position: [-3, 1, 0], color: "#E6E9EE", material: { roughness: 0.15, metalness: 1 } }, // chrome
@@ -369,7 +369,7 @@ export const things: ReadonlyArray<Space.Thing<"ball" | "box">> = [
 ### Lamps and the sky
 
 ```ts
-import { Space } from "corte"
+import { Space } from "corte-video"
 
 export const dusk: Pick<Space.World, "lights" | "sky" | "fog" | "bloom" | "rays"> = {
   lights: [
@@ -392,7 +392,7 @@ Space lights in linear light, as Blender, three.js and glTF do: every color it's
 Light brighter than white clips to white. A `tone` curve rolls it off instead, as a camera's film does:
 
 ```ts
-import { Space } from "corte"
+import { Space } from "corte-video"
 
 export const sunset: Pick<Space.World, "light" | "tone" | "exposure"> = {
   light: { direction: [1, 0.3, 0.5], color: "#FFB070", ambient: 0.1 },
@@ -412,7 +412,7 @@ A thing's `texture` names a picture the source holds: straight RGBA made in code
 A texture can also be a live scene. Inside the `h.pixels` that shows a world, `h.texture.name("screen")` draws its children into a texture of that name, every frame. A thing whose `texture` is `"screen"` shows them: a phone running your app's animation, a TV in a living room, a billboard.
 
 ```ts
-import { Space, Video } from "corte"
+import { Space, Video } from "corte-video"
 
 export const Room = Space.source("Room", {
   meshes: {
@@ -458,7 +458,7 @@ export const Living = Video.view({
 A normal map gives a surface the fine relief its triangles don't have: the weave of a fabric, the grain of leather, scratches, brushed metal, letters pressed into a plate. Light falls on it as if the relief were there, and moves over it as the thing turns or the light does, but its outline and its shadows stay those of its triangles, so keep real shapes, a lid or a handle, in the mesh. Give the source the pictures in `normalMaps`, beside its `textures`, and a thing names one as its `normalMap`; it's laid by the mesh's texture coordinates, as a `texture` is, and tiled the same way by a plane's `repeat`:
 
 ```ts
-import { Space } from "corte"
+import { Space } from "corte-video"
 
 export const Shop = Space.source("Shop", {
   meshes: { bag: Space.box({ width: 1.2, height: 0.8, depth: 0.4, radius: 0.05 }) },
@@ -486,7 +486,7 @@ A camera's `focus` keeps what's at `distance` sharp (the target's distance by de
 Motion blur averages several moments around the frame. Write the world as a function of time and pass it to `Space.shutter`:
 
 ```ts
-import { Space, Video } from "corte"
+import { Space, Video } from "corte-video"
 
 const Stage = Space.source("Stage", { meshes: { box: Space.box() } })
 
@@ -520,7 +520,7 @@ export const Spin = Video.view({
 A glTF model is drawn as its materials say, each part of it apart: how metal and how rough it is, its clear coat, or unlit. Where its file keeps metal and roughness in a texture, they're read from it pixel by pixel, so rust on a bumper stays rough and the chrome around it shines, and its normal maps lay its seams, rivets and vents on its parts, as deep as the file's `scale` says; a thing's `normalMap` lays its own instead. A thing's own `material` goes over the model's, field by field, so `{ metalness: 1 }` makes all of it metal and keeps each part's roughness. Its `materials` go over the parts of one name, as the file names its materials, and a name the model doesn't have fails, saying which it has:
 
 ```ts
-import { Space } from "corte"
+import { Space } from "corte-video"
 
 export const Garage = Space.source("Garage", {
   meshes: { car: Space.file(new URL("./car.glb", import.meta.url), { size: 4 }) },
@@ -539,7 +539,7 @@ The car is lacquered and its tires are rubber: what `material` says reaches ever
 A glTF model with a skeleton brings its animations. A thing plays one with `animation: { clip, time }`, in seconds; it loops.
 
 ```ts
-import { Space, Video } from "corte"
+import { Space, Video } from "corte-video"
 
 const Farm = Space.source("Farm", {
   meshes: {
@@ -582,7 +582,7 @@ Base color textures and normal maps come with the model, and its tangents when t
 `Space.project(camera, box, point)` says where a point in the world lands in the frame. Use it to pin a label or a leader line to a 3D thing, drawn as sharp 2D text even when the world is pixelated. It returns `undefined` for a point behind the camera.
 
 ```ts
-import { Space, Video } from "corte"
+import { Space, Video } from "corte-video"
 
 const camera: Space.Camera = { position: [12, 10, 12], projection: { kind: "orthographic", height: 9 } }
 const box = { x: 0, y: 0, width: 1920, height: 1080 }

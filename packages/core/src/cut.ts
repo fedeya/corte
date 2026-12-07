@@ -179,7 +179,7 @@ export const at = (cut: Shape, moment: Moment.Moment): Option.Option<Placement> 
  *
  * ```ts
  * import { Option, Schema } from "effect"
- * import { Captions, Cut, Video } from "corte"
+ * import { Captions, Cut, Video } from "corte-video"
  *
  * const Night = Video.view({
  *   name: "Night",
@@ -233,7 +233,7 @@ type Named = Pick<Placement, "key" | "view">
  *
  * ```ts
  * import { Option } from "effect"
- * import { Cut, Video } from "corte"
+ * import { Cut, Video } from "corte-video"
  *
  * const Hook = Video.view({ name: "Hook", reads: { time: Video.Time }, view: (h) => h.group() })
  *
@@ -298,7 +298,7 @@ export interface Nested {
  *
  * ```ts
  * import { Option, Schema } from "effect"
- * import { Cut, Footage, Video } from "corte"
+ * import { Cut, Footage, Video } from "corte-video"
  *
  * const Goal = Video.view({ name: "Goal", view: (h) => h.group() })
  *
@@ -378,7 +378,7 @@ export type BeatPosition = typeof BeatPosition.Type
  *
  * ```ts
  * import { Option } from "effect"
- * import { Cut, Video } from "corte"
+ * import { Cut, Video } from "corte-video"
  *
  * // A ring that swells on every beat and twice as much on the downbeat, and a dot that flashes for
  * // three frames from the second and fourth beats of the bar.
@@ -475,7 +475,7 @@ export interface LevelOptions {
  *
  * ```ts
  * import { Option, Schema } from "effect"
- * import { Cut, Mix, Video } from "corte"
+ * import { Cut, Mix, Video } from "corte-video"
  *
  * // A mouth that opens with a voice: shut where it's quiet, wide where it's loud.
  * export const Mouth = Video.view({
@@ -528,7 +528,7 @@ export interface SpectrumOptions extends LevelOptions {
  *
  * ```ts
  * import { Option, Schema } from "effect"
- * import { Animation, Cut, Mix, Video } from "corte"
+ * import { Animation, Cut, Mix, Video } from "corte-video"
  *
  * // 32 bars of the music, empty at −60 dBFS, full at −6: the music's gain moves them.
  * export const Bars = Video.view({
@@ -601,7 +601,7 @@ export type Slice = typeof Slice.Type
  *
  * ```ts
  * import { Option, Schema } from "effect"
- * import { Cut, Mix, Video } from "corte"
+ * import { Cut, Mix, Video } from "corte-video"
  *
  * // The last two seconds of a recording's sound, scrolling by.
  * export const Scope = Video.view({
@@ -693,7 +693,7 @@ export type Onset = typeof Onset.Type
  *
  * ```ts
  * import { Option, Schema } from "effect"
- * import { Cut, Mix, Video } from "corte"
+ * import { Cut, Mix, Video } from "corte-video"
  *
  * // White for four frames from every kick.
  * export const Flash = Video.view({

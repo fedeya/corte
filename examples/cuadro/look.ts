@@ -1,4 +1,4 @@
-import { Animation, type Assets, Scene, Video } from "corte"
+import { Animation, type Assets, Scene, Video } from "corte-video"
 import { height, width } from "./timeline.ts"
 
 // What every era shares: how a part of the film is drawn, old film stock, the year that opens

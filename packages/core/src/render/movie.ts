@@ -797,7 +797,7 @@ export interface FramesOptions extends Selection {
  *
  * ```ts
  * import { Effect, Stream } from "effect"
- * import { Composition, Movie } from "corte"
+ * import { Composition, Movie } from "corte-video"
  *
  * declare const prepared: Composition.Prepared<never>
  *

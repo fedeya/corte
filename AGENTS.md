@@ -12,12 +12,13 @@ render does.
 
 This is a Bun workspace. Code lives in private packages — `packages/core` (`@corte/core`, the
 library), `packages/cli` (`@corte/cli`, the `corte` command) and `packages/skia` (`@corte/skia`)
-— that tsdown bundles into the one published package, `packages/corte` (`corte`). Examples,
-tests and benchmarks import `corte` by package name. Use `bun install --frozen-lockfile`,
+— that tsdown bundles into the one published package, `packages/corte` (`corte-video`, the name
+npm has it by until `corte` is granted; its command is `corte`). Examples, tests and benchmarks
+import `corte-video` by package name. Use `bun install --frozen-lockfile`,
 `bun run check`, `bun run lint`, `bun run test`, and `bun run build` plus `bun run pack:check`
 when touching exports; `bun run format` formats. Fix what the lint reports rather than turn a rule
-off; `oxlint.config.ts` says why each rule it changes is changed. Every public module is a namespace of `corte` and its own PascalCase entry point
-(`corte/Movie`), as in Effect: a new one needs an export in `@corte/core`'s `package.json` and
+off; `oxlint.config.ts` says why each rule it changes is changed. Every public module is a namespace of `corte-video` and its own PascalCase entry point
+(`corte-video/Movie`), as in Effect: a new one needs an export in `@corte/core`'s `package.json` and
 `src/index.ts`, and a facade in `packages/corte/src`.
 
 The API reference is built from the TSDoc, as Effect's is: `scripts/api.ts` runs in
@@ -25,7 +26,7 @@ The API reference is built from the TSDoc, as Effect's is: `scripts/api.ts` runs
 Effect names them where they fit (`constructors`, `models`, `errors`, …), and every module a
 summary on its `export * as` in `src/index.ts`, with `@category authoring` or `rendering` for the
 sidebar. Comments are Markdown; each `ts` block in one is an example, type-checked as a module of
-its own that imports `corte`, so write it whole, imports included. The guides in
+its own that imports `corte-video`, so write it whole, imports included. The guides in
 `apps/docs/src/content` are checked the same way.
 
 Before reading or editing TypeScript, apply

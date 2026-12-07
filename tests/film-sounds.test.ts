@@ -1,7 +1,7 @@
 import { describe, expect, it } from "@effect/vitest"
 import { Data, Duration, Effect, Schema } from "effect"
 import { assets } from "../examples/hello-video/settings.ts"
-import { Captions, Composition, Film, Foley, Futz, Mix, Sound, Speech, Video } from "corte"
+import { Captions, Composition, Film, Foley, Futz, Mix, Sound, Speech, Video } from "corte-video"
 import { stereoPcm16 } from "./fixtures/wav.ts"
 import { clipsOf } from "./fixtures/mix.ts"
 import { services } from "./support.ts"

@@ -69,7 +69,7 @@ export const highpass = <At extends string = never>(
  * opens up or closes in: a frequency moves by octaves, so a sweep climbs evenly.
  *
  * ```ts
- * import { Foley, Mix, Sound } from "corte"
+ * import { Foley, Mix, Sound } from "corte-video"
  *
  * export const muffled = Sound.play(Foley.impact(), { filters: [Mix.lowpass(900)] })
  *
@@ -200,7 +200,7 @@ export const limit = <At extends string = never>(
  * chain, so filters before it count, and turned up or down by one gain; silence stays silent.
  *
  * ```ts
- * import { Assets, Mix, Sound } from "corte"
+ * import { Assets, Mix, Sound } from "corte-video"
  *
  * const Rain = Assets.sound("Rain", new URL("./rain.wav", import.meta.url), { role: "ambience" })
  *
@@ -282,7 +282,7 @@ export const echo = <At extends string = never>(options: {
  *
  * ```ts
  * import { Effect } from "effect"
- * import { Mix, Speech } from "corte"
+ * import { Mix, Speech } from "corte-video"
  *
  * class Priest extends Speech.Voice<Priest>()("film/Priest") {}
  *
@@ -341,7 +341,7 @@ export const tremolo = <At extends string = never>(options: {
  *
  * ```ts
  * import { Effect } from "effect"
- * import { Film, Foley, Mix, Sound, Video } from "corte"
+ * import { Film, Foley, Mix, Sound, Video } from "corte-video"
  *
  * const Black = Video.view({ name: "Black", view: (h) => h.group() })
  *
@@ -556,7 +556,7 @@ const insertOf = (given: Target, filters: Filter<"start"> | ReadonlyArray<Filter
  *
  * ```ts
  * import { Effect } from "effect"
- * import { Film, Mix, Speech, Video } from "corte"
+ * import { Film, Mix, Speech, Video } from "corte-video"
  *
  * class Narrator extends Speech.Voice<Narrator>()("film/Narrator") {}
  * const Title = Video.view({ name: "Title", view: (h) => h.group() })
@@ -580,7 +580,7 @@ export const fade: Changing<ChangeOptions> = changing(fadeOf)
  *
  * ```ts
  * import { Effect, Exit, Scope } from "effect"
- * import { Film, Mix, Video } from "corte"
+ * import { Film, Mix, Video } from "corte-video"
  *
  * const Black = Video.view({ name: "Black", view: (h) => h.group() })
  *
@@ -643,7 +643,7 @@ export const panScoped = (
  *
  * ```ts
  * import { Effect } from "effect"
- * import { Film, Mix, Video } from "corte"
+ * import { Film, Mix, Video } from "corte-video"
  *
  * const Black = Video.view({ name: "Black", view: (h) => h.group() })
  *
@@ -772,7 +772,7 @@ const listenedOf = Effect.fnUntraced(function* (of: unknown, recorder: Timeline[
  *
  * ```ts
  * import { Effect, Option, Schema } from "effect"
- * import { Assets, Cut, Film, Mix, Sound, Video } from "corte"
+ * import { Assets, Cut, Film, Mix, Sound, Video } from "corte-video"
  *
  * const Track = Assets.sound("Track", new URL("./track.mp3", import.meta.url), { role: "music" })
  *

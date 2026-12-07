@@ -1,6 +1,6 @@
 import { expect, it } from "@effect/vitest"
 import { Effect } from "effect"
-import { Scene } from "corte"
+import { Scene } from "corte-video"
 import { mono, resvg, services } from "./support.ts"
 
 const viewport = { width: 400, height: 240 }

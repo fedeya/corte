@@ -7,7 +7,7 @@ import {
   GoogleFonts,
   Sound,
   Video,
-} from "corte"
+} from "corte-video"
 import { ClacAction, MegaDirects, ink, light, mid } from "../cast.ts"
 
 const Display = GoogleFonts.Limelight()

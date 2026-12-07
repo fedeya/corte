@@ -1,4 +1,4 @@
-import { Animation, Cut, Moment, Space, Video } from "corte"
+import { Animation, Cut, Moment, Space, Video } from "corte-video"
 import { Option, Schema } from "effect"
 import { mill } from "./act1.ts"
 import { Fractal } from "./fractal.ts"

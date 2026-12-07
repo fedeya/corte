@@ -2,7 +2,7 @@ import { describe, expect, it } from "@effect/vitest"
 import { Duration, Effect, Equal, Exit, Option, Random, Schema, Stream } from "effect"
 import { Atom } from "effect/reactivity"
 import { Component, UiAtom } from "effect/ui"
-import { Cut, Film, Mix, Moment, Sound, Tempo, Video } from "corte"
+import { Cut, Film, Mix, Moment, Sound, Tempo, Video } from "corte-video"
 
 // A film's timeline laid out, without drawing: when every shot and sound starts and ends.
 

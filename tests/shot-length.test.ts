@@ -1,7 +1,7 @@
 import { describe, expect, it } from "@effect/vitest"
 import { Component } from "effect/ui"
 import { Duration, Effect, Schema } from "effect"
-import { Film, Moment, Sound, Speech, Tempo, Video } from "corte"
+import { Film, Moment, Sound, Speech, Tempo, Video } from "corte-video"
 import { stereoPcm16 } from "./fixtures/wav.ts"
 
 // How long a shot lasts: as long as its program, exactly a length, or at least one; and what goes on

@@ -1,6 +1,6 @@
 import { expect, it } from "@effect/vitest"
 import { Effect } from "effect"
-import { Scene, Space } from "corte"
+import { Scene, Space } from "corte-video"
 import { fonts, resvg, spaceBuild, withGpu } from "./support.ts"
 
 const meshes = {

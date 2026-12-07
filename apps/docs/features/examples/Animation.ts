@@ -1,5 +1,11 @@
 import { Effect, Schema } from "effect"
-import { Animation, Composition, Film, GoogleFonts, Video } from "corte"
+import {
+  Animation,
+  Composition,
+  Film,
+  GoogleFonts,
+  Video,
+} from "corte-video"
 import { ClacHops, ink, mid, paper } from "../cast.ts"
 
 // Three Clacs cross the stage, one bouncing, one on a spring and one easing out, and

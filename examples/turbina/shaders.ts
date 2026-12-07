@@ -1,4 +1,4 @@
-import { Pixels } from "corte"
+import { Pixels } from "corte-video"
 import { Effect, Schema } from "effect"
 
 // Sources of pixels that bend whatever they're handed. `Viaje` takes any scene as its input, an

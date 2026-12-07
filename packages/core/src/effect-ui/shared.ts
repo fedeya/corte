@@ -47,7 +47,7 @@ export type Now = typeof Now.Type
  * that isn't a frame rate, such as `29.97`, or a length below zero, isn't a moment.
  *
  * ```ts
- * import { Video } from "corte"
+ * import { Video } from "corte-video"
  *
  * // A reel of 24 fps footage inside a film, at its own frame: half the film's, in slow motion.
  * const Reel = (h: Video.H, now: Video.Now) =>
@@ -91,7 +91,7 @@ const decodeMade = Schema.decodeUnknownSync(Now.mapFields(({ at: _, ...fields })
  *
  * ```ts
  * import { Schema } from "effect"
- * import { Animation, Moment, Video } from "corte"
+ * import { Animation, Moment, Video } from "corte-video"
  *
  * // A card that slams in from twice its size when the hit is heard.
  * export const Card = Video.view({
@@ -291,7 +291,7 @@ export const FontsProvider = component({
  * still the view's.
  *
  * ```ts
- * import { Animation, Video } from "corte"
+ * import { Animation, Video } from "corte-video"
  *
  * // Parts of a view, drawn at the moment they're given.
  * const Title = (h: Video.H, now: Video.Now) =>
@@ -382,7 +382,7 @@ export function at<Msg, R = never>(
  * `Video.Size`, at this size. An `h.texture` does this for what it holds, at its own size.
  *
  * ```ts
- * import { Video } from "corte"
+ * import { Video } from "corte-video"
  *
  * // A card laid out from the size it's drawn at.
  * const Card = Video.view({

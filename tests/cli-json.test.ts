@@ -3,7 +3,7 @@ import { fileURLToPath } from "node:url"
 import { describe, expect, it } from "@effect/vitest"
 import { Cause, Effect, Exit, FileSystem, Path, Schema, Stream, Terminal } from "effect"
 import { CliError } from "effect/cli"
-import { Assets, Pixels } from "corte"
+import { Assets, Pixels } from "corte-video"
 import { ChildProcess, ChildProcessSpawner } from "effect/process"
 import * as Generate from "../packages/cli/src/generate/pictures.ts"
 import * as Make from "../packages/cli/src/commands/generate.ts"
@@ -808,7 +808,7 @@ describe("the CLI answers in JSON", () => {
           `${folder}/Film.ts`,
           [
             'import { Effect, Schema } from "effect"',
-            'import { Composition, Film, Video } from "corte"',
+            'import { Composition, Film, Video } from "corte-video"',
             'const Props = Schema.Struct({ title: Schema.String.pipe(Schema.withDecodingDefaultKey(() => "Hi")) })',
             "const Title = Video.view({",
             '  name: "Title",',
@@ -858,7 +858,7 @@ describe("the CLI answers in JSON", () => {
           `${folder}/Film.ts`,
           [
             'import { Effect } from "effect"',
-            'import { Composition, Film, Video } from "corte"',
+            'import { Composition, Film, Video } from "corte-video"',
             "const Half = Video.view({",
             '  name: "Half",',
             '  view: (h) => h.rect.geometry({ at: { x: 20, y: 0 }, width: 20, height: 20 }).style({ fill: "#E05050" }),',
@@ -1228,7 +1228,7 @@ describe("the CLI answers in JSON", () => {
             `${folder}/Film.ts`,
             [
               'import { Effect } from "effect"',
-              'import { Composition, Film, Video } from "corte"',
+              'import { Composition, Film, Video } from "corte-video"',
               "const Black = Video.view({",
               '  name: "Black",',
               '  view: (h) => h.rect.geometry({ width: 80, height: 40 }).style({ fill: "#000000" }),',

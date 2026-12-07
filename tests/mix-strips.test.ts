@@ -1,6 +1,6 @@
 import { describe, expect, it } from "@effect/vitest"
 import { Effect, Exit, type Scope } from "effect"
-import { Composition, Film, Footage, Mix, Moment, Sound, Speech, Video } from "corte"
+import { Composition, Film, Footage, Mix, Moment, Sound, Speech, Video } from "corte-video"
 import { soundtrack } from "../packages/core/src/internal/film-sound.ts"
 import { integrated, kWeighted } from "../packages/core/src/internal/loudness.ts"
 import { mix, mixApart, sampleRate } from "../packages/core/src/render/soundtrack.ts"

@@ -1,7 +1,7 @@
 import { describe, expect, it } from "@effect/vitest"
 import { Resvg } from "@resvg/resvg-js"
 import { Effect } from "effect"
-import { Assets, Scene } from "corte"
+import { Assets, Scene } from "corte-video"
 import { resvg, services } from "./support.ts"
 
 // The SVG writer leaves out what can't show, so the box it gives a path must hold all its ink: an

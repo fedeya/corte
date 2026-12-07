@@ -1,4 +1,4 @@
-import { Animation, Scene, Space, Video } from "corte"
+import { Animation, Scene, Space, Video } from "corte-video"
 import { clamp01, Film, full, lerp, type Part, Stamp, type Token, Typed } from "./look.ts"
 import { Stage, type StageThing } from "./sources.ts"
 import { bar, type Era, eras, height, startOf, total, width } from "./timeline.ts"
@@ -520,7 +520,7 @@ export const Corte: Part = (h, { frame }, ctx) => {
           .children(
             h.label
               .style({ fontSize: 50, fill: cream, font: Mono })
-              .children(h.span.style({ fill: lime }).children("$ "), "bun add corte"),
+              .children(h.span.style({ fill: lime }).children("$ "), "bun add corte-video"),
           ),
       ),
   )

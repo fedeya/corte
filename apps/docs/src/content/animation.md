@@ -13,7 +13,7 @@ The `Animation` module is plain math on a frame number. Each example below is a 
 `Animation.progress(frame, start, duration, easing)` goes from 0 to 1 over a stretch of frames, and holds at 0 before and at 1 after. The easings are `linear` (the default), `easeIn`, `easeOut`, `easeInOut`, `backIn`, `backOut` and `elasticOut`.
 
 ```ts
-import { Animation, Video } from "corte"
+import { Animation, Video } from "corte-video"
 
 export const Slide = Video.view({
   name: "Slide",
@@ -32,7 +32,7 @@ To animate between moments rather than frames, such as from when a line starts t
 `Animation.interpolate(frame, points, easing)` reads a value off `[frame, value]` points, and holds the first and last values outside them:
 
 ```ts
-import { Animation, Video } from "corte"
+import { Animation, Video } from "corte-video"
 
 export const Card = Video.view({
   name: "Card",
@@ -69,7 +69,7 @@ A track that comes as data, from a file or a model's answer, is decoded with `An
 
 ```ts
 import { Schema } from "effect"
-import { Animation } from "corte"
+import { Animation } from "corte-video"
 
 const track = Schema.decodeUnknownSync(Animation.Track)(JSON.parse("[[0, 0], [30, 1, \"easeOut\"]]"))
 
@@ -81,7 +81,7 @@ export const at = (frame: number) => Animation.interpolate(frame, track)
 `Animation.spring` is a damped spring in physical units, so it feels the same at 24, 30 or 60 fps. Lower `damping` overshoots more; `delay` starts it later, in frames.
 
 ```ts
-import { Animation, Video } from "corte"
+import { Animation, Video } from "corte-video"
 
 export const Pop = Video.view({
   name: "Pop",
@@ -103,7 +103,7 @@ Pass the result straight to the view. corte clamps opacities to [0, 1] and sizes
 `Animation.typewriter` reveals text a character at a time. It counts graphemes, not code points, so emoji and accented letters appear whole.
 
 ```ts
-import { Animation, Video } from "corte"
+import { Animation, Video } from "corte-video"
 
 export const Typing = Video.view({
   name: "Typing",
@@ -124,7 +124,7 @@ export const Typing = Video.view({
 Frames render in any order, several at once, so there's no "next" random number. `Animation.random(seed, ...keys)` returns a number in [0, 1) that is always the same for the same seed and keys:
 
 ```ts
-import { Animation, Video } from "corte"
+import { Animation, Video } from "corte-video"
 
 const stars = Array.from({ length: 40 }, (_, index) => ({
   x: `${100 * Animation.random(7, index, 0)}%` as const,
@@ -153,7 +153,7 @@ export const Sky = Video.view({
 `Animation.noise(t, seed)` is smooth randomness: a value in [-1, 1) that eases between random values at whole numbers of `t`. A hand-held camera drifts by slow noise; a shake adds faster noise that dies away:
 
 ```ts
-import { Animation, Video } from "corte"
+import { Animation, Video } from "corte-video"
 
 export const Handheld = Video.view({
   name: "Handheld",

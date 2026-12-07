@@ -1,4 +1,4 @@
-import { Space, type Video } from "corte"
+import { Space, type Video } from "corte-video"
 import { color } from "./look.ts"
 
 // Clac in three dimensions: a clapperboard is a box, so it takes one. The slate is a rounded box

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "@effect/vitest"
 import { Effect, Fiber, Option, Stream } from "effect"
-import { Cut, Film, Moment, Sound, Tempo, Video } from "corte"
+import { Cut, Film, Moment, Sound, Tempo, Video } from "corte-video"
 
 // A score on the beat, played from `Tempo.lines` while the tempo changes, held to what `Cut.beat`
 // reads afterwards: the lines a score plays on are the beats a view sees.

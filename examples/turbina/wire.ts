@@ -1,4 +1,4 @@
-import { Space } from "corte"
+import { Space } from "corte-video"
 import { Effect, Schema } from "effect"
 import type { Vec3 } from "./world.ts"
 

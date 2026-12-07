@@ -1,4 +1,4 @@
-import { Composition, Film, Video } from "corte"
+import { Composition, Film, Video } from "corte-video"
 import { keyAssets } from "../keys.ts"
 import { color, Dust, font, type Format, fps, onTwos, per, Print, Printed, Picture, wide } from "../look.ts"
 import { foley, foleyAssets } from "../sounds.ts"
@@ -54,21 +54,23 @@ const Sign = (h: Video.H, f: Format, at: CloseUps, t: number) => {
   // The chalkboard in its hands: its middle as shares of the drawing, from its feet.
   const bx = at.x + 0.006 * tall
   const by = ground - 0.435 * tall * squash
-  const written = Math.floor(linear(t, 4.3, 5.3) * 13)
-  const first = "bun add".slice(0, written)
-  const second = "corte".slice(0, Math.max(0, written - 8))
+  const lines = ["bun add", "corte-video"]
+  const letters = lines.join("").length
+  const written = Math.floor(linear(t, 4.3, 5.5) * letters)
   const chalk = (text: string, y: number) =>
     h.label
       .geometry({ at: { x: bx, y: y }, anchor: { x: "center", y: "baseline" } })
-      .style({ font: typeFont, fontSize: 44 * at.sign.size, fill: color.paper, textAlign: "center" })
+      .style({ font: typeFont, fontSize: 38 * at.sign.size, fill: color.paper, textAlign: "center" })
       .children(text)
   return Picture(h).children(
     Stage(h, f, false),
     Curtains(h, f, 1, 0),
     Spotlight(h, f, at.x, 1, 420 * at.sign.size),
     Crowned(h, "clac-sign", at.x, ground, tall, squash),
-    chalk(first, by - 10 * at.sign.size),
-    chalk(second, by + 42 * at.sign.size),
+    ...lines.map((line, index) => {
+      const before = lines.slice(0, index).join("").length
+      return chalk(line.slice(0, Math.max(0, written - before)), by + (index * 48 - 8) * at.sign.size)
+    }),
   )
 }
 

@@ -1,4 +1,4 @@
-import { Assets } from "corte"
+import { Assets } from "corte-video"
 
 export const title = "Built with Effect"
 

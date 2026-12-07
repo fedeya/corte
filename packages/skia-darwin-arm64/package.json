@@ -1,6 +1,6 @@
 {
   "name": "corte-skia-darwin-arm64",
-  "version": "0.0.0",
+  "version": "0.1.0",
   "description": "The Skia CPU rasterizer of corte, built for macOS ARM64. Installed by corte when it fits.",
   "license": "MIT",
   "files": [

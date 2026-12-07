@@ -1,5 +1,5 @@
 import { Effect } from "effect"
-import { Composition, Film, GoogleFonts, Video } from "corte"
+import { Composition, Film, GoogleFonts, Video } from "corte-video"
 import { MegaDirects, ink, light, paper } from "../cast.ts"
 
 // Mega's name in lights, on a marquee the width it is: the For agents page's loop, a check that

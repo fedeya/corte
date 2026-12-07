@@ -2,7 +2,7 @@
 // A film rendered scene by scene gets one soundtrack laid under the joined picture, not seams.
 // The GPU is there for a film with 3D or shaders: preparing it gets every source ready.
 import { BunRuntime, BunServices } from "@effect/platform-bun"
-import { Composition, Movie, Pixels, Speech } from "corte"
+import { Composition, Movie, Pixels, Speech } from "corte-video"
 import { Console, Effect, Layer } from "effect"
 import { FetchHttpClient } from "effect/http"
 import film from "./Film.ts"

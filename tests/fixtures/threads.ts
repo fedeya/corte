@@ -3,7 +3,7 @@
 // throws when told to.
 import { isMainThread } from "node:worker_threads"
 import { Effect, Schema } from "effect"
-import { Pixels } from "corte"
+import { Pixels } from "corte-video"
 
 const Params = Schema.Struct({ shade: Schema.Int, wait: Schema.Int, fail: Schema.optionalKey(Schema.Boolean) })
 

@@ -1,5 +1,5 @@
 import { Duration, Effect } from "effect"
-import { Film, Foley, Futz, Moment, Sound, Speech } from "corte"
+import { Film, Foley, Futz, Moment, Sound, Speech } from "corte-video"
 import { burnAt, hitAt, jamAt, resumeAt } from "./silent.ts"
 import { type Era, frames } from "./timeline.ts"
 

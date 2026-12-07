@@ -1,7 +1,7 @@
 import { describe, expect, it } from "@effect/vitest"
 import { type Duration, Effect, Exit, Option, Schema, type Scope } from "effect"
 import { assets } from "../examples/hello-video/settings.ts"
-import { Composition, Cut, Film, Footage, Mix, Moment, Movie, type Scene, Sound, Speech, Video } from "corte"
+import { Composition, Cut, Film, Footage, Mix, Moment, Movie, type Scene, Sound, Speech, Video } from "corte-video"
 import { recordingsHeard } from "../packages/core/src/internal/film-sound.ts"
 import { services } from "./support.ts"
 

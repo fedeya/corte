@@ -372,7 +372,7 @@ type Source = string | URL
  * `FaceNotFoundError`, which lists the faces. On a file of one face, `face` checks it's the one.
  *
  * ```ts
- * import { Assets, GoogleFonts } from "corte"
+ * import { Assets, GoogleFonts } from "corte-video"
  *
  * export const Brand = Assets.font("Brand", new URL("./Brand-Bold.otf", import.meta.url))
  * export const Body = GoogleFonts.Inter()
@@ -436,7 +436,7 @@ export const isImageFile = (u: unknown): u is ImageFile => Predicate.hasProperty
  * draws it, with `MissingAsset`.
  *
  * ```ts
- * import { Assets, Composition, Film, Video } from "corte"
+ * import { Assets, Composition, Film, Video } from "corte-video"
  * import { Effect } from "effect"
  *
  * const Logo = Assets.image("Logo", new URL("./logo.png", import.meta.url))
@@ -531,7 +531,7 @@ type Points = Readonly<Record<string, Duration.Input>> & { readonly start?: neve
  * captioned.
  *
  * ```ts
- * import { Assets, Composition, Film, Sound, Video } from "corte"
+ * import { Assets, Composition, Film, Sound, Video } from "corte-video"
  * import { Effect } from "effect"
  *
  * // A track whose drop, 12.4 seconds in, lands on the title.
@@ -585,7 +585,7 @@ const identity = <A>(a: A) => a
  * once before rendering:
  *
  * ```ts
- * import { Assets, GoogleFonts } from "corte"
+ * import { Assets, GoogleFonts } from "corte-video"
  *
  * // Made once, as values: the timeline plays this one, `Sound.play(Crowd)`, and views draw the others.
  * export const Crowd = Assets.sound("Crowd", new URL("./crowd.wav", import.meta.url))
@@ -802,7 +802,7 @@ export interface Loaded {
  *
  * @category services
  */
-export class Assets extends Context.Service<Assets, Loaded>()("corte/Assets") {}
+export class Assets extends Context.Service<Assets, Loaded>()("corte-video/Assets") {}
 
 const decodeAssetId = Schema.decodeUnknownEffect(AssetId)
 

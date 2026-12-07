@@ -1,4 +1,4 @@
-import { Composition, Film, Speech, Video } from "corte"
+import { Composition, Film, Speech, Video } from "corte-video"
 import { MegaShouts, light } from "../../cast.ts"
 
 // #region show
