@@ -85,14 +85,15 @@ export const addons: ReadonlyArray<Addon> = [
 ]
 
 // Linux builds run in an Ubuntu 20.04 container (see natives.yml), so they need glibc 2.30 or later.
-// darwin-x64 is cross-built on Apple silicon: Intel runners are on their way out.
+// darwin-x64 is cross-built on Apple silicon: Intel runners are on their way out. The macOS a
+// runner has doesn't limit where the addons run: Rust targets macOS 11 on ARM and 10.12 on Intel.
 export const platforms: ReadonlyArray<Platform> = [
   {
     key: "darwin-arm64",
     os: "darwin",
     cpu: "arm64",
     target: "aarch64-apple-darwin",
-    runner: "macos-14",
+    runner: "macos-15",
     label: "macOS on Apple silicon",
   },
   {
@@ -100,7 +101,7 @@ export const platforms: ReadonlyArray<Platform> = [
     os: "darwin",
     cpu: "x64",
     target: "x86_64-apple-darwin",
-    runner: "macos-14",
+    runner: "macos-15",
     label: "macOS on Intel",
   },
   {
