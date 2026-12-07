@@ -24,14 +24,15 @@ An agent can't watch a render or hear a mix, so every step prints something it c
 frame, a contact sheet, the timeline, how each line sits over the music.
 
 ```sh
-bun add corte-video effect @effect/platform-bun
-bunx corte install skill
+bunx --package corte-video corte new my-film
+cd my-film
 ```
 
-Then ask your agent for a film: _"use the corte skill to make a 30-second sketch about our
-launch"_. The `corte` skill builds every shot, checks its own frames and mix, and renders.
-`corte-director` (experimental) has three directors each prove a different film in a short
-playable pilot, screens them side by side for you to choose, and develops the chosen one.
+`new` installs the `corte` skill in the project. Ask your agent for a film: _"use the corte
+skill to make a 30-second sketch about our launch"_. It builds every shot, checks its own
+frames and mix, and renders. The optional `corte-director` skill (experimental) has three
+directors each prove a different film in a short playable pilot, screens them side by side
+for you to choose, and develops the chosen one.
 
 ## A film
 
