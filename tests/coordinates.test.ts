@@ -82,6 +82,34 @@ describe("the shapes under a point of an SVG", () => {
     expect((await under(mixed, 36, 16)).shapes).toMatchObject([{ shape: 3, fill: "#ff0000" }])
   })
 
+  it("reaches a stroke stretched more one way than the other", async () => {
+    // A line 2 units wide, stretched ten times across: it paints 40 to 60.
+    const stretched = `<svg xmlns="http://www.w3.org/2000/svg" width="100" height="20">
+      <path d="M5 0V20" stroke="black" stroke-width="2" transform="scale(10 1)"/>
+    </svg>`
+    expect((await under(stretched, 55, 10)).shapes).toMatchObject([{ shape: 1, hit: "stroke" }])
+    expect((await under(stretched, 65, 10)).shapes).toEqual([])
+  })
+
+  it("keeps a shape under a soft mask apart from the shape it covers", async () => {
+    // Half a mask over the top square mixes it with the one below: each is still named, top first.
+    const masked = `<svg xmlns="http://www.w3.org/2000/svg" width="10" height="10">
+      <mask id="half"><rect width="10" height="10" fill="#808080"/></mask>
+      <rect width="10" height="10" fill="red"/>
+      <g mask="url(#half)"><rect width="10" height="10" fill="blue"/></g>
+    </svg>`
+    expect((await under(masked, 5, 5)).shapes.map(({ shape, hit }) => ({ shape, hit }))).toEqual([
+      { shape: 2, hit: "fill" },
+      { shape: 1, hit: "fill" },
+    ])
+    // Just past a clipped stroke's end, within the most its corners could reach: nothing, and no stop.
+    const clipped = `<svg xmlns="http://www.w3.org/2000/svg" width="20" height="20">
+      <clipPath id="all"><rect width="20" height="20"/></clipPath>
+      <g clip-path="url(#all)"><path d="M0 10H10" stroke="black" stroke-width="2"/></g>
+    </svg>`
+    expect((await under(clipped, 13, 10)).shapes).toEqual([])
+  })
+
   it("finds the inside of the frame Clac holds up, as #140 measured it by hand", async () => {
     const bytes = readFileSync(new URL("../examples/rollo/assets/keys/clac-show.svg", import.meta.url))
     const found = await Effect.runPromise(Shapes.under(bytes, { x: 2000, y: 1200 }, "clac-show.svg"))

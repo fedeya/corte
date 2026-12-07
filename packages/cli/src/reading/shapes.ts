@@ -278,14 +278,16 @@ const drawnIn = (root: Element, rootTransform: Matrix): ReadonlyArray<Drawn> => 
   return drawn
 }
 
-const hex = (value: number) => `#${value.toString(16).padStart(6, "0")}`
-
-// Each shape's fill and stroke get colors of their own: shape n's fill 2n + 1, its stroke 2n + 2.
-const fillColor = (index: number) => 2 * index + 1
-const strokeColor = (index: number) => 2 * index + 2
+// Each shape is drawn alone, its fill red and its stroke blue: drawn together, two shapes under a soft
+// mask would mix into a color that could pass for a third.
+const fillColor = "#ff0000"
+const strokeColor = "#0000ff"
 
 /** The most shapes asked for under one point. */
 const deepest = 256
+
+/** The attribute that marks each drawn shape's number in the colored SVG. */
+const shapeAttribute = "data-corte-shape"
 
 /** A picture's box, as path data in its own user units. */
 const pictureBox = (element: Element) => {
@@ -308,14 +310,16 @@ const paintedApart = (document: Document, drawn: ReadonlyArray<Drawn>): Readonly
       box.setAttribute("d", pictureBox(element))
       const transform = element.getAttribute("transform")
       if (transform !== null) box.setAttribute("transform", transform)
-      box.setAttribute("fill", hex(fillColor(index)))
+      box.setAttribute("fill", fillColor)
+      box.setAttribute(shapeAttribute, String(index))
       element.parentNode?.replaceChild(box, element)
       return box
     }
-    if (element.getAttribute("fill") !== "none") element.setAttribute("fill", hex(fillColor(index)))
+    if (element.getAttribute("fill") !== "none") element.setAttribute("fill", fillColor)
     const stroke = element.getAttribute("stroke")
-    if (stroke !== null && stroke !== "none") element.setAttribute("stroke", hex(strokeColor(index)))
+    if (stroke !== null && stroke !== "none") element.setAttribute("stroke", strokeColor)
     for (const name of ["fill-opacity", "stroke-opacity", "opacity", "shape-rendering"]) element.removeAttribute(name)
+    element.setAttribute(shapeAttribute, String(index))
     return element
   })
   for (const group of Array.from(document.getElementsByTagName("g"))) {
@@ -339,12 +343,25 @@ const holds = (box: Box | undefined, point: Point, margin = 0) =>
 const boxOf = ({ element, kind, matrix }: Drawn) =>
   placed(kind === "picture" ? pictureBox(element) : (element.getAttribute("d") ?? ""), matrix).box
 
-/** How far a shape's stroke reaches past its outline, in the drawing's pixels. */
+/** The most a matrix stretches any direction: its largest singular value. */
+const stretchMost = ([a, b, c, d]: Matrix) => {
+  const sum = a * a + b * b + c * c + d * d
+  const determinant = a * d - b * c
+  return Math.sqrt((sum + Math.sqrt(Math.max(0, sum * sum - 4 * determinant * determinant))) / 2)
+}
+
+/**
+ * How far a shape's stroke can reach past its outline, in the drawing's pixels, at most: half its
+ * width along the direction the transform stretches most, times what a miter join or a square cap
+ * adds past that.
+ */
 const strokeReach = ({ element, kind, matrix }: Drawn) => {
   const stroke = element.getAttribute("stroke")
   if (kind === "picture" || stroke === null || stroke === "none") return 0
-  const [a, b, c, d] = matrix
-  return (Number(element.getAttribute("stroke-width") ?? 1) * Math.sqrt(Math.abs(a * d - b * c))) / 2
+  const join = element.getAttribute("stroke-linejoin") ?? "miter"
+  const miter = join === "miter" || join === "miter-clip" ? Number(element.getAttribute("stroke-miterlimit") ?? 4) : 1
+  const corner = Math.max(miter, Math.SQRT2)
+  return (Number(element.getAttribute("stroke-width") ?? 1) / 2) * corner * stretchMost(matrix)
 }
 
 const remove = (element: Element) => {
@@ -396,7 +413,8 @@ const keepAt = (
       const mask = maskId === undefined ? undefined : byId(maskId)
       const masked =
         mask !== undefined &&
-        mask.getAttribute("maskUnits") !== "objectBoundingBox" &&
+        // A mask's box is a share of what it masks unless it says it's in the drawing's units.
+        mask.getAttribute("maskUnits") === "userSpaceOnUse" &&
         mask.getAttribute("width") !== null &&
         !holds(placed(pictureBox(mask), own).box, point)
       if (clipped || masked) remove(child)
@@ -444,28 +462,34 @@ export const under = (bytes: Uint8Array, point: Point, file: string) =>
     probeRoot.setAttribute("height", "1")
     probeRoot.setAttribute("viewBox", window.join(" "))
     probeRoot.setAttribute("preserveAspectRatio", "none")
-    const hidden = new Set<number>()
+    // What's left is what can reach the point: each of its shapes is drawn alone, top first, and is
+    // under the point when its one pixel shows. The stroke, drawn over the fill, says which it hit.
+    const kept = new XMLSerializer().serializeToString(probe)
+    const reparse = () => new DOMParser().parseFromString(kept, MIME_TYPE.XML_SVG_IMAGE)
+    const marked = (document: Document) =>
+      Array.from(document.getElementsByTagName("path")).flatMap((path) => {
+        const index = path.getAttribute(shapeAttribute)
+        return index === null ? [] : [{ path, index: Number(index) }]
+      })
+    const candidates = marked(reparse())
+      .map(({ index }) => index)
+      .reverse()
     const hits: Array<{ readonly index: number; readonly hit: "fill" | "stroke" }> = []
-    const serializer = new XMLSerializer()
-    while (hits.length < deepest) {
-      const svg = serializer.serializeToString(probe)
+    for (const index of candidates) {
+      if (hits.length === deepest) break
+      const alone = reparse()
+      const aloneRoot = alone.documentElement
+      if (aloneRoot === null) break
+      for (const other of marked(alone)) if (other.index !== index) remove(other.path)
+      prune(aloneRoot)
+      const svg = new XMLSerializer().serializeToString(alone)
       const pixels = yield* Effect.try({
         try: () => new Resvg(svg, { shapeRendering: 0, font: { loadSystemFonts: false } }).render().pixels,
         catch: (cause) =>
           new NotAVectorError({ file, reason: cause instanceof Error ? cause.message : "resvg can't draw it" }),
       })
-      const [red = 0, green = 0, blue = 0, alpha = 0] = pixels
-      if (alpha === 0) break
-      // Partly covered, by a mask or a soft edge, the color is unmixed from its coverage.
-      const color = alpha === 255 ? (red << 16) | (green << 8) | blue : unmixed(red, green, blue, alpha)
-      // A color no shape was painted shows only where coverage mixed two: nothing more is told apart.
-      const index = Math.floor((color - 1) / 2)
-      const shown = painted[index]
-      if (color === 0 || shown === undefined || hidden.has(index)) break
-      hits.push({ index, hit: color % 2 === 1 ? "fill" : "stroke" })
-      hidden.add(index)
-      remove(shown)
-      prune(probeRoot)
+      const [red = 0, , blue = 0, alpha = 0] = pixels
+      if (alpha > 0) hits.push({ index, hit: blue > red ? "stroke" : "fill" })
     }
     const shapes = hits.flatMap(({ index, hit }): ReadonlyArray<Shape> => {
       const found = drawn[index]
@@ -511,10 +535,4 @@ export const describe = (shape: Shape): string => {
   const { left, top, right, bottom } = shape.box
   const size = `${tenth(right - left)}×${tenth(bottom - top)}`
   return `${name}${within}: ${paint}, on its ${shape.hit}, box ${left},${top}–${right},${bottom} (${size})`
-}
-
-/** A premultiplied pixel's color, unmixed from its coverage. */
-const unmixed = (red: number, green: number, blue: number, alpha: number) => {
-  const channel = (value: number) => Math.min(255, Math.round((value * 255) / alpha))
-  return (channel(red) << 16) | (channel(green) << 8) | channel(blue)
 }
