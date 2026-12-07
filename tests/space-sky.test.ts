@@ -1,7 +1,7 @@
 import { expect, it } from "@effect/vitest"
 import { Effect, FileSystem, Path } from "effect"
-import { Space } from "corte"
-import type { Pixels } from "corte"
+import { Space } from "corte-video"
+import type { Pixels } from "corte-video"
 import { spaceBuild, withGpu } from "./support.ts"
 
 // A sky from a picture: it lights a world from everywhere as the picture is bright, shines in what
