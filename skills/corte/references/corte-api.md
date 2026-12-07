@@ -926,6 +926,7 @@ Run it as `bunx corte <command>` in a project (`bun run corte <command>` inside 
 
 | Command | Use it to |
 |---|---|
+| `corte new <directory>` | Create a project with a starter `Film.ts` and install its dependencies. The directory must be new. Run `bun run preview` inside it |
 | `corte preview Film.ts [--port 3210]` | Serve a live preview that redraws on save. Long-running: start it in the background and give the user the URL |
 | `corte frame Film.ts --at 45 [--scene Hook] --output out/f.png` | Render one frame to PNG, then look at it. `--at` takes a frame, seconds (`1.6s`) or a timecode (`00:00:01:18`), and the answer names the frame and its timecode |
 | `corte frame Film.ts --at 3.05s --focus Hand,Hose --output out/hand.png [--json]` | That frame cropped round the views named, wherever they moved, with a margin, scaled up when small: check a joint or a gap up close without guessing a crop. `--json` gives `views`, each instance on the frame by its view's name, the first node it draws and the box it paints in the frame's pixels, strokes and shadows included, after every transform, off the frame too |

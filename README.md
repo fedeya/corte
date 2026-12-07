@@ -24,7 +24,8 @@ An agent can't watch a render or hear a mix, so every step prints something it c
 frame, a contact sheet, the timeline, how each line sits over the music.
 
 ```sh
-bun add corte effect @effect/platform-bun
+bunx corte new my-film
+cd my-film
 bunx corte install skill
 ```
 

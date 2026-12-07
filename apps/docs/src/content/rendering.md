@@ -8,6 +8,7 @@ order: 7
 
 | Command | Does |
 |---|---|
+| `corte new <directory>` | Creates a project in a new directory and installs its dependencies, ready to preview |
 | `corte preview` | Serves a live preview that redraws when you save |
 | `corte render` | Renders the film, or one `--scene`, to MP4, MOV, WebM or GIF |
 | `corte frame` | Renders one frame to PNG, or with `--focus Hand` the part round a view, wherever it moved, scaled up; `--json` says where each view landed, and `--measure` what the frame takes to build and draw alone, and its parts. The output's extension picks the format: `.png`, `.jpg` or `.webp`, with `--quality` for the last two |

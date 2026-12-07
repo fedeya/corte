@@ -8,10 +8,12 @@ its own frames and its own mix before you watch. Rendered natively to MP4, MOV, 
 browser, no Chromium.
 
 ```sh
-bun add corte
-corte install skill    # corte's skills, for your coding agents
+bunx corte new my-film
+cd my-film
+bun run preview
 ```
 
+Use `bunx corte install skill` to give your coding agent corte's skills.
 Ask the agent for a video and it builds every shot, checks its own frames and renders; with the
 experimental `corte-director` skill it first has several directors each prove a different film
 in a short pilot, screens them for you to choose, and develops the chosen one. Or drive it yourself:
@@ -35,7 +37,7 @@ import { spring } from "corte/Animation"
   `Rasterizer` service, `Assets`. Skia's native addon comes in an
   optional, per-platform package (macOS ARM64 for now) that your package manager installs only
   where it runs.
-- The `corte` command: `preview`, `render`, `frame`, `strip`, `timeline`, `inspect`, `captions`
+- The `corte` command: `new`, `preview`, `render`, `frame`, `strip`, `timeline`, `inspect`, `captions`
   and `install`. It runs on Bun, which loads your TypeScript compositions as they are.
 - Voices: a film's lines are said on your machine by a model that `corte install speech`
   downloads once: Supertonic 3 (31 languages, OpenRAIL-M, which asks you to say the voice is
