@@ -1,8 +1,10 @@
-// The finale's sound: the cartoon's foley and its band (copied from THE CUT, in finale/sound), and
-// the cuts themselves, synthesized (a snip is two bursts of filtered noise and a blade's ping).
-// Nothing plays until `unlock()` runs inside a click: browsers hold sound back until a gesture.
+// The finale's sound: the cartoon's foley (in finale/sound), the home's band, its other face and the
+// projector (the home's own files, in /rollo), and the cuts themselves, synthesized (a snip is two
+// bursts of filtered noise and a blade's ping). Nothing plays until `unlock()` runs inside a click:
+// browsers hold sound back until a gesture.
 
 const base = new URL("./finale/sound/", import.meta.url)
+const home = new URL("/rollo/", import.meta.url)
 
 const files = [
   "clap",
@@ -12,17 +14,17 @@ const files = [
   "thud",
   "crash",
   "chuckle-1",
-  "chuckle-2",
   "sparkle",
   "swell",
   "bell",
   "roll",
-  "shout",
   "two-bits",
   "clac-band",
   "clac-dark",
   "clatter",
 ]
+/** The sounds the home already serves. */
+const homes = new Set(["clac-band", "clac-dark", "clatter"])
 
 /** @type {AudioContext | undefined} */
 let ctx
@@ -36,7 +38,7 @@ let noise
 /** Fetches every sound now, so that the first click has them to decode. */
 export const prefetch = () => {
   for (const name of files) {
-    raw[name] ??= fetch(new URL(`${name}.mp3`, base))
+    raw[name] ??= fetch(new URL(`${name}.mp3`, homes.has(name) ? home : base))
       .then((r) => r.arrayBuffer())
       .catch(() => new ArrayBuffer(0))
   }

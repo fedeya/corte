@@ -2,7 +2,7 @@
 // browser starts a page's sound only after one). Two recorded sounds and the band; the keys and the
 // drop under the dark face are synthesized.
 
-const files = { can: "/funcion/under/can.mp3", chuckle: "/funcion/under/chuckle-2.mp3", band: "/rollo/clac-band.mp3" }
+const files = { can: "/under/can.mp3", chuckle: "/under/chuckle-2.mp3", band: "/rollo/clac-band.mp3" }
 /** Each recorded sound's level, so they sit together. */
 const levels = { can: 1.6, chuckle: 0.7, band: 0.5 }
 

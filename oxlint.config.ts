@@ -125,7 +125,7 @@ export default defineConfig({
     {
       // The site's secret path: Clac talks to whoever opens the browser's console, so its lines are
       // logged on purpose.
-      files: ["apps/docs/public/funcion/secreto/**"],
+      files: ["apps/docs/public/secreto/**"],
       rules: { "eslint/no-console": "off" },
     },
     {

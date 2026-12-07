@@ -4,7 +4,7 @@
 // that wanders the picture (and a timecode burned in where Clac goes dark). Under that, four pokes,
 // found by poking things on the site (site-pokes.js): the top bar's logo, Clac on the home's stage,
 // the moth, the footer's seal. Each one found infects the site a little more (site-infect.js). Two
-// are doors, open every time: Clac leads under the page, to a terminal (/funcion/under/); the moth
+// are doors, open every time: Clac leads under the page, to a terminal (/under); the moth
 // burns the film, and Clac cuts the whole site: `?corte=cut` runs the finale (finale.js, its own
 // file). All four found, and the cut runs too.
 

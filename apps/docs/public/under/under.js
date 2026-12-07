@@ -2,8 +2,8 @@
 // Nothing to see; you look by typing, as an agent does with corte. `corte frame` says what a frame
 // shows, `corte listen` how a film sounds and the words in it, `corte cut --site` lets Clac cut the
 // whole site, and `bun add corte-video` takes you back up to the home.
-import * as audio from "/funcion/under/audio.js"
-import { doors } from "/funcion/secreto/state.js"
+import * as audio from "/under/audio.js"
+import { doors } from "/secreto/state.js"
 
 const term = document.getElementById("term")
 const chips = document.getElementById("chips")

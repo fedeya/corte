@@ -1,5 +1,5 @@
 // How far the visitor went down the secret path, kept in local storage so every page of the site
-// and the terminal under it (/funcion/under/) read and raise the same thing.
+// and the terminal under it (/under) read and raise the same thing.
 //
 // level 0    the home, as it is
 // level 1–4  how many of the four pokes were found (POKES); each one leaves Clac a little more loose
@@ -89,7 +89,7 @@ export const reset = () => {
 }
 
 /** Where each door leads, so every page links the same ones. */
-export const doors = { home: "/", terminal: "/funcion/under/", cut: "/?corte=cut" }
+export const doors = { home: "/", terminal: "/under", cut: "/?corte=cut" }
 
 // For poking at it from the console while building: `secreto.read()`, `secreto.raise(3)`.
 window.secreto = { read, raise, reset, doors, find, hasFound, POKES }

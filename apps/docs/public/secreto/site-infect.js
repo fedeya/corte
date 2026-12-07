@@ -433,7 +433,7 @@ const startNavCut = (on, level) => {
 const startRelettering = (on) => {
   const mark = document.createElement("div")
   mark.className = "secreto-reletter"
-  mark.innerHTML = `<svg class="secreto-strike" viewBox="0 0 100 10" preserveAspectRatio="none"><path pathLength="100" d="M-2 6.5C20 4.6 45 6.8 70 4.4S96 5.5 102 3.6" /><path pathLength="100" d="M0 4.2C25 6.2 52 3.6 78 6S95 5 101 6.4" /></svg><img class="secreto-cut" src="/funcion/secreto/site/cut.png" alt="">`
+  mark.innerHTML = `<svg class="secreto-strike" viewBox="0 0 100 10" preserveAspectRatio="none"><path pathLength="100" d="M-2 6.5C20 4.6 45 6.8 70 4.4S96 5.5 102 3.6" /><path pathLength="100" d="M0 4.2C25 6.2 52 3.6 78 6S95 5 101 6.4" /></svg><img class="secreto-cut" src="/secreto/site/cut.png" alt="">`
   let heading = null
   let sticky = false
   onChange(() => {
