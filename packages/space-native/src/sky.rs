@@ -177,17 +177,20 @@ fn reflected(pyramid: &[Picture], roughness: f32, width: usize, height: usize) -
 }
 
 /// The light a matte surface gets from the picture facing each way, as nine spherical harmonics,
-/// from the picture `widest` across at most.
+/// from the picture `widest` across at most. It's gathered over a grid `widest` across whatever
+/// the picture's size, the picture read between its texels: a picture of a few texels gathered at
+/// their centers alone would light a surface by which way it faces, even when it's one color.
 fn harmonics(pyramid: &[Picture], widest: usize) -> [[f32; 4]; 9] {
     let picture = pyramid.iter().find(|level| level.width <= widest).unwrap_or(&pyramid[pyramid.len() - 1]);
     let mut sums = [[0.0f32; 3]; 9];
-    let (w, h) = (picture.width, picture.height);
+    let (w, h) = (widest, widest / 2);
     let cell = (2.0 * PI / w as f32) * (PI / h as f32);
     for y in 0..h {
         let v = (y as f32 + 0.5) / h as f32;
         let area = cell * (v * PI).sin();
         for x in 0..w {
-            let [dx, dy, dz] = direction_of((x as f32 + 0.5) / w as f32, v);
+            let u = (x as f32 + 0.5) / w as f32;
+            let [dx, dy, dz] = direction_of(u, v);
             let basis = [
                 0.282_095,
                 0.488_603 * dy,
@@ -199,7 +202,7 @@ fn harmonics(pyramid: &[Picture], widest: usize) -> [[f32; 4]; 9] {
                 1.092_548 * dx * dz,
                 0.546_274 * (dx * dx - dy * dy),
             ];
-            let color = picture.rgb[y * w + x];
+            let color = bilinear(picture, u, v);
             for (index, value) in basis.iter().enumerate() {
                 for channel in 0..3 {
                     sums[index][channel] += color[channel] * value * area;
@@ -315,6 +318,17 @@ mod tests {
         for level in &prepared.reflected {
             for texel in &level.rgb {
                 assert!((texel[0] - 2.0).abs() < 0.02, "a uniform sky reflects as {texel:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_uniform_sky_of_a_few_texels_lights_every_way_alike() {
+        for (width, height) in [(2, 1), (4, 2), (8, 4), (6, 3)] {
+            let prepared = prepare(&uniform(width, height, 1.0));
+            assert!((prepared.harmonics[0][0] - 1.0).abs() < 0.02, "{width}×{height}: {:?}", prepared.harmonics[0]);
+            for band in &prepared.harmonics[1..] {
+                assert!(band[0].abs() < 0.02, "{width}×{height}: {band:?}");
             }
         }
     }
