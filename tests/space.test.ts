@@ -249,3 +249,44 @@ it.effect.skipIf(!spaceBuild)("draws a world in a frame through a rasterizer, un
     expect(colors).toEqual(new Set(["42,26,23", "233,222,200"]))
   }).pipe(Effect.provide(withGpu)),
 )
+
+/** The area of a mesh's triangles that face +z, its front cap when it's extruded. */
+const frontArea = (mesh: Space.Mesh) => {
+  let total = 0
+  for (let triangle = 0; triangle < mesh.triangles.length; triangle += 3) {
+    const [a = 0, b = 0, c = 0] = [0, 1, 2].map((corner) => mesh.triangles[triangle + corner] ?? 0)
+    if ((mesh.normals[a * 3 + 2] ?? 0) < 0.99) continue
+    const point = (index: number) => [mesh.positions[index * 3] ?? 0, mesh.positions[index * 3 + 1] ?? 0] as const
+    const [[ax, ay], [bx, by], [cx, cy]] = [point(a), point(b), point(c)]
+    total += Math.abs((bx - ax) * (cy - ay) - (by - ay) * (cx - ax)) / 2
+  }
+  return total
+}
+
+it("fills an extruded shape's face whole, a corner given twice or a spiral of hundreds of points", () => {
+  const square = Space.extrude({
+    shape: [
+      [0, 0],
+      [1, 0],
+      [1, 0],
+      [1, 1],
+      [0, 1],
+    ],
+  })
+  expect(frontArea(square)).toBeCloseTo(1, 6)
+  // A band wound round itself: out along one spiral, back along a wider one.
+  const turns = (offset: number) =>
+    Array.from(
+      { length: 300 },
+      (_, i) => [Math.cos(i / 40) * (offset + i / 40), Math.sin(i / 40) * (offset + i / 40)] as const,
+    )
+  const shape = [...turns(1), ...turns(1.5).reverse()]
+  const area = Math.abs(
+    shape.reduce((sum, [x, y], index) => {
+      const [nx = x, ny = y] = shape[(index + 1) % shape.length] ?? []
+      return sum + x * ny - nx * y
+    }, 0) / 2,
+  )
+  // Positions are 32-bit floats, good to about four places here.
+  expect(frontArea(Space.extrude({ shape }))).toBeCloseTo(area, 4)
+})
