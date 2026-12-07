@@ -7,6 +7,7 @@
 //! The middle of the picture is toward -z, ahead of a camera on +z looking at the origin; +x is a
 //! quarter of the way right of it, and its top row is straight up.
 
+use half::f16;
 use std::f32::consts::PI;
 
 /// The widest the reflected levels start at: blurred reflections need no more, and a mirror's
@@ -243,27 +244,11 @@ pub(crate) fn prepare(picture: &Picture) -> Prepared {
     Prepared { reflected, harmonics: harmonics(&pyramid, 128) }
 }
 
-/// A float as a half, rounded to the nearest, past the largest a half holds as the largest.
+/// A float as a half, rounded to the nearest, past the largest a half holds as the largest rather
+/// than infinity, which would spread through a texture's filtering; a NaN is 0.
 pub(crate) fn half(value: f32) -> u16 {
-    let value = if value.is_nan() { 0.0 } else { value.clamp(-65504.0, 65504.0) };
-    let bits = value.to_bits();
-    let sign = ((bits >> 16) & 0x8000) as u16;
-    let exponent = ((bits >> 23) & 0xff) as i32 - 127 + 15;
-    let mantissa = bits & 0x7f_ffff;
-    if exponent <= 0 {
-        if exponent < -10 {
-            return sign;
-        }
-        let mantissa = mantissa | 0x80_0000;
-        let shift = (14 - exponent) as u32;
-        let rounded = (mantissa + (1 << (shift - 1))) >> shift;
-        return sign | rounded as u16;
-    }
-    let rounded = mantissa + 0x1000;
-    if rounded & 0x80_0000 != 0 {
-        return sign | (((exponent + 1) as u16) << 10);
-    }
-    sign | ((exponent as u16) << 10) | (rounded >> 13) as u16
+    let value = if value.is_nan() { 0.0 } else { value.clamp(f32::from(f16::MIN), f32::from(f16::MAX)) };
+    f16::from_f32(value).to_bits()
 }
 
 /// A picture as half-float RGBA texels, opaque, for the GPU.
