@@ -377,7 +377,6 @@ export const model = Effect.fnUntraced(function* <const M extends Model>(
   // How the cast acts every line that doesn't say: a line's own wins, as its speed does.
   const castIntensity = "intensity" in options && typeof options.intensity === "number" ? options.intensity : undefined
   const implementation: Voice.Implementation<Cast[M]["acts"]> = {
-    title: engine.title,
     language: options.language ?? engine.language,
     acts: engine.acts ?? [],
     speak: (lines) =>

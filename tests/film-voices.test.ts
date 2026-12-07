@@ -298,8 +298,6 @@ class Villain extends Speech.Voice<Villain>()("film/Villain", { speaker: "VORGOT
 
 // An engine that acts an intensity, and keeps what it was asked, as "text @ intensity".
 const actor = (asked: Array<string>): Speech.Voice.Implementation<"intensity"> => ({
-  title: "Actor",
-  acts: ["intensity"],
   speak: (lines) =>
     Effect.sync(() =>
       lines.map(({ text, intensity }) => {
@@ -310,6 +308,7 @@ const actor = (asked: Array<string>): Speech.Voice.Implementation<"intensity"> =
 })
 
 describe("A voice that acts", () => {
+  // `actor` is typed as acting an intensity and lists no `acts`: the type is what casts it.
   it.effect("hands each line's intensity to what plays it, a take for each, and none to a line that sets none", () =>
     Effect.gen(function* () {
       const asked: Array<string> = []
@@ -330,7 +329,7 @@ describe("A voice that acts", () => {
     }),
   )
 
-  it.effect("fails on an intensity outside 0 to 2, and on one asked of a cast that doesn't act it", () =>
+  it.effect("fails on an intensity outside 0 to 2, and on one asked of a voice that doesn't act it", () =>
     Effect.gen(function* () {
       const loud = yield* Effect.flip(
         Film.layout(Film.shot(Black, Villain.say("Die.", { intensity: 3 }))).pipe(
@@ -340,15 +339,13 @@ describe("A voice that acts", () => {
       expect(loud.message).toBe(
         '"film/Villain" says "Die." at an intensity of 3: an intensity goes from 0, flat, through 1, the voice\'s own, to 2 (in the shot "Black", at 0 s)',
       )
-      // Options built aside skip the check of their fields: the layout still refuses, naming the cast.
+      // Options built aside skip the check of their fields: the layout still refuses, naming the voice.
       const acted: Speech.Voice.SayOptions & Speech.Voice.Acted = { intensity: 1.5 }
       const flat = yield* Effect.flip(
-        Film.layout(Film.shot(Black, Narrator.say("Hello.", acted))).pipe(
-          Effect.provide(Narrator.toLayer({ ...fake([]), title: "Flat" })),
-        ),
+        Film.layout(Film.shot(Black, Narrator.say("Hello.", acted))).pipe(Effect.provide(Narrator.toLayer(fake([])))),
       )
       expect(flat.message).toBe(
-        '"film/Narrator" says "Hello." at an intensity of 1.5, but Flat doesn\'t act an intensity: cast it with something that does, or leave intensity out (in the shot "Black", at 0 s)',
+        '"film/Narrator" says "Hello." at an intensity of 1.5, but its voice doesn\'t act one: declare acts: ["intensity"] on its class, or leave intensity out (in the shot "Black", at 0 s)',
       )
     }),
   )

@@ -102,17 +102,17 @@ export declare namespace Voice {
 
   /**
    * What says a voice's lines: a model, as `Speech.model` makes one, an engine of your own, such as
-   * a cloud service, or a fake in a test. `speak` returns one WAV for each line, in order. `acts`
-   * lists how it can act a line, so a voice whose lines ask for it can be cast with it.
+   * a cloud service, or a fake in a test. `speak` returns one WAV for each line, in order. `Acts` is
+   * how it acts a line, which a voice whose lines ask for it needs to be cast with it: `acts` says it
+   * for an engine written in place, as the annotation `Implementation<"intensity">` does for one
+   * typed apart.
    *
    * @category voices
    */
   export interface Implementation<Acts extends Acting = never> {
-    /** Who it is, as an error that names it says: `Kokoro 82M`. */
-    readonly title?: string | undefined
     /** The language its lines are in, an ISO 639-1 code: what `corte listen` hears them in. */
     readonly language?: string | undefined
-    /** How it can act a line: `["intensity"]`. None unless set. */
+    /** How it acts a line, for the type checker to cast it with: `["intensity"]`. None unless set. */
     readonly acts?: ReadonlyArray<Acts> | undefined
     readonly speak: (lines: ReadonlyArray<Line<Acts>>) => Effect.Effect<ReadonlyArray<Uint8Array>, SpeechError>
   }
@@ -263,6 +263,7 @@ export const Voice =
     } & StripOptions = {},
   ): Voice<Self, Key, Acts> => {
     const Base = Context.Service<Self, Voice.Implementation<Voice.Acting>>()(key)
+    const declared: ReadonlyArray<Voice.Acting> = options.acts ?? []
     const say: Voice<Self, Key, Acts>["say"] = Effect.fnUntraced(function* (
       text: string,
       line: Voice.SayOptions & Voice.Acted = {},
@@ -292,11 +293,12 @@ export const Voice =
           `"${key}" says "${text}" at an intensity of ${intensity}: an intensity goes from 0, flat, through 1, the voice's own, to 2`,
         )
       }
-      // The types cast a voice only with what acts its lines; a cast built past them is refused here.
-      if (intensity !== undefined && !(implementation.acts ?? []).includes("intensity")) {
+      // A line acts only what its voice declares, which the types cast only with what acts it: one
+      // whose options got past the types, built aside, is refused here.
+      if (intensity !== undefined && !declared.includes("intensity")) {
         return yield* refuse(
           "line",
-          `"${key}" says "${text}" at an intensity of ${intensity}, but ${implementation.title ?? "what plays it"} doesn't act an intensity: cast it with something that does, or leave intensity out`,
+          `"${key}" says "${text}" at an intensity of ${intensity}, but its voice doesn't act one: declare acts: ["intensity"] on its class, or leave intensity out`,
         )
       }
       // A take is the voice, the line, its pace and how it's acted: a voice is cast once, so that's who says it.
