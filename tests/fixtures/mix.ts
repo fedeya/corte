@@ -1,4 +1,4 @@
-import type { Composition } from "corte"
+import type { Composition } from "corte-video"
 import { soundtrack } from "../../packages/core/src/internal/film-sound.ts"
 import { pcm16 } from "../../packages/core/src/internal/wav.ts"
 

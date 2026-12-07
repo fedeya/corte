@@ -1,6 +1,6 @@
 import { expect, it } from "@effect/vitest"
 import { Effect, Schema } from "effect"
-import { Assets, Rasterizer, Scene, Skia, Video, VideoUI } from "corte"
+import { Assets, Rasterizer, Scene, Skia, Video, VideoUI } from "corte-video"
 import { expectTypeOf } from "vitest"
 import { resvg, services, skiaBuild } from "./support.ts"
 

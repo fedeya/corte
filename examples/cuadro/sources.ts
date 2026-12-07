@@ -1,4 +1,4 @@
-import { Pixels, Space } from "corte"
+import { Pixels, Space } from "corte-video"
 import { Schema } from "effect"
 
 // Pixels no shape makes, drawn by code as pure functions of their params: a television's snow,

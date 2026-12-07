@@ -1,5 +1,5 @@
 import { Effect } from "effect"
-import { Composition, Film, Space, Video } from "corte"
+import { Composition, Film, Space, Video } from "corte-video"
 import { dark, face, ink, light, mid, paper, stick } from "../cast.ts"
 
 // Toon-shaded, with an inked outline: the same cartoon, only now it has a back.

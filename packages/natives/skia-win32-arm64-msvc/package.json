@@ -1,6 +1,6 @@
 {
   "name": "corte-skia-win32-arm64-msvc",
-  "version": "0.0.0",
+  "version": "0.1.0",
   "description": "The Skia CPU rasterizer of corte, and its frame converter for the encoder, built for Windows on ARM64. Installed by corte when it fits.",
   "license": "MIT",
   "repository": {

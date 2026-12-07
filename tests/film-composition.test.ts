@@ -2,7 +2,7 @@ import { describe, expect, it } from "@effect/vitest"
 import { Duration, Effect, Option, pipe, Schema } from "effect"
 import { Component } from "effect/ui"
 import { assets } from "../examples/hello-video/settings.ts"
-import { Composition, Cut, Film, Mix, Moment, Sound, Tempo, Video } from "corte"
+import { Composition, Cut, Film, Mix, Moment, Sound, Tempo, Video } from "corte-video"
 import { resvgOver, services } from "./support.ts"
 import { clipsOf, stripsOf } from "./fixtures/mix.ts"
 

@@ -1,5 +1,5 @@
 import { Effect, Option, Schema } from "effect"
-import { Composition, Cut, Film, Mix, Moment, Sound, Speech, Tempo, Video } from "corte"
+import { Composition, Cut, Film, Mix, Moment, Sound, Speech, Tempo, Video } from "corte-video"
 import { assets } from "../hello-video/settings.ts"
 
 // A ball drops on the beat: a film made from its timeline. The title pulses with the tempo, a

@@ -1,6 +1,7 @@
 import { BunFileSystem, BunPath } from "@effect/platform-bun"
 import { Array, Data, Effect, FileSystem, Layer, Option, Order, Path, Schema } from "effect"
 import { MarkdownParser } from "effect/ui/html"
+import { packageName } from "@corte/core/internal/package-name"
 import type { Plugin } from "vite"
 import { shownOf } from "./content.ts"
 import { type Beat, films as agentFilms, loop, page as agentsPage, sections } from "./src/agents.ts"
@@ -106,7 +107,7 @@ const write = Effect.fnUntraced(function* (options: Options & { readonly root: s
     "",
     "> A video library made for coding agents: a film is one TypeScript file, and corte gives an agent everything a film needs (picture, 3D, voices, music, captions) and a way to check each of them without eyes or ears, in commands that print what a frame shows and how a mix sounds.",
     "",
-    "corte is built on Effect and Effect UI: a view is a pure function of its inputs, and what can fail and what a film needs are in the types. It runs on Bun and encodes with FFmpeg. Install it with `bun add corte effect @effect/platform-bun`, and give a coding agent its skills with `bunx corte install skill`.",
+    `corte is built on Effect and Effect UI: a view is a pure function of its inputs, and what can fail and what a film needs are in the types. It runs on Bun and encodes with FFmpeg. Install it with \`bun add ${packageName} effect @effect/platform-bun\`, and give a coding agent its skills with \`bunx corte install skill\`.`,
   ]
   const llms = [
     ...intro,
@@ -125,7 +126,10 @@ const write = Effect.fnUntraced(function* (options: Options & { readonly root: s
       "",
       ...modules
         .filter((module) => module.group === group)
-        .map((module) => `- [corte/${module.name}](${modulePage(module.slug)}): ${inlineMarkdown(module.summary)}`),
+        .map(
+          (module) =>
+            `- [${packageName}/${module.name}](${modulePage(module.slug)}): ${inlineMarkdown(module.summary)}`,
+        ),
       "",
     ]),
     "## Optional",
@@ -246,7 +250,7 @@ const featuresAsMarkdown = (guideMarkdown: (slug: string) => string) =>
         `Guide: ${guideMarkdown(department.guide)}`,
         ...(department.modules.length === 0
           ? []
-          : [`Modules: ${department.modules.map((name) => `\`corte/${name}\``).join(", ")}`]),
+          : [`Modules: ${department.modules.map((name) => `\`${packageName}/${name}\``).join(", ")}`]),
       ].join(". ") + ".",
       "",
     ]),

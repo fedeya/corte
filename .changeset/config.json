@@ -4,7 +4,7 @@
   "commit": false,
   "fixed": [
     [
-      "corte",
+      "corte-video",
       "corte-skia-darwin-arm64",
       "corte-space-darwin-arm64",
       "corte-skia-darwin-x64",
@@ -23,5 +23,5 @@
   "access": "public",
   "baseBranch": "main",
   "updateInternalDependencies": "patch",
-  "ignore": ["@corte/core", "@corte/cli", "@corte/skia"]
+  "ignore": ["@corte/core", "@corte/cli", "@corte/skia", "@corte/docs"]
 }

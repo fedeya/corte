@@ -37,6 +37,7 @@
     "./internal/layout": "./src/render/layout.ts",
     "./internal/measure": "./src/internal/measure.ts",
     "./internal/movie": "./src/internal/movie.ts",
+    "./internal/package-name": "./src/internal/package-name.ts",
     "./internal/native": "./src/internal/native.ts",
     "./internal/nests": "./src/internal/nests.ts",
     "./internal/output": "./src/render/output.ts",

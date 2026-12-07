@@ -1,4 +1,4 @@
-import { Composition } from "corte"
+import { Composition } from "corte-video"
 import { tall } from "../../look.ts"
 import { corten } from "../Corten.ts"
 

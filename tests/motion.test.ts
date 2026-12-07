@@ -1,6 +1,6 @@
 import { describe, expect, it } from "@effect/vitest"
 import { Effect } from "effect"
-import { Scene } from "corte"
+import { Scene } from "corte-video"
 import * as Motion from "../packages/cli/src/reading/motion.ts"
 import * as Layout from "../packages/core/src/render/layout.ts"
 import { resvg, services } from "./support.ts"

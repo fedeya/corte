@@ -1,6 +1,6 @@
 import { expect, it } from "@effect/vitest"
 import { Effect } from "effect"
-import { Pixels, Scene, Space } from "corte"
+import { Pixels, Scene, Space } from "corte-video"
 import { fonts, resvg, spaceBuild, withGpu } from "./support.ts"
 
 // Materials, lamps, glass, toon and outlines, the sky, low fog, bloom, rays, 3D text and the

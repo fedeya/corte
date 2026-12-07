@@ -1,6 +1,6 @@
 import { expect, it } from "@effect/vitest"
 import { Effect, FileSystem, Path, Schema } from "effect"
-import { Assets, Rasterizer, Resvg, Scene, Skia, Video, VideoUI } from "corte"
+import { Assets, Rasterizer, Resvg, Scene, Skia, Video, VideoUI } from "corte-video"
 import * as Layout from "../packages/core/src/render/layout.ts"
 import * as Svg from "../packages/core/src/render/svg.ts"
 import { fonts, resvg, services, skiaBuild } from "./support.ts"

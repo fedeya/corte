@@ -856,7 +856,7 @@ const clockwise = (shape: ReadonlyArray<readonly [number, number]>) => {
  * three make an elbow.
  *
  * ```ts
- * import { Space } from "corte"
+ * import { Space } from "corte-video"
  *
  * // Three turns of a spring, 60 points a turn.
  * export const spring = Space.tube({
@@ -913,7 +913,7 @@ export const tube = ({
  * capped as a tube is; a texture runs round it from its first point.
  *
  * ```ts
- * import { Space } from "corte"
+ * import { Space } from "corte-video"
  *
  * // A rail with an I-section along a gentle curve.
  * export const rail = Space.sweep({
@@ -1148,7 +1148,7 @@ export const file = (path: string | URL, options: { readonly size?: number | und
  * way a source draws it, so its points land on what the source draws.
  *
  * ```ts
- * import { Space } from "corte"
+ * import { Space } from "corte-video"
  * import { Effect } from "effect"
  *
  * const cow = Space.file(new URL("./spot.obj", import.meta.url), { size: 1.75 })
@@ -1494,7 +1494,7 @@ export type Material = typeof Material.Type
  * `Space.between(a, b, width)` places a rod from `a` to `b`.
  *
  * ```ts
- * import { Space } from "corte"
+ * import { Space } from "corte-video"
  *
  * // A head on a body that turns as it walks: it follows the fly all the same.
  * export const walker = (heading: number, fly: Space.Vec3): Space.Group<"body" | "head"> => ({
@@ -1777,7 +1777,7 @@ export type MeshName<S> =
  * frames from the frame's own moment, from `-open / 2` to `open / 2`; the source averages them.
  *
  * ```ts
- * import { Space, Video } from "corte"
+ * import { Space, Video } from "corte-video"
  *
  * const Fan = Space.source("Fan", { meshes: { blade: Space.box({ width: 3, height: 0.2, depth: 0.4 }) } })
  *
@@ -1831,7 +1831,7 @@ export interface Placement {
  * world out, to project or to measure: lines drawn over a model's edges, a label on its nose.
  *
  * ```ts
- * import { Space } from "corte"
+ * import { Space } from "corte-video"
  *
  * const camera: Space.Camera = { position: [0, 2, 10], projection: { kind: "perspective", fov: 35 } }
  * const cow: Space.Thing = { mesh: "cow", color: "#FFFFFF", position: [1, 0, 0], rotation: [0, 90, 0] }
@@ -1867,7 +1867,7 @@ export const placement = (placements: ReadonlyArray<Placement>): ((point: Vec3) 
  * `target` and `rotation: [90, 0, 0]`, which turns its +y to its front first.
  *
  * ```ts
- * import { Space } from "corte"
+ * import { Space } from "corte-video"
  *
  * export const cone = (base: Space.Vec3): Space.Thing<"cone"> => ({
  *   mesh: "cone",
@@ -1906,7 +1906,7 @@ export interface Span extends Placement {
  * the other: rails, struts, bones, the rods of a molecule.
  *
  * ```ts
- * import { Space } from "corte"
+ * import { Space } from "corte-video"
  *
  * export const rod = (a: Space.Vec3, b: Space.Vec3): Space.Thing<"rod"> => ({
  *   mesh: "rod",
@@ -1954,7 +1954,7 @@ export const project = (
  * `Space.shutter`'s exposures instead for motion blur.
  *
  * ```ts
- * import { Space, Video } from "corte"
+ * import { Space, Video } from "corte-video"
  *
  * const Table = Space.source("Table", {
  *   meshes: {

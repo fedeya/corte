@@ -11,9 +11,11 @@ corte turns a TypeScript file into a video. You draw each frame with Effect UI v
 corte runs on Bun and encodes with FFmpeg.
 
 ```sh
-bun add corte effect @effect/platform-bun
+bun add corte-video effect @effect/platform-bun
 brew install ffmpeg   # or apt install ffmpeg, or winget install Gyan.FFmpeg
 ```
+
+corte's package is `corte-video`: your films import from it, and its command is `corte`.
 
 `effect` and `@effect/platform-bun` are peer dependencies: your films import them, and corte uses the same copy. FFmpeg needs libx264 for MP4, and libvpx for WebM.
 
@@ -24,7 +26,7 @@ corte runs on macOS, on Linux with glibc 2.30 or later and on Windows, on x64 an
 Save this as `Title.ts`:
 
 ```ts
-import { Animation, Composition, Film, Video } from "corte"
+import { Animation, Composition, Film, Video } from "corte-video"
 
 const Title = Video.view({
   name: "Title",

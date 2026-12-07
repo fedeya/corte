@@ -1,9 +1,9 @@
 import { expect, it } from "@effect/vitest"
 import { Effect, FileSystem, Path, Schema } from "effect"
 import { assets } from "../examples/hello-video/settings.ts"
-import { Easing, interpolate, noise, progress, random, spring, Track, typewriter } from "corte/Animation"
-import { FrameIndex, make, prepare } from "corte/Composition"
-import { Assets, Rasterizer, Resvg, Scene, Skia, Video, VideoUI } from "corte"
+import { Easing, interpolate, noise, progress, random, spring, Track, typewriter } from "corte-video/Animation"
+import { FrameIndex, make, prepare } from "corte-video/Composition"
+import { Assets, Rasterizer, Resvg, Scene, Skia, Video, VideoUI } from "corte-video"
 import * as Strip from "../packages/core/src/render/strip.ts"
 import { fonts as declared, mono, Mono, resvg, services, skiaBuild, withCache } from "./support.ts"
 

@@ -45,7 +45,7 @@ export interface Beat {
  *
  * @category services
  */
-export class Tempo extends Context.Service<Tempo, Beat>()("corte/Tempo") {}
+export class Tempo extends Context.Service<Tempo, Beat>()("corte-video/Tempo") {}
 
 /**
  * A tempo of `bpm` beats a minute, and `beatsPerBar` to a bar, 4 unless given. There's no tempo
@@ -211,7 +211,7 @@ const untilNextLine = (of: "beat" | "bar", orNow: boolean): Effect.Effect<void, 
  *
  * ```ts
  * import { Effect } from "effect"
- * import { Film, Speech, Tempo, Video } from "corte"
+ * import { Film, Speech, Tempo, Video } from "corte-video"
  *
  * const Card = Video.view({
  *   name: "Card",
@@ -296,7 +296,7 @@ const lineAt = Effect.fnUntraced(function* (of: "beat" | "bar", orNow: boolean) 
  *
  * ```ts
  * import { Effect, Stream } from "effect"
- * import { Film, Sound, Tempo, Video } from "corte"
+ * import { Film, Sound, Tempo, Video } from "corte-video"
  *
  * const kick = Sound.synth("kick", { length: "100 millis", render: () => 0 })
  * const hat = Sound.synth("hat", { length: "50 millis", render: () => 0 })

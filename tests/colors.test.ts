@@ -1,6 +1,6 @@
 import { expect, it } from "@effect/vitest"
 import { Effect, Exit, Schema } from "effect"
-import { Scene, Space } from "corte"
+import { Scene, Space } from "corte-video"
 import * as Filters from "../packages/core/src/internal/filters.ts"
 import { resvg, spaceBuild, withGpu, services } from "./support.ts"
 

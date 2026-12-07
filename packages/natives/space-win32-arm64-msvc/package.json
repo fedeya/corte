@@ -1,6 +1,6 @@
 {
   "name": "corte-space-win32-arm64-msvc",
-  "version": "0.0.0",
+  "version": "0.1.0",
   "description": "The GPU renderer behind corte's 3D, built for Windows on ARM64. Installed by corte when it fits.",
   "license": "MIT",
   "repository": {

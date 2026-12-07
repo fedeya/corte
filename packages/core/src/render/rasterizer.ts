@@ -165,4 +165,4 @@ export class Rasterizer extends Context.Service<
     /** A canvas for frames that use these assets, for the life of the scope. */
     readonly prepare: (assets: Loaded) => Effect.Effect<Canvas, RasterError, Scope.Scope>
   }
->()("corte/Rasterizer") {}
+>()("corte-video/Rasterizer") {}

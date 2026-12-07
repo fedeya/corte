@@ -70,7 +70,7 @@ export type Point = readonly [frame: number, value: number, easing?: Easing | Ea
  * points it gives are what `interpolate` takes.
  *
  * ```ts
- * import { Animation } from "corte"
+ * import { Animation } from "corte-video"
  * import { Schema } from "effect"
  *
  * const track = Schema.decodeUnknownSync(Animation.Track)([[0, 0], [12, 1, "backOut"], [12, 0.5]])
@@ -113,7 +113,7 @@ export type Track = typeof Track.Type
  * decoded with `Track` first, which fails on it instead.
  *
  * ```ts
- * import { Animation } from "corte"
+ * import { Animation } from "corte-video"
  *
  * // Anticipation: a small counter-move, then the jump, landing with an overshoot.
  * export const lift = (frame: number) =>

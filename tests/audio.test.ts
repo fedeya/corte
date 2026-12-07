@@ -2,7 +2,7 @@ import { expect, it } from "@effect/vitest"
 import { Duration, Effect, FileSystem, Path, Schema, Stream } from "effect"
 import { ChildProcess, ChildProcessSpawner } from "effect/process"
 import { assets } from "../examples/hello-video/settings.ts"
-import { Composition, Film, Futz, Mix, Moment, Movie, Resvg, Sound, Video } from "corte"
+import { Composition, Film, Futz, Mix, Moment, Movie, Resvg, Sound, Video } from "corte-video"
 import { services } from "./support.ts"
 
 const format = { width: 64, height: 32, fps: 25 }

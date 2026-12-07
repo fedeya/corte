@@ -1,4 +1,4 @@
-import { Cut, GoogleFonts, Video } from "corte"
+import { Cut, GoogleFonts, Video } from "corte-video"
 import { Option } from "effect"
 
 // The film's look in one place: its colors, its type, and what every shot shares. Until the look

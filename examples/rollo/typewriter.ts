@@ -1,4 +1,4 @@
-import type { Video } from "corte"
+import type { Video } from "corte-video"
 import { Key } from "./keys.ts"
 import { color, type Format, per, Picture } from "./look.ts"
 import { ramp, seams, shakeOf, typeFont } from "./stage.ts"

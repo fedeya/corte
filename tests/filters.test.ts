@@ -1,6 +1,6 @@
 import { expect, it } from "@effect/vitest"
 import { Effect, Schema } from "effect"
-import { Pixels, Rasterizer, Scene, Skia } from "corte"
+import { Pixels, Rasterizer, Scene, Skia } from "corte-video"
 import { fonts, resvg, services, skiaBuild } from "./support.ts"
 
 // A layer's filters: corte's own and a film's own, run in order on the layer's pixels, each told

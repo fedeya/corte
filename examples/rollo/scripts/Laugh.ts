@@ -1,4 +1,4 @@
-import { Composition, Film, Speech, Video } from "corte"
+import { Composition, Film, Speech, Video } from "corte-video"
 import { Effect } from "effect"
 
 // Clac's laugh, said: a deep voice saying "heh", once, three times, then all of it, a pause between.

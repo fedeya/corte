@@ -12,6 +12,7 @@ import type * as Cards from "../terminal/cards/index.ts"
 import * as Monitor from "../terminal/monitor.ts"
 import { answering } from "../terminal/report.ts"
 import { nativePlatform } from "@corte/core/internal/native"
+import { packageName } from "@corte/core/internal/package-name"
 import * as SpeechInstall from "@corte/core/internal/speech-install"
 
 // What this machine can do with corte, in one look, before anyone pitches a film it can't make:
@@ -65,7 +66,7 @@ export const checks = Effect.gen(function* () {
   const install = (how: { readonly mac: string; readonly linux: string; readonly windows: string }) =>
     platform.startsWith("darwin-") ? how.mac : platform.startsWith("win32-") ? how.windows : how.linux
   const addon = (script: string) =>
-    `bun add corte with its optional dependencies (in corte's own checkout: bun run ${script})`
+    `bun add ${packageName} with its optional dependencies (in corte's own checkout: bun run ${script})`
   const ffmpeg = Effect.gen(function* () {
     const spawner = yield* ChildProcessSpawner.ChildProcessSpawner
     const ready = check(

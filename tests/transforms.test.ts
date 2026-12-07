@@ -1,6 +1,6 @@
 import { expect, it } from "@effect/vitest"
 import { Effect } from "effect"
-import { Rasterizer, Scene, Skia } from "corte"
+import { Rasterizer, Scene, Skia } from "corte-video"
 import { resvg, services, skiaBuild } from "./support.ts"
 
 const viewport = { width: 120, height: 80 }

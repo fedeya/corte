@@ -1,5 +1,5 @@
 import { describe, expect, it } from "@effect/vitest"
-import { Composition, Moment } from "corte"
+import { Composition, Moment } from "corte-video"
 import { truePeak } from "../packages/core/src/internal/loudness.ts"
 import { type Clip, extent, mix, mixApart, sampleRate } from "../packages/core/src/render/soundtrack.ts"
 import { programme } from "./fixtures/through-ffmpeg.ts"

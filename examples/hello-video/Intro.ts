@@ -1,6 +1,6 @@
 import { UiSchema } from "effect/ui"
 import { Effect, Schema } from "effect"
-import { Scene, Video } from "corte"
+import { Scene, Video } from "corte-video"
 import { titleAt } from "./settings.ts"
 
 export const video = { width: 960, height: 540, fps: 30, durationInFrames: 30 }

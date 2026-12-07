@@ -1,4 +1,4 @@
-import { type Assets, GoogleFonts, Scene, Sound, type Video } from "corte"
+import { type Assets, GoogleFonts, Scene, Sound, type Video } from "corte-video"
 import { Effect } from "effect"
 import { Key, type KeyName } from "./keys.ts"
 import { color, type Format, per, Picture } from "./look.ts"

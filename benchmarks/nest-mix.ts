@@ -3,7 +3,7 @@ import * as BunCrypto from "@effect/platform-bun/BunCrypto"
 import * as BunServices from "@effect/platform-bun/BunServices"
 import { Console, Effect, Schema } from "effect"
 import { FetchHttpClient } from "effect/http"
-import { Composition, Film, Footage, Pixels, Sound, Speech, Video } from "corte"
+import { Composition, Film, Footage, Pixels, Sound, Speech, Video } from "corte-video"
 import { soundtrack } from "../packages/core/src/internal/film-sound.ts"
 import { sampleRate } from "../packages/core/src/render/soundtrack.ts"
 

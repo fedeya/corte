@@ -1,6 +1,6 @@
 import { describe, expect, it } from "@effect/vitest"
 import { Duration, Effect, Schema } from "effect"
-import { Film, Mix, Moment, Sound, Speech, Tempo, Video } from "corte"
+import { Film, Mix, Moment, Sound, Speech, Tempo, Video } from "corte-video"
 import { stereoPcm16 } from "./fixtures/wav.ts"
 
 // A value no film can keep fails the operation it's given to, where the timeline can catch it, and

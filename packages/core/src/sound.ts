@@ -121,7 +121,7 @@ const makeSound = <P extends string>(
  * `start` and `end` are every sound's own points, so `points` can't name them.
  *
  * ```ts
- * import { Sound } from "corte"
+ * import { Sound } from "corte-video"
  *
  * // A low thump whose hit, 20 ms in, is what a placement lines up.
  * export const thud = Sound.synth("thud", {
@@ -155,7 +155,7 @@ export const synth = <const P extends Points = Record<never, never>>(
  *
  * ```ts
  * import { Effect, Schema } from "effect"
- * import { Sound } from "corte"
+ * import { Sound } from "corte-video"
  *
  * const tick = Sound.make("tick", { args: { hertz: Schema.Finite } }, ({ hertz }) => ({
  *   length: "0.1 seconds",
@@ -220,7 +220,7 @@ const describe = (encoded: unknown): string => {
  * computed whole, as a mix of notes, with its stereo. It lasts as long as its longest channel.
  *
  * ```ts
- * import { Sound } from "corte"
+ * import { Sound } from "corte-video"
  *
  * // Two seconds of a chord, wider on the right.
  * const rate = 48_000
@@ -358,7 +358,7 @@ const offsetFrom = (
  *
  * ```ts
  * import { Effect } from "effect"
- * import { Film, Sound, Video } from "corte"
+ * import { Film, Sound, Video } from "corte-video"
  *
  * const Black = Video.view({ name: "Black", view: (h) => h.group() })
  * const swell = Sound.synth("swell", { length: "4 seconds", points: { drop: "3 seconds" }, render: () => 0 })
@@ -423,7 +423,7 @@ export interface Playing<P extends string> {
  * them on it: a car going by is `pan: [["start", -1], ["end", 1]]`.
  *
  * ```ts
- * import { Foley, Sound } from "corte"
+ * import { Foley, Sound } from "corte-video"
  *
  * // Its peak on now, coming from the left, loudest there, gone right by its end.
  * export const by = Sound.play(Foley.whoosh({ length: "1.5 seconds" }), {
@@ -690,7 +690,7 @@ export interface Looping {
  *
  * ```ts
  * import { Effect } from "effect"
- * import { Film, Sound, Video } from "corte"
+ * import { Film, Sound, Video } from "corte-video"
  *
  * const Black = Video.view({ name: "Black", view: (h) => h.group() })
  * const hiss = Sound.synth("hiss", { length: "1 second", role: "ambience", render: (t) => Math.sin(t * 9e4) * 0.05 })

@@ -1,5 +1,5 @@
 import { Effect } from "effect"
-import { Composition, Film, Mix, Sound, Speech, Video } from "corte"
+import { Composition, Film, Mix, Sound, Speech, Video } from "corte-video"
 import { assets } from "../../examples/hello-video/settings.ts"
 import { stereoPcm16 } from "./wav.ts"
 

@@ -1,4 +1,4 @@
-import { Animation, Scene, Space, type Video } from "corte"
+import { Animation, Scene, Space, type Video } from "corte-video"
 import { clamp01, lineOr, full, lerp, type Part, Stamp, Vignette } from "./look.ts"
 import { GallopClip } from "./media.ts"
 import { Stage, type StageThing, Tunnel } from "./sources.ts"

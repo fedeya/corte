@@ -1,5 +1,5 @@
 import { Effect, Schema } from "effect"
-import { Composition, Film, Video } from "corte"
+import { Composition, Film, Video } from "corte-video"
 
 // A film for the CLI's tests whose views sit inside one another: an arm that moves, holding two
 // hands, instances of one view, on a stage.

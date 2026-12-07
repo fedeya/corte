@@ -1,7 +1,7 @@
 import { expect, it } from "@effect/vitest"
 import { Effect, FileSystem, Option, Path, Stream } from "effect"
 import { ChildProcess, ChildProcessSpawner } from "effect/process"
-import { Movie } from "corte"
+import { Movie } from "corte-video"
 import { type ToYuv420, toYuv420, yuv420Bytes } from "../packages/core/src/internal/yuv.ts"
 import { services, skiaBuild } from "./support.ts"
 

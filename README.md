@@ -24,7 +24,7 @@ An agent can't watch a render or hear a mix, so every step prints something it c
 frame, a contact sheet, the timeline, how each line sits over the music.
 
 ```sh
-bun add corte effect @effect/platform-bun
+bun add corte-video effect @effect/platform-bun
 bunx corte install skill
 ```
 
@@ -39,7 +39,7 @@ Every frame is an [Effect UI](https://github.com/Effect-TS/effect/tree/main/pack
 view, a pure function of its moment; the timeline is an Effect program in film time.
 
 ```ts
-import { Animation, Composition, Film, Video } from "corte"
+import { Animation, Composition, Film, Video } from "corte-video"
 
 const Title = Video.view({
   name: "Title",

@@ -1,7 +1,7 @@
 import { expect, it } from "@effect/vitest"
 import { Effect } from "effect"
-import { Space } from "corte"
-import type { Pixels } from "corte"
+import { Space } from "corte-video"
+import type { Pixels } from "corte-video"
 import { spaceBuild, withGpu } from "./support.ts"
 import * as MeshFiles from "../packages/core/src/internal/mesh-files.ts"
 

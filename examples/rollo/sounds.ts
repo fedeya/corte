@@ -1,4 +1,4 @@
-import { Assets, Sound } from "corte"
+import { Assets, Sound } from "corte-video"
 
 // The reel's own sounds, synthesized: a 1928 sound cartoon gave its characters instruments for
 // voices, so the director shouts through a muted trumpet, and a slide whistle drops what falls.

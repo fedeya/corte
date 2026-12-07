@@ -1,4 +1,4 @@
-import { Cut, Moment, Scene, type Space, Video } from "corte"
+import { Cut, Moment, Scene, type Space, Video } from "corte-video"
 import { Duration, Option } from "effect"
 import { type Mesh, Pampa } from "./world.ts"
 import { Viaje, type Trip } from "./shaders.ts"

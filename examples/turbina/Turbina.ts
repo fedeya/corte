@@ -1,4 +1,4 @@
-import { Captions, Composition, Film, Moment, Sound, Tempo } from "corte"
+import { Captions, Composition, Film, Moment, Sound, Tempo } from "corte-video"
 import { Duration, Effect } from "effect"
 import { Cubo, Pampas, Spot, SpotMesh } from "./act1.ts"
 import { Bajon, Fin } from "./act3.ts"

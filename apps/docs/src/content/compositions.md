@@ -12,7 +12,7 @@ A film has two halves. **Views** draw a picture for a given moment. The **timeli
 
 ```ts
 import { Schema } from "effect"
-import { Animation, Video } from "corte"
+import { Animation, Video } from "corte-video"
 
 export const LowerThird = Video.view({
   name: "LowerThird",
@@ -43,7 +43,7 @@ A view doesn't get the frame, the fonts or the frame's size as props. It reads t
 To split a view up, write plain functions that take `h` and return an element. Name them in CapitalCase like views. `Video.H` is the type of `h`:
 
 ```ts
-import { Video } from "corte"
+import { Video } from "corte-video"
 
 const Card = (h: Video.H, title: string) =>
   h.group
@@ -78,7 +78,7 @@ A `Moment` isn't a number, so you can't pass one where frames or milliseconds go
 
 ```ts
 import { Effect, Schema } from "effect"
-import { Composition, Film, Moment, Sound, Video } from "corte"
+import { Composition, Film, Moment, Sound, Video } from "corte-video"
 
 const thud = Sound.synth("thud", {
   length: "0.4 seconds",
@@ -137,7 +137,7 @@ When a view takes no props and nothing happens during its shot, give it just a `
 
 ```ts
 import { Effect } from "effect"
-import { Film, Tempo, Video } from "corte"
+import { Film, Tempo, Video } from "corte-video"
 
 const Title = Video.view({
   name: "Title",
@@ -175,7 +175,7 @@ A shot enters with `enter: { kind, over }`. The transition is centered on the cu
 
 ```ts
 import { Effect } from "effect"
-import { Film, Video } from "corte"
+import { Film, Video } from "corte-video"
 
 const Day = Video.view({
   name: "Day",
@@ -211,7 +211,7 @@ An overlay is a view drawn on top of the picture: a logo, a watermark, a name ov
 
 ```ts
 import { Effect, Schema } from "effect"
-import { Film, Video } from "corte"
+import { Film, Video } from "corte-video"
 
 const Interview = Video.view({
   name: "Interview",
@@ -260,7 +260,7 @@ To play something on every beat, use `Tempo.lines`. A sleep of one beat in a loo
 
 ```ts
 import { Effect, Stream } from "effect"
-import { Composition, Film, Foley, Sound, Tempo, Video } from "corte"
+import { Composition, Film, Foley, Sound, Tempo, Video } from "corte-video"
 
 const Floor = Video.view({
   name: "Floor",
@@ -287,7 +287,7 @@ A view keeps time with the beat by reading the cut. `Cut.beat(cut, moment)` says
 
 ```ts
 import { Option } from "effect"
-import { Cut, Video } from "corte"
+import { Cut, Video } from "corte-video"
 
 export const Pulse = Video.view({
   name: "Pulse",
@@ -319,7 +319,7 @@ export const Pulse = Video.view({
 `Video.during` draws part of a view only for a stretch of frames. Inside, the frame counts from the window's start, as it does in a shot:
 
 ```ts
-import { Video } from "corte"
+import { Video } from "corte-video"
 
 const Credits = Video.view({
   name: "Credits",
@@ -363,7 +363,7 @@ export const Reveal = Video.view({
 
 ```ts
 import { Effect, Schema } from "effect"
-import { Film, Footage, Video } from "corte"
+import { Film, Footage, Video } from "corte-video"
 
 const Card = Video.view({
   name: "Card",
@@ -407,7 +407,7 @@ A film can take props, from a JSON file given to `corte render --input`. Give `F
 
 ```ts
 import { Effect, Schema } from "effect"
-import { Composition, Film, Video } from "corte"
+import { Composition, Film, Video } from "corte-video"
 
 const Title = Video.view({
   name: "Title",
@@ -441,7 +441,7 @@ What the timeline needs, such as a `Tempo`, a voice or a service of your own, sh
 
 ```ts
 import { Context, Effect, Layer } from "effect"
-import { Composition, Film, Video } from "corte"
+import { Composition, Film, Video } from "corte-video"
 
 class Stats extends Context.Service<Stats, { readonly visitors: number }>()("Stats") {}
 
@@ -472,7 +472,7 @@ Layers are built once per render, before the assets load. A connection opened in
 
 ```ts
 import { Effect, Schema } from "effect"
-import { Composition, Scene } from "corte"
+import { Composition, Scene } from "corte-video"
 
 export default Composition.entry(
   Composition.make({
@@ -512,7 +512,7 @@ A film that can't be laid out fails with a `LayoutError`. Its `reason` says why:
 
 ```ts
 import { Console, Effect } from "effect"
-import { Composition, Film, Video } from "corte"
+import { Composition, Film, Video } from "corte-video"
 
 const Title = Video.view({
   name: "Title",

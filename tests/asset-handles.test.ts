@@ -2,7 +2,7 @@ import { describe, expect, it } from "@effect/vitest"
 import { Duration, Effect, FileSystem, Path } from "effect"
 import { ChildProcess, ChildProcessSpawner } from "effect/process"
 import { inter } from "../examples/hello-video/settings.ts"
-import { Assets, Composition, Film, type Scene, Video } from "corte"
+import { Assets, Composition, Film, type Scene, Video } from "corte-video"
 import { services } from "./support.ts"
 
 // An image or a clip is a value made once with its name and its file: declared in the assets,
