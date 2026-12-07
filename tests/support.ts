@@ -5,6 +5,7 @@ import { ConfigProvider, Effect, FileSystem, Layer } from "effect"
 import { HttpClient, HttpClientError, HttpClientResponse } from "effect/http"
 import { Assets, Pixels, Resvg, type Scene, Speech } from "corte"
 import { inter } from "../examples/hello-video/settings.ts"
+import { nativePlatform } from "../packages/core/src/internal/native.ts"
 
 export const mono = { path: new URL("./fixtures/JetBrainsMono-Medium.ttf", import.meta.url), family: "JetBrains Mono" }
 
@@ -119,11 +120,16 @@ export const resvgOver = (loaded: Assets.Loaded) => {
   return { loaded, canvas, look }
 }
 
+/** Whether an addon is built here, in its package for this machine's platform. */
+const built = (addon: "skia" | "space") =>
+  existsSync(fileURLToPath(new URL(`../packages/natives/${addon}-${nativeHere}/corte_${addon}.node`, import.meta.url)))
+const nativeHere = Effect.runSync(nativePlatform)
+
 /**
- * Whether Space's GPU renderer is built here: only on macOS ARM64, with `bun run build:space`.
- * Elsewhere, such as Linux CI, tests that draw 3D are skipped.
+ * Whether Space's GPU renderer is built here (`bun run build:space`). Where it isn't, such as CI
+ * without a GPU, tests that draw 3D are skipped.
  */
-export const spaceBuild =
-  process.platform === "darwin" &&
-  process.arch === "arm64" &&
-  existsSync(fileURLToPath(new URL("../packages/space-darwin-arm64/corte_space.node", import.meta.url)))
+export const spaceBuild = built("space")
+
+/** Whether the Skia addon is built here (`bun run build:skia`); where it isn't, its comparisons are skipped. */
+export const skiaBuild = built("skia")

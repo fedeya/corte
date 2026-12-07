@@ -1,11 +1,9 @@
 import { expect, it } from "@effect/vitest"
-import { existsSync } from "node:fs"
-import { fileURLToPath } from "node:url"
 import { Effect, FileSystem, Path, Schema } from "effect"
 import { Assets, Rasterizer, Resvg, Scene, Skia, Video, VideoUI } from "corte"
 import * as Layout from "../packages/core/src/render/layout.ts"
 import * as Svg from "../packages/core/src/render/svg.ts"
-import { fonts, resvg, services } from "./support.ts"
+import { fonts, resvg, services, skiaBuild } from "./support.ts"
 
 const viewport = { width: 120, height: 80 }
 const white = "#FFFFFF"
@@ -538,12 +536,7 @@ it.effect(
     }).pipe(Effect.provide(services)),
 )
 
-// The addon is built only on macOS ARM64 (bun run build:skia); elsewhere this comparison is skipped.
-const skiaBuild =
-  process.platform === "darwin" &&
-  process.arch === "arm64" &&
-  existsSync(fileURLToPath(new URL("../packages/skia-darwin-arm64/corte_skia.node", import.meta.url)))
-
+// Where the addon isn't built (bun run build:skia), this comparison is skipped.
 it.effect.skipIf(!skiaBuild)("draws layers on Skia as resvg does", () =>
   Effect.gen(function* () {
     const reference = yield* resvg()

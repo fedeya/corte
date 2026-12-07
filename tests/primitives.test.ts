@@ -1,13 +1,11 @@
 import { expect, it } from "@effect/vitest"
-import { existsSync } from "node:fs"
-import { fileURLToPath } from "node:url"
 import { Effect, FileSystem, Path, Schema } from "effect"
 import { assets } from "../examples/hello-video/settings.ts"
 import { Easing, interpolate, noise, progress, random, spring, Track, typewriter } from "corte/Animation"
 import { FrameIndex, make, prepare } from "corte/Composition"
 import { Assets, Rasterizer, Resvg, Scene, Skia, Video, VideoUI } from "corte"
 import * as Strip from "../packages/core/src/render/strip.ts"
-import { fonts as declared, mono, Mono, resvg, services, withCache } from "./support.ts"
+import { fonts as declared, mono, Mono, resvg, services, skiaBuild, withCache } from "./support.ts"
 
 const viewport = { width: 200, height: 100 }
 const black = Scene.Rect({ at: { x: 0, y: 0 }, width: 200, height: 100, fill: "#000000" })
@@ -153,12 +151,7 @@ it.effect("draws a rect without a fill as its outline", () =>
   }).pipe(Effect.provide(services)),
 )
 
-// The addon is built only on macOS ARM64 (bun run build:skia); elsewhere this test is skipped.
-const skiaBuild =
-  process.platform === "darwin" &&
-  process.arch === "arm64" &&
-  existsSync(fileURLToPath(new URL("../packages/skia-darwin-arm64/corte_skia.node", import.meta.url)))
-
+// Where the addon isn't built (bun run build:skia), this test is skipped.
 it.effect.skipIf(!skiaBuild)("draws a rect without a fill as its outline on Skia", () =>
   Effect.gen(function* () {
     const { loaded } = yield* resvg()

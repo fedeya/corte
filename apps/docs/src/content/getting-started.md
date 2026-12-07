@@ -12,10 +12,12 @@ corte runs on Bun and encodes with FFmpeg.
 
 ```sh
 bun add corte effect @effect/platform-bun
-brew install ffmpeg   # or apt install ffmpeg
+brew install ffmpeg   # or apt install ffmpeg, or winget install Gyan.FFmpeg
 ```
 
 `effect` and `@effect/platform-bun` are peer dependencies: your films import them, and corte uses the same copy. FFmpeg needs libx264 for MP4, and libvpx for WebM.
+
+corte runs on macOS, on Linux with glibc 2.30 or later and on Windows, on x64 and ARM64: its 3D renderer and its Skia rasterizer come built for each, and your package manager installs the ones for your machine. 3D draws with Metal on macOS, Vulkan on Linux, and Direct3D 12 or Vulkan on Windows; a Linux server without a GPU draws it with Mesa's software driver (`apt install mesa-vulkan-drivers`). `corte doctor` says what your machine has.
 
 ## A first film
 

@@ -72,7 +72,17 @@
       },
       "optionalDependencies": {
         "corte-skia-darwin-arm64": "workspace:*",
+        "corte-skia-darwin-x64": "workspace:*",
+        "corte-skia-linux-arm64-gnu": "workspace:*",
+        "corte-skia-linux-x64-gnu": "workspace:*",
+        "corte-skia-win32-arm64-msvc": "workspace:*",
+        "corte-skia-win32-x64-msvc": "workspace:*",
         "corte-space-darwin-arm64": "workspace:*",
+        "corte-space-darwin-x64": "workspace:*",
+        "corte-space-linux-arm64-gnu": "workspace:*",
+        "corte-space-linux-x64-gnu": "workspace:*",
+        "corte-space-win32-arm64-msvc": "workspace:*",
+        "corte-space-win32-x64-msvc": "workspace:*",
       },
       "peerDependencies": {
         "onnxruntime-node": ">=1.21.0",
@@ -111,7 +121,17 @@
       },
       "optionalDependencies": {
         "corte-skia-darwin-arm64": "workspace:*",
+        "corte-skia-darwin-x64": "workspace:*",
+        "corte-skia-linux-arm64-gnu": "workspace:*",
+        "corte-skia-linux-x64-gnu": "workspace:*",
+        "corte-skia-win32-arm64-msvc": "workspace:*",
+        "corte-skia-win32-x64-msvc": "workspace:*",
         "corte-space-darwin-arm64": "workspace:*",
+        "corte-space-darwin-x64": "workspace:*",
+        "corte-space-linux-arm64-gnu": "workspace:*",
+        "corte-space-linux-x64-gnu": "workspace:*",
+        "corte-space-win32-arm64-msvc": "workspace:*",
+        "corte-space-win32-x64-msvc": "workspace:*",
       },
       "peerDependencies": {
         "@effect/platform-bun": "^4.2.0",
@@ -124,22 +144,69 @@
         "phonemizer",
       ],
     },
+    "packages/natives/skia-darwin-arm64": {
+      "name": "corte-skia-darwin-arm64",
+      "version": "0.0.0",
+    },
+    "packages/natives/skia-darwin-x64": {
+      "name": "corte-skia-darwin-x64",
+      "version": "0.0.0",
+    },
+    "packages/natives/skia-linux-arm64-gnu": {
+      "name": "corte-skia-linux-arm64-gnu",
+      "version": "0.0.0",
+    },
+    "packages/natives/skia-linux-x64-gnu": {
+      "name": "corte-skia-linux-x64-gnu",
+      "version": "0.0.0",
+    },
+    "packages/natives/skia-win32-arm64-msvc": {
+      "name": "corte-skia-win32-arm64-msvc",
+      "version": "0.0.0",
+    },
+    "packages/natives/skia-win32-x64-msvc": {
+      "name": "corte-skia-win32-x64-msvc",
+      "version": "0.0.0",
+    },
+    "packages/natives/space-darwin-arm64": {
+      "name": "corte-space-darwin-arm64",
+      "version": "0.0.0",
+    },
+    "packages/natives/space-darwin-x64": {
+      "name": "corte-space-darwin-x64",
+      "version": "0.0.0",
+    },
+    "packages/natives/space-linux-arm64-gnu": {
+      "name": "corte-space-linux-arm64-gnu",
+      "version": "0.0.0",
+    },
+    "packages/natives/space-linux-x64-gnu": {
+      "name": "corte-space-linux-x64-gnu",
+      "version": "0.0.0",
+    },
+    "packages/natives/space-win32-arm64-msvc": {
+      "name": "corte-space-win32-arm64-msvc",
+      "version": "0.0.0",
+    },
+    "packages/natives/space-win32-x64-msvc": {
+      "name": "corte-space-win32-x64-msvc",
+      "version": "0.0.0",
+    },
     "packages/skia": {
       "name": "@corte/skia",
       "version": "0.0.0",
       "dependencies": {
         "@corte/core": "workspace:*",
-        "corte-skia-darwin-arm64": "workspace:*",
         "effect": "4.2.0",
       },
-    },
-    "packages/skia-darwin-arm64": {
-      "name": "corte-skia-darwin-arm64",
-      "version": "0.0.0",
-    },
-    "packages/space-darwin-arm64": {
-      "name": "corte-space-darwin-arm64",
-      "version": "0.0.0",
+      "optionalDependencies": {
+        "corte-skia-darwin-arm64": "workspace:*",
+        "corte-skia-darwin-x64": "workspace:*",
+        "corte-skia-linux-arm64-gnu": "workspace:*",
+        "corte-skia-linux-x64-gnu": "workspace:*",
+        "corte-skia-win32-arm64-msvc": "workspace:*",
+        "corte-skia-win32-x64-msvc": "workspace:*",
+      },
     },
   },
   "packages": {
@@ -527,9 +594,29 @@
 
     "corte": ["corte@workspace:packages/corte"],
 
-    "corte-skia-darwin-arm64": ["corte-skia-darwin-arm64@workspace:packages/skia-darwin-arm64"],
+    "corte-skia-darwin-arm64": ["corte-skia-darwin-arm64@workspace:packages/natives/skia-darwin-arm64"],
 
-    "corte-space-darwin-arm64": ["corte-space-darwin-arm64@workspace:packages/space-darwin-arm64"],
+    "corte-skia-darwin-x64": ["corte-skia-darwin-x64@workspace:packages/natives/skia-darwin-x64"],
+
+    "corte-skia-linux-arm64-gnu": ["corte-skia-linux-arm64-gnu@workspace:packages/natives/skia-linux-arm64-gnu"],
+
+    "corte-skia-linux-x64-gnu": ["corte-skia-linux-x64-gnu@workspace:packages/natives/skia-linux-x64-gnu"],
+
+    "corte-skia-win32-arm64-msvc": ["corte-skia-win32-arm64-msvc@workspace:packages/natives/skia-win32-arm64-msvc"],
+
+    "corte-skia-win32-x64-msvc": ["corte-skia-win32-x64-msvc@workspace:packages/natives/skia-win32-x64-msvc"],
+
+    "corte-space-darwin-arm64": ["corte-space-darwin-arm64@workspace:packages/natives/space-darwin-arm64"],
+
+    "corte-space-darwin-x64": ["corte-space-darwin-x64@workspace:packages/natives/space-darwin-x64"],
+
+    "corte-space-linux-arm64-gnu": ["corte-space-linux-arm64-gnu@workspace:packages/natives/space-linux-arm64-gnu"],
+
+    "corte-space-linux-x64-gnu": ["corte-space-linux-x64-gnu@workspace:packages/natives/space-linux-x64-gnu"],
+
+    "corte-space-win32-arm64-msvc": ["corte-space-win32-arm64-msvc@workspace:packages/natives/space-win32-arm64-msvc"],
+
+    "corte-space-win32-x64-msvc": ["corte-space-win32-x64-msvc@workspace:packages/natives/space-win32-x64-msvc"],
 
     "cross-spawn": ["cross-spawn@7.1.1", "", { "dependencies": { "path-key": "^3.1.0", "shebang-command": "^2.0.0", "which": "^2.0.1" } }, "sha512-5C1f5EJPk6MZcJQRmWrfv8T5Vo+9H/OIZTOJdrTAZlmQDeMdmZxMQD6IHJMkvmF253SajbDvJ8UHJy3xjj9tyA=="],
 

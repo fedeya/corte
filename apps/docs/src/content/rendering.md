@@ -110,7 +110,7 @@ Use MOV or WebM for overlays and lower thirds you'll place in an editor. MP4, MO
 
 ## Backends
 
-**Skia** (`skia-cpu`, macOS ARM64 for now) is what the CLI draws with where it's installed: it decodes images and video frames once instead of every frame, and draws several frames at once on worker threads, several times faster than resvg (Turbina renders in about half the time). **resvg** runs wherever resvg-js does, and the CLI draws with it where Skia has no build, or when asked with `--backend resvg`. Both draw the same scene IR, though not to the same pixel: a snapshot approved with one is checked with the same one. The backend a command chose is in its output.
+**Skia** (`skia-cpu`) is what the CLI draws with where it's installed: it decodes images and video frames once instead of every frame, and draws several frames at once on worker threads, several times faster than resvg (Turbina renders in about half the time). **resvg** runs wherever resvg-js does, and the CLI draws with it where Skia has no build, or when asked with `--backend resvg`. Both draw the same scene IR, though not to the same pixel: a snapshot approved with one is checked with the same one. The backend a command chose is in its output.
 
 ## From your own program
 

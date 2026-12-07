@@ -1,5 +1,4 @@
 import { expect, it } from "@effect/vitest"
-import { existsSync } from "node:fs"
 import { fileURLToPath } from "node:url"
 import { Effect, Option, Schema } from "effect"
 import { ChildProcess, ChildProcessSpawner } from "effect/process"
@@ -7,7 +6,7 @@ import { Assets, Composition } from "corte"
 import * as Layout from "../packages/core/src/render/layout.ts"
 import * as Svg from "../packages/core/src/render/svg.ts"
 import { assets, type Name, scenes } from "./offscreen.ts"
-import { services } from "./support.ts"
+import { services, skiaBuild } from "./support.ts"
 
 // resvg panics, and takes the whole process down, on a group it draws on pixels of its own whose
 // box lands wholly outside a region twice the frame's size around the pixels it joins. These frames
@@ -130,12 +129,7 @@ it.effect(
   60_000,
 )
 
-// The addon is built only on macOS ARM64 (bun run build:skia); elsewhere this check is skipped.
-const skiaBuild =
-  process.platform === "darwin" &&
-  process.arch === "arm64" &&
-  existsSync(fileURLToPath(new URL("../packages/skia-darwin-arm64/corte_skia.node", import.meta.url)))
-
+// Where the addon isn't built (bun run build:skia), this check is skipped.
 it.effect.skipIf(!skiaBuild)(
   "draws the same frames on Skia, which has no such limit",
   () =>

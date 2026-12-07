@@ -1,8 +1,6 @@
-# corte-space-darwin-arm64
+# corte-space-win32-x64-msvc
 
-The native renderer behind `corte`'s 3D (`Space`) and shaders (`Pixels.shader`) on macOS ARM64:
-it draws on the GPU through Metal. You don't install it yourself: `corte` lists it as an optional
-dependency.
+The native renderer behind `corte`'s 3D (`Space`) and shaders (`Pixels.shader`) on Windows on x64: it draws on the GPU with Direct3D 12 or Vulkan. You don't install it yourself: `corte` lists it as an optional dependency, and your package manager installs the one that fits the machine.
 
 ## Third-party code
 

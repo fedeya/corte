@@ -1,8 +1,12 @@
 {
   "name": "corte-space-darwin-arm64",
   "version": "0.0.0",
-  "description": "The GPU renderer behind corte's 3D, built for macOS ARM64. Installed by corte when it fits.",
+  "description": "The GPU renderer behind corte's 3D, built for macOS on Apple silicon. Installed by corte when it fits.",
   "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/fedeya/corte.git"
+  },
   "files": [
     "corte_space.node",
     "LICENSE",

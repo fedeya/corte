@@ -1,0 +1,27 @@
+{
+  "name": "corte-skia-linux-arm64-gnu",
+  "version": "0.0.0",
+  "description": "The Skia CPU rasterizer of corte, and its frame converter for the encoder, built for Linux on ARM64 with glibc 2.30 or later. Installed by corte when it fits.",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/fedeya/corte.git"
+  },
+  "files": [
+    "corte_skia.node",
+    "LICENSE",
+    "README.md"
+  ],
+  "os": [
+    "linux"
+  ],
+  "cpu": [
+    "arm64"
+  ],
+  "libc": [
+    "glibc"
+  ],
+  "exports": {
+    "./corte_skia.node": "./corte_skia.node"
+  }
+}

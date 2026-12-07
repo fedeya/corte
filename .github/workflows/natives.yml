@@ -1,0 +1,85 @@
+name: Natives
+
+# Builds corte's native addons for every platform in scripts/packages.ts, opens each where it runs,
+# and keeps the builds as artifacts named natives-<platform>. On pull requests that touch native
+# code; the release workflow calls it to build what it stages.
+on:
+  pull_request:
+    paths:
+      - packages/skia/native/**
+      - packages/space-native/**
+      - packages/natives/**
+      - packages/core/src/internal/native.ts
+      - scripts/natives.ts
+      - scripts/packages.ts
+      - .github/workflows/natives.yml
+  workflow_call:
+
+permissions:
+  contents: read
+
+jobs:
+  matrix:
+    runs-on: ubuntu-latest
+    outputs:
+      linux: ${{ steps.matrix.outputs.linux }}
+      hosted: ${{ steps.matrix.outputs.hosted }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: ./.github/actions/setup
+      - id: matrix
+        run: bun scripts/natives.ts matrix >> "$GITHUB_OUTPUT"
+
+  # macOS and Windows, on their own runners. darwin-x64 is cross-built on Apple silicon, so it is
+  # built and not opened.
+  hosted:
+    needs: matrix
+    name: ${{ matrix.key }}
+    runs-on: ${{ matrix.runner }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include: ${{ fromJSON(needs.matrix.outputs.hosted) }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: ./.github/actions/setup
+      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
+        with:
+          targets: ${{ matrix.target }}
+      - run: bun scripts/natives.ts build --platform ${{ matrix.key }}
+      - run: bun scripts/natives.ts smoke --platform ${{ matrix.key }}
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: natives-${{ matrix.key }}
+          path: packages/natives/*-${{ matrix.key }}/*.node
+          if-no-files-found: error
+
+  # Linux, in Ubuntu 20.04, so the builds run on glibc 2.30 and later rather than the runner's own.
+  # (Debian 11's security archive is gone since its LTS ended; Ubuntu 20.04's stays, with ESM.)
+  linux:
+    needs: matrix
+    name: ${{ matrix.key }}
+    runs-on: ${{ matrix.runner }}
+    container: ubuntu:20.04
+    strategy:
+      fail-fast: false
+      matrix:
+        include: ${{ fromJSON(needs.matrix.outputs.linux) }}
+    steps:
+      # Skia's text needs fontconfig; the FFmpeg bindings are generated with libclang; setup-bun
+      # unzips; rustup and the checkout need curl and git.
+      - run: |
+          apt-get update
+          DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
+            build-essential ca-certificates curl git pkg-config libfontconfig1-dev libclang-dev unzip
+          echo "LIBCLANG_PATH=$(find /usr/lib -maxdepth 1 -name 'llvm-*' | sort | tail -1)/lib" >> "$GITHUB_ENV"
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: ./.github/actions/setup
+      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
+      - run: bun scripts/natives.ts build --platform ${{ matrix.key }}
+      - run: bun scripts/natives.ts smoke --platform ${{ matrix.key }}
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: natives-${{ matrix.key }}
+          path: packages/natives/*-${{ matrix.key }}/*.node
+          if-no-files-found: error

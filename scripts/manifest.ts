@@ -1,5 +1,6 @@
 import { BunRuntime, BunServices } from "@effect/platform-bun"
 import { Console, Effect, FileSystem, Path, Schema } from "effect"
+import { natives } from "./packages.ts"
 
 // Writes packages/corte/dist/package.json: the manifest npm sees. The repo manifest points at the
 // sources and the internal @corte/* packages; the published one points at the bundle in dist/.
@@ -33,7 +34,7 @@ const program = Effect.gen(function* () {
   const corte = path.join(root, "packages/corte")
   const source = yield* Schema.decodeEffect(Source)(yield* fs.readFileString(path.join(corte, "package.json")))
   // The native packages corte lists by workspace range, published at their own versions.
-  const platforms = yield* Effect.forEach(["packages/skia-darwin-arm64", "packages/space-darwin-arm64"], (directory) =>
+  const platforms = yield* Effect.forEach(natives, ({ directory }) =>
     Effect.flatMap(
       fs.readFileString(path.join(root, directory, "package.json")),
       Schema.decodeUnknownEffect(Versioned),
