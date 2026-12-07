@@ -7,7 +7,7 @@ use std::collections::HashMap;
 
 use bevy_mikktspace::{Geometry, TangentSpace, generate_tangents};
 
-use crate::VERTEX_FLOATS;
+use crate::layout::VERTEX_FLOATS;
 
 /// Where a vertex's tangent starts among its floats.
 const TANGENT: usize = 20;
