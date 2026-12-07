@@ -94,7 +94,9 @@ const film = [
   "}).pipe(Composition.entry)",
 ].join("\n")
 
-describe.concurrent("corte find", () => {
+// The tests run at once, each in its own folder and process, and on CI's four cores they wait on
+// each other: a minute each, not the default 5 s.
+describe.concurrent("corte find", { timeout: 60_000 }, () => {
   it.live(
     "finds when a recording changes at its frames' own times, and where a film draws the change",
     () =>

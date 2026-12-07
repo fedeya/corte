@@ -15,7 +15,9 @@ import { services, skiaBuild } from "./support.ts"
 const cli = fileURLToPath(new URL("../packages/cli/src/cli.ts", import.meta.url))
 const png = fileURLToPath(new URL("../packages/core/src/internal/png.ts", import.meta.url))
 
-describe.concurrent("answers", () => {
+// Each describe's tests run at once, each in its own folder and process, and on CI's four cores they
+// wait on each other: a minute each, not the default 5 s.
+describe.concurrent("answers", { timeout: 60_000 }, () => {
   it("names every error by its tag, and carries what to do next", () => {
     expect(
       problemOf(new Generate.GenerateError({ message: "OpenAI needs an API key", next: "export OPENAI_API_KEY=…" })),
@@ -83,7 +85,7 @@ describe.concurrent("answers", () => {
   )
 })
 
-describe.concurrent("sheets", () => {
+describe.concurrent("sheets", { timeout: 60_000 }, () => {
   const tile = (label: string, transparent: boolean): Sheet.Tile => ({
     label,
     width: 60,
@@ -110,7 +112,7 @@ describe.concurrent("sheets", () => {
   })
 })
 
-describe.concurrent("plans", () => {
+describe.concurrent("plans", { timeout: 60_000 }, () => {
   it.effect("reads a plan's pictures from the film's folder, its takes to choose from, and its defaults", () =>
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem
@@ -193,7 +195,7 @@ const painter = Effect.fnUntraced(function* (folder: string) {
   return file
 })
 
-describe.concurrent("the CLI answers in JSON", () => {
+describe.concurrent("the CLI answers in JSON", { timeout: 60_000 }, () => {
   it.effect(
     "generate image: makes, keeps, takes, a dry run, and a plan",
     () =>
