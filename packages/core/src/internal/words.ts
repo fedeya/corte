@@ -8,6 +8,13 @@ import * as Effect from "effect/Effect"
 /** How a language says a whole number written in digits. */
 export type Speller = (digits: string) => string
 
+/** A Chinese module of n2words, spelling with the common numerals. */
+const spokenChinese = ({
+  toCardinal,
+}: {
+  readonly toCardinal: (value: bigint, options: { readonly formal: boolean }) => string
+}) => ({ toCardinal: (value: bigint) => toCardinal(value, { formal: false }) })
+
 /** n2words's modules, by the tag each spells: a language, or a language in a region. */
 const languages = new Map<string, () => Promise<{ readonly toCardinal: (value: bigint) => string }>>([
   ["am-ET", () => import("n2words/am-ET")],
@@ -127,21 +134,36 @@ const languages = new Map<string, () => Promise<{ readonly toCardinal: (value: b
   ["vi-VN", () => import("n2words/vi-VN")],
   ["yo", () => import("n2words/yo")],
   ["yo-NG", () => import("n2words/yo-NG")],
-  ["zh-Hans-CN", () => import("n2words/zh-Hans-CN")],
-  ["zh-Hant-TW", () => import("n2words/zh-Hant-TW")],
+  // Chinese defaults to the formal numerals of cheques, 壹佰; speech and transcripts write 一百.
+  ["zh-Hans-CN", () => import("n2words/zh-Hans-CN").then(spokenChinese)],
+  ["zh-Hant-TW", () => import("n2words/zh-Hant-TW").then(spokenChinese)],
 ])
 const byTag = new Map([...languages].map(([tag, load]) => [tag.toLowerCase(), load]))
 
+/** Each tag a language tag may be found by, the most precise first: `zh-TW` as `zh-Hant-TW`. */
+const tagsOf = (language: string): ReadonlyArray<string> => {
+  const written = language.replaceAll("_", "-")
+  try {
+    // The script and region a language is written with when the tag leaves them out.
+    const { language: code, script, region } = new Intl.Locale(written).maximize()
+    return [written, [code, script, region], [code, region], [code, script], [code]].map((parts) =>
+      typeof parts === "string" ? parts : parts.filter((part) => part !== undefined).join("-"),
+    )
+  } catch {
+    // Not a language tag at all.
+    return []
+  }
+}
+
 /**
- * How a line's language says numbers: by its whole tag, `pt-BR`; else by its language alone, `de`,
- * or the first region n2words has of it, `pt` as `pt-BR`. A line without one is English; none for
- * a language n2words doesn't spell.
+ * How a line's language says numbers: by its whole tag, `pt-BR`; else by the script and region its
+ * language is written with, `zh-TW` as `zh-Hant-TW` and `pt` as `pt-BR`; else by its language alone.
+ * A line without one is English; none for a language n2words doesn't spell.
  */
 export const speller = (language: string | undefined): Effect.Effect<Speller | undefined> => {
-  const tag = (language ?? "en").toLowerCase().replaceAll("_", "-")
-  const primary = tag.split("-")[0] ?? tag
-  const load =
-    byTag.get(tag) ?? byTag.get(primary) ?? [...byTag].find(([other]) => other.startsWith(`${primary}-`))?.[1]
+  const load = tagsOf(language ?? "en")
+    .map((tag) => byTag.get(tag.toLowerCase()))
+    .find((found) => found !== undefined)
   if (load === undefined) return Effect.undefined
   return Effect.map(
     Effect.promise(load),
@@ -168,18 +190,28 @@ const spell = (digits: string, speller: Speller | undefined) => {
   }
 }
 
+// Scripts written without spaces between words. Where a word ends there is a matter of a dictionary,
+// and spelling a number out puts spaces round it on one side only, so each of their letters is a
+// word of its own on both: what's compared is the share of characters heard, as a transcript of
+// Chinese, Japanese or Thai is scored.
+const unspaced = /[\p{sc=Han}\p{sc=Hiragana}\p{sc=Katakana}\p{sc=Thai}\p{sc=Lao}\p{sc=Khmer}\p{sc=Myanmar}]/gu
+
 /**
  * Text as plain lowercase words: numbers spelled out by `speller`, or left as a number that
- * stands for a word or more without one, then accents, punctuation and "and" dropped. With
- * `language` Spanish, "un" and "una" are "uno", as a number spells it.
+ * stands for a word or more without one, then accents, punctuation and "and" dropped, and each
+ * letter of a script written without spaces a word of its own. With `language` Spanish, "un" and
+ * "una" are "uno", as a number spells it.
  */
 export const plain = (text: string, speller: Speller | undefined, language?: string): ReadonlyArray<string> => {
   const words = text
+    // Full-width digits and letters, as Chinese and Japanese type them, as their plain forms.
+    .normalize("NFKC")
     .replaceAll(/(?<=\d)[,.](?=\d{3}\b)/g, "")
     .replaceAll(/\d+/g, (digits) => ` ${spell(digits, speller)} `)
     .toLowerCase()
     .normalize("NFD")
     .replaceAll(/\p{M}/gu, "")
+    .replaceAll(unspaced, (letter) => ` ${letter} `)
     .replaceAll(/[^\p{L}\p{N}'#\s]+/gu, " ")
     .replaceAll("'", "")
     .split(/\s+/)

@@ -197,6 +197,14 @@ it.effect("reads numbers as the line's language says them", () =>
     expect(yield* understood("500", "2", "fr")).toBe(0)
     expect(yield* understood("Il a 500 vaches", "Il a deux vaches", "fr")).toBe(0.6)
     expect(yield* understood("Il a 500 vaches", "Il a 0500 vaches", "fr")).toBe(1)
+    // Languages written without spaces are compared a character at a time, numbers in their common numerals.
+    expect(yield* understood("有一百头牛", "有100头牛", "zh")).toBe(1)
+    expect(yield* understood("有100头牛", "有一百头牛", "zh-CN")).toBe(1)
+    expect(yield* understood("我有一百頭牛", "我有100頭牛", "zh-TW")).toBe(1)
+    expect(yield* understood("牛が百頭いる", "牛が１００頭いる", "ja")).toBe(1)
+    expect(yield* understood("ฉันมีวัวห้าร้อยตัว", "ฉันมีวัว 500 ตัว", "th")).toBe(1)
+    expect(yield* understood("有一百头牛", "有200头牛", "zh")).toBe(0.8)
+    expect(yield* understood("有一百头牛", "没有马", "zh")).toBeLessThan(0.5)
     // A language n2words doesn't spell takes a number for any words, but not for another number.
     expect(yield* understood("Mu 500 inek", "Mu beş yüz inek", "zz")).toBeGreaterThanOrEqual(0.75)
     expect(yield* understood("500", "2", "zz")).toBe(0)
