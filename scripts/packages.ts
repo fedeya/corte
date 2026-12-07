@@ -110,7 +110,7 @@ export const platforms: ReadonlyArray<Platform> = [
     cpu: "x64",
     libc: "glibc",
     target: "x86_64-unknown-linux-gnu",
-    runner: "ubuntu-24.04",
+    runner: "ubuntu-26.04",
     label: "Linux on x64 with glibc 2.30 or later",
   },
   {
@@ -119,7 +119,7 @@ export const platforms: ReadonlyArray<Platform> = [
     cpu: "arm64",
     libc: "glibc",
     target: "aarch64-unknown-linux-gnu",
-    runner: "ubuntu-24.04-arm",
+    runner: "ubuntu-26.04-arm",
     label: "Linux on ARM64 with glibc 2.30 or later",
   },
   {
