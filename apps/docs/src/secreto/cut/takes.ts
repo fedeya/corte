@@ -848,7 +848,9 @@ const show = (d: Director, hands: Bench, sound: CutSound["Service"], from: Take)
 const holdPage = Effect.acquireRelease(
   Effect.sync(() => {
     const hold = (event: Event) => event.preventDefault()
+    // Not on the cut's own buttons: Space presses them there, and scrolls nothing.
     const keys = (event: KeyboardEvent) => {
+      if (isElement(event.target) && event.target.closest(`.${styles.cut} button`) !== null) return
       if ([" ", "ArrowDown", "ArrowUp", "PageDown", "PageUp", "Home", "End"].includes(event.key)) event.preventDefault()
     }
     // Buttons outside the cut do nothing while it runs: links the Router holds shut.

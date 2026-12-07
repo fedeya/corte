@@ -158,7 +158,7 @@ export const CutMessage = UiSchema.TaggedEnum({
   // ——— what the reader does ———
   ClickedSlate: {},
   TappedClip: { clip: Clip },
-  PressedClip: { clip: Clip, key: Schema.Literals(["Enter", "ArrowLeft", "ArrowRight"]) },
+  PressedClip: { clip: Clip, key: Schema.Literals(["ArrowLeft", "ArrowRight"]) },
   GrabbedClip: { clip: Clip, x: Schema.Finite },
   DraggedClip: { x: Schema.Finite },
   DroppedClip: {},

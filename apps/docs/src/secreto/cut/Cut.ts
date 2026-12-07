@@ -181,22 +181,17 @@ export const CutNoDeps = Html.component({
       $.model.slate === null || !$.model.slate.click || $.model.slate.rolling
         ? $.model
         : $.evolve({ rolled: (rolled) => rolled + 1, slate: { ...$.model.slate, rolling: true } }),
-    // A tap, or Enter: pick the clip, put it back, or swap it with the one picked.
+    // A tap, a click or Enter: pick the clip, put it back, or swap it with the one picked.
     TappedClip: ($, { clip }) => {
       const { model, cues } = tap($.model, clip)
       return cues.length === 0 ? $.evolve(model) : $.evolve(model).run(CueCut.make({ cues }))
     },
+    // An arrow: the clip one place along.
     PressedClip: ($, { clip, key }) => {
       const table = $.model.table
       if (table === null || table.solved) return $.model
-      const { model, cues } =
-        key === "Enter"
-          ? tap($.model, clip)
-          : reorder(
-              $.model,
-              { ...table, picked: null },
-              moved(table.order, clip, table.order.indexOf(clip) + (key === "ArrowLeft" ? -1 : 1)),
-            )
+      const to = table.order.indexOf(clip) + (key === "ArrowLeft" ? -1 : 1)
+      const { model, cues } = reorder($.model, { ...table, picked: null }, moved(table.order, clip, to))
       return cues.length === 0 ? $.evolve(model) : $.evolve(model).run(CueCut.make({ cues }))
     },
     GrabbedClip: ($, { clip, x }) => {
@@ -453,6 +448,7 @@ const TableView = (h: Html.H<CutMessage>, table: Table, texts: typeof Model.Type
                 .attrs({
                   type: "button",
                   "aria-label": `${labels[clip]}: Enter to pick or swap, arrows to move`,
+                  "aria-pressed": table.picked === clip ? "true" : "false",
                   style:
                     drag !== null
                       ? `transform:translate(${drag.dx}px,-12px) rotate(${Math.max(-4, Math.min(4, drag.dx / 40))}deg)`
@@ -467,15 +463,14 @@ const TableView = (h: Html.H<CutMessage>, table: Table, texts: typeof Model.Type
                 .on("pointermove", ({ x }) => CutMessage.DraggedClip({ x }))
                 .on("pointerup", () => CutMessage.DroppedClip())
                 .on("pointercancel", () => CutMessage.LostClip())
+                // A click no pointer made: Enter, Space, or assistive technology pressing the
+                // button. A pointer's tap is the press above, so it isn't taken twice.
+                .on("click", ({ pointerType }) => (pointerType === "" ? CutMessage.TappedClip({ clip }) : undefined))
                 // Only the keys it answers: Tab still moves along the clips.
                 .on(
                   "keydown",
                   ({ key }) =>
-                    key === "Enter" || key === " "
-                      ? CutMessage.PressedClip({ clip, key: "Enter" })
-                      : key === "ArrowLeft" || key === "ArrowRight"
-                        ? CutMessage.PressedClip({ clip, key })
-                        : undefined,
+                    key === "ArrowLeft" || key === "ArrowRight" ? CutMessage.PressedClip({ clip, key }) : undefined,
                   { preventDefault: true },
                 )
                 .children(
