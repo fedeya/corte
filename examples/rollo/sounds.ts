@@ -106,7 +106,7 @@ export const foley = {
   slideDown: file("slide-down"),
   bell: file("bell"),
   sparkle: file("sparkle"),
-  /** The other face: low strings and brass on a cluster, the timpani under. */
+  /** The other face: the organ on a cluster, a tam-tam and the bass drum, in the hall. */
   stab: file("stab"),
   /** Clac's laugh, on the bassoon: a snicker, a chuckle, and the whole thing, lower each time. */
   chuckle1: file("chuckle-1"),
@@ -114,7 +114,7 @@ export const foley = {
   chuckle3: file("chuckle-3"),
   shout: file("shout"),
   opera: file("opera"),
-  /** Shave and a haircut… two bits. */
-  twoBits: file("two-bits"),
+  /** The sign-off: Clac's motif on a music box, a hair flat, slowing. */
+  musicBox: file("music-box"),
 }
 export const foleyAssets = Object.values(foley)

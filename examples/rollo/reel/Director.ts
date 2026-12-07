@@ -9,7 +9,7 @@ import {
   cues,
   type Cue,
   during,
-  Flat,
+  IdleEyes,
   linear,
   ramp,
   Shadow,
@@ -51,10 +51,23 @@ const lines: ReadonlyArray<Line> = [
 ]
 const lineEnd = (index: number) => (lines[index]?.at ?? 0) + (lines[index]?.text.length ?? 0) / 16
 
-/** The stage as the typewriter has built it by `t`, and the two of them on it. */
-const Built = (h: Video.H, f: Format, at: Staging, t: number, frame: number, clac: "idle" | "wave") => {
+/**
+ * The stage as the typewriter has built it by `t`, and the two of them on it. With `look`, Clac's
+ * eyes move: 0 at us, 1 at the typewriter beside it (as the drawing has them).
+ */
+const Built = (h: Video.H, f: Format, at: Staging, t: number, frame: number, clac: "idle" | "wave", look?: number) => {
   const { machine } = at
   const bob = Math.abs(Math.sin(Math.PI * t * 2))
+  const idle = (stands: Staging["clac"]) => {
+    const tall = 560 * stands.size
+    const squash = 1 - 0.02 * bob
+    return look === undefined
+      ? Crowned(h, "clac-idle", stands.x, stands.ground, tall, squash)
+      : h.group
+          .geometry({ at: { x: stands.x, y: stands.ground } })
+          .style({ transform: { origin: { x: 0, y: 0 }, scaleY: squash, scaleX: 2 - squash } })
+          .children(Crowned(h, "clac-idle", 0, 0, tall), ...IdleEyes(h, tall, look))
+  }
   // In from the right, rocking, and a hop where it stops.
   const roll = ramp(t, 0.4, 1.5)
   const x = machine.x + 700 * (1 - roll)
@@ -84,7 +97,7 @@ const Built = (h: Video.H, f: Format, at: Staging, t: number, frame: number, cla
               .style({ stroke: { color: "#141311", width: 6, cap: "round" } }),
           ),
         )
-      : Crowned(h, "clac-idle", stands.x, stands.ground, 560 * stands.size, 1 - 0.02 * bob),
+      : idle(stands),
     Shadow(h, f, x, 190 * machine.size, machine.ground + 4),
     h.group
       .geometry({ at: { x: 0, y: -hop } })
@@ -105,6 +118,15 @@ const Built = (h: Video.H, f: Format, at: Staging, t: number, frame: number, cla
   )
 }
 
+/**
+ * Between "It can't see a thing." and "I like that in a boss.", Clac smiles at us, sweet as ever;
+ * its eyes slide to the typewriter, stay on it a moment, and come back to us. The line is the
+ * wicked part, and it lands on an innocent face.
+ */
+const glanceAt = 13.5
+const backAt = 14.05
+const lookOf = (t: number) => ramp(t, glanceAt, glanceAt + 0.15) * (1 - ramp(t, backAt, backAt + 0.12))
+
 export const director = (f: Format) => {
   const at = stagingOf(f)
   const meet = per(f, { wide: ["Meet your new director."], tall: ["Meet your", "new director."] })
@@ -113,8 +135,6 @@ export const director = (f: Format) => {
     tall: ["It doesn't shout.", "It doesn't eat.", "It writes one", "TypeScript file."],
   })
   const blind = per(f, { wide: ["It can't see a thing."], tall: ["It can't", "see a thing."] })
-  /** The other face, close: its feet past the frame's foot, a little bigger when tall. */
-  const close = per(f, { wide: { x: 720, y: 1290, size: 1 }, tall: { x: 540, y: 2060, size: 1.25 } })
   const Director = Video.view({
     name: "Director",
     reads: { time: Video.Time },
@@ -135,19 +155,7 @@ export const director = (f: Format) => {
                   : t < 13
                     ? Card(h, f, blind, 78)
                     : t < 14.5
-                      ? Picture(h).children(
-                          Stage(h, f, false),
-                          h.group
-                            .geometry({ at: { x: close.x, y: close.y } })
-                            .style({
-                              transform: {
-                                origin: { x: 0, y: 0 },
-                                scale: (1 + 0.05 * linear(t, 13, 14.5)) * close.size,
-                              },
-                            })
-                            .children(Crowned(h, "clac-dark", 0, 0, 1091)),
-                          Flat(h, f, "#000000").style({ opacity: 0.38 }),
-                        )
+                      ? Built(h, f, at, t, now.frame, "idle", lookOf(t))
                       : Card(h, f, ["I like that", "in a boss."], 86, true)
       return Printed(h, f, now, Picture(h).children(scene, Dust(h, f, now.frame)))
     },
@@ -168,9 +176,8 @@ export const sounds: ReadonlyArray<Cue> = [
   { at: lineEnd(0), sound: foley.thud, gain: 0.7 },
   { at: lineEnd(1), sound: foley.slideUp, gain: 0.45 },
   { at: lineEnd(2), sound: foley.clap, gain: 0.7 },
-  { at: 13, sound: foley.stab, gain: 0.85 },
-  // The other face, and this time Clac lets it laugh.
-  { at: 13.35, sound: foley.chuckle2, gain: 0.85 },
+  // "I like that in a boss.": no dark sound, only a snicker under the line.
+  { at: 14.8, sound: foley.chuckle1, gain: 0.75 },
 ]
 
 export default director(wide).pipe(Composition.entry)

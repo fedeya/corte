@@ -234,9 +234,9 @@ export const sounds: ReadonlyArray<Cue> = [
   { at: goneAt, sound: Foley.pop(), gain: 0.8 },
   { at: goneAt + 0.02, sound: foley.slideDown, gain: 0.7 },
   { at: landAt, sound: foley.tock, gain: 0.5 },
-  { at: darkFrom, sound: foley.stab, gain: 0.8 },
-  { at: 10.5, sound: foley.stab, gain: 0.55 },
-  // "Was.": a snicker, close this time.
+  // Four frames of the other face: the dark sound's first time, the softest of its three.
+  { at: darkFrom, sound: foley.stab, gain: 0.6 },
+  // "Was.": no dark sound here, only a snicker, close.
   { at: 10.7, sound: foley.chuckle1, gain: 0.7 },
   { at: crowned, sound: foley.tock, gain: 1.4 },
 ]

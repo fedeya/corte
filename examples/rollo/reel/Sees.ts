@@ -68,8 +68,10 @@ const lines: ReadonlyArray<Line> = [
   { text: "no director.", at: 5.5 },
 ]
 const snapAt = 7.5
-/** When Clac has landed from the snap, and schemes. */
+/** When Clac has landed from the snap, and the other face slips out. */
 const schemeAt = snapAt + 0.6
+/** The typewriter's bell: Clac has the sweet face back on before anyone could look. */
+const caughtAt = schemeAt + 0.55
 
 /**
  * What Clac shows the machine, in the frame it holds: the stage after the cut, an empty floor and a
@@ -167,7 +169,10 @@ const Stage3 = (h: Video.H, f: Format, at: Staging, t: number, frame: number) =>
       ? Crowned(h, "clac-clap", overX, m.ground - 300 * Math.sin(((t - snapAt) / 0.6) * Math.PI), 410 * m.size)
       : showing
         ? Crowned(h, "clac-show", c.x, c.ground, 560 * c.size, 1 - 0.012 * bob)
-        : Crowned(h, "clac-scheme", c.x, c.ground, 560 * c.size, 1 - 0.015 * Math.abs(Math.sin(Math.PI * t * 4)))
+        : t < caughtAt
+          ? Crowned(h, "clac-scheme", c.x, c.ground, 560 * c.size, 1 - 0.015 * Math.abs(Math.sin(Math.PI * t * 4)))
+          : // The bell, and the sweet face is back on with a start: a squash that settles.
+            Crowned(h, "clac-idle", c.x, c.ground, 560 * c.size, 1 - 0.08 * Math.exp(-(t - caughtAt) * 9) - 0.02 * bob)
   const showingFrame = showing && !leaping ? [Evidence(h, c.x, c.ground, 560 * c.size, 1 - 0.012 * bob)] : []
   const machine = [
     Typewriter(h, m.x, m.ground, t, frame, lines, 420 * m.size),
@@ -185,8 +190,10 @@ const Stage3 = (h: Video.H, f: Format, at: Staging, t: number, frame: number) =>
     ...(behind ? [clac, ...showingFrame, ...machine] : [...machine, clac, ...showingFrame]),
     ...(hit > 0 ? Burst(h, overX, m.ground - 470 * m.size, -150, -30, hit, 1.4) : []),
     ...scraps,
-    // The house lights go down on it.
-    ...(t >= schemeAt ? [Flat(h, f, "#000000").style({ opacity: 0.32 * ramp(t, schemeAt, schemeAt + 0.4) })] : []),
+    // The house lights dip on it, and come back up with the bell.
+    ...(during(t, schemeAt, caughtAt)
+      ? [Flat(h, f, "#000000").style({ opacity: 0.3 * ramp(t, schemeAt, schemeAt + 0.3) })]
+      : []),
   )
 }
 
@@ -221,8 +228,9 @@ export const sounds: ReadonlyArray<Cue> = [
   { at: snapAt - 0.3, sound: foley.slideUp, gain: 0.6 },
   { at: snapAt, sound: foley.clap, gain: 1.0 },
   { at: snapAt + 0.02, sound: Foley.snip(), gain: 0.8 },
-  { at: schemeAt, sound: foley.chuckle2, gain: 0.9 },
-  { at: 12, sound: foley.stab, gain: 0.7 },
+  // The mask slips: a snicker, and the bell catches it. No dark sound: the band's other face plays.
+  { at: schemeAt, sound: foley.chuckle1, gain: 0.8 },
+  { at: caughtAt, sound: foley.bell, gain: 0.7 },
 ]
 
 export default sees(wide).pipe(Composition.entry)

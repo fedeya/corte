@@ -6,15 +6,12 @@ import { Card, cardFont, Crowned, cues, type Cue, during, Flat, Iris, linear, ra
 import { Curtains, Spotlight } from "../typewriter.ts"
 
 // Reel A, part 5: your turn. Clac, sweetly, hands you the command on a chalkboard. And if anything
-// in your film isn't needed… the iris closes on the other face, and Clac comes for the camera. The
-// mask slips before it even asks, two frames, and by now it hardly bothers.
-// THAT'S A CUT.
+// in your film isn't needed… the iris closes on the other face, the first time it is seen whole and
+// stays, and Clac comes for the camera. THAT'S A CUT.
 //
 //   bun run corte render examples/rollo/reel/Cut.ts --output examples/rollo/out/reel/5.mp4
 //   bun run corte render examples/rollo/reel/tall/Cut.ts --output examples/rollo/out/tall/5.mp4
 
-/** The two frames the mask slips, at the very start. */
-const slipAt = 24
 const darkAt = 9
 const lungeAt = 10.5
 const snapAt = 11
@@ -102,22 +99,13 @@ export const cut = (f: Format) => {
       const breathe = Math.sin(t * Math.PI * 2)
       const scene =
         t < 2
-          ? now.frame >= slipAt && now.frame < slipAt + 2
-            ? Picture(h).children(
-                Stage(h, f, false),
-                h.group
-                  .geometry({ at: { x, y: at.dark.y } })
-                  .style({ transform: { origin: { x: 0, y: 0 }, scale: 1.1 * at.dark.size } })
-                  .children(Crowned(h, "clac-dark", 0, 0, 1091)),
-                Flat(h, f, "#000000").style({ opacity: 0.4 }),
-              )
-            : Picture(h).children(
-                Stage(h, f, false),
-                h.group
-                  .geometry({ at: { x, y: at.sweet.y } })
-                  .style({ transform: { origin: { x: 0, y: 0 }, scale: at.sweet.size, rotation: 1.2 * breathe } })
-                  .children(Crowned(h, "clac-sweet2", 0, 0, 1000, 1 + 0.008 * breathe)),
-              )
+          ? Picture(h).children(
+              Stage(h, f, false),
+              h.group
+                .geometry({ at: { x, y: at.sweet.y } })
+                .style({ transform: { origin: { x: 0, y: 0 }, scale: at.sweet.size, rotation: 1.2 * breathe } })
+                .children(Crowned(h, "clac-sweet2", 0, 0, 1000, 1 + 0.008 * breathe)),
+            )
           : t < 4
             ? Card(h, f, turn, 82)
             : t < 7
@@ -184,15 +172,15 @@ export const cut = (f: Format) => {
 
 /** The film's sounds, each at its second: the page plays each as the scroll passes it. */
 export const sounds: ReadonlyArray<Cue> = [
-  { at: slipAt / 24, sound: foley.stab, gain: 0.35 },
   { at: 4.3, sound: foley.sparkle, gain: 0.5 },
-  { at: darkAt, sound: foley.stab, gain: 1 },
+  // The other face, whole: the dark sound's third time, the loudest, and the whole laugh.
+  { at: darkAt, sound: foley.stab, gain: 0.9 },
   { at: darkAt + 0.2, sound: foley.chuckle3, gain: 1 },
-  { at: lungeAt - 0.9, sound: foley.swell, gain: 0.8 },
-  { at: snapAt, sound: foley.clap, gain: 1.1 },
-  { at: snapAt, sound: foley.crash, gain: 0.9 },
-  // THAT'S A CUT: the band signs off.
-  { at: 12, sound: foley.twoBits, gain: 0.8 },
+  { at: lungeAt - 0.9, sound: foley.swell, gain: 0.6 },
+  { at: snapAt, sound: foley.clap, gain: 1.0 },
+  { at: snapAt, sound: foley.crash, gain: 0.7 },
+  // The bite, and the music box out of its ring, before THAT'S A CUT comes up.
+  { at: snapAt + 0.15, sound: foley.musicBox, gain: 1 },
 ]
 
 export default cut(wide).pipe(Composition.entry)

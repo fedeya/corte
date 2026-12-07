@@ -4,20 +4,21 @@ import type { Slow, Stretch } from "./cinema.ts"
 // second of one of its six films (reel.ts).
 
 /**
- * Where the band turns to its other face, under Clac's, in seconds of each film: a flash at first,
- * longer each time, till the mask is off.
+ * Where the band turns to its other face, under Clac's, in seconds of each film. It grows: four
+ * frames at the cut, then the mask slipping for half a second, and once, at the end, the whole face,
+ * which stays.
  */
 export const darks: ReadonlyArray<Stretch> = [
   { part: 1, from: 5, to: 5.17 },
-  { part: 2, from: 13, to: 16 },
-  { part: 3, from: 8.1, to: 9 },
+  { part: 3, from: 8.1, to: 8.65 },
   { part: 3, from: 12, to: 14 },
-  { part: 4, from: 18.2, to: 20 },
-  { part: 5, from: 1, to: 1.09 },
   { part: 5, from: 9, to: 11 },
 ]
-/** Where it stops dead: the last cut. */
-export const silences: ReadonlyArray<Stretch> = [{ part: 5, from: 11, to: 13 }]
+/**
+ * Where it stops dead: the last cut, and on to the end of the reel, so the band's sign-off on
+ * "THAT'S A CUT." plays alone; past the reel the band comes back, low.
+ */
+export const silences: ReadonlyArray<Stretch> = [{ part: 5, from: 11, to: 16 }]
 /** The last card, "THAT'S A CUT.", where the page asks the reader in. */
 export const end = { part: 5, from: 12.5 }
 /** The gags that pass in a few frames, which a quick scroll would skip: it slows down through them. */
@@ -28,14 +29,16 @@ export const slows: ReadonlyArray<Slow> = [
   { part: 1, from: 1.3, to: 3.2, by: 5 },
   // Clac's other face, four frames.
   { part: 1, from: 4.8, to: 5.4, by: 6 },
-  // The wave the machine can't see, and the dark close-up.
-  { part: 2, from: 13, to: 14.5, by: 2 },
+  // Clac's eyes slide to the typewriter and back.
+  { part: 2, from: 13.3, to: 14.4, by: 2.5 },
   // The leap and the snap.
   { part: 3, from: 7, to: 8.2, by: 4 },
-  // And Clac, rubbing its gloves.
-  { part: 3, from: 8.2, to: 9, by: 2 },
-  // Round to Clac's back, and the horror.
-  { part: 4, from: 5.5, to: 7.6, by: 2 },
+  // The mask slips, and the bell: it's back on.
+  { part: 3, from: 8.2, to: 8.9, by: 3 },
+  // Round to Clac's front again, the clap, and the jump for joy.
+  { part: 4, from: 6, to: 7.6, by: 2 },
+  // The glove takes the beret.
+  { part: 4, from: 17.6, to: 19.2, by: 3 },
   // The iris, the lunge, the snap.
   { part: 5, from: 9.5, to: 11.5, by: 4 },
 ]
