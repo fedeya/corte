@@ -13,6 +13,10 @@
     "video"
   ],
   "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/fedeya/corte.git"
+  },
   "bin": {
     "corte": "./src/cli.ts"
   },

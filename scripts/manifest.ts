@@ -1,5 +1,6 @@
 import { BunRuntime, BunServices } from "@effect/platform-bun"
 import { Console, Effect, FileSystem, Path, Schema } from "effect"
+import { corte as corteDirectory, platforms as platformDirectories } from "./packages.ts"
 
 // Writes packages/corte/dist/package.json: the manifest npm sees. The repo manifest points at the
 // sources and the internal @corte/* packages; the published one points at the bundle in dist/.
@@ -13,6 +14,7 @@ const Source = Schema.fromJsonString(
     type: Schema.Literal("module"),
     sideEffects: Schema.Boolean,
     keywords: Schema.Array(Schema.String),
+    repository: Schema.Struct({ type: Schema.Literal("git"), url: Schema.String }),
     engines: Dependencies,
     exports: Schema.Record(Schema.String, Schema.String),
     bin: Schema.Record(Schema.String, Schema.String),
@@ -30,10 +32,10 @@ const program = Effect.gen(function* () {
   const fs = yield* FileSystem.FileSystem
   const path = yield* Path.Path
   const root = path.resolve(import.meta.dirname, "..")
-  const corte = path.join(root, "packages/corte")
+  const corte = path.join(root, corteDirectory)
   const source = yield* Schema.decodeEffect(Source)(yield* fs.readFileString(path.join(corte, "package.json")))
   // The native packages corte lists by workspace range, published at their own versions.
-  const platforms = yield* Effect.forEach(["packages/skia-darwin-arm64", "packages/space-darwin-arm64"], (directory) =>
+  const platforms = yield* Effect.forEach(platformDirectories, (directory) =>
     Effect.flatMap(
       fs.readFileString(path.join(root, directory, "package.json")),
       Schema.decodeUnknownEffect(Versioned),
@@ -73,6 +75,8 @@ const program = Effect.gen(function* () {
     description: source.description,
     license: source.license,
     keywords: source.keywords,
+    // npm's trusted publishing checks that a release from CI comes from this repository.
+    repository: source.repository,
     type: source.type,
     sideEffects: source.sideEffects,
     engines: source.engines,
