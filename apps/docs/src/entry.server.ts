@@ -14,5 +14,6 @@ export const prerender = [
   SiteRoute.print(SiteRoute.Agents()),
   ...guides.map(({ slug }) => SiteRoute.print(SiteRoute.Guide({ params: { slug } }))),
   ...modules.map(({ slug }) => SiteRoute.print(SiteRoute.Reference({ params: { module: slug } }))),
+  SiteRoute.print(SiteRoute.Under()),
   "/404",
 ]

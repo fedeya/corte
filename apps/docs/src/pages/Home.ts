@@ -17,6 +17,7 @@ import { cards, darks, end, silences, slows } from "../rollo/marks.ts"
 import { parts } from "../rollo/reel.ts"
 import { told } from "../rollo/told.ts"
 import { SiteRoute } from "../routes.ts"
+import { HeroDoor } from "../secreto/HeroDoor.ts"
 import { install } from "../snippets.ts"
 import styles from "./Home.module.css"
 
@@ -347,6 +348,12 @@ export const Home = Html.component({
                       .children(Ticket(h, start), h.code.class(styles.install).children(...installSpans(h))),
                   ),
                 h.p.class(styles.heroHint).children("↓ Scroll to roll the cartoon"),
+                // Clac on the stage takes pokes while the lights are up.
+                index === 0
+                  ? h.div
+                      .class(styles.doorway)
+                      .children(HeroDoor(h, { key: "door", props: { still: cut ? "known" : "stage" } }))
+                  : null,
                 last
                   ? h.div
                       .class(atEnd ? `${styles.end} ${styles.on}` : styles.end)

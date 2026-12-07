@@ -1,0 +1,238 @@
+/* Where Clac stands on the hero's picture, as fractions of it: wide, and staged tall on a phone held
+   upright (Home's `upright`). His copies span the whole picture, placed so they lie on it. */
+.door {
+  --x0: 0.565;
+  --x1: 0.83;
+  --y0: 0.26;
+  --y1: 0.86;
+  --away: 30vw;
+  position: absolute;
+  left: calc(var(--x0) * 100%);
+  top: calc(var(--y0) * 100%);
+  width: calc((var(--x1) - var(--x0)) * 100%);
+  height: calc((var(--y1) - var(--y0)) * 100%);
+}
+@media (max-aspect-ratio: 7/8) {
+  .door {
+    --x0: 0.29;
+    --x1: 0.71;
+    --y0: 0.56;
+    --y1: 0.92;
+    --away: -38vw;
+  }
+}
+
+.clac {
+  position: absolute;
+  inset: 0;
+  cursor: pointer;
+  /* The stage says when he can be poked: while its lights are up. */
+  pointer-events: var(--poke, auto);
+  transform-origin: 50% 100%;
+  /* Its edges fade into the picture under it, so the shake shows no box around him. */
+  -webkit-mask-image: radial-gradient(ellipse 50% 50% at 50% 50%, #000 72%, transparent 100%);
+  mask-image: radial-gradient(ellipse 50% 50% at 50% 50%, #000 72%, transparent 100%);
+}
+
+/* The whole picture, placed so its part under the door lies over him. */
+.copy {
+  position: absolute;
+  left: calc(-100% * var(--x0) / (var(--x1) - var(--x0)));
+  top: calc(-100% * var(--y0) / (var(--y1) - var(--y0)));
+  width: calc(100% / (var(--x1) - var(--x0)));
+  height: calc(100% / (var(--y1) - var(--y0)));
+  background: center / cover no-repeat;
+  pointer-events: none;
+}
+.clac .copy {
+  opacity: 0;
+}
+.stage {
+  background-image: url("/rollo/hero/stage.jpg");
+}
+.known {
+  background-image: url("/rollo/hero/known.jpg");
+}
+@media (max-aspect-ratio: 7/8) {
+  .stage {
+    background-image: url("/rollo/hero/stage-tall.jpg");
+  }
+  .known {
+    background-image: url("/rollo/hero/known-tall.jpg");
+  }
+}
+
+/* A flinch, wider each poke. Every other one plays its twin, so a flinch like the one before plays again. */
+.flinch1 {
+  --shake: 5px;
+  --squash: 0.965;
+  --length: 310ms;
+}
+.flinch2 {
+  --shake: 8px;
+  --squash: 0.93;
+  --length: 380ms;
+}
+.flinch3 {
+  --shake: 11px;
+  --squash: 0.895;
+  --length: 450ms;
+}
+.flinch1,
+.flinch2,
+.flinch3 {
+  animation: flinch var(--length) ease-out;
+}
+.flinch1 .copy,
+.flinch2 .copy,
+.flinch3 .copy {
+  animation: shown var(--length) linear;
+}
+.flinch1.again,
+.flinch2.again,
+.flinch3.again {
+  animation-name: flinchAgain;
+}
+.flinch1.again .copy,
+.flinch2.again .copy,
+.flinch3.again .copy {
+  animation-name: shownAgain;
+}
+@keyframes flinch {
+  25% {
+    transform: translate(var(--shake), 0) scale(calc(2 - var(--squash)), var(--squash));
+  }
+  50% {
+    transform: translate(calc(-1 * var(--shake)), 0);
+  }
+  75% {
+    transform: translate(calc(0.5 * var(--shake)), 0);
+  }
+}
+@keyframes flinchAgain {
+  25% {
+    transform: translate(var(--shake), 0) scale(calc(2 - var(--squash)), var(--squash));
+  }
+  50% {
+    transform: translate(calc(-1 * var(--shake)), 0);
+  }
+  75% {
+    transform: translate(calc(0.5 * var(--shake)), 0);
+  }
+}
+@keyframes shown {
+  from,
+  to {
+    opacity: 1;
+  }
+}
+@keyframes shownAgain {
+  from,
+  to {
+    opacity: 1;
+  }
+}
+
+/* His other face, only over him: it fades out at the edges, so the words beside him stay. */
+.face {
+  opacity: 0;
+  --mask: radial-gradient(
+    ellipse calc((var(--x1) - var(--x0)) * 62%) calc((var(--y1) - var(--y0)) * 56%) at
+      calc((var(--x0) + var(--x1)) * 50%) calc((var(--y0) + var(--y1)) * 50%),
+    #000 70%,
+    transparent 100%
+  );
+  -webkit-mask-image: var(--mask);
+  mask-image: var(--mask);
+  animation: face 1100ms forwards;
+}
+@keyframes face {
+  8%,
+  30% {
+    opacity: 1;
+  }
+  40% {
+    opacity: 0;
+  }
+  48%,
+  62% {
+    opacity: 1;
+  }
+  to {
+    opacity: 0;
+  }
+}
+
+/* The house lights: dipping as his face flashes, and going all the way down as the page follows him. */
+.dark {
+  position: fixed;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  background: #0b0a09;
+  opacity: 0;
+  pointer-events: none;
+}
+.dip {
+  animation: dip 1300ms ease-in-out forwards;
+}
+@keyframes dip {
+  25%,
+  55% {
+    opacity: 0.62;
+  }
+  to {
+    opacity: 0;
+  }
+}
+.down {
+  animation: down 900ms ease-in forwards;
+}
+@keyframes down {
+  to {
+    opacity: 0.96;
+  }
+}
+
+/* The tiny Clac, out of the picture: from where he was poked (the view sets `left` and `top`), over
+   the page and off the screen. */
+.jumper {
+  --w: clamp(29px, 7.5vh, 68px);
+  --h: clamp(34px, 9vh, 80px);
+  position: fixed;
+  right: auto;
+  bottom: auto;
+  width: var(--w);
+  height: var(--h);
+  margin: calc(var(--h) / -2) 0 0 calc(var(--w) / -2);
+  padding: 0;
+  border: 0;
+  background: none;
+  overflow: visible;
+  pointer-events: none;
+  animation: jump 1100ms cubic-bezier(0.3, 0.1, 0.6, 1) forwards;
+}
+.jumper svg {
+  width: 100%;
+  height: 100%;
+}
+@keyframes jump {
+  20% {
+    transform: translate(calc(var(--away) * 0.2), -16vh) rotate(108deg) scale(0.93);
+  }
+  40% {
+    transform: translate(calc(var(--away) * 0.4), -24vh) rotate(216deg) scale(0.86);
+  }
+  60% {
+    transform: translate(calc(var(--away) * 0.6), -10vh) rotate(324deg) scale(0.79);
+  }
+  80% {
+    transform: translate(calc(var(--away) * 0.8), 40vh) rotate(432deg) scale(0.72);
+  }
+  to {
+    transform: translate(var(--away), 110vh) rotate(540deg) scale(0.65);
+  }
+}
