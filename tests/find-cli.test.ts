@@ -96,6 +96,30 @@ const film = [
 
 describe("corte find", () => {
   it.live(
+    "lists the shapes under a point of an SVG, alone",
+    () =>
+      Effect.gen(function* () {
+        const drawing = "examples/rollo/assets/keys/clac-show.svg"
+        const found = yield* corte(root, ["find", drawing, "--point", "2000,1200"])
+        expect(found.code).toBe(0)
+        expect(found.answer).toMatchObject({
+          ok: true,
+          width: 2594,
+          height: 2937,
+          point: { x: 2000, y: 1200 },
+          shapes: [
+            { shape: 2, kind: "path", hit: "fill", box: { left: 1689.1, top: 730.9, right: 2450.1, bottom: 1673.1 } },
+            { shape: 1, kind: "path", hit: "fill" },
+          ],
+        })
+        const mixed = yield* corte(root, ["find", drawing, "--point", "2000,1200", "--changes"])
+        expect(mixed.code).not.toBe(0)
+        expect(mixed.answer).toMatchObject({ ok: false, code: "point_alone_error" })
+      }).pipe(Effect.provide(services)),
+    60_000,
+  )
+
+  it.live(
     "finds when a recording changes at its frames' own times, and where a film draws the change",
     () =>
       Effect.gen(function* () {

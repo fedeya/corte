@@ -1009,6 +1009,10 @@ describe("the CLI answers in JSON", () => {
         const png = yield* fs.readFile(`${folder}/f.png`)
         const size = new DataView(png.buffer, png.byteOffset)
         expect([size.getUint32(16), size.getUint32(20)]).toEqual([76 * 7, 36 * 7])
+        // The frame's coordinates over the crop, a line every 10 of its pixels; the picture's size kept.
+        const gridded = yield* shot("9", "--focus", "Hand", "--grid")
+        expect(gridded.answer).toMatchObject({ width: 76 * 7, height: 36 * 7, grid: { step: 10 } })
+        expect(yield* shot("9", "--grid")).toMatchObject({ answer: { width: 320, height: 180, grid: { step: 50 } } })
         // Through a fade and an overlay, as a film composes them: each shot's view, and the badge over the second.
         const fade = yield* corte(root, ["inspect", "tests/fixtures/film.ts", "--at", "9", "--json"])
         expect(fade.answer).toMatchObject({ views: [{ view: "Red" }, { view: "Blue" }, { view: "Badge" }] })
