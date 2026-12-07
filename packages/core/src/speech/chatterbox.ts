@@ -112,7 +112,8 @@ const layers = 30
 const heads = 16
 const headSize = 64
 const penalty = 1.2
-// 25 tokens a second: 40 seconds, more than a part of a line runs.
+// 25 tokens a second: 40 seconds, more than twice what a part of a line runs. A part that reaches it
+// without stopping was not said whole, and is refused rather than cut.
 const longest = 1000
 // The recording it copies a voice from, at most: longer ones only cost time.
 const referenceSeconds = 10
@@ -156,6 +157,33 @@ const normalize = (text: string) => {
   const capital = spaced.charAt(0).toLocaleUpperCase() + spaced.slice(1)
   return /[.!?…。,;:]$/.test(capital) ? capital : `${capital}.`
 }
+
+// The most of a line it says at once: some 15 seconds, well inside the tokens it writes at most.
+const partLength = 250
+
+// Pieces packed, one after another, into parts of at most `limit` characters where they allow.
+const pack = (pieces: ReadonlyArray<string>, limit: number) => {
+  const packed: Array<string> = []
+  for (const piece of pieces) {
+    const last = packed.at(-1)
+    if (last !== undefined && last.length + piece.length + 1 <= limit) packed[packed.length - 1] = `${last} ${piece}`
+    else packed.push(piece)
+  }
+  return packed
+}
+
+/**
+ * A line in the parts Chatterbox says one at a time: its sentences, and a sentence too long for one
+ * part at its commas, then between its words, so no part runs past the tokens it writes at most.
+ */
+export const parts = (text: string): ReadonlyArray<string> =>
+  Model.chunks(normalize(text), partLength).flatMap((chunk) =>
+    chunk.length <= partLength
+      ? [chunk]
+      : pack(chunk.split(/(?<=[,;:])\s+/), partLength).flatMap((clause) =>
+          clause.length <= partLength ? [clause] : pack(clause.split(" "), partLength),
+        ),
+  )
 
 const failed = (message: string) => new SpeechError({ message })
 
@@ -295,7 +323,12 @@ const speak = Effect.fnUntraced(function* (directory: string, takes: ReadonlyArr
       }).pipe(Effect.flatMap((embedded) => output(embedded, "inputs_embeds")))
       length += 1
     }
-    const spoken = said.slice(1, said.at(-1) === stopSpeech ? -1 : undefined)
+    if (said.at(-1) !== stopSpeech) {
+      return yield* failed(
+        `Chatterbox didn't finish saying "${text}" in ${longest / 25} seconds, and a take cut short isn't kept: say it in shorter sentences`,
+      )
+    }
+    const spoken = said.slice(1, -1)
     const wave = yield* run(decoder, {
       speech_tokens: integers([...voice.tokens, ...spoken, silence, silence, silence]),
       speaker_embeddings: voice.embeddings,
@@ -311,8 +344,8 @@ const speak = Effect.fnUntraced(function* (directory: string, takes: ReadonlyArr
     Effect.fnUntraced(function* (take) {
       const voice = references.get(take.voice)
       if (voice === undefined) return yield* failed(`Chatterbox's voice ${take.voice} did not load`)
-      const parts = yield* Effect.forEach(Model.chunks(normalize(take.text), 250), (part) => say(part, take, voice))
-      return Model.wav(Model.join(parts, sampleRate, 0.2), sampleRate)
+      const said = yield* Effect.forEach(parts(take.text), (part) => say(part, take, voice))
+      return Model.wav(Model.join(said, sampleRate, 0.2), sampleRate)
     }),
   )
 })

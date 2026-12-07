@@ -199,6 +199,23 @@ it("acts corte's intensity as Chatterbox's exaggeration: flat, its own, and the 
   expect([undefined, 0, 0.5, 1, 1.5, 2].map(Chatterbox.exaggeration)).toEqual([0.5, 0.25, 0.375, 0.5, 1.25, 2])
 })
 
+it("says a long line in parts Chatterbox finishes: sentences, then clauses, then words", () => {
+  const sentences = Chatterbox.parts("the night falls.  The city sleeps")
+  expect(sentences).toEqual(["The night falls. The city sleeps."])
+  // One sentence of 8,700 characters, without a stop or a comma, said whole in parts of 250 at most.
+  const words = Array.from({ length: 1450 }, (_, index) => `word${index % 10}`).join(" ")
+  const unbroken = Chatterbox.parts(words)
+  expect(unbroken.every((part) => part.length <= 250)).toBe(true)
+  expect(unbroken.join(" ")).toBe(`W${words.slice(1)}.`)
+  // A long sentence breaks at its commas first.
+  const clause = Array.from({ length: 15 }, () => "one two three").join(" ")
+  expect(Chatterbox.parts(`${clause}, ${clause}, ${clause}`)).toEqual([
+    `O${clause.slice(1)},`,
+    `${clause},`,
+    `${clause}.`,
+  ])
+})
+
 it.effect("says a recorded voice's lines again when the recording changes", () =>
   withCache((directory) =>
     Effect.gen(function* () {
