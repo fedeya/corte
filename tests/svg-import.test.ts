@@ -504,6 +504,42 @@ describe("SVG images", () => {
     }).pipe(Effect.scoped, Effect.provide(services)),
   )
 
+  it.effect("sets the text of an SVG another embeds in the font its key names, and names those missing", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem
+      const path = yield* Path.Path
+      const directory = yield* fs.makeTempDirectoryScoped()
+      const words = (family: string) =>
+        `<svg xmlns="http://www.w3.org/2000/svg" width="320" height="60"><text x="10" y="50" font-size="40" font-family="${family}">iiiiiiii</text></svg>`
+      const embedding = (inner: string) =>
+        `<svg xmlns="http://www.w3.org/2000/svg" width="320" height="60"><image width="320" height="60" href="data:image/svg+xml;base64,${Buffer.from(inner).toString("base64")}"/></svg>`
+      const files = {
+        Alone: words("Heading"),
+        Embedded: embedding(words("Heading")),
+        Lost: embedding(words("Nowhere")),
+      }
+      const images = []
+      for (const [name, svg] of Object.entries(files)) {
+        const file = path.join(directory, `${name}.svg`)
+        yield* fs.writeFileString(file, svg)
+        images.push(Assets.image(name, file))
+      }
+      const loaded = yield* Assets.load(
+        { fonts: [Assets.font("Body", inter), Assets.font("Heading", mono.path)], images },
+        { fps: 30, width: 320 },
+      )
+      const drawing = (name: string) => {
+        const image = loaded.images.get(Scene.AssetId.make(name))
+        return image?.type === "image/svg+xml" ? image.drawing : undefined
+      }
+      const shapes = (name: string) => [...(drawing(name)?.content ?? "").matchAll(/\sd="([^"]*)"/g)].map(([, d]) => d)
+      // Set in Heading's face, as the same text in a file of its own, not in Body's, the default.
+      expect(shapes("Embedded")).toEqual(shapes("Alone"))
+      expect(shapes("Embedded").length).toBeGreaterThan(0)
+      expect(drawing("Lost")?.missingFonts).toEqual(["Nowhere"])
+    }).pipe(Effect.scoped, Effect.provide(services)),
+  )
+
   it.effect("draws an SVG whose pictures resvg leaves out unseen, and refuses one it can't decode", () =>
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem

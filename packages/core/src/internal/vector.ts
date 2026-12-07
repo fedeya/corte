@@ -328,17 +328,44 @@ export const svgText = (bytes: Uint8Array): string | undefined => {
 
 const deepest = 4
 
+// An href that embeds an SVG as data: the attribute's name, its quote and the SVG in base64.
+const embeddedSvg = /((?:[\w.-]+:)?href\s*=\s*)(["'])data:image\/svg\+xml;base64,\s*([^"']*)\2/g
+
+const decodedSvg = (encoded: string) => {
+  const bytes = Base64.decode(encoded.replaceAll(/\s/g, ""))
+  return Result.isSuccess(bytes) ? svgText(bytes.success) : undefined
+}
+
 // The SVGs an SVG embeds as data, decoded.
 const embeddedSvgs = (text: string): ReadonlyArray<string> =>
-  [
-    ...text
-      .replaceAll(/<!--[\s\S]*?-->/g, "")
-      .matchAll(/(?:[\w.-]+:)?href\s*=\s*["']data:image\/svg\+xml;base64,\s*([^"']*)["']/g),
-  ].flatMap(([, encoded = ""]) => {
-    const bytes = Base64.decode(encoded.replaceAll(/\s/g, ""))
-    const inner = Result.isSuccess(bytes) ? svgText(bytes.success) : undefined
+  [...text.replaceAll(/<!--[\s\S]*?-->/g, "").matchAll(embeddedSvg)].flatMap(([, , , encoded = ""]) => {
+    const inner = decodedSvg(encoded)
     return inner === undefined ? [] : [inner]
   })
+
+/** An SVG's text with its font families renamed, and the families it asks for that the film lacks. */
+interface Named {
+  readonly text: string
+  readonly missing: ReadonlySet<string>
+}
+
+/**
+ * `withFonts` for an SVG and the SVGs it embeds as data, at any depth: usvg sets an embedded SVG's
+ * text with the SVG around it, so its families are renamed in its data first.
+ */
+const withFontsDeep = (text: string, fonts: Fonts, depth: number): Named => {
+  const named = withFonts(text, fonts)
+  if (depth >= deepest) return named
+  const missing = new Set(named.missing)
+  const written = named.text.replaceAll(embeddedSvg, (whole, attribute: string, quote: string, encoded: string) => {
+    const inner = decodedSvg(encoded)
+    if (inner === undefined) return whole
+    const nested = withFontsDeep(inner, fonts, depth + 1)
+    for (const family of nested.missing) missing.add(family)
+    return `${attribute}${quote}data:image/svg+xml;base64,${Base64.encode(nested.text)}${quote}`
+  })
+  return { text: written, missing }
+}
 
 /**
  * Whether an SVG draws text, or one it embeds does, at any depth: usvg writes an embedded SVG back
@@ -385,7 +412,7 @@ const readAt = Effect.fnUntraced(function* (
   if (fonts.family === undefined && drawsText(usvg, source)) {
     return yield* problem("fontless", "it draws text")
   }
-  const named = withFonts(source, fonts)
+  const named = withFontsDeep(source, fonts, depth)
   for (const family of named.missing) found.missingFonts.add(family)
   const text = named.text
   // Its markup, without what is only text in it: comments and CDATA sections hold no element.
