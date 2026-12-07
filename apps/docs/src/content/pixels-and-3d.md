@@ -390,7 +390,7 @@ The sun sits in the sky where the `light` comes from.
 A product shot gets most of its look from the room round it: the softboxes that line a chrome edge, the window that falls soft across a matte bottle. A sky can be a picture of such a place, a panorama of all round, and light the world as the place was. Give the source its `panoramas`, by name: an HDR or an EXR file read with `Space.image`, as HDRI sites such as [Poly Haven](https://polyhaven.com/hdris) give them, or a `Space.Panorama` made in code. A world's sky of `kind: "panorama"` names one:
 
 ```ts
-import { Space, Video } from "corte"
+import { Space, Video } from "corte-video"
 
 const Showroom = Space.source("Showroom", {
   meshes: { bottle: Space.file(new URL("./bottle.glb", import.meta.url), { size: 2 }) },

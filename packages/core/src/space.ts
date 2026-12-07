@@ -1344,7 +1344,7 @@ const decodeImage = Effect.fnUntraced(function* (reference: ImageFile) {
  * ready, with an `InvalidPanoramaError`.
  *
  * ```ts
- * import { Space } from "corte"
+ * import { Space } from "corte-video"
  *
  * // A dark studio with one long softbox overhead, four times as bright as white.
  * const [width, height] = [256, 128]
@@ -1775,7 +1775,7 @@ const GradientSky = Schema.Struct({
  * Only a panorama a source has compiles: a world for a source without `panoramas` can't name one.
  *
  * ```ts
- * import { Space, Video } from "corte"
+ * import { Space, Video } from "corte-video"
  *
  * // A chrome ball in a studio, lit by the studio's own light, and shown in front of it, blurred,
  * // the studio turning round it ten degrees a second.
