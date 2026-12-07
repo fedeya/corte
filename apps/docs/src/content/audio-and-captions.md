@@ -385,6 +385,20 @@ export const cast = Narrator.toLayer(
 
 A take is kept by the id, the line's text, its speed and its intensity. corte can't see inside the engine, so change the id when it would say a line differently: another voice, another model, other settings.
 
+### ElevenLabs
+
+`ElevenLabs.voice` casts a voice with one of ElevenLabs' voices, by its id in your ElevenLabs voices. It acts an intensity, from steady at 0, through the voice's own at 1, to loose and stylized at 2, and keeps each take as `Speech.cached` does:
+
+```ts
+import { ElevenLabs, Speech } from "corte-video"
+
+class Villain extends Speech.Voice<Villain>()("film/Villain", { acts: ["intensity"] }) {}
+
+export const cast = Villain.toLayer(ElevenLabs.voice("your-voice-id", { model: "eleven_v3", language: "es" }))
+```
+
+A line that isn't kept yet is said with the key in `ELEVENLABS_API_KEY`; a film whose takes are all kept renders without one. `model` is `eleven_multilingual_v2` unless set; `eleven_v3` and `eleven_v4` act the most and read audio tags such as `[whispers]` in the text, which a line's `caption` can leave out. Its free plan is for non-commercial work that credits elevenlabs.io, and its use policy forbids copying a voice without consent.
+
 ### A voice that acts
 
 Some engines act a line: they can say it flat, or shout it. A voice whose lines ask for that says so in its class, with `acts: ["intensity"]`. Its lines then take an `intensity`, from 0, flat, through 1, the voice's own way, to 2, the most it gives, and only a cast that acts an intensity can play it. Cast it with one that can't and it doesn't compile: the error names what's missing, `"this cast cannot act": "intensity"`, at the line that casts it.

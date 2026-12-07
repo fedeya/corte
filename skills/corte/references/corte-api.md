@@ -514,6 +514,10 @@ const line = yield* Narrator.say("And the payoff.")         // { start, end }: a
   Without more, it's asked for its lines every layout: wrap it in `Speech.cached("service/model/voice", engine)`
   (an engine or an Effect that builds one) and its takes are kept in corte's cache by that id, the
   text, speed and intensity. Change the id when the engine would say a line differently.
+- **ElevenLabs**: `Villain.toLayer(ElevenLabs.voice("voice-id", { model: "eleven_v3", language: "es", intensity: 1.2 }))`,
+  acting an intensity (0 steady, 1 the voice's own, 2 loose and stylized) and keeping every take;
+  new lines need `ELEVENLABS_API_KEY`, kept ones don't. `eleven_v3`/`eleven_v4` read audio tags
+  such as `[whispers]` in the text: give the line a `caption` without them.
 - **A voice that acts** declares it: `Speech.Voice<Villain>()("film/Villain", { acts: ["intensity"] })`.
   Its lines take `intensity`, 0 flat, 1 the voice's own, 2 the most (a shout):
   `Villain.say("Every one of you will die.", { intensity: 2 })`. Only a cast that acts it plays

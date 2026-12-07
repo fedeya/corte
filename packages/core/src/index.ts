@@ -43,6 +43,14 @@ export * as Cut from "./cut.ts"
  */
 export * as Film from "./film.ts"
 /**
+ * ElevenLabs' voices, to cast a film's voice with as `Speech.model` casts a local one:
+ * `ElevenLabs.voice("voice-id", { model: "eleven_v3", language: "es" })`. It acts an intensity, and
+ * keeps each take in corte's cache, so a line is paid for once; new lines need `ELEVENLABS_API_KEY`.
+ *
+ * @category authoring
+ */
+export * as ElevenLabs from "./eleven-labs.ts"
+/**
  * A catalog of sound effects, as `GoogleFonts` is of fonts: `Foley.whoosh()`, `Foley.impact()`,
  * `Foley.kaching({ strikes: 1 })`, …, each made with `Sound.make` from corte's public API, so any of
  * them can be copied out and changed. Play one with `Sound.play`.

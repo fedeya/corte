@@ -229,7 +229,9 @@ rest (the music's license doesn't change).
 
 - corte's local voices (`Speech.model`: Supertonic, Kokoro, Kitten, and Chatterbox for lines that
   act) come first: free, offline, cached, and each line lasts as long as its take.
-- Cloud voices (ElevenLabs, OpenAI's speech models) cast a voice as a model does, with an engine
+- ElevenLabs has its own cast, `ElevenLabs.voice("voice-id", { model, language })`, which acts an
+  intensity and keeps its takes; it needs the user's `ELEVENLABS_API_KEY`, so ask before using it.
+- Other cloud voices (OpenAI's speech models and the like) cast a voice as a model does, with an engine
   of your own: `Narrator.toLayer({ language: "en", speak: (lines) => … })`, an Effect that gives
   one WAV for each line, in order, calling the service with `HttpClient`. Wrap it in
   `Speech.cached("service/model/voice", engine)` so each line is paid for once, not every render. Their lines are still
