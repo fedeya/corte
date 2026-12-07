@@ -15,6 +15,12 @@ const files: Record<Recording, string> = {
 /** Each recording's level, so they sit together. */
 const levels: Record<Recording, number> = { can: 1.6, chuckle: 0.7, band: 0.5 }
 
+/** A recording that didn't load or decode: the terminal plays on without it. */
+class RecordingMissing extends Schema.TaggedError<RecordingMissing>("docs/RecordingMissing")("RecordingMissing", {
+  recording: Recording,
+  cause: Schema.Defect(),
+}) {}
+
 /** A recording playing: its length, and how to slow it or fade it out. */
 export interface Playing {
   readonly seconds: number
@@ -59,7 +65,22 @@ export class UnderSound extends Context.Service<
       source.stop(t + attack + decay + 0.05)
     }
 
-    const open = Effect.acquireRelease(
+    /** Fetches and decodes a recording, given up if the terminal closes first. */
+    const load = (audio: AudioContext, buffers: Map<Recording, AudioBuffer>, recording: Recording) =>
+      Effect.tryPromise({
+        try: async (signal) => {
+          const response = await fetch(files[recording], { signal })
+          if (!response.ok) throw new Error(`${files[recording]}: ${response.status}`)
+          return audio.decodeAudioData(await response.arrayBuffer())
+        },
+        catch: (cause) => new RecordingMissing({ recording, cause }),
+      }).pipe(
+        Effect.map((buffer) => buffers.set(recording, buffer)),
+        // A recording that doesn't load stays silent: the terminal goes on without it.
+        Effect.ignore,
+      )
+
+    const opened = Effect.acquireRelease(
       Effect.sync(() => {
         if (typeof AudioContext === "undefined") return
         const audio = new AudioContext()
@@ -75,13 +96,6 @@ export class UnderSound extends Context.Service<
         for (let i = 0; i < data.length; i++) data[i] = Math.random() * 2 - 1
         const buffers = new Map<Recording, AudioBuffer>()
         on = { audio, out, noise, buffers }
-        for (const recording of Recording.literals) {
-          void fetch(files[recording])
-            .then((response) => (response.ok ? response.arrayBuffer() : undefined))
-            .then((bytes) => (bytes === undefined ? undefined : audio.decodeAudioData(bytes)))
-            .then((buffer) => buffer !== undefined && buffers.set(recording, buffer))
-            .catch(() => undefined)
-        }
         // The dark under the page: only a hum, low.
         const hum = audio.createOscillator()
         hum.frequency.value = 41
@@ -93,15 +107,29 @@ export class UnderSound extends Context.Service<
         const wake = () => void audio.resume().catch(() => undefined)
         window.addEventListener("pointerdown", wake, { capture: true })
         window.addEventListener("keydown", wake, { capture: true })
-        return () => {
-          window.removeEventListener("pointerdown", wake, { capture: true })
-          window.removeEventListener("keydown", wake, { capture: true })
-          on = undefined
-          void audio.close().catch(() => undefined)
+        return {
+          audio,
+          buffers,
+          close: () => {
+            window.removeEventListener("pointerdown", wake, { capture: true })
+            window.removeEventListener("keydown", wake, { capture: true })
+            on = undefined
+            void audio.close().catch(() => undefined)
+          },
         }
       }),
-      (close) => Effect.sync(() => close?.()),
-    ).pipe(Effect.asVoid)
+      (opened) => Effect.sync(() => opened?.close()),
+    )
+
+    // The recordings load in the terminal's scope: leaving it stops their downloads.
+    const open = Effect.gen(function* () {
+      const context = yield* opened
+      if (context === undefined) return
+      yield* Effect.forEach(Recording.literals, (recording) => load(context.audio, context.buffers, recording), {
+        concurrency: "unbounded",
+        discard: true,
+      }).pipe(Effect.forkScoped)
+    })
 
     const decoded = (recording: Recording, wait: number) =>
       Effect.gen(function* () {
