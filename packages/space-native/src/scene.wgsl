@@ -4,15 +4,20 @@
 @group(0) @binding(1) var sun_map: texture_depth_2d;
 @group(0) @binding(2) var shadow_sampler: sampler_comparison;
 
+// A lamp, as `LampUniform` in layout.rs lays it out.
 struct Light {
-  // xyz where it is; w 0 for a point, 1 for a spot.
-  position: vec4<f32>,
-  // xyz which way a spot points; w the cosine of its cone's edge.
-  direction: vec4<f32>,
-  // Its color times its intensity; w how far it reaches.
-  color: vec4<f32>,
-  // x the cosine inside which a spot is full; y its shadow map's layer, or -1.
-  extra: vec4<f32>,
+  // Where it is, and 1 for a spot, 0 for a point.
+  position: vec3<f32>,
+  spot: f32,
+  // Which way a spot points, and the cosine of its cone's edge.
+  direction: vec3<f32>,
+  cos_outer: f32,
+  // Its color times its intensity, and how far it reaches.
+  color: vec3<f32>,
+  range: f32,
+  // The cosine inside which a spot is full, and its shadow map's layer, or -1.
+  cos_inner: f32,
+  layer: f32,
 }
 
 @group(0) @binding(3) var<storage, read> lights: array<Light>;
@@ -78,9 +83,9 @@ const TAPS = array<vec2<f32>, 20>(
 // The share of the sun that reaches a point: four taps far apart first, which settle most
 // points, then the rest where they disagree, at the edge of a shadow.
 fn sunlit(world: vec3<f32>, normal: vec3<f32>, lambert: f32, pixel: vec2<f32>) -> f32 {
-  let texel = frame.shadow.x;
-  let radius = frame.shadow.y;
-  let size = frame.shadow.z;
+  let texel = frame.shadow_texel;
+  let radius = frame.shadow_radius;
+  let size = frame.shadow_size;
   let pushed = world + normal * texel * 1.5;
   let clip = frame.sun_view_proj * vec4<f32>(pushed, 1.0);
   let uv = vec2<f32>(clip.x * 0.5 + 0.5, 0.5 - clip.y * 0.5);
@@ -88,7 +93,7 @@ fn sunlit(world: vec3<f32>, normal: vec3<f32>, lambert: f32, pixel: vec2<f32>) -
     return 1.0;
   }
   let slope = min(4.0, sqrt(max(0.0, 1.0 - lambert * lambert)) / max(lambert, 0.05));
-  let bias = texel * (1.0 + min(radius, 6.0) * slope * 0.5) / frame.shadow.w;
+  let bias = texel * (1.0 + min(radius, 6.0) * slope * 0.5) / frame.shadow_depth;
   let reference = clip.z - bias;
   let angle = noise(pixel) * 6.2831853;
   let turn = mat2x2<f32>(cos(angle), sin(angle), -sin(angle), cos(angle));
@@ -211,10 +216,10 @@ fn shade(in: Lit, front: bool) -> Shaded {
   // texture does: green the roughness, blue the metalness, each where its flag says it's read.
   let finish = textureSample(finish_map, finish_sampler, in.uv);
   let reads = u32(in.finish + 0.5);
-  let roughness = clamp(in.material.x * select(1.0, finish.g, (reads & 1u) != 0u), 0.02, 1.0);
-  let metalness = in.material.y * select(1.0, finish.b, (reads & 2u) != 0u);
+  let roughness = clamp(in.material.x * select(1.0, finish.g, (reads & FINISH_ROUGHNESS) != 0u), 0.02, 1.0);
+  let metalness = in.material.y * select(1.0, finish.b, (reads & FINISH_METALNESS) != 0u);
   let bands = in.material.w;
-  let toward_eye = select(-frame.forward.xyz, normalize(frame.eye.xyz - in.world), frame.eye.w > 0.5);
+  let toward_eye = select(-frame.forward, normalize(frame.eye - in.world), frame.projection.z > 0.5);
   let diffuse = albedo * (1.0 - metalness);
   let f0 = mix(vec3<f32>(0.04), albedo, metalness);
   let glancing_eye = glancing(dot(normal, toward_eye));
@@ -228,59 +233,59 @@ fn shade(in: Lit, front: bool) -> Shaded {
   let coat_glancing = glancing(dot(surface, toward_eye));
   let coat_fresnel = coat * (0.04 + 0.96 * coat_glancing);
   let under = 1.0 - coat_fresnel;
-  let ambient = frame.toward.w;
-  let lambert = dot(normal, frame.toward.xyz);
-  let surface_lambert = dot(surface, frame.toward.xyz);
+  let ambient = frame.ambient;
+  let lambert = dot(normal, frame.toward);
+  let surface_lambert = dot(surface, frame.toward);
   // Shadows fall on the surface as it is: a map's tilt shades it, but doesn't move its shadows.
   var shadowed = 1.0;
-  if ((lambert > 0.0 || (coated && surface_lambert > 0.0)) && frame.sun.w > 0.5) {
+  if ((lambert > 0.0 || (coated && surface_lambert > 0.0)) && frame.sun_shadows > 0.5) {
     shadowed = sunlit(in.world, surface, surface_lambert, in.clip.xy);
   }
   let sunshine = banded(max(lambert, 0.0) * shadowed, bands);
   let coat_sunshine = banded(max(surface_lambert, 0.0) * shadowed, bands);
-  var light = ambient_light(normal) + (1.0 - ambient) * frame.sun.rgb * sunshine;
+  var light = ambient_light(normal) + (1.0 - ambient) * frame.sun * sunshine;
   var glint = vec3<f32>(0.0);
   var coat_glint = vec3<f32>(0.0);
-  let sun_glinting = frame.sun.rgb * (1.0 - ambient) * 3.14159265;
+  let sun_glinting = frame.sun * (1.0 - ambient) * 3.14159265;
   if (in.shiny > 0.5) {
-    var sun_glint = specular(normal, toward_eye, frame.toward.xyz, roughness, f0) * sunshine;
+    var sun_glint = specular(normal, toward_eye, frame.toward, roughness, f0) * sunshine;
     if (bands >= 1.0) {
       sun_glint = vec3<f32>(step(0.5, max(sun_glint.r, max(sun_glint.g, sun_glint.b))));
     }
     glint += sun_glint * sun_glinting;
   }
   if (coated) {
-    var sun_coat = specular(surface, toward_eye, frame.toward.xyz, coat_roughness, vec3<f32>(0.04)).r * coat_sunshine;
+    var sun_coat = specular(surface, toward_eye, frame.toward, coat_roughness, vec3<f32>(0.04)).r * coat_sunshine;
     if (bands >= 1.0) {
       sun_coat = step(0.5, sun_coat);
     }
     coat_glint += sun_coat * coat * sun_glinting;
   }
-  for (var index = 0u; index < u32(frame.counts.x); index++) {
+  for (var index = 0u; index < u32(frame.lights); index++) {
     let lamp = lights[index];
-    let apart = lamp.position.xyz - in.world;
+    let apart = lamp.position - in.world;
     let distance = length(apart);
     let l = apart / max(distance, 1e-5);
-    let reach = clamp(1.0 - distance / lamp.color.w, 0.0, 1.0);
+    let reach = clamp(1.0 - distance / lamp.range, 0.0, 1.0);
     var strength = reach * reach;
-    if (lamp.position.w > 0.5) {
-      strength *= smoothstep(lamp.direction.w, lamp.extra.x, dot(-l, lamp.direction.xyz));
+    if (lamp.spot > 0.5) {
+      strength *= smoothstep(lamp.cos_outer, lamp.cos_inner, dot(-l, lamp.direction));
     }
     let facing = max(dot(normal, l), 0.0);
     let coat_facing = select(0.0, max(dot(surface, l), 0.0), coated);
     if (strength <= 0.0 || (facing <= 0.0 && coat_facing <= 0.0)) {
       continue;
     }
-    if (lamp.extra.y >= 0.0) {
-      strength *= spotlit(i32(lamp.extra.y), in.world, surface, in.clip.xy);
+    if (lamp.layer >= 0.0) {
+      strength *= spotlit(i32(lamp.layer), in.world, surface, in.clip.xy);
     }
-    light += lamp.color.rgb * banded(facing * strength, bands);
-    let lit = facing * strength * lamp.color.rgb * 3.14159265;
+    light += lamp.color * banded(facing * strength, bands);
+    let lit = facing * strength * lamp.color * 3.14159265;
     if (in.shiny > 0.5) {
       glint += specular(normal, toward_eye, l, roughness, f0) * lit;
     }
     if (coated) {
-      let coat_lit = coat_facing * strength * lamp.color.rgb * 3.14159265;
+      let coat_lit = coat_facing * strength * lamp.color * 3.14159265;
       coat_glint += specular(surface, toward_eye, l, coat_roughness, vec3<f32>(0.04)).r * coat * coat_lit;
     }
   }
@@ -359,6 +364,6 @@ fn fs_clear(in: Lit, @builtin(front_facing) front: bool) -> @location(0) vec4<f3
   let opacity = clamp(in.color.a * texel.a + (1.0 - in.color.a) * shaded.fresnel, 0.0, 1.0);
   var color = (shaded.color - shaded.reflected) * opacity + shaded.reflected;
   let amount = mist(in.depth, in.world.y);
-  color = mix(color, frame.fog.rgb * opacity, amount);
+  color = mix(color, frame.fog * opacity, amount);
   return vec4<f32>(color, opacity);
 }

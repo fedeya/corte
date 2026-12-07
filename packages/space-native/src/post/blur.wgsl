@@ -4,7 +4,7 @@
 
 fn gather(position: vec2<f32>, step: vec2<i32>) -> vec4<f32> {
   let size = vec2<i32>(textureDimensions(source_map));
-  let radius = max(frame.bloom.z, 1.0);
+  let radius = max(frame.bloom_radius, 1.0);
   let reach = i32(ceil(radius * 2.0));
   var sum = vec3<f32>(0.0);
   var weight = 0.0;

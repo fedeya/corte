@@ -26,3 +26,6 @@ napi-build = "=2.7.0"
 [profile.release]
 lto = "thin"
 codegen-units = 4
+
+[dev-dependencies]
+ts-rs = "12"

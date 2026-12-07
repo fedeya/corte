@@ -14,12 +14,16 @@ pub(super) fn read_back(gpu: &Gpu, targets: &Targets, exposures: &[Exposure], sc
     let (width, height) = (targets.size.width, targets.size.height);
     let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor { label: Some("out") });
     {
+        // The curve and exposure the worlds ask for: a shutter's all ask for the same.
+        let (tone, exposure) = exposures.first().map_or((0.0, 0.0), |exposure| (exposure.world.tone, exposure.world.exposure));
         let uniform = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
             label: Some("straight"),
             contents: bytemuck::bytes_of(&FrameUniform {
-                size: [width as f32, height as f32, 1.0, 1.0],
-                // The curve and exposure the worlds ask for: a shutter's all ask for the same.
-                look: exposures.first().map_or([0.0; 4], |exposure| [exposure.world.tone, exposure.world.exposure, 0.0, 0.0]),
+                size: [width as f32, height as f32],
+                samples: 1.0,
+                weight: 1.0,
+                tone,
+                exposure,
                 ..bytemuck::Zeroable::zeroed()
             }),
             usage: wgpu::BufferUsages::UNIFORM,

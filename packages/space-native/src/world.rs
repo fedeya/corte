@@ -1,4 +1,7 @@
 //! What a frame says, in JSON: the camera, the sun and the lights, the sky, and the looks.
+//!
+//! TypeScript writes it to the types `typescript.rs` makes from these, and a setting this doesn't
+//! know fails the frame rather than being dropped.
 
 use serde::Deserialize;
 
@@ -6,6 +9,8 @@ pub(crate) type Vec3 = [f32; 3];
 pub(crate) type Matrix = [f32; 16];
 
 #[derive(Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[serde(deny_unknown_fields)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct World {
     pub(crate) antialias: bool,
@@ -36,6 +41,8 @@ pub(crate) struct World {
 }
 
 #[derive(Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[serde(deny_unknown_fields)]
 pub(crate) struct Light {
     pub(crate) toward: Vec3,
     pub(crate) ambient: f32,
@@ -45,6 +52,8 @@ pub(crate) struct Light {
 }
 
 #[derive(Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[serde(deny_unknown_fields)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct Shadow {
     pub(crate) view_proj: Matrix,
@@ -55,6 +64,8 @@ pub(crate) struct Shadow {
 }
 
 #[derive(Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[serde(deny_unknown_fields)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct Lamp {
     pub(crate) spot: bool,
@@ -68,6 +79,8 @@ pub(crate) struct Lamp {
 }
 
 #[derive(Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[serde(deny_unknown_fields)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct Sky {
     pub(crate) zenith: Vec3,
@@ -81,6 +94,8 @@ pub(crate) struct Sky {
 
 /// A sky from one of the stage's pictures.
 #[derive(Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[serde(deny_unknown_fields)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct PictureSky {
     /// Which of the stage's skies, in the order they were added.
@@ -98,6 +113,8 @@ pub(crate) struct PictureSky {
 }
 
 #[derive(Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[serde(deny_unknown_fields)]
 pub(crate) struct Fog {
     pub(crate) color: Vec3,
     pub(crate) near: f32,
@@ -107,12 +124,16 @@ pub(crate) struct Fog {
 }
 
 #[derive(Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[serde(deny_unknown_fields)]
 pub(crate) struct Occlusion {
     pub(crate) radius: f32,
     pub(crate) strength: f32,
 }
 
 #[derive(Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[serde(deny_unknown_fields)]
 pub(crate) struct Focus {
     pub(crate) distance: f32,
     /// In pixels of the picture: the blur of what's infinitely far, and the widest any gets.
@@ -121,6 +142,8 @@ pub(crate) struct Focus {
 }
 
 #[derive(Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[serde(deny_unknown_fields)]
 pub(crate) struct Bloom {
     pub(crate) strength: f32,
     pub(crate) threshold: f32,
@@ -129,6 +152,8 @@ pub(crate) struct Bloom {
 }
 
 #[derive(Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[serde(deny_unknown_fields)]
 pub(crate) struct Outline {
     pub(crate) color: Vec3,
     pub(crate) width: f32,
@@ -137,6 +162,8 @@ pub(crate) struct Outline {
 }
 
 #[derive(Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[serde(deny_unknown_fields)]
 pub(crate) struct Rays {
     pub(crate) strength: f32,
     pub(crate) decay: f32,

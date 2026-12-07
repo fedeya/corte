@@ -30,6 +30,8 @@ mod store;
 mod tangents;
 mod targets;
 mod text;
+#[cfg(test)]
+mod typescript;
 mod world;
 
 pub(crate) use frame::pass;

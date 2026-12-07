@@ -8,6 +8,7 @@ use napi::{Env, Task};
 use napi_derive::napi;
 
 use crate::frame::Exposure;
+use crate::layout::{INSTANCE_FLOATS, Instance};
 use crate::store::Stage;
 use crate::world::World;
 use crate::{failure, gpu, text};
@@ -17,7 +18,7 @@ pub struct Render {
     width: u32,
     height: u32,
     worlds: Vec<String>,
-    instances: Vec<Vec<f32>>,
+    instances: Vec<Vec<Instance>>,
     palettes: Vec<Vec<f32>>,
     textures: Vec<FrameTexture>,
     into: Uint8Array,
@@ -132,12 +133,20 @@ impl Renderer {
                 return Err(failure(format!("a {}×{} frame texture with {} bytes", texture.width, texture.height, texture.rgba.len())));
             }
         }
+        let instances = instances
+            .iter()
+            .map(|rows| {
+                bytemuck::try_cast_slice::<f32, Instance>(rows)
+                    .map(<[Instance]>::to_vec)
+                    .map_err(|_| failure(format!("instances come {INSTANCE_FLOATS} floats a thing; a world has {}", rows.len())))
+            })
+            .collect::<Result<Vec<_>>>()?;
         Ok(AsyncTask::new(Render {
             stage: Arc::clone(&self.stage),
             width,
             height,
             worlds,
-            instances: instances.iter().map(|rows| rows.to_vec()).collect(),
+            instances,
             palettes: palettes.iter().map(|rows| rows.to_vec()).collect(),
             textures,
             into,

@@ -6,7 +6,7 @@ use wgpu::util::DeviceExt;
 
 use crate::api::FrameTexture;
 use crate::gpu::{FRAME_SKY, Gpu, MSAA, gpu};
-use crate::layout::{CASTS_SHADOW, CLEAR, INSTANCE_FLOATS, INSTANCE_HEADER, MIRRORED};
+use crate::layout::{CASTS_SHADOW, CLEAR, INSTANCE_FLOATS, INSTANCE_HEADER, Instance, MIRRORED};
 use crate::store::{Holds, Mesh, Stage, material, upload_texture};
 use crate::targets::{Size, Targets};
 use crate::world::World;
@@ -29,7 +29,7 @@ mod uniform;
 /// One exposure: the world, its instances, and the joints of its skins.
 pub(crate) struct Exposure {
     pub(crate) world: World,
-    pub(crate) instances: Vec<f32>,
+    pub(crate) instances: Vec<Instance>,
     pub(crate) palette: Vec<f32>,
 }
 
@@ -44,18 +44,17 @@ pub(super) struct Batch {
 }
 
 /// Instances sorted into batches, or kept in order when `ordered`, and their rows as the GPU reads them.
-fn batches(instances: &[f32], keep: impl Fn(u32) -> bool, ordered: bool) -> (Vec<Batch>, Vec<f32>) {
-    let mut rows: Vec<&[f32]> = instances.chunks_exact(INSTANCE_FLOATS).filter(|row| keep(row[2] as u32)).collect();
+fn batches(instances: &[Instance], keep: impl Fn(u32) -> bool, ordered: bool) -> (Vec<Batch>, Vec<f32>) {
+    let mut rows: Vec<&Instance> = instances.iter().filter(|row| keep(row.flags as u32)).collect();
     if !ordered {
-        rows.sort_by(|a, b| {
-            (a[0], a[1], a[3], a[2] as u32 & MIRRORED).partial_cmp(&(b[0], b[1], b[3], b[2] as u32 & MIRRORED)).unwrap_or(std::cmp::Ordering::Equal)
-        });
+        let key = |row: &Instance| (row.mesh, row.texture, row.normal_map, row.flags as u32 & MIRRORED);
+        rows.sort_by(|a, b| key(a).partial_cmp(&key(b)).unwrap_or(std::cmp::Ordering::Equal));
     }
     let mut batches: Vec<Batch> = Vec::new();
     let mut data = Vec::with_capacity(rows.len() * (INSTANCE_FLOATS - INSTANCE_HEADER));
     for (index, row) in rows.iter().enumerate() {
-        let (mesh, texture, normal_map, mirrored) = (row[0] as usize, row[1] as i32, row[3] as i32, row[2] as u32 & MIRRORED != 0);
-        data.extend_from_slice(&row[INSTANCE_HEADER..]);
+        let (mesh, texture, normal_map, mirrored) = (row.mesh as usize, row.texture as i32, row.normal_map as i32, row.flags as u32 & MIRRORED != 0);
+        data.extend_from_slice(&bytemuck::cast_slice::<Instance, f32>(std::slice::from_ref(*row))[INSTANCE_HEADER..]);
         match batches.last_mut() {
             Some(last) if last.mesh == mesh && last.texture == texture && last.normal_map == normal_map && last.mirrored == mirrored => last.count += 1,
             _ => batches.push(Batch { mesh, texture, normal_map, mirrored, first: index as u32, count: 1 }),

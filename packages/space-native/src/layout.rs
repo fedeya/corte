@@ -1,66 +1,375 @@
-//! The data the GPU reads: a vertex, an instance row, and the frame's uniform and lamps.
+//! The data the GPU reads, laid out once: a vertex and an instance as TypeScript writes them, and
+//! the frame's uniform and its lamps as the shaders read them.
+//!
+//! Each struct here is the one source of its layout. `typescript.rs` writes TypeScript's from it
+//! (`packages/core/src/internal/generated/space-native.ts`), the vertex buffers' attributes are
+//! made from it, and the tests below check that the shaders' own structs and inputs have each
+//! field's name, offset and location.
+
+use std::mem::{offset_of, size_of};
 
 use crate::world::{Matrix, Vec3};
 
-/// Floats a vertex: position, normal, texture coordinates, color, a pad, joints, weights, and its
-/// tangent: the way its texture's `u` grows, and in `w` which side its `v` goes.
-pub(crate) const VERTEX_FLOATS: usize = 24;
-/// Floats an instance row: mesh, texture, flags, normal map, then what the GPU reads.
-pub(crate) const INSTANCE_FLOATS: usize = 40;
-pub(crate) const INSTANCE_HEADER: usize = 4;
+/// A field of a struct the GPU reads: its name, where it starts and how long it is, in bytes, and
+/// what its comment says.
+pub(crate) struct Field {
+    pub(crate) name: &'static str,
+    pub(crate) offset: usize,
+    pub(crate) size: usize,
+    #[cfg_attr(not(test), allow(dead_code))]
+    pub(crate) doc: &'static str,
+}
+
+impl Field {
+    /// Whether it only pads the struct to where the GPU reads the next field.
+    #[cfg(test)]
+    pub(crate) fn pads(&self) -> bool {
+        self.name.starts_with('_')
+    }
+}
+
+/// A struct the GPU reads, as C lays it out, with its fields listed in `FIELDS`. A field whose name
+/// starts with `_` only pads.
+macro_rules! laid_out {
+    ($(#[$meta:meta])* $vis:vis struct $name:ident { $($(#[doc = $doc:literal])* $field:ident: $ty:ty,)* }) => {
+        $(#[$meta])*
+        #[repr(C)]
+        #[derive(Clone, Copy, bytemuck::Pod, bytemuck::Zeroable)]
+        $vis struct $name {
+            $($(#[doc = $doc])* pub(crate) $field: $ty,)*
+        }
+
+        impl $name {
+            /// Its fields, in order.
+            #[cfg_attr(not(test), allow(dead_code))]
+            pub(crate) const FIELDS: &'static [Field] = &[$(Field {
+                name: stringify!($field),
+                offset: offset_of!($name, $field),
+                size: size_of::<$ty>(),
+                doc: concat!($($doc, "\n",)* ""),
+            },)*];
+        }
+    };
+}
+
+laid_out! {
+    /// A vertex, as TypeScript interleaves a mesh's and the vertex shader reads it (skin.wgsl's
+    /// `Vertex`, at the locations `VERTEX_LOCATIONS` gives).
+    pub(crate) struct Vertex {
+        position: Vec3,
+        normal: Vec3,
+        uv: [f32; 2],
+        color: Vec3,
+        _color: f32,
+        /// The four joints that bend it, and how much each weighs.
+        joints: [f32; 4],
+        weights: [f32; 4],
+        /// The way its texture's `u` grows, and in `w` which side its `v` goes.
+        tangent: [f32; 4],
+    }
+}
+
+/// Floats a vertex.
+pub(crate) const VERTEX_FLOATS: usize = size_of::<Vertex>() / 4;
+
+/// Where the vertex shader reads each part of a vertex.
+pub(crate) const VERTEX_LOCATIONS: [(&str, u32); 7] =
+    [("position", 0), ("normal", 1), ("uv", 2), ("color", 3), ("joints", 4), ("weights", 5), ("tangent", 15)];
+
+laid_out! {
+    /// A thing, as TypeScript places it: a row of floats. The first four say what it's drawn with
+    /// and how, and only this side reads them. The vertex shader reads the rest, four floats an
+    /// attribute (`INSTANCE_ATTRIBUTES`), so their order is the shader's: skin.wgsl's `Instance`
+    /// reads `coat` as `n0.w`, for one.
+    pub(crate) struct Instance {
+        /// Which of the stage's meshes it is.
+        mesh: f32,
+        /// The texture it's painted with, or -1.
+        texture: f32,
+        /// What it does: `CASTS_SHADOW`, `MIRRORED` and `CLEAR`.
+        flags: f32,
+        /// The texture that tilts its normals, or -1.
+        normal_map: f32,
+        /// The rows of the matrix that places it.
+        model_x: [f32; 4],
+        model_y: [f32; 4],
+        model_z: [f32; 4],
+        /// The rows of the matrix that turns its normals, each with a number of its material's:
+        /// how much clear coat it has, the coat's roughness, and which of its roughness and
+        /// metalness its mesh's finish scales (`FINISH_ROUGHNESS`, `FINISH_METALNESS`).
+        normal_x: Vec3,
+        coat: f32,
+        normal_y: Vec3,
+        coat_roughness: f32,
+        normal_z: Vec3,
+        finish: f32,
+        /// Its color, in linear light, and opacity.
+        color: Vec3,
+        opacity: f32,
+        roughness: f32,
+        metalness: f32,
+        /// How much it glows, and its toon bands, 0 for smooth light.
+        emission: f32,
+        toon: f32,
+        /// Where its skin's joints start in the palette, or -1 without a skin.
+        skin: f32,
+        /// How much its normal map tilts its normals: 0 without one.
+        relief: f32,
+        /// 1 when it's shiny at all, and 1 when no light shades it.
+        shiny: f32,
+        unlit: f32,
+    }
+}
+
+/// Floats an instance, and floats before what the GPU reads.
+pub(crate) const INSTANCE_FLOATS: usize = size_of::<Instance>() / 4;
+pub(crate) const INSTANCE_HEADER: usize = offset_of!(Instance, model_x) / 4;
+
+/// What the vertex shader reads of an instance, four floats an attribute: its location, its name in
+/// skin.wgsl's `Instance`, and the field it starts at.
+pub(crate) const INSTANCE_ATTRIBUTES: [(u32, &str, &str); 9] = [
+    (6, "m0", "model_x"),
+    (7, "m1", "model_y"),
+    (8, "m2", "model_z"),
+    (9, "n0", "normal_x"),
+    (10, "n1", "normal_y"),
+    (11, "n2", "normal_z"),
+    (12, "tint", "color"),
+    (13, "material", "roughness"),
+    (14, "extra", "skin"),
+];
+
+// What an instance's flags say.
 pub(crate) const CASTS_SHADOW: u32 = 1;
 pub(crate) const MIRRORED: u32 = 2;
 pub(crate) const CLEAR: u32 = 4;
 
-// The frame's uniform, as the shaders read it.
+// What a mesh's finish scales, in an instance's `finish`.
+pub(crate) const FINISH_ROUGHNESS: u32 = 1;
+pub(crate) const FINISH_METALNESS: u32 = 2;
 
-#[repr(C)]
-#[derive(Clone, Copy, bytemuck::Pod, bytemuck::Zeroable)]
-pub(crate) struct FrameUniform {
-    pub(crate) view_proj: Matrix,
-    pub(crate) view: Matrix,
-    pub(crate) sun_view_proj: Matrix,
-    pub(crate) eye: [f32; 4],
-    pub(crate) right: [f32; 4],
-    pub(crate) up: [f32; 4],
-    pub(crate) forward: [f32; 4],
-    pub(crate) size: [f32; 4],
-    pub(crate) projection: [f32; 4],
-    pub(crate) toward: [f32; 4],
-    pub(crate) sun: [f32; 4],
-    pub(crate) sky: [f32; 4],
-    pub(crate) ground: [f32; 4],
-    pub(crate) shadow: [f32; 4],
-    pub(crate) counts: [f32; 4],
-    pub(crate) zenith: [f32; 4],
-    pub(crate) horizon: [f32; 4],
-    pub(crate) below: [f32; 4],
-    pub(crate) background: [f32; 4],
-    pub(crate) fog: [f32; 4],
-    pub(crate) fog_range: [f32; 4],
-    pub(crate) occlusion: [f32; 4],
-    pub(crate) focus: [f32; 4],
-    pub(crate) bloom: [f32; 4],
-    pub(crate) outline: [f32; 4],
-    pub(crate) outline_edges: [f32; 4],
-    pub(crate) rays: [f32; 4],
-    pub(crate) rays_on: [f32; 4],
-    pub(crate) look: [f32; 4],
-    pub(crate) picture: [f32; 4],
-    pub(crate) picture_x: [f32; 4],
-    pub(crate) picture_y: [f32; 4],
-    pub(crate) picture_z: [f32; 4],
+/// The constants the scene's shaders share with this side, as WGSL declares them.
+pub(crate) fn wgsl_constants() -> String {
+    format!("const FINISH_ROUGHNESS: u32 = {FINISH_ROUGHNESS}u;\nconst FINISH_METALNESS: u32 = {FINISH_METALNESS}u;\n")
 }
 
-#[repr(C)]
-#[derive(Clone, Copy, bytemuck::Pod, bytemuck::Zeroable)]
-pub(crate) struct LampUniform {
-    pub(crate) position: [f32; 4],
-    pub(crate) direction: [f32; 4],
-    pub(crate) color: [f32; 4],
-    pub(crate) extra: [f32; 4],
+/// The field named `name`: only ever one the tables here name, as a test checks.
+fn field(fields: &'static [Field], name: &str) -> &'static Field {
+    fields.iter().find(|field| field.name == name).expect("a field the tables name")
 }
 
-pub(crate) fn four(v: Vec3, w: f32) -> [f32; 4] {
-    [v[0], v[1], v[2], w]
+/// The vertex format of a field of floats.
+fn format(size: usize) -> wgpu::VertexFormat {
+    match size {
+        8 => wgpu::VertexFormat::Float32x2,
+        12 => wgpu::VertexFormat::Float32x3,
+        _ => wgpu::VertexFormat::Float32x4,
+    }
+}
+
+/// A vertex's attributes, as the vertex buffer holds them.
+pub(crate) fn vertex_attributes() -> Vec<wgpu::VertexAttribute> {
+    VERTEX_LOCATIONS
+        .iter()
+        .map(|&(name, location)| {
+            let field = field(Vertex::FIELDS, name);
+            wgpu::VertexAttribute { format: format(field.size), offset: field.offset as u64, shader_location: location }
+        })
+        .collect()
+}
+
+/// An instance's attributes, as the instance buffer holds them: without the floats before them.
+pub(crate) fn instance_attributes() -> Vec<wgpu::VertexAttribute> {
+    INSTANCE_ATTRIBUTES
+        .iter()
+        .map(|&(location, _, name)| {
+            let field = field(Instance::FIELDS, name);
+            wgpu::VertexAttribute { format: wgpu::VertexFormat::Float32x4, offset: (field.offset - INSTANCE_HEADER * 4) as u64, shader_location: location }
+        })
+        .collect()
+}
+
+laid_out! {
+    /// The frame's settings, as common.wgsl's `Frame` reads them.
+    pub(crate) struct FrameUniform {
+        view_proj: Matrix,
+        view: Matrix,
+        sun_view_proj: Matrix,
+        eye: Vec3,
+        _eye: f32,
+        right: Vec3,
+        _right: f32,
+        up: Vec3,
+        _up: f32,
+        forward: Vec3,
+        _forward: f32,
+        projection: Vec3,
+        _projection: f32,
+        size: [f32; 2],
+        samples: f32,
+        weight: f32,
+        toward: Vec3,
+        ambient: f32,
+        sun: Vec3,
+        sun_shadows: f32,
+        sky: Vec3,
+        sky_kind: f32,
+        ground: Vec3,
+        sky_shown: f32,
+        zenith: Vec3,
+        sun_radius: f32,
+        horizon: Vec3,
+        sun_glow: f32,
+        below: Vec3,
+        _below: f32,
+        background: Vec3,
+        background_on: f32,
+        fog: Vec3,
+        fog_on: f32,
+        fog_near: f32,
+        fog_far: f32,
+        fog_base: f32,
+        fog_falloff: f32,
+        shadow_texel: f32,
+        shadow_radius: f32,
+        shadow_size: f32,
+        shadow_depth: f32,
+        lights: f32,
+        shadowed_spots: f32,
+        _counts: [f32; 2],
+        occlusion_radius: f32,
+        occlusion_strength: f32,
+        occlusion_on: f32,
+        _occlusion: f32,
+        focus_distance: f32,
+        focus_blur: f32,
+        focus_widest: f32,
+        focus_on: f32,
+        bloom_strength: f32,
+        bloom_threshold: f32,
+        bloom_radius: f32,
+        bloom_on: f32,
+        outline: Vec3,
+        outline_width: f32,
+        outline_depth: f32,
+        outline_normal: f32,
+        _outline: [f32; 2],
+        rays_strength: f32,
+        rays_decay: f32,
+        rays_sun: [f32; 2],
+        rays_on: f32,
+        rays_visible: f32,
+        _rays: [f32; 2],
+        tone: f32,
+        exposure: f32,
+        _look: [f32; 2],
+        picture_strength: f32,
+        picture_level: f32,
+        picture_blur: f32,
+        picture_last: f32,
+        picture_x: Vec3,
+        _picture_x: f32,
+        picture_y: Vec3,
+        _picture_y: f32,
+        picture_z: Vec3,
+        _picture_z: f32,
+    }
+}
+
+laid_out! {
+    /// A lamp, as scene.wgsl's `Light` reads it.
+    pub(crate) struct LampUniform {
+        position: Vec3,
+        spot: f32,
+        direction: Vec3,
+        cos_outer: f32,
+        color: Vec3,
+        range: f32,
+        cos_inner: f32,
+        layer: f32,
+        _lamp: [f32; 2],
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use wgpu::naga;
+
+    use super::*;
+    use crate::gpu::scene_source;
+
+    fn scene() -> naga::Module {
+        naga::front::wgsl::parse_str(&scene_source()).unwrap_or_else(|error| panic!("{}", error.emit_to_string(&scene_source())))
+    }
+
+    /// The members of the shaders' struct named `name`: their names, offsets, locations and floats,
+    /// and the struct's size.
+    fn members(module: &naga::Module, name: &str) -> (Vec<(String, u32, Option<u32>, u32)>, u32) {
+        let (_, found) = module.types.iter().find(|(_, ty)| ty.name.as_deref() == Some(name)).unwrap_or_else(|| panic!("no struct {name} in the shaders"));
+        let naga::TypeInner::Struct { members, span } = &found.inner else { panic!("{name} isn't a struct") };
+        let floats = |ty: naga::Handle<naga::Type>| match module.types[ty].inner {
+            naga::TypeInner::Scalar(_) => 1,
+            naga::TypeInner::Vector { size, .. } => size as u32,
+            naga::TypeInner::Matrix { columns, rows, .. } => columns as u32 * rows as u32,
+            _ => 0,
+        };
+        let listed = members
+            .iter()
+            .map(|member| {
+                let location = match member.binding {
+                    Some(naga::Binding::Location { location, .. }) => Some(location),
+                    _ => None,
+                };
+                (member.name.clone().unwrap_or_default(), member.offset, location, floats(member.ty))
+            })
+            .collect();
+        (listed, *span)
+    }
+
+    /// Checks that a uniform's struct here and the shaders' have the same fields, at the same offsets.
+    fn same_as_shaders(fields: &[Field], size: usize, name: &str) {
+        let (members, span) = members(&scene(), name);
+        let ours: Vec<(&str, u32)> = fields.iter().filter(|field| !field.pads()).map(|field| (field.name, field.offset as u32)).collect();
+        let theirs: Vec<(&str, u32)> = members.iter().map(|(name, offset, _, _)| (name.as_str(), *offset)).collect();
+        assert_eq!(ours, theirs, "layout.rs and the shaders' {name} differ: their fields, in order, with their offsets in bytes");
+        assert_eq!(size, span as usize, "the shaders' {name} is {span} bytes, and layout.rs's {size}");
+    }
+
+    #[test]
+    fn the_frame_is_laid_out_as_the_shaders_read_it() {
+        same_as_shaders(FrameUniform::FIELDS, size_of::<FrameUniform>(), "Frame");
+    }
+
+    #[test]
+    fn a_lamp_is_laid_out_as_the_shaders_read_it() {
+        same_as_shaders(LampUniform::FIELDS, size_of::<LampUniform>(), "Light");
+    }
+
+    #[test]
+    fn a_vertex_is_read_where_the_shaders_read_it() {
+        let (members, _) = members(&scene(), "Vertex");
+        let mut ours: Vec<(&str, u32, u32)> = VERTEX_LOCATIONS
+            .iter()
+            .map(|&(name, location)| (name, location, (field(Vertex::FIELDS, name).size / 4) as u32))
+            .collect();
+        let mut theirs: Vec<(&str, u32, u32)> = members.iter().map(|(name, _, location, floats)| (name.as_str(), location.expect("a vertex input"), *floats)).collect();
+        ours.sort();
+        theirs.sort();
+        assert_eq!(ours, theirs, "layout.rs and skin.wgsl's Vertex differ: each input's name, location and floats");
+        let read: usize = Vertex::FIELDS.iter().filter(|field| !field.pads()).count();
+        assert_eq!(read, VERTEX_LOCATIONS.len(), "every part of a vertex but its pads is read");
+    }
+
+    #[test]
+    fn an_instance_is_read_where_the_shaders_read_it() {
+        let (members, _) = members(&scene(), "Instance");
+        let ours: Vec<(&str, u32, u32)> = INSTANCE_ATTRIBUTES.iter().map(|&(location, name, _)| (name, location, 4)).collect();
+        let theirs: Vec<(&str, u32, u32)> = members.iter().map(|(name, _, location, floats)| (name.as_str(), location.expect("an instance input"), *floats)).collect();
+        assert_eq!(ours, theirs, "layout.rs and skin.wgsl's Instance differ: each input's name, location and floats");
+        // Four floats an attribute, one after another, from the header to the end.
+        for (index, &(_, _, name)) in INSTANCE_ATTRIBUTES.iter().enumerate() {
+            assert_eq!(field(Instance::FIELDS, name).offset, (INSTANCE_HEADER + 4 * index) * 4, "{name} starts its attribute");
+        }
+        assert_eq!(INSTANCE_HEADER + 4 * INSTANCE_ATTRIBUTES.len(), INSTANCE_FLOATS, "the attributes read the whole instance");
+    }
 }

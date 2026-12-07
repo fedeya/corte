@@ -10,12 +10,12 @@
 
 // Whether the sky is a picture.
 fn pictured() -> bool {
-  return frame.sky.w > 1.5;
+  return frame.sky_kind > 1.5;
 }
 
 // A direction of the world as one of the picture, turned as the sky is.
 fn turned(direction: vec3<f32>) -> vec3<f32> {
-  return vec3<f32>(dot(frame.picture_x.xyz, direction), dot(frame.picture_y.xyz, direction), dot(frame.picture_z.xyz, direction));
+  return vec3<f32>(dot(frame.picture_x, direction), dot(frame.picture_y, direction), dot(frame.picture_z, direction));
 }
 
 // Where a direction is in the picture: its middle toward -z, +x a quarter right of it, its top up.
@@ -39,24 +39,24 @@ fn picture_light(normal: vec3<f32>) -> vec3<f32> {
     + sky_light[6].rgb * (3.0 * z * z - 1.0)
     + sky_light[7].rgb * (x * z)
     + sky_light[8].rgb * (x * x - y * y);
-  return max(light, vec3<f32>(0.0)) * frame.picture.x;
+  return max(light, vec3<f32>(0.0)) * frame.picture_strength;
 }
 
 // What a surface as rough as `roughness` reflects from the picture in `direction`.
 fn picture_reflected(direction: vec3<f32>, roughness: f32) -> vec3<f32> {
-  let level = roughness * frame.picture.w;
-  return textureSampleLevel(sky_reflected, sky_sampler, picture_place(direction), level).rgb * frame.picture.x;
+  let level = roughness * frame.picture_last;
+  return textureSampleLevel(sky_reflected, sky_sampler, picture_place(direction), level).rgb * frame.picture_strength;
 }
 
 // The picture as it's drawn where nothing covers: sharp, from the level as wide as the frame's
 // pixels, or as blurred as its blur, through the reflected levels.
 fn picture_drawn(direction: vec3<f32>) -> vec3<f32> {
   let place = picture_place(direction);
-  let sharp = textureSampleLevel(sky_picture, sky_sampler, place, frame.picture.y).rgb;
-  let blur = frame.picture.z * frame.picture.w;
+  let sharp = textureSampleLevel(sky_picture, sky_sampler, place, frame.picture_level).rgb;
+  let blur = frame.picture_blur * frame.picture_last;
   if (blur <= 0.0) {
-    return sharp * frame.picture.x;
+    return sharp * frame.picture_strength;
   }
   let blurred = textureSampleLevel(sky_reflected, sky_sampler, place, blur).rgb;
-  return mix(sharp, blurred, clamp(blur, 0.0, 1.0)) * frame.picture.x;
+  return mix(sharp, blurred, clamp(blur, 0.0, 1.0)) * frame.picture_strength;
 }

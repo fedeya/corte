@@ -2,6 +2,15 @@ import * as Effect from "effect/Effect"
 import * as Pixels from "../pixels.ts"
 import * as Result from "effect/Result"
 import type { Exposures, Group, Material, Mesh, Panorama, Texture, Thing, World } from "../space.ts"
+import {
+  Finish,
+  INSTANCE_FLOATS,
+  type Instance,
+  InstanceFlags,
+  Vertex,
+  type WorldSettings,
+  writeInstance,
+} from "./generated/space-native.ts"
 import { Gpu, type GpuError } from "./gpu.ts"
 import { InvalidSurfacesError, SpaceError } from "./space-errors.ts"
 import * as M from "./space-math.ts"
@@ -33,39 +42,32 @@ export const textMesh = Effect.fnUntraced(function* (
   return mesh
 })
 
-/** Floats a vertex, as the GPU reads it. */
-const VERTEX_FLOATS = 24
-
 /**
- * A mesh as the GPU reads it: twenty-four floats a vertex, interleaved, with its joints, weights
- * and tangents, zero where it has none.
+ * A mesh as the GPU reads it: a vertex's floats interleaved, with its joints, weights and
+ * tangents, zero where it has none.
  */
 const interleave = (mesh: Mesh): Float32Array => {
   const count = mesh.positions.length / 3
-  const out = new Float32Array(count * VERTEX_FLOATS)
+  const out = new Float32Array(count * Vertex.floats)
   const skin = mesh.skin
   for (let index = 0; index < count; index++) {
-    const at = index * VERTEX_FLOATS
-    out[at] = mesh.positions[index * 3] ?? 0
-    out[at + 1] = mesh.positions[index * 3 + 1] ?? 0
-    out[at + 2] = mesh.positions[index * 3 + 2] ?? 0
-    out[at + 3] = mesh.normals[index * 3] ?? 0
-    out[at + 4] = mesh.normals[index * 3 + 1] ?? 0
-    out[at + 5] = mesh.normals[index * 3 + 2] ?? 0
-    out[at + 6] = mesh.uvs?.[index * 2] ?? 0
-    out[at + 7] = mesh.uvs?.[index * 2 + 1] ?? 0
-    out[at + 8] = mesh.colors?.[index * 3] ?? 1
-    out[at + 9] = mesh.colors?.[index * 3 + 1] ?? 1
-    out[at + 10] = mesh.colors?.[index * 3 + 2] ?? 1
+    const at = index * Vertex.floats
+    for (let k = 0; k < 3; k++) {
+      out[at + Vertex.position + k] = mesh.positions[index * 3 + k] ?? 0
+      out[at + Vertex.normal + k] = mesh.normals[index * 3 + k] ?? 0
+      out[at + Vertex.color + k] = mesh.colors?.[index * 3 + k] ?? 1
+    }
+    out[at + Vertex.uv] = mesh.uvs?.[index * 2] ?? 0
+    out[at + Vertex.uv + 1] = mesh.uvs?.[index * 2 + 1] ?? 0
     for (let k = 0; k < 4; k++) {
-      out[at + 12 + k] = skin?.joints[index * 4 + k] ?? 0
-      out[at + 16 + k] = skin?.weights[index * 4 + k] ?? 0
+      out[at + Vertex.joints + k] = skin?.joints[index * 4 + k] ?? 0
+      out[at + Vertex.weights + k] = skin?.weights[index * 4 + k] ?? 0
     }
     // A tangent goes as a direction of length 1, however long it was given: only its way counts.
     const t = (k: number) => mesh.tangents?.[index * 4 + k] ?? 0
     const length = Math.hypot(t(0), t(1), t(2)) || 1
-    for (let k = 0; k < 3; k++) out[at + 20 + k] = t(k) / length
-    out[at + 23] = t(3)
+    for (let k = 0; k < 3; k++) out[at + Vertex.tangent + k] = t(k) / length
+    out[at + Vertex.tangent + 3] = t(3)
   }
   return out
 }
@@ -115,19 +117,10 @@ interface Staged {
   readonly texture: number
 }
 
-// Flags in a thing's row.
-const CASTS_SHADOW = 1
-const MIRRORED = 2
-const CLEAR = 4
-
-// What a surface's finish scales, in a thing's row.
-const FINISH_ROUGHNESS = 1
-const FINISH_METALNESS = 2
-
 interface Placed {
   readonly corners: ReadonlyArray<M.Vec>
   readonly casts: boolean
-  readonly row: ReadonlyArray<number>
+  readonly row: Instance
   readonly clear: boolean
   readonly center: M.Vec
 }
@@ -263,15 +256,15 @@ const flatten = (
       // A finish is read for what the thing doesn't say itself, times the surface's own, 1 unsaid.
       const reads = !piece.finished
         ? 0
-        : (outer?.roughness === undefined ? FINISH_ROUGHNESS : 0) |
-          (outer?.metalness === undefined ? FINISH_METALNESS : 0)
+        : (outer?.roughness === undefined ? Finish.roughness : 0) |
+          (outer?.metalness === undefined ? Finish.metalness : 0)
       const opacity = material?.opacity ?? 1
       const clear = opacity < 1
       const shiny =
         reads !== 0 ||
         (material !== undefined && (material.roughness !== undefined || material.metalness !== undefined || clear))
-      const roughness = reads & FINISH_ROUGHNESS ? (material?.roughness ?? 1) : shiny ? (material?.roughness ?? 0.5) : 1
-      const metalness = reads & FINISH_METALNESS ? (material?.metalness ?? 1) : (material?.metalness ?? 0)
+      const roughness = reads & Finish.roughness ? (material?.roughness ?? 1) : shiny ? (material?.roughness ?? 0.5) : 1
+      const metalness = reads & Finish.metalness ? (material?.metalness ?? 1) : (material?.metalness ?? 0)
       const casts = thing.shadow ?? opacity >= 0.5
       // The thing's normal map over the surface's own, tilting its normals as much as its
       // material says: the surface's depth was its own map's, so the thing's map takes only what
@@ -282,49 +275,34 @@ const flatten = (
       const depth = normalMap === undefined ? material?.normalScale : outer?.normalScale
       const tilt = relief < 0 || material?.unlit === true ? 0 : Math.max(-1000, Math.min(1000, depth ?? 1))
       frame.placed.push({
-        row: [
-          piece.index,
+        row: {
+          mesh: piece.index,
           texture,
-          (casts ? CASTS_SHADOW : 0) | (mirrored ? MIRRORED : 0) | (clear ? CLEAR : 0),
-          tilt === 0 ? -1 : relief,
-          m(0),
-          m(1),
-          m(2),
-          m(3),
-          m(4),
-          m(5),
-          m(6),
-          m(7),
-          m(8),
-          m(9),
-          m(10),
-          m(11),
-          // The normal matrix's rows, their fourth floats the clear coat and what the finish scales.
-          n(0),
-          n(1),
-          n(2),
-          material?.coat === undefined ? 0 : (material.coat.strength ?? 1),
-          n(3),
-          n(4),
-          n(5),
-          material?.coat?.roughness ?? 0.03,
-          n(6),
-          n(7),
-          n(8),
-          reads,
-          r,
-          g,
-          b,
+          flags:
+            (casts ? InstanceFlags.castsShadow : 0) |
+            (mirrored ? InstanceFlags.mirrored : 0) |
+            (clear ? InstanceFlags.clear : 0),
+          normalMap: tilt === 0 ? -1 : relief,
+          modelX: [m(0), m(1), m(2), m(3)],
+          modelY: [m(4), m(5), m(6), m(7)],
+          modelZ: [m(8), m(9), m(10), m(11)],
+          normalX: [n(0), n(1), n(2)],
+          coat: material?.coat === undefined ? 0 : (material.coat.strength ?? 1),
+          normalY: [n(3), n(4), n(5)],
+          coatRoughness: material?.coat?.roughness ?? 0.03,
+          normalZ: [n(6), n(7), n(8)],
+          finish: reads,
+          color: [r, g, b],
           opacity,
           roughness,
           metalness,
-          material?.emission ?? 0,
-          material?.toon ?? 0,
-          mesh.skin === undefined ? -1 : skinBase,
-          tilt,
-          shiny ? 1 : 0,
-          material?.unlit === true ? 1 : 0,
-        ],
+          emission: material?.emission ?? 0,
+          toon: material?.toon ?? 0,
+          skin: mesh.skin === undefined ? -1 : skinBase,
+          relief: tilt,
+          shiny: shiny ? 1 : 0,
+          unlit: material?.unlit === true ? 1 : 0,
+        },
         corners,
         casts,
         clear,
@@ -409,7 +387,7 @@ const frameOf = (
   const toward = M.unit(light?.direction ?? [-1, 2, 1.5])
   const sky = light?.sky ?? "#FFFFFF"
   // The sun's shadow map covers what casts shadows, square, and as deep as everything is from the light.
-  let shadow: object | null = null
+  let shadow: WorldSettings["shadow"] = null
   if (light?.shadow !== undefined) {
     const softness = light.shadow.softness ?? 0.05
     const across = M.unit(M.cross(Math.abs(toward[1]) < 0.99 ? [0, 1, 0] : [1, 0, 0], toward))
@@ -459,8 +437,10 @@ const frameOf = (
     }
   }
   // Lamps: a spot's shadow map looks from it along its cone, a square as wide as the cone.
-  const lights = (world.lights ?? []).map((lamp) => {
-    const color = M.linear(lamp.color).map((channel) => channel * (lamp.intensity ?? 1))
+  const lights = (world.lights ?? []).map((lamp): WorldSettings["lights"][number] => {
+    const [red, green, blue] = M.linear(lamp.color)
+    const intensity = lamp.intensity ?? 1
+    const color: M.Vec = [red * intensity, green * intensity, blue * intensity]
     if (lamp.kind === "point") {
       return {
         spot: false,
@@ -505,7 +485,7 @@ const frameOf = (
     }
   })
   // Where the sun is in the picture, for its rays: far along the light, from the camera.
-  let rays: object | null = null
+  let rays: WorldSettings["rays"] = null
   if (world.rays !== undefined) {
     const far: M.Vec = view.perspective ? toward : [0, 0, 0]
     const [vx, vy, vz] = [M.dot(far, right), M.dot(far, up), M.dot(far, forward)]
@@ -522,18 +502,18 @@ const frameOf = (
   const blur = focus === undefined ? 0 : focus.blur * height
   const skyDrawn = world.sky?.kind === "gradient" ? world.sky : undefined
   const sunSize = ((skyDrawn?.sun?.size ?? 1.5) * Math.PI) / 360
-  let picture: object | null = null
+  let picture: WorldSettings["picture"] = null
   if (pictured !== undefined) {
     const index = pictures.panoramas.get(pictured.panorama)
     if (index === undefined) {
       throw new Error(`No panorama is named "${pictured.panorama}"; ${holding(pictures.panoramas.keys(), "panoramas")}`)
     }
     // A direction of the world as one of the picture: the picture's turn, undone.
-    const [a, b, c, , d, e, f, , g, h, i] = M.affine({ rotation: pictured.rotation ?? [0, 0, 0] })
+    const turn = M.affine({ rotation: pictured.rotation ?? [0, 0, 0] })
     picture = {
       index,
       strength: pictured.strength ?? 1,
-      turn: [a, d, g, b, e, h, c, f, i],
+      turn: [0, 4, 8, 1, 5, 9, 2, 6, 10].map((at) => turn[at] ?? 0),
       // The angle a pixel covers at the middle of the frame; a camera without perspective sees the
       // sky in one direction everywhere.
       pixel: view.perspective ? 1 / (view.scale * height) : 0,
@@ -541,7 +521,7 @@ const frameOf = (
       shown: pictured.shown ?? true,
     }
   }
-  const settings = {
+  const settings: WorldSettings = {
     antialias: world.antialias ?? true,
     viewProj: columns(multiply(projection, viewRows)),
     view: columns(viewRows),
@@ -624,8 +604,8 @@ const frameOf = (
     .map((thing) => ({ thing, depth: M.dot(M.subtract(thing.center, eye), forward) }))
     .sort((a, b) => b.depth - a.depth)
     .map(({ thing }) => thing)
-  const rows = new Float32Array((solid.length + clear.length) * 40)
-  ;[...solid, ...clear].forEach(({ row }, index) => rows.set(row, index * 40))
+  const rows = new Float32Array((solid.length + clear.length) * INSTANCE_FLOATS)
+  ;[...solid, ...clear].forEach(({ row }, index) => writeInstance(rows, index, row))
   return { json: JSON.stringify(settings), rows, palette: Float32Array.from(frame.palette) }
 }
 

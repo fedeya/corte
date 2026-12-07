@@ -3,21 +3,21 @@
 
 fn composited(position: vec2<f32>, color: vec3<f32>, drawn: f32, z: f32, open: f32) -> vec4<f32> {
   if (drawn < 0.5) {
-    if (frame.ground.w > 0.5) {
+    if (frame.sky_shown > 0.5) {
       return vec4<f32>(sky_color(ray_of(position)), 1.0);
     }
-    if (frame.background.w > 0.5) {
-      return vec4<f32>(frame.background.rgb, 1.0);
+    if (frame.background_on > 0.5) {
+      return vec4<f32>(frame.background, 1.0);
     }
     return vec4<f32>(0.0);
   }
   var shown = color;
-  if (frame.occlusion.z > 0.5 && drawn < 1.5) {
+  if (frame.occlusion_on > 0.5 && drawn < 1.5) {
     shown *= open;
   }
-  if (frame.fog.w > 0.5) {
+  if (frame.fog_on > 0.5) {
     let world = world_of(view_at(position, z));
-    shown = mix(shown, frame.fog.rgb, mist(z, world.y));
+    shown = mix(shown, frame.fog, mist(z, world.y));
   }
   return vec4<f32>(shown, 1.0);
 }

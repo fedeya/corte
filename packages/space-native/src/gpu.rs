@@ -6,7 +6,7 @@ use std::sync::{Arc, OnceLock};
 use napi::bindgen_prelude::Result;
 
 use crate::failure;
-use crate::layout::{INSTANCE_FLOATS, INSTANCE_HEADER, VERTEX_FLOATS};
+use crate::layout::{INSTANCE_FLOATS, INSTANCE_HEADER, VERTEX_FLOATS, instance_attributes, vertex_attributes, wgsl_constants};
 use crate::sky;
 use crate::store::{Holds, SkyResources, material, upload_texture};
 use crate::targets::Pool;
@@ -83,6 +83,27 @@ static GPU: OnceLock<std::result::Result<Gpu, String>> = OnceLock::new();
 
 pub(crate) fn gpu() -> Result<&'static Gpu> {
     GPU.get_or_init(|| pollster::block_on(Gpu::new())).as_ref().map_err(failure)
+}
+
+/// What every pass shares and the sky's functions, the sky's bindings where each pipeline has room
+/// for them: after the frame's own in the scene, in a group of their own after a composite's
+/// textures. Passes that never read the sky leave them unbound.
+fn common_at(group: u32, first: u32) -> String {
+    let mut sky = include_str!("sky.wgsl").replace("SKY_GROUP", &group.to_string());
+    for index in 0..4 {
+        sky = sky.replace(&format!("SKY_BINDING_{index}"), &(first + index).to_string());
+    }
+    format!("{}\n{sky}", include_str!("common.wgsl"))
+}
+
+/// The scene's shaders: the solid and the clear things'.
+pub(crate) fn scene_source() -> String {
+    format!("{}{}\n{}\n{}", wgsl_constants(), common_at(0, FRAME_SKY), include_str!("skin.wgsl"), include_str!("scene.wgsl"))
+}
+
+/// The shadow maps' shaders.
+pub(crate) fn shadow_source() -> String {
+    format!("{}\n{}", include_str!("skin.wgsl"), include_str!("shadow.wgsl"))
 }
 
 fn entry(binding: u32, visibility: wgpu::ShaderStages, ty: wgpu::BindingType) -> wgpu::BindGroupLayoutEntry {
@@ -184,38 +205,16 @@ impl Gpu {
         let composite_samples_layout = sampled_layout(&device, &[true, true, true, false, false, false]);
         let pick_layout = sampled_layout(&device, &[true, true]);
 
-        // The sky's bindings, where each pipeline has room for them: after the frame's own in the
-        // scene, in a group of their own after a composite's textures. Passes that never read the
-        // sky leave them unbound.
-        let common_at = |group: u32, first: u32| {
-            let mut sky = include_str!("sky.wgsl").replace("SKY_GROUP", &group.to_string());
-            for index in 0..4 {
-                sky = sky.replace(&format!("SKY_BINDING_{index}"), &(first + index).to_string());
-            }
-            format!("{}\n{sky}", include_str!("common.wgsl"))
-        };
-        let skin = include_str!("skin.wgsl");
         let scene_module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("scene"),
-            source: wgpu::ShaderSource::Wgsl(format!("{}\n{skin}\n{}", common_at(0, FRAME_SKY), include_str!("scene.wgsl")).into()),
+            source: wgpu::ShaderSource::Wgsl(scene_source().into()),
         });
         let shadow_module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("shadow"),
-            source: wgpu::ShaderSource::Wgsl(format!("{skin}\n{}", include_str!("shadow.wgsl")).into()),
+            source: wgpu::ShaderSource::Wgsl(shadow_source().into()),
         });
-        let vertex_attributes = [
-            wgpu::VertexAttribute { format: wgpu::VertexFormat::Float32x3, offset: 0, shader_location: 0 },
-            wgpu::VertexAttribute { format: wgpu::VertexFormat::Float32x3, offset: 12, shader_location: 1 },
-            wgpu::VertexAttribute { format: wgpu::VertexFormat::Float32x2, offset: 24, shader_location: 2 },
-            wgpu::VertexAttribute { format: wgpu::VertexFormat::Float32x3, offset: 32, shader_location: 3 },
-            wgpu::VertexAttribute { format: wgpu::VertexFormat::Float32x4, offset: 48, shader_location: 4 },
-            wgpu::VertexAttribute { format: wgpu::VertexFormat::Float32x4, offset: 64, shader_location: 5 },
-            wgpu::VertexAttribute { format: wgpu::VertexFormat::Float32x4, offset: 80, shader_location: 15 },
-        ];
-        let instance_attributes = wgpu::vertex_attr_array![
-            6 => Float32x4, 7 => Float32x4, 8 => Float32x4, 9 => Float32x4, 10 => Float32x4,
-            11 => Float32x4, 12 => Float32x4, 13 => Float32x4, 14 => Float32x4
-        ];
+        let vertex_attributes = vertex_attributes();
+        let instance_attributes = instance_attributes();
         let buffers = [
             Some(wgpu::VertexBufferLayout {
                 array_stride: (VERTEX_FLOATS * 4) as u64,

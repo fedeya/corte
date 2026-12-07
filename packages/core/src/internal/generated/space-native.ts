@@ -1,0 +1,222 @@
+// Made by `cargo test` in packages/space-native from its world.rs and layout.rs: change those, not this.
+// What corte-space reads of a frame: its settings, as JSON, and its rows of floats.
+
+interface World {
+  antialias: boolean
+  viewProj: Array<number>
+  view: Array<number>
+  eye: [number, number, number]
+  right: [number, number, number]
+  up: [number, number, number]
+  forward: [number, number, number]
+  /** How view space projects: x scale, y scale, and 1 for perspective. */
+  projection: [number, number, number]
+  light: Light
+  shadow: Shadow | null
+  lights: Array<Lamp>
+  sky: Sky | null
+  picture: PictureSky | null
+  fog: Fog | null
+  occlusion: Occlusion | null
+  focus: Focus | null
+  background: [number, number, number] | null
+  bloom: Bloom | null
+  outline: Outline | null
+  rays: Rays | null
+  /** The curve light goes through on its way to the picture: 0 none, 1 AgX, 2 Khronos PBR Neutral. */
+  tone: number
+  /** Stops the light is brightened by before the curve: 1 doubles it. */
+  exposure: number
+}
+
+interface Light {
+  toward: [number, number, number]
+  ambient: number
+  sun: [number, number, number]
+  sky: [number, number, number]
+  ground: [number, number, number]
+}
+
+interface Shadow {
+  viewProj: Array<number>
+  texel: number
+  radius: number
+  size: number
+  depth: number
+}
+
+interface Lamp {
+  spot: boolean
+  position: [number, number, number]
+  direction: [number, number, number]
+  color: [number, number, number]
+  range: number
+  cosOuter: number
+  cosInner: number
+  shadow: Array<number> | null
+}
+
+interface Sky {
+  zenith: [number, number, number]
+  horizon: [number, number, number]
+  below: [number, number, number]
+  sunRadius: number
+  glow: number
+  /** Drawn where nothing covers; otherwise it only lights things. */
+  shown: boolean
+}
+
+interface PictureSky {
+  /** Which of the stage's skies, in the order they were added. */
+  index: number
+  /** How bright its light is: 1 as the picture holds it. */
+  strength: number
+  /** Turns a direction of the world into one of the picture: three rows. */
+  turn: Array<number>
+  /**
+   * The angle a pixel of the frame covers at its middle, in radians: the picture is drawn from
+   * the level whose texels are as wide, so it doesn't shimmer when it's drawn smaller.
+   */
+  pixel: number
+  /** How blurred it's drawn, from 0 to 1. */
+  blur: number
+  shown: boolean
+}
+
+interface Fog {
+  color: [number, number, number]
+  near: number
+  far: number
+  base: number
+  falloff: number
+}
+
+interface Occlusion {
+  radius: number
+  strength: number
+}
+
+interface Focus {
+  distance: number
+  /** In pixels of the picture: the blur of what's infinitely far, and the widest any gets. */
+  blur: number
+  widest: number
+}
+
+interface Bloom {
+  strength: number
+  threshold: number
+  /** In pixels of the picture. */
+  radius: number
+}
+
+interface Outline {
+  color: [number, number, number]
+  width: number
+  depth: number
+  normal: number
+}
+
+interface Rays {
+  strength: number
+  decay: number
+  sun: [number, number]
+  visible: boolean
+}
+
+/** Readonly all the way down, so readonly values fit. */
+type Frozen<T> = T extends object ? { readonly [K in keyof T]: Frozen<T[K]> } : T
+
+/** A frame's settings, as corte-space reads them from its JSON. */
+export type WorldSettings = Frozen<World>
+
+/** Floats a vertex, and where each part of it starts. */
+export const Vertex = {
+  floats: 24,
+  position: 0,
+  normal: 3,
+  uv: 6,
+  color: 8,
+  joints: 12,
+  weights: 16,
+  tangent: 20,
+} as const
+
+/** What an instance's flags say. */
+export const InstanceFlags = { castsShadow: 1, mirrored: 2, clear: 4 } as const
+
+/** What a mesh's finish scales, in an instance's `finish`. */
+export const Finish = { roughness: 1, metalness: 2 } as const
+
+/** Floats an instance. */
+export const INSTANCE_FLOATS = 40
+
+/** A thing, as corte-space reads it: a row of floats. */
+export interface Instance {
+  /** Which of the stage's meshes it is. */
+  readonly mesh: number
+  /** The texture it's painted with, or -1. */
+  readonly texture: number
+  /** What it does: `CASTS_SHADOW`, `MIRRORED` and `CLEAR`. */
+  readonly flags: number
+  /** The texture that tilts its normals, or -1. */
+  readonly normalMap: number
+  /** The rows of the matrix that places it. */
+  readonly modelX: readonly [number, number, number, number]
+  readonly modelY: readonly [number, number, number, number]
+  readonly modelZ: readonly [number, number, number, number]
+  /**
+   * The rows of the matrix that turns its normals, each with a number of its material's:
+   * how much clear coat it has, the coat's roughness, and which of its roughness and
+   * metalness its mesh's finish scales (`FINISH_ROUGHNESS`, `FINISH_METALNESS`).
+   */
+  readonly normalX: readonly [number, number, number]
+  readonly coat: number
+  readonly normalY: readonly [number, number, number]
+  readonly coatRoughness: number
+  readonly normalZ: readonly [number, number, number]
+  readonly finish: number
+  /** Its color, in linear light, and opacity. */
+  readonly color: readonly [number, number, number]
+  readonly opacity: number
+  readonly roughness: number
+  readonly metalness: number
+  /** How much it glows, and its toon bands, 0 for smooth light. */
+  readonly emission: number
+  readonly toon: number
+  /** Where its skin's joints start in the palette, or -1 without a skin. */
+  readonly skin: number
+  /** How much its normal map tilts its normals: 0 without one. */
+  readonly relief: number
+  /** 1 when it's shiny at all, and 1 when no light shades it. */
+  readonly shiny: number
+  readonly unlit: number
+}
+
+/** Writes `instance` into `rows` as the `index`th. */
+export const writeInstance = (rows: Float32Array, index: number, instance: Instance): void => {
+  const at = index * INSTANCE_FLOATS
+  rows[at + 0] = instance.mesh
+  rows[at + 1] = instance.texture
+  rows[at + 2] = instance.flags
+  rows[at + 3] = instance.normalMap
+  rows.set(instance.modelX, at + 4)
+  rows.set(instance.modelY, at + 8)
+  rows.set(instance.modelZ, at + 12)
+  rows.set(instance.normalX, at + 16)
+  rows[at + 19] = instance.coat
+  rows.set(instance.normalY, at + 20)
+  rows[at + 23] = instance.coatRoughness
+  rows.set(instance.normalZ, at + 24)
+  rows[at + 27] = instance.finish
+  rows.set(instance.color, at + 28)
+  rows[at + 31] = instance.opacity
+  rows[at + 32] = instance.roughness
+  rows[at + 33] = instance.metalness
+  rows[at + 34] = instance.emission
+  rows[at + 35] = instance.toon
+  rows[at + 36] = instance.skin
+  rows[at + 37] = instance.relief
+  rows[at + 38] = instance.shiny
+  rows[at + 39] = instance.unlit
+}

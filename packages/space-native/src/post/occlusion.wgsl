@@ -13,7 +13,7 @@ fn fs_occlusion(@builtin(position) position: vec4<f32>) -> @location(0) vec4<f32
   let z = textureLoad(depth_map, pixel, 0).r;
   let point = view_at(position.xy, z);
   let normal = normalize(facing.xyz);
-  let radius = frame.occlusion.x;
+  let radius = frame.occlusion_radius;
   let seed = noise(position.xy);
   var hidden = 0.0;
   let count = 14;
