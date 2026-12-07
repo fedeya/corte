@@ -95,13 +95,15 @@ never the film's signature.
 
 - **Audition**: you can't hear the voices, the user can. Before the script gate, say one line of
   the script with two or three candidate voices (a scratch film whose timeline says it once in
-  each, then `bun soundtrack.ts out/audition.wav`) and let the user pick.
+  each, then `bunx corte render audition.ts --output out/audition.wav`, the sound alone) and let the
+  user pick.
 - `speed` from 0.9 to 1.1. Past that, cut words instead.
-- The local voices read a line as written: no emotion, emphasis or pitch to ask for. What directs
-  a reading is the text and the time around it: punctuation (a full stop lands, a question
-  rises, an ellipsis trails), short lines split where a breath goes, a faster `speed` for panic and
-  a slower one for a punchline, and the silence before a reaction. A performance that needs more,
-  shouting, crying, a sung line, is a cloud voice's (`tools.md`) or a recording's.
+- `kokoro`, `kitten-nano` and `supertonic-3` read a line as written: no emotion, emphasis or pitch
+  to ask for. What directs their reading is the text and the time around it: punctuation (a full
+  stop lands, a question rises, an ellipsis trails), short lines split where a breath goes, a
+  faster `speed` for panic and a slower one for a punchline, and the silence before a reaction. A
+  line that has to act, a threat, a shout, a whisper, is `chatterbox`'s with `intensity`, or a
+  cloud voice's, ElevenLabs (`tools.md`); a sung line is a recording's.
 - Spell numbers and acronyms as they're said, and give the caption the written form.
 - Lines follow each other, since `say` waits until a line is said: pause between them with
   `Effect.sleep` in seconds: 0.15 to 0.25 between lines of one speaker, 0.25 to 0.5 between
@@ -112,14 +114,20 @@ never the film's signature.
   with word timestamps (`tools.md`) and return each word's moment as a mark,
   `Moment.add(start, Duration.seconds(word.start))`.
 - Supertonic's license asks you to say the voice is machine-generated (in the credits) and to
-  impersonate no one. A cloud voice casts a voice as a model does: `Narrator.toLayer({ speak })`.
+  impersonate no one. A cloud voice casts a voice as a model does: ElevenLabs is
+  `Villain.toLayer(ElevenLabs.voice(id, { model, language }))`, any other service
+  `Narrator.toLayer({ speak })`, and `Speech.cached` keeps its takes in corte's cache so a line
+  isn't paid for twice (`tools.md`).
 
 ## Effects
 
 - An **impact** sits on the contact frame, or two frames after the picture: the eye forgives
   sound up to two frames late and notices it one frame early.
 - A **riser** ends exactly on the reveal. A **whoosh** peaks on the fastest frame of the move it
-  goes with, so it starts a little before it.
+  goes with, so it starts a little before it. Don't work out where they start: play them where
+  the moment is and say which of their points lines up with it, `sync`.
+  `Sound.play(Foley.riser({ length: "2 seconds" }), { sync: "end" })` at the reveal,
+  `Sound.play(Foley.whoosh({ length: "0.8 seconds" }), { sync: "peak" })` at the move's fastest.
 - Layer for the big moments (an impact with a low boom and a click on top); keep whooshes
   restrained: a whoosh on every move is noise.
 - A bed under each place (room tone, wind, a crowd, a projector) makes a picture a place. Build
@@ -133,9 +141,10 @@ never the film's signature.
 ## Silence
 
 A gap before an impact makes it hit harder, and silence only works against sound. Pull the music
-out a third to two thirds of a second (10 to 20 frames) before a reveal or a punchline, then land
-the hit on the downbeat, `Tempo.next("bar")`. After the
-end card's sting, let the last chord ring out rather than cutting it.
+out a third to two thirds of a second (10 to 20 frames) before a reveal or a punchline,
+the held beat wrapped in a fade, `yield* Effect.sleep("0.5 seconds").pipe(Mix.fade("music", { to: 0, over: "0.15 seconds" }))`,
+then land the hit on the downbeat, `Tempo.next("bar")`. After the end card's sting, let the last chord ring out rather than
+cutting it.
 
 ## The mix
 
@@ -222,11 +231,13 @@ timeline, a `Mix.Listening` in the shot's props, `Cut.level`, `Cut.spectrum`, `C
 - Its `silences` (a `silence` row in the text) are the beats between lines: the frames and seconds
   no line plays, the lines on either side, and what plays `under` it. Check each held beat there,
   not by subtracting frame ranges; an empty `under` is dead air, nothing at all plays.
-- Measure the mix second by second and as a whole (`review.md`, Verifying audio).
+- `bunx corte listen Film.ts` measures the mix as a whole, and each line against what plays under
+  it, in dB: under 6 it warns that the line may be hard to make out; aim for 10 or more. After
+  `corte install hearing`, it also transcribes every line with Whisper and marks it ✓ or ✗ by
+  whether the words came through: the check for a line nobody can make out.
+- `corte rhythm Film.ts out/film.mp4` reads a render's loudness second by second, and flags
+  silences, drops and clipping (`review.md`, Verifying audio).
 - A view that reads the sound: `corte listen` lists what the film listens to, its range in dBFS
   and its onsets' frames; draw a frame on an onset and one between.
-- Check voice against music by measuring them apart: write the soundtrack once with the music's
-  gain at 0 and once with every voice's gain at 0 (`bun soundtrack.ts out/voice.wav`), measure
-  both with `scripts/loudness.sh`, and compare: the voice should be 10 LU or more above the music.
 - Then ask the user to listen, with specific questions: is every line clear over the music?
   Does the hit at 0:12 land? Is anything too loud, or too quiet?

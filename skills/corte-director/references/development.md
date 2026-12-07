@@ -46,11 +46,11 @@ better answer to a part of the film.
 An animatic of one still per shot shows timing and sound but not motion, acting, camera or
 transitions. The story reel adds them in two steps, both made of the film's own code:
 
-1. **Pose reel.** List key poses per shot in `timeline.ts` (`poses: [0, 24, 50]`, frames in the
-   shot) and run the corte skill's `templates/film/animatic.sh`: each pose is drawn and held until
-   the next, over the whole soundtrack. It shows staging, the key beats inside a shot and where
-   the acting changes, in seconds of rendering, however heavy the film. A shot with no `poses`
-   shows its middle frame.
+1. **Pose reel.** List key poses per shot in `timeline.ts` (`poses: [0, 0.8, 1.7]`, seconds from
+   the shot's start) and run the template's `animatic.sh`: each pose is drawn and held until the
+   next, over the whole soundtrack. It shows staging, the key beats inside a shot and where the
+   acting changes, in seconds of rendering, however heavy the film. A shot with no `poses` shows
+   its middle.
 2. **Blocked reel.** Write each shot as blocking: placeholder shapes for anything unfinished, at
    their key poses, moving between them simply (held, or one plain ease), with the real camera moves
    and the real transitions between shots. Render the whole film (`corte render`, `--incremental`

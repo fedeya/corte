@@ -53,13 +53,19 @@ export const turn = Effect.gen(function* () {
   return { setup, change }
 })
 
-/** The button: a pause of at least half a second, then the payoff on the next beat, and a hit as it starts. */
+/**
+ * The button: a pause of at least half a second, then the hit on the next beat, `hit`, which the
+ * picture slams in on and the sound lands 70 milliseconds after, and the payoff said once it has:
+ * the picture keys to the hit, so the hit is what it returns.
+ */
 export const button = Effect.gen(function* () {
   yield* Effect.sleep("0.15 seconds")
   yield* say("Then a pause.")
   yield* Effect.sleep("0.5 seconds")
   yield* Tempo.next("beat")
+  const hit = yield* Film.now
   yield* Sound.play(Foley.impact(), { offset: "70 millis", gain: 0.9 })
-  const payoff = yield* say("And the payoff.")
-  return { payoff }
+  yield* Effect.sleep("0.3 seconds")
+  yield* say("And the payoff.")
+  return { hit }
 })

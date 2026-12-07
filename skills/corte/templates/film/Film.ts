@@ -1,18 +1,20 @@
-import { Captions, Composition, Film, Sound, Tempo } from "corte-video"
+import { Captions, Composition, Film, Tempo } from "corte-video"
 import { Effect } from "effect"
 import { color, font } from "./look.ts"
-import { score } from "./score.ts"
+import { section } from "./score.ts"
 import { button, cast, hook, turn } from "./script.ts"
 import { Button, Hook, Landing, Turn } from "./shots.ts"
-import { bpmAt, fps, height, type ShotName, shots, width } from "./timeline.ts"
+import { fps, height, type ShotName, shots, width } from "./timeline.ts"
 
-// The film: its assets, the score under all of it, and its shots in order, each lasting exactly its
-// bars while its script in script.ts says its lines and plays its sounds; the captions over it.
+// The film: its assets and its shots in order, each lasting exactly its bars while its script in
+// script.ts says its lines and plays its sounds and its section of the score plays under it; the
+// captions over it.
 //
 //   bunx corte strip Film.ts --scene Hook --frames 0,6,12,30,60,119 --output out/hook.png
 //   bunx corte timeline Film.ts
-//   ./animatic.sh            each shot's key poses over the soundtrack, in seconds
-//   bunx corte render Film.ts --output out/film.mp4
+//   bunx corte listen Film.ts       the voices over the music, the loudness
+//   ./animatic.sh                   each shot's key poses over the soundtrack
+//   bunx corte render Film.ts --output out/film.mp4 --loudness -14 --incremental
 
 const assets = {
   // The faces in look.ts; text that names none is set in the first.
@@ -35,15 +37,20 @@ const forBars = Effect.fn("forBars")(function* (name: ShotName) {
   return { length: yield* Tempo.bars(shot?.bars ?? 1) }
 })
 
+/** A shot's script with its section of the score under it, from its first beat until the shot ends. */
+const scored = <A, E, R>(name: ShotName, script: Effect.Effect<A, E, R>) =>
+  Effect.andThen(Effect.forkScoped(section(name)), script)
+
 const timeline = () =>
   Effect.gen(function* () {
-    // From the film's start, under every shot, ducking under the voices.
-    yield* Sound.play(score(), { gain: 0.5 })
-    yield* Film.shot(Hook, hook, yield* forBars("Hook"))
-    yield* Film.shot(Turn, turn, yield* forBars("Turn"))
-    yield* Film.shot(Button, button, yield* forBars("Button"))
-    // Only the picture: it calls back to the hook without a line or a sound cue.
-    yield* Film.shot(Landing, { ...(yield* forBars("Landing")), enter: { kind: "slide", over: "0.4 seconds" } })
+    yield* Film.shot(Hook, scored("Hook", hook), yield* forBars("Hook"))
+    yield* Film.shot(Turn, scored("Turn", turn), yield* forBars("Turn"))
+    yield* Film.shot(Button, scored("Button", button), yield* forBars("Button"))
+    // Only the picture and the music: it calls back to the hook without a line or a sound cue.
+    yield* Film.shot(Landing, scored("Landing", Effect.void), {
+      ...(yield* forBars("Landing")),
+      enter: { kind: "slide", over: "0.4 seconds" },
+    })
   })
 
 export default Film.composition({
@@ -61,4 +68,4 @@ export default Film.composition({
       opacity: 0.85,
     }),
   },
-}).pipe(Composition.provide([Tempo.layer({ bpm: bpmAt(0) }), ...cast]), Composition.entry)
+}).pipe(Composition.provide([Tempo.layer({ bpm: shots[0].bpm }), ...cast]), Composition.entry)

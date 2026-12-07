@@ -13,7 +13,8 @@ corte renders video from TypeScript. A film is `Film.composition`: its size and 
 assets, and a **timeline**, an Effect in film time where `yield*` is "then" and `Effect.sleep` a
 pause. The timeline puts shots on screen, `Film.shot(View, program)`, plays sounds and says lines;
 each shot is drawn by an Effect UI view (`h.group`, `h.rect`, `h.label`, …) and lasts as long as
-its program. The `corte` command previews, renders, and shows you what you made as files you can
+its program, or a `length` it's given, `Film.shot(View, { length: "2 seconds" })` for one with
+nothing to do. The `corte` command previews, renders, and shows you what you made as files you can
 read: frames, contact sheets, motion paths, a timeline of every sound, the mix's loudness.
 
 Run it as `bunx corte <command>` in a project, or `bun run corte <command>` inside the corte
@@ -87,11 +88,11 @@ closest.
    tools in `references/tools.md`), and how to get what's missing. Don't plan what this machine can't build.
 2. **Create the project**: `bunx --package corte-video corte new my-film --json`, then work in
    `my-film`. It installs the dependencies and the `corte` skill in the project, and leaves
-   one animated shot in `Film.ts`. Open it with `bun run preview`.
-3. For a film with multiple shots, voices and music, see `templates/film/` in this skill's folder
-   for a larger example. Its magenta placeholders demonstrate marks, the beat and a callback.
-   `references/project.md` says what each file holds. To run that example's narrator, use
-   `bunx corte install speech kokoro` and `bun add onnxruntime-node phonemizer`.
+   one animated shot in `Film.ts`. Open it with `bun run preview`. For a film with several shots,
+   voices and music, start from the film template instead, `corte new my-film --template film --json`:
+   a tempo map, scripts that return the marks their pictures key to, a narrator, a score on the
+   beat, captions and an animatic, as magenta placeholders. `references/project.md` says what each
+   file holds. Its `next` downloads the narrator's voice, `bunx corte install speech kokoro`.
 4. `bunx corte strip Film.ts --samples 8 --output out/first.png`, and look at the sheet.
 
 ## The loop
@@ -120,7 +121,7 @@ build on it.
 
 | Command | Use it to |
 |---|---|
-| `new <directory>` | Create a project with one animated shot and install its dependencies and the `corte` skill |
+| `new <directory> [--template film]` | Create a project, one animated shot or the film template, and install its dependencies and the `corte` skill |
 | `doctor` | See what this machine can do, and how to get what's missing |
 | `timeline` | List shots, transitions, sounds and lines with their frames, and warnings |
 | `check [--safe-area]` | Find, without drawing, what a render would stop at and what doesn't fit |
@@ -130,11 +131,13 @@ build on it.
 | `inspect --at … --json` | One frame's scene as the renderer sees it: boxes, font sizes, what's off frame |
 | `snapshot save \| check \| forget` | Approve frames, then find what a revision changed, pixel by pixel |
 | `listen` | The mix's loudness and true peak, how far each line stands over the music, the words heard |
+| `rhythm Film.ts film.mp4` | A render's motion, cuts against the beat, loudness and intensity over time, and what's off |
+| `find --text … \| --changes` | Where a text shows, or when a region of a render changes |
 | `preview` | A live page that redraws on save, for the user to watch and hear |
-| `render --output film.mp4 [--scene] [--processes n] [--incremental]` | Encode MP4, MOV or WebM (alpha), or GIF; `--incremental` draws and encodes a revision's changed frames only |
+| `render --output film.mp4 [--scene] [--range] [--loudness -14] [--processes n] [--incremental]` | Encode MP4, MOV or WebM (alpha), or GIF; `--incremental` draws and encodes a revision's changed frames only; `.wav` writes the sound alone, no frame drawn |
 | `captions --output film.srt` | Subtitles as SRT or VTT |
-| `install speech \| hearing \| skill` | Voices, the ears behind `listen`, or the skills, in this project |
-| `generate image "<prompt>"` | A picture from a generator on this machine (`references/tools.md`) |
+| `install speech \| hearing \| reading \| skill` | Voices, the ears behind `listen`, the eyes behind `find --text`, or the skills, in this project |
+| `generate image "<prompt>" \| images <plan>` | A picture, or a plan of several, from a generator on this machine (`references/tools.md`) |
 
 Positions (`--at`, `--frames`, `--range`) are frames or moments: `45`, `1.6s`, `00:00:01:18`;
 `--scene` makes them local to a shot, and `--nest <name>` works on one nest the film lays out.
@@ -226,8 +229,7 @@ line clear over the music, does the hit at 0:12 land, is anything too loud?
    make a film look generated" is left on any sheet.
 2. **Render** to a new file name at the loudness it's delivered at:
    `bunx corte render Film.ts --output out/film.mp4 --loudness -14`; a heavy film renders faster
-   with `--processes 4` or the template's `render.sh`, and a revision of a film rendered before
-   with `--incremental` (`references/project.md`, Rendering a revision). When it's slow, its `--json`
+   with `--processes 4`, and a revision of a film rendered before with `--incremental` (`references/project.md`, Rendering a revision). When it's slow, its `--json`
    names the slow shot and frames, what they're made of, and in `findings` what to try, each with
    the command (`references/review.md`, Where a render's time went).
 3. **Verify the file**: duration, codec, sound present, the first frame (it is the thumbnail):
@@ -255,5 +257,5 @@ render does.
 | `references/score.md` | Writing the music: motif, spotting, tempo map, form, synthesis recipes, mixing |
 | `references/tools.md` | Blender, image generation, asset libraries, transcription, fonts, FFmpeg recipes |
 | `references/review.md` | Which frames to look at, `corte rhythm`, the checklists, verifying sound and the file |
-| `templates/film/` | A four-shot film from its timeline: tempo map, scripts that return marks, a motif-first score, animatic and render scripts |
+| `templates/film/` | What `corte new --template film` writes: a four-shot film from its timeline, a tempo map, scripts that return marks, a motif-first score on the beat, an animatic |
 | `scripts/loudness.sh` | Measures a file's loudness, and normalizes one corte didn't make to −14 LUFS without touching the picture |

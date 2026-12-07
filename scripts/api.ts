@@ -9,9 +9,9 @@ import { type Entry, Group, type Module, ReferenceJson } from "../apps/docs/src/
 // Reads corte with the TypeScript compiler and writes the docs site's API reference: every module
 // `corte` exports, with the summary its barrel comment gives, and every export of each, with its
 // kind, signature, TSDoc and `@category`. TSDoc is Markdown, and each `ts` code block in it is an
-// example, type-checked as a module of its own that imports `corte-video`, as is each `ts` block of the
-// docs site's guides. It fails, listing what's missing, when a module or an export has no TSDoc or
-// category, or an example doesn't compile.
+// example, type-checked as a module of its own that imports `corte-video`, as is each `ts` block of
+// the docs site's guides and of the skills corte ships. It fails, listing what's missing, when a
+// module or an export has no TSDoc or category, or an example doesn't compile.
 
 /** A line of a source, for messages: `packages/core/src/scene.ts:12`. */
 interface Location {
@@ -42,6 +42,8 @@ class IncompleteReferenceError extends Schema.TaggedError<IncompleteReferenceErr
 // Code blocks in TypeScript, and the lines in a comment that open one.
 const exampleBlock = /^```(?:ts|typescript)\b[^\n]*\n([\s\S]*?)^```/gm
 const exampleOpening = /^\s*\*?\s*```(?:ts|typescript)\b/
+// A skill's blocks may sit in a list item, indented: the block closes at its opening's indent.
+const indentedBlock = /^( *)```(?:ts|typescript)\b[^\n]*\n([\s\S]*?)^\1```/gm
 
 const empty: Markdown.Document = { blocks: [] }
 
@@ -410,6 +412,25 @@ const program = Effect.gen(function* () {
     for (const match of text.matchAll(exampleBlock)) {
       const line = text.slice(0, match.index).split("\n").length
       examples.push({ code: match[1] ?? "", at: { file, line }, owner: `guide ${name}` })
+    }
+  }
+
+  // So are the skills' corte ships, which agents copy from: a block that no longer compiles teaches
+  // an API that's gone.
+  const skills = path.join(root, "skills")
+  for (const name of (yield* fs.readDirectory(skills, { recursive: true }))
+    .filter((name) => name.endsWith(".md"))
+    .sort()) {
+    const file = path.join("skills", name)
+    const text = yield* fs.readFileString(path.join(root, file))
+    for (const match of text.matchAll(indentedBlock)) {
+      const indent = match[1] ?? ""
+      const line = text.slice(0, match.index).split("\n").length
+      const code = (match[2] ?? "")
+        .split("\n")
+        .map((each) => (each.startsWith(indent) ? each.slice(indent.length) : each))
+        .join("\n")
+      examples.push({ code, at: { file, line }, owner: `skill ${name}` })
     }
   }
 

@@ -39,7 +39,10 @@ const assets = new Map<string, ReadonlyArray<string>>([
     // next to its own.
     [
       "./skills/corte/SKILL.md",
+      // `corte new --template film` copies every file of it.
       "./skills/corte/templates/film/Film.ts",
+      "./skills/corte/templates/film/animatic.sh",
+      "./skills/corte/templates/film/tsconfig.json",
       "./skills/corte/templates/starter/Film.ts",
       "./skills/corte/templates/starter/tsconfig.json",
       "./skills/corte-director/SKILL.md",

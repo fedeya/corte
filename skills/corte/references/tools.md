@@ -23,17 +23,18 @@ with its source, author and license.
 Shapes, type, gradients, masks, layers with dither and grain, pixel sources, WGSL shaders
 (`Pixels.shader`), 3D meshes made in code (`Space.box`, `lathe`, `extrude`, `tube`, `sweep`,
 `combine`, `text`), synthesized sound effects
-(`Sound.*`, `Sound.synth`), a synthesized score and local voices need no files and no licenses,
+(`Foley.*`, `Sound.synth`), a synthesized score and local voices need no files and no licenses,
 and render the same everywhere. A picture made from shapes also animates: its parts move,
 draw on and recolor. Reach for files when the film needs something corte can't draw well: a
 photograph, a real place, a character with a skeleton, a real sound.
 
 Two limits shape every file you bring in:
 
-- **3D** from glTF or GLB brings geometry, vertex colors, UVs, skins and animations, and the
-  material's base color and its first base-color texture, PNG, JPEG or WebP, in the file or
-  beside it. Draco and meshopt compression come through; KTX2 textures and morph targets don't.
-  Deliver one GLB with one texture atlas.
+- **3D** from glTF or GLB brings geometry, vertex colors, UVs, skins and animations, and each
+  primitive as a surface of its own with its material: its base color and texture, its metallic
+  and roughness factors and texture, its normal map, a clear coat, or unlit. Textures are PNG,
+  JPEG or WebP, in the file or beside it. Draco and meshopt compression come through; KTX2
+  textures and morph targets don't.
 - **Sound** files are anything FFmpeg reads, decoded when the film loads, at their own rate,
   mono or stereo: declare each with `Assets.sound(name, file, { role, points })` in
   `assets.sounds`. Trim a file's silence first (below), so it lasts as long as it sounds.
@@ -78,7 +79,7 @@ bpy.ops.export_scene.gltf(filepath=out, export_format="GLB", export_apply=True)
 
 | Source | License | Notes |
 |---|---|---|
-| Poly Haven (polyhaven.com) | CC0 | API: `curl -A "<your app>/1.0" https://api.polyhaven.com/files/<asset>`; a unique User-Agent is required; credit is asked. Pack its glTF to one GLB |
+| Poly Haven (polyhaven.com) | CC0 | API: `curl -A "<your app>/1.0" https://api.polyhaven.com/files/<asset>`; a unique User-Agent is required; credit is asked. Pack its glTF to one GLB. Its HDRIs, as `.hdr` or `.exr`, go in a Space source's `panoramas` and light the world |
 | Kenney (kenney.nl/assets) | CC0 | Low-poly kits, game-ready |
 | Quaternius (quaternius.com) | CC0 | Characters, many rigged and animated |
 | Khronos glTF-Sample-Assets (GitHub) | Per model, in `metadata.json` | The Fox is CC0 with a CC BY rig: credit it |
@@ -159,9 +160,9 @@ generator ignores the take.
   or with FFmpeg, which corte needs anyway: `ffmpeg -i in.jpg -vf "scale=1920:1080:force_original_aspect_ratio=increase,crop=1920:1080" out.png`.
   `sips -g pixelWidth -g pixelHeight in.png` reads a size on macOS.
 - Trace to vectors, to animate as paths: `vtracer --input in.png --output out.svg --preset poster`
-  (`cargo install vtracer-cli`), or `potrace` for one color. corte draws SVG path data (`h.path`),
-  not SVG files: take each path's `d` (after `npx svgo --multipass` has baked its transforms in),
-  or rasterize the SVG to PNG and use `h.image`.
+  (`cargo install vtracer-cli`), or `potrace` for one color. The SVG file draws whole as an image,
+  in vectors (`Assets.image`); to move its parts apart, take each path's `d` (after
+  `npx svgo --multipass` has baked its transforms in) and draw it with `h.path`.
 
 **Open collections**
 
@@ -199,7 +200,7 @@ generator ignores the take.
 
 | Source | License | Notes |
 |---|---|---|
-| corte's `Sound.*` | Yours | Synthesized; start here |
+| corte's `Foley.*` | Yours | Synthesized; start here |
 | Freesound | Per sound: filter `license:"Creative Commons 0"` | API with a key; previews are free to fetch, originals need OAuth; credit CC BY sounds |
 | Kenney audio | CC0 | Interface and game sounds |
 | Sonniss GDC bundles | Royalty-free, no credit, no redistribution | Gigabytes of WAV; download by hand |

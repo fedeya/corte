@@ -1,15 +1,19 @@
-import { Sound } from "corte-video"
-import { beatSeconds, type ShotName, shots, total } from "./timeline.ts"
+import { Mix, Sound, Tempo } from "corte-video"
+import { Duration, Effect, Schema, Stream } from "effect"
+import type { ShotName } from "./timeline.ts"
 
-// The score, built the way references/score.md says: a motif first, instruments as functions of
-// time, an arrangement table that says what plays in each shot and how the motif is set there,
-// and one bus with a delay. It reads the tempo map from timeline.ts, so a bar of the film is a
-// bar here. Its sound is a scaffold: choose the motif, the instruments and their world for the
-// film, and change one thing at each section, as the arrangement below does.
+// The score, built the way references/score.md says: a motif first, instruments as kinds of sound,
+// and an arrangement that says what plays in each shot and how the motif is set there. Each shot
+// plays its section on the film's own beat lines while it runs (Film.ts starts it), so a bar here
+// is a bar of the film at whatever tempo it's in, and nothing is counted in seconds. Every part
+// goes through one group, the score's bus. Its sound is a scaffold: choose the motif, the
+// instruments and their world for the film, and change one thing at each section, as the
+// arrangement below does.
 
-const rate = 48_000
 const tau = 2 * Math.PI
 const hz = (note: number) => 440 * 2 ** ((note - 69) / 12)
+/** The rate corte synthesizes a sound at: what a sharp edge is smoothed over. */
+const rate = 48_000
 
 // The motif: semitones above the shot's root, and how many beats each lasts. Every section sets
 // these same intervals and rhythm in its own way.
@@ -22,13 +26,11 @@ const motif: ReadonlyArray<readonly [step: number, beats: number]> = [
 ]
 
 type Setting = "none" | "plain" | "inverted" | "high"
+type Part = "kick" | "bass" | "hat" | "pad"
 
 /** What plays in each shot, its root, and how it sets the motif: the shape of the music. */
 const arrangement: Readonly<
-  Record<
-    ShotName,
-    { readonly root: number; readonly motif: Setting; readonly parts: ReadonlyArray<"kick" | "bass" | "hat" | "pad"> }
-  >
+  Record<ShotName, { readonly root: number; readonly motif: Setting; readonly parts: ReadonlyArray<Part> }>
 > = {
   Hook: { root: 57, motif: "plain", parts: ["pad"] },
   Turn: { root: 57, motif: "plain", parts: ["kick", "bass", "hat", "pad"] },
@@ -36,8 +38,19 @@ const arrangement: Readonly<
   Landing: { root: 60, motif: "high", parts: ["pad"] },
 }
 
-/** A sound's value at each age in seconds, called once a sample, in order. */
-type Voice = (age: number) => number
+/**
+ * The score's bus, its level in the mix: every part goes through it and out as music, so it ducks
+ * under the voices, in one small room.
+ */
+export const Score = Mix.group("Score", {
+  role: "music",
+  gain: 0.15,
+  filters: [Mix.reverb({ tail: "1.2 seconds", wet: 0.15 })],
+})
+
+// The instruments. Each is a sound at each age, the same however often it's drawn: a phase is
+// worked out from the age, never carried from one sample to the next. A filter that moves over
+// the note is the mix's, given where the note is played.
 
 /** A naive saw's sharp edge, smoothed (PolyBLEP), so high notes don't alias into a buzz. */
 const blep = (t: number, dt: number) => {
@@ -52,93 +65,63 @@ const blep = (t: number, dt: number) => {
   return 0
 }
 
-/** A state-variable lowpass (Simper's), stable when its cutoff moves. */
-const lowpass = (q = 0.9) => {
-  let ic1 = 0
-  let ic2 = 0
-  return (x: number, cutoff: number) => {
-    const g = Math.tan((Math.PI * Math.min(cutoff, rate * 0.45)) / rate)
-    const k = 1 / q
-    const a1 = 1 / (1 + g * (g + k))
-    const a2 = g * a1
-    const a3 = g * a2
-    const v3 = x - ic2
-    const v1 = a1 * ic1 + a2 * v3
-    const v2 = ic2 + a2 * ic1 + a3 * v3
-    ic1 = 2 * v1 - ic1
-    ic2 = 2 * v2 - ic2
-    return v2
-  }
+/** A saw at `frequency`, `age` seconds in, starting `offset` of a cycle along. */
+const saw = (frequency: number, age: number, offset = 0) => {
+  const phase = (frequency * age + offset) % 1
+  return 2 * phase - 1 - blep(phase, frequency / rate)
 }
 
-const kick: Voice = (age) => Math.sin(tau * (50 * age + 4.5 * (1 - Math.exp(-age / 0.02)))) * Math.exp(-age / 0.18)
+const kick = Sound.synth("film/kick", {
+  length: "0.6 seconds",
+  role: "music",
+  render: (age) => Math.sin(tau * (50 * age + 4.5 * (1 - Math.exp(-age / 0.02)))) * Math.exp(-age / 0.18),
+})
 
-/** A saw bass through a lowpass whose cutoff falls after the attack. */
-const bass = (note: number, held: number): Voice => {
-  const frequency = hz(note)
-  const filter = lowpass(1.4)
-  let phase = 0
-  return (age) => {
-    phase = (phase + frequency / rate) % 1
-    const saw = 2 * phase - 1 - blep(phase, frequency / rate)
-    const gate = age < held ? 1 : Math.exp(-(age - held) / 0.03)
-    return filter(saw, 180 + 1400 * Math.exp(-age / 0.08)) * gate * Math.min(1, age * 400)
-  }
-}
+/** A closed hat: noise, 40 ms long. Its lows are taken out where it's played. */
+const hat = Sound.synth("film/hat", {
+  length: "80 millis",
+  role: "music",
+  render: (age, noise) => noise() * Math.exp(-age / 0.012),
+})
+
+/** A saw bass, held `held` seconds. Its filter closes after the attack where it's played. */
+const bass = Sound.make("film/bass", { args: { note: Schema.Finite, held: Schema.Finite } }, ({ note, held }) => ({
+  length: Duration.seconds(held + 0.15),
+  role: "music",
+  render: (age) => saw(hz(note), age) * (age < held ? 1 : Math.exp(-(age - held) / 0.03)) * Math.min(1, age * 400),
+}))
 
 /** FM, a bell (Chowning's ratio of 1:1.4), for the motif. */
-const bell = (note: number): Voice => {
-  const carrier = hz(note)
-  return (age) => {
+const bell = Sound.make("film/bell", { args: { note: Schema.Finite } }, ({ note }) => ({
+  length: "2.5 seconds",
+  role: "music",
+  render: (age) => {
+    const carrier = hz(note)
     const decay = Math.exp(-age / 0.9)
     return (
       Math.sin(tau * carrier * age + 4 * decay * Math.sin(tau * carrier * 1.4 * age)) * decay * Math.min(1, age * 2000)
     )
-  }
-}
+  },
+}))
 
-/** Two saws a few cents apart through a lowpass, swelling in and out: a pad. */
-const pad = (notes: ReadonlyArray<number>, held: number): Voice => {
-  const filter = lowpass(0.7)
-  // Starting phases spread apart, the same on every render.
-  const phases = notes.flatMap((_, index) => [(index * 0.31) % 1, (index * 0.31 + 0.5) % 1])
-  return (age) => {
-    let sum = 0
-    notes.forEach((note, index) => {
-      for (const [voice, detune] of [
-        [index * 2, 0.997],
-        [index * 2 + 1, 1.003],
-      ] as const) {
-        const step = (hz(note) * detune) / rate
-        phases[voice] = ((phases[voice] ?? 0) + step) % 1
-        const phase = phases[voice] ?? 0
-        sum += 2 * phase - 1 - blep(phase, step)
-      }
-    })
-    const swell = Math.min(1, age / 0.4) * (age < held ? 1 : Math.exp(-(age - held) / 0.5))
-    return filter(sum / (notes.length * 2), 900) * swell
-  }
-}
-
-/** Seeded noise in [-1, 1): every render sounds the same. */
-const noise = (seed: number) => {
-  let state = seed >>> 0
-  return () => {
-    state = (Math.imul(state, 1_664_525) + 1_013_904_223) >>> 0
-    return state / 0x80_00_00_00 - 1
-  }
-}
-
-/** A closed hat: noise with its lows taken out, 40 ms long. */
-const hat = (random: () => number): Voice => {
-  let last = 0
-  return (age) => {
-    const next = random()
-    const bright = next - last
-    last = next
-    return bright * Math.exp(-age / 0.012)
-  }
-}
+/** Two saws a few cents apart for each note, swelling in and out over `held` seconds: a pad. */
+const pad = Sound.make(
+  "film/pad",
+  { args: { notes: Schema.Array(Schema.Finite), held: Schema.Finite } },
+  ({ notes, held }) => ({
+    length: Duration.seconds(held + 1.5),
+    role: "music",
+    render: (age) => {
+      let sum = 0
+      notes.forEach((note, index) => {
+        // Starting phases spread apart, the same on every render.
+        sum += saw(hz(note) * 0.997, age, (index * 0.31) % 1) + saw(hz(note) * 1.003, age, (index * 0.31 + 0.5) % 1)
+      })
+      const swell = Math.min(1, age / 0.4) * (age < held ? 1 : Math.exp(-(age - held) / 0.5))
+      return (sum / (notes.length * 2)) * swell
+    },
+  }),
+)
 
 /** The motif as notes of a setting, in beats from the start of a bar. */
 const notesOf = (setting: Setting, root: number): ReadonlyArray<{ readonly note: number; readonly beat: number }> => {
@@ -154,66 +137,73 @@ const notesOf = (setting: Setting, root: number): ReadonlyArray<{ readonly note:
       })
 }
 
-let made: Sound.Sound | undefined
-
 /**
- * The whole score, as long as the film: a sound, softly limited so nothing clips, made the first
- * time it's asked for. Its role is music, so it ducks under the voices.
+ * A shot's section of the score, from its first beat on, on the film's beat lines at whatever
+ * tempo it's in. Film.ts forks it in the shot, and it stops when the shot ends, its last notes
+ * ringing on.
  */
-export const score = (): Sound.Sound => {
-  if (made !== undefined) return made
-  const length = Math.ceil(total * rate)
-  const left = new Float32Array(length)
-  const right = new Float32Array(length)
-  // The bus: everything summed, with a dotted-eighth delay on what's sent to it.
-  const send = new Float32Array(length)
-  const add = (at: number, seconds: number, pan: number, gain: number, voice: Voice, delay = 0) => {
-    const first = Math.round(at * rate)
-    const last = Math.min(length, first + Math.round(seconds * rate))
-    const toLeft = Math.cos(((pan + 1) * Math.PI) / 4) * gain
-    const toRight = Math.sin(((pan + 1) * Math.PI) / 4) * gain
-    for (let index = Math.max(0, first); index < last; index++) {
-      const value = voice((index - first) / rate)
-      left[index] = (left[index] ?? 0) + value * toLeft
-      right[index] = (right[index] ?? 0) + value * toRight
-      send[index] = (send[index] ?? 0) + value * gain * delay
-    }
-  }
-  const random = noise(7)
-  let start = 0
-  shots.forEach((shot, index) => {
-    const beat = beatSeconds(index)
-    const plan = arrangement[shot.name]
-    for (let bar = 0; bar < shot.bars; bar++) {
-      const downbeat = start + bar * 4 * beat
-      if (plan.parts.includes("pad")) {
-        add(downbeat, 4 * beat + 1.5, 0, 0.22, pad([plan.root - 12, plan.root - 5, plan.root], 4 * beat))
-      }
-      for (let step = 0; step < 4; step++) {
-        const at = downbeat + step * beat
-        if (plan.parts.includes("kick")) add(at, 0.6, 0, 0.9, kick)
-        if (plan.parts.includes("bass")) add(at + beat / 2, beat / 2, 0, 0.35, bass(plan.root - 24, beat * 0.35))
-        if (plan.parts.includes("hat")) add(at + beat / 2, 0.08, 0.3, 0.12, hat(random))
-      }
-      // The motif in the first bar of every two, so it breathes.
-      if (bar % 2 === 0) {
-        for (const { note, beat: offset } of notesOf(plan.motif, plan.root)) {
-          add(downbeat + offset * beat, 2.5, -0.2, 0.16, bell(note), 0.35)
+export const section = (name: ShotName) => {
+  const plan = arrangement[name]
+  const has = (part: Part) => plan.parts.includes(part)
+  // Each bar: the pad held through it, and the motif in the first bar of every two, so it breathes,
+  // each note echoed a dotted eighth later at the tempo it's played in.
+  const bars = Tempo.lines("bar", { orNow: true }).pipe(
+    Stream.zipWithIndex,
+    Stream.runForEach(([, index]) =>
+      Effect.gen(function* () {
+        if (has("pad")) {
+          const held = Duration.toSeconds(yield* Tempo.bars(1))
+          yield* Sound.play(pad({ notes: [plan.root - 12, plan.root - 5, plan.root], held }), {
+            through: Score,
+            gain: 0.22,
+            filters: [Mix.lowpass(900)],
+          })
         }
-      }
-    }
-    start += shot.bars * 4 * beat
-  })
-  // The delay on the bus: a dotted eighth at the first tempo, each repeat quieter and darker.
-  const time = Math.round(beatSeconds(0) * 0.75 * rate)
-  const darker = lowpass(0.6)
-  for (let index = time; index < length; index++) {
-    const echo = darker(send[index - time] ?? 0, 3000)
-    send[index] = (send[index] ?? 0) + 0.45 * echo
-    left[index] = (left[index] ?? 0) + echo * 0.7
-    right[index] = (right[index] ?? 0) + echo
-  }
-  const limit = (channel: Float32Array) => channel.map((sample) => Math.tanh(sample) * 0.92)
-  made = Sound.fromSamples("film/score", { sampleRate: rate, channels: [limit(left), limit(right)], role: "music" })
-  return made
+        if (index % 2 !== 0) return
+        const echo = Mix.echo({ delay: yield* Tempo.beats(0.75), decay: 0.4, spread: 0.3 })
+        for (const { note, beat } of notesOf(plan.motif, plan.root)) {
+          yield* Sound.play(bell({ note }), {
+            offset: yield* Tempo.beats(beat),
+            through: Score,
+            gain: 0.16,
+            pan: -0.2,
+            filters: [echo],
+          })
+        }
+      }),
+    ),
+  )
+  // Each beat: the kick on it, the bass and the hat between it and the next.
+  const beats = Tempo.lines("beat", { orNow: true }).pipe(
+    Stream.runForEach(() =>
+      Effect.gen(function* () {
+        const between = yield* Tempo.beats(0.5)
+        if (has("kick")) yield* Sound.play(kick, { through: Score, gain: 0.9 })
+        if (has("bass")) {
+          const held = Duration.toSeconds(yield* Tempo.beats(0.35))
+          yield* Sound.play(bass({ note: plan.root - 24, held }), {
+            offset: between,
+            through: Score,
+            gain: 0.35,
+            filters: [
+              Mix.lowpass([
+                ["start", 1600],
+                ["80 millis", 180, "easeOut"],
+              ]),
+            ],
+          })
+        }
+        if (has("hat")) {
+          yield* Sound.play(hat, {
+            offset: between,
+            through: Score,
+            gain: 0.12,
+            pan: 0.3,
+            filters: [Mix.highpass(6000)],
+          })
+        }
+      }),
+    ),
+  )
+  return Effect.asVoid(Effect.all([bars, beats], { concurrency: "unbounded" }))
 }

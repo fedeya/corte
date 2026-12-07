@@ -6,6 +6,7 @@ import * as Path from "effect/Path"
 import * as Schema from "effect/Schema"
 import * as Argument from "effect/cli/Argument"
 import * as Command from "effect/cli/Command"
+import * as Flag from "effect/cli/Flag"
 import * as ChildProcess from "effect/process/ChildProcess"
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner"
 import * as Skill from "../skill.ts"
@@ -15,9 +16,25 @@ const Manifest = Schema.fromJsonString(
   Schema.Struct({
     name: Schema.Literal(packageName),
     version: Schema.String,
-    peerDependencies: Schema.Struct({ effect: Schema.String, "@effect/platform-bun": Schema.String }),
+    peerDependencies: Schema.Struct({
+      effect: Schema.String,
+      "@effect/platform-bun": Schema.String,
+      "onnxruntime-node": Schema.String,
+      phonemizer: Schema.String,
+    }),
   }),
 )
+
+// What a project starts from: one of the corte skill's templates, every file of it.
+const template = Flag.Literals("template", ["starter", "film"]).pipe(
+  Flag.withDescription(
+    "What to start from: starter, one animated shot; or film, a film of four shots on a tempo map, with scripts that return the marks their pictures key to, a narrator, a score on the beat, captions and an animatic",
+  ),
+  Flag.withDefault("starter"),
+)
+
+// The film template's narrator is a Kokoro voice, which needs these besides its model.
+const narratorPackages = ["onnxruntime-node", "phonemizer"] as const
 
 class ProjectExists extends Schema.TaggedError<ProjectExists>("corte/cli/ProjectExists")("ProjectExists", {
   message: Schema.String,
@@ -41,9 +58,10 @@ export const newProject = Command.make(
       Argument.withSchema(Schema.NonEmptyString),
       Argument.withDescription("Path to a new project directory; its parent must exist"),
     ),
+    template,
   },
   Effect.fn("CLI.new")(
-    function* ({ directory }) {
+    function* ({ directory, template }) {
       const fs = yield* FileSystem.FileSystem
       const path = yield* Path.Path
       const spawner = yield* ChildProcessSpawner.ChildProcessSpawner
@@ -51,11 +69,10 @@ export const newProject = Command.make(
       const changeDirectory = `cd -- ${quoted(output)}`
 
       const skillSource = yield* Skill.source
-      const starter = path.join(skillSource, "corte", "templates", "starter")
-      const [film, tsconfig] = yield* Effect.all([
-        fs.readFileString(path.join(starter, "Film.ts")),
-        fs.readFileString(path.join(starter, "tsconfig.json")),
-      ])
+      const source = path.join(skillSource, "corte", "templates", template)
+      const files = yield* Effect.forEach((yield* fs.readDirectory(source)).sort(), (name) =>
+        Effect.map(fs.readFileString(path.join(source, name)), (text) => ({ name, text })),
+      )
       const packageRoot = path.dirname(skillSource)
       const distribution = packageFromCheckout ? path.join(packageRoot, "packages", "corte", "dist") : packageRoot
       const manifest = yield* fs.readFileString(path.join(distribution, "package.json")).pipe(
@@ -99,24 +116,33 @@ export const newProject = Command.make(
 
       if (staging !== undefined) yield* fs.copyFile(path.join(staging, archive), path.join(output, archive))
 
+      const film = template === "film"
+      const { effect, "@effect/platform-bun": platform, ...optional } = manifest.peerDependencies
       const project = {
         private: true,
         type: "module",
         scripts: {
           preview: "corte preview Film.ts",
-          render: "corte render Film.ts --output film.mp4",
+          render: "corte render Film.ts --output film.mp4 --loudness -14",
           check: "tsc --noEmit",
+          ...(film ? { animatic: "./animatic.sh" } : {}),
         },
         dependencies: {
           [packageName]: staging === undefined ? manifest.version : `file:./${archive}`,
-          ...manifest.peerDependencies,
+          effect,
+          "@effect/platform-bun": platform,
+          ...(film ? Object.fromEntries(narratorPackages.map((name) => [name, optional[name]])) : {}),
         },
         devDependencies: { typescript: "^5.9.3", "@types/node": "^26.6.11" },
       }
       const entry = path.join(output, "Film.ts")
-      yield* fs.writeFileString(entry, film, { flag: "wx" })
-      yield* fs.writeFileString(path.join(output, "tsconfig.json"), tsconfig, { flag: "wx" })
-      yield* fs.writeFileString(path.join(output, ".gitignore"), "/node_modules/\n/film.mp4\n", { flag: "wx" })
+      for (const { name, text } of files) {
+        const file = path.join(output, name)
+        yield* fs.writeFileString(file, text, { flag: "wx" })
+        // A script of the template's runs as a command.
+        if (name.endsWith(".sh")) yield* fs.chmod(file, 0o755)
+      }
+      yield* fs.writeFileString(path.join(output, ".gitignore"), "/node_modules/\n/out/\n/film.mp4\n", { flag: "wx" })
       yield* fs.writeFileString(path.join(output, "package.json"), `${JSON.stringify(project, null, 2)}\n`, {
         flag: "wx",
       })
@@ -141,7 +167,8 @@ export const newProject = Command.make(
         ),
       )
       const skills = [...new Set(placed.map(({ path }) => path))]
-      const next = `${changeDirectory} && bun run preview`
+      // The film's narrator speaks once its model is downloaded, into corte's cache.
+      const next = `${changeDirectory} && ${film ? "bunx corte install speech kokoro && " : ""}bun run preview`
       yield* say({ directory: output, entry, skills, next }, [
         `Created ${output}`,
         ...skills.map((folder) => `Installed the corte skill in ${folder}`),
@@ -153,5 +180,11 @@ export const newProject = Command.make(
   ),
 ).pipe(
   Command.withDescription("Create a new corte project and install its dependencies and coding skill"),
-  Command.withExamples([{ command: "corte new my-film", description: "Start a project with one animated shot" }]),
+  Command.withExamples([
+    { command: "corte new my-film", description: "Start a project with one animated shot" },
+    {
+      command: "corte new my-film --template film",
+      description: "Start from a film of four shots: tempo map, scripts, narrator, score, captions, animatic",
+    },
+  ]),
 )

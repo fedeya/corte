@@ -21,7 +21,7 @@ import * as Movie from "@corte/core/Movie"
 import * as Rasterizer from "@corte/core/Rasterizer"
 import { answer, near, written } from "../terminal/answer.ts"
 import type * as Cards from "../terminal/cards/index.ts"
-import { again, answering, flagValue } from "../terminal/report.ts"
+import { again, answering, flagValue, say } from "../terminal/report.ts"
 import type * as Shown from "../terminal/shown.ts"
 import * as Monitor from "../terminal/monitor.ts"
 import * as Contents from "../reading/contents.ts"
@@ -36,11 +36,26 @@ import * as SourceThreads from "../sources/threads.ts"
 import * as Segments from "../segments.ts"
 
 const moviePath = Flag.File("output").pipe(
-  Flag.withSchema(Schema.String.check(Schema.isPattern(/\.(mp4|mov|webm|gif)$/i))),
+  Flag.withSchema(Schema.String.check(Schema.isPattern(/\.(mp4|mov|webm|gif|wav)$/i))),
   Flag.withDescription(
-    "Path for the movie: .mp4 (H.264), .mov (ProRes 4444, keeps alpha), .webm (VP9, keeps alpha) or .gif",
+    "Path for the movie: .mp4 (H.264), .mov (ProRes 4444, keeps alpha), .webm (VP9, keeps alpha) or .gif; or .wav for its sound alone, mixed as the movie would carry it, no frame drawn",
   ),
 )
+
+// A path for the sound alone: a WAV.
+const soundOnly = (output: string) => /\.wav$/i.test(output)
+
+/** A WAV asked for with nothing to put in it. */
+export class NoSoundToWriteError extends Schema.TaggedError<NoSoundToWriteError>("corte/cli/NoSoundToWriteError")(
+  "NoSoundToWriteError",
+  { output: Schema.String, silent: Schema.Boolean },
+) {
+  override get message(): string {
+    return this.silent
+      ? `${this.output} is the sound alone, which --silent leaves out: drop --silent, or write a movie`
+      : `The film plays no sound there, so there's nothing to write to ${this.output}: render a movie instead`
+  }
+}
 const concurrency = Flag.Int("concurrency").pipe(
   Flag.withSchema(Movie.Concurrency),
   Flag.withDescription("Frames built and rasterized at once (default: one per core); they still reach FFmpeg in order"),
@@ -712,6 +727,23 @@ export const render = Command.make(
       const offset = selected?.startFrame ?? 0
       const named = Option.getOrUndefined(scene)
       const prepMs = Duration.toMillis(prepTime)
+      // The sound alone: mixed as the movie would carry it, its frames never drawn.
+      if (soundOnly(output)) {
+        if (silent) return yield* new NoSoundToWriteError({ output, silent })
+        const [mixTime, wrote] = yield* Effect.timed(
+          Movie.soundtrack(prepared, {
+            output,
+            ...(named === undefined ? {} : { scene: named }),
+            ...(span === undefined ? {} : { span }),
+            loudness: Option.getOrUndefined(loudness),
+          }),
+        )
+        if (!wrote) return yield* new NoSoundToWriteError({ output, silent })
+        const milliseconds = prepMs + Duration.toMillis(mixTime)
+        return yield* say({ output, seconds: rounded(count / fps, 3), milliseconds: Math.round(milliseconds) }, [
+          `Wrote ${output} · the sound alone · ${seconds(milliseconds)} total`,
+        ])
+      }
       if (processes > 1 && !output.toLowerCase().endsWith(".gif")) {
         return yield* inProcesses({
           composition,
@@ -925,7 +957,7 @@ export const render = Command.make(
       ),
   ),
 ).pipe(
-  Command.withDescription("Export a composition to MP4, MOV, WebM or GIF with FFmpeg"),
+  Command.withDescription("Export a composition to MP4, MOV, WebM or GIF with FFmpeg, or its sound alone to WAV"),
   Command.withExamples([
     { command: "corte render Film.ts --output out/film.mp4", description: "The whole film" },
     {
@@ -939,6 +971,10 @@ export const render = Command.make(
     {
       command: "corte render Film.ts --output out/film.mp4 --processes 4 --json",
       description: "In four processes, for frames built in TypeScript",
+    },
+    {
+      command: "corte render Film.ts --output out/mix.wav",
+      description: "The sound alone, mixed as the movie would carry it, in a fraction of the time",
     },
   ]),
 )
