@@ -4,7 +4,7 @@ import { color, font } from "./look.ts"
 import { score } from "./score.ts"
 import { button, cast, hook, turn } from "./script.ts"
 import { Button, Hook, Landing, Turn } from "./shots.ts"
-import { bpmAt, fps, frames, height, type ShotName, shots, width } from "./timeline.ts"
+import { bpmAt, fps, height, type ShotName, shots, width } from "./timeline.ts"
 
 // The film: its assets, the score under all of it, and its shots in order, each lasting exactly its
 // bars while its script in script.ts says its lines and plays its sounds; the captions over it.
@@ -43,7 +43,7 @@ const timeline = () =>
     yield* Film.shot(Turn, turn, yield* forBars("Turn"))
     yield* Film.shot(Button, button, yield* forBars("Button"))
     // Only the picture: it calls back to the hook without a line or a sound cue.
-    yield* Film.shot(Landing, { ...(yield* forBars("Landing")), enter: { kind: "slide", over: frames(12) } })
+    yield* Film.shot(Landing, { ...(yield* forBars("Landing")), enter: { kind: "slide", over: "0.4 seconds" } })
   })
 
 export default Film.composition({

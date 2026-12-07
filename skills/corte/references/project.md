@@ -94,7 +94,8 @@ hits land on it.
 - Inside a shot, put hits on beats. Accents, text landing and camera moves that fall on the grid
   feel edited; ones a few frames off feel sloppy.
 - Using a track you were given: find its BPM (it is often in the file name or metadata; otherwise
-  count beats over 30 seconds) and the frame of its first downbeat, then offset the grid by it.
+  count beats over 30 seconds) and where its first downbeat is, in seconds, then play it from
+  there on a bar line, `Sound.play(track, { trimStart: "0.42 seconds" })`.
 - Shot lengths in bars also make the edit legible as a list: you can see a 2-bar shot is a
   punch and an 8-bar one is a scene that has to earn it.
 

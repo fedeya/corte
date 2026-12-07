@@ -1,5 +1,3 @@
-import { Duration } from "effect"
-
 // One clock for the picture and the music: a tempo map. Each shot lasts whole bars at the tempo
 // in effect, so every cut lands on a downbeat; a shot with a `bpm` changes the tempo from there on,
 // which is where escalation can live (a trip can run 120, then 150, then 180). Film.ts sets that
@@ -9,9 +7,6 @@ import { Duration } from "effect"
 export const fps = 30
 export const width = 1920
 export const height = 1080
-
-/** `count` frames of the picture, as time: to wait a few frames in a shot's script. */
-export const frames = (count: number): Duration.Duration => Duration.seconds(count / fps)
 
 /**
  * The shots, in order, by their views' names: how many bars each lasts, the tempo from it on, and

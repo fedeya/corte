@@ -130,15 +130,37 @@ export default Film.composition({
   `Composition.Provided`: the file system, paths, processes, `Pixels.Gpu` and `Speech.Synthesizer`.
 - **The timeline is an ordinary Effect in film time.** `yield*` is "then", `Effect.sleep("0.5 seconds")`
   a pause, `Film.now` the moment it's at, `Film.until(moment)` waits for one, and a `Schedule` is a
-  rhythm. Lengths are `Duration` inputs: `"0.8 seconds"`, `"66 millis"`, `Duration.seconds(n / fps)`
-  for `n` frames (the template's `frames(n)`). Nothing in it waits on a file, the network or a
-  promise: that fails with `WaitsOutsideError`, naming the shot. And a layout may run the timeline
-  more than once, up to eight times, while its voices say lines it met without a take, so anything
-  it does besides placing shots, sounds and lines (a counter, a log, a write) happens once a run.
-  Read what the film needs from outside in a Layer it provides, built once before film time:
+  rhythm. Lengths are `Duration` inputs: `"0.8 seconds"`, `"66 millis"`. Nothing in it waits on a
+  file, the network or a promise: that fails with `WaitsOutsideError`, naming the shot. And a layout
+  may run the timeline more than once, up to eight times, while its voices say lines it met without
+  a take, so anything it does besides placing shots, sounds and lines (a counter, a log, a write)
+  happens once a run. Read what the film needs from outside in a Layer it provides, built once
+  before film time:
   `class Script extends Context.Service<Script, { lines: ReadonlyArray<string> }>()("film/Script") {}`,
   `Layer.effect(Script, readTheFile)`, `Composition.provide([script, …])`, then `yield* Script` in
   the timeline.
+- **The timeline counts no frames: it's in seconds, beats and marks; frames are the views'.** A
+  pause between lines is time, `Effect.sleep("0.3 seconds")`, and stays that long at any fps. A wait
+  in the music is beats, `Effect.sleep(yield* Tempo.beats(8))` or `Tempo.next("bar")`, and follows
+  the tempo. A sound lined up with the picture is a mark: the timeline takes the moment and plays the
+  sound there, and returns the mark for the view, which counts its frames from it, so the timing is
+  written once.
+
+  ```ts
+  // In the shot's script: the drop, and four tenths of a second later the landing, with its sound.
+  const drop = yield* Film.now
+  yield* Effect.sleep("0.4 seconds")
+  const land = yield* Film.now
+  yield* Sound.play(landing)
+  return { drop, land }
+
+  // In its view: the fall between them, the dust counted in frames from the landing.
+  const fall = Moment.progress(now.at, { from: drop, to: land })
+  const dust = Video.since(now, land) < 2
+  ```
+
+  A count that must land on an exact picture frame, a two-frame flash, is the view's too:
+  `Video.since(now, mark) < 2`.
 - **A shot is a view on screen while its program runs:** `Film.shot(View, program, options)`. It
   starts where the timeline is and ends when its program returns, so shots follow each other and
   nothing is counted by hand: a shot that says a line lasts as long as its take. What the program

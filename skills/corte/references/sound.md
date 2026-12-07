@@ -53,11 +53,13 @@ never the film's signature.
 ## Music on the grid
 
 - Frames a beat: `fps × 60 / BPM`. At 30 fps, 120 BPM is 15 frames, 128 is 14.06, 140 is 12.86,
-  150 is 12. Tempos with whole frames a beat at 30 fps: 60, 72, 75, 90, 100, 120, 150, 180.
-- Compute beat `n` as `Math.round(offset + n * fps * 60 / bpm)` every time; adding rounded beats
-  drifts.
+  150 is 12. Tempos with whole frames a beat at 30 fps: 60, 72, 75, 90, 100, 120, 150, 180. That's
+  for planning: the timeline waits in beats, `Tempo.beats(n)` and `Tempo.next("beat")`, which keep
+  each moment exact, and a view counts from the beat's line, `Video.since(now, beat.from)`.
 - A track you were given: find its BPM (often in the file name or metadata; otherwise count beats
-  over 30 seconds) and the frame of its first downbeat, and set both in `timeline.ts`.
+  over 30 seconds) and where its first downbeat is, in seconds. Set the BPM in `timeline.ts` and
+  play the track from that downbeat on a bar line, `Sound.play(track, { trimStart: "0.42 seconds" })`,
+  so its beats fall on the film's.
 - A synthesized score: `score.md` has how to write it (a motif first, instruments from the
   subject's world, a tempo map, an arrangement that changes at every section) and the recipes:
   drums, acid bass, bells, plucks, pads, chiptune, reverb and delay. `templates/film/score.ts` is a
@@ -102,8 +104,8 @@ never the film's signature.
   shouting, crying, a sung line, is a cloud voice's (`tools.md`) or a recording's.
 - Spell numbers and acronyms as they're said, and give the caption the written form.
 - Lines follow each other, since `say` waits until a line is said: pause between them with
-  `Effect.sleep`, 4 to 8 frames between lines of one speaker, 8 to 15 between speakers, 15 or more
-  before a punchline lands.
+  `Effect.sleep` in seconds: 0.15 to 0.25 between lines of one speaker, 0.25 to 0.5 between
+  speakers, half a second or more before a punchline lands.
 - The user's own recording: `Assets.sound("Take", file, { role: "dialogue" })`, declared in
   `assets.sounds` and played with `Sound.play`. It isn't captioned: put its words on screen
   yourself, or cast a voice with it (`tools.md`). To key the picture to its words, transcribe it
@@ -131,7 +133,8 @@ never the film's signature.
 ## Silence
 
 A gap before an impact makes it hit harder, and silence only works against sound. Pull the music
-out 10 to 20 frames before a reveal or a punchline, then land the hit on the downbeat. After the
+out a third to two thirds of a second (10 to 20 frames) before a reveal or a punchline, then land
+the hit on the downbeat, `Tempo.next("bar")`. After the
 end card's sting, let the last chord ring out rather than cutting it.
 
 ## The mix

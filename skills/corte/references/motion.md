@@ -130,8 +130,10 @@ the path for the fastest frames (a smear), or nothing: at 30 fps short moves rea
   is not.
 - Text holds from when it stops moving: at least 15 frames plus 9 a word to be read once; about
   18 frames a word to be read twice, which is what text carrying the story needs.
-- Hold the frame 10 to 20 frames before a reveal, with the music pulled out, then land it.
-- After a punchline or a reveal, hold the reaction 15 to 30 frames before the next beat.
+- Hold the frame 10 to 20 frames before a reveal (a third to two thirds of a second, an
+  `Effect.sleep` in the script), with the music pulled out, then land it.
+- After a punchline or a reveal, hold the reaction 15 to 30 frames (half a second to a second)
+  before the next beat.
 
 ## Cuts and transitions
 
@@ -146,10 +148,11 @@ the path for the fastest frames (a smear), or nothing: at 30 fps short moves rea
   check the frames on both sides with `corte strip`.
 - Keep where the eye is: if the last frame's focus is on the right, the next shot's focus starts
   near there.
-- **J and L cuts**: let the next scene's sound start 4 to 12 frames before its picture (a J-cut),
-  or the last scene's sound trail into the next picture (an L-cut). In corte a sound isn't cut at
-  its shot's end, so play it where it starts: near the end of the last shot's script for a J-cut
-  (`Sound.play(door, { offset: frames(-8) })` at the start of the next shot's script does the same),
+- **J and L cuts**: let the next scene's sound start 4 to 12 frames (0.15 to 0.4 seconds) before
+  its picture (a J-cut), or the last scene's sound trail into the next picture (an L-cut). In corte
+  a sound isn't cut at its shot's end, so play it where it starts: near the end of the last shot's
+  script for a J-cut (`Sound.play(door, { offset: "-0.25 seconds" })` at the start of the next
+  shot's script does the same),
   and in the last shot's script, ringing on, for an L-cut.
 - On a beat grid, cut on downbeats; inside a shot, land hits on beats.
 
