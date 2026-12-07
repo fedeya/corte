@@ -2,7 +2,7 @@ name: Natives
 
 # Builds corte's native addons for every platform in scripts/packages.ts, opens each where it runs,
 # and keeps the builds as artifacts named natives-<platform>. On pull requests that touch native
-# code; the release workflow calls it to build what it stages.
+# code; the release workflow calls it to build what it publishes.
 on:
   pull_request:
     paths:

@@ -3,12 +3,10 @@ import { Console, Effect, FileSystem, Path, Schema } from "effect"
 import { ChildProcess, ChildProcessSpawner } from "effect/process"
 import { corte, natives } from "./packages.ts"
 
-// Whether the repo's version still has to go to npm, asked before anything is built: the release
-// workflow asks it on Linux, and starts the runners that build and stage only when it does. A
-// version has to go while a package of it isn't on npm and the workflow hasn't tagged it yet: the
-// workflow tags a version once it has staged it, and a staged version isn't on npm until a
-// maintainer approves it.
-// Prints `publish=true` or `publish=false`, for $GITHUB_OUTPUT, and why on stderr.
+// Whether the repo's version needs a release drafted, asked by the release workflow after each
+// push to main: while a package of it isn't on npm and GitHub has no release v<version> yet, draft
+// or published. Publishing the draft is what publishes the packages on npm.
+// Prints `draft=true` or `draft=false`, for $GITHUB_OUTPUT, and why on stderr.
 //   bun scripts/unreleased.ts >> "$GITHUB_OUTPUT"
 
 const Manifest = Schema.fromJsonString(Schema.Struct({ name: Schema.String, version: Schema.String }))
@@ -32,14 +30,17 @@ const program = Effect.gen(function* () {
   const missing = yield* Effect.filter(packages, ({ name, version }) =>
     Effect.map(succeeds("npm", ["view", `${name}@${version}`, "version"]), (listed) => !listed),
   )
-  if (missing.length === 0) return yield* Console.log("publish=false")
+  if (missing.length === 0) {
+    yield* Console.error(`corte ${version} is on npm`)
+    return yield* Console.log("draft=false")
+  }
   const tag = `v${version}`
-  if (yield* succeeds("git", ["ls-remote", "--exit-code", "--tags", "origin", `refs/tags/${tag}`])) {
-    yield* Console.error(`${tag} is tagged: it is staged, waiting for a maintainer to approve it on npm`)
-    return yield* Console.log("publish=false")
+  if (yield* succeeds("gh", ["release", "view", tag])) {
+    yield* Console.error(`${tag} has a release on GitHub: publishing it publishes corte ${version} on npm`)
+    return yield* Console.log("draft=false")
   }
   for (const { name, version } of missing) yield* Console.error(`${name}@${version} is not on npm`)
-  yield* Console.log("publish=true")
+  yield* Console.log("draft=true")
 })
 
 BunRuntime.runMain(program.pipe(Effect.provide(BunServices.layer)))
