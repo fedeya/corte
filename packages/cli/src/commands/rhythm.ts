@@ -5,12 +5,10 @@ import * as Schema from "effect/Schema"
 import * as Argument from "effect/cli/Argument"
 import * as Command from "effect/cli/Command"
 import * as Flag from "effect/cli/Flag"
-import * as Grid from "@corte/core/internal/grid"
 import * as MovieInternal from "@corte/core/internal/movie"
 import * as Output from "@corte/core/internal/output"
 import * as Rate from "@corte/core/internal/rate"
 import * as Still from "@corte/core/internal/still"
-import * as Moment from "@corte/core/Moment"
 import * as Rasterizer from "@corte/core/Rasterizer"
 import * as Media from "../reading/media.ts"
 import * as Played from "../reading/played.ts"
@@ -30,10 +28,22 @@ import { stillFacts, stillOf } from "../still.ts"
 /** The render isn't of the film as it is: another version of it, or another part. */
 export class RenderMismatchError extends Schema.TaggedError<RenderMismatchError>("corte/cli/RenderMismatchError")(
   "RenderMismatchError",
-  { render: Schema.String, film: Schema.String, rendered: Schema.Int, expected: Schema.Int, fps: Schema.Finite },
+  {
+    render: Schema.String,
+    film: Schema.String,
+    rendered: Schema.Int,
+    expected: Schema.Int,
+    fps: Schema.Finite,
+    /** The render's own rate, when it isn't the film's. */
+    renderedFps: Schema.optionalKey(Schema.Finite),
+  },
 ) {
   override get message(): string {
-    return `${this.render} has ${this.rendered} frames, and ${this.film} has ${this.expected} at ${this.fps} fps there: it was rendered from another version of the film, or another part of it. Render it again, with the same --scene or --range given here`
+    const what =
+      this.renderedFps === undefined
+        ? `${this.render} has ${this.rendered} frames, and ${this.film} has ${this.expected} at ${this.fps} fps there`
+        : `${this.render} runs at ${this.renderedFps} fps, and ${this.film} at ${this.fps}`
+    return `${what}: it was rendered from another version of the film, or another part of it. Render it again, with the same --scene or --range given here`
   }
 }
 
@@ -158,60 +168,44 @@ export const rhythm = Command.make(
       const selected = yield* MovieInternal.select(prepared, { scene: Option.getOrUndefined(scene), span })
       const start = selected?.startFrame ?? 0
       const frames = selected?.durationInFrames ?? prepared.video.durationInFrames
-      const end = start + frames
 
-      // What the film plans over the frames the render covers: its shots, and its beats.
-      const shots = prepared.scenes.flatMap((each): ReadonlyArray<Rhythm.Shot> => {
-        const from = Math.max(start, each.startFrame)
-        const to = Math.min(end, each.startFrame + each.durationInFrames)
-        if (to <= from) return []
-        const blend = each.transition
-        return [
-          {
-            name: each.name,
-            startFrame: from - start,
-            frames: to - from,
-            ...(blend === undefined || each.startFrame < start
-              ? {}
-              : { blend: { kind: blend.kind, startFrame: blend.startFrame - start, frames: blend.durationInFrames } }),
-          },
-        ]
-      })
+      // What the film plans over the frames the render covers.
       const timing = prepared.layout?.timing
-      const beats = (timing === undefined ? [] : Grid.linesOf(timing.tempo, timing.end.flicks)).flatMap(
-        (line): ReadonlyArray<Rhythm.Beat> => {
-          const frame = Moment.toFrame(Moment.fromFlicksUnsafe(line.flicks), fps)
-          return frame >= start && frame < end
-            ? [{ frame: frame - start, seconds: (frame - start) / fps, downbeat: line.downbeat }]
-            : []
-        },
+      const plan = Rhythm.planFor(
+        { fps, scenes: prepared.scenes, tempo: timing?.tempo ?? [], end: timing?.end.flicks ?? 0 },
+        { start, frames },
       )
-      const plan: Rhythm.Plan = {
-        fps,
-        frames,
-        shots: shots.length === 0 ? [{ name: "", startFrame: 0, frames }] : shots,
-        beats,
-        tempo: (timing?.tempo ?? []).map((change) => ({
-          seconds: Number(Math.max(0, Moment.toSeconds(change.at) - start / fps).toFixed(3)),
-          bpm: change.bpm,
-          beatsPerBar: change.beatsPerBar,
-        })),
-      }
 
-      // What came out: the render's picture, frame by frame, and its sound.
+      // What came out: the render's picture, frame by frame, and its sound. A render with other
+      // frames, or its frames at another rate, isn't of this film as it is, or not of this part.
       const media = yield* Media.probe(movie)
+      const mismatch = (rendered: number, renderedFps: number | undefined) =>
+        Effect.gen(function* () {
+          // The render to make: of the same film, with the same input, nest, scene and range.
+          const given = yield* Effect.forEach(["--input", "--nest", "--scene", "--range"], (flag) =>
+            Effect.map(flagValue(flag), (value) => (value === undefined ? [] : [flag, value])),
+          )
+          return yield* new Hinted({
+            cause: new RenderMismatchError({
+              render: shown,
+              film: file,
+              rendered,
+              expected: frames,
+              fps,
+              ...(renderedFps === undefined ? {} : { renderedFps }),
+            }),
+            next: ["corte", "render", file, ...given.flat(), "--output", shown].join(" "),
+          })
+        })
+      // A GIF keeps time in hundredths of a second, so its rate isn't the film's to the frame; it
+      // carries no sound to fall out of step with.
+      const rate = media.headerRate
+      if (!/\.gif$/i.test(movie) && rate !== undefined && Math.abs(rate - fps) > fps * 0.001) {
+        return yield* mismatch(Math.round((media.seconds ?? 0) * rate), rate)
+      }
       const size = Played.sizeOf(media.width, media.height)
       const read = yield* Monitor.spinning(`reading ${shown}`, Played.picture(movie, size, frames))
-      if (read.frames !== frames) {
-        // The render to make: of the same film, with the same input, nest, scene and range.
-        const given = yield* Effect.forEach(["--input", "--nest", "--scene", "--range"], (flag) =>
-          Effect.map(flagValue(flag), (value) => (value === undefined ? [] : [flag, value])),
-        )
-        return yield* new Hinted({
-          cause: new RenderMismatchError({ render: shown, film: file, rendered: read.frames, expected: frames, fps }),
-          next: ["corte", "render", file, ...given.flat(), "--output", shown].join(" "),
-        })
-      }
+      if (read.frames !== frames) return yield* mismatch(read.frames, undefined)
       const sound = (yield* Played.sounds(movie))
         ? yield* Monitor.spinning(`listening to ${shown}`, Played.sound(movie, frames / fps))
         : undefined

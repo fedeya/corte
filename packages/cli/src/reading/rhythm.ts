@@ -1,5 +1,9 @@
+import type * as Composition from "@corte/core/Composition"
+import type * as Film from "@corte/core/Film"
+import * as Grid from "@corte/core/internal/grid"
 import * as Listening from "@corte/core/internal/listening"
 import * as Meter from "@corte/core/internal/loudness"
+import * as Moment from "@corte/core/Moment"
 
 // `corte rhythm`: a film's pacing, motion and sound over time, for an agent that can't watch or
 // listen. What the film plans comes from the film: its shots and where they cut, and its beats,
@@ -7,13 +11,19 @@ import * as Meter from "@corte/core/internal/loudness"
 // frame to frame, and how the sound it carries runs. Nothing here guesses what the film already
 // says, so a beat is never a tracker's guess and a cut is never a detector's.
 
-/** A shot as the film plans it: where it starts, how long it lasts, and the blend it enters over. */
+/** A shot as the film plans it: where it starts, how long it lasts, and how it enters. */
 export interface Shot {
   readonly name: string
   readonly startFrame: number
   readonly frames: number
-  /** The frames it blends with the shot before it, when it enters with a transition. */
-  readonly blend?: { readonly kind: string; readonly startFrame: number; readonly frames: number } | undefined
+  /** The transition it enters with, by kind; it cuts in without one. */
+  readonly enters?: string | undefined
+}
+
+/** Frames where two shots blend, as a shot entering with a transition does over the cut. */
+export interface Blend {
+  readonly startFrame: number
+  readonly frames: number
 }
 
 /** A line of the film's beat grid: the frame it falls in, its time, and whether a bar starts there. */
@@ -23,15 +33,83 @@ export interface Beat {
   readonly downbeat: boolean
 }
 
-/** What the film plans, over the frames the render covers. */
+/** What the film plans, over the frames the render covers, in that stretch's own frames and seconds. */
 export interface Plan {
   readonly fps: number
   readonly frames: number
   readonly shots: ReadonlyArray<Shot>
+  readonly blends: ReadonlyArray<Blend>
   /** Its beats, from its tempo; none when it has no tempo. */
   readonly beats: ReadonlyArray<Beat>
-  /** Its tempo and each change of it, from where it starts. */
+  /** The tempo in force where it starts, at 0, then each change of it before it ends. */
   readonly tempo: ReadonlyArray<{ readonly seconds: number; readonly bpm: number; readonly beatsPerBar: number }>
+}
+
+/** A film as `planFor` reads it: its rate, its scenes, its changes of tempo and where its grid runs to. */
+export interface Planned {
+  readonly fps: Moment.FrameRate
+  readonly scenes: ReadonlyArray<Composition.SceneSpan>
+  readonly tempo: Film.Timing["tempo"]
+  /** Where the film ends, in flicks: its beat grid runs to it. */
+  readonly end: number
+}
+
+/**
+ * What a film plans over `frames` frames from `start`, the stretch a render of a scene or a range
+ * covers, in the stretch's own frames: each shot and blend cut to it, its beats on it, and the tempo
+ * in force at its start followed by the changes inside it. A shot or blend reaching into it from
+ * before keeps the part inside, and the shot it starts in isn't a cut.
+ */
+export const planFor = (
+  film: Planned,
+  { start, frames }: { readonly start: number; readonly frames: number },
+): Plan => {
+  const { fps } = film
+  const end = start + frames
+  const clip = (from: number, length: number) => {
+    const first = Math.max(start, from)
+    const last = Math.min(end, from + length)
+    return last > first ? { startFrame: first - start, frames: last - first } : undefined
+  }
+  const shots = film.scenes.flatMap((scene): ReadonlyArray<Shot> => {
+    const clipped = clip(scene.startFrame, scene.durationInFrames)
+    if (clipped === undefined) return []
+    const enters = scene.startFrame >= start ? scene.transition?.kind : undefined
+    return [{ name: scene.name, ...clipped, ...(enters === undefined ? {} : { enters }) }]
+  })
+  const blends = film.scenes.flatMap((scene): ReadonlyArray<Blend> => {
+    const blend = scene.transition
+    const clipped = blend === undefined ? undefined : clip(blend.startFrame, blend.durationInFrames)
+    return clipped === undefined ? [] : [clipped]
+  })
+  const beats = Grid.linesOf(film.tempo, film.end).flatMap((line): ReadonlyArray<Beat> => {
+    const frame = Moment.toFrame(Moment.fromFlicksUnsafe(line.flicks), fps)
+    return frame >= start && frame < end
+      ? [{ frame: frame - start, seconds: (frame - start) / fps, downbeat: line.downbeat }]
+      : []
+  })
+  // The changes in the order they were made: of two at one moment, the last holds.
+  const from = Moment.fromFrameUnsafe(start, fps).flicks
+  const to = Moment.fromFrameUnsafe(end, fps).flicks
+  const changes = [...film.tempo].sort((a, b) => Moment.Order(a.at, b.at))
+  let inForce = -1
+  for (const [index, change] of changes.entries()) if (change.at.flicks <= from) inForce = index
+  const tempo = changes
+    .filter((change, index) => index === inForce || (change.at.flicks > from && change.at.flicks < to))
+    .map((change) => ({
+      // To the microsecond, as `corte timeline` gives times.
+      seconds: Number(Math.max(0, (change.at.flicks - from) / Moment.flicksPerSecond).toFixed(6)),
+      bpm: change.bpm,
+      beatsPerBar: change.beatsPerBar,
+    }))
+  return {
+    fps,
+    frames,
+    shots: shots.length === 0 ? [{ name: "", startFrame: 0, frames }] : shots,
+    blends,
+    beats,
+    tempo,
+  }
 }
 
 /** What each frame of the render shows, as the rhythm reads it: in gray, at a small size. */
@@ -326,11 +404,8 @@ const flashStep = 0.1
 /** The frames two shots blend over, as a shot enters with a transition. */
 const blended = (plan: Plan) => {
   const frames = new Set<number>()
-  for (const shot of plan.shots) {
-    if (shot.blend === undefined) continue
-    for (let frame = shot.blend.startFrame; frame < shot.blend.startFrame + shot.blend.frames; frame++) {
-      frames.add(frame)
-    }
+  for (const blend of plan.blends) {
+    for (let frame = blend.startFrame; frame < blend.startFrame + blend.frames; frame++) frames.add(frame)
   }
   return frames
 }
@@ -358,24 +433,34 @@ const hitsOf = (change: Float32Array, cuts: ReadonlyArray<number>, fps: number) 
   return hits
 }
 
-/** How `events` fall against `lines`, frames both: none when there are too few of either to say. */
-const align = (events: ReadonlyArray<number>, lines: ReadonlyArray<number>): Alignment | undefined => {
-  if (events.length === 0 || lines.length < 2) return undefined
+/**
+ * How `events` fall against `lines`, frames both, in a stretch of `frames`: none without either. By
+ * chance is the share of the stretch's frames as close to a line.
+ */
+export const align = (
+  events: ReadonlyArray<number>,
+  lines: ReadonlyArray<number>,
+  frames: number,
+): Alignment | undefined => {
+  if (events.length === 0 || lines.length === 0) return undefined
   const sorted = [...lines].sort((a, b) => a - b)
-  const offsets = events.map((event) => {
-    let nearest = sorted[0] ?? 0
-    for (const line of sorted) if (Math.abs(event - line) < Math.abs(event - nearest)) nearest = line
-    return event - nearest
-  })
-  const gaps = sorted.slice(1).map((line, index) => line - (sorted[index] ?? 0))
-  const spacing = Math.max(1, median(gaps))
+  const nearest = (frame: number) => {
+    let closest = sorted[0] ?? 0
+    for (const line of sorted) if (Math.abs(frame - line) < Math.abs(frame - closest)) closest = line
+    return frame - closest
+  }
+  const offsets = events.map(nearest)
   const share = (test: (offset: number) => boolean) => offsets.filter(test).length / offsets.length
+  // By chance: the share of the frames an event could fall on that are that close to a line, as
+  // the lines lie, bunched or spread.
+  const distances = Array.from({ length: frames }, (_, frame) => Math.abs(nearest(frame)))
+  const byChance = (within: number) => distances.filter((distance) => distance <= within).length / Math.max(1, frames)
   return {
     count: offsets.length,
     on: share((offset) => offset === 0),
-    onByChance: Math.min(1, 1 / spacing),
+    onByChance: byChance(0),
     within1: share((offset) => Math.abs(offset) <= 1),
-    within1ByChance: Math.min(1, 3 / spacing),
+    within1ByChance: byChance(1),
     medianOffset: median(offsets),
     offsets,
   }
@@ -415,7 +500,7 @@ export const report = (plan: Plan, picture: Picture, sound: Sound | undefined): 
 
   // The cuts the film plans, as the picture shows them: one between two framings of a set hardly changes it.
   for (const shot of plan.shots.slice(1)) {
-    if (shot.blend !== undefined) continue
+    if (shot.enters !== undefined) continue
     const frame = shot.startFrame
     const before = median(picture.change.subarray(Math.max(1, frame - 10), frame))
     const jump = picture.change[frame] ?? 0
@@ -485,7 +570,18 @@ export const report = (plan: Plan, picture: Picture, sound: Sound | undefined): 
     const step = (picture.luma[frame] ?? 0) - (picture.luma[frame - 1] ?? 0)
     if (Math.abs(step) >= flashStep) steps.push({ frame, up: step > 0 })
   }
-  const flashes = steps.flatMap((step, index) => (index > 0 && steps[index - 1]?.up !== step.up ? [step.frame] : []))
+  // Each change pairs with the next opposite one, and a pair is one flash, from where it starts: a
+  // pulse up and back down is one, not two that share its middle.
+  const flashes: Array<number> = []
+  let opened: (typeof steps)[number] | undefined
+  for (const step of steps) {
+    if (opened !== undefined && opened.up !== step.up) {
+      flashes.push(opened.frame)
+      opened = undefined
+    } else {
+      opened = step
+    }
+  }
   for (let index = 0, last = -Infinity; index < flashes.length; index++) {
     const frame = flashes[index] ?? 0
     const within = flashes.filter((other) => other >= frame && other < frame + fps).length
@@ -500,7 +596,7 @@ export const report = (plan: Plan, picture: Picture, sound: Sound | undefined): 
   }
 
   const hits = hitsOf(picture.change, cuts, fps)
-  const cutsOnBeats = align(cuts, beatFrames)
+  const cutsOnBeats = align(cuts, beatFrames, frames)
   // A film cut on the beat, with some cuts off it.
   if (cutsOnBeats !== undefined && cutsOnBeats.on >= 0.5 && cutsOnBeats.on > 2 * cutsOnBeats.onByChance) {
     for (const [index, offset] of cutsOnBeats.offsets.entries()) {
@@ -614,8 +710,8 @@ export const report = (plan: Plan, picture: Picture, sound: Sound | undefined): 
     )
     sounding = {
       sound: heard,
-      cutsOnOnsets: align(cuts, heard.onsets),
-      hitsOnOnsets: align(hits, heard.onsets),
+      cutsOnOnsets: align(cuts, heard.onsets, frames),
+      hitsOnOnsets: align(hits, heard.onsets, frames),
       pictureAndSound: {
         together: rounded(lagged[reach]?.r ?? 0, 3),
         best: rounded(best.r, 3),
@@ -669,7 +765,7 @@ export const report = (plan: Plan, picture: Picture, sound: Sound | undefined): 
     motion: { activity: rounded(median(picture.activity.subarray(1)), 4), hits },
     tempo: plan.tempo,
     ...sounding,
-    ...(plan.beats.length === 0 ? {} : { cutsOnBeats, hitsOnBeats: align(hits, beatFrames) }),
+    ...(plan.beats.length === 0 ? {} : { cutsOnBeats, hitsOnBeats: align(hits, beatFrames, frames) }),
     intensity: levels(intensity),
     peak,
     flags: flags.sort((a, b) => a.frame - b.frame),
