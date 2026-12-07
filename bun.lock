@@ -70,6 +70,7 @@
         "@jsquash/webp": "1.5.0",
         "@resvg/resvg-js": "2.6.2",
         "draco3dgltf": "1.5.9",
+        "earcut": "3.2.4",
         "effect": "4.2.0",
         "fft.js": "4.0.4",
         "gl-matrix": "3.4.4",
@@ -120,6 +121,7 @@
         "@opentui/core": "0.9.13",
         "@resvg/resvg-js": "2.6.2",
         "draco3dgltf": "1.5.9",
+        "earcut": "3.2.4",
         "fft.js": "4.0.4",
         "gl-matrix": "3.4.4",
         "image-size": "2.3.0",
@@ -669,6 +671,8 @@
     "draco3dgltf": ["draco3dgltf@1.5.9", "", {}, "sha512-nIRZumqUwjqVYAdtt8q0F3FZc5qo2rCPTBH2hHhfSvHSPVJazzaepEHFdAZv4wrQKk5CkaclWGHhpyJ4eUdcJQ=="],
 
     "dts-resolver": ["dts-resolver@3.0.0", "", { "peerDependencies": { "oxc-resolver": ">=11.0.0" }, "optionalPeers": ["oxc-resolver"] }, "sha512-1T1f+z+4tl9XD+m+0HBgWoL/nm0bOIffyWaUuUSBlFg/86IWvfx+wjNaO/ybU0AJzG9/Mi5hBUgGV6zCmWEN7Q=="],
+
+    "earcut": ["earcut@3.2.4", "", {}, "sha512-FHc6yNpnTORB0tM5kmZ03iD2mDuNakDE2lvf4Hw1XkfxtEHIGVi01B/GqUSwx+NcC1WGjidAfpTXzeALtPtfpg=="],
 
     "effect": ["effect@4.2.0", "", {}, "sha512-F5lnrhVrAME4UWzeguo4Wi7PEKzWB9hLWa23FU1ZN5j3mY0EgJkLw0Oi+7Xu06IS+ek6Lyhop1lT3mN0+f6yvQ=="],
 
