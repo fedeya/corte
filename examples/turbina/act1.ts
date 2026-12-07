@@ -1,6 +1,6 @@
-import { Animation, Moment, type Space, Video } from "corte"
+import { Animation, Moment, type Space, Video } from "corte-video"
 import { Context, Layer, Schema } from "effect"
-import { filmTime, frameBox, PampaView, Vignette } from "./look.ts"
+import { filmTime, frameBox, full, PampaView, Vignette } from "./look.ts"
 import { Said } from "./script.ts"
 import { glitching } from "./sounds.ts"
 import { Skin, type Eyes } from "./skin.ts"
@@ -168,29 +168,23 @@ export const Spot = Video.view({
     const count = Math.round(5856 * Animation.progress(counting, 4, 70, "easeOut"))
     return h.group(
       h.group
-        .brightness(1 - 0.35 * lines)
+        .geometry(full)
+        .style({ color: { brightness: 1 - 0.35 * lines } })
         .children(PampaView(h, world, [Skin(h, { frame, eyes: blinkAt(frame, [96, 300, 352]) })])),
       lines <= 0
         ? h.group()
-        : h.group.opacity(lines).children(
+        : h.group.style({ opacity: lines }).children(
             h.group
-              .blur(5)
-              .opacity(0.7)
-              .children(h.path.geometry({ d: wire }).style({ stroke: { color: "#38E8FF", width: 2.2 } })),
-            h.path.geometry({ d: wire }).style({ stroke: { color: "#B9F7FF", width: 0.9 } }),
+              .style({ blur: 5, opacity: 0.7 })
+              .children(h.path.d(wire).style({ stroke: { color: "#38E8FF", width: 2.2 } })),
+            h.path.d(wire).style({ stroke: { color: "#B9F7FF", width: 0.9 } }),
             h.group
-              .shadow({ x: 0, y: 0, blur: 14, color: "#38E8FF", opacity: 0.8 })
+              .column({ gap: 0, padding: { left: 120, top: 58 } })
+              .style({ shadow: { x: 0, y: 0, blur: 14, color: "#38E8FF", opacity: 0.8 } })
               .children(
+                h.label.style({ fontSize: 120, fill: "#E8FCFF", font: Mono }).children(count.toLocaleString("en-US")),
+                h.label.style({ fontSize: 34, fill: "#9EEFFF", font: Mono, letterSpacing: 10 }).children("TRIANGLES"),
                 h.label
-                  .geometry({ x: 120, y: 190 })
-                  .style({ fontSize: 120, fill: "#E8FCFF", font: Mono })
-                  .children(count.toLocaleString("en-US")),
-                h.label
-                  .geometry({ x: 126, y: 246 })
-                  .style({ fontSize: 34, fill: "#9EEFFF", font: Mono, letterSpacing: 10 })
-                  .children("TRIANGLES"),
-                h.label
-                  .geometry({ x: 126, y: 290 })
                   .style({ fontSize: 24, fill: "#6FD3E6", font: Mono, letterSpacing: 4 })
                   .children(`${triangles} facing the camera`),
               ),
@@ -284,7 +278,7 @@ export const Cubo = Video.view({
   view: (h, { found, wide, pov, dont, bite }) => {
     const now = h.reads.time
     const { frame } = now
-    if (Video.since(now, bite) >= 0) return h.rect.geometry(frameBox).style({ fill: "#000000" })
+    if (Video.since(now, bite) >= 0) return h.rect.style({ fill: "#000000" }).geometry(full)
     // The cube keeps time with its hum.
     const cube = Video.since(now, found)
     const noticed = Video.since(now, wide)
@@ -331,7 +325,7 @@ export const Cubo = Video.view({
       }
     }
     const world = air(morning, camera, landscape([hero, missing(cube)], { spin: spinAt(filmTime(now)) }), {
-      bloom: { strength: 0.7, threshold: 0.95, radius: 24 },
+      bloom: { strength: 0.7, threshold: 0.89, radius: 24 },
     })
     return h.group(PampaView(h, world, [Skin(h, { frame, eyes })]), Vignette(h, looking >= 0 ? 0.6 : 0.4))
   },

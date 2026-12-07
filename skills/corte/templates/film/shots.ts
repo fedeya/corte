@@ -1,6 +1,6 @@
-import { Animation, Cut, Moment, Video } from "corte"
+import { Animation, Cut, Moment, Video } from "corte-video"
 import { Option, Schema } from "effect"
-import { center, clamp01, color, font, full, lerp, pulse, safe, size } from "./look.ts"
+import { clamp01, color, font, Frame, lerp, pulse, Safe, size } from "./look.ts"
 import { Said } from "./script.ts"
 
 // The shots, as placeholders that show the mechanics, not a look: frame 0 that is a thumbnail,
@@ -10,17 +10,14 @@ import { Said } from "./script.ts"
 // to, and it reads the moment it's drawn at, `Video.Time`, and the film laid out, `Cut.Cut`. The
 // magenta tag marks every placeholder: replace the shot, and the tag goes with it.
 
-/** The placeholder tag, top left: what this shot is for. */
+/** The placeholder tag, at the top left of the safe area: what this shot is for. */
 const Tag = (h: Video.H, text: string) =>
-  h.label
-    .geometry({ x: safe.x, y: safe.y + 34 })
-    .style({
-      fontSize: 30,
-      font: font.body,
-      fill: "#FFFFFF",
-      box: { fill: color.placeholder, padding: { x: 14, y: 8 }, radius: 6 },
-    })
-    .children(`PLACEHOLDER · ${text}`)
+  Safe(h).children(
+    h.group
+      .overlap({ padding: { x: 14, y: 8 } })
+      .style({ fill: color.placeholder, radius: 6 })
+      .children(h.label.style({ fontSize: 30, font: font.body, fill: "#FFFFFF" }).children(`PLACEHOLDER · ${text}`)),
+  )
 
 /** A shake that starts `age` frames after a hit and dies out within half a second: noise, so every render matches. */
 const shake = (age: number, amount: number) => {
@@ -44,18 +41,18 @@ export const Hook = Video.view({
       stiffness: 260,
       damping: 18,
     })
-    const jolt = shake(Video.since(now, punch), 10)
-    return h.group(
-      h.rect.geometry(full).style({ fill: color.ground }),
-      h.group
-        .translateBy({ x: center.x + jolt.x, y: center.y + jolt.y })
-        .transform({ scale: pop })
-        .children(
-          h.label
-            .geometry({ x: 0, y: size.hero * 0.35 })
-            .style({ fontSize: size.hero, font: font.display, fill: color.ink, anchor: "middle" })
-            .children("HOOK"),
-        ),
+    return Frame(h).children(
+      // Centered in the frame, it shakes and scales about its middle without moving anything else.
+      h.label
+        .geometry({ align: "center" })
+        .style({
+          fontSize: size.hero,
+          font: font.display,
+          fill: color.ink,
+          translate: shake(Video.since(now, punch), 10),
+          transform: { scale: pop },
+        })
+        .children("HOOK"),
       Tag(h, "hook: a specific image, moving, on frame 0"),
     )
   },
@@ -74,36 +71,35 @@ export const Turn = Video.view({
     const morph = Animation.spring({ frame: Video.since(now, change.start), fps: now.fps, stiffness: 160, damping: 14 })
     const beat = 1 + 0.04 * pulse(h.reads.cut, now)
     const side = 260
-    // Each word from its line on, faded in over a few frames.
-    const word = (text: string, from: Moment.Moment, y: number) =>
-      Moment.isGreaterThanOrEqualTo(now.at, from) &&
+    // Each word fades in from its line on. It holds its place before then, so the row doesn't move
+    // when it arrives.
+    const word = (text: string, from: Moment.Moment) =>
       h.label
-        .geometry({ x: center.x + 260, y })
         .style({
           fontSize: size.title,
           font: font.display,
           fill: color.ink,
-          opacity: Animation.progress(Video.since(now, from), 0, 6, "easeOut"),
+          opacity: Moment.isLessThan(now.at, from) ? 0 : Animation.progress(Video.since(now, from), 0, 6, "easeOut"),
         })
         .children(text)
-    return h.group(
-      h.rect.geometry(full).style({ fill: color.ground }),
-      h.group
-        .translateBy({ x: center.x - 420, y: center.y })
-        .transform({ rotation: 90 * morph, scale: beat })
-        .children(
-          h.rect
-            .geometry({
-              x: -side / 2,
-              y: -side / 2,
-              width: side,
-              height: side,
-              radius: lerp(12, side / 2, clamp01(morph)),
-            })
-            .style({ fill: morph > 0.5 ? color.accent : color.surface }),
-        ),
-      word("ONE", setup.start, center.y - 20),
-      word("CHANGED", change.start, center.y + 100),
+    return Frame(h).children(
+      // The shape and its words side by side in the middle of the safe area, or, where they don't
+      // fit side by side, as in a tall frame, one over the other.
+      Safe(h).children(
+        h.group
+          .row({ gap: 160, align: "center", justify: "center", wrap: true })
+          .geometry({ width: "fill", align: "center" })
+          .children(
+            h.rect
+              .geometry({ width: side, height: side })
+              .style({
+                fill: morph > 0.5 ? color.accent : color.surface,
+                radius: lerp(12, side / 2, clamp01(morph)),
+                transform: { rotation: 90 * morph, scale: beat },
+              }),
+            h.group.column().children(word("ONE", setup.start), word("CHANGED", change.start)),
+          ),
+      ),
       Tag(h, "turn: one idea, changed where its line says so"),
     )
   },
@@ -119,20 +115,19 @@ export const Button = Video.view({
     const age = Video.since(now, payoff.start)
     const slam = Animation.spring({ frame: age, fps: now.fps, stiffness: 300, damping: 16 })
     const flash = age < 0 ? 0 : Math.exp(-age / 3)
-    const jolt = shake(age, 18)
-    return h.group(
-      h.rect.geometry(full).style({ fill: color.ground }),
-      h.group
-        .translateBy({ x: center.x + jolt.x, y: center.y + jolt.y })
-        .transform({ scale: lerp(1.5, 1, slam) })
-        .opacity(slam)
-        .children(
-          h.label
-            .geometry({ x: 0, y: size.hero * 0.35 })
-            .style({ fontSize: size.hero, font: font.display, fill: color.accent, anchor: "middle" })
-            .children("PAYOFF"),
-        ),
-      h.rect.geometry(full).style({ fill: "#FFFFFF", opacity: 0.5 * flash }),
+    return Frame(h).children(
+      h.label
+        .geometry({ align: "center" })
+        .style({
+          fontSize: size.hero,
+          font: font.display,
+          fill: color.accent,
+          opacity: slam,
+          translate: shake(age, 18),
+          transform: { scale: lerp(1.5, 1, slam) },
+        })
+        .children("PAYOFF"),
+      h.rect.geometry({ width: "fill", height: "fill" }).style({ fill: "#FFFFFF", opacity: 0.5 * flash }),
       Tag(h, "button: stillness, then the hit"),
     )
   },
@@ -149,19 +144,23 @@ export const Landing = Video.view({
   view: (h) => {
     const now = h.reads.time
     const settle = Animation.progress(now.frame, 0, 24, "easeOut")
-    const scale = lerp(0.62, 0.5, settle)
     // The opening's first frame, as the film drew it.
     const hook = Option.gen(function* () {
       const shot = yield* Cut.find(h.reads.cut, Hook)
       const now = yield* Cut.time(h.reads.cut, shot.start, { shot })
       return Video.at(h, { key: "hook", now }, () => Hook(h, { key: "hook", props: shot.props }))
     })
-    return h.group(
-      h.rect.geometry(full).style({ fill: color.surface }),
+    return Frame(h, color.surface).children(
+      // The whole frame, handed to the hook with `fit: "expand"`, cut to rounded corners and scaled
+      // down about the middle: the opening, framed, at any aspect.
       h.group
-        .translateBy({ x: center.x * (1 - scale), y: center.y * (1 - scale) })
-        .transform({ scale })
-        .children(h.group.clip({ ...full, radius: 24 }).children(Option.getOrNull(hook))),
+        .geometry({ width: "fill", height: "fill" })
+        .overlap({ fit: "expand" })
+        .style({
+          clip: { x: 0, y: 0, width: "100%", height: "100%", radius: 24 },
+          transform: { scale: lerp(0.62, 0.5, settle) },
+        })
+        .children(Option.getOrNull(hook)),
       Tag(h, "landing: the ending answers the opening"),
     )
   },

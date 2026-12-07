@@ -15,6 +15,7 @@ import * as HttpServerResponse from "effect/http/HttpServerResponse"
 import * as ChildProcess from "effect/process/ChildProcess"
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner"
 import * as Composition from "@corte/core/Composition"
+import * as FilmSound from "@corte/core/internal/film-sound"
 import * as Rate from "@corte/core/internal/rate"
 import * as Movie from "@corte/core/Movie"
 import { type Canvas, Rasterizer } from "@corte/core/Rasterizer"
@@ -112,7 +113,7 @@ export const serve = Effect.fn("CLI.preview.serve")(function* <E, R>({
       frameRate: Rate.format(prepared.video.fps),
       scenes: prepared.scenes.map(({ name, startFrame, durationInFrames }) => ({ name, startFrame, durationInFrames })),
       // What the mix leaves out plays at no gain.
-      audio: timing !== undefined && [...timing.sounds, ...timing.lines].some(({ gain }) => gain > 0),
+      audio: timing !== undefined && [...timing.sounds, ...timing.lines].some((placed) => !FilmSound.unheard(placed)),
     })
   })
 
@@ -131,11 +132,22 @@ export const serve = Effect.fn("CLI.preview.serve")(function* <E, R>({
         : Scene.Frame({
             width: Math.max(1, Math.round(scene.width * scale)),
             height: Math.max(1, Math.round(scene.height * scale)),
-            root: Scene.Group({ transform: { scale }, children: [scene.root] }),
+            // The root laid out at the frame's size, as it is alone, then scaled from its corner.
+            root: Scene.Group({
+              width: scene.width,
+              height: scene.height,
+              layout: { direction: "overlap", fit: "expand" },
+              transform: { scale, origin: "start" },
+              children: [scene.root],
+            }),
           })
     const png = yield* canvas
       .png(sized)
-      .pipe(Effect.catchTag(["OutOfReachError", "TextWithoutFontError"], (error) => Effect.fail(error.inFrame(index))))
+      .pipe(
+        Effect.catchTag(["OutOfReachError", "TextWithoutFontError", "FrameLayoutError"], (error) =>
+          Effect.fail(error.inFrame(index)),
+        ),
+      )
     return HttpServerResponse.uint8Array(png, { contentType: "image/png", headers: { "cache-control": "no-store" } })
   }).pipe(Effect.catch((error) => Effect.succeed(failure(error))))
 

@@ -1,17 +1,38 @@
 import * as Duration from "effect/Duration"
 import type * as Captions from "../captions.ts"
+import type { Spec } from "../composition.ts"
 import type * as Film from "../film.ts"
 import * as Moment from "../moment.ts"
 import * as Rate from "./rate.ts"
-import type { Clip } from "../render/soundtrack.ts"
+import type { Channels } from "./dsp/filters.ts"
+import { reachOf, resamplePart, resamplesInParts } from "./dsp/resample.ts"
+import type { Bus, Clip, Curve, Mixing, Strip, Strips } from "../render/soundtrack.ts"
+import * as Soundtrack from "../render/soundtrack.ts"
 import type * as Sound from "../sound.ts"
-import type { NestFade, Placed, Role, Spoken, Timing } from "./timeline.ts"
+import { changesTo, curveOf, rampOf, scalesOf } from "./changes.ts"
+import { framesBefore } from "./frames.ts"
+import { fadeAt, gainRange, isSilent, panRange, type Resolved, type ResolvedFade, valueAt } from "./level.ts"
+import * as Nests from "./nests.ts"
+import {
+  type Change,
+  groupTarget,
+  type Placed,
+  type PlacedNest,
+  type Role,
+  type Spoken,
+  type Strip as OwnStrip,
+  type Target,
+  targetKey,
+  type Timing,
+  voiceTarget,
+} from "./timeline.ts"
 import * as Synth from "./synth.ts"
-import { mono16, pcm16, read } from "./wav.ts"
+import { read } from "./wav.ts"
 
 // What a film's timeline plays, as the mix takes it: every placement of a sound rendered on its own,
-// from the sample it starts on, with its gain and its role's fades in it. The mix sums them as clips,
-// ducking the music under the dialogue. Sample-exact: a sample is 14,700 flicks at 48 kHz, so a
+// from the sample it starts on, its own fades in it, its gain after its filters; and the changes
+// made to each role and to the master, which the mix makes to their sums. The mix sums the clips by
+// role, ducking the music under the dialogue. Sample-exact: a sample is 14,700 flicks at 48 kHz, so a
 // placement starts on its own sample, not on the frame before it.
 
 /** A sound's samples, a channel each, at their rate: a synthesized one's are mono, at 48 kHz. */
@@ -20,59 +41,142 @@ interface Pass {
   readonly channels: ReadonlyArray<Float32Array>
 }
 
-const passOf = (sound: Sound.Sound): Pass => {
+/** A sound's samples at their own rate: a synthesized one rendered. */
+export const passOf = (sound: Sound.Sound): Pass => {
   const { source } = sound
   if (source._tag === "Samples") return { rate: source.sampleRate, channels: source.channels }
   const seconds = Math.max(1 / Synth.sampleRate, Duration.toSeconds(sound.length))
   return { rate: Synth.sampleRate, channels: [Synth.samples(seconds, source.render, source.seed)] }
 }
 
-/** A role's gain at a moment, in flicks: 1 until its first fade, then each fade from where the last left it. */
-const envelope = (fades: ReadonlyArray<NestFade>) => {
-  const ramps = fades.map((fade) => ({
-    at: fade.at.flicks,
-    to: fade.to,
-    over: Duration.toSeconds(fade.over) * Moment.flicksPerSecond,
-  }))
-  return (flicks: number): number => {
-    let from = { at: Number.NEGATIVE_INFINITY, value: 1 }
-    let to = { at: Number.NEGATIVE_INFINITY, value: 1 }
-    const valueAt = (at: number) =>
-      at >= to.at || to.at === from.at
-        ? to.value
-        : from.value + ((to.value - from.value) * (at - from.at)) / (to.at - from.at)
-    for (const ramp of ramps) {
-      if (ramp.at > flicks) break
-      from = { at: ramp.at, value: valueAt(ramp.at) }
-      to = { at: ramp.at + ramp.over, value: ramp.to }
-    }
-    return valueAt(flicks)
+/**
+ * `target` as the mix makes it: its own place, a group's or a voice's, and the changes made to it.
+ * None when it has none of its own and none was made, or none changes anything.
+ */
+const stripOf = (changes: ReadonlyArray<Change>, target: Target, own?: OwnStrip): Strip | undefined => {
+  const scales = scalesOf(own)
+  const steady = (value: number, neutral: number) => (value === neutral ? undefined : () => value)
+  const gain =
+    curveOf(changesTo(changes, target, "Fade").map(rampOf), scales.Fade).curve ??
+    (own === undefined ? undefined : steady(own.gain, 1))
+  const pan =
+    curveOf(changesTo(changes, target, "Pan").map(rampOf), scales.Pan).curve ??
+    (own === undefined ? undefined : steady(own.pan, 0))
+  const inserts = changesTo(changes, target, "Insert").flatMap((insert) =>
+    insert.filters.length === 0 || !Moment.isGreaterThan(insert.end, insert.start)
+      ? []
+      : [{ filters: insert.filters, start: seconds(insert.start), end: seconds(insert.end) }],
+  )
+  const filters = own?.filters ?? []
+  if (gain === undefined && pan === undefined && inserts.length === 0 && filters.length === 0) return undefined
+  return {
+    ...(filters.length === 0 ? {} : { filters }),
+    inserts,
+    ...(gain === undefined ? {} : { gain }),
+    ...(pan === undefined ? {} : { pan }),
   }
 }
 
-/** A role's gain in the film times that of each nest a sound plays in. */
-const withNests = (
-  gain: (flicks: number) => number,
-  nests: ReadonlyArray<ReadonlyArray<NestFade>> | undefined,
-): ((flicks: number) => number) => {
-  if (nests === undefined || nests.length === 0) return gain
-  const envelopes = nests.map(envelope)
-  return (flicks) => envelopes.reduce((product, nest) => product * nest(flicks), gain(flicks))
+/** A timing's groups and voices, each with its own place in the mix, by `targetKey`. */
+const ownStrips = (timing: Pick<Timing, "strips">): ReadonlyMap<string, OwnStrip> =>
+  new Map(
+    (timing.strips ?? []).map((strip) => [
+      targetKey(strip._tag === "Group" ? groupTarget(strip.name) : voiceTarget(strip.voice)),
+      strip,
+    ]),
+  )
+
+/**
+ * What finds a placement's voice's strip and its group's, in the cut it was placed in: a voice's
+ * only when it changes what it's given, a group's always, as what goes through it is summed there.
+ */
+const busesFor = (timing: Pick<Timing, "changes" | "strips">) => {
+  const own = ownStrips(timing)
+  const made = new Map<string, Bus | undefined>()
+  return (placed: {
+    readonly voice?: string | undefined
+    readonly group?: string | undefined
+  }): Pick<Clip, "voice" | "group"> => {
+    const bus = (target: Target, always: boolean) => {
+      const name = targetKey(target)
+      if (made.has(name)) return made.get(name)
+      const strip = stripOf(timing.changes, target, own.get(name))
+      const found = strip === undefined && !always ? undefined : { name, strip: strip ?? { inserts: [] } }
+      made.set(name, found)
+      return found
+    }
+    const voice = placed.voice === undefined ? undefined : bus(voiceTarget(placed.voice), false)
+    const group = placed.group === undefined ? undefined : bus(groupTarget(placed.group), true)
+    return { ...(voice === undefined ? {} : { voice }), ...(group === undefined ? {} : { group }) }
+  }
+}
+
+/** The changes made in a timing to each role and to the master, as the mix makes them. */
+export const stripsOf = (timing: Pick<Timing, "changes">): Strips =>
+  Object.fromEntries(
+    (["dialogue", "music", "effects", "ambience", "master"] as const).flatMap((target) => {
+      const strip = stripOf(timing.changes, target)
+      return strip === undefined ? [] : [[target, strip]]
+    }),
+  )
+
+const seconds = (moment: Moment.Moment) => moment.flicks / Moment.flicksPerSecond
+
+/** A level at each second of the film, counted from `origin`: a number, or the curve it moves on. */
+const levelOf = (level: Resolved | undefined, origin: Moment.Moment, gain: boolean): number | Curve => {
+  if (level === undefined) return gain ? 1 : 0
+  if (typeof level === "number") return level
+  const value = valueAt(level, gain ? gainRange : panRange, gain ? "decibels" : "linear")
+  const from = seconds(origin)
+  return (at) => value(at - from)
 }
 
 /**
- * How loud a sound or a line placed in `timing` plays at a moment, in flicks, as the mix plays it:
- * its gain, times its role's fades in the cut, times those of the nests it plays in.
+ * What a placement's fades leave of it at each second of the film: in from `start` over its fade in,
+ * out over its fade out to `out`, where that ends. Nothing when it has neither.
+ */
+const fadesOf = (
+  fadeIn: ResolvedFade | undefined,
+  fadeOut: ResolvedFade | undefined,
+  start: Moment.Moment,
+  out: number,
+): Curve | undefined => {
+  if (fadeIn === undefined && fadeOut === undefined) return undefined
+  const coming = fadeIn === undefined ? () => 1 : fadeAt(fadeIn)
+  const going = fadeOut === undefined ? () => 1 : fadeAt(fadeOut)
+  const from = seconds(start)
+  return (at) => coming(at - from) * going(out - at)
+}
+
+/**
+ * Where a placement's fade out ends, in seconds of the cut: where it's heard to, past a stop as far
+ * as it rings; by the cut's end at the latest, so one that plays to the end is heard fading.
+ */
+const fadesBy = (placed: { readonly end: Moment.Moment; readonly ringsTo?: Moment.Moment }, filmEnd: Moment.Moment) =>
+  seconds(Moment.min(placed.ringsTo ?? placed.end, filmEnd))
+
+/** A level's value at a second of the film. */
+const at = (level: number | Curve, second: number) => (typeof level === "number" ? level : level(second))
+
+/**
+ * How loud a sound, a line or a nest's clip placed in `timing` plays at a moment, in flicks, as the
+ * mix plays it: its gain, times the changes made in the cut to its voice, its group, its role and the
+ * master. A nest's clip goes out as each of the nest's roles: `role` is the one asked about.
  */
 export const gainOf = (
-  timing: Pick<Timing, "fades">,
-  placed: { readonly role?: Role; readonly gain: number; readonly nestFades?: ReadonlyArray<ReadonlyArray<NestFade>> },
+  timing: Pick<Timing, "changes" | "strips">,
+  placed: Pick<Placed, "start" | "gain"> & { readonly role?: Role; readonly voice?: string; readonly group?: string },
 ): ((flicks: number) => number) => {
-  const role = withNests(
-    envelope(timing.fades.filter((fade) => fade.role === (placed.role ?? "dialogue"))),
-    placed.nestFades,
+  const role = placed.role ?? "dialogue"
+  const { voice, group } = busesFor(timing)(placed)
+  const gains = [voice?.strip, group?.strip, stripOf(timing.changes, role), stripOf(timing.changes, "master")].flatMap(
+    (strip) => (strip?.gain === undefined ? [] : [strip.gain]),
   )
-  return (flicks) => placed.gain * role(flicks)
+  const own = levelOf(placed.gain, placed.start, true)
+  return (flicks) => {
+    const second = flicks / Moment.flicksPerSecond
+    return gains.reduce((gain, curve) => gain * curve(second), at(own, second))
+  }
 }
 
 /**
@@ -85,61 +189,318 @@ const startOf = (first: number, rate: number, fps: Moment.FrameRate) => {
   return { startFrame, lead: Math.max(0, first - Rate.firstSample(startFrame, rate, fps)) }
 }
 
-/** Samples scaled into -1 to 1, a WAV's range: what's above full is given back as the clip's gain. */
-const fit = (channels: ReadonlyArray<Float32Array>, loudest: number) => {
-  const above = Math.max(1, loudest)
-  if (above === 1) return above
-  for (const channel of channels) {
-    for (let index = 0; index < channel.length; index++) channel[index] = (channel[index] ?? 0) / above
-  }
-  return above
+/** What a cut's mix reads: its timing, the sounds and takes it names, and the film's nests, each a cut of its own. */
+export type Played = Pick<Film.Layout, "timing" | "sounds" | "takes" | "nests">
+
+/**
+ * A cut's sounds, lines and nests as clips for the mix, at `fps` frames a second, none when nothing
+ * plays; and the changes made to each role and to the master, for the mix to make to their sums. A
+ * nest it places is mixed once, alone, in its own time, a stem for each role, and each placement of
+ * it plays those stems as a clip of footage plays a video's sound: from its in point, at its rate,
+ * through its fades, filters, gain and pan, each stem out as its role. Only what its placements play
+ * of it is mixed, and what rings into that, so a long nest played briefly costs what it plays.
+ */
+export const soundtrack = (played: Played, fps: Moment.FrameRate): Mixing => soundtrackAt(played, fps, 0)
+
+/** What of a nest's mix is asked for: `spans` of its samples, of the `total` it runs to. */
+interface Asked {
+  readonly spans: ReadonlyArray<Soundtrack.Span>
+  readonly total: number
 }
 
-/** The film's sounds and lines as clips for the mix, at `fps` frames a second: none when nothing plays. */
-export const soundtrack = (
-  { timing, sounds, takes }: Pick<Film.Layout, "timing" | "sounds" | "takes">,
-  fps: Moment.FrameRate,
-): ReadonlyArray<Clip> => {
-  const passes = new Map<string, Pass>()
-  const passFor = (sound: Sound.Sound) => {
-    const known = passes.get(sound.name)
-    if (known !== undefined) return known
-    const pass = passOf(sound)
-    passes.set(sound.name, pass)
-    return pass
-  }
-  const roles = new Map<Role, (flicks: number) => number>()
-  const gainOf = (role: Role) => {
-    const known = roles.get(role)
-    if (known !== undefined) return known
-    const gain = envelope(timing.fades.filter((fade) => fade.role === role))
-    roles.set(role, gain)
-    return gain
-  }
-  const clips: Array<Clip> = []
-  for (const placed of timing.sounds) {
-    const clip = place(placed, sounds, passFor, gainOf, timing.end, fps)
-    if (clip !== undefined) clips.push(clip)
-  }
-  for (const line of timing.lines) {
-    const clip = say(line, takes, withNests(gainOf("dialogue"), line.nestFades), timing.end, fps)
-    if (clip !== undefined) clips.push(clip)
-  }
-  return clips
+/** A clip before its samples are made: how they're read, and what it is in the mix. */
+interface Planned {
+  readonly reading: Reading
+  readonly clip: Omit<Clip, "channels" | "sampleRate" | "startFrame">
 }
 
 /**
- * A placement's samples as the mix hears them, its role's fades in them but not its gain, from the
- * frame it starts on; and the loudest of them. Nothing when nothing of it is heard.
+ * A cut's clips and strips, as `soundtrack` gives them; for a nest, only those `asked` needs, each
+ * made only where it's needed, unless it's needed whole: a part of one at the mix's rate, from the
+ * sample it starts on. Each nest it places is asked for what its placements play here.
  */
-const samplesOf = (
+const soundtrackAt = (
+  { timing, sounds, takes, nests }: Played,
+  fps: Moment.FrameRate,
+  depth: number,
+  asked?: Asked,
+): Mixing => {
+  const passes = new Map<string, Source>()
+  const passFor = (sound: Sound.Sound) => {
+    const known = passes.get(sound.name)
+    if (known !== undefined) return known
+    const pass = whole(passOf(sound))
+    passes.set(sound.name, pass)
+    return pass
+  }
+  const samplesAt = (frame: number) => Rate.firstSample(frame, Soundtrack.sampleRate, fps)
+  const strips = stripsOf(timing)
+  const buses = busesFor(timing)
+  const planned: Array<Planned> = []
+  for (const [index, placed] of timing.sounds.entries()) {
+    const sound = sounds.get(placed.sound)
+    const reading =
+      sound === undefined || unheard(placed) ? undefined : readingOf(placed, passFor(sound), timing.end, fps)
+    if (reading === undefined) continue
+    const clip = { name: placed.sound, role: placed.role, ...mixOf(placed), ...buses(placed), source: { sound: index } }
+    planned.push({ reading, clip })
+  }
+  for (const line of timing.lines) {
+    const reading = lineReading(line, takes, timing.end, fps)
+    if (reading === undefined) continue
+    const clip = {
+      name: line.voice,
+      role: "dialogue" as const,
+      ...mixOf(line),
+      ...buses(line),
+      source: { voice: line.voice },
+    }
+    planned.push({ reading, clip })
+  }
+  // Each placement of a nest, read from a stem the length of the nest's mix, before it's made.
+  const placements = timing.nests.flatMap((placed, index) => {
+    const nest = nests.get(placed.nest)
+    if (nest === undefined || unheard(placed) || depth >= Nests.maxNesting) return []
+    const { nest: name, ...clip } = placed
+    const asSound = (role: Role): Placed => ({ ...clip, sound: name, role, loop: false })
+    const { video, total } = nestVideo(nest.timing, fps)
+    const stem = (pieces: ReadonlyArray<Soundtrack.Piece>) => ({ rate: Soundtrack.sampleRate, length: total, pieces })
+    const reading = readingOf(asSound("dialogue"), stem([]), timing.end, fps)
+    return reading === undefined ? [] : [{ index, name, nest, video, asSound, stem, reading, filters: placed.filters }]
+  })
+  const shapeOf = ({ reading }: { readonly reading: Reading }) => ({
+    at: samplesAt(reading.startFrame),
+    length: sizeOf(reading),
+  })
+  // What of each is needed: everything, for the film; for a nest, what `asked` reaches.
+  const needs =
+    asked === undefined
+      ? undefined
+      : Soundtrack.reach({
+          shapes: [
+            ...planned.map((item) => ({ ...shapeOf(item), ...item.clip })),
+            // A nest's clip goes out as each of the nest's roles, which aren't known before it's mixed.
+            ...placements.map((placement) => ({ ...shapeOf(placement), filters: placement.filters })),
+          ],
+          strips,
+          spans: asked.spans,
+          total: asked.total,
+        })
+  const neededOf = (at: number) => needs?.[at]
+  // Each nest asked for what its placements read of it, all of them together, and mixed once.
+  const readOf = new Map<string, Array<Soundtrack.Span>>()
+  for (const [at, { name, reading }] of placements.entries()) {
+    const spans = neededOf(planned.length + at)
+    const ranges =
+      spans === undefined
+        ? [{ start: 0, end: reading.length }]
+        : spans.flatMap((span) => inputOf(reading, span, samplesAt))
+    const read = readOf.get(name) ?? []
+    readOf.set(name, read)
+    for (const { start, end } of ranges) {
+      const ages = reading.ages(start, end)
+      if (ages !== undefined) read.push(ages)
+    }
+  }
+  const mixed = new Map<string, ReadonlyArray<readonly [Role, ReadonlyArray<Soundtrack.Piece>]>>()
+  const nested = placements.flatMap(({ index, name, nest, video, asSound, stem }, at) => {
+    const stems =
+      mixed.get(name) ??
+      stemsOf({ timing: nest.timing, sounds, takes, nests }, video, depth + 1, readOf.get(name) ?? [])
+    mixed.set(name, stems)
+    return stems.flatMap(([role, pieces]): ReadonlyArray<readonly [Planned, number]> => {
+      // Each stem as a recording of the nest, out as its role.
+      const reading = readingOf(asSound(role), stem(pieces), timing.end, fps)
+      if (reading === undefined) return []
+      return [
+        [{ reading, clip: { name, role, ...mixOf(asSound(role)), source: { nest: index } } }, planned.length + at],
+      ]
+    })
+  })
+  const clips: Array<Clip> = []
+  for (const [item, at] of [...planned.map((item, at) => [item, at] as const), ...nested]) {
+    const spans = neededOf(at)
+    const shape = shapeOf(item)
+    const made =
+      spans === undefined ||
+      (spans.length === 1 && spans[0]?.start === shape.at && spans[0]?.end === shape.at + shape.length)
+        ? undefined
+        : partsOf(item, spans, samplesAt, fps)
+    clips.push(...(made ?? [wholeOf(item)]))
+  }
+  return { clips, strips }
+}
+
+/** A nest's mix as a film of its own: two pixels, as long as the nest, at `fps`; and how many samples it runs to. */
+const nestVideo = (timing: Timing, fps: Moment.FrameRate) => {
+  const video = { width: 2, height: 2, fps, durationInFrames: Math.max(1, framesBefore(timing.end, fps)) }
+  return { video, total: Soundtrack.extent(video).totalSamples }
+}
+
+/** How many samples of the mix's rate a clip lasts, resampled to it as the mix resamples it. */
+const sizeOf = (reading: Reading) =>
+  reading.rate === Soundtrack.sampleRate
+    ? reading.length
+    : Math.round((reading.length * Soundtrack.sampleRate) / reading.rate)
+
+/** A clip made whole, at its own rate, from the frame it starts on: as the film's own are. */
+const wholeOf = ({ reading, clip }: Planned): Clip => ({
+  ...clip,
+  channels: reading.fill(0, reading.length),
+  sampleRate: reading.rate,
+  startFrame: reading.startFrame,
+})
+
+/**
+ * What of a clip, at its own rate, makes `span` of the mix: the samples that resample to it, and
+ * the resampler's reach around them. None when it plays none of it.
+ */
+const inputOf = (reading: Reading, span: Soundtrack.Span, samplesAt: (frame: number) => number) => {
+  const at = samplesAt(reading.startFrame)
+  const [start, end] = [Math.max(0, span.start - at), Math.min(sizeOf(reading), span.end - at)]
+  if (end <= start) return []
+  if (reading.rate === Soundtrack.sampleRate) return [{ start, end, output: { start, end } }]
+  const reach = reachOf(reading.rate, Soundtrack.sampleRate) + 2
+  const ratio = reading.rate / Soundtrack.sampleRate
+  return [
+    {
+      start: Math.max(0, Math.floor(start * ratio) - reach),
+      end: Math.min(reading.length, Math.ceil(end * ratio) + reach),
+      output: { start, end },
+    },
+  ]
+}
+
+/**
+ * A clip made only where `spans` of the mix need it, a clip at the mix's rate for each, from the
+ * sample it starts on, the same samples the whole clip gives the mix there: none when none of it is
+ * needed. None of them when it's heard at a rate whose parts aren't resampled exactly, and it's
+ * needed at all: it's made whole instead.
+ */
+const partsOf = (
+  { reading, clip }: Planned,
+  spans: ReadonlyArray<Soundtrack.Span>,
+  samplesAt: (frame: number) => number,
+  fps: Moment.FrameRate,
+): ReadonlyArray<Clip> | undefined => {
+  if (spans.length === 0) return []
+  if (!resamplesInParts(reading.rate, Soundtrack.sampleRate)) return undefined
+  const at = samplesAt(reading.startFrame)
+  return spans.flatMap((span) =>
+    inputOf(reading, span, samplesAt).flatMap(({ start, end, output }) => {
+      const channels =
+        reading.rate === Soundtrack.sampleRate
+          ? reading.fill(start, end)
+          : resamplePart(reading.fill(start, end), reading.rate, Soundtrack.sampleRate, {
+              at: start,
+              start: output.start,
+              count: output.end - output.start,
+            })
+      if (channels === undefined) return []
+      // From the frame its first sample falls in, the rest of the frame in silence.
+      const first = at + output.start
+      const startFrame = Rate.frameOfSample(first, Soundtrack.sampleRate, fps)
+      const lead = first - samplesAt(startFrame)
+      const led = channels.map((samples) => {
+        const out = new Float32Array(lead + samples.length)
+        out.set(samples, lead)
+        return out
+      })
+      return [{ ...clip, channels: led, sampleRate: Soundtrack.sampleRate, startFrame }]
+    }),
+  )
+}
+
+// Each nest's stems, by its timing, at the frame rate they were mixed at, with the sounds and takes
+// they read, and the spans of it they hold: a nest placed many times is mixed once, for all of them.
+const mixedNests = new WeakMap<
+  Timing,
+  Pick<Played, "sounds" | "takes" | "nests"> & {
+    readonly fps: Moment.FrameRate
+    readonly spans: ReadonlyArray<Soundtrack.Span>
+    readonly stems: ReadonlyArray<readonly [Role, ReadonlyArray<Soundtrack.Piece>]>
+  }
+>()
+
+/**
+ * A nest's own mix, alone, in its own time, a stem for each role it gives out: its sounds, lines and
+ * nests through its voices, groups and roles and its master's changes, as its own film would mix
+ * them, before what the cut that places it does to every role, its ducking included. Only `read` of
+ * it is made, the samples its placements play, and what rings into them.
+ */
+const stemsOf = (
+  played: Played,
+  video: Spec,
+  depth: number,
+  read: ReadonlyArray<Soundtrack.Span>,
+): ReadonlyArray<readonly [Role, ReadonlyArray<Soundtrack.Piece>]> => {
+  const { totalSamples } = Soundtrack.extent(video)
+  const spans = Soundtrack.within(Soundtrack.joined(read), 0, totalSamples)
+  // Nothing of it played: nothing of it, its takes and its nests, is read.
+  if (spans.length === 0) return []
+  const known = mixedNests.get(played.timing)
+  const same =
+    known !== undefined &&
+    known.fps === video.fps &&
+    known.sounds === played.sounds &&
+    known.takes === played.takes &&
+    known.nests === played.nests
+  if (
+    same &&
+    spans.every((span) =>
+      Soundtrack.within(known.spans, span.start, span.end).some(
+        (held) => held.start === span.start && held.end === span.end,
+      ),
+    )
+  ) {
+    return known.stems
+  }
+  const asked = { spans: same ? Soundtrack.joined([...known.spans, ...spans]) : spans, total: totalSamples }
+  const { clips, strips } = soundtrackAt(played, video.fps, depth, asked)
+  const stems = clips.length === 0 ? [] : Soundtrack.stems({ clips, video, strips, spans: asked.spans })
+  mixedNests.set(played.timing, { ...played, fps: video.fps, spans: asked.spans, stems })
+  return stems
+}
+
+/** What a clip is read from: a sound's samples at their rate, in pieces, each from a sample of it. */
+interface Source {
+  readonly rate: number
+  readonly length: number
+  readonly pieces: ReadonlyArray<Soundtrack.Piece>
+}
+
+const whole = ({ rate, channels }: Pass): Source => ({
+  rate,
+  length: channels.reduce((longest, channel) => Math.max(longest, channel.length), 0),
+  pieces: [{ at: 0, channels }],
+})
+
+/**
+ * A clip before it's made: at its own rate, from the frame it starts on, `length` samples long, `lead`
+ * of them silence before the cut's sample `first`, and its samples from one to another; for a
+ * placement, the samples of its source they read.
+ */
+interface Reading {
+  readonly rate: number
+  readonly startFrame: number
+  readonly lead: number
+  readonly first: number
+  readonly last: number
+  readonly length: number
+  readonly fill: (from: number, to: number) => Channels
+  readonly ages: (from: number, to: number) => Soundtrack.Span | undefined
+}
+
+/**
+ * How a placement's samples are read as the mix hears them, its own fades in them but not its gain
+ * nor its role's fades, from the frame it starts on. Nothing when nothing of it is heard.
+ */
+const readingOf = (
   placed: Placed,
-  { rate: own, channels }: Pass,
-  fade: (flicks: number) => number,
+  { rate: own, length, pieces }: Source,
   filmEnd: Moment.Moment,
   fps: Moment.FrameRate,
-) => {
-  const length = channels.reduce((longest, channel) => Math.max(longest, channel.length), 0)
+): Reading | undefined => {
   if (length === 0) return undefined
   // Played faster or slower, its samples go by as many times faster: they're written at that rate,
   // which the mix resamples, so its pitch follows, as a tape's does. A WAV's rate is a whole number
@@ -148,53 +509,92 @@ const samplesOf = (
   const speed = own * (placed.rate ?? 1)
   const rate = placed.rate === undefined ? own : Math.max(1, Math.round(speed))
   const perSample = Moment.flicksPerSecond / rate
+  // How far into its samples it starts, at their own rate.
+  const into = Duration.toSeconds(placed.from) * own
+  // Where it's heard to: its end, or past a stop as far as it rings.
+  const out = seconds(placed.ringsTo ?? placed.end)
+  const edges = fadesOf(placed.fadeIn, placed.fadeOut, placed.start, fadesBy(placed, filmEnd))
   // What's heard of it: from the film's start, or its own, to the film's end, or its own.
   const first = Math.max(0, Math.ceil(placed.start.flicks / perSample))
-  const last = Math.min(Moment.toSample(filmEnd, rate), Math.ceil(placed.end.flicks / perSample))
+  const last = Math.min(Moment.toSample(filmEnd, rate), Math.ceil((out * Moment.flicksPerSecond) / perSample))
   if (last <= first) return undefined
   // The clip starts on the frame that sample falls in, and waits the rest in silence.
   const { startFrame, lead } = startOf(first, rate, fps)
-  // How far into its samples it starts, at their own rate.
-  const into = Duration.toSeconds(placed.from) * own
-  const out = channels.map(() => new Float32Array(lead + last - first))
-  let loudest = 0
-  for (let index = first; index < last; index++) {
+  const ageOf = (index: number) => {
     const age = Math.round(((index * perSample - placed.start.flicks) / Moment.flicksPerSecond) * speed + into)
-    const at = placed.loop ? ((age % length) + length) % length : age
-    const gain = fade(index * perSample)
-    for (const [channel, samples] of channels.entries()) {
-      const value = (samples[at] ?? 0) * gain
-      const target = out[channel]
-      if (target !== undefined) target[lead + index - first] = value
-      loudest = Math.max(loudest, Math.abs(value))
-    }
+    return placed.loop ? ((age % length) + length) % length : age
   }
-  return { out, rate, startFrame, lead, first, last, loudest }
+  // The cut's samples a clip's from `from` to `to` are, those of them heard.
+  const heard = (from: number, to: number) =>
+    [Math.max(first, first - lead + from), Math.min(last, first - lead + to)] as const
+  const count = pieces[0]?.channels.length ?? 0
+  const loop = placed.loop
+  const fill = (from: number, to: number): Channels => {
+    const out = Array.from({ length: count }, () => new Float32Array(Math.max(0, to - from)))
+    const [start, end] = heard(from, to)
+    // Where the cut's sample `index` lands in what's made.
+    const shift = lead - first - from
+    // The piece the last sample was read from, while the next is in it too.
+    let offset = 0
+    let until = 0
+    let channels: Channels = []
+    for (let index = start; index < end; index++) {
+      const age = Math.round(((index * perSample - placed.start.flicks) / Moment.flicksPerSecond) * speed + into)
+      const at = loop ? ((age % length) + length) % length : age
+      if (at < offset || at >= until) {
+        const piece = pieces[pieceAt(pieces, at)]
+        offset = piece?.at ?? 0
+        channels = piece?.channels ?? []
+        until = offset + (channels[0]?.length ?? 0)
+      }
+      const gain = edges === undefined ? 1 : edges((index * perSample) / Moment.flicksPerSecond)
+      for (let channel = 0; channel < count; channel++) {
+        const target = out[channel]
+        if (target !== undefined) target[shift + index] = (channels[channel]?.[at - offset] ?? 0) * gain
+      }
+    }
+    return out
+  }
+  const ages = (from: number, to: number) => {
+    const [start, end] = heard(from, to)
+    return end <= start ? undefined : { start: ageOf(start), end: ageOf(end - 1) + 1 }
+  }
+  return { rate, startFrame, lead, first, last, length: lead + last - first, fill, ages }
 }
 
-const place = (
-  placed: Placed,
-  sounds: ReadonlyMap<string, Sound.Sound>,
-  passFor: (sound: Sound.Sound) => Pass,
-  gainOf: (role: Role) => (flicks: number) => number,
-  filmEnd: Moment.Moment,
-  fps: Moment.FrameRate,
-): Clip | undefined => {
-  const sound = sounds.get(placed.sound)
-  if (sound === undefined || placed.gain === 0) return undefined
-  const heard = samplesOf(placed, passFor(sound), withNests(gainOf(placed.role), placed.nestFades), filmEnd, fps)
-  if (heard === undefined) return undefined
-  // A WAV holds -1 to 1: a fade above full is taken out of the samples and given as the clip's gain.
-  const above = fit(heard.out, heard.loudest)
-  return {
-    wav: pcm16(heard.out, heard.rate),
-    name: placed.sound,
-    startFrame: heard.startFrame,
-    gain: placed.gain * above,
-    role: placed.role,
-    filters: placed.filters,
+/** Which of `pieces`, in order, holds sample `at`: the last before it when none does, the first when none is. */
+const pieceAt = (pieces: ReadonlyArray<Soundtrack.Piece>, at: number): number => {
+  let [low, high] = [0, pieces.length - 1]
+  while (low < high) {
+    const middle = Math.ceil((low + high) / 2)
+    if ((pieces[middle]?.at ?? 0) <= at) low = middle
+    else high = middle - 1
   }
+  return low
 }
+
+/**
+ * A placement's samples as the mix hears them, its own fades in them but not its gain nor its role's
+ * fades, from the frame it starts on; and the loudest of them. Nothing when nothing of it is heard.
+ */
+const samplesOf = (placed: Placed, pass: Pass, filmEnd: Moment.Moment, fps: Moment.FrameRate) => {
+  const reading = readingOf(placed, whole(pass), filmEnd, fps)
+  if (reading === undefined) return undefined
+  const { rate, startFrame, lead, first, last, length } = reading
+  const out = reading.fill(0, length)
+  return { out, rate, startFrame, lead, first, last, loudest: loudestIn(out, 0, length) }
+}
+
+/** Whether a placement is heard at no gain all along. */
+export const unheard = (placed: Pick<Placed, "gain">) => isSilent(placed.gain)
+
+/** A placement's own way into the mix, its gain after its filters, its levels from its start. */
+const mixOf = (placed: Pick<Placed, "start" | "gain" | "pan" | "filters">) => ({
+  origin: seconds(placed.start),
+  filters: placed.filters,
+  gain: levelOf(placed.gain, placed.start, true),
+  pan: levelOf(placed.pan, placed.start, false),
+})
 
 /**
  * Where a line's take is heard in the mix: its samples from `first` to `last`, at its own rate, in a
@@ -205,54 +605,96 @@ const heardOf = (
   take: { readonly sampleRate: number; readonly channels: ReadonlyArray<Float32Array> },
   filmEnd: Moment.Moment,
   fps: Moment.FrameRate,
+  ringing = false,
 ) => {
-  // A line a nest plays slower or faster is written at that rate, which the mix resamples, as an
-  // clip's sound is; one placed from partway through starts that far into its take.
-  const own = take.sampleRate
-  const speed = line.rate ?? 1
-  const rate = line.rate === undefined ? own : Math.max(1, Math.round(own * speed))
+  const rate = take.sampleRate
   const perSample = Moment.flicksPerSecond / rate
-  const into = line.from === undefined ? 0 : Duration.toSeconds(line.from) * own
-  const left = Math.max(0, (take.channels[0]?.length ?? 0) - into)
-  // Written at `rate`, each output sample is one of the take's: what's left of it is as many.
-  const available = Math.floor((left * rate) / (own * speed))
+  const available = take.channels[0]?.length ?? 0
   const first = Math.max(0, Math.ceil(line.start.flicks / perSample))
-  const last = Math.min(Math.ceil(Moment.min(line.end, filmEnd).flicks / perSample), first + available)
+  // Where it's heard to: its end, or in the mix, stopped sooner, as far as its fade out rings.
+  const out = seconds((ringing ? line.ringsTo : undefined) ?? line.end)
+  const last = Math.min(
+    Math.ceil(Math.min(out * Moment.flicksPerSecond, filmEnd.flicks) / perSample),
+    first + available,
+  )
   // Which of the take's samples the output's `index` is.
-  const sampleAt =
-    line.rate === undefined && line.from === undefined
-      ? (index: number) => index - first
-      : (index: number) =>
-          Math.round(((index * perSample - line.start.flicks) / Moment.flicksPerSecond) * own * speed + into)
-  return last <= first ? undefined : { rate, perSample, first, last, available, sampleAt, ...startOf(first, rate, fps) }
+  const sampleAt = (index: number) => index - first
+  return last <= first
+    ? undefined
+    : { rate, perSample, first, last, available, sampleAt, out, ...startOf(first, rate, fps) }
+}
+
+/** Something a cut hears, from the frame it starts on, for so many frames, and exactly when, in seconds of the cut. */
+interface Heard {
+  readonly startFrame: number
+  readonly frames: number
+  readonly from: number
+  readonly to: number
+  /** Cut short: stopped, or played only in part. */
+  readonly cut: boolean
+}
+
+// What of something heard in a nest a placement of it plays, in seconds of the cut that places it.
+const heardThrough = (placed: PlacedNest, heard: Heard, cutEnd: Moment.Moment) => {
+  const moment = (second: number) => Moment.fromFlicksUnsafe(Math.round(second * Moment.flicksPerSecond))
+  const at = Nests.playedThrough(placed, moment(heard.from), moment(heard.to), cutEnd)
+  return at === undefined ? undefined : { from: seconds(at.start), to: seconds(at.end), cut: heard.cut || at.cut }
+}
+
+/** A span of a cut's own time, in flicks, unbounded either way when infinite. */
+interface Window {
+  readonly from: number
+  readonly to: number
+}
+
+const always: Window = { from: Number.NEGATIVE_INFINITY, to: Number.POSITIVE_INFINITY }
+
+/**
+ * What a cut hears, `own`, of itself and of each nest it places, at any depth, where each placement
+ * plays it, in the order they start: none through a placement heard at no gain. `own` is given the
+ * span of the cut's own time that's heard, `window` at the top, and in a nest what its placement
+ * plays of the span around it.
+ */
+const withNests = <H extends Heard>(
+  played: Played,
+  fps: Moment.FrameRate,
+  own: (cut: Played, window: Window) => ReadonlyArray<H>,
+  window: Window = always,
+  depth = 0,
+): ReadonlyArray<H> => {
+  const cutEnd = played.timing.end
+  const nested = played.timing.nests.flatMap((placed) => {
+    const nest = played.nests.get(placed.nest)
+    if (nest === undefined || unheard(placed) || depth >= Nests.maxNesting) return []
+    const within = Nests.heardWindow(placed, window.from, window.to, cutEnd)
+    if (within === undefined) return []
+    return withNests({ ...played, timing: nest.timing }, fps, own, within, depth + 1).flatMap(
+      (heard): ReadonlyArray<H> => {
+        const at = heardThrough(placed, heard, cutEnd)
+        if (at === undefined) return []
+        const startFrame = Math.floor(at.from * fps + 1e-6)
+        return [{ ...heard, ...at, startFrame, frames: Math.max(1, Math.ceil(at.to * fps - 1e-6) - startFrame) }]
+      },
+    )
+  })
+  return [...own(played, window), ...nested].sort((a, b) => a.startFrame - b.startFrame)
 }
 
 /**
- * Each line the mix plays, where it's heard: from the frame its clip starts on, for the frames its
- * take lasts there, cut where the line stops or the film ends, in the order they start.
+ * Each line the mix plays, its own and its nests', where it's heard: from the frame its clip starts
+ * on, for the frames its take lasts there, cut where the line stops, where a nest's placement stops
+ * playing it, or where the cut ends, in the order they start.
  */
 export const linesHeard = (
-  { timing, takes }: Pick<Film.Layout, "timing" | "takes">,
+  played: Pick<Film.Layout, "timing" | "takes" | "nests">,
   fps: Moment.FrameRate,
-): ReadonlyArray<{
-  readonly line: Spoken
-  readonly startFrame: number
-  readonly frames: number
-  readonly cut: boolean
-  /** When it's heard, in seconds of the film, exactly: two lines said back to back share a frame. */
-  readonly from: number
-  readonly to: number
-}> => {
-  const heard: Array<{
-    readonly line: Spoken
-    readonly startFrame: number
-    readonly frames: number
-    readonly cut: boolean
-    readonly from: number
-    readonly to: number
-  }> = []
+): ReadonlyArray<Heard & { readonly line: Spoken }> =>
+  withNests({ ...played, sounds: new Map() }, fps, ({ timing, takes }) => ownLines(timing, takes, fps))
+
+const ownLines = (timing: Timing, takes: ReadonlyMap<string, Uint8Array>, fps: Moment.FrameRate) => {
+  const heard: Array<Heard & { readonly line: Spoken }> = []
   for (const line of timing.lines) {
-    const wav = line.gain === 0 ? undefined : takes.get(line.take)
+    const wav = unheard(line) ? undefined : takes.get(line.take)
     const take = wav === undefined ? undefined : read(wav)
     const at = take === undefined ? undefined : heardOf(line, take, timing.end, fps)
     if (at === undefined) continue
@@ -267,7 +709,7 @@ export const linesHeard = (
       to: at.last / at.rate,
     })
   }
-  return heard.sort((a, b) => a.startFrame - b.startFrame)
+  return heard
 }
 
 // Quieter than this at its loudest, before its gain, a recording says nothing there: -60 dBFS.
@@ -285,60 +727,71 @@ const loudestIn = (channels: ReadonlyArray<Float32Array>, start: number, end: nu
 }
 
 /**
- * Each recording the mix plays as dialogue, a clip of footage or a sound with the dialogue role,
- * where it's heard: from the frame it starts on, for the frames it plays, in the order they start.
- * One that's silent where it plays, a pause or a tail, is left out: that's told from its own
- * samples, whatever its gain and whatever else the dialogue plays over it, within `frames` of the
- * film when it's given, the frames listened to.
+ * Each recording the mix plays as dialogue, a clip of footage or a sound with the dialogue role, its
+ * own and its nests', where it's heard: from the frame it starts on, for the frames it plays, in the
+ * order they start. One that's silent where it plays, a pause or a tail, is left out: that's told
+ * from its own samples, whatever its gain and whatever else the dialogue plays over it, within
+ * `frames` of the cut when it's given, the frames listened to.
  */
 export const recordingsHeard = (
-  { timing, sounds }: Pick<Film.Layout, "timing" | "sounds">,
+  played: Pick<Film.Layout, "timing" | "sounds" | "nests">,
   fps: Moment.FrameRate,
   frames?: { readonly start: number; readonly end: number },
-): ReadonlyArray<{
-  readonly name: string
-  readonly startFrame: number
-  readonly frames: number
-  /** When it's heard, in seconds of the film, exactly. */
-  readonly from: number
-  readonly to: number
-}> =>
-  timing.sounds
-    .flatMap((placed) => {
-      const sound = sounds.get(placed.sound)
-      if (sound === undefined || placed.role !== "dialogue" || placed.gain === 0) return []
-      const heard = samplesOf(placed, passOf(sound), () => 1, timing.end, fps)
-      if (heard === undefined) return []
-      const { out, startFrame, lead, first, last, rate } = heard
-      // The film's sample `index` is at `lead + index - first` in its clip.
-      const loudest =
-        frames === undefined
-          ? heard.loudest
-          : loudestIn(
-              out,
-              lead - first + Math.max(first, Rate.sampleAtOrAfter(frames.start, rate, fps)),
-              lead - first + Math.min(last, Rate.sampleAtOrAfter(frames.end, rate, fps)),
-            )
-      if (loudest < silent) return []
-      return [
-        {
-          name: placed.sound,
-          startFrame,
-          frames: Math.max(1, Rate.framesOfSamples(lead + last - first, rate, fps)),
-          from: first / rate,
-          to: last / rate,
-        },
-      ]
-    })
-    .sort((a, b) => a.startFrame - b.startFrame)
+): ReadonlyArray<Heard & { readonly name: string }> =>
+  withNests(
+    { ...played, takes: new Map() },
+    fps,
+    (cut, window) => ownRecordings(cut.timing, cut.sounds, fps, window),
+    frames === undefined
+      ? always
+      : { from: Moment.fromFrameUnsafe(frames.start, fps).flicks, to: Moment.fromFrameUnsafe(frames.end, fps).flicks },
+  )
+
+// A cut's own dialogue recordings, each told silent from its samples within `window` of the cut.
+const ownRecordings = (
+  timing: Timing,
+  sounds: ReadonlyMap<string, Sound.Sound>,
+  fps: Moment.FrameRate,
+  window: Window,
+): ReadonlyArray<Heard & { readonly name: string }> =>
+  timing.sounds.flatMap((placed) => {
+    const sound = sounds.get(placed.sound)
+    if (sound === undefined || placed.role !== "dialogue" || unheard(placed)) return []
+    const heard = samplesOf(placed, passOf(sound), timing.end, fps)
+    if (heard === undefined) return []
+    const { out, startFrame, lead, first, last, rate } = heard
+    // The cut's sample `index` is at `lead + index - first` in its clip; the first sample at or
+    // after each edge of the window.
+    const sampleAt = (flicks: number) => Math.ceil((flicks * rate) / Moment.flicksPerSecond - 1e-9)
+    const loudest =
+      window === always
+        ? heard.loudest
+        : loudestIn(
+            out,
+            lead - first + Math.max(first, sampleAt(window.from)),
+            lead - first + Math.min(last, sampleAt(window.to)),
+          )
+    if (loudest < silent) return []
+    return [
+      {
+        name: placed.sound,
+        startFrame,
+        frames: Math.max(1, Rate.framesOfSamples(lead + last - first, rate, fps)),
+        from: first / rate,
+        to: last / rate,
+        cut: false,
+      },
+    ]
+  })
 
 /**
- * The captions of a film's lines, as `corte captions` exports them and a film burns them in: each
- * line with a caption, from the frame its clip in the mix starts on, for the frames it's heard and
- * `linger` more, never into the next. No mix is made for them.
+ * The captions of a cut's lines, its nests' included where it plays them, as `corte captions`
+ * exports them and a film burns them in: each line with a caption, from the frame its clip in the
+ * mix starts on, for the frames it's heard and `linger` more, never into the next. No mix is made
+ * for them.
  */
 export const captionsOf = (
-  layout: Pick<Film.Layout, "timing" | "takes">,
+  layout: Pick<Film.Layout, "timing" | "takes" | "nests">,
   fps: Moment.FrameRate,
   totalFrames: number,
   linger: number,
@@ -357,40 +810,40 @@ export const captionsOf = (
 }
 
 /**
- * A line as a clip: its take from the sample it starts on, at the take's own rate, cut where the line
- * stops or the film ends, with the dialogue's fades in it.
+ * How a line is read as a clip: its take from the sample it starts on, at the take's own rate, cut
+ * where the line stops or the film ends, its own fades in it.
  */
-const say = (
+const lineReading = (
   line: Spoken,
   takes: ReadonlyMap<string, Uint8Array>,
-  fade: (flicks: number) => number,
   filmEnd: Moment.Moment,
   fps: Moment.FrameRate,
-): Clip | undefined => {
+): Reading | undefined => {
   const wav = takes.get(line.take)
   const take = wav === undefined ? undefined : read(wav)
-  if (take === undefined || line.gain === 0) return undefined
-  const heard = heardOf(line, take, filmEnd, fps)
+  if (take === undefined || unheard(line)) return undefined
+  const heard = heardOf(line, take, filmEnd, fps, true)
   if (heard === undefined) return undefined
-  const { rate, perSample, first, last, lead, sampleAt } = heard
+  const { rate, perSample, first, last, lead, sampleAt, startFrame } = heard
+  const edges = fadesOf(line.fadeIn, line.fadeOut, line.start, fadesBy(line, filmEnd))
   const channels = take.channels
-  const samples = new Float32Array(lead + last - first)
-  let loudest = 0
-  for (let index = first; index < last; index++) {
-    // A take of several channels is heard as one, the mean of them.
-    let sum = 0
-    for (const channel of channels) sum += channel[sampleAt(index)] ?? 0
-    const value = (sum / channels.length) * fade(index * perSample)
-    samples[lead + index - first] = value
-    loudest = Math.max(loudest, Math.abs(value))
+  const span = (from: number, to: number) =>
+    [Math.max(first, first - lead + from), Math.min(last, first - lead + to)] as const
+  const fill = (from: number, to: number): Channels => {
+    const samples = new Float32Array(Math.max(0, to - from))
+    const [start, end] = span(from, to)
+    for (let index = start; index < end; index++) {
+      // A take of several channels is heard as one, the mean of them.
+      let sum = 0
+      for (const channel of channels) sum += channel[sampleAt(index)] ?? 0
+      const edge = edges === undefined ? 1 : edges((index * perSample) / Moment.flicksPerSecond)
+      samples[lead + index - first - from] = (sum / channels.length) * edge
+    }
+    return [samples]
   }
-  const above = fit([samples], loudest)
-  return {
-    wav: mono16(samples, rate),
-    name: line.voice,
-    startFrame: heard.startFrame,
-    gain: line.gain * above,
-    role: "dialogue",
-    filters: line.filters,
+  const ages = (from: number, to: number) => {
+    const [start, end] = span(from, to)
+    return end <= start ? undefined : { start: sampleAt(start), end: sampleAt(end - 1) + 1 }
   }
+  return { rate, startFrame, lead, first, last, length: lead + last - first, fill, ages }
 }

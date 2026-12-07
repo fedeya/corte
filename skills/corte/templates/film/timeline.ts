@@ -15,20 +15,20 @@ export const frames = (count: number): Duration.Duration => Duration.seconds(cou
 
 /**
  * The shots, in order, by their views' names: how many bars each lasts, the tempo from it on, and
- * the frame its board (the animatic's still) shows. How a shot enters over the one before is in
- * Film.ts, beside it: most shots enter on a hard cut, and a transition is a choice that has to mean
- * something.
+ * its key poses, the frames in the shot the animatic draws, each held until the next (without
+ * them, the shot's middle frame). How a shot enters over the one before is in Film.ts, beside it:
+ * most shots enter on a hard cut, and a transition is a choice that has to mean something.
  */
 export const shots = [
   { name: "Hook", bars: 2, bpm: 120 },
-  { name: "Turn", bars: 4 },
-  { name: "Button", bars: 3, board: 70 },
+  { name: "Turn", bars: 4, poses: [20, 120] },
+  { name: "Button", bars: 3, poses: [10, 70] },
   { name: "Landing", bars: 2, bpm: 100 },
 ] as const satisfies ReadonlyArray<{
   readonly name: string
   readonly bars: number
   readonly bpm?: number
-  readonly board?: number
+  readonly poses?: ReadonlyArray<number>
 }>
 
 export type ShotName = (typeof shots)[number]["name"]

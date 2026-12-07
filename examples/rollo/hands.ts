@@ -1,4 +1,4 @@
-import { Assets, type Video } from "corte"
+import { Assets, type Video } from "corte-video"
 
 // The gloves, traced: each drawing of the hand model sheet (assets/ref/gloves.png), cut out and traced with vtracer into assets/gloves. A pose names one; a hand draws it at its wrist.
 
@@ -55,13 +55,13 @@ export const Hand = (
   const [ox, oy, fingers, drawn] = wrists[name]
   const flip = side !== drawn
   return h.group
-    .translateBy({ x: wrist[0], y: wrist[1] })
-    .transform({ rotation: flip ? along + fingers : along - fingers })
+    .geometry({ at: { x: wrist[0], y: wrist[1] } })
+    .style({ transform: { origin: { x: 0, y: 0 }, rotation: flip ? along + fingers : along - fingers } })
     .children(
-      h.group.transform({ scaleX: flip ? -1 : 1 }).children(
+      h.group.style({ transform: { origin: { x: 0, y: 0 }, scaleX: flip ? -1 : 1 } }).children(
         h.image
           .source(gloveImage(name))
-          .geometry({ x: -size / 2 - ox * size, y: -size / 2 - oy * size, width: size, height: size })
+          .geometry({ at: { x: -size / 2 - ox * size, y: -size / 2 - oy * size }, width: size, height: size })
           .style({ fit: "contain" }),
       ),
     )

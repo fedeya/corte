@@ -35,6 +35,36 @@ export class InvalidGltfError extends Schema.TaggedError<InvalidGltfError>("cort
 }
 
 /**
+ * A mesh's `surfaces` are wrong: they count more triangles than it has, or a part of one, or a
+ * surface's material isn't one.
+ *
+ * @category errors
+ */
+export class InvalidSurfacesError extends Schema.TaggedError<InvalidSurfacesError>("corte/Space/InvalidSurfacesError")(
+  "InvalidSurfacesError",
+  { issue: Schema.String },
+) {
+  override get message(): string {
+    return this.issue
+  }
+}
+
+/**
+ * A mesh's `tangents` are wrong: not four numbers a vertex, or one that isn't a direction along the
+ * surface with a side of 1 or -1.
+ *
+ * @category errors
+ */
+export class InvalidTangentsError extends Schema.TaggedError<InvalidTangentsError>("corte/Space/InvalidTangentsError")(
+  "InvalidTangentsError",
+  { issue: Schema.String },
+) {
+  override get message(): string {
+    return this.issue
+  }
+}
+
+/**
  * A file couldn't be read: a mesh, the buffer a glTF names, or a font for text.
  *
  * @category errors
@@ -111,6 +141,8 @@ export class SpaceError extends Schema.TaggedError<SpaceError>("corte/Space/Spac
   reason: Schema.Union([
     InvalidObjError,
     InvalidGltfError,
+    InvalidSurfacesError,
+    InvalidTangentsError,
     MeshUnreadableError,
     UnknownMeshFormatError,
     FfmpegUnavailableError,

@@ -2,13 +2,16 @@ import { BunRuntime, BunServices } from "@effect/platform-bun"
 import { Console, Effect, FileSystem, Path, Schema } from "effect"
 import { readGuides } from "../crawlers.ts"
 import { run } from "../scripts/command.ts"
-import { guideCard, homeCard, moduleCard } from "../src/cards.ts"
+import { page as agents } from "../src/agents.ts"
+import { agentsCard, featuresCard, guideCard, homeCard, moduleCard } from "../src/cards.ts"
+import { page as features } from "../src/features.ts"
 import { plainText, ReferenceJson } from "../src/reference.ts"
 
-// Renders every page's card with og/card.ts: the home's, one per guide and one per module of the API,
-// as JPEGs in public/og at the paths src/cards.ts gives. The build runs it before Vite copies public/,
-// so the cards always match the pages and none is kept in git; `bun run --cwd apps/docs og` makes
-// them for `vite dev`. The build fails while a page points at a card that isn't there.
+// Renders every page's card with og/card.ts: the home's, the Features and For agents pages', one per
+// guide and one per module of the API, as JPEGs in public/og at the paths src/cards.ts gives. The
+// build runs it before Vite copies public/, so the cards always match the pages and none is kept in
+// git; `bun run --cwd apps/docs og` makes them for `vite dev`. The build fails while a page points at
+// a card that isn't there.
 
 /** A summary short enough for the card: its first sentences up to `limit`, else the first cut at a word. */
 const brief = (text: string, limit = 170) => {
@@ -45,6 +48,8 @@ const program = Effect.gen(function* () {
         summary: "Picture, 3D, voices, music and captions in TypeScript, checked frame by frame.",
       },
     },
+    { path: featuresCard, props: { eyebrow: "FEATURES", title: features.headline, summary: brief(features.summary) } },
+    { path: agentsCard, props: { eyebrow: "FOR AGENTS", title: agents.headline, summary: agents.card } },
     ...guides.map((guide) => ({
       path: guideCard(guide.slug),
       props: { eyebrow: "GUIDE", title: guide.title, summary: brief(guide.summary) },

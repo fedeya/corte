@@ -10,6 +10,8 @@ export default layerHttp(App, { routes: SiteRoute, document, base: import.meta.e
 // Every page is prerendered to static HTML; /404 becomes 404.html.
 export const prerender = [
   SiteRoute.print(SiteRoute.Home()),
+  SiteRoute.print(SiteRoute.Features()),
+  SiteRoute.print(SiteRoute.Agents()),
   ...guides.map(({ slug }) => SiteRoute.print(SiteRoute.Guide({ params: { slug } }))),
   ...modules.map(({ slug }) => SiteRoute.print(SiteRoute.Reference({ params: { module: slug } }))),
   "/404",

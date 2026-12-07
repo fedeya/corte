@@ -1,4 +1,4 @@
-import type { Video } from "corte"
+import type { Video } from "corte-video"
 import { color } from "./look.ts"
 
 // The pen and the hose. A 1928 cartoon was inked with one pen at one size on every drawing, so a
@@ -23,6 +23,6 @@ export const Hose = (h: Video.H, from: Point, to: Point, bow: number, width: num
   const cx = (fx + tx) / 2 - dy * bow
   const cy = (fy + ty) / 2 + dx * bow
   return h.path
-    .geometry({ d: `M ${fx} ${fy} Q ${cx} ${cy} ${tx} ${ty}` })
+    .d(`M ${fx} ${fy} Q ${cx} ${cy} ${tx} ${ty}`)
     .style({ stroke: { color: ink, width, cap: "round", join: "round" } })
 }

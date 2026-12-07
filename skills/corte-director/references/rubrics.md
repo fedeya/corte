@@ -1,18 +1,24 @@
 # Rubrics
 
-What each kind of video must get right, as checklists a judge answers with quoted evidence. The
-room (`writers-room.md`) uses the items marked **gate** on loglines, and every item on pitches and
-drafts. Every kind also takes the universal items.
+What each kind of video tends to need, as questions a judge or critic answers with evidence. They
+are playbooks, not laws: each kind has its own, and an ad's rules (a hook in the first second, the
+brand early, a call to action) don't apply to a dialogue-free short or a trip. Every kind also takes
+the universal items. The writers' room (`writers-room.md`) uses the items marked **gate** on
+loglines, and every item on pitches and drafts; critics (`braintrust.md`) use them on cuts.
 
 ## Contents
 
 - How to answer
+- Where the rules come from
+- Breaking a rule on purpose
 - Universal items
 - Sketch
 - Visual-gag animation
 - Explainer
 - Launch, teaser, trailer
 - Ad
+- Motion design
+- Narrative short
 - Data story
 - History and micro-documentary
 - Music video and visual music
@@ -44,25 +50,59 @@ passes every item can still be the median film.
 history that is a spectacle): judge it on the universal items and the items of each kind it
 declares, and don't fail it for the rules of a kind it isn't.
 
+**On a cut, not only on paper.** Once a pilot, reel or cut exists, answer from it (the frames, the
+rhythm report, `corte listen`), with timecodes, and say what you couldn't perceive.
+
+## Where the rules come from
+
+Each kind's "What works" cites where its rules come from. They are of three sorts, and weigh
+differently:
+
+- **Measured**: a study or a large dataset found it (Cutting's shot lengths across 150 films;
+  Mayer's experiments on narration and pictures; Dow's parallel prototyping). Strongest, but only
+  for what was measured: a study of banner ads isn't a study of films.
+- **Practice**: what working filmmakers, editors, animators and writers report doing (Chuck Jones's
+  rules, Murch's order of priorities, UCB's game of the scene). Strong within their craft; a
+  convention, not a law.
+- **Platform**: what a platform's own marketing research reports about its feed (Meta's attention
+  figures, Google's ABCD, TikTok's sound-on findings). Applies to that feed, from a party with an
+  interest; never to a film someone chose to watch.
+
+Rules of thumb with no source given here (a number of seconds, a count of stages) are this skill's
+hypotheses, a place to start. When a rule and a film disagree, the film on screen wins.
+
+## Breaking a rule on purpose
+
+Any item but a defect (a wrong fact, illegible text, a hit with no sound) can be broken on purpose.
+The treatment or the script names the item, what the film does instead, and why ("no hook: it opens
+on forty seconds of a still field, because the boredom is the setup for the cube"). A judge then
+answers whether the exception works, not whether the rule was kept. An item broken without a word
+is a weakness; the same break, named and reasoned, is a choice. Keep the strong exceptions in
+`lessons.md`.
+
 ## Universal items
 
 1. **gate** The point fits in one sentence, it is the brief's point (what the viewer should
    know, feel or do), and every beat serves it. A funny idea about something else fails here.
    For a film whose point is an experience, the point is what the viewer goes through.
-2. **gate** Frame 0 shows something specific and moving; no logo, greeting or fade from black.
-   A cold open from the peak counts.
+2. **gate** The opening is specific and promises something. In a feed (ads, social, launches),
+   frame 0 shows something specific and moving: no logo, greeting or fade from black, and a cold
+   open from the peak counts. In a film someone chose to watch, the opening may be slow, if it's
+   already this film and no other.
 3. **gate** It could only be about this subject: swap the subject for another and it breaks.
 4. It builds: in a story, beats are linked by "but" or "therefore", never "and then"; in a trip
-   or a spectacle, each stage tops the last.
-5. One idea per shot. In ads, social shorts and launches, something new every two to four
-   seconds; in longer films, stillness is fine when it is earned: a deadpan hold, the calm
-   before the drop, a setup the rest pays off.
+   or a spectacle, each stage tops the last; in a film made of a form (a song, a list, a ritual),
+   the form's own progression.
+5. One idea per shot. In feeds, something new every two to four seconds (practice and platform
+   advice, not a law); in other films, stillness is fine when it is earned: a deadpan hold, the
+   calm before the drop, a setup the rest pays off.
 6. **gate** The ending lands: a payoff (button, reveal, callback, mirror of the opening, a
-   landing after a trip), then the call to action if there is one.
+   landing after a trip, an image that resolves), then the call to action if the brief has one.
 7. In feeds that autoplay muted (ads, social, launches), the picture carries the story without
-   sound. In other films, the story reads with the picture and the music, the voice removed.
-8. It fits its length. Each pitch states its natural length unless the platform imposes one,
-   and the user picks; then the beats fit those seconds (about four beats and one setting in 30),
+   sound. In other films, the story reads with the picture and the music, the voice removed,
+   unless the voice is the film (a monologue, a sketch played in dialogue).
+8. It fits its length. Each treatment states its natural length unless the platform imposes one;
+   then the beats fit those seconds (about four beats and one setting in 30),
    narration runs at about 2.5 words a second and text holds long enough to read.
 9. It can be built: every shot is something corte can draw with assets you have or can get
    (shapes, type, images, footage, 3D, shaders, synthesized sound), in the time there is.
@@ -192,6 +232,59 @@ moments outperform lists of features (Orlando Wood).
 5. A demonstration or a reason to believe.
 6. A character, a place, an emotion: something human.
 7. One clear action at the end.
+
+## Motion design
+
+A film made of graphic elements in motion (shapes, type, icons, interface, abstract forms) that
+carries a brand, an idea or a mood rather than a story with characters: brand films, title
+sequences, idents, UI and product motion, kinetic type.
+
+**What works.** A system rather than a sequence of nice frames: a small set of shapes, a palette and
+a motion vocabulary from which every shot is built, so the film reads as one thing (the "visual
+language" of style frames, then design boards, then animation, in studio practice). Transitions
+that carry meaning: one element becomes the next, so the cut is the idea (Saul Bass's title
+sequences make the form of the film's theme). Motion with weight and intent: anticipation,
+overshoot, settle, the principles animators codified for characters, applied to type and shapes.
+Rhythm locked to the sound, picture leading by a couple of frames.
+
+**Red flags.** Every element easing in the same way; transitions that could be swapped between any
+two shots; a style frame's beauty with nothing moving for a reason; template looks (the corte
+skill's generated-looking defaults); a montage of effects.
+
+1. **gate** One visual system, stated: shapes, palette, type and motion vocabulary, from the
+   subject.
+2. **gate** At least three transitions where one element becomes the next, each one meaning
+   something.
+3. Every move has a reason: it reveals, links, compares or hits; nothing drifts for decoration.
+4. Motion has weight: anticipation and settle where things arrive, faster exits than entrances.
+5. The rhythm follows the sound: hits and cuts on beats or onsets, the off-beat ones deliberate.
+6. A frame from any shot is recognizable as this film.
+7. The idea or the brand is clear by the end without a voice explaining it.
+
+## Narrative short
+
+A short with characters and a story, often without dialogue: a want, an obstacle, a change. Comedy
+sketches have their own section; this one is for the rest.
+
+**What works.** A character the viewer understands in seconds through what they do, a want shown
+rather than said, and a change by the end (Kenn Adams's story spine, "once upon a time… until
+finally", which Pixar's story artists also teach). Without dialogue, staging and acting carry
+everything: clear silhouettes, a pose that reads at a glance, an action with anticipation and
+reaction (the animator's acting basics). Scenes, not summaries. A hypothesis of this skill: under
+two minutes, one location, one want and one turn is about as much story as fits.
+
+**Red flags.** Characters explaining what they feel; a want never shown in action; a twist with no
+setup; more story than the length can hold (three acts crammed into thirty seconds); an ending that
+just stops.
+
+1. **gate** The protagonist's want is shown in action within the first sixth of the film.
+2. **gate** Something stands in the way, and the protagonist acts on it at least twice, each time
+   with more at stake.
+3. **gate** Something has changed by the end: the character, the situation, or how we see it.
+4. Every story beat reads muted, from staging and acting alone.
+5. Each key pose reads as a silhouette, and each action has anticipation, action and reaction.
+6. One location or a few, one time span; the world's rules set early and kept.
+7. The ending is set up: its payoff is planted in the first half.
 
 ## Data story
 

@@ -1,4 +1,4 @@
-import { Sound } from "corte"
+import { Sound } from "corte-video"
 import {
   acid,
   at,

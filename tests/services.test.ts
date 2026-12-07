@@ -2,9 +2,9 @@ import { expect, it } from "@effect/vitest"
 import { Effect, Fiber, FileSystem, Layer, Option, Path, Ref, Schema, Stream } from "effect"
 import { TestClock } from "effect/testing"
 import { assets } from "../examples/hello-video/settings.ts"
-import { FrameIndex, make, prepare } from "corte/Composition"
-import { Movie, Resvg, Scene } from "corte"
-import { Rasterizer } from "corte/Rasterizer"
+import { FrameIndex, make, prepare } from "corte-video/Composition"
+import { Movie, Resvg, Scene } from "corte-video"
+import { Rasterizer } from "corte-video/Rasterizer"
 import { services } from "./support.ts"
 
 const format = { width: 16, height: 16, fps: 10 }
@@ -32,7 +32,7 @@ const film = (scenes: ReadonlyArray<readonly [string, number]>, failAt?: number)
                 width: format.width,
                 height: format.height,
                 root: Scene.Group({
-                  children: [Scene.Rect({ x: frame, y: 0, width: 1, height: 1, radius: 0, fill: "#FFFFFF" })],
+                  children: [Scene.Rect({ at: { x: frame, y: 0 }, width: 1, height: 1, radius: 0, fill: "#FFFFFF" })],
                 }),
               }),
             ),

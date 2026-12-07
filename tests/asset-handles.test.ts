@@ -2,7 +2,7 @@ import { describe, expect, it } from "@effect/vitest"
 import { Duration, Effect, FileSystem, Path } from "effect"
 import { ChildProcess, ChildProcessSpawner } from "effect/process"
 import { inter } from "../examples/hello-video/settings.ts"
-import { Assets, Composition, Film, type Scene, Video } from "corte"
+import { Assets, Composition, Film, type Scene, Video } from "corte-video"
 import { services } from "./support.ts"
 
 // An image or a clip is a value made once with its name and its file: declared in the assets,
@@ -63,7 +63,7 @@ describe("Asset handles", () => {
         name: "Picture",
         props: Assets.ImageInfo,
         view: (h, { width, height }) =>
-          h.image.source(Wave).geometry({ x: 0, y: 0, width: width / 8, height: height / 8 }),
+          h.image.source(Wave).geometry({ at: { x: 0, y: 0 }, width: width / 8, height: height / 8 }),
       })
       const film = Film.composition({
         video: { width: 80, height: 80, fps: 10 },

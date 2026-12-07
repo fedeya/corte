@@ -1,6 +1,6 @@
 import { expect, it } from "@effect/vitest"
 import { Effect } from "effect"
-import { Scene, Space } from "corte"
+import { Scene, Space } from "corte-video"
 import { fonts, resvg, spaceBuild, withGpu } from "./support.ts"
 
 const meshes = {
@@ -231,7 +231,11 @@ it.effect.skipIf(!spaceBuild)("draws a world in a frame through a rasterizer, un
           children: [
             {
               _tag: "Group",
-              layer: { resolution: 1 / 2, sampling: "pixelated", filters: [{ _tag: "Dither", palette: [ink, paper] }] },
+              layer: {
+                resolution: 1 / 2,
+                sampling: "pixelated",
+                filters: [Scene.Filter.Dither({ palette: [ink, paper] })],
+              },
               children: [Scene.Pixels(world)],
             },
           ],

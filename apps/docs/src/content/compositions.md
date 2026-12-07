@@ -12,17 +12,20 @@ A film has two halves. **Views** draw a picture for a given moment. The **timeli
 
 ```ts
 import { Schema } from "effect"
-import { Animation, Video } from "corte"
+import { Animation, Video } from "corte-video"
 
 export const LowerThird = Video.view({
   name: "LowerThird",
   props: Schema.Struct({ name: Schema.String }),
   reads: { time: Video.Time },
   view: (h, { name }) =>
-    h.label
-      .geometry({ x: 96, y: 960 })
-      .style({ fontSize: 56, fill: "#FFFAED", opacity: Animation.progress(h.reads.time.frame, 0, 12) })
-      .children(name),
+    h.group
+      .overlap({ padding: 96, align: { x: "start", y: "end" } })
+      .children(
+        h.label
+          .style({ fontSize: 56, fill: "#FFFAED", opacity: Animation.progress(h.reads.time.frame, 0, 12) })
+          .children(name),
+      ),
 })
 ```
 
@@ -40,21 +43,26 @@ A view doesn't get the frame, the fonts or the frame's size as props. It reads t
 To split a view up, write plain functions that take `h` and return an element. Name them in CapitalCase like views. `Video.H` is the type of `h`:
 
 ```ts
-import { Video } from "corte"
+import { Video } from "corte-video"
 
 const Card = (h: Video.H, title: string) =>
-  h.group(
-    h.rect.geometry({ x: 0, y: 0, width: 400, height: 200, radius: 12 }).style({ fill: "#FFFAED" }),
-    h.label.geometry({ x: 24, y: 48 }).style({ fontSize: 32, fill: "#141222" }).children(title),
-  )
+  h.group
+    .geometry({ width: 400, height: 200 })
+    .overlap({ padding: 24 })
+    .style({ fill: "#FFFAED", radius: 12 })
+    .children(h.label.style({ fontSize: 32, fill: "#141222" }).children(title))
 
 export const Board = Video.view({
   name: "Board",
-  view: (h) => h.group(Card(h, "Brief"), h.group.translateBy({ x: 440, y: 0 }).opacity(0.8).children(Card(h, "Due Friday"))),
+  view: (h) =>
+    h.group
+      .row({ gap: 40 })
+      .geometry({ align: "center" })
+      .children(Card(h, "Brief"), Card(h, "Due Friday").style({ opacity: 0.8 })),
 })
 ```
 
-Leave the return type off. If you annotate it as `Video.Content`, callers can no longer chain methods like `.opacity()` on the result.
+Leave the return type off. If you annotate it as `Video.Content`, callers can no longer chain methods like `.style()` on the result.
 
 ## The moment
 
@@ -70,7 +78,7 @@ A `Moment` isn't a number, so you can't pass one where frames or milliseconds go
 
 ```ts
 import { Effect, Schema } from "effect"
-import { Composition, Film, Moment, Sound, Video } from "corte"
+import { Composition, Film, Moment, Sound, Video } from "corte-video"
 
 const thud = Sound.synth("thud", {
   length: "0.4 seconds",
@@ -84,10 +92,13 @@ const Ball = Video.view({
   reads: { time: Video.Time },
   view: (h, { drop, land }) => {
     const fall = Moment.progress(h.reads.time.at, { from: drop, to: land, easing: "easeIn" })
-    return h.group(
-      h.rect.geometry({ x: 0, y: 0, width: 1280, height: 720 }).style({ fill: "#101018" }),
-      h.ellipse.geometry({ cx: 640, cy: 80 + 460 * fall, rx: 60, ry: 60 }).style({ fill: "#E8543A" }),
-    )
+    return h.group
+      .style({ fill: "#101018" })
+      .children(
+        h.ellipse
+          .geometry({ at: { x: "50%", y: 80 + 460 * fall }, anchor: "center", width: 120, height: 120 })
+          .style({ fill: "#E8543A" }),
+      )
   },
 })
 
@@ -122,25 +133,39 @@ A few rules:
 
 ### How long a shot lasts
 
-By default, a shot lasts as long as its program. The `length` option changes that:
+When a view takes no props and nothing happens during its shot, give it just a `length`. When a shot has a program, it lasts as long as the program unless `length` says otherwise:
 
 ```ts
 import { Effect } from "effect"
-import { Film, Tempo, Video } from "corte"
+import { Film, Tempo, Video } from "corte-video"
 
-const Title = Video.view({ name: "Title", view: (h) => h.label.geometry({ x: 640, y: 360 }).style({ fontSize: 72, anchor: "middle", fill: "#FFFFFF" }).children("Title") })
-const Credits = Video.view({ name: "Credits", view: (h) => h.label.geometry({ x: 640, y: 360 }).style({ fontSize: 72, anchor: "middle", fill: "#FFFFFF" }).children("Fin") })
+const Title = Video.view({
+  name: "Title",
+  view: (h) =>
+    h.label
+      .geometry({ align: "center" })
+      .style({ fontSize: 72, fill: "#FFFFFF" })
+      .children("Title"),
+})
+const Credits = Video.view({
+  name: "Credits",
+  view: (h) =>
+    h.label
+      .geometry({ align: "center" })
+      .style({ fontSize: 72, fill: "#FFFFFF" })
+      .children("Fin"),
+})
 
 export const timeline = Effect.gen(function* () {
-  yield* Film.shot(Title, Effect.void, { length: "3 seconds" }) // exactly 3 seconds
-  yield* Film.shot(Title, Effect.void, { key: "again", length: yield* Tempo.bars(2) }) // two bars at the current tempo
+  yield* Film.shot(Title, { length: "3 seconds" }) // exactly 3 seconds
+  yield* Film.shot(Title, { key: "again", length: yield* Tempo.bars(2) }) // two bars at the current tempo
   yield* Film.shot(Credits, Effect.sleep("2 seconds"), { length: { atLeast: "4 seconds" } }) // 4 seconds, or longer if the program runs longer
 })
 ```
 
 A program that runs past a fixed `length` fails the layout with a `ShotOverrunError` that says by how much, so a later cut never moves without you noticing.
 
-When a shot ends, its Scope closes: a loop or an overlay started in it stops at the cut. A sound played once keeps playing to its end.
+At the end of a shot, its Scope closes: a loop or an overlay started in it stops at the cut. A sound played once keeps playing to its end. Cleanup that waits in film time can delay the cut.
 
 Two shots of the same view need different `key`s. The key also names the shot in `corte timeline` and in `--scene`.
 
@@ -150,10 +175,16 @@ A shot enters with `enter: { kind, over }`. The transition is centered on the cu
 
 ```ts
 import { Effect } from "effect"
-import { Film, Video } from "corte"
+import { Film, Video } from "corte-video"
 
-const Day = Video.view({ name: "Day", view: (h) => h.rect.geometry({ x: 0, y: 0, width: 1280, height: 720 }).style({ fill: "#FFD048" }) })
-const Night = Video.view({ name: "Night", view: (h) => h.rect.geometry({ x: 0, y: 0, width: 1280, height: 720 }).style({ fill: "#141222" }) })
+const Day = Video.view({
+  name: "Day",
+  view: (h) => h.group.style({ fill: "#FFD048" }),
+})
+const Night = Video.view({
+  name: "Night",
+  view: (h) => h.group.style({ fill: "#141222" }),
+})
 
 export const timeline = Effect.gen(function* () {
   yield* Film.shot(Day, Effect.sleep("2 seconds"))
@@ -180,14 +211,26 @@ An overlay is a view drawn on top of the picture: a logo, a watermark, a name ov
 
 ```ts
 import { Effect, Schema } from "effect"
-import { Film, Video } from "corte"
+import { Film, Video } from "corte-video"
 
-const Interview = Video.view({ name: "Interview", view: (h) => h.rect.geometry({ x: 0, y: 0, width: 1920, height: 1080 }).style({ fill: "#22203A" }) })
-const Logo = Video.view({ name: "Logo", view: (h) => h.label.geometry({ x: 1840, y: 80 }).style({ fontSize: 28, anchor: "end", fill: "#FFFFFF" }).children("corte") })
+const Interview = Video.view({
+  name: "Interview",
+  view: (h) => h.group.style({ fill: "#22203A" }),
+})
+const Logo = Video.view({
+  name: "Logo",
+  view: (h) =>
+    h.group
+      .overlap({ padding: { x: 80, y: 56 }, align: { x: "end", y: "start" } })
+      .children(h.label.style({ fontSize: 28, fill: "#FFFFFF" }).children("corte")),
+})
 const Name = Video.view({
   name: "Name",
   props: Schema.Struct({ name: Schema.String }),
-  view: (h, { name }) => h.label.geometry({ x: 96, y: 960 }).style({ fontSize: 56, fill: "#FFFFFF" }).children(name),
+  view: (h, { name }) =>
+    h.group
+      .overlap({ padding: 96, align: { x: "start", y: "end" } })
+      .children(h.label.style({ fontSize: 56, fill: "#FFFFFF" }).children(name)),
 })
 
 export const timeline = Effect.gen(function* () {
@@ -217,9 +260,12 @@ To play something on every beat, use `Tempo.lines`. A sleep of one beat in a loo
 
 ```ts
 import { Effect, Stream } from "effect"
-import { Composition, Film, Foley, Sound, Tempo, Video } from "corte"
+import { Composition, Film, Foley, Sound, Tempo, Video } from "corte-video"
 
-const Floor = Video.view({ name: "Floor", view: (h) => h.rect.geometry({ x: 0, y: 0, width: 1280, height: 720 }).style({ fill: "#141222" }) })
+const Floor = Video.view({
+  name: "Floor",
+  view: (h) => h.group.style({ fill: "#141222" }),
+})
 
 // Sixteen beats, at whatever the tempo is when each comes, then hold to the next beat.
 const groove = Tempo.lines("beat", { orNow: true }).pipe(
@@ -241,7 +287,7 @@ A view keeps time with the beat by reading the cut. `Cut.beat(cut, moment)` says
 
 ```ts
 import { Option } from "effect"
-import { Cut, Video } from "corte"
+import { Cut, Video } from "corte-video"
 
 export const Pulse = Video.view({
   name: "Pulse",
@@ -251,7 +297,9 @@ export const Pulse = Video.view({
       onNone: () => 0,
       onSome: ({ beat, phase }) => (beat === 0 ? 1 : 0.5) * (1 - phase) ** 4,
     })
-    return h.ellipse.geometry({ cx: 640, cy: 360, rx: 120 + 40 * swell, ry: 120 + 40 * swell }).style({ fill: "#5B3DD5" })
+    return h.ellipse
+      .geometry({ align: "center", width: 240 + 80 * swell, height: 240 + 80 * swell })
+      .style({ fill: "#5B3DD5" })
   },
 })
 ```
@@ -271,24 +319,35 @@ export const Pulse = Video.view({
 `Video.during` draws part of a view only for a stretch of frames. Inside, the frame counts from the window's start, as it does in a shot:
 
 ```ts
-import { Video } from "corte"
+import { Video } from "corte-video"
 
 const Credits = Video.view({
   name: "Credits",
   reads: { time: Video.Time },
-  view: (h) => h.label.geometry({ x: 640, y: 680 }).style({ fontSize: 24, fill: "#FFFFFF", anchor: "middle", opacity: Math.min(1, h.reads.time.frame / 15) }).children("A film by Ada"),
+  view: (h) =>
+    h.group
+      .overlap({ padding: 32, align: { x: "center", y: "end" } })
+      .children(
+        h.label
+          .style({ fontSize: 24, fill: "#FFFFFF", opacity: Math.min(1, h.reads.time.frame / 15) })
+          .children("A film by Ada"),
+      ),
 })
 
 export const Reveal = Video.view({
   name: "Reveal",
   view: (h) =>
-    h.group(
-      h.rect.geometry({ x: 0, y: 0, width: 1280, height: 720 }).style({ fill: "#141222" }),
-      Video.during(h, { from: 30, durationInFrames: 45 }, (now) =>
-        h.label.geometry({ x: 640, y: 360 }).style({ fontSize: 96, fill: "#FFFAED", anchor: "middle", opacity: now.frame / 45 }).children("Una pelota"),
+    h.group
+      .style({ fill: "#141222" })
+      .children(
+        Video.during(h, { from: 30, durationInFrames: 45 }, (now) =>
+          h.label
+            .geometry({ align: "center" })
+            .style({ fontSize: 96, fill: "#FFFAED", opacity: now.frame / 45 })
+            .children("Una pelota"),
+        ),
+        Video.during(h, { from: 90 }, () => Credits(h, {})),
       ),
-      Video.during(h, { from: 90 }, () => Credits(h, {})),
-    ),
 })
 ```
 
@@ -304,12 +363,11 @@ export const Reveal = Video.view({
 
 ```ts
 import { Effect, Schema } from "effect"
-import { Film, Footage, Video } from "corte"
+import { Film, Footage, Video } from "corte-video"
 
 const Card = Video.view({
   name: "Card",
-  reads: { size: Video.Size },
-  view: (h) => h.rect.geometry({ x: 0, y: 0, width: h.reads.size.width, height: h.reads.size.height }).style({ fill: "#22203A" }),
+  view: (h) => h.group.style({ fill: "#22203A" }),
 })
 
 const Split = Video.view({
@@ -317,14 +375,18 @@ const Split = Video.view({
   props: Schema.Struct({ left: Footage.Clip, right: Footage.Clip }),
   reads: { time: Video.Time },
   view: (h, { left, right }) =>
-    h.group(
-      h.video.clip(left, h.reads.time).geometry({ x: 0, y: 0, width: 960, height: 1080 }),
-      h.video.clip(right, h.reads.time).geometry({ x: 960, y: 0, width: 960, height: 1080 }),
-    ),
+    h.group
+      .row()
+      .children(
+        h.video.clip(left, h.reads.time).geometry({ width: "fill", height: "fill" }),
+        h.video.clip(right, h.reads.time).geometry({ width: "fill", height: "fill" }),
+      ),
 })
 
 export const timeline = Effect.gen(function* () {
-  const edit = yield* Film.nest("edit", Film.shot(Card, Effect.sleep("4 seconds")), { size: { width: 960, height: 1080 } })
+  const edit = yield* Film.nest("edit", Film.shot(Card, Effect.sleep("4 seconds")), {
+    size: { width: 960, height: 1080 },
+  })
   yield* Film.shot(
     Split,
     Effect.gen(function* () {
@@ -337,7 +399,7 @@ export const timeline = Effect.gen(function* () {
 })
 ```
 
-A nest takes no time on the film's timeline. Every command takes `--nest <name>` to work on one nest alone: `corte frame Film.ts --nest edit --at 1s`.
+A nest takes no time on the film's timeline. Its sound is mixed once, alone, in its own time, as a film's is, and each placement plays that mix, a stem for each role, as a clip of footage plays a video's sound. Every command takes `--nest <name>` to work on one nest alone: `corte frame Film.ts --nest edit --at 1s`.
 
 ## Props
 
@@ -345,12 +407,16 @@ A film can take props, from a JSON file given to `corte render --input`. Give `F
 
 ```ts
 import { Effect, Schema } from "effect"
-import { Composition, Film, Video } from "corte"
+import { Composition, Film, Video } from "corte-video"
 
 const Title = Video.view({
   name: "Title",
   props: Schema.Struct({ text: Schema.String }),
-  view: (h, { text }) => h.label.geometry({ x: 540, y: 540 }).style({ fontSize: 96, anchor: "middle", fill: "#FFFFFF" }).children(text),
+  view: (h, { text }) =>
+    h.label
+      .geometry({ align: "center" })
+      .style({ fontSize: 96, fill: "#FFFFFF" })
+      .children(text),
 })
 
 export default Composition.entry(
@@ -375,11 +441,18 @@ What the timeline needs, such as a `Tempo`, a voice or a service of your own, sh
 
 ```ts
 import { Context, Effect, Layer } from "effect"
-import { Composition, Film, Video } from "corte"
+import { Composition, Film, Video } from "corte-video"
 
 class Stats extends Context.Service<Stats, { readonly visitors: number }>()("Stats") {}
 
-const Count = Video.view({ name: "Count", view: (h) => h.label.geometry({ x: 640, y: 360 }).style({ fontSize: 72, anchor: "middle", fill: "#FFFFFF" }).children("…") })
+const Count = Video.view({
+  name: "Count",
+  view: (h) =>
+    h.label
+      .geometry({ align: "center" })
+      .style({ fontSize: 72, fill: "#FFFFFF" })
+      .children("…"),
+})
 
 export default Film.composition({
   video: { width: 1280, height: 720, fps: 30 },
@@ -399,7 +472,7 @@ Layers are built once per render, before the assets load. A connection opened in
 
 ```ts
 import { Effect, Schema } from "effect"
-import { Composition, Scene } from "corte"
+import { Composition, Scene } from "corte-video"
 
 export default Composition.entry(
   Composition.make({
@@ -412,10 +485,8 @@ export default Composition.entry(
             width: 1080,
             height: 1080,
             root: Scene.Group({
-              children: [
-                Scene.Rect({ x: 0, y: 0, width: 1080, height: 1080, fill: `hsl(${frame * 4} 60% 20%)` }),
-                Scene.Text({ x: 540, y: 540, fontSize: 96, fill: "#FFFFFF", anchor: "middle", text: title }),
-              ],
+              fill: `hsl(${frame * 4} 60% 20%)`,
+              children: [Scene.Text({ align: "center", fontSize: 96, fill: "#FFFFFF", text: title })],
             }),
           }),
         ),
@@ -441,17 +512,27 @@ A film that can't be laid out fails with a `LayoutError`. Its `reason` says why:
 
 ```ts
 import { Console, Effect } from "effect"
-import { Composition, Film, Video } from "corte"
+import { Composition, Film, Video } from "corte-video"
 
-const Title = Video.view({ name: "Title", view: (h) => h.label.geometry({ x: 640, y: 360 }).style({ fontSize: 72, anchor: "middle", fill: "#FFFFFF" }).children("Title") })
+const Title = Video.view({
+  name: "Title",
+  view: (h) =>
+    h.label
+      .geometry({ align: "center" })
+      .style({ fontSize: 72, fill: "#FFFFFF" })
+      .children("Title"),
+})
 
 const film = Film.composition({
   video: { width: 1280, height: 720, fps: 30 },
-  timeline: () => Effect.andThen(Film.shot(Title, Effect.sleep("1 second")), Film.shot(Title, Effect.sleep("1 second"))),
+  timeline: () =>
+    Effect.andThen(Film.shot(Title, Effect.sleep("1 second")), Film.shot(Title, Effect.sleep("1 second"))),
 })
 
 export const program = Composition.prepare(film).pipe(
-  Effect.catchReason("LayoutError", "DuplicateShotError", ({ key }) => Console.error(`Two shots have the key "${key}"`)),
+  Effect.catchReason("LayoutError", "DuplicateShotError", ({ key }) =>
+    Console.error(`Two shots have the key "${key}"`),
+  ),
 )
 ```
 

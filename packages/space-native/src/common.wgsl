@@ -47,6 +47,9 @@ struct Frame {
   // rays_on 1 when on, z 1 when the sun is in front of the camera.
   rays: vec4<f32>,
   rays_on: vec4<f32>,
+  // x the curve light goes through on its way to the picture: 0 none, 1 AgX, 2 Khronos PBR Neutral;
+  // y the stops it's brightened by before it.
+  look: vec4<f32>,
 }
 
 @group(0) @binding(0) var<uniform> frame: Frame;

@@ -1,6 +1,6 @@
 import { Effect } from "effect"
-import { Animation, Assets, Composition, Film, Scene, Space, Video } from "corte"
-import type { MeshName, Thing } from "corte/Space"
+import { Animation, Assets, Composition, Film, Scene, Space, Video } from "corte-video"
+import type { MeshName, Thing } from "corte-video/Space"
 import { inter } from "../hello-video/settings.ts"
 
 // A chessboard in 3D, drawn in one bit: the camera turns a quarter of the way round the board,
@@ -128,16 +128,19 @@ const Chess = Video.view({
               const point = Space.project(camera, box, jumpAt(progress))
               return point === undefined
                 ? []
-                : [h.ellipse.geometry({ cx: point.x, cy: point.y, rx: 12, ry: 12 }).style({ fill: ink })]
+                : [
+                    h.ellipse
+                      .geometry({ at: { x: point.x, y: point.y }, anchor: "center", width: 24, height: 24 })
+                      .style({ fill: ink }),
+                  ]
             })
     const [px, py, pz] = jumpAt(jumped)
     const top = Space.project(camera, box, [px, py + 1, pz])
     const caption = frame < jumpFrom - 10 ? "Then I rotate the board." : "Pawn to e4."
     return h.group(
       h.layer
-        .resolution(1 / 3)
-        .pixelated()
-        .filters(Scene.Filter.Dither({ palette: [ink, paper] }))
+        .geometry({ width: "fill", height: "fill" })
+        .style({ resolution: 1 / 3, sampling: "pixelated", filters: [Scene.Filter.Dither({ palette: [ink, paper] })] })
         .children(
           h.pixels
             .source(
@@ -145,7 +148,7 @@ const Chess = Video.view({
                 camera,
                 background: "#FFFFFF",
                 antialias: false,
-                light: { direction: [-0.6, 1.4, 0.8], ambient: 0.35 },
+                light: { direction: [-0.6, 1.4, 0.8], ambient: 0.1 },
                 things: [
                   { mesh: "base", position: [0, -0.35, 0], scale: [8.6, 0.5, 8.6], color: "#2E211C" },
                   ...squares,
@@ -153,30 +156,31 @@ const Chess = Video.view({
                 ],
               }),
             )
-            .geometry(box),
+            .geometry({ width: "fill", height: "fill" }),
           ...trail,
         ),
       // The label follows the pawn, from the point above it the camera sees.
       ...(top === undefined || frame < jumpFrom
         ? []
         : [
-            h.path
-              .geometry({ d: `M ${top.x} ${top.y} L ${top.x + 60} ${top.y - 70}` })
-              .style({ stroke: { color: ink, width: 3 } }),
-            h.label
-              .geometry({ x: top.x + 66, y: top.y - 74 })
-              .style({ fontSize: 28, fill: paper, box: { fill: ink, padding: { x: 12, y: 8 } } })
-              .children("PAWN TO E4"),
+            h.path.d(`M ${top.x} ${top.y} L ${top.x + 60} ${top.y - 70}`).style({ stroke: { color: ink, width: 3 } }),
+            h.group
+              .geometry({ at: { x: top.x + 66 - 12, y: top.y - 74 }, anchor: { y: "baseline" } })
+              .overlap({ padding: { x: 12, y: 8 } })
+              .style({ fill: ink })
+              .children(h.label.style({ fontSize: 28, fill: paper }).children("PAWN TO E4")),
           ]),
-      h.label
-        .geometry({ x: width / 2, y: 1010 })
-        .style({
-          fontSize: 44,
-          fill: ink,
-          anchor: "middle",
-          box: { fill: paper, padding: { x: 26, y: 14 }, stroke: { color: ink, width: 3 } },
-        })
-        .children(caption),
+      // The caption, at the bottom middle of the frame, over the board.
+      h.group
+        .geometry({ width: "fill", height: "fill" })
+        .overlap({ padding: { bottom: 44 } })
+        .children(
+          h.group
+            .geometry({ align: { x: "center", y: "end" } })
+            .overlap({ padding: { x: 26, y: 14 } })
+            .style({ fill: paper, stroke: { color: ink, width: 3 } })
+            .children(h.label.style({ fontSize: 44, fill: ink }).children(caption)),
+        ),
     )
   },
 })

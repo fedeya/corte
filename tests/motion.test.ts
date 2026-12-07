@@ -1,5 +1,9 @@
-import { describe, expect, it } from "vitest"
+import { describe, expect, it } from "@effect/vitest"
+import { Effect } from "effect"
+import { Scene } from "corte-video"
 import * as Motion from "../packages/cli/src/reading/motion.ts"
+import * as Layout from "../packages/core/src/render/layout.ts"
+import { resvg, services } from "./support.ts"
 
 // How a view's motion is read from where frames place it, without a film: frames made by hand.
 
@@ -154,3 +158,14 @@ describe("motion", () => {
     expect(Motion.analyze("Ball", frames, [], size).events).toEqual([])
   })
 })
+
+it.effect("draws the trail over its frame laid out as it was, an aligned root where it was", () =>
+  Effect.gen(function* () {
+    const { loaded } = yield* resvg()
+    const box = Scene.Rect({ width: 100, height: 50, fill: "#FFFFFF" })
+    const reference = Scene.Frame({ width: 400, height: 200, root: Scene.Group({ align: "center", children: [box] }) })
+    const laid = Layout.lay(Motion.trail(reference, [], { labeled: false }), loaded.fonts, new Map())
+    expect(laid.boxes.get(box)).toEqual({ x: 0, y: 0, width: 100, height: 50 })
+    expect(laid.boxes.get(reference.root)).toEqual({ x: 150, y: 75, width: 100, height: 50 })
+  }).pipe(Effect.provide(services)),
+)

@@ -5,18 +5,24 @@ import * as Effect from "effect/Effect"
 import * as Layer from "effect/Layer"
 import type * as Scope from "effect/Scope"
 import {
-  type Filter,
-  filtersOf,
-  gainOf,
+  type Group,
   type InvalidValueError,
   now,
   type OpenLine,
+  placementOf,
+  type PlacementOptions,
   registerCast,
+  ringsTo,
   refuse,
-  registerVoice,
+  type StripOptions,
+  StripTypeId,
+  stripTarget,
   Timeline,
   until,
+  type VoiceStrip,
 } from "../internal/timeline.ts"
+import { placeable } from "../internal/level.ts"
+import { levelsOf } from "../internal/mix-filter.ts"
 import * as Moment from "../moment.ts"
 import type { Line as SpeechLine, SpeechError } from "./synthesizer.ts"
 
@@ -30,11 +36,9 @@ import type { Line as SpeechLine, SpeechError } from "./synthesizer.ts"
  *
  * @category voices
  */
-export interface Voice<in out Self, in out Key extends string> extends Context.ServiceClass<
-  Self,
-  Key,
-  Voice.Implementation
-> {
+export interface Voice<in out Self, in out Key extends string>
+  extends Context.ServiceClass<Self, Key, Voice.Implementation>, VoiceStrip {
+  readonly key: Key
   /** Who says its lines, as captions name them. */
   readonly speaker: string | undefined
   /**
@@ -80,21 +84,34 @@ export declare namespace Voice {
   }
 
   /**
-   * How a line is said: whether `say` waits for it, its pace, how loud, its caption, and what it
-   * goes through before it's mixed, as a voice on the radio.
+   * How a line is said: whether `say` waits for it, its pace, its caption, and its place in the mix:
+   * `gain`, `pan`, `fadeIn`, `fadeOut` and `filters`, as a voice on the radio, a call from the left.
+   * Points of its `gain` and `pan` may name its `"start"` and its `"end"`, which follows its take:
+   * `pan: [["start", -1], ["end", 1]]` crosses the room however long the line comes out.
+   *
+   * ```ts
+   * import { Effect } from "effect"
+   * import { Futz, Speech } from "corte-video"
+   *
+   * class Caller extends Speech.Voice<Caller>()("film/Caller") {}
+   *
+   * export const call = Effect.asVoid(Caller.say("Are you there?", { pan: -0.6, filters: Futz.radio() }))
+   * ```
    *
    * @category voices
    */
-  export interface SayOptions {
+  export interface SayOptions extends PlacementOptions<"start" | "end"> {
+    /**
+     * The group its voice's strip goes through for this line, instead of the voice's own: a dialogue
+     * group, so it's still dialogue.
+     */
+    readonly through?: Group<"dialogue"> | undefined
     /** Whether `say` waits until the line is said: it does unless this is `false`. */
     readonly wait?: boolean | undefined
     /** 1 is the voice's own pace; above is faster. */
     readonly speed?: number | undefined
-    readonly gain?: number | undefined
     /** What captions show while it's said, such as a translation: its text unless set, none with `false`. */
     readonly caption?: string | false | undefined
-    /** What the line goes through before it's mixed, in order: `Futz.radio()`, `Futz.hall()`, or filters of your own. */
-    readonly filters?: ReadonlyArray<Filter> | undefined
   }
 
   /**
@@ -129,10 +146,13 @@ export declare namespace Voice {
 /**
  * Makes a voice's class, as `Context.Service` makes a service's, and `Command.Service` a
  * Command's. A film's timeline says its lines with `say`, and `toLayer` casts it. The key names it
- * in the film, so each voice has its own: two classes with one key fail the layout.
+ * in the film, so each voice has its own: two classes with one key fail the layout. The class is a
+ * strip of the mix: its lines are summed on it, through its own `filters`, `gain` and `pan`, and go
+ * out through the dialogue group it goes `through`, or as dialogue; `Mix.fade(Narrator, { to })`
+ * and the other changes act on it.
  *
  * ```ts
- * import { Film, Speech, Video } from "corte"
+ * import { Film, Speech, Video } from "corte-video"
  * import { Effect } from "effect"
  *
  * class Narrator extends Speech.Voice<Narrator>()("film/Narrator") {}
@@ -168,37 +188,55 @@ export const Voice =
     options: {
       /** Who says its lines, as captions name them. */
       readonly speaker?: string | undefined
-    } = {},
+      /** The dialogue group its lines go through, unless a line says another. */
+      readonly through?: Group<"dialogue"> | undefined
+    } & StripOptions = {},
   ): Voice<Self, Key> => {
     const Base = Context.Service<Self, Voice.Implementation>()(key)
-    const say = Effect.fnUntraced(function* (text: string, line: Voice.SayOptions = {}) {
+    const say: Voice<Self, Key>["say"] = Effect.fnUntraced(function* (text: string, line: Voice.SayOptions = {}) {
       const implementation = yield* Base
       const recorder = yield* Timeline
-      registerVoice(recorder, key, Base)
+      yield* stripTarget(voice)
       yield* registerCast(recorder, key, implementation)
+      // Its strip goes through the line's group, or its own: a dialogue group, so its lines stay dialogue.
+      const through = line.through ?? voice.through
+      if (through !== undefined && through.role !== "dialogue") {
+        return yield* refuse(
+          "group",
+          `"${key}" says "${text}" through the group "${through.name}", which goes out as ${String(through.role)}: a voice's lines are dialogue, so give them a group of role "dialogue"`,
+        )
+      }
+      if (through !== undefined) yield* stripTarget(through)
       const speed = line.speed
       if (text.trim().length === 0) return yield* refuse("line", `"${key}" says an empty line: a line has words`)
       if (speed !== undefined && !(Number.isFinite(speed) && speed > 0)) {
         return yield* refuse("line", `"${key}" says "${text}" at a speed of ${speed}: a speed is a number above 0`)
       }
-      const gain = yield* gainOf(
-        line.gain ?? 1,
-        `"${key}" says "${text}" at a gain of ${line.gain}: a gain is a number from 0 up`,
-      )
-      const filters = yield* filtersOf(`"${text}"`, line.filters)
-      const start = yield* now
       // A take is the voice, the line and its pace: a voice is cast once, so that's who says it.
       const take = JSON.stringify([key, text, speed ?? null])
-      const known = recorder.takes.get(take)
+      const known = recorder.film.takes.get(take)
       // A line this run has no take for yet lasts a guess; the layout asks for its take, and runs again.
+      const length = known?.length ?? guess(text, speed)
+      // Its envelopes may name its start and its end, which follows its take: without one yet, its
+      // end is where its points let it be nearest the guess, and they're checked again with the take.
+      const opens = new Map([["start", Duration.zero]])
+      const ends =
+        known === undefined ? placeable([line.gain, line.pan, ...levelsOf(line.filters)], "end", opens, length) : length
+      const placement = yield* placementOf(
+        `"${key}" says "${text}"`,
+        `"${text}"`,
+        line,
+        new Map([...opens, ["end", ends]]),
+      )
       if (known === undefined) {
-        recorder.requests.set(take, {
+        recorder.film.requests.set(take, {
           voice: key,
           implementation,
           line: { text, ...(speed === undefined ? {} : { speed }) },
         })
       }
-      const end = Moment.add(start, known?.length ?? guess(text, speed))
+      const start = yield* now
+      const end = Moment.add(start, length)
       const caption = line.caption === false ? undefined : (line.caption ?? text)
       const record: OpenLine = {
         voice: key,
@@ -209,15 +247,19 @@ export const Voice =
         start,
         end,
         take,
-        gain,
-        filters,
+        ...placement,
+        ...(through === undefined ? {} : { group: through.name }),
       }
       recorder.lines.push(record)
       // Cut now, if it's still being said, waking what waits for its end.
       const stopped = yield* Deferred.make<void>()
       const cut = Effect.gen(function* () {
         const here = yield* now
-        if (record.end === undefined || Moment.isLessThan(here, record.end)) record.end = Moment.max(start, here)
+        if (record.end === undefined || Moment.isLessThan(here, record.end)) {
+          record.end = Moment.max(start, here)
+          const rung = ringsTo(record, here, end)
+          if (rung !== undefined) record.ringsTo = rung
+        }
         yield* Deferred.succeed(stopped, undefined)
       })
       const ended = Effect.map(Effect.raceFirst(until(end), Deferred.await(stopped)), () => record.end ?? end)
@@ -233,7 +275,17 @@ export const Voice =
       build: Voice.Implementation | Effect.Effect<Voice.Implementation, E, R>,
     ): Layer.Layer<Self, E, Exclude<R, Scope.Scope>> =>
       Effect.isEffect(build) ? Layer.effect(Base, build) : Layer.succeed(Base, build)
-    return Object.assign(Base, { speaker: options.speaker, say, toLayer })
+    const voice = Object.assign(Base, {
+      [StripTypeId]: "voice" as const,
+      speaker: options.speaker,
+      gain: options.gain ?? 1,
+      pan: options.pan ?? 0,
+      filters: options.filters ?? [],
+      through: options.through,
+      say,
+      toLayer,
+    })
+    return voice
   }
 
 /** How long a line lasts before its take is said: about two and a half words a second. */

@@ -1,10 +1,11 @@
 import { HtmlHead } from "effect/ui/html"
 import { homeCard } from "./cards.ts"
+import { referenceTitle } from "./pageTitles.ts"
 import { SiteRoute } from "./routes.ts"
 
 // What the site says about itself to search engines, link previews and agents: absolute URLs, the
-// card a link unfurls as, and the structured data. Each page gives its title and description once;
-// `mirror` copies them into Open Graph, so a preview never says something the page doesn't.
+// card a link unfurls as, and the structured data. `App` sets the title from the route and each page
+// gives its description; `mirror` copies them into Open Graph.
 
 /** Where the site is served, as `vite.config.ts` resolved it: canonical URLs are absolute. */
 export const origin: string = import.meta.env.SITE_URL
@@ -126,7 +127,7 @@ export const reference = (page: { readonly name: string; readonly description: s
       "@graph": [
         {
           "@type": "TechArticle",
-          headline: `${page.name} API`,
+          headline: referenceTitle(page.name),
           description: page.description,
           url: absolute(page.path),
           inLanguage: "en",

@@ -5,7 +5,8 @@ import * as Predicate from "effect/Predicate"
 import * as Result from "effect/Result"
 import * as Schema from "effect/Schema"
 import * as Base64 from "effect/encoding/Base64"
-import type { Bone, Clip, Mesh, MeshFile, Skin, Track, Vec3 } from "../space.ts"
+import type { Bone, Clip, Material, Mesh, MeshFile, Skin, Surface, Track, Vec3 } from "../space.ts"
+import { laysBy, decoded as linearOf } from "./space-math.ts"
 import {
   InvalidGltfError,
   InvalidObjError,
@@ -160,7 +161,8 @@ const fromObj = (text: string): Result.Result<Mesh, InvalidObjError> =>
       if (uv !== undefined) uvs.set([coordinates[uv * 2] ?? 0, coordinates[uv * 2 + 1] ?? 0], index * 2)
       for (let axis = 0; axis < 3; axis++) {
         positions[index * 3 + axis] = points[point * 3 + axis] ?? 0
-        colors[index * 3 + axis] = shades[point * 3 + axis] ?? 1
+        // Written as sRGB, as three.js reads them; a mesh's colors are linear light.
+        colors[index * 3 + axis] = linearOf(shades[point * 3 + axis] ?? 1)
       }
       const [x, y, z] =
         normal === undefined
@@ -233,10 +235,36 @@ const GltfDocument = Schema.Struct({
   materials: Schema.optionalKey(
     Schema.Array(
       Schema.Struct({
+        name: Schema.optionalKey(Schema.String),
         pbrMetallicRoughness: Schema.optionalKey(
           Schema.Struct({
             baseColorFactor: Schema.optionalKey(Numbers),
             baseColorTexture: Schema.optionalKey(Schema.Struct({ index: Schema.Int })),
+            metallicFactor: Schema.optionalKey(Schema.Finite),
+            roughnessFactor: Schema.optionalKey(Schema.Finite),
+            metallicRoughnessTexture: Schema.optionalKey(
+              Schema.Struct({ index: Schema.Int, texCoord: Schema.optionalKey(Schema.Int) }),
+            ),
+          }),
+        ),
+        normalTexture: Schema.optionalKey(
+          Schema.Struct({
+            index: Schema.Int,
+            texCoord: Schema.optionalKey(Schema.Int),
+            scale: Schema.optionalKey(Schema.Finite),
+          }),
+        ),
+        extensions: Schema.optionalKey(
+          Schema.Struct({
+            KHR_materials_clearcoat: Schema.optionalKey(
+              Schema.Struct({
+                clearcoatFactor: Schema.optionalKey(Schema.Finite),
+                clearcoatTexture: Schema.optionalKey(Schema.Struct({ index: Schema.Int })),
+                clearcoatRoughnessFactor: Schema.optionalKey(Schema.Finite),
+                clearcoatRoughnessTexture: Schema.optionalKey(Schema.Struct({ index: Schema.Int })),
+              }),
+            ),
+            KHR_materials_unlit: Schema.optionalKey(Schema.Struct({})),
           }),
         ),
       }),
@@ -394,7 +422,17 @@ const fromGltf = (
   const colors: Array<number> = []
   const uvs: Array<number> = []
   let textured = false
+  // Tangents, kept when every primitive holds its own; otherwise they're made for the whole mesh.
+  const tangents: Array<number> = []
+  let everyTangent = true
   const triangles: Array<number> = []
+  // Each primitive's triangles, in order, and the material it names.
+  const drawn: Array<{
+    readonly triangles: number
+    readonly material: number | undefined
+    /** Whether it has texture coordinates for a finish to be painted by. */
+    readonly coordinates: boolean
+  }> = []
   const joints: Array<number> = []
   const weights: Array<number> = []
   // Every skin's joints, one after another: where each skin's start.
@@ -475,6 +513,35 @@ const fromGltf = (
             ]),
           )
         }
+        const along =
+          primitive.attributes["TANGENT"] === undefined ? undefined : yield* read(primitive.attributes["TANGENT"])
+        everyTangent &&= along !== undefined && along.size >= 4
+        if (everyTangent && along !== undefined) {
+          // A tangent lies along the surface, so it turns as its points do; mirrored, `v` goes the other way.
+          const mirror =
+            m(0) * (m(5) * m(10) - m(6) * m(9)) -
+              m(4) * (m(1) * m(10) - m(2) * m(9)) +
+              m(8) * (m(1) * m(6) - m(2) * m(5)) <
+            0
+          for (let item = 0; item < position.count; item++) {
+            const [x = 0, y = 0, z = 0, w = 1] = [0, 1, 2, 3].map((k) => along.value(item, k))
+            const turned: Vec3 = [
+              m(0) * x + m(4) * y + m(8) * z,
+              m(1) * x + m(5) * y + m(9) * z,
+              m(2) * x + m(6) * y + m(10) * z,
+            ]
+            const at = (base + item) * 3
+            const normal: Vec3 = [normals[at] ?? 0, normals[at + 1] ?? 0, normals[at + 2] ?? 0]
+            // A file's tangent that can't lay a map, no direction as on a degenerate triangle, one
+            // along the normal, or a side that's neither 1 nor -1, makes its mesh's tangents be made
+            // instead, as MikkTSpace makes them.
+            if (!laysBy([...turned, w], normal)) {
+              everyTangent = false
+              break
+            }
+            tangents.push(...normalize(turned), w < 0 !== mirror ? -1 : 1)
+          }
+        }
         const material = primitive.material === undefined ? undefined : document.materials?.[primitive.material]
         const [r = 1, g = 1, b = 1] = material?.pbrMetallicRoughness?.baseColorFactor ?? []
         const shade =
@@ -502,6 +569,11 @@ const fromGltf = (
           }
           triangles.push(base + corner)
         }
+        drawn.push({
+          triangles: Math.floor(corners.length / 3),
+          material: primitive.material,
+          coordinates: coordinates !== undefined,
+        })
       }
     })
   const visit = (index: number, parent: Matrix4, depth: number): Result.Result<void, InvalidGltfError> =>
@@ -523,6 +595,31 @@ const fromGltf = (
     const skin = skinned
       ? yield* skinOf(document, read, Float32Array.from(joints), Float32Array.from(weights))
       : undefined
+    // A surface a primitive, as glTF draws them: each its own, and sorted by where it is when clear.
+    // A finish is read from a material's metallic-roughness texture once, however many use it.
+    const pictures = new Map<number, Uint8Array | undefined>()
+    const pictureAt = (texture: number) => {
+      if (!pictures.has(texture)) pictures.set(texture, bytesOf(document, buffers, texture))
+      return pictures.get(texture)
+    }
+    const surfaces = drawn.map(({ triangles: count, material: index, coordinates }): Surface => {
+      const material = index === undefined ? undefined : document.materials?.[index]
+      const texture = material?.pbrMetallicRoughness?.metallicRoughnessTexture
+      const finish =
+        coordinates && texture !== undefined && (texture.texCoord ?? 0) === 0 ? pictureAt(texture.index) : undefined
+      const relief = material?.normalTexture
+      const normalMap =
+        coordinates && relief !== undefined && (relief.texCoord ?? 0) === 0 ? pictureAt(relief.index) : undefined
+      const made = materialOf(material, finish !== undefined, normalMap !== undefined)
+      const lit = made?.unlit !== true
+      return {
+        triangles: count,
+        ...(material?.name === undefined ? {} : { name: material.name }),
+        ...(made === undefined ? {} : { material: made }),
+        ...(finish === undefined || !lit ? {} : { finish }),
+        ...(normalMap === undefined || !lit ? {} : { normalMap }),
+      }
+    })
     const mesh: Mesh = {
       positions: Float32Array.from(positions),
       normals: Float32Array.from(normals),
@@ -530,32 +627,84 @@ const fromGltf = (
       triangles: Uint32Array.from(triangles),
       doubleSided: true,
       ...(textured ? { uvs: Float32Array.from(uvs) } : {}),
+      ...(textured && everyTangent && tangents.length > 0 ? { tangents: Float32Array.from(tangents) } : {}),
       ...(image === undefined ? {} : { image }),
       ...(skin === undefined ? {} : { skin }),
+      ...(surfaces.some((surface) => Object.keys(surface).length > 1) ? { surfaces } : {}),
     }
     return mesh
   })
 }
 
-/** The bytes of the first base color texture a glTF's materials use: in a buffer, or a data URI. */
+type GltfMaterial = NonNullable<GltfDocument["materials"]>[number]
+
+const share = (value: number) => Math.min(1, Math.max(0, value))
+
+/**
+ * What a glTF material is made of, as Space's materials say it: its metalness and roughness, as
+ * glTF's defaults of 1 have them when it doesn't say, its clear coat, or unlit. None without one.
+ * Its metallic-roughness texture is the surface's finish, which these scale, when `finished`; one
+ * that can't be read, from other texture coordinates or another file, leaves the surface matte
+ * unless a thing says, as its factors alone would make it a dull metal. A coat from a texture,
+ * which a surface can't hold, leaves it uncoated, and a coat's roughness from one Space's default.
+ * Its normal map's `scale` is its `normalScale` when the map is read, `relieved`.
+ */
+const materialOf = (material: GltfMaterial | undefined, finished: boolean, relieved: boolean): Material | undefined => {
+  if (material === undefined) return undefined
+  if (material.extensions?.KHR_materials_unlit !== undefined) return { unlit: true }
+  const pbr = material.pbrMetallicRoughness
+  const coat = material.extensions?.KHR_materials_clearcoat
+  const strength = coat?.clearcoatTexture === undefined ? share(coat?.clearcoatFactor ?? 0) : 0
+  const scale = material.normalTexture?.scale
+  const made: Material = {
+    ...(relieved && scale !== undefined && scale !== 1 ? { normalScale: scale } : {}),
+    ...(pbr?.metallicRoughnessTexture === undefined || finished
+      ? { roughness: share(pbr?.roughnessFactor ?? 1), metalness: share(pbr?.metallicFactor ?? 1) }
+      : {}),
+    ...(strength > 0
+      ? {
+          coat: {
+            strength,
+            ...(coat?.clearcoatRoughnessTexture === undefined
+              ? { roughness: share(coat?.clearcoatRoughnessFactor ?? 0) }
+              : {}),
+          },
+        }
+      : {}),
+  }
+  return Object.keys(made).length === 0 ? undefined : made
+}
+
+/** The bytes of a glTF's texture's image, in a buffer or a data URI. */
+const bytesOf = (
+  document: GltfDocument,
+  buffers: ReadonlyArray<Uint8Array>,
+  texture: number,
+): Uint8Array | undefined => {
+  const source = document.textures?.[texture]?.source
+  const image = source === undefined ? undefined : document.images?.[source]
+  if (image === undefined) return undefined
+  if (image.bufferView !== undefined) {
+    const view = document.bufferViews[image.bufferView]
+    const buffer = view === undefined ? undefined : buffers[view.buffer]
+    if (view !== undefined && buffer !== undefined) {
+      return buffer.subarray(view.byteOffset ?? 0, (view.byteOffset ?? 0) + view.byteLength)
+    }
+  }
+  const embedded = image.uri === undefined ? null : /^data:[^,]*;base64,(.*)$/.exec(image.uri)
+  if (embedded !== null) {
+    const decoded = Base64.decode(embedded[1] ?? "")
+    if (decoded._tag === "Success") return decoded.success
+  }
+  return undefined
+}
+
+/** The bytes of the first base color texture a glTF's materials use. */
 const imageOf = (document: GltfDocument, buffers: ReadonlyArray<Uint8Array>): Uint8Array | undefined => {
   for (const material of document.materials ?? []) {
     const texture = material.pbrMetallicRoughness?.baseColorTexture?.index
-    const source = texture === undefined ? undefined : document.textures?.[texture]?.source
-    const image = source === undefined ? undefined : document.images?.[source]
-    if (image === undefined) continue
-    if (image.bufferView !== undefined) {
-      const view = document.bufferViews[image.bufferView]
-      const buffer = view === undefined ? undefined : buffers[view.buffer]
-      if (view !== undefined && buffer !== undefined) {
-        return buffer.subarray(view.byteOffset ?? 0, (view.byteOffset ?? 0) + view.byteLength)
-      }
-    }
-    const embedded = image.uri === undefined ? null : /^data:[^,]*;base64,(.*)$/.exec(image.uri)
-    if (embedded !== null) {
-      const decoded = Base64.decode(embedded[1] ?? "")
-      if (decoded._tag === "Success") return decoded.success
-    }
+    const bytes = texture === undefined ? undefined : bytesOf(document, buffers, texture)
+    if (bytes !== undefined) return bytes
   }
   return undefined
 }

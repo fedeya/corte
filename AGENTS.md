@@ -12,12 +12,13 @@ render does.
 
 This is a Bun workspace. Code lives in private packages — `packages/core` (`@corte/core`, the
 library), `packages/cli` (`@corte/cli`, the `corte` command) and `packages/skia` (`@corte/skia`)
-— that tsdown bundles into the one published package, `packages/corte` (`corte`). Examples,
-tests and benchmarks import `corte` by package name. Use `bun install --frozen-lockfile`,
+— that tsdown bundles into the one published package, `packages/corte` (`corte-video`, the name
+npm has it by until `corte` is granted; its command is `corte`). Examples, tests and benchmarks
+import `corte-video` by package name. Use `bun install --frozen-lockfile`,
 `bun run check`, `bun run lint`, `bun run test`, and `bun run build` plus `bun run pack:check`
 when touching exports; `bun run format` formats. Fix what the lint reports rather than turn a rule
-off; `oxlint.config.ts` says why each rule it changes is changed. Every public module is a namespace of `corte` and its own PascalCase entry point
-(`corte/Movie`), as in Effect: a new one needs an export in `@corte/core`'s `package.json` and
+off; `oxlint.config.ts` says why each rule it changes is changed. Every public module is a namespace of `corte-video` and its own PascalCase entry point
+(`corte-video/Movie`), as in Effect: a new one needs an export in `@corte/core`'s `package.json` and
 `src/index.ts`, and a facade in `packages/corte/src`.
 
 The API reference is built from the TSDoc, as Effect's is: `scripts/api.ts` runs in
@@ -25,7 +26,7 @@ The API reference is built from the TSDoc, as Effect's is: `scripts/api.ts` runs
 Effect names them where they fit (`constructors`, `models`, `errors`, …), and every module a
 summary on its `export * as` in `src/index.ts`, with `@category authoring` or `rendering` for the
 sidebar. Comments are Markdown; each `ts` block in one is an example, type-checked as a module of
-its own that imports `corte`, so write it whole, imports included. The guides in
+its own that imports `corte-video`, so write it whole, imports included. The guides in
 `apps/docs/src/content` are checked the same way.
 
 Before reading or editing TypeScript, apply
@@ -44,6 +45,35 @@ Read [`node_modules/effect/AGENTS.md`](node_modules/effect/AGENTS.md); Effect UI
 guides in `node_modules/effect/ai-docs/src/90_ui`.
 Use the installed sources for APIs at the pinned versions. If more upstream
 source is needed, clone the repo at the pinned revision.
+
+## How we work
+
+These come from reading what slowed down a day of sessions: messages that only said "yes", design
+that had to be pushed twice, and review loops that didn't end.
+
+- **Design the version you'd keep.** corte isn't public yet, so propose the design you'd pick if
+  nothing had to keep working: films, examples and APIs move with it. A design shaped to keep
+  today's code running is a compromise; offer it only as one, next to the other.
+- **Look outside first.** Before designing an API, a command or anything visual, look at what
+  Remotion, HyperFrames, fframes and the field's references do, and say what you found. They tell
+  you what corte needs; how the API looks comes from Effect and Effect UI.
+- **Report in plain words.** Write in the user's language. Don't use names the user hasn't seen,
+  such as an option's letter, a step's number or an internal term: say what each thing does. Give
+  each option for an API a few lines of the code a film would write.
+- **Don't end a turn on a question whose answer is yes.** When a change is done and its checks
+  pass, open its pull request. When the user has asked for it to be merged, take it to `main` with
+  the [ship](.agents/skills/ship/SKILL.md) skill, which also bounds how many rounds of Codex
+  review a pull request gets. Ask only for what is the user's to decide: taste, scope, names users
+  will type, and breaking something the user made.
+- **One task per session.** A session works on one issue or pull request. Once it merges, the next
+  task starts fresh, with what it needs written in the issue or the pull request.
+- **Look at a picture part by part before showing it.** Crop each part of a drawing at full size
+  with `corte frame --focus` and set it beside its reference, at every pose: hands (which side
+  the thumb and palm are on), joints, where limbs meet shoes or bodies, and whatever overlaps.
+  Name what's wrong before saying it looks right.
+- **Edit files with the editor tool, not with scripts in the shell.** A session isolated in a
+  worktree refuses shell commands it can't verify stay inside it, and a heredoc that rewrites a
+  file is one of them.
 
 ## Effect conventions
 

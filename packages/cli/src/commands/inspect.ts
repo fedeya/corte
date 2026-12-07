@@ -2,6 +2,7 @@ import * as Effect from "effect/Effect"
 import * as Option from "effect/Option"
 import * as Command from "effect/cli/Command"
 import * as Scenes from "@corte/core/internal/scenes"
+import * as Layout from "@corte/core/internal/layout"
 import * as Svg from "@corte/core/internal/svg"
 import * as Focus from "../reading/focus.ts"
 import { answer, near } from "../terminal/answer.ts"
@@ -23,8 +24,10 @@ export const inspect = Command.make(
       const localFrame = yield* Position.toFrame(at, prepared.video.fps)
       const index = yield* Scenes.globalFrame(selected, localFrame)
       const scene = yield* prepared.sceneAt(index)
-      // Where each node lands once laid out, and what doesn't fit its box.
-      const layout = Svg.layout(scene, prepared.assets.fonts)
+      // Where each node lands once laid out, and what layout found wrong or likely not meant.
+      const sizes = Layout.sizesOf(prepared.assets)
+      const layout = Svg.layout(scene, prepared.assets.fonts, sizes)
+      const { errors, findings } = Layout.lay(scene, prepared.assets.fonts, sizes)
       const result = {
         frame: index,
         time: index / prepared.video.fps,
@@ -34,12 +37,17 @@ export const inspect = Command.make(
         views: Focus.placed(layout),
         ...(selected === undefined ? {} : { segment: selected, localFrame }),
       }
-      const unfit = layout.flatMap(({ node, text, stack }) => [
-        ...(text !== undefined && !text.fits
-          ? [`${node}: text ${JSON.stringify(text.text)} doesn't fit its box at ${text.fontSize.toFixed(1)} px`]
-          : []),
-        ...(stack?.overflows === true ? [`${node}: what this stack holds overflows its box`] : []),
-      ])
+      const unfit = [
+        ...errors.map((error) => `${error.node}: ${error.message}`),
+        ...findings.map(({ node, at, detail }) => `${node}: ${at}: ${detail}`),
+        ...layout.flatMap(({ node, text }) =>
+          text !== undefined && !text.fits
+            ? [
+                `${node}: text ${JSON.stringify(text.text)} has a word wider than its box at ${text.fontSize.toFixed(1)} px`,
+              ]
+            : [],
+        ),
+      ]
       yield* answer(
         result,
         [

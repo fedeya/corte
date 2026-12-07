@@ -1,0 +1,130 @@
+import { describe, expect, it } from "@effect/vitest"
+import { Duration, Effect, Schema } from "effect"
+import { Composition, Film, Footage, Mix, Moment, Sound, Video } from "corte-video"
+import { soundtrack } from "../packages/core/src/internal/film-sound.ts"
+import type { Clip } from "../packages/core/src/render/soundtrack.ts"
+import { services } from "./support.ts"
+
+// A nest is mixed only where its placements play it, and what rings into that: the clips a film
+// gets from it are the same, sample for sample, as those it gets from the nest mixed whole.
+
+const video = { width: 20, height: 20, fps: 10 }
+const Black = Video.view({ name: "Black", view: (h) => h.group() })
+
+const Show = Video.view({
+  name: "Show",
+  props: Schema.Struct({ clip: Footage.Clip }),
+  reads: { time: Video.Time },
+  view: (h, { clip }) => h.video.clip(clip, h.reads.time).geometry({ width: 20, height: 20 }),
+})
+
+const tone = (name: string, frequency: number, seconds: number, role: "music" | "effects" | "ambience" = "effects") =>
+  Sound.synth(name, {
+    length: `${seconds} seconds`,
+    role,
+    render: (t) => 0.2 * Math.sin(2 * Math.PI * frequency * t) * (1 + 0.5 * Math.sin(2 * Math.PI * 0.7 * t)),
+  })
+
+// Twelve seconds of a 44.1 kHz recording, two channels apart.
+const recording = () => {
+  const rate = 44_100
+  const length = 12 * rate
+  const left = Float32Array.from({ length }, (_, index) => 0.2 * Math.sin((2 * Math.PI * 220 * index) / rate))
+  const right = Float32Array.from({ length }, (_, index) => 0.15 * Math.sin((2 * Math.PI * 331 * index) / rate))
+  return Sound.fromSamples("bed", { sampleRate: rate, channels: [left, right], role: "music" })
+}
+
+/** A film that plays a twelve-second nest of everything a nest's mix does, at once as each of `plays` says. */
+const filmOf = (plays: ReadonlyArray<Footage.NestPlayOptions>) =>
+  Composition.prepare(
+    Film.composition({
+      video,
+      timeline: () =>
+        Effect.gen(function* () {
+          const inner = yield* Film.nest(
+            "inner",
+            Film.shot(Black, Effect.andThen(Sound.play(tone("hum", 523, 3)), Effect.sleep("3 seconds"))),
+            { size: { width: 20, height: 20 } },
+          )
+          const Bus = Mix.group("Bus", { role: "music", gain: 0.8, pan: -0.3 })
+          const tick = tone("tick", 880, 0.2)
+          const Room = Mix.group("Room", { role: "ambience", filters: [Mix.reverb({ tail: "500 millis", wet: 0.3 })] })
+          const long = yield* Film.nest(
+            "long",
+            Film.shot(
+              Black,
+              Effect.gen(function* () {
+                yield* Sound.play(recording(), { through: Bus, fadeIn: "1 second" })
+                yield* Effect.sleep("1 second")
+                yield* Sound.play(tick)
+                yield* Effect.sleep("1 second")
+                yield* Sound.play(tone("pad", 330, 8), { filters: [Mix.lowpass(2000)], gain: 0.5 })
+                yield* Effect.sleep("1 second")
+                yield* Footage.play(inner, { rate: 1.5 })
+                yield* Effect.sleep("1 second").pipe(
+                  Mix.insert("master", [Mix.echo({ delay: "250 millis", decay: 0.5 })]),
+                )
+                yield* Sound.play(tick)
+                yield* Effect.sleep("1 second")
+                yield* Sound.play(tone("air", 1200, 2, "ambience"), { through: Room })
+                yield* Effect.sleep("1 second").pipe(Mix.insert("music", [Mix.highpass(500)]))
+                yield* Effect.sleep("3 seconds")
+                yield* Sound.play(tick)
+                yield* Effect.sleep("3 seconds")
+              }),
+            ),
+            { size: { width: 20, height: 20 } },
+          )
+          yield* Film.shot(
+            Show,
+            Effect.gen(function* () {
+              const [clip, ...others] = yield* Effect.forEach(plays, (played) => Footage.play(long, played))
+              if (clip === undefined) return yield* Effect.die("nothing played")
+              yield* Film.until(others.reduce((latest, other) => Moment.max(latest, other.end), clip.end))
+              return { clip }
+            }),
+          )
+        }),
+    }),
+    undefined,
+  ).pipe(Effect.provide(services))
+
+const nestClips = (clips: ReadonlyArray<Clip>) => clips.filter((clip) => clip.source?.nest !== undefined)
+
+describe("a nest played in part", () => {
+  it.effect("gives the film the same samples as the nest mixed whole", () =>
+    Effect.gen(function* () {
+      // Through its echo and the inner nest, a second at the recording's fade, and half a second at
+      // twice the speed past the reverb's group.
+      const prepared = yield* filmOf([
+        { from: "4 seconds", to: "5 seconds" },
+        { from: "500 millis", to: "1500 millis" },
+        { from: "6800 millis", to: "7300 millis", rate: 2 },
+      ])
+      const layout = prepared.layout
+      if (layout === undefined) return yield* Effect.die("no layout")
+      const fps = prepared.video.fps
+      const inPart = nestClips(soundtrack(layout, fps).clips)
+      // The same film once more, after a placement of the nest whole has had it mixed whole.
+      const end = layout.nests.get("long")?.timing.end ?? Moment.zero
+      const whole = { nest: "long", start: Moment.zero, end, from: Duration.zero, gain: 1, filters: [] }
+      soundtrack({ ...layout, timing: { ...layout.timing, end, nests: [whole] } }, fps)
+      const fromWhole = nestClips(soundtrack(layout, fps).clips)
+      expect(inPart.length).toBeGreaterThan(0)
+      expect(inPart.map(({ role, source }) => [role, source?.nest])).toEqual(
+        fromWhole.map(({ role, source }) => [role, source?.nest]),
+      )
+      for (const [index, clip] of inPart.entries()) {
+        const other = fromWhole[index]
+        expect(clip.startFrame).toBe(other?.startFrame)
+        for (const [channel, samples] of clip.channels.entries()) {
+          const same = other?.channels[channel]
+          expect(samples.length).toBe(same?.length)
+          let differing = 0
+          for (let at = 0; at < samples.length; at++) if (samples[at] !== same?.[at]) differing++
+          expect(differing).toBe(0)
+        }
+      }
+    }),
+  )
+})

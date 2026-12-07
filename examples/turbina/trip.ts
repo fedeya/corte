@@ -1,4 +1,4 @@
-import { Animation, Cut, Moment, Scene, type Space, Video } from "corte"
+import { Animation, Cut, Moment, Scene, type Space, Video } from "corte-video"
 import { Option, Schema } from "effect"
 import { landscape, mill, missing, spinAt } from "./act1.ts"
 import {
@@ -7,6 +7,7 @@ import {
   beatNow,
   cream,
   filmTime,
+  full,
   ink,
   magenta,
   mix,
@@ -111,7 +112,7 @@ export const Efecto = Video.view({
       ],
       { ground, spin: spinAt(time) + 800 * level * level * (frame / 400) },
     )
-    const world = air(acidSky(level), camera, things, { bloom: { strength: 0.4 + level, threshold: 0.9, radius: 30 } })
+    const world = air(acidSky(level), camera, things, { bloom: { strength: 0.4 + level, threshold: 0.79, radius: 30 } })
     const eyes =
       frame < 40
         ? "pinned"
@@ -123,8 +124,8 @@ export const Efecto = Video.view({
     const open = Animation.progress(frame, 0, 26, "easeOut")
     return h.group(
       h.group
-        .saturate(1 + 0.8 * level)
-        .contrast(1 + 0.35 * level)
+        .geometry(full)
+        .style({ color: { saturate: 1 + 0.8 * level, contrast: 1 + 0.35 * level } })
         .children(
           TripView(
             h,
@@ -155,9 +156,9 @@ export const Efecto = Video.view({
           ),
         ),
       Vignette(h, 0.5),
-      h.rect.geometry({ x: 0, y: 0, width: 1920, height: 1080 }).style({ fill: "#000000", opacity: 1 - open }),
+      h.rect.geometry(full).style({ fill: "#000000", opacity: 1 - open }),
       h.rect
-        .geometry({ x: 0, y: 0, width: 1920, height: 1080 })
+        .geometry(full)
         .style({ fill: "#FFFFFF", opacity: 0.25 * kick + Animation.progress(frame, 400, 20, "easeIn") }),
     )
   },
@@ -228,27 +229,30 @@ export const Bit = Video.view({
     )
     return h.group(
       h.layer
-        .resolution(resolution)
-        .pixelated()
-        .filters(Scene.Filter.Dither({ palette: palette.colors, pattern: "bayer4" }))
-        .children(
-          h.group
-            .contrast(1.35)
-            .brightness(1.1)
-            .children(PampaView(h, world, [Skin(h, { frame, missing: 1, eyes: "wide" })])),
-        ),
-      h.label
-        .geometry({ x: 96, y: 96 })
+        .geometry(full)
         .style({
-          fontSize: 34,
-          fill: palette.colors.at(-1) ?? cream,
-          font: Mono,
-          letterSpacing: 6,
-          box: { fill: palette.colors[0], padding: { x: 14, y: 8 } },
+          resolution: resolution,
+          sampling: "pixelated",
+          filters: [Scene.Filter.Dither({ palette: palette.colors, pattern: "bayer4" })],
         })
         .children(
-          `PALETTE: ${palette.name} · ${palette.colors.length} COLORS · ${Math.round(1920 * resolution)}×${Math.round(1080 * resolution)}`,
+          h.group
+            .geometry(full)
+            .style({ color: { contrast: 1.35, brightness: 1.1 } })
+            .children(PampaView(h, world, [Skin(h, { frame, missing: 1, eyes: "wide" })])),
         ),
+      h.group.overlap({ padding: { left: 82, top: 50 } }).children(
+        h.group
+          .overlap({ padding: { x: 14, y: 8 } })
+          .style({ fill: palette.colors[0] })
+          .children(
+            h.label
+              .style({ fontSize: 34, fill: palette.colors.at(-1) ?? cream, font: Mono, letterSpacing: 6 })
+              .children(
+                `PALETTE: ${palette.name} · ${palette.colors.length} COLORS · ${Math.round(1920 * resolution)}×${Math.round(1080 * resolution)}`,
+              ),
+          ),
+      ),
     )
   },
 })
@@ -299,8 +303,8 @@ const mandala = (beat: Beat, time: number, chrome = 1): Array<Entry> => {
 
 const night: Partial<Space.World<Mesh>> = {
   sky: { zenith: "#06020F", horizon: "#3A0B5A", ground: "#0A0410", sun: { size: 1.2, glow: 0.3 } },
-  light: { direction: [0.3, 1, 0.4], color: "#F5E9FF", ambient: 0.35, shadow: { softness: 0.04 } },
-  bloom: { strength: 1.1, threshold: 0.85, radius: 36 },
+  light: { direction: [0.3, 1, 0.4], color: "#F5E9FF", ambient: 0.1, shadow: { softness: 0.04 } },
+  bloom: { strength: 1.1, threshold: 0.69, radius: 36 },
 }
 
 type Lamp = NonNullable<Space.World["lights"]>[number]
@@ -399,31 +403,34 @@ const spiralPath = (turns: number, reach: number, arm: number) => {
 const Sunburst = (h: Video.H, time: number, colors: readonly [string, string]) => {
   const rays = 24
   const turn = time * 27
-  return h.group.translateBy({ x: 960, y: 540 }).children(
-    h.rect.geometry({ x: -1200, y: -800, width: 2400, height: 1600 }).style({ fill: colors[0] }),
-    h.group.transform({ rotation: turn }).children(
-      ...Array.from({ length: rays / 2 }, (_, index) => {
-        const a = (index * 2 * Math.PI * 2) / rays
-        const b = a + (Math.PI * 2) / rays
-        return h.path
-          .geometry({
-            d: `M 0 0 L ${Math.cos(a) * 1800} ${Math.sin(a) * 1800} L ${Math.cos(b) * 1800} ${Math.sin(b) * 1800} Z`,
-          })
-          .style({ fill: colors[1] })
+  return h.group
+    .geometry(full)
+    .style({ fill: colors[0], clip: "box" })
+    .children(
+      h.group
+        .geometry({ at: { x: "50%", y: "50%" } })
+        .style({ transform: { origin: { x: 0, y: 0 }, rotation: turn } })
+        .children(
+          ...Array.from({ length: rays / 2 }, (_, index) => {
+            const a = (index * 2 * Math.PI * 2) / rays
+            const b = a + (Math.PI * 2) / rays
+            return h.path
+              .d(`M 0 0 L ${Math.cos(a) * 1800} ${Math.sin(a) * 1800} L ${Math.cos(b) * 1800} ${Math.sin(b) * 1800} Z`)
+              .style({ fill: colors[1] })
+          }),
+        ),
+      h.ellipse.geometry({ align: "center", width: 2600, height: 2600 }).style({
+        fill: Scene.Gradient.Radial({
+          center: { x: "50%", y: "50%" },
+          radius: 1100,
+          stops: [
+            { offset: 0, color: ink, opacity: 0.6 },
+            { offset: 0.35, color: ink, opacity: 0 },
+            { offset: 1, color: ink, opacity: 0.5 },
+          ],
+        }),
       }),
-    ),
-    h.ellipse.geometry({ cx: 0, cy: 0, rx: 1300, ry: 1300 }).style({
-      fill: Scene.Gradient.Radial({
-        center: { x: 0, y: 0 },
-        radius: 1100,
-        stops: [
-          { offset: 0, color: ink, opacity: 0.6 },
-          { offset: 0.35, color: ink, opacity: 0 },
-          { offset: 1, color: ink, opacity: 0.5 },
-        ],
-      }),
-    }),
-  )
+    )
 }
 
 /** MUUU: the moo, on a sunburst that turns with the film. */
@@ -448,7 +455,7 @@ export const Muuu = Video.view({
     )
     const world: Space.World<Mesh> = {
       camera,
-      light: { direction: [-0.4, 0.8, 1], color: "#FFFFFF", ambient: 0.55 },
+      light: { direction: [-0.4, 0.8, 1], color: "#FFFFFF", ambient: 0.26 },
       outline: { color: "#140A1E", width: 3 },
       things: [
         cow({
@@ -469,20 +476,18 @@ export const Muuu = Video.view({
         [
           Sunburst(h, time, colors),
           h.group
-            .translateBy({ x: 960, y: 540 })
-            .transform({ rotation: -time * 66 })
+            .geometry({ at: { x: "50%", y: "50%" } })
+            .style({ transform: { origin: { x: 0, y: 0 }, rotation: -time * 66 } })
             .children(
               ...Array.from({ length: 4 }, (_, arm) =>
                 h.label
                   .geometry({
-                    x: 0,
-                    y: 0,
+                    at: { x: 0, y: 0 },
                     path: { d: spiralPath(1.5, 1250, (arm * Math.PI) / 2), offset: ((frame * 0.003) % 0.2) - 0.1 },
                   })
                   .style({
                     fontSize: 104 + 16 * kick,
                     fill: arm % 2 === 0 ? cream : "#FFE14D",
-                    anchor: "start",
                     font: Shrikhand,
                     stroke: { color: ink, width: 9, join: "round" },
                   })

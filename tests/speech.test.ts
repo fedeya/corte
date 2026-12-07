@@ -3,7 +3,7 @@ import { join } from "node:path"
 import { ConfigProvider, Effect, FileSystem, Layer } from "effect"
 import { stereoPcm16, wavSeconds } from "./fixtures/wav.ts"
 import { inter } from "../examples/hello-video/settings.ts"
-import { Assets, Composition, Film, Speech, Video } from "corte"
+import { Assets, Composition, Film, Speech, Video } from "corte-video"
 import { services } from "./support.ts"
 import * as SpeechInstall from "../packages/core/src/speech/install.ts"
 

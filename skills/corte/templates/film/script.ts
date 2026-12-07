@@ -1,5 +1,5 @@
 import { Effect, Schema } from "effect"
-import { Film, Foley, Moment, Sound, Speech } from "corte"
+import { Film, Foley, Moment, Sound, Speech } from "corte-video"
 import { frames } from "./timeline.ts"
 
 // Who says what, and every sound, shot by shot: each shot's script runs from its first frame, in
@@ -56,6 +56,3 @@ export const button = Effect.gen(function* () {
   const payoff = yield* say("And the payoff.")
   return { payoff }
 })
-
-/** The landing says nothing: the picture calls back to the hook. */
-export const landing = Effect.void

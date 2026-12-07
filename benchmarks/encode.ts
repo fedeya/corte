@@ -2,8 +2,8 @@ import { BunRuntime, BunServices } from "@effect/platform-bun"
 import { Console, Deferred, Duration, Effect, Fiber, FileSystem, Layer, Path, Schema, Stdio, Stream } from "effect"
 import { FetchHttpClient } from "effect/http"
 import showcase from "../examples/showcase/Showcase.ts"
-import { Composition, Movie, Resvg, Skia } from "corte"
-import { RasterError, RasterFailedError, Rasterizer } from "corte/Rasterizer"
+import { Composition, Movie, Resvg, Skia } from "corte-video"
+import { RasterError, RasterFailedError, Rasterizer } from "corte-video/Rasterizer"
 
 const Args = Schema.Union([
   Schema.Tuple([Schema.Literal("verify")]),

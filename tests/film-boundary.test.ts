@@ -2,7 +2,7 @@ import { describe, expect, it } from "@effect/vitest"
 import { Clock, Context, Effect, Layer, Random, Schema } from "effect"
 import { stereoPcm16 } from "./fixtures/wav.ts"
 import { assets } from "../examples/hello-video/settings.ts"
-import { Composition, Film, Moment, Speech, Video } from "corte"
+import { Composition, Film, Moment, Speech, Video } from "corte-video"
 import { services } from "./support.ts"
 
 // Where a film's timeline ends and the real world begins: what's prepared once, before film time,

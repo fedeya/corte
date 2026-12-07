@@ -2,7 +2,7 @@ import { describe, expect, it } from "@effect/vitest"
 import { Duration, Effect, Equal, Exit, Option, Random, Schema, Stream } from "effect"
 import { Atom } from "effect/reactivity"
 import { Component, UiAtom } from "effect/ui"
-import { Cut, Film, Mix, Moment, Sound, Tempo, Video } from "corte"
+import { Cut, Film, Mix, Moment, Sound, Tempo, Video } from "corte-video"
 
 // A film's timeline laid out, without drawing: when every shot and sound starts and ends.
 
@@ -201,8 +201,7 @@ describe("Film.layout", () => {
             yield* Tempo.set({ bpm: 60 })
             // From a line, the next is the one after it: a bar at 60 bpm.
             yield* Tempo.next("bar")
-            yield* Mix.fade("music", { to: 0.2, over: "1 second" })
-            yield* Effect.sleep("1 second")
+            yield* Effect.sleep("1 second").pipe(Mix.fade("music", { to: 0.2, over: "1 second" }))
           }),
         ).pipe(Effect.provide(Tempo.layer({ bpm: 120 }))),
       )
@@ -211,7 +210,15 @@ describe("Film.layout", () => {
         [0, 120],
         [2, 60],
       ])
-      expect(timing.fades.map(({ role, at, to }) => [role, seconds(at), to])).toEqual([["music", 6, 0.2]])
+      expect(
+        timing.changes.map((change) => [
+          change._tag,
+          change.target,
+          seconds(change.start),
+          seconds(change.end),
+          change._tag === "Fade" ? change.to : undefined,
+        ]),
+      ).toEqual([["Fade", "music", 6, 7, 0.2]])
     }),
   )
 
@@ -441,9 +448,7 @@ describe("Film.layout", () => {
         ),
       ).toBe("InvalidValueError")
       expect(
-        yield* reason(
-          Film.shot(Black, Effect.andThen(Mix.fade("music", { to: Number.NaN }), Effect.sleep("1 second"))),
-        ),
+        yield* reason(Film.shot(Black, Effect.sleep("1 second").pipe(Mix.fade("music", { to: Number.NaN })))),
       ).toBe("InvalidValueError")
     }),
   )

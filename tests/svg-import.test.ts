@@ -4,7 +4,7 @@ import { existsSync, readFileSync } from "node:fs"
 import { gzipSync } from "node:zlib"
 import { fileURLToPath } from "node:url"
 import { Effect, FileSystem, Path } from "effect"
-import { Assets, Rasterizer, Scene, Skia } from "corte"
+import { Assets, Rasterizer, Scene, Skia } from "corte-video"
 import { inter } from "../examples/hello-video/settings.ts"
 import { mono, resvg, services } from "./support.ts"
 
@@ -35,8 +35,8 @@ const logoFrame = (width: number) =>
     height: width / 2,
     root: Scene.Group({
       children: [
-        Scene.Rect({ x: 0, y: 0, width, height: width / 2, fill: "#000000" }),
-        Scene.Image({ asset: Scene.AssetId.make("Logo"), x: 0, y: 0, width, height: width / 2 }),
+        Scene.Rect({ at: { x: 0, y: 0 }, width, height: width / 2, fill: "#000000" }),
+        Scene.Image({ at: { x: 0, y: 0 }, asset: Scene.AssetId.make("Logo"), width, height: width / 2 }),
       ],
     }),
   })
@@ -112,7 +112,7 @@ describe("SVG images", () => {
         width: 40,
         height: 20,
         root: Scene.Group({
-          children: [Scene.Image({ asset: Scene.AssetId.make("Badge"), x: 0, y: 0, width: 40, height: 20 })],
+          children: [Scene.Image({ at: { x: 0, y: 0 }, asset: Scene.AssetId.make("Badge"), width: 40, height: 20 })],
         }),
       })
       for (const drawn of [yield* skia.rgba(badgeFrame), yield* resvgCanvas.rgba(badgeFrame)]) {
@@ -127,8 +127,8 @@ describe("SVG images", () => {
         height: 20,
         root: Scene.Group({
           children: [
-            Scene.Image({ asset: Scene.AssetId.make("a"), x: 0, y: 0, width: 20, height: 20 }),
-            Scene.Image({ asset: Scene.AssetId.make("a-b"), x: 20, y: 0, width: 20, height: 20 }),
+            Scene.Image({ at: { x: 0, y: 0 }, asset: Scene.AssetId.make("a"), width: 20, height: 20 }),
+            Scene.Image({ at: { x: 20, y: 0 }, asset: Scene.AssetId.make("a-b"), width: 20, height: 20 }),
           ],
         }),
       })
@@ -172,8 +172,8 @@ describe("SVG images", () => {
           height: 20,
           root: Scene.Group({
             children: [
-              Scene.Rect({ x: 0, y: 0, width: 20, height: 20, fill: "#0000FF" }),
-              Scene.Image({ asset: Scene.AssetId.make(name), x: 0, y: 0, width: 20, height: 20 }),
+              Scene.Rect({ width: 20, height: 20, fill: "#0000FF" }),
+              Scene.Image({ asset: Scene.AssetId.make(name), width: 20, height: 20 }),
             ],
           }),
         })
@@ -220,8 +220,8 @@ describe("SVG images", () => {
           height: 40,
           root: Scene.Group({
             children: [
-              Scene.Rect({ x: 0, y: 0, width: 40, height: 40, fill: "#000000" }),
-              Scene.Image({ asset: Scene.AssetId.make(name), x: 0, y: 0, width: 40, height: 40 }),
+              Scene.Rect({ width: 40, height: 40, fill: "#000000" }),
+              Scene.Image({ asset: Scene.AssetId.make(name), width: 40, height: 40 }),
             ],
           }),
         })
@@ -271,8 +271,8 @@ describe("SVG images", () => {
           height: 10,
           root: Scene.Group({
             children: [
-              Scene.Rect({ x: 0, y: 0, width: 10, height: 10, fill: "#000000" }),
-              Scene.Image({ asset: Scene.AssetId.make(name), x: 0, y: 0, width: 10, height: 10 }),
+              Scene.Rect({ width: 10, height: 10, fill: "#000000" }),
+              Scene.Image({ asset: Scene.AssetId.make(name), width: 10, height: 10 }),
             ],
           }),
         })
@@ -340,8 +340,8 @@ describe("SVG images", () => {
           height: 40,
           root: Scene.Group({
             children: [
-              Scene.Rect({ x: 0, y: 0, width: 40, height: 40, fill: "#000000" }),
-              Scene.Image({ asset: Scene.AssetId.make(name), x: 0, y: 0, width: 40, height: 40 }),
+              Scene.Rect({ width: 40, height: 40, fill: "#000000" }),
+              Scene.Image({ asset: Scene.AssetId.make(name), width: 40, height: 40 }),
             ],
           }),
         })
@@ -387,8 +387,8 @@ describe("SVG images", () => {
           height: 40,
           root: Scene.Group({
             children: [
-              Scene.Rect({ x: 0, y: 0, width: 40, height: 40, fill: "#000000" }),
-              Scene.Image({ asset: Scene.AssetId.make(name), x: 0, y: 0, width: 40, height: 40 }),
+              Scene.Rect({ width: 40, height: 40, fill: "#000000" }),
+              Scene.Image({ asset: Scene.AssetId.make(name), width: 40, height: 40 }),
             ],
           }),
         })
@@ -421,7 +421,13 @@ describe("SVG images", () => {
           height: 120,
           root: Scene.Group({
             children: [
-              Scene.Image({ asset: Scene.AssetId.make("Square"), x: 0, y: 0, width: 240, height: 120, fit: "fill" }),
+              Scene.Image({
+                at: { x: 0, y: 0 },
+                asset: Scene.AssetId.make("Square"),
+                width: 240,
+                height: 120,
+                fit: "fill",
+              }),
             ],
           }),
         }),
@@ -455,7 +461,9 @@ describe("SVG images", () => {
           width: 10,
           height: 10,
           root: Scene.Group({
-            children: [Scene.Image({ asset: Scene.AssetId.make("Prefixed"), x: 0, y: 0, width: 10, height: 10 })],
+            children: [
+              Scene.Image({ at: { x: 0, y: 0 }, asset: Scene.AssetId.make("Prefixed"), width: 10, height: 10 }),
+            ],
           }),
         }),
       )

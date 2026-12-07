@@ -1,4 +1,4 @@
-import { Captions, Composition, Film, Moment, Sound, Tempo } from "corte"
+import { Captions, Composition, Film, Moment, Sound, Tempo } from "corte-video"
 import { Duration, Effect } from "effect"
 import { Cubo, Pampas, Spot, SpotMesh } from "./act1.ts"
 import { Bajon, Fin } from "./act3.ts"
@@ -19,7 +19,7 @@ import { fonts } from "./fonts.ts"
 // on the Argentine pampa, and the morning she ate a missing texture.
 //
 // Its trip is drawn in TypeScript, a pixel at a time, so it renders fastest in several processes:
-//   corte render examples/turbina/Turbina.ts --output turbina.mp4 --backend skia-cpu --processes 4
+//   corte render examples/turbina/Turbina.ts --output turbina.mp4 --processes 4
 
 export const assets = { fonts, images: [SpotTexture], sources: [Pampa, Viaje, Mandelbrot] }
 

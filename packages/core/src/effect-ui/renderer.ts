@@ -172,16 +172,17 @@ function* visible(
   }
 }
 
-const groupProps = ["translate", "transform", "opacity", "clip", "blur", "shadow", "blend"] as const
-const colorProps = ["saturate", "brightness", "contrast", "hueRotate"] as const
-const stackProps = ["direction", "gap", "align", "justify", "width", "height", "padding", "grow", "box"] as const
-const layerProps = ["resolution", "sampling", "filters"] as const
+/** What a layer's style sets about its pixels, which its node keeps as its `layer`. */
+const layerKeys = ["resolution", "sampling", "filters"] as const
 
-/** The props among `keys` that an element set, as fields of its scene node. */
-const definedProps = (props: Record<string, unknown>, keys: ReadonlyArray<string>) => {
-  const fields: Record<string, unknown> = {}
-  for (const key of keys) if (props[key] !== undefined) fields[key] = props[key]
-  return fields
+/** A layer's fields: a group's, with how its pixels are drawn apart, as its `layer`. */
+const layerFields = (fields: object) => {
+  const entries: ReadonlyArray<readonly [string, unknown]> = Object.entries(fields)
+  const ofLayer = (key: string) => layerKeys.some((name) => name === key)
+  return {
+    ...Object.fromEntries(entries.filter(([key]) => !ofLayer(key))),
+    layer: Object.fromEntries(entries.filter(([key, value]) => ofLayer(key) && value !== undefined)),
+  }
 }
 
 // A drawn node as a scene node, remembered as drawn by the view it's in.
@@ -222,6 +223,9 @@ const drawnIn = (node: VisibleNode, view: string) => {
 }
 
 // The tag of the node each element that draws one shape draws.
+// What sets lines of text, which text along a curve, one line, doesn't take.
+const lineOnly = Object.keys(Scene.Text.fields).filter((key) => key !== "runs" && !(key in Scene.TextPath.fields))
+
 const leafTags = { rect: "Rect", ellipse: "Ellipse", path: "Path", image: "Image", video: "Video" } as const
 
 // What an element's methods set, such as its geometry and its style: the fields of its node.
@@ -243,7 +247,6 @@ const sceneNodeOf = Effect.fnUntraced(function* (
 
   switch (node.tag) {
     case "group":
-    case "stack":
     case "layer": {
       const masks: Array<unknown> = []
       const children: Array<unknown> = []
@@ -254,19 +257,16 @@ const sceneNodeOf = Effect.fnUntraced(function* (
           }
         } else children.push(yield* sceneNode(child, at, drawers, starts, opening))
       }
-      const color = definedProps(node.props, colorProps)
+      const fields = fieldsOf(node.props["paint"])
       return {
+        ...(node.tag === "layer" ? layerFields(fields) : fields),
         _tag: "Group",
         children,
-        ...definedProps(node.props, groupProps),
-        ...(Object.keys(color).length > 0 ? { color } : {}),
         ...(masks.length > 0 ? { mask: masks } : {}),
-        ...(node.tag === "stack" ? { stack: definedProps(node.props, stackProps) } : {}),
-        ...(node.tag === "layer" ? { layer: definedProps(node.props, layerProps) } : {}),
       }
     }
     case "mask":
-      return yield* treeError("A video mask belongs directly inside a group, a stack or a layer")
+      return yield* treeError("A video mask belongs directly inside a group or a layer")
     case "rect":
     case "ellipse":
     case "path":
@@ -321,6 +321,14 @@ const sceneNodeOf = Effect.fnUntraced(function* (
       const fields = fieldsOf(node.props["paint"])
       if (Predicate.hasProperty(fields, "path") && fields.path !== undefined) {
         if (styled) return yield* treeError("A video label along a path is drawn in one style; its spans can't be")
+        const lined = Object.entries(fields).flatMap(([key, value]) =>
+          value !== undefined && lineOnly.includes(key) ? [key] : [],
+        )
+        if (lined.length > 0) {
+          return yield* treeError(
+            `A video label along a path is one line along its curve, so ${lined.join(" and ")} has no say on it: remove ${lined.length === 1 ? "it" : "them"}`,
+          )
+        }
         return { ...fields, _tag: "TextPath", text }
       }
       return { ...fields, _tag: "Text", text, ...(styled ? { runs } : {}) }
@@ -374,10 +382,10 @@ const compile = Effect.fnUntraced(function* (
   const node = yield* sceneNode(root, view, drawers, starts, opening)
   // A view may draw a lone label or shape, such as a caption; a frame's root is always a group.
   const group =
-    root._tag === "Element" && (root.tag === "group" || root.tag === "stack" || root.tag === "layer")
+    root._tag === "Element" && (root.tag === "group" || root.tag === "layer")
       ? node
       : { _tag: "Group", children: [node] }
-  const scene = { version: 2, width, height, root: group }
+  const scene = { version: 3, width, height, root: group }
   const decoded = yield* Scene.decode(scene).pipe(Effect.mapError((cause) => invalidScene(scene, cause, drawers)))
   // What drew each node, kept by the decoded node, for `corte frame` to say where each view landed.
   DrawnBy.remember(group, decoded.root, (raw) => (Predicate.isObject(raw) ? starts.get(raw) : undefined))
@@ -678,7 +686,7 @@ const modelAt = <Model>(
  * choose; a shot of a film, as the film draws it, is `Film.still`'s.
  *
  * ```ts
- * import { Video, VideoUI } from "corte"
+ * import { Video, VideoUI } from "corte-video"
  * import { Component } from "effect/ui"
  * import { Schema } from "effect"
  *
@@ -688,16 +696,22 @@ const modelAt = <Model>(
  * const Sky = Video.view({
  *   name: "Sky",
  *   reads: { time: Video.Time, mood: Mood },
- *   view: (h) => h.label.geometry({ x: 0, y: 40 }).children(`${h.reads.mood.hue}° at ${h.reads.time.frame}`),
+ *   view: (h) =>
+ *     h.label.children(`${h.reads.mood.hue}° at ${h.reads.time.frame}`),
  * })
  *
  * // "30° at 12": the sky at its twelfth frame of sixty, under a warm mood.
- * export const check = VideoUI.prerender(Sky, {}, { width: 320, height: 80 }, {
- *   shared: [
- *     [Video.Time, Video.makeNow({ frame: 12, durationInFrames: 60, fps: 30 })],
- *     [Mood, { hue: 30 }],
- *   ],
- * })
+ * export const check = VideoUI.prerender(
+ *   Sky,
+ *   {},
+ *   { width: 320, height: 80 },
+ *   {
+ *     shared: [
+ *       [Video.Time, Video.makeNow({ frame: 12, durationInFrames: 60, fps: 30 })],
+ *       [Mood, { hue: 30 }],
+ *     ],
+ *   },
+ * )
  * ```
  *
  * @category rendering
@@ -863,14 +877,15 @@ export interface Mounted<Model, Msg, Props> {
  * once under values you choose, use `VideoUI.prerender`.
  *
  * ```ts
- * import { Video, VideoUI } from "corte"
+ * import { Video, VideoUI } from "corte-video"
  * import { Effect, Schema } from "effect"
  *
  * // Reads the moment, so it isn't mounted itself.
  * const Clock = Video.view({
  *   name: "Clock",
  *   reads: { time: Video.Time },
- *   view: (h) => h.label.geometry({ x: 0, y: 40 }).children(`frame ${h.reads.time.frame}`),
+ *   view: (h) =>
+ *     h.label.children(`frame ${h.reads.time.frame}`),
  * })
  *
  * // Takes the moment as a prop and draws the clock under it.

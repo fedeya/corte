@@ -1,4 +1,4 @@
-import { Animation, Sound } from "corte"
+import { Animation, Sound } from "corte-video"
 import { Biquad, Bus, crunch, cencerro, limit, noise, play, rate, tau, type Voice } from "./synth.ts"
 import { fps } from "./timeline.ts"
 

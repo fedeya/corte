@@ -1,5 +1,5 @@
 import { Effect } from "effect"
-import { Composition, Film, Sound, Speech, Video } from "corte"
+import { Composition, Film, Sound, Speech, Video } from "corte-video"
 import { assets } from "../../examples/hello-video/settings.ts"
 import { stereoPcm16 } from "./wav.ts"
 
@@ -9,7 +9,7 @@ import { stereoPcm16 } from "./wav.ts"
 
 const Black = Video.view({
   name: "Black",
-  view: (h) => h.rect.geometry({ x: 0, y: 0, width: 40, height: 20 }).style({ fill: "#000000" }),
+  view: (h) => h.rect.geometry({ at: { x: 0, y: 0 }, width: 40, height: 20 }).style({ fill: "#000000" }),
 })
 const bed = Sound.synth("bed", { length: "0.5 seconds", role: "music", render: () => 0.1 })
 

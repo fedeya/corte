@@ -1,8 +1,9 @@
+import { createRequire } from "node:module"
 import { fileURLToPath } from "node:url"
 import { describe, expect, it } from "@effect/vitest"
 import { Cause, Effect, Exit, FileSystem, Path, Schema, Stream, Terminal } from "effect"
 import { CliError } from "effect/cli"
-import { Assets, Pixels } from "corte"
+import { Assets, Pixels } from "corte-video"
 import { ChildProcess, ChildProcessSpawner } from "effect/process"
 import * as Generate from "../packages/cli/src/generate/pictures.ts"
 import * as Make from "../packages/cli/src/commands/generate.ts"
@@ -10,6 +11,18 @@ import * as Motion from "../packages/cli/src/reading/motion.ts"
 import { answering, Json, problemOf } from "../packages/cli/src/terminal/report.ts"
 import * as Sheet from "../packages/cli/src/generate/sheet.ts"
 import { services } from "./support.ts"
+
+// Whether this machine has Skia's addon, as corte looks for it: then it's what commands draw with.
+const skiaHere = (() => {
+  try {
+    createRequire(new URL("../packages/core/package.json", import.meta.url)).resolve(
+      `corte-skia-${process.platform}-${process.arch}/corte_skia.node`,
+    )
+    return true
+  } catch {
+    return false
+  }
+})()
 
 const cli = fileURLToPath(new URL("../packages/cli/src/cli.ts", import.meta.url))
 const png = fileURLToPath(new URL("../packages/core/src/internal/png.ts", import.meta.url))
@@ -638,7 +651,7 @@ describe("the CLI answers in JSON", () => {
         expect(code).toBe(0)
         // Blue starts at 1.05 s, so it's on screen from frame 10, and its fade is centred on 1 s. Of its
         // four ticks and its line, only the first tick is heard: the one stopped as it starts, the one
-        // past the end, and the muted tick and line aren't.
+        // past the end, and the muted tick and line aren't. The music is faded for the rest of Blue.
         expect(answer).toEqual({
           ok: true,
           video: { width: 40, height: 20, fps: 10, durationInFrames: 14 },
@@ -677,6 +690,21 @@ describe("the CLI answers in JSON", () => {
             { startFrame: 10, endFrame: 11, startSeconds: 1.05, endSeconds: 1.1, role: "effects", source: "tick" },
           ],
           silences: [],
+          strips: [{ kind: "voice", name: "fixture/Narrator", gain: 1, pan: 0, filters: [] }],
+          changes: [
+            {
+              target: "music",
+              change: "Fade",
+              startFrame: 10,
+              endFrame: 14,
+              startSeconds: 1.05,
+              endSeconds: 1.35,
+              does: "fade to 0.5 over 0.1 s",
+              to: 0.5,
+              overSeconds: 0.1,
+              releaseSeconds: 0,
+            },
+          ],
           warnings: [{ frame: 13, message: expect.stringContaining("isn't heard") }],
         })
       }).pipe(Effect.scoped, Effect.provide(services)),
@@ -780,12 +808,12 @@ describe("the CLI answers in JSON", () => {
           `${folder}/Film.ts`,
           [
             'import { Effect, Schema } from "effect"',
-            'import { Composition, Film, Video } from "corte"',
+            'import { Composition, Film, Video } from "corte-video"',
             'const Props = Schema.Struct({ title: Schema.String.pipe(Schema.withDecodingDefaultKey(() => "Hi")) })',
             "const Title = Video.view({",
             '  name: "Title",',
             "  props: Props,",
-            "  view: (h, { title }) => h.label.geometry({ x: 0, y: 0 }).children(title),",
+            '  view: (h, { title }) => h.label.geometry({ at: { x: 0, y: 0 }, anchor: { y: "baseline" } }).children(title),',
             "})",
             "export default Composition.entry(",
             "  Film.composition({",
@@ -830,10 +858,10 @@ describe("the CLI answers in JSON", () => {
           `${folder}/Film.ts`,
           [
             'import { Effect } from "effect"',
-            'import { Composition, Film, Video } from "corte"',
+            'import { Composition, Film, Video } from "corte-video"',
             "const Half = Video.view({",
             '  name: "Half",',
-            '  view: (h) => h.rect.geometry({ x: 20, y: 0, width: 20, height: 20 }).style({ fill: "#E05050" }),',
+            '  view: (h) => h.rect.geometry({ at: { x: 20, y: 0 }, width: 20, height: 20 }).style({ fill: "#E05050" }),',
             "})",
             "export default Composition.entry(",
             "  Film.composition({",
@@ -1200,27 +1228,27 @@ describe("the CLI answers in JSON", () => {
             `${folder}/Film.ts`,
             [
               'import { Effect } from "effect"',
-              'import { Composition, Film, Video } from "corte"',
+              'import { Composition, Film, Video } from "corte-video"',
               "const Black = Video.view({",
               '  name: "Black",',
-              '  view: (h) => h.rect.geometry({ x: 0, y: 0, width: 80, height: 40 }).style({ fill: "#000000" }),',
+              '  view: (h) => h.rect.geometry({ width: 80, height: 40 }).style({ fill: "#000000" }),',
               "})",
               "const Roll = Video.view({",
               '  name: "Roll",',
               "  reads: { time: Video.Time },",
               "  view: (h) =>",
               "    h.group(",
-              '      h.rect.geometry({ x: 0, y: 0, width: 80, height: 40 }).style({ fill: "#202040" }),',
-              '      h.ellipse.geometry({ cx: 5 + 7 * h.reads.time.frame, cy: 20, rx: 4, ry: 4 }).style({ fill: "#F0F0F0" }),',
+              '      h.rect.geometry({ width: 80, height: 40 }).style({ fill: "#202040" }),',
+              '      h.ellipse.geometry({ at: { x: 5 + 7 * h.reads.time.frame, y: 20 }, anchor: "center", width: 8, height: 8 }).style({ fill: "#F0F0F0" }),',
               "    ),",
               "})",
               "const Red = Video.view({",
               `  name: ${JSON.stringify(revision.second ?? "Red")},`,
               "  view: (h) =>",
               "    h.group(",
-              '      h.rect.geometry({ x: 0, y: 0, width: 80, height: 40 }).style({ fill: "#A02020" }),',
+              '      h.rect.geometry({ width: 80, height: 40 }).style({ fill: "#A02020" }),',
               revision.square === true
-                ? '      h.rect.geometry({ x: 60, y: 4, width: 10, height: 8 }).style({ fill: "#20E060" }),'
+                ? '      h.rect.geometry({ at: { x: 60, y: 4 }, width: 10, height: 8 }).style({ fill: "#20E060" }),'
                 : "",
               "    ),",
               "})",
@@ -1265,7 +1293,8 @@ describe("the CLI answers in JSON", () => {
               frame: 2,
               filmFrame: 12,
               file: expect.stringMatching(/^Red@2\.[0-9a-f]{8}\.png$/),
-              backend: "resvg",
+              // Drawn with Skia where it's installed, as every command draws unless asked otherwise.
+              backend: skiaHere ? "skia-cpu" : "resvg",
             },
             { shot: "Red", frame: 8, filmFrame: 18 },
           ],

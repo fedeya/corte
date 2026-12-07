@@ -1,7 +1,7 @@
 import { describe, expect, it } from "@effect/vitest"
 import { Component } from "effect/ui"
 import { Duration, Effect, Schema } from "effect"
-import { Film, Moment, Sound, Speech, Tempo, Video } from "corte"
+import { Film, Moment, Sound, Speech, Tempo, Video } from "corte-video"
 import { stereoPcm16 } from "./fixtures/wav.ts"
 
 // How long a shot lasts: as long as its program, exactly a length, or at least one; and what goes on
@@ -35,6 +35,51 @@ const scene = (text: string, length: Film.ShotOptions["length"]) =>
   }).pipe(Effect.provide([Tempo.layer({ bpm: 90 }), narrator]))
 
 describe("Film.shot's length", () => {
+  it.effect("plays a view without a program and keeps the same cuts when a program is added", () =>
+    Effect.gen(function* () {
+      const options = {
+        key: "After",
+        length: { atLeast: "2 seconds" },
+        enter: { kind: "fade", over: "1 second" },
+      } satisfies Film.ShotOptions
+      const before = Film.shot(Black, { length: "3 seconds" })
+      const short = yield* Film.layout(Effect.andThen(before, Film.shot(Black, options)))
+      const revised = yield* Film.layout(Effect.andThen(before, Film.shot(Black, Effect.sleep("1 second"), options)))
+      expect(spans(short.timing)).toEqual([
+        ["Black", 0, 3],
+        ["After", 3, 5],
+      ])
+      expect(short.timing.shots).toEqual(revised.timing.shots)
+    }),
+  )
+
+  it.effect("refuses ambiguous options before running an effect hidden in them", () =>
+    Effect.gen(function* () {
+      let ran = false
+      const program = Object.assign(
+        Effect.sync(() => {
+          ran = true
+        }),
+        { length: "2 seconds" as const },
+      )
+      const options: { readonly length: "2 seconds" } = program
+      const error = yield* Effect.flip(Film.layout(Film.shot(Black, options)))
+      expect(error.reason).toMatchObject({ _tag: "InvalidValueError", what: "shot" })
+      expect(error.message).toContain("put the length in a separate options object")
+      expect(ran).toBe(false)
+      yield* Film.layout(Film.shot(Black, program, { length: "2 seconds" }))
+      expect(ran).toBe(true)
+    }),
+  )
+
+  it.effect("refuses a shot whose end is outside the range of film time", () =>
+    Effect.gen(function* () {
+      const error = yield* Effect.flip(Film.layout(Film.shot(Black, { length: "1000 weeks" })))
+      expect(error.reason).toMatchObject({ _tag: "InvalidValueError", what: "shot" })
+      expect(error.message).toContain('The shot "Black" lasts 1000 weeks: its end is too far into the film')
+    }),
+  )
+
   it.effect("holds a shot to exactly its length, and fails one whose program runs past it, by how much", () =>
     Effect.gen(function* () {
       const bars = Duration.toSeconds(Duration.seconds((2 * 4 * 60) / 90))
@@ -294,3 +339,37 @@ describe("Film.shot's length", () => {
     }),
   )
 })
+
+const shared = Component.sharedKey({ name: "ShortShotShared", schema: Schema.String })
+const Shared = Video.view({ name: "Shared", reads: { shared }, view: (h) => h.group() })
+const Union = Video.view({
+  name: "Union",
+  props: Schema.Union([Schema.Struct({ left: Schema.String }), Schema.Struct({ right: Schema.String })]),
+  view: (h) => h.group(),
+})
+const Optional = Video.view({
+  name: "Optional",
+  props: Schema.Struct({ title: Schema.optional(Schema.String) }),
+  view: (h) => h.group(),
+})
+const sharingOptions = { length: "1 second", shares: shared } satisfies Film.ShotOptions & {
+  readonly shares: typeof shared
+}
+
+// @ts-expect-error A shot without a program must have a length.
+export const missingLength = Film.shot(Black, { key: "NoLength" })
+// @ts-expect-error The program has to return the view's props.
+export const missingProps = Film.shot(Line, { length: "1 second" })
+// @ts-expect-error A union of props still needs a program, even if its branches share no keys.
+export const missingUnionProps = Film.shot(Union, { length: "1 second" })
+// @ts-expect-error A program still needs to return one member of the union.
+export const emptyUnionProgram = Film.shot(Union, Effect.void, { length: "1 second" })
+export const unionProgram = Film.shot(Union, Effect.succeed({ right: "Ada" }), { length: "1 second" })
+// @ts-expect-error A program must supply the props even when all fields are optional.
+export const missingOptionalProps = Film.shot(Optional, { length: "1 second" })
+// @ts-expect-error A program must supply the shared value.
+export const missingSharedValue = Film.shot(Black, { length: "1 second", shares: shared })
+// @ts-expect-error An options variable with a shared key must use the sharing overload.
+export const wrongSharedValue = Film.shot(Black, Effect.succeed(42), sharingOptions)
+// @ts-expect-error The short form can't use a view with an unprovided read either.
+export const missingRead = Film.shot(Shared, { length: "1 second" })

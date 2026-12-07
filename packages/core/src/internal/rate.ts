@@ -63,7 +63,7 @@ const Canonical = Schema.Finite.check(Schema.makeFilter((fps: number) => isCanon
  * takes this brand, so a sample rate can't be passed for it.
  *
  * ```ts
- * import { Moment } from "corte"
+ * import { Moment } from "corte-video"
  * import { Schema } from "effect"
  *
  * export const thirty = Moment.FrameRate.make(30)

@@ -1,12 +1,12 @@
 import { Effect, Schema } from "effect"
-import { Composition, Film, Footage, Video } from "corte"
+import { Composition, Film, Footage, Video } from "corte-video"
 
 // A film for the CLI's tests that plays one nest twice, side by side: the nest's shot is a view
 // that returns another view, so Effect UI wraps it in a range, the same in both copies.
 
 const Face = Video.view({
   name: "Face",
-  view: (h) => h.rect.geometry({ x: 0, y: 0, width: 20, height: 20 }).style({ fill: "#E0B000" }),
+  view: (h) => h.rect.geometry({ at: { x: 0, y: 0 }, width: 20, height: 20 }).style({ fill: "#E0B000" }),
 })
 const Card = Video.view({ name: "Card", view: (h) => Face(h, {}) })
 const Wall = Video.view({
@@ -14,9 +14,9 @@ const Wall = Video.view({
   props: Schema.Struct({ playing: Footage.Clip }),
   reads: { time: Video.Time },
   view: (h, { playing }) =>
-    h.group.children(
-      h.video.clip(playing, h.reads.time).geometry({ x: 0, y: 0, width: 20, height: 20 }),
-      h.video.clip(playing, h.reads.time).geometry({ x: 40, y: 0, width: 20, height: 20 }),
+    h.group(
+      h.video.clip(playing, h.reads.time).geometry({ at: { x: 0, y: 0 }, width: 20, height: 20 }),
+      h.video.clip(playing, h.reads.time).geometry({ at: { x: 40, y: 0 }, width: 20, height: 20 }),
     ),
 })
 

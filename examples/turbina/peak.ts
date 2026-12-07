@@ -1,8 +1,8 @@
-import { Animation, Cut, Moment, Space, Video } from "corte"
+import { Animation, Cut, Moment, Space, Video } from "corte-video"
 import { Option, Schema } from "effect"
 import { mill } from "./act1.ts"
 import { Fractal } from "./fractal.ts"
-import { beatNow, filmTime, frameBox, into, PampaView, pulse, TripView, Vignette } from "./look.ts"
+import { beatNow, filmTime, full, into, PampaView, pulse, TripView, Vignette } from "./look.ts"
 import { Skin } from "./skin.ts"
 import { Tele } from "./tele.ts"
 import { avance } from "./timeline.ts"
@@ -102,7 +102,7 @@ const peakWorld = (
       ...turbineThings(f, drop, kick, time),
     ],
     {
-      bloom: { strength: 1.2, threshold: 0.9, radius: 40 },
+      bloom: { strength: 1.2, threshold: 0.79, radius: 40 },
       lights: Array.from({ length: 4 }, (_, index) => ({
         kind: "point" as const,
         position: along(along(hub, front, 3), side, (index - 1.5) * 4),
@@ -216,17 +216,20 @@ export const Turbina = Video.view({
     const { cut } = h.reads
     const beat = beatNow(cut, now)
     const beats = beat.index + beat.phase
-    if (beats >= 40) return h.rect.geometry(frameBox).style({ fill: "#FFFFFF" })
+    if (beats >= 40) return h.rect.style({ fill: "#FFFFFF" }).geometry(full)
     const white = Animation.progress(beats, 38.5, 1.5, "easeIn")
     const flash = beats >= montage.from && beats < montage.to && beat.index % 2 === 1
     const dropped = Video.since(now, drop)
-    return h.group(
-      flash ? Flashback(h, now, cut, beat.index, beat.phase * beat.frames) : Peak(h, now, cut, drop),
-      Vignette(h, 0.5),
-      h.rect
-        .geometry(frameBox)
-        .style({ fill: "#FFFFFF", opacity: Math.max(white, dropped >= 0 && dropped < 2 ? 0.9 : 0) }),
-    )
+    // A look from earlier in the trip is drawn as its own shot was: over the whole frame.
+    return h.group
+      .overlap({ fit: "expand" })
+      .children(
+        flash ? Flashback(h, now, cut, beat.index, beat.phase * beat.frames) : Peak(h, now, cut, drop),
+        Vignette(h, 0.5),
+        h.rect
+          .style({ fill: "#FFFFFF", opacity: Math.max(white, dropped >= 0 && dropped < 2 ? 0.9 : 0) })
+          .geometry(full),
+      )
   },
 })
 

@@ -1,5 +1,6 @@
 import * as Markdown from "effect/ui/html/Markdown"
 import { Schema } from "effect"
+import { packageName } from "@corte/core/internal/package-name"
 
 // The API reference `scripts/api.ts` reads from corte's TSDoc and the reference pages show: one
 // schema for the file it writes and the pages that decode it.
@@ -41,7 +42,7 @@ export const Reference = Schema.Array(Module)
 /** The file `scripts/api.ts` writes. */
 export const ReferenceJson = Schema.fromJsonString(Reference)
 
-/** A Google Fonts family, as `corte/GoogleFonts` documents its function. */
+/** A Google Fonts family, as `corte-video/GoogleFonts` documents its function. */
 export const FontFamily = Schema.Struct({
   /** The function's name: `Press_Start_2P`. */
   name: Schema.String,
@@ -64,8 +65,11 @@ export const FontCatalog = Schema.Struct({
 })
 export type FontCatalog = typeof FontCatalog.Type
 
-/** How a module's page says to import it: from `corte`, or from its own entry point. */
-export const importsOf = (name: string) => ({ named: `import { ${name} } from "corte"`, path: `"corte/${name}"` })
+/** How a module's page says to import it: from corte's package, or from its own entry point. */
+export const importsOf = (name: string) => ({
+  named: `import { ${name} } from "${packageName}"`,
+  path: `"${packageName}/${name}"`,
+})
 
 /** A module as the site lists it: in the sidebar, the prerender and its page's route. */
 export const ModuleSummary = Schema.Struct({

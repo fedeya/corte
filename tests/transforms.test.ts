@@ -2,13 +2,15 @@ import { expect, it } from "@effect/vitest"
 import { existsSync } from "node:fs"
 import { fileURLToPath } from "node:url"
 import { Effect } from "effect"
-import { Rasterizer, Scene, Skia } from "corte"
+import { Rasterizer, Scene, Skia } from "corte-video"
 import { resvg, services } from "./support.ts"
 
 const viewport = { width: 120, height: 80 }
 const white = "#FFFFFF"
-const black = Scene.Rect({ x: 0, y: 0, width: 120, height: 80, fill: "#000000" })
-const square = (size = 10, x = 0, y = 0) => Scene.Rect({ x, y, width: size, height: size, fill: white })
+const black = Scene.Rect({ at: { x: 0, y: 0 }, width: 120, height: 80, fill: "#000000" })
+const square = (size = 10, x = 0, y = 0) => Scene.Rect({ at: { x: x, y: y }, width: size, height: size, fill: white })
+/** A square that a row or a column places. */
+const cell = Scene.Rect({ width: 10, height: 10, fill: white })
 const frame = (...nodes: ReadonlyArray<Scene.Node>) =>
   Scene.Frame({ width: viewport.width, height: viewport.height, root: Scene.Group({ children: [black, ...nodes] }) })
 const transformed = (
@@ -16,7 +18,9 @@ const transformed = (
   children: ReadonlyArray<Scene.Node>,
   translate?: Scene.Translation,
 ): Scene.Node =>
-  translate === undefined ? { _tag: "Group", transform, children } : { _tag: "Group", translate, transform, children }
+  translate === undefined
+    ? { _tag: "Group", transform: { origin: { x: 0, y: 0 }, ...transform }, children }
+    : { _tag: "Group", at: translate, transform: { origin: { x: 0, y: 0 }, ...transform }, children }
 
 const difference = (a: Uint8Array, b: Uint8Array) => {
   let largest = 0
@@ -37,13 +41,13 @@ it.effect("stretches a group across and down on their own, and slants it", () =>
 
     // At 45°, each row moves right as far as it is down: row 15 of a 10-wide bar runs from 15 to 25.
     const slanted = yield* look(
-      frame(transformed({ skewX: 45 }, [Scene.Rect({ x: 0, y: 0, width: 10, height: 30, fill: white })])),
+      frame(transformed({ skewX: 45 }, [Scene.Rect({ at: { x: 0, y: 0 }, width: 10, height: 30, fill: white })])),
     )
     expect(slanted.at(20, 15)).toEqual([255, 255, 255])
     expect(slanted.at(5, 15)).toEqual([0, 0, 0])
     expect(slanted.at(28, 15)).toEqual([0, 0, 0])
     const lowered = yield* look(
-      frame(transformed({ skewY: 45 }, [Scene.Rect({ x: 0, y: 0, width: 30, height: 10, fill: white })])),
+      frame(transformed({ skewY: 45 }, [Scene.Rect({ at: { x: 0, y: 0 }, width: 30, height: 10, fill: white })])),
     )
     expect(lowered.at(15, 20)).toEqual([255, 255, 255])
     expect(lowered.at(15, 5)).toEqual([0, 0, 0])
@@ -53,7 +57,10 @@ it.effect("stretches a group across and down on their own, and slants it", () =>
 it.effect("draws a matrix as the parts it's made of, around the same origin", () =>
   Effect.gen(function* () {
     const { canvas } = yield* resvg()
-    const content = [square(20, 50, 30), Scene.Ellipse({ cx: 60, cy: 40, rx: 6, ry: 6, fill: "#FF0000" })]
+    const content = [
+      square(20, 50, 30),
+      Scene.Ellipse({ at: { x: 60, y: 40 }, anchor: "center", width: 12, height: 12, fill: "#FF0000" }),
+    ]
     // Scaled, slanted, then turned, around (60, 40).
     const parts = transformed({ scaleX: 1.5, scaleY: 0.8, skewX: 20, rotation: 30, origin: { x: 60, y: 40 } }, content)
     const radians = (angle: number) => (angle * Math.PI) / 180
@@ -79,13 +86,13 @@ it.effect("lays out a stack by its children's own boxes, their transforms moving
     const { inkColumns } = yield* look(
       frame({
         _tag: "Group",
-        stack: { direction: "row", gap: 4 },
-        translate: { x: 10, y: 0 },
+        at: { x: 10, y: 0 },
+        layout: { direction: "row", gap: 4 },
         children: [
-          transformed({ scaleX: 2 }, [square()]),
-          square(),
+          transformed({ scaleX: 2, origin: "center" }, [square()]),
+          cell,
           { _tag: "Group", translate: { x: 30, y: 0 }, children: [square()] },
-          square(),
+          cell,
         ],
       }),
     )
@@ -103,7 +110,7 @@ it.effect("stretches a layer's pixels with the transforms on it", () =>
           {
             _tag: "Group",
             layer: { resolution: 1 / 4, sampling: "pixelated" },
-            children: [Scene.Ellipse({ cx: 30, cy: 40, rx: 25, ry: 30, fill: white })],
+            children: [Scene.Ellipse({ at: { x: 30, y: 40 }, anchor: "center", width: 50, height: 60, fill: white })],
           },
         ]),
       ),
@@ -126,10 +133,10 @@ it.effect("stretches a layer's pixels with the transforms on it", () =>
 it.effect("clamps a slant short of a right angle, and refuses a transform that is both parts and a matrix", () =>
   Effect.gen(function* () {
     const root = (transform: unknown) => ({
-      version: 2,
+      version: 3,
       width: 8,
       height: 8,
-      root: { _tag: "Group", transform, children: [] },
+      root: { _tag: "Group", transform: transform, children: [] },
     })
     const steep = yield* Scene.decode(root({ skewX: 120, skewY: -95 }))
     expect(steep.root.transform).toEqual({ skewX: 89, skewY: -89 })

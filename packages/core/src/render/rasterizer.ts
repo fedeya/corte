@@ -6,10 +6,12 @@ import type * as Scope from "effect/Scope"
 import type * as Scene from "../scene.ts"
 import type { SourceError } from "../pixels.ts"
 import type { AssetError, Loaded } from "./assets.ts"
+import type { FrameLayoutError } from "./layout.ts"
 import type { MissingAsset, OutOfReachError, TextWithoutFontError } from "./svg.ts"
 
 // What drawing a frame fails with before a backend sees it, as SVG is laid out: the errors a
 // canvas's methods name, so a program can match them.
+export { FrameLayoutError } from "./layout.ts"
 export { MissingAsset, OutOfReachError, TextWithoutFontError } from "./svg.ts"
 
 /**
@@ -118,11 +120,19 @@ export class RasterError extends Schema.TaggedError<RasterError>("corte/Rasteriz
 
 /**
  * Why a frame couldn't be drawn: the backend failed, the frame names an asset that isn't there,
- * a source of pixels couldn't draw, or resvg couldn't reach a group in it.
+ * a source of pixels couldn't draw, resvg couldn't reach a group in it, or a node in it can't be
+ * laid out.
  *
  * @category errors
  */
-export type DrawError = RasterError | MissingAsset | OutOfReachError | TextWithoutFontError | AssetError | SourceError
+export type DrawError =
+  | RasterError
+  | MissingAsset
+  | OutOfReachError
+  | TextWithoutFontError
+  | FrameLayoutError
+  | AssetError
+  | SourceError
 
 /**
  * A rasterizer ready for the frames of one composition, with its assets loaded.
@@ -155,4 +165,4 @@ export class Rasterizer extends Context.Service<
     /** A canvas for frames that use these assets, for the life of the scope. */
     readonly prepare: (assets: Loaded) => Effect.Effect<Canvas, RasterError, Scope.Scope>
   }
->()("corte/Rasterizer") {}
+>()("corte-video/Rasterizer") {}

@@ -5,7 +5,7 @@ import { fileURLToPath } from "node:url"
 import { inter } from "../examples/hello-video/settings.ts"
 import { HttpClient } from "effect/http"
 import { TestClock } from "effect/testing"
-import { Assets, GoogleFonts, Rasterizer, Scene, Skia, Video } from "corte"
+import { Assets, GoogleFonts, Rasterizer, Scene, Skia, Video } from "corte-video"
 import { fonts, google, Inter, mono, resvg, services, withCache } from "./support.ts"
 import * as Metrics from "../packages/core/src/text/metrics.ts"
 
@@ -15,10 +15,10 @@ const line = (family?: string) =>
     height: 80,
     root: Scene.Group({
       children: [
-        Scene.Rect({ x: 0, y: 0, width: 320, height: 80, fill: "#000000" }),
+        Scene.Rect({ at: { x: 0, y: 0 }, width: 320, height: 80, fill: "#000000" }),
         Scene.Text({
-          x: 10,
-          y: 55,
+          at: { x: 10, y: 55 },
+          anchor: { y: "baseline" },
           fontSize: 40,
           fill: "#FFFFFF",
           ...(family === undefined ? {} : { family }),
@@ -78,7 +78,7 @@ it.effect("draws a film without text with no font offline, and names the text an
         Scene.Frame({
           width: 40,
           height: 20,
-          root: Scene.Group({ children: [Scene.Rect({ x: 0, y: 0, width: 40, height: 20, fill: "#FF0000" })] }),
+          root: Scene.Group({ children: [Scene.Rect({ at: { x: 0, y: 0 }, width: 40, height: 20, fill: "#FF0000" })] }),
         }),
       )
       expect(blank.at(20, 10)).toEqual([255, 0, 0])
@@ -98,7 +98,7 @@ it.effect("draws a film without text with no font offline, and names the text an
             height: 80,
             root: Scene.Group({
               children: [
-                Scene.Rect({ x: 0, y: 0, width: 320, height: 80, fill: "#000000" }),
+                Scene.Rect({ at: { x: 0, y: 0 }, width: 320, height: 80, fill: "#000000" }),
                 { _tag: "Group", layer: {}, children: [line().root.children[1] ?? Scene.Group({ children: [] })] },
               ],
             }),
@@ -116,12 +116,12 @@ it.effect("draws a film without text with no font offline, and names the text an
           height: 20,
           root: Scene.Group({
             children: [
-              Scene.Rect({ x: 0, y: 0, width: 40, height: 20, fill: "#FF0000" }),
+              Scene.Rect({ at: { x: 0, y: 0 }, width: 40, height: 20, fill: "#FF0000" }),
               Scene.Text({ ...hidden, text: "hidden" }),
               Scene.TextPath({ ...hidden, path: { d: "M0 10 L40 10" }, text: "hidden" }),
               // Under a mask that lets nothing through, as one faded out, it shows nothing either.
               Scene.Group({
-                mask: [Scene.Rect({ x: 0, y: 0, width: 40, height: 20, fill: "#FFFFFF", opacity: 0 })],
+                mask: [Scene.Rect({ at: { x: 0, y: 0 }, width: 40, height: 20, fill: "#FFFFFF", opacity: 0 })],
                 children: [Scene.Text({ ...hidden, opacity: 1, text: "masked" })],
               }),
               // A layer is drawn apart before the frame is, so it's passed by there too: faded out, under
@@ -626,7 +626,7 @@ it.effect.skipIf(!skiaBuild)("draws a film without text with no font on Skia too
       const frame = Scene.Frame({
         width: 40,
         height: 20,
-        root: Scene.Group({ children: [Scene.Rect({ x: 0, y: 0, width: 40, height: 20, fill: "#FF0000" })] }),
+        root: Scene.Group({ children: [Scene.Rect({ at: { x: 0, y: 0 }, width: 40, height: 20, fill: "#FF0000" })] }),
       })
       const rgba = yield* canvas.rgba(frame)
       expect([...rgba.subarray((10 * 40 + 20) * 4, (10 * 40 + 20) * 4 + 3)]).toEqual([255, 0, 0])

@@ -1,4 +1,4 @@
-import { Assets } from "corte"
+import { Assets } from "corte-video"
 
 const file = (name: string) => new URL(`./assets/fonts/${name}`, import.meta.url)
 

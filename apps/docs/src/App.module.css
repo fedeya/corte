@@ -1,4 +1,4 @@
-/* The site around every page: the top bar, with the brand and the two sections, and the footer. */
+/* The site around every page: the top bar, with the brand and the three sections, and the footer. */
 
 .site {
   min-height: 100vh;
@@ -52,6 +52,24 @@
   background: var(--fg);
   color: var(--bg);
 }
+/* On a phone the brand and the three links share 320 pixels: both draw closer. */
+@media (max-width: 420px) {
+  .brand {
+    gap: 8px;
+    font-size: 22px;
+  }
+  .brand .clacMark {
+    height: 32px;
+  }
+  .links {
+    gap: 2px;
+    font-size: 12px;
+    letter-spacing: 0.02em;
+  }
+  .links a {
+    padding: 6px 8px;
+  }
+}
 
 /* Clac, the brand: the mark in the top bar, the badge in the footer. */
 .clacMark {
@@ -72,33 +90,73 @@
   display: inline-block;
 }
 
+/* The footer: the seal and what corte is, a column of links for each part of the site, and who made
+   it, under them. On a phone the columns go two by two, then one under another. */
 .footer {
-  display: flex;
-  justify-content: space-between;
-  gap: 24px;
-  flex-wrap: wrap;
-  padding: 28px var(--gutter);
+  display: grid;
+  grid-template-columns: minmax(200px, 1fr) minmax(0, 3fr);
+  gap: 40px 56px;
+  padding: 48px var(--gutter) 28px;
   border-top: 1px solid var(--rule);
   color: var(--muted);
   font-family: var(--mono);
-  font-size: 12px;
-  letter-spacing: 0.04em;
+  font-size: 12.5px;
+  letter-spacing: 0.02em;
 }
 .footer p {
   margin: 0;
 }
+.footer a {
+  color: inherit;
+  text-decoration: none;
+}
+.footer a:hover,
+.footer a:focus-visible {
+  color: var(--fg);
+}
 .footerBrand {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+.footerBrand a {
   display: inline-flex;
   align-items: center;
   gap: 10px;
   font-family: "Limelight", serif;
+  font-size: 22px;
+  letter-spacing: 0;
+  color: var(--fg);
 }
 .footerBrand img {
   height: 64px;
   width: auto;
 }
+.footerLinks {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 32px;
+}
+.footerLinks h2 {
+  margin: 0 0 14px;
+  font-family: var(--mono);
+  font-size: 11px;
+  font-weight: 500;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  color: var(--fg);
+}
+.footerLinks ul {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 9px;
+}
 .footerAuthor {
-  align-self: center;
+  grid-column: 1 / -1;
+  padding-top: 20px;
+  border-top: 1px solid var(--rule);
 }
 .footerAuthor a {
   color: var(--fg);
@@ -108,4 +166,15 @@
 }
 .footerAuthor a:hover {
   text-decoration-color: currentColor;
+}
+
+@media (max-width: 760px) {
+  .footer {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+@media (max-width: 420px) {
+  .footerLinks {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
 }
