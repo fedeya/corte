@@ -6,25 +6,30 @@ order: 1
 
 corte turns a TypeScript file into a video. You draw each frame with Effect UI views, and you edit the film as an Effect program: shots one after another, sounds and voices placed in time. Every frame is a pure function of its moment, so any frame can be rendered on its own, in any order. [Features](/features) shows everything it does.
 
-## Install
+## Start a project
 
-corte runs on Bun and encodes with FFmpeg.
+With Bun installed, create a project and open its live preview:
 
 ```sh
-bun add corte-video effect @effect/platform-bun
-brew install ffmpeg   # or apt install ffmpeg
+bunx --package corte-video corte new my-film
+cd my-film
+bun run preview
 ```
 
-corte's package is `corte-video`: your films import from it, and its command is `corte`.
+The package is `corte-video`; its command is `corte`.
 
-`effect` and `@effect/platform-bun` are peer dependencies: your films import them, and corte uses the same copy. FFmpeg needs libx264 for MP4, and libvpx for WebM.
+`new` creates a directory, installs the dependencies and the `corte` skill for coding agents, and writes a `Film.ts` with one animated shot. The preview redraws when you save `Film.ts` or anything it imports. Run `bun run check` to type-check your changes.
 
-## A first film
+To export `film.mp4`, install FFmpeg with libx264 (`brew install ffmpeg` on macOS or `apt install ffmpeg` on Debian and Ubuntu) and run `bun run render`.
 
-Save this as `Title.ts`:
+## A title card from scratch
+
+Try writing a second film in the same project. Save this as `Title.ts`:
 
 ```ts
-import { Animation, Composition, Film, Video } from "corte-video"
+import { Animation, Composition, Film, GoogleFonts, Video } from "corte-video"
+
+const TitleFont = GoogleFonts.Inter()
 
 const Title = Video.view({
   name: "Title",
@@ -45,6 +50,7 @@ const Title = Video.view({
 export default Composition.entry(
   Film.composition({
     video: { width: 1280, height: 720, fps: 30 },
+    assets: { fonts: [TitleFont] },
     timeline: () => Film.shot(Title, { length: "3 seconds" }),
   }),
 )
@@ -56,14 +62,14 @@ Three pieces:
 - `Film.composition` makes a film from a timeline. This one has a single shot, three seconds of `Title`. If something later needs to happen during the shot, add its program before the options.
 - `Composition.entry` marks the module's default export as the film the `corte` command runs. It also checks, at compile time, that the film doesn't need a service nobody provides.
 
-The film declares no `assets`, the fonts, images, videos and sounds it uses, so its text is set in Inter, which corte downloads once into its cache. corte never reads system fonts, so a render looks the same on every machine.
+The film declares Inter in `assets.fonts`. corte downloads the font once into its cache and uses it as the default for this film.
 
 The spring overshoots 1 before it settles, and that's fine: corte clamps values like a negative radius or an opacity of 1.04 when it checks the frame.
 
 ## Preview it
 
 ```sh
-corte preview Title.ts
+bunx corte preview Title.ts
 ```
 
 This opens a page with the picture, a scrubber, the shots and the sound. It uses the same rasterizer as the export, and redraws when you save the file or anything it imports.
@@ -71,9 +77,9 @@ This opens a page with the picture, a scrubber, the shots and the sound. It uses
 ## Render it
 
 ```sh
-corte render Title.ts --output title.mp4
-corte frame Title.ts --at 45 --output frame.png
-corte strip Title.ts --frames 0,15,30,60 --output sheet.png
+bunx corte render Title.ts --output title.mp4
+bunx corte frame Title.ts --at 45 --output frame.png
+bunx corte strip Title.ts --frames 0,15,30,60 --output sheet.png
 ```
 
 - `render` writes MP4, MOV, WebM or GIF, picked by the output's extension.
@@ -86,8 +92,12 @@ Run `strip` after every change. A sheet of eight frames shows timing problems fa
 
 ## With a coding agent
 
+If you started with `new`, your project already has the `corte` skill. Add the experimental director with `bunx corte install skill -s corte-director -y`.
+
+In an existing project, run:
+
 ```sh
-corte install skill
+bunx corte install skill
 ```
 
 It asks which skills to install, whether in this project or in your home folder for every project, and for which agents, with the ones it finds on your machine already chosen. Each skill is copied once into `.agents/skills`, which most agents read, and linked from the folder of each agent that reads another one, such as `.claude/skills` for Claude Code. Flags say the same without asking: `corte install skill -a claude-code -a codex --global -y`. There are two skills:
