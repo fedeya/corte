@@ -1,15 +1,48 @@
-import { Resvg } from "@resvg/resvg-js"
 import { gunzipSync } from "node:zlib"
 import * as Base64 from "effect/encoding/Base64"
 import * as Effect from "effect/Effect"
+import * as Predicate from "effect/Predicate"
 import * as Result from "effect/Result"
+import * as Schema from "effect/Schema"
 import { imageSize } from "image-size"
+import * as Native from "./native.ts"
 
-// An SVG file, read as a picture to draw inside the frame's SVG: resvg's parser (usvg) reads it and
-// writes it back plain, its CSS applied, its shapes and text turned to paths with the film's fonts.
-// Its ids are renumbered as its own, an SVG it embeds as a picture is drawn inline, and the pictures
-// it embeds as data are kept apart, for each backend to give its own href: Skia doesn't draw a
-// picture given as data. What usvg would leave out without a word, it refuses instead.
+// An SVG file, read as a picture to draw inside the frame's SVG: usvg, in corte's Skia addon, reads
+// it and writes it back plain, its CSS applied, its shapes and text turned to paths with the film's
+// fonts. Its ids are renumbered as its own, an SVG it embeds as a picture is drawn inline, and the
+// pictures it embeds as data are kept apart, for Skia to give its own href: it doesn't draw a picture
+// given as data. What usvg would leave out without a word, it refuses instead.
+
+/** An SVG as usvg writes it back plain, its size, and the pictures it links to rather than holds. */
+const Plain = Schema.Struct({
+  svg: Schema.String,
+  width: Schema.Finite,
+  height: Schema.Finite,
+  linked: Schema.Array(Schema.String),
+})
+type Plain = typeof Plain.Type
+const decodePlain = Schema.decodeUnknownSync(Plain)
+const decodeExports = Schema.decodeUnknownEffect(Schema.Struct({ readSvg: Schema.declare(Predicate.isFunction) }))
+
+/** usvg reading an SVG with the fonts given, by path, and the family they fall back to; or why it can't. */
+type Usvg = (text: string, files?: ReadonlyArray<string>, family?: string) => Result.Result<Plain, string>
+
+const textOf = (cause: unknown) =>
+  Predicate.hasProperty(cause, "message") && Predicate.isString(cause.message) ? cause.message : String(cause)
+
+// The addon opens once a process; what fails to open it, or an addon without `readSvg`, is why.
+const usvg = Native.open("corte-skia").pipe(
+  Effect.flatMap(({ exports }) => decodeExports(exports)),
+  Effect.map(
+    ({ readSvg }): Usvg =>
+      (text, files = [], family) =>
+        Result.try({ try: () => decodePlain(Reflect.apply(readSvg, undefined, [text, files, family])), catch: textOf }),
+  ),
+  Effect.mapError((cause): Problem => ({
+    kind: "unreadable",
+    detail: `Skia, which reads SVG files, doesn't load here (${textOf(cause)}): run corte doctor`,
+  })),
+)
 
 /** A picture an SVG embeds as data, kept apart from its markup. */
 export interface Picture {
@@ -58,10 +91,11 @@ const deciding = /\s(?:id|class|display|systemLanguage|requiredFeatures|required
 const inlineDisplay = /(?:^|;)\s*(display\s*:[^;]*)/i
 
 /** How many shapes usvg writes back for an SVG, with no fonts; undefined when it can't read it. */
-const shapesIn = (text: string) =>
-  Result.try(
-    () => [...new Resvg(text, { font: { loadSystemFonts: false } }).toString().matchAll(/<path\b/g)].length,
-  ).pipe(Result.getOrUndefined)
+const shapesIn = (read: Usvg, text: string) =>
+  read(text).pipe(
+    Result.map(({ svg }) => [...svg.matchAll(/<path\b/g)].length),
+    Result.getOrUndefined,
+  )
 
 // Shapes that can stand in for text wherever it can be, a clip path included, with what draws each.
 const standIns = [
@@ -84,14 +118,15 @@ const styleSheet = /<(?:[\w.-]+:)?style\b(?:[^>"']|"[^"]*"|'[^']*')*>([\s\S]*?)<
  * attribute, by `:not()` or by `*-of-type`, every shape named, or an SVG usvg can't read: the text
  * is taken to be drawn.
  */
-const showsText = (text: string): boolean => {
+const showsText = (read: Usvg, text: string): boolean => {
   const sheets = [...text.matchAll(styleSheet)].map(([, sheet = ""]) => sheet).join("\n")
   if (/(?<![\w-])(?:text|tspan|textPath)(?![\w-])|\[|:not\(|-of-type/i.test(sheets)) return true
   const standIn = standIns.find(([name]) => !new RegExp(`(?<![\\w-])${name}(?![\\w-])`, "i").test(sheets))
   if (standIn === undefined) return true
   const [shape, drawn] = standIn
-  const without = shapesIn(text)
+  const without = shapesIn(read, text)
   const standing = shapesIn(
+    read,
     text.replaceAll(textElement, (_, prefix: string, attributes: string) => {
       const kept = [...attributes.matchAll(deciding)].map(([attribute]) => attribute).join("")
       const style = /\sstyle\s*=\s*(?:"([^"]*)"|'([^']*)')/.exec(attributes)
@@ -221,7 +256,7 @@ const withFonts = (text: string, fonts: Fonts) => {
     const listed = named.map((name) => cssFamily(name, quote))
     return `${listed.join(", ")}${priority}`
   }
-  // The `font` shorthand, which resvg doesn't read, is written out as the longhands it stands for,
+  // The `font` shorthand, which usvg doesn't read, is written out as the longhands it stands for,
   // those it doesn't say back to `normal`, so it overrides a shorthand or a font before it.
   const css = (declarations: string, quote = "'", styles = true) =>
     declarations.replaceAll(cssFamilies, (_whole: string, ...groups: Array<string | undefined>) => {
@@ -293,6 +328,41 @@ export const svgText = (bytes: Uint8Array): string | undefined => {
 
 const deepest = 4
 
+// An href that embeds an SVG as data: the attribute's name, its quote and the SVG in base64.
+const embeddedSvg = /((?:[\w.-]+:)?href\s*=\s*)(["'])data:image\/svg\+xml;base64,\s*([^"']*)\2/g
+
+const decodedSvg = (encoded: string) => {
+  const bytes = Base64.decode(encoded.replaceAll(/\s/g, ""))
+  return Result.isSuccess(bytes) ? svgText(bytes.success) : undefined
+}
+
+// The id that marks a stand-in, followed by its index.
+const standInId = "corte.embedded."
+const standInMark = /\bid="corte\.embedded\.(\d+)"/
+
+/**
+ * An SVG with each SVG it embeds as data stood in for by an empty one its size, marked with its
+ * source's index in `sources`. usvg reads an embedded SVG along with the one around it, its text
+ * set and what it doesn't draw dropped; stood in for, each that shows is read on its own from its
+ * source, as any SVG is, where usvg places its stand-in.
+ */
+const withStandIns = (read: Usvg, text: string) => {
+  const sources: Array<string> = []
+  const stood = text.replaceAll(embeddedSvg, (whole, attribute: string, quote: string, encoded: string) => {
+    const inner = decodedSvg(encoded)
+    const size = inner === undefined ? undefined : Result.getOrUndefined(read(inner))
+    // One that can't be read is left for usvg, and the checks after it, to refuse.
+    if (inner === undefined || size === undefined) return whole
+    sources.push(inner)
+    const { width, height } = size
+    const standIn =
+      `<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${height}">` +
+      `<rect id="${standInId}${sources.length - 1}" width="${width}" height="${height}"/></svg>`
+    return `${attribute}${quote}data:image/svg+xml;base64,${Base64.encode(standIn)}${quote}`
+  })
+  return { text: stood, sources }
+}
+
 const attribute = (attributes: string, name: string) => new RegExp(`(?:^|\\s)${name}="([^"]*)"`).exec(attributes)?.[1]
 
 // What draws, in a source and in what usvg wrote of it: fewer written than read means usvg left some out.
@@ -313,12 +383,13 @@ interface Found {
  */
 export const read = Effect.fnUntraced(function* (text: string, name: string, fonts: Fonts) {
   const found: Found = { pictures: [], ids: 0, missingFonts: new Set() }
-  const vector = yield* readAt(text, name, fonts, found, 0)
+  const vector = yield* readAt(yield* usvg, text, name, fonts, found, 0)
   const read: Vector = { ...vector, pictures: found.pictures, missingFonts: [...found.missingFonts] }
   return read
 })
 
 const readAt = Effect.fnUntraced(function* (
+  usvg: Usvg,
   source: string,
   name: string,
   fonts: Fonts,
@@ -326,7 +397,7 @@ const readAt = Effect.fnUntraced(function* (
   depth: number,
 ): Effect.fn.Return<Omit<Vector, "pictures" | "missingFonts">, Problem> {
   // Checked here, for an SVG embedded in another too: with no font its text would draw as nothing.
-  if (fonts.family === undefined && textIn(source) && showsText(source)) {
+  if (fonts.family === undefined && textIn(source) && showsText(usvg, source)) {
     return yield* problem("fontless", "it draws text")
   }
   const named = withFonts(source, fonts)
@@ -340,42 +411,25 @@ const readAt = Effect.fnUntraced(function* (
       "it has a <foreignObject>, HTML inside the SVG, which a film doesn't draw: draw that part as SVG, or export it as paths",
     )
   }
-  const parsed = yield* Effect.try({
-    try: () =>
-      new Resvg(text, {
-        font: {
-          loadSystemFonts: false,
-          fontFiles: [...fonts.files],
-          ...(fonts.family === undefined
-            ? {}
-            : {
-                defaultFontFamily: fonts.family,
-                serifFamily: fonts.family,
-                sansSerifFamily: fonts.family,
-                monospaceFamily: fonts.family,
-                cursiveFamily: fonts.family,
-                fantasyFamily: fonts.family,
-              }),
-        },
-      }),
-    catch: (cause): Problem => ({ kind: "unreadable", detail: `resvg can't read it (${String(cause)})` }),
-  })
+  const { text: stood, sources } = withStandIns(usvg, text)
+  const parsed = usvg(stood, fonts.files, fonts.family)
+  if (Result.isFailure(parsed)) return yield* problem("unreadable", `it can't be read as SVG (${parsed.failure})`)
+  const { svg: plain, width, height } = parsed.success
   // A picture it links to, by URL or by a path, rather than holds as data.
   const linked = [...markup.matchAll(/<(?:[\w.-]+:)?image\b[^>]*?\s(?:[\w.-]+:)?href\s*=\s*["']([^"']*)["']/g)].flatMap(
     ([, href = ""]) => (href.startsWith("data:") ? [] : [href]),
   )
-  const external = [...new Set([...linked, ...parsed.imagesToResolve()])]
+  const external = [...new Set([...linked, ...parsed.success.linked])]
   if (external.length > 0) {
     return yield* problem(
       "linked",
       `it links to ${external.map((href) => `"${href}"`).join(", ")}, which a film doesn't fetch: embed the picture in the SVG as data, or leave it out`,
     )
   }
-  const plain = parsed.toString()
-  const root = /<svg\b([^>]*)>([\s\S]*)<\/svg>\s*$/.exec(plain)
-  if (root === null) return yield* problem("unreadable", "resvg wrote it back without a root <svg>")
+  // Empty, its root is written closed on itself: `<svg .../>`.
+  const root = /<svg\b([^>]*?)(?:\/>|>([\s\S]*)<\/svg>)\s*$/.exec(plain)
+  if (root === null) return yield* problem("unreadable", "it was written back without a root <svg>")
   const [, attributes = "", inside = ""] = root
-  const { width, height } = parsed
   if (!(width > 0 && height > 0)) {
     return yield* problem("sizeless", "it has no size: give its root a width and a height, or a viewBox")
   }
@@ -385,14 +439,14 @@ const readAt = Effect.fnUntraced(function* (
     ...markup.matchAll(/<(?:[\w.-]+:)?image\b[^>]*?\s(?:[\w.-]+:)?href\s*=\s*(?:"(data:[^"]*)"|'(data:[^']*)')/g),
   ].map(([, double, single]) => (double ?? single ?? "").replaceAll('"', "&quot;"))
   for (const href of new Set(embedded)) {
-    const alone = Result.try(() =>
-      new Resvg(
-        `<svg xmlns="http://www.w3.org/2000/svg" width="1" height="1"><image width="1" height="1" href="${href}"/></svg>`,
-        { font: { loadSystemFonts: false } },
-      ).toString(),
+    const alone = usvg(
+      `<svg xmlns="http://www.w3.org/2000/svg" width="1" height="1"><image width="1" height="1" href="${href}"/></svg>`,
     )
-    if (Result.isFailure(alone) || !/<image\b/.test(alone.success)) {
-      return yield* problem("unreadable", "it embeds a picture resvg can't decode: embed it again as a PNG or a JPEG")
+    if (Result.isFailure(alone) || !/<image\b/.test(alone.success.svg)) {
+      return yield* problem(
+        "unreadable",
+        "it embeds a picture that can't be decoded: embed it again as a PNG or a JPEG",
+      )
     }
   }
   // A source that draws something, of which usvg wrote nothing, had what it doesn't draw.
@@ -400,7 +454,7 @@ const readAt = Effect.fnUntraced(function* (
     count(inside, drawn) === 0 &&
     count(markup.replaceAll(/<(?:[\w.-]+:)?defs\b[\s\S]*?<\/(?:[\w.-]+:)?defs>/g, ""), drawn) > 0
   ) {
-    return yield* problem("dropped", "resvg draws nothing of it: check it draws in a browser, or export it again")
+    return yield* problem("dropped", "nothing of it draws: check it draws in a browser, or export it again")
   }
 
   // Pictures it embeds: an SVG drawn inline, any other kept apart under a placeholder.
@@ -421,9 +475,11 @@ const readAt = Effect.fnUntraced(function* (
     const rest = imageAttributes.replace(/\s*(?:xlink:)?href="[^"]*"/, "")
     if (type === "image/svg+xml") {
       if (depth >= deepest) return yield* problem("unsupported", `it embeds SVGs in SVGs more than ${deepest} deep`)
-      const inner = svgText(bytes.success)
-      if (inner === undefined) return yield* problem("unreadable", "it embeds an SVG picture that isn't SVG")
-      const nested = yield* readAt(inner, name, fonts, found, depth + 1)
+      const written = svgText(bytes.success)
+      if (written === undefined) return yield* problem("unreadable", "it embeds an SVG picture that isn't SVG")
+      const mark = standInMark.exec(written)?.[1]
+      const inner = (mark === undefined ? undefined : sources[Number(mark)]) ?? written
+      const nested = yield* readAt(usvg, inner, name, fonts, found, depth + 1)
       const transform = attribute(rest, "transform")
       const placed = rest.replace(/\s*transform="[^"]*"/, "")
       const inline = `<svg${placed} viewBox="0 0 ${nested.width} ${nested.height}">${nested.content}</svg>`
@@ -455,7 +511,7 @@ const readAt = Effect.fnUntraced(function* (
     .replaceAll(/\bid="([^"]+)"/g, (_, id: string) => `id="${renamed(id)}"`)
     .replaceAll(/url\(#([^)]+)\)/g, (_, id: string) => `url(#${renamed(id)})`)
     .replaceAll(/href="#([^"]+)"/g, (_, id: string) => `href="#${renamed(id)}"`)
-  // Its viewBox fits in its size as the file says, as resvg draws the file itself.
+  // Its viewBox fits in its size as the file says, as the file draws on its own.
   const viewBox = attribute(attributes, "viewBox") ?? `0 0 ${width} ${height}`
   const aspect = attribute(attributes, "preserveAspectRatio")
   const fitted =

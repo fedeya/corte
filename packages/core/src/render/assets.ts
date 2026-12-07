@@ -165,9 +165,9 @@ export class NotAnImageError extends Schema.TaggedError<NotAnImageError>("corte/
 }
 
 /**
- * A declared SVG a film can't draw. `kind` says what kind of problem: resvg can't read it or a
+ * A declared SVG a film can't draw. `kind` says what kind of problem: usvg can't read it or a
  * picture in it (`unreadable`), it links to a picture outside it, which a film doesn't fetch
- * (`linked`), it has what a film doesn't draw, such as a `<foreignObject>` (`unsupported`), resvg
+ * (`linked`), it has what a film doesn't draw, such as a `<foreignObject>` (`unsupported`), usvg
  * would draw nothing of what it has (`dropped`), or it has no size (`sizeless`). `detail` says what
  * it is and what to change.
  *
@@ -1358,7 +1358,7 @@ const loadAll = Effect.fn("Assets.load")(function* <R, E>(
       const fallback = measured.defaultFamily
       const { width, height, content, pictures, missingFonts } = yield* Vector.read(text, id, {
         files: files.map(({ path }) => path),
-        // resvg finds faces by the family their files name, not by the composition's keys.
+        // usvg finds faces by the family their files name, not by the composition's keys.
         family: fallback === undefined ? undefined : (measured.families[fallback]?.face.family ?? fallback),
         keys: new Map(Object.entries(measured.families).map(([key, { face }]) => [key, face.family])),
       }).pipe(

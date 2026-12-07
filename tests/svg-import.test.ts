@@ -58,9 +58,10 @@ describe("SVG images", () => {
       }
       // Drawn inline, its ids its own: no picture of it, and nothing it says runs.
       const { svg } = yield* look(logoFrame(120))
-      // Its viewBox, -40 -20 480 240, fitted in its 240 by 120, then that in its box of 120 by 60.
+      // Its viewBox, -40 -20 480 240, fitted in its 240 by 120 (usvg writes it as the content's
+      // transform), then that in its box of 120 by 60.
       expect(svg).toContain('<svg x="0" y="0" width="120" height="60" viewBox="0 0 240 120">')
-      expect(svg).toContain('viewBox="-40 -20 480 240"')
+      expect(svg).toContain('transform="matrix(0.5 0 0 0.5 20 10)"')
       expect(svg).toContain('id="svg.Logo.1"')
       expect(svg).not.toContain("data:image/svg+xml")
     }).pipe(Effect.provide(services)),
@@ -503,6 +504,42 @@ describe("SVG images", () => {
     }).pipe(Effect.scoped, Effect.provide(services)),
   )
 
+  it.effect("sets the text of an SVG another embeds in the font its key names, and names those missing", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem
+      const path = yield* Path.Path
+      const directory = yield* fs.makeTempDirectoryScoped()
+      const words = (family: string) =>
+        `<svg xmlns="http://www.w3.org/2000/svg" width="320" height="60"><text x="10" y="50" font-size="40" font-family="${family}">iiiiiiii</text></svg>`
+      const embedding = (inner: string) =>
+        `<svg xmlns="http://www.w3.org/2000/svg" width="320" height="60"><image width="320" height="60" href="data:image/svg+xml;base64,${Buffer.from(inner).toString("base64")}"/></svg>`
+      const files = {
+        Alone: words("Heading"),
+        Embedded: embedding(words("Heading")),
+        Lost: embedding(words("Nowhere")),
+      }
+      const images = []
+      for (const [name, svg] of Object.entries(files)) {
+        const file = path.join(directory, `${name}.svg`)
+        yield* fs.writeFileString(file, svg)
+        images.push(Assets.image(name, file))
+      }
+      const loaded = yield* Assets.load(
+        { fonts: [Assets.font("Body", inter), Assets.font("Heading", mono.path)], images },
+        { fps: 30, width: 320 },
+      )
+      const drawing = (name: string) => {
+        const image = loaded.images.get(Scene.AssetId.make(name))
+        return image?.type === "image/svg+xml" ? image.drawing : undefined
+      }
+      const shapes = (name: string) => [...(drawing(name)?.content ?? "").matchAll(/\sd="([^"]*)"/g)].map(([, d]) => d)
+      // Set in Heading's face, as the same text in a file of its own, not in Body's, the default.
+      expect(shapes("Embedded")).toEqual(shapes("Alone"))
+      expect(shapes("Embedded").length).toBeGreaterThan(0)
+      expect(drawing("Lost")?.missingFonts).toEqual(["Nowhere"])
+    }).pipe(Effect.scoped, Effect.provide(services)),
+  )
+
   it.effect("draws an SVG whose pictures resvg leaves out unseen, and refuses one it can't decode", () =>
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem
@@ -602,14 +639,22 @@ describe("SVG images", () => {
         `The SVG "Linked" can't be drawn: it links to "https://example.com/a.png", which a film doesn't fetch: embed the picture in the SVG as data, or leave it out: <file>`,
       )
       expect(yield* refused("Broken", `<svg xmlns="http://www.w3.org/2000/svg"><g></svg>`)).toContain(
-        `The SVG "Broken" can't be drawn: resvg can't read it`,
+        `The SVG "Broken" can't be drawn: it can't be read as SVG`,
       )
       expect(yield* refused("Text", "not a picture")).toBe(`Image "Text" must be a PNG, JPEG, WebP, GIF or SVG: <file>`)
-      // What resvg would leave out without a word: HTML inside, a picture it can't decode.
+      // What usvg would leave out without a word: HTML inside, a picture it can't decode.
       expect(
         yield* refused(
           "Html",
           `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 10 10"><foreignObject width="10" height="10"><div>hi</div></foreignObject></svg>`,
+        ),
+      ).toContain(`it has a <foreignObject>, HTML inside the SVG, which a film doesn't draw`)
+      // In an SVG it embeds too, beside a shape that draws.
+      const html = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 10 10"><rect width="5" height="5"/><foreignObject width="10" height="10"><div>hi</div></foreignObject></svg>`
+      expect(
+        yield* refused(
+          "EmbeddedHtml",
+          `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 10 10"><image width="10" height="10" href="data:image/svg+xml;base64,${Buffer.from(html).toString("base64")}"/></svg>`,
         ),
       ).toContain(`it has a <foreignObject>, HTML inside the SVG, which a film doesn't draw`)
       expect(

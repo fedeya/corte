@@ -132,7 +132,12 @@ export default defineConfig({
       // The native addons' methods can only be checked to be functions, so they're called untyped, and
       // what each returns is unknown until it's decoded with Schema, right there. A typed signature would
       // be a guard claiming more than it checks.
-      files: ["packages/core/src/internal/gpu.ts", "packages/core/src/internal/yuv.ts", "packages/skia/src/index.ts"],
+      files: [
+        "packages/core/src/internal/gpu.ts",
+        "packages/core/src/internal/vector.ts",
+        "packages/core/src/internal/yuv.ts",
+        "packages/skia/src/index.ts",
+      ],
       rules: { "quality/no-reflect-apply": "off", "quality/no-unknown-returns": "off" },
     },
     {
