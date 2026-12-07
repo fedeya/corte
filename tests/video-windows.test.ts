@@ -2,7 +2,7 @@ import { describe, expect, it } from "@effect/vitest"
 import { Effect, FileSystem, Path, Stream } from "effect"
 import { ChildProcess, ChildProcessSpawner } from "effect/process"
 import { inter } from "../examples/hello-video/settings.ts"
-import { Assets } from "corte"
+import { Assets } from "corte-video"
 import { services } from "./support.ts"
 
 // A clip's frames are decoded a window at a time around the one drawn, never the whole file, with

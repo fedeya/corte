@@ -1,4 +1,4 @@
-import type * as Duration from "effect/Duration"
+import type { Time } from "./internal/level.ts"
 import * as Mix from "./mix.ts"
 
 // A catalog of what a sound or a line goes through, as `Foley` is of sound effects: a voice on the
@@ -24,7 +24,8 @@ export interface Speaker {
  * @category models
  */
 export interface Acoustics {
-  readonly tail?: Duration.Input | undefined
+  /** How long its space rings, in words, as `"2 seconds"`. */
+  readonly tail?: Time | undefined
   readonly wet?: number | undefined
 }
 
@@ -33,7 +34,7 @@ export interface Acoustics {
  *
  * ```ts
  * import { Effect } from "effect"
- * import { Futz, Speech } from "corte"
+ * import { Futz, Speech } from "corte-video"
  *
  * class Caller extends Speech.Voice<Caller>()("film/Caller") {}
  *
@@ -67,7 +68,7 @@ export const radio = ({ grit = 0.2 }: Speaker = {}): ReadonlyArray<Mix.Filter> =
  *
  * ```ts
  * import { Effect } from "effect"
- * import { Futz, Speech } from "corte"
+ * import { Futz, Speech } from "corte-video"
  *
  * class Arcade extends Speech.Voice<Arcade>()("film/Arcade") {}
  *
@@ -173,7 +174,7 @@ export const underwater = (): ReadonlyArray<Mix.Filter> => [
  *
  * ```ts
  * import { Effect } from "effect"
- * import { Futz, Speech } from "corte"
+ * import { Futz, Speech } from "corte-video"
  *
  * class Troll extends Speech.Voice<Troll>()("film/Troll") {}
  *

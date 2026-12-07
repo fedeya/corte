@@ -1,6 +1,7 @@
 import * as Schema from "effect/Schema"
 import * as Argument from "effect/cli/Argument"
 import * as Flag from "effect/cli/Flag"
+import * as Movie from "@corte/core/Movie"
 import * as Still from "@corte/core/internal/still"
 import * as Position from "./reading/position.ts"
 
@@ -48,8 +49,18 @@ export const quality = Flag.Int("quality").pipe(
   Flag.optional,
 )
 export const backend = Flag.Literals("backend", ["resvg", "skia-cpu"]).pipe(
-  Flag.withDescription("Rasterizer: resvg everywhere, or skia-cpu (macOS ARM64), which decodes images once"),
-  Flag.withDefault("resvg"),
+  Flag.withDescription(
+    "Rasterizer: skia-cpu, several times faster, or resvg, which draws everywhere (default: skia-cpu where it's installed, else resvg)",
+  ),
+  Flag.optional,
+)
+
+export const loudness = Flag.Finite("loudness").pipe(
+  Flag.withSchema(Movie.Loudness),
+  Flag.withDescription(
+    "Deliver the sound at this integrated loudness, in LUFS: -14 as video platforms play it, -16 for podcasts, -23 for broadcast; without it, as mixed",
+  ),
+  Flag.optional,
 )
 
 export const range = Flag.String("range").pipe(

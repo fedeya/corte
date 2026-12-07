@@ -55,7 +55,7 @@ export type ViewReads = {
  * `reads: { time: Video.Time }`, as `h.reads.time`. Read it once, as `now`.
  *
  * ```ts
- * import { Animation, Video } from "corte"
+ * import { Animation, Video } from "corte-video"
  * import { Schema } from "effect"
  *
  * const Title = Video.view({
@@ -65,8 +65,8 @@ export type ViewReads = {
  *   view: (h, { text }) => {
  *     const now = h.reads.time
  *     return h.label
- *       .geometry({ x: 960, y: 540 })
- *       .style({ fontSize: 96, fill: "#FFFFFF", anchor: "middle", opacity: Animation.progress(now.frame, 0, 20) })
+ *       .geometry({ align: "center" })
+ *       .style({ fontSize: 96, fill: "#FFFFFF", opacity: Animation.progress(now.frame, 0, 20) })
  *       .children(text)
  *   },
  * })
@@ -115,7 +115,7 @@ export const view = <
 /**
  * Width of `text` at `fontSize`, in `font` or the default face, in pixels, from the fonts a view
  * reads: `Video.textWidth(h.reads.fonts, text, 96, Bold)`. Kerning isn't applied. Reach for it only
- * where boxes, badges, wrapping and stacks don't already lay the text out. A face the composition
+ * where boxes, badges, wrapping, rows, columns and grids don't already lay the text out. A face the composition
  * doesn't declare measures 0.
  *
  * @category measuring

@@ -2,7 +2,7 @@ import { expect, it } from "@effect/vitest"
 import { Duration, Effect, FileSystem, Path, Schema, Stream } from "effect"
 import { ChildProcess, ChildProcessSpawner } from "effect/process"
 import { assets } from "../examples/hello-video/settings.ts"
-import { Composition, Film, Futz, Mix, Moment, Movie, Resvg, Sound, Video } from "corte"
+import { Composition, Film, Futz, Mix, Moment, Movie, Resvg, Sound, Video } from "corte-video"
 import { services } from "./support.ts"
 
 const format = { width: 64, height: 32, fps: 25 }
@@ -153,7 +153,10 @@ it.live(
       expect(rms(1, 0.45, 0.9)).toBeCloseTo((0.625 * 0.75) / Math.SQRT2, 2)
       expect(rms(0, 0.5, 0.9)).toBeLessThan(unducked * 0.8)
       expect(rms(1, 1, 1.1)).toBeLessThan(0.005)
-      expect(rms(0, 1.15, 1.35)).toBeCloseTo(unducked, 2)
+      // After the line the music comes back over the duck's release, most of the way in a fifth of a
+      // second, all of the way in a little more.
+      expect(rms(0, 1.15, 1.35)).toBeGreaterThan(unducked * 0.75)
+      expect(rms(0, 1.15, 1.35)).toBeLessThan(unducked * 1.01)
       expect(rms(0, 1.45, 1.75)).toBeLessThan(0.005)
       expect(rms(1, 1.45, 1.75)).toBeLessThan(0.005)
     }).pipe(Effect.provide(services)),

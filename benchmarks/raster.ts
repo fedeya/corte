@@ -3,8 +3,8 @@ import { Console, Duration, Effect, Equal, FileSystem, Path, Schema, Stdio, Stre
 import { FetchHttpClient } from "effect/http"
 import { ChildProcess, ChildProcessSpawner } from "effect/process"
 import { renderAsync } from "@resvg/resvg-js"
-import { Composition, Resvg } from "corte"
-import { Viewport } from "corte/Scene"
+import { Composition, Resvg } from "corte-video"
+import { Viewport } from "corte-video/Scene"
 
 const NonNegativeInt = Schema.Int.check(Schema.isGreaterThanOrEqualTo(0))
 const Manifest = Schema.Struct({

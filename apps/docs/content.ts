@@ -8,6 +8,9 @@ import shellscript from "shiki/langs/shellscript.mjs"
 import typescript from "shiki/langs/typescript.mjs"
 import type { Plugin } from "vite"
 import { type Highlights, highlightKey, languageOf, type TokenKind, tokenKinds } from "./src/highlights.ts"
+import { films as agentFilms, changes, printouts } from "./src/agents.ts"
+import { unmarked } from "./src/printout.ts"
+import { hero, install, tabs } from "./src/features.ts"
 import { GuideFrontmatter, GuideIslands } from "./src/markdown.ts"
 import { type FontCatalog, FontFamily, importsOf, Module, plainText, ReferenceJson } from "./src/reference.ts"
 import { snippets } from "./src/snippets.ts"
@@ -21,7 +24,11 @@ import { snippets } from "./src/snippets.ts"
 // - `virtual:corte-docs/reference`: each module's slug, name, group and count, and a loader per slug;
 // - `virtual:corte-docs/reference/<slug>`: a module, as `scripts/api.ts` wrote it, and its tokens;
 //   GoogleFonts' families as a table (`FontCatalog`), not as an entry each;
-// - `virtual:corte-docs/snippets`: the tokens of `src/snippets.ts`.
+// - `virtual:corte-docs/snippets`: the tokens of `src/snippets.ts`;
+// - `virtual:corte-docs/features`: the code the Features page shows (`src/features.ts`) and the For
+//   agents page (`src/agents.ts`): of the film the Features page opens on and of each tab's, by its
+//   file's name, and of each the For agents page shows, by its path under `features/`, the lines
+//   between `// #region show` and `// #endregion`, read from `features/`, and the tokens of all of it.
 
 /** Shiki tokenized some code into lines that don't spell it. */
 export class HighlightError extends Data.TaggedError("HighlightError")<{
@@ -47,6 +54,35 @@ interface Options {
   readonly content: string
   /** The API reference `scripts/api.ts` writes, from the project's root. */
   readonly reference: string
+  /** The Features and For agents pages' films, from the project's root: Hello.ts, `examples/` and `agents/`. */
+  readonly features: string
+}
+
+/** A film the Features page shows has no `// #region show` … `// #endregion` to show. */
+export class RegionError extends Data.TaggedError("RegionError")<{ readonly file: string }> {
+  override get message() {
+    return `${this.file} has no lines between "// #region show" and "// #endregion" for its page to show`
+  }
+}
+
+/** A piece the For agents page marks that isn't whole on any line of what it marks, so it would mark nothing. */
+export class MarkError extends Data.TaggedError("MarkError")<{ readonly where: string; readonly mark: string }> {
+  override get message() {
+    return `${this.where} has no line holding ${JSON.stringify(this.mark)}, which src/agents.ts marks in it`
+  }
+}
+
+/** The lines of a film between its `// #region show` and `// #endregion`, without their common indent. */
+export const shownOf = (file: string, code: string) => {
+  const lines = code.split("\n")
+  const from = lines.findIndex((line) => line.trim() === "// #region show")
+  const to = lines.findIndex((line, index) => index > from && line.trim() === "// #endregion")
+  if (from === -1 || to === -1 || to === from + 1) return Effect.fail(new RegionError({ file }))
+  const shown = lines.slice(from + 1, to)
+  const indent = Math.min(
+    ...shown.filter((line) => line.trim() !== "").map((line) => line.length - line.trimStart().length),
+  )
+  return Effect.succeed(shown.map((line) => line.slice(indent)).join("\n"))
 }
 
 const prefix = "virtual:corte-docs/"
@@ -283,6 +319,43 @@ export const content = (options: Options): Plugin => {
     const reference = path.resolve(root, options.reference)
     const name = id.slice(prefix.length)
     if (name === "snippets") return exportDefault(yield* highlight(snippets))
+    if (name === "features") {
+      const fs = yield* FileSystem.FileSystem
+      const folder = path.resolve(root, options.features)
+      const files = [
+        { name: hero.file, file: path.join(folder, hero.file) },
+        ...tabs.map((tab) => ({ name: tab.file, file: path.join(folder, "examples", tab.file) })),
+        // The For agents page's, by their path under features/.
+        ...agentFilms.map((film) => ({ name: film.path, file: path.join(folder, film.path) })),
+      ]
+      const sources = yield* Effect.forEach(files, ({ name, file }) =>
+        Effect.flatMap(fs.readFileString(file), (code) => {
+          watch(file)
+          return Effect.map(shownOf(file, code), (shown) => [name, shown] as const)
+        }),
+      )
+      // What the For agents page marks, each in the film or the output it marks.
+      const shown = new Map(sources)
+      const marked = [
+        ...agentFilms.map((film) => ({ where: film.path, text: shown.get(film.path) ?? "", marks: film.marks })),
+        ...printouts.map(({ terminal, marks }) => ({
+          where: terminal.text.split("\n")[0] ?? "",
+          text: terminal.text,
+          marks,
+        })),
+      ]
+      for (const { where, text, marks } of marked) {
+        const [mark] = unmarked(text, marks)
+        if (mark !== undefined) return yield* new MarkError({ where, mark })
+      }
+      const highlights = yield* highlight([
+        ...sources.map(([, code]) => ({ code, language: "ts" })),
+        { code: install, language: "sh" },
+        // The lines the For agents page shows changed, before and after.
+        ...changes.map((code) => ({ code, language: "ts" })),
+      ])
+      return exportDefault({ sources: Object.fromEntries(sources), highlights })
+    }
     if (name === "guides" || name.startsWith("guide/")) {
       const guides = yield* readGuides(content)
       for (const guide of guides) watch(guide.file)

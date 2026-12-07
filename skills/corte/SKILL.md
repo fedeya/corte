@@ -1,6 +1,6 @@
 ---
 name: corte
-description: Writes, checks and renders videos in TypeScript with corte (Effect UI views drawn frame by frame, a timeline in film time, FFmpeg encoding). Use whenever the user wants a video, animation, motion graphic, explainer, launch or product video, ad, social clip, title card, music video, data story or any rendered MP4 made with corte, or asks to change, fix, check, speed up or render a corte film (Video.view, Film.composition, corte preview, corte render), even if they don't name corte. Covers starting a project from the film template, the API, design and motion that don't look generated, sound, voices, music, captions and 3D, and checking the result without watching or hearing it, in frames, contact sheets, motion paths, snapshots, loudness and a rhythm report. To develop an idea into a film first (pitches, a look chosen from style frames, the person's taste), pair it with the corte-director skill.
+description: Writes, checks and renders videos in TypeScript with corte (Effect UI views drawn frame by frame, a timeline in film time, FFmpeg encoding). Use whenever the user wants a video, animation, motion graphic, explainer, launch or product video, ad, social clip, title card, music video, data story or any rendered MP4 made with corte, or asks to change, fix, check, speed up or render a corte film (Video.view, Film.composition, corte preview, corte render), even if they don't name corte. Covers starting a project from the film template, the API, design and motion that don't look generated, sound, voices, music, captions and 3D, and checking the result without watching or hearing it, in frames, contact sheets, motion paths, snapshots, loudness and a rhythm report. To develop an idea into a film first (competing pilots screened side by side, story reels, critique, the person's taste), pair it with the corte-director skill.
 license: MIT
 compatibility: Requires Bun, FFmpeg and the corte package. 3D (Space) draws on macOS, Linux (Vulkan) and Windows. Spoken lines need `corte install speech`.
 metadata:
@@ -42,7 +42,8 @@ Don't open the template and start animating. First:
 
 A film with a story, a trip or a world, anything over 45 seconds, or an idea the user wants
 developed rather than built, is planned with the **corte-director** skill when it is installed:
-it pitches, writes, picks a look with the user and hands this skill a script to build.
+its directors prove competing films in short pilots built with this skill, the user chooses one in
+a screening room, and it grows into the film in story reels and cuts this skill builds.
 
 ### Defaults that make a film look generated
 
@@ -89,7 +90,7 @@ closest.
    Its shots are placeholders tagged in magenta that show the mechanics (marks, the beat, a
    callback), not a look: none of them survive into the film. `references/project.md` says what
    each file holds.
-3. **Dependencies**, once per project: `bun add corte@npm:corte-video effect @effect/platform-bun` and
+3. **Dependencies**, once per project: `bun add corte-video effect @effect/platform-bun` and
    `bun add -d typescript @types/node`. The template's narrator is cast with a speech model:
    `bunx corte install speech kokoro` and `bun add onnxruntime-node phonemizer` (Bun blocks
    onnxruntime-node's postinstall, which corte doesn't need).
@@ -108,7 +109,7 @@ After every edit:
    and line where it plays, at its real length, and warnings. Check structure and pacing here
    before looking at pixels.
 3. `bunx corte check Film.ts --safe-area 0.05` (`0.15,0.18,0.35,0.11` at 9:16): every font,
-   image, video or source a frame draws that the assets don't declare, which a render would stop
+   image, video, source or filter a frame draws that the assets don't declare, which a render would stop
    at, text that doesn't fit its box or holds still past the frame, the safe area or its texture's
    edge, characters its font lacks. Fix what it names and run it again until it's clean.
 4. `bunx corte strip Film.ts --scene <shot> --frames <key poses> --output out/<shot>.png`, with
@@ -128,13 +129,13 @@ build on it.
 | `timeline` | List shots, transitions, sounds and lines with their frames, and warnings |
 | `check [--safe-area]` | Find, without drawing, what a render would stop at and what doesn't fit |
 | `strip --frames … \| --samples n` | A labeled contact sheet of up to 24 frames: the fastest review of motion |
-| `frame --at … [--focus View]` | One frame as PNG, or cropped round a view and scaled up, for joints, gaps and edges |
+| `frame --at … [--focus View] [--measure]` | One frame as PNG, or cropped round a view and scaled up, for joints, gaps and edges; `--measure` says what it takes to build and draw alone, and its parts |
 | `motion --view Ball [--output paths.png]` | Where views move over a run of frames: paths, speeds, entrances, exits and jumps |
 | `inspect --at … --json` | One frame's scene as the renderer sees it: boxes, font sizes, what's off frame |
 | `snapshot save \| check \| forget` | Approve frames, then find what a revision changed, pixel by pixel |
 | `listen` | The mix's loudness and true peak, how far each line stands over the music, the words heard |
 | `preview` | A live page that redraws on save, for the user to watch and hear |
-| `render --output film.mp4 [--scene] [--processes n]` | Encode MP4, MOV or WebM (alpha), or GIF |
+| `render --output film.mp4 [--scene] [--processes n] [--incremental]` | Encode MP4, MOV or WebM (alpha), or GIF; `--incremental` draws and encodes a revision's changed frames only |
 | `captions --output film.srt` | Subtitles as SRT or VTT |
 | `install speech \| hearing \| skill` | Voices, the ears behind `listen`, or the skills, in this project |
 | `generate image "<prompt>"` | A picture from a generator on this machine (`references/tools.md`) |
@@ -216,8 +217,9 @@ line clear over the music, does the hit at 0:12 land, is anything too loud?
   makes are a few lines of `Sound.synth` (`references/sound.md`).
 - Music changes where the story changes and steps under the voices; a synthesized score starts
   from a motif and a tempo map shared with the picture (`references/score.md`).
-- corte's mix lands near −20 LUFS; `scripts/loudness.sh` brings a render to −14 LUFS with a true
-  peak under −1.5 dBTP, without touching the picture.
+- corte's mix lands near −20 LUFS; `--loudness -14` on `corte render` delivers it at −14 LUFS, as
+  platforms play it, turned before the limiter so the true peak stays under −1.5 dBTP, and the same
+  flag on `corte listen` measures what that delivers.
 
 ## Finish
 
@@ -226,11 +228,15 @@ line clear over the music, does the hit at 0:12 land, is anything too loud?
    time, the part stills can't show), and the checklists. Notes are P0 (broken, wrong, illegible),
    P1 (weak) or P2 (polish), each with its frame; fix every P0 and P1. Nothing from "Defaults that
    make a film look generated" is left on any sheet.
-2. **Render** to a new file name: `bunx corte render Film.ts --output out/film.mp4`; a heavy film
-   renders faster with `--processes 4` or the template's `render.sh`.
+2. **Render** to a new file name at the loudness it's delivered at:
+   `bunx corte render Film.ts --output out/film.mp4 --loudness -14`; a heavy film renders faster
+   with `--processes 4` or the template's `render.sh`, and a revision of a film rendered before
+   with `--incremental` (`references/project.md`, Rendering a revision). When it's slow, its `--json`
+   names the slow shot and frames, what they're made of, and in `findings` what to try, each with
+   the command (`references/review.md`, Where a render's time went).
 3. **Verify the file**: duration, codec, sound present, the first frame (it is the thumbnail):
    `ffprobe -v error -show_entries format=duration:stream=codec_name,width,height -of compact out/film.mp4`.
-4. **Deliver**: `scripts/loudness.sh` to −14 LUFS, captions with `corte captions` (burned in for
+4. **Deliver**: captions with `corte captions` (burned in for
    feeds that autoplay muted), the platforms' variants (`references/design.md`), and every file
    the film didn't make in `assets/CREDITS.md`. Give the user the path and the command to watch it.
 
@@ -255,4 +261,4 @@ render does.
 | `references/review.md` | Which frames to look at, the rhythm report, the checklists, verifying sound and the file |
 | `templates/film/` | A four-shot film from its timeline: tempo map, scripts that return marks, a motif-first score, animatic and render scripts |
 | `scripts/rhythm.py` | A rendered film's rhythm: motion, cuts, loudness, beats and intensity over time, and flags |
-| `scripts/loudness.sh` | Measures a film's loudness, and normalizes it to −14 LUFS without touching the picture |
+| `scripts/loudness.sh` | Measures a file's loudness, and normalizes one corte didn't make to −14 LUFS without touching the picture |

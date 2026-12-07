@@ -4,7 +4,7 @@ import { Atom } from "effect/reactivity"
 import { Component, UiAtom, UiSchema } from "effect/ui"
 import { Duration, Effect, Option, Schema } from "effect"
 import { assets } from "../examples/hello-video/settings.ts"
-import { Assets, Captions, Composition, Cut, Film, Moment, Replay, Scene, Speech, Video, VideoUI } from "corte"
+import { Assets, Captions, Composition, Cut, Film, Moment, Replay, Scene, Speech, Video, VideoUI } from "corte-video"
 import { services } from "./support.ts"
 
 const viewport = { width: 40, height: 24 }
@@ -13,7 +13,10 @@ const texts = (node: Scene.Node): ReadonlyArray<string> =>
   node._tag === "Group" ? node.children.flatMap(texts) : node._tag === "Text" ? [node.text] : []
 
 const Line = (h: Video.H, text: string) =>
-  h.label.geometry({ x: 0, y: 10 }).style({ fontSize: 8, fill: "#FFFFFF" }).children(text)
+  h.label
+    .geometry({ at: { x: 0, y: 10 }, anchor: { y: "baseline" } })
+    .style({ fontSize: 8, fill: "#FFFFFF" })
+    .children(text)
 
 // A component that reads the moment, and takes no frame.
 const Clock = Video.view({
@@ -429,7 +432,7 @@ it.effect("draws each shot of a film alone as the film draws it, on every frame 
           const now = h.reads.time
           const on = Option.match(Cut.at(h.reads.cut, now.at), { onNone: () => "none", onSome: ({ view }) => view })
           return h.group
-            .translateBy({ x: now.frame, y: 0 })
+            .geometry({ at: { x: now.frame, y: 0 } })
             .children(Line(h, `${name} ${now.frame}/${now.durationInFrames} ${now.at.flicks} on ${on}`))
         },
       })

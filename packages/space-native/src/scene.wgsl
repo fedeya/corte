@@ -22,6 +22,10 @@ struct Light {
 
 @group(1) @binding(0) var albedo_map: texture_2d<f32>;
 @group(1) @binding(1) var albedo_sampler: sampler;
+@group(2) @binding(0) var finish_map: texture_2d<f32>;
+@group(2) @binding(1) var finish_sampler: sampler;
+@group(3) @binding(0) var normal_map: texture_2d<f32>;
+@group(3) @binding(1) var normal_sampler: sampler;
 
 struct Lit {
   @builtin(position) clip: vec4<f32>,
@@ -33,6 +37,14 @@ struct Lit {
   @location(5) material: vec4<f32>,
   @location(6) shiny: f32,
   @location(7) unlit: f32,
+  // How much clear coat, and its roughness.
+  @location(8) coat: vec2<f32>,
+  // Which of roughness (1) and metalness (2) its mesh's finish scales.
+  @location(9) finish: f32,
+  // The way its texture's `u` grows in the world, w the side its `v` goes.
+  @location(10) tangent: vec4<f32>,
+  // How much its normal map tilts its normals: 0 without one.
+  @location(11) relief: f32,
 }
 
 @vertex
@@ -48,6 +60,10 @@ fn vs_scene(vertex: Vertex, instance: Instance) -> Lit {
   out.material = instance.material;
   out.shiny = instance.extra.z;
   out.unlit = instance.extra.w;
+  out.coat = vec2<f32>(instance.n0.w, instance.n1.w);
+  out.finish = instance.n2.w;
+  out.tangent = placed.tangent;
+  out.relief = instance.extra.y;
   return out;
 }
 
@@ -108,9 +124,20 @@ fn spotlit(layer: i32, world: vec3<f32>, normal: vec3<f32>, pixel: vec2<f32>) ->
   return lit / 12.0;
 }
 
+// Schlick's term, how much more a surface reflects the more glancing the angle whose cosine is
+// `cosine`. Clamped: a dot product of unit vectors can round past 1, where `pow` is undefined.
+fn glancing(cosine: f32) -> f32 {
+  return pow(1.0 - clamp(cosine, 0.0, 1.0), 5.0);
+}
+
 // Specular light, as microfacets reflect it: how much of `light` coming from `l` bounces to the eye.
+// None when the light comes from right behind, opposite the eye, where there's no halfway direction.
 fn specular(n: vec3<f32>, v: vec3<f32>, l: vec3<f32>, roughness: f32, f0: vec3<f32>) -> vec3<f32> {
-  let h = normalize(l + v);
+  let halfway = l + v;
+  if (dot(halfway, halfway) < 1e-8) {
+    return vec3<f32>(0.0);
+  }
+  let h = normalize(halfway);
   let nl = max(dot(n, l), 0.0);
   let nv = max(dot(n, v), 1e-4);
   let nh = max(dot(n, h), 0.0);
@@ -120,7 +147,7 @@ fn specular(n: vec3<f32>, v: vec3<f32>, l: vec3<f32>, roughness: f32, f0: vec3<f
   let distribution = a2 / (3.14159265 * denominator * denominator);
   let k = (roughness + 1.0) * (roughness + 1.0) / 8.0;
   let geometry = (nv / (nv * (1.0 - k) + k)) * (nl / (nl * (1.0 - k) + k));
-  let fresnel = f0 + (vec3<f32>(1.0) - f0) * pow(1.0 - max(dot(h, v), 0.0), 5.0);
+  let fresnel = f0 + (vec3<f32>(1.0) - f0) * glancing(dot(h, v));
   return distribution * geometry * fresnel / (4.0 * nv) ;
 }
 
@@ -142,44 +169,92 @@ struct Shaded {
   normal: vec3<f32>,
 }
 
+// The normal a normal map gives a point: its red tilts the surface's normal along the tangent,
+// toward where the texture's `u` grows, its green toward the top of the picture, each by
+// `relief`, as glTF's `normalTexture` and its `scale` say. Unchanged without a map or a tangent.
+fn relieved(in: Lit, normal: vec3<f32>) -> vec3<f32> {
+  let read = textureSample(normal_map, normal_sampler, in.uv).xyz * 2.0 - 1.0;
+  let along = in.tangent.xyz - normal * dot(normal, in.tangent.xyz);
+  if (in.relief == 0.0 || dot(along, along) < 1e-12) {
+    return normal;
+  }
+  let tangent = normalize(along);
+  let bitangent = cross(normal, tangent) * select(1.0, -1.0, in.tangent.w < 0.0);
+  let tilted = tangent * read.x * in.relief + bitangent * read.y * in.relief + normal * read.z;
+  if (dot(tilted, tilted) < 1e-12) {
+    return normal;
+  }
+  return normalize(tilted);
+}
+
 fn shade(in: Lit, front: bool) -> Shaded {
   let texel = textureSample(albedo_map, albedo_sampler, in.uv);
-  var normal = normalize(in.normal);
-  // A face seen from behind, drawn on both sides, is lit by its other side.
+  var surface = normalize(in.normal);
+  // The normal map tilts the normal it was made against, the front's; a face seen from behind,
+  // drawn on both sides, is lit by its other side, tilted alike.
+  var normal = relieved(in, surface);
   if (!front) {
+    surface = -surface;
     normal = -normal;
   }
   let albedo = texel.rgb * in.color.rgb;
   if (in.unlit > 0.5) {
     // As it is, whatever the light, and glowing on top if it glows.
     var flat: Shaded;
-    flat.normal = normal;
+    flat.normal = surface;
     flat.fresnel = 0.0;
     flat.reflected = vec3<f32>(0.0);
     flat.color = albedo * (1.0 + in.material.z);
     return flat;
   }
-  let roughness = clamp(in.material.x, 0.02, 1.0);
-  let metalness = in.material.y;
+  // A finish read pixel by pixel scales what the material says, as a glTF's metallic-roughness
+  // texture does: green the roughness, blue the metalness, each where its flag says it's read.
+  let finish = textureSample(finish_map, finish_sampler, in.uv);
+  let reads = u32(in.finish + 0.5);
+  let roughness = clamp(in.material.x * select(1.0, finish.g, (reads & 1u) != 0u), 0.02, 1.0);
+  let metalness = in.material.y * select(1.0, finish.b, (reads & 2u) != 0u);
   let bands = in.material.w;
   let toward_eye = select(-frame.forward.xyz, normalize(frame.eye.xyz - in.world), frame.eye.w > 0.5);
   let diffuse = albedo * (1.0 - metalness);
   let f0 = mix(vec3<f32>(0.04), albedo, metalness);
+  let glancing_eye = glancing(dot(normal, toward_eye));
+  // A clear coat on top, as lacquer: a layer of its own, as shiny as its roughness whatever is
+  // under it, which reflects more at a glancing angle and lets through what it doesn't reflect.
+  // It lies smooth over the relief a normal map draws, as varnish over wood grain, as glTF's
+  // clearcoat, three.js and Blender have it: it's shaded by the surface as it is.
+  let coat = in.coat.x;
+  let coated = coat > 0.0;
+  let coat_roughness = clamp(in.coat.y, 0.02, 1.0);
+  let coat_glancing = glancing(dot(surface, toward_eye));
+  let coat_fresnel = coat * (0.04 + 0.96 * coat_glancing);
+  let under = 1.0 - coat_fresnel;
   let ambient = frame.toward.w;
   let lambert = dot(normal, frame.toward.xyz);
-  var sunshine = max(lambert, 0.0);
-  if (sunshine > 0.0 && frame.sun.w > 0.5) {
-    sunshine *= sunlit(in.world, normal, lambert, in.clip.xy);
+  let surface_lambert = dot(surface, frame.toward.xyz);
+  // Shadows fall on the surface as it is: a map's tilt shades it, but doesn't move its shadows.
+  var shadowed = 1.0;
+  if ((lambert > 0.0 || (coated && surface_lambert > 0.0)) && frame.sun.w > 0.5) {
+    shadowed = sunlit(in.world, surface, surface_lambert, in.clip.xy);
   }
-  sunshine = banded(sunshine, bands);
+  let sunshine = banded(max(lambert, 0.0) * shadowed, bands);
+  let coat_sunshine = banded(max(surface_lambert, 0.0) * shadowed, bands);
   var light = ambient * surround(normal) + (1.0 - ambient) * frame.sun.rgb * sunshine;
   var glint = vec3<f32>(0.0);
+  var coat_glint = vec3<f32>(0.0);
+  let sun_glinting = frame.sun.rgb * (1.0 - ambient) * 3.14159265;
   if (in.shiny > 0.5) {
     var sun_glint = specular(normal, toward_eye, frame.toward.xyz, roughness, f0) * sunshine;
     if (bands >= 1.0) {
       sun_glint = vec3<f32>(step(0.5, max(sun_glint.r, max(sun_glint.g, sun_glint.b))));
     }
-    glint += sun_glint * frame.sun.rgb * (1.0 - ambient) * 3.14159265;
+    glint += sun_glint * sun_glinting;
+  }
+  if (coated) {
+    var sun_coat = specular(surface, toward_eye, frame.toward.xyz, coat_roughness, vec3<f32>(0.04)).r * coat_sunshine;
+    if (bands >= 1.0) {
+      sun_coat = step(0.5, sun_coat);
+    }
+    coat_glint += sun_coat * coat * sun_glinting;
   }
   for (var index = 0u; index < u32(frame.counts.x); index++) {
     let lamp = lights[index];
@@ -192,31 +267,45 @@ fn shade(in: Lit, front: bool) -> Shaded {
       strength *= smoothstep(lamp.direction.w, lamp.extra.x, dot(-l, lamp.direction.xyz));
     }
     let facing = max(dot(normal, l), 0.0);
-    if (strength <= 0.0 || facing <= 0.0) {
+    let coat_facing = select(0.0, max(dot(surface, l), 0.0), coated);
+    if (strength <= 0.0 || (facing <= 0.0 && coat_facing <= 0.0)) {
       continue;
     }
     if (lamp.extra.y >= 0.0) {
-      strength *= spotlit(i32(lamp.extra.y), in.world, normal, in.clip.xy);
+      strength *= spotlit(i32(lamp.extra.y), in.world, surface, in.clip.xy);
     }
     light += lamp.color.rgb * banded(facing * strength, bands);
+    let lit = facing * strength * lamp.color.rgb * 3.14159265;
     if (in.shiny > 0.5) {
-      glint += specular(normal, toward_eye, l, roughness, f0) * facing * strength * lamp.color.rgb * 3.14159265;
+      glint += specular(normal, toward_eye, l, roughness, f0) * lit;
+    }
+    if (coated) {
+      let coat_lit = coat_facing * strength * lamp.color.rgb * 3.14159265;
+      coat_glint += specular(surface, toward_eye, l, coat_roughness, vec3<f32>(0.04)).r * coat * coat_lit;
     }
   }
   var out: Shaded;
-  out.normal = normal;
+  // Darker corners and outlines follow the surface's shape, not every bump its map draws.
+  out.normal = surface;
   out.fresnel = 0.0;
   out.reflected = vec3<f32>(0.0);
+  // What's around, reflected: sharp off something smooth, the sky's average off something rough;
+  // off the coat as smooth as the coat is, and off what's under it through the rest.
+  let reflection = reflect(-toward_eye, normal);
   if (in.shiny > 0.5) {
-    // What's around, reflected: sharp off something smooth, the sky's average off something rough.
-    let reflection = reflect(-toward_eye, normal);
     let around = mix(surround(reflection), surround(normal), roughness * roughness);
-    let nv = max(dot(normal, toward_eye), 0.0);
-    let fresnel = f0 + (max(vec3<f32>(1.0 - roughness), f0) - f0) * pow(1.0 - nv, 5.0);
-    out.reflected = around * fresnel * mix(1.0, 0.5, roughness);
-    out.fresnel = pow(1.0 - nv, 5.0) * (1.0 - roughness);
+    let fresnel = f0 + (max(vec3<f32>(1.0 - roughness), f0) - f0) * glancing_eye;
+    out.reflected = around * fresnel * mix(1.0, 0.5, roughness) * under;
+    out.fresnel = glancing_eye * (1.0 - roughness);
   }
-  out.color = diffuse * light + glint + out.reflected + albedo * in.material.z;
+  if (coated) {
+    let coat_reflection = reflect(-toward_eye, surface);
+    let coat_around = mix(surround(coat_reflection), surround(surface), coat_roughness * coat_roughness);
+    out.reflected += coat_around * coat_fresnel * mix(1.0, 0.5, coat_roughness);
+    out.fresnel = max(out.fresnel, coat * coat_glancing * (1.0 - coat_roughness));
+  }
+  // Its own glow is under the coat too, as glTF's clearcoat dims emission.
+  out.color = (diffuse * light + glint + albedo * in.material.z) * under + coat_glint + out.reflected;
   return out;
 }
 

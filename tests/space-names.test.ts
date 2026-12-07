@@ -1,5 +1,5 @@
 import { expectTypeOf, it } from "@effect/vitest"
-import { Space } from "corte"
+import { Space } from "corte-video"
 
 // A 3D source's meshes are named by its own keys: a world that names another doesn't compile.
 

@@ -2,9 +2,9 @@ import { describe, expect, it } from "@effect/vitest"
 import { Duration, Effect, Option, pipe, Schema } from "effect"
 import { Component } from "effect/ui"
 import { assets } from "../examples/hello-video/settings.ts"
-import { Composition, Cut, Film, Mix, Moment, Sound, Tempo, Video } from "corte"
+import { Composition, Cut, Film, Mix, Moment, Sound, Tempo, Video } from "corte-video"
 import { resvgOver, services } from "./support.ts"
-import { clipsOf } from "./fixtures/mix.ts"
+import { clipsOf, stripsOf } from "./fixtures/mix.ts"
 
 // A film drawn and heard from its timeline: frames from the shot on screen, transitions centred on
 // the cut, sounds from the sample they start on.
@@ -18,9 +18,9 @@ const Red = Video.view({
   reads: { time: Video.Time },
   view: (h) =>
     h.group(
-      h.rect.geometry({ x: 0, y: 0, width: 40, height: 20 }).style({ fill: "#800000" }),
+      h.rect.geometry({ at: { x: 0, y: 0 }, width: 40, height: 20 }).style({ fill: "#800000" }),
       h.rect
-        .geometry({ x: 0, y: 18, width: Math.max(0, h.reads.time.frame + 1), height: 2 })
+        .geometry({ at: { x: 0, y: 18 }, width: Math.max(0, h.reads.time.frame + 1), height: 2 })
         .style({ fill: "#FFFFFF" }),
     ),
 })
@@ -30,9 +30,9 @@ const Blue = Video.view({
   reads: { time: Video.Time },
   view: (h) =>
     h.group(
-      h.rect.geometry({ x: 0, y: 0, width: 40, height: 20 }).style({ fill: "#000080" }),
+      h.rect.geometry({ at: { x: 0, y: 0 }, width: 40, height: 20 }).style({ fill: "#000080" }),
       h.rect
-        .geometry({ x: 0, y: 18, width: Moment.toFrame(h.reads.time.at, h.reads.time.fps) + 1, height: 2 })
+        .geometry({ at: { x: 0, y: 18 }, width: Moment.toFrame(h.reads.time.at, h.reads.time.fps) + 1, height: 2 })
         .style({ fill: "#FFFFFF" }),
     ),
 })
@@ -152,9 +152,11 @@ describe("Film.composition", () => {
         reads: { bar: Width, cut: Cut.Cut },
         view: (h) =>
           h.group(
-            h.rect.geometry({ x: 0, y: 0, width: h.reads.bar.width, height: 10 }).style({ fill: "#FFFFFF" }),
+            h.rect.geometry({ at: { x: 0, y: 0 }, width: h.reads.bar.width, height: 10 }).style({ fill: "#FFFFFF" }),
             // As many columns below as the film has shots.
-            h.rect.geometry({ x: 0, y: 10, width: h.reads.cut.shots.length, height: 10 }).style({ fill: "#FFFFFF" }),
+            h.rect
+              .geometry({ at: { x: 0, y: 10 }, width: h.reads.cut.shots.length, height: 10 })
+              .style({ fill: "#FFFFFF" }),
           ),
       })
       const Stage = Video.view({ name: "Stage", view: (h) => h.group(Bar(h, {})) })
@@ -178,7 +180,7 @@ describe("Film.composition", () => {
     }).pipe(Effect.provide(services)),
   )
 
-  it.effect("plays its sounds from the sample they start on, with their gain and their role's fades", () =>
+  it.effect("plays its sounds from the sample they start on, with their gain, and fades their role's sum", () =>
     Effect.gen(function* () {
       const tick = Sound.synth("tick", { length: "50 millis", render: () => 0.5 })
       const bed = Sound.synth("bed", { length: "0.25 seconds", role: "music", render: () => 0.5 })
@@ -195,8 +197,7 @@ describe("Film.composition", () => {
                   yield* Effect.sleep("0.33 seconds")
                   yield* Sound.play(tick)
                   yield* Effect.sleep("0.17 seconds")
-                  yield* Mix.fade("music", { to: 0.5 })
-                  yield* Effect.sleep("0.5 seconds")
+                  yield* Effect.sleep("0.5 seconds").pipe(Mix.fade("music", { to: 0.5 }))
                 }),
               )
             }),
@@ -215,12 +216,15 @@ describe("Film.composition", () => {
       expect(tickAt(1439)).toBe(0)
       expect(tickAt(1440)).toBeCloseTo(full, 3)
       expect(tickAt(1440 + 2399)).toBeCloseTo(full, 3)
-      // The bed loops to the film's end, as music, and halves where the music fades.
-      expect(loop).toMatchObject({ startFrame: 0, gain: 0.8, role: "music", name: "bed" })
+      // The bed loops to the film's end, as music, at its own gain; the music's sum halves where the
+      // music fades, after every sound's filters, as a fader's automation does.
+      expect(loop).toMatchObject({ startFrame: 0, role: "music", name: "bed", gain: 0.8 })
       const bedAt = samples(loop)
       expect(bedAt(23_999)).toBeCloseTo(full, 3)
-      expect(bedAt(24_000)).toBeCloseTo(full / 2, 3)
-      expect(bedAt(47_999)).toBeCloseTo(full / 2, 3)
+      expect(bedAt(47_999)).toBeCloseTo(full, 3)
+      const gain = stripsOf(prepared).music?.gain
+      if (gain === undefined) return expect.fail("the music's fade moves its gain")
+      expect([gain(0.49), gain(0.5), gain(0.99)]).toEqual([1, 0.5, 0.5])
     }).pipe(Effect.provide(services)),
   )
 
@@ -412,11 +416,11 @@ describe("Cut.beat", () => {
 // Plain grounds, for what a transition shows of each.
 const Scarlet = Video.view({
   name: "Scarlet",
-  view: (h) => h.rect.geometry({ x: 0, y: 0, width: 40, height: 20 }).style({ fill: "#FF0000" }),
+  view: (h) => h.rect.geometry({ at: { x: 0, y: 0 }, width: 40, height: 20 }).style({ fill: "#FF0000" }),
 })
 const Navy = Video.view({
   name: "Navy",
-  view: (h) => h.rect.geometry({ x: 0, y: 0, width: 40, height: 20 }).style({ fill: "#0000FF" }),
+  view: (h) => h.rect.geometry({ at: { x: 0, y: 0 }, width: 40, height: 20 }).style({ fill: "#0000FF" }),
 })
 
 describe("Film.layout's transitions", () => {

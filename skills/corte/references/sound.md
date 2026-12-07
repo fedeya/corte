@@ -13,6 +13,7 @@ Frames are at 30 fps. The API is in `corte-api.md`; files and licenses in `tools
 - Silence
 - The mix
 - Loudness and delivery
+- A picture that follows the sound
 - Checking what you can't hear
 
 ## The sound plan
@@ -63,7 +64,8 @@ never the film's signature.
   scaffold with that structure, not a sound to keep.
 - The music changes where the story changes: a new section, a drop, a key change, a stop. Music
   that runs unchanged under a whole film flattens it.
-- On TikTok, sound is on and tracks above 120 BPM raise view-through.
+- On TikTok, sound is on, and TikTok's own research reports tracks above 120 BPM raise
+  view-through (a platform's figure for its feed).
 
 ## Voices
 
@@ -136,9 +138,12 @@ end card's sting, let the last chord ring out rather than cutting it.
   and `ambience` sound under every line with a compressor: about 10 dB under a normal voice, less
   under a quiet one, such as a recording played as dialogue. Start from a music `gain` of 0.3 to
   0.5 under narration and 0.6 to 0.9 where nothing is said, bring a role down around a line with
-  `Mix.fade(role, { to, over })`, and measure with `corte listen`, which gives every line's margin,
+  `effect.pipe(Mix.fade(role, { to, over, release }))`, and measure with `corte listen`, which gives every line's margin,
   a recording's too. Dense synthesized loops are louder than they look: they often end near 0.1.
 - Effects sit under the voice too; an impact louder than the line it lands on hides the line.
+- Sounds that share a space share a group: `Mix.group("Hall", { role, filters: [Mix.reverb(…)] })`
+  and `through: Hall` on each, so they ring in one room rather than each in its own. A voice's
+  level, side and color belong on its class (`{ gain, pan, filters, through }`), not on every line.
 - corte's mix ends in a limiter that holds its true peak, between samples too, under −1.5 dBTP,
   so an encoder doesn't clip it; `corte listen` prints the true peak. A mix pushed into the
   limiter sounds squashed: raise the quiet parts rather than everything.
@@ -152,17 +157,58 @@ end card's sting, let the last chord ring out rather than cutting it.
 | Broadcast (EBU R 128) | −23 LUFS, −1 dBTP |
 
 YouTube turns louder uploads down to −14 but never turns quieter ones up, so a quiet film plays
-quiet. corte's own mix often comes out around −20 LUFS: normalize the finished file with this
-skill's `scripts/loudness.sh`, which copies the picture and fixes only the sound. The skill's
-folder is the one its SKILL.md was loaded from: `.agents/skills/corte` when it's installed in the
-project (`skills/corte` in the corte repository):
+quiet. corte's own mix often comes out around −20 LUFS: deliver it at the destination's loudness
+with `--loudness`, and listen to it the same way, since `corte listen` without it measures the mix
+as it's mixed:
 
 ```sh
-.agents/skills/corte/scripts/loudness.sh out/film.mp4                     # measure
-.agents/skills/corte/scripts/loudness.sh out/film.mp4 out/film-final.mp4  # -14 LUFS, -1.5 dBTP
+bunx corte render Film.ts --output out/film.mp4 --loudness -14
+bunx corte listen Film.ts --loudness -14   # what that delivers: -14.0 LUFS, its true peak, the lines
+```
+
+In code it's `loudness` on `Movie.render`, `Movie.soundtrack` and `Movie.listen`. The whole mix is
+turned by one gain before its limiter, so the voices stand as far over the music as before and no
+peak passes −1.5 dBTP. It's measured over the whole film: `--scene Hook` gets the film's gain and
+sounds as it does in the film. It's turned up no further than where the limiter would pull the
+peaks down more than 3 dB, so a mix with loud hits over quiet parts stays short, and `corte listen`
+says by how much: turn the loudest sounds down rather than everything up. Where it's delivered
+belongs on the command line, since one film goes out at −14 for the web and −23 for broadcast; a
+`Mix.loudness` on the master is the film's own level, which every delivery starts from.
+
+For a file corte didn't make, this skill's `scripts/loudness.sh` measures it and normalizes it,
+copying the picture. The skill's folder is the one its SKILL.md was loaded from:
+`.agents/skills/corte` when it's installed in the project (`skills/corte` in the corte repository):
+
+```sh
+.agents/skills/corte/scripts/loudness.sh in.mp4                # measure
+.agents/skills/corte/scripts/loudness.sh in.mp4 in-final.mp4   # -14 LUFS, -1.5 dBTP
 ```
 
 The delivered audio is AAC-LC stereo at 48 kHz, which is what corte writes.
+
+## A picture that follows the sound
+
+A visualizer, a mouth that opens with a voice, a ring that swells with the bass, a cut on every
+kick: read the sound the film plays rather than animate a guess of it. `Mix.listen` in the
+timeline, a `Mix.Listening` in the shot's props, `Cut.level`, `Cut.spectrum`, `Cut.waveform` and
+`Cut.onset` in the view (`corte-api.md`, Sounds).
+
+- **Listen to the narrowest thing that moves the picture.** A mouth listens to its voice, not to
+  the mix, or the music opens it. A pulse on the kick listens to the music's lows,
+  `{ hz: { from: 30, to: 150 } }`, not the whole track, or every hat flashes it. A meter of what
+  the audience hears listens to `"mix"`, ducked under the voices as they hear it.
+- **Read it relative.** `{ relative: true }` reads 0 at the listening's quiet and 1 at its loud,
+  so turning the music down for a line doesn't shrink what swells with it, and no range has to be
+  guessed. Read dBFS only when the picture should follow the level as heard, a meter: then map the
+  quiet and loud `corte listen` lists with `Animation.interpolate`, and run it again after the mix
+  changes.
+- **Hits are onsets, not thresholds.** `Cut.onset` is the last hit and the next, as `Cut.beat` is a
+  beat: a flash is a few frames from `on.from`, a decay a few frames from it too
+  (`Video.since(now, on.from)`), so it doesn't stretch to the next hit or the film's end. After the
+  last hit there's no `to`. A level over a threshold flickers on a sustained note and misses a quiet
+  hit.
+- **Check it on frames.** `corte frame` at an onset's frame from `corte listen` and at a frame
+  between two: the picture should differ. `corte strip` over a bar shows the motion.
 
 ## Checking what you can't hear
 
@@ -172,6 +218,8 @@ The delivered audio is AAC-LC stereo at 48 kHz, which is what corte writes.
   no line plays, the lines on either side, and what plays `under` it. Check each held beat there,
   not by subtracting frame ranges; an empty `under` is dead air, nothing at all plays.
 - Measure the mix second by second and as a whole (`review.md`, Verifying audio).
+- A view that reads the sound: `corte listen` lists what the film listens to, its range in dBFS
+  and its onsets' frames; draw a frame on an onset and one between.
 - Check voice against music by measuring them apart: write the soundtrack once with the music's
   gain at 0 and once with every voice's gain at 0 (`bun soundtrack.ts out/voice.wav`), measure
   both with `scripts/loudness.sh`, and compare: the voice should be 10 LU or more above the music.

@@ -1,6 +1,6 @@
 import { expect, it } from "@effect/vitest"
 import { Effect } from "effect"
-import { Pixels, Scene, Space } from "corte"
+import { Pixels, Scene, Space } from "corte-video"
 import { fonts, resvg, spaceBuild, withGpu } from "./support.ts"
 
 // Materials, lamps, glass, toon and outlines, the sky, low fog, bloom, rays, 3D text and the
@@ -50,6 +50,63 @@ it.effect.skipIf(!spaceBuild)(
       const [red = 0, , blue = 0] = metal.at(50, 20)
       expect(blue).toBeGreaterThan(red + 60)
       expect(blue).toBeGreaterThan(matteBlue)
+    }).pipe(Effect.provide(withGpu)),
+)
+
+it.effect.skipIf(!spaceBuild)(
+  "lacquers: a clear coat glints and reflects the sky over a rough color, more at its rim; none without strength",
+  () =>
+    Effect.gen(function* () {
+      const world = (material?: Space.Material): Space.World => ({
+        camera: front,
+        light: { direction: [0, 0, 1], ambient: 0.3 },
+        sky: { zenith: "#0000FF", horizon: "#0000FF", ground: "#0000FF" },
+        things: [{ mesh: "ball", color: "#FF0000", scale: 2, ...(material === undefined ? {} : { material }) }],
+      })
+      const rough = yield* drawn(world({ roughness: 1 }))
+      const coated = yield* drawn(world({ roughness: 1, coat: {} }))
+      const none = yield* drawn(world({ roughness: 1, coat: { strength: 0 } }))
+      // A coat doesn't make what's under it shine: on matte, without strength, it's as if absent.
+      const matte = yield* drawn(world())
+      expect((yield* drawn(world({ coat: { strength: 0 } }))).canvas.rgba).toEqual(matte.canvas.rgba)
+      const [, , matteBlue = 0] = matte.at(50, 14)
+      const [, , varnishedBlue = 0] = (yield* drawn(world({ coat: {} }))).at(50, 14)
+      expect(varnishedBlue).toBeGreaterThan(matteBlue + 25)
+      // At its middle, facing the sun, the coat's sharp glint is white over the red.
+      const [, roughGreen = 0] = rough.at(50, 50)
+      const [, coatedGreen = 0] = coated.at(50, 50)
+      expect(coatedGreen).toBeGreaterThan(roughGreen + 60)
+      // At its rim it reflects the blue sky, and hides more of the red under it.
+      const [roughRed = 0, , roughBlue = 0] = rough.at(50, 14)
+      const [coatedRed = 0, , coatedBlue = 0] = coated.at(50, 14)
+      expect(coatedBlue).toBeGreaterThan(roughBlue + 25)
+      expect(coatedRed).toBeLessThan(roughRed - 8)
+      // Away from both, the red shows through almost as it was.
+      const [red = 0, , blue = 0] = coated.at(50, 30)
+      expect(red).toBeGreaterThan(blue + 100)
+      expect(none.canvas.rgba).toEqual(rough.canvas.rgba)
+      // Its own glow is under the coat too: lit from behind, the rim's red is dimmer coated.
+      const glowing = (material: Space.Material): Space.World => ({
+        ...world(material),
+        light: { direction: [0, 0, -1], ambient: 0 },
+      })
+      const [glowRed = 0] = (yield* drawn(glowing({ emission: 1 }))).at(50, 14)
+      const [coatedGlowRed = 0] = (yield* drawn(glowing({ emission: 1, coat: {} }))).at(50, 14)
+      // A sixth less light at the rim; sRGB spaces bright values closely, so 17 levels of 255.
+      expect(coatedGlowRed).toBeLessThan(glowRed - 12)
+      // Lit from exactly behind, seen head on, there's no glint, coat or not, and the glow shows.
+      const behind = (material: Space.Material): Space.World => ({
+        ...glowing(material),
+        camera: { position: [0, 0, 5], target: [0, 0, 0], projection: { kind: "orthographic", height: 3 } },
+      })
+      for (const material of [
+        { emission: 1, coat: {} },
+        { emission: 1, roughness: 0.3, coat: {} },
+      ]) {
+        const [red = 0, green = 0] = (yield* drawn(behind(material))).at(50, 50)
+        expect(red).toBeGreaterThan(200)
+        expect(green).toBeLessThan(20)
+      }
     }).pipe(Effect.provide(withGpu)),
 )
 
@@ -138,11 +195,15 @@ it.effect.skipIf(!spaceBuild)("lights a toon material in bands, and outlines wha
       things: [{ mesh: "ball", color: "#FFFFFF", scale: 2, ...(toon ? { material: { toon: 2 } } : {}) }],
       ...(toon ? { outline: { color: "#000000", width: 2 } } : {}),
     })
-    const shades = (picture: { readonly brightness: (x: number, y: number) => number }) =>
-      new Set(Array.from({ length: 50 }, (_, k) => Math.round(picture.brightness(25 + k, 50) / 24))).size
+    // How often the light changes across the ball: from pixel to pixel when smooth, only between
+    // bands when toon.
+    const steps = (picture: { readonly brightness: (x: number, y: number) => number }) =>
+      Array.from({ length: 49 }, (_, k) => picture.brightness(25 + k, 50) !== picture.brightness(26 + k, 50)).filter(
+        Boolean,
+      ).length
     const smooth = yield* drawn(world(false))
     const toon = yield* drawn(world(true))
-    expect(shades(toon)).toBeLessThan(shades(smooth))
+    expect(steps(toon)).toBeLessThan(steps(smooth) / 2)
     // The rim of the ball, dark.
     const rim = Array.from({ length: 30 }, (_, k) => toon.brightness(k + 5, 50))
     expect(Math.min(...rim)).toBeLessThan(80)
@@ -265,9 +326,8 @@ it.effect("draws a pixels node's inputs before its source, and hands them over b
           children: [
             {
               _tag: "Pixels",
+              at: { x: 0, y: 0 },
               ...Mirror.with({ width: 1, height: 1 }),
-              x: 0,
-              y: 0,
               width: 40,
               height: 20,
               inputs: [
@@ -276,8 +336,8 @@ it.effect("draws a pixels node's inputs before its source, and hands them over b
                   width: 4,
                   height: 2,
                   children: [
-                    Scene.Rect({ x: 0, y: 0, width: 2, height: 2, fill: "#FF0000" }),
-                    Scene.Rect({ x: 2, y: 0, width: 2, height: 2, fill: "#0000FF" }),
+                    Scene.Rect({ at: { x: 0, y: 0 }, width: 2, height: 2, fill: "#FF0000" }),
+                    Scene.Rect({ at: { x: 2, y: 0 }, width: 2, height: 2, fill: "#0000FF" }),
                   ],
                 },
               ],
@@ -325,8 +385,9 @@ it.effect.skipIf(!spaceBuild)(
       expect(crowded.at(30, 50).slice(0, 3)).toEqual([255, 128, 64])
       // Right beside the cube, where occlusion would darken a lit card.
       expect(crowded.at(64, 50).slice(0, 3)).toEqual([255, 128, 64])
+      // Glowing as much again: twice the light of 128 and 64, which, encoded as sRGB, is 176 and 90.
       const [, green = 0, blue = 0] = glowing.at(30, 50)
-      expect([green, blue]).toEqual([255, 128])
+      expect([green, blue]).toEqual([176, 90])
     }).pipe(Effect.provide(withGpu)),
 )
 

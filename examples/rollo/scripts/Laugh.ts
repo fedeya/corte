@@ -1,4 +1,4 @@
-import { Composition, Film, Speech, Video } from "corte"
+import { Composition, Film, Speech, Video } from "corte-video"
 import { Effect } from "effect"
 
 // Clac's laugh, said: a deep voice saying "heh", once, three times, then all of it, a pause between.
@@ -12,10 +12,7 @@ class Clac extends Speech.Voice<Clac>()("rollo/ClacLaughs") {}
 /** The three laughs, from a snicker to the whole thing. */
 export const laughs = ["Heh.", "Heh. Heh. Heh.", "Heh. Heh. Heh. Heh heh heh heh."] as const
 
-const Dark = Video.view({
-  name: "Dark",
-  view: (h) => h.rect.geometry({ x: 0, y: 0, width: 64, height: 64 }).style({ fill: "#000000" }),
-})
+const Dark = Video.view({ name: "Dark", view: (h) => h.group.style({ fill: "#000000" }) })
 
 export default Film.composition({
   video: { width: 64, height: 64, fps: 24 },

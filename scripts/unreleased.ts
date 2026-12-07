@@ -1,7 +1,7 @@
 import { BunRuntime, BunServices } from "@effect/platform-bun"
 import { Console, Effect, FileSystem, Path, Schema } from "effect"
 import { ChildProcess, ChildProcessSpawner } from "effect/process"
-import { corte, natives, npmName } from "./packages.ts"
+import { corte, natives } from "./packages.ts"
 
 // Whether the repo's version still has to go to npm, asked before anything is built: the release
 // workflow asks it on Linux, and starts the runners that build and stage only when it does. A
@@ -26,9 +26,9 @@ const program = Effect.gen(function* () {
       (status) => status === 0,
     )
   const platformPackages = yield* Effect.forEach(natives, ({ directory }) => read(directory))
-  // The repo's manifest names corte for the workspace; npm knows it by npmName.
-  const { version } = yield* read(corte)
-  const packages = [...platformPackages, { name: npmName, version }]
+  const corteManifest = yield* read(corte)
+  const { version } = corteManifest
+  const packages = [...platformPackages, corteManifest]
   const missing = yield* Effect.filter(packages, ({ name, version }) =>
     Effect.map(succeeds("npm", ["view", `${name}@${version}`, "version"]), (listed) => !listed),
   )

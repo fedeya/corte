@@ -1,6 +1,6 @@
 import { expect, it } from "@effect/vitest"
 import { Effect, Schema } from "effect"
-import { Pixels, Scene } from "corte"
+import { Pixels, Scene } from "corte-video"
 import { fonts, resvg, spaceBuild, withGpu } from "./support.ts"
 
 // Pixels.shader: WGSL on the GPU, with its params as a uniform struct laid out from their Schema.
@@ -86,9 +86,8 @@ it.effect.skipIf(!spaceBuild)("reads a frame's input by name, drawn from the sce
           children: [
             {
               _tag: "Pixels",
+              at: { x: 0, y: 0 },
               ...Flip.with({}),
-              x: 0,
-              y: 0,
               width: 40,
               height: 40,
               inputs: [
@@ -97,8 +96,8 @@ it.effect.skipIf(!spaceBuild)("reads a frame's input by name, drawn from the sce
                   width: 40,
                   height: 40,
                   children: [
-                    Scene.Rect({ x: 0, y: 0, width: 40, height: 20, fill: "#FF0000" }),
-                    Scene.Rect({ x: 0, y: 20, width: 40, height: 20, fill: "#0000FF" }),
+                    Scene.Rect({ at: { x: 0, y: 0 }, width: 40, height: 20, fill: "#FF0000" }),
+                    Scene.Rect({ at: { x: 0, y: 20 }, width: 40, height: 20, fill: "#0000FF" }),
                   ],
                 },
               ],

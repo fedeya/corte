@@ -12,6 +12,7 @@ import type * as Cards from "../terminal/cards/index.ts"
 import * as Monitor from "../terminal/monitor.ts"
 import { answering } from "../terminal/report.ts"
 import { nativePlatform } from "@corte/core/internal/native"
+import { packageName } from "@corte/core/internal/package-name"
 import * as SpeechInstall from "@corte/core/internal/speech-install"
 
 // What this machine can do with corte, in one look, before anyone pitches a film it can't make:
@@ -65,7 +66,7 @@ export const checks = Effect.gen(function* () {
   const install = (how: { readonly mac: string; readonly linux: string; readonly windows: string }) =>
     platform.startsWith("darwin-") ? how.mac : platform.startsWith("win32-") ? how.windows : how.linux
   const addon = (script: string) =>
-    `bun add corte@npm:corte-video with its optional dependencies (in corte's own checkout: bun run ${script})`
+    `bun add ${packageName} with its optional dependencies (in corte's own checkout: bun run ${script})`
   const ffmpeg = Effect.gen(function* () {
     const spawner = yield* ChildProcessSpawner.ChildProcessSpawner
     const ready = check(
@@ -100,7 +101,11 @@ export const checks = Effect.gen(function* () {
     )
   })
   const skia = Effect.gen(function* () {
-    const ready = check("skia", "--backend skia-cpu, faster with many images", addon("build:skia"))
+    const ready = check(
+      "skia",
+      "the rasterizer renders use unless --backend resvg, several times faster; resvg draws without it",
+      addon("build:skia"),
+    )
     return yield* Effect.tryPromise(() => import("@corte/skia")).pipe(
       Effect.flatMap((module) => Layer.build(module.layer)),
       Effect.as(ready(true, `corte-skia-${platform}`)),
@@ -217,7 +222,24 @@ export const checks = Effect.gen(function* () {
       ),
     ),
   )
-  const found = yield* Effect.all([ffmpeg, gpu, skia, voices, hearing, openai, gemini, chatgpt, blender, uv], {
+  const readers = Effect.forEach(SpeechInstall.readers, (reader) => {
+    const use = `corte find --text${reader.recommended ? ", recommended" : ""}`
+    return SpeechInstall.readerInstalled(reader.name).pipe(
+      Effect.orElseSucceed(() => false),
+      Effect.flatMap((ok) =>
+        ok
+          ? runs(`reading:${reader.name}`, use, reader.title, reader.packages)
+          : Effect.succeed(
+              check(
+                `reading:${reader.name}`,
+                use,
+                `corte install reading ${reader.name}`,
+              )(false, `not installed (${Math.round(reader.size / 1e6)} MB)`),
+            ),
+      ),
+    )
+  })
+  const found = yield* Effect.all([ffmpeg, gpu, skia, voices, hearing, readers, openai, gemini, chatgpt, blender, uv], {
     concurrency: "unbounded",
   })
   const list: ReadonlyArray<Check> = found.flat()
@@ -242,6 +264,9 @@ export const doctor = Command.make(
         .filter((item) => item.ok && item.id.startsWith("voice:"))
         .map((item) => item.id.slice("voice:".length)),
       hear: ready("hearing"),
+      read: list
+        .filter((item) => item.ok && item.id.startsWith("reading:"))
+        .map((item) => item.id.slice("reading:".length)),
       blender: ready("blender"),
     }
     const width = Math.max(...list.map((item) => item.id.length))

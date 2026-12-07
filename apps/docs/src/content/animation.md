@@ -13,14 +13,14 @@ The `Animation` module is plain math on a frame number. Each example below is a 
 `Animation.progress(frame, start, duration, easing)` goes from 0 to 1 over a stretch of frames, and holds at 0 before and at 1 after. The easings are `linear` (the default), `easeIn`, `easeOut`, `easeInOut`, `backIn`, `backOut` and `elasticOut`.
 
 ```ts
-import { Animation, Video } from "corte"
+import { Animation, Video } from "corte-video"
 
 export const Slide = Video.view({
   name: "Slide",
   reads: { time: Video.Time },
   view: (h) => {
     const slide = Animation.progress(h.reads.time.frame, 30, 20, "easeOut") // frames 30 to 50
-    return h.rect.geometry({ x: 120 + 600 * slide, y: 300, width: 120, height: 120 }).style({ fill: "#FF6443" })
+    return h.rect.geometry({ at: { x: 120 + 600 * slide, y: 300 }, width: 120, height: 120 }).style({ fill: "#FF6443" })
   },
 })
 ```
@@ -32,20 +32,33 @@ To animate between moments rather than frames, such as from when a line starts t
 `Animation.interpolate(frame, points, easing)` reads a value off `[frame, value]` points, and holds the first and last values outside them:
 
 ```ts
-import { Animation, Video } from "corte"
+import { Animation, Video } from "corte-video"
 
 export const Card = Video.view({
   name: "Card",
   reads: { time: Video.Time },
   view: (h) => {
     const { frame } = h.reads.time
-    const y = Animation.interpolate(frame, [[0, 720], [24, 360], [90, 360], [110, -200]], "easeInOut")
+    const y = Animation.interpolate(
+      frame,
+      [
+        [0, 720],
+        [24, 360],
+        [90, 360],
+        [110, -200],
+      ],
+      "easeInOut",
+    )
     // A point can carry the easing of the way to it.
-    const lift = Animation.interpolate(frame, [[84, 0], [87, -0.08, "easeOut"], [108, 1, "backOut"]])
-    return h.group
-      .translateBy({ x: 960, y })
-      .transform({ scale: 1 + 0.2 * lift })
-      .children(h.rect.geometry({ x: -200, y: -120, width: 400, height: 240, radius: 16 }).style({ fill: "#FFFAED" }))
+    const lift = Animation.interpolate(frame, [
+      [84, 0],
+      [87, -0.08, "easeOut"],
+      [108, 1, "backOut"],
+    ])
+    // The card's middle rides the frame's middle line at `y`, and it scales about its middle.
+    return h.rect
+      .geometry({ at: { x: "50%", y }, anchor: "center", width: 400, height: 240 })
+      .style({ fill: "#FFFAED", radius: 16, transform: { scale: 1 + 0.2 * lift } })
   },
 })
 ```
@@ -56,7 +69,7 @@ A track that comes as data, from a file or a model's answer, is decoded with `An
 
 ```ts
 import { Schema } from "effect"
-import { Animation } from "corte"
+import { Animation } from "corte-video"
 
 const track = Schema.decodeUnknownSync(Animation.Track)(JSON.parse("[[0, 0], [30, 1, \"easeOut\"]]"))
 
@@ -68,7 +81,7 @@ export const at = (frame: number) => Animation.interpolate(frame, track)
 `Animation.spring` is a damped spring in physical units, so it feels the same at 24, 30 or 60 fps. Lower `damping` overshoots more; `delay` starts it later, in frames.
 
 ```ts
-import { Animation, Video } from "corte"
+import { Animation, Video } from "corte-video"
 
 export const Pop = Video.view({
   name: "Pop",
@@ -76,10 +89,9 @@ export const Pop = Video.view({
   view: (h) => {
     const { frame, fps } = h.reads.time
     const scale = Animation.spring({ frame, fps, delay: 12, damping: 9 })
-    return h.group
-      .translateBy({ x: 960, y: 540 })
-      .transform({ scale })
-      .children(h.ellipse.geometry({ cx: 0, cy: 0, rx: 200, ry: 200 }).style({ fill: "#5B3DD5" }))
+    return h.ellipse
+      .geometry({ align: "center", width: 400, height: 400 })
+      .style({ fill: "#5B3DD5", transform: { scale } })
   },
 })
 ```
@@ -91,16 +103,19 @@ Pass the result straight to the view. corte clamps opacities to [0, 1] and sizes
 `Animation.typewriter` reveals text a character at a time. It counts graphemes, not code points, so emoji and accented letters appear whole.
 
 ```ts
-import { Animation, Video } from "corte"
+import { Animation, Video } from "corte-video"
 
 export const Typing = Video.view({
   name: "Typing",
   reads: { time: Video.Time },
   view: (h) =>
-    h.label
-      .geometry({ x: 160, y: 540 })
-      .style({ fontSize: 72, fill: "#FFFAED" })
-      .children(Animation.typewriter("HELLO, WORLD. 👋", h.reads.time.frame, { start: 12, perFrame: 0.5 })),
+    h.group
+      .overlap({ padding: { x: 160 }, align: { x: "start", y: "center" } })
+      .children(
+        h.label
+          .style({ fontSize: 72, fill: "#FFFAED" })
+          .children(Animation.typewriter("HELLO, WORLD. 👋", h.reads.time.frame, { start: 12, perFrame: 0.5 })),
+      ),
 })
 ```
 
@@ -109,11 +124,11 @@ export const Typing = Video.view({
 Frames render in any order, several at once, so there's no "next" random number. `Animation.random(seed, ...keys)` returns a number in [0, 1) that is always the same for the same seed and keys:
 
 ```ts
-import { Animation, Video } from "corte"
+import { Animation, Video } from "corte-video"
 
 const stars = Array.from({ length: 40 }, (_, index) => ({
-  x: Animation.random(7, index, 0) * 1920,
-  y: Animation.random(7, index, 1) * 600,
+  x: `${100 * Animation.random(7, index, 0)}%` as const,
+  y: `${55 * Animation.random(7, index, 1)}%` as const,
   size: 1 + 3 * Animation.random(7, index, 2),
 }))
 
@@ -126,7 +141,7 @@ export const Sky = Video.view({
       ...stars.map((star, index) =>
         h.ellipse
           .key(String(index))
-          .geometry({ cx: star.x, cy: star.y, rx: star.size, ry: star.size })
+          .geometry({ at: { x: star.x, y: star.y }, anchor: "center", width: 2 * star.size, height: 2 * star.size })
           // A flicker that changes every frame, and is the same every render.
           .style({ fill: "#FFFFFF", opacity: 0.6 + 0.4 * Animation.random(index, frame) }),
       ),
@@ -138,7 +153,7 @@ export const Sky = Video.view({
 `Animation.noise(t, seed)` is smooth randomness: a value in [-1, 1) that eases between random values at whole numbers of `t`. A hand-held camera drifts by slow noise; a shake adds faster noise that dies away:
 
 ```ts
-import { Animation, Video } from "corte"
+import { Animation, Video } from "corte-video"
 
 export const Handheld = Video.view({
   name: "Handheld",
@@ -147,12 +162,15 @@ export const Handheld = Video.view({
     const { frame } = h.reads.time
     const hit = 45
     const shake = frame < hit ? 0 : 6 * Math.max(0, 1 - (frame - hit) / 20)
-    return h.group
-      .translateBy({
+    // The picture moves, and is a twentieth bigger than the frame, so its edges never show.
+    return h.rect.geometry({ width: "fill", height: "fill" }).style({
+      fill: "#22203A",
+      translate: {
         x: 12 * Animation.noise(frame / 40, 1) + shake * Animation.noise(frame / 2, 3),
         y: 8 * Animation.noise(frame / 40, 2) + shake * Animation.noise(frame / 2, 4),
-      })
-      .children(h.rect.geometry({ x: -40, y: -40, width: 2000, height: 1160 }).style({ fill: "#22203A" }))
+      },
+      transform: { scale: 1.05 },
+    })
   },
 })
 ```

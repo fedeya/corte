@@ -1,7 +1,7 @@
-import { Composition, Film, Foley, Video } from "corte"
+import { Composition, Film, Foley, Video } from "corte-video"
 import { keyAssets } from "../keys.ts"
 import { opening, openingBox, showSize } from "./held.ts"
-import { color, Dust, font, type Format, fps, onTwos, per, Print, Printed, wide } from "../look.ts"
+import { color, Dust, font, type Format, fps, onTwos, per, Print, Printed, Picture, wide } from "../look.ts"
 import { foley, foleyAssets, key } from "../sounds.ts"
 import {
   Beret,
@@ -82,24 +82,24 @@ const Evidence = (h: Video.H, x: number, ground: number, tall: number, squash: n
   const box = openingBox
   const floorAt = box.y + box.height * 0.69
   return h.group
-    .translateBy({ x, y: ground })
-    .transform({ scaleY: squash, scaleX: 2 - squash })
+    .geometry({ at: { x, y: ground } })
+    .style({ transform: { origin: { x: 0, y: 0 }, scaleY: squash, scaleX: 2 - squash } })
     .children(
       h.group
-        .translateBy({ x: (-showSize.width / 2) * scale, y: -showSize.height * scale })
-        .transform({ scale })
+        .geometry({ at: { x: (-showSize.width / 2) * scale, y: -showSize.height * scale } })
+        .style({ transform: { origin: { x: 0, y: 0 }, scale } })
         .children(
           h.group
-            .clip({ d: opening })
+            .style({ clip: { d: opening } })
             .children(
               h.rect
-                .geometry({ x: box.x, y: box.y, width: box.width, height: box.height })
+                .geometry({ at: { x: box.x, y: box.y }, width: box.width, height: box.height })
                 .style({ fill: color.light }),
               h.rect
-                .geometry({ x: box.x, y: floorAt, width: box.width, height: box.y + box.height - floorAt })
+                .geometry({ at: { x: box.x, y: floorAt }, width: box.width, height: box.y + box.height - floorAt })
                 .style({ fill: color.mid }),
               h.path
-                .geometry({ d: `M ${box.x} ${floorAt} L ${box.x + box.width} ${floorAt}` })
+                .d(`M ${box.x} ${floorAt} L ${box.x + box.width} ${floorAt}`)
                 .style({ stroke: { color: color.ink, width: 16 } }),
               Beret(h, box.x + box.width * 0.62, floorAt, 0, box.width * 0.36),
             ),
@@ -117,7 +117,11 @@ const Insert = (h: Video.H, f: Format, t: number, from: number, to: number) => {
   // The drawing placed so the frame's inside is in the middle of the picture.
   const x = f.width / 2 - (openingBox.x + openingBox.width / 2 - showSize.width / 2) * scale
   const ground = f.height * 0.46 + (showSize.height - (openingBox.y + openingBox.height / 2)) * scale
-  return h.group(Stage(h, f, false), Crowned(h, "clac-show", x, ground, tall), Evidence(h, x, ground, tall, 1))
+  return Picture(h).children(
+    Stage(h, f, false),
+    Crowned(h, "clac-show", x, ground, tall),
+    Evidence(h, x, ground, tall, 1),
+  )
 }
 
 const Stage3 = (h: Video.H, f: Format, at: Staging, t: number, frame: number) => {
@@ -138,11 +142,11 @@ const Stage3 = (h: Video.H, f: Format, at: Staging, t: number, frame: number) =>
         const x = m.x - 120 * m.size + index * 70 + Math.sin(age * 6 + index) * 30
         const y = m.ground - 430 * m.size + age * age * 900 * (0.7 + index * 0.1)
         return h.group
-          .translateBy({ x, y })
-          .transform({ rotation: age * 300 * (index % 2 === 0 ? 1 : -1) })
+          .geometry({ at: { x, y } })
+          .style({ transform: { origin: { x: 0, y: 0 }, rotation: age * 300 * (index % 2 === 0 ? 1 : -1) } })
           .children(
             h.rect
-              .geometry({ x: -27, y: -20, width: 54, height: 40 })
+              .geometry({ at: { x: -27, y: -20 }, width: 54, height: 40 })
               .style({ fill: color.paper, stroke: { color: color.ink, width: 3 } }),
           )
       })
@@ -171,7 +175,7 @@ const Stage3 = (h: Video.H, f: Format, at: Staging, t: number, frame: number) =>
   ]
   // Upstage of a machine in front, Clac is behind it; once it leaps, it's over it.
   const behind = at.machineInFront && !leaping && !snapping
-  return h.group(
+  return Picture(h).children(
     Stage(h, f, false),
     Boards(h, f, 1),
     Curtains(h, f, 1, 0),
@@ -200,7 +204,7 @@ export const sees = (f: Format) => {
       const now = h.reads.time
       const t = onTwos(now) / fps
       const scene = t < 9 ? Stage3(h, f, at, t, now.frame) : t < 12 ? Card(h, f, tells, 66) : Card(h, f, well, 86, true)
-      return Printed(h, f, now, h.group(scene, Dust(h, f, now.frame)))
+      return Printed(h, f, now, Picture(h).children(scene, Dust(h, f, now.frame)))
     },
   })
   return Film.composition({

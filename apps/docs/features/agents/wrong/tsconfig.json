@@ -1,0 +1,7 @@
+{
+  // Films with a mistake each, for the For agents page to show what the type checker says of them:
+  // the site's own check leaves this folder out, as they'd fail it. features/agents/agents.sh checks them.
+  "extends": "../../../tsconfig.json",
+  "include": ["*.ts"],
+  "exclude": []
+}

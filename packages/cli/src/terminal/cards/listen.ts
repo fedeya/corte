@@ -10,6 +10,9 @@ const { done, wrong, warn } = Tui.marks
 export const level = (decibels: Decibels) =>
   typeof decibels === "number" ? decibels : decibels === "Infinity" ? Infinity : -Infinity
 
+// The onsets a card lists before it counts the rest.
+const onsetsShown = 24
+
 const decibels = (level: number) =>
   Number.isFinite(level) ? `${level >= 0 ? "+" : ""}${level.toFixed(1)}` : level > 0 ? "+∞" : "−∞"
 
@@ -17,20 +20,25 @@ export const listen = <M>(h: Tui.H<M>, facts: Listen, width: number) => {
   const span = Math.max(16, Math.min(48, width - 40))
   const loudness = level(facts.loudness)
   const truePeak = level(facts.truePeak)
-  const close = Math.abs(loudness - facts.platform) <= 4
+  // Delivered at a loudness, it's held to it; otherwise to what platforms play at, give or take.
+  const target = facts.delivery ?? facts.platform
+  const close = Math.abs(loudness - target) <= (facts.delivery === undefined ? 4 : 0.5)
   const voice = Math.max(8, Math.min(20, Math.floor(span / 2)))
   return [
     header(h, width, "listen", facts.file),
     Tui.blank(h),
     Tui.line(h).children(
       Tui.dim(h, "loudness  "),
-      ...Tui.meter(h, loudness, -36, -6, facts.platform, span),
+      ...Tui.meter(h, loudness, -36, -6, target, span),
       "  ",
       Tui.strong(h, palette.white, `${decibels(loudness)} LUFS`),
       "  ",
       close ? done(h) : warn(h),
       " ",
-      Tui.dim(h, `platforms play at ${facts.platform}`),
+      Tui.dim(
+        h,
+        facts.delivery === undefined ? `platforms play at ${facts.platform}` : `delivered at ${facts.delivery}`,
+      ),
     ),
     Tui.line(h).children(
       Tui.dim(h, "true peak "),
@@ -88,6 +96,31 @@ export const listen = <M>(h: Tui.H<M>, facts: Listen, width: number) => {
               ...(heard === undefined
                 ? []
                 : Tui.wrapped(h, width, [" ".repeat(indent)], indent, heard, (row) => Tui.fg(h, palette.rec, row))),
+            ]
+          }),
+        ]),
+    ...(facts.listened.length === 0
+      ? []
+      : [
+          Tui.blank(h),
+          Tui.line(h).children(Tui.dim(h, "listened to, in dBFS: filled to its loud, marked at its quiet")),
+          ...facts.listened.flatMap((each) => {
+            const quiet = level(each.quiet)
+            const loud = level(each.loud)
+            const name = each.id
+            // The frames of its onsets, for `corte frame --at`: the first ones, then how many, as --json has them all.
+            const shown = each.onsets.slice(0, onsetsShown).join(" ")
+            const more = each.onsets.length > onsetsShown ? ` … ${each.onsets.length} in all (--json)` : ""
+            const onsets = each.onsets.length === 0 ? "no onsets" : `onsets at frames ${shown}${more}`
+            return [
+              Tui.line(h).children(Tui.value(h, name)),
+              Tui.line(h).children(
+                "  ",
+                ...Tui.meter(h, loud, -60, 0, quiet, span),
+                "  ",
+                Tui.value(h, `${decibels(quiet)} to ${decibels(loud)}`),
+              ),
+              ...Tui.wrapped(h, width, ["  "], 2, onsets, (row) => Tui.dim(h, row)),
             ]
           }),
         ]),

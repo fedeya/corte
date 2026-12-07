@@ -30,7 +30,7 @@ export const source = Effect.gen(function* () {
 /** What each skill is for, in a line: what `corte install skill` offers. */
 export const summaries = new Map<string, string>([
   ["corte", "make, check and render films with corte"],
-  ["corte-director", "experimental: take an idea to a film, with pitches, a look chosen with you and notes"],
+  ["corte-director", "experimental: take an idea to a film, from competing pilots screened for you to the final cut"],
 ])
 
 /** The skills this copy of corte ships, by name. */

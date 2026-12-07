@@ -1,7 +1,7 @@
 import { describe, expect, expectTypeOf, it } from "@effect/vitest"
 import { Duration, Effect, FileSystem, Path, type Scope } from "effect"
 import { assets } from "../examples/hello-video/settings.ts"
-import { Assets, Composition, Film, Foley, Moment, Sound, Video } from "corte"
+import { Assets, Composition, Film, Foley, Moment, Sound, Video } from "corte-video"
 import { stereoPcm16 } from "./fixtures/wav.ts"
 import { clipsOf } from "./fixtures/mix.ts"
 import { services } from "./support.ts"

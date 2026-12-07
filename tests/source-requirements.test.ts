@@ -1,6 +1,6 @@
 import { describe, expect, expectTypeOf, it } from "@effect/vitest"
 import { Context, Effect, Layer, Schema, type Scope } from "effect"
-import { Assets, Composition, Film, Pixels, Video } from "corte"
+import { Assets, Composition, Film, Pixels, Video } from "corte-video"
 import { fonts, resvgOver, services } from "./support.ts"
 
 // A source of pixels gets ready with what it needs: a service of the film's own, which the
@@ -39,7 +39,7 @@ const Tinted = Pixels.source("Tinted", {
 
 const Shown = Video.view({
   name: "Shown",
-  view: (h) => h.pixels.source(Gray.with({})).geometry({ x: 0, y: 0, width: 20, height: 20 }),
+  view: (h) => h.pixels.source(Gray.with({})).geometry({ at: { x: 0, y: 0 }, width: 20, height: 20 }),
 })
 
 const film = Film.composition({

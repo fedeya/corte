@@ -1,7 +1,7 @@
 import { describe, expect, it } from "@effect/vitest"
 import { Effect, Schema, type Scope } from "effect"
 import { assets } from "../examples/hello-video/settings.ts"
-import { Composition, Film, Moment, type Scene, Video } from "corte"
+import { Composition, Film, Moment, type Scene, Video } from "corte-video"
 import { services } from "./support.ts"
 
 // A view drawn over the shots for as long as the Scope it started in: a logo all film long, a name
@@ -19,20 +19,24 @@ const opacities = (node: Scene.Node, above = 1): ReadonlyArray<readonly [string,
 }
 
 const label = (text: string) =>
-  Video.view({ name: text, view: (h) => h.label.geometry({ x: 0, y: 10 }).children(text) })
+  Video.view({
+    name: text,
+    view: (h) => h.label.geometry({ at: { x: 0, y: 10 }, anchor: { y: "baseline" } }).children(text),
+  })
 const A = label("A")
 const B = label("B")
 const Logo = label("LOGO")
 const Name = Video.view({
   name: "Name",
   props: Schema.Struct({ name: Schema.String }),
-  view: (h, { name }) => h.label.geometry({ x: 0, y: 30 }).children(name),
+  view: (h, { name }) => h.label.geometry({ at: { x: 0, y: 30 }, anchor: { y: "baseline" } }).children(name),
 })
 // Its own frame, as its Video.Time counts it.
 const Clock = Video.view({
   name: "Clock",
   reads: { time: Video.Time },
-  view: (h) => h.label.geometry({ x: 0, y: 20 }).children(`frame ${h.reads.time.frame}`),
+  view: (h) =>
+    h.label.geometry({ at: { x: 0, y: 20 }, anchor: { y: "baseline" } }).children(`frame ${h.reads.time.frame}`),
 })
 
 const seconds = (moment: Moment.Moment) => Number(Moment.toSeconds(moment).toFixed(6))
@@ -256,7 +260,8 @@ describe("Film.overlay", () => {
       const Tag = Video.view({
         name: "Tag",
         props: Schema.Struct({ text: Schema.optionalKey(Schema.String) }),
-        view: (h, { text }) => h.label.geometry({ x: 0, y: 0 }).children(text ?? "tag"),
+        view: (h, { text }) =>
+          h.label.geometry({ at: { x: 0, y: 0 }, anchor: { y: "baseline" } }).children(text ?? "tag"),
       })
       const prepared = yield* prepare(Effect.andThen(Film.overlay(Tag), Film.shot(A, Effect.sleep("1 second"))))
       expect(texts(yield* at(prepared, 0))).toEqual(["A", "tag"])
@@ -270,7 +275,8 @@ describe("Film.overlay", () => {
       const Count = Video.view({
         name: "Count",
         props: Schema.Struct({ count: Schema.Finite }),
-        view: (h, { count }) => h.label.geometry({ x: 0, y: 0 }).children(String(count)),
+        view: (h, { count }) =>
+          h.label.geometry({ at: { x: 0, y: 0 }, anchor: { y: "baseline" } }).children(String(count)),
       })
       const error = yield* Effect.flip(
         Film.layout(

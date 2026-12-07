@@ -1,14 +1,14 @@
 import { expect, it } from "@effect/vitest"
 import { Effect, FileSystem, Path, Schema } from "effect"
 import { assets } from "../examples/hello-video/settings.ts"
-import { Easing, interpolate, noise, progress, random, spring, Track, typewriter } from "corte/Animation"
-import { FrameIndex, make, prepare } from "corte/Composition"
-import { Assets, Rasterizer, Resvg, Scene, Skia, Video, VideoUI } from "corte"
+import { Easing, interpolate, noise, progress, random, spring, Track, typewriter } from "corte-video/Animation"
+import { FrameIndex, make, prepare } from "corte-video/Composition"
+import { Assets, Rasterizer, Resvg, Scene, Skia, Video, VideoUI } from "corte-video"
 import * as Strip from "../packages/core/src/render/strip.ts"
 import { fonts as declared, mono, Mono, resvg, services, skiaBuild, withCache } from "./support.ts"
 
 const viewport = { width: 200, height: 100 }
-const black = Scene.Rect({ x: 0, y: 0, width: 200, height: 100, fill: "#000000" })
+const black = Scene.Rect({ at: { x: 0, y: 0 }, width: 200, height: 100, fill: "#000000" })
 
 const raster = Effect.fnUntraced(function* (...nodes: ReadonlyArray<Scene.Node>) {
   const { look } = yield* resvg()
@@ -19,9 +19,16 @@ const raster = Effect.fnUntraced(function* (...nodes: ReadonlyArray<Scene.Node>)
 
 it.effect("centers and right-aligns text on its anchor", () =>
   Effect.gen(function* () {
-    const line = (anchor: "middle" | "end") =>
-      Scene.Text({ x: 100, y: 60, fontSize: 30, fill: "#FFFFFF", opacity: 1, anchor, text: "HELLO" })
-    const centered = (yield* raster(line("middle"))).inkColumns()
+    const line = (x: "center" | "end") =>
+      Scene.Text({
+        at: { x: 100, y: 60 },
+        anchor: { x, y: "baseline" },
+        fontSize: 30,
+        fill: "#FFFFFF",
+        opacity: 1,
+        text: "HELLO",
+      })
+    const centered = (yield* raster(line("center"))).inkColumns()
     const left = centered[0] ?? 0
     const right = centered.at(-1) ?? 0
     expect(Math.abs(100 - left - (right - 100))).toBeLessThanOrEqual(3)
@@ -35,8 +42,8 @@ it.effect("styles runs of one line and keeps its spaces", () =>
   Effect.gen(function* () {
     const { svg, at } = yield* raster({
       _tag: "Text",
-      x: 10,
-      y: 70,
+      at: { x: 10, y: 70 },
+      anchor: { y: "baseline" },
       fontSize: 60,
       fill: "#FFFFFF",
       opacity: 1,
@@ -51,21 +58,20 @@ it.effect("styles runs of one line and keeps its spaces", () =>
 
 it.effect("fades groups, clips them, and paints ellipses, strokes and gradients", () =>
   Effect.gen(function* () {
-    const white = Scene.Rect({ x: 0, y: 0, width: 200, height: 100, radius: 0, fill: "#FFFFFF" })
+    const white = Scene.Rect({ at: { x: 0, y: 0 }, width: 200, height: 100, radius: 0, fill: "#FFFFFF" })
     const { at } = yield* raster(
       { _tag: "Group", opacity: 0.5, clip: { x: 0, y: 0, width: 50, height: 50 }, children: [white] },
-      Scene.Ellipse({ cx: 150, cy: 25, rx: 20, ry: 20, fill: "#00FF00" }),
+      Scene.Ellipse({ at: { x: 150, y: 25 }, anchor: "center", width: 40, height: 40, fill: "#00FF00" }),
       Scene.Path({ d: "M 60 80 L 140 80", stroke: { color: "#0000FF", width: 6 } }),
       Scene.Rect({
-        x: 0,
-        y: 90,
+        at: { x: 0, y: 90 },
         width: 200,
         height: 10,
         radius: 0,
         fill: {
           _tag: "Linear",
-          from: { x: 0, y: 0 },
-          to: { x: 200, y: 0 },
+          from: { x: 0, y: -90 },
+          to: { x: 200, y: -90 },
           stops: [
             { offset: 0, color: "#000000" },
             { offset: 1, color: "#FFFFFF" },
@@ -85,8 +91,7 @@ it.effect("fades groups, clips them, and paints ellipses, strokes and gradients"
     // An elliptical radial gradient reaches its edge sooner vertically than horizontally.
     const vignette = yield* raster(
       Scene.Rect({
-        x: 0,
-        y: 0,
+        at: { x: 0, y: 0 },
         width: 200,
         height: 100,
         radius: 0,
@@ -115,9 +120,11 @@ const Outline = Video.view({
   props: Schema.Struct({}),
   view: (h) =>
     h.group(
-      h.rect.geometry({ x: 40, y: 20, width: 120, height: 60 }).style({ stroke: { color: "#FF0000", width: 6 } }),
+      h.rect
+        .geometry({ at: { x: 40, y: 20 }, width: 120, height: 60 })
+        .style({ stroke: { color: "#FF0000", width: 6 } }),
       // Neither fill nor stroke: valid, and nothing to see.
-      h.rect.geometry({ x: 0, y: 0, width: 200, height: 100 }),
+      h.rect.geometry({ at: { x: 0, y: 0 }, width: 200, height: 100 }),
     ),
 })
 
@@ -160,7 +167,10 @@ const halfWhite = (canvas: Rasterizer.Canvas) =>
     const frame = Scene.Frame({
       width: 4,
       height: 4,
-      root: Scene.Group({ opacity: 0.5, children: [Scene.Rect({ x: 0, y: 0, width: 4, height: 4, fill: "#FFFFFF" })] }),
+      root: Scene.Group({
+        opacity: 0.5,
+        children: [Scene.Rect({ at: { x: 0, y: 0 }, width: 4, height: 4, fill: "#FFFFFF" })],
+      }),
     })
     const [red = 0, green = 0, blue = 0, alpha = 0] = (yield* canvas.rgba(frame)).subarray(20, 24)
     expect(Math.min(red, green, blue)).toBeGreaterThanOrEqual(254)
@@ -193,17 +203,16 @@ it.effect("compiles spans, shapes, opacity and clips from an Effect UI view", ()
       init: ({ props }) => props,
       update: ({ model }) => model,
       view: (h) =>
-        h.group
-          .opacity(0.8)
-          .clip({ x: 0, y: 0, width: 200, height: 100, radius: 12 })
-          .children(
-            h.ellipse.geometry({ cx: 20, cy: 20, rx: 8, ry: 8 }).style({ fill: "#DCFF47" }),
-            h.path.geometry({ d: "M 0 0 L 10 10" }).style({ stroke: { color: "#FFFFFF", width: 2 } }),
-            h.label
-              .geometry({ x: 100, y: 60 })
-              .style({ fontSize: 20, fill: "#FFFFFF", opacity: 1, anchor: "middle" })
-              .children("const ", h.span.style({ fill: "#FF6443" }).children("space")),
-          ),
+        h.group.style({ opacity: 0.8, clip: { x: 0, y: 0, width: 200, height: 100, radius: 12 } }).children(
+          h.ellipse
+            .geometry({ at: { x: 20, y: 20 }, anchor: "center", width: 16, height: 16 })
+            .style({ fill: "#DCFF47" }),
+          h.path.d("M 0 0 L 10 10").style({ stroke: { color: "#FFFFFF", width: 2 } }),
+          h.label
+            .geometry({ at: { x: 100, y: 60 }, anchor: { x: "center", y: "baseline" } })
+            .style({ fontSize: 20, fill: "#FFFFFF", opacity: 1, textAlign: "center" })
+            .children("const ", h.span.style({ fill: "#FF6443" }).children("space")),
+        ),
     })
     const { scene } = yield* VideoUI.prerender(Card, { frame: FrameIndex.make(0) }, viewport)
     expect(scene.root).toMatchObject({ opacity: 0.8, clip: { radius: 12 } })
@@ -429,21 +438,26 @@ it.effect("draws exact frames of a scene in a strip, counted from the scene's st
   }).pipe(withCache, Effect.scoped, Effect.provide([Resvg.layer, services])),
 )
 
-it.effect("sizes a text box to its line, around the anchor", () =>
+it.effect("sizes a group around its label, pinned by its anchor", () =>
   Effect.gen(function* () {
-    const boxed = (anchor: "start" | "middle") => ({
-      _tag: "Text",
-      x: 100,
-      y: 60,
-      fontSize: 24,
-      fill: "#000000",
-      opacity: 1,
-      anchor,
-      box: { fill: "#FFFFFF", padding: { x: 12, y: 6 }, radius: 6 },
-      text: "HELLO",
-      runs: [{ text: "HEL" }, { text: "LO", family: mono.family }],
-    })
-    const { svg, inkColumns } = yield* raster(boxed("middle"))
+    const boxed = (x: "start" | "center") =>
+      Scene.Group({
+        at: { x: 100, y: 60 },
+        anchor: { x, y: "baseline" },
+        layout: { direction: "overlap", padding: { x: 12, y: 6 } },
+        fill: "#FFFFFF",
+        radius: 6,
+        children: [
+          {
+            _tag: "Text",
+            fontSize: 24,
+            fill: "#000000",
+            text: "HELLO",
+            runs: [{ text: "HEL" }, { text: "LO", family: mono.family }],
+          },
+        ],
+      })
+    const { svg, inkColumns } = yield* raster(boxed("center"))
     expect(svg).toContain('rx="6"')
     const columns = inkColumns()
     const left = columns[0] ?? 0
@@ -453,8 +467,9 @@ it.effect("sizes a text box to its line, around the anchor", () =>
     // "HEL" in Inter (1.916 em) and "LO" in JetBrains Mono (1.2 em) at 24 px, plus 12 px a side.
     const expected = (1.916 + 1.2) * 24 + 24
     expect(Math.abs(right - left + 1 - expected)).toBeLessThan(3)
+    // Pinned by its start, the box begins at the point, its label 12 px in.
     const started = (yield* raster(boxed("start"))).inkColumns()
-    expect(started[0]).toBe(88)
+    expect(started[0]).toBe(100)
   }).pipe(Effect.provide(services)),
 )
 
@@ -463,8 +478,8 @@ it.effect("sizes runs on one baseline and makes room for badges", () =>
     // A smaller run flows on the line's baseline: SVG lays it out, no positions needed.
     const sized = yield* raster({
       _tag: "Text",
-      x: 10,
-      y: 60,
+      at: { x: 10, y: 60 },
+      anchor: { y: "baseline" },
       fontSize: 40,
       fill: "#FFFFFF",
       opacity: 1,
@@ -478,8 +493,8 @@ it.effect("sizes runs on one baseline and makes room for badges", () =>
     const badge = { fill: "#FF0000", padding: { x: 10, y: 4 }, radius: 0 } as const
     const { svg, at } = yield* raster({
       _tag: "Text",
-      x: 20,
-      y: 60,
+      at: { x: 20, y: 60 },
+      anchor: { y: "baseline" },
       fontSize: 24,
       fill: "#00FF00",
       opacity: 1,

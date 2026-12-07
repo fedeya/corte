@@ -2,7 +2,7 @@ import { expect, it } from "@effect/vitest"
 import { Effect, Equal } from "effect"
 import { Intro, IntroFrame, IntroMessage, direct, prepareIntro, video } from "../examples/hello-video/Intro.ts"
 import { assets, title } from "../examples/hello-video/settings.ts"
-import { VideoUI } from "corte"
+import { VideoUI } from "corte-video"
 import { resvg, services } from "./support.ts"
 
 // Whoever draws the intro decides its frame: a seek is a new `frame` prop, and the Model keeps its title.
@@ -16,10 +16,12 @@ it.effect("preserves child order and object-valued props in the versioned scene"
 
     expect(model).toEqual({ title })
     expect(scene).toEqual(direct(frame, model))
-    expect(scene.root.children.map((node) => node._tag)).toEqual(["Rect", "Group"])
-    expect(scene.root.children[1]).toMatchObject({
-      translate: { x: 72, y: 0 },
-      children: [{ _tag: "Rect" }, { _tag: "Text", text: title }],
+    expect(scene.root).toMatchObject({ fill: "#111525" })
+    expect(scene.root.children.map((node) => node._tag)).toEqual(["Group"])
+    expect(scene.root.children[0]).toMatchObject({
+      layout: { direction: "column", gap: 18, padding: { left: 72 } },
+      align: { x: "start", y: "center" },
+      children: [{ _tag: "Text", text: title, translate: { x: 0 } }, { _tag: "Rect" }],
     })
   }),
 )

@@ -1,7 +1,7 @@
 import { expect, it } from "@effect/vitest"
 import { Effect, FileSystem, Path } from "effect"
 import { ChildProcess, ChildProcessSpawner } from "effect/process"
-import { Space } from "corte"
+import { Space } from "corte-video"
 import { spaceBuild, withGpu } from "./support.ts"
 import * as MeshFiles from "../packages/core/src/internal/mesh-files.ts"
 
@@ -96,8 +96,13 @@ it.effect.skipIf(!spaceBuild)("casts shadows where things block the light, softe
     })
     const sharp = yield* drawn(slanted(0))
     const open = yield* drawn({ ...slanted(0), light: { direction: [1, 1, 0], ambient: 0.2 } })
-    // The shadow lands 2 units to -x: 25 pixels left of the middle.
-    expect(sharp.brightness(25, 50)).toBeLessThan(open.brightness(25, 50) / 2)
+    // The shadow lands 2 units to -x: 25 pixels left of the middle, lit by less than half the light,
+    // the sum of three channels encoded as sRGB, decoded.
+    const light = (sum: number) => {
+      const encoded = sum / 3 / 255
+      return encoded <= 0.04045 ? encoded / 12.92 : ((encoded + 0.055) / 1.055) ** 2.4
+    }
+    expect(light(sharp.brightness(25, 50))).toBeLessThan(light(open.brightness(25, 50)) / 2)
     expect(sharp.brightness(90, 50)).toBe(open.brightness(90, 50))
     // A soft edge has shades between light and shadow; a hard one, only the two.
     const shades = (picture: typeof sharp) =>

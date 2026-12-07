@@ -74,8 +74,11 @@ export * as Futz from "./futz.ts"
  */
 export * as GoogleFonts from "./google-fonts.ts"
 /**
- * The mix over time and what goes into it: `Mix.fade` a role's gain from the film's moment now,
- * and the filters a sound or a line goes through, `Mix.lowpass(900)` or `Mix.reverb({ tail: "2 seconds" })`.
+ * The mix and what goes into it: a placement's gain and pan, a number or an `Envelope` moving over
+ * time; the filters a sound or a line goes through, `Mix.lowpass(900)` or `Mix.reverb({ tail: "2
+ * seconds" })`; the groups it may go through, `Mix.group`; and the changes the timeline makes to a
+ * role, a group, a voice or the master while an effect runs or a Scope is open, `Mix.fade`,
+ * `Mix.pan` and `Mix.insert`.
  *
  * @category authoring
  */
@@ -142,8 +145,9 @@ export * as Speech from "./speech/speech.ts"
  */
 export * as Sound from "./sound.ts"
 /**
- * 3D as a source of pixels: meshes made in code or read from OBJ and glTF files, textures, and a
- * world of them each frame, drawn on the GPU by a camera, with lights, shadows and motion blur.
+ * 3D as a source of pixels: meshes made in code, swept along paths, or read from OBJ and glTF
+ * files, textures, and a world of them each frame, each thing turned by degrees or aimed at a
+ * point, drawn on the GPU by a camera, with lights, shadows and motion blur.
  *
  * @category authoring
  */

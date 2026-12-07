@@ -1,6 +1,7 @@
 import { expect, it } from "@effect/vitest"
 import { Effect, Exit, Schema } from "effect"
-import { Scene, Space } from "corte"
+import { Scene, Space } from "corte-video"
+import * as Filters from "../packages/core/src/internal/filters.ts"
 import { resvg, spaceBuild, withGpu, services } from "./support.ts"
 
 // Colors as CSS writes them, read into the `#rrggbb` every renderer draws; gradients and palettes
@@ -11,7 +12,7 @@ const filled = (fill: Scene.Fill) =>
   Scene.Frame({
     width: viewport.width,
     height: viewport.height,
-    root: Scene.Group({ children: [Scene.Rect({ x: 0, y: 0, width: 40, height: 20, fill })] }),
+    root: Scene.Group({ children: [Scene.Rect({ at: { x: 0, y: 0 }, width: 40, height: 20, fill })] }),
   })
 const fillOf = (frame: Scene.Frame) => {
   const [first] = frame.root.children
@@ -80,8 +81,8 @@ it.effect("takes gradient stops and dither palettes made in a loop, and needs a 
     expect(Exit.isFailure(none)).toBe(true)
 
     const palette = Array.from({ length: 4 }, (_, index) => `hsl(120 60% ${10 + index * 25}%)`)
-    expect(Schema.decodeExit(Scene.Filter)({ _tag: "Dither", palette })._tag).toBe("Success")
-    expect(Schema.decodeExit(Scene.Filter)({ _tag: "Dither", palette: ["#000000"] })._tag).toBe("Failure")
+    expect(Schema.decodeExit(Filters.DitherParams)({ palette })._tag).toBe("Success")
+    expect(Schema.decodeExit(Filters.DitherParams)({ palette: ["#000000"] })._tag).toBe("Failure")
   }),
 )
 

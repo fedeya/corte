@@ -1,4 +1,4 @@
-import { Cut, Moment, Scene, type Space, Video } from "corte"
+import { Cut, Moment, Scene, type Space, Video } from "corte-video"
 import { Duration, Option } from "effect"
 import { type Mesh, Pampa } from "./world.ts"
 import { Viaje, type Trip } from "./shaders.ts"
@@ -59,6 +59,8 @@ export const pulse = (cut: Cut.Shape, now: Video.Now, frames = 6): number =>
   })
 
 export const frameBox = { x: 0, y: 0, width, height }
+/** A node as big as what holds it: in a shot, the whole frame. */
+export const full = { width: "fill", height: "fill" } as const
 
 const hex = (value: number) =>
   Math.max(0, Math.min(255, Math.round(value)))
@@ -82,52 +84,60 @@ export const Vane = (h: Video.H, name = "vane") =>
     .name(name)
     .geometry({ width: 512, height: 256 })
     .children(
-      h.rect.geometry({ x: 0, y: 0, width: 512, height: 256 }).style({ fill: "#C8C0AE" }),
-      h.rect
-        .geometry({ x: 10, y: 10, width: 492, height: 236 })
-        .style({ fill: "#C8C0AE", stroke: { color: "#8E2A1F", width: 6 } }),
-      h.label
-        .geometry({ x: 256, y: 160 })
-        .style({ fontSize: 88, fill: "#9B2B20", anchor: "middle", font: Bungee })
-        .children("TURBINA"),
-      h.label
-        .geometry({ x: 256, y: 214 })
-        .style({ fontSize: 24, fill: "#5C4A3A", anchor: "middle", font: Inter, letterSpacing: 6 })
-        .children("AYACUCHO · 1931"),
+      h.group
+        .overlap({ padding: 10 })
+        .style({ fill: "#C8C0AE" })
+        .children(
+          h.group
+            .geometry(full)
+            .column({ align: "center", justify: "center", gap: 14, padding: { top: 30 } })
+            .style({ stroke: { color: "#8E2A1F", width: 6 } })
+            .children(
+              h.label.style({ fontSize: 88, fill: "#9B2B20", font: Bungee }).children("TURBINA"),
+              h.label
+                .style({ fontSize: 24, fill: "#5C4A3A", font: Inter, letterSpacing: 6 })
+                .children("AYACUCHO · 1931"),
+            ),
+        ),
     )
 
-/** A world of the pampa in `box`, with the textures its frame paints: Spot's skin, the vane, and any screens. */
+/**
+ * A world of the pampa, with the textures its frame paints: Spot's skin, the vane, and any screens.
+ * It fills what holds it, or stands in `box`, as a screen in the picture does.
+ */
 export const PampaView = (
   h: Video.H,
   world: Space.World<Mesh> | Space.Exposures<Mesh>,
   textures: ReadonlyArray<Video.Content>,
-  box = frameBox,
+  box?: typeof frameBox,
 ) =>
   h.pixels
     .source(Pampa.with(world))
-    .geometry(box)
+    .geometry(box === undefined ? full : { at: { x: box.x, y: box.y }, width: box.width, height: box.height })
     .children(Vane(h), ...textures)
 
 /** `content` seen through the trip: drawn first to a texture, then bent by `Viaje`. */
 export const TripView = (h: Video.H, params: Trip, content: ReadonlyArray<Video.Content>, resolution = 1) =>
   h.pixels
     .source(Viaje.with(params))
-    .geometry(frameBox)
+    .geometry(full)
     .style({ resolution })
     .children(
       h.texture
         .name("in")
         .geometry({ width: Math.round(width * resolution), height: Math.round(height * resolution) })
         .children(
-          resolution === 1 ? h.group(...content) : h.group.transform({ scale: resolution }).children(...content),
+          resolution === 1
+            ? h.group(...content)
+            : h.group.style({ transform: { origin: { x: 0, y: 0 }, scale: resolution } }).children(...content),
         ),
     )
 
 /** A soft dark edge round the frame. */
 export const Vignette = (h: Video.H, strength = 0.45) =>
-  h.rect.geometry({ x: 0, y: 0, width, height }).style({
+  h.rect.geometry(full).style({
     fill: Scene.Gradient.Radial({
-      center: { x: width / 2, y: height / 2 },
+      center: { x: "50%", y: "50%" },
       radius: width * 0.62,
       radiusY: height * 0.75,
       stops: [

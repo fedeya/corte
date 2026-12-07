@@ -6,6 +6,7 @@ import * as Option from "effect/Option"
 import * as Path from "effect/Path"
 import * as Schema from "effect/Schema"
 import { pcm16 } from "../internal/wav.ts"
+import * as Measure from "../internal/measure.ts"
 import * as Cache from "./cache.ts"
 import type * as Kitten from "./kitten.ts"
 import type * as Kokoro from "./kokoro.ts"
@@ -83,10 +84,12 @@ const speakAll = Effect.fnUntraced(function* (lines: ReadonlyArray<Line>, fallba
         `${model.title} is not installed. Run \`corte install speech ${name}\` to download it once (${megabytes(model)})`,
       )
     }
-    const wavs = yield* model.speak(
-      directory,
-      mine.map(({ take }) => take),
-    )
+    const wavs = yield* model
+      .speak(
+        directory,
+        mine.map(({ take }) => take),
+      )
+      .pipe(Effect.withSpan(Measure.preparing.voices, { attributes: { [Measure.name]: name } }))
     mine.forEach(({ index }, position) => {
       const wav = wavs[position]
       if (wav !== undefined) said.set(index, wav)
@@ -165,7 +168,7 @@ export const transcriber: Layer.Layer<Transcriber, never, FileSystem.FileSystem 
  * `Sound.fromSamples` takes them for a sound. A shorter channel is padded with silence.
  *
  * ```ts
- * import { Speech } from "corte"
+ * import { Speech } from "corte-video"
  * import { Effect } from "effect"
  *
  * // A voice that hums a second of A for whatever it's given to say.
@@ -314,7 +317,7 @@ const takes = Effect.fnUntraced(function* (synthesizer: Synthesizer["Service"], 
  * your own, given to `toLayer` as it is.
  *
  * ```ts
- * import { Speech } from "corte"
+ * import { Speech } from "corte-video"
  *
  * class Narrator extends Speech.Voice<Narrator>()("film/Narrator") {}
  *

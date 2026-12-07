@@ -1,7 +1,7 @@
 import { expect, it } from "@effect/vitest"
 import { Console, Effect, Exit, Schedule, Stream } from "effect"
 import { inter } from "../examples/hello-video/settings.ts"
-import { Assets, Composition, Film, Resvg, Video } from "corte"
+import { Assets, Composition, Film, Resvg, Video } from "corte-video"
 import { answerOnce, serve } from "../packages/cli/src/preview/server.ts"
 import { services } from "./support.ts"
 
@@ -10,8 +10,8 @@ const Dot = Video.view({
   reads: { time: Video.Time },
   view: (h) =>
     h.group(
-      h.rect.geometry({ x: 0, y: 0, width: 64, height: 32 }).style({ fill: "#000000" }),
-      h.rect.geometry({ x: h.reads.time.frame * 4, y: 8, width: 16, height: 16 }).style({ fill: "#DCFF47" }),
+      h.rect.geometry({ at: { x: 0, y: 0 }, width: 64, height: 32 }).style({ fill: "#000000" }),
+      h.rect.geometry({ at: { x: h.reads.time.frame * 4, y: 8 }, width: 16, height: 16 }).style({ fill: "#DCFF47" }),
     ),
 })
 const composition = Film.composition({

@@ -1,4 +1,4 @@
-import { Sound } from "corte"
+import { Sound } from "corte-video"
 import { bar, type Era, fps, startOf, total } from "./timeline.ts"
 
 // The score, synthesized in TypeScript: one tune, played by each era's instruments. Silent-film

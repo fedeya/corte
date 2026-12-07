@@ -1,6 +1,6 @@
 import { expect, it } from "@effect/vitest"
 import { Effect, Schema } from "effect"
-import { Assets, Rasterizer, Scene, Skia, Video, VideoUI } from "corte"
+import { Assets, Rasterizer, Scene, Skia, Video, VideoUI } from "corte-video"
 import { expectTypeOf } from "vitest"
 import { resvg, services, skiaBuild } from "./support.ts"
 
@@ -14,20 +14,20 @@ const Shapes = Video.view({
     h.group(
       h.rect
         .key("outline")
-        .geometry({ x: 10, y: 10, width: 44, height: 38, radius: 16, radiusY: 6 })
-        .style({ stroke: { color: "#FF0000", width: 4 } }),
+        .geometry({ at: { x: 10, y: 10 }, width: 44, height: 38 })
+        .style({ stroke: { color: "#FF0000", width: 4 }, radius: { x: 16, y: 6 } }),
       h.ellipse
-        .geometry({ cx: 33, cy: 75, rx: 20, ry: 13 })
+        .geometry({ at: { x: 33, y: 75 }, anchor: "center", width: 40, height: 26 })
         .style({
           fill: "#00FF00",
           fillOpacity: 0.5,
           opacity: 0.5,
           stroke: { color: "#0000FF", width: 8, opacity: 0.75 },
         }),
-      h.path.geometry({ d: nested }).style({ fill: "#FF0000", fillRule: "evenodd" }),
-      h.group.translateBy({ x: 50, y: 0 }).children(h.path.geometry({ d: nested }).style({ fill: "#FF0000" })),
+      h.path.d(nested).style({ fill: "#FF0000", fillRule: "evenodd" }),
+      h.group.geometry({ at: { x: 50, y: 0 } }).children(h.path.d(nested).style({ fill: "#FF0000" })),
       h.path
-        .geometry({ d: "M60 80H155" })
+        .d("M60 80H155")
         .style({
           stroke: {
             color: "#FFFFFF",
@@ -39,7 +39,7 @@ const Shapes = Video.view({
             dashOffset: 2,
           },
         }),
-      h.rect.geometry({ x: 0, y: 0, ...viewport }),
+      h.rect.geometry({ at: { x: 0, y: 0 }, ...viewport }),
     ),
 })
 
@@ -67,7 +67,7 @@ const checkPixels = (canvas: Rasterizer.Canvas, scene: Scene.Frame) =>
   })
 
 // What a tag can't draw without, the compiler asks for: a view that leaves it out doesn't compile.
-const box = { x: 0, y: 0, width: 10, height: 10 }
+const box = { at: { x: 0, y: 0 }, width: 10, height: 10 }
 const picture = Assets.image("still", "still.png")
 const clip = Assets.video("clip", "clip.mp4")
 
@@ -81,19 +81,17 @@ const withH = (check: (h: Video.H) => void) =>
 
 it.effect("asks for what each element can't draw without, in any order", () =>
   withH((h) => {
-    expectTypeOf(h.rect).not.toExtend<Video.Content>()
-    expectTypeOf(h.ellipse).not.toExtend<Video.Content>()
-    expectTypeOf(h.path).not.toExtend<Video.Content>()
-    expectTypeOf(h.label).not.toExtend<Video.Content>()
-    expectTypeOf(h.rect.key("a").style({ fill: "#FFFFFF" })).not.toExtend<Video.Content>()
-    expectTypeOf(h.rect.geometry(box)).toExtend<Video.Content>()
+    // A rect, an ellipse and a label draw as they are: their size comes from where they're laid out.
+    expectTypeOf(h.rect).toExtend<Video.Content>()
+    expectTypeOf(h.ellipse).toExtend<Video.Content>()
+    expectTypeOf(h.label.children("text")).toExtend<Video.Content>()
     expectTypeOf(h.rect.key("a").style({ fill: "#FFFFFF" }).geometry(box)).toExtend<Video.Content>()
-    expectTypeOf(
-      h.rect.geometry(box).key("a").style({ fill: "#FFFFFF" }).style({ opacity: 0.5 }),
-    ).toExtend<Video.Content>()
-    expectTypeOf(h.label.geometry({ x: 0, y: 0 }).children("text")).toExtend<Video.Content>()
+    expectTypeOf(h.rect.key("a").style({ fill: "#FFFFFF", opacity: 0.5 }).geometry(box)).toExtend<Video.Content>()
 
-    expectTypeOf(h.image.source(picture)).not.toExtend<Video.Content>()
+    // A path needs its outline, and the others what they show.
+    expectTypeOf(h.path).not.toExtend<Video.Content>()
+    expectTypeOf(h.path.style({ fill: "#FFFFFF" }).geometry(box)).not.toExtend<Video.Content>()
+    expectTypeOf(h.path.style({ fill: "#FFFFFF" }).geometry(box).d("M 0 0 L 10 10")).toExtend<Video.Content>()
     expectTypeOf(h.image.geometry(box)).not.toExtend<Video.Content>()
     expectTypeOf(h.image.geometry(box).source(picture)).toExtend<Video.Content>()
     expectTypeOf(h.video.source(clip).geometry(box)).not.toExtend<Video.Content>()
@@ -107,38 +105,34 @@ it.effect("asks for what each element can't draw without, in any order", () =>
 
 it.effect("takes geometry and style as the Scene schemas check them", () =>
   withH((h) => {
-    expectTypeOf<Parameters<Video.H["rect"]["geometry"]>[0]>().toEqualTypeOf<{
-      readonly x: number
-      readonly y: number
-      readonly width: number
-      readonly height: number
-      readonly radius?: number | undefined
-      readonly radiusY?: number | undefined
-    }>()
-    expectTypeOf<Parameters<Video.H["ellipse"]["geometry"]>[0]>().toEqualTypeOf<{
-      readonly cx: number
-      readonly cy: number
-      readonly rx: number
-      readonly ry: number
-    }>()
-    expectTypeOf<Parameters<Video.H["path"]["geometry"]>[0]>().toEqualTypeOf<{ readonly d: string }>()
+    // Every node takes the same geometry: where it is and how big, pinned at a point or aligned.
+    expectTypeOf<Parameters<Video.H["rect"]["geometry"]>[0]>().toEqualTypeOf<
+      Parameters<Video.H["image"]["geometry"]>[0]
+    >()
+    h.rect.geometry({ at: { x: 10, y: 10 }, anchor: "center", width: "50%", height: 40 })
+    h.rect.geometry({ align: "center", width: 40, height: 40 })
+    h.rect.geometry({ grow: 1, minWidth: 20 })
     expectTypeOf<Parameters<Video.H["path"]["style"]>[0]>().toHaveProperty("fillRule")
     expectTypeOf<Parameters<Video.H["rect"]["style"]>[0]>().not.toHaveProperty("fillRule")
-    expectTypeOf<Scene.RectGeometry & Scene.ShapeStyle>().toExtend<Omit<Scene.Rect, "_tag">>()
-    expectTypeOf<Scene.PathGeometry & Scene.PathStyle>().toExtend<Omit<Scene.Path, "_tag">>()
-    expectTypeOf<{ x: number; y: number; height: number }>().not.toExtend<Scene.RectGeometry>()
+    expectTypeOf<Parameters<Video.H["rect"]["style"]>[0]>().toHaveProperty("radius")
+    expectTypeOf<Scene.Geometry & Scene.ShapeStyle>().toExtend<Omit<Scene.Rect, "_tag">>()
+    expectTypeOf<Scene.Geometry & Scene.PathStyle & { d: string }>().toExtend<Omit<Scene.Path, "_tag">>()
     // A rect holds no children.
     expectTypeOf(h.rect.geometry(box)).not.toHaveProperty("children")
 
     const rejected = [
       // @ts-expect-error a fill is style, not geometry
       () => h.rect.geometry({ ...box, fill: "#FFFFFF" }),
-      // @ts-expect-error a rect has to have its geometry to be drawn
-      () => h.group(h.rect.style({ fill: "#FFFFFF" })),
+      // @ts-expect-error a node is placed in its own box, not by its corner's x and y
+      () => h.rect.geometry({ x: 0, y: 0, width: 10, height: 10 }),
+      // @ts-expect-error pinned at a point or aligned in its parent, not both
+      () => h.rect.geometry({ at: { x: 0, y: 0 }, align: "center" }),
+      // @ts-expect-error a path has to have its outline to be drawn
+      () => h.group(h.path.style({ fill: "#FFFFFF" })),
       // @ts-expect-error text goes inside a label, not in a group
       () => h.group("bare"),
     ]
-    expect(rejected).toHaveLength(3)
+    expect(rejected).toHaveLength(5)
   }),
 )
 
@@ -153,21 +147,19 @@ it.effect("sets the same paint in any order, and unsets a key with undefined", (
         const last = h.rect.geometry(box).style({ fill: "#FFFFFF", stroke: ring }).key("b").style({ stroke: undefined })
         expect(first.elementKey).toBe("a")
         expect(last.elementKey).toBe("b")
-        expect(first.elementProps["paint"]).toEqual(last.elementProps["paint"])
+        // The paint keeps the key too, so the frame names the node by it.
+        expect(first.elementProps["paint"]).toEqual({ ...Object(last.elementProps["paint"]), key: "a" })
         return h.group(
           first,
           last,
-          h.rect
-            .geometry({ ...box, radius: 4 })
-            .geometry({ ...box, radius: undefined })
-            .style({ stroke: ring }),
+          h.rect.geometry(box).style({ radius: 4 }).style({ stroke: ring, radius: undefined }),
         )
       },
     })
     const { scene } = yield* VideoUI.prerender(Ordered, {}, viewport)
     expect(scene.root.children).toEqual([
-      Scene.Rect({ ...box, fill: "#FFFFFF" }),
-      Scene.Rect({ ...box, fill: "#FFFFFF" }),
+      Scene.Rect({ ...box, key: "a", fill: "#FFFFFF" }),
+      Scene.Rect({ ...box, key: "b", fill: "#FFFFFF" }),
       Scene.Rect({ ...box, stroke: ring }),
     ])
   }),
@@ -178,10 +170,12 @@ it.effect("draws text without a style as CSS does, 16 pixels and black", () =>
     const Plain = Video.view({
       name: "Plain",
       props: Schema.Struct({}),
-      view: (h) => h.label.geometry({ x: 4, y: 20 }).children("Plain"),
+      view: (h) => h.label.geometry({ at: { x: 4, y: 20 }, anchor: { y: "baseline" } }).children("Plain"),
     })
     const { scene } = yield* VideoUI.prerender(Plain, {}, viewport)
-    expect(scene.root.children).toEqual([Scene.Text({ x: 4, y: 20, fontSize: 16, fill: "#000000", text: "Plain" })])
+    expect(scene.root.children).toEqual([
+      Scene.Text({ at: { x: 4, y: 20 }, anchor: { y: "baseline" }, fontSize: 16, fill: "#000000", text: "Plain" }),
+    ])
   }),
 )
 

@@ -1,10 +1,10 @@
 import { expect, it } from "@effect/vitest"
 import { Effect, Schema } from "effect"
-import { Pixels, Rasterizer, Scene, Skia, Video, VideoUI } from "corte"
+import { Pixels, Rasterizer, Scene, Skia, Video, VideoUI } from "corte-video"
 import { fonts, resvg, services, skiaBuild } from "./support.ts"
 
 const viewport = { width: 120, height: 80 }
-const black = Scene.Rect({ x: 0, y: 0, width: 120, height: 80, fill: "#000000" })
+const black = Scene.Rect({ at: { x: 0, y: 0 }, width: 120, height: 80, fill: "#000000" })
 const frame = (...nodes: ReadonlyArray<Scene.Node>) =>
   Scene.Frame({ width: viewport.width, height: viewport.height, root: Scene.Group({ children: [black, ...nodes] }) })
 
@@ -41,7 +41,7 @@ it.effect("fills a box with a declared source's pixels, as many as the frame sho
   Effect.gen(function* () {
     const { look } = yield* resvg(declared)
     const shown = yield* look(
-      frame(Scene.Pixels({ ...Stripes.with({ count: 2 }), x: 20, y: 10, width: 80, height: 40 })),
+      frame(Scene.Pixels({ at: { x: 20, y: 10 }, ...Stripes.with({ count: 2 }), width: 80, height: 40 })),
     )
     expect(embedded(shown.svg)).toEqual([[80, 40]])
     // Four stripes 20 wide: white, red, white, red.
@@ -56,9 +56,8 @@ it.effect("fills a box with a declared source's pixels, as many as the frame sho
     const coarse = yield* look(
       frame(
         Scene.Pixels({
+          at: { x: 20, y: 10 },
           ...Stripes.with({ count: 2 }),
-          x: 20,
-          y: 10,
           width: 80,
           height: 40,
           resolution: 0.25,
@@ -70,14 +69,14 @@ it.effect("fills a box with a declared source's pixels, as many as the frame sho
     const shrunk = yield* look(
       frame({
         _tag: "Group",
-        transform: { scale: 0.5 },
-        children: [Scene.Pixels({ ...Stripes.with({ count: 2 }), x: 0, y: 0, width: 80, height: 40 })],
+        transform: { origin: { x: 0, y: 0 }, scale: 0.5 },
+        children: [Scene.Pixels({ at: { x: 0, y: 0 }, ...Stripes.with({ count: 2 }), width: 80, height: 40 })],
       }),
     )
     expect(embedded(shrunk.svg)).toEqual([[40, 20]])
     // A box out of the frame draws nothing.
     const away = yield* look(
-      frame(Scene.Pixels({ ...Stripes.with({ count: 2 }), x: 500, y: 10, width: 80, height: 40 })),
+      frame(Scene.Pixels({ at: { x: 500, y: 10 }, ...Stripes.with({ count: 2 }), width: 80, height: 40 })),
     )
     expect(embedded(away.svg)).toEqual([])
   }).pipe(Effect.provide(services)),
@@ -91,8 +90,8 @@ it.effect("draws a source inside a layer at the layer's resolution, under its fi
     const { svg, pixels } = yield* look(
       frame({
         _tag: "Group",
-        layer: { resolution: 1 / 4, sampling: "pixelated", filters: [{ _tag: "Dither", palette: [ink, paper] }] },
-        children: [Scene.Pixels({ ...Stripes.with({ count: 3 }), x: 0, y: 0, width: 120, height: 80 })],
+        layer: { resolution: 1 / 4, sampling: "pixelated", filters: [Scene.Filter.Dither({ palette: [ink, paper] })] },
+        children: [Scene.Pixels({ at: { x: 0, y: 0 }, ...Stripes.with({ count: 3 }), width: 120, height: 80 })],
       }),
     )
     // The layer's 30 by 20 pixels are all the frame embeds: the source drew into them.
@@ -118,7 +117,7 @@ it.effect("draws a source the clips around it hide, where its group's shadow sho
             Scene.Group({
               clip: { x: 50, y: 0, width: 20, height: 80 },
               shadow: { x: -30, y: 0, blur: 0, color: "#00FF00" },
-              children: [Scene.Pixels({ ...Stripes.with({ count: 1 }), x: 50, y: 10, width: 20, height: 40 })],
+              children: [Scene.Pixels({ at: { x: 50, y: 10 }, ...Stripes.with({ count: 1 }), width: 20, height: 40 })],
             }),
           ],
         }),
@@ -133,16 +132,18 @@ it.effect("fails with the source that's missing, the params that don't fit, or w
   Effect.gen(function* () {
     const { canvas } = yield* resvg(declared)
     const missing = yield* Effect.flip(
-      canvas.rgba(frame(Scene.Pixels({ source: "nowhere", x: 0, y: 0, width: 10, height: 10 }))),
+      canvas.rgba(frame(Scene.Pixels({ at: { x: 0, y: 0 }, source: "nowhere", width: 10, height: 10 }))),
     )
     expect(missing).toMatchObject({ _tag: "MissingAsset", kind: "source", key: "nowhere" })
     expect(missing.message).toBe('Source of pixels "nowhere" is not declared in the composition assets')
     const unfit = yield* Effect.flip(
-      canvas.rgba(frame(Scene.Pixels({ source: "Stripes", params: { count: -1 }, x: 0, y: 0, width: 10, height: 10 }))),
+      canvas.rgba(
+        frame(Scene.Pixels({ at: { x: 0, y: 0 }, source: "Stripes", params: { count: -1 }, width: 10, height: 10 })),
+      ),
     )
     expect(unfit).toMatchObject({ _tag: "SourceError", source: "Stripes", reason: { _tag: "InvalidParamsError" } })
     const thrown = yield* Effect.flip(
-      canvas.rgba(frame(Scene.Pixels({ ...Broken.with({}), x: 0, y: 0, width: 10, height: 10 }))),
+      canvas.rgba(frame(Scene.Pixels({ at: { x: 0, y: 0 }, ...Broken.with({}), width: 10, height: 10 }))),
     )
     expect(thrown).toMatchObject({ _tag: "SourceError", source: "Broken", reason: { _tag: "DrawFailedError" } })
     expect(thrown.message).toBe('The source "Broken": The pen ran dry')
@@ -158,17 +159,16 @@ it.effect("compiles h.pixels to a pixels node whose params are data", () =>
         h.group(
           h.pixels
             .source(Stripes.with({ count: 3 }))
-            .geometry({ x: 0, y: 0, width: 32, height: 32 })
+            .geometry({ at: { x: 0, y: 0 }, width: 32, height: 32 })
             .style({ opacity: 0.5 }),
         ),
     })
     const { scene } = yield* VideoUI.prerender(Striped, {}, { width: 32, height: 32 })
     expect(scene.root.children[0]).toEqual({
       _tag: "Pixels",
+      at: { x: 0, y: 0 },
       source: "Stripes",
       params: { count: 3 },
-      x: 0,
-      y: 0,
       width: 32,
       height: 32,
       opacity: 0.5,
@@ -183,13 +183,19 @@ it.effect.skipIf(!skiaBuild)("draws sources on Skia as on resvg", () =>
     const skia = yield* Rasterizer.Rasterizer.pipe(Effect.provide(Skia.layer))
     const canvas = yield* skia.prepare(reference.loaded)
     const picture = frame(
-      Scene.Pixels({ ...Stripes.with({ count: 3 }), x: 10, y: 10, width: 60, height: 40, opacity: 0.8 }),
+      Scene.Pixels({ at: { x: 10, y: 10 }, ...Stripes.with({ count: 3 }), width: 60, height: 40, opacity: 0.8 }),
       // Whole pixels at whole scales: the two blend the edges of a stretched picture each their own way.
       {
         _tag: "Group",
         layer: { resolution: 1 / 4, sampling: "pixelated" },
         children: [
-          Scene.Pixels({ ...Stripes.with({ count: 2 }), x: 72, y: 20, width: 40, height: 48, sampling: "pixelated" }),
+          Scene.Pixels({
+            at: { x: 72, y: 20 },
+            ...Stripes.with({ count: 2 }),
+            width: 40,
+            height: 48,
+            sampling: "pixelated",
+          }),
         ],
       },
     )

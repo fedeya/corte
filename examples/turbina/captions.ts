@@ -1,4 +1,4 @@
-import { Animation, Captions, Cut, Video } from "corte"
+import { Animation, Captions, Cut, Video } from "corte-video"
 import { Option, Schema } from "effect"
 import { Fractal } from "./fractal.ts"
 import { cream, filmTime, ink } from "./look.ts"
@@ -26,29 +26,28 @@ export const Caption = Video.view({
     const wild = Option.exists(Cut.at(h.reads.cut, now.at), trip)
     const wobble = wild ? 3 * Math.sin(time * 10) : 0
     const glow = wild ? `hsl(${time * 270} 100% 55%)` : ink
+    // The line stands at the foot of the frame and rises into place; on the trip it wobbles.
     return h.group
-      .opacity(Math.min(enter, leave))
-      .translateBy({ x: 0, y: 8 * (1 - enter) })
+      .overlap({ padding: { bottom: 58 }, align: { x: "center", y: "end" } })
+      .style({ opacity: Math.min(enter, leave), translate: { x: 0, y: 8 * (1 - enter) } })
       .children(
         h.group
-          .transform({ rotation: wobble * 0.3, origin: { x: 960, y: 990 } })
-          .shadow({ x: wild ? 4 : 0, y: wild ? 4 : 2, blur: wild ? 0 : 12, color: glow, opacity: wild ? 1 : 0.85 })
+          .style({
+            shadow: { x: wild ? 4 : 0, y: wild ? 4 : 2, blur: wild ? 0 : 12, color: glow, opacity: wild ? 1 : 0.85 },
+            transform: { rotation: wobble * 0.3 },
+          })
           .children(
             translation === undefined
               ? h.label
-                  .geometry({ x: 960, y: 1010 })
-                  .style({ fontSize: 46, fill: cream, anchor: "middle", baseline: "last", maxWidth: 1500 })
+                  .geometry({ maxWidth: 1500 })
+                  .style({ fontSize: 46, fill: cream, textAlign: "center" })
                   .children(line)
-              : h.group(
-                  h.label
-                    .geometry({ x: 960, y: 958 })
-                    .style({ fontSize: 52, fill: cream, anchor: "middle" })
-                    .children(line),
-                  h.label
-                    .geometry({ x: 960, y: 1012 })
-                    .style({ fontSize: 38, fill: "#E9DCC8", anchor: "middle", font: CrimsonItalic })
-                    .children(translation),
-                ),
+              : h.group
+                  .column({ align: "center", gap: 0 })
+                  .children(
+                    h.label.style({ fontSize: 52, fill: cream }).children(line),
+                    h.label.style({ fontSize: 38, fill: "#E9DCC8", font: CrimsonItalic }).children(translation),
+                  ),
           ),
       )
   },

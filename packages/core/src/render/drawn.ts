@@ -1,0 +1,209 @@
+// The laid tree: what layout makes of a frame and what svg.ts draws. Every box is where layout put
+// it, in its parent group's coordinates, and every size, gradient, clip and origin is in pixels.
+// It's corte's own: a view writes the Scene IR, which says where things go; this says where they
+// are. A node of the frame is one node here, at the same path, so what drawing finds wrong names
+// the node the view drew: a node with effects of its own is wrapped in a group marked `same`, whose
+// only child is drawn at the group's path.
+import type * as Scene from "../scene.ts"
+
+export type { AssetId, Viewport, Stroke, Sampling, Fit, Layer, Filter, Matrix, Shadow, BlendMode } from "../scene.ts"
+export type { ColorAdjust, Translation } from "../scene.ts"
+
+export interface Point {
+  readonly x: number
+  readonly y: number
+}
+
+export type Gradient =
+  | { readonly _tag: "Linear"; readonly from: Point; readonly to: Point; readonly stops: Scene.Gradient["stops"] }
+  | {
+      readonly _tag: "Radial"
+      readonly center: Point
+      readonly radius: number
+      readonly radiusY?: number | undefined
+      readonly stops: Scene.Gradient["stops"]
+    }
+
+export type Fill = string | Gradient
+
+export interface ShapeStyle {
+  readonly fill?: Fill | undefined
+  readonly fillOpacity?: number | undefined
+  readonly stroke?: Scene.Stroke | undefined
+  readonly opacity?: number | undefined
+}
+
+export interface TransformParts {
+  readonly scale?: number | undefined
+  readonly scaleX?: number | undefined
+  readonly scaleY?: number | undefined
+  readonly skewX?: number | undefined
+  readonly skewY?: number | undefined
+  readonly rotation?: number | undefined
+  readonly origin?: Point | undefined
+}
+
+export type Transform = TransformParts | Scene.Matrix
+
+export interface ClipRect {
+  readonly x: number
+  readonly y: number
+  readonly width: number
+  readonly height: number
+  readonly radius?: number | undefined
+  /** Its corners' vertical radius, when it isn't `radius`. */
+  readonly radiusY?: number | undefined
+}
+
+export interface ClipPath {
+  readonly d: string
+}
+
+export type Clip = ClipRect | ClipPath
+
+export interface Box {
+  readonly x: number
+  readonly y: number
+  readonly width: number
+  readonly height: number
+}
+
+export interface Rect extends Box, ShapeStyle {
+  readonly _tag: "Rect"
+  readonly radius?: number | undefined
+  readonly radiusY?: number | undefined
+}
+
+export interface Ellipse extends ShapeStyle {
+  readonly _tag: "Ellipse"
+  readonly cx: number
+  readonly cy: number
+  readonly rx: number
+  readonly ry: number
+}
+
+export interface Path extends ShapeStyle {
+  readonly _tag: "Path"
+  readonly d: string
+  readonly fillRule?: "nonzero" | "evenodd" | undefined
+}
+
+export interface TextBox {
+  readonly fill: Fill
+  readonly padding?: number | { readonly x: number; readonly y: number } | undefined
+  readonly radius?: number | undefined
+  readonly stroke?: Scene.Stroke | undefined
+  readonly opacity?: number | undefined
+}
+
+export interface Run {
+  readonly text: string
+  readonly fill?: Fill | undefined
+  readonly family?: string | undefined
+  readonly opacity?: number | undefined
+  readonly fontSize?: number | undefined
+  readonly box?: TextBox | undefined
+}
+
+export interface GlyphStyle {
+  readonly fontSize: number
+  readonly fill: Fill
+  readonly opacity?: number | undefined
+  readonly family?: string | undefined
+  readonly anchor?: "start" | "middle" | "end" | undefined
+  readonly letterSpacing?: number | undefined
+  readonly stroke?: Scene.Stroke | undefined
+}
+
+/** Text in lines from (`x`, `y`): its first line's baseline at `y`, or its last's. */
+export interface Text extends GlyphStyle {
+  readonly _tag: "Text"
+  readonly x: number
+  readonly y: number
+  readonly text: string
+  readonly runs?: readonly [Run, ...Array<Run>] | undefined
+  readonly lineHeight?: number | undefined
+  readonly maxWidth?: number | undefined
+  readonly baseline?: "first" | "last" | undefined
+  readonly box?: TextBox | undefined
+}
+
+export interface TextPath extends GlyphStyle {
+  readonly _tag: "TextPath"
+  readonly x: number
+  readonly y: number
+  readonly path: { readonly d: string; readonly offset?: number | undefined }
+  readonly text: string
+}
+
+export interface Image extends Box {
+  readonly _tag: "Image"
+  readonly asset: Scene.AssetId
+  readonly fit?: Scene.Fit | undefined
+  readonly sampling?: Scene.Sampling | undefined
+  readonly opacity?: number | undefined
+}
+
+export interface Video extends Box {
+  readonly _tag: "Video"
+  readonly asset: Scene.AssetId
+  readonly time: number
+  readonly fit?: Scene.Fit | undefined
+  readonly sampling?: Scene.Sampling | undefined
+  readonly opacity?: number | undefined
+}
+
+export interface PixelsInput<Child = Node> {
+  readonly name: string
+  readonly width: number
+  readonly height: number
+  readonly children: ReadonlyArray<Child>
+  /** The order its children are painted in, by index, when it isn't theirs: by `zIndex`. */
+  readonly order?: ReadonlyArray<number> | undefined
+}
+
+export interface Pixels extends Box {
+  readonly _tag: "Pixels"
+  readonly source: string
+  readonly params?: Scene.PixelsSource["params"]
+  readonly resolution?: number | undefined
+  readonly sampling?: Scene.Sampling | undefined
+  readonly opacity?: number | undefined
+  readonly inputs?: ReadonlyArray<PixelsInput> | undefined
+}
+
+export interface Group {
+  readonly _tag: "Group"
+  readonly translate?: Scene.Translation | undefined
+  readonly transform?: Transform | undefined
+  readonly opacity?: number | undefined
+  readonly clip?: Clip | undefined
+  readonly blur?: number | undefined
+  readonly shadow?: Scene.Shadow | undefined
+  readonly blend?: Scene.BlendMode | undefined
+  readonly color?: Scene.ColorAdjust | undefined
+  readonly mask?: ReadonlyArray<Node> | undefined
+  readonly layer?: Scene.Layer | undefined
+  /** A layer's laid size, its box from its origin, which its filters are measured on. */
+  readonly size?: { readonly width: number; readonly height: number } | undefined
+  /** Its box, painted behind its children, at its own path. */
+  readonly backdrop?: Rect | undefined
+  /** It's its only child's effects: the child is drawn at the group's path. */
+  readonly same?: true | undefined
+  /** The order its children are drawn in, by index, when it isn't theirs: by `zIndex`. */
+  readonly order?: ReadonlyArray<number> | undefined
+  readonly children: ReadonlyArray<Node>
+}
+
+export type Node = Group | Rect | Ellipse | Path | Text | TextPath | Image | Video | Pixels
+
+/** A frame laid out: its size and its laid root. */
+export interface Frame {
+  readonly _tag: "Laid"
+  readonly width: number
+  readonly height: number
+  readonly root: Group
+}
+
+export const Group = (fields: Omit<Group, "_tag">): Group => ({ ...fields, _tag: "Group" })
+export const Frame = (fields: Omit<Frame, "_tag">): Frame => ({ ...fields, _tag: "Laid" })

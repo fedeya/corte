@@ -37,11 +37,16 @@ const lineSpans = <M>(h: Html.H<M>, text: string, tokens: ReadonlyArray<number> 
  * Highlighted code inside an existing element, such as an inline <code>. Code the build didn't
  * highlight is drawn plain.
  */
-export const CodeSpans = <M>(h: Html.H<M>, highlights: Highlights, code: string, language: string) => {
+export const CodeSpans = <M>(h: Html.H<M>, highlights: Highlights, code: string, language: string) =>
+  CodeLines(h, highlights, code, language).flatMap((spans, index) => [
+    ...(index === 0 ? [] : ["\n"]),
+    h.span.children(...spans),
+  ])
+
+/** Highlighted code a line at a time, each line's spans, for a view that sets some lines apart. */
+export const CodeLines = <M>(h: Html.H<M>, highlights: Highlights, code: string, language: string) => {
   const lines = highlights[highlightKey(code, language)]
-  return code
-    .split("\n")
-    .flatMap((text, index) => [...(index === 0 ? [] : ["\n"]), h.span.children(...lineSpans(h, text, lines?.[index]))])
+  return code.split("\n").map((text, index) => lineSpans(h, text, lines?.[index]))
 }
 
 /** A highlighted code block, with `className`, the class of where it is, beside its own. */

@@ -1,4 +1,3 @@
-import { Head } from "effect/ui"
 import { Html, Markdown } from "effect/ui/html"
 import { Schema } from "effect"
 import { guideCard } from "../cards.ts"
@@ -34,7 +33,6 @@ export const guidePage = (guide: Guide, data: unknown) => {
     init: () => ({}),
     update: ($) => $.model,
     head: () => [
-      Head.title(guide.title),
       Seo.description(guide.summary),
       ...Seo.card(
         guideCard(guide.slug),

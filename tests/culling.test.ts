@@ -1,7 +1,7 @@
 import { describe, expect, it } from "@effect/vitest"
 import { Resvg } from "@resvg/resvg-js"
 import { Effect } from "effect"
-import { Assets, Scene } from "corte"
+import { Assets, Scene } from "corte-video"
 import { resvg, services } from "./support.ts"
 
 // The SVG writer leaves out what can't show, so the box it gives a path must hold all its ink: an
@@ -9,7 +9,7 @@ import { resvg, services } from "./support.ts"
 
 const viewport = { width: 120, height: 80 }
 const white = "#FFFFFF"
-const black = Scene.Rect({ x: 0, y: 0, width: 120, height: 80, fill: "#000000" })
+const black = Scene.Rect({ at: { x: 0, y: 0 }, width: 120, height: 80, fill: "#000000" })
 const frame = (...nodes: ReadonlyArray<Scene.Node>) =>
   Scene.Frame({ width: viewport.width, height: viewport.height, root: Scene.Group({ children: [black, ...nodes] }) })
 
@@ -74,7 +74,7 @@ describe("Culling", () => {
       const clipped = yield* drawn({
         _tag: "Group",
         clip: { d: "M -10 -10 A 1 1 0 0 0 130 -10 Z" },
-        children: [Scene.Rect({ x: 0, y: 0, width: 120, height: 80, fill: white })],
+        children: [Scene.Rect({ at: { x: 0, y: 0 }, width: 120, height: 80, fill: white })],
       })
       expect(clipped).toBeGreaterThan(5000)
     }).pipe(Effect.provide(services)),
@@ -86,18 +86,17 @@ describe("Culling", () => {
       const drawn = (node: Scene.Node) => Effect.map(look(frame(node)), ({ pixels }) => lit(pixels))
       const thick = { color: white, width: 100 }
       // An empty label left of the frame: only its box's stroke reaches in.
-      const boxed = Scene.Text({
-        x: -40,
-        y: 40,
-        fontSize: 10,
-        fill: white,
-        box: { fill: "none", padding: 10, stroke: thick },
-        text: "",
+      const boxed = Scene.Group({
+        at: { x: -50, y: 40 },
+        anchor: { y: "baseline" },
+        layout: { direction: "overlap", padding: 10 },
+        stroke: thick,
+        children: [Scene.Text({ fontSize: 10, fill: white, text: "" })],
       })
       expect(yield* drawn(boxed)).toBeGreaterThan(0)
       // A badge left of the frame: only its stroke reaches in.
       const badge: Scene.Node = {
-        ...Scene.Text({ x: -40, y: 40, fontSize: 10, fill: "none", text: "a" }),
+        ...Scene.Text({ at: { x: -40, y: 40 }, anchor: { y: "baseline" }, fontSize: 10, fill: "none", text: "a" }),
         runs: [{ text: "a", box: { fill: "none", padding: 10, stroke: thick } }],
       }
       expect(yield* drawn(badge)).toBeGreaterThan(0)
@@ -110,7 +109,7 @@ describe("Culling", () => {
       const drawn = (node: Scene.Node) => Effect.map(look(frame(node)), ({ pixels }) => lit(pixels))
       // Small lines far below the frame, around a large one that reaches up into it.
       const tall: Scene.Node = {
-        ...Scene.Text({ x: 10, y: 260, fontSize: 10, fill: white, text: "a\nA\na" }),
+        ...Scene.Text({ at: { x: 10, y: 260 }, anchor: { y: "baseline" }, fontSize: 10, fill: white, text: "a\nA\na" }),
         runs: [{ text: "a\n" }, { text: "A", fontSize: 300 }, { text: "\na" }],
       }
       expect(yield* drawn(tall)).toBeGreaterThan(0)
@@ -121,7 +120,14 @@ describe("Culling", () => {
     Effect.gen(function* () {
       const { look } = yield* resvg()
       // Its measured width is negative, but its first glyph starts inside the frame.
-      const back = Scene.Text({ x: 2, y: 40, fontSize: 20, fill: white, letterSpacing: -50, text: "AA" })
+      const back = Scene.Text({
+        at: { x: 2, y: 40 },
+        anchor: { y: "baseline" },
+        fontSize: 20,
+        fill: white,
+        letterSpacing: -50,
+        text: "AA",
+      })
       expect(lit((yield* look(frame(back))).pixels)).toBeGreaterThan(0)
     }).pipe(Effect.provide(services)),
   )
@@ -132,7 +138,13 @@ describe("Culling", () => {
       const { look } = yield* resvg({ fonts: [Assets.font("Michroma", michroma)] })
       // Œ is 1.72 em wide in Michroma, measured at its table's average, 0.77: the last of four set
       // 80 px before the frame reaches into it.
-      const wide = Scene.Text({ x: -80, y: 40, fontSize: 20, fill: white, text: "ŒŒŒŒ" })
+      const wide = Scene.Text({
+        at: { x: -80, y: 40 },
+        anchor: { y: "baseline" },
+        fontSize: 20,
+        fill: white,
+        text: "ŒŒŒŒ",
+      })
       expect(lit((yield* look(frame(wide))).pixels)).toBeGreaterThan(0)
     }).pipe(Effect.provide(services)),
   )
@@ -154,12 +166,12 @@ describe("Culling", () => {
         children: [
           {
             _tag: "Group",
-            transform: { scale: 1e-6 },
+            transform: { origin: { x: 0, y: 0 }, scale: 1e-6 },
             children: [
               {
                 _tag: "Group",
-                transform: { scale: 1e6 },
-                children: [Scene.Rect({ x: 0, y: 0, width: 100, height: 100, fill: white })],
+                transform: { origin: { x: 0, y: 0 }, scale: 1e6 },
+                children: [Scene.Rect({ at: { x: 0, y: 0 }, width: 100, height: 100, fill: white })],
               },
             ],
           },
@@ -192,9 +204,7 @@ describe("Culling", () => {
             { x: 60 - box.x - box.width / 2, y: 0.5 - box.y - box.height },
           ]
           for (const move of moves) {
-            const { svg } = yield* look(
-              frame(Scene.Group({ translate: move, children: [Scene.Path({ d, fill: white })] })),
-            )
+            const { svg } = yield* look(frame(Scene.Group({ at: move, children: [Scene.Path({ d, fill: white })] })))
             if (!svg.includes(`d="${d}"`)) missed.push(`${d} moved by ${JSON.stringify(move)}`)
           }
         }

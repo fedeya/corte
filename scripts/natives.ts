@@ -27,7 +27,7 @@ import {
 class NativesError extends Schema.TaggedError<NativesError>()("NativesError", { message: Schema.String }) {}
 
 const Json = Schema.fromJsonString(Schema.Record(Schema.String, Schema.Unknown))
-const Version = Schema.fromJsonString(Schema.Struct({ version: Schema.String }))
+const Versioned = Schema.fromJsonString(Schema.Struct({ name: Schema.String, version: Schema.String }))
 
 const root = (path: Path.Path) => path.resolve(import.meta.dirname, "..")
 
@@ -113,7 +113,10 @@ const sync = Effect.fn("Natives.sync")(function* (check: boolean) {
   const spawner = yield* ChildProcessSpawner.ChildProcessSpawner
   const base = root(path)
   const at = (file: string) => path.join(base, file)
-  const { version } = yield* Schema.decodeEffect(Version)(yield* fs.readFileString(at(`${corte}/package.json`)))
+  // corte's name, as npm has it, and its version, which the native packages share.
+  const { name: corteName, version } = yield* Schema.decodeEffect(Versioned)(
+    yield* fs.readFileString(at(`${corte}/package.json`)),
+  )
   const license = yield* fs.readFileString(at("LICENSE"))
 
   // Every file as it should be.
@@ -135,7 +138,10 @@ const sync = Effect.fn("Natives.sync")(function* (check: boolean) {
     wanted.set(file, json(listing(manifest, names)))
   }
   const changesets = yield* Schema.decodeEffect(Json)(yield* fs.readFileString(at(".changeset/config.json")))
-  wanted.set(".changeset/config.json", json({ ...changesets, fixed: [["corte", ...natives.map(({ name }) => name)]] }))
+  wanted.set(
+    ".changeset/config.json",
+    json({ ...changesets, fixed: [[corteName, ...natives.map(({ name }) => name)]] }),
+  )
 
   // JSON is compared as data, whatever the order of its keys: the formatter decides its layout.
   const same = (file: string, current: string, next: string) =>

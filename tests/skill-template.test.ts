@@ -1,7 +1,7 @@
 import { expect, it } from "@effect/vitest"
 import { fileURLToPath, pathToFileURL } from "node:url"
 import { ConfigProvider, Effect, FileSystem, Layer, Path, Predicate } from "effect"
-import { Composition, Pixels, Speech } from "corte"
+import { Composition, Pixels, Speech } from "corte-video"
 import { stereoPcm16 } from "./fixtures/wav.ts"
 import { inter } from "../examples/hello-video/settings.ts"
 

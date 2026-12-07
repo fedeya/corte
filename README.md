@@ -24,14 +24,14 @@ An agent can't watch a render or hear a mix, so every step prints something it c
 frame, a contact sheet, the timeline, how each line sits over the music.
 
 ```sh
-bun add corte@npm:corte-video effect @effect/platform-bun
+bun add corte-video effect @effect/platform-bun
 bunx corte install skill
 ```
 
 Then ask your agent for a film: _"use the corte skill to make a 30-second sketch about our
 launch"_. The `corte` skill builds every shot, checks its own frames and mix, and renders.
-`corte-director` (experimental) pitches three films, writes a timed script, and designs the look
-and sound with you.
+`corte-director` (experimental) has three directors each prove a different film in a short
+playable pilot, screens them side by side for you to choose, and develops the chosen one.
 
 ## A film
 
@@ -39,8 +39,7 @@ Every frame is an [Effect UI](https://github.com/Effect-TS/effect/tree/main/pack
 view, a pure function of its moment; the timeline is an Effect program in film time.
 
 ```ts
-import { Effect } from "effect"
-import { Animation, Composition, Film, Video } from "corte"
+import { Animation, Composition, Film, Video } from "corte-video"
 
 const Title = Video.view({
   name: "Title",
@@ -49,10 +48,11 @@ const Title = Video.view({
     const now = h.reads.time
     const pop = Animation.spring({ frame: now.frame, fps: now.fps, delay: 6, damping: 12 })
     return h.group(
-      h.rect.geometry({ x: 0, y: 0, width: 1280, height: 720 }).style({ fill: "#141222" }),
-      h.group.translateBy({ x: 640, y: 384 }).transform({ scale: pop }).children(
-        h.label.geometry({ x: 0, y: 0 }).style({ fontSize: 72, fill: "#FFFAED", anchor: "middle" }).children("HELLO, WORLD."),
-      ),
+      h.rect.geometry({ width: "fill", height: "fill" }).style({ fill: "#141222" }),
+      h.label
+        .geometry({ align: "center" })
+        .style({ fontSize: 72, fill: "#FFFAED", transform: { scale: pop } })
+        .children("HELLO, WORLD."),
     )
   },
 })
@@ -60,7 +60,7 @@ const Title = Video.view({
 export default Composition.entry(
   Film.composition({
     video: { width: 1280, height: 720, fps: 30 },
-    timeline: () => Film.shot(Title, Effect.void, { length: "3 seconds" }),
+    timeline: () => Film.shot(Title, { length: "3 seconds" }),
   }),
 )
 ```
@@ -77,7 +77,7 @@ and Windows, x64 and ARM64.
 
 - **Drawing and layout**: shapes, text from the fonts' own metrics, text on a curve, masks, blur,
   shadows, blend modes, pixelated and dithered layers.
-- **3D**: meshes, OBJ/glTF/GLB models with skeletons, materials from chalk to glass, toon
+- **3D**: meshes, tubes swept along a path, OBJ/glTF/GLB models with skeletons, materials from chalk to glass, toon
   shading, shadows, fog and bloom, drawn on the GPU.
 - **Media**: images and video clips, and pixel sources drawn from code.
 - **Animation**: easing, tracks, springs, typewriter text, seeded noise.
@@ -99,7 +99,7 @@ and Windows, x64 and ARM64.
 - [`examples/rollo`](examples/rollo): the cartoon on the website, starring Clac.
 
 ```sh
-bun run corte render examples/cuadro/Cuadro.ts --backend skia-cpu --output out/cuadro.mp4
+bun run corte render examples/cuadro/Cuadro.ts --output out/cuadro.mp4
 ```
 
 ## Developing
@@ -119,9 +119,8 @@ A change that users will notice gets a changeset (`bunx changeset`). On main, th
 while changesets are pending; merging it stages the packages on npm through trusted publishing
 and tags the release on GitHub. Nothing is public until a maintainer approves each staged package
 with 2FA (each package's Staged Packages tab on npmjs.com, or `npm stage approve`), the platform
-packages before `corte-video`. By hand, `bun run release` publishes whatever npm doesn't have yet,
-asking for npm's second factor in the browser, once every platform's addon is in its package
-(a run of the [Natives](.github/workflows/natives.yml) workflow keeps them as artifacts).
+packages before `corte-video`. From a Mac, `bun run release` publishes whatever npm doesn't have
+yet, asking for npm's second factor in the browser.
 
 ## License
 

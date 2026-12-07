@@ -1,6 +1,6 @@
 import { describe, expect, it } from "@effect/vitest"
 import { Effect, Schema } from "effect"
-import { Moment } from "corte"
+import { Moment } from "corte-video"
 import * as Position from "../packages/cli/src/reading/position.ts"
 
 const decode = Schema.decodeUnknownSync(Position.PositionText)

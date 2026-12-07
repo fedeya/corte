@@ -3,6 +3,12 @@
   "semi": false,
   "printWidth": 120,
   "objectWrap": "collapse",
+  "overrides": [
+    {
+      "files": ["apps/docs/features/Hello.ts", "apps/docs/features/examples/**", "apps/docs/features/agents/**"],
+      "options": { "printWidth": 76 }
+    }
+  ],
   "ignorePatterns": [
     "**/node_modules/**",
     "**/dist/**",

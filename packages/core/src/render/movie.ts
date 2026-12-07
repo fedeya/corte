@@ -16,23 +16,28 @@ import * as Stream from "effect/Stream"
 import * as ChildProcess from "effect/process/ChildProcess"
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner"
 import { linesHeard, recordingsHeard, soundtrack as clipsOf } from "../internal/film-sound.ts"
+import { heardOf } from "../internal/heard.ts"
+import type { Timing } from "../internal/timeline.ts"
 import { FfmpegUnavailableError } from "../internal/ffmpeg.ts"
-import * as Loudness from "../internal/loudness.ts"
+import * as Meter from "../internal/loudness.ts"
+import * as Measure from "../internal/measure.ts"
 import {
   clearMargin,
   defaultConcurrency,
   formatOf,
   FramesInFlight,
+  KeyframesAt,
   platformLoudness,
   select,
   transparent,
 } from "../internal/movie.ts"
 import * as Rate from "../internal/rate.ts"
-import { read as readWav } from "../internal/wav.ts"
+import { pcm16 } from "../internal/wav.ts"
 import * as Words from "../internal/words.ts"
 import * as Yuv from "../internal/yuv.ts"
 import type { Sound, SpeechError } from "../speech/synthesizer.ts"
 import * as Composition from "../composition.ts"
+import * as Moment from "../moment.ts"
 import * as Output from "./output.ts"
 import { type DrawError, Rasterizer } from "./rasterizer.ts"
 import * as Soundtrack from "./soundtrack.ts"
@@ -341,6 +346,16 @@ export const write = Effect.fn("Movie.write")(function* <E>({
             }
       const frameBytes = width * height * 4
       const threads = (yield* FramesInFlight) ?? (yield* defaultConcurrency)
+      // Keyframes where they're asked for, each starting a group of pictures none before it refer to.
+      const keyframes = (yield* KeyframesAt)?.filter((frame) => frame > 0 && frame < durationInFrames) ?? []
+      const cuts =
+        keyframes.length === 0 || format === "gif"
+          ? []
+          : [
+              "-force_key_frames",
+              `expr:${keyframes.map((frame) => `eq(n,${frame})`).join("+")}`,
+              ...(format === "mp4" ? ["-forced-idr", "1"] : []),
+            ]
       const toYuv = format === "mp4" ? yield* Yuv.toYuv420 : Option.none<Yuv.ToYuv420>()
       yield* Effect.annotateCurrentSpan({
         "corte.encoder.threads": threads,
@@ -423,6 +438,7 @@ export const write = Effect.fn("Movie.write")(function* <E>({
           "-threads",
           String(threads),
           ...videoArgs(format, Option.isSome(toYuv)),
+          ...cuts,
           temporary,
         ],
         { stdin, stdout: "ignore", forceKillAfter: "2 seconds" },
@@ -465,9 +481,19 @@ type Written = ReturnType<typeof write<never>>
 type Mixed = ReturnType<typeof mixed<never>>
 
 /**
- * What a movie goes through FFmpeg for: `mix` mixes a film's sound into a WAV, which lasts as long
- * as the Scope, or gives none when it plays nothing, and `write` encodes an RGBA frame stream with
- * that soundtrack under it.
+ * What `Encoder`'s `mix` mixes: the frames of the film a movie is, or all of them, and how loud it's
+ * delivered.
+ *
+ * @category rendering
+ */
+export interface MixOptions extends Delivery {
+  readonly segment?: Span | undefined
+}
+
+/**
+ * How a movie is made from its frames and its sound: `mix` mixes a film's sound into a WAV, as loud
+ * as it's delivered, which lasts as long as the Scope, or gives none when it plays nothing, and `write` encodes an RGBA frame
+ * stream with that soundtrack under it, through FFmpeg.
  *
  * `write` fails as its frame stream does, cause and all. In `Movie.sink`, that stream's failure
  * arrives as a defect that `Stream.run` turns back into the failure it was, so an `Encoder` of your
@@ -481,7 +507,7 @@ export class Encoder extends Context.Service<
     readonly write: <E>(options: WriteOptions<E>) => Effect.Effect<Effect.Success<Written>, E | Effect.Error<Written>>
     readonly mix: <E>(
       prepared: Composition.Prepared<E>,
-      segment?: Span,
+      options?: MixOptions,
     ) => Effect.Effect<Effect.Success<Mixed>, Effect.Error<Mixed>, Scope.Scope>
   }
 >()("corte/Movie/Encoder") {
@@ -493,8 +519,8 @@ export class Encoder extends Context.Service<
       >()
       return Encoder.of({
         write: <E>(options: WriteOptions<E>) => write(options).pipe(Effect.provideContext(platform)),
-        mix: <E>(prepared: Composition.Prepared<E>, segment?: Span) =>
-          mixed(prepared, segment).pipe(Effect.provideContext(platform)),
+        mix: <E>(prepared: Composition.Prepared<E>, options?: MixOptions) =>
+          mixed(prepared, options).pipe(Effect.provideContext(platform)),
       })
     }),
   )
@@ -605,10 +631,11 @@ export const join = Effect.fn("Movie.join")(function* (
   )
 })
 
-const sampleRate = 48_000
-// What a prepared film plays, as clips for the mix: nothing for a composition drawn frame by frame.
-const clipsOfPrepared = <E>(prepared: Composition.Prepared<E>): ReadonlyArray<Soundtrack.Clip> =>
-  prepared.layout === undefined ? [] : clipsOf(prepared.layout, prepared.video.fps)
+const { sampleRate } = Soundtrack
+// What a prepared film plays, as clips for the mix, and the changes made to its roles and its master:
+// nothing for a composition drawn frame by frame.
+const clipsOfPrepared = <E>(prepared: Composition.Prepared<E>): Soundtrack.Mixing =>
+  prepared.layout === undefined ? { clips: [], strips: {} } : clipsOf(prepared.layout, prepared.video.fps)
 
 // The video a segment of a prepared composition is, and where it is in the whole.
 const windowOf = <E>(prepared: Composition.Prepared<E>, segment: Span | undefined) => ({
@@ -619,60 +646,58 @@ const windowOf = <E>(prepared: Composition.Prepared<E>, segment: Span | undefine
       : { startFrame: Composition.FrameIndex.make(segment.startFrame), totalFrames: prepared.video.durationInFrames },
 })
 
-// Mixes clips into a 16-bit WAV at `file`, as long as the segment.
+// Mixes clips into a 16-bit WAV at `file`, as long as the segment and as loud as it's delivered.
 const mixInto = Effect.fnUntraced(function* <E>(
   file: string,
   prepared: Composition.Prepared<E>,
-  clips: ReadonlyArray<Soundtrack.Clip>,
-  segment: Span | undefined,
+  { clips, strips }: Soundtrack.Mixing,
+  { segment, loudness }: MixOptions,
 ) {
-  const path = yield* Path.Path
-  const spawner = yield* ChildProcessSpawner.ChildProcessSpawner
-  const { inputs, filters } = yield* Soundtrack.ffmpegArgs({
-    clips,
-    directory: path.dirname(file),
-    ...windowOf(prepared, segment),
-  })
-  // The mix numbers its clips from input 1, after the picture; a silent source stands in for it.
-  const command = ChildProcess.make(
-    "ffmpeg",
-    [
-      "-hide_banner",
-      "-loglevel",
-      "error",
-      "-nostdin",
-      "-y",
-      "-f",
-      "lavfi",
-      "-i",
-      `anullsrc=r=${sampleRate}:cl=stereo`,
-      ...inputs,
-      ...filters,
-      "-map",
-      "[audio]",
-      "-c:a",
-      "pcm_s16le",
-      "-f",
-      "wav",
-      file,
-    ],
-    { stdout: "ignore", stderr: "ignore" },
-  )
-  const code = yield* spawner
-    .exitCode(command)
-    .pipe(Effect.mapError((cause) => encoderError(new FfmpegUnavailableError({ tool: "ffmpeg", cause }))))
-  if (code !== 0) {
-    return yield* encoderError(new FfmpegFailedError({ exitCode: code, log: "while mixing the soundtrack" }))
-  }
-}, Effect.scoped)
+  const audio = Soundtrack.mix({ clips, strips, loudness, ...windowOf(prepared, segment) })
+  yield* (yield* FileSystem.FileSystem).writeFile(file, pcm16(audio, Soundtrack.sampleRate))
+})
 
 /**
- * Where `Movie.soundtrack` writes the WAV, and which part of the film's sound: a scene's or a span's
- * only, as a movie of them would carry it, or all of it.
+ * The loudness a film's sound can be delivered at, in LUFS: −14 as video platforms play it, −16 for
+ * podcasts, −23 for broadcast (EBU R 128). From −70, under which BS.1770 hears silence, to 0.
  *
  * @category rendering
  */
-export interface SoundtrackOptions extends Selection {
+export const Loudness = Schema.Finite.check(
+  Schema.isBetween(Meter.range, {
+    message: `A loudness is from ${Meter.range.minimum} to ${Meter.range.maximum} LUFS, such as -14 as video platforms play it`,
+  }),
+)
+const decodeLoudness = (loudness: number | undefined) =>
+  loudness === undefined ? Effect.undefined : Schema.decodeEffect(Loudness)(loudness)
+
+/**
+ * How loud a film's sound is delivered: `loudness`, the integrated loudness in LUFS the whole film's
+ * mix is brought to, as platforms measure it. A scene or a span rendered alone gets the film's gain,
+ * so it sounds as it does in the film. The mix is turned by one gain after the master's own changes
+ * and before its limiter, so no peak passes the limiter's ceiling and the voices stand as far over
+ * the music, and `Movie.listen` with the same `loudness` measures what's delivered. It's turned up
+ * no further than where the limiter would pull its peaks down more than 3 dB: a mix with loud peaks
+ * over quiet parts stays short of its loudness, and `Movie.listen` says by how much. Without it,
+ * the mix is delivered as it's mixed.
+ *
+ * Where it's delivered is the render's to say: the same film goes out at −14 for the web and −23
+ * for broadcast. A `Mix.loudness` on the master instead is the film's own level, which every
+ * delivery starts from.
+ *
+ * @category rendering
+ */
+export interface Delivery {
+  readonly loudness?: number | undefined
+}
+
+/**
+ * Where `Movie.soundtrack` writes the WAV, which part of the film's sound, a scene's or a span's
+ * only, as a movie of them would carry it, or all of it, and how loud.
+ *
+ * @category rendering
+ */
+export interface SoundtrackOptions extends Selection, Delivery {
   readonly output: string
 }
 
@@ -685,21 +710,24 @@ export interface SoundtrackOptions extends Selection {
  */
 export const soundtrack = Effect.fn("Movie.soundtrack")(function* <E>(
   prepared: Composition.Prepared<E>,
-  { output, scene, span }: SoundtrackOptions,
+  { output, scene, span, loudness }: SoundtrackOptions,
 ) {
+  const delivered = yield* decodeLoudness(loudness)
   const segment = yield* select(prepared, { scene, span })
-  const clips = clipsOfPrepared(prepared)
-  if (clips.length === 0) return false
-  return yield* Output.publish(output, (temporary) => Effect.as(mixInto(temporary, prepared, clips, segment), true))
+  const mixing = clipsOfPrepared(prepared)
+  if (mixing.clips.length === 0) return false
+  return yield* Output.publish(output, (temporary) =>
+    Effect.as(mixInto(temporary, prepared, mixing, { segment, loudness: delivered }), true),
+  )
 })
 
 // A prepared film's sound mixed into a WAV in a directory of its own, for as long as the Scope.
-const mixed = Effect.fnUntraced(function* <E>(prepared: Composition.Prepared<E>, segment?: Span) {
-  const clips = clipsOfPrepared(prepared)
-  if (clips.length === 0) return Option.none<string>()
+const mixed = Effect.fnUntraced(function* <E>(prepared: Composition.Prepared<E>, options: MixOptions = {}) {
+  const mixing = clipsOfPrepared(prepared)
+  if (mixing.clips.length === 0) return Option.none<string>()
   const directory = yield* (yield* FileSystem.FileSystem).makeTempDirectoryScoped({ prefix: "corte-mix-" })
   const file = (yield* Path.Path).join(directory, "soundtrack.wav")
-  yield* mixInto(file, prepared, clips, segment)
+  yield* mixInto(file, prepared, mixing, options)
   return Option.some(file)
 })
 
@@ -769,7 +797,7 @@ export interface FramesOptions extends Selection {
  *
  * ```ts
  * import { Effect, Stream } from "effect"
- * import { Composition, Movie } from "corte"
+ * import { Composition, Movie } from "corte-video"
  *
  * declare const prepared: Composition.Prepared<never>
  *
@@ -818,18 +846,21 @@ export const frames = <E>(
         }
         return drawn
       })
+      // Each frame in a span of its own, which what draws it reports to.
+      const traced = (index: number) =>
+        draw(index).pipe(Effect.withSpan(Measure.frame, { attributes: { frame: startFrame + index } }))
       // Ordered concurrency keeps at most `parallel` frames in flight, behind whoever pulls them.
-      return Stream.range(0, count - 1, 1).pipe(Stream.mapEffect(draw, { concurrency: parallel }))
+      return Stream.range(0, count - 1, 1).pipe(Stream.mapEffect(traced, { concurrency: parallel }))
     }),
   ).pipe(Stream.withSpan("Movie.frames"))
 
 /**
  * How `Movie.sink` writes: where, in the format the extension asks for, which part of the
- * composition its frames are, and whether with sound.
+ * composition its frames are, and whether with sound, and how loud.
  *
  * @category rendering
  */
-export interface SinkOptions extends Selection {
+export interface SinkOptions extends Selection, Delivery {
   readonly output: string
   readonly title?: string | undefined
   /** `false` leaves the sound out, for parts whose soundtrack is laid under them when they're joined. */
@@ -860,7 +891,7 @@ export const sink = <E>(
   EncoderTimings,
   Pick<Frame, "frame" | "rgba" | "transparent">,
   never,
-  EncoderError | Composition.FrameError | Effect.Error<Written>,
+  EncoderError | Composition.FrameError | Schema.SchemaError | Effect.Error<Written>,
   Encoder
 > =>
   Sink.fromTransform((upstream) =>
@@ -869,9 +900,11 @@ export const sink = <E>(
       const { output, title, audio = true } = options
       const format = formatOf(output)
       if (format === undefined) return yield* encoderError(new UnsupportedFormatError({ output }))
+      const loudness = yield* decodeLoudness(options.loudness)
       const segment = yield* select(prepared, options)
       const { video } = windowOf(prepared, segment)
-      const sound = audio && format !== "gif" ? yield* encoder.mix(prepared, segment) : Option.none<string>()
+      const sound =
+        audio && format !== "gif" ? yield* encoder.mix(prepared, { segment, loudness }) : Option.none<string>()
       const startFrame = segment?.startFrame ?? 0
       const kept = transparent(format)
       const given = yield* Ref.make(0)
@@ -1030,19 +1063,78 @@ export interface Listening {
    */
   readonly truePeak: number
   readonly lines: ReadonlyArray<Heard>
+  /** What the film, and each nest, listens to with `Mix.listen`, as their views read it. */
+  readonly listened: ReadonlyArray<Listened>
   readonly warnings: ReadonlyArray<Composition.Warning>
 }
 
 /**
- * What `Movie.listen` listens to, a scene's or a span's mix or all of it, and who writes down what
- * each line says, such as `Speech.Transcriber`'s `transcribe`.
+ * Something a film listens to with `Mix.listen`, as its views read it with `Cut.level` and
+ * `Cut.onset`: how loud it runs, for a view to map with `Animation.interpolate`, and the frames its
+ * onsets fall in.
  *
  * @category listening
  */
-export interface ListenOptions extends Selection {
+export interface Listened {
+  /**
+   * The listening's id: `"mix"`, a role, `"voice <key>"`, `"<sound> #<placement>"` or
+   * `"<nest> #<placement>"`, then its range, `" 30–150 Hz"`, when it hears one, all led by the
+   * nest's name, `"intro: "`, when a nest listens to it.
+   */
+  readonly id: string
+  /** The nest that listens to it, whose own frames `onsets` counts; none for the film. */
+  readonly nest?: string
+  /**
+   * How loud it runs, in dBFS as `Cut.level` reads it: the 10th and the 90th percentile of the
+   * levels of all the frames it's heard in, its quiet and its loud, whatever span is listened to:
+   * what `Cut.level`'s `relative` reads as 0 and 1, and a range for a view that maps dBFS with
+   * `Animation.interpolate`. Silence reads −120, so a view gets that between them too.
+   */
+  readonly quiet: number
+  readonly loud: number
+  /** The frames its onsets fall in, as `Cut.onset` finds them, in the frames of what was listened to. */
+  readonly onsets: ReadonlyArray<number>
+}
+
+/**
+ * What `Movie.listen` listens to, a scene's or a span's mix or all of it, as loud as it would be
+ * delivered, and who writes down what each line says, such as `Speech.Transcriber`'s `transcribe`.
+ *
+ * @category listening
+ */
+export interface ListenOptions extends Selection, Delivery {
   readonly transcribe?:
     | ((sounds: ReadonlyArray<Sound>) => Effect.Effect<ReadonlyArray<string>, SpeechError>)
     | undefined
+}
+
+// What the film and its nests listen to: the film's over the frames listened to, a nest's over its own.
+const listenedOf = (
+  layout: NonNullable<Composition.Prepared<unknown>["layout"]>,
+  fps: Moment.FrameRate,
+  segment: Span | undefined,
+): ReadonlyArray<Listened> => {
+  const { sounds, takes, nests } = layout
+  const of = (timing: Timing, window: { readonly start: number; readonly end: number }, nest?: string) => {
+    const heard = heardOf({ timing, sounds, takes, nests }, fps)
+    return timing.listenings.flatMap(({ id }): ReadonlyArray<Listened> => {
+      const own = heard[id]
+      if (own === undefined) return []
+      // The range a view's `relative` reads, over all it hears, whatever span is listened to.
+      const { quiet, loud } = own.level
+      const onsets = own.onsets.flatMap((onset) => {
+        const frame = Moment.toFrame(onset, fps)
+        return frame >= window.start && frame < window.end ? [frame - window.start] : []
+      })
+      return [{ id, ...(nest === undefined ? {} : { nest }), quiet, loud, onsets }]
+    })
+  }
+  const start = segment?.startFrame ?? 0
+  const end = segment === undefined ? Number.POSITIVE_INFINITY : start + segment.durationInFrames
+  return [
+    ...of(layout.timing, { start, end }),
+    ...[...layout.nests].flatMap(([name, { timing }]) => of(timing, { start: 0, end: Number.POSITIVE_INFINITY }, name)),
+  ]
 }
 
 /**
@@ -1054,79 +1146,41 @@ export interface ListenOptions extends Selection {
  * heard too, as a `HeardRecording`, unless it says nothing there. Voices are measured together, so a
  * line said over another voice stands over the music and sounds alone: what the model hears of it
  * is what shows the clash. The warnings say which lines are buried or misheard, and when the mix is
- * far from what platforms play at.
+ * far from what platforms play at. What the film listens to with `Mix.listen` is in `listened`: how
+ * loud each runs, in dBFS, and where its onsets fall, for a view that reads them to be checked.
  *
  * @category listening
  */
 export const listen = Effect.fn("Movie.listen")(function* <E>(
   prepared: Composition.Prepared<E>,
-  { scene, span, transcribe }: ListenOptions = {},
+  { scene, span, transcribe, loudness: asked }: ListenOptions = {},
 ) {
+  const delivery = yield* decodeLoudness(asked)
   const segment = yield* select(prepared, { scene, span })
   const { layout } = prepared
-  const clips = clipsOfPrepared(prepared)
+  const { clips, strips } = clipsOfPrepared(prepared)
+  const listened = layout === undefined ? [] : listenedOf(layout, prepared.video.fps, segment)
   const silent: Listening = {
     loudness: Number.NEGATIVE_INFINITY,
     truePeak: Number.NEGATIVE_INFINITY,
     lines: [],
+    listened,
     warnings: [],
   }
   if (layout === undefined || clips.length === 0) return silent
   const { fps } = prepared.video
   const { video, window } = windowOf(prepared, segment)
   const offset = segment?.startFrame ?? 0
-  const fs = yield* FileSystem.FileSystem
-  const path = yield* Path.Path
-  const spawner = yield* ChildProcessSpawner.ChildProcessSpawner
-  const directory = yield* fs.makeTempDirectoryScoped({ prefix: "corte-listen-" })
-  const { inputs, filters } = yield* Soundtrack.ffmpegArgs({ clips, video, window, directory, stems: true })
-  const stems = ["audio", "voice", "under"] as const
-  const files = {
-    audio: path.join(directory, "audio.wav"),
-    voice: path.join(directory, "voice.wav"),
-    under: path.join(directory, "under.wav"),
-  }
-  const command = ChildProcess.make(
-    "ffmpeg",
-    [
-      "-hide_banner",
-      "-loglevel",
-      "error",
-      "-nostdin",
-      "-y",
-      "-f",
-      "lavfi",
-      "-i",
-      `anullsrc=r=${sampleRate}:cl=stereo`,
-      ...inputs,
-      ...filters,
-      ...stems.flatMap((stem) => ["-map", `[${stem}]`, "-c:a", "pcm_f32le", "-f", "wav", files[stem]]),
-    ],
-    { stdout: "ignore", stderr: "ignore" },
-  )
-  const code = yield* spawner
-    .exitCode(command)
-    .pipe(Effect.mapError((cause) => encoderError(new FfmpegUnavailableError({ tool: "ffmpeg", cause }))))
-  if (code !== 0) {
-    return yield* encoderError(
-      new FfmpegFailedError({ exitCode: code, log: "while mixing the voices and the rest apart" }),
-    )
-  }
-  const [mix, voice, under] = yield* Effect.forEach(stems, (stem) =>
-    fs.readFile(files[stem]).pipe(
-      Effect.flatMap((bytes) => {
-        const wav = readWav(bytes)
-        return wav === undefined
-          ? Effect.fail(encoderError(new FfmpegFailedError({ log: `FFmpeg wrote a ${stem} track corte can't read` })))
-          : Effect.succeed(wav.channels)
-      }),
-    ),
-  )
-  if (mix === undefined || voice === undefined || under === undefined) return silent
+  const {
+    audio: mix,
+    voice,
+    under,
+    pulled: squeezed,
+  } = Soundtrack.mixApart({ clips, strips, video, window, loudness: delivery })
   const weighted = {
-    mix: mix.map(Loudness.kWeighted),
-    voice: voice.map(Loudness.kWeighted),
-    under: under.map(Loudness.kWeighted),
+    mix: mix.map(Meter.kWeighted),
+    voice: voice.map(Meter.kWeighted),
+    under: under.map(Meter.kWeighted),
   }
 
   // Each line, and each recording played as dialogue, from the frame it's heard on, in the frames
@@ -1151,7 +1205,7 @@ export const listen = Effect.fn("Movie.listen")(function* <E>(
   ].sort((a, b) => a.start - b.start)
   const placed = spoken.filter(({ start, end }) => end > start && start < video.durationInFrames)
   const measured = placed.map(({ line, heard, start, end }) => {
-    const { voice: loud, under: quiet } = Loudness.over(
+    const { voice: loud, under: quiet } = Meter.over(
       weighted.voice,
       weighted.under,
       Rate.firstSample(start, sampleRate, fps),
@@ -1216,7 +1270,7 @@ export const listen = Effect.fn("Movie.listen")(function* <E>(
           heard.from < other.heard.to,
       ),
   )
-  const loudness = Loudness.integrated(weighted.mix)
+  const loudness = Meter.integrated(weighted.mix)
   const warnings: Array<Composition.Warning> = []
   const who = (line: Heard) =>
     line._tag === "Line"
@@ -1239,26 +1293,32 @@ export const listen = Effect.fn("Movie.listen")(function* <E>(
       warnings.push({ frame: onFrame(line), message: `${who(line)} is heard as "${line.transcript ?? ""}"${why}` })
     }
   }
-  if (Number.isFinite(loudness) && Math.abs(loudness - platformLoudness) > 4) {
+  if (delivery === undefined && Number.isFinite(loudness) && Math.abs(loudness - platformLoudness) > 4) {
     warnings.push({
       frame: Composition.FrameIndex.make(0),
       message:
         `The mix is ${loudness.toFixed(1)} LUFS; platforms play videos at about ${platformLoudness}, ` +
-        (loudness > platformLoudness ? "so they'll turn it down" : "so it will sound quiet next to others"),
+        (loudness > platformLoudness ? "so they'll turn it down" : "so it will sound quiet next to others") +
+        `: deliver it with loudness ${platformLoudness} (corte render --loudness ${platformLoudness}), and listen with it too`,
     })
   }
-  const truePeak = Loudness.truePeak(mix)
-  // The voices and the rest, before the limiter: how far it pulls the peaks down.
-  const unlimited = Loudness.truePeak(
-    voice.map((channel, index) => {
-      const rest = under[index]
-      return rest === undefined ? channel : channel.map((sample, at) => sample + (rest[at] ?? 0))
-    }),
-  )
-  if (unlimited - truePeak > 3) {
+  // Turned up no further than its peaks let it be, the mix stays short of where it's delivered. Over
+  // a scene or a span, the film's gain plays it as loud as it is in the film, so only the whole is held to it.
+  if (delivery !== undefined && segment === undefined && Number.isFinite(loudness) && delivery - loudness > 0.5) {
     warnings.push({
       frame: Composition.FrameIndex.make(0),
-      message: `The limiter pulls the mix's peaks down ${(unlimited - truePeak).toFixed(1)} dB: it may sound squashed. Turn the loudest sounds down`,
+      message: `Delivered at ${delivery} LUFS, the mix reaches only ${loudness.toFixed(1)}: any louder and the limiter would pull its peaks down more than ${Meter.squashing} dB. Turn the loudest sounds down`,
+    })
+  }
+  const truePeak = Meter.truePeak(mix)
+  // How far the limiter pulls what's listened to down at most, its release from a peak before it
+  // included, to the 0.1 dB it's said in: as far as a delivery turns a mix up, and no further, isn't
+  // worth a word.
+  const pulled = Math.round(10 * squeezed) / 10
+  if (pulled > Meter.squashing) {
+    warnings.push({
+      frame: Composition.FrameIndex.make(0),
+      message: `The limiter pulls the mix's peaks down ${pulled.toFixed(1)} dB: it may sound squashed. Turn the loudest sounds down`,
     })
   }
   if (truePeak > -1) {
@@ -1267,5 +1327,11 @@ export const listen = Effect.fn("Movie.listen")(function* <E>(
       message: `The mix's true peak is ${truePeak.toFixed(1)} dBTP, over −1: an encoder may clip it. Turn the loudest sounds down`,
     })
   }
-  return { loudness, truePeak, lines, warnings: warnings.sort((a, b) => a.frame - b.frame) } satisfies Listening
+  return {
+    loudness,
+    truePeak,
+    lines,
+    listened,
+    warnings: warnings.sort((a, b) => a.frame - b.frame),
+  } satisfies Listening
 }, Effect.scoped)

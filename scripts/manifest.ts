@@ -1,6 +1,6 @@
 import { BunRuntime, BunServices } from "@effect/platform-bun"
 import { Console, Effect, FileSystem, Path, Schema } from "effect"
-import { corte as corteDirectory, natives, npmName } from "./packages.ts"
+import { natives } from "./packages.ts"
 
 // Writes packages/corte/dist/package.json: the manifest npm sees. The repo manifest points at the
 // sources and the internal @corte/* packages; the published one points at the bundle in dist/.
@@ -14,7 +14,6 @@ const Source = Schema.fromJsonString(
     type: Schema.Literal("module"),
     sideEffects: Schema.Boolean,
     keywords: Schema.Array(Schema.String),
-    repository: Schema.Struct({ type: Schema.Literal("git"), url: Schema.String }),
     engines: Dependencies,
     exports: Schema.Record(Schema.String, Schema.String),
     bin: Schema.Record(Schema.String, Schema.String),
@@ -32,7 +31,7 @@ const program = Effect.gen(function* () {
   const fs = yield* FileSystem.FileSystem
   const path = yield* Path.Path
   const root = path.resolve(import.meta.dirname, "..")
-  const corte = path.join(root, corteDirectory)
+  const corte = path.join(root, "packages/corte")
   const source = yield* Schema.decodeEffect(Source)(yield* fs.readFileString(path.join(corte, "package.json")))
   // The native packages corte lists by workspace range, published at their own versions.
   const platforms = yield* Effect.forEach(natives, ({ directory }) =>
@@ -70,13 +69,11 @@ const program = Effect.gen(function* () {
   )
 
   const published = {
-    name: npmName,
+    name: source.name,
     version: source.version,
     description: source.description,
     license: source.license,
     keywords: source.keywords,
-    // npm's trusted publishing checks that a release from CI comes from this repository.
-    repository: source.repository,
     type: source.type,
     sideEffects: source.sideEffects,
     engines: source.engines,
@@ -95,7 +92,7 @@ const program = Effect.gen(function* () {
   // corte's skills for coding agents, which `corte install skill` installs from here.
   yield* fs.copy(path.join(root, "skills"), path.join(dist, "skills"), { overwrite: true })
   for (const file of Object.values(bin)) yield* fs.chmod(path.join(dist, file), 0o755)
-  yield* Console.log(`Wrote dist/package.json for ${npmName}@${source.version}`)
+  yield* Console.log(`Wrote dist/package.json for ${source.name}@${source.version}`)
 })
 
 BunRuntime.runMain(program.pipe(Effect.provide(BunServices.layer)))

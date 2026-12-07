@@ -19,6 +19,8 @@ import { corte, natives } from "./packages.ts"
 // version on npm means deleting its tag to stage it again.
 const order = [...natives.map(({ directory }) => directory), `${corte}/dist`]
 
+const Manifest = Schema.fromJsonString(Schema.Struct({ name: Schema.String, version: Schema.String }))
+
 class PublishError extends Schema.TaggedError<PublishError>()("PublishError", { message: Schema.String }) {}
 
 /** Fails, naming them, if any native package lacks its addon: npm would take it empty. */
@@ -34,8 +36,6 @@ const everyAddon = Effect.gen(function* () {
     })
   }
 })
-
-const Manifest = Schema.fromJsonString(Schema.Struct({ name: Schema.String, version: Schema.String }))
 
 const publish = Effect.fn("Publish.package")(function* (directory: string, stage: boolean) {
   const fs = yield* FileSystem.FileSystem
