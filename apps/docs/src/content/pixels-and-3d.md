@@ -575,7 +575,7 @@ export const Walk = Video.view({
 })
 ```
 
-Base color textures and normal maps come with the model, and its tangents when the file has them; without them, Space makes them as MikkTSpace does, as Blender bakes its maps. A normal map or a metal and roughness texture laid by a second set of texture coordinates (`texCoord` above 0) isn't read. Morph targets and compressed meshes aren't supported. A file that can't be read fails with a `SpaceError` that says what's wrong.
+Base color textures and normal maps come with the model, and its tangents when the file has them; without them, Space makes them as MikkTSpace does, as Blender bakes its maps. A normal map or a metal and roughness texture laid by a second set of texture coordinates (`texCoord` above 0) isn't read. Meshes compressed with Draco or meshopt are read, and textures in PNG, JPEG or WebP, in the file or beside it; KTX2 textures and morph targets aren't. A file that can't be read fails with a `SpaceError` that says what's wrong.
 
 ## Following a 3D point
 

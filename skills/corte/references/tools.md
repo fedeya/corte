@@ -31,9 +31,9 @@ photograph, a real place, a character with a skeleton, a real sound.
 Two limits shape every file you bring in:
 
 - **3D** from glTF or GLB brings geometry, vertex colors, UVs, skins and animations, and the
-  material's base color and its first base-color texture when it is embedded PNG or JPEG. Draco
-  or meshopt compression, KTX2 or WebP textures and morph targets don't come through. Deliver
-  one GLB with one texture atlas.
+  material's base color and its first base-color texture, PNG, JPEG or WebP, in the file or
+  beside it. Draco and meshopt compression come through; KTX2 textures and morph targets don't.
+  Deliver one GLB with one texture atlas.
 - **Sound** files are anything FFmpeg reads, decoded when the film loads, at their own rate,
   mono or stereo: declare each with `Assets.sound(name, file, { role, points })` in
   `assets.sounds`. Trim a file's silence first (below), so it lasts as long as it sounds.
