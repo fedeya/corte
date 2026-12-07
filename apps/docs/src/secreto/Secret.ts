@@ -16,11 +16,19 @@ import { Mount, UiAtom } from "effect/ui"
 export const Poke = Schema.Literals(["logo", "hero", "moth", "seal"])
 export type Poke = typeof Poke.Type
 
+/**
+ * The hole the moth burned in the home's film: its middle as fractions of the screen, its radius as
+ * a fraction of the screen's shorter side, and the seed of its edge, so it keeps its shape.
+ */
+export const Hole = Schema.Struct({ x: Schema.Finite, y: Schema.Finite, r: Schema.Finite, seed: Schema.Int })
+export type Hole = typeof Hole.Type
+
 /** What the browser keeps from one visit to the next, in local storage. */
 export const Kept = Schema.Struct({
   found: Schema.Array(Poke),
   /** Clac cut the whole site, and the reader spliced it back. */
   spliced: Schema.Boolean,
+  hole: Schema.optional(Hole),
 })
 
 /** The secret path, as the site reads it. */
@@ -37,11 +45,21 @@ export const Secret = Schema.Struct({
   /** How many pokes were done this visit, and the last: a part that shows one plays it as it happens. */
   done: Schema.Int,
   last: Schema.NullOr(Poke),
+  /** The hole the moth burned in the film, the last time it was caught. */
+  hole: Schema.NullOr(Hole),
 })
 export type Secret = typeof Secret.Type
 
 /** A reader who hasn't found anything: what the server renders. */
-export const untouched: Secret = { loaded: false, found: [], spliced: false, woken: [], done: 0, last: null }
+export const untouched: Secret = {
+  loaded: false,
+  found: [],
+  spliced: false,
+  woken: [],
+  done: 0,
+  last: null,
+  hole: null,
+}
 
 /** How far down the path: 0 to 4, the pokes found; 5 once the site is spliced back. */
 export const level = (secret: Secret) => (secret.spliced ? 5 : secret.found.length)
@@ -65,6 +83,8 @@ export const effects = (secret: Secret) => ({
   title: on(secret, "seal", 4),
   /** The site spliced back: signed "Projectionist: you". */
   signed: secret.spliced,
+  /** The hole the moth burned, left in the home's film while the moth's effect is on. */
+  scar: secret.hole !== null && (secret.woken.includes("moth") || (!secret.spliced && secret.found.includes("moth"))),
 })
 
 /** `poke` done: found if it wasn't, and woken for the rest of the visit. */
@@ -75,6 +95,9 @@ export const poked = (secret: Secret, poke: Poke): Secret => ({
   done: secret.done + 1,
   last: poke,
 })
+
+/** The moth caught: the film burned through where it was, and the hole left in it. */
+export const burned = (secret: Secret, hole: Hole): Secret => ({ ...poked(secret, "moth"), hole })
 
 /** The site spliced back: clean, so what was woken before goes too. */
 export const splice = (secret: Secret): Secret => ({ ...secret, spliced: true, woken: [] })
@@ -160,15 +183,23 @@ export class SecretStore extends Context.Service<
         Effect.map(([found, again]) => ({
           ...untouched,
           loaded: true,
-          ...Option.getOrElse(found, () => ({ found: [], spliced: false })),
+          ...Option.match(found, {
+            onNone: () => ({ found: [], spliced: false, hole: null }),
+            onSome: (kept) => ({ found: kept.found, spliced: kept.spliced, hole: kept.hole ?? null }),
+          }),
           woken: Option.getOrElse(again, () => []),
         })),
         Effect.orElseSucceed(() => ({ ...untouched, loaded: true })),
       ),
       save: (secret) =>
-        Effect.all([kept.set({ found: secret.found, spliced: secret.spliced }), woken.set(secret.woken)]).pipe(
-          Effect.ignore,
-        ),
+        Effect.all([
+          kept.set({
+            found: secret.found,
+            spliced: secret.spliced,
+            ...(secret.hole === null ? {} : { hole: secret.hole }),
+          }),
+          woken.set(secret.woken),
+        ]).pipe(Effect.ignore),
     }
   })
 }

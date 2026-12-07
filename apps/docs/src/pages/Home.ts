@@ -18,6 +18,7 @@ import { parts } from "../rollo/reel.ts"
 import { told } from "../rollo/told.ts"
 import { SiteRoute } from "../routes.ts"
 import { HeroDoor } from "../secreto/HeroDoor.ts"
+import { darkAt, Moth } from "../secreto/Moth.ts"
 import { install } from "../snippets.ts"
 import styles from "./Home.module.css"
 
@@ -87,9 +88,27 @@ const Watching = Mount.makeStream("HomeWatching", {}, (_node: HTMLElement) =>
 const HomeMessage = UiSchema.TaggedEnum({
   Opened: { sound: Schema.Boolean, cut: Schema.Boolean },
   Watched: { upright: Schema.Boolean, still: Schema.Boolean },
-  Showed: { part: Schema.Finite, end: Schema.Boolean, turned: Schema.Boolean, heard: Schema.Boolean },
+  Showed: {
+    part: Schema.Finite,
+    end: Schema.Boolean,
+    turned: Schema.Boolean,
+    heard: Schema.Boolean,
+    film: Schema.Boolean,
+    dark: Schema.NullOr(Schema.Int),
+  },
   ClickedSound: {},
 })
+
+/** What the projector tells the page, and what the moth reads off it. */
+type Shown = Omit<Showing, "second"> & {
+  /** Whether the screen shows the film, the stage before it gone. */
+  readonly film: boolean
+  /** The dark stretch the reel is in, by its first still, or `null`. */
+  readonly dark: number | null
+}
+
+/** The reel's stills a second, as the moth's table counts them. */
+const stillsPerSecond = 12
 
 const remembered = "rollo-sound"
 /** Whether the reader has seen the cartoon to its cut, this visit. */
@@ -121,7 +140,7 @@ const Projection = Mount.makeStream(
   "HomeProjection",
   { args: { sound: Schema.Boolean } },
   (node: HTMLElement, args, changes) =>
-    Stream.callback<Showing>((queue) =>
+    Stream.callback<Shown>((queue) =>
       Effect.gen(function* () {
         const screens = [...node.querySelectorAll<HTMLElement>(`.${styles.chapter}`)].map((element, index) => ({
           element,
@@ -163,8 +182,8 @@ const Projection = Mount.makeStream(
           stillsPicture(
             document.body,
             tall
-              ? { folder: "/rollo/frames-tall", count: 1128, fps: 12, width: 720, height: 1280 }
-              : { folder: "/rollo/frames", count: 1128, fps: 12, width: 1440, height: 1050 },
+              ? { folder: "/rollo/frames-tall", count: 1128, fps: stillsPerSecond, width: 720, height: 1280 }
+              : { folder: "/rollo/frames", count: 1128, fps: stillsPerSecond, width: 1440, height: 1050 },
           ),
         )
         const projector = makeProjector(parts, { darks, silences, end, track: onPage, picture })
@@ -187,8 +206,8 @@ const Projection = Mount.makeStream(
           speed += (moved - speed) * (1 - Math.exp(-delta / 90))
           // The lights: up on the stage at the top, down by the time the cartoon starts.
           const first = screens[0]
+          const lights = first === undefined ? 1 : Math.min(1, Math.max(0, (scrolled - first.top) / preroll))
           if (first !== undefined) {
-            const lights = Math.min(1, Math.max(0, (scrolled - first.top) / preroll))
             first.element.style.setProperty("--lights", lights.toFixed(3))
             first.element.classList.toggle(styles.lit, lights < 0.25)
             // Gone once the lights are a third down: then its links are out of the tab order too.
@@ -199,12 +218,18 @@ const Projection = Mount.makeStream(
           if (near?.screen !== undefined && near.screen !== null && picture.element.parentElement !== near.screen) {
             near.screen.prepend(picture.element)
           }
-          const showing = projector.tick(window.scrollY, speed)
+          const { second, ...showing } = projector.tick(window.scrollY, speed)
           if (showing.end && !document.documentElement.classList.contains("clac-cut")) markCut()
-          const said = `${showing.part} ${showing.end} ${showing.turned} ${showing.heard}`
+          // What the moth reads: whether the film shows (the stage has gone), and if Clac is dark in it.
+          const shown = {
+            ...showing,
+            film: lights >= 0.6 && onPage.showing?.(scrolled) !== false,
+            dark: darkAt(Math.floor(second * stillsPerSecond)),
+          }
+          const said = `${shown.part} ${shown.end} ${shown.turned} ${shown.heard} ${shown.film} ${shown.dark}`
           if (said !== told) {
             told = said
-            Queue.offerUnsafe(queue, showing)
+            Queue.offerUnsafe(queue, shown)
           }
           frame = requestAnimationFrame(turn)
         }
@@ -260,6 +285,10 @@ export const Home = Html.component({
     turns: Schema.Int,
     /** Whether the reader asked for less motion: then the hero's loop doesn't play. `null` until the page knows. */
     still: Schema.NullOr(Schema.Boolean),
+    /** Whether the screen shows the film, the stage before it gone: the moth is out. */
+    film: Schema.Boolean,
+    /** The dark stretch the reel is in, by its first still, or `null`. */
+    dark: Schema.NullOr(Schema.Int),
   }),
   message: HomeMessage,
 }).make({
@@ -273,6 +302,8 @@ export const Home = Html.component({
     upright: null,
     turns: 0,
     still: null,
+    film: false,
+    dark: null,
   }),
   update: {
     Opened: ($, { sound, cut }) => $.evolve({ sound, cut }),
@@ -285,7 +316,7 @@ export const Home = Html.component({
     Showed: ($, showing) => $.evolve({ ...showing, cut: $.model.cut || showing.end }),
     ClickedSound: ($) => $.evolve({ sound: !$.model.sound }),
   },
-  view: (h, { end: atEnd, sound, heard, cut, turns, still }) => {
+  view: (h, { end: atEnd, sound, heard, cut, turns, still, film, dark }) => {
     const start = SiteRoute.print(SiteRoute.Guide({ params: { slug: "getting-started" } }))
     /** A chapter of the cartoon: a dark theatre the length of its scroll, its screen held in view. */
     const Chapter = (index: number) => {
@@ -363,6 +394,8 @@ export const Home = Html.component({
                         Ticket(h, start),
                       )
                   : null,
+                // A moth loose on the film, the whole film long.
+                index === 0 ? Moth(h, { key: "moth", props: { dark, film, still: still !== false } }) : null,
               ),
               // On a phone the screen is too small for the words written on it: they go under it
               // (beside it, held sideways), and only the title stays on the stage.

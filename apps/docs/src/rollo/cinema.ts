@@ -36,6 +36,8 @@ export interface Showing {
   readonly turned: boolean
   /** Whether the sound is actually playing: a browser waits for a click. */
   readonly heard: boolean
+  /** Where the reel is, in seconds. */
+  readonly second: number
 }
 
 export interface Projector {
@@ -505,7 +507,7 @@ export const makeProjector = (
       starts.forEach((start, index) => {
         if (start <= at) part = index
       })
-      return { part, end: at >= endFrom, turned, heard: running() && wantSound && bandStarted }
+      return { part, end: at >= endFrom, turned, heard: running() && wantSound && bandStarted, second: at }
     },
     close: () => {
       options.picture.close()
