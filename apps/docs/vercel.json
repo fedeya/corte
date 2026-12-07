@@ -1,6 +1,6 @@
 {
   "$schema": "https://openapi.vercel.sh/vercel.json",
-  "installCommand": "bun install --frozen-lockfile",
+  "installCommand": "dnf install -y fontconfig-devel && curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal && bun install --frozen-lockfile && PATH=\"$HOME/.cargo/bin:$PATH\" bun run --cwd ../.. build:skia",
   "buildCommand": "bun run build",
   "outputDirectory": "dist",
   "cleanUrls": true,
