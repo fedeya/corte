@@ -22,8 +22,8 @@ HERE = REPO / "benchmarks" / "agents"
 BUDGET = 480
 
 
-def session(project, log, arm, phase):
-    task = (
+def session(project, log, arm, phase, task=None):
+    task = task or (
         "Read README.md and BRIEF.md, and make the editable film."
         if phase == "initial"
         else "Read README.md, BRIEF.md and REVISION.md, and apply the revision to the editable film."
@@ -91,7 +91,9 @@ def run(root, arm, brief, iteration):
     for phase in ("initial", "revision"):
         row = session(project, logs / f"{phase}.log", arm, phase)
         if row["delivered"]:
-            checker = subprocess.run(["bun", HERE / "check.ts", brief, phase, initial], capture_output=True)
+            command = (["python3", HERE / "caption_mix.py", "check", phase, initial] if brief == "captions"
+                       else ["bun", HERE / "check.ts", brief, phase, initial])
+            checker = subprocess.run(command, capture_output=True)
             (logs / f"{phase}-checks.json").write_bytes(checker.stdout)
             row["passed"] = checker.returncode == 0
         else:
@@ -125,11 +127,10 @@ def collect(root, brief, iterations):
                     blocked = phase == "revision" and initial.exists() and not json.loads(initial.read_text()).get("passed")
                     row.update(status="skipped_after_invalid_initial" if blocked else "missing", delivered=False, passed=False)
                 row["replayPassed"] = replay.exists() and json.loads(replay.read_text())["passed"]
-                row["failed"] = (
-                    [item["name"] for item in json.loads(checks.read_text())["assertions"] if not item["pass"]]
-                    if checks.exists() and checks.stat().st_size > 0
-                    else []
-                )
+                assertions = json.loads(checks.read_text())["assertions"] if checks.exists() and checks.stat().st_size else []
+                row["failed"] = [item["name"] for item in assertions if not item["pass"]]
+                if brief == "captions":
+                    row["checks"] = assertions
                 if events.exists():
                     shell_calls = 0
                     for line in events.read_text().splitlines():
@@ -145,7 +146,7 @@ def collect(root, brief, iterations):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("workspace", type=Path)
-    parser.add_argument("brief", choices=("dialogue", "beat", "footage"))
+    parser.add_argument("brief", choices=("dialogue", "beat", "footage", "captions"))
     parser.add_argument("--iteration", type=int, default=1)
     parser.add_argument("--collect", action="store_true", help="Print recorded trials from iteration 1 through --iteration")
     args = parser.parse_args()

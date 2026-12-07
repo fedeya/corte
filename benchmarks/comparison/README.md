@@ -77,17 +77,56 @@ The incremental test changes only the last accent while validating that earlier 
 original. Seed a fresh cache per block, then compare a normal export with a second incremental
 export in randomized order. Cache creation is timed separately.
 
+For a heavier incremental calibration, use the `corte` project from `setup.sh … hybrid`:
+
+```sh
+python3 benchmarks/comparison/heavy.py "$WORK/hybrid/corte" "$WORK/heavy-incremental" --blocks 4
+```
+
+This is a corte-only comparison of two export modes on the same 26-second 1080p project, with
+four footage-and-audio sections, 25 visible 3D boxes per orbit and timed captions. The edit is
+only the final card. The checker samples plates, picture layers and audio per chapter; it also
+compares every decoded incremental frame and the decoded mix against a full export of the
+edited source. It uses a 36 dB per-frame PSNR floor and an audio difference of at most 50
+signed-16-bit levels RMS. Memory is the peak sampled sum of RSS across the renderer and its
+children, including the encoder; this can count shared memory twice. The raw log also includes
+peak renderer-only RSS. The first block is unscored.
+
 Variants export five accent values with no source changes. fframes keeps its release binary
 and passes the color as a runtime argument. Remotion reuses a bundle and launches a new browser
 per CLI render. corte takes JSON props; HyperFrames takes `--variables-file`. Preparation and
 each variant's validation are outside the export sum.
+
+The matching Remotion renderer-API comparison can restart Chrome after each output or retain it
+across all five renders. Use a graphics workspace:
+
+```sh
+python3 benchmarks/comparison/workflows.py "$WORK/graphics" "$WORK/browser-reuse" browser-variants --blocks 4
+```
+
+Both paths use the same prepared bundle, encoder settings, props and serial order. The batch
+clock includes browser startup and shutdown; each item's clock ends when its file is written.
+The memory figure is the largest sum of RSS sampled across the Node/browser process family
+every 125 ms; shared memory may be counted more than once. The earlier CLI batch remains a
+different test, and the first API block is unscored.
 
 For interactive preview, run `preview.mjs` beside an install of `playwright-core`, with a graphics
 workspace, a new evidence path and the Chrome executable. If copied outside this directory, set
 `BENCHMARK_FIXTURES` to its path. The script clocks launch to the first visibly correct frame in
 an already running browser, then save to a new correct frame with the tab open. For corte it runs
 the same Bun watcher that the CLI starts, directly, to keep shutdown inside the process group.
-It tests three browser editors; fframes's native preview needs different instrumentation.
+It tests three browser editors. Measure fframes separately on macOS with capture permission
+already granted to the benchmark process:
+
+```sh
+python3 benchmarks/comparison/native_preview.py "$WORK/graphics/fframes" "$WORK/native-preview" --blocks 6
+```
+
+The sampler captures only the window of the launched fframes process and checks the paused
+chart at six seconds. `native-open` starts from an already compiled binary. `native-after-edit`
+includes saving the alternate accent, compiling a new binary and opening its window. It is a
+reopen test; the browser edit clock keeps its tab open. Open clocks also begin from different
+states (compiled binary vs. starting the web preview server).
 
 ## Agent dialogue calibration
 
@@ -113,3 +152,6 @@ The rhythm and footage runs used [`calibrate.py`](../agents/calibrate.py) with t
 limit, with two fresh starts per workflow and brief. An invalid initial delivery blocks its revision. The
 [`results/beat-footage-agents.jsonl`](results/beat-footage-agents.jsonl) file retains both phases of
 all planned attempts. [Blind creative judging](../agents/creative) is a separate study.
+
+The follow-up fix and caption-mix studies add objectively graded tasks; see the
+[agent pilot instructions](../agents/README.md) for their fixtures, score fields and reproduction.

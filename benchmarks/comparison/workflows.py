@@ -6,6 +6,7 @@ import json
 import os
 from pathlib import Path
 import random
+import signal
 import shutil
 import subprocess
 import time
@@ -94,6 +95,84 @@ def variants(workspace, evidence, blocks, record):
             record(row)
 
 
+def family_rss(root):
+    rows = subprocess.check_output(["ps", "-axo", "pid=,ppid=,rss="], text=True, timeout=3)
+    children = {}
+    sizes = {}
+    for line in rows.splitlines():
+        pid, parent, kib = map(int, line.split())
+        children.setdefault(parent, []).append(pid)
+        sizes[pid] = kib
+    pending = [root]
+    total = 0
+    while pending:
+        pid = pending.pop()
+        total += sizes.get(pid, 0)
+        pending.extend(children.get(pid, ()))
+    return total
+
+
+def with_memory_samples(command, project, env, output, errors, timeout):
+    deadline = time.monotonic() + timeout
+    peak = 0
+    with subprocess.Popen(
+        command, cwd=project, env=env, stdout=output, stderr=errors, stdin=subprocess.DEVNULL,
+        start_new_session=True,
+    ) as process:
+        try:
+            while process.poll() is None and time.monotonic() < deadline:
+                peak = max(peak, family_rss(process.pid))
+                try:
+                    process.wait(timeout=0.125)
+                except subprocess.TimeoutExpired:
+                    pass
+        finally:
+            if process.poll() is None:
+                os.killpg(process.pid, signal.SIGKILL)
+                process.wait()
+    return process.returncode, peak
+
+
+def browser_variants(workspace, evidence, blocks, record):
+    project = workspace / "remotion"
+    bundle = evidence / "remotion-bundle"
+    script = project / "remotion-variant-batch.mjs"
+    shutil.copyfile(HERE / script.name, script)
+    prepared_ms, _ = execute(
+        ["node_modules/.bin/remotion", "bundle", "remotion.mjs", "--out-dir", bundle],
+        project, evidence / "remotion-setup.log",
+    )
+    randomizer = random.Random(11661)
+    for block in range(blocks + 1):
+        for mode in randomizer.sample(("restarted", "retained"), 2):
+            directory = evidence / f"{block}-{mode}"
+            directory.mkdir()
+            row = {"tool": "remotion", "case": "graphics", "phase": mode, "block": block,
+                   "bundleMs": prepared_ms, "variants": [], "peakFamilyRssKiB": 0}
+            with (directory / "timings.jsonl").open("w") as output, (directory / "render.log").open("w") as log:
+                started = time.monotonic()
+                row["exit"], row["peakFamilyRssKiB"] = with_memory_samples(
+                    ["node", script.name, mode, bundle, directory, *VARIANTS],
+                    project, ENV, output, log, timeout=180,
+                )
+                row["renderMs"] = round((time.monotonic() - started) * 1000)
+            timings = {}
+            for line in (directory / "timings.jsonl").read_text().splitlines():
+                if line.startswith('{"accent":'):
+                    item = json.loads(line)
+                    timings[item["accent"]] = item["renderMs"]
+            for accent in VARIANTS:
+                result = {"accent": accent}
+                try:
+                    result["renderMs"] = timings[accent]
+                    result.update(validate(directory / f"{accent[1:]}.mp4", accent))
+                except (KeyError, ValueError, OSError, subprocess.SubprocessError) as error:
+                    result["error"] = str(error).replace(str(evidence), "<evidence>")
+                row["variants"].append(result)
+            row["passed"] = row["exit"] == 0 and all("error" not in item for item in row["variants"])
+            record(row)
+
+
 def incremental(workspace, evidence, blocks, record):
     project = workspace / "corte"
     source = project / "ClosingFilm.ts"
@@ -135,7 +214,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("workspace", type=Path, help="disposable graphics projects created by setup.sh")
     parser.add_argument("evidence", type=Path)
-    parser.add_argument("case", choices=("variants", "incremental"))
+    parser.add_argument("case", choices=("variants", "incremental", "browser-variants"))
     parser.add_argument("--blocks", type=int, default=6)
     args = parser.parse_args()
     if args.blocks < 1:
@@ -147,7 +226,7 @@ def main():
             log.write(json.dumps(row) + "\n")
             print(row["tool"], row["phase"], row["block"], row["renderMs"] if row["passed"] else "failed", flush=True)
 
-        measure = variants if args.case == "variants" else incremental
+        measure = {"variants": variants, "incremental": incremental, "browser-variants": browser_variants}[args.case]
         measure(args.workspace.resolve(), evidence, args.blocks, record)
 
 

@@ -11,15 +11,26 @@ import hybridLog from "../../../benchmarks/comparison/results/hybrid-exports.jso
 import hybridDownload from "../../../benchmarks/comparison/results/hybrid-exports.jsonl?url"
 import incrementalLog from "../../../benchmarks/comparison/results/graphics-incremental.jsonl?raw"
 import incrementalDownload from "../../../benchmarks/comparison/results/graphics-incremental.jsonl?url"
+import heavyLog from "../../../benchmarks/comparison/results/heavy-incremental.jsonl?raw"
+import heavyDownload from "../../../benchmarks/comparison/results/heavy-incremental.jsonl?url"
 import variantsLog from "../../../benchmarks/comparison/results/graphics-variants.jsonl?raw"
 import variantsDownload from "../../../benchmarks/comparison/results/graphics-variants.jsonl?url"
+import browserReuseLog from "../../../benchmarks/comparison/results/graphics-browser-reuse.jsonl?raw"
+import browserReuseDownload from "../../../benchmarks/comparison/results/graphics-browser-reuse.jsonl?url"
 import variantPrep from "../../../benchmarks/comparison/results/graphics-variants-preparation.json?raw"
 import previewLog from "../../../benchmarks/comparison/results/graphics-preview.jsonl?raw"
 import previewDownload from "../../../benchmarks/comparison/results/graphics-preview.jsonl?url"
+import nativePreviewLog from "../../../benchmarks/comparison/results/graphics-native-preview.jsonl?raw"
+import nativePreviewDownload from "../../../benchmarks/comparison/results/graphics-native-preview.jsonl?url"
 import dialogueLog from "../../../benchmarks/comparison/results/dialogue-agents.jsonl?raw"
 import dialogueDownload from "../../../benchmarks/comparison/results/dialogue-agents.jsonl?url"
 import moreAgentLog from "../../../benchmarks/comparison/results/beat-footage-agents.jsonl?raw"
 import moreAgentDownload from "../../../benchmarks/comparison/results/beat-footage-agents.jsonl?url"
+import captionAgentLog from "../../../benchmarks/comparison/results/captions-agents.jsonl?raw"
+import captionAgentDownload from "../../../benchmarks/comparison/results/captions-agents.jsonl?url"
+import diagnosisLog from "../../../benchmarks/comparison/results/diagnosis-agents.jsonl?raw"
+import diagnosisDownload from "../../../benchmarks/comparison/results/diagnosis-agents.jsonl?url"
+import preflightDownload from "../../../benchmarks/comparison/results/runner-preflights.jsonl?url"
 
 // The charts and tables read the same trial records that a reader can download.
 export const benchmarkIssue = "https://github.com/fedeya/corte/issues/61"
@@ -37,6 +48,7 @@ const toolNames = {
   general: "Bash / FFmpeg",
 }
 const renderTools = ["corte", "fframes", "hyperframes", "remotion"] as const
+const agentTools = [...renderTools, "general"] as const
 const RenderTrial = Schema.fromJsonString(
   Schema.Struct({
     tool: Schema.Literals(renderTools),
@@ -48,7 +60,7 @@ const RenderTrial = Schema.fromJsonString(
 )
 const AgentTrial = Schema.fromJsonString(
   Schema.Struct({
-    tool: Schema.Literals([...renderTools, "general"]),
+    tool: Schema.Literals(agentTools),
     phase: Schema.Literals(["initial", "revision", "retake"]),
     replayPassed: Schema.Boolean,
     session: Schema.optional(Schema.Struct({ ms: Schema.Finite, delivered: Schema.Boolean })),
@@ -60,8 +72,8 @@ const AgentTrial = Schema.fromJsonString(
 
 const FollowupTrial = Schema.fromJsonString(
   Schema.Struct({
-    tool: Schema.Literals([...renderTools, "general"]),
-    brief: Schema.Literals(["beat", "footage"]),
+    tool: Schema.Literals(agentTools),
+    brief: Schema.Literals(["beat", "footage", "captions"]),
     phase: Schema.Literals(["initial", "revision"]),
     attempt: Schema.Int,
     status: Schema.String,
@@ -73,12 +85,30 @@ const FollowupTrial = Schema.fromJsonString(
   }),
 )
 
+const DiagnosisTrial = Schema.fromJsonString(
+  Schema.Struct({
+    tool: Schema.Literals(agentTools),
+    attempt: Schema.Int,
+    ms: Schema.Finite,
+    passed: Schema.Boolean,
+    diagnosisPassed: Schema.Boolean,
+    replayAssetsUnchanged: Schema.Boolean,
+    replayPassed: Schema.Boolean,
+  }),
+)
+
 const renderTrials = (log: string) =>
   log
     .trim()
     .split("\n")
     .map((line) => Schema.decodeSync(RenderTrial)(line))
     .filter((trial) => trial.block > 0)
+
+const medianOfSorted = (values: ReadonlyArray<number>) => {
+  const lower = values[Math.floor((values.length - 1) / 2)]
+  const upper = values[Math.floor(values.length / 2)]
+  return lower === undefined || upper === undefined ? undefined : (lower + upper) / 2
+}
 
 const chart = (
   label: string,
@@ -90,14 +120,7 @@ const chart = (
   rows: tools.map((tool) => {
     const rows = trials.filter((trial) => trial.phase === phase && trial.tool === tool)
     const values = rows.flatMap((trial) => (trial.passed ? [trial.renderMs] : [])).sort((a, b) => a - b)
-    const lower = values[Math.floor((values.length - 1) / 2)]
-    const upper = values[Math.floor(values.length / 2)]
-    return {
-      tool: toolNames[tool],
-      values,
-      attempted: rows.length,
-      median: lower === undefined || upper === undefined ? undefined : (lower + upper) / 2,
-    }
+    return { tool: toolNames[tool], values, attempted: rows.length, median: medianOfSorted(values) }
   }),
 })
 
@@ -107,8 +130,11 @@ const footage = renderTrials(footageLog)
 const orbit = renderTrials(orbitLog)
 const hybrid = renderTrials(hybridLog)
 const incremental = renderTrials(incrementalLog)
+const heavy = renderTrials(heavyLog)
 const variants = renderTrials(variantsLog)
+const browserReuse = renderTrials(browserReuseLog)
 const previews = renderTrials(previewLog)
+const nativePreviews = renderTrials(nativePreviewLog)
 const browserTools = ["corte", "hyperframes", "remotion"] as const
 export const graphicsCharts = [
   chart("Export again", graphics, "prepared"),
@@ -125,11 +151,65 @@ export const incrementalCharts = [
   chart("Full export", incremental, "full-edit", ["corte"]),
   chart("Incremental export", incremental, "incremental-edit", ["corte"]),
 ]
+export const heavyIncrementalCharts = [
+  chart("Full export", heavy, "full-edit", ["corte"]),
+  chart("Incremental export", heavy, "incremental-edit", ["corte"]),
+]
+const HeavyMetrics = Schema.fromJsonString(
+  Schema.Struct({
+    block: Schema.Int,
+    phase: Schema.String,
+    passed: Schema.Boolean,
+    peakFamilyRssKiB: Schema.optional(Schema.Finite),
+    incremental: Schema.optional(Schema.NullOr(Schema.Struct({ rasterizationsAvoided: Schema.Int }))),
+  }),
+)
+export const heavyMetrics = heavyLog
+  .trim()
+  .split("\n")
+  .map((line) => Schema.decodeSync(HeavyMetrics)(line))
+  .filter((row) => row.passed && row.block > 0)
 export const variantChart = chart("Five MP4s with five different accents", variants, "variants")
+export const browserReuseCharts = [
+  chart("Restart Chrome per export", browserReuse, "restarted", ["remotion"]),
+  chart("Keep one Chrome process", browserReuse, "retained", ["remotion"]),
+]
+const BrowserReuseDetail = Schema.fromJsonString(
+  Schema.Struct({
+    block: Schema.Int,
+    phase: Schema.Literals(["restarted", "retained"]),
+    passed: Schema.Boolean,
+    peakFamilyRssKiB: Schema.Finite,
+    variants: Schema.Array(Schema.Struct({ renderMs: Schema.optional(Schema.Finite) })),
+  }),
+)
+const browserReuseDetails = browserReuseLog
+  .trim()
+  .split("\n")
+  .map((line) => Schema.decodeSync(BrowserReuseDetail)(line))
+  .filter((row) => row.passed && row.block > 0)
+export const browserReuseMemory = browserReuseDetails.map((row) => row.peakFamilyRssKiB / 1024 ** 2)
+export const browserReuseBreakdown = [
+  { phase: "restarted", label: "Restart Chrome" },
+  { phase: "retained", label: "Keep Chrome" },
+].map(({ phase, label }) => {
+  const rows = browserReuseDetails.filter((row) => row.phase === phase)
+  const times = (variants: (typeof BrowserReuseDetail.Type)["variants"]) =>
+    variants.flatMap(({ renderMs }) => (renderMs === undefined ? [] : [renderMs])).sort((a, b) => a - b)
+  return {
+    label,
+    first: medianOfSorted(times(rows.flatMap((row) => row.variants.slice(0, 1)))),
+    later: medianOfSorted(times(rows.flatMap((row) => row.variants.slice(1)))),
+  }
+})
 export const previewCharts = [
   chart("Open editor", previews, "preview-open", browserTools),
   chart("Save with tab open", previews, "preview-edit", browserTools),
 ] as const
+export const nativePreviewCharts = [
+  chart("Open the compiled player", nativePreviews, "native-open", ["fframes"]),
+  chart("Save, recompile and reopen", nativePreviews, "native-after-edit", ["fframes"]),
+]
 export const variantPreparation = Schema.decodeSync(
   Schema.fromJsonString(Schema.Struct({ fframes: Schema.Finite, remotion: Schema.Finite })),
 )(variantPrep)
@@ -139,20 +219,26 @@ export const trialFiles = {
   "graphics-exports": graphicsDownload,
   "graphics-stills": stillsDownload,
   "graphics-incremental": incrementalDownload,
+  "heavy-incremental": heavyDownload,
   "graphics-variants": variantsDownload,
+  "graphics-browser-reuse": browserReuseDownload,
   "graphics-preview": previewDownload,
+  "graphics-native-preview": nativePreviewDownload,
   "footage-exports": footageDownload,
   "orbit-exports": orbitDownload,
   "hybrid-exports": hybridDownload,
   "dialogue-agents": dialogueDownload,
   "beat-footage-agents": moreAgentDownload,
+  "captions-agents": captionAgentDownload,
+  "diagnosis-agents": diagnosisDownload,
+  "runner-preflights": preflightDownload,
 }
 
 const dialogueTrials = dialogueLog
   .trim()
   .split("\n")
   .map((line) => Schema.decodeSync(AgentTrial)(line))
-export const dialogue = [...renderTools, "general" as const].map((tool) => {
+export const dialogue = agentTools.map((tool) => {
   const trials = dialogueTrials.filter((trial) => trial.tool === tool)
   return {
     tool: toolNames[tool],
@@ -162,10 +248,21 @@ export const dialogue = [...renderTools, "general" as const].map((tool) => {
   }
 })
 
-const followups = moreAgentLog
+const followups = [moreAgentLog, captionAgentLog]
+  .join("\n")
   .trim()
   .split("\n")
+  .filter(Boolean)
   .map((line) => Schema.decodeSync(FollowupTrial)(line))
+const diagnosisTrials = diagnosisLog
+  .trim()
+  .split("\n")
+  .filter(Boolean)
+  .map((line) => Schema.decodeSync(DiagnosisTrial)(line))
+export const diagnosisRuns = agentTools.map((tool) => ({
+  tool: toolNames[tool],
+  trials: diagnosisTrials.filter((trial) => trial.tool === tool),
+}))
 export const agentFollowups = [
   {
     id: "beat",
@@ -177,11 +274,17 @@ export const agentFollowups = [
     title: "Retime a clip and its audio",
     brief: "Change the trim and speed, keep original audio in sync, and preserve the opening and closing plates.",
   },
+  {
+    id: "captions",
+    title: "Reorder captioned takes and preserve the mix",
+    brief:
+      "Make three captioned cards, then move BRAVO before ALPHA and use a longer BRAVO take. Check caption timing and bounds on every frame, read the text mid-cue, and measure the expected take and bed levels in the decoded audio.",
+  },
 ].map(({ id, title, brief }) => ({
   id,
   title,
   brief,
-  runs: [...renderTools, "general" as const].map((tool) => {
+  runs: agentTools.map((tool) => {
     const trials = followups.filter((trial) => trial.brief === id && trial.tool === tool)
     const initial = trials.filter((trial) => trial.phase === "initial")
     const revision = trials.filter((trial) => trial.phase === "revision")
@@ -351,9 +454,9 @@ export const nextMeasurements = [
     output: "Success rates · cost · variation across briefs",
   },
   {
-    title: "Measure the native fframes preview",
-    note: "Measure first frame and save-to-correct-frame in its native window. Test retained browser processes and memory alongside the measured prebuilt bundle and binary.",
-    output: "Native preview · retained processes · memory",
+    title: "Test other warm render paths",
+    note: "The Chrome reuse comparison is Remotion-only. Try additional retained-process paths when available and measure memory on longer batches.",
+    output: "Retained processes · throughput · memory",
   },
   {
     title: "Stress more demanding 3D scenes",

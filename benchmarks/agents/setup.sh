@@ -10,7 +10,7 @@
 set -euo pipefail
 
 arm=${1:?arm: corte, fframes, hyperframes, remotion, revideo or general}
-brief=${2:?brief: dialogue, beat or footage}
+brief=${2:?brief: dialogue, beat, footage or captions}
 run=${3:?the directory of the run}
 case "$arm" in
   corte | fframes | hyperframes | remotion | revideo | general) ;;
@@ -208,7 +208,11 @@ EOF
 esac
 
 mkdir "$run/out" "$run/.bench"
-bun "$here/fixtures.ts" "$brief" initial "$run/assets" >/dev/null
+if [ "$brief" = captions ]; then
+  python3 "$here/caption_mix.py" assets initial "$run/assets"
+else
+  bun "$here/fixtures.ts" "$brief" initial "$run/assets" >/dev/null
+fi
 cp "$here/briefs/$brief.md" "$run/BRIEF.md"
 
 cat > "$run/README.md" <<EOF

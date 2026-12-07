@@ -1,0 +1,14 @@
+{"tool": "fframes", "case": "graphics", "phase": "native-open", "block": 0, "renderMs": 620, "passed": true}
+{"tool": "fframes", "case": "graphics", "phase": "native-after-edit", "block": 0, "buildMs": 4423, "renderMs": 4971, "passed": true}
+{"tool": "fframes", "case": "graphics", "phase": "native-open", "block": 1, "renderMs": 557, "passed": true}
+{"tool": "fframes", "case": "graphics", "phase": "native-after-edit", "block": 1, "buildMs": 4319, "renderMs": 4855, "passed": true}
+{"tool": "fframes", "case": "graphics", "phase": "native-open", "block": 2, "renderMs": 545, "passed": true}
+{"tool": "fframes", "case": "graphics", "phase": "native-after-edit", "block": 2, "buildMs": 4802, "renderMs": 5464, "passed": true}
+{"tool": "fframes", "case": "graphics", "phase": "native-open", "block": 3, "renderMs": 542, "passed": true}
+{"tool": "fframes", "case": "graphics", "phase": "native-after-edit", "block": 3, "buildMs": 4399, "renderMs": 4940, "passed": true}
+{"tool": "fframes", "case": "graphics", "phase": "native-open", "block": 4, "renderMs": 527, "passed": true}
+{"tool": "fframes", "case": "graphics", "phase": "native-after-edit", "block": 4, "buildMs": 4510, "renderMs": 5052, "passed": true}
+{"tool": "fframes", "case": "graphics", "phase": "native-open", "block": 5, "renderMs": 565, "passed": true}
+{"tool": "fframes", "case": "graphics", "phase": "native-after-edit", "block": 5, "buildMs": 4404, "renderMs": 4932, "passed": true}
+{"tool": "fframes", "case": "graphics", "phase": "native-open", "block": 6, "renderMs": 574, "passed": true}
+{"tool": "fframes", "case": "graphics", "phase": "native-after-edit", "block": 6, "buildMs": 4594, "renderMs": 5145, "passed": true}

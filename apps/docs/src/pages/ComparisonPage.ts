@@ -7,17 +7,24 @@ import {
   benchmarkIssue,
   benchmarkPullRequest,
   benchmarkSources,
+  browserReuseBreakdown,
+  browserReuseCharts,
+  browserReuseMemory,
   cuts,
+  diagnosisRuns,
   dialogue,
   exportCount,
   externalMeasurements,
   footageChart,
   graphicsCharts,
+  heavyIncrementalCharts,
+  heavyMetrics,
   historicalFootage,
   historicalPilot,
   historicalRhythm,
   hybridChart,
   incrementalCharts,
+  nativePreviewCharts,
   nextMeasurements,
   orbitChart,
   previewCharts,
@@ -94,18 +101,20 @@ const sampleTools = [
 ]
 
 type FrameSample = {
-  readonly file: "graphics" | "footage" | "orbit" | "hybrid"
+  readonly file: "graphics" | "footage" | "orbit" | "hybrid" | "caption-revision" | "trim-repair"
   readonly frame: number
   readonly description: string
   readonly run: string
 }
 
-const Frames = <M>(h: Html.H<M>, { file, frame, description, run }: FrameSample) =>
-  h.div.class(styles.samples).children(
-    h.p.class(styles.label).children("From the timed MP4s"),
-    h.h3.children(`Same shot, four exports · frame ${frame}`),
+const Frames = <M>(h: Html.H<M>, { file, frame, description, run }: FrameSample) => {
+  const agentDelivery = file === "caption-revision" || file === "trim-repair"
+  const tools = agentDelivery ? [...sampleTools, { id: "general", label: "Bash / FFmpeg" }] : sampleTools
+  return h.div.class(styles.samples).children(
+    h.p.class(styles.label).children(agentDelivery ? "From the delivered MP4s" : "From the timed MP4s"),
+    h.h3.children(`Same shot, ${agentDelivery ? "five" : "four"} exports · frame ${frame}`),
     h.div.class(styles.sampleGrid).children(
-      ...sampleTools.map(({ id, label }) => {
+      ...tools.map(({ id, label }) => {
         const src = `${shotRoot}/${file}-${id}.png`
         return h.figure.children(
           h.figcaption.children(label, h.small.children(`Frame ${frame} · ${run}`)),
@@ -114,7 +123,7 @@ const Frames = <M>(h: Html.H<M>, { file, frame, description, run }: FrameSample)
             .children(
               h.img.attrs({
                 src,
-                alt: `Open frame ${frame} from ${label}’s measured MP4 (${run}). ${description}`,
+                alt: `Open frame ${frame} from the ${label} MP4 (${run}). ${description}`,
                 width: "480",
                 height: "270",
                 loading: "lazy",
@@ -125,6 +134,7 @@ const Frames = <M>(h: Html.H<M>, { file, frame, description, run }: FrameSample)
     ),
     h.p.class(styles.sampleCaption).children(`${description} Open any frame for the full PNG.`),
   )
+}
 
 const Overview = <M>(h: Html.H<M>) =>
   h.div.children(
@@ -290,6 +300,20 @@ const toolTimings = (first: ChartData, afterEdit?: ChartData): ReadonlyArray<Tim
     }
   })
 
+const modeTimings = (charts: ReadonlyArray<ChartData>): ReadonlyArray<TimingGroup> =>
+  charts.map(({ label, rows }) => ({ label, lanes: rows.map((row) => ({ condition: "", row })) }))
+
+const heavyReuse = heavyMetrics.flatMap(({ phase, incremental }) =>
+  phase === "incremental-edit" && incremental ? [incremental.rasterizationsAvoided] : [],
+)
+
+const heavyMemory = (phase: string) => {
+  const values = heavyMetrics.flatMap((row) =>
+    row.phase === phase && row.peakFamilyRssKiB !== undefined ? [row.peakFamilyRssKiB / 1024 ** 2] : [],
+  )
+  return values.length === 0 ? "unavailable" : `${Math.min(...values).toFixed(2)}–${Math.max(...values).toFixed(2)} GiB`
+}
+
 const Download = <M>(h: Html.H<M>, name: keyof typeof trialFiles, label = "Download raw trials (JSONL)") =>
   h.a
     .class(styles.dataLink)
@@ -419,10 +443,7 @@ const renderCases: ReadonlyArray<RenderCase> = [
     measurement:
       "From just before saving the edit until the export command exits in each mode. The first export that fills the cache is timed separately.",
     checks: "Only the closing accent changes. All earlier cues must stay the same.",
-    timings: incrementalCharts.map(({ label, rows }) => ({
-      label,
-      lanes: rows.map((row) => ({ condition: "", row })),
-    })),
+    timings: modeTimings(incrementalCharts),
     log: "graphics-incremental",
     result: "The cache avoided drawing 339 of 360 frames in every run. The export times still overlap.",
   },
@@ -466,6 +487,110 @@ const RenderCaseView = <M>(h: Html.H<M>, test: RenderCase, index: number) =>
       h.footer
         .class(styles.caseFooter)
         .children(Download(h, test.log), h.a.attr("href", method.path).children("How timings are measured →")),
+      test.id === "variants"
+        ? h.section
+            .class(styles.section)
+            .children(
+              h.h2.children("What if Chrome stays open?"),
+              h.p
+                .class(styles.intro)
+                .children(
+                  "Two Remotion runs use the same renderer API, bundle and five accents. One opens Chrome for each output; the other keeps it for the batch. The clock runs from process launch to exit and leaves out bundling and validation. We check the format, frame count and expected pixels of all five exports.",
+                ),
+              TimingPlot(h, "Five MP4s with a restarted or retained browser", modeTimings(browserReuseCharts)),
+              h.dl
+                .class(styles.facts)
+                .children(
+                  ...browserReuseBreakdown.flatMap(({ label, first, later }) => [
+                    h.dt.children(label),
+                    h.dd.children(
+                      first === undefined || later === undefined
+                        ? "No passing batch"
+                        : `First MP4: ${formatSeconds(first)} · Later MP4s: ${formatSeconds(later)} (medians)`,
+                    ),
+                  ]),
+                ),
+              browserReuseMemory.length === 0
+                ? null
+                : h.p
+                    .class(styles.references)
+                    .children(
+                      `Across passing batches, the peak sampled RSS of the process family ranged from ${Math.min(...browserReuseMemory).toFixed(2)} to ${Math.max(...browserReuseMemory).toFixed(2)} GiB. Summing process RSS can count shared memory more than once.`,
+                    ),
+              Download(h, "graphics-browser-reuse"),
+            )
+        : null,
+      test.id === "incremental"
+        ? h.section
+            .class(styles.section)
+            .children(
+              h.h2.children("A 26-second layered film"),
+              h.p
+                .class(styles.intro)
+                .children(
+                  "Four edited footage sequences with audio, timed captions and a 25-box 3D scene at 1080p. Both clocks start at saving the new end-card color and stop when the export command exits. The checker compares all 780 decoded frames and the decoded mix against the full export.",
+                ),
+              h.div
+                .class(styles.caseEvidence)
+                .children(
+                  TimingPlot(
+                    h,
+                    "Full vs. incremental after the same end-card edit",
+                    modeTimings(heavyIncrementalCharts),
+                  ),
+                  h.figure
+                    .class(styles.cover)
+                    .children(
+                      h.img.attrs({
+                        src: `${shotRoot}/heavy-corte.png`,
+                        alt: "The layered footage with editable boxes and a caption.",
+                        width: "480",
+                        height: "270",
+                        loading: "lazy",
+                      }),
+                      h.figcaption.children("corte · Frame 65 · Timed full export, block 1"),
+                    ),
+                ),
+              heavyReuse.length === 0
+                ? null
+                : h.p
+                    .class(styles.references)
+                    .children(
+                      `Incremental avoided drawing at least ${Math.min(...heavyReuse)} of 780 frames. Peak sampled RSS across the renderer and encoder processes was ${heavyMemory("full-edit")} full and ${heavyMemory("incremental-edit")} incremental. The sum can count shared memory more than once.`,
+                    ),
+              Download(h, "heavy-incremental"),
+            )
+        : null,
+      test.id === "live-preview"
+        ? h.section
+            .class(styles.section)
+            .children(
+              h.h2.children("fframes in its native window"),
+              h.p
+                .class(styles.intro)
+                .children(
+                  "Open starts the compiled player at six seconds and stops at the first screenshot showing the right chart. After an edit, this test includes saving the color, recompiling and reopening the native window. The browser chart above times a tab that stays open.",
+                ),
+              h.div
+                .class(styles.caseEvidence)
+                .children(
+                  TimingPlot(h, "Time to the correct native frame", modeTimings(nativePreviewCharts)),
+                  h.figure
+                    .class(styles.cover)
+                    .children(
+                      h.img.attrs({
+                        src: `${shotRoot}/native-fframes.png`,
+                        alt: "The fframes player paused at six seconds with the revised blue accent.",
+                        width: "960",
+                        height: "563",
+                        loading: "lazy",
+                      }),
+                      h.figcaption.children("fframes · Native screenshot at 6 s · After-edit block 1"),
+                    ),
+                ),
+              Download(h, "graphics-native-preview"),
+            )
+        : null,
     )
 
 const RenderMessage = UiSchema.TaggedEnum({ SelectedTest: { test: RenderTest } })
@@ -604,6 +729,14 @@ const FollowupCase = <M>(h: Html.H<M>, test: (typeof agentFollowups)[number]) =>
             "In Bash / FFmpeg's first attempt, the audio was one second ahead of the picture. That delivery failed the initial checks and its revision was skipped.",
           )
         : null,
+      test.id === "captions"
+        ? Frames(h, {
+            file: "caption-revision",
+            frame: 30,
+            description: "BRAVO runs first and stays on screen for two seconds after the revision.",
+            run: "Attempt 1 · Revision",
+          })
+        : null,
     )
 
 const AgentResults = <M>(h: Html.H<M>) =>
@@ -620,7 +753,8 @@ const AgentResults = <M>(h: Html.H<M>) =>
       .children(
         h.div.children(
           h.a.attr("href", "#dialogue").children("Dialogue and WAV swap"),
-          h.a.attr("href", "#follow-ups").children("Rhythm and footage"),
+          h.a.attr("href", "#follow-ups").children("Rhythm, footage and captions"),
+          h.a.attr("href", "#repair").children("Diagnose and repair"),
           h.a.attr("href", "#source-edits").children("Source edits"),
           h.a.attrs({ href: `${method.path}#limits`, rel: "external" }).children("What we haven’t tested"),
         ),
@@ -679,8 +813,8 @@ const AgentResults = <M>(h: Html.H<M>) =>
       .class(styles.section)
       .attr("id", "follow-ups")
       .children(
-        h.p.class(styles.label).children("Two attempts per workflow on each brief"),
-        h.h2.children("Rhythm and footage"),
+        h.p.class(styles.label).children("Independent sessions for each brief"),
+        h.h2.children("Rhythm, footage, captions and mix"),
         h.p
           .class(styles.intro)
           .children(
@@ -688,6 +822,66 @@ const AgentResults = <M>(h: Html.H<M>) =>
           ),
         ...agentFollowups.map((test) => FollowupCase(h, test)),
         Download(h, "beat-footage-agents", "Download rhythm and footage sessions (JSONL)"),
+        " · ",
+        Download(h, "captions-agents", "Download caption and mix sessions (JSONL)"),
+      ),
+    h.section
+      .class(styles.section)
+      .attr("id", "repair")
+      .children(
+        h.p.class(styles.label).children("Two repairs per workflow"),
+        h.h2.children("Diagnose and repair the source trim"),
+        h.p
+          .class(styles.intro)
+          .children(
+            "Each starter chose the wrong four seconds of the footage. The two attempts shifted the same source range one second in either direction. We checked the reported source times, decoded picture and audio, unchanged source media, and a clean rebuild separately. The clock runs from agent launch to exit; grading and the rebuild are outside it.",
+          ),
+        h.div
+          .class(styles.agentRows)
+          .children(
+            ...diagnosisRuns.map(({ tool, trials }) =>
+              h.article
+                .class(styles.agentRow)
+                .children(
+                  h.h3.children(tool),
+                  h.dl.children(
+                    h.div.children(
+                      h.dt.children("Diagnosis"),
+                      h.dd.children(`${trials.filter((trial) => trial.diagnosisPassed).length}/${trials.length}`),
+                    ),
+                    h.div.children(
+                      h.dt.children("Valid repair with original media"),
+                      h.dd.children(`${trials.filter((trial) => trial.passed).length}/${trials.length}`),
+                    ),
+                    h.div.children(
+                      h.dt.children("Rebuilt with original media"),
+                      h.dd.children(
+                        `${trials.filter((trial) => trial.replayPassed && trial.replayAssetsUnchanged).length}/${trials.length}`,
+                      ),
+                    ),
+                    h.div.children(
+                      h.dt.children("Session time"),
+                      h.dd.children(
+                        h.ul
+                          .class(styles.attempts)
+                          .children(
+                            ...trials.map((trial) =>
+                              h.li.children(`#${trial.attempt} · ${formatSeconds(trial.ms, 1)}`),
+                            ),
+                          ),
+                      ),
+                    ),
+                  ),
+                ),
+            ),
+          ),
+        Download(h, "diagnosis-agents"),
+        Frames(h, {
+          file: "trim-repair",
+          frame: 60,
+          description: "The encoded cells in the test footage identify which source frame survived the trim.",
+          run: "Attempt 1 · Repair",
+        }),
       ),
     h.section
       .class(styles.section)
@@ -775,6 +969,12 @@ const clocks: ReadonlyArray<{ title: string; anchor: RenderTest; start: string; 
     stop: "Capture the first screenshot with the expected pixels.",
   },
   {
+    title: "Native fframes preview",
+    anchor: "live-preview",
+    start: "Launch the compiled player, or start saving and recompiling the edit.",
+    stop: "Capture the first correct chart in the native window.",
+  },
+  {
     title: "Incremental MP4",
     anchor: "incremental",
     start: "Start saving the end-card change after the cache is seeded.",
@@ -785,6 +985,12 @@ const clocks: ReadonlyArray<{ title: string; anchor: RenderTest; start: string; 
     anchor: "variants",
     start: "Launch each of five commands after project preparation.",
     stop: "Each command exits; add the five command times.",
+  },
+  {
+    title: "Remotion Chrome reuse",
+    anchor: "variants",
+    start: "Launch the batch process after bundling.",
+    stop: "The process exits after rendering five MP4s and closing Chrome.",
   },
 ]
 
@@ -868,7 +1074,7 @@ const Method = <M>(h: Html.H<M>) =>
         h.p
           .class(styles.intro)
           .children(
-            "The agent prompt disallowed internet access, but the sandbox did not enforce it. fframes used the CPU backend in that sandbox. Bash / FFmpeg was the general-purpose arm, with no video framework. The study has one start per workflow for dialogue and two each for rhythm and footage.",
+            "The agent prompt disallowed internet access, but the sandbox did not enforce it. fframes used the CPU backend in that sandbox. Bash / FFmpeg was the general-purpose arm, with no video framework. The number of independent starts appears with each brief.",
           ),
         h.p
           .class(styles.intro)
@@ -893,10 +1099,16 @@ const Method = <M>(h: Html.H<M>) =>
             h.li.children(Download(h, "hybrid-exports", "Footage, 3D and captions")),
             h.li.children(Download(h, "graphics-stills", "Terminal PNGs")),
             h.li.children(Download(h, "graphics-preview", "Live browser preview")),
+            h.li.children(Download(h, "graphics-native-preview", "fframes native preview")),
             h.li.children(Download(h, "graphics-incremental", "Incremental MP4")),
+            h.li.children(Download(h, "heavy-incremental", "Layered incremental MP4")),
             h.li.children(Download(h, "graphics-variants", "Five-variant batches")),
+            h.li.children(Download(h, "graphics-browser-reuse", "Remotion browser reuse")),
             h.li.children(Download(h, "dialogue-agents", "Dialogue agents")),
             h.li.children(Download(h, "beat-footage-agents", "Rhythm and footage agents")),
+            h.li.children(Download(h, "captions-agents", "Caption and mix agents")),
+            h.li.children(Download(h, "diagnosis-agents", "Diagnosis and repair agents")),
+            h.li.children(Download(h, "runner-preflights", "Separate runner failures before scoring")),
           ),
       ),
     h.section

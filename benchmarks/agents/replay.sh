@@ -3,7 +3,7 @@
 # Run from the repo root in an isolated project whose delivery script you have reviewed.
 set -euo pipefail
 brief=${1:?brief}
-version=${2:?initial, revision or retake}
+version=${2:?initial, revision, retake or repair}
 project=$(cd "${3:?original run}" && pwd -P)
 replay=${4:?new replay directory}
 here="$PWD/benchmarks/agents"
@@ -14,6 +14,9 @@ case "$version" in
     ;;
   revision | retake)
     commit=$(git -C "$project" log -1 --format=%H --grep='^revision request$')
+    ;;
+  repair)
+    commit=$(git -C "$project" log -1 --format=%H --grep='^broken starter$')
     ;;
   *) echo "Unexpected version: $version" >&2; exit 1 ;;
 esac
@@ -55,4 +58,10 @@ mkdir -p "$replay/out"
   cd "$replay"
   bash delivery.sh
 ) > "$replay/out/render.log" 2>&1
-bun "$here/check.ts" "$brief" "$version" "$replay/out/film.mp4" > "$replay/out/score.json"
+if [ "$brief" = captions ]; then
+  python3 "$here/caption_mix.py" check "$version" "$replay/out/film.mp4" > "$replay/out/score.json"
+else
+  phase="$version"
+  [ "$version" != repair ] || phase=initial
+  bun "$here/check.ts" "$brief" "$phase" "$replay/out/film.mp4" > "$replay/out/score.json"
+fi

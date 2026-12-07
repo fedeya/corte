@@ -7,7 +7,7 @@ sounds the brief supplies, which an agent has to read rather than be told.
 
 | File | What it does |
 |---|---|
-| [`briefs/`](briefs) | What to make (`dialogue`, `beat`, `footage`), and the change each revision asks for |
+| [`briefs/`](briefs) | What to make (`dialogue`, `beat`, `footage`, `captions`), and the change each revision asks for |
 | [`spec.ts`](spec.ts) | The briefs' numbers: the sounds each supplies, and the shots, squares and sounds a film must have |
 | [`check.ts`](check.ts) | Grades a film against its spec: format, the colour of each frame, all of it, the square and its size, which of `demo.mp4`'s frames each of its stretches shows, the tones in the mix, and silence everywhere else |
 | [`fixtures.ts`](fixtures.ts) | Writes a brief's sounds and `footage`'s `demo.mp4`, and a reference film made with ffmpeg alone |
@@ -75,3 +75,55 @@ What's held fixed: the model, the prompt, the brief and its sounds, and each fra
 version with its supplied docs (see `setup.sh`). What's measured: whether the film passes, renders,
 tokens, tool uses and time, and for a revision, the lines it changed, the lines with a number in
 them, and anything that passed before and fails after.
+
+## Source-trim repair
+
+[`diagnose.py`](diagnose.py) copies five installed baseline projects and builds the same footage
+edit on each. Use a prepared `benchmarks/comparison/setup.sh … footage` workspace for corte,
+HyperFrames and Remotion, and separate `FFRAMES_BACKEND=cpu setup.sh fframes footage …` and
+`setup.sh general footage …` projects in the same baseline folder. The harness supplies the
+editable fixtures, validates the clean output, then shifts the source trim in either direction
+by one second while keeping the clip duration and picture/audio relationship. It verifies that
+each broken starter fails before timing agents. Each direction is a separately launched session.
+
+```sh
+python3 benchmarks/agents/diagnose.py "$BASELINE" "$RUNS" --attempts 2
+# Inspect the changes before running the saved delivery scripts.
+mkdir -p "$RUNS/replay"
+for project in "$RUNS"/projects/*-diagnosis-*; do
+  bash benchmarks/agents/replay.sh footage repair "$project" "$RUNS/replay/$(basename "$project")"
+done
+python3 benchmarks/agents/diagnose.py "$BASELINE" "$RUNS" --attempts 2 --collect
+```
+
+The automated diagnosis score requires the correct before/after source-in numbers and a written
+cause. The checker separately grades the repaired audio and picture, verifies the supplied
+asset checksum, and records whether a clean rebuild passed.
+
+## Captions and mix revision
+
+Set up projects as for the common calibration, using `captions` as the brief. Compile the macOS
+Vision text grader before running or replaying trials:
+
+```sh
+swiftc -O benchmarks/agents/caption-ocr.swift -o "$RUNS/caption-ocr"
+export CAPTION_OCR="$RUNS/caption-ocr"
+python3 benchmarks/agents/calibrate.py "$RUNS" captions
+# Inspect the changes before running the saved delivery scripts.
+mkdir -p "$RUNS/replay"
+for project in "$RUNS"/projects/*-captions-1; do
+  for phase in initial revision; do
+    bash benchmarks/agents/replay.sh captions "$phase" "$project" "$RUNS/replay/$(basename "$project")-$phase"
+  done
+done
+python3 benchmarks/agents/calibrate.py "$RUNS" captions --collect
+```
+
+The three supplied takes use distinct test tones. The revision reorders cards and provides a
+longer take. The grader uses Vision to read one mid-cue frame for each burned-in caption, checks
+caption presence and bounds on every frame, and measures voice tones and bed level at three
+points within each cue and the tail. The general-purpose delivery used FFmpeg with a Swift
+helper to draw its title cards.
+Use `caption_mix.py reference` followed by `caption_mix.py check` to smoke-test both phases
+against an independent reference. This tests fidelity to the specified edit, not subjective
+caption styling or dialogue quality.
