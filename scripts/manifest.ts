@@ -1,6 +1,6 @@
 import { BunRuntime, BunServices } from "@effect/platform-bun"
 import { Console, Effect, FileSystem, Path, Schema } from "effect"
-import { corte as corteDirectory, npmName, platforms as platformDirectories } from "./packages.ts"
+import { corte as corteDirectory, platforms as platformDirectories } from "./packages.ts"
 
 // Writes packages/corte/dist/package.json: the manifest npm sees. The repo manifest points at the
 // sources and the internal @corte/* packages; the published one points at the bundle in dist/.
