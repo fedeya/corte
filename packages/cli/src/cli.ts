@@ -23,6 +23,7 @@ import { strip } from "./commands/strip.ts"
 import { render } from "./commands/render.ts"
 import { captions } from "./commands/captions.ts"
 import { listen } from "./commands/listen.ts"
+import { rhythm } from "./commands/rhythm.ts"
 import { preview } from "./commands/preview.ts"
 import { install } from "./commands/install.ts"
 import { newProject } from "./commands/new.ts"
@@ -31,7 +32,7 @@ const cli = Command.make("corte").pipe(
   Command.withDescription("Render TypeScript compositions with Effect UI"),
   // Flat, so a command is one word to type; grouped by what it's for where --help lists them.
   Command.withSubcommands([
-    { group: "Look at a film", commands: [frame, strip, inspect, motion, timeline, listen, find] },
+    { group: "Look at a film", commands: [frame, strip, inspect, motion, timeline, listen, rhythm, find] },
     { group: "Check it", commands: [check, snapshot] },
     { group: "Deliver it", commands: [render, captions, preview] },
     { group: "Set up", commands: [newProject, generate, install, doctor] },

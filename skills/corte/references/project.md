@@ -17,7 +17,7 @@ The structure every corte film so far has converged on, and what `templates/film
 ```text
 <film>/
   Film.ts        the default export: Film.composition, the assets, the timeline, the captions, the cast
-  timeline.ts    fps, size, the tempo map, the shot list (bars, tempo, key poses), the beats
+  timeline.ts    fps, size, the tempo map, the shot list (bars, tempo, key poses)
   look.ts        palette, type keys and sizes, safe margins, pulse(), shared drawing
   script.ts      the voices and their cast, and each shot's script: its lines and sounds, and the marks it returns
   score.ts       the music: a file you may use, or one synthesized on the grid
@@ -77,8 +77,8 @@ The score reads the same table, in seconds. Shots read the beat from the cut:
 `pulse(h.reads.cut, now)` peaks on every beat, and `Cut.beat(h.reads.cut, now.at)` says which beat
 of which bar a moment is on.
 
-`beats()` lists every beat in seconds, for the rhythm report's `--beats`:
-`bun -e 'import { beats } from "./timeline.ts"; console.log(JSON.stringify(beats()))' > out/beats.json`.
+`corte rhythm Film.ts out/film.mp4` reads the same grid from the film, and says which cuts and
+hits land on it.
 
 - Frames a beat: `fps * 60 / bpm`. At 30 fps: 100 BPM is 18, 120 is 15, 90 is 20. A tempo that
   doesn't divide evenly (128 BPM is 14.06 frames) keeps its moments exact, in flicks, and each cut
