@@ -17,6 +17,7 @@ import type { Loaded } from "../render/assets.ts"
 import { type Canvas, type DrawError, Rasterizer } from "../render/rasterizer.ts"
 import * as Cache from "./cache.ts"
 import { defaultConcurrency } from "./movie.ts"
+import { nativePlatform } from "./native.ts"
 
 // Frames rasterized once and reused across renders: a render that asks for it looks each frame up by
 // a key made of everything its pixels depend on, after its Scene IR is built and before it's drawn.
@@ -259,7 +260,7 @@ const codeIdentity = Effect.gen(function* () {
     )
   yield* visit(root)
   // The native backend for this machine, installed as a package of its own outside corte's.
-  const platform = `${process.platform}-${process.arch}`
+  const platform = yield* nativePlatform
   const addon = yield* Effect.try(() => import.meta.resolve(`corte-skia-${platform}/corte_skia.node`)).pipe(
     Effect.flatMap((href) => path.fromFileUrl(new URL(href))),
     Effect.option,

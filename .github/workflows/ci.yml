@@ -26,14 +26,25 @@ jobs:
       - run: bun run format:check
       - run: bun run lint
 
+  # The test files split three ways, each a runner of its own, as one runner's four cores take a
+  # minute and a half for all of them.
   test:
+    name: test (${{ matrix.shard }}/3)
     runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3]
     steps:
       - uses: actions/checkout@v4
-      - name: Install FFmpeg
-        run: sudo apt-get update && sudo apt-get install -y ffmpeg
+      # Ubuntu's FFmpeg, as users on Linux have it: installed once, then restored from the cache
+      # instead of fetched from apt by every run. Bump `version` to install it afresh.
+      - uses: awalsh128/cache-apt-pkgs-action@553a35bb8ebd9fcabcb1c9451aa4c98e1b4ca8a9 # v1.6.3
+        with:
+          packages: ffmpeg
+          version: 1
       - uses: ./.github/actions/setup
-      - run: bun run test
+      - run: bun run test --shard=${{ matrix.shard }}/3
 
   build:
     runs-on: ubuntu-latest

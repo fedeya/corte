@@ -94,7 +94,7 @@ const film = [
   "}).pipe(Composition.entry)",
 ].join("\n")
 
-describe("corte find", () => {
+describe.concurrent("corte find", () => {
   it.live(
     "finds when a recording changes at its frames' own times, and where a film draws the change",
     () =>
