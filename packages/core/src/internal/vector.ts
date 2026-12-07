@@ -336,44 +336,32 @@ const decodedSvg = (encoded: string) => {
   return Result.isSuccess(bytes) ? svgText(bytes.success) : undefined
 }
 
-// The SVGs an SVG embeds as data, decoded.
-const embeddedSvgs = (text: string): ReadonlyArray<string> =>
-  [...text.replaceAll(/<!--[\s\S]*?-->/g, "").matchAll(embeddedSvg)].flatMap(([, , , encoded = ""]) => {
-    const inner = decodedSvg(encoded)
-    return inner === undefined ? [] : [inner]
-  })
-
-/** An SVG's text with its font families renamed, and the families it asks for that the film lacks. */
-interface Named {
-  readonly text: string
-  readonly missing: ReadonlySet<string>
-}
+// The id that marks a stand-in, followed by its index.
+const standInId = "corte.embedded."
+const standInMark = /\bid="corte\.embedded\.(\d+)"/
 
 /**
- * `withFonts` for an SVG and the SVGs it embeds as data, at any depth: usvg sets an embedded SVG's
- * text with the SVG around it, so its families are renamed in its data first.
+ * An SVG with each SVG it embeds as data stood in for by an empty one its size, marked with its
+ * source's index in `sources`. usvg reads an embedded SVG along with the one around it, its text
+ * set and what it doesn't draw dropped; stood in for, each that shows is read on its own from its
+ * source, as any SVG is, where usvg places its stand-in.
  */
-const withFontsDeep = (text: string, fonts: Fonts, depth: number): Named => {
-  const named = withFonts(text, fonts)
-  if (depth >= deepest) return named
-  const missing = new Set(named.missing)
-  const written = named.text.replaceAll(embeddedSvg, (whole, attribute: string, quote: string, encoded: string) => {
+const withStandIns = (read: Usvg, text: string) => {
+  const sources: Array<string> = []
+  const stood = text.replaceAll(embeddedSvg, (whole, attribute: string, quote: string, encoded: string) => {
     const inner = decodedSvg(encoded)
-    if (inner === undefined) return whole
-    const nested = withFontsDeep(inner, fonts, depth + 1)
-    for (const family of nested.missing) missing.add(family)
-    return `${attribute}${quote}data:image/svg+xml;base64,${Base64.encode(nested.text)}${quote}`
+    const size = inner === undefined ? undefined : Result.getOrUndefined(read(inner))
+    // One that can't be read is left for usvg, and the checks after it, to refuse.
+    if (inner === undefined || size === undefined) return whole
+    sources.push(inner)
+    const { width, height } = size
+    const standIn =
+      `<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${height}">` +
+      `<rect id="${standInId}${sources.length - 1}" width="${width}" height="${height}"/></svg>`
+    return `${attribute}${quote}data:image/svg+xml;base64,${Base64.encode(standIn)}${quote}`
   })
-  return { text: written, missing }
+  return { text: stood, sources }
 }
-
-/**
- * Whether an SVG draws text, or one it embeds does, at any depth: usvg writes an embedded SVG back
- * as it drew it, so with no font its text is gone before the embedded SVG is read on its own.
- */
-const drawsText = (read: Usvg, text: string, depth = 0): boolean =>
-  (textIn(text) && showsText(read, text)) ||
-  (depth < deepest && embeddedSvgs(text).some((inner) => drawsText(read, inner, depth + 1)))
 
 const attribute = (attributes: string, name: string) => new RegExp(`(?:^|\\s)${name}="([^"]*)"`).exec(attributes)?.[1]
 
@@ -408,11 +396,11 @@ const readAt = Effect.fnUntraced(function* (
   found: Found,
   depth: number,
 ): Effect.fn.Return<Omit<Vector, "pictures" | "missingFonts">, Problem> {
-  // With no font its text would draw as nothing, its own or an SVG's it embeds.
-  if (fonts.family === undefined && drawsText(usvg, source)) {
+  // Checked here, for an SVG embedded in another too: with no font its text would draw as nothing.
+  if (fonts.family === undefined && textIn(source) && showsText(usvg, source)) {
     return yield* problem("fontless", "it draws text")
   }
-  const named = withFontsDeep(source, fonts, depth)
+  const named = withFonts(source, fonts)
   for (const family of named.missing) found.missingFonts.add(family)
   const text = named.text
   // Its markup, without what is only text in it: comments and CDATA sections hold no element.
@@ -423,7 +411,8 @@ const readAt = Effect.fnUntraced(function* (
       "it has a <foreignObject>, HTML inside the SVG, which a film doesn't draw: draw that part as SVG, or export it as paths",
     )
   }
-  const parsed = usvg(text, fonts.files, fonts.family)
+  const { text: stood, sources } = withStandIns(usvg, text)
+  const parsed = usvg(stood, fonts.files, fonts.family)
   if (Result.isFailure(parsed)) return yield* problem("unreadable", `it can't be read as SVG (${parsed.failure})`)
   const { svg: plain, width, height } = parsed.success
   // A picture it links to, by URL or by a path, rather than holds as data.
@@ -486,8 +475,10 @@ const readAt = Effect.fnUntraced(function* (
     const rest = imageAttributes.replace(/\s*(?:xlink:)?href="[^"]*"/, "")
     if (type === "image/svg+xml") {
       if (depth >= deepest) return yield* problem("unsupported", `it embeds SVGs in SVGs more than ${deepest} deep`)
-      const inner = svgText(bytes.success)
-      if (inner === undefined) return yield* problem("unreadable", "it embeds an SVG picture that isn't SVG")
+      const written = svgText(bytes.success)
+      if (written === undefined) return yield* problem("unreadable", "it embeds an SVG picture that isn't SVG")
+      const mark = standInMark.exec(written)?.[1]
+      const inner = (mark === undefined ? undefined : sources[Number(mark)]) ?? written
       const nested = yield* readAt(usvg, inner, name, fonts, found, depth + 1)
       const transform = attribute(rest, "transform")
       const placed = rest.replace(/\s*transform="[^"]*"/, "")

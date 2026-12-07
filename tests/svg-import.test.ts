@@ -649,6 +649,14 @@ describe("SVG images", () => {
           `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 10 10"><foreignObject width="10" height="10"><div>hi</div></foreignObject></svg>`,
         ),
       ).toContain(`it has a <foreignObject>, HTML inside the SVG, which a film doesn't draw`)
+      // In an SVG it embeds too, beside a shape that draws.
+      const html = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 10 10"><rect width="5" height="5"/><foreignObject width="10" height="10"><div>hi</div></foreignObject></svg>`
+      expect(
+        yield* refused(
+          "EmbeddedHtml",
+          `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 10 10"><image width="10" height="10" href="data:image/svg+xml;base64,${Buffer.from(html).toString("base64")}"/></svg>`,
+        ),
+      ).toContain(`it has a <foreignObject>, HTML inside the SVG, which a film doesn't draw`)
       expect(
         yield* refused(
           "Damaged",

@@ -237,6 +237,16 @@ it.effect("draws a film without text with no font offline, and names the text an
             '<rect width="40" height="20"/>',
         ),
       )
+      // Nor does text in an SVG it embeds and never draws, hidden or left in <defs>.
+      yield* fs.writeFileString(
+        `${directory}/unshown.svg`,
+        svg(
+          `<defs><image id="kept" width="40" height="20" href="data:image/svg+xml;base64,${inner}"/></defs>` +
+            `<image display="none" width="40" height="20" href="data:image/svg+xml;base64,${inner}"/>` +
+            '<rect width="40" height="20"/>',
+        ),
+      )
+      yield* Assets.load({ images: [Assets.image("unshown", `${directory}/unshown.svg`)] }, format)
       yield* Assets.load({ images: [Assets.image("hidden", `${directory}/hidden.svg`)] }, format)
     }),
   ).pipe(Effect.scoped, Effect.provide(services)),
