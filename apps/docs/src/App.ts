@@ -11,6 +11,7 @@ import docs from "./pages/docs.module.css"
 import { Lost } from "./pages/Lost.ts"
 import { agentsTitle, featuresTitle, referenceTitle } from "./pageTitles.ts"
 import { SiteRoute } from "./routes.ts"
+import { CutStage, cutOf, opensAt, routeOf } from "./secreto/cut/door.ts"
 import { ClacLogo, ClacSeal } from "./secreto/marks.ts"
 import { effects, KeepSecret, left, level, Secreto, SecretStore, uncut } from "./secreto/Secret.ts"
 import { CutCopies, cutLinks, Floor, Greet, Signed } from "./secreto/site.ts"
@@ -23,8 +24,8 @@ import styles from "./App.module.css"
 export const AppMessage = UiSchema.TaggedEnum({
   ChangedRoute: { route: SiteRoute },
   ClickedHome: {},
-  /** The secret path was read from the browser, as the site opened. */
-  LoadedSecret: {},
+  /** The secret path changed, or was read from the browser as the site opened. */
+  ChangedSecret: {},
   ClickedUncut: {},
   LeftTab: {},
   ReturnedToTab: {},
@@ -77,25 +78,33 @@ export const AppNoDeps = Html.component({
     tab: Tab,
     /** Whether Clac has greeted the reader in the console, once the path was read. */
     greeted: Schema.Boolean,
+    /** How many pokes were found when the path last changed: the fourth opens the cut's door. */
+    found: Schema.Int,
   }),
   message: AppMessage,
-  reads: { secreto: { owner: Secreto, onChange: (secret) => (secret.loaded ? AppMessage.LoadedSecret() : undefined) } },
+  reads: {
+    secreto: { owner: Secreto, onChange: (secret) => (secret.loaded ? AppMessage.ChangedSecret() : undefined) },
+  },
 }).make({
-  init: ($) => ({ route: $.props.route, tab: "here" as const, greeted: false }),
+  init: ($) => ({ route: $.props.route, tab: "here" as const, greeted: false, found: 0 }),
   update: ($, message) =>
     AppMessage.match(message, {
       ChangedRoute: ({ route }) => $.evolve({ route }),
       ClickedHome: () => $.run(Router.push(SiteRoute, SiteRoute.Home()).pipe(Command.asNoop)),
-      LoadedSecret: () =>
-        $.model.greeted
-          ? $.model
-          : $.evolve({ greeted: true }).run(
-              // A new reader is nudged toward the moth, the path's way in.
-              Greet.make({
-                level: level($.reads.secreto),
-                next: level($.reads.secreto) === 0 ? "moth" : (left($.reads.secreto)[0] ?? null),
-              }),
-            ),
+      ChangedSecret: () => {
+        const secret = $.reads.secreto
+        const found = secret.found.length
+        if (!$.model.greeted) {
+          // A new reader is nudged toward the moth, the path's way in.
+          return $.evolve({ greeted: true, found }).run(
+            Greet.make({ level: level(secret), next: level(secret) === 0 ? "moth" : (left(secret)[0] ?? null) }),
+          )
+        }
+        if (opensAt($.model.found, secret) && cutOf($.model.route) === null) {
+          return $.evolve({ found }).run(Router.push(SiteRoute, routeOf(1)).pipe(Command.asNoop))
+        }
+        return found === $.model.found ? $.model : $.evolve({ found })
+      },
       ClickedUncut: () => $.run(Secreto.set(uncut($.reads.secreto))),
       // Clac minds being left, until the site is spliced back.
       LeftTab: () => ($.reads.secreto.loaded && level($.reads.secreto) < 5 ? $.evolve({ tab: "away" }) : $.model),
@@ -150,7 +159,8 @@ export const AppNoDeps = Html.component({
       Head.title(`${title ?? "Page not found"} · ${Seo.siteName}`),
       HtmlHead.lang("en"),
       Seo.description(Seo.siteDescription),
-      title === undefined ? Seo.noindex : Seo.canonical(SiteRoute.print(route)),
+      // A page with the cut's door is the secret's, not one to index.
+      title === undefined || cutOf(route) !== null ? Seo.noindex : Seo.canonical(SiteRoute.print(route)),
       HtmlHead.meta({ property: "og:type", content: route._tag === "Home" ? "website" : "article" }),
       ...Seo.site,
       Seo.mirror,
@@ -158,6 +168,7 @@ export const AppNoDeps = Html.component({
   },
   view: (h, { route }) => {
     const section = route._tag
+    const take = cutOf(route)
     const secret = h.reads.secreto
     const cut = cutLinks(secret, {
       features,
@@ -243,6 +254,9 @@ export const AppNoDeps = Html.component({
             h.a.attrs({ href: "https://fedeminaya.com", rel: "author" }).children("Federico Minaya"),
           ),
       ),
+      // The cut, over the site, while the route carries its door: it stays the one cut as it moves
+      // from page to page, and is gone with the door.
+      take === null ? null : CutStage(h, { key: "cut", props: { take } }),
     )
   },
 })
