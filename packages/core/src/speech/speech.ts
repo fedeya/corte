@@ -416,12 +416,16 @@ export const cached = <const Acts extends Voice.Acting = never, E = never, R = n
   Effect.gen(function* () {
     const engine = Effect.isEffect(build) ? yield* build : build
     const platform = yield* Effect.context<FileSystem.FileSystem | Path.Path>()
+    // Read off the engine and called on it, so one written as a class, with getters and methods
+    // that use `this`, is cached as it is.
+    const { language, acts } = engine
     const implementation: Voice.Implementation<Acts> = {
-      ...engine,
+      ...(language === undefined ? {} : { language }),
+      ...(acts === undefined ? {} : { acts }),
       speak: (lines) =>
         keep(
-          lines.map((line) => ({ line, key: engineKey(id, engine.language, line) })),
-          engine.speak,
+          lines.map((line) => ({ line, key: engineKey(id, language, line) })),
+          (missing) => engine.speak(missing),
         ).pipe(Effect.provideContext(platform)),
     }
     return implementation

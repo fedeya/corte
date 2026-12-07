@@ -279,6 +279,37 @@ it.effect("keeps the takes of an engine built as an Effect, with what it needs",
   ).pipe(Effect.provide(services)),
 )
 
+it.effect("keeps the takes of an engine written as a class, its methods called on it", () =>
+  withCache(() =>
+    Effect.gen(function* () {
+      class Engine implements Speech.Voice.Implementation {
+        readonly asked: Array<string> = []
+        get language() {
+          return "en"
+        }
+        speak(lines: ReadonlyArray<Speech.Voice.Line>) {
+          return Effect.sync(() => lines.map(({ text }) => this.say(text)))
+        }
+        say(text: string) {
+          this.asked.push(text)
+          const tone = stereoPcm16(48_000, 4800)
+          for (let i = 0; i < 4800; i++) tone.write(i, 4000, 4000)
+          return tone.bytes
+        }
+      }
+      const engine = new Engine()
+      class Narrator extends Speech.Voice<Narrator>()("film/Narrator") {}
+      const cast = Narrator.toLayer(Speech.cached("class/v1", engine))
+      const layout = Film.layout(Film.shot(Black, Narrator.say("Hello."))).pipe(Effect.provide(cast))
+      yield* layout
+      yield* layout
+      expect(engine.asked).toEqual(["Hello."])
+      const implementation = yield* Speech.cached("class/v1", engine)
+      expect(implementation.language).toBe("en")
+    }),
+  ).pipe(Effect.provide(services)),
+)
+
 // A cached engine still acts only what it acts.
 class Shouter extends Speech.Voice<Shouter>()("film/Shouter", { acts: ["intensity"] }) {}
 export const actingCast = Shouter.toLayer(Speech.cached("counting/v1", counting([])))
