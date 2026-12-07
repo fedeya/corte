@@ -236,6 +236,106 @@ impl Assets {
     }
 }
 
+/// An SVG file as usvg reads it and writes it back plain: its CSS applied, its shapes and text as
+/// paths, set in the fonts given and never the machine's.
+pub struct Plain {
+    pub svg: String,
+    pub width: f32,
+    pub height: f32,
+    /// The pictures it links to, by URL or path, rather than holds as data: left out, as a film
+    /// never reads files.
+    pub linked: Vec<String>,
+}
+
+/// Reads an SVG file with these fonts, by path, and `family`, the face every family it names and
+/// lacks falls back to; with none, it has no text to set.
+pub fn plain(text: &str, font_files: &[String], family: Option<&str>) -> Result<Plain> {
+    let linked: Mutex<Vec<String>> = Mutex::new(Vec::new());
+    let mut fonts = fontdb::Database::new();
+    for file in font_files {
+        fonts
+            .load_font_file(file)
+            .with_context(|| format!("could not read the font {file}"))?;
+    }
+    if let Some(family) = family {
+        fonts.set_serif_family(family);
+        fonts.set_sans_serif_family(family);
+        fonts.set_monospace_family(family);
+        fonts.set_cursive_family(family);
+        fonts.set_fantasy_family(family);
+    }
+    let options = Options {
+        font_family: family.map_or_else(|| Options::default().font_family, str::to_string),
+        fontdb: Arc::new(fonts),
+        image_href_resolver: ImageHrefResolver {
+            resolve_data: ImageHrefResolver::default_data_resolver(),
+            resolve_string: Box::new(|href, _| {
+                if let Ok(mut linked) = linked.lock() {
+                    linked.push(href.to_string());
+                }
+                None
+            }),
+        },
+        ..Options::default()
+    };
+    let tree = Tree::from_str(text, &options).context("could not parse the SVG")?;
+    drop(options);
+    let size = tree.size();
+    Ok(Plain {
+        svg: pictures_in_place(&tree, tree.to_string(&usvg::WriteOptions::default())),
+        width: size.width(),
+        height: size.height(),
+        linked: linked.into_inner().unwrap_or_default(),
+    })
+}
+
+// usvg keeps a picture an feImage names by file or data at the origin, to be shown at the
+// primitive's subregion, and writes it as an element the feImage names by id, which draws where
+// it stands. Each is named instead through a group that moves it to its subregion, so the file
+// written draws as the one read, whatever its ids are renamed to.
+fn pictures_in_place(tree: &Tree, mut svg: String) -> String {
+    let mut moved = String::new();
+    for filter in tree.filters() {
+        for primitive in filter.primitives() {
+            let usvg::filter::Kind::Image(image) = primitive.kind() else {
+                continue;
+            };
+            let [usvg::Node::Group(group)] = image.root().children() else {
+                continue;
+            };
+            if !filter::is_picture(image.root()) {
+                continue;
+            }
+            let id = group.id();
+            let mut at = format!("{id}-at");
+            while svg.contains(&format!("id=\"{at}\"")) || moved.contains(&format!("id=\"{at}\"")) {
+                at.push('-');
+            }
+            let named = format!("xlink:href=\"#{id}\"");
+            if !svg.contains(&named) {
+                continue;
+            }
+            svg = svg.replace(&named, &format!("xlink:href=\"#{at}\""));
+            let rect = primitive.rect();
+            moved.push_str(&format!(
+                "<g id=\"{at}\" transform=\"translate({} {})\"><use xlink:href=\"#{id}\"/></g>",
+                rect.x(),
+                rect.y()
+            ));
+        }
+    }
+    if moved.is_empty() {
+        return svg;
+    }
+    match svg.find("<defs>") {
+        Some(start) => {
+            svg.insert_str(start + "<defs>".len(), &moved);
+            svg
+        }
+        None => svg,
+    }
+}
+
 pub struct Rasterizer {
     surface: Surface,
     rgba: ImageInfo,

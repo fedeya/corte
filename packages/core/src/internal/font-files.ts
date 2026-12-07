@@ -4,9 +4,9 @@ import * as Path from "effect/Path"
 import * as Digest from "effect/crypto/Digest"
 import * as Cache from "./cache.ts"
 
-// Font files whose tables are wrapped or shared, which the renderers can't read as they are: resvg
-// takes a font by path and draws the first face of a file, and Skia and the metrics read one face's
-// sfnt bytes. Each is turned once into a TrueType or OpenType file of one face, in corte's cache,
+// Font files whose tables are wrapped or shared, which the renderers can't read as they are: usvg,
+// reading an SVG file, takes a font by path and draws the first face of a file, and Skia and the
+// metrics read one face's sfnt bytes. Each is turned once into a TrueType or OpenType file of one face, in corte's cache,
 // under the hash of its bytes, and read from there after.
 //
 // - WOFF2: its tables Brotli-compressed, some transformed. Google's own decoder, compiled to

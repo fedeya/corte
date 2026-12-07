@@ -254,6 +254,28 @@ impl Task for ToYuv420 {
     }
 }
 
+/// An SVG file as usvg writes it back plain, its size, and the pictures it links to.
+#[napi(object)]
+pub struct PlainSvg {
+    pub svg: String,
+    pub width: f64,
+    pub height: f64,
+    pub linked: Vec<String>,
+}
+
+/// Reads an SVG file as a film draws it: with the film's fonts, by path, and `family`, the face a
+/// family it names and lacks falls back to. Fails with why usvg can't read it.
+#[napi]
+pub fn read_svg(text: String, font_files: Vec<String>, family: Option<String>) -> Result<PlainSvg> {
+    let plain = video_skia::plain(&text, &font_files, family.as_deref()).map_err(failure)?;
+    Ok(PlainSvg {
+        svg: plain.svg,
+        width: f64::from(plain.width),
+        height: f64::from(plain.height),
+        linked: plain.linked,
+    })
+}
+
 #[napi]
 pub fn rgba_to_yuv420(rgba: Uint8Array, width: u32, height: u32) -> AsyncTask<ToYuv420> {
     AsyncTask::new(ToYuv420 { rgba, width, height })

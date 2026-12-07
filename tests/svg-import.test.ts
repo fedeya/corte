@@ -58,9 +58,10 @@ describe("SVG images", () => {
       }
       // Drawn inline, its ids its own: no picture of it, and nothing it says runs.
       const { svg } = yield* look(logoFrame(120))
-      // Its viewBox, -40 -20 480 240, fitted in its 240 by 120, then that in its box of 120 by 60.
+      // Its viewBox, -40 -20 480 240, fitted in its 240 by 120 (usvg writes it as the content's
+      // transform), then that in its box of 120 by 60.
       expect(svg).toContain('<svg x="0" y="0" width="120" height="60" viewBox="0 0 240 120">')
-      expect(svg).toContain('viewBox="-40 -20 480 240"')
+      expect(svg).toContain('transform="matrix(0.5 0 0 0.5 20 10)"')
       expect(svg).toContain('id="svg.Logo.1"')
       expect(svg).not.toContain("data:image/svg+xml")
     }).pipe(Effect.provide(services)),
@@ -602,10 +603,10 @@ describe("SVG images", () => {
         `The SVG "Linked" can't be drawn: it links to "https://example.com/a.png", which a film doesn't fetch: embed the picture in the SVG as data, or leave it out: <file>`,
       )
       expect(yield* refused("Broken", `<svg xmlns="http://www.w3.org/2000/svg"><g></svg>`)).toContain(
-        `The SVG "Broken" can't be drawn: resvg can't read it`,
+        `The SVG "Broken" can't be drawn: it can't be read as SVG`,
       )
       expect(yield* refused("Text", "not a picture")).toBe(`Image "Text" must be a PNG, JPEG, WebP, GIF or SVG: <file>`)
-      // What resvg would leave out without a word: HTML inside, a picture it can't decode.
+      // What usvg would leave out without a word: HTML inside, a picture it can't decode.
       expect(
         yield* refused(
           "Html",

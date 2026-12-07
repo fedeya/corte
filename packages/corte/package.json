@@ -72,7 +72,6 @@
     "@jsquash/png": "3.1.1",
     "@jsquash/webp": "1.5.0",
     "@opentui/core": "0.9.13",
-    "@resvg/resvg-js": "2.6.2",
     "culori": "4.0.2",
     "draco3dgltf": "1.5.9",
     "earcut": "3.2.4",
