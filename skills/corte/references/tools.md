@@ -231,7 +231,8 @@ rest (the music's license doesn't change).
   act) come first: free, offline, cached, and each line lasts as long as its take.
 - Cloud voices (ElevenLabs, OpenAI's speech models) cast a voice as a model does, with an engine
   of your own: `Narrator.toLayer({ language: "en", speak: (lines) => … })`, an Effect that gives
-  one WAV for each line, in order, calling the service with `HttpClient`. Their lines are still
+  one WAV for each line, in order, calling the service with `HttpClient`. Wrap it in
+  `Speech.cached("service/model/voice", engine)` so each line is paid for once, not every render. Their lines are still
   lines: timed, captioned, in the dialogue's mix. Their terms require saying the voice is AI and,
   for commercial use, a paid plan. Piper is local but GPL, with per-voice rights.
 - **A voice the user recorded**: played in the film as dialogue (footage's own sound, or

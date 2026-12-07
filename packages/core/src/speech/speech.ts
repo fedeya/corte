@@ -311,6 +311,53 @@ const takeKey = (engine: string, line: Line, recording: string | undefined) =>
     .digest("hex")
     .slice(0, 32)
 
+// A take an engine of any kind said, by the cast's id: the line, its pace and how it's acted.
+const engineKey = (id: string, language: string | undefined, line: Voice.Line<Voice.Acting>) =>
+  createHash("sha256")
+    .update(JSON.stringify(["engine", id, language ?? null, line.text, line.speed ?? null, line.intensity ?? null]))
+    .digest("hex")
+    .slice(0, 32)
+
+/**
+ * Takes kept in corte's cache, a file each by its key: those missing are said, all at once, and
+ * written aside and moved into place, so a cut-short run never leaves half a take; then every one is
+ * read back, in order.
+ */
+const keep = Effect.fnUntraced(function* <L extends { readonly text: string }>(
+  wanted: ReadonlyArray<{ readonly key: string; readonly line: L }>,
+  say: (lines: ReadonlyArray<L>) => Effect.Effect<ReadonlyArray<Uint8Array>, SpeechError>,
+) {
+  const fs = yield* FileSystem.FileSystem
+  const path = yield* Path.Path
+  const failed = (message: string) => (cause: unknown) => new SpeechError({ message, cause })
+  const directory = path.join(yield* Cache.directory, "speech")
+  yield* fs.makeDirectory(directory, { recursive: true }).pipe(Effect.mapError(failed(`Cannot create ${directory}`)))
+  const files = wanted.map(({ key, line }) => ({ line, file: path.join(directory, `${key}.wav`) }))
+  const missing = yield* Effect.filter(files, ({ file }) =>
+    fs.exists(file).pipe(
+      Effect.map((exists) => !exists),
+      Effect.orElseSucceed(() => true),
+    ),
+  )
+  if (missing.length > 0) {
+    yield* Effect.logInfo(`Saying ${missing.length} ${missing.length === 1 ? "line" : "lines"}`)
+    const said = yield* say(missing.map(({ line }) => line))
+    yield* Effect.forEach(
+      missing,
+      Effect.fnUntraced(function* ({ file, line }, index) {
+        const bytes = said[index]
+        if (bytes === undefined) return yield* new SpeechError({ message: `Nothing was said for "${line.text}"` })
+        yield* fs.writeFile(`${file}.partial`, bytes).pipe(Effect.mapError(failed(`Cannot write ${file}`)))
+        yield* fs.rename(`${file}.partial`, file).pipe(Effect.mapError(failed(`Cannot write ${file}`)))
+      }),
+      { discard: true },
+    )
+  }
+  return yield* Effect.forEach(files, ({ file }) =>
+    fs.readFile(file).pipe(Effect.mapError(failed(`Cannot read ${file}`))),
+  )
+})
+
 /**
  * Says lines with a synthesizer, each once: a take is kept in corte's cache, trimmed, and said
  * again only when its text, voice or settings change.
@@ -319,8 +366,6 @@ const takes = Effect.fnUntraced(function* (synthesizer: Synthesizer["Service"], 
   const fs = yield* FileSystem.FileSystem
   const path = yield* Path.Path
   const failed = (message: string) => (cause: unknown) => new SpeechError({ message, cause })
-  const directory = path.join(yield* Cache.directory, "speech")
-  yield* fs.makeDirectory(directory, { recursive: true }).pipe(Effect.mapError(failed(`Cannot create ${directory}`)))
   // A voice copied from a recording is the recording's bytes: recorded again, its lines are said again.
   const recordings = new Map<string, string>()
   for (const voice of new Set(lines.flatMap(({ voice }) => (voice?.startsWith("file:") === true ? [voice] : [])))) {
@@ -330,38 +375,57 @@ const takes = Effect.fnUntraced(function* (synthesizer: Synthesizer["Service"], 
     const bytes = yield* fs.readFile(file).pipe(Effect.mapError(failed(`Cannot read the voice ${file}`)))
     recordings.set(voice, createHash("sha256").update(bytes).digest("hex"))
   }
-  const files = lines.map((line) => ({
-    line,
-    file: path.join(
-      directory,
-      `${takeKey(synthesizer.id(line), line, line.voice === undefined ? undefined : recordings.get(line.voice))}.wav`,
-    ),
-  }))
-  const missing = yield* Effect.filter(files, ({ file }) =>
-    fs.exists(file).pipe(
-      Effect.map((exists) => !exists),
-      Effect.orElseSucceed(() => true),
-    ),
+  return yield* keep(
+    lines.map((line) => ({
+      line,
+      key: takeKey(synthesizer.id(line), line, line.voice === undefined ? undefined : recordings.get(line.voice)),
+    })),
+    (missing) => Effect.map(synthesizer.speak(missing), (said) => said.map(trimSilence)),
   )
-  if (missing.length > 0) {
-    yield* Effect.logInfo(`Saying ${missing.length} ${missing.length === 1 ? "line" : "lines"}`)
-    const said = yield* synthesizer.speak(missing.map(({ line }) => line))
-    yield* Effect.forEach(
-      missing,
-      Effect.fnUntraced(function* ({ file, line }, index) {
-        const bytes = said[index]
-        if (bytes === undefined) {
-          return yield* new SpeechError({ message: `The synthesizer said nothing for "${line.text}"` })
-        }
-        // Written aside and moved into place, so a cut-short run never leaves half a take.
-        yield* fs.writeFile(`${file}.partial`, trimSilence(bytes)).pipe(Effect.mapError(failed(`Cannot write ${file}`)))
-        yield* fs.rename(`${file}.partial`, file).pipe(Effect.mapError(failed(`Cannot write ${file}`)))
-      }),
-      { discard: true },
-    )
-  }
-  return files
 })
+
+/**
+ * An engine of your own whose takes corte keeps in its cache, as it keeps a model's: a line is said
+ * once, and again only when its text, pace or intensity change, or the cast's `id` does. Give a
+ * cloud voice one, so a render doesn't pay for lines already said. The `id` names what says the
+ * lines, such as `"elevenlabs/eleven_v3/George"`: corte can't see inside an engine, so change the
+ * id whenever the engine would say a line differently, with another voice, model or setting.
+ *
+ * ```ts
+ * import { Effect } from "effect"
+ * import { Speech } from "corte-video"
+ *
+ * class Narrator extends Speech.Voice<Narrator>()("film/Narrator") {}
+ *
+ * declare const say: (text: string) => Effect.Effect<Uint8Array, Speech.SpeechError>
+ *
+ * export const cast = Narrator.toLayer(
+ *   Speech.cached("my-voice-service/v2/narrator", {
+ *     language: "en",
+ *     speak: (lines) => Effect.forEach(lines, ({ text }) => say(text)),
+ *   }),
+ * )
+ * ```
+ *
+ * @category voices
+ */
+export const cached = <const Acts extends Voice.Acting = never, E = never, R = never>(
+  id: string,
+  build: Voice.Implementation<Acts> | Effect.Effect<Voice.Implementation<Acts>, E, R>,
+): Effect.Effect<Voice.Implementation<Acts>, E, R | FileSystem.FileSystem | Path.Path> =>
+  Effect.gen(function* () {
+    const engine = Effect.isEffect(build) ? yield* build : build
+    const platform = yield* Effect.context<FileSystem.FileSystem | Path.Path>()
+    const implementation: Voice.Implementation<Acts> = {
+      ...engine,
+      speak: (lines) =>
+        keep(
+          lines.map((line) => ({ line, key: engineKey(id, engine.language, line) })),
+          engine.speak,
+        ).pipe(Effect.provideContext(platform)),
+    }
+    return implementation
+  })
 
 /**
  * A voice of one of the models `corte install speech` downloads, for `toLayer` to cast a film's
@@ -432,16 +496,7 @@ export const model = Effect.fnUntraced(function* <const M extends Model>(
             ...(intensity === undefined ? {} : { intensity }),
           }
         }),
-      ).pipe(
-        Effect.flatMap((files) =>
-          Effect.forEach(files, ({ file }) =>
-            Effect.flatMap(FileSystem.FileSystem, (fs) => fs.readFile(file)).pipe(
-              Effect.mapError((cause) => new SpeechError({ message: `Cannot read ${file}`, cause })),
-            ),
-          ),
-        ),
-        Effect.provideContext(platform),
-      ),
+      ).pipe(Effect.provideContext(platform)),
   }
   return implementation
 })

@@ -511,6 +511,9 @@ const line = yield* Narrator.say("And the payoff.")         // { start, end }: a
 - **An engine of your own**, a cloud voice or takes recorded elsewhere, casts a voice the same way:
   `Narrator.toLayer({ language: "en", speak: (lines) => … })`, an Effect that gives one WAV for
   each line, in order. `Speech.wav({ sampleRate, channels })` writes one from samples, as `Sound.fromSamples` takes them.
+  Without more, it's asked for its lines every layout: wrap it in `Speech.cached("service/model/voice", engine)`
+  (an engine or an Effect that builds one) and its takes are kept in corte's cache by that id, the
+  text, speed and intensity. Change the id when the engine would say a line differently.
 - **A voice that acts** declares it: `Speech.Voice<Villain>()("film/Villain", { acts: ["intensity"] })`.
   Its lines take `intensity`, 0 flat, 1 the voice's own, 2 the most (a shout):
   `Villain.say("Every one of you will die.", { intensity: 2 })`. Only a cast that acts it plays
