@@ -18,7 +18,11 @@ on:
   release:
     types: [published]
 
-concurrency: release
+# Pushes share one group: a pending run is replaced by the next, which sees main as it is by then.
+# Each release has its own, by its tag, so no push or other release can cancel a publish waiting
+# to start.
+concurrency:
+  group: ${{ github.event_name == 'release' && format('release-{0}', github.event.release.tag_name) || 'version' }}
 
 jobs:
   version:
