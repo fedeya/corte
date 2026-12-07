@@ -1,0 +1,50 @@
+[
+  {
+    "group": "Jugables",
+    "title": "The Booth",
+    "tag": "Teatro → cabina de proyección (escape room) → mesa de cartas",
+    "href": "booth/",
+    "ready": false,
+    "idea": "Parece la landing de siempre, pero en el haz del proyector hay una polilla. Si la tocás se mete en la lente, la película se traba y se quema, y caés detrás de la pantalla: una cabina de proyección para explorar, con latas, un banco de empalme y un candado de timecode. Del otro lado del vidrio, la sombra de Clac te mira."
+  },
+  {
+    "group": "Jugables",
+    "title": "The Table",
+    "tag": "Duelo de cartas → terminal a ciegas",
+    "href": "table/",
+    "ready": false,
+    "idea": "La home arranca a oscuras: prendés un fósforo, y del otro lado de la mesa están los guantes y la sonrisa de Clac. \"Hacéme una película. Doce cuadros. No me aburras.\" Las cartas son tomas, y la película que armás se ve arriba de la mesa mientras jugás. Clac te corta tomas y hace trampa. Cuando ganás, corta la mesa y la página, y caés a una terminal donde no ves nada: solo podés mirar con comandos de corte."
+  },
+  {
+    "group": "Jugables",
+    "title": "The Cut",
+    "tag": "Landing genérica → Clac la corta a tijeretazos → la editás como película",
+    "href": "cut/",
+    "ready": false,
+    "idea": "Empieza como la landing más aburrida del mundo, con degradé, tarjetas y precios. Clac empieza a cortarla: se caen secciones, recorta palabras y arma frases nuevas, la barra de scroll se vuelve celuloide, y todo se va volviendo un dibujo animado de 1930. Al final editás los restos como una película."
+  },
+  {
+    "group": "Cortos",
+    "title": "Clac Goes the Weasel",
+    "tag": "Sing-along con la pelotita · \"Pop Goes the Weasel\" (dominio público)",
+    "video": "films/weasel.mp4",
+    "ready": false,
+    "idea": "Clac pide que cantes siguiendo la pelotita, y a quien deja de cantar lo corta. El \"pop\" de la canción es el clac. Cada estrofa va más rápido."
+  },
+  {
+    "group": "Cortos",
+    "title": "Clac in the Third Dimension",
+    "tag": "Viaje visual · Grieg, \"En la gruta del rey de la montaña\"",
+    "video": "films/setback.mp4",
+    "ready": false,
+    "idea": "Clac descubre que el mundo es de papel, lo aplaude hasta volverlo 3D, se emborracha de poder y en cada clac corta el mundo a otro material, hasta cortarse a sí mismo."
+  },
+  {
+    "group": "Cortos",
+    "title": "The Cutting Room Floor",
+    "tag": "Número musical oscuro · hot jazz original en menor",
+    "video": "films/vault.mp4",
+    "ready": false,
+    "idea": "De noche en la bóveda de películas, las tomas que Clac cortó vuelven como fantasmas de celuloide. Clac les canta con trompeta con sordina, ellos contestan \"hi-de-hi-de-ho\", y los encierra de nuevo en las latas."
+  }
+]

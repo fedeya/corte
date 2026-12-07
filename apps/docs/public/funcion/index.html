@@ -1,0 +1,62 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex">
+<title>Función · pilotos</title>
+<style>
+  :root { color-scheme: dark; --ink: #141311; --paper: #F1EEE6; --mid: #8D877C; --line: #3b3833; }
+  body { margin: 0; background: var(--ink); color: var(--paper); font: 17px/1.5 Georgia, serif; }
+  main { max-width: 980px; margin: 0 auto; padding: 32px 20px 80px; }
+  h1 { font-size: 34px; margin: 0 0 4px; }
+  h2.group { font-size: 15px; letter-spacing: .14em; text-transform: uppercase; color: var(--mid); margin: 40px 0 0; }
+  .lead { color: #c9c4b8; margin: 0 0 12px; }
+  section { border-top: 1px solid var(--line); padding: 26px 0; }
+  h3 { font-size: 24px; margin: 0 0 4px; }
+  .tag { color: var(--mid); font-size: 14px; margin: 0 0 14px; }
+  video { width: 100%; aspect-ratio: 1440 / 1050; background: #000; border-radius: 10px; display: block; }
+  .missing { padding: 28px; border: 1px dashed var(--line); border-radius: 10px; color: var(--mid); text-align: center; }
+  a.play { display: inline-block; padding: 12px 20px; border: 2px solid var(--paper); border-radius: 6px;
+    color: var(--paper); text-decoration: none; font-size: 18px; }
+  a.play:hover { background: var(--paper); color: var(--ink); }
+  p { margin: 12px 0; }
+  .notes { color: #c9c4b8; font-size: 15px; }
+</style>
+</head>
+<body>
+<main>
+  <h1>Función</h1>
+  <p class="lead">Pilotos para la landing de corte. Solo queda Clac. Cortos de 15–20 s con su música, y pilotos jugables al estilo Inscryption.</p>
+  <div id="pilots"></div>
+</main>
+<script type="module">
+  const pilots = await (await fetch("pilots.json", { cache: "no-store" })).json()
+  const root = document.getElementById("pilots")
+  let group = null
+  for (const pilot of pilots) {
+    if (pilot.group !== group) {
+      group = pilot.group
+      const heading = document.createElement("h2")
+      heading.className = "group"
+      heading.textContent = group
+      root.append(heading)
+    }
+    const section = document.createElement("section")
+    const ready = pilot.ready === true
+    const body = !ready
+      ? `<div class="missing">En construcción</div>`
+      : pilot.video
+        ? `<video controls playsinline preload="metadata" src="${pilot.video}"></video>`
+        : `<a class="play" href="${pilot.href}">Jugar ▸</a>`
+    section.innerHTML = `
+      <h3>${pilot.title}</h3>
+      <p class="tag">${pilot.tag}</p>
+      ${body}
+      <p>${pilot.idea}</p>
+      ${pilot.notes ? `<div class="notes">${pilot.notes}</div>` : ""}`
+    root.append(section)
+  }
+</script>
+</body>
+</html>
