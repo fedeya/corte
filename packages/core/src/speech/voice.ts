@@ -36,25 +36,33 @@ import type { Line as SpeechLine, SpeechError } from "./synthesizer.ts"
  *
  * @category voices
  */
-export interface Voice<in out Self, in out Key extends string>
-  extends Context.ServiceClass<Self, Key, Voice.Implementation>, VoiceStrip {
+export interface Voice<in out Self, in out Key extends string, in out Acts extends Voice.Acting = never>
+  extends Context.ServiceClass<Self, Key, Voice.Implementation<Voice.Acting>>, VoiceStrip {
   readonly key: Key
   /** Who says its lines, as captions name them. */
   readonly speaker: string | undefined
+  /** What its lines ask of whoever plays it, beyond their words and pace: `"intensity"`. */
+  readonly acts: ReadonlyArray<Acts>
   /**
    * Says a line now, in film time, and waits until it's said, so a shot that says it lasts as long
    * as its take. With `wait: false` it goes on at once, and the line plays until it ends or its
    * `stop`. A line that's interrupted, by a race or the end of the shot it was forked in, is cut there.
-   * An empty line, or a speed, a gain or a filter a film can't keep, fails it with
+   * An empty line, or a speed, an intensity, a gain or a filter a film can't keep, fails it with
    * `Film.InvalidValueError`, and nothing is said.
    */
-  say(text: string, options?: Voice.SayOptions): Effect.Effect<Voice.Said, InvalidValueError, Self | Timeline>
+  say(
+    text: string,
+    options?: Voice.SayOptions & Pick<Voice.Acted, Acts>,
+  ): Effect.Effect<Voice.Said, InvalidValueError, Self | Timeline>
   /**
    * Casts the voice: a Layer of what says its lines, `Speech.model("kokoro")` or one of your own,
-   * built once, before film time starts.
+   * built once, before film time starts. What plays it acts what the voice `acts`, or it doesn't
+   * compile: the error names what it can't act.
    */
-  toLayer<E = never, R = never>(
-    build: Voice.Implementation | Effect.Effect<Voice.Implementation, E, R>,
+  toLayer<const Can extends Voice.Acting = never, E = never, R = never>(
+    build:
+      | (Voice.Implementation<Can> & Voice.CanPlay<Acts, Can>)
+      | Effect.Effect<Voice.Implementation<Can> & Voice.CanPlay<Acts, Can>, E, R>,
   ): Layer.Layer<Self, E, Exclude<R, Scope.Scope>>
 }
 
@@ -65,23 +73,59 @@ export interface Voice<in out Self, in out Key extends string>
  */
 export declare namespace Voice {
   /**
-   * A line a voice is asked to say: its text, and its pace when the line sets one.
+   * How a line is acted, beyond its words and pace, by whoever plays a voice that `acts` it.
    *
    * @category voices
    */
-  export type Line = Pick<SpeechLine, "text" | "speed">
+  export interface Acted {
+    /**
+     * How much it acts, from 0, flat, through 1, the voice's own way, to 2, the most it gives: a
+     * shout, a sob. A line's own wins over its cast's.
+     */
+    readonly intensity?: number | undefined
+  }
+
+  /**
+   * What a line may ask of whoever plays its voice: the names of `Acted`'s fields.
+   *
+   * @category voices
+   */
+  export type Acting = keyof Acted
+
+  /**
+   * A line a voice is asked to say: its text, its pace when the line sets one, and how it's acted,
+   * as far as what plays the voice `acts`.
+   *
+   * @category voices
+   */
+  export type Line<Acts extends Acting = never> = Pick<SpeechLine, "text" | "speed" | Acts>
 
   /**
    * What says a voice's lines: a model, as `Speech.model` makes one, an engine of your own, such as
-   * a cloud service, or a fake in a test. `speak` returns one WAV for each line, in order.
+   * a cloud service, or a fake in a test. `speak` returns one WAV for each line, in order. `acts`
+   * lists how it can act a line, so a voice whose lines ask for it can be cast with it.
    *
    * @category voices
    */
-  export interface Implementation {
+  export interface Implementation<Acts extends Acting = never> {
+    /** Who it is, as an error that names it says: `Kokoro 82M`. */
+    readonly title?: string | undefined
     /** The language its lines are in, an ISO 639-1 code: what `corte listen` hears them in. */
     readonly language?: string | undefined
-    readonly speak: (lines: ReadonlyArray<Line>) => Effect.Effect<ReadonlyArray<Uint8Array>, SpeechError>
+    /** How it can act a line: `["intensity"]`. None unless set. */
+    readonly acts?: ReadonlyArray<Acts> | undefined
+    readonly speak: (lines: ReadonlyArray<Line<Acts>>) => Effect.Effect<ReadonlyArray<Uint8Array>, SpeechError>
   }
+
+  /**
+   * Whether what can act `Can` plays a voice whose lines ask for `Acts`: nothing to add when it does,
+   * and, when it doesn't, a field that names what it can't act, as the type error shows.
+   *
+   * @category type-level
+   */
+  export type CanPlay<Acts extends Acting, Can extends Acting> = [Acts] extends [Can]
+    ? unknown
+    : { readonly "this cast cannot act": Exclude<Acts, Can> }
 
   /**
    * How a line is said: whether `say` waits for it, its pace, its caption, and its place in the mix:
@@ -179,21 +223,50 @@ export declare namespace Voice {
  * ] as const
  * ```
  *
+ * A voice whose lines are acted says so with `acts`: `["intensity"]` lets a line say how much, from
+ * 0, flat, to 2, a shout, and casts the voice only with what acts it, so casting one that can't
+ * doesn't compile. None of the models `corte install speech` downloads acts yet; an engine of your
+ * own lists what it acts in its own `acts`.
+ *
+ * ```ts
+ * import { Speech } from "corte-video"
+ * import { Effect } from "effect"
+ *
+ * class Villain extends Speech.Voice<Villain>()("film/Villain", { acts: ["intensity"] }) {}
+ *
+ * export const threat = Villain.say("Every one of you will die.", { intensity: 2 })
+ *
+ * declare const shout: (text: string, intensity: number) => Uint8Array
+ *
+ * export const cast = Villain.toLayer({
+ *   acts: ["intensity"],
+ *   speak: (lines) => Effect.sync(() => lines.map(({ text, intensity }) => shout(text, intensity ?? 1))),
+ * })
+ * ```
+ *
  * @category voices
  */
 export const Voice =
   <Self>() =>
-  <const Key extends string>(
+  <const Key extends string, const Acts extends Voice.Acting = never>(
     key: Key,
     options: {
       /** Who says its lines, as captions name them. */
       readonly speaker?: string | undefined
       /** The dialogue group its lines go through, unless a line says another. */
       readonly through?: Group<"dialogue"> | undefined
+      /**
+       * What its lines ask of whoever plays it: `["intensity"]` lets a line say how much it acts, and
+       * casts it only with what acts it. None unless set.
+       */
+      readonly acts?: ReadonlyArray<Acts> | undefined
     } & StripOptions = {},
-  ): Voice<Self, Key> => {
-    const Base = Context.Service<Self, Voice.Implementation>()(key)
-    const say: Voice<Self, Key>["say"] = Effect.fnUntraced(function* (text: string, line: Voice.SayOptions = {}) {
+  ): Voice<Self, Key, Acts> => {
+    const Base = Context.Service<Self, Voice.Implementation<Voice.Acting>>()(key)
+    const say: Voice<Self, Key, Acts>["say"] = Effect.fnUntraced(function* (
+      text: string,
+      line: Voice.SayOptions & Voice.Acted = {},
+    ) {
       const implementation = yield* Base
       const recorder = yield* Timeline
       yield* stripTarget(voice)
@@ -212,8 +285,22 @@ export const Voice =
       if (speed !== undefined && !(Number.isFinite(speed) && speed > 0)) {
         return yield* refuse("line", `"${key}" says "${text}" at a speed of ${speed}: a speed is a number above 0`)
       }
-      // A take is the voice, the line and its pace: a voice is cast once, so that's who says it.
-      const take = JSON.stringify([key, text, speed ?? null])
+      const intensity = line.intensity
+      if (intensity !== undefined && !(Number.isFinite(intensity) && intensity >= 0 && intensity <= 2)) {
+        return yield* refuse(
+          "line",
+          `"${key}" says "${text}" at an intensity of ${intensity}: an intensity goes from 0, flat, through 1, the voice's own, to 2`,
+        )
+      }
+      // The types cast a voice only with what acts its lines; a cast built past them is refused here.
+      if (intensity !== undefined && !(implementation.acts ?? []).includes("intensity")) {
+        return yield* refuse(
+          "line",
+          `"${key}" says "${text}" at an intensity of ${intensity}, but ${implementation.title ?? "what plays it"} doesn't act an intensity: cast it with something that does, or leave intensity out`,
+        )
+      }
+      // A take is the voice, the line, its pace and how it's acted: a voice is cast once, so that's who says it.
+      const take = JSON.stringify([key, text, speed ?? null, ...(intensity === undefined ? [] : [intensity])])
       const known = recorder.film.takes.get(take)
       // A line this run has no take for yet lasts a guess; the layout asks for its take, and runs again.
       const length = known?.length ?? guess(text, speed)
@@ -232,7 +319,7 @@ export const Voice =
         recorder.film.requests.set(take, {
           voice: key,
           implementation,
-          line: { text, ...(speed === undefined ? {} : { speed }) },
+          line: { text, ...(speed === undefined ? {} : { speed }), ...(intensity === undefined ? {} : { intensity }) },
         })
       }
       const start = yield* now
@@ -272,12 +359,13 @@ export const Voice =
       return said
     })
     const toLayer = <E = never, R = never>(
-      build: Voice.Implementation | Effect.Effect<Voice.Implementation, E, R>,
+      build: Voice.Implementation<Voice.Acting> | Effect.Effect<Voice.Implementation<Voice.Acting>, E, R>,
     ): Layer.Layer<Self, E, Exclude<R, Scope.Scope>> =>
       Effect.isEffect(build) ? Layer.effect(Base, build) : Layer.succeed(Base, build)
     const voice = Object.assign(Base, {
       [StripTypeId]: "voice" as const,
       speaker: options.speaker,
+      acts: options.acts ?? [],
       gain: options.gain ?? 1,
       pan: options.pan ?? 0,
       filters: options.filters ?? [],

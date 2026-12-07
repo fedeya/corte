@@ -7,6 +7,7 @@ import type * as OnnxRuntime from "onnxruntime-node"
 import { mono16 } from "../internal/wav.ts"
 import * as Cache from "./cache.ts"
 import { SpeechError } from "./synthesizer.ts"
+import type { Voice } from "./voice.ts"
 
 /** A file of a model, pinned by its size and SHA-256. */
 export interface File {
@@ -21,6 +22,8 @@ export interface Take {
   readonly voice: string
   readonly language: string
   readonly speed: number | undefined
+  /** How much it acts, from 0 to 2; only for a model that `acts` it. */
+  readonly intensity: number | undefined
 }
 
 /** A model that corte downloads into its cache, once, and runs on this machine. */
@@ -41,12 +44,14 @@ export interface Download {
 }
 
 /** A speech model that corte installs into its cache and runs on this machine. */
-export interface Model extends Download {
+export interface Model<Acts extends Voice.Acting = never> extends Download {
   readonly voices: ReadonlyArray<string>
   readonly languages: ReadonlyArray<string>
   /** The voice and language of a line that names none. */
   readonly voice: string
   readonly language: string
+  /** How it can act a line, as its `Speech.Cast` entry types it: none unless set. */
+  readonly acts?: ReadonlyArray<Acts>
   /**
    * Raised when corte changes how the model says a line, as a fix does: it keys the cache, so
    * takes said the old way are said again.

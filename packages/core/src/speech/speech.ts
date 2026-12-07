@@ -30,18 +30,26 @@ export const Model = Schema.Literals(["supertonic-3", "kokoro", "kitten-nano"])
 export type Model = typeof Model.Type
 
 /**
- * What each model's lines can ask for.
+ * What each model's lines can ask for: its voices, its languages, and how it acts a line, which
+ * `Speech.Voice`'s `acts` asks of it. None of today's acts.
  *
  * @category speech models
  */
 export interface Cast {
-  readonly "supertonic-3": { readonly voice: Supertonic.Voice; readonly language: Supertonic.Language }
-  readonly kokoro: { readonly voice: Kokoro.Voice; readonly language: "en" }
-  readonly "kitten-nano": { readonly voice: Kitten.Voice; readonly language: "en" }
+  readonly "supertonic-3": {
+    readonly voice: Supertonic.Voice
+    readonly language: Supertonic.Language
+    readonly acts: never
+  }
+  readonly kokoro: { readonly voice: Kokoro.Voice; readonly language: "en"; readonly acts: never }
+  readonly "kitten-nano": { readonly voice: Kitten.Voice; readonly language: "en"; readonly acts: never }
 }
 
 const megabytes = (model: Models.Download) => `${Math.round(Models.size(model) / 1e6)} MB`
 const failed = (message: string) => new SpeechError({ message })
+
+// How a model acts a line, as any of them might.
+const actsOf = (name: Model): ReadonlyArray<Voice.Acting> => registry[name].acts ?? []
 
 // A line, its model found and its voice and language checked, before anything loads.
 const settle = (line: Line, fallback: Model) => {
@@ -67,7 +75,26 @@ const settle = (line: Line, fallback: Model) => {
   if (line.speed !== undefined && !(Number.isFinite(line.speed) && line.speed > 0)) {
     return Effect.fail(failed(`"${line.text}" is said at a speed of ${line.speed}: a speed is a number above 0`))
   }
-  return Effect.succeed({ model, take: { text: line.text, voice, language, speed: line.speed } })
+  if (line.intensity !== undefined && !actsOf(model).includes("intensity")) {
+    const actors = Model.literals.filter((other) => actsOf(other).includes("intensity"))
+    return Effect.fail(
+      failed(
+        `${engine.title} doesn't act an intensity, asked of "${line.text}"; ${actors.length === 0 ? "no model corte installs does yet" : `${actors.join(" and ")} does`}`,
+      ),
+    )
+  }
+  if (
+    line.intensity !== undefined &&
+    !(Number.isFinite(line.intensity) && line.intensity >= 0 && line.intensity <= 2)
+  ) {
+    return Effect.fail(
+      failed(`"${line.text}" is acted at an intensity of ${line.intensity}: an intensity goes from 0 to 2`),
+    )
+  }
+  return Effect.succeed({
+    model,
+    take: { text: line.text, voice, language, speed: line.speed, intensity: line.intensity },
+  })
 }
 
 const speakAll = Effect.fnUntraced(function* (lines: ReadonlyArray<Line>, fallback: Model) {
@@ -263,6 +290,8 @@ const takeKey = (engine: string, line: Line) =>
         line.voice ?? null,
         line.language ?? null,
         line.speed ?? null,
+        // Only when set, so a take said before intensities keeps its key.
+        ...(line.intensity === undefined ? [] : [line.intensity]),
       ]),
     )
     .digest("hex")
@@ -335,23 +364,35 @@ export const model = Effect.fnUntraced(function* <const M extends Model>(
     readonly language?: Cast[M]["language"] | undefined
     /** 1 is the model's own pace; above is faster. A line's own speed wins. */
     readonly speed?: number | undefined
-  } = {},
-): Effect.fn.Return<Voice.Implementation, never, Synthesizer | FileSystem.FileSystem | Path.Path> {
+  } & Pick<Voice.Acted, Cast[M]["acts"]> = {},
+): Effect.fn.Return<Voice.Implementation<Cast[M]["acts"]>, never, Synthesizer | FileSystem.FileSystem | Path.Path> {
   const synthesizer = yield* Synthesizer
   const platform = yield* Effect.context<FileSystem.FileSystem | Path.Path>()
+  const engine = registry[name]
   const settings = {
     model: name,
     ...(options.voice === undefined ? {} : { voice: options.voice }),
     ...(options.language === undefined ? {} : { language: options.language }),
   }
-  const implementation: Voice.Implementation = {
-    language: options.language ?? registry[name].language,
+  // How the cast acts every line that doesn't say: a line's own wins, as its speed does.
+  const castIntensity = "intensity" in options && typeof options.intensity === "number" ? options.intensity : undefined
+  const implementation: Voice.Implementation<Cast[M]["acts"]> = {
+    title: engine.title,
+    language: options.language ?? engine.language,
+    acts: engine.acts ?? [],
     speak: (lines) =>
       takes(
         synthesizer,
         lines.map((line): Line => {
-          const speed = line.speed ?? options.speed
-          return { text: line.text, ...settings, ...(speed === undefined ? {} : { speed }) }
+          const acted: Voice.Line<Voice.Acting> = line
+          const speed = acted.speed ?? options.speed
+          const intensity = acted.intensity ?? castIntensity
+          return {
+            text: acted.text,
+            ...settings,
+            ...(speed === undefined ? {} : { speed }),
+            ...(intensity === undefined ? {} : { intensity }),
+          }
         }),
       ).pipe(
         Effect.flatMap((files) =>

@@ -511,6 +511,12 @@ const line = yield* Narrator.say("And the payoff.")         // { start, end }: a
 - **An engine of your own**, a cloud voice or takes recorded elsewhere, casts a voice the same way:
   `Narrator.toLayer({ language: "en", speak: (lines) => … })`, an Effect that gives one WAV for
   each line, in order. `Speech.wav({ sampleRate, channels })` writes one from samples, as `Sound.fromSamples` takes them.
+- **A voice that acts** declares it: `Speech.Voice<Villain>()("film/Villain", { acts: ["intensity"] })`.
+  Its lines take `intensity`, 0 flat, 1 the voice's own, 2 the most (a shout):
+  `Villain.say("Every one of you will die.", { intensity: 2 })`. Only a cast that acts it plays
+  it: an engine of your own lists `acts: ["intensity"]` and reads `line.intensity`; casting one
+  that can't is a type error at `toLayer`, `"this cast cannot act": "intensity"`. None of the
+  installed models acts yet, and a voice without `acts` takes no `intensity`.
 
 | Model | Speaks | Voices |
 |---|---|---|

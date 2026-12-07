@@ -294,6 +294,90 @@ describe("Speech.Voice", () => {
   )
 })
 
+class Villain extends Speech.Voice<Villain>()("film/Villain", { speaker: "VORGOTH", acts: ["intensity"] }) {}
+
+// An engine that acts an intensity, and keeps what it was asked, as "text @ intensity".
+const actor = (asked: Array<string>): Speech.Voice.Implementation<"intensity"> => ({
+  title: "Actor",
+  acts: ["intensity"],
+  speak: (lines) =>
+    Effect.sync(() =>
+      lines.map(({ text, intensity }) => {
+        asked.push(`${text} @ ${intensity}`)
+        return takeOf(text)
+      }),
+    ),
+})
+
+describe("A voice that acts", () => {
+  it.effect("hands each line's intensity to what plays it, a take for each, and none to a line that sets none", () =>
+    Effect.gen(function* () {
+      const asked: Array<string> = []
+      const timeline = Film.shot(
+        Black,
+        Effect.gen(function* () {
+          yield* Villain.say("People of Earth.", { intensity: 0.4 })
+          yield* Villain.say("People of Earth.", { intensity: 2 })
+          yield* Villain.say("People of Earth.")
+        }),
+      )
+      const { timing, takes } = yield* Film.layout(timeline).pipe(Effect.provide(Villain.toLayer(actor(asked))))
+      expect(asked).toEqual(["People of Earth. @ 0.4", "People of Earth. @ 2", "People of Earth. @ undefined"])
+      expect(new Set(timing.lines.map(({ take }) => take)).size).toBe(3)
+      expect(takes.size).toBe(3)
+      // Captions show the words, however they're acted.
+      expect(timing.lines.map(({ caption }) => caption)).toEqual(Array(3).fill("People of Earth."))
+    }),
+  )
+
+  it.effect("fails on an intensity outside 0 to 2, and on one asked of a cast that doesn't act it", () =>
+    Effect.gen(function* () {
+      const loud = yield* Effect.flip(
+        Film.layout(Film.shot(Black, Villain.say("Die.", { intensity: 3 }))).pipe(
+          Effect.provide(Villain.toLayer(actor([]))),
+        ),
+      )
+      expect(loud.message).toBe(
+        '"film/Villain" says "Die." at an intensity of 3: an intensity goes from 0, flat, through 1, the voice\'s own, to 2 (in the shot "Black", at 0 s)',
+      )
+      // Options built aside skip the check of their fields: the layout still refuses, naming the cast.
+      const acted: Speech.Voice.SayOptions & Speech.Voice.Acted = { intensity: 1.5 }
+      const flat = yield* Effect.flip(
+        Film.layout(Film.shot(Black, Narrator.say("Hello.", acted))).pipe(
+          Effect.provide(Narrator.toLayer({ ...fake([]), title: "Flat" })),
+        ),
+      )
+      expect(flat.message).toBe(
+        '"film/Narrator" says "Hello." at an intensity of 1.5, but Flat doesn\'t act an intensity: cast it with something that does, or leave intensity out (in the shot "Black", at 0 s)',
+      )
+    }),
+  )
+
+  it.effect("hands a model's cast an intensity only for a model that acts it, which none corte installs does yet", () =>
+    Effect.gen(function* () {
+      const synthesizer = yield* Speech.Synthesizer.pipe(Effect.provide(Speech.layer()))
+      const error = yield* Effect.flip(synthesizer.speak([{ text: "Die.", model: "kokoro", intensity: 2 }]))
+      expect(error.message).toBe(
+        'Kokoro 82M doesn\'t act an intensity, asked of "Die."; no model corte installs does yet',
+      )
+    }).pipe(Effect.provide(services)),
+  )
+})
+
+// A voice whose lines act is cast only with what acts them: the error names what's missing.
+// @ts-expect-error Kokoro doesn't act an intensity
+export const miscast = Villain.toLayer(Speech.model("kokoro", { voice: "am_onyx" }))
+// @ts-expect-error an engine of your own that doesn't list it in `acts` doesn't either
+export const forgot = Villain.toLayer({ speak: (lines) => Effect.succeed(lines.map(() => takeOf("x"))) })
+export const cast = Villain.toLayer(actor([]))
+// A voice that asks for nothing takes no intensity, and any cast plays it.
+// @ts-expect-error Narrator's lines don't act
+export const unasked = Narrator.say("Hello.", { intensity: 1 })
+export const anyCast = Narrator.toLayer(actor([]))
+// A model takes an intensity for its cast only when it acts one.
+// @ts-expect-error Kokoro doesn't act an intensity
+export const flatModel = Speech.model("kokoro", { intensity: 1.2 })
+
 describe("A film's voices in the mix", () => {
   it.effect(
     "plays each line's take from its moment, with its caption, speaker and script, under the dialogue's fades",
