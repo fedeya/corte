@@ -10,11 +10,13 @@ import * as ChildProcess from "effect/process/ChildProcess"
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner"
 import { FfmpegUnavailableError } from "./internal/ffmpeg.ts"
 import {
+  InvalidPanoramaError,
   InvalidSurfacesError,
   InvalidTangentsError,
   MeshUnreadableError,
   SpaceError,
   TextureDecodeError,
+  TextureRangeError,
   TextureSizeError,
   TextureUnreadableError,
 } from "./internal/space-errors.ts"
@@ -1053,11 +1055,13 @@ export const combine = (parts: ReadonlyArray<Part>): Mesh => {
 export {
   InvalidGltfError,
   InvalidObjError,
+  InvalidPanoramaError,
   InvalidSurfacesError,
   InvalidTangentsError,
   MeshUnreadableError,
   SpaceError,
   TextureDecodeError,
+  TextureRangeError,
   TextureSizeError,
   TextureUnreadableError,
   UnknownMeshFormatError,
@@ -1202,7 +1206,9 @@ export interface Texture {
 
 /**
  * A picture in a file, read when its source gets ready: PNG, JPEG, WebP or GIF, decoded with
- * FFmpeg.
+ * FFmpeg; or, for one of a source's `panoramas`, also a Radiance HDR (`.hdr`) or an OpenEXR
+ * (`.exr`), whose light brighter than white lights a world as it was taken. A texture refuses an
+ * HDR or an EXR, which it would clip. `sampling` is a texture's: a panorama is always smooth.
  *
  * @category textures
  */
@@ -1224,13 +1230,18 @@ export const image = (path: string | URL, options: { readonly sampling?: "smooth
 })
 
 const Probe = Schema.fromJsonString(
-  Schema.Struct({ streams: Schema.NonEmptyArray(Schema.Struct({ width: Schema.Int, height: Schema.Int })) }),
+  Schema.Struct({
+    streams: Schema.NonEmptyArray(Schema.Struct({ width: Schema.Int, height: Schema.Int, codec_name: Schema.String })),
+  }),
 )
 const decodeProbe = Schema.decodeUnknownEffect(Probe)
 const toJson = Schema.decodeUnknownSync(Schema.Json)
 
-/** Reads an image file into a texture: its size from ffprobe, its pixels from FFmpeg as raw RGBA. */
-const decodeImage = Effect.fnUntraced(function* (reference: ImageFile) {
+/**
+ * An image file's first picture, as FFmpeg gives it in `format`, `bytes` a texel: its size and
+ * codec from ffprobe, its pixels raw.
+ */
+const readImage = Effect.fnUntraced(function* (reference: ImageFile, format: "rgba" | "gbrpf32le", bytes: number) {
   const path = yield* Path.Path
   const spawner = yield* ChildProcessSpawner.ChildProcessSpawner
   const file =
@@ -1251,7 +1262,7 @@ const decodeImage = Effect.fnUntraced(function* (reference: ImageFile) {
         "-select_streams",
         "v:0",
         "-show_entries",
-        "stream=width,height",
+        "stream=width,height,codec_name",
         "-of",
         "json",
         file,
@@ -1265,8 +1276,8 @@ const decodeImage = Effect.fnUntraced(function* (reference: ImageFile) {
         ),
       ),
     )
-  const [{ width, height }] = probed.streams
-  const bytes = yield* Effect.scoped(
+  const [{ width, height, codec_name: codec }] = probed.streams
+  const pixels = yield* Effect.scoped(
     Effect.gen(function* () {
       const handle = yield* spawner.spawn(
         ChildProcess.make("ffmpeg", [
@@ -1280,7 +1291,7 @@ const decodeImage = Effect.fnUntraced(function* (reference: ImageFile) {
           "-f",
           "rawvideo",
           "-pix_fmt",
-          "rgba",
+          format,
           "-",
         ]),
       )
@@ -1297,17 +1308,106 @@ const decodeImage = Effect.fnUntraced(function* (reference: ImageFile) {
       return joined
     }),
   ).pipe(Effect.mapError((cause) => (Schema.is(SpaceError)(cause) ? cause : unavailable("ffmpeg")(cause))))
-  if (bytes.length !== width * height * 4) {
-    return yield* spaceError(new TextureSizeError({ path: file, bytes: bytes.length, expected: width * height * 4 }))
+  if (pixels.length !== width * height * bytes) {
+    return yield* spaceError(
+      new TextureSizeError({ path: file, bytes: pixels.length, expected: width * height * bytes }),
+    )
+  }
+  return { width, height, codec, pixels }
+})
+
+/** The codecs whose pictures hold light brighter than white, as it was: a panorama's, not a texture's. */
+const highRange = new Set(["hdr", "exr"])
+
+/** Reads an image file into a texture, its pixels as RGBA; an HDR or an EXR is refused, as it'd clip. */
+const decodeImage = Effect.fnUntraced(function* (reference: ImageFile) {
+  const { width, height, codec, pixels } = yield* readImage(reference, "rgba", 4)
+  if (highRange.has(codec)) {
+    return yield* spaceError(new TextureRangeError({ path: String(reference.path), codec }))
   }
   const texture: Texture = {
     width,
     height,
-    rgba: bytes,
+    rgba: pixels,
     ...(reference.sampling === undefined ? {} : { sampling: reference.sampling }),
   }
   return texture
 })
+
+/**
+ * A picture of all round, for one of a source's `panoramas`, made in code: equirectangular, twice
+ * as wide as it's high, of linear light, where 1 is white and more is brighter, three floats a
+ * texel, red, green and blue, row by row from the top. Its middle column is what a camera on +z
+ * looking at the origin sees past it, its left and right edges what's behind that camera, its top
+ * row straight up. Read one from an HDR or an EXR file with `Space.image` instead. One that isn't
+ * twice as wide as it's high, or whose `rgb` doesn't fill its size, fails its source as it gets
+ * ready, with an `InvalidPanoramaError`.
+ *
+ * ```ts
+ * import { Space } from "corte"
+ *
+ * // A dark studio with one long softbox overhead, four times as bright as white.
+ * const [width, height] = [256, 128]
+ * const rgb = new Float32Array(width * height * 3).fill(0.02)
+ * for (let y = 0; y < 16; y++) rgb.fill(4, y * width * 3, (y + 1) * width * 3)
+ * const studio: Space.Panorama = { width, height, rgb }
+ *
+ * export const Studio = Space.source("Studio", {
+ *   meshes: { ball: Space.sphere() },
+ *   panoramas: { studio },
+ * })
+ * ```
+ *
+ * @category textures
+ */
+export interface Panorama {
+  readonly width: number
+  readonly height: number
+  readonly rgb: Float32Array
+}
+
+/** A texture's colors as linear light. */
+const panoramaOf = ({ width, height, rgba }: Texture): Panorama => {
+  const rgb = new Float32Array(width * height * 3)
+  for (let texel = 0; texel < width * height; texel++) {
+    for (let channel = 0; channel < 3; channel++) {
+      rgb[texel * 3 + channel] = M.decoded((rgba[texel * 4 + channel] ?? 0) / 255)
+    }
+  }
+  return { width, height, rgb }
+}
+
+/**
+ * Reads an image file into a panorama of linear light: an HDR or EXR as it holds it, any other
+ * picture's sRGB colors decoded. Its size and codec from ffprobe, its pixels from FFmpeg as
+ * planar floats.
+ */
+const decodePanorama = Effect.fnUntraced(function* (reference: ImageFile) {
+  const { width, height, codec, pixels } = yield* readImage(reference, "gbrpf32le", 12)
+  const texels = width * height
+  // Three planes, green, blue and red, each a float a texel, little-endian.
+  const planes = new DataView(pixels.buffer, pixels.byteOffset, pixels.byteLength)
+  const linear = highRange.has(codec)
+  const rgb = new Float32Array(texels * 3)
+  for (let texel = 0; texel < texels; texel++) {
+    const [g, b, r] = [0, 1, 2].map((plane) => planes.getFloat32((plane * texels + texel) * 4, true))
+    ;[r, g, b].forEach((value = 0, channel) => {
+      rgb[texel * 3 + channel] = linear ? value : M.decoded(Math.min(Math.max(value, 0), 1))
+    })
+  }
+  const panorama: Panorama = { width, height, rgb }
+  return panorama
+})
+
+/** What keeps a panorama from being all round, if anything. */
+const panoramaIssue = ({ width, height, rgb }: Panorama): string | undefined =>
+  !Number.isInteger(width) || !Number.isInteger(height) || width < 2 || height < 1
+    ? `A panorama's width and height are whole numbers of texels; this one is ${width} by ${height}`
+    : width !== height * 2
+      ? `A panorama is twice as wide as it's high, equirectangular, as HDRI sites give them; this one is ${width} by ${height}, so it would be drawn stretched`
+      : rgb.length !== width * height * 3
+        ? `A panorama ${width} by ${height} holds ${width * height * 3} floats, three a texel; this one holds ${rgb.length}`
+        : undefined
 
 // The world: a camera, a light and the things in it, as data a frame holds.
 
@@ -1351,7 +1451,8 @@ export type Camera = typeof Camera.Type
 
 /**
  * Light from one direction, the way the sun's comes, plus `ambient` light from everywhere: from
- * the `sky` above and the `ground` below, which can each be colored.
+ * the `sky` above and the `ground` below, which can each be colored. A world without one has a
+ * white sun from the upper left, in front, unless its sky is a panorama, which lights it alone.
  *
  * @category worlds
  */
@@ -1360,7 +1461,9 @@ export const Light = Schema.Struct({
   direction: Vector,
   /**
    * The share of light every surface gets whichever way it faces: 0.07 by default. It's light, so
-   * a shadow on white shows brighter than its number: 0.07 as `#4B4B4B`, 0.2 as `#7C7C7C`.
+   * a shadow on white shows brighter than its number: 0.07 as `#4B4B4B`, 0.2 as `#7C7C7C`. Under a
+   * panorama sky there's none: the panorama lights at its own `strength`, and the sun at its whole,
+   * so a world with a panorama sky refuses a light's `ambient`, `sky` or `ground`.
    */
   ambient: Schema.optionalKey(Share),
   /** The sunlight's color: white by default. */
@@ -1608,6 +1711,109 @@ export const SpotLight = Schema.Struct({
   shadow: Schema.optionalKey(Schema.Boolean),
 })
 
+const shown = {
+  /**
+   * Drawn where nothing covers: on by default. Turn it off to light the world with the sky and
+   * show its `background` there instead, or nothing, to lay the world over a picture of your own.
+   */
+  shown: Schema.optionalKey(Schema.Boolean),
+}
+
+/** A sky from a panorama: its schema, for `Space.Sky`. */
+const PanoramaSky = Schema.Struct({
+  kind: Schema.Literal("panorama"),
+  /** The name the source's `panoramas` give it. */
+  panorama: Schema.NonEmptyString,
+  /**
+   * How bright it is, light and backdrop alike: 1 by default, as it was taken. Half dims both what
+   * it lights and where it's drawn; to light at one strength and show another, hide it and lay a
+   * picture of your own behind the world.
+   */
+  strength: Schema.optionalKey(NonNegative),
+  /**
+   * Turns it round, in degrees, as a thing's `rotation` does, its light, its reflections and where
+   * it's drawn together: `[0, 90, 0]` brings what was to the right of a camera on +z in front of it.
+   */
+  rotation: Schema.optionalKey(Vector),
+  /**
+   * Blurs it where it's drawn, from 0, sharp, to 1, as a lens focused on what's near would: it
+   * lights and shines in things as before.
+   */
+  blur: Schema.optionalKey(Share),
+  ...shown,
+})
+
+/** A drawn sky: its schema, for `Space.Sky`. */
+const GradientSky = Schema.Struct({
+  kind: Schema.Literal("gradient"),
+  /** The color overhead: `#5B8FE6` by default. */
+  zenith: Schema.optionalKey(Color),
+  /** The color at the horizon: `#D6E6FF` by default. */
+  horizon: Schema.optionalKey(Color),
+  /** The color below the horizon: `#9AA3AD` by default. */
+  ground: Schema.optionalKey(Color),
+  /** The sun, where the light comes from: `size` degrees across, 1.5 by default, and a `glow` round it. */
+  sun: Schema.optionalKey(Schema.Struct({ size: Schema.optionalKey(Positive), glow: Schema.optionalKey(NonNegative) })),
+  ...shown,
+})
+
+/**
+ * What's all round a world, by its `kind`. It lights things from everywhere, shines in them, and
+ * is drawn where nothing covers, unless it isn't `shown`.
+ *
+ * - `"gradient"`: drawn, from `zenith` overhead through `horizon` to `ground` below, with the sun
+ *   where the light comes from. It lights things by the light's `ambient` share, colored by the
+ *   light's `sky` and `ground`.
+ * - `"panorama"`: one of the source's `panoramas`, by name, a picture of all round as a studio's,
+ *   a room's or the sky's light was taken. It lights things as the place did, soft from a big
+ *   window, sharp in chrome from a small lamp, at its own `strength`. It's the world's only light
+ *   unless the world has a `light`: give it one, with its `direction` toward the panorama's sun,
+ *   for shadows, and turn the light with the panorama when the panorama turns. Its light is worked
+ *   out once, when the source gets ready, so a film can't change the picture as it plays: show
+ *   another panorama of the source instead, or turn this one, strengthen it or blur it.
+ *
+ * Only a panorama a source has compiles: a world for a source without `panoramas` can't name one.
+ *
+ * ```ts
+ * import { Space, Video } from "corte"
+ *
+ * // A chrome ball in a studio, lit by the studio's own light, and shown in front of it, blurred,
+ * // the studio turning round it ten degrees a second.
+ * const Studio = Space.source("Studio", {
+ *   meshes: { ball: Space.sphere({ radius: 1, segments: 64, rings: 32 }) },
+ *   panoramas: { studio: Space.image(new URL("./studio.hdr", import.meta.url)) },
+ * })
+ *
+ * const Ball = Video.view({
+ *   name: "Ball",
+ *   reads: { time: Video.Time },
+ *   view: (h) => {
+ *     const seconds = h.reads.time.frame / h.reads.time.fps
+ *     return h.pixels
+ *       .source(
+ *         Studio.with({
+ *           camera: { position: [0, 0, 5], projection: { kind: "perspective", fov: 35 } },
+ *           sky: { kind: "panorama", panorama: "studio", rotation: [0, seconds * 10, 0], blur: 0.4 },
+ *           things: [{ mesh: "ball", color: "#FFFFFF", material: { roughness: 0.05, metalness: 1 } }],
+ *           tone: "neutral",
+ *         }),
+ *       )
+ *       .geometry({ width: "fill", height: "fill" })
+ *   },
+ * })
+ * ```
+ *
+ * @category worlds
+ */
+export const Sky = Schema.Union([PanoramaSky, GradientSky])
+/**
+ * A sky for a source whose panoramas are `Panoramas`: `Space.Sky<"studio">` may name `studio`.
+ * Without `Panoramas`, a drawn sky only, which every source takes.
+ */
+export type Sky<Panoramas extends string = never> =
+  | typeof GradientSky.Type
+  | (Omit<typeof PanoramaSky.Type, "panorama"> & { readonly panorama: Panoramas })
+
 /**
  * What a 3D source draws each frame.
  *
@@ -1617,7 +1823,7 @@ export const World = Schema.Struct({
   camera: Camera,
   light: Schema.optionalKey(Light),
   things: Schema.Array(Schema.Union([Thing, Group])),
-  /** Paints what no thing covers; clear by default. */
+  /** Paints what no thing covers, where no sky is drawn; clear by default. */
   background: Schema.optionalKey(Color),
   /**
    * Smooths the edges of things, with four samples a pixel: on by default. Turn it off for hard,
@@ -1645,21 +1851,8 @@ export const World = Schema.Struct({
   occlusion: Schema.optionalKey(Schema.Struct({ radius: Positive, strength: Schema.optionalKey(Share) })),
   /** Lamps besides the sun: points and spots, each its own color. */
   lights: Schema.optionalKey(Schema.Array(Schema.Union([PointLight, SpotLight]))),
-  /**
-   * A sky drawn where nothing covers: `zenith` overhead, `horizon` at the horizon, `ground` below
-   * it, and the sun, where the light comes from, `size` degrees across with a `glow` round it. It
-   * lights things from everywhere instead of the light's `sky` and `ground`, and shines in them.
-   */
-  sky: Schema.optionalKey(
-    Schema.Struct({
-      zenith: Schema.optionalKey(Color),
-      horizon: Schema.optionalKey(Color),
-      ground: Schema.optionalKey(Color),
-      sun: Schema.optionalKey(
-        Schema.Struct({ size: Schema.optionalKey(Positive), glow: Schema.optionalKey(NonNegative) }),
-      ),
-    }),
-  ),
+  /** What's all round the world, lighting it from everywhere: see `Space.Sky`. */
+  sky: Schema.optionalKey(Sky),
   /**
    * What's brighter than `threshold` glows, `radius` pixels round, by `strength`. The threshold is
    * light, as `ambient` is: 1 is white, and `#808080` is 0.22.
@@ -1707,14 +1900,32 @@ export const World = Schema.Struct({
    * before it.
    */
   exposure: Schema.optionalKey(Schema.Finite.check(Schema.isBetween({ minimum: -16, maximum: 16 }))),
-})
+}).check(
+  Schema.makeFilter(
+    (world) =>
+      world.sky === undefined ||
+      world.sky.shown === false ||
+      world.background === undefined ||
+      "A world's sky is drawn where nothing covers, so its background would never show: give the sky `shown: false` to light the world with it and paint the background there",
+  ),
+  Schema.makeFilter(
+    ({ sky, light }) =>
+      sky?.kind !== "panorama" ||
+      light === undefined ||
+      (light.ambient === undefined && light.sky === undefined && light.ground === undefined) ||
+      "A panorama sky lights the world from everywhere itself, so a light's `ambient`, `sky` and `ground` would do nothing: take them off the light, and set the sky's `strength` instead",
+  ),
+)
 /**
- * A world for a source whose meshes are `Names`, as its `with` takes it: `Space.World<"cow">`.
- * Without `Names`, a world of any meshes, which a source whose meshes have names doesn't take.
+ * A world for a source whose meshes are `Names` and whose panoramas are `Panoramas`, as its `with`
+ * takes it: `Space.World<"cow", "studio">`. Without `Names`, a world of any meshes, which a source
+ * whose meshes have names doesn't take; without `Panoramas`, a world with no panorama sky, which
+ * every source takes. `Space.MeshName` and `Space.PanoramaName` give a source's.
  */
-export type World<Names extends string = string> = Omit<typeof World.Type, "things"> & {
-  readonly things: ReadonlyArray<Thing<Names> | Group<Names>>
-}
+export type World<Names extends string = string, Panoramas extends string = never> = Omit<
+  typeof World.Type,
+  "things" | "sky"
+> & { readonly things: ReadonlyArray<Thing<Names> | Group<Names>>; readonly sky?: Sky<Panoramas> }
 
 /**
  * A world seen at several moments, averaged into one picture: what moves blurs along its path.
@@ -1735,9 +1946,9 @@ export const Exposures = Schema.Struct({ exposures: Schema.NonEmptyArray(World) 
       "A shutter's worlds must all have the same tone and exposure: its moments are averaged into one picture, shown through one curve",
   ),
 )
-/** A world for a source whose meshes are `Names`, seen at several moments. */
-export interface Exposures<Names extends string = string> {
-  readonly exposures: readonly [World<Names>, ...Array<World<Names>>]
+/** A world for a source whose meshes are `Names` and whose panoramas are `Panoramas`, seen at several moments. */
+export interface Exposures<Names extends string = string, Panoramas extends string = never> {
+  readonly exposures: readonly [World<Names, Panoramas>, ...Array<World<Names, Panoramas>>]
 }
 
 /**
@@ -1751,7 +1962,21 @@ export interface Exposures<Names extends string = string> {
  * @category type-level
  */
 export type MeshName<S> =
-  S extends Pixels.Source<World<infer Names> | Exposures<infer Names>, infer _R, infer _E> ? Names : never
+  S extends Pixels.Source<World<infer Names, infer _P> | Exposures<infer Names, infer _P>, infer _R, infer _E>
+    ? Names
+    : never
+
+/**
+ * The names of a 3D source's panoramas, for a world or a sky built apart from its `with`:
+ * `const world: Space.World<Space.MeshName<typeof Studio>, Space.PanoramaName<typeof Studio>>`.
+ * `never` for a source without panoramas, or one that doesn't draw worlds.
+ *
+ * @category type-level
+ */
+export type PanoramaName<S> =
+  S extends Pixels.Source<World<infer _N, infer Panoramas> | Exposures<infer _N, infer Panoramas>, infer _R, infer _E>
+    ? Panoramas
+    : never
 
 /**
  * Motion blur: the world as a camera sees it with its shutter open for `open` of a frame, half by
@@ -1781,10 +2006,10 @@ export type MeshName<S> =
  *
  * @category motion blur
  */
-export const shutter = <Names extends string = string>(
+export const shutter = <Names extends string = string, Panoramas extends string = never>(
   { samples = 8, open = 0.5 }: { readonly samples?: number; readonly open?: number },
-  world: (offset: number) => World<Names>,
-): Exposures<Names> => {
+  world: (offset: number) => World<Names, Panoramas>,
+): Exposures<Names, Panoramas> => {
   const count = Math.max(1, Math.round(samples))
   const at = (index: number) => world(open * ((index + 0.5) / count - 0.5))
   return { exposures: [at(0), ...Array.from({ length: count - 1 }, (_, index) => at(index + 1))] }
@@ -1930,8 +2155,9 @@ export const project = (
 
 /**
  * A source of pixels that draws a 3D world of these meshes, by name: made in TypeScript, or read
- * from files with `Space.file` when the composition's assets load, and textures to paint them
- * with, made in code or read with `Space.image`. Declare it in the composition's
+ * from files with `Space.file` when the composition's assets load, textures to paint them with,
+ * made in code or read with `Space.image`, and panoramas to light them, as `Space.Sky` says. Declare
+ * it in the composition's
  * `assets.sources` and show a world with `h.pixels.source(Table.with(world)).geometry(box)`; give it
  * `Space.shutter`'s exposures instead for motion blur.
  *
@@ -1967,12 +2193,13 @@ export const project = (
  *
  * @category sources
  */
-export const source = <const Names extends string>(
+export const source = <const Names extends string, const Panoramas extends string = never>(
   name: string,
   {
     meshes,
     textures = {},
     normalMaps = {},
+    panoramas,
   }: {
     readonly meshes: Readonly<Record<Names, Mesh | MeshFile | TextShape>>
     readonly textures?: Readonly<Record<string, Texture | ImageFile>>
@@ -1982,15 +2209,24 @@ export const source = <const Names extends string>(
      * makes no holes. Take a map made green up, OpenGL's way, as `_NormalGL` files are.
      */
     readonly normalMaps?: Readonly<Record<string, Texture | ImageFile>>
+    /**
+     * Pictures of all round, by the name a world's panorama `sky` gives: twice as wide as they're
+     * high, equirectangular, as HDRI sites such as Poly Haven give them. An HDR or an EXR file, or a
+     * `Space.Panorama` made in code, lights a world as the place was; a PNG, a JPEG or a texture
+     * holds no light brighter than white, so it lights more flatly.
+     */
+    readonly panoramas?: Readonly<Record<Panoramas, Panorama | Texture | ImageFile>>
   },
-): Pixels.Source<World<Names> | Exposures<Names>, Pixels.Gpu> => {
+): Pixels.Source<World<Names, Panoramas> | Exposures<Names, Panoramas>, Pixels.Gpu> => {
   // Encoded and decoded by shape, so a world that doesn't encode or decode is told what's wrong with
   // it as a world, not also that it lacks the exposures it never meant to have.
   const encodeWorld = Schema.encodeSync(World)
   const encodeExposures = Schema.encodeSync(Exposures)
   const decodeWorld = Schema.decodeUnknownEffect(World)
   const decodeExposures = Schema.decodeUnknownEffect(Exposures)
-  const decode = (input: unknown): Effect.Effect<World | Exposures, Schema.SchemaError> =>
+  const decode = (
+    input: unknown,
+  ): Effect.Effect<World<string, string> | Exposures<string, string>, Schema.SchemaError> =>
     Predicate.hasProperty(input, "exposures") ? decodeExposures(input) : decodeWorld(input)
   return {
     name,
@@ -2078,7 +2314,22 @@ export const source = <const Names extends string>(
           }
         }
       }
-      const draw = yield* Gpu.stage(name, loaded, pictures, reliefs, own, held)
+      const allRound: Record<string, Panorama> = {}
+      const given: Readonly<Record<string, Panorama | Texture | ImageFile>> = panoramas ?? {}
+      for (const [key, picture] of Object.entries(given)) {
+        const unreadable = (cause: SpaceError) =>
+          new Pixels.SourceError({ source: name, reason: new Pixels.PartUnreadableError({ part: key, cause }) })
+        const panorama =
+          "kind" in picture
+            ? yield* decodePanorama(picture).pipe(Effect.mapError(unreadable))
+            : "rgb" in picture
+              ? picture
+              : panoramaOf(picture)
+        const issue = panoramaIssue(panorama)
+        if (issue !== undefined) return yield* unreadable(spaceError(new InvalidPanoramaError({ issue })))
+        allRound[key] = panorama
+      }
+      const draw = yield* Gpu.stage(name, loaded, pictures, reliefs, own, held, allRound)
       return {
         fill: (canvas, input, inputs = new Map()) =>
           decode(input).pipe(

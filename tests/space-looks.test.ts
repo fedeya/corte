@@ -40,7 +40,7 @@ it.effect.skipIf(!spaceBuild)(
       const world = (material?: Space.Material): Space.World => ({
         camera: front,
         light: { direction: [0, 0, 1], ambient: 0.3 },
-        sky: { zenith: "#0000FF", horizon: "#0000FF", ground: "#0000FF" },
+        sky: { kind: "gradient", zenith: "#0000FF", horizon: "#0000FF", ground: "#0000FF" },
         things: [{ mesh: "ball", color: "#FFFFFF", scale: 2, ...(material === undefined ? {} : { material }) }],
       })
       const matte = yield* drawn(world())
@@ -60,7 +60,7 @@ it.effect.skipIf(!spaceBuild)(
       const world = (material?: Space.Material): Space.World => ({
         camera: front,
         light: { direction: [0, 0, 1], ambient: 0.3 },
-        sky: { zenith: "#0000FF", horizon: "#0000FF", ground: "#0000FF" },
+        sky: { kind: "gradient", zenith: "#0000FF", horizon: "#0000FF", ground: "#0000FF" },
         things: [{ mesh: "ball", color: "#FF0000", scale: 2, ...(material === undefined ? {} : { material }) }],
       })
       const rough = yield* drawn(world({ roughness: 1 }))
@@ -220,7 +220,7 @@ it.effect.skipIf(!spaceBuild)("draws the sky where nothing covers, the sun in it
     const sky = yield* drawn({
       camera,
       light: { direction: [0, 0.3, -1] },
-      sky: { zenith: "#0000FF", horizon: "#FFFF00", ground: "#00FF00", sun: { size: 4 } },
+      sky: { kind: "gradient", zenith: "#0000FF", horizon: "#FFFF00", ground: "#00FF00", sun: { size: 4 } },
       things: [],
     })
     const [r = 0, , b = 0] = sky.at(5, 2)
@@ -248,7 +248,7 @@ it.effect.skipIf(!spaceBuild)("sends rays of sunlight past what stands in front 
     const world = (rays: boolean): Space.World => ({
       camera: { position: [0, 0, 6], target: [0, 0, 0], projection: { kind: "perspective", fov: 60 } },
       light: { direction: [0, 0, -1], ambient: 0.2 },
-      sky: { zenith: "#203040", horizon: "#203040", ground: "#203040", sun: { size: 8, glow: 2 } },
+      sky: { kind: "gradient", zenith: "#203040", horizon: "#203040", ground: "#203040", sun: { size: 8, glow: 2 } },
       things: [{ mesh: "cube", scale: [1.5, 1.5, 0.2], color: "#202020" }],
       ...(rays ? { rays: { strength: 1 } } : {}),
     })
