@@ -417,6 +417,8 @@ const surfaced = (options: { readonly rustTwice?: boolean; readonly texCoord?: n
   })
   const document = {
     asset: { version: "2.0" },
+    // glTF reads an extension only where the file lists it as used.
+    extensionsUsed: ["KHR_materials_clearcoat", "KHR_materials_unlit"],
     meshes: [
       {
         primitives: [
