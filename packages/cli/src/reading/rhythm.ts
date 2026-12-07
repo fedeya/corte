@@ -17,8 +17,13 @@ export interface Shot {
   readonly startFrame: number
   readonly frames: number
   /** The transition it enters with, by kind; it cuts in without one. */
-  readonly enters?: string | undefined
+  readonly enters?: Transition | undefined
+  /** Cut short by the stretch a render covers, at its start or its end: `frames` isn't its length. */
+  readonly partial?: true | undefined
 }
+
+/** The kinds of transition a shot enters with. */
+export type Transition = NonNullable<Composition.SceneSpan["transition"]>["kind"]
 
 /** Frames where two shots blend, as a shot entering with a transition does over the cut. */
 export interface Blend {
@@ -75,7 +80,15 @@ export const planFor = (
     const clipped = clip(scene.startFrame, scene.durationInFrames)
     if (clipped === undefined) return []
     const enters = scene.startFrame >= start ? scene.transition?.kind : undefined
-    return [{ name: scene.name, ...clipped, ...(enters === undefined ? {} : { enters }) }]
+    const partial = clipped.frames < scene.durationInFrames
+    return [
+      {
+        name: scene.name,
+        ...clipped,
+        ...(enters === undefined ? {} : { enters }),
+        ...(partial ? { partial: true } : {}),
+      },
+    ]
   })
   const blends = film.scenes.flatMap((scene): ReadonlyArray<Blend> => {
     const blend = scene.transition
@@ -131,29 +144,38 @@ export interface Picture {
    * and a still picture none.
    */
   readonly moved: Float32Array
+  /**
+   * The mean gray of each quarter of the picture, `areas` to a frame: half its width by half its
+   * height, at three places across and three down, so a quarter that flashes shows though the
+   * whole picture's mean holds, as when its halves swap black and white.
+   */
+  readonly quarters: Float32Array
 }
+
+/** How many quarters of each frame `Picture.quarters` gives. */
+export const areas = 9
 
 /** The sound the render carries, at 48 kHz. */
 export type Sound = ReadonlyArray<Float32Array>
 
 /** What a flag is about. */
-export type FlagKind =
+export type FlagCode =
   | "static"
   | "black"
   | "flashing"
   | "jump"
-  | "softCut"
-  | "longShot"
-  | "flashShot"
-  | "offBeat"
+  | "soft_cut"
+  | "long_shot"
+  | "flash_shot"
+  | "off_beat"
   | "silence"
   | "drop"
   | "clip"
-  | "truePeak"
+  | "true_peak"
 
 /** Something likely worth a look, at the frame it starts on. */
 export interface Flag {
-  readonly kind: FlagKind
+  readonly code: FlagCode
   readonly frame: number
   readonly message: string
 }
@@ -191,12 +213,12 @@ export interface Second {
 }
 
 /** The sound, measured. */
-export interface Heard {
-  /** Integrated loudness, in LUFS. */
+export interface Measured {
+  /** Integrated loudness, in LUFS: −70 for silence. */
   readonly loudness: number
   /** Loudness range, in LU, as EBU Tech 3342 measures it. */
   readonly range: number
-  /** True peak, in dBTP. */
+  /** True peak, in dBTP: −100 for silence. */
   readonly truePeak: number
   /** The frames its onsets fall in. */
   readonly onsets: ReadonlyArray<number>
@@ -210,6 +232,7 @@ export interface Report {
   readonly fps: number
   readonly frames: number
   readonly seconds: number
+  /** The shots the render shows whole: all of them, if it shows none whole. */
   readonly shots: {
     readonly count: number
     readonly average: number
@@ -228,7 +251,8 @@ export interface Report {
     readonly hits: ReadonlyArray<number>
   }
   readonly tempo: Plan["tempo"]
-  readonly sound?: Heard | undefined
+  /** The sound, measured: none when the render has none, or less than the 400 ms loudness is measured over. */
+  readonly sound?: Measured | undefined
   readonly cutsOnBeats?: Alignment | undefined
   readonly hitsOnBeats?: Alignment | undefined
   readonly cutsOnOnsets?: Alignment | undefined
@@ -240,7 +264,8 @@ export interface Report {
         readonly best: number
         /** The frames the picture's motion lags the onsets by where it follows them best. */
         readonly lag: number
-        readonly loudnessAndMotion: number | undefined
+        /** Each second's loudness against its motion: none when either holds still. */
+        readonly loudnessAndMotion?: number | undefined
       }
     | undefined
   /**
@@ -330,7 +355,7 @@ const hop = 4800
 const clipping = 10 ** (-0.1 / 20)
 
 /** The sound measured: its loudness, every 100 ms and whole, its range and peak, and its onsets. */
-export const hear = (sound: Sound, fps: number): Heard => {
+export const hear = (sound: Sound, fps: number): Measured => {
   const weighted = sound.map(Meter.kWeighted)
   const length = sound[0]?.length ?? 0
   // The power of each 100 ms, summed over the channels.
@@ -355,9 +380,9 @@ export const hear = (sound: Sound, fps: number): Heard => {
   const gate = Meter.lufs(mean(heard.map((value) => 10 ** ((value + 0.691) / 10)))) - 20
   const kept = heard.filter((value) => value > gate)
   return {
-    loudness: Meter.integrated(weighted),
+    loudness: Math.max(-70, Meter.integrated(weighted)),
     range: kept.length < 2 ? 0 : quantile(kept, 0.95) - quantile(kept, 0.1),
-    truePeak: Meter.truePeak(sound),
+    truePeak: Math.max(-100, Meter.truePeak(sound)),
     onsets: Listening.onsetsOf(sound).map((seconds) => Math.floor(seconds * fps + 1e-6)),
     momentary,
     shortTerm,
@@ -444,17 +469,33 @@ export const align = (
 ): Alignment | undefined => {
   if (events.length === 0 || lines.length === 0) return undefined
   const sorted = [...lines].sort((a, b) => a - b)
+  // The line nearest a frame, of the two either side of where it would sort; the earlier on a tie.
   const nearest = (frame: number) => {
-    let closest = sorted[0] ?? 0
-    for (const line of sorted) if (Math.abs(frame - line) < Math.abs(frame - closest)) closest = line
+    let [low, high] = [0, sorted.length]
+    while (low < high) {
+      const middle = (low + high) >> 1
+      if ((sorted[middle] ?? 0) < frame) low = middle + 1
+      else high = middle
+    }
+    const [before, after] = [sorted[low - 1], sorted[low]]
+    const closest =
+      before === undefined ? (after ?? 0) : after === undefined || frame - before <= after - frame ? before : after
     return frame - closest
   }
   const offsets = events.map(nearest)
   const share = (test: (offset: number) => boolean) => offsets.filter(test).length / offsets.length
   // By chance: the share of the frames an event could fall on that are that close to a line, as
-  // the lines lie, bunched or spread.
-  const distances = Array.from({ length: frames }, (_, frame) => Math.abs(nearest(frame)))
-  const byChance = (within: number) => distances.filter((distance) => distance <= within).length / Math.max(1, frames)
+  // the lines lie, bunched or spread: the frames `within` of one, counted once where two reach.
+  const byChance = (within: number) => {
+    let covered = 0
+    let reached = -1
+    for (const line of sorted) {
+      const [from, to] = [Math.max(reached + 1, line - within, 0), Math.min(line + within, frames - 1)]
+      if (to >= from) covered += to - from + 1
+      reached = Math.max(reached, to)
+    }
+    return covered / Math.max(1, frames)
+  }
   return {
     count: offsets.length,
     on: share((offset) => offset === 0),
@@ -472,26 +513,28 @@ const at = (frame: number, fps: number) => `${(frame / fps).toFixed(2)}s`
 export const report = (plan: Plan, picture: Picture, sound: Sound | undefined): Report => {
   const { fps, frames } = plan
   const seconds = frames / fps
-  const lengths = plan.shots.map((shot) => shot.frames / fps)
+  // The shots it shows whole: one cut short by a scene or a range lasts longer than it shows.
+  const whole = plan.shots.filter((shot) => shot.partial !== true)
+  const lengths = (whole.length === 0 ? plan.shots : whole).map((shot) => shot.frames / fps)
   const cuts = plan.shots.slice(1).map((shot) => shot.startFrame)
   const inBlend = blended(plan)
   const flags: Array<Flag> = []
-  const flag = (kind: FlagKind, frame: number, message: string) => flags.push({ kind, frame, message })
+  const flag = (code: FlagCode, frame: number, message: string) => flags.push({ code, frame, message })
 
   // Each shot's length against the rest.
   const typical = median(lengths)
-  for (const shot of plan.shots) {
+  for (const shot of whole) {
     const length = shot.frames / fps
-    if (plan.shots.length > 1 && length > Math.max(4, 2.5 * typical)) {
+    if (lengths.length > 1 && length > Math.max(4, 2.5 * typical)) {
       flag(
-        "longShot",
+        "long_shot",
         shot.startFrame,
         `LONG SHOT ${shot.name} holds ${length.toFixed(1)}s from ${at(shot.startFrame, fps)} (the median shot is ${typical.toFixed(1)}s)`,
       )
     }
     if (shot.frames < 4) {
       flag(
-        "flashShot",
+        "flash_shot",
         shot.startFrame,
         `FLASH SHOT ${shot.name} lasts ${shot.frames} frame${shot.frames === 1 ? "" : "s"} at ${at(shot.startFrame, fps)}`,
       )
@@ -506,7 +549,7 @@ export const report = (plan: Plan, picture: Picture, sound: Sound | undefined): 
     const jump = picture.change[frame] ?? 0
     if (jump < hardCut && !(jump > 4 * before && jump > 0.01)) {
       flag(
-        "softCut",
+        "soft_cut",
         frame,
         `SOFT CUT into ${shot.name} at ${at(frame, fps)}: the frames either side differ by ${(jump * 100).toFixed(1)}%, as two framings of one set do. Look at them if it should hit harder`,
       )
@@ -515,7 +558,8 @@ export const report = (plan: Plan, picture: Picture, sound: Sound | undefined): 
 
   // Jumps the film doesn't plan: the picture changing all at once inside a shot, off the beat and
   // off the sound's onsets, where a flash or a hit is meant.
-  const heard = sound === undefined ? undefined : hear(sound, fps)
+  // Loudness is measured over 400 ms: a shorter sound has none to give.
+  const heard = sound === undefined || (sound[0]?.length ?? 0) < 4 * hop ? undefined : hear(sound, fps)
   const beatFrames = plan.beats.map((beat) => beat.frame)
   const meant = [...cuts, ...beatFrames, ...(heard?.onsets ?? [])]
   for (let frame = 1; frame < picture.change.length; frame++) {
@@ -564,32 +608,45 @@ export const report = (plan: Plan, picture: Picture, sound: Sound | undefined): 
     }
   }
 
-  // Flashing: pairs of opposite jumps in brightness, more than three in a second.
-  const steps: Array<{ readonly frame: number; readonly up: boolean }> = []
-  for (let frame = 1; frame < frames; frame++) {
-    const step = (picture.luma[frame] ?? 0) - (picture.luma[frame - 1] ?? 0)
-    if (Math.abs(step) >= flashStep) steps.push({ frame, up: step > 0 })
-  }
-  // Each change pairs with the next opposite one, and a pair is one flash, from where it starts: a
-  // pulse up and back down is one, not two that share its middle.
-  const flashes: Array<number> = []
-  let opened: (typeof steps)[number] | undefined
-  for (const step of steps) {
-    if (opened !== undefined && opened.up !== step.up) {
-      flashes.push(opened.frame)
-      opened = undefined
-    } else {
-      opened = step
+  // Flashing: pairs of opposite jumps in brightness, more than three in a second, over the whole
+  // picture or a quarter of it.
+  const flashesOf = (brightness: (frame: number) => number) => {
+    const steps: Array<{ readonly frame: number; readonly up: boolean }> = []
+    for (let frame = 1; frame < frames; frame++) {
+      const step = brightness(frame) - brightness(frame - 1)
+      if (Math.abs(step) >= flashStep) steps.push({ frame, up: step > 0 })
     }
+    // Each change pairs with the next opposite one, and a pair is one flash, from where it starts:
+    // a pulse up and back down is one, not two that share its middle.
+    const flashes: Array<number> = []
+    let opened: (typeof steps)[number] | undefined
+    for (const step of steps) {
+      if (opened !== undefined && opened.up !== step.up) {
+        flashes.push(opened.frame)
+        opened = undefined
+      } else {
+        opened = step
+      }
+    }
+    return flashes
   }
-  for (let index = 0, last = -Infinity; index < flashes.length; index++) {
-    const frame = flashes[index] ?? 0
-    const within = flashes.filter((other) => other >= frame && other < frame + fps).length
+  const flashing = [
+    flashesOf((frame) => picture.luma[frame] ?? 0),
+    ...Array.from({ length: areas }, (_, area) => flashesOf((frame) => picture.quarters[frame * areas + area] ?? 0)),
+  ]
+  // The flashes in the second from `frame`, where the most are: the whole picture, or a quarter.
+  const inSecond = (frame: number) =>
+    Math.max(...flashing.map((flashes) => flashes.filter((other) => other >= frame && other < frame + fps).length))
+  const starts = [...new Set(flashing.flat())].sort((a, b) => a - b)
+  for (let index = 0, last = -Infinity; index < starts.length; index++) {
+    const frame = starts[index] ?? 0
+    const within = inSecond(frame)
     if (within > 3 && frame >= last + fps) {
+      const where = (flashing[0] ?? []).filter((other) => other >= frame && other < frame + fps).length === within
       flag(
         "flashing",
         frame,
-        `FLASHING ${within} flashes in the second from ${at(frame, fps)}: more than three a second can trigger seizures (WCAG 2.3.1)`,
+        `FLASHING ${within} flashes in the second from ${at(frame, fps)}${where ? "" : " in a quarter of the picture"}: more than three a second can trigger seizures (WCAG 2.3.1)`,
       )
       last = frame
     }
@@ -603,7 +660,7 @@ export const report = (plan: Plan, picture: Picture, sound: Sound | undefined): 
       const cut = cuts[index] ?? 0
       if (offset !== 0) {
         flag(
-          "offBeat",
+          "off_beat",
           cut,
           `OFF-BEAT CUT into ${plan.shots[index + 1]?.name ?? "a shot"} at ${at(cut, fps)}, ${offset > 0 ? "+" : ""}${offset} frame${Math.abs(offset) === 1 ? "" : "s"} from the beat, in a film cut on the beat`,
         )
@@ -637,9 +694,10 @@ export const report = (plan: Plan, picture: Picture, sound: Sound | undefined): 
   let onsetsPerSecond: Array<number> | undefined
   if (sound !== undefined && heard !== undefined) {
     // Momentary loudness is every 100 ms, from the one ending at 0.1 s.
-    loudnessPerSecond = Array.from({ length: secondCount }, (_, second) =>
-      mean(heard.momentary.slice(second * 10, second * 10 + 10)),
-    )
+    loudnessPerSecond = Array.from({ length: secondCount }, (_, second) => {
+      const window = heard.momentary.slice(second * 10, second * 10 + 10)
+      return window.length === 0 ? -70 : mean(window)
+    })
     onsetsPerSecond = Array.from({ length: secondCount }, (_, second) => {
       const { from, to } = framesOf(second)
       return heard.onsets.filter((onset) => onset >= from && onset < to).length
@@ -659,12 +717,15 @@ export const report = (plan: Plan, picture: Picture, sound: Sound | undefined): 
       const from = heard.shortTerm[index - 10] ?? -70
       const to = heard.shortTerm[index] ?? -70
       if (from > -30 && from - to >= 12 && index - last > 10) {
-        const frame = Math.floor(((index + 1) / 10) * fps)
-        flag(
-          "drop",
-          Math.min(frames - 1, frame),
-          `DROP the loudness falls ${(from - to).toFixed(0)} LU in a second, to ${at(frame, fps)}`,
-        )
+        // Where it falls: between the two 400 ms the momentary loudness falls most across, in the
+        // three seconds the short-term loudness reads, so the flag is where the sound stops and not
+        // where the window it stopped in ends.
+        const fallAt = (at: number) => (heard.momentary[at - 4] ?? -70) - (heard.momentary[at] ?? -70)
+        let fall = index
+        for (let at = Math.max(4, index - 29); at <= index; at++) if (fallAt(at) > fallAt(fall)) fall = at
+        // Momentary loudness `at` is of the 400 ms ending at (at + 1) / 10 s.
+        const frame = Math.min(frames - 1, Math.max(0, Math.round(((fall - 3) / 10) * fps)))
+        flag("drop", frame, `DROP the loudness falls ${(from - to).toFixed(0)} LU at ${at(frame, fps)}`)
         last = index
       }
     }
@@ -679,7 +740,7 @@ export const report = (plan: Plan, picture: Picture, sound: Sound | undefined): 
     }
     if (heard.truePeak > -1) {
       flag(
-        "truePeak",
+        "true_peak",
         0,
         `TRUE PEAK ${heard.truePeak.toFixed(1)} dBTP, over −1: deliver with corte render --loudness -14, which holds it under`,
       )
@@ -691,39 +752,40 @@ export const report = (plan: Plan, picture: Picture, sound: Sound | undefined): 
       onsetTrain,
       (_, frame) => ((onsetTrain[frame - 1] ?? 0) + 2 * (onsetTrain[frame] ?? 0) + (onsetTrain[frame + 1] ?? 0)) / 4,
     )
-    const motion = standardized(Float64Array.from(picture.change, (value) => Math.min(value, cap)))
-    const onsets = standardized(smoothed)
+    const motion = Float64Array.from(picture.change, (value) => Math.min(value, cap))
+    // Pearson's correlation over the frames the two overlap at each lag: none where either holds still.
     const reach = Math.round(fps / 2)
     const lagged = Array.from({ length: 2 * reach + 1 }, (_, index) => {
       const lag = index - reach
-      let total = 0
-      let count = 0
-      for (let frame = Math.max(0, -lag); frame < frames - Math.max(0, lag); frame++) {
-        total += (onsets[frame] ?? 0) * (motion[frame + lag] ?? 0)
-        count++
-      }
-      return { lag, r: count === 0 ? 0 : total / count }
-    })
-    const best = lagged.reduce((a, b) => (b.r > a.r ? b : a))
+      const [first, last] = [Math.max(0, -lag), frames - Math.max(0, lag)]
+      return { lag, r: correlation(smoothed.subarray(first, last), motion.subarray(first + lag, last + lag)) }
+    }).flatMap(({ lag, r }) => (r === undefined ? [] : [{ lag, r }]))
+    const together = lagged.find(({ lag }) => lag === 0)
+    const best = lagged.reduce<(typeof lagged)[number] | undefined>(
+      (found, each) => (found === undefined || each.r > found.r ? each : found),
+      undefined,
+    )
     const paired = loudnessPerSecond.flatMap((loudness, second) =>
       Number.isFinite(loudness) ? [[loudness, motionPerSecond[second] ?? 0] as const] : [],
+    )
+    const loudnessAndMotion = correlation(
+      paired.map(([loudness]) => loudness),
+      paired.map(([, motion]) => motion),
     )
     sounding = {
       sound: heard,
       cutsOnOnsets: align(cuts, heard.onsets, frames),
       hitsOnOnsets: align(hits, heard.onsets, frames),
-      pictureAndSound: {
-        together: rounded(lagged[reach]?.r ?? 0, 3),
-        best: rounded(best.r, 3),
-        lag: best.lag,
-        loudnessAndMotion: (() => {
-          const r = correlation(
-            paired.map(([loudness]) => loudness),
-            paired.map(([, motion]) => motion),
-          )
-          return r === undefined ? undefined : rounded(r, 3)
-        })(),
-      },
+      ...(best === undefined
+        ? {}
+        : {
+            pictureAndSound: {
+              together: rounded(together?.r ?? 0, 3),
+              best: rounded(best.r, 3),
+              lag: best.lag,
+              ...(loudnessAndMotion === undefined ? {} : { loudnessAndMotion: rounded(loudnessAndMotion, 3) }),
+            },
+          }),
     }
   }
 
@@ -762,7 +824,8 @@ export const report = (plan: Plan, picture: Picture, sound: Sound | undefined): 
       longest: rounded(Math.max(...lengths), 2),
     },
     cuts,
-    motion: { activity: rounded(median(picture.activity.subarray(1)), 4), hits },
+    // A single frame has no frame before it to differ from.
+    motion: { activity: frames < 2 ? 0 : rounded(median(picture.activity.subarray(1)), 4), hits },
     tempo: plan.tempo,
     ...sounding,
     ...(plan.beats.length === 0 ? {} : { cutsOnBeats, hitsOnBeats: align(hits, beatFrames, frames) }),

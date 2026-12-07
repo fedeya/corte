@@ -17,7 +17,7 @@ import * as Rhythm from "../reading/rhythm.ts"
 import * as Chart from "../reading/rhythm-chart.ts"
 import { answer, near, picture, written } from "../terminal/answer.ts"
 import type * as Cards from "../terminal/cards/index.ts"
-import { answering, flagValue, Hinted } from "../terminal/report.ts"
+import { answering, flagValue, Hinted, quoted } from "../terminal/report.ts"
 import * as Monitor from "../terminal/monitor.ts"
 import { backend, namedScene, range, sourceArgs, stillPath } from "../flags.ts"
 import { prepare, rasterizer } from "../film.ts"
@@ -32,18 +32,26 @@ export class RenderMismatchError extends Schema.TaggedError<RenderMismatchError>
     render: Schema.String,
     film: Schema.String,
     rendered: Schema.Int,
+    /** The frames the film has where the command reads it: in the --scene or --range given, or all. */
     expected: Schema.Int,
     fps: Schema.Finite,
+    /** Whether a --scene or --range was given. */
+    part: Schema.Boolean,
     /** The render's own rate, when it isn't the film's. */
     renderedFps: Schema.optionalKey(Schema.Finite),
+    /** Whether the render is the whole film, read here with a --scene or --range. */
+    whole: Schema.optionalKey(Schema.Boolean),
   },
 ) {
   override get message(): string {
-    const what =
-      this.renderedFps === undefined
-        ? `${this.render} has ${this.rendered} frames, and ${this.film} has ${this.expected} at ${this.fps} fps there`
-        : `${this.render} runs at ${this.renderedFps} fps, and ${this.film} at ${this.fps}`
-    return `${what}: it was rendered from another version of the film, or another part of it. Render it again, with the same --scene or --range given here`
+    if (this.renderedFps !== undefined) {
+      return `${this.render} runs at ${this.renderedFps} fps, and ${this.film} at ${this.fps}: render it again`
+    }
+    if (this.whole === true) {
+      return `${this.render} is the whole of ${this.film}, ${this.rendered} frames, and the --scene or --range given covers ${this.expected}: read it without them`
+    }
+    const there = this.part ? " in the --scene or --range given" : ""
+    return `${this.render} has ${this.rendered} frames, and ${this.film} has ${this.expected} at ${this.fps} fps${there}: it was rendered from another version of the film, or ${this.part ? "another part of it" : "a part of it"}. Render it again${this.part ? " with the same --scene or --range" : ""}`
   }
 }
 
@@ -181,10 +189,28 @@ export const rhythm = Command.make(
       const media = yield* Media.probe(movie)
       const mismatch = (rendered: number, renderedFps: number | undefined) =>
         Effect.gen(function* () {
-          // The render to make: of the same film, with the same input, nest, scene and range.
-          const given = yield* Effect.forEach(["--input", "--nest", "--scene", "--range"], (flag) =>
-            Effect.map(flagValue(flag), (value) => (value === undefined ? [] : [flag, value])),
-          )
+          const given = (flags: ReadonlyArray<string>) =>
+            Effect.map(
+              Effect.forEach(flags, (flag) =>
+                Effect.map(flagValue(flag), (value) => (value === undefined ? [] : [flag, value])),
+              ),
+              (pairs) => pairs.flat(),
+            )
+          // A render of the whole film is read without the part; any other is made again, of the same
+          // film, with the same input, nest, scene and range, so a whole render isn't written over
+          // with a part.
+          const whole =
+            selected !== undefined && renderedFps === undefined && rendered === prepared.video.durationInFrames
+          const next = whole
+            ? ["corte", "rhythm", file, ...(yield* given(["--input", "--nest"])), shown]
+            : [
+                "corte",
+                "render",
+                file,
+                ...(yield* given(["--input", "--nest", "--scene", "--range"])),
+                "--output",
+                shown,
+              ]
           return yield* new Hinted({
             cause: new RenderMismatchError({
               render: shown,
@@ -192,9 +218,11 @@ export const rhythm = Command.make(
               rendered,
               expected: frames,
               fps,
+              part: selected !== undefined,
               ...(renderedFps === undefined ? {} : { renderedFps }),
+              ...(whole ? { whole } : {}),
             }),
-            next: ["corte", "render", file, ...given.flat(), "--output", shown].join(" "),
+            next: next.map(quoted).join(" "),
           })
         })
       // A GIF keeps time in hundredths of a second, so its rate isn't the film's to the frame; it
@@ -261,7 +289,9 @@ export const rhythm = Command.make(
         {
           file,
           render: shown,
-          ...(selected === undefined ? {} : { startFrame: start, durationInFrames: frames }),
+          // The film's frames the render covers: all of them, or a scene's or a range's.
+          startFrame: start,
+          durationInFrames: frames,
           width: media.width,
           height: media.height,
           ...report,

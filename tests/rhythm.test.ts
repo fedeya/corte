@@ -59,12 +59,16 @@ describe("the rhythm", () => {
     activity: new Float32Array(frames),
     dark: new Float32Array(frames),
     moved: new Float32Array(frames),
+    quarters: new Float32Array(frames * Rhythm.areas).fill(0.5),
   })
 
-  /** A gray picture with `luma` at each frame, changing as much as it steps. */
+  /** A gray picture with `luma` at each frame, every quarter as gray, changing as much as it steps. */
   const lit = (luma: ReadonlyArray<number>) => {
     const picture = still(luma.length)
     picture.luma.set(luma)
+    for (const [frame, level] of luma.entries()) {
+      picture.quarters.fill(level, frame * Rhythm.areas, (frame + 1) * Rhythm.areas)
+    }
     for (let frame = 1; frame < luma.length; frame++) {
       const step = Math.abs((luma[frame] ?? 0) - (luma[frame - 1] ?? 0))
       picture.change[frame] = step
@@ -72,21 +76,20 @@ describe("the rhythm", () => {
     }
     return picture
   }
-  const flashing = (luma: ReadonlyArray<number>) =>
+  const flashed = (picture: Rhythm.Picture) =>
     Rhythm.report(
       {
         fps: 30,
-        frames: luma.length,
-        shots: [{ name: "Strobe", startFrame: 0, frames: luma.length }],
+        frames: picture.luma.length,
+        shots: [{ name: "Strobe", startFrame: 0, frames: picture.luma.length }],
         blends: [],
         beats: [],
         tempo: [],
       },
-      lit(luma),
+      picture,
       undefined,
-    )
-      .flags.filter(({ kind }) => kind === "flashing")
-      .map(({ frame }) => frame)
+    ).flags.filter(({ code }) => code === "flashing")
+  const flashing = (luma: ReadonlyArray<number>) => flashed(lit(luma)).map(({ frame }) => frame)
 
   it("counts a pulse up and back down as one flash, and flags more than three in a second", () => {
     // Black and white every three frames for the first second: five flashes, from frame 3.
@@ -98,6 +101,23 @@ describe("the rhythm", () => {
     // A fourth makes it more than three.
     const four = Array.from({ length: 60 }, (_, frame) => ([3, 4, 11, 12, 19, 20, 27, 28].includes(frame) ? 1 : 0))
     expect(flashing(four)).toEqual([3])
+  })
+
+  it("flags flashing in a quarter of the picture whose whole holds its gray", () => {
+    // The left half and the right half swap black and white every three frames: the mean holds.
+    const picture = still(60)
+    for (let frame = 0; frame < 60; frame++) {
+      const left = frame < 30 ? Math.floor(frame / 3) % 2 : 0
+      for (let area = 0; area < Rhythm.areas; area++) {
+        // Quarters at three places across: the left one is all left half, the middle one half each.
+        const across = area % 3
+        picture.quarters[frame * Rhythm.areas + area] = across === 0 ? left : across === 2 ? 1 - left : 0.5
+      }
+    }
+    for (let frame = 1; frame < 30; frame++) picture.change[frame] = frame % 3 === 0 ? 1 : 0
+    const flags = flashed(picture)
+    expect(flags.map(({ frame }) => frame)).toEqual([3])
+    expect(flags[0]?.message).toContain("in a quarter of the picture")
   })
 
   it("counts a planned cut the picture doesn't show as soft, and one into a blend as meant", () => {
@@ -123,7 +143,52 @@ describe("the rhythm", () => {
       picture,
       undefined,
     )
-    expect(report.flags.map(({ kind, frame }) => [kind, frame])).toEqual([["softCut", 30]])
+    expect(report.flags.map(({ code, frame }) => [code, frame])).toEqual([["soft_cut", 30]])
+  })
+
+  it("counts only the shots a stretch shows whole in their lengths", () => {
+    // 20 frames from 50 of a film cut at 60: the end of a 60-frame shot and the start of a long one.
+    const fps = Moment.FrameRate.make(30)
+    const scenes: ReadonlyArray<Composition.SceneSpan> = [
+      { name: "A", startFrame: Composition.FrameIndex.make(0), durationInFrames: 60 },
+      { name: "B", startFrame: Composition.FrameIndex.make(60), durationInFrames: 120 },
+      { name: "C", startFrame: Composition.FrameIndex.make(180), durationInFrames: 2 },
+    ]
+    const plan = Rhythm.planFor({ fps, scenes, tempo: [], end: 0 }, { start: 50, frames: 20 })
+    expect(plan.shots).toEqual([
+      { name: "A", startFrame: 0, frames: 10, partial: true },
+      { name: "B", startFrame: 10, frames: 10, partial: true },
+    ])
+    const report = Rhythm.report(plan, still(20), undefined)
+    // No shot is whole, so the lengths are what it shows; none is flagged as a flash for being cut short.
+    expect(report.shots).toMatchObject({ count: 2, median: 0.33 })
+    expect(report.flags.filter(({ code }) => code === "flash_shot")).toEqual([])
+    // Over the whole film, only C is that short.
+    const whole = Rhythm.report(
+      Rhythm.planFor({ fps, scenes, tempo: [], end: 0 }, { start: 0, frames: 182 }),
+      still(182),
+      undefined,
+    )
+    expect(whole.flags.filter(({ code }) => code === "flash_shot").map(({ frame }) => frame)).toEqual([180])
+  })
+
+  it("keeps every number a number on a frame of silence", () => {
+    const silent = [new Float32Array(1600), new Float32Array(1600)]
+    const one = Rhythm.report(
+      { fps: 30, frames: 1, shots: [{ name: "A", startFrame: 0, frames: 1 }], blends: [], beats: [], tempo: [] },
+      still(1),
+      silent,
+    )
+    expect(JSON.stringify(one)).not.toMatch(/null|NaN|Infinity/)
+    expect(one.sound).toBeUndefined()
+    // A second of it: measured, as silence.
+    const second = Rhythm.report(
+      { fps: 30, frames: 30, shots: [{ name: "A", startFrame: 0, frames: 30 }], blends: [], beats: [], tempo: [] },
+      still(30),
+      [new Float32Array(48_000), new Float32Array(48_000)],
+    )
+    expect(second.sound).toMatchObject({ loudness: -70, truePeak: -100 })
+    expect(JSON.stringify(second)).not.toMatch(/null|NaN|Infinity/)
   })
 
   it("takes chance from the frames the lines lie near, bunched or spread", () => {
@@ -240,15 +305,20 @@ describe("corte rhythm", () => {
           sound: { loudness: expect.closeTo(-18.6, 0) },
           picture: { output: "rhythm.png", format: "png" },
           // The flags the film was made to raise, in order, and none for the flashes on the beat.
+          // The last kick ends at 1.75 s, frame 52.5: the drop is flagged where the sound stops, to
+          // the 100 ms loudness is read in, not where the window it stopped in ends.
           flags: [
-            { kind: "static", frame: 60 },
-            { kind: "silence", frame: 63 },
-            { kind: "drop", frame: 138 },
-            { kind: "black", frame: 180 },
-            { kind: "offBeat", frame: 198 },
-            { kind: "softCut", frame: 240 },
+            { code: "drop", frame: 54 },
+            { code: "static", frame: 60 },
+            { code: "silence", frame: 63 },
+            { code: "black", frame: 180 },
+            { code: "off_beat", frame: 198 },
+            { code: "soft_cut", frame: 240 },
           ],
+          startFrame: 0,
+          durationInFrames: 270,
         })
+        expect(JSON.stringify(read.answer)).not.toMatch(/null/)
         expect(yield* fs.exists(`${folder}/rhythm.png`)).toBe(true)
 
         // A render of another part of the film is refused, with the render to make.
@@ -262,7 +332,18 @@ describe("corte rhythm", () => {
           next: expect.stringMatching(/^corte render \S*fixtures\/rhythm\.ts --output part\.mp4$/),
         })
         const ranged = yield* corte(folder, ["rhythm", fixture, "part.mp4", "--range", "0:90"])
-        expect(ranged.answer).toMatchObject({ ok: true, frames: 90, cuts: [60] })
+        expect(ranged.answer).toMatchObject({ ok: true, frames: 90, cuts: [60], startFrame: 0, durationInFrames: 90 })
+        // The whole film read as a part is read whole, and not rendered over with the part.
+        const asPart = yield* corte(folder, ["rhythm", fixture, "film.mp4", "--range", "0:90"])
+        expect(asPart.answer).toMatchObject({
+          ok: false,
+          code: "render_mismatch_error",
+          next: expect.stringMatching(/^corte rhythm \S*fixtures\/rhythm\.ts film\.mp4$/),
+        })
+        // A name with a space is quoted, so the command runs as given.
+        yield* fs.copyFile(`${folder}/part.mp4`, `${folder}/a part.mp4`)
+        const spaced = yield* corte(folder, ["rhythm", fixture, "a part.mp4"])
+        expect(spaced.answer).toMatchObject({ next: expect.stringMatching(/ --output 'a part\.mp4'$/) })
 
         // The same frames played at 25 fps: as many, but not at the film's times, the sound's.
         const spawner = yield* ChildProcessSpawner.ChildProcessSpawner

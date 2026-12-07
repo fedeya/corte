@@ -3,7 +3,7 @@ import * as Stream from "effect/Stream"
 import * as ChildProcess from "effect/process/ChildProcess"
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner"
 import { MediaError } from "./media.ts"
-import type * as Rhythm from "./rhythm.ts"
+import * as Rhythm from "./rhythm.ts"
 
 // A render as `corte rhythm` reads it, through FFmpeg: every frame in gray at a small size, each
 // measured against the one before as it streams by, and the sound it carries, at the mix's rate.
@@ -73,7 +73,16 @@ export const picture = Effect.fn("Played.picture")(function* (
   let activity = new Float32Array(capacity)
   let dark = new Float32Array(capacity)
   let moved = new Float32Array(capacity)
+  let quarters = new Float32Array(capacity * Rhythm.areas)
   let motiongram = new Uint8Array(capacity * height)
+  // The picture in four by four cells: a quarter is two by two of them, at three places each way.
+  const cellOf = Uint8Array.from({ length: pixels }, (_, index) => {
+    const [row, column] = [Math.floor(index / width), index % width]
+    return Math.floor((row * 4) / height) * 4 + Math.floor((column * 4) / width)
+  })
+  const cellPixels = new Float64Array(16)
+  for (const cell of cellOf) cellPixels[cell] = (cellPixels[cell] ?? 0) + 1
+  const cellTotals = new Float64Array(16)
   const grow = () => {
     capacity *= 2
     const larger = (from: Float32Array) => {
@@ -86,6 +95,9 @@ export const picture = Effect.fn("Played.picture")(function* (
     activity = larger(activity)
     dark = larger(dark)
     moved = larger(moved)
+    const wider = new Float32Array(capacity * Rhythm.areas)
+    wider.set(quarters)
+    quarters = wider
     const gram = new Uint8Array(capacity * height)
     gram.set(motiongram)
     motiongram = gram
@@ -98,14 +110,27 @@ export const picture = Effect.fn("Played.picture")(function* (
     if (frames === capacity) grow()
     let total = 0
     let shadow = 0
+    cellTotals.fill(0)
     for (let index = 0; index < pixels; index++) {
       const level = gray[index] ?? 0
       total += level
+      const cell = cellOf[index] ?? 0
+      cellTotals[cell] = (cellTotals[cell] ?? 0) + level
       if (level < 25.5) shadow++
     }
     const average = total / pixels
     luma[frames] = average / 255
     dark[frames] = shadow / pixels
+    for (let area = 0; area < Rhythm.areas; area++) {
+      const [top, left] = [Math.floor(area / 3), area % 3]
+      let [sum, count] = [0, 0]
+      for (const cell of [0, 1, 4, 5]) {
+        const at = top * 4 + left + cell
+        sum += cellTotals[at] ?? 0
+        count += cellPixels[at] ?? 0
+      }
+      quarters[frames * Rhythm.areas + area] = count === 0 ? 0 : sum / count / 255
+    }
     if (before !== undefined) {
       let difference = 0
       let beforeTotal = 0
@@ -174,6 +199,7 @@ export const picture = Effect.fn("Played.picture")(function* (
       activity: activity.subarray(0, frames),
       dark: dark.subarray(0, frames),
       moved: moved.subarray(0, frames),
+      quarters: quarters.subarray(0, frames * Rhythm.areas),
     },
     motiongram: motiongram.subarray(0, frames * height),
     rows: height,
