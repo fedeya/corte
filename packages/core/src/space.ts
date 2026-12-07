@@ -1,3 +1,4 @@
+import earcut from "earcut"
 import * as Effect from "effect/Effect"
 import * as FileSystem from "effect/FileSystem"
 import * as Path from "effect/Path"
@@ -469,37 +470,19 @@ export const cylinder = ({
     ],
   })
 
-/** The triangles of a simple polygon, counterclockwise, by clipping its ears one at a time. */
+/**
+ * The triangles of a polygon, by earcut, as indices of its points. Which way round each goes is
+ * the builder's to settle, by the face's outward normal.
+ */
 const triangulate = (
   shape: ReadonlyArray<readonly [number, number]>,
 ): ReadonlyArray<readonly [number, number, number]> => {
-  const at = (index: number) => shape[index] ?? [0, 0]
-  const area = (a: number, b: number, c: number) => {
-    const [ax, ay] = at(a)
-    const [bx, by] = at(b)
-    const [cx, cy] = at(c)
-    return (bx - ax) * (cy - ay) - (by - ay) * (cx - ax)
-  }
-  const inside = (point: number, a: number, b: number, c: number) =>
-    area(a, b, point) >= 0 && area(b, c, point) >= 0 && area(c, a, point) >= 0
-  const remaining = shape.map((_, index) => index)
-  const result: Array<readonly [number, number, number]> = []
-  let guard = remaining.length * remaining.length
-  while (remaining.length > 3 && guard-- > 0) {
-    for (let index = 0; index < remaining.length; index++) {
-      const a = remaining[(index + remaining.length - 1) % remaining.length] ?? 0
-      const b = remaining[index] ?? 0
-      const c = remaining[(index + 1) % remaining.length] ?? 0
-      if (area(a, b, c) <= 0) continue
-      if (remaining.some((other) => other !== a && other !== b && other !== c && inside(other, a, b, c))) continue
-      result.push([a, b, c])
-      remaining.splice(index, 1)
-      break
-    }
-  }
-  const [a = 0, b = 0, c = 0] = remaining
-  if (remaining.length === 3) result.push([a, b, c])
-  return result
+  const corners = earcut(shape.flat())
+  return Array.from(
+    { length: corners.length / 3 },
+    (_, triangle) =>
+      [corners[triangle * 3] ?? 0, corners[triangle * 3 + 1] ?? 0, corners[triangle * 3 + 2] ?? 0] as const,
+  )
 }
 
 /**
@@ -808,8 +791,7 @@ const sweepAlong = (
     const [px, py] = profile[(index + sides - 1) % sides] ?? []
     return px === x && py === y ? [] : [index]
   })
-  // Counterclockwise, as triangulate takes a polygon.
-  const outline = [...corners].reverse()
+  const outline = corners
   // Only an end that's capped and has some width: a loop, an open end or a point needs none.
   const caps = [
     { ring: 0, outward: times(start, -1), mirrored: true },
