@@ -80,11 +80,10 @@ export const run = ({ texts, restore }) =>
     }
     const lay = () => {
       // Moving a clip in the page drops its focus: give it back.
-      const focused = document.activeElement
+      const focused = Object.values(clips).find((clip) => clip === document.activeElement)
       for (const key of order) track.append(clips[key])
       track.append(head)
-      if (focused instanceof HTMLElement && focused.isConnected && track.contains(focused))
-        focused.focus({ preventScroll: true })
+      focused?.focus({ preventScroll: true })
     }
     lay()
 
