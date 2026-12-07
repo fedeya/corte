@@ -24,7 +24,6 @@ corte runs on macOS, on Linux with glibc 2.30 or later and on Windows, on x64 an
 Save this as `Title.ts`:
 
 ```ts
-import { Effect } from "effect"
 import { Animation, Composition, Film, Video } from "corte"
 
 const Title = Video.view({
@@ -46,7 +45,7 @@ const Title = Video.view({
 export default Composition.entry(
   Film.composition({
     video: { width: 1280, height: 720, fps: 30 },
-    timeline: () => Film.shot(Title, Effect.void, { length: "3 seconds" }),
+    timeline: () => Film.shot(Title, { length: "3 seconds" }),
   }),
 )
 ```
@@ -54,7 +53,7 @@ export default Composition.entry(
 Three pieces:
 
 - `Video.view` defines a view. It reads the current frame from `Video.Time` and returns what to draw: a group that fills the frame, paints it, and puts each of its children in its middle.
-- `Film.composition` makes a film from a timeline. This one has a single shot, three seconds of `Title`.
+- `Film.composition` makes a film from a timeline. This one has a single shot, three seconds of `Title`. If something later needs to happen during the shot, add its program before the options.
 - `Composition.entry` marks the module's default export as the film the `corte` command runs. It also checks, at compile time, that the film doesn't need a service nobody provides.
 
 The film declares no `assets`, the fonts, images, videos and sounds it uses, so its text is set in Inter, which corte downloads once into its cache. corte never reads system fonts, so a render looks the same on every machine.

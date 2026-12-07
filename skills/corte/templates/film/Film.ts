@@ -2,7 +2,7 @@ import { Captions, Composition, Film, Sound, Tempo } from "corte"
 import { Effect } from "effect"
 import { color, font } from "./look.ts"
 import { score } from "./score.ts"
-import { button, cast, hook, landing, turn } from "./script.ts"
+import { button, cast, hook, turn } from "./script.ts"
 import { Button, Hook, Landing, Turn } from "./shots.ts"
 import { bpmAt, fps, frames, height, type ShotName, shots, width } from "./timeline.ts"
 
@@ -42,7 +42,8 @@ const timeline = () =>
     yield* Film.shot(Hook, hook, yield* forBars("Hook"))
     yield* Film.shot(Turn, turn, yield* forBars("Turn"))
     yield* Film.shot(Button, button, yield* forBars("Button"))
-    yield* Film.shot(Landing, landing, { ...(yield* forBars("Landing")), enter: { kind: "slide", over: frames(12) } })
+    // Only the picture: it calls back to the hook without a line or a sound cue.
+    yield* Film.shot(Landing, { ...(yield* forBars("Landing")), enter: { kind: "slide", over: frames(12) } })
   })
 
 export default Film.composition({
