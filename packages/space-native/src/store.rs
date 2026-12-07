@@ -226,7 +226,7 @@ impl Stage {
         }
         let view = upload_texture(&gpu.device, &gpu.queue, width, height, rgba, if color { Holds::Color } else { Holds::Data });
         let sampler = if pixelated { &gpu.pixelated_sampler } else { &gpu.smooth_sampler };
-        let group = material(&gpu.device, &gpu.material_layout, &view, sampler);
+        let group = material(&gpu.device, &gpu.layouts.material, &view, sampler);
         let mut materials = self.materials.write().map_err(|_| failure("the textures are unusable after a panic"))?;
         materials.push(group);
         Ok(materials.len() as u32 - 1)
@@ -250,7 +250,7 @@ impl Stage {
             width: drawn[0].width as u32,
             levels: drawn.len() as u32,
             reflected: prepared.reflected.len() as u32,
-            resources: SkyResources::new(&gpu.device, &gpu.queue, &gpu.sky_layout, &gpu.sky_sampler, &prepared.reflected, &drawn, &prepared.harmonics),
+            resources: SkyResources::new(&gpu.device, &gpu.queue, &gpu.layouts.sky,&gpu.sky_sampler, &prepared.reflected, &drawn, &prepared.harmonics),
         };
         let mut skies = self.skies.write().map_err(|_| failure("the skies are unusable after a panic"))?;
         skies.push(staged);

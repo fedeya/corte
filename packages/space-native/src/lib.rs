@@ -9,12 +9,14 @@
 //!
 //! The modules, by job:
 //! - `api`: what JavaScript calls, and nothing else;
-//! - `gpu`: the device, its layouts, samplers and pipelines, made once a process;
+//! - `gpu`: the device, the layouts the passes share, the samplers and the passes, made once a
+//!   process;
 //! - `store`: the meshes, textures and skies a stage holds;
 //! - `world`: a frame's settings, as its JSON decodes;
 //! - `layout`: the data the GPU reads, a vertex, an instance and the frame's uniform;
 //! - `targets`: what a frame draws into, kept for the next frame of its size;
-//! - `frame`: a frame's passes, one file each;
+//! - `frame`: a frame's passes, each a folder with its shaders, that makes its pipelines and runs
+//!   them, and the order they run in;
 //! - `sky`, `text`, `tangents` and `shader`: skies from pictures, solid text, tangents made as
 //!   MikkTSpace makes them, and `Pixels.shader`.
 

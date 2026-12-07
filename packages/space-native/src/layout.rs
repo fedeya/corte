@@ -296,7 +296,7 @@ mod tests {
     use wgpu::naga;
 
     use super::*;
-    use crate::gpu::scene_source;
+    use crate::frame::scene_source;
 
     fn scene() -> naga::Module {
         naga::front::wgsl::parse_str(&scene_source()).unwrap_or_else(|error| panic!("{}", error.emit_to_string(&scene_source())))
