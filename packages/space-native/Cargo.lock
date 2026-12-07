@@ -138,6 +138,7 @@ version = "0.1.0"
 dependencies = [
  "bevy_mikktspace",
  "bytemuck",
+ "half",
  "lyon_tessellation",
  "napi",
  "napi-build",

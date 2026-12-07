@@ -244,8 +244,8 @@ It's carried from point to point by parallel transport, the least turn that keep
 | `light` | The sun: its `direction`, `color`, `ambient` share, the `sky` and `ground` colors that tint ambient light, and `shadow` |
 | `things` | Each a `mesh` with `position`, `rotation` (degrees, see Turning and aiming), `scale`, `color`, and optionally a `target` to face with its `up`, `texture`, `normalMap`, `material`, `animation`, `shadow`. A thing with `things` instead of a `mesh` is a group |
 | `lights` | Lamps besides the sun: `point` and `spot` lights |
-| `sky` | A sky drawn behind everything, which also lights the world and shows in reflections |
-| `background` | The color behind everything; clear without it |
+| `sky` | What's all round, by its `kind`: `"gradient"`, drawn, or `"panorama"`, a picture of a place (see A sky from a panorama). It lights the world from everywhere, shows in reflections, and is drawn behind everything unless `shown: false` |
+| `background` | The color behind everything where no sky is drawn; clear without it |
 | `fog` | Things fade into a `color` between `near` and `far`, optionally lying low with a `height` |
 | `occlusion` | Darker corners and creases, within a `radius` |
 | `bloom` | What's brighter than a `threshold` glows |
@@ -376,7 +376,7 @@ export const dusk: Pick<Space.World, "lights" | "sky" | "fog" | "bloom" | "rays"
     { kind: "point", position: [2.6, 0.8, 1.2], color: "#FF4FA8", intensity: 2.5, range: 4 },
     { kind: "spot", position: [-3, 4, 2], target: [-1.6, 0, 0], color: "#9FE8FF", intensity: 3, range: 9, angle: 35, shadow: true },
   ],
-  sky: { zenith: "#3E6FD6", horizon: "#F7C99B", ground: "#5A4E58", sun: { size: 2.5, glow: 1.5 } },
+  sky: { kind: "gradient", zenith: "#3E6FD6", horizon: "#F7C99B", ground: "#5A4E58", sun: { size: 2.5, glow: 1.5 } },
   fog: { color: "#F2CDA8", near: 6, far: 40, height: { base: 0.2, falloff: 1.2 } },
   bloom: { strength: 0.9, threshold: 1, radius: 30 },
   rays: { strength: 0.5 },
@@ -384,6 +384,50 @@ export const dusk: Pick<Space.World, "lights" | "sky" | "fog" | "bloom" | "rays"
 ```
 
 The sun sits in the sky where the `light` comes from.
+
+### A sky from a panorama
+
+A product shot gets most of its look from the room round it: the softboxes that line a chrome edge, the window that falls soft across a matte bottle. A sky can be a picture of such a place, a panorama of all round, and light the world as the place was. Give the source its `panoramas`, by name: an HDR or an EXR file read with `Space.image`, as HDRI sites such as [Poly Haven](https://polyhaven.com/hdris) give them, or a `Space.Panorama` made in code. A world's sky of `kind: "panorama"` names one:
+
+```ts
+import { Space, Video } from "corte-video"
+
+const Showroom = Space.source("Showroom", {
+  meshes: { bottle: Space.file(new URL("./bottle.glb", import.meta.url), { size: 2 }) },
+  panoramas: { studio: Space.image(new URL("./studio_small_09_2k.hdr", import.meta.url)) },
+})
+
+export const Product = Video.view({
+  name: "Product",
+  reads: { time: Video.Time },
+  view: (h) => {
+    // The studio turns round the bottle, eight degrees a second at any frame rate.
+    const seconds = h.reads.time.frame / h.reads.time.fps
+    return h.pixels
+      .source(
+        Showroom.with({
+          camera: { position: [0, 1, 5], target: [0, 1, 0], projection: { kind: "perspective", fov: 30 } },
+          sky: { kind: "panorama", panorama: "studio", rotation: [0, seconds * 8, 0], blur: 0.6 },
+          things: [{ mesh: "bottle", color: "#FFFFFF" }],
+          tone: "neutral",
+        }),
+      )
+      .geometry({ width: "fill", height: "fill" })
+  },
+})
+```
+
+| Field | Says |
+|---|---|
+| `panorama` | Which of the source's `panoramas`: another name doesn't compile |
+| `strength` | How bright it is, its light and where it's drawn alike: 1 by default, as the picture holds it, 2 twice as bright |
+| `rotation` | Turns it round, in degrees, as a thing's `rotation` does: `[0, 90, 0]` brings what was to the right of a camera on +z in front of it |
+| `blur` | From 0 to 1, how blurred it's drawn behind the world, as a lens focused near would; its light stays as it was |
+| `shown` | Drawn where nothing covers, on by default. `false` lights the world with it and leaves the `background`, or nothing, to lay the world over a picture of your own |
+
+The panorama's middle is what a camera on +z looking at the origin sees past it. It lights at its own `strength`, so a world with a panorama sky refuses a light's `ambient`, `sky` and `ground`, and it has no sun unless it has a `light`: give it one, pointing at the panorama's sun or brightest lamp, for shadows, and turn the light with it when you turn the panorama. A matte surface takes the panorama's light from the whole half of it that it faces; a smooth one reflects it sharp, and a rough one as blurred as its roughness. A panorama's light is worked out when its source gets ready, so it can't change as the film plays: to change the place, show another of the source's panoramas. A PNG or a JPEG works too, but holds nothing brighter than white, so a sun or a lamp in it lights no more than a white wall: for light, use an HDR or an EXR. A panorama that isn't twice as wide as it's high fails its source as it gets ready, and so does an HDR or an EXR given as a texture.
+
+A world built apart from the source's `with` names its panoramas in its type, as its meshes: `Space.World<Space.MeshName<typeof Showroom>, Space.PanoramaName<typeof Showroom>>`. A plain `Space.World` has none, and fits every source.
 
 ### Light and color
 
@@ -575,7 +619,7 @@ export const Walk = Video.view({
 })
 ```
 
-Base color textures and normal maps come with the model, and its tangents when the file has them; without them, Space makes them as MikkTSpace does, as Blender bakes its maps. A normal map or a metal and roughness texture laid by a second set of texture coordinates (`texCoord` above 0) isn't read. Morph targets and compressed meshes aren't supported. A file that can't be read fails with a `SpaceError` that says what's wrong.
+Base color textures and normal maps come with the model, and its tangents when the file has them; without them, Space makes them as MikkTSpace does, as Blender bakes its maps. A normal map or a metal and roughness texture laid by a second set of texture coordinates (`texCoord` above 0) isn't read. Meshes compressed with Draco or meshopt are read, and textures in PNG, JPEG or WebP, in the file or beside it; KTX2 textures and morph targets aren't. A file that can't be read fails with a `SpaceError` that says what's wrong.
 
 ## Following a 3D point
 

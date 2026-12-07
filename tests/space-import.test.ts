@@ -417,6 +417,8 @@ const surfaced = (options: { readonly rustTwice?: boolean; readonly texCoord?: n
   })
   const document = {
     asset: { version: "2.0" },
+    // glTF reads an extension only where the file lists it as used.
+    extensionsUsed: ["KHR_materials_clearcoat", "KHR_materials_unlit"],
     meshes: [
       {
         primitives: [
@@ -591,7 +593,7 @@ it.effect.skipIf(!spaceBuild)(
           yield* drawer.fill(canvas, {
             camera: { position: [0, 1, 6], target: [0, 0.5, 0], projection: { kind: "perspective", fov: 40 } },
             light: { direction: [-1, 1, 1], ambient: 0.2 },
-            sky: { zenith: "#3060FF", horizon: "#FFFFFF", ground: "#202020" },
+            sky: { kind: "gradient", zenith: "#3060FF", horizon: "#FFFFFF", ground: "#202020" },
             things,
           })
           return canvas
@@ -708,7 +710,7 @@ it.effect.skipIf(!spaceBuild)(
           yield* drawer.fill(canvas, {
             camera: { position: [0, 0, 6], projection: { kind: "orthographic", height: 4 } },
             light: { direction: [0, 0.3, 1], ambient: 0.3 },
-            sky: { zenith: "#3060FF", horizon: "#FFFFFF", ground: "#202020" },
+            sky: { kind: "gradient", zenith: "#3060FF", horizon: "#FFFFFF", ground: "#202020" },
             things: [thing],
           })
           return (x: number) => [...canvas.rgba.subarray((20 * 80 + x) * 4, (20 * 80 + x) * 4 + 3)]

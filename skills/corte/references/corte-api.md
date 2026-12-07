@@ -703,7 +703,7 @@ h.pixels
   `Space.World<Space.MeshName<typeof Stage>>`, or by only the names it uses,
   `Space.Thing<"cow">`, which fits every source with a `cow`. A plain `Space.World`, or a helper
   left to infer `mesh: string`, names any mesh, which `Stage.with` refuses. A helper for any 3D
-  source is generic: `<N extends string>(source: Pixels.Source<Space.World<N> | Space.Exposures<N>, Pixels.Gpu>)`.
+  source is generic: `<N extends string, P extends string>(source: Pixels.Source<Space.World<N, P> | Space.Exposures<N, P>, Pixels.Gpu>)`.
   Meshes made in a loop go in a record typed by its keys, `Record<"c" | "o", Space.Mesh>`: one
   typed `Record<string, Space.Mesh>` loses its names when it's spread into `meshes`, and no
   thing can name them. Textures, normal maps and animation clips stay strings, checked when a frame draws.
@@ -713,6 +713,19 @@ h.pixels
   (each `{ mesh, position, rotation, scale, color, texture, normalMap, material, materials, animation: { clip, time }, shadow }`,
   or a group with `things`), `lights` (`point`, `spot`), `sky`, `background`, `antialias`, `fog`,
   `occlusion`, `bloom`, `outline`, `rays`, `tone`, `exposure`.
+- A sky says its `kind`: `{ kind: "gradient", zenith, horizon, ground, sun }`, or
+  `{ kind: "panorama", panorama }`, one of the source's `panoramas` by name (another doesn't
+  compile): an equirectangular HDR or EXR read with `Space.image` (Poly Haven's HDRIs), or a
+  `Space.Panorama` of linear light made in code, twice as wide as it's high. A panorama lights
+  things from everywhere at its own `strength` (which brightens it where it's drawn too), so a
+  light's `ambient`, `sky` and `ground` are refused under it; it shows sharp in chrome and soft in
+  rough things, turns with `rotation` (turn by seconds, `frame / fps`, not by frames), is drawn
+  `blur`red behind the world, and without a `light` there's no sun: add one toward the panorama's
+  sun for shadows, and turn it with the panorama. A panorama can't change while the film plays;
+  show another one. `shown: false` keeps its light and draws the `background` (or nothing)
+  instead; a shown sky with a `background` is an error that says so. A world typed apart from
+  `with` names them: `Space.World<Space.MeshName<typeof S>, Space.PanoramaName<typeof S>>`.
+  For a product shot, a studio HDRI and `tone: "neutral"` do more than any number of lamps.
 - Color: Space lights in linear light, as Blender and three.js do. Every color and texture is
   sRGB, decoded, lit, and encoded back, so `background` and `unlit` things show exactly as named.
   Half the light shows as `#BCBCBC`, not `#808080`, so `ambient` (0.07 by default, `#4B4B4B` on

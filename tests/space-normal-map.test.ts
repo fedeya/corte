@@ -80,6 +80,8 @@ const relieved = (
         ],
       },
     ],
+    // glTF reads an extension only where the file lists it as used.
+    ...(options.unlit === true ? { extensionsUsed: ["KHR_materials_unlit"] } : {}),
     materials: [
       {
         name: "Hull",

@@ -162,8 +162,8 @@ Gotchas:
   `references/tools.md`). Set one with `.style({ font: Bold })`; the first declared is the
   default, and a film that declares none is set in Google's Inter. corte never reads system
   fonts. Text `y` is the baseline, not the top.
-- Models come in as OBJ, glTF or GLB, with base-color textures embedded as PNG or JPEG; Draco,
-  KTX2, WebP textures and morph targets don't load. Sound files are anything FFmpeg reads,
+- Models come in as OBJ, glTF or GLB, Draco or meshopt compressed or not, with base-color
+  textures in PNG, JPEG or WebP; KTX2 textures and morph targets don't load. Sound files are anything FFmpeg reads,
   declared in `assets.sounds` with `Assets.sound`.
 - A sound isn't cut at its shot's end: a whoosh across a cut, a J or L cut, a tail that rings into
   the next shot only need the moment they start (`Sound.play(whoosh, { sync: "peak" })` at the
