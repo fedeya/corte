@@ -9,20 +9,28 @@
 # out/agent-pilot/cache.
 set -euo pipefail
 
-arm=${1:?arm: corte, remotion or revideo}
-brief=${2:?brief: dialogue, beat or footage}
+arm=${1:?arm: corte, fframes, hyperframes, remotion, revideo or general}
+brief=${2:?brief: dialogue, beat, footage or captions}
 run=${3:?the directory of the run}
+case "$arm" in
+  corte | fframes | hyperframes | remotion | revideo | general) ;;
+  *) echo "Unknown arm: $arm" >&2; exit 1 ;;
+esac
 root=$(pwd)
 here="$root/benchmarks/agents"
 cache="$root/out/agent-pilot/cache"
 mkdir -p "$cache"
 [ -e "$run" ] && { echo "$run already exists: give each run a new directory" >&2; exit 1; }
-mkdir -p "$run/out" "$run/.bench"
+mkdir -p "$(dirname "$run")"
+mkdir "$run"
 run=$(cd "$run" && pwd)
 
 # The official docs each arm gets, at a pinned commit.
 remotion_skills=10b5cd071dbddba63e0cf14f651a0dea529eae53
 revideo_repo=b5de67a009a55aa2768a1e178b0446b2479a0b4e
+fframes_version=1.4.2
+fframes_repo=b33f46b0e7b656a9bf2a143e4a86ebf36f6a7306
+hyperframes_repo=d0472870e7be9813b95e80baaecff6f37f725693
 fetch() { # owner/repo sha → cache/repo-sha
   local target="$cache/${1#*/}-$2"
   if [ ! -d "$target" ]; then
@@ -32,14 +40,24 @@ fetch() { # owner/repo sha → cache/repo-sha
   echo "$target"
 }
 
-bun "$here/fixtures.ts" "$brief" initial "$run/assets" >/dev/null
-cp "$here/briefs/$brief.md" "$run/BRIEF.md"
+# These repositories contain example footage. Download just the authoring docs.
+fetch_docs() {
+  local upstream=$1 file destination
+  shift
+  for file in "$@"; do
+    destination="$run/docs/$file"
+    mkdir -p "$(dirname "$destination")"
+    curl -fsSL "$upstream/$file" -o "$destination"
+  done
+}
 
 render() { # the command ./render runs, after logging it
   cat > "$run/render" <<EOF
 #!/usr/bin/env bash
 # Renders the film with $arm. Each call is logged for the benchmark.
-echo "\$(date +%s) \$*" >> "$run/.bench/renders.log"
+cd "\$(dirname "\$0")" || exit 1
+mkdir -p .bench || exit 1
+echo "\$(date +%s) \$*" >> .bench/renders.log || exit 1
 $1
 EOF
   chmod +x "$run/render"
@@ -77,6 +95,45 @@ EOF
     usage='./render <file> --output out/film.mp4   (runs corte render)'
     tools='The corte command (bun node_modules/.bin/corte --help) also checks, inspects, lists the timeline of and listens to a film.'
     site='none: docs/ holds its guides, and node_modules/corte its typed, documented API'
+    ;;
+  fframes)
+    scaffold="$cache/cargo-fframes-$fframes_version"
+    if [ ! -x "$scaffold/bin/cargo-fframes" ]; then
+      cargo install --locked --version "$fframes_version" --root "$scaffold" cargo-fframes >&2
+    fi
+    options=(--dir "$run" --format landscape --fps 30 --yes)
+    if [ -n "${FFRAMES_BACKEND:-}" ]; then
+      options+=(--backend "$FFRAMES_BACKEND")
+    fi
+    PATH="$scaffold/bin:$PATH" cargo fframes new film "${options[@]}" >&2
+    (cd "$run" && cargo build --release >&2)
+    fetch_docs "https://raw.githubusercontent.com/dmtrKovalenko/fframes/$fframes_repo" \
+      skills/fframes-video/SKILL.md \
+      skills/fframes-video/references/{api,audio,captions,design,3d}.md
+    render 'exec cargo run --locked --release -- render "$@"'
+    usage='./render -o out/film.mp4   (builds the film if needed, then runs its render command)'
+    tools='Use cargo run --locked --release -- <command> for the other commands in docs/skills/fframes-video/SKILL.md. The generated film is a scaffold; edit its source to match the brief. Put supplied media into the film using paths within this project.'
+    site='https://docs.rs/fframes/1.4.2/fframes/'
+    ;;
+  hyperframes)
+    cat > "$run/package.json" <<'EOF'
+{ "name": "film", "private": true, "type": "module",
+  "dependencies": { "hyperframes": "0.10.15" } }
+EOF
+    (
+      cd "$run"
+      export HYPERFRAMES_NO_TELEMETRY=1 HYPERFRAMES_NO_UPDATE_CHECK=1
+      npm install --no-audit --no-fund >&2
+      node_modules/.bin/hyperframes browser ensure >&2
+    )
+    fetch_docs "https://raw.githubusercontent.com/heygen-com/hyperframes/$hyperframes_repo" \
+      docs/concepts/compositions.mdx docs/packages/cli.mdx \
+      skills/hyperframes/SKILL.md skills/hyperframes/references/{captions,motion,runtimes,sound}.md \
+      skills/hyperframes-cli/SKILL.md skills/hyperframes-cli/references/{lint-validate-inspect,preview-render}.md
+    render 'HYPERFRAMES_NO_TELEMETRY=1 HYPERFRAMES_NO_UPDATE_CHECK=1 exec node_modules/.bin/hyperframes render "$@"'
+    usage='./render --output out/film.mp4   (runs the installed HyperFrames CLI from this project)'
+    tools='Create the composition in index.html. For preview and checks use node_modules/.bin/hyperframes and the guides in docs/.'
+    site='https://hyperframes.heygen.com'
     ;;
   remotion)
     cat > "$run/package.json" <<'EOF'
@@ -134,18 +191,39 @@ EOF
     tools='Revideo'"'"'s packages are in node_modules/@revideo.'
     site='https://docs.re.video'
     ;;
-  *) echo "Unknown arm $arm: corte, remotion or revideo" >&2; exit 1 ;;
+  general)
+    mkdir -p "$run/docs"
+    cat > "$run/docs/tools.md" <<'EOF'
+# General-purpose tools
+
+Use the available shell, runtimes, browser primitives such as Canvas or SVG, and FFmpeg/ffprobe.
+You can write scripts or helpers from scratch. Do not use a video composition framework, prebuilt
+timeline library, or video-authoring skill. Keep the source and its assets in this project.
+EOF
+    render 'exec bash "$@"'
+    usage='./render film.sh   (runs the Bash entry point you author, which writes out/film.mp4)'
+    tools='The constraints for this arm are in docs/tools.md.'
+    site='none: use the available local general-purpose tools'
+    ;;
 esac
+
+mkdir "$run/out" "$run/.bench"
+if [ "$brief" = captions ]; then
+  python3 "$here/caption_mix.py" assets initial "$run/assets"
+else
+  bun "$here/fixtures.ts" "$brief" initial "$run/assets" >/dev/null
+fi
+cp "$here/briefs/$brief.md" "$run/BRIEF.md"
 
 cat > "$run/README.md" <<EOF
 # The project
 
 - BRIEF.md: what to make. assets/: the files it supplies.
-- docs/: the official documentation of the tool you make it with.
+- docs/: the documentation for this arm.
 - Render with: $usage
 - $tools ffmpeg and ffprobe are installed.
 - The tool's official website: $site
 EOF
-printf 'node_modules/\nout/\n.bench/\n' > "$run/.gitignore"
+printf '\nnode_modules/\nout/\n.bench/\n!/assets/*.wav\n!/assets/*.mp4\n' >> "$run/.gitignore"
 (cd "$run" && git init -q && git add -A && git -c user.name=pilot -c user.email=pilot@localhost commit -qm "start")
 echo "$run"

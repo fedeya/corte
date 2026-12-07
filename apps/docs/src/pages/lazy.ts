@@ -24,6 +24,19 @@ export const agentsPage = Component.lazy("AgentsPage", () =>
   ),
 )
 
+export const comparisonPage = Component.lazy("ComparisonPage", () =>
+  import("./ComparisonPage.ts").then((page) => page.ComparisonPage),
+)
+export const comparisonRenderPage = Component.lazy("ComparisonRenderPage", () =>
+  import("./ComparisonPage.ts").then((page) => page.ComparisonRenderPage),
+)
+export const comparisonAgentsPage = Component.lazy("ComparisonAgentsPage", () =>
+  import("./ComparisonPage.ts").then((page) => page.ComparisonAgentsPage),
+)
+export const comparisonMethodPage = Component.lazy("ComparisonMethodPage", () =>
+  import("./ComparisonPage.ts").then((page) => page.ComparisonMethodPage),
+)
+
 /** A guide's page, by its slug. */
 export const guidePages = new Map(
   guides.map((guide) => [
@@ -54,6 +67,10 @@ export const pageOf = (route: SiteRoute) =>
     Home: () => undefined,
     Features: () => featuresPage,
     Agents: () => agentsPage,
+    Comparison: () => comparisonPage,
+    ComparisonRender: () => comparisonRenderPage,
+    ComparisonAgents: () => comparisonAgentsPage,
+    ComparisonMethod: () => comparisonMethodPage,
     Guide: ({ params }) => guidePages.get(params.slug),
     Reference: ({ params }) => referencePages.get(params.module),
     NotFound: () => undefined,

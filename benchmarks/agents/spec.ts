@@ -7,7 +7,7 @@ import { Schema } from "effect"
 export const Brief = Schema.Literals(["dialogue", "beat", "footage"])
 export type Brief = typeof Brief.Type
 
-export const Version = Schema.Literals(["initial", "revision"])
+export const Version = Schema.Literals(["initial", "revision", "retake"])
 export type Version = typeof Version.Type
 
 export const video = { width: 640, height: 360, fps: 30 } as const
@@ -129,7 +129,11 @@ const click = (bpm: number): Fixture => {
 /** The sounds a brief supplies at a version: a revision swaps some of them for new takes. */
 export const fixtures = (brief: Brief, version: Version): ReadonlyArray<Fixture> =>
   brief === "dialogue"
-    ? [tone("a.wav", 440, 2.0), tone("b.wav", 660, version === "initial" ? 1.2 : 1.8), tone("c.wav", 990, 2.5)]
+    ? [
+        tone("a.wav", 440, 2.0),
+        tone("b.wav", 660, version === "initial" ? 1.2 : version === "revision" ? 1.8 : 2.4),
+        tone("c.wav", 990, 2.5),
+      ]
     : brief === "beat"
       ? [click(version === "initial" ? 120 : 100), tone("hit.wav", 3000, 0.1)]
       : []
