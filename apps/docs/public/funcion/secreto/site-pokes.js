@@ -4,14 +4,15 @@
 // hero  Clac on the home's stage, tapped three times: he flinches more each time, then his dark face
 //       flashes over him, the house lights dip, a tiny Clac jumps out of the picture, and the page
 //       follows it down, under the site, to the terminal (doors.terminal). A door: every time.
-// moth  the moth in the cartoon's projector beam (site-moth.js): the film burns, and Clac cuts the
-//       whole site (the finale, finale.js). A door.
+// moth  the moth wandering the cartoon (site-moth.js): the film burns, and Clac cuts the whole site
+//       (the finale, finale.js). A door.
 // seal  the footer's seal, tapped three times: it knocks, then the page cuts to its title, and the
 //       title's last word is crossed out and lettered over: "cut".
 //
-// All four, and the cut runs too.
+// Every one works every time, found before or not, the site cut or not: a poke done again brings
+// its effect back for that visit (state.js `wake`). All four found, and the cut runs too.
 
-import { doors, find, hasFound, POKES, read } from "./state.js"
+import { doors, find, hasFound, POKES, read, wake } from "./state.js"
 import { live, sitting } from "./site-infect.js"
 import { screenLayer } from "./site-pin.js"
 import * as Sound from "./site-sound.js"
@@ -186,11 +187,10 @@ export const resume = () => {
 
 // ——— the logo, the seal ———
 
-const startMarks = (level) => {
+const startMarks = () => {
   document.addEventListener(
     "click",
     (event) => {
-      if (level() >= 5) return
       const logo = logoImage()
       const seal = sealImage()
       if (logo && event.target.closest?.('header a[href="/"]') && inside(event, logo.getBoundingClientRect(), 10)) {
@@ -201,7 +201,10 @@ const startMarks = (level) => {
         wobble([logo, ...eyesOver("logo")], Math.min(count, 3))
         Sound.squeak(Math.min(count, 3))
         if (count === 1 && !done) setTimeout(() => blink(logo, "logo"), 420)
-        if (count >= 3 && !done) {
+        // Every third knock, found before or not, the site cut or not: the eyes open again.
+        if (count >= 3) {
+          counts.delete("logo")
+          wake("logo")
           live.eyes = true
           setTimeout(() => {
             Sound.whistleUp()
@@ -218,7 +221,12 @@ const startMarks = (level) => {
         wobble([seal, ...eyesOver("seal")], Math.min(count, 3), { spin: count >= 3 })
         Sound.knock(Math.min(count, 3))
         if (count === 1 && !done) setTimeout(() => blink(seal, "seal"), 380)
-        if (count >= 3 && !done) setTimeout(() => void cutToTitle(), 450)
+        // Every third knock, as the logo's: the title gets cut again.
+        if (count >= 3) {
+          counts.delete("seal")
+          wake("seal")
+          setTimeout(() => void cutToTitle(), 450)
+        }
       }
     },
     true,
@@ -434,8 +442,8 @@ const startHero = () => {
   )
 }
 
-export const startPokes = (level) => {
-  startMarks(level)
+export const startPokes = () => {
+  startMarks()
   startHero()
   resume()
 }

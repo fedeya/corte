@@ -8,7 +8,7 @@
 // burns the film, and Clac cuts the whole site: `?corte=cut` runs the finale (finale.js, its own
 // file). All four found, and the cut runs too.
 
-import { doors, find, hasFound, POKES, read, visit } from "./state.js"
+import { doors, find, hasFound, POKES, read, visit, woken } from "./state.js"
 import { greet, mindTheTab } from "./site-console.js"
 import { live, startInfection } from "./site-infect.js"
 import { frameShown, startMoth, watchStills } from "./site-moth.js"
@@ -60,10 +60,13 @@ if (reel.stills) watchStills(reel.stills)
 
 const level = () => read().level
 
-/** An effect is on once its own poke is found, or once the level reaches it: they stack. */
+/**
+ * An effect is on once its own poke is found, or once the level reaches it: they stack. Once the
+ * site is cut they're gone, until the poke is done again: then it's back for that visit.
+ */
 const effect = (poke, from) => () => {
   const state = read()
-  return state.level < 5 && (hasFound(poke, state) || state.level >= from)
+  return woken(poke) || (state.level < 5 && (hasFound(poke, state) || state.level >= from))
 }
 
 /** Where the eyes glance, now and then: at the next poke still to find. */
@@ -135,7 +138,7 @@ const start = () => {
     glanceAt,
     sealHint: () => hasFound("hero") && !hasFound("seal") && level() < 5,
   })
-  startPokes(level)
+  startPokes()
   startClock()
   finale()
   window.addEventListener("secreto:route", finale)

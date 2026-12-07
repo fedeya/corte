@@ -52,6 +52,26 @@ export const find = (poke) => {
 /** Whether `poke` has been found. */
 export const hasFound = (poke, state = read()) => Array.isArray(state.found) && state.found.includes(poke)
 
+const WOKEN = "corte-secreto-woken"
+const wokenNow = () => {
+  try {
+    const list = JSON.parse(sessionStorage.getItem(WOKEN) ?? "[]")
+    return Array.isArray(list) ? list : []
+  } catch {
+    // Unreadable: nothing woken.
+    return []
+  }
+}
+/** Marks a poke done again in this visit: its effect comes back, even once the site was cut. */
+export const wake = (poke) => {
+  const list = wokenNow()
+  if (!list.includes(poke)) sessionStorage.setItem(WOKEN, JSON.stringify([...list, poke]))
+  // The stored state may not change, but what's on the page does: tell it.
+  window.dispatchEvent(new CustomEvent("corte-secreto", { detail: read() }))
+}
+/** Whether `poke` was done again in this visit. */
+export const woken = (poke) => wokenNow().includes(poke)
+
 /** Counts a visit to the real site (once per tab session). */
 export const visit = () => {
   if (sessionStorage.getItem(KEY)) return read()
@@ -64,6 +84,7 @@ export const visit = () => {
 export const reset = () => {
   localStorage.removeItem(KEY)
   sessionStorage.removeItem(KEY)
+  sessionStorage.removeItem(WOKEN)
   return write(blank())
 }
 
