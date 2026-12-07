@@ -1,31 +1,32 @@
 name: Release
 
-# On every push to main. While changesets are pending, Changesets opens or updates a "Version
-# packages" pull request. Once that is merged the repo's version isn't on npm yet, so the addons
-# are built on every platform (natives.yml), and the publish job stages every package on npm
-# through trusted publishing (no token: npm trusts this workflow, release.yml, of fedeya/corte),
-# and tags the release on GitHub with corte's changelog.
+# A release takes two steps, and the second is a maintainer's.
+# 1. On every push to main, Changesets opens or updates a "Version packages" pull request while
+#    changesets are pending. Once that is merged, the repo's version isn't on npm, and this workflow
+#    drafts its GitHub release, with corte's changelog for notes.
+# 2. Publishing that release on GitHub builds the addons on every platform (natives.yml) and
+#    publishes every package npm doesn't have yet, through trusted publishing: no token, npm trusts
+#    this workflow, release.yml of fedeya/corte, when it runs in the npm environment.
 #
-# Staged, not published: nothing is public until a maintainer approves each package on npmjs.com
-# (Staged Packages) or with `npm stage approve`, with 2FA, the platform packages before corte. So
-# whoever can push to this repo can propose a release, and only a maintainer's second factor makes
-# it one. The tag marks a version as staged: a push that finds it, or finds npm up to date, builds
-# nothing.
+# Only a maintainer can publish. Publishing a release creates its tag, a ruleset lets only the
+# repository's admins create tags v*, and the npm environment only deploys from tags v*. So whoever
+# can push to main can draft a release, and only an admin can publish one. A publish that failed
+# partway can be re-run: it skips what npm already has.
 on:
   push:
     branches: [main]
-  workflow_dispatch:
+  release:
+    types: [published]
 
 concurrency: release
 
 jobs:
   version:
+    if: github.event_name == 'push'
     runs-on: ubuntu-latest
     permissions:
       contents: write
       pull-requests: write
-    outputs:
-      publish: ${{ steps.unreleased.outputs.publish }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: ./.github/actions/setup
@@ -41,11 +42,43 @@ jobs:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
       - id: unreleased
         if: steps.changesets.outputs.hasChangesets == 'false'
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: bun scripts/unreleased.ts >> "$GITHUB_OUTPUT"
+      - name: Draft the release
+        if: steps.unreleased.outputs.draft == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          version=$(jq -r .version packages/corte/package.json)
+          awk -v heading="## $version" '$0 == heading { on = 1; next } on && /^## / { exit } on' \
+            packages/corte/CHANGELOG.md > "$RUNNER_TEMP/notes.md"
+          url=$(gh release create "v$version" --draft --target "$GITHUB_SHA" --title "corte $version" \
+            --notes-file "$RUNNER_TEMP/notes.md")
+          {
+            echo "### corte $version is drafted"
+            echo "Publish [its release]($url) on GitHub to publish it on npm."
+          } >> "$GITHUB_STEP_SUMMARY"
+
+  # The release's tag has to name the version its commit carries, or npm would get another one.
+  tag:
+    if: github.event_name == 'release'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - env:
+          TAG: ${{ github.event.release.tag_name }}
+        run: |
+          version=$(jq -r .version packages/corte/package.json)
+          if [ "$TAG" != "v$version" ]; then
+            echo "::error::the release is tagged $TAG, but its commit is corte $version: tag it v$version"
+            exit 1
+          fi
 
   natives:
-    needs: version
-    if: needs.version.outputs.publish == 'true'
+    needs: tag
     permissions:
       contents: read
     uses: ./.github/workflows/natives.yml
@@ -53,8 +86,9 @@ jobs:
   publish:
     needs: natives
     runs-on: ubuntu-latest
+    environment: npm
     permissions:
-      contents: write
+      contents: read
       id-token: write
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -63,7 +97,7 @@ jobs:
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 24
-      # Staging through trusted publishing needs npm 11.15.0 or later.
+      # Trusted publishing needs npm 11.5.1 or later.
       - run: npm install --global npm@^11.15.0
       # Every platform's addons, each into its package.
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
@@ -72,23 +106,10 @@ jobs:
           merge-multiple: true
           path: packages/natives
       - run: bun run build
-      # Checks what each package ships, every platform's addon included, and stages what npm
+      # Checks what each package ships, every platform's addon included, and publishes what npm
       # doesn't have yet.
       - run: bun scripts/pack-check.ts --natives
-      - run: bun scripts/publish.ts --stage
-      - name: Tag the release on GitHub
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
+      - run: bun scripts/publish.ts
+      - run: |
           version=$(jq -r .version packages/corte/package.json)
-          if ! gh release view "v$version" > /dev/null 2>&1; then
-            awk -v heading="## $version" '$0 == heading { on = 1; next } on && /^## / { exit } on' \
-              packages/corte/CHANGELOG.md > "$RUNNER_TEMP/notes.md"
-            gh release create "v$version" --target "$GITHUB_SHA" --title "corte $version" \
-              --notes-file "$RUNNER_TEMP/notes.md"
-          fi
-          {
-            echo "### corte $version is staged on npm"
-            echo "Approve it with 2FA, the platform packages before corte-video:"
-            echo "each package's Staged Packages tab on npmjs.com, or \`npm stage list\` and \`npm stage approve <id>\`."
-          } >> "$GITHUB_STEP_SUMMARY"
+          echo "### corte $version is on npm: \`bun add corte-video@$version\`" >> "$GITHUB_STEP_SUMMARY"
