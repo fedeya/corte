@@ -42,6 +42,46 @@ interface Scrap {
   s: number
   readonly from: Rect
   readonly page: Page | undefined
+  /** The page's path when it was cut, where `trail` finds its element again once the page is drawn anew. */
+  readonly path: string
+  /** The element it was cut from, and the way to it from `#app`. */
+  source: HTMLElement | undefined
+  trail: ReadonlyArray<number> | undefined
+  /** How far down its element the piece began, when only the part on screen was cut. */
+  offset: number
+  /** The hole a piece of a picture left. */
+  hole: HTMLElement | undefined
+}
+
+/** The way to `element` from `#app`, child by child. */
+const trailOf = (element: Element) => {
+  const trail: Array<number> = []
+  for (let at: Element = element; at.id !== "app";) {
+    const parent = at.parentElement
+    if (parent === null) return undefined
+    trail.unshift([...parent.children].indexOf(at))
+    at = parent
+  }
+  return trail
+}
+
+/** Whether `element` is an HTML element: one with a box of its own, as an SVG part hasn't. */
+const boxed = (element: Element | null | undefined): element is HTMLElement =>
+  element !== null && element !== undefined && "offsetTop" in element
+
+/** The element at the end of `trail`, if the page there has one. */
+const follow = (trail: ReadonlyArray<number>) => {
+  let at: Element | undefined = document.getElementById("app") ?? undefined
+  for (const i of trail) at = at?.children[i]
+  return boxed(at) ? at : undefined
+}
+
+/** Takes the cut's marks off `element`: it's back on the page as it was. */
+const unmark = (element: HTMLElement) => {
+  element.removeAttribute("data-cut")
+  element.removeAttribute("data-cut-fall")
+  element.removeAttribute("data-cut-wanted")
+  for (const property of ["width", "min-width", "flex", "transition", "height"]) element.style.removeProperty(property)
 }
 
 const SVG = "http://www.w3.org/2000/svg"
@@ -231,6 +271,11 @@ export const bench = (layers: Layers, sound: CutSound["Service"], still: boolean
       s: 1,
       from: { left: rect.left, top: rect.top, width: rect.width, height: rect.height },
       page,
+      path: location.pathname,
+      source: undefined,
+      trail: undefined,
+      offset: 0,
+      hole: undefined,
     }
     place(scrap)
     return scrap
@@ -523,6 +568,9 @@ export const bench = (layers: Layers, sound: CutSound["Service"], still: boolean
       const now = clip ? onScreen(at) : at
       element.removeAttribute("data-cut")
       const scrap = clip ? paperOfPart(element, now, points, page) : paperOf(element, now, points, page)
+      scrap.source = element
+      scrap.trail = trailOf(element)
+      scrap.offset = now.top - at.top
       // Big pieces slide under the pile rather than burying it.
       if (now.width * now.height > 0.22 * window.innerWidth * window.innerHeight) layers.floor.prepend(scrap.wrap)
       scraps.push(scrap)
@@ -580,6 +628,7 @@ export const bench = (layers: Layers, sound: CutSound["Service"], still: boolean
       wrap.append(paper)
       layers.floor.append(wrap)
       const scrap = addScrap(wrap, region, page)
+      scrap.hole = hole
       scraps.push(scrap)
       yield* fade
       return scrap
@@ -673,29 +722,75 @@ export const bench = (layers: Layers, sound: CutSound["Service"], still: boolean
       yield* sleep(30)
     })
 
-  /** Sends every scrap of `page` (or every one) back up to where it was cut from, and away. */
-  const flyBack = (page: Page | undefined, ms = 700) =>
+  /** Where `scrap`'s element is on the page as it is now: the same node, or found again on a page drawn anew. */
+  const homeOf = (scrap: Scrap) => {
+    if (scrap.source?.isConnected === true) return scrap.source
+    if (scrap.trail === undefined || scrap.path !== location.pathname) return undefined
+    const found = follow(scrap.trail)
+    scrap.source = found
+    return found
+  }
+
+  /** Leaves `element`'s place on the page empty, in the layout as it was, for its piece to land in. */
+  const empty = (element: HTMLElement) => {
+    if (element.getAttribute("data-cut") === "hole") return
+    unmark(element)
+    element.setAttribute("data-cut", "hide")
+  }
+
+  /**
+   * The page as Clac left it, on a page drawn anew: every piece cut from it gone again, a gap where
+   * each was and the picture's hole back, so that what comes back can be seen coming back.
+   */
+  const reopen = Effect.sync(() => {
+    for (const scrap of scraps) {
+      const element = homeOf(scrap)
+      if (element !== undefined) empty(element)
+      if (scrap.hole !== undefined && scrap.path === location.pathname) layers.holes.append(scrap.hole)
+    }
+  })
+
+  /**
+   * Puts the pieces of `page` (or every one) back, the last cut first, as a film runs backwards: each
+   * flies up from the floor into the gap it left, and its part of the page is back the moment it lands.
+   * A piece whose place isn't on this page flies to where it was cut, and fades there.
+   */
+  const mend = (page: Page | undefined, ms = 700) =>
     Effect.forEach(
-      scraps.filter((scrap) => page === undefined || scrap.page === page),
+      scraps.filter((scrap) => page === undefined || scrap.page === page).reverse(),
       (scrap, i) =>
         Effect.gen(function* () {
-          const { left, top } = scrap.from
+          const element = homeOf(scrap)
+          if (element !== undefined) empty(element)
           if (!still) {
-            yield* sleep(i * 40)
+            yield* sleep(i * 70)
             yield* sound.play("slide-up", { gain: 0.12, rate: rand(1.2, 1.6) })
-          }
-          if (!still) {
+            const box = element?.getBoundingClientRect()
+            const to =
+              box === undefined || box.width < 1
+                ? scrap.from
+                : { left: box.left, top: box.top + scrap.offset, width: box.width, height: scrap.h }
+            // The floor rises over the table while it's out: its pieces are drawn that much higher.
+            const lift = layers.floor.getBoundingClientRect().top
+            const k = to.width / scrap.w || 1
+            const x = to.left + to.width / 2 - scrap.w / 2
+            const y = to.top + to.height / 2 - scrap.h / 2 - lift
+            const landed = `translate(${x}px, ${y}px) rotate(0deg) scale(${k})`
+            const fades = element === undefined && scrap.hole === undefined
             yield* finished(
               scrap.wrap.animate(
                 [
                   { transform: scrap.wrap.style.transform, opacity: 1 },
-                  { transform: `translate(${left}px, ${top}px) rotate(0deg) scale(1)`, opacity: 1, offset: 0.85 },
-                  { transform: `translate(${left}px, ${top}px) rotate(0deg) scale(1)`, opacity: 0 },
+                  { transform: landed, opacity: 1, offset: fades ? 0.85 : 1 },
+                  ...(fades ? [{ transform: landed, opacity: 0 }] : []),
                 ],
                 { duration: ms, easing: "cubic-bezier(.3,0,.2,1)", fill: "forwards" },
               ),
             )
+            if (!fades) yield* sound.play("tock", { gain: 0.35, rate: rand(0.9, 1.3) })
           }
+          if (element !== undefined) unmark(element)
+          scrap.hole?.remove()
           scrap.wrap.remove()
           scraps.splice(scraps.indexOf(scrap), 1)
           if (scraps.length === 0) pile = 0
@@ -703,7 +798,7 @@ export const bench = (layers: Layers, sound: CutSound["Service"], still: boolean
       { concurrency: "unbounded", discard: true },
     )
 
-  return { trace, cut, cutPicture, clearHoles, fly, flyBack, drop }
+  return { trace, cut, cutPicture, clearHoles, fly, reopen, mend, drop }
 }
 
 /** The cut's hands, as `bench` makes them. */
@@ -777,17 +872,19 @@ export const inkify = (sound: CutSound["Service"], elements: ReadonlyArray<Eleme
     for (const element of live) element.setAttribute("data-cut-inked", "")
   })
 
-/** Takes the cut's marks off the page as it is now, 1930 too when `ink`: the site as it was. */
-export const heal = (ink: boolean) =>
+/**
+ * Takes the cut's marks off the page as it is now (or off `within` only), 1930 too when `ink`: the
+ * site as it was.
+ */
+export const heal = (ink: boolean, within?: Element | null) =>
   Effect.sync(() => {
-    for (const element of document.querySelectorAll<HTMLElement>("[data-cut], [data-cut-fall], [data-cut-wanted]")) {
-      element.removeAttribute("data-cut")
-      element.removeAttribute("data-cut-fall")
-      element.removeAttribute("data-cut-wanted")
-      for (const property of ["width", "min-width", "flex", "transition", "height"]) {
-        element.style.removeProperty(property)
-      }
+    // A part of the page that isn't there has nothing to heal.
+    if (within === null) return
+    const root = within ?? document
+    for (const element of root.querySelectorAll<HTMLElement>("[data-cut], [data-cut-fall], [data-cut-wanted]")) {
+      unmark(element)
     }
+    if (boxed(within)) unmark(within)
     if (ink) {
       for (const element of document.querySelectorAll("[data-cut-inked]")) element.removeAttribute("data-cut-inked")
     }

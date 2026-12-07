@@ -345,6 +345,7 @@
   }
 }
 .stick {
+  display: block;
   height: clamp(34px, 7vw, 46px);
   background: repeating-linear-gradient(115deg, #efe8d6 0 34px, #14110d 34px 68px);
   border: 3px solid #efe8d6;
@@ -818,6 +819,10 @@
   background: #0a0806 !important;
 }
 :global(html[data-cut-ruin] #app) {
+  visibility: hidden !important;
+}
+/* A page the cut has just moved to, until what was cut from it is gone again. */
+:global(html[data-cut-away] #app main) {
   visibility: hidden !important;
 }
 

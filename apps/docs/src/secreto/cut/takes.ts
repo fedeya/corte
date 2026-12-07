@@ -271,7 +271,12 @@ const director = (
       const before = title()
       yield* send(CutMessage.MovedOn({ take: n }))
       if (location.pathname !== pathOf[n]) {
-        yield* arrive(n, before)
+        // A page drawn anew is whole: it shows once what was cut from it before is gone again.
+        yield* Effect.acquireUseRelease(
+          Effect.sync(() => document.documentElement.setAttribute("data-cut-away", "")),
+          () => Effect.andThen(arrive(n, before), hands.reopen),
+          () => Effect.sync(() => document.documentElement.removeAttribute("data-cut-away")),
+        )
         yield* sleep(120)
       }
       for (const fallen of all("[data-cut-fall]")) fallen.removeAttribute("data-cut-fall")
@@ -716,33 +721,33 @@ const restore = (d: Director, hands: Bench, sound: CutSound["Service"], music: M
         }
         if (music.bed !== undefined) yield* music.bed.stop(0.8)
         yield* sound.play("sparkle", { gain: 0.5 })
-        yield* d.send(CutMessage.Ruined({ ruin: false }))
-        yield* hands.clearHoles
         yield* d.go(1)
-        yield* heal(false)
-        yield* hands.flyBack("header", 600)
+        yield* d.send(CutMessage.Ruined({ ruin: false }))
+        yield* hands.mend("header", 600)
+        // What has no piece to land (a reload at the table cut nothing on this visit) is back with it.
+        yield* heal(false, header())
         return yield* d.ink(0.8)
       }
       case "home": {
         yield* d.go(1)
+        yield* hands.mend("home")
         yield* heal(false)
-        yield* hands.flyBack("home")
         return yield* d.ink(0.6)
       }
       case "docs": {
         yield* d.go(2)
+        yield* hands.mend("docs")
         yield* heal(false)
-        yield* hands.flyBack("docs")
         return yield* d.ink(0.4)
       }
       case "api": {
         yield* d.go(4)
+        yield* hands.mend("api")
         yield* heal(false)
-        yield* hands.flyBack("api")
         return yield* d.ink(0.2)
       }
       case "credits": {
-        yield* heal(false)
+        yield* hands.clearHoles
         yield* d.send(CutMessage.Spliced())
         // The credits: the foot of the page (which grows as it's read, so until it holds still).
         for (let i = 0, last = -1; i < 12; i++) {
@@ -752,7 +757,7 @@ const restore = (d: Director, hands: Bench, sound: CutSound["Service"], music: M
           yield* jump(bottom)
           yield* sleep(90)
         }
-        yield* hands.flyBack(undefined)
+        yield* hands.mend(undefined)
         yield* heal(true)
         yield* d.ink(0)
         return yield* d.strip(false)
