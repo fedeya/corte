@@ -27,6 +27,8 @@ import { rhythm } from "./commands/rhythm.ts"
 import { preview } from "./commands/preview.ts"
 import { install } from "./commands/install.ts"
 import { newProject } from "./commands/new.ts"
+// The version npm has corte at, which Changesets writes into its manifest.
+import corte from "../../corte/package.json" with { type: "json" }
 
 const cli = Command.make("corte").pipe(
   Command.withDescription("Render TypeScript compositions with Effect UI"),
@@ -38,7 +40,7 @@ const cli = Command.make("corte").pipe(
     { group: "Set up", commands: [newProject, generate, install, doctor] },
   ]),
   Command.withGlobalFlags([Json]),
-  Command.run({ version: "0.0.0" }),
+  Command.run({ version: corte.version }),
   // Errors as a card at a terminal.
   Effect.provideServiceEffect(CliOutput.Formatter, formatter),
   // A film's voices say their lines on this machine, and heard by corte listen; nothing
