@@ -145,7 +145,7 @@ export default Film.composition({
       const fall = Moment.progress(now.at, { from: drop, to: land })
       const dust = Video.since(now, land) < 2
       return h.group(
-        h.ellipse.geometry({ at: { x: "50%", y: `${90 * fall}%` }, width: 80, height: 80 }).style({ fill: "#FFFAED" }),
+        h.ellipse.geometry({ at: { x: "50%", y: `${90 * fall}%` }, anchor: { x: "center" }, width: 80, height: 80 }).style({ fill: "#FFFAED" }),
         dust ? h.rect.geometry({ align: { y: "end" }, width: "fill", height: 40 }).style({ fill: "#8A7F6B" }) : null,
       )
     },
@@ -293,21 +293,30 @@ const data: unknown = [[0, 0], [30, 1, "easeOut"]] // a track from a file or a m
 export const Card = Video.view({
   name: "Card",
   props: Schema.Struct({ enter: Moment.Moment }),
-  reads: { time: Video.Time },
+  reads: { time: Video.Time, size: Video.Size },
   view: (h, { enter }) => {
     const now = h.reads.time
+    const { height } = h.reads.size
     const frame = Video.since(now, enter) // frames since the mark, below 0 before it
     const fade = Animation.progress(frame, 0, 12, "easeOut") // 0..1, linear unless eased; holds outside the span
-    const y = Animation.interpolate(frame, [[0, 720], [24, 360], [90, 360], [110, -200]], "easeInOut")
+    // From a third of the frame below its place, up into it, held, then off the top: at any size.
+    const y = Animation.interpolate(frame, [[0, height / 3], [24, 0], [90, 0], [110, -height]], "easeInOut")
     const lift = Animation.interpolate(frame, [[84, 0], [87, -0.08, "easeOut"], [108, 1, "backOut"]]) // each point eases the way to it
     const glow = Animation.interpolate(frame, Schema.decodeUnknownSync(Animation.Track)(data)) // a track from data, checked
     const pop = Animation.spring({ frame, fps: now.fps, delay: 6, stiffness: 170, damping: 26, mass: 1, from: 0, to: 1 })
     const typed = Animation.typewriter("Hello.", frame, { start: 0, perFrame: 0.5 }) // the text typed so far
     const tilt = Animation.random(7, 0) // [0, 1), same for the same keys (numbers)
     const drift = Animation.noise(frame / 30, 7) // smooth [-1, 1), for drift and shake
+    // Placed by layout, in the middle; the motion moves it from there.
     return h.label
-      .geometry({ at: { x: 960 + 40 * drift, y }, anchor: "center" })
-      .style({ fontSize: 96, fill: "#FFFAED", opacity: fade * glow, transform: { scale: pop * (1 + 0.2 * lift), rotation: 4 * tilt } })
+      .geometry({ align: "center" })
+      .style({
+        fontSize: 96,
+        fill: "#FFFAED",
+        opacity: fade * glow,
+        translate: { x: 40 * drift, y },
+        transform: { scale: pop * (1 + 0.2 * lift), rotation: 4 * tilt },
+      })
       .children(typed)
   },
 })

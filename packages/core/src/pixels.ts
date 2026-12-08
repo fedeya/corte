@@ -573,8 +573,9 @@ const lengthOf = (reach: number): number => (Number.isNaN(reach) ? 0 : Math.max(
  *   reads: { time: Video.Time },
  *   view: (h) =>
  *     h.layer
- *       .geometry({ at: { x: 200 + h.reads.time.frame * 8, y: 300 }, width: 600, height: 400 })
- *       .style({ fill: "#E8E2D0", filters: [Rings.with({ spacing: 40 })] })
+ *       .geometry({ align: "center", width: 600, height: 400 })
+ *       // Slides across from the left of the middle: the rings move with it.
+ *       .style({ fill: "#E8E2D0", translate: { x: h.reads.time.frame * 8 - 480, y: 0 }, filters: [Rings.with({ spacing: 40 })] })
  *       .children(h.label.geometry({ align: "center" }).style({ fontSize: 80, fill: "#202020" }).children("card")),
  * })
  *

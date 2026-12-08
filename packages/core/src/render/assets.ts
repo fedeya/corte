@@ -446,7 +446,7 @@ export const isImageFile = (u: unknown): u is ImageFile => Predicate.hasProperty
  *   view: (h) =>
  *     h.image
  *       .source(Logo)
- *       .geometry({ at: { x: 660, y: 240 }, width: 600, height: 600 })
+ *       .geometry({ align: "center", width: 600, height: 600 })
  *       .style({ fit: "contain" }),
  * })
  *
@@ -545,7 +545,7 @@ type Points = Readonly<Record<string, Duration.Input>> & { readonly start?: neve
  *   name: "Title",
  *   view: (h) =>
  *     h.label
- *       .geometry({ at: { x: 960, y: 540 }, anchor: { x: "center", y: "baseline" } })
+ *       .geometry({ align: "center" })
  *       .style({ fontSize: 120, textAlign: "center" })
  *       .children("Drop"),
  * })
