@@ -157,8 +157,50 @@ describe("Film.nest", () => {
       })
       const prepared = yield* Composition.prepare(film, undefined)
       const failed = yield* Effect.flip(prepared.sceneAt(Composition.FrameIndex.make(0)))
-      expect(failed).toMatchObject({ _tag: "FrameError", reason: { _tag: "NestInsideItselfError", nest: "mirror" } })
-      expect(failed.message).toContain('The nest "mirror" is drawn inside itself')
+      expect(failed).toMatchObject({
+        _tag: "FrameError",
+        reason: { _tag: "NestInsideItselfError", nest: "mirror", through: ["mirror", "mirror"] },
+      })
+      expect(failed.message).toContain('The nest "mirror" is drawn inside itself, through mirror → mirror')
+    }).pipe(Effect.provide(services)),
+  )
+
+  it.effect("draws a long chain of nests, each showing the one before, which no nest is inside", () =>
+    Effect.gen(function* () {
+      const Show = Video.view({
+        name: "Show",
+        props: Schema.Struct({ clip: Schema.optional(Footage.Clip) }),
+        reads: { time: Video.Time },
+        view: (h, { clip }) =>
+          clip === undefined
+            ? h.rect.geometry({ at: { x: 0, y: 0 }, width: 20, height: 20 }).style({ fill: green })
+            : h.video.clip(clip, h.reads.time).geometry({ at: { x: 0, y: 0 }, width: 20, height: 20 }),
+      })
+      const showing = (inner: Film.Nest<unknown>) =>
+        Effect.gen(function* () {
+          const clip = yield* Footage.play(inner, { gain: 0 })
+          yield* Film.until(clip.end)
+          return { clip }
+        })
+      const film = Film.composition({
+        video,
+        assets,
+        timeline: () =>
+          Effect.gen(function* () {
+            // Deeper than any loop the old depth limit let through: a chain is drawn whole.
+            let inner = yield* Film.nest("n0", Film.shot(Show, Effect.as(Effect.sleep("1 second"), {})), {
+              size: { width: 20, height: 20 },
+            })
+            for (let k = 1; k <= 40; k++) {
+              inner = yield* Film.nest(`n${k}`, Film.shot(Show, showing(inner)), { size: { width: 20, height: 20 } })
+            }
+            yield* Film.shot(Show, showing(inner))
+          }),
+      })
+      const prepared = yield* Composition.prepare(film, undefined)
+      const { look } = yield* skiaOver(prepared.assets)
+      const pixels = yield* look(yield* prepared.sceneAt(Composition.FrameIndex.make(0)))
+      expect(pixels.at(10, 10)).toEqual([0, 255, 0])
     }).pipe(Effect.provide(services)),
   )
 

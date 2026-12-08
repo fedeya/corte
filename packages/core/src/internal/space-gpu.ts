@@ -145,24 +145,30 @@ interface Pictures {
   readonly uses: Map<string, "texture" | "normalMap">
 }
 
+// A frame is laid out in plain loops, which throw this where a thing names a part wrong; drawing
+// catches it as the source's error.
+const isInvalidPart = Schema.is(Pixels.InvalidPartError)
+
+/** A part named wrong at `thing`, where the world has it, as `things[2]`, in its `field`. */
+const invalid = (thing: string, field: Pixels.InvalidPartError["field"], named: string, issue: string) =>
+  new Pixels.InvalidPartError({ at: `${thing}.${field}`, field, named, issue })
+
 /** A picture of the frame's own, used as `use`: the same one can't be both a texture and a normal map. */
-const usedAs = (pictures: Pictures, name: string, use: "texture" | "normalMap") => {
+const usedAs = (pictures: Pictures, name: string, use: "texture" | "normalMap", thing: string) => {
   const index = pictures.inputs.get(name)
   if (index === undefined) return undefined
   const before = pictures.uses.get(name)
   if (before !== undefined && before !== use) {
-    throw new Pixels.InvalidPartError({
-      part: name,
-      issue: `"${name}" is drawn once a frame, and things use it both as a texture and as a normal map, which read its pixels differently: draw each in an h.texture of its own`,
-    })
+    throw invalid(
+      thing,
+      use,
+      name,
+      `"${name}" is drawn once a frame, and things use it both as a texture and as a normal map, which read its pixels differently: draw each in an h.texture of its own`,
+    )
   }
   pictures.uses.set(name, use)
   return index
 }
-
-// A frame is laid out in plain loops, which throw this where a thing names a part wrong; drawing
-// catches it as the source's error.
-const isInvalidPart = Schema.is(Pixels.InvalidPartError)
 
 /** What a source holds by these names, for an error that names what's there: "there are wood, tiles". */
 const holding = (names: Iterable<string>, kind: string) => {
@@ -176,59 +182,70 @@ const flatten = (
   meshes: ReadonlyMap<string, Staged>,
   pictures: Pictures,
   frame: Frame,
+  // Where these things are in the world, as `things` or `things[0].things`, for an error to say.
+  at: string,
 ) => {
   const { textures, normalMaps } = pictures
-  for (const thing of things) {
+  for (const [place, thing] of things.entries()) {
+    const here = `${at}[${place}]`
     const placement = M.placeIn(parent, thing)
     if ("things" in thing) {
-      flatten(thing.things, placement, meshes, pictures, frame)
+      flatten(thing.things, placement, meshes, pictures, frame, `${here}.things`)
       continue
     }
     const staged = meshes.get(thing.mesh)
     if (staged === undefined) {
-      throw new Pixels.InvalidPartError({
-        part: thing.mesh,
-        issue: `No mesh is named "${thing.mesh}"; there are ${[...meshes.keys()].join(", ")}`,
-      })
+      throw invalid(here, "mesh", thing.mesh, `No mesh is named "${thing.mesh}"; ${holding(meshes.keys(), "meshes")}`)
     }
     const { mesh } = staged
-    const texture =
-      thing.texture === undefined
-        ? staged.texture
-        : (usedAs(pictures, thing.texture, "texture") ?? textures.get(thing.texture))
-    if (texture === undefined) {
-      throw new Pixels.InvalidPartError({
-        part: thing.texture ?? "",
-        issue:
-          thing.texture !== undefined && normalMaps.has(thing.texture)
+    let texture = staged.texture
+    if (thing.texture !== undefined) {
+      const named = usedAs(pictures, thing.texture, "texture", here) ?? textures.get(thing.texture)
+      if (named === undefined) {
+        throw invalid(
+          here,
+          "texture",
+          thing.texture,
+          normalMaps.has(thing.texture)
             ? `"${thing.texture}" is a normal map, which tilts a surface's light, not a texture of colors: give it as the thing's normalMap`
             : `No texture is named "${thing.texture}"; ${holding(textures.keys(), "textures")}`,
-      })
-    }
-    if (texture >= 0 && mesh.uvs === undefined) {
-      throw new Pixels.InvalidPartError({
-        part: thing.mesh,
-        issue: `The mesh "${thing.mesh}" has no texture coordinates to paint "${thing.texture}" by`,
-      })
+        )
+      }
+      if (mesh.uvs === undefined) {
+        throw invalid(
+          here,
+          "texture",
+          thing.texture,
+          `The mesh "${thing.mesh}" has no texture coordinates to paint "${thing.texture}" by`,
+        )
+      }
+      texture = named
+    } else if (texture >= 0 && mesh.uvs === undefined) {
+      // A fault of the model's own file, not of the frame: drawing reports it as a failed draw.
+      throw new Error(`The mesh "${thing.mesh}" has a texture of its own and no texture coordinates to paint it by`)
     }
     // A normal map the source holds, or one drawn for the frame in an `h.texture`.
-    const normalMap =
-      thing.normalMap === undefined
-        ? undefined
-        : (normalMaps.get(thing.normalMap) ?? usedAs(pictures, thing.normalMap, "normalMap"))
-    if (thing.normalMap !== undefined && normalMap === undefined) {
-      throw new Pixels.InvalidPartError({
-        part: thing.normalMap,
-        issue: textures.has(thing.normalMap)
-          ? `"${thing.normalMap}" is a texture of colors; a normal map goes in the source's normalMaps, which read its pixels as directions`
-          : `No normal map is named "${thing.normalMap}"; ${holding(normalMaps.keys(), "normal maps")}, and the frame draws none of its own of that name`,
-      })
-    }
-    if (normalMap !== undefined && mesh.uvs === undefined) {
-      throw new Pixels.InvalidPartError({
-        part: thing.mesh,
-        issue: `The mesh "${thing.mesh}" has no texture coordinates to lay "${thing.normalMap}" by`,
-      })
+    let normalMap: number | undefined
+    if (thing.normalMap !== undefined) {
+      normalMap = normalMaps.get(thing.normalMap) ?? usedAs(pictures, thing.normalMap, "normalMap", here)
+      if (normalMap === undefined) {
+        throw invalid(
+          here,
+          "normalMap",
+          thing.normalMap,
+          textures.has(thing.normalMap)
+            ? `"${thing.normalMap}" is a texture of colors; a normal map goes in the source's normalMaps, which read its pixels as directions`
+            : `No normal map is named "${thing.normalMap}"; ${holding(normalMaps.keys(), "normal maps")}, and the frame draws none of its own of that name`,
+        )
+      }
+      if (mesh.uvs === undefined) {
+        throw invalid(
+          here,
+          "normalMap",
+          thing.normalMap,
+          `The mesh "${thing.mesh}" has no texture coordinates to lay "${thing.normalMap}" by`,
+        )
+      }
     }
     // A skinned mesh is bent by its joints first, then placed where `fit` put it, then where the thing is.
     const matrix = mesh.placed === undefined ? placement : M.compose(placement, mesh.placed)
@@ -236,18 +253,22 @@ const flatten = (
     if (mesh.skin !== undefined) {
       const clip = thing.animation === undefined ? undefined : mesh.skin.clips[thing.animation.clip]
       if (thing.animation !== undefined && clip === undefined) {
-        throw new Pixels.InvalidPartError({
-          part: thing.animation.clip,
-          issue: `The mesh "${thing.mesh}" has no clip "${thing.animation.clip}"; it has ${Object.keys(mesh.skin.clips).join(", ") || "none"}`,
-        })
+        throw invalid(
+          here,
+          "animation",
+          thing.animation.clip,
+          `The mesh "${thing.mesh}" has no clip "${thing.animation.clip}"; it has ${Object.keys(mesh.skin.clips).join(", ") || "none"}`,
+        )
       }
       skinBase = frame.palette.length / 16
       for (const value of pose(mesh.skin, clip, thing.animation?.time ?? 0)) frame.palette.push(value)
     } else if (thing.animation !== undefined) {
-      throw new Pixels.InvalidPartError({
-        part: thing.mesh,
-        issue: `The mesh "${thing.mesh}" has no skin to play "${thing.animation.clip}" on`,
-      })
+      throw invalid(
+        here,
+        "animation",
+        thing.animation.clip,
+        `The mesh "${thing.mesh}" has no skin to play "${thing.animation.clip}" on: only a skinned mesh, as a glTF with joints, plays clips; drop the thing's animation, or give it a skinned mesh`,
+      )
     }
     const { normal, mirrored } = M.normalsOf(matrix)
     const m = (index: number) => matrix[index] ?? 0
@@ -257,10 +278,12 @@ const flatten = (
     for (const key of Object.keys(named)) {
       if (staged.names.has(key)) continue
       const names = [...staged.names]
-      throw new Pixels.InvalidPartError({
-        part: key,
-        issue: `The mesh "${thing.mesh}" has no surface named "${key}"; ${names.length === 0 ? "none of its surfaces has a name" : `its surfaces are named ${names.join(", ")}`}`,
-      })
+      throw invalid(
+        here,
+        "materials",
+        key,
+        `The mesh "${thing.mesh}" has no surface named "${key}"; ${names.length === 0 ? "none of its surfaces has a name" : `its surfaces are named ${names.join(", ")}`}`,
+      )
     }
     // Each of its surfaces drawn as a thing of its own, where its own box is, the thing's material
     // over the surface's, and its material for the surface's name over both.
@@ -368,7 +391,7 @@ const frameOf = (
   pictures: Pictures,
 ) => {
   const frame: Frame = { placed: [], palette: [] }
-  flatten(world.things, M.identity, meshes, pictures, frame)
+  flatten(world.things, M.identity, meshes, pictures, frame, "things")
   const { placed } = frame
   const view = M.viewOf(world.camera)
   const { eye, right, up, forward } = view
@@ -529,10 +552,12 @@ const frameOf = (
   if (pictured !== undefined) {
     const index = pictures.panoramas.get(pictured.panorama)
     if (index === undefined) {
-      throw new Pixels.InvalidPartError({
-        part: pictured.panorama,
-        issue: `No panorama is named "${pictured.panorama}"; ${holding(pictures.panoramas.keys(), "panoramas")}`,
-      })
+      throw invalid(
+        "sky",
+        "panorama",
+        pictured.panorama,
+        `No panorama is named "${pictured.panorama}"; ${holding(pictures.panoramas.keys(), "panoramas")}`,
+      )
     }
     // A direction of the world as one of the picture: the picture's turn, undone.
     const turn = M.affine({ rotation: pictured.rotation ?? [0, 0, 0] })

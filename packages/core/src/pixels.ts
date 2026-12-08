@@ -88,18 +88,24 @@ export class PartUnreadableError extends Schema.TaggedError<PartUnreadableError>
 }
 
 /**
- * A thing of a 3D frame names a part, a mesh, texture, normal map, panorama, animation clip or
- * surface, that the source doesn't hold, or asks of it what it can't do: `part` names it, `issue`
- * says what to change.
+ * A 3D frame names a mesh, texture, normal map, animation clip, surface or panorama that the source
+ * doesn't hold, or asks of it what it can't do. `at` is where in the world, as
+ * `things[2].texture` or `sky.panorama`; `field` is the field there, `named` the name it gives, and
+ * `issue` says what's wrong and what the source holds.
  *
  * @category errors
  */
 export class InvalidPartError extends Schema.TaggedError<InvalidPartError>("corte/Pixels/InvalidPartError")(
   "InvalidPartError",
-  { part: Schema.String, issue: Schema.String },
+  {
+    at: Schema.String,
+    field: Schema.Literals(["mesh", "texture", "normalMap", "animation", "materials", "panorama"]),
+    named: Schema.String,
+    issue: Schema.String,
+  },
 ) {
   override get message(): string {
-    return this.issue
+    return `${this.at}: ${this.issue}`
   }
 }
 

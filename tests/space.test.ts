@@ -170,9 +170,24 @@ it.effect.skipIf(!spaceBuild)(
       expect(missing).toMatchObject({
         _tag: "SourceError",
         source: "World",
-        reason: { _tag: "InvalidPartError", part: "teapot" },
+        reason: { _tag: "InvalidPartError", at: "things[0].mesh", field: "mesh", named: "teapot" },
       })
-      expect(missing.message).toContain('No mesh is named "teapot"')
+      expect(missing.message).toContain('things[0].mesh: No mesh is named "teapot"')
+      // In a group, where it is says so.
+      const grouped = yield* Effect.flip(
+        drawn({
+          camera: front,
+          things: [
+            {
+              things: [
+                { mesh: "pawn", color: "#FFFFFF" },
+                { mesh: "teapot", color: "#FFFFFF" },
+              ],
+            },
+          ],
+        }),
+      )
+      expect(grouped.reason).toMatchObject({ at: "things[0].things[1].mesh", named: "teapot" })
     }).pipe(Effect.provide(withGpu)),
 )
 
