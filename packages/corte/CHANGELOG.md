@@ -1,5 +1,11 @@
 # corte
 
+## 0.1.2
+
+### Patch Changes
+
+- 5250a33: `corte --version` says the version installed, instead of 0.0.0.
+
 ## 0.1.1
 
 ### Patch Changes
