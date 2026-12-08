@@ -4,34 +4,32 @@
 /** Whether a link's target stands on its own: a URL, a mail address or an anchor on the page. */
 const standsAlone = (target: string) => /^([a-z][a-z\d+.-]*:|\/\/|#)/i.test(target)
 
-// A code block, or code inline: what's in them isn't a link.
-const code = /^```[\s\S]*?^```|`[^`\n]*`/gm
-const markdownLink = /(!?)\[([^\]]*)\]\(([^)\s]+)\)/g
-const htmlLink = /\b(src|href)="([^"]+)"/g
+// One pass from left to right, where the first to start wins: a code block or code inline is kept
+// as it is, so a link written inside code isn't one, while a link whose text is code
+// ([`examples/pelota`](…)) starts at its `[`, before the code in it.
+const token = /^```[\s\S]*?^```|(!?)\[((?:`[^`\n]*`|[^\]`])*)\]\(([^)\s]+)\)|`[^`\n]*`|\b(src|href)="([^"]+)"/gm
 
 /**
  * The README with each link's and image's target as `to` gives it, in Markdown (`[text](target)`,
  * `![alt](target)`) and in HTML (`href="target"`, `src="target"`), outside code.
  */
-export const mapTargets = (markdown: string, to: (target: string, image: boolean) => string): string => {
-  const prose = (text: string) =>
-    text
-      .replaceAll(
-        markdownLink,
-        (_, bang: string, label: string, target: string) => `${bang}[${label}](${to(target, bang === "!")})`,
-      )
-      .replaceAll(
-        htmlLink,
-        (_, attribute: string, target: string) => `${attribute}="${to(target, attribute === "src")}"`,
-      )
-  let result = ""
-  let from = 0
-  for (const match of markdown.matchAll(code)) {
-    result += prose(markdown.slice(from, match.index)) + match[0]
-    from = match.index + match[0].length
-  }
-  return result + prose(markdown.slice(from))
-}
+export const mapTargets = (markdown: string, to: (target: string, image: boolean) => string): string =>
+  markdown.replaceAll(
+    token,
+    (
+      whole: string,
+      bang: string | undefined,
+      label: string | undefined,
+      target: string | undefined,
+      attribute: string | undefined,
+      value: string | undefined,
+    ) =>
+      target !== undefined
+        ? `${bang}[${label}](${to(target, bang === "!")})`
+        : attribute !== undefined && value !== undefined
+          ? `${attribute}="${to(value, attribute === "src")}"`
+          : whole,
+  )
 
 /** The targets in a README that only make sense next to the repository's files. */
 export const relativeTargets = (markdown: string): ReadonlyArray<string> => {
