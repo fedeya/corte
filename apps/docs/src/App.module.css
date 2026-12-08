@@ -42,18 +42,22 @@
   background: var(--fg);
   color: var(--bg);
 }
+.githubLink {
+  display: grid;
+  place-items: center;
+}
 /* Keep the brand and navigation on one row down to 320px. */
-@media (max-width: 480px) {
+@media (max-width: 420px) {
   .topbar {
     padding-inline: 12px;
   }
   .links {
     gap: 2px;
-    font-size: 11px;
+    font-size: 12px;
     letter-spacing: 0.02em;
   }
   .links a {
-    padding: 8px 5px;
+    padding: 8px;
   }
 }
 
