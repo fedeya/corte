@@ -1,219 +1,169 @@
-# Review: looking at a film you can't watch
+# Review: verifying a film proportionally
 
-You can't watch a video, but every frame of a corte film is a function, so you can look at any
-of them, in any order, at any moment. This file says which frames to look at, what to look for,
-and how to check the file you deliver. Handing the looking to a fresh reviewer, and reading a film
-against a person's taste, belong to the `corte-director` skill.
+Every frame of a corte film is a pure function, so you can inspect any moment, trajectory, mix
+margin, or rendered file directly. Keep review **proportional to the edit**, treat automated flags
+as **diagnostic prompts rather than automatic defects**, and stay honest about what stills and
+metrics cannot perceive. (Blind multi-director screenings and taste tracking belong to
+`corte-director`.)
 
 ## Contents
 
-- Which frames to look at
-- Seeing rhythm, motion and sound
-- The checklists
-- Verifying audio you can't hear
-- Verifying the rendered file
+- Proportional review tiers
+- Evidence and perception limits
+- Which frames and commands to inspect
+- Diagnosing `corte rhythm` without optimizing proxies
+- Two-stage review: technical gate vs. creative diagnosis
+- Verifying audio and the rendered file
 - Where a render's time went
 
-## Which frames to look at
+## Proportional review tiers
 
-| Check | Command | Frames |
+Match the review to what actually changed. Do **not** run a full-film creative audit for a trivial
+localized change:
+
+| Change scope | Required verification | Skip unless relevant |
 |---|---|---|
-| A shot's motion | `corte strip Film.ts --scene <shot> --frames ...` | The shot's first frame, the anticipation, the hit, two frames after it, the settle, the last frame |
-| Every cut | `corte strip Film.ts --frames ...` (no `--scene`: frames of the whole film) | Six frames before each cut, the last frame before it, the first after it, six after it |
-| The thumbnail | `corte frame Film.ts --at 0` | Frame 0, and the frame the platform will show as the cover |
-| A line on screen | `corte strip` | The frame the text lands, and the last frame it shows: did it hold long enough to read? |
-| Reading on a phone | `corte frame`, then shrink it: `sips -Z 640 f.png --out small.png` (macOS) or `ffmpeg -i f.png -vf scale=640:-1 small.png` | Read every word at the size a phone shows a 16:9 video in a feed (640 wide), or 360 wide for 9:16 |
-| What a revision broke | `corte snapshot save Film.ts --scene <shot> --frames ...` before an edit, `corte snapshot check Film.ts --json` after | Frames approved by their shot and their frame in it, drawn again and compared pixel by pixel: changed ones with the box of the change and a picture of it, and missing ones when a shot is gone or shorter. Approve what a note meant to change with `save` again |
-| Where a thing moves | `corte motion Film.ts --view Ball [--scene <shot>] --output out/paths.png` | Every frame of the run, read rather than drawn: each instance's path with its box, center and speed, where it enters or leaves the frame, every cut, and every jump, a step (or two in a row, as a thing gone for one frame and back) far longer than the steps either side; an ease, however fast, isn't one. A cut ends a path, so it's never a jump. `--output` draws the paths over the run's first frame; look at it. With `--every 4` it's quicker and says what it can't be sure of |
-| What a recording shows, and when | `corte find screen.mp4 --text "Allow once"`, `corte find screen.mp4 --changes --region 0,0,470,1040`; through the film, `corte find Film.ts --footage Screen --text "Allow once"` | A video's pixels a film can't name: each place the words show, from when to when, and their box; each run of frames a region changes in, how much, where, darker or lighter after; and the rate its frames really came at, which a recorder's header may not say. On a file, in its own time and pixels, which `clip.at` and `--region` take; through a film, the film's frames that show it and the box there, checked on the frames as drawn, so a card over it hides it. Measure overlays and cuts with it rather than by eye |
-| One part up close | `corte frame Film.ts --at <frame> --focus Hand --output out/hand.png` | The frame cropped round a view, wherever it moved, and scaled up: joints, gaps and edges you'd miss at full size. `--json`'s `views` gives each view's box, to measure a gap without guessing |
-| Positions and sizes | `corte inspect Film.ts --at <frame> --json` | Font sizes, positions against the safe margins, what's off frame; its `layout` gives each node's box in the frame, the size text is drawn at, and what doesn't fit its box |
-| Timing of sound | `corte timeline Film.ts` | Every shot, sound and line with its frames, and the warnings |
-| What a render would stop at, and what doesn't fit | `corte check Film.ts --safe-area 0.05` (`0.15,0.18,0.35,0.11` at 9:16) | Every font, image, video and source a frame draws that the assets don't declare, every frame that fails to build, text and boxes that overflow, text cut by the edge, the safe area or its texture's edge, characters a font lacks, and an SVG's text in a font the film doesn't have, all at once. Run it before any look by eye, fix what it names, and run it again until it's clean |
-| The whole film at a glance | `ffmpeg -i out/film.mp4 -vf "fps=1/2,scale=320:-2,tile=8x9" -frames:v 1 out/whole.png` | A frame every two seconds: does each section look different from the last? |
-| Frame by frame, past 24 | `ffmpeg -i out/film.mp4 -vf "select='between(n,120,151)',scale=320:-2,tile=8x4" -frames:v 1 out/dense.png` | 32 frames in a row, for motion that pops or a cut that jumps |
+| **Tier 1: Localized edit** (copy fix, color tweak, single element offset, minor timing nudge) | `bunx tsc` → `bunx corte check` → `corte frame` or `corte strip` on the touched frames (or `corte snapshot check`) | Full-film `rhythm`, full-film creative checklists, re-rendering untouched shots (use `--incremental` if re-rendering) |
+| **Tier 2: New shot, motion, or structural/timing edit** | Tier 1 + `bunx corte timeline Film.ts` + `corte motion` on moving views + `corte strip` across adjacent cuts (and `--focus` on fine joints/alignment) | Full delivery verification until ready to export |
+| **Tier 3: Full delivery / first complete cut** | Tier 2 + full-film overview sheet + `corte listen` (if audio) + `corte rhythm Film.ts out/film.mp4` + `ffprobe` & decode check + captions/variants/`CREDITS.md` | — |
 
-`corte strip` labels each frame with its shot, its frame in the shot and its time. Always look at
-the image after writing it: a sheet you wrote and didn't read checks nothing. When a sheet looks
-right, also check a frame that is between two of its frames: motion that looks fine at key poses
-can still pop.
+## Evidence and perception limits
 
-## Seeing rhythm, motion and sound
+Use real render evidence (`corte frame`, `corte strip`, `corte motion`, `corte listen`,
+`corte rhythm`) rather than assuming code produced what you imagined — and account for what those
+tools **cannot** perceive when native video/audio playback is unavailable:
 
-Stills and scripts favor films made of words: a review from them alone under-rates a film that
-lives on movement and music. So once there is a render, measure it with `corte rhythm`, which reads the film
-for what it plans and the render for what came out:
+- **What stills & `corte strip` show well**: composition, framing scale, contrast, legibility,
+  overflow/clipping, alignment, color/surface feel, and key poses.
+- **What sparse stills miss**: temporal smoothness, micro-stutter, easing feel between sampled
+  frames, comedic timing, and overall flow. Mitigate by sampling **consecutive frames** around fast
+  motion and cuts (`ffmpeg` tile or `corte strip --frames`), running `corte motion` for velocity
+  jumps, and checking `corte rhythm`.
+- **What `corte listen` & `corte rhythm` show well**: integrated loudness, true peak, clipping,
+  speech-over-music margins, Whisper intelligibility, and silence/onset alignment.
+- **What audio metrics miss**: musical groove, timbre quality, synthesis harshness, voice acting
+  naturalness, and emotional fit. When sound or music is central to a film, say clearly what you
+  verified mechanically and invite the user to watch/listen in `corte preview` with specific
+  questions.
+
+## Which frames and commands to inspect
+
+| Check | Command | What to sample |
+|---|---|---|
+| A shot's motion | `corte strip Film.ts --scene <shot> --frames ...` | Key moments of the shot (start, peak/turn, settle, last frame) plus an in-between frame |
+| Consecutive frames around a cut or fast move | `corte strip Film.ts --frames ...` (no `--scene`) | 4–6 frames before and after the cut, or consecutive frames across the fastest move |
+| Cover / opening frame | `corte frame Film.ts --at 0` | Frame 0 (or platform cover frame) |
+| Phone-feed legibility | `corte frame`, then `sips -Z 640 f.png --out small.png` (macOS) or `ffmpeg -i f.png -vf scale=640:-1 small.png` | Read essential copy shrunk to 640 px wide (16:9 in phone feed) or 360 px wide (9:16) |
+| Regression check on revisions | `corte snapshot save ...` before edit, `corte snapshot check Film.ts --json` after | Pixel-diff approved frames; re-save only frames meant to change |
+| Trajectory & jump check | `corte motion Film.ts --view Name [--scene <shot>] --output out/paths.png` | Full path, speeds, entrances/exits, and coordinate jumps across frames |
+| Footage text/changes | `corte find screen.mp4 --text "..."` or `corte find Film.ts --footage Screen --changes` | Verify when screen-recording states appear and align overlays accurately |
+| Fine alignment / character joints | `corte frame Film.ts --at <frame> --focus Part --output out/part.png` | Cropped zoomed inspection for gaps, joints, thumb/palm orientation, overlaps |
+| Exact boxes & sizes | `corte inspect Film.ts --at <frame> --json` | Layout boxes, drawn font sizes, safe margins, off-frame geometry |
+| Timeline structure & audio spans | `corte timeline Film.ts` | Shot durations, transitions, lines, sounds, silences, and warnings |
+| Static preflight | `corte check Film.ts [--safe-area ...]` | Undeclared assets, build failures, text/box overflow, missing glyphs, safe areas |
+| Whole-film overview | `ffmpeg -i out/film.mp4 -vf "fps=1/2,scale=320:-2,tile=8x9" -frames:v 1 out/whole.png` | Full arc at a glance |
+| Dense 32-frame strip | `ffmpeg -i out/film.mp4 -vf "select='between(n,120,151)',scale=320:-2,tile=8x4" -frames:v 1 out/dense.png` | Consecutive frames for pops, smears, or reference motion matching |
+
+Always read the image after generating it — an unread PNG verifies nothing.
+
+## Diagnosing `corte rhythm` without optimizing proxies
+
+Once you have a full render, `corte rhythm` measures motion activity, cuts against beats/onsets,
+loudness, and intensity over time:
 
 ```sh
 bunx corte rhythm Film.ts out/film.mp4 --output out/rhythm.png
 ```
 
-The cuts are the film's own shots, and the beats its own tempo, exactly: there's no grid to pass
-and no tracker to guess. It prints a summary, one digit a second for motion, cuts, loudness,
-onsets, beats and intensity, the flags, and a row a second with the shot on screen; `--json` has
-every value, and `--output` draws the frames, the motion with the cuts, the loudness with the
-beats and the intensity on one time axis. Read both:
+**Never blindly optimize metrics to make flags disappear.** A quiet, contemplative, minimalist, or
+steady-groove film *should* show static stretches, silences, long shots, or steady intensity. Treat
+every flag as a **diagnostic question** against the brief and references:
 
-- **The intensity curve** is the film's shape. A story rises to its climax; a trip rises in
-  stages to its peak and lands; a flat line is a film that doesn't build. Compare it with the
-  shape the script intended.
-- **Cuts and hits on beats and onsets** against the chance rate printed next to them: a film cut
-  on the music shows far more than chance. A film with no tempo shows them against the onsets
-  only; give it one, `Tempo.layer({ bpm })`, when the music has a beat.
-- **Flags**: static stretches, black frames, silences, sudden drops, clipping, a true peak over
-  −1 dBTP, long and flash shots, cuts that miss the beat in a film cut on it, a planned cut the
-  picture doesn't show (two shots that look alike), the picture jumping inside a shot off the beat
-  (a pop), and flashing past three times a second.
-- **Picture and sound**: whether motion follows the onsets, and loudness follows activity.
+| Flag / signal | Fix when accidental | Keep when intentional |
+|---|---|---|
+| `clip`, `true_peak` (> −1 dBTP), `flash` (> 3/s) | Always a technical/safety defect — fix | Never override photosensitive flash safety or clipping |
+| `static` stretch / `long` shot | Forgot to animate or lingered unintentionally | Quiet hold, contemplative framing, sustained reading pause, minimalist film |
+| `silence` / `drop` | Cut-off audio, missing bed, accidental dead air | Dramatic stopdown, silent piece, quiet breathing space |
+| Flat intensity curve | Film was meant to build to a climax and stayed dull | Hypnotic loop, ambient piece, steady understated explainer |
+| Off-beat cut / low beat-sync | Music-driven cut drifted off tempo by accident | Voice-led film, syncopation, counter-rhythmic tension, free-rhythm cinema |
+| Planned cut visually invisible (`similar`) | Accidental duplicate shot or missing visual change | Deliberate subtle match-cut or gradual reveal |
+| Mid-shot `pop` | Coordinate bug, easing glitch, or asset swap artifact | Intentional jump-cut / flash-frame / glitch effect |
 
-A render of one `--scene` or a `--range` is read with the same flag. A render that isn't as long
-as the film is refused, with the render to make; one of an older version of the same length isn't
-caught that way, so render again after every change before reading it.
+Note: `corte rhythm` refuses a render shorter than the film; always re-render after changes so you
+don't measure a stale file.
 
-## The checklists
+## Two-stage review: technical gate vs. creative diagnosis
 
-Read these against the sheets. Each failure becomes a note with its frame.
+Separate **mandatory technical defects** from **contextual creative judgment** so intentional style
+is never automatically rejected:
 
-**Story**
-- The first second shows something specific and moving, and frame 0 works as a thumbnail.
-- Each shot shows one idea, and you can say it in a sentence.
-- Something changes every two to four seconds: a new fact, a turn, a reveal, a cut.
-- The end lands: the button, the reveal or the call to action, then the end card held.
+### Stage A: Hard technical & delivery gate (must pass)
+- `bunx tsc` and `bunx corte check` are clean (no undeclared assets, build errors, missing glyphs,
+  unintended text/box overflow, or violations of required platform safe areas).
+- No accidental mid-shot pops, unintended animation cutoffs at shot boundaries, or overlapping
+  unintended voice lines (`corte timeline`, `corte motion`).
+- Informational text and captions are legible at the target viewing size and meet contrast
+  requirements (WCAG 2.1 SC 1.4.3) across every frame they show.
+- No photosensitive flash violations (> 3 high-contrast full-frame flashes/s, WCAG 2.1 SC 2.3.1).
+- Facts, names, numbers, and quotes match the user's brief (nothing fabricated).
+- Delivered file matches requested format, aspect ratio, duration, loudness/true-peak target (when
+  applicable), decodes cleanly, and `assets/CREDITS.md` covers external assets and synthetic voices.
 
-**Picture**
-- One focal point per frame. Squint at the sheet: the brightest, largest or most saturated thing
-  is the one that matters.
-- Nothing that must be read is outside the safe margins of `look.ts`, or under a platform's buttons
-  in vertical video.
-- Every color is one of `look.ts`'s. Every face and size is one of its type sizes.
-- Text contrasts with what's behind it, at every frame the text shows, not only where it lands.
-- Shots look like one film: the same palette, faces, line weights and motion.
-- A drawn character holds together at every pose. Crop each part with `corte frame --focus` at
-  the poses its shot holds and between them, and compare each crop with the character's model
-  sheet or reference: which side of a hand the thumb and palm show, joints, where a limb meets a
-  shoe or a body, a held thing inside the hand, and what is in front of what where parts overlap.
-  A full frame hides all of these.
+### Stage B: Contextual creative diagnosis (judge against the brief & references)
+Ask these questions relative to **this specific brief** — do not enforce generic defaults:
 
-**Motion**
-- Entrances are staggered with a reason, not all at once and not in a metronome row.
-- Things that arrive ease out; things that leave ease in, and leave faster than they came.
-- A title that landed holds dead still. Nothing drifts unless drifting is the idea.
-- One hero move per shot, and the eye knows where to look before it starts.
-- No animation is cut off by the end of its shot.
-- Overshoot and shake only where something hits.
+- **Brief & audience fit**: does the opening, tone, pacing, and ending deliver what the brief asked
+  for? If a reference was supplied, do corresponding frames and consecutive motion frames capture
+  its grammar (`references/reference-analysis.md`)?
+- **Visual clarity & intentionality**: is the viewer's eye guided where the piece wants it to go
+  (whether via tight framing, wide negative space, symmetry, or controlled density)? Are typography,
+  palette, and textures deliberate choices for this subject rather than lazy defaults?
+- **Motion & pacing**: do timing, curves, holds, stillness, or secondary motion match the subject's
+  material and emotional tone? Does informational text stay readable long enough to be absorbed?
+- **Sound & silence**: does audio support the picture's meaning (clear speech when narration
+  matters, intentional foley/off-screen sound/music, or deliberate silence without accidental gaps)?
+- **Character / illustration integrity** (when drawn): inspect close-ups with `corte frame --focus`
+  for joints, hands, overlaps, and proportion consistency across poses.
 
-**Text**
-- Every on-screen line holds at least half a second plus a third of a second a word.
-- No line longer than about six words in motion graphics, or 42 characters in a subtitle.
-- No typos, no orphaned single word on a line, no text the narration reads out word for word.
+Log actionable issues with frame numbers by severity (**P0** broken/illegible/wrong-brief,
+**P1** noticeably undermines intent, **P2** optional polish). Fix P0 and P1; never "fix" a
+deliberate stylistic choice just because it breaks a generic heuristic.
 
-**Sound** (from `corte timeline` and the script, since you can't hear it)
-- Every visible hit has an effect on its frame, and every effect has something to see.
-- No voices overlap unless the script means them to; no line is cut by its shot's end.
-- Every beat the script holds is as long as it meant, in `corte timeline`'s `silences`: half a
-  second before a new idea, a full second after a punchline or a reveal.
-- The music stands under the voices (a film ducks music and ambience under every line, and
-  `corte listen` measures each line's margin), changes where the story changes, and
-  stops or drops before the punchline.
-
-**Shape**
-- The intensity curve has the shape the film wants, and the peak is where the script put it.
-- Each section brings a look or a sound not seen before; no stretch repeats the last one.
-- The cuts the music wants land on beats; the ones that don't, mean to.
-
-**Delivery**
-- The film is the length the brief asked for, and the format the platform wants.
-- Captions are burned in for silent autoplay, or exported, as the brief says.
-- `assets/CREDITS.md` covers every file the film didn't make, and synthetic voices are disclosed.
-
-## Verifying audio you can't hear
-
-- `corte listen Film.ts --loudness -14` measures the mix as it's delivered: its loudness and true
-  peak, and how far each line stands over what plays under it, with warnings. After
-  `corte install hearing` it also transcribes every line with Whisper and marks it ✓ or ✗ by
-  whether its words came through, and what it heard instead.
-- `corte timeline Film.ts` lists every sound with the frames it plays, lines at the length they
-  were said, and warnings: a voice that starts a line before its last one ends, a sound that
-  starts before the film or plays past its end. Music and ambience are left out of that last one,
-  since a bed is cut by the end on purpose: a button or a sting with the `music` role that rings
-  past the end is yours to see in the list.
-- Look for silence and spikes second by second: `corte rhythm Film.ts out/film.mp4` reads a
-  render's loudness over time and flags a `silence`, a `drop`, a `clip` and a `true_peak` with
-  their frames. Compare each against the script: a silence before a punchline is meant, one in the
-  middle of a line isn't. For a file corte didn't make, FFmpeg measures it (`tools.md`).
-- Then ask the user to listen, with specific questions: is every line clear over the music? Does
-  the hit at 0:12 land? Is anything too loud?
-
-## Verifying the rendered file
+## Verifying audio and the rendered file
 
 ```sh
+# Audio mix & intelligibility (match delivery loudness when delivering audio)
+bunx corte listen Film.ts --loudness -14
+
+# File integrity, streams, duration, and first frame
 ffprobe -v error -show_entries format=duration:stream=codec_name,width,height,r_frame_rate -of compact out/film.mp4
-ffmpeg -v error -i out/film.mp4 -f null -                    # decodes end to end: no output means no errors
-ffmpeg -v error -ss 0 -i out/film.mp4 -frames:v 1 out/first.png   # the thumbnail, as the file has it
+ffmpeg -v error -i out/film.mp4 -f null -
+ffmpeg -v error -ss 0 -i out/film.mp4 -frames:v 1 out/first.png
 ```
 
+Confirm:
 - Duration matches `corte timeline`'s frame count divided by fps.
-- There is an audio stream (unless the film is silent on purpose), and its loudness is on target.
-- The first frame is a good thumbnail.
-- Render to a new file name, or check the file's time, so you never review a stale render.
+- Audio stream exists (unless intentionally silent) and loudness/true peak fit the destination.
+- Render to a fresh filename (or verify timestamps) so you never inspect a stale MP4.
 
 ## Where a render's time went
 
-`corte render --json` says where the time went in the render it just did, so a slow film needs no
-second render to find its slow part:
+`corte render --json` profiles the render it just completed, so diagnosing slow renders needs no
+second pass:
 
-- `scenes`: each shot drawn, in the order it plays, with its `frames`, its `fps` (how fast they
-  came, as one process draws them, so with `--processes` each process's rate), and what a frame
-  cost, `sceneMsPerFrame` building it and `rasterMsPerFrame` drawing its pixels, with their totals.
-  The shot with the lowest `fps` is the slow one; whichever of the two costs is larger is where to
-  look. Building is views and timeline (TypeScript on one thread); raster is drawing, pixel
-  sources, shaders and 3D included. With many frames in flight, a frame's costs are how long it
-  took, the wait for a free rasterizer included, so they add up to more than the render took:
-  compare them with each other, not with the clock.
-- In each shot, `coresBusy`: how many cores its process kept busy while its frames came, every
-  thread's CPU (`cpuSeconds`) over its `seconds`; and `rssMiB`, the most memory the process held
-  meanwhile. A slow shot with about one core busy is waiting on one thread: TypeScript, such as a
-  pixel source that draws on the main thread, and `--processes` speeds it up. One with many busy
-  is using the machine already. One with few busy and a large raster cost is waiting on the GPU.
-  At the top, `cpuSeconds`, `coresBusy` of `cores` and `peakRssMiB` say the same of the whole
-  render; with `--processes`, the parts' added up.
-- In each shot, `parts`: what drawing a frame was made of, in milliseconds a frame, the longest
-  first: each `source` by `name` (`Pixels.source`, 3D and shaders included), `filters` by `name`
-  (a layer's, corte's own and the film's, in TypeScript), `footage` by asset (frames of video decoded), `svg` (the frame written for the
-  rasterizer: text and paths laid out, in TypeScript) and `raster` (the rasterizer drawing it, off
-  the main thread). The longest part is what to make cheaper: a source drawn at a lower resolution
-  or cached, a filter on a smaller layer, footage scaled down before it's declared. At the top,
-  `parts` adds them up for the whole render, and `prepareParts` says the same of preparing:
-  `modules`, `fonts`, `video`, `sound`, `source` (a source made ready), `timeline` (a film's
-  timeline run), `voices` (its lines spoken) and `footage`.
-- `slowestFrames`: the frames that took the most work, each with its `frame` in the film, its
-  `scene`, the two costs, its `parts` and its `contents`: what it draws, counted (nodes, shapes,
-  texts, images, videos, each source with the pixels it fills, blurs and the widest, shadows,
-  masks, layers and their filters, blends). Look at one with `corte frame Film.ts --at <frame>`.
-  Compare it with its shot's per-frame costs first: the first frames a process or a shot draws pay
-  for warming up, so on a light film they top the list without being the problem. While a source
-  drawn in TypeScript holds the main thread, the other frames in flight wait, and their wait shows
-  as scene or raster time they didn't spend: trust a shot's `fps` and its `parts` over one frame's
-  split.
-- `bitrateKbps` and `bytes` on each scene: what its frames weigh in the written file, read back
-  with ffprobe (not for a WebM, whose alpha ffprobe can't weigh). A shot of grain, noise, rain or fast detail takes many more bits than a still one;
-  when the file is too big, or a platform's bitrate cap would blur it, this names the shot to calm.
-- `slowestFrameAlone`: once the render is done, the slowest shot's slowest frame drawn again alone,
-  warm, three times: its building, its drawing and its `parts`, the middle run's, without the wait
-  of a render, its sources drawn on the main thread as `corte frame --measure` draws them. This is
-  what the frame costs.
-- `findings`: what the measures show, each with a `code`, a `message` and, when there's one, the
-  command to run `next`. `one_thread`: a shot that took a fifth of the drawing or more kept under
-  1.5 cores busy, so it waits on one thread or on the GPU; `next` renders again in processes, which
-  helps views and sources given `prepare`, drawn on one thread a process (run it, and compare). `slow_frame`: what `slowestFrameAlone`
-  found, and the `corte frame … --measure` that measures it again. `memory_grows`: memory that
-  kept growing over the second half of a process's frames, likely a cache in a source that keeps
-  every frame. `preparing`: preparing took much of the render, and what most of it was.
+- `scenes`: per-shot `frames`, `fps`, `sceneMsPerFrame` (TypeScript build), `rasterMsPerFrame`
+  (drawing, pixel sources, shaders, 3D), `coresBusy`, `cpuSeconds`, and `rssMiB`. Low `coresBusy`
+  (~1) with high scene cost means single-thread TypeScript work (`--processes` helps); low
+  `coresBusy` with high raster cost means GPU wait.
+- `parts` & `prepareParts`: millisecond breakdown by `source`, `filters`, `footage`, `svg`, and
+  `raster` (and preparation phases `modules`, `fonts`, `video`, `sound`, `source`, `timeline`,
+  `voices`, `footage`). Optimize the largest contributor first.
+- `slowestFrames`: heaviest frames with `contents` counts. Compare against shot averages (first
+  frames pay warmup cost).
+- `bitrateKbps` and `bytes` per scene: identifies grain/noise/high-detail shots inflating file size.
+- `slowestFrameAlone`: re-measures the slowest shot's slowest frame warm and isolated.
+- `findings`: actionable diagnostics (`one_thread`, `slow_frame`, `memory_grows`, `preparing`) with
+  `next` commands.
 
-To make a slow frame cheaper, measure it alone before and after each change:
-`corte frame Film.ts --at <frame> --output out/slow.png --measure --json` gives its `measure`, with
-`sceneMs`, `rasterMs` and `parts`, in a few seconds instead of a render.
-
-At a terminal the card shows the same: a row per shot with its rate, a bar of a frame's cost,
-building in magenta and raster in cyan, and the cores it kept busy, then the slowest frames, the
-CPU and the memory.
+Measure single-frame optimizations quickly before re-rendering:
+`corte frame Film.ts --at <frame> --output out/slow.png --measure --json`.

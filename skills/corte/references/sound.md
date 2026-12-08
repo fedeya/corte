@@ -1,236 +1,233 @@
 # Sound
 
-Music, voices, effects and the mix: what to put where, and how to check what you can't hear.
-Frames are at 30 fps. The API is in `corte-api.md`; files and licenses in `tools.md`.
+Music, voices, sound effects, silence, and mixing in corte — separating mandatory delivery specs
+and perceptual principles from craft choices. The API is in `references/corte-api.md`; asset
+sources and licenses are in `references/tools.md`.
 
 ## Contents
 
-- The sound plan
-- Where a sound comes from
-- Music on the grid
+- Mandatory delivery specs vs. creative choices
+- Sound philosophy and spotting
+- Building the world's own sounds
+- Music and rhythm
 - Voices
-- Effects
-- Silence
+- Effects and A/V sync
+- Silence and restraint
 - The mix
 - Loudness and delivery
 - A picture that follows the sound
 - Checking what you can't hear
 
-## The sound plan
+## Mandatory delivery specs vs. creative choices
 
-Write it down before building, beside the script, as part of the design:
+- **Mandatory (`TECH`)**: valid declared audio assets, no unintended clipping (true peak ≤ −1.5 dBTP
+  on delivery), platform delivery loudness (`--loudness -14` web/social, `-23` broadcast) when
+  delivering finished audio, AAC-LC 48 kHz (corte's default), and license/synthetic-voice
+  disclosure in `assets/CREDITS.md`.
+- **Perceptual (`PERC`)**: audiovisual synchronization detectability (ITU-R BT.1359-1), and
+  speech-over-background intelligibility when dialogue must be clearly understood.
+- **Craft & aesthetic (`CRAFT` / `AESTH`)**: how dense foley is, whether hits have sound effects,
+  whether sound lives off-screen, how much silence to hold, and whether music changes or stays
+  hypnotically steady. Derive these from the brief, genre, and references.
 
-- **Music**: which (a track the user may use, one from a library with its license, or a score
-  synthesized on the grid), its BPM and first downbeat, and how it changes with the story: where
-  it builds, drops out, turns, ends.
-- **Voices**: who speaks, with which model and voice, through which filter (a radio, a phone, a
-  hall).
-- **Effects**: one for every visible hit, and the bed under each place (a room tone, a crowd, a
-  machine).
+## Sound philosophy and spotting
 
-Most feed video autoplays muted, so the film should work muted, and sound should reward whoever
-unmutes it: music that turns with the story, hits you feel, voices with character.
+Sound does not exist just to mirror every visible movement. Film sound theory (Michel Chion,
+*Audio-Vision*) highlights three concepts that guide better creative choices than "every hit gets a
+sound":
 
-## Where a sound comes from
+- **Synchresis**: when a sound and a visual event land together, the brain automatically welds them
+  into one physical cause. Use this selectively for moments you want to feel tactile or weighty.
+- **Added value**: sound changes what an image *means* (calm, uneasy, huge, fragile, funny) even
+  when nothing is hitting or moving on screen.
+- **Acousmatic (off-screen) sound**: hearing something you do *not* see (room tone, distant
+  traffic, a breath before a cut, an off-screen door) builds space and anticipation. A sound does
+  *not* need a visible source on screen.
 
-As a look comes from the subject (`design.md`), so does a sound. Before choosing any stock effect,
-list five sounds only this world makes, and build them: a projector's clatter at eighteen frames a
-second, the 2,525 Hz beep that keyed a radio from the Moon, a record's crackle, a cowbell on the
-pampa, a moo through formants. Most are a few lines of `Sound.synth` (`corte-api.md`):
+**Contrasting valid sound approaches (pick what serves the brief):**
+- **Selective / cinematic spotting**: leave routine UI slides or minor moves silent; reserve
+  crafted sounds for structural turns, key physical interactions, and spatial ambience.
+- **Minimal / quiet / silent**: room tone, sparse single accents, or complete silence when the
+  brief calls for calm, intimacy, or muted visual contemplation. (Verify whether the target feed
+  autoplays muted — even in rich-sound films, essential information should survive muted playback
+  via captions or picture.)
+- **Kinetic / hyper-tactile foley**: dense, rhythmic, playful sound design synced tightly to motion
+  for slapstick, arcade/retro, or high-energy motion promos.
+- **Music-led**: a strong track carries momentum and structure; foley stays minimal or absent so it
+  doesn't clutter the mix.
 
-- **A bed**: filtered noise for wind, rain, a room, a crowd; `noise() * gain`, smoothed.
-- **A tone**: a sine or a few, for beeps, hums, test signals, a theremin glide.
-- **A mechanism**: a short noise burst repeated at the machine's rate (a projector, a clock, a
-  typewriter), slightly irregular.
-- **A voice-like sound**: a buzz through two or three band-pass filters at vowel formants (a moo,
-  a groan, a robot), or FM (`score.md`).
-- **Wear**: crackle (rare loud clicks over a faint hiss), tape wow (a slow pitch wobble), a
-  bitcrush for an old machine.
+Write a short sound plan before building: music (or intentional absence), voices (if any), spatial
+ambience (if any), and the specific moments worth accenting.
 
-corte's built-in effects (`Foley.impact()`, `whoosh`, …) are placeholders and glue: fine for a hit,
-never the film's signature.
+## Building the world's own sounds
 
-## Music on the grid
+When a piece has a distinct physical or sonic world, bespoke sounds beat generic stock whooshes.
+Most world-specific textures are a few lines of `Sound.synth` (`references/corte-api.md`):
 
-- Frames a beat: `fps × 60 / BPM`. At 30 fps, 120 BPM is 15 frames, 128 is 14.06, 140 is 12.86,
-  150 is 12. Tempos with whole frames a beat at 30 fps: 60, 72, 75, 90, 100, 120, 150, 180. That's
-  for planning: the timeline waits in beats, `Tempo.beats(n)` and `Tempo.next("beat")`, which keep
-  each moment exact, and a view counts from the beat's line, `Video.since(now, beat.from)`.
-- A track you were given: find its BPM (often in the file name or metadata; otherwise count beats
-  over 30 seconds) and where its first downbeat is, in seconds. Set the BPM in `timeline.ts` and
-  play the track from that downbeat on a bar line, `Sound.play(track, { trimStart: "0.42 seconds" })`,
-  so its beats fall on the film's.
-- A synthesized score: `score.md` has how to write it (a motif first, instruments from the
-  subject's world, a tempo map, an arrangement that changes at every section) and the recipes:
-  drums, acid bass, bells, plucks, pads, chiptune, reverb and delay. `templates/film/score.ts` is a
-  scaffold with that structure, not a sound to keep.
-- The music changes where the story changes: a new section, a drop, a key change, a stop. Music
-  that runs unchanged under a whole film flattens it.
-- On TikTok, sound is on, and TikTok's own research reports tracks above 120 BPM raise
-  view-through (a platform's figure for its feed).
+- **A bed**: filtered noise for wind, rain, a room, or a crowd (`noise() * gain`, smoothed), played
+  with `Sound.loop`.
+- **A tone**: sines or harmonics for beeps, hums, test signals, or glides.
+- **A mechanism**: short noise bursts at a machine's cadence (projector, clock, typewriter), slightly
+  irregular.
+- **A voice-like texture**: buzz through 2–3 band-pass filters at vowel formants, or FM
+  (`references/score.md`).
+- **Wear**: rare loud clicks over faint hiss, slow pitch wobble (tape wow), or bitcrush.
+
+corte's built-in `Foley.*` (`whoosh`, `impact`, `click`, `clack`, `snip`, `shing`, `zap`,
+`powerDown`, `chop`, `kaching`, `chime`, `sweep`, `riser`, `pop`) are fast glue and prototypes;
+rely on them selectively or replace them with custom `Sound.synth` / CC0 recordings (`references/tools.md`)
+when the sound is a signature moment.
+
+## Music and rhythm
+
+- **Frames per beat**: `fps × 60 / BPM` (at 30 fps: 60, 72, 75, 90, 100, 120, 150, 180 BPM yield
+  whole frames per beat). In corte, wait in beats via `Tempo.beats(n)` and `Tempo.next("beat")` so
+  timing stays exact in flicks at any BPM, and animate from `Video.since(now, beat.from)`.
+- **Supplied track**: find its BPM and first downbeat (in seconds), set BPM in `timeline.ts`, and
+  start the track aligned on a bar line with `Sound.play(track, { trimStart: "0.42 seconds" })`.
+- **Synthesized score**: see `references/score.md` for forms, motifs, tempo maps, and DSP recipes.
+  `templates/film/score.ts` is a structural scaffold, not a finished sound.
+- **Musical shape**: in narrative or arc-driven pieces, changing arrangement at story turns (adding
+  or stripping layers, shifting register, dropping out) reinforces progression. In hypnotic,
+  minimal, ambient, or meditative pieces, a steady unchanging bed or drone can be the right choice
+  so subtle visual changes stand out.
 
 ## Voices
 
 | Model | Use it for |
 |---|---|
-| `supertonic-3` | Anything not in English: Spanish, French, German, Portuguese, Japanese and 26 more; ten voices, `F1`–`F5` and `M1`–`M5` |
-| `kokoro` | English narration: `af_heart`, `af_bella`, `am_michael`, `bm_george` and more, American and British |
-| `kitten-nano` | Small English parts and characters: `Bella`, `Luna`, `Rosie`, `Kiki`, `Jasper`, `Bruno`, `Hugo`, `Leo` |
-| `chatterbox` | A part that has to act: a villain's threat, a scream, a whisper, in 19 languages; `intensity` from 0 flat to 2 a shout; any voice copied from a recording. Slow, so keep it for the lines that need it |
+| `supertonic-3` | Non-English languages (Spanish, French, German, Portuguese, Japanese and 26 more); ten voices (`F1`–`F5`, `M1`–`M5`) |
+| `kokoro` | English narration (`af_heart`, `af_bella`, `am_michael`, `bm_george`, etc., US and UK) |
+| `kitten-nano` | Short English parts and characters (`Bella`, `Luna`, `Rosie`, `Kiki`, `Jasper`, `Bruno`, `Hugo`, `Leo`) |
+| `chatterbox` | Expressive acting (shouts, whispers, threats) in 19 languages via `intensity` (0–2), or voice cloning from a recording. Slower — reserve for lines that need it |
 
-- **Cast** like a director: one narrator for the whole film; every character a voice of their own
-  that you'd tell apart with your eyes closed; a filter for where they are (`Futz.radio()` for a
-  speaker, `Futz.telephone()`, `Futz.megaphone()`, `Futz.hall()`, `Futz.cave()`, `Futz.nextRoom()`). Each is a `Speech.Voice` class, cast
-  once in `Film.ts`. Starting points:
+- **Casting**: keep one narrator consistent across a film (unless multi-voice is the concept); give
+  distinct characters distinguishable voices; use spatial filters (`Futz.radio()`, `Futz.telephone()`,
+  `Futz.megaphone()`, `Futz.hall()`, `Futz.cave()`, `Futz.nextRoom()`) when a voice belongs in a
+  physical space or device. Declare each `Speech.Voice` class once.
 
-  | Want | Try |
+  | Character / tone | Starting point |
   |---|---|
-  | A deadpan documentary narrator, British | `kokoro` `bm_george` at 0.9 to 0.95 (Turbina's) or `bm_lewis` |
-  | A warm, plain narrator, American | `kokoro` `af_heart`, `am_michael` |
-  | A bright or young character | `kitten-nano` `Kiki`, `Bella`, `Jasper` |
-  | An announcer, an arcade, a robot | `kitten-nano` through `Futz.megaphone()`, `Futz.stadium()` or `Futz.robot()` |
-  | A monster, a ghost, a chipmunk | any voice through `Futz.monster()`, `Futz.ghost()`, `Futz.chipmunk()` |
-  | A line that shouts, threatens or breaks | `chatterbox` with `intensity` 1.5 to 2 on that line, its voice declaring `acts: ["intensity"]` |
-  | Spanish, French, German, Portuguese, Japanese… | `supertonic-3` with `language`, `F1`–`F5` or `M1`–`M5` |
+  | Deadpan documentary narrator (UK) | `kokoro` `bm_george` (speed ~0.9–0.95) or `bm_lewis` |
+  | Warm, plain narrator (US) | `kokoro` `af_heart`, `am_michael` |
+  | Bright or young character | `kitten-nano` `Kiki`, `Bella`, `Jasper` |
+  | Announcer, arcade, robot | `kitten-nano` through `Futz.megaphone()`, `Futz.stadium()`, or `Futz.robot()` |
+  | Monster, ghost, chipmunk | any voice through `Futz.monster()`, `Futz.ghost()`, `Futz.chipmunk()` |
+  | Expressive shout / whisper / intensity | `chatterbox` with `acts: ["intensity"]` (`intensity` 1.5–2) |
+  | Non-English narration | `supertonic-3` with `language`, `F1`–`F5` or `M1`–`M5` |
 
-- **Audition**: you can't hear the voices, the user can. Before the script gate, say one line of
-  the script with two or three candidate voices (a scratch film whose timeline says it once in
-  each, then `bunx corte render audition.ts --output out/audition.wav`, the sound alone) and let the
-  user pick.
-- `speed` from 0.9 to 1.1. Past that, cut words instead.
-- `kokoro`, `kitten-nano` and `supertonic-3` read a line as written: no emotion, emphasis or pitch
-  to ask for. What directs their reading is the text and the time around it: punctuation (a full
-  stop lands, a question rises, an ellipsis trails), short lines split where a breath goes, a
-  faster `speed` for panic and a slower one for a punchline, and the silence before a reaction. A
-  line that has to act, a threat, a shout, a whisper, is `chatterbox`'s with `intensity`, or a
-  cloud voice's, ElevenLabs (`tools.md`); a sung line is a recording's.
-- Spell numbers and acronyms as they're said, and give the caption the written form.
-- Lines follow each other, since `say` waits until a line is said: pause between them with
-  `Effect.sleep` in seconds: 0.15 to 0.25 between lines of one speaker, 0.25 to 0.5 between
-  speakers, half a second or more before a punchline lands.
-- The user's own recording: `Assets.sound("Take", file, { role: "dialogue" })`, declared in
-  `assets.sounds` and played with `Sound.play`. It isn't captioned: put its words on screen
-  yourself, or cast a voice with it (`tools.md`). To key the picture to its words, transcribe it
-  with word timestamps (`tools.md`) and return each word's moment as a mark,
-  `Moment.add(start, Duration.seconds(word.start))`.
-- Supertonic's license asks you to say the voice is machine-generated (in the credits) and to
-  impersonate no one. A cloud voice casts a voice as a model does: ElevenLabs is
-  `Villain.toLayer(ElevenLabs.voice(id, { model, language }))`, any other service
-  `Narrator.toLayer({ speak })`, and `Speech.cached` keeps its takes in corte's cache so a line
-  isn't paid for twice (`tools.md`).
+- **Audition**: when voice tone matters and you can't hear takes, render a short `.wav` audition
+  (`bunx corte render audition.ts --output out/audition.wav`) with 2–3 candidate voices and let the
+  user choose.
+- **TTS technical limits**: keep `speed` roughly within 0.9–1.1 (outside that range current local
+  models introduce audible artifacts — edit word count instead). `kokoro`, `kitten-nano`, and
+  `supertonic-3` read text literally: shape phrasing through punctuation, splitting breath pauses
+  with `Effect.sleep`, and spelling numbers/acronyms phonetically while giving captions the written
+  form.
+- **Pacing between lines**: `say` waits until a line finishes; use `Effect.sleep` for natural
+  breaths (e.g., ~0.15–0.25 s within one speaker, ~0.25–0.5 s between speakers, longer before/after
+  a major reveal — or overlap deliberately for rapid banter).
+- **User recordings & cloud voices**: declare recordings with `Assets.sound("Take", file, { role: "dialogue" })`
+  and align picture via word timestamps (`references/tools.md`). Cloud voices (ElevenLabs or custom
+  `Narrator.toLayer`) should be wrapped in `Speech.cached` so lines aren't billed repeatedly. Note
+  Supertonic's license requires disclosing machine-generated voices in credits and prohibiting
+  impersonation.
 
-## Effects
+## Effects and A/V sync
 
-- An **impact** sits on the contact frame, or two frames after the picture: the eye forgives
-  sound up to two frames late and notices it one frame early.
-- A **riser** ends exactly on the reveal. A **whoosh** peaks on the fastest frame of the move it
-  goes with, so it starts a little before it. Don't work out where they start: play them where
-  the moment is and say which of their points lines up with it, `sync`.
-  `Sound.play(Foley.riser({ length: "2 seconds" }), { sync: "end" })` at the reveal,
-  `Sound.play(Foley.whoosh({ length: "0.8 seconds" }), { sync: "peak" })` at the move's fastest.
-- Layer for the big moments (an impact with a low boom and a click on top); keep whooshes
-  restrained: a whoosh on every move is noise.
-- A bed under each place (room tone, wind, a crowd, a projector) makes a picture a place. Build
-  one with `Sound.synth` and a little seeded noise, played with `Sound.loop` under its shots.
-- corte's effects: `whoosh`, `impact`, `click`, `clack`, `snip`, `shing`, `zap`, `powerDown`, `chop`,
-  `kaching`, `chime`, `sweep`, `riser`, `pop`, and `Sound.synth(name, { length, render: (age, noise) => sample })`
-  for anything else. Every one is synthesized: nothing to license, same on every render.
-- For effects corte can't synthesize well (a real door, a crowd laughing, rain), use a CC0 file
-  (`tools.md`), declared with `Assets.sound`, and credit it.
+- **Perceptual A/V sync (ITU-R BT.1359-1)**: human observers are asymmetrically sensitive to sound
+  timing — in broadcast lip-sync evaluations, detectability averages roughly **+45 ms early**
+  (~1.3 frames at 30 fps) versus **−125 ms late** (~3.75 frames at 30 fps), because light reaches us
+  before sound in physical space. For sharp percussive hits, place the transient on the contact
+  frame (or 1 frame after if testing by ear); avoid triggering impact transients early unless you
+  want a deliberate anticipatory cue.
+- **Sync points in corte**: use `sync` instead of manual math —
+  `Sound.play(Foley.riser({ length: "2 seconds" }), { sync: "end" })` ends on the reveal;
+  `Sound.play(Foley.whoosh({ length: "0.8 seconds" }), { sync: "peak" })` peaks on the fastest frame.
+- **Restraint over clutter**: layering a sub boom + crisp click works for a major impact, while
+  putting a whoosh on every slide creates fatigue. Leave secondary moves silent when the mix is
+  already carrying music or voice.
 
-## Silence
+## Silence and restraint
 
-A gap before an impact makes it hit harder, and silence only works against sound. Pull the music
-out a third to two thirds of a second (10 to 20 frames) before a reveal or a punchline,
-the held beat wrapped in a fade, `yield* Effect.sleep("0.5 seconds").pipe(Mix.fade("music", { to: 0, over: "0.15 seconds" }))`,
-then land the hit on the downbeat, `Tempo.next("bar")`. After the end card's sting, let the last chord ring out rather than
-cutting it.
+Silence is an active design element, not an error to patch:
+
+- **Trailer stopdown** (one common commercial pattern): duck or cut music ~0.3–0.6 s before a
+  reveal or punchline (`Effect.sleep("0.5 seconds").pipe(Mix.fade("music", { to: 0, over: "0.15 seconds" }))`),
+  then land the turn. Effective in promos and comedy, clichéd if used in every film.
+- **Sustained quiet / room tone**: holding low-level room tone or pure silence lets small visual
+  details or a single quiet voice carry huge weight.
+- **Abrupt silence**: cutting sound dead on a visual shock creates immediate tension.
+- **Natural ring-out**: letting a final chord, reverb tail, or room tone decay naturally often
+  lands better than an abrupt cut at the last frame.
 
 ## The mix
 
-- **Speech at least 10 LU above music**, and 15 above ambience. A film's mix dips every `music`
-  and `ambience` sound under every line with a compressor: about 10 dB under a normal voice, less
-  under a quiet one, such as a recording played as dialogue. Start from a music `gain` of 0.3 to
-  0.5 under narration and 0.6 to 0.9 where nothing is said, bring a role down around a line with
-  `effect.pipe(Mix.fade(role, { to, over, release }))`, and measure with `corte listen`, which gives every line's margin,
-  a recording's too. Dense synthesized loops are louder than they look: they often end near 0.1.
-- Effects sit under the voice too; an impact louder than the line it lands on hides the line.
-- Sounds that share a space share a group: `Mix.group("Hall", { role, filters: [Mix.reverb(…)] })`
-  and `through: Hall` on each, so they ring in one room rather than each in its own. A voice's
-  level, side and color belong on its class (`{ gain, pan, filters, through }`), not on every line.
-- corte's mix ends in a limiter that holds its true peak, between samples too, under −1.5 dBTP,
-  so an encoder doesn't clip it; `corte listen` prints the true peak. A mix pushed into the
-  limiter sounds squashed: raise the quiet parts rather than everything.
+- **Dialogue intelligibility (perceptual/broadcast practice)**: when speech must be effortlessly
+  understood (explainers, tutorials, voiceover), keep speech clearly above background beds — aim
+  for **≥ 10 LU** above music and ~15 LU above ambience (check per-line margins in `corte listen`;
+  corte's mix automatically ducks `music` and `ambience` under spoken lines). Start music around
+  `gain: 0.3–0.5` under narration (dense synth loops often need ~0.1–0.2) and `0.6–0.9` in
+  instrumental stretches, or shape explicitly with `Mix.fade`.
+  - *Expressive exceptions*: music-led edits, crowded diegetic scenes, or stylized vocals may
+    intentionally narrow this margin when effortless narration is not the goal.
+- **Effects under speech**: keep foley/impacts below voice level when they overlap spoken words.
+- **Shared acoustic space**: route sounds in the same room through one `Mix.group("Hall", { role, filters: [Mix.reverb(…)] })`
+  with `through: Hall`. Keep each voice's base `{ gain, pan, filters, through }` on its voice class.
+- **Headroom**: corte's limiter caps true peak under −1.5 dBTP. If a mix slams the limiter it
+  sounds squashed — reduce the loudest peaks rather than pushing everything up.
 
 ## Loudness and delivery
 
-| Destination | Target |
+| Destination | Standard / Target |
 |---|---|
-| Social and the web (YouTube, X, TikTok, Instagram, LinkedIn) | −14 LUFS integrated, true peak −1.5 dBTP or lower |
-| AES recommendation for online video | −16 ±1 LUFS, −1 dBTP |
+| Web & social (YouTube, X, TikTok, Instagram, LinkedIn) | −14 LUFS integrated, true peak ≤ −1.5 dBTP |
+| Online video (AES TD1008) | −16 ±1 LUFS, −1 dBTP |
 | Broadcast (EBU R 128) | −23 LUFS, −1 dBTP |
 
-YouTube turns louder uploads down to −14 but never turns quieter ones up, so a quiet film plays
-quiet. corte's own mix often comes out around −20 LUFS: deliver it at the destination's loudness
-with `--loudness`, and listen to it the same way, since `corte listen` without it measures the mix
-as it's mixed:
+corte's unnormalized mix often lands near −20 LUFS. Deliver at target loudness with `--loudness`
+(and check with the same flag on `corte listen`):
 
 ```sh
 bunx corte render Film.ts --output out/film.mp4 --loudness -14
-bunx corte listen Film.ts --loudness -14   # what that delivers: -14.0 LUFS, its true peak, the lines
+bunx corte listen Film.ts --loudness -14
 ```
 
-In code it's `loudness` on `Movie.render`, `Movie.soundtrack` and `Movie.listen`. The whole mix is
-turned by one gain before its limiter, so the voices stand as far over the music as before and no
-peak passes −1.5 dBTP. It's measured over the whole film: `--scene Hook` gets the film's gain and
-sounds as it does in the film. It's turned up no further than where the limiter would pull the
-peaks down more than 3 dB, so a mix with loud hits over quiet parts stays short, and `corte listen`
-says by how much: turn the loudest sounds down rather than everything up. Where it's delivered
-belongs on the command line, since one film goes out at −14 for the web and −23 for broadcast; a
-`Mix.loudness` on the master is the film's own level, which every delivery starts from.
+In code, pass `loudness` to `Movie.render`, `Movie.soundtrack`, or `Movie.listen`. Loudness
+normalization applies a single gain across the full film before the limiter (capping peak
+reduction at ~3 dB so dynamics aren't crushed; `corte listen` warns if dynamic peaks prevent
+reaching target). Keep destination loudness on the CLI so one film can export at −14 LUFS for web
+and −23 LUFS for broadcast. Delivered audio is AAC-LC stereo at 48 kHz.
 
-A file corte didn't make is FFmpeg's to measure and normalize (`tools.md`, FFmpeg).
-
-The delivered audio is AAC-LC stereo at 48 kHz, which is what corte writes.
+*(Note: if a film is intentionally silent or whisper-quiet — e.g. subtle room tone only — do not
+blindly boost quiet ambience up to −14 LUFS, which would make room tone roar.)*
 
 ## A picture that follows the sound
 
-A visualizer, a mouth that opens with a voice, a ring that swells with the bass, a cut on every
-kick: read the sound the film plays rather than animate a guess of it. `Mix.listen` in the
-timeline, a `Mix.Listening` in the shot's props, `Cut.level`, `Cut.spectrum`, `Cut.waveform` and
-`Cut.onset` in the view (`corte-api.md`, Sounds).
+For audio-reactive visuals, read the actual audio (`Mix.listen` in timeline, `Mix.Listening` prop,
+`Cut.level`, `Cut.spectrum`, `Cut.waveform`, `Cut.onset` in views — see `references/corte-api.md`):
 
-- **Listen to the narrowest thing that moves the picture.** A mouth listens to its voice, not to
-  the mix, or the music opens it. A pulse on the kick listens to the music's lows,
-  `{ hz: { from: 30, to: 150 } }`, not the whole track, or every hat flashes it. A meter of what
-  the audience hears listens to `"mix"`, ducked under the voices as they hear it.
-- **Read it relative.** `{ relative: true }` reads 0 at the listening's quiet and 1 at its loud,
-  so turning the music down for a line doesn't shrink what swells with it, and no range has to be
-  guessed. Read dBFS only when the picture should follow the level as heard, a meter: then map the
-  quiet and loud `corte listen` lists with `Animation.interpolate`, and run it again after the mix
-  changes.
-- **Hits are onsets, not thresholds.** `Cut.onset` is the last hit and the next, as `Cut.beat` is a
-  beat: a flash is a few frames from `on.from`, a decay a few frames from it too
-  (`Video.since(now, on.from)`), so it doesn't stretch to the next hit or the film's end. After the
-  last hit there's no `to`. A level over a threshold flickers on a sustained note and misses a quiet
-  hit.
-- **Check it on frames.** `corte frame` at an onset's frame from `corte listen` and at a frame
-  between two: the picture should differ. `corte strip` over a bar shows the motion.
+- **Listen to the narrowest source**: a mouth listens to its voice (not the mix); a kick pulse
+  listens to lows (`{ hz: { from: 30, to: 150 } }`); an audience meter listens to `"mix"`.
+- **Use `{ relative: true }`** so normalized `0..1` dynamics survive mix-level changes; use dBFS
+  only when visualizing literal loudness.
+- **Use `Cut.onset` for hits** (animating decay from `Video.since(now, on.from)`) rather than raw
+  level thresholds, which flicker on sustained notes and miss quiet transients.
+- **Verify visually**: draw one `corte frame` on an onset from `corte listen` and one between
+  onsets to confirm the visual responds cleanly.
 
 ## Checking what you can't hear
 
-- `bunx corte timeline Film.ts` gives every sound's and line's frames, and warnings about a voice
-  over its own last line, or a sound before or past the film.
-- Its `silences` (a `silence` row in the text) are the beats between lines: the frames and seconds
-  no line plays, the lines on either side, and what plays `under` it. Check each held beat there,
-  not by subtracting frame ranges; an empty `under` is dead air, nothing at all plays.
-- `bunx corte listen Film.ts` measures the mix as a whole, and each line against what plays under
-  it, in dB: under 6 it warns that the line may be hard to make out; aim for 10 or more. After
-  `corte install hearing`, it also transcribes every line with Whisper and marks it ✓ or ✗ by
-  whether the words came through: the check for a line nobody can make out.
-- `corte rhythm Film.ts out/film.mp4` reads a render's loudness second by second, and flags
-  silences, drops and clipping (`review.md`, Verifying audio).
-- A view that reads the sound: `corte listen` lists what the film listens to, its range in dBFS
-  and its onsets' frames; draw a frame on an onset and one between.
-- Then ask the user to listen, with specific questions: is every line clear over the music?
-  Does the hit at 0:12 land? Is anything too loud, or too quiet?
+- `bunx corte timeline Film.ts`: inspects every sound/line range, overlapping lines, out-of-bounds
+  sounds, and `silences` (check whether empty `under` gaps are intentional silence or dead air).
+- `bunx corte listen Film.ts [--loudness -14]`: measures integrated loudness, true peak, per-line
+  speech-to-bed margin in dB (warns under 6 dB), and with `corte install hearing`, Whisper
+  transcription (✓/✗ per line).
+- `bunx corte rhythm Film.ts out/film.mp4`: plots loudness over time and flags `silence`, `drop`,
+  `clip`, and `true_peak`. Treat `clip` and `true_peak` as technical defects; diagnose `silence`
+  and `drop` against the brief's intent.
+- **Perception boundary**: metrics confirm loudness, intelligibility margins, and timing, but
+  cannot judge timbre, groove, emotional fit, or subtle synthesis harshness. When delivering a film
+  with significant sound or score, invite the user to listen in `corte preview` with targeted
+  questions (e.g., whether lines sit clearly over music, whether key hits feel right, whether any
+  synth tone sounds harsh).

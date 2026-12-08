@@ -1,152 +1,192 @@
 # Design
 
-How to give a film a look of its own, and the numbers that keep it legible on every screen it
-will play on: palette, type, composition, safe areas and formats.
+Visual decisions in a corte film: how to derive a look from the brief, subject, and references;
+which constraints are mandatory (accessibility, delivery, safe areas); and how color, typography,
+framing, and texture shape what the audience feels.
 
 ## Contents
 
+- Mandatory constraints vs. creative choices
 - Where a look comes from
-- Tokens first, then a second pass
+- Design tokens in `look.ts`
 - Color
-- Type
-- Composition
+- Typography
+- Composition and framing scale
 - Safe areas
 - Formats and variants
 - Texture and effects
 
+## Mandatory constraints vs. creative choices
+
+Keep these separate when designing and reviewing:
+
+- **Mandatory (`TECH`)**: photosensitive flash safety (≤ 3 high-contrast full-frame flashes/s,
+  WCAG 2.1 SC 2.3.1), legible contrast on text meant to be read (WCAG 2.1 SC 1.4.3), platform
+  upload formats/codecs, and platform safe areas when delivering to feeds that overlay UI chrome.
+- **Perceptual (`PERC`)**: viewing-distance legibility, figure-ground separation, caption line
+  limits and reading speed, and visual hierarchy (what catches the eye first).
+- **Craft & aesthetic (`CRAFT` / `AESTH`)**: palette count, typeface count, framing scale, margin
+  style, symmetry, texture, and layout structure. Derive these from the brief, references, genre,
+  and intended audience experience — never from one house formula.
+
 ## Where a look comes from
 
-From the subject: its era, its materials, its vernacular, the objects and screens and printed
-matter of its world. A film about the history of cinema borrows each era's film stock and title
-cards; one about a terminal is set in a monospace with a phosphor glow; one about a bakery can
-be flour, paper bags and handwritten price tags. A look picked from a list of styles is a
-template; a look found in the subject is a choice.
+1. **Supplied brand or reference first**: if the user provides brand colors, typefaces, product UI,
+   or visual references, analyze and honor them (`references/reference-analysis.md`) before
+   inventing a new look.
+2. **Otherwise, the subject's own world**: its era, materials, tools, printed matter, lighting, and
+   vernacular. A film about cinema history draws from each era's film stock and title cards; a
+   terminal story draws from phosphor grids and monospace density; a bakery piece draws from flour,
+   paper, and handwritten ink.
+3. **Genre and audience**: a minimalist architectural study, an urgent kinetic-type promo, a dense
+   technical explainer, and a lush photographic film should not share a template.
 
-Write down three things the subject's world looks like before choosing anything, then choose the
-palette, faces and textures from them.
+## Design tokens in `look.ts`
 
-## Tokens first, then a second pass
+Centralizing visual decisions in `look.ts` keeps shots coherent through revisions because shots read
+shared values instead of hardcoding magic numbers:
 
-1. Write the tokens into `look.ts`: four to six named colors with a role each (ground, ink,
-   accent…), the two faces at most and their roles, the type sizes, the safe margins, and the
-   motion vocabulary (`motion.md`). Every adjective becomes a number: not "a warm palette" but
-   `#E9DEC8`; not "big title" but 168 px.
-2. Review them against the brief: if a similar brief for a different subject would land on the
-   same tokens, they aren't this film's yet. Push the choice that makes it specific. Spend
-   boldness in one place (a sketch, an ad: one bold move, the rest quiet) or everywhere,
-   escalating (a trip, a history told era by era, a spectacle: each section bolder than the last).
-3. Render one board with `corte frame` and look at it before drawing the rest. For anything
-   longer than a title card, the corte-director skill chooses the look in motion, on short
-   pilots of competing films (the corte-director skill's `references/directors.md`), and can
-   test open questions of a look in style frames first (the corte-director skill's
-   `references/look-room.md`).
-
-**A look per section.** When the story travels (eras, states of mind, worlds within worlds),
-design tokens per section, each its own palette, faces and texture, and keep one invariant
-across all of them (a melody, a character, a frame shape, one color) so it stays one film. Cuadro
-gives each era its own film stock and type; a trip changes its look at every stage.
-
-Consistency comes from code, not prose: shots that take their colors, sizes and moves from
-`look.ts` stay one film, and shots that write their own drift.
+- Put the film's colors, typefaces, type scale, safe margins, and shared visual/motion helpers in
+  `look.ts`. Turn vague adjectives into concrete values (`#E9DEC8`, not "warm").
+- **Multi-world / multi-section films**: define tokens per section (each with its own palette,
+  faces, or texture) and keep one deliberate thread across sections (a color, a grid, a shape, a
+  motif, or a framing rule) so it reads as one work.
+- **Small single-shot films**: inline constants in `Film.ts` are fine; don't create boilerplate
+  files just for ceremony.
+- Render one key frame (`corte frame`) early to validate the visual direction before building every
+  shot. (In `corte-director`, look exploration runs across competing pilots via the corte-director
+  skill's `references/directors.md` and style frames via the corte-director skill's
+  `references/look-room.md`.)
 
 ## Color
 
-- One ground, one ink, one or two accents, and a muted tone for what's secondary. Each color has
-  one meaning for the whole film: if the accent means "the product", it means nothing else.
-- Text contrast at least 4.5:1, or 3:1 for large type, at every frame the text shows, including
-  over moving pictures: put a box (a padded group with a `fill` round the label, or `box` on an `h.span`) or a scrim
-  behind text over footage.
-- No more than three flashes in any second: at least 10 frames between full-frame flashes.
-- Colors are opaque CSS colors (`#RRGGBB`, `oklch(...)`, a name); transparency is `opacity`. A gradient is a color with a reason (light, a
-  sky, a vignette in an old lens), not a default background.
-- For pixel art and dithered looks, take a palette from an existing one (a console's, a printing
-  process's): see `tools.md`.
+**Technical & safety rules:**
+- Colors in corte are any opaque CSS Color 4 value (`#RRGGBB`, `#RGB`, `oklch(...)`, `rgb(...)`,
+  named CSS colors); transparency is always set via `opacity`.
+- **Contrast for readable text** (WCAG 2.1 SC 1.4.3): keep informational text and captions at
+  ≥ 4.5:1 contrast (≥ 3:1 for large display type) across *every* frame they appear — including over
+  moving footage, using a scrim, shadow, or padded backdrop (`fill` or `h.span` `box`) when needed.
+  Purely decorative, atmospheric, or logotype text is exempt when it is not meant to carry
+  essential information.
+- **Flash safety** (WCAG 2.1 SC 2.3.1): never flash large/high-contrast areas or saturated red more
+  than 3 times in any 1-second window (≥ 10 frames between full-frame flashes at 30 fps). Small
+  localized glints or fine particles are not full-frame flashes.
 
-## Type
+**Craft & aesthetic range (pick what fits the brief):**
+- **Semantic explainer palette** (4–6 named colors: ground, ink, muted secondary, 1–2 accents with
+  consistent meaning): keeps complex diagrams and product stories immediately scannable.
+- **Monochrome / two-tone editorial** (1 ground, 1 ink, luminance steps only): communicates stark
+  focus, print authority, or minimal restraint.
+- **Polychromatic / photographic / graded**: rich natural imagery or archival stock unified by a
+  color grade, LUT/gradient map, or lighting temperature rather than a strict 4-color cap.
+- Gradients, glows, and flat fills are all valid tools when motivated (atmosphere, light direction,
+  retro screen, Swiss flatness); avoid them only as unthinking filler.
+- For pixel art and dithered looks, curated palettes (hardware or print) work well (`references/tools.md`).
 
-Choose faces for this film, deliberately: the face is part of the picture. One family for
-kinetic type, two at most per look (display and body), plus a monospace if the film shows code;
-a film with a look per section has faces per section.
-Faces are values: `GoogleFonts.<Family>({ weight })`, or a file of your own (`tools.md`).
+## Typography
 
-Build hierarchy from scale plus one more of weight, color, placement or motion, not all of them,
-and check it with a squint: blur your eyes at the sheet and the first thing you see should be the
-first thing to read.
+Type is part of the picture, not an afterthought. Declare every weight in `assets.fonts`
+(`GoogleFonts.<Family>({ weight })` or a static font file via `Assets.font`; see `references/tools.md`).
 
-| Frame | Smallest anything | Body and captions | Headlines |
+**Perceptual principles:**
+- **Viewing-distance legibility**: size text for how it will actually be watched, not just how it
+  looks zoomed in on a 27" monitor. Verify feed-destined pieces shrunk down (`review.md`).
+- **Hierarchy**: make reading order unmistakable using scale plus one or two reinforcing cues
+  (weight, contrast, position, or timing).
+- **Subtitles / captions** (delivery conventions): Netflix Timed Text specifies ≤ 42 characters per
+  line, max 2 lines, up to ~17–20 characters/second; BBC guidelines use 37 characters/line (broadcast)
+  and ~160–180 WPM. Apply these to **subtitles and accessibility captions**, not to sculptural
+  display typography.
+
+**Starting-point sizes by viewing context (adapt to brief and genre):**
+
+| Viewing context | Smallest readable label | Body / captions | Display headlines |
 |---|---|---|---|
-| 1920×1080, watched full screen | 28 px | 44 to 56 px | 96 px and up |
-| 1920×1080, watched in a phone's portrait feed (X, LinkedIn) | 54 px | 64 px | 120 px and up |
-| 1080×1920, vertical | 30 px | 47 to 56 px | 90 px and up |
+| 1920×1080 desktop / full-screen | ~24–28 px | ~40–56 px | ~84–160+ px |
+| 1920×1080 embedded in a phone portrait feed (X, LinkedIn) | ~48–54 px | ~60–68 px | ~110+ px |
+| 1080×1920 vertical mobile | ~28–32 px | ~44–56 px | ~84–140+ px |
 
-- At most about six words a line in motion; subtitles at most 42 characters a line.
-- Animate whole words or lines for headlines; letters one by one only for a playful rhythm.
-- When a layout is cramped, move the other elements before shrinking the type.
+**Contrasting valid typographic approaches:**
+- **Mobile promo / social explainer**: 1–2 families, generous scale, short punchy lines (often
+  4–7 words), high figure-ground contrast so it reads in a glance.
+- **Editorial / documentary / cinema titles**: quiet, small, wide-tracked serif or grotesque titles
+  with generous breathing room, or classic centered credits — small type is a deliberate tone, not
+  a mistake, when the destination is desktop/screen viewing rather than a muted phone feed.
+- **Kinetic typography / collage / zine**: dramatic scale contrasts, stacked or overlapping words,
+  word-by-word or letter-by-letter choreography, or 3+ mixed faces for distinct voices.
+- **Code / terminal / data stories**: monospace density where structural syntax matters; highlight
+  the active line or token so the viewer isn't asked to parse every character at once.
 
-## Composition
+## Composition and framing scale
 
-- **One focal point per moment.** The thing that matters is the largest, brightest or most
-  saturated in the frame, and the hero of a shot fills 40 percent of it or more.
-- Thirds at 1920×1080 fall at x 640 and 1280, y 360 and 720. In vertical video, favor y around
-  640: the lower third sits under the platform's buttons and captions.
-- Negative space is a choice: give the key word room around it.
-- Keep a consistent direction: if forward is left to right, every "yes" moves that way.
-- You are designing a video, not a web page: decide what the viewer notices first in each shot,
-  avoid rows of cards and dashboards of equal boxes, and use the whole frame.
+Decide what the viewer's eye should find first, and what the framing itself communicates:
+
+- **Tight / large subject (subject fills ~40–80% of the frame)**: creates immediacy, boldness,
+  product focus, and readability on small phone screens. Strong for ads, hero reveals, and mobile
+  clips.
+- **Medium / balanced framing**: shows a subject in relationship to its environment, labels, or a
+  second element. Strong for explainers, diagrams, and dialogue.
+- **Wide / small subject with expansive negative space (subject <15–25% of frame)**: communicates
+  scale, isolation, calm, precision, architecture, or silence. Never artificially enlarge a subject
+  just to hit a percentage target when the brief wants space or restraint.
+- **Rule of thirds, symmetry, and tension**: centered symmetry communicates formality, stability, or
+  monumentality; off-axis placement (thirds, golden areas, edge tension) creates momentum or room
+  for a counterpoint. In vertical video, keep primary subjects above the lower-third UI zone when
+  targeting social feeds.
+- **Spatial consistency**: if a film establishes a directional metaphor (e.g., left-to-right = time
+  or progress), keep it consistent unless breaking it signals a reversal.
+- **Layouts**: avoid generic web-card grids by default when telling a story visually — unless the
+  brief actually calls for a UI showcase, comparison grid, or dashboard walkthrough.
 
 ## Safe areas
 
-- **16:9**: keep titles inside 5 percent of every edge (96 px left and right, 54 top and bottom at
-  1920×1080), action inside 3.5 percent. `look.ts` keeps these as `safe`.
-- **9:16** (1080×1920): every platform covers parts of the frame with its interface.
+Apply platform safe areas whenever the film targets broadcast or social feeds with UI overlays (for
+gallery, desktop web embed, or theatrical contexts, visual margins are a design choice):
 
-| Platform | Keep clear (px at 1080×1920) |
+- **16:9 broadcast / web-safe**: keep essential titles inside ~5% of each edge (96 px left/right,
+  54 px top/bottom at 1920×1080) and essential action inside ~3.5%.
+- **9:16 social platforms** (1080×1920): platforms cover edges with chrome and buttons.
+
+| Platform | Keep unobstructed (px at 1080×1920) |
 |---|---|
 | YouTube Shorts | Top 288, bottom 672, left 48, right 192 |
-| TikTok | Top 240, bottom 660, sides 120, and a column of buttons about 180 px wide on the right from y 840 down |
+| TikTok | Top 240, bottom 660, sides 120, right button column ~180 px from y 840 down |
 | Instagram Reels | Top 269, bottom 672, sides 65 |
-| **One master for all three** | **Text and faces inside x 120 to 888, y 288 to 1248** |
+| **Combined cross-platform safe box** | **Essential text and faces inside x 120–888, y 288–1248** |
 
-- Instagram's profile grid crops a Reel to its middle 3:4; keep the cover's subject there.
-- Burned-in captions in vertical video sit above the interface and clear of the buttons down the
-  right: `Captions.box({ bottom: 720, x: 500, maxWidth: 740 })` at 1080×1920 centers them in the
-  master box, since its defaults (72 from the bottom, 80 percent wide) land under the buttons. A
-  narrator needs no name before each line: `speaker: false`.
-- Check with `corte frame` and a rectangle drawn at the safe box while you build, then remove it,
-  and with `corte check Film-vertical.ts --safe-area 0.15,0.18,0.35,0.11`: the master box above,
-  as shares of the frame's top, right, bottom and left.
+- Instagram's profile grid crops a Reel cover to its center 3:4.
+- Burned-in captions in 9:16 social video sit above the bottom chrome and clear of right-side
+  buttons: `Captions.box({ bottom: 720, x: 500, maxWidth: 740 })` at 1080×1920 centers them in the
+  combined box (pass `speaker: false` when there is a single narrator).
+- Verify with `corte check Film-vertical.ts --safe-area 0.15,0.18,0.35,0.11` (top, right, bottom,
+  left shares).
 
 ## Formats and variants
 
-| Platform | Deliver | Length |
+| Platform | Delivery spec | Length |
 |---|---|---|
 | X | 16:9 or 1:1, 30 or 60 fps; MP4 H.264 High, AAC-LC; 512 MB (Premium more) | 140 s (Premium up to 4 h) |
-| YouTube | 16:9, 1080p or 2160p, the source's frame rate | Up to 15 min unverified |
+| YouTube | 16:9, 1080p or 2160p, source frame rate | Up to 15 min unverified |
 | YouTube Shorts | 9:16, 1080×1920 | Up to 3 min |
-| TikTok | 9:16, 1080×1920, 23 to 60 fps, H.264 | Up to 10 min (more in the app) |
-| Instagram Reels | 9:16, 1080×1920; under 3 min to reach people who don't follow you | 3 s to 15 min |
+| TikTok | 9:16, 1080×1920, 23–60 fps, H.264 | Up to 10 min |
+| Instagram Reels | 9:16, 1080×1920; under 3 min for non-follower reach | 3 s to 15 min |
 | Instagram feed | 4:5, 1080×1350 | |
-| LinkedIn | 1:2.4 to 2.4:1, 10 to 60 fps, 5 GB | 3 s to 15 min |
+| LinkedIn | 1:2.4 to 2.4:1, 10–60 fps, 5 GB | 3 s to 15 min |
 
-corte's MP4 (H.264 High, `yuv420p` marked BT.709 with sRGB's curve, AAC-LC at 48 kHz, `faststart`) uploads everywhere; normalize
-its loudness first (`sound.md`). A film with heavy grain or noise compresses badly and can pass
-X's 512 MB: re-encode it smaller (`tools.md`, FFmpeg).
+corte's MP4 (H.264 High, `yuv420p`, BT.709 / sRGB, AAC-LC 48 kHz, `faststart`) uploads cleanly
+everywhere; normalize loudness first (`references/sound.md`). Heavy grain/noise inflates bitrate —
+check size against platform caps (`references/tools.md`, FFmpeg).
 
-**Variants.** A composition has one size, so each format is a composition of its own:
-
-- **Re-laid out** (best): shots that read the frame's size, `reads: { size: Video.Size }`, and lay
-  out from it in rows, columns and grids that fill the frame rather than from literal pixels, and a second `Film-vertical.ts`
-  that sets 1080×1920 and moves what doesn't fit. Design for the main format first.
-- **Framed** (fast): the 16:9 picture in the middle of a 9:16 frame over a blurred, darkened copy
-  of itself, with the shot's title above it and big captions below, all in the safe box.
+**Multi-aspect variants**: each aspect ratio is its own composition.
+- **Re-laid out (preferred)**: shots read `Video.Size` and adapt layout proportions cleanly to
+  1080×1920 (or 4:5 / 1:1) rather than hardcoding pixel coordinates.
+- **Framed (fast)**: place the 16:9 picture inside 9:16 over a subdued/blurred backdrop with title
+  and captions inside the safe box.
 
 ## Texture and effects
 
-Grain, dither, posterizing, gradient maps, displacement, holes, vignettes, glow, blur and color
-grading are corte primitives (`h.layer` filters `Scene.Filter.Grain`, `Dither`, `Posterize`,
-`GradientMap`, `Displace` and `Holes`, and group effects), and each says something: grain says
-film, dither says an old screen or print, posterizing says a screen print or a poster, a gradient
-map says a toned or duotone print, a wavering edge says a hand drew it, holes say a material that
-wore, a vignette says an old lens, glow says light. `Look` has some put together (`Look.chalk()`,
-`Look.boil(h.reads.time)`, `Look.sepia()`): a starting point to tune, not a finish. Use them where the
-story says so; on everything, they read as a filter applied to hide that nothing was designed.
+Grain, dither, posterizing, gradient maps, displacement, holes, vignettes, glow, blur, and color
+grading (`Scene.Filter.*`, group effects, `Look.chalk()`, `Look.boil(h.reads.time)`, `Look.sepia()`)
+carry strong material associations — film stock, old print, phosphor, hand-drawn ink, optics,
+atmospheric depth. Tune them deliberately to reinforce the film's world or mood; avoid slapping
+default grain, vignette, or glow onto every frame just to dress up an undesigned layout.

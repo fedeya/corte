@@ -1,70 +1,69 @@
 # Motion
 
-How things move in a film that looks made by hand: easing, springs, durations, staggers, the
-principles of animation in corte code, and cuts. Frames are at 30 fps (one frame is 33 ms);
-multiply by `fps / 30` for other rates.
-
-A motion starts at a mark, never at a frame number written in a view: the timeline returns the
-moment it starts (`Film.now`, a line's `start`), and the view counts frames from it,
-`Video.since(now, mark)`, or reads how far it has gone between two, `Moment.progress(now.at, {
-from, to })`. A line said later, or a shot made longer before it, then moves the motion with it.
+How movement, timing, holds, and cuts communicate weight, energy, and meaning in corte. Frame counts
+assume 30 fps (1 frame ≈ 33 ms); scale by `fps / 30` at other frame rates.
 
 ## Contents
 
-- A motion vocabulary per film
-- Easing
-- Springs
-- Durations
-- Staggers
-- The principles, in corte
-- Holding still
-- Cuts and transitions
-- What looks amateur
+- Technical invariant: mark-driven timing
+- Motion coherence by role and material
+- Curves, springs, and timing regimes
+- Animation craft principles (Lasseter 1987)
+- Stillness, holds, and secondary motion
+- Cuts, continuity, and transitions
+- Common motion pitfalls
 
-## A motion vocabulary per film
+## Technical invariant: mark-driven timing
 
-Before animating, write in `look.ts` how this film moves, as named functions that every shot
-uses: how things **enter**, **leave**, **move**, **hit** and **settle**, with their durations and
-curves. One easing family, one direction convention (forward means yes, reversed means no), one
-kind of hit. A film whose shots each invent their motion looks like a reel of templates. Name
-motions by role, never by look: `enter(now, mark)`, not `slideUpFade`.
+Start motions from timeline **marks**, not hardcoded frame numbers inside views: the timeline
+returns the moment an event occurs (`Film.now`, a line's `start`/`end`), and views compute
+`Video.since(now, mark)` or `Moment.progress(now.at, { from, to })`. When a line, pause, or shot
+changes upstream, every downstream motion moves with it automatically.
 
-The subject decides the vocabulary: a film about old film stock weaves and flickers; one about a
-terminal types and snaps; one about a toy bounces. One orchestrated moment per shot, the hero
-move, lands better than many scattered effects.
+## Motion coherence by role and material
 
-## Easing
+Coherence does **not** mean forcing one easing curve and one hit style across the entire film. It
+means motion behaves according to a clear internal logic — matching each element's material, mass,
+and dramatic role:
 
-| Motion | Curve | In corte |
+- A heavy steel block dropping, a paper slip settling, a crisp UI cursor, and a slow dolly camera
+  *should* move differently, because they are different things.
+- What looks amateur is **arbitrary** inconsistency (two identical text labels in the same shot
+  using unrelated easings by accident) — not deliberate contrast between heavy vs. light, fast vs.
+  still, or camera vs. object.
+- Put shared role-based helpers in `look.ts` named by *intent* (`reveal`, `settle`, `punch`), not
+  by one mechanical recipe (`slideUpFade`).
+
+## Curves, springs, and timing regimes
+
+### Easing and linear motion
+
+| Behavior | What it communicates | In corte |
 |---|---|---|
-| Entering | Decelerates: fast in, gentle stop | `Animation.progress(Video.since(now, enter), 0, 12, "easeOut")` |
-| Leaving | Accelerates: gentle start, fast out | `Animation.progress(Video.since(now, leave), 0, 8, "easeIn")` |
-| Moving while on screen | Both | `"easeInOut"` |
-| Arriving with weight | Overshoots, then settles | `Animation.spring(...)` with some bounce, or `"backOut"` |
-| Mechanical or looping (gears, a spinner, a conveyor, scrolling credits) | Constant speed | `"linear"` |
+| Ease-out (fast start, gentle stop) | Arrival, settling into attention | `Animation.progress(Video.since(now, mark), 0, 12, "easeOut")` |
+| Ease-in (gentle start, fast exit) | Departure, acceleration away | `Animation.progress(Video.since(now, mark), 0, 8, "easeIn")` |
+| Ease-in-out | Smooth repositioning between two states on screen | `"easeInOut"` |
+| Overshoot / spring | Physical mass, energy, playfulness, or snap | `Animation.spring(...)` or `"backOut"` |
+| Linear (constant speed) | Mechanical precision, dolly/slider camera moves, steady pans, scrolling credits, deadpan graphic wipes, continuous loops | `"linear"` |
 
-Nothing else is linear: "nothing in real life" moves at constant speed. Only position and scale
-overshoot; opacity and color never do (an opacity of 1.04 is clamped, but the curve that produced
-it still reads as a stutter). Fade with `progress`, move with springs.
+**Technical nuance**: do not overshoot `opacity` or color channels — values clamp at `[0, 1]`,
+creating a visible flat spot/stutter. Animate opacity with monotonic `progress` (or critically
+damped springs, bounce = 0).
 
-Material's emphasized curves are cubic Béziers, decelerate `(0.05, 0.7, 0.1, 1)` and accelerate
-`(0.3, 0, 0.8, 0.15)`. corte has no Bézier helper, but any `(t) => number` is an easing: a
-power curve (`1 - (1 - t) ** 4` for a strong ease-out) gets close.
+**Stepped time** (animating on twos `Math.floor(frame / 2) * 2` or threes) creates a tactile
+hand-drawn, stop-motion, or undercranked feel. Use it deliberately for a character, layer, or
+section.
 
-**Stepped time** is a look of its own: animate on twos (`Math.floor(frame / 2) * 2`) or threes
-for hand-drawn, stop-motion or undercranked film, and hold poses. Cuadro's gallop steps through
-twelve photographs this way. Use it as a choice for a whole section, not by accident.
+### Springs
 
-## Springs
-
-`Animation.spring({ frame, fps, delay, stiffness, damping, mass })` is a damped spring in physical
-units. Think of it as Apple does, in a duration `d` (seconds) and a bounce `b` (0 none, 0.15
-brisk, 0.3 visibly bouncy, above 0.4 too much), and convert at mass 1:
+`Animation.spring({ frame, fps, delay, stiffness, damping, mass })` models a damped spring.
+Parameterizing by approximate duration `d` (seconds) and bounce `b` (0 = critically damped,
+0.15 = brisk, 0.3 = bouncy) makes tuning intuitive:
 
 ```ts
 import { Animation, Moment, Video } from "corte-video"
 
-/** A spring from `mark`, by its duration in seconds and its bounce. */
+/** A spring from `mark`, parameterized by duration (seconds) and bounce (0..0.4). */
 export const spring = (now: Video.Now, mark: Moment.Moment, duration = 0.5, bounce = 0) =>
   Animation.spring({
     frame: Video.since(now, mark),
@@ -74,112 +73,117 @@ export const spring = (now: Video.Now, mark: Moment.Moment, duration = 0.5, boun
   })
 ```
 
-| Feel | Duration, bounce | Stiffness, damping |
-|---|---|---|
-| Quick, no bounce (UI-like) | 0.4 s, 0 | 247, 31 |
-| Default (corte's own default is close) | 0.5 s, 0 | 158, 25 |
-| Brisk | 0.5 s, 0.15 | 158, 21 |
-| Bouncy, a toy, a pop | 0.5 s, 0.3 | 158, 18 |
-| Heavy, slow to settle | 0.8 s, 0.15 | 62, 13 |
+### Contrasting timing regimes (do not extrapolate UI speeds to every genre)
 
-Material uses a damping ratio of 0.9 for position and 1.0 for opacity and color; its expressive
-set goes down to 0.6.
+Interactive UI guidelines (such as Material Design 3 or Apple's UI spring presets) are calibrated
+to eliminate input latency in apps — they are a good **starting point for crisp UI/product graphics**,
+not universal rules for cinema or motion design. Pick the timing regime that matches the brief:
 
-## Durations
+| Regime | Typical feel & durations (at 30 fps) | When it works | When it fails |
+|---|---|---|---|
+| **Snappy UI / product graphic** | Small moves 8–12 f, large 12–18 f, exits ~60–80% of entrance, tight stagger 2–3 f | SaaS demos, dashboards, crisp explainers, brisk social ads | Contemplative cinema, luxury/editorial, heavy physical drama |
+| **Editorial / contemplative / cinema** | Slow reveals 24–60+ f, unhurried camera drift, simple cuts or long dissolves, generous holds | Documentaries, quiet/minimal films, architecture, poetic titles | Fast-paced social hooks, high-energy trailers |
+| **Punchy / rhythmic / kinetic** | Instant 0–4 f snaps, hard cuts, sharp contrast between rapid bursts and sudden freezes | Music videos, kinetic type, trailers, comedy punchlines | Calm technical walkthroughs, dense charts |
+| **Physical / characterful** | Varied by mass: anticipation 2–5 f, travel 8–24 f, follow-through & settle 8–20 f | Character animation, tactile objects, playful brand films | Strict Swiss/minimal typography where bounce feels cartoonish |
 
-Interface motion guidelines are floors for video, which has no input lag to hide but has to read
-on a phone:
-
-| Motion | Frames |
-|---|---|
-| A small element enters (an icon, a word, a badge) | 9 to 12 |
-| A large element enters (a card, a title, a chart) | 12 to 18 |
-| A move across the frame, a camera move | 18 to 30 |
-| Leaving | About 70 percent of the entrance: 6 to 12 |
-| A hit (impact, punch, flash) | 2 to 4 to land, 8 to 15 to settle |
-| A full-frame transition | 10 to 20 |
-
-Duration grows with distance and size. Over half a second for a small element feels slow.
-
-## Staggers
-
-Never everything at once: it leaves no focus. Never a metronome row either: "fully sequential
-looks robotic, all at once looks cheap". Offset items 2 or 3 frames apart, in reading order, and
-keep a whole cascade under about 20 frames. Give the hero element its own beat: it leads, or it
-lands last, on purpose.
+**Staggers**: staggering related items (e.g., 2–4 frames apart) guides reading order and avoids a
+flat simultaneous pop, while keeping a long list from feeling sluggish. Equally valid alternatives:
+instant simultaneous reveal for dramatic impact, beat-locked reveals synced to music, or deliberate
+sequential reveals synced to spoken words.
 
 ```ts
 import { Animation, Moment, Video } from "corte-video"
 
-/** How far item `index` of a row has entered: 3 frames after the one before, from the row's mark. */
-export const shown = (now: Video.Now, enter: Moment.Moment, index: number) =>
-  Animation.progress(Video.since(now, enter) - index * 3, 0, 10, "easeOut")
+/** Staggered progress for item `index` of a group, offset by `step` frames from `enter`. */
+export const shown = (now: Video.Now, enter: Moment.Moment, index: number, step = 3) =>
+  Animation.progress(Video.since(now, enter) - index * step, 0, 10, "easeOut")
 ```
 
-## The principles, in corte
+## Animation craft principles (Lasseter 1987)
 
-| Principle | In motion graphics | In corte |
-|---|---|---|
-| Anticipation | A 2 to 4 frame counter-move before a big move | `Animation.interpolate(Video.since(now, mark), [[0, 0], [3, -0.08, "easeOut"], [15, 1, "easeOut"]])` |
-| Follow-through and overlap | Parts settle 2 to 4 frames after the body | The same spring for the parts, with `delay` 2 to 4 frames later |
-| Squash and stretch | Keep the area: `scaleX × scaleY ≈ 1` | `.style({ transform: { scaleX: 1 + s, scaleY: 1 / (1 + s), origin: { x: "center", y: "end" } } })` |
-| Slow in, slow out | Easing, above | `progress(..., "easeInOut")` |
-| Arcs | Organic things travel on curves; interface-like graphics move straight, never diagonally | `x` linear in progress and `y` on a parabola, or a group turned around an `origin` |
-| Staging | One focal point at a time | Dim, blur or shrink what isn't the focus while the hero moves |
-| Secondary action | A shadow, a glint, a wobble that serves the main move | A second, smaller spring on a child group |
-| Timing | More frames reads heavier | Durations, above |
-| Exaggeration | Push it so it reads on a phone | Bigger moves, longer holds, bolder hits |
-| Appeal | Shapes and motion with a clear personality | The film's motion vocabulary, kept |
+Derived from Disney's traditional character animation craft (Thomas & Johnston 1981; formalized for
+computer animation by John Lasseter, SIGGRAPH 1987). These are **expressive craft tools**, not
+mandatory checkboxes — apply the ones that serve the piece's personality, and omit them when crisp
+restraint is stronger:
 
-Camera moves are a group transform around the whole shot: `h.group.style({ transform: { scale, origin } })`
-for a push in, `translate` for a pan, `Animation.noise` for a handheld drift and a decaying noise
-for a shake. Motion blur in 3D is `Space.shutter`; in 2D, draw two or three fading copies along
-the path for the fastest frames (a smear), or nothing: at 30 fps short moves read without it.
+| Principle | What it communicates | In corte | When to skip it |
+|---|---|---|---|
+| **Anticipation** | Preparation, physical intent, telegraphing a big move | `Animation.interpolate(Video.since(now, mark), [[0, 0], [3, -0.08, "easeOut"], [15, 1, "easeOut"]])` | Surprise cuts, deadpan humor, crisp UI snaps |
+| **Follow-through & overlap** | Connected parts with mass; stops motion feeling stiff | Same spring on child parts with `delay` 2–4 f later | Rigid geometric grids or minimalist titles |
+| **Squash & stretch** | Elasticity, speed, impact (`scaleX × scaleY ≈ 1`) | `.style({ transform: { scaleX: 1 + s, scaleY: 1 / (1 + s), origin: { x: "center", y: "end" } } })` | Rigid objects, formal typography, architectural subjects |
+| **Slow in, slow out** | Natural acceleration and weight | `"easeInOut"`, `"easeOut"`, springs | Mechanical loops, dolly cameras, deadpan linear motion |
+| **Arcs** | Organic, pivoted, or thrown paths (straight lines read mechanical/precise; diagonals are valid in both graphic and organic motion) | `x` linear + `y` parabolic, or rotation around an `origin` | Intentional horizontal/vertical/diagonal graphic grids |
+| **Staging** | Clear viewer focus on what matters right now | Contrast, scale, depth/blur, dimming secondary layers, or negative space | Deliberately dense collages or split-screen comparisons |
+| **Secondary action** | Supporting detail that enriches the primary move | Subtle shadow shift, glint, recoil, or ambient motion | Ultra-minimal pieces where every pixel must stay stark |
+| **Timing & spacing** | More frames / tighter spacing reads heavier or calmer; fewer frames reads lighter or sharper | Frame counts and curve steepness | — (always active) |
+| **Exaggeration** | Amplified silhouette/motion so it reads clearly (especially small) | Stronger poses, bolder speed contrast | Naturalistic or understated documentary styles |
 
-## Holding still
+**Camera vs. object motion**: animate a wrapper group (`h.group.style({ transform: { scale, translate, origin } })`)
+for camera pushes, pans, handheld `Animation.noise` drift, or decaying impact shake — keeping the
+world moving together rather than sliding individual elements independently. For 3D motion blur use
+`Space.shutter`; in 2D, short smears (2–3 fading offset copies) help on very fast swings, while
+crisp frames often read cleanly without blur at 30 fps.
 
-- Something that has landed holds **dead still**. A title that keeps drifting after it lands
-  reads as unfinished. A slow push on the whole frame is a camera move; text creeping on its own
-  is not.
-- Text holds from when it stops moving: at least 15 frames plus 9 a word to be read once; about
-  18 frames a word to be read twice, which is what text carrying the story needs.
-- Hold the frame 10 to 20 frames before a reveal (a third to two thirds of a second, an
-  `Effect.sleep` in the script), with the music pulled out, then land it.
-- After a punchline or a reveal, hold the reaction 15 to 30 frames (half a second to a second)
-  before the next beat.
+## Stillness, holds, and secondary motion
 
-## Cuts and transitions
+Distinguish **unmotivated drift** (accidental) from **purposeful living motion** (intentional):
 
-- **Hard cuts by default.** A transition is a statement: a dissolve (`fade`) says time has passed;
-  an `iris` says "the end" or "look here"; a `slide` (a push) says "next"; a `wipe` says "meanwhile";
-  a `zoom` (the next shot fading in as it settles from a little larger) says "closer"; a `slice`
-  (the frame cut on its diagonal, its halves parting) is a graphic break between sections.
-  "Avoid using too many video transitions."
-- Walter Murch's priorities for a cut, in order: emotion, story, rhythm, eye trace, the plane of
-  the screen, space. A cut that serves the feeling beats a cut that matches.
-- **Cut on action**: start a move at the end of one shot and finish it in the next, so the motion
-  carries the eye across the cut.
-- Match cuts (a shape or motion that continues across the cut) need nearly perfect alignment:
-  check the frames on both sides with `corte strip`.
-- Keep where the eye is: if the last frame's focus is on the right, the next shot's focus starts
-  near there.
-- **J and L cuts**: let the next scene's sound start 4 to 12 frames (0.15 to 0.4 seconds) before
-  its picture (a J-cut), or the last scene's sound trail into the next picture (an L-cut). In corte
-  a sound isn't cut at its shot's end, so play it where it starts: near the end of the last shot's
-  script for a J-cut (`Sound.play(door, { offset: "-0.25 seconds" })` at the start of the next
-  shot's script does the same),
-  and in the last shot's script, ringing on, for an L-cut.
-- On a beat grid, cut on downbeats; inside a shot, land hits on beats.
+- **Accidental drift hurts legibility**: if a title or diagram is meant to land and be read cleanly,
+  a slow unintended creep makes it look unfinished.
+- **Purposeful stillness and living motion are both valid**:
+  - Complete stillness creates tension, dignity, gallery calm, or punchline space.
+  - Purposeful secondary motion — subtle hand-drawn line boil (`Look.boil`), gentle camera push,
+    ambient parallax, water/light shimmer, or beat-synced pulse (`Cut.beat`) — keeps atmospheric,
+    illustrative, or music-driven shots alive.
+- **Perceptual reading-time floor (for informational text meant to be read fully)**: viewers read
+  captions/on-screen copy at roughly 15–20 characters/second (~2.5–3.5 words/second; Netflix/BBC
+  captioning guidelines). As a starting check, allow ~0.5 s recognition + ~0.3–0.4 s per word once
+  text is readable (longer if the viewer must also interpret a chart or scene).
+  - *Exceptions*: rapid kinetic words synced to fast lyrics/beats, repeated words, or atmospheric
+    background type that isn't meant to be read word-for-word.
+- **Dramatic beats**: holding before a reveal or after a punchline (e.g., 0.3–1.0+ s) gives the
+  audience time to register a turn — tune the duration to the tone rather than a fixed frame count.
 
-## What looks amateur
+## Cuts, continuity, and transitions
 
-- Linear keyframes; one easing for everything; mixed easings with no logic.
-- Everything moving at once, or everything in a metronome row.
-- Opacity that overshoots; fades that are the only motion there is.
-- Text that leaves before it can be read; titles that drift after landing.
-- An animation cut off by the end of its shot.
-- A transition on every cut.
-- Motion that doesn't mean anything: every element wobbling, breathing or floating "for life".
-  In a trip, a dream or a music-driven section, breathing and pulsing are the meaning: there they
-  should move with the beat (the template's `pulse(h.reads.cut, now)`, or
-  `Cut.beat(h.reads.cut, now.at)`), not on their own.
+Editing principles draw from both **practitioner craft** (Walter Murch, *In the Blink of an Eye*)
+and **perceptual research** (Tim J. Smith, 2012, *The Attentional Theory of Cinematic Continuity*):
+
+- **Murch's Rule of Six (craft priority)**: 1. Emotion, 2. Story, 3. Rhythm, 4. Eye trace,
+  5. 2D screen plane, 6. 3D space. A cut that lands the right feeling or idea beats a cut that
+  merely lines up geometrically.
+- **Why invisible cuts work (Smith 2012, perceptual)**: continuity cuts feel seamless when visual
+  attention is guided right before the cut — via motion (**cut on action**), gaze, sudden sound,
+  or **eye trace** (placing the next shot's focal point near where the viewer was already looking).
+  Match cuts (aligning shape or trajectory across the cut) work best when alignment is verified
+  frame-by-frame with `corte strip`.
+- **Breaking continuity on purpose**: jumping the viewer's eye across the frame, cutting on
+  stillness, or using an abrupt jump cut creates deliberate shock, comedy, graphic punctuation, or
+  montage energy. Know whether you want a cut to disappear or to be *felt*.
+- **Hard cuts vs. transitions**:
+  - Hard cuts are clean, direct, and keep momentum high — a strong default when no transition has
+    a specific job.
+  - Transitions carry expressive meaning when chosen deliberately: `fade` (dissolve: passage of
+    time, softness, dreamlike blend), `slide` (spatial adjacency, sequence/next), `wipe` (graphic
+    reveal, parallel time), `zoom` (dive in/out), `iris` (archival/focus framing), `slice` (bold
+    graphic break). Use transitions as part of a piece's visual language rather than random variety.
+- **J and L cuts**: letting the next shot's audio enter slightly early (J-cut, ~0.15–0.4 s) or the
+  previous shot's audio trail over the new picture (L-cut) bridges cuts smoothly. Because corte does
+  not clip sounds at shot boundaries, trigger J-cuts with `{ offset: "-0.25 seconds" }` on the
+  incoming shot or let outgoing sounds ring naturally.
+- **Cutting with music**: cutting on downbeats creates lockstep drive, but cutting on *every*
+  downbeat quickly becomes predictable. Mix downbeat cuts with syncopation (off-beats, snare hits,
+  vocal breaths), held shots that span multiple bars, or counter-rhythmic cuts for tension.
+
+## Common motion pitfalls
+
+These are genuine execution defects (not stylistic choices) to watch for on `corte strip` and
+`corte motion`:
+
+- **Clipped animations**: a move still mid-flight when its shot cuts off unintentionally.
+- **Opacity overshoot**: using an overshooting spring/easing directly on opacity.
+- **Accidental jumps or pops**: a coordinate discontinuity mid-shot (`corte motion` flags these).
+- **Competing uncoordinated motion**: multiple unrelated elements moving simultaneously with equal
+  visual weight so the eye doesn't know where to look.
+- **Unreadable duration on essential copy**: informational text exiting before a viewer can finish
+  reading it.
