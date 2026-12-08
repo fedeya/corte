@@ -114,7 +114,7 @@
     },
     "packages/corte": {
       "name": "corte-video",
-      "version": "0.1.0",
+      "version": "0.1.1",
       "bin": {
         "corte": "./src/cli.ts",
       },
@@ -176,51 +176,51 @@
     },
     "packages/natives/skia-darwin-arm64": {
       "name": "corte-skia-darwin-arm64",
-      "version": "0.1.0",
+      "version": "0.1.1",
     },
     "packages/natives/skia-darwin-x64": {
       "name": "corte-skia-darwin-x64",
-      "version": "0.1.0",
+      "version": "0.1.1",
     },
     "packages/natives/skia-linux-arm64-gnu": {
       "name": "corte-skia-linux-arm64-gnu",
-      "version": "0.1.0",
+      "version": "0.1.1",
     },
     "packages/natives/skia-linux-x64-gnu": {
       "name": "corte-skia-linux-x64-gnu",
-      "version": "0.1.0",
+      "version": "0.1.1",
     },
     "packages/natives/skia-win32-arm64-msvc": {
       "name": "corte-skia-win32-arm64-msvc",
-      "version": "0.1.0",
+      "version": "0.1.1",
     },
     "packages/natives/skia-win32-x64-msvc": {
       "name": "corte-skia-win32-x64-msvc",
-      "version": "0.1.0",
+      "version": "0.1.1",
     },
     "packages/natives/space-darwin-arm64": {
       "name": "corte-space-darwin-arm64",
-      "version": "0.1.0",
+      "version": "0.1.1",
     },
     "packages/natives/space-darwin-x64": {
       "name": "corte-space-darwin-x64",
-      "version": "0.1.0",
+      "version": "0.1.1",
     },
     "packages/natives/space-linux-arm64-gnu": {
       "name": "corte-space-linux-arm64-gnu",
-      "version": "0.1.0",
+      "version": "0.1.1",
     },
     "packages/natives/space-linux-x64-gnu": {
       "name": "corte-space-linux-x64-gnu",
-      "version": "0.1.0",
+      "version": "0.1.1",
     },
     "packages/natives/space-win32-arm64-msvc": {
       "name": "corte-space-win32-arm64-msvc",
-      "version": "0.1.0",
+      "version": "0.1.1",
     },
     "packages/natives/space-win32-x64-msvc": {
       "name": "corte-space-win32-x64-msvc",
-      "version": "0.1.0",
+      "version": "0.1.1",
     },
     "packages/skia": {
       "name": "@corte/skia",
