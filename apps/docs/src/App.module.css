@@ -42,15 +42,18 @@
   background: var(--fg);
   color: var(--bg);
 }
-/* On a phone the brand and the three links share 320 pixels: both draw closer. */
-@media (max-width: 420px) {
+/* Keep the brand and navigation on one row down to 320px. */
+@media (max-width: 480px) {
+  .topbar {
+    padding-inline: 12px;
+  }
   .links {
     gap: 2px;
-    font-size: 12px;
+    font-size: 11px;
     letter-spacing: 0.02em;
   }
   .links a {
-    padding: 6px 8px;
+    padding: 8px 5px;
   }
 }
 
@@ -76,8 +79,7 @@
   text-transform: uppercase;
 }
 
-/* The footer: the seal and what corte is, a column of links for each part of the site, and who made
-   it, under them. On a phone the columns go two by two, then one under another. */
+/* The footer: the seal, site and project links, and who made it. On a phone the links go two by two. */
 .footer {
   display: grid;
   grid-template-columns: minmax(200px, 1fr) minmax(0, 3fr);
@@ -120,7 +122,7 @@
 }
 .footerLinks {
   display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
+  grid-template-columns: repeat(4, minmax(0, 1fr));
   gap: 32px;
 }
 .footerLinks h2 {

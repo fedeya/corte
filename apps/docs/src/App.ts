@@ -40,8 +40,9 @@ const features = SiteRoute.print(SiteRoute.Features())
 const agents = SiteRoute.print(SiteRoute.Agents())
 const guides = SiteRoute.print(SiteRoute.Guide({ params: { slug: "getting-started" } }))
 const api = SiteRoute.print(SiteRoute.Reference({ params: { module: "composition" } }))
+const github = "https://github.com/fedeya/corte"
 
-/** The footer's columns: every page a reader may look for. */
+/** The footer's columns: site pages and project links. */
 const footerColumns: ReadonlyArray<{
   readonly title: string
   readonly links: ReadonlyArray<{ readonly label: string; readonly href: string }>
@@ -61,6 +62,13 @@ const footerColumns: ReadonlyArray<{
     })),
   },
   { title: "Reference", links: [{ label: "API reference", href: api }] },
+  {
+    title: "Project",
+    links: [
+      { label: "GitHub", href: github },
+      { label: "Report an issue", href: `${github}/issues` },
+    ],
+  },
 ]
 
 /** A guide or a module the build doesn't have. */
@@ -200,6 +208,7 @@ export const AppNoDeps = Html.component({
             .class(linkClass(api, section === "Reference"))
             .attr("href", api)
             .children("API"),
+          h.a.attr("href", github).children("GitHub"),
         ),
       ),
       h.p
@@ -235,7 +244,7 @@ export const AppNoDeps = Html.component({
           ),
         h.nav
           .class(styles.footerLinks)
-          .attr("aria-label", "Every page")
+          .attr("aria-label", "Footer")
           .children(
             ...footerColumns.map((column) =>
               h.div.children(

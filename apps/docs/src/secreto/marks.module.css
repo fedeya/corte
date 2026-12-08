@@ -36,7 +36,7 @@
   display: inline-block;
 }
 
-/* On a phone the brand and the three links share 320 pixels: both draw closer. */
+/* The smaller mark leaves room for the navigation on a phone. */
 @media (max-width: 420px) {
   .logo {
     gap: 8px;
