@@ -19,6 +19,9 @@
 
 ---
 
+> **Public alpha.** Expect breaking API changes as the design takes shape. If you build with corte
+> now, pin an exact version and plan to update your films when you upgrade.
+
 A film is one TypeScript file, so an agent writes it, diffs it and fixes it like any other code.
 An agent can't watch a render or hear a mix, so every step prints something it can read: one
 frame, a contact sheet, the timeline, how each line sits over the music.
