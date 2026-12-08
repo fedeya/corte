@@ -4,6 +4,11 @@ How things move in a film that looks made by hand: easing, springs, durations, s
 principles of animation in corte code, and cuts. Frames are at 30 fps (one frame is 33 ms);
 multiply by `fps / 30` for other rates.
 
+A motion starts at a mark, never at a frame number written in a view: the timeline returns the
+moment it starts (`Film.now`, a line's `start`), and the view counts frames from it,
+`Video.since(now, mark)`, or reads how far it has gone between two, `Moment.progress(now.at, {
+from, to })`. A line said later, or a shot made longer before it, then moves the motion with it.
+
 ## Contents
 
 - A motion vocabulary per film
@@ -22,7 +27,7 @@ Before animating, write in `look.ts` how this film moves, as named functions tha
 uses: how things **enter**, **leave**, **move**, **hit** and **settle**, with their durations and
 curves. One easing family, one direction convention (forward means yes, reversed means no), one
 kind of hit. A film whose shots each invent their motion looks like a reel of templates. Name
-motions by role, never by look: `enter(frame, at)`, not `slideUpFade`.
+motions by role, never by look: `enter(now, mark)`, not `slideUpFade`.
 
 The subject decides the vocabulary: a film about old film stock weaves and flickers; one about a
 terminal types and snaps; one about a toy bounces. One orchestrated moment per shot, the hero
@@ -32,8 +37,8 @@ move, lands better than many scattered effects.
 
 | Motion | Curve | In corte |
 |---|---|---|
-| Entering | Decelerates: fast in, gentle stop | `Animation.progress(frame, start, 12, "easeOut")` |
-| Leaving | Accelerates: gentle start, fast out | `Animation.progress(frame, start, 8, "easeIn")` |
+| Entering | Decelerates: fast in, gentle stop | `Animation.progress(Video.since(now, enter), 0, 12, "easeOut")` |
+| Leaving | Accelerates: gentle start, fast out | `Animation.progress(Video.since(now, leave), 0, 8, "easeIn")` |
 | Moving while on screen | Both | `"easeInOut"` |
 | Arriving with weight | Overshoots, then settles | `Animation.spring(...)` with some bounce, or `"backOut"` |
 | Mechanical or looping (gears, a spinner, a conveyor, scrolling credits) | Constant speed | `"linear"` |
@@ -57,11 +62,16 @@ units. Think of it as Apple does, in a duration `d` (seconds) and a bounce `b` (
 brisk, 0.3 visibly bouncy, above 0.4 too much), and convert at mass 1:
 
 ```ts
-const spring = (frame: number, delay: number, duration = 0.5, bounce = 0) => Animation.spring({
-  frame, fps, delay,
-  stiffness: (2 * Math.PI / duration) ** 2,
-  damping: 4 * Math.PI * (1 - bounce) / duration,
-})
+import { Animation, Moment, Video } from "corte-video"
+
+/** A spring from `mark`, by its duration in seconds and its bounce. */
+export const spring = (now: Video.Now, mark: Moment.Moment, duration = 0.5, bounce = 0) =>
+  Animation.spring({
+    frame: Video.since(now, mark),
+    fps: now.fps,
+    stiffness: ((2 * Math.PI) / duration) ** 2,
+    damping: (4 * Math.PI * (1 - bounce)) / duration,
+  })
 ```
 
 | Feel | Duration, bounce | Stiffness, damping |
@@ -99,15 +109,18 @@ keep a whole cascade under about 20 frames. Give the hero element its own beat: 
 lands last, on purpose.
 
 ```ts
-const start = 12 + index * 3                         // item `index` starts 3 frames after the one before
-const shown = Animation.progress(frame, start, 10, "easeOut")
+import { Animation, Moment, Video } from "corte-video"
+
+/** How far item `index` of a row has entered: 3 frames after the one before, from the row's mark. */
+export const shown = (now: Video.Now, enter: Moment.Moment, index: number) =>
+  Animation.progress(Video.since(now, enter) - index * 3, 0, 10, "easeOut")
 ```
 
 ## The principles, in corte
 
 | Principle | In motion graphics | In corte |
 |---|---|---|
-| Anticipation | A 2 to 4 frame counter-move before a big move | `Animation.interpolate(frame, [[s, 0], [s + 3, -0.08, "easeOut"], [s + 15, 1, "easeOut"]])` |
+| Anticipation | A 2 to 4 frame counter-move before a big move | `Animation.interpolate(Video.since(now, mark), [[0, 0], [3, -0.08, "easeOut"], [15, 1, "easeOut"]])` |
 | Follow-through and overlap | Parts settle 2 to 4 frames after the body | The same spring for the parts, with `delay` 2 to 4 frames later |
 | Squash and stretch | Keep the area: `scaleX × scaleY ≈ 1` | `.style({ transform: { scaleX: 1 + s, scaleY: 1 / (1 + s), origin: { x: "center", y: "end" } } })` |
 | Slow in, slow out | Easing, above | `progress(..., "easeInOut")` |
@@ -130,13 +143,17 @@ the path for the fastest frames (a smear), or nothing: at 30 fps short moves rea
   is not.
 - Text holds from when it stops moving: at least 15 frames plus 9 a word to be read once; about
   18 frames a word to be read twice, which is what text carrying the story needs.
-- Hold the frame 10 to 20 frames before a reveal, with the music pulled out, then land it.
-- After a punchline or a reveal, hold the reaction 15 to 30 frames before the next beat.
+- Hold the frame 10 to 20 frames before a reveal (a third to two thirds of a second, an
+  `Effect.sleep` in the script), with the music pulled out, then land it.
+- After a punchline or a reveal, hold the reaction 15 to 30 frames (half a second to a second)
+  before the next beat.
 
 ## Cuts and transitions
 
 - **Hard cuts by default.** A transition is a statement: a dissolve (`fade`) says time has passed;
-  an `iris` says "the end" or "look here"; a `slide` (a push) says "next"; a `wipe` says "meanwhile".
+  an `iris` says "the end" or "look here"; a `slide` (a push) says "next"; a `wipe` says "meanwhile";
+  a `zoom` (the next shot fading in as it settles from a little larger) says "closer"; a `slice`
+  (the frame cut on its diagonal, its halves parting) is a graphic break between sections.
   "Avoid using too many video transitions."
 - Walter Murch's priorities for a cut, in order: emotion, story, rhythm, eye trace, the plane of
   the screen, space. A cut that serves the feeling beats a cut that matches.
@@ -146,10 +163,11 @@ the path for the fastest frames (a smear), or nothing: at 30 fps short moves rea
   check the frames on both sides with `corte strip`.
 - Keep where the eye is: if the last frame's focus is on the right, the next shot's focus starts
   near there.
-- **J and L cuts**: let the next scene's sound start 4 to 12 frames before its picture (a J-cut),
-  or the last scene's sound trail into the next picture (an L-cut). In corte a sound isn't cut at
-  its shot's end, so play it where it starts: near the end of the last shot's script for a J-cut
-  (`Sound.play(door, { offset: frames(-8) })` at the start of the next shot's script does the same),
+- **J and L cuts**: let the next scene's sound start 4 to 12 frames (0.15 to 0.4 seconds) before
+  its picture (a J-cut), or the last scene's sound trail into the next picture (an L-cut). In corte
+  a sound isn't cut at its shot's end, so play it where it starts: near the end of the last shot's
+  script for a J-cut (`Sound.play(door, { offset: "-0.25 seconds" })` at the start of the next
+  shot's script does the same),
   and in the last shot's script, ringing on, for an L-cut.
 - On a beat grid, cut on downbeats; inside a shot, land hits on beats.
 
@@ -163,4 +181,5 @@ the path for the fastest frames (a smear), or nothing: at 30 fps short moves rea
 - A transition on every cut.
 - Motion that doesn't mean anything: every element wobbling, breathing or floating "for life".
   In a trip, a dream or a music-driven section, breathing and pulsing are the meaning: there they
-  should move with the beat (`pulse(frame)`), not on their own.
+  should move with the beat (the template's `pulse(h.reads.cut, now)`, or
+  `Cut.beat(h.reads.cut, now.at)`), not on their own.

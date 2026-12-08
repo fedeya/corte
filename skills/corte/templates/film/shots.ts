@@ -105,14 +105,17 @@ export const Turn = Video.view({
   },
 })
 
-/** A beat of stillness, then the payoff where its line starts, with a hit you can see as well as hear. */
+/**
+ * A beat of stillness, then the payoff slammed in on the hit, the moment its script took, which
+ * the sound lands on too: you see it as well as hear it.
+ */
 export const Button = Video.view({
   name: "Button",
-  props: Schema.Struct({ payoff: Said }),
+  props: Schema.Struct({ hit: Moment.Moment }),
   reads: { time: Video.Time },
-  view: (h, { payoff }) => {
+  view: (h, { hit }) => {
     const now = h.reads.time
-    const age = Video.since(now, payoff.start)
+    const age = Video.since(now, hit)
     const slam = Animation.spring({ frame: age, fps: now.fps, stiffness: 300, damping: 16 })
     const flash = age < 0 ? 0 : Math.exp(-age / 3)
     return Frame(h).children(

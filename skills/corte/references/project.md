@@ -1,6 +1,7 @@
 # How a corte film is laid out
 
-The structure every corte film so far has converged on, and what `templates/film/` starts you with.
+The structure every corte film so far has converged on, and what `corte new --template film`
+starts you with (the skill's `templates/film/`).
 
 ## Contents
 
@@ -10,6 +11,7 @@ The structure every corte film so far has converged on, and what `templates/film
 - When the voice sets the pace
 - Shots as views
 - Rendering a long film
+- Rendering a revision
 - Credits
 
 ## The folder
@@ -17,14 +19,12 @@ The structure every corte film so far has converged on, and what `templates/film
 ```text
 <film>/
   Film.ts        the default export: Film.composition, the assets, the timeline, the captions, the cast
-  timeline.ts    fps, size, the tempo map, the shot list (bars, tempo, key poses)
+  timeline.ts    fps, size, the tempo map, the shot list (bars, tempo, key poses in seconds)
   look.ts        palette, type keys and sizes, safe margins, pulse(), shared drawing
   script.ts      the voices and their cast, and each shot's script: its lines and sounds, and the marks it returns
-  score.ts       the music: a file you may use, or one synthesized on the grid
+  score.ts       the music: each shot's section, played on the film's beat lines, or a file you may use
   shots.ts       the shots, as views that take their marks as props (one file per act when it grows)
-  soundtrack.ts  writes the mixed sound alone, for render.sh and the animatic
-  render.sh      renders scenes in parallel and joins them, for long or heavy films
-  animatic.sh    each shot's key poses, each held until the next, over the whole soundtrack: the timing and staging, in seconds
+  animatic.sh    each shot's key poses, each held until the next, over the whole soundtrack: the timing and staging
   assets/
     fonts/       TTF, OTF, WOFF or WOFF2 faces not on Google Fonts, each with its license (OFL.txt)
     images/ models/ video/
@@ -38,20 +38,19 @@ Keep one file per concern. When a film passes about 300 lines in a file, split s
 
 ## Starting from the template
 
-1. Copy `templates/film/` from this skill to where the film lives: a folder of the user's
-   project, or `examples/<name>/` inside the corte repository. Its shots are placeholders with a
-   magenta tag that show the mechanics (marks, the beat, a callback), not a look: none of them
-   should survive into the film. In a project of its own, `bun add
-   corte-video effect @effect/platform-bun`: the template imports both, and corte uses the project's copy.
+1. `bunx --package corte-video corte new my-film --template film --json` writes the template into a
+   new project, with its dependencies (the narrator's included) and the `corte` skill, then
+   `bunx corte install speech kokoro` downloads the narrator's voice: without it the film fails
+   with an `UnsaidError` that says what to install. Inside the corte repository, copy
+   `templates/film/` to `examples/<name>/` instead. Its shots are placeholders with a magenta tag
+   that show the mechanics (marks, the beat, a callback), not a look: none of them should survive
+   into the film.
 2. Set the faces you chose in `look.ts`: `GoogleFonts.<Family>({ weight })` for a Google family,
    which corte downloads once into its cache, or `Assets.font(name, url)` for a file in
    `assets/fonts/` (see `tools.md`). Two names can't hold the same face: corte refuses it.
-3. Run `bunx corte strip Film.ts --samples 8 --output out/first.png` and look at the sheet. The
-   narrator is cast with a speech model: `bunx corte install speech kokoro` and
-   `bun add onnxruntime-node phonemizer`. Without them the film fails with an `UnsaidError` that
-   says what to install.
+3. Run `bunx corte strip Film.ts --samples 8 --output out/first.png` and look at the sheet.
 4. Set the shot list, the tempo map and the lines from the script, and each shot's key `poses`;
-   run `./animatic.sh` for the timing and the staging; then replace the placeholder shots and
+   run `bun run animatic` for the timing and the staging; then replace the placeholder shots and
    the score one shot at a time, checking each.
 
 ## One clock: the beat grid
@@ -63,7 +62,7 @@ a bar 60, and every shot lasts whole bars at the tempo in effect, so every cut l
 ```ts
 export const shots = [
   { name: "Pampa", bars: 6, bpm: 120 },
-  { name: "Cube", bars: 4, board: 40 },
+  { name: "Cube", bars: 4, poses: [0.5, 2.4] },
   { name: "Trip", bars: 8, bpm: 150 },             // the tempo rises with the trip
   { name: "Peak", bars: 8, bpm: 180 },
   { name: "Comedown", bars: 4, bpm: 90 },
@@ -73,7 +72,9 @@ export const shots = [
 `Film.ts` plays it: before each shot it sets the shot's `bpm` with `Tempo.set`, and gives the shot
 a length of exactly its bars, `Film.shot(View, script, { length: yield* Tempo.bars(bars) })` (the
 template's `forBars`). A length in bars is the tempo's when it's computed, so set the tempo first.
-The score reads the same table, in seconds. Shots read the beat from the cut:
+The score plays on the same grid: each shot forks its section, which plays on `Tempo.lines("beat")`
+and `Tempo.lines("bar")` while the shot runs, so a bar of music is a bar of the film at any tempo
+and nothing is counted in seconds (the template's `scored` and `section`). Shots read the beat from the cut:
 `pulse(h.reads.cut, now)` peaks on every beat, and `Cut.beat(h.reads.cut, now.at)` says which beat
 of which bar a moment is on.
 
@@ -94,7 +95,8 @@ hits land on it.
 - Inside a shot, put hits on beats. Accents, text landing and camera moves that fall on the grid
   feel edited; ones a few frames off feel sloppy.
 - Using a track you were given: find its BPM (it is often in the file name or metadata; otherwise
-  count beats over 30 seconds) and the frame of its first downbeat, then offset the grid by it.
+  count beats over 30 seconds) and where its first downbeat is, in seconds, then play it from
+  there on a bar line, `Sound.play(track, { trimStart: "0.42 seconds" })`.
 - Shot lengths in bars also make the edit legible as a list: you can see a 2-bar shot is a
   punch and an 8-bar one is a scene that has to earn it.
 
@@ -165,14 +167,10 @@ shot can call it and chain on what it returns.
 `bunx corte render Film.ts --output out/film.mp4` renders frames in parallel, one per core. A slow
 source of pixels given `draw` draws on every core on its own (`sourcesOnThreads` in `--json`). A film whose views are costly to build in
 TypeScript renders faster in several processes, `--processes 4`, each its share of the frames, joined without encoding again.
-
-The template's `render.sh` (`./render.sh out/film.mp4 4`) does the same scene by scene, several
-scenes at once, and keeps each scene, so after a change only the shots that changed render again;
-`soundtrack.ts` writes the mixed sound alone through `Movie.soundtrack`, laid under the joined
-picture. A scene is a shot's own frames, a transition's half included, and each frame is the same
-whichever way it's rendered, so the joined scenes are the film, transitions and all. `render.sh`
-runs `corte timeline` first, which lays the film out and says every line once, so the parallel
-renders don't all synthesize the same lines.
+After a change, `--incremental` draws again only the frames it changed (Rendering a revision, below),
+so a long film never has to be cut into scenes by hand and joined. `--scene <shot>` or
+`--range 1s:3.5s` renders a part to look at, and `--output out/mix.wav` the sound alone, mixed as
+the movie would carry it, in a fraction of the time.
 
 ## Rendering a revision
 

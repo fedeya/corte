@@ -8,9 +8,9 @@ order: 7
 
 | Command | Does |
 |---|---|
-| `corte new <directory>` | Creates a project in a new directory and installs its dependencies and the `corte` skill, ready to preview |
+| `corte new <directory>` | Creates a project in a new directory and installs its dependencies and the `corte` skill, ready to preview: one animated shot, or with `--template film` a film of four shots on a tempo map, with a narrator, a score on the beat, captions and an animatic |
 | `corte preview` | Serves a live preview that redraws when you save |
-| `corte render` | Renders the film, or one `--scene`, to MP4, MOV, WebM or GIF |
+| `corte render` | Renders the film, or one `--scene`, to MP4, MOV, WebM or GIF, or its sound alone to WAV |
 | `corte frame` | Renders one frame to PNG, or with `--focus Hand` the part round a view, wherever it moved, scaled up; `--json` says where each view landed, and `--measure` what the frame takes to build and draw alone, and its parts. The output's extension picks the format: `.png`, `.jpg` or `.webp`, with `--quality` for the last two |
 | `corte strip` | Lays chosen `--frames` out as one contact sheet, a PNG, JPEG or WebP by its extension |
 | `corte timeline` | Lists shots, sounds and lines with their frames, and warns of likely mistakes |
@@ -175,7 +175,7 @@ export const png = Effect.fn(function* <E>(prepared: Composition.Prepared<E>, fr
 })
 ```
 
-- `Movie.soundtrack` writes the mixed sound alone, as a WAV.
+- `Movie.soundtrack` writes the mixed sound alone, as a WAV, as `corte render --output mix.wav` does.
 - `Movie.join` joins parts rendered separately without re-encoding them, with a soundtrack under them. It's what `--processes` does.
 - `Movie.listen` is `corte listen` from a program.
 

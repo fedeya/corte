@@ -54,9 +54,10 @@ Consistency comes from code, not prose: shots that take their colors, sizes and 
 - One ground, one ink, one or two accents, and a muted tone for what's secondary. Each color has
   one meaning for the whole film: if the accent means "the product", it means nothing else.
 - Text contrast at least 4.5:1, or 3:1 for large type, at every frame the text shows, including
-  over moving pictures: put a box (`box` on the label) or a scrim behind text over footage.
+  over moving pictures: put a box (a padded group with a `fill` round the label, or `box` on an `h.span`) or a scrim
+  behind text over footage.
 - No more than three flashes in any second: at least 10 frames between full-frame flashes.
-- Colors are `#RRGGBB`; transparency is `opacity`. A gradient is a color with a reason (light, a
+- Colors are opaque CSS colors (`#RRGGBB`, `oklch(...)`, a name); transparency is `opacity`. A gradient is a color with a reason (light, a
   sky, a vignette in an old lens), not a default background.
 - For pixel art and dithered looks, take a palette from an existing one (a console's, a printing
   process's): see `tools.md`.
@@ -141,7 +142,9 @@ X's 512 MB: re-encode it smaller (`tools.md`, FFmpeg).
 
 ## Texture and effects
 
-Grain, dither, vignettes, glow, blur and color grading are corte primitives (`h.layer` filters,
+Grain, dither, posterizing, gradient maps, vignettes, glow, blur and color grading are corte
+primitives (`h.layer` filters `Scene.Filter.Grain`, `Dither`, `Posterize` and `GradientMap`, and
 group effects), and each says something: grain says film, dither says an old screen or print,
-a vignette says an old lens, glow says light. Use them where the story says so; on everything,
+posterizing says a screen print or a poster, a gradient map says a toned or duotone print, a
+vignette says an old lens, glow says light. Use them where the story says so; on everything,
 they read as a filter applied to hide that nothing was designed.

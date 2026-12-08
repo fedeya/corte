@@ -11,7 +11,7 @@ const fonts = google({
   "Inter 700": new URL("../examples/cuadro/assets/fonts/Inter-Bold.otf", import.meta.url),
 })
 import * as Grid from "../packages/core/src/internal/grid.ts"
-import { fps, shots, startOf, total } from "../skills/corte/templates/film/timeline.ts"
+import { shots } from "../skills/corte/templates/film/timeline.ts"
 import { BunServices } from "@effect/platform-bun"
 import { google, skiaOver } from "./support.ts"
 import { clipsOf } from "./fixtures/mix.ts"
@@ -68,24 +68,41 @@ it.effect(
     withCache(
       Effect.gen(function* () {
         const prepared = yield* Composition.prepare(yield* copied)
-        // Every script fits its bars, so each shot starts on its bar line, through the tempo change.
-        expect(prepared.video.durationInFrames).toBe(Math.round(total * fps))
-        expect(prepared.scenes.map(({ name, startFrame }) => ({ name, startFrame }))).toEqual(
-          shots.map(({ name }) => ({ name, startFrame: Math.round(startOf(name) * fps) })),
-        )
+        // Every script fits its bars, so each shot starts on its bar line, through the tempo change:
+        // at 30 fps a bar is 60 frames at 120 BPM, and 72 at Landing's 100.
+        expect(prepared.video.durationInFrames).toBe(684)
+        expect(prepared.scenes.map(({ name, startFrame }) => ({ name, startFrame }))).toEqual([
+          { name: "Hook", startFrame: 0 },
+          { name: "Turn", startFrame: 120 },
+          { name: "Button", startFrame: 360 },
+          { name: "Landing", startFrame: 540 },
+        ])
         // The grid the film keeps, as corte rhythm reads it, has every beat of every shot's bars.
         const timing = prepared.layout?.timing
         expect(timing === undefined ? 0 : Grid.linesOf(timing.tempo, timing.end.flicks).length).toBe(
           shots.reduce((sum, shot) => sum + shot.bars * 4, 0),
         )
 
-        // The score from the start, and a hit two frames after the title punches in and the payoff starts.
+        // The score plays each shot's section on the film's own lines: the pad on every bar, through
+        // the tempo change, and the kick on every beat of the shot that has drums.
         const captions = prepared.captions
-        const payoff = captions.find(({ text }) => text === "And the payoff.")
         const clips = clipsOf(prepared)
-        const placed = (name: string) => clips.flatMap((clip) => (clip.name === name ? [clip.startFrame] : []))
-        expect(placed("film/score")).toEqual([0])
-        expect(placed("corte/impact")).toEqual([2, (payoff?.startFrame ?? 0) + 2])
+        const placed = (kind: string) =>
+          clips.flatMap((clip) => (clip.name.startsWith(kind) ? [clip.startFrame] : [])).sort((a, b) => a - b)
+        expect(placed("film/pad")).toEqual([0, 60, 120, 180, 240, 300, 360, 420, 480, 540, 612])
+        expect(placed("film/kick")).toEqual(Array.from({ length: 16 }, (_, beat) => 120 + beat * 15))
+        // A hit two frames after the title punches in, and two after the button's hit: on the first
+        // beat at least half a second after "Then a pause.", 15 frames a beat from Button's start.
+        // The payoff waits for it.
+        const [punch, hit = 0] = placed("corte/impact")
+        expect(punch).toBe(2)
+        // Where the line ends: its caption lingers 0.4 seconds, 12 frames, after it.
+        const said = (captions.find(({ text }) => text === "Then a pause.")?.endFrame ?? 0) - 12
+        expect((hit - 2 - 360) % 15).toBe(0)
+        expect(hit - 2 - said).toBeGreaterThanOrEqual(15)
+        expect(hit - 2 - said).toBeLessThanOrEqual(30)
+        const payoff = captions.find(({ text }) => text === "And the payoff.")
+        expect(payoff?.startFrame).toBeGreaterThan(hit)
 
         const { look } = yield* skiaOver(prepared.assets)
         const frames = prepared.scenes.flatMap(({ startFrame, durationInFrames }) => [

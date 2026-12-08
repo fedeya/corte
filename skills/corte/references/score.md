@@ -1,10 +1,11 @@
 # The score
 
-How to write music for a corte film in TypeScript, sample by sample: spotting it to the picture,
-a motif that transforms, form and arrangement, synthesis recipes that sound good, and mixing
-without ears. Where a value is derived rather than quoted from the source, it says so. The
-template's `score.ts` is a scaffold with this structure: motif, tempo map, instruments, an
-arrangement table, a bus.
+How to write music for a corte film in TypeScript: spotting it to the picture, a motif that
+transforms, form and arrangement, synthesis recipes that sound good, and mixing without ears.
+Where a value is derived rather than quoted from the source, it says so. The template's
+`score.ts` is a scaffold with this structure: a motif, instruments as kinds of sound
+(`Sound.make`), an arrangement table, each shot's section played on the film's beat lines
+(`Tempo.lines`) while the shot runs, and a bus, a `Mix.group` every part goes through.
 
 ## Contents
 
@@ -33,7 +34,8 @@ arrangement table, a bus.
 
 ## Spotting: where music starts, stops and hits
 
-- List every cue with where it starts, stops and must hit (frames), numbered, before writing.
+- List every cue with where it starts, stops and must hit, numbered, before writing: in bars and
+  beats, or at a mark a shot's script returns, never in frames or seconds you counted.
 - Start or stop music, or change one thing about it (instrument, register, mode, tempo), when
   the meaning of the picture changes, not at random.
 - A scene should work with no music at all. Don't start music at the emotional peak to help it;
@@ -88,7 +90,12 @@ At 30 fps, tempos with whole frames a beat are 60, 72, 75, 90, 100, 120, 150 and
 
 ## Instruments as math
 
-Every instrument is a function of time, called once a sample, in order. At 48 kHz:
+Every instrument is a kind of sound, `Sound.make(name, { args }, (args) => ({ length, render }))`,
+whose `render` gives its value at each age in seconds, at 48 kHz. corte calls `render` again each
+time it reads the sound, so it carries nothing from one call to the next: a phase is worked out
+from the age, `(f * age) % 1`. What needs memory goes elsewhere: a filter that moves over the note
+is the mix's, given where it's played (`filters: [Mix.lowpass([["start", 1600], ["80 millis", 180]])]`),
+and a delay line, a plucked string's, is computed once into samples, `Sound.fromSamples`.
 
 **Oscillators**
 
@@ -101,6 +108,9 @@ Every instrument is a function of time, called once a sample, in order. At 48 kH
   or slow, unrelated modulations; pulse-width modulation sounds chorused on its own.
 
 **Filters**
+
+The mix has them, each moving over time if you give it points: `Mix.lowpass`, `Mix.highpass`,
+`Mix.eq`, `Mix.lowShelf`, `Mix.highShelf`. The recipes below are for a sound computed whole.
 
 - A state-variable filter, stable when its cutoff moves fast (Andrew Simper):
   `g = tan(π fc / fs); k = 1/Q; a1 = 1 / (1 + g(g + k)); a2 = g·a1; a3 = g·a2;`
@@ -150,17 +160,20 @@ Every instrument is a function of time, called once a sample, in order. At 48 kH
 
 ## Effects
 
-- **Reverb** (Freeverb): eight lowpass-feedback combs (1116, 1188, 1277, 1356, 1422, 1491, 1557,
-  1617 samples at 44.1 kHz, scaled by fs/44100; feedback 0.84, damping 0.2), then four allpasses
-  in series (556, 441, 341, 225; g 0.5), input gain 0.015; the right channel adds 23 samples to
-  every length.
-- **Delay**: a quarter note is `60000 / BPM` ms; dotted ×1.5; triplet ×2/3.
-- **Saturation**: `tanh`, or the cubic `x - x³/3` within ±1.
-- **Sidechain pump**: the gain over each beat `1 - depth·(1 - φ)^k` (derived), with the release
-  about a quarter note for the classic pump, 20 to 75 ms for a subtle one.
-- **Bitcrush**: `step = 1 / 2^bits; y = step·floor(x/step + 0.5)`, holding each value for k
-  samples.
-- **Tape stop**: `rate = (1 - t/T)^c`, reading the buffer at the falling rate (derived).
+The mix's filters, on a part where it's played (`filters` on `Sound.play`) or on a bus every part
+goes through, `Mix.group("Score", { role: "music", filters })` and `through: Score` on each part:
+
+- **Reverb**: `Mix.reverb({ tail, wet })`, a small room at `tail: "0.8 seconds"`, a hall at 2 to 3.
+- **Delay**: `Mix.echo({ delay, decay, spread })`, its `delay` in beats at the tempo it's played
+  in, `yield* Tempo.beats(0.75)` for a dotted eighth, so it follows a change of tempo.
+- **Saturation**: `Mix.drive`. **Bitcrush**: `Mix.crush`. **Chorus**, **phaser**, **tremolo**,
+  **width**: `Mix.chorus`, `Mix.phaser`, `Mix.tremolo`, `Mix.width`.
+- **Compression and limiting**: `Mix.compress`, `Mix.limit`.
+- **Sidechain pump**: no filter does it. Write it into the parts it ducks, their gain over each
+  beat `1 - depth·(1 - φ)^k` (derived), φ the phase in the beat, with the release about a quarter
+  note for the classic pump, 20 to 75 ms for a subtle one.
+- **Tape stop**: no filter does it either (`Mix.pitch` keeps a sound's length). Compute it into the
+  sound, `rate = (1 - t/T)^c`, reading the buffer at the falling rate (derived).
 
 ## Mixing without ears
 
@@ -173,10 +186,11 @@ Every instrument is a function of time, called once a sample, in order. At 48 kH
 - The lower the pitch, the closer to the center: kick, bass, snare and lead centered, hats a
   little off, pads and strings wide. Keep everything under 120 Hz mono.
 - Music at least 10 LU under the voice (practitioners go 18 to 24 dB), ambience 15 under.
-- Check the shape: write the score alone (`bun soundtrack.ts` with the voices at gain 0) and
-  measure short-term loudness per section with FFmpeg's `ebur128`, or render the film with the
-  voices at gain 0 and read `corte rhythm`'s loudness row: breakdowns must
-  measure clearly below drops, and the sections must follow the energy curve you planned.
+- Check the levels: `corte listen` says how far each line stands over the music under it, and,
+  with `Mix.listen("music")` (or one listen per part) in the film, each one's quiet and loud.
+- Check the shape: render the film with the voices at gain 0 and read `corte rhythm`'s loudness
+  row, second by second: breakdowns must measure clearly below drops, and the sections must
+  follow the energy curve you planned.
 
 ## Harmony and melody shortcuts
 

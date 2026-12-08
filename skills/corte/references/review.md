@@ -129,21 +129,18 @@ Read these against the sheets. Each failure becomes a note with its frame.
 ## Verifying audio you can't hear
 
 - `corte listen Film.ts --loudness -14` measures the mix as it's delivered: its loudness and true
-  peak, and how far each line stands over what plays under it, with warnings.
+  peak, and how far each line stands over what plays under it, with warnings. After
+  `corte install hearing` it also transcribes every line with Whisper and marks it ✓ or ✗ by
+  whether its words came through, and what it heard instead.
 - `corte timeline Film.ts` lists every sound with the frames it plays, lines at the length they
   were said, and warnings: a voice that starts a line before its last one ends, a sound that
   starts before the film or plays past its end. Music and ambience are left out of that last one,
   since a bed is cut by the end on purpose: a button or a sting with the `music` role that rings
   past the end is yours to see in the list.
-- Write the mix alone and measure it: `bun soundtrack.ts out/mix.wav`, then
-  `ffmpeg -hide_banner -i out/mix.wav -af ebur128=peak=true -f null - 2>&1 | tail -12` for its
-  integrated loudness (LUFS) and true peak. See `sound.md` for the targets.
-- Look for silence and spikes second by second: the same filter prints the momentary loudness
-  (`M:`) every tenth of a second, so
-  `ffmpeg -nostats -i out/mix.wav -af ebur128 -f null - 2>&1 | grep -E ' t: *[0-9]' | awk 'NR % 10 == 0'`
-  gives one line a second. A stretch far below the rest (−40 LUFS or lower) is silence; a jump
-  of 10 LU or more from one second to the next is a spike. Compare both against the script: a
-  silence before a punchline is meant, one in the middle of a line isn't.
+- Look for silence and spikes second by second: `corte rhythm Film.ts out/film.mp4` reads a
+  render's loudness over time and flags a `silence`, a `drop`, a `clip` and a `true_peak` with
+  their frames. Compare each against the script: a silence before a punchline is meant, one in the
+  middle of a line isn't. For a file corte didn't make, FFmpeg measures it (`tools.md`).
 - Then ask the user to listen, with specific questions: is every line clear over the music? Does
   the hit at 0:12 land? Is anything too loud?
 

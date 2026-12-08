@@ -120,8 +120,11 @@ scaled from 24 fps to 30; the last two are working rules of thumb to adjust by e
 | A reaction after the punchline | 15 to 30 frames, held, before the next beat |
 
 In corte the hit is a mark: the shot's script takes it, `const slam = yield* Film.now`, plays its
-sound two frames later, `Sound.play(Foley.impact(), { offset: frames(2) })`, and returns it for the
-picture to draw the impact from, `Video.since(now, slam)`.
+sound two frames later in time, `Sound.play(Foley.impact(), { offset: "70 millis" })` (2 frames at
+30 fps, as the table counts them), and returns it for the picture to draw the impact from, counting
+frames from it, `Video.since(now, slam)`. The script counts no frames: its pauses are seconds, its
+waits in the music beats (`Tempo.next("beat")`), and a moment the picture and a sound share is a mark
+it returns. Frames are the view's.
 
 ## Words and time
 
