@@ -228,8 +228,31 @@ export const Retro = Video.view({
 | `Scene.Filter.Grain({ amount, seed })` | Noise from 0 to 1. Pass the frame as `seed` for grain that moves |
 | `Scene.Filter.Posterize({ levels })` | Keeps `levels` even steps of each of red, green and blue: banded poster colors |
 | `Scene.Filter.GradientMap({ colors })` | Colors each pixel by how light it is, along `colors`, darkest first: a duotone, sepia, a thermal camera |
+| `Scene.Filter.Displace({ amount, size, detail, seed })` | Moves each pixel by a smooth noise, up to `amount` of the layer's units, so edges waver. The noise's waves are `size` units across, with `detail` finer layers from 1 to 6. A new `seed` every other frame makes a line boil |
+| `Scene.Filter.Holes({ amount, softness, size, detail, seed })` | Clears `amount` of the layer, from 0 to 1, in holes where a smooth noise falls low, their edges hard at `softness` 0 and soft at 1. Animated from 0 to 1, the layer crumbles away |
 
 Filters run in order, each on what the one before drew. A filter of your own is a `Pixels.filter`, in the same list: see [Pixels and 3D](/docs/pixels-and-3d).
+
+`Look` has filters put together into a look, as `Futz` has a sound's: `Look.chalk()`, `Look.boil({ frame })`, `Look.sepia()`, `Look.thermal()` and `Look.gameBoy()`. Each is a list of the filters above, so it goes in `filters` as it is, and can be copied out and changed:
+
+```ts
+import { Look, Video } from "corte-video"
+
+export const Board = Video.view({
+  name: "Board",
+  view: (h) =>
+    h.group
+      .geometry({ width: "fill", height: "fill" })
+      .style({ fill: "#262927" })
+      .children(
+        // Chalk on a board: specks where it didn't take, its edges ragged.
+        h.layer
+          .geometry({ align: "center" })
+          .style({ filters: Look.chalk() })
+          .children(h.label.style({ fontSize: 140, fill: "#F1EFE8" }).children("first try")),
+      ),
+})
+```
 
 The pixel grid belongs to the layer, so it moves with the layer and holds still while things move inside it. `resolution` can animate: from 1/40 to 1, the picture comes into focus out of a mosaic.
 

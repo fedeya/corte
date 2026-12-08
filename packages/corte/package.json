@@ -47,6 +47,7 @@
     "./Footage": "./src/Footage.ts",
     "./Futz": "./src/Futz.ts",
     "./GoogleFonts": "./src/GoogleFonts.ts",
+    "./Look": "./src/Look.ts",
     "./Mix": "./src/Mix.ts",
     "./Moment": "./src/Moment.ts",
     "./Movie": "./src/Movie.ts",

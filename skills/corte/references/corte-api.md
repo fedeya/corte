@@ -210,7 +210,7 @@ export default Film.composition({
 | Element | Draws |
 |---|---|
 | `h.group(...)` | Children over each other (`.overlap({ align, padding })`), or `.row(...)`, `.column(...)`, `.grid({ columns, ... })`; its style paints its box: `fill`, `stroke`, `radius` |
-| `h.layer` | A group drawn to its own pixels first, then through `filters` in order: `.style({ resolution, sampling: "pixelated", filters: [Scene.Filter.Dither(...), Scene.Filter.Grain(...), Scene.Filter.Posterize(...), Scene.Filter.GradientMap(...), Own.with(params)] })` |
+| `h.layer` | A group drawn to its own pixels first, then through `filters` in order: `.style({ resolution, sampling: "pixelated", filters: [Scene.Filter.Dither(...), Scene.Filter.Grain(...), Scene.Filter.Posterize(...), Scene.Filter.GradientMap(...), Scene.Filter.Displace(...), Scene.Filter.Holes(...), Own.with(params)] })`; `Look` chains them into a look, `filters: Look.chalk()` |
 | `h.mask(...)` | Inside a group: shows the group's other children only where it draws |
 | `h.rect`, `h.ellipse` | `.geometry({ width, height })`; a rect's style takes `radius` |
 | `h.path.d("M 0 0 L 100 0")` | SVG path data, in its own box from (0, 0) |

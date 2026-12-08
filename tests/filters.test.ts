@@ -254,6 +254,90 @@ it.effect("keeps a dithered layer sharp at every fraction of a pixel it moves by
   }).pipe(Effect.provide(services)),
 )
 
+/** A gray card on white, in a layer `x` pixels from the frame's left, put through `filters`. */
+const grayCard = (x: number, filters: ReadonlyArray<Scene.Filter>) =>
+  Scene.Frame({
+    ...viewport,
+    root: Scene.Group({
+      children: [
+        Scene.Rect({ at: { x: 0, y: 0 }, width: 120, height: 80, fill: "#FFFFFF" }),
+        Scene.Group({
+          at: { x, y: 0 },
+          width: 120,
+          height: 80,
+          layer: { filters },
+          children: [Scene.Rect({ at: { x: 20, y: 20 }, width: 40, height: 40, fill: "#808080" })],
+        }),
+      ],
+    }),
+  })
+
+const everyPixel = (check: (x: number, y: number) => void) => {
+  for (let y = 0; y < viewport.height; y++) for (let x = 0; x < viewport.width; x++) check(x, y)
+}
+
+it.effect("moves a layer's pixels by a noise, no farther than its amount, the same for the same seed", () =>
+  Effect.gen(function* () {
+    const { canvas } = yield* skia(fonts)
+    const plain = yield* canvas.rgba(grayCard(0, []))
+    expect(yield* canvas.rgba(grayCard(0, [Scene.Filter.Displace({ amount: 0, size: 4 })]))).toEqual(plain)
+
+    const moved = yield* canvas.rgba(grayCard(0, [Scene.Filter.Displace({ amount: 3, size: 4, seed: 1 })]))
+    expect(moved).not.toEqual(plain)
+    expect(yield* canvas.rgba(grayCard(0, [Scene.Filter.Displace({ amount: 3, size: 4, seed: 1 })]))).toEqual(moved)
+    expect(yield* canvas.rgba(grayCard(0, [Scene.Filter.Displace({ amount: 3, size: 4, seed: 2 })]))).not.toEqual(moved)
+    // Well inside the card it stays gray; past 3 pixels, and one more for smoothing, nothing of it.
+    everyPixel((x, y) => {
+      if (x >= 24 && x < 56 && y >= 24 && y < 56) expect(hexAt(moved, x, y), `(${x}, ${y})`).toBe("#808080")
+      if (x < 16 || x >= 64 || y < 16 || y >= 64) expect(hexAt(moved, x, y), `(${x}, ${y})`).toBe("#FFFFFF")
+    })
+  }).pipe(Effect.provide(services)),
+)
+
+it.effect("lays the noise on the layer, so it moves with the layer", () =>
+  Effect.gen(function* () {
+    const { canvas } = yield* skia(fonts)
+    for (const filter of [
+      Scene.Filter.Displace({ amount: 3, size: 4, seed: 5 }),
+      Scene.Filter.Holes({ amount: 0.5, size: 3, seed: 5 }),
+    ]) {
+      const here = yield* canvas.rgba(grayCard(0, [filter]))
+      const there = yield* canvas.rgba(grayCard(20, [filter]))
+      everyPixel((x, y) => {
+        if (x < 100) expect(hexAt(there, x + 20, y), `${filter.filter} at (${x}, ${y})`).toBe(hexAt(here, x, y))
+      })
+    }
+  }).pipe(Effect.provide(services)),
+)
+
+it.effect("clears a share of the layer in holes, hard or soft at their edges, its colors kept", () =>
+  Effect.gen(function* () {
+    const { canvas } = yield* skia(fonts)
+    const plain = yield* canvas.rgba(grayCard(0, []))
+    expect(yield* canvas.rgba(grayCard(0, [Scene.Filter.Holes({ amount: 0, size: 3 })]))).toEqual(plain)
+    const gone = yield* canvas.rgba(grayCard(0, [Scene.Filter.Holes({ amount: 1, size: 3 })]))
+    everyPixel((x, y) => expect(hexAt(gone, x, y)).toBe("#FFFFFF"))
+
+    const hard = yield* canvas.rgba(grayCard(0, [Scene.Filter.Holes({ amount: 0.4, softness: 0, size: 2, seed: 3 })]))
+    let cleared = 0
+    for (let y = 20; y < 60; y++) {
+      for (let x = 20; x < 60; x++) {
+        const hex = hexAt(hard, x, y)
+        // A hard edge: each pixel of the card is the card's gray or cleared to the white under it.
+        expect(["#808080", "#FFFFFF"]).toContain(hex)
+        if (hex === "#FFFFFF") cleared++
+      }
+    }
+    expect(cleared / 1600).toBeGreaterThan(0.3)
+    expect(cleared / 1600).toBeLessThan(0.5)
+
+    const soft = yield* canvas.rgba(grayCard(0, [Scene.Filter.Holes({ amount: 0.4, softness: 1, size: 2, seed: 3 })]))
+    const between = new Set<string>()
+    for (let y = 20; y < 60; y++) for (let x = 20; x < 60; x++) between.add(hexAt(soft, x, y))
+    expect(between.size).toBeGreaterThan(10)
+  }).pipe(Effect.provide(services)),
+)
+
 // A source isn't a filter: its `with` makes what a pixels node shows.
 const Sky = Pixels.source("Sky", { params: Schema.Struct({}), draw: () => {} })
 // @ts-expect-error a source's with makes a PixelsSource, which has no `filter`

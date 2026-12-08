@@ -391,13 +391,16 @@ export const departments: ReadonlyArray<Department> = [
   {
     name: "Picture",
     guide: "drawing",
-    modules: ["Video", "Scene", "Assets", "Footage"],
+    modules: ["Video", "Scene", "Assets", "Footage", "Look"],
     features: [
       { title: "Shapes", text: "Rectangles, ellipses and SVG paths, with fills, gradients and strokes." },
       { title: "Images", text: "PNG, JPEG, WebP, GIF, and SVG drawn as vectors." },
       { title: "Video", text: "A frame of any file at any time; `Footage` places picture and sound together." },
       { title: "Effects on a group", text: "Opacity, blur, shadows, blend modes, clips, masks and color." },
-      { title: "Layers", text: "A group drawn to its own pixels: pixelated, dithered or grainy." },
+      {
+        title: "Layers",
+        text: "A group drawn to its own pixels: pixelated, dithered, grainy, wavering or worn; `Look` chains make chalk, sepia, a Game Boy.",
+      },
       { title: "The scene IR", text: "Every frame is plain data that `corte inspect` prints." },
     ],
   },

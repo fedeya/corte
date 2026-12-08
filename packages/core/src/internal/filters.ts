@@ -3,6 +3,7 @@ import * as SchemaTransformation from "effect/SchemaTransformation"
 import * as Pixels from "../pixels.ts"
 import * as Scene from "../scene.ts"
 import { hash } from "./hash.ts"
+import * as Noise from "./noise.ts"
 
 // corte's own filters of a layer's pixels. Each is a `Pixels.filter`, as a film's own is: a pure
 // function of the pixels, their place on the layer's grid and its params, so a frame draws the same
@@ -19,6 +20,13 @@ const between = (minimum: number, maximum: number) =>
   Schema.Finite.pipe(
     Schema.decodeTo(Schema.Finite.check(Schema.isBetween({ minimum, maximum })), clampTo(minimum, maximum)),
   )
+const atLeast = (minimum: number) =>
+  Schema.Finite.pipe(
+    Schema.decodeTo(
+      Schema.Finite.check(Schema.isGreaterThanOrEqualTo(minimum)),
+      clampTo(minimum, Number.POSITIVE_INFINITY),
+    ),
+  )
 
 /** The names a layer's `filters` give corte's own. */
 export const names = {
@@ -26,6 +34,8 @@ export const names = {
   Grain: "corte/Grain",
   Posterize: "corte/Posterize",
   GradientMap: "corte/GradientMap",
+  Displace: "corte/Displace",
+  Holes: "corte/Holes",
 } as const
 
 const Colors = Schema.Array(Scene.Color).check(Schema.isMinLength(2))
@@ -59,6 +69,37 @@ export const PosterizeParams = Schema.Struct({
 export const GradientMapParams = Schema.Struct({
   /** Two colors or more, for the darkest pixels to the lightest, evenly spaced. */
   colors: Colors,
+})
+
+// The noise both filters read: its waves `size` of the layer's units across, its `detail` octaves.
+const NoiseFields = {
+  /** How far across its waves are, in the layer's units: the noise grows and shrinks with the layer. */
+  size: atLeast(0.01),
+  /** How many finer layers of waves it has, from 1, smooth, to 6, ragged; 2 by default. */
+  detail: Schema.optional(
+    Schema.Int.pipe(
+      Schema.decodeTo(
+        Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: Noise.finest })),
+        clampTo(1, Noise.finest),
+      ),
+    ),
+  ),
+  /** The noise, the same for the same seed: give it a new one every frame or two for a pattern that boils. */
+  seed: Schema.optional(Schema.Int),
+}
+
+export const DisplaceParams = Schema.Struct({
+  /** How far a pixel moves at most, in the layer's units. */
+  amount: atLeast(0),
+  ...NoiseFields,
+})
+
+export const HolesParams = Schema.Struct({
+  /** What share of the layer the holes clear, from 0, none, to 1, all of it. */
+  amount: between(0, 1),
+  /** How gradually a hole's edge fades, from 0, a hard edge, to 1, a soft one; 0.2 by default. */
+  softness: Schema.optional(between(0, 1)),
+  ...NoiseFields,
 })
 
 const wrap = (value: number, size: number) => ((value % size) + size) % size
@@ -170,10 +211,139 @@ const gradientMap: Pixels.FilterDraw<typeof GradientMapParams.Type> = ({ rgba },
   }
 }
 
+// The noise both read is laid on the layer's box, in its units, so it moves, turns and scales with
+// the layer: a pixel's middle is at `(x + 0.5) * step - left` in the noise, and likewise down.
+const noiseGrid = ({ box, scale }: Pixels.Placed, size: number) => {
+  const step = 1 / (size * scale)
+  return { step, left: (box.left - 0.5) * step, top: (box.top - 0.5) * step }
+}
+
+// Squares of the layer's pixels, to skip those no displaced pixel can come from.
+const tile = 16
+
+/** Which tiles hold some of the layer, or one within `reach` pixels of them. */
+const tilesNear = (rgba: Uint8Array, width: number, height: number, reach: number) => {
+  const across = Math.ceil(width / tile)
+  const down = Math.ceil(height / tile)
+  const held = new Uint8Array(across * down)
+  for (let y = 0; y < height; y++) {
+    const row = Math.floor(y / tile) * across
+    for (let x = 0; x < width; x++) {
+      if ((rgba[(y * width + x) * 4 + 3] ?? 0) > 0) held[row + Math.floor(x / tile)] = 1
+    }
+  }
+  const by = Math.ceil(reach / tile)
+  const wide = new Uint8Array(across * down)
+  for (let ty = 0; ty < down; ty++) {
+    for (let tx = 0; tx < across; tx++) {
+      if (held[ty * across + tx] !== 1) continue
+      wide.fill(1, ty * across + Math.max(0, tx - by), ty * across + Math.min(across - 1, tx + by) + 1)
+    }
+  }
+  const near = new Uint8Array(across * down)
+  for (let tx = 0; tx < across; tx++) {
+    for (let ty = 0; ty < down; ty++) {
+      if (wide[ty * across + tx] !== 1) continue
+      for (let other = Math.max(0, ty - by); other <= Math.min(down - 1, ty + by); other++) {
+        near[other * across + tx] = 1
+      }
+    }
+  }
+  return { across, down, near }
+}
+
+// Each pixel takes the layer's from where the noise says it came, between pixels smoothly: the four
+// around it weighed by how close they are and how opaque, so a clear pixel's color doesn't bleed.
+const displace: Pixels.FilterDraw<typeof DisplaceParams.Type> = (canvas, params, layer) => {
+  const { rgba, width, height, scale } = canvas
+  const reach = params.amount * scale
+  if (reach <= 0) return
+  const { at } = Noise.field(params.seed ?? 0, params.detail ?? 2)
+  const { step, left, top } = noiseGrid(canvas, params.size)
+  const from = layer.rgba
+  // What the four pixels around a point add up to: red, green and blue weighed by opacity, and opacity.
+  const sum = new Float64Array(4)
+  const take = (x: number, y: number, weight: number) => {
+    if (x < 0 || y < 0 || x >= width || y >= height || weight === 0) return
+    const index = (y * width + x) * 4
+    const opaque = ((from[index + 3] ?? 0) / 255) * weight
+    sum[0] = (sum[0] ?? 0) + (from[index] ?? 0) * opaque
+    sum[1] = (sum[1] ?? 0) + (from[index + 1] ?? 0) * opaque
+    sum[2] = (sum[2] ?? 0) + (from[index + 2] ?? 0) * opaque
+    sum[3] = (sum[3] ?? 0) + opaque
+  }
+  const { across, down, near } = tilesNear(from, width, height, reach)
+  for (let ty = 0; ty < down; ty++) {
+    for (let tx = 0; tx < across; tx++) {
+      // Nothing comes into a tile far from the layer: it stays clear, as it was.
+      if (near[ty * across + tx] !== 1) continue
+      for (let y = ty * tile; y < Math.min(height, (ty + 1) * tile); y++) {
+        const v = y * step - top
+        for (let x = tx * tile; x < Math.min(width, (tx + 1) * tile); x++) {
+          const u = x * step - left
+          // Two readings far apart in the noise: one moves the pixel across, the other down, each
+          // no farther than the amount.
+          const sx = x - Math.max(-1, Math.min(1, at(u, v))) * reach
+          const sy = y - Math.max(-1, Math.min(1, at(u + 57.1, v + 23.9))) * reach
+          const column = Math.floor(sx)
+          const row = Math.floor(sy)
+          const fx = sx - column
+          const fy = sy - row
+          sum.fill(0)
+          take(column, row, (1 - fx) * (1 - fy))
+          take(column + 1, row, fx * (1 - fy))
+          take(column, row + 1, (1 - fx) * fy)
+          take(column + 1, row + 1, fx * fy)
+          const index = (y * width + x) * 4
+          const alpha = sum[3] ?? 0
+          if (alpha <= 0) {
+            rgba.fill(0, index, index + 4)
+            continue
+          }
+          rgba[index] = Math.round((sum[0] ?? 0) / alpha)
+          rgba[index + 1] = Math.round((sum[1] ?? 0) / alpha)
+          rgba[index + 2] = Math.round((sum[2] ?? 0) / alpha)
+          rgba[index + 3] = Math.round(alpha * 255)
+        }
+      }
+    }
+  }
+}
+
+// Where the noise falls under the share `amount` of its values, the layer clears; above it, it
+// stays; between, across `softness` of them, it fades.
+const holes: Pixels.FilterDraw<typeof HolesParams.Type> = (canvas, params) => {
+  const { rgba, width, height } = canvas
+  const { amount, softness = 0.2 } = params
+  if (amount <= 0) return
+  if (amount >= 1) {
+    for (let at = 3; at < rgba.length; at += 4) rgba[at] = 0
+    return
+  }
+  const detail = params.detail ?? 2
+  const cleared = Noise.below(detail, amount * (1 + softness) - softness)
+  const kept = Noise.below(detail, amount * (1 + softness))
+  const { at } = Noise.field(params.seed ?? 0, detail)
+  const { step, left, top } = noiseGrid(canvas, params.size)
+  for (let y = 0; y < height; y++) {
+    const v = y * step - top
+    for (let x = 0; x < width; x++) {
+      const index = (y * width + x) * 4 + 3
+      const alpha = rgba[index] ?? 0
+      if (alpha === 0) continue
+      const value = at(x * step - left, v)
+      const share = value >= kept ? 1 : value <= cleared ? 0 : (value - cleared) / (kept - cleared)
+      rgba[index] = Math.round(alpha * share)
+    }
+  }
+}
+
 /** corte's own filters, which every render knows without their being declared. */
 export const builtIn: ReadonlyArray<Pixels.Filter<never>> = [
   Pixels.filter(names.Dither, { params: DitherParams, draw: dither }),
   Pixels.filter(names.Grain, { params: GrainParams, draw: grain }),
   Pixels.filter(names.Posterize, { params: PosterizeParams, draw: posterize }),
   Pixels.filter(names.GradientMap, { params: GradientMapParams, draw: gradientMap }),
+  Pixels.filter(names.Displace, { params: DisplaceParams, reach: ({ amount }) => amount, draw: displace }),
+  Pixels.filter(names.Holes, { params: HolesParams, draw: holes }),
 ]
