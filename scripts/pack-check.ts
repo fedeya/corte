@@ -2,6 +2,7 @@ import { BunRuntime, BunServices } from "@effect/platform-bun"
 import { Console, Effect, FileSystem, Path, Schema, Stdio } from "effect"
 import { ChildProcess, ChildProcessSpawner } from "effect/process"
 import { corte, natives } from "./packages.ts"
+import * as Readme from "./readme.ts"
 
 // After `bun run build`: every published entry point exists, `bun pm pack` ships it, the bundle
 // no longer imports the internal @corte/* packages, which never reach npm, and every manifest names
@@ -87,6 +88,12 @@ const check = Effect.fn("PackCheck.package")(function* (
   if (unlinked.length > 0) {
     return yield* new PackError({
       message: `${manifest.name}: its manifest lacks corte's ${unlinked.join(" and ")}, which its npm page links`,
+    })
+  }
+  const relative = Readme.relativeTargets(yield* fs.readFileString(path.join(directory, "README.md")))
+  if (relative.length > 0) {
+    return yield* new PackError({
+      message: `${manifest.name}: its README links ${relative.join(", ")}, which npm can't open`,
     })
   }
   const native = nativeBuilds.get(directory)
