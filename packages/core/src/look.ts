@@ -93,8 +93,9 @@ export const chalk = ({ size = 1.5, seed = 0 }: Chalk = {}): ReadonlyArray<Scene
  * @category drawing
  */
 export const boil = (now: Now, { amount = 2.5, perSecond = 12, seed = 0 }: Boil = {}): ReadonlyArray<Scene.Filter> => {
-  // Which drawing of the line the film is at, from its start.
-  const drawing = Math.floor(Moment.toSeconds(now.at) * perSecond)
+  // Which drawing of the line the film is at, from its start: counted in whole flicks, so a drawing
+  // that starts on a frame starts on it, not a rounding error before.
+  const drawing = Math.floor((now.at.flicks * perSecond) / Moment.flicksPerSecond)
   return [Scene.Filter.Displace({ amount, size: amount * 10, detail: 2, seed: Animation.random(seed, drawing) })]
 }
 

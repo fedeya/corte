@@ -71,6 +71,15 @@ it("boils a line again at a rate of the film's seconds, the same at any frame ra
   // At 60 fps a drawing holds twice as many frames, the same in seconds.
   expect(Look.boil(at(6, 60))).toEqual(Look.boil(at(3, 30)))
   expect(Look.boil(at(3, 30), { perSecond: 6 })).toEqual(Look.boil(at(0, 30), { perSecond: 6 }))
+  // A new drawing on the frame it falls on, not one late: 15 a second at 30 fps, every other frame.
+  for (let frame = 0; frame < 300; frame += 2) {
+    expect(Look.boil(at(frame + 1, 30), { perSecond: 15 }), `frame ${frame + 1}`).toEqual(
+      Look.boil(at(frame, 30), { perSecond: 15 }),
+    )
+    expect(Look.boil(at(frame + 2, 30), { perSecond: 15 }), `frame ${frame + 2}`).not.toEqual(
+      Look.boil(at(frame + 1, 30), { perSecond: 15 }),
+    )
+  }
   // Two layers that boil apart.
   expect(Look.boil(at(0, 30), { seed: 1 })).not.toEqual(Look.boil(at(0, 30), { seed: 2 }))
 })
