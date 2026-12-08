@@ -97,8 +97,14 @@ export const view = <
 > => {
   const { view: draw, ...definition } = options
   DrawnBy.register(options.name)
-  // As Effect UI's own `withElements`: `define` can't infer `reads` again from a generic, so the
-  // signature above checks it and the call forwards it.
+  // Why `as any`, the one cast here: `component` (Effect UI's `define`) infers what a component
+  // reads from the `reads` it's given, and here `reads` is the generic `SR`, which TypeScript can't
+  // check against `define`'s inferred constraints. Called without the cast, `tsc` fails three ways:
+  // `SR` "is not assignable to" `define`'s `reads`, the name widens to `string` and no longer
+  // matches `Name`, and the `view`'s helper loses `SharedHelpers<SR>`. So this signature does the
+  // checking, for every caller, and the call only forwards what it checked; the returned type is
+  // the one declared above. Effect UI's own `withElements` casts its `define` call the same way, for
+  // the same reason (`effect/src/ui/Component.ts`). Try again without it after upgrading `effect`.
   // oxlint-disable-next-line typescript/no-explicit-any, typescript/no-unsafe-type-assertion, typescript/no-unsafe-call, typescript/no-unsafe-member-access, typescript/no-unsafe-return
   return (component as any)({ ...definition, model: Schema.Struct({}), message: Schema.Never }).make({
     init: () => ({}),
