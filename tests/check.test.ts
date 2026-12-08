@@ -954,4 +954,65 @@ describe("corte check", () => {
       ])
     }).pipe(Effect.provide(services)),
   )
+
+  it.effect(
+    "reports every child squeezed smaller than it measures on every frame it shows, not only while moving",
+    () =>
+      Effect.gen(function* () {
+        // Three 60 px items in a 120 px column: each is placed in 40 px, so every item overflows its
+        // own box even though the first two stay inside the column's 120 px height. The second item
+        // slides in on the first two frames and holds still after; the fourth column clips its items.
+        const Squeezed = Video.view({
+          name: "Squeezed",
+          reads: { time: Video.Time },
+          view: (h) => {
+            const { frame } = h.reads.time
+            const item = (style: {
+              readonly translate?: { readonly x: number; readonly y: number }
+              readonly clip?: "box"
+            }) =>
+              h.group
+                .column()
+                .style(style)
+                .children(
+                  h.rect.geometry({ width: 100, height: 30 }).style({ fill: "#FFFFFF" }),
+                  h.rect.geometry({ width: 100, height: 30 }).style({ fill: "#CCCCCC" }),
+                )
+            return h.group.row({ gap: 20 }).children(
+              h.group
+                .column()
+                .geometry({ width: 100, height: 120 })
+                .children(item({}), item(frame < 2 ? { translate: { x: -10, y: 0 } } : {}), item({})),
+              // Clipped to its own box, a squeezed item shows nothing past it.
+              h.group
+                .column()
+                .geometry({ width: 100, height: 120 })
+                .children(item({ clip: "box" }), item({ clip: "box" }), item({ clip: "box" })),
+            )
+          },
+        })
+        const prepared = yield* Composition.prepare(
+          Film.composition({
+            video: { width: 300, height: 200, fps: 10 },
+            assets,
+            timeline: () => Film.shot(Squeezed, Effect.sleep("0.6 seconds")),
+          }),
+        )
+        const { picture } = yield* Check.check(prepared)
+        expect(
+          picture.map(({ code, node, firstFrame, lastFrame, frames, within }) => [
+            code,
+            node,
+            firstFrame,
+            lastFrame,
+            frames,
+            within,
+          ]),
+        ).toEqual([
+          ["layout_overflow", "r.0.0", 0, 5, 6, { left: 0, top: 0, right: 100, bottom: 40 }],
+          ["layout_overflow", "r.0.1", 0, 5, 6, { left: -10, top: 40, right: 90, bottom: 80 }],
+          ["layout_overflow", "r.0.2", 0, 5, 6, { left: 0, top: 80, right: 100, bottom: 120 }],
+        ])
+      }).pipe(Effect.provide(services)),
+  )
 })

@@ -1156,8 +1156,8 @@ export interface Laid {
    */
   readonly place?: Bounds
   /**
-   * For what its group placed past the group's box and still shows there, the group's box, in the
-   * frame's pixels: what it runs past.
+   * For a node whose drawing runs past its group's box, or past its own when its room held it
+   * smaller than its content, that box, in the frame's pixels: what it runs past.
    */
   readonly overflows?: Bounds
   /** For an image or a video, the asset it draws. */
