@@ -14,7 +14,8 @@
 <p align="center">
   <a href="https://corte.fedeya.sh">Website</a> ·
   <a href="https://corte.fedeya.sh/docs/getting-started">Getting started</a> ·
-  <a href="https://corte.fedeya.sh/api/film">API reference</a>
+  <a href="https://corte.fedeya.sh/api/film">API reference</a> ·
+  <a href="https://corte.fedeya.sh/llms.txt">Docs for agents</a>
 </p>
 
 ---
@@ -97,34 +98,6 @@ and Windows, x64 and ARM64.
   exported as SRT/VTT.
 - **Checks without eyes or ears**: `corte frame`, `corte strip`, `corte listen`, `corte rhythm`
   and friends print what a frame shows, how a mix sounds and how a film is paced.
-
-## Modules and commands
-
-Every module is a namespace of `corte-video`, as in Effect, and also its own entry point:
-
-```ts
-import { Animation, Film, Scene, Video } from "corte-video"
-import { spring } from "corte-video/Animation"
-```
-
-- **Authoring**: `Video` (the Effect UI vocabulary and `Video.view`), `VideoUI`, `Scene`,
-  `Composition`, `Film`, `Moment`, `Tempo`, `Cut`, `Mix`, `Animation`, `Pixels`, `Footage`,
-  `Space`, `Sound`, `Speech`, `ElevenLabs`, `Captions`, `Replay`, and the catalogs `Foley`, `Futz`,
-  `Look` and `GoogleFonts`.
-- **Rendering**: `Movie.render` and its `Encoder`, the `Rasterizer` that draws with Skia, and
-  `Assets`. Skia and the 3D renderer come in packages built for each platform (macOS, Linux with
-  glibc and Windows, on x64 and ARM64), which your package manager installs only where they run.
-- **The `corte` command**: to look at a film, `frame`, `strip`, `inspect`, `motion`, `timeline`,
-  `listen`, `rhythm` and `find`; to check it, `check` and `snapshot`; to deliver it, `render`,
-  `captions` and `preview`; to set up, `new`, `generate`, `install` and `doctor`. Each answers
-  with `--json` too.
-- **Voices' licenses**: Supertonic 3 speaks 31 languages under OpenRAIL-M, which asks you to say
-  the voice is machine-generated; Kokoro and Kitten speak English under Apache-2.0; Chatterbox
-  speaks 19 languages under MIT. They run on optional peer dependencies (`onnxruntime-node`, and
-  `phonemizer` or `@huggingface/tokenizers`), which only projects that speak install.
-
-The guides, the examples and the API reference are at [corte.fedeya.sh](https://corte.fedeya.sh),
-and an agent reads them all from [corte.fedeya.sh/llms.txt](https://corte.fedeya.sh/llms.txt).
 
 ## Examples
 
