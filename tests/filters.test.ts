@@ -321,15 +321,17 @@ it.effect("clears a share of the layer in holes, hard or soft at their edges, it
     // How much of the card is cleared: a pixel's gray goes from the card's, 128, to the white under it.
     const clearedOf = (rgba: Uint8Array) => {
       let cleared = 0
-      for (let y = 20; y < 60; y++)
+      for (let y = 20; y < 60; y++) {
         for (let x = 20; x < 60; x++) cleared += ((rgba[(y * 120 + x) * 4] ?? 0) - 128) / 127
+      }
       return cleared / 1600
     }
     for (const amount of [0.15, 0.4, 0.8]) {
       const hard = yield* canvas.rgba(grayCard(0, [Scene.Filter.Holes({ amount, softness: 0, size: 2, seed: 3 })]))
       // A hard edge: each pixel of the card is the card's gray or cleared to the white under it.
-      for (let y = 20; y < 60; y++)
+      for (let y = 20; y < 60; y++) {
         for (let x = 20; x < 60; x++) expect(["#808080", "#FFFFFF"]).toContain(hexAt(hard, x, y))
+      }
       // At any softness, the share cleared is the amount.
       for (const softness of [0, 0.5, 1]) {
         const holed = yield* canvas.rgba(grayCard(0, [Scene.Filter.Holes({ amount, softness, size: 2, seed: 3 })]))
