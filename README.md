@@ -23,24 +23,19 @@
 > **Public alpha.** Expect breaking API changes as the design takes shape. If you build with corte
 > now, pin an exact version and plan to update your films when you upgrade.
 
-A film is one TypeScript file, so an agent writes it, diffs it and fixes it like any other code.
-An agent can't watch a render or hear a mix, so every step prints something it can read: one
-frame, a contact sheet, the timeline, how each line sits over the music.
+A film is one TypeScript file. Check the picture with `corte strip` and the mix with `corte listen`.
 
 ```sh
 bunx --package corte-video corte new my-film
 cd my-film
 ```
 
-`new` installs the `corte` skill in the project. Ask your agent for a film: _"use the corte
-skill to make a 30-second sketch about our launch"_. It builds every shot, checks its own
-frames and mix, and renders. The optional `corte-director` skill (experimental) has three
-directors each prove a different film in a short playable pilot, screens them side by side
-for you to choose, and develops the chosen one.
+`new` installs the `corte` skill. Try asking your agent: _"Use the corte skill to make a
+30-second sketch about our launch."_ For competing pilots, see the experimental
+[`corte-director` skill](skills/corte-director/SKILL.md).
 
-corte runs on [Bun](https://bun.sh) 1.4.3 or later, which loads a film's TypeScript as it is, and
-renders through [FFmpeg](https://ffmpeg.org), on your `PATH` with libx264 for MP4 and libvpx for
-WebM. `corte doctor` says what your machine has and how to get what's missing.
+Requires [Bun](https://bun.sh) 1.4.3 or later and [FFmpeg](https://ffmpeg.org) on your `PATH`.
+`corte doctor` checks your setup.
 
 ## A film
 
@@ -127,13 +122,7 @@ bun run test      # needs FFmpeg on PATH
 bun run docs      # the website
 ```
 
-A change that users will notice gets a changeset (`bunx changeset`). On main, the
-[Release](.github/workflows/release.yml) workflow keeps a "Version packages" pull request open
-while changesets are pending; merging it drafts the version's release on GitHub. Publishing that
-release, which only the repository's admins can do, builds the native addons on every platform and
-publishes every package to npm through trusted publishing. From a Mac, `bun run release` publishes
-whatever npm doesn't have yet, given every platform's addons, asking for npm's second factor in the
-browser.
+For user-facing changes, add a changeset (`bunx changeset`).
 
 ## License
 
