@@ -399,7 +399,7 @@ export const departments: ReadonlyArray<Department> = [
       { title: "Effects on a group", text: "Opacity, blur, shadows, blend modes, clips, masks and color." },
       {
         title: "Layers",
-        text: "A group drawn to its own pixels: pixelated, dithered, grainy, wavering or worn; `Look` chains make chalk, sepia, a Game Boy.",
+        text: "A group drawn to its own pixels: pixelated, dithered, grainy, wavering or worn; `Look` chains make chalk, a line that boils, sepia.",
       },
       { title: "The scene IR", text: "Every frame is plain data that `corte inspect` prints." },
     ],

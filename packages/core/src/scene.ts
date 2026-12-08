@@ -843,11 +843,12 @@ const corteFilters = {
     params: paramsOf(params),
   }),
   /**
-   * Moves each pixel of the layer by a smooth noise, up to `amount` of the layer's units, so its
-   * edges waver: a line that boils, air over hot asphalt, a picture under water, the grain of chalk.
-   * The noise's waves are `size` units across, with `detail` finer layers of them, from 1 to 6;
-   * it's the same for the same `seed`, and it's laid on the layer, so it moves and scales with it.
-   * Give it a new seed every frame or two for a line that boils, as hand-drawn animation does.
+   * Moves each pixel of the layer by a smooth noise, up to `amount` of the layer's units and most
+   * by a fraction of it, so its edges waver: a line that boils, air over hot asphalt, a picture
+   * under water, the grain of chalk. The noise's waves are `size` units across, with `detail` finer
+   * layers of them, from 1 to 6; it's laid on the layer, so it moves and scales with it. An
+   * animated `offset` makes its waves flow, as heat rises; a new `seed` is another noise, so
+   * changing it a few times a second makes a line boil, as `Look.boil` does.
    */
   Displace: (params: typeof Filters.DisplaceParams.Encoded): Filter => ({
     filter: "corte/Displace",
@@ -856,8 +857,9 @@ const corteFilters = {
   /**
    * Clears the layer in holes where a smooth noise falls low, `amount` of it from 0, none, to 1,
    * all of it: the specks chalk leaves on a board, a worn stamp, rust; animated from 0 to 1, the
-   * layer crumbles away. A hole's edge fades across `softness`, from 0, hard, to 1; the noise is as
-   * `Displace`'s, its waves `size` of the layer's units across, with `detail` and `seed`.
+   * layer crumbles away. A hole's edge fades across `softness`, from 0, hard, to 1, and the share
+   * cleared stays `amount` at any softness. The noise is as `Displace`'s, its waves `size` of the
+   * layer's units across, with `detail`, `seed` and `offset`.
    */
   Holes: (params: typeof Filters.HolesParams.Encoded): Filter => ({ filter: "corte/Holes", params: paramsOf(params) }),
 }
@@ -887,8 +889,9 @@ const withMembers = <S extends Schema.Top, M extends object>(schema: S, members:
  *   Scene.Filter.Dither({ palette: ["#0F380F", "#306230", "#8BAC0F", "#9BBC0F"], pattern: "bayer4" }),
  * ]
  *
- * // The edges of a hand-drawn line, wavering: a new seed every other frame boils them.
- * const boiling = (frame: number) => Scene.Filter.Displace({ amount: 2, size: 12, seed: Math.floor(frame / 2) })
+ * // Air over hot asphalt, `seconds` into the film: the noise rises 40 units a second.
+ * const haze = (seconds: number) =>
+ *   Scene.Filter.Displace({ amount: 6, size: 60, offset: { x: 0, y: -40 * seconds } })
  * ```
  *
  * @category groups

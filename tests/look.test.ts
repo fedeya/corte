@@ -1,6 +1,6 @@
 import { expect, it } from "@effect/vitest"
 import { Effect, Schema } from "effect"
-import { Look, Scene } from "corte-video"
+import { Look, Scene, Video, VideoUI } from "corte-video"
 import { fonts, services, skia } from "./support.ts"
 
 // `Look`'s looks: chains of corte's own filters, each drawn over a gray card on a layer.
@@ -23,16 +23,18 @@ const card = (filters: ReadonlyArray<Scene.Filter>) =>
     }),
   })
 
+/** The moment `frame` of a film at `fps`. */
+const at = (frame: number, fps: number) => Video.makeNow({ frame, durationInFrames: 600, fps })
+
 it.effect("draws every look as filters a layer runs, each changing the card", () =>
   Effect.gen(function* () {
     const { canvas } = yield* skia(fonts)
     const plain = yield* canvas.rgba(card([]))
     for (const [name, filters] of Object.entries({
       chalk: Look.chalk(),
-      boil: Look.boil({ frame: 0 }),
+      boil: Look.boil(at(0, 30)),
       sepia: Look.sepia(),
       thermal: Look.thermal(),
-      gameBoy: Look.gameBoy(),
     })) {
       // Data a frame holds, as a layer's `filters` decode it.
       expect(yield* Schema.decodeEffect(Schema.Array(Scene.Filter))(filters), name).toEqual(filters)
@@ -41,15 +43,37 @@ it.effect("draws every look as filters a layer runs, each changing the card", ()
   }).pipe(Effect.provide(services)),
 )
 
-it.effect("boils a line again every other frame, and the same on the frames between", () =>
+it.effect("takes looks and filters on a layer as a list of them, with holes, in order", () =>
   Effect.gen(function* () {
-    const { canvas } = yield* skia(fonts)
-    const at = (frame: number) => canvas.rgba(card(Look.boil({ frame })))
-    expect(yield* at(1)).toEqual(yield* at(0))
-    expect(yield* at(2)).not.toEqual(yield* at(1))
-    expect(yield* canvas.rgba(card(Look.boil({ frame: 2, every: 3 })))).toEqual(yield* at(0))
+    const Worn = Video.view({
+      name: "Worn",
+      props: Schema.Struct({ worn: Schema.Boolean }),
+      view: (h, { worn }) =>
+        h.layer
+          .style({ filters: [Look.chalk(), worn && Scene.Filter.Holes({ amount: 0.5, size: 4 }), Look.sepia()] })
+          .children(h.group()),
+    })
+    const filtersOf = (worn: boolean) =>
+      VideoUI.prerender(Worn, { worn }, viewport).pipe(Effect.map(({ scene }) => scene.root.layer?.filters))
+    expect(yield* filtersOf(false)).toEqual([...Look.chalk(), ...Look.sepia()])
+    expect(yield* filtersOf(true)).toEqual([
+      ...Look.chalk(),
+      Scene.Filter.Holes({ amount: 0.5, size: 4 }),
+      ...Look.sepia(),
+    ])
   }).pipe(Effect.provide(services)),
 )
+
+it("boils a line again at a rate of the film's seconds, the same at any frame rate", () => {
+  // 12 drawings a second: at 30 fps, frames 0 to 2 are the first drawing, frame 3 the second.
+  expect(Look.boil(at(2, 30))).toEqual(Look.boil(at(0, 30)))
+  expect(Look.boil(at(3, 30))).not.toEqual(Look.boil(at(2, 30)))
+  // At 60 fps a drawing holds twice as many frames, the same in seconds.
+  expect(Look.boil(at(6, 60))).toEqual(Look.boil(at(3, 30)))
+  expect(Look.boil(at(3, 30), { perSecond: 6 })).toEqual(Look.boil(at(0, 30), { perSecond: 6 }))
+  // Two layers that boil apart.
+  expect(Look.boil(at(0, 30), { seed: 1 })).not.toEqual(Look.boil(at(0, 30), { seed: 2 }))
+})
 
 it.effect("gives the same chalk for the same seed, and other specks for another", () =>
   Effect.gen(function* () {

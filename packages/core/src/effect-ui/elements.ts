@@ -1,5 +1,6 @@
 import * as Component from "effect/ui/Component"
 import * as View from "effect/ui/View"
+import * as Predicate from "effect/Predicate"
 import * as Schema from "effect/Schema"
 import { type Clip, timeAt } from "../internal/footage-clip.ts"
 import type * as Assets from "../render/assets.ts"
@@ -301,9 +302,26 @@ class Layer<Msg, R = never> extends Group<Msg, R> {
    * `sampling`, `"pixelated"` for hard-edged squares; `filters`, what happens to them once drawn, in
    * order.
    */
-  override style(style: GroupStyle & Input<typeof Scene.Layer>): this {
-    return merge(this, style)
+  override style(style: GroupStyle & LayerStyle): this {
+    const { filters } = style
+    return merge(this, filters === undefined ? style : { ...style, filters: filters.flat().filter(Predicate.isObject) })
   }
+}
+
+/**
+ * A filter as a layer's style takes it: one, or a hole (`false`, `null`, `undefined`), so a filter
+ * that only some frames have is written in place: `worn && Scene.Filter.Holes({ ... })`.
+ *
+ * @category views
+ */
+export type FilterInput = typeof Scene.Filter.Encoded | false | null | undefined
+
+/**
+ * How a layer's pixels are drawn, as its style takes it. Its `filters` are filters or lists of
+ * them, such as a `Look`, run in order: `filters: [Look.chalk(), Look.sepia()]`.
+ */
+type LayerStyle = Omit<Input<typeof Scene.Layer>, "filters"> & {
+  readonly filters?: ReadonlyArray<FilterInput | ReadonlyArray<FilterInput>> | undefined
 }
 
 /** Shows its group's other children only where its own children draw, through their alpha. */

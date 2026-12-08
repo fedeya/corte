@@ -55,8 +55,8 @@ export const DitherParams = Schema.Struct({
 export const GrainParams = Schema.Struct({
   /** How strong, from 0 to 1. */
   amount: between(0, 1),
-  /** The noise, the same for the same seed: give it the frame number for grain that moves. */
-  seed: Schema.optional(Schema.Int),
+  /** The noise, the same for the same seed, any number: give it the frame for grain that moves. */
+  seed: Schema.optional(Schema.Finite),
 })
 
 export const PosterizeParams = Schema.Struct({
@@ -75,21 +75,16 @@ export const GradientMapParams = Schema.Struct({
 const NoiseFields = {
   /** How far across its waves are, in the layer's units: the noise grows and shrinks with the layer. */
   size: atLeast(0.01),
-  /** How many finer layers of waves it has, from 1, smooth, to 6, ragged; 2 by default. */
-  detail: Schema.optional(
-    Schema.Int.pipe(
-      Schema.decodeTo(
-        Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: Noise.finest })),
-        clampTo(1, Noise.finest),
-      ),
-    ),
-  ),
-  /** The noise, the same for the same seed: give it a new one every frame or two for a pattern that boils. */
-  seed: Schema.optional(Schema.Int),
+  /** How many finer layers of waves it has, from 1, smooth, to 6, ragged, to the nearest whole one; 2 by default. */
+  detail: Schema.optional(between(1, Noise.finest)),
+  /** The noise, the same for the same seed, any number: a new one is another noise, so changing it makes the pattern jump. */
+  seed: Schema.optional(Schema.Finite),
+  /** Moves the noise across the layer, in its units: animated, its waves flow, as heat rises or water runs. */
+  offset: Schema.optional(Scene.Translation),
 }
 
 export const DisplaceParams = Schema.Struct({
-  /** How far a pixel moves at most, in the layer's units. */
+  /** How far a pixel moves at most, in the layer's units: most move a fraction of it. */
   amount: atLeast(0),
   ...NoiseFields,
 })
@@ -97,7 +92,10 @@ export const DisplaceParams = Schema.Struct({
 export const HolesParams = Schema.Struct({
   /** What share of the layer the holes clear, from 0, none, to 1, all of it. */
   amount: between(0, 1),
-  /** How gradually a hole's edge fades, from 0, a hard edge, to 1, a soft one; 0.2 by default. */
+  /**
+   * How gradually a hole's edge fades, from 0, hard, to 1, as soft as the amount allows: near 0
+   * and 1 the edges sharpen, so the share cleared stays the amount. 0.2 by default.
+   */
   softness: Schema.optional(between(0, 1)),
   ...NoiseFields,
 })
@@ -212,10 +210,18 @@ const gradientMap: Pixels.FilterDraw<typeof GradientMapParams.Type> = ({ rgba },
 }
 
 // The noise both read is laid on the layer's box, in its units, so it moves, turns and scales with
-// the layer: a pixel's middle is at `(x + 0.5) * step - left` in the noise, and likewise down.
-const noiseGrid = ({ box, scale }: Pixels.Placed, size: number) => {
+// the layer, `offset` units along: a pixel's middle is at `x * step - left` in the noise, and
+// likewise down.
+const noiseGrid = (
+  { box, scale }: Pixels.Placed,
+  { size, offset }: { readonly size: number; readonly offset?: Scene.Translation | undefined },
+) => {
   const step = 1 / (size * scale)
-  return { step, left: (box.left - 0.5) * step, top: (box.top - 0.5) * step }
+  return {
+    step,
+    left: (box.left - 0.5) * step + (offset?.x ?? 0) / size,
+    top: (box.top - 0.5) * step + (offset?.y ?? 0) / size,
+  }
 }
 
 // Squares of the layer's pixels, to skip those no displaced pixel can come from.
@@ -259,7 +265,7 @@ const displace: Pixels.FilterDraw<typeof DisplaceParams.Type> = (canvas, params,
   const reach = params.amount * scale
   if (reach <= 0) return
   const { at } = Noise.field(params.seed ?? 0, params.detail ?? 2)
-  const { step, left, top } = noiseGrid(canvas, params.size)
+  const { step, left, top } = noiseGrid(canvas, params)
   const from = layer.rgba
   // What the four pixels around a point add up to: red, green and blue weighed by opacity, and opacity.
   const sum = new Float64Array(4)
@@ -281,10 +287,10 @@ const displace: Pixels.FilterDraw<typeof DisplaceParams.Type> = (canvas, params,
         const v = y * step - top
         for (let x = tx * tile; x < Math.min(width, (tx + 1) * tile); x++) {
           const u = x * step - left
-          // Two readings far apart in the noise: one moves the pixel across, the other down, each
-          // no farther than the amount.
-          const sx = x - Math.max(-1, Math.min(1, at(u, v))) * reach
-          const sy = y - Math.max(-1, Math.min(1, at(u + 57.1, v + 23.9))) * reach
+          // Two readings far apart in the noise, each from -1 to 1: one moves the pixel across,
+          // the other down.
+          const sx = x - at(u, v) * reach
+          const sy = y - at(u + 57.1, v + 23.9) * reach
           const column = Math.floor(sx)
           const row = Math.floor(sy)
           const fx = sx - column
@@ -310,8 +316,13 @@ const displace: Pixels.FilterDraw<typeof DisplaceParams.Type> = (canvas, params,
   }
 }
 
-// Where the noise falls under the share `amount` of its values, the layer clears; above it, it
-// stays; between, across `softness` of them, it fades.
+// How many even steps of the noise's ranks a soft edge is drawn across.
+const edgeSteps = 16
+
+// Each pixel is ranked by the share of the noise under its value. Ranked under `amount`, less a
+// soft edge, it clears; over it, plus the edge, it stays; across the edge, centered on `amount`,
+// it fades evenly by rank, so the share cleared is the amount at any softness. The edge is as wide
+// as the amount leaves room for on both sides.
 const holes: Pixels.FilterDraw<typeof HolesParams.Type> = (canvas, params) => {
   const { rgba, width, height } = canvas
   const { amount, softness = 0.2 } = params
@@ -321,10 +332,28 @@ const holes: Pixels.FilterDraw<typeof HolesParams.Type> = (canvas, params) => {
     return
   }
   const detail = params.detail ?? 2
-  const cleared = Noise.below(detail, amount * (1 + softness) - softness)
-  const kept = Noise.below(detail, amount * (1 + softness))
+  const half = softness * Math.min(amount, 1 - amount)
+  // The values the edge's ranks fall at, from fully cleared to fully kept.
+  const edge = Float64Array.from({ length: edgeSteps + 1 }, (_, index) =>
+    Noise.below(detail, amount - half + (2 * half * index) / edgeSteps),
+  )
+  const cleared = edge[0] ?? 0
+  const kept = edge[edgeSteps] ?? 0
+  // How much of a pixel stays at a value inside the edge: its step, and how far into it.
+  const keptAt = (value: number) => {
+    let low = 0
+    let high = edgeSteps
+    while (high - low > 1) {
+      const middle = (low + high) >> 1
+      if ((edge[middle] ?? 0) <= value) low = middle
+      else high = middle
+    }
+    const from = edge[low] ?? 0
+    const to = edge[high] ?? 0
+    return (low + (to > from ? (value - from) / (to - from) : 1)) / edgeSteps
+  }
   const { at } = Noise.field(params.seed ?? 0, detail)
-  const { step, left, top } = noiseGrid(canvas, params.size)
+  const { step, left, top } = noiseGrid(canvas, params)
   for (let y = 0; y < height; y++) {
     const v = y * step - top
     for (let x = 0; x < width; x++) {
@@ -332,7 +361,7 @@ const holes: Pixels.FilterDraw<typeof HolesParams.Type> = (canvas, params) => {
       const alpha = rgba[index] ?? 0
       if (alpha === 0) continue
       const value = at(x * step - left, v)
-      const share = value >= kept ? 1 : value <= cleared ? 0 : (value - cleared) / (kept - cleared)
+      const share = value >= kept ? (value > cleared ? 1 : 0) : value <= cleared ? 0 : keptAt(value)
       rgba[index] = Math.round(alpha * share)
     }
   }

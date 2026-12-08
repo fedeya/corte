@@ -148,5 +148,5 @@ grading are corte primitives (`h.layer` filters `Scene.Filter.Grain`, `Dither`, 
 film, dither says an old screen or print, posterizing says a screen print or a poster, a gradient
 map says a toned or duotone print, a wavering edge says a hand drew it, holes say a material that
 wore, a vignette says an old lens, glow says light. `Look` has some put together (`Look.chalk()`,
-`Look.boil({ frame })`, `Look.sepia()`): a starting point to tune, not a finish. Use them where the
+`Look.boil(h.reads.time)`, `Look.sepia()`): a starting point to tune, not a finish. Use them where the
 story says so; on everything, they read as a filter applied to hide that nothing was designed.

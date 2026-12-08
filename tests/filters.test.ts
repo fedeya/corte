@@ -318,23 +318,66 @@ it.effect("clears a share of the layer in holes, hard or soft at their edges, it
     const gone = yield* canvas.rgba(grayCard(0, [Scene.Filter.Holes({ amount: 1, size: 3 })]))
     everyPixel((x, y) => expect(hexAt(gone, x, y)).toBe("#FFFFFF"))
 
-    const hard = yield* canvas.rgba(grayCard(0, [Scene.Filter.Holes({ amount: 0.4, softness: 0, size: 2, seed: 3 })]))
-    let cleared = 0
-    for (let y = 20; y < 60; y++) {
-      for (let x = 20; x < 60; x++) {
-        const hex = hexAt(hard, x, y)
-        // A hard edge: each pixel of the card is the card's gray or cleared to the white under it.
-        expect(["#808080", "#FFFFFF"]).toContain(hex)
-        if (hex === "#FFFFFF") cleared++
+    // How much of the card is cleared: a pixel's gray goes from the card's, 128, to the white under it.
+    const clearedOf = (rgba: Uint8Array) => {
+      let cleared = 0
+      for (let y = 20; y < 60; y++)
+        for (let x = 20; x < 60; x++) cleared += ((rgba[(y * 120 + x) * 4] ?? 0) - 128) / 127
+      return cleared / 1600
+    }
+    for (const amount of [0.15, 0.4, 0.8]) {
+      const hard = yield* canvas.rgba(grayCard(0, [Scene.Filter.Holes({ amount, softness: 0, size: 2, seed: 3 })]))
+      // A hard edge: each pixel of the card is the card's gray or cleared to the white under it.
+      for (let y = 20; y < 60; y++)
+        for (let x = 20; x < 60; x++) expect(["#808080", "#FFFFFF"]).toContain(hexAt(hard, x, y))
+      // At any softness, the share cleared is the amount.
+      for (const softness of [0, 0.5, 1]) {
+        const holed = yield* canvas.rgba(grayCard(0, [Scene.Filter.Holes({ amount, softness, size: 2, seed: 3 })]))
+        expect(clearedOf(holed), `${amount} at softness ${softness}`).toBeCloseTo(amount, 1)
       }
     }
-    expect(cleared / 1600).toBeGreaterThan(0.3)
-    expect(cleared / 1600).toBeLessThan(0.5)
 
     const soft = yield* canvas.rgba(grayCard(0, [Scene.Filter.Holes({ amount: 0.4, softness: 1, size: 2, seed: 3 })]))
     const between = new Set<string>()
     for (let y = 20; y < 60; y++) for (let x = 20; x < 60; x++) between.add(hexAt(soft, x, y))
     expect(between.size).toBeGreaterThan(10)
+  }).pipe(Effect.provide(services)),
+)
+
+it.effect("takes any number for a seed, and moves the noise by its offset", () =>
+  Effect.gen(function* () {
+    const { canvas } = yield* skia(fonts)
+    // A seed between whole numbers, as half the frame in slow motion is, is a noise of its own.
+    const half = yield* canvas.rgba(grayCard(0, [Scene.Filter.Displace({ amount: 3, size: 4, seed: 0.5 })]))
+    expect(half).not.toEqual(yield* canvas.rgba(grayCard(0, [Scene.Filter.Displace({ amount: 3, size: 4, seed: 0 })])))
+
+    const still = yield* canvas.rgba(grayCard(0, [Scene.Filter.Holes({ amount: 0.5, size: 3, seed: 1 })]))
+    const moved = yield* canvas.rgba(
+      grayCard(0, [Scene.Filter.Holes({ amount: 0.5, size: 3, seed: 1, offset: { x: 6, y: 4 } })]),
+    )
+    for (let y = 20; y < 56; y++) {
+      for (let x = 20; x < 54; x++) expect(hexAt(moved, x + 6, y + 4), `(${x}, ${y})`).toBe(hexAt(still, x, y))
+    }
+  }).pipe(Effect.provide(services)),
+)
+
+it.effect("moves pixels as far at any detail, the farthest nearly the amount", () =>
+  Effect.gen(function* () {
+    const { canvas } = yield* skia(fonts)
+    const reaches: Array<number> = []
+    for (const detail of [1, 2, 6]) {
+      const moved = yield* canvas.rgba(grayCard(0, [Scene.Filter.Displace({ amount: 10, size: 4, detail, seed: 2 })]))
+      // How far left of its edge, at 20, the card reaches.
+      let farthest = 0
+      everyPixel((x, y) => {
+        if (x < 20 && hexAt(moved, x, y) !== "#FFFFFF") farthest = Math.max(farthest, 20 - x)
+      })
+      expect(farthest, `detail ${detail}`).toBeGreaterThanOrEqual(6)
+      expect(farthest, `detail ${detail}`).toBeLessThanOrEqual(11)
+      reaches.push(farthest)
+    }
+    // More detail doesn't move the pixels less.
+    expect(Math.max(...reaches) - Math.min(...reaches)).toBeLessThanOrEqual(2)
   }).pipe(Effect.provide(services)),
 )
 
