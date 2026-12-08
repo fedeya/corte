@@ -167,7 +167,11 @@ it.effect.skipIf(!spaceBuild)(
       expect(disagree.message).toContain("same antialias")
 
       const missing = yield* Effect.flip(drawn({ camera: front, things: [{ mesh: "teapot", color: "#FFFFFF" }] }))
-      expect(missing).toMatchObject({ _tag: "SourceError", source: "World", reason: { _tag: "DrawFailedError" } })
+      expect(missing).toMatchObject({
+        _tag: "SourceError",
+        source: "World",
+        reason: { _tag: "InvalidPartError", part: "teapot" },
+      })
       expect(missing.message).toContain('No mesh is named "teapot"')
     }).pipe(Effect.provide(withGpu)),
 )

@@ -88,6 +88,22 @@ export class PartUnreadableError extends Schema.TaggedError<PartUnreadableError>
 }
 
 /**
+ * A thing of a 3D frame names a part, a mesh, texture, normal map, panorama, animation clip or
+ * surface, that the source doesn't hold, or asks of it what it can't do: `part` names it, `issue`
+ * says what to change.
+ *
+ * @category errors
+ */
+export class InvalidPartError extends Schema.TaggedError<InvalidPartError>("corte/Pixels/InvalidPartError")(
+  "InvalidPartError",
+  { part: Schema.String, issue: Schema.String },
+) {
+  override get message(): string {
+    return this.issue
+  }
+}
+
+/**
  * The GPU it draws on failed.
  *
  * @category errors
@@ -169,6 +185,7 @@ export class SourceError extends Schema.TaggedError<SourceError>("corte/Pixels/S
     InvalidParamsError,
     DrawFailedError,
     PartUnreadableError,
+    InvalidPartError,
     GpuFailedError,
     InvalidShaderNameError,
     UnsupportedParamError,

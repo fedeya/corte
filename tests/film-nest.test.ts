@@ -119,6 +119,49 @@ describe("Film.nest", () => {
     }).pipe(Effect.provide(services)),
   )
 
+  it.effect("fails with its name when a frame of it places it again", () =>
+    Effect.gen(function* () {
+      // A clip is a value, so a nest's own view can name the nest: drawing it would never end.
+      const Again = Video.view({
+        name: "Again",
+        props: Schema.Struct({ clip: Footage.Clip }),
+        reads: { time: Video.Time },
+        view: (h, { clip }) => h.video.clip(clip, h.reads.time).geometry({ at: { x: 0, y: 0 }, width: 20, height: 20 }),
+      })
+      const itself: Footage.Clip = {
+        video: "mirror",
+        start: Moment.zero,
+        end: Moment.makeUnsafe("1 second"),
+        from: Duration.zero,
+        rate: 1,
+      }
+      const film = Film.composition({
+        video,
+        assets,
+        timeline: () =>
+          Effect.gen(function* () {
+            const mirror = yield* Film.nest(
+              "mirror",
+              Film.shot(Again, Effect.as(Effect.sleep("1 second"), { clip: itself })),
+              { size: { width: 20, height: 20 } },
+            )
+            yield* Film.shot(
+              Split,
+              Effect.gen(function* () {
+                const left = yield* Footage.play(mirror, { gain: 0 })
+                yield* Film.until(left.end)
+                return { left, right: left }
+              }),
+            )
+          }),
+      })
+      const prepared = yield* Composition.prepare(film, undefined)
+      const failed = yield* Effect.flip(prepared.sceneAt(Composition.FrameIndex.make(0)))
+      expect(failed).toMatchObject({ _tag: "FrameError", reason: { _tag: "NestInsideItselfError", nest: "mirror" } })
+      expect(failed.message).toContain('The nest "mirror" is drawn inside itself')
+    }).pipe(Effect.provide(services)),
+  )
+
   it.effect("tells a view which of its shots a placement shows, with Cut.nested", () =>
     Effect.gen(function* () {
       const Green = Video.view({ name: "Green", view: (h) => h.group() })

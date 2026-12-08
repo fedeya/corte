@@ -2358,7 +2358,11 @@ const prepare = Effect.fnUntraced(function* <E, R, Sources extends Pixels.Any, C
         case "Video": {
           const nested = nestPictures.get(given.asset)
           if (nested === undefined) return Effect.succeed(given)
-          if (depth >= Nests.maxNesting) return Effect.die(`The nest "${given.asset}" is drawn inside itself`)
+          if (depth >= Nests.maxNesting) {
+            return Effect.fail(
+              new Composition.FrameError({ reason: new Composition.NestInsideItselfError({ nest: given.asset }) }),
+            )
+          }
           const index = nestFrame(given.time, fps, nested.end)
           return nested.picture.withOverlays(Composition.FrameIndex.make(index)).pipe(
             Effect.flatMap((drawn) => {

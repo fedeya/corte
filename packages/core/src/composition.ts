@@ -506,6 +506,20 @@ export class UnknownNestError extends Schema.TaggedError<UnknownNestError>("cort
 }
 
 /**
+ * A nest's frame places the nest itself, directly or through nests it places, so drawing it never
+ * ends: place a nest only in the film or in other nests.
+ *
+ * @category errors
+ */
+export class NestInsideItselfError extends Schema.TaggedError<NestInsideItselfError>(
+  "corte/Composition/NestInsideItselfError",
+)("NestInsideItselfError", { nest: Schema.String }) {
+  override get message(): string {
+    return `The nest "${this.nest}" is drawn inside itself: a frame of it places it again, directly or through the nests it places`
+  }
+}
+
+/**
  * A film has no shot of `view`, keyed `key` when one was asked for, to draw alone: `shots` are the
  * shots it has, each its key and its view's name, none when the composition isn't a film, and
  * `nests` the nests it lays out that have one.
@@ -572,8 +586,9 @@ export class InvalidSceneError extends Schema.TaggedError<InvalidSceneError>("co
 }
 
 /**
- * A frame couldn't be drawn: its number is out of range, its size is wrong, it names a scene or a
- * shot there isn't, or it isn't a valid scene frame. `reason` says which.
+ * A frame couldn't be drawn: its number is out of range, its size is wrong, it names a scene, a shot
+ * or a nest there isn't, it draws a nest inside itself, or it isn't a valid scene frame. `reason`
+ * says which.
  *
  * @category errors
  */
@@ -584,6 +599,7 @@ export class FrameError extends Schema.TaggedError<FrameError>("corte/Compositio
     UnknownSceneError,
     UnknownShotError,
     UnknownNestError,
+    NestInsideItselfError,
     OutsideSceneError,
     InvalidSceneError,
   ]),
