@@ -1,9 +1,11 @@
 import { expect, it } from "@effect/vitest"
-import { Effect, FileSystem, Path, Schema } from "effect"
+import { Effect, FileSystem, Path, Schema, Stream } from "effect"
+import { ChildProcess, ChildProcessSpawner } from "effect/process"
 import { packageName } from "../packages/core/src/internal/package-name.ts"
 import { services } from "./support.ts"
 
 const Named = Schema.fromJsonString(Schema.Struct({ name: Schema.String }))
+const Versioned = Schema.fromJsonString(Schema.Struct({ version: Schema.String }))
 const Workspaces = Schema.fromJsonString(Schema.Struct({ workspaces: Schema.Array(Schema.String) }))
 
 const root = new URL("..", import.meta.url).pathname
@@ -17,6 +19,25 @@ it.effect("names corte's package as its manifest does", () =>
     )
     expect(packageName).toBe(manifest.name)
   }).pipe(Effect.provide(services)),
+)
+
+// `corte --version` says the version npm has, which Changesets writes into corte's manifest.
+it.effect("says corte's version as its manifest has it", () =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem
+    const spawner = yield* ChildProcessSpawner.ChildProcessSpawner
+    const { version } = yield* Schema.decodeEffect(Versioned)(
+      yield* fs.readFileString(new URL("../packages/corte/package.json", import.meta.url).pathname),
+    )
+    const child = yield* spawner.spawn(
+      ChildProcess.make(process.execPath, [
+        new URL("../packages/cli/src/cli.ts", import.meta.url).pathname,
+        "--version",
+      ]),
+    )
+    const out = yield* child.stdout.pipe(Stream.decodeText(), Stream.mkString)
+    expect(out.trim()).toBe(`corte v${version}`)
+  }).pipe(Effect.scoped, Effect.provide(services)),
 )
 
 // Changesets refuses a changeset for a package the workspace doesn't have, and the Release
