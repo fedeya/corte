@@ -1,4 +1,4 @@
-/* The site around every page: the top bar, with the brand and the three sections, and the footer. */
+/* The site around every page: the top bar, release notice and footer. */
 
 .site {
   min-height: 100vh;
@@ -52,6 +52,28 @@
   .links a {
     padding: 6px 8px;
   }
+}
+
+.releaseNotice {
+  margin: 0;
+  padding: 8px var(--gutter);
+  border-bottom: 1px solid var(--rule);
+  background: var(--panel);
+  color: var(--soft);
+  font-size: 14px;
+  text-align: center;
+  text-wrap: balance;
+}
+.releaseNotice strong {
+  display: inline-block;
+  margin-right: 6px;
+  padding: 1px 6px;
+  border: 1px solid var(--muted);
+  color: var(--fg);
+  font-family: var(--mono);
+  font-size: 11px;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
 }
 
 /* The footer: the seal and what corte is, a column of links for each part of the site, and who made

@@ -2,6 +2,9 @@
 
 *corte* (/ˈkor.te/, Spanish for "cut"): a film studio for your coding agent.
 
+> **Public alpha.** Expect breaking API changes as the design takes shape. If you build with corte
+> now, pin an exact version and plan to update your films when you upgrade.
+
 A video library made to be used by coding agents. Picture, 3D, voices, music and captions are all
 TypeScript, a film is one file, and every step prints something an agent can read, so it checks
 its own frames and its own mix before you watch. Rendered natively to MP4, MOV, WebM or GIF: no

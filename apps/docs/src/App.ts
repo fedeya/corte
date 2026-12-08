@@ -202,6 +202,9 @@ export const AppNoDeps = Html.component({
             .children("API"),
         ),
       ),
+      h.p
+        .class(styles.releaseNotice)
+        .children(h.strong.children("Public alpha"), " Expect breaking API changes as the design takes shape."),
       h.main.onMount(CutCopies({ on: effects(secret).tiny }).pipe(Mount.map((never) => never))).children(
         SiteRoute.match(route, {
           Home: () => Home(h, { key: "home" }),
