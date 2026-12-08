@@ -1,6 +1,7 @@
 import { BunRuntime, BunServices } from "@effect/platform-bun"
 import { Console, Effect, FileSystem, Path, Schema } from "effect"
 import { corte as corteDirectory, natives } from "./packages.ts"
+import * as Readme from "./readme.ts"
 
 // Writes packages/corte/dist/package.json: the manifest npm sees. The repo manifest points at the
 // sources and the internal @corte/* packages; the published one points at the bundle in dist/.
@@ -96,7 +97,25 @@ const program = Effect.gen(function* () {
   }
   const dist = path.join(corte, "dist")
   yield* fs.writeFileString(path.join(dist, "package.json"), `${JSON.stringify(published, null, 2)}\n`)
-  yield* fs.copyFile(path.join(corte, "README.md"), path.join(dist, "README.md"))
+  // The repository's README, with its links made to work on npm and its section for contributors
+  // left out; its links open the files at the release's tag.
+  const repository = /^git\+(https:\/\/github\.com\/.+?)\.git$/.exec(source.repository.url)?.[1]
+  if (repository === undefined) {
+    return yield* new ManifestError({
+      message: `The repository ${source.repository.url} isn't git+https://github.com/….git`,
+    })
+  }
+  const readme = Readme.forNpm(yield* fs.readFileString(path.join(root, "README.md")), {
+    repository,
+    ref: `v${source.version}`,
+    repoOnly: ["Developing"],
+  })
+  if ("missing" in readme) {
+    return yield* new ManifestError({
+      message: `README.md has no section ${readme.missing.join(", ")} to leave out of npm's`,
+    })
+  }
+  yield* fs.writeFileString(path.join(dist, "README.md"), readme.readme)
   yield* fs.copyFile(path.join(root, "LICENSE"), path.join(dist, "LICENSE"))
   // corte's skills for coding agents, which `corte install skill` installs from here.
   yield* fs.copy(path.join(root, "skills"), path.join(dist, "skills"), { overwrite: true })
