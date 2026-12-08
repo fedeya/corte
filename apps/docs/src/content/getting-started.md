@@ -4,6 +4,9 @@ summary: Install corte, write a film, preview it live and render your first MP4.
 order: 1
 ---
 
+> **Public alpha.** Expect breaking API changes as the design takes shape. If you build with corte
+> now, pin an exact version and plan to update your films when you upgrade.
+
 corte turns a TypeScript file into a video. You draw each frame with Effect UI views, and you edit the film as an Effect program: shots one after another, sounds and voices placed in time. Every frame is a pure function of its moment, so any frame can be rendered on its own, in any order. [Features](/features) shows everything it does.
 
 ## Start a project
