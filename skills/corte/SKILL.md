@@ -258,4 +258,3 @@ render does.
 | `references/tools.md` | Blender, image generation, asset libraries, transcription, fonts, FFmpeg recipes |
 | `references/review.md` | Which frames to look at, `corte rhythm`, the checklists, verifying sound and the file |
 | `templates/film/` | What `corte new --template film` writes: a four-shot film from its timeline, a tempo map, scripts that return marks, a motif-first score on the beat, an animatic |
-| `scripts/loudness.sh` | Measures a file's loudness, and normalizes one corte didn't make to −14 LUFS without touching the picture |

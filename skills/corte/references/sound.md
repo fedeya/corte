@@ -189,14 +189,7 @@ says by how much: turn the loudest sounds down rather than everything up. Where 
 belongs on the command line, since one film goes out at −14 for the web and −23 for broadcast; a
 `Mix.loudness` on the master is the film's own level, which every delivery starts from.
 
-For a file corte didn't make, this skill's `scripts/loudness.sh` measures it and normalizes it,
-copying the picture. The skill's folder is the one its SKILL.md was loaded from:
-`.agents/skills/corte` when it's installed in the project (`skills/corte` in the corte repository):
-
-```sh
-.agents/skills/corte/scripts/loudness.sh in.mp4                # measure
-.agents/skills/corte/scripts/loudness.sh in.mp4 in-final.mp4   # -14 LUFS, -1.5 dBTP
-```
+A file corte didn't make is FFmpeg's to measure and normalize (`tools.md`, FFmpeg).
 
 The delivered audio is AAC-LC stereo at 48 kHz, which is what corte writes.
 

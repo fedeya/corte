@@ -327,8 +327,9 @@ ffmpeg -ss 3 -i in.mp4 -frames:v 1 f.png
 ffmpeg -i in.mp4 -vf fps=2 frames/%05d.png
 # A contact sheet of a finished file (one frame every 2 s, 6 across)
 ffmpeg -i film.mp4 -vf "fps=1/2,scale=320:-2,tile=6x5" -frames:v 1 sheet.png
-# Loudness of a file corte didn't make: this skill's script measures and normalizes (sound.md)
-.agents/skills/corte/scripts/loudness.sh film.mp4 film-final.mp4
+# Loudness of a file corte didn't make: measure it, then bring it to -14 LUFS, the picture copied
+ffmpeg -hide_banner -nostats -i in.mp4 -af ebur128=peak=true -f null - 2>&1 | tail -12
+ffmpeg -i in.mp4 -c:v copy -af loudnorm=I=-14:TP=-1.5:LRA=11 -ar 48000 -c:a aac -b:a 192k out.mp4
 # Smaller, for X: a cap on the bitrate, keyframes every 2 s
 ffmpeg -i film.mp4 -c:v libx264 -profile:v high -crf 20 -maxrate 12M -bufsize 24M -pix_fmt yuv420p -g 60 -c:a copy -movflags +faststart film-x.mp4
 ```

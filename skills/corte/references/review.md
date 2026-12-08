@@ -140,7 +140,7 @@ Read these against the sheets. Each failure becomes a note with its frame.
 - Look for silence and spikes second by second: `corte rhythm Film.ts out/film.mp4` reads a
   render's loudness over time and flags a `silence`, a `drop`, a `clip` and a `true_peak` with
   their frames. Compare each against the script: a silence before a punchline is meant, one in the
-  middle of a line isn't. For a file corte didn't make, `scripts/loudness.sh` measures it.
+  middle of a line isn't. For a file corte didn't make, FFmpeg measures it (`tools.md`).
 - Then ask the user to listen, with specific questions: is every line clear over the music? Does
   the hit at 0:12 land? Is anything too loud?
 
