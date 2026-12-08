@@ -7,7 +7,7 @@ import * as Metrics from "../text/metrics.ts"
 import { component, countingTextures, type Drawn, type Elements, type H, viewProp } from "./elements.ts"
 import type { Fonts, Provided } from "./shared.ts"
 
-export { component, type Drawn, type DrawnInput, type Elements, type H, name } from "./elements.ts"
+export { component, type Drawn, type DrawnInput, type Elements, type FilterInput, type H, name } from "./elements.ts"
 export {
   at,
   during,

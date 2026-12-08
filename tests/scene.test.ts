@@ -148,6 +148,14 @@ it("decodes gradients and filters by tag, and clamps them", () => {
     filter: "corte/Posterize",
     params: { levels: 4 },
   })
+  expect(Scene.Filter.Displace({ amount: 2, size: 12, seed: 3 })).toEqual({
+    filter: "corte/Displace",
+    params: { amount: 2, size: 12, seed: 3 },
+  })
+  expect(Scene.Filter.Holes({ amount: 0.3, size: 1.5, softness: undefined })).toEqual({
+    filter: "corte/Holes",
+    params: { amount: 0.3, size: 1.5 },
+  })
   expect(() => Schema.decodeUnknownSync(Scene.Filter)({ kind: "grain", amount: 0.1 })).toThrow(
     'Missing key\n  at ["filter"]',
   )

@@ -842,6 +842,26 @@ const corteFilters = {
     filter: "corte/GradientMap",
     params: paramsOf(params),
   }),
+  /**
+   * Moves each pixel of the layer by a smooth noise, up to `amount` of the layer's units and most
+   * by a fraction of it, so its edges waver: a line that boils, air over hot asphalt, a picture
+   * under water, the grain of chalk. The noise's waves are `size` units across, with `detail` finer
+   * layers of them, from 1 to 6; it's laid on the layer, so it moves and scales with it. An
+   * animated `offset` makes its waves flow, as heat rises; a new `seed` is another noise, so
+   * changing it a few times a second makes a line boil, as `Look.boil` does.
+   */
+  Displace: (params: typeof Filters.DisplaceParams.Encoded): Filter => ({
+    filter: "corte/Displace",
+    params: paramsOf(params),
+  }),
+  /**
+   * Clears the layer in holes where a smooth noise falls low, `amount` of it from 0, none, to 1,
+   * all of it: the specks chalk leaves on a board, a worn stamp, rust; animated from 0 to 1, the
+   * layer crumbles away. A hole's edge fades across `softness`, from 0, hard, to 1, and the share
+   * cleared stays `amount` at any softness. The noise is as `Displace`'s, its waves `size` of the
+   * layer's units across, with `detail`, `seed` and `offset`.
+   */
+  Holes: (params: typeof Filters.HolesParams.Encoded): Filter => ({ filter: "corte/Holes", params: paramsOf(params) }),
 }
 
 /** A Schema whose own members are `members`, and whose others are its: `Scene.Filter.Dither` and `Scene.Filter.ast`. */
@@ -854,10 +874,11 @@ const withMembers = <S extends Schema.Top, M extends object>(schema: S, members:
 
 /**
  * What a layer does to its pixels once they're drawn: a filter, by name, and its params as data.
- * corte's own are made with `Scene.Filter.Dither`, `Grain`, `Posterize` and `GradientMap`; a film's
- * own is a `Pixels.filter`, which makes one with its `with`. A layer's `filters` run in order, each
- * on what the one before drew. Lengths are in the layer's pixels for `Dither` and `Grain`, whose
- * cells are its pixels, and in the layer's own units for a filter that says so.
+ * corte's own are made with `Scene.Filter.Dither`, `Grain`, `Posterize`, `GradientMap`, `Displace`
+ * and `Holes`; a film's own is a `Pixels.filter`, which makes one with its `with`. A layer's
+ * `filters` run in order, each on what the one before drew. Lengths are in the layer's pixels for
+ * `Dither` and `Grain`, whose cells are its pixels, and in the layer's own units for a filter that
+ * says so. `Look` has them put together: `filters: Look.chalk()`.
  *
  * ```ts
  * import { Scene } from "corte-video"
@@ -867,6 +888,10 @@ const withMembers = <S extends Schema.Top, M extends object>(schema: S, members:
  *   Scene.Filter.GradientMap({ colors: ["#2B1B12", "#C9A27A", "#F4E9D8"] }),
  *   Scene.Filter.Dither({ palette: ["#0F380F", "#306230", "#8BAC0F", "#9BBC0F"], pattern: "bayer4" }),
  * ]
+ *
+ * // Air over hot asphalt, `seconds` into the film: the noise rises 40 units a second.
+ * const haze = (seconds: number) =>
+ *   Scene.Filter.Displace({ amount: 6, size: 60, offset: { x: 0, y: -40 * seconds } })
  * ```
  *
  * @category groups

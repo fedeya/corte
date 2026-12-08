@@ -82,6 +82,14 @@ export * as Futz from "./futz.ts"
  */
 export * as GoogleFonts from "./google-fonts.ts"
 /**
+ * A catalog of how a picture looks, as `Futz` is of what a sound goes through: `Look.chalk()`,
+ * `Look.boil(h.reads.time)`, `Look.sepia()`, …, each a chain of `Scene.Filter`s for a layer's
+ * `filters`, so any of them can be copied out and changed, and two put in a row.
+ *
+ * @category authoring
+ */
+export * as Look from "./look.ts"
+/**
  * The mix and what goes into it: a placement's gain and pan, a number or an `Envelope` moving over
  * time; the filters a sound or a line goes through, `Mix.lowpass(900)` or `Mix.reverb({ tail: "2
  * seconds" })`; the groups it may go through, `Mix.group`; and the changes the timeline makes to a
