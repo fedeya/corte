@@ -11,6 +11,7 @@ use skia_safe::{
 };
 use std::ops::Range;
 use unicode_bidi::{BidiInfo, Level};
+use unicode_segmentation::UnicodeSegmentation;
 
 pub(crate) struct Face {
     shape: harfrust::Font,
@@ -78,7 +79,7 @@ fn strong_script(c: char) -> Option<Script> {
 fn visual_spans(
     text: &str,
     style_ends: &[usize],
-    font_for: impl Fn(usize, char) -> usize,
+    font_for: impl Fn(usize, &str) -> usize,
 ) -> Vec<Span> {
     let bidi = BidiInfo::new(text, Some(Level::ltr()));
     let mut spans: Vec<Span> = Vec::new();
@@ -93,14 +94,14 @@ fn visual_spans(
                 .find_map(strong_script)
                 .unwrap_or(Script::COMMON);
             let mut style = style_ends.partition_point(|&end| end <= direction.start);
-            for (offset, c) in part.char_indices() {
+            for (offset, cluster) in part.grapheme_indices(true) {
                 let start = direction.start + offset;
-                let end = start + c.len_utf8();
+                let end = start + cluster.len();
                 while style_ends[style] <= start {
                     style += 1;
                 }
-                let font = font_for(style, c);
-                script = strong_script(c).unwrap_or(script);
+                let font = font_for(style, cluster);
+                script = cluster.chars().find_map(strong_script).unwrap_or(script);
                 if let Some(last) = spans[first..].last_mut()
                     && (last.style, last.font, last.script) == (style, font, script)
                 {
@@ -188,15 +189,20 @@ pub(crate) fn draw(
         text.push_str(&run.text);
         style_ends.push(text.len());
     }
-    let spans = visual_spans(&text, &style_ends, |style, c| {
+    let spans = visual_spans(&text, &style_ends, |style, cluster| {
         let declared = runs[style].font;
-        if faces[declared].face.unichar_to_glyph(c as i32) != 0 {
+        // Join controls and variation selectors are interpreted by the shaper. They do not
+        // need standalone glyphs in a font that otherwise covers the grapheme.
+        let covered = |face: &Face| {
+            cluster.chars().all(|c| {
+            matches!(c, '\u{200c}' | '\u{200d}' | '\u{fe00}'..='\u{fe0f}' | '\u{e0100}'..='\u{e01ef}')
+                || face.face.unichar_to_glyph(c as i32) != 0
+        })
+        };
+        if covered(&faces[declared]) {
             return declared;
         }
-        faces
-            .iter()
-            .position(|f| f.face.unichar_to_glyph(c as i32) != 0)
-            .unwrap_or(declared)
+        faces.iter().position(covered).unwrap_or(declared)
     });
     let mut shaped = Vec::with_capacity(spans.len());
     let mut width = 0.;
@@ -305,6 +311,20 @@ mod tests {
         assert_eq!(
             items,
             [("(Title) ", Script::LATIN), ("नमस्ते", Script::DEVANAGARI)]
+        );
+    }
+
+    #[test]
+    fn script_boundaries_preserve_graphemes() {
+        let text = "a\u{0483}Б";
+        let spans = visual_spans(text, &[text.len()], |_, _| 0);
+        let items: Vec<_> = spans
+            .iter()
+            .map(|s| (&text[s.bytes.clone()], s.script))
+            .collect();
+        assert_eq!(
+            items,
+            [("a\u{0483}", Script::LATIN), ("Б", Script::CYRILLIC)]
         );
     }
 

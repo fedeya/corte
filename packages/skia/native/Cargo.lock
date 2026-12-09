@@ -1193,6 +1193,7 @@ dependencies = [
  "skia-safe",
  "svgtypes",
  "unicode-bidi",
+ "unicode-segmentation",
  "usvg",
 ]
 
