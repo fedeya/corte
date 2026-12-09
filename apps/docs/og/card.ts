@@ -1,5 +1,5 @@
+import { Assets, Composition, Film, GoogleFonts, Scene, Video } from "corte-og"
 import { Effect, Schema } from "effect"
-import { Assets, Composition, Film, GoogleFonts, Scene, Video } from "corte-video"
 
 // The picture a link to the site unfurls as: what the page is, large, on the site's board (white on
 // black), and beside it the home's stage with Clac in the light. Made with corte:
