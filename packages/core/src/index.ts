@@ -82,9 +82,9 @@ export * as Futz from "./futz.ts"
  */
 export * as GoogleFonts from "./google-fonts.ts"
 /**
- * A catalog of how a picture looks, as `Futz` is of what a sound goes through: `Look.chalk()`,
- * `Look.boil(h.reads.time)`, `Look.sepia()`, …, each a chain of `Scene.Filter`s for a layer's
- * `filters`, so any of them can be copied out and changed, and two put in a row.
+ * A catalog of how a picture looks, as `Futz` is of what a sound goes through: `Look.grain(h.reads.time)`,
+ * `Look.chalk()`, `Look.boil(h.reads.time)`, `Look.sepia()`, …, each a chain of `Scene.Filter`s for
+ * a layer's `filters`, so any of them can be copied out and changed, and two put in a row.
  *
  * @category authoring
  */

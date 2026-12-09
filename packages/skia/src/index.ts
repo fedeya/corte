@@ -152,12 +152,31 @@ const prepare = (binding: Binding, assets: Assets.Loaded) =>
         catch: failed("createSurface"),
       })
 
+    type VideoFrame = { readonly href: string; readonly bytes: Uint8Array }
+
+    const fetchVideos = (scene: Drawn.Frame, layers: Svg.Layers, into: Map<string, VideoFrame>) =>
+      Effect.gen(function* () {
+        for (const { asset, time } of Svg.videoFrames(scene, layers)) {
+          const clip = assets.videos.get(asset)
+          if (clip === undefined || into.has(`${asset}@${time}`)) continue
+          const { index, bytes } = yield* clip
+            .frameAt(time)
+            .pipe(Effect.withSpan(Measure.drawing.footage, { attributes: { [Measure.name]: asset } }))
+          into.set(`${asset}@${time}`, { href: `corte:video:${asset}:${index}`, bytes })
+        }
+      })
+
     // A frame whose layers are drawn.
-    const drawWith = (scene: Drawn.Frame, layers: Svg.Layers, call: (native: unknown, svg: string) => unknown) =>
+    const drawWith = (
+      scene: Drawn.Frame,
+      layers: Svg.Layers,
+      extraVideos: ReadonlyMap<string, VideoFrame>,
+      call: (native: unknown, svg: string) => unknown,
+    ) =>
       Effect.acquireUseRelease(
         // Counted as drawing while it does, so it's never let go of then.
         Effect.tap(renderer(scene.width, scene.height), (target) => Effect.sync(() => (target.drawing += 1))),
-        (target) => drawOn(target, scene, layers, call),
+        (target) => drawOn(target, scene, layers, extraVideos, call),
         (target) => Effect.sync(() => (target.drawing -= 1)),
       )
 
@@ -165,18 +184,12 @@ const prepare = (binding: Binding, assets: Assets.Loaded) =>
       target: { readonly native: unknown; readonly videos: Map<string, number>; readonly order: Array<string> },
       scene: Drawn.Frame,
       layers: Svg.Layers,
+      extraVideos: ReadonlyMap<string, VideoFrame>,
       call: (native: unknown, svg: string) => unknown,
     ) =>
       Effect.gen(function* () {
-        const frames = new Map<string, { readonly href: string; readonly bytes: Uint8Array }>()
-        for (const { asset, time } of Svg.videoFrames(scene, layers)) {
-          const clip = assets.videos.get(asset)
-          if (clip === undefined || frames.has(`${asset}@${time}`)) continue
-          const { index, bytes } = yield* clip
-            .frameAt(time)
-            .pipe(Effect.withSpan(Measure.drawing.footage, { attributes: { [Measure.name]: asset } }))
-          frames.set(`${asset}@${time}`, { href: `corte:video:${asset}:${index}`, bytes })
-        }
+        const frames = new Map<string, VideoFrame>(extraVideos)
+        yield* fetchVideos(scene, layers, frames)
         const svg = yield* Svg.render({
           scene,
           fonts: assets.fonts,
@@ -217,20 +230,35 @@ const prepare = (binding: Binding, assets: Assets.Loaded) =>
         return yield* decodeBytes(bytes).pipe(Effect.mapError(failed("readPixels")))
       })
 
-    // A layer's pixels go with each draw of its frame, which makes them a picture on the thread
-    // that draws it, and only if it shows them: the main thread copies nothing. A source's input is a
-    // frame of its own, drawn with the layers drawn before it.
+    interface NativeLayerSpec {
+      readonly href: string
+      readonly svg: string
+      readonly width: number
+      readonly height: number
+      readonly columns: number
+      readonly rows: number
+      readonly boxLeft: number
+      readonly boxTop: number
+      readonly scale: number
+      readonly filters: ReadonlyArray<Svg.NativeFilter>
+    }
+
+    // A layer's pixels or native filter specs go with each draw of its frame, so the worker thread
+    // draws and filters them without round-tripping 8 MiB buffers through JS.
     type Call = (
       native: unknown,
       svg: string,
       pixels: ReadonlyArray<Pixels.Canvas & { readonly href: string }>,
+      nativeLayers: ReadonlyArray<NativeLayerSpec>,
     ) => unknown
     const sizes = Layout.sizesOf(assets)
     // A frame laid out, with its layers and its pixels from sources drawn, as Skia draws them.
-    const resolved = (frame: Scene.Frame) =>
+    const resolved = (frame: Scene.Frame, decodeVideos: boolean) =>
       Effect.gen(function* () {
         const scene = yield* Layout.laidOut(frame, assets.fonts, sizes)
         const registered: Array<Pixels.Canvas & { readonly href: string }> = []
+        const nativeLayers: Array<NativeLayerSpec> = []
+        const layerVideos = new Map<string, VideoFrame>()
         // Numbered in the frame, so the same frame is the same SVG; each draw takes its own.
         let nextLayer = 0
         const layers = yield* Svg.resolveLayers({
@@ -238,9 +266,9 @@ const prepare = (binding: Binding, assets: Assets.Loaded) =>
           fonts: assets.fonts,
           sources: assets.sources,
           filters: assets.filters,
-          draw: (frame, layers) =>
-            drawWith(frame, layers, (native, svg) =>
-              Reflect.apply(methods.rgba, native, [svg, undefined, registered.slice()]),
+          draw: (inner, innerLayers) =>
+            drawWith(inner, innerLayers, layerVideos, (native, svg) =>
+              Reflect.apply(methods.rgba, native, [svg, undefined, registered.slice(), nativeLayers.slice()]),
             ),
           // Skia takes the pixels as they are: nothing to encode, and nothing to decode.
           register: (pixels) =>
@@ -249,23 +277,57 @@ const prepare = (binding: Binding, assets: Assets.Loaded) =>
               registered.push({ href, width: pixels.width, height: pixels.height, rgba: pixels.rgba })
               return href
             }),
+          // Layers whose filters are all built-in render and filter natively on the libuv worker thread.
+          nativeLayer: (layer) =>
+            Effect.gen(function* () {
+              if (decodeVideos) yield* fetchVideos(layer.frame, layer.layers, layerVideos)
+              const svg = yield* Svg.render({
+                scene: layer.frame,
+                fonts: assets.fonts,
+                hrefs: {
+                  image: (id) => shownAs.get(id),
+                  video: decodeVideos
+                    ? (id, time) => layerVideos.get(`${id}@${time}`)?.href
+                    : (id, time) => `corte:video:${id}@${time}`,
+                },
+                layers: layer.layers,
+              }).pipe(Effect.withSpan(Measure.drawing.svg))
+              const href = `corte:layer:${nextLayer++}`
+              nativeLayers.push({
+                href,
+                svg,
+                width: layer.frame.width,
+                height: layer.frame.height,
+                columns: layer.columns,
+                rows: layer.rows,
+                boxLeft: layer.placement.box.left,
+                boxTop: layer.placement.box.top,
+                scale: layer.placement.scale,
+                filters: layer.filters,
+              })
+              return href
+            }),
         })
-        return { scene, layers, registered }
+        return { scene, layers, registered, nativeLayers, layerVideos }
       })
     const draw = (frame: Scene.Frame, call: Call) =>
-      Effect.flatMap(resolved(frame), ({ scene, layers, registered }) =>
-        drawWith(scene, layers, (native, svg) => call(native, svg, registered)),
+      Effect.flatMap(resolved(frame, true), ({ scene, layers, registered, nativeLayers, layerVideos }) =>
+        drawWith(scene, layers, layerVideos, (native, svg) => call(native, svg, registered, nativeLayers)),
       )
 
     const canvas: Canvas = {
       rgba: (scene, options): Effect.Effect<Uint8Array, DrawError> =>
         Effect.flatMap(backgroundOf(options?.background), (background) =>
-          draw(scene, (native, svg, pixels) => Reflect.apply(methods.rgba, native, [svg, background, pixels])),
+          draw(scene, (native, svg, pixels, nativeLayers) =>
+            Reflect.apply(methods.rgba, native, [svg, background, pixels, nativeLayers]),
+          ),
         ),
       png: (scene): Effect.Effect<Uint8Array, DrawError> =>
-        draw(scene, (native, svg, pixels) => Reflect.apply(methods.png, native, [svg, pixels])),
+        draw(scene, (native, svg, pixels, nativeLayers) =>
+          Reflect.apply(methods.png, native, [svg, pixels, nativeLayers]),
+        ),
       svg: (frame): Effect.Effect<string, DrawError> =>
-        Effect.flatMap(resolved(frame), ({ scene, layers }) =>
+        Effect.flatMap(resolved(frame, false), ({ scene, layers }) =>
           Svg.render({
             scene,
             fonts: assets.fonts,

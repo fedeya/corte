@@ -824,8 +824,12 @@ const corteFilters = {
     params: paramsOf(params),
   }),
   /**
-   * Adds noise over the layer's colors, `amount` from 0 to 1, a value for each of the layer's
-   * pixels, the same for the same `seed`: give it the frame number for grain that moves.
+   * Adds film grain over the layer's colors, `amount` from 0 to 1, anchored to the layer's pixel
+   * grid and the same for the same `seed`. `size` is how many of the layer's pixels across each
+   * grain is, 2 by default (classic 35 mm film grain at 1080p; pass `1` for raw 1 px static or
+   * `3`–`4` for coarser 16 mm stock). Give `seed` a new value every 2–3 frames — or use
+   * `Look.grain(h.reads.time)` — instead of every frame when file size matters, since per-frame
+   * noise inflates MP4 bitrate sharply.
    */
   Grain: (params: typeof Filters.GrainParams.Encoded): Filter => ({ filter: "corte/Grain", params: paramsOf(params) }),
   /** Keeps `levels` even steps of each of red, green and blue, from 2 to 256: banded, poster colors. */

@@ -79,7 +79,10 @@ const Postcard = Video.view({
       .geometry({ at: { x: 160 + h.reads.time.frame * 4, y: 160 }, width: 640, height: 400 })
       .style({
         fill: "#E8D5B0",
-        filters: [Scene.Filter.Grain({ amount: 0.08, seed: h.reads.time.frame }), Vignette.with({ amount: 0.6 })],
+        filters: [
+          Scene.Filter.Grain({ amount: 0.08, size: 2, seed: Math.floor(h.reads.time.frame / 2) }),
+          Vignette.with({ amount: 0.6 }),
+        ],
       })
       .children(h.label.geometry({ align: "center" }).style({ fontSize: 72, fill: "#3A2A1A" }).children("Greetings")),
 })
