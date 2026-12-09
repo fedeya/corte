@@ -1,7 +1,7 @@
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use std::rc::Rc;
-use std::sync::Arc;
+use std::sync::{Arc, Condvar, Mutex, OnceLock, PoisonError};
 
 use napi::bindgen_prelude::{
     AsyncTask, Buffer, BufferSlice, Error, Result, ToNapiValue, TypeName, Uint8Array, Unknown,
@@ -9,7 +9,7 @@ use napi::bindgen_prelude::{
 use napi::{Env, JsValue, Task, ValueType, sys};
 use napi_derive::napi;
 use video_skia::layer_filters::{LayerFilter, Placement};
-use video_skia::{Assets, Color, Drawing, Picture, Rasterizer, scene};
+use video_skia::{Assets, Color, Drawing, Gpu, GpuContext, Picture, Rasterizer, scene};
 
 fn failure(error: anyhow::Error) -> Error {
     Error::from_reason(format!("{error:#}"))
@@ -17,7 +17,148 @@ fn failure(error: anyhow::Error) -> Error {
 
 thread_local! {
     // A worker draws one frame at a time. Keep a bounded set of recently used surface sizes.
-    static SURFACES: RefCell<Vec<((i32, i32), Rasterizer)>> = const { RefCell::new(Vec::new()) };
+    static SURFACES: RefCell<Surfaces> = const { RefCell::new(Surfaces(Vec::new())) };
+}
+
+type OpenedGpu = (Arc<Gpu>, i32);
+static GPU: OnceLock<std::result::Result<OpenedGpu, String>> = OnceLock::new();
+
+fn gpu() -> Result<&'static OpenedGpu> {
+    GPU.get_or_init(|| Gpu::open().map_err(|error| format!("{error:#}")))
+        .as_ref()
+        .map_err(|error| Error::from_reason(error.as_str()))
+}
+
+type Size = (i32, i32);
+
+#[derive(Default)]
+struct Surfaces(Vec<(Size, Rasterizer)>);
+
+impl Surfaces {
+    fn draw(
+        &mut self,
+        size: Size,
+        make: impl FnOnce() -> anyhow::Result<Rasterizer>,
+        drawing: Drawing<'_>,
+        background: Option<Color>,
+    ) -> Result<Vec<u8>> {
+        let mut renderer = match self.0.iter().position(|(cached, _)| *cached == size) {
+            Some(index) => self.0.remove(index).1,
+            None => make().map_err(failure)?,
+        };
+        let mut pixels = vec![0; renderer.frame_bytes()];
+        renderer
+            .draw(drawing, &mut pixels, background)
+            .map_err(failure)?;
+        const BUDGET: usize = 32 * 1024 * 1024;
+        if renderer.frame_bytes() <= BUDGET {
+            self.0.push((size, renderer));
+            while self.0.len() > 4
+                || self.0.iter().map(|(_, r)| r.frame_bytes()).sum::<usize>() > BUDGET
+            {
+                self.0.remove(0);
+            }
+        }
+        Ok(pixels)
+    }
+}
+
+struct Worker {
+    surfaces: Surfaces,
+    context: GpuContext,
+}
+
+// SAFETY: the worker owns its context, surfaces and their references. The pool gives them all
+// to one thread at a time, as required by the Metal and Vulkan contexts.
+unsafe impl Send for Worker {}
+
+struct Workers {
+    idle: Vec<Worker>,
+    count: usize,
+}
+
+static WORKERS: Mutex<Workers> = Mutex::new(Workers {
+    idle: Vec::new(),
+    count: 0,
+});
+static RETURNED: Condvar = Condvar::new();
+const GPU_WORKERS: usize = 2;
+
+struct Lent(Option<Worker>);
+
+impl Drop for Lent {
+    fn drop(&mut self) {
+        if let Some(worker) = self.0.take() {
+            let mut workers = WORKERS.lock().unwrap_or_else(PoisonError::into_inner);
+            workers.idle.push(worker);
+            RETURNED.notify_one();
+        }
+    }
+}
+
+fn lend() -> Result<Lent> {
+    let mut workers = WORKERS.lock().unwrap_or_else(PoisonError::into_inner);
+    loop {
+        if let Some(worker) = workers.idle.pop() {
+            return Ok(Lent(Some(worker)));
+        }
+        // A context per libuv thread would keep a separate texture and glyph cache on each.
+        if workers.count < GPU_WORKERS {
+            workers.count += 1;
+            drop(workers);
+            return match gpu().and_then(|(gpu, _)| gpu.context().map_err(failure)) {
+                Ok(context) => Ok(Lent(Some(Worker {
+                    surfaces: Surfaces::default(),
+                    context,
+                }))),
+                Err(error) => {
+                    let mut workers = WORKERS.lock().unwrap_or_else(PoisonError::into_inner);
+                    workers.count -= 1;
+                    RETURNED.notify_one();
+                    Err(error)
+                }
+            };
+        }
+        workers = RETURNED
+            .wait(workers)
+            .unwrap_or_else(PoisonError::into_inner);
+    }
+}
+
+#[napi(object)]
+pub struct GpuDevice {
+    pub name: String,
+    pub api: String,
+    pub software: bool,
+    pub driver_key: String,
+    pub max_size: i32,
+}
+
+pub struct OpenGpu;
+
+impl Task for OpenGpu {
+    type Output = GpuDevice;
+    type JsValue = GpuDevice;
+
+    fn compute(&mut self) -> Result<GpuDevice> {
+        let (gpu, max_size) = gpu()?;
+        Ok(GpuDevice {
+            name: gpu.name().to_owned(),
+            api: gpu.api().to_owned(),
+            software: gpu.is_software(),
+            driver_key: gpu.driver_key(),
+            max_size: *max_size,
+        })
+    }
+
+    fn resolve(&mut self, _env: Env, output: GpuDevice) -> Result<GpuDevice> {
+        Ok(output)
+    }
+}
+
+#[napi]
+pub fn open_gpu() -> AsyncTask<OpenGpu> {
+    AsyncTask::new(OpenGpu)
 }
 
 #[derive(Clone, Copy)]
@@ -53,7 +194,8 @@ pub struct EncodedImage {
 pub struct Render {
     assets: Arc<Assets>,
     root: scene::Node,
-    size: (i32, i32),
+    size: Size,
+    on_gpu: bool,
     pixels: Vec<Pixels>,
     encoded: Vec<EncodedImage>,
     output: Output,
@@ -151,37 +293,35 @@ impl Task for Render {
             layers: &layers,
             layer_pixels: &layer_pixels,
         };
-        let bytes = SURFACES.with(|cell| {
-            let mut surfaces = cell.borrow_mut();
-            let renderer = match surfaces.iter().position(|(size, _)| *size == self.size) {
-                Some(index) => surfaces.remove(index).1,
-                None => Rasterizer::cpu(self.size.0, self.size.1).map_err(failure)?,
-            };
-            if surfaces.len() == 4 {
-                surfaces.remove(0);
-            }
-            let mut renderer = renderer;
-            let output = match self.output {
-                Output::Rgba { background } => {
-                    // Each frame owns its bytes while FFmpeg's stdin is draining.
-                    let mut pixels = vec![0; renderer.frame_bytes()];
-                    renderer
-                        .draw(drawing, &mut pixels, background)
-                        .map_err(failure)?;
-                    Ok(pixels)
-                }
-                Output::Png => renderer.png(drawing).map_err(failure),
-            };
-            // Limit retained pixel memory independently of the number of viewport sizes.
-            const BUDGET: usize = 32 * 1024 * 1024;
-            if renderer.frame_bytes() <= BUDGET {
-                surfaces.push((self.size, renderer));
-                while surfaces.iter().map(|(_, r)| r.frame_bytes()).sum::<usize>() > BUDGET {
-                    surfaces.remove(0);
-                }
-            }
-            output
-        })?;
+        let (width, height) = self.size;
+        let background = match self.output {
+            Output::Rgba { background } => background,
+            Output::Png => None,
+        };
+        let pixels = if self.on_gpu {
+            let mut lent = lend()?;
+            let worker = lent.0.as_mut().expect("the worker is held until drop");
+            worker.surfaces.draw(
+                self.size,
+                || Rasterizer::gpu(&worker.context, width, height),
+                drawing,
+                background,
+            )
+        } else {
+            SURFACES.with(|cell| {
+                cell.borrow_mut().draw(
+                    self.size,
+                    || Rasterizer::cpu(width, height),
+                    drawing,
+                    background,
+                )
+            })
+        }?;
+        let bytes = match self.output {
+            Output::Rgba { .. } => pixels,
+            Output::Png => video_skia::encode_picture(&pixels, width as u32, height as u32, true)
+                .map_err(failure)?,
+        };
         Ok((bytes, layer_pixels.into_inner()))
     }
 
@@ -194,18 +334,20 @@ impl Task for Render {
 }
 
 #[napi]
-pub struct CpuRasterizer {
+pub struct SkiaRasterizer {
     assets: Option<Arc<Assets>>,
+    on_gpu: bool,
 }
 
 #[napi]
-impl CpuRasterizer {
+impl SkiaRasterizer {
     #[napi(constructor)]
-    pub fn new(fonts: Vec<Uint8Array>) -> Result<Self> {
+    pub fn new(fonts: Vec<Uint8Array>, on_gpu: bool) -> Result<Self> {
         let assets =
             Assets::new(fonts.iter().map(|font| font.to_vec()).collect()).map_err(failure)?;
         Ok(Self {
             assets: Some(Arc::new(assets)),
+            on_gpu,
         })
     }
 
@@ -258,6 +400,7 @@ impl CpuRasterizer {
                 .ok_or_else(|| Error::from_reason("Skia renderer is closed"))?,
             root,
             size: (width, height),
+            on_gpu: self.on_gpu,
             pixels,
             encoded,
             output: if png {

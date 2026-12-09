@@ -1,12 +1,14 @@
 # corte-skia-darwin-arm64
 
-The native Skia addon behind `corte`'s Skia rasterizer on macOS on Apple silicon: it draws on the CPU. You don't install it yourself: `corte` lists it as an optional dependency, and your package manager installs the one that fits the machine.
+The native Skia addon behind `corte`'s Skia rasterizer on macOS on Apple silicon: it draws on the CPU or on the GPU with Metal. You don't install it yourself: `corte` lists it as an optional dependency, and your package manager installs the one that fits the machine.
 
 ## Third-party code
 
 The addon links code under these licenses, each available from its crate on crates.io:
 
 - [Skia](https://skia.org) and [skia-safe](https://github.com/rust-skia/rust-skia): BSD-3-Clause and MIT.
+- [ash](https://github.com/ash-rs/ash) for Vulkan: MIT or Apache-2.0. [objc2](https://github.com/madsmtm/objc2)
+  for Metal: MIT, with the framework bindings also available under Zlib or Apache-2.0.
 - [usvg](https://github.com/linebender/resvg), which imports SVG artwork, and the crates it
   reads text with (fontdb, harfrust, skrifa): MIT or Apache-2.0.
 - [yuvutils-rs](https://github.com/awxkee/yuvutils-rs), which converts frames for the encoder:

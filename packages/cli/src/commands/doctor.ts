@@ -1,4 +1,5 @@
 import * as Config from "effect/Config"
+import * as Context from "effect/Context"
 import * as Effect from "effect/Effect"
 import * as Layer from "effect/Layer"
 import * as Option from "effect/Option"
@@ -6,6 +7,9 @@ import * as Command from "effect/cli/Command"
 import * as ChildProcess from "effect/process/ChildProcess"
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner"
 import * as Pixels from "@corte/core/Pixels"
+import * as Rasterizer from "@corte/core/Rasterizer"
+import * as CliMeasure from "../measure.ts"
+import { rasterizer } from "../film.ts"
 import * as Generators from "../generate/generators.ts"
 import { answer } from "../terminal/answer.ts"
 import type * as Cards from "../terminal/cards/index.ts"
@@ -100,13 +104,27 @@ export const checks = Effect.gen(function* () {
       Effect.catch((error) => Effect.succeed(ready(false, error.message))),
     )
   })
+  // Skia, and where it draws: on the GPU, or on the CPU and why.
   const skia = Effect.gen(function* () {
     const ready = check("skia", "drawing every frame: nothing renders without it", addon("build:skia"))
-    return yield* Effect.tryPromise(() => import("@corte/skia")).pipe(
-      Effect.flatMap((module) => Layer.build(module.layer)),
-      Effect.as(ready(true, `corte-skia-${platform}`)),
-      // Why it doesn't load: no build for this machine, or one installed that won't open.
-      Effect.catch((error) => Effect.succeed(ready(false, error.message))),
+    return yield* Layer.build(rasterizer).pipe(
+      Effect.map((built) => Context.get(built, Rasterizer.Device).info),
+      Effect.map((device) => ({
+        check: ready(true, `corte-skia-${platform}, drawing ${CliMeasure.onDevice(device)}`),
+        device: Option.some(device),
+      })),
+      // Why it doesn't load: no build for this machine, or one installed that won't open; or why it
+      // can't draw where it's asked to, which its message says how to change.
+      Effect.catch((error) =>
+        Effect.succeed({
+          check:
+            error._tag === "ConfigError" ||
+            (error._tag === "RasterError" && error.reason._tag === "GpuUnavailableError")
+              ? check("skia", "drawing every frame: nothing renders without it", undefined)(false, error.message)
+              : ready(false, error.message),
+          device: Option.none<Rasterizer.DeviceInfo>(),
+        }),
+      ),
       Effect.scoped,
     )
   })
@@ -236,18 +254,19 @@ export const checks = Effect.gen(function* () {
       ),
     )
   })
-  const found = yield* Effect.all([ffmpeg, gpu, skia, voices, hearing, readers, openai, gemini, chatgpt, blender, uv], {
-    concurrency: "unbounded",
-  })
-  const list: ReadonlyArray<Check> = found.flat()
-  return { platform, checks: list }
+  const [ffmpegFound, gpuFound, drawing, ...others] = yield* Effect.all(
+    [ffmpeg, gpu, skia, voices, hearing, readers, openai, gemini, chatgpt, blender, uv],
+    { concurrency: "unbounded" },
+  )
+  const list: ReadonlyArray<Check> = [ffmpegFound, gpuFound, drawing.check, ...others.flat()]
+  return { platform, checks: list, drawsOn: drawing.device }
 })
 
 export const doctor = Command.make(
   "doctor",
   {},
   Effect.fn("CLI.doctor")(function* () {
-    const { platform, checks: list } = yield* Monitor.spinning("looking at this machine", checks)
+    const { platform, checks: list, drawsOn } = yield* Monitor.spinning("looking at this machine", checks)
     const generators = list
       .filter((item) => item.ok && item.id.startsWith("generate:"))
       .map((item) => item.id.slice("generate:".length))
@@ -274,7 +293,14 @@ export const doctor = Command.make(
         ? "No image generator is ready: the pictures you bring still work."
         : `corte generate --with auto uses ${generators[0]}.`
     yield* answer(
-      { platform, can, generators, checks: list },
+      {
+        platform,
+        can,
+        // Where Skia draws frames here: on the GPU, or on the CPU and why.
+        ...Option.match(drawsOn, { onNone: () => ({}), onSome: (device) => ({ drawsOn: CliMeasure.drawnOn(device) }) }),
+        generators,
+        checks: list,
+      },
       [
         `corte doctor · ${platform}`,
         ...list.map(
@@ -294,7 +320,8 @@ export const doctor = Command.make(
     { command: "corte doctor", description: "A list a person reads" },
     {
       command: "corte doctor --json",
-      description: "The same for an agent: { platform, can, generators, checks: [{ id, ok, detail, for, next? }] }",
+      description:
+        "The same for an agent: { platform, can, drawsOn: { kind, name, api, software } or { kind, reason, detail }, generators, checks: [{ id, ok, detail, for, next? }] }",
     },
   ]),
 )

@@ -563,8 +563,12 @@ export const prune = Effect.fnUntraced(function* (options: Options = {}) {
   }
 })
 
-/** A cache of frames and segments, for the life of the scope, which keeps its scratch files. */
-export const make = Effect.fnUntraced(function* (options: Options = {}) {
+/**
+ * A cache of frames and segments, for the life of the scope, which keeps its scratch files, for
+ * frames drawn on the device identified by `drawnOn`: part of each key, as a GPU and the CPU draw a frame alike, not to the
+ * bit, and two GPUs may differ too.
+ */
+export const make = Effect.fnUntraced(function* (drawnOn: string, options: Options = {}) {
   const fs = yield* FileSystem.FileSystem
   const path = yield* Path.Path
   const directories = yield* directoriesOf(options)
@@ -776,7 +780,7 @@ export const make = Effect.fnUntraced(function* (options: Options = {}) {
         const text = needs.text || ids.some((id) => digests.vectors.has(id))
         return hash(
           encoder.encode(
-            JSON.stringify([format, code, background ?? null, text ? digests.fonts : null, images, frame]),
+            JSON.stringify([format, code, drawnOn, background ?? null, text ? digests.fonts : null, images, frame]),
           ),
         )
       }

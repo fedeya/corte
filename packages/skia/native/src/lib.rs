@@ -1,13 +1,14 @@
 //! Draws corte's laid geometry and parsed SVG trees on a shared Skia raster surface.
 
 mod filter;
+mod gpu;
 pub mod layer_filters;
 mod lettering;
 mod render;
 pub mod scene;
 
 use std::collections::HashMap;
-use std::io::Cursor;
+use std::mem::ManuallyDrop;
 use std::sync::{Arc, Mutex};
 
 use anyhow::{Context, Result, ensure};
@@ -15,6 +16,7 @@ use image::{ExtendedColorType, ImageEncoder, codecs::png::PngEncoder};
 use skia_safe::{AlphaType, ColorType, ImageInfo, Surface, surfaces};
 use usvg::{ImageHrefResolver, ImageKind, Options, Tree, fontdb};
 
+pub use gpu::{Context as GpuContext, Gpu};
 pub use skia_safe::Color;
 
 /// A picture Skia draws, shared by the threads drawing frames.
@@ -272,8 +274,24 @@ pub fn encode_picture(rgba: &[u8], width: u32, height: u32, alpha: bool) -> Resu
 }
 
 pub struct Rasterizer {
-    surface: Surface,
+    surface: ManuallyDrop<Surface>,
     rgba: ImageInfo,
+    gpu: Option<GpuContext>,
+}
+
+impl Drop for Rasterizer {
+    fn drop(&mut self) {
+        let mut drop_surface = || {
+            // SAFETY: this is the sole drop of the surface, before its context is released.
+            unsafe { ManuallyDrop::drop(&mut self.surface) };
+        };
+        if let Some(context) = &self.gpu {
+            let _queue = context.gpu().queue();
+            gpu::pooled(drop_surface);
+        } else {
+            drop_surface();
+        }
+    }
 }
 
 impl Rasterizer {
@@ -281,13 +299,29 @@ impl Rasterizer {
         ensure!(width > 0 && height > 0, "empty surface");
         let surface = surfaces::raster_n32_premul((width, height))
             .context("Skia could not make a surface")?;
+        Ok(Self::new(surface, None))
+    }
+
+    pub fn gpu(context: &GpuContext, width: i32, height: i32) -> Result<Self> {
+        ensure!(width > 0 && height > 0, "empty surface");
+        Ok(Self::new(
+            context.surface(width, height)?,
+            Some(context.clone()),
+        ))
+    }
+
+    fn new(surface: Surface, gpu: Option<GpuContext>) -> Self {
         let rgba = ImageInfo::new(
-            (width, height),
+            (surface.width(), surface.height()),
             ColorType::RGBA8888,
             AlphaType::Unpremul,
             None,
         );
-        Ok(Self { surface, rgba })
+        Self {
+            surface: ManuallyDrop::new(surface),
+            rgba,
+            gpu,
+        }
     }
 
     pub fn frame_bytes(&self) -> usize {
@@ -301,7 +335,24 @@ impl Rasterizer {
         pixels: &mut [u8],
         background: Option<Color>,
     ) -> Result<()> {
-        let canvas = self.surface.canvas();
+        let draw =
+            || Self::draw_surface(&mut self.surface, &self.rgba, drawing, pixels, background);
+        if let Some(context) = &self.gpu {
+            let _queue = context.gpu().queue();
+            gpu::pooled(draw)
+        } else {
+            draw()
+        }
+    }
+
+    fn draw_surface(
+        surface: &mut Surface,
+        rgba: &ImageInfo,
+        drawing: Drawing<'_>,
+        pixels: &mut [u8],
+        background: Option<Color>,
+    ) -> Result<()> {
+        let canvas = surface.canvas();
         canvas.restore_to_count(1);
         canvas.reset_matrix();
         canvas.clear(background.unwrap_or(Color::TRANSPARENT));
@@ -309,30 +360,13 @@ impl Rasterizer {
         // Over an opaque background every pixel is opaque, and its straight color is its
         // premultiplied one: read as is, the bytes only change order, with nothing to divide.
         let info = match background {
-            Some(color) if color.a() == 255 => self.rgba.with_alpha_type(AlphaType::Premul),
-            _ => self.rgba.clone(),
+            Some(color) if color.a() == 255 => rgba.with_alpha_type(AlphaType::Premul),
+            _ => rgba.clone(),
         };
         ensure!(
-            self.surface
-                .read_pixels(&info, pixels, info.min_row_bytes(), (0, 0)),
+            surface.read_pixels(&info, pixels, info.min_row_bytes(), (0, 0)),
             "failed to read pixels from the Skia surface"
         );
         Ok(())
-    }
-
-    /// The frame as a PNG, transparent where nothing is drawn.
-    pub fn png(&mut self, frame: Drawing<'_>) -> Result<Vec<u8>> {
-        let mut pixels = vec![0; self.frame_bytes()];
-        self.draw(frame, &mut pixels, None)?;
-        let mut png = Vec::new();
-        PngEncoder::new(Cursor::new(&mut png))
-            .write_image(
-                &pixels,
-                self.rgba.width() as u32,
-                self.rgba.height() as u32,
-                ExtendedColorType::Rgba8,
-            )
-            .context("could not encode the frame as PNG")?;
-        Ok(png)
     }
 }

@@ -12,6 +12,7 @@ import { doctor } from "./commands/doctor.ts"
 import { generate } from "./commands/generate.ts"
 import { formatter } from "./terminal/answer.ts"
 import { Json } from "./terminal/report.ts"
+import { RasterDevice } from "./flags.ts"
 import { frame } from "./commands/frame.ts"
 import { inspect } from "./commands/inspect.ts"
 import { motion } from "./commands/motion.ts"
@@ -39,7 +40,7 @@ const cli = Command.make("corte").pipe(
     { group: "Deliver it", commands: [render, captions, preview] },
     { group: "Set up", commands: [newProject, generate, install, doctor] },
   ]),
-  Command.withGlobalFlags([Json]),
+  Command.withGlobalFlags([Json, RasterDevice]),
   Command.run({ version: corte.version }),
   // Errors as a card at a terminal.
   Effect.provideServiceEffect(CliOutput.Formatter, formatter),
