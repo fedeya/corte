@@ -1164,7 +1164,7 @@ describe.concurrent("the CLI answers in JSON", { timeout: 60_000 }, () => {
         const sparse = yield* corte(
           root,
           ["motion", "tests/fixtures/motion.ts", "--view", "Bird", "--every", "4", "--json"],
-          { CORTE_DRAW_ON: "unused" },
+          { CORTE_RASTER_DEVICE: "unused" },
         )
         expect(sparse.answer).toMatchObject({
           frames: { every: 4, sampled: 8 },
@@ -1298,7 +1298,7 @@ describe.concurrent("the CLI answers in JSON", { timeout: 60_000 }, () => {
         // which draws the ball's edge a shade apart, or one missing, changes nothing.
         for (const device of ["cpu", "gpu"]) {
           expect(
-            yield* corte(folder, ["snapshot", "check", "Film.ts", "--json"], { CORTE_DRAW_ON: device }),
+            yield* corte(folder, ["snapshot", "check", "Film.ts", "--raster-device", device, "--json"]),
             device,
           ).toMatchObject({ code: 0, answer: { ok: true, counts: { unchanged: 4 } } })
         }
@@ -1387,11 +1387,12 @@ describe.concurrent("the CLI answers in JSON", { timeout: 60_000 }, () => {
       Effect.gen(function* () {
         const film = yield* (yield* FileSystem.FileSystem).makeTempDirectoryScoped()
         const args = ["doctor", "--json"]
-        const [{ answer, code }, automatic, cpu] = yield* Effect.all(
+        const [{ answer, code }, automatic, cpu, cpuFromEnv] = yield* Effect.all(
           [
-            corte(film, args, { CORTE_DRAW_ON: undefined }),
-            corte(film, args, { CORTE_DRAW_ON: "auto" }),
-            corte(film, args, { CORTE_DRAW_ON: "cpu" }),
+            corte(film, args, { CORTE_RASTER_DEVICE: undefined }),
+            corte(film, [...args, "--raster-device", "auto"], { CORTE_RASTER_DEVICE: "cpu" }),
+            corte(film, [...args, "--raster-device", "cpu"], { CORTE_RASTER_DEVICE: "unused" }),
+            corte(film, args, { CORTE_RASTER_DEVICE: "cpu" }),
           ],
           { concurrency: "unbounded" },
         )
@@ -1402,10 +1403,12 @@ describe.concurrent("the CLI answers in JSON", { timeout: 60_000 }, () => {
           can: { render: true },
           drawsOn: { kind: expect.stringMatching(/^(cpu|gpu)$/) },
         })
-        expect(cpu).toMatchObject({
-          code: 0,
-          answer: { can: { render: true }, drawsOn: { kind: "cpu", reason: "selected" } },
-        })
+        for (const selected of [cpu, cpuFromEnv]) {
+          expect(selected).toMatchObject({
+            code: 0,
+            answer: { can: { render: true }, drawsOn: { kind: "cpu", reason: "selected" } },
+          })
+        }
         const { checks, drawsOn } = yield* Schema.decodeUnknownEffect(
           Schema.Struct({
             drawsOn: Schema.Unknown,

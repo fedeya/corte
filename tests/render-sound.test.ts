@@ -18,7 +18,7 @@ const corte = Effect.fnUntraced(function* (cwd: string, args: ReadonlyArray<stri
       stdin: "ignore",
       stderr: "ignore",
       // An invalid device setting makes any attempt to configure Skia fail.
-      env: { CORTE_DRAW_ON: "unused" },
+      env: { CORTE_RASTER_DEVICE: "unused" },
       extendEnv: true,
     }),
   )

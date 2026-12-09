@@ -1,11 +1,20 @@
 import * as Schema from "effect/Schema"
 import * as Argument from "effect/cli/Argument"
 import * as Flag from "effect/cli/Flag"
+import * as GlobalFlag from "effect/cli/GlobalFlag"
 import * as Movie from "@corte/core/Movie"
 import * as Still from "@corte/core/internal/still"
 import * as Position from "./reading/position.ts"
 
 // The flags more than one command takes: the film and its input, when, where to, drawn how.
+
+export const rasterDevices = ["auto", "cpu", "gpu"] as const
+export const RasterDevice = GlobalFlag.Setting("raster-device")({
+  flag: Flag.Literals("raster-device", rasterDevices).pipe(
+    Flag.withDescription("Where Skia draws. Overrides CORTE_RASTER_DEVICE, which defaults to auto."),
+    Flag.optional,
+  ),
+})
 
 export const sourceArgs = {
   composition: Argument.File("composition", { mustExist: true }).pipe(

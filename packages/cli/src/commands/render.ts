@@ -388,16 +388,14 @@ const inProcesses = Effect.fnUntraced(function* ({
                 `${asked + from}:${asked + to}`,
                 "--concurrency",
                 String(each),
+                "--raster-device",
+                CliMeasure.askedOf(device),
                 ...(nest === undefined ? [] : ["--nest", nest]),
                 ...(scene === undefined ? [] : ["--scene", scene]),
                 ...(inputFile === undefined ? [] : ["--input", inputFile]),
                 ...(incremental ? ["--incremental"] : []),
               ],
-              {
-                stdout: "ignore",
-                env: { [Monitor.partVariable]: "1", CORTE_DRAW_ON: CliMeasure.askedOf(device) },
-                extendEnv: true,
-              },
+              { stdout: "ignore", env: { [Monitor.partVariable]: "1" }, extendEnv: true },
             ),
           )
           // The part's frames, as it reports them; anything else it says, passed on.

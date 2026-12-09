@@ -15,6 +15,7 @@ import * as Rasterizer from "@corte/core/Rasterizer"
 import { again, Hinted } from "./terminal/report.ts"
 import type * as SkiaModule from "@corte/skia"
 import { DrawSize, type Size } from "@corte/skia/internal/draw-size"
+import { RasterDevice, rasterDevices } from "./flags.ts"
 
 // What a command does with a film first: load it, prepare it, give it Skia to draw with, give its
 // format, and when a frame is past a shot's end, say the frame likely meant.
@@ -45,10 +46,13 @@ const rasterizers = {
 
 /** Skia for CLI draws. `auto` prefers hardware; an explicit GPU must be usable. */
 export const rasterizer = Layer.unwrap(
-  Config.Literals(["cpu", "gpu", "auto"], "CORTE_DRAW_ON").pipe(
-    Config.withDefault("auto"),
-    Effect.map((mode) => rasterizers[mode]),
-  ),
+  Effect.gen(function* () {
+    const flag = yield* RasterDevice
+    const mode = Option.isSome(flag)
+      ? flag.value
+      : yield* Config.Literals(rasterDevices, "CORTE_RASTER_DEVICE").pipe(Config.withDefault("auto"))
+    return rasterizers[mode]
+  }),
 )
 
 /** Selects a device using the largest frame the command needs. */
