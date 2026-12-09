@@ -151,8 +151,8 @@ const inputPath = (path: string, index: number) => `${path}:${index}`
 
 interface Context {
   readonly fonts: Metrics.Fonts
-  readonly hrefs: Hrefs
-  readonly defs: Definitions
+  /** Only a render writes markup. Font validation follows the same visibility and layer rules. */
+  readonly output?: { readonly defs: Definitions; readonly hrefs: Hrefs }
   readonly layers: Layers
   /** Where the node being drawn is in the frame. */
   readonly path: string
@@ -295,7 +295,7 @@ const textReach = (node: Drawn.Text, fonts: Metrics.Fonts): Spread => {
 }
 
 const drawText = Effect.fnUntraced(function* (given: Drawn.Text, context: Context) {
-  const { fonts, defs } = context
+  const { fonts, output } = context
   const node = given
   const { x, y, fontSize, fill, opacity = 1, anchor, letterSpacing, stroke, box } = node
   // Text too small or too faded to show sets nothing, so it needs no font, as `Svg.layout` and
@@ -309,6 +309,8 @@ const drawText = Effect.fnUntraced(function* (given: Drawn.Text, context: Contex
   const layout = layoutText(node, fonts)
   const seen = visible(context, grow(textBounds(node, layout), textReach(node, fonts)), opacity)
   if (seen === undefined) return undefined
+  if (output === undefined) return drawnLeaf("", seen)
+  const { defs } = output
   const styled = node.runs !== undefined
   const span = Effect.fnUntraced(function* (piece: Placed, position: string) {
     const { run } = piece
@@ -373,7 +375,7 @@ const drawText = Effect.fnUntraced(function* (given: Drawn.Text, context: Contex
 
 // Text along a curve: the renderer sets each glyph on the curve, so nothing is measured here.
 const drawTextAlong = Effect.fnUntraced(function* (node: Drawn.TextPath, context: Context) {
-  const { fonts, defs } = context
+  const { fonts, output } = context
   const { x, y, fontSize, fill, opacity = 1, anchor, letterSpacing, stroke, path } = node
   // Text too small or too faded to show sets nothing, so it needs no font, as `Svg.layout` and
   // `corte check` pass it by.
@@ -382,6 +384,8 @@ const drawTextAlong = Effect.fnUntraced(function* (node: Drawn.TextPath, context
   const bounds = boundsOf(node, fonts)
   const seen = visible(context, bounds === undefined ? undefined : grow(bounds, strokeReach(stroke)), opacity)
   if (seen === undefined) return undefined
+  if (output === undefined) return drawnLeaf("", seen)
+  const { defs } = output
   const curve = identify(defs, "t", (id) => `<path id="${id}" d="${escapeXml(path.d)}"/>`)
   return drawnLeaf(
     `<text transform="translate(${x} ${y})" font-size="${fontSize}" fill="${paint(fill, defs)}" opacity="${opacity}"` +
@@ -845,7 +849,7 @@ const drawGroup = Effect.fnUntraced(function* (
   context: Context,
 ): Effect.fn.Return<Drawn | undefined, DrawError> {
   const { translate, transform, opacity, clip, shadow, blend, color, mask, children } = node
-  const { defs, sight } = context
+  const { output, sight } = context
   // Faded out, or scaled to nothing, a group shows nothing.
   if (opacity === 0) return undefined
   const inside = compose(sight.toFrame, affineOf(node))
@@ -875,10 +879,6 @@ const drawGroup = Effect.fnUntraced(function* (
   // font, as `Svg.layout` and `corte check` pass it by.
   if (masks !== undefined && masks.length === 0) return undefined
 
-  const operations: Array<string> = []
-  const shift = shifted(translate)
-  if (shift !== undefined) operations.push(shift)
-  if (transform !== undefined) operations.push(...transformOf(transform).operations)
   // A layer drawn to pixels shows them instead of its children; everything else about the group
   // applies to them as it would to the children.
   const layer = context.layers.get(context.path)
@@ -888,7 +888,7 @@ const drawGroup = Effect.fnUntraced(function* (
     layer !== undefined
       ? [
           drawnLeaf(
-            drawLayer(layer),
+            output === undefined ? "" : drawLayer(layer),
             through(
               { left: layer.x, top: layer.y, right: layer.x + layer.width, bottom: layer.y + layer.height },
               inside,
@@ -911,16 +911,33 @@ const drawGroup = Effect.fnUntraced(function* (
   if (first === undefined) return undefined
   const content = rest.reduce((box, { box: next }) => hull(box, next), first.box)
 
+  const { saturate = 1, hueRotate = 0, brightness = 1, contrast = 1 } = color ?? {}
+  const filtered =
+    saturate !== 1 ||
+    hueRotate !== 0 ||
+    brightness !== 1 ||
+    contrast !== 1 ||
+    blurred !== undefined ||
+    cast !== undefined
+  const shown = meet(content, view)
+  if (shown === undefined) return undefined
+  const region = filtered ? meet(outward(shown), reached) : undefined
+  if (filtered && region === undefined) return undefined
+  const box = region ?? through(through(content, back), inside)
+  if (output === undefined) return drawnLeaf("", box)
+  const { defs } = output
+  const operations: Array<string> = []
+  const shift = shifted(translate)
+  if (shift !== undefined) operations.push(shift)
+  if (transform !== undefined) operations.push(...transformOf(transform).operations)
   const effects: Array<string> = []
   // Colors first, as CSS filters do, so the blur and the shadow take the adjusted colors.
-  if (color?.saturate !== undefined && color.saturate !== 1) {
-    effects.push(`<feColorMatrix type="saturate" values="${color.saturate}"/>`)
+  if (saturate !== 1) {
+    effects.push(`<feColorMatrix type="saturate" values="${saturate}"/>`)
   }
-  if (color?.hueRotate !== undefined && color.hueRotate !== 0) {
-    effects.push(`<feColorMatrix type="hueRotate" values="${color.hueRotate}"/>`)
+  if (hueRotate !== 0) {
+    effects.push(`<feColorMatrix type="hueRotate" values="${hueRotate}"/>`)
   }
-  const brightness = color?.brightness ?? 1
-  const contrast = color?.contrast ?? 1
   if (brightness !== 1 || contrast !== 1) {
     // Brightness scales each channel; contrast then scales it around the middle gray.
     const slope = brightness * contrast
@@ -938,12 +955,6 @@ const drawGroup = Effect.fnUntraced(function* (
         `flood-color="${shadow.color}" flood-opacity="${shadow.opacity ?? 1}"/>`,
     )
   }
-  // The content in view, and a filter's region: the pixels its content in view spreads to, and what
-  // reaches the frame's from beside it, in the frame's pixels. A filter with an empty region shows nothing.
-  const shown = meet(content, view)
-  if (shown === undefined) return undefined
-  const region = effects.length === 0 ? undefined : meet(outward(shown), reached)
-  if (effects.length > 0 && region === undefined) return undefined
 
   // A group is written in its own coordinates, as SVG has it, unless it filters. It's then written in
   // the frame's coordinates: it undoes the transforms around it, and draws its children through all
@@ -981,7 +992,7 @@ const drawGroup = Effect.fnUntraced(function* (
     // In its own coordinates, its box is square to its axes, and turns with it.
     return drawnLeaf(
       `<g${operations.length === 0 ? "" : ` transform="${operations.join(" ")}"`}${look}>${inner}</g>`,
-      through(through(content, back), inside),
+      box,
     )
   }
   // A filter's region is a box of the frame, so a region in the group's own units, turned and grown
@@ -1035,7 +1046,7 @@ const draw = Effect.fnUntraced(function* (
   node: Drawn.Node,
   context: Context,
 ): Effect.fn.Return<Drawn | undefined, DrawError> {
-  const { defs, hrefs, path } = context
+  const { output, path } = context
   // Each leaf is drawn only where it can show: not faded out, not empty, painted, and with its ink,
   // stroke included, in view.
   switch (node._tag) {
@@ -1050,9 +1061,10 @@ const draw = Effect.fnUntraced(function* (
         opacity,
       )
       if (seen === undefined) return undefined
+      if (output === undefined) return drawnLeaf("", seen)
       const corners = ` rx="${radius ?? radiusY ?? 0}"${radiusY === undefined ? "" : ` ry="${radiusY}"`}`
       return drawnLeaf(
-        `<rect x="${x}" y="${y}" width="${width}" height="${height}"${corners}${shape(node, defs)}/>`,
+        `<rect x="${x}" y="${y}" width="${width}" height="${height}"${corners}${shape(node, output.defs)}/>`,
         seen,
       )
     }
@@ -1065,7 +1077,10 @@ const draw = Effect.fnUntraced(function* (
         opacity,
       )
       if (seen === undefined) return undefined
-      return drawnLeaf(`<ellipse cx="${cx}" cy="${cy}" rx="${rx}" ry="${ry}"${shape(node, defs)}/>`, seen)
+      return drawnLeaf(
+        output === undefined ? "" : `<ellipse cx="${cx}" cy="${cy}" rx="${rx}" ry="${ry}"${shape(node, output.defs)}/>`,
+        seen,
+      )
     }
     case "Path": {
       const { d, fillRule, stroke, opacity } = node
@@ -1073,8 +1088,9 @@ const draw = Effect.fnUntraced(function* (
       const bounds = pathBounds(d)
       const seen = visible(context, bounds === undefined ? undefined : grow(bounds, strokeReach(stroke)), opacity)
       if (seen === undefined) return undefined
+      if (output === undefined) return drawnLeaf("", seen)
       const rule = fillRule === undefined ? "" : ` fill-rule="${fillRule}"`
-      return drawnLeaf(`<path d="${escapeXml(d)}"${rule}${shape(node, defs)}/>`, seen)
+      return drawnLeaf(`<path d="${escapeXml(d)}"${rule}${shape(node, output.defs)}/>`, seen)
     }
     case "Text":
       return yield* drawText(node, context)
@@ -1083,14 +1099,15 @@ const draw = Effect.fnUntraced(function* (
     case "Image":
     case "Video": {
       const { asset, x, y, width, height, opacity, fit, sampling } = node
-      const href = node._tag === "Image" ? hrefs.image(asset) : hrefs.video(asset, node.time)
-      if (href === undefined) {
+      const href = node._tag === "Image" ? output?.hrefs.image(asset) : output?.hrefs.video(asset, node.time)
+      if (output !== undefined && href === undefined) {
         return yield* new MissingAsset({ kind: node._tag === "Image" ? "image" : "video", key: asset })
       }
-      if (typeof href !== "string") return drawInline(href, node, context)
+      if (typeof href === "object") return drawInline(href, node, context)
       if (width === 0 || height === 0) return undefined
       const seen = visible(context, { left: x, top: y, right: x + width, bottom: y + height }, opacity)
       if (seen === undefined) return undefined
+      if (href === undefined) return drawnLeaf("", seen)
       return drawnLeaf(
         `<image x="${x}" y="${y}" width="${width}" height="${height}"${aspect[fit ?? "contain"]}` +
           `${sampled[sampling ?? "smooth"]}${opacity === undefined ? "" : ` opacity="${opacity}"`} xlink:href="${href}"/>`,
@@ -1106,7 +1123,7 @@ const draw = Effect.fnUntraced(function* (
         { left: drawn.x, top: drawn.y, right: drawn.x + drawn.width, bottom: drawn.y + drawn.height },
         drawn.opacity,
       )
-      return seen === undefined ? undefined : drawnLeaf(drawLayer(drawn), seen)
+      return seen === undefined ? undefined : drawnLeaf(output === undefined ? "" : drawLayer(drawn), seen)
     }
   }
 })
@@ -1904,35 +1921,37 @@ export const resolveLayers = <E>({
   })
 
 /**
- * A frame's SVG as a render writes it, without drawing a pixel: each layer's children and each
- * input of a pixels node written on its own, then the frame with a blank picture in each one's place. It
- * fails with what stops a render writing the frame, as text without a font, named where it is in
- * `scene`. It doesn't read the pixels sources: one the composition doesn't declare isn't found.
+ * Checks whether a frame needs a default font that couldn't be loaded. Visits masks, layers and
+ * inputs in drawing order so a failure names the text where rendering would encounter it.
  *
  * @category rendering
  */
-export const write = Effect.fnUntraced(function* ({
+export const checkTextWithoutFont = Effect.fnUntraced(function* ({
   scene,
   fonts,
-  hrefs,
   filters,
 }: {
   readonly scene: Drawn.Frame
   /** The declared fonts: the keys text may name, their faces, and the metrics boxes are sized with. */
   readonly fonts: Metrics.Fonts
-  /** The frame's pictures and pixels; empty links will do, as nothing is drawn. */
-  readonly hrefs: Hrefs
   /** The declared filters, corte's own included: a layer's is written as far past the frame as they read. */
   readonly filters: ReadonlyMap<string, Pixels.FilterDrawer>
 }) {
-  const written = (frame: Drawn.Frame, layers: Layers) => render({ scene: frame, fonts, hrefs, layers })
-  const layers = yield* resolveWith<string, DrawError | Pixels.SourceError>(scene, fonts, {
-    frame: written,
+  if (fonts.defaultFamily !== undefined) return
+  const check = (frame: Drawn.Frame, layers: Layers) =>
+    draw(frame.root, {
+      fonts,
+      layers,
+      path: rootPath,
+      sight: { toFrame: identity, view: { left: 0, top: 0, right: frame.width, bottom: frame.height } },
+    }).pipe(Effect.asVoid)
+  const layers = yield* resolveWith<void, DrawError | Pixels.SourceError>(scene, fonts, {
+    frame: check,
     reach: reachOf(filters),
     layer: () => Effect.succeed(""),
     pixels: () => Effect.succeed(""),
   })
-  return yield* written(scene, layers)
+  yield* check(scene, layers)
 })
 
 /**
@@ -1964,8 +1983,7 @@ export const render = Effect.fnUntraced(function* ({
   const frame = { left: 0, top: 0, right: width, bottom: height }
   const contents = yield* draw(root, {
     fonts,
-    hrefs,
-    defs,
+    output: { hrefs, defs },
     layers,
     path: rootPath,
     sight: { toFrame: identity, view: frame },

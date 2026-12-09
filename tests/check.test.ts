@@ -3,7 +3,7 @@ import { Effect, FileSystem, Schema } from "effect"
 import { Assets, Composition, Film, Pixels, Scene, Video } from "corte-video"
 import { assets, inter } from "../examples/hello-video/settings.ts"
 import * as Check from "../packages/cli/src/reading/check.ts"
-import { services, withCache } from "./support.ts"
+import { services, skiaOver, withCache } from "./support.ts"
 
 // `corte check` builds every frame's Scene IR, draws nothing, and names everything a render would
 // stop at: what a frame draws that the composition doesn't declare, and the frames that don't build.
@@ -136,6 +136,32 @@ describe("corte check", () => {
       expect(hidden.picture).toEqual([])
       expect(hidden.broken.map(({ firstFrame, frames }) => [firstFrame, frames])).toEqual([[0, 10]])
       expect(hidden.broken[0]?.message).toMatch(/^Text "Hi" at r~0 in frame 0 has no font: /)
+
+      const Nested = Video.view({
+        name: "Nested",
+        view: (h) =>
+          h.layer.children(
+            h.pixels
+              .source(Stripes.with({}))
+              .geometry({ width: 80, height: 40 })
+              .children(h.texture.name("title").geometry({ width: 80, height: 40 }).children(Hidden(h, {}))),
+          ),
+      })
+      const prepared = yield* Composition.prepare(
+        Film.composition({
+          video: { width: 80, height: 40, fps: 10 },
+          assets: { sources: [Stripes] },
+          timeline: () => Film.shot(Nested, Effect.sleep("1 second")),
+        }),
+      )
+      const nested = yield* Check.check(prepared)
+      const frame = Composition.FrameIndex.make(0)
+      const { canvas } = yield* skiaOver(prepared.assets)
+      const failure = yield* Effect.flip(canvas.rgba(yield* prepared.sceneAt(frame)))
+      if (failure._tag !== "TextWithoutFontError") return yield* Effect.die(failure)
+      expect(failure.node).toContain(":0.")
+      expect(nested.picture).toEqual([])
+      expect(nested.broken).toMatchObject([{ firstFrame: 0, frames: 10, message: failure.inFrame(frame).message }])
     }).pipe(withCache, Effect.scoped, Effect.provide(services)),
   )
 
