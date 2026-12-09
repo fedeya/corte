@@ -1,209 +1,197 @@
 # The score
 
-How to write music for a corte film in TypeScript: spotting it to the picture, a motif that
-transforms, form and arrangement, synthesis recipes that sound good, and mixing without ears.
-Where a value is derived rather than quoted from the source, it says so. The template's
-`score.ts` is a scaffold with this structure: a motif, instruments as kinds of sound
-(`Sound.make`), an arrangement table, each shot's section played on the film's beat lines
-(`Tempo.lines`) while the shot runs, and a bus, a `Mix.group` every part goes through.
+Writing music for a corte film in TypeScript: spotting to picture, choosing a musical form that
+fits the brief, tempo maps, synthesis DSP recipes, and mixing without ears. Where a numeric formula
+is derived rather than quoted from a source, it says so. `templates/film/score.ts` shows one
+working scaffold (motif, `Sound.make` instruments, arrangement table on `Tempo.lines`, and a `Mix.group`
+bus).
 
 ## Contents
 
-- Start from the motif and the world
-- Spotting: where music starts, stops and hits
+- Start from the brief and sonic world
+- Spotting: where music enters, shifts, or stays absent
 - A tempo map
-- Form and arrangement
+- Musical forms and arrangement
 - Instruments as math
 - Effects
 - Mixing without ears
 - Harmony and melody shortcuts
 
-## Start from the motif and the world
+## Start from the brief and sonic world
 
-1. **A motif first**: four to eight notes with a rhythm, before any beat or pad. Everything
-   else is its setting. A theme keeps its intervals and rhythm and changes everything around
-   them: Howard Shore's Fellowship theme splinters when the group breaks and reassembles as it
-   advances; the hobbits' tin whistle turns into a flute when they come home changed. A film
-   told in eras or stages can be one motif played by each era's instruments (Cuadro), or one
-   motif pushed through each stage of a trip.
-2. **Instruments from the subject's world**: what this world sounds like: a silent-film piano,
-   a theremin, a sound chip, a 303 and a 909, a music box, a church organ. List them in the sound
-   plan with the section each belongs to.
-3. **A shape**: where the music builds, drops out, turns, ends. Write it as an energy curve, one
-   number per section, and check the render against it with `corte rhythm`.
+Not every film needs a full multi-section synthesized score — first decide whether the piece wants:
+a user/licensed track (`references/tools.md`), a sparse ambient bed or drone, a minimal rhythmic
+pulse, a motif-driven original score, or no music at all.
 
-## Spotting: where music starts, stops and hits
+When composing an original score:
 
-- List every cue with where it starts, stops and must hit, numbered, before writing: in bars and
-  beats, or at a mark a shot's script returns, never in frames or seconds you counted.
-- Start or stop music, or change one thing about it (instrument, register, mode, tempo), when
-  the meaning of the picture changes, not at random.
-- A scene should work with no music at all. Don't start music at the emotional peak to help it;
-  *No Country for Old Men* has music in sixteen of its 120 minutes.
-- Mickey-Mousing (music hitting every action) suits animation, slapstick and the surreal; in
-  anything sincere it reads as manipulative. Choose a few sync points and underscore the rest.
-- Put drum hits in the gaps of the voice. Drop the music under a big sound effect and bring it
-  back after.
-- Trailer form: act one sets the tone, sparse; act two adds rhythm and tension; act three is full
-  energy. "If everything sounds big the entire time, pretty soon nothing will." The **stopdown**
-  (music and effects cut for a beat) resets the ear before the title or the punchline; the
-  transition into the climax has almost no bass; after the final hit, add nothing and let it ring.
+1. **Choose the sonic palette from the subject's world**: acoustic/mechanical character (felt piano,
+   music box, upright bass), vintage electronics (theremin, 303/909, NES chip), or sparse ambient
+   textures.
+2. **Choose a structural idea** (one approach, not the only one):
+   - *Motif-driven*: a 4–8 note rhythmic/melodic cell that transforms across sections (register,
+     instrument, harmony, tempo).
+   - *Texture / pulse-driven*: a steady ostinato, harmonic drone, or evolving timbre that carries
+     atmosphere without competing with narration or minimalist visuals.
+3. **Sketch the intended dynamic shape**: where energy rises, stays flat/hypnotic, strips back, or
+   stops — then verify the render against *your intended shape* in `corte rhythm`.
+
+## Spotting: where music enters, shifts, or stays absent
+
+- Plan cues in bars/beats or timeline marks (`Film.now`), never hand-counted frames.
+- **Let scenes breathe without music**: a scene that works silent often hits harder when music
+  enters late or drops away (*No Country for Old Men* uses almost no score; documentary and quiet
+  minimalist pieces frequently rely on room tone alone).
+- **Mickey-Mousing** (score accenting every physical movement) fits cartoons, slapstick, and
+  surreal play; in sincere, technical, or understated work it usually feels heavy-handed. Pick a
+  few structural sync points and underscore or stay out of the way for the rest.
+- Place rhythmic fills in the gaps between spoken lines, and pull back crowded midrange parts when
+  a voice or major sound effect needs clarity.
 
 ## A tempo map
 
-Composers build a tempo map first and nudge it so musical hits land on visual ones. In corte the
-picture and the score share one: the template's `timeline.ts` gives each shot its bars and the
-tempo in effect, and both the score and the shots read the same beat.
+When music and picture share a pulse, define a tempo map in `timeline.ts` so both shots and score
+read the same `Tempo` clock:
 
-- Test one tempo first: for each hit, `beats = (tHit - tStart) * bpm / 60`; search the BPM range
-  of the genre for the tempo whose bar lines miss the hits by the fewest frames (derived). If none
-  fits, change tempo at a section boundary.
-- Escalation can live in tempo: Turbina's trip runs 120, then 150, then 180 BPM, section by
-  section.
-- A late key change up a semitone or a tone lifts a final section; use it once, never back down.
+- To align one steady tempo to predetermined visual hits: `beats = (tHit - tStart) * bpm / 60`;
+  pick the BPM in the genre's natural range whose bar/beat lines minimize error (derived), or shift
+  tempo at a section boundary.
+- Tempo shifts across sections can escalate energy or settle into calm (e.g., 120 → 150 → 90 BPM).
+- Key changes can lift a finale (up a semitone/tone) or darken/resolve a turn (dropping down or
+  shifting mode) — use purposefully, not automatically.
 
-| Genre | BPM |
+**Common genre tempo ranges (craft conventions, not ceilings):**
+
+| Genre | Typical BPM |
 |---|---|
-| Dub, hip-hop | 60 to 100 |
-| House | 115 to 130 |
-| Techno, trance | 120 to 140 (trance up to 150) |
-| Dubstep, trap | 135 to 145, felt at half time |
-| Drum and bass | 160 to 180, around 174 |
-| Gabber | 140 to 190 |
+| Ambient / downtempo / dub / hip-hop | 60–100 |
+| House | 115–130 |
+| Techno / trance | 120–150 |
+| Dubstep / trap | 135–145 (often felt half-time) |
+| Drum and bass | 160–180 (often ~174) |
+| Gabber / hardcore | 140–190 |
 
-At 30 fps, tempos with whole frames a beat are 60, 72, 75, 90, 100, 120, 150 and 180.
+At 30 fps, whole-frame beat tempos are 60, 72, 75, 90, 100, 120, 150, and 180 BPM.
 
-## Form and arrangement
+## Musical forms and arrangement
 
-- Music moves in 8 and 16 bar phrases. Start with one element and add one every 8 or 16 bars.
-  Dance form: intro, breakdown, drop, breakdown, drop, cool-down, outro.
-- Change one major element at each section boundary. Make contrast by removing as much as by
-  adding: mute the bass or shorten the hook before a riser. A returning element can hit harder
-  than a new effect. Save the biggest transition for the biggest change.
-- **A breakdown**: take out kick, clap, bass and hats but keep some rhythm; repeat one chord
-  through its last 8 bars; speed up repeating parts (quarters to eighths) and grow a snare roll;
-  open the pad and high-pass the lows; cut everything two beats before the drop.
-- A tape stop (the playback rate ramped to zero over a second or two, the lowpass closing) ends a
-  section with a joke or a crash.
-- **An 8-bar melody** (sentence form): a 2-bar idea, its repeat, then a 4-bar continuation that
-  fragments it, speeds up the chord changes and ends on a cadence.
+Pick a form that fits the piece's duration and genre (don't force an 8-bar EDM breakdown into a
+12-second title card or a quiet explainer):
+
+- **Minimal / ambient / drone**: slowly evolving filter cutoff, sparse harmonic swells, or subtle
+  textural shifts; steady loudness is a feature here, not a defect.
+- **Ostinato / explainer pulse**: a clean 2- or 4-bar rhythmic/harmonic loop that adds or drops
+  one layer (e.g., light percussion or high counter-line) at section changes while keeping midrange
+  clear for narration.
+- **Trailer / three-act arc**: sparse tone-setting opening → rhythmic tension build → peak energy
+  → optional stopdown (cutting music briefly before the final title/button) → ring-out.
+- **Electronic / dance form**: 8- and 16-bar phrases (intro, breakdown, drop, cool-down, outro).
+  Contrast comes as much from *removing* elements (muting kick/bass, high-passing lows before a
+  drop) as from adding them.
+- **Sentence melody (8 bars)**: 2-bar idea → 2-bar repeat/variation → 4-bar continuation that
+  fragments and cadences.
+- **Tape stop** (playback rate ramped to 0 with closing lowpass): comic or abrupt section break.
 
 ## Instruments as math
 
-Every instrument is a kind of sound, `Sound.make(name, { args }, (args) => ({ length, render }))`,
-whose `render` gives its value at each age in seconds, at 48 kHz. corte calls `render` again each
-time it reads the sound, so it carries nothing from one call to the next: a phase is worked out
-from the age, `(f * age) % 1`. What needs memory goes elsewhere: a filter that moves over the note
-is the mix's, given where it's played (`filters: [Mix.lowpass([["start", 1600], ["80 millis", 180]])]`),
-and a delay line, a plucked string's, is computed once into samples, `Sound.fromSamples`.
+Every instrument is `Sound.make(name, { args }, (args) => ({ length, render }))`, evaluated
+statelessly per age in seconds at 48 kHz (derive phase from `(f * age) % 1`). Time-varying filters
+belong on `Sound.play`'s `filters` (`Mix.lowpass([["start", 1600], ["80 millis", 180]])`), and
+stateful delay lines (like plucked strings) compute once into a buffer via `Sound.fromSamples`.
 
 **Oscillators**
 
-- A clean saw (PolyBLEP), phase `t` in [0, 1), `dt = f / fs`:
+- Clean anti-aliased saw (PolyBLEP), phase `t` in `[0, 1)`, `dt = f / fs`:
   `blep(t, dt) = t < dt ? (u = t/dt, 2u - u² - 1) : t > 1 - dt ? (u = (t-1)/dt, u² + 2u + 1) : 0`,
-  `saw = 2t - 1 - blep(t, dt)`. A naive saw aliases into a harsh buzz on high notes.
-- A supersaw: seven saws at random phases, detuned around the note
-  (`k ∈ {-0.110, -0.063, -0.020, 0, 0.020, 0.062, 0.107}` times the detune), the center louder.
-- Strings and pads: two saws a few cents apart, a lowpass half closed, a slow attack, and chorus
-  or slow, unrelated modulations; pulse-width modulation sounds chorused on its own.
+  `saw = 2t - 1 - blep(t, dt)`. Naive saws alias harshly on high notes.
+- Supersaw: seven saws at random phases, detuned around the note
+  (`k ∈ {-0.110, -0.063, -0.020, 0, 0.020, 0.062, 0.107}` × detune), center loudest.
+- Strings and pads: two saws detuned a few cents, half-closed lowpass, slow attack, and chorus or
+  slow modulation; pulse-width modulation sounds chorused on its own.
 
 **Filters**
 
-The mix has them, each moving over time if you give it points: `Mix.lowpass`, `Mix.highpass`,
-`Mix.eq`, `Mix.lowShelf`, `Mix.highShelf`. The recipes below are for a sound computed whole.
+Prefer corte's mix filters (`Mix.lowpass`, `Mix.highpass`, `Mix.eq`, `Mix.lowShelf`,
+`Mix.highShelf`) when possible. For precomputed sample buffers:
 
-- A state-variable filter, stable when its cutoff moves fast (Andrew Simper):
+- State-variable filter (Andrew Simper, stable under fast cutoff modulation):
   `g = tan(π fc / fs); k = 1/Q; a1 = 1 / (1 + g(g + k)); a2 = g·a1; a3 = g·a2;`
   per sample `v3 = x - ic2; v1 = a1·ic1 + a2·v3; v2 = ic2 + a2·ic1 + a3·v3; ic1 = 2v1 - ic1; ic2 = 2v2 - ic2;`
   lowpass `v2`, bandpass `v1`, highpass `x - k·v1 - v2`.
-- A Moog-style ladder for acid basses (musicdsp #24): `f = 2fc/fs; k = 3.6f - 1.6f² - 1;
-  p = (k + 1)/2; r = res·exp((1 - p)·1.386249)`, four one-pole stages with feedback `x = in - r·y4`;
-  near `res` 1 it whistles.
+- Moog-style ladder for acid basses (musicdsp #24): `f = 2fc/fs; k = 3.6f - 1.6f² - 1;
+  p = (k + 1)/2; r = res·exp((1 - p)·1.386249)`, four one-pole stages with feedback `x = in - r·y4`.
 
 **Drums**
 
-- A kick: a sine whose pitch falls `f(t) = fEnd + (fStart - fEnd)·e^(-t/τp)`, fStart 150 to 250
-  Hz, fEnd 45 to 60, τp 10 to 30 ms; amplitude `e^(-t/τa)`, τa 80 to 300 ms (an 808's tail runs
-  seconds, around 49.5 Hz); a 2 to 5 ms click of noise on top (derived from Sound On Sound's
-  models). Overdriven far past recognition, then the fundamental boosted back, it's a gabber kick.
-- A snare: two sines for the drum's modes (around 180 and 330 Hz), each with its own decay, plus
-  noise band-passed to a narrow band.
-- A clap: noise band-passed near 1 kHz, retriggered three times 10 ms apart, then a longer tail.
-- Hats (808): six square waves at 205.3, 304.4, 369.6, 522.7, 540 and 800 Hz, band-passed and
-  high-passed; closed 30 to 60 ms, open 300 to 600 ms, and a closed hit chokes an open one.
-- A cowbell: squares at 540 and 800 Hz through a bandpass around 850 Hz.
+- Kick: pitch-swept sine `f(t) = fEnd + (fStart - fEnd)·e^(-t/τp)`, `fStart` 150–250 Hz, `fEnd`
+  45–60 Hz, `τp` 10–30 ms; amplitude `e^(-t/τa)`, `τa` 80–300 ms (808 sub tail lasts seconds near
+  49.5 Hz); 2–5 ms noise click on top (derived from Sound On Sound synth models).
+- Snare: two decaying sines (~180 and 330 Hz) plus narrow band-passed noise.
+- Clap: noise band-passed near 1 kHz, retriggered three times ~10 ms apart, followed by a tail.
+- Hats (808): six square waves at 205.3, 304.4, 369.6, 522.7, 540, and 800 Hz, band-passed and
+  high-passed; closed 30–60 ms, open 300–600 ms (closed chokes open).
+- Cowbell: squares at 540 and 800 Hz through a bandpass around 850 Hz.
 
 **Bass**
 
-- Acid (TB-303): one saw or square into a resonant ladder, resonance two thirds up or more,
-  cutoff low, the sound shaped by the envelope's amount and decay; an accent raises volume and
-  cutoff, and repeated accents ramp; a slide is a pitch glide of about 22 ms a step; distort
-  after. Sixteen-step patterns, or twelve over a 4/4 kick for a phase that drifts.
+- Acid (TB-303): saw or square into a resonant ladder filter (high resonance, low cutoff, envelope
+  sweep); accents raise level and cutoff; slides glide ~22 ms/step; distort after.
 
 **Plucks, bells, keys**
 
-- A plucked string (Karplus-Strong): a delay line of `fs/f - 0.5` samples filled with noise,
-  each pass averaged with its neighbor and scaled by ρ just under 1.
-- FM: `y = A(t)·sin(2π c t + I(t)·sin(2π m t))`. Brass: ratio 1:1, index up to 5 on its own
-  envelope. A bell (Chowning): c 200 Hz, m 280 Hz (1:1.4), index from 10, amplitude and index on
-  one exponential decay over seconds.
-- A piano, roughly: partials at `n·f0·√(1 + B n²)` (slightly stretched), three detuned strings a
-  note so they beat, higher partials dying first, a short hammer click.
+- Plucked string (Karplus-Strong): noise-filled delay line of `fs/f - 0.5` samples, averaging
+  adjacent samples × `ρ` just under 1.
+- FM: `y = A(t)·sin(2π c t + I(t)·sin(2π m t))`. Brass: ratio 1:1, index up to 5. Bell
+  (Chowning): ratio 1:1.4 (e.g., c 200 Hz, m 280 Hz), index from 10, exponential decay.
+- Approximate piano: stretched partials `n·f0·√(1 + B n²)`, slightly detuned unison strings,
+  faster decay on upper partials, short hammer transient.
 
-**Chiptune** (the NES's own rules)
+**Chiptune (NES-inspired)**
 
-- Pulse waves with duty 12.5, 25 and 50 percent; a triangle of 32 four-bit steps with no volume
-  control; noise from a 15-bit shift register, `fb = bit0 ^ (mode ? bit6 : bit1)` (the short
-  mode is a metallic tone).
-- Arpeggios cycle two to four pitches at the 60 Hz frame clock; a one-frame octave blip gives
-  the triangle bass an attack.
+- Pulse waves (12.5%, 25%, 50% duty); 4-bit 32-step triangle (fixed amplitude); 15-bit LFSR noise
+  `fb = bit0 ^ (mode ? bit6 : bit1)`.
+- Fast 60 Hz arpeggios cycling 2–4 chord tones; 1-frame octave blip for triangle bass attack.
 
 ## Effects
 
-The mix's filters, on a part where it's played (`filters` on `Sound.play`) or on a bus every part
-goes through, `Mix.group("Score", { role: "music", filters })` and `through: Score` on each part:
+Apply via `filters` on `Sound.play` or on a shared bus (`Mix.group("Score", { role: "music", filters })`
+with `through: Score`):
 
-- **Reverb**: `Mix.reverb({ tail, wet })`, a small room at `tail: "0.8 seconds"`, a hall at 2 to 3.
-- **Delay**: `Mix.echo({ delay, decay, spread })`, its `delay` in beats at the tempo it's played
-  in, `yield* Tempo.beats(0.75)` for a dotted eighth, so it follows a change of tempo.
-- **Saturation**: `Mix.drive`. **Bitcrush**: `Mix.crush`. **Chorus**, **phaser**, **tremolo**,
-  **width**: `Mix.chorus`, `Mix.phaser`, `Mix.tremolo`, `Mix.width`.
-- **Compression and limiting**: `Mix.compress`, `Mix.limit`.
-- **Sidechain pump**: no filter does it. Write it into the parts it ducks, their gain over each
-  beat `1 - depth·(1 - φ)^k` (derived), φ the phase in the beat, with the release about a quarter
-  note for the classic pump, 20 to 75 ms for a subtle one.
-- **Tape stop**: no filter does it either (`Mix.pitch` keeps a sound's length). Compute it into the
-  sound, `rate = (1 - t/T)^c`, reading the buffer at the falling rate (derived).
+- **Reverb**: `Mix.reverb({ tail, wet })` (small room ~0.8 s, hall 2–3 s).
+- **Delay**: `Mix.echo({ delay, decay, spread })` — pass `yield* Tempo.beats(0.75)` for a
+  tempo-locked dotted eighth.
+- **Color & width**: `Mix.drive`, `Mix.crush`, `Mix.chorus`, `Mix.phaser`, `Mix.tremolo`,
+  `Mix.width`, `Mix.compress`, `Mix.limit`.
+- **Sidechain pump** (synthesized): shape part gain per beat via `1 - depth·(1 - φ)^k` (derived),
+  `φ` = beat phase.
+- **Tape stop** (precomputed): resample buffer at falling rate `(1 - t/T)^c` (derived).
 
 ## Mixing without ears
 
-- Each part around −18 dBFS RMS with peaks near −6, the sum a decibel or two under full scale;
-  corte's mix ends in a limiter anyway.
-- Where each part lives: kick punch 60 to 80 Hz and click 1 to 5 kHz; bass 40 to 250 Hz, mud
-  300 to 500; snare body 150 to 250 Hz and crack 2 to 3.5 kHz; hats 3 to 7 kHz; a voice is
-  nasal at 0.5 to 1.2 kHz and harsh at 5 to 8. Under a voice, choose sparse music with less
-  midrange.
-- The lower the pitch, the closer to the center: kick, bass, snare and lead centered, hats a
-  little off, pads and strings wide. Keep everything under 120 Hz mono.
-- Music at least 10 LU under the voice (practitioners go 18 to 24 dB), ambience 15 under.
-- Check the levels: `corte listen` says how far each line stands over the music under it, and,
-  with `Mix.listen("music")` (or one listen per part) in the film, each one's quiet and loud.
-- Check the shape: render the film with the voices at gain 0 and read `corte rhythm`'s loudness
-  row, second by second: breakdowns must measure clearly below drops, and the sections must
-  follow the energy curve you planned.
+- Target parts around −18 dBFS RMS with peaks near −6 dBFS so the sum stays 1–2 dB under full scale
+  before corte's limiter.
+- Frequency separation heuristics: kick punch 60–80 Hz / click 1–5 kHz; bass 40–250 Hz (watch mud
+  300–500 Hz); snare body 150–250 Hz / crack 2–3.5 kHz; hats 3–7 kHz; voice presence 1–5 kHz
+  (leave midrange sparse under narration).
+- Keep low frequencies (<120 Hz: kick, bass) centered/mono; pan hats slightly and keep pads wider.
+- Under clear narration, keep music ≥ 10 LU below speech (`corte listen` reports per-line margins).
+- Verify dynamic shape against your plan: render score-only (`--output out/score.wav` or voice gain
+  0) and inspect `corte rhythm`'s loudness curve — check that breakdowns/drops appear *if you
+  planned them*, or that steady ambient beds stay steady without unexpected spikes.
 
 ## Harmony and melody shortcuts
 
-- I–V–vi–IV is pop's most common progression, which is a reason to think twice before using it.
-- Film colors: I→iv bittersweet longing, i→IV hope, I→II wonder, i→V(maj7) sweet but sinister,
-  I→♭VI heroism with menace. Sad: i–VI–III–VII gentle, i–VI–VII–v devastating. The Andalusian
-  cadence, i–♭VII–♭VI–V, loops over a falling bass.
-- Modes: Lydian dreamy and bright, Dorian minor with hope, Phrygian dark.
-- Voice leading (derived algorithm): for each chord, try its inversions within a register window,
-  keep the one that moves the voices the fewest semitones from the last chord, and hold common
-  tones.
-- Developing a motif: sequence it, invert it, play it backward, stretch or compress its rhythm,
-  truncate it, widen its intervals, embellish it. Chord tones on strong beats, scale steps between,
-  phrases ending on the first or fifth degree.
-- Swing delays every second sixteenth (54 to 66 percent; 66 is nearly a triplet). Humanize with
-  shaped velocity, not randomness: the downbeat strongest, then beat 3, then 2 and 4.
+Emotional associations in Western harmony are culturally learned craft shortcuts, not deterministic
+laws — treat them as quick palettes to audition:
+
+- Common pop loops (e.g., I–V–vi–IV) feel immediately familiar; avoid them if you want something
+  less predictable.
+- Common film-score shifts: I→iv (bittersweet), i→IV (Dorian lift), I→II (wonder), i→V(maj7)
+  (unsettling), I→♭VI (bold/ominous), i–♭VII–♭VI–V (Andalusian descent).
+- Modes: Lydian (bright/suspended), Dorian (minor with warmth), Phrygian (tense/dark).
+- Smooth voice leading (derived): pick each chord's inversion in a register window minimizing total
+  semitone movement while holding common tones.
+- Motif development: sequence, invert, retrograde, rhythmic augmentation/diminution, truncation,
+  interval expansion.
+- Swing delays every second sixteenth (54–66%); shape velocity musically (stronger downbeats) rather
+  than uniform velocity or pure random jitter.
