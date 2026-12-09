@@ -1,6 +1,6 @@
 ---
 name: corte
-description: Writes, checks and renders videos in TypeScript with corte (Effect UI views drawn frame by frame, a timeline in film time, FFmpeg encoding). Use whenever the user wants a video, animation, motion graphic, explainer, launch or product video, ad, social clip, title card, music video, data story or any rendered MP4 made with corte, or asks to change, fix, check, speed up or render a corte film (Video.view, Film.composition, corte preview, corte render), even if they don't name corte. Covers starting a project from the film template, the API, reference analysis, adaptive design, motion, sound, voices, music, captions and 3D, and verifying the result with frames, contact sheets, motion paths, snapshots, loudness and rhythm (corte rhythm). To develop an idea into a film first (competing pilots screened side by side, story reels, critique, the person's taste), pair it with the corte-director skill.
+description: Writes, checks and renders videos in TypeScript with corte (Effect UI views drawn frame by frame, a timeline in film time, FFmpeg encoding). Use whenever the user wants a video, animation, motion graphic, explainer, launch or product video, ad, social clip, title card, music video, data story or any rendered MP4 made with corte, or asks to change, fix, check, speed up or render a corte film (Video.view, Film.composition, corte preview, corte render), even if they don't name corte. Covers starting a project, the API, reference analysis, anti-slop craft, sound, voices, music, captions and 3D, and verifying renders with frames, contact sheets, loudness and rhythm. For multi-director exploration or films over ~45 s, pair with the corte-director skill.
 license: MIT
 compatibility: Requires Bun, FFmpeg and the corte package. 3D (Space) draws on macOS, Linux (Vulkan) and Windows. Spoken lines need `corte install speech`.
 metadata:
@@ -10,150 +10,131 @@ metadata:
 # Making videos with corte
 
 corte renders video from TypeScript (`Film.composition`): size, frame rate, declared `assets`, and a
-**timeline** (an Effect in film time where `yield*` sequences events and `Effect.sleep` pauses).
-Shots are Effect UI views (`Film.shot(View, program)`); `corte` previews, renders, and gives you
-inspectable evidence (frames, contact sheets, motion paths, timelines, loudness, rhythm).
+**timeline** (an Effect in film time where `yield*` sequences shots/sounds and `Effect.sleep`
+pauses). Shots are Effect UI views (`Film.shot(View, program)`).
 
 Run commands with `bunx corte <command>` (or `bun run corte <command>` inside the corte repo).
-Load `references/corte-api.md` while writing code, and load **only** the 1–2 additional references
-relevant to the current task — skip craft references for localized fixes.
+Read `references/corte-api.md` while writing code. **Do not load all craft references up front** —
+only open a reference below when you need a concrete recipe, platform spec, or reference-analysis
+workflow.
 
 ## Decision precedence
 
-When rules or preferences pull in different directions, resolve them in order:
+1. **Technical & safety (mandatory)**: pure deterministic frames, declared valid assets, truthful
+   facts about real subjects, ≤ 3 high-contrast full-frame flashes/s (WCAG 2.3.1), readable
+   contrast on informational text/captions (≥ 4.5:1 normal, ≥ 3:1 large, WCAG 1.4.3), platform
+   codecs/safe areas/loudness when delivering to a platform.
+2. **Brief & references**: user direction and supplied references always override stylistic defaults
+   (including minimalism, silence, small subjects, slow holds, off-beat cuts, or dense copy).
+3. **Perceptual basics**: legibility at viewing size, clear visual hierarchy, A/V sync (avoid early
+   impact transients), clear speech over music when narration must be understood.
+4. **Adaptable craft**: derive look, pacing, motion, and sound from the subject and genre — never
+   apply one house style to every film.
 
-1. **Technical correctness, safety, and delivery constraints (mandatory)**: pure deterministic
-   frames, declared valid assets, truthful facts about real subjects, photosensitive flash safety
-   (≤ 3 high-contrast full-frame flashes/s), readable contrast for informational text and captions
-   (≥ 4.5:1 normal, ≥ 3:1 large), platform codecs/loudness/safe areas when a destination requires
-   them.
-2. **Brief, audience intent, and supplied references**: user direction — including minimalism,
-   silence, wide framing, small subjects, off-beat cuts, dense copy, or a reference's aesthetic —
-   always overrides stylistic defaults.
-3. **Perceptual principles**: legibility at actual viewing size, visual hierarchy, attentional
-   continuity (or deliberate rupture), A/V sync tolerances, and speech-over-bed intelligibility.
-4. **Craft conventions**: timing, framing, editing, sound, and score patterns in the references are
-   adaptable starting points when the brief is open — never universal laws.
+## Plan fast, avoid slop
 
-## Plan before writing code
+1. Confirm essentials from the brief (purpose, audience, format, length, tone, supplied assets or
+   references). **Never invent facts** about a real product or person.
+2. If the user supplied a reference video or stills, run the lean check in
+   `references/reference-analysis.md` first.
+3. Unspecified fallbacks only: 1920×1080 @ 30 fps (1080×1920 for vertical short-form), user's
+   language, narration only if wanted. Set audio/voice timing before picture when cut to sound.
+4. For long narrative films (> ~45 s) or competing creative pilots, pair with **corte-director**
+   when installed.
 
-1. **Brief**: confirm purpose, audience, tone, format/platform, length, and existing assets or
-   references. Ask for missing essentials once in the user's language. **Never invent facts** about
-   a real product or person.
-2. **Supplied reference**: if the user gave a video, stills, or brand system, inspect it first
-   (`references/reference-analysis.md`) before choosing palette, motion, or cuts.
-3. **Derive choices from subject, genre, and audience**:
-   - Unspecified fallbacks only: 1920×1080 at 30 fps (1080×1920 for vertical short-form); user's
-     language; narration only when the piece wants a voice.
-   - Cut to music or voice? Establish the tempo map or voice lines first (`references/project.md`).
-   - For long narrative films (> ~45 s) or open multi-direction exploration, pair with
-     **corte-director** when installed.
+### Anti-slop smell check (question, don't ban)
 
-### Defaults that make a film look generated (question, don't ban)
+None of these are forbidden when the brief calls for them — treat them as red flags only when they
+appear **by default without a reason**:
 
-None of these are forbidden — each can be the right choice when motivated by the brief. Treat them
-as a smell check only when they appear without a reason: unmotivated fade from black or blank frame
-0; every element entering with the same fade-and-slide-up; whole-frame pulsing/flashing on every
-beat; crossfades on every cut; generic fallback styling (unexamined default Inter, dark screen with
-centered white copy, purple gradients, identical card grids, decorative glow/grain/vignette);
-filler copy ("Introducing", "Unleash", "Seamless") or narration that merely reads the on-screen
-text aloud; making the film about corte itself.
-
-### The film is its files
+- Opening on an unmotivated fade from black, a generic logo sting, or an accidental blank frame 0.
+- Every element entering with the same fade-and-slide-up cascade, or everything moving at once.
+- Whole-frame pulsing, shaking, or flashing on every beat; crossfades on every cut.
+- Generic fallback styling unrelated to the subject (unexamined default Inter, centered white text
+  on flat dark screen, purple gradients, identical rounded card grids, decorative grain/glow/vignette).
+- Marketing filler ("Introducing", "Unleash", "Seamless") or narration that merely reads the
+  on-screen words aloud (unless redundancy or irony is intentional).
+- Unmotivated drift on settled titles (distinct from intentional boil, camera drift, or beat pulse).
+- Making the film about corte itself unless asked.
 
 Keep timing, marks, voices, captions, music, and mix in TypeScript + `assets/` so revisions re-time
-downstream automatically. Do not cut, join, retime, or grade the MP4 in FFmpeg beyond delivery
-steps (loudness, platform bitrate cap).
+downstream automatically; do not cut/retime/grade the rendered MP4 in FFmpeg beyond delivery steps.
 
-## Start a project
+## Fast, proportional verification loop
 
-1. `bunx --package corte-video corte doctor --json` — check Skia, FFmpeg, GPU (3D/shaders), voices,
-   generators, Blender, `uv`.
-2. `bunx --package corte-video corte new my-film --json` (starter) or `--template film` (multi-shot
-   scaffold with tempo map, narrator, score, captions). A short single-shot film can live in
-   `Film.ts` alone.
-3. Render an early contact sheet: `bunx corte strip Film.ts --samples 8 --output out/first.png` and
-   read the PNG.
+Always read any PNG you generate. Keep checks proportional — do **not** run every diagnostic command
+on every short clip or minor edit (`references/review.md`):
 
-## Proportional verification
+- **Localized edit** (copy, color, single tweak): `bunx tsc` → `bunx corte check Film.ts` →
+  `corte frame`/`strip` on the touched frames (or `corte snapshot check`) → render.
+- **Standard short film / new shot**: `bunx tsc` → `bunx corte check Film.ts` → `corte strip` on
+  key moments/cuts (read the PNG) → `corte render Film.ts --output out/film.mp4` → `ffprobe` sanity
+  check.
+- **Add targeted diagnostics only when relevant**:
+  - `corte timeline Film.ts` — multi-shot timing, voices, or beat grids.
+  - `corte listen Film.ts [--loudness -14]` — films with speech or full music mixes.
+  - `corte motion` / `corte frame --focus` — complex trajectories, character joints, or alignment bugs.
+  - `corte rhythm Film.ts out/film.mp4` — longer/multi-shot or music-cut deliverables (treat flags
+    like `static` or `silence` as diagnostic questions against the brief, never automatic defects).
 
-Match checks to edit scope (`references/review.md`). Always read any PNG you generate.
+Start `bunx corte preview Film.ts` in the background only when the user wants live playback.
 
-- **Localized edit** (copy fix, color tweak, single-element offset): `bunx tsc` → `bunx corte check`
-  → `corte frame` or `corte strip` on the touched frames (or `corte snapshot check`). Skip
-  full-film `rhythm`, `timeline`, and creative audits.
-- **New shot or timing/motion edit**: add `corte timeline`, `corte motion` on moving views, and
-  `corte strip` across adjacent cuts. Build the riskiest shot first as a proof.
-- **Full delivery**: add `corte listen` (when audio exists), `corte rhythm Film.ts out/film.mp4`
-  (diagnose flags against the brief; never auto-"fix" intentional stillness or silence), `ffprobe`
-  + `ffmpeg -v error -i out/film.mp4 -f null -`, plus required captions/variants/`assets/CREDITS.md`.
+## Project setup & CLI
 
-Start `bunx corte preview Film.ts` in the background when the user wants live playback, and
-preserve any manual edits they make.
-
-### Commands
+- `bunx --package corte-video corte doctor --json` — inspect available renderer, GPU, voices, tools.
+- `bunx --package corte-video corte new <dir> [--template film] --json` — starter (single file) or
+  multi-shot template. Small single-shot films can live in `Film.ts` alone.
 
 | Command | Purpose |
 |---|---|
-| `new <dir> [--template film]` | Initialize a starter or multi-shot film project |
-| `doctor` | Report installed rendering, voice, hearing, reading, and generation capabilities |
-| `timeline` | List shots, transitions, sounds, lines, silences, and timeline warnings |
-| `check [--safe-area]` | Catch undeclared assets, build failures, overflows, missing glyphs, safe areas |
+| `timeline` | Shot/sound/line ranges, silences, timeline warnings |
+| `check [--safe-area]` | Undeclared assets, build errors, overflows, missing glyphs, safe areas |
 | `strip --frames … \| --samples n` | Labeled contact sheet (up to 24 frames) |
-| `frame --at … [--focus View] [--measure]` | Single frame, zoomed crop for fine alignment, or perf measurement |
-| `motion --view Name [--output paths.png]` | Inspect view trajectories, speeds, and unexpected coordinate jumps |
-| `inspect --at … --json` | Layout boxes, drawn font sizes, and off-frame geometry |
+| `frame --at … [--focus View] [--measure]` | Single frame, zoomed crop, or build/raster profiling |
+| `motion --view Name [--output paths.png]` | Trajectories, speeds, unexpected jumps |
+| `inspect --at … --json` | Layout boxes, drawn font sizes, off-frame geometry |
 | `snapshot save \| check \| forget` | Pixel-diff approved frames across revisions |
-| `listen [--loudness -14]` | Loudness, true peak, speech-over-bed margins, Whisper transcription |
-| `rhythm Film.ts film.mp4` | Diagnostic motion, beat/onset sync, loudness, and intensity profile |
+| `listen [--loudness -14]` | Integrated loudness, true peak, speech-over-bed margins, Whisper check |
+| `rhythm Film.ts film.mp4` | Motion, beat/onset sync, loudness, intensity profile (diagnostic) |
 | `find --text … \| --changes` | Locate text or pixel changes in footage or rendered frames |
-| `preview` | Live browser preview reloading on save |
-| `render --output film.mp4 [--scene] [--range] [--loudness -14] [--processes n] [--incremental]` | Encode MP4/MOV/WebM/GIF or `.wav` audio only |
+| `render --output film.mp4 [--scene] [--range] [--loudness -14] [--processes n] [--incremental]` | Encode MP4/MOV/WebM/GIF or `.wav` |
 | `captions --output film.srt` | Export SRT/VTT subtitles |
-| `install speech \| hearing \| reading \| skill` | Install voices, Whisper, OCR, or skills |
+| `install speech \| hearing \| reading \| skill` | Install local voices, Whisper, OCR, or skills |
 | `generate image "<prompt>" \| images <plan>` | Generate images (`references/tools.md`) |
 
-All commands accept `--json` (`{ ok: true, ... }` or `{ ok: false, code, next | ask }`). Positions
-accept frames or timestamps (`45`, `1.6s`, `00:00:01:18`); `--scene` scopes to a shot.
+All commands accept `--json` (`{ ok: true, ... }` or `{ ok: false, code, next | ask }`).
 
 ## Technical invariants & gotchas
 
-- **Pure, deterministic frames**: frames render in parallel in any order. Use `Animation.random(seed, ...keys)`
-  and `Animation.noise(t, seed)` — never wall-clock time, `Math.random()`, or mutable state.
-- **Mark-driven timing**: return moments (`Film.now`, line starts/ends) from shot programs and
-  animate from `Video.since(now, mark)` or `Moment.progress(now.at, { from, to })`.
+- **Pure, deterministic frames**: frames render in parallel in any order. Use `Animation.random` /
+  `Animation.noise` — never wall clock, `Math.random()`, or mutable state.
+- **Mark-driven timing**: return moments (`Film.now`, line `start`/`end`) from shot programs and
+  animate via `Video.since(now, mark)` or `Moment.progress(now.at, { from, to })`.
 - **Colors**: any opaque CSS Color 4 (`#RRGGBB`, `#RGB`, `oklch(...)`, `rgb(...)`, named colors);
-  use `opacity` for transparency.
+  transparency is always `opacity`.
 - **Fonts**: declare each weight in `assets.fonts` (`GoogleFonts.<Family>({ weight })` or static
   TTF/OTF/WOFF/WOFF2 via `Assets.font`; variable fonts mis-measure). No system fonts; fallback is
   Inter. Text `y` is baseline.
-- **Media & 3D**: OBJ/glTF/GLB (Draco/meshopt ok; PNG/JPEG/WebP textures; no KTX2 or morph
-  targets); sounds via `Assets.sound` (anything FFmpeg decodes); Space (3D) uses native GPU/Vulkan.
-- **Audio & transitions**: sounds continue across shot cuts (use for J/L cuts and tails).
-  `enter: { kind, over }` centers on the cut so total length and beat grids stay intact.
-- **Identity & bounds**: create each view, sound, and voice once at module scope; keep shot prop
-  schemas compact; export `Composition.entry(film)`; check shot end frames so animations don't
-  clip unintentionally.
+- **Media & 3D**: OBJ/glTF/GLB (Draco/meshopt ok; PNG/JPEG/WebP textures; no KTX2/morph targets);
+  sounds via `Assets.sound`; Space (3D) uses native GPU/Vulkan.
+- **Audio & transitions**: sounds continue across shot cuts (use for J/L cuts and tails);
+  `enter: { kind, over }` centers on the cut so total length and beat grids stay unchanged.
+- **Identity & entry**: construct views, sounds, and voices once at module scope; keep shot prop
+  schemas compact; export `Composition.entry(film)`.
 - **Formats & loudness**: MP4 has no alpha (use MOV/WebM); GIF has no audio. Pass `--loudness -14`
-  (web) or `-23` (broadcast) on `render` and `listen` unless the film is intentionally silent or
-  whisper-quiet.
+  (web) or `-23` (broadcast) on `render`/`listen` unless intentionally silent or whisper-quiet.
 
-## When something fails
+## References (open only when needed)
 
-Run `bunx tsc` and read `reason`, `code`, and `next` under `--json`. Diagnostics live in
-`references/corte-api.md` (*Errors you will meet*).
-
-## References (load only what the task needs)
-
-| Read | When |
+| File | Open when you need |
 |---|---|
-| `references/corte-api.md` | Writing code: views, timeline, geometry/style, sound/voices, marks, 3D, CLI flags, errors |
-| `references/reference-analysis.md` | A reference clip, stills, or brand system was supplied |
-| `references/design.md` | Open design choices: palette, type, framing scale, safe areas, formats, textures |
-| `references/motion.md` | Motion physics, curves, springs, timing regimes, continuity, cuts, transitions |
-| `references/sound.md` | Sound spotting, voices/casting, foley, silence, mix margins, audio-reactive views |
-| `references/score.md` | Composing a synthesized score: forms, motifs, tempo maps, DSP recipes |
-| `references/project.md` | Multi-shot structure, beat grids vs. voice-led timing, incremental renders, credits |
-| `references/tools.md` | Blender, image gen, stock/open assets, transcription, static fonts, FFmpeg |
-| `references/review.md` | Proportional review tiers, perception limits, diagnosing `corte rhythm`, profiling |
+| `references/corte-api.md` | Corte API, views, timeline, sound/voices, 3D, CLI flags, error diagnostics |
+| `references/reference-analysis.md` | Lean workflow for matching/adapting a supplied reference clip or stills |
+| `references/design.md` | Platform safe areas, format specs, WCAG contrast/flash rules, token patterns |
+| `references/motion.md` | Corte spring/easing/stagger/transform code patterns and timing regimes |
+| `references/sound.md` | Voice casting table, loudness specs, A/V sync, `Sound.synth`, `Mix.listen` |
+| `references/score.md` | Synthesized score DSP recipes (oscillators, filters, drums, bass, plucks, chiptune) |
+| `references/project.md` | Multi-shot file layout, beat grids vs. voice-led timing, incremental renders, credits |
+| `references/tools.md` | Blender, image generation, stock assets, transcription, static fonts, FFmpeg |
+| `references/review.md` | Proportional tiers, perception limits, diagnosing `corte rhythm`, render profiling |
 | `templates/film/` | Multi-shot scaffold created by `corte new --template film` |
