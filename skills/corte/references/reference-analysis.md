@@ -34,7 +34,7 @@ Note only what actually defines the piece (a concise 6–8 bullet mental checkli
 
 - **Edit & transitions**: shot count, shot lengths, and whether transitions are hard cuts or visual
   transitions. **Map observed cuts and transitions back to corte's multi-shot timeline**
-  (`Film.shot(..., { enter: { kind: "slice" | "fade" | "slide" | "wipe" | "zoom" | "iris", over } })`)
+  (`Film.shot(..., { transition: Transition.slice(over) | Transition.fade(over) | Transition.slide(over) | Transition.wipe(over) | Transition.zoom(over) | Transition.iris(over) })`)
   rather than simulating a scene cut inside a single shot.
 - **Framing & grid**: aspect ratio, negative space, subject scale, symmetry vs. asymmetry, rules or
   margin structure.

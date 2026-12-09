@@ -5,7 +5,7 @@ option and field, read the types, `node_modules/corte-video/<Module>.d.ts` (thei
 the reference, with examples), or let the type checker say (`bunx tsc` with the template's
 `tsconfig.json`). For a command's flags and what its JSON holds, `bunx corte <command> --help`.
 Import every module from `"corte-video"`:
-`import { Animation, Assets, Captions, Composition, Cut, ElevenLabs, Film, Foley, Footage, Futz, GoogleFonts, Mix, Moment, Movie, Pixels, Replay, Scene, Sound, Space, Speech, Tempo, Video, VideoUI } from "corte-video"`.
+`import { Animation, Assets, Captions, Composition, Cut, ElevenLabs, Film, Foley, Footage, Futz, GoogleFonts, Mix, Moment, Movie, Pixels, Replay, Scene, Sound, Space, Speech, Tempo, Transition, Video, VideoUI } from "corte-video"`.
 
 ## Contents
 
@@ -76,7 +76,7 @@ export const Title = Video.view({
 ## A film from its timeline
 
 ```ts
-import { Captions, Composition, Film, Foley, GoogleFonts, Moment, Sound, Speech, Tempo, Video } from "corte-video"
+import { Captions, Composition, Film, Foley, GoogleFonts, Moment, Sound, Speech, Tempo, Transition, Video } from "corte-video"
 import { Effect, Schema } from "effect"
 
 class Narrator extends Speech.Voice<Narrator>()("film/Narrator", { speaker: "NARRATOR" }) {}
@@ -100,7 +100,7 @@ const timeline = () =>
         return { punch }                                         // Hook's props
       }),
     )
-    yield* Film.shot(Reveal, { length: "2 seconds", enter: { kind: "iris", over: "0.5 seconds" } })
+    yield* Film.shot(Reveal, { length: "2 seconds", transition: Transition.iris("0.5 seconds") })
   })
 
 export default Film.composition({
@@ -177,8 +177,14 @@ export default Film.composition({
   screen, two shots at once or a shot of no time fails with a `LayoutError` that says which.
 - **A shot's name is its view's name**, or its `key` for two shots of one view
   (`{ key: "card-2" }`); `--scene` takes them.
-- **`enter: { kind, over }` blends a shot over the one before**, half on each side of the cut.
-  Kinds: `fade`, `wipe`, `slide`, `iris`, `slice`, `zoom`. Without it the shot cuts in, as most
+- **`transition` blends a shot over the one before**, half on each side of the cut. Built-in
+  catalog: `Transition.fade(over)`, `Transition.wipe(over, { from? })`,
+  `Transition.slide(over, { from? })`, `Transition.iris(over, { at? })`,
+  `Transition.slice(over, { angle? })`, `Transition.zoom(over, { scale? })`; pipe any through
+  `Transition.easing("easeOut")` to override its easing. For custom graphic, filtered, split or
+  WGSL shader transitions, define
+  `Transition.make(name, { props?, reads?, easing?, view: (h, { outgoing, incoming, progress }, props) => ... })`
+  and pass `transition: MyTransition(over, props)`. Without `transition`, the shot cuts in, as most
   should.
 - **Parts of the timeline run side by side** as Effects do: `Effect.forkScoped` in a shot runs
   beside its program and stops at its cut;

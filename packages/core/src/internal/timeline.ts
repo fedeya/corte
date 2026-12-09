@@ -12,7 +12,7 @@ import * as Moment from "../moment.ts"
 import type * as Assets from "../render/assets.ts"
 import type * as Sound from "../sound.ts"
 import type * as Speech from "../speech/speech.ts"
-import type { Drawer } from "./film-render.ts"
+import type { Drawer, TransitionDrawer } from "./film-render.ts"
 import { Hz } from "./listening.ts"
 import {
   type Fade as FadeInput,
@@ -61,14 +61,17 @@ const NonNegative = Schema.Finite.check(Schema.isGreaterThanOrEqualTo(0))
 export { Kept as Filter, type Filter as WrittenFilter } from "./mix-filter.ts"
 
 /**
- * How a shot enters over the end of the one before it, centred on the cut, as in OpenTimelineIO:
- * neither shot gets shorter, and the film keeps its length.
+ * How a shot transitions in over the end of the one before it, centred on the cut, as in
+ * OpenTimelineIO: neither shot gets shorter, and the film keeps its length. Recorded as data:
+ * its transition's name, its encoded props, how long it lasts and how its progress is eased.
  *
  * @category models
  */
 export const Transition = Schema.Struct({
-  kind: Schema.Literals(["fade", "wipe", "slide", "iris", "slice", "zoom"]),
+  name: Schema.NonEmptyString,
+  props: Schema.Unknown,
   over: Schema.Duration,
+  easing: Schema.optionalKey(Animation.EasingNames),
 })
 export type Transition = typeof Transition.Type
 
@@ -92,7 +95,7 @@ export const PropsShot = Schema.TaggedStruct("Props", {
   view: Schema.String,
   ...Span,
   props: Schema.Unknown,
-  enter: Schema.optionalKey(Transition),
+  transition: Schema.optionalKey(Transition),
   length: Schema.optionalKey(ShotLength),
 })
 
@@ -103,7 +106,7 @@ export const SharesShot = Schema.TaggedStruct("Shares", {
   ...Span,
   shares: Schema.String,
   value: Schema.Unknown,
-  enter: Schema.optionalKey(Transition),
+  transition: Schema.optionalKey(Transition),
   length: Schema.optionalKey(ShotLength),
 })
 
@@ -506,7 +509,7 @@ export interface OpenShot {
   outcome: "running" | "returned" | "failed" | "interrupted"
   /** What its program was refused, when that's how it failed. */
   refused?: InvalidValueError
-  readonly enter?: Transition
+  readonly transition?: Transition
   readonly length?: ShotLength
 }
 
@@ -528,12 +531,12 @@ export interface Request {
 }
 
 /** What has a name in a layout: the renderer and the mix find each by it, so one name is one thing. */
-export type Named = "view" | "key" | "sound" | "voice" | "group" | "footage" | "nest"
+export type Named = "view" | "key" | "sound" | "voice" | "group" | "footage" | "nest" | "transition"
 
 /**
  * A nest laid out: its name, the size its shots are drawn at, its own timing from its own zero, the
- * nests it places among them, and what draws its shots and overlays. A placement of it draws and
- * plays it through a clip.
+ * nests it places among them, and what draws its shots, overlays and transitions. A placement of it
+ * draws and plays it through a clip.
  */
 export interface NestLayout {
   readonly name: string
@@ -543,6 +546,7 @@ export interface NestLayout {
   readonly timing: Timing
   readonly drawers: ReadonlyMap<string, Drawer>
   readonly overlayDrawers: ReadonlyMap<string, Drawer>
+  readonly transitionDrawers: ReadonlyMap<string, TransitionDrawer>
 }
 
 /**
@@ -615,6 +619,7 @@ export const hzOf = (what: InvalidValueError["what"], hz: unknown): Effect.Effec
  */
 export interface FilmRecords {
   readonly views: Map<string, Component.Any>
+  readonly transitions: Map<string, unknown>
   readonly keys: Map<string, Component.SharedKey.Any>
   readonly soundsByName: Map<string, Sound.Sound>
   /** The videos whose sound a clip plays, by name: their sound is decoded once the film is laid out. */
@@ -663,6 +668,8 @@ export interface Recorder {
   readonly drawers: Map<string, Drawer>
   /** What draws each overlay, by its key. */
   readonly overlayDrawers: Map<string, Drawer>
+  /** What draws each transition, by its name. */
+  readonly transitionDrawers: Map<string, TransitionDrawer>
   /** Two different things given one name: the first, which fails the layout. */
   clash: { readonly kind: Named; readonly name: string } | undefined
   /** A value a film can't have, found across the film: the first, which fails the layout. */
@@ -712,6 +719,7 @@ const makeCut = (
   strips: new Map(),
   drawers: new Map(),
   overlayDrawers: new Map(),
+  transitionDrawers: new Map(),
   clash: undefined,
   invalid: undefined,
   refused: [],
@@ -727,6 +735,7 @@ export const makeRecorder = (scope: Scope.Scope, takes: ReadonlyMap<string, Take
   makeCut(
     {
       views: new Map(),
+      transitions: new Map(),
       keys: new Map(),
       soundsByName: new Map(),
       footage: new Map(),
@@ -799,6 +808,8 @@ const remember = <A>(recorder: Recorder, kind: Named, names: Map<string, A>, nam
 
 export const registerView = (recorder: Recorder, name: string, view: Component.Any) =>
   remember(recorder, "view", recorder.film.views, name, view)
+export const registerTransition = (recorder: Recorder, name: string, transition: unknown) =>
+  remember(recorder, "transition", recorder.film.transitions, name, transition)
 export const registerKey = (recorder: Recorder, key: Component.SharedKey.Any) =>
   remember(recorder, "key", recorder.film.keys, key.name, key)
 // A sound's name is one sound's: a video whose sound a clip plays has its name among them.

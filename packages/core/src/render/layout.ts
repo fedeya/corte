@@ -1760,7 +1760,7 @@ const layFrame = (frame: Scene.Frame, fonts: Metrics.Fonts, sizes: Sizes): Laid 
   }
 
   const root = frame.root
-  const rootWhere: Where = { at: DrawnBy.of(root).at(-1)?.view ?? "frame", node: "r" }
+  const rootWhere: Where = { at: DrawnBy.of(root).at(-1)?.view ?? DrawnBy.ownerOf(root) ?? "frame", node: "r" }
   // A root pinned or aligned is placed in the frame as in a group the frame's size; one that
   // isn't fills it.
   const placedRoot = root.at !== undefined || root.align !== undefined || root.anchor !== undefined

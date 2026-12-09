@@ -295,7 +295,7 @@ export const timeline = Command.make(
             ("length" in scene && scene.length !== undefined ? ` · ${describeLength(scene.length)}` : "") +
             (scene.transition === undefined
               ? ""
-              : ` · ${scene.transition.kind} over [${scene.transition.startFrame}, ${scene.transition.startFrame + scene.transition.durationInFrames})`),
+              : ` · ${scene.transition.name} over [${scene.transition.startFrame}, ${scene.transition.startFrame + scene.transition.durationInFrames})`),
         ),
         ...(overlays.length > 0 ? ["\nOverlays"] : []),
         ...overlays.map(

@@ -1,4 +1,4 @@
-import { Captions, Composition, Film, Tempo } from "corte-video"
+import { Captions, Composition, Film, Tempo, Transition } from "corte-video"
 import { Effect } from "effect"
 import { color, font } from "./look.ts"
 import { section } from "./score.ts"
@@ -49,7 +49,7 @@ const timeline = () =>
     // Only the picture and the music: it calls back to the hook without a line or a sound cue.
     yield* Film.shot(Landing, scored("Landing", Effect.void), {
       ...(yield* forBars("Landing")),
-      enter: { kind: "slide", over: "0.4 seconds" },
+      transition: Transition.slide("0.4 seconds"),
     })
   })
 

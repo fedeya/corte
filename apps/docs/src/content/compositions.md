@@ -171,11 +171,11 @@ Two shots of the same view need different `key`s. The key also names the shot in
 
 ### Transitions
 
-A shot enters with `enter: { kind, over }`. The transition is centered on the cut, so neither shot gets shorter.
+A shot transitions in over the end of the previous one with `transition: Transition.fade(...)`, `Transition.wipe(...)`, `Transition.slide(...)`, `Transition.iris(...)`, `Transition.slice(...)`, `Transition.zoom(...)`, or a custom transition made with `Transition.make`. The transition is centered on the cut, so neither shot gets shorter.
 
 ```ts
 import { Effect } from "effect"
-import { Film, Video } from "corte-video"
+import { Film, Transition, Video } from "corte-video"
 
 const Day = Video.view({
   name: "Day",
@@ -188,18 +188,68 @@ const Night = Video.view({
 
 export const timeline = Effect.gen(function* () {
   yield* Film.shot(Day, Effect.sleep("2 seconds"))
-  yield* Film.shot(Night, Effect.sleep("2 seconds"), { enter: { kind: "iris", over: "0.6 seconds" } })
+  yield* Film.shot(Night, Effect.sleep("2 seconds"), {
+    transition: Transition.iris("0.6 seconds", { at: { x: "30%", y: "60%" } }),
+  })
 })
 ```
 
-| Kind | What it does |
-|---|---|
-| `fade` | The incoming shot fades in over the outgoing one. |
-| `wipe` | The incoming shot is revealed from left to right. |
-| `slide` | Both shots slide left together. |
-| `iris` | The incoming shot opens from the middle, through a growing circle. |
-| `slice` | The outgoing shot is cut along the diagonal, and its halves part. |
-| `zoom` | The incoming shot fades in as it settles from a slight zoom. |
+| Transition | What it does | Props |
+|---|---|---|
+| `Transition.fade(over)` | The incoming shot fades in over the outgoing one. | — |
+| `Transition.wipe(over, props?)` | The incoming shot is revealed from an edge. | `from` (`"left"`, `"right"`, `"top"`, `"bottom"`) |
+| `Transition.slide(over, props?)` | Both shots slide together from an edge. | `from` (`"right"` by default) |
+| `Transition.iris(over, props?)` | The incoming shot opens through a growing circle. | `at` (`{ x, y }` in px or `%`) |
+| `Transition.slice(over, props?)` | The outgoing shot is cut in two and its halves part. | `angle` (degrees) |
+| `Transition.zoom(over, props?)` | The incoming shot fades in as it settles from a scale. | `scale` (`1.12` by default) |
+
+Pipe any transition through `Transition.easing("easeOut")` to override its easing.
+
+Every built-in transition is built on `Transition.make`. For custom choreography, overlays across the seam, filtered dissolves, or WGSL shader transitions, define your own with `Transition.make`. Its `view` receives `{ outgoing, incoming, progress }` — ordinary `Video` drawings you can place inside `h.group`, `h.layer`, `h.mask`, or `h.texture` (for `h.pixels` shaders), even more than once.
+
+```ts
+import { Effect, Schema } from "effect"
+import { Film, Pixels, Transition, Video } from "corte-video"
+
+const Burn = Pixels.shader("Burn", {
+  params: Schema.Struct({ progress: Schema.Finite }),
+  inputs: ["outgoing", "incoming"],
+  wgsl: `fn shade(uv: vec2f) -> vec4f {
+    let a = sample(outgoing, uv);
+    let b = sample(incoming, uv);
+    let t = smoothstep(params.progress - 0.05, params.progress + 0.05, uv.x + sin(uv.y * 10.0) * 0.04);
+    return mix(b, a, t);
+  }`,
+})
+
+const PaperBurn = Transition.make("PaperBurn", {
+  reads: { size: Video.Size },
+  easing: "easeInOut",
+  view: (h, { outgoing, incoming, progress }) =>
+    h.pixels
+      .source(Burn.with({ progress }))
+      .geometry({ width: "fill", height: "fill" })
+      .children(
+        h.texture.name("outgoing").geometry(h.reads.size).children(outgoing),
+        h.texture.name("incoming").geometry(h.reads.size).children(incoming),
+      ),
+})
+
+const Day = Video.view({ name: "Day", view: (h) => h.group.style({ fill: "#FFD048" }) })
+const Night = Video.view({ name: "Night", view: (h) => h.group.style({ fill: "#141222" }) })
+
+export const customTransition = Film.composition({
+  video: { width: 1920, height: 1080, fps: 30 },
+  assets: { sources: [Burn] },
+  timeline: () =>
+    Effect.gen(function* () {
+      yield* Film.shot(Day, Effect.sleep("2 seconds"))
+      yield* Film.shot(Night, Effect.sleep("2 seconds"), {
+        transition: PaperBurn("0.8 seconds"),
+      })
+    }),
+})
+```
 
 ### Overlays
 

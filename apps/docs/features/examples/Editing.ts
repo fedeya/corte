@@ -6,6 +6,7 @@ import {
   Foley,
   GoogleFonts,
   Sound,
+  Transition,
   Video,
 } from "corte-video"
 import { ClacAction, MegaDirects, ink, light, mid } from "../cast.ts"
@@ -41,7 +42,7 @@ const timeline = Effect.gen(function* () {
   // The whoosh peaks on the cut, however long Clac's shot runs.
   yield* Sound.play(Foley.whoosh(), { sync: "peak" })
   yield* Film.shot(Mega, Effect.sleep("2 seconds"), {
-    enter: { kind: "iris", over: "0.8 seconds" },
+    transition: Transition.iris("0.8 seconds"),
   })
 })
 // #endregion

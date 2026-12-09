@@ -170,6 +170,15 @@ export * as Space from "./space.ts"
  */
 export * as Tempo from "./tempo.ts"
 /**
+ * Transitions between shots of a film: `Transition.make` defines one as a pure `Video` view from
+ * `{ outgoing, incoming, progress }`, and the six classics — `Transition.fade`, `Transition.wipe`,
+ * `Transition.slide`, `Transition.iris`, `Transition.slice`, `Transition.zoom` — are built on top
+ * of it, so any of them can be copied out and changed.
+ *
+ * @category authoring
+ */
+export * as Transition from "./transition.ts"
+/**
  * The Effect UI vocabulary: `Video.view`, `Video.component` and their `h.group`, `h.rect`,
  * `h.label`, …, and the moment and fonts they read.
  *

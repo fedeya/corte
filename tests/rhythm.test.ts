@@ -229,7 +229,7 @@ describe("the rhythm", () => {
             ? {}
             : {
                 transition: {
-                  kind: "fade",
+                  name: "fade",
                   startFrame: Composition.FrameIndex.make(at - blend / 2),
                   durationInFrames: blend,
                 },

@@ -70,7 +70,7 @@ should not be forced onto one curve). Do not extrapolate interactive UI speeds t
 - **Informational text hold**: allow ~0.5 s + ~0.3–0.4 s/word once legible (~15–20 CPS) when the
   viewer must read every word (rapid kinetic/lyric flashes are valid exceptions).
 - **Cuts & transitions**: hard cuts keep momentum; transitions (`fade`, `slide`, `wipe`, `zoom`,
-  `iris`, `slice`) work best as a deliberate visual language. Use `enter: { kind, over }` so cut
+  `iris`, `slice`) work best as a deliberate visual language. Use `transition: Transition.fade(over)` (or `Transition.make`) so cut
   timing and total duration stay exact. Match-on-action and eye-trace hide cuts; breaking continuity
   creates deliberate shock or graphic punctuation.
 - **J and L cuts**: sounds continue across shot cuts; trigger J-cuts with `{ offset: "-0.25 seconds" }`
