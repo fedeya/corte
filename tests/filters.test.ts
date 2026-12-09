@@ -383,54 +383,52 @@ it.effect("moves pixels as far at any detail, the farthest nearly the amount", (
   }).pipe(Effect.provide(services)),
 )
 
-it.effect("matches the JS filter fallback pixel-for-pixel on every built-in filter in the native Skia path", () =>
-  Effect.gen(function* () {
-    const { canvas } = yield* skia({ ...fonts, sources: [Nothing] })
-    const sceneFor = (filters: ReadonlyArray<Scene.Filter>) =>
-      Scene.Frame({
-        ...viewport,
-        root: Scene.Group({
-          children: [
-            Scene.Rect({ at: { x: 0, y: 0 }, width: viewport.width, height: viewport.height, fill: "#202830" }),
-            Scene.Group({
-              at: { x: 13, y: 9 },
-              width: 84,
-              height: 54,
-              layer: { filters },
-              children: [
-                Scene.Rect({ at: { x: 0, y: 0 }, width: 42, height: 54, fill: "#384860" }),
-                Scene.Rect({ at: { x: 42, y: 0 }, width: 42, height: 54, fill: "#D4B890" }),
-                Scene.Ellipse({ at: { x: 24, y: 13 }, width: 36, height: 28, fill: "#C84838", opacity: 0.7 }),
-              ],
-            }),
-          ],
-        }),
-      })
-    const builtIns: ReadonlyArray<readonly [string, Scene.Filter]> = [
-      ["Dither bayer4", Scene.Filter.Dither({ palette: ["#0F380F", "#306230", "#8BAC0F", "#9BBC0F"], bias: 0.1 })],
-      ["Dither none", Scene.Filter.Dither({ palette: ["#111111", "#EEEEEE"], pattern: "none" })],
-      ["Grain size=1", Scene.Filter.Grain({ amount: 0.18, seed: 7 })],
-      ["Grain size=2", Scene.Filter.Grain({ amount: 0.18, size: 2, seed: 0.42 })],
-      ["Grain size=32", Scene.Filter.Grain({ amount: 0.18, size: 32, seed: 11 })],
-      ["Posterize", Scene.Filter.Posterize({ levels: 5 })],
-      ["GradientMap", Scene.Filter.GradientMap({ colors: ["#2B1B12", "#8C6A48", "#F4E9D8"] })],
-      ["Displace", Scene.Filter.Displace({ amount: 4, size: 12, detail: 3, seed: 2.5, offset: { x: 3, y: -2 } })],
-      [
-        "Holes",
-        Scene.Filter.Holes({ amount: 0.35, softness: 0.6, size: 6, detail: 2, seed: 4, offset: { x: 2, y: 5 } }),
-      ],
-    ]
-    for (const [label, filter] of builtIns) {
-      // `[filter]` runs natively in Rust; appending a custom no-op `Pixels.filter` runs the JS fallback.
-      const native = yield* canvas.rgba(sceneFor([filter]))
-      const fallback = yield* canvas.rgba(sceneFor([filter, Nothing.with({})]))
-      let maxDiff = 0
-      for (let i = 0; i < native.length; i++) {
-        maxDiff = Math.max(maxDiff, Math.abs((native[i] ?? 0) - (fallback[i] ?? 0)))
+it.effect(
+  "matches pixel-for-pixel when a built-in filter runs on the native worker path or mixed with a custom filter",
+  () =>
+    Effect.gen(function* () {
+      const { canvas } = yield* skia({ ...fonts, sources: [Nothing] })
+      const sceneFor = (filters: ReadonlyArray<Scene.Filter>) =>
+        Scene.Frame({
+          ...viewport,
+          root: Scene.Group({
+            children: [
+              Scene.Rect({ at: { x: 0, y: 0 }, width: viewport.width, height: viewport.height, fill: "#202830" }),
+              Scene.Group({
+                at: { x: 13, y: 9 },
+                width: 84,
+                height: 54,
+                layer: { filters },
+                children: [
+                  Scene.Rect({ at: { x: 0, y: 0 }, width: 42, height: 54, fill: "#384860" }),
+                  Scene.Rect({ at: { x: 42, y: 0 }, width: 42, height: 54, fill: "#D4B890" }),
+                  Scene.Ellipse({ at: { x: 24, y: 13 }, width: 36, height: 28, fill: "#C84838", opacity: 0.7 }),
+                ],
+              }),
+            ],
+          }),
+        })
+      const builtIns: ReadonlyArray<readonly [string, Scene.Filter]> = [
+        ["Dither bayer4", Scene.Filter.Dither({ palette: ["#0F380F", "#306230", "#8BAC0F", "#9BBC0F"], bias: 0.1 })],
+        ["Dither none", Scene.Filter.Dither({ palette: ["#111111", "#EEEEEE"], pattern: "none" })],
+        ["Grain size=1", Scene.Filter.Grain({ amount: 0.18, size: 1, seed: 7 })],
+        ["Grain size=2", Scene.Filter.Grain({ amount: 0.18, size: 2, seed: 0.42 })],
+        ["Grain size=32", Scene.Filter.Grain({ amount: 0.18, size: 32, seed: 11 })],
+        ["Posterize", Scene.Filter.Posterize({ levels: 5 })],
+        ["GradientMap", Scene.Filter.GradientMap({ colors: ["#2B1B12", "#8C6A48", "#F4E9D8"] })],
+        ["Displace", Scene.Filter.Displace({ amount: 4, size: 12, detail: 3, seed: 2.5, offset: { x: 3, y: -2 } })],
+        [
+          "Holes",
+          Scene.Filter.Holes({ amount: 0.35, softness: 0.6, size: 6, detail: 2, seed: 4, offset: { x: 2, y: 5 } }),
+        ],
+      ]
+      for (const [label, filter] of builtIns) {
+        // `[filter]` runs inside `Render::compute`; appending `Nothing` runs through `applyLayerFilters`.
+        const native = yield* canvas.rgba(sceneFor([filter]))
+        const mixed = yield* canvas.rgba(sceneFor([filter, Nothing.with({})]))
+        expect(native, label).toEqual(mixed)
       }
-      expect(maxDiff, label).toBeLessThanOrEqual(1)
-    }
-  }).pipe(Effect.provide(services)),
+    }).pipe(Effect.provide(services)),
 )
 
 // A source isn't a filter: its `with` makes what a pixels node shows.

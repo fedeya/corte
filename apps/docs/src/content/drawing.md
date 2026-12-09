@@ -225,7 +225,7 @@ export const Retro = Video.view({
 | Filter | Does |
 |---|---|
 | `Scene.Filter.Dither({ palette, pattern, bias })` | Draws with only the palette's colors, mixing the two closest in an ordered pattern (`bayer2`, `bayer4`, `bayer8`, or `none`). `bias` pushes every pixel toward the first or the last color |
-| `Scene.Filter.Grain({ amount, size, seed })` | Film grain from 0 to 1, `size` pixels across (1 by default). Pass the same `seed` for fixed texture, or change it every 2–3 frames (or use `Look.grain`) for grain that moves without bloating MP4 files |
+| `Scene.Filter.Grain({ amount, size, seed })` | Film grain from 0 to 1, `size` pixels across (2 by default, classic 35 mm at 1080p; `1` for fine static, `3` for 16 mm). Keep `seed` fixed for paper texture, or step it every 2–3 frames (or use `Look.grain`) for live grain without bloating MP4 files |
 | `Scene.Filter.Posterize({ levels })` | Keeps `levels` even steps of each of red, green and blue: banded poster colors |
 | `Scene.Filter.GradientMap({ colors })` | Colors each pixel by how light it is, along `colors`, darkest first: a duotone, sepia, a thermal camera |
 | `Scene.Filter.Displace({ amount, size, detail, seed, offset })` | Moves each pixel by a smooth noise, up to `amount` of the layer's units, so edges waver. The noise's waves are `size` units across, with `detail` finer layers from 1 to 6. An animated `offset` makes the waves flow, as heat rises; a new `seed` a few times a second makes a line boil |

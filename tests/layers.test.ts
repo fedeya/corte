@@ -550,8 +550,10 @@ it.effect(
       }
       const fine = yield* grainy(Scene.Filter.Grain({ amount: 0.2, size: 1, seed: 3 }))
       const medium = yield* grainy(Scene.Filter.Grain({ amount: 0.2, size: 2, seed: 3 }))
+      const defaultGrain = yield* grainy(Scene.Filter.Grain({ amount: 0.2, seed: 3 }))
       const coarse = yield* grainy(Scene.Filter.Grain({ amount: 0.2, size: 4, seed: 3 }))
       const huge = yield* grainy(Scene.Filter.Grain({ amount: 0.2, size: 32, seed: 3 }))
+      expect(difference(defaultGrain, medium)).toBe(0)
       expect(roughness(medium)).toBeLessThan(roughness(fine) * 0.75)
       expect(roughness(coarse)).toBeLessThan(roughness(medium) * 0.75)
       expect(roughness(huge)).toBeLessThan(roughness(coarse))

@@ -163,7 +163,7 @@ fn decode_filter(filter: &NativeFilter) -> Result<LayerFilter> {
         }
         "Grain" => Ok(LayerFilter::Grain {
             amount: filter.amount.unwrap_or(0.0),
-            size: filter.size.unwrap_or(1.0),
+            size: filter.size.unwrap_or(2.0),
             seed: filter.seed.unwrap_or(0.0),
         }),
         "Posterize" => Ok(LayerFilter::Posterize {
@@ -527,4 +527,36 @@ pub fn read_svg(text: String, font_files: Vec<String>, family: Option<String>) -
 #[napi]
 pub fn rgba_to_yuv420(rgba: Uint8Array, width: u32, height: u32) -> AsyncTask<ToYuv420> {
     AsyncTask::new(ToYuv420 { rgba, width, height })
+}
+
+/// Runs built-in layer filters in place on `rgba` (`width × height` straight RGBA). Used when a
+/// layer mixes built-in filters with a custom JS `Pixels.filter` so there is one filter
+/// implementation in Rust and no duplicated TS math.
+#[napi]
+pub fn apply_layer_filters(
+    mut rgba: Uint8Array,
+    width: u32,
+    height: u32,
+    box_left: f64,
+    box_top: f64,
+    scale: f64,
+    filters: Vec<NativeFilter>,
+) -> Result<()> {
+    let expected = (width as usize) * (height as usize) * 4;
+    if rgba.len() != expected {
+        return Err(Error::from_reason(format!(
+            "a {width}×{height} layer needs {expected} bytes of RGBA, not {}",
+            rgba.len()
+        )));
+    }
+    let decoded: Vec<LayerFilter> = filters.iter().map(decode_filter).collect::<Result<_>>()?;
+    let placement = Placement {
+        box_left,
+        box_top,
+        scale,
+    };
+    // SAFETY: synchronous N-API call on the JS thread; nothing else aliases `rgba` while this runs.
+    let pixels = unsafe { rgba.as_mut() };
+    video_skia::layer_filters::apply(pixels, width, height, placement, &decoded);
+    Ok(())
 }
