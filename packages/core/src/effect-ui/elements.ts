@@ -762,7 +762,7 @@ export const transitionView = <Props, const SR extends ViewReads = Record<never,
   readonly reads?: SR | undefined
   readonly view: (
     h: H & Component.SharedHelpers<SR>,
-    cut: { readonly outgoing: Drawn<never>; readonly incoming: Drawn<never>; readonly progress: number },
+    frame: { readonly outgoing: Drawn<never>; readonly incoming: Drawn<never>; readonly progress: number },
     props: Props,
   ) => Drawn<never, unknown>
 }): Component.Component<

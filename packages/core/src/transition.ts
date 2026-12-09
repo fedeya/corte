@@ -34,18 +34,18 @@ type Given = Provided | Component.Shared<"CutProvider">
 const strictMake = { disableChecks: true, parseOptions: { onExcessProperty: "error" } } as const
 
 /**
- * What a transition's view receives: the outgoing shot's picture, the incoming shot's picture, and
- * how far across the cut the frame is.
+ * One frame of a transition: the outgoing shot's picture, the incoming shot's picture, and how far
+ * across the transition this frame is.
  *
  * `outgoing` and `incoming` are full-frame drawings (sized to `Video.Size`). Wrap them in
  * `h.group` or `h.layer` to clip, transform, mask, fade or filter them, place them inside
  * `h.texture` for WGSL shaders in `h.pixels`, or place them more than once (for split or echo
- * effects). They are passed on `cut` rather than single-use slots so a transition can place each
+ * effects). They are passed on `frame` rather than single-use slots so a transition can place each
  * shot zero, one or many times.
  *
  * @category models
  */
-export interface Cut {
+export interface Frame {
   /** The outgoing shot's picture, sized to the frame, with its shot overlays (and its captions when `captions.over` is `"shot"`). */
   readonly outgoing: Drawn<never>
   /** The incoming shot's picture, sized to the frame, with its shot overlays (and its captions when `captions.over` is `"shot"`). */
@@ -140,12 +140,12 @@ const hasFields = (schema: Schema.Top) => {
  * `Pixels.shader` and `Mount.make` do) and a `Video.view`-shaped definition. Returns a callable
  * factory `(over, props?) => Transition` for `Film.shot(..., { transition })`.
  *
- * Its `view` receives `cut` (`{ outgoing, incoming, progress }`) and its decoded `props` (when
+ * Its `view` receives `frame` (`{ outgoing, incoming, progress }`) and its decoded `props` (when
  * `props` is given) and returns any `Video` tree: clipped or transformed groups, masked layers,
  * filters, graphics drawn across the seam, or a WGSL shader via `h.pixels` and `h.texture`.
- * `progress` sits on `cut` alongside the two pictures because it is specific to each cut, while
- * film-wide state (`Video.Time`, `Video.Fonts`, `Video.Size` and `Cut.Cut`) is read through
- * `reads` as in any view.
+ * `progress` sits on `frame` alongside the two pictures because it is specific to each transition
+ * frame, while film-wide state (`Video.Time`, `Video.Fonts`, `Video.Size` and `Cut.Cut`) is read
+ * through `reads` as in any view.
  *
  * `progress` is linear by default so multi-phase choreography and springs don't double-ease; pass
  * `easing` here as a default or override it per cut with `Transition.easing`. Props with
@@ -189,7 +189,7 @@ export function make<const Name extends string, const SR extends ViewReads = Rec
     readonly reads?: SR | undefined
     /** Default easing applied to `progress` when not overridden with `Transition.easing` (`"linear"` by default). */
     readonly easing?: Animation.EasingName | undefined
-    readonly view: (h: H & Component.SharedHelpers<SR>, cut: Cut) => Drawn<never, R>
+    readonly view: (h: H & Component.SharedHelpers<SR>, frame: Frame) => Drawn<never, R>
   } & ReadsOnly<
     Exclude<R | Component.SharedRequirements<SR>, Given>,
     "a transition's view reads only Video.Time, Video.Fonts, Video.Size and Cut.Cut",
@@ -210,7 +210,7 @@ export function make<
     readonly reads?: SR | undefined
     /** Default easing applied to `progress` when not overridden with `Transition.easing` (`"linear"` by default). */
     readonly easing?: Animation.EasingName | undefined
-    readonly view: (h: H & Component.SharedHelpers<SR>, cut: Cut, props: S["Type"]) => Drawn<never, R>
+    readonly view: (h: H & Component.SharedHelpers<SR>, frame: Frame, props: S["Type"]) => Drawn<never, R>
   } & ReadsOnly<
     Exclude<R | Component.SharedRequirements<SR>, Given>,
     "a transition's view reads only Video.Time, Video.Fonts, Video.Size and Cut.Cut",
@@ -226,13 +226,13 @@ export function make<Props, const SR extends ViewReads = Record<never, never>>(
         readonly props?: undefined
         readonly reads?: SR | undefined
         readonly easing?: Animation.EasingName | undefined
-        readonly view: (h: H & Component.SharedHelpers<SR>, cut: Cut) => Drawn<never, unknown>
+        readonly view: (h: H & Component.SharedHelpers<SR>, frame: Frame) => Drawn<never, unknown>
       }
     | {
         readonly props: Schema.Codec<Props, unknown>
         readonly reads?: SR | undefined
         readonly easing?: Animation.EasingName | undefined
-        readonly view: (h: H & Component.SharedHelpers<SR>, cut: Cut, props: Props) => Drawn<never, unknown>
+        readonly view: (h: H & Component.SharedHelpers<SR>, frame: Frame, props: Props) => Drawn<never, unknown>
       },
 ): (over: Duration.Input, ...args: ReadonlyArray<unknown>) => Transition {
   const defaultEasing = options.easing
@@ -244,7 +244,7 @@ export function make<Props, const SR extends ViewReads = Record<never, never>>(
         name,
         props: schema,
         ...(options.reads === undefined ? {} : { reads: options.reads }),
-        view: (h, cut, props) => draw(h, cut, props),
+        view: (h, frame, props) => draw(h, frame, props),
       }),
       schema,
     )
@@ -255,7 +255,7 @@ export function make<Props, const SR extends ViewReads = Record<never, never>>(
         name,
         props: Schema.Struct({}),
         ...(options.reads === undefined ? {} : { reads: options.reads }),
-        view: (h, cut) => draw(h, cut),
+        view: (h, frame) => draw(h, frame),
       }),
       Schema.Struct({}),
     )
