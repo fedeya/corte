@@ -65,7 +65,7 @@ downstream automatically; do not cut/retime/grade the rendered MP4 in FFmpeg bey
 Always read any PNG you generate. Keep checks proportional — do **not** run every diagnostic command
 on every short clip or minor edit (`references/review.md`):
 
-- **Localized edit** (copy, color, single tweak): `bunx tsc` → `bunx corte check Film.ts` →
+- **Localized edit** (copy, color, single tweak): `bunx tsc` → `bunx corte check Film.ts --scene <Shot>` (or `--range`) →
   `corte frame`/`strip` on the touched frames (or `corte snapshot check`) → render.
 - **Standard short film / new shot**: `bunx tsc` → `bunx corte check Film.ts` → `corte strip` on
   key moments/cuts (read the PNG) → `corte render Film.ts --output out/film.mp4` → `ffprobe` sanity
