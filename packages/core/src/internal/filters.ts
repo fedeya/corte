@@ -1,3 +1,4 @@
+import * as Effect from "effect/Effect"
 import * as Schema from "effect/Schema"
 import * as SchemaTransformation from "effect/SchemaTransformation"
 import * as Pixels from "../pixels.ts"
@@ -591,3 +592,100 @@ export const builtIn: ReadonlyArray<Pixels.Filter<never>> = [
   Pixels.filter(names.Displace, { params: DisplaceParams, reach: ({ amount }) => amount, draw: displace }),
   Pixels.filter(names.Holes, { params: HolesParams, draw: holes }),
 ]
+
+const builtInNames: ReadonlySet<string> = new Set(Object.values(names))
+
+/** Whether `name` is one of corte's six built-in layer filters that `corte-skia` can run natively. */
+export const isBuiltIn = (name: string): boolean => builtInNames.has(name)
+
+/** A decoded built-in filter in the flat shape `corte-skia`'s native addon takes. */
+export interface NativeFilter {
+  readonly kind: "Dither" | "Grain" | "Posterize" | "GradientMap" | "Displace" | "Holes"
+  readonly amount?: number | undefined
+  readonly size?: number | undefined
+  readonly detail?: number | undefined
+  readonly seed?: number | undefined
+  readonly softness?: number | undefined
+  readonly offsetX?: number | undefined
+  readonly offsetY?: number | undefined
+  readonly levels?: number | undefined
+  readonly pattern?: "none" | "bayer2" | "bayer4" | "bayer8" | undefined
+  readonly bias?: number | undefined
+  readonly colors?: ReadonlyArray<number> | undefined
+}
+
+const packHex = (color: string): number => Number.parseInt(color.slice(1), 16)
+
+const decodeDither = Schema.decodeUnknownEffect(DitherParams)
+const decodeGrain = Schema.decodeUnknownEffect(GrainParams)
+const decodePosterize = Schema.decodeUnknownEffect(PosterizeParams)
+const decodeGradientMap = Schema.decodeUnknownEffect(GradientMapParams)
+const decodeDisplace = Schema.decodeUnknownEffect(DisplaceParams)
+const decodeHoles = Schema.decodeUnknownEffect(HolesParams)
+
+const invalidParams = (source: string) => (error: Schema.SchemaError) =>
+  new Pixels.SourceError({ source, reason: new Pixels.InvalidParamsError({ issue: error.message }) })
+
+/**
+ * Decodes and validates one built-in filter's params into the native shape, failing with the exact
+ * same `Pixels.SourceError` (`InvalidParamsError`) as its JS `Pixels.filter`.
+ */
+export const decodeNative = (filter: string, params: unknown): Effect.Effect<NativeFilter, Pixels.SourceError> => {
+  const input = params === undefined ? {} : params
+  switch (filter) {
+    case names.Dither:
+      return decodeDither(input).pipe(
+        Effect.mapError(invalidParams(filter)),
+        Effect.map(({ palette, pattern = "bayer4", bias = 0 }): NativeFilter => ({
+          kind: "Dither",
+          colors: palette.map(packHex),
+          pattern,
+          bias,
+        })),
+      )
+    case names.Grain:
+      return decodeGrain(input).pipe(
+        Effect.mapError(invalidParams(filter)),
+        Effect.map(({ amount, size = 1, seed = 0 }): NativeFilter => ({ kind: "Grain", amount, size, seed })),
+      )
+    case names.Posterize:
+      return decodePosterize(input).pipe(
+        Effect.mapError(invalidParams(filter)),
+        Effect.map(({ levels }): NativeFilter => ({ kind: "Posterize", levels })),
+      )
+    case names.GradientMap:
+      return decodeGradientMap(input).pipe(
+        Effect.mapError(invalidParams(filter)),
+        Effect.map(({ colors }): NativeFilter => ({ kind: "GradientMap", colors: colors.map(packHex) })),
+      )
+    case names.Displace:
+      return decodeDisplace(input).pipe(
+        Effect.mapError(invalidParams(filter)),
+        Effect.map(({ amount, size, detail = 2, seed = 0, offset }): NativeFilter => ({
+          kind: "Displace",
+          amount,
+          size,
+          detail,
+          seed,
+          offsetX: offset?.x ?? 0,
+          offsetY: offset?.y ?? 0,
+        })),
+      )
+    case names.Holes:
+      return decodeHoles(input).pipe(
+        Effect.mapError(invalidParams(filter)),
+        Effect.map(({ amount, softness = 0.2, size, detail = 2, seed = 0, offset }): NativeFilter => ({
+          kind: "Holes",
+          amount,
+          softness,
+          size,
+          detail,
+          seed,
+          offsetX: offset?.x ?? 0,
+          offsetY: offset?.y ?? 0,
+        })),
+      )
+    default:
+      return Effect.die(new Error(`Not a built-in filter: ${filter}`))
+  }
+}

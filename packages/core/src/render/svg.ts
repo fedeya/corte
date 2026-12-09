@@ -1742,6 +1742,18 @@ const rebased =
         })
       : error
 
+/** A layer whose built-in filters a native rasterizer draws and filters directly without JS pixels. */
+export interface NativeLayer {
+  readonly frame: Drawn.Frame
+  readonly layers: Layers
+  readonly columns: number
+  readonly rows: number
+  readonly placement: Pixels.Placement
+  readonly filters: ReadonlyArray<Filters.NativeFilter>
+}
+
+export type { NativeFilter } from "../internal/filters.ts"
+
 /**
  * How layers are resolved: `frame` draws or writes a frame whose own layers are resolved, and
  * `layer` and `pixels` make the href of a layer's picture and of a pixels node's from what it gave.
@@ -1750,6 +1762,12 @@ interface Resolver<A, E> {
   readonly frame: (frame: Drawn.Frame, layers: Layers) => Effect.Effect<A, E>
   /** How far, in the layer's units, its filters read past what the frame shows of it. */
   readonly reach: (placement: LayerPlacement) => Effect.Effect<number, E>
+  readonly canNativeLayer?: (placement: LayerPlacement) => boolean
+  readonly nativeLayer?: (
+    placement: LayerPlacement,
+    plan: NonNullable<ReturnType<typeof planLayer>>,
+    layers: Layers,
+  ) => Effect.Effect<string, E>
   readonly layer: (
     placement: LayerPlacement,
     plan: NonNullable<ReturnType<typeof planLayer>>,
@@ -1805,6 +1823,15 @@ const resolveWith = <A, E>(scene: Drawn.Frame, fonts: Metrics.Fonts, resolver: R
         }
         const plan = planLayer(placement, frame, yield* resolver.reach(placement))
         if (plan === undefined) continue
+        if (resolver.nativeLayer !== undefined && resolver.canNativeLayer?.(placement)) {
+          const innerLayers = yield* resolve(plan.frame).pipe(Effect.mapError(rebased(layerWithin(placement))))
+          drawn.set(placement.path, {
+            href: yield* resolver.nativeLayer(placement, plan, innerLayers),
+            ...plan.place,
+            sampling: placement.layer.sampling ?? "smooth",
+          })
+          continue
+        }
         const pixels = yield* inPlace(plan.frame, layerWithin(placement))
         drawn.set(placement.path, {
           href: yield* resolver.layer(placement, plan, pixels),
@@ -1856,6 +1883,7 @@ export const resolveLayers = <E>({
   filters,
   draw,
   register,
+  nativeLayer,
 }: {
   readonly scene: Drawn.Frame
   readonly fonts: Metrics.Fonts
@@ -1863,10 +1891,36 @@ export const resolveLayers = <E>({
   readonly filters: ReadonlyMap<string, Pixels.FilterDrawer>
   readonly draw: (frame: Drawn.Frame, layers: Layers) => Effect.Effect<Uint8Array, E>
   readonly register: (pixels: Pixels.Canvas) => Effect.Effect<string, E>
+  /**
+   * Optional fast path for layers whose filters are all built-in: draws and filters the layer
+   * natively on the rasterizer's worker thread and returns its href without round-tripping pixels.
+   */
+  readonly nativeLayer?: ((layer: NativeLayer) => Effect.Effect<string, E | TextWithoutFontError>) | undefined
 }): Effect.Effect<Layers, E | MissingAsset | Pixels.SourceError | TextWithoutFontError> =>
-  resolveWith<Uint8Array, E | MissingAsset | Pixels.SourceError>(scene, fonts, {
+  resolveWith<Uint8Array, E | MissingAsset | Pixels.SourceError | TextWithoutFontError>(scene, fonts, {
     frame: draw,
     reach: reachOf(filters),
+    ...(nativeLayer === undefined
+      ? {}
+      : {
+          canNativeLayer: ({ layer }) => (layer.filters ?? []).every(({ filter }) => Filters.isBuiltIn(filter)),
+          nativeLayer: Effect.fnUntraced(function* (placement, plan, innerLayers) {
+            const { layer, path } = placement
+            const decoded: Array<Filters.NativeFilter> = []
+            for (const { filter, params } of layer.filters ?? []) {
+              if (!filters.has(filter)) return yield* new MissingAsset({ kind: "filter", key: filter })
+              decoded.push(yield* Filters.decodeNative(filter, params).pipe(Effect.mapError(onLayer(path))))
+            }
+            return yield* nativeLayer({
+              frame: plan.frame,
+              layers: innerLayers,
+              columns: plan.columns,
+              rows: plan.rows,
+              placement: plan.placement,
+              filters: decoded,
+            }).pipe(Effect.mapError(rebased(layerWithin(placement))))
+          }),
+        }),
     layer: Effect.fnUntraced(function* ({ layer, path }, plan, pixels) {
       const { width, height } = plan.frame
       if (pixels.length !== width * height * 4) {

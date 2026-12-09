@@ -2,6 +2,7 @@
 //! Skia, following resvg's semantics, the reference for how SVG draws.
 
 mod filter;
+pub mod layer_filters;
 mod render;
 
 use std::collections::HashMap;
@@ -71,6 +72,7 @@ fn digest(bytes: &[u8]) -> u64 {
 }
 
 /// An image ready to show, made away from the assets so frames drawing meanwhile don't wait on it.
+#[derive(Clone)]
 pub struct Picture {
     image: Shared,
     stand_in: Arc<Vec<u8>>,
@@ -385,6 +387,67 @@ impl Rasterizer {
             "failed to read pixels from the Skia surface"
         );
         Ok(())
+    }
+
+    /// Draws a layer over transparency, crops to `columns × rows`, runs any built-in filters in
+    /// place, and returns a `Picture` ready for the outer frame without round-tripping through JS.
+    /// Layers with no filters snapshot the Skia surface directly without premul↔straight conversion.
+    pub fn draw_layer(
+        &mut self,
+        href: &str,
+        frame: &Frame,
+        columns: u32,
+        rows: u32,
+        placement: layer_filters::Placement,
+        filters: &[layer_filters::LayerFilter],
+    ) -> Result<Picture> {
+        let width = self.rgba.width() as u32;
+        let height = self.rgba.height() as u32;
+        ensure!(
+            columns > 0 && rows > 0 && columns <= width && rows <= height,
+            "a {columns}×{rows} crop does not fit inside {width}×{height}"
+        );
+        let size = frame.tree.size();
+        ensure!(
+            size.width() == width as f32 && size.height() == height as f32,
+            "SVG viewport does not match the surface"
+        );
+        let canvas = self.surface.canvas();
+        canvas.restore_to_count(1);
+        canvas.reset_matrix();
+        canvas.clear(Color::TRANSPARENT);
+        render::tree(
+            &frame.tree,
+            canvas,
+            &render::Context {
+                images: &frame.images,
+            },
+        );
+        if filters.is_empty() {
+            let image = if columns == width && rows == height {
+                self.surface.image_snapshot()
+            } else {
+                let bounds = skia_safe::IRect::from_wh(columns as i32, rows as i32);
+                self.surface
+                    .image_snapshot_with_bounds(bounds)
+                    .context("Skia could not crop the layer surface")?
+            };
+            return Ok(Picture::new(href, Shared(image), None));
+        }
+        let crop_info = ImageInfo::new(
+            (columns as i32, rows as i32),
+            ColorType::RGBA8888,
+            AlphaType::Unpremul,
+            None,
+        );
+        let mut rgba = vec![0u8; crop_info.compute_min_byte_size()];
+        ensure!(
+            self.surface
+                .read_pixels(&crop_info, &mut rgba, crop_info.min_row_bytes(), (0, 0)),
+            "failed to read layer pixels from the Skia surface"
+        );
+        layer_filters::apply(&mut rgba, columns, rows, placement, filters);
+        Picture::pixels(href, columns, rows, &rgba)
     }
 
     /// The frame as a PNG, transparent where nothing is drawn.

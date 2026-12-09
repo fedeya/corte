@@ -7,6 +7,7 @@ use std::sync::{Arc, Mutex, RwLock};
 use napi::bindgen_prelude::{AsyncTask, Buffer, BufferSlice, Error, Result, ToNapiValue, TypeName, Uint8Array};
 use napi::{Env, JsValue, Task, ValueType, sys};
 use napi_derive::napi;
+use video_skia::layer_filters::{DitherPattern, LayerFilter, Placement};
 use video_skia::{Assets, Color, Picture, Rasterizer};
 
 fn failure(error: anyhow::Error) -> Error {
@@ -17,10 +18,14 @@ static NEXT_ID: AtomicU64 = AtomicU64::new(1);
 // Renderers closed since their surfaces were made; each worker thread drops its own when it next draws.
 static CLOSED: Mutex<Vec<u64>> = Mutex::new(Vec::new());
 
+const KEPT_SCRATCH_SURFACES: usize = 4;
+
 thread_local! {
     // Frames draw on the libuv pool's threads. Each thread keeps a surface per renderer, so a
     // surface never crosses threads and several frames draw at once.
     static SURFACES: RefCell<HashMap<u64, Rasterizer>> = RefCell::new(HashMap::new());
+    // Scratch surfaces for native layers drawn inside a frame, keyed by `(width, height)`, MRU last.
+    static SCRATCH: RefCell<Vec<((i32, i32), Rasterizer)>> = const { RefCell::new(Vec::new()) };
 }
 
 struct Shared {
@@ -99,10 +104,122 @@ impl ToNapiValue for TrackedBuffer {
     }
 }
 
+/// A decoded built-in layer filter passed from JS to run directly inside `Render::compute`.
+#[napi(object)]
+pub struct NativeFilter {
+    pub kind: String,
+    pub amount: Option<f64>,
+    pub size: Option<f64>,
+    pub detail: Option<f64>,
+    pub seed: Option<f64>,
+    pub softness: Option<f64>,
+    pub offset_x: Option<f64>,
+    pub offset_y: Option<f64>,
+    pub levels: Option<u32>,
+    pub pattern: Option<String>,
+    pub bias: Option<f64>,
+    pub colors: Option<Vec<u32>>,
+}
+
+/// A layer whose filters are all built-in, drawn and filtered on the worker thread without
+/// round-tripping 8 MiB RGBA buffers through JS.
+#[napi(object)]
+pub struct NativeLayer {
+    pub href: String,
+    pub svg: String,
+    pub width: i32,
+    pub height: i32,
+    pub columns: u32,
+    pub rows: u32,
+    pub box_left: f64,
+    pub box_top: f64,
+    pub scale: f64,
+    pub filters: Vec<NativeFilter>,
+}
+
+fn unpack_colors(packed: Option<&[u32]>) -> Vec<[u8; 3]> {
+    packed
+        .unwrap_or(&[])
+        .iter()
+        .map(|&rgb| [((rgb >> 16) & 0xff) as u8, ((rgb >> 8) & 0xff) as u8, (rgb & 0xff) as u8])
+        .collect()
+}
+
+fn decode_filter(filter: &NativeFilter) -> Result<LayerFilter> {
+    match filter.kind.as_str() {
+        "Dither" => {
+            let pattern = match filter.pattern.as_deref().unwrap_or("bayer4") {
+                "none" => DitherPattern::None,
+                "bayer2" => DitherPattern::Bayer2,
+                "bayer4" => DitherPattern::Bayer4,
+                "bayer8" => DitherPattern::Bayer8,
+                other => return Err(Error::from_reason(format!("unknown dither pattern: {other}"))),
+            };
+            Ok(LayerFilter::Dither {
+                palette: unpack_colors(filter.colors.as_deref()),
+                pattern,
+                bias: filter.bias.unwrap_or(0.0),
+            })
+        }
+        "Grain" => Ok(LayerFilter::Grain {
+            amount: filter.amount.unwrap_or(0.0),
+            size: filter.size.unwrap_or(1.0),
+            seed: filter.seed.unwrap_or(0.0),
+        }),
+        "Posterize" => Ok(LayerFilter::Posterize {
+            levels: filter.levels.unwrap_or(2),
+        }),
+        "GradientMap" => Ok(LayerFilter::GradientMap {
+            colors: unpack_colors(filter.colors.as_deref()),
+        }),
+        "Displace" => Ok(LayerFilter::Displace {
+            amount: filter.amount.unwrap_or(0.0),
+            size: filter.size.unwrap_or(1.0),
+            detail: filter.detail.unwrap_or(2.0),
+            seed: filter.seed.unwrap_or(0.0),
+            offset_x: filter.offset_x.unwrap_or(0.0),
+            offset_y: filter.offset_y.unwrap_or(0.0),
+        }),
+        "Holes" => Ok(LayerFilter::Holes {
+            amount: filter.amount.unwrap_or(0.0),
+            softness: filter.softness.unwrap_or(0.2),
+            size: filter.size.unwrap_or(1.0),
+            detail: filter.detail.unwrap_or(2.0),
+            seed: filter.seed.unwrap_or(0.0),
+            offset_x: filter.offset_x.unwrap_or(0.0),
+            offset_y: filter.offset_y.unwrap_or(0.0),
+        }),
+        other => Err(Error::from_reason(format!("unknown native filter: {other}"))),
+    }
+}
+
+fn with_scratch_surface<T>(
+    width: i32,
+    height: i32,
+    draw: impl FnOnce(&mut Rasterizer) -> Result<T>,
+) -> Result<T> {
+    SCRATCH.with(|cell| {
+        let mut scratch = cell.borrow_mut();
+        let key = (width, height);
+        let mut entry = if let Some(pos) = scratch.iter().position(|(k, _)| *k == key) {
+            scratch.remove(pos)
+        } else {
+            (key, Rasterizer::cpu(width, height).map_err(failure)?)
+        };
+        let result = draw(&mut entry.1);
+        scratch.push(entry);
+        while scratch.len() > KEPT_SCRATCH_SURFACES {
+            scratch.remove(0);
+        }
+        result
+    })
+}
+
 pub struct Render {
     shared: Arc<Shared>,
     svg: String,
     pixels: Vec<Pixels>,
+    layers: Vec<NativeLayer>,
     output: Output,
 }
 
@@ -121,8 +238,62 @@ impl Task for Render {
                 .read()
                 .map_err(|_| Error::from_reason("the Skia assets are unusable after a panic"))?;
             let pixels = &self.pixels;
+            // Only draw native layers referenced by this frame's SVG or by another needed layer.
+            let mut needed = vec![false; self.layers.len()];
+            for i in (0..self.layers.len()).rev() {
+                let href = &self.layers[i].href;
+                if self.svg.contains(href)
+                    || ((i + 1)..self.layers.len())
+                        .any(|j| needed[j] && self.layers[j].svg.contains(href))
+                {
+                    needed[i] = true;
+                }
+            }
+            let mut rendered_layers: HashMap<String, Picture> = HashMap::new();
+            for (i, layer) in self.layers.iter().enumerate() {
+                if !needed[i] {
+                    continue;
+                }
+                let decoded_filters: Vec<LayerFilter> = layer
+                    .filters
+                    .iter()
+                    .map(decode_filter)
+                    .collect::<Result<_>>()?;
+                let layer_tree = assets
+                    .parse_with(&layer.svg, |href| {
+                        if let Some(picture) = rendered_layers.get(href) {
+                            return Some(Ok(picture.clone()));
+                        }
+                        pixels
+                            .iter()
+                            .find(|own| own.href == href)
+                            .map(|own| Picture::pixels(&own.href, own.width, own.height, &own.rgba))
+                    })
+                    .map_err(failure)?;
+                let placement = Placement {
+                    box_left: layer.box_left,
+                    box_top: layer.box_top,
+                    scale: layer.scale,
+                };
+                let picture = with_scratch_surface(layer.width, layer.height, |surface| {
+                    surface
+                        .draw_layer(
+                            &layer.href,
+                            &layer_tree,
+                            layer.columns,
+                            layer.rows,
+                            placement,
+                            &decoded_filters,
+                        )
+                        .map_err(failure)
+                })?;
+                rendered_layers.insert(layer.href.clone(), picture);
+            }
             assets
                 .parse_with(&self.svg, |href| {
+                    if let Some(picture) = rendered_layers.get(href) {
+                        return Some(Ok(picture.clone()));
+                    }
                     pixels
                         .iter()
                         .find(|own| own.href == href)
@@ -226,16 +397,40 @@ impl CpuRasterizer {
     }
 
     /// The frame's RGBA pixels, over `background`, a color as 0xRRGGBB, when given, over transparency
-    /// otherwise. `pixels` are what it shows of its own, besides the images registered.
+    /// otherwise. `pixels` are what it shows of its own, besides the images registered, and `layers`
+    /// are layers whose built-in filters draw directly on the worker thread.
     #[napi]
-    pub fn rgba(&self, svg: String, background: Option<u32>, pixels: Vec<Pixels>) -> AsyncTask<Render> {
+    pub fn rgba(
+        &self,
+        svg: String,
+        background: Option<u32>,
+        pixels: Vec<Pixels>,
+        layers: Option<Vec<NativeLayer>>,
+    ) -> AsyncTask<Render> {
         let background = background.map(|rgb| Color::from_rgb((rgb >> 16) as u8, (rgb >> 8) as u8, rgb as u8));
-        AsyncTask::new(Render { shared: Arc::clone(&self.shared), svg, pixels, output: Output::Rgba { background } })
+        AsyncTask::new(Render {
+            shared: Arc::clone(&self.shared),
+            svg,
+            pixels,
+            layers: layers.unwrap_or_default(),
+            output: Output::Rgba { background },
+        })
     }
 
     #[napi]
-    pub fn png(&self, svg: String, pixels: Vec<Pixels>) -> AsyncTask<Render> {
-        AsyncTask::new(Render { shared: Arc::clone(&self.shared), svg, pixels, output: Output::Png })
+    pub fn png(
+        &self,
+        svg: String,
+        pixels: Vec<Pixels>,
+        layers: Option<Vec<NativeLayer>>,
+    ) -> AsyncTask<Render> {
+        AsyncTask::new(Render {
+            shared: Arc::clone(&self.shared),
+            svg,
+            pixels,
+            layers: layers.unwrap_or_default(),
+            output: Output::Png,
+        })
     }
 
     #[napi]
