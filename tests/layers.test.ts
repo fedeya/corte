@@ -503,8 +503,83 @@ it.effect("adds grain that is the same for the same seed", () =>
     const once = yield* grainy(Scene.Filter.Grain({ amount: 0.2, seed: 7 }))
     expect(difference(once, yield* grainy(Scene.Filter.Grain({ amount: 0.2, seed: 7 })))).toBe(0)
     expect(difference(once, yield* grainy(Scene.Filter.Grain({ amount: 0.2, seed: 8 })))).toBeGreaterThan(20)
+    // Fractional seeds (as `Animation.random` produces) are distinct too, not truncated to an integer.
+    expect(
+      difference(
+        yield* grainy(Scene.Filter.Grain({ amount: 0.2, seed: 0.12 })),
+        yield* grainy(Scene.Filter.Grain({ amount: 0.2, seed: 0.87 })),
+      ),
+    ).toBeGreaterThan(20)
     expect(colorsOf(yield* grainy(Scene.Filter.Grain({ amount: 0 })))).toEqual(new Set(["#808080"]))
   }).pipe(Effect.provide(services)),
+)
+
+it.effect(
+  "draws coarser grain smoothly as size grows, clamps size under 1, and keeps grain anchored to the layer",
+  () =>
+    Effect.gen(function* () {
+      const { canvas } = yield* skia()
+      const grainy = (grain: Scene.Filter, at = { x: 0, y: 0 }) =>
+        canvas.rgba(
+          Scene.Frame({
+            width: viewport.width,
+            height: viewport.height,
+            root: Scene.Group({
+              children: [
+                Scene.Group({
+                  at,
+                  layer: { filters: [grain] },
+                  children: [Scene.Rect({ at: { x: 0, y: 0 }, width: 120, height: 80, fill: "#808080" })],
+                }),
+              ],
+            }),
+          }),
+        )
+      // Mean absolute difference between horizontally adjacent pixels: coarser grain varies more slowly.
+      const roughness = (pixels: Uint8Array) => {
+        let sum = 0
+        let count = 0
+        for (let y = 0; y < viewport.height; y++) {
+          for (let x = 0; x < viewport.width - 1; x++) {
+            const at = (y * viewport.width + x) * 4
+            sum += Math.abs((pixels[at] ?? 0) - (pixels[at + 4] ?? 0))
+            count++
+          }
+        }
+        return sum / count
+      }
+      const fine = yield* grainy(Scene.Filter.Grain({ amount: 0.2, size: 1, seed: 3 }))
+      const medium = yield* grainy(Scene.Filter.Grain({ amount: 0.2, size: 2, seed: 3 }))
+      const coarse = yield* grainy(Scene.Filter.Grain({ amount: 0.2, size: 4, seed: 3 }))
+      const huge = yield* grainy(Scene.Filter.Grain({ amount: 0.2, size: 32, seed: 3 }))
+      expect(roughness(medium)).toBeLessThan(roughness(fine) * 0.75)
+      expect(roughness(coarse)).toBeLessThan(roughness(medium) * 0.75)
+      expect(roughness(huge)).toBeLessThan(roughness(coarse))
+      // `size: 32` interpolates smoothly rather than repeating 2×2 nearest-neighbor blocks.
+      let pairsDiffer = 0
+      for (let y = 0; y < viewport.height; y += 2) {
+        for (let x = 0; x < viewport.width; x += 2) {
+          if (huge[(y * viewport.width + x) * 4] !== huge[(y * viewport.width + x + 1) * 4]) pairsDiffer++
+        }
+      }
+      expect(pairsDiffer).toBeGreaterThan(100)
+      // Sizes under 1 clamp to 1.
+      expect(difference(fine, yield* grainy(Scene.Filter.Grain({ amount: 0.2, size: 0.2, seed: 3 })))).toBe(0)
+      // Moving the layer by whole pixels carries its grain with it.
+      const shifted = yield* grainy(Scene.Filter.Grain({ amount: 0.2, size: 2, seed: 3 }), { x: 11, y: 7 })
+      let matched = true
+      for (let y = 0; y < viewport.height - 7; y++) {
+        for (let x = 0; x < viewport.width - 11; x++) {
+          const a = (y * viewport.width + x) * 4
+          const b = ((y + 7) * viewport.width + (x + 11)) * 4
+          if (medium[a] !== shifted[b]) {
+            matched = false
+            break
+          }
+        }
+      }
+      expect(matched).toBe(true)
+    }).pipe(Effect.provide(services)),
 )
 
 it.effect(

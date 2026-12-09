@@ -824,8 +824,11 @@ const corteFilters = {
     params: paramsOf(params),
   }),
   /**
-   * Adds noise over the layer's colors, `amount` from 0 to 1, a value for each of the layer's
-   * pixels, the same for the same `seed`: give it the frame number for grain that moves.
+   * Adds film grain over the layer's colors, `amount` from 0 to 1, anchored to the layer's pixel
+   * grid and the same for the same `seed`. `size` is how many of the layer's pixels across each
+   * grain is, 1 by default: coarser grain (2 or 3) looks softer and compresses much smaller in
+   * H.264. Give `seed` a new value every 2–3 frames — or use `Look.grain(h.reads.time)` — instead
+   * of every frame when file size matters, since per-frame 1 px noise inflates MP4 bitrate sharply.
    */
   Grain: (params: typeof Filters.GrainParams.Encoded): Filter => ({ filter: "corte/Grain", params: paramsOf(params) }),
   /** Keeps `levels` even steps of each of red, green and blue, from 2 to 256: banded, poster colors. */

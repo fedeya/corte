@@ -11,9 +11,7 @@ use std::sync::{Arc, Mutex};
 
 use anyhow::{Context, Result, ensure};
 use image::{ExtendedColorType, ImageEncoder, codecs::png::PngEncoder};
-use skia_safe::{
-    AlphaType, ColorType, Data, ImageInfo, Surface, image::CachingHint, images, surfaces,
-};
+use skia_safe::{AlphaType, ColorType, ImageInfo, Surface, surfaces};
 use usvg::{ImageHrefResolver, ImageKind, Options, Tree, fontdb};
 
 pub use skia_safe::Color;
@@ -34,25 +32,18 @@ fn raster(width: u32, height: u32, rgba: &[u8]) -> Result<Shared> {
         AlphaType::Unpremul,
         None,
     );
-    let row = info.min_row_bytes();
-    let straight = images::raster_from_data(&info, Data::new_copy(rgba), row)
-        .context("Skia could not make an image of the pixels")?;
-    // Skia draws premultiplied pixels in its own order fastest: converted once here, not per draw.
+    // Skia draws premultiplied pixels in its own order fastest: converted once into a single
+    // surface whose backing pixels `image_snapshot()` adopts with no second copy once dropped.
     let native = ImageInfo::new_n32_premul((width as i32, height as i32), None);
-    let mut pixels = vec![0u8; native.compute_min_byte_size()];
+    let mut surface = surfaces::raster(&native, None, None)
+        .context("Skia could not make a surface for the pixels")?;
     ensure!(
-        straight.read_pixels(
-            &native,
-            &mut pixels,
-            native.min_row_bytes(),
-            (0, 0),
-            CachingHint::Disallow
-        ),
+        surface
+            .canvas()
+            .write_pixels(&info, rgba, info.min_row_bytes(), (0, 0)),
         "Skia could not convert the pixels"
     );
-    images::raster_from_data(&native, Data::new_copy(&pixels), native.min_row_bytes())
-        .map(Shared)
-        .context("Skia could not make an image of the pixels")
+    Ok(Shared(surface.image_snapshot()))
 }
 
 pub(crate) fn decode(bytes: &[u8]) -> Result<Shared> {

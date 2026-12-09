@@ -1,10 +1,11 @@
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
+use std::rc::Rc;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, RwLock};
 
-use napi::bindgen_prelude::{AsyncTask, Buffer, Error, Result, Uint8Array};
-use napi::{Env, Task};
+use napi::bindgen_prelude::{AsyncTask, Buffer, BufferSlice, Error, Result, ToNapiValue, TypeName, Uint8Array};
+use napi::{Env, JsValue, Task, ValueType, sys};
 use napi_derive::napi;
 use video_skia::{Assets, Color, Picture, Rasterizer};
 
@@ -46,6 +47,58 @@ pub struct Pixels {
     pub rgba: Uint8Array,
 }
 
+/// A `Vec<u8>` handed to JS as an external `Buffer` whose bytes are reported via
+/// `napi_adjust_external_memory` on creation and subtracted on finalization, so Bun/JSC collects
+/// dead 8 MiB frame buffers promptly instead of letting hundreds of them pile up in RSS.
+pub struct TrackedBuffer(Vec<u8>);
+
+impl TypeName for TrackedBuffer {
+    fn type_name() -> &'static str {
+        Buffer::type_name()
+    }
+
+    fn value_type() -> ValueType {
+        Buffer::value_type()
+    }
+}
+
+impl ToNapiValue for TrackedBuffer {
+    unsafe fn to_napi_value(raw_env: sys::napi_env, mut val: Self) -> Result<sys::napi_value> {
+        let len = val.0.len();
+        if len == 0 {
+            return unsafe { ToNapiValue::to_napi_value(raw_env, Buffer::from(val.0)) };
+        }
+        let env = Env::from_raw(raw_env);
+        let bytes = len as i64;
+        let _ = env.adjust_external_memory(bytes);
+        let ptr = val.0.as_mut_ptr();
+        let cap = val.0.capacity();
+        let finalized = Rc::new(Cell::new(false));
+        let mark = Rc::clone(&finalized);
+        let slice = unsafe {
+            BufferSlice::from_external(&env, ptr, len, (ptr, len, cap, bytes, mark), |env, (ptr, len, cap, bytes, mark)| {
+                mark.set(true);
+                drop(Vec::from_raw_parts(ptr, len, cap));
+                let _ = env.adjust_external_memory(-bytes);
+            })
+        };
+        match slice {
+            Ok(slice) => {
+                std::mem::forget(val.0);
+                Ok(slice.raw())
+            }
+            Err(error) => {
+                if finalized.get() {
+                    std::mem::forget(val.0);
+                } else {
+                    let _ = env.adjust_external_memory(-bytes);
+                }
+                Err(error)
+            }
+        }
+    }
+}
+
 pub struct Render {
     shared: Arc<Shared>,
     svg: String,
@@ -55,7 +108,7 @@ pub struct Render {
 
 impl Task for Render {
     type Output = Vec<u8>;
-    type JsValue = Buffer;
+    type JsValue = TrackedBuffer;
 
     fn compute(&mut self) -> Result<Vec<u8>> {
         let shared = &self.shared;
@@ -103,8 +156,8 @@ impl Task for Render {
         })
     }
 
-    fn resolve(&mut self, _env: Env, output: Vec<u8>) -> Result<Buffer> {
-        Ok(output.into())
+    fn resolve(&mut self, _env: Env, output: Vec<u8>) -> Result<TrackedBuffer> {
+        Ok(TrackedBuffer(output))
     }
 }
 
@@ -206,7 +259,7 @@ pub struct ToYuv420 {
 
 impl Task for ToYuv420 {
     type Output = Vec<u8>;
-    type JsValue = Buffer;
+    type JsValue = TrackedBuffer;
 
     fn compute(&mut self) -> Result<Vec<u8>> {
         use yuvutils_rs::{
@@ -249,8 +302,8 @@ impl Task for ToYuv420 {
         Ok(planes)
     }
 
-    fn resolve(&mut self, _env: Env, output: Vec<u8>) -> Result<Buffer> {
-        Ok(output.into())
+    fn resolve(&mut self, _env: Env, output: Vec<u8>) -> Result<TrackedBuffer> {
+        Ok(TrackedBuffer(output))
     }
 }
 

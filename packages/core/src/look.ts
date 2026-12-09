@@ -10,6 +10,31 @@ import * as Scene from "./scene.ts"
 // itself needs, such as a low `resolution`, stays on the layer.
 
 /**
+ * Film grain: how strong it is, how coarse each clump is, how often it changes, and which pattern.
+ *
+ * @category models
+ */
+export interface Grain {
+  /** How strong, from 0 to 1: 0.06 by default. */
+  readonly amount?: number | undefined
+  /**
+   * How many of the layer's pixels across each grain is, 2 by default: coarser than 1 px noise so
+   * it reads as film rather than digital static and compresses much smaller in H.264. Measured in
+   * the layer's pixels, as `Scene.Filter.Grain` and `Dither` are (a lower-`resolution` layer scales
+   * the grain up with its pixels).
+   */
+  readonly size?: number | undefined
+  /**
+   * How many times a second of the film the grain changes: 12 by default (every 2 frames at 24 fps,
+   * every 2–3 at 30 fps), at any frame rate and across cuts. For fixed texture on a view that
+   * doesn't read `Video.Time`, use `Scene.Filter.Grain({ amount, size: 2 })` directly.
+   */
+  readonly perSecond?: number | undefined
+  /** Which pattern of grain: layers grained apart take different seeds. */
+  readonly seed?: number | undefined
+}
+
+/**
  * Chalk's grain: how far across it is, in the layer's units, and which of its patterns.
  *
  * @category models
@@ -33,6 +58,45 @@ export interface Boil {
   readonly perSecond?: number | undefined
   /** Which pattern of wavering: layers that boil apart take different seeds. */
   readonly seed?: number | undefined
+}
+
+/**
+ * Film grain that is kind to the encoder: coarser clumps (`size` 2 pixels across by default) that
+ * change `perSecond` times a second of the film (12 by default, every 2 frames at 24 fps and every
+ * 2–3 at 30 fps) rather than every frame, cutting an H.264 file roughly in half compared to
+ * per-frame 1 px noise (or to a third at `size: 3`) while still reading as live film. Give it the
+ * moment drawn, `h.reads.time`; layers grained apart take different `seed`s, and `amount <= 0`
+ * emits no filter so fading grain out keeps incremental frame reuse intact. For fixed paper
+ * texture without reading `Video.Time`, use `Scene.Filter.Grain({ amount: 0.06, size: 2 })`.
+ *
+ * ```ts
+ * import { Look, Video } from "corte-video"
+ *
+ * export const Stock = Video.view({
+ *   name: "Stock",
+ *   reads: { time: Video.Time },
+ *   view: (h) =>
+ *     h.layer
+ *       .geometry({ width: "fill", height: "fill" })
+ *       .style({ fill: "#283040", filters: Look.grain(h.reads.time, { amount: 0.08 }) })
+ *       .children(h.label.geometry({ align: "center" }).style({ fontSize: 120, fill: "#F1EFE8" }).children("corte")),
+ * })
+ * ```
+ *
+ * @category materials
+ */
+export const grain = (
+  now: Now,
+  { amount = 0.06, size = 2, perSecond = 12, seed = 0 }: Grain = {},
+): ReadonlyArray<Scene.Filter> => {
+  // Keep non-finite params flowing into `GrainParams` (`Schema.Finite`) so invalid inputs fail
+  // with `Pixels.SourceError` instead of being silently hashed to a finite seed.
+  if (!Number.isFinite(seed) || !Number.isFinite(perSecond)) {
+    return [Scene.Filter.Grain({ amount, size, seed: Number.NaN })]
+  }
+  if (Number.isFinite(amount) && Number.isFinite(size) && amount <= 0) return []
+  const drawing = perSecond <= 0 ? 0 : Math.floor((now.at.flicks * perSecond) / Moment.flicksPerSecond)
+  return [Scene.Filter.Grain({ amount, size, seed: Animation.random(seed, drawing) })]
 }
 
 /**

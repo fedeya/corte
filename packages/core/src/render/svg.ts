@@ -1,6 +1,7 @@
 import * as Effect from "effect/Effect"
 import * as Schema from "effect/Schema"
 import * as DrawnBy from "../internal/drawn-by.ts"
+import * as Filters from "../internal/filters.ts"
 import * as Measure from "../internal/measure.ts"
 import * as Vector from "../internal/vector.ts"
 import { FrameIndex } from "../internal/frame.ts"
@@ -1873,12 +1874,15 @@ export const resolveLayers = <E>({
           new Error(`A layer drew ${pixels.length} bytes; a ${width}×${height} RGBA frame has ${width * height * 4}`),
         )
       }
-      // Each filter draws anew what the one before drew, on the same grid.
+      // Each filter draws anew what the one before drew, on the same grid. Point filters built into
+      // corte never read neighbors from `layer`, so they write straight into `drawn` without a copy.
       let drawn = { width: plan.columns, height: plan.rows, rgba: crop(pixels, width, plan.columns, plan.rows) }
       for (const { filter, params } of layer.filters ?? []) {
         const drawer = filters.get(filter)
         if (drawer === undefined) return yield* new MissingAsset({ kind: "filter", key: filter })
-        const canvas = { width: drawn.width, height: drawn.height, rgba: new Uint8Array(drawn.rgba.length) }
+        const canvas = Filters.inPlace.has(filter)
+          ? drawn
+          : { width: drawn.width, height: drawn.height, rgba: new Uint8Array(drawn.rgba.length) }
         yield* drawer
           .fill(canvas, given(params), drawn, plan.placement)
           .pipe(
