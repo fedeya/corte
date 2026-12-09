@@ -1,45 +1,37 @@
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use std::rc::Rc;
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::sync::{Arc, Mutex, RwLock};
+use std::sync::Arc;
 
-use napi::bindgen_prelude::{AsyncTask, Buffer, BufferSlice, Error, Result, ToNapiValue, TypeName, Uint8Array};
+use napi::bindgen_prelude::{
+    AsyncTask, Buffer, BufferSlice, Error, Result, ToNapiValue, TypeName, Uint8Array, Unknown,
+};
 use napi::{Env, JsValue, Task, ValueType, sys};
 use napi_derive::napi;
-use video_skia::layer_filters::{DitherPattern, LayerFilter, Placement};
-use video_skia::{Assets, Color, Picture, Rasterizer};
+use video_skia::layer_filters::{LayerFilter, Placement};
+use video_skia::{Assets, Color, Drawing, Picture, Rasterizer, scene};
 
 fn failure(error: anyhow::Error) -> Error {
     Error::from_reason(format!("{error:#}"))
 }
 
-static NEXT_ID: AtomicU64 = AtomicU64::new(1);
-// Renderers closed since their surfaces were made; each worker thread drops its own when it next draws.
-static CLOSED: Mutex<Vec<u64>> = Mutex::new(Vec::new());
-
-const KEPT_SCRATCH_SURFACES: usize = 4;
-
 thread_local! {
-    // Frames draw on the libuv pool's threads. Each thread keeps a surface per renderer, so a
-    // surface never crosses threads and several frames draw at once.
-    static SURFACES: RefCell<HashMap<u64, Rasterizer>> = RefCell::new(HashMap::new());
-    // Scratch surfaces for native layers drawn inside a frame, keyed by `(width, height)`, MRU last.
-    static SCRATCH: RefCell<Vec<((i32, i32), Rasterizer)>> = const { RefCell::new(Vec::new()) };
-}
-
-struct Shared {
-    id: u64,
-    width: i32,
-    height: i32,
-    assets: RwLock<Assets>,
-    closed: AtomicBool,
+    // A worker draws one frame at a time. Keep a bounded set of recently used surface sizes.
+    static SURFACES: RefCell<Vec<((i32, i32), Rasterizer)>> = const { RefCell::new(Vec::new()) };
 }
 
 #[derive(Clone, Copy)]
 enum Output {
     Rgba { background: Option<Color> },
     Png,
+}
+
+impl Output {
+    fn rgba(rgb: Option<u32>) -> Self {
+        Self::Rgba {
+            background: rgb.map(|c| Color::from_rgb((c >> 16) as u8, (c >> 8) as u8, c as u8)),
+        }
+    }
 }
 
 /// Pixels a frame shows by `href`, straight RGBA, such as a layer drawn for this frame. They are
@@ -50,6 +42,21 @@ pub struct Pixels {
     pub width: u32,
     pub height: u32,
     pub rgba: Uint8Array,
+}
+
+#[napi(object)]
+pub struct EncodedImage {
+    pub href: String,
+    pub bytes: Uint8Array,
+}
+
+pub struct Render {
+    assets: Arc<Assets>,
+    root: scene::Node,
+    size: (i32, i32),
+    pixels: Vec<Pixels>,
+    encoded: Vec<EncodedImage>,
+    output: Output,
 }
 
 /// A `Vec<u8>` handed to JS as an external `Buffer` whose bytes are reported via
@@ -81,11 +88,17 @@ impl ToNapiValue for TrackedBuffer {
         let finalized = Rc::new(Cell::new(false));
         let mark = Rc::clone(&finalized);
         let slice = unsafe {
-            BufferSlice::from_external(&env, ptr, len, (ptr, len, cap, bytes, mark), |env, (ptr, len, cap, bytes, mark)| {
-                mark.set(true);
-                drop(Vec::from_raw_parts(ptr, len, cap));
-                let _ = env.adjust_external_memory(-bytes);
-            })
+            BufferSlice::from_external(
+                &env,
+                ptr,
+                len,
+                (ptr, len, cap, bytes, mark),
+                |env, (ptr, len, cap, bytes, mark)| {
+                    mark.set(true);
+                    drop(Vec::from_raw_parts(ptr, len, cap));
+                    let _ = env.adjust_external_memory(-bytes);
+                },
+            )
         };
         match slice {
             Ok(slice) => {
@@ -104,342 +117,192 @@ impl ToNapiValue for TrackedBuffer {
     }
 }
 
-/// A decoded built-in layer filter passed from JS to run directly inside `Render::compute`.
-#[napi(object)]
-pub struct NativeFilter {
-    pub kind: String,
-    pub amount: Option<f64>,
-    pub size: Option<f64>,
-    pub detail: Option<f64>,
-    pub seed: Option<f64>,
-    pub softness: Option<f64>,
-    pub offset_x: Option<f64>,
-    pub offset_y: Option<f64>,
-    pub levels: Option<u32>,
-    pub pattern: Option<String>,
-    pub bias: Option<f64>,
-    pub colors: Option<Vec<u32>>,
-}
-
-/// A layer whose filters are all built-in, drawn and filtered on the worker thread without
-/// round-tripping 8 MiB RGBA buffers through JS.
-#[napi(object)]
-pub struct NativeLayer {
-    pub href: String,
-    pub svg: String,
-    pub width: i32,
-    pub height: i32,
-    pub columns: u32,
-    pub rows: u32,
-    pub box_left: f64,
-    pub box_top: f64,
-    pub scale: f64,
-    pub filters: Vec<NativeFilter>,
-}
-
-fn unpack_colors(packed: Option<&[u32]>) -> Vec<[u8; 3]> {
-    packed
-        .unwrap_or(&[])
-        .iter()
-        .map(|&rgb| [((rgb >> 16) & 0xff) as u8, ((rgb >> 8) & 0xff) as u8, (rgb & 0xff) as u8])
-        .collect()
-}
-
-fn decode_filter(filter: &NativeFilter) -> Result<LayerFilter> {
-    match filter.kind.as_str() {
-        "Dither" => {
-            let pattern = match filter.pattern.as_deref().unwrap_or("bayer4") {
-                "none" => DitherPattern::None,
-                "bayer2" => DitherPattern::Bayer2,
-                "bayer4" => DitherPattern::Bayer4,
-                "bayer8" => DitherPattern::Bayer8,
-                other => return Err(Error::from_reason(format!("unknown dither pattern: {other}"))),
-            };
-            Ok(LayerFilter::Dither {
-                palette: unpack_colors(filter.colors.as_deref()),
-                pattern,
-                bias: filter.bias.unwrap_or(0.0),
-            })
-        }
-        "Grain" => Ok(LayerFilter::Grain {
-            amount: filter.amount.unwrap_or(0.0),
-            size: filter.size.unwrap_or(2.0),
-            seed: filter.seed.unwrap_or(0.0),
-        }),
-        "Posterize" => Ok(LayerFilter::Posterize {
-            levels: filter.levels.unwrap_or(2),
-        }),
-        "GradientMap" => Ok(LayerFilter::GradientMap {
-            colors: unpack_colors(filter.colors.as_deref()),
-        }),
-        "Displace" => Ok(LayerFilter::Displace {
-            amount: filter.amount.unwrap_or(0.0),
-            size: filter.size.unwrap_or(1.0),
-            detail: filter.detail.unwrap_or(2.0),
-            seed: filter.seed.unwrap_or(0.0),
-            offset_x: filter.offset_x.unwrap_or(0.0),
-            offset_y: filter.offset_y.unwrap_or(0.0),
-        }),
-        "Holes" => Ok(LayerFilter::Holes {
-            amount: filter.amount.unwrap_or(0.0),
-            softness: filter.softness.unwrap_or(0.2),
-            size: filter.size.unwrap_or(1.0),
-            detail: filter.detail.unwrap_or(2.0),
-            seed: filter.seed.unwrap_or(0.0),
-            offset_x: filter.offset_x.unwrap_or(0.0),
-            offset_y: filter.offset_y.unwrap_or(0.0),
-        }),
-        other => Err(Error::from_reason(format!("unknown native filter: {other}"))),
-    }
-}
-
-fn with_scratch_surface<T>(
-    width: i32,
-    height: i32,
-    draw: impl FnOnce(&mut Rasterizer) -> Result<T>,
-) -> Result<T> {
-    SCRATCH.with(|cell| {
-        let mut scratch = cell.borrow_mut();
-        let key = (width, height);
-        let mut entry = if let Some(pos) = scratch.iter().position(|(k, _)| *k == key) {
-            scratch.remove(pos)
-        } else {
-            (key, Rasterizer::cpu(width, height).map_err(failure)?)
-        };
-        let result = draw(&mut entry.1);
-        scratch.push(entry);
-        while scratch.len() > KEPT_SCRATCH_SURFACES {
-            scratch.remove(0);
-        }
-        result
-    })
-}
-
-pub struct Render {
-    shared: Arc<Shared>,
-    svg: String,
-    pixels: Vec<Pixels>,
-    layers: Vec<NativeLayer>,
-    output: Output,
+#[napi(object, object_from_js = false)]
+pub struct Rendered {
+    pub bytes: TrackedBuffer,
+    pub layer_pixels: Vec<f64>,
 }
 
 impl Task for Render {
-    type Output = Vec<u8>;
-    type JsValue = TrackedBuffer;
+    type Output = (Vec<u8>, Vec<f64>);
+    type JsValue = Rendered;
 
-    fn compute(&mut self) -> Result<Vec<u8>> {
-        let shared = &self.shared;
-        if shared.closed.load(Ordering::Acquire) {
-            return Err(Error::from_reason("Skia renderer is closed"));
+    fn compute(&mut self) -> Result<Self::Output> {
+        let mut layers = self
+            .pixels
+            .iter()
+            .map(|p| {
+                Ok((
+                    p.href.clone(),
+                    Picture::pixels(p.width, p.height, &p.rgba).map_err(failure)?,
+                ))
+            })
+            .collect::<Result<HashMap<_, _>>>()?;
+        for image in &self.encoded {
+            layers.insert(
+                image.href.clone(),
+                Picture::decode(&image.bytes).map_err(failure)?,
+            );
         }
-        let tree = {
-            let assets = shared
-                .assets
-                .read()
-                .map_err(|_| Error::from_reason("the Skia assets are unusable after a panic"))?;
-            let pixels = &self.pixels;
-            // Only draw native layers referenced by this frame's SVG or by another needed layer.
-            let mut needed = vec![false; self.layers.len()];
-            for i in (0..self.layers.len()).rev() {
-                let href = &self.layers[i].href;
-                if self.svg.contains(href)
-                    || ((i + 1)..self.layers.len())
-                        .any(|j| needed[j] && self.layers[j].svg.contains(href))
-                {
-                    needed[i] = true;
-                }
-            }
-            let mut rendered_layers: HashMap<String, Picture> = HashMap::new();
-            for (i, layer) in self.layers.iter().enumerate() {
-                if !needed[i] {
-                    continue;
-                }
-                let decoded_filters: Vec<LayerFilter> = layer
-                    .filters
-                    .iter()
-                    .map(decode_filter)
-                    .collect::<Result<_>>()?;
-                let layer_tree = assets
-                    .parse_with(&layer.svg, |href| {
-                        if let Some(picture) = rendered_layers.get(href) {
-                            return Some(Ok(picture.clone()));
-                        }
-                        pixels
-                            .iter()
-                            .find(|own| own.href == href)
-                            .map(|own| Picture::pixels(&own.href, own.width, own.height, &own.rgba))
-                    })
-                    .map_err(failure)?;
-                let placement = Placement {
-                    box_left: layer.box_left,
-                    box_top: layer.box_top,
-                    scale: layer.scale,
-                };
-                let picture = with_scratch_surface(layer.width, layer.height, |surface| {
-                    surface
-                        .draw_layer(
-                            &layer.href,
-                            &layer_tree,
-                            layer.columns,
-                            layer.rows,
-                            placement,
-                            &decoded_filters,
-                        )
-                        .map_err(failure)
-                })?;
-                rendered_layers.insert(layer.href.clone(), picture);
-            }
-            assets
-                .parse_with(&self.svg, |href| {
-                    if let Some(picture) = rendered_layers.get(href) {
-                        return Some(Ok(picture.clone()));
-                    }
-                    pixels
-                        .iter()
-                        .find(|own| own.href == href)
-                        .map(|own| Picture::pixels(&own.href, own.width, own.height, &own.rgba))
-                })
-                .map_err(failure)?
+        let layer_pixels = RefCell::new(Vec::new());
+        let drawing = Drawing {
+            root: &self.root,
+            assets: &self.assets,
+            layers: &layers,
+            layer_pixels: &layer_pixels,
         };
-        SURFACES.with(|cell| {
+        let bytes = SURFACES.with(|cell| {
             let mut surfaces = cell.borrow_mut();
-            if let Ok(closed) = CLOSED.lock() {
-                surfaces.retain(|id, _| !closed.contains(id));
+            let renderer = match surfaces.iter().position(|(size, _)| *size == self.size) {
+                Some(index) => surfaces.remove(index).1,
+                None => Rasterizer::cpu(self.size.0, self.size.1).map_err(failure)?,
+            };
+            if surfaces.len() == 4 {
+                surfaces.remove(0);
             }
-            if !surfaces.contains_key(&shared.id) {
-                let surface = Rasterizer::cpu(shared.width, shared.height).map_err(failure)?;
-                surfaces.insert(shared.id, surface);
-            }
-            let renderer = surfaces
-                .get_mut(&shared.id)
-                .ok_or_else(|| Error::from_reason("the Skia surface is missing"))?;
-            match self.output {
+            let mut renderer = renderer;
+            let output = match self.output {
                 Output::Rgba { background } => {
                     // Each frame owns its bytes while FFmpeg's stdin is draining.
                     let mut pixels = vec![0; renderer.frame_bytes()];
                     renderer
-                        .draw(&tree, &mut pixels, background)
+                        .draw(drawing, &mut pixels, background)
                         .map_err(failure)?;
                     Ok(pixels)
                 }
-                Output::Png => renderer.png(&tree).map_err(failure),
+                Output::Png => renderer.png(drawing).map_err(failure),
+            };
+            // Limit retained pixel memory independently of the number of viewport sizes.
+            const BUDGET: usize = 32 * 1024 * 1024;
+            if renderer.frame_bytes() <= BUDGET {
+                surfaces.push((self.size, renderer));
+                while surfaces.iter().map(|(_, r)| r.frame_bytes()).sum::<usize>() > BUDGET {
+                    surfaces.remove(0);
+                }
             }
-        })
+            output
+        })?;
+        Ok((bytes, layer_pixels.into_inner()))
     }
 
-    fn resolve(&mut self, _env: Env, output: Vec<u8>) -> Result<TrackedBuffer> {
-        Ok(TrackedBuffer(output))
+    fn resolve(&mut self, _env: Env, (bytes, layer_pixels): Self::Output) -> Result<Rendered> {
+        Ok(Rendered {
+            bytes: TrackedBuffer(bytes),
+            layer_pixels,
+        })
     }
 }
 
 #[napi]
 pub struct CpuRasterizer {
-    shared: Arc<Shared>,
+    assets: Option<Arc<Assets>>,
 }
 
 #[napi]
 impl CpuRasterizer {
-    /// `fonts` in fallback order, `family` the fallback's family; `images` decoded once, by href.
     #[napi(constructor)]
-    pub fn new(
+    pub fn new(fonts: Vec<Uint8Array>) -> Result<Self> {
+        let assets =
+            Assets::new(fonts.iter().map(|font| font.to_vec()).collect()).map_err(failure)?;
+        Ok(Self {
+            assets: Some(Arc::new(assets)),
+        })
+    }
+
+    fn set(&mut self, href: String, picture: Picture) -> Result<()> {
+        let snapshot = self
+            .assets
+            .as_mut()
+            .ok_or_else(|| Error::from_reason("Skia renderer is closed"))?;
+        let assets = Arc::make_mut(snapshot);
+        assets.images.insert(href, Arc::new(picture));
+        Ok(())
+    }
+
+    #[napi]
+    pub fn add_image(&mut self, href: String, bytes: Uint8Array) -> Result<()> {
+        self.set(href, Picture::decode(&bytes).map_err(failure)?)
+    }
+
+    #[napi]
+    pub fn add_vector(
+        &mut self,
+        href: String,
+        svg: String,
+        embedded: Vec<Uint8Array>,
+    ) -> Result<()> {
+        self.set(
+            href,
+            Picture::vector(&svg, embedded.iter().map(|b| b.to_vec()).collect())
+                .map_err(failure)?,
+        )
+    }
+
+    #[napi]
+    pub fn draw_scene(
+        &self,
+        env: Env,
+        root: Unknown,
         width: i32,
         height: i32,
-        fonts: Vec<Uint8Array>,
-        family: String,
-        hrefs: Vec<String>,
-        images: Vec<Uint8Array>,
-    ) -> Result<Self> {
-        if width <= 0 || height <= 0 {
-            return Err(Error::from_reason("empty surface"));
-        }
-        if hrefs.len() != images.len() {
-            return Err(Error::from_reason("every image needs an href"));
-        }
-        let mut assets =
-            Assets::new(fonts.iter().map(|font| font.to_vec()).collect(), family).map_err(failure)?;
-        for (href, image) in hrefs.into_iter().zip(images.iter()) {
-            assets.add_image(href, image).map_err(failure)?;
-        }
-        Ok(Self {
-            shared: Arc::new(Shared {
-                id: NEXT_ID.fetch_add(1, Ordering::Relaxed),
-                width,
-                height,
-                assets: RwLock::new(assets),
-                closed: AtomicBool::new(false),
-            }),
-        })
-    }
-
-    fn assets(&self) -> Result<std::sync::RwLockWriteGuard<'_, Assets>> {
-        if self.shared.closed.load(Ordering::Acquire) {
-            return Err(Error::from_reason("Skia renderer is closed"));
-        }
-        self.shared
-            .assets
-            .write()
-            .map_err(|_| Error::from_reason("the Skia assets are unusable after a panic"))
-    }
-
-    /// Decodes an image frames can show by `href`, such as a video frame. Frames drawing meanwhile
-    /// wait only while it's filed, not while it's decoded.
-    #[napi]
-    pub fn add_image(&self, href: String, bytes: Uint8Array) -> Result<()> {
-        let picture = Picture::decode(&href, &bytes).map_err(failure)?;
-        self.assets()?.insert(href, picture);
-        Ok(())
-    }
-
-    #[napi]
-    pub fn remove_image(&self, href: String) -> Result<()> {
-        self.assets()?.remove_image(&href);
-        Ok(())
-    }
-
-    /// The frame's RGBA pixels, over `background`, a color as 0xRRGGBB, when given, over transparency
-    /// otherwise. `pixels` are what it shows of its own, besides the images registered, and `layers`
-    /// are layers whose built-in filters draw directly on the worker thread.
-    #[napi]
-    pub fn rgba(
-        &self,
-        svg: String,
+        pixels: Vec<Pixels>,
+        encoded: Vec<EncodedImage>,
+        png: bool,
         background: Option<u32>,
-        pixels: Vec<Pixels>,
-        layers: Option<Vec<NativeLayer>>,
-    ) -> AsyncTask<Render> {
-        let background = background.map(|rgb| Color::from_rgb((rgb >> 16) as u8, (rgb >> 8) as u8, rgb as u8));
-        AsyncTask::new(Render {
-            shared: Arc::clone(&self.shared),
-            svg,
+    ) -> Result<AsyncTask<Render>> {
+        let root = env.from_js_value(root)?;
+        Ok(AsyncTask::new(Render {
+            assets: self
+                .assets
+                .clone()
+                .ok_or_else(|| Error::from_reason("Skia renderer is closed"))?,
+            root,
+            size: (width, height),
             pixels,
-            layers: layers.unwrap_or_default(),
-            output: Output::Rgba { background },
-        })
+            encoded,
+            output: if png {
+                Output::Png
+            } else {
+                Output::rgba(background)
+            },
+        }))
     }
 
     #[napi]
-    pub fn png(
-        &self,
-        svg: String,
-        pixels: Vec<Pixels>,
-        layers: Option<Vec<NativeLayer>>,
-    ) -> AsyncTask<Render> {
-        AsyncTask::new(Render {
-            shared: Arc::clone(&self.shared),
-            svg,
-            pixels,
-            layers: layers.unwrap_or_default(),
-            output: Output::Png,
-        })
+    pub fn close(&mut self) {
+        self.assets.take();
     }
+}
 
-    #[napi]
-    pub fn close(&self) {
-        self.shared.closed.store(true, Ordering::Release);
-        if let Ok(mut closed) = CLOSED.lock() {
-            closed.push(self.shared.id);
-        }
+pub struct EncodePicture {
+    rgba: Uint8Array,
+    width: u32,
+    height: u32,
+    alpha: bool,
+}
+impl Task for EncodePicture {
+    type Output = Vec<u8>;
+    type JsValue = TrackedBuffer;
+    fn compute(&mut self) -> Result<Vec<u8>> {
+        video_skia::encode_picture(&self.rgba, self.width, self.height, self.alpha).map_err(failure)
     }
+    fn resolve(&mut self, _: Env, output: Vec<u8>) -> Result<TrackedBuffer> {
+        Ok(TrackedBuffer(output))
+    }
+}
+#[napi]
+pub fn encode_picture(
+    rgba: Uint8Array,
+    width: u32,
+    height: u32,
+    alpha: bool,
+) -> AsyncTask<EncodePicture> {
+    AsyncTask::new(EncodePicture {
+        rgba,
+        width,
+        height,
+        alpha,
+    })
 }
 
 // A frame of straight RGBA as planar YUV 4:2:0 for the encoder: BT.709's matrix in the limited
@@ -458,7 +321,8 @@ impl Task for ToYuv420 {
 
     fn compute(&mut self) -> Result<Vec<u8>> {
         use yuvutils_rs::{
-            BufferStoreMut, YuvConversionMode, YuvPlanarImageMut, YuvRange, YuvStandardMatrix, rgba_to_yuv420,
+            BufferStoreMut, YuvConversionMode, YuvPlanarImageMut, YuvRange, YuvStandardMatrix,
+            rgba_to_yuv420,
         };
         let (width, height) = (self.width, self.height);
         let expected = width as usize * height as usize * 4;
@@ -526,7 +390,11 @@ pub fn read_svg(text: String, font_files: Vec<String>, family: Option<String>) -
 
 #[napi]
 pub fn rgba_to_yuv420(rgba: Uint8Array, width: u32, height: u32) -> AsyncTask<ToYuv420> {
-    AsyncTask::new(ToYuv420 { rgba, width, height })
+    AsyncTask::new(ToYuv420 {
+        rgba,
+        width,
+        height,
+    })
 }
 
 /// Runs built-in layer filters in place on `rgba` (`width × height` straight RGBA). Used when a
@@ -534,13 +402,14 @@ pub fn rgba_to_yuv420(rgba: Uint8Array, width: u32, height: u32) -> AsyncTask<To
 /// implementation in Rust and no duplicated TS math.
 #[napi]
 pub fn apply_layer_filters(
+    env: Env,
     mut rgba: Uint8Array,
     width: u32,
     height: u32,
     box_left: f64,
     box_top: f64,
     scale: f64,
-    filters: Vec<NativeFilter>,
+    filters: Unknown,
 ) -> Result<()> {
     let expected = (width as usize) * (height as usize) * 4;
     if rgba.len() != expected {
@@ -549,7 +418,7 @@ pub fn apply_layer_filters(
             rgba.len()
         )));
     }
-    let decoded: Vec<LayerFilter> = filters.iter().map(decode_filter).collect::<Result<_>>()?;
+    let decoded: Vec<LayerFilter> = env.from_js_value(filters)?;
     let placement = Placement {
         box_left,
         box_top,

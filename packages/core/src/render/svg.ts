@@ -1490,28 +1490,6 @@ const runsPast = (box: Bounds, within: Bounds) =>
   box.right > within.right + 0.5 ||
   box.bottom > within.bottom + 0.5
 
-/**
- * Every video frame a scene shows, so the rasterizer can fetch them before it draws. Layers already
- * drawn to pixels show none of theirs.
- *
- * @category rendering
- */
-export const videoFrames = (
-  scene: Drawn.Frame,
-  layers: Layers = noLayers,
-): ReadonlyArray<{ readonly asset: Drawn.AssetId; readonly time: number }> => {
-  const found: Array<{ readonly asset: Drawn.AssetId; readonly time: number }> = []
-  const visit = (node: Drawn.Node, path: string): void => {
-    if (node._tag === "Video") found.push({ asset: node.asset, time: node.time })
-    if (node._tag === "Group") {
-      if (!layers.has(path)) node.children.forEach((child, index) => visit(child, childPath(node, path, index)))
-      node.mask?.forEach((child, index) => visit(child, maskPath(path, index)))
-    }
-  }
-  visit(scene.root, rootPath)
-  return found
-}
-
 // Layers: groups drawn to pixels of their own, which the frame then shows as images.
 
 const hasBitmaps = (node: Drawn.Node): boolean =>
@@ -1657,8 +1635,8 @@ const planLayer = (
   const { backdrop, children, order } = node
   return {
     frame: Drawn.Frame({
-      width: surface.width,
-      height: surface.height,
+      width: columns,
+      height: rows,
       root: Drawn.Group({
         translate: origin,
         transform: { scale: resolution },
@@ -1716,16 +1694,6 @@ const planPixels = (
   if (outside || across === 0 || down === 0 || !(share > 0)) return undefined
   const size = (length: number) => Math.min(largestCanvas, Math.max(1, Math.ceil(length * share - tolerance)))
   return { columns: size(across), rows: size(down) }
-}
-
-/** The top-left `columns` × `rows` of RGBA pixels `width` wide. */
-const crop = (pixels: Uint8Array, width: number, columns: number, rows: number): Uint8Array => {
-  if (columns === width) return pixels.subarray(0, columns * rows * 4)
-  const cropped = new Uint8Array(columns * rows * 4)
-  for (let row = 0; row < rows; row++) {
-    cropped.set(pixels.subarray(row * width * 4, (row * width + columns) * 4), row * columns * 4)
-  }
-  return cropped
 }
 
 type LayerPlacement = Extract<Placement, { readonly kind: "layer" }>
@@ -1947,7 +1915,7 @@ export const resolveLayers = <E>({
       }
       // Each filter draws anew what the one before drew, on the same grid. Point filters built into
       // corte never read neighbors from `layer`, so they write straight into `drawn` without a copy.
-      let drawn = { width: plan.columns, height: plan.rows, rgba: crop(pixels, width, plan.columns, plan.rows) }
+      let drawn = { width: plan.columns, height: plan.rows, rgba: pixels }
       for (const { filter, params } of layer.filters ?? []) {
         const drawer = filters.get(filter)
         if (drawer === undefined) return yield* new MissingAsset({ kind: "filter", key: filter })
@@ -1978,6 +1946,21 @@ export const resolveLayers = <E>({
     }),
   })
 
+const hasText = (node: Drawn.Node): boolean => {
+  if (node.opacity === 0) return false
+  switch (node._tag) {
+    case "Text":
+    case "TextPath":
+      return node.fontSize > 0
+    case "Group":
+      return node.children.some(hasText) || (node.mask?.some(hasText) ?? false)
+    case "Pixels":
+      return node.inputs?.some((input) => input.children.some(hasText)) ?? false
+    default:
+      return false
+  }
+}
+
 /**
  * Checks whether a frame needs a default font that couldn't be loaded. Visits masks, layers and
  * inputs in drawing order so a failure names the text where rendering would encounter it.
@@ -1995,7 +1978,7 @@ export const checkTextWithoutFont = Effect.fnUntraced(function* ({
   /** The declared filters, corte's own included: a layer's is written as far past the frame as they read. */
   readonly filters: ReadonlyMap<string, Pixels.FilterDrawer>
 }) {
-  if (fonts.defaultFamily !== undefined) return
+  if (fonts.defaultFamily !== undefined || !hasText(scene.root)) return
   const check = (frame: Drawn.Frame, layers: Layers) =>
     draw(frame.root, {
       fonts,

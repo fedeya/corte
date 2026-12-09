@@ -11,6 +11,12 @@ resolver = "3"
 
 [dependencies]
 anyhow = "1"
+harfrust = "0.15"
+unicode-bidi = "0.3"
+unicode-segmentation = "1.13"
+kurbo = "0.13"
+serde = { version = "1", features = ["derive"] }
+svgtypes = "0.16"
 image = { version = "0.25", default-features = false, features = ["png", "jpeg", "webp", "gif"] }
 usvg = "=0.50.0"
 

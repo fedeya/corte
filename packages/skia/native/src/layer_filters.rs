@@ -7,8 +7,11 @@ use std::collections::HashMap;
 use std::sync::{Arc, Mutex, OnceLock};
 
 /// A decoded, validated built-in layer filter ready to run on straight RGBA pixels.
+#[derive(serde::Deserialize)]
+#[serde(tag = "kind", rename_all_fields = "camelCase")]
 pub enum LayerFilter {
     Dither {
+        #[serde(rename = "colors", deserialize_with = "colors")]
         palette: Vec<[u8; 3]>,
         pattern: DitherPattern,
         bias: f64,
@@ -22,6 +25,7 @@ pub enum LayerFilter {
         levels: u32,
     },
     GradientMap {
+        #[serde(deserialize_with = "colors")]
         colors: Vec<[u8; 3]>,
     },
     Displace {
@@ -43,7 +47,13 @@ pub enum LayerFilter {
     },
 }
 
-#[derive(Clone, Copy)]
+fn colors<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Vec<[u8; 3]>, D::Error> {
+    let packed = <Vec<u32> as serde::Deserialize>::deserialize(d)?;
+    Ok(packed.into_iter().map(|rgb| [(rgb >> 16) as u8, (rgb >> 8) as u8, rgb as u8]).collect())
+}
+
+#[derive(Clone, Copy, serde::Deserialize)]
+#[serde(rename_all = "lowercase")]
 pub enum DitherPattern {
     None,
     Bayer2,

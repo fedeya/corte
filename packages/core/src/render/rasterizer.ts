@@ -9,8 +9,7 @@ import type { AssetError, Loaded } from "./assets.ts"
 import type { FrameLayoutError } from "./layout.ts"
 import type { MissingAsset, TextWithoutFontError } from "./svg.ts"
 
-// What drawing a frame fails with before Skia sees it, as SVG is laid out: the errors a canvas's
-// methods name, so a program can match them.
+// Layout and resource errors that the canvas reports before a native draw.
 export { FrameLayoutError } from "./layout.ts"
 export { MissingAsset, TextWithoutFontError } from "./svg.ts"
 
