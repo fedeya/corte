@@ -7,7 +7,6 @@ import * as Flag from "effect/cli/Flag"
 import * as Composition from "@corte/core/Composition"
 import * as MovieInternal from "@corte/core/internal/movie"
 import * as Output from "@corte/core/internal/output"
-import * as Rasterizer from "@corte/core/Rasterizer"
 import * as Layout from "@corte/core/internal/layout"
 import * as Svg from "@corte/core/internal/svg"
 import * as Still from "@corte/core/internal/still"
@@ -19,7 +18,7 @@ import { answering } from "../terminal/report.ts"
 import * as Monitor from "../terminal/monitor.ts"
 import * as Position from "../reading/position.ts"
 import { namedScene, range, sourceArgs, stillPath } from "../flags.ts"
-import { meantAt, prepare, rasterizer } from "../film.ts"
+import { canvasFor, meantAt, prepare } from "../film.ts"
 import { stillFacts, stillOf } from "../still.ts"
 
 const motionViews = Flag.String("view").pipe(
@@ -92,7 +91,7 @@ export const motion = Command.make(
             const picture = Motion.trail(reference, motions, {
               labeled: prepared.assets.fonts.defaultFamily !== undefined,
             })
-            const canvas = yield* (yield* Rasterizer.Rasterizer).prepare(prepared.assets)
+            const canvas = yield* canvasFor(prepared.assets, picture)
             const done = yield* Monitor.spinning(
               "drawing the paths",
               Still.draw(canvas, picture, still.format, still.quality).pipe(
@@ -104,7 +103,7 @@ export const motion = Command.make(
             const fs = yield* FileSystem.FileSystem
             yield* Output.publish(output.value, (path) => fs.writeFile(path, done.bytes))
             return { output: output.value, ...stillFacts(still.format, done), drawn: done }
-          }).pipe(Effect.provide(rasterizer))
+          })
       const warnings = [...Motion.warningsOf(every), ...(drawn?.warnings ?? [])]
       const trail =
         drawn === undefined ? {} : { trail: { output: drawn.output, format: drawn.format, bytes: drawn.bytes } }

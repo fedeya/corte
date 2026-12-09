@@ -20,9 +20,10 @@ thread_local! {
     static SURFACES: RefCell<Surfaces> = const { RefCell::new(Surfaces(Vec::new())) };
 }
 
-static GPU: OnceLock<std::result::Result<Arc<Gpu>, String>> = OnceLock::new();
+type OpenedGpu = (Arc<Gpu>, i32);
+static GPU: OnceLock<std::result::Result<OpenedGpu, String>> = OnceLock::new();
 
-fn gpu() -> Result<&'static Arc<Gpu>> {
+fn gpu() -> Result<&'static OpenedGpu> {
     GPU.get_or_init(|| Gpu::open().map_err(|error| format!("{error:#}")))
         .as_ref()
         .map_err(|error| Error::from_reason(error.as_str()))
@@ -105,7 +106,7 @@ fn lend() -> Result<Lent> {
         if workers.count < GPU_WORKERS {
             workers.count += 1;
             drop(workers);
-            return match gpu().and_then(|gpu| gpu.context().map_err(failure)) {
+            return match gpu().and_then(|(gpu, _)| gpu.context().map_err(failure)) {
                 Ok(context) => Ok(Lent(Some(Worker {
                     surfaces: Surfaces::default(),
                     context,
@@ -130,6 +131,7 @@ pub struct GpuDevice {
     pub api: String,
     pub software: bool,
     pub driver_key: String,
+    pub max_size: i32,
 }
 
 pub struct OpenGpu;
@@ -139,12 +141,13 @@ impl Task for OpenGpu {
     type JsValue = GpuDevice;
 
     fn compute(&mut self) -> Result<GpuDevice> {
-        let gpu = gpu()?;
+        let (gpu, max_size) = gpu()?;
         Ok(GpuDevice {
             name: gpu.name().to_owned(),
             api: gpu.api().to_owned(),
             software: gpu.is_software(),
             driver_key: gpu.driver_key(),
+            max_size: *max_size,
         })
     }
 

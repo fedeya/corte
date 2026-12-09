@@ -4,7 +4,8 @@
   "private": true,
   "type": "module",
   "exports": {
-    ".": "./src/index.ts"
+    ".": "./src/index.ts",
+    "./internal/draw-size": "./src/draw-size.ts"
   },
   "dependencies": {
     "@corte/core": "workspace:*",

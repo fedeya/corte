@@ -28,6 +28,7 @@ import * as Layout from "@corte/core/internal/layout"
 import * as Native from "@corte/core/internal/native"
 import * as Measure from "@corte/core/internal/measure"
 import * as Svg from "@corte/core/internal/svg"
+import { DrawSize } from "./draw-size.ts"
 
 const NativeFunction = Schema.declare(Predicate.isFunction)
 const decodeBinding = Schema.decodeUnknownEffect(
@@ -39,6 +40,7 @@ const decodeGpu = Schema.decodeUnknownEffect(
     api: DeviceInfo.cases.Gpu.fields.api,
     software: DeviceInfo.cases.Gpu.fields.software,
     driverKey: Schema.String,
+    maxSize: Schema.Int.check(Schema.isGreaterThan(0)),
   }),
 )
 const decodeMethods = Schema.decodeUnknownEffect(
@@ -94,9 +96,17 @@ const deviceOf = Effect.fnUntraced(function* (binding: Binding, mode: "gpu" | "a
     if (mode === "gpu") return yield* skiaError(new GpuUnavailableError({ cause: opened.failure }))
     return cpu("missing", opened.failure)
   }
-  const { name, api, software, driverKey } = yield* decodeGpu(opened.success).pipe(Effect.mapError(binding.outdated))
+  const { name, api, software, driverKey, maxSize } = yield* decodeGpu(opened.success).pipe(
+    Effect.mapError(binding.outdated),
+  )
   if (software && mode === "auto") {
     return cpu("emulated", `${name}, through ${api}`)
+  }
+  const size = yield* DrawSize
+  if (size !== undefined && (size.width > maxSize || size.height > maxSize)) {
+    const cause = `${name} supports draw surfaces up to ${maxSize} pixels per side, and this needs ${size.width}×${size.height}`
+    if (mode === "gpu") return yield* skiaError(new GpuUnavailableError({ cause }))
+    return cpu("missing", cause)
   }
   return Device.of({
     info: { _tag: "Gpu", name, api, software },

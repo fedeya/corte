@@ -3,6 +3,7 @@ import { describe, expect, it } from "@effect/vitest"
 import { Effect, FileSystem, Layer, Path, Result } from "effect"
 import { Assets, Scene, Skia } from "corte-video"
 import { Device, Rasterizer } from "corte-video/Rasterizer"
+import { DrawSize } from "../packages/skia/src/draw-size.ts"
 import { inter } from "../examples/hello-video/settings.ts"
 import { services } from "./support.ts"
 
@@ -143,6 +144,17 @@ describe("where frames are drawn", () => {
   it.effect.runIf(Result.isFailure(gpuDevice))("fails with a typed reason when an explicit GPU is missing", () =>
     Effect.map(Effect.flip(deviceOn(Skia.layerGpu)), (error) => {
       expect(error.reason._tag).toBe("GpuUnavailableError")
+    }),
+  )
+
+  it.effect.runIf(found._tag === "Gpu")("selects the CPU before drawing if the requested size exceeds GPU limits", () =>
+    Effect.gen(function* () {
+      const oversized = Layer.succeed(DrawSize, { width: 1_000_000, height: 2 })
+      const selected = yield* deviceOn(Skia.layerAuto.pipe(Layer.provide(oversized)))
+      expect(selected).toMatchObject({ _tag: "Cpu", reason: "missing", detail: expect.stringContaining("1000000×2") })
+      const failure = yield* Effect.flip(deviceOn(Skia.layerGpu.pipe(Layer.provide(oversized))))
+      expect(failure.reason._tag).toBe("GpuUnavailableError")
+      expect(failure.message).toContain("1000000×2")
     }),
   )
 

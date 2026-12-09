@@ -33,7 +33,7 @@ import * as Position from "../reading/position.ts"
 import * as CliMeasure from "../measure.ts"
 import * as Screen from "../terminal/screen.ts"
 import { loudness, namedScene, range, sourceArgs } from "../flags.ts"
-import { prepare, rasterizer } from "../film.ts"
+import { prepare, rasterizerFor } from "../film.ts"
 import * as SourceThreads from "../sources/threads.ts"
 import * as Segments from "../segments.ts"
 
@@ -738,7 +738,7 @@ export const render = Command.make(
           `Wrote ${output} · the sound alone · ${seconds(milliseconds)} total`,
         ])
       }
-      const [rasterizerTime, rendering] = yield* Effect.timed(Layer.build(rasterizer))
+      const [rasterizerTime, rendering] = yield* Effect.timed(Layer.build(rasterizerFor(prepared.video)))
       const prepMs = compositionMs + Duration.toMillis(rasterizerTime)
       if (processes > 1 && !output.toLowerCase().endsWith(".gif")) {
         return yield* inProcesses({

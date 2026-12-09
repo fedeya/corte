@@ -114,7 +114,7 @@ Use MOV or WebM for overlays and lower thirds you'll place in an editor. MP4, MO
 
 Every frame is drawn by Skia through its native addon, which comes in a package for each platform (macOS, Linux with glibc and Windows, on x64 and ARM64). It decodes images and video frames once instead of every frame, and draws several frames at once on worker threads.
 
-Skia draws on the CPU by default. To try GPU drawing, use `CORTE_DRAW_ON=gpu corte render Film.ts`. Skia uses Metal on macOS and Vulkan on Linux and Windows. With `CORTE_DRAW_ON=auto`, Skia probes for a hardware GPU at startup and uses the CPU if the probe fails or finds only software Vulkan. The choice applies to the entire render. If a frame exceeds a GPU's limits, rerun with `CORTE_DRAW_ON=cpu`.
+The CLI defaults to `CORTE_DRAW_ON=auto`. Skia uses a hardware GPU when available, through Metal on macOS or Vulkan on Linux and Windows. It uses the CPU if the probe fails, finds only software Vulkan, or the requested dimensions exceed Skia's GPU surface limit. Each render uses one device. Set `CORTE_DRAW_ON=cpu` to select the CPU explicitly or `CORTE_DRAW_ON=gpu` to require a GPU backend.
 
 `corte doctor` reports the selected device and `corte render --json` records it in `drawnOn`. A GPU can change antialiasing and filter pixels slightly, so `corte snapshot` always uses the CPU. The GPU path still reads each frame back to memory for encoding. Compare total render time on your film when choosing a device.
 

@@ -21,19 +21,20 @@ pub struct Gpu {
 impl Gpu {
     /// The machine's GPU, a hardware one before one emulated on the CPU (Mesa's lavapipe,
     /// SwiftShader), once Skia has drawn on it and read its pixels back.
-    pub fn open() -> Result<Arc<Self>> {
+    pub fn open() -> Result<(Arc<Self>, i32)> {
         Backend::open()
     }
 
-    fn checked(backend: Backend, name: String, software: bool) -> Result<Arc<Self>> {
+    fn checked(backend: Backend, name: String, software: bool) -> Result<(Arc<Self>, i32)> {
         let gpu = Arc::new(Self {
             backend,
             name,
             software,
         });
-        gpu.check()
+        let max_size = gpu
+            .check()
             .with_context(|| format!("Skia could not draw on {} with {}", gpu.name, API))?;
-        Ok(gpu)
+        Ok((gpu, max_size))
     }
 
     /// The device's name, as its driver gives it: `Apple M3 Max`.
@@ -73,8 +74,9 @@ impl Gpu {
     }
 
     // Draws two pixels and reads them back.
-    fn check(self: &Arc<Self>) -> Result<()> {
+    fn check(self: &Arc<Self>) -> Result<i32> {
         let context = self.context()?;
+        let max_size = context.0.direct.borrow().max_render_target_size();
         let mut surface = context.surface(2, 1)?;
         let _queue = self.queue();
         let mut pixels = [0u8; 8];
@@ -95,7 +97,7 @@ impl Gpu {
             pixels == [255, 0, 0, 255, 0, 0, 255, 255],
             "it drew {pixels:?}, not red then blue"
         );
-        Ok(())
+        Ok(max_size)
     }
 }
 
@@ -192,7 +194,7 @@ mod metal {
     }
 
     impl Backend {
-        pub(super) fn open() -> Result<Arc<super::Gpu>> {
+        pub(super) fn open() -> Result<(Arc<super::Gpu>, i32)> {
             let device = MTLCreateSystemDefaultDevice().context("this Mac has no Metal device")?;
             let queue = device
                 .newCommandQueue()
@@ -290,7 +292,7 @@ mod vulkan {
     }
 
     impl Backend {
-        pub(super) fn open() -> Result<Arc<super::Gpu>> {
+        pub(super) fn open() -> Result<(Arc<super::Gpu>, i32)> {
             // SAFETY: the loader is opened once, and lives as long as the process's GPU.
             let entry = unsafe { ash::Entry::load() }.context("no Vulkan loader")?;
             let application = vk::ApplicationInfo::default().api_version(API_VERSION);
@@ -351,7 +353,7 @@ mod vulkan {
             Ok(found)
         }
 
-        fn device(instance: &Arc<Instance>, adapter: Adapter) -> Result<Arc<super::Gpu>> {
+        fn device(instance: &Arc<Instance>, adapter: Adapter) -> Result<(Arc<super::Gpu>, i32)> {
             let Adapter {
                 physical,
                 family,

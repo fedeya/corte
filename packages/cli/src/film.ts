@@ -7,12 +7,14 @@ import * as Predicate from "effect/Predicate"
 import * as Schema from "effect/Schema"
 import type * as Stdio from "effect/Stdio"
 import * as CliError from "effect/cli/CliError"
+import type * as Assets from "@corte/core/Assets"
 import * as Composition from "@corte/core/Composition"
 import * as Rate from "@corte/core/internal/rate"
 import * as Scenes from "@corte/core/internal/scenes"
-import type * as Rasterizer from "@corte/core/Rasterizer"
+import * as Rasterizer from "@corte/core/Rasterizer"
 import { again, Hinted } from "./terminal/report.ts"
 import type * as SkiaModule from "@corte/skia"
+import { DrawSize, type Size } from "@corte/skia/internal/draw-size"
 
 // What a command does with a film first: load it, prepare it, give it Skia to draw with, give its
 // format, and when a frame is past a shot's end, say the frame likely meant.
@@ -44,10 +46,17 @@ const rasterizers = {
 /** Skia for CLI draws. `auto` prefers hardware; an explicit GPU must be usable. */
 export const rasterizer = Layer.unwrap(
   Config.Literals(["cpu", "gpu", "auto"], "CORTE_DRAW_ON").pipe(
-    Config.withDefault("cpu"),
+    Config.withDefault("auto"),
     Effect.map((mode) => rasterizers[mode]),
   ),
 )
+
+/** Selects a device using the largest frame the command needs. */
+export const rasterizerFor = (size: Size) => rasterizer.pipe(Layer.provide(Layer.succeed(DrawSize, size)))
+
+/** Prepares a canvas on a device that can draw the requested size. */
+export const canvasFor = (assets: Assets.Loaded, size: Size) =>
+  Effect.flatMap(Rasterizer.Rasterizer, (raster) => raster.prepare(assets)).pipe(Effect.provide(rasterizerFor(size)))
 
 const load = Effect.fn("CLI.loadComposition")(function* (source: string) {
   const path = yield* Path.Path

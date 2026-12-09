@@ -1,5 +1,7 @@
+import * as Context from "effect/Context"
 import * as Effect from "effect/Effect"
 import * as FileSystem from "effect/FileSystem"
+import * as Layer from "effect/Layer"
 import * as Option from "effect/Option"
 import * as Command from "effect/cli/Command"
 import * as Flag from "effect/cli/Flag"
@@ -18,7 +20,7 @@ import * as Position from "../reading/position.ts"
 import * as CliMeasure from "../measure.ts"
 import { at, namedScene, quality, sourceArgs, stillPath } from "../flags.ts"
 import { stillFacts, stillOf } from "../still.ts"
-import { meantAt, prepare, rasterizer } from "../film.ts"
+import { meantAt, prepare, rasterizerFor } from "../film.ts"
 
 const focusViews = Flag.String("focus").pipe(
   Flag.withDescription(
@@ -51,8 +53,15 @@ export const frame = Command.make(
       const names = Option.isSome(focus) ? focus.value.split(",").map((name) => name.trim()) : []
       const focused = names.length === 0 ? undefined : yield* Focus.focus(whole, views, names, index)
       const picture = focused?.picture ?? whole
-      const rasterizer = yield* Rasterizer.Rasterizer
-      const { info: device } = yield* Rasterizer.Device
+      const rendering = yield* Layer.build(
+        rasterizerFor(
+          measure
+            ? { width: Math.max(whole.width, picture.width), height: Math.max(whole.height, picture.height) }
+            : picture,
+        ),
+      )
+      const rasterizer = Context.get(rendering, Rasterizer.Rasterizer)
+      const { info: device } = Context.get(rendering, Rasterizer.Device)
       const canvas = yield* rasterizer.prepare(prepared.assets)
       const drawn = yield* Monitor.spinning(
         `drawing frame ${index}`,
@@ -140,7 +149,7 @@ export const frame = Command.make(
         }),
       )
     },
-    (effect) => effect.pipe(Effect.provide(rasterizer), Effect.scoped, meantAt, answering),
+    (effect) => effect.pipe(Effect.scoped, meantAt, answering),
   ),
 ).pipe(
   Command.withDescription("Render a single frame to a picture: PNG, JPEG or WebP, by the output's extension"),

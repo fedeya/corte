@@ -1386,16 +1386,29 @@ describe.concurrent("the CLI answers in JSON", { timeout: 60_000 }, () => {
     () =>
       Effect.gen(function* () {
         const film = yield* (yield* FileSystem.FileSystem).makeTempDirectoryScoped()
-        const { answer, code } = yield* corte(film, ["doctor", "--json"], { CORTE_DRAW_ON: undefined })
+        const args = ["doctor", "--json"]
+        const [{ answer, code }, automatic, cpu] = yield* Effect.all(
+          [
+            corte(film, args, { CORTE_DRAW_ON: undefined }),
+            corte(film, args, { CORTE_DRAW_ON: "auto" }),
+            corte(film, args, { CORTE_DRAW_ON: "cpu" }),
+          ],
+          { concurrency: "unbounded" },
+        )
         expect(code).toBe(0)
         expect(answer).toMatchObject({
           ok: true,
           platform: yield* nativePlatform,
           can: { render: true },
-          drawsOn: { kind: "cpu", reason: "selected" },
+          drawsOn: { kind: expect.stringMatching(/^(cpu|gpu)$/) },
         })
-        const { checks } = yield* Schema.decodeUnknownEffect(
+        expect(cpu).toMatchObject({
+          code: 0,
+          answer: { can: { render: true }, drawsOn: { kind: "cpu", reason: "selected" } },
+        })
+        const { checks, drawsOn } = yield* Schema.decodeUnknownEffect(
           Schema.Struct({
+            drawsOn: Schema.Unknown,
             checks: Schema.Array(
               Schema.Struct({
                 id: Schema.String,
@@ -1407,6 +1420,7 @@ describe.concurrent("the CLI answers in JSON", { timeout: 60_000 }, () => {
             ),
           }),
         )(answer)
+        expect(automatic).toMatchObject({ code: 0, answer: { drawsOn } })
         expect(checks.map((check) => check.id)).toEqual(
           expect.arrayContaining(["ffmpeg", "gpu", "hearing", "generate:openai", "generate:chatgpt", "blender", "uv"]),
         )

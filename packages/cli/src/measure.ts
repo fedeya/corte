@@ -61,7 +61,7 @@ export const drawnOn = (device: Rasterizer.DeviceInfo) =>
 // Why a rasterizer draws on the CPU, in words.
 const whyCpu: Record<Extract<Rasterizer.DeviceInfo, { readonly _tag: "Cpu" }>["reason"], (detail: string) => string> = {
   selected: (detail) => detail,
-  missing: (detail) => `no GPU (${detail})`,
+  missing: (detail) => `GPU unavailable (${detail})`,
   emulated: (detail) => `the only GPU, ${detail}, is emulated in software`,
 }
 

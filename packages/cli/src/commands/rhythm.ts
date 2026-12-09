@@ -9,7 +9,6 @@ import * as MovieInternal from "@corte/core/internal/movie"
 import * as Output from "@corte/core/internal/output"
 import * as Rate from "@corte/core/internal/rate"
 import * as Still from "@corte/core/internal/still"
-import * as Rasterizer from "@corte/core/Rasterizer"
 import * as Media from "../reading/media.ts"
 import * as Played from "../reading/played.ts"
 import * as Position from "../reading/position.ts"
@@ -20,7 +19,7 @@ import type * as Cards from "../terminal/cards/index.ts"
 import { answering, flagValue, Hinted, quoted } from "../terminal/report.ts"
 import * as Monitor from "../terminal/monitor.ts"
 import { namedScene, range, sourceArgs, stillPath } from "../flags.ts"
-import { prepare, rasterizer } from "../film.ts"
+import { canvasFor, prepare } from "../film.ts"
 import { stillFacts, stillOf } from "../still.ts"
 
 // `corte rhythm`: a film's pacing, motion and sound over time, read from the film and its render.
@@ -260,11 +259,14 @@ export const rhythm = Command.make(
               thumbnails,
               labeled: prepared.assets.fonts.defaultFamily !== undefined,
             })
-            const canvas = yield* (yield* Rasterizer.Rasterizer).prepare({
-              ...prepared.assets,
-              images: new Map(chart.images.map((image) => [image.id, image])),
-              videos: new Map(),
-            })
+            const canvas = yield* canvasFor(
+              {
+                ...prepared.assets,
+                images: new Map(chart.images.map((image) => [image.id, image])),
+                videos: new Map(),
+              },
+              chart.frame,
+            )
             const done = yield* Monitor.spinning(
               "drawing the rhythm",
               Still.draw(canvas, chart.frame, still.format, still.quality),
@@ -277,7 +279,7 @@ export const rhythm = Command.make(
               drawn: done,
               chart: chart.frame,
             }
-          }).pipe(Effect.provide(rasterizer))
+          })
 
       const facts = `${shown} · ${report.seconds}s · ${media.width}×${media.height} at ${Rate.format(fps)} (a frame is ${Math.round(1000 / fps)} ms)`
       const summary = summaryOf(report)
