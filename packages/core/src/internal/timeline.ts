@@ -305,8 +305,6 @@ export const Spoken = Schema.Struct({
    * own, or its voice's.
    */
   group: Schema.optionalKey(Schema.String),
-  /** The shot whose program was running when this line started, by key, if any. */
-  shot: Schema.optionalKey(Schema.String),
 })
 export type Spoken = typeof Spoken.Type
 
@@ -534,12 +532,6 @@ export interface Request {
 
 /** What has a name in a layout: the renderer and the mix find each by it, so one name is one thing. */
 export type Named = "view" | "key" | "sound" | "voice" | "group" | "footage" | "nest" | "transition"
-
-/**
- * The shot whose program a part of the timeline runs in, by key: what an overlay or a line started
- * there belongs to. None outside every shot, and in a nest until one of its own starts.
- */
-export const InShot = Context.Reference<string | undefined>("corte/Film/InShot", { defaultValue: () => undefined })
 
 /**
  * A nest laid out: its name, the size its shots are drawn at, its own timing from its own zero, the

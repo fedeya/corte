@@ -46,9 +46,9 @@ const strictMake = { disableChecks: true, parseOptions: { onExcessProperty: "err
  * @category models
  */
 export interface Frame {
-  /** The outgoing shot's picture, sized to the frame, with its shot overlays (and its captions when `captions.over` is `"shot"`). */
+  /** The outgoing shot's picture, sized to the frame, with its shot overlays. */
   readonly outgoing: Drawn<never>
-  /** The incoming shot's picture, sized to the frame, with its shot overlays (and its captions when `captions.over` is `"shot"`). */
+  /** The incoming shot's picture, sized to the frame, with its shot overlays. */
   readonly incoming: Drawn<never>
   /**
    * Progress across the transition after easing: 0 to 1 for monotonic easings; overshooting

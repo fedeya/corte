@@ -6,7 +6,6 @@ import * as Layer from "effect/Layer"
 import type * as Scope from "effect/Scope"
 import {
   type Group,
-  InShot,
   type InvalidValueError,
   now,
   type OpenLine,
@@ -328,7 +327,6 @@ export const Voice =
       const start = yield* now
       const end = Moment.add(start, length)
       const caption = line.caption === false ? undefined : (line.caption ?? text)
-      const shot = yield* InShot
       const record: OpenLine = {
         voice: key,
         ...(options.speaker === undefined ? {} : { speaker: options.speaker }),
@@ -340,7 +338,6 @@ export const Voice =
         take,
         ...placement,
         ...(through === undefined ? {} : { group: through.name }),
-        ...(shot === undefined ? {} : { shot }),
       }
       recorder.lines.push(record)
       // Cut now, if it's still being said, waking what waits for its end.

@@ -1,13 +1,13 @@
 import { describe, expect, it } from "@effect/vitest"
-import { Duration, Effect, Schema } from "effect"
+import { Effect, Schema } from "effect"
 import { Component } from "effect/ui"
-import { Captions, Composition, Cut, Film, Footage, Pixels, Scene, Speech, Transition, Video } from "corte-video"
+import { Composition, Cut, Film, Footage, Pixels, Scene, Transition, Video } from "corte-video"
 import { assets } from "../examples/hello-video/settings.ts"
 import { services, skiaOver, spaceBuild, withGpu } from "./support.ts"
 
 // Programmable transitions between shots: the unified `Transition` catalog (`fade`, `wipe`, `slide`,
 // `iris`, `slice`, `zoom`), `Transition.make` custom Effect UI views, WGSL shader transitions,
-// 1-bit dither dissolves, `Transition.easing`, and shot-scoped captions (`captions: { over: "shot" }`).
+// 1-bit dither dissolves, and `Transition.easing`.
 
 const video = { width: 40, height: 20, fps: 10 } as const
 
@@ -457,149 +457,6 @@ describe("Transition.make", () => {
   )
 })
 
-describe("captions with transitions (captions.over)", () => {
-  class Voice extends Speech.Voice<Voice>()("transition/Voice") {}
-  const speak = Voice.toLayer({
-    speak: (lines: ReadonlyArray<Speech.Voice.Line>) =>
-      Effect.succeed(
-        lines.map(() => Speech.wav({ sampleRate: 48_000, channels: [new Float32Array(Math.round(48_000 * 0.5))] })),
-      ),
-  })
-
-  // A solid green caption bar in the middle of the frame so pixel checks are unambiguous.
-  const GreenBar = Video.view({
-    name: "GreenBar",
-    props: Schema.Struct({ caption: Captions.Active }),
-    view: (h) => h.rect.geometry({ at: { x: 16, y: 6 }, width: 8, height: 8 }).style({ fill: "#00FF00" }),
-  })
-
-  // Transition that shifts outgoing 16px left and hides incoming so we can see whether the caption
-  // moved with outgoing (`over: "shot"`) or stayed centred over the film (`over: "film"`).
-  const ShiftOutgoing = Transition.make("ShiftOutgoing", {
-    view: (h, { outgoing, incoming }) =>
-      h.group
-        .geometry({ width: "fill", height: "fill" })
-        .children(incoming, h.group.style({ translate: { x: -16, y: 0 } }).children(outgoing)),
-  })
-
-  const makeFilm = (over: "film" | "shot", outsideShot = false) =>
-    Film.composition({
-      video,
-      assets,
-      captions: { linger: "0.5 seconds", over, draw: Captions.view(GreenBar) },
-      timeline: () =>
-        Effect.gen(function* () {
-          if (outsideShot) {
-            yield* Effect.forkScoped(
-              Effect.gen(function* () {
-                yield* Effect.sleep("0.6 seconds")
-                yield* Voice.say("Narration")
-              }),
-            )
-            yield* Film.shot(Scarlet, Effect.sleep("1 second"))
-          } else {
-            yield* Film.shot(
-              Scarlet,
-              Effect.gen(function* () {
-                yield* Effect.sleep("0.5 seconds")
-                yield* Voice.say("Corte!")
-              }),
-              { length: "1 second" },
-            )
-          }
-          yield* Film.shot(Navy, Effect.sleep("1 second"), { transition: ShiftOutgoing("0.4 seconds") })
-        }),
-    }).pipe(Composition.provide(speak))
-
-  it.effect("splits/transforms a shot's caption with its shot when captions.over is 'shot'", () =>
-    Effect.gen(function* () {
-      // With over: "film" (default), the caption stays centred at x=20 above the transition.
-      const overFilm = yield* prepare(makeFilm("film"))
-      const filmFrame = yield* (yield* skiaOver(overFilm.assets)).look(
-        yield* overFilm.sceneAt(Composition.FrameIndex.make(10)),
-      )
-      expect(filmFrame.at(20, 10)).toEqual([0, 255, 0])
-      expect(filmFrame.at(4, 10)).toEqual([255, 0, 0])
-
-      // With over: "shot", the caption belongs to Scarlet (outgoing) and shifts 16px left with it!
-      const overShot = yield* prepare(makeFilm("shot"))
-      const shotFrame = yield* (yield* skiaOver(overShot.assets)).look(
-        yield* overShot.sceneAt(Composition.FrameIndex.make(10)),
-      )
-      expect(shotFrame.at(4, 10)).toEqual([0, 255, 0])
-      expect(shotFrame.at(20, 10)).toEqual([255, 0, 0])
-
-      // Exporting cues is unchanged, and Film.still still draws without captions.
-      expect(overShot.captions).toEqual(overFilm.captions)
-      const still = yield* (yield* skiaOver(overShot.assets)).look(
-        yield* Film.still(overShot, Scarlet, { at: "0.7 seconds" }),
-      )
-      expect(still.at(20, 10)).toEqual([255, 0, 0])
-
-      // A line spoken outside any shot stays over the film even when over: "shot".
-      const outside = yield* prepare(makeFilm("shot", true))
-      const outsideFrame = yield* (yield* skiaOver(outside.assets)).look(
-        yield* outside.sceneAt(Composition.FrameIndex.make(10)),
-      )
-      expect(outsideFrame.at(20, 10)).toEqual([0, 255, 0])
-
-      // Linger past a hard cut (and `{ wait: false }` L-cuts) keeps drawing the active caption on
-      // the film layer after its shot leaves the screen, matching `prepared.captions`.
-      const hardCutLinger = yield* prepare(
-        Film.composition({
-          video,
-          assets,
-          captions: { linger: "0.5 seconds", over: "shot", draw: Captions.view(GreenBar) },
-          timeline: () =>
-            Effect.gen(function* () {
-              yield* Film.shot(
-                Scarlet,
-                Effect.gen(function* () {
-                  yield* Effect.sleep("0.5 seconds")
-                  yield* Voice.say("Lingering")
-                }),
-                { length: "1 second" },
-              )
-              yield* Film.shot(Navy, Effect.sleep("1 second"))
-            }),
-        }).pipe(Composition.provide(speak)),
-      )
-      // Frame 12 is on Navy after the hard cut while "Lingering" is still active in `prepared.captions` ([5, 15)).
-      const lingerFrame = yield* (yield* skiaOver(hardCutLinger.assets)).look(
-        yield* hardCutLinger.sceneAt(Composition.FrameIndex.make(12)),
-      )
-      expect(lingerFrame.at(20, 10)).toEqual([0, 255, 0])
-      expect(lingerFrame.at(2, 10)).toEqual([0, 0, 255])
-
-      // When a shot exits through a transition, its lingered caption exits with the shot and NEVER
-      // resurrects on the film layer once the transition completes (frame 12 on `fade` `[8, 12)`).
-      const fadeExit = yield* prepare(
-        Film.composition({
-          video,
-          assets,
-          captions: { linger: "0.5 seconds", over: "shot", draw: Captions.view(GreenBar) },
-          timeline: () =>
-            Effect.gen(function* () {
-              yield* Film.shot(
-                Scarlet,
-                Effect.gen(function* () {
-                  yield* Effect.sleep("0.5 seconds")
-                  yield* Voice.say("Fading out")
-                }),
-                { length: "1 second" },
-              )
-              yield* Film.shot(Navy, Effect.sleep("1 second"), { transition: Transition.fade("0.4 seconds") })
-            }),
-        }).pipe(Composition.provide(speak)),
-      )
-      const afterFade = yield* (yield* skiaOver(fadeExit.assets)).look(
-        yield* fadeExit.sceneAt(Composition.FrameIndex.make(12)),
-      )
-      expect(afterFade.at(20, 10)).toEqual([0, 0, 255])
-    }).pipe(Effect.provide(services)),
-  )
-})
-
 describe("transition validation and typing", () => {
   it("guards genuine Transition values with Transition.isTransition", () => {
     const fade = Transition.fade("0.5 seconds")
@@ -698,7 +555,7 @@ describe("transition validation and typing", () => {
     }),
   )
 
-  it.effect("refuses invalid props, bad easing, empty names, forged values, and invalid captions.over", () =>
+  it.effect("refuses invalid props, bad easing, empty names, and forged values", () =>
     Effect.gen(function* () {
       const NeedsColor = Transition.make("NeedsColor", {
         props: Schema.Struct({ color: Scene.Color }),
@@ -775,20 +632,6 @@ describe("transition validation and typing", () => {
       expect(subFramePrepared.scenes[1]?.transition).toBeUndefined()
       yield* subFramePrepared.sceneAt(Composition.FrameIndex.make(10))
       expect(ranSubFrame).toBe(false)
-
-      // Invalid captions.over
-      const badCaptions = yield* Effect.flip(
-        prepare(
-          Film.composition({
-            video,
-            assets,
-            // @ts-expect-error runtime guard for invalid captions.over
-            captions: { over: "somewhere" },
-            timeline: () => Film.shot(Scarlet, Effect.sleep(Duration.seconds(1))),
-          }),
-        ),
-      )
-      expect(badCaptions).toMatchObject({ _tag: "LayoutError", reason: { _tag: "InvalidValueError", what: "caption" } })
     }).pipe(Effect.provide(services)),
   )
 

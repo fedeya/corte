@@ -30,7 +30,7 @@ import * as Nests from "./internal/nests.ts"
 import { type Draw, type Drawer, drawerOf, type TransitionDraw, type TransitionDrawer } from "./internal/film-render.ts"
 import { nestFrame } from "./internal/footage-clip.ts"
 import { findNest, outsideScene, overlayFrames } from "./internal/scenes.ts"
-import { captionsOf, placedCaptionsOf, unheard } from "./internal/film-sound.ts"
+import { captionsOf, unheard } from "./internal/film-sound.ts"
 import * as FilmTime from "./internal/film-time.ts"
 import { framesBefore, onLine } from "./internal/frames.ts"
 import * as Rate from "./internal/rate.ts"
@@ -43,7 +43,6 @@ import {
   describeTarget,
   describeTempo,
   groupTarget,
-  InShot,
   invalid,
   InvalidValueError,
   isTempo,
@@ -422,7 +421,9 @@ export interface Overlaying {
   readonly stop: Effect.Effect<void, never, Timeline>
 }
 
-// `InShot` lives in `./internal/timeline.ts` so both overlays and voice lines read it.
+// The shot whose program a part of the timeline runs in, by key: what an overlay started there is
+// part of. None outside every shot, and in a nest until one of its own starts.
+const InShot = Context.Reference<string | undefined>("corte/Film/InShot", { defaultValue: () => undefined })
 
 /**
  * Draws `view` over the film from now until the Scope it was started in closes, and goes on at once,
@@ -575,7 +576,6 @@ const lengthOf = (
 }
 
 const isEasingName = Schema.is(Animation.EasingNames)
-const isCaptionOver = Schema.is(Captions.Over)
 
 // A shot's transition: any `Transition` value (built-in or made with `Transition.make`), over a
 // finite positive span and an optional easing. Another fails the shot.
@@ -2158,43 +2158,8 @@ const prepare = Effect.fnUntraced(function* <E, R, Sources extends Pixels.Any, C
       }),
     )
   }
-  const captionOver: unknown = options.captions?.over ?? "film"
-  if (!isCaptionOver(captionOver)) {
-    return yield* fail(
-      new InvalidValueError({
-        what: "caption",
-        detail: `Captions over ${JSON.stringify(captionOver)}: captions draw over "film" or "shot"`,
-      }),
-    )
-  }
   const lingerFrames = Math.round(Duration.toSeconds(lingering.value) * fps)
-  const placedCues = placedCaptionsOf(laidOut, fps, video.durationInFrames, lingerFrames)
-  const cues = placedCues.map(({ cue }) => cue)
-  const shotCues = new Map<string, Array<Captions.Cue>>()
-  if (captionOver === "shot") {
-    for (const { cue, shot } of placedCues) {
-      if (shot === undefined) continue
-      const list = shotCues.get(shot)
-      if (list === undefined) shotCues.set(shot, [cue])
-      else list.push(cue)
-    }
-  }
-  const drawCaption = options.captions?.draw
-  const renderCaption = Effect.fnUntraced(function* (
-    caption: Captions.Active,
-    frame: Composition.FrameIndex,
-    captionCut: Cut.Shape,
-  ) {
-    if (drawCaption === undefined) return undefined
-    const drawn = yield* drawCaption(caption, { frame, video, fonts: assets.fonts, cut: captionCut })
-    return Decoded.has(drawn)
-      ? drawn
-      : yield* Scene.decode(drawn).pipe(
-          Effect.mapError(
-            (cause) => new Composition.FrameError({ reason: new Composition.InvalidSceneError({ frame, cause }) }),
-          ),
-        )
-  })
+  const cues = captionsOf(laidOut, fps, video.durationInFrames, lingerFrames)
   // Every nest's cut, by name, for `Cut.nested`: in the film's cut and in each nest's; and what the
   // film and each nest heard of what they listened to.
   const laidCut = yield* Effect.sync(() => Cut.fromLayout(laidOut, fps)).pipe(
@@ -2211,7 +2176,6 @@ const prepare = Effect.fnUntraced(function* <E, R, Sources extends Pixels.Any, C
     viewport: Scene.Viewport,
     durationInFrames: number,
     heard: Cut.Shape["heard"],
-    shotCaptions?: ReadonlyMap<string, ReadonlyArray<Captions.Cue>>,
   ) {
     const cut: Cut.Shape = {
       ...Cut.fromTiming(timing, fps),
@@ -2338,25 +2302,9 @@ const prepare = Effect.fnUntraced(function* <E, R, Sources extends Pixels.Any, C
       // Built only from checked frames.
       return Decoded.has(picture) && drawn.every(Decoded.has) ? Decoded.mark(group) : group
     })
-    // A shot at a frame, with the overlays that are part of it (no captions: used by `Film.still`).
+    // A shot at a frame, with the overlays that are part of it.
     const drawShot = (placed: Placed, frame: number) =>
       Effect.flatMap(draw(placed, frame), (picture) => over(picture, onAt(placed.shot.key, frame), frame))
-    // A shot at a frame, with its overlays and (when `captions.over` is `"shot"`) its active caption.
-    const drawShotForFrame = Effect.fnUntraced(function* (placed: Placed, frame: number) {
-      const picture = yield* drawShot(placed, frame)
-      if (shotCaptions === undefined || drawCaption === undefined) return picture
-      const list = shotCaptions.get(placed.shot.key)
-      const caption = list === undefined ? undefined : Captions.at(list, frame)
-      if (caption === undefined) return picture
-      const overlay = yield* renderCaption(caption, Composition.FrameIndex.make(frame), cut)
-      if (overlay === undefined) return picture
-      const combined = Scene.Frame({
-        width: viewport.width,
-        height: viewport.height,
-        root: whole(viewport, { children: [picture.root, overlay.root] }),
-      })
-      return Decoded.has(picture) && Decoded.has(overlay) ? Decoded.mark(combined) : combined
-    })
 
     const draw = (placed: { readonly draw: Draw; readonly first: number; readonly last: number }, frame: number) =>
       placed.draw({
@@ -2385,10 +2333,9 @@ const prepare = Effect.fnUntraced(function* <E, R, Sources extends Pixels.Any, C
       const from = incoming.cut - over / 2
       const at = Moment.fromFrameUnsafe(frame, fps).flicks
       const raw = Math.min(1, Math.max(0, (at - from + frameLength) / (over + frameLength)))
-      const [before, after] = yield* Effect.all(
-        [drawShotForFrame(outgoing, frame), drawShotForFrame(incoming, frame)],
-        { concurrency: 2 },
-      )
+      const [before, after] = yield* Effect.all([drawShot(outgoing, frame), drawShot(incoming, frame)], {
+        concurrency: 2,
+      })
       const drawTransition = incoming.transitionDraw
       if (drawTransition === undefined) return yield* Effect.die(`No drawing for the transition "${transition.name}"`)
       const easing = transition.easing === undefined ? Easing.linear : Easing[transition.easing]
@@ -2446,36 +2393,14 @@ const prepare = Effect.fnUntraced(function* <E, R, Sources extends Pixels.Any, C
       ) {
         return yield* across(current, next, leaving, exited, frame)
       }
-      return yield* drawShotForFrame(current, frame)
+      return yield* drawShot(current, frame)
     })
-
-    // The frames on which each shot is drawn (its own span plus its entering and leaving transitions),
-    // and whether it exits through a transition (so `captions: { over: "shot" }` doesn't resurrect its
-    // caption on the film layer after it transitions out).
-    const drawnSpans = new Map<
-      string,
-      { readonly from: number; readonly until: number; readonly exitedByTransition: boolean }
-    >(
-      shots.map(({ shot, first, last }, index) => {
-        const entered = entrances[index]
-        const leaving = entrances[index + 1]
-        const exitedByTransition = leaving !== undefined && leaving.frames > 0
-        return [
-          shot.key,
-          {
-            from: entered !== undefined && entered.frames > 0 ? Math.min(first, entered.from) : first,
-            until: exitedByTransition ? Math.max(last, leaving.from + leaving.frames) : last,
-            exitedByTransition,
-          },
-        ] as const
-      }),
-    )
 
     // The shots, and the overlays over the film on at the frame over them, outside the shots' transitions.
     const withOverlays = (frame: Composition.FrameIndex) =>
       Effect.flatMap(pictureAt(frame), (picture) => over(picture, onAt(undefined, frame), frame))
 
-    return { cut, ordered, shots, entrances, drawnSpans, overlays, drawShot, withOverlays }
+    return { cut, ordered, shots, entrances, overlays, drawShot, withOverlays }
   })
   const film = yield* pictureOf(
     timing,
@@ -2485,7 +2410,6 @@ const prepare = Effect.fnUntraced(function* <E, R, Sources extends Pixels.Any, C
     { width: format.width, height: format.height },
     video.durationInFrames,
     laidCut.heard,
-    captionOver === "shot" && drawCaption !== undefined ? shotCues : undefined,
   )
   const { cut, overlays } = film
 
@@ -2755,29 +2679,19 @@ const prepare = Effect.fnUntraced(function* <E, R, Sources extends Pixels.Any, C
     return [...ownWarnings(cut.timing, cut.overlays, frameOf, last), ...inNests]
   }
   const warnings = warningsOf({ timing, durationInFrames: video.durationInFrames, overlays }, true)
-  const filmCaptionAt = (frame: number): Captions.Active | undefined => {
-    if (captionOver === "film") return Captions.at(cues, frame)
-    // Draw a cue on the film layer if it belongs to no top-level shot, or if its shot is no longer
-    // on screen (linger past a hard cut, or a `{ wait: false }` L-cut continuing into the next shot).
-    const active = placedCues.find(({ cue }) => frame >= cue.startFrame && frame < cue.endFrame)
-    if (active === undefined) return undefined
-    if (active.shot !== undefined) {
-      const span = film.drawnSpans.get(active.shot)
-      if (span !== undefined && span.from <= frame && (frame < span.until || span.exitedByTransition)) return undefined
-    }
-    return {
-      text: active.cue.text,
-      age: frame - active.cue.startFrame,
-      remaining: active.cue.endFrame - frame,
-      ...(active.cue.speaker === undefined ? {} : { speaker: active.cue.speaker }),
-    }
-  }
+  const drawCaption = options.captions?.draw
   const sceneAt = Effect.fnUntraced(function* (frame: Composition.FrameIndex) {
     const picture = yield* Effect.flatMap(film.withOverlays(frame), withNests)
-    const caption = drawCaption === undefined ? undefined : filmCaptionAt(frame)
+    const caption = drawCaption === undefined ? undefined : Captions.at(cues, frame)
     if (drawCaption === undefined || caption === undefined) return picture
-    const overlay = yield* renderCaption(caption, frame, cut)
-    if (overlay === undefined) return picture
+    const drawn = yield* drawCaption(caption, { frame, video, fonts: assets.fonts, cut })
+    const overlay = Decoded.has(drawn)
+      ? drawn
+      : yield* Scene.decode(drawn).pipe(
+          Effect.mapError(
+            (cause) => new Composition.FrameError({ reason: new Composition.InvalidSceneError({ frame, cause }) }),
+          ),
+        )
     return Decoded.mark(
       Scene.Frame({
         width: video.width,

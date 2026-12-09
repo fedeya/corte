@@ -184,9 +184,8 @@ export default Film.composition({
   `Transition.easing("easeOut")` to override its easing. For custom graphic, filtered, split or
   WGSL shader transitions, define
   `Transition.make(name, { props?, reads?, easing?, view: (h, { outgoing, incoming, progress }, props) => ... })`
-  and pass `transition: MyTransition(over, props)`. Use `captions: { over: "shot", draw }` to
-  include a shot's captions in its picture so transitions cut them with the shot. Without
-  `transition`, the shot cuts in, as most should.
+  and pass `transition: MyTransition(over, props)`. Without `transition`, the shot cuts in, as most
+  should.
 - **Parts of the timeline run side by side** as Effects do: `Effect.forkScoped` in a shot runs
   beside its program and stops at its cut;
   `yield* Effect.forkScoped(Stream.runForEach(Tempo.lines("beat", { orNow: true }), () => Sound.play(kick)))`.

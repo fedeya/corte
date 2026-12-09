@@ -658,7 +658,7 @@ const always: Window = { from: Number.NEGATIVE_INFINITY, to: Number.POSITIVE_INF
 const withNests = <H extends Heard>(
   played: Played,
   fps: Moment.FrameRate,
-  own: (cut: Played, window: Window, depth: number) => ReadonlyArray<H>,
+  own: (cut: Played, window: Window) => ReadonlyArray<H>,
   window: Window = always,
   depth = 0,
 ): ReadonlyArray<H> => {
@@ -677,7 +677,7 @@ const withNests = <H extends Heard>(
       },
     )
   })
-  return [...own(played, window, depth), ...nested].sort((a, b) => a.startFrame - b.startFrame)
+  return [...own(played, window), ...nested].sort((a, b) => a.startFrame - b.startFrame)
 }
 
 /**
@@ -688,13 +688,11 @@ const withNests = <H extends Heard>(
 export const linesHeard = (
   played: Pick<Film.Layout, "timing" | "takes" | "nests">,
   fps: Moment.FrameRate,
-): ReadonlyArray<Heard & { readonly line: Spoken; readonly ownShot?: string }> =>
-  withNests({ ...played, sounds: new Map() }, fps, ({ timing, takes }, _window, depth) =>
-    ownLines(timing, takes, fps, depth === 0),
-  )
+): ReadonlyArray<Heard & { readonly line: Spoken }> =>
+  withNests({ ...played, sounds: new Map() }, fps, ({ timing, takes }) => ownLines(timing, takes, fps))
 
-const ownLines = (timing: Timing, takes: ReadonlyMap<string, Uint8Array>, fps: Moment.FrameRate, topLevel: boolean) => {
-  const heard: Array<Heard & { readonly line: Spoken; readonly ownShot?: string }> = []
+const ownLines = (timing: Timing, takes: ReadonlyMap<string, Uint8Array>, fps: Moment.FrameRate) => {
+  const heard: Array<Heard & { readonly line: Spoken }> = []
   for (const line of timing.lines) {
     const wav = unheard(line) ? undefined : takes.get(line.take)
     const take = wav === undefined ? undefined : read(wav)
@@ -704,7 +702,6 @@ const ownLines = (timing: Timing, takes: ReadonlyMap<string, Uint8Array>, fps: M
     const cut = at.last - at.first < at.available - 1
     heard.push({
       line,
-      ...(topLevel && line.shot !== undefined ? { ownShot: line.shot } : {}),
       startFrame: at.startFrame,
       frames: Math.max(1, Rate.framesOfSamples(at.lead + at.last - at.first, at.rate, fps)),
       cut,
@@ -793,40 +790,24 @@ const ownRecordings = (
  * mix starts on, for the frames it's heard and `linger` more, never into the next. No mix is made
  * for them.
  */
-/** A caption cue paired with the key of the top-level shot that spoke its line, if any. */
-export interface PlacedCue {
-  readonly cue: Captions.Cue
-  readonly shot?: string
-}
-
-export const placedCaptionsOf = (
-  layout: Pick<Film.Layout, "timing" | "takes" | "nests">,
-  fps: Moment.FrameRate,
-  totalFrames: number,
-  linger: number,
-): ReadonlyArray<PlacedCue> => {
-  const captioned = linesHeard(layout, fps).flatMap(({ line, ownShot, startFrame, frames }) =>
-    line.caption === undefined ? [] : [{ line, ownShot, text: line.caption, startFrame, frames }],
-  )
-  return captioned
-    .map(({ line, ownShot, text, startFrame, frames }, index): PlacedCue => ({
-      cue: {
-        text,
-        startFrame,
-        endFrame: Math.min(totalFrames, captioned[index + 1]?.startFrame ?? totalFrames, startFrame + frames + linger),
-        ...(line.speaker === undefined || line.speaker.length === 0 ? {} : { speaker: line.speaker }),
-      },
-      ...(ownShot === undefined ? {} : { shot: ownShot }),
-    }))
-    .filter(({ cue }) => cue.endFrame > cue.startFrame)
-}
-
 export const captionsOf = (
   layout: Pick<Film.Layout, "timing" | "takes" | "nests">,
   fps: Moment.FrameRate,
   totalFrames: number,
   linger: number,
-): ReadonlyArray<Captions.Cue> => placedCaptionsOf(layout, fps, totalFrames, linger).map(({ cue }) => cue)
+): ReadonlyArray<Captions.Cue> => {
+  const captioned = linesHeard(layout, fps).flatMap(({ line, startFrame, frames }) =>
+    line.caption === undefined ? [] : [{ line, text: line.caption, startFrame, frames }],
+  )
+  return captioned
+    .map(({ line, text, startFrame, frames }, index) => ({
+      text,
+      startFrame,
+      endFrame: Math.min(totalFrames, captioned[index + 1]?.startFrame ?? totalFrames, startFrame + frames + linger),
+      ...(line.speaker === undefined || line.speaker.length === 0 ? {} : { speaker: line.speaker }),
+    }))
+    .filter((cue) => cue.endFrame > cue.startFrame)
+}
 
 /**
  * How a line is read as a clip: its take from the sample it starts on, at the take's own rate, cut

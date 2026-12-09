@@ -251,8 +251,6 @@ export const customTransition = Film.composition({
 })
 ```
 
-Burned-in captions draw over the whole film by default (`captions: { over: "film" }`). Pass `captions: { over: "shot", draw: ... }` so each shot's captions belong to that shot's picture and fade, wipe, split or distort with its transitions.
-
 ### Overlays
 
 An overlay is a view drawn on top of the picture: a logo, a watermark, a name over an interview. `yield* Film.overlay(Logo)` shows it from now until the Scope it was started in closes.
