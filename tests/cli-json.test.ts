@@ -1417,4 +1417,102 @@ describe.concurrent("the CLI answers in JSON", { timeout: 60_000 }, () => {
       }).pipe(Effect.scoped, Effect.provide(services)),
     120_000,
   )
+
+  it.effect(
+    "check: --scene and --range check only the selected frames",
+    () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem
+        const folder = yield* fs.makeTempDirectoryScoped()
+        const inter = fileURLToPath(new URL("./fixtures/JetBrainsMono-Medium.ttf", import.meta.url))
+        yield* fs.writeFileString(
+          `${folder}/Film.ts`,
+          [
+            'import { Effect } from "effect"',
+            'import { Assets, Composition, Film, Video } from "corte-video"',
+            `const Font = Assets.font("Mono", new URL(${JSON.stringify(`file://${inter}`)}))`,
+            'const Missing = Assets.font("Missing", new URL("file:///nonexistent.ttf"))',
+            "const Broken = Video.view({",
+            '  name: "Broken",',
+            "  reads: { time: Video.Time },",
+            "  view: (h) => {",
+            '    if (h.reads.time.frame === 2) throw new Error("Shot one fails")',
+            '    return h.label.geometry({ at: { x: 4, y: 20 }, anchor: { y: "baseline" } }).style({ font: Missing }).children("bad")',
+            "  },",
+            "})",
+            "const Lot = Video.view({",
+            '  name: "Lot",',
+            '  view: (h) => h.rect.geometry({ width: 80, height: 40 }).style({ fill: "#112233" }),',
+            "})",
+            "const Tail = Video.view({",
+            '  name: "Tail",',
+            "  view: (h) =>",
+            '    h.label.geometry({ at: { x: 60, y: 20 }, anchor: { y: "baseline" } }).style({ font: Font, fontSize: 16 }).children("Overflowing"),',
+            "})",
+            "export default Composition.entry(",
+            "  Film.composition({",
+            "    video: { width: 80, height: 40, fps: 10 },",
+            "    assets: { fonts: [Font] },",
+            "    timeline: () =>",
+            "      Effect.gen(function* () {",
+            '        yield* Film.shot(Broken, Effect.sleep("1 second"))',
+            '        yield* Film.shot(Lot, Effect.sleep("1 second"))',
+            '        yield* Film.shot(Tail, Effect.sleep("1 second"))',
+            "      }),",
+            "  }),",
+            ")",
+          ].join("\n"),
+        )
+
+        // Checking the clean shot passes even though Broken fails on frame 2.
+        const lot = yield* corte(folder, ["check", "Film.ts", "--scene", "Lot", "--json"])
+        expect(lot.code).toBe(0)
+        expect(lot.answer).toEqual({
+          ok: true,
+          frames: 10,
+          startFrame: 10,
+          endFrame: 20,
+          undeclared: [],
+          broken: [],
+          picture: [],
+          footage: [],
+        })
+
+        // Checking a range across Lot and Tail finds only Tail's off-frame text within that range.
+        const ranged = yield* corte(folder, ["check", "Film.ts", "--range", "1.5s:2.5s", "--json"])
+        expect(ranged.code).toBe(0)
+        expect(ranged.answer).toMatchObject({
+          ok: true,
+          frames: 10,
+          startFrame: 15,
+          endFrame: 25,
+          undeclared: [],
+          broken: [],
+          picture: [{ code: "text_off_frame", shot: "Tail", firstFrame: 20, lastFrame: 24, frames: 5 }],
+        })
+
+        // Checking a range inside Broken fails with check_failed and reports the selected span.
+        const broken = yield* corte(folder, ["check", "Film.ts", "--scene", "Broken", "--range", "0s:0.5s", "--json"])
+        expect(broken.code).not.toBe(0)
+        expect(broken.answer).toMatchObject({
+          ok: false,
+          code: "check_failed",
+          frames: 5,
+          startFrame: 0,
+          endFrame: 5,
+          broken: [{ firstFrame: 2, frames: 1 }],
+          undeclared: [{ kind: "font", key: "Missing", firstFrame: 0, lastFrame: 4, frames: 4 }],
+        })
+
+        // Invalid scene and reversed range fail cleanly before checking frames.
+        const unknown = yield* corte(folder, ["check", "Film.ts", "--scene", "Nowhere", "--json"])
+        expect(unknown.code).not.toBe(0)
+        expect(unknown.answer).toMatchObject({ ok: false, code: "frame_error", reason: "unknown_scene_error" })
+
+        const reversed = yield* corte(folder, ["check", "Film.ts", "--range", "2s:1s", "--json"])
+        expect(reversed.code).not.toBe(0)
+        expect(reversed.answer).toMatchObject({ ok: false, code: "position_error", reason: "reversed_range_error" })
+      }).pipe(Effect.scoped, Effect.provide(services)),
+    120_000,
+  )
 })
