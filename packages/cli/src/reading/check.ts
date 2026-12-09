@@ -778,22 +778,39 @@ const unnestedAt = <E>(
       )
 }
 
-/** The nests placed over `[startFrame, endFrame)`, including nests placed inside them. */
+/** A half-open time window in flicks. */
+interface FlickWindow {
+  readonly from: number
+  readonly to: number
+}
+
+/** A half-open frame span `[startFrame, endFrame)`. */
+interface FrameSpan {
+  readonly startFrame: number
+  readonly endFrame: number
+}
+
+/**
+ * The nests placed over `[startFrame, endFrame)`, mapped to the local flick windows of each nest
+ * played during that span, including nests placed inside other nests.
+ */
 const activeNests = (
   prepared: Composition.Prepared<unknown>,
   startFrame: number,
   endFrame: number,
-): ReadonlySet<string> => {
+): ReadonlyMap<string, ReadonlyArray<FlickWindow>> => {
   const layout = prepared.layout
-  if (layout === undefined) return new Set()
+  if (layout === undefined) return new Map()
   const { fps } = prepared.video
-  const found = new Set<string>()
+  const found = new Map<string, Array<FlickWindow>>()
   const walk = (timing: Film.Timing, from: number, to: number, depth: number) => {
     if (depth >= Nests.maxNesting) return
     for (const placed of timing.nests) {
       const window = Nests.heardWindow(placed, from, to, timing.end)
       if (window === undefined) continue
-      found.add(placed.nest)
+      const windows = found.get(placed.nest)
+      if (windows === undefined) found.set(placed.nest, [window])
+      else windows.push(window)
       const inner = layout.nests.get(placed.nest)
       if (inner !== undefined) walk(inner.timing, window.from, window.to, depth + 1)
     }
@@ -802,12 +819,44 @@ const activeNests = (
   return found
 }
 
+/** Merges flick windows into sorted, non-overlapping frame spans clamped to `[0, durationInFrames)`. */
+const frameSpans = (
+  windows: ReadonlyArray<FlickWindow>,
+  fps: Moment.FrameRate,
+  durationInFrames: number,
+): ReadonlyArray<FrameSpan> => {
+  const epsilon = 1e-9 * fps
+  const spans = windows
+    .flatMap(({ from, to }): ReadonlyArray<FrameSpan> => {
+      const startFrame = Math.max(0, Math.floor((from / Moment.flicksPerSecond) * fps + epsilon))
+      const endFrame = Math.min(durationInFrames, Math.ceil((to / Moment.flicksPerSecond) * fps - epsilon))
+      return endFrame > startFrame ? [{ startFrame, endFrame }] : []
+    })
+    .sort((a, b) => a.startFrame - b.startFrame || a.endFrame - b.endFrame)
+  const merged: Array<FrameSpan> = []
+  for (const span of spans) {
+    const last = merged.at(-1)
+    if (last !== undefined && span.startFrame <= last.endFrame) {
+      merged[merged.length - 1] = { startFrame: last.startFrame, endFrame: Math.max(last.endFrame, span.endFrame) }
+    } else {
+      merged.push(span)
+    }
+  }
+  return merged
+}
+
 /** The footage of a nest, watched over its own frames, in its own time: one that fails to build is skipped, as the film's check names it. */
-const nestFootage = Effect.fnUntraced(function* <E>(prepared: Composition.Prepared<E>, name: string) {
+const nestFootage = Effect.fnUntraced(function* <E>(
+  prepared: Composition.Prepared<E>,
+  name: string,
+  spans: ReadonlyArray<FrameSpan> = [{ startFrame: 0, endFrame: prepared.video.durationInFrames }],
+) {
   const footage = watchFootage(prepared, name)
-  for (let frame = 0; frame < prepared.video.durationInFrames; frame++) {
-    const built = yield* Effect.exit(prepared.sceneAt(Composition.FrameIndex.make(frame)))
-    if (Exit.isSuccess(built)) footage.frame(frame, built.value.root, yield* unnestedAt(prepared, footage, frame))
+  for (const { startFrame, endFrame } of spans) {
+    for (let frame = startFrame; frame < endFrame; frame++) {
+      const built = yield* Effect.exit(prepared.sceneAt(Composition.FrameIndex.make(frame)))
+      if (Exit.isSuccess(built)) footage.frame(frame, built.value.root, yield* unnestedAt(prepared, footage, frame))
+    }
   }
   return footage.findings()
 })
@@ -985,7 +1034,14 @@ export const check = Effect.fnUntraced(function* <E>(prepared: Composition.Prepa
   yield* checked(durationInFrames)
   const active = selected === undefined ? undefined : activeNests(prepared, startFrame, endFrame)
   const nests =
-    active === undefined ? Scenes.nestsOf(prepared) : Scenes.nestsOf(prepared).filter(([name]) => active.has(name))
+    active === undefined
+      ? Scenes.nestsOf(prepared).map(([name, nest]) => ({ name, nest, spans: undefined }))
+      : Scenes.nestsOf(prepared).flatMap(([name, nest]) => {
+          const windows = active.get(name)
+          if (windows === undefined) return []
+          const spans = frameSpans(windows, nest.video.fps, nest.video.durationInFrames)
+          return spans.length === 0 ? [] : [{ name, nest, spans }]
+        })
   const report: Report = {
     frames: durationInFrames,
     ...(selected === undefined ? {} : { startFrame, endFrame }),
@@ -994,7 +1050,7 @@ export const check = Effect.fnUntraced(function* <E>(prepared: Composition.Prepa
     picture: [...picture.values()].sort((a, b) => a.firstFrame - b.firstFrame),
     footage: [
       ...footage.findings(),
-      ...(yield* Effect.forEach(nests, ([name, nest]) => nestFootage(nest, name))).flat(),
+      ...(yield* Effect.forEach(nests, ({ name, nest, spans }) => nestFootage(nest, name, spans))).flat(),
     ],
   }
   return report
