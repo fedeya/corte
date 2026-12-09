@@ -177,9 +177,13 @@ export default Film.composition({
   screen, two shots at once or a shot of no time fails with a `LayoutError` that says which.
 - **A shot's name is its view's name**, or its `key` for two shots of one view
   (`{ key: "card-2" }`); `--scene` takes them.
-- **`enter: { kind, over }` blends a shot over the one before**, half on each side of the cut.
-  Kinds: `fade`, `wipe`, `slide`, `iris`, `slice`, `zoom`. Without it the shot cuts in, as most
-  should.
+- **`enter` blends a shot over the one before**, half on each side of the cut. Built-in kinds:
+  `fade`, `wipe` (`from?: "left" | "right" | "top" | "bottom"`), `slide` (`from?`), `iris` (`at?: { x, y }`),
+  `slice` (`angle?`), `zoom` (`scale?`), all with optional `easing`. For custom graphic, filtered,
+  split or WGSL shader transitions, define `Film.transition({ name, props?, reads?, easing?, view: (h, { outgoing, incoming, progress }, props) => ... })`
+  and pass `enter: { transition: MyTransition, over }` (or `MyTransition.with(props)`). Use
+  `captions: { over: "shot", draw }` to include a shot's captions in its picture so transitions cut
+  them with the shot. Without `enter`, the shot cuts in, as most should.
 - **Parts of the timeline run side by side** as Effects do: `Effect.forkScoped` in a shot runs
   beside its program and stops at its cut;
   `yield* Effect.forkScoped(Stream.runForEach(Tempo.lines("beat", { orNow: true }), () => Sound.play(kick)))`.

@@ -74,16 +74,29 @@ export interface CaptionFrame {
 
 /**
  * A film's captions, from the lines said with a caption: how long each stays after its line ends, at
- * most until the next starts, and, to burn them in, how one is drawn over the picture, once over
- * every frame, transitions included. `draw` returns a frame transparent but for the caption, such as
- * `Captions.box()` or `Captions.view(Caption)`. Without it, they're only exported, by
- * `corte captions`.
+ * most until the next starts, and, to burn them in, how one is drawn over the picture. `over`
+ * decides whether burned-in captions are drawn once over the whole frame above transitions
+ * (`"film"`, the default), or inside the shot whose line is speaking (`"shot"`) so transitions
+ * fade, wipe, split or distort the caption with its shot. `draw` returns a frame transparent but
+ * for the caption, such as `Captions.box()` or `Captions.view(Caption)`. Without it, they're only
+ * exported, by `corte captions`.
  *
  * @category drawing
  */
 export interface Options<E = never> {
   /** How long a caption stays after its line: a quarter of a second by default, none or more. */
   readonly linger?: Duration.Input | undefined
+  /**
+   * Where burned-in captions are drawn: `"film"` (default) draws them once over the whole frame,
+   * above transitions; `"shot"` draws each top-level shot's caption inside that shot's picture on
+   * every frame the shot is drawn (transitions included), so transitions act on it with the shot.
+   * Lines said outside any shot, inside a `Film.nest`, or still active after their shot leaves the
+   * screen (linger past a hard cut or `{ wait: false }` L-cut) draw over the film so burned-in
+   * captions always match `prepared.captions`. Note that `Cut.at(h.reads.cut, h.reads.time.at)`
+   * switches at the cut frame; to keep a shot caption's style constant through a transition, style
+   * by `caption.speaker` or `Cut.find`.
+   */
+  readonly over?: "film" | "shot" | undefined
   readonly draw?: ((caption: Active, at: CaptionFrame) => Effect.Effect<Scene.Frame, E>) | undefined
 }
 

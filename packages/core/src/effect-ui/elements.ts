@@ -2,10 +2,12 @@ import * as Component from "effect/ui/Component"
 import * as View from "effect/ui/View"
 import * as Predicate from "effect/Predicate"
 import * as Schema from "effect/Schema"
+import * as DrawnBy from "../internal/drawn-by.ts"
 import { type Clip, timeAt } from "../internal/footage-clip.ts"
 import type * as Assets from "../render/assets.ts"
 import * as Scene from "../scene.ts"
-import type { Now } from "./shared.ts"
+import type { Now, Provided } from "./shared.ts"
+import type { ViewReads } from "./vocabulary.ts"
 
 // The builders on `h`. As Effect UI's own, each method returns a copy of the builder, so the methods
 // go in any order and a helper can return a builder for its caller to go on with. Every node takes
@@ -552,7 +554,7 @@ class Texture<Msg, R = never> extends View.ElementBuilder<Msg, R> {
     this: This & { readonly "~filled"?: undefined },
     size: Pick<Scene.PixelsInput<never>, "width" | "height">,
   ): This {
-    return merge(this, size)
+    return merge(this, { width: size.width, height: size.height })
   }
 
   /**
@@ -737,6 +739,67 @@ export const SizeProvider = component({
 
 // The prop a view's root element carries its name in, to name the view in an error about what it drew.
 export const viewProp = "corte/view"
+
+/** Internal placeholder for a pre-rendered shot picture placed inside a `Film.transition` view. */
+class Slot extends View.ElementBuilder<never, never> {
+  declare readonly "~With"?: Slot
+}
+
+/** @internal The `outgoing` and `incoming` slot elements passed to a `Film.transition` view. */
+export const transitionSlots = () => ({
+  outgoing: new Slot("slot").prop("slot", "outgoing"),
+  incoming: new Slot("slot").prop("slot", "incoming"),
+})
+
+/**
+ * @internal Builds a custom transition's inner Effect UI component: `Film.transition`'s overloads
+ * check what it reads and its props' type, as `Video.view` checks a view's.
+ */
+export const transitionView = <Props, const SR extends ViewReads = Record<never, never>>(options: {
+  readonly name: string
+  readonly props: Schema.Codec<Props, unknown>
+  readonly reads?: SR | undefined
+  readonly view: (
+    h: H & Component.SharedHelpers<SR>,
+    cut: { readonly outgoing: Drawn<never>; readonly incoming: Drawn<never>; readonly progress: number },
+    props: Props,
+  ) => Drawn<never, unknown>
+}): Component.Component<
+  string,
+  { readonly progress: number; readonly props: Props },
+  null,
+  never,
+  never,
+  Provided | Component.Shared<"CutProvider">,
+  Elements
+> => {
+  const { name, props: propsSchema, reads, view: draw } = options
+  DrawnBy.register(name)
+  const internalProps = Schema.Struct({ progress: Schema.Finite, props: propsSchema })
+  const definition = {
+    name,
+    props: internalProps,
+    ...(reads === undefined ? {} : { reads }),
+    model: Schema.Null,
+    message: Schema.Never,
+  }
+  // As `Video.view`: `component` can't re-infer `reads` from a generic, and `Film.transition`'s
+  // overloads already checked that the view reads only `Provided | CutProvider`.
+  // oxlint-disable-next-line typescript/no-explicit-any, typescript/no-unsafe-type-assertion, typescript/no-unsafe-call, typescript/no-unsafe-member-access, typescript/no-unsafe-return
+  return (component as any)(definition).make({
+    init: () => null,
+    update: {},
+    view: (
+      h: H & Component.SharedHelpers<SR> & { readonly props: { readonly progress: number; readonly props: Props } },
+    ) => {
+      const slots = transitionSlots()
+      const drawn = countingTextures(h, () =>
+        draw(h, { outgoing: slots.outgoing, incoming: slots.incoming, progress: h.props.progress }, h.props.props),
+      )
+      return View.isElementBuilder(drawn) ? drawn.prop(viewProp, name) : drawn
+    },
+  })
+}
 
 /**
  * The view helper `h`, for helpers that build parts of a view outside it:

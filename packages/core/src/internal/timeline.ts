@@ -12,7 +12,8 @@ import * as Moment from "../moment.ts"
 import type * as Assets from "../render/assets.ts"
 import type * as Sound from "../sound.ts"
 import type * as Speech from "../speech/speech.ts"
-import type { Drawer } from "./film-render.ts"
+import type { Drawer, TransitionDrawer } from "./film-render.ts"
+import * as Scene from "../scene.ts"
 import { Hz } from "./listening.ts"
 import {
   type Fade as FadeInput,
@@ -61,16 +62,67 @@ const NonNegative = Schema.Finite.check(Schema.isGreaterThanOrEqualTo(0))
 export { Kept as Filter, type Filter as WrittenFilter } from "./mix-filter.ts"
 
 /**
- * How a shot enters over the end of the one before it, centred on the cut, as in OpenTimelineIO:
+ * Which side of the frame a wipe or slide enters from.
+ *
+ * @category models
+ */
+export const Edge = Schema.Literals(["left", "right", "top", "bottom"])
+export type Edge = typeof Edge.Type
+
+/**
+ * The six built-in transition kinds: `fade`, `wipe`, `slide`, `iris`, `slice` or `zoom`.
+ *
+ * @category models
+ */
+export const BuiltInTransitionKind = Schema.Literals(["fade", "wipe", "slide", "iris", "slice", "zoom"])
+export type BuiltInTransitionKind = typeof BuiltInTransitionKind.Type
+
+const transitionTiming = { over: Schema.Duration, easing: Schema.optionalKey(Animation.EasingNames) }
+
+/**
+ * A built-in transition between two shots, centred on the cut, as in OpenTimelineIO:
  * neither shot gets shorter, and the film keeps its length.
  *
  * @category models
  */
-export const Transition = Schema.Struct({
-  kind: Schema.Literals(["fade", "wipe", "slide", "iris", "slice", "zoom"]),
-  over: Schema.Duration,
+export const BuiltInTransition = Schema.Union([
+  Schema.Struct({ kind: Schema.Literal("fade"), ...transitionTiming }),
+  Schema.Struct({ kind: Schema.Literal("wipe"), from: Schema.optionalKey(Edge), ...transitionTiming }),
+  Schema.Struct({ kind: Schema.Literal("slide"), from: Schema.optionalKey(Edge), ...transitionTiming }),
+  Schema.Struct({ kind: Schema.Literal("iris"), at: Schema.optionalKey(Scene.Position), ...transitionTiming }),
+  Schema.Struct({ kind: Schema.Literal("slice"), angle: Schema.optionalKey(Schema.Finite), ...transitionTiming }),
+  Schema.Struct({ kind: Schema.Literal("zoom"), scale: Schema.optionalKey(Positive), ...transitionTiming }),
+])
+export type BuiltInTransition = typeof BuiltInTransition.Type
+
+/**
+ * A custom transition made with `Film.transition`, recorded as data: its name, its encoded props,
+ * how long it lasts and how its progress is eased.
+ *
+ * @category models
+ */
+export const CustomTransition = Schema.Struct({
+  kind: Schema.Literal("custom"),
+  transition: Schema.NonEmptyString,
+  props: Schema.Unknown,
+  ...transitionTiming,
 })
+export type CustomTransition = typeof CustomTransition.Type
+
+/**
+ * How a shot enters over the end of the one before it, centred on the cut, as in OpenTimelineIO:
+ * neither shot gets shorter, and the film keeps its length. Either one of corte's six built-in
+ * transitions (`fade`, `wipe`, `slide`, `iris`, `slice`, `zoom`), or a custom transition made with
+ * `Film.transition` (`kind: "custom"`).
+ *
+ * @category models
+ */
+export const Transition = Schema.Union([BuiltInTransition, CustomTransition])
 export type Transition = typeof Transition.Type
+
+/** The name of a transition as `corte timeline` and `Composition.SceneTransition` report it. */
+export const transitionName = (transition: Transition): string =>
+  transition.kind === "custom" ? transition.transition : transition.kind
 
 const Span = { start: Moment.Moment, end: Moment.Moment }
 
@@ -302,6 +354,8 @@ export const Spoken = Schema.Struct({
    * own, or its voice's.
    */
   group: Schema.optionalKey(Schema.String),
+  /** The shot whose program was running when this line started, by key, if any. */
+  shot: Schema.optionalKey(Schema.String),
 })
 export type Spoken = typeof Spoken.Type
 
@@ -528,12 +582,18 @@ export interface Request {
 }
 
 /** What has a name in a layout: the renderer and the mix find each by it, so one name is one thing. */
-export type Named = "view" | "key" | "sound" | "voice" | "group" | "footage" | "nest"
+export type Named = "view" | "key" | "sound" | "voice" | "group" | "footage" | "nest" | "transition"
+
+/**
+ * The shot whose program a part of the timeline runs in, by key: what an overlay or a line started
+ * there belongs to. None outside every shot, and in a nest until one of its own starts.
+ */
+export const InShot = Context.Reference<string | undefined>("corte/Film/InShot", { defaultValue: () => undefined })
 
 /**
  * A nest laid out: its name, the size its shots are drawn at, its own timing from its own zero, the
- * nests it places among them, and what draws its shots and overlays. A placement of it draws and
- * plays it through a clip.
+ * nests it places among them, and what draws its shots, overlays and transitions. A placement of it
+ * draws and plays it through a clip.
  */
 export interface NestLayout {
   readonly name: string
@@ -543,6 +603,7 @@ export interface NestLayout {
   readonly timing: Timing
   readonly drawers: ReadonlyMap<string, Drawer>
   readonly overlayDrawers: ReadonlyMap<string, Drawer>
+  readonly transitionDrawers: ReadonlyMap<string, TransitionDrawer>
 }
 
 /**
@@ -615,6 +676,7 @@ export const hzOf = (what: InvalidValueError["what"], hz: unknown): Effect.Effec
  */
 export interface FilmRecords {
   readonly views: Map<string, Component.Any>
+  readonly transitions: Map<string, unknown>
   readonly keys: Map<string, Component.SharedKey.Any>
   readonly soundsByName: Map<string, Sound.Sound>
   /** The videos whose sound a clip plays, by name: their sound is decoded once the film is laid out. */
@@ -663,6 +725,8 @@ export interface Recorder {
   readonly drawers: Map<string, Drawer>
   /** What draws each overlay, by its key. */
   readonly overlayDrawers: Map<string, Drawer>
+  /** What draws each custom transition, by its name. */
+  readonly transitionDrawers: Map<string, TransitionDrawer>
   /** Two different things given one name: the first, which fails the layout. */
   clash: { readonly kind: Named; readonly name: string } | undefined
   /** A value a film can't have, found across the film: the first, which fails the layout. */
@@ -712,6 +776,7 @@ const makeCut = (
   strips: new Map(),
   drawers: new Map(),
   overlayDrawers: new Map(),
+  transitionDrawers: new Map(),
   clash: undefined,
   invalid: undefined,
   refused: [],
@@ -727,6 +792,7 @@ export const makeRecorder = (scope: Scope.Scope, takes: ReadonlyMap<string, Take
   makeCut(
     {
       views: new Map(),
+      transitions: new Map(),
       keys: new Map(),
       soundsByName: new Map(),
       footage: new Map(),
@@ -799,6 +865,8 @@ const remember = <A>(recorder: Recorder, kind: Named, names: Map<string, A>, nam
 
 export const registerView = (recorder: Recorder, name: string, view: Component.Any) =>
   remember(recorder, "view", recorder.film.views, name, view)
+export const registerTransition = (recorder: Recorder, name: string, transition: unknown) =>
+  remember(recorder, "transition", recorder.film.transitions, name, transition)
 export const registerKey = (recorder: Recorder, key: Component.SharedKey.Any) =>
   remember(recorder, "key", recorder.film.keys, key.name, key)
 // A sound's name is one sound's: a video whose sound a clip plays has its name among them.

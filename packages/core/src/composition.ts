@@ -51,14 +51,13 @@ import { FrameIndex } from "./internal/frame.ts"
 
 /**
  * How a scene enters over the end of the one before it, in frames, as a film's shot enters by its
- * `Film.Transition`: a `fade`, a `wipe` from the left, a `slide` that pushes the last one out, an
- * `iris` that opens from the middle, a `slice` that cuts the last one in two and parts the halves, or
- * a `zoom` that fades in as it settles.
+ * `Film.Transition`: one of corte's built-in transitions (`fade`, `wipe`, `slide`, `iris`, `slice`,
+ * `zoom`), or the name of a custom transition made with `Film.transition`.
  *
  * @category models
  */
 export const SceneTransition = Schema.Struct({
-  kind: Schema.Literals(["fade", "wipe", "slide", "iris", "slice", "zoom"]),
+  kind: Schema.NonEmptyString,
   /** The first frame that blends: a film's transition is centred on the cut, so it starts before the scene does. */
   startFrame: FrameIndex,
   durationInFrames: PositiveInt,
