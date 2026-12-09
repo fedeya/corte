@@ -56,6 +56,23 @@ it.effect("styles runs of one line and keeps its spaces", () =>
   }).pipe(Effect.provide(services)),
 )
 
+it.effect("paints overlapping letters of one styled run at one opacity across scripts", () =>
+  Effect.gen(function* () {
+    const { pixels } = yield* raster({
+      _tag: "Text",
+      at: { x: 90, y: 70 },
+      anchor: { y: "baseline" },
+      fontSize: 60,
+      letterSpacing: -40,
+      fill: "#FFFFFF",
+      runs: [{ text: "AА", opacity: 0.5 }], // Latin A followed by Cyrillic A.
+    })
+    let brightest = 0
+    for (let i = 0; i < pixels.length; i += 4) brightest = Math.max(brightest, pixels[i] ?? 0)
+    expect(brightest).toBe(128)
+  }).pipe(Effect.provide(services)),
+)
+
 it.effect("fades groups, clips them, and paints ellipses, strokes and gradients", () =>
   Effect.gen(function* () {
     const white = Scene.Rect({ at: { x: 0, y: 0 }, width: 200, height: 100, radius: 0, fill: "#FFFFFF" })

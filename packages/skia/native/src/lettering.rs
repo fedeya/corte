@@ -205,7 +205,7 @@ pub(crate) fn draw(
         let face = &faces[span.font];
         let glyphs = shape(&text, &span, &face.shape, run.size, spacing)?;
         width += glyphs.iter().map(|g| g.advance).sum::<f32>();
-        shaped.push((run, face, glyphs));
+        shaped.push((span.style, face, glyphs));
     }
     let saved = canvas.save();
     let (x, y) = if curve.is_some() {
@@ -230,8 +230,10 @@ pub(crate) fn draw(
             Some(Anchor::End) => width,
             _ => 0.,
         };
-    for (run, face, glyphs) in shaped {
-        let mut outline = PathBuilder::new();
+    let mut outline = PathBuilder::new();
+    let mut spans = shaped.into_iter().peekable();
+    while let Some((style, face, glyphs)) = spans.next() {
+        let run = &runs[style];
         let mut font = Font::from_typeface(face.face.clone(), run.size);
         font.set_hinting(FontHinting::None);
         for g in glyphs {
@@ -262,7 +264,9 @@ pub(crate) fn draw(
             }
             cursor += g.advance;
         }
-        run.paint.draw(canvas, outline.detach())?;
+        if spans.peek().is_none_or(|next| next.0 != style) {
+            run.paint.draw(canvas, outline.detach())?;
+        }
     }
     canvas.restore_to_count(saved);
     Ok(())
