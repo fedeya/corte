@@ -857,6 +857,58 @@ describe("Footage", () => {
           ),
         )
         expect(roleMuted).toEqual([])
+        // Checking a shot that doesn't play a nest skips that nest's footage entirely.
+        const nestBuilt = new Set<number>()
+        const Inside = Video.view({
+          name: "Inside",
+          reads: { time: Video.Time },
+          view: (h) => {
+            nestBuilt.add(h.reads.time.frame)
+            return h.rect.geometry({ width: 64, height: 36 }).style({ fill: "#111111" })
+          },
+        })
+        const nestedScoped = yield* Composition.prepare(
+          Film.composition({
+            video,
+            assets: { ...assets, videos: [Demo] },
+            timeline: () =>
+              Effect.gen(function* () {
+                const inset = yield* Film.nest(
+                  "inset",
+                  Film.shot(
+                    Inside,
+                    Effect.gen(function* () {
+                      const clip = yield* Footage.play(Demo, { to: "1 second" })
+                      yield* Film.until(clip.end)
+                    }),
+                    { key: "inside" },
+                  ),
+                  { size: { width: 64, height: 36 } },
+                )
+                yield* Film.shot(
+                  Black,
+                  Effect.gen(function* () {
+                    const clip = yield* Footage.play(inset)
+                    yield* Film.until(clip.end)
+                  }),
+                  { key: "with-nest" },
+                )
+                yield* Film.shot(Black, Effect.sleep("1 second"), { key: "plain" })
+              }),
+          }),
+          undefined,
+        )
+        nestBuilt.clear()
+        const plainShot = yield* Check.check(nestedScoped, { scene: "plain" })
+        expect(plainShot.footage).toEqual([])
+        expect(nestBuilt.size).toBe(0)
+        nestBuilt.clear()
+        const withNestShot = yield* Check.check(nestedScoped, { scene: "with-nest" })
+        expect(withNestShot.footage.map(({ code, video, nest }) => [code, video, nest])).toEqual([
+          ["footage_unseen", "inset", undefined],
+          ["footage_unseen", "Demo", "inset"],
+        ])
+        expect(nestBuilt.size).toBe(30)
       }).pipe(Effect.scoped, Effect.provide(services)),
   )
 })

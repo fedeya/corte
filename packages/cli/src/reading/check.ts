@@ -10,6 +10,8 @@ import * as Moment from "@corte/core/Moment"
 import * as FilmSound from "@corte/core/internal/film-sound"
 import * as Nests from "@corte/core/internal/nests"
 import type * as Film from "@corte/core/Film"
+import type * as Movie from "@corte/core/Movie"
+import * as MovieInternal from "@corte/core/internal/movie"
 import * as Clips from "@corte/core/internal/footage-clip"
 import type * as Scene from "@corte/core/Scene"
 import * as Scenes from "@corte/core/internal/scenes"
@@ -153,8 +155,12 @@ export interface FootageFinding {
 
 /** What `corte check` found. */
 export interface Report {
-  /** How many frames it checked: all of them. */
+  /** How many frames it checked: all of them, or the selected scene or range. */
   readonly frames: number
+  /** First composition frame checked, when checking a scene or range. */
+  readonly startFrame?: number
+  /** Composition frame past the last one checked, when checking a scene or range. */
+  readonly endFrame?: number
   readonly undeclared: ReadonlyArray<Undeclared>
   readonly broken: ReadonlyArray<Broken>
   readonly picture: ReadonlyArray<Finding>
@@ -202,6 +208,10 @@ export const SafeAreaText = Schema.String.check(
 
 /** How `corte check` looks at the picture. */
 export interface Options {
+  /** Only this scene, by the name `Film.shot` gave it. */
+  readonly scene?: string | undefined
+  /** Only these frames: of the composition, or of `scene` when one is named. */
+  readonly span?: Movie.Span | undefined
   /**
    * What's kept clear at the edges, as a platform's interface needs: one share of the frame's width
    * and height for every edge, or a share for each.
@@ -768,6 +778,30 @@ const unnestedAt = <E>(
       )
 }
 
+/** The nests placed over `[startFrame, endFrame)`, including nests placed inside them. */
+const activeNests = (
+  prepared: Composition.Prepared<unknown>,
+  startFrame: number,
+  endFrame: number,
+): ReadonlySet<string> => {
+  const layout = prepared.layout
+  if (layout === undefined) return new Set()
+  const { fps } = prepared.video
+  const found = new Set<string>()
+  const walk = (timing: Film.Timing, from: number, to: number, depth: number) => {
+    if (depth >= Nests.maxNesting) return
+    for (const placed of timing.nests) {
+      const window = Nests.heardWindow(placed, from, to, timing.end)
+      if (window === undefined) continue
+      found.add(placed.nest)
+      const inner = layout.nests.get(placed.nest)
+      if (inner !== undefined) walk(inner.timing, window.from, window.to, depth + 1)
+    }
+  }
+  walk(layout.timing, Moment.fromFrameUnsafe(startFrame, fps).flicks, Moment.fromFrameUnsafe(endFrame, fps).flicks, 0)
+  return found
+}
+
 /** The footage of a nest, watched over its own frames, in its own time: one that fails to build is skipped, as the film's check names it. */
 const nestFootage = Effect.fnUntraced(function* <E>(prepared: Composition.Prepared<E>, name: string) {
   const footage = watchFootage(prepared, name)
@@ -790,6 +824,10 @@ const declare = {
 
 /** Builds the Scene IR of each of a prepared composition's frames, and says what isn't declared and what doesn't fit. */
 export const check = Effect.fnUntraced(function* <E>(prepared: Composition.Prepared<E>, options: Options = {}) {
+  const selected = yield* MovieInternal.select(prepared, { scene: options.scene, span: options.span })
+  const startFrame = selected?.startFrame ?? Composition.FrameIndex.make(0)
+  const durationInFrames = selected?.durationInFrames ?? prepared.video.durationInFrames
+  const endFrame = startFrame + durationInFrames
   const { assets } = prepared
   const declared = {
     font: new Set(Object.keys(assets.fonts.families)),
@@ -838,8 +876,8 @@ export const check = Effect.fnUntraced(function* <E>(prepared: Composition.Prepa
   // say, to tell text that holds still from text that moves.
   let before: Before = { at: new Map(), saying: new Map() }
   const checked = options.checked ?? (() => Effect.void)
-  for (let frame = 0; frame < prepared.video.durationInFrames; frame++) {
-    yield* checked(frame)
+  for (let frame = startFrame; frame < endFrame; frame++) {
+    yield* checked(frame - startFrame)
     const built = yield* Effect.exit(prepared.sceneAt(Composition.FrameIndex.make(frame)))
     if (Exit.isFailure(built)) {
       const { code, message } = problemOf(Cause.squash(built.cause))
@@ -905,7 +943,7 @@ export const check = Effect.fnUntraced(function* <E>(prepared: Composition.Prepa
       }
       if (seen === undefined) {
         // Text that held still from the frame before, and was found so there too, in the same shot.
-        const since = sinceBefore && frame > 0 && shotAt(frame - 1) === shot ? frame - 1 : frame
+        const since = sinceBefore && frame > startFrame && shotAt(frame - 1) === shot ? frame - 1 : frame
         picture.set(id, {
           ...found,
           ...(shot === undefined ? {} : { shot }),
@@ -944,15 +982,19 @@ export const check = Effect.fnUntraced(function* <E>(prepared: Composition.Prepa
       }
     }
   }
-  yield* checked(prepared.video.durationInFrames)
+  yield* checked(durationInFrames)
+  const active = selected === undefined ? undefined : activeNests(prepared, startFrame, endFrame)
+  const nests =
+    active === undefined ? Scenes.nestsOf(prepared) : Scenes.nestsOf(prepared).filter(([name]) => active.has(name))
   const report: Report = {
-    frames: prepared.video.durationInFrames,
+    frames: durationInFrames,
+    ...(selected === undefined ? {} : { startFrame, endFrame }),
     undeclared: [...undeclared.values()],
     broken: [...broken.values()],
     picture: [...picture.values()].sort((a, b) => a.firstFrame - b.firstFrame),
     footage: [
       ...footage.findings(),
-      ...(yield* Effect.forEach(Scenes.nestsOf(prepared), ([name, nest]) => nestFootage(nest, name))).flat(),
+      ...(yield* Effect.forEach(nests, ([name, nest]) => nestFootage(nest, name))).flat(),
     ],
   }
   return report
