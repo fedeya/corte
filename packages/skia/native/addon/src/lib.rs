@@ -3,10 +3,10 @@ use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, RwLock};
 
-use napi::bindgen_prelude::{AsyncTask, Buffer, Error, Result, Uint8Array};
+use napi::bindgen_prelude::{AsyncTask, Buffer, Error, Result, Uint8Array, Unknown};
 use napi::{Env, Task};
 use napi_derive::napi;
-use video_skia::{Assets, Color, Picture, Rasterizer};
+use video_skia::{Assets, Color, Drawing, Picture, Rasterizer, scene};
 
 fn failure(error: anyhow::Error) -> Error {
     Error::from_reason(format!("{error:#}"))
@@ -36,6 +36,14 @@ enum Output {
     Png,
 }
 
+impl Output {
+    fn rgba(rgb: Option<u32>) -> Self {
+        Self::Rgba {
+            background: rgb.map(|c| Color::from_rgb((c >> 16) as u8, (c >> 8) as u8, c as u8)),
+        }
+    }
+}
+
 /// Pixels a frame shows by `href`, straight RGBA, such as a layer drawn for this frame. They are
 /// made into a picture on the thread that draws the frame, and only if the frame shows them.
 #[napi(object)]
@@ -46,9 +54,14 @@ pub struct Pixels {
     pub rgba: Uint8Array,
 }
 
+enum Input {
+    Svg(String),
+    Scene(scene::Node),
+}
+
 pub struct Render {
     shared: Arc<Shared>,
-    svg: String,
+    input: Input,
     pixels: Vec<Pixels>,
     output: Output,
 }
@@ -62,20 +75,24 @@ impl Task for Render {
         if shared.closed.load(Ordering::Acquire) {
             return Err(Error::from_reason("Skia renderer is closed"));
         }
-        let tree = {
-            let assets = shared
-                .assets
-                .read()
-                .map_err(|_| Error::from_reason("the Skia assets are unusable after a panic"))?;
-            let pixels = &self.pixels;
-            assets
-                .parse_with(&self.svg, |href| {
-                    pixels
-                        .iter()
-                        .find(|own| own.href == href)
-                        .map(|own| Picture::pixels(&own.href, own.width, own.height, &own.rgba))
-                })
-                .map_err(failure)?
+        let tree;
+        let drawing = match &self.input {
+            Input::Scene(root) => Drawing::Scene(root),
+            Input::Svg(svg) => {
+                let assets = shared
+                    .assets
+                    .read()
+                    .map_err(|_| Error::from_reason("the Skia assets are unusable after a panic"))?;
+                tree = assets
+                    .parse_with(svg, |href| {
+                        self.pixels
+                            .iter()
+                            .find(|own| own.href == href)
+                            .map(|own| Picture::pixels(&own.href, own.width, own.height, &own.rgba))
+                    })
+                    .map_err(failure)?;
+                Drawing::Svg(&tree)
+            }
         };
         SURFACES.with(|cell| {
             let mut surfaces = cell.borrow_mut();
@@ -94,11 +111,11 @@ impl Task for Render {
                     // Each frame owns its bytes while FFmpeg's stdin is draining.
                     let mut pixels = vec![0; renderer.frame_bytes()];
                     renderer
-                        .draw(&tree, &mut pixels, background)
+                        .draw(drawing, &mut pixels, background)
                         .map_err(failure)?;
                     Ok(pixels)
                 }
-                Output::Png => renderer.png(&tree).map_err(failure),
+                Output::Png => renderer.png(drawing).map_err(failure),
             }
         })
     }
@@ -176,13 +193,34 @@ impl CpuRasterizer {
     /// otherwise. `pixels` are what it shows of its own, besides the images registered.
     #[napi]
     pub fn rgba(&self, svg: String, background: Option<u32>, pixels: Vec<Pixels>) -> AsyncTask<Render> {
-        let background = background.map(|rgb| Color::from_rgb((rgb >> 16) as u8, (rgb >> 8) as u8, rgb as u8));
-        AsyncTask::new(Render { shared: Arc::clone(&self.shared), svg, pixels, output: Output::Rgba { background } })
+        AsyncTask::new(Render {
+            shared: Arc::clone(&self.shared),
+            input: Input::Svg(svg),
+            pixels,
+            output: Output::rgba(background),
+        })
     }
 
     #[napi]
     pub fn png(&self, svg: String, pixels: Vec<Pixels>) -> AsyncTask<Render> {
-        AsyncTask::new(Render { shared: Arc::clone(&self.shared), svg, pixels, output: Output::Png })
+        AsyncTask::new(Render {
+            shared: Arc::clone(&self.shared),
+            input: Input::Svg(svg),
+            pixels,
+            output: Output::Png,
+        })
+    }
+
+    /// Takes ownership of the laid geometry before dispatching to the worker.
+    #[napi]
+    pub fn draw_scene(&self, env: Env, root: Unknown, png: bool, background: Option<u32>) -> Result<AsyncTask<Render>> {
+        let root = env.from_js_value(root)?;
+        Ok(AsyncTask::new(Render {
+            shared: Arc::clone(&self.shared),
+            input: Input::Scene(root),
+            pixels: Vec::new(),
+            output: if png { Output::Png } else { Output::rgba(background) },
+        }))
     }
 
     #[napi]

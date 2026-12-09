@@ -1,5 +1,5 @@
 import { expect, it } from "@effect/vitest"
-import { Effect, Schema } from "effect"
+import { Effect, Schema, Tracer } from "effect"
 import { Assets, type Rasterizer, Scene, Video, VideoUI } from "corte-video"
 import { expectTypeOf } from "vitest"
 import { services, skia } from "./support.ts"
@@ -209,6 +209,39 @@ it.effect("renders the shared shape paint and both path fill rules", () =>
     const { scene } = yield* prerender()
     const { canvas } = yield* skia()
     yield* checkPixels(canvas, scene)
+  }).pipe(Effect.provide(services)),
+)
+
+it.effect("paints laid shapes directly with the same pixels in a mixed scene", () =>
+  Effect.gen(function* () {
+    const { scene } = yield* prerender()
+    const { canvas } = yield* skia()
+    const names = new Set<string>()
+    const tracer = Tracer.make({
+      span: (options) => {
+        names.add(options.name)
+        return new Tracer.NativeSpan(options)
+      },
+    })
+    const placed = Scene.Group({
+      children: [scene.root],
+      at: { x: 2.5, y: 1.25 },
+      opacity: 0.8,
+      transform: { rotation: 7, scaleX: 0.9, origin: { x: 11, y: 9 } },
+    })
+    const direct = Scene.Frame({ ...viewport, root: placed })
+    const mixed = Scene.Frame({
+      ...viewport,
+      root: Scene.Group({
+        children: [placed, Scene.Text({ text: "hidden", fontSize: 10, fill: "#ffffff", opacity: 0 })],
+      }),
+    })
+    const rgba = yield* canvas.rgba(direct).pipe(Effect.withTracer(tracer))
+    const png = yield* canvas.png(direct).pipe(Effect.withTracer(tracer))
+    expect(names.has("Rasterizer.draw")).toBe(true)
+    expect(names.has("Svg.write")).toBe(false)
+    expect(Buffer.from(rgba).equals(yield* canvas.rgba(mixed))).toBe(true)
+    expect(Buffer.from(png).equals(yield* canvas.png(mixed))).toBe(true)
   }).pipe(Effect.provide(services)),
 )
 

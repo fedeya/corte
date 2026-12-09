@@ -1,8 +1,8 @@
-//! corte's Skia renderer: usvg reads a frame's SVG into a tree, and this crate draws that tree with
-//! Skia, following resvg's semantics, the reference for how SVG draws.
+//! Draws corte's laid geometry and parsed SVG trees on a shared Skia raster surface.
 
 mod filter;
 mod render;
+pub mod scene;
 
 use std::collections::HashMap;
 use std::hash::{DefaultHasher, Hash, Hasher};
@@ -127,6 +127,12 @@ pub struct Assets {
 pub struct Frame {
     tree: Tree,
     images: HashMap<usize, Shared>,
+}
+
+/// The worker paints a laid scene directly or a tree imported from SVG onto the same surface.
+pub enum Drawing<'a> {
+    Scene(&'a scene::Node),
+    Svg(&'a Frame),
 }
 
 impl Assets {
@@ -362,26 +368,25 @@ impl Rasterizer {
     /// Draws over `background`, or over transparency for formats that keep alpha.
     pub fn draw(
         &mut self,
-        frame: &Frame,
+        drawing: Drawing<'_>,
         pixels: &mut [u8],
         background: Option<Color>,
     ) -> Result<()> {
-        let size = frame.tree.size();
-        ensure!(
-            size.width() == self.rgba.width() as f32 && size.height() == self.rgba.height() as f32,
-            "SVG viewport does not match the surface"
-        );
         let canvas = self.surface.canvas();
         canvas.restore_to_count(1);
         canvas.reset_matrix();
         canvas.clear(background.unwrap_or(Color::TRANSPARENT));
-        render::tree(
-            &frame.tree,
-            canvas,
-            &render::Context {
-                images: &frame.images,
-            },
-        );
+        match drawing {
+            Drawing::Scene(root) => root.draw(canvas)?,
+            Drawing::Svg(frame) => {
+                let size = frame.tree.size();
+                ensure!(
+                    size.width() == self.rgba.width() as f32 && size.height() == self.rgba.height() as f32,
+                    "SVG viewport does not match the surface"
+                );
+                render::tree(&frame.tree, canvas, &render::Context { images: &frame.images });
+            }
+        }
         // Over an opaque background every pixel is opaque, and its straight color is its
         // premultiplied one: read as is, the bytes only change order, with nothing to divide.
         let info = match background {
@@ -397,7 +402,7 @@ impl Rasterizer {
     }
 
     /// The frame as a PNG, transparent where nothing is drawn.
-    pub fn png(&mut self, frame: &Frame) -> Result<Vec<u8>> {
+    pub fn png(&mut self, frame: Drawing<'_>) -> Result<Vec<u8>> {
         let mut pixels = vec![0; self.frame_bytes()];
         self.draw(frame, &mut pixels, None)?;
         let mut png = Vec::new();

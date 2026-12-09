@@ -28,6 +28,7 @@ const decodeMethods = Schema.decodeUnknownEffect(
   Schema.Struct({
     rgba: NativeFunction,
     png: NativeFunction,
+    drawScene: NativeFunction,
     addImage: NativeFunction,
     removeImage: NativeFunction,
     close: NativeFunction,
@@ -75,6 +76,42 @@ const backgroundOf = (background: string | undefined): Effect.Effect<number | un
 const keptVideoFrames = 16
 // How many sizes keep a renderer of their own, the last used.
 const keptRenderers = 4
+
+const hexColor = /^#[0-9a-f]{6}$/i
+
+// Submit the laid nodes themselves when Rust can paint the whole surface. Keep groups that
+// composite together intact while the remaining paints and node types migrate.
+const canDrawScene = (node: Drawn.Node): boolean => {
+  switch (node._tag) {
+    case "Group":
+      return (
+        node.mask === undefined &&
+        node.layer === undefined &&
+        node.clip === undefined &&
+        node.shadow === undefined &&
+        node.color === undefined &&
+        (node.blur ?? 0) === 0 &&
+        (node.blend ?? "normal") === "normal" &&
+        (node.backdrop === undefined || canDrawScene(node.backdrop)) &&
+        node.children.every(canDrawScene)
+      )
+    case "Path":
+    case "Rect":
+    case "Ellipse":
+      return (
+        (node.stroke === undefined || hexColor.test(node.stroke.color)) &&
+        (node.fill === undefined || (typeof node.fill === "string" && hexColor.test(node.fill)))
+      )
+    case "Text":
+    case "TextPath":
+    case "Image":
+    case "Video":
+    case "Pixels":
+      return false
+  }
+}
+
+type Picture = Drawn.Group | string
 
 /**
  * Skia, ready for frames that use these assets. Frames of each size draw on surfaces the addon
@@ -153,7 +190,7 @@ const prepare = (binding: Binding, assets: Assets.Loaded) =>
       })
 
     // A frame whose layers are drawn.
-    const drawWith = (scene: Drawn.Frame, layers: Svg.Layers, call: (native: unknown, svg: string) => unknown) =>
+    const drawWith = (scene: Drawn.Frame, layers: Svg.Layers, call: (native: unknown, picture: Picture) => unknown) =>
       Effect.acquireUseRelease(
         // Counted as drawing while it does, so it's never let go of then.
         Effect.tap(renderer(scene.width, scene.height), (target) => Effect.sync(() => (target.drawing += 1))),
@@ -165,9 +202,12 @@ const prepare = (binding: Binding, assets: Assets.Loaded) =>
       target: { readonly native: unknown; readonly videos: Map<string, number>; readonly order: Array<string> },
       scene: Drawn.Frame,
       layers: Svg.Layers,
-      call: (native: unknown, svg: string) => unknown,
+      call: (native: unknown, picture: Picture) => unknown,
     ) =>
       Effect.gen(function* () {
+        if (layers.size === 0 && canDrawScene(scene.root)) {
+          return yield* readDraw(() => call(target.native, scene.root))
+        }
         const frames = new Map<string, { readonly href: string; readonly bytes: Uint8Array }>()
         for (const { asset, time } of Svg.videoFrames(scene, layers)) {
           const clip = assets.videos.get(asset)
@@ -210,19 +250,31 @@ const prepare = (binding: Binding, assets: Assets.Loaded) =>
             Reflect.apply(methods.removeImage, target.native, [href])
           }
         })
-        const bytes = yield* Effect.tryPromise({
-          try: (): Promise<unknown> => Promise.resolve(call(target.native, svg)),
-          catch: failed("draw"),
-        }).pipe(Effect.withSpan(Measure.drawing.raster), Effect.ensuring(release))
-        return yield* decodeBytes(bytes).pipe(Effect.mapError(failed("readPixels")))
+        return yield* readDraw(() => call(target.native, svg)).pipe(Effect.ensuring(release))
       })
+
+    const readDraw = (call: () => unknown) =>
+      Effect.tryPromise({ try: (): Promise<unknown> => Promise.resolve(call()), catch: failed("draw") }).pipe(
+        Effect.withSpan(Measure.drawing.raster),
+        Effect.flatMap((bytes) => decodeBytes(bytes).pipe(Effect.mapError(failed("readPixels")))),
+      )
+
+    const rgba = (
+      native: unknown,
+      picture: Picture,
+      pixels: ReadonlyArray<Pixels.Canvas & { readonly href: string }>,
+      background?: number,
+    ): unknown =>
+      typeof picture === "string"
+        ? Reflect.apply(methods.rgba, native, [picture, background, pixels])
+        : Reflect.apply(methods.drawScene, native, [picture, false, background])
 
     // A layer's pixels go with each draw of its frame, which makes them a picture on the thread
     // that draws it, and only if it shows them: the main thread copies nothing. A source's input is a
     // frame of its own, drawn with the layers drawn before it.
     type Call = (
       native: unknown,
-      svg: string,
+      picture: Picture,
       pixels: ReadonlyArray<Pixels.Canvas & { readonly href: string }>,
     ) => unknown
     const sizes = Layout.sizesOf(assets)
@@ -238,10 +290,7 @@ const prepare = (binding: Binding, assets: Assets.Loaded) =>
           fonts: assets.fonts,
           sources: assets.sources,
           filters: assets.filters,
-          draw: (frame, layers) =>
-            drawWith(frame, layers, (native, svg) =>
-              Reflect.apply(methods.rgba, native, [svg, undefined, registered.slice()]),
-            ),
+          draw: (frame, layers) => drawWith(frame, layers, (native, picture) => rgba(native, picture, registered)),
           // Skia takes the pixels as they are: nothing to encode, and nothing to decode.
           register: (pixels) =>
             Effect.sync(() => {
@@ -254,16 +303,20 @@ const prepare = (binding: Binding, assets: Assets.Loaded) =>
       })
     const draw = (frame: Scene.Frame, call: Call) =>
       Effect.flatMap(resolved(frame), ({ scene, layers, registered }) =>
-        drawWith(scene, layers, (native, svg) => call(native, svg, registered)),
+        drawWith(scene, layers, (native, picture) => call(native, picture, registered)),
       )
 
     const canvas: Canvas = {
       rgba: (scene, options): Effect.Effect<Uint8Array, DrawError> =>
         Effect.flatMap(backgroundOf(options?.background), (background) =>
-          draw(scene, (native, svg, pixels) => Reflect.apply(methods.rgba, native, [svg, background, pixels])),
+          draw(scene, (native, picture, pixels) => rgba(native, picture, pixels, background)),
         ),
       png: (scene): Effect.Effect<Uint8Array, DrawError> =>
-        draw(scene, (native, svg, pixels) => Reflect.apply(methods.png, native, [svg, pixels])),
+        draw(scene, (native, picture, pixels) =>
+          typeof picture === "string"
+            ? Reflect.apply(methods.png, native, [picture, pixels])
+            : Reflect.apply(methods.drawScene, native, [picture, true, undefined]),
+        ),
       svg: (frame): Effect.Effect<string, DrawError> =>
         Effect.flatMap(resolved(frame), ({ scene, layers }) =>
           Svg.render({
