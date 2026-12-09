@@ -36,6 +36,7 @@
     "./internal/drawn": "./src/render/drawn.ts",
     "./internal/footage-clip": "./src/internal/footage-clip.ts",
     "./internal/grid": "./src/internal/grid.ts",
+    "./internal/text-lines": "./src/render/text-lines.ts",
     "./internal/layout": "./src/render/layout.ts",
     "./internal/listening": "./src/internal/listening.ts",
     "./internal/loudness": "./src/internal/loudness.ts",

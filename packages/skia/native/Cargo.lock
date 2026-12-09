@@ -1186,11 +1186,13 @@ name = "video-skia"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "harfrust",
  "image",
  "kurbo",
  "serde",
  "skia-safe",
  "svgtypes",
+ "unicode-bidi",
  "usvg",
 ]
 

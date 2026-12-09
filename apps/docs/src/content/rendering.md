@@ -59,7 +59,7 @@ Each render says where its time went. At a terminal, its card has a row for each
 }
 ```
 
-Each shot's `parts` say what drawing a frame was made of, in milliseconds a frame: each `source` by name (3D and shaders included), a layer's `filters`, `footage` decoded, the `svg` written for the rasterizer and the `raster` itself. `parts` and `prepareParts` at the top add up the render's and what preparing was made of (modules, fonts, videos, sounds, sources made ready, the timeline, voices). Each of the slowest frames has its `parts` too, and its `contents`: what it draws, counted, from nodes to blurs, masks, layers and sources.
+Each shot's `parts` say what drawing a frame was made of, in milliseconds a frame: each `source` by name (3D and shaders included), callbacks for a layer's custom `filters`, `footage` decoded, and `raster` time spent drawing and applying built-in filters in Skia. The `Rasterizer.draw` trace span also records the number of pixels in each intermediate layer bitmap and the input image and output byte counts. `parts` and `prepareParts` at the top add up the render's and what preparing was made of (modules, fonts, videos, sounds, sources made ready, the timeline, voices). Each of the slowest frames has its `parts` too, and its `contents`: what it draws, counted, from nodes to blurs, masks, layers and sources.
 
 Each scene also says what its frames weigh in the written file, `bitrateKbps` and `bytes`, read back with ffprobe (not for a WebM, whose alpha ffprobe can't weigh): grain, noise and fast detail take many more bits than a still title, so when the file is too big, or a platform's bitrate cap would blur it, it names the shot to calm.
 

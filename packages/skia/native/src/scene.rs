@@ -1,8 +1,12 @@
 //! corte's laid geometry, in pixels. The worker constructs paths, applies transforms and
 //! paints the group's children in layout order directly on the frame's Skia canvas.
 
+use crate::{Drawing, Picture};
 use anyhow::{Context, Result};
 use serde::Deserialize;
+use skia_safe::{
+    self as sk, BlendMode, ClipOp, Color4f, TileMode, canvas::SaveLayerRec, gradient, image_filters,
+};
 use skia_safe::{
     Canvas, Color, Matrix, Paint, PaintCap, PaintJoin, PaintStyle, Path, PathBuilder, PathEffect,
     PathFillType, PictureRecorder, Rect,
@@ -17,8 +21,31 @@ pub enum Node {
         transform: Option<Transform>,
         opacity: Option<f32>,
         backdrop: Option<Box<Node>>,
+        mask: Option<Vec<Node>>,
+        clip: Option<Clip>,
+        blur: Option<f32>,
+        color: Option<Adjust>,
+        shadow: Option<Shadow>,
+        blend: Option<Blend>,
         order: Option<Vec<usize>>,
         children: Vec<Node>,
+    },
+    Line {
+        x: f32,
+        y: f32,
+        runs: Vec<crate::lettering::Run>,
+        anchor: Option<crate::lettering::Anchor>,
+        spacing: Option<f32>,
+        path: Option<crate::lettering::Curve>,
+    },
+    Image(PlacedImage),
+    Layer {
+        image: PlacedImage,
+        columns: i32,
+        rows: i32,
+        root: Box<Node>,
+        filters: Vec<crate::layer_filters::LayerFilter>,
+        placement: LayerGrid,
     },
     Rect {
         x: f32,
@@ -28,7 +55,7 @@ pub enum Node {
         radius: Option<f32>,
         radius_y: Option<f32>,
         #[serde(flatten)]
-        paint: Solid,
+        paint: Style,
     },
     Ellipse {
         cx: f32,
@@ -36,13 +63,13 @@ pub enum Node {
         rx: f32,
         ry: f32,
         #[serde(flatten)]
-        paint: Solid,
+        paint: Style,
     },
     Path {
         d: String,
         fill_rule: Option<FillRule>,
         #[serde(flatten)]
-        paint: Solid,
+        paint: Style,
     },
 }
 
@@ -117,8 +144,8 @@ pub enum FillRule {
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
-pub struct Solid {
-    fill: Option<String>,
+pub struct Style {
+    fill: Option<Fill>,
     opacity: Option<f32>,
     fill_opacity: Option<f32>,
     stroke: Option<Stroke>,
@@ -153,21 +180,306 @@ enum Join {
 }
 
 fn solid_paint(hex: &str, opacity: Option<f32>) -> Result<Paint> {
-    let rgb = u32::from_str_radix(hex.strip_prefix('#').context("expected a hex color")?, 16)?;
+    if hex == "none" {
+        return Ok(Paint::new(Color4f::new(0., 0., 0., 0.), None));
+    }
+    let rgb: svgtypes::Color = hex
+        .parse()
+        .map_err(|_| anyhow::anyhow!("invalid color {hex}"))?;
     let alpha = (255. * opacity.unwrap_or(1.)).round() as u8;
     let mut paint = Paint::default();
-    paint.set_color(Color::from_argb(
-        alpha,
-        (rgb >> 16) as u8,
-        (rgb >> 8) as u8,
-        rgb as u8,
-    ));
+    paint.set_color(Color::from_argb(alpha, rgb.red, rgb.green, rgb.blue));
     paint.set_anti_alias(true);
     Ok(paint)
 }
 
-impl Solid {
-    fn draw(&self, canvas: &Canvas, path: Path) -> Result<()> {
+#[derive(Deserialize)]
+#[serde(untagged)]
+enum Fill {
+    Color(String),
+    Gradient(Gradient),
+}
+
+#[derive(Deserialize)]
+#[serde(tag = "_tag", rename_all_fields = "camelCase")]
+enum Gradient {
+    Linear {
+        from: Point,
+        to: Point,
+        stops: Vec<Stop>,
+    },
+    Radial {
+        center: Point,
+        radius: f32,
+        radius_y: Option<f32>,
+        stops: Vec<Stop>,
+    },
+}
+
+#[derive(Deserialize)]
+struct Stop {
+    offset: f32,
+    color: String,
+    opacity: Option<f32>,
+}
+
+impl Fill {
+    fn paint(&self, opacity: Option<f32>) -> Result<Paint> {
+        let g = match self {
+            Self::Color(c) => return solid_paint(c, opacity),
+            Self::Gradient(g) => g,
+        };
+        let stops = match g {
+            Gradient::Linear { stops, .. } | Gradient::Radial { stops, .. } => stops,
+        };
+        let mut colors = Vec::with_capacity(stops.len());
+        let mut positions = Vec::with_capacity(stops.len());
+        let mut last = 0.0f32;
+        for stop in stops {
+            colors.push(Color4f::from(
+                solid_paint(
+                    &stop.color,
+                    Some(opacity.unwrap_or(1.) * stop.opacity.unwrap_or(1.)),
+                )?
+                .color(),
+            ));
+            last = last.max(stop.offset.clamp(0., 1.));
+            positions.push(last);
+        }
+        let mut paint = Paint::default();
+        paint.set_anti_alias(true);
+        if let Some(c) = colors.last() {
+            paint.set_color4f(*c, None);
+        }
+        if colors.len() < 2 {
+            return Ok(paint);
+        }
+        let gradient = gradient::Gradient::new(
+            gradient::Colors::new(&colors, Some(&positions), TileMode::Clamp, None),
+            gradient::Interpolation::default(),
+        );
+        let shader = match g {
+            Gradient::Linear { from, to, .. } => gradient::shaders::linear_gradient(
+                ((from.x, from.y), (to.x, to.y)),
+                &gradient,
+                None,
+            ),
+            Gradient::Radial {
+                center,
+                radius,
+                radius_y,
+                ..
+            } => {
+                let ry = radius_y.unwrap_or(*radius);
+                if *radius <= 0. || ry <= 0. {
+                    None
+                } else {
+                    let local = Matrix::scale_translate((*radius, ry), (center.x, center.y));
+                    gradient::shaders::radial_gradient(((0., 0.), 1.), &gradient, Some(&local))
+                }
+            }
+        };
+        if let Some(shader) = shader {
+            paint.set_color(Color::WHITE).set_shader(shader);
+        }
+        Ok(paint)
+    }
+}
+
+#[derive(Deserialize)]
+#[serde(untagged, rename_all_fields = "camelCase")]
+pub enum Clip {
+    Path {
+        d: String,
+    },
+    Rect {
+        x: f32,
+        y: f32,
+        width: f32,
+        height: f32,
+        radius: Option<f32>,
+        radius_y: Option<f32>,
+    },
+}
+impl Clip {
+    fn path(&self) -> Path {
+        match self {
+            Self::Path { d } => path_data(d, None),
+            Self::Rect {
+                x,
+                y,
+                width,
+                height,
+                radius,
+                radius_y,
+            } => rectangle(x, y, width, height, radius, radius_y),
+        }
+    }
+}
+#[derive(Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Fit {
+    Contain,
+    Cover,
+    Fill,
+}
+#[derive(Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Sampling {
+    Smooth,
+    Pixelated,
+}
+#[derive(Deserialize)]
+pub struct Shadow {
+    x: f32,
+    y: f32,
+    blur: f32,
+    color: String,
+    opacity: Option<f32>,
+}
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Adjust {
+    saturate: Option<f32>,
+    hue_rotate: Option<f32>,
+    brightness: Option<f32>,
+    contrast: Option<f32>,
+}
+
+#[derive(Clone, Copy, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum Blend {
+    Normal,
+    Multiply,
+    Screen,
+    Overlay,
+    Darken,
+    Lighten,
+    ColorDodge,
+    ColorBurn,
+    HardLight,
+    SoftLight,
+    Difference,
+    Exclusion,
+    Hue,
+    Saturation,
+    Color,
+    Luminosity,
+}
+impl Blend {
+    fn mode(self) -> BlendMode {
+        match self {
+            Self::Normal => BlendMode::SrcOver,
+            Self::Multiply => BlendMode::Multiply,
+            Self::Screen => BlendMode::Screen,
+            Self::Overlay => BlendMode::Overlay,
+            Self::Darken => BlendMode::Darken,
+            Self::Lighten => BlendMode::Lighten,
+            Self::ColorDodge => BlendMode::ColorDodge,
+            Self::ColorBurn => BlendMode::ColorBurn,
+            Self::HardLight => BlendMode::HardLight,
+            Self::SoftLight => BlendMode::SoftLight,
+            Self::Difference => BlendMode::Difference,
+            Self::Exclusion => BlendMode::Exclusion,
+            Self::Hue => BlendMode::Hue,
+            Self::Saturation => BlendMode::Saturation,
+            Self::Color => BlendMode::Color,
+            Self::Luminosity => BlendMode::Luminosity,
+        }
+    }
+}
+
+fn group_filter(
+    m: &Matrix,
+    adjust: Option<&Adjust>,
+    blur: Option<f32>,
+    shadow: Option<&Shadow>,
+) -> Result<Option<sk::ImageFilter>> {
+    let mut filter = None;
+    if let Some(a) = adjust {
+        if let Some(value) = a.saturate.filter(|v| *v != 1.) {
+            filter = image_filters::color_filter(
+                crate::filter::color_matrix(&usvg::filter::ColorMatrixKind::Saturate(
+                    usvg::PositiveF32::new(value).unwrap_or_default(),
+                )),
+                filter,
+                None,
+            );
+        }
+        if let Some(value) = a.hue_rotate.filter(|v| *v != 0.) {
+            filter = image_filters::color_filter(
+                crate::filter::color_matrix(&usvg::filter::ColorMatrixKind::HueRotate(value)),
+                filter,
+                None,
+            );
+        }
+        let contrast = a.contrast.unwrap_or(1.);
+        let slope = a.brightness.unwrap_or(1.) * contrast;
+        let intercept = (1. - contrast) * 0.5;
+        if slope != 1. || intercept != 0. {
+            let rows = [
+                slope, 0., 0., 0., intercept, 0., slope, 0., 0., intercept, 0., 0., slope, 0.,
+                intercept, 0., 0., 0., 1., 0.,
+            ];
+            filter = image_filters::color_filter(
+                sk::color_filters::matrix_row_major(&rows, None),
+                filter,
+                None,
+            );
+        }
+    }
+    let sigma = |r: f32| {
+        (
+            r * m.scale_x().hypot(m.skew_x()),
+            r * m.skew_y().hypot(m.scale_y()),
+        )
+    };
+    if let Some(r) = blur.filter(|r| *r > 0.) {
+        filter = image_filters::blur(sigma(r), TileMode::Decal, filter, None);
+    }
+    if let Some(s) = shadow {
+        let offset = (
+            m.scale_x() * s.x + m.skew_x() * s.y,
+            m.skew_y() * s.x + m.scale_y() * s.y,
+        );
+        filter = image_filters::drop_shadow(
+            offset,
+            sigma(s.blur),
+            Color4f::from(solid_paint(&s.color, s.opacity)?.color()),
+            None,
+            filter,
+            None,
+        );
+    }
+    Ok(filter)
+}
+
+impl Style {
+    pub(crate) fn draw_color_glyph(
+        &self,
+        canvas: &Canvas,
+        font: &sk::Font,
+        glyph: u16,
+        matrix: &Matrix,
+    ) -> Result<()> {
+        if let Some(fill) = &self.fill {
+            let paint = fill.paint(Some(
+                self.fill_opacity.unwrap_or(1.) * self.opacity.unwrap_or(1.),
+            ))?;
+            let saved = canvas.save();
+            canvas.concat(matrix);
+            canvas.draw_glyphs_at(
+                &[glyph],
+                &[sk::Point::default()][..],
+                (0., 0.),
+                font,
+                &paint,
+            );
+            canvas.restore_to_count(saved);
+        }
+        Ok(())
+    }
+    pub(crate) fn draw(&self, canvas: &Canvas, path: Path) -> Result<()> {
         let saved = canvas.save_count();
         if let Some(opacity) = self.opacity.filter(|a| *a < 1.) {
             if opacity == 0. {
@@ -180,8 +492,8 @@ impl Solid {
                 .map_or(0., |s| 0.5 * s.width * s.miter_limit.unwrap_or(4.).max(2.));
             canvas.save_layer_alpha_f(path.bounds().with_outset((reach, reach)), opacity);
         }
-        if let Some(hex) = &self.fill {
-            canvas.draw_path(&path, &solid_paint(hex, self.fill_opacity)?);
+        if let Some(fill) = &self.fill {
+            canvas.draw_path(&path, &fill.paint(self.fill_opacity)?);
         }
         if let Some(stroke) = &self.stroke
             && stroke.width > 0.
@@ -241,8 +553,287 @@ fn quarter(builder: &mut PathBuilder, from: (f32, f32), to: (f32, f32), rx: f32,
     }
 }
 
+fn rectangle(
+    x: &f32,
+    y: &f32,
+    width: &f32,
+    height: &f32,
+    radius: &Option<f32>,
+    radius_y: &Option<f32>,
+) -> Path {
+    let rect = Rect::from_xywh(*x, *y, *width, *height);
+    let rx = radius.or(*radius_y).unwrap_or(0.).min(width * 0.5);
+    let ry = radius_y.or(*radius).unwrap_or(0.).min(height * 0.5);
+    if rx == 0. || ry == 0. {
+        Path::rect(rect, None)
+    } else {
+        let (l, t, r, b) = (rect.left, rect.top, rect.right, rect.bottom);
+        let mut path = PathBuilder::new();
+        path.move_to((l + rx, t));
+        for (start, end) in [
+            ((r - rx, t), (r, t + ry)),
+            ((r, b - ry), (r - rx, b)),
+            ((l + rx, b), (l, b - ry)),
+            ((l, t + ry), (l + rx, t)),
+        ] {
+            path.line_to(start);
+            quarter(&mut path, start, end, rx, ry);
+        }
+        path.close().detach()
+    }
+}
+
+pub(crate) fn path_data(d: &str, fill_rule: Option<&FillRule>) -> Path {
+    let mut builder = PathBuilder::new();
+    if matches!(fill_rule, Some(FillRule::Evenodd)) {
+        builder.set_fill_type(PathFillType::EvenOdd);
+    }
+    for segment in SimplifyingPathParser::from(d) {
+        // SVG draws the valid prefix when a later path command is malformed.
+        let Ok(segment) = segment else { break };
+        match segment {
+            SimplePathSegment::MoveTo { x, y } => builder.move_to((x as f32, y as f32)),
+            SimplePathSegment::LineTo { x, y } => builder.line_to((x as f32, y as f32)),
+            SimplePathSegment::Quadratic { x1, y1, x, y } => {
+                builder.quad_to((x1 as f32, y1 as f32), (x as f32, y as f32))
+            }
+            SimplePathSegment::CurveTo {
+                x1,
+                y1,
+                x2,
+                y2,
+                x,
+                y,
+            } => builder.cubic_to(
+                (x1 as f32, y1 as f32),
+                (x2 as f32, y2 as f32),
+                (x as f32, y as f32),
+            ),
+            SimplePathSegment::ClosePath => builder.close(),
+        };
+    }
+
+    builder.detach()
+}
+
+#[derive(Deserialize)]
+pub struct PlacedImage {
+    href: String,
+    x: f32,
+    y: f32,
+    width: f32,
+    height: f32,
+    sampling: Option<Sampling>,
+    fit: Option<Fit>,
+    opacity: Option<f32>,
+}
+#[derive(Deserialize)]
+pub struct LayerGrid {
+    #[serde(rename = "box")]
+    origin: Origin,
+    scale: f64,
+}
+#[derive(Deserialize)]
+struct Origin {
+    left: f64,
+    top: f64,
+}
+impl LayerGrid {
+    pub fn placement(&self, x: i32, y: i32) -> crate::layer_filters::Placement {
+        crate::layer_filters::Placement {
+            box_left: self.origin.left - f64::from(x),
+            box_top: self.origin.top - f64::from(y),
+            scale: self.scale,
+        }
+    }
+}
+
+impl PlacedImage {
+    fn draw(&self, canvas: &Canvas, picture: &Picture) {
+        if self.width <= 0. || self.height <= 0. {
+            return;
+        }
+        let (w, h) = match picture {
+            Picture::Raster(image) => (image.0.width() as f32, image.0.height() as f32),
+            Picture::Vector(_, size) => (size.width, size.height),
+        };
+        let (sx, sy) = (self.width / w, self.height / h);
+        let (sx, sy) = match self.fit {
+            Some(Fit::Fill) => (sx, sy),
+            Some(Fit::Cover) => (sx.max(sy), sx.max(sy)),
+            _ => (sx.min(sy), sx.min(sy)),
+        };
+        let saved = canvas.save();
+        canvas.clip_rect(
+            Rect::from_xywh(self.x, self.y, self.width, self.height),
+            ClipOp::Intersect,
+            true,
+        );
+        canvas.translate((
+            self.x + (self.width - w * sx) * 0.5,
+            self.y + (self.height - h * sy) * 0.5,
+        ));
+        canvas.scale((sx, sy));
+        match picture {
+            Picture::Raster(image) => draw_bitmap(
+                canvas,
+                &image.0,
+                Rect::from_wh(w, h),
+                self.sampling.as_ref(),
+                self.opacity,
+            ),
+            Picture::Vector(picture, _) => {
+                if let Some(alpha) = self.opacity.filter(|a| *a < 1.) {
+                    canvas.save_layer_alpha_f(Rect::from_wh(w, h), alpha);
+                }
+                canvas.draw_picture(picture, None, None);
+            }
+        }
+        canvas.restore_to_count(saved);
+    }
+}
+
+fn draw_bitmap(
+    canvas: &Canvas,
+    image: &sk::Image,
+    dst: Rect,
+    sampling: Option<&Sampling>,
+    opacity: Option<f32>,
+) {
+    let mode = if matches!(sampling, Some(Sampling::Pixelated))
+        || (canvas.local_to_device_as_3x3().is_translate()
+            && (dst.width() - image.width() as f32).abs() < 1e-5
+            && (dst.height() - image.height() as f32).abs() < 1e-5)
+    {
+        sk::FilterMode::Nearest
+    } else {
+        sk::FilterMode::Linear
+    };
+    let mut paint = Paint::default();
+    paint
+        .set_anti_alias(true)
+        .set_alpha_f(opacity.unwrap_or(1.));
+    canvas.draw_image_rect_with_sampling_options(
+        image,
+        None,
+        dst,
+        sk::SamplingOptions::from(mode),
+        &paint,
+    );
+}
+
+fn draw_layer(
+    canvas: &Canvas,
+    image: &PlacedImage,
+    columns: i32,
+    rows: i32,
+    root: &Node,
+    filters: &[crate::layer_filters::LayerFilter],
+    grid: &LayerGrid,
+    frame: &Drawing,
+) -> Result<()> {
+    let full = Rect::from_wh(columns as f32, rows as f32);
+    let m = canvas.local_to_device_as_3x3();
+    let dx = image.x + m.translate_x();
+    let dy = image.y + m.translate_y();
+    let aligned = m.is_translate()
+        && image.width == columns as f32
+        && image.height == rows as f32
+        && (dx - dx.round()).abs() < 1e-5
+        && (dy - dy.round()).abs() < 1e-5;
+    if aligned && filters.is_empty() {
+        let saved = canvas.save();
+        canvas.translate((image.x, image.y));
+        canvas.clip_rect(full, ClipOp::Intersect, false);
+        canvas.save_layer(&SaveLayerRec::default().bounds(&full));
+        root.draw(canvas, frame)?;
+        canvas.restore_to_count(saved);
+        return Ok(());
+    }
+    let mut recorder = PictureRecorder::new();
+    root.draw(recorder.begin_recording(full, true), frame)?;
+    let picture = recorder
+        .finish_recording_as_picture(None)
+        .context("could not record layer")?;
+    let reach = filters
+        .iter()
+        .map(|f| match f {
+            crate::layer_filters::LayerFilter::Displace { amount, .. } => amount * grid.scale,
+            _ => 0.,
+        })
+        .sum::<f64>()
+        .ceil() as f32;
+    // Smooth interpolation needs its neighbouring transparent texel when the layer is resampled.
+    let pad = reach
+        + if !aligned && !matches!(image.sampling, Some(Sampling::Pixelated)) {
+            1.
+        } else {
+            0.
+        };
+    let mut bounds = picture.cull_rect().with_outset((pad, pad));
+    if !bounds.intersect(full) {
+        return Ok(());
+    }
+    let rect: sk::IRect = sk::RoundOut::round_out(&bounds);
+    if rect.is_empty() {
+        return Ok(());
+    }
+    let (w, h) = (rect.width(), rect.height());
+    frame
+        .layer_pixels
+        .borrow_mut()
+        .push(f64::from(w) * f64::from(h));
+    let mut surface =
+        sk::surfaces::raster_n32_premul((w, h)).context("could not allocate layer")?;
+    let target = surface.canvas();
+    target.clear(Color::TRANSPARENT);
+    target.translate((-(rect.left as f32), -(rect.top as f32)));
+    target.draw_picture(picture, None, None);
+    let bitmap = if filters.is_empty() {
+        surface.image_snapshot()
+    } else {
+        let info = sk::ImageInfo::new(
+            (w, h),
+            sk::ColorType::RGBA8888,
+            sk::AlphaType::Unpremul,
+            None,
+        );
+        let mut bytes = vec![0; info.compute_min_byte_size()];
+        anyhow::ensure!(
+            surface.read_pixels(&info, &mut bytes, info.min_row_bytes(), (0, 0)),
+            "could not read layer pixels"
+        );
+        crate::layer_filters::apply(
+            &mut bytes,
+            w as u32,
+            h as u32,
+            grid.placement(rect.left, rect.top),
+            filters,
+        );
+        anyhow::ensure!(
+            surface
+                .canvas()
+                .write_pixels(&info, &bytes, info.min_row_bytes(), (0, 0)),
+            "could not write filtered layer pixels"
+        );
+        surface.image_snapshot()
+    };
+    let saved = canvas.save();
+    canvas.translate((image.x, image.y));
+    canvas.scale((image.width / columns as f32, image.height / rows as f32));
+    draw_bitmap(
+        canvas,
+        &bitmap,
+        Rect::from_xywh(rect.left as f32, rect.top as f32, w as f32, h as f32),
+        image.sampling.as_ref(),
+        image.opacity,
+    );
+    canvas.restore_to_count(saved);
+    Ok(())
+}
+
 impl Node {
-    pub(crate) fn draw(&self, canvas: &Canvas) -> Result<()> {
+    pub(crate) fn draw(&self, canvas: &Canvas, frame: &Drawing) -> Result<()> {
         match self {
             Self::Group {
                 translate,
@@ -251,6 +842,12 @@ impl Node {
                 order,
                 children,
                 opacity,
+                mask,
+                clip,
+                blur,
+                color,
+                shadow,
+                blend,
             } => {
                 if *opacity == Some(0.) {
                     return Ok(());
@@ -266,34 +863,102 @@ impl Node {
                 // hierarchy. Use it to isolate only the pixels the translucent group can touch.
                 let draw_children = |target: &Canvas| -> Result<()> {
                     if let Some(box_) = backdrop {
-                        box_.draw(target)?;
+                        box_.draw(target, frame)?;
                     }
                     if let Some(order) = order {
                         for &index in order {
                             children
                                 .get(index)
                                 .context("invalid child paint order")?
-                                .draw(target)?;
+                                .draw(target, frame)?;
                         }
                     } else {
                         for child in children {
-                            child.draw(target)?;
+                            child.draw(target, frame)?;
                         }
                     }
                     Ok(())
                 };
-                if let Some(alpha) = opacity.filter(|a| *a < 1.) {
-                    if let Some(clip) = canvas.local_clip_bounds() {
-                        let mut recording = PictureRecorder::new();
-                        draw_children(recording.begin_recording(clip, true))?;
-                        let picture = recording
-                            .finish_recording_as_picture(None)
-                            .context("could not record translucent group")?;
-                        canvas.save_layer_alpha_f(picture.cull_rect(), alpha);
-                        canvas.draw_picture(picture, None, None);
-                    }
-                } else {
+                let alpha = opacity.unwrap_or(1.);
+                let mode = blend.map_or(BlendMode::SrcOver, Blend::mode);
+                if alpha == 1.
+                    && mode == BlendMode::SrcOver
+                    && mask.is_none()
+                    && clip.is_none()
+                    && blur.unwrap_or(0.) == 0.
+                    && shadow.is_none()
+                    && color.is_none()
+                {
                     draw_children(canvas)?;
+                } else {
+                    // Record in device coordinates so rotated and scaled shadows and blurs use
+                    // frame pixels. The picture bounds include strokes, masks and nested effects.
+                    let matrix = canvas.local_to_device_as_3x3();
+                    if let Some(clip_bounds) = canvas.device_clip_bounds()
+                        && matrix.invert().is_some()
+                    {
+                        let filter = group_filter(&matrix, color.as_ref(), *blur, shadow.as_ref())?;
+                        // A blur or a displaced shadow can bring pixels from outside the device clip.
+                        let input = filter.as_ref().map_or(clip_bounds, |f| {
+                            f.filter_bounds(
+                                clip_bounds,
+                                &Matrix::new_identity(),
+                                sk::image_filter::MapDirection::Reverse,
+                                None,
+                            )
+                        });
+                        let mut recorder = PictureRecorder::new();
+                        let target = recorder.begin_recording(Rect::from(input), true);
+                        target.concat(&matrix);
+                        let clip_path = clip.as_ref().map(Clip::path);
+                        if mask.is_some() || clip_path.is_some() {
+                            target.save_layer(&SaveLayerRec::default());
+                        }
+                        draw_children(target)?;
+                        let mut keep = Paint::default();
+                        keep.set_blend_mode(BlendMode::DstIn);
+                        if let Some(path) = clip_path {
+                            target.save_layer(&SaveLayerRec::default().paint(&keep));
+                            let mut ink = Paint::default();
+                            ink.set_anti_alias(true);
+                            target.draw_path(&path, &ink);
+                            target.restore();
+                        }
+                        if let Some(nodes) = mask {
+                            target.save_layer(&SaveLayerRec::default().paint(&keep));
+                            for node in nodes {
+                                node.draw(target, frame)?;
+                            }
+                            target.restore();
+                        }
+                        if mask.is_some() || clip.is_some() {
+                            target.restore();
+                        }
+                        let picture = recorder
+                            .finish_recording_as_picture(None)
+                            .context("could not record group")?;
+                        let mut paint = Paint::default();
+                        paint.set_alpha_f(alpha);
+                        paint.set_blend_mode(mode);
+                        let filtered = filter.is_some();
+                        canvas.reset_matrix();
+                        let bounds = picture.cull_rect();
+                        if let Some(f) = &filter {
+                            let source: sk::IRect = sk::RoundOut::round_out(&bounds);
+                            let visible = f.filter_bounds(
+                                source,
+                                &Matrix::new_identity(),
+                                sk::image_filter::MapDirection::Forward,
+                                None,
+                            );
+                            canvas.clip_rect(Rect::from(visible), ClipOp::Intersect, false);
+                        }
+                        paint.set_image_filter(filter);
+                        let rec = SaveLayerRec::default().paint(&paint);
+                        canvas.save_layer(&if filtered { rec } else { rec.bounds(&bounds) });
+                        canvas.draw_picture(picture, None, None);
+                        canvas.restore();
+                    }
                 }
                 canvas.restore_to_count(saved);
             }
@@ -309,28 +974,47 @@ impl Node {
                 if *width <= 0. || *height <= 0. {
                     return Ok(());
                 }
-                let rect = Rect::from_xywh(*x, *y, *width, *height);
-                let rx = radius.or(*radius_y).unwrap_or(0.).min(width * 0.5);
-                let ry = radius_y.or(*radius).unwrap_or(0.).min(height * 0.5);
-                let path = if rx == 0. || ry == 0. {
-                    Path::rect(rect, None)
-                } else {
-                    let (l, t, r, b) = (rect.left, rect.top, rect.right, rect.bottom);
-                    let mut path = PathBuilder::new();
-                    path.move_to((l + rx, t));
-                    for (start, end) in [
-                        ((r - rx, t), (r, t + ry)),
-                        ((r, b - ry), (r - rx, b)),
-                        ((l + rx, b), (l, b - ry)),
-                        ((l, t + ry), (l + rx, t)),
-                    ] {
-                        path.line_to(start);
-                        quarter(&mut path, start, end, rx, ry);
-                    }
-                    path.close().detach()
-                };
+                let path = rectangle(x, y, width, height, radius, radius_y);
                 paint.draw(canvas, path)?;
             }
+            Self::Image(image) => {
+                let href = &image.href;
+                let picture = frame
+                    .layers
+                    .get(href)
+                    .or_else(|| frame.assets.images.get(href).map(AsRef::as_ref))
+                    .with_context(|| format!("missing picture {href}"))?;
+                image.draw(canvas, picture);
+            }
+            Self::Layer {
+                image,
+                columns,
+                rows,
+                root,
+                filters,
+                placement,
+            } => {
+                draw_layer(
+                    canvas, image, *columns, *rows, root, filters, placement, frame,
+                )?;
+            }
+            Self::Line {
+                x,
+                y,
+                runs,
+                spacing,
+                anchor,
+                path,
+            } => crate::lettering::draw(
+                canvas,
+                frame,
+                *x,
+                *y,
+                runs,
+                spacing.unwrap_or(0.),
+                *anchor,
+                path.as_ref(),
+            )?,
             Self::Ellipse {
                 cx,
                 cy,
@@ -355,35 +1039,7 @@ impl Node {
                 fill_rule,
                 paint,
             } => {
-                let mut builder = PathBuilder::new();
-                if matches!(fill_rule, Some(FillRule::Evenodd)) {
-                    builder.set_fill_type(PathFillType::EvenOdd);
-                }
-                for segment in SimplifyingPathParser::from(d.as_str()) {
-                    // SVG draws the valid prefix when a later path command is malformed.
-                    let Ok(segment) = segment else { break };
-                    match segment {
-                        SimplePathSegment::MoveTo { x, y } => builder.move_to((x as f32, y as f32)),
-                        SimplePathSegment::LineTo { x, y } => builder.line_to((x as f32, y as f32)),
-                        SimplePathSegment::Quadratic { x1, y1, x, y } => {
-                            builder.quad_to((x1 as f32, y1 as f32), (x as f32, y as f32))
-                        }
-                        SimplePathSegment::CurveTo {
-                            x1,
-                            y1,
-                            x2,
-                            y2,
-                            x,
-                            y,
-                        } => builder.cubic_to(
-                            (x1 as f32, y1 as f32),
-                            (x2 as f32, y2 as f32),
-                            (x as f32, y as f32),
-                        ),
-                        SimplePathSegment::ClosePath => builder.close(),
-                    };
-                }
-                paint.draw(canvas, builder.detach())?;
+                paint.draw(canvas, path_data(d, fill_rule.as_ref()))?;
             }
         }
         Ok(())

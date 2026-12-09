@@ -1,6 +1,7 @@
 import * as Effect from "effect/Effect"
 import * as Schema from "effect/Schema"
 import * as DrawnBy from "../internal/drawn-by.ts"
+import * as Filters from "../internal/filters.ts"
 import * as Measure from "../internal/measure.ts"
 import * as Vector from "../internal/vector.ts"
 import { FrameIndex } from "../internal/frame.ts"
@@ -1489,28 +1490,6 @@ const runsPast = (box: Bounds, within: Bounds) =>
   box.right > within.right + 0.5 ||
   box.bottom > within.bottom + 0.5
 
-/**
- * Every video frame a scene shows, so the rasterizer can fetch them before it draws. Layers already
- * drawn to pixels show none of theirs.
- *
- * @category rendering
- */
-export const videoFrames = (
-  scene: Drawn.Frame,
-  layers: Layers = noLayers,
-): ReadonlyArray<{ readonly asset: Drawn.AssetId; readonly time: number }> => {
-  const found: Array<{ readonly asset: Drawn.AssetId; readonly time: number }> = []
-  const visit = (node: Drawn.Node, path: string): void => {
-    if (node._tag === "Video") found.push({ asset: node.asset, time: node.time })
-    if (node._tag === "Group") {
-      if (!layers.has(path)) node.children.forEach((child, index) => visit(child, childPath(node, path, index)))
-      node.mask?.forEach((child, index) => visit(child, maskPath(path, index)))
-    }
-  }
-  visit(scene.root, rootPath)
-  return found
-}
-
 // Layers: groups drawn to pixels of their own, which the frame then shows as images.
 
 const hasBitmaps = (node: Drawn.Node): boolean =>
@@ -1656,8 +1635,8 @@ const planLayer = (
   const { backdrop, children, order } = node
   return {
     frame: Drawn.Frame({
-      width: surface.width,
-      height: surface.height,
+      width: columns,
+      height: rows,
       root: Drawn.Group({
         translate: origin,
         transform: { scale: resolution },
@@ -1717,16 +1696,6 @@ const planPixels = (
   return { columns: size(across), rows: size(down) }
 }
 
-/** The top-left `columns` × `rows` of RGBA pixels `width` wide. */
-const crop = (pixels: Uint8Array, width: number, columns: number, rows: number): Uint8Array => {
-  if (columns === width) return pixels.subarray(0, columns * rows * 4)
-  const cropped = new Uint8Array(columns * rows * 4)
-  for (let row = 0; row < rows; row++) {
-    cropped.set(pixels.subarray(row * width * 4, (row * width + columns) * 4), row * columns * 4)
-  }
-  return cropped
-}
-
 type LayerPlacement = Extract<Placement, { readonly kind: "layer" }>
 type PixelsPlacement = Extract<Placement, { readonly kind: "pixels" }>
 
@@ -1769,8 +1738,8 @@ interface Resolver<A, E> {
   readonly layer: (
     placement: LayerPlacement,
     plan: NonNullable<ReturnType<typeof planLayer>>,
-    drawn: A,
-  ) => Effect.Effect<string, E>
+    layers: Layers,
+  ) => Effect.Effect<string, E | TextWithoutFontError>
   readonly pixels: (
     placement: PixelsPlacement,
     plan: NonNullable<ReturnType<typeof planPixels>>,
@@ -1821,9 +1790,10 @@ const resolveWith = <A, E>(scene: Drawn.Frame, fonts: Metrics.Fonts, resolver: R
         }
         const plan = planLayer(placement, frame, yield* resolver.reach(placement))
         if (plan === undefined) continue
-        const pixels = yield* inPlace(plan.frame, layerWithin(placement))
+        const within = layerWithin(placement)
+        const layers = yield* resolve(plan.frame).pipe(Effect.mapError(rebased(within)))
         drawn.set(placement.path, {
-          href: yield* resolver.layer(placement, plan, pixels),
+          href: yield* resolver.layer(placement, plan, layers).pipe(Effect.mapError(rebased(within))),
           ...plan.place,
           sampling: placement.layer.sampling ?? "smooth",
         })
@@ -1855,6 +1825,14 @@ const reachOf = (filters: ReadonlyMap<string, Pixels.FilterDrawer>) =>
     return reach
   })
 
+/** A laid layer that Skia can rasterize and filter on its render worker. */
+export interface NativeLayer {
+  readonly frame: Drawn.Frame
+  readonly layers: Layers
+  readonly placement: Pixels.Placement
+  readonly filters: ReadonlyArray<Filters.Spec>
+}
+
 /**
  * Draws a frame's layers and its pixels from sources, innermost first, for `render` to show. A
  * rasterizer passes `draw`, which draws a frame whose own layers are already drawn as straight
@@ -1872,18 +1850,28 @@ export const resolveLayers = <E>({
   filters,
   draw,
   register,
+  nativeLayer,
 }: {
   readonly scene: Drawn.Frame
   readonly fonts: Metrics.Fonts
   readonly sources: ReadonlyMap<string, Pixels.Drawer>
   readonly filters: ReadonlyMap<string, Pixels.FilterDrawer>
   readonly draw: (frame: Drawn.Frame, layers: Layers) => Effect.Effect<Uint8Array, E>
+  readonly nativeLayer?: (layer: NativeLayer) => Effect.Effect<string, E>
   readonly register: (pixels: Pixels.Canvas) => Effect.Effect<string, E>
 }): Effect.Effect<Layers, E | MissingAsset | Pixels.SourceError | TextWithoutFontError> =>
   resolveWith<Uint8Array, E | MissingAsset | Pixels.SourceError>(scene, fonts, {
     frame: draw,
     reach: reachOf(filters),
-    layer: Effect.fnUntraced(function* ({ layer, path }, plan, pixels) {
+    layer: Effect.fnUntraced(function* ({ layer, path }, plan, layers) {
+      const chain = layer.filters ?? []
+      if (nativeLayer !== undefined && chain.every(({ filter }) => Filters.isBuiltIn(filter))) {
+        const specs = yield* Effect.forEach(chain, ({ filter, params }) =>
+          Filters.spec(filter, given(params)).pipe(Effect.mapError(onLayer(path))),
+        )
+        return yield* nativeLayer({ frame: plan.frame, layers, placement: plan.placement, filters: specs })
+      }
+      const pixels = yield* draw(plan.frame, layers)
       const { width, height } = plan.frame
       if (pixels.length !== width * height * 4) {
         return yield* Effect.die(
@@ -1891,7 +1879,7 @@ export const resolveLayers = <E>({
         )
       }
       // Each filter draws anew what the one before drew, on the same grid.
-      let drawn = { width: plan.columns, height: plan.rows, rgba: crop(pixels, width, plan.columns, plan.rows) }
+      let drawn = { width: plan.columns, height: plan.rows, rgba: pixels }
       for (const { filter, params } of layer.filters ?? []) {
         const drawer = filters.get(filter)
         if (drawer === undefined) return yield* new MissingAsset({ kind: "filter", key: filter })
@@ -1920,6 +1908,21 @@ export const resolveLayers = <E>({
     }),
   })
 
+const hasText = (node: Drawn.Node): boolean => {
+  if (node.opacity === 0) return false
+  switch (node._tag) {
+    case "Text":
+    case "TextPath":
+      return node.fontSize > 0
+    case "Group":
+      return node.children.some(hasText) || (node.mask?.some(hasText) ?? false)
+    case "Pixels":
+      return node.inputs?.some((input) => input.children.some(hasText)) ?? false
+    default:
+      return false
+  }
+}
+
 /**
  * Checks whether a frame needs a default font that couldn't be loaded. Visits masks, layers and
  * inputs in drawing order so a failure names the text where rendering would encounter it.
@@ -1937,7 +1940,7 @@ export const checkTextWithoutFont = Effect.fnUntraced(function* ({
   /** The declared filters, corte's own included: a layer's is written as far past the frame as they read. */
   readonly filters: ReadonlyMap<string, Pixels.FilterDrawer>
 }) {
-  if (fonts.defaultFamily !== undefined) return
+  if (fonts.defaultFamily !== undefined || !hasText(scene.root)) return
   const check = (frame: Drawn.Frame, layers: Layers) =>
     draw(frame.root, {
       fonts,
@@ -1948,7 +1951,7 @@ export const checkTextWithoutFont = Effect.fnUntraced(function* ({
   const layers = yield* resolveWith<void, DrawError | Pixels.SourceError>(scene, fonts, {
     frame: check,
     reach: reachOf(filters),
-    layer: () => Effect.succeed(""),
+    layer: (_, plan, layers) => check(plan.frame, layers).pipe(Effect.as("")),
     pixels: () => Effect.succeed(""),
   })
   yield* check(scene, layers)

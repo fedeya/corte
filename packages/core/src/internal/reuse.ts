@@ -177,6 +177,13 @@ const Call = Schema.Union([
     height: Side,
     digest: Schema.String,
   }),
+  Schema.TaggedStruct("DecodedVideo", {
+    asset: Schema.String,
+    time: Schema.Finite,
+    width: Side,
+    height: Side,
+    digest: Schema.String,
+  }),
   Schema.TaggedStruct("Video", { asset: Schema.String, time: Schema.Finite, digest: Schema.String }),
 ])
 type Call = typeof Call.Type
@@ -637,20 +644,43 @@ export const make = Effect.fnUntraced(function* (options: Options = {}) {
       ]),
     ),
     videos: new Map(
-      Array.from(assets.videos, ([id, video]) => [
-        id,
-        {
-          ...video,
-          frameAt: (time: number) =>
-            Effect.tap(video.frameAt(time), (shown) =>
-              Effect.gen(function* () {
-                const recording = yield* Effect.serviceOption(Recording)
-                if (Option.isNone(recording)) return
-                recording.value.calls.push({ _tag: "Video", asset: id, time, digest: yield* hash(shown.bytes) })
-              }),
-            ),
-        },
-      ]),
+      Array.from(assets.videos, ([id, video]) => {
+        const pixelsAt = video.pixelsAt
+        return [
+          id,
+          {
+            ...video,
+            ...(pixelsAt === undefined
+              ? {}
+              : {
+                  pixelsAt: (time: number) =>
+                    Effect.tap(pixelsAt(time), (p) =>
+                      Effect.gen(function* () {
+                        const recording = yield* Effect.serviceOption(Recording)
+                        if (Option.isSome(recording)) {
+                          recording.value.calls.push({
+                            _tag: "DecodedVideo",
+                            asset: id,
+                            time,
+                            width: p.width,
+                            height: p.height,
+                            digest: yield* hash(p.rgba),
+                          })
+                        }
+                      }),
+                    ),
+                }),
+            frameAt: (time: number) =>
+              Effect.tap(video.frameAt(time), (shown) =>
+                Effect.gen(function* () {
+                  const recording = yield* Effect.serviceOption(Recording)
+                  if (Option.isNone(recording)) return
+                  recording.value.calls.push({ _tag: "Video", asset: id, time, digest: yield* hash(shown.bytes) })
+                }),
+              ),
+          },
+        ] as const
+      }),
     ),
   })
 
@@ -660,6 +690,12 @@ export const make = Effect.fnUntraced(function* (options: Options = {}) {
       calls,
       (call) =>
         Effect.gen(function* () {
+          if (call._tag === "DecodedVideo") {
+            const read = assets.videos.get(Scene.AssetId.make(call.asset))?.pixelsAt
+            if (read === undefined) return false
+            const p = yield* read(call.time)
+            return p.width === call.width && p.height === call.height && (yield* hash(p.rgba)) === call.digest
+          }
           if (call._tag === "Video") {
             const video = assets.videos.get(Scene.AssetId.make(call.asset))
             if (video === undefined) return false
