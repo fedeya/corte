@@ -788,16 +788,6 @@ const declare = {
   filter: (key: string) => `Filter "${key}" isn't declared: add the filter it names to assets.sources`,
 } as const
 
-// Every picture as an empty link: writing the SVG needs no decoded frame. SVG images are drawn, as
-// they would be.
-const placeholders = (assets: Composition.Prepared<unknown>["assets"]): Svg.Hrefs => ({
-  image: (id) => {
-    const image = assets.images.get(id)
-    return image?.type === "image/svg+xml" ? Svg.inline(image, () => "") : ""
-  },
-  video: () => "",
-})
-
 /** Builds the Scene IR of each of a prepared composition's frames, and says what isn't declared and what doesn't fit. */
 export const check = Effect.fnUntraced(function* <E>(prepared: Composition.Prepared<E>, options: Options = {}) {
   const { assets } = prepared
@@ -860,19 +850,13 @@ export const check = Effect.fnUntraced(function* <E>(prepared: Composition.Prepa
     }
     // The picture, as the renderer lays it out: what can't be laid out is found below, node by node.
     const layout = Layout.lay(built.value, assets.fonts, sizes)
-    // Written as a render writes it, without the pictures: text it couldn't set, once for each node.
+    // A render can need a font before its text has measurable ink, for instance in a clipped mask.
     const stopped =
       layout.errors.length > 0
         ? undefined
-        : yield* Svg.write({
-            scene: layout.frame,
-            fonts: assets.fonts,
-            hrefs: placeholders(assets),
-            filters: assets.filters,
-          }).pipe(
-            Effect.as(undefined),
+        : yield* Svg.checkTextWithoutFont({ scene: layout.frame, fonts: assets.fonts, filters: assets.filters }).pipe(
             Effect.catchTag("TextWithoutFontError", (error) => Effect.succeed(error)),
-            // What else stops writing it, a name it doesn't declare, is found below.
+            // An undeclared name is found below.
             Effect.orElseSucceed(() => undefined),
           )
     const laid = Svg.layout(built.value, assets.fonts, sizes)
