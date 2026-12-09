@@ -91,7 +91,7 @@ hits land on it.
   exactly its bars never moves the cuts after it; one of `length: { atLeast }` does, and
   `corte timeline` says by how much it ran over. Without `length`, a shot lasts as long as its
   script, and every cut after it moves with it.
-- A transition, `enter: { kind, over }` beside its shot in `Film.ts`, is centred on its cut, so the
+- A transition, `transition: Transition.fade(over)` beside its shot in `Film.ts`, is centred on its cut, so the
   film keeps its length and the next shot still starts on its bar line.
 - Inside a shot cut to a beat grid, align accents, reveals, and camera moves intentionally to the
   grid (on beats or deliberate syncopations); accidental drift by a few frames feels imprecise.

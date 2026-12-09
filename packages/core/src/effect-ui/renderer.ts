@@ -19,7 +19,7 @@ import * as Scene from "../scene.ts"
 import * as Moment from "../moment.ts"
 import * as DrawnBy from "../internal/drawn-by.ts"
 import * as Metrics from "../text/metrics.ts"
-import { component as define, type Drawn, type Elements, name, viewProp } from "./elements.ts"
+import { component as define, type Drawn, type Elements, name, transitionProp, viewProp } from "./elements.ts"
 import * as Host from "./host.ts"
 import { Fonts, FontsProvider, Now, Size, SizeProvider, Time, TimeAt } from "./shared.ts"
 
@@ -223,7 +223,7 @@ const sceneNode = Effect.fnUntraced(function* (
 // The view a node is drawn by: its own, when a view returns it, or the one it's in. A view's root
 // element says its name; a view instance with state is a range around it.
 const drawnIn = (node: VisibleNode, view: string) => {
-  const named = node._tag === "Element" ? node.props[viewProp] : undefined
+  const named = node._tag === "Element" ? (node.props[viewProp] ?? node.props[transitionProp]) : undefined
   return Predicate.isString(named) ? named : view
 }
 
@@ -275,7 +275,7 @@ const sceneNodeOf = Effect.fnUntraced(function* (
     case "slot": {
       const slotName = node.props["slot"]
       if (!Predicate.isString(slotName) || slots === undefined || !(slotName in slots)) {
-        return yield* treeError("A transition slot can only be drawn inside a Film.transition view")
+        return yield* treeError("A transition slot can only be drawn inside a Transition.make view")
       }
       if (node.children.length !== 0) return yield* treeError("A transition slot cannot contain children")
       const placeholder = { _tag: "Group", children: [] }
@@ -463,6 +463,13 @@ const compile = Effect.fnUntraced(function* (
   const decoded = yield* Scene.decode(scene).pipe(Effect.mapError((cause) => invalidScene(scene, cause, drawers)))
   // What drew each node, kept by the decoded node, for `corte frame` to say where each view landed.
   DrawnBy.remember(group, decoded.root, (raw) => (Predicate.isObject(raw) ? starts.get(raw) : undefined))
+  const rootDrawer =
+    (Predicate.isObject(group) ? drawers.get(group) : undefined) ??
+    (Predicate.isObject(node) ? drawers.get(node) : undefined)
+  if (rootDrawer !== undefined) {
+    const owner = viewName(rootDrawer)
+    if (owner.length > 0) DrawnBy.setOwner(decoded.root, owner)
+  }
   if (slots === undefined || placedSlots.size === 0) return decoded
   return Scene.Frame({
     width: decoded.width,
@@ -556,7 +563,7 @@ const render = Effect.fnUntraced(function* <Name extends string, Props, Model, M
   return { scene, model: result.model, models: trouble.models }
 })
 
-/** @internal Renders a component tree that places pre-rendered picture slots, as `Film.transition` does. */
+/** @internal Renders a component tree that places pre-rendered picture slots, as `Transition.make` does. */
 export const prerenderWithSlots = <Name extends string, Props, Model, Msg, Events>(
   component: Members<Name, Props, Model, Msg, Events, never>,
   props: Props,

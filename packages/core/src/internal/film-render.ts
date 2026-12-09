@@ -46,7 +46,7 @@ export type TransitionDrawer = (recorded: {
 }) => Effect.Effect<TransitionDraw, Schema.SchemaError>
 
 /**
- * What draws a custom transition made with `Film.transition`: its internal view under the
+ * What draws a transition made with `Transition.make`: its internal view under the
  * transition's moment, fonts, size and cut, substituting `outgoing` and `incoming` slots into the
  * compiled frame.
  */

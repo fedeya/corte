@@ -1,6 +1,6 @@
 import { expect, it } from "@effect/vitest"
 import { Duration, Effect, FileSystem, Path, Schema, Stream } from "effect"
-import { Assets, Composition, Film, Movie, Scene, Skia, Video } from "corte-video"
+import { Assets, Composition, Film, Movie, Scene, Skia, Transition, Video } from "corte-video"
 import type { Pixels } from "corte-video"
 import { Rasterizer } from "corte-video/Rasterizer"
 import * as Reuse from "../packages/core/src/internal/reuse.ts"
@@ -488,7 +488,7 @@ const film = ({ lead, first, second }: { readonly lead: number; readonly first: 
         yield* Film.shot(Card, Effect.as(Effect.sleep("1 second"), { text: first }), { key: "first" })
         yield* Film.shot(Card, Effect.as(Effect.sleep("1 second"), { text: second }), {
           key: "second",
-          enter: { kind: "fade", over: "0.4 seconds" },
+          transition: Transition.fade("0.4 seconds"),
         })
       }),
   })

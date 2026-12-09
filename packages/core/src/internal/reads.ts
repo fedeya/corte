@@ -5,11 +5,7 @@ import type * as Component from "effect/ui/Component"
 // `make` do, it's a property the component's type lacks, named for what to do, so the error at the
 // call says it.
 
-type Unmet<Left, Hint extends string> = 0 extends 1 & Left
-  ? unknown
-  : [Left] extends [never]
-    ? unknown
-    : { readonly [K in Hint]: Left }
+type Unmet<Left, Hint extends string> = [Left] extends [never] ? unknown : { readonly [K in Hint]: Left }
 
 /**
  * `unknown` when a component needs nothing past what it's given, `Left` being what's left; else a

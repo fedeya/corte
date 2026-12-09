@@ -658,7 +658,7 @@ describe.concurrent("the CLI answers in JSON", { timeout: 60_000 }, () => {
               name: "Blue",
               startFrame: 10,
               durationInFrames: 4,
-              transition: { kind: "fade", startFrame: 8, durationInFrames: 4 },
+              transition: { name: "fade", startFrame: 8, durationInFrames: 4 },
               startSeconds: 1.05,
               endSeconds: 1.35,
               length: { holds: "exactly", seconds: 0.3 },

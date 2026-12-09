@@ -1,4 +1,5 @@
 import { Duration } from "effect"
+import { Transition } from "corte-video"
 
 // One clock for the picture and the score: 120 beats a minute at 30 frames a second, so a beat
 // is 15 frames and a bar 60. Every era lasts whole bars and is cut in on a downbeat, its
@@ -17,24 +18,24 @@ export const bar = 4 * beat
  */
 export const frames = (count: number): Duration.Duration => Duration.seconds(count / fps)
 
-/** The eras, in order: how many bars each lasts, and how it enters over the one before. */
+/** The eras, in order: how many bars each lasts, and how it transitions in over the one before. */
 export const eras = [
   { name: "horse", year: 1878, bars: 5 },
   { name: "jam", year: 1896, bars: 5 },
-  { name: "moon", year: 1902, bars: 3, enter: { kind: "slice", over: frames(14) } },
-  { name: "talkie", year: 1927, bars: 3, enter: { kind: "iris", over: frames(20) } },
-  { name: "color", year: 1939, bars: 3, enter: { kind: "fade", over: frames(12) } },
+  { name: "moon", year: 1902, bars: 3, transition: Transition.slice(frames(14)) },
+  { name: "talkie", year: 1927, bars: 3, transition: Transition.iris(frames(20)) },
+  { name: "color", year: 1939, bars: 3, transition: Transition.fade(frames(12)) },
   { name: "tv", year: 1969, bars: 4 },
-  { name: "pixels", year: 1984, bars: 3, enter: { kind: "wipe", over: frames(12) } },
-  { name: "demo", year: 1993, bars: 3, enter: { kind: "slide", over: frames(12) } },
-  { name: "triangles", year: 1995, bars: 4, enter: { kind: "zoom", over: frames(14) } },
+  { name: "pixels", year: 1984, bars: 3, transition: Transition.wipe(frames(12)) },
+  { name: "demo", year: 1993, bars: 3, transition: Transition.slide(frames(12)) },
+  { name: "triangles", year: 1995, bars: 4, transition: Transition.zoom(frames(14)) },
   { name: "now", year: 2026, bars: 5 },
   { name: "corte", year: 2026, bars: 5 },
 ] as const satisfies ReadonlyArray<{
   readonly name: string
   readonly year: number
   readonly bars: number
-  readonly enter?: { readonly kind: string; readonly over: Duration.Duration }
+  readonly transition?: Transition.Transition
 }>
 
 export type Era = (typeof eras)[number]["name"]

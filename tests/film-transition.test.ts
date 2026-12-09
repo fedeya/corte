@@ -1,13 +1,13 @@
 import { describe, expect, it } from "@effect/vitest"
 import { Duration, Effect, Schema } from "effect"
 import { Component } from "effect/ui"
-import { Captions, Composition, Cut, Film, Footage, Pixels, Scene, Speech, Video } from "corte-video"
+import { Captions, Composition, Cut, Film, Footage, Pixels, Scene, Speech, Transition, Video } from "corte-video"
 import { assets } from "../examples/hello-video/settings.ts"
 import { services, skiaOver, withGpu } from "./support.ts"
 
-// Programmable transitions between shots: configurable built-ins (iris origin, wipe/slide direction,
-// slice angle, zoom scale, easing), custom Effect UI transition views (`Film.transition`), WGSL
-// shader transitions, 1-bit dither dissolves, and shot-scoped captions (`captions: { over: "shot" }`).
+// Programmable transitions between shots: the unified `Transition` catalog (`fade`, `wipe`, `slide`,
+// `iris`, `slice`, `zoom`), `Transition.make` custom Effect UI views, WGSL shader transitions,
+// 1-bit dither dissolves, `Transition.easing`, and shot-scoped captions (`captions: { over: "shot" }`).
 
 const video = { width: 40, height: 20, fps: 10 } as const
 
@@ -30,7 +30,7 @@ const Black = Video.view({
 
 const prepare = <E, R>(film: Composition.Composition<E, R, Composition.NoProps>) => Composition.prepare(film, undefined)
 
-describe("configurable built-in transitions", () => {
+describe("Transition catalog", () => {
   it.effect("opens an iris from a custom point in pixels or percentages and covers the farthest corner", () =>
     Effect.gen(function* () {
       const lookAt = Effect.fnUntraced(function* (at: typeof Scene.Position.Encoded, frame: number) {
@@ -41,7 +41,7 @@ describe("configurable built-in transitions", () => {
             timeline: () =>
               Effect.gen(function* () {
                 yield* Film.shot(Scarlet, Effect.sleep("1 second"))
-                yield* Film.shot(Navy, Effect.sleep("1 second"), { enter: { kind: "iris", at, over: "0.4 seconds" } })
+                yield* Film.shot(Navy, Effect.sleep("1 second"), { transition: Transition.iris("0.4 seconds", { at }) })
               }),
           }),
         )
@@ -64,9 +64,9 @@ describe("configurable built-in transitions", () => {
     }).pipe(Effect.provide(services)),
   )
 
-  it.effect("wipes and slides from any edge, slices at any angle, zooms from a custom scale, and eases", () =>
+  it.effect("wipes and slides from any edge, slices at any angle, zooms from a custom scale, and pipes easing", () =>
     Effect.gen(function* () {
-      const middle = Effect.fnUntraced(function* (enter: Film.Enter) {
+      const middle = Effect.fnUntraced(function* (transition: Transition.Transition) {
         const prepared = yield* prepare(
           Film.composition({
             video,
@@ -74,7 +74,7 @@ describe("configurable built-in transitions", () => {
             timeline: () =>
               Effect.gen(function* () {
                 yield* Film.shot(Scarlet, Effect.sleep("1 second"))
-                yield* Film.shot(Navy, Effect.sleep("1 second"), { enter })
+                yield* Film.shot(Navy, Effect.sleep("1 second"), { transition })
               }),
           }),
         )
@@ -82,33 +82,37 @@ describe("configurable built-in transitions", () => {
       })
 
       // Wipe from right: right side is Navy, left side is still Scarlet.
-      const wipeRight = yield* middle({ kind: "wipe", from: "right", over: "0.4 seconds" })
+      const wipeRight = yield* middle(Transition.wipe("0.4 seconds", { from: "right" }))
       expect(wipeRight.at(37, 10)).toEqual([0, 0, 255])
       expect(wipeRight.at(2, 10)).toEqual([255, 0, 0])
 
       // Wipe from bottom: bottom is Navy, top is Scarlet.
-      const wipeBottom = yield* middle({ kind: "wipe", from: "bottom", over: "0.4 seconds" })
+      const wipeBottom = yield* middle(Transition.wipe("0.4 seconds", { from: "bottom" }))
       expect(wipeBottom.at(20, 18)).toEqual([0, 0, 255])
       expect(wipeBottom.at(20, 2)).toEqual([255, 0, 0])
 
       // Slide from left: incoming enters from the left pushing outgoing to the right.
-      const slideLeft = yield* middle({ kind: "slide", from: "left", over: "0.4 seconds" })
+      const slideLeft = yield* middle(Transition.slide("0.4 seconds", { from: "left" }))
       expect(slideLeft.at(2, 10)).toEqual([0, 0, 255])
       expect(slideLeft.at(37, 10)).toEqual([255, 0, 0])
 
       // Slide from bottom: incoming rises from the bottom pushing outgoing upward.
-      const slideBottom = yield* middle({ kind: "slide", from: "bottom", over: "0.4 seconds" })
+      const slideBottom = yield* middle(Transition.slide("0.4 seconds", { from: "bottom" }))
       expect(slideBottom.at(20, 18)).toEqual([0, 0, 255])
       expect(slideBottom.at(20, 2)).toEqual([255, 0, 0])
 
       // Horizontal slice (angle 0): top and bottom halves part vertically, revealing Navy in the middle band.
-      const sliceHoriz = yield* middle({ kind: "slice", angle: 0, over: "0.4 seconds" })
+      const sliceHoriz = yield* middle(Transition.slice("0.4 seconds", { angle: 0 }))
       expect(sliceHoriz.at(20, 10)).toEqual([0, 0, 255])
       expect(sliceHoriz.at(20, 0)).toEqual([255, 0, 0])
       expect(sliceHoriz.at(20, 19)).toEqual([255, 0, 0])
 
+      // Slide with overshooting `backOut` clamps progress to [0, 1] so no empty canvas gap opens on the trailing edge.
+      const backOutSlide = yield* middle(Transition.slide("0.6 seconds").pipe(Transition.easing("backOut")))
+      expect(backOutSlide.at(39, 10)).toEqual([0, 0, 255])
+
       // Zoom from custom scale with overshooting easing (`backOut`) stays valid and blends cleanly.
-      const zoom = yield* middle({ kind: "zoom", scale: 0.6, easing: "backOut", over: "0.4 seconds" })
+      const zoom = yield* middle(Transition.zoom("0.4 seconds", { scale: 0.6 }).pipe(Transition.easing("backOut")))
       const [, , blue = 0] = zoom.at(20, 10)
       expect(blue).toBeGreaterThan(100)
 
@@ -122,7 +126,7 @@ describe("configurable built-in transitions", () => {
             Effect.gen(function* () {
               yield* Film.shot(Scarlet, Effect.sleep("1 second"))
               yield* Film.shot(Navy, Effect.sleep("1 second"), {
-                enter: { kind: "slice", angle: 0, easing: "backIn", over: "0.4 seconds" },
+                transition: Transition.easing(Transition.slice("0.4 seconds", { angle: 0 }), "backIn"),
               })
             }),
         }),
@@ -137,11 +141,10 @@ describe("configurable built-in transitions", () => {
   )
 })
 
-describe("Film.transition", () => {
+describe("Transition.make", () => {
   it.effect("draws a broadcast wipe with custom graphics and typed props across the cut", () =>
     Effect.gen(function* () {
-      const BroadcastWipe = Film.transition({
-        name: "BroadcastWipe",
+      const BroadcastWipe = Transition.make("BroadcastWipe", {
         props: Schema.Struct({ band: Scene.Color, bandWidth: Schema.Finite }),
         reads: { size: Video.Size },
         easing: "linear",
@@ -168,14 +171,14 @@ describe("Film.transition", () => {
             Effect.gen(function* () {
               yield* Film.shot(Scarlet, Effect.sleep("1 second"))
               yield* Film.shot(Navy, Effect.sleep("1 second"), {
-                enter: { transition: BroadcastWipe.with({ band: "#00FF00", bandWidth: 6 }), over: "0.4 seconds" },
+                transition: BroadcastWipe("0.4 seconds", { band: "#00FF00", bandWidth: 6 }),
               })
             }),
         }),
       )
 
-      // `prepared.scenes` names the custom transition by its own name.
-      expect(prepared.scenes[1]?.transition).toEqual({ kind: "BroadcastWipe", startFrame: 8, durationInFrames: 4 })
+      // `prepared.scenes` names the transition by its own name.
+      expect(prepared.scenes[1]?.transition).toEqual({ name: "BroadcastWipe", startFrame: 8, durationInFrames: 4 })
 
       // Mid-transition (frame 9 -> raw = (9 - 8 + 1) / (4 + 1) = 0.4 -> x = 16):
       // left of band is Navy, band at x=16 is green, right of band is Scarlet.
@@ -191,8 +194,7 @@ describe("Film.transition", () => {
   it.effect("places outgoing twice for a split/shears transition and reads time, size, fonts and cut", () =>
     Effect.gen(function* () {
       const seen: Array<{ readonly frame: number; readonly duration: number; readonly shots: number }> = []
-      const Shears = Film.transition({
-        name: "Shears",
+      const Shears = Transition.make("Shears", {
         reads: { time: Video.Time, size: Video.Size, fonts: Video.Fonts, cut: Cut.Cut },
         view: (h, { outgoing, incoming, progress }) => {
           const { width, height } = h.reads.size
@@ -225,7 +227,7 @@ describe("Film.transition", () => {
           timeline: () =>
             Effect.gen(function* () {
               yield* Film.shot(Scarlet, Effect.sleep("1 second"))
-              yield* Film.shot(Navy, Effect.sleep("1 second"), { enter: { transition: Shears, over: "0.4 seconds" } })
+              yield* Film.shot(Navy, Effect.sleep("1 second"), { transition: Shears("0.4 seconds") })
             }),
         }),
       )
@@ -244,8 +246,7 @@ describe("Film.transition", () => {
 
   it.effect("allows returning a slot directly as root and works inside a Film.nest", () =>
     Effect.gen(function* () {
-      const Snap = Film.transition({
-        name: "Snap",
+      const Snap = Transition.make("Snap", {
         view: (_h, { outgoing, incoming, progress }) => (progress < 0.5 ? outgoing : incoming),
       })
 
@@ -266,7 +267,7 @@ describe("Film.transition", () => {
                 "inner",
                 Effect.gen(function* () {
                   yield* Film.shot(Scarlet, Effect.sleep("1 second"))
-                  yield* Film.shot(Navy, Effect.sleep("1 second"), { enter: { transition: Snap, over: "0.4 seconds" } })
+                  yield* Film.shot(Navy, Effect.sleep("1 second"), { transition: Snap("0.4 seconds") })
                 }),
                 { size: { width: 40, height: 20 } },
               )
@@ -289,8 +290,7 @@ describe("Film.transition", () => {
 
   it.effect("dissolves under a 1-bit Dither layer with zero grey pixels", () =>
     Effect.gen(function* () {
-      const OneBitDissolve = Film.transition({
-        name: "OneBitDissolve",
+      const OneBitDissolve = Transition.make("OneBitDissolve", {
         view: (h, { outgoing, incoming, progress }) =>
           h.layer
             .geometry({ width: "fill", height: "fill" })
@@ -305,9 +305,7 @@ describe("Film.transition", () => {
           timeline: () =>
             Effect.gen(function* () {
               yield* Film.shot(Black, Effect.sleep("1 second"))
-              yield* Film.shot(White, Effect.sleep("1 second"), {
-                enter: { transition: OneBitDissolve, over: "0.4 seconds" },
-              })
+              yield* Film.shot(White, Effect.sleep("1 second"), { transition: OneBitDissolve("0.4 seconds") })
             }),
         }),
       )
@@ -360,8 +358,7 @@ describe("Film.transition", () => {
         `,
       })
 
-      const ShaderDissolve = Film.transition({
-        name: "ShaderDissolve",
+      const ShaderDissolve = Transition.make("ShaderDissolve", {
         reads: { size: Video.Size },
         view: (h, { outgoing, incoming, progress }) =>
           h.pixels
@@ -380,9 +377,7 @@ describe("Film.transition", () => {
           timeline: () =>
             Effect.gen(function* () {
               yield* Film.shot(Scarlet, Effect.sleep("1 second"))
-              yield* Film.shot(Navy, Effect.sleep("1 second"), {
-                enter: { transition: ShaderDissolve, over: "0.4 seconds" },
-              })
+              yield* Film.shot(Navy, Effect.sleep("1 second"), { transition: ShaderDissolve("0.4 seconds") })
             }),
         }),
       )
@@ -426,8 +421,7 @@ describe("captions with transitions (captions.over)", () => {
 
   // Transition that shifts outgoing 16px left and hides incoming so we can see whether the caption
   // moved with outgoing (`over: "shot"`) or stayed centred over the film (`over: "film"`).
-  const ShiftOutgoing = Film.transition({
-    name: "ShiftOutgoing",
+  const ShiftOutgoing = Transition.make("ShiftOutgoing", {
     view: (h, { outgoing, incoming }) =>
       h.group
         .geometry({ width: "fill", height: "fill" })
@@ -459,9 +453,7 @@ describe("captions with transitions (captions.over)", () => {
               { length: "1 second" },
             )
           }
-          yield* Film.shot(Navy, Effect.sleep("1 second"), {
-            enter: { transition: ShiftOutgoing, over: "0.4 seconds" },
-          })
+          yield* Film.shot(Navy, Effect.sleep("1 second"), { transition: ShiftOutgoing("0.4 seconds") })
         }),
     }).pipe(Composition.provide(speak))
 
@@ -524,15 +516,51 @@ describe("captions with transitions (captions.over)", () => {
       )
       expect(lingerFrame.at(20, 10)).toEqual([0, 255, 0])
       expect(lingerFrame.at(2, 10)).toEqual([0, 0, 255])
+
+      // When a shot exits through a transition, its lingered caption exits with the shot and NEVER
+      // resurrects on the film layer once the transition completes (frame 12 on `fade` `[8, 12)`).
+      const fadeExit = yield* prepare(
+        Film.composition({
+          video,
+          assets,
+          captions: { linger: "0.5 seconds", over: "shot", draw: Captions.view(GreenBar) },
+          timeline: () =>
+            Effect.gen(function* () {
+              yield* Film.shot(
+                Scarlet,
+                Effect.gen(function* () {
+                  yield* Effect.sleep("0.5 seconds")
+                  yield* Voice.say("Fading out")
+                }),
+                { length: "1 second" },
+              )
+              yield* Film.shot(Navy, Effect.sleep("1 second"), { transition: Transition.fade("0.4 seconds") })
+            }),
+        }).pipe(Composition.provide(speak)),
+      )
+      const afterFade = yield* (yield* skiaOver(fadeExit.assets)).look(
+        yield* fadeExit.sceneAt(Composition.FrameIndex.make(12)),
+      )
+      expect(afterFade.at(20, 10)).toEqual([0, 0, 255])
     }).pipe(Effect.provide(services)),
   )
 })
 
 describe("transition validation and typing", () => {
-  it.effect("supports constructor-defaulted props and UndefinedOr props with .with(undefined)", () =>
+  it("guards genuine Transition values with Transition.isTransition", () => {
+    const fade = Transition.fade("0.5 seconds")
+    const eased = fade.pipe(Transition.easing("linear"))
+    expect(Transition.isTransition(fade)).toBe(true)
+    expect(Transition.isTransition(eased)).toBe(true)
+    expect(eased.easing).toBe("linear")
+    expect(fade.easing).toBe("easeInOut")
+    expect(Transition.isTransition({ name: "fade", over: "0.5 seconds" })).toBe(false)
+    expect(Transition.isTransition(null)).toBe(false)
+  })
+
+  it.effect("supports constructor-defaulted props and UndefinedOr props (omitted and explicit undefined)", () =>
     Effect.gen(function* () {
-      const Defaulted = Film.transition({
-        name: "Defaulted",
+      const Defaulted = Transition.make("Defaulted", {
         props: Schema.Struct({ band: Scene.Color.pipe(Schema.withConstructorDefault(Effect.succeed("#00FF00"))) }),
         view: (h, { outgoing, incoming }, { band }) =>
           h.group
@@ -544,8 +572,7 @@ describe("transition validation and typing", () => {
             ),
       })
 
-      const Maybe = Film.transition({
-        name: "Maybe",
+      const Maybe = Transition.make("Maybe", {
         props: Schema.UndefinedOr(Scene.Color),
         view: (h, { outgoing, incoming }, color) =>
           h.group
@@ -566,14 +593,12 @@ describe("transition validation and typing", () => {
           timeline: () =>
             Effect.gen(function* () {
               yield* Film.shot(Scarlet, Effect.sleep("1 second"))
-              // Bare Defaulted without `.with(...)` uses the constructor default `#00FF00`.
-              yield* Film.shot(Navy, Effect.sleep("1 second"), {
-                enter: { transition: Defaulted, over: "0.4 seconds" },
-              })
-              // Explicit `.with(undefined)` on `Schema.UndefinedOr` succeeds without turning into `{}`.
-              yield* Film.shot(White, Effect.sleep("1 second"), {
-                enter: { transition: Maybe.with(undefined), over: "0.4 seconds" },
-              })
+              // Omitted props use the constructor default `#00FF00`.
+              yield* Film.shot(Navy, Effect.sleep("1 second"), { transition: Defaulted("0.4 seconds") })
+              // Explicit `undefined` on `Schema.UndefinedOr` succeeds without turning into `{}`.
+              yield* Film.shot(White, Effect.sleep("1 second"), { transition: Maybe("0.4 seconds", undefined) })
+              // Omitted `props` on `Schema.UndefinedOr` also stays `undefined`.
+              yield* Film.shot(Black, Effect.sleep("1 second"), { transition: Maybe("0.4 seconds") })
             }),
         }),
       )
@@ -584,90 +609,118 @@ describe("transition validation and typing", () => {
       expect((yield* skia.look(yield* prepared.sceneAt(Composition.FrameIndex.make(20)))).at(2, 10)).toEqual([
         255, 255, 255,
       ])
+      expect((yield* skia.look(yield* prepared.sceneAt(Composition.FrameIndex.make(30)))).at(2, 10)).toEqual([0, 0, 0])
     }).pipe(Effect.provide(services)),
   )
 
-  it.effect("refuses custom transitions named after built-in kinds and bare definitions requiring props", () =>
+  it.effect("refuses duplicate transition names with DuplicateNameError", () =>
     Effect.gen(function* () {
-      const Shadow = Film.transition({ name: "fade", view: (h, { outgoing, incoming }) => h.group(outgoing, incoming) })
-      const shadowError = yield* Effect.flip(
-        Film.layout(
-          Effect.gen(function* () {
-            yield* Film.shot(Scarlet, Effect.sleep("1 second"))
-            yield* Film.shot(Navy, Effect.sleep("1 second"), { enter: { transition: Shadow, over: "0.4 seconds" } })
-          }),
-        ),
-      )
-      expect(shadowError.reason).toMatchObject({ _tag: "InvalidValueError", what: "transition" })
-      expect(shadowError.message).toContain("built-in transition")
-
-      const NeedsColor = Film.transition({
-        name: "NeedsColorHint",
-        props: Schema.Struct({ color: Scene.Color }),
-        view: (h, { outgoing, incoming }) => h.group(outgoing, incoming),
-      })
-      const bareError = yield* Effect.flip(
-        Film.layout(
-          Effect.gen(function* () {
-            yield* Film.shot(Scarlet, Effect.sleep("1 second"))
-            // @ts-expect-error runtime check when `.with(props)` is omitted on a transition with required props
-            yield* Film.shot(Navy, Effect.sleep("1 second"), { enter: { transition: NeedsColor, over: "0.4 seconds" } })
-          }),
-        ),
-      )
-      expect(bareError.reason).toMatchObject({ _tag: "InvalidValueError", what: "transition" })
-      expect(bareError.message).toContain("transition.with(props)")
-    }),
-  )
-
-  it.effect("refuses duplicate custom transition names with DuplicateNameError", () =>
-    Effect.gen(function* () {
-      const First = Film.transition({ name: "Same", view: (h, { outgoing, incoming }) => h.group(outgoing, incoming) })
-      const Second = Film.transition({ name: "Same", view: (h, { outgoing, incoming }) => h.group(incoming, outgoing) })
+      const First = Transition.make("Same", { view: (h, { outgoing, incoming }) => h.group(outgoing, incoming) })
+      const Second = Transition.make("Same", { view: (h, { outgoing, incoming }) => h.group(incoming, outgoing) })
       const error = yield* Effect.flip(
         Film.layout(
           Effect.gen(function* () {
             yield* Film.shot(Scarlet, Effect.sleep("1 second"))
-            yield* Film.shot(Navy, Effect.sleep("1 second"), { enter: { transition: First, over: "0.2 seconds" } })
-            yield* Film.shot(White, Effect.sleep("1 second"), { enter: { transition: Second, over: "0.2 seconds" } })
+            yield* Film.shot(Navy, Effect.sleep("1 second"), { transition: First("0.2 seconds") })
+            yield* Film.shot(White, Effect.sleep("1 second"), { transition: Second("0.2 seconds") })
           }),
         ),
       )
       expect(error.reason).toMatchObject({ _tag: "DuplicateNameError", kind: "transition", named: "Same" })
+
+      // Built-ins are ordinary Transition.make values, so colliding with Transition.fade in the same
+      // film fails with the same DuplicateNameError.
+      const CustomFade = Transition.make("fade", { view: (h, { outgoing, incoming }) => h.group(outgoing, incoming) })
+      const clash = yield* Effect.flip(
+        Film.layout(
+          Effect.gen(function* () {
+            yield* Film.shot(Scarlet, Effect.sleep("1 second"))
+            yield* Film.shot(Navy, Effect.sleep("1 second"), { transition: Transition.fade("0.2 seconds") })
+            yield* Film.shot(White, Effect.sleep("1 second"), { transition: CustomFade("0.2 seconds") })
+          }),
+        ),
+      )
+      expect(clash.reason).toMatchObject({ _tag: "DuplicateNameError", kind: "transition", named: "fade" })
     }),
   )
 
-  it.effect("refuses invalid built-in options, bad easing, invalid custom props, and invalid captions.over", () =>
+  it.effect("refuses invalid props, bad easing, empty names, forged values, and invalid captions.over", () =>
     Effect.gen(function* () {
-      const NeedsColor = Film.transition({
-        name: "NeedsColor",
+      const NeedsColor = Transition.make("NeedsColor", {
         props: Schema.Struct({ color: Scene.Color }),
         view: (h, { outgoing, incoming }) => h.group(outgoing, incoming),
       })
-      const runBadEnter = (enter: Film.Enter) =>
+      // @ts-expect-error empty transition name is rejected at compile time
+      const Unnamed = Transition.make("", { view: (h, { outgoing, incoming }) => h.group(outgoing, incoming) })
+      const runBadTransition = (transition: Transition.Transition) =>
         Effect.flip(
           Film.layout(
             Effect.gen(function* () {
               yield* Film.shot(Scarlet, Effect.sleep("1 second"))
-              yield* Film.shot(Navy, Effect.sleep("1 second"), { enter })
+              yield* Film.shot(Navy, Effect.sleep("1 second"), { transition })
             }),
           ),
         )
       const errors = yield* Effect.all([
         // @ts-expect-error runtime guard for invalid edge
-        runBadEnter({ kind: "wipe", from: "diagonal", over: "0.4 seconds" }),
-        runBadEnter({ kind: "iris", at: { x: Number.NaN, y: 0 }, over: "0.4 seconds" }),
-        runBadEnter({ kind: "slice", angle: Number.POSITIVE_INFINITY, over: "0.4 seconds" }),
-        runBadEnter({ kind: "zoom", scale: 0, over: "0.4 seconds" }),
+        runBadTransition(Transition.wipe("0.4 seconds", { from: "diagonal" })),
+        // @ts-expect-error excess property is rejected at runtime as well as compile time
+        runBadTransition(Transition.wipe("0.4 seconds", { from: "left", direction: "right" })),
+        runBadTransition(Transition.iris("0.4 seconds", { at: { x: Number.NaN, y: 0 } })),
+        runBadTransition(Transition.slice("0.4 seconds", { angle: Number.POSITIVE_INFINITY })),
+        runBadTransition(Transition.zoom("0.4 seconds", { scale: 0 })),
         // @ts-expect-error runtime guard for invalid easing name
-        runBadEnter({ kind: "fade", easing: "nope", over: "0.4 seconds" }),
-        runBadEnter({ transition: NeedsColor.with({ color: "not-a-color" }), over: "0.4 seconds" }),
-        // @ts-expect-error runtime guard for non-transition value
-        runBadEnter({ transition: { notATransition: true }, over: "0.4 seconds" }),
+        runBadTransition(Transition.fade("0.4 seconds").pipe(Transition.easing("nope"))),
+        runBadTransition(NeedsColor("0.4 seconds", { color: "not-a-color" })),
+        runBadTransition(Unnamed("0.4 seconds")),
+        // @ts-expect-error runtime guard for forged/non-transition value
+        runBadTransition({ name: "fade", over: "0.4 seconds" }),
       ])
       for (const error of errors) {
         expect(error.reason).toMatchObject({ _tag: "InvalidValueError", what: "transition" })
       }
+
+      // Invalid scene drawn inside a transition blames the transition by name (not "CutProvider").
+      const BrokenWipe = Transition.make("BrokenWipe", {
+        view: (h, { outgoing, incoming }) => h.group.style({ opacity: Number.NaN }).children(outgoing, incoming),
+      })
+      const brokenPrepared = yield* prepare(
+        Film.composition({
+          video,
+          assets,
+          timeline: () =>
+            Effect.gen(function* () {
+              yield* Film.shot(Scarlet, Effect.sleep("1 second"))
+              yield* Film.shot(Navy, Effect.sleep("1 second"), { transition: BrokenWipe("0.4 seconds") })
+            }),
+        }),
+      )
+      const brokenErr = yield* Effect.flip(brokenPrepared.sceneAt(Composition.FrameIndex.make(10)))
+      expect(brokenErr.message).toContain('"BrokenWipe"')
+      expect(brokenErr.message).not.toContain('"CutProvider"')
+
+      // Sub-frame transitions omitted from `prepared.scenes` do not execute in `sceneAt`.
+      let ranSubFrame = false
+      const SubFrameProbe = Transition.make("SubFrameProbe", {
+        view: (h, { outgoing, incoming }) => {
+          ranSubFrame = true
+          return h.group(outgoing, incoming)
+        },
+      })
+      const subFramePrepared = yield* prepare(
+        Film.composition({
+          video,
+          assets,
+          timeline: () =>
+            Effect.gen(function* () {
+              yield* Film.shot(Scarlet, Effect.sleep("1 second"))
+              yield* Film.shot(Navy, Effect.sleep("1 second"), { transition: SubFrameProbe("1 nano") })
+            }),
+        }),
+      )
+      expect(subFramePrepared.scenes[1]?.transition).toBeUndefined()
+      yield* subFramePrepared.sceneAt(Composition.FrameIndex.make(10))
+      expect(ranSubFrame).toBe(false)
 
       // Invalid captions.over
       const badCaptions = yield* Effect.flip(
@@ -686,36 +739,31 @@ describe("transition validation and typing", () => {
   )
 
   it("checks transition props, options, and reads at compile time", () => {
-    const NeedsProps = Film.transition({
-      name: "NeedsProps",
+    const NeedsProps = Transition.make("NeedsProps", {
       props: Schema.Struct({ color: Scene.Color }),
       view: (h, { outgoing, incoming }, { color }) =>
         h.group(outgoing, incoming, h.rect.geometry({ width: 10, height: 10 }).style({ fill: color })),
     })
-    const NoProps = Film.transition({
-      name: "NoProps",
-      view: (h, { outgoing, incoming }) => h.group(outgoing, incoming),
-    })
+    const NoProps = Transition.make("NoProps", { view: (h, { outgoing, incoming }) => h.group(outgoing, incoming) })
 
-    const validNoProps: Film.Enter = { transition: NoProps, over: "0.5 seconds" }
-    const validWithProps: Film.Enter = { transition: NeedsProps.with({ color: "#FFF" }), over: "0.5 seconds" }
-    const validIris: Film.Enter = { kind: "iris", at: { x: "25%", y: 100 }, over: "0.5 seconds" }
+    const validNoProps: Transition.Transition = NoProps("0.5 seconds")
+    const validWithProps: Transition.Transition = NeedsProps("0.5 seconds", { color: "#FFF" })
+    const validIris: Transition.Transition = Transition.iris("0.5 seconds", { at: { x: "25%", y: 100 } })
 
-    // @ts-expect-error transition with required props must call `.with(props)`
-    const missingWith: Film.Enter = { transition: NeedsProps, over: "0.5 seconds" }
+    // @ts-expect-error transition with required props must pass them
+    const missingProps: Transition.Transition = NeedsProps("0.5 seconds")
+    // @ts-expect-error fade takes no props
+    const extraProps: Transition.Transition = Transition.fade("0.5 seconds", { at: { x: 0, y: 0 } })
     // @ts-expect-error `at` is only valid on `iris`
-    const badOption: Film.Enter = { kind: "fade", at: { x: 0, y: 0 }, over: "0.5 seconds" }
-    // @ts-expect-error cannot pass both `kind` and `transition`
-    const bothKinds: Film.Enter = { kind: "fade", transition: NoProps, over: "0.5 seconds" }
+    const badWipeProp: Transition.Transition = Transition.wipe("0.5 seconds", { at: { x: 0, y: 0 } })
 
     const Secret = Component.sharedKey({ name: "Secret", schema: Schema.String })
     // @ts-expect-error transition cannot read arbitrary shared keys
-    Film.transition({
-      name: "IllegalReads",
+    Transition.make("IllegalReads", {
       reads: { secret: Secret },
       view: (h, { outgoing }) => h.group(outgoing, h.label.children(h.reads.secret)),
     })
 
-    expect([validNoProps, validWithProps, validIris, missingWith, badOption, bothKinds].length).toBe(6)
+    expect([validNoProps, validWithProps, validIris, missingProps, extraProps, badWipeProp].length).toBe(6)
   })
 })

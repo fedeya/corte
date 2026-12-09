@@ -2,7 +2,6 @@ import * as Component from "effect/ui/Component"
 import * as View from "effect/ui/View"
 import * as Predicate from "effect/Predicate"
 import * as Schema from "effect/Schema"
-import * as DrawnBy from "../internal/drawn-by.ts"
 import { type Clip, timeAt } from "../internal/footage-clip.ts"
 import type * as Assets from "../render/assets.ts"
 import * as Scene from "../scene.ts"
@@ -739,20 +738,22 @@ export const SizeProvider = component({
 
 // The prop a view's root element carries its name in, to name the view in an error about what it drew.
 export const viewProp = "corte/view"
+// The prop a transition's root element carries its name in, for error attribution without listing it as a view.
+export const transitionProp = "corte/transition"
 
-/** Internal placeholder for a pre-rendered shot picture placed inside a `Film.transition` view. */
+/** Internal placeholder for a pre-rendered shot picture placed inside a `Transition.make` view. */
 class Slot extends View.ElementBuilder<never, never> {
   declare readonly "~With"?: Slot
 }
 
-/** @internal The `outgoing` and `incoming` slot elements passed to a `Film.transition` view. */
+/** @internal The `outgoing` and `incoming` slot elements passed to a `Transition.make` view. */
 export const transitionSlots = () => ({
   outgoing: new Slot("slot").prop("slot", "outgoing"),
   incoming: new Slot("slot").prop("slot", "incoming"),
 })
 
 /**
- * @internal Builds a custom transition's inner Effect UI component: `Film.transition`'s overloads
+ * @internal Builds a transition's inner Effect UI component: `Transition.make`'s overloads
  * check what it reads and its props' type, as `Video.view` checks a view's.
  */
 export const transitionView = <Props, const SR extends ViewReads = Record<never, never>>(options: {
@@ -774,7 +775,6 @@ export const transitionView = <Props, const SR extends ViewReads = Record<never,
   Elements
 > => {
   const { name, props: propsSchema, reads, view: draw } = options
-  DrawnBy.register(name)
   const internalProps = Schema.Struct({ progress: Schema.Finite, props: propsSchema })
   const definition = {
     name,
@@ -783,7 +783,7 @@ export const transitionView = <Props, const SR extends ViewReads = Record<never,
     model: Schema.Null,
     message: Schema.Never,
   }
-  // As `Video.view`: `component` can't re-infer `reads` from a generic, and `Film.transition`'s
+  // As `Video.view`: `component` can't re-infer `reads` from a generic, and `Transition.make`'s
   // overloads already checked that the view reads only `Provided | CutProvider`.
   // oxlint-disable-next-line typescript/no-explicit-any, typescript/no-unsafe-type-assertion, typescript/no-unsafe-call, typescript/no-unsafe-member-access, typescript/no-unsafe-return
   return (component as any)(definition).make({
@@ -796,7 +796,7 @@ export const transitionView = <Props, const SR extends ViewReads = Record<never,
       const drawn = countingTextures(h, () =>
         draw(h, { outgoing: slots.outgoing, incoming: slots.incoming, progress: h.props.progress }, h.props.props),
       )
-      return View.isElementBuilder(drawn) ? drawn.prop(viewProp, name) : drawn
+      return View.isElementBuilder(drawn) ? drawn.prop(transitionProp, name) : drawn
     },
   })
 }

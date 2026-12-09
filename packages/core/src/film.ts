@@ -18,24 +18,16 @@ import { Easing } from "./animation.ts"
 import * as Captions from "./captions.ts"
 import * as Composition from "./composition.ts"
 import * as Cut from "./cut.ts"
-import { type Drawn, type Elements, type H, transitionView } from "./effect-ui/elements.ts"
+import type { Elements } from "./effect-ui/elements.ts"
 import type { SceneTreeError } from "./effect-ui/renderer.ts"
 import type { Provided } from "./effect-ui/shared.ts"
-import type { ViewReads } from "./effect-ui/vocabulary.ts"
 import * as Internal from "./internal/composition.ts"
 import * as Decoded from "./internal/decoded.ts"
 import * as DrawnBy from "./internal/drawn-by.ts"
 import * as Measure from "./internal/measure.ts"
 import { type Nest, NestTypeId } from "./internal/nest.ts"
 import * as Nests from "./internal/nests.ts"
-import {
-  type Draw,
-  type Drawer,
-  drawerOf,
-  type TransitionDraw,
-  type TransitionDrawer,
-  transitionDrawerOf,
-} from "./internal/film-render.ts"
+import { type Draw, type Drawer, drawerOf, type TransitionDraw, type TransitionDrawer } from "./internal/film-render.ts"
 import { nestFrame } from "./internal/footage-clip.ts"
 import { findNest, outsideScene, overlayFrames } from "./internal/scenes.ts"
 import { captionsOf, placedCaptionsOf, unheard } from "./internal/film-sound.ts"
@@ -43,13 +35,10 @@ import * as FilmTime from "./internal/film-time.ts"
 import { framesBefore, onLine } from "./internal/frames.ts"
 import * as Rate from "./internal/rate.ts"
 import type { ReadsOnly } from "./internal/reads.ts"
-import { blend } from "./internal/transition.ts"
 import { idleChanges } from "./internal/changes.ts"
 import { whole } from "./internal/whole.ts"
 import {
-  BuiltInTransitionKind,
   type Change,
-  Edge,
   now as filmNow,
   describeTarget,
   describeTempo,
@@ -84,7 +73,6 @@ import {
   type Problem,
   type Timing,
   type Transition,
-  transitionName,
 } from "./internal/timeline.ts"
 import * as Wav from "./internal/wav.ts"
 import * as Moment from "./moment.ts"
@@ -95,6 +83,8 @@ import * as Scene from "./scene.ts"
 import * as Sound from "./sound.ts"
 import * as Speech from "./speech/speech.ts"
 import { Tempo } from "./tempo.ts"
+import { boundOf as boundTransitionOf } from "./internal/transition-bound.ts"
+import type * as TransitionModule from "./transition.ts"
 
 // A film's timeline is an ordinary Effect, run in film time: `Effect.sleep` is a pause, `yield*` is
 // "then", `Effect.all` with concurrency is "together", `Effect.repeat` with a Schedule is a rhythm,
@@ -104,9 +94,6 @@ import { Tempo } from "./tempo.ts"
 export {
   Timing,
   Transition,
-  BuiltInTransition,
-  CustomTransition,
-  Edge,
   Shot,
   ShotLength,
   Overlay,
@@ -188,331 +175,9 @@ export type WithoutProps<Props> =
 // What every shot's view is given.
 type Given = Provided | Component.Shared<"CutProvider">
 
-const TransitionSpecId: unique symbol = Symbol.for("corte/Film/TransitionSpec")
-
-interface BoundTransition {
-  readonly name: string
-  readonly easing?: Animation.EasingName | undefined
-  readonly definition: object
-  readonly encodeProps: (props: unknown, explicit: boolean) => Result.Result<unknown, string>
-  readonly props: unknown
-  readonly explicit: boolean
-  readonly drawer: TransitionDrawer
-}
-
-// Keeps transition internals off the public `CustomTransitionSpec` value so specs can't be forged.
-const boundTransitions = new WeakMap<object, BoundTransition>()
-
 /**
- * What a custom transition's view receives: the outgoing shot's picture, the incoming shot's
- * picture, and how far across the cut the frame is.
- *
- * `outgoing` and `incoming` are full-frame drawings (sized to `Video.Size`). Wrap them in
- * `h.group` or `h.layer` to clip, transform, mask, fade or filter them, place them inside
- * `h.texture` for WGSL shaders in `h.pixels`, or place them more than once (for split or echo
- * effects). They are passed on `cut` rather than single-use slots so a transition can place each
- * shot zero, one or many times.
- *
- * @category transitions
- */
-export interface TransitionCut {
-  /** The outgoing shot's picture, sized to the frame, with its shot overlays (and its captions when `captions.over` is `"shot"`). */
-  readonly outgoing: Drawn<never>
-  /** The incoming shot's picture, sized to the frame, with its shot overlays (and its captions when `captions.over` is `"shot"`). */
-  readonly incoming: Drawn<never>
-  /**
-   * Progress across the transition after easing: 0 to 1 for monotonic easings; overshooting
-   * easings (`backIn`, `backOut`, `elasticOut`) can move below 0 or past 1, so clamp values passed
-   * to non-negative properties such as `clip` width or `color.brightness`.
-   */
-  readonly progress: number
-}
-
-/**
- * A custom transition bound with its props, ready to pass to `Film.shot(..., { enter: { transition, over } })`.
- * A transition made with `Film.transition` that has no required props is already one on its own.
- *
- * @category transitions
- */
-export interface CustomTransitionSpec {
-  readonly [TransitionSpecId]: typeof TransitionSpecId
-  readonly name: string
-}
-
-/**
- * A custom transition that needs props before a shot enters with it: call `.with(props)` to bind
- * them, as `Pixels.shader` and `Pixels.filter` do.
- *
- * @category transitions
- */
-export interface TransitionDefinition<Props> {
-  readonly name: string
-  /** Binds `props` to this transition for `Film.shot(..., { enter: { transition, over } })`. */
-  readonly with: (props: Props) => CustomTransitionSpec
-}
-
-/**
- * What `Film.transition` returns when given a `props` Schema: a `CustomTransitionSpec` directly
- * when all props are optional or defaulted (with `.with(...)` still available to override them),
- * or a `TransitionDefinition` whose `.with(props)` binds its required props.
- *
- * @category transitions
- */
-export type DefinedTransition<Props> =
-  FieldlessProps<Props> extends true
-    ? CustomTransitionSpec & { readonly with: (props?: Props) => CustomTransitionSpec }
-    : Record<never, never> extends Props
-      ? CustomTransitionSpec & { readonly with: (props?: Props) => CustomTransitionSpec }
-      : TransitionDefinition<Props>
-
-const unchecked = { disableChecks: true } as const
-
-/**
- * Defines a programmable transition between two shots as a pure Effect UI view, the twin of
- * `Video.view`. Its `view` receives `cut` (`{ outgoing, incoming, progress }`) and its decoded
- * `props` (when `props` is given) and returns any `Video` tree: clipped or transformed groups,
- * masked layers, filters, graphics drawn across the seam, or a WGSL shader via `h.pixels` and
- * `h.texture`. `progress` sits on `cut` alongside the two pictures because it is specific to each
- * cut, while film-wide state (`Video.Time`, `Video.Fonts`, `Video.Size` and `Cut.Cut`) is read
- * through `reads` as in any view.
- *
- * `progress` is linear by default so multi-phase choreography and springs don't double-ease; pass
- * `easing` here as a default or override it per shot on `enter`. Props with constructor defaults
- * (`Schema.withConstructorDefault`) may be omitted when calling `.with(...)`, as in `Pixels.shader`.
- *
- * ```ts
- * import { Effect, Schema } from "effect"
- * import { Film, Scene, Video } from "corte-video"
- *
- * const BandWipe = Film.transition({
- *   name: "BandWipe",
- *   props: Schema.Struct({ color: Scene.Color }),
- *   reads: { size: Video.Size },
- *   easing: "easeInOut",
- *   view: (h, { outgoing, incoming, progress }, { color }) => {
- *     const { width, height } = h.reads.size
- *     const x = Math.max(0, Math.min(1, progress)) * width
- *     return h.group.geometry({ width: "fill", height: "fill" }).children(
- *       outgoing,
- *       h.group.style({ clip: { x: 0, y: 0, width: x, height } }).children(incoming),
- *       h.rect.geometry({ at: { x, y: 0 }, anchor: { x: "center", y: "start" }, width: 40, height }).style({ fill: color }),
- *     )
- *   },
- * })
- *
- * const A = Video.view({ name: "A", view: (h) => h.rect.geometry({ width: "fill", height: "fill" }).style({ fill: "#111" }) })
- * const B = Video.view({ name: "B", view: (h) => h.rect.geometry({ width: "fill", height: "fill" }).style({ fill: "#EEE" }) })
- *
- * export const timeline = Effect.gen(function* () {
- *   yield* Film.shot(A, { length: "2 seconds" })
- *   yield* Film.shot(B, { length: "2 seconds", enter: { transition: BandWipe.with({ color: "#E63946" }), over: "0.6 seconds" } })
- * })
- * ```
- *
- * @category transitions
- */
-export function transition<const Name extends string, const SR extends ViewReads = Record<never, never>, R = never>(
-  options: {
-    readonly name: Name
-    readonly props?: undefined
-    /** The shared values it reads: `Video.Time`, `Video.Fonts`, `Video.Size` and `Cut.Cut`. */
-    readonly reads?: SR | undefined
-    /** Default easing applied to `progress` when `enter.easing` is omitted (`"linear"` by default). */
-    readonly easing?: Animation.EasingName | undefined
-    readonly view: (h: H & Component.SharedHelpers<SR>, cut: TransitionCut) => Drawn<never, R>
-  } & ReadsOnly<
-    Exclude<R | Component.SharedRequirements<SR>, Given>,
-    "a transition's view reads only Video.Time, Video.Fonts, Video.Size and Cut.Cut",
-    "a transition's view needs no service and no atom: give it what it needs as props"
-  >,
-): CustomTransitionSpec
-export function transition<
-  const Name extends string,
-  S extends Schema.Codec<unknown, unknown>,
-  const SR extends ViewReads = Record<never, never>,
-  R = never,
->(
-  options: {
-    readonly name: Name
-    /** The props a shot passes with `.with(props)`. Constructor defaults may be omitted. */
-    readonly props: S
-    /** The shared values it reads: `Video.Time`, `Video.Fonts`, `Video.Size` and `Cut.Cut`. */
-    readonly reads?: SR | undefined
-    /** Default easing applied to `progress` when `enter.easing` is omitted (`"linear"` by default). */
-    readonly easing?: Animation.EasingName | undefined
-    readonly view: (h: H & Component.SharedHelpers<SR>, cut: TransitionCut, props: S["Type"]) => Drawn<never, R>
-  } & ReadsOnly<
-    Exclude<R | Component.SharedRequirements<SR>, Given>,
-    "a transition's view reads only Video.Time, Video.Fonts, Video.Size and Cut.Cut",
-    "a transition's view needs no service and no atom: give it what it needs as props"
-  >,
-): DefinedTransition<S["~type.make.in"]>
-// The overloads check what the view reads and its props' type; past them, it reads only what every
-// transition has above it, and its props travel through its Schema.
-export function transition<Props, const SR extends ViewReads = Record<never, never>>(
-  options:
-    | {
-        readonly name: string
-        readonly props?: undefined
-        readonly reads?: SR | undefined
-        readonly easing?: Animation.EasingName | undefined
-        readonly view: (h: H & Component.SharedHelpers<SR>, cut: TransitionCut) => Drawn<never, unknown>
-      }
-    | {
-        readonly name: string
-        readonly props: Schema.Codec<Props, unknown>
-        readonly reads?: SR | undefined
-        readonly easing?: Animation.EasingName | undefined
-        readonly view: (h: H & Component.SharedHelpers<SR>, cut: TransitionCut, props: Props) => Drawn<never, unknown>
-      },
-): CustomTransitionSpec & { readonly with: (props?: unknown) => CustomTransitionSpec } {
-  const { name, easing } = options
-  let drawer: TransitionDrawer
-  if (options.props !== undefined) {
-    const { props: schema, view: draw } = options
-    drawer = transitionDrawerOf(
-      transitionView({
-        name,
-        props: schema,
-        ...(options.reads === undefined ? {} : { reads: options.reads }),
-        view: (h, cut, props) => draw(h, cut, props),
-      }),
-      schema,
-    )
-  } else {
-    const { view: draw } = options
-    drawer = transitionDrawerOf(
-      transitionView({
-        name,
-        props: Schema.Struct({}),
-        ...(options.reads === undefined ? {} : { reads: options.reads }),
-        view: (h, cut) => draw(h, cut),
-      }),
-      Schema.Struct({}),
-    )
-  }
-  const propsSchema = options.props
-  const needsProps = propsSchema !== undefined && hasFields(propsSchema)
-  const definition = {}
-  const encodeProps = (value: unknown, explicit: boolean): Result.Result<unknown, string> => {
-    if (!needsProps || propsSchema === undefined) return Result.succeed({})
-    const input = explicit ? value : value === undefined ? {} : value
-    let made: unknown
-    try {
-      made = propsSchema.make(input, unchecked)
-    } catch {
-      made = input
-    }
-    const encoded = Schema.encodeUnknownExit(Schema.toCodecJson(propsSchema))(made)
-    return Exit.isSuccess(encoded)
-      ? Result.succeed(encoded.value)
-      : Result.fail(
-          `The props given the transition "${name}" don't encode with its Schema: ${Cause.pretty(encoded.cause)}`,
-        )
-  }
-  const makeBound = (props: unknown, explicit: boolean): CustomTransitionSpec => {
-    const spec: CustomTransitionSpec = { [TransitionSpecId]: TransitionSpecId, name }
-    boundTransitions.set(spec, {
-      name,
-      ...(easing === undefined ? {} : { easing }),
-      definition,
-      encodeProps,
-      props,
-      explicit,
-      drawer,
-    })
-    return spec
-  }
-  const canOmit = !needsProps || Result.isSuccess(encodeProps(undefined, false))
-  const handle: CustomTransitionSpec & { readonly with: (props?: unknown) => CustomTransitionSpec } = {
-    [TransitionSpecId]: TransitionSpecId,
-    name,
-    with: (props?: unknown) => makeBound(props, true),
-  }
-  // Only register the bare definition as a bound spec when its props can all be omitted; otherwise
-  // passing it without `.with(props)` at runtime fails with the `.with(props)` hint.
-  if (canOmit) {
-    boundTransitions.set(handle, {
-      name,
-      ...(easing === undefined ? {} : { easing }),
-      definition,
-      encodeProps,
-      props: undefined,
-      explicit: false,
-      drawer,
-    })
-  }
-  return handle
-}
-
-const boundTransitionOf = (value: unknown): BoundTransition | undefined =>
-  Predicate.isObject(value) ? boundTransitions.get(value) : undefined
-
-/**
- * How a shot enters over the end of the one before it, centred on the cut: `over` some time, more
- * than none, and an optional `easing`. Either one of corte's six built-in transitions (`fade`,
- * `wipe`, `slide`, `iris`, `slice`, `zoom`), each with its own options, or a custom transition made
- * with `Film.transition`.
- *
- * @category transitions
- */
-export type Enter =
-  | {
-      readonly kind: "fade"
-      readonly over: Duration.Input
-      readonly easing?: Animation.EasingName | undefined
-      readonly transition?: undefined
-    }
-  | {
-      readonly kind: "wipe"
-      /** Which edge the incoming shot reveals from: `"left"` by default. */
-      readonly from?: Edge | undefined
-      readonly over: Duration.Input
-      readonly easing?: Animation.EasingName | undefined
-      readonly transition?: undefined
-    }
-  | {
-      readonly kind: "slide"
-      /** Which edge the incoming shot slides in from, pushing the outgoing one away: `"right"` by default. */
-      readonly from?: Edge | undefined
-      readonly over: Duration.Input
-      readonly easing?: Animation.EasingName | undefined
-      readonly transition?: undefined
-    }
-  | {
-      readonly kind: "iris"
-      /** Where the circle opens from, in frame pixels or percentages: the centre by default. */
-      readonly at?: typeof Scene.Position.Encoded | undefined
-      readonly over: Duration.Input
-      readonly easing?: Animation.EasingName | undefined
-      readonly transition?: undefined
-    }
-  | {
-      readonly kind: "slice"
-      /** Angle of the cut line in degrees (0 horizontal, 90 vertical): bottom-left to top-right diagonal by default. */
-      readonly angle?: number | undefined
-      readonly over: Duration.Input
-      readonly easing?: Animation.EasingName | undefined
-      readonly transition?: undefined
-    }
-  | {
-      readonly kind: "zoom"
-      /** Starting scale of the incoming shot before it settles to 1: 1.12 by default. */
-      readonly scale?: number | undefined
-      readonly over: Duration.Input
-      readonly easing?: Animation.EasingName | undefined
-      readonly transition?: undefined
-    }
-  | {
-      readonly transition: CustomTransitionSpec
-      readonly over: Duration.Input
-      readonly easing?: Animation.EasingName | undefined
-      readonly kind?: undefined
-    }
-
-/**
- * How a shot is told apart, how it enters and how long it lasts: its `key`, its `enter` transition
- * and its `length`.
+ * How a shot is told apart, how it transitions in and how long it lasts: its `key`, its
+ * `transition` and its `length`.
  *
  * @category models
  */
@@ -520,10 +185,11 @@ export interface ShotOptions {
   /** Tells two shots of one view apart, in the layout and for `Cut.find`. The view's name by default. */
   readonly key?: string | undefined
   /**
-   * How it enters over the end of the shot before it, centred on the cut: `over` some time, more
-   * than none. Without it, the shot cuts in.
+   * How this shot transitions in over the end of the shot before it, centred on the cut — e.g.
+   * `Transition.fade("0.5 seconds")`, `Transition.iris("0.6 seconds", { at: { x: "30%", y: "60%" } })`,
+   * or a transition defined with `Transition.make`. Without it, the shot cuts in.
    */
-  readonly enter?: Enter | undefined
+  readonly transition?: TransitionModule.Transition | undefined
   /**
    * How long it lasts, from its start, as a sound's `length` is how long it plays. Without it, as
    * long as its program.
@@ -679,7 +345,8 @@ export function shot<Props, A, E, R>(
     registerView(recorder, name, view)
     const shares = hasProgram ? programOptions?.shares : undefined
     if (shares !== undefined) registerKey(recorder, shares)
-    const enter = options.enter === undefined ? undefined : yield* entrance(recorder, key, options.enter)
+    const transition =
+      options.transition === undefined ? undefined : yield* transitionOf(recorder, key, options.transition)
     const start = yield* filmNow
     const planned = options.length === undefined ? undefined : yield* lengthOf(key, start, options.length)
     const record: OpenShot = {
@@ -690,7 +357,7 @@ export function shot<Props, A, E, R>(
       end: undefined,
       value: undefined,
       outcome: "running",
-      ...(enter === undefined ? {} : { enter }),
+      ...(transition === undefined ? {} : { transition }),
       ...(planned === undefined ? {} : { length: planned.length }),
     }
     recorder.shots.push(record)
@@ -779,7 +446,7 @@ export interface Overlaying {
  *
  * ```ts
  * import { Effect, Schema } from "effect"
- * import { Film, Video } from "corte-video"
+ * import { Film, Transition, Video } from "corte-video"
  *
  * const Logo = Video.view({
  *   name: "Logo",
@@ -804,7 +471,7 @@ export interface Overlaying {
  *         yield* Film.overlay(Title, { props: { name } })
  *         yield* Effect.sleep("3 seconds")
  *       }),
- *       { key: name, enter: { kind: "fade", over: "1 second" } },
+ *       { key: name, transition: Transition.fade("1 second") },
  *     )
  *   }
  * })
@@ -907,135 +574,53 @@ const lengthOf = (
   )
 }
 
-const isTransitionKind = Schema.is(BuiltInTransitionKind)
-const isEdge = Schema.is(Edge)
 const isEasingName = Schema.is(Animation.EasingNames)
-const decodePosition = Schema.decodeUnknownExit(Scene.Position)
+const isCaptionOver = Schema.is(Captions.Over)
 
-// A shot's entrance: a built-in transition (with its options) or a custom `Film.transition`, over
-// a finite positive span and an optional easing. Another fails the shot.
-const entrance = (
+// A shot's transition: any `Transition` value (built-in or made with `Transition.make`), over a
+// finite positive span and an optional easing. Another fails the shot.
+const transitionOf = (
   recorder: Recorder,
   key: string,
-  enter: NonNullable<ShotOptions["enter"]>,
+  given: NonNullable<ShotOptions["transition"]>,
 ): Effect.Effect<Transition, InvalidValueError> => {
-  const over = Duration.fromInput(enter.over)
-  if (Option.isNone(over)) return refuse("transition", `The shot "${key}" enters over ${unreadSpan(enter.over)}`)
+  const bound = boundTransitionOf(given)
+  if (bound === undefined) {
+    return refuse(
+      "transition",
+      `The shot "${key}" was given a transition that wasn't made with Transition (use Transition.fade("0.5 seconds"), Transition.iris(...), or one made with Transition.make). Leave transition out for a cut`,
+    )
+  }
+  if (bound.name.length === 0) {
+    return refuse("transition", `The shot "${key}" uses an unnamed transition: give Transition.make a non-empty name`)
+  }
+  const over = Duration.fromInput(bound.over)
+  if (Option.isNone(over)) return refuse("transition", `The shot "${key}" transitions over ${unreadSpan(bound.over)}`)
   if (!Duration.isFinite(over.value) || Duration.toMillis(over.value) <= 0) {
     return refuse(
       "transition",
-      `The shot "${key}" enters over ${String(enter.over)}: a transition takes some time, finite and more than none. Leave enter out for a cut`,
+      `The shot "${key}" transitions over ${String(bound.over)}: a transition takes some time, finite and more than none. Leave transition out for a cut`,
     )
   }
-  const givenEasing: unknown = enter.easing
-  if (givenEasing !== undefined && !isEasingName(givenEasing)) {
+  if (bound.easing !== undefined && !isEasingName(bound.easing)) {
     const names = Animation.EasingNames.literals
     return refuse(
       "transition",
-      `The shot "${key}" eases its transition with ${JSON.stringify(givenEasing)}: easing is one of ${names.map((name) => `"${name}"`).join(", ")}`,
+      `The transition "${bound.name}" eases with ${JSON.stringify(bound.easing)}: easing is one of ${names.map((name) => `"${name}"`).join(", ")}`,
     )
   }
-  if ("transition" in enter && enter.transition !== undefined) {
-    const custom = boundTransitionOf(enter.transition)
-    if (custom === undefined) {
-      return refuse(
-        "transition",
-        `The shot "${key}" enters with a transition that wasn't made with Film.transition (if it takes props, pass transition.with(props))`,
-      )
-    }
-    if (custom.name.length === 0) {
-      return refuse(
-        "transition",
-        `The shot "${key}" enters with an unnamed transition: give Film.transition a non-empty name`,
-      )
-    }
-    if (isTransitionKind(custom.name)) {
-      return refuse(
-        "transition",
-        `The custom transition "${custom.name}" has the name of a built-in transition: give it a name of its own`,
-      )
-    }
-    const easing = givenEasing ?? custom.easing
-    if (easing !== undefined && !isEasingName(easing)) {
-      const names = Animation.EasingNames.literals
-      return refuse(
-        "transition",
-        `The transition "${custom.name}" eases with ${JSON.stringify(easing)}: easing is one of ${names.map((name) => `"${name}"`).join(", ")}`,
-      )
-    }
-    const encoded = custom.encodeProps(custom.props, custom.explicit)
-    if (Result.isFailure(encoded)) return refuse("transition", encoded.failure)
-    registerTransition(recorder, custom.name, custom.definition)
-    if (!recorder.transitionDrawers.has(custom.name)) {
-      recorder.transitionDrawers.set(custom.name, custom.drawer)
-    }
-    return Effect.succeed({
-      kind: "custom",
-      transition: custom.name,
-      props: encoded.success,
-      over: over.value,
-      ...(easing === undefined ? {} : { easing }),
-    })
+  const encoded = bound.encodeProps(bound.props, bound.explicit)
+  if (Result.isFailure(encoded)) return refuse("transition", encoded.failure)
+  registerTransition(recorder, bound.name, bound.definition)
+  if (!recorder.transitionDrawers.has(bound.name)) {
+    recorder.transitionDrawers.set(bound.name, bound.drawer)
   }
-  const kind: unknown = enter.kind
-  if (!isTransitionKind(kind)) {
-    const kinds = BuiltInTransitionKind.literals
-    return refuse(
-      "transition",
-      `The shot "${key}" enters with ${JSON.stringify(kind)}: a transition is ${kinds
-        .slice(0, -1)
-        .map((name) => `"${name}"`)
-        .join(", ")} or "${kinds.at(-1)}", or a custom Film.transition. Leave enter out for a cut`,
-    )
-  }
-  const timing = { over: over.value, ...(givenEasing === undefined ? {} : { easing: givenEasing }) }
-  switch (kind) {
-    case "fade":
-      return Effect.succeed({ kind, ...timing })
-    case "wipe":
-    case "slide": {
-      const from: unknown = "from" in enter ? enter.from : undefined
-      if (from !== undefined && !isEdge(from)) {
-        return refuse(
-          "transition",
-          `The shot "${key}" enters with ${kind} from ${JSON.stringify(from)}: \`from\` is "left", "right", "top" or "bottom"`,
-        )
-      }
-      return Effect.succeed({ kind, ...(from === undefined ? {} : { from }), ...timing })
-    }
-    case "iris": {
-      const at: unknown = "at" in enter ? enter.at : undefined
-      if (at === undefined) return Effect.succeed({ kind, ...timing })
-      const decoded = decodePosition(at)
-      if (Exit.isFailure(decoded)) {
-        return refuse(
-          "transition",
-          `The shot "${key}" opens an iris at ${Formatter.format(at)}: \`at\` is a position { x, y } in pixels or percentages`,
-        )
-      }
-      return Effect.succeed({ kind, at: decoded.value, ...timing })
-    }
-    case "slice": {
-      const angle: unknown = "angle" in enter ? enter.angle : undefined
-      if (angle !== undefined && (typeof angle !== "number" || !Number.isFinite(angle))) {
-        return refuse(
-          "transition",
-          `The shot "${key}" slices at angle ${Formatter.format(angle)}: \`angle\` is a finite number of degrees`,
-        )
-      }
-      return Effect.succeed({ kind, ...(angle === undefined ? {} : { angle }), ...timing })
-    }
-    case "zoom": {
-      const scale: unknown = "scale" in enter ? enter.scale : undefined
-      if (scale !== undefined && (typeof scale !== "number" || !Number.isFinite(scale) || scale <= 0)) {
-        return refuse(
-          "transition",
-          `The shot "${key}" zooms from scale ${Formatter.format(scale)}: \`scale\` is a positive finite number`,
-        )
-      }
-      return Effect.succeed({ kind, ...(scale === undefined ? {} : { scale }), ...timing })
-    }
-  }
+  return Effect.succeed({
+    name: bound.name,
+    props: encoded.success,
+    over: over.value,
+    ...(bound.easing === undefined ? {} : { easing: bound.easing }),
+  })
 }
 
 // A view takes props only when its Schema has fields: one without ignores what its program returns.
@@ -1735,9 +1320,9 @@ const settle = Effect.fnUntraced(function* (recorder: Recorder) {
   const shots = recorder.shots.map((shot) => ({ ...shot, end: shot.end ?? shot.start }))
   const ordered = [...shots].sort((a, b) => Moment.Order(a.start, b.start))
   let covered = Moment.zero
-  // Half a shot's entrance: a transition is centred on its cut, half over each shot.
-  const half = (shot: { readonly enter?: Transition } | undefined) =>
-    shot?.enter === undefined ? Duration.zero : Duration.divideUnsafe(shot.enter.over, 2)
+  // Half a shot's transition: centred on its cut, half over each shot.
+  const half = (shot: { readonly transition?: Transition } | undefined) =>
+    shot?.transition === undefined ? Duration.zero : Duration.divideUnsafe(shot.transition.over, 2)
   for (const [index, shot] of ordered.entries()) {
     if (!Moment.isGreaterThan(shot.end, shot.start)) return yield* fail(new EmptyShotError({ key: shot.key }))
     if (Moment.isGreaterThan(shot.start, covered)) {
@@ -1747,7 +1332,7 @@ const settle = Effect.fnUntraced(function* (recorder: Recorder) {
     if (before !== undefined && Moment.isGreaterThan(before.end, shot.start)) {
       return yield* fail(new ShotsOverlapError({ first: before.key, second: shot.key }))
     }
-    if (shot.enter !== undefined && before === undefined) {
+    if (shot.transition !== undefined && before === undefined) {
       return yield* fail(new NothingToTransitionFromError({ key: shot.key }))
     }
     // A shot covers the second half of its own entrance and the first half of the next one's.
@@ -1847,13 +1432,13 @@ const settle = Effect.fnUntraced(function* (recorder: Recorder) {
   const strips = [...recorder.strips].flatMap(([key, strip]) => (used.has(key) ? [strip] : []))
   const timing: Timing = {
     end,
-    shots: shots.map(({ key, view, start, end, value, enter, length }) => {
+    shots: shots.map(({ key, view, start, end, value, transition, length }) => {
       const shared = {
         key,
         view,
         start,
         end,
-        ...(enter === undefined ? {} : { enter }),
+        ...(transition === undefined ? {} : { transition }),
         ...(length === undefined ? {} : { length }),
       }
       return value?._tag === "Shares"
@@ -2293,7 +1878,7 @@ export type Needs<R> = Exclude<Exclude<Exclude<R, Assets.Assets>, Scope.Scope>, 
  *
  * ```ts
  * import { Effect, Schema } from "effect"
- * import { Animation, Composition, Film, Moment, Sound, Tempo, Video } from "corte-video"
+ * import { Animation, Composition, Film, Moment, Sound, Tempo, Transition, Video } from "corte-video"
  *
  * const Title = Video.view({
  *   name: "Title",
@@ -2339,7 +1924,7 @@ export type Needs<R> = Exclude<Exclude<Exclude<R, Assets.Assets>, Scope.Scope>, 
  *           yield* Effect.sleep("1 second")
  *           return { drop, land }
  *         }),
- *         { enter: { kind: "fade", over: "0.4 seconds" } },
+ *         { transition: Transition.fade("0.4 seconds") },
  *       )
  *     }),
  * }).pipe(Composition.provide(Tempo.layer({ bpm: 96 })), Composition.entry)
@@ -2573,8 +2158,6 @@ const prepare = Effect.fnUntraced(function* <E, R, Sources extends Pixels.Any, C
       }),
     )
   }
-  const CaptionOver = Schema.Literals(["film", "shot"])
-  const isCaptionOver = Schema.is(CaptionOver)
   const captionOver: unknown = options.captions?.over ?? "film"
   if (!isCaptionOver(captionOver)) {
     return yield* fail(
@@ -2650,19 +2233,19 @@ const prepare = Effect.fnUntraced(function* <E, R, Sources extends Pixels.Any, C
     }
 
     // A scene's transition is the frames that blend: centred on its cut, the start of its first frame.
-    const blended = (cutAt: Moment.Moment, enter: Transition) => {
-      const half = Duration.divideUnsafe(enter.over, 2)
+    const blended = (cutAt: Moment.Moment, transition: Transition) => {
+      const half = Duration.divideUnsafe(transition.over, 2)
       const from = framesBefore(Moment.subtract(cutAt, half), fps)
       return { from, frames: framesBefore(Moment.add(cutAt, half), fps) - from }
     }
-    // Each shot's entrance, on the frames it blends.
+    // Each shot's transition, on the frames it blends.
     const entrances = ordered.map((shot, index) => {
       const span = frames[index]
-      return shot.enter === undefined || span === undefined
+      return shot.transition === undefined || span === undefined
         ? undefined
-        : blended(Moment.fromFrameUnsafe(span.first, fps), shot.enter)
+        : blended(Moment.fromFrameUnsafe(span.first, fps), shot.transition)
     })
-    // Cut on frames, a shot can be shorter than it was laid out, by less than a frame: its own entrance
+    // Cut on frames, a shot can be shorter than it was laid out, by less than a frame: its own transition
     // and the next one's have to fit in the frames it's on, one after the other, or a frame would show
     // two transitions, and one of them would lose it.
     for (const [index, shot] of ordered.entries()) {
@@ -2678,9 +2261,9 @@ const prepare = Effect.fnUntraced(function* <E, R, Sources extends Pixels.Any, C
           reason: new TransitionTooLongError({
             key: shot.key,
             length: Duration.seconds((span.last - span.first) / fps),
-            entering: shot.enter === undefined ? Duration.zero : Duration.divideUnsafe(shot.enter.over, 2),
-            leaving: next?.enter === undefined ? Duration.zero : Duration.divideUnsafe(next.enter.over, 2),
-            ...(next?.enter === undefined ? {} : { next: next.key }),
+            entering: shot.transition === undefined ? Duration.zero : Duration.divideUnsafe(shot.transition.over, 2),
+            leaving: next?.transition === undefined ? Duration.zero : Duration.divideUnsafe(next.transition.over, 2),
+            ...(next?.transition === undefined ? {} : { next: next.key }),
           }),
         })
       }
@@ -2692,15 +2275,15 @@ const prepare = Effect.fnUntraced(function* <E, R, Sources extends Pixels.Any, C
       const span = frames[index]
       // `Film.shot` makes one for each key it records, and every shot has its frames.
       if (drawer === undefined || span === undefined) return Effect.die(`No drawing for the shot "${shot.key}"`)
-      const enter = shot.enter
+      const transition = shot.transition
       const transitionDrawEffect: Effect.Effect<TransitionDraw | undefined, Schema.SchemaError> =
-        enter !== undefined && enter.kind === "custom"
+        transition !== undefined
           ? (() => {
-              const transitionDrawer = transitionDrawers.get(enter.transition)
+              const transitionDrawer = transitionDrawers.get(transition.name)
               if (transitionDrawer === undefined) {
-                return Effect.die(`No drawing for the transition "${enter.transition}"`)
+                return Effect.die(`No drawing for the transition "${transition.name}"`)
               }
-              return transitionDrawer({ props: enter.props })
+              return transitionDrawer({ props: transition.props })
             })()
           : Effect.undefined
       return Effect.all({
@@ -2794,11 +2377,11 @@ const prepare = Effect.fnUntraced(function* <E, R, Sources extends Pixels.Any, C
     const across = Effect.fnUntraced(function* (
       outgoing: Placed,
       incoming: Placed,
-      enter: Transition,
+      transition: Transition,
       span: { readonly from: number; readonly frames: number } | undefined,
       frame: number,
     ) {
-      const over = Duration.toSeconds(enter.over) * Moment.flicksPerSecond
+      const over = Duration.toSeconds(transition.over) * Moment.flicksPerSecond
       const from = incoming.cut - over / 2
       const at = Moment.fromFrameUnsafe(frame, fps).flicks
       const raw = Math.min(1, Math.max(0, (at - from + frameLength) / (over + frameLength)))
@@ -2806,16 +2389,9 @@ const prepare = Effect.fnUntraced(function* <E, R, Sources extends Pixels.Any, C
         [drawShotForFrame(outgoing, frame), drawShotForFrame(incoming, frame)],
         { concurrency: 2 },
       )
-      if (enter.kind !== "custom") {
-        const easing = enter.easing === undefined ? Easing.easeInOut : Easing[enter.easing]
-        const progress = easing(raw)
-        const blended = blend(enter, progress, before, after)
-        // Built only from checked frames and an eased progress in [0, 1].
-        return Decoded.has(before) && Decoded.has(after) ? Decoded.mark(blended) : blended
-      }
       const drawTransition = incoming.transitionDraw
-      if (drawTransition === undefined) return yield* Effect.die(`No drawing for the transition "${enter.transition}"`)
-      const easing = enter.easing === undefined ? Easing.linear : Easing[enter.easing]
+      if (drawTransition === undefined) return yield* Effect.die(`No drawing for the transition "${transition.name}"`)
+      const easing = transition.easing === undefined ? Easing.linear : Easing[transition.easing]
       const progress = easing(raw)
       const blended = yield* drawTransition({
         now: {
@@ -2840,35 +2416,56 @@ const prepare = Effect.fnUntraced(function* <E, R, Sources extends Pixels.Any, C
           reason: new Composition.FrameOutOfRangeError({ frame, durationInFrames: durationInFrames }),
         })
       }
-      const at = Moment.fromFrameUnsafe(frame, fps).flicks
       const index = shots.findIndex(({ first, last }) => first <= frame && frame < last)
       const current = shots[index]
       // Shots cover the film from its start to its end, and frames past it fail above.
       if (current === undefined) return yield* Effect.die(`No shot covers frame ${frame}`)
-      const half = (enter: Transition) => (Duration.toSeconds(enter.over) * Moment.flicksPerSecond) / 2
       const previous = shots[index - 1]
-      const entering = current.shot.enter
-      if (previous !== undefined && entering !== undefined && at < current.cut + half(entering)) {
-        return yield* across(previous, current, entering, entrances[index], frame)
+      const entering = current.shot.transition
+      const entered = entrances[index]
+      if (
+        previous !== undefined &&
+        entering !== undefined &&
+        entered !== undefined &&
+        entered.frames > 0 &&
+        frame >= entered.from &&
+        frame < entered.from + entered.frames
+      ) {
+        return yield* across(previous, current, entering, entered, frame)
       }
       const next = shots[index + 1]
-      const leaving = next?.shot.enter
-      if (next !== undefined && leaving !== undefined && at >= next.cut - half(leaving)) {
-        return yield* across(current, next, leaving, entrances[index + 1], frame)
+      const leaving = next?.shot.transition
+      const exited = entrances[index + 1]
+      if (
+        next !== undefined &&
+        leaving !== undefined &&
+        exited !== undefined &&
+        exited.frames > 0 &&
+        frame >= exited.from &&
+        frame < exited.from + exited.frames
+      ) {
+        return yield* across(current, next, leaving, exited, frame)
       }
       return yield* drawShotForFrame(current, frame)
     })
 
-    // The frames on which each shot is drawn (its own span plus its entering and leaving transitions).
-    const drawnSpans = new Map<string, { readonly from: number; readonly until: number }>(
+    // The frames on which each shot is drawn (its own span plus its entering and leaving transitions),
+    // and whether it exits through a transition (so `captions: { over: "shot" }` doesn't resurrect its
+    // caption on the film layer after it transitions out).
+    const drawnSpans = new Map<
+      string,
+      { readonly from: number; readonly until: number; readonly exitedByTransition: boolean }
+    >(
       shots.map(({ shot, first, last }, index) => {
         const entered = entrances[index]
         const leaving = entrances[index + 1]
+        const exitedByTransition = leaving !== undefined && leaving.frames > 0
         return [
           shot.key,
           {
-            from: entered === undefined ? first : Math.min(first, entered.from),
-            until: leaving === undefined ? last : Math.max(last, leaving.from + leaving.frames),
+            from: entered !== undefined && entered.frames > 0 ? Math.min(first, entered.from) : first,
+            until: exitedByTransition ? Math.max(last, leaving.from + leaving.frames) : last,
+            exitedByTransition,
           },
         ] as const
       }),
@@ -3040,11 +2637,11 @@ const prepare = Effect.fnUntraced(function* <E, R, Sources extends Pixels.Any, C
         name: shot.key,
         startFrame: Composition.FrameIndex.make(first),
         durationInFrames: last - first,
-        ...(shot.enter === undefined || blend === undefined || blend.frames === 0
+        ...(shot.transition === undefined || blend === undefined || blend.frames === 0
           ? {}
           : {
               transition: {
-                kind: transitionName(shot.enter),
+                name: shot.transition.name,
                 startFrame: Composition.FrameIndex.make(blend.from),
                 durationInFrames: blend.frames,
               },
@@ -3166,7 +2763,7 @@ const prepare = Effect.fnUntraced(function* <E, R, Sources extends Pixels.Any, C
     if (active === undefined) return undefined
     if (active.shot !== undefined) {
       const span = film.drawnSpans.get(active.shot)
-      if (span !== undefined && span.from <= frame && frame < span.until) return undefined
+      if (span !== undefined && span.from <= frame && (frame < span.until || span.exitedByTransition)) return undefined
     }
     return {
       text: active.cue.text,

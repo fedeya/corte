@@ -118,7 +118,7 @@ All commands accept `--json` (`{ ok: true, ... }` or `{ ok: false, code, next | 
 - **Media & 3D**: OBJ/glTF/GLB (Draco/meshopt ok; PNG/JPEG/WebP textures; no KTX2/morph targets);
   sounds via `Assets.sound`; Space (3D) uses native GPU/Vulkan.
 - **Audio & transitions**: sounds continue across shot cuts (use for J/L cuts and tails);
-  `enter: { kind, over }` centers on the cut so total length and beat grids stay unchanged.
+  `transition: Transition.fade(over)` centers on the cut so total length and beat grids stay unchanged.
 - **Identity & entry**: construct views, sounds, and voices once at module scope; keep shot prop
   schemas compact; export `Composition.entry(film)`.
 - **Formats & loudness**: MP4 has no alpha (use MOV/WebM); GIF has no audio. Pass `--loudness -14`

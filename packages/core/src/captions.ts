@@ -73,6 +73,15 @@ export interface CaptionFrame {
 }
 
 /**
+ * Where burned-in captions are drawn: `"film"` (above the whole frame, outside transitions) or
+ * `"shot"` (inside each top-level shot's picture so transitions act on the caption with its shot).
+ *
+ * @category models
+ */
+export const Over = Schema.Literals(["film", "shot"])
+export type Over = typeof Over.Type
+
+/**
  * A film's captions, from the lines said with a caption: how long each stays after its line ends, at
  * most until the next starts, and, to burn them in, how one is drawn over the picture. `over`
  * decides whether burned-in captions are drawn once over the whole frame above transitions
@@ -90,13 +99,13 @@ export interface Options<E = never> {
    * Where burned-in captions are drawn: `"film"` (default) draws them once over the whole frame,
    * above transitions; `"shot"` draws each top-level shot's caption inside that shot's picture on
    * every frame the shot is drawn (transitions included), so transitions act on it with the shot.
-   * Lines said outside any shot, inside a `Film.nest`, or still active after their shot leaves the
-   * screen (linger past a hard cut or `{ wait: false }` L-cut) draw over the film so burned-in
-   * captions always match `prepared.captions`. Note that `Cut.at(h.reads.cut, h.reads.time.at)`
+   * Once a shot exits through a transition, its caption exits with it rather than flashing back
+   * onto the film layer; captions lingering past a hard cut, spoken outside any shot, or spoken
+   * inside a `Film.nest` draw on the film layer. Note that `Cut.at(h.reads.cut, h.reads.time.at)`
    * switches at the cut frame; to keep a shot caption's style constant through a transition, style
-   * by `caption.speaker` or `Cut.find`.
+   * by `caption.speaker` or `Cut.find`. Has no effect unless `draw` is also given.
    */
-  readonly over?: "film" | "shot" | undefined
+  readonly over?: Over | undefined
   readonly draw?: ((caption: Active, at: CaptionFrame) => Effect.Effect<Scene.Frame, E>) | undefined
 }
 

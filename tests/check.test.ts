@@ -1,6 +1,6 @@
 import { describe, expect, it } from "@effect/vitest"
 import { Effect, FileSystem, Schema } from "effect"
-import { Assets, Composition, Film, Pixels, Scene, Video } from "corte-video"
+import { Assets, Composition, Film, Pixels, Scene, Transition, Video } from "corte-video"
 import { assets, inter } from "../examples/hello-video/settings.ts"
 import * as Check from "../packages/cli/src/reading/check.ts"
 import { services, skiaOver, withCache } from "./support.ts"
@@ -968,7 +968,7 @@ describe("corte check", () => {
           timeline: () =>
             Effect.gen(function* () {
               yield* Film.shot(Long, Effect.sleep("1 second"))
-              yield* Film.shot(Empty, Effect.sleep("1 second"), { enter: { kind: "fade", over: "0.4 seconds" } })
+              yield* Film.shot(Empty, Effect.sleep("1 second"), { transition: Transition.fade("0.4 seconds") })
             }),
         }),
       )
