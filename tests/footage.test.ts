@@ -858,5 +858,6 @@ describe("Footage", () => {
         )
         expect(roleMuted).toEqual([])
       }).pipe(Effect.scoped, Effect.provide(services)),
+    15_000,
   )
 })

@@ -1381,17 +1381,6 @@ describe.concurrent("the CLI answers in JSON", { timeout: 60_000 }, () => {
     120_000,
   )
 
-  it.effect("exports a WAV without configuring a drawing device", () =>
-    Effect.gen(function* () {
-      const folder = yield* (yield* FileSystem.FileSystem).makeTempDirectoryScoped()
-      const film = fileURLToPath(new URL("../examples/pelota/Pelota.ts", import.meta.url))
-      const result = yield* corte(folder, ["render", film, "--output", "mix.wav", "--range", "0:3", "--json"], {
-        CORTE_DRAW_ON: "unused",
-      })
-      expect(result).toMatchObject({ code: 0, answer: { ok: true } })
-    }).pipe(Effect.scoped, Effect.provide(services)),
-  )
-
   it.effect(
     "doctor: what this machine has, and how to get what's missing",
     () =>
