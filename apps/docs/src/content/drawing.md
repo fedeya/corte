@@ -225,7 +225,7 @@ export const Retro = Video.view({
 | Filter | Does |
 |---|---|
 | `Scene.Filter.Dither({ palette, pattern, bias })` | Draws with only the palette's colors, mixing the two closest in an ordered pattern (`bayer2`, `bayer4`, `bayer8`, or `none`). `bias` pushes every pixel toward the first or the last color |
-| `Scene.Filter.Grain({ amount, seed })` | Noise from 0 to 1. Pass the frame as `seed` for grain that moves |
+| `Scene.Filter.Grain({ amount, size, seed })` | Film grain from 0 to 1, `size` pixels across (2 by default, classic 35 mm at 1080p; `1` for fine static, `3` for 16 mm). Keep `seed` fixed for paper texture, or step it every 2–3 frames (or use `Look.grain`) for live grain without bloating MP4 files |
 | `Scene.Filter.Posterize({ levels })` | Keeps `levels` even steps of each of red, green and blue: banded poster colors |
 | `Scene.Filter.GradientMap({ colors })` | Colors each pixel by how light it is, along `colors`, darkest first: a duotone, sepia, a thermal camera |
 | `Scene.Filter.Displace({ amount, size, detail, seed, offset })` | Moves each pixel by a smooth noise, up to `amount` of the layer's units, so edges waver. The noise's waves are `size` units across, with `detail` finer layers from 1 to 6. An animated `offset` makes the waves flow, as heat rises; a new `seed` a few times a second makes a line boil |
@@ -233,7 +233,7 @@ export const Retro = Video.view({
 
 Filters run in order, each on what the one before drew. A filter of your own is a `Pixels.filter`, in the same list: see [Pixels and 3D](/docs/pixels-and-3d).
 
-`Look` has filters put together into a look, as `Futz` has a sound's: `Look.chalk()`, `Look.boil(h.reads.time)`, `Look.sepia()` and `Look.thermal()`. Each is a list of the filters above, so it goes in `filters` as it is, or beside other looks and filters, `filters: [Look.chalk(), Look.sepia()]`, and any can be copied out and changed:
+`Look` has filters put together into a look, as `Futz` has a sound's: `Look.grain(h.reads.time)`, `Look.chalk()`, `Look.boil(h.reads.time)`, `Look.sepia()` and `Look.thermal()`. Each is a list of the filters above, so it goes in `filters` as it is, or beside other looks and filters, `filters: [Look.chalk(), Look.sepia()]`, and any can be copied out and changed:
 
 ```ts
 import { Look, Video } from "corte-video"
@@ -255,6 +255,8 @@ export const Board = Video.view({
 ```
 
 The pixel grid belongs to the layer, so it moves with the layer and holds still while things move inside it. `resolution` can animate: from 1/40 to 1, the picture comes into focus out of a mosaic.
+
+> **Grain and MP4 file size.** H.264 compresses by matching blocks across frames, which fine noise breaks: at 1080p 30 fps (`amount: 0.08`), 1 px grain changing every frame runs around 120 Mbps (~100 MB for 7 s). Raising `size` to 2–3 px and changing the seed every 2–3 frames (`Look.grain(h.reads.time)` defaults to `size: 2, perSecond: 12`) drops that to ~38–60 Mbps (half to a third the file size) while still reading as live film; a fixed `seed` (`Scene.Filter.Grain({ amount: 0.06, size: 2 })`, no `Video.Time` needed) drops under 2 Mbps and reads as paper texture.
 
 ## Images
 

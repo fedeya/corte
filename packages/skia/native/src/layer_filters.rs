@@ -1,23 +1,24 @@
-//! Built-in filters on a layer's straight RGBA pixels, in the layer's own coordinate grid.
+//! Native implementations of corte's six built-in layer filters (`Dither`, `Grain`, `Posterize`,
+//! `GradientMap`, `Displace`, `Holes`), running directly on the libuv worker threads inside
+//! `corte-skia` so layers with built-in filters never round-trip 8 MiB RGBA buffers through JS or
+//! spawn Bun worker threads.
 
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex, OnceLock};
 
 /// A decoded, validated built-in layer filter ready to run on straight RGBA pixels.
 #[derive(serde::Deserialize)]
-#[serde(tag = "_tag")]
+#[serde(tag = "kind", rename_all_fields = "camelCase")]
 pub enum LayerFilter {
     Dither {
-        #[serde(deserialize_with = "colors")]
+        #[serde(rename = "colors", deserialize_with = "colors")]
         palette: Vec<[u8; 3]>,
-        #[serde(default)]
         pattern: DitherPattern,
-        #[serde(default)]
         bias: f64,
     },
     Grain {
         amount: f64,
-        #[serde(default)]
+        size: f64,
         seed: f64,
     },
     Posterize {
@@ -30,59 +31,34 @@ pub enum LayerFilter {
     Displace {
         amount: f64,
         size: f64,
-        #[serde(default = "default_detail")]
         detail: f64,
-        #[serde(default)]
         seed: f64,
-        #[serde(default)]
-        offset: Offset,
+        offset_x: f64,
+        offset_y: f64,
     },
     Holes {
         amount: f64,
-        #[serde(default = "default_softness")]
         softness: f64,
         size: f64,
-        #[serde(default = "default_detail")]
         detail: f64,
-        #[serde(default)]
         seed: f64,
-        #[serde(default)]
-        offset: Offset,
+        offset_x: f64,
+        offset_y: f64,
     },
 }
 
-#[derive(Clone, Copy, Default, serde::Deserialize)]
+fn colors<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Vec<[u8; 3]>, D::Error> {
+    let packed = <Vec<u32> as serde::Deserialize>::deserialize(d)?;
+    Ok(packed.into_iter().map(|rgb| [(rgb >> 16) as u8, (rgb >> 8) as u8, rgb as u8]).collect())
+}
+
+#[derive(Clone, Copy, serde::Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum DitherPattern {
     None,
     Bayer2,
-    #[default]
     Bayer4,
     Bayer8,
-}
-
-#[derive(Default, serde::Deserialize)]
-pub struct Offset {
-    x: f64,
-    y: f64,
-}
-fn default_detail() -> f64 {
-    2.
-}
-fn default_softness() -> f64 {
-    0.2
-}
-fn colors<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Vec<[u8; 3]>, D::Error> {
-    let values = <Vec<String> as serde::Deserialize>::deserialize(d)?;
-    values
-        .into_iter()
-        .map(|s| {
-            let c = s
-                .parse::<svgtypes::Color>()
-                .map_err(serde::de::Error::custom)?;
-            Ok([c.red, c.green, c.blue])
-        })
-        .collect()
 }
 
 /// Where a layer's box sits in the cropped pixel buffer, and how many pixels one layer unit spans.
@@ -103,7 +79,7 @@ fn wrap(value: i32, size: i32) -> usize {
     value.rem_euclid(size) as usize
 }
 
-// Hash (exact MurmurHash3 match to packages/core/src/internal/hash.ts)
+// ─── Hash (exact MurmurHash3 match to packages/core/src/internal/hash.ts) ─────────────────────────
 
 #[inline]
 fn mixed(state: u32, word: u32) -> u32 {
@@ -146,7 +122,7 @@ fn hash(seed: f64, numbers: &[f64]) -> u32 {
     h
 }
 
-// Perlin gradient noise
+// ─── Perlin gradient noise (exact match to packages/core/src/internal/noise.ts) ──────────────────
 
 const FINEST: usize = 6;
 const PERIOD: usize = 4096;
@@ -295,7 +271,7 @@ fn noise_below(octaves: usize, share: f64) -> f64 {
     (spread.sorted[index] / spread.peak).clamp(-1.0, 1.0)
 }
 
-// Dither
+// ─── Dither ──────────────────────────────────────────────────────────────────────────────────────
 
 fn bayer(size: usize) -> Vec<f64> {
     let mut matrix = vec![vec![0usize]];
@@ -386,21 +362,252 @@ fn apply_dither(
     }
 }
 
-// Match the film's seeded random function at integer grid coordinates.
-fn apply_grain(rgba: &mut [u8], width: usize, placement: Placement, amount: f64, seed: f64) {
-    let col = js_round(-placement.box_left);
-    let row = js_round(-placement.box_top);
-    for (i, p) in rgba.chunks_exact_mut(4).enumerate() {
-        if p[3] == 0 {
-            continue;
+// ─── Grain (dual co-prime 256×256 + 257×257 fixed-point tiles) ───────────────────────────────────
+
+const GRAIN_SIDE_A: usize = 256;
+const GRAIN_MASK_A: i32 = (GRAIN_SIDE_A - 1) as i32;
+const GRAIN_SIDE_B: usize = 257;
+const GRAIN_FIXED: f64 = 16_384.0;
+const GRAIN_TILE_CAP: f64 = 0.95;
+const GRAIN_MAX_DIRECT_SIZE: f64 = 16.0;
+const GRAIN_CACHE_LIMIT: usize = 16;
+
+struct GrainPair {
+    a: Vec<i16>,
+    b: Vec<i16>,
+}
+
+struct GrainBase {
+    floats_a: Vec<f32>,
+    floats_b: Vec<f32>,
+    fixed: Arc<GrainPair>,
+}
+
+fn fill_raw_tile(side: usize, seed: f64) -> (Vec<f32>, Vec<i16>) {
+    let mut floats = vec![0.0_f32; side * side];
+    let mut fixed = vec![0_i16; side * side];
+    let half_scale = std::f64::consts::FRAC_1_SQRT_2;
+    for y in 0..side {
+        let row = y * side;
+        for x in 0..side {
+            let value =
+                ((f64::from(hash(seed, &[x as f64, y as f64])) / 4_294_967_295.0) * 2.0 - 1.0)
+                    * half_scale;
+            floats[row + x] = value as f32;
+            fixed[row + x] = js_round(value * GRAIN_FIXED) as i16;
         }
-        let h = hash(seed, &[col + (i % width) as f64, row + (i / width) as f64]);
-        let delta = (f64::from(h) / f64::from(u32::MAX) - 0.5) * amount * 510.;
-        for c in &mut p[..3] {
-            *c = js_round(f64::from(*c) + delta) as u8;
+    }
+    (floats, fixed)
+}
+
+fn grain_base() -> &'static GrainBase {
+    static BASE: OnceLock<GrainBase> = OnceLock::new();
+    BASE.get_or_init(|| {
+        let (floats_a, fixed_a) = fill_raw_tile(GRAIN_SIDE_A, 0x9e37_79b9_u32 as f64);
+        let (floats_b, fixed_b) = fill_raw_tile(GRAIN_SIDE_B, 0x85eb_ca6b_u32 as f64);
+        GrainBase {
+            floats_a,
+            floats_b,
+            fixed: Arc::new(GrainPair {
+                a: fixed_a,
+                b: fixed_b,
+            }),
+        }
+    })
+}
+
+fn blur_tile(source: &[f32], side: usize, kernel: &[f32], radius: isize) -> Vec<i16> {
+    let side_i = side as isize;
+    let mut horizontal = vec![0.0_f32; side * side];
+    for y in 0..side {
+        let row = y * side;
+        for x in 0..side {
+            let mut sum = 0.0_f32;
+            for delta in -radius..=radius {
+                let mut sx = x as isize + delta;
+                if sx < 0 {
+                    sx += side_i;
+                } else if sx >= side_i {
+                    sx -= side_i;
+                }
+                sum += source[row + sx as usize] * kernel[(delta + radius) as usize];
+            }
+            horizontal[row + x] = sum;
+        }
+    }
+    let mut blurred = vec![0.0_f32; side * side];
+    let mut squares = 0.0_f64;
+    for y in 0..side {
+        let row = y * side;
+        for x in 0..side {
+            let mut sum = 0.0_f32;
+            for delta in -radius..=radius {
+                let mut sy = y as isize + delta;
+                if sy < 0 {
+                    sy += side_i;
+                } else if sy >= side_i {
+                    sy -= side_i;
+                }
+                sum += horizontal[sy as usize * side + x] * kernel[(delta + radius) as usize];
+            }
+            blurred[row + x] = sum;
+            squares += f64::from(sum) * f64::from(sum);
+        }
+    }
+    let rms = (squares / blurred.len() as f64).sqrt();
+    let target_rms = (1.0 / 3.0_f64.sqrt()) * std::f64::consts::FRAC_1_SQRT_2;
+    let gain = if rms > 0.0 { target_rms / rms } else { 1.0 };
+    blurred
+        .into_iter()
+        .map(|v| {
+            let scaled = (f64::from(v) * gain).clamp(-GRAIN_TILE_CAP, GRAIN_TILE_CAP);
+            js_round(scaled * GRAIN_FIXED) as i16
+        })
+        .collect()
+}
+
+type GrainCache = Vec<(u32, Arc<GrainPair>)>;
+
+fn grain_tile_for(size: f64) -> Arc<GrainPair> {
+    static CACHE: OnceLock<Mutex<GrainCache>> = OnceLock::new();
+    let base = grain_base();
+    let clamped = size.clamp(1.0, GRAIN_MAX_DIRECT_SIZE);
+    let key_q = js_round(clamped * 4.0) as u32;
+    if key_q <= 4 {
+        return Arc::clone(&base.fixed);
+    }
+    let cache = CACHE.get_or_init(|| Mutex::new(Vec::new()));
+    if let Ok(mut guard) = cache.lock()
+        && let Some(pos) = guard.iter().position(|(k, _)| *k == key_q)
+    {
+        let entry = guard.remove(pos);
+        let arc = Arc::clone(&entry.1);
+        guard.push(entry);
+        return arc;
+    }
+    let key = f64::from(key_q) / 4.0;
+    let sigma = 0.42 * (key * key - 1.0).sqrt();
+    let radius = (sigma * 2.5).ceil().max(1.0) as isize;
+    let mut kernel = vec![0.0_f32; (radius * 2 + 1) as usize];
+    let mut total = 0.0_f64;
+    for delta in -radius..=radius {
+        let w = (-((delta * delta) as f64) / (2.0 * sigma * sigma)).exp();
+        kernel[(delta + radius) as usize] = w as f32;
+        total += w;
+    }
+    for w in &mut kernel {
+        *w = (f64::from(*w) / total) as f32;
+    }
+    let pair = Arc::new(GrainPair {
+        a: blur_tile(&base.floats_a, GRAIN_SIDE_A, &kernel, radius),
+        b: blur_tile(&base.floats_b, GRAIN_SIDE_B, &kernel, radius),
+    });
+    if let Ok(mut guard) = cache.lock() {
+        if let Some(pos) = guard.iter().position(|(k, _)| *k == key_q) {
+            guard.remove(pos);
+        }
+        guard.push((key_q, Arc::clone(&pair)));
+        if guard.len() > GRAIN_CACHE_LIMIT {
+            guard.remove(0);
+        }
+    }
+    pair
+}
+
+fn apply_grain(
+    rgba: &mut [u8],
+    width: usize,
+    height: usize,
+    placement: Placement,
+    amount: f64,
+    size: f64,
+    seed: f64,
+) {
+    if amount <= 0.0 {
+        return;
+    }
+    let column = js_round(-placement.box_left) as i32;
+    let row = js_round(-placement.box_top) as i32;
+    let pair = grain_tile_for(size);
+    let a = &pair.a;
+    let b = &pair.b;
+    let scale = js_round(amount * 255.0 * 256.0) as i32;
+    let ox_a = (hash(seed, &[1.0, 0.0]) as i32) & GRAIN_MASK_A;
+    let oy_a = (hash(seed, &[0.0, 1.0]) as i32) & GRAIN_MASK_A;
+    let ox_b = (hash(seed, &[2.0, 3.0]) % (GRAIN_SIDE_B as u32)) as i32;
+    let oy_b = (hash(seed, &[3.0, 2.0]) % (GRAIN_SIDE_B as u32)) as i32;
+
+    if size <= GRAIN_MAX_DIRECT_SIZE {
+        let start_x_a = column + ox_a;
+        let start_x_b = wrap(column + ox_b, GRAIN_SIDE_B as i32);
+        let mut y_b = wrap(row + oy_b, GRAIN_SIDE_B as i32);
+        for (y, row_bytes) in rgba.chunks_exact_mut(width * 4).enumerate() {
+            let row_a_off = (((row + y as i32 + oy_a) & GRAIN_MASK_A) as usize) * GRAIN_SIDE_A;
+            let row_a = &a[row_a_off..row_a_off + GRAIN_SIDE_A];
+            let row_b_off = y_b * GRAIN_SIDE_B;
+            let row_b = &b[row_b_off..row_b_off + GRAIN_SIDE_B];
+            y_b += 1;
+            if y_b == GRAIN_SIDE_B {
+                y_b = 0;
+            }
+            let mut x_b = start_x_b;
+            for (x, pixel) in row_bytes.as_chunks_mut::<4>().0.iter_mut().enumerate() {
+                let sample_b = i32::from(row_b[x_b]);
+                x_b += 1;
+                if x_b == GRAIN_SIDE_B {
+                    x_b = 0;
+                }
+                if pixel[3] != 0 {
+                    let sample_a = i32::from(row_a[((start_x_a + x as i32) & GRAIN_MASK_A) as usize]);
+                    let delta = ((sample_a + sample_b) * scale + 0x20_0000) >> 22;
+                    pixel[0] = (i32::from(pixel[0]) + delta).clamp(0, 255) as u8;
+                    pixel[1] = (i32::from(pixel[1]) + delta).clamp(0, 255) as u8;
+                    pixel[2] = (i32::from(pixel[2]) + delta).clamp(0, 255) as u8;
+                }
+            }
+        }
+        return;
+    }
+
+    let step = GRAIN_MAX_DIRECT_SIZE / size;
+    let mut at = 0usize;
+    for y in 0..height {
+        let sy = f64::from(row + y as i32) * step;
+        let y0 = sy.floor() as i32;
+        let fy = sy - f64::from(y0);
+        let w0y = 1.0 - fy;
+        let row_a0 = (((y0 + oy_a) & GRAIN_MASK_A) as usize) * GRAIN_SIDE_A;
+        let row_a1 = (((y0 + 1 + oy_a) & GRAIN_MASK_A) as usize) * GRAIN_SIDE_A;
+        let y_b0 = wrap(y0 + oy_b, GRAIN_SIDE_B as i32);
+        let y_b1 = if y_b0 + 1 == GRAIN_SIDE_B { 0 } else { y_b0 + 1 };
+        let row_b0 = y_b0 * GRAIN_SIDE_B;
+        let row_b1 = y_b1 * GRAIN_SIDE_B;
+        for x in 0..width {
+            if rgba[at + 3] != 0 {
+                let sx = f64::from(column + x as i32) * step;
+                let x0 = sx.floor() as i32;
+                let fx = sx - f64::from(x0);
+                let w0x = 1.0 - fx;
+                let x_a0 = ((x0 + ox_a) & GRAIN_MASK_A) as usize;
+                let x_a1 = ((x0 + 1 + ox_a) & GRAIN_MASK_A) as usize;
+                let x_b0 = wrap(x0 + ox_b, GRAIN_SIDE_B as i32);
+                let x_b1 = if x_b0 + 1 == GRAIN_SIDE_B { 0 } else { x_b0 + 1 };
+                let top_a = f64::from(a[row_a0 + x_a0]) * w0x + f64::from(a[row_a0 + x_a1]) * fx;
+                let bot_a = f64::from(a[row_a1 + x_a0]) * w0x + f64::from(a[row_a1 + x_a1]) * fx;
+                let top_b = f64::from(b[row_b0 + x_b0]) * w0x + f64::from(b[row_b0 + x_b1]) * fx;
+                let bot_b = f64::from(b[row_b1 + x_b0]) * w0x + f64::from(b[row_b1 + x_b1]) * fx;
+                let sum = js_round(top_a * w0y + bot_a * fy + top_b * w0y + bot_b * fy) as i32;
+                let delta = (sum * scale + 0x20_0000) >> 22;
+                rgba[at] = (i32::from(rgba[at]) + delta).clamp(0, 255) as u8;
+                rgba[at + 1] = (i32::from(rgba[at + 1]) + delta).clamp(0, 255) as u8;
+                rgba[at + 2] = (i32::from(rgba[at + 2]) + delta).clamp(0, 255) as u8;
+            }
+            at += 4;
         }
     }
 }
+
+// ─── Posterize & GradientMap ─────────────────────────────────────────────────────────────────────
 
 fn apply_posterize(rgba: &mut [u8], levels: u32) {
     let steps = f64::from(levels.clamp(2, 256) - 1);
@@ -439,7 +646,7 @@ fn apply_gradient_map(rgba: &mut [u8], colors: &[[u8; 3]]) {
     }
 }
 
-// Displace & Holes
+// ─── Displace & Holes ────────────────────────────────────────────────────────────────────────────
 
 const TILE: usize = 16;
 
@@ -526,8 +733,7 @@ fn apply_displace(
                 let row_px = y * width * 4;
                 for x in (tx * TILE)..x_end {
                     let u = x as f64 * step - left;
-                    let nx =
-                        (summed_at(&table, octaves, inv_total, u, v) * inv_peak).clamp(-1.0, 1.0);
+                    let nx = (summed_at(&table, octaves, inv_total, u, v) * inv_peak).clamp(-1.0, 1.0);
                     let ny = (summed_at(&table, octaves, inv_total, u + 57.1, v + 23.9) * inv_peak)
                         .clamp(-1.0, 1.0);
                     let sx = x as f64 - nx * reach;
@@ -601,10 +807,7 @@ fn apply_holes(
     let half = softness * amount.min(1.0 - amount);
     let mut edge = [0.0_f64; EDGE_STEPS + 1];
     for (index, slot) in edge.iter_mut().enumerate() {
-        *slot = noise_below(
-            octaves,
-            amount - half + (2.0 * half * index as f64) / EDGE_STEPS as f64,
-        );
+        *slot = noise_below(octaves, amount - half + (2.0 * half * index as f64) / EDGE_STEPS as f64);
     }
     let cleared = edge[0];
     let kept = edge[EDGE_STEPS];
@@ -624,8 +827,7 @@ fn apply_holes(
             if alpha == 0 {
                 continue;
             }
-            let value = (summed_at(&table, octaves, inv_total, x as f64 * step - left, v)
-                * inv_peak)
+            let value = (summed_at(&table, octaves, inv_total, x as f64 * step - left, v) * inv_peak)
                 .clamp(-1.0, 1.0);
             let share = if value >= kept {
                 if value > cleared { 1.0 } else { 0.0 }
@@ -673,8 +875,8 @@ pub fn apply(
                 pattern,
                 bias,
             } => apply_dither(rgba, w, h, placement, palette, *pattern, *bias),
-            LayerFilter::Grain { amount, seed } => {
-                apply_grain(rgba, w, placement, *amount, *seed);
+            LayerFilter::Grain { amount, size, seed } => {
+                apply_grain(rgba, w, h, placement, *amount, *size, *seed);
             }
             LayerFilter::Posterize { levels } => apply_posterize(rgba, *levels),
             LayerFilter::GradientMap { colors } => apply_gradient_map(rgba, colors),
@@ -683,9 +885,10 @@ pub fn apply(
                 size,
                 detail,
                 seed,
-                offset,
+                offset_x,
+                offset_y,
             } => apply_displace(
-                rgba, w, h, placement, *amount, *size, *detail, *seed, offset.x, offset.y,
+                rgba, w, h, placement, *amount, *size, *detail, *seed, *offset_x, *offset_y,
             ),
             LayerFilter::Holes {
                 amount,
@@ -693,10 +896,11 @@ pub fn apply(
                 size,
                 detail,
                 seed,
-                offset,
+                offset_x,
+                offset_y,
             } => apply_holes(
-                rgba, w, h, placement, *amount, *softness, *size, *detail, *seed, offset.x,
-                offset.y,
+                rgba, w, h, placement, *amount, *softness, *size, *detail, *seed, *offset_x,
+                *offset_y,
             ),
         }
     }

@@ -39,6 +39,11 @@ pub enum Node {
         path: Option<crate::lettering::Curve>,
     },
     Image(PlacedImage),
+    LayerInput {
+        width: i32,
+        height: i32,
+        root: Box<Node>,
+    },
     Layer {
         image: PlacedImage,
         columns: i32,
@@ -750,11 +755,7 @@ fn draw_layer(
         canvas.restore_to_count(saved);
         return Ok(());
     }
-    let mut recorder = PictureRecorder::new();
-    root.draw(recorder.begin_recording(full, true), frame)?;
-    let picture = recorder
-        .finish_recording_as_picture(None)
-        .context("could not record layer")?;
+    let picture = root.record_layer(full, frame)?;
     let reach = filters
         .iter()
         .map(|f| match f {
@@ -833,8 +834,26 @@ fn draw_layer(
 }
 
 impl Node {
+    // Record both native and JS-bound layer inputs the same way. Skia can fold opacity into a
+    // recorded shape; even one rounding difference can flip a pixel across a dither threshold.
+    fn record_layer(&self, bounds: Rect, frame: &Drawing) -> Result<sk::Picture> {
+        let mut recorder = PictureRecorder::new();
+        self.draw(recorder.begin_recording(bounds, true), frame)?;
+        recorder
+            .finish_recording_as_picture(None)
+            .context("could not record layer")
+    }
+
     pub(crate) fn draw(&self, canvas: &Canvas, frame: &Drawing) -> Result<()> {
         match self {
+            Self::LayerInput {
+                width,
+                height,
+                root,
+            } => {
+                let bounds = Rect::from_wh(*width as f32, *height as f32);
+                canvas.draw_picture(root.record_layer(bounds, frame)?, None, None);
+            }
             Self::Group {
                 translate,
                 transform,

@@ -216,7 +216,7 @@ const prepare = (binding: Binding, assets: Assets.Loaded) =>
       layers: Svg.Layers,
       registered: ReadonlyArray<Bitmap>,
       nativeLayers: ReadonlyMap<string, Svg.NativeLayer>,
-      png = false,
+      output: "layer" | "rgba" | "png",
       background?: number,
     ) =>
       Effect.gen(function* () {
@@ -309,12 +309,12 @@ const prepare = (binding: Binding, assets: Assets.Loaded) =>
           try: (): Promise<typeof Rendered.Type> =>
             Promise.resolve(
               Reflect.apply(methods.drawScene, native, [
-                root,
+                output === "layer" ? { _tag: "LayerInput", width: scene.width, height: scene.height, root } : root,
                 scene.width,
                 scene.height,
                 pixels,
                 encoded,
-                png,
+                output === "png",
                 background,
               ]),
             ),
@@ -350,7 +350,7 @@ const prepare = (binding: Binding, assets: Assets.Loaded) =>
           fonts: assets.fonts,
           sources: assets.sources,
           filters: assets.filters,
-          draw: (frame, layers) => drawWith(frame, layers, registered, nativeLayers),
+          draw: (frame, layers) => drawWith(frame, layers, registered, nativeLayers, "layer"),
           ...(vectorExport
             ? {}
             : {
@@ -373,7 +373,7 @@ const prepare = (binding: Binding, assets: Assets.Loaded) =>
       })
     const draw = (frame: Scene.Frame, png: boolean, background?: number) =>
       Effect.flatMap(resolved(frame), ({ scene, layers, registered, nativeLayers }) =>
-        drawWith(scene, layers, registered, nativeLayers, png, background),
+        drawWith(scene, layers, registered, nativeLayers, png ? "png" : "rgba", background),
       )
     const canvas: Canvas = {
       rgba: (frame, options) =>

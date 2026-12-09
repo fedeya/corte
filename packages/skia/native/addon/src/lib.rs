@@ -1,10 +1,14 @@
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
+use std::rc::Rc;
 use std::sync::Arc;
 
-use napi::bindgen_prelude::{AsyncTask, Buffer, Error, Result, Uint8Array, Unknown};
-use napi::{Env, Task};
+use napi::bindgen_prelude::{
+    AsyncTask, Buffer, BufferSlice, Error, Result, ToNapiValue, TypeName, Uint8Array, Unknown,
+};
+use napi::{Env, JsValue, Task, ValueType, sys};
 use napi_derive::napi;
+use video_skia::layer_filters::{LayerFilter, Placement};
 use video_skia::{Assets, Color, Drawing, Picture, Rasterizer, scene};
 
 fn failure(error: anyhow::Error) -> Error {
@@ -55,9 +59,67 @@ pub struct Render {
     output: Output,
 }
 
-#[napi(object)]
+/// A `Vec<u8>` handed to JS as an external `Buffer` whose bytes are reported via
+/// `napi_adjust_external_memory` on creation and subtracted on finalization, so Bun/JSC collects
+/// dead 8 MiB frame buffers promptly instead of letting hundreds of them pile up in RSS.
+pub struct TrackedBuffer(Vec<u8>);
+
+impl TypeName for TrackedBuffer {
+    fn type_name() -> &'static str {
+        Buffer::type_name()
+    }
+
+    fn value_type() -> ValueType {
+        Buffer::value_type()
+    }
+}
+
+impl ToNapiValue for TrackedBuffer {
+    unsafe fn to_napi_value(raw_env: sys::napi_env, mut val: Self) -> Result<sys::napi_value> {
+        let len = val.0.len();
+        if len == 0 {
+            return unsafe { ToNapiValue::to_napi_value(raw_env, Buffer::from(val.0)) };
+        }
+        let env = Env::from_raw(raw_env);
+        let bytes = len as i64;
+        let _ = env.adjust_external_memory(bytes);
+        let ptr = val.0.as_mut_ptr();
+        let cap = val.0.capacity();
+        let finalized = Rc::new(Cell::new(false));
+        let mark = Rc::clone(&finalized);
+        let slice = unsafe {
+            BufferSlice::from_external(
+                &env,
+                ptr,
+                len,
+                (ptr, len, cap, bytes, mark),
+                |env, (ptr, len, cap, bytes, mark)| {
+                    mark.set(true);
+                    drop(Vec::from_raw_parts(ptr, len, cap));
+                    let _ = env.adjust_external_memory(-bytes);
+                },
+            )
+        };
+        match slice {
+            Ok(slice) => {
+                std::mem::forget(val.0);
+                Ok(slice.raw())
+            }
+            Err(error) => {
+                if finalized.get() {
+                    std::mem::forget(val.0);
+                } else {
+                    let _ = env.adjust_external_memory(-bytes);
+                }
+                Err(error)
+            }
+        }
+    }
+}
+
+#[napi(object, object_from_js = false)]
 pub struct Rendered {
-    pub bytes: Buffer,
+    pub bytes: TrackedBuffer,
     pub layer_pixels: Vec<f64>,
 }
 
@@ -125,7 +187,7 @@ impl Task for Render {
 
     fn resolve(&mut self, _env: Env, (bytes, layer_pixels): Self::Output) -> Result<Rendered> {
         Ok(Rendered {
-            bytes: bytes.into(),
+            bytes: TrackedBuffer(bytes),
             layer_pixels,
         })
     }
@@ -220,12 +282,12 @@ pub struct EncodePicture {
 }
 impl Task for EncodePicture {
     type Output = Vec<u8>;
-    type JsValue = Buffer;
+    type JsValue = TrackedBuffer;
     fn compute(&mut self) -> Result<Vec<u8>> {
         video_skia::encode_picture(&self.rgba, self.width, self.height, self.alpha).map_err(failure)
     }
-    fn resolve(&mut self, _: Env, output: Vec<u8>) -> Result<Buffer> {
-        Ok(output.into())
+    fn resolve(&mut self, _: Env, output: Vec<u8>) -> Result<TrackedBuffer> {
+        Ok(TrackedBuffer(output))
     }
 }
 #[napi]
@@ -243,57 +305,6 @@ pub fn encode_picture(
     })
 }
 
-// A custom JS filter can request the pixels after one of the built-ins.
-pub struct FilterPixels {
-    pixels: Uint8Array,
-    width: u32,
-    height: u32,
-    placement: scene::LayerGrid,
-    filters: Vec<video_skia::layer_filters::LayerFilter>,
-}
-impl Task for FilterPixels {
-    type Output = Vec<u8>;
-    type JsValue = Buffer;
-    fn compute(&mut self) -> Result<Vec<u8>> {
-        let mut bytes = self.pixels.to_vec();
-        if (self.width as usize)
-            .checked_mul(self.height as usize)
-            .and_then(|n| n.checked_mul(4))
-            != Some(bytes.len())
-        {
-            return Err(Error::from_reason("invalid filter dimensions"));
-        }
-        video_skia::layer_filters::apply(
-            &mut bytes,
-            self.width,
-            self.height,
-            self.placement.placement(0, 0),
-            &self.filters,
-        );
-        Ok(bytes)
-    }
-    fn resolve(&mut self, _: Env, output: Self::Output) -> Result<Buffer> {
-        Ok(output.into())
-    }
-}
-#[napi]
-pub fn filter_pixels(
-    env: Env,
-    pixels: Uint8Array,
-    width: u32,
-    height: u32,
-    placement: Unknown,
-    filters: Unknown,
-) -> Result<AsyncTask<FilterPixels>> {
-    Ok(AsyncTask::new(FilterPixels {
-        pixels,
-        width,
-        height,
-        placement: env.from_js_value(placement)?,
-        filters: env.from_js_value(filters)?,
-    }))
-}
-
 // A frame of straight RGBA as planar YUV 4:2:0 for the encoder: BT.709's matrix in the limited
 // range, each chroma sample the mean of its 2×2 block, alpha ignored. The Y plane, then U, then V,
 // in one buffer, as FFmpeg's yuv420p reads them. It runs on the libuv pool, so frames convert in
@@ -306,7 +317,7 @@ pub struct ToYuv420 {
 
 impl Task for ToYuv420 {
     type Output = Vec<u8>;
-    type JsValue = Buffer;
+    type JsValue = TrackedBuffer;
 
     fn compute(&mut self) -> Result<Vec<u8>> {
         use yuvutils_rs::{
@@ -350,8 +361,8 @@ impl Task for ToYuv420 {
         Ok(planes)
     }
 
-    fn resolve(&mut self, _env: Env, output: Vec<u8>) -> Result<Buffer> {
-        Ok(output.into())
+    fn resolve(&mut self, _env: Env, output: Vec<u8>) -> Result<TrackedBuffer> {
+        Ok(TrackedBuffer(output))
     }
 }
 
@@ -384,4 +395,37 @@ pub fn rgba_to_yuv420(rgba: Uint8Array, width: u32, height: u32) -> AsyncTask<To
         width,
         height,
     })
+}
+
+/// Runs built-in layer filters in place on `rgba` (`width × height` straight RGBA). Used when a
+/// layer mixes built-in filters with a custom JS `Pixels.filter` so there is one filter
+/// implementation in Rust and no duplicated TS math.
+#[napi]
+pub fn apply_layer_filters(
+    env: Env,
+    mut rgba: Uint8Array,
+    width: u32,
+    height: u32,
+    box_left: f64,
+    box_top: f64,
+    scale: f64,
+    filters: Unknown,
+) -> Result<()> {
+    let expected = (width as usize) * (height as usize) * 4;
+    if rgba.len() != expected {
+        return Err(Error::from_reason(format!(
+            "a {width}×{height} layer needs {expected} bytes of RGBA, not {}",
+            rgba.len()
+        )));
+    }
+    let decoded: Vec<LayerFilter> = env.from_js_value(filters)?;
+    let placement = Placement {
+        box_left,
+        box_top,
+        scale,
+    };
+    // SAFETY: synchronous N-API call on the JS thread; nothing else aliases `rgba` while this runs.
+    let pixels = unsafe { rgba.as_mut() };
+    video_skia::layer_filters::apply(pixels, width, height, placement, &decoded);
+    Ok(())
 }

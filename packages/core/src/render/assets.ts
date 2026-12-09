@@ -1504,13 +1504,10 @@ const loadAll = Effect.fn("Assets.load")(function* <R, E>(
   // Each source and filter gets ready once: a 3D source reads its models here. The same value
   // declared twice is one; another under its name takes it, and corte's own filters take theirs.
   const sources = new Map<string, Pixels.Drawer>()
-  const filters = yield* Filters.drawers
+  const filters = new Map<string, Pixels.FilterDrawer>()
   const declared = new Map<string, Pixels.Source<never, R, E> | Pixels.Filter<never, R, E>>()
   const kindOf = (made: Pixels.Any) => (Pixels.isFilter(made) ? "filter" : "source")
-  for (const made of options.sources ?? []) {
-    if (Filters.isBuiltIn(made.name)) {
-      return yield* fail(new AssetNameTakenError({ key: made.name, first: "filter", second: kindOf(made) }))
-    }
+  for (const made of [...Filters.builtIn, ...(options.sources ?? [])]) {
     const first = declared.get(made.name)
     if (first === made) continue
     if (first !== undefined) {
