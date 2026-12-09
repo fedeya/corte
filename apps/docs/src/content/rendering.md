@@ -44,7 +44,7 @@ It also warns of what a group places past its box or holds past its room, of tex
 
 `render` draws one frame per core at a time; `--concurrency` changes that. The output is the same either way.
 
-Each render says where its time went. At a terminal, its card has a row for each shot, with how fast its frames came, a bar of what one cost to build (magenta) and to rasterize (cyan) and how many cores it kept busy, then the slowest frames, the CPU and the memory. Under `--json`, `scenes` gives each shot's `frames`, `fps`, `sceneMsPerFrame` and `rasterMsPerFrame`, `coresBusy` and `rssMiB`, and `slowestFrames` the costliest frames, each with its `frame` and `scene`, for `corte frame --at` to look at; `cpuSeconds`, `coresBusy` of `cores` and `peakRssMiB` describe the whole render:
+Each render says where its time went. At a terminal, its card has a row for each shot, with how fast its frames came, a bar of what one cost to build (magenta) and to rasterize (cyan) and how many cores it kept busy, then the slowest frames, the CPU and the memory. Under `--json`, `scenes` gives each shot's `frames`, `fps`, `sceneMsPerFrame` and `rasterMsPerFrame`, `coresBusy` and `rssMiB`, and `slowestFrames` the costliest frames, each with its `frame` and `scene`, for `corte frame --at` to look at. `cpuSeconds`, `coresBusy` of `cores` and `peakRssMiB` describe the whole render. `drawnOn` identifies the Skia device by `kind`, with `name`, `api` and a `software` flag for a GPU or `reason` and `detail` for the CPU.
 
 ```json
 {
@@ -112,7 +112,11 @@ Use MOV or WebM for overlays and lower thirds you'll place in an editor. MP4, MO
 
 ## Skia
 
-Every frame is drawn by Skia, on the CPU, through its native addon, which comes in a package for each platform (macOS, Linux with glibc and Windows, on x64 and ARM64). It decodes images and video frames once instead of every frame, and draws several frames at once on worker threads. `corte doctor` says whether it loads on this machine.
+Every frame is drawn by Skia through its native addon, which comes in a package for each platform (macOS, Linux with glibc and Windows, on x64 and ARM64). It decodes images and video frames once instead of every frame, and draws several frames at once on worker threads.
+
+Pass `--raster-device cpu` to draw on CPU or `--raster-device gpu` to require a GPU backend. Set `CORTE_RASTER_DEVICE` for a default across commands such as `render` and `frame`. An explicit flag takes priority. When neither is set, `auto` uses a hardware GPU through Metal on macOS or Vulkan on Linux and Windows. It uses the CPU if the probe fails, finds only software Vulkan, or the requested dimensions exceed Skia's GPU surface limit. Each render uses one device.
+
+`corte doctor` reports the selected device and `corte render --json` records it in `drawnOn`. A GPU can change antialiasing and filter pixels slightly, so `corte snapshot` always uses the CPU. The GPU path still reads each frame back to memory for encoding. Compare total render time on your film when choosing a device.
 
 ## From your own program
 

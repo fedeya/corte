@@ -6,7 +6,7 @@ import * as Flag from "effect/cli/Flag"
 import { answering, Json } from "../terminal/report.ts"
 import * as Preview from "../preview/server.ts"
 import { sourceArgs } from "../flags.ts"
-import { prepare, rasterizer } from "../film.ts"
+import { canvasFor, prepare } from "../film.ts"
 
 const port = Flag.Int("port").pipe(
   Flag.withSchema(Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 65_535 }))),
@@ -30,12 +30,16 @@ export const preview = Command.make(
         return
       }
       return yield* Preview.serve({
-        prepare: prepare(composition, input, nest),
+        prepare: Effect.gen(function* () {
+          const prepared = yield* prepare(composition, input, nest)
+          const canvas = yield* canvasFor(prepared.assets, prepared.video)
+          return { prepared, canvas }
+        }),
         file: composition,
         port,
         json: yield* Json,
       })
     },
-    (effect) => effect.pipe(Effect.provide(rasterizer), Effect.scoped, answering),
+    (effect) => effect.pipe(Effect.scoped, answering),
   ),
 ).pipe(Command.withDescription("Preview a composition in the browser; it reloads when you save"))

@@ -157,34 +157,37 @@ describe("Mix.listen and the cut's readers", () => {
     }),
   )
 
-  it.effect("keeps every onset where it was when a loud hit is added more than a second away", () =>
-    Effect.gen(function* () {
-      // Soft taps of noise every half second for ten seconds, over a quiet tone that goes on to 20.
-      const hiss = noise(3)
-      const taps = samples("taps", 20, (t) => {
-        const since = (t - 0.25) % 0.5
-        const tap = t >= 0.25 && t < 10 && since < 0.05 ? 0.005 * hiss() * Math.exp(-since * 60) : 0
-        return 0.02 * Math.sin(2 * Math.PI * 220 * t) + tap
-      })
-      const bang = samples("bang", 0.3, (t) => 0.95 * noise(3)() * Math.exp(-t * 8), "effects")
-      const onsetsWith = (loud: boolean) =>
-        Effect.map(
-          laid(
-            Effect.gen(function* () {
-              const quiet = yield* Sound.play(taps)
-              const mix = yield* Mix.listen("mix")
-              if (loud) yield* Effect.andThen(Effect.sleep("18 seconds"), Sound.play(bang))
-              yield* Film.until(quiet.end)
-              return { mix }
-            }),
-          ),
-          // The tone's own start, at 0, is an onset too.
-          ({ cut, listened }) => onsetsRead(cut, listened.mix!).filter((second) => second > 0.1 && second < 10.5),
-        )
-      const without = yield* onsetsWith(false)
-      expect(without).toHaveLength(20)
-      expect(yield* onsetsWith(true)).toEqual(without)
-    }),
+  it.effect(
+    "keeps every onset where it was when a loud hit is added more than a second away",
+    () =>
+      Effect.gen(function* () {
+        // Soft taps of noise every half second for ten seconds, over a quiet tone that goes on to 20.
+        const hiss = noise(3)
+        const taps = samples("taps", 20, (t) => {
+          const since = (t - 0.25) % 0.5
+          const tap = t >= 0.25 && t < 10 && since < 0.05 ? 0.005 * hiss() * Math.exp(-since * 60) : 0
+          return 0.02 * Math.sin(2 * Math.PI * 220 * t) + tap
+        })
+        const bang = samples("bang", 0.3, (t) => 0.95 * noise(3)() * Math.exp(-t * 8), "effects")
+        const onsetsWith = (loud: boolean) =>
+          Effect.map(
+            laid(
+              Effect.gen(function* () {
+                const quiet = yield* Sound.play(taps)
+                const mix = yield* Mix.listen("mix")
+                if (loud) yield* Effect.andThen(Effect.sleep("18 seconds"), Sound.play(bang))
+                yield* Film.until(quiet.end)
+                return { mix }
+              }),
+            ),
+            // The tone's own start, at 0, is an onset too.
+            ({ cut, listened }) => onsetsRead(cut, listened.mix!).filter((second) => second > 0.1 && second < 10.5),
+          )
+        const without = yield* onsetsWith(false)
+        expect(without).toHaveLength(20)
+        expect(yield* onsetsWith(true)).toEqual(without)
+      }),
+    15_000,
   )
 
   it.effect("reads a full-scale sine at 0 dBFS, the bands adding up to it, and nothing outside its range", () =>

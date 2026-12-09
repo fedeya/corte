@@ -1,3 +1,4 @@
+import * as Config from "effect/Config"
 import * as Effect from "effect/Effect"
 import * as Layer from "effect/Layer"
 import * as Option from "effect/Option"
@@ -6,27 +7,60 @@ import * as Predicate from "effect/Predicate"
 import * as Schema from "effect/Schema"
 import type * as Stdio from "effect/Stdio"
 import * as CliError from "effect/cli/CliError"
+import type * as Assets from "@corte/core/Assets"
 import * as Composition from "@corte/core/Composition"
 import * as Rate from "@corte/core/internal/rate"
 import * as Scenes from "@corte/core/internal/scenes"
-import type * as Rasterizer from "@corte/core/Rasterizer"
+import * as Rasterizer from "@corte/core/Rasterizer"
 import { again, Hinted } from "./terminal/report.ts"
 import type * as SkiaModule from "@corte/skia"
+import { DrawSize, type Size } from "@corte/skia/internal/draw-size"
+import { RasterDevice, rasterDevices } from "./flags.ts"
 
 // What a command does with a film first: load it, prepare it, give it Skia to draw with, give its
 // format, and when a frame is past a shot's end, say the frame likely meant.
 
-/**
- * Skia, which a command draws with. It brings a native addon, loaded only when a command draws; one
- * with no build for this machine, or that won't load, fails saying so.
- */
-export const rasterizer: Layer.Layer<Rasterizer.Rasterizer, Rasterizer.RasterError | CliError.UserError, Path.Path> =
+// One of Skia's layers. Skia brings a native addon, loaded only when a command draws; one with no
+// build for this machine, or that won't load, fails saying so.
+const skia = <E>(
+  pick: (module: typeof SkiaModule) => Layer.Layer<Rasterizer.Rasterizer | Rasterizer.Device, E, Path.Path>,
+): Layer.Layer<Rasterizer.Rasterizer | Rasterizer.Device, E | CliError.UserError, Path.Path> =>
   Layer.unwrap(
     Effect.tryPromise({
       try: (): Promise<typeof SkiaModule> => import("@corte/skia"),
       catch: (cause) => new CliError.UserError({ userMessage: "Could not load Skia.", cause }),
-    }).pipe(Effect.map((module) => module.layer)),
+    }).pipe(Effect.map(pick)),
   )
+
+/**
+ * Skia drawing on the CPU, whatever the machine has, for frames compared with frames another
+ * machine drew: the CPU draws them alike everywhere, and a GPU's edges differ from it by a shade.
+ */
+export const rasterizerOnCpu = skia((module) => module.layer)
+
+const rasterizers = {
+  cpu: rasterizerOnCpu,
+  gpu: skia((module) => module.layerGpu),
+  auto: skia((module) => module.layerAuto),
+}
+
+/** Skia for CLI draws. `auto` prefers hardware; an explicit GPU must be usable. */
+export const rasterizer = Layer.unwrap(
+  Effect.gen(function* () {
+    const flag = yield* RasterDevice
+    const mode = Option.isSome(flag)
+      ? flag.value
+      : yield* Config.Literals(rasterDevices, "CORTE_RASTER_DEVICE").pipe(Config.withDefault("auto"))
+    return rasterizers[mode]
+  }),
+)
+
+/** Selects a device using the largest frame the command needs. */
+export const rasterizerFor = (size: Size) => rasterizer.pipe(Layer.provide(Layer.succeed(DrawSize, size)))
+
+/** Prepares a canvas on a device that can draw the requested size. */
+export const canvasFor = (assets: Assets.Loaded, size: Size) =>
+  Effect.flatMap(Rasterizer.Rasterizer, (raster) => raster.prepare(assets)).pipe(Effect.provide(rasterizerFor(size)))
 
 const load = Effect.fn("CLI.loadComposition")(function* (source: string) {
   const path = yield* Path.Path

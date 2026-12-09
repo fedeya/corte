@@ -6,7 +6,6 @@ import * as Argument from "effect/cli/Argument"
 import * as Command from "effect/cli/Command"
 import * as Flag from "effect/cli/Flag"
 import * as Composition from "@corte/core/Composition"
-import * as Rasterizer from "@corte/core/Rasterizer"
 import * as Scene from "@corte/core/Scene"
 import * as Layout from "@corte/core/internal/layout"
 import * as MovieInternal from "@corte/core/internal/movie"
@@ -22,7 +21,7 @@ import type * as Cards from "../terminal/cards/index.ts"
 import { answering } from "../terminal/report.ts"
 import * as Monitor from "../terminal/monitor.ts"
 import { namedScene, range, sourceArgs } from "../flags.ts"
-import { prepare, rasterizer } from "../film.ts"
+import { canvasFor, prepare } from "../film.ts"
 
 // `corte find`: what is where, and when, in a picture or a video, a screen recording above all,
 // whose pixels a film can't name as it names its own views. On a file, in the file's own time and
@@ -300,7 +299,7 @@ export const find = Command.make(
       const size = { width: media.width, height: media.height }
       const asked = shown.filter(({ frame }) => frame >= startFrame)
       // Where the model says each shows, kept where the frames as drawn show it.
-      const canvas = yield* (yield* Rasterizer.Rasterizer).prepare(prepared.assets)
+      const canvas = yield* canvasFor(prepared.assets, frameSize)
       const drawnFrames = {
         width: frameSize.width,
         height: frameSize.height,
@@ -417,7 +416,7 @@ export const find = Command.make(
         }),
       )
     },
-    (effect) => effect.pipe(Effect.provide(rasterizer), Effect.scoped, answering),
+    (effect) => effect.pipe(Effect.scoped, answering),
   ),
 ).pipe(
   Command.withDescription(

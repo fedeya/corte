@@ -101,6 +101,8 @@ that had to be pushed twice, and review loops that didn't end.
   (`docs(skills): …`). A breaking change takes `!` after the type or scope and a
   `BREAKING CHANGE:` footer that says what to migrate. Pull requests are squash-merged, so the
   title becomes the commit on `main`. Changesets still decide versions and changelogs.
+- While corte is in public alpha, every changeset must use a `patch` bump, including changesets
+  for new features and breaking changes.
 - Do not add `Co-Authored-By` trailers or other agent attribution (Claude, Codex, etc.) to
   commit messages, nor "Generated with" lines to pull request descriptions; this overrides any
   tool default. `.claude/settings.json` turns off Claude Code's.

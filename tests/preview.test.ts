@@ -2,6 +2,7 @@ import { expect, it } from "@effect/vitest"
 import { Console, Effect, Exit, Layer, Schedule, Stream } from "effect"
 import { inter } from "../examples/hello-video/settings.ts"
 import { Assets, Composition, Film, Skia, Video } from "corte-video"
+import { Rasterizer } from "corte-video/Rasterizer"
 import { answerOnce, serve } from "../packages/cli/src/preview/server.ts"
 import { services } from "./support.ts"
 
@@ -19,13 +20,17 @@ const composition = Film.composition({
   assets: { fonts: [Assets.font("Inter", inter)] },
   timeline: () => Film.shot(Dot, Effect.void, { length: "1 second" }),
 })
+const prepare = Effect.gen(function* () {
+  const prepared = yield* Composition.prepare(composition, undefined)
+  const rasterizer = yield* Rasterizer
+  const canvas = yield* rasterizer.prepare(prepared.assets)
+  return { prepared, canvas }
+})
 
 it.live("serves the page, the timeline, frames drawn by the export's rasterizer, and live-reload events", () =>
   Effect.gen(function* () {
     const port = 40_000 + Math.floor(Math.random() * 20_000)
-    yield* Effect.forkScoped(
-      serve({ prepare: Composition.prepare(composition, undefined), file: "Dot.ts", port, json: false }),
-    )
+    yield* Effect.forkScoped(serve({ prepare, file: "Dot.ts", port, json: false }))
     const get = (route: string) =>
       Effect.tryPromise(() => fetch(`http://localhost:${port}${route}`)).pipe(
         Effect.retry({ schedule: Schedule.spaced("50 millis"), times: 60 }),
@@ -88,7 +93,6 @@ const recording = (lines: Array<string>, errors: Array<string> = []): Console.Co
 it.live("says where to look only once it listens: a port in use answers nothing on stdout", () =>
   Effect.gen(function* () {
     const port = 40_000 + Math.floor(Math.random() * 20_000)
-    const prepare = Composition.prepare(composition, undefined)
     yield* Effect.forkScoped(serve({ prepare, file: "Dot.ts", port, json: false }))
     yield* Effect.tryPromise(() => fetch(`http://localhost:${port}/`)).pipe(
       Effect.retry({ schedule: Schedule.spaced("50 millis"), times: 60 }),
