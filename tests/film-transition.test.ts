@@ -3,7 +3,7 @@ import { Duration, Effect, Schema } from "effect"
 import { Component } from "effect/ui"
 import { Captions, Composition, Cut, Film, Footage, Pixels, Scene, Speech, Transition, Video } from "corte-video"
 import { assets } from "../examples/hello-video/settings.ts"
-import { services, skiaOver, withGpu } from "./support.ts"
+import { services, skiaOver, spaceBuild, withGpu } from "./support.ts"
 
 // Programmable transitions between shots: the unified `Transition` catalog (`fade`, `wipe`, `slide`,
 // `iris`, `slice`, `zoom`), `Transition.make` custom Effect UI views, WGSL shader transitions,
@@ -331,13 +331,67 @@ describe("Transition.make", () => {
     }).pipe(Effect.provide(services)),
   )
 
-  it.effect("runs a WGSL shader transition sampling both outgoing and incoming textures on the GPU", () =>
+  it.effect("runs a CPU Pixels.source transition reading both outgoing and incoming textures", () =>
     Effect.gen(function* () {
-      // 4x4 Bayer dither-threshold shader dissolve: every pixel comes wholly from outgoing or incoming.
-      const BayerDissolve = Pixels.shader("BayerDissolve", {
+      const CheckerDissolve = Pixels.source("CheckerDissolve", {
         params: Schema.Struct({ progress: Schema.Finite }),
-        inputs: ["outgoing", "incoming"],
-        wgsl: `
+        draw: ({ rgba, width, height }, _params, inputs) => {
+          const out = inputs.get("outgoing")
+          const inc = inputs.get("incoming")
+          if (out === undefined || inc === undefined) return
+          for (let y = 0; y < height; y++) {
+            for (let x = 0; x < width; x++) {
+              const offset = (y * width + x) * 4
+              const src = (x + y) % 2 === 0 ? out.rgba : inc.rgba
+              rgba.set(src.subarray(offset, offset + 4), offset)
+            }
+          }
+        },
+      })
+
+      const PixelTransition = Transition.make("PixelTransition", {
+        reads: { size: Video.Size },
+        view: (h, { outgoing, incoming, progress }) =>
+          h.pixels
+            .source(CheckerDissolve.with({ progress }))
+            .geometry({ width: "fill", height: "fill" })
+            .children(
+              h.texture.name("outgoing").geometry(h.reads.size).children(outgoing),
+              h.texture.name("incoming").geometry(h.reads.size).children(incoming),
+            ),
+      })
+
+      const prepared = yield* prepare(
+        Film.composition({
+          video,
+          assets: { ...assets, sources: [CheckerDissolve] },
+          timeline: () =>
+            Effect.gen(function* () {
+              yield* Film.shot(Scarlet, Effect.sleep("1 second"))
+              yield* Film.shot(Navy, Effect.sleep("1 second"), { transition: PixelTransition("0.4 seconds") })
+            }),
+        }),
+      )
+
+      const frame = yield* (yield* skiaOver(prepared.assets)).look(
+        yield* prepared.sceneAt(Composition.FrameIndex.make(10)),
+      )
+      expect(frame.at(0, 0)).toEqual([255, 0, 0])
+      expect(frame.at(1, 0)).toEqual([0, 0, 255])
+      expect(frame.at(0, 1)).toEqual([0, 0, 255])
+      expect(frame.at(1, 1)).toEqual([255, 0, 0])
+    }).pipe(Effect.provide(services)),
+  )
+
+  it.effect.skipIf(!spaceBuild)(
+    "runs a WGSL shader transition sampling both outgoing and incoming textures on the GPU",
+    () =>
+      Effect.gen(function* () {
+        // 4x4 Bayer dither-threshold shader dissolve: every pixel comes wholly from outgoing or incoming.
+        const BayerDissolve = Pixels.shader("BayerDissolve", {
+          params: Schema.Struct({ progress: Schema.Finite }),
+          inputs: ["outgoing", "incoming"],
+          wgsl: `
           fn bayer4(p: vec2u) -> f32 {
             let x = p.x & 3u;
             let y = p.y & 3u;
@@ -356,50 +410,50 @@ describe("Transition.make", () => {
             return select(a, b, threshold < params.progress);
           }
         `,
-      })
+        })
 
-      const ShaderDissolve = Transition.make("ShaderDissolve", {
-        reads: { size: Video.Size },
-        view: (h, { outgoing, incoming, progress }) =>
-          h.pixels
-            .source(BayerDissolve.with({ progress }))
-            .geometry({ width: "fill", height: "fill" })
-            .children(
-              h.texture.name("outgoing").geometry(h.reads.size).children(outgoing),
-              h.texture.name("incoming").geometry(h.reads.size).children(incoming),
-            ),
-      })
+        const ShaderDissolve = Transition.make("ShaderDissolve", {
+          reads: { size: Video.Size },
+          view: (h, { outgoing, incoming, progress }) =>
+            h.pixels
+              .source(BayerDissolve.with({ progress }))
+              .geometry({ width: "fill", height: "fill" })
+              .children(
+                h.texture.name("outgoing").geometry(h.reads.size).children(outgoing),
+                h.texture.name("incoming").geometry(h.reads.size).children(incoming),
+              ),
+        })
 
-      const prepared = yield* prepare(
-        Film.composition({
-          video,
-          assets: { ...assets, sources: [BayerDissolve] },
-          timeline: () =>
-            Effect.gen(function* () {
-              yield* Film.shot(Scarlet, Effect.sleep("1 second"))
-              yield* Film.shot(Navy, Effect.sleep("1 second"), { transition: ShaderDissolve("0.4 seconds") })
-            }),
-        }),
-      )
+        const prepared = yield* prepare(
+          Film.composition({
+            video,
+            assets: { ...assets, sources: [BayerDissolve] },
+            timeline: () =>
+              Effect.gen(function* () {
+                yield* Film.shot(Scarlet, Effect.sleep("1 second"))
+                yield* Film.shot(Navy, Effect.sleep("1 second"), { transition: ShaderDissolve("0.4 seconds") })
+              }),
+          }),
+        )
 
-      const frame = yield* (yield* skiaOver(prepared.assets)).look(
-        yield* prepared.sceneAt(Composition.FrameIndex.make(10)),
-      )
-      let reds = 0
-      let blues = 0
-      for (let y = 0; y < video.height; y++) {
-        for (let x = 0; x < video.width; x++) {
-          const [r, g, b] = frame.at(x, y)
-          const isRed = r === 255 && g === 0 && b === 0
-          const isBlue = r === 0 && g === 0 && b === 255
-          expect(isRed || isBlue).toBe(true)
-          if (isRed) reds++
-          if (isBlue) blues++
+        const frame = yield* (yield* skiaOver(prepared.assets)).look(
+          yield* prepared.sceneAt(Composition.FrameIndex.make(10)),
+        )
+        let reds = 0
+        let blues = 0
+        for (let y = 0; y < video.height; y++) {
+          for (let x = 0; x < video.width; x++) {
+            const [r, g, b] = frame.at(x, y)
+            const isRed = r === 255 && g === 0 && b === 0
+            const isBlue = r === 0 && g === 0 && b === 255
+            expect(isRed || isBlue).toBe(true)
+            if (isRed) reds++
+            if (isBlue) blues++
+          }
         }
-      }
-      expect(reds).toBeGreaterThan(0)
-      expect(blues).toBeGreaterThan(0)
-    }).pipe(Effect.provide(withGpu)),
+        expect(reds).toBeGreaterThan(0)
+        expect(blues).toBeGreaterThan(0)
+      }).pipe(Effect.provide(withGpu)),
   )
 })
 
