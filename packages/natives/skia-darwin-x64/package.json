@@ -1,7 +1,7 @@
 {
   "name": "corte-skia-darwin-x64",
   "version": "0.1.2",
-  "description": "The Skia CPU rasterizer of corte, and its frame converter for the encoder, built for macOS on Intel. Installed by corte when it fits.",
+  "description": "The Skia rasterizer of corte, and its frame converter for the encoder, built for macOS on Intel. Installed by corte when it fits.",
   "keywords": [
     "corte",
     "darwin",

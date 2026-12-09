@@ -300,7 +300,9 @@ export const find = Command.make(
       const size = { width: media.width, height: media.height }
       const asked = shown.filter(({ frame }) => frame >= startFrame)
       // Where the model says each shows, kept where the frames as drawn show it.
-      const canvas = yield* (yield* Rasterizer.Rasterizer).prepare(prepared.assets)
+      const canvas = yield* Effect.flatMap(Rasterizer.Rasterizer, (raster) => raster.prepare(prepared.assets)).pipe(
+        Effect.provide(rasterizer),
+      )
       const drawnFrames = {
         width: frameSize.width,
         height: frameSize.height,
@@ -417,7 +419,7 @@ export const find = Command.make(
         }),
       )
     },
-    (effect) => effect.pipe(Effect.provide(rasterizer), Effect.scoped, answering),
+    (effect) => effect.pipe(Effect.scoped, answering),
   ),
 ).pipe(
   Command.withDescription(

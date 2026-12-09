@@ -49,13 +49,19 @@ export const addons: ReadonlyArray<Addon> = [
     member: "video-skia-addon",
     library: "video_skia_addon",
     description:
-      "The Skia CPU rasterizer of corte, and its frame converter for the encoder, built for {platform}. Installed by corte when it fits.",
-    draws: { darwin: "on the CPU", linux: "on the CPU", win32: "on the CPU" },
+      "The Skia rasterizer of corte, and its frame converter for the encoder, built for {platform}. Installed by corte when it fits.",
+    draws: {
+      darwin: "on the CPU or on the GPU with Metal",
+      linux: "on the CPU or on the GPU with Vulkan",
+      win32: "on the CPU or on the GPU with Vulkan",
+    },
     needs: { linux: "fontconfig and FreeType, which most systems have (`apt install libfontconfig1`)" },
-    exports: ["CpuRasterizer", "rgbaToYuv420"],
+    exports: ["SkiaRasterizer", "openGpu", "rgbaToYuv420"],
     notice: `The addon links code under these licenses, each available from its crate on crates.io:
 
 - [Skia](https://skia.org) and [skia-safe](https://github.com/rust-skia/rust-skia): BSD-3-Clause and MIT.
+- [ash](https://github.com/ash-rs/ash) for Vulkan: MIT or Apache-2.0. [objc2](https://github.com/madsmtm/objc2)
+  for Metal: MIT, with the framework bindings also available under Zlib or Apache-2.0.
 - [usvg](https://github.com/linebender/resvg), which imports SVG artwork, and the crates it
   reads text with (fontdb, harfrust, skrifa): MIT or Apache-2.0.
 - [yuvutils-rs](https://github.com/awxkee/yuvutils-rs), which converts frames for the encoder:

@@ -277,7 +277,7 @@ export const rhythm = Command.make(
               drawn: done,
               chart: chart.frame,
             }
-          })
+          }).pipe(Effect.provide(rasterizer))
 
       const facts = `${shown} · ${report.seconds}s · ${media.width}×${media.height} at ${Rate.format(fps)} (a frame is ${Math.round(1000 / fps)} ms)`
       const summary = summaryOf(report)
@@ -332,7 +332,7 @@ export const rhythm = Command.make(
         }),
       )
     },
-    (effect) => effect.pipe(Effect.provide(rasterizer), Effect.scoped, answering),
+    (effect) => effect.pipe(Effect.scoped, answering),
   ),
 ).pipe(
   Command.withDescription(

@@ -154,7 +154,11 @@ describe.concurrent("plans", { timeout: 60_000 }, () => {
 })
 
 /** Runs the CLI in a folder, without provider keys in its environment; gives its stdout as JSON and its exit code. */
-const corte = Effect.fnUntraced(function* (cwd: string, args: ReadonlyArray<string>) {
+const corte = Effect.fnUntraced(function* (
+  cwd: string,
+  args: ReadonlyArray<string>,
+  env: Readonly<Record<string, string | undefined>> = {},
+) {
   const spawner = yield* ChildProcessSpawner.ChildProcessSpawner
   const child = yield* spawner.spawn(
     ChildProcess.make(process.execPath, [cli, ...args], {
@@ -162,7 +166,7 @@ const corte = Effect.fnUntraced(function* (cwd: string, args: ReadonlyArray<stri
       stdin: "ignore",
       stderr: "ignore",
       extendEnv: true,
-      env: { OPENAI_API_KEY: undefined, GEMINI_API_KEY: undefined },
+      env: { OPENAI_API_KEY: undefined, GEMINI_API_KEY: undefined, ...env },
     }),
   )
   const out = yield* child.stdout.pipe(Stream.decodeText(), Stream.mkString)
@@ -1157,7 +1161,11 @@ describe.concurrent("the CLI answers in JSON", { timeout: 60_000 }, () => {
         expect(new TextDecoder().decode(written.subarray(8, 12))).toBe("WEBP")
 
         // Every 4 frames: the bird's coming and going known to within 4 frames, and said so.
-        const sparse = yield* motion("--view", "Bird", "--every", "4")
+        const sparse = yield* corte(
+          root,
+          ["motion", "tests/fixtures/motion.ts", "--view", "Bird", "--every", "4", "--json"],
+          { CORTE_DRAW_ON: "unused" },
+        )
         expect(sparse.answer).toMatchObject({
           frames: { every: 4, sampled: 8 },
           views: [
@@ -1286,6 +1294,14 @@ describe.concurrent("the CLI answers in JSON", { timeout: 60_000 }, () => {
           code: 0,
           answer: { ok: true, counts: { unchanged: 4, changed: 0, missing: 0, incomparable: 0 } },
         })
+        // Approved and checked on the CPU on any machine, whatever it's asked to draw on: a GPU,
+        // which draws the ball's edge a shade apart, or one missing, changes nothing.
+        for (const device of ["cpu", "gpu"]) {
+          expect(
+            yield* corte(folder, ["snapshot", "check", "Film.ts", "--json"], { CORTE_DRAW_ON: device }),
+            device,
+          ).toMatchObject({ code: 0, answer: { ok: true, counts: { unchanged: 4 } } })
+        }
 
         // A shot before them moves every frame 5 later; a square in the second shot changes it there only.
         yield* film({ opening: true, square: true })
@@ -1365,14 +1381,30 @@ describe.concurrent("the CLI answers in JSON", { timeout: 60_000 }, () => {
     120_000,
   )
 
+  it.effect("exports a WAV without configuring a drawing device", () =>
+    Effect.gen(function* () {
+      const folder = yield* (yield* FileSystem.FileSystem).makeTempDirectoryScoped()
+      const film = fileURLToPath(new URL("../examples/pelota/Pelota.ts", import.meta.url))
+      const result = yield* corte(folder, ["render", film, "--output", "mix.wav", "--range", "0:3", "--json"], {
+        CORTE_DRAW_ON: "unused",
+      })
+      expect(result).toMatchObject({ code: 0, answer: { ok: true } })
+    }).pipe(Effect.scoped, Effect.provide(services)),
+  )
+
   it.effect(
     "doctor: what this machine has, and how to get what's missing",
     () =>
       Effect.gen(function* () {
         const film = yield* (yield* FileSystem.FileSystem).makeTempDirectoryScoped()
-        const { answer, code } = yield* corte(film, ["doctor", "--json"])
+        const { answer, code } = yield* corte(film, ["doctor", "--json"], { CORTE_DRAW_ON: undefined })
         expect(code).toBe(0)
-        expect(answer).toMatchObject({ ok: true, platform: yield* nativePlatform, can: { render: true } })
+        expect(answer).toMatchObject({
+          ok: true,
+          platform: yield* nativePlatform,
+          can: { render: true },
+          drawsOn: { kind: "cpu", reason: "selected" },
+        })
         const { checks } = yield* Schema.decodeUnknownEffect(
           Schema.Struct({
             checks: Schema.Array(

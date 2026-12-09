@@ -104,7 +104,7 @@ export const motion = Command.make(
             const fs = yield* FileSystem.FileSystem
             yield* Output.publish(output.value, (path) => fs.writeFile(path, done.bytes))
             return { output: output.value, ...stillFacts(still.format, done), drawn: done }
-          })
+          }).pipe(Effect.provide(rasterizer))
       const warnings = [...Motion.warningsOf(every), ...(drawn?.warnings ?? [])]
       const trail =
         drawn === undefined ? {} : { trail: { output: drawn.output, format: drawn.format, bytes: drawn.bytes } }
@@ -137,7 +137,7 @@ export const motion = Command.make(
         }),
       )
     },
-    (effect) => effect.pipe(Effect.provide(rasterizer), Effect.scoped, meantAt, answering),
+    (effect) => effect.pipe(Effect.scoped, meantAt, answering),
   ),
 ).pipe(
   Command.withDescription(

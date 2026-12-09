@@ -1,14 +1,20 @@
 import { layoutText, paddingOf } from "@corte/core/internal/text-lines"
+import { release } from "node:os"
+import * as Context from "effect/Context"
 import * as Effect from "effect/Effect"
 import * as Layer from "effect/Layer"
 import type * as Path from "effect/Path"
 import * as Predicate from "effect/Predicate"
+import * as Result from "effect/Result"
 import * as Schema from "effect/Schema"
 import type * as Assets from "@corte/core/Assets"
 import {
+  GpuUnavailableError,
   SkiaLoadError,
   SkiaNotInstalledError,
   type Canvas,
+  Device,
+  DeviceInfo,
   type DrawError,
   RasterError,
   RasterFailedError,
@@ -24,7 +30,17 @@ import * as Measure from "@corte/core/internal/measure"
 import * as Svg from "@corte/core/internal/svg"
 
 const NativeFunction = Schema.declare(Predicate.isFunction)
-const decodeBinding = Schema.decodeUnknownEffect(Schema.Struct({ CpuRasterizer: NativeFunction }))
+const decodeBinding = Schema.decodeUnknownEffect(
+  Schema.Struct({ SkiaRasterizer: NativeFunction, openGpu: NativeFunction }),
+)
+const decodeGpu = Schema.decodeUnknownEffect(
+  Schema.Struct({
+    name: DeviceInfo.cases.Gpu.fields.name,
+    api: DeviceInfo.cases.Gpu.fields.api,
+    software: DeviceInfo.cases.Gpu.fields.software,
+    driverKey: Schema.String,
+  }),
+)
 const decodeMethods = Schema.decodeUnknownEffect(
   Schema.Struct({
     addVector: NativeFunction,
@@ -51,15 +67,42 @@ const load = Effect.fn("Skia.load")(function* () {
     ),
   )
   const outdated = (cause: unknown) => skiaError(new SkiaLoadError({ platform, path, cause }))
-  const { CpuRasterizer } = yield* decodeBinding(exports).pipe(Effect.mapError(outdated))
-  const methods = yield* decodeMethods(CpuRasterizer.prototype).pipe(Effect.mapError(outdated))
-  return { CpuRasterizer, methods }
+  const { SkiaRasterizer, openGpu } = yield* decodeBinding(exports).pipe(Effect.mapError(outdated))
+  const methods = yield* decodeMethods(SkiaRasterizer.prototype).pipe(Effect.mapError(outdated))
+  return { SkiaRasterizer, openGpu, methods, outdated }
 })
 
 type Binding = Effect.Success<ReturnType<typeof load>>
 
 const failed = (operation: RasterOperation) => (cause: unknown) =>
   skiaError(new RasterFailedError({ operation, cause }))
+
+const textOf = (cause: unknown) =>
+  Predicate.hasProperty(cause, "message") && Predicate.isString(cause.message) ? cause.message : String(cause)
+
+const cpu = (reason: "selected" | "missing" | "emulated", detail: string): Device["Service"] => ({
+  info: { _tag: "Cpu", reason, detail },
+  cacheKey: "cpu",
+})
+
+const deviceOf = Effect.fnUntraced(function* (binding: Binding, mode: "gpu" | "auto") {
+  const opened = yield* Effect.tryPromise({
+    try: (): Promise<unknown> => Promise.resolve(Reflect.apply(binding.openGpu, undefined, [])),
+    catch: textOf,
+  }).pipe(Effect.result)
+  if (Result.isFailure(opened)) {
+    if (mode === "gpu") return yield* skiaError(new GpuUnavailableError({ cause: opened.failure }))
+    return cpu("missing", opened.failure)
+  }
+  const { name, api, software, driverKey } = yield* decodeGpu(opened.success).pipe(Effect.mapError(binding.outdated))
+  if (software && mode === "auto") {
+    return cpu("emulated", `${name}, through ${api}`)
+  }
+  return Device.of({
+    info: { _tag: "Gpu", name, api, software },
+    cacheKey: JSON.stringify([api, name, software, driverKey, release()]),
+  })
+})
 
 // A background as Skia takes it, 0xRRGGBB, from any color `Scene.Color` reads.
 const decodeColor = Schema.decodeUnknownEffect(Scene.Color)
@@ -167,12 +210,12 @@ const textCommand = (
   return Effect.succeed({ _tag: "Group", opacity: node.opacity, children: [...boxes, ...glyphs] })
 }
 
-const prepare = (binding: Binding, assets: Assets.Loaded) =>
+const prepare = (binding: Binding, assets: Assets.Loaded, onGpu: boolean) =>
   Effect.gen(function* () {
-    const { CpuRasterizer, methods } = binding
+    const { SkiaRasterizer, methods } = binding
     const native: unknown = yield* Effect.acquireRelease(
       Effect.try({
-        try: (): unknown => Reflect.construct(CpuRasterizer, [assets.files.map((font) => font.bytes)]),
+        try: (): unknown => Reflect.construct(SkiaRasterizer, [assets.files.map((font) => font.bytes), onGpu]),
         catch: failed("createSurface"),
       }),
       (target) =>
@@ -393,13 +436,60 @@ const prepare = (binding: Binding, assets: Assets.Loaded) =>
     return canvas
   })
 
+const layerFor = (
+  select: (binding: Binding) => Effect.Effect<Device["Service"], RasterError>,
+): Layer.Layer<Rasterizer | Device, RasterError, Path.Path> =>
+  Layer.effectContext(
+    Effect.gen(function* () {
+      const binding = yield* load()
+      const device = yield* select(binding)
+      return Context.make(Rasterizer, {
+        prepare: (assets) => prepare(binding, assets, device.info._tag === "Gpu"),
+      }).pipe(Context.add(Device, device))
+    }),
+  )
+
 /**
- * Skia on the CPU as the `Rasterizer`. It decodes images once, when a composition's assets load, and
- * draws several frames at once on the libuv pool.
+ * Skia as the `Rasterizer`, drawing on the CPU. Use this for reference frames that will be
+ * compared pixel for pixel, as `corte snapshot` does.
  *
  * @category layers
  */
-export const layer: Layer.Layer<Rasterizer, RasterError, Path.Path> = Layer.effect(
-  Rasterizer,
-  Effect.map(load(), (binding) => Rasterizer.of({ prepare: (assets) => prepare(binding, assets) })),
+export const layer: Layer.Layer<Rasterizer | Device, RasterError, Path.Path> = layerFor(() =>
+  Effect.succeed(cpu("selected", "Skia's CPU layer")),
+)
+
+/**
+ * Skia as the `Rasterizer`, requiring Metal on macOS or Vulkan on Linux and Windows.
+ * A software Vulkan device can exercise the GPU backend in tests. If neither API can draw,
+ * building the layer fails with a `RasterError` whose reason is `GpuUnavailableError`.
+ *
+ * ```ts
+ * import { BunServices } from "@effect/platform-bun"
+ * import { Effect, Layer } from "effect"
+ * import { Skia } from "corte-video"
+ * import { Device } from "corte-video/Rasterizer"
+ *
+ * const gpu = Device.pipe(
+ *   Effect.map(({ info }) => info),
+ *   Effect.provide(Skia.layerGpu.pipe(Layer.provide(BunServices.layer))),
+ * )
+ * ```
+ *
+ * @category layers
+ */
+export const layerGpu: Layer.Layer<Rasterizer | Device, RasterError, Path.Path> = layerFor((binding) =>
+  deviceOf(binding, "gpu"),
+)
+
+/**
+ * Skia as the `Rasterizer`, probing for a hardware GPU when the layer is built and using the CPU
+ * if the probe fails. Read the `Device` service for the selected device. The chosen device draws
+ * every frame. If a frame exceeds a GPU's limits, use `Skia.layer` to render on the CPU.
+ * GPU contexts and their surface caches are shared for the life of the process.
+ *
+ * @category layers
+ */
+export const layerAuto: Layer.Layer<Rasterizer | Device, RasterError, Path.Path> = layerFor((binding) =>
+  deviceOf(binding, "auto"),
 )

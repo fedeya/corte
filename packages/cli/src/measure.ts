@@ -50,6 +50,36 @@ export const added = (parts: Iterable<Part>): ReadonlyArray<Part> => {
   return [...sums.values()].sort((a, b) => b.ms - a.ms)
 }
 
+/**
+ * Where frames are drawn, with the device's tag reported as the CLI's `kind`.
+ */
+export const drawnOn = (device: Rasterizer.DeviceInfo) =>
+  device._tag === "Gpu"
+    ? { kind: "gpu", name: device.name, api: device.api, software: device.software }
+    : { kind: "cpu", reason: device.reason, detail: device.detail }
+
+// Why a rasterizer draws on the CPU, in words.
+const whyCpu: Record<Extract<Rasterizer.DeviceInfo, { readonly _tag: "Cpu" }>["reason"], (detail: string) => string> = {
+  selected: (detail) => detail,
+  missing: (detail) => `no GPU (${detail})`,
+  emulated: (detail) => `the only GPU, ${detail}, is emulated in software`,
+}
+
+/** Where frames are drawn, in words: `on the GPU: Apple M3 Max, through Metal`, or on the CPU and why. */
+export const onDevice = (device: Rasterizer.DeviceInfo) =>
+  device._tag === "Gpu"
+    ? `on the GPU: ${device.name}, through ${device.api}${device.software ? " (emulated in software)" : ""}`
+    : `on the CPU: ${whyCpu[device.reason](device.detail)}`
+
+/**
+ * What a process asks the processes it splits a render among to draw on: where it draws itself, so
+ * the parts draw alike, and one that can't fails rather than draw elsewhere.
+ */
+export const askedOf = (device: Rasterizer.DeviceInfo): "gpu" | "cpu" => (device._tag === "Gpu" ? "gpu" : "cpu")
+
+/** Where frames were drawn, as a line of a command's report. */
+export const drawnOnLine = (device: Rasterizer.DeviceInfo) => `Drawn ${onDevice(device)}`
+
 /** What a measure has recorded, and the tracer that records it. */
 export interface Measured {
   readonly tracer: Tracer.Tracer

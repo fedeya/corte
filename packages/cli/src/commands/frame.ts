@@ -51,7 +51,9 @@ export const frame = Command.make(
       const names = Option.isSome(focus) ? focus.value.split(",").map((name) => name.trim()) : []
       const focused = names.length === 0 ? undefined : yield* Focus.focus(whole, views, names, index)
       const picture = focused?.picture ?? whole
-      const canvas = yield* (yield* Rasterizer.Rasterizer).prepare(prepared.assets)
+      const rasterizer = yield* Rasterizer.Rasterizer
+      const { info: device } = yield* Rasterizer.Device
+      const canvas = yield* rasterizer.prepare(prepared.assets)
       const drawn = yield* Monitor.spinning(
         `drawing frame ${index}`,
         Still.draw(canvas, picture, still.format, still.quality).pipe(
@@ -86,6 +88,7 @@ export const frame = Command.make(
                     .filter((part) => part.ms >= 0.1)
                     .map((part) => ({ ...part, ms: Number(part.ms.toFixed(1)) })),
                   runs: took.runs,
+                  drawnOn: CliMeasure.drawnOn(device),
                 },
               }),
         },
@@ -110,6 +113,7 @@ export const frame = Command.make(
                         )
                         .join(" · ")})`
                 }`,
+                CliMeasure.drawnOnLine(device),
               ]),
           ...facts.warnings.map((warning) => `Warning: ${warning}`),
         ],
