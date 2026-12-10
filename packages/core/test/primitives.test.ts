@@ -1,7 +1,7 @@
 import { expect, it } from "@effect/vitest"
 import { Effect, FileSystem, Layer, Path, Schema } from "effect"
 import { assets } from "../../../examples/hello-video/settings.ts"
-import { interpolate, noise, progress, random, spring, Track, typewriter } from "corte-video/Animation"
+import { interpolate, noise, progress, random, spring, Track } from "corte-video/Animation"
 import { FrameIndex, make, prepare } from "corte-video/Composition"
 import { Easing, Assets, type Rasterizer, Scene, Skia, Video, VideoUI } from "corte-video"
 import * as Layout from "../src/render/layout.ts"
@@ -300,8 +300,6 @@ it("eases, springs and types", () => {
   expect(Math.max(...stiff)).toBeLessThanOrEqual(1)
   // Physical units: twice the frame rate, the same curve in seconds.
   expect(spring({ frame: 20, fps: 60 })).toBeCloseTo(spring({ frame: 10, fps: 30 }), 10)
-
-  expect(typewriter("HELLO", 3, { start: 1, perFrame: 2 })).toBe("HELL")
 })
 
 it("samples progress between named frame endpoints, linear unless eased", () => {

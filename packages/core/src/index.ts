@@ -1,6 +1,5 @@
 /**
- * Progress, interpolation, springs, noise and typewriter text: plain math on a frame
- * number.
+ * Progress, interpolation, springs and noise: plain math on a frame number.
  *
  * @category authoring
  */

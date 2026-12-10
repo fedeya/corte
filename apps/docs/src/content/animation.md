@@ -120,27 +120,6 @@ export const Pop = Video.view({
 
 Pass the result straight to the view. corte clamps opacities to [0, 1] and sizes to 0 and up; a negative scale mirrors.
 
-## Typing
-
-`Animation.typewriter` reveals text a character at a time. It counts graphemes, not code points, so emoji and accented letters appear whole.
-
-```ts
-import { Animation, Video } from "corte-video"
-
-export const Typing = Video.view({
-  name: "Typing",
-  reads: { time: Video.Time },
-  view: (h) =>
-    h.group
-      .overlap({ padding: { x: 160 }, align: { x: "start", y: "center" } })
-      .children(
-        h.label
-          .style({ fontSize: 72, fill: "#FFFAED" })
-          .children(Animation.typewriter("HELLO, WORLD. 👋", h.reads.time.frame, { start: 12, perFrame: 0.5 })),
-      ),
-})
-```
-
 ## Randomness
 
 Frames render in any order, several at once, so there's no "next" random number. `Animation.random(seed, ...keys)` returns a number in [0, 1) that is always the same for the same seed and keys:

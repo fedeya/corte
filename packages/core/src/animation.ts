@@ -224,17 +224,3 @@ const segmenter = new Intl.Segmenter()
  */
 export const graphemes = (text: string): ReadonlyArray<string> =>
   Array.from(segmenter.segment(text), ({ segment }) => segment)
-
-/**
- * The part of `text` typed by `frame`, at `perFrame` characters a frame from `start`.
- *
- * @category text
- */
-export const typewriter = (
-  text: string,
-  frame: number,
-  { start = 0, perFrame = 1 }: { readonly start?: number; readonly perFrame?: number } = {},
-) =>
-  graphemes(text)
-    .slice(0, Math.max(0, Math.floor((frame - start) * perFrame)))
-    .join("")
