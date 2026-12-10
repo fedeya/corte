@@ -1,7 +1,9 @@
 //! corte's laid geometry, in pixels. The worker constructs paths, applies transforms and
 //! paints the group's children in layout order directly on the frame's Skia canvas.
 
-use crate::{Drawing, Picture, runtime_filter};
+use std::collections::BTreeMap;
+
+use crate::{Drawing, Picture, runtime_shader};
 use anyhow::{Context, Result};
 use serde::Deserialize;
 use skia_safe::{
@@ -51,6 +53,13 @@ pub enum Node {
         root: Box<Node>,
         filters: LayerFilters,
         placement: LayerGrid,
+    },
+    Shader {
+        image: PlacedImage,
+        columns: i32,
+        rows: i32,
+        shader: runtime_shader::Program,
+        inputs: BTreeMap<String, ShaderInput>,
     },
     Rect {
         x: f32,
@@ -646,8 +655,15 @@ pub enum LayerFilters {
         passes: Vec<crate::layer_filters::LayerFilter>,
     },
     SkSL {
-        passes: Vec<runtime_filter::Filter>,
+        passes: Vec<runtime_shader::Program>,
     },
+}
+
+#[derive(Deserialize)]
+pub struct ShaderInput {
+    width: i32,
+    height: i32,
+    root: Node,
 }
 #[derive(Deserialize)]
 struct Origin {
@@ -768,11 +784,11 @@ fn draw_layer(
         LayerFilters::BuiltIn { passes } => passes,
         LayerFilters::SkSL { passes } => {
             let size = (columns, rows);
-            let mut surface = runtime_filter::surface(canvas, size)?;
+            let mut surface = runtime_shader::surface(canvas, size)?;
             surface.canvas().clear(Color::TRANSPARENT);
             root.draw(surface.canvas(), frame)?;
             let bitmap =
-                runtime_filter::apply(canvas, surface.image_snapshot(), size, grid, passes)?;
+                runtime_shader::apply(canvas, surface.image_snapshot(), size, grid, passes)?;
             if bitmap.is_texture_backed() {
                 frame.sksl_gpu_layers.set(frame.sksl_gpu_layers.get() + 1);
             }
@@ -908,6 +924,35 @@ impl Node {
 
     pub(crate) fn draw(&self, canvas: &Canvas, frame: &Drawing) -> Result<()> {
         match self {
+            Self::Shader {
+                image,
+                columns,
+                rows,
+                shader,
+                inputs,
+            } => {
+                let mut drawn = BTreeMap::new();
+                for (name, input) in inputs {
+                    let mut surface = runtime_shader::surface(canvas, (input.width, input.height))?;
+                    surface.canvas().clear(Color::TRANSPARENT);
+                    input.root.draw(surface.canvas(), frame)?;
+                    drawn.insert(name.clone(), surface.image_snapshot());
+                }
+                let size = (*columns, *rows);
+                let mut surface = runtime_shader::surface(canvas, size)?;
+                runtime_shader::draw_source(surface.canvas(), size, shader, &drawn)?;
+                let bitmap = surface.image_snapshot();
+                if bitmap.is_texture_backed() {
+                    frame.sksl_gpu_sources.set(frame.sksl_gpu_sources.get() + 1);
+                }
+                place_layer(
+                    canvas,
+                    image,
+                    size,
+                    &bitmap,
+                    Rect::from_wh(*columns as f32, *rows as f32),
+                );
+            }
             Self::LayerInput {
                 width,
                 height,

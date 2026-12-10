@@ -124,7 +124,7 @@ export const TripView = (h: Video.H, params: Trip, content: ReadonlyArray<Video.
     .style({ resolution })
     .children(
       h.texture
-        .name("in")
+        .name("picture")
         .geometry({ width: Math.round(width * resolution), height: Math.round(height * resolution) })
         .children(
           resolution === 1

@@ -8,7 +8,7 @@ import * as Semaphore from "effect/Semaphore"
 import type { Canvas, Drawer, Inputs, SourceError } from "../pixels.ts"
 import * as Native from "./native.ts"
 
-// The GPU that 3D and shaders draw on, as a service: what Space and shaders use of it, typed. Its
+// The GPU that Space draws on, as a service. Its
 // layer is corte's native renderer, a module that draws with wgpu and ships in the platform
 // package, such as corte-native-linux-x64-gnu, which corte lists as an optional dependency. The
 // layer decodes the module's exports here, at its boundary, and nowhere else.
@@ -30,7 +30,7 @@ export class GpuNotInstalledError extends Schema.TaggedError<GpuNotInstalledErro
   }
 
   override get message(): string {
-    return `3D and shaders need the GPU renderer from ${Native.nativePackageName(this.platform)}. Corte has no build for this platform, or it was installed without its optional dependencies.`
+    return `3D needs the GPU renderer from ${Native.nativePackageName(this.platform)}. Corte has no build for this platform, or it was installed without its optional dependencies.`
   }
 }
 
@@ -61,7 +61,7 @@ export class GpuLoadError extends Schema.TaggedError<GpuLoadError>("corte/Pixels
  */
 export class GpuOutdatedError extends Schema.TaggedError<GpuOutdatedError>("corte/Pixels/GpuOutdatedError")(
   "GpuOutdatedError",
-  { feature: Schema.Literals(["space", "shaders"]), cause: Schema.Defect() },
+  { feature: Schema.Literal("space"), cause: Schema.Defect() },
 ) {
   /** Installing corte again, with its optional dependencies, fixes it. */
   get needsInstall(): boolean {
@@ -69,23 +69,7 @@ export class GpuOutdatedError extends Schema.TaggedError<GpuOutdatedError>("cort
   }
 
   override get message(): string {
-    return this.feature === "space"
-      ? "The 3D renderer isn't the one corte expects: reinstall corte"
-      : "The GPU renderer is older than this corte: reinstall corte"
-  }
-}
-
-/**
- * The compiler's report on a shader's WGSL, pointing at the shader's own lines.
- *
- * @category errors
- */
-export class ShaderCompileError extends Schema.TaggedError<ShaderCompileError>("corte/Pixels/ShaderCompileError")(
-  "ShaderCompileError",
-  { shader: Schema.String, report: Schema.String, cause: Schema.Defect() },
-) {
-  override get message(): string {
-    return this.report
+    return "The 3D renderer isn't the one corte expects: reinstall corte"
   }
 }
 
@@ -130,26 +114,13 @@ export class GpuCallError extends Schema.TaggedError<GpuCallError>("corte/Pixels
  * @category errors
  */
 export class GpuError extends Schema.TaggedError<GpuError>("corte/Pixels/GpuError")("GpuError", {
-  reason: Schema.Union([GpuNotInstalledError, GpuLoadError, GpuOutdatedError, ShaderCompileError, GpuCallError]),
+  reason: Schema.Union([GpuNotInstalledError, GpuLoadError, GpuOutdatedError, GpuCallError]),
 }) {
   override readonly cause = this.reason
 
   override get message(): string {
     return this.reason.message
   }
-}
-
-/**
- * A WGSL module compiled for the GPU.
- *
- * @category services
- */
-export interface Shader {
-  /**
-   * Draws a frame into `canvas`, straight RGBA at its size, off the main thread: `params` are its
-   * uniform struct's floats, `inputs` in the order it names them.
-   */
-  readonly draw: (canvas: Canvas, params: Float32Array, inputs: ReadonlyArray<Canvas>) => Effect.Effect<void, GpuError>
 }
 
 /**
@@ -253,19 +224,17 @@ export const SolidText = Schema.Struct({
 export type SolidText = typeof SolidText.Type
 
 /**
- * The GPU that `Space` and `Pixels.shader` draw on: a source that needs it says so in its type,
+ * The GPU that `Space` draws on: a source that needs it says so in its type,
  * and so does every composition that declares one. Provide `Gpu.layer`, corte's own renderer, at
  * the edge of the program with the platform's layers; it opens the renderer only when a source
- * first asks, so a composition that draws nothing on the GPU runs anywhere with it provided. Any
- * other implementation of these three can stand in for it, in a test or on a machine without one.
+ * first asks, so a composition that draws nothing on the GPU runs anywhere with it provided. A test
+ * can provide another implementation.
  *
  * @category services
  */
 export class Gpu extends Context.Service<
   Gpu,
   {
-    /** Compiles `wgsl`, a whole module with `corte_vertex` and `corte_fragment` reading `inputs` textures; fails with the compiler's report, at `label`'s lines. */
-    readonly shader: (label: string, wgsl: string, inputs: number) => Effect.Effect<Shader, GpuError>
     /** A new stage, empty, for one source of 3D. */
     readonly stage: Effect.Effect<Stage, GpuError>
     /** `text`'s outlines in a font made solid, `depth` deep, one unit an em, its baseline at y = 0 and centered across. */
@@ -314,17 +283,8 @@ const decodeStage = Schema.decodeUnknownEffect(
     renderTexture: Schema.optional(NativeFunction),
   }),
 )
-const decodeShaders = Schema.decodeUnknownEffect(Schema.Struct({ Shader: NativeFunction }))
-const decodeShader = Schema.decodeUnknownEffect(Schema.Struct({ render: NativeFunction }))
 const decodeIndex = Schema.decodeUnknownEffect(Schema.Int)
 const decodeSolidText = Schema.decodeUnknownEffect(SolidText)
-
-/** The compiler's report, without wgpu's wrapping, pointing at `label`'s own lines. */
-const report = (label: string, cause: unknown) => {
-  const message = Predicate.isError(cause) ? cause.message : String(cause)
-  const at = message.indexOf("Shader '")
-  return (at < 0 ? message : message.slice(at)).replaceAll("┌─ wgsl:", `┌─ ${label}:`).trimEnd()
-}
 
 /** A native call that may throw, its result decoded. */
 const call = <A>(
@@ -353,7 +313,7 @@ const decodeTexture = Schema.decodeUnknownEffect(Schema.NullishOr(Schema.declare
  * written. A renderer built before draws wrote into the canvas answers with the pixels instead,
  * and leaves the canvas as it was: that's an outdated renderer, not a clear frame.
  */
-const drawn = (permits: Semaphore.Semaphore, feature: GpuOutdatedError["feature"], run: () => unknown) =>
+const drawn = (permits: Semaphore.Semaphore, run: () => unknown) =>
   permits
     .withPermits(1)(
       Effect.uninterruptible(
@@ -362,7 +322,7 @@ const drawn = (permits: Semaphore.Semaphore, feature: GpuOutdatedError["feature"
     )
     .pipe(
       Effect.flatMap((answer) =>
-        decodeDrawn(answer).pipe(Effect.mapError((cause) => fail(new GpuOutdatedError({ feature, cause })))),
+        decodeDrawn(answer).pipe(Effect.mapError((cause) => fail(new GpuOutdatedError({ feature: "space", cause })))),
       ),
     )
 
@@ -381,38 +341,6 @@ const renderer = Effect.fnUntraced(function* (addon: Effect.Effect<unknown, GpuE
       ),
     ),
   )
-  const shaders = yield* Effect.cached(
-    addon.pipe(
-      Effect.flatMap((exports) =>
-        decodeShaders(exports).pipe(
-          Effect.flatMap((binding) =>
-            decodeShader(binding.Shader.prototype).pipe(Effect.map((methods) => ({ ...binding, methods }))),
-          ),
-          Effect.mapError((cause) => fail(new GpuOutdatedError({ feature: "shaders", cause }))),
-        ),
-      ),
-    ),
-  )
-
-  const shader = Effect.fnUntraced(function* (label: string, wgsl: string, inputs: number) {
-    const { Shader, methods } = yield* shaders
-    const compiled = yield* Effect.try({
-      try: (): unknown => Reflect.construct(Shader, [label, wgsl, inputs]),
-      catch: (cause) => fail(new ShaderCompileError({ shader: label, report: report(label, cause), cause })),
-    })
-    const draw = (canvas: Canvas, params: Float32Array, frameInputs: ReadonlyArray<Canvas>) =>
-      drawn(permits, "shaders", (): unknown =>
-        Reflect.apply(methods.render, compiled, [
-          canvas.width,
-          canvas.height,
-          params,
-          frameInputs.map(({ width, height, rgba }) => ({ width, height, rgba })),
-          canvas.rgba,
-        ]),
-      )
-    return { draw }
-  })
-
   const stage = Effect.gen(function* () {
     const { Renderer, methods } = yield* space
     const made = yield* Effect.try({
@@ -449,7 +377,7 @@ const renderer = Effect.fnUntraced(function* (addon: Effect.Effect<unknown, GpuE
       addPanorama: (width: number, height: number, rgb: Float32Array) =>
         call("addPanorama", decodeIndex, (): unknown => Reflect.apply(methods.addPanorama, made, [width, height, rgb])),
       render: (canvas: Canvas, frames: ReadonlyArray<WorldFrame>, textures: ReadonlyArray<FrameTexture>) =>
-        drawn(permits, "space", (): unknown =>
+        drawn(permits, (): unknown =>
           Reflect.apply(methods.render, made, [...args(canvas, frames, textures), canvas.rgba]),
         ),
     }
@@ -488,5 +416,5 @@ const renderer = Effect.fnUntraced(function* (addon: Effect.Effect<unknown, GpuE
       ),
     )
 
-  return Gpu.of({ shader, stage, solidText })
+  return Gpu.of({ stage, solidText })
 })

@@ -99,7 +99,7 @@ export const cards: ReadonlyArray<Card> = [
   },
   {
     title: "Shaders",
-    text: "WGSL on the GPU, reading other parts of the frame as textures.",
+    text: "SkSL inside Skia, reading other parts of the frame as images.",
     guide: "pixels-and-3d",
     show: picture(card("shader"), "A frame of Turbina: rings of cows spiralling in a shader tunnel"),
     wide: true,
@@ -410,7 +410,7 @@ export const departments: ReadonlyArray<Department> = [
     modules: ["Pixels", "Space"],
     features: [
       { title: "Pixels from code", text: "A pure function that fills a canvas." },
-      { title: "Shaders", text: "WGSL on the GPU, reading the frame as textures." },
+      { title: "Shaders", text: "SkSL inside Skia, with named image inputs." },
       { title: "3D worlds", text: "Boxes, spheres, lathes, extrusions, solid text, OBJ and glTF with skeletons." },
       {
         title: "Materials and light",

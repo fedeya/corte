@@ -56,6 +56,7 @@ const Rendered = Schema.Struct({
   bytes: Schema.Uint8Array,
   layerPixels: Schema.Array(Schema.Finite),
   skslGpuLayers: Schema.Int,
+  skslGpuSources: Schema.Int,
 })
 const decodeRendered = Schema.decodeUnknownEffect(Rendered)
 const decodeMetalDevice = Schema.decodeUnknownEffect(Schema.NullishOr(Schema.String))
@@ -163,7 +164,13 @@ type RasterLayer = {
   readonly filters: Svg.NativeLayer["filters"]
   readonly placement: Pixels.Placement
 }
-type Command = RasterLayer | Group | Drawn.Rect | Drawn.Ellipse | Drawn.Path | Image | Line
+type Shader = Pick<Svg.NativeShader, "columns" | "rows"> & {
+  readonly _tag: "Shader"
+  readonly image: Image
+  readonly shader: Svg.NativeShader["program"]
+  readonly inputs: Readonly<Record<string, { readonly width: number; readonly height: number; readonly root: Command }>>
+}
+type Command = RasterLayer | Shader | Group | Drawn.Rect | Drawn.Ellipse | Drawn.Path | Image | Line
 const empty: Group = { _tag: "Group", children: [] }
 
 const textBox = (box: Drawn.TextBox, x: number, y: number, width: number, height: number): Drawn.Rect => {
@@ -283,7 +290,7 @@ const prepare = (binding: Binding, assets: Assets.Loaded, onGpu: boolean) =>
       scene: Drawn.Frame,
       layers: Svg.Layers,
       registered: ReadonlyArray<Bitmap>,
-      nativeLayers: ReadonlyMap<string, Svg.NativeLayer>,
+      nativeDraws: ReadonlyMap<string, Svg.NativeLayer | Svg.NativeShader>,
       output: "layer" | "rgba" | "png",
       background?: number,
       shared: ReadonlyArray<SharedImage> = [],
@@ -305,17 +312,36 @@ const prepare = (binding: Binding, assets: Assets.Loaded, onGpu: boolean) =>
               const layer = layers.get(path)
               const image: Image | undefined =
                 layer === undefined ? undefined : { ...layer, _tag: "Image", fit: "fill" }
-              if (layer !== undefined && !nativeLayers.has(layer.href)) visibleLayers.add(layer.href)
-              if (node._tag === "Pixels") return Effect.succeed(image ?? empty)
+              const native = image === undefined ? undefined : nativeDraws.get(image.href)
+              if (layer !== undefined && native === undefined) visibleLayers.add(layer.href)
+              if (node._tag === "Pixels") {
+                if (image === undefined || native === undefined || !("program" in native)) {
+                  return Effect.succeed(image ?? empty)
+                }
+                return Effect.gen(function* () {
+                  const inputs = yield* Effect.forEach(native.inputs, ({ name, scene, layers }) =>
+                    command(scene.root, "r", layers).pipe(
+                      Effect.map((root) => [name, { width: scene.width, height: scene.height, root }] as const),
+                    ),
+                  )
+                  return {
+                    _tag: "Shader",
+                    image,
+                    columns: native.columns,
+                    rows: native.rows,
+                    shader: native.program,
+                    inputs: Object.fromEntries(inputs),
+                  } satisfies Shader
+                })
+              }
               return Effect.gen(function* () {
                 const mask =
                   node.mask === undefined
                     ? undefined
                     : yield* Effect.forEach(node.mask, (n, i) => command(n, `${path}~${i}`, layers))
                 if (image !== undefined) {
-                  const native = nativeLayers.get(image.href)
                   const child: Command =
-                    native === undefined
+                    native === undefined || !("frame" in native)
                       ? image
                       : {
                           _tag: "Layer",
@@ -392,10 +418,11 @@ const prepare = (binding: Binding, assets: Assets.Loaded, onGpu: boolean) =>
           catch: failed("draw"),
         }).pipe(
           Effect.flatMap((result) => decodeRendered(result).pipe(Effect.mapError(failed("readPixels")))),
-          Effect.tap(({ bytes, layerPixels, skslGpuLayers }) =>
+          Effect.tap(({ bytes, layerPixels, skslGpuLayers, skslGpuSources }) =>
             Effect.annotateCurrentSpan({
               "corte.layer.pixels": layerPixels,
               "corte.layers.sksl.gpu": skslGpuLayers,
+              "corte.sources.sksl.gpu": skslGpuSources,
               "corte.images.bytes":
                 pixels.reduce((n, p) => n + p.rgba.byteLength, 0) + encoded.reduce((n, p) => n + p.bytes.byteLength, 0),
               "corte.images.metal": textures.length,
@@ -417,14 +444,19 @@ const prepare = (binding: Binding, assets: Assets.Loaded, onGpu: boolean) =>
         const registered: Array<Pixels.Canvas & { readonly href: string }> = []
         const shared: Array<SharedImage> = []
         // Numbered in the frame, so the same frame is the same SVG; each draw takes its own.
-        const nativeLayers = new Map<string, Svg.NativeLayer>()
+        const nativeDraws = new Map<string, Svg.NativeLayer | Svg.NativeShader>()
         let nextLayer = 0
+        const registerNative = (plan: Svg.NativeLayer | Svg.NativeShader) => {
+          const href = `corte:layer:${nextLayer++}`
+          nativeDraws.set(href, plan)
+          return href
+        }
         const layers = yield* Svg.resolveLayers({
           scene,
           fonts: assets.fonts,
           sources: assets.sources,
           filters: assets.filters,
-          draw: (frame, layers) => drawWith(frame, layers, registered, nativeLayers, "layer"),
+          draw: (frame, layers) => drawWith(frame, layers, registered, nativeDraws, "layer"),
           ...(vectorExport || driverKey === null || driverKey === undefined
             ? {}
             : {
@@ -440,12 +472,8 @@ const prepare = (binding: Binding, assets: Assets.Loaded, onGpu: boolean) =>
           ...(vectorExport
             ? {}
             : {
-                nativeLayer: (plan: Svg.NativeLayer) =>
-                  Effect.sync(() => {
-                    const href = `corte:layer:${nextLayer++}`
-                    nativeLayers.set(href, plan)
-                    return href
-                  }),
+                nativeLayer: (plan: Svg.NativeLayer) => Effect.sync(() => registerNative(plan)),
+                nativeShader: registerNative,
               }),
           // Skia takes the pixels as they are: nothing to encode, and nothing to decode.
           register: (pixels) =>
@@ -455,11 +483,11 @@ const prepare = (binding: Binding, assets: Assets.Loaded, onGpu: boolean) =>
               return href
             }),
         })
-        return { scene, layers, registered, nativeLayers, shared }
+        return { scene, layers, registered, nativeDraws, shared }
       })
     const draw = (frame: Scene.Frame, png: boolean, background?: number) =>
-      Effect.flatMap(resolved(frame), ({ scene, layers, registered, nativeLayers, shared }) =>
-        drawWith(scene, layers, registered, nativeLayers, png ? "png" : "rgba", background, shared),
+      Effect.flatMap(resolved(frame), ({ scene, layers, registered, nativeDraws, shared }) =>
+        drawWith(scene, layers, registered, nativeDraws, png ? "png" : "rgba", background, shared),
       )
     const canvas: Canvas = {
       rgba: (frame, options) =>

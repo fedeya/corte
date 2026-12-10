@@ -3,11 +3,10 @@ import { Effect, Schema } from "effect"
 import { Component } from "effect/ui"
 import { Easing, Composition, Cut, Film, Footage, Pixels, Scene, Transition, Video } from "corte-video"
 import { assets } from "../../../examples/hello-video/settings.ts"
-import { services, skiaOver, withGpu } from "../../../tests/support.ts"
-import { spaceReady } from "../../../tests/space-support.ts"
+import { services, skiaOver } from "../../../tests/support.ts"
 
 // Programmable transitions between shots: the unified `Transition` catalog (`fade`, `wipe`, `slide`,
-// `iris`, `slice`, `zoom`), `Transition.make` custom Effect UI views, WGSL shader transitions,
+// `iris`, `slice`, `zoom`), `Transition.make` custom Effect UI views, SkSL shader transitions,
 // 1-bit dither dissolves, and `Transition.easing`.
 
 const video = { width: 40, height: 20, fps: 10 } as const
@@ -392,77 +391,79 @@ describe("Transition.make", () => {
     }).pipe(Effect.provide(services)),
   )
 
-  it.effect.skipIf(!spaceReady)(
-    "runs a WGSL shader transition sampling both outgoing and incoming textures on the GPU",
-    () =>
-      Effect.gen(function* () {
-        // 4x4 Bayer dither-threshold shader dissolve: every pixel comes wholly from outgoing or incoming.
-        const BayerDissolve = Pixels.shader("BayerDissolve", {
-          params: Schema.Struct({ progress: Schema.Finite }),
-          inputs: ["outgoing", "incoming"],
-          wgsl: `
-          fn bayer4(p: vec2u) -> f32 {
-            let x = p.x & 3u;
-            let y = p.y & 3u;
-            let row = array<vec4f, 4>(
-              vec4f( 0.0,  8.0,  2.0, 10.0),
-              vec4f(12.0,  4.0, 14.0,  6.0),
-              vec4f( 3.0, 11.0,  1.0,  9.0),
-              vec4f(15.0,  7.0, 13.0,  5.0),
-            );
-            return (row[y][x] + 0.5) / 16.0;
+  it.effect("runs a SkSL shader transition sampling both outgoing and incoming pictures", () =>
+    Effect.gen(function* () {
+      // 4x4 Bayer dither-threshold shader dissolve: every pixel comes wholly from outgoing or incoming.
+      const BayerDissolve = Pixels.shader("BayerDissolve", {
+        params: Schema.Struct({ progress: Schema.Finite }),
+        inputs: ["outgoing", "incoming"],
+        sksl: `
+          uniform shader outgoing;
+          uniform shader incoming;
+          uniform float2 canvasSize;
+          uniform float2 outgoingSize;
+          uniform float2 incomingSize;
+          uniform float progress;
+
+          float bayer4(float2 p) {
+            int x = int(mod(floor(p.x), 4.0));
+            int y = int(mod(floor(p.y), 4.0));
+            float4 row = y == 0 ? float4(0, 8, 2, 10)
+                       : y == 1 ? float4(12, 4, 14, 6)
+                       : y == 2 ? float4(3, 11, 1, 9)
+                                : float4(15, 7, 13, 5);
+            float value = x == 0 ? row.x : x == 1 ? row.y : x == 2 ? row.z : row.w;
+            return (value + 0.5) / 16.0;
           }
-          fn shade(uv: vec2f) -> vec4f {
-            let threshold = bayer4(vec2u(uv * canvas.size));
-            let a = sample(outgoing, uv);
-            let b = sample(incoming, uv);
-            return select(a, b, threshold < params.progress);
+          half4 main(float2 p) {
+            float2 uv = p / canvasSize;
+            return bayer4(p) < progress ? incoming.eval(uv * incomingSize) : outgoing.eval(uv * outgoingSize);
           }
         `,
-        })
+      })
 
-        const ShaderDissolve = Transition.make("ShaderDissolve", {
-          reads: { size: Video.Size },
-          view: (h, { outgoing, incoming, progress }) =>
-            h.pixels
-              .source(BayerDissolve.with({ progress }))
-              .geometry({ width: "fill", height: "fill" })
-              .children(
-                h.texture.name("outgoing").geometry(h.reads.size).children(outgoing),
-                h.texture.name("incoming").geometry(h.reads.size).children(incoming),
-              ),
-        })
+      const ShaderDissolve = Transition.make("ShaderDissolve", {
+        reads: { size: Video.Size },
+        view: (h, { outgoing, incoming, progress }) =>
+          h.pixels
+            .source(BayerDissolve.with({ progress }))
+            .geometry({ width: "fill", height: "fill" })
+            .children(
+              h.texture.name("outgoing").geometry(h.reads.size).children(outgoing),
+              h.texture.name("incoming").geometry(h.reads.size).children(incoming),
+            ),
+      })
 
-        const prepared = yield* prepare(
-          Film.composition({
-            video,
-            assets: { ...assets, sources: [BayerDissolve] },
-            timeline: () =>
-              Effect.gen(function* () {
-                yield* Film.shot(Scarlet, Effect.sleep("1 second"))
-                yield* Film.shot(Navy, Effect.sleep("1 second"), { transition: ShaderDissolve("0.4 seconds") })
-              }),
-          }),
-        )
+      const prepared = yield* prepare(
+        Film.composition({
+          video,
+          assets: { ...assets, sources: [BayerDissolve] },
+          timeline: () =>
+            Effect.gen(function* () {
+              yield* Film.shot(Scarlet, Effect.sleep("1 second"))
+              yield* Film.shot(Navy, Effect.sleep("1 second"), { transition: ShaderDissolve("0.4 seconds") })
+            }),
+        }),
+      )
 
-        const frame = yield* (yield* skiaOver(prepared.assets)).look(
-          yield* prepared.sceneAt(Composition.FrameIndex.make(10)),
-        )
-        let reds = 0
-        let blues = 0
-        for (let y = 0; y < video.height; y++) {
-          for (let x = 0; x < video.width; x++) {
-            const [r, g, b] = frame.at(x, y)
-            const isRed = r === 255 && g === 0 && b === 0
-            const isBlue = r === 0 && g === 0 && b === 255
-            expect(isRed || isBlue).toBe(true)
-            if (isRed) reds++
-            if (isBlue) blues++
-          }
+      const frame = yield* (yield* skiaOver(prepared.assets)).look(
+        yield* prepared.sceneAt(Composition.FrameIndex.make(10)),
+      )
+      let reds = 0
+      let blues = 0
+      for (let y = 0; y < video.height; y++) {
+        for (let x = 0; x < video.width; x++) {
+          const [r, g, b] = frame.at(x, y)
+          const isRed = r === 255 && g === 0 && b === 0
+          const isBlue = r === 0 && g === 0 && b === 255
+          expect(isRed || isBlue).toBe(true)
+          if (isRed) reds++
+          if (isBlue) blues++
         }
-        expect(reds).toBeGreaterThan(0)
-        expect(blues).toBeGreaterThan(0)
-      }).pipe(Effect.provide(withGpu)),
+      }
+      expect(reds).toBeGreaterThan(0)
+      expect(blues).toBeGreaterThan(0)
+    }).pipe(Effect.provide(services)),
   )
 })
 

@@ -4,42 +4,52 @@ import * as Schema from "effect/Schema"
 import type * as Pixels from "../pixels.ts"
 import * as Native from "./native.ts"
 
-export interface Filter {
+export interface Program {
   readonly name: string
   readonly source: string
-  readonly uniforms: Readonly<Record<string, number>>
+  readonly uniforms: Readonly<Record<string, ReadonlyArray<number>>>
 }
 
-// The native compositor can bind a prepared filter directly. Any rasterizer that works with
-// straight RGBA can still use its ordinary FilterDrawer.
-export const prepared = new WeakMap<
+// The compositor binds these directly. Drawers still support rasterizers that work with RGBA.
+export const preparedFilters = new WeakMap<
   Pixels.FilterDrawer,
-  (params: unknown) => Effect.Effect<Filter, Pixels.SourceError>
+  (params: unknown) => Effect.Effect<Program, Pixels.SourceError>
+>()
+export const preparedSources = new WeakMap<
+  Pixels.Drawer,
+  (params: unknown, inputs: ReadonlyArray<string>) => Effect.Effect<Program, Pixels.SourceError>
 >()
 
-type Check = (source: string, names: ReadonlyArray<string>) => void
+type Sizes = Readonly<Record<string, number>>
+type Check = (source: string, params: Sizes, inputs?: ReadonlyArray<string>) => void
 type Apply = (
   input: Uint8Array,
   width: number,
   height: number,
   placement: Pixels.Placement,
-  filter: Filter,
+  filter: Program,
+) => Promise<Uint8Array>
+type Draw = (
+  width: number,
+  height: number,
+  shader: Program,
+  inputs: ReadonlyArray<Pixels.Canvas & { readonly name: string }>,
 ) => Promise<Uint8Array>
 
 const decode = Schema.decodeUnknownEffect(
   Schema.Struct({
-    checkSkslFilter: Schema.declare((value): value is Check => Predicate.isFunction(value)),
+    checkSksl: Schema.declare((value): value is Check => Predicate.isFunction(value)),
     applySkslFilter: Schema.declare((value): value is Apply => Predicate.isFunction(value)),
+    drawSkslSource: Schema.declare((value): value is Draw => Predicate.isFunction(value)),
   }),
 )
 const binding = Effect.runSync(Effect.cached(Native.open.pipe(Effect.flatMap(({ exports }) => decode(exports)))))
 const bytes = Schema.decodeUnknownEffect(Schema.Uint8Array)
-export const uniforms = Schema.decodeUnknownEffect(
-  Schema.Record(
-    Schema.String,
-    Schema.Finite.check(Schema.makeFilter((value) => Number.isFinite(Math.fround(value)) || "Expected a finite float")),
-  ),
+const Float = Schema.Finite.check(
+  Schema.makeFilter((value) => Number.isFinite(Math.fround(value)) || "Expected a finite float"),
 )
+export const uniforms = Schema.decodeUnknownEffect(Schema.Record(Schema.String, Float))
+export const values = Schema.decodeUnknownEffect(Schema.Record(Schema.String, Schema.Array(Float)))
 
 class SkslCallError extends Schema.TaggedError<SkslCallError>()("SkslCallError", { cause: Schema.Defect() }) {
   override get message(): string {
@@ -47,12 +57,54 @@ class SkslCallError extends Schema.TaggedError<SkslCallError>()("SkslCallError",
   }
 }
 
-export const compile = Effect.fnUntraced(function* (source: string, names: ReadonlyArray<string>) {
-  const { checkSkslFilter, applySkslFilter } = yield* binding
-  yield* Effect.try({ try: () => checkSkslFilter(source, names), catch: (cause) => new SkslCallError({ cause }) })
-  return Effect.fnUntraced(function* (input: Pixels.Canvas, placement: Pixels.Placement, filter: Filter) {
+export class CompileError extends Schema.TaggedError<CompileError>()("SkslCompileError", {
+  report: Schema.String,
+  cause: Schema.Defect(),
+}) {
+  override get message(): string {
+    return this.report
+  }
+}
+
+const checked = Effect.fnUntraced(function* (source: string, params: Sizes, inputs?: ReadonlyArray<string>) {
+  const native = yield* binding
+  yield* Effect.try({
+    try: () => native.checkSksl(source, params, inputs),
+    catch: (cause) => new CompileError({ cause, report: Predicate.isError(cause) ? cause.message : String(cause) }),
+  })
+  return native
+})
+
+export const compileFilter = Effect.fnUntraced(function* (source: string, names: ReadonlyArray<string>) {
+  const { applySkslFilter } = yield* checked(source, Object.fromEntries(names.map((name) => [name, 1])))
+  return Effect.fnUntraced(function* (input: Pixels.Canvas, placement: Pixels.Placement, filter: Program) {
     const result = yield* Effect.tryPromise({
       try: () => applySkslFilter(input.rgba, input.width, input.height, placement, filter),
+      catch: (cause) => new SkslCallError({ cause }),
+    })
+    return yield* bytes(result)
+  })
+})
+
+export const compileSource = Effect.fnUntraced(function* (
+  source: string,
+  params: Sizes,
+  inputs: ReadonlyArray<string>,
+) {
+  const { drawSkslSource } = yield* checked(source, params, inputs)
+  return Effect.fnUntraced(function* (
+    size: Pick<Pixels.Canvas, "width" | "height">,
+    shader: Program,
+    images: Pixels.Inputs,
+  ) {
+    const result = yield* Effect.tryPromise({
+      try: () =>
+        drawSkslSource(
+          size.width,
+          size.height,
+          shader,
+          [...images].map(([name, image]) => ({ ...image, name })),
+        ),
       catch: (cause) => new SkslCallError({ cause }),
     })
     return yield* bytes(result)

@@ -5,7 +5,7 @@ This package contains corte's native renderers for Windows on ARM64. `corte-vide
 Its addon is `corte_native.node`.
 
 - The Skia rasterizer and frame converter for the encoder. It draws on the CPU or on the GPU with Vulkan.
-- The renderer for 3D (`Space`) and shaders (`Pixels.shader`). It draws on the GPU with Direct3D 12 or Vulkan.
+- The renderer for 3D (`Space`). It draws on the GPU with Direct3D 12 or Vulkan.
 
 ## Third-party code
 

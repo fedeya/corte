@@ -243,7 +243,7 @@ export const timeline = Effect.gen(function* () {
 
 Pipe any transition through `Transition.easing(Easing.easeOut)` to override its easing. It takes any [easing curve](/docs/animation#design-a-curve).
 
-Every built-in transition is built on `Transition.make`. For custom choreography, overlays across the seam, filtered dissolves, or WGSL shader transitions, define your own with `Transition.make`. Its `view` receives `{ outgoing, incoming, progress }` — ordinary `Video` drawings you can place inside `h.group`, `h.layer`, `h.mask`, or `h.texture` (for `h.pixels` shaders), even more than once.
+Every built-in transition is built on `Transition.make`. For custom choreography, overlays across the seam, filtered dissolves, or SkSL shader transitions, define your own with `Transition.make`. Its `view` receives `{ outgoing, incoming, progress }` — ordinary `Video` drawings you can place inside `h.group`, `h.layer`, `h.mask`, or `h.texture` (for `h.pixels` shaders), even more than once.
 
 ```ts
 import { Effect, Schema } from "effect"
@@ -252,10 +252,18 @@ import { Easing, Film, Pixels, Transition, Video } from "corte-video"
 const Burn = Pixels.shader("Burn", {
   params: Schema.Struct({ progress: Schema.Finite }),
   inputs: ["outgoing", "incoming"],
-  wgsl: `fn shade(uv: vec2f) -> vec4f {
-    let a = sample(outgoing, uv);
-    let b = sample(incoming, uv);
-    let t = smoothstep(params.progress - 0.05, params.progress + 0.05, uv.x + sin(uv.y * 10.0) * 0.04);
+  sksl: `
+  uniform shader outgoing;
+  uniform shader incoming;
+  uniform float2 outgoingSize;
+  uniform float2 incomingSize;
+  uniform float2 canvasSize;
+  uniform float progress;
+  half4 main(float2 p) {
+    float2 uv = p / canvasSize;
+    half4 a = outgoing.eval(uv * outgoingSize);
+    half4 b = incoming.eval(uv * incomingSize);
+    half t = half(smoothstep(progress - 0.05, progress + 0.05, uv.x + sin(uv.y * 10.0) * 0.04));
     return mix(b, a, t);
   }`,
 })

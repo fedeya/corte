@@ -186,7 +186,7 @@ export default Film.composition({
   `Transition.slide(over, { from? })`, `Transition.iris(over, { at? })`,
   `Transition.slice(over, { angle? })`, `Transition.zoom(over, { scale? })`; pipe any through
   `Transition.easing(Easing.easeOut)` to override its easing. For custom graphic, filtered, split or
-  WGSL shader transitions, define
+  SkSL shader transitions, define
   `Transition.make(name, { props?, reads?, easing?, view: (h, { outgoing, incoming, progress }, props) => ... })`
   and pass `transition: MyTransition(over, props)`. Without `transition`, the shot cuts in, as most
   should.
@@ -492,7 +492,7 @@ export const demo = Effect.gen(function* () {
   `resolution: 0.5` makes a costly source cheap while you iterate.
 - **A filter of your own** is `Pixels.filter`, run in a layer's `filters` with `Own.with(params)`;
   measure from `canvas.box` in `canvas.scale` units so the effect stays on the layer as it moves.
-- **A shader over any scene: `Pixels.shader`**, WGSL on the GPU. Its `inputs` are the `h.texture`
+- **A shader over any scene: `Pixels.shader`**, SkSL in Skia. Its `inputs` are the `h.texture`
   children of its `h.pixels`, so it can bend whatever a shot draws (the trip in
   `examples/turbina`):
 
@@ -501,22 +501,27 @@ import { Pixels, Video } from "corte-video"
 import { Effect, Schema } from "effect"
 
 const Bend = Pixels.shader("Bend", {
-  // The uniform struct: numbers are f32, tuples of 2 to 4 numbers vec2f to vec4f, colors vec3f.
+  // One uniform per param: numbers are float, tuples float2 to float4, colors float3.
   params: Schema.Struct({
     t: Schema.Finite,
     swirl: Schema.Finite.pipe(Schema.withConstructorDefault(Effect.succeed(1))), // may be left out
   }),
-  inputs: ["in"],
-  wgsl: `fn shade(uv: vec2f) -> vec4f {
-    let aspect = vec2f(canvas.size.x / canvas.size.y, 1.0);
-    let p = (uv - 0.5) * aspect;
-    let turn = params.swirl * length(p) + params.t;
-    let q = vec2f(p.x * cos(turn) - p.y * sin(turn), p.x * sin(turn) + p.y * cos(turn));
-    return sample(in, q / aspect + 0.5);
+  inputs: ["picture"],
+  sksl: `
+  uniform shader picture;
+  uniform float2 canvasSize;
+  uniform float2 pictureSize;
+  uniform float t;
+  uniform float swirl;
+  half4 main(float2 xy) {
+    float2 p = (xy - canvasSize * 0.5) / canvasSize.y;
+    float turn = swirl * length(p) + t;
+    float2 q = float2(p.x * cos(turn) - p.y * sin(turn), p.x * sin(turn) + p.y * cos(turn));
+    return picture.eval((q * canvasSize.y / canvasSize + 0.5) * pictureSize);
   }`,
 })
 
-// In a shot: draw the scene into the texture "in", and the shader bends it.
+// In a shot: draw the scene into the texture "picture", and the shader bends it.
 export const Swirl = Video.view({
   name: "Swirl",
   reads: { time: Video.Time },
@@ -526,15 +531,16 @@ export const Swirl = Video.view({
       .geometry({ width: "fill", height: "fill" })
       .children(
         h.texture
-          .name("in")
+          .name("picture")
           .geometry({ width: 1920, height: 1080 })
           .children(h.label.geometry({ align: "center" }).style({ fontSize: 240, fill: "#FFFAED" }).children("SWIRL")),
       ),
 })
 ```
 
-  `shade(uv)` gets `uv` 0 to 1 from the top left and returns straight RGBA; it reads
-  `params.<name>`, `canvas.size` and `sample(input, uv)`. A compile error names the line in `wgsl`.
+  `main(float2 p)` receives raster pixels from the top left and returns premultiplied RGBA.
+  Declare uniforms for params and `canvasSize` for the output size. Sample each input in its
+  own pixels with `picture.eval(p)`. A compile error names the line in `sksl`.
 - **`Space.source(name, { meshes, textures, normalMaps, panoramas })` is a 3D world** drawn on the
   GPU. Meshes: `Space.box`, `plane`, `sphere`, `cylinder`, `lathe`, `extrude`, `tube` (one mesh
   along a path: rails, cables, a horn), `sweep`, `combine`, `text`, and `file(url)` for OBJ, glTF

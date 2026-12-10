@@ -2,8 +2,8 @@ import { Pixels } from "corte-video"
 import { Effect, Schema } from "effect"
 
 // Sources of pixels that bend whatever they're handed. `Viaje` takes any scene as its input, an
-// `h.texture` named "in", and folds, twists, ripples, splits and recolors it: a fragment shader,
-// on the GPU. `Fractal` draws the Mandelbrot set, deep, on the CPU, in doubles a GPU doesn't have.
+// `h.texture` named "picture", and folds, twists, ripples, splits and recolors it in SkSL.
+// `Fractal` draws the Mandelbrot set, deep, on the CPU, in double precision.
 
 const Unit = Schema.Finite
 const defaulted = (value: number) => Unit.pipe(Schema.withConstructorDefault(Effect.succeed(value)))
@@ -37,63 +37,69 @@ export type Trip = Schema.Struct.MakeIn<typeof TripParams.fields>
 
 export const Viaje = Pixels.shader("Viaje", {
   params: TripParams,
-  inputs: ["in"],
-  wgsl: /* wgsl */ `
-const tau = 6.283185307179586;
+  inputs: ["picture"],
+  sksl: `
+uniform shader picture;
+uniform float2 pictureSize;
+uniform float2 canvasSize;
+uniform float t;
+uniform float kaleido;
+uniform float spin;
+uniform float swirl;
+uniform float warp;
+uniform float waves;
+uniform float zoom;
+uniform float split;
+uniform float acid;
+uniform float bands;
+uniform float hue;
+uniform float invert;
 
-/** A turn of the color wheel, h from 0 to 1. */
-fn rainbow(h: f32) -> vec3f {
-  let x = fract(h) * 6.0;
-  return clamp(vec3f(abs(x - 3.0) - 1.0, 2.0 - abs(x - 2.0), 2.0 - abs(x - 4.0)), vec3f(0.0), vec3f(1.0));
+const float tau = 6.283185307179586;
+
+float3 rainbow(float h) {
+  float x = fract(h) * 6.0;
+  return clamp(float3(abs(x - 3.0) - 1.0, 2.0 - abs(x - 2.0), 2.0 - abs(x - 4.0)), 0.0, 1.0);
 }
 
-/** Mirrored repeat, in texels: a coordinate past an edge comes back the other way. */
-fn mirror(value: f32, size: f32) -> f32 {
-  let period = size * 2.0;
-  let m = value - floor(value / period) * period;
-  return select(m, period - m, m >= size);
+float2 mirror(float2 p, float2 size) {
+  float2 period = 2.0 * max(size, float2(1.0));
+  float2 m = p - floor(p / period) * period;
+  return min(m, period - m);
 }
 
-/** The input at a point in its texels, smoothly, mirrored at the edges. */
-fn texel(at: vec2f) -> vec4f {
-  let size = vec2f(textureDimensions(in));
-  return sample(in, (vec2f(mirror(at.x, size.x - 1.0), mirror(at.y, size.y - 1.0)) + 0.5) / size);
+float3 texel(float2 p) {
+  return float3(picture.eval(mirror(p - 0.5, pictureSize - 1.0) + 0.5).rgb);
 }
 
-fn shade(uv: vec2f) -> vec4f {
-  let size = canvas.size;
-  let scale = f32(textureDimensions(in).y) / size.y;
+half4 main(float2 xy) {
   // Centred, in frame heights.
-  var p = (uv * size - size * 0.5) / size.y / params.zoom;
-  if (params.kaleido > 0.0 || params.swirl != 0.0) {
-    let r = length(p);
-    var a = atan2(p.y, p.x) + params.swirl * r * 2.0;
-    if (params.kaleido > 0.0) {
-      let wedge = tau / params.kaleido;
-      a = a - params.spin;
-      a = a - floor(a / wedge) * wedge;
-      if (a > wedge * 0.5) { a = wedge - a; }
-      a = a + params.spin;
+  float2 p = (xy - 0.5 * canvasSize) / canvasSize.y / zoom;
+  if (kaleido > 0.0 || swirl != 0.0) {
+    float r = length(p);
+    float a = atan(p.y, p.x) + swirl * r * 2.0;
+    if (kaleido > 0.0) {
+      float wedge = tau / kaleido;
+      a -= spin;
+      a -= floor(a / wedge) * wedge;
+      a = min(a, wedge - a) + spin;
     }
-    p = vec2f(cos(a), sin(a)) * r;
+    p = float2(cos(a), sin(a)) * r;
   }
-  if (params.warp != 0.0) {
-    p = p + params.warp * vec2f(
-      sin(p.y * params.waves * tau + params.t * 2.1),
-      sin(p.x * params.waves * tau * 1.3 + params.t * 1.7),
-    );
+  if (warp != 0.0) {
+    p += warp * float2(sin(p.y * waves * tau + t * 2.1), sin(p.x * waves * tau * 1.3 + t * 1.7));
   }
-  let at = (p * size.y + size * 0.5) * scale - 0.5;
-  var color = texel(at).rgb;
-  if (params.split != 0.0) {
-    let off = p / (length(p) + 1e-6) * params.split * size.y * scale;
-    color = vec3f(texel(at + off).r, color.g, texel(at - off).b);
+  float2 at = (p * canvasSize.y + canvasSize * 0.5) * pictureSize.y / canvasSize.y;
+  float3 color = texel(at);
+  if (split != 0.0) {
+    float2 off = p / (length(p) + 1e-6) * split * pictureSize.y;
+    color = float3(texel(at + off).r, color.g, texel(at - off).b);
   }
-  if (params.acid > 0.0) {
-    let light = dot(color, vec3f(0.3, 0.59, 0.11));
-    color = mix(color, rainbow(light * params.bands + params.hue) * (0.35 + 0.65 * light), params.acid);
+  if (acid > 0.0) {
+    float light = dot(color, float3(0.3, 0.59, 0.11));
+    color = mix(color, rainbow(light * bands + hue) * (0.35 + 0.65 * light), acid);
   }
-  return vec4f(color + (1.0 - 2.0 * color) * params.invert, 1.0);
+  return half4(half3(color + (1.0 - 2.0 * color) * invert), 1.0);
 }
 `,
 })

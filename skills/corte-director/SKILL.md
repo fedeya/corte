@@ -78,7 +78,7 @@ preference.
 ### 1. Brief and research
 
 **Preflight** first, and write what the machine can do into `plan/brief.md`, so no director pitches
-what can't be built: `corte doctor --json` lists FFmpeg, the GPU (3D and shaders), each voice, the
+what can't be built: `corte doctor --json` lists FFmpeg, the 3D GPU, each voice, the
 image generators that are ready, Blender and `uv`, and for each missing one the command that brings
 it. Note whether you can start subagents, and whether any model you can reach watches video or
 hears audio natively: it changes how critique works (`references/braintrust.md`).

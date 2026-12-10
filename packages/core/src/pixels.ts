@@ -7,7 +7,7 @@ import * as SchemaAST from "effect/SchemaAST"
 import type * as Scope from "effect/Scope"
 import type * as ChildProcessSpawner from "effect/process/ChildProcessSpawner"
 import * as Css from "./internal/color.ts"
-import { Gpu, GpuError } from "./internal/gpu.ts"
+import { GpuError } from "./internal/gpu.ts"
 import * as Sksl from "./internal/sksl.ts"
 import * as SourceThreads from "./internal/source-threads.ts"
 import { SpaceError } from "./internal/space-errors.ts"
@@ -21,8 +21,6 @@ export {
   GpuNotInstalledError,
   GpuOperation,
   GpuOutdatedError,
-  ShaderCompileError,
-  type Shader as GpuShader,
   type SolidText,
   type Stage as GpuStage,
   type WorldFrame,
@@ -61,7 +59,7 @@ export class InvalidParamsError extends Schema.TaggedError<InvalidParamsError>("
 }
 
 /**
- * Its drawing failed, or its SkSL program could not be prepared.
+ * Its drawing failed or its native renderer could not be opened.
  *
  * @category errors
  */
@@ -71,6 +69,20 @@ export class DrawFailedError extends Schema.TaggedError<DrawFailedError>("corte/
 ) {
   override get message(): string {
     return Predicate.isError(this.cause) ? this.cause.message : String(this.cause)
+  }
+}
+
+/**
+ * Skia rejected the shader program, its declared inputs or its uniform bindings during preparation.
+ *
+ * @category errors
+ */
+export class ShaderCompileError extends Schema.TaggedError<ShaderCompileError>("corte/Pixels/ShaderCompileError")(
+  "ShaderCompileError",
+  { shader: Schema.String, report: Schema.String, cause: Schema.Defect() },
+) {
+  override get message(): string {
+    return this.report
   }
 }
 
@@ -125,7 +137,7 @@ export class GpuFailedError extends Schema.TaggedError<GpuFailedError>("corte/Pi
 }
 
 /**
- * A shader's param or input has a name WGSL can't use.
+ * A shader's param or input has an invalid SkSL name.
  *
  * @category errors
  */
@@ -191,6 +203,7 @@ export class SourceError extends Schema.TaggedError<SourceError>("corte/Pixels/S
   reason: Schema.Union([
     InvalidParamsError,
     DrawFailedError,
+    ShaderCompileError,
     PartUnreadableError,
     InvalidPartError,
     GpuFailedError,
@@ -213,6 +226,13 @@ const sourceError =
   (source: string) =>
   (reason: SourceError["reason"]): SourceError =>
     new SourceError({ source, reason })
+
+const shaderFailed = (name: string) => (cause: unknown) =>
+  sourceError(name)(
+    Schema.is(Sksl.CompileError)(cause)
+      ? new ShaderCompileError({ shader: name, report: cause.report, cause: cause.cause })
+      : new DrawFailedError({ cause }),
+  )
 
 /**
  * What a frame gives a source to draw with besides its params: its inputs, drawn to pixels, by
@@ -288,7 +308,7 @@ export interface FilterDrawer {
 /**
  * A source of pixels. Declare it in the composition's `assets.sources`, and show it with
  * `h.pixels.source(Rings.with(params)).geometry({ width: "fill", height: "fill" })`. `R` is what it needs to
- * get ready beyond the platform and its preparation's `Scope`, such as `Gpu` for 3D and shaders or
+ * get ready beyond the platform and its preparation's `Scope`, such as `Gpu` for 3D or
  * a service of the film's own; a composition that declares it needs it too, for
  * `Composition.provide`. `E` is what its own `prepare` fails with, besides `SourceError`; loading
  * the composition's assets fails with it, unchanged.
@@ -718,7 +738,7 @@ export function filter<S extends Schema.Codec<unknown, unknown>, E, R>(
       ? Effect.gen(function* () {
           const source = options.sksl
           const names = Object.keys(options.params.fields)
-          const apply = yield* Sksl.compile(source, names).pipe(Effect.mapError(drawFailed))
+          const apply = yield* Sksl.compileFilter(source, names).pipe(Effect.mapError(shaderFailed(name)))
           const bind = (input: unknown) =>
             decoded(input).pipe(
               Effect.flatMap((value) =>
@@ -729,7 +749,7 @@ export function filter<S extends Schema.Codec<unknown, unknown>, E, R>(
               Effect.map((values) => ({
                 name,
                 source,
-                uniforms: Object.fromEntries(names.map((key) => [key, values[key] ?? 0])),
+                uniforms: Object.fromEntries(names.map((key) => [key, [values[key] ?? 0]])),
               })),
             )
           const compiled: FilterDrawer = {
@@ -741,7 +761,7 @@ export function filter<S extends Schema.Codec<unknown, unknown>, E, R>(
                 Effect.asVoid,
               ),
           }
-          Sksl.prepared.set(compiled, bind)
+          Sksl.preparedFilters.set(compiled, bind)
           return compiled
         })
       : options.draw !== undefined
@@ -775,11 +795,7 @@ export function filter<S extends Schema.Codec<unknown, unknown>, E, R>(
  */
 export const isFilter = (u: unknown): u is Filter<never, unknown, unknown> => Predicate.hasProperty(u, FilterTypeId)
 
-// Shaders: sources whose drawing is a fragment shader in WGSL, run on the GPU. Their params are a
-// struct of numbers, colors and vectors, which become the shader's own uniform struct.
-
-/**
- * What a shader's params hold: a number, a color, or a vector of two to four numbers.
+/** The values a shader's params hold: a number, a color or a vector of two to four numbers.
  *
  * @category sources
  */
@@ -790,171 +806,73 @@ export type Uniform =
   | readonly [number, number, number]
   | readonly [number, number, number, number]
 
-type Kind = "f32" | "vec2f" | "vec3f" | "vec4f" | "color"
-
-/** Each kind's alignment and size in bytes, as WGSL lays out a uniform struct, and its WGSL type. */
-const layouts: Record<Kind, readonly [align: number, size: number, wgsl: string]> = {
-  f32: [4, 4, "f32"],
-  vec2f: [8, 8, "vec2f"],
-  vec3f: [16, 12, "vec3f"],
-  vec4f: [16, 16, "vec4f"],
-  color: [16, 12, "vec3f"],
-}
-
-/** What a field of the params' Schema becomes in the struct, read from the type it decodes to. */
-const kindOf = (ast: SchemaAST.AST): Kind | undefined => {
+const components = (ast: SchemaAST.AST): number | undefined => {
   const type = SchemaAST.toType(ast)
-  if (type._tag === "Number") return "f32"
-  if (type._tag === "String") return "color"
+  if (type._tag === "Number") return 1
+  if (type._tag === "String") return 3
+  if (type._tag === "Literal") {
+    if (typeof type.literal === "number") return 1
+    if (typeof type.literal === "string") return 3
+    return undefined
+  }
+  if (type._tag === "Union") {
+    const widths = new Set(type.types.map(components))
+    return widths.size === 1 ? widths.values().next().value : undefined
+  }
   if (type._tag !== "Arrays" || type.rest.length > 0) return undefined
-  if (!type.elements.every((element) => SchemaAST.toType(element)._tag === "Number")) return undefined
-  return type.elements.length === 2
-    ? "vec2f"
-    : type.elements.length === 3
-      ? "vec3f"
-      : type.elements.length === 4
-        ? "vec4f"
-        : undefined
+  if (!type.elements.every((element) => components(element) === 1)) return undefined
+  const length = type.elements.length
+  return length >= 2 && length <= 4 ? length : undefined
 }
 
-// Names the module declares round the shader's own code.
-const given = new Set([
-  "params",
-  "canvas",
-  "bilinear",
-  "nearest",
-  "sample",
-  "shade",
-  "Params",
-  "Canvas",
-  "corte_vertex",
-  "corte_fragment",
-])
-
-/** A name WGSL takes: letters, digits and `_`, not starting with a digit or `__`, and not `_` alone. */
-const WgslName = Schema.String.check(
-  Schema.makeFilter(
-    (name: string) =>
-      (/^[A-Za-z_][A-Za-z0-9_]*$/.test(name) && name !== "_" && !name.startsWith("__")) ||
-      `${JSON.stringify(name)} isn't a name WGSL takes: letters, digits and _, not starting with a digit or __`,
-  ),
+const Name = Schema.String.check(
+  Schema.makeFilter((name: string) => /^[A-Za-z_][A-Za-z0-9_]*$/.test(name) || "Expected a SkSL identifier"),
 )
-
-/** An input's name, which the module declares as a texture: a name WGSL takes, and none of corte's own. */
-const InputName = WgslName.check(
-  Schema.makeFilter(
-    (name: string) =>
-      !given.has(name) || `${JSON.stringify(name)} is one of the names corte declares: ${[...given].join(", ")}`,
-  ),
-)
-
-const decodeParamNames = Schema.decodeUnknownEffect(Schema.Array(WgslName))
-const decodeInputNames = Schema.decodeUnknownEffect(Schema.Array(InputName))
-
-interface Field {
-  readonly key: string
-  readonly kind: Kind
-  /** Where it starts in the struct, in floats. */
-  readonly at: number
-}
-
-/** The params' struct as WGSL lays it out, or the first field it can't hold. */
-const layoutOf = (
-  fields: Schema.Struct.Fields,
-): { readonly fields: ReadonlyArray<Field>; readonly floats: number } | string => {
-  let offset = 0
-  const laid: Array<Field> = []
-  for (const [key, field] of Object.entries(fields)) {
-    const kind = kindOf(field.ast)
-    if (kind === undefined) return key
-    const [align, size] = layouts[kind]
-    offset = Math.ceil(offset / align) * align
-    laid.push({ key, kind, at: offset / 4 })
-    offset += size
-  }
-  return { fields: laid, floats: Math.max(16, Math.ceil(offset / 16) * 16) / 4 }
-}
-
-/** What corte declares after the shader's own code: its params, the canvas, samplers, inputs and entry points. */
-const prelude = (fields: ReadonlyArray<Field>, inputs: ReadonlyArray<string>) =>
-  [
-    "",
-    "// corte: what the shader is given, after its own code so errors point at its own lines.",
-    ...(fields.length === 0
-      ? []
-      : [
-          `struct Params {\n${fields.map(({ key, kind }) => `  ${key}: ${layouts[kind][2]},`).join("\n")}\n}`,
-          "@group(0) @binding(0) var<uniform> params: Params;",
-        ]),
-    "struct Canvas { size: vec2f }",
-    "@group(0) @binding(1) var<uniform> canvas: Canvas;",
-    "@group(0) @binding(2) var bilinear: sampler;",
-    "@group(0) @binding(3) var nearest: sampler;",
-    ...inputs.map((input, index) => `@group(0) @binding(${4 + index}) var ${input}: texture_2d<f32>;`),
-    "fn sample(picture: texture_2d<f32>, uv: vec2f) -> vec4f { return textureSampleLevel(picture, bilinear, uv, 0.0); }",
-    "@vertex fn corte_vertex(@builtin(vertex_index) index: u32) -> @builtin(position) vec4f {",
-    "  let x = f32((index << 1u) & 2u);",
-    "  let y = f32(index & 2u);",
-    "  return vec4f(x * 2.0 - 1.0, 1.0 - y * 2.0, 0.0, 1.0);",
-    "}",
-    "@fragment fn corte_fragment(@builtin(position) position: vec4f) -> @location(0) vec4f {",
-    "  return clamp(shade(position.xy / canvas.size), vec4f(0.0), vec4f(1.0));",
-    "}",
-  ].join("\n")
-
-/** Decoded params as the floats of their struct: colors are their red, green and blue from 0 to 1, a param left out 0. */
-const pack = (fields: ReadonlyArray<Field>, floats: number, params: Readonly<Record<string, Uniform>>) => {
-  const out = new Float32Array(floats)
-  for (const { key, at } of fields) {
-    const value = params[key]
-    if (value === undefined) continue
-    out.set(typeof value === "number" ? [value] : typeof value === "string" ? Css.channels(value) : value, at)
-  }
-  return out
-}
+const decodeNames = Schema.decodeUnknownEffect(Schema.Array(Name))
 
 /**
- * A source drawn by a fragment shader in WGSL, on the GPU. `wgsl` defines
- * `fn shade(uv: vec2f) -> vec4f`: `uv` runs from 0 to 1 across the canvas from its top left, and
- * it returns straight RGBA from 0 to 1. It reads `params.<name>` (a number is `f32`, a vector of
- * two to four numbers `vec2f` to `vec4f`, a color `vec3f`), `canvas.size` in pixels, and each of
- * `inputs` by name, a `texture_2d<f32>` of straight RGBA that `sample(name, uv)` reads smoothly
- * anywhere in the code; `bilinear` and `nearest` are its samplers. Colors are as stored, not linear
- * light. `with` takes the params as the Schema's `make` does, so a field with a constructor default
- * may be left out: `zoom: Schema.Finite.pipe(Schema.withConstructorDefault(Effect.succeed(1)))`.
- * An optional field left out is 0 in the shader.
+ * A source of pixels from a SkSL shader, placed with `h.pixels.source(...)`. For an effect
+ * applied to the contents of a layer, use `Pixels.filter`.
  *
- * Like any source it's a pure function of its params: give it the time for pixels that move.
- * Compile errors fail the source, with the line in `wgsl` they're on.
+ * Define `half4 main(float2 p)`, where `p` runs from the top left across the source's raster
+ * pixels. Declare `uniform float2 canvasSize;` if you need the source's raster size. Each named
+ * input is a `uniform shader` sampled with `input.eval(p)` in that input's pixels, clamped at
+ * its edges. Declare a `uniform float2` with the input name followed by `Size` to read its size.
+ * The shader returns premultiplied RGBA.
+ *
+ * Each param field is a uniform of the same name. Numbers use `float`, vectors use `float2`,
+ * `float3` or `float4`, and opaque CSS colors use `float3` of RGB from 0 to 1. Optional fields default
+ * to zero. Compilation fails during asset preparation with the compiler's report.
  *
  * ```ts
  * import { Pixels, Scene, Video } from "corte-video"
  * import { Schema } from "effect"
  *
  * const Tint = Pixels.shader("Tint", {
- *   params: Schema.Struct({ color: Scene.Color, amount: Schema.Finite }),
+ *   params: Schema.Struct({ tint: Scene.Color, amount: Schema.Finite }),
  *   inputs: ["picture"],
- *   wgsl: `fn shade(uv: vec2f) -> vec4f {
- *     let seen = sample(picture, uv);
- *     return vec4f(mix(seen.rgb, seen.rgb * params.color, params.amount), seen.a);
- *   }`,
+ *   sksl: `
+ *     uniform shader picture;
+ *     uniform float2 pictureSize;
+ *     uniform float2 canvasSize;
+ *     uniform float3 tint;
+ *     uniform float amount;
+ *     half4 main(float2 p) {
+ *       half4 seen = picture.eval(p * pictureSize / canvasSize);
+ *       return half4(seen.rgb * half3(mix(float3(1), tint, amount)), seen.a);
+ *     }
+ *   `,
  * })
  *
- * // The poster drawn to a texture, then tinted half pink; `Tint` goes in the composition's `assets.sources`.
- * const Tinted = Video.view({
+ * export const Tinted = Video.view({
  *   name: "Tinted",
  *   view: (h) =>
  *     h.pixels
- *       .source(Tint.with({ color: "#FF00AA", amount: 0.5 }))
+ *       .source(Tint.with({ tint: "#FF00AA", amount: 0.5 }))
  *       .geometry({ width: "fill", height: "fill" })
  *       .children(
- *         h.texture
- *           .name("picture")
- *           .geometry({ width: 1920, height: 1080 })
- *           .children(
- *             h.rect.geometry({ width: "fill", height: "fill" }).style({ fill: "#F0E7D5" }),
- *             h.label.geometry({ align: "center" }).style({ fontSize: 160, fill: "#101018" }).children("corte"),
- *           ),
+ *         h.texture.name("picture").geometry({ width: 1920, height: 1080 })
+ *           .children(h.rect.geometry({ width: "fill", height: "fill" }).style({ fill: "#F0E7D5" })),
  *       ),
  * })
  * ```
@@ -962,50 +880,78 @@ const pack = (fields: ReadonlyArray<Field>, floats: number, params: Readonly<Rec
  * @category sources
  */
 export const shader = <
-  S extends Schema.Codec<Readonly<Record<string, Uniform>>, Readonly<Record<string, Uniform>>> & {
-    readonly fields: Schema.Struct.Fields
+  S extends Schema.Codec<Readonly<Record<string, Uniform>>, Schema.JsonObject> & {
+    readonly fields: Schema.Struct.Fields & Readonly<Record<symbol, never>>
   },
 >(
   name: string,
-  options: { readonly params: S; readonly inputs?: ReadonlyArray<string>; readonly wgsl: string },
-): Source<S["~type.make.in"], Gpu> => {
-  const encode = Schema.encodeSync(options.params)
-  const decode = Schema.decodeUnknownEffect(options.params)
-  const inputs = options.inputs ?? []
+  options: { readonly params: S; readonly inputs?: ReadonlyArray<string>; readonly sksl: string },
+): Source<S["~type.make.in"]> => {
+  const { params, inputs = [], sksl } = options
+  const encode = Schema.encodeSync(params)
+  const decode = Schema.decodeUnknownEffect(params)
   const failed = sourceError(name)
+  const drawFailed = (cause: unknown) => failed(new DrawFailedError({ cause }))
   return {
     name,
-    with: (value) => ({ source: name, params: toJson(encode(options.params.make(value, unchecked), unchecked)) }),
+    with: (value) => ({ source: name, params: toJson(encode(params.make(value, unchecked), unchecked)) }),
     prepare: Effect.gen(function* () {
-      yield* decodeParamNames(Object.keys(options.params.fields)).pipe(
+      yield* decodeNames(Object.keys(params.fields)).pipe(
         Effect.mapError(({ message }) => failed(new InvalidShaderNameError({ of: "param", issue: message }))),
       )
-      yield* decodeInputNames(inputs).pipe(
+      yield* decodeNames(inputs).pipe(
         Effect.mapError(({ message }) => failed(new InvalidShaderNameError({ of: "input", issue: message }))),
       )
-      const layout = layoutOf(options.params.fields)
-      if (typeof layout === "string") return yield* failed(new UnsupportedParamError({ param: layout }))
-      const gpu = yield* Gpu
-      const { draw } = yield* gpu
-        .shader(name, `${options.wgsl}\n${prelude(layout.fields, inputs)}`, inputs.length)
-        .pipe(Effect.mapError((cause) => failed(new GpuFailedError({ cause }))))
-      const fill = Effect.fnUntraced(function* (canvas: Canvas, input: unknown, frameInputs: Inputs = new Map()) {
-        const params = yield* decode(input).pipe(
+      if (new Set(inputs).size !== inputs.length) {
+        return yield* failed(new InvalidShaderNameError({ of: "input", issue: "List each input name once" }))
+      }
+      const sizes: Array<readonly [string, number]> = []
+      for (const [key, field] of Object.entries(params.fields)) {
+        const count = components(field.ast)
+        if (count === undefined) return yield* failed(new UnsupportedParamError({ param: key }))
+        sizes.push([key, count])
+      }
+      const draw = yield* Sksl.compileSource(sksl, Object.fromEntries(sizes), inputs).pipe(
+        Effect.mapError(shaderFailed(name)),
+      )
+      const bind = Effect.fnUntraced(function* (input: unknown, names: ReadonlyArray<string>) {
+        const values = yield* decode(input).pipe(
           Effect.mapError(({ message }) => failed(new InvalidParamsError({ issue: message }))),
         )
-        const extra = [...frameInputs.keys()].find((key) => !inputs.includes(key))
+        const extra = names.find((key) => !inputs.includes(key))
         if (extra !== undefined) return yield* failed(new UnknownInputError({ input: extra, inputs }))
-        const pictures = yield* Effect.forEach(inputs, (key) => {
-          const picture = frameInputs.get(key)
-          return picture === undefined
-            ? Effect.fail(failed(new MissingInputError({ input: key })))
-            : Effect.succeed(picture)
-        })
-        yield* draw(canvas, pack(layout.fields, layout.floats, params), pictures).pipe(
-          Effect.mapError((cause) => failed(new GpuFailedError({ cause }))),
+        const missing = inputs.find((key) => !names.includes(key))
+        if (missing !== undefined) return yield* failed(new MissingInputError({ input: missing }))
+        const floats: Array<readonly [string, ReadonlyArray<number>]> = []
+        for (const [key, length] of sizes) {
+          const value = values[key]
+          if (typeof value === "string") {
+            const color = Css.parse(value)
+            if (color === undefined) {
+              return yield* failed(new InvalidParamsError({ issue: `"${key}" must be an opaque CSS color` }))
+            }
+            floats.push([key, Css.channels(color)])
+          } else {
+            floats.push([
+              key,
+              value === undefined ? Array.from({ length }, () => 0) : typeof value === "number" ? [value] : value,
+            ])
+          }
+        }
+        const uniforms = yield* Sksl.values(Object.fromEntries(floats)).pipe(
+          Effect.mapError(({ message }) => failed(new InvalidParamsError({ issue: message }))),
         )
+        return { name, source: sksl, uniforms }
       })
-      const drawer: Drawer = { fill }
+      const drawer: Drawer = {
+        fill: (canvas, input, images = new Map()) =>
+          Effect.gen(function* () {
+            const program = yield* bind(input, [...images.keys()])
+            const rgba = yield* draw(canvas, program, images).pipe(Effect.mapError(drawFailed))
+            canvas.rgba.set(rgba)
+          }),
+      }
+      Sksl.preparedSources.set(drawer, bind)
       return drawer
     }),
   }

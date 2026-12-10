@@ -122,7 +122,7 @@ export const checks = Effect.gen(function* () {
   const gpu = Effect.gen(function* () {
     const ready = check(
       "gpu",
-      "3D (Space) and shaders",
+      "3D (Space)",
       install({
         mac: addon,
         linux: `a Vulkan driver (without a GPU: apt install mesa-vulkan-drivers), and ${addon}`,

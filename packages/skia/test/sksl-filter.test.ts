@@ -113,6 +113,11 @@ it.effect("updates the shader's local layer size when the layer is laid out agai
 )
 
 const Room = Space.source("Room", { meshes: { box: Space.box() } })
+const Copy = Pixels.shader("Copy", {
+  params: Schema.Struct({}),
+  inputs: ["picture"],
+  sksl: "uniform shader picture; half4 main(float2 p) { return picture.eval(p); }",
+})
 const spaceFrame = Scene.Frame({
   ...size,
   root: Scene.Group({
@@ -122,13 +127,27 @@ const spaceFrame = Scene.Frame({
         layer: { filters: [Ripple.with({ amount: 3 }), Half.with({})] },
         children: [
           Scene.Pixels({
-            ...Room.with({
-              camera: { position: [0, 1, 4], target: [0, 0, 0], projection: { kind: "perspective", fov: 45 } },
-              things: [{ mesh: "box", color: "#FF0000", material: { unlit: true } }],
-            }),
-            at: { x: 0, y: 0 },
+            ...Copy.with({}),
             width: 76,
             height: 40,
+            inputs: [
+              {
+                name: "picture",
+                width: 76,
+                height: 40,
+                children: [
+                  Scene.Pixels({
+                    ...Room.with({
+                      camera: { position: [0, 1, 4], target: [0, 0, 0], projection: { kind: "perspective", fov: 45 } },
+                      things: [{ mesh: "box", color: "#FF0000", material: { unlit: true } }],
+                    }),
+                    at: { x: 0, y: 0 },
+                    width: 76,
+                    height: 40,
+                  }),
+                ],
+              },
+            ],
           }),
         ],
       }),
@@ -137,10 +156,10 @@ const spaceFrame = Scene.Frame({
 })
 
 it.effect.skipIf(process.platform !== "darwin" || !spaceReady)(
-  "composes a Space texture through an SkSL filter chain on Metal and preserves the CPU result",
+  "composes a Space texture through an SkSL source and filter chain on Metal and preserves the CPU result",
   () =>
     Effect.gen(function* () {
-      const loaded = yield* Assets.load({ sources: [Ripple, Half, Room] }, { width: size.width, fps: 30 })
+      const loaded = yield* Assets.load({ sources: [Ripple, Half, Copy, Room] }, { width: size.width, fps: 30 })
       const skia = yield* Rasterizer.Rasterizer
       const gpu = yield* skia.prepare(loaded)
       const cpu = yield* Effect.flatMap(Rasterizer.Rasterizer, (rasterizer) => rasterizer.prepare(loaded)).pipe(
@@ -164,6 +183,7 @@ it.effect.skipIf(process.platform !== "darwin" || !spaceReady)(
       expect(delta).toBeLessThanOrEqual(2)
       const draw = spans.find((span) => span.name === "Rasterizer.draw")
       expect(draw?.attributes.get("corte.layers.sksl.gpu")).toBe(1)
+      expect(draw?.attributes.get("corte.sources.sksl.gpu")).toBe(1)
       expect(draw?.attributes.get("corte.images.metal")).toBe(1)
       expect(draw?.attributes.get("corte.images.bytes")).toBe(0)
     }).pipe(Effect.provide(Skia.layerGpu.pipe(Layer.provideMerge(withGpu)))),

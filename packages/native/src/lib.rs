@@ -1,7 +1,7 @@
 mod font;
 
 use std::cell::{Cell, RefCell};
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::rc::Rc;
 use std::sync::{Arc, Condvar, Mutex, OnceLock, PoisonError};
 
@@ -14,6 +14,7 @@ use napi::bindgen_prelude::{
 use napi::{Env, JsValue, Task, ValueType, sys};
 use napi_derive::napi;
 use video_skia::layer_filters::{LayerFilter, Placement};
+use video_skia::runtime_shader;
 use video_skia::{Assets, Color, Drawing, Gpu, GpuContext, Picture, Rasterizer, scene};
 
 fn failure(error: anyhow::Error) -> Error {
@@ -300,10 +301,11 @@ pub struct Rendered {
     pub bytes: TrackedBuffer,
     pub layer_pixels: Vec<f64>,
     pub sksl_gpu_layers: u32,
+    pub sksl_gpu_sources: u32,
 }
 
 impl Task for Render {
-    type Output = (Vec<u8>, Vec<f64>, u32);
+    type Output = (Vec<u8>, Vec<f64>, u32, u32);
     type JsValue = Rendered;
 
     fn compute(&mut self) -> Result<Self::Output> {
@@ -357,6 +359,7 @@ impl Task for Render {
         let textures = HashMap::new();
         let layer_pixels = RefCell::new(Vec::new());
         let sksl_gpu_layers = Cell::new(0);
+        let sksl_gpu_sources = Cell::new(0);
         let drawing = Drawing {
             root: &self.root,
             assets: &self.assets,
@@ -364,6 +367,7 @@ impl Task for Render {
             textures: &textures,
             layer_pixels: &layer_pixels,
             sksl_gpu_layers: &sksl_gpu_layers,
+            sksl_gpu_sources: &sksl_gpu_sources,
         };
         let (width, height) = self.size;
         let background = match self.output {
@@ -396,18 +400,24 @@ impl Task for Render {
             Output::Png => video_skia::encode_picture(&pixels, width as u32, height as u32, true)
                 .map_err(failure)?,
         };
-        Ok((bytes, layer_pixels.into_inner(), sksl_gpu_layers.get()))
+        Ok((
+            bytes,
+            layer_pixels.into_inner(),
+            sksl_gpu_layers.get(),
+            sksl_gpu_sources.get(),
+        ))
     }
 
     fn resolve(
         &mut self,
         _env: Env,
-        (bytes, layer_pixels, sksl_gpu_layers): Self::Output,
+        (bytes, layer_pixels, sksl_gpu_layers, sksl_gpu_sources): Self::Output,
     ) -> Result<Rendered> {
         Ok(Rendered {
             bytes: TrackedBuffer(bytes),
             layer_pixels,
             sksl_gpu_layers,
+            sksl_gpu_sources,
         })
     }
 }
@@ -752,15 +762,21 @@ pub fn apply_layer_filters(
 }
 
 #[napi]
-pub fn check_sksl_filter(source: String, names: Vec<String>) -> Result<()> {
-    video_skia::runtime_filter::check(&source, &names).map_err(failure)
+pub fn check_sksl(
+    env: Env,
+    source: String,
+    params: Unknown,
+    inputs: Option<Vec<String>>,
+) -> Result<()> {
+    let params: BTreeMap<String, usize> = env.from_js_value(params)?;
+    runtime_shader::check(&source, &params, inputs.as_deref()).map_err(failure)
 }
 
 pub struct SkslRgba {
     rgba: Uint8Array,
     size: Size,
     grid: scene::LayerGrid,
-    filter: video_skia::runtime_filter::Filter,
+    filter: runtime_shader::Program,
 }
 
 impl Task for SkslRgba {
@@ -768,8 +784,7 @@ impl Task for SkslRgba {
     type JsValue = TrackedBuffer;
 
     fn compute(&mut self) -> Result<Self::Output> {
-        video_skia::runtime_filter::rgba(&self.rgba, self.size, &self.grid, &self.filter)
-            .map_err(failure)
+        runtime_shader::rgba(&self.rgba, self.size, &self.grid, &self.filter).map_err(failure)
     }
 
     fn resolve(&mut self, _env: Env, output: Self::Output) -> Result<Self::JsValue> {
@@ -791,5 +806,58 @@ pub fn apply_sksl_filter(
         size: (width, height),
         grid: env.from_js_value(grid)?,
         filter: env.from_js_value(filter)?,
+    }))
+}
+
+#[napi(object)]
+pub struct SkslInput {
+    pub name: String,
+    pub width: i32,
+    pub height: i32,
+    pub rgba: Uint8Array,
+}
+
+pub struct SkslSource {
+    size: Size,
+    shader: runtime_shader::Program,
+    inputs: Vec<SkslInput>,
+}
+
+impl Task for SkslSource {
+    type Output = Vec<u8>;
+    type JsValue = TrackedBuffer;
+
+    fn compute(&mut self) -> Result<Self::Output> {
+        runtime_shader::source_rgba(
+            self.size,
+            &self.shader,
+            self.inputs.iter().map(|input| {
+                (
+                    input.name.clone(),
+                    (input.width, input.height),
+                    input.rgba.as_ref(),
+                )
+            }),
+        )
+        .map_err(failure)
+    }
+
+    fn resolve(&mut self, _env: Env, output: Self::Output) -> Result<Self::JsValue> {
+        Ok(TrackedBuffer(output))
+    }
+}
+
+#[napi]
+pub fn draw_sksl_source(
+    env: Env,
+    width: i32,
+    height: i32,
+    shader: Unknown,
+    inputs: Vec<SkslInput>,
+) -> Result<AsyncTask<SkslSource>> {
+    Ok(AsyncTask::new(SkslSource {
+        size: (width, height),
+        shader: env.from_js_value(shader)?,
+        inputs,
     }))
 }

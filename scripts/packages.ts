@@ -26,10 +26,10 @@ export const addon = {
     "openGpu",
     "rgbaToYuv420",
     "Renderer",
-    "Shader",
     "textMesh",
-    "checkSkslFilter",
+    "checkSksl",
     "applySkslFilter",
+    "drawSkslSource",
   ],
 }
 
@@ -68,7 +68,7 @@ export const renderers: ReadonlyArray<Renderer> = [
 - [image](https://github.com/image-rs/image): MIT or Apache-2.0.`,
   },
   {
-    description: "The renderer for 3D (`Space`) and shaders (`Pixels.shader`)",
+    description: "The renderer for 3D (`Space`)",
     draws: {
       darwin: "on the GPU with Metal",
       linux: "on the GPU with Vulkan",
