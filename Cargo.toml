@@ -1,0 +1,7 @@
+[workspace]
+members = ["packages/native", "packages/skia/native", "packages/space-native"]
+resolver = "3"
+
+[profile.release]
+lto = "thin"
+codegen-units = 4

@@ -1,11 +1,11 @@
 import { BunRuntime, BunServices } from "@effect/platform-bun"
 import { Console, Effect, FileSystem, Path, Schema } from "effect"
 import { ChildProcess, ChildProcessSpawner } from "effect/process"
-import { addons, corte, natives } from "./packages.ts"
+import { addon, corte, natives } from "./packages.ts"
 
 // Publishes what npm doesn't have yet: the platform packages first, so corte never points at a
 // native build npm doesn't have; corte from dist/, where `bun run build` writes its manifest. It
-// publishes nothing unless both addons are in every platform's package (a Mac builds only the macOS
+// requires the addon for every platform (a Mac builds only the macOS
 // ones: the Natives workflow builds them all, and keeps them as artifacts). npm publishes rather
 // than Bun: in the release workflow it signs in with the workflow's own identity (trusted
 // publishing), and here with npm's login, asking for the second factor in the browser. Run again
@@ -21,12 +21,10 @@ class PublishError extends Schema.TaggedError<PublishError>()("PublishError", { 
 const everyAddon = Effect.gen(function* () {
   const fs = yield* FileSystem.FileSystem
   const path = yield* Path.Path
-  const files = natives.flatMap(({ directory }) => addons.map(({ file }) => path.join(directory, file)))
+  const files = natives.map(({ directory }) => path.join(directory, addon.file))
   const missing = yield* Effect.filter(files, (file) => Effect.map(fs.exists(file), (exists) => !exists))
   if (missing.length > 0) {
-    return yield* new PublishError({
-      message: `missing addons: ${missing.join(", ")}. A release ships both addons for every platform.`,
-    })
+    return yield* new PublishError({ message: `missing native builds: ${missing.join(", ")}` })
   }
 })
 

@@ -1,7 +1,8 @@
 import { expect, it } from "@effect/vitest"
 import { Effect } from "effect"
 import { Space } from "corte-video"
-import { spaceBuild, withGpu } from "../../../tests/support.ts"
+import { withGpu } from "../../../tests/support.ts"
+import { spaceReady } from "../../../tests/space-support.ts"
 
 // Tubes and sweeps: shapes carried along a path. A swept mesh lays out a ring of `segments + 1`
 // vertices a point, the last a copy of the first where the texture's edges meet, then its caps.
@@ -485,7 +486,7 @@ const painter = Effect.gen(function* () {
 
 const front: Space.Camera = { position: [0, 0, 5], projection: { kind: "orthographic", height: 2.5 } }
 
-it.effect.skipIf(!spaceBuild)("draws a tube where a cylinder laid along it is", () =>
+it.effect.skipIf(!spaceReady)("draws a tube where a cylinder laid along it is", () =>
   Effect.gen(function* () {
     const drawn = yield* painter
     const light = { direction: [0.3, 0.6, 1], ambient: 0.3 } as const
@@ -505,7 +506,7 @@ it.effect.skipIf(!spaceBuild)("draws a tube where a cylinder laid along it is", 
   }).pipe(Effect.provide(withGpu)),
 )
 
-it.effect.skipIf(!spaceBuild)("shows a tube's texture upright and the right way round seen from outside", () =>
+it.effect.skipIf(!spaceReady)("shows a tube's texture upright and the right way round seen from outside", () =>
   Effect.gen(function* () {
     const drawn = yield* painter
     const { at } = yield* drawn({

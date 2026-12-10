@@ -93,8 +93,7 @@ export const checks = Effect.gen(function* () {
   // How to install a tool, on this machine's operating system.
   const install = (how: { readonly mac: string; readonly linux: string; readonly windows: string }) =>
     platform.startsWith("darwin-") ? how.mac : platform.startsWith("win32-") ? how.windows : how.linux
-  const addon = (script: string) =>
-    `bun add ${packageName} with its optional dependencies (in corte's own checkout: bun run ${script})`
+  const addon = `bun add ${packageName} with its optional dependencies (in corte's own checkout: bun run build:native)`
   const ffmpeg = Effect.gen(function* () {
     const spawner = yield* ChildProcessSpawner.ChildProcessSpawner
     const ready = check(
@@ -125,9 +124,9 @@ export const checks = Effect.gen(function* () {
       "gpu",
       "3D (Space) and shaders",
       install({
-        mac: addon("build:space"),
-        linux: `a Vulkan driver (without a GPU: apt install mesa-vulkan-drivers), and ${addon("build:space")}`,
-        windows: addon("build:space"),
+        mac: addon,
+        linux: `a Vulkan driver (without a GPU: apt install mesa-vulkan-drivers), and ${addon}`,
+        windows: addon,
       }),
     )
     return yield* (yield* Pixels.Gpu).stage.pipe(
@@ -137,7 +136,7 @@ export const checks = Effect.gen(function* () {
   })
   // Skia, and where it draws: on the GPU, or on the CPU and why.
   const skia = Effect.gen(function* () {
-    const ready = check("skia", "drawing every frame: nothing renders without it", addon("build:skia"))
+    const ready = check("skia", "drawing every frame: nothing renders without it", addon)
     return yield* Layer.build(rasterizer).pipe(
       Effect.map((built) => Context.get(built, Rasterizer.Device).info),
       Effect.map((device) => ({

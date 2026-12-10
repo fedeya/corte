@@ -23,6 +23,8 @@ mod bloom;
 mod clear;
 mod composite;
 mod focus;
+#[cfg(target_os = "macos")]
+pub(crate) mod metal;
 mod occlusion;
 mod outline;
 mod pick;
@@ -212,6 +214,20 @@ fn run(scene: &Scene, view: &View, targets: &Targets, encoder: &mut wgpu::Comman
 impl Stage {
     /// Draws `exposures` averaged into straight RGBA `width` by `height` in `into`.
     pub(crate) fn render(&self, width: u32, height: u32, exposures: &[Exposure], frame_textures: &[FrameTexture], into: &mut [u8]) -> Result<()> {
+        self.render_with(width, height, exposures, frame_textures, |gpu, targets, scope| {
+            gpu.passes.straight.run(gpu, targets, exposures, scope, into)
+        })
+    }
+
+    /// Gives the output pass exclusive use of this frame's targets until it finishes consuming them.
+    fn render_with<A>(
+        &self,
+        width: u32,
+        height: u32,
+        exposures: &[Exposure],
+        frame_textures: &[FrameTexture],
+        output: impl FnOnce(&Gpu, &Targets, wgpu::ErrorScopeGuard) -> Result<A>,
+    ) -> Result<A> {
         let gpu = gpu()?;
         let device = &gpu.device;
         // Smooth edges, from `MSAA` samples a pixel, or hard ones.
@@ -227,12 +243,19 @@ impl Stage {
             return Err(failure(format!("{width}×{height} is wider than the GPU draws")));
         }
         let targets = gpu.targets.take(device, size)?;
-        let drawn = self.draw(gpu, &targets, exposures, frame_textures, into);
+        let drawn = self.draw(gpu, &targets, exposures, frame_textures, output);
         gpu.targets.give(drawn.is_ok().then_some(targets));
         drawn
     }
 
-    fn draw(&self, gpu: &'static Gpu, targets: &Targets, exposures: &[Exposure], frame_textures: &[FrameTexture], into: &mut [u8]) -> Result<()> {
+    fn draw<A>(
+        &self,
+        gpu: &'static Gpu,
+        targets: &Targets,
+        exposures: &[Exposure],
+        frame_textures: &[FrameTexture],
+        output: impl FnOnce(&Gpu, &Targets, wgpu::ErrorScopeGuard) -> Result<A>,
+    ) -> Result<A> {
         let device = &gpu.device;
         let scope = device.push_error_scope(wgpu::ErrorFilter::Validation);
         // Textures of this frame, such as screens showing scenes: uploaded for this call only.
@@ -247,7 +270,7 @@ impl Stage {
         for (index, exposure) in exposures.iter().enumerate() {
             self.expose(gpu, targets, exposure, &frame_materials, index == 0, exposures.len() as u32)?;
         }
-        gpu.passes.straight.run(gpu, targets, exposures, scope, into)
+        output(gpu, targets, scope)
     }
 
     /// Draws one world into the picture, added to it with the weight of one exposure of `exposures`.

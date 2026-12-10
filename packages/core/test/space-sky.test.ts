@@ -2,7 +2,8 @@ import { expect, it } from "@effect/vitest"
 import { Effect, FileSystem, Path } from "effect"
 import { Space } from "corte-video"
 import type { Pixels } from "corte-video"
-import { spaceBuild, withGpu } from "../../../tests/support.ts"
+import { withGpu } from "../../../tests/support.ts"
+import { spaceReady } from "../../../tests/space-support.ts"
 
 // A sky from a picture: it lights a world from everywhere as the picture is bright, shines in what
 // is smooth, is drawn where nothing covers unless it isn't shown, and turns, strengthens and blurs.
@@ -84,7 +85,7 @@ const ball = (material?: Space.Material): Space.Thing<"ball"> => ({
   ...(material === undefined ? {} : { material }),
 })
 
-it.effect.skipIf(!spaceBuild)("lights a matte thing from the side its picture is bright, with no sun of its own", () =>
+it.effect.skipIf(!spaceReady)("lights a matte thing from the side its picture is bright, with no sun of its own", () =>
   Effect.gen(function* () {
     const lit = yield* drawn(Studio, {
       camera: front,
@@ -114,7 +115,7 @@ it.effect.skipIf(!spaceBuild)("lights a matte thing from the side its picture is
   }).pipe(Effect.provide(withGpu)),
 )
 
-it.effect.skipIf(!spaceBuild)("lights as the picture is: a grey sky of half light shows white as half light", () =>
+it.effect.skipIf(!spaceReady)("lights as the picture is: a grey sky of half light shows white as half light", () =>
   Effect.gen(function* () {
     // #BCBCBC is half light; light from everywhere of half shows a white matte surface as half.
     const { at } = yield* drawn(Studio, {
@@ -133,7 +134,7 @@ it.effect.skipIf(!spaceBuild)("lights as the picture is: a grey sky of half ligh
   }).pipe(Effect.provide(withGpu)),
 )
 
-it.effect.skipIf(!spaceBuild)("turns round: half a turn puts the bright side behind the other way", () =>
+it.effect.skipIf(!spaceReady)("turns round: half a turn puts the bright side behind the other way", () =>
   Effect.gen(function* () {
     const turned = yield* drawn(Studio, {
       camera: front,
@@ -144,7 +145,7 @@ it.effect.skipIf(!spaceBuild)("turns round: half a turn puts the bright side beh
   }).pipe(Effect.provide(withGpu)),
 )
 
-it.effect.skipIf(!spaceBuild)("reflects the picture sharp in a mirror, and its average in something rough", () =>
+it.effect.skipIf(!spaceReady)("reflects the picture sharp in a mirror, and its average in something rough", () =>
   Effect.gen(function* () {
     // A camera looking along +x: a chrome ball's middle reflects what's behind the camera, black,
     // and its rim the red ahead.
@@ -170,7 +171,7 @@ it.effect.skipIf(!spaceBuild)("reflects the picture sharp in a mirror, and its a
   }).pipe(Effect.provide(withGpu)),
 )
 
-it.effect.skipIf(!spaceBuild)("is drawn where nothing covers; not shown, the background or nothing is", () =>
+it.effect.skipIf(!spaceReady)("is drawn where nothing covers; not shown, the background or nothing is", () =>
   Effect.gen(function* () {
     // Looking along +x, the sky behind the ball is the red half.
     const along: Space.Camera = {
@@ -206,7 +207,7 @@ it.effect.skipIf(!spaceBuild)("is drawn where nothing covers; not shown, the bac
   }).pipe(Effect.provide(withGpu)),
 )
 
-it.effect.skipIf(!spaceBuild)("reads an HDR file's light brighter than white", () =>
+it.effect.skipIf(!spaceReady)("reads an HDR file's light brighter than white", () =>
   Effect.scoped(
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem
@@ -230,7 +231,7 @@ it.effect.skipIf(!spaceBuild)("reads an HDR file's light brighter than white", (
   ).pipe(Effect.provide(withGpu)),
 )
 
-it.effect.skipIf(!spaceBuild)("names the panoramas a source has when a world names one it lacks", () =>
+it.effect.skipIf(!spaceReady)("names the panoramas a source has when a world names one it lacks", () =>
   Effect.gen(function* () {
     const failed = yield* drawn(Studio, {
       camera: front,
@@ -262,7 +263,7 @@ it("takes a panorama sky only from a source with that panorama", () => {
   Studio.with({ camera: front, sky: { kind: "panorama", panorama: "grey", zenith: "#000000" }, things: [] })
 })
 
-it.effect.skipIf(!spaceBuild)("refuses a panorama sky it can't draw as written, instead of another sky", () =>
+it.effect.skipIf(!spaceReady)("refuses a panorama sky it can't draw as written, instead of another sky", () =>
   Effect.gen(function* () {
     const filler = yield* Studio.prepare
     const canvas = { width: 8, height: 8, rgba: new Uint8Array(8 * 8 * 4) }
@@ -289,7 +290,7 @@ it.effect.skipIf(!spaceBuild)("refuses a panorama sky it can't draw as written, 
   }).pipe(Effect.provide(withGpu)),
 )
 
-it.effect.skipIf(!spaceBuild)("refuses a panorama that isn't all round, and an HDR as a texture", () =>
+it.effect.skipIf(!spaceReady)("refuses a panorama that isn't all round, and an HDR as a texture", () =>
   Effect.scoped(
     Effect.gen(function* () {
       const square = Space.source("Square", { meshes, panoramas: { square: painted(() => [9, 9, 9], 32, 32) } })
@@ -311,7 +312,7 @@ it.effect.skipIf(!spaceBuild)("refuses a panorama that isn't all round, and an H
   ).pipe(Effect.provide(withGpu)),
 )
 
-it.effect.skipIf(!spaceBuild)("says to hide a shown sky to paint a background", () =>
+it.effect.skipIf(!spaceReady)("says to hide a shown sky to paint a background", () =>
   Effect.gen(function* () {
     const failed = yield* drawn(Studio, {
       camera: front,

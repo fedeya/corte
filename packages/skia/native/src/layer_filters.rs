@@ -1,6 +1,6 @@
 //! Native implementations of corte's six built-in layer filters (`Dither`, `Grain`, `Posterize`,
 //! `GradientMap`, `Displace`, `Holes`), running directly on the libuv worker threads inside
-//! `corte-skia` so layers with built-in filters never round-trip 8 MiB RGBA buffers through JS or
+//! Skia so layers with built-in filters never round-trip 8 MiB RGBA buffers through JS or
 //! spawn Bun worker threads.
 
 use std::collections::HashMap;

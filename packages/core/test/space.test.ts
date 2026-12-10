@@ -1,7 +1,8 @@
 import { expect, it } from "@effect/vitest"
 import { Effect } from "effect"
 import { Scene, Space } from "corte-video"
-import { fonts, skia, spaceBuild, withGpu } from "../../../tests/support.ts"
+import { fonts, skia, withGpu } from "../../../tests/support.ts"
+import { spaceReady } from "../../../tests/space-support.ts"
 
 const meshes = {
   cube: Space.box(),
@@ -79,7 +80,7 @@ it("builds meshes that face outward, with normals one long", () => {
   }
 })
 
-it.effect.skipIf(!spaceBuild)("draws what's nearest in front, whatever order the things come in", () =>
+it.effect.skipIf(!spaceReady)("draws what's nearest in front, whatever order the things come in", () =>
   Effect.gen(function* () {
     // A unit cube, two units of height in the picture: it covers the middle half.
     const one = yield* drawn({ camera: front, things: [{ mesh: "cube", color: "#FFFFFF" }] })
@@ -101,7 +102,7 @@ it.effect.skipIf(!spaceBuild)("draws what's nearest in front, whatever order the
   }).pipe(Effect.provide(withGpu)),
 )
 
-it.effect.skipIf(!spaceBuild)("lights what faces the light, and draws far things smaller in perspective", () =>
+it.effect.skipIf(!spaceReady)("lights what faces the light, and draws far things smaller in perspective", () =>
   Effect.gen(function* () {
     // A cube turned 45°, lit from the right: its right face brighter than its left.
     const { at } = yield* drawn({
@@ -124,7 +125,7 @@ it.effect.skipIf(!spaceBuild)("lights what faces the light, and draws far things
   }).pipe(Effect.provide(withGpu)),
 )
 
-it.effect.skipIf(!spaceBuild)("projects a point where the picture draws it", () =>
+it.effect.skipIf(!spaceReady)("projects a point where the picture draws it", () =>
   Effect.gen(function* () {
     const camera: Space.Camera = { position: [4, 3, 6], projection: { kind: "perspective", fov: 35 } }
     const position = [0.8, -0.4, 0.3] as const
@@ -141,7 +142,7 @@ it.effect.skipIf(!spaceBuild)("projects a point where the picture draws it", () 
   }).pipe(Effect.provide(withGpu)),
 )
 
-it.effect.skipIf(!spaceBuild)(
+it.effect.skipIf(!spaceReady)(
   "smooths edges unless told not to, draws the same twice, and names a mesh it doesn't have",
   () =>
     Effect.gen(function* () {
@@ -202,7 +203,7 @@ it.effect.skipIf(!spaceBuild)(
     }).pipe(Effect.provide(withGpu)),
 )
 
-it.effect.skipIf(!spaceBuild)("veils only what's behind a smooth edge with a clear thing behind it", () =>
+it.effect.skipIf(!spaceReady)("veils only what's behind a smooth edge with a clear thing behind it", () =>
   Effect.gen(function* () {
     // A ball before a black glass plane on nothing: the plane hides nothing of the ball, so the
     // ball's edge keeps its color, outlined or not; only the uncovered part of each edge pixel shows
@@ -234,7 +235,7 @@ it.effect.skipIf(!spaceBuild)("veils only what's behind a smooth edge with a cle
   }).pipe(Effect.provide(withGpu)),
 )
 
-it.effect.skipIf(!spaceBuild)("draws a world in a frame through a rasterizer, under a layer's dither", () =>
+it.effect.skipIf(!spaceReady)("draws a world in a frame through a rasterizer, under a layer's dither", () =>
   Effect.gen(function* () {
     const { look } = yield* skia({ ...fonts, sources: [World] })
     const ink = "#2A1A17"

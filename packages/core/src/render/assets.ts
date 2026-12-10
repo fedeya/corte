@@ -1209,7 +1209,7 @@ const decodeVideo = Effect.fnUntraced(function* (
     )
   // Encoding is an explicit request through the public frameAt method.
   const encode = yield* Effect.cached(
-    Native.open("corte-skia").pipe(
+    Native.open.pipe(
       Effect.flatMap(({ exports }) => pictureEncoder(exports)),
       Effect.provideService(Path.Path, yield* Path.Path),
     ),

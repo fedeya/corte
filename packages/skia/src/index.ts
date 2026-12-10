@@ -10,6 +10,7 @@ import * as Schema from "effect/Schema"
 import type * as Assets from "@corte/core/Assets"
 import {
   GpuUnavailableError,
+  MissingAsset,
   SkiaLoadError,
   SkiaNotInstalledError,
   type Canvas,
@@ -24,6 +25,7 @@ import {
 import type * as Pixels from "@corte/core/Pixels"
 import * as Scene from "@corte/core/Scene"
 import type * as Drawn from "@corte/core/internal/drawn"
+import * as Layers from "@corte/core/internal/layers"
 import * as Layout from "@corte/core/internal/layout"
 import * as Native from "@corte/core/internal/native"
 import * as Measure from "@corte/core/internal/measure"
@@ -47,19 +49,21 @@ const decodeMethods = Schema.decodeUnknownEffect(
   Schema.Struct({
     addVector: NativeFunction,
     drawScene: NativeFunction,
+    metalDevice: Schema.optional(NativeFunction),
     addImage: NativeFunction,
     close: NativeFunction,
   }),
 )
 const Rendered = Schema.Struct({ bytes: Schema.Uint8Array, layerPixels: Schema.Array(Schema.Finite) })
 const decodeRendered = Schema.decodeUnknownEffect(Rendered)
+const decodeMetalDevice = Schema.decodeUnknownEffect(Schema.NullishOr(Schema.String))
 
 const skiaError = (reason: RasterError["reason"]) => new RasterError({ reason })
 
 // The addon opens once a process, through the one opener corte's native modules have: the encoder
 // uses it too.
 const load = Effect.fn("Skia.load")(function* () {
-  const { exports, path, platform } = yield* Native.open("corte-skia").pipe(
+  const { exports, path, platform } = yield* Native.open.pipe(
     Effect.mapError((cause) =>
       skiaError(
         cause._tag === "NativeNotInstalledError"
@@ -125,6 +129,7 @@ const backgroundOf = (background: string | undefined): Effect.Effect<number | un
       )
 
 type Bitmap = Pixels.Canvas & { readonly href: string }
+type SharedImage = { readonly href: string; readonly image: object }
 type Image = Omit<Drawn.Image, "asset"> & { readonly href: string }
 type GlyphRun = {
   readonly text: string
@@ -153,7 +158,7 @@ type RasterLayer = {
   readonly columns: number
   readonly rows: number
   readonly root: Command
-  readonly filters: Svg.NativeLayer["filters"]
+  readonly filters: Layers.NativeLayer["filters"]
   readonly placement: Pixels.Placement
 }
 type Command = RasterLayer | Group | Drawn.Rect | Drawn.Ellipse | Drawn.Path | Image | Line
@@ -168,12 +173,12 @@ const textCommand = (
   node: Drawn.Text | Drawn.TextPath,
   metrics: Assets.Loaded["fonts"],
   fonts: ReadonlyMap<string, number>,
-): Effect.Effect<Command, Svg.MissingAsset> => {
+): Effect.Effect<Command, MissingAsset> => {
   if (node.fontSize === 0) return Effect.succeed(empty)
   const key = node.family ?? metrics.defaultFamily
   if (key === undefined) return Effect.succeed(empty) // Visible fontless text is diagnosed before drawing.
   const font = fonts.get(key)
-  if (font === undefined) return Effect.fail(new Svg.MissingAsset({ kind: "font", key }))
+  if (font === undefined) return Effect.fail(new MissingAsset({ kind: "font", key }))
   const base = { font, fill: node.fill, size: node.fontSize, stroke: node.stroke }
   if (node._tag === "TextPath") {
     return Effect.succeed({
@@ -196,7 +201,7 @@ const textCommand = (
       const { run } = piece
       const index = run.family === undefined ? font : fonts.get(run.family)
       if (index === undefined) {
-        return Effect.fail(new Svg.MissingAsset({ kind: "font", key: run.family ?? key }))
+        return Effect.fail(new MissingAsset({ kind: "font", key: run.family ?? key }))
       }
       const glyph = {
         ...base,
@@ -233,6 +238,14 @@ const prepare = (binding: Binding, assets: Assets.Loaded, onGpu: boolean) =>
           Reflect.apply(methods.close, target, [])
         }),
     )
+    const metalDevice = methods.metalDevice
+    const driverKey =
+      onGpu && metalDevice !== undefined
+        ? yield* Effect.try({
+            try: (): unknown => Reflect.apply(metalDevice, native, []),
+            catch: failed("createSurface"),
+          }).pipe(Effect.flatMap((key) => decodeMetalDevice(key).pipe(Effect.mapError(failed("createSurface")))))
+        : undefined
     const fonts = new Map(assets.files.map(({ name }, index) => [name, index]))
     for (const [id, image] of assets.images) {
       const href = `corte:image:${id}`
@@ -266,18 +279,19 @@ const prepare = (binding: Binding, assets: Assets.Loaded, onGpu: boolean) =>
     }
     const drawWith = (
       scene: Drawn.Frame,
-      layers: Svg.Layers,
+      layers: Layers.Layers,
       registered: ReadonlyArray<Bitmap>,
-      nativeLayers: ReadonlyMap<string, Svg.NativeLayer>,
+      nativeLayers: ReadonlyMap<string, Layers.NativeLayer>,
       output: "layer" | "rgba" | "png",
       background?: number,
+      shared: ReadonlyArray<SharedImage> = [],
     ) =>
       Effect.gen(function* () {
         const frames = new Map<string, string>()
         const rawFrames = new Map<string, Bitmap>()
         const encodedFrames = new Map<string, { href: string; bytes: Uint8Array }>()
         const visibleLayers = new Set<string>()
-        const command = (node: Drawn.Node, path: string, layers: Svg.Layers): Effect.Effect<Command, DrawError> => {
+        const command = (node: Drawn.Node, path: string, layers: Layers.Layers): Effect.Effect<Command, DrawError> => {
           if (node.opacity === 0) return Effect.succeed(empty)
           switch (node._tag) {
             case "Path":
@@ -327,11 +341,11 @@ const prepare = (binding: Binding, assets: Assets.Loaded, onGpu: boolean) =>
                 let href = `corte:image:${node.asset}`
                 if (node._tag === "Image") {
                   if (!assets.images.has(node.asset)) {
-                    return yield* new Svg.MissingAsset({ kind: "image", key: node.asset })
+                    return yield* new MissingAsset({ kind: "image", key: node.asset })
                   }
                 } else {
                   const clip = assets.videos.get(node.asset)
-                  if (clip === undefined) return yield* new Svg.MissingAsset({ kind: "video", key: node.asset })
+                  if (clip === undefined) return yield* new MissingAsset({ kind: "video", key: node.asset })
                   const key = `${node.asset}@${node.time}`
                   const known = frames.get(key)
                   if (known !== undefined) href = known
@@ -357,6 +371,7 @@ const prepare = (binding: Binding, assets: Assets.Loaded, onGpu: boolean) =>
         }
         const root = yield* command(scene.root, "r", layers)
         const pixels = [...registered.filter(({ href }) => visibleLayers.has(href)), ...rawFrames.values()]
+        const textures = shared.filter(({ href }) => visibleLayers.has(href))
         const encoded = [...encodedFrames.values()]
         return yield* Effect.tryPromise({
           try: (): Promise<typeof Rendered.Type> =>
@@ -369,6 +384,7 @@ const prepare = (binding: Binding, assets: Assets.Loaded, onGpu: boolean) =>
                 encoded,
                 output === "png",
                 background,
+                textures,
               ]),
             ),
           catch: failed("draw"),
@@ -379,6 +395,7 @@ const prepare = (binding: Binding, assets: Assets.Loaded, onGpu: boolean) =>
               "corte.layer.pixels": layerPixels,
               "corte.images.bytes":
                 pixels.reduce((n, p) => n + p.rgba.byteLength, 0) + encoded.reduce((n, p) => n + p.bytes.byteLength, 0),
+              "corte.images.metal": textures.length,
               "corte.output.bytes": bytes.byteLength,
             }),
           ),
@@ -392,22 +409,35 @@ const prepare = (binding: Binding, assets: Assets.Loaded, onGpu: boolean) =>
       Effect.gen(function* () {
         const scene = yield* Layout.laidOut(frame, assets.fonts, sizes)
         if (assets.fonts.defaultFamily === undefined) {
-          yield* Svg.checkTextWithoutFont({ scene, fonts: assets.fonts, filters: assets.filters })
+          yield* Layers.checkTextWithoutFont({ scene, fonts: assets.fonts, filters: assets.filters })
         }
         const registered: Array<Pixels.Canvas & { readonly href: string }> = []
+        const shared: Array<SharedImage> = []
         // Numbered in the frame, so the same frame is the same SVG; each draw takes its own.
-        const nativeLayers = new Map<string, Svg.NativeLayer>()
+        const nativeLayers = new Map<string, Layers.NativeLayer>()
         let nextLayer = 0
-        const layers = yield* Svg.resolveLayers({
+        const layers = yield* Layers.resolveLayers({
           scene,
           fonts: assets.fonts,
           sources: assets.sources,
           filters: assets.filters,
           draw: (frame, layers) => drawWith(frame, layers, registered, nativeLayers, "layer"),
+          ...(vectorExport || driverKey === null || driverKey === undefined
+            ? {}
+            : {
+                textureDevice: {
+                  driverKey,
+                  register: ({ handle }) => {
+                    const href = `corte:layer:${nextLayer++}`
+                    shared.push({ href, image: handle })
+                    return href
+                  },
+                },
+              }),
           ...(vectorExport
             ? {}
             : {
-                nativeLayer: (plan: Svg.NativeLayer) =>
+                nativeLayer: (plan: Layers.NativeLayer) =>
                   Effect.sync(() => {
                     const href = `corte:layer:${nextLayer++}`
                     nativeLayers.set(href, plan)
@@ -422,11 +452,11 @@ const prepare = (binding: Binding, assets: Assets.Loaded, onGpu: boolean) =>
               return href
             }),
         })
-        return { scene, layers, registered, nativeLayers }
+        return { scene, layers, registered, nativeLayers, shared }
       })
     const draw = (frame: Scene.Frame, png: boolean, background?: number) =>
-      Effect.flatMap(resolved(frame), ({ scene, layers, registered, nativeLayers }) =>
-        drawWith(scene, layers, registered, nativeLayers, png ? "png" : "rgba", background),
+      Effect.flatMap(resolved(frame), ({ scene, layers, registered, nativeLayers, shared }) =>
+        drawWith(scene, layers, registered, nativeLayers, png ? "png" : "rgba", background, shared),
       )
     const canvas: Canvas = {
       rgba: (frame, options) =>

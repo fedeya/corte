@@ -186,11 +186,9 @@ const decodeBinding = Schema.decodeUnknownEffect(
 )
 const decodeNames = Schema.decodeUnknownSync(Schema.NullishOr(FontNames))
 const decodeMetrics = Schema.decodeUnknownSync(Schema.Union([NativeMetrics, Problem]))
-const binding = Native.open("corte-skia").pipe(
+const binding = Native.open.pipe(
   Effect.flatMap(({ exports, path, platform }) =>
-    decodeBinding(exports).pipe(
-      Effect.mapError((cause) => new Native.NativeLoadError({ module: "corte-skia", path, platform, cause })),
-    ),
+    decodeBinding(exports).pipe(Effect.mapError((cause) => new Native.NativeLoadError({ path, platform, cause }))),
   ),
 )
 

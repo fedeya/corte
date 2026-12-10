@@ -89,7 +89,7 @@ export default defineConfig({
     "**/dist/**",
     "out/**",
     "apps/docs/src/generated/**",
-    "packages/space-native/target/**",
+    "target/**",
   ],
   rules: {
     ...effectRules,
@@ -125,7 +125,7 @@ export default defineConfig({
     {
       // The rule doesn't read types, so it takes a pixel source's Drawer.fill(canvas, params) for
       // Array#fill with a shared object; these files call only that fill.
-      files: ["packages/core/src/render/svg.ts", "tests/**", "packages/*/test/**"],
+      files: ["packages/core/src/render/layers.ts", "tests/**", "packages/*/test/**"],
       rules: { "unicorn/no-array-fill-with-reference-type": "off" },
     },
     {
