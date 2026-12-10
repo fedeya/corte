@@ -124,6 +124,8 @@ it("preserves thin shapes authored far from the origin", () => {
   const distant = region("M0 0 H1 V10 H0 Z")
   expect(Result.isFailure(Path.union(distant, strip))).toBe(true)
   expect(Result.isFailure(Path.region(path("M0 0 H1e-50 V1e-50 H0 Z")))).toBe(true)
+  const wide = path("M-1e308 0 V10 M1e308 0 v10 h1e300 v-10 Z")
+  expect(Result.isFailure(Path.region(wide))).toBe(true)
 })
 
 it.effect("paints a region's hole and keeps an empty region active as a mask or clip", () =>

@@ -598,7 +598,9 @@ fn rectangle(
 }
 
 pub(crate) fn path_data(d: &str, fill_rule: Option<&FillRule>) -> Path {
-    path_builder(d, fill_rule, false, |x, y| (x as f32, y as f32)).detach()
+    path_builder(d, fill_rule, false, |x, y| (x as f32, y as f32))
+        .0
+        .detach()
 }
 
 pub(crate) fn path_builder(
@@ -606,14 +608,18 @@ pub(crate) fn path_builder(
     fill_rule: Option<&FillRule>,
     close_contours: bool,
     mut point: impl FnMut(f64, f64) -> (f32, f32),
-) -> PathBuilder {
+) -> (PathBuilder, bool) {
     let mut builder = PathBuilder::new();
     if matches!(fill_rule, Some(FillRule::Evenodd)) {
         builder.set_fill_type(PathFillType::EvenOdd);
     }
+    let mut complete = true;
     for segment in SimplifyingPathParser::from(d) {
         // SVG draws the valid prefix when a later path command is malformed.
-        let Ok(segment) = segment else { break };
+        let Ok(segment) = segment else {
+            complete = false;
+            break;
+        };
         match segment {
             SimplePathSegment::MoveTo { x, y } => {
                 if close_contours {
@@ -640,7 +646,7 @@ pub(crate) fn path_builder(
     if close_contours {
         builder.close();
     }
-    builder
+    (builder, complete)
 }
 
 #[derive(Deserialize)]

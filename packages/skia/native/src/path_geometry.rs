@@ -24,13 +24,17 @@ fn distinct(a: f64, b: f64) -> bool {
 }
 
 fn read(d: &str, fill_rule: FillRule, coordinates: &mut Coordinates) -> Result<Path> {
-    let mut builder = path_builder(d, Some(&fill_rule), true, |x, y| {
+    let (mut builder, complete) = path_builder(d, Some(&fill_rule), true, |x, y| {
         let point = (x as f32, y as f32);
         let key = (bits(point.0), bits(point.1));
         let (ref_x, ref_y) = *coordinates.points.entry(key).or_insert((x, y));
         coordinates.collapsed |= distinct(x, ref_x) || distinct(y, ref_y);
         point
     });
+    ensure!(
+        complete,
+        "Skia could not read the complete path in local coordinates"
+    );
     ensure!(
         builder.is_finite(),
         "path coordinates exceed Skia's finite range"
