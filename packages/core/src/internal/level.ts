@@ -2,7 +2,6 @@ import * as Duration from "effect/Duration"
 import * as Option from "effect/Option"
 import * as Result from "effect/Result"
 import * as Schema from "effect/Schema"
-import * as Animation from "../animation.ts"
 import * as Easing from "../easing.ts"
 
 // A number in the mix that may move: a placement's gain or pan, as a number or as points over time,
@@ -244,22 +243,51 @@ export const isSteady = (level: Resolved): level is number => typeof level === "
  * A level's value `seconds` after what it moves starts, moving by its `scale`, held to `range`
  * whatever its easings do.
  */
-export const valueAt = (level: Resolved, range: Range, scale: Scale): ((seconds: number) => number) => {
+export const valueAt = (level: Resolved, { minimum, maximum }: Range, scale: Scale): ((seconds: number) => number) => {
   if (typeof level === "number") return () => level
   const heard = (value: number) =>
     scale === "decibels" ? decibels(value) : scale === "logarithm" ? Math.log(value) : value
   const back = (value: number) =>
     scale === "decibels" ? fromDecibels(value) : scale === "logarithm" ? Math.exp(value) : value
+  const bounded = (value: number) => Math.min(maximum, Math.max(minimum, back(value)))
   const [first, ...rest] = level
-  const points: readonly [readonly [number, number], ...Array<Animation.Point>] = [
-    [Duration.toSeconds(first[0]), heard(first[1])],
-    ...rest.map(([at, value, easing]): Animation.Point =>
-      easing === undefined ? [Duration.toSeconds(at), heard(value)] : [Duration.toSeconds(at), heard(value), easing],
-    ),
-  ]
+  const start = Duration.toSeconds(first[0])
+  let at = start
+  let value = heard(first[1])
+  const before = bounded(value)
+  // The resolved points are already ordered. Prepare their spans and deltas once.
+  const segments = rest.map(([time, target, easing]) => {
+    const end = Duration.toSeconds(time)
+    const to = heard(target)
+    const segment = {
+      start: at,
+      end,
+      duration: end - at,
+      from: value,
+      delta: to - value,
+      easing: easing ?? Easing.linear,
+    }
+    at = end
+    value = to
+    return segment
+  })
+  const after = bounded(value)
   return (seconds) => {
-    const value = Animation.interpolate(seconds, points)
-    return Math.min(range.maximum, Math.max(range.minimum, back(value)))
+    if (seconds < start) return before
+    // Find the first segment ending strictly after this sample. A jump skips any
+    // zero-length segments and starts from the last point at that time.
+    let low = 0
+    let high = segments.length
+    while (low < high) {
+      const mid = low + Math.floor((high - low) / 2)
+      const segment = segments[mid]
+      if (segment !== undefined && seconds < segment.end) high = mid
+      else low = mid + 1
+    }
+    const segment = segments[low]
+    if (segment === undefined) return after
+    const progress = (seconds - segment.start) / segment.duration
+    return bounded(segment.from + segment.delta * Easing.evaluate(segment.easing, progress))
   }
 }
 

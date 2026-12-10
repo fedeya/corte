@@ -2,7 +2,7 @@ import { describe, expect, it } from "@effect/vitest"
 import { Duration, Effect, Layer, Schema } from "effect"
 import { Easing, Composition, Film, Footage, Moment, Sound, Speech, Video } from "corte-video"
 import { soundtrack } from "../packages/core/src/internal/film-sound.ts"
-import { GainSchema, PanSchema } from "../packages/core/src/internal/level.ts"
+import { GainSchema, panRange, PanSchema, valueAt } from "../packages/core/src/internal/level.ts"
 import { mix, sampleRate } from "../packages/core/src/render/soundtrack.ts"
 import { services } from "./support.ts"
 import { stereoPcm16 } from "./fixtures/wav.ts"
@@ -88,6 +88,20 @@ describe("a sound's place in the mix", () => {
       expect(at(1.6)[1]).toBeCloseTo(level, 6)
     }),
   )
+
+  it("reads envelope jumps and holds when samples are requested out of order", () => {
+    const at = valueAt(
+      [
+        [Duration.seconds(0.5), -1],
+        [Duration.seconds(1), 0, Easing.steps(2)],
+        [Duration.seconds(1), 1],
+        [Duration.seconds(2), 0],
+      ],
+      panRange,
+      "linear",
+    )
+    expect([2.5, 0.1, 1, 0.74, 1.5, 0.75, 0.99, 2].map(at)).toEqual([0, -1, 1, -1, 0.5, -0.5, -0.5, 0])
+  })
 
   it.effect("moves a gain in decibels, so halfway from 1 to 0.01 is 0.1", () =>
     Effect.gen(function* () {
