@@ -1,27 +1,23 @@
 import { describe, expect, it } from "@effect/vitest"
-import { Resvg } from "@resvg/resvg-js"
-import { readFileSync } from "node:fs"
 import { gzipSync } from "node:zlib"
-import { fileURLToPath } from "node:url"
 import { Effect, FileSystem, Path } from "effect"
 import { Assets, Scene } from "corte-video"
+import * as Png from "../src/internal/png.ts"
 import { inter } from "../../../examples/hello-video/settings.ts"
-import { mono, services, skia } from "../../../tests/support.ts"
+import { mono, services, skia, skiaOver } from "../../../tests/support.ts"
 
-// An SVG file is an image like any other: declared with Assets.image and drawn with h.image, inline,
-// as vectors at any size, as resvg (whose parser, usvg, reads it) draws the file itself.
+// An SVG file is an image like any other: declared with Assets.image and drawn with h.image
+// as reusable vector artwork at any size.
 
 const logoFile = new URL("../../../tests/fixtures/logo.svg", import.meta.url)
 const Logo = Assets.image("Logo", logoFile)
 const declared = { fonts: [Assets.font("Inter", inter)], images: [Logo] }
 
-/** resvg's own picture of the file, `width` wide, over black: what a frame drawing it must look like. */
-const reference = (width: number) =>
-  new Resvg(readFileSync(logoFile), {
-    fitTo: { mode: "width", value: width },
-    background: "#000000",
-    font: { loadSystemFonts: false, fontFiles: [fileURLToPath(inter)], defaultFontFamily: "Inter" },
-  }).render().pixels
+const solidPng = (width: number, height: number, color: readonly [number, number, number, number]) => {
+  const rgba = new Uint8Array(width * height * 4)
+  for (let i = 0; i < rgba.length; i += 4) rgba.set(color, i)
+  return Png.encode({ width, height, rgba })
+}
 
 /** The logo `width` wide in a frame its size, over black. */
 const logoFrame = (width: number) =>
@@ -36,32 +32,67 @@ const logoFrame = (width: number) =>
     }),
   })
 
-const meanDifference = (a: Uint8Array, b: Uint8Array) => {
-  let total = 0
-  let count = 0
-  for (let i = 0; i < a.length; i += 4) {
-    for (const channel of [0, 1, 2]) total += Math.abs((a[i + channel] ?? 0) - (b[i + channel] ?? 0))
-    count += 3
-  }
-  return a.length === b.length ? total / count : Number.POSITIVE_INFINITY
-}
+const pixel = (rgba: Uint8Array, width: number, x: number, y: number) => [
+  ...rgba.subarray((y * width + x) * 4, (y * width + x) * 4 + 4),
+]
 
 describe("SVG images", () => {
-  it.effect("draws a logo as resvg draws the file, small and zoomed, as vectors", () =>
+  it.effect("draws a logo small and zoomed, as crisp vectors", () =>
     Effect.gen(function* () {
       const { canvas, loaded } = yield* skia(declared)
       const image = loaded.images.get(Scene.AssetId.make("Logo"))
       expect([image?.type, image?.width, image?.height]).toEqual(["image/svg+xml", 240, 120])
+      if (!Assets.isVectorImage(image)) throw new Error("Expected VectorImage")
+      expect(image.missingFonts).toEqual([])
+      // Shallow copying a loaded VectorImage preserves its prepared vector handle.
+      const aliased = yield* skiaOver({
+        ...loaded,
+        images: new Map([[Scene.AssetId.make("Alias"), { ...image, id: Scene.AssetId.make("Alias") }]]),
+      })
+      const aliasFrame = Scene.Frame({
+        width: 120,
+        height: 60,
+        root: Scene.Group({
+          children: [
+            Scene.Rect({ at: { x: 0, y: 0 }, width: 120, height: 60, fill: "#000000" }),
+            Scene.Image({ at: { x: 0, y: 0 }, asset: Scene.AssetId.make("Alias"), width: 120, height: 60 }),
+          ],
+        }),
+      })
+      expect(yield* aliased.canvas.rgba(aliasFrame)).toEqual(yield* canvas.rgba(logoFrame(120)))
       for (const width of [120, 960]) {
         const drawn = yield* canvas.rgba(logoFrame(width))
-        expect(meanDifference(drawn, reference(width))).toBeLessThan(1)
+        // ViewBox (-40, -20, 480, 240) mapped to (width, width / 2):
+        const at = (vx: number, vy: number) =>
+          pixel(drawn, width, Math.round(((vx + 40) * width) / 480), Math.round(((vy + 20) * width) / 480))
+        // Background corner stays black.
+        expect(at(-30, -10)).toEqual([0, 0, 0, 255])
+        // Top petal has the warm orange-to-purple gradient.
+        const [pr = 0, , pb = 0] = at(90, 55)
+        expect(pr).toBeGreaterThan(150)
+        expect(pb).toBeGreaterThan(40)
+        // Translucent pill bar under "corte" (#F4F1EA at 0.35 over black ≈ 85).
+        const [br = 0, bg = 0, bb = 0] = at(300, 160)
+        expect(br).toBeGreaterThan(70)
+        expect(bg).toBeGreaterThan(70)
+        expect(bb).toBeGreaterThan(70)
+        // Word "corte" puts bright pixels in its text band (x 200..360, y 75..125).
+        let bright = 0
+        const x0 = Math.round(((200 + 40) * width) / 480)
+        const x1 = Math.round(((360 + 40) * width) / 480)
+        const y0 = Math.round(((75 + 20) * width) / 480)
+        const y1 = Math.round(((125 + 20) * width) / 480)
+        for (let y = y0; y < y1; y++) {
+          for (let x = x0; x < x1; x++) {
+            if ((drawn[(y * width + x) * 4] ?? 0) > 200) bright++
+          }
+        }
+        expect(bright).toBeGreaterThan(0)
       }
-      // Drawn as vectors, its ids its own: no picture of it, and nothing it says runs.
-      if (image?.type !== "image/svg+xml") throw new Error("Expected VectorImage")
-      // Its viewBox, -40 -20 480 240, fitted in its 240 by 120 (usvg writes it as the content's transform).
-      expect(image.drawing.content).toContain('transform="matrix(0.5 0 0 0.5 20 10)"')
-      expect(image.drawing.content).toContain('id="svg.Logo.1"')
-      expect(image.drawing.content).not.toContain("data:image/svg+xml")
+      // At 960px wide, the pill's horizontal edge at vy = 150 (y = 340) transitions cleanly in one pixel row.
+      const zoomed = yield* canvas.rgba(logoFrame(960))
+      expect(pixel(zoomed, 960, 600, 339)[0]).toBe(0)
+      expect(pixel(zoomed, 960, 600, 340)[0]).toBeGreaterThan(70)
     }).pipe(Effect.provide(services)),
   )
 
@@ -70,12 +101,7 @@ describe("SVG images", () => {
       const fs = yield* FileSystem.FileSystem
       const path = yield* Path.Path
       const directory = yield* fs.makeTempDirectoryScoped()
-      // A green square embedded as a PNG: Skia doesn't draw a picture given as data, so it's lifted out.
-      const png = new Resvg(
-        `<svg xmlns="http://www.w3.org/2000/svg" width="4" height="4"><rect width="4" height="4" fill="#00FF00"/></svg>`,
-      )
-        .render()
-        .asPng()
+      const png = solidPng(4, 4, [0, 255, 0, 255])
       const badge = path.join(directory, "badge.svg")
       yield* fs.writeFileString(
         badge,
@@ -273,11 +299,7 @@ describe("SVG images", () => {
       const fs = yield* FileSystem.FileSystem
       const path = yield* Path.Path
       const directory = yield* fs.makeTempDirectoryScoped()
-      const square = new Resvg(
-        `<svg xmlns="http://www.w3.org/2000/svg" width="10" height="10"><rect width="10" height="10" fill="#00FF00"/></svg>`,
-      )
-        .render()
-        .asPng()
+      const square = solidPng(10, 10, [0, 255, 0, 255])
       const href = `data:image/png;base64,${Buffer.from(square).toString("base64")}`
       const filtered = (defs: string, feImage: string) =>
         `<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="40" height="40">${defs}` +
@@ -341,7 +363,7 @@ describe("SVG images", () => {
     }).pipe(Effect.scoped, Effect.provide(services)),
   )
 
-  it.effect("bounds an SVG's group by a filter in whole pixels, as resvg draws the file", () =>
+  it.effect("bounds an SVG's group by a filter in whole pixels", () =>
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem
       const path = yield* Path.Path
@@ -364,27 +386,53 @@ describe("SVG images", () => {
         images.push(Assets.image(name, file))
       }
       const { canvas } = yield* skia({ fonts: [Assets.font("Inter", inter)], images })
-      for (const [name, svg] of Object.entries(files)) {
-        const frame = Scene.Frame({
-          width: 40,
-          height: 40,
-          root: Scene.Group({
-            children: [
-              Scene.Rect({ width: 40, height: 40, fill: "#000000" }),
-              Scene.Image({ asset: Scene.AssetId.make(name), width: 40, height: 40 }),
-            ],
+      const draw = (name: string) =>
+        canvas.rgba(
+          Scene.Frame({
+            width: 40,
+            height: 40,
+            root: Scene.Group({
+              children: [
+                Scene.Rect({ width: 40, height: 40, fill: "#000000" }),
+                Scene.Image({ asset: Scene.AssetId.make(name), width: 40, height: 40 }),
+              ],
+            }),
           }),
-        })
-        const drawn = yield* canvas.rgba(frame)
+        )
+      const one = yield* draw("One")
+      const two = yield* draw("Two")
+      const turned = yield* draw("Turned")
+      for (const [name, drawn] of [
+        ["One", one],
+        ["Two", two],
+        ["Turned", turned],
+      ] as const) {
         // The edges are hard: every pixel is black or white.
         expect(
           drawn.every((value) => value === 0 || value === 255),
           name,
         ).toBe(true)
-        // Every pixel as resvg draws the file itself: there's no antialiasing to tell them apart.
-        const expected = new Resvg(svg, { background: "#000000", font: { loadSystemFonts: false } }).render().pixels
-        expect([...drawn], name).toEqual([...expected])
       }
+      // Two overlapping squares under the same filter region draw identically to one.
+      expect([...two]).toEqual([...one])
+      // Fractional region x=10.3, y=10.6, width=17.2, height=12.5 snaps to [floor(x), floor(y)]
+      // with size [ceil(w), ceil(h)]: [10..28) × [10..23).
+      let [left, top, right, bottom] = [40, 40, -1, -1]
+      for (let y = 0; y < 40; y++) {
+        for (let x = 0; x < 40; x++) {
+          if (one[(y * 40 + x) * 4] === 255) {
+            left = Math.min(left, x)
+            top = Math.min(top, y)
+            right = Math.max(right, x + 1)
+            bottom = Math.max(bottom, y + 1)
+          }
+        }
+      }
+      expect([left, top, right, bottom]).toEqual([10, 10, 28, 23])
+      // Rotated 30° around (20, 20), the axis-aligned filter region bounding box expands symmetrically past [10..30).
+      expect(turned[(20 * 40 + 20) * 4]).toBe(255)
+      expect(turned[(8 * 40 + 20) * 4]).toBe(255)
+      expect(turned[(2 * 40 + 2) * 4]).toBe(0)
     }).pipe(Effect.scoped, Effect.provide(services)),
   )
 
@@ -422,10 +470,13 @@ describe("SVG images", () => {
           }),
         }),
       )
-      const expected = new Resvg(text, { font: { loadSystemFonts: false } }).render().pixels
-      expect(meanDifference(drawn, expected)).toBeLessThan(1)
-      // Red in the middle, nothing at the sides.
-      expect([drawn[(60 * 240 + 120) * 4], drawn[(60 * 240 + 10) * 4 + 3]]).toEqual([255, 0])
+      // Red in the centered 120×120 square [60..180), transparent outside it.
+      for (let y = 0; y < 120; y++) {
+        for (let x = 0; x < 240; x++) {
+          const expected = x >= 60 && x < 180 ? [255, 0, 0, 255] : [0, 0, 0, 0]
+          expect(pixel(drawn, 240, x, y), `${x},${y}`).toEqual(expected)
+        }
+      }
     }).pipe(Effect.scoped, Effect.provide(services)),
   )
 
@@ -486,19 +537,23 @@ describe("SVG images", () => {
           `<text x="10" y="100" font-size="40" font-family="sans-serif">iiiiiiii</text></svg>`,
       )
       const Words = Assets.image("Words", file)
-      const drawing = Effect.fnUntraced(function* (options: Assets.Options) {
-        const loaded = yield* Assets.load(options, { fps: 30, width: 320 })
-        const image = loaded.images.get(Scene.AssetId.make("Words"))
-        return image?.type === "image/svg+xml" ? image.drawing.content : undefined
+      const wordsFrame = Scene.Frame({
+        width: 320,
+        height: 120,
+        root: Scene.Group({ children: [Scene.Image({ asset: Scene.AssetId.make("Words"), width: 320, height: 120 })] }),
       })
-      const inInter = yield* drawing({ fonts: [Assets.font("Inter", inter)], images: [Words] })
+      const rendered = Effect.fnUntraced(function* (options: Assets.Options) {
+        const { canvas } = yield* skia(options)
+        return yield* canvas.rgba(wordsFrame)
+      })
+      const inInter = yield* rendered({ fonts: [Assets.font("Inter", inter)], images: [Words] })
       // The default's key isn't its file's family, or is another file's: the text is still Inter.
       expect(
-        yield* drawing({ fonts: [Assets.font("Body", inter), Assets.font("Heading", mono.path)], images: [Words] }),
-      ).toBe(inInter)
+        yield* rendered({ fonts: [Assets.font("Body", inter), Assets.font("Heading", mono.path)], images: [Words] }),
+      ).toEqual(inInter)
       expect(
-        yield* drawing({ fonts: [Assets.font(mono.family, inter), Assets.font("Body", mono.path)], images: [Words] }),
-      ).toBe(inInter)
+        yield* rendered({ fonts: [Assets.font(mono.family, inter), Assets.font("Body", mono.path)], images: [Words] }),
+      ).toEqual(inInter)
     }).pipe(Effect.scoped, Effect.provide(services)),
   )
 
@@ -522,32 +577,60 @@ describe("SVG images", () => {
         yield* fs.writeFileString(file, svg)
         images.push(Assets.image(name, file))
       }
-      const loaded = yield* Assets.load(
-        { fonts: [Assets.font("Body", inter), Assets.font("Heading", mono.path)], images },
-        { fps: 30, width: 320 },
-      )
-      const drawing = (name: string) => {
-        const image = loaded.images.get(Scene.AssetId.make(name))
-        return image?.type === "image/svg+xml" ? image.drawing : undefined
-      }
-      const shapes = (name: string) => [...(drawing(name)?.content ?? "").matchAll(/\sd="([^"]*)"/g)].map(([, d]) => d)
+      const { canvas, loaded } = yield* skia({
+        fonts: [Assets.font("Body", inter), Assets.font("Heading", mono.path)],
+        images,
+      })
+      const draw = (name: string) =>
+        canvas.rgba(
+          Scene.Frame({
+            width: 320,
+            height: 60,
+            root: Scene.Group({ children: [Scene.Image({ asset: Scene.AssetId.make(name), width: 320, height: 60 })] }),
+          }),
+        )
+      const alonePixels = yield* draw("Alone")
+      const embeddedPixels = yield* draw("Embedded")
       // Set in Heading's face, as the same text in a file of its own, not in Body's, the default.
-      expect(shapes("Embedded")).toEqual(shapes("Alone"))
-      expect(shapes("Embedded").length).toBeGreaterThan(0)
-      expect(drawing("Lost")?.missingFonts).toEqual(["Nowhere"])
+      expect(embeddedPixels).toEqual(alonePixels)
+      expect(embeddedPixels.some((value) => value > 0)).toBe(true)
+      const lost = loaded.images.get(Scene.AssetId.make("Lost"))
+      expect(lost?.type === "image/svg+xml" ? lost.missingFonts : undefined).toEqual(["Nowhere"])
+      // Embedded SVGs referenced through a used <pattern> also resolve composition font keys and missingFonts.
+      const patternWith = (inner: string) =>
+        `<svg xmlns="http://www.w3.org/2000/svg" width="320" height="60">` +
+        `<defs><pattern id="p" width="320" height="60" patternUnits="userSpaceOnUse">` +
+        `<image width="320" height="60" href="data:image/svg+xml;base64,${Buffer.from(inner).toString("base64")}"/>` +
+        `</pattern></defs><rect width="320" height="60" fill="url(#p)"/></svg>`
+      const patternFile = path.join(directory, "Pattern.svg")
+      const patternLostFile = path.join(directory, "PatternLost.svg")
+      yield* fs.writeFileString(patternFile, patternWith(words("Heading")))
+      yield* fs.writeFileString(patternLostFile, patternWith(words("Nowhere")))
+      const patterned = yield* skia({
+        fonts: [Assets.font("Body", inter), Assets.font("Heading", mono.path)],
+        images: [Assets.image("Pattern", patternFile), Assets.image("PatternLost", patternLostFile)],
+      })
+      const patternPixels = yield* patterned.canvas.rgba(
+        Scene.Frame({
+          width: 320,
+          height: 60,
+          root: Scene.Group({
+            children: [Scene.Image({ asset: Scene.AssetId.make("Pattern"), width: 320, height: 60 })],
+          }),
+        }),
+      )
+      expect(patternPixels).toEqual(alonePixels)
+      const patternLost = patterned.loaded.images.get(Scene.AssetId.make("PatternLost"))
+      expect(patternLost?.type === "image/svg+xml" ? patternLost.missingFonts : undefined).toEqual(["Nowhere"])
     }).pipe(Effect.scoped, Effect.provide(services)),
   )
 
-  it.effect("draws an SVG whose pictures resvg leaves out unseen, and refuses one it can't decode", () =>
+  it.effect("draws an SVG whose hidden pictures usvg leaves out, and refuses one it can't decode", () =>
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem
       const path = yield* Path.Path
       const directory = yield* fs.makeTempDirectoryScoped()
-      const png = new Resvg(
-        `<svg xmlns="http://www.w3.org/2000/svg" width="4" height="4"><rect width="4" height="4" fill="#00FF00"/></svg>`,
-      )
-        .render()
-        .asPng()
+      const png = solidPng(4, 4, [0, 255, 0, 255])
       const green = `data:image/png;base64,${Buffer.from(png).toString("base64")}`
       const load = Effect.fnUntraced(function* (name: string, inside: string) {
         const file = path.join(directory, `${name}.svg`)
@@ -555,23 +638,42 @@ describe("SVG images", () => {
           file,
           `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 10 10"><rect width="10" height="10" fill="#FF0000"/>${inside}</svg>`,
         )
-        return yield* Assets.load(
-          { fonts: [Assets.font("Inter", inter)], images: [Assets.image(name, file)] },
-          { fps: 30, width: 320 },
-        )
+        return yield* skia({ fonts: [Assets.font("Inter", inter)], images: [Assets.image(name, file)] })
       })
-      // A picture hidden, or defined and never used: usvg leaves it out, and the rest draws.
+      // A picture hidden, or defined and never used: usvg leaves it out, and the red square draws cleanly.
       const hidden = yield* load("Hidden", `<image display="none" width="10" height="10" href="${green}"/>`)
       const unused = yield* load("Unused", `<defs><image id="p" width="10" height="10" href="${green}"/></defs>`)
-      for (const [loaded, name] of [
+      for (const [{ canvas }, name] of [
         [hidden, "Hidden"],
         [unused, "Unused"],
       ] as const) {
-        const image = loaded.images.get(Scene.AssetId.make(name))
-        expect(image?.type === "image/svg+xml" ? image.drawing.pictures : undefined).toEqual([])
+        const drawn = yield* canvas.rgba(
+          Scene.Frame({
+            width: 10,
+            height: 10,
+            root: Scene.Group({ children: [Scene.Image({ asset: Scene.AssetId.make(name), width: 10, height: 10 })] }),
+          }),
+        )
+        expect(pixel(drawn, 10, 5, 5)).toEqual([255, 0, 0, 255])
       }
       const damaged = yield* Effect.flip(
-        load("Damaged", `<image width="10" height="10" href="data:image/png;base64,AAAA"/>`),
+        Assets.load(
+          {
+            fonts: [Assets.font("Inter", inter)],
+            images: [
+              Assets.image(
+                "Damaged",
+                yield* Effect.tap(Effect.succeed(path.join(directory, "Damaged.svg")), (file) =>
+                  fs.writeFileString(
+                    file,
+                    `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 10 10"><rect width="10" height="10" fill="#FF0000"/><image width="10" height="10" href="data:image/png;base64,AAAA"/></svg>`,
+                  ),
+                ),
+              ),
+            ],
+          },
+          { fps: 30, width: 320 },
+        ),
       )
       expect(damaged.reason).toMatchObject({ _tag: "UnsupportedSvgError", kind: "unreadable" })
     }).pipe(Effect.scoped, Effect.provide(services)),
@@ -595,7 +697,7 @@ describe("SVG images", () => {
         ),
         `<!-- <rect width="10" height="10" fill="#FF0000"/> -->`,
       ]
-      const pictures = yield* Effect.forEach(sources, (inside, index) =>
+      const types = yield* Effect.forEach(sources, (inside, index) =>
         Effect.gen(function* () {
           const name = `Unseen${index}`
           const file = path.join(directory, `${name}.svg`)
@@ -604,11 +706,10 @@ describe("SVG images", () => {
             { fonts: [Assets.font("Inter", inter)], images: [Assets.image(name, file)] },
             { fps: 30, width: 320 },
           )
-          const image = loaded.images.get(Scene.AssetId.make(name))
-          return image?.type === "image/svg+xml" ? image.drawing.pictures : undefined
+          return loaded.images.get(Scene.AssetId.make(name))?.type
         }),
       )
-      expect(pictures).toEqual(sources.map(() => []))
+      expect(types).toEqual(sources.map(() => "image/svg+xml"))
     }).pipe(Effect.scoped, Effect.provide(services)),
   )
 

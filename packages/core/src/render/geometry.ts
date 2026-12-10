@@ -1,5 +1,5 @@
-// Shared scene geometry, transforms, bounds and visibility rules. Layer resolution, scene
-// inspection and SVG export all read the laid tree through these helpers so they agree on what
+// Shared scene geometry, transforms, bounds and visibility rules. Layer resolution and scene
+// inspection both read the laid tree through these helpers so they agree on what
 // shows and where it lands.
 import * as Effect from "effect/Effect"
 import * as SvgPath from "../internal/path-data.ts"

@@ -51,6 +51,7 @@ pub enum Node {
         columns: i32,
         rows: i32,
         root: Box<Node>,
+        samples: Option<Vec<Node>>,
         filters: LayerFilters,
         placement: LayerGrid,
     },
@@ -769,12 +770,95 @@ fn draw_bitmap(
     );
 }
 
+fn linear_channel() -> &'static [f64; 256] {
+    static TABLE: std::sync::OnceLock<[f64; 256]> = std::sync::OnceLock::new();
+    TABLE.get_or_init(|| {
+        std::array::from_fn(|channel| {
+            let c = channel as f64 / 255.0;
+            if c <= 0.04045 {
+                c / 12.92
+            } else {
+                ((c + 0.055) / 1.055).powf(2.4)
+            }
+        })
+    })
+}
+
+fn from_linear(channel: f64) -> f64 {
+    if channel <= 0.0031308 {
+        12.92 * channel
+    } else {
+        1.055 * channel.powf(1.0 / 2.4) - 0.055
+    }
+}
+
+/// Averages exposure pictures in linear light weighted by alpha, returning the straight RGBA buffer
+/// alongside the raster surface it was drawn on.
+fn average_pictures(
+    pictures: &[sk::Picture],
+    rect: sk::IRect,
+) -> Result<(sk::Surface, sk::ImageInfo, Vec<u8>)> {
+    let (w, h) = (rect.width(), rect.height());
+    let mut surface =
+        sk::surfaces::raster_n32_premul((w, h)).context("could not allocate layer")?;
+    let info = sk::ImageInfo::new(
+        (w, h),
+        sk::ColorType::RGBA8888,
+        sk::AlphaType::Unpremul,
+        None,
+    );
+    let len = info.compute_min_byte_size();
+    let mut bytes = vec![0u8; len];
+    let mut sum = vec![0f32; len];
+    let table = linear_channel();
+    for picture in pictures {
+        let target = surface.canvas();
+        target.reset_matrix();
+        target.clear(Color::TRANSPARENT);
+        target.translate((-(rect.left as f32), -(rect.top as f32)));
+        target.draw_picture(picture, None, None);
+        anyhow::ensure!(
+            surface.read_pixels(&info, &mut bytes, info.min_row_bytes(), (0, 0)),
+            "could not read exposure pixels"
+        );
+        for offset in (0..len).step_by(4) {
+            let alpha = bytes[offset + 3];
+            if alpha == 0 {
+                continue;
+            }
+            let a = f64::from(alpha);
+            for c in 0..3 {
+                sum[offset + c] += (table[bytes[offset + c] as usize] * a) as f32;
+            }
+            sum[offset + 3] += alpha as f32;
+        }
+    }
+    let count = pictures.len() as f64;
+    for offset in (0..len).step_by(4) {
+        let alpha = f64::from(sum[offset + 3]);
+        let coverage = (alpha / count + 0.5).floor().clamp(0.0, 255.0) as u8;
+        if coverage == 0 {
+            bytes[offset..offset + 4].fill(0);
+            continue;
+        }
+        for c in 0..3 {
+            let linear = f64::from(sum[offset + c]) / alpha;
+            bytes[offset + c] = (255.0 * from_linear(linear) + 0.5)
+                .floor()
+                .clamp(0.0, 255.0) as u8;
+        }
+        bytes[offset + 3] = coverage;
+    }
+    Ok((surface, info, bytes))
+}
+
 fn draw_layer(
     canvas: &Canvas,
     image: &PlacedImage,
     columns: i32,
     rows: i32,
     root: &Node,
+    samples: Option<&[Node]>,
     filters: &LayerFilters,
     grid: &LayerGrid,
     frame: &Drawing,
@@ -787,8 +871,31 @@ fn draw_layer(
             let size = (columns, rows);
             let mut surface = runtime_shader::surface(gpu_canvas, size)?;
             surface.canvas().clear(Color::TRANSPARENT);
+            let averaged = match samples {
+                Some(exposures) if exposures.len() > 1 => {
+                    let pictures = exposures
+                        .iter()
+                        .map(|sample| sample.record_layer(full, frame, None))
+                        .collect::<Result<Vec<_>>>()?;
+                    let rect = sk::IRect::from_wh(columns, rows);
+                    let (mut avg_surface, info, bytes) = average_pictures(&pictures, rect)?;
+                    anyhow::ensure!(
+                        avg_surface
+                            .canvas()
+                            .write_pixels(&info, &bytes, info.min_row_bytes(), (0, 0)),
+                        "could not write averaged layer pixels"
+                    );
+                    Some(avg_surface.image_snapshot())
+                }
+                _ => None,
+            };
             runtime_shader::apply(surface.canvas(), size, grid, passes, |target| {
-                root.draw(target, frame, gpu_canvas)
+                if let Some(bitmap) = &averaged {
+                    target.draw_image(bitmap, (0, 0), None);
+                    Ok(())
+                } else {
+                    root.draw(target, frame, gpu_canvas)
+                }
             })?;
             let bitmap = surface.image_snapshot();
             if bitmap.is_texture_backed() {
@@ -810,7 +917,8 @@ fn draw_layer(
         && image.height == rows as f32
         && (dx - dx.round()).abs() < 1e-5
         && (dy - dy.round()).abs() < 1e-5;
-    if aligned && filters.is_empty() {
+    let exposures = samples.filter(|s| s.len() > 1);
+    if aligned && filters.is_empty() && exposures.is_none() {
         let saved = canvas.save();
         canvas.translate((image.x, image.y));
         canvas.clip_rect(full, ClipOp::Intersect, false);
@@ -819,8 +927,6 @@ fn draw_layer(
         canvas.restore_to_count(saved);
         return Ok(());
     }
-    // This picture plays back on a raster surface for the built-in filters.
-    let picture = root.record_layer(full, frame, None)?;
     let reach = filters
         .iter()
         .map(|f| match f {
@@ -836,6 +942,56 @@ fn draw_layer(
         } else {
             0.
         };
+    if let Some(exposures) = exposures {
+        let pictures = exposures
+            .iter()
+            .map(|sample| sample.record_layer(full, frame, None))
+            .collect::<Result<Vec<_>>>()?;
+        let mut bounds = Rect::new_empty();
+        for picture in &pictures {
+            bounds.join(picture.cull_rect());
+        }
+        bounds = bounds.with_outset((pad, pad));
+        if !bounds.intersect(full) {
+            return Ok(());
+        }
+        let rect: sk::IRect = sk::RoundOut::round_out(&bounds);
+        if rect.is_empty() {
+            return Ok(());
+        }
+        let (w, h) = (rect.width(), rect.height());
+        frame
+            .layer_pixels
+            .borrow_mut()
+            .push(f64::from(w) * f64::from(h));
+        let (mut surface, info, mut bytes) = average_pictures(&pictures, rect)?;
+        if !filters.is_empty() {
+            crate::layer_filters::apply(
+                &mut bytes,
+                w as u32,
+                h as u32,
+                grid.placement(rect.left, rect.top),
+                filters,
+            );
+        }
+        anyhow::ensure!(
+            surface
+                .canvas()
+                .write_pixels(&info, &bytes, info.min_row_bytes(), (0, 0)),
+            "could not write averaged layer pixels"
+        );
+        let bitmap = surface.image_snapshot();
+        place_layer(
+            canvas,
+            image,
+            (columns, rows),
+            &bitmap,
+            Rect::from_xywh(rect.left as f32, rect.top as f32, w as f32, h as f32),
+        );
+        return Ok(());
+    }
+    // This picture plays back on a raster surface for the built-in filters.
+    let picture = root.record_layer(full, frame, None)?;
     let mut bounds = picture.cull_rect().with_outset((pad, pad));
     if !bounds.intersect(full) {
         return Ok(());
@@ -1136,11 +1292,21 @@ impl Node {
                 columns,
                 rows,
                 root,
+                samples,
                 filters,
                 placement,
             } => {
                 draw_layer(
-                    canvas, image, *columns, *rows, root, filters, placement, frame, gpu_canvas,
+                    canvas,
+                    image,
+                    *columns,
+                    *rows,
+                    root,
+                    samples.as_deref(),
+                    filters,
+                    placement,
+                    frame,
+                    gpu_canvas,
                 )?;
             }
             Self::Line {

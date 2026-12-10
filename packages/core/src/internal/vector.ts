@@ -4,66 +4,91 @@ import * as Effect from "effect/Effect"
 import * as Predicate from "effect/Predicate"
 import * as Result from "effect/Result"
 import * as Schema from "effect/Schema"
-import { imageSize } from "image-size"
+import type { VectorImage } from "../render/assets.ts"
 import * as Native from "./native.ts"
 
-// Imported vector artwork, normalized for Skia and for explicit SVG export. The addon reads
-// it and writes it back plain, its CSS applied, its shapes and text turned to paths with the film's
-// fonts. Its ids are renumbered as its own, an SVG it embeds as a picture is drawn inline, and the
-// pictures it embeds as data are kept apart, for Skia to give its own href: it doesn't draw a picture
-// given as data. What usvg would leave out without a word, it refuses instead.
+// Imported vector artwork, parsed once with usvg and recorded directly into a reusable Skia
+// picture. The film's own fonts are applied before parsing, embedded SVGs are validated and
+// rewritten in place, and what usvg would drop silently is refused instead.
 
-/** An SVG as usvg writes it back plain, its size, and the pictures it links to rather than holds. */
-const Plain = Schema.Struct({
-  svg: Schema.String,
+const ErrorKind = Schema.Literals(["unreadable", "unsupported"])
+
+/** A native `PreparedSvg` handle returned by the addon, decoded at the boundary. */
+const NativePrepared = Schema.Struct({
   width: Schema.Finite,
   height: Schema.Finite,
   linked: Schema.Array(Schema.String),
+  hasDrawn: Schema.Boolean,
+  imageErrorKind: Schema.NullishOr(ErrorKind),
+  imageErrorDetail: Schema.NullishOr(Schema.String),
 })
-type Plain = typeof Plain.Type
-const decodePlain = Schema.decodeUnknownSync(Plain)
-const decodeExports = Schema.decodeUnknownEffect(Schema.Struct({ readSvg: Schema.declare(Predicate.isFunction) }))
+type NativePrepared = typeof NativePrepared.Type
+const decodePrepared = Schema.decodeUnknownSync(NativePrepared)
+const decodeCount = Schema.decodeUnknownSync(Schema.Int)
+const decodeExports = Schema.decodeUnknownEffect(
+  Schema.Struct({
+    prepareSvg: Schema.declare(Predicate.isFunction),
+    countSvgPaths: Schema.declare(Predicate.isFunction),
+  }),
+)
 
-/** usvg reading an SVG with the fonts given, by path, and the family they fall back to; or why it can't. */
-type Usvg = (text: string, files?: ReadonlyArray<string>, family?: string) => Result.Result<Plain, string>
+type PrepareSvg = (
+  text: string,
+  files?: ReadonlyArray<string>,
+  family?: string,
+) => Result.Result<NativePrepared & { readonly handle: unknown }, string>
+type CountSvgPaths = (text: string) => Result.Result<number, string>
+
+interface Usvg {
+  readonly prepare: PrepareSvg
+  readonly countPaths: CountSvgPaths
+}
 
 const textOf = (cause: unknown) =>
   Predicate.hasProperty(cause, "message") && Predicate.isString(cause.message) ? cause.message : String(cause)
 
-// The addon opens once a process; what fails to open it, or an addon without `readSvg`, is why.
+// The addon opens once a process; what fails to open it, or an addon without `prepareSvg`, is why.
 const usvg = Native.open.pipe(
   Effect.flatMap(({ exports }) => decodeExports(exports)),
-  Effect.map(
-    ({ readSvg }): Usvg =>
-      (text, files = [], family) =>
-        Result.try({ try: () => decodePlain(Reflect.apply(readSvg, undefined, [text, files, family])), catch: textOf }),
-  ),
+  Effect.map(({ prepareSvg, countSvgPaths }): Usvg => ({
+    prepare: (text, files = [], family) =>
+      Result.try({
+        try: () => {
+          const handle: unknown = Reflect.apply(prepareSvg, undefined, [text, files, family])
+          return { ...decodePrepared(handle), handle }
+        },
+        catch: textOf,
+      }),
+    countPaths: (text) =>
+      Result.try({ try: () => decodeCount(Reflect.apply(countSvgPaths, undefined, [text])), catch: textOf }),
+  })),
   Effect.mapError((cause): Problem => ({
     kind: "unreadable",
     detail: `Skia, which reads SVG files, doesn't load here (${textOf(cause)}): run corte doctor`,
   })),
 )
 
-/** A picture an SVG embeds as data, kept apart from its markup. */
-export interface Picture {
-  readonly type: "image/png" | "image/jpeg" | "image/gif" | "image/webp"
-  readonly bytes: Uint8Array
-}
+// Enumerable symbol property so shallow copies (`{ ...image }`) preserve the prepared handle.
+const preparedSymbol = Symbol.for("corte-video/internal/Vector/prepared")
 
-/** An SVG, plain, to draw inside another. */
+/** Attaches a prepared native vector handle to a loaded `VectorImage`. */
+export const attachPrepared = (image: VectorImage, handle: unknown): VectorImage =>
+  Object.defineProperty(image, preparedSymbol, { value: handle, enumerable: true })
+
+/** Retrieves the prepared native vector handle attached to a loaded `VectorImage`. */
+export const preparedOf = (image: VectorImage): unknown =>
+  Predicate.hasProperty(image, preparedSymbol) ? image[preparedSymbol] : undefined
+
+/** A prepared SVG asset: its intrinsic size, missing font families, and native Skia picture handle. */
 export interface Vector {
   /** Its size, its root's `width` and `height`, or its viewBox's. */
   readonly width: number
   readonly height: number
-  /** What its root holds, its own size and viewBox around it, with a placeholder for each picture's href. */
-  readonly content: string
-  /** The pictures it embeds, by the index its placeholders name. */
-  readonly pictures: ReadonlyArray<Picture>
   /** The font families its text asks for that none of the film's fonts is: drawn in the default. */
   readonly missingFonts: ReadonlyArray<string>
+  /** Opaque native `PreparedSvg` instance for `SkiaRasterizer.addVector`. */
+  readonly handle: unknown
 }
-
-const placeholder = (index: number) => `corte:picture:${index}`
 
 /**
  * Whether an SVG has text to set: a `<text>` of any prefix with something in it, outside comments.
@@ -85,12 +110,8 @@ const textElement = /<((?:[\w.-]+:)?)text\b((?:[^>"']|"[^"]*"|'[^']*')*?)(?<!\/)
 const deciding = /\s(?:id|class|display|systemLanguage|requiredFeatures|requiredExtensions)\s*=\s*(?:"[^"]*"|'[^']*')/g
 const inlineDisplay = /(?:^|;)\s*(display\s*:[^;]*)/i
 
-/** How many shapes usvg writes back for an SVG, with no fonts; undefined when it can't read it. */
-const shapesIn = (read: Usvg, text: string) =>
-  read(text).pipe(
-    Result.map(({ svg }) => [...svg.matchAll(/<path\b/g)].length),
-    Result.getOrUndefined,
-  )
+/** How many shapes usvg produces for an SVG, with no fonts; undefined when it can't read it. */
+const shapesIn = (countPaths: CountSvgPaths, text: string) => Result.getOrUndefined(countPaths(text))
 
 // Shapes that can stand in for text wherever it can be, a clip path included, with what draws each.
 const standIns = [
@@ -107,21 +128,21 @@ const styleSheet = /<(?:[\w.-]+:)?style\b(?:[^>"']|"[^"]*"|'[^']*')*>([\s\S]*?)<
  * (in `<defs>` and never used, under `display="none"`, hidden by CSS) both come back as nothing, so
  * each `<text>` stands in as a shape that needs no font, keeping what decides whether it's drawn
  * (its id, its class, its `display` and conditions) and painted whatever paints the text or its
- * spans, and the shapes usvg writes back are the text it draws. Its style sheets pick the stand-in
+ * spans, and the shapes usvg produces are the text it draws. Its style sheets pick the stand-in
  * as they pick the text, by class, id and place, and the shape is one they don't name, so no rule
  * for that kind of shape hides it. A sheet that could tell the two apart, by naming text, by an
  * attribute, by `:not()` or by `*-of-type`, every shape named, or an SVG usvg can't read: the text
  * is taken to be drawn.
  */
-const showsText = (read: Usvg, text: string): boolean => {
+const showsText = (countPaths: CountSvgPaths, text: string): boolean => {
   const sheets = [...text.matchAll(styleSheet)].map(([, sheet = ""]) => sheet).join("\n")
   if (/(?<![\w-])(?:text|tspan|textPath)(?![\w-])|\[|:not\(|-of-type/i.test(sheets)) return true
   const standIn = standIns.find(([name]) => !new RegExp(`(?<![\\w-])${name}(?![\\w-])`, "i").test(sheets))
   if (standIn === undefined) return true
   const [shape, drawn] = standIn
-  const without = shapesIn(read, text)
+  const without = shapesIn(countPaths, text)
   const standing = shapesIn(
-    read,
+    countPaths,
     text.replaceAll(textElement, (_, prefix: string, attributes: string) => {
       const kept = [...attributes.matchAll(deciding)].map(([attribute]) => attribute).join("")
       const style = /\sstyle\s*=\s*(?:"([^"]*)"|'([^']*)')/.exec(attributes)
@@ -323,80 +344,56 @@ export const svgText = (bytes: Uint8Array): string | undefined => {
 
 const deepest = 4
 
-// An href that embeds an SVG as data: the attribute's name, its quote and the SVG in base64.
-const embeddedSvg = /((?:[\w.-]+:)?href\s*=\s*)(["'])data:image\/svg\+xml;base64,\s*([^"']*)\2/g
+// An href that embeds an SVG as data, matched outside comments and CDATA sections.
+const commentOrCdataOrEmbeddedSvg =
+  /<!--[\s\S]*?-->|<!\[CDATA\[[\s\S]*?\]\]>|((?:[\w.-]+:)?href\s*=\s*)(["'])data:image\/svg\+xml;base64,\s*([^"']*)\2/g
 
 const decodedSvg = (encoded: string) => {
   const bytes = Base64.decode(encoded.replaceAll(/\s/g, ""))
   return Result.isSuccess(bytes) ? svgText(bytes.success) : undefined
 }
 
-// The id that marks a stand-in, followed by its index.
-const standInId = "corte.embedded."
-const standInMark = /\bid="corte\.embedded\.(\d+)"/
-
-/**
- * An SVG with each SVG it embeds as data stood in for by an empty one its size, marked with its
- * source's index in `sources`. usvg reads an embedded SVG along with the one around it, its text
- * set and what it doesn't draw dropped; stood in for, each that shows is read on its own from its
- * source, as any SVG is, where usvg places its stand-in.
- */
-const withStandIns = (read: Usvg, text: string) => {
-  const sources: Array<string> = []
-  const stood = text.replaceAll(embeddedSvg, (whole, attribute: string, quote: string, encoded: string) => {
-    const inner = decodedSvg(encoded)
-    const size = inner === undefined ? undefined : Result.getOrUndefined(read(inner))
-    // One that can't be read is left for usvg, and the checks after it, to refuse.
-    if (inner === undefined || size === undefined) return whole
-    sources.push(inner)
-    const { width, height } = size
-    const standIn =
-      `<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${height}">` +
-      `<rect id="${standInId}${sources.length - 1}" width="${width}" height="${height}"/></svg>`
-    return `${attribute}${quote}data:image/svg+xml;base64,${Base64.encode(standIn)}${quote}`
-  })
-  return { text: stood, sources }
-}
-
-const attribute = (attributes: string, name: string) => new RegExp(`(?:^|\\s)${name}="([^"]*)"`).exec(attributes)?.[1]
-
-// What draws, in a source and in what usvg wrote of it: fewer written than read means usvg left some out.
+// What draws, in a source: when usvg produces nothing from one that has these, it dropped what it doesn't draw.
 // A source's elements may carry a namespace's prefix (`<ns0:path>`), as Python's ElementTree writes them.
 const drawn = /<(?:[\w.-]+:)?(?:path|rect|circle|ellipse|line|polyline|polygon|text|image|use)\b/g
 const count = (text: string, pattern: RegExp) => [...text.matchAll(pattern)].length
 
-/** What reading an SVG found so far: the pictures it embeds, and how many ids it renumbered. */
-interface Found {
-  readonly pictures: Array<Picture>
-  ids: number
-  readonly missingFonts: Set<string>
+const emptySvgHref = `data:image/svg+xml;base64,${Base64.encode('<svg xmlns="http://www.w3.org/2000/svg" width="1" height="1"/>')}`
+const probeSvgHref = `data:image/svg+xml;base64,${Base64.encode('<svg xmlns="http://www.w3.org/2000/svg" width="1" height="1"><rect width="1" height="1"/></svg>')}`
+
+/** Whether usvg draws an embedded SVG at `[start, end)` in `text` (not hidden or unused in `<defs>`). */
+const showsEmbedded = (
+  countPaths: CountSvgPaths,
+  text: string,
+  start: number,
+  end: number,
+  attribute: string,
+  quote: string,
+): boolean => {
+  const replace = (href: string) => `${text.slice(0, start)}${attribute}${quote}${href}${quote}${text.slice(end)}`
+  const without = shapesIn(countPaths, replace(emptySvgHref))
+  const standing = shapesIn(countPaths, replace(probeSvgHref))
+  return without === undefined || standing === undefined || standing > without
 }
 
 /**
- * Reads an SVG's text into a `Vector`. Its ids become `svg.<name>.<n>`: an asset's name has no dot
- * and the frame's own ids none either, so they can't meet another SVG's or the frame's.
+ * Validates and rewrites an SVG (and any visible SVGs it embeds as `data:image/svg+xml`) before
+ * parsing: applies the film's font keys and `font` shorthands, records missing font families, and
+ * refuses `<foreignObject>` or external image links.
  */
-export const read = Effect.fnUntraced(function* (text: string, name: string, fonts: Fonts) {
-  const found: Found = { pictures: [], ids: 0, missingFonts: new Set() }
-  const vector = yield* readAt(yield* usvg, text, name, fonts, found, 0)
-  const read: Vector = { ...vector, pictures: found.pictures, missingFonts: [...found.missingFonts] }
-  return read
-})
-
-const readAt = Effect.fnUntraced(function* (
-  usvg: Usvg,
+const preprocess = Effect.fnUntraced(function* (
+  countPaths: CountSvgPaths,
   source: string,
-  name: string,
   fonts: Fonts,
-  found: Found,
+  missingFonts: Set<string>,
   depth: number,
-): Effect.fn.Return<Omit<Vector, "pictures" | "missingFonts">, Problem> {
+): Effect.fn.Return<{ readonly text: string; readonly markup: string }, Problem> {
   // Checked here, for an SVG embedded in another too: with no font its text would draw as nothing.
-  if (fonts.family === undefined && textIn(source) && showsText(usvg, source)) {
+  if (fonts.family === undefined && textIn(source) && showsText(countPaths, source)) {
     return yield* problem("fontless", "it draws text")
   }
   const named = withFonts(source, fonts)
-  for (const family of named.missing) found.missingFonts.add(family)
+  for (const family of named.missing) missingFonts.add(family)
   const text = named.text
   // Its markup, without what is only text in it: comments and CDATA sections hold no element.
   const markup = text.replaceAll(/<!--[\s\S]*?-->|<!\[CDATA\[[\s\S]*?\]\]>/g, "")
@@ -406,111 +403,87 @@ const readAt = Effect.fnUntraced(function* (
       "it has a <foreignObject>, HTML inside the SVG, which a film doesn't draw: draw that part as SVG, or export it as paths",
     )
   }
-  const { text: stood, sources } = withStandIns(usvg, text)
-  const parsed = usvg(stood, fonts.files, fonts.family)
-  if (Result.isFailure(parsed)) return yield* problem("unreadable", `it can't be read as SVG (${parsed.failure})`)
-  const { svg: plain, width, height } = parsed.success
   // A picture it links to, by URL or by a path, rather than holds as data.
   const linked = [...markup.matchAll(/<(?:[\w.-]+:)?image\b[^>]*?\s(?:[\w.-]+:)?href\s*=\s*["']([^"']*)["']/g)].flatMap(
     ([, href = ""]) => (href.startsWith("data:") ? [] : [href]),
   )
-  const external = [...new Set([...linked, ...parsed.success.linked])]
-  if (external.length > 0) {
+  if (linked.length > 0) {
+    const external = [...new Set(linked)]
     return yield* problem(
       "linked",
       `it links to ${external.map((href) => `"${href}"`).join(", ")}, which a film doesn't fetch: embed the picture in the SVG as data, or leave it out`,
     )
   }
-  // Empty, its root is written closed on itself: `<svg .../>`.
-  const root = /<svg\b([^>]*?)(?:\/>|>([\s\S]*)<\/svg>)\s*$/.exec(plain)
-  if (root === null) return yield* problem("unreadable", "it was written back without a root <svg>")
-  const [, attributes = "", inside = ""] = root
-  if (!(width > 0 && height > 0)) {
-    return yield* problem("sizeless", "it has no size: give its root a width and a height, or a viewBox")
-  }
-  // A picture usvg can't decode it leaves out, as it does one hidden or never used: each is read on
-  // its own, and one it doesn't write back is one it can't draw.
-  const embedded = [
-    ...markup.matchAll(/<(?:[\w.-]+:)?image\b[^>]*?\s(?:[\w.-]+:)?href\s*=\s*(?:"(data:[^"]*)"|'(data:[^']*)')/g),
-  ].map(([, double, single]) => (double ?? single ?? "").replaceAll('"', "&quot;"))
-  for (const href of new Set(embedded)) {
-    const alone = usvg(
-      `<svg xmlns="http://www.w3.org/2000/svg" width="1" height="1"><image width="1" height="1" href="${href}"/></svg>`,
-    )
-    if (Result.isFailure(alone) || !/<image\b/.test(alone.success.svg)) {
-      return yield* problem(
-        "unreadable",
-        "it embeds a picture that can't be decoded: embed it again as a PNG or a JPEG",
-      )
-    }
-  }
-  // A source that draws something, of which usvg wrote nothing, had what it doesn't draw.
-  if (
-    count(inside, drawn) === 0 &&
-    count(markup.replaceAll(/<(?:[\w.-]+:)?defs\b[\s\S]*?<\/(?:[\w.-]+:)?defs>/g, ""), drawn) > 0
-  ) {
-    return yield* problem("dropped", "nothing of it draws: check it draws in a browser, or export it again")
-  }
-
-  // Pictures it embeds: an SVG drawn inline, any other kept apart under a placeholder.
-  let content = ""
+  // Validate and rewrite visible embedded data:image/svg+xml pictures outside comments and CDATA.
+  let rewritten = ""
   let last = 0
-  for (const image of inside.matchAll(/<image\b([^>]*?)\s*\/>/g)) {
-    const [whole, imageAttributes = ""] = image
-    content += inside.slice(last, image.index)
-    last = image.index + whole.length
-    const href = attribute(imageAttributes, "xlink:href") ?? attribute(imageAttributes, "href") ?? ""
+  for (const match of text.matchAll(commentOrCdataOrEmbeddedSvg)) {
+    const [whole, attribute, quote, encoded] = match
+    if (attribute === undefined || quote === undefined || encoded === undefined) continue
+    if (!showsEmbedded(countPaths, text, match.index, match.index + whole.length, attribute, quote)) continue
+    rewritten += text.slice(last, match.index)
+    last = match.index + whole.length
+    if (depth >= deepest) {
+      return yield* problem("unsupported", `it embeds SVGs in SVGs more than ${deepest} deep`)
+    }
+    const inner = decodedSvg(encoded)
+    if (inner === undefined) {
+      return yield* problem("unreadable", "it embeds an SVG picture that isn't SVG")
+    }
+    const nested = yield* preprocess(countPaths, inner, fonts, missingFonts, depth + 1)
+    rewritten += `${attribute}${quote}data:image/svg+xml;base64,${Base64.encode(nested.text)}${quote}`
+  }
+  rewritten += text.slice(last)
+  // Verify embedded raster data URIs in markup have valid base64 (usvg silently skips invalid base64).
+  for (const match of markup.matchAll(
+    /<(?:[\w.-]+:)?image\b[^>]*?\s(?:[\w.-]+:)?href\s*=\s*(?:"(data:[^"]*)"|'(data:[^']*)')/g,
+  )) {
+    const href = match[1] ?? match[2] ?? ""
     const data = /^data:([\w+/.-]+);base64,\s*([\s\S]*)$/.exec(href)
     if (data === null) {
       return yield* problem("linked", `it embeds a picture it doesn't hold as data: "${href.slice(0, 40)}"`)
     }
     const [, type = "", encoded = ""] = data
-    const bytes = Base64.decode(encoded.replaceAll(/\s/g, ""))
-    if (Result.isFailure(bytes)) return yield* problem("unreadable", `it embeds a ${type} picture that isn't base64`)
-    const rest = imageAttributes.replace(/\s*(?:xlink:)?href="[^"]*"/, "")
-    if (type === "image/svg+xml") {
-      if (depth >= deepest) return yield* problem("unsupported", `it embeds SVGs in SVGs more than ${deepest} deep`)
-      const written = svgText(bytes.success)
-      if (written === undefined) return yield* problem("unreadable", "it embeds an SVG picture that isn't SVG")
-      const mark = standInMark.exec(written)?.[1]
-      const inner = (mark === undefined ? undefined : sources[Number(mark)]) ?? written
-      const nested = yield* readAt(usvg, inner, name, fonts, found, depth + 1)
-      const transform = attribute(rest, "transform")
-      const placed = rest.replace(/\s*transform="[^"]*"/, "")
-      const inline = `<svg${placed} viewBox="0 0 ${nested.width} ${nested.height}">${nested.content}</svg>`
-      content += transform === undefined ? inline : `<g transform="${transform}">${inline}</g>`
-      continue
+    if (type !== "image/svg+xml" && Result.isFailure(Base64.decode(encoded.replaceAll(/\s/g, "")))) {
+      return yield* problem("unreadable", `it embeds a ${type} picture that isn't base64`)
     }
-    if (type !== "image/png" && type !== "image/jpeg" && type !== "image/gif" && type !== "image/webp") {
-      return yield* problem("unsupported", `it embeds a ${type} picture: a PNG, JPEG, GIF, WebP or SVG is drawn`)
-    }
-    if (Result.isFailure(Result.try(() => imageSize(bytes.success)))) {
-      return yield* problem("unreadable", `it embeds a ${type} picture that can't be read`)
-    }
-    found.pictures.push({ type, bytes: bytes.success })
-    content += `<image${rest} xlink:href="${placeholder(found.pictures.length - 1)}"/>`
   }
-  content += inside.slice(last)
+  return { text: rewritten, markup }
+})
 
-  // Its ids, and what refers to them, renumbered as its own.
-  const ids = new Map<string, string>()
-  const renamed = (id: string) => {
-    const known = ids.get(id)
-    if (known !== undefined) return known
-    found.ids++
-    const fresh = `svg.${name}.${found.ids}`
-    ids.set(id, fresh)
-    return fresh
+/**
+ * Parses an SVG's text once into a prepared Skia picture, applying the film's fonts and refusing
+ * external links, `<foreignObject>`, unreadable embedded pictures, or empty drawings.
+ */
+export const read = Effect.fnUntraced(function* (text: string, fonts: Fonts) {
+  const { prepare, countPaths } = yield* usvg
+  const missingFonts = new Set<string>()
+  const { text: ready, markup } = yield* preprocess(countPaths, text, fonts, missingFonts, 0)
+  const parsed = prepare(ready, fonts.files, fonts.family)
+  if (Result.isFailure(parsed)) return yield* problem("unreadable", `it can't be read as SVG (${parsed.failure})`)
+  const { width, height, linked, hasDrawn, imageErrorKind, imageErrorDetail, handle } = parsed.success
+  if (linked.length > 0) {
+    const external = [...new Set(linked)]
+    return yield* problem(
+      "linked",
+      `it links to ${external.map((href) => `"${href}"`).join(", ")}, which a film doesn't fetch: embed the picture in the SVG as data, or leave it out`,
+    )
   }
-  const owned = content
-    .replaceAll(/\bid="([^"]+)"/g, (_, id: string) => `id="${renamed(id)}"`)
-    .replaceAll(/url\(#([^)]+)\)/g, (_, id: string) => `url(#${renamed(id)})`)
-    .replaceAll(/href="#([^"]+)"/g, (_, id: string) => `href="#${renamed(id)}"`)
-  // Its viewBox fits in its size as the file says, as the file draws on its own.
-  const viewBox = attribute(attributes, "viewBox") ?? `0 0 ${width} ${height}`
-  const aspect = attribute(attributes, "preserveAspectRatio")
-  const fitted =
-    `<svg width="${width}" height="${height}" viewBox="${viewBox}"` +
-    `${aspect === undefined ? "" : ` preserveAspectRatio="${aspect}"`}>${owned}</svg>`
-  return { width, height, content: fitted }
+  if (
+    imageErrorKind !== null &&
+    imageErrorKind !== undefined &&
+    imageErrorDetail !== null &&
+    imageErrorDetail !== undefined
+  ) {
+    return yield* problem(imageErrorKind, imageErrorDetail)
+  }
+  if (!(width > 0 && height > 0)) {
+    return yield* problem("sizeless", "it has no size: give its root a width and a height, or a viewBox")
+  }
+  // A source that draws something, of which usvg produced nothing, had what it doesn't draw.
+  if (!hasDrawn && count(markup.replaceAll(/<(?:[\w.-]+:)?defs\b[\s\S]*?<\/(?:[\w.-]+:)?defs>/g, ""), drawn) > 0) {
+    return yield* problem("dropped", "nothing of it draws: check it draws in a browser, or export it again")
+  }
+  const vector: Vector = { width, height, missingFonts: [...missingFonts], handle }
+  return vector
 })

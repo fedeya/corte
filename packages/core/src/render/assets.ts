@@ -13,7 +13,6 @@ import * as Scope from "effect/Scope"
 import * as Exit from "effect/Exit"
 import * as Stream from "effect/Stream"
 import * as Pull from "effect/Pull"
-import * as Native from "../internal/native.ts"
 import * as Semaphore from "effect/Semaphore"
 import type * as Types from "effect/Types"
 import * as ChildProcess from "effect/process/ChildProcess"
@@ -21,6 +20,7 @@ import type * as HttpClient from "effect/http/HttpClient"
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner"
 import { imageSize } from "image-size"
 import { FfmpegUnavailableError } from "../internal/ffmpeg.ts"
+import { FrameIndex } from "../internal/frame.ts"
 import * as Measure from "../internal/measure.ts"
 import * as Rate from "../internal/rate.ts"
 import * as Fonts from "../internal/fonts.ts"
@@ -670,29 +670,9 @@ export type ImageType = RasterType | "image/svg+xml"
 export type RasterType = "image/png" | "image/jpeg" | "image/webp" | "image/gif"
 
 /**
- * An SVG image, read to draw as vectors at any size: its markup, written plain, its CSS applied,
- * its shapes and text turned to paths with the film's fonts and its ids its own, and the pictures
- * it embeds, which `content` references as `corte:picture:<index>` for a rasterizer to resolve
- * from `pictures`.
- *
- * @category models
- */
-export interface Drawing {
-  readonly content: string
-  readonly pictures: ReadonlyArray<{ readonly type: RasterType; readonly bytes: Uint8Array }>
-  /**
-   * The font families its text asks for that are neither the name of one of the composition's fonts
-   * nor a face of one, which it draws in the default font instead: `corte check` names them. A
-   * family a font is named by is drawn in that font: `GoogleFonts.Arimo({ name: "Arial" })` draws a
-   * logo's Arial in Arimo, which has its metrics.
-   */
-  readonly missingFonts: ReadonlyArray<string>
-}
-
-/**
  * A declared image, read: its id, the file it was read from, its format, its size and its bytes. A
  * raster's size is in pixels. An SVG's is its root's `width` and `height`, or its viewBox's, in its
- * own units: a 24 by 24 icon is drawn as big as the box it's given. An SVG has its drawing too.
+ * own units: a 24 by 24 icon is drawn as big as the box it's given.
  *
  * @category models
  */
@@ -716,14 +696,47 @@ export interface RasterImage extends ImageFields {
   readonly type: RasterType
 }
 
+const VectorImageTypeId = Symbol.for("corte-video/Assets/VectorImage")
+
 /**
- * An SVG image, which a rasterizer prepares and draws as vectors.
+ * Whether `u` is a loaded `VectorImage` prepared by `Assets.load`.
+ *
+ * @category guards
+ */
+export const isVectorImage = (u: unknown): u is VectorImage => Predicate.hasProperty(u, VectorImageTypeId)
+
+/**
+ * An SVG image, parsed once by `Assets.load` and prepared as reusable vector artwork.
  *
  * @category models
  */
-export interface VectorImage extends ImageFields {
+export interface VectorImage extends Omit<ImageFields, "from"> {
+  readonly [VectorImageTypeId]: typeof VectorImageTypeId
+  /** The file it was read from, as declared: its path or URL. */
+  readonly from: string
   readonly type: "image/svg+xml"
-  readonly drawing: Drawing
+  /**
+   * The font families its text asks for that are neither the name of one of the composition's fonts
+   * nor a face of one, which it draws in the default font instead: `corte check` names them. A
+   * family a font is named by is drawn in that font: `GoogleFonts.Arimo({ name: "Arial" })` draws a
+   * logo's Arial in Arimo, which has its metrics.
+   */
+  readonly missingFonts: ReadonlyArray<string>
+}
+
+/**
+ * A decoded frame of a video: its index at the composition's frame rate and its decoded straight
+ * RGBA pixels. `width` and `height` are the decoded pixel dimensions (scaled to the composition's
+ * requested width, which may be smaller than `DecodedVideo.width` and `DecodedVideo.height`).
+ *
+ * @category models
+ */
+export interface VideoFrame {
+  readonly index: FrameIndex
+  readonly width: number
+  readonly height: number
+  /** Straight RGBA pixels (`width * height * 4`). Shared with the decoder cache: treat as read-only. */
+  readonly rgba: Uint8Array
 }
 
 /**
@@ -740,7 +753,7 @@ export interface DecodedVideo {
   readonly height: number
   readonly seconds: number
   readonly frames: number
-  /** Whether its frames keep an alpha channel: they're PNGs then, and JPEGs otherwise. */
+  /** Whether the source video carries an alpha channel. */
   readonly alpha: boolean
   /**
    * Its first sound, decoded the first time it's asked for, as `Footage.play` asks once the film is
@@ -748,23 +761,13 @@ export interface DecodedVideo {
    */
   readonly sound: Effect.Effect<Samples, AssetError> | undefined
   /**
-   * The picture for the frame showing `time` seconds in, at the composition's frame rate: a JPEG, or
-   * a PNG for a video with alpha. Encoded on request from the same decoded pixels the compositor draws.
+   * Decoded straight-RGBA pixels for the frame showing `at` into the video, at the composition's
+   * frame rate. Takes a `Duration` or span in words (`"2.5 seconds"`, `Duration.seconds(2.5)`); a
+   * bare number does not compile because Effect reads numbers as milliseconds. Values outside
+   * `[0, seconds)` clamp to the first or last frame. Backed by a decoder bound to the `Scope` that
+   * loaded the assets; do not mutate the returned `rgba` buffer.
    */
-  readonly frameAt: (time: number) => Effect.Effect<VideoFrame, AssetError>
-  /** Decoded pixels for direct compositing. Encoded-only providers can supply just `frameAt`. */
-  readonly pixelsAt?: (time: number) => Effect.Effect<Pixels.Canvas & { readonly index: number }, AssetError>
-}
-
-/**
- * A frame of a video: its index at the composition's frame rate, its picture and the picture's type.
- *
- * @category models
- */
-export interface VideoFrame {
-  readonly index: number
-  readonly bytes: Uint8Array
-  readonly type: "image/jpeg" | "image/png"
+  readonly frameAt: (at: Exclude<Duration.Input, number | bigint>) => Effect.Effect<VideoFrame, AssetError>
 }
 
 /**
@@ -1046,11 +1049,6 @@ const alphaDecoder = (stream: NonNullable<(typeof Probe.Type)["streams"]>[number
 // Nearby requests share an FFmpeg cursor. A seek starts on a reproducible two-second boundary.
 const windowSeconds = 2
 const videoCacheBytes = 32 * 1024 * 1024
-type EncodePicture = (rgba: Uint8Array, width: number, height: number, alpha: boolean) => Promise<Uint8Array>
-const pictureEncoder = Schema.decodeUnknownEffect(
-  Schema.Struct({ encodePicture: Schema.declare((f): f is EncodePicture => Predicate.isFunction(f)) }),
-)
-const pictureBytes = Schema.decodeUnknownEffect(Schema.Uint8Array)
 
 const decodeVideo = Effect.fnUntraced(function* (
   handle: VideoFile,
@@ -1174,13 +1172,15 @@ const decodeVideo = Effect.fnUntraced(function* (
     cursor = undefined
     return old === undefined ? Effect.void : Scope.close(old.owner, Exit.void)
   })
-  const pixelsAt = (time: number) =>
+  const frameAt = (at: Exclude<Duration.Input, number | bigint>) =>
     lock.withPermits(1)(
       Effect.gen(function* () {
+        const duration = Duration.fromInputUnsafe(at)
+        const time = Duration.isFinite(duration) ? Duration.toSeconds(duration) : seconds
         let index = Math.min(frames - 1, Math.max(0, Math.floor(time * fps + 1e-6)))
         while (index >= 0) {
           const saved = cache.get(index)
-          if (saved !== undefined) return { index, width, height, rgba: saved }
+          if (saved !== undefined) return { index: FrameIndex.make(index), width, height, rgba: saved }
           if (cursor === undefined || cursor.next > index || index - cursor.next >= window) {
             yield* stop
             const owner = yield* Scope.fork(scope)
@@ -1201,35 +1201,12 @@ const decodeVideo = Effect.fnUntraced(function* (
               const oldest = cache.keys().next().value
               if (oldest !== undefined) cache.delete(oldest)
             }
-            if (n === index) return { index: n, width, height, rgba: bytes }
+            if (n === index) return { index: FrameIndex.make(n), width, height, rgba: bytes }
           }
         }
         return yield* fail(new NoFramesError({ asset: id, path: file }))
       }).pipe(Effect.onError(() => stop)),
     )
-  // Encoding is an explicit request through the public frameAt method.
-  const encode = yield* Effect.cached(
-    Native.open.pipe(
-      Effect.flatMap(({ exports }) => pictureEncoder(exports)),
-      Effect.provideService(Path.Path, yield* Path.Path),
-    ),
-  )
-  const frameAt = (time: number) =>
-    Effect.gen(function* () {
-      const pixels = yield* pixelsAt(time)
-      const unreadable = (cause: unknown) =>
-        new AssetError({ reason: new AssetUnreadableError({ kind: "video", asset: id, path: file, cause }) })
-      const { encodePicture } = yield* encode.pipe(Effect.mapError(unreadable))
-      const encoded = yield* Effect.tryPromise({
-        try: () => encodePicture(pixels.rgba, width, height, alpha),
-        catch: unreadable,
-      })
-      return {
-        index: pixels.index,
-        bytes: yield* pictureBytes(encoded).pipe(Effect.mapError(unreadable)),
-        type: alpha ? "image/png" : "image/jpeg",
-      } satisfies VideoFrame
-    })
   // Its sound, when it has one, starts where its stream does in the file: its frames are counted
   // from the file's start, as seeking counts them, and its picture's stream may start later.
   // Decoded once, when it's asked for, with what loading had: its files last only as long as reading them.
@@ -1253,7 +1230,6 @@ const decodeVideo = Effect.fnUntraced(function* (
     alpha,
     sound,
     frameAt,
-    pixelsAt,
   }
   return loaded
 })
@@ -1452,7 +1428,12 @@ const loadAll = Effect.fn("Assets.load")(function* <R, E>(
       const text = Vector.svgText(bytes)
       if (text === undefined) return yield* notAnImage
       const fallback = measured.defaultFamily
-      const { width, height, content, pictures, missingFonts } = yield* Vector.read(text, id, {
+      const {
+        width,
+        height,
+        missingFonts,
+        handle: prepared,
+      } = yield* Vector.read(text, {
         files: files.map(({ path }) => path),
         // usvg finds faces by the family their files name, not by the composition's keys.
         family: fallback === undefined ? undefined : (measured.families[fallback]?.face.family ?? fallback),
@@ -1468,15 +1449,20 @@ const loadAll = Effect.fn("Assets.load")(function* <R, E>(
             }),
         ),
       )
-      images.set(id, {
-        id,
-        from: String(handle.file),
-        type: "image/svg+xml",
-        width,
-        height,
-        bytes,
-        drawing: { content, pictures, missingFonts },
-      })
+      const image: VectorImage = Vector.attachPrepared(
+        {
+          [VectorImageTypeId]: VectorImageTypeId,
+          id,
+          from: String(handle.file),
+          type: "image/svg+xml",
+          width,
+          height,
+          bytes,
+          missingFonts,
+        },
+        prepared,
+      )
+      images.set(id, image)
       continue
     }
     const { width, height } = yield* Effect.try({ try: () => imageSize(bytes), catch: () => notAnImage })

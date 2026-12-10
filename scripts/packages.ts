@@ -24,6 +24,8 @@ export const addon = {
     "SkiaRasterizer",
     "SkiaText",
     "openGpu",
+    "prepareSvg",
+    "countSvgPaths",
     "rgbaToYuv420",
     "Renderer",
     "textMesh",

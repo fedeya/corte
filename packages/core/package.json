@@ -60,7 +60,8 @@
     "./internal/source-threads": "./src/internal/source-threads.ts",
     "./internal/speech-install": "./src/speech/install.ts",
     "./internal/still": "./src/render/still.ts",
-    "./internal/strip": "./src/render/strip.ts"
+    "./internal/strip": "./src/render/strip.ts",
+    "./internal/vector": "./src/internal/vector.ts"
   },
   "dependencies": {
     "@gltf-transform/core": "4.5.1",

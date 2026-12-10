@@ -28,7 +28,6 @@ const counting = () => {
     prepare: (loaded) =>
       Effect.succeed({
         png: () => Effect.succeed(new Uint8Array()),
-        svg: () => Effect.succeed(""),
         rgba: (frame) =>
           Effect.gen(function* () {
             for (const node of frame.root.children) {
@@ -42,7 +41,7 @@ const counting = () => {
                 )
                 yield* loaded.sources.get(node.source)!.fill(canvas, node.params ?? {}, inputs)
               }
-              if (node._tag === "Video") yield* loaded.videos.get(node.asset)!.frameAt(node.time)
+              if (node._tag === "Video") yield* loaded.videos.get(node.asset)!.frameAt(Duration.seconds(node.time))
             }
             drawn.count++
             return new Uint8Array(frame.width * frame.height * 4).fill(drawn.count % 256)
@@ -69,8 +68,13 @@ const drawers = (shade: number, shown: number) => ({
         frames: 30,
         alpha: false,
         sound: undefined,
-        frameAt: (time) =>
-          Effect.succeed({ index: Math.round(time * 30), bytes: new Uint8Array([shown]), type: "image/jpeg" }),
+        frameAt: (at) =>
+          Effect.succeed({
+            index: Composition.FrameIndex.make(Math.round(Duration.toSeconds(Duration.fromInputUnsafe(at)) * 30)),
+            width: 8,
+            height: 8,
+            rgba: new Uint8Array(8 * 8 * 4).fill(shown),
+          }),
       },
     ],
   ]),

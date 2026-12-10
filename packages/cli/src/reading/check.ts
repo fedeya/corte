@@ -919,7 +919,7 @@ export const check = Effect.fnUntraced(function* <E>(prepared: Composition.Prepa
   const drawnIn = assets.fonts.families[fallback]?.face.family ?? fallback
   const svgOf = (asset: Scene.AssetId) => {
     const image = assets.images.get(asset)
-    return image?.type === "image/svg+xml" ? { missingFonts: image.drawing.missingFonts, drawnIn } : undefined
+    return image?.type === "image/svg+xml" ? { missingFonts: image.missingFonts, drawnIn } : undefined
   }
   const footage = watchFootage(prepared, undefined)
   // The pictures' natural sizes, which layout sizes them by.

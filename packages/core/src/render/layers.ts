@@ -1,6 +1,6 @@
 // Renderer-neutral layer planning, layer/pixel-source resolution and missing-font validation.
-// Both Skia and explicit SVG export resolve offscreen layers and pixel sources through here,
-// sharing the scene geometry and visibility rules from `geometry.ts`.
+// Resolves offscreen layers and pixel sources using the shared scene geometry and visibility rules
+// from `geometry.ts`.
 import * as Effect from "effect/Effect"
 import type * as Schema from "effect/Schema"
 import * as Color from "../internal/color.ts"
@@ -282,6 +282,7 @@ const rebased =
 export interface NativeLayer {
   readonly frame: Drawn.Frame
   readonly layers: Layers
+  readonly samples?: ReadonlyArray<{ readonly frame: Drawn.Frame; readonly layers: Layers }>
   readonly columns: number
   readonly rows: number
   readonly placement: Pixels.Placement
@@ -322,6 +323,7 @@ interface Resolver<A, E> {
     plan: NonNullable<ReturnType<typeof planLayer>>,
     layers: Layers,
     kind: NativeLayer["filters"]["kind"],
+    samples?: NativeLayer["samples"],
   ) => Effect.Effect<string, E>
   readonly layer: (
     placement: LayerPlacement,
@@ -398,7 +400,26 @@ const resolveWith = <A, E>(scene: Drawn.Frame, fonts: Metrics.Fonts, resolver: R
         if (plan === undefined) continue
         const exposures = placement.layer.composite === "average" && plan.frame.root.children.length > 1
         const native = resolver.nativeFilters?.(placement)
-        if (!exposures && resolver.nativeLayer !== undefined && native !== undefined) {
+        if (resolver.nativeLayer !== undefined && native !== undefined) {
+          if (exposures) {
+            const samples = yield* Effect.forEach(plan.frame.root.children, (child, index) => {
+              const sampleFrame: Drawn.Frame = {
+                ...plan.frame,
+                root: { ...plan.frame.root, children: [child], order: undefined },
+              }
+              const path = Geometry.childPath(placement.node, placement.path, index)
+              return resolve(sampleFrame, false).pipe(
+                Effect.map((innerLayers) => ({ frame: sampleFrame, layers: innerLayers })),
+                Effect.mapError(rebased((inner) => path + inner.slice(`${Geometry.rootPath}.0`.length))),
+              )
+            })
+            drawn.set(placement.path, {
+              href: yield* resolver.nativeLayer(placement, plan, noLayers, native, samples),
+              ...plan.place,
+              sampling: placement.layer.sampling ?? "smooth",
+            })
+            continue
+          }
           const innerLayers = yield* resolve(plan.frame, shareTextures && native === "SkSL").pipe(
             Effect.mapError(rebased(layerWithin(placement))),
           )
@@ -491,8 +512,8 @@ const averageExposures = <E>(
   })
 
 /**
- * Draws a frame's layers and its pixels from sources, innermost first, for a rasterizer or SVG
- * export to show. A rasterizer passes `draw`, which draws a frame whose own layers are already
+ * Draws a frame's layers and its pixels from sources, innermost first, for a rasterizer to show.
+ * A rasterizer passes `draw`, which draws a frame whose own layers are already
  * drawn as straight RGBA over transparency, `register`, which makes straight RGBA an image it can
  * draw, under the href it returns, and the composition's declared `sources` and its `filters`,
  * corte's own included. A frame without layers or sources costs one walk of its tree. Text without
@@ -562,7 +583,7 @@ export const resolveLayers = <E>({
             }
             return undefined
           },
-          nativeLayer: Effect.fnUntraced(function* (placement, plan, innerLayers, kind) {
+          nativeLayer: Effect.fnUntraced(function* (placement, plan, innerLayers, kind, samples) {
             const { layer, path } = placement
             const chain = layer.filters ?? []
             const decoded: NativeLayer["filters"] =
@@ -589,6 +610,7 @@ export const resolveLayers = <E>({
             return yield* nativeLayer({
               frame: plan.frame,
               layers: innerLayers,
+              ...(samples === undefined ? {} : { samples }),
               columns: plan.columns,
               rows: plan.rows,
               placement: plan.placement,

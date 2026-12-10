@@ -1,5 +1,5 @@
 import { expect, it } from "@effect/vitest"
-import { Effect, Schema } from "effect"
+import { Effect, Schema, Tracer } from "effect"
 import { Composition, Film, Moment, Video, VideoUI } from "corte-video"
 import { fonts, services, skia, skiaOver } from "../../../tests/support.ts"
 
@@ -150,5 +150,30 @@ it.effect("keeps both clocks on the selected side of a hard cut, independent of 
     const preceding = yield* draw(2)
     expect(rgbaAt(preceding.pixels, 7, 4)).toEqual([255, 0, 0, 255])
     expect((yield* draw(3)).pixels).toEqual(isolated.pixels)
+  }).pipe(Effect.provide(services)),
+)
+
+it.effect("averages motion blur exposures inside Skia in one draw with tight layer bounds", () =>
+  Effect.gen(function* () {
+    const spans: Array<Tracer.Span> = []
+    const tracer = Tracer.make({
+      span: (options) => {
+        const span = new Tracer.NativeSpan(options)
+        spans.push(span)
+        return span
+      },
+    })
+    const { canvas } = yield* skia()
+    const { scene } = yield* VideoUI.prerender(
+      Passing,
+      { open: 1, samples: 4 },
+      { width: 320, height: 180 },
+      { shared: [[Video.Time, timeAt(2)]] },
+    )
+    yield* canvas.rgba(scene).pipe(Effect.withTracer(tracer))
+    const draws = spans.filter((span) => span.name === "Rasterizer.draw")
+    expect(draws).toHaveLength(1)
+    const layerPixels = draws[0]?.attributes.get("corte.layer.pixels")
+    expect(Array.isArray(layerPixels) ? layerPixels[0] : undefined).toBeLessThan(320 * 180)
   }).pipe(Effect.provide(services)),
 )
