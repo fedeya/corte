@@ -235,22 +235,18 @@ describe("Culling", () => {
     }).pipe(Effect.provide(services)),
   )
 
-  it.effect("leaves room for left overhang when a newly measured glyph has a wide advance", () =>
+  it.effect("keeps an italic glyph when its ink reaches left of the line into the frame", () =>
     Effect.gen(function* () {
-      const loaded = yield* Assets.load(fonts, { fps: 30, width: viewport.width })
-      const inter = loaded.fonts.families.Inter
-      if (inter === undefined) throw new Error("expected Inter in the loaded fonts")
-      // A wide advance grows the line to the right and leaves the left ink unconstrained.
-      const wide = { ...inter, advances: { ...inter.advances, Œ: 2 } }
-      const metrics = { ...loaded.fonts, families: { ...loaded.fonts.families, Inter: wide } }
-      const scene = frame(Scene.Text({ at: { x: 150, y: 50 }, fontSize: 40, fill: white, text: "Œ" }))
-      const laid = yield* Layout.laidOut(scene, metrics, Layout.sizesOf(loaded))
-      const svg = yield* Svg.render({
-        scene: laid,
-        fonts: metrics,
-        hrefs: { image: () => undefined, video: () => undefined },
-      })
-      expect(svg).toContain(">Œ</text>")
+      const italic = new URL("../examples/cuadro/assets/fonts/IMFellEnglish-Italic.ttf", import.meta.url)
+      const { look } = yield* skia({ fonts: [Assets.font("Italic", italic)] })
+      const text = (x: number) =>
+        frame(Scene.Text({ at: { x, y: 60 }, anchor: { y: "baseline" }, fontSize: 80, fill: white, text: "f" }))
+      const reaching = yield* look(text(viewport.width + 9))
+      expect(lit(reaching.pixels)).toBeGreaterThan(0)
+      expect(reaching.svg).toContain(">f</text>")
+      const outside = yield* look(text(viewport.width + 25))
+      expect(lit(outside.pixels)).toBe(0)
+      expect(outside.svg).not.toContain(">f</text>")
     }).pipe(Effect.provide(services)),
   )
 

@@ -892,7 +892,7 @@ export const fonts = Effect.fn("Assets.fonts")(function* (options: Pick<Options,
   if (given.length === 0) {
     const fetched = yield* Fonts.google(Fonts.googleName(Fonts.defaultFace), Fonts.defaultFace).pipe(Effect.result)
     if (Result.isFailure(fetched)) {
-      const fonts: Metrics.Fonts = { families: {}, unavailable: String(fetched.failure.cause) }
+      const fonts = Metrics.empty(String(fetched.failure.cause))
       const none: ReadonlyArray<Font> = []
       return { fonts, files: none }
     }
@@ -961,7 +961,7 @@ export const fonts = Effect.fn("Assets.fonts")(function* (options: Pick<Options,
           FontFiles.faceAt(unwrapped.bytes, directories[index] ?? 0),
         )
       }).pipe(Effect.catchIf(isUnwrapFailure, (failure) => Effect.fail(failed(failure))))
-      const metrics = yield* Metrics.parse(bytes, name).pipe(
+      const metrics = yield* Metrics.parse(bytes).pipe(
         Effect.mapError((cause) =>
           cause._tag === "FontMetricsError" ? notAFont(cause.problem) : unreadable(file)(cause),
         ),
@@ -977,20 +977,17 @@ export const fonts = Effect.fn("Assets.fonts")(function* (options: Pick<Options,
     seen.set(id, name)
   }
   const first = files[0]
-  const measured: Metrics.Fonts = {
-    ...(first === undefined ? {} : { defaultFamily: first.name }),
-    families: Object.fromEntries(files.map(({ name, metrics }) => [name, metrics])),
-  }
-  if (first !== undefined) {
-    yield* Metrics.prepareShaping(measured, files).pipe(
-      Effect.mapError(
-        (cause) =>
-          new AssetError({
-            reason: new AssetUnreadableError({ kind: "font", asset: first.name, path: first.path, cause }),
-          }),
-      ),
-    )
-  }
+  const measured =
+    first === undefined
+      ? Metrics.empty()
+      : yield* Metrics.prepare(files).pipe(
+          Effect.mapError(
+            (cause) =>
+              new AssetError({
+                reason: new AssetUnreadableError({ kind: "font", asset: first.name, path: first.path, cause }),
+              }),
+          ),
+        )
   return { fonts: measured, files: files.map(({ name, face, path, bytes }): Font => ({ name, face, path, bytes })) }
 })
 

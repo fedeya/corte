@@ -1,14 +1,9 @@
 import * as Effect from "effect/Effect"
 import * as Predicate from "effect/Predicate"
 import * as Schema from "effect/Schema"
-import * as SchemaTransformation from "effect/SchemaTransformation"
 import * as Native from "../internal/native.ts"
 
-/**
- * The face a font file holds, as renderers pick it: its family name from the `name` table, its
- * weight from `OS/2`, and whether it is italic. A composition names fonts by its own keys; the
- * SVG names faces this way, so a key needn't match the file.
- */
+/** The face renderers select from a font file. The composition can declare it under any name. */
 export const Face = Schema.Struct({
   family: Schema.String,
   weight: Schema.Int,
@@ -16,30 +11,11 @@ export const Face = Schema.Struct({
 })
 export type Face = typeof Face.Type
 
-/** One font's character advances and vertical extent, in em. */
-export const Metrics = Schema.Struct({
-  /** The key the composition declared the font under. */
-  family: Schema.String,
-  face: Face,
-  advances: Schema.Record(Schema.String, Schema.Finite),
-  /** Width used for characters the table does not list: the average of the listed ones. */
-  fallback: Schema.Finite,
-  /** How far the glyphs reach above and below the baseline. */
-  ascent: Schema.Finite,
-  descent: Schema.Finite,
-  /** The characters it has a glyph for, as ranges of code points, first and last, in order. */
-  covers: Schema.optionalKey(Schema.Array(Schema.Tuple([Schema.Int, Schema.Int]))),
-})
-export type Metrics = typeof Metrics.Type
-
-const FontData = Schema.Struct({
-  /** The name of the face text that names none is set in; none when there is no face at all. */
-  defaultFamily: Schema.optionalKey(Schema.String),
-  /** Why there is no face at all: the film declares none, and Google's Inter couldn't be downloaded. */
-  unavailable: Schema.optionalKey(Schema.String),
-  families: Schema.Record(Schema.String, Metrics),
-})
-export type Fonts = typeof FontData.Type
+export interface Metrics {
+  readonly face: Face
+  readonly ascent: number
+  readonly descent: number
+}
 
 interface TextRun {
   readonly text: string
@@ -47,68 +23,99 @@ interface TextRun {
   readonly size: number
 }
 
-type ShapedWidth = (runs: ReadonlyArray<TextRun>, spacing: number) => number | undefined
+const TextInk = Schema.Struct({ left: Schema.Finite, top: Schema.Finite, right: Schema.Finite, bottom: Schema.Finite })
 
-// Keep the native handle with the loaded fonts while the data shared by a view stays serializable.
-const shaping = new WeakMap<Fonts, ShapedWidth>()
-// Validation at the view boundary preserves the identity of live fonts. JSON carries their metrics.
-export const Fonts = Schema.declare(Schema.is(FontData), {
-  expected: "font metrics",
-  toCodecJson: () => Schema.link<Fonts>()(FontData, SchemaTransformation.passthrough()),
-})
+const Measurement = Schema.Struct({ width: Schema.Finite, ink: Schema.optionalKey(TextInk), missing: Schema.String })
+type Measurement = typeof Measurement.Type
 
-const NativeFunction = Schema.declare(Predicate.isFunction)
+const emptyLine: Measurement = { width: 0, missing: "" }
+type Measure = (runs: ReadonlyArray<TextRun>, spacing: number, inspect: boolean) => Measurement
+const MeasureText: unique symbol = Symbol.for("corte/Fonts/measure")
+
+// A view needs the live faces a composition loaded. Keeping measurement on the same value
+// makes a copy of the metadata insufficient to act as those faces.
+export class FontSet {
+  readonly families: Readonly<Record<string, Metrics>>
+  readonly defaultFamily?: string
+  readonly unavailable?: string
+  readonly #measure: Measure
+
+  constructor(
+    families: Readonly<Record<string, Metrics>>,
+    measure: Measure,
+    options: { readonly defaultFamily?: string; readonly unavailable?: string },
+  ) {
+    this.families = families
+    this.#measure = measure
+    if (options.defaultFamily !== undefined) this.defaultFamily = options.defaultFamily
+    if (options.unavailable !== undefined) this.unavailable = options.unavailable
+  }
+
+  [MeasureText](runs: ReadonlyArray<TextRun>, spacing: number, inspect: boolean): Measurement {
+    return this.#measure(runs, spacing, inspect)
+  }
+}
+
+/** The composition's loaded faces and the shaper that measures them. */
+export const Fonts = Schema.declare(isLoadedFonts, { expected: "loaded fonts from Assets.fonts or Assets.load" })
+export type Fonts = typeof Fonts.Type
+
+function isLoadedFonts(value: unknown): value is FontSet {
+  return Predicate.hasProperty(value, MeasureText) && Predicate.isFunction(value[MeasureText])
+}
+
+export const empty = (unavailable?: string): Fonts =>
+  new FontSet({}, () => emptyLine, unavailable === undefined ? {} : { unavailable })
+
 interface NativeRun extends Omit<TextRun, "key"> {
   readonly font: number
 }
 interface Shaper {
-  readonly width: (runs: ReadonlyArray<NativeRun>, spacing: number) => number
+  readonly measure: (runs: ReadonlyArray<NativeRun>, spacing: number, inspect: boolean) => Measurement
 }
 const decodeHandle = Schema.decodeUnknownSync(
   Schema.declare(
-    (value): value is Shaper => Predicate.hasProperty(value, "width") && Predicate.isFunction(value.width),
+    (value): value is Shaper => Predicate.hasProperty(value, "measure") && Predicate.isFunction(value.measure),
   ),
 )
-const finite = Schema.is(Schema.Finite)
+const decodeMeasurement = Schema.decodeUnknownSync(Measurement)
 
-export const prepareShaping = Effect.fnUntraced(function* (
-  fonts: Fonts,
-  files: ReadonlyArray<{ readonly name: string; readonly bytes: Uint8Array }>,
+export const prepare = Effect.fnUntraced(function* (
+  files: ReadonlyArray<{ readonly name: string; readonly bytes: Uint8Array; readonly metrics: Metrics }>,
 ) {
+  const first = files[0]
+  if (first === undefined) return empty()
   const { SkiaText } = yield* binding
   const handle = yield* Effect.try(() => decodeHandle(Reflect.construct(SkiaText, [files.map(({ bytes }) => bytes)])))
   const indices = new Map(files.map(({ name }, index) => [name, index]))
-  const cache = new Map<string, number>()
-  shaping.set(fonts, (runs, spacing) => {
+  const cache = new Map<string, Measurement>()
+  const line: Measure = (runs, spacing, inspect) => {
     const input: Array<NativeRun> = []
     for (const { key, size, text } of runs) {
-      const family = key ?? fonts.defaultFamily
-      const font = family === undefined ? undefined : indices.get(family)
-      if (font === undefined) return undefined
+      const font = indices.get(key ?? first.name)
+      if (font === undefined) return emptyLine
       input.push({ font, size, text })
     }
-    const cacheKey = JSON.stringify([spacing, input])
-    const cached = cache.get(cacheKey)
+    if (input.length === 0) return emptyLine
+    const key = JSON.stringify([inspect, spacing, input])
+    const cached = cache.get(key)
     if (cached !== undefined) return cached
-    let width: unknown
-    try {
-      width = handle.width(input, spacing)
-    } catch {
-      return undefined
-    }
-    if (!finite(width)) return undefined
-    if (cacheKey.length > 4096) return width
-    // Repeated passes over a frame and static titles can reuse a measurement. Keep animated text bounded.
+    const value = decodeMeasurement(handle.measure(input, spacing, inspect))
+    if (key.length > 4096) return value
+    // Repeated passes over a frame and static titles reuse measurements. Bound the cache for animated text.
     if (cache.size >= 512) {
       const oldest = cache.keys().next().value
       if (oldest !== undefined) cache.delete(oldest)
     }
-    cache.set(cacheKey, width)
-    return width
+    cache.set(key, value)
+    return value
+  }
+  return new FontSet(Object.fromEntries(files.map(({ name, metrics }) => [name, metrics])), line, {
+    defaultFamily: first.name,
   })
 })
 
-/** Why font bytes can't be measured. */
+/** Why font bytes can't be read. */
 export const Problem = Schema.Literals(["Malformed", "MissingTables", "NoFamilyName", "NoCharacterMap", "NoCharacters"])
 export type Problem = typeof Problem.Type
 
@@ -133,63 +140,7 @@ export class FontMetricsError extends Schema.TaggedError<FontMetricsError>()("Fo
   }
 }
 
-/** Printable ASCII, Latin-1 and the punctuation and arrows that titles and code tend to use. */
-export const defaultCharacters = [
-  ...Array.from({ length: 95 }, (_, index) => String.fromCharCode(32 + index)),
-  ...Array.from({ length: 96 }, (_, index) => String.fromCharCode(0xa0 + index)),
-  // Code points, as a font's character map keys them.
-  ...Array.from("…–—‘’“”•·→←↑↓✓✗×€™"),
-]
-
-/** The original sample used for fallback widths and conservative text bounds. */
-export const defaultSample: ReadonlySet<string> = new Set(defaultCharacters)
-
-// Whether `code` is in one of `ranges`, which are in order.
-const within = (ranges: ReadonlyArray<readonly [number, number]>, code: number) => {
-  let [low, high] = [0, ranges.length - 1]
-  while (low <= high) {
-    const middle = (low + high) >> 1
-    const [start, end] = ranges[middle] ?? [0, -1]
-    if (code < start) high = middle - 1
-    else if (code > end) low = middle + 1
-    else return true
-  }
-  return false
-}
-
-// Variation selectors choose how the character before them is drawn, as text or as an emoji: a font
-// draws that character without a glyph of their own.
-const selectors = /^[\u{FE00}-\u{FE0F}\u{E0100}-\u{E01EF}]$/u
-
-/**
- * The characters of `text` its font lacks, each once, which draw as an empty box or nothing, since
- * corte never falls back to another font. Spaces, line breaks and invisible format characters,
- * such as a soft hyphen or an emoji's joiner, and variation selectors don't count. Metrics made without the font's
- * character map can only tell for the characters corte measures.
- */
-export const missing = (metrics: Metrics, text: string): ReadonlyArray<string> => [
-  ...new Set(
-    Array.from(text).filter((character) => {
-      if (/^[\p{Z}\p{Cc}\p{Cf}]$/u.test(character) || selectors.test(character)) return false
-      const { covers } = metrics
-      if (covers !== undefined) return !within(covers, character.codePointAt(0) ?? 0)
-      return defaultSample.has(character) && metrics.advances[character] === undefined
-    }),
-  ),
-]
-
-/** Width of `text` set at `fontSize`, in pixels, with `letterSpacing` after every character. */
-export const measure = (metrics: Metrics, text: string, fontSize: number, letterSpacing = 0): number => {
-  let width = 0
-  let characters = 0
-  for (const character of text) {
-    width += metrics.advances[character] ?? metrics.fallback
-    characters++
-  }
-  return width * fontSize + characters * letterSpacing
-}
-
-/** The metrics of the font `family` names, or of the default font: none for a key not declared, or no font at all. */
+/** The metrics of the font `family` names, or of the default font. */
 export const metricsOf = (fonts: Fonts, family?: string): Metrics | undefined => {
   const key = family ?? fonts.defaultFamily
   return key === undefined ? undefined : fonts.families[key]
@@ -199,32 +150,36 @@ export const metricsOf = (fonts: Fonts, family?: string): Metrics | undefined =>
 export const width = (fonts: Fonts, text: string, fontSize: number, family?: string, letterSpacing = 0): number =>
   lineWidth(fonts, [{ text, size: fontSize, key: family }], letterSpacing)
 
-/** Advance width of a line of styled runs, with character metrics for fonts without the shaper. */
+/** Advance width of a line of styled runs. */
 export const lineWidth = (fonts: Fonts, runs: ReadonlyArray<TextRun>, spacing: number): number =>
-  shaping.get(fonts)?.(runs, spacing) ??
-  runs.reduce((total, { key, size, text }) => {
-    const metrics = metricsOf(fonts, key)
-    return total + (metrics === undefined ? 0 : measure(metrics, text, size, spacing))
-  }, 0)
+  measureLine(fonts, runs, spacing, false).width
+
+/** Glyph ink and characters that none of the eligible faces could draw. */
+export const inspectLine = (fonts: Fonts, runs: ReadonlyArray<TextRun>, spacing: number) =>
+  measureLine(fonts, runs, spacing, true)
+
+function measureLine(fonts: Fonts, runs: ReadonlyArray<TextRun>, spacing: number, inspect: boolean): Measurement
+function measureLine(fonts: unknown, runs: ReadonlyArray<TextRun>, spacing: number, inspect: boolean): Measurement {
+  if (!isLoadedFonts(fonts)) {
+    throw new TypeError(
+      "Measuring text requires fonts loaded by Assets.fonts or Assets.load from the same version of corte",
+    )
+  }
+  return fonts[MeasureText](runs, spacing, inspect)
+}
 
 const FontNames = Schema.Struct({
   full: Schema.optionalKey(Schema.String),
   postscript: Schema.optionalKey(Schema.String),
 })
 export type FontNames = typeof FontNames.Type
-const NativeMetrics = Schema.Struct({
-  ...Face.fields,
-  advances: Metrics.fields.advances,
-  ascent: Metrics.fields.ascent,
-  descent: Metrics.fields.descent,
-  covers: Schema.Array(Schema.Tuple([Schema.Int, Schema.Int])),
-})
+const NativeMetrics = Schema.Struct({ ...Face.fields, ascent: Schema.Finite, descent: Schema.Finite })
 
 type NativeNames = (bytes: Uint8Array, index: number) => FontNames | null | undefined
 type ReadMetrics = (bytes: Uint8Array) => typeof NativeMetrics.Type | Problem
 const decodeBinding = Schema.decodeUnknownEffect(
   Schema.Struct({
-    SkiaText: NativeFunction,
+    SkiaText: Schema.declare(Predicate.isFunction),
     fontNames: Schema.declare((value): value is NativeNames => Predicate.isFunction(value)),
     fontMetrics: Schema.declare((value): value is ReadMetrics => Predicate.isFunction(value)),
   }),
@@ -245,35 +200,11 @@ export const namesOf = Effect.fnUntraced(function* (bytes: Uint8Array, index: nu
   return yield* Effect.try(() => decodeNames(native.fontNames(bytes, index)) ?? undefined)
 })
 
-/** The nominal metrics of a font, read by Skrifa in the native addon. */
-export const parse = Effect.fnUntraced(function* (
-  bytes: Uint8Array,
-  family: string,
-  characters?: ReadonlyArray<string>,
-) {
+/** The identity and vertical metrics of a font, read by Skrifa in the native addon. */
+export const parse = Effect.fnUntraced(function* (bytes: Uint8Array) {
   const native = yield* binding
   const data = yield* Effect.try(() => decodeMetrics(native.fontMetrics(bytes)))
   if (typeof data === "string") return yield* new FontMetricsError({ problem: data })
-  const { advances: all, ascent, descent, covers, ...face } = data
-  const advances =
-    characters === undefined
-      ? all
-      : Object.fromEntries(
-          characters.flatMap((character) => {
-            const advance = all[character]
-            return advance === undefined ? [] : [[character, advance]]
-          }),
-        )
-  // Retain the original Latin sample for approximate widths, or use the whole map for other scripts.
-  const sampleWidths =
-    characters === undefined
-      ? Array.from(defaultSample).flatMap((character) => {
-          const advance = advances[character]
-          return advance === undefined ? [] : [advance]
-        })
-      : []
-  const pool = sampleWidths.length > 0 ? sampleWidths : Object.values(advances)
-  if (pool.length === 0) return yield* new FontMetricsError({ problem: "NoCharacters" })
-  const fallback = Math.round((pool.reduce((total, width) => total + width, 0) / pool.length) * 10_000) / 10_000
-  return { family, face, advances, ascent, descent, covers, fallback } satisfies Metrics
+  const { ascent, descent, ...face } = data
+  return { ascent, descent, face } satisfies Metrics
 })

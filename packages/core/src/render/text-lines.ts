@@ -195,3 +195,16 @@ export const textBounds = (node: Drawn.Text, { bounds }: ReturnType<typeof layou
     bottom: bounds.bottom + extra.y,
   }
 }
+
+/** Where the shaper puts ink and which characters remain missing in the laid lines. */
+export const inspectLines = (fonts: Metrics.Fonts, lines: ReadonlyArray<Line>, spacing: number) =>
+  lines.flatMap((line) => {
+    const inspect = (runs: ReadonlyArray<Placed>, x: number, y: number) => ({
+      ...Metrics.inspectLine(fonts, runs, spacing),
+      x,
+      y,
+    })
+    return line.badges
+      ? line.pieces.map((piece) => inspect([piece], piece.x, piece.baseline))
+      : [inspect(line.pieces, line.left, line.baseline)]
+  })

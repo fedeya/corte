@@ -347,6 +347,21 @@ pub struct TextRun {
     pub text: String,
 }
 
+#[napi(object, object_from_js = false)]
+pub struct TextBounds {
+    pub left: f64,
+    pub top: f64,
+    pub right: f64,
+    pub bottom: f64,
+}
+
+#[napi(object, object_from_js = false)]
+pub struct MeasuredText {
+    pub width: f64,
+    pub ink: Option<TextBounds>,
+    pub missing: String,
+}
+
 #[napi]
 impl SkiaText {
     #[napi(constructor)]
@@ -357,7 +372,7 @@ impl SkiaText {
     }
 
     #[napi]
-    pub fn width(&self, runs: Vec<TextRun>, spacing: f64) -> Result<f64> {
+    pub fn measure(&self, runs: Vec<TextRun>, spacing: f64, inspect: bool) -> Result<MeasuredText> {
         let runs: Vec<_> = runs
             .iter()
             .map(|run| video_skia::TextRun {
@@ -366,10 +381,20 @@ impl SkiaText {
                 text: &run.text,
             })
             .collect();
-        self.assets
-            .text_width(&runs, spacing as f32)
-            .map(f64::from)
-            .map_err(failure)
+        let measured = self
+            .assets
+            .measure_text(&runs, spacing as f32, inspect)
+            .map_err(failure)?;
+        Ok(MeasuredText {
+            width: f64::from(measured.width),
+            ink: measured.ink.map(|ink| TextBounds {
+                left: f64::from(ink.left),
+                top: f64::from(ink.top),
+                right: f64::from(ink.right),
+                bottom: f64::from(ink.bottom),
+            }),
+            missing: measured.missing.into_iter().collect(),
+        })
     }
 }
 

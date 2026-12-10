@@ -7,8 +7,10 @@ use anyhow::{Context, Result};
 use harfrust::{Buffer, Direction, Feature, Script, ShapeOptions, ShaperFont, Tag};
 use serde::Deserialize;
 use skia_safe::{
-    Canvas, ContourMeasureIter, Data, Font, FontHinting, FontMgr, Matrix, PathBuilder, Typeface,
+    Canvas, ContourMeasureIter, Data, Font, FontHinting, FontMgr, Matrix, PathBuilder, Rect,
+    Typeface,
 };
+use std::collections::BTreeSet;
 use std::ops::Range;
 use unicode_bidi::{BidiInfo, Level};
 use unicode_segmentation::UnicodeSegmentation;
@@ -85,7 +87,7 @@ fn strong_script(c: char) -> Option<Script> {
 fn visual_spans(
     text: &str,
     style_ends: &[usize],
-    font_for: impl Fn(usize, &str) -> usize,
+    mut font_for: impl FnMut(usize, &str) -> usize,
 ) -> Vec<Span> {
     let bidi = BidiInfo::new(text, Some(Level::ltr()));
     let mut spans: Vec<Span> = Vec::new();
@@ -187,11 +189,20 @@ fn shape_line<'a>(
     faces: &'a [Face],
     runs: &[TextRun<'_>],
     spacing: f32,
+    mut missing: impl FnMut(char),
 ) -> Result<(f32, Vec<ShapedSpan<'a>>)> {
+    anyhow::ensure!(
+        spacing.is_finite(),
+        "letter spacing is outside Skia's coordinate range"
+    );
     let mut text = String::new();
     let mut style_ends = Vec::with_capacity(runs.len());
     for run in runs {
         anyhow::ensure!(run.font < faces.len(), "missing declared font");
+        anyhow::ensure!(
+            run.size.is_finite(),
+            "font size is outside Skia's coordinate range"
+        );
         text.push_str(run.text);
         style_ends.push(text.len());
     }
@@ -199,16 +210,21 @@ fn shape_line<'a>(
         let declared = runs[style].font;
         // Join controls and variation selectors are interpreted by the shaper. They do not
         // need standalone glyphs in a font that otherwise covers the grapheme.
-        let covered = |face: &Face| {
-            cluster.chars().all(|c| {
+        let has_glyph = |face: &Face, c: char| {
             matches!(c, '\u{200c}' | '\u{200d}' | '\u{fe00}'..='\u{fe0f}' | '\u{e0100}'..='\u{e01ef}')
                 || face.face.unichar_to_glyph(c as i32) != 0
-        })
         };
+        let covered = |face: &Face| cluster.chars().all(|c| has_glyph(face, c));
         if covered(&faces[declared]) {
-            return declared;
+            declared
+        } else if let Some(fallback) = faces.iter().position(covered) {
+            fallback
+        } else {
+            for c in cluster.chars().filter(|&c| !has_glyph(&faces[declared], c)) {
+                missing(c);
+            }
+            declared
         }
-        faces.iter().position(covered).unwrap_or(declared)
     });
     let mut shaped = Vec::with_capacity(spans.len());
     let mut width = 0.;
@@ -223,11 +239,56 @@ fn shape_line<'a>(
             glyphs,
         });
     }
+    anyhow::ensure!(
+        width.is_finite(),
+        "the shaped line is outside Skia's coordinate range"
+    );
     Ok((width, shaped))
 }
 
-pub(crate) fn width(faces: &[Face], runs: &[TextRun<'_>], spacing: f32) -> Result<f32> {
-    shape_line(faces, runs, spacing).map(|(width, _)| width)
+pub struct TextMeasurement {
+    pub width: f32,
+    pub ink: Option<Rect>,
+    pub missing: BTreeSet<char>,
+}
+
+pub(crate) fn measure(
+    faces: &[Face],
+    runs: &[TextRun<'_>],
+    spacing: f32,
+    inspect: bool,
+) -> Result<TextMeasurement> {
+    let mut missing = BTreeSet::new();
+    let (width, shaped) = shape_line(faces, runs, spacing, |c| {
+        if inspect {
+            missing.insert(c);
+        }
+    })?;
+    let mut ink = Rect::default();
+    if inspect {
+        let mut cursor = 0.;
+        for span in shaped {
+            let font = drawing_font(span.face, runs[span.style].size);
+            let ids: Vec<_> = span.glyphs.iter().map(|glyph| glyph.id).collect();
+            let mut bounds = vec![Rect::default(); ids.len()];
+            font.get_bounds(&ids, &mut bounds, None);
+            for (glyph, bounds) in span.glyphs.into_iter().zip(bounds) {
+                ink.join(bounds.with_offset((cursor + glyph.x, glyph.y)));
+                cursor += glyph.advance;
+            }
+        }
+    }
+    Ok(TextMeasurement {
+        width,
+        ink: (!ink.is_empty()).then_some(ink),
+        missing,
+    })
+}
+
+fn drawing_font(face: &Face, size: f32) -> Font {
+    let mut font = Font::from_typeface(face.face.clone(), size);
+    font.set_hinting(FontHinting::None);
+    font
 }
 
 pub(crate) fn draw(
@@ -248,7 +309,7 @@ pub(crate) fn draw(
             text: &run.text,
         })
         .collect();
-    let (width, shaped) = shape_line(&frame.assets.fonts, &text_runs, spacing)?;
+    let (width, shaped) = shape_line(&frame.assets.fonts, &text_runs, spacing, |_| {})?;
     let saved = canvas.save();
     let (x, y) = if curve.is_some() {
         canvas.translate((x, y));
@@ -281,8 +342,7 @@ pub(crate) fn draw(
     }) = spans.next()
     {
         let run = &runs[style];
-        let mut font = Font::from_typeface(face.face.clone(), run.size);
-        font.set_hinting(FontHinting::None);
+        let font = drawing_font(face, run.size);
         for g in glyphs {
             let mut m = Matrix::translate((x + cursor + g.x, y + g.y));
             if let Some(contours) = &contours {

@@ -3,11 +3,9 @@ use napi_derive::napi;
 use skrifa::{
     FontRef, MetadataProvider,
     attribute::Style,
-    instance::Size,
     raw::{ReadError, TableProvider},
     string::StringId,
 };
-use std::collections::HashMap;
 
 #[napi(object)]
 pub struct FontNames {
@@ -53,10 +51,8 @@ pub struct FontMetrics {
     pub family: String,
     pub weight: u32,
     pub style: String,
-    pub advances: HashMap<String, f64>,
     pub ascent: f64,
     pub descent: f64,
-    pub covers: Vec<[u32; 2]>,
 }
 
 fn metrics(bytes: &[u8]) -> Result<FontMetrics, FontProblem> {
@@ -73,29 +69,14 @@ fn metrics(bytes: &[u8]) -> Result<FontMetrics, FontProblem> {
         .or_else(|| name(&font, StringId::FAMILY_NAME))
         .ok_or(FontProblem::NoFamilyName)?;
     let em = |value: f32| (f64::from(value) / f64::from(units) * 10_000.).round() / 10_000.;
-    let glyphs = font.glyph_metrics(Size::unscaled(), skrifa::instance::LocationRef::default());
     let map = font.charmap();
     if !map.has_map() {
         return Err(FontProblem::NoCharacterMap);
     }
-    let mut advances = HashMap::new();
-    let mut covers: Vec<[u32; 2]> = Vec::new();
-    for (code, glyph) in map.mappings() {
-        let Some(character) = char::from_u32(code) else {
-            continue;
-        };
-        let Some(width) = glyphs.advance_width(glyph) else {
-            continue;
-        };
-        if !character.is_control() {
-            advances.insert(character.to_string(), em(width));
-        }
-        match covers.last_mut() {
-            Some(range) if range[1] + 1 == code => range[1] = code,
-            _ => covers.push([code, code]),
-        }
-    }
-    if advances.is_empty() {
+    if !map
+        .mappings()
+        .any(|(code, _)| char::from_u32(code).is_some_and(|c| !c.is_control()))
+    {
         return Err(FontProblem::NoCharacters);
     }
     let attributes = font.attributes();
@@ -109,10 +90,8 @@ fn metrics(bytes: &[u8]) -> Result<FontMetrics, FontProblem> {
             "italic"
         }
         .to_owned(),
-        advances,
         ascent: em(f32::from(hhea.ascender().to_i16())),
         descent: em(-f32::from(hhea.descender().to_i16())),
-        covers,
     })
 }
 

@@ -294,6 +294,8 @@ it.effect("draws a component under the shared values it's given, by key", () =>
     expect(texts(built.scene.root)).toEqual(["built 5/10"])
 
     const { fonts } = yield* Assets.load(assets, { fps: 10, width: 40 })
+    const copied = { families: fonts.families, defaultFamily: fonts.defaultFamily }
+    expectTypeOf(copied).not.toExtend<Video.Fonts>()
     const Measured = Video.view({
       name: "Measured",
       reads: { fonts: Video.Fonts },

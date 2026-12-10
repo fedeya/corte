@@ -272,7 +272,7 @@ describe("corte check", () => {
       }).pipe(Effect.provide(services)),
   )
 
-  it.effect("names each font's missing characters apart when a text changes font", () =>
+  it.effect("finds glyphs in another declared font when a text changes font", () =>
     Effect.gen(function* () {
       // Bungee has "→" and not "№", VT323 the other way round.
       const Switch = Video.view({
@@ -287,15 +287,12 @@ describe("corte check", () => {
       const prepared = yield* Composition.prepare(
         Film.composition({
           video: { width: 320, height: 180, fps: 10 },
-          assets: { fonts: [...(assets.fonts ?? []), Bungee, VT] },
+          assets: { fonts: [Bungee, VT] },
           timeline: () => Film.shot(Switch, Effect.sleep("0.4 seconds")),
         }),
       )
       const { picture } = yield* Check.check(prepared)
-      expect(picture.map(({ code, missing, firstFrame, frames }) => [code, missing, firstFrame, frames])).toEqual([
-        ["text_missing_glyphs", ["№"], 0, 2],
-        ["text_missing_glyphs", ["→"], 2, 2],
-      ])
+      expect(picture).toEqual([])
     }).pipe(Effect.provide(services)),
   )
 
@@ -307,7 +304,7 @@ describe("corte check", () => {
     expect(() => decode("0.1,0.2")).toThrow(/one share for every edge/)
   })
 
-  it.effect("names characters a text's font has no glyph for, once for the text wherever it moves in the tree", () =>
+  it.effect("names characters missing from the declared fonts once, wherever the text moves in the tree", () =>
     Effect.gen(function* () {
       const Tick = (fixed: boolean, curved = false) =>
         Video.view({
@@ -324,7 +321,7 @@ describe("corte check", () => {
                     ? { at: { x: 20, y: 60 }, path: { d: "M 0 0 Q 100 -40 200 0" } }
                     : { at: { x: 20, y: 60 }, anchor: { y: "baseline" } },
                 )
-                .children(fixed ? "Done!" : "Done ✓"),
+                .children(fixed ? "Done!" : "Done 🎬"),
             ),
         })
       const checked = (fixed: boolean, curved = false) =>
@@ -339,7 +336,7 @@ describe("corte check", () => {
       expect(picture.map(({ code, firstFrame, lastFrame, frames }) => [code, firstFrame, lastFrame, frames])).toEqual([
         ["text_missing_glyphs", 0, 9, 10],
       ])
-      expect(picture[0]?.message).toMatch(/^Text "Done ✓" at r\.\d has "✓", which its font lacks/)
+      expect(picture[0]?.message).toMatch(/^Text "Done 🎬" at r\.\d has "🎬", which its fonts couldn't draw/)
       expect((yield* checked(true)).picture).toEqual([])
       // Along a curve, the same.
       expect((yield* checked(false, true)).picture.map(({ code }) => code)).toEqual(["text_missing_glyphs"])
@@ -484,7 +481,8 @@ describe("corte check", () => {
               h.label
                 .geometry({ at: { x: 20, y: 60 }, anchor: { y: "baseline" } })
                 .style({ fontSize: 20, fill: "#FFFFFF", font: Bungee })
-                .children(`${h.reads.time.frame} ✓`),
+                // Inter can draw the check mark when Bungee cannot. No declared face has the emoji.
+                .children(`${h.reads.time.frame} ✓🎬`),
               // Two of the same text, both past the frame's right.
               h.label
                 .geometry({ at: { x: 300, y: 100 }, anchor: { y: "baseline" } })
@@ -514,7 +512,7 @@ describe("corte check", () => {
           ["text_off_frame", "r.2", 10],
           ["text_off_frame", "r.3", 10],
         ])
-        expect(picture[0]?.missing).toEqual(["✓"])
+        expect(picture[0]?.missing).toEqual(["🎬"])
         expect(picture[1]?.message).toMatch(
           /runs past the frame's right by \d+ px: move it in, or wrap it with maxWidth$/,
         )

@@ -85,6 +85,7 @@ it.effect("fits and draws a title using its kerned advance", () =>
       Video.textWidth(fonts, " ", fontSize)
     expect(width).toBeLessThan(unkerned - 10)
     expect(Video.textWidth(fonts, "Cafe\u0301", fontSize)).toBe(Video.textWidth(fonts, "Café", fontSize))
+    expect(() => Video.textWidth(fonts, text, 1e39)).toThrow("font size is outside Skia's coordinate range")
 
     const title = Scene.Text({ at: { x: 20, y: 110 }, anchor: { y: "baseline" }, fontSize, fill: "#FFFFFF", text })
     const unwrapped = yield* look(frame(title))

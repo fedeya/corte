@@ -17,7 +17,7 @@ use skia_safe::{AlphaType, ColorType, ImageInfo, Surface, surfaces};
 use usvg::{ImageHrefResolver, ImageKind, Options, Tree, fontdb};
 
 pub use gpu::{Context as GpuContext, Gpu};
-pub use lettering::TextRun;
+pub use lettering::{TextMeasurement, TextRun};
 pub use skia_safe::Color;
 
 /// A picture Skia draws, shared by the threads drawing frames.
@@ -138,8 +138,13 @@ impl Assets {
         })
     }
 
-    pub fn text_width(&self, runs: &[TextRun<'_>], spacing: f32) -> Result<f32> {
-        lettering::width(&self.fonts, runs, spacing)
+    pub fn measure_text(
+        &self,
+        runs: &[TextRun<'_>],
+        spacing: f32,
+        inspect: bool,
+    ) -> Result<TextMeasurement> {
+        lettering::measure(&self.fonts, runs, spacing, inspect)
     }
 }
 
