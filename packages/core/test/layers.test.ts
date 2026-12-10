@@ -1,9 +1,10 @@
 import { expect, it } from "@effect/vitest"
 import { Effect, FileSystem, Path, Schema } from "effect"
 import { Assets, Scene, Video, VideoUI } from "corte-video"
+import * as Layers from "../src/render/layers.ts"
 import * as Layout from "../src/render/layout.ts"
 import * as Svg from "../src/render/svg.ts"
-import { fonts, services, skia } from "../../../tests/support.ts"
+import { fonts, services, skia, withCache } from "../../../tests/support.ts"
 
 const viewport = { width: 120, height: 80 }
 const white = "#FFFFFF"
@@ -45,7 +46,7 @@ const difference = (a: Uint8Array, b: Uint8Array) => {
 const layerSizes = (loaded: Assets.Loaded) =>
   Effect.fnUntraced(function* (scene: Scene.Frame) {
     const sizes: Array<[number, number]> = []
-    yield* Svg.resolveLayers({
+    yield* Layers.resolveLayers({
       scene: yield* Layout.laidOut(scene, loaded.fonts, new Map()),
       fonts: loaded.fonts,
       sources: loaded.sources,
@@ -801,4 +802,61 @@ it.effect("draws a layer at a fraction of a pixel as its children would draw wit
       expect(difference(yield* canvas.rgba(at(x, true)), yield* canvas.rgba(at(x, false))), `at ${x}`).toBe(0)
     }
   }).pipe(Effect.provide(services)),
+)
+
+it.effect("preserves node paths for missing fonts inside nested layers and pixel inputs", () =>
+  withCache(
+    Effect.gen(function* () {
+      const { canvas, loaded } = yield* skia({})
+      const missing = Scene.Text({ at: { x: 10, y: 30 }, fontSize: 18, fill: white, text: "Hello" })
+
+      const nested = Scene.Frame({
+        width: viewport.width,
+        height: viewport.height,
+        root: Scene.Group({ children: [layer({}, [layer({}, [missing])])] }),
+      })
+      const nestedChecked = yield* Effect.flip(
+        Layers.checkTextWithoutFont({
+          scene: yield* Layout.laidOut(nested, loaded.fonts, new Map()),
+          fonts: loaded.fonts,
+          filters: loaded.filters,
+        }),
+      )
+      expect(nestedChecked).toMatchObject({ _tag: "TextWithoutFontError", node: "r.0.0.0", text: "Hello" })
+      expect(yield* Effect.flip(canvas.rgba(nested))).toMatchObject({
+        _tag: "TextWithoutFontError",
+        node: "r.0.0.0",
+        text: "Hello",
+      })
+
+      const inInput = Scene.Frame({
+        width: viewport.width,
+        height: viewport.height,
+        root: Scene.Group({
+          children: [
+            Scene.Pixels({
+              at: { x: 0, y: 0 },
+              width: 80,
+              height: 40,
+              source: "Dummy",
+              inputs: [{ name: "tex", width: 80, height: 40, children: [missing] }],
+            }),
+          ],
+        }),
+      })
+      const inputChecked = yield* Effect.flip(
+        Layers.checkTextWithoutFont({
+          scene: yield* Layout.laidOut(inInput, loaded.fonts, new Map()),
+          fonts: loaded.fonts,
+          filters: loaded.filters,
+        }),
+      )
+      expect(inputChecked).toMatchObject({ _tag: "TextWithoutFontError", node: "r.0:0.0", text: "Hello" })
+      expect(yield* Effect.flip(canvas.rgba(inInput))).toMatchObject({
+        _tag: "TextWithoutFontError",
+        node: "r.0:0.0",
+        text: "Hello",
+      })
+    }),
+  ).pipe(Effect.scoped, Effect.provide(services)),
 )

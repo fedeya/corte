@@ -453,6 +453,8 @@ export const Reveal = Video.view({
 
 `Video.at` draws part of a view at another moment: a replay in slow motion, or another shot's first frame as a callback. `frame: now.frame / 2` plays a stretch at half speed.
 
+`Video.shutter` gives a moving part of a view motion blur. With `open: 0.5` the exposure spans half a frame. The callback gets each sample's `now`, and a component inside the callback reads that same time through `Video.Time`. Put the moving shape and its animated transform inside the callback. Keep sharp elements alongside it. A shutter draws one picture per sample and keeps its samples inside the current stretch at a cut. Its `geometry` places the layer in the parent and gives its contents a box to fill or align in.
+
 `Video.sized` draws part of a view at another size, read through `Video.Size`. A split screen lays the same card out twice, each at half the frame's width.
 
 ## Nests

@@ -1,0 +1,780 @@
+// Renderer-neutral layer planning, layer/pixel-source resolution and missing-font validation.
+// Both Skia and explicit SVG export resolve offscreen layers and pixel sources through here,
+// sharing the scene geometry and visibility rules from `geometry.ts`.
+import * as Effect from "effect/Effect"
+import type * as Schema from "effect/Schema"
+import * as Color from "../internal/color.ts"
+import * as Filters from "../internal/filters.ts"
+import { type MetalTexture, textureDrawers } from "../internal/gpu.ts"
+import * as Measure from "../internal/measure.ts"
+import * as Sksl from "../internal/sksl.ts"
+import * as Pixels from "../pixels.ts"
+import type * as Metrics from "../text/metrics.ts"
+import * as Drawn from "./drawn.ts"
+import * as Geometry from "./geometry.ts"
+import { MissingAsset, TextWithoutFontError } from "./rasterizer.ts"
+import { layoutText } from "./text-lines.ts"
+
+/**
+ * A layer drawn to pixels: their image href, and the box they cover in the layer group's own
+ * coordinates.
+ *
+ * @category models
+ */
+export interface Layer {
+  readonly href: string
+  readonly x: number
+  readonly y: number
+  readonly width: number
+  readonly height: number
+  readonly sampling: Drawn.Sampling
+  readonly opacity?: number
+}
+
+/**
+ * A frame's layers, drawn: `resolveLayers` makes them, and renderers show each in place of its
+ * group's children. Keyed by where each layer group is in the frame.
+ *
+ * @category models
+ */
+export type Layers = ReadonlyMap<string, Layer>
+
+export const noLayers: Layers = new Map()
+
+// Layers: groups drawn to pixels of their own, which the frame then shows as images.
+
+const hasBitmaps = (node: Drawn.Node): boolean =>
+  node._tag === "Pixels" ||
+  (node._tag === "Group" &&
+    (node.layer !== undefined || node.children.some(hasBitmaps) || (node.mask?.some(hasBitmaps) ?? false)))
+
+/** What a frame draws to pixels before compositing: a layer group, or pixels from a source. */
+type Placement =
+  | {
+      readonly kind: "layer"
+      readonly node: Drawn.Group
+      readonly layer: Drawn.Layer
+      readonly path: string
+      /** From the layer's own coordinates to the frame's pixels. */
+      readonly toFrame: Geometry.Affine
+    }
+  | {
+      readonly kind: "pixels"
+      readonly node: Drawn.Pixels
+      readonly path: string
+      /** From the coordinates the node's box is in to the frame's pixels. */
+      readonly toFrame: Geometry.Affine
+    }
+
+/** The layers and pixels a frame draws itself. The ones inside its layers are theirs to draw. */
+const layersIn = (root: Drawn.Group, fonts: Metrics.Fonts): ReadonlyArray<Placement> => {
+  const found: Array<Placement> = []
+  // `seen`: what the groups above let show, in the frame's pixels. What shows nothing isn't drawn,
+  // nor what it holds, as scene inspection passes it by: faded out, clipped away, or under a mask
+  // that paints nothing.
+  const visit = (node: Drawn.Node, path: string, outside: Geometry.Affine, seen: Geometry.Bounds | undefined): void => {
+    if (Geometry.fadedOut(node)) return
+    if (node._tag === "Pixels") found.push({ kind: "pixels", node, path, toFrame: outside })
+    if (node._tag !== "Group") return
+    const inside = Geometry.compose(outside, Geometry.affineOf(node))
+    const sight = Geometry.sightOf(node, inside, seen, fonts)
+    if (sight === undefined) return
+    // A layer's mask is drawn in the frame, over its pixels.
+    node.mask?.forEach((child, index) => visit(child, Geometry.maskPath(path, index), inside, sight.mask))
+    if (node.layer !== undefined) {
+      found.push({ kind: "layer", node, layer: node.layer, path, toFrame: inside })
+      return
+    }
+    node.children.forEach((child, index) => visit(child, Geometry.childPath(node, path, index), inside, sight.children))
+  }
+  if (hasBitmaps(root)) visit(root, Geometry.rootPath, Geometry.identity, undefined)
+  return found
+}
+
+// Grid edges that land on a whole pixel stay there, whatever the floating point says.
+const tolerance = 1e-6
+
+/**
+ * How far past a whole frame pixel a layer's grid starts, in its pixels, when its pixels are the
+ * frame's: shown unturned and at their own size, they land on the frame's pixels as drawn, never
+ * resampled, so a pattern of single pixels stays sharp at any position. Otherwise none.
+ */
+const offsetOf = ({ a, b, c, d, e, f }: Geometry.Affine, resolution: number) => {
+  const same = (value: number, to: number) => Math.abs(value - to) <= tolerance * Math.max(1, Math.abs(to))
+  if (!(same(a, resolution) && same(d, resolution) && same(b, 0) && same(c, 0))) return { x: 0, y: 0 }
+  const past = (value: number) => {
+    const fraction = value - Math.floor(value)
+    return fraction < tolerance || fraction > 1 - tolerance ? 0 : fraction
+  }
+  return { x: past(e), y: past(f) }
+}
+
+/**
+ * Where a layer's pixels go: a frame at least as big as the one the layer is in, so a rasterizer
+ * draws it on the surface it already has, with the layer's children on a grid of `resolution`
+ * pixels a unit. The grid covers what the frame can show of the layer, and `reach` units more on
+ * every side, which its filters read. It starts from the layer's own origin, or, for a layer whose
+ * pixels are the frame's, from the frame pixel the origin falls in, so they land on the frame's.
+ */
+const planLayer = (
+  { node, layer, toFrame }: Extract<Placement, { readonly kind: "layer" }>,
+  { width, height }: Drawn.Viewport,
+  reach: number,
+) => {
+  const { a, b, c, d, e, f } = toFrame
+  const determinant = a * d - b * c
+  // Scaled to nothing, the layer shows nothing.
+  if (!(Math.abs(determinant) > 1e-12)) return undefined
+  // The frame's corners in the layer's own coordinates.
+  const corners = [
+    [0, 0],
+    [width, 0],
+    [0, height],
+    [width, height],
+  ].map(
+    ([x = 0, y = 0]) => [(d * (x - e) - c * (y - f)) / determinant, (a * (y - f) - b * (x - e)) / determinant] as const,
+  )
+  const shown = {
+    left: Math.min(...corners.map(([x]) => x)),
+    right: Math.max(...corners.map(([x]) => x)),
+    top: Math.min(...corners.map(([, y]) => y)),
+    bottom: Math.max(...corners.map(([, y]) => y)),
+  }
+  // Never finer than the frame shows the layer in any direction, and at least one pixel across.
+  const finest = Math.min(layer.resolution ?? 1, Geometry.stretchOf(toFrame))
+  // What its filters read past the frame, as many pixels as the frame has across at most.
+  const margin = Math.min(reach, Math.max(width, height) / finest)
+  const left = shown.left - margin
+  const right = shown.right + margin
+  const top = shown.top - margin
+  const bottom = shown.bottom + margin
+  let resolution = Math.max(finest, 1 / Math.max(right - left, bottom - top))
+  const surface = {
+    width: width + 2 * Math.ceil(margin * resolution),
+    height: height + 2 * Math.ceil(margin * resolution),
+  }
+  // In the grid's pixels, `offset` from the layer's origin.
+  const grid = (share: number, offset: { readonly x: number; readonly y: number }) => ({
+    x: Math.floor(left * share + offset.x + tolerance),
+    y: Math.floor(top * share + offset.y + tolerance),
+    columns: Math.max(
+      1,
+      Math.ceil(right * share + offset.x - tolerance) - Math.floor(left * share + offset.x + tolerance),
+    ),
+    rows: Math.max(
+      1,
+      Math.ceil(bottom * share + offset.y - tolerance) - Math.floor(top * share + offset.y + tolerance),
+    ),
+  })
+  let offset = offsetOf(toFrame, resolution)
+  let cells = grid(resolution, offset)
+  // A turned layer can need more pixels than the frame has: it gets as many as fit.
+  if (cells.columns > surface.width || cells.rows > surface.height) {
+    resolution = Math.min(
+      resolution,
+      Math.max(1, surface.width - 1) / (right - left),
+      Math.max(1, surface.height - 1) / (bottom - top),
+    )
+    offset = { x: 0, y: 0 }
+    cells = grid(resolution, offset)
+  }
+  // Where the layer's origin is in its pixels.
+  const origin = { x: offset.x - cells.x, y: offset.y - cells.y }
+  const columns = Math.min(surface.width, cells.columns)
+  const rows = Math.min(surface.height, cells.rows)
+  // Its pixels hold what the group draws: its box behind its children, in their zIndex order.
+  const { backdrop, children, order } = node
+  return {
+    frame: Drawn.Frame({
+      width: columns,
+      height: rows,
+      root: Drawn.Group({
+        translate: origin,
+        transform: { scale: resolution },
+        ...(backdrop === undefined ? {} : { backdrop }),
+        ...(order === undefined ? {} : { order }),
+        children,
+      }),
+    }),
+    columns,
+    rows,
+    /** Where the layer's box is in its pixels, which its filters are measured on. */
+    placement: {
+      box: {
+        left: origin.x,
+        top: origin.y,
+        width: (node.size?.width ?? 0) * resolution,
+        height: (node.size?.height ?? 0) * resolution,
+      },
+      scale: resolution,
+    },
+    place: {
+      x: -origin.x / resolution,
+      y: -origin.y / resolution,
+      width: columns / resolution,
+      height: rows / resolution,
+    },
+  }
+}
+
+// A source never draws more pixels a side than this, however big its box is shown.
+const largestCanvas = 4096
+
+/**
+ * How many pixels a source draws its box with: as many as the frame shows the box with in its
+ * most stretched direction, or a `resolution` share of them. Nothing for a box out of the frame.
+ */
+const planPixels = (
+  { node, toFrame }: Extract<Placement, { readonly kind: "pixels" }>,
+  { width, height }: Drawn.Viewport,
+) => {
+  const { x, y, width: across, height: down, resolution = 1 } = node
+  const { a, b, c, d, e, f } = toFrame
+  const corners = [
+    [x, y],
+    [x + across, y],
+    [x, y + down],
+    [x + across, y + down],
+  ].map(([px = 0, py = 0]) => [a * px + c * py + e, b * px + d * py + f] as const)
+  const outside =
+    corners.every(([cx]) => cx < 0) ||
+    corners.every(([cx]) => cx > width) ||
+    corners.every(([, cy]) => cy < 0) ||
+    corners.every(([, cy]) => cy > height)
+  const share = Math.min(resolution, Geometry.stretchOf(toFrame))
+  if (outside || across === 0 || down === 0 || !(share > 0)) return undefined
+  const size = (length: number) => Math.min(largestCanvas, Math.max(1, Math.ceil(length * share - tolerance)))
+  return { columns: size(across), rows: size(down) }
+}
+
+type LayerPlacement = Extract<Placement, { readonly kind: "layer" }>
+type PixelsPlacement = Extract<Placement, { readonly kind: "pixels" }>
+
+/** Where the node at a path in a frame drawn for a layer or an input is in the frame around it. */
+type Within = (path: string) => string
+
+/** A layer's frame: its root is the layer group itself. */
+const layerWithin =
+  ({ path }: LayerPlacement): Within =>
+  (inner) =>
+    inner.startsWith(Geometry.rootPath) ? path + inner.slice(Geometry.rootPath.length) : path
+
+/** An input's frame: its root is the input, and its children are the input's. */
+const inputWithin =
+  ({ path }: PixelsPlacement, index: number): Within =>
+  (inner) =>
+    Geometry.inputPath(path, index) + inner.slice(Geometry.rootPath.length)
+
+/** Text without a font in a frame drawn for a layer or an input, named where it is in the frame around it. */
+const rebased =
+  (within: Within) =>
+  <E>(error: E | TextWithoutFontError): E | TextWithoutFontError =>
+    error instanceof TextWithoutFontError
+      ? new TextWithoutFontError({
+          node: within(error.node),
+          text: error.text,
+          ...(error.frame === undefined ? {} : { frame: error.frame }),
+          ...(error.unavailable === undefined ? {} : { unavailable: error.unavailable }),
+        })
+      : error
+
+/** A layer a native rasterizer draws and filters directly without JS pixels. */
+export interface NativeLayer {
+  readonly frame: Drawn.Frame
+  readonly layers: Layers
+  readonly columns: number
+  readonly rows: number
+  readonly placement: Pixels.Placement
+  readonly filters:
+    | { readonly kind: "BuiltIn"; readonly passes: ReadonlyArray<Filters.NativeFilter> }
+    | { readonly kind: "SkSL"; readonly passes: ReadonlyArray<Sksl.Program> }
+}
+
+/** An SkSL source whose input scenes a rasterizer can draw on its own backend. */
+export interface NativeShader {
+  readonly columns: number
+  readonly rows: number
+  readonly program: Sksl.Program
+  readonly inputs: ReadonlyArray<{ readonly name: string; readonly scene: Drawn.Frame; readonly layers: Layers }>
+}
+
+export type { NativeFilter } from "../internal/filters.ts"
+
+/**
+ * How layers are resolved: `frame` draws or writes a frame whose own layers are resolved, and
+ * `layer` and `pixels` make the href of a layer's picture and of a pixels node's from what it gave.
+ */
+interface Resolver<A, E> {
+  readonly frame: (frame: Drawn.Frame, layers: Layers) => Effect.Effect<A, E>
+  readonly exposures: (
+    frame: Drawn.Frame,
+    samples: ReadonlyArray<Effect.Effect<A, E | TextWithoutFontError>>,
+  ) => Effect.Effect<A, E | TextWithoutFontError>
+  /** How far, in the layer's units, its filters read past what the frame shows of it. */
+  readonly reach: (placement: LayerPlacement) => Effect.Effect<number, E>
+  readonly nativeShader?: {
+    readonly bind: (node: Drawn.Pixels) => Effect.Effect<Sksl.Program | undefined, E>
+    readonly register: (shader: NativeShader) => string
+  }
+  readonly nativeFilters?: (placement: LayerPlacement) => NativeLayer["filters"]["kind"] | undefined
+  readonly nativeLayer?: (
+    placement: LayerPlacement,
+    plan: NonNullable<ReturnType<typeof planLayer>>,
+    layers: Layers,
+    kind: NativeLayer["filters"]["kind"],
+  ) => Effect.Effect<string, E>
+  readonly layer: (
+    placement: LayerPlacement,
+    plan: NonNullable<ReturnType<typeof planLayer>>,
+    drawn: A,
+  ) => Effect.Effect<string, E>
+  readonly pixels: (
+    placement: PixelsPlacement,
+    plan: NonNullable<ReturnType<typeof planPixels>>,
+    inputs: ReadonlyArray<{ readonly input: Drawn.PixelsInput<Drawn.Node>; readonly drawn: A }>,
+    shareTextures: boolean,
+  ) => Effect.Effect<string, E>
+}
+
+/** A frame's layers and pixels from sources, innermost first, as a resolver draws or writes them. */
+const resolveWith = <A, E>(scene: Drawn.Frame, fonts: Metrics.Fonts, resolver: Resolver<A, E>) => {
+  const resolve: (frame: Drawn.Frame, shareTextures?: boolean) => Effect.Effect<Layers, E | TextWithoutFontError> =
+    Effect.fnUntraced(function* (frame, shareTextures = false) {
+      const placements = layersIn(frame.root, fonts)
+      if (placements.length === 0) return noLayers
+      // A frame drawn for a layer or an input names text without a font in it where it is in this one.
+      const inPlace = (inner: Drawn.Frame, within: Within) =>
+        resolve(inner).pipe(
+          Effect.flatMap((layers) => resolver.frame(inner, layers)),
+          Effect.mapError(rebased(within)),
+        )
+      const drawn = new Map<string, Layer>()
+      for (const placement of placements) {
+        if (placement.kind === "pixels") {
+          const { node } = placement
+          const plan = planPixels(placement, frame)
+          if (plan === undefined) continue
+          const inputs = (node.inputs ?? []).map((input, index) => ({
+            input,
+            within: inputWithin(placement, index),
+            scene: Drawn.Frame({
+              width: input.width,
+              height: input.height,
+              root: Drawn.Group({
+                children: input.children,
+                ...(input.order === undefined ? {} : { order: input.order }),
+              }),
+            }),
+          }))
+          const shader = resolver.nativeShader
+          const program = shader === undefined ? undefined : yield* shader.bind(node)
+          let href: string
+          if (shader !== undefined && program !== undefined) {
+            const drawnInputs = yield* Effect.forEach(inputs, ({ input, within, scene }) =>
+              resolve(scene, shareTextures).pipe(
+                Effect.map((layers) => ({ name: input.name, scene, layers })),
+                Effect.mapError(rebased(within)),
+              ),
+            )
+            href = shader.register({ ...plan, program, inputs: drawnInputs })
+          } else {
+            const drawnInputs = yield* Effect.forEach(inputs, ({ input, scene, within }) =>
+              inPlace(scene, within).pipe(Effect.map((drawn) => ({ input, drawn }))),
+            )
+            href = yield* resolver.pixels(placement, plan, drawnInputs, shareTextures)
+          }
+          drawn.set(placement.path, {
+            href,
+            x: node.x,
+            y: node.y,
+            width: node.width,
+            height: node.height,
+            sampling: node.sampling ?? "smooth",
+            ...(node.opacity === undefined ? {} : { opacity: node.opacity }),
+          })
+          continue
+        }
+        const plan = planLayer(placement, frame, yield* resolver.reach(placement))
+        if (plan === undefined) continue
+        const exposures = placement.layer.composite === "average" && plan.frame.root.children.length > 1
+        const native = resolver.nativeFilters?.(placement)
+        if (!exposures && resolver.nativeLayer !== undefined && native !== undefined) {
+          const innerLayers = yield* resolve(plan.frame, shareTextures && native === "SkSL").pipe(
+            Effect.mapError(rebased(layerWithin(placement))),
+          )
+          drawn.set(placement.path, {
+            href: yield* resolver.nativeLayer(placement, plan, innerLayers, native),
+            ...plan.place,
+            sampling: placement.layer.sampling ?? "smooth",
+          })
+          continue
+        }
+        const pixels = yield* exposures
+          ? resolver.exposures(
+              plan.frame,
+              plan.frame.root.children.map((child, index) => {
+                const path = Geometry.childPath(placement.node, placement.path, index)
+                return inPlace(
+                  { ...plan.frame, root: { ...plan.frame.root, children: [child], order: undefined } },
+                  (inner) => path + inner.slice(`${Geometry.rootPath}.0`.length),
+                )
+              }),
+            )
+          : inPlace(plan.frame, layerWithin(placement))
+        drawn.set(placement.path, {
+          href: yield* resolver.layer(placement, plan, pixels),
+          ...plan.place,
+          sampling: placement.layer.sampling ?? "smooth",
+        })
+      }
+      return drawn
+    })
+  return resolve(scene, true)
+}
+
+/** A filter's failure, saying which layer it filtered. */
+const onLayer =
+  (path: string) =>
+  ({ source, reason }: Pixels.SourceError): Pixels.SourceError =>
+    new Pixels.SourceError({ source, reason, layer: path })
+
+// Params a frame leaves out are an empty struct; any it gives, `null` included, are given as they are.
+const given = (params: Schema.Json | undefined): Schema.Json => (params === undefined ? {} : params)
+
+// How far a layer's filters read past it, in its units: the sum of their reaches.
+const reachOf = (filters: ReadonlyMap<string, Pixels.FilterDrawer>) =>
+  Effect.fnUntraced(function* ({ layer, path }: LayerPlacement) {
+    let reach = 0
+    for (const { filter, params } of layer.filters ?? []) {
+      const drawer = filters.get(filter)
+      if (drawer === undefined) return yield* new MissingAsset({ kind: "filter", key: filter })
+      reach += yield* drawer.reach(given(params)).pipe(Effect.mapError(onLayer(path)))
+    }
+    return reach
+  })
+
+const linearChannel = Float64Array.from({ length: 256 }, (_, channel) => Color.toLinear(channel / 255))
+
+// Each sample is straight RGBA. Weight linear color by coverage before combining the samples,
+// then return straight RGBA so the frame can composite the result once over what's behind it.
+const averageExposures = <E>(
+  { width, height }: Drawn.Frame,
+  samples: ReadonlyArray<Effect.Effect<Uint8Array, E>>,
+): Effect.Effect<Uint8Array, E> =>
+  Effect.gen(function* () {
+    const sum = new Float32Array(width * height * 4)
+    for (const draw of samples) {
+      const pixels = yield* draw
+      if (pixels.length !== sum.length) {
+        return yield* Effect.die(new Error(`An exposure drew ${pixels.length} bytes, expected ${sum.length}`))
+      }
+      for (let offset = 0; offset < pixels.length; offset += 4) {
+        const alpha = pixels[offset + 3] ?? 0
+        if (alpha === 0) continue
+        for (let channel = offset; channel < offset + 3; channel++) {
+          sum[channel] = (sum[channel] ?? 0) + (linearChannel[pixels[channel] ?? 0] ?? 0) * alpha
+        }
+        sum[offset + 3] = (sum[offset + 3] ?? 0) + alpha
+      }
+    }
+    const pixels = new Uint8Array(sum.length)
+    for (let offset = 0; offset < pixels.length; offset += 4) {
+      const alpha = sum[offset + 3] ?? 0
+      const coverage = Math.round(alpha / samples.length)
+      if (coverage === 0) continue
+      for (let channel = offset; channel < offset + 3; channel++) {
+        pixels[channel] = Math.round(255 * Color.fromLinear((sum[channel] ?? 0) / alpha))
+      }
+      pixels[offset + 3] = coverage
+    }
+    return pixels
+  })
+
+/**
+ * Draws a frame's layers and its pixels from sources, innermost first, for a rasterizer or SVG
+ * export to show. A rasterizer passes `draw`, which draws a frame whose own layers are already
+ * drawn as straight RGBA over transparency, `register`, which makes straight RGBA an image it can
+ * draw, under the href it returns, and the composition's declared `sources` and its `filters`,
+ * corte's own included. A frame without layers or sources costs one walk of its tree. Text without
+ * a font in a layer or an input is named where it is in `scene`.
+ *
+ * @category rendering
+ */
+export const resolveLayers = <E>({
+  scene,
+  fonts,
+  sources,
+  filters,
+  draw,
+  register,
+  nativeLayer,
+  nativeShader,
+  textureDevice,
+}: {
+  readonly scene: Drawn.Frame
+  readonly fonts: Metrics.Fonts
+  readonly sources: ReadonlyMap<string, Pixels.Drawer>
+  readonly filters: ReadonlyMap<string, Pixels.FilterDrawer>
+  readonly draw: (frame: Drawn.Frame, layers: Layers) => Effect.Effect<Uint8Array, E>
+  readonly register: (pixels: Pixels.Canvas) => Effect.Effect<string, E>
+  /**
+   * Draws a layer with a native filter chain and returns its href without round-tripping pixels.
+   */
+  readonly nativeLayer?: ((layer: NativeLayer) => Effect.Effect<string, E | TextWithoutFontError>) | undefined
+  readonly nativeShader?: ((shader: NativeShader) => string) | undefined
+  /** A Metal compositor can register a source texture for the final frame. */
+  readonly textureDevice?: { readonly driverKey: string; readonly register: (image: MetalTexture) => string }
+}): Effect.Effect<Layers, E | MissingAsset | Pixels.SourceError | TextWithoutFontError> =>
+  resolveWith<Uint8Array, E | MissingAsset | Pixels.SourceError | TextWithoutFontError>(scene, fonts, {
+    frame: draw,
+    exposures: averageExposures,
+    reach: reachOf(filters),
+    ...(nativeShader === undefined
+      ? {}
+      : {
+          nativeShader: {
+            register: nativeShader,
+            bind: (node: Drawn.Pixels) => {
+              const drawer = sources.get(node.source)
+              const bind = drawer === undefined ? undefined : Sksl.preparedSources.get(drawer)
+              return bind === undefined
+                ? Effect.undefined
+                : bind(
+                    given(node.params),
+                    (node.inputs ?? []).map(({ name }) => name),
+                  )
+            },
+          },
+        }),
+    ...(nativeLayer === undefined
+      ? {}
+      : {
+          nativeFilters: ({ layer }) => {
+            const chain = layer.filters ?? []
+            if (chain.every(({ filter }) => Filters.isBuiltIn(filter))) return "BuiltIn"
+            if (
+              chain.every(({ filter }) => {
+                const drawer = filters.get(filter)
+                return drawer !== undefined && Sksl.preparedFilters.has(drawer)
+              })
+            ) {
+              return "SkSL"
+            }
+            return undefined
+          },
+          nativeLayer: Effect.fnUntraced(function* (placement, plan, innerLayers, kind) {
+            const { layer, path } = placement
+            const chain = layer.filters ?? []
+            const decoded: NativeLayer["filters"] =
+              kind === "BuiltIn"
+                ? {
+                    kind,
+                    passes: yield* Effect.forEach(chain, ({ filter, params }) =>
+                      Filters.decodeNative(filter, params).pipe(Effect.mapError(onLayer(path))),
+                    ),
+                  }
+                : {
+                    kind,
+                    passes: yield* Effect.forEach(
+                      chain,
+                      ({ filter, params }): Effect.Effect<Sksl.Program, MissingAsset | Pixels.SourceError> => {
+                        const drawer = filters.get(filter)
+                        const bind = drawer === undefined ? undefined : Sksl.preparedFilters.get(drawer)
+                        return bind === undefined
+                          ? Effect.fail(new MissingAsset({ kind: "filter", key: filter }))
+                          : bind(given(params)).pipe(Effect.mapError(onLayer(path)))
+                      },
+                    ),
+                  }
+            return yield* nativeLayer({
+              frame: plan.frame,
+              layers: innerLayers,
+              columns: plan.columns,
+              rows: plan.rows,
+              placement: plan.placement,
+              filters: decoded,
+            }).pipe(Effect.mapError(rebased(layerWithin(placement))))
+          }),
+        }),
+    layer: Effect.fnUntraced(function* ({ layer, path }, plan, pixels) {
+      const { width, height } = plan.frame
+      if (pixels.length !== width * height * 4) {
+        return yield* Effect.die(
+          new Error(`A layer drew ${pixels.length} bytes; a ${width}×${height} RGBA frame has ${width * height * 4}`),
+        )
+      }
+      // Each filter draws anew what the one before drew, on the same grid. Point filters built into
+      // corte never read neighbors from `layer`, so they write straight into `drawn` without a copy.
+      let drawn = { width: plan.columns, height: plan.rows, rgba: pixels }
+      for (const { filter, params } of layer.filters ?? []) {
+        const drawer = filters.get(filter)
+        if (drawer === undefined) return yield* new MissingAsset({ kind: "filter", key: filter })
+        const canvas = Filters.inPlace.has(filter)
+          ? drawn
+          : { width: drawn.width, height: drawn.height, rgba: new Uint8Array(drawn.rgba.length) }
+        yield* drawer
+          .fill(canvas, given(params), drawn, plan.placement)
+          .pipe(
+            Effect.mapError(onLayer(path)),
+            Effect.withSpan(Measure.drawing.filters, { attributes: { [Measure.name]: filter } }),
+          )
+        drawn = canvas
+      }
+      return yield* register(drawn)
+    }),
+    pixels: Effect.fnUntraced(function* ({ node }, plan, inputs, shareTextures) {
+      const source = sources.get(node.source)
+      if (source === undefined) return yield* new MissingAsset({ kind: "source", key: node.source })
+      const size = { width: plan.columns, height: plan.rows }
+      const canvases = new Map(
+        inputs.map(({ input: { name, width, height }, drawn }) => [name, { width, height, rgba: drawn }] as const),
+      )
+      const span = Effect.withSpan(Measure.drawing.source, { attributes: { [Measure.name]: node.source } })
+      if (shareTextures && textureDevice !== undefined) {
+        const drawTexture = textureDrawers.get(source)
+        if (drawTexture !== undefined) {
+          const image = yield* drawTexture(size, given(node.params), canvases, textureDevice.driverKey).pipe(span)
+          if (image !== undefined) return textureDevice.register(image)
+        }
+      }
+      const canvas = { ...size, rgba: new Uint8Array(size.width * size.height * 4) }
+      yield* source.fill(canvas, given(node.params), canvases).pipe(span)
+      return yield* register(canvas)
+    }),
+  })
+
+const hasText = (node: Drawn.Node): boolean => {
+  if (node.opacity === 0) return false
+  switch (node._tag) {
+    case "Text":
+    case "TextPath":
+      return node.fontSize > 0
+    case "Group":
+      return node.children.some(hasText) || (node.mask?.some(hasText) ?? false)
+    case "Pixels":
+      return node.inputs?.some((input) => input.children.some(hasText)) ?? false
+    default:
+      return false
+  }
+}
+
+type FontCheckError = MissingAsset | TextWithoutFontError
+
+// Walks a laid frame using the shared visibility rules to diagnose fontless text in drawing order.
+const checkNode = Effect.fnUntraced(function* (
+  node: Drawn.Node,
+  fonts: Metrics.Fonts,
+  layers: Layers,
+  path: string,
+  sight: Geometry.Sight,
+): Effect.fn.Return<Geometry.Bounds | undefined, FontCheckError> {
+  switch (node._tag) {
+    case "Group": {
+      const group = Geometry.groupSight(node, sight)
+      if (group === undefined) return undefined
+      const childSight: Geometry.Sight = { toFrame: group.inside, view: group.view }
+      const masks =
+        node.mask === undefined
+          ? undefined
+          : (yield* Effect.forEach(node.mask, (child, index) =>
+              checkNode(child, fonts, layers, Geometry.maskPath(path, index), childSight),
+            )).filter((box) => box !== undefined)
+      if (masks !== undefined && masks.length === 0) return undefined
+      const layer = layers.get(path)
+      const placed = layer !== undefined ? [] : (node.order ?? node.children.map((_, index) => index))
+      const drawnChildren =
+        layer !== undefined
+          ? [
+              Geometry.through(
+                { left: layer.x, top: layer.y, right: layer.x + layer.width, bottom: layer.y + layer.height },
+                group.inside,
+              ),
+            ]
+          : yield* Effect.forEach(placed, (index) => {
+              const child = node.children[index]
+              return child === undefined
+                ? Effect.undefined
+                : checkNode(child, fonts, layers, Geometry.childPath(node, path, index), childSight)
+            })
+      const backdrop = layer === undefined ? node.backdrop : undefined
+      const behind = backdrop === undefined ? undefined : yield* checkNode(backdrop, fonts, layers, path, childSight)
+      const contents = [behind, ...drawnChildren].filter((box) => box !== undefined)
+      const [first, ...rest] = contents
+      if (first === undefined) return undefined
+      const content = rest.reduce((box, next) => Geometry.hull(box, next), first)
+      return Geometry.groupBox(node, group, content)?.box
+    }
+    case "Rect":
+    case "Ellipse":
+    case "Path":
+      return Geometry.shapeBox(node, sight)
+    case "Text": {
+      const { fontSize, opacity = 1 } = node
+      if (fontSize === 0 || opacity === 0) return undefined
+      yield* Geometry.textFaceOf(fonts, node.family, path, node.text)
+      yield* Effect.forEach(
+        node.runs ?? [],
+        ({ family }) => (family === undefined ? Effect.void : Geometry.faceOf(fonts, family)),
+        { discard: true },
+      )
+      const layout = layoutText(node, fonts)
+      return Geometry.visible(sight, Geometry.paintedText(node, layout, fonts), opacity)
+    }
+    case "TextPath": {
+      const { fontSize, opacity = 1, stroke } = node
+      if (fontSize === 0 || opacity === 0) return undefined
+      yield* Geometry.textFaceOf(fonts, node.family, path, node.text)
+      const bounds = Geometry.boundsOf(node, fonts)
+      return Geometry.visible(
+        sight,
+        bounds === undefined ? undefined : Geometry.grow(bounds, Geometry.strokeReach(stroke)),
+        opacity,
+      )
+    }
+    case "Image":
+    case "Video":
+      return Geometry.rectBox(node, node.opacity, sight)
+    case "Pixels": {
+      const drawn = layers.get(path)
+      if (drawn === undefined) return undefined
+      return Geometry.visible(
+        sight,
+        { left: drawn.x, top: drawn.y, right: drawn.x + drawn.width, bottom: drawn.y + drawn.height },
+        drawn.opacity,
+      )
+    }
+  }
+})
+
+/**
+ * Checks whether a frame needs a default font that couldn't be loaded. Visits masks, layers and
+ * inputs in drawing order so a failure names the text where rendering would encounter it.
+ *
+ * @category rendering
+ */
+export const checkTextWithoutFont = Effect.fnUntraced(function* ({
+  scene,
+  fonts,
+  filters,
+}: {
+  readonly scene: Drawn.Frame
+  /** The declared fonts: the keys text may name, their faces, and the metrics boxes are sized with. */
+  readonly fonts: Metrics.Fonts
+  /** The declared filters, corte's own included: a layer's is written as far past the frame as they read. */
+  readonly filters: ReadonlyMap<string, Pixels.FilterDrawer>
+}) {
+  if (fonts.defaultFamily !== undefined || !hasText(scene.root)) return
+  const check = (frame: Drawn.Frame, layers: Layers) =>
+    checkNode(frame.root, fonts, layers, Geometry.rootPath, {
+      toFrame: Geometry.identity,
+      view: { left: 0, top: 0, right: frame.width, bottom: frame.height },
+    }).pipe(Effect.asVoid)
+  const layers = yield* resolveWith<void, FontCheckError | Pixels.SourceError>(scene, fonts, {
+    frame: check,
+    exposures: (_, samples) => Effect.all(samples, { discard: true }),
+    reach: reachOf(filters),
+    layer: () => Effect.succeed(""),
+    pixels: () => Effect.succeed(""),
+  })
+  yield* check(scene, layers)
+})

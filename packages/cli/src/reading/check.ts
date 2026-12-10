@@ -15,6 +15,7 @@ import * as MovieInternal from "@corte/core/internal/movie"
 import * as Clips from "@corte/core/internal/footage-clip"
 import type * as Scene from "@corte/core/Scene"
 import * as Scenes from "@corte/core/internal/scenes"
+import * as Layers from "@corte/core/internal/layers"
 import * as Layout from "@corte/core/internal/layout"
 import * as Svg from "@corte/core/internal/svg"
 import { problemOf } from "../terminal/report.ts"
@@ -943,7 +944,11 @@ export const check = Effect.fnUntraced(function* <E>(prepared: Composition.Prepa
     const stopped =
       layout.errors.length > 0
         ? undefined
-        : yield* Svg.checkTextWithoutFont({ scene: layout.frame, fonts: assets.fonts, filters: assets.filters }).pipe(
+        : yield* Layers.checkTextWithoutFont({
+            scene: layout.frame,
+            fonts: assets.fonts,
+            filters: assets.filters,
+          }).pipe(
             Effect.catchTag("TextWithoutFontError", (error) => Effect.succeed(error)),
             // An undeclared name is found below.
             Effect.orElseSucceed(() => undefined),
