@@ -26,6 +26,24 @@ jobs:
       - run: bun run format:check
       - run: bun run lint
 
+  test-space-native:
+    name: unit test (space-native)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
+      # Also checks that the generated TypeScript matches the Rust types.
+      - run: cargo test --locked --lib --manifest-path packages/space-native/Cargo.toml
+
+  test-skia-native:
+    name: unit test (skia-native)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
+      - run: sudo apt-get update && sudo apt-get install -y --no-install-recommends libfontconfig1-dev
+      - run: cargo test --locked --lib --manifest-path packages/skia/native/Cargo.toml
+
   # Tests and the package check share the Linux addon. Rebuild it when its inputs change.
   skia:
     runs-on: ubuntu-latest
