@@ -1,6 +1,6 @@
 //! What a frame draws into, made for its size and kept for the next frame of that size.
 
-use std::sync::{Condvar, Mutex};
+use std::sync::{Condvar, Mutex, OnceLock};
 
 use napi::bindgen_prelude::Result;
 
@@ -93,11 +93,28 @@ pub(crate) struct Targets {
     pub(crate) sun: wgpu::TextureView,
     pub(crate) spots: wgpu::TextureView,
     pub(crate) spot_layers: Vec<wgpu::TextureView>,
-    pub(crate) readback: wgpu::Buffer,
+    readback: OnceLock<Readback>,
+}
+
+pub(crate) struct Readback {
+    pub(crate) buffer: wgpu::Buffer,
     pub(crate) row: u32,
 }
 
 impl Targets {
+    pub(crate) fn readback(&self, device: &wgpu::Device) -> &Readback {
+        self.readback.get_or_init(|| {
+            let row = (self.size.width * 4).div_ceil(wgpu::COPY_BYTES_PER_ROW_ALIGNMENT) * wgpu::COPY_BYTES_PER_ROW_ALIGNMENT;
+            let buffer = device.create_buffer(&wgpu::BufferDescriptor {
+                label: Some("readback"),
+                size: u64::from(row) * u64::from(self.size.height),
+                usage: wgpu::BufferUsages::MAP_READ | wgpu::BufferUsages::COPY_DST,
+                mapped_at_creation: false,
+            });
+            Readback { buffer, row }
+        })
+    }
+
     fn new(device: &wgpu::Device, size: Size) -> Self {
         let (w, h) = (size.width, size.height);
         let sampled = |label: &str, format: wgpu::TextureFormat, usage: wgpu::TextureUsages| {
@@ -128,8 +145,11 @@ impl Targets {
         let view = |texture: wgpu::Texture| texture.create_view(&Default::default());
         let (tiles_w, tiles_h) = (w.div_ceil(16), h.div_ceil(16));
         let (glow_w, glow_h) = (w.div_ceil(4), h.div_ceil(4));
-        let out = target("out", size.width, size.height, 1, OUT, wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC);
-        let row = (size.width * 4).div_ceil(wgpu::COPY_BYTES_PER_ROW_ALIGNMENT) * wgpu::COPY_BYTES_PER_ROW_ALIGNMENT;
+        #[cfg(all(test, target_os = "macos"))]
+        let out_usage = drawn | wgpu::TextureUsages::COPY_SRC;
+        #[cfg(not(all(test, target_os = "macos")))]
+        let out_usage = wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC;
+        let out = target("out", size.width, size.height, 1, OUT, out_usage);
         // An array texture of one layer is read as a plain one: always keep two.
         let spot_count = size.spots.max(2);
         let spot_size = if size.spots == 0 { 1 } else { SPOT_SIZE };
@@ -173,13 +193,7 @@ impl Targets {
             sun: view(target("sun", size.shadow, size.shadow, 1, DEPTH, drawn)),
             spots: spots.create_view(&wgpu::TextureViewDescriptor { dimension: Some(wgpu::TextureViewDimension::D2Array), ..Default::default() }),
             spot_layers,
-            readback: device.create_buffer(&wgpu::BufferDescriptor {
-                label: Some("readback"),
-                size: u64::from(row) * u64::from(size.height),
-                usage: wgpu::BufferUsages::MAP_READ | wgpu::BufferUsages::COPY_DST,
-                mapped_at_creation: false,
-            }),
-            row,
+            readback: OnceLock::new(),
         }
     }
 }
