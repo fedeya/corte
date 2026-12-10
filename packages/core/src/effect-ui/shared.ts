@@ -299,7 +299,7 @@ export const FontsProvider = component({
  * const Title = (h: Video.H, now: Video.Now) =>
  *   h.label
  *     .geometry({ align: "center" })
- *     .style({ fontSize: 96, fill: "#FFFFFF", opacity: Animation.progress(now.frame, 0, 15) })
+ *     .style({ fontSize: 96, fill: "#FFFFFF", opacity: Animation.progress(now.frame, { from: 0, to: 15 }) })
  *     .children("corte")
  * const Credits = (h: Video.H) =>
  *   h.label.geometry({ align: "center" }).style({ fontSize: 48, fill: "#FFFFFF" }).children("fin")

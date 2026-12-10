@@ -21,8 +21,8 @@ export const Caption = Video.view({
     const { caption } = h.props
     const now = h.reads.time
     const time = filmTime(now)
-    const enter = Animation.progress(caption.age, 0, 6, Easing.easeOut)
-    const leave = Animation.progress(caption.remaining, 0, 6, Easing.easeOut)
+    const enter = Animation.progress(caption.age, { from: 0, to: 6, easing: Easing.easeOut })
+    const leave = Animation.progress(caption.remaining, { from: 0, to: 6, easing: Easing.easeOut })
     const [line = caption.text, translation] = caption.text.split("\n")
     const wild = Option.exists(Cut.at(h.reads.cut, now.at), trip)
     const wobble = wild ? 3 * Math.sin(time * 10) : 0

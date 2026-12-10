@@ -10,7 +10,7 @@ The `Animation` module is plain math on a frame number. Each example below is a 
 
 ## Progress and easing
 
-`Animation.progress(frame, start, duration, easing)` goes from 0 to 1 over a stretch of frames. It holds at 0 before and at 1 after. Use `Easing.linear` (the default), `Easing.easeIn`, `Easing.easeOut`, `Easing.easeInOut`, `Easing.backIn`, `Easing.backOut` or `Easing.elasticOut`.
+`Animation.progress(frame, { from, to, easing })` is 0 at the starting frame `from` and 1 at the ending frame `to`. It holds those values outside the span. If `to` is at or before `from`, it jumps to 1 at `to`. Easing defaults to `Easing.linear`. Use `Easing.easeIn`, `Easing.easeOut`, `Easing.easeInOut`, `Easing.backIn`, `Easing.backOut` or `Easing.elasticOut` to change the motion between the endpoints.
 
 ```ts
 import { Animation, Easing, Video } from "corte-video"
@@ -19,7 +19,7 @@ export const Slide = Video.view({
   name: "Slide",
   reads: { time: Video.Time },
   view: (h) => {
-    const slide = Animation.progress(h.reads.time.frame, 30, 20, Easing.easeOut) // frames 30 to 50
+    const slide = Animation.progress(h.reads.time.frame, { from: 30, to: 50, easing: Easing.easeOut })
     return h.rect.geometry({ at: { x: 120 + 600 * slide, y: 300 }, width: 120, height: 120 }).style({ fill: "#FF6443" })
   },
 })

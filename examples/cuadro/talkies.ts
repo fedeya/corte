@@ -264,8 +264,11 @@ const Glint = (h: Video.H, x: number, y: number, size: number, opacity: number) 
 export const Color: Part = (h, now, ctx) => {
   const { frame } = now
   const bloomAt = lineOr(ctx, "color", { start: 2, end: 76 }).end - 4
-  const bloom = Animation.progress(frame, bloomAt, 46, Easing.easeInOut)
-  const push = { scale: 1 + 0.14 * Animation.progress(frame, 0, 180, Easing.easeInOut), origin: city }
+  const bloom = Animation.progress(frame, { from: bloomAt, to: bloomAt + 46, easing: Easing.easeInOut })
+  const push = {
+    scale: 1 + 0.14 * Animation.progress(frame, { from: 0, to: 180, easing: Easing.easeInOut }),
+    origin: city,
+  }
   const valley = h.image.source(Valley).geometry(full).style({ fit: "cover" })
   const radius = 2600 * bloom
   const sparkles =
@@ -392,7 +395,7 @@ const Broadcast = (h: Video.H, frame: number) => {
   const { width: w, height: hh } = screen
   // The tube warms up: a line in the middle that opens to the whole screen.
   if (frame < 8) {
-    const open = Animation.progress(frame, 1, 6, Easing.easeOut)
+    const open = Animation.progress(frame, { from: 1, to: 7, easing: Easing.easeOut })
     return h.group
       .geometry(full)
       .style({ fill: "#000000" })
@@ -619,7 +622,7 @@ const Room = (h: Video.H, frame: number, glow: number) => {
 }
 
 export const Tv: Part = (h, { frame }, ctx) => {
-  const back = Animation.progress(frame, 108, 92, Easing.easeInOut)
+  const back = Animation.progress(frame, { from: 108, to: 200, easing: Easing.easeInOut })
   const zoomed = 1920 / (screen.width - 24)
   const scale = zoomed ** (1 - back)
   const focus = { x: lerp(tvCenter.x, 960, back), y: lerp(tvCenter.y, 540, back) }

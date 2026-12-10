@@ -1,4 +1,5 @@
 import * as Cause from "effect/Cause"
+import * as Function from "effect/Function"
 import * as Schema from "effect/Schema"
 import * as Easing from "./easing.ts"
 import { hash } from "./internal/hash.ts"
@@ -99,23 +100,44 @@ export const interpolate = (
   return from[1]
 }
 
+interface FrameSpan {
+  readonly from: number
+  readonly to: number
+  readonly easing?: Easing.Easing | undefined
+}
+
 /**
- * Progress from 0 to 1 over `duration` frames starting at `start`: linear, or eased by `easing`,
- * as `Moment.progress` is. It holds 0 before `start` and 1 after the end. A `duration` of 0 or less
- * jumps at its end, as `Moment.progress` does: 0 before it, 1 from it.
+ * Sample progress from 0 at frame `from` to 1 at frame `to`, holding those values outside the
+ * span. Easing is linear unless given and can overshoot between the endpoints. Frames may be
+ * fractional or negative. Like `Moment.progress`, if `to <= from`, it jumps from 0 to 1 at `to`.
+ *
+ * ```ts
+ * import { Animation, Easing } from "corte-video"
+ *
+ * export const slide = (frame: number) =>
+ *   Animation.progress(frame, { from: 30, to: 60, easing: Easing.easeOut })
+ * ```
  *
  * @category motion
  */
-export const progress = (
-  frame: number,
-  start: number,
-  duration: number,
-  easing: Easing.Easing = Easing.linear,
-): number => {
-  const end = start + duration
-  // A duration that isn't a number isn't 0 or less either: it gives NaN, as a frame that isn't one does.
-  return Easing.evaluate(easing, duration <= 0 ? (frame < end ? 0 : 1) : (frame - start) / duration)
-}
+export const progress: { (span: FrameSpan): (frame: number) => number; (frame: number, span: FrameSpan): number } =
+  Function.dual(2, (frame: number, span: FrameSpan): number => {
+    if (typeof span?.from !== "number" || typeof span.to !== "number") {
+      throw new Cause.IllegalArgumentError(
+        "Animation.progress expects { from, to, easing? } with numeric frame endpoints",
+      )
+    }
+    const { from, to, easing = Easing.linear } = span
+    if (to <= from) return frame < to ? 0 : 1
+
+    const duration = to - from
+    // Halve finite endpoints when their difference exceeds the range of a number.
+    const linear =
+      duration === Infinity && Number.isFinite(from) && Number.isFinite(to)
+        ? (frame / 2 - from / 2) / (to / 2 - from / 2)
+        : (frame - from) / duration
+    return Easing.evaluate(easing, linear)
+  })
 
 /**
  * A damped spring from `from` to `to`, released at `delay`, in physical units:

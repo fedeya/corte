@@ -95,6 +95,47 @@ const filmOf = (plays: ReadonlyArray<Footage.NestPlayOptions>) =>
 const nestClips = (clips: ReadonlyArray<Clip>) => clips.filter((clip) => clip.source?.nest !== undefined)
 
 describe("a nest played in part", () => {
+  it.effect("mixes a shared nest once across different parents", () =>
+    Effect.gen(function* () {
+      let samples = 0
+      const tone = Sound.synth("note", {
+        length: "0.1 seconds",
+        render: () => {
+          samples++
+          return 0.2
+        },
+      })
+      const size = { width: 20, height: 20 }
+      const play = (nest: Film.Nest<unknown>) => Footage.play(nest).pipe(Effect.flatMap((clip) => Film.until(clip.end)))
+      const film = Film.composition({
+        video,
+        timeline: () =>
+          Effect.gen(function* () {
+            const shared = yield* Film.nest(
+              "shared",
+              Film.shot(Black, Sound.play(tone).pipe(Effect.flatMap((clip) => Film.until(clip.end)))),
+              { size },
+            )
+            const left = yield* Film.nest("left", Film.shot(Black, play(shared)), { size })
+            const right = yield* Film.nest("right", Film.shot(Black, play(shared)), { size })
+            yield* Film.shot(
+              Black,
+              Effect.gen(function* () {
+                yield* Footage.play(left)
+                yield* play(right)
+              }),
+            )
+          }),
+      })
+      const prepared = yield* Composition.prepare(film, undefined)
+      const layout = prepared.layout
+      if (layout === undefined) return yield* Effect.die("no layout")
+      samples = 0
+      expect(nestClips(soundtrack(layout, prepared.video.fps).clips).map(({ name }) => name)).toEqual(["left", "right"])
+      expect(samples).toBe(4800)
+    }).pipe(Effect.provide(services)),
+  )
+
   it.effect("gives the film the same samples as the nest mixed whole", () =>
     Effect.gen(function* () {
       // Through its echo and the inner nest, a second at the recording's fade, and half a second at

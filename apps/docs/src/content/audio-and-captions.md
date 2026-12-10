@@ -564,7 +564,7 @@ const Caption = Video.view({
     const { caption } = h.props
     return h.group
       .overlap({ padding: 40, align: { x: "center", y: "end" } })
-      .style({ opacity: Animation.progress(caption.age, 0, 6) })
+      .style({ opacity: Animation.progress(caption.age, { from: 0, to: 6 }) })
       .children(
         h.group
           .overlap({ padding: { x: 20, y: 14 } })

@@ -58,7 +58,7 @@ describe("Moment", () => {
       Moment.add(Moment.zero, Moment.zero)
     expect(typeof misplaced).toBe("function")
     // @ts-expect-error Nor a number of frames.
-    Animation.progress(Moment.zero, 0, 30)
+    Animation.progress(Moment.zero, { from: 0, to: 30 })
     // @ts-expect-error Nor a sleep.
     const sleep = Effect.sleep(Moment.zero)
     expect(Effect.isEffect(sleep)).toBe(true)

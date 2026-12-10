@@ -162,12 +162,12 @@ export const Spot = Video.view({
     const { frame } = now
     const counting = Video.since(now, counted.start)
     const lines =
-      Animation.progress(counting, 2, 8, Easing.easeOut) *
-      (1 - Animation.progress(Video.since(now, know.start), 18, 30, Easing.easeOut))
+      Animation.progress(counting, { from: 2, to: 10, easing: Easing.easeOut }) *
+      (1 - Animation.progress(Video.since(now, know.start), { from: 18, to: 48, easing: Easing.easeOut }))
     const { d: wire, count: triangles } = lines > 0 ? wireAt(mesh, frame, counting) : { d: "", count: 0 }
     const hero = cow({ position: [0, 0, 0], heading: spotHeading, graze: grazeAt(frame), texture: "skin" })
     const world = air(morning, spotCamera(frame), landscape([hero], { spin: spinAt(filmTime(now)) }))
-    const count = Math.round(5856 * Animation.progress(counting, 4, 70, Easing.easeOut))
+    const count = Math.round(5856 * Animation.progress(counting, { from: 4, to: 74, easing: Easing.easeOut }))
     return h.group(
       h.group
         .geometry(full)
@@ -199,7 +199,7 @@ export const Spot = Video.view({
 
 /** Spot's wire at a frame of her shot, `counting` frames since they're counted: her triangles that face the camera, swept in from the top. */
 const wireAt = (mesh: Wire.Wire, frame: number, counting: number): Wire.Drawing => {
-  const sweep = 1080 * Animation.progress(counting, 2, 40, Easing.easeInOut) + 40
+  const sweep = 1080 * Animation.progress(counting, { from: 2, to: 42, easing: Easing.easeInOut }) + 40
   return Wire.draw(
     mesh,
     spotCamera(frame),
@@ -240,8 +240,8 @@ const towardCube = heading([0, 0, 0], cubeAt)
  * frames ago.
  */
 const spotWalk = (frame: number, noticed: number, told: number) => {
-  const turn = Animation.progress(noticed, 7, 24, Easing.easeInOut)
-  const walk = Animation.progress(noticed, 25, 90, Easing.easeInOut)
+  const turn = Animation.progress(noticed, { from: 7, to: 31, easing: Easing.easeInOut })
+  const walk = Animation.progress(noticed, { from: 25, to: 115, easing: Easing.easeInOut })
   const distance = Math.hypot(cubeAt[0], cubeAt[2]) - 1.25
   const direction = [cubeAt[0], cubeAt[2]].map((value) => value / Math.hypot(cubeAt[0], cubeAt[2]))
   const step = Math.sin(frame / 4.5)
@@ -257,8 +257,8 @@ const spotWalk = (frame: number, noticed: number, told: number) => {
       noticed < 0
         ? grazeAt(frame)
         : told < 8
-          ? lerp(grazeAt(frame - noticed), 0, Animation.progress(noticed, 0, 12, Easing.easeOut))
-          : lerp(0, 22, Animation.progress(told, 8, 18, Easing.easeIn)),
+          ? lerp(grazeAt(frame - noticed), 0, Animation.progress(noticed, { from: 0, to: 12, easing: Easing.easeOut }))
+          : lerp(0, 22, Animation.progress(told, { from: 8, to: 26, easing: Easing.easeIn })),
     roll: moving ? 2 * step : 0,
   }
 }
@@ -318,7 +318,7 @@ export const Cubo = Video.view({
       // The cube's view: Spot's face, coming down to it.
       const head: Vec3 = [
         walk.position[0],
-        1.05 - 0.4 * Animation.progress(told, 8, 18, Easing.easeIn),
+        1.05 - 0.4 * Animation.progress(told, { from: 8, to: 26, easing: Easing.easeIn }),
         walk.position[2],
       ]
       const away = [cubeAt[0] - walk.position[0], cubeAt[2] - walk.position[2]]

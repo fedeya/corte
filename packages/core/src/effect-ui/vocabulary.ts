@@ -98,7 +98,7 @@ type ViewHelper<Props, Sl extends string, SR extends ViewReads> = Component.View
  *     const now = h.reads.time
  *     return h.label
  *       .geometry({ align: "center" })
- *       .style({ fontSize: 96, fill: "#FFFFFF", opacity: Animation.progress(now.frame, 0, 20) })
+ *       .style({ fontSize: 96, fill: "#FFFFFF", opacity: Animation.progress(now.frame, { from: 0, to: 20 }) })
  *       .children(h.props.text)
  *   },
  * })

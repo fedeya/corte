@@ -32,8 +32,8 @@ const Tour = Video.view({
   view: (h) => {
     const { frame } = h.reads.time
     const enter = Animation.spring({ frame, fps: video.fps, damping: 12 })
-    const draw = Animation.progress(frame, 20, 60, Easing.easeInOut)
-    const roll = Animation.progress(frame, 0, 120, Easing.easeInOut)
+    const draw = Animation.progress(frame, { from: 20, to: 80, easing: Easing.easeInOut })
+    const roll = Animation.progress(frame, { from: 0, to: 120, easing: Easing.easeInOut })
     const length = 620
     // A column down the frame: the title and its chips, then the features in a grid of three.
     return h.group
