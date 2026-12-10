@@ -76,7 +76,8 @@ export const defaultCharacters = [
   ...Array.from("…–—‘’“”•·→←↑↓✓✗×€™"),
 ]
 
-const measured = new Set(defaultCharacters)
+/** The original sample used for fallback widths and conservative text bounds. */
+export const defaultSample: ReadonlySet<string> = new Set(defaultCharacters)
 
 // Whether `code` is in one of `ranges`, which are in order.
 const within = (ranges: ReadonlyArray<readonly [number, number]>, code: number) => {
@@ -107,7 +108,7 @@ export const missing = (metrics: Metrics, text: string): ReadonlyArray<string> =
       if (/^[\p{Z}\p{Cc}\p{Cf}]$/u.test(character) || selectors.test(character)) return false
       const { covers } = metrics
       if (covers !== undefined) return !within(covers, character.codePointAt(0) ?? 0)
-      return measured.has(character) && metrics.advances[character] === undefined
+      return defaultSample.has(character) && metrics.advances[character] === undefined
     }),
   ),
 ]
@@ -385,7 +386,7 @@ export const parse = (bytes: Uint8Array, family: string, characters?: ReadonlyAr
       // all measured glyphs for single-script non-Latin fonts.
       const sampleWidths: Array<number> = []
       if (characters === undefined) {
-        for (const character of measured) {
+        for (const character of defaultSample) {
           const value = advances[character]
           if (value !== undefined) sampleWidths.push(value)
         }
