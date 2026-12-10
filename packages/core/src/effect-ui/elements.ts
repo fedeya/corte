@@ -94,13 +94,18 @@ const merge = <B extends View.ElementBuilder<unknown, unknown, any, any>>(builde
  * Where a node goes and how big it is, in its group: pinned at a point (`at`) or aligned
  * (`align`), each with an `anchor`; its size in pixels, a percentage of its group's inside, or
  * `"fill"`; its least and most; its `grow` in a row or a column; its `span` in a grid; its `aspect`. A node is pinned at
- * a point or aligned, not both. A box such as `{ x, y, width, height }` isn't one: its corner goes
- * in `at`, so one held in a variable is refused as a literal would be.
+ * a point or aligned, not both. An `at` from `Video.ref` puts the drawing outside its group's
+ * flow, so `grow` and `span` apply to the children the group places. A box such as
+ * `{ x, y, width, height }` goes in `at` and `width`/`height`.
  */
 type GeometryInput = Settable<Omit<typeof Scene.Geometry.Encoded, "at" | "align">> &
   (
     | { readonly at?: (typeof Scene.Geometry.Encoded)["at"]; readonly align?: undefined }
     | { readonly align?: typeof Scene.Align.Encoded | undefined; readonly at?: undefined }
+  ) &
+  (
+    | { readonly grow?: undefined; readonly span?: undefined }
+    | { readonly at?: typeof Scene.Position.Encoded | undefined }
   ) & { readonly x?: AtCorner; readonly y?: AtCorner }
 
 // What the type checker prints for a box given as `{ x, y }`: the message is the type.

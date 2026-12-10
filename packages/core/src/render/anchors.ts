@@ -79,7 +79,7 @@ export const resolve = (
     entries.set(node, entry)
     if (isAttachment(placement)) attachments.push(entry)
     if (placement?._tag === "Box" && placement.id !== undefined) {
-      register(outer, placement.id, entry)
+      if (scope !== "inherit") register(outer, placement.id, entry)
       if (inside !== outer) register(inside, placement.id, entry)
     }
     if (node._tag === "Group") {

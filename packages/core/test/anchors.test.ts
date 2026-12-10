@@ -161,7 +161,7 @@ it.effect("can still attach to a scoped group's own box and inspects each placem
     const target = (x: number) => Scene.Rect({ id: "target", at: { x, y: 0 }, width: 20, height: 20 })
     const attachment = Scene.Group({
       id: "picture",
-      anchorScope: true,
+      anchorScope: "isolated",
       at: center("target"),
       width: 40,
       height: 20,
@@ -169,7 +169,7 @@ it.effect("can still attach to a scoped group's own box and inspects each placem
     })
     const section = (x: number, inside: number) =>
       Scene.Group({
-        anchorScope: true,
+        anchorScope: "isolated",
         at: { x, y: 0 },
         children: [target(inside), attachment, line(center("target"), center("picture"))],
       })
@@ -232,8 +232,9 @@ it.effect("draws a padded outline around the turned box and keeps its resolved g
       },
     })
     const { scene } = yield* VideoUI.prerender(Highlight, {}, viewport)
-    const encoded = Schema.encodeSync(Schema.fromJsonString(Scene.Frame))(scene)
-    const revived = yield* Schema.decodeUnknownEffect(Schema.fromJsonString(Scene.Frame))(encoded)
+    const wire = Schema.fromJsonString(Scene.Frame)
+    const encoded = yield* Schema.encodeEffect(wire)(scene)
+    const revived = yield* Schema.decodeEffect(wire)(encoded)
     const inspected = Svg.layout(revived, loaded.fonts, new Map())
     const rounded = (points: ReadonlyArray<{ x: number; y: number }>) =>
       points.map(({ x, y }) => [Math.round(x), Math.round(y)])

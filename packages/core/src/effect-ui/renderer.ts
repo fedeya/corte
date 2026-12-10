@@ -507,7 +507,7 @@ const compile = Effect.fnUntraced(function* (
     const owner = viewName(rootDrawer.path)
     if (owner.length > 0) DrawnBy.setOwner(decoded.root, owner)
   }
-  const scoped = (root: Scene.Group) => (usesAnchors ? DrawnBy.carry(root, { ...root, anchorScope: true }) : root)
+  const scoped = (root: Scene.Group) => (usesAnchors ? DrawnBy.carry(root, { ...root, anchorScope: "isolated" }) : root)
   if (slots === undefined || placedSlots.size === 0) {
     return usesAnchors ? Decoded.mark(Scene.Frame({ width, height, root: scoped(decoded.root) })) : decoded
   }

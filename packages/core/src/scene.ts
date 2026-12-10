@@ -1213,7 +1213,7 @@ interface NodeOf extends Geometry, Effects {
 
 interface GroupOf<Child> extends NodeOf, ShapeStyle {
   readonly _tag: "Group"
-  readonly anchorScope?: true | "inherit" | undefined
+  readonly anchorScope?: "isolated" | "inherit" | undefined
   readonly layout?: Layout | undefined
   readonly radius?: Radius | undefined
   readonly mask?: ReadonlyArray<Child> | undefined
@@ -1340,8 +1340,8 @@ export const Pixels: typeof PixelsSchema & ((fields: Omit<Pixels, "_tag">) => Pi
 
 const GroupSchema = Schema.TaggedStruct("Group", {
   ...NodeFields,
-  /** Gives its contents their own IDs. With `inherit`, unresolved IDs also look in the enclosing scope. */
-  anchorScope: Schema.optional(Schema.Literals([true, "inherit"])),
+  /** `isolated` keeps its contents' IDs private. `inherit` also lets its drawing look up IDs in the enclosing scope. */
+  anchorScope: Schema.optional(Schema.Literals(["isolated", "inherit"])),
   /** How it places its children: over each other when it has none. */
   layout: Schema.optional(Layout),
   ...ShapeStyle.fields,

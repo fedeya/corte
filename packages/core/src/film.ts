@@ -430,7 +430,9 @@ const InShot = Context.Reference<string | undefined>("corte/Film/InShot", { defa
  *
  * - **Started in a shot's program,** it's part of that shot: on until the shot's cut, over the
  *   shot's own picture, and blended with it through the shot's transitions, as a name over an
- *   interview is. `Film.still` draws the shot with it.
+ *   interview is. `Film.still` draws the shot with it. The overlay's `Video.ref`s can read its own
+ *   drawing's IDs and those of the shot's picture. Give the target an ID known to both views,
+ *   for example one passed to both through props.
  * - **Started outside every shot,** it's over the film: above every shot, and drawn once over a
  *   transition, whole, as a logo all film long is. One started in an `Effect.scoped` around a few
  *   shots is on across them.
@@ -2308,7 +2310,7 @@ const prepare = Effect.fnUntraced(function* <E, R, Sources extends Pixels.Any, C
       const group = Scene.Frame({
         width: viewport.width,
         height: viewport.height,
-        root: whole(viewport, { children, ...(shareAnchors ? { anchorScope: true } : {}) }),
+        root: whole(viewport, { children, ...(shareAnchors ? { anchorScope: "isolated" } : {}) }),
       })
       // Built only from checked frames.
       return Decoded.has(picture) && drawn.every(Decoded.has) ? Decoded.mark(group) : group
