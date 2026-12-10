@@ -6,6 +6,7 @@ import * as Result from "effect/Result"
 import * as Schema from "effect/Schema"
 import * as SchemaIssue from "effect/SchemaIssue"
 import * as SchemaTransformation from "effect/SchemaTransformation"
+import * as CommandData from "./internal/path-command.ts"
 import * as Curves from "./internal/path-curves.ts"
 import * as SvgPath from "./internal/path-data.ts"
 import * as Geometry from "./internal/path-geometry.ts"
@@ -52,7 +53,8 @@ export const Path: Schema.Codec<MeasuredPath, string> = Schema.String.pipe(
             new SchemaIssue.InvalidValue({ expected: "complete SVG path data with finite coordinates" }, svg, options),
           )
         }
-        const geometry = Geometry.read(parsed, svg)
+        const steps = CommandData.read(parsed)
+        const geometry = steps === undefined ? undefined : Geometry.read(steps, svg)
         return geometry === undefined
           ? Effect.fail(
               new SchemaIssue.InvalidValue({ expected: "an SVG path with positive finite length" }, svg, options),
@@ -66,6 +68,83 @@ export const Path: Schema.Codec<MeasuredPath, string> = Schema.String.pipe(
 
 /** A validated path with positive finite length. @category models */
 export type Path = typeof Path.Type
+
+/**
+ * An absolute path command in the path's local coordinates. `M` moves, `L` draws a line, `Q`
+ * draws a quadratic, `C` draws a cubic, `A` draws an elliptical arc, and `Z` closes the contour.
+ * Tuples follow the order used by `Scene.PathCommand`, with local point coordinates. Curve
+ * points are ordered as controls followed by the endpoint. An `A` has nonnegative `radiusX`
+ * and `radiusY`, axis rotation in degrees, a large-arc flag (`1` for the large arc), a sweep
+ * flag (`1` for clockwise), and the endpoint. A zero radius draws a line. Moving an endpoint
+ * reapplies SVG's radii correction if the ellipse needs to grow to reach it.
+ *
+ * @category models
+ */
+export const Command = CommandData.Command
+
+/** A path command with finite local coordinates. @category models */
+export type Command = typeof Command.Type
+
+/** A list of absolute commands that starts with a move. @category models */
+export const Commands = CommandData.Commands
+
+/** Commands for one or more contours, starting with a move. @category models */
+export type Commands = typeof Commands.Type
+
+/**
+ * The path's immutable commands in drawing order. Relative coordinates become absolute,
+ * horizontal and vertical lines become `L`, and shorthand curves expand into independent
+ * control points. When editing a smooth join, move both handles to keep that relationship.
+ * Rebuilding the list preserves geometry and closure within numerical precision. The SVG
+ * spelling can change. A drawing command after `Z` starts at the closed contour's first point.
+ * Draw the rebuilt path in its own box with `h.path.source`, or use the commands directly with
+ * `h.path.commands` to draw in the parent group's coordinates after layout.
+ *
+ * @category geometry
+ */
+export const commands = (path: Path): Commands => MeasuredPath.geometry(path).commands
+
+const decodeCommands = Schema.decodeUnknownResult(
+  Commands.pipe(
+    Schema.decodeTo(
+      Schema.instanceOf(MeasuredPath),
+      SchemaTransformation.transformEffect({
+        decode: (steps, options) => {
+          const geometry = Geometry.read(steps)
+          return geometry === undefined
+            ? Effect.fail(
+                new SchemaIssue.InvalidValue({ expected: "a path with positive finite length" }, steps, options),
+              )
+            : Effect.succeed(new MeasuredPath(geometry))
+        },
+        encode: (path) => Effect.succeed(commands(path)),
+      }),
+    ),
+  ),
+)
+
+/**
+ * Build and measure a path from absolute commands. Accepts arrays produced by editing or
+ * generating commands. Validates the leading move, command arguments, and positive finite
+ * length in a `Result` with `Schema.SchemaError` on failure. Use `h.path.source` to draw the
+ * path in its own layout box.
+ *
+ * ```ts
+ * import { Result, Schema } from "effect"
+ * import { Path } from "corte-video"
+ *
+ * const original = Schema.decodeSync(Path.Path)("M10 80 C40 20 120 20 150 80")
+ * const steps = Path.commands(original).map((command): Path.Command =>
+ *   command[0] === "C" ? ["C", command[1], { ...command[2], y: 45 }, command[3]] : command,
+ * )
+ * const edited = Result.getOrThrow(Path.fromCommands(steps))
+ * const halfway = Path.sample(edited, 0.5)
+ * ```
+ *
+ * @category constructors
+ */
+export const fromCommands = (steps: ReadonlyArray<Command>): Result.Result<Path, Schema.SchemaError> =>
+  decodeCommands(steps)
 
 class FilledRegion {
   readonly #svg: string

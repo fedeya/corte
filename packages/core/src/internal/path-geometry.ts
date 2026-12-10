@@ -1,8 +1,6 @@
 import * as Cause from "effect/Cause"
+import * as Commands from "./path-command.ts"
 import * as Curves from "./path-curves.ts"
-import type * as SvgPath from "./path-data.ts"
-
-type ParsedPath = NonNullable<ReturnType<typeof SvgPath.read>>
 
 interface Contour {
   readonly start: Curves.Point
@@ -26,30 +24,29 @@ interface MeasuredContour {
 
 export interface Geometry {
   readonly svg: string
+  readonly commands: Commands.Commands
   readonly length: number
   readonly contours: ReadonlyArray<MeasuredContour>
   readonly curves: ReadonlyArray<MeasuredCurve>
   readonly last: MeasuredCurve
 }
 
-const readContours = (parsed: ParsedPath): ReadonlyArray<Contour> | undefined => {
+const readContours = (commands: Commands.Commands): ReadonlyArray<Contour> => {
   const contours: Array<Contour> = []
   let at = { x: 0, y: 0 }
   let start = at
   let curves: Array<Curves.Curve> = []
   let open = false
-  for (const segment of parsed.abs().unshort().segments) {
-    if (segment.some((entry) => typeof entry === "number" && !Number.isFinite(entry))) return undefined
+  for (const segment of commands) {
     let curve: Curves.Curve | undefined
     switch (segment[0]) {
       case "M":
         if (open) contours.push({ start, curves, closed: false })
-        start = at = { x: segment[1], y: segment[2] }
+        start = at = segment[1]
         curves = []
         open = true
         continue
       case "Z":
-      case "z":
         curves.push(Curves.line(at, start))
         contours.push({ start, curves, closed: true })
         at = start
@@ -57,40 +54,23 @@ const readContours = (parsed: ParsedPath): ReadonlyArray<Contour> | undefined =>
         open = false
         continue
       case "L":
-        curve = Curves.line(at, { x: segment[1], y: segment[2] })
-        break
-      case "H":
-        curve = Curves.line(at, { x: segment[1], y: at.y })
-        break
-      case "V":
-        curve = Curves.line(at, { x: at.x, y: segment[1] })
+        curve = Curves.line(at, segment[1])
         break
       case "Q":
-        curve = Curves.quadratic(at, { x: segment[1], y: segment[2] }, { x: segment[3], y: segment[4] })
+        curve = Curves.quadratic(at, segment[1], segment[2])
         break
       case "C":
-        curve = Curves.cubic(
-          at,
-          { x: segment[1], y: segment[2] },
-          { x: segment[3], y: segment[4] },
-          { x: segment[5], y: segment[6] },
-        )
+        curve = Curves.cubic(at, segment[1], segment[2], segment[3])
         break
       case "A":
-        curve = Curves.ellipticalArc(
-          at,
-          { x: segment[6], y: segment[7] },
-          {
-            radiusX: segment[1],
-            radiusY: segment[2],
-            rotation: segment[3],
-            large: segment[4] === 1,
-            clockwise: segment[5] === 1,
-          },
-        )
+        curve = Curves.ellipticalArc(at, segment[6], {
+          radiusX: segment[1],
+          radiusY: segment[2],
+          rotation: segment[3],
+          large: segment[4] === 1,
+          clockwise: segment[5] === 1,
+        })
         break
-      default:
-        return undefined
     }
     if (curve === undefined) continue
     curves.push(curve)
@@ -101,16 +81,19 @@ const readContours = (parsed: ParsedPath): ReadonlyArray<Contour> | undefined =>
   return contours
 }
 
-const write = (contours: ReadonlyArray<Contour>): string =>
-  contours
-    .map(({ start, curves, closed }) => {
-      // The final line of a closed contour is represented by Z, so its join also stays closed.
-      const commands = (closed ? curves.slice(0, -1) : curves).map(Curves.svgCommand)
-      return [`M ${Curves.coordinates(start)}`, ...commands, ...(closed ? ["Z"] : [])].join(" ")
-    })
-    .join(" ")
+const contourCommands = ({ curves, closed }: Contour): Array<Commands.Command> => {
+  // Represent the last line of a closed contour by Z so its join stays closed.
+  const commands = (closed ? curves.slice(0, -1) : curves).map(Curves.command)
+  if (closed) commands.push(["Z"])
+  return commands
+}
 
-const measure = (contours: ReadonlyArray<Contour>, svg?: string): Geometry | undefined => {
+const measure = (
+  contours: ReadonlyArray<Contour>,
+  source?: { readonly svg?: string; readonly commands: Commands.Commands },
+): Geometry | undefined => {
+  const first = contours[0]
+  if (first === undefined) return undefined
   let distance = 0
   let last: MeasuredCurve | undefined
   const moving: Array<MeasuredCurve> = []
@@ -133,13 +116,25 @@ const measure = (contours: ReadonlyArray<Contour>, svg?: string): Geometry | und
     measured.push({ contour, curves, from, to: distance })
   }
   if (last === undefined) return undefined
-  return { svg: svg ?? write(contours), length: distance, contours: measured, curves: moving, last }
+  const commands = Commands.freeze(
+    source?.commands ?? [
+      ["M", first.start],
+      ...contourCommands(first),
+      ...contours.slice(1).flatMap((contour): Commands.Commands => [["M", contour.start], ...contourCommands(contour)]),
+    ],
+  )
+  return {
+    svg: source?.svg ?? Commands.write(commands),
+    commands,
+    length: distance,
+    contours: measured,
+    curves: moving,
+    last,
+  }
 }
 
-export const read = (parsed: ParsedPath, svg: string): Geometry | undefined => {
-  const contours = readContours(parsed)
-  return contours === undefined ? undefined : measure(contours, svg)
-}
+export const read = (commands: Commands.Commands, svg?: string): Geometry | undefined =>
+  measure(readContours(commands), { commands, ...(svg === undefined ? {} : { svg }) })
 
 export const at = (path: Geometry, distance: number) => {
   const { curve, from, length, to } = path.curves.find((curve) => curve.to >= distance) ?? path.last

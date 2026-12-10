@@ -1,3 +1,5 @@
+import type { Command } from "./path-command.ts"
+
 export interface Point {
   readonly x: number
   readonly y: number
@@ -295,16 +297,21 @@ export const slice = (curve: Curve, from: number, to: number): Curve | undefined
   }
 }
 
-export const coordinates = ({ x, y }: Point): string => `${x} ${y}`
-
-export const svgCommand = (curve: Curve): string => {
-  const end = coordinates(curve.end)
+export const command = (curve: Curve): Command => {
   switch (curve.kind) {
     case "line":
-      return `L ${end}`
+      return ["L", curve.end]
     case "cubic":
-      return `C ${coordinates(curve.control1)} ${coordinates(curve.control2)} ${end}`
+      return ["C", curve.control1, curve.control2, curve.end]
     case "arc":
-      return `A ${curve.radiusX} ${curve.radiusY} ${curve.rotation} ${Math.abs(curve.sweep) > Math.PI ? 1 : 0} ${curve.sweep > 0 ? 1 : 0} ${end}`
+      return [
+        "A",
+        curve.radiusX,
+        curve.radiusY,
+        curve.rotation,
+        Math.abs(curve.sweep) > Math.PI ? 1 : 0,
+        curve.sweep > 0 ? 1 : 0,
+        curve.end,
+      ]
   }
 }
