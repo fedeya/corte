@@ -204,6 +204,181 @@ it.effect("lays cells out in a grid's columns, as many as fit when it names thei
   }).pipe(Effect.provide(services)),
 )
 
+it.effect("draws a grid with spans and separate horizontal and vertical gaps from a video view", () =>
+  Effect.gen(function* () {
+    const Board = Video.view({
+      name: "Board",
+      view: (h) =>
+        h.group
+          .grid({ columns: 3, gap: { x: 15, y: 20 } })
+          .children(
+            h.rect.geometry({ span: { columns: 2, rows: 2 } }).style({ fill: "#FF0000" }),
+            h.rect.style({ fill: "#00FF00" }),
+            h.rect.style({ fill: "#0000FF" }),
+            h.rect.geometry({ span: { columns: 2 } }).style({ fill: "#FFFF00" }),
+            h.rect.style({ fill: "#FFFFFF" }),
+          ),
+    })
+    const { scene } = yield* VideoUI.prerender(Board, {}, { width: 330, height: 280 })
+    const { loaded, look } = yield* skia()
+    const laid = Layout.lay(scene, loaded.fonts, new Map())
+    expect(laid.errors).toEqual([])
+    expect(laid.findings).toEqual([])
+    expect(scene.root.children.map((cell) => laid.boxes.get(cell))).toEqual([
+      { x: 0, y: 0, width: 215, height: 180 },
+      { x: 230, y: 0, width: 100, height: 80 },
+      { x: 230, y: 100, width: 100, height: 80 },
+      { x: 0, y: 200, width: 215, height: 80 },
+      { x: 230, y: 200, width: 100, height: 80 },
+    ])
+    const { at } = yield* look(scene)
+    expect(at(50, 90)).toEqual([255, 0, 0])
+    expect(at(240, 110)).toEqual([0, 0, 255])
+    expect(at(240, 90)).toEqual([0, 0, 0])
+  }).pipe(Effect.provide(services)),
+)
+
+it.effect("keeps reading order after a span moves to the next row and sizes auto tracks from spans", () =>
+  Effect.gen(function* () {
+    const first = rect({ width: 20, height: 30 })
+    const wide = rect({ span: { columns: 2, rows: 2 }, width: 160, height: 100 })
+    const side = rect({ height: 30 })
+    const below = rect({ height: 20 })
+    const last = rect({ height: 20 })
+    const group = Scene.Group({
+      layout: { direction: "grid", columns: [60, "auto", "auto", "fill"], gap: { x: 10, y: 14 } },
+      width: 330,
+      children: [first, wide, side, below, last],
+    })
+    const { box } = yield* laidOut(group)
+    expect(box(group)).toMatchObject({ height: 100 })
+    expect(box(wide)).toEqual({ x: 70, y: 0, width: 160, height: 100 })
+    expect(box(below)).toEqual({ x: 0, y: 62, width: 60, height: 20 })
+    expect(box(last)).toEqual({ x: 240, y: 62, width: 90, height: 20 })
+
+    const a = rect({ width: 30, height: 10 })
+    const b = rect({ span: { columns: 3 }, height: 10 })
+    const c = rect({ height: 10 })
+    const sparse = yield* laidOut(
+      Scene.Group({ layout: { direction: "grid", columns: 3 }, width: 90, children: [a, b, c] }),
+    )
+    expect([a, b, c].map((node) => sparse.box(node))).toEqual([
+      { x: 0, y: 0, width: 30, height: 10 },
+      { x: 0, y: 10, width: 90, height: 10 },
+      { x: 0, y: 20, width: 30, height: 10 },
+    ])
+  }).pipe(Effect.provide(services)),
+)
+
+it.effect("uses only the horizontal gap to fit columns and wrap lines, and names misplaced spans", () =>
+  Effect.gen(function* () {
+    const cards = Array.from({ length: 3 }, () => rect({ width: 40, height: 10 }))
+    const row = yield* laidOut(
+      Scene.Group({ layout: { direction: "row", gap: { x: 10, y: 30 }, wrap: true }, width: 90, children: cards }),
+    )
+    expect(cards.map((card) => row.box(card))).toMatchObject([
+      { x: 0, y: 0 },
+      { x: 50, y: 0 },
+      { x: 0, y: 40 },
+    ])
+
+    const hero = rect({ key: "hero", span: { columns: 2 }, height: 10 })
+    const grid = (width: number) =>
+      Scene.Group({
+        layout: { direction: "grid", columns: { min: 40 }, gap: { x: 10, y: 30 } },
+        width,
+        children: [hero],
+      })
+    const fitting = yield* laidOut(grid(90))
+    expect(fitting.problems).toEqual([])
+    expect(fitting.box(hero)?.width).toBe(90)
+    const narrow = yield* laidOut(grid(89))
+    expect(narrow.laid.errors).toMatchObject([
+      {
+        at: expect.stringContaining('rect[0] "hero"'),
+        problem: "GridSpanTooWide",
+        detail: expect.stringContaining("grid has 1"),
+      },
+    ])
+    const outside = yield* laidOut(hero)
+    expect(outside.laid.findings).toMatchObject([
+      {
+        at: expect.stringContaining('rect[0] "hero"'),
+        kind: "ignored",
+        detail: expect.stringContaining("immediate group"),
+      },
+    ])
+    expect(Schema.is(Scene.Geometry)({ span: { rows: 0 } })).toBe(false)
+    expect(Schema.is(Scene.Geometry)({ span: { columns: 1.5 } })).toBe(false)
+  }).pipe(Effect.provide(services)),
+)
+
+it.effect("keeps each gap axis through layout revisions and lets it be unset", () =>
+  Effect.gen(function* () {
+    const Board = Video.view({
+      name: "Board",
+      props: Schema.Struct({ revision: Schema.Literals(["vertical", "column", "unset", "number"]) }),
+      view: (h, { revision }) => {
+        const row = h.group.row({ wrap: true, gap: { x: 16, y: 24 } })
+        const layout =
+          revision === "vertical"
+            ? row.row({ gap: { y: 32 } })
+            : revision === "column"
+              ? row.column()
+              : revision === "unset"
+                ? row.row({ gap: { x: undefined } })
+                : row.row({ gap: 12 }).row({ gap: { x: 8 } })
+        return layout
+          .geometry({ width: 90, align: "start" })
+          .children(...["one", "two", "three"].map((key) => h.rect.key(key).geometry({ width: 36, height: 10 })))
+      },
+    })
+    const { loaded } = yield* skia()
+    const boxes = Effect.fnUntraced(function* (revision: typeof Board.props.Type.revision) {
+      const { scene } = yield* VideoUI.prerender(Board, { revision }, { width: 90, height: 100 })
+      const laid = Layout.lay(scene, loaded.fonts, new Map())
+      expect(laid.errors).toEqual([])
+      return scene.root.children.map((child) => laid.boxes.get(child))
+    })
+    expect(yield* boxes("vertical")).toMatchObject([
+      { x: 0, y: 0 },
+      { x: 52, y: 0 },
+      { x: 0, y: 42 },
+    ])
+    expect(yield* boxes("column")).toMatchObject([
+      { x: 0, y: 0 },
+      { x: 0, y: 34 },
+      { x: 0, y: 68 },
+    ])
+    expect(yield* boxes("unset")).toMatchObject([
+      { x: 0, y: 0 },
+      { x: 36, y: 0 },
+      { x: 0, y: 34 },
+    ])
+    expect(yield* boxes("number")).toMatchObject([
+      { x: 0, y: 0 },
+      { x: 44, y: 0 },
+      { x: 0, y: 22 },
+    ])
+  }).pipe(Effect.provide(services)),
+)
+
+it.effect("keeps the track size when a cell crosses no gaps", () =>
+  Effect.gen(function* () {
+    const cell = rect()
+    const { box, problems } = yield* laidOut(
+      Scene.Group({
+        width: 100,
+        height: 100,
+        layout: { direction: "grid", columns: 1, gap: { x: 1e20, y: 1e20 } },
+        children: [cell],
+      }),
+    )
+    expect(problems).toEqual([])
+    expect(box(cell)).toEqual({ x: 0, y: 0, width: 100, height: 100 })
+  }).pipe(Effect.provide(services)),
+)
+
 it.effect("sizes a group by how far what's pinned in it reaches, and places a pinned root", () =>
   Effect.gen(function* () {
     const pinned = Scene.Group({ children: [rect({ at: { x: 50, y: 5 }, width: 10, height: 10 })] })

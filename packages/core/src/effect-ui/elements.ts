@@ -93,7 +93,7 @@ const merge = <B extends View.ElementBuilder<unknown, unknown, any, any>>(builde
 /**
  * Where a node goes and how big it is, in its group: pinned at a point (`at`) or aligned
  * (`align`), each with an `anchor`; its size in pixels, a percentage of its group's inside, or
- * `"fill"`; its least and most; its `grow` in a row or a column; its `aspect`. A node is pinned at
+ * `"fill"`; its least and most; its `grow` in a row or a column; its `span` in a grid; its `aspect`. A node is pinned at
  * a point or aligned, not both. A box such as `{ x, y, width, height }` isn't one: its corner goes
  * in `at`, so one held in a variable is refused as a literal would be.
  */
@@ -198,6 +198,14 @@ interface Layouts {
 /** Each layout's Schema, which says what a switch to it keeps. */
 const layouts = { overlap: Scene.Overlap, row: Scene.Row, column: Scene.Column, grid: Scene.Grid }
 
+const isGap = Schema.is(Schema.toEncoded(Scene.Gap))
+
+/** An axis given again replaces its spacing; a number sets both axes. */
+const gapOver = (previous: unknown, next: unknown) => {
+  if (!isGap(previous) || !isGap(next) || typeof next === "number") return next
+  return { ...(typeof previous === "number" ? { x: previous, y: previous } : previous), ...next }
+}
+
 /**
  * The builder laid out as `direction` says, over what earlier calls set: the same layout merges,
  * another switches and keeps what it takes too, so a row flipped to a column keeps its `gap`, and
@@ -222,11 +230,14 @@ const laidOut = <B extends View.ElementBuilder<unknown, unknown, any, any>>(
     return field !== undefined && Schema.is(Schema.toEncoded(field))(value)
   }
   const isGiven = (key: string) => given.some(([name]) => name === key)
+  const previousGap = before.find(([key]) => key === "gap")?.[1]
   // What the new layout takes too, unless given again, then what's given, but for what it unsets.
   const layout = Object.fromEntries([
     ["direction", direction],
     ...before.filter(([key, value]) => value !== undefined && takes(key, value) && !isGiven(key)),
-    ...given.filter(([, value]) => value !== undefined),
+    ...given.flatMap<readonly [string, unknown]>(([key, value]) =>
+      value === undefined ? [] : [[key, key === "gap" ? gapOver(previousGap, value) : value]],
+    ),
   ])
   return merge(builder, { layout })
 }
@@ -259,7 +270,7 @@ export class Group<Msg, R = never> extends Holder<Msg, R> {
     return laidOut(this, "overlap", options)
   }
 
-  /** Its children side by side, `gap` apart, placed along by `justify` and across by `align`. */
+  /** Its children side by side. With `wrap`, `gap: { x, y }` sets space between children and lines. */
   row(options: LayoutInput<Layouts["row"]> = {}): this {
     return laidOut(this, "row", options)
   }
@@ -269,7 +280,7 @@ export class Group<Msg, R = never> extends Holder<Msg, R> {
     return laidOut(this, "column", options)
   }
 
-  /** Its children in cells, left to right and then down, in `columns`. */
+  /** Its children in cells, left to right and then down, honoring each child's geometry `span`. */
   grid(options: LayoutInput<Layouts["grid"]>): this {
     return laidOut(this, "grid", options)
   }

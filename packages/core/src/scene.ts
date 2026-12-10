@@ -324,6 +324,8 @@ export type Anchor = typeof Anchor.Type
 export const Extent = Schema.Union([Length, SizeShare, Schema.Literal("fill")])
 export type Extent = typeof Extent.Type
 
+const TrackCount = Schema.Int.check(Schema.isGreaterThanOrEqualTo(1))
+
 /**
  * Where a node goes in its group, and how big it is. A node is placed by its group, aligned by
  * `align`, or pinned: at a point of its group's inside (`at`), or by its `anchor` to the `align`
@@ -350,6 +352,8 @@ export const Geometry = Schema.Struct({
   maxHeight: Schema.optional(Length),
   /** Its share of what a row or a column leaves along it: 2 takes twice what 1 does, 0 nothing. */
   grow: Schema.optional(Length),
+  /** How many columns and rows it takes in its immediate grid. Each defaults to one. */
+  span: Schema.optional(Schema.Struct({ columns: Schema.optional(TrackCount), rows: Schema.optional(TrackCount) })),
   /** Width over height: the axis it isn't given follows the one it is. */
   aspect: Schema.optional(Positive),
 })
@@ -374,18 +378,28 @@ export const Padding = Schema.Union([
 ])
 export type Padding = typeof Padding.Type
 
+/**
+ * Space between items or wrapped lines, in pixels: the same on both axes, or `{ x, y }`.
+ * An unset axis gets zero. A column uses `y`.
+ *
+ * @category layout
+ */
+export const Gap = Schema.Union([Length, Schema.Struct({ x: Schema.optional(Length), y: Schema.optional(Length) })])
+export type Gap = typeof Gap.Type
+
 /** How a row or a column spreads its children along it. */
 const Justify = Schema.Literals(["start", "center", "end", "between", "around", "evenly"])
 
 /**
  * Children side by side, `gap` apart, placed along by `justify` and across by `align`, which a
  * row also takes as `"baseline"`. With `wrap`, a child that doesn't fit starts a new line.
+ * `gap: { x, y }` sets the space between children and between lines independently.
  *
  * @category layout
  */
 export const Row = Schema.Struct({
   direction: Schema.Literal("row"),
-  gap: Schema.optional(Length),
+  gap: Schema.optional(Gap),
   /** Where it places its children across; where the row itself goes is its geometry's `align`. */
   align: Schema.optional(Schema.Literals(["start", "center", "end", "baseline"])),
   justify: Schema.optional(Justify),
@@ -401,7 +415,7 @@ export type Row = typeof Row.Type
  */
 export const Column = Schema.Struct({
   direction: Schema.Literal("column"),
-  gap: Schema.optional(Length),
+  gap: Schema.optional(Gap),
   /** Where it places its children across; where the column itself goes is its geometry's `align`. */
   align: Schema.optional(Point),
   justify: Schema.optional(Justify),
@@ -433,22 +447,24 @@ export type Overlap = typeof Overlap.Type
  * @category layout
  */
 export const Columns = Schema.Union([
-  Schema.Int.check(Schema.isGreaterThanOrEqualTo(1)),
+  TrackCount,
   Schema.Struct({ min: Positive }),
   Schema.NonEmptyArray(Schema.Union([Length, Schema.Literals(["auto", "fill"])])),
 ])
 export type Columns = typeof Columns.Type
 
 /**
- * Children in cells, left to right and then down. A cell's content fills its cell along each axis
- * `align` doesn't give, but for what keeps an aspect of its own.
+ * Children in cells, left to right and then down. A child's `span` can take several columns or
+ * rows, including the gaps inside it. Later children continue from there in reading order.
+ * A child's content fills its area along each axis `align` doesn't give, but for what keeps an
+ * aspect of its own.
  *
  * @category layout
  */
 export const Grid = Schema.Struct({
   direction: Schema.Literal("grid"),
   columns: Columns,
-  gap: Schema.optional(Length),
+  gap: Schema.optional(Gap),
   /** Where it places each child in its cell; where the grid itself goes is its geometry's `align`. */
   align: Schema.optional(Align),
   padding: Schema.optional(Padding),
