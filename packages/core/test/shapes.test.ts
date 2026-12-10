@@ -24,10 +24,10 @@ const Shapes = Video.view({
           opacity: 0.5,
           stroke: { color: "#0000FF", width: 8, opacity: 0.75 },
         }),
-      h.path.d(nested).style({ fill: "#FF0000", fillRule: "evenodd" }),
+      h.path.source(nested).style({ fill: "#FF0000", fillRule: "evenodd" }),
       h.group.geometry({ at: { x: 50, y: 0 } }).children(h.path.d(nested).style({ fill: "#FF0000" })),
       h.path
-        .d("M60 80H155")
+        .source("M60 80H155")
         .style({
           stroke: {
             color: "#FFFFFF",
@@ -91,7 +91,14 @@ it.effect("asks for what each element can't draw without, in any order", () =>
     // A path needs its outline, and the others what they show.
     expectTypeOf(h.path).not.toExtend<Video.Content>()
     expectTypeOf(h.path.style({ fill: "#FFFFFF" }).geometry(box)).not.toExtend<Video.Content>()
-    expectTypeOf(h.path.style({ fill: "#FFFFFF" }).geometry(box).d("M 0 0 L 10 10")).toExtend<Video.Content>()
+    const fitted = h.path.style({ fill: "#FFFFFF" }).geometry(box).id("outline")
+    const fromSource = fitted.source(nested)
+    const fromD = fitted.d(nested)
+    expectTypeOf(fromSource).toExtend<Video.Content>()
+    expectTypeOf(fromD).toEqualTypeOf(fromSource)
+    expect(fromSource.elementProps).toEqual(fromD.elementProps)
+    expect(fitted.source("M 0 0 L 10 10").d(nested).elementProps).toEqual(fromSource.elementProps)
+    expect(fitted.d("M 0 0 L 10 10").source(nested).elementProps).toEqual(fromSource.elementProps)
     expectTypeOf(h.image.geometry(box)).not.toExtend<Video.Content>()
     expectTypeOf(h.image.geometry(box).source(picture)).toExtend<Video.Content>()
     expectTypeOf(h.video.source(clip).geometry(box)).not.toExtend<Video.Content>()

@@ -15,13 +15,13 @@ A frame is a tree of a few primitives. You build it with the elements on `h`, an
 | `h.mask` | Inside a group: shows the group's other children only where the mask draws |
 | `h.rect` | A rectangle, with rounded corners if it has a `radius` |
 | `h.ellipse` | An ellipse, or a circle when both radii are equal |
-| `h.path` | A shape from SVG path data |
+| `h.path` | A path from SVG path data or drawing commands |
 | `h.label` | Text, with `h.span` for parts in their own style |
 | `h.image` | A PNG, JPEG, WebP, GIF or SVG |
 | `h.video` | A frame of a video file |
 | `h.pixels` | Pixels drawn by code, a shader or a 3D world (see [Pixels and 3D](/docs/pixels-and-3d)) |
 
-Every node has a **geometry**, where it goes in its group and how big it is, and a **style**, how it looks. A path needs its `d`, and an image or a video its source; a rect or an ellipse without a size is as big as nothing, unless its group stretches it. Every method returns the element, so you can call them in any order, and a helper can return a shape for its caller to place and style.
+Every node has a **geometry**, where it goes in its group and how big it is, and a **style**, how it looks. Give a path in its own box, an image, or a video its content with `.source(...)`. A rect or an ellipse without a size is as big as nothing, unless its group stretches it. A helper can return a shape for its caller to place and style.
 
 ```ts
 import { Scene, Video } from "corte-video"
@@ -43,7 +43,7 @@ export const Card = Video.view({
             ],
           }),
         }),
-        h.path.d("M 40 300 C 200 200 440 400 600 300").style({ stroke: { color: "#FFFAED", width: 4, cap: "round" } }),
+        h.path.source("M 40 300 C 200 200 440 400 600 300").style({ stroke: { color: "#FFFAED", width: 4, cap: "round" } }),
       ),
 })
 ```
@@ -95,7 +95,7 @@ export const Signature = Video.view({
     const length = 660 // the curve is about 656 pixels long: a dash a little longer hides all of it
     const drawn = Animation.progress(h.reads.time.frame, { from: 0, to: 45, easing: Easing.easeInOut })
     return h.path
-      .d("M 100 300 C 250 100 400 500 700 300")
+      .source("M 100 300 C 250 100 400 500 700 300")
       .style({
         stroke: { color: "#DCFF47", width: 8, cap: "round", dash: [length, length], dashOffset: length * (1 - drawn) },
       })
@@ -172,7 +172,9 @@ export const Diagram = Video.view({
 
 By axis, use `start`, `center`, `end` or a percentage of the target's box. An `offset` in `ref.point` or `padding` in `ref.box` is measured in the target's pixels. Corte takes the point before turning and scaling it with its node and groups. `geometry({ at, anchor })` puts the drawing's own anchor there before applying its own `translate` or `transform`.
 
-Start a path with `h.path.moveTo(point)`. Each point is an absolute `{ x, y }` or comes from `Video.ref`. Use `.cubicTo({ control1, control2, to })` for a cubic bend, another `.moveTo(point)` to start a new contour and `.closePath()` to return to its start. The points resolve in the group's coordinates after layout. These paths and attached drawings take no space in layout. Use `h.path.d(svg)` for a path with its own layout box, where `.geometry()`, `.id()` and `.viewBox()` describe that box. Both path forms take `.key()` and `.style()` before or after their data.
+Start a path with `h.path.moveTo(point)`. Each point is an absolute `{ x, y }` or comes from `Video.ref`. Use `.cubicTo({ control1, control2, to })` for a cubic bend, another `.moveTo(point)` to start a new contour and `.closePath()` to return to its start. The points resolve in the group's coordinates after layout. These paths and attached drawings take no space in layout.
+
+Use `h.path.source(svgPathData)` for a path with its own layout box. Pass the value of the SVG `d` attribute, such as `"M 0 0 L 100 50"`. Existing calls to `.d()` use the same setter, and the last call to either method sets the outline. Use `.geometry()` and `.id()` before or after giving the path its source, and `.viewBox()` after it. Both path forms take `.key()` and `.style()` before or after their data.
 
 Use `Scene.PathCommand` to create steps from data. Pass `waypoints.map(Scene.PathCommand.LineTo)` to `.append()` to continue from the current point. For a complete `Scene.PathCommands` list, begin with `Scene.PathCommand.MoveTo(start)` and pass it to `h.path.commands(...)`. `Schema.Array(Scene.PathCommand)` can decode imported fragments before you append them.
 
@@ -199,7 +201,7 @@ export const PlantedFoot = Video.view({
       jointAngle: { min: 5, max: 135 },
     })
     return h.group(
-      h.path.d(`M ${hip.x} ${hip.y} L ${pose.joint.x} ${pose.joint.y} L ${pose.end.x} ${pose.end.y}`).style({
+      h.path.source(`M ${hip.x} ${hip.y} L ${pose.joint.x} ${pose.joint.y} L ${pose.end.x} ${pose.end.y}`).style({
         stroke: { color: "#BA654A", width: 16, cap: "round", join: "round" },
       }),
       h.rect
@@ -245,7 +247,7 @@ export const ReachingPuppet = Video.view({
       targets: { arm: { x: 160 + 35 * t, y: 80 } },
     })
     return h.group(
-      h.path.d(posed.paths.sleeve).style({ fill: "#BA654A" }),
+      h.path.source(posed.paths.sleeve).style({ fill: "#BA654A" }),
       h.ellipse
         .geometry({ at: posed.joints.wrist.at, anchor: "center", width: 20, height: 16 })
         .style({ fill: "#193342" }),

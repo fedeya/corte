@@ -101,7 +101,7 @@ const Evidence = (h: Video.H, x: number, ground: number, tall: number, squash: n
                 .geometry({ at: { x: box.x, y: floorAt }, width: box.width, height: box.y + box.height - floorAt })
                 .style({ fill: color.mid }),
               h.path
-                .d(`M ${box.x} ${floorAt} L ${box.x + box.width} ${floorAt}`)
+                .source(`M ${box.x} ${floorAt} L ${box.x + box.width} ${floorAt}`)
                 .style({ stroke: { color: color.ink, width: 16 } }),
               Beret(h, box.x + box.width * 0.62, floorAt, 0, box.width * 0.36),
             ),

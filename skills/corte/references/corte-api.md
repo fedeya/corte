@@ -223,7 +223,7 @@ export default Film.composition({
 | `h.layer` | A group drawn to its own pixels first, then through `filters` in order: `.style({ resolution, sampling: "pixelated", filters: [Scene.Filter.Dither(...), Scene.Filter.Grain(...), Scene.Filter.Posterize(...), Scene.Filter.GradientMap(...), Scene.Filter.Displace(...), Scene.Filter.Holes(...), Own.with(params)] })`; `Look` chains them into a look, `filters: Look.chalk()` |
 | `h.mask(...)` | Inside a group: shows the group's other children only where it draws |
 | `h.rect`, `h.ellipse` | `.geometry({ width, height })`; a rect's style takes `radius` |
-| `h.path.d("M 0 0 L 100 0")` | SVG path data, in its own box from (0, 0) |
+| `h.path.source("M 0 0 L 100 0")` | SVG path data, in its own box from (0, 0) |
 | `h.path.moveTo(from).lineTo(to)` | A path in the parent group's coordinates after layout. Its points can come from `Video.ref` |
 | `h.label.children("text", h.span.style({...}).children("styled"))` | Text in lines, or along a curve with `geometry({ path: { d, offset } })` |
 | `h.image.source(Logo)` | An `Assets.image` declared in `assets.images`; `style({ fit, sampling })` |
@@ -304,7 +304,7 @@ What animates takes a count of frames: the frames since a mark the timeline retu
 
 To plant a foot or guide a hand, use `Kinematics.reach({ root, lengths: [65, 65], target, bend: "left", jointAngle: { min: 5, max: 135 } })`. Give root and target in the same drawing space. Draw through the returned `joint` and `end`, or rotate pieces about their starting points with `rotations`. Place attachments at `end` and check `reached` for contact. The two links retain their lengths at every pose.
 
-For a reusable character, prepare `Rig2D.make({ joints, chains, paths })` once. Give each joint an absolute `rest` point and every child a named `parent`. Each chain names three consecutive joints and a `bend` side. Each SVG path names its `chain` and a `blendWidth` in pixels around the middle joint. In the view, call `Rig2D.pose(rig, { root: { at }, targets: { arm: target } })`. Draw `posed.paths.sleeve` with `h.path.d`, place a glove at `posed.joints.wrist.at`, and read `posed.reached.arm` for contact.
+For a reusable character, prepare `Rig2D.make({ joints, chains, paths })` once. Give each joint an absolute `rest` point and every child a named `parent`. Each chain names three consecutive joints and a `bend` side. Each SVG path names its `chain` and a `blendWidth` in pixels around the middle joint. In the view, call `Rig2D.pose(rig, { root: { at }, targets: { arm: target } })`. Draw `posed.paths.sleeve` with `h.path.source`, place a glove at `posed.joints.wrist.at`, and read `posed.reached.arm` for contact.
 
 ```ts
 import { Animation, Easing, Moment, Video } from "corte-video"

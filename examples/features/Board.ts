@@ -163,7 +163,9 @@ const Chess = Video.view({
       ...(top === undefined || frame < jumpFrom
         ? []
         : [
-            h.path.d(`M ${top.x} ${top.y} L ${top.x + 60} ${top.y - 70}`).style({ stroke: { color: ink, width: 3 } }),
+            h.path
+              .source(`M ${top.x} ${top.y} L ${top.x + 60} ${top.y - 70}`)
+              .style({ stroke: { color: ink, width: 3 } }),
             h.group
               .geometry({ at: { x: top.x + 66 - 12, y: top.y - 74 }, anchor: { y: "baseline" } })
               .overlap({ padding: { x: 12, y: 8 } })

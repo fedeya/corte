@@ -125,7 +125,7 @@ type EffectsInput = Input<typeof Scene.Effects>
 
 /**
  * A tag that can't draw yet: it still needs what `Missing` names, each given with the method of that
- * name, such as a path's `d`, or with a method `Joint` says gives several at once, such as a
+ * name, or with a method `Joint` says gives the same input or several at once, such as a
  * video's `clip`, its `source` and its `time`. Until then it takes those, a key, a geometry and a
  * style, in any order, and isn't content, so a view that leaves one out doesn't compile. With all of them,
  * it's the builder, without the methods of what a joint method gave, `Closed`: a video drawn from
@@ -152,7 +152,7 @@ type Needs<
       : never
   }
 
-/** Methods of a builder that each give several of what it needs, by name, and what each gives. */
+/** Other methods that supply a builder's required inputs, and which inputs each gives. */
 type Joints<B> = { readonly [M in keyof B]?: keyof B }
 
 type Argument<Method> = Method extends (value: infer Value) => unknown ? Value : never
@@ -168,7 +168,9 @@ type Given<
  * A builder with all it needs, less what a joint method gave: its methods return the builder as it's
  * called on, so they stay closed after `geometry` or `style`.
  */
-type Done<B, Closed extends keyof B> = [Closed] extends [never] ? B : B & Pick<GivenByClip, Closed & keyof GivenByClip>
+type Done<B, Closed extends keyof B> = [Closed & keyof GivenByClip] extends [never]
+  ? B
+  : B & Pick<GivenByClip, Closed & keyof GivenByClip>
 
 /** What `h.video.clip` gives, which can't be given again after it. */
 interface GivenByClip {
@@ -423,8 +425,13 @@ class Path<Msg, R = never> extends Leaf<Msg, R, PathStyle> {
   declare readonly "~With"?: Path<Msg, R | this["~Add"]>
 
   /** Its outline, as SVG path data, in its own box's coordinates. */
-  d(d: string): this {
-    return merge(this, { d })
+  source(path: string): this {
+    return merge(this, { d: path })
+  }
+
+  /** Alias for `source`. */
+  d(path: string): this {
+    return this.source(path)
   }
 
   /** The part of its coordinates its box shows, stretched to the box: `undefined` unsets it. */
@@ -492,6 +499,9 @@ class LinkedPath<Msg, R = never> extends View.ElementBuilder<Msg, R> {
   }
 }
 
+/** Either setter supplies the path data required before this builder can draw. */
+type PathWithoutSource<Msg> = Needs<Path<Msg>, "d", { readonly source: "d" }>
+
 /** The common options before choosing a fitted SVG path or a path drawn after layout. */
 class PathStart<Msg> extends View.ElementBuilder<Msg> implements PathChoices<Msg> {
   override key(key: string): this {
@@ -500,8 +510,11 @@ class PathStart<Msg> extends View.ElementBuilder<Msg> implements PathChoices<Msg
   style(style: PathStyle): this {
     return merge(this, style)
   }
-  d(d: string): Path<Msg> {
-    return this.fitted().d(d)
+  source(path: string): Path<Msg> {
+    return this.fitted().source(path)
+  }
+  d(path: string): Path<Msg> {
+    return this.source(path)
   }
   moveTo(to: PathPoint): LinkedPath<Msg> {
     return this.commands([Scene.PathCommand.MoveTo(to)])
@@ -509,10 +522,10 @@ class PathStart<Msg> extends View.ElementBuilder<Msg> implements PathChoices<Msg
   commands(commands: Scene.PathCommands): LinkedPath<Msg> {
     return View.withFields(new LinkedPath<Msg>(commands, this.elementProps), { elementKey: this.elementKey })
   }
-  id(id: string): Needs<Path<Msg>, "d"> {
+  id(id: string): PathWithoutSource<Msg> {
     return this.fitted().id(id)
   }
-  geometry(geometry: GeometryInput): Needs<Path<Msg>, "d"> {
+  geometry(geometry: GeometryInput): PathWithoutSource<Msg> {
     return this.fitted().geometry(geometry)
   }
   private fitted(): Path<Msg> {
@@ -524,15 +537,17 @@ interface PathChoices<Msg> {
   key(key: string): PathChoices<Msg>
   style(style: PathStyle): PathChoices<Msg>
   /** Draws SVG path data laid out in a box. */
-  d(d: string): Path<Msg>
+  source(path: string): Path<Msg>
+  /** Alias for `source`. */
+  d(path: string): Path<Msg>
   /** Starts a path in the parent group's coordinates after layout, taking no space in its layout. */
   moveTo(to: PathPoint): LinkedPath<Msg>
   /** Draws a complete `Scene.PathCommands` list, starting with a move, after layout. */
   commands(commands: Scene.PathCommands): LinkedPath<Msg>
   /** Identifies the box of a fitted SVG path. */
-  id(id: string): Needs<Path<Msg>, "d">
+  id(id: string): PathWithoutSource<Msg>
   /** Places a fitted SVG path in a box. */
-  geometry(geometry: GeometryInput): Needs<Path<Msg>, "d">
+  geometry(geometry: GeometryInput): PathWithoutSource<Msg>
 }
 
 /** Text, as its children: strings, and `h.span`s for stretches in a style of their own. */

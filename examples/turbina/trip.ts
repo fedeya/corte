@@ -419,7 +419,9 @@ const Sunburst = (h: Video.H, time: number, colors: readonly [string, string]) =
             const a = (index * 2 * Math.PI * 2) / rays
             const b = a + (Math.PI * 2) / rays
             return h.path
-              .d(`M 0 0 L ${Math.cos(a) * 1800} ${Math.sin(a) * 1800} L ${Math.cos(b) * 1800} ${Math.sin(b) * 1800} Z`)
+              .source(
+                `M 0 0 L ${Math.cos(a) * 1800} ${Math.sin(a) * 1800} L ${Math.cos(b) * 1800} ${Math.sin(b) * 1800} Z`,
+              )
               .style({ fill: colors[1] })
           }),
         ),

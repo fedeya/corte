@@ -110,7 +110,7 @@ export const Curtains = (h: Video.H, f: Format, drop: number, bob: number) => {
       drape(off, false),
       drape(width - off, true),
       h.path
-        .d(`M 0 -10 L ${width} -10 L ${width} 96 ${scallops} Z`)
+        .source(`M 0 -10 L ${width} -10 L ${width} 96 ${scallops} Z`)
         .style({ fill: color.dark, stroke: { color: color.ink, width: 5 } }),
     )
 }
@@ -122,10 +122,10 @@ export const Boards = (h: Video.H, f: Format, reveal: number) => {
     h.rect
       .geometry({ at: { x: 0, y: floor }, width: width * reveal, height: height - floor })
       .style({ fill: color.mid }),
-    h.path.d(`M 0 ${floor} L ${width * reveal} ${floor}`).style({ stroke: { color: color.ink, width: 4 } }),
+    h.path.source(`M 0 ${floor} L ${width * reveal} ${floor}`).style({ stroke: { color: color.ink, width: 4 } }),
     ...seams(f).map((below) =>
       h.path
-        .d(`M 0 ${floor + below} L ${width * reveal} ${floor + below}`)
+        .source(`M 0 ${floor + below} L ${width * reveal} ${floor + below}`)
         .style({ stroke: { color: color.dark, width: 2, opacity: 0.5 } }),
     ),
   )
@@ -139,7 +139,7 @@ export const Spotlight = (h: Video.H, f: Format, x: number, on: number, spread =
     .children(
       h.rect.geometry({ width: "fill", height: "fill" }).style({ fill: color.ink, opacity: 0.3 * on }),
       h.path
-        .d(`M ${x - 60} -20 L ${x + 60} -20 L ${x + spread} ${floor + 30} L ${x - spread} ${floor + 30} Z`)
+        .source(`M ${x - 60} -20 L ${x + 60} -20 L ${x + spread} ${floor + 30} L ${x - spread} ${floor + 30} Z`)
         .style({ fill: color.paper, opacity: 0.32 * on }),
       h.ellipse
         .geometry({ at: { x: x, y: floor + 22 }, anchor: "center", width: 2 * spread, height: 68 })

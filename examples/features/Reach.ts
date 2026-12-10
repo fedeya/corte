@@ -32,8 +32,8 @@ const Boot = Video.view({
     h.group
       .geometry({ at: h.props.at, anchor: "start" })
       .children(
-        h.path.d("M -22 -16 H 17 L 26 2 Q 37 6 57 7 Q 71 8 73 20 H -25 Z").style({ fill: navy }),
-        h.path.d("M -25 20 H 73 V 26 H -25 Z").style({ fill: "#BA654A" }),
+        h.path.source("M -22 -16 H 17 L 26 2 Q 37 6 57 7 Q 71 8 73 20 H -25 Z").style({ fill: navy }),
+        h.path.source("M -25 20 H 73 V 26 H -25 Z").style({ fill: "#BA654A" }),
       ),
 })
 
@@ -80,7 +80,7 @@ const PlantedFoot = Video.view({
       .style({ fill: "#F3E4C4" })
       .children(
         h.rect.geometry({ at: { x: 0, y: floor.y }, width: "fill", height: 110 }).style({ fill: "#D9C6A0" }),
-        h.path.d("M 80 370 H 640").style({ stroke: { color: navy, width: 2 } }),
+        h.path.source("M 80 370 H 640").style({ stroke: { color: navy, width: 2 } }),
         Leg(h, { props: {} }),
       ),
 })
@@ -94,7 +94,7 @@ const Sleeve = Video.view({
     const cuff = { x: wrist.x - 15 * Math.cos(angle), y: wrist.y - 15 * Math.sin(angle) }
     return h.group(
       h.path
-        .d(`M ${shoulder.x} ${shoulder.y} L ${elbow.x} ${elbow.y} L ${cuff.x} ${cuff.y}`)
+        .source(`M ${shoulder.x} ${shoulder.y} L ${elbow.x} ${elbow.y} L ${cuff.x} ${cuff.y}`)
         .style({ stroke: { color: "#9E658A", width: 37, cap: "round", join: "round" } }),
       joint(h, shoulder, 64, "#BB7799"),
     )
@@ -109,12 +109,12 @@ const Glove = Video.view({
       .geometry({ at: h.props.at, anchor: "start" })
       .children(
         h.path
-          .d(
+          .source(
             "M -15 -15 H 18 Q 34 -23 58 -17 Q 72 -15 75 -2 L 78 23 Q 79 34 70 34 Q 62 34 60 24 L 56 7 Q 52 14 43 9 Q 39 16 30 12 Q 26 18 17 19 Q 4 20 1 14 L -15 13 Z",
           )
           .style({ fill: ivory }),
         h.path
-          .d("M 11 14 Q 19 8 28 10 M 43 9 L 40 3 M 56 7 L 53 0")
+          .source("M 11 14 Q 19 8 28 10 M 43 9 L 40 3 M 56 7 L 53 0")
           .style({ stroke: { color: "#BB926F", width: 2, cap: "round" } }),
         h.rect.geometry({ at: { x: -22, y: -19 }, width: 20, height: 36 }).style({ fill: bone, radius: 4 }),
       ),

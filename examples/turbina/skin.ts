@@ -60,7 +60,7 @@ const DrawEyes = (h: Video.H, eyes: Eyes, frame: number) => {
               .geometry({ at: { x: x, y: y }, anchor: "center", width: 2 * (eye.rx + 3), height: 2 * (eye.ry + 3) })
               .style({ fill: "#FFEEE6" }),
             h.path
-              .d(`M ${x - eye.rx} ${y + 4} Q ${x} ${y + 12} ${x + eye.rx} ${y + 4}`)
+              .source(`M ${x - eye.rx} ${y + 4} Q ${x} ${y + 12} ${x + eye.rx} ${y + 4}`)
               .style({ stroke: { color: "#1A1A1A", width: 3, cap: "round" } }),
           )
         case "spiral":
@@ -71,7 +71,7 @@ const DrawEyes = (h: Video.H, eyes: Eyes, frame: number) => {
               .style({ transform: { origin: { x: 0, y: 0 }, scaleY: eye.ry / eye.rx } })
               .children(
                 h.path
-                  .d(spiral(0, 0, eye.rx + 3, frame * 0.5 * (index === 0 ? 1 : -1)))
+                  .source(spiral(0, 0, eye.rx + 3, frame * 0.5 * (index === 0 ? 1 : -1)))
                   .style({ stroke: { color: "#000000", width: 2.6 } }),
               ),
           )

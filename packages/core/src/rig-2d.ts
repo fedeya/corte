@@ -357,7 +357,7 @@ export const make = <
 
 /**
  * Poses a rig for one frame. Each call starts from the same rest drawing, so a frame can
- * be drawn independently or in parallel. Use `pose.paths` with `h.path.d` and `pose.joints`
+ * be drawn independently or in parallel. Use `pose.paths` with `h.path.source` and `pose.joints`
  * for pieces such as a glove, a hand-held prop, or a label. Throws `IllegalArgumentError`
  * for invalid frame directions.
  *

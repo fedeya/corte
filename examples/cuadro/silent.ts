@@ -30,7 +30,7 @@ const Clapper = (h: Video.H, frame: number) => {
   const knock = frame >= 9 ? 10 * Math.exp(-(frame - 9) / 3) * Math.sin(frame * 2.4) : 0
   const stripes = (y: number) =>
     Array.from({ length: 7 }, (_, index) =>
-      h.path.d(`M ${index * 140 - 20} ${y} l 70 0 l 60 70 l -70 0 Z`).style({ fill: "#F2F2F2" }),
+      h.path.source(`M ${index * 140 - 20} ${y} l 70 0 l 60 70 l -70 0 Z`).style({ fill: "#F2F2F2" }),
     )
   const line = (label: string, value: string) =>
     h.label
@@ -253,7 +253,7 @@ const Scissors = (h: Video.H, open: number) => {
       .style({ transform: { origin: { x: 0, y: 0 }, rotation: sign * open } })
       .children(
         h.path
-          .d("M -6 -9 L 120 -3 Q 128 0 120 3 L -6 9 Z")
+          .source("M -6 -9 L 120 -3 Q 128 0 120 3 L -6 9 Z")
           .style({ fill: "#E9E4DA", stroke: { color: ink, width: 3, join: "round" } }),
         h.ellipse
           .geometry({ at: { x: -62, y: 0 }, anchor: "center", width: 60, height: 40 })
@@ -261,7 +261,7 @@ const Scissors = (h: Video.H, open: number) => {
         h.ellipse
           .geometry({ at: { x: -62, y: 0 }, anchor: "center", width: 60, height: 40 })
           .style({ stroke: { color: "#C2332B", width: 9 } }),
-        h.path.d("M -36 -4 L -6 -4 L -6 4 L -36 4 Z").style({ fill: "#C2332B", stroke: { color: ink, width: 2 } }),
+        h.path.source("M -36 -4 L -6 -4 L -6 4 L -36 4 Z").style({ fill: "#C2332B", stroke: { color: ink, width: 2 } }),
       )
   return h.group(
     blade(-1),
@@ -283,7 +283,7 @@ const Marker = (h: Video.H, center: { x: number; y: number }, radius: { x: numbe
   const d = `M ${points.join(" L ")}`
   const total = 2 * Math.PI * Math.sqrt((radius.x ** 2 + radius.y ** 2) / 2) * 1.15
   return h.path
-    .d(d)
+    .source(d)
     .style({
       stroke: {
         color: "#FF2D2D",
@@ -395,10 +395,10 @@ export const Jam: Part = (h, { frame }, ctx) => {
                       .style({ transform: { origin: { x: 0, y: 0 }, rotation: -6, scale: label } })
                       .children(
                         h.path
-                          .d("M -40 60 Q -90 110 -150 150")
+                          .source("M -40 60 Q -90 110 -150 150")
                           .style({ stroke: { color: "#FF2D2D", width: 9, cap: "round" } }),
                         h.path
-                          .d("M -150 150 l 18 -40 M -150 150 l 42 -8")
+                          .source("M -150 150 l 18 -40 M -150 150 l 42 -8")
                           .style({ stroke: { color: "#FF2D2D", width: 9, cap: "round" } }),
                         h.group
                           .geometry({ at: { x: -22, y: 40 }, anchor: { y: "baseline" } })
@@ -415,7 +415,7 @@ export const Jam: Part = (h, { frame }, ctx) => {
       ? []
       : [
           h.path
-            .d(`M 0 ${height} L ${width} 0`)
+            .source(`M 0 ${height} L ${width} 0`)
             .style({ stroke: { color: "#FFFFFF", width: 6, dash: [26, 18], dashOffset: -frame * 2, opacity: cut } }),
           h.group
             .geometry({ at: { x: lerp(-80, width + 80, travel), y: lerp(height + 45, -45, travel) } })
@@ -454,10 +454,10 @@ const flight = (share: number) => ({
 const Rocket = (h: Video.H) =>
   h.group(
     h.path
-      .d("M -150 -30 L -40 -30 Q 30 -30 60 0 Q 30 30 -40 30 L -150 30 Z")
+      .source("M -150 -30 L -40 -30 Q 30 -30 60 0 Q 30 30 -40 30 L -150 30 Z")
       .style({ fill: "#C9A15B", stroke: { color: ink, width: 5, join: "round" } }),
     h.path
-      .d("M -150 -30 L -190 -62 L -170 -30 Z M -150 30 L -190 62 L -170 30 Z")
+      .source("M -150 -30 L -190 -62 L -170 -30 Z M -150 30 L -190 62 L -170 30 Z")
       .style({ fill: "#B8452F", stroke: { color: ink, width: 4, join: "round" } }),
     h.rect.geometry({ at: { x: -120, y: -30 }, width: 14, height: 60 }).style({ fill: "#B8452F" }),
     h.ellipse
@@ -599,7 +599,7 @@ export const Moon: Part = (h, { frame }, ctx) => {
                 : []),
             ),
           h.path
-            .d(`M ${trail.map(({ x, y }) => `${x} ${y}`).join(" L ")}`)
+            .source(`M ${trail.map(({ x, y }) => `${x} ${y}`).join(" L ")}`)
             .style({
               stroke: {
                 color: "#F6E7C1",

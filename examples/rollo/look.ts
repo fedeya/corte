@@ -157,7 +157,7 @@ export const Dust = (h: Video.H, f: Format, frame: number) => {
     random(9) > 0.8
       ? [
           h.path
-            .d(`M ${random(10) * width} ${random(11) * height * 0.6} q 24 50 -8 110 t 14 90`)
+            .source(`M ${random(10) * width} ${random(11) * height * 0.6} q 24 50 -8 110 t 14 90`)
             .style({ stroke: { color: color.ink, width: 1.6, cap: "round" }, opacity: 0.7 }),
         ]
       : []

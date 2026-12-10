@@ -195,7 +195,7 @@ const Caballo = Video.view({
             const length = Math.hypot(to.x - from.x, to.y - from.y)
             return [
               h.path
-                .d(`M ${from.x} ${from.y} L ${to.x} ${to.y}`)
+                .source(`M ${from.x} ${from.y} L ${to.x} ${to.y}`)
                 .style({ stroke: { color: ink, width: 6, dash: [length, length], dashOffset: length * (1 - drawn) } }),
               h.group
                 .style({ opacity: drawn })
@@ -214,7 +214,7 @@ const Caballo = Video.view({
         : [
             h.group.style({ opacity: shown }).children(
               h.path
-                .d(`M ${spot.x} ${spot.y} L ${spot.x + 44} ${spot.y - 52}`)
+                .source(`M ${spot.x} ${spot.y} L ${spot.x + 44} ${spot.y - 52}`)
                 .style({ stroke: { color: ink, width: 4 } }),
               h.group
                 .geometry({ at: { x: spot.x + 50 - 14, y: spot.y - 58 }, anchor: { y: "baseline" } })
