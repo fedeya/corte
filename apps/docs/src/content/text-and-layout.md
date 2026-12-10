@@ -82,7 +82,7 @@ export const Headline = Video.view({
 
 ## Moving letters and words
 
-A span takes `translate`, `transform` and `blur` as a node does, and they move what it draws from where layout put it. The label is laid out and shaped once, as a whole: its lines, its size and the text around a moving span stay where they are, and the kerning between spans stays. Split a title into a span per word or per letter, with `Animation.graphemes` so accents and emoji stay whole, to move each on its own. A span turns and scales about the middle of its own box on its line; `origin` picks another point. A span that moves, turns or blurs never wraps: it goes to the next line whole.
+A span takes `translate`, `transform` and `blur` as a node does, and they move what it draws from where layout put it. The label is laid out and shaped once, as a whole: its lines, its size and the text around a moving span stay where they are, and the kerning between spans stays. Split a title into a span per word or per letter to move each on its own. Split it with `Intl.Segmenter`, which keeps an accented letter or an emoji whole where `[...text]` cuts it in two, and with `{ granularity: "word" }` gives words. A span turns and scales about the middle of its own box on its line; `origin` picks another point. A span that moves, turns or blurs never wraps: it goes to the next line whole.
 
 ```ts
 import { Animation, Easing, Video } from "corte-video"
@@ -92,11 +92,12 @@ export const Title = Video.view({
   reads: { time: Video.Time },
   view: (h) => {
     const { frame } = h.reads.time
+    const letters = Array.from(new Intl.Segmenter().segment("Hello, world"), (part) => part.segment)
     return h.label
       .geometry({ align: "center" })
       .style({ fontSize: 140, fill: "#FFFAED" })
       .children(
-        ...Animation.graphemes("Hello, world").map((letter, i) => {
+        ...letters.map((letter, i) => {
           const p = Animation.progress(frame, { from: i * 2, to: 18 + i * 2, easing: Easing.easeOut })
           return h.span
             .style({ opacity: p, translate: { x: 0, y: (1 - p) * 60 }, transform: { rotation: (1 - p) * 30 } })

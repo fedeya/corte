@@ -22,7 +22,9 @@ const paper = "#14121A"
 const lime = "#DCFF47"
 const muted = "#8C8798"
 
-/** `text` in words, with the spaces between them kept as words of their own. */
+/** `text` in letters as they read: an accented letter or an emoji stays whole. */
+const letters = (text: string) => Array.from(new Intl.Segmenter().segment(text), (part) => part.segment)
+/** `text` in words, punctuation kept with them, and the spaces between them as words of their own. */
 const words = (text: string) => text.split(/(\s+)/).filter((part) => part !== "")
 const blank = (part: string) => part.trim() === ""
 
@@ -73,13 +75,13 @@ const Drop = Video.view({
   reads: { time: Video.Time },
   view: (h) => {
     const { frame, fps } = h.reads.time
-    const letters = Animation.graphemes("AVATAR TYPE")
+    const title = letters("AVATAR TYPE")
     return h.group.style({ fill: paper }).children(
       h.label
         .geometry({ align: "center" })
         .style({ fontSize: 220, fill: lime, font: Bungee })
         .children(
-          ...letters.map((letter, i) => {
+          ...title.map((letter, i) => {
             const fall = Animation.spring({ frame: frame - i * 3, fps, damping: 11, stiffness: 140, from: 0, to: 1 })
             const wave = Math.sin((frame - 70) / 7 - i * 0.6) * Animation.progress(frame, { from: 60, to: 80 })
             return h.span
@@ -137,14 +139,14 @@ const Typing = Video.view({
   reads: { time: Video.Time },
   view: (h) => {
     const { frame } = h.reads.time
-    const letters = Animation.graphemes("¡Pingüino, ñandú y café!")
+    const line = letters("¡Pingüino, ñandú y café!")
     const typed = Math.floor((frame - 10) / 2)
     return h.group.style({ fill: paper }).children(
       h.label
         .geometry({ align: "center" })
         .style({ fontSize: 110, fill: ink, font: Inter, textAlign: "center" })
         .children(
-          ...letters.map((letter, i) => {
+          ...line.map((letter, i) => {
             const age = frame - 10 - i * 2
             const pop = Animation.progress(age, { from: 0, to: 6, easing: Easing.backOut })
             return h.span
@@ -170,20 +172,20 @@ const Assemble = Video.view({
   reads: { time: Video.Time },
   view: (h) => {
     const { frame } = h.reads.time
-    const letters = Animation.graphemes("corte")
+    const name = letters("corte")
     return h.group.style({ fill: paper }).children(
       h.label
         .geometry({ align: "center" })
         .style({ fontSize: 300, fill: ink, font: Crimson })
         .children(
-          ...letters.map((letter, i) => {
+          ...name.map((letter, i) => {
             const p = Animation.progress(frame, { from: 10 + i * 4, to: 46 + i * 4, easing: Easing.easeInOut })
             const away = 1 - p
             const x = (Animation.random(7, i, 0) - 0.5) * 1500
             const y = (Animation.random(7, i, 1) - 0.5) * 800
             return h.span
               .style({
-                fill: i === letters.length - 1 ? lime : ink,
+                fill: i === name.length - 1 ? lime : ink,
                 translate: { x: x * away, y: y * away },
                 transform: { rotation: (Animation.random(7, i, 2) - 0.5) * 540 * away, scale: 1 + 1.5 * away },
                 blur: 10 * away,
