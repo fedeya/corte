@@ -425,8 +425,8 @@ type PathPoint = Scene.PathCommands[0][1]
 class Path<Msg, R = never> extends Leaf<Msg, R, PathStyle> {
   declare readonly "~With"?: Path<Msg, R | this["~Add"]>
 
-  /** Its outline, as a measured path or SVG path data, in its own box's coordinates. */
-  source(path: VectorPath.Path | string): this {
+  /** Its outline, as a measured path, filled region, or SVG path data, in its own box's coordinates. */
+  source(path: VectorPath.Path | VectorPath.Region | string): this {
     return merge(this, { d: typeof path === "string" ? path : VectorPath.toSvg(path) })
   }
 
@@ -511,7 +511,7 @@ class PathStart<Msg> extends View.ElementBuilder<Msg> implements PathChoices<Msg
   style(style: PathStyle): this {
     return merge(this, style)
   }
-  source(path: VectorPath.Path | string): Path<Msg> {
+  source(path: VectorPath.Path | VectorPath.Region | string): Path<Msg> {
     return this.fitted().source(path)
   }
   d(path: string): Path<Msg> {
@@ -538,10 +538,10 @@ interface PathChoices<Msg> {
   key(key: string): PathChoices<Msg>
   style(style: PathStyle): PathChoices<Msg>
   /**
-   * Draws a measured path or SVG path data, laid out in a box. Strings are checked when the view
-   * builds its scene. To validate and measure one when preparing a shot, decode `Path.Path` first.
+   * Draws a measured path, filled region, or SVG path data, laid out in a box. Strings are checked
+   * when the view builds its scene. To validate and measure one at setup, decode `Path.Path` first.
    */
-  source(path: VectorPath.Path | string): Path<Msg>
+  source(path: VectorPath.Path | VectorPath.Region | string): Path<Msg>
   /** Alias for supplying SVG path data to `source`. */
   d(path: string): Path<Msg>
   /** Starts a path in the parent group's coordinates after layout, taking no space in its layout. */

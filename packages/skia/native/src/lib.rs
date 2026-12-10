@@ -4,6 +4,7 @@ mod filter;
 mod gpu;
 pub mod layer_filters;
 mod lettering;
+pub mod path_geometry;
 mod render;
 pub mod runtime_shader;
 pub mod scene;

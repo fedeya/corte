@@ -213,6 +213,22 @@ const lengthBreaks = (curve: Curve): ReadonlyArray<number> => {
     .sort((a, b) => a - b)
 }
 
+export const extrema = (curve: Curve): ReadonlyArray<Point> => {
+  if (curve.kind !== "arc") return [curve.start, ...lengthBreaks(curve).map((t) => position(curve, t)), curve.end]
+  // Each rotated axis is A cos(angle) + B sin(angle). Its extremes occur a half-turn apart.
+  const x = Math.atan2(-curve.sine * curve.radiusY, curve.cosine * curve.radiusX)
+  const y = Math.atan2(curve.cosine * curve.radiusY, curve.sine * curve.radiusX)
+  const turn = 2 * Math.PI
+  const direction = Math.sign(curve.sweep)
+  const points = [curve.start, curve.end]
+  for (const angle of [x, x + Math.PI, y, y + Math.PI]) {
+    const delta = ((((angle - curve.startAngle) * direction) % turn) + turn) % turn
+    const t = delta / Math.abs(curve.sweep)
+    if (t > 0 && t < 1) points.push(position(curve, t))
+  }
+  return points
+}
+
 const arcLength = (curve: Curve, to: number, breaks: ReadonlyArray<number>): number => {
   if (curve.kind === "line") return magnitude(subtract(curve.end, curve.start)) * to
   const speed =

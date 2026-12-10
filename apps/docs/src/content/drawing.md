@@ -228,6 +228,62 @@ const Reveal = (h: Video.H, progress: number) => {
 
 A `Film.overlay` started inside a shot looks for IDs in its own drawing first, then in the shot's picture. Pass the target's ID to both views through props when they are built separately. In a transition, each shot's overlays keep following its own picture. Other overlays, nests and textures resolve their contents independently. Draw the dependent element while its targets exist. `corte inspect --json` shows a named drawing's four resolved `geometry.corners` and its enclosing `geometry.bounds`. Resolved `path.d` comes with a `path.transform` to map it to frame or texture pixels. Missing targets, duplicate IDs and cycles produce layout errors naming the referring drawing and frame.
 
+## Place points and deform an outline
+
+Use `Path.bounds(path)` to position artwork around the actual curve and `Path.resample(path, { maxSpacing })` to place lights or marks at regular distances on each contour. The spacing is in the drawing's own units. Open contours include both ends. Closed contours include the seam once, and lengthening a curve can change the number of points.
+
+```ts
+import { Result, Schema } from "effect"
+import { Path, Video } from "corte-video"
+
+const cable = Schema.decodeSync(Path.Path)("M20 60 Q110 140 220 60")
+
+const Lights = (h: Video.H, phase: number) => {
+  const curve = Result.getOrThrow(Path.warp(cable, ({ x, y }) => ({ x, y: y + 10 * Math.sin(x / 36 - phase) })))
+  const { x, y, width } = Path.bounds(curve)
+  const lights = Path.resample(curve, { maxSpacing: 14 }).flatMap(({ points }) => points)
+  return h.group.geometry({ width: 240, height: 160 }).children(
+    h.path.source(curve).style({ stroke: { color: "#64748B", width: 2 } }),
+    h.label.geometry({ at: { x: x + width, y: y - 24 }, anchor: "end" }).style({ fontSize: 16, fill: "#BCCCDC" })
+      .children(`${lights.length} lights`),
+    lights.map((at) => h.ellipse.geometry({ at, anchor: "center", width: 6, height: 6 }).style({ fill: "#FFD48F" })),
+  )
+}
+```
+
+`Path.warp` joins the mapped points with straight segments. Decrease `maxSegmentLength` for a denser approximation. Bounds describe the outline before stroke or layout. A horizontal or vertical path can have a zero dimension, so pad that box before giving it to `.viewBox(...)`.
+
+## Cut and offset filled shapes
+
+Use `Path.Region` for the area filled by an outline. Decode SVG path data with `Schema.decodeEffect(Path.Region)`, or apply `Path.region(path, { fillRule: "evenodd" })` to an existing path if nested contours should make holes by parity. The default is `nonzero`. Open contours close for filling.
+
+```ts
+import { Effect, Result, Schema } from "effect"
+import { Assets, Path, Video } from "corte-video"
+
+const photo = Assets.image("Valley", new URL("./valley.jpg", import.meta.url))
+const decode = Schema.decodeEffect(Path.Region)
+const prepare = Effect.gen(function* () {
+  const left = yield* decode("M20 20 H150 V120 H20 Z")
+  const right = yield* decode("M120 40 H240 V140 H120 Z")
+  return yield* Effect.fromResult(Path.union(left, right))
+})
+
+const Wipe = (h: Video.H, windows: Path.Region, progress: number) => {
+  const front = Schema.decodeSync(Path.Region)(`M0 0 H${250 * progress} V160 H0 Z`)
+  const opening = Result.getOrThrow(Path.intersect(windows, front))
+  const box = { width: 260, height: 160 }
+  return h.group.geometry(box).children(
+    h.mask(h.path.source(opening).geometry(box).style({ fill: "#FFFFFF" })),
+    h.image.source(photo).geometry(box).style({ fit: "cover" }),
+  )
+}
+```
+
+The mask stays mounted even when `Path.intersect` returns an empty region. That frame hides the image. An `h.mask` with zero drawings leaves its group visible. Use a common origin and fixed box for the mask and picture.
+
+`Path.subtract(plate, opening)` cuts a hole in a filled plate. `Path.offset(shape, { distance: 8, join: "round" })` grows a border in local units. Negative distances shrink the original shape and can erase it. These operations return `Result` so a view can use them synchronously, and `Effect.fromResult` carries their errors into shot preparation. `Path.boundary(region)` gives an `Option` of a path you can measure or trim again. Use `Path.toSvg(region)` for `clip: { d }`.
+
 ## Articulated parts
 
 Use `Kinematics.reach` to aim two fixed-length links at a point. A leg can keep its foot on a floor as the hip moves, and a sleeve can follow a hand as it reaches for a key. Give the root and target in the same drawing space. `bend` chooses the joint's side looking from root toward target. Optional `jointAngle` limits how far it can fold, with `0` straight and `180` folded back, in degrees.
