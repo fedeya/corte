@@ -9,6 +9,25 @@ import type { PlacedNest, Timing } from "./timeline.ts"
 /** The nests a walk reads, by name: each one's own timing. */
 export type NestTimings = ReadonlyMap<string, { readonly timing: Timing }>
 
+/** Whether the same cut can be reached again on its own placement path. */
+export const hasCycle = (timing: Timing, nests: NestTimings): boolean => {
+  const active = new Set<Timing>()
+  const finished = new Set<Timing>()
+  const walk = (cut: Timing): boolean => {
+    if (active.has(cut)) return true
+    if (finished.has(cut)) return false
+    active.add(cut)
+    for (const placed of cut.nests) {
+      const inner = nests.get(placed.nest)
+      if (inner !== undefined && walk(inner.timing)) return true
+    }
+    active.delete(cut)
+    finished.add(cut)
+    return false
+  }
+  return walk(timing)
+}
+
 /**
  * The moment of the cut a nest is placed in at which the nest's own `moment` plays: through the
  * placement's in point and rate, whether or not the placement plays that far.

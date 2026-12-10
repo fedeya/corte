@@ -201,7 +201,8 @@ export type Played = Pick<Film.Layout, "timing" | "sounds" | "takes" | "nests">
  * through its fades, filters, gain and pan, each stem out as its role. Only what its placements play
  * of it is mixed, and what rings into that, so a long nest played briefly costs what it plays.
  */
-export const soundtrack = (played: Played, fps: Moment.FrameRate): Mixing => soundtrackAt(played, fps, [played.timing])
+export const soundtrack = (played: Played, fps: Moment.FrameRate): Mixing =>
+  soundtrackAt(played, fps, Nests.hasCycle(played.timing, played.nests) ? [played.timing] : undefined)
 
 /** What of a nest's mix is asked for: `spans` of its samples, of the `total` it runs to. */
 interface Asked {
@@ -218,12 +219,13 @@ interface Planned {
 /**
  * A cut's clips and strips, as `soundtrack` gives them; for a nest, only those `asked` needs, each
  * made only where it's needed, unless it's needed whole: a part of one at the mix's rate, from the
- * sample it starts on. Each nest it places is asked for what its placements play here.
+ * sample it starts on. Each nest it places is asked for what its placements play here. `around`
+ * tracks the path when a layout contains a cycle, so those mixes are never cached across paths.
  */
 const soundtrackAt = (
   { timing, sounds, takes, nests }: Played,
   fps: Moment.FrameRate,
-  around: ReadonlyArray<Timing>,
+  around: ReadonlyArray<Timing> | undefined,
   asked?: Asked,
 ): Mixing => {
   const passes = new Map<string, Source>()
@@ -261,7 +263,7 @@ const soundtrackAt = (
   // Each placement of a nest, read from a stem the length of the nest's mix, before it's made.
   const placements = timing.nests.flatMap((placed, index) => {
     const nest = nests.get(placed.nest)
-    if (nest === undefined || around.includes(nest.timing) || unheard(placed)) return []
+    if (nest === undefined || around?.includes(nest.timing) || unheard(placed)) return []
     const { nest: name, ...clip } = placed
     const asSound = (role: Role): Placed => ({ ...clip, sound: name, role, loop: false })
     const { video, total } = nestVideo(nest.timing, fps)
@@ -417,7 +419,6 @@ const mixedNests = new WeakMap<
   Timing,
   Pick<Played, "sounds" | "takes" | "nests"> & {
     readonly fps: Moment.FrameRate
-    readonly around: ReadonlyArray<Timing>
     readonly spans: ReadonlyArray<Soundtrack.Span>
     readonly stems: ReadonlyArray<readonly [Role, ReadonlyArray<Soundtrack.Piece>]>
   }
@@ -432,23 +433,20 @@ const mixedNests = new WeakMap<
 const stemsOf = (
   played: Played,
   video: Spec,
-  around: ReadonlyArray<Timing>,
+  around: ReadonlyArray<Timing> | undefined,
   read: ReadonlyArray<Soundtrack.Span>,
 ): ReadonlyArray<readonly [Role, ReadonlyArray<Soundtrack.Piece>]> => {
   const { totalSamples } = Soundtrack.extent(video)
   const spans = Soundtrack.within(Soundtrack.joined(read), 0, totalSamples)
   // Nothing of it played: nothing of it, its takes and its nests, is read.
   if (spans.length === 0) return []
-  const known = mixedNests.get(played.timing)
+  const known = around === undefined ? mixedNests.get(played.timing) : undefined
   const same =
     known !== undefined &&
     known.fps === video.fps &&
     known.sounds === played.sounds &&
     known.takes === played.takes &&
-    known.nests === played.nests &&
-    // A cyclic layout supplied by hand can skip different placements through different parents.
-    known.around.length === around.length &&
-    known.around.every((timing, index) => timing === around[index])
+    known.nests === played.nests
   if (
     same &&
     spans.every((span) =>
@@ -460,9 +458,10 @@ const stemsOf = (
     return known.stems
   }
   const asked = { spans: same ? Soundtrack.joined([...known.spans, ...spans]) : spans, total: totalSamples }
-  const { clips, strips } = soundtrackAt(played, video.fps, [...around, played.timing], asked)
+  const path = around === undefined ? undefined : [...around, played.timing]
+  const { clips, strips } = soundtrackAt(played, video.fps, path, asked)
   const stems = clips.length === 0 ? [] : Soundtrack.stems({ clips, video, strips, spans: asked.spans })
-  mixedNests.set(played.timing, { ...played, fps: video.fps, around, spans: asked.spans, stems })
+  if (around === undefined) mixedNests.set(played.timing, { ...played, fps: video.fps, spans: asked.spans, stems })
   return stems
 }
 
