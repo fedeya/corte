@@ -30,10 +30,10 @@ const decodeDefinition = Schema.decodeUnknownResult(
 /**
  * The drawing at rest. Each joint's `rest` is its absolute point in the drawing, with +x right
  * and +y down. Give every joint except the single root its parent's name. A chain lists three
- * consecutive joints and owns rotation of the first two while reaching. Chains can share a
- * tip or attach to an earlier chain's descendants. Each pair of solved joints must be unique
- * across the chains. A path's `d` is SVG path data in the same drawing space. `blendWidth` is the
- * width in drawing pixels of the transition between the two links, centered on the middle joint.
+ * consecutive joints and owns rotation of the first two while reaching. One chain can start at
+ * another's tip or farther down its branch. Each solved joint belongs to one chain. A path's
+ * `d` is SVG path data in the same drawing space. `blendWidth` is the width in drawing pixels of
+ * the transition between the two links, centered on the middle joint.
  *
  * @category models
  */
@@ -72,7 +72,7 @@ const decodeFrame = Schema.decodeUnknownResult(Frame)
 export interface Frame<JointName extends string, ChainName extends string> {
   readonly root?: NonNullable<typeof Frame.Type.root>
   readonly rotations?: Readonly<Partial<Record<JointName, number>>>
-  readonly targets?: Readonly<Partial<Record<ChainName, Point>>>
+  readonly targets?: [ChainName] extends [never] ? never : Readonly<Partial<Record<ChainName, Point>>>
 }
 
 /**

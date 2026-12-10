@@ -27,6 +27,18 @@ const closeTo = (actual: { x: number; y: number }, expected: { x: number; y: num
 }
 
 describe("2D rigs", () => {
+  it("accepts manual directions on a rig without chains and rejects targets in its frame type", () => {
+    const manual = Rig2D.make({ joints })
+    expectTypeOf<Parameters<typeof Rig2D.pose<keyof typeof joints, never, never>>[1]>()
+      .exclude<undefined>()
+      .toEqualTypeOf<Rig2D.Frame<keyof typeof joints, never>>()
+    expectTypeOf<{ targets: { arm: { x: number; y: number } } }>().not.toExtend<
+      Rig2D.Frame<keyof typeof joints, never>
+    >()
+    const posed = Rig2D.pose(manual, { rotations: { body: 90 } })
+    closeTo(posed.joints.shoulder.at, { x: -8, y: 4 })
+  })
+
   it("keeps authored names and carries descendants through root placement and local rotation", () => {
     const rest = Rig2D.pose(rig)
     expectTypeOf<keyof typeof rest.joints>().toEqualTypeOf<keyof typeof joints>()

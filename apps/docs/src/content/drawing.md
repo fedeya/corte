@@ -198,7 +198,8 @@ export const ReachingPuppet = Video.view({
   name: "ReachingPuppet",
   reads: { time: Video.Time },
   view: (h) => {
-    const t = Animation.progress(h.reads.time.frame, 0, 24, Easing.easeInOut)
+    const { frame, fps } = h.reads.time
+    const t = Animation.progress(frame, 0, fps, Easing.easeInOut)
     const posed = Rig2D.pose(puppet, {
       root: { at: { x: 90, y: 100 } },
       targets: { arm: { x: 160 + 35 * t, y: 80 } },
@@ -213,7 +214,7 @@ export const ReachingPuppet = Video.view({
 })
 ```
 
-The sleeve follows both links. Use the same `chain` and `blendWidth` for a stripe painted onto it. The hand follows the actual wrist even if `posed.reached.arm` is `false`. Use `rotations` to pose joints by hand, with local clockwise angles from rest. A named target controls the two rotations of its chain. The [Rig2D example](https://github.com/fedeya/corte/blob/main/examples/features/Rig2D.ts) reuses the same drawing in two shots with a planted foot and different hand targets.
+The sleeve follows both links. Use the same `chain` and `blendWidth` for a stripe painted onto it. When a cuff meets a rigid piece such as a hand, choose a `blendWidth` that ends before the cuff in the rest drawing so it follows the forearm alone. The hand follows the actual wrist even if `posed.reached.arm` is `false`. Use `rotations` to pose joints by hand, with local clockwise angles from rest. A named target controls the two rotations of its chain. The [Rig2D example](https://github.com/fedeya/corte/blob/main/examples/features/Rig2D.ts) reuses the same drawing in two shots with planted feet and different hand targets.
 
 ## Effects
 
