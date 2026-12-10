@@ -9,7 +9,7 @@ import * as Scenes from "@corte/core/internal/scenes"
 import * as Output from "@corte/core/internal/output"
 import * as Rasterizer from "@corte/core/Rasterizer"
 import * as Layout from "@corte/core/internal/layout"
-import * as Svg from "@corte/core/internal/svg"
+import * as Inspect from "@corte/core/internal/inspect"
 import * as Still from "@corte/core/internal/still"
 import * as Focus from "../reading/focus.ts"
 import { answer, near, written } from "../terminal/answer.ts"
@@ -49,7 +49,7 @@ export const frame = Command.make(
       const index = yield* Scenes.globalFrame(selected, yield* Position.toFrame(at, fps))
       const whole = yield* prepared.sceneAt(index)
       // Where each view landed, after every transform, in the frame's pixels.
-      const views = Focus.placed(Svg.layout(whole, prepared.assets.fonts, Layout.sizesOf(prepared.assets)))
+      const views = Focus.placed(Inspect.layout(whole, prepared.assets.fonts, Layout.sizesOf(prepared.assets)))
       const names = Option.isSome(focus) ? focus.value.split(",").map((name) => name.trim()) : []
       const focused = names.length === 0 ? undefined : yield* Focus.focus(whole, views, names, index)
       const picture = focused?.picture ?? whole

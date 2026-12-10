@@ -8,7 +8,7 @@ import * as Composition from "@corte/core/Composition"
 import * as MovieInternal from "@corte/core/internal/movie"
 import * as Output from "@corte/core/internal/output"
 import * as Layout from "@corte/core/internal/layout"
-import * as Svg from "@corte/core/internal/svg"
+import * as Inspect from "@corte/core/internal/inspect"
 import * as Still from "@corte/core/internal/still"
 import * as Focus from "../reading/focus.ts"
 import * as Motion from "../reading/motion.ts"
@@ -69,7 +69,7 @@ export const motion = Command.make(
             shot: prepared.scenes.find(
               ({ startFrame: start, durationInFrames: length }) => index >= start && index < start + length,
             )?.name,
-            instances: Focus.instances(Svg.layout(picture, prepared.assets.fonts, Layout.sizesOf(prepared.assets))),
+            instances: Focus.instances(Inspect.layout(picture, prepared.assets.fonts, Layout.sizesOf(prepared.assets))),
           })),
         ),
       )

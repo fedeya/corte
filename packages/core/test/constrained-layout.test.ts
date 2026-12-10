@@ -2,7 +2,7 @@ import { expect, it } from "@effect/vitest"
 import { Effect, Schema } from "effect"
 import { Composition, Film, Scene, Video, VideoUI } from "corte-video"
 import * as Layout from "../src/render/layout.ts"
-import * as Svg from "../src/render/svg.ts"
+import * as Inspect from "../src/render/inspect.ts"
 import { assets } from "../../../examples/hello-video/settings.ts"
 import { Mono, mono, skia, services } from "../../../tests/support.ts"
 
@@ -414,10 +414,10 @@ it.effect("fits text with a smallest size to the height the rest of its column l
   }).pipe(Effect.provide(services)),
 )
 
-/** A frame laid out: each node as `Svg.layout` says it lands, and what layout found. */
+/** A frame laid out: each node as `Inspect.layout` says it lands, and what layout found. */
 const laidOf = Effect.fnUntraced(function* (scene: Scene.Frame) {
   const { loaded } = yield* skia()
-  const laid = Svg.layout(scene, loaded.fonts, new Map())
+  const laid = Inspect.layout(scene, loaded.fonts, new Map())
   return {
     laid,
     findings: Layout.lay(scene, loaded.fonts, new Map()).findings,

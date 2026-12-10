@@ -9,7 +9,7 @@ import * as Composition from "@corte/core/Composition"
 import * as Scene from "@corte/core/Scene"
 import * as Layout from "@corte/core/internal/layout"
 import * as MovieInternal from "@corte/core/internal/movie"
-import * as Svg from "@corte/core/internal/svg"
+import * as Inspect from "@corte/core/internal/inspect"
 import * as Find from "../reading/find.ts"
 import * as Media from "../reading/media.ts"
 import * as Reading from "@corte/core/internal/reading"
@@ -258,7 +258,7 @@ export const find = Command.make(
           Array.from({ length: endFrame - fromFrame }, (_, at) => fromFrame + at),
           (index) =>
             Effect.map(prepared.sceneAt(Composition.FrameIndex.make(index)), (picture) =>
-              Svg.layout(picture, prepared.assets.fonts, sizes)
+              Inspect.layout(picture, prepared.assets.fonts, sizes)
                 .filter(
                   (laid) =>
                     laid.kind === "Video" &&
