@@ -129,7 +129,7 @@ describe("a nest played in part", () => {
       if (layout === undefined) return yield* Effect.die("no layout")
       samples = 0
       expect(nestClips(soundtrack(layout, prepared.video.fps).clips).map(({ name }) => name)).toEqual(["left", "right"])
-      expect(samples).toBe(4_800)
+      expect(samples).toBe(4800)
     }).pipe(Effect.provide(services)),
   )
 
