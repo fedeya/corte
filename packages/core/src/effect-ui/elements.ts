@@ -198,6 +198,14 @@ interface Layouts {
 /** Each layout's Schema, which says what a switch to it keeps. */
 const layouts = { overlap: Scene.Overlap, row: Scene.Row, column: Scene.Column, grid: Scene.Grid }
 
+const isGap = Schema.is(Schema.toEncoded(Scene.Gap))
+
+/** An axis given again replaces its spacing; a number sets both axes. */
+const gapOver = (previous: unknown, next: unknown) => {
+  if (!isGap(previous) || !isGap(next) || typeof next === "number") return next
+  return { ...(typeof previous === "number" ? { x: previous, y: previous } : previous), ...next }
+}
+
 /**
  * The builder laid out as `direction` says, over what earlier calls set: the same layout merges,
  * another switches and keeps what it takes too, so a row flipped to a column keeps its `gap`, and
@@ -222,11 +230,14 @@ const laidOut = <B extends View.ElementBuilder<unknown, unknown, any, any>>(
     return field !== undefined && Schema.is(Schema.toEncoded(field))(value)
   }
   const isGiven = (key: string) => given.some(([name]) => name === key)
+  const previousGap = before.find(([key]) => key === "gap")?.[1]
   // What the new layout takes too, unless given again, then what's given, but for what it unsets.
   const layout = Object.fromEntries([
     ["direction", direction],
     ...before.filter(([key, value]) => value !== undefined && takes(key, value) && !isGiven(key)),
-    ...given.filter(([, value]) => value !== undefined),
+    ...given.flatMap<readonly [string, unknown]>(([key, value]) =>
+      value === undefined ? [] : [[key, key === "gap" ? gapOver(previousGap, value) : value]],
+    ),
   ])
   return merge(builder, { layout })
 }

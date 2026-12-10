@@ -243,16 +243,17 @@ const nextCell = (
   return next
 }
 
-/** Track starts and the position one gap past the final track. */
-const trackOffsets = (sizes: ReadonlyArray<number>, gap: number) => {
-  const offsets = [0]
-  let offset = 0
+/** The sum of the sizes before each track. Spacing is added separately for each cell. */
+const trackTotals = (sizes: ReadonlyArray<number>) => {
+  const totals = [0]
+  let total = 0
   for (const size of sizes) {
-    offset += size + gap
-    offsets.push(offset)
+    total += size
+    totals.push(total)
   }
-  return offsets
+  return totals
 }
+
 /**
  * Corners in a box `width` by `height`: one radius at most half its shorter side, as CSS's are, so
  * `radius: 999` is a pill; a radius per axis at most half that side.
@@ -1351,9 +1352,9 @@ const layFrame = (frame: Scene.Frame, fonts: Metrics.Fonts, sizes: Sizes): Laid 
       const widths = spec.map((column, c) =>
         typeof column === "number" ? column : column === "auto" ? (autos[c] ?? 0) : left / Math.max(1, fillCount),
       )
-      const xOffsets = trackOffsets(widths, gapX)
+      const widthBefore = trackTotals(widths)
       const widthOf = ({ column, columns }: { readonly column: number; readonly columns: number }) =>
-        Math.max(0, (xOffsets[column + columns] ?? 0) - (xOffsets[column] ?? 0) - gapX)
+        (widthBefore[column + columns] ?? 0) - (widthBefore[column] ?? 0) + gapX * (columns - 1)
       // A cell fills its cell along each axis neither it nor the grid aligns, but for what keeps an
       // aspect of its own (a picture, a path in a viewBox, an `aspect`), which sits at the start, as
       // CSS grid doesn't stretch items with an aspect ratio.
@@ -1394,16 +1395,14 @@ const layFrame = (frame: Scene.Frame, fonts: Metrics.Fonts, sizes: Sizes): Laid 
         const extra = settle("height", undefined, content, padY) - content
         if (extra > 1e-6) for (const section of sections) section.height += extra / rowCount
       }
-      const yOffsets = trackOffsets(
-        sections.map(({ rows, height }) => height * rows + gapY * (rows - 1)),
-        gapY,
-      )
+      const heightBefore = trackTotals(sections.map(({ rows, height }) => height * rows))
       for (const cell of cells) {
         const { child, index, row, rows, column } = cell
-        const x = xOffsets[column] ?? 0
-        const y = yOffsets[edgeIndex.get(row) ?? 0] ?? 0
+        const previousHeight = heightBefore[edgeIndex.get(row) ?? 0] ?? 0
+        const x = (widthBefore[column] ?? 0) + gapX * column
+        const y = previousHeight + gapY * row
         const width = widthOf(cell)
-        const height = Math.max(0, (yOffsets[edgeIndex.get(row + rows) ?? 0] ?? 0) - y - gapY)
+        const height = (heightBefore[edgeIndex.get(row + rows) ?? 0] ?? 0) - previousHeight + gapY * (rows - 1)
         const align = alignIn(child)
         const sized = lay(
           child,
@@ -1417,8 +1416,8 @@ const layFrame = (frame: Scene.Frame, fonts: Metrics.Fonts, sizes: Sizes): Laid 
           y: pad.top + y + share(align.y) * (height - sized.height),
         })
       }
-      inW = settle("width", innerW, sum(widths) + gapX * (count - 1), padX)
-      inH = settle("height", innerH, Math.max(0, (yOffsets.at(-1) ?? 0) - gapY), padY)
+      inW = settle("width", innerW, (widthBefore.at(-1) ?? 0) + gapX * (count - 1), padX)
+      inH = settle("height", innerH, (heightBefore.at(-1) ?? 0) + gapHeight, padY)
     } else {
       const row = layout.direction === "row"
       const main: Axis = row ? "width" : "height"
@@ -1427,7 +1426,9 @@ const layFrame = (frame: Scene.Frame, fonts: Metrics.Fonts, sizes: Sizes): Laid 
       const innerCross = row ? innerH : innerW
       const maxMain = row ? maxW : maxH
       const maxCross = row ? maxH : maxW
-      const { x: gap, y: lineGap } = gaps(layout.gap)
+      const spacing = gaps(layout.gap)
+      const gap = row ? spacing.x : spacing.y
+      const lineGap = row ? spacing.y : spacing.x
       const sizeMain = (sized: Sized) => (row ? sized.width : sized.height)
       const sizeCross = (sized: Sized) => (row ? sized.height : sized.width)
       const flowRoom = (

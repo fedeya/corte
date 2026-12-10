@@ -379,8 +379,8 @@ export const Padding = Schema.Union([
 export type Padding = typeof Padding.Type
 
 /**
- * Space between cells or wrapped lines, in pixels: the same on both axes, or `{ x, y }`.
- * An omitted axis gets zero.
+ * Space between items or wrapped lines, in pixels: the same on both axes, or `{ x, y }`.
+ * An unset axis gets zero. A column uses `y`.
  *
  * @category layout
  */
@@ -415,7 +415,7 @@ export type Row = typeof Row.Type
  */
 export const Column = Schema.Struct({
   direction: Schema.Literal("column"),
-  gap: Schema.optional(Length),
+  gap: Schema.optional(Gap),
   /** Where it places its children across; where the column itself goes is its geometry's `align`. */
   align: Schema.optional(Point),
   justify: Schema.optional(Justify),

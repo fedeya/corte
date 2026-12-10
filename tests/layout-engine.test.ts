@@ -313,6 +313,72 @@ it.effect("uses only the horizontal gap to fit columns and wrap lines, and names
   }).pipe(Effect.provide(services)),
 )
 
+it.effect("keeps each gap axis through layout revisions and lets it be unset", () =>
+  Effect.gen(function* () {
+    const Board = Video.view({
+      name: "Board",
+      props: Schema.Struct({ revision: Schema.Literals(["vertical", "column", "unset", "number"]) }),
+      view: (h, { revision }) => {
+        const row = h.group.row({ wrap: true, gap: { x: 16, y: 24 } })
+        const layout =
+          revision === "vertical"
+            ? row.row({ gap: { y: 32 } })
+            : revision === "column"
+              ? row.column()
+              : revision === "unset"
+                ? row.row({ gap: { x: undefined } })
+                : row.row({ gap: 12 }).row({ gap: { x: 8 } })
+        return layout
+          .geometry({ width: 90, align: "start" })
+          .children(...["one", "two", "three"].map((key) => h.rect.key(key).geometry({ width: 36, height: 10 })))
+      },
+    })
+    const { loaded } = yield* skia()
+    const boxes = Effect.fnUntraced(function* (revision: typeof Board.props.Type.revision) {
+      const { scene } = yield* VideoUI.prerender(Board, { revision }, { width: 90, height: 100 })
+      const laid = Layout.lay(scene, loaded.fonts, new Map())
+      expect(laid.errors).toEqual([])
+      return scene.root.children.map((child) => laid.boxes.get(child))
+    })
+    expect(yield* boxes("vertical")).toMatchObject([
+      { x: 0, y: 0 },
+      { x: 52, y: 0 },
+      { x: 0, y: 42 },
+    ])
+    expect(yield* boxes("column")).toMatchObject([
+      { x: 0, y: 0 },
+      { x: 0, y: 34 },
+      { x: 0, y: 68 },
+    ])
+    expect(yield* boxes("unset")).toMatchObject([
+      { x: 0, y: 0 },
+      { x: 36, y: 0 },
+      { x: 0, y: 34 },
+    ])
+    expect(yield* boxes("number")).toMatchObject([
+      { x: 0, y: 0 },
+      { x: 44, y: 0 },
+      { x: 0, y: 22 },
+    ])
+  }).pipe(Effect.provide(services)),
+)
+
+it.effect("keeps the track size when a cell crosses no gaps", () =>
+  Effect.gen(function* () {
+    const cell = rect()
+    const { box, problems } = yield* laidOut(
+      Scene.Group({
+        width: 100,
+        height: 100,
+        layout: { direction: "grid", columns: 1, gap: { x: 1e20, y: 1e20 } },
+        children: [cell],
+      }),
+    )
+    expect(problems).toEqual([])
+    expect(box(cell)).toEqual({ x: 0, y: 0, width: 100, height: 100 })
+  }).pipe(Effect.provide(services)),
+)
+
 it.effect("sizes a group by how far what's pinned in it reaches, and places a pinned root", () =>
   Effect.gen(function* () {
     const pinned = Scene.Group({ children: [rect({ at: { x: 50, y: 5 }, width: 10, height: 10 })] })
