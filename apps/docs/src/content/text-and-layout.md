@@ -110,6 +110,27 @@ export const Title = Video.view({
 
 Typing a line out is the same: each letter a span, shown once its time comes. A centered line keeps its place from the first letter, as it's laid out whole.
 
+A span with an `id` is a box `Video.ref` points at, where its line put it and as it moves: a line under a word, or a circle around it, follows the word when the text before it changes or the word jumps. A span with an id never wraps.
+
+```ts
+import { Video } from "corte-video"
+
+export const Underlined = Video.view({
+  name: "Underlined",
+  view: (h) =>
+    h.group.children(
+      h.label
+        .geometry({ align: "center" })
+        .style({ fontSize: 96, fill: "#FFFAED" })
+        .children("made for ", h.span.id("agents").children("agents")),
+      h.path
+        .moveTo(Video.ref("agents").point({ x: "start", y: "end" }))
+        .lineTo(Video.ref("agents").point({ x: "end", y: "end" }))
+        .style({ stroke: { color: "#DCFF47", width: 8, cap: "round" } }),
+    ),
+})
+```
+
 ## Boxes and badges
 
 A group paints its box behind what it holds: `fill`, `stroke` and `radius` in its style. With `padding`, the box is its children's plus that space, so a label in a padded group is a caption box measured around its lines in every font. A span with a `box` of its own is a badge: it never wraps, and it's centered on its line.

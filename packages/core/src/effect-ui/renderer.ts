@@ -428,7 +428,7 @@ const sceneNodeOf = Effect.fnUntraced(function* (
 const viewName = DrawnBy.viewName
 
 /** What a span in a label drawn from a layout may still set: how it's painted and how it moves. */
-const spanPaint = new Set(["fill", "opacity", "translate", "transform", "blur"])
+const spanPaint = new Set(["fill", "opacity", "translate", "transform", "blur", "id"])
 
 type TextRun = Record<string, unknown> & { readonly text: string }
 

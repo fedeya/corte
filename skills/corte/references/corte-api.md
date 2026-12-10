@@ -318,7 +318,8 @@ places it. Nothing is measured in the view.
   the label stays laid out whole, kerning included, and each part starts from its own place on
   the line. Motion never moves a line break; a span that wraps moves as one box. Keep two words
   on one line with a no-break space (`\u00A0`). Don't split a title into separate labels you place
-  by hand.
+  by hand. `h.span.id("word")` names a span's box for `Video.ref("word")`: underline or circle a
+  word and the drawing follows it.
 - `translate` and `transform` move a child from its place without moving the others: animate a
   card in a grid with them. `at` inside a row, column or grid has no say (`layout_ignored`).
 - `corte check` reports what doesn't fit, frame by frame; `corte inspect --at <frame> --json`

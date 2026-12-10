@@ -765,6 +765,11 @@ export const RunStyle = Schema.Struct({
   transform: Schema.optional(Transform),
   /** Gaussian blur over the stretch, in pixels. */
   blur: Schema.optional(Length),
+  /**
+   * Names its box, after layout and its own moves, for `Video.ref`: a path that underlines or
+   * circles a word follows it. A stretch with an id never wraps.
+   */
+  id: Schema.optional(Schema.NonEmptyString),
   /** A size of its own, on the line's baseline: `FRAME 0165` then a smaller `/ 990`. */
   fontSize: Schema.optional(Length),
   /**
