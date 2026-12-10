@@ -258,6 +258,11 @@ coordinate space. Use `Effect.fromResult` in shot preparation and handle `Result
 An empty region drawn inside `h.mask` hides the picture. `Path.boundary(region)` gives an `Option`
 of a measurable edge, and `Path.toSvg(region)` can supply `clip: { d }`.
 
+`Path.commands(path)` gives absolute, immutable `M`, `L`, `Q`, `C`, `A` and `Z` steps. Edit or
+generate these steps in local coordinates and pass them to `Path.fromCommands(steps)`. Its `Result`
+gives a measured path for `h.path.source`, `Path.sample` and `Path.trim`. The list must start
+with `M` and draw a positive finite length. Use `Scene.PathCommand` for points that reference layout.
+
 Every node's style also takes, applied to it and its children after layout: `opacity`,
 `translate: { x, y }`, `transform: { scale, scaleX, scaleY, skewX, skewY, rotation, origin }`
 (degrees, clockwise, about its middle; or `{ matrix }`), `clip` (`"box"`, a rectangle or `{ d }`),

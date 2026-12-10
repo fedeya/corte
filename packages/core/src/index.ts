@@ -126,8 +126,8 @@ export * as Moment from "./moment.ts"
  */
 export * as Movie from "./render/movie.ts"
 /**
- * Measure, cut and deform vector paths. Combine and offset filled regions. Both can be read from
- * SVG path data and drawn with `h.path.source`.
+ * Measure, cut and edit vector paths. Combine and offset filled regions. Both can be read from SVG
+ * path data and drawn with `h.path.source`.
  *
  * @category authoring
  */

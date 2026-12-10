@@ -253,6 +253,31 @@ const Lights = (h: Video.H, phase: number) => {
 
 `Path.warp` joins the mapped points with straight segments. Decrease `maxSegmentLength` for a denser approximation. Bounds describe the outline before stroke or layout. A horizontal or vertical path can have a zero dimension, so pad that box before giving it to `.viewBox(...)`.
 
+## Edit a path's commands
+
+Use `Path.commands(path)` to read the outline as absolute commands in its own coordinates. You can change a control point, insert a segment, or build a path from points calculated in your film. `Path.fromCommands` validates and measures those commands so the result works with `h.path.source`, `Path.sample` and `Path.trim`.
+
+```ts
+import { Result, Schema } from "effect"
+import { Path, Video } from "corte-video"
+
+const original = Schema.decodeSync(Path.Path)("M20 160 C90 25 190 25 260 160")
+const steps = Path.commands(original)
+
+const Bend = (h: Video.H, drop: number) => {
+  const updated = steps.map((command): Path.Command => {
+    if (command[0] !== "C") return command
+    const [, firstHandle, secondHandle, to] = command
+    return ["C", firstHandle, { ...secondHandle, y: secondHandle.y + drop }, to]
+  })
+  const edited = Result.getOrThrow(Path.fromCommands(updated))
+  return h.path.source(edited).geometry({ width: 280, height: 200 })
+    .style({ stroke: { color: "#C5F7D1", width: 4 } })
+}
+```
+
+The list begins with a move. Each step has a letter and its arguments, such as `["L", { x: 120, y: 50 }]`. A `Z` closes the current contour and a new `M` starts another. The returned list and its points are immutable. Imported shorthand expands into explicit control points. These coordinates belong to the path's artwork. Use `Scene.PathCommand` and `h.path.commands(...)` for paths whose points depend on other elements after layout.
+
 ## Cut and offset filled shapes
 
 Use `Path.Region` for the area filled by an outline. Decode SVG path data with `Schema.decodeEffect(Path.Region)`, or apply `Path.region(path, { fillRule: "evenodd" })` to an existing path if nested contours should make holes by parity. The default is `nonzero`. Open contours close for filling.
