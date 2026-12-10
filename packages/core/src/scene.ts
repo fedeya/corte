@@ -111,6 +111,20 @@ export const Point = Schema.Literals(["start", "center", "end"])
 export type Point = typeof Point.Type
 
 /**
+ * A point on the laid-out box of a node identified within the frame or texture. The point moves
+ * with the node and the groups around it. A percentage is relative to that node's own box.
+ *
+ * @category layout
+ */
+export const AnchorRef = Schema.TaggedStruct("AnchorRef", {
+  id: Schema.NonEmptyString,
+  point: Schema.Struct({ x: Schema.Union([Point, Percent]), y: Schema.Union([Point, Percent]) }),
+  /** Moves the point in the target box's axes, in pixels, before applying its transforms. */
+  offset: Schema.optionalKey(Schema.Struct({ x: Schema.Finite, y: Schema.Finite })),
+})
+export type AnchorRef = typeof AnchorRef.Type
+
+/**
  * The point of a box that turns and scales stay on: a point both ways (`"center"`), or each axis
  * apart, as a word, pixels or a share: `{ x: "center", y: "end" }` for a bar that grows from its
  * foot.
@@ -328,15 +342,15 @@ const TrackCount = Schema.Int.check(Schema.isGreaterThanOrEqualTo(1))
 
 /**
  * Where a node goes in its group, and how big it is. A node is placed by its group, aligned by
- * `align`, or pinned: at a point of its group's inside (`at`), or by its `anchor` to the `align`
- * point of the inside. Pinned by `at`, it sizes its group only by how far it reaches; pinned by
- * `align`, not at all.
+ * `align`, or pinned: at a point of its group's inside (`at`), at a reference to another node
+ * (`at`), or by its `anchor` to the `align` point of the inside. A reference positions the node
+ * after layout and keeps it out of the group's sizing and spacing.
  *
  * @category layout
  */
 export const Geometry = Schema.Struct({
-  /** A point of its group's inside, from its top-left corner, that its `anchor` sits on. */
-  at: Schema.optional(Position),
+  /** A point in the group's inside or on another node, where this node's `anchor` sits. */
+  at: Schema.optional(Schema.Union([Position, AnchorRef])),
   /**
    * Where its group places it, over the group's own `align`, axis by axis. A group's layout has an
    * `align` of its own, for its children.
@@ -974,6 +988,8 @@ const sameByTag = <S extends Schema.Top & { readonly Type: { readonly _tag: stri
 const NodeFields = {
   /** The key a view gave it, which layout errors and `corte inspect` name it by. */
   key: Schema.optional(Schema.String),
+  /** Identifies this node's laid-out box for `AnchorRef`s in the frame or texture. */
+  id: Schema.optional(Schema.NonEmptyString),
   ...Geometry.fields,
   ...Effects.fields,
 }
@@ -1047,6 +1063,117 @@ export const Path: typeof PathSchema & ((fields: Omit<Path, "_tag">) => Path) = 
   (fields: Omit<Path, "_tag">): Path => ({ ...fields, _tag: "Path" }),
 )
 export type Path = (typeof PathSchema)["Type"]
+
+const PathPoint = Schema.Union([AnchorRef, Schema.Struct({ x: Schema.Finite, y: Schema.Finite })])
+type PathPoint = typeof PathPoint.Type
+const MoveTo = Schema.Tuple([Schema.Literal("M"), PathPoint])
+const ArcFlag = Schema.Literals([0, 1])
+const PathCommandSchema = Schema.Union([
+  MoveTo,
+  Schema.Tuple([Schema.Literal("L"), PathPoint]),
+  Schema.Tuple([Schema.Literal("Q"), PathPoint, PathPoint]),
+  Schema.Tuple([Schema.Literal("C"), PathPoint, PathPoint, PathPoint]),
+  Schema.Tuple([Schema.Literal("A"), Length, Length, Schema.Finite, ArcFlag, ArcFlag, PathPoint]),
+  Schema.Tuple([Schema.Literal("Z")]),
+])
+
+/**
+ * A reusable step in a path built from coordinates or references to laid-out boxes.
+ *
+ * @category geometry
+ */
+export type PathCommand = typeof PathCommandSchema.Type
+
+type CommandWith<Tag extends PathCommand[0]> = Extract<PathCommand, readonly [Tag, ...ReadonlyArray<unknown>]>
+
+interface EllipticalArc {
+  readonly to: PathPoint
+  readonly radiusX: number
+  readonly radiusY: number
+  /** Rotation of the ellipse's axes, in degrees. Defaults to zero. */
+  readonly rotationDegrees?: number
+  readonly size: "small" | "large"
+  readonly direction: "clockwise" | "counterclockwise"
+}
+
+/**
+ * A path step's schema and unchecked constructors. Use `PathCommands` for a complete path
+ * starting with `MoveTo`, or append a fragment to a path that has already started. Points are
+ * in the parent group's pixels or reference another drawing's laid-out box. Numeric inputs
+ * must be finite. Decoding clamps negative radii to zero.
+ *
+ * @category geometry
+ */
+export const PathCommand = Object.assign(PathCommandSchema, {
+  /** Starts a new contour at `to`. */
+  MoveTo: (to: PathPoint): CommandWith<"M"> => ["M", to],
+  /** Draws a straight segment to `to`. */
+  LineTo: (to: PathPoint): CommandWith<"L"> => ["L", to],
+  /** Draws a quadratic Bézier curve with one control point. */
+  QuadraticTo: ({ control, to }: { readonly control: PathPoint; readonly to: PathPoint }): CommandWith<"Q"> => [
+    "Q",
+    control,
+    to,
+  ],
+  /** Draws a cubic Bézier curve with one control point at each end. */
+  CubicTo: ({
+    control1,
+    control2,
+    to,
+  }: {
+    readonly control1: PathPoint
+    readonly control2: PathPoint
+    readonly to: PathPoint
+  }): CommandWith<"C"> => ["C", control1, control2, to],
+  /** Draws an SVG elliptical arc to `to`, with radii in the parent group's pixels. */
+  EllipticalArcTo: ({
+    to,
+    radiusX,
+    radiusY,
+    rotationDegrees = 0,
+    size,
+    direction,
+  }: EllipticalArc): CommandWith<"A"> => [
+    "A",
+    radiusX,
+    radiusY,
+    rotationDegrees,
+    size === "large" ? 1 : 0,
+    direction === "clockwise" ? 1 : 0,
+    to,
+  ],
+  /** Closes the current contour and returns its current point to the start. */
+  ClosePath: (): CommandWith<"Z"> => ["Z"],
+} as const)
+
+/**
+ * Absolute SVG path commands with a point object where SVG would take an `x y` pair. A point is
+ * in the parent group's pixels or references a laid-out box. Start with `M`; `L`, `Q`, `C`, `A`,
+ * and `Z` draw a line, quadratic, cubic, elliptical arc, and close, respectively.
+ *
+ * @category geometry
+ */
+export const PathCommands = Schema.TupleWithRest(Schema.Tuple([MoveTo]), [PathCommand])
+export type PathCommands = typeof PathCommands.Type
+
+const LinkedPathSchema = Schema.TaggedStruct("LinkedPath", {
+  key: Schema.optional(Schema.String),
+  commands: PathCommands,
+  ...Effects.fields,
+  ...PathStyle.fields,
+})
+
+/**
+ * A path whose points are evaluated after layout in its group's coordinates. It takes no space
+ * in that group's layout. Its paint and effects use the box of the resolved path.
+ *
+ * @category nodes
+ */
+export const LinkedPath: typeof LinkedPathSchema & ((fields: Omit<LinkedPath, "_tag">) => LinkedPath) = callable(
+  LinkedPathSchema,
+  (fields: Omit<LinkedPath, "_tag">): LinkedPath => ({ ...fields, _tag: "LinkedPath" }),
+)
+export type LinkedPath = (typeof LinkedPathSchema)["Type"]
 
 const TextSchema = Schema.TaggedStruct("Text", {
   ...NodeFields,
@@ -1153,10 +1280,12 @@ export type Video = (typeof VideoSchema)["Type"]
 
 interface NodeOf extends Geometry, Effects {
   readonly key?: string | undefined
+  readonly id?: string | undefined
 }
 
 interface GroupOf<Child> extends NodeOf, ShapeStyle {
   readonly _tag: "Group"
+  readonly anchorScope?: "isolated" | "inherit" | undefined
   readonly layout?: Layout | undefined
   readonly radius?: Radius | undefined
   readonly mask?: ReadonlyArray<Child> | undefined
@@ -1230,6 +1359,7 @@ export type Pixels = PixelsOf<Node>
  *   Rect: () => "a rect",
  *   Ellipse: () => "an ellipse",
  *   Path: () => "a path",
+ *   LinkedPath: () => "a path resolved after layout",
  *   Text: ({ text }) => `the text ${text}`,
  *   TextPath: ({ text }) => `the text ${text} along a curve`,
  *   Image: ({ asset }) => `the image ${asset}`,
@@ -1244,13 +1374,14 @@ export type Pixels = PixelsOf<Node>
  *
  * @category nodes
  */
-export type Node = Group | Rect | Ellipse | Path | Text | TextPath | Image | Video | Pixels
+export type Node = Group | Rect | Ellipse | Path | LinkedPath | Text | TextPath | Image | Video | Pixels
 type EncodedNode =
   | GroupOf<EncodedNode>
   | PixelsOf<EncodedNode>
   | (typeof RectSchema)["Encoded"]
   | (typeof EllipseSchema)["Encoded"]
   | (typeof PathSchema)["Encoded"]
+  | (typeof LinkedPathSchema)["Encoded"]
   | (typeof TextSchema)["Encoded"]
   | (typeof TextPathSchema)["Encoded"]
   | (typeof ImageSchema)["Encoded"]
@@ -1281,6 +1412,8 @@ export const Pixels: typeof PixelsSchema & ((fields: Omit<Pixels, "_tag">) => Pi
 
 const GroupSchema = Schema.TaggedStruct("Group", {
   ...NodeFields,
+  /** `isolated` keeps its contents' IDs private. `inherit` also lets its drawing look up IDs in the enclosing scope. */
+  anchorScope: Schema.optional(Schema.Literals(["isolated", "inherit"])),
   /** How it places its children: over each other when it has none. */
   layout: Schema.optional(Layout),
   ...ShapeStyle.fields,
@@ -1311,19 +1444,23 @@ export const Node = Schema.Union([
   RectSchema,
   EllipseSchema,
   PathSchema,
+  LinkedPathSchema,
   TextSchema,
   TextPathSchema,
   ImageSchema,
   VideoSchema,
   PixelsSchema,
 ])
-  .annotate({ expected: "a node, whose _tag is Group, Rect, Ellipse, Path, Text, TextPath, Image, Video or Pixels" })
+  .annotate({
+    expected: "a node, whose _tag is Group, Rect, Ellipse, Path, LinkedPath, Text, TextPath, Image, Video or Pixels",
+  })
   .pipe(
     sameByTag({
       Group: GroupSchema,
       Rect: RectSchema,
       Ellipse: EllipseSchema,
       Path: PathSchema,
+      LinkedPath: LinkedPathSchema,
       Text: TextSchema,
       TextPath: TextPathSchema,
       Image: ImageSchema,

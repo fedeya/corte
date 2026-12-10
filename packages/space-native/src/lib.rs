@@ -1,4 +1,4 @@
-//! corte's GPU renderer, through wgpu: worlds of meshes for `Space`, and shaders for `Pixels.shader` (`shader.rs`).
+//! corte's 3D renderer through wgpu.
 //!
 //! TypeScript builds the meshes and places the things; this draws them. Meshes and textures
 //! are uploaded once, a stage at a time. Each frame comes as settings in JSON (the camera, the
@@ -17,8 +17,8 @@
 //! - `targets`: what a frame draws into, kept for the next frame of its size;
 //! - `frame`: a frame's passes, each a folder with its shaders, that makes its pipelines and runs
 //!   them, and the order they run in;
-//! - `sky`, `text`, `tangents` and `shader`: skies from pictures, solid text, tangents made as
-//!   MikkTSpace makes them, and `Pixels.shader`.
+//! - `sky`, `text` and `tangents`: skies from pictures, solid text, and tangents made as
+//!   MikkTSpace makes them.
 
 use napi::bindgen_prelude::Error;
 
@@ -26,7 +26,6 @@ mod api;
 mod frame;
 mod gpu;
 mod layout;
-mod shader;
 mod sky;
 mod store;
 mod tangents;
@@ -36,8 +35,7 @@ mod text;
 mod typescript;
 mod world;
 
-pub(crate) use frame::pass;
-pub(crate) use gpu::{OUT, gpu};
+pub(crate) use gpu::gpu;
 #[cfg(target_os = "macos")]
 pub use frame::metal::MetalImage;
 

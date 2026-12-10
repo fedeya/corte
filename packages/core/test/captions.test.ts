@@ -108,7 +108,10 @@ it.effect("draws a caption where it's told, as wide as it's told, and without th
       const texts: Array<Scene.Text & { readonly x: unknown }> = []
       const visit = (node: Scene.Node, x: unknown): void => {
         if (node._tag === "Text") texts.push({ ...node, x })
-        if (node._tag === "Group") node.children.forEach((child) => visit(child, node.at?.x))
+        if (node._tag === "Group") {
+          const at = node.at
+          node.children.forEach((child) => visit(child, at !== undefined && "x" in at ? at.x : undefined))
+        }
       }
       visit(scene.root, undefined)
       return texts

@@ -3,6 +3,7 @@ import * as View from "effect/ui/View"
 import * as Schema from "effect/Schema"
 import type * as Assets from "../render/assets.ts"
 import * as DrawnBy from "../internal/drawn-by.ts"
+import type * as Scene from "../scene.ts"
 import * as Metrics from "../text/metrics.ts"
 import { component, countingTextures, type Drawn, type Elements, viewProp } from "./elements.ts"
 import type { Fonts, Provided } from "./shared.ts"
@@ -23,6 +24,55 @@ export {
   type Timed,
   type Window,
 } from "./shared.ts"
+
+/**
+ * A drawing's identity and the points that follow its box after layout.
+ *
+ * @category layout
+ */
+export interface DrawingRef {
+  readonly id: string
+  /** A point along each axis of the target box. An offset is in the target's own pixels. */
+  readonly point: (
+    point: Scene.AnchorRef["point"],
+    options?: { readonly offset?: Scene.Translation },
+  ) => Scene.AnchorRef
+  /** Corners in top-left, top-right, bottom-right, bottom-left order, before the target turns. */
+  readonly box: (options?: { readonly padding?: number }) => {
+    readonly corners: readonly [Scene.AnchorRef, Scene.AnchorRef, Scene.AnchorRef, Scene.AnchorRef]
+  }
+}
+
+/**
+ * Refers to a drawing with a nonempty `.id()`. Use the view's `h.id()` to generate distinct IDs
+ * for repeated view instances. A shot overlay can also read IDs from its shot's picture.
+ *
+ * Use a point in `geometry({ at })` or a path started with `h.path.moveTo`. The point follows its target and the
+ * groups around it, in the frame or the texture where the reference is drawn. An attached
+ * drawing is positioned after layout and takes no space in its group's layout.
+ *
+ * @category layout
+ */
+export const ref = (id: string): DrawingRef => {
+  const point: DrawingRef["point"] = (point, options) => ({
+    _tag: "AnchorRef",
+    id,
+    point,
+    ...(options?.offset === undefined ? {} : { offset: options.offset }),
+  })
+  return {
+    id,
+    point,
+    box: ({ padding = 0 } = {}) => ({
+      corners: [
+        point({ x: "start", y: "start" }, { offset: { x: -padding, y: -padding } }),
+        point({ x: "end", y: "start" }, { offset: { x: padding, y: -padding } }),
+        point({ x: "end", y: "end" }, { offset: { x: padding, y: padding } }),
+        point({ x: "start", y: "end" }, { offset: { x: -padding, y: padding } }),
+      ],
+    }),
+  }
+}
 
 /**
  * What a view or a view helper returns: an element, or a builder still taking children. Never bare

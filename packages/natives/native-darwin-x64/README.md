@@ -5,7 +5,7 @@ This package contains corte's native renderers for macOS on Intel. `corte-video`
 Its addon is `corte_native.node`.
 
 - The Skia rasterizer and frame converter for the encoder. It draws on the CPU or on the GPU with Metal.
-- The renderer for 3D (`Space`) and shaders (`Pixels.shader`). It draws on the GPU with Metal.
+- The renderer for 3D (`Space`). It draws on the GPU with Metal.
 
 ## Third-party code
 

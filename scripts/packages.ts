@@ -20,7 +20,17 @@ export const addon = {
   file: nativeFilename,
   crate: "corte-native",
   library: "corte_native",
-  exports: ["SkiaRasterizer", "SkiaText", "openGpu", "rgbaToYuv420", "Renderer", "Shader", "textMesh"],
+  exports: [
+    "SkiaRasterizer",
+    "SkiaText",
+    "openGpu",
+    "rgbaToYuv420",
+    "Renderer",
+    "textMesh",
+    "checkSksl",
+    "applySkslFilter",
+    "drawSkslSource",
+  ],
 }
 
 /** A platform corte's addons are built for: npm's names for it, Rust's, and the runner that builds it. */
@@ -58,7 +68,7 @@ export const renderers: ReadonlyArray<Renderer> = [
 - [image](https://github.com/image-rs/image): MIT or Apache-2.0.`,
   },
   {
-    description: "The renderer for 3D (`Space`) and shaders (`Pixels.shader`)",
+    description: "The renderer for 3D (`Space`)",
     draws: {
       darwin: "on the GPU with Metal",
       linux: "on the GPU with Vulkan",

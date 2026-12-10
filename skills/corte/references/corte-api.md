@@ -186,7 +186,7 @@ export default Film.composition({
   `Transition.slide(over, { from? })`, `Transition.iris(over, { at? })`,
   `Transition.slice(over, { angle? })`, `Transition.zoom(over, { scale? })`; pipe any through
   `Transition.easing(Easing.easeOut)` to override its easing. For custom graphic, filtered, split or
-  WGSL shader transitions, define
+  SkSL shader transitions, define
   `Transition.make(name, { props?, reads?, easing?, view: (h, { outgoing, incoming, progress }, props) => ... })`
   and pass `transition: MyTransition(over, props)`. Without `transition`, the shot cuts in, as most
   should.
@@ -224,16 +224,24 @@ export default Film.composition({
 | `h.mask(...)` | Inside a group: shows the group's other children only where it draws |
 | `h.rect`, `h.ellipse` | `.geometry({ width, height })`; a rect's style takes `radius` |
 | `h.path.d("M 0 0 L 100 0")` | SVG path data, in its own box from (0, 0) |
+| `h.path.moveTo(from).lineTo(to)` | A path in the parent group's coordinates after layout. Its points can come from `Video.ref` |
 | `h.label.children("text", h.span.style({...}).children("styled"))` | Text in lines, or along a curve with `geometry({ path: { d, offset } })` |
 | `h.image.source(Logo)` | An `Assets.image` declared in `assets.images`; `style({ fit, sampling })` |
 | `h.video.source(Demo).time(seconds)` | A frame of an `Assets.video` you time yourself, silent |
 | `h.video.clip(clip, h.reads.time)` | The picture of a clip `Footage.play` placed, in step with its sound (see Footage) |
 | `h.pixels.source(Source.with(params))` | A pixel source, 3D included; its `h.texture.name("in")` children are scenes it reads |
 
-Every node takes `.geometry(...)` (where it goes and how big) and `.style(...)` (how it looks), in
-any order; a later `.style` adds to an earlier one, and a key given `undefined` unsets it. A path
-needs `.d`, an image `.source`, a video `.time` or `.clip`, or it doesn't compile. A rect without a
+Use `.geometry(...)` to place and size boxes and `.style(...)` to paint them. A later `.style`
+adds to an earlier one, and a key given `undefined` unsets it. A path starts with `.d`, `.moveTo`,
+or `.commands`. An image needs `.source` and a video needs `.time` or `.clip`. A rect without a
 size is as big as nothing. Bare text goes only in an `h.label`.
+
+Give a target `.id(ref.id)` where `ref = Video.ref(h.id("target"))`. Use `ref.point({ x: "end", y: "center" })`
+as a path endpoint or as `geometry({ at })` to attach an element outside its group's flow. Use
+`h.path.moveTo(start).append(waypoints.map(Scene.PathCommand.LineTo))` to add generated steps
+to a path. Pass a complete `Scene.PathCommands` list beginning with `Scene.PathCommand.MoveTo(start)`
+to `h.path.commands(...)`. To verify where a path landed, read `path.d` and `path.transform` in
+`corte inspect --json`.
 
 Every node's style also takes, applied to it and its children after layout: `opacity`,
 `translate: { x, y }`, `transform: { scale, scaleX, scaleY, skewX, skewY, rotation, origin }`
@@ -492,7 +500,7 @@ export const demo = Effect.gen(function* () {
   `resolution: 0.5` makes a costly source cheap while you iterate.
 - **A filter of your own** is `Pixels.filter`, run in a layer's `filters` with `Own.with(params)`;
   measure from `canvas.box` in `canvas.scale` units so the effect stays on the layer as it moves.
-- **A shader over any scene: `Pixels.shader`**, WGSL on the GPU. Its `inputs` are the `h.texture`
+- **A shader over any scene: `Pixels.shader`**, SkSL in Skia. Its `inputs` are the `h.texture`
   children of its `h.pixels`, so it can bend whatever a shot draws (the trip in
   `examples/turbina`):
 
@@ -501,22 +509,27 @@ import { Pixels, Video } from "corte-video"
 import { Effect, Schema } from "effect"
 
 const Bend = Pixels.shader("Bend", {
-  // The uniform struct: numbers are f32, tuples of 2 to 4 numbers vec2f to vec4f, colors vec3f.
+  // One uniform per param: numbers are float, tuples float2 to float4, colors float3.
   params: Schema.Struct({
     t: Schema.Finite,
     swirl: Schema.Finite.pipe(Schema.withConstructorDefault(Effect.succeed(1))), // may be left out
   }),
-  inputs: ["in"],
-  wgsl: `fn shade(uv: vec2f) -> vec4f {
-    let aspect = vec2f(canvas.size.x / canvas.size.y, 1.0);
-    let p = (uv - 0.5) * aspect;
-    let turn = params.swirl * length(p) + params.t;
-    let q = vec2f(p.x * cos(turn) - p.y * sin(turn), p.x * sin(turn) + p.y * cos(turn));
-    return sample(in, q / aspect + 0.5);
+  inputs: ["picture"],
+  sksl: `
+  uniform shader picture;
+  uniform float2 canvasSize;
+  uniform float2 pictureSize;
+  uniform float t;
+  uniform float swirl;
+  half4 main(float2 xy) {
+    float2 p = (xy - canvasSize * 0.5) / canvasSize.y;
+    float turn = swirl * length(p) + t;
+    float2 q = float2(p.x * cos(turn) - p.y * sin(turn), p.x * sin(turn) + p.y * cos(turn));
+    return picture.eval((q * canvasSize.y / canvasSize + 0.5) * pictureSize);
   }`,
 })
 
-// In a shot: draw the scene into the texture "in", and the shader bends it.
+// In a shot: draw the scene into the texture "picture", and the shader bends it.
 export const Swirl = Video.view({
   name: "Swirl",
   reads: { time: Video.Time },
@@ -526,15 +539,16 @@ export const Swirl = Video.view({
       .geometry({ width: "fill", height: "fill" })
       .children(
         h.texture
-          .name("in")
+          .name("picture")
           .geometry({ width: 1920, height: 1080 })
           .children(h.label.geometry({ align: "center" }).style({ fontSize: 240, fill: "#FFFAED" }).children("SWIRL")),
       ),
 })
 ```
 
-  `shade(uv)` gets `uv` 0 to 1 from the top left and returns straight RGBA; it reads
-  `params.<name>`, `canvas.size` and `sample(input, uv)`. A compile error names the line in `wgsl`.
+  `main(float2 p)` receives raster pixels from the top left and returns premultiplied RGBA.
+  Declare uniforms for params and `canvasSize` for the output size. Sample each input in its
+  own pixels with `picture.eval(p)`. A compile error names the line in `sksl`.
 - **`Space.source(name, { meshes, textures, normalMaps, panoramas })` is a 3D world** drawn on the
   GPU. Meshes: `Space.box`, `plane`, `sphere`, `cylinder`, `lathe`, `extrude`, `tube` (one mesh
   along a path: rails, cables, a horn), `sweep`, `combine`, `text`, and `file(url)` for OBJ, glTF

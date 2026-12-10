@@ -127,7 +127,7 @@ export * as Moment from "./moment.ts"
 export * as Movie from "./render/movie.ts"
 /**
  * Pixels drawn by code: `Pixels.source`, a pure function from params to pixels that a frame shows
- * with `h.pixels`, and `Pixels.shader`, one in WGSL on the GPU.
+ * with `h.pixels`, and `Pixels.shader`, a source written in SkSL.
  *
  * @category authoring
  */

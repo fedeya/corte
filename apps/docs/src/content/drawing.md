@@ -138,6 +138,46 @@ export const Floor = Video.view({
 })
 ```
 
+## Draw from another node's geometry
+
+Use `Video.ref(h.id("name"))` to identify a drawing and refer to its laid-out box. Give the drawing `.id(ref.id)`. `h.id` is scoped to the view instance. In a list drawn by one view, use `h.id("card", item.id)` with keys that stay distinct when converted to strings. IDs must be nonempty.
+
+```ts
+import { Video } from "corte-video"
+
+export const Diagram = Video.view({
+  name: "Diagram",
+  view: (h) => {
+    const input = Video.ref(h.id("input"))
+    const output = Video.ref(h.id("output"))
+    const outputTop = output.point({ x: "center", y: "start" })
+    const [topLeft, topRight, bottomRight, bottomLeft] = output.box({ padding: 8 }).corners
+
+    return h.group.overlap({ padding: 80 }).children(
+      h.group.row({ gap: 120, align: "center" }).children(
+        h.label.id(input.id).style({ fontSize: 42 }).children("Input"),
+        h.label.id(output.id).style({ fontSize: 42 }).children("Output"),
+      ),
+      h.path.moveTo(input.point({ x: "end", y: "center" }))
+        .lineTo(output.point({ x: "start", y: "center" }))
+        .style({ stroke: { color: "#BCB1FF", width: 3 } }),
+      h.path.moveTo(topLeft).lineTo(topRight).lineTo(bottomRight).lineTo(bottomLeft).closePath()
+        .style({ stroke: { color: "#BCB1FF", width: 2 } }),
+      h.label.geometry({ at: outputTop, anchor: { x: "center", y: "end" } })
+        .style({ fontSize: 24 }).children("Final result"),
+    )
+  },
+})
+```
+
+By axis, use `start`, `center`, `end` or a percentage of the target's box. An `offset` in `ref.point` or `padding` in `ref.box` is measured in the target's pixels. Corte takes the point before turning and scaling it with its node and groups. `geometry({ at, anchor })` puts the drawing's own anchor there before applying its own `translate` or `transform`.
+
+Start a path with `h.path.moveTo(point)`. Each point is an absolute `{ x, y }` or comes from `Video.ref`. Use `.cubicTo({ control1, control2, to })` for a cubic bend, another `.moveTo(point)` to start a new contour and `.closePath()` to return to its start. The points resolve in the group's coordinates after layout. These paths and attached drawings take no space in layout. Use `h.path.d(svg)` for a path with its own layout box, where `.geometry()`, `.id()` and `.viewBox()` describe that box. Both path forms take `.key()` and `.style()` before or after their data.
+
+Use `Scene.PathCommand` to create steps from data. Pass `waypoints.map(Scene.PathCommand.LineTo)` to `.append()` to continue from the current point. For a complete `Scene.PathCommands` list, begin with `Scene.PathCommand.MoveTo(start)` and pass it to `h.path.commands(...)`. `Schema.Array(Scene.PathCommand)` can decode imported fragments before you append them.
+
+A `Film.overlay` started inside a shot looks for IDs in its own drawing first, then in the shot's picture. Pass the target's ID to both views through props when they are built separately. In a transition, each shot's overlays keep following its own picture. Other overlays, nests and textures resolve their contents independently. Draw the dependent element while its targets exist. `corte inspect --json` shows a named drawing's four resolved `geometry.corners` and its enclosing `geometry.bounds`. Resolved `path.d` comes with a `path.transform` to map it to frame or texture pixels. Missing targets, duplicate IDs and cycles produce layout errors naming the referring drawing and frame.
+
 ## Articulated parts
 
 Use `Kinematics.reach` to aim two fixed-length links at a point. A leg can keep its foot on a floor as the hip moves, and a sleeve can follow a hand as it reaches for a key. Give the root and target in the same drawing space. `bend` chooses the joint's side looking from root toward target. Optional `jointAngle` limits how far it can fold, with `0` straight and `180` folded back, in degrees.

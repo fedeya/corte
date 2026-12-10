@@ -32,7 +32,14 @@ export interface Laid {
    */
   readonly node: string
   /** What it is: its tag in the scene IR, `Group`, `Text`, `Image`, and so on. */
-  readonly kind: Drawn.Node["_tag"]
+  readonly kind: Scene.Node["_tag"]
+  /** The identifier a geometry reference can target. */
+  readonly id?: string
+  /** The oriented box, in corner order, and its enclosing rectangle in frame or texture pixels. */
+  readonly geometry?: {
+    readonly corners: readonly [Drawn.Point, Drawn.Point, Drawn.Point, Drawn.Point]
+    readonly bounds: Geometry.Bounds
+  }
   /**
    * What it covers, in the frame's pixels, inside the clips around it; nothing for what draws
    * nothing. In a texture, in the texture's pixels.
@@ -60,6 +67,8 @@ export interface Laid {
    * `transform`, which move what's drawn and nothing else. In a texture, in the texture's pixels.
    */
   readonly place?: Geometry.Bounds
+  /** A path resolved after layout, with the transform from its coordinates to frame or texture pixels. */
+  readonly path?: { readonly d: string; readonly transform: Geometry.Affine }
   /**
    * For a node whose drawing runs past its group's box, or past its own when its room held it
    * smaller than its content, that box, in the frame's pixels: what it runs past.
@@ -172,7 +181,8 @@ export const layout = (scene: Scene.Frame, fonts: Metrics.Fonts, sizes: Layout.S
       visit(only, path, inside, sight.children, texture, within, group)
       return
     }
-    const source = laid.sources.get(node)
+    const here = laid.sources.get(node)
+    const source = here?.node
     // What it shows, for what its group placed past it: not what's faded out or paints nothing.
     const showing = Geometry.shownOf(node, fonts)
     const seenShowing = showing === undefined ? undefined : Geometry.through(showing, outside)
@@ -182,7 +192,7 @@ export const layout = (scene: Scene.Frame, fonts: Metrics.Fonts, sizes: Layout.S
     const drawn = ink === undefined ? undefined : Geometry.through(ink, outside)
     const box = drawn === undefined || seen === undefined ? drawn : Geometry.meet(drawn, seen)
     // Where layout put it, before its own `translate` and `transform`, in the frame's pixels.
-    const placed = source === undefined ? undefined : laid.boxes.get(source)
+    const placed = here?.box
     const place =
       placed === undefined
         ? undefined
@@ -202,9 +212,36 @@ export const layout = (scene: Scene.Frame, fonts: Metrics.Fonts, sizes: Layout.S
     const paint = starts.length === 0 ? undefined : Geometry.paintedOf(node, fonts)
     // Cut and spread by each group around it in turn: a clip cuts before its group's shadow casts.
     const painted = paint === undefined ? undefined : spread(Geometry.through(paint, outside), filters)
+    const id = source === undefined || source._tag === "LinkedPath" ? undefined : source.id
+    const geometry =
+      id === undefined || placed === undefined
+        ? undefined
+        : (() => {
+            const { x, y, width, height } = placed
+            const transform =
+              node._tag === "Group"
+                ? Geometry.compose(outside, Geometry.affineOf(node))
+                : outside === group
+                  ? Geometry.compose(outside, Geometry.moved(x, y))
+                  : outside
+            return {
+              corners: [
+                Geometry.pointThrough({ x: 0, y: 0 }, transform),
+                Geometry.pointThrough({ x: width, y: 0 }, transform),
+                Geometry.pointThrough({ x: width, y: height }, transform),
+                Geometry.pointThrough({ x: 0, y: height }, transform),
+              ] as const,
+              bounds: Geometry.through({ left: 0, top: 0, right: width, bottom: height }, transform),
+            }
+          })()
     const add = (entry: Laid) => {
       const viewed = views.length === 0 ? entry : { ...entry, views, ...(painted === undefined ? {} : { painted }) }
-      const at = place === undefined ? viewed : { ...viewed, place }
+      const at = {
+        ...viewed,
+        ...(place === undefined ? {} : { place }),
+        ...(id === undefined ? {} : { id }),
+        ...(geometry === undefined ? {} : { geometry }),
+      }
       found.push(texture === undefined ? at : { ...at, texture })
     }
     // Along a curve, its characters are checked as any text's; it has no lines to fit or keep in.
@@ -255,8 +292,9 @@ export const layout = (scene: Scene.Frame, fonts: Metrics.Fonts, sizes: Layout.S
     if (node._tag !== "Group") {
       add({
         node: path,
-        kind: node._tag,
+        kind: source?._tag ?? node._tag,
         box,
+        ...(node._tag === "Path" && source?._tag === "LinkedPath" ? { path: { d: node.d, transform: outside } } : {}),
         ...(node._tag === "Image" || node._tag === "Video"
           ? {
               asset: node.asset,
@@ -298,7 +336,7 @@ export const layout = (scene: Scene.Frame, fonts: Metrics.Fonts, sizes: Layout.S
     // What it shows is cut by its own clip and mask too.
     add({
       node: path,
-      kind: node._tag,
+      kind: source?._tag ?? node._tag,
       box: box === undefined || shownWithin === undefined ? box : Geometry.meet(box, shownWithin),
     })
     node.children.forEach((child, index) =>

@@ -94,13 +94,18 @@ const merge = <B extends View.ElementBuilder<unknown, unknown, any, any>>(builde
  * Where a node goes and how big it is, in its group: pinned at a point (`at`) or aligned
  * (`align`), each with an `anchor`; its size in pixels, a percentage of its group's inside, or
  * `"fill"`; its least and most; its `grow` in a row or a column; its `span` in a grid; its `aspect`. A node is pinned at
- * a point or aligned, not both. A box such as `{ x, y, width, height }` isn't one: its corner goes
- * in `at`, so one held in a variable is refused as a literal would be.
+ * a point or aligned, not both. An `at` from `Video.ref` puts the drawing outside its group's
+ * flow, so `grow` and `span` apply to the children the group places. A box such as
+ * `{ x, y, width, height }` goes in `at` and `width`/`height`.
  */
 type GeometryInput = Settable<Omit<typeof Scene.Geometry.Encoded, "at" | "align">> &
   (
-    | { readonly at?: typeof Scene.Position.Encoded | undefined; readonly align?: undefined }
+    | { readonly at?: (typeof Scene.Geometry.Encoded)["at"]; readonly align?: undefined }
     | { readonly align?: typeof Scene.Align.Encoded | undefined; readonly at?: undefined }
+  ) &
+  (
+    | { readonly grow?: undefined; readonly span?: undefined }
+    | { readonly at?: typeof Scene.Position.Encoded | undefined }
   ) & { readonly x?: AtCorner; readonly y?: AtCorner }
 
 // What the type checker prints for a box given as `{ x, y }`: the message is the type.
@@ -138,7 +143,8 @@ type Needs<
     ? unknown
     : B extends { geometry(geometry: infer Geometry): unknown }
       ? { geometry(geometry: Geometry): Needs<B, Missing, Joint, Closed> }
-      : unknown) & {
+      : unknown) &
+  (B extends { id(id: string): unknown } ? { id(id: string): Needs<B, Missing, Joint, Closed> } : unknown) & {
     readonly [K in Missing]: (value: Argument<B[K]>) => Given<B, Exclude<Missing, K>, Joint, Closed>
   } & {
     readonly [M in keyof Joint as Joint[M] extends Missing ? M : never]: M extends keyof B
@@ -268,6 +274,11 @@ type GroupStyle = EffectsInput &
 export class Group<Msg, R = never> extends Holder<Msg, R> {
   declare readonly "~With"?: Group<Msg, R | this["~Add"]>
 
+  /** Identifies its box for `Video.ref`, typically with an `h.id` from the view that places it. */
+  id(id: string): this {
+    return merge(this, { id })
+  }
+
   /**
    * Keeps its node when its siblings move, unique among them. The frame keeps it too, so a layout
    * error and `corte inspect` name the node by it: `Card › group[1] "row" › rect[0]`.
@@ -359,6 +370,11 @@ class Mask<Msg, R = never> extends Holder<Msg, R> {
 
 /** What draws in a box of its own: its geometry, and its style. */
 class Leaf<Msg, R, Style extends object> extends View.ElementBuilder<Msg, R> {
+  /** Identifies its box for `Video.ref`. */
+  id(id: string): this {
+    return merge(this, { id })
+  }
+
   /**
    * Keeps its node when its siblings move, unique among them. The frame keeps it too, so a layout
    * error and `corte inspect` name the node by it: `Card › group[1] "row" › rect[0]`.
@@ -400,7 +416,10 @@ class Ellipse<Msg, R = never> extends Leaf<Msg, R, ShapeStyleInput> {
  * A path: its outline as SVG path data in its own box. Without a `viewBox` its box spans from
  * (0, 0) to its outline's far edges; with one, it's stretched to its box.
  */
-class Path<Msg, R = never> extends Leaf<Msg, R, EffectsInput & Input<typeof Scene.PathStyle>> {
+type PathStyle = EffectsInput & Input<typeof Scene.PathStyle>
+type PathPoint = Scene.PathCommands[0][1]
+
+class Path<Msg, R = never> extends Leaf<Msg, R, PathStyle> {
   declare readonly "~With"?: Path<Msg, R | this["~Add"]>
 
   /** Its outline, as SVG path data, in its own box's coordinates. */
@@ -414,9 +433,116 @@ class Path<Msg, R = never> extends Leaf<Msg, R, EffectsInput & Input<typeof Scen
   }
 }
 
+/** A path whose points are resolved in its group's coordinates, after layout. */
+class LinkedPath<Msg, R = never> extends View.ElementBuilder<Msg, R> {
+  declare readonly "~With"?: LinkedPath<Msg, R | this["~Add"]>
+  override readonly elementProps: Readonly<Record<string, unknown>>
+  private readonly pathCommands: Scene.PathCommands
+
+  constructor(commands: Scene.PathCommands, props: Readonly<Record<string, unknown>>) {
+    super("linked-path")
+    this.pathCommands = [...commands]
+    this.elementProps = { ...props, pathCommands: this.pathCommands }
+  }
+
+  override key(key: string): this {
+    return merge(super.key(key), { key })
+  }
+
+  /** Starts another contour at `to`. */
+  moveTo(to: PathPoint): this {
+    return this.append([Scene.PathCommand.MoveTo(to)])
+  }
+
+  /** Draws a straight segment to `to`. */
+  lineTo(to: PathPoint): this {
+    return this.append([Scene.PathCommand.LineTo(to)])
+  }
+
+  /** Draws a quadratic Bézier curve with one control point. */
+  quadraticTo(curve: Parameters<typeof Scene.PathCommand.QuadraticTo>[0]): this {
+    return this.append([Scene.PathCommand.QuadraticTo(curve)])
+  }
+
+  /** Draws a cubic Bézier curve with one control point at each end. */
+  cubicTo(curve: Parameters<typeof Scene.PathCommand.CubicTo>[0]): this {
+    return this.append([Scene.PathCommand.CubicTo(curve)])
+  }
+
+  /** Draws an elliptical arc to the endpoint, in the parent group's coordinates. */
+  ellipticalArcTo(arc: Parameters<typeof Scene.PathCommand.EllipticalArcTo>[0]): this {
+    return this.append([Scene.PathCommand.EllipticalArcTo(arc)])
+  }
+
+  /** Closes the current contour and returns its current point to the start. */
+  closePath(): this {
+    return this.append([Scene.PathCommand.ClosePath()])
+  }
+
+  /** Continues this path with `Scene.PathCommand` values. An empty list leaves it as it is. */
+  append(commands: ReadonlyArray<Scene.PathCommand>): this {
+    if (commands.length === 0) return this
+    const pathCommands: Scene.PathCommands = [...this.pathCommands, ...commands]
+    return Object.assign(this.prop("pathCommands", pathCommands), { pathCommands })
+  }
+
+  /** How the resulting path is painted, moved, turned and clipped. */
+  style(style: PathStyle): this {
+    return merge(this, style)
+  }
+}
+
+/** The common options before choosing a fitted SVG path or a path drawn after layout. */
+class PathStart<Msg> extends View.ElementBuilder<Msg> implements PathChoices<Msg> {
+  override key(key: string): this {
+    return merge(super.key(key), { key })
+  }
+  style(style: PathStyle): this {
+    return merge(this, style)
+  }
+  d(d: string): Path<Msg> {
+    return this.fitted().d(d)
+  }
+  moveTo(to: PathPoint): LinkedPath<Msg> {
+    return this.commands([Scene.PathCommand.MoveTo(to)])
+  }
+  commands(commands: Scene.PathCommands): LinkedPath<Msg> {
+    return View.withFields(new LinkedPath<Msg>(commands, this.elementProps), { elementKey: this.elementKey })
+  }
+  id(id: string): Needs<Path<Msg>, "d"> {
+    return this.fitted().id(id)
+  }
+  geometry(geometry: GeometryInput): Needs<Path<Msg>, "d"> {
+    return this.fitted().geometry(geometry)
+  }
+  private fitted(): Path<Msg> {
+    return View.withFields(new Path<Msg>("path"), { elementProps: this.elementProps, elementKey: this.elementKey })
+  }
+}
+
+interface PathChoices<Msg> {
+  key(key: string): PathChoices<Msg>
+  style(style: PathStyle): PathChoices<Msg>
+  /** Draws SVG path data laid out in a box. */
+  d(d: string): Path<Msg>
+  /** Starts a path in the parent group's coordinates after layout, taking no space in its layout. */
+  moveTo(to: PathPoint): LinkedPath<Msg>
+  /** Draws a complete `Scene.PathCommands` list, starting with a move, after layout. */
+  commands(commands: Scene.PathCommands): LinkedPath<Msg>
+  /** Identifies the box of a fitted SVG path. */
+  id(id: string): Needs<Path<Msg>, "d">
+  /** Places a fitted SVG path in a box. */
+  geometry(geometry: GeometryInput): Needs<Path<Msg>, "d">
+}
+
 /** Text, as its children: strings, and `h.span`s for stretches in a style of their own. */
 class Label<Msg, R = never> extends View.ContainerBuilder<Msg, R> {
   declare readonly "~With"?: Label<Msg, R | this["~Add"]>
+
+  /** Identifies its box for `Video.ref`. */
+  id(id: string): this {
+    return merge(this, { id })
+  }
 
   /**
    * Keeps its node when its siblings move, unique among them. The frame keeps it too, so a layout
@@ -458,6 +584,11 @@ class Span<Msg, R = never> extends View.ContainerBuilder<Msg, R> {
 class Image<Msg, R = never> extends View.ElementBuilder<Msg, R> {
   declare readonly "~With"?: Image<Msg, R | this["~Add"]>
 
+  /** Identifies its box for `Video.ref`. */
+  id(id: string): this {
+    return merge(this, { id })
+  }
+
   /**
    * Keeps its node when its siblings move, unique among them. The frame keeps it too, so a layout
    * error and `corte inspect` name the node by it: `Card › group[1] "row" › rect[0]`.
@@ -485,6 +616,11 @@ class Image<Msg, R = never> extends View.ElementBuilder<Msg, R> {
 /** A frame of a video the composition declares in its assets. */
 class VideoClip<Msg, R = never> extends View.ElementBuilder<Msg, R> {
   declare readonly "~With"?: VideoClip<Msg, R | this["~Add"]>
+
+  /** Identifies its box for `Video.ref`. */
+  id(id: string): this {
+    return merge(this, { id })
+  }
 
   /**
    * Keeps its node when its siblings move, unique among them. The frame keeps it too, so a layout
@@ -534,6 +670,11 @@ class VideoClip<Msg, R = never> extends View.ElementBuilder<Msg, R> {
  */
 class Pixels<Msg, R = never> extends Holder<Msg, R> {
   declare readonly "~With"?: Pixels<Msg, R | this["~Add"]>
+
+  /** Identifies its box for `Video.ref`. */
+  id(id: string): this {
+    return merge(this, { id })
+  }
 
   /**
    * Keeps its node when its siblings move, unique among them. The frame keeps it too, so a layout
@@ -672,7 +813,7 @@ interface Tags<Msg> {
   readonly mask: View.Shorthand<Mask<Msg>>
   readonly rect: Rect<Msg>
   readonly ellipse: Ellipse<Msg>
-  readonly path: Needs<Path<Msg>, "d">
+  readonly path: PathChoices<Msg>
   readonly label: Label<Msg>
   readonly span: Span<Msg>
   readonly image: Needs<Image<Msg>, "source">
@@ -699,7 +840,7 @@ const vocabulary: View.Vocabulary<Elements> = {
     mask: View.shorthand(new Mask("mask")),
     rect: new Rect("rect"),
     ellipse: new Ellipse("ellipse"),
-    path: new Path("path"),
+    path: new PathStart("path"),
     label: new Label("text"),
     span: new Span("tspan"),
     image: new Image("image"),
