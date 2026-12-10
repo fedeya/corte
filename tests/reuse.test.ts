@@ -1,6 +1,6 @@
 import { expect, it } from "@effect/vitest"
 import { Duration, Effect, FileSystem, Path, Schema, Stream } from "effect"
-import { Assets, Composition, Film, Movie, Scene, Skia, Video } from "corte-video"
+import { Assets, Composition, Film, Movie, Scene, Skia, Transition, Video } from "corte-video"
 import type { Pixels } from "corte-video"
 import { Rasterizer } from "corte-video/Rasterizer"
 import * as Reuse from "../packages/core/src/internal/reuse.ts"
@@ -97,8 +97,9 @@ const through = Effect.fnUntraced(function* (
   rasterizer: Rasterizer["Service"],
   loaded: Assets.Loaded,
   options: Omit<Reuse.Options, "directory"> = {},
+  device = "cpu",
 ) {
-  const cache = yield* Reuse.make({ ...options, directory })
+  const cache = yield* Reuse.make(device, { ...options, directory })
   const canvas = yield* cache.through(rasterizer).prepare(loaded)
   return { cache, canvas }
 })
@@ -131,6 +132,23 @@ it.live("keys a frame by its background", () =>
     const one = yield* through(directory, rasterizer, loaded)
     yield* one.canvas.rgba(frame)
     yield* one.canvas.rgba(frame, { background: "#000000" })
+    expect(drawn.count).toBe(2)
+  }).pipe(Effect.scoped, Effect.provide(services)),
+)
+
+it.live("keeps CPU and GPU frames separate", () =>
+  Effect.gen(function* () {
+    const directory = yield* temporary
+    const loaded = yield* loadedWith()
+    const frame = frameOf(rect("#FF0000"))
+    const { drawn, rasterizer } = counting()
+    const cpu = yield* through(directory, rasterizer, loaded)
+    yield* cpu.canvas.rgba(frame)
+    expect(yield* cpu.cache.stats).toMatchObject({ misses: 1, stored: 1 })
+
+    const gpu = yield* through(directory, rasterizer, loaded, {}, "test device")
+    yield* gpu.canvas.rgba(frame)
+    expect(yield* gpu.cache.stats).toMatchObject({ hits: 0, misses: 1 })
     expect(drawn.count).toBe(2)
   }).pipe(Effect.scoped, Effect.provide(services)),
 )
@@ -373,7 +391,7 @@ it.live("holds back drawing while the frames waiting to be written fill their ro
           writes.now--
         }),
     })
-    const cache = yield* Reuse.make({ directory, concurrency: 1 }).pipe(
+    const cache = yield* Reuse.make("cpu", { directory, concurrency: 1 }).pipe(
       Effect.provideService(FileSystem.FileSystem, slow),
     )
     const canvas = yield* cache.through(rasterizer).prepare(loaded)
@@ -488,7 +506,7 @@ const film = ({ lead, first, second }: { readonly lead: number; readonly first: 
         yield* Film.shot(Card, Effect.as(Effect.sleep("1 second"), { text: first }), { key: "first" })
         yield* Film.shot(Card, Effect.as(Effect.sleep("1 second"), { text: second }), {
           key: "second",
-          enter: { kind: "fade", over: "0.4 seconds" },
+          transition: Transition.fade("0.4 seconds"),
         })
       }),
   })
@@ -497,7 +515,7 @@ const film = ({ lead, first, second }: { readonly lead: number; readonly first: 
 const framesOf = Effect.fnUntraced(function* (composition: ReturnType<typeof film>, directory?: string) {
   const prepared = yield* Composition.prepare(composition, undefined)
   const skia = yield* Effect.service(Rasterizer).pipe(Effect.provide(Skia.layer))
-  const cache = directory === undefined ? undefined : yield* Reuse.make({ directory })
+  const cache = directory === undefined ? undefined : yield* Reuse.make("cpu", { directory })
   const frames = yield* Movie.frames(prepared, { concurrency: 4 }).pipe(
     Stream.map(({ rgba }) => rgba),
     Stream.runCollect,
@@ -583,7 +601,7 @@ it.live("joins a kept segment while its frames' sources give what they gave, and
     let reads = 0
     const read = Effect.fnUntraced(function* (shade: number) {
       const loaded = yield* loadedWith([], drawers(shade, 1))
-      const cache = yield* Reuse.make({ directory })
+      const cache = yield* Reuse.make("cpu", { directory })
       const out = path.join(scratch, `read-${reads++}.mp4`)
       const found = yield* cache.segments.read(key, loaded, out, 2)
       return { found, written: yield* fs.exists(out), stats: (yield* cache.stats).segments, out }

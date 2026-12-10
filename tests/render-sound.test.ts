@@ -13,7 +13,14 @@ const fixture = fileURLToPath(new URL("./fixtures/rhythm.ts", import.meta.url))
 const corte = Effect.fnUntraced(function* (cwd: string, args: ReadonlyArray<string>) {
   const spawner = yield* ChildProcessSpawner.ChildProcessSpawner
   const child = yield* spawner.spawn(
-    ChildProcess.make(process.execPath, [cli, ...args, "--json"], { cwd, stdin: "ignore", stderr: "ignore" }),
+    ChildProcess.make(process.execPath, [cli, ...args, "--json"], {
+      cwd,
+      stdin: "ignore",
+      stderr: "ignore",
+      // An invalid device setting makes any attempt to configure Skia fail.
+      env: { CORTE_RASTER_DEVICE: "unused" },
+      extendEnv: true,
+    }),
   )
   const out = yield* child.stdout.pipe(Stream.decodeText(), Stream.mkString)
   const code = yield* child.exitCode

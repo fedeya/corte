@@ -1,8 +1,8 @@
 import { expect, it } from "@effect/vitest"
-import { Effect, Schema } from "effect"
+import { Effect, Schema, Tracer } from "effect"
 import { Assets, type Rasterizer, Scene, Video, VideoUI } from "corte-video"
 import { expectTypeOf } from "vitest"
-import { services, skia } from "./support.ts"
+import { fonts, services, skia } from "./support.ts"
 
 const viewport = { width: 180, height: 100 }
 const nested = "M64 10H106V50H64Z M76 22H94V38H76Z"
@@ -209,6 +209,55 @@ it.effect("renders the shared shape paint and both path fill rules", () =>
     const { scene } = yield* prerender()
     const { canvas } = yield* skia()
     yield* checkPixels(canvas, scene)
+  }).pipe(Effect.provide(services)),
+)
+
+it.effect("prepares moving artwork once and writes SVG only for an explicit vector export", () =>
+  Effect.gen(function* () {
+    const spans: Array<Tracer.NativeSpan> = []
+    const names = () => spans.map((span) => span.name)
+    const tracer = Tracer.make({
+      span: (options) => {
+        const span = new Tracer.NativeSpan(options)
+        spans.push(span)
+        return span
+      },
+    })
+    const logo = Assets.image("Logo", new URL("./fixtures/logo.svg", import.meta.url))
+    const { canvas } = yield* skia({ ...fonts, images: [logo] }).pipe(Effect.withTracer(tracer))
+    const frame = (x: number) =>
+      Scene.Frame({
+        width: 1920,
+        height: 1080,
+        root: Scene.Group({
+          children: [
+            Scene.Group({
+              layer: { filters: [Scene.Filter.Grain({ amount: 0.2, seed: 7 })] },
+              children: [Scene.Rect({ at: { x: 0, y: 0 }, width: 32, height: 32, fill: "#808080" })],
+            }),
+            Scene.Text({ at: { x: 0, y: 50 }, text: "Skia", fontSize: 18, fill: "#ffffff" }),
+            Scene.Image({ at: { x, y: 15 }, asset: Scene.AssetId.make("Logo"), width: 60, height: 30 }),
+          ],
+        }),
+      })
+    const first = frame(20)
+    const moved = frame(110)
+    const initial = yield* canvas.rgba(first).pipe(Effect.withTracer(tracer))
+    const after = yield* canvas.rgba(moved).pipe(Effect.withTracer(tracer))
+    const png = yield* canvas.png(moved).pipe(Effect.withTracer(tracer))
+    expect([...png.subarray(0, 4)]).toEqual([137, 80, 78, 71])
+    const alpha = (bytes: Uint8Array, x: number, y: number) => bytes[(y * first.width + x) * 4 + 3]
+    expect(alpha(initial, 4, 4)).toBe(255)
+    expect(alpha(initial, 50, 30)).toBeGreaterThan(0)
+    expect(alpha(after, 50, 30)).toBe(0)
+    expect(alpha(after, 140, 30)).toBe(alpha(initial, 50, 30))
+    expect(names().filter((name) => name === "Skia.prepareVector")).toHaveLength(1)
+    expect(names().filter((name) => name === "Rasterizer.draw")).toHaveLength(3)
+    expect(spans.find((span) => span.name === "Rasterizer.draw")?.attributes.get("corte.layer.pixels")).toEqual([1024])
+    expect(names()).not.toContain("Svg.write")
+    const svg = yield* canvas.svg(moved).pipe(Effect.withTracer(tracer))
+    expect(svg).toContain("Skia")
+    expect(names()).toContain("Svg.write")
   }).pipe(Effect.provide(services)),
 )
 

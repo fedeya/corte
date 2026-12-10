@@ -9,7 +9,11 @@ import type * as PlatformError from "effect/PlatformError"
 import * as Predicate from "effect/Predicate"
 import * as Result from "effect/Result"
 import * as Schema from "effect/Schema"
-import type * as Scope from "effect/Scope"
+import * as Scope from "effect/Scope"
+import * as Exit from "effect/Exit"
+import * as Stream from "effect/Stream"
+import * as Pull from "effect/Pull"
+import * as Native from "../internal/native.ts"
 import * as Semaphore from "effect/Semaphore"
 import type * as Types from "effect/Types"
 import * as ChildProcess from "effect/process/ChildProcess"
@@ -716,8 +720,7 @@ export interface VectorImage extends ImageFields {
 }
 
 /**
- * A declared video, decoded into JPEG frames at the composition's frame rate the first time a frame
- * is drawn.
+ * A declared video decoded at the composition's frame rate, with straight RGBA pixels for drawing.
  *
  * @category models
  */
@@ -739,9 +742,11 @@ export interface DecodedVideo {
   readonly sound: Effect.Effect<Samples, AssetError> | undefined
   /**
    * The picture for the frame showing `time` seconds in, at the composition's frame rate: a JPEG, or
-   * a PNG for a video with alpha. Decoded a window of frames at a time around it, never the whole file.
+   * a PNG for a video with alpha. Encoded on request from the same decoded pixels the compositor draws.
    */
   readonly frameAt: (time: number) => Effect.Effect<VideoFrame, AssetError>
+  /** Decoded pixels for direct compositing. Encoded-only providers can supply just `frameAt`. */
+  readonly pixelsAt?: (time: number) => Effect.Effect<Pixels.Canvas & { readonly index: number }, AssetError>
 }
 
 /**
@@ -1014,10 +1019,14 @@ const alphaDecoder = (stream: NonNullable<(typeof Probe.Type)["streams"]>[number
         ? "libvpx"
         : undefined
 
-// Frames are decoded this many seconds' worth at a time, and this many windows are kept on disk: a
-// frame near the end of a long recording decodes a window there, not everything before it.
+// Nearby requests share an FFmpeg cursor. A seek starts on a reproducible two-second boundary.
 const windowSeconds = 2
-const keptWindows = 3
+const videoCacheBytes = 32 * 1024 * 1024
+type EncodePicture = (rgba: Uint8Array, width: number, height: number, alpha: boolean) => Promise<Uint8Array>
+const pictureEncoder = Schema.decodeUnknownEffect(
+  Schema.Struct({ encodePicture: Schema.declare((f): f is EncodePicture => Predicate.isFunction(f)) }),
+)
+const pictureBytes = Schema.decodeUnknownEffect(Schema.Uint8Array)
 
 const decodeVideo = Effect.fnUntraced(function* (
   handle: VideoFile,
@@ -1028,8 +1037,6 @@ const decodeVideo = Effect.fnUntraced(function* (
   // Its frames are picked at the composition's rate, exactly: decoded as a film's video is.
   const fps = Rate.snap(written)
   if (fps === undefined) return yield* fail(new NotAFrameRateError({ fps: String(written) }))
-  const fs = yield* FileSystem.FileSystem
-  const path = yield* Path.Path
   const spawner = yield* ChildProcessSpawner.ChildProcessSpawner
   const unavailable = (tool: FfmpegUnavailableError["tool"]) => (cause: unknown) =>
     new AssetError({ reason: new FfmpegUnavailableError({ tool, cause }) })
@@ -1056,85 +1063,149 @@ const decodeVideo = Effect.fnUntraced(function* (
   if (stream === undefined) return yield* fail(new NoFramesError({ asset: id, path: file }))
   const seconds = probed.format.duration
   const frames = Math.max(1, Math.round(seconds * fps))
-  const directory = yield* fs.makeTempDirectoryScoped({ prefix: `corte-video-${id}-` })
   const libvpx = alphaDecoder(stream)
   const alpha = libvpx !== undefined || alphaFormat.test(stream.pix_fmt ?? "")
-  const extension = alpha ? "png" : "jpg"
-  const type = alpha ? "image/png" : "image/jpeg"
-  // Windows of frames, aligned to the composition's frames, so a frame comes from the same window
-  // whatever was asked for before it: the same picture in any order.
-  const size = Math.max(1, Math.round(windowSeconds * fps))
-  const nameOf = (index: number) => path.join(directory, `${String(index).padStart(8, "0")}.${extension}`)
-  const decode = (window: number) => {
-    const first = window * size
-    const count = Math.min(size, frames - first)
-    return spawner
-      .exitCode(
-        ChildProcess.make("ffmpeg", [
-          "-v",
-          "error",
-          "-nostdin",
-          "-y",
-          ...(libvpx === undefined ? [] : ["-c:v", libvpx]),
-          // Seeking on the input decodes from the keyframe before the window and keeps what's before
-          // it, which `fps` then drops but for the picture still showing as the window starts: with
-          // a variable frame rate, one from before it.
-          "-noaccurate_seek",
-          "-ss",
-          (first / fps).toFixed(6),
-          "-i",
-          file,
-          "-frames:v",
-          String(count),
-          "-vf",
-          // The rate as a ratio, `30000/1001`, so FFmpeg picks the frames at it exactly.
-          `fps=${Rate.ratio(fps)}:start_time=0,scale='min(${maxWidth},iw)':-2`,
-          ...(alpha ? ["-pix_fmt", "rgba"] : ["-q:v", "2"]),
-          "-start_number",
-          String(first),
-          path.join(directory, `%08d.${extension}`),
-        ]),
-      )
-      .pipe(
-        Effect.mapError(unavailable("ffmpeg")),
-        Effect.flatMap((exitCode) =>
-          exitCode === 0 ? Effect.void : fail(new VideoDecodeError({ asset: id, path: file, exitCode })),
+  const display = shown(stream)
+  const width = Math.max(1, Math.min(display.width, maxWidth))
+  const height = Math.max(1, Math.round((display.height * width) / display.width))
+  const stride = width * height * 4
+  const keep = Math.max(1, Math.min(120, Math.floor(videoCacheBytes / stride)))
+  const window = Math.max(1, Math.round(windowSeconds * fps))
+  const scope = yield* Effect.scope
+  const lock = yield* Semaphore.make(1)
+  const cache = new Map<number, Uint8Array>()
+  const start = Effect.fnUntraced(function* (first: number, owner: Scope.Closeable) {
+    const handle = yield* spawner
+      .spawn(
+        ChildProcess.make(
+          "ffmpeg",
+          [
+            "-v",
+            "error",
+            "-nostdin",
+            ...(libvpx === undefined ? [] : ["-c:v", libvpx]),
+            "-noaccurate_seek",
+            "-ss",
+            (first / fps).toFixed(6),
+            "-i",
+            file,
+            "-map",
+            "0:v:0",
+            "-vf",
+            `fps=${Rate.ratio(fps)}:start_time=0,scale=${width}:${height}`,
+            "-pix_fmt",
+            "rgba",
+            "-f",
+            "rawvideo",
+            "pipe:1",
+          ],
+          { killSignal: "SIGKILL" },
         ),
       )
-  }
-  // The windows on disk, the latest used last. One frame at a time reads them, so a window isn't
-  // let go of while a frame of it is read.
-  const decoded: Array<number> = []
-  const lock = yield* Semaphore.make(1)
-  const ensure = Effect.fnUntraced(function* (window: number) {
-    const at = decoded.indexOf(window)
-    if (at >= 0) {
-      decoded.splice(at, 1)
-      decoded.push(window)
-      return
-    }
-    yield* decode(window)
-    decoded.push(window)
-    while (decoded.length > keptWindows) {
-      const old = decoded.shift() ?? window
-      const from = old * size
-      for (let index = from; index < Math.min(from + size, frames); index++) {
-        yield* fs.remove(nameOf(index)).pipe(Effect.ignore)
+      .pipe(Scope.provide(owner), Effect.mapError(unavailable("ffmpeg")))
+    const pull = yield* Stream.toPull(handle.stdout).pipe(Scope.provide(owner))
+    // Stop a decoder blocked on a full output pipe before releasing its stream reader.
+    yield* Scope.addFinalizer(owner, handle.kill({ killSignal: "SIGKILL" }).pipe(Effect.ignore))
+    let chunks: ReadonlyArray<Uint8Array> = []
+    let chunk = 0,
+      offset = 0
+    const read = Effect.fnUntraced(function* () {
+      const rgba = new Uint8Array(stride)
+      let filled = 0
+      while (filled < stride) {
+        if (chunk >= chunks.length) {
+          const next = yield* pull.pipe(
+            Pull.catchDone(() => Effect.undefined),
+            Effect.mapError(unavailable("ffmpeg")),
+          )
+          if (next === undefined) {
+            const code = yield* handle.exitCode.pipe(Effect.mapError(unavailable("ffmpeg")))
+            if (code !== 0 || filled !== 0) {
+              return yield* fail(new VideoDecodeError({ asset: id, path: file, exitCode: code }))
+            }
+            return undefined
+          }
+          chunks = next
+          chunk = 0
+          offset = 0
+        }
+        const bytes = chunks[chunk]
+        if (bytes === undefined) continue
+        const n = Math.min(bytes.byteLength - offset, stride - filled)
+        rgba.set(bytes.subarray(offset, offset + n), filled)
+        filled += n
+        offset += n
+        if (offset === bytes.byteLength) {
+          chunk++
+          offset = 0
+        }
       }
-    }
+      return rgba
+    })
+    return { next: first, read, owner }
   })
-  const frameAt = (time: number) =>
+  let cursor: Effect.Success<ReturnType<typeof start>> | undefined
+  const stop = Effect.suspend(() => {
+    const old = cursor
+    cursor = undefined
+    return old === undefined ? Effect.void : Scope.close(old.owner, Exit.void)
+  })
+  const pixelsAt = (time: number) =>
     lock.withPermits(1)(
       Effect.gen(function* () {
-        // FFmpeg may give a frame or two fewer than the length suggests: hold the last one it wrote.
-        for (let index = Math.min(frames - 1, Math.floor(time * fps + 1e-6)); index >= 0; index--) {
-          yield* ensure(Math.floor(index / size))
-          const bytes = yield* fs.readFile(nameOf(index)).pipe(Effect.option)
-          if (bytes._tag === "Some") return { index, bytes: bytes.value, type } satisfies VideoFrame
+        let index = Math.min(frames - 1, Math.max(0, Math.floor(time * fps + 1e-6)))
+        while (index >= 0) {
+          const saved = cache.get(index)
+          if (saved !== undefined) return { index, width, height, rgba: saved }
+          if (cursor === undefined || cursor.next > index || index - cursor.next >= window) {
+            yield* stop
+            const owner = yield* Scope.fork(scope)
+            cursor = yield* start(Math.floor(index / window) * window, owner).pipe(
+              Effect.onError(() => Scope.close(owner, Exit.void)),
+            )
+          }
+          while (cursor.next <= index) {
+            const bytes = yield* cursor.read()
+            if (bytes === undefined) {
+              index = cursor.next - 1
+              yield* stop
+              break
+            }
+            const n = cursor.next++
+            cache.set(n, bytes)
+            if (cache.size > keep) {
+              const oldest = cache.keys().next().value
+              if (oldest !== undefined) cache.delete(oldest)
+            }
+            if (n === index) return { index: n, width, height, rgba: bytes }
+          }
         }
         return yield* fail(new NoFramesError({ asset: id, path: file }))
-      }),
+      }).pipe(Effect.onError(() => stop)),
     )
+  // Encoding is an explicit request through the public frameAt method.
+  const encode = yield* Effect.cached(
+    Native.open("corte-skia").pipe(
+      Effect.flatMap(({ exports }) => pictureEncoder(exports)),
+      Effect.provideService(Path.Path, yield* Path.Path),
+    ),
+  )
+  const frameAt = (time: number) =>
+    Effect.gen(function* () {
+      const pixels = yield* pixelsAt(time)
+      const unreadable = (cause: unknown) =>
+        new AssetError({ reason: new AssetUnreadableError({ kind: "video", asset: id, path: file, cause }) })
+      const { encodePicture } = yield* encode.pipe(Effect.mapError(unreadable))
+      const encoded = yield* Effect.tryPromise({
+        try: () => encodePicture(pixels.rgba, width, height, alpha),
+        catch: unreadable,
+      })
+      return {
+        index: pixels.index,
+        bytes: yield* pictureBytes(encoded).pipe(Effect.mapError(unreadable)),
+        type: alpha ? "image/png" : "image/jpeg",
+      } satisfies VideoFrame
+    })
   // Its sound, when it has one, starts where its stream does in the file: its frames are counted
   // from the file's start, as seeking counts them, and its picture's stream may start later.
   // Decoded once, when it's asked for, with what loading had: its files last only as long as reading them.
@@ -1158,6 +1229,7 @@ const decodeVideo = Effect.fnUntraced(function* (
     alpha,
     sound,
     frameAt,
+    pixelsAt,
   }
   return loaded
 })

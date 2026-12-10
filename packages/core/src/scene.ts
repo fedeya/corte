@@ -324,6 +324,8 @@ export type Anchor = typeof Anchor.Type
 export const Extent = Schema.Union([Length, SizeShare, Schema.Literal("fill")])
 export type Extent = typeof Extent.Type
 
+const TrackCount = Schema.Int.check(Schema.isGreaterThanOrEqualTo(1))
+
 /**
  * Where a node goes in its group, and how big it is. A node is placed by its group, aligned by
  * `align`, or pinned: at a point of its group's inside (`at`), or by its `anchor` to the `align`
@@ -350,6 +352,8 @@ export const Geometry = Schema.Struct({
   maxHeight: Schema.optional(Length),
   /** Its share of what a row or a column leaves along it: 2 takes twice what 1 does, 0 nothing. */
   grow: Schema.optional(Length),
+  /** How many columns and rows it takes in its immediate grid. Each defaults to one. */
+  span: Schema.optional(Schema.Struct({ columns: Schema.optional(TrackCount), rows: Schema.optional(TrackCount) })),
   /** Width over height: the axis it isn't given follows the one it is. */
   aspect: Schema.optional(Positive),
 })
@@ -374,18 +378,28 @@ export const Padding = Schema.Union([
 ])
 export type Padding = typeof Padding.Type
 
+/**
+ * Space between items or wrapped lines, in pixels: the same on both axes, or `{ x, y }`.
+ * An unset axis gets zero. A column uses `y`.
+ *
+ * @category layout
+ */
+export const Gap = Schema.Union([Length, Schema.Struct({ x: Schema.optional(Length), y: Schema.optional(Length) })])
+export type Gap = typeof Gap.Type
+
 /** How a row or a column spreads its children along it. */
 const Justify = Schema.Literals(["start", "center", "end", "between", "around", "evenly"])
 
 /**
  * Children side by side, `gap` apart, placed along by `justify` and across by `align`, which a
  * row also takes as `"baseline"`. With `wrap`, a child that doesn't fit starts a new line.
+ * `gap: { x, y }` sets the space between children and between lines independently.
  *
  * @category layout
  */
 export const Row = Schema.Struct({
   direction: Schema.Literal("row"),
-  gap: Schema.optional(Length),
+  gap: Schema.optional(Gap),
   /** Where it places its children across; where the row itself goes is its geometry's `align`. */
   align: Schema.optional(Schema.Literals(["start", "center", "end", "baseline"])),
   justify: Schema.optional(Justify),
@@ -401,7 +415,7 @@ export type Row = typeof Row.Type
  */
 export const Column = Schema.Struct({
   direction: Schema.Literal("column"),
-  gap: Schema.optional(Length),
+  gap: Schema.optional(Gap),
   /** Where it places its children across; where the column itself goes is its geometry's `align`. */
   align: Schema.optional(Point),
   justify: Schema.optional(Justify),
@@ -433,22 +447,24 @@ export type Overlap = typeof Overlap.Type
  * @category layout
  */
 export const Columns = Schema.Union([
-  Schema.Int.check(Schema.isGreaterThanOrEqualTo(1)),
+  TrackCount,
   Schema.Struct({ min: Positive }),
   Schema.NonEmptyArray(Schema.Union([Length, Schema.Literals(["auto", "fill"])])),
 ])
 export type Columns = typeof Columns.Type
 
 /**
- * Children in cells, left to right and then down. A cell's content fills its cell along each axis
- * `align` doesn't give, but for what keeps an aspect of its own.
+ * Children in cells, left to right and then down. A child's `span` can take several columns or
+ * rows, including the gaps inside it. Later children continue from there in reading order.
+ * A child's content fills its area along each axis `align` doesn't give, but for what keeps an
+ * aspect of its own.
  *
  * @category layout
  */
 export const Grid = Schema.Struct({
   direction: Schema.Literal("grid"),
   columns: Columns,
-  gap: Schema.optional(Length),
+  gap: Schema.optional(Gap),
   /** Where it places each child in its cell; where the grid itself goes is its geometry's `align`. */
   align: Schema.optional(Align),
   padding: Schema.optional(Padding),
@@ -824,8 +840,12 @@ const corteFilters = {
     params: paramsOf(params),
   }),
   /**
-   * Adds noise over the layer's colors, `amount` from 0 to 1, a value for each of the layer's
-   * pixels, the same for the same `seed`: give it the frame number for grain that moves.
+   * Adds film grain over the layer's colors, `amount` from 0 to 1, anchored to the layer's pixel
+   * grid and the same for the same `seed`. `size` is how many of the layer's pixels across each
+   * grain is, 2 by default (classic 35 mm film grain at 1080p; pass `1` for raw 1 px static or
+   * `3`–`4` for coarser 16 mm stock). Give `seed` a new value every 2–3 frames — or use
+   * `Look.grain(h.reads.time)` — instead of every frame when file size matters, since per-frame
+   * noise inflates MP4 bitrate sharply.
    */
   Grain: (params: typeof Filters.GrainParams.Encoded): Filter => ({ filter: "corte/Grain", params: paramsOf(params) }),
   /** Keeps `levels` even steps of each of red, green and blue, from 2 to 256: banded, poster colors. */

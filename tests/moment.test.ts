@@ -1,6 +1,6 @@
 import { describe, expect, it } from "@effect/vitest"
 import { Duration, Effect, Equal, Option, Schema } from "effect"
-import { Animation, Moment } from "corte-video"
+import { Animation, Easing, Moment } from "corte-video"
 
 const at = (seconds: number) => Moment.makeUnsafe(Duration.seconds(seconds))
 const rate = Moment.FrameRate.make
@@ -70,7 +70,7 @@ describe("Moment", () => {
     expect(Moment.progress(at(1.5), motion)).toBe(0.5)
     expect(Moment.progress(at(3), motion)).toBe(1)
     expect(at(1.25).pipe(Moment.progress(motion))).toBe(0.25)
-    expect(Moment.progress(at(1.5), { ...motion, easing: "easeIn" })).toBe(Animation.Easing.easeIn(0.5))
+    expect(Moment.progress(at(1.5), { ...motion, easing: Easing.easeIn })).toBe(Easing.evaluate(Easing.easeIn, 0.5))
     // A motion with no length jumps at its moment.
     expect(Moment.progress(at(0.9), { from: at(1), to: at(1) })).toBe(0)
     expect(Moment.progress(at(1), { from: at(1), to: at(1) })).toBe(1)

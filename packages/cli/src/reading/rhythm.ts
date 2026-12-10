@@ -16,14 +16,14 @@ export interface Shot {
   readonly name: string
   readonly startFrame: number
   readonly frames: number
-  /** The transition it enters with, by kind; it cuts in without one. */
+  /** The transition it enters with, by name; it cuts in without one. */
   readonly enters?: Transition | undefined
   /** Cut short by the stretch a render covers, at its start or its end: `frames` isn't its length. */
   readonly partial?: true | undefined
 }
 
-/** The kinds of transition a shot enters with. */
-export type Transition = NonNullable<Composition.SceneSpan["transition"]>["kind"]
+/** The transition name a shot enters with. */
+export type Transition = NonNullable<Composition.SceneSpan["transition"]>["name"]
 
 /** Frames where two shots blend, as a shot entering with a transition does over the cut. */
 export interface Blend {
@@ -79,7 +79,7 @@ export const planFor = (
   const shots = film.scenes.flatMap((scene): ReadonlyArray<Shot> => {
     const clipped = clip(scene.startFrame, scene.durationInFrames)
     if (clipped === undefined) return []
-    const enters = scene.startFrame >= start ? scene.transition?.kind : undefined
+    const enters = scene.startFrame >= start ? scene.transition?.name : undefined
     const partial = clipped.frames < scene.durationInFrames
     return [
       {

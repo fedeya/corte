@@ -154,7 +154,11 @@ describe.concurrent("plans", { timeout: 60_000 }, () => {
 })
 
 /** Runs the CLI in a folder, without provider keys in its environment; gives its stdout as JSON and its exit code. */
-const corte = Effect.fnUntraced(function* (cwd: string, args: ReadonlyArray<string>) {
+const corte = Effect.fnUntraced(function* (
+  cwd: string,
+  args: ReadonlyArray<string>,
+  env: Readonly<Record<string, string | undefined>> = {},
+) {
   const spawner = yield* ChildProcessSpawner.ChildProcessSpawner
   const child = yield* spawner.spawn(
     ChildProcess.make(process.execPath, [cli, ...args], {
@@ -162,7 +166,7 @@ const corte = Effect.fnUntraced(function* (cwd: string, args: ReadonlyArray<stri
       stdin: "ignore",
       stderr: "ignore",
       extendEnv: true,
-      env: { OPENAI_API_KEY: undefined, GEMINI_API_KEY: undefined },
+      env: { OPENAI_API_KEY: undefined, GEMINI_API_KEY: undefined, ...env },
     }),
   )
   const out = yield* child.stdout.pipe(Stream.decodeText(), Stream.mkString)
@@ -658,7 +662,7 @@ describe.concurrent("the CLI answers in JSON", { timeout: 60_000 }, () => {
               name: "Blue",
               startFrame: 10,
               durationInFrames: 4,
-              transition: { kind: "fade", startFrame: 8, durationInFrames: 4 },
+              transition: { name: "fade", startFrame: 8, durationInFrames: 4 },
               startSeconds: 1.05,
               endSeconds: 1.35,
               length: { holds: "exactly", seconds: 0.3 },
@@ -1157,7 +1161,11 @@ describe.concurrent("the CLI answers in JSON", { timeout: 60_000 }, () => {
         expect(new TextDecoder().decode(written.subarray(8, 12))).toBe("WEBP")
 
         // Every 4 frames: the bird's coming and going known to within 4 frames, and said so.
-        const sparse = yield* motion("--view", "Bird", "--every", "4")
+        const sparse = yield* corte(
+          root,
+          ["motion", "tests/fixtures/motion.ts", "--view", "Bird", "--every", "4", "--json"],
+          { CORTE_RASTER_DEVICE: "unused" },
+        )
         expect(sparse.answer).toMatchObject({
           frames: { every: 4, sampled: 8 },
           views: [
@@ -1286,6 +1294,14 @@ describe.concurrent("the CLI answers in JSON", { timeout: 60_000 }, () => {
           code: 0,
           answer: { ok: true, counts: { unchanged: 4, changed: 0, missing: 0, incomparable: 0 } },
         })
+        // Approved and checked on the CPU on any machine, whatever it's asked to draw on: a GPU,
+        // which draws the ball's edge a shade apart, or one missing, changes nothing.
+        for (const device of ["cpu", "gpu"]) {
+          expect(
+            yield* corte(folder, ["snapshot", "check", "Film.ts", "--raster-device", device, "--json"]),
+            device,
+          ).toMatchObject({ code: 0, answer: { ok: true, counts: { unchanged: 4 } } })
+        }
 
         // A shot before them moves every frame 5 later; a square in the second shot changes it there only.
         yield* film({ opening: true, square: true })
@@ -1370,11 +1386,32 @@ describe.concurrent("the CLI answers in JSON", { timeout: 60_000 }, () => {
     () =>
       Effect.gen(function* () {
         const film = yield* (yield* FileSystem.FileSystem).makeTempDirectoryScoped()
-        const { answer, code } = yield* corte(film, ["doctor", "--json"])
+        const args = ["doctor", "--json"]
+        const [{ answer, code }, automatic, cpu, cpuFromEnv] = yield* Effect.all(
+          [
+            corte(film, args, { CORTE_RASTER_DEVICE: undefined }),
+            corte(film, [...args, "--raster-device", "auto"], { CORTE_RASTER_DEVICE: "cpu" }),
+            corte(film, [...args, "--raster-device", "cpu"], { CORTE_RASTER_DEVICE: "unused" }),
+            corte(film, args, { CORTE_RASTER_DEVICE: "cpu" }),
+          ],
+          { concurrency: "unbounded" },
+        )
         expect(code).toBe(0)
-        expect(answer).toMatchObject({ ok: true, platform: yield* nativePlatform, can: { render: true } })
-        const { checks } = yield* Schema.decodeUnknownEffect(
+        expect(answer).toMatchObject({
+          ok: true,
+          platform: yield* nativePlatform,
+          can: { render: true },
+          drawsOn: { kind: expect.stringMatching(/^(cpu|gpu)$/) },
+        })
+        for (const selected of [cpu, cpuFromEnv]) {
+          expect(selected).toMatchObject({
+            code: 0,
+            answer: { can: { render: true }, drawsOn: { kind: "cpu", reason: "selected" } },
+          })
+        }
+        const { checks, drawsOn } = yield* Schema.decodeUnknownEffect(
           Schema.Struct({
+            drawsOn: Schema.Unknown,
             checks: Schema.Array(
               Schema.Struct({
                 id: Schema.String,
@@ -1386,6 +1423,7 @@ describe.concurrent("the CLI answers in JSON", { timeout: 60_000 }, () => {
             ),
           }),
         )(answer)
+        expect(automatic).toMatchObject({ code: 0, answer: { drawsOn } })
         expect(checks.map((check) => check.id)).toEqual(
           expect.arrayContaining(["ffmpeg", "gpu", "hearing", "generate:openai", "generate:chatgpt", "blender", "uv"]),
         )
@@ -1393,6 +1431,104 @@ describe.concurrent("the CLI answers in JSON", { timeout: 60_000 }, () => {
           ok: false,
           next: "export OPENAI_API_KEY=…",
         })
+      }).pipe(Effect.scoped, Effect.provide(services)),
+    120_000,
+  )
+
+  it.effect(
+    "check: --scene and --range check only the selected frames",
+    () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem
+        const folder = yield* fs.makeTempDirectoryScoped()
+        const inter = fileURLToPath(new URL("./fixtures/JetBrainsMono-Medium.ttf", import.meta.url))
+        yield* fs.writeFileString(
+          `${folder}/Film.ts`,
+          [
+            'import { Effect } from "effect"',
+            'import { Assets, Composition, Film, Video } from "corte-video"',
+            `const Font = Assets.font("Mono", new URL(${JSON.stringify(`file://${inter}`)}))`,
+            'const Missing = Assets.font("Missing", new URL("file:///nonexistent.ttf"))',
+            "const Broken = Video.view({",
+            '  name: "Broken",',
+            "  reads: { time: Video.Time },",
+            "  view: (h) => {",
+            '    if (h.reads.time.frame === 2) throw new Error("Shot one fails")',
+            '    return h.label.geometry({ at: { x: 4, y: 20 }, anchor: { y: "baseline" } }).style({ font: Missing }).children("bad")',
+            "  },",
+            "})",
+            "const Lot = Video.view({",
+            '  name: "Lot",',
+            '  view: (h) => h.rect.geometry({ width: 80, height: 40 }).style({ fill: "#112233" }),',
+            "})",
+            "const Tail = Video.view({",
+            '  name: "Tail",',
+            "  view: (h) =>",
+            '    h.label.geometry({ at: { x: 60, y: 20 }, anchor: { y: "baseline" } }).style({ font: Font, fontSize: 16 }).children("Overflowing"),',
+            "})",
+            "export default Composition.entry(",
+            "  Film.composition({",
+            "    video: { width: 80, height: 40, fps: 10 },",
+            "    assets: { fonts: [Font] },",
+            "    timeline: () =>",
+            "      Effect.gen(function* () {",
+            '        yield* Film.shot(Broken, Effect.sleep("1 second"))',
+            '        yield* Film.shot(Lot, Effect.sleep("1 second"))',
+            '        yield* Film.shot(Tail, Effect.sleep("1 second"))',
+            "      }),",
+            "  }),",
+            ")",
+          ].join("\n"),
+        )
+
+        // Checking the clean shot passes even though Broken fails on frame 2.
+        const lot = yield* corte(folder, ["check", "Film.ts", "--scene", "Lot", "--json"])
+        expect(lot.code).toBe(0)
+        expect(lot.answer).toEqual({
+          ok: true,
+          frames: 10,
+          startFrame: 10,
+          endFrame: 20,
+          undeclared: [],
+          broken: [],
+          picture: [],
+          footage: [],
+        })
+
+        // Checking a range across Lot and Tail finds only Tail's off-frame text within that range.
+        const ranged = yield* corte(folder, ["check", "Film.ts", "--range", "1.5s:2.5s", "--json"])
+        expect(ranged.code).toBe(0)
+        expect(ranged.answer).toMatchObject({
+          ok: true,
+          frames: 10,
+          startFrame: 15,
+          endFrame: 25,
+          undeclared: [],
+          broken: [],
+          picture: [{ code: "text_off_frame", shot: "Tail", firstFrame: 20, lastFrame: 24, frames: 5 }],
+        })
+
+        // Checking a range inside Broken fails with check_failed and reports the selected span.
+        const broken = yield* corte(folder, ["check", "Film.ts", "--scene", "Broken", "--range", "0s:0.5s", "--json"])
+        expect(broken.code).not.toBe(0)
+        expect(broken.answer).toMatchObject({
+          ok: false,
+          code: "check_failed",
+          frames: 5,
+          startFrame: 0,
+          endFrame: 5,
+          broken: [{ firstFrame: 2, frames: 1 }],
+          undeclared: [{ kind: "font", key: "Missing", firstFrame: 0, lastFrame: 4, frames: 4 }],
+        })
+
+        // Invalid scene and reversed range fail cleanly before checking frames.
+        const unknown = yield* corte(folder, ["check", "Film.ts", "--scene", "Nowhere", "--json"])
+        expect(unknown.code).not.toBe(0)
+        expect(unknown.answer).toMatchObject({ ok: false, code: "frame_error", reason: "unknown_scene_error" })
+
+        const reversed = yield* corte(folder, ["check", "Film.ts", "--range", "2s:1s", "--json"])
+        expect(reversed.code).not.toBe(0)
+        expect(reversed.answer).toMatchObject({ ok: false, code: "position_error", reason: "reversed_range_error" })
       }).pipe(Effect.scoped, Effect.provide(services)),
     120_000,
   )

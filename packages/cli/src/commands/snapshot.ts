@@ -19,7 +19,7 @@ import { answering, Json } from "../terminal/report.ts"
 import * as Monitor from "../terminal/monitor.ts"
 import * as Position from "../reading/position.ts"
 import { namedScene, sourceArgs } from "../flags.ts"
-import { meantAt, prepare, rasterizer } from "../film.ts"
+import { meantAt, prepare, rasterizerOnCpu } from "../film.ts"
 
 const snapshotFolder = Flag.Directory("snapshots").pipe(
   Flag.withDescription("Where the approved frames are kept; by default snapshots/<Film> next to the film"),
@@ -161,7 +161,8 @@ const snapshotSave = Command.make(
         }),
       )
     },
-    (effect) => effect.pipe(Effect.provide(rasterizer), Effect.scoped, meantAt, answering),
+    // On the CPU, as every machine draws alike there and approved frames may come from another.
+    (effect) => effect.pipe(Effect.provide(rasterizerOnCpu), Effect.scoped, meantAt, answering),
   ),
 ).pipe(
   Command.withDescription(
@@ -317,7 +318,8 @@ const snapshotCheck = Command.make(
       else yield* answer(report, lines, card)
       return yield* new SnapshotMismatch({ message, reported: true })
     },
-    (effect) => effect.pipe(Effect.provide(rasterizer), Effect.scoped, meantAt, answering),
+    // On the CPU, as every machine draws alike there and approved frames may come from another.
+    (effect) => effect.pipe(Effect.provide(rasterizerOnCpu), Effect.scoped, meantAt, answering),
   ),
 ).pipe(
   Command.withDescription(

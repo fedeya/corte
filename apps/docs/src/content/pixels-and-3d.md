@@ -79,7 +79,10 @@ const Postcard = Video.view({
       .geometry({ at: { x: 160 + h.reads.time.frame * 4, y: 160 }, width: 640, height: 400 })
       .style({
         fill: "#E8D5B0",
-        filters: [Scene.Filter.Grain({ amount: 0.08, seed: h.reads.time.frame }), Vignette.with({ amount: 0.6 })],
+        filters: [
+          Scene.Filter.Grain({ amount: 0.08, size: 2, seed: Math.floor(h.reads.time.frame / 2) }),
+          Vignette.with({ amount: 0.6 }),
+        ],
       })
       .children(h.label.geometry({ align: "center" }).style({ fontSize: 72, fill: "#3A2A1A" }).children("Greetings")),
 })
@@ -525,7 +528,7 @@ A normal map can also be made in code, as any texture: a `Space.Texture` whose p
 
 ### Focus and motion blur
 
-A camera's `focus` keeps what's at `distance` sharp (the target's distance by default) and blurs the rest. `blur` is how blurry something infinitely far away gets, as a share of the picture's height: 0.01 is soft, 0.03 a portrait, and 0 all sharp, so a depth of field can ease down to none. An easing that overshoots, as `"backOut"` or a spring, takes it below 0 on the way, which fails: hold it with `Math.max(0, blur)`.
+A camera's `focus` keeps what's at `distance` sharp (the target's distance by default) and blurs the rest. `blur` is how blurry something infinitely far away gets, as a share of the picture's height: 0.01 is soft, 0.03 a portrait, and 0 all sharp, so a depth of field can ease down to none. A curve such as `Easing.backOut` or a spring can take blur below 0 while it overshoots. Hold it at 0 with `Math.max(0, blur)`.
 
 Motion blur averages several moments around the frame. Write the world as a function of time and pass it to `Space.shutter`:
 

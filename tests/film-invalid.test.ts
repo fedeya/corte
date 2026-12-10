@@ -1,6 +1,6 @@
 import { describe, expect, it } from "@effect/vitest"
 import { Duration, Effect, Schema } from "effect"
-import { Film, Mix, Moment, Sound, Speech, Tempo, Video } from "corte-video"
+import { Film, Mix, Moment, Sound, Speech, Tempo, Transition, Video } from "corte-video"
 import { stereoPcm16 } from "./fixtures/wav.ts"
 
 // A value no film can keep fails the operation it's given to, where the timeline can catch it, and
@@ -144,7 +144,7 @@ describe("Film.InvalidValueError", () => {
             Effect.sync(() => {
               ran = true
             }),
-            { key: "b", enter: { kind: "fade", over: "0 seconds" } },
+            { key: "b", transition: Transition.fade("0 seconds") },
           )
         })
         expect((yield* Effect.flip(Film.layout(entered))).reason).toMatchObject({
@@ -152,8 +152,8 @@ describe("Film.InvalidValueError", () => {
           what: "transition",
         })
         expect(ran).toBe(false)
-        // A kind corte doesn't draw, which only the type checker refuses, and `corte render` doesn't
-        // run it: refused, saying which kinds there are, before the program runs.
+        // A value that wasn't made with Transition, which only the type checker refuses, and
+        // `corte render` doesn't run it: refused before the program runs.
         const crossfaded = Effect.gen(function* () {
           yield* Film.shot(Black, Effect.sleep("1 second"), { key: "a" })
           yield* Film.shot(
@@ -161,14 +161,14 @@ describe("Film.InvalidValueError", () => {
             Effect.sync(() => {
               ran = true
             }),
-            // @ts-expect-error "crossfade" isn't a kind of transition: a fade is
-            { key: "b", enter: { kind: "crossfade", over: "0.5 seconds" } },
+            // @ts-expect-error a plain object isn't a Transition value
+            { key: "b", transition: { kind: "crossfade", over: "0.5 seconds" } },
           )
         })
         const refused = yield* Effect.flip(Film.layout(crossfaded))
         expect(refused.reason).toMatchObject({ _tag: "InvalidValueError", what: "transition" })
         expect(refused.message).toBe(
-          `The shot "b" enters with "crossfade": a transition is "fade", "wipe", "slide", "iris", "slice" or "zoom". Leave enter out for a cut (at 1 s)`,
+          `The shot "b" was given a transition that wasn't made with Transition (use Transition.fade("0.5 seconds"), Transition.iris(...), or one made with Transition.make). Leave transition out for a cut (at 1 s)`,
         )
         expect(ran).toBe(false)
       }),

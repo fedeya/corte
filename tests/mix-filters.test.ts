@@ -1,6 +1,6 @@
 import { describe, expect, it } from "@effect/vitest"
 import { Duration, Effect, Schema } from "effect"
-import { Composition, Film, Footage, Mix, Moment, Sound, Speech, Video } from "corte-video"
+import { Easing, Composition, Film, Footage, Mix, Moment, Sound, Speech, Video } from "corte-video"
 import { chorus, phaser } from "../packages/core/src/internal/dsp/modulation.ts"
 import { gate, loudness } from "../packages/core/src/internal/dsp/dynamics.ts"
 import { echo, lowpass, shelf, width, crush } from "../packages/core/src/internal/dsp/filters.ts"
@@ -220,7 +220,7 @@ describe("a filter's knobs moving", () => {
               filters: [
                 Mix.lowpass([
                   ["start", 400],
-                  ["hit", 8000, "easeIn"],
+                  ["hit", 8000, Easing.easeIn],
                 ]),
               ],
             }),
@@ -237,7 +237,7 @@ describe("a filter's knobs moving", () => {
           : frequency?.map(([time, value, easing]) => [Duration.toSeconds(time), value, easing]),
       ).toEqual([
         [0, 400, undefined],
-        [0.5, 8000, "easeIn"],
+        [0.5, 8000, Easing.easeIn],
       ])
     }),
   )

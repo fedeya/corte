@@ -193,7 +193,7 @@ export const timeline = Film.shot(
 )
 ```
 
-A change gets to what it sets `over` a length of time, eased by `easing`, from what's heard as it starts, and goes back over `release` when it ends, `"1 second"` or `{ over: "1 second", easing: "easeIn" }`; at once without them. What it sets is a value, not a share of what's in force: a dip to 0.4 under a line is 0.4 whatever the scene set the music to. The latest change still lasting wins: a fade inside a scene's fade is heard while it lasts, then the scene's again. A change that ends as another starts hands over to it, so two in a row make a ramp up and down. Inserts don't replace each other: each comes off when it ends, and what went into it rings on, as a reverb's tail does.
+A change gets to what it sets `over` a length of time, eased by `easing`, from what's heard as it starts, and goes back over `release` when it ends, `"1 second"` or `{ over: "1 second", easing: Easing.easeIn }`; at once without them. What it sets is a value, not a share of what's in force: a dip to 0.4 under a line is 0.4 whatever the scene set the music to. The latest change still lasting wins: a fade inside a scene's fade is heard while it lasts, then the scene's again. A change that ends as another starts hands over to it, so two in a row make a ramp up and down. Inserts don't replace each other: each comes off when it ends, and what went into it rings on, as a reverb's tail does.
 
 `Mix.fadeScoped`, `Mix.panScoped` and `Mix.insertScoped` last until the Scope they're made in closes, or until you yield their `stop`. One made in a shot ends at its cut. To end one in a later shot, make it in a Scope that shot closes:
 
@@ -233,7 +233,7 @@ Where a sound, a clip of footage or a line sits in the mix is said where it's pl
 
 - `gain`: how loud, 1 as it is and 0 for none.
 - `pan`: from -1, the left, to 1, the right; the middle by default.
-- `fadeIn` and `fadeOut`: how long it takes to come in from silence and go back to it, `"0.5 seconds"`, or `{ over: "2 seconds", easing: "easeOut" }`. A sound stopped before its end, or a loop whose Scope closes, fades out from there, ringing past the stop. A fade out ends by the film's end at the latest, so a score that plays to the end is heard fading.
+- `fadeIn` and `fadeOut`: how long it takes to come in from silence and go back to it, `"0.5 seconds"`, or `{ over: "2 seconds", easing: Easing.easeOut }`. A sound stopped before its end, or a loop whose Scope closes, fades out from there, ringing past the stop. A fade out ends by the film's end at the latest, so a score that plays to the end is heard fading.
 
 `gain` and `pan` can move: give points `[at, value]` or `[at, value, easing]` instead of a number, counted from where the sound starts, as an animation's keyframes are. Before the first point the value is the first's, and after the last it stays at the last's. A gain moves in decibels, so a fade sounds even.
 
@@ -241,7 +241,7 @@ A point's `at` is a Duration, `"1 second"`, or a point by name: a sound's `"star
 
 ```ts
 import { Effect } from "effect"
-import { Film, Foley, Sound, Video } from "corte-video"
+import { Easing, Film, Foley, Sound, Video } from "corte-video"
 
 const Road = Video.view({ name: "Road", view: (h) => h.group() })
 
@@ -250,7 +250,7 @@ export const timeline = Film.shot(
   Effect.gen(function* () {
     // A car going by: in from the left, loudest at its peak, out to the right by its end.
     yield* Sound.play(Foley.whoosh({ length: "2 seconds" }), {
-      pan: [["start", -1], ["end", 1, "easeInOut"]],
+      pan: [["start", -1], ["end", 1, Easing.easeInOut]],
       gain: [["start", 0.3], ["peak", 1], ["end", 0.3]],
     })
     yield* Effect.sleep("2 seconds")
@@ -283,7 +283,7 @@ Every number a filter takes, besides a length of time and a loudness, can move a
 
 ```ts
 import { Effect } from "effect"
-import { Foley, Futz, Mix, Sound, Speech } from "corte-video"
+import { Easing, Foley, Futz, Mix, Sound, Speech } from "corte-video"
 
 class Arcade extends Speech.Voice<Arcade>()("film/Arcade", { speaker: "ARCADE" }) {}
 
@@ -295,7 +295,7 @@ export const cue = Effect.gen(function* () {
     filters: [
       Mix.lowpass([
         ["start", 400],
-        ["peak", 12_000, "easeIn"],
+        ["peak", 12_000, Easing.easeIn],
       ]),
     ],
   })
