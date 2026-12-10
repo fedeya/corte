@@ -28,7 +28,6 @@ const counting = () => {
     prepare: (loaded) =>
       Effect.succeed({
         png: () => Effect.succeed(new Uint8Array()),
-        svg: () => Effect.succeed(""),
         rgba: (frame) =>
           Effect.gen(function* () {
             for (const node of frame.root.children) {
@@ -70,7 +69,12 @@ const drawers = (shade: number, shown: number) => ({
         alpha: false,
         sound: undefined,
         frameAt: (time) =>
-          Effect.succeed({ index: Math.round(time * 30), bytes: new Uint8Array([shown]), type: "image/jpeg" }),
+          Effect.succeed({
+            index: Composition.FrameIndex.make(Math.round(time * 30)),
+            width: 8,
+            height: 8,
+            rgba: new Uint8Array(8 * 8 * 4).fill(shown),
+          }),
       },
     ],
   ]),

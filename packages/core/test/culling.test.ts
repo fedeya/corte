@@ -1,7 +1,7 @@
 import { describe, expect, it } from "@effect/vitest"
-import { Resvg } from "@resvg/resvg-js"
 import { Effect } from "effect"
 import { Assets, Scene } from "corte-video"
+import type { Rasterizer } from "corte-video"
 import * as Geometry from "../src/render/geometry.ts"
 import * as Inspect from "../src/render/inspect.ts"
 import * as Layout from "../src/render/layout.ts"
@@ -23,26 +23,35 @@ const lit = (pixels: Uint8Array) => {
   return count
 }
 
-// A path alone needs no fonts; loading the system's would take most of each draw.
-const alone = { font: { loadSystemFonts: false } }
-
-/** Whether any of a path's ink, moved by `move`, lands on the frame, as resvg draws the path alone. */
-const inkShows = (d: string, move: { readonly x: number; readonly y: number }) => {
-  const { pixels } = new Resvg(
-    `<svg xmlns="http://www.w3.org/2000/svg" width="${viewport.width}" height="${viewport.height}"><path transform="translate(${move.x} ${move.y})" d="${d}" fill="#fff"/></svg>`,
-    alone,
-  ).render()
+/** Whether any of a path's ink, moved by `move`, lands on the frame as Skia draws it alone. */
+const inkShows = Effect.fnUntraced(function* (
+  canvas: Rasterizer.Canvas,
+  d: string,
+  move: { readonly x: number; readonly y: number },
+) {
+  const pixels = yield* canvas.rgba(
+    Scene.Frame({
+      width: viewport.width,
+      height: viewport.height,
+      root: Scene.Group({ children: [Scene.Group({ translate: move, children: [Scene.Path({ d, fill: white })] })] }),
+    }),
+  )
   for (let i = 3; i < pixels.length; i += 4) if ((pixels[i] ?? 0) > 0) return true
   return false
-}
+})
 
 /** The whole pixels a path's ink covers, drawn alone on a canvas wide enough for any random path. */
-const inkBox = (d: string) => {
+const inkBox = Effect.fnUntraced(function* (canvas: Rasterizer.Canvas, d: string) {
   const [size, middle] = [1200, 600]
-  const { pixels } = new Resvg(
-    `<svg xmlns="http://www.w3.org/2000/svg" width="${size}" height="${size}"><path transform="translate(${middle} ${middle})" d="${d}" fill="#fff"/></svg>`,
-    alone,
-  ).render()
+  const pixels = yield* canvas.rgba(
+    Scene.Frame({
+      width: size,
+      height: size,
+      root: Scene.Group({
+        children: [Scene.Group({ translate: { x: middle, y: middle }, children: [Scene.Path({ d, fill: white })] })],
+      }),
+    }),
+  )
   let [left, top, right, bottom] = [size, size, -1, -1]
   for (let y = 0; y < size; y++) {
     for (let x = 0; x < size; x++) {
@@ -54,7 +63,7 @@ const inkBox = (d: string) => {
     }
   }
   return right < 0 ? undefined : { x: left - middle, y: top - middle, width: right - left, height: bottom - top }
-}
+})
 
 // A fixed sequence of numbers, so every run draws the same paths.
 const sequence = (seed: number) => {
@@ -266,8 +275,7 @@ describe("Culling", () => {
   it.effect("keeps what's under a group scaled small, once a group inside it scales it back", () =>
     Effect.gen(function* () {
       const { look, loaded } = yield* skia()
-      // Shrunk to a millionth and grown back: Skia draws the square, though resvg drops a
-      // transform this small on its own.
+      // Shrunk to a millionth and grown back: Skia draws the square cleanly.
       const tiny = Scene.Group({
         children: [
           {
@@ -292,17 +300,18 @@ describe("Culling", () => {
   it.effect(
     "keeps every random path whose ink just touches an edge of the frame",
     () =>
-      Effect.sync(() => {
+      Effect.gen(function* () {
+        const { canvas } = yield* skia()
         const random = sequence(7)
         const missed: Array<string> = []
         let shown = 0
         for (let i = 0; i < 200; i++) {
           const d = randomPath(random)
-          // The whole pixels its ink covers, drawn alone: resvg's `getBBox` is loose round a quadratic.
-          const box = inkBox(d)
+          // The whole pixels its ink covers, drawn alone on Skia.
+          const box = yield* inkBox(canvas, d)
           if (box === undefined || box.width < 2 || box.height < 2) continue
           // Moved so that box overlaps each edge of the frame by a pixel; whether the ink shows there,
-          // in part of that pixel, is what resvg draws of the path alone.
+          // in part of that pixel, is what Skia draws of the path alone.
           const moves = [
             { x: 120 - box.x - 1, y: 40 - box.y - box.height / 2 },
             { x: 1 - box.x - box.width, y: 40 - box.y - box.height / 2 },
@@ -310,7 +319,7 @@ describe("Culling", () => {
             { x: 60 - box.x - box.width / 2, y: 1 - box.y - box.height },
           ]
           for (const move of moves) {
-            if (!inkShows(d, move)) continue
+            if (!(yield* inkShows(canvas, d, move))) continue
             shown++
             const visible = Geometry.shapeBox(
               { _tag: "Path", d, fill: white },
@@ -322,7 +331,7 @@ describe("Culling", () => {
         expect(missed).toEqual([])
         // Most of the moves put ink on the frame, so the check isn't empty.
         expect(shown).toBeGreaterThan(400)
-      }),
+      }).pipe(Effect.provide(services)),
     30_000,
   )
 

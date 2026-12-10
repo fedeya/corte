@@ -1,20 +1,19 @@
-import { Resvg } from "@resvg/resvg-js"
 import { OpenTuiTest } from "@effect/ui-opentui/testing"
 import { describe, expect, it } from "@effect/vitest"
 import { ConfigProvider, Console, Effect, Option, Schema, Sink, Stdio } from "effect"
+import * as Png from "@corte/core/internal/png"
 import * as Answer from "../src/terminal/answer.ts"
 import * as Cards from "../src/terminal/cards/index.ts"
 import { Json } from "../src/terminal/report.ts"
 import * as Terminal from "../src/terminal/terminal.ts"
 import * as Tui from "../src/terminal/tui.ts"
 
-const png = Uint8Array.from(
-  new Resvg(
-    '<svg xmlns="http://www.w3.org/2000/svg" width="64" height="36"><rect width="64" height="36" fill="#ff0000"/></svg>',
-  )
-    .render()
-    .asPng(),
-)
+const redPixels = new Uint8Array(64 * 36 * 4)
+for (let i = 0; i < redPixels.length; i += 4) {
+  redPixels[i] = 255
+  redPixels[i + 3] = 255
+}
+const png = Png.encode({ width: 64, height: 36, rgba: redPixels })
 
 const written = { shown: "out/frame.png", url: "file:///tmp/out/frame.png", size: 8000 }
 
@@ -277,7 +276,7 @@ const cards: ReadonlyArray<Cards.Shown> = [
     parts: [
       { kind: "source", name: "Rain", ms: 14_000 },
       { kind: "raster", ms: 6000 },
-      { kind: "svg", ms: 480 },
+      { kind: "filters", ms: 480 },
     ],
     prepareParts: [
       { kind: "voices", name: "kokoro", ms: 1900 },
@@ -422,7 +421,7 @@ describe("a command's card", () => {
       // The CPU all of it took: 107.6 s in 26.9 s keeps four cores busy.
       expect(text).toMatch(/cpu +1m 47s · 4\.0 of 16 cores busy/)
       // What a frame was made of, over 240 frames, and what preparing was.
-      expect(text).toMatch(/parts +source Rain 58ms · raster 25ms · svg 2\.0ms a frame/)
+      expect(text).toMatch(/parts +source Rain 58ms · raster 25ms · filters 2\.0ms a frame/)
       expect(text).toMatch(/prepare +voices kokoro 1\.90s · timeline 600ms/)
       // What the measures show, read whole, and the command that tries the fix.
       expect(text.replaceAll(/\s+/g, " ")).toContain("▲ Falling took 83% of the drawing and kept 1.0 of 16 cores busy")

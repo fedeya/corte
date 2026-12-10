@@ -83,48 +83,6 @@ impl Picture {
         );
         Ok(Self::Raster(raster(width, height, bytes)?))
     }
-
-    /// Import a standalone vector drawing once. Resolve only embedded data and retain decoded
-    /// images alongside the tree, so replay at another scale still draws the original vectors.
-    pub fn vector(svg: &str, embedded: Vec<Vec<u8>>) -> Result<Self> {
-        let mut images = HashMap::new();
-        let mut kinds = Vec::with_capacity(embedded.len());
-        for bytes in embedded {
-            let data = Arc::new(bytes);
-            images.insert(Arc::as_ptr(&data) as usize, decode(&data)?);
-            kinds.push(match image::guess_format(&data)? {
-                image::ImageFormat::Png => ImageKind::PNG(data),
-                image::ImageFormat::Jpeg => ImageKind::JPEG(data),
-                image::ImageFormat::WebP => ImageKind::WEBP(data),
-                image::ImageFormat::Gif => ImageKind::GIF(data),
-                _ => anyhow::bail!("unsupported picture in vector resource"),
-            });
-        }
-        let options = Options {
-            image_href_resolver: ImageHrefResolver {
-                resolve_string: Box::new(|href, _| {
-                    let index = href.strip_prefix("corte:picture:")?.parse::<usize>().ok()?;
-                    kinds.get(index).cloned()
-                }),
-                resolve_data: ImageHrefResolver::default_data_resolver(),
-            },
-            ..Options::default()
-        };
-        let tree = Tree::from_str(svg, &options)?;
-        drop(options);
-        let size = skia_safe::Size::new(tree.size().width(), tree.size().height());
-        let bounds = skia_safe::Rect::from_wh(size.width, size.height);
-        let mut recorder = skia_safe::PictureRecorder::new();
-        render::tree(
-            &tree,
-            recorder.begin_recording(bounds, true),
-            &render::Context { images: &images },
-        );
-        let picture = recorder
-            .finish_recording_as_picture(Some(&bounds))
-            .context("could not record SVG artwork")?;
-        Ok(Self::Vector(picture, size))
-    }
 }
 
 impl Assets {
@@ -161,21 +119,56 @@ pub struct Drawing<'a> {
     pub sksl_gpu_sources: &'a std::cell::Cell<u32>,
 }
 
-/// An SVG file as usvg reads it and writes it back plain: its CSS applied, its shapes and text as
-/// paths, set in the fonts given and never the machine's.
-pub struct Plain {
-    pub svg: String,
+/// An imported SVG parsed once with usvg and recorded directly into a reusable Skia picture.
+pub struct PreparedSvg {
+    pub picture: Arc<Picture>,
     pub width: f32,
     pub height: f32,
     /// The pictures it links to, by URL or path, rather than holds as data: left out, as a film
     /// never reads files.
     pub linked: Vec<String>,
+    /// Whether the parsed tree contains at least one visible drawable node.
+    pub has_drawn: bool,
+    /// First embedded picture problem encountered while resolving `data:` URIs, as `(kind, detail)`.
+    pub image_error: Option<(String, String)>,
 }
 
-/// Reads an SVG file with these fonts, by path, and `family`, the face every family it names and
-/// lacks falls back to; with none, it has no text to set.
-pub fn plain(text: &str, font_files: &[String], family: Option<&str>) -> Result<Plain> {
+fn group_has_drawn(group: &usvg::Group) -> bool {
+    group.children().iter().any(|node| match node {
+        usvg::Node::Path(path) => path.is_visible(),
+        usvg::Node::Image(image) => image.is_visible(),
+        usvg::Node::Text(text) => group_has_drawn(text.flattened()),
+        usvg::Node::Group(inner) => group_has_drawn(inner),
+    })
+}
+
+fn count_group_paths(group: &usvg::Group) -> u32 {
+    group
+        .children()
+        .iter()
+        .map(|node| match node {
+            usvg::Node::Path(_) => 1,
+            usvg::Node::Text(text) => count_group_paths(text.flattened()),
+            usvg::Node::Group(inner) => count_group_paths(inner),
+            usvg::Node::Image(image) => match image.kind() {
+                usvg::ImageKind::SVG(tree) => count_group_paths(tree.root()),
+                _ => 0,
+            },
+        })
+        .sum()
+}
+
+/// Counts path shapes usvg produces for an SVG with no fonts loaded.
+pub fn count_svg_paths(text: &str) -> Result<u32> {
+    let tree = Tree::from_str(text, &Options::default()).context("could not parse the SVG")?;
+    Ok(count_group_paths(tree.root()))
+}
+
+/// Parses an SVG once with the film's fonts and records it directly as a Skia picture.
+pub fn prepare_svg(text: &str, font_files: &[String], family: Option<&str>) -> Result<PreparedSvg> {
     let linked: Mutex<Vec<String>> = Mutex::new(Vec::new());
+    let image_error: Mutex<Option<(String, String)>> = Mutex::new(None);
+    let images: Mutex<HashMap<usize, Shared>> = Mutex::new(HashMap::new());
     let mut fonts = fontdb::Database::new();
     for file in font_files {
         fonts
@@ -189,11 +182,63 @@ pub fn plain(text: &str, font_files: &[String], family: Option<&str>) -> Result<
         fonts.set_cursive_family(family);
         fonts.set_fantasy_family(family);
     }
+    let default_data = ImageHrefResolver::default_data_resolver();
     let options = Options {
         font_family: family.map_or_else(|| Options::default().font_family, str::to_string),
         fontdb: Arc::new(fonts),
         image_href_resolver: ImageHrefResolver {
-            resolve_data: ImageHrefResolver::default_data_resolver(),
+            resolve_data: Box::new(|mime, data, opts| {
+                let record_error = |kind: &str, detail: String| {
+                    if let Ok(mut slot) = image_error.lock()
+                        && slot.is_none()
+                    {
+                        *slot = Some((kind.to_owned(), detail));
+                    }
+                };
+                match mime {
+                    "image/svg+xml" => {
+                        let resolved = default_data(mime, data, opts);
+                        if resolved.is_none() {
+                            record_error(
+                                "unreadable",
+                                "it embeds an SVG picture that can't be read".to_owned(),
+                            );
+                        }
+                        resolved
+                    }
+                    "image/png" | "image/jpeg" | "image/jpg" | "image/gif" | "image/webp" => {
+                        match decode(&data) {
+                            Ok(shared) => {
+                                let ptr = Arc::as_ptr(&data) as usize;
+                                if let Ok(mut map) = images.lock() {
+                                    map.insert(ptr, shared);
+                                }
+                                match mime {
+                                    "image/png" => Some(ImageKind::PNG(data)),
+                                    "image/jpeg" | "image/jpg" => Some(ImageKind::JPEG(data)),
+                                    "image/gif" => Some(ImageKind::GIF(data)),
+                                    "image/webp" => Some(ImageKind::WEBP(data)),
+                                    _ => None,
+                                }
+                            }
+                            Err(_) => {
+                                record_error(
+                                    "unreadable",
+                                    "it embeds a picture that can't be decoded: embed it again as a PNG or a JPEG".to_owned(),
+                                );
+                                None
+                            }
+                        }
+                    }
+                    other => {
+                        record_error(
+                            "unsupported",
+                            format!("it embeds a {other} picture: a PNG, JPEG, GIF, WebP or SVG is drawn"),
+                        );
+                        None
+                    }
+                }
+            }),
             resolve_string: Box::new(|href, _| {
                 if let Ok(mut linked) = linked.lock() {
                     linked.push(href.to_string());
@@ -206,85 +251,42 @@ pub fn plain(text: &str, font_files: &[String], family: Option<&str>) -> Result<
     let tree = Tree::from_str(text, &options).context("could not parse the SVG")?;
     drop(options);
     let size = tree.size();
-    Ok(Plain {
-        svg: pictures_in_place(&tree, tree.to_string(&usvg::WriteOptions::default())),
+    let has_drawn = group_has_drawn(tree.root());
+    let decoded = images.into_inner().unwrap_or_default();
+    let bounds = skia_safe::Rect::from_wh(size.width(), size.height());
+    let mut recorder = skia_safe::PictureRecorder::new();
+    render::tree(
+        &tree,
+        recorder.begin_recording(bounds, true),
+        &render::Context { images: &decoded },
+    );
+    let picture = recorder
+        .finish_recording_as_picture(Some(&bounds))
+        .context("could not record SVG artwork")?;
+    Ok(PreparedSvg {
+        picture: Arc::new(Picture::Vector(
+            picture,
+            skia_safe::Size::new(size.width(), size.height()),
+        )),
         width: size.width(),
         height: size.height(),
         linked: linked.into_inner().unwrap_or_default(),
+        has_drawn,
+        image_error: image_error.into_inner().unwrap_or_default(),
     })
 }
 
-// usvg keeps a picture an feImage names by file or data at the origin, to be shown at the
-// primitive's subregion, and writes it as an element the feImage names by id, which draws where
-// it stands. Each is named instead through a group that moves it to its subregion, so the file
-// written draws as the one read, whatever its ids are renamed to.
-fn pictures_in_place(tree: &Tree, mut svg: String) -> String {
-    let mut moved = String::new();
-    for filter in tree.filters() {
-        for primitive in filter.primitives() {
-            let usvg::filter::Kind::Image(image) = primitive.kind() else {
-                continue;
-            };
-            let [usvg::Node::Group(group)] = image.root().children() else {
-                continue;
-            };
-            if !filter::is_picture(image.root()) {
-                continue;
-            }
-            let id = group.id();
-            let mut at = format!("{id}-at");
-            while svg.contains(&format!("id=\"{at}\"")) || moved.contains(&format!("id=\"{at}\"")) {
-                at.push('-');
-            }
-            let named = format!("xlink:href=\"#{id}\"");
-            if !svg.contains(&named) {
-                continue;
-            }
-            svg = svg.replace(&named, &format!("xlink:href=\"#{at}\""));
-            let rect = primitive.rect();
-            moved.push_str(&format!(
-                "<g id=\"{at}\" transform=\"translate({} {})\"><use xlink:href=\"#{id}\"/></g>",
-                rect.x(),
-                rect.y()
-            ));
-        }
-    }
-    if moved.is_empty() {
-        return svg;
-    }
-    match svg.find("<defs>") {
-        Some(start) => {
-            svg.insert_str(start + "<defs>".len(), &moved);
-            svg
-        }
-        None => svg,
-    }
-}
-
-/// Encode a decoded video frame only when requested as an image.
-pub fn encode_picture(rgba: &[u8], width: u32, height: u32, alpha: bool) -> Result<Vec<u8>> {
+/// Encode straight RGBA pixels as a PNG.
+pub fn encode_png(rgba: &[u8], width: u32, height: u32) -> Result<Vec<u8>> {
     ensure!(
         (width as usize)
             .checked_mul(height as usize)
             .and_then(|n| n.checked_mul(4))
             == Some(rgba.len()),
-        "invalid video frame dimensions"
+        "invalid RGBA dimensions"
     );
     let mut bytes = Vec::new();
-    if alpha {
-        PngEncoder::new(&mut bytes).write_image(rgba, width, height, ExtendedColorType::Rgba8)?;
-    } else {
-        let rgb: Vec<u8> = rgba
-            .chunks_exact(4)
-            .flat_map(|p| [p[0], p[1], p[2]])
-            .collect();
-        image::codecs::jpeg::JpegEncoder::new_with_quality(&mut bytes, 95).encode(
-            &rgb,
-            width,
-            height,
-            ExtendedColorType::Rgb8,
-        )?;
-    }
+    PngEncoder::new(&mut bytes).write_image(rgba, width, height, ExtendedColorType::Rgba8)?;
     Ok(bytes)
 }
 

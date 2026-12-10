@@ -65,7 +65,7 @@ const program = Effect.gen(function* () {
   const options: ts.CompilerOptions = { ...config?.options, noUnusedLocals: false, noUnusedParameters: false }
   const program = ts.createProgram([corte], options)
   const checker = program.getTypeChecker()
-  // Short names: `MissingImage`, not `import("./svg.ts").MissingImage`.
+  // Short names: `MissingAsset`, not `import("./rasterizer.ts").MissingAsset`.
   const flags = ts.TypeFormatFlags.NoTruncation | ts.TypeFormatFlags.UseAliasDefinedOutsideCurrentScope
 
   const problems: Array<string> = []

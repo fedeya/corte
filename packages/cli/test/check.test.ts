@@ -569,13 +569,11 @@ describe("corte check", () => {
             timeline: () => Film.shot(Card, Effect.sleep("1 second")),
           }),
         )
-        const drawing = prepared.assets.images.get(Scene.AssetId.make("Logo"))
-        return {
-          picture: (yield* Check.check(prepared)).picture,
-          content: drawing?.type === "image/svg+xml" ? drawing.drawing.content : "",
-        }
+        const { canvas } = yield* skiaOver(prepared.assets)
+        const drawn = yield* canvas.rgba(yield* prepared.sceneAt(Composition.FrameIndex.make(0)))
+        return { picture: (yield* Check.check(prepared)).picture, pixels: drawn }
       })
-      const { picture, content: inInter } = yield* checked('font-family="Arial, sans-serif"')
+      const { picture, pixels: inInter } = yield* checked('font-family="Arial, sans-serif"')
       expect(picture.map(({ code, node, frames, asset, missing }) => [code, node, frames, asset, missing])).toEqual([
         ["svg_font_missing", "r.0", 10, "Logo", ["Arial"]],
       ])
@@ -610,29 +608,29 @@ describe("corte check", () => {
       // A font declared under the name it asks for draws it, here in another face.
       const stood = yield* checked('font-family="Arial, sans-serif"', [Assets.font("Arial", bungee)])
       expect(stood.picture).toEqual([])
-      expect(stood.content).not.toBe(inInter)
+      expect(stood.pixels).not.toEqual(inInter)
       // So in the shorthand, past its style and weight: Bungee has neither, so it draws the same.
       const shorthand = yield* checked(`style="font:italic 400 30px Arial"`, [Assets.font("Arial", bungee)])
       expect(shorthand.picture).toEqual([])
-      expect(shorthand.content).toBe(stood.content)
-      // resvg doesn't read the shorthand: it's written out, its size and family drawn as longhands are.
+      expect(shorthand.pixels).toEqual(stood.pixels)
+      // usvg doesn't read the shorthand: it's written out, its size and family drawn as longhands are.
       const large = yield* checked(`style="font:50px/1.2 Arial"`, [Assets.font("Arial", bungee)])
-      expect(large.content).not.toBe(stood.content)
-      expect(large.content).toBe(
+      expect(large.pixels).not.toEqual(stood.pixels)
+      expect(large.pixels).toEqual(
         (yield* checked(`style="font-size:50px;line-height:1.2;font-family:Arial"`, [Assets.font("Arial", bungee)]))
-          .content,
+          .pixels,
       )
       // Each shorthand sets what it doesn't say back to normal, as CSS does: a bold one before it is undone.
       const weights = [
         Assets.font("Bold", new URL("../../../examples/cuadro/assets/fonts/Inter-Bold.otf", import.meta.url)),
       ]
-      const regular = (yield* checked(`style="font:30px Inter"`, weights)).content
-      expect((yield* checked(`style="font:bold 30px Inter"`, weights)).content).not.toBe(regular)
-      expect((yield* checked(`style="font:bold 30px Inter;font:30px Inter"`, weights)).content).toBe(regular)
+      const regular = (yield* checked(`style="font:30px Inter"`, weights)).pixels
+      expect((yield* checked(`style="font:bold 30px Inter"`, weights)).pixels).not.toEqual(regular)
+      expect((yield* checked(`style="font:bold 30px Inter;font:30px Inter"`, weights)).pixels).toEqual(regular)
       // Its priority kept, and a name that needs quotes in an attribute in single ones.
       const important = yield* checked('style="font-family: Arial !important"', [Assets.font("Arial", bungee)])
       expect(important.picture).toEqual([])
-      expect(important.content).toBe(stood.content)
+      expect(important.pixels).toEqual(stood.pixels)
       expect((yield* checked("font-family='Logo Sans'", [Assets.font("Logo Sans", bungee)])).picture).toEqual([])
       // A family only what draws no text asks for: a rule that matches nothing, a rectangle's, and a
       // font's own declaration.
@@ -648,7 +646,7 @@ describe("corte check", () => {
       // And so in CSS, in quotes.
       const quoted = yield* checked('text{font-family:"Arial"}', [Assets.font("Arial", bungee)])
       expect(quoted.picture).toEqual([])
-      expect(quoted.content).not.toBe((yield* checked('text{font-family:"Inter"}')).content)
+      expect(quoted.pixels).not.toEqual((yield* checked('text{font-family:"Inter"}')).pixels)
     }).pipe(Effect.scoped, Effect.provide(services)),
   )
 

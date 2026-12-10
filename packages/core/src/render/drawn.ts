@@ -1,4 +1,4 @@
-// The laid tree: what layout makes of a frame and what svg.ts draws. Every box is where layout put
+// The laid tree: what layout makes of a frame and what Skia draws. Every box is where layout put
 // it, in its parent group's coordinates, and every size, gradient, clip and origin is in pixels.
 // It's corte's own: a view writes the Scene IR, which says where things go; this says where they
 // are. A node of the frame is one node here, at the same path, so what drawing finds wrong names

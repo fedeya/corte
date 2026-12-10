@@ -215,12 +215,6 @@ pub struct Pixels {
 }
 
 #[napi(object)]
-pub struct EncodedImage {
-    pub href: String,
-    pub bytes: Uint8Array,
-}
-
-#[napi(object)]
 pub struct SharedImage<'env> {
     pub href: String,
     pub image: Unknown<'env>,
@@ -232,7 +226,6 @@ pub struct Render {
     size: Size,
     on_gpu: bool,
     pixels: Vec<Pixels>,
-    encoded: Vec<EncodedImage>,
     output: Output,
     #[cfg(target_os = "macos")]
     shared: Vec<(String, corte_space::MetalImage)>,
@@ -309,7 +302,7 @@ impl Task for Render {
     type JsValue = Rendered;
 
     fn compute(&mut self) -> Result<Self::Output> {
-        let mut layers = self
+        let layers = self
             .pixels
             .iter()
             .map(|p| {
@@ -319,12 +312,6 @@ impl Task for Render {
                 ))
             })
             .collect::<Result<HashMap<_, _>>>()?;
-        for image in &self.encoded {
-            layers.insert(
-                image.href.clone(),
-                Picture::decode(&image.bytes).map_err(failure)?,
-            );
-        }
         let mut lent = if self.on_gpu {
             let (device, _) = gpu()?;
             #[cfg(target_os = "macos")]
@@ -397,8 +384,9 @@ impl Task for Render {
         drop(lent);
         let bytes = match self.output {
             Output::Rgba { .. } => pixels,
-            Output::Png => video_skia::encode_picture(&pixels, width as u32, height as u32, true)
-                .map_err(failure)?,
+            Output::Png => {
+                video_skia::encode_png(&pixels, width as u32, height as u32).map_err(failure)?
+            }
         };
         Ok((
             bytes,
@@ -519,17 +507,14 @@ impl SkiaRasterizer {
     }
 
     #[napi]
-    pub fn add_vector(
-        &mut self,
-        href: String,
-        svg: String,
-        embedded: Vec<Uint8Array>,
-    ) -> Result<()> {
-        self.set(
-            href,
-            Picture::vector(&svg, embedded.iter().map(|b| b.to_vec()).collect())
-                .map_err(failure)?,
-        )
+    pub fn add_vector(&mut self, href: String, svg: &PreparedSvg) -> Result<()> {
+        let snapshot = self
+            .assets
+            .as_mut()
+            .ok_or_else(|| Error::from_reason("Skia renderer is closed"))?;
+        let assets = Arc::make_mut(snapshot);
+        assets.images.insert(href, Arc::clone(&svg.picture));
+        Ok(())
     }
 
     #[napi]
@@ -540,7 +525,6 @@ impl SkiaRasterizer {
         width: i32,
         height: i32,
         pixels: Vec<Pixels>,
-        encoded: Vec<EncodedImage>,
         png: bool,
         background: Option<u32>,
         shared: Option<Vec<SharedImage>>,
@@ -577,7 +561,6 @@ impl SkiaRasterizer {
             size: (width, height),
             on_gpu: self.on_gpu,
             pixels,
-            encoded,
             #[cfg(target_os = "macos")]
             shared,
             output: if png {
@@ -603,37 +586,6 @@ impl SkiaRasterizer {
             .then(|| gpu().map(|(gpu, _)| gpu.driver_key()))
             .transpose()
     }
-}
-
-pub struct EncodePicture {
-    rgba: Uint8Array,
-    width: u32,
-    height: u32,
-    alpha: bool,
-}
-impl Task for EncodePicture {
-    type Output = Vec<u8>;
-    type JsValue = TrackedBuffer;
-    fn compute(&mut self) -> Result<Vec<u8>> {
-        video_skia::encode_picture(&self.rgba, self.width, self.height, self.alpha).map_err(failure)
-    }
-    fn resolve(&mut self, _: Env, output: Vec<u8>) -> Result<TrackedBuffer> {
-        Ok(TrackedBuffer(output))
-    }
-}
-#[napi]
-pub fn encode_picture(
-    rgba: Uint8Array,
-    width: u32,
-    height: u32,
-    alpha: bool,
-) -> AsyncTask<EncodePicture> {
-    AsyncTask::new(EncodePicture {
-        rgba,
-        width,
-        height,
-        alpha,
-    })
 }
 
 // A frame of straight RGBA as planar YUV 4:2:0 for the encoder: BT.709's matrix in the limited
@@ -697,26 +649,78 @@ impl Task for ToYuv420 {
     }
 }
 
-/// An SVG file as usvg writes it back plain, its size, and the pictures it links to.
-#[napi(object)]
-pub struct PlainSvg {
-    pub svg: String,
-    pub width: f64,
-    pub height: f64,
-    pub linked: Vec<String>,
+/// An imported SVG parsed once with usvg and recorded directly as a reusable Skia picture.
+#[napi]
+pub struct PreparedSvg {
+    picture: Arc<Picture>,
+    width: f64,
+    height: f64,
+    linked: Vec<String>,
+    has_drawn: bool,
+    image_error_kind: Option<String>,
+    image_error_detail: Option<String>,
 }
 
-/// Reads an SVG file as a film draws it: with the film's fonts, by path, and `family`, the face a
-/// family it names and lacks falls back to. Fails with why usvg can't read it.
 #[napi]
-pub fn read_svg(text: String, font_files: Vec<String>, family: Option<String>) -> Result<PlainSvg> {
-    let plain = video_skia::plain(&text, &font_files, family.as_deref()).map_err(failure)?;
-    Ok(PlainSvg {
-        svg: plain.svg,
-        width: f64::from(plain.width),
-        height: f64::from(plain.height),
-        linked: plain.linked,
+impl PreparedSvg {
+    #[napi(getter)]
+    pub fn width(&self) -> f64 {
+        self.width
+    }
+
+    #[napi(getter)]
+    pub fn height(&self) -> f64 {
+        self.height
+    }
+
+    #[napi(getter)]
+    pub fn linked(&self) -> Vec<String> {
+        self.linked.clone()
+    }
+
+    #[napi(getter)]
+    pub fn has_drawn(&self) -> bool {
+        self.has_drawn
+    }
+
+    #[napi(getter)]
+    pub fn image_error_kind(&self) -> Option<String> {
+        self.image_error_kind.clone()
+    }
+
+    #[napi(getter)]
+    pub fn image_error_detail(&self) -> Option<String> {
+        self.image_error_detail.clone()
+    }
+}
+
+/// Parses an SVG once with the film's fonts and records it directly as a Skia picture.
+#[napi]
+pub fn prepare_svg(
+    text: String,
+    font_files: Vec<String>,
+    family: Option<String>,
+) -> Result<PreparedSvg> {
+    let prepared = video_skia::prepare_svg(&text, &font_files, family.as_deref()).map_err(failure)?;
+    let (image_error_kind, image_error_detail) = match prepared.image_error {
+        Some((kind, detail)) => (Some(kind), Some(detail)),
+        None => (None, None),
+    };
+    Ok(PreparedSvg {
+        picture: prepared.picture,
+        width: f64::from(prepared.width),
+        height: f64::from(prepared.height),
+        linked: prepared.linked,
+        has_drawn: prepared.has_drawn,
+        image_error_kind,
+        image_error_detail,
     })
+}
+
+/// Counts path shapes usvg produces for an SVG with no fonts loaded.
+#[napi]
+pub fn count_svg_paths(text: String) -> Result<u32> {
+    video_skia::count_svg_paths(&text).map_err(failure)
 }
 
 #[napi]

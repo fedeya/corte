@@ -29,6 +29,7 @@ import * as Layers from "@corte/core/internal/layers"
 import * as Layout from "@corte/core/internal/layout"
 import * as Native from "@corte/core/internal/native"
 import * as Measure from "@corte/core/internal/measure"
+import * as Vector from "@corte/core/internal/vector"
 import { DrawSize } from "./draw-size.ts"
 
 const NativeFunction = Schema.declare(Predicate.isFunction)
@@ -162,6 +163,7 @@ type RasterLayer = {
   readonly columns: number
   readonly rows: number
   readonly root: Command
+  readonly samples?: ReadonlyArray<Command>
   readonly filters: Layers.NativeLayer["filters"]
   readonly placement: Pixels.Placement
 }
@@ -260,10 +262,13 @@ const prepare = (binding: Binding, assets: Assets.Loaded, onGpu: boolean) =>
     for (const [id, image] of assets.images) {
       const href = `corte:image:${id}`
       if (image.type === "image/svg+xml") {
-        const svg = `<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="${image.width}" height="${image.height}">${image.drawing.content}</svg>`
+        const prepared = Vector.preparedOf(image)
+        if (prepared === undefined) {
+          return yield* failed("registerImage")(new Error(`Vector image "${id}" was not prepared by Assets.load`))
+        }
         yield* Effect.try({
           try: () => {
-            Reflect.apply(methods.addVector, native, [href, svg, image.drawing.pictures.map((p) => p.bytes)])
+            Reflect.apply(methods.addVector, native, [href, prepared])
           },
           catch: failed("registerImage"),
         }).pipe(Effect.withSpan("Skia.prepareVector", { attributes: { [Measure.name]: id } }))
@@ -288,7 +293,6 @@ const prepare = (binding: Binding, assets: Assets.Loaded, onGpu: boolean) =>
       Effect.gen(function* () {
         const frames = new Map<string, string>()
         const rawFrames = new Map<string, Bitmap>()
-        const encodedFrames = new Map<string, { href: string; bytes: Uint8Array }>()
         const visibleLayers = new Set<string>()
         const command = (node: Drawn.Node, path: string, layers: Layers.Layers): Effect.Effect<Command, DrawError> => {
           if (node.opacity === 0) return Effect.succeed(empty)
@@ -340,7 +344,17 @@ const prepare = (binding: Binding, assets: Assets.Loaded, onGpu: boolean) =>
                           rows: native.frame.height,
                           placement: native.placement,
                           filters: native.filters,
-                          root: yield* command(native.frame.root, "r", native.layers),
+                          root:
+                            native.samples === undefined
+                              ? yield* command(native.frame.root, "r", native.layers)
+                              : empty,
+                          ...(native.samples === undefined
+                            ? {}
+                            : {
+                                samples: yield* Effect.forEach(native.samples, ({ frame, layers }) =>
+                                  command(frame.root, "r", layers),
+                                ),
+                              }),
                         }
                   return { ...node, mask, order: undefined, backdrop: undefined, children: [child] }
                 }
@@ -371,15 +385,9 @@ const prepare = (binding: Binding, assets: Assets.Loaded, onGpu: boolean) =>
                     const span = Effect.withSpan(Measure.drawing.footage, {
                       attributes: { [Measure.name]: node.asset },
                     })
-                    if (clip.pixelsAt === undefined) {
-                      const frame = yield* clip.frameAt(node.time).pipe(span)
-                      href = `corte:video:${node.asset}:${frame.index}`
-                      encodedFrames.set(href, { href, bytes: frame.bytes })
-                    } else {
-                      const frame = yield* clip.pixelsAt(node.time).pipe(span)
-                      href = `corte:video:${node.asset}:${frame.index}`
-                      rawFrames.set(href, { ...frame, href })
-                    }
+                    const frame = yield* clip.frameAt(node.time).pipe(span)
+                    href = `corte:video:${node.asset}:${frame.index}`
+                    rawFrames.set(href, { ...frame, href })
                     frames.set(key, href)
                   }
                 }
@@ -390,7 +398,6 @@ const prepare = (binding: Binding, assets: Assets.Loaded, onGpu: boolean) =>
         const root = yield* command(scene.root, "r", layers)
         const pixels = [...registered.filter(({ href }) => visibleLayers.has(href)), ...rawFrames.values()]
         const textures = shared.filter(({ href }) => visibleLayers.has(href))
-        const encoded = [...encodedFrames.values()]
         return yield* Effect.tryPromise({
           try: (): Promise<typeof Rendered.Type> =>
             Promise.resolve(
@@ -399,7 +406,6 @@ const prepare = (binding: Binding, assets: Assets.Loaded, onGpu: boolean) =>
                 scene.width,
                 scene.height,
                 pixels,
-                encoded,
                 output === "png",
                 background,
                 textures,
@@ -413,8 +419,7 @@ const prepare = (binding: Binding, assets: Assets.Loaded, onGpu: boolean) =>
               "corte.layer.pixels": layerPixels,
               "corte.layers.sksl.gpu": skslGpuLayers,
               "corte.sources.sksl.gpu": skslGpuSources,
-              "corte.images.bytes":
-                pixels.reduce((n, p) => n + p.rgba.byteLength, 0) + encoded.reduce((n, p) => n + p.bytes.byteLength, 0),
+              "corte.images.bytes": pixels.reduce((n, p) => n + p.rgba.byteLength, 0),
               "corte.images.metal": textures.length,
               "corte.output.bytes": bytes.byteLength,
             }),

@@ -19,8 +19,27 @@ pub(crate) struct Context<'a> {
     pub images: &'a HashMap<usize, Shared>,
 }
 
+fn has_unisolated_blend(parent: &usvg::Group) -> bool {
+    parent.children().iter().any(|node| match node {
+        usvg::Node::Group(group) => {
+            group.blend_mode() != usvg::BlendMode::Normal
+                || (!group.should_isolate() && has_unisolated_blend(group))
+        }
+        _ => false,
+    })
+}
+
 pub(crate) fn tree(tree: &usvg::Tree, canvas: &sk::Canvas, context: &Context) {
-    nodes(tree.root(), canvas, context);
+    // An imported SVG establishes an isolated viewport so root-level blend modes composite
+    // inside the SVG rather than against whatever sits behind it in the frame.
+    if has_unisolated_blend(tree.root()) {
+        let bounds = Rect::from_wh(tree.size().width(), tree.size().height());
+        canvas.save_layer(&SaveLayerRec::default().bounds(&bounds));
+        nodes(tree.root(), canvas, context);
+        canvas.restore();
+    } else {
+        nodes(tree.root(), canvas, context);
+    }
 }
 
 pub(crate) fn nodes(parent: &usvg::Group, canvas: &sk::Canvas, context: &Context) {

@@ -1,5 +1,5 @@
 // Layout: where every node of a frame goes, and how big it is. A pure pass from the Scene IR, which
-// says what a view means, to the laid tree svg.ts draws, which says where each thing is.
+// says what a view means, to the laid tree Skia draws, which says where each thing is.
 //
 // Constraints go down, sizes go up, and the parent places, as in Flutter, SwiftUI, Compose and
 // Yoga. A parent offers each child a room, each axis bounded or not and tight or loose; the child

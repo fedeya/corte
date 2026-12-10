@@ -249,7 +249,7 @@ export interface Spent {
   readonly waitMs: Float64Array
   readonly cpuMs: Float64Array
   readonly rssMiB: Float64Array
-  /** What drawing it was made of: its sources, filters, footage, SVG and raster, each its own time. */
+  /** What drawing it was made of: its sources, filters, footage and raster, each its own time. */
   readonly parts: Array<ReadonlyArray<Measure.Part> | undefined>
 }
 
