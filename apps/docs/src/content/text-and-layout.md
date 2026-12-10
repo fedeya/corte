@@ -55,7 +55,7 @@ Every node has a box. A group lays its children out in its own, the way Flutter 
 
 - A label wraps at its box's width: the room its group gives it, or its own `width` or `maxWidth`. A label with nothing to bound it doesn't wrap.
 - `textAlign` places its lines in its box: `start`, `center` or `end`. Without it, the lines follow where the label is placed: a label centered in its group, in a centered column or pinned by its middle has its lines centered too. A label as wide as its lines, pinned `at` a point with no `anchor` across, is pinned by its `textAlign` point, so `textAlign: "center"` alone centers it on the point.
-- `h.span` gives part of the text its own fill, font, size or opacity.
+- `h.span` gives part of the text its own fill, font, size or opacity, and moves it on its own: see [Moving letters and words](#moving-letters-and-words).
 - `\n` starts a new line, and `lineHeight` (1.2 by default) sets the spacing.
 - A label aligned to the bottom of its group grows upward as it wraps, as a subtitle does. Pinned `at` a point, `anchor: { y: "baseline" }` pins it by its first line's baseline, and `"lastBaseline"` by its last's.
 - `letterSpacing` adds space between letters, in pixels, and `stroke` outlines them.
@@ -79,6 +79,35 @@ export const Headline = Video.view({
     ),
 })
 ```
+
+## Moving letters and words
+
+A span takes `translate`, `transform` and `blur` as a node does, and they move what it draws from where layout put it. The label is laid out and shaped once, as a whole: its lines, its size and the text around a moving span stay where they are, and the kerning between spans stays. Split a title into a span per word or per letter, with `Animation.graphemes` so accents and emoji stay whole, to move each on its own. A span turns and scales about the middle of its own box on its line; `origin` picks another point. A span that moves, turns or blurs never wraps: it goes to the next line whole.
+
+```ts
+import { Animation, Easing, Video } from "corte-video"
+
+export const Title = Video.view({
+  name: "Title",
+  reads: { time: Video.Time },
+  view: (h) => {
+    const { frame } = h.reads.time
+    return h.label
+      .geometry({ align: "center" })
+      .style({ fontSize: 140, fill: "#FFFAED" })
+      .children(
+        ...Animation.graphemes("Hello, world").map((letter, i) => {
+          const p = Animation.progress(frame, { from: i * 2, to: 18 + i * 2, easing: Easing.easeOut })
+          return h.span
+            .style({ opacity: p, translate: { x: 0, y: (1 - p) * 60 }, transform: { rotation: (1 - p) * 30 } })
+            .children(letter)
+        }),
+      )
+  },
+})
+```
+
+Typing a line out is the same: each letter a span, shown once its time comes. A centered line keeps its place from the first letter, as it's laid out whole.
 
 ## Boxes and badges
 
