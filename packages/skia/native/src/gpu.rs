@@ -200,6 +200,53 @@ impl Context {
         })
     }
 
+    #[cfg(target_os = "macos")]
+    pub fn wrap_metal_surface(
+        &self,
+        image: &ProtocolObject<dyn MTLTexture>,
+        queue: &ProtocolObject<dyn MTLCommandQueue>,
+    ) -> Result<Surface> {
+        use objc2_metal::{MTLCommandQueue, MTLResource};
+        use skia_safe::gpu::{Mipmapped, SurfaceOrigin, mtl};
+
+        ensure!(
+            self.gpu().shares_metal_queue(queue),
+            "the Space and Skia Metal queues differ"
+        );
+        ensure!(
+            std::ptr::eq(&*image.device(), &*queue.device()),
+            "the texture and queue use different Metal devices"
+        );
+        let size = (image.width() as i32, image.height() as i32);
+        let mut direct = self.0.direct.borrow_mut();
+        // SAFETY: the texture is a private, hazard-tracked RGBA8Unorm Metal texture on this
+        // context's device and queue with render target and shader read usage.
+        pooled(|| {
+            let texture = unsafe {
+                let info = mtl::TextureInfo::new(std::ptr::from_ref(image).cast());
+                gpu::backend_textures::make_mtl(size, Mipmapped::No, &info, "Space input")
+            };
+            gpu::surfaces::wrap_backend_texture(
+                &mut direct,
+                &texture,
+                SurfaceOrigin::TopLeft,
+                None,
+                ColorType::RGBA8888,
+                None,
+                None,
+            )
+            .context("Skia could not wrap the Space input texture")
+        })
+    }
+
+    #[cfg(target_os = "macos")]
+    pub fn flush_and_submit_surface(&self, surface: &mut Surface) {
+        let mut direct = self.0.direct.borrow_mut();
+        pooled(|| {
+            direct.flush_and_submit_surface(surface, gpu::SyncCpu::No);
+        });
+    }
+
     /// A surface of this size to draw frames on, with no multisampling: Skia's GPU paths smooth
     /// their own edges, as its CPU ones do.
     pub(crate) fn surface(&self, width: i32, height: i32) -> Result<Surface> {

@@ -5,7 +5,7 @@ import * as Path from "effect/Path"
 import * as Predicate from "effect/Predicate"
 import * as Schema from "effect/Schema"
 import * as Semaphore from "effect/Semaphore"
-import type { Canvas, Drawer, Inputs, SourceError } from "../pixels.ts"
+import type { Canvas, Drawer, SourceError } from "../pixels.ts"
 import * as Native from "./native.ts"
 
 // The GPU that Space draws on, as a service. Its
@@ -189,26 +189,23 @@ export interface Stage {
 }
 
 type Size = Pick<Canvas, "width" | "height">
-export interface MetalTexture {
-  readonly handle: object
+
+export interface NativeSpaceBinding {
+  readonly stage: unknown
+  readonly frames: ReadonlyArray<WorldFrame>
+  readonly colors: ReadonlyArray<boolean>
 }
-type TextureStage = (
-  size: Size,
-  frames: ReadonlyArray<WorldFrame>,
-  textures: ReadonlyArray<FrameTexture>,
-  driverKey: string,
-) => Effect.Effect<MetalTexture | undefined, GpuError>
-type TextureDrawer = (
+
+export type NativeSpaceBinder = (
   size: Size,
   params: unknown,
-  inputs: Inputs,
-  driverKey: string,
-) => Effect.Effect<MetalTexture | undefined, SourceError>
+  inputNames: ReadonlyArray<string>,
+) => Effect.Effect<NativeSpaceBinding | undefined, SourceError>
 
 // A native capability of the actual stage and its prepared drawer. Custom implementations of
 // Gpu and Pixels keep their existing contracts and go through their normal RGBA path.
-export const textureStages = new WeakMap<Stage, TextureStage>()
-export const textureDrawers = new WeakMap<Drawer, TextureDrawer>()
+export const nativeStages = new WeakMap<Stage, unknown>()
+export const nativeSpaceBinders = new WeakMap<Drawer, NativeSpaceBinder>()
 
 /**
  * Text made solid: positions, normals and texture coordinates a vertex, three indices a triangle.
@@ -280,7 +277,6 @@ const decodeStage = Schema.decodeUnknownEffect(
     addTexture: NativeFunction,
     addPanorama: NativeFunction,
     render: NativeFunction,
-    renderTexture: Schema.optional(NativeFunction),
   }),
 )
 const decodeIndex = Schema.decodeUnknownEffect(Schema.Int)
@@ -304,7 +300,6 @@ const call = <A>(
 const framesInFlight = 3
 
 const decodeDrawn = Schema.decodeUnknownEffect(Schema.Undefined)
-const decodeTexture = Schema.decodeUnknownEffect(Schema.NullishOr(Schema.declare(Predicate.isObject)))
 
 /**
  * A native call that draws into a canvas off the main thread, once the GPU has room for it. The
@@ -381,25 +376,7 @@ const renderer = Effect.fnUntraced(function* (addon: Effect.Effect<unknown, GpuE
           Reflect.apply(methods.render, made, [...args(canvas, frames, textures), canvas.rgba]),
         ),
     }
-    const renderTexture = methods.renderTexture
-    if (renderTexture !== undefined) {
-      textureStages.set(staged, (size, frames, textures, driverKey) =>
-        permits
-          .withPermits(1)(
-            Effect.uninterruptible(
-              Effect.tryPromise({
-                try: (): Promise<unknown> =>
-                  Promise.resolve(Reflect.apply(renderTexture, made, [...args(size, frames, textures), driverKey])),
-                catch: callFailed("draw", false),
-              }),
-            ),
-          )
-          .pipe(
-            Effect.flatMap((image) => decodeTexture(image).pipe(Effect.mapError(callFailed("draw", true)))),
-            Effect.map((image) => (image === null || image === undefined ? undefined : { handle: image })),
-          ),
-      )
-    }
+    nativeStages.set(staged, made)
     return staged
   })
 

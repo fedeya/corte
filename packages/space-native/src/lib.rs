@@ -35,9 +35,12 @@ mod text;
 mod typescript;
 mod world;
 
-pub(crate) use gpu::gpu;
+pub use api::Renderer;
+pub use frame::{NativeTexture, PreparedFrame, prepare_frames};
 #[cfg(target_os = "macos")]
-pub use frame::metal::MetalImage;
+pub use frame::metal::{MetalImage, MetalInput, create_metal_input, metal_queue};
+pub(crate) use gpu::gpu;
+pub use store::Stage;
 
 pub(crate) fn failure(message: impl std::fmt::Display) -> Error {
     Error::from_reason(message.to_string())

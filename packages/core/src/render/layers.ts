@@ -5,7 +5,7 @@ import * as Effect from "effect/Effect"
 import type * as Schema from "effect/Schema"
 import * as Color from "../internal/color.ts"
 import * as Filters from "../internal/filters.ts"
-import { type MetalTexture, textureDrawers } from "../internal/gpu.ts"
+import { type NativeSpaceBinding, type WorldFrame, nativeSpaceBinders } from "../internal/gpu.ts"
 import * as Measure from "../internal/measure.ts"
 import * as Sksl from "../internal/sksl.ts"
 import * as Pixels from "../pixels.ts"
@@ -299,6 +299,20 @@ export interface NativeShader {
   readonly inputs: ReadonlyArray<{ readonly name: string; readonly scene: Drawn.Frame; readonly layers: Layers }>
 }
 
+/** A 3D Space source whose input scenes and output a rasterizer can draw natively without CPU round trips. */
+export interface NativeSpace {
+  readonly columns: number
+  readonly rows: number
+  readonly stage: unknown
+  readonly frames: ReadonlyArray<WorldFrame>
+  readonly inputs: ReadonlyArray<{
+    readonly scene: Drawn.Frame
+    readonly layers: Layers
+    readonly pixelated: boolean
+    readonly color: boolean
+  }>
+}
+
 export type { NativeFilter } from "../internal/filters.ts"
 
 /**
@@ -317,6 +331,13 @@ interface Resolver<A, E> {
     readonly bind: (node: Drawn.Pixels) => Effect.Effect<Sksl.Program | undefined, E>
     readonly register: (shader: NativeShader) => string
   }
+  readonly nativeSpace?: {
+    readonly bind: (
+      node: Drawn.Pixels,
+      size: Pick<Pixels.Canvas, "width" | "height">,
+    ) => Effect.Effect<NativeSpaceBinding | undefined, E>
+    readonly register: (space: NativeSpace) => string
+  }
   readonly nativeFilters?: (placement: LayerPlacement) => NativeLayer["filters"]["kind"] | undefined
   readonly nativeLayer?: (
     placement: LayerPlacement,
@@ -334,14 +355,13 @@ interface Resolver<A, E> {
     placement: PixelsPlacement,
     plan: NonNullable<ReturnType<typeof planPixels>>,
     inputs: ReadonlyArray<{ readonly input: Drawn.PixelsInput<Drawn.Node>; readonly drawn: A }>,
-    shareTextures: boolean,
   ) => Effect.Effect<string, E>
 }
 
 /** A frame's layers and pixels from sources, innermost first, as a resolver draws or writes them. */
 const resolveWith = <A, E>(scene: Drawn.Frame, fonts: Metrics.Fonts, resolver: Resolver<A, E>) => {
-  const resolve: (frame: Drawn.Frame, shareTextures?: boolean) => Effect.Effect<Layers, E | TextWithoutFontError> =
-    Effect.fnUntraced(function* (frame, shareTextures = false) {
+  const resolve: (frame: Drawn.Frame) => Effect.Effect<Layers, E | TextWithoutFontError> = Effect.fnUntraced(
+    function* (frame) {
       const placements = layersIn(frame.root, fonts)
       if (placements.length === 0) return noLayers
       // A frame drawn for a layer or an input names text without a font in it where it is in this one.
@@ -370,20 +390,41 @@ const resolveWith = <A, E>(scene: Drawn.Frame, fonts: Metrics.Fonts, resolver: R
           }))
           const shader = resolver.nativeShader
           const program = shader === undefined ? undefined : yield* shader.bind(node)
+          const space = program === undefined ? resolver.nativeSpace : undefined
+          const spaceBinding =
+            space === undefined ? undefined : yield* space.bind(node, { width: plan.columns, height: plan.rows })
           let href: string
           if (shader !== undefined && program !== undefined) {
             const drawnInputs = yield* Effect.forEach(inputs, ({ input, within, scene }) =>
-              resolve(scene, shareTextures).pipe(
+              resolve(scene).pipe(
                 Effect.map((layers) => ({ name: input.name, scene, layers })),
                 Effect.mapError(rebased(within)),
               ),
             )
             href = shader.register({ ...plan, program, inputs: drawnInputs })
+          } else if (space !== undefined && spaceBinding !== undefined) {
+            const drawnInputs = yield* Effect.forEach(inputs, ({ within, scene }, index) =>
+              resolve(scene).pipe(
+                Effect.map((layers) => ({
+                  scene,
+                  layers,
+                  pixelated: false,
+                  color: spaceBinding.colors[index] ?? true,
+                })),
+                Effect.mapError(rebased(within)),
+              ),
+            )
+            href = space.register({
+              ...plan,
+              stage: spaceBinding.stage,
+              frames: spaceBinding.frames,
+              inputs: drawnInputs,
+            })
           } else {
             const drawnInputs = yield* Effect.forEach(inputs, ({ input, scene, within }) =>
               inPlace(scene, within).pipe(Effect.map((drawn) => ({ input, drawn }))),
             )
-            href = yield* resolver.pixels(placement, plan, drawnInputs, shareTextures)
+            href = yield* resolver.pixels(placement, plan, drawnInputs)
           }
           drawn.set(placement.path, {
             href,
@@ -408,7 +449,7 @@ const resolveWith = <A, E>(scene: Drawn.Frame, fonts: Metrics.Fonts, resolver: R
                 root: { ...plan.frame.root, children: [child], order: undefined },
               }
               const path = Geometry.childPath(placement.node, placement.path, index)
-              return resolve(sampleFrame, false).pipe(
+              return resolve(sampleFrame).pipe(
                 Effect.map((innerLayers) => ({ frame: sampleFrame, layers: innerLayers })),
                 Effect.mapError(rebased((inner) => path + inner.slice(`${Geometry.rootPath}.0`.length))),
               )
@@ -420,9 +461,7 @@ const resolveWith = <A, E>(scene: Drawn.Frame, fonts: Metrics.Fonts, resolver: R
             })
             continue
           }
-          const innerLayers = yield* resolve(plan.frame, shareTextures && native === "SkSL").pipe(
-            Effect.mapError(rebased(layerWithin(placement))),
-          )
+          const innerLayers = yield* resolve(plan.frame).pipe(Effect.mapError(rebased(layerWithin(placement))))
           drawn.set(placement.path, {
             href: yield* resolver.nativeLayer(placement, plan, innerLayers, native),
             ...plan.place,
@@ -449,8 +488,9 @@ const resolveWith = <A, E>(scene: Drawn.Frame, fonts: Metrics.Fonts, resolver: R
         })
       }
       return drawn
-    })
-  return resolve(scene, true)
+    },
+  )
+  return resolve(scene)
 }
 
 /** A filter's failure, saying which layer it filtered. */
@@ -530,7 +570,7 @@ export const resolveLayers = <E>({
   register,
   nativeLayer,
   nativeShader,
-  textureDevice,
+  nativeSpace,
 }: {
   readonly scene: Drawn.Frame
   readonly fonts: Metrics.Fonts
@@ -543,8 +583,7 @@ export const resolveLayers = <E>({
    */
   readonly nativeLayer?: ((layer: NativeLayer) => Effect.Effect<string, E | TextWithoutFontError>) | undefined
   readonly nativeShader?: ((shader: NativeShader) => string) | undefined
-  /** A Metal compositor can register a source texture for the final frame. */
-  readonly textureDevice?: { readonly driverKey: string; readonly register: (image: MetalTexture) => string }
+  readonly nativeSpace?: ((space: NativeSpace) => string) | undefined
 }): Effect.Effect<Layers, E | MissingAsset | Pixels.SourceError | TextWithoutFontError> =>
   resolveWith<Uint8Array, E | MissingAsset | Pixels.SourceError | TextWithoutFontError>(scene, fonts, {
     frame: draw,
@@ -561,6 +600,24 @@ export const resolveLayers = <E>({
               return bind === undefined
                 ? Effect.undefined
                 : bind(
+                    given(node.params),
+                    (node.inputs ?? []).map(({ name }) => name),
+                  )
+            },
+          },
+        }),
+    ...(nativeSpace === undefined
+      ? {}
+      : {
+          nativeSpace: {
+            register: nativeSpace,
+            bind: (node: Drawn.Pixels, size: Pick<Pixels.Canvas, "width" | "height">) => {
+              const drawer = sources.get(node.source)
+              const bind = drawer === undefined ? undefined : nativeSpaceBinders.get(drawer)
+              return bind === undefined
+                ? Effect.undefined
+                : bind(
+                    size,
                     given(node.params),
                     (node.inputs ?? []).map(({ name }) => name),
                   )
@@ -644,7 +701,7 @@ export const resolveLayers = <E>({
       }
       return yield* register(drawn)
     }),
-    pixels: Effect.fnUntraced(function* ({ node }, plan, inputs, shareTextures) {
+    pixels: Effect.fnUntraced(function* ({ node }, plan, inputs) {
       const source = sources.get(node.source)
       if (source === undefined) return yield* new MissingAsset({ kind: "source", key: node.source })
       const size = { width: plan.columns, height: plan.rows }
@@ -652,13 +709,6 @@ export const resolveLayers = <E>({
         inputs.map(({ input: { name, width, height }, drawn }) => [name, { width, height, rgba: drawn }] as const),
       )
       const span = Effect.withSpan(Measure.drawing.source, { attributes: { [Measure.name]: node.source } })
-      if (shareTextures && textureDevice !== undefined) {
-        const drawTexture = textureDrawers.get(source)
-        if (drawTexture !== undefined) {
-          const image = yield* drawTexture(size, given(node.params), canvases, textureDevice.driverKey).pipe(span)
-          if (image !== undefined) return textureDevice.register(image)
-        }
-      }
       const canvas = { ...size, rgba: new Uint8Array(size.width * size.height * 4) }
       yield* source.fill(canvas, given(node.params), canvases).pipe(span)
       return yield* register(canvas)

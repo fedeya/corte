@@ -12,7 +12,7 @@ import {
   type WorldSettings,
   writeInstance,
 } from "./generated/space-native.ts"
-import { Gpu, type GpuError, textureStages } from "./gpu.ts"
+import { Gpu, type GpuError, nativeStages } from "./gpu.ts"
 import { InvalidSurfacesError, SpaceError } from "./space-errors.ts"
 import * as M from "./space-math.ts"
 import { pose } from "./space-skin.ts"
@@ -758,12 +758,12 @@ export const stage = Effect.fnUntraced(function* (
   const prepareFrame = Effect.fnUntraced(function* (
     canvas: Pick<Pixels.Canvas, "width" | "height">,
     shot: Shot,
-    inputs: Pixels.Inputs,
+    inputNames: ReadonlyArray<string>,
   ) {
     // The frame's own textures come after the source's, numbered on from them.
     const named = new Map(pictures)
     const drawn = new Map<string, number>()
-    for (const [index, name] of [...inputs.keys()].entries()) {
+    for (const [index, name] of inputNames.entries()) {
       named.set(name, statics + index)
       drawn.set(name, statics + index)
     }
@@ -783,28 +783,35 @@ export const stage = Effect.fnUntraced(function* (
         }),
     })
     // Each of the frame's own pictures holds colors, unless its things lay it as a normal map.
-    const frameTextures = [...inputs.entries()].map(([name, input]) => ({
-      canvas: input,
-      color: used.uses.get(name) !== "normalMap",
-    }))
-    return { frames, frameTextures }
+    const colors = inputNames.map((name) => used.uses.get(name) !== "normalMap")
+    return { frames, colors }
   })
-  const texture = textureStages.get(staging)
+  const nativeStage = nativeStages.get(staging)
   return {
-    fill: (canvas: Pixels.Canvas, shot: Shot, inputs: Pixels.Inputs) =>
-      prepareFrame(canvas, shot, inputs).pipe(
-        Effect.flatMap(({ frames, frameTextures }) =>
-          staging.render(canvas, frames, frameTextures).pipe(Effect.mapError(failed)),
+    fill: (canvas: Pixels.Canvas, shot: Shot, inputs: Pixels.Inputs) => {
+      const entries = [...inputs.entries()]
+      return prepareFrame(
+        canvas,
+        shot,
+        entries.map(([name]) => name),
+      ).pipe(
+        Effect.flatMap(({ frames, colors }) =>
+          staging
+            .render(
+              canvas,
+              frames,
+              entries.map(([, input], index) => ({ canvas: input, color: colors[index] ?? true })),
+            )
+            .pipe(Effect.mapError(failed)),
         ),
-      ),
-    texture:
-      texture === undefined
+      )
+    },
+    bind:
+      nativeStage === undefined
         ? undefined
-        : (size: Pick<Pixels.Canvas, "width" | "height">, shot: Shot, inputs: Pixels.Inputs, driverKey: string) =>
-            prepareFrame(size, shot, inputs).pipe(
-              Effect.flatMap(({ frames, frameTextures }) =>
-                texture(size, frames, frameTextures, driverKey).pipe(Effect.mapError(failed)),
-              ),
+        : (size: Pick<Pixels.Canvas, "width" | "height">, shot: Shot, inputNames: ReadonlyArray<string>) =>
+            prepareFrame(size, shot, inputNames).pipe(
+              Effect.map(({ frames, colors }) => ({ stage: nativeStage, frames, colors })),
             ),
   }
 })

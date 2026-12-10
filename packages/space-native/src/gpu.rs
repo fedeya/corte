@@ -194,7 +194,7 @@ impl Gpu {
             compare: Some(wgpu::CompareFunction::LessEqual),
             ..Default::default()
         });
-        let white_view = upload_texture(&device, &queue, 1, 1, &[255, 255, 255, 255], Holds::Data);
+        let white_view = upload_texture(&device, &queue, &passes.mipmap, 1, 1, &[255, 255, 255, 255], Holds::Data);
         let white = material(&device, &layouts.material, &white_view, &smooth_sampler);
         // Round the horizon the picture goes on; at the poles it holds.
         let sky_sampler = device.create_sampler(&wgpu::SamplerDescriptor {

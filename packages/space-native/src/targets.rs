@@ -7,36 +7,50 @@ use napi::bindgen_prelude::Result;
 use crate::failure;
 use crate::gpu::{COLOR, DEPTH, DEPTH_VIEW, NORMAL, OUT, SINGLE, SPOT_SIZE};
 
-/// Frames on the GPU at once. More only queue there: each waits longer, and a set of targets is
-/// a hundred megabytes at 1080p with four samples a pixel.
+/// Frames drawing on the GPU at once.
 const FRAMES_IN_FLIGHT: usize = 3;
+/// Idle target sets kept warm across distinct sizes (e.g. recursive 2D/3D nesting levels) so
+/// switching sizes within a frame does not thrash allocations.
+const MAX_CACHED_SETS: usize = 12;
+const MAX_CACHED_BYTES: u64 = 256 * 1024 * 1024;
 
-/// The sets of targets: those no frame is drawing on, and how many there are in all.
+struct PoolState {
+    free: Vec<Targets>,
+    in_flight: usize,
+}
+
+/// The sets of targets: idle sets kept warm by size, and how many are currently in flight.
 pub(crate) struct Pool {
-    state: Mutex<(Vec<Targets>, usize)>,
+    state: Mutex<PoolState>,
     freed: Condvar,
 }
 
 impl Pool {
     pub(crate) fn new() -> Self {
-        Self { state: Mutex::new((Vec::new(), 0)), freed: Condvar::new() }
+        Self {
+            state: Mutex::new(PoolState { free: Vec::new(), in_flight: 0 }),
+            freed: Condvar::new(),
+        }
     }
 
-    /// A set of this size: a free one, a new one while there are fewer than `FRAMES_IN_FLIGHT`, or
-    /// the next one freed. A free set of another size makes room for one of this size.
+    /// A set of this size: a warm idle one if present, otherwise a new one once fewer than
+    /// `FRAMES_IN_FLIGHT` sets are actively drawing.
     pub(crate) fn take(&self, device: &wgpu::Device, size: Size) -> Result<Targets> {
         let unusable = || failure("the GPU's targets are unusable after a panic");
         let mut state = self.state.lock().map_err(|_| unusable())?;
         loop {
-            let (free, count) = &mut *state;
-            if let Some(index) = free.iter().position(|targets| targets.size == size) {
-                return Ok(free.swap_remove(index));
-            }
-            if *count < FRAMES_IN_FLIGHT || !free.is_empty() {
-                if *count >= FRAMES_IN_FLIGHT {
-                    free.remove(0);
-                } else {
-                    *count += 1;
+            if state.in_flight < FRAMES_IN_FLIGHT {
+                state.in_flight += 1;
+                if let Some(index) = state.free.iter().position(|targets| targets.size == size) {
+                    return Ok(state.free.remove(index));
+                }
+                let incoming = size.estimated_bytes();
+                let mut cached: u64 = state.free.iter().map(|t| t.size.estimated_bytes()).sum();
+                while !state.free.is_empty()
+                    && (state.free.len() >= MAX_CACHED_SETS || cached + incoming > MAX_CACHED_BYTES)
+                {
+                    let evicted = state.free.remove(0);
+                    cached = cached.saturating_sub(evicted.size.estimated_bytes());
                 }
                 drop(state);
                 return Ok(Targets::new(device, size));
@@ -48,9 +62,16 @@ impl Pool {
     /// Gives a set back for the next frame; a set that held a frame that failed is let go.
     pub(crate) fn give(&self, targets: Option<Targets>) {
         if let Ok(mut state) = self.state.lock() {
-            match targets {
-                Some(targets) => state.0.push(targets),
-                None => state.1 -= 1,
+            state.in_flight = state.in_flight.saturating_sub(1);
+            if let Some(targets) = targets {
+                state.free.push(targets);
+                let mut cached: u64 = state.free.iter().map(|t| t.size.estimated_bytes()).sum();
+                while state.free.len() > MAX_CACHED_SETS
+                    || (state.free.len() > 1 && cached > MAX_CACHED_BYTES)
+                {
+                    let evicted = state.free.remove(0);
+                    cached = cached.saturating_sub(evicted.size.estimated_bytes());
+                }
             }
         }
         self.freed.notify_one();
@@ -64,6 +85,19 @@ pub(crate) struct Size {
     pub(crate) samples: u32,
     pub(crate) shadow: u32,
     pub(crate) spots: u32,
+}
+
+impl Size {
+    /// Approximate GPU memory footprint of this target set in bytes for cache budgeting.
+    fn estimated_bytes(&self) -> u64 {
+        let pixels = u64::from(self.width) * u64::from(self.height);
+        let samples = u64::from(self.samples);
+        // MSAA color/normal/depth + resolved/post Rgba16Float targets + shadow maps.
+        let main = pixels * (20 * samples + 48);
+        let sun = u64::from(self.shadow) * u64::from(self.shadow) * 4;
+        let spots = u64::from(self.spots) * u64::from(SPOT_SIZE) * u64::from(SPOT_SIZE) * 4;
+        main + sun + spots
+    }
 }
 
 pub(crate) struct Targets {

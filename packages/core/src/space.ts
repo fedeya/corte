@@ -9,7 +9,7 @@ import * as Stream from "effect/Stream"
 import * as ChildProcess from "effect/process/ChildProcess"
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner"
 import { FfmpegUnavailableError } from "./internal/ffmpeg.ts"
-import { textureDrawers } from "./internal/gpu.ts"
+import { nativeSpaceBinders } from "./internal/gpu.ts"
 import {
   InvalidPanoramaError,
   InvalidSurfacesError,
@@ -2342,10 +2342,10 @@ export const source = <const Names extends string, const Panoramas extends strin
         fill: (canvas, input, inputs = new Map()) =>
           shot(input).pipe(Effect.flatMap((world) => draw.fill(canvas, world, inputs))),
       }
-      const texture = draw.texture
-      if (texture !== undefined) {
-        textureDrawers.set(drawer, (size, input, inputs, driverKey) =>
-          shot(input).pipe(Effect.flatMap((world) => texture(size, world, inputs, driverKey))),
+      const bind = draw.bind
+      if (bind !== undefined) {
+        nativeSpaceBinders.set(drawer, (size, input, inputNames) =>
+          shot(input).pipe(Effect.flatMap((world) => bind(size, world, inputNames))),
         )
       }
       return drawer
