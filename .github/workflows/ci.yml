@@ -26,7 +26,7 @@ jobs:
       - run: bun run format:check
       - run: bun run lint
 
-  # Tests and docs share the Linux addon. Rebuild it when the native inputs or runner image change.
+  # Tests and the package check share the Linux addon. Rebuild it when its inputs change.
   skia:
     runs-on: ubuntu-latest
     steps:
@@ -57,7 +57,7 @@ jobs:
           path: packages/natives/skia-*/*.node
           if-no-files-found: error
 
-  # Vitest distributes the slow test files across three runners using their measured CI durations.
+  # Split the test files across three runners.
   test:
     name: test (${{ matrix.shard }}/3)
     needs: skia
@@ -82,7 +82,7 @@ jobs:
       - run: bun run test --shard=${{ matrix.shard }}/3
 
   build:
-    # The docs draw their OG cards with corte, which draws with Skia.
+    # Verify the Linux native package with its built addon.
     needs: skia
     runs-on: ubuntu-latest
     steps:
