@@ -148,7 +148,10 @@ export const Tele = Video.view({
             .children(h.rect.style({ fill: "#808080" }).geometry(full)),
       Vignette(h, 0.45),
       h.rect
-        .style({ fill: "#FFFFFF", opacity: 0.12 * kick * Animation.progress(frame, 0, 10, Easing.easeOut) })
+        .style({
+          fill: "#FFFFFF",
+          opacity: 0.12 * kick * Animation.progress(frame, { from: 0, to: 10, easing: Easing.easeOut }),
+        })
         .geometry(full),
     )
   },

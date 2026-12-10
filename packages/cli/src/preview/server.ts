@@ -8,6 +8,7 @@ import * as FileSystem from "effect/FileSystem"
 import * as Layer from "effect/Layer"
 import * as Path from "effect/Path"
 import * as Schema from "effect/Schema"
+import * as Stdio from "effect/Stdio"
 import * as Stream from "effect/Stream"
 import * as HttpRouter from "effect/http/HttpRouter"
 import * as HttpServerRequest from "effect/http/HttpServerRequest"
@@ -42,8 +43,9 @@ export const isServer = Config.Boolean(serverFlag).pipe(Config.withDefault(false
  */
 export const watch = Effect.fn("CLI.preview.watch")(function* (options: { readonly json: boolean }) {
   const spawner = yield* ChildProcessSpawner.ChildProcessSpawner
-  const [cli = "", ...args] = yield* Effect.sync(() => process.argv.slice(1))
-  const runtime = yield* Effect.sync(() => process.execPath)
+  const args = yield* Stdio.Stdio.use(({ args }) => args)
+  // Effect's Stdio gives the command's words, not the runtime or the script that runs it.
+  const [runtime, cli] = yield* Effect.sync(() => [process.execPath, process.argv[1] ?? ""] as const)
   const command = ChildProcess.make(runtime, ["--watch", "--no-clear-screen", cli, ...args], {
     env: { [serverFlag]: "1" },
     extendEnv: true,

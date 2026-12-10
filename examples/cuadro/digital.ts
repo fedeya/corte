@@ -323,7 +323,7 @@ const sphere = [1.7, 1.1, 3.0] as const
 
 export const Triangles: Part = (h, { frame }, ctx) => {
   const smooth = frame >= 60
-  const orbit = Animation.progress(frame, 0, 240, Easing.easeInOut)
+  const orbit = Animation.progress(frame, { from: 0, to: 240, easing: Easing.easeInOut })
   const angle = ((215 + 85 * orbit) * Math.PI) / 180
   const camera: Space.Camera = {
     position: [lerp(10, 8.2, orbit) * Math.cos(angle), lerp(4.6, 2.9, orbit), lerp(10, 8.2, orbit) * Math.sin(angle)],
@@ -437,12 +437,17 @@ export const Triangles: Part = (h, { frame }, ctx) => {
     h.pixels
       .source(Stage.with({ camera, light: { direction: [-0.9, 1.4, -0.5], ambient: 0.17 }, things }))
       .geometry(full),
-    ...label([0, 1.45, 0], "UTAH TEAPOT · 1975", 1, Animation.progress(frame, 72, 14, Easing.easeOut)),
+    ...label(
+      [0, 1.45, 0],
+      "UTAH TEAPOT · 1975",
+      1,
+      Animation.progress(frame, { from: 72, to: 86, easing: Easing.easeOut }),
+    ),
     ...label(
       [sphere[0], 2.2, sphere[2]],
       smooth ? "SPHERE · 1,024 TRIANGLES" : "SPHERE · 56 TRIANGLES",
       -1,
-      Animation.progress(frame, 24, 14, Easing.easeOut),
+      Animation.progress(frame, { from: 24, to: 38, easing: Easing.easeOut }),
     ),
     ...gizmo,
     h.group

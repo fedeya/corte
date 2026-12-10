@@ -65,11 +65,14 @@ export const Title = Video.view({
 - A view reads what the whole film shares from its owners: `reads: { time: Video.Time }` (the
   moment), `Video.Fonts` (font metrics), `Video.Size` (the frame's size), `Cut.Cut` (the film laid
   out). Anything else is a prop with a Schema: `props: Schema.Struct({ punch: Moment.Moment })`,
-  then `view: (h, { punch }) => …`.
+  then read `h.props.punch` in `view: (h) => …`.
 - Parts of a view are view functions, as in Effect UI: CapitalCase, `h` first, returning the
   builder with no return type written, so a caller can chain on it:
   `const Card = (h: Video.H, title: string) => h.group(…)`, then `Card(h, "Brief").style({ opacity: 0.8 })`.
 - A component is drawn inside another as a child: `Title(h, { key: "title", props: {} })`.
+- Use native named slots when a component owns the layout and its caller supplies the drawing.
+  Declare `slots: ["body"]`, place `h.slots.body`, and call `Panel(h, { slots: { body: Title(h, {}) } })`.
+  Slot content reads its caller's shared values. Put plain text in a label or supply it to a slot placed inside a label.
 - One view alone is a film of one shot:
   `Film.composition({ video, assets, timeline: () => Film.shot(Title, { length: "3 seconds" }) })`.
 
@@ -140,7 +143,8 @@ export default Film.composition({
     name: "Drop",
     props: Schema.Struct({ drop: Moment.Moment, land: Moment.Moment }),
     reads: { time: Video.Time },
-    view: (h, { drop, land }) => {
+    view: (h) => {
+      const { drop, land } = h.props
       const now = h.reads.time
       const fall = Moment.progress(now.at, { from: drop, to: land })
       const dust = Video.since(now, land) < 2
@@ -304,11 +308,12 @@ export const Card = Video.view({
   name: "Card",
   props: Schema.Struct({ enter: Moment.Moment }),
   reads: { time: Video.Time, size: Video.Size },
-  view: (h, { enter }) => {
+  view: (h) => {
+    const { enter } = h.props
     const now = h.reads.time
     const { height } = h.reads.size
     const frame = Video.since(now, enter) // frames since the mark, below 0 before it
-    const fade = Animation.progress(frame, 0, 12, Easing.easeOut) // 0..1, linear unless eased; holds outside the span
+    const fade = Animation.progress(frame, { from: 0, to: 12, easing: Easing.easeOut }) // 0..1, linear unless eased; holds outside the span
     // From a third of the frame below its place, up into it, held, then off the top: at any size.
     const y = Animation.interpolate(frame, [[0, height / 3], [24, 0], [90, 0], [110, -height]], Easing.easeInOut)
     const lift = Animation.interpolate(frame, [[84, 0], [87, -0.08, Easing.easeOut], [108, 1, Easing.backOut]]) // each point eases the way to it
@@ -439,14 +444,16 @@ const Screen = Video.view({
   name: "Screen",
   props: Schema.Struct({ clip: Footage.Clip, title: Schema.String }),
   reads: { time: Video.Time },
-  view: (h, { clip, title }) =>
-    h.group(
+  view: (h) => {
+    const { clip, title } = h.props
+    return h.group(
       h.video.clip(clip, h.reads.time).geometry({ width: "fill", height: "fill" }),
       h.group
         .geometry({ width: "fill", height: "fill" })
         .overlap({ padding: 80, align: { x: "start", y: "end" } })
         .children(h.label.style({ fontSize: 64 }).children(title)),
-    ),
+    )
+  },
 })
 
 export const demo = Effect.gen(function* () {
@@ -574,7 +581,8 @@ export const Reveal = Video.view({
   name: "Reveal",
   props: Schema.Struct({ slam: Moment.Moment, line: Said }),
   reads: { time: Video.Time },
-  view: (h, { slam, line }) => {
+  view: (h) => {
+    const { slam, line } = h.props
     const now = h.reads.time
     const pop = Animation.spring({ frame: Video.since(now, slam), fps: now.fps, damping: 12 }) // from the hit on
     const read = Moment.progress(now.at, { from: line.start, to: line.end }) // through the line
@@ -615,7 +623,10 @@ import { Option, Schema } from "effect"
 const Hook = Video.view({
   name: "Hook",
   props: Schema.Struct({ title: Schema.String }),
-  view: (h, { title }) => h.label.geometry({ align: "center" }).style({ fontSize: 120, fill: "#FFFAED" }).children(title),
+  view: (h) => {
+    const { title } = h.props
+    return h.label.geometry({ align: "center" }).style({ fontSize: 120, fill: "#FFFAED" }).children(title)
+  },
 })
 const Backdrop = (h: Video.H) => h.rect.geometry({ width: "fill", height: "fill" }).style({ fill: "#141222" })
 
@@ -655,11 +666,13 @@ const Split = Video.view({
   name: "Split",
   props: Schema.Struct({ left: Footage.Clip, right: Footage.Clip }),
   reads: { time: Video.Time },
-  view: (h, { left, right }) =>
-    h.group.row().children(
+  view: (h) => {
+    const { left, right } = h.props
+    return h.group.row().children(
       h.video.clip(left, h.reads.time).geometry({ width: "50%", height: "fill" }),
       h.video.clip(right, h.reads.time).geometry({ width: "50%", height: "fill" }),
-    ),
+    )
+  },
 })
 
 export const timeline = Effect.gen(function* () {

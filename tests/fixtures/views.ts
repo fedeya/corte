@@ -7,7 +7,10 @@ import { Composition, Film, Video } from "corte-video"
 const Hand = Video.view({
   name: "Hand",
   props: Schema.Struct({ x: Schema.Finite }),
-  view: (h, { x }) => h.rect.geometry({ at: { x: x, y: 40 }, width: 20, height: 20 }).style({ fill: "#E0B000" }),
+  view: (h) => {
+    const { x } = h.props
+    return h.rect.geometry({ at: { x: x, y: 40 }, width: 20, height: 20 }).style({ fill: "#E0B000" })
+  },
 })
 
 const Arm = Video.view({

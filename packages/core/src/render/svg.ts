@@ -13,7 +13,7 @@ import * as Metrics from "../text/metrics.ts"
 import type * as Assets from "./assets.ts"
 import * as Drawn from "./drawn.ts"
 import * as Layout from "./layout.ts"
-import { layoutText, paddingOf, type Placed, textBounds } from "./text-lines.ts"
+import { inspectLines, layoutText, paddingOf, type Placed, textBounds } from "./text-lines.ts"
 
 const assetKinds = {
   font: "Font",
@@ -264,45 +264,25 @@ const rectAround = (
   )
 }
 
-/**
- * How far fitted text may paint past the box its lines are measured to cover: glyphs past the
- * metrics, badges past the line, the strokes of the text, its box and its badges, and extra advance
- * from shaping characters outside the usual sample.
- */
-const textReach = (node: Drawn.Text, fonts: Metrics.Fonts): Spread => {
-  const { fontSize, stroke, box } = node
-  // Glyphs can reach past the metrics a line is measured with, badges past the line, and the
-  // strokes of the text's box and its badges past the boxes.
-  const runs = node.runs ?? []
-  const largest = Math.max(fontSize, ...runs.map((run) => run.fontSize ?? 0))
-  const badgeReach = Math.max(
-    0,
-    ...runs.map(({ box }) =>
-      box === undefined ? 0 : Math.max(paddingOf(box).x, paddingOf(box).y) + strokeReach(box.stroke),
-    ),
+/** Include the positioned glyph ink as well as the boxes and their strokes. */
+const paintedText = (node: Drawn.Text, layout: ReturnType<typeof layoutText>, fonts: Metrics.Fonts): Bounds => {
+  const measured = inspectLines(fonts, layout.lines, node.letterSpacing ?? 0)
+  const ink = measured.reduce(
+    (bounds, { ink, x, y }) => (ink === undefined ? bounds : hull(bounds, shift(ink, x, y))),
+    textBounds(node, layout),
   )
-  const ink = largest / 2 + badgeReach + Math.max(strokeReach(stroke), strokeReach(box?.stroke))
-  // The renderer shapes the run, which can give characters more room than their individual
-  // advances. Keep the 2 em allowance outside the usual sample and for missing widths.
-  const whole: ReadonlyArray<Drawn.Run> = node.runs ?? [{ text: node.text }]
-  const shaping = whole.reduce((reach, run) => {
-    const metrics = Metrics.metricsOf(fonts, run.family ?? node.family)
-    if (metrics === undefined) return reach
-    const size = run.fontSize ?? fontSize
-    let extra = 0
-    for (const character of run.text) {
-      if (character === "\n") continue
-      const advance = metrics.advances[character]
-      if (advance === undefined || !Metrics.defaultSample.has(character)) {
-        // A wider advance can move the following glyph without reducing ink on the left.
-        const width = Math.min(advance ?? metrics.fallback, metrics.fallback)
-        extra += Math.max(0, 2 - width)
-      }
-    }
-    return reach + extra * size
-  }, 0)
-  return { x: ink + shaping, y: ink }
+  const reach = Math.max(
+    strokeReach(node.stroke),
+    strokeReach(node.box?.stroke),
+    ...(node.runs ?? []).map(({ box }) => strokeReach(box?.stroke)),
+  )
+  return grow(ink, reach)
 }
+
+// Spaces, controls and formatting characters can affect shaping without showing a glyph.
+const missingGlyphs = (missing: string) => [
+  ...new Set(Array.from(missing).filter((character) => !/^[\p{Z}\p{Cc}\p{Cf}]$/u.test(character))),
+]
 
 const drawText = Effect.fnUntraced(function* (given: Drawn.Text, context: Context) {
   const { fonts, output } = context
@@ -317,7 +297,7 @@ const drawText = Effect.fnUntraced(function* (given: Drawn.Text, context: Contex
     discard: true,
   })
   const layout = layoutText(node, fonts)
-  const seen = visible(context, grow(textBounds(node, layout), textReach(node, fonts)), opacity)
+  const seen = visible(context, paintedText(node, layout, fonts), opacity)
   if (seen === undefined) return undefined
   if (output === undefined) return drawnLeaf("", seen)
   const { defs } = output
@@ -806,7 +786,7 @@ const paintedOf = (node: Drawn.Node, fonts: Metrics.Fonts): Bounds | undefined =
     }
     case "Text": {
       if (node.fontSize === 0) return undefined
-      return grow(textBounds(node, layoutText(node, fonts)), textReach(node, fonts))
+      return paintedText(node, layoutText(node, fonts), fonts)
     }
     default:
       return boundsOf(node, fonts)
@@ -1372,8 +1352,12 @@ export const layout = (scene: Scene.Frame, fonts: Metrics.Fonts, sizes: Layout.S
     }
     // Along a curve, its characters are checked as any text's; it has no lines to fit or keep in.
     if (node._tag === "TextPath") {
-      const metrics = Metrics.metricsOf(fonts, node.family)
-      const missing = metrics === undefined ? [] : Metrics.missing(metrics, node.text)
+      const shaped = Metrics.inspectLine(
+        fonts,
+        [{ text: node.text, key: node.family, size: node.fontSize }],
+        node.letterSpacing ?? 0,
+      )
+      const missing = missingGlyphs(shaped.missing)
       const text = {
         text: node.text,
         fontSize: node.fontSize,
@@ -1395,15 +1379,8 @@ export const layout = (scene: Scene.Frame, fonts: Metrics.Fonts, sizes: Layout.S
         outside,
       )
       const lines = seen === undefined ? own : meet(own, seen)
-      // Each run in its own font, or the text's.
-      const missing = [
-        ...new Set(
-          (node.runs ?? [{ text: node.text }]).flatMap((run) => {
-            const metrics = Metrics.metricsOf(fonts, run.family ?? node.family)
-            return metrics === undefined ? [] : Metrics.missing(metrics, run.text)
-          }),
-        ),
-      ]
+      const shaped = inspectLines(fonts, set, node.letterSpacing ?? 0)
+      const missing = missingGlyphs(shaped.map(({ missing }) => missing).join(""))
       const fontless = node.family === undefined && fonts.defaultFamily === undefined && node.fontSize > 0
       const { maxWidth } = node
       const text = {

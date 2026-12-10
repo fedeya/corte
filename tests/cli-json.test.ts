@@ -809,7 +809,7 @@ describe.concurrent("the CLI answers in JSON", { timeout: 60_000 }, () => {
             "const Title = Video.view({",
             '  name: "Title",',
             "  props: Props,",
-            '  view: (h, { title }) => h.label.geometry({ at: { x: 0, y: 0 }, anchor: { y: "baseline" } }).children(title),',
+            '  view: (h) => h.label.geometry({ at: { x: 0, y: 0 }, anchor: { y: "baseline" } }).children(h.props.title),',
             "})",
             "export default Composition.entry(",
             "  Film.composition({",
@@ -1502,6 +1502,8 @@ describe.concurrent("the CLI answers in JSON", { timeout: 60_000 }, () => {
       Effect.gen(function* () {
         const fs = yield* FileSystem.FileSystem
         const folder = yield* fs.makeTempDirectoryScoped()
+        // Give the film the same workspace dependencies as the CLI that opens it.
+        yield* fs.symlink(fileURLToPath(new URL("../node_modules", import.meta.url)), `${folder}/node_modules`)
         const inter = fileURLToPath(new URL("./fixtures/JetBrainsMono-Medium.ttf", import.meta.url))
         yield* fs.writeFileString(
           `${folder}/Film.ts`,
@@ -1558,7 +1560,7 @@ describe.concurrent("the CLI answers in JSON", { timeout: 60_000 }, () => {
 
         // Checking a range across Lot and Tail finds only Tail's off-frame text within that range.
         const ranged = yield* corte(folder, ["check", "Film.ts", "--range", "1.5s:2.5s", "--json"])
-        expect(ranged.code).toBe(0)
+        expect(ranged.code, JSON.stringify(ranged.answer)).toBe(0)
         expect(ranged.answer).toMatchObject({
           ok: true,
           frames: 10,

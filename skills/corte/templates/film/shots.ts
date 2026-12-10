@@ -31,7 +31,8 @@ export const Hook = Video.view({
   name: "Hook",
   props: Schema.Struct({ punch: Moment.Moment }),
   reads: { time: Video.Time },
-  view: (h, { punch }) => {
+  view: (h) => {
+    const { punch } = h.props
     const now = h.reads.time
     const pop = Animation.spring({
       frame: Video.since(now, punch),
@@ -66,7 +67,8 @@ export const Turn = Video.view({
   name: "Turn",
   props: Schema.Struct({ setup: Said, change: Said }),
   reads: { time: Video.Time, cut: Cut.Cut },
-  view: (h, { setup, change }) => {
+  view: (h) => {
+    const { setup, change } = h.props
     const now = h.reads.time
     const morph = Animation.spring({ frame: Video.since(now, change.start), fps: now.fps, stiffness: 160, damping: 14 })
     const beat = 1 + 0.04 * pulse(h.reads.cut, now)
@@ -81,7 +83,7 @@ export const Turn = Video.view({
           fill: color.ink,
           opacity: Moment.isLessThan(now.at, from)
             ? 0
-            : Animation.progress(Video.since(now, from), 0, 6, Easing.easeOut),
+            : Animation.progress(Video.since(now, from), { from: 0, to: 6, easing: Easing.easeOut }),
         })
         .children(text)
     return Frame(h).children(
@@ -115,7 +117,8 @@ export const Button = Video.view({
   name: "Button",
   props: Schema.Struct({ hit: Moment.Moment }),
   reads: { time: Video.Time },
-  view: (h, { hit }) => {
+  view: (h) => {
+    const { hit } = h.props
     const now = h.reads.time
     const age = Video.since(now, hit)
     const slam = Animation.spring({ frame: age, fps: now.fps, stiffness: 300, damping: 16 })
@@ -148,7 +151,7 @@ export const Landing = Video.view({
   reads: { time: Video.Time, cut: Cut.Cut },
   view: (h) => {
     const now = h.reads.time
-    const settle = Animation.progress(now.frame, 0, 24, Easing.easeOut)
+    const settle = Animation.progress(now.frame, { from: 0, to: 24, easing: Easing.easeOut })
     // The opening's first frame, as the film drew it.
     const hook = Option.gen(function* () {
       const shot = yield* Cut.find(h.reads.cut, Hook)

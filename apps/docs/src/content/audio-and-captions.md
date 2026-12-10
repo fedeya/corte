@@ -466,7 +466,8 @@ const Pulse = Video.view({
   name: "Pulse",
   props: Schema.Struct({ bass: Mix.Listening, music: Mix.Listening }),
   reads: { time: Video.Time, cut: Cut.Cut },
-  view: (h, { bass, music }) => {
+  view: (h) => {
+    const { bass, music } = h.props
     const now = h.reads.time
     // How loud the lows are in this frame, from 0 at their quiet to 1 at their loud, as a radius.
     const swell = Option.getOrElse(Cut.level(h.reads.cut, bass, now.at, { relative: true }), () => 0)
@@ -559,16 +560,18 @@ class Narrator extends Speech.Voice<Narrator>()("film/Narrator") {}
 const Caption = Video.view({
   name: "Caption",
   props: Schema.Struct({ caption: Captions.Active }),
-  view: (h, { caption }) =>
-    h.group
+  view: (h) => {
+    const { caption } = h.props
+    return h.group
       .overlap({ padding: 40, align: { x: "center", y: "end" } })
-      .style({ opacity: Animation.progress(caption.age, 0, 6) })
+      .style({ opacity: Animation.progress(caption.age, { from: 0, to: 6 }) })
       .children(
         h.group
           .overlap({ padding: { x: 20, y: 14 } })
           .style({ fill: "#0E0C18", radius: 14 })
           .children(h.label.style({ fontSize: 36, fill: "#FFFAED" }).children(caption.text)),
-      ),
+      )
+  },
 })
 
 const Stage = Video.view({

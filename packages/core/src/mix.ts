@@ -781,7 +781,8 @@ const listenedOf = Effect.fnUntraced(function* (of: unknown, recorder: Timeline[
  *   name: "Ring",
  *   props: Schema.Struct({ bass: Mix.Listening }),
  *   reads: { time: Video.Time, cut: Cut.Cut },
- *   view: (h, { bass }) => {
+ *   view: (h) => {
+ *     const { bass } = h.props
  *     // 0 where the lows are quiet, 1 where they're loud, however loud the track is in the mix.
  *     const swell = Option.getOrElse(Cut.level(h.reads.cut, bass, h.reads.time.at, { relative: true }), () => 0)
  *     const r = 160 + 120 * swell

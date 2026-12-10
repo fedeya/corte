@@ -98,7 +98,8 @@ const decodeMade = Schema.decodeUnknownSync(Now.mapFields(({ at: _, ...fields })
  *   name: "Card",
  *   props: Schema.Struct({ hit: Moment.Moment }),
  *   reads: { time: Video.Time },
- *   view: (h, { hit }) => {
+ *   view: (h) => {
+ *     const { hit } = h.props
  *     const now = h.reads.time
  *     const scale = Animation.spring({ frame: Video.since(now, hit), fps: now.fps, from: 2, to: 1 })
  *     return h.label.geometry({ align: "center" }).style({ fontSize: 120, transform: { scale } }).children("30 fps")
@@ -128,8 +129,9 @@ export const since = (now: Now, mark: MomentValue.Moment): number => {
 export const Time = Component.sharedKey({ name: "TimeProvider", schema: Now })
 
 /**
- * The metrics of the composition's fonts, to measure text with `Video.textWidth`:
- * `reads: { fonts: Video.Fonts }`, then `h.reads.fonts`. VideoUI puts them above everything it draws.
+ * The composition's loaded fonts for `Video.textWidth`: `reads: { fonts: Video.Fonts }`, then
+ * `h.reads.fonts`. VideoUI shares them with every frame. When drawing a view alone, pass the value
+ * returned by `Assets.fonts` in its shared state.
  *
  * @category shared state
  */
@@ -297,7 +299,7 @@ export const FontsProvider = component({
  * const Title = (h: Video.H, now: Video.Now) =>
  *   h.label
  *     .geometry({ align: "center" })
- *     .style({ fontSize: 96, fill: "#FFFFFF", opacity: Animation.progress(now.frame, 0, 15) })
+ *     .style({ fontSize: 96, fill: "#FFFFFF", opacity: Animation.progress(now.frame, { from: 0, to: 15 }) })
  *     .children("corte")
  * const Credits = (h: Video.H) =>
  *   h.label.geometry({ align: "center" }).style({ fontSize: 48, fill: "#FFFFFF" }).children("fin")

@@ -36,7 +36,8 @@ const Clock = Video.view({
   name: "Clock",
   props: Schema.Struct({ label: Schema.String }),
   reads: { time: Video.Time },
-  view: (h, { label }) => {
+  view: (h) => {
+    const { label } = h.props
     const now = h.reads.time
     return Line(h, `${label} ${now.frame}/${now.durationInFrames}`)
   },
@@ -89,8 +90,9 @@ it.effect("opens and closes a window on the film's moments, on the frames they f
     const Marked = Video.view({
       name: "Marked",
       props: Schema.Struct({ opens: Moment.Moment, closes: Moment.Moment }),
-      view: (h, { opens, closes }) =>
-        h.group(
+      view: (h) => {
+        const { opens, closes } = h.props
+        return h.group(
           Video.during(h, { key: "line", from: opens, until: closes }, (now) =>
             h.group(Clock(h, { props: { label: "line" } }), Line(h, `film ${Moment.toFrame(now.at, now.fps)}`)),
           ),
@@ -101,7 +103,8 @@ it.effect("opens and closes a window on the film's moments, on the frames they f
           Video.at(h, { key: "first", from: opens, until: closes, frame: 0 }, (now) =>
             Line(h, `first ${now.frame}/${now.durationInFrames} film ${Moment.toFrame(now.at, now.fps)}`),
           ),
-        ),
+        )
+      },
     })
     const film = Film.composition({
       video: format,
@@ -294,13 +297,17 @@ it.effect("draws a component under the shared values it's given, by key", () =>
     expect(texts(built.scene.root)).toEqual(["built 5/10"])
 
     const { fonts } = yield* Assets.load(assets, { fps: 10, width: 40 })
+    const copied = { families: fonts.families, defaultFamily: fonts.defaultFamily }
+    expectTypeOf(copied).not.toExtend<Video.Fonts>()
     const Measured = Video.view({
       name: "Measured",
       reads: { fonts: Video.Fonts },
-      view: (h) => Line(h, `${Math.round(Video.textWidth(h.reads.fonts, "corte", 10))}`),
+      view: (h) => Line(h, String(Video.textWidth(h.reads.fonts, "AV", 100))),
     })
     const measured = yield* VideoUI.prerender(Measured, {}, viewport, { shared: [[Video.Fonts, fonts]] })
-    expect(Number(texts(measured.scene.root)[0])).toBeGreaterThan(0)
+    const width = Video.textWidth(fonts, "AV", 100)
+    expect(width).toBeLessThan(Video.textWidth(fonts, "A", 100) + Video.textWidth(fonts, "V", 100) - 5)
+    expect(texts(measured.scene.root)).toEqual([String(width)])
 
     // A component's Model comes back from under the owners.
     const Counter = Video.component({
@@ -546,7 +553,10 @@ it.effect("finds a view's shot as corte frame --scene does: keyed by its name, e
       name: "Title",
       props: Schema.Struct({ text: Schema.String }),
       reads: { time: Video.Time },
-      view: (h, { text }) => Line(h, `${text} ${h.reads.time.frame}`),
+      view: (h) => {
+        const { text } = h.props
+        return Line(h, `${text} ${h.reads.time.frame}`)
+      },
     })
     const Plain = Video.view({ name: "Plain", view: (h) => Line(h, "plain") })
     // The view's first shot is keyed "night"; the one keyed by its name comes after.
@@ -586,7 +596,10 @@ it.effect("hands burned-in captions the film's moment", () =>
       name: "Caption",
       props: Schema.Struct({ caption: Captions.Active }),
       reads: { time: Video.Time },
-      view: (h, { caption }) => Line(h, `${caption.text} at ${h.reads.time.frame}`),
+      view: (h) => {
+        const { caption } = h.props
+        return Line(h, `${caption.text} at ${h.reads.time.frame}`)
+      },
     })
     // A voice that says anything in a tenth of a second of silence.
     class Voice extends Speech.Voice<Voice>()("time/Voice") {}
@@ -613,7 +626,8 @@ it.effect("hands burned-in captions the film's cut, to style one by the shot it'
       name: "Caption",
       props: Schema.Struct({ caption: Captions.Active }),
       reads: { time: Video.Time, cut: Cut.Cut },
-      view: (h, { caption }) => {
+      view: (h) => {
+        const { caption } = h.props
         const shot = Cut.at(h.reads.cut, h.reads.time.at)
         const over = Option.match(shot, { onNone: () => "nothing", onSome: ({ view }) => view })
         const night = Option.exists(shot, Cut.is(Night))
@@ -661,12 +675,18 @@ it.effect("hands burned-in captions the film's cut, to style one by the shot it'
       name: "Moody",
       props: Schema.Struct({ caption: Captions.Active }),
       reads: { mood: Mood },
-      view: (h, { caption }) => Line(h, `${h.reads.mood} ${caption.text}`),
+      view: (h) => {
+        const { caption } = h.props
+        return Line(h, `${h.reads.mood} ${caption.text}`)
+      },
     })
     const Sized = Video.view({
       name: "Sized",
       props: Schema.Struct({ caption: Captions.Active, size: Schema.Finite }),
-      view: (h, { caption, size }) => Line(h, `${caption.text} ${size}`),
+      view: (h) => {
+        const { caption, size } = h.props
+        return Line(h, `${caption.text} ${size}`)
+      },
     })
     const misuses = [
       // @ts-expect-error A caption reads only Video.Time, Video.Fonts, Video.Size and Cut.Cut.

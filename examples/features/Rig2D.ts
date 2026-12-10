@@ -57,20 +57,20 @@ const circle = (h: Video.H, at: typeof Point.Type, size: number, fill: string) =
 const Sleeve = Video.view({
   name: "Sleeve",
   props: Schema.Struct({ outline: Schema.String, stitching: Schema.String }),
-  view: (h, { outline, stitching }) =>
+  view: (h) =>
     h.group(
-      h.path.d(outline).style({ fill: canvas, stroke: { color: seam, width: 1.5, join: "round" } }),
-      h.path.d(stitching).style({ stroke: { color: seam, width: 1.25, cap: "round" } }),
+      h.path.d(h.props.outline).style({ fill: canvas, stroke: { color: seam, width: 1.5, join: "round" } }),
+      h.path.d(h.props.stitching).style({ stroke: { color: seam, width: 1.25, cap: "round" } }),
     ),
 })
 
 const Hand = Video.view({
   name: "Hand",
   props: Joint,
-  view: (h, { at, rotation }) =>
+  view: (h) =>
     h.group
-      .geometry({ at, anchor: "start" })
-      .style({ transform: { rotation, origin: "start" } })
+      .geometry({ at: h.props.at, anchor: "start" })
+      .style({ transform: { rotation: h.props.rotation, origin: "start" } })
       .children(
         h.path
           .d(
@@ -85,8 +85,9 @@ const Hand = Video.view({
 const Legs = Video.view({
   name: "Legs",
   props: Schema.Struct({ back: Point, front: Point, backOutline: Schema.String, frontOutline: Schema.String }),
-  view: (h, { back, front, backOutline, frontOutline }) =>
-    h.group(
+  view: (h) => {
+    const { back, front, backOutline, frontOutline } = h.props
+    return h.group(
       h.path.d(backOutline).style({ fill: "#394A4D" }),
       h.path.d(frontOutline).style({ fill: trousers }),
       ...[back, front].map((at, index) =>
@@ -100,16 +101,17 @@ const Legs = Video.view({
             h.path.d("M -11 12 H 34 V 15 H -11 Z").style({ fill: index === 0 ? "#68716A" : "#868477" }),
           ),
       ),
-    ),
+    )
+  },
 })
 
 const Profile = Video.view({
   name: "Profile",
   props: Joint,
-  view: (h, { at, rotation }) =>
+  view: (h) =>
     h.group
-      .geometry({ at, anchor: "start" })
-      .style({ transform: { rotation, origin: "start" } })
+      .geometry({ at: h.props.at, anchor: "start" })
+      .style({ transform: { rotation: h.props.rotation, origin: "start" } })
       .children(
         h.path
           .d(
@@ -183,7 +185,8 @@ const Station = Video.view({
   name: "Station",
   props: Schema.Struct({ high: Schema.Boolean }),
   reads: { time: Video.Time },
-  view: (h, { high }) => {
+  view: (h) => {
+    const { high } = h.props
     const reach = Animation.interpolate(h.reads.time.frame, [
       [0, 0],
       [5, 0],

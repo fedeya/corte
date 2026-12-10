@@ -191,7 +191,8 @@ export const at = (cut: Shape, moment: Moment.Moment): Option.Option<Placement> 
  *   name: "Caption",
  *   props: Schema.Struct({ caption: Captions.Active }),
  *   reads: { time: Video.Time, cut: Cut.Cut },
- *   view: (h, { caption }) => {
+ *   view: (h) => {
+ *     const { caption } = h.props
  *     const night = Option.exists(Cut.at(h.reads.cut, h.reads.time.at), Cut.is(Night))
  *     return h.group
  *       .overlap({ padding: 64, align: { x: "center", y: "end" } })
@@ -307,7 +308,8 @@ export interface Nested {
  *   name: "Replay",
  *   props: Schema.Struct({ replay: Footage.Clip }),
  *   reads: { time: Video.Time, cut: Cut.Cut },
- *   view: (h, { replay }) => {
+ *   view: (h) => {
+ *     const { replay } = h.props
  *     const goal = Option.exists(
  *       Option.flatMap(Cut.nested(h.reads.cut, replay, h.reads.time), ({ cut, at }) => Cut.at(cut, at)),
  *       Cut.is(Goal),
@@ -482,7 +484,8 @@ export interface LevelOptions {
  *   name: "Mouth",
  *   props: Schema.Struct({ voice: Mix.Listening }),
  *   reads: { time: Video.Time, cut: Cut.Cut },
- *   view: (h, { voice }) => {
+ *   view: (h) => {
+ *     const { voice } = h.props
  *     const open = Option.getOrElse(Cut.level(h.reads.cut, voice, h.reads.time.at, { relative: true }), () => 0)
  *     return h.ellipse.geometry({ width: 120, height: 8 + 90 * open, align: "center" }).style({ fill: "#200000" })
  *   },
@@ -535,7 +538,8 @@ export interface SpectrumOptions extends LevelOptions {
  *   name: "Bars",
  *   props: Schema.Struct({ music: Mix.Listening }),
  *   reads: { time: Video.Time, cut: Cut.Cut },
- *   view: (h, { music }) => {
+ *   view: (h) => {
+ *     const { music } = h.props
  *     const bands = Option.getOrElse(Cut.spectrum(h.reads.cut, music, h.reads.time.at, { bands: 32 }), () => [])
  *     return h.group.row({ gap: 8, align: "end" }).children(
  *       ...bands.map((db) =>
@@ -608,7 +612,8 @@ export type Slice = typeof Slice.Type
  *   name: "Scope",
  *   props: Schema.Struct({ sound: Mix.Listening }),
  *   reads: { time: Video.Time, cut: Cut.Cut },
- *   view: (h, { sound }) => {
+ *   view: (h) => {
+ *     const { sound } = h.props
  *     const slices = Cut.waveform(h.reads.cut, sound, h.reads.time.at, { over: "2 seconds", points: 200 })
  *     return h.group.row({ gap: 2, align: "center" }).children(
  *       ...Option.getOrElse(slices, () => []).map(({ min, max }) =>
@@ -700,7 +705,8 @@ export type Onset = typeof Onset.Type
  *   name: "Flash",
  *   props: Schema.Struct({ kick: Mix.Listening }),
  *   reads: { time: Video.Time, cut: Cut.Cut },
- *   view: (h, { kick }) => {
+ *   view: (h) => {
+ *     const { kick } = h.props
  *     const now = h.reads.time
  *     const lit = Option.exists(Cut.onset(h.reads.cut, kick, now.at), (onset) => Video.since(now, onset.from) < 4)
  *     return h.rect.geometry({ width: "fill", height: "fill" }).style({ fill: lit ? "#FFFFFF" : "#000000" })

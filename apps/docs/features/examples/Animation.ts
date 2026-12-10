@@ -24,15 +24,17 @@ const clac = (name: "Bounce" | "Spring" | "Ease") =>
   Video.view({
     name,
     props: Place,
-    view: (h, { across, lift }) =>
-      h.image
+    view: (h) => {
+      const { across, lift } = h.props
+      return h.image
         .source(ClacHops)
         .geometry({
           at: { x: `${100 * across}%`, y: "100%" },
           anchor: { x: "center", y: "end" },
           height: 170,
         })
-        .style({ translate: { x: 0, y: -lift } }),
+        .style({ translate: { x: 0, y: -lift } })
+    },
   })
 
 const Bounce = clac("Bounce")
@@ -70,7 +72,11 @@ const Easings = Video.view({
     // Clac dropped on the boards: each bounce lower, and the last ones quicker.
     const bounce = Math.abs(Math.cos(t * Math.PI * 3.5)) * (1 - t) ** 1.6
     const spring = Animation.spring({ frame, fps, damping: 7 })
-    const easeOut = Animation.progress(frame, 0, frames, Easing.easeOut)
+    const easeOut = Animation.progress(frame, {
+      from: 0,
+      to: frames,
+      easing: Easing.easeOut,
+    })
     const bounced = Bounce(h, { props: { across: t, lift: 220 * bounce } })
     const sprung = Spring(h, { props: { across: t, lift: 120 * spring } })
     const eased = Ease(h, { props: { across: easeOut, lift: 0 } })

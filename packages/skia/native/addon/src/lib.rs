@@ -1,3 +1,5 @@
+mod font;
+
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use std::rc::Rc;
@@ -388,6 +390,69 @@ impl Task for Render {
         Ok(Rendered {
             bytes: TrackedBuffer(bytes),
             layer_pixels,
+        })
+    }
+}
+
+#[napi]
+pub struct SkiaText {
+    assets: Assets,
+}
+
+#[napi(object)]
+pub struct TextRun {
+    pub font: u32,
+    pub size: f64,
+    pub text: String,
+}
+
+#[napi(object, object_from_js = false)]
+pub struct TextBounds {
+    pub left: f64,
+    pub top: f64,
+    pub right: f64,
+    pub bottom: f64,
+}
+
+#[napi(object, object_from_js = false)]
+pub struct MeasuredText {
+    pub width: f64,
+    pub ink: Option<TextBounds>,
+    pub missing: String,
+}
+
+#[napi]
+impl SkiaText {
+    #[napi(constructor)]
+    pub fn new(fonts: Vec<Uint8Array>) -> Result<Self> {
+        let assets =
+            Assets::new(fonts.iter().map(|font| font.to_vec()).collect()).map_err(failure)?;
+        Ok(Self { assets })
+    }
+
+    #[napi]
+    pub fn measure(&self, runs: Vec<TextRun>, spacing: f64, inspect: bool) -> Result<MeasuredText> {
+        let runs: Vec<_> = runs
+            .iter()
+            .map(|run| video_skia::TextRun {
+                font: run.font as usize,
+                size: run.size as f32,
+                text: &run.text,
+            })
+            .collect();
+        let measured = self
+            .assets
+            .measure_text(&runs, spacing as f32, inspect)
+            .map_err(failure)?;
+        Ok(MeasuredText {
+            width: f64::from(measured.width),
+            ink: measured.ink.map(|ink| TextBounds {
+                left: f64::from(ink.left),
+                top: f64::from(ink.top),
+                right: f64::from(ink.right),
+                bottom: f64::from(ink.bottom),
+            }),
+            missing: measured.missing.into_iter().collect(),
         })
     }
 }

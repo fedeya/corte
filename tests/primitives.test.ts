@@ -290,10 +290,6 @@ it("eases, springs and types", () => {
       Easing.easeOut,
     ),
   ).toBeCloseTo(Easing.evaluate(Easing.easeOut, 0.5))
-  expect(progress(20, 10, 10)).toBe(1)
-  // Linear unless eased, as Moment.progress is.
-  expect(progress(15, 10, 10)).toBe(0.5)
-  expect(progress(15, 10, 10, Easing.easeOut)).toBeCloseTo(Easing.evaluate(Easing.easeOut, 0.5))
   expect(
     Math.max(...Array.from({ length: 30 }, (_, frame) => Easing.evaluate(Easing.backOut, frame / 29))),
   ).toBeGreaterThan(1)
@@ -308,6 +304,21 @@ it("eases, springs and types", () => {
   expect(spring({ frame: 20, fps: 60 })).toBeCloseTo(spring({ frame: 10, fps: 30 }), 10)
 
   expect(typewriter("HELLO", 3, { start: 1, perFrame: 2 })).toBe("HELL")
+})
+
+it("samples progress between named frame endpoints, linear unless eased", () => {
+  const span = { from: 30, to: 60 }
+  expect([29, 30, 45, 60, 61].map((frame) => progress(frame, span))).toEqual([0, 0, 0.5, 1, 1])
+  expect([30, 45, 60].map(progress({ ...span, easing: undefined }))).toEqual([0, 0.5, 1])
+  expect(progress(45, { ...span, easing: Easing.easeOut })).toBeCloseTo(Easing.evaluate(Easing.easeOut, 0.5))
+  expect(progress(-0.5, { from: -2, to: 1 })).toBe(0.5)
+  const limit = Number.MAX_VALUE
+  expect([-limit, 0, limit].map(progress({ from: -limit, to: limit }))).toEqual([0, 0.5, 1])
+})
+
+it("rejects the old positional call and names the required endpoints", () => {
+  // @ts-expect-error Old JavaScript callers can still pass a positional duration at runtime.
+  expect(() => progress(60, 30, 60)).toThrow("Animation.progress expects { from, to, easing? }")
 })
 
 it("draws the same random numbers and noise for the same seed and keys, in any order", () => {
@@ -413,8 +424,8 @@ it("solves Bézier time, jumps at curve points and round-trips nested curves thr
   const codec = Schema.fromJsonString(Schema.toCodecJson(Easing.Easing))
   const decoded = Schema.decodeSync(codec)(Schema.encodeSync(codec)(curve))
   expect(decoded).toEqual(curve)
-  expect(progress(6.25, 0, 100, decoded)).toBeCloseTo(0.75, 10)
-  expect([0, 49, 50, 100].map((frame) => progress(frame, 0, 100, decoded))).toEqual([
+  expect(progress(6.25, { from: 0, to: 100, easing: decoded })).toBeCloseTo(0.75, 10)
+  expect([0, 49, 50, 100].map((frame) => progress(frame, { from: 0, to: 100, easing: decoded }))).toEqual([
     0,
     expect.closeTo(1.49, 2),
     -0.5,
@@ -428,17 +439,9 @@ it("jumps at the end of each step and keeps the holds through JSON", () => {
   const encoded = Schema.encodeSync(codec)(Easing.steps(3))
   expect(JSON.parse(encoded)).toEqual({ _tag: "Steps", count: 3 })
   const curve = Schema.decodeSync(codec)(encoded)
-  expect([0, 9.99, 10, 12, 19.99, 20, 24, 29.99, 30].map((frame) => progress(frame, 0, 30, curve))).toEqual([
-    0,
-    0,
-    1 / 3,
-    1 / 3,
-    1 / 3,
-    2 / 3,
-    2 / 3,
-    2 / 3,
-    1,
-  ])
+  expect(
+    [0, 9.99, 10, 12, 19.99, 20, 24, 29.99, 30].map((frame) => progress(frame, { from: 0, to: 30, easing: curve })),
+  ).toEqual([0, 0, 1 / 3, 1 / 3, 1 / 3, 2 / 3, 2 / 3, 2 / 3, 1])
   const jump = Easing.steps(1)
   expect([0, 0.5, 1].map((at) => Easing.evaluate(jump, at))).toEqual([0, 0, 1])
   expect(Easing.evaluate(Easing.steps(22), 15 / 22)).toBe(15 / 22)
@@ -477,12 +480,11 @@ it("samples formulas with fixed endpoints and rejects invalid curves at construc
 })
 
 it("jumps at its end when a progress has no length, as Moment.progress does", () => {
-  expect([progress(9, 10, 0), progress(10, 10, 0), progress(11, 10, 0)]).toEqual([0, 1, 1])
+  expect([9, 10, 11].map((frame) => progress(frame, { from: 10, to: 10 }))).toEqual([0, 1, 1])
   // Ending before it starts, at frame 7.
-  expect([progress(6, 10, -3), progress(7, 10, -3)]).toEqual([0, 1])
-  expect(progress(10, 10, 0, Easing.backOut)).toBe(1)
-  // A length that isn't a number gives none.
-  expect(progress(5, 10, Number.NaN)).toBeNaN()
+  expect([6, 7].map((frame) => progress(frame, { from: 10, to: 7 }))).toEqual([0, 1])
+  expect(progress(10, { from: 10, to: 10, easing: Easing.backOut })).toBe(1)
+  expect(progress(5, { from: 10, to: Number.NaN })).toBeNaN()
 })
 
 it.effect("measures text from the declared fonts' own tables", () =>
@@ -624,6 +626,7 @@ it.effect("sizes runs on one baseline and makes room for badges", () =>
     expect(at(21, 50)).toEqual([255, 0, 0])
     expect(at(Math.floor(badgeEnd) - 1, 50)).toEqual([255, 0, 0])
     expect(at(Math.ceil(badgeEnd) + 1, 50)).not.toEqual([255, 0, 0])
-    expect(svg).toContain(`<tspan x="${badgeEnd}"`)
+    const next = svg.match(/<tspan x="([\d.]+)" y="60"> ok<\/tspan>/)
+    expect(Number(next?.[1])).toBeCloseTo(badgeEnd)
   }).pipe(Effect.provide(services)),
 )

@@ -189,8 +189,9 @@ import { Video } from "corte-video"
 export const Card = Video.view({
   name: "Card",
   props: Schema.Struct({ title: Schema.String }),
-  view: (h, { title }) =>
-    h.group
+  view: (h) => {
+    const { title } = h.props
+    return h.group
       .column({ padding: 96, gap: 32, align: "center", justify: "center" })
       .geometry({ width: "fill", height: "fill" })
       .children(
@@ -200,7 +201,8 @@ export const Card = Video.view({
           .row({ padding: { x: 40, y: 16 } })
           .style({ fill: "#DCFF47", radius: 16 })
           .children(h.label.style({ fontSize: 40, fill: "#141222" }).children("Start")),
-      ),
+      )
+  },
 })
 ```
 
@@ -215,8 +217,9 @@ import { Video } from "corte-video"
 export const Grid = Video.view({
   name: "Grid",
   props: Schema.Struct({ features: Schema.Array(Schema.String) }),
-  view: (h, { features }) =>
-    h.group
+  view: (h) => {
+    const { features } = h.props
+    return h.group
       .grid({ columns: 2, gap: 32, padding: 96 })
       .geometry({ width: "fill", height: "fill" })
       .children(
@@ -227,7 +230,8 @@ export const Grid = Video.view({
             .style({ fill: "#22203A", radius: 24 })
             .children(h.label.style({ fontSize: 48, fill: "#FFFAED", minFontSize: 24 }).children(feature)),
         ),
-      ),
+      )
+  },
 })
 ```
 
@@ -284,7 +288,7 @@ A layout that contradicts itself, such as a size of `"fill"` where nothing bound
 
 ## Measuring by hand
 
-For the rare layout groups don't cover, such as a shape that starts where a word inside a line ends, read `Video.Fonts` and measure with `Video.textWidth`:
+For the rare layouts groups don't cover, such as an underline matching a label's advance, read `Video.Fonts` and measure the full line with `Video.textWidth`:
 
 ```ts
 import { Schema } from "effect"
@@ -294,19 +298,19 @@ export const Underlined = Video.view({
   name: "Underlined",
   props: Schema.Struct({ name: Schema.String }),
   reads: { fonts: Video.Fonts },
-  view: (h, { name }) => {
-    const lead = "Made by "
-    // The line under the name starts where the words before it end, at the bottom of the label.
-    const start = Video.textWidth(h.reads.fonts, lead, 96)
-    const width = Video.textWidth(h.reads.fonts, name, 96)
+  view: (h) => {
+    const text = `Made by ${h.props.name}`
+    const width = Video.textWidth(h.reads.fonts, text, 96)
     return h.group
       .geometry({ align: "center" })
       .children(
-        h.label.style({ fontSize: 96, fill: "#FFFAED" }).children(lead, name),
-        h.rect.geometry({ at: { x: start, y: "100%" }, width, height: 8 }).style({ fill: "#DCFF47" }),
+        h.label.style({ fontSize: 96, fill: "#FFFAED" }).children(text),
+        h.rect.geometry({ at: { x: 0, y: "100%" }, width, height: 8 }).style({ fill: "#DCFF47" }),
       )
   },
 })
 ```
 
-Widths come from the font's own tables, so they match the render. Kerning isn't applied.
+Widths use the same text shaping as the Skia render, including kerning and ligatures. When drawing
+a view on its own with `VideoUI.prerender`, use the `fonts` returned by `Assets.fonts` as its shared
+`Video.Fonts` value.

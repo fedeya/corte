@@ -1,4 +1,4 @@
-import type * as Renderer from "effect/ui/Renderer"
+import * as Renderer from "effect/ui/Renderer"
 import { name } from "./vocabulary.ts"
 
 interface Element {
@@ -34,16 +34,10 @@ const detach = (node: Node): void => {
   node.parent = undefined
 }
 
-const snapshot = (node: Node): Renderer.ServerNode =>
-  node._tag === "Text"
-    ? { _tag: "Text", text: node.text }
-    : {
-        _tag: "Element",
-        tag: node.tag,
-        attrs: { ...node.attrs },
-        props: { ...node.props },
-        children: node.children.map(snapshot),
-      }
+const owners = new WeakMap<Renderer.ServerNode, () => string | undefined>()
+
+/** The instance that authored a node copied from the mounted tree. */
+export const ownerOf = (node: Renderer.ServerNode): string | undefined => owners.get(node)?.()
 
 /** The tree as the last commit left it, and how many commits came before. */
 interface Commit {
@@ -54,6 +48,23 @@ interface Commit {
 export const make = () => {
   const container = createElement("container")
   let committed: Commit = { revision: 0, nodes: [] }
+  let root: Renderer.Root<unknown, never, never> | undefined
+
+  const snapshot = (node: Node): Renderer.ServerNode => {
+    const copy: Renderer.ServerNode =
+      node._tag === "Text"
+        ? { _tag: "Text", text: node.text }
+        : {
+            _tag: "Element",
+            tag: node.tag,
+            attrs: { ...node.attrs },
+            props: { ...node.props },
+            children: node.children.map(snapshot),
+          }
+    // Instance lookup walks the mounted tree. Defer it until there is an error to attribute.
+    owners.set(copy, () => (root === undefined ? undefined : Renderer.instanceAt(root, node)?.path))
+    return copy
+  }
 
   const host: Renderer.Host<Node> = {
     elements: [name],
@@ -95,5 +106,9 @@ export const make = () => {
     },
   }
 
-  return { container, host, committed: () => committed }
+  const trackOwners = (mounted: Renderer.Root<unknown, never, never>) => {
+    root = mounted
+  }
+
+  return { container, host, trackOwners, committed: () => committed }
 }

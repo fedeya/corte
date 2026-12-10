@@ -37,7 +37,7 @@ const swallow = 36
 
 /** The turbine at its `frame`, and its name since `drop`, the frame it's heard on. */
 const turbineThings = (frame: number, drop: number, kick: number, time: number): Array<Entry> => {
-  const morph = Animation.progress(frame, 60, 36, Easing.easeInOut)
+  const morph = Animation.progress(frame, { from: 60, to: 96, easing: Easing.easeInOut })
   const spin = spinAt(frame)
   const title = Animation.spring({ frame: frame - drop, fps: 30, damping: 7, mass: 0.6 })
   const out: Array<Entry> = [
@@ -88,7 +88,7 @@ const peakWorld = (
   blurOffset = 0,
 ): Space.World<Mesh> => {
   const f = frame + blurOffset
-  const morph = Animation.progress(f, 60, 36, Easing.easeInOut)
+  const morph = Animation.progress(f, { from: 60, to: 96, easing: Easing.easeInOut })
   const tower = windmill({ ...mill, spin: spinAt(f) })
   return air(
     acidSky(1),
@@ -130,7 +130,7 @@ const cameraAt = (frame: number, swallowed: number, kick: number): Space.Camera 
     }
   }
   if (swallowed < 0) {
-    const pull = Animation.progress(frame, 60, 40, Easing.easeInOut)
+    const pull = Animation.progress(frame, { from: 60, to: 100, easing: Easing.easeInOut })
     const distance = lerp(7, 10.5, pull)
     const sway = 1.2 * Math.sin(frame / 25)
     const position = along(along([hub[0], hub[1] - 0.6, hub[2]], front, distance), side, sway)
@@ -141,7 +141,7 @@ const cameraAt = (frame: number, swallowed: number, kick: number): Space.Camera 
     }
   }
   // Into the core.
-  const t = Easing.evaluate(Easing.easeIn, Animation.progress(swallowed, 0, 40, Easing.easeOut))
+  const t = Easing.evaluate(Easing.easeIn, Animation.progress(swallowed, { from: 0, to: 40, easing: Easing.easeOut }))
   return {
     position: along([hub[0], hub[1] - 0.6 * (1 - t), hub[2]], front, lerp(10.5, 0.6, t)),
     target: hub,
@@ -163,7 +163,7 @@ const Peak = (h: Video.H, now: Video.Now, cut: Cut.Shape, drop: Moment.Moment) =
   const world = Space.shutter({ samples: 5, open: 0.7 }, (offset) =>
     peakWorld(frame, frame - dropped, kick, time, camera, offset),
   )
-  const swirl = swallowed >= 0 ? 6 * Animation.progress(swallowed, 0, 40, Easing.easeIn) ** 2 : 0
+  const swirl = swallowed >= 0 ? 6 * Animation.progress(swallowed, { from: 0, to: 40, easing: Easing.easeIn }) ** 2 : 0
   return TripView(
     h,
     {
@@ -211,13 +211,14 @@ export const Turbina = Video.view({
   name: "Turbina",
   props: Schema.Struct({ drop: Moment.Moment }),
   reads: { time: Video.Time, cut: Cut.Cut },
-  view: (h, { drop }) => {
+  view: (h) => {
+    const { drop } = h.props
     const now = h.reads.time
     const { cut } = h.reads
     const beat = beatNow(cut, now)
     const beats = beat.index + beat.phase
     if (beats >= 40) return h.rect.style({ fill: "#FFFFFF" }).geometry(full)
-    const white = Animation.progress(beats, 38.5, 1.5, Easing.easeIn)
+    const white = Animation.progress(beats, { from: 38.5, to: 40, easing: Easing.easeIn })
     const flash = beats >= montage.from && beats < montage.to && beat.index % 2 === 1
     const dropped = Video.since(now, drop)
     // A look from earlier in the trip is drawn as its own shot was: over the whole frame.

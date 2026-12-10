@@ -93,7 +93,7 @@ export const Signature = Video.view({
   reads: { time: Video.Time },
   view: (h) => {
     const length = 660 // the curve is about 656 pixels long: a dash a little longer hides all of it
-    const drawn = Animation.progress(h.reads.time.frame, 0, 45, Easing.easeInOut)
+    const drawn = Animation.progress(h.reads.time.frame, { from: 0, to: 45, easing: Easing.easeInOut })
     return h.path
       .d("M 100 300 C 250 100 400 500 700 300")
       .style({
@@ -149,7 +149,7 @@ export const PlantedFoot = Video.view({
   name: "PlantedFoot",
   reads: { time: Video.Time },
   view: (h) => {
-    const hip = { x: 80, y: 40 + 40 * Animation.progress(h.reads.time.frame, 0, 24, Easing.easeInOut) }
+    const hip = { x: 80, y: 40 + 40 * Animation.progress(h.reads.time.frame, { from: 0, to: 24, easing: Easing.easeInOut }) }
     const floor = { x: 135, y: 169 }
     const pose = Kinematics.reach({
       root: hip,
@@ -199,7 +199,7 @@ export const ReachingPuppet = Video.view({
   reads: { time: Video.Time },
   view: (h) => {
     const { frame, fps } = h.reads.time
-    const t = Animation.progress(frame, 0, fps, Easing.easeInOut)
+    const t = Animation.progress(frame, { from: 0, to: fps, easing: Easing.easeInOut })
     const posed = Rig2D.pose(puppet, {
       root: { at: { x: 90, y: 100 } },
       targets: { arm: { x: 160 + 35 * t, y: 80 } },
@@ -409,14 +409,16 @@ const Screen = Video.view({
   name: "Screen",
   props: Schema.Struct({ clip: Footage.Clip, title: Schema.String }),
   reads: { time: Video.Time },
-  view: (h, { clip, title }) =>
-    h.group(
+  view: (h) => {
+    const { clip, title } = h.props
+    return h.group(
       h.video.clip(clip, h.reads.time).geometry({ width: "fill", height: "fill" }),
       h.group
         .geometry({ width: "fill", height: "fill" })
         .overlap({ padding: 80, align: { x: "start", y: "end" } })
         .children(h.label.style({ fontSize: 64, fill: "#FFFFFF" }).children(title)),
-    ),
+    )
+  },
 })
 
 export const timeline = Effect.gen(function* () {
