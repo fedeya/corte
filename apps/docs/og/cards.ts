@@ -1,4 +1,5 @@
 import { BunRuntime, BunServices } from "@effect/platform-bun"
+import cortePackage from "corte-og/package.json" with { type: "json" }
 import { Console, Effect, FileSystem, Path, Schema } from "effect"
 import { readGuides } from "../crawlers.ts"
 import { run } from "../scripts/command.ts"
@@ -32,7 +33,8 @@ const program = Effect.gen(function* () {
   const fs = yield* FileSystem.FileSystem
   const path = yield* Path.Path
   const docs = yield* path.fromFileUrl(new URL("..", import.meta.url))
-  const cli = path.resolve(docs, "../../packages/cli/src/cli.ts")
+  // The film imports the same npm release, which ships with prebuilt Skia.
+  const cli = yield* path.fromFileUrl(new URL(cortePackage.bin.corte, import.meta.resolve("corte-og/package.json")))
   const composition = path.resolve(docs, "og/card.ts")
 
   const guides = yield* readGuides(path.join(docs, "src/content"))

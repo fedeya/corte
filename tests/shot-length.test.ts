@@ -1,7 +1,7 @@
 import { describe, expect, it } from "@effect/vitest"
 import { Component } from "effect/ui"
 import { Duration, Effect, Schema } from "effect"
-import { Film, Moment, Sound, Speech, Tempo, Video } from "corte-video"
+import { Film, Moment, Sound, Speech, Tempo, Transition, Video } from "corte-video"
 import { stereoPcm16 } from "./fixtures/wav.ts"
 
 // How long a shot lasts: as long as its program, exactly a length, or at least one; and what goes on
@@ -40,7 +40,7 @@ describe("Film.shot's length", () => {
       const options = {
         key: "After",
         length: { atLeast: "2 seconds" },
-        enter: { kind: "fade", over: "1 second" },
+        transition: Transition.fade("1 second"),
       } satisfies Film.ShotOptions
       const before = Film.shot(Black, { length: "3 seconds" })
       const short = yield* Film.layout(Effect.andThen(before, Film.shot(Black, options)))

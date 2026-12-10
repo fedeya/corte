@@ -1,5 +1,5 @@
 /**
- * Easing curves, interpolation, springs, noise and typewriter text: plain math on a frame
+ * Progress, interpolation, springs, noise and typewriter text: plain math on a frame
  * number.
  *
  * @category authoring
@@ -35,6 +35,13 @@ export * as Composition from "./composition.ts"
  * @category authoring
  */
 export * as Cut from "./cut.ts"
+/**
+ * Reusable timing curves for animation, transitions and audio, with presets, cubic Bézier and
+ * curves made of segments or sampled from a function.
+ *
+ * @category authoring
+ */
+export * as Easing from "./easing.ts"
 /**
  * A film's timeline, an Effect run in film time: shots as Scopes, overlays drawn over them,
  * `Film.now` and `Film.until`, and `Film.layout`, which lays it out as data.
@@ -82,9 +89,9 @@ export * as Futz from "./futz.ts"
  */
 export * as GoogleFonts from "./google-fonts.ts"
 /**
- * A catalog of how a picture looks, as `Futz` is of what a sound goes through: `Look.chalk()`,
- * `Look.boil(h.reads.time)`, `Look.sepia()`, …, each a chain of `Scene.Filter`s for a layer's
- * `filters`, so any of them can be copied out and changed, and two put in a row.
+ * A catalog of how a picture looks, as `Futz` is of what a sound goes through: `Look.grain(h.reads.time)`,
+ * `Look.chalk()`, `Look.boil(h.reads.time)`, `Look.sepia()`, …, each a chain of `Scene.Filter`s for
+ * a layer's `filters`, so any of them can be copied out and changed, and two put in a row.
  *
  * @category authoring
  */
@@ -169,6 +176,15 @@ export * as Space from "./space.ts"
  * @category authoring
  */
 export * as Tempo from "./tempo.ts"
+/**
+ * Transitions between shots of a film: `Transition.make` defines one as a pure `Video` view from
+ * `{ outgoing, incoming, progress }`, and the six classics — `Transition.fade`, `Transition.wipe`,
+ * `Transition.slide`, `Transition.iris`, `Transition.slice`, `Transition.zoom` — are built on top
+ * of it, so any of them can be copied out and changed.
+ *
+ * @category authoring
+ */
+export * as Transition from "./transition.ts"
 /**
  * The Effect UI vocabulary: `Video.view`, `Video.component` and their `h.group`, `h.rect`,
  * `h.label`, …, and the moment and fonts they read.

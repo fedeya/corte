@@ -17,6 +17,7 @@
   },
   "devDependencies": {
     "@effect/platform-bun": "4.2.0",
+    "corte-og": "npm:corte-video@0.1.2",
     "vite": "8.3.8",
     "vite-css-modules": "1.16.1"
   }

@@ -8,7 +8,7 @@ publish = false
 crate-type = ["cdylib"]
 
 [dependencies]
-napi = "=3.16.3"
+napi = { version = "=3.16.3", features = ["serde-json"] }
 napi-derive = { version = "=3.7.2", default-features = false, features = ["strict"] }
 anyhow = "1"
 video-skia = { path = ".." }

@@ -423,12 +423,12 @@ export interface Playing<P extends string> {
  * them on it: a car going by is `pan: [["start", -1], ["end", 1]]`.
  *
  * ```ts
- * import { Foley, Sound } from "corte-video"
+ * import { Easing, Foley, Sound } from "corte-video"
  *
  * // Its peak on now, coming from the left, loudest there, gone right by its end.
  * export const by = Sound.play(Foley.whoosh({ length: "1.5 seconds" }), {
  *   sync: "peak",
- *   pan: [["start", -1], ["end", 1, "easeInOut"]],
+ *   pan: [["start", -1], ["end", 1, Easing.easeInOut]],
  *   gain: [["start", 0.2], ["peak", 1], ["end", 0.2]],
  *   fadeOut: "0.2 seconds",
  * })

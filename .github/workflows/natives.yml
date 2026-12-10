@@ -1,7 +1,7 @@
 name: Natives
 
 # Builds corte's native addons for every platform in scripts/packages.ts, opens each where it runs,
-# and keeps the builds as artifacts named natives-<platform>. On pull requests that touch native
+# and keeps the builds as artifacts named native-<platform>. On pull requests that touch native
 # code; the release workflow calls it to build what it publishes.
 on:
   pull_request:
@@ -20,15 +20,6 @@ permissions:
   contents: read
 
 jobs:
-  # The Space renderer's own tests: its data laid out as its shaders read it, and the TypeScript
-  # it writes for corte (packages/core/src/internal/generated) current with its types.
-  space:
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
-      - run: cargo test --manifest-path packages/space-native/Cargo.toml
-
   matrix:
     runs-on: ubuntu-latest
     outputs:
@@ -60,8 +51,8 @@ jobs:
       - run: bun scripts/natives.ts smoke --platform ${{ matrix.key }}
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: natives-${{ matrix.key }}
-          path: packages/natives/*-${{ matrix.key }}/*.node
+          name: native-${{ matrix.key }}
+          path: packages/natives/native-${{ matrix.key }}/corte_*.node
           if-no-files-found: error
 
   # Linux, in Ubuntu 20.04, so the builds run on glibc 2.30 and later rather than the runner's own.
@@ -90,6 +81,6 @@ jobs:
       - run: bun scripts/natives.ts smoke --platform ${{ matrix.key }}
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: natives-${{ matrix.key }}
-          path: packages/natives/*-${{ matrix.key }}/*.node
+          name: native-${{ matrix.key }}
+          path: packages/natives/native-${{ matrix.key }}/corte_*.node
           if-no-files-found: error

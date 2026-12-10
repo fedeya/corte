@@ -16,6 +16,7 @@ export interface Instance {
 }
 
 const started = new WeakMap<object, ReadonlyArray<Instance>>()
+const owners = new WeakMap<object, string>()
 
 // The names `Video.view` gave the views it made: a range of one of them is an instance of a view,
 // where a range of another component is corte's own, such as what provides a film's time.
@@ -69,8 +70,18 @@ export const remember = (
 export const carry = <A extends Scene.Node>(from: Scene.Node, to: A): A => {
   const instances = started.get(from)
   if (instances !== undefined) started.set(to, [...(started.get(to) ?? []), ...instances])
+  const owner = owners.get(from)
+  if (owner !== undefined && !owners.has(to)) owners.set(to, owner)
   return to
 }
+
+/** Records a non-view owner name (such as a transition) for layout error attribution without listing it in `of`. */
+export const setOwner = (node: Scene.Node, name: string): void => {
+  owners.set(node, name)
+}
+
+/** The fallback owner name recorded on `node`, if any. */
+export const ownerOf = (node: Scene.Node): string | undefined => owners.get(node)
 
 /** The view instances `node` starts, outermost first. */
 export const of = (node: Scene.Node): ReadonlyArray<Instance> => started.get(node) ?? []

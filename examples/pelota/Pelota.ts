@@ -1,5 +1,5 @@
 import { Effect, Option, Schema } from "effect"
-import { Composition, Cut, Film, Mix, Moment, Sound, Speech, Tempo, Video } from "corte-video"
+import { Composition, Cut, Film, Mix, Moment, Sound, Speech, Tempo, Transition, Video } from "corte-video"
 import { assets } from "../hello-video/settings.ts"
 
 // A ball drops on the beat: a film made from its timeline. The title pulses with the tempo, a
@@ -145,7 +145,7 @@ const timeline = Effect.gen(function* () {
       yield* Effect.sleep("0.8 seconds")
       return { drop, land }
     }),
-    { enter: { kind: "fade", over: "0.5 seconds" } },
+    { transition: Transition.fade("0.5 seconds") },
   )
 })
 

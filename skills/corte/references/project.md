@@ -33,8 +33,9 @@ starts you with (the skill's `templates/film/`).
   studio/        the directions, pilots and screening room the corte-director skill explored
 ```
 
-Keep one file per concern. When a film passes about 300 lines in a file, split shots by act
-(`opening.ts`, `middle.ts`, `finale.ts`) the way the corte examples do.
+Keep one file per concern once a film grows beyond a single shot. A short single-shot or minimal
+piece can live cleanly in `Film.ts` alone; when a multi-shot film passes about 300 lines in a file,
+split shots by act (`opening.ts`, `middle.ts`, `finale.ts`) the way the corte examples do.
 
 ## Starting from the template
 
@@ -90,10 +91,10 @@ hits land on it.
   exactly its bars never moves the cuts after it; one of `length: { atLeast }` does, and
   `corte timeline` says by how much it ran over. Without `length`, a shot lasts as long as its
   script, and every cut after it moves with it.
-- A transition, `enter: { kind, over }` beside its shot in `Film.ts`, is centred on its cut, so the
+- A transition, `transition: Transition.fade(over)` beside its shot in `Film.ts`, is centred on its cut, so the
   film keeps its length and the next shot still starts on its bar line.
-- Inside a shot, put hits on beats. Accents, text landing and camera moves that fall on the grid
-  feel edited; ones a few frames off feel sloppy.
+- Inside a shot cut to a beat grid, align accents, reveals, and camera moves intentionally to the
+  grid (on beats or deliberate syncopations); accidental drift by a few frames feels imprecise.
 - Using a track you were given: find its BPM (it is often in the file name or metadata; otherwise
   count beats over 30 seconds) and where its first downbeat is, in seconds, then play it from
   there on a bar line, `Sound.play(track, { trimStart: "0.42 seconds" })`.
@@ -110,11 +111,12 @@ that says its lines lasts as long as they do. Then:
    `Effect.sleep`, and the sounds, and return the marks its picture keys to.
 2. Run `bunx corte timeline Film.ts`. It says each line at its real length and shows where each
    shot starts and ends.
-3. Give each shot room to breathe after its lines: half a second before a new idea, a full second
-   after a punchline or a reveal. Leave its `length` out, so it lasts as long as its script. With
-   music, end the script on the next bar line instead, `Tempo.next("bar")`. For "the first downbeat at least half a bar
-   after the line", sleep half a bar, `Effect.sleep(yield* Tempo.bars(0.5))`, then
-   `Tempo.next("bar", { orNow: true })`, which takes a downbeat it's already on.
+3. Give each shot breathing room that matches its tone (for example, ~0.3–0.5 s before a new idea
+   or ~0.5–1.0 s after a reveal, or tighter/longer as the brief dictates). Leave its `length` out,
+   so it lasts as long as its script. With music, end the script on the next bar line instead,
+   `Tempo.next("bar")`. For "the first downbeat at least half a bar after the line", sleep half a
+   bar, `Effect.sleep(yield* Tempo.bars(0.5))`, then `Tempo.next("bar", { orNow: true })`, which
+   takes a downbeat it's already on.
 4. Inside shots, animate from the marks, `Video.since(now, change.start)` and
    `Moment.progress(now.at, { from: line.start, to: line.end })`, never from frame numbers you
    counted. When a line changes, its picture and sounds move with it.

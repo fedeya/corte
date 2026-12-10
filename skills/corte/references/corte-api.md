@@ -5,7 +5,7 @@ option and field, read the types, `node_modules/corte-video/<Module>.d.ts` (thei
 the reference, with examples), or let the type checker say (`bunx tsc` with the template's
 `tsconfig.json`). For a command's flags and what its JSON holds, `bunx corte <command> --help`.
 Import every module from `"corte-video"`:
-`import { Animation, Assets, Captions, Composition, Cut, ElevenLabs, Film, Foley, Footage, Futz, GoogleFonts, Mix, Moment, Movie, Pixels, Replay, Scene, Sound, Space, Speech, Tempo, Video, VideoUI } from "corte-video"`.
+`import { Animation, Assets, Captions, Composition, Cut, Easing, ElevenLabs, Film, Foley, Footage, Futz, GoogleFonts, Mix, Moment, Movie, Pixels, Replay, Scene, Sound, Space, Speech, Tempo, Transition, Video, VideoUI } from "corte-video"`.
 
 ## Contents
 
@@ -76,7 +76,7 @@ export const Title = Video.view({
 ## A film from its timeline
 
 ```ts
-import { Captions, Composition, Film, Foley, GoogleFonts, Moment, Sound, Speech, Tempo, Video } from "corte-video"
+import { Captions, Composition, Film, Foley, GoogleFonts, Moment, Sound, Speech, Tempo, Transition, Video } from "corte-video"
 import { Effect, Schema } from "effect"
 
 class Narrator extends Speech.Voice<Narrator>()("film/Narrator", { speaker: "NARRATOR" }) {}
@@ -100,7 +100,7 @@ const timeline = () =>
         return { punch }                                         // Hook's props
       }),
     )
-    yield* Film.shot(Reveal, { length: "2 seconds", enter: { kind: "iris", over: "0.5 seconds" } })
+    yield* Film.shot(Reveal, { length: "2 seconds", transition: Transition.iris("0.5 seconds") })
   })
 
 export default Film.composition({
@@ -177,8 +177,14 @@ export default Film.composition({
   screen, two shots at once or a shot of no time fails with a `LayoutError` that says which.
 - **A shot's name is its view's name**, or its `key` for two shots of one view
   (`{ key: "card-2" }`); `--scene` takes them.
-- **`enter: { kind, over }` blends a shot over the one before**, half on each side of the cut.
-  Kinds: `fade`, `wipe`, `slide`, `iris`, `slice`, `zoom`. Without it the shot cuts in, as most
+- **`transition` blends a shot over the one before**, half on each side of the cut. Built-in
+  catalog: `Transition.fade(over)`, `Transition.wipe(over, { from? })`,
+  `Transition.slide(over, { from? })`, `Transition.iris(over, { at? })`,
+  `Transition.slice(over, { angle? })`, `Transition.zoom(over, { scale? })`; pipe any through
+  `Transition.easing(Easing.easeOut)` to override its easing. For custom graphic, filtered, split or
+  WGSL shader transitions, define
+  `Transition.make(name, { props?, reads?, easing?, view: (h, { outgoing, incoming, progress }, props) => ... })`
+  and pass `transition: MyTransition(over, props)`. Without `transition`, the shot cuts in, as most
   should.
 - **Parts of the timeline run side by side** as Effects do: `Effect.forkScoped` in a shot runs
   beside its program and stops at its cut;
@@ -285,10 +291,10 @@ What animates takes a count of frames: the frames since a mark the timeline retu
 `Video.since(now, mark)`, so the motion moves with the mark.
 
 ```ts
-import { Animation, Moment, Video } from "corte-video"
+import { Animation, Easing, Moment, Video } from "corte-video"
 import { Schema } from "effect"
 
-const data: unknown = [[0, 0], [30, 1, "easeOut"]] // a track from a file or a model's answer
+const data: unknown = [[0, 0], [30, 1, { _tag: "Preset", name: "easeOut" }]]
 
 export const Card = Video.view({
   name: "Card",
@@ -298,10 +304,10 @@ export const Card = Video.view({
     const now = h.reads.time
     const { height } = h.reads.size
     const frame = Video.since(now, enter) // frames since the mark, below 0 before it
-    const fade = Animation.progress(frame, 0, 12, "easeOut") // 0..1, linear unless eased; holds outside the span
+    const fade = Animation.progress(frame, 0, 12, Easing.easeOut) // 0..1, linear unless eased; holds outside the span
     // From a third of the frame below its place, up into it, held, then off the top: at any size.
-    const y = Animation.interpolate(frame, [[0, height / 3], [24, 0], [90, 0], [110, -height]], "easeInOut")
-    const lift = Animation.interpolate(frame, [[84, 0], [87, -0.08, "easeOut"], [108, 1, "backOut"]]) // each point eases the way to it
+    const y = Animation.interpolate(frame, [[0, height / 3], [24, 0], [90, 0], [110, -height]], Easing.easeInOut)
+    const lift = Animation.interpolate(frame, [[84, 0], [87, -0.08, Easing.easeOut], [108, 1, Easing.backOut]]) // each point eases the way to it
     const glow = Animation.interpolate(frame, Schema.decodeUnknownSync(Animation.Track)(data)) // a track from data, checked
     const pop = Animation.spring({ frame, fps: now.fps, delay: 6, stiffness: 170, damping: 26, mass: 1, from: 0, to: 1 })
     const typed = Animation.typewriter("Hello.", frame, { start: 0, perFrame: 0.5 }) // the text typed so far
@@ -322,9 +328,12 @@ export const Card = Video.view({
 })
 ```
 
-Easings: `linear`, `easeIn`, `easeOut`, `easeInOut`, `backIn`, `backOut`, `elasticOut`, or any
-`(t) => number`. A spring with damping 8 to 12 overshoots; 20 to 30 settles. A staggered row:
-`Video.since(now, mark) - index * 3`.
+Reuse one curve in animation, transitions and audio. Use presets such as `Easing.easeOut` or
+`Easing.cubicBezier({ x1: 0.22, y1: 0.8, x2: 0.3, y2: 1 })`. To combine curves, use
+`Easing.piecewise([[0, 0], [0.7, 1.08, Easing.easeOut], [1, 1, Easing.easeInOut]])`.
+`Easing.steps(4)` holds through four equal intervals, jumping at the end of each.
+`Easing.sample(t => t ** 1.5)` approximates a formula with straight segments. A spring with damping
+8 to 12 overshoots. A damping of 20 to 30 settles. Stagger a row with `Video.since(now, mark) - index * 3`.
 
 ## Sounds, voices, captions
 
@@ -356,7 +365,7 @@ export const payoff = Effect.gen(function* () {
 - **Where a sound sits in the mix** (on `play`, `loop`, `Footage.play` and `say`): `gain`, `pan`,
   `fadeIn`, `fadeOut`, `filters`. `gain`, `pan` and a filter's numbers may be envelopes, points
   `[at, value, easing?]`, best put at a sound's points by name so they follow a new take or rate:
-  `pan: [["start", -1], ["end", 1, "easeInOut"]]`.
+  `pan: [["start", -1], ["end", 1, Easing.easeInOut]]`.
 - **`Foley`** synthesizes effects, nothing to license: `impact`, `chop`, `clack`, `click`, `snip`,
   `pop`, `shing`, `zap`, `powerDown`, `kaching`, `whoosh` (with its `peak`), `riser`, `chime`,
   `sweep`.

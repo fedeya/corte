@@ -19,7 +19,7 @@ import * as Scene from "../scene.ts"
 import * as Moment from "../moment.ts"
 import * as DrawnBy from "../internal/drawn-by.ts"
 import * as Metrics from "../text/metrics.ts"
-import { component as define, type Drawn, type Elements, name, viewProp } from "./elements.ts"
+import { component as define, type Drawn, type Elements, name, transitionProp, viewProp } from "./elements.ts"
 import * as Host from "./host.ts"
 import { Fonts, FontsProvider, Now, Size, SizeProvider, Time, TimeAt } from "./shared.ts"
 
@@ -185,6 +185,9 @@ const layerFields = (fields: object) => {
   }
 }
 
+// Placeholder raw groups for pre-rendered picture slots, replaced after decoding.
+type PlacedSlots = Map<object, string>
+
 // A drawn node as a scene node, remembered as drawn by the view it's in.
 const sceneNode = Effect.fnUntraced(function* (
   node: VisibleNode,
@@ -192,9 +195,11 @@ const sceneNode = Effect.fnUntraced(function* (
   drawers: Drawers,
   starts: Starts,
   opening: ReadonlyArray<string>,
+  placedSlots: PlacedSlots,
+  slots?: Readonly<Record<string, Scene.Group>>,
 ): Effect.fn.Return<unknown, SceneTreeError> {
   const at = drawnIn(node, view)
-  const built = yield* sceneNodeOf(node, at, drawers, starts).pipe(
+  const built = yield* sceneNodeOf(node, at, drawers, starts, placedSlots, slots).pipe(
     // What's wrong where it's drawn is the innermost view's: a view inside it named it already.
     Effect.mapError((error) =>
       error.reason._tag === "InvalidTreeError" && error.reason.view === undefined
@@ -218,7 +223,7 @@ const sceneNode = Effect.fnUntraced(function* (
 // The view a node is drawn by: its own, when a view returns it, or the one it's in. A view's root
 // element says its name; a view instance with state is a range around it.
 const drawnIn = (node: VisibleNode, view: string) => {
-  const named = node._tag === "Element" ? node.props[viewProp] : undefined
+  const named = node._tag === "Element" ? (node.props[viewProp] ?? node.props[transitionProp]) : undefined
   return Predicate.isString(named) ? named : view
 }
 
@@ -236,6 +241,8 @@ const sceneNodeOf = Effect.fnUntraced(function* (
   view: string,
   drawers: Drawers,
   starts: Starts,
+  placedSlots: PlacedSlots,
+  slots?: Readonly<Record<string, Scene.Group>>,
 ): Effect.fn.Return<unknown, SceneTreeError> {
   if (node._tag === "Text") return yield* treeError("Text belongs inside a video label")
   // Video elements draw what their methods set, such as `geometry` and `style`; HTML attributes would be lost.
@@ -253,9 +260,9 @@ const sceneNodeOf = Effect.fnUntraced(function* (
       for (const [child, at, opening] of visible(node.children, view)) {
         if (child._tag === "Element" && child.tag === "mask") {
           for (const [shape, inMask, inside] of visible(child.children, drawnIn(child, at))) {
-            masks.push(yield* sceneNode(shape, inMask, drawers, starts, inside))
+            masks.push(yield* sceneNode(shape, inMask, drawers, starts, inside, placedSlots, slots))
           }
-        } else children.push(yield* sceneNode(child, at, drawers, starts, opening))
+        } else children.push(yield* sceneNode(child, at, drawers, starts, opening, placedSlots, slots))
       }
       const fields = fieldsOf(node.props["paint"])
       return {
@@ -264,6 +271,16 @@ const sceneNodeOf = Effect.fnUntraced(function* (
         children,
         ...(masks.length > 0 ? { mask: masks } : {}),
       }
+    }
+    case "slot": {
+      const slotName = node.props["slot"]
+      if (!Predicate.isString(slotName) || slots === undefined || !(slotName in slots)) {
+        return yield* treeError("A transition slot can only be drawn inside a Transition.make view")
+      }
+      if (node.children.length !== 0) return yield* treeError("A transition slot cannot contain children")
+      const placeholder = { _tag: "Group", children: [] }
+      placedSlots.set(placeholder, slotName)
+      return placeholder
     }
     case "mask":
       return yield* treeError("A video mask belongs directly inside a group or a layer")
@@ -285,7 +302,7 @@ const sceneNodeOf = Effect.fnUntraced(function* (
         const texture = drawnIn(child, at)
         const children: Array<unknown> = []
         for (const [inner, inTexture, opening] of visible(child.children, texture)) {
-          children.push(yield* sceneNode(inner, inTexture, drawers, starts, opening))
+          children.push(yield* sceneNode(inner, inTexture, drawers, starts, opening, placedSlots, slots))
         }
         const input = { ...fieldsOf(paint), children }
         drawers.set(input, texture)
@@ -368,9 +385,65 @@ const invalidScene = (scene: unknown, error: Schema.SchemaError, drawers: Drawer
   )
 }
 
+const substituteGroup = (
+  raw: unknown,
+  decoded: Scene.Group,
+  placed: PlacedSlots,
+  slots: Readonly<Record<string, Scene.Group>>,
+): Scene.Group => {
+  const slot = Predicate.isObject(raw) ? placed.get(raw) : undefined
+  if (slot !== undefined) {
+    const replacement = slots[slot]
+    if (replacement !== undefined) return DrawnBy.carry(decoded, replacement)
+  }
+  const rawChildren = Predicate.hasProperty(raw, "children") && Array.isArray(raw.children) ? raw.children : undefined
+  const rawMask = Predicate.hasProperty(raw, "mask") && Array.isArray(raw.mask) ? raw.mask : undefined
+  const children =
+    rawChildren === undefined
+      ? decoded.children
+      : decoded.children.map((child, index) => substituteNode(rawChildren[index], child, placed, slots))
+  const mask =
+    decoded.mask === undefined || rawMask === undefined
+      ? decoded.mask
+      : decoded.mask.map((child, index) => substituteNode(rawMask[index], child, placed, slots))
+  return DrawnBy.carry(decoded, { ...decoded, children, ...(mask === undefined ? {} : { mask }) })
+}
+
+const substituteNode = (
+  raw: unknown,
+  decoded: Scene.Node,
+  placed: PlacedSlots,
+  slots: Readonly<Record<string, Scene.Group>>,
+): Scene.Node => {
+  if (decoded._tag === "Group") return substituteGroup(raw, decoded, placed, slots)
+  if (
+    decoded._tag === "Pixels" &&
+    decoded.inputs !== undefined &&
+    Predicate.hasProperty(raw, "inputs") &&
+    Array.isArray(raw.inputs)
+  ) {
+    const rawInputs: ReadonlyArray<unknown> = raw.inputs
+    const inputs = decoded.inputs.map((input, index) => {
+      const rawInput = rawInputs[index]
+      const rawChildren =
+        Predicate.hasProperty(rawInput, "children") && Array.isArray(rawInput.children) ? rawInput.children : undefined
+      if (rawChildren === undefined) return input
+      return {
+        ...input,
+        children: input.children.map((child, childIndex) =>
+          substituteNode(rawChildren[childIndex], child, placed, slots),
+        ),
+      }
+    })
+    return DrawnBy.carry(decoded, { ...decoded, inputs })
+  }
+  return decoded
+}
+
 const compile = Effect.fnUntraced(function* (
   { width, height }: Scene.Viewport,
   nodes: ReadonlyArray<Renderer.ServerNode>,
+  slots?: Readonly<Record<string, Scene.Group>>,
 ) {
   const [first, ...rest] = visible(nodes, "")
   if (first === undefined || rest.length !== 0) {
@@ -379,17 +452,30 @@ const compile = Effect.fnUntraced(function* (
   const [root, view, opening] = first
   const drawers: Drawers = new WeakMap()
   const starts: Starts = new WeakMap()
-  const node = yield* sceneNode(root, view, drawers, starts, opening)
+  const placedSlots: PlacedSlots = new Map()
+  const node = yield* sceneNode(root, view, drawers, starts, opening, placedSlots, slots)
   // A view may draw a lone label or shape, such as a caption; a frame's root is always a group.
   const group =
-    root._tag === "Element" && (root.tag === "group" || root.tag === "layer")
+    root._tag === "Element" && (root.tag === "group" || root.tag === "layer" || root.tag === "slot")
       ? node
       : { _tag: "Group", children: [node] }
   const scene = { version: 3, width, height, root: group }
   const decoded = yield* Scene.decode(scene).pipe(Effect.mapError((cause) => invalidScene(scene, cause, drawers)))
   // What drew each node, kept by the decoded node, for `corte frame` to say where each view landed.
   DrawnBy.remember(group, decoded.root, (raw) => (Predicate.isObject(raw) ? starts.get(raw) : undefined))
-  return decoded
+  const rootDrawer =
+    (Predicate.isObject(group) ? drawers.get(group) : undefined) ??
+    (Predicate.isObject(node) ? drawers.get(node) : undefined)
+  if (rootDrawer !== undefined) {
+    const owner = viewName(rootDrawer)
+    if (owner.length > 0) DrawnBy.setOwner(decoded.root, owner)
+  }
+  if (slots === undefined || placedSlots.size === 0) return decoded
+  return Scene.Frame({
+    width: decoded.width,
+    height: decoded.height,
+    root: substituteGroup(group, decoded.root, placedSlots, slots),
+  })
 })
 
 type Members<Name extends string, Props, Model, Msg, Events, R> = Component.Members<
@@ -455,6 +541,7 @@ const render = Effect.fnUntraced(function* <Name extends string, Props, Model, M
   component: Members<Name, Props, Model, Msg, Events, R>,
   props: Props,
   viewport: Scene.Viewport,
+  slots?: Readonly<Record<string, Scene.Group>>,
 ) {
   const trouble: Trouble = { failed: [], issued: [], changed: [], models: new Map() }
   const result = yield* Renderer.prerender(component, Effect.succeed(props), options).pipe(
@@ -472,9 +559,18 @@ const render = Effect.fnUntraced(function* <Name extends string, Props, Model, M
       }),
     })
   }
-  const scene = yield* compile(viewport, result.nodes)
+  const scene = yield* compile(viewport, result.nodes, slots)
   return { scene, model: result.model, models: trouble.models }
 })
+
+/** @internal Renders a component tree that places pre-rendered picture slots, as `Transition.make` does. */
+export const prerenderWithSlots = <Name extends string, Props, Model, Msg, Events>(
+  component: Members<Name, Props, Model, Msg, Events, never>,
+  props: Props,
+  viewport: Scene.Viewport,
+  slots: Readonly<Record<string, Scene.Group>>,
+): Effect.Effect<Scene.Frame, SceneTreeError> =>
+  render(component, props, viewport, slots).pipe(Effect.map(({ scene }) => scene))
 
 type Rooted<Name extends string, Props, Model, Msg, Events, R> = Component.Component<
   Name,

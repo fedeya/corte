@@ -2,7 +2,7 @@ import { describe, expect, it } from "@effect/vitest"
 import { Duration, Effect, Option, pipe, Schema } from "effect"
 import { Component } from "effect/ui"
 import { assets } from "../examples/hello-video/settings.ts"
-import { Composition, Cut, Film, Mix, Moment, Sound, Tempo, Video } from "corte-video"
+import { Composition, Cut, Film, Mix, Moment, Sound, Tempo, Transition, Video } from "corte-video"
 import { services, skiaOver } from "./support.ts"
 import { clipsOf, stripsOf } from "./fixtures/mix.ts"
 
@@ -49,7 +49,7 @@ describe("Film.composition", () => {
         timeline: () =>
           Effect.gen(function* () {
             yield* Film.shot(Red, Effect.sleep("1 second"))
-            yield* Film.shot(Blue, Effect.sleep("1 second"), { enter: { kind: "fade", over: "0.4 seconds" } })
+            yield* Film.shot(Blue, Effect.sleep("1 second"), { transition: Transition.fade("0.4 seconds") })
           }),
       })
       const prepared = yield* prepare(film)
@@ -60,7 +60,7 @@ describe("Film.composition", () => {
           name: "Blue",
           startFrame: 10,
           durationInFrames: 10,
-          transition: { kind: "fade", startFrame: 8, durationInFrames: 4 },
+          transition: { name: "fade", startFrame: 8, durationInFrames: 4 },
         },
       ])
       const { look } = yield* skiaOver(prepared.assets)
@@ -106,7 +106,7 @@ describe("Film.composition", () => {
                   yield* Sound.play(tick)
                   yield* Effect.sleep("1 second")
                 }),
-                { enter: { kind: "fade", over: "0.4 seconds" } },
+                { transition: Transition.fade("0.4 seconds") },
               )
             }),
         }),
@@ -118,7 +118,7 @@ describe("Film.composition", () => {
           name: "Blue",
           startFrame: 10,
           durationInFrames: 11,
-          transition: { kind: "fade", startFrame: 8, durationInFrames: 4 },
+          transition: { name: "fade", startFrame: 8, durationInFrames: 4 },
         },
       ])
       const { look } = yield* skiaOver(prepared.assets)
@@ -426,9 +426,8 @@ const Navy = Video.view({
 describe("Film.layout's transitions", () => {
   it.effect("wipes, slides, opens an iris, slices the last shot in two and zooms in, across the cut", () =>
     Effect.gen(function* () {
-      type Kind = "wipe" | "slide" | "iris" | "slice" | "zoom"
       // The frame on the cut, halfway through a transition from 0.8 to 1.2 seconds.
-      const middle = Effect.fnUntraced(function* (kind: Kind) {
+      const middle = Effect.fnUntraced(function* (transition: Transition.Transition) {
         const prepared = yield* prepare(
           Film.composition({
             video,
@@ -436,30 +435,30 @@ describe("Film.layout's transitions", () => {
             timeline: () =>
               Effect.gen(function* () {
                 yield* Film.shot(Scarlet, Effect.sleep("1 second"))
-                yield* Film.shot(Navy, Effect.sleep("1 second"), { enter: { kind, over: "0.4 seconds" } })
+                yield* Film.shot(Navy, Effect.sleep("1 second"), { transition })
               }),
           }),
         )
         return yield* (yield* skiaOver(prepared.assets)).look(yield* prepared.sceneAt(Composition.FrameIndex.make(10)))
       })
       // The wipe has come from the left; the slide pushes the last shot out to the left.
-      const wipe = yield* middle("wipe")
+      const wipe = yield* middle(Transition.wipe("0.4 seconds"))
       expect(wipe.at(2, 10)).toEqual([0, 0, 255])
       expect(wipe.at(37, 10)).toEqual([255, 0, 0])
-      const slide = yield* middle("slide")
+      const slide = yield* middle(Transition.slide("0.4 seconds"))
       expect(slide.at(2, 10)).toEqual([255, 0, 0])
       expect(slide.at(37, 10)).toEqual([0, 0, 255])
       // The iris shows the next shot in the middle and the last one in the corners.
-      const iris = yield* middle("iris")
+      const iris = yield* middle(Transition.iris("0.4 seconds"))
       expect(iris.at(20, 10)).toEqual([0, 0, 255])
       expect(iris.at(1, 1)).toEqual([255, 0, 0])
       // The slice has parted along the diagonal: the next shot on the cut, the last in the far corners.
-      const slice = yield* middle("slice")
+      const slice = yield* middle(Transition.slice("0.4 seconds"))
       expect(slice.at(20, 10)).toEqual([0, 0, 255])
       expect(slice.at(1, 1)).toEqual([255, 0, 0])
       expect(slice.at(38, 18)).toEqual([255, 0, 0])
       // The zoom is half faded in everywhere.
-      const [red = 0, , blue = 0] = (yield* middle("zoom")).at(20, 10)
+      const [red = 0, , blue = 0] = (yield* middle(Transition.zoom("0.4 seconds"))).at(20, 10)
       expect(red).toBeGreaterThan(60)
       expect(blue).toBeGreaterThan(60)
     }).pipe(Effect.provide(services)),
@@ -467,13 +466,13 @@ describe("Film.layout's transitions", () => {
 
   it.effect("fails a shot too short for half of the transition into it and half of the one out of it", () =>
     Effect.gen(function* () {
-      const fade = { kind: "fade", over: "0.6 seconds" } as const
+      const fade = Transition.fade("0.6 seconds")
       const error = yield* Effect.flip(
         Film.layout(
           Effect.gen(function* () {
             yield* Film.shot(Red, Effect.sleep("1 second"))
-            yield* Film.shot(Blue, Effect.sleep("0.5 seconds"), { enter: fade, key: "short" })
-            yield* Film.shot(Red, Effect.sleep("1 second"), { enter: fade, key: "last" })
+            yield* Film.shot(Blue, Effect.sleep("0.5 seconds"), { transition: fade, key: "short" })
+            yield* Film.shot(Red, Effect.sleep("1 second"), { transition: fade, key: "last" })
           }),
         ),
       )
@@ -487,12 +486,12 @@ describe("Film.layout's transitions", () => {
 
   it.effect("fails a shot that fits its transitions as laid out, and not on the frames it's on", () =>
     Effect.gen(function* () {
-      const fade = { kind: "fade", over: "0.28 seconds" } as const
+      const fade = Transition.fade("0.28 seconds")
       const timeline = () =>
         Effect.gen(function* () {
           yield* Film.shot(Red, Effect.sleep("1.01 seconds"))
-          yield* Film.shot(Blue, Effect.sleep("0.28 seconds"), { enter: fade, key: "short" })
-          yield* Film.shot(Red, Effect.sleep("1 second"), { enter: fade, key: "last" })
+          yield* Film.shot(Blue, Effect.sleep("0.28 seconds"), { transition: fade, key: "short" })
+          yield* Film.shot(Red, Effect.sleep("1 second"), { transition: fade, key: "last" })
         })
       // Laid out, the shot in the middle lasts 0.28 s, as long as half of each entrance.
       expect((yield* Film.layout(timeline())).timing.shots).toHaveLength(3)
@@ -516,20 +515,23 @@ describe("Film.layout's transitions", () => {
         Film.layout(
           Effect.gen(function* () {
             yield* Film.shot(Red, Effect.sleep("1 second"))
-            yield* Film.shot(Blue, Effect.sleep("1 second"), { enter: { kind: "fade", over } })
+            yield* Film.shot(Blue, Effect.sleep("1 second"), { transition: Transition.fade(over) })
           }),
         )
       for (const over of [-1, 0]) {
         const error = yield* Effect.flip(into(over))
         expect(error.reason).toMatchObject({ _tag: "InvalidValueError", what: "transition" })
       }
-      const fade = { kind: "fade", over: "0.4 seconds" } as const
+      const fade = Transition.fade("0.4 seconds")
       const { timing } = yield* Film.layout(
         Effect.forEach([0, 1], (index) =>
-          Film.shot(Red, Effect.sleep("1 second"), { key: `title-${index}`, enter: index === 0 ? undefined : fade }),
+          Film.shot(Red, Effect.sleep("1 second"), {
+            key: `title-${index}`,
+            transition: index === 0 ? undefined : fade,
+          }),
         ),
       )
-      expect(timing.shots.map((shot) => shot.enter?.kind)).toEqual([undefined, "fade"])
+      expect(timing.shots.map((shot) => shot.transition?.name)).toEqual([undefined, "fade"])
     }),
   )
 })

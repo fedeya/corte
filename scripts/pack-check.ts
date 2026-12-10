@@ -1,15 +1,15 @@
 import { BunRuntime, BunServices } from "@effect/platform-bun"
 import { Console, Effect, FileSystem, Path, Schema, Stdio } from "effect"
 import { ChildProcess, ChildProcessSpawner } from "effect/process"
-import { corte, natives } from "./packages.ts"
+import { addons, corte, natives } from "./packages.ts"
 import * as Readme from "./readme.ts"
 
 // After `bun run build`: every published entry point exists, `bun pm pack` ships it, the bundle
 // no longer imports the internal @corte/* packages, which never reach npm, and every manifest names
 // corte's repository, which npm's trusted publishing requires of a package the workflow publishes,
 // and its site and issues, which npm's page links.
-//   bun scripts/pack-check.ts             skips the native packages not built on this machine
-//   bun scripts/pack-check.ts --natives   requires every platform's, as a release does
+//   bun scripts/pack-check.ts             checks the addons built on this machine
+//   bun scripts/pack-check.ts --natives   requires both addons for every platform, as a release does
 const publishable = [`${corte}/dist`, ...natives.map(({ directory }) => directory)]
 
 const Target = Schema.Union([Schema.String, Schema.Record(Schema.String, Schema.String)])
@@ -53,19 +53,7 @@ const assets = new Map<string, ReadonlyArray<string>>([
   ],
 ])
 
-/** An addon's file, and the command that builds it. */
-interface NativeBuild {
-  readonly file: string
-  readonly build: string
-}
-
-// An addon builds on its own platform (or, for macOS, on either Mac), so a machine has a few.
-const nativeBuilds = new Map<string, NativeBuild>(
-  natives.map(({ addon, platform, directory }) => [
-    directory,
-    { file: addon.file, build: `bun scripts/natives.ts build ${addon.name} --platform ${platform.key}` },
-  ]),
-)
+const nativePlatforms = new Map(natives.map(({ platform, directory }) => [directory, platform]))
 
 const check = Effect.fn("PackCheck.package")(function* (
   directory: string,
@@ -96,14 +84,22 @@ const check = Effect.fn("PackCheck.package")(function* (
       message: `${manifest.name}: its README links ${relative.join(", ")}, which npm can't open`,
     })
   }
-  const native = nativeBuilds.get(directory)
-  if (native !== undefined && !(yield* fs.exists(path.join(directory, native.file)))) {
+  const platform = nativePlatforms.get(directory)
+  const unbuilt =
+    platform === undefined
+      ? []
+      : yield* Effect.filter(addons, ({ file }) =>
+          Effect.map(fs.exists(path.join(directory, file)), (exists) => !exists),
+        )
+  if (platform !== undefined && unbuilt.length > 0) {
+    const files = unbuilt.map(({ file }) => file).join(", ")
     if (allNatives) {
-      return yield* new PackError({ message: `${manifest.name}: ${native.file} isn't built (${native.build})` })
+      return yield* new PackError({
+        message: `${manifest.name}: missing ${files} (bun scripts/natives.ts build --platform ${platform.key})`,
+      })
     }
-    return yield* Console.log(
-      `${manifest.name}: skipped, ${native.file} is not built on this machine (${native.build})`,
-    )
+    yield* Console.log(`${manifest.name}: skipping unbuilt ${files}`)
+    if (unbuilt.length === addons.length) return
   }
   const targets = [
     ...Object.values(manifest.exports ?? {}).flatMap((target) =>
@@ -111,7 +107,10 @@ const check = Effect.fn("PackCheck.package")(function* (
     ),
     ...Object.values(manifest.bin ?? {}),
     ...(assets.get(directory) ?? []),
-  ].map((target) => path.normalize(target))
+  ].flatMap((entry) => {
+    const target = path.normalize(entry)
+    return unbuilt.some(({ file }) => file === target) ? [] : [target]
+  })
   const missing = yield* Effect.filter(targets, (target) =>
     Effect.map(fs.exists(path.join(directory, target)), (exists) => !exists),
   )

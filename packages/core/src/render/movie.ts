@@ -51,6 +51,15 @@ import * as Soundtrack from "./soundtrack.ts"
 export const Format = Schema.Literals(["mp4", "mov", "webm", "gif"])
 export type Format = typeof Format.Type
 
+/**
+ * The H.264 encoder FFmpeg uses for MP4 output: `libx264` on the CPU (default), `h264_nvenc` on
+ * NVIDIA GPUs, or `h264_videotoolbox` on macOS.
+ *
+ * @category rendering
+ */
+export const H264Encoder = Schema.Literals(["libx264", "h264_nvenc", "h264_videotoolbox"])
+export type H264Encoder = typeof H264Encoder.Type
+
 // Why FFmpeg didn't write the movie.
 
 /**
@@ -63,6 +72,19 @@ export class UnsupportedFormatError extends Schema.TaggedError<UnsupportedFormat
 )("UnsupportedFormatError", { output: Schema.String }) {
   override get message(): string {
     return `Cannot tell the format of ${this.output}: use .mp4, .mov, .webm or .gif`
+  }
+}
+
+/**
+ * An explicit H.264 encoder needs an MP4 output.
+ *
+ * @category errors
+ */
+export class EncoderRequiresMp4Error extends Schema.TaggedError<EncoderRequiresMp4Error>(
+  "corte/Movie/EncoderRequiresMp4Error",
+)("EncoderRequiresMp4Error", { output: Schema.String, encoder: H264Encoder }) {
+  override get message(): string {
+    return `The H.264 encoder ${this.encoder} requires .mp4 output: change ${this.output} to .mp4 or omit the encoder choice`
   }
 }
 
@@ -172,6 +194,7 @@ export class WrongTransparencyError extends Schema.TaggedError<WrongTransparency
 export class EncoderError extends Schema.TaggedError<EncoderError>("corte/Movie/EncoderError")("EncoderError", {
   reason: Schema.Union([
     UnsupportedFormatError,
+    EncoderRequiresMp4Error,
     OddDimensionsError,
     FfmpegUnavailableError,
     FfmpegFailedError,
@@ -189,6 +212,17 @@ export class EncoderError extends Schema.TaggedError<EncoderError>("corte/Movie/
 }
 
 const encoderError = (reason: EncoderError["reason"]) => new EncoderError({ reason })
+
+const decodeH264Encoder = Schema.decodeUnknownEffect(H264Encoder)
+const decodeOutput = Effect.fnUntraced(function* (output: string, requested: H264Encoder | undefined) {
+  const format = formatOf(output)
+  if (format === undefined) return yield* encoderError(new UnsupportedFormatError({ output }))
+  const encoder = requested === undefined ? undefined : yield* decodeH264Encoder(requested)
+  if (encoder !== undefined && format !== "mp4") {
+    return yield* encoderError(new EncoderRequiresMp4Error({ output, encoder }))
+  }
+  return { format, encoder }
+})
 
 const timings = (stderr: string) => {
   const match = /bench:\s+utime=([\d.]+)s stime=([\d.]+)s rtime=([\d.]+)s/.exec(stderr)
@@ -216,17 +250,37 @@ const markedBt709 = ["-vf", "setparams=color_primaries=bt709:color_trc=iec61966-
 // any encoder, and each one more would only hold another frame's pixels.
 const framesConverting = 2
 
-const videoArgs = (format: Format, converted: boolean): ReadonlyArray<string> => {
+const mp4EncoderArgs = (encoder: H264Encoder, pixelsPerSecond: number): ReadonlyArray<string> => {
+  switch (encoder) {
+    case "libx264":
+      return ["-c:v", "libx264", "-preset", "veryfast", "-crf", "18"]
+    case "h264_nvenc":
+      return ["-c:v", "h264_nvenc", "-preset", "p5", "-rc", "vbr", "-cq", "18", "-b:v", "0", "-bf", "0"]
+    case "h264_videotoolbox":
+      // VideoToolbox's constant-quality mode needs an ARM64 FFmpeg. Use the same bitrate policy
+      // on both Mac architectures, scaled to the amount of video being encoded.
+      return [
+        "-c:v",
+        "h264_videotoolbox",
+        "-b:v",
+        String(Math.max(100_000, Math.round(pixelsPerSecond * 0.15))),
+        "-bf",
+        "0",
+      ]
+  }
+}
+
+const videoArgs = (
+  format: Format,
+  converted: boolean,
+  encoder: H264Encoder,
+  pixelsPerSecond: number,
+): ReadonlyArray<string> => {
   switch (format) {
     case "mp4":
       return [
         ...(converted ? markedBt709 : bt709),
-        "-c:v",
-        "libx264",
-        "-preset",
-        "veryfast",
-        "-crf",
-        "18",
+        ...mp4EncoderArgs(encoder, pixelsPerSecond),
         "-pix_fmt",
         "yuv420p",
         "-movflags",
@@ -297,6 +351,8 @@ export interface WriteOptions<E> {
    */
   readonly soundtrack?: string | undefined
   readonly title?: string | undefined
+  /** H.264 encoder for MP4 output (`libx264` by default). Leave it out for other formats. */
+  readonly encoder?: H264Encoder | undefined
 }
 
 /**
@@ -311,10 +367,10 @@ export const write = Effect.fn("Movie.write")(function* <E>({
   frames,
   soundtrack,
   title,
+  encoder: requested,
 }: WriteOptions<E>) {
+  const { format, encoder = "libx264" } = yield* decodeOutput(output, requested)
   const { width, height, fps, durationInFrames } = yield* decodeSpec(video)
-  const format = formatOf(output)
-  if (format === undefined) return yield* encoderError(new UnsupportedFormatError({ output }))
   if ((format === "mp4" || format === "webm") && (width % 2 !== 0 || height % 2 !== 0)) {
     return yield* encoderError(new OddDimensionsError({ format, width, height }))
   }
@@ -354,7 +410,7 @@ export const write = Effect.fn("Movie.write")(function* <E>({
           : [
               "-force_key_frames",
               `expr:${keyframes.map((frame) => `eq(n,${frame})`).join("+")}`,
-              ...(format === "mp4" ? ["-forced-idr", "1"] : []),
+              ...(format === "mp4" && encoder !== "h264_videotoolbox" ? ["-forced-idr", "1"] : []),
             ]
       const toYuv = format === "mp4" ? yield* Yuv.toYuv420 : Option.none<Yuv.ToYuv420>()
       yield* Effect.annotateCurrentSpan({
@@ -437,7 +493,7 @@ export const write = Effect.fn("Movie.write")(function* <E>({
           ...(title === undefined ? [] : ["-metadata", `title=${title}`]),
           "-threads",
           String(threads),
-          ...videoArgs(format, Option.isSome(toYuv)),
+          ...videoArgs(format, Option.isSome(toYuv), encoder, width * height * fps),
           ...cuts,
           temporary,
         ],
@@ -861,6 +917,8 @@ export interface SinkOptions extends Selection, Delivery {
   readonly title?: string | undefined
   /** `false` leaves the sound out, for parts whose soundtrack is laid under them when they're joined. */
   readonly audio?: boolean | undefined
+  /** H.264 encoder for MP4 output (`libx264` by default). Leave it out for other formats. */
+  readonly encoder?: H264Encoder | undefined
 }
 
 /**
@@ -894,8 +952,7 @@ export const sink = <E>(
     Effect.gen(function* () {
       const encoder = yield* Encoder
       const { output, title, audio = true } = options
-      const format = formatOf(output)
-      if (format === undefined) return yield* encoderError(new UnsupportedFormatError({ output }))
+      const { format, encoder: selectedEncoder } = yield* decodeOutput(output, options.encoder)
       const loudness = yield* decodeLoudness(options.loudness)
       const segment = yield* select(prepared, options)
       const { video } = windowOf(prepared, segment)
@@ -939,6 +996,7 @@ export const sink = <E>(
         frames: pictures,
         soundtrack: Option.getOrUndefined(sound),
         title,
+        encoder: selectedEncoder,
       })
       const end: Sink.End<EncoderTimings> = [timings]
       return end
@@ -966,8 +1024,7 @@ export const render = Effect.fn("Movie.render")(function* <E>(
   prepared: Composition.Prepared<E>,
   options: RenderOptions,
 ) {
-  const format = formatOf(options.output)
-  if (format === undefined) return yield* encoderError(new UnsupportedFormatError({ output: options.output }))
+  const { format } = yield* decodeOutput(options.output, options.encoder)
   const parallel = yield* decodeConcurrency(options.concurrency ?? (yield* defaultConcurrency))
   // Stage times add up across concurrent frames, so they can exceed the wall time.
   const stages = yield* Ref.make({ sceneMs: 0, rasterMs: 0 })

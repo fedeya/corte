@@ -438,7 +438,7 @@ export const departments: ReadonlyArray<Department> = [
   {
     name: "Animation",
     guide: "animation",
-    modules: ["Animation", "Moment"],
+    modules: ["Animation", "Easing", "Moment"],
     features: [
       { title: "Easing and interpolation", text: "Through points, with a curve between each pair." },
       { title: "Springs", text: "In physical units, the same at 24, 30 or 60 fps." },

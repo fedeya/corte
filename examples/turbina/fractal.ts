@@ -1,4 +1,4 @@
-import { Animation, Cut, Video } from "corte-video"
+import { Easing, Cut, Video } from "corte-video"
 import { beatNow, filmTime, full, pulse, Vignette } from "./look.ts"
 import { Fractal as Mandelbrot } from "./shaders.ts"
 
@@ -18,7 +18,7 @@ export const Fractal = Video.view({
     const beat = beatNow(h.reads.cut, now)
     const kick = pulse(h.reads.cut, now, 6)
     const through = frame / now.durationInFrames
-    const t = Animation.Easing.easeIn(Math.min(1, through)) * 0.35 + through * 0.65
+    const t = Easing.evaluate(Easing.easeIn, Math.min(1, through)) * 0.35 + through * 0.65
     const height = start.height * (end / start.height) ** t
     // The target stays put as everything round it falls away.
     const share = height / start.height

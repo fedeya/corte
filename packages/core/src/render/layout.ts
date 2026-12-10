@@ -25,6 +25,7 @@ import { layoutText } from "./text-lines.ts"
  * - `FillWithoutRoom`: a fill, or a shape without a size, where nothing gives one.
  * - `ShareWithoutRoom`: a percentage of a group that has no size.
  * - `GridWithoutWidth`: a grid with no width to share between its columns.
+ * - `GridSpanTooWide`: a child that spans more columns than its grid has.
  * - `AspectWithoutSize`: an `aspect` with neither side given nor a room to fit.
  *
  * @category errors
@@ -34,6 +35,7 @@ export const LayoutProblem = Schema.Literals([
   "FillWithoutRoom",
   "ShareWithoutRoom",
   "GridWithoutWidth",
+  "GridSpanTooWide",
   "AspectWithoutSize",
 ])
 export type LayoutProblem = typeof LayoutProblem.Type
@@ -87,7 +89,7 @@ export const Finding = Schema.Struct({
   node: Schema.String,
   /** What's likely not meant, and what to change. */
   detail: Schema.String,
-  /** For a child that runs past its group, the group's node: what it runs past. */
+  /** For a node whose drawing runs past a laid box, that box's node: its parent group, or itself when its room held it smaller than its content. */
   group: Schema.optionalKey(Schema.String),
 })
 export type Finding = typeof Finding.Type
@@ -211,6 +213,47 @@ const sides = (padding: Scene.Padding | undefined) => {
 const least = (a: number | undefined, b: number | undefined) =>
   a === undefined ? b : b === undefined ? a : Math.min(a, b)
 const sum = (values: ReadonlyArray<number>) => values.reduce((total, value) => total + value, 0)
+
+const gaps = (gap: Scene.Gap | undefined) =>
+  typeof gap === "number" ? { x: gap, y: gap } : { x: gap?.x ?? 0, y: gap?.y ?? 0 }
+
+/** The first place after the cursor where all the columns of a cell are free. */
+const nextCell = (
+  cursor: { readonly row: number; readonly column: number },
+  occupiedUntil: ReadonlyArray<number>,
+  count: number,
+  columns: number,
+) => {
+  for (let start = cursor.column; start + columns <= count;) {
+    let free = start
+    while (free < start + columns && (occupiedUntil[free] ?? 0) <= cursor.row) free++
+    if (free === start + columns) return { row: cursor.row, column: start }
+    start = free + 1
+  }
+  // A tall cell may occupy entire rows. Jump to the earliest row with a run of free columns.
+  let next = { row: Number.POSITIVE_INFINITY, column: 0 }
+  for (let start = 0; start + columns <= count; start++) {
+    let row = cursor.row + 1
+    for (let column = start; column < start + columns && row < next.row; column++) {
+      row = Math.max(row, occupiedUntil[column] ?? 0)
+    }
+    if (row < next.row) next = { row, column: start }
+    if (row === cursor.row + 1) break
+  }
+  return next
+}
+
+/** The sum of the sizes before each track. Spacing is added separately for each cell. */
+const trackTotals = (sizes: ReadonlyArray<number>) => {
+  const totals = [0]
+  let total = 0
+  for (const size of sizes) {
+    total += size
+    totals.push(total)
+  }
+  return totals
+}
+
 /**
  * Corners in a box `width` by `height`: one radius at most half its shorter side, as CSS's are, so
  * `radius: 999` is a pill; a radius per axis at most half that side.
@@ -345,6 +388,8 @@ const layFrame = (frame: Scene.Frame, fonts: Metrics.Fonts, sizes: Sizes): Laid 
     say({
       finding: { kind, at: where.at, node: where.node, detail, ...(group === undefined ? {} : { group: group.node }) },
     })
+  const ignoreSpan = (where: Where) =>
+    warn(where, "ignored", "span needs a grid as its immediate group: remove it, or place this node in a grid")
 
   /** A size clamped to its node's least and most. */
   const bound = (node: Scene.Node, axis: Axis, value: number) => {
@@ -982,11 +1027,15 @@ const layFrame = (frame: Scene.Frame, fonts: Metrics.Fonts, sizes: Sizes): Laid 
   }
 
   // A child measured by its content along the axes it would fill, as CSS's stretch measures it.
+  // Axes marked here are being measured by content on behalf of a parent that doesn't know its size
+  // yet, so growing grandchildren inside don't collapse to zero while measured.
   const contentOnly = new WeakMap<Scene.Node, Map<string, Scene.Node>>()
-  const byContent = (child: Scene.Node, axes: ReadonlyArray<Axis>): Scene.Node => {
+  const strippedAxes = new WeakMap<Scene.Node, ReadonlySet<Axis>>()
+  const byContent = (child: Scene.Node, axes: ReadonlyArray<Axis>, mark: ReadonlyArray<Axis> = []): Scene.Node => {
     const along = axes.filter((axis) => fills(child, axis))
-    if (along.length === 0) return child
-    const key = along.join(",")
+    const marked = new Set([...along, ...mark])
+    if (marked.size === 0) return child
+    const key = `${along.join(",")}|${[...marked].sort().join(",")}`
     let held = contentOnly.get(child)
     if (held === undefined) contentOnly.set(child, (held = new Map<string, Scene.Node>()))
     const cached = held.get(key)
@@ -998,6 +1047,7 @@ const layFrame = (frame: Scene.Frame, fonts: Metrics.Fonts, sizes: Sizes): Laid 
       ...(along.includes("width") ? { width: unsized } : {}),
       ...(along.includes("height") ? { height: unsized } : {}),
     }
+    strippedAxes.set(made, marked)
     held.set(key, made)
     const placed = placedAlong.get(child)
     if (placed !== undefined) placedAlong.set(made, placed)
@@ -1057,6 +1107,11 @@ const layFrame = (frame: Scene.Frame, fonts: Metrics.Fonts, sizes: Sizes): Laid 
       given ?? bound(node, axis, content + padding) - padding
     const childAt = (child: Scene.Node, index: number) =>
       whereOf?.(child, index) ?? named(here, child, index, `${here.node}${sign}${index}`)
+    if (layout.direction !== "grid") {
+      node.children.forEach((child, index) => {
+        if (child.span !== undefined) ignoreSpan(childAt(child, index))
+      })
+    }
     const roomOf = (
       width: number | undefined,
       tightWidth: boolean,
@@ -1219,7 +1274,7 @@ const layFrame = (frame: Scene.Frame, fonts: Metrics.Fonts, sizes: Sizes): Laid 
       if (lasts.length > 0) lastBaseline = Math.max(...lasts)
     } else if (layout.direction === "grid") {
       node.children.forEach(ignoreGrow)
-      const gap = layout.gap ?? 0
+      const { x: gapX, y: gapY } = gaps(layout.gap)
       const across = innerW ?? maxW
       if (across === undefined) {
         fail(
@@ -1234,44 +1289,59 @@ const layFrame = (frame: Scene.Frame, fonts: Metrics.Fonts, sizes: Sizes): Laid 
         typeof columns === "number"
           ? columns
           : "min" in columns
-            ? Math.max(1, Math.floor((W + gap) / Math.max(1, columns.min + gap)))
+            ? Math.max(1, Math.floor((W + gapX) / Math.max(1, columns.min + gapX)))
             : columns.length
       const spec: ReadonlyArray<number | "auto" | "fill"> =
         typeof columns === "number" || "min" in columns ? Array.from({ length: count }, () => "fill" as const) : columns
-      const cells = node.children.map((child, index) => ({ child, index }))
-      for (const { child } of cells) placeAlong(child, alignOf(child.align, layout.align).x)
-      for (const { child, index } of cells.filter(({ child }) => positioned(child))) {
-        warn(
-          childAt(child, index),
-          "ignored",
-          "a grid places its cells, so this one's at and anchor have no say: remove them, or put it in a group whose children overlap, the default",
-        )
-      }
-      // Columns: pixels; "auto", its widest cell's content; "fill", a share of what's left. Columns
-      // crowded by their content share the width as a row's children do: each at most an even
-      // share, beside the ones that fill, and their cells wrap to it.
-      const wants = spec.map((column, c) =>
-        column !== "auto"
-          ? 0
-          : Math.max(
-              0,
-              ...cells
-                .filter((_, i) => i % count === c)
-                .map(
-                  ({ child, index }) =>
-                    measure(() =>
-                      lay(
-                        byContent(child, ["width", "height"]),
-                        roomOf(undefined, false, undefined, false),
-                        childAt(child, index),
-                      ),
-                    ).width,
-                ),
+      const occupiedUntil: Array<number> = []
+      let cursor = { row: 0, column: 0 }
+      const cells = node.children.map((child, index) => {
+        placeAlong(child, alignOf(child.align, layout.align).x)
+        if (positioned(child)) {
+          warn(
+            childAt(child, index),
+            "ignored",
+            "a grid places its cells, so this one's at and anchor have no say: remove them, or put it in a group whose children overlap, the default",
+          )
+        }
+        const requested = child.span?.columns ?? 1
+        if (requested > count) {
+          fail(
+            childAt(child, index),
+            "GridSpanTooWide",
+            `its span takes ${requested} columns and its grid has ${count}: reduce its span or give the grid more columns`,
+          )
+        }
+        const columns = Math.min(requested, count)
+        const rows = child.span?.rows ?? 1
+        const { column, row } = nextCell(cursor, occupiedUntil, count, columns)
+        for (let c = column; c < column + columns; c++) occupiedUntil[c] = row + rows
+        cursor = { row, column: column + columns }
+        return { child, index, column, row, columns, rows }
+      })
+      // An auto track takes its content. Spanning cells share any unmet width among their auto
+      // tracks, shortest spans first. A span crossing a fill track gets that track's flexible room.
+      const wants = spec.map(() => 0)
+      if (spec.includes("auto")) {
+        for (const { child, index, column, columns } of [...cells].sort((a, b) => a.columns - b.columns)) {
+          const tracks = spec.slice(column, column + columns)
+          const auto = tracks.flatMap((track, i) => (track === "auto" ? [column + i] : []))
+          if (auto.length === 0 || tracks.includes("fill")) continue
+          const width = measure(() =>
+            lay(
+              byContent(child, ["width", "height"]),
+              roomOf(undefined, false, undefined, false),
+              childAt(child, index),
             ),
-      )
+          ).width
+          const held = sum(tracks.map((track, i) => (typeof track === "number" ? track : (wants[column + i] ?? 0))))
+          const extra = Math.max(0, width - held - gapX * (columns - 1)) / auto.length
+          for (const c of auto) wants[c] = (wants[c] ?? 0) + extra
+        }
+      }
       const fixedSum = sum(spec.map((column) => (typeof column === "number" ? column : 0)))
       const fillCount = spec.filter((column) => column === "fill").length
-      const free = Math.max(0, W - gap * (count - 1) - fixedSum)
+      const free = Math.max(0, W - gapX * (count - 1) - fixedSum)
       const level = waterLevel(
         spec.flatMap((column, c) => (column === "auto" ? [wants[c] ?? 0] : [])),
         free,
@@ -1282,9 +1352,9 @@ const layFrame = (frame: Scene.Frame, fonts: Metrics.Fonts, sizes: Sizes): Laid 
       const widths = spec.map((column, c) =>
         typeof column === "number" ? column : column === "auto" ? (autos[c] ?? 0) : left / Math.max(1, fillCount),
       )
-      const rows = Array.from({ length: Math.ceil(cells.length / count) }, (_, r) =>
-        cells.slice(r * count, r * count + count),
-      )
+      const widthBefore = trackTotals(widths)
+      const widthOf = ({ column, columns }: { readonly column: number; readonly columns: number }) =>
+        (widthBefore[column + columns] ?? 0) - (widthBefore[column] ?? 0) + gapX * (columns - 1)
       // A cell fills its cell along each axis neither it nor the grid aligns, but for what keeps an
       // aspect of its own (a picture, a path in a viewBox, an `aspect`), which sits at the start, as
       // CSS grid doesn't stretch items with an aspect ratio.
@@ -1297,53 +1367,57 @@ const layFrame = (frame: Scene.Frame, fonts: Metrics.Fonts, sizes: Sizes): Laid 
         const align = alignOf(child.align, layout.align)
         return keepsAspect(child) ? { x: align.x ?? "start", y: align.y ?? "start" } : align
       }
-      const cellRoom = (c: number, child: Scene.Node, height: number | undefined, tightHeight: boolean) =>
-        roomOf(widths[c] ?? 0, alignIn(child).x === undefined, height, tightHeight)
-      const evenRow =
-        innerH === undefined ? undefined : Math.max(0, (innerH - gap * (rows.length - 1)) / Math.max(1, rows.length))
-      const heights = rows.map(
-        (row) =>
-          evenRow ??
-          Math.max(
-            0,
-            ...row.map(
-              ({ child, index }, c) =>
-                measure(() =>
-                  lay(byContent(child, ["height"]), cellRoom(c, child, undefined, false), childAt(child, index)),
-                ).height,
+      // Rows between cell edges always get the same share of a span's height. Size them together
+      // so a tall span only costs work where a cell starts or ends.
+      const edges = [...new Set([0, ...cells.flatMap(({ row, rows }) => [row, row + rows])])].sort((a, b) => a - b)
+      const edgeIndex = new Map(edges.map((edge, index) => [edge, index]))
+      const rowCount = edges.at(-1) ?? 0
+      const gapHeight = gapY * Math.max(0, rowCount - 1)
+      const evenRow = innerH === undefined ? 0 : Math.max(0, (innerH - gapHeight) / Math.max(1, rowCount))
+      const sections = edges.slice(1).map((end, i) => ({ rows: end - (edges[i] ?? 0), height: evenRow }))
+      if (innerH === undefined) {
+        for (const cell of [...cells].sort((a, b) => a.rows - b.rows)) {
+          const { child, index, row, rows } = cell
+          const covered = sections.slice(edgeIndex.get(row), edgeIndex.get(row + rows))
+          const height = measure(() =>
+            lay(
+              byContent(child, ["height"]),
+              roomOf(widthOf(cell), alignIn(child).x === undefined, undefined, false),
+              childAt(child, index),
             ),
-          ),
-      )
-      // Its least may make it taller than its rows: they share the rest, as CSS's auto rows stretch.
-      if (innerH === undefined && rows.length > 0) {
-        const content = sum(heights) + gap * (rows.length - 1)
-        const extra = settle("height", undefined, content, padY) - content
-        if (extra > 1e-6) heights.forEach((size, r) => (heights[r] = size + extra / rows.length))
-      }
-      let top = pad.top
-      for (const [r, row] of rows.entries()) {
-        const rowHeight = heights[r] ?? 0
-        let x = pad.left
-        for (const [c, { child, index }] of row.entries()) {
-          const cellWidth = widths[c] ?? 0
-          const align = alignIn(child)
-          const sized = lay(
-            child,
-            cellRoom(c, child, rowHeight, align.y === undefined || fills(child, "height")),
-            childAt(child, index),
-          )
-          placed.push({
-            index,
-            sized,
-            x: x + share(align.x) * (cellWidth - sized.width),
-            y: top + share(align.y) * (rowHeight - sized.height),
-          })
-          x += cellWidth + gap
+          ).height
+          const held = sum(covered.map((section) => section.height * section.rows))
+          const extra = Math.max(0, height - held - gapY * (rows - 1)) / rows
+          for (const section of covered) section.height += extra
         }
-        top += rowHeight + gap
+        // Its least may make it taller than its rows, so they share the rest.
+        const content = sum(sections.map(({ rows, height }) => height * rows)) + gapHeight
+        const extra = settle("height", undefined, content, padY) - content
+        if (extra > 1e-6) for (const section of sections) section.height += extra / rowCount
       }
-      inW = settle("width", innerW, sum(widths) + gap * (count - 1), padX)
-      inH = settle("height", innerH, sum(heights) + gap * Math.max(0, rows.length - 1), padY)
+      const heightBefore = trackTotals(sections.map(({ rows, height }) => height * rows))
+      for (const cell of cells) {
+        const { child, index, row, rows, column } = cell
+        const previousHeight = heightBefore[edgeIndex.get(row) ?? 0] ?? 0
+        const x = (widthBefore[column] ?? 0) + gapX * column
+        const y = previousHeight + gapY * row
+        const width = widthOf(cell)
+        const height = (heightBefore[edgeIndex.get(row + rows) ?? 0] ?? 0) - previousHeight + gapY * (rows - 1)
+        const align = alignIn(child)
+        const sized = lay(
+          child,
+          roomOf(width, align.x === undefined, height, align.y === undefined || fills(child, "height")),
+          childAt(child, index),
+        )
+        placed.push({
+          index,
+          sized,
+          x: pad.left + x + share(align.x) * (width - sized.width),
+          y: pad.top + y + share(align.y) * (height - sized.height),
+        })
+      }
+      inW = settle("width", innerW, (widthBefore.at(-1) ?? 0) + gapX * (count - 1), padX)
+      inH = settle("height", innerH, (heightBefore.at(-1) ?? 0) + gapHeight, padY)
     } else {
       const row = layout.direction === "row"
       const main: Axis = row ? "width" : "height"
@@ -1352,7 +1426,9 @@ const layFrame = (frame: Scene.Frame, fonts: Metrics.Fonts, sizes: Sizes): Laid 
       const innerCross = row ? innerH : innerW
       const maxMain = row ? maxW : maxH
       const maxCross = row ? maxH : maxW
-      const gap = layout.gap ?? 0
+      const spacing = gaps(layout.gap)
+      const gap = row ? spacing.x : spacing.y
+      const lineGap = row ? spacing.y : spacing.x
       const sizeMain = (sized: Sized) => (row ? sized.width : sized.height)
       const sizeCross = (sized: Sized) => (row ? sized.height : sized.width)
       const flowRoom = (
@@ -1392,31 +1468,50 @@ const layFrame = (frame: Scene.Frame, fonts: Metrics.Fonts, sizes: Sizes): Laid 
       const grows = (child: Scene.Node) => child.grow !== undefined || fills(child, main)
       const weight = (child: Scene.Node) => child.grow ?? (fills(child, main) ? 1 : 0)
       const unbounded = innerMain === undefined
-      for (const { child, index } of all.filter(({ child }) => grows(child) && unbounded)) {
-        fail(
-          childAt(child, index),
-          "GrowWithoutRoom",
-          `it ${child.grow === undefined ? "fills" : "grows"} along a ${layout.direction} that has no ${main}, so there's nothing to share: give the ${layout.direction} a ${main}, or "fill"`,
-        )
+      const contentMain = unbounded && strippedAxes.get(node)?.has(main) === true
+      if (!contentMain) {
+        for (const { child, index } of all.filter(({ child }) => grows(child) && unbounded)) {
+          fail(
+            childAt(child, index),
+            "GrowWithoutRoom",
+            `it ${child.grow === undefined ? "fills" : "grows"} along a ${layout.direction} that has no ${main}, so there's nothing to share: give the ${layout.direction} a ${main}, or "fill"`,
+          )
+        }
       }
       const flexes = (child: Scene.Node) => grows(child) && !unbounded
       const sizedAlong = (child: Scene.Node) => typeof child[main] === "number" || percent(child[main]) !== undefined
       const fillsAcross = (child: Scene.Node) => fills(child, cross)
       const wrapping = layout.direction === "row" && layout.wrap === true
+      const crossKnown = innerCross !== undefined && !wrapping
       const crossAlign = (child: Scene.Node): Point | "baseline" => {
         const mine = row ? alongY(child.align) : alongX(child.align)
         return mine ?? layout.align ?? "start"
+      }
+      // While measuring a child along `main`, keep its final cross size when the cross axis is
+      // already known, so a filling row inside a column measures at its real width instead of
+      // collapsing its growing children.
+      const measureAcross = (child: Scene.Node, stripMain: boolean) => {
+        const known = fillsAcross(child) && crossKnown
+        const strip: ReadonlyArray<Axis> = stripMain ? (known ? [main] : [cross, main]) : known ? [] : [cross]
+        const mark: ReadonlyArray<Axis> = stripMain ? [main] : []
+        return {
+          measured: strip.length === 0 && mark.length === 0 ? child : byContent(child, strip, mark),
+          across: known ? innerCross : maxCross,
+          tightCross: known,
+        }
       }
 
       // 1. What each takes along by its content. What grows is measured too where lines wrap, to
       //    know where they break, as Yoga and Compose's FlowRow do.
       const natural = new Map<number, Sized>()
       for (const { child, index } of all.filter(({ child }) => !flexes(child) || wrapping)) {
-        const stuck = grows(child) && unbounded
-        const measured = byContent(child, flexes(child) ? [cross, main] : [cross])
+        const stuck = grows(child) && unbounded && !contentMain
+        const { measured, across, tightCross } = measureAcross(child, flexes(child) || (grows(child) && contentMain))
         natural.set(
           index,
-          measure(() => lay(measured, flowRoom(stuck ? 0 : undefined, stuck, maxCross, false), childAt(child, index))),
+          measure(() =>
+            lay(measured, flowRoom(stuck ? 0 : undefined, stuck, across, tightCross), childAt(child, index)),
+          ),
         )
       }
       // What measures nothing either way, text at no size, takes no gap, as SwiftUI's empty views:
@@ -1467,13 +1562,13 @@ const layFrame = (frame: Scene.Frame, fonts: Metrics.Fonts, sizes: Sizes): Laid 
         }
         let autoSum = 0
         // One that grows where there's nothing to share was reported: it gets nothing.
-        for (const { index } of auto.filter(({ child }) => grows(child))) {
+        for (const { index } of auto.filter(({ child }) => grows(child) && !contentMain)) {
           along.set(index, { size: 0, tight: true, capped: false })
         }
         // Beside what grows, one that doesn't gets at most an even share, as SwiftUI's stacks offer
         // their least flexible children first. One that can't shrink to its share, text at its
         // smallest size, keeps what it takes, and the rest share what that leaves.
-        let pending = auto.filter(({ child }) => !grows(child))
+        let pending = auto.filter(({ child }) => !grows(child) || contentMain)
         let room = bounded === undefined ? undefined : Math.max(0, bounded - gaps - fixedSum)
         const growing = sum(flexing.map(({ child }) => weight(child)))
         while (pending.length > 0) {
@@ -1489,10 +1584,9 @@ const layFrame = (frame: Scene.Frame, fonts: Metrics.Fonts, sizes: Sizes): Laid 
             const want = sizeMain(natural.get(index) ?? nothing)
             if (want <= level) return { index, size: want, capped: false }
             // Capped, it wraps to its cap and may take less: what grows beside it gets the rest.
+            const { measured, across, tightCross } = measureAcross(child, grows(child) && contentMain)
             const taken = sizeMain(
-              measure(() =>
-                lay(byContent(child, [cross]), flowRoom(level, false, maxCross, false), childAt(child, index)),
-              ),
+              measure(() => lay(measured, flowRoom(level, false, across, tightCross), childAt(child, index))),
             )
             return { index, size: taken, capped: true }
           })
@@ -1546,16 +1640,24 @@ const layFrame = (frame: Scene.Frame, fonts: Metrics.Fonts, sizes: Sizes): Laid 
         // What grows takes its share, whatever size it says along, as Flutter's `Expanded` does.
         return lay(child, flexes(child) ? { ...room, shared: main } : room, childAt(child, index))
       }
-      const crossKnown = innerCross !== undefined && !wrapping
       const laid = new Map<number, Sized>()
       for (const { child, index } of all) {
+        const stripMain = grows(child) && contentMain
+        const target = stripMain ? byContent(child, [main], [main]) : child
         laid.set(
           index,
           fillsAcross(child) && crossKnown
-            ? layAt(index, child, innerCross, true)
+            ? layAt(index, target, innerCross, true)
             : fillsAcross(child)
-              ? measure(() => layAt(index, byContent(child, [cross]), maxCross, false))
-              : layAt(index, child, maxCross, false),
+              ? measure(() =>
+                  layAt(
+                    index,
+                    byContent(child, stripMain ? [cross, main] : [cross], stripMain ? [main] : []),
+                    maxCross,
+                    false,
+                  ),
+                )
+              : layAt(index, target, maxCross, false),
         )
       }
       // By baseline, a line reaches from its highest ascent to its lowest descent, as Flutter's rows do.
@@ -1576,12 +1678,13 @@ const layFrame = (frame: Scene.Frame, fonts: Metrics.Fonts, sizes: Sizes): Laid 
       // Its least, or its own size where its lines wrap, may make it bigger across than its lines:
       // they share the rest, as CSS's lines stretch, before what fills across takes theirs.
       if (!crossKnown && lines.length > 0) {
-        const content = sum(lineCross) + gap * (lines.length - 1)
+        const content = sum(lineCross) + lineGap * (lines.length - 1)
         const extra = settle(cross, innerCross, content, row ? padY : padX) - content
         if (extra > 1e-6) lineCross.forEach((size, n) => (lineCross[n] = size + extra / lines.length))
       }
       for (const { child, index } of all.filter(({ child }) => fillsAcross(child) && !crossKnown)) {
-        laid.set(index, layAt(index, child, lineCross[lineOf.get(index) ?? 0] ?? 0, true))
+        const target = grows(child) && contentMain ? byContent(child, [main], [main]) : child
+        laid.set(index, layAt(index, target, lineCross[lineOf.get(index) ?? 0] ?? 0, true))
       }
 
       // 4. Place, line by line.
@@ -1591,7 +1694,7 @@ const layFrame = (frame: Scene.Frame, fonts: Metrics.Fonts, sizes: Sizes): Laid 
       const crossInside = settle(
         cross,
         innerCross,
-        sum(lineCross) + gap * Math.max(0, lines.length - 1),
+        sum(lineCross) + lineGap * Math.max(0, lines.length - 1),
         row ? padY : padX,
       )
       let lineStart = row ? pad.top : pad.left
@@ -1627,7 +1730,7 @@ const layFrame = (frame: Scene.Frame, fonts: Metrics.Fonts, sizes: Sizes): Laid 
           )
           cursor += sizeMain(sized) + (empty.has(index) ? 0 : gap + between)
         }
-        lineStart += acrossLine + gap
+        lineStart += acrossLine + lineGap
       }
       // A row's baseline is its highest child's, as Flutter's is; a column's, its first child's.
       // Its last is its lowest last line's.
@@ -1642,17 +1745,17 @@ const layFrame = (frame: Scene.Frame, fonts: Metrics.Fonts, sizes: Sizes): Laid 
     // What its content takes is held to its room, as Flutter's and Compose's are: more is overflow.
     const width = ownW ?? Math.min(inW + padX, room.width ?? Number.POSITIVE_INFINITY)
     const height = ownH ?? Math.min(inH + padY, room.height ?? Number.POSITIVE_INFINITY)
-    // Held by its room to less than what it holds takes, it runs past its own group: the room it
-    // was given is what doesn't fit, so it's what's said, where its group can see it.
+    // Held by its room to less than what it holds takes, its content runs past its own laid box:
+    // check it against its own box, not its parent's, so a squeezed sibling is reported even when it
+    // stays inside its parent.
     const heldW = ownW === undefined && inW + padX > width + 0.5
     const heldH = ownH === undefined && inH + padY > height + 0.5
     if (heldW || heldH) {
-      const parent = here.node.replace(/[.~:]\d+$/, "")
       warn(
         here,
         "overflow",
         `what it holds takes ${round(inW + padX)} by ${round(inH + padY)}, more than the ${round(width)} by ${round(height)} its group gives it: give it more room, or hold less`,
-        parent === here.node ? undefined : { at: here.at, node: parent },
+        here,
       )
     }
     // A group with a size of its own, or held to its most, says what it places runs past it.
@@ -1728,10 +1831,11 @@ const layFrame = (frame: Scene.Frame, fonts: Metrics.Fonts, sizes: Sizes): Laid 
   }
 
   const root = frame.root
-  const rootWhere: Where = { at: DrawnBy.of(root).at(-1)?.view ?? "frame", node: "r" }
+  const rootWhere: Where = { at: DrawnBy.of(root).at(-1)?.view ?? DrawnBy.ownerOf(root) ?? "frame", node: "r" }
   // A root pinned or aligned is placed in the frame as in a group the frame's size; one that
   // isn't fills it.
   const placedRoot = root.at !== undefined || root.align !== undefined || root.anchor !== undefined
+  if (!placedRoot && root.span !== undefined) ignoreSpan(rootWhere)
   const sized = placedRoot
     ? layGroup(
         {

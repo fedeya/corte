@@ -13,26 +13,31 @@ const mixed = (state: number, word: number) => {
 const bits = new Float64Array(1)
 const halves = new Uint32Array(bits.buffer)
 
-/** The hash's state with a number mixed in, and how many words that number took. */
-interface Absorbed {
-  readonly state: number
-  readonly words: number
-}
-
 // A whole number in the 32-bit range is one word; any other number is the two words of its bits.
-const absorb = (state: number, value: number): Absorbed => {
-  if (Number.isInteger(value) && Math.abs(value) < 2 ** 31) return { state: mixed(state, value | 0), words: 1 }
-  bits[0] = value
-  return { state: mixed(mixed(state, halves[0] ?? 0), halves[1] ?? 0), words: 2 }
-}
+const isInt32 = (value: number) => Number.isInteger(value) && Math.abs(value) < 2 ** 31
 
 /** The same 32 bits for the same seed and numbers, far apart for neighbors. */
 export const hash = (seed: number, numbers: ReadonlyArray<number>): number => {
-  let { state, words } = absorb(0, seed)
-  for (const value of numbers) {
-    const next = absorb(state, value)
-    state = next.state
-    words += next.words
+  let state: number
+  let words: number
+  if (isInt32(seed)) {
+    state = mixed(0, seed | 0)
+    words = 1
+  } else {
+    bits[0] = seed
+    state = mixed(mixed(0, halves[0] ?? 0), halves[1] ?? 0)
+    words = 2
+  }
+  for (let index = 0; index < numbers.length; index++) {
+    const value = numbers[index] ?? 0
+    if (isInt32(value)) {
+      state = mixed(state, value | 0)
+      words += 1
+    } else {
+      bits[0] = value
+      state = mixed(mixed(state, halves[0] ?? 0), halves[1] ?? 0)
+      words += 2
+    }
   }
   let h = state ^ words
   h ^= h >>> 16

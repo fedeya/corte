@@ -1,4 +1,4 @@
-import { Animation, Captions, Cut, Video } from "corte-video"
+import { Easing, Animation, Captions, Cut, Video } from "corte-video"
 import { Option, Schema } from "effect"
 import { Fractal } from "./fractal.ts"
 import { cream, filmTime, ink } from "./look.ts"
@@ -20,8 +20,8 @@ export const Caption = Video.view({
   view: (h, { caption }) => {
     const now = h.reads.time
     const time = filmTime(now)
-    const enter = Animation.progress(caption.age, 0, 6, "easeOut")
-    const leave = Animation.progress(caption.remaining, 0, 6, "easeOut")
+    const enter = Animation.progress(caption.age, 0, 6, Easing.easeOut)
+    const leave = Animation.progress(caption.remaining, 0, 6, Easing.easeOut)
     const [line = caption.text, translation] = caption.text.split("\n")
     const wild = Option.exists(Cut.at(h.reads.cut, now.at), trip)
     const wobble = wild ? 3 * Math.sin(time * 10) : 0

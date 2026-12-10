@@ -7,6 +7,8 @@ name: Release
 # 2. Publishing that release on GitHub builds the addons on every platform (natives.yml) and
 #    publishes every package npm doesn't have yet, through trusted publishing: no token, npm trusts
 #    this workflow, release.yml of fedeya/corte, when it runs in the npm environment.
+#    Before the first automated publish of a new package name, create that package on npm and
+#    configure its trusted publisher for this workflow.
 #
 # Only a maintainer can publish. Publishing a release creates its tag, a ruleset lets only the
 # repository's admins create tags v*, and the npm environment only deploys from tags v*. So whoever
@@ -103,14 +105,13 @@ jobs:
           node-version: 24
       # Trusted publishing needs npm 11.5.1 or later.
       - run: npm install --global npm@^11.15.0
-      # Every platform's addons, each into its package.
+      # The artifact name matches its package directory, where both addons belong.
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          pattern: natives-*
-          merge-multiple: true
+          pattern: native-*
           path: packages/natives
       - run: bun run build
-      # Checks what each package ships, every platform's addon included, and publishes what npm
+      # Checks what each package ships, both addons included, and publishes what npm
       # doesn't have yet.
       - run: bun scripts/pack-check.ts --natives
       - run: bun scripts/publish.ts

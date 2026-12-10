@@ -17,7 +17,7 @@ import type { Loaded } from "../render/assets.ts"
 import { type Canvas, type DrawError, Rasterizer } from "../render/rasterizer.ts"
 import * as Cache from "./cache.ts"
 import { defaultConcurrency } from "./movie.ts"
-import { nativePlatform } from "./native.ts"
+import * as Native from "./native.ts"
 
 // Frames rasterized once and reused across renders: a render that asks for it looks each frame up by
 // a key made of everything its pixels depend on, after its Scene IR is built and before it's drawn.
@@ -177,6 +177,13 @@ const Call = Schema.Union([
     height: Side,
     digest: Schema.String,
   }),
+  Schema.TaggedStruct("DecodedVideo", {
+    asset: Schema.String,
+    time: Schema.Finite,
+    width: Side,
+    height: Side,
+    digest: Schema.String,
+  }),
   Schema.TaggedStruct("Video", { asset: Schema.String, time: Schema.Finite, digest: Schema.String }),
 ])
 type Call = typeof Call.Type
@@ -259,10 +266,9 @@ const codeIdentity = Effect.gen(function* () {
       ),
     )
   yield* visit(root)
-  // The Skia addon for this machine, installed as a package of its own outside corte's.
-  const platform = yield* nativePlatform
-  const addon = yield* Effect.try(() => import.meta.resolve(`corte-skia-${platform}/corte_skia.node`)).pipe(
-    Effect.flatMap((href) => path.fromFileUrl(new URL(href))),
+  // The Skia addon is installed alongside corte's JavaScript package.
+  const addon = yield* Native.resolve("corte-skia").pipe(
+    Effect.map(({ path }) => path),
     Effect.option,
   )
   if (Option.isSome(addon) && !files.includes(addon.value)) files.push(addon.value)
@@ -556,8 +562,12 @@ export const prune = Effect.fnUntraced(function* (options: Options = {}) {
   }
 })
 
-/** A cache of frames and segments, for the life of the scope, which keeps its scratch files. */
-export const make = Effect.fnUntraced(function* (options: Options = {}) {
+/**
+ * A cache of frames and segments, for the life of the scope, which keeps its scratch files, for
+ * frames drawn on the device identified by `drawnOn`: part of each key, as a GPU and the CPU draw a frame alike, not to the
+ * bit, and two GPUs may differ too.
+ */
+export const make = Effect.fnUntraced(function* (drawnOn: string, options: Options = {}) {
   const fs = yield* FileSystem.FileSystem
   const path = yield* Path.Path
   const directories = yield* directoriesOf(options)
@@ -637,20 +647,43 @@ export const make = Effect.fnUntraced(function* (options: Options = {}) {
       ]),
     ),
     videos: new Map(
-      Array.from(assets.videos, ([id, video]) => [
-        id,
-        {
-          ...video,
-          frameAt: (time: number) =>
-            Effect.tap(video.frameAt(time), (shown) =>
-              Effect.gen(function* () {
-                const recording = yield* Effect.serviceOption(Recording)
-                if (Option.isNone(recording)) return
-                recording.value.calls.push({ _tag: "Video", asset: id, time, digest: yield* hash(shown.bytes) })
-              }),
-            ),
-        },
-      ]),
+      Array.from(assets.videos, ([id, video]) => {
+        const pixelsAt = video.pixelsAt
+        return [
+          id,
+          {
+            ...video,
+            ...(pixelsAt === undefined
+              ? {}
+              : {
+                  pixelsAt: (time: number) =>
+                    Effect.tap(pixelsAt(time), (p) =>
+                      Effect.gen(function* () {
+                        const recording = yield* Effect.serviceOption(Recording)
+                        if (Option.isSome(recording)) {
+                          recording.value.calls.push({
+                            _tag: "DecodedVideo",
+                            asset: id,
+                            time,
+                            width: p.width,
+                            height: p.height,
+                            digest: yield* hash(p.rgba),
+                          })
+                        }
+                      }),
+                    ),
+                }),
+            frameAt: (time: number) =>
+              Effect.tap(video.frameAt(time), (shown) =>
+                Effect.gen(function* () {
+                  const recording = yield* Effect.serviceOption(Recording)
+                  if (Option.isNone(recording)) return
+                  recording.value.calls.push({ _tag: "Video", asset: id, time, digest: yield* hash(shown.bytes) })
+                }),
+              ),
+          },
+        ] as const
+      }),
     ),
   })
 
@@ -660,6 +693,12 @@ export const make = Effect.fnUntraced(function* (options: Options = {}) {
       calls,
       (call) =>
         Effect.gen(function* () {
+          if (call._tag === "DecodedVideo") {
+            const read = assets.videos.get(Scene.AssetId.make(call.asset))?.pixelsAt
+            if (read === undefined) return false
+            const p = yield* read(call.time)
+            return p.width === call.width && p.height === call.height && (yield* hash(p.rgba)) === call.digest
+          }
           if (call._tag === "Video") {
             const video = assets.videos.get(Scene.AssetId.make(call.asset))
             if (video === undefined) return false
@@ -740,7 +779,7 @@ export const make = Effect.fnUntraced(function* (options: Options = {}) {
         const text = needs.text || ids.some((id) => digests.vectors.has(id))
         return hash(
           encoder.encode(
-            JSON.stringify([format, code, background ?? null, text ? digests.fonts : null, images, frame]),
+            JSON.stringify([format, code, drawnOn, background ?? null, text ? digests.fonts : null, images, frame]),
           ),
         )
       }

@@ -1,5 +1,5 @@
 import { Effect } from "effect"
-import { Animation, Assets, Composition, Film, Scene, Space, Video } from "corte-video"
+import { Assets, Composition, Easing, Film, Scene, Space, Video } from "corte-video"
 import type { MeshName, Thing, Vec3 } from "corte-video/Space"
 import { inter } from "../hello-video/settings.ts"
 
@@ -78,7 +78,7 @@ const at = (file: number, rank: number, y = 0.1): Vec3 => [file - 3.5, y, 3.5 - 
 const white = "#FFFFFF"
 const black = "#2E2E2E"
 
-const ease = (value: number) => Animation.Easing.easeInOut(Math.max(0, Math.min(1, value)))
+const ease = (value: number) => Easing.evaluate(Easing.easeInOut, value)
 const mix = (from: number, to: number, amount: number) => from + (to - from) * amount
 const jumpFrom = 92
 const jumpFrames = 30

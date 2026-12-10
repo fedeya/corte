@@ -174,6 +174,8 @@ export const Hero = Video.view({
 | `.column({ gap, align, justify, padding })` | Top to bottom |
 | `.grid({ columns, gap, align, padding })` | In cells, left to right and then down: `columns` is a count, `{ min: 560 }` for as many as fit, or each column's width (`"auto"`, `"fill"` or pixels) |
 
+For a grid or a wrapping row, `gap: { x: 12, y: 24 }` leaves 12 px between items across and 24 px between rows. A column uses `y`. A single number sets both gaps. A later layout call can change one axis and keep the other. An unset axis gets zero.
+
 In a row, a child with `grow` takes its share of the width left over, like CSS `flex: n`; `width: "fill"` grows as `grow: 1` does, and `height: "fill"` takes the row's whole height. A column does the same the other way. A child's `translate` and `transform` move it after layout, without moving its siblings, as CSS transforms do, so a card can pop in while the rest of the row holds still. A row or a column places its children, so an `at` or an `anchor` on one of them has no say: the row places it anyway, and `corte check` says to remove it, as it does any setting with no say where it is.
 
 ## Layouts that fit their box
@@ -226,6 +228,45 @@ export const Grid = Video.view({
             .children(h.label.style({ fontSize: 48, fill: "#FFFAED", minFontSize: 24 }).children(feature)),
         ),
       ),
+})
+```
+
+Use `.geometry({ span: { columns, rows } })` on a grid's direct child to make a card cover several tracks, including the gaps it crosses. Each axis defaults to one track. The next card starts at the first open spot in reading order that fits it. If a wide card moves to a fresh row, the earlier spots left open stay empty. `corte check` names the child when its span exceeds the grid's available columns, including when fewer `{ min }` columns fit in a narrower frame.
+
+```ts
+import { Video } from "corte-video"
+
+export const Dashboard = Video.view({
+  name: "Dashboard",
+  view: (h) =>
+    h.group
+      .grid({ columns: 3, gap: { x: 16, y: 24 }, padding: 24 })
+      .style({ fill: "#141222" })
+      .children(
+        h.rect.key("hero").geometry({ span: { columns: 2, rows: 2 } }).style({ fill: "#CCB7FF", radius: 20 }),
+        h.rect.key("status").style({ fill: "#DCFF47", radius: 20 }),
+        h.rect.key("activity").style({ fill: "#FFFAED", radius: 20 }),
+      ),
+})
+```
+
+When the card is a reusable `Video.view`, put the span on a group in the parent. The parent chooses how much of its grid this occurrence takes, and `fit: "expand"` gives the card that area.
+
+```ts
+import { Video } from "corte-video"
+
+const Card = Video.view({
+  name: "Card",
+  view: (h) => h.group.style({ fill: "#CCB7FF", radius: 20 }),
+})
+
+export const Board = Video.view({
+  name: "Board",
+  view: (h) =>
+    h.group.grid({ columns: 3, gap: 16 }).children(
+      h.group.geometry({ span: { columns: 2 } }).overlap({ fit: "expand" }).children(Card(h, {})),
+      Card(h, { key: "side" }),
+    ),
 })
 ```
 

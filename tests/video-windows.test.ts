@@ -108,7 +108,7 @@ describe("A clip's frames", () => {
         const clip = clipOf(loaded, long)
         const vfr = clipOf(loaded, varying)
         const straddle = clipOf(loaded, straddling)
-        if (clip === undefined || vfr === undefined || straddle === undefined) {
+        if (clip?.pixelsAt === undefined || vfr === undefined || straddle === undefined) {
           return expect.fail("the clips weren't loaded")
         }
         expect([clip.frames, clip.alpha]).toEqual([18_000, false])
@@ -132,14 +132,12 @@ describe("A clip's frames", () => {
           const ours = yield* shown(picture)
           expect(meanDifference(ours, yield* wholeFile(long, picture.index))).toBeLessThan(2)
         }
-        // What's on disk is a few windows, not ten minutes of frames.
-        const temporary = path.dirname(directory)
-        const kept = yield* Effect.forEach(
-          (yield* fs.readDirectory(temporary)).filter((name) => name.startsWith("corte-video-Long-")),
-          (name) => fs.readDirectory(path.join(temporary, name)),
-        )
-        expect(kept.flat().length).toBeGreaterThan(0)
-        expect(kept.flat().length).toBeLessThanOrEqual(3 * 60)
+        // A late seek can feed the compositor directly, without a directory of encoded frames.
+        const raw = yield* clip.pixelsAt(599.5)
+        expect(raw.rgba.length).toBe(raw.width * raw.height * 4)
+        expect(
+          (yield* fs.readDirectory(path.dirname(directory))).filter((name) => name.startsWith("corte-video-Long-")),
+        ).toHaveLength(0)
         // A variable frame rate: each frame is the one showing then.
         for (const time of [0.55, 1.275, 1.9]) {
           const picture = yield* vfr.frameAt(time)

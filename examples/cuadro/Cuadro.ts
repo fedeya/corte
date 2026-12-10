@@ -108,7 +108,7 @@ const timeline = () =>
           yield* Film.until(Moment.add(start, yield* Tempo.bars(era.bars)))
           return { lines }
         }),
-        "enter" in era ? { enter: era.enter } : {},
+        "transition" in era ? { transition: era.transition } : {},
       )
     }
   })

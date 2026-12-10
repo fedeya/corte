@@ -1,13 +1,20 @@
+import { layoutText, paddingOf } from "@corte/core/internal/text-lines"
+import { release } from "node:os"
+import * as Context from "effect/Context"
 import * as Effect from "effect/Effect"
 import * as Layer from "effect/Layer"
 import type * as Path from "effect/Path"
 import * as Predicate from "effect/Predicate"
+import * as Result from "effect/Result"
 import * as Schema from "effect/Schema"
 import type * as Assets from "@corte/core/Assets"
 import {
+  GpuUnavailableError,
   SkiaLoadError,
   SkiaNotInstalledError,
   type Canvas,
+  Device,
+  DeviceInfo,
   type DrawError,
   RasterError,
   RasterFailedError,
@@ -21,19 +28,31 @@ import * as Layout from "@corte/core/internal/layout"
 import * as Native from "@corte/core/internal/native"
 import * as Measure from "@corte/core/internal/measure"
 import * as Svg from "@corte/core/internal/svg"
+import { DrawSize } from "./draw-size.ts"
 
 const NativeFunction = Schema.declare(Predicate.isFunction)
-const decodeBinding = Schema.decodeUnknownEffect(Schema.Struct({ CpuRasterizer: NativeFunction }))
+const decodeBinding = Schema.decodeUnknownEffect(
+  Schema.Struct({ SkiaRasterizer: NativeFunction, openGpu: NativeFunction }),
+)
+const decodeGpu = Schema.decodeUnknownEffect(
+  Schema.Struct({
+    name: DeviceInfo.cases.Gpu.fields.name,
+    api: DeviceInfo.cases.Gpu.fields.api,
+    software: DeviceInfo.cases.Gpu.fields.software,
+    driverKey: Schema.String,
+    maxSize: Schema.Int.check(Schema.isGreaterThan(0)),
+  }),
+)
 const decodeMethods = Schema.decodeUnknownEffect(
   Schema.Struct({
-    rgba: NativeFunction,
-    png: NativeFunction,
+    addVector: NativeFunction,
+    drawScene: NativeFunction,
     addImage: NativeFunction,
-    removeImage: NativeFunction,
     close: NativeFunction,
   }),
 )
-const decodeBytes = Schema.decodeUnknownEffect(Schema.Uint8Array)
+const Rendered = Schema.Struct({ bytes: Schema.Uint8Array, layerPixels: Schema.Array(Schema.Finite) })
+const decodeRendered = Schema.decodeUnknownEffect(Rendered)
 
 const skiaError = (reason: RasterError["reason"]) => new RasterError({ reason })
 
@@ -50,15 +69,50 @@ const load = Effect.fn("Skia.load")(function* () {
     ),
   )
   const outdated = (cause: unknown) => skiaError(new SkiaLoadError({ platform, path, cause }))
-  const { CpuRasterizer } = yield* decodeBinding(exports).pipe(Effect.mapError(outdated))
-  const methods = yield* decodeMethods(CpuRasterizer.prototype).pipe(Effect.mapError(outdated))
-  return { CpuRasterizer, methods }
+  const { SkiaRasterizer, openGpu } = yield* decodeBinding(exports).pipe(Effect.mapError(outdated))
+  const methods = yield* decodeMethods(SkiaRasterizer.prototype).pipe(Effect.mapError(outdated))
+  return { SkiaRasterizer, openGpu, methods, outdated }
 })
 
 type Binding = Effect.Success<ReturnType<typeof load>>
 
 const failed = (operation: RasterOperation) => (cause: unknown) =>
   skiaError(new RasterFailedError({ operation, cause }))
+
+const textOf = (cause: unknown) =>
+  Predicate.hasProperty(cause, "message") && Predicate.isString(cause.message) ? cause.message : String(cause)
+
+const cpu = (reason: "selected" | "missing" | "emulated", detail: string): Device["Service"] => ({
+  info: { _tag: "Cpu", reason, detail },
+  cacheKey: "cpu",
+})
+
+const deviceOf = Effect.fnUntraced(function* (binding: Binding, mode: "gpu" | "auto") {
+  const opened = yield* Effect.tryPromise({
+    try: (): Promise<unknown> => Promise.resolve(Reflect.apply(binding.openGpu, undefined, [])),
+    catch: textOf,
+  }).pipe(Effect.result)
+  if (Result.isFailure(opened)) {
+    if (mode === "gpu") return yield* skiaError(new GpuUnavailableError({ cause: opened.failure }))
+    return cpu("missing", opened.failure)
+  }
+  const { name, api, software, driverKey, maxSize } = yield* decodeGpu(opened.success).pipe(
+    Effect.mapError(binding.outdated),
+  )
+  if (software && mode === "auto") {
+    return cpu("emulated", `${name}, through ${api}`)
+  }
+  const size = yield* DrawSize
+  if (size !== undefined && (size.width > maxSize || size.height > maxSize)) {
+    const cause = `${name} supports draw surfaces up to ${maxSize} pixels per side, and this needs ${size.width}×${size.height}`
+    if (mode === "gpu") return yield* skiaError(new GpuUnavailableError({ cause }))
+    return cpu("missing", cause)
+  }
+  return Device.of({
+    info: { _tag: "Gpu", name, api, software },
+    cacheKey: JSON.stringify([api, name, software, driverKey, release()]),
+  })
+})
 
 // A background as Skia takes it, 0xRRGGBB, from any color `Scene.Color` reads.
 const decodeColor = Schema.decodeUnknownEffect(Scene.Color)
@@ -70,178 +124,296 @@ const backgroundOf = (background: string | undefined): Effect.Effect<number | un
         Effect.mapError(failed("draw")),
       )
 
-// Video frames stay registered while frames that show them draw, and a few after, for frames
-// drawn out of order.
-const keptVideoFrames = 16
-// How many sizes keep a renderer of their own, the last used.
-const keptRenderers = 4
+type Bitmap = Pixels.Canvas & { readonly href: string }
+type Image = Omit<Drawn.Image, "asset"> & { readonly href: string }
+type GlyphRun = {
+  readonly text: string
+  readonly font: number
+  readonly size: number
+  readonly fill: Drawn.Fill
+  readonly opacity?: number | undefined
+  readonly stroke?: Scene.Stroke | undefined
+}
+type Line = {
+  readonly _tag: "Line"
+  readonly x: number
+  readonly y: number
+  readonly runs: ReadonlyArray<GlyphRun>
+  readonly anchor?: Drawn.Text["anchor"]
+  readonly spacing?: number | undefined
+  readonly path?: Drawn.TextPath["path"]
+}
+type Group = Omit<Drawn.Group, "children" | "mask"> & {
+  readonly children: ReadonlyArray<Command>
+  readonly mask?: ReadonlyArray<Command> | undefined
+}
+type RasterLayer = {
+  readonly _tag: "Layer"
+  readonly image: Image
+  readonly columns: number
+  readonly rows: number
+  readonly root: Command
+  readonly filters: Svg.NativeLayer["filters"]
+  readonly placement: Pixels.Placement
+}
+type Command = RasterLayer | Group | Drawn.Rect | Drawn.Ellipse | Drawn.Path | Image | Line
+const empty: Group = { _tag: "Group", children: [] }
 
-/**
- * Skia, ready for frames that use these assets. Frames of each size draw on surfaces the addon
- * keeps per thread of the libuv pool, several at once; images are decoded once, when registered.
- */
-const prepare = (binding: Binding, assets: Assets.Loaded) =>
-  Effect.gen(function* () {
-    const { CpuRasterizer, methods } = binding
-    // Text that names no family falls back to the first font; a film without text may have none.
-    const [fallback] = assets.files
-    const fonts = assets.files.map(({ bytes }) => bytes)
-    // What Skia decodes once: each image of pixels, and each picture an SVG image embeds, which Skia
-    // doesn't draw from data. An SVG image is drawn inline, naming its pictures by those hrefs.
-    const decoded: Array<{ readonly href: string; readonly bytes: Uint8Array }> = []
-    const shownAs = new Map<Scene.AssetId, string | Svg.Inline>()
-    for (const [id, image] of assets.images) {
-      if (image.type !== "image/svg+xml") {
-        decoded.push({ href: `corte:image:${id}`, bytes: image.bytes })
-        shownAs.set(id, `corte:image:${id}`)
-        continue
+const textBox = (box: Drawn.TextBox, x: number, y: number, width: number, height: number): Drawn.Rect => {
+  const pad = paddingOf(box)
+  return { ...box, _tag: "Rect", x: x - pad.x, y: y - pad.y, width: width + 2 * pad.x, height: height + 2 * pad.y }
+}
+
+const textCommand = (
+  node: Drawn.Text | Drawn.TextPath,
+  metrics: Assets.Loaded["fonts"],
+  fonts: ReadonlyMap<string, number>,
+): Effect.Effect<Command, Svg.MissingAsset> => {
+  if (node.fontSize === 0) return Effect.succeed(empty)
+  const key = node.family ?? metrics.defaultFamily
+  if (key === undefined) return Effect.succeed(empty) // Visible fontless text is diagnosed before drawing.
+  const font = fonts.get(key)
+  if (font === undefined) return Effect.fail(new Svg.MissingAsset({ kind: "font", key }))
+  const base = { font, fill: node.fill, size: node.fontSize, stroke: node.stroke }
+  if (node._tag === "TextPath") {
+    return Effect.succeed({
+      _tag: "Line",
+      x: node.x,
+      y: node.y,
+      path: node.path,
+      anchor: node.anchor,
+      spacing: node.letterSpacing,
+      runs: [{ ...base, text: node.text, opacity: node.opacity }],
+    })
+  }
+  const { bounds, lines } = layoutText(node, metrics)
+  const boxes: Array<Command> =
+    node.box === undefined ? [] : [textBox(node.box, bounds.left, bounds.top, bounds.width, bounds.bottom - bounds.top)]
+  const glyphs: Array<Line> = []
+  for (const line of lines) {
+    const runs: Array<GlyphRun> = []
+    for (const piece of line.pieces) {
+      const { run } = piece
+      const index = run.family === undefined ? font : fonts.get(run.family)
+      if (index === undefined) {
+        return Effect.fail(new Svg.MissingAsset({ kind: "font", key: run.family ?? key }))
       }
-      image.drawing.pictures.forEach(({ bytes }, index) => decoded.push({ href: `corte:image:${id}:${index}`, bytes }))
-      shownAs.set(
-        id,
-        Svg.inline(image, (index) => `corte:image:${id}:${index}`),
-      )
+      const glyph = {
+        ...base,
+        font: index,
+        text: piece.text,
+        size: piece.size,
+        fill: run.fill ?? node.fill,
+        opacity: run.opacity,
+      }
+      if (run.box !== undefined) {
+        boxes.push(textBox(run.box, piece.x, piece.baseline - piece.ascent, piece.width, piece.ascent + piece.descent))
+      }
+      if (line.badges) {
+        glyphs.push({ _tag: "Line", x: piece.x, y: piece.baseline, spacing: node.letterSpacing, runs: [glyph] })
+      } else runs.push(glyph)
     }
-    const hrefs = decoded.map(({ href }) => href)
-    // A renderer for each size drawn, the last few used kept: a size drawn once, as a crop is, lets
-    // go of its surface and video frames once others are drawn, and one that's drawing never does.
-    const renderers = new Map<
-      string,
-      { readonly native: unknown; readonly videos: Map<string, number>; readonly order: Array<string>; drawing: number }
-    >()
-    let closed = false
-    yield* Effect.addFinalizer(() =>
-      Effect.sync(() => {
-        closed = true
-        for (const { native } of renderers.values()) Reflect.apply(methods.close, native, [])
-        renderers.clear()
-      }),
-    )
+    if (runs.length) {
+      glyphs.push({ _tag: "Line", x: node.x, y: line.baseline, anchor: node.anchor, spacing: node.letterSpacing, runs })
+    }
+  }
+  return Effect.succeed({ _tag: "Group", opacity: node.opacity, children: [...boxes, ...glyphs] })
+}
 
-    const renderer = (width: number, height: number) =>
+const prepare = (binding: Binding, assets: Assets.Loaded, onGpu: boolean) =>
+  Effect.gen(function* () {
+    const { SkiaRasterizer, methods } = binding
+    const native: unknown = yield* Effect.acquireRelease(
       Effect.try({
-        try: () => {
-          // The canvas lives as long as the scope it was prepared in.
-          if (closed) throw new Error("Skia renderer is closed")
-          const key = `${width}x${height}`
-          const existing = renderers.get(key)
-          if (existing !== undefined) {
-            // The most recently used last.
-            renderers.delete(key)
-            renderers.set(key, existing)
-            return existing
-          }
-          const native: unknown = Reflect.construct(CpuRasterizer, [
-            width,
-            height,
-            fonts,
-            fallback?.face.family ?? "",
-            hrefs,
-            decoded.map(({ bytes }) => bytes),
-          ])
-          const created = { native, videos: new Map<string, number>(), order: [], drawing: 0 }
-          renderers.set(key, created)
-          for (const [size, kept] of renderers) {
-            if (renderers.size <= keptRenderers) break
-            if (kept === created || kept.drawing > 0) continue
-            Reflect.apply(methods.close, kept.native, [])
-            renderers.delete(size)
-          }
-          return created
-        },
+        try: (): unknown => Reflect.construct(SkiaRasterizer, [assets.files.map((font) => font.bytes), onGpu]),
         catch: failed("createSurface"),
-      })
-
-    // A frame whose layers are drawn.
-    const drawWith = (scene: Drawn.Frame, layers: Svg.Layers, call: (native: unknown, svg: string) => unknown) =>
-      Effect.acquireUseRelease(
-        // Counted as drawing while it does, so it's never let go of then.
-        Effect.tap(renderer(scene.width, scene.height), (target) => Effect.sync(() => (target.drawing += 1))),
-        (target) => drawOn(target, scene, layers, call),
-        (target) => Effect.sync(() => (target.drawing -= 1)),
-      )
-
-    const drawOn = (
-      target: { readonly native: unknown; readonly videos: Map<string, number>; readonly order: Array<string> },
-      scene: Drawn.Frame,
-      layers: Svg.Layers,
-      call: (native: unknown, svg: string) => unknown,
-    ) =>
-      Effect.gen(function* () {
-        const frames = new Map<string, { readonly href: string; readonly bytes: Uint8Array }>()
-        for (const { asset, time } of Svg.videoFrames(scene, layers)) {
-          const clip = assets.videos.get(asset)
-          if (clip === undefined || frames.has(`${asset}@${time}`)) continue
-          const { index, bytes } = yield* clip
-            .frameAt(time)
-            .pipe(Effect.withSpan(Measure.drawing.footage, { attributes: { [Measure.name]: asset } }))
-          frames.set(`${asset}@${time}`, { href: `corte:video:${asset}:${index}`, bytes })
-        }
-        const svg = yield* Svg.render({
-          scene,
-          fonts: assets.fonts,
-          hrefs: { image: (id) => shownAs.get(id), video: (id, time) => frames.get(`${id}@${time}`)?.href },
-          layers,
-        }).pipe(Effect.withSpan(Measure.drawing.svg))
-        const shown = [...new Set([...frames.values()].map(({ href }) => href))]
-        // Register what this frame shows and count it in use until the frame is drawn.
+      }),
+      (target) =>
+        Effect.sync(() => {
+          Reflect.apply(methods.close, target, [])
+        }),
+    )
+    const fonts = new Map(assets.files.map(({ name }, index) => [name, index]))
+    for (const [id, image] of assets.images) {
+      const href = `corte:image:${id}`
+      if (image.type === "image/svg+xml") {
+        const svg = `<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="${image.width}" height="${image.height}">${image.drawing.content}</svg>`
         yield* Effect.try({
           try: () => {
-            for (const { href, bytes } of frames.values()) {
-              if (!target.videos.has(href)) {
-                Reflect.apply(methods.addImage, target.native, [href, bytes])
-                target.videos.set(href, 0)
-                target.order.push(href)
-              }
-            }
-            for (const href of shown) target.videos.set(href, (target.videos.get(href) ?? 0) + 1)
+            Reflect.apply(methods.addVector, native, [href, svg, image.drawing.pictures.map((p) => p.bytes)])
+          },
+          catch: failed("registerImage"),
+        }).pipe(Effect.withSpan("Skia.prepareVector", { attributes: { [Measure.name]: id } }))
+      } else {
+        yield* Effect.try({
+          try: () => {
+            Reflect.apply(methods.addImage, native, [href, image.bytes])
           },
           catch: failed("registerImage"),
         })
-        const release = Effect.sync(() => {
-          for (const href of shown) target.videos.set(href, (target.videos.get(href) ?? 1) - 1)
-          // Let go of the oldest frames nothing is drawing, beyond the few kept.
-          while (target.order.length > keptVideoFrames) {
-            const index = target.order.findIndex((href) => (target.videos.get(href) ?? 0) === 0)
-            if (index < 0) break
-            const [href] = target.order.splice(index, 1)
-            if (href === undefined) break
-            target.videos.delete(href)
-            Reflect.apply(methods.removeImage, target.native, [href])
+      }
+    }
+    const inline = new Map<Scene.AssetId, Svg.Inline>()
+    const svgImage = (id: Scene.AssetId) => {
+      const image = assets.images.get(id)
+      if (image === undefined) return undefined
+      if (image.type !== "image/svg+xml") return `corte:image:${id}`
+      const cached = inline.get(id)
+      if (cached !== undefined) return cached
+      const art = Svg.inline(image, (index) => `corte:image:${id}:${index}`)
+      inline.set(id, art)
+      return art
+    }
+    const drawWith = (
+      scene: Drawn.Frame,
+      layers: Svg.Layers,
+      registered: ReadonlyArray<Bitmap>,
+      nativeLayers: ReadonlyMap<string, Svg.NativeLayer>,
+      output: "layer" | "rgba" | "png",
+      background?: number,
+    ) =>
+      Effect.gen(function* () {
+        const frames = new Map<string, string>()
+        const rawFrames = new Map<string, Bitmap>()
+        const encodedFrames = new Map<string, { href: string; bytes: Uint8Array }>()
+        const visibleLayers = new Set<string>()
+        const command = (node: Drawn.Node, path: string, layers: Svg.Layers): Effect.Effect<Command, DrawError> => {
+          if (node.opacity === 0) return Effect.succeed(empty)
+          switch (node._tag) {
+            case "Path":
+            case "Rect":
+            case "Ellipse":
+              return Effect.succeed(node)
+            case "Group":
+            case "Pixels": {
+              const layer = layers.get(path)
+              const image: Image | undefined =
+                layer === undefined ? undefined : { ...layer, _tag: "Image", fit: "fill" }
+              if (layer !== undefined && !nativeLayers.has(layer.href)) visibleLayers.add(layer.href)
+              if (node._tag === "Pixels") return Effect.succeed(image ?? empty)
+              return Effect.gen(function* () {
+                const mask =
+                  node.mask === undefined
+                    ? undefined
+                    : yield* Effect.forEach(node.mask, (n, i) => command(n, `${path}~${i}`, layers))
+                if (image !== undefined) {
+                  const native = nativeLayers.get(image.href)
+                  const child: Command =
+                    native === undefined
+                      ? image
+                      : {
+                          _tag: "Layer",
+                          image,
+                          columns: native.frame.width,
+                          rows: native.frame.height,
+                          placement: native.placement,
+                          filters: native.filters,
+                          root: yield* command(native.frame.root, "r", native.layers),
+                        }
+                  return { ...node, mask, order: undefined, backdrop: undefined, children: [child] }
+                }
+                const children = yield* Effect.forEach(node.children, (n, i) =>
+                  command(n, node.same ? path : `${path}.${i}`, layers),
+                )
+                return { ...node, mask, children }
+              })
+            }
+            case "Text":
+            case "TextPath":
+              return textCommand(node, assets.fonts, fonts)
+            case "Image":
+            case "Video":
+              return Effect.gen(function* () {
+                let href = `corte:image:${node.asset}`
+                if (node._tag === "Image") {
+                  if (!assets.images.has(node.asset)) {
+                    return yield* new Svg.MissingAsset({ kind: "image", key: node.asset })
+                  }
+                } else {
+                  const clip = assets.videos.get(node.asset)
+                  if (clip === undefined) return yield* new Svg.MissingAsset({ kind: "video", key: node.asset })
+                  const key = `${node.asset}@${node.time}`
+                  const known = frames.get(key)
+                  if (known !== undefined) href = known
+                  else {
+                    const span = Effect.withSpan(Measure.drawing.footage, {
+                      attributes: { [Measure.name]: node.asset },
+                    })
+                    if (clip.pixelsAt === undefined) {
+                      const frame = yield* clip.frameAt(node.time).pipe(span)
+                      href = `corte:video:${node.asset}:${frame.index}`
+                      encodedFrames.set(href, { href, bytes: frame.bytes })
+                    } else {
+                      const frame = yield* clip.pixelsAt(node.time).pipe(span)
+                      href = `corte:video:${node.asset}:${frame.index}`
+                      rawFrames.set(href, { ...frame, href })
+                    }
+                    frames.set(key, href)
+                  }
+                }
+                return { ...node, _tag: "Image" as const, href }
+              })
           }
-        })
-        const bytes = yield* Effect.tryPromise({
-          try: (): Promise<unknown> => Promise.resolve(call(target.native, svg)),
+        }
+        const root = yield* command(scene.root, "r", layers)
+        const pixels = [...registered.filter(({ href }) => visibleLayers.has(href)), ...rawFrames.values()]
+        const encoded = [...encodedFrames.values()]
+        return yield* Effect.tryPromise({
+          try: (): Promise<typeof Rendered.Type> =>
+            Promise.resolve(
+              Reflect.apply(methods.drawScene, native, [
+                output === "layer" ? { _tag: "LayerInput", width: scene.width, height: scene.height, root } : root,
+                scene.width,
+                scene.height,
+                pixels,
+                encoded,
+                output === "png",
+                background,
+              ]),
+            ),
           catch: failed("draw"),
-        }).pipe(Effect.withSpan(Measure.drawing.raster), Effect.ensuring(release))
-        return yield* decodeBytes(bytes).pipe(Effect.mapError(failed("readPixels")))
+        }).pipe(
+          Effect.flatMap((result) => decodeRendered(result).pipe(Effect.mapError(failed("readPixels")))),
+          Effect.tap(({ bytes, layerPixels }) =>
+            Effect.annotateCurrentSpan({
+              "corte.layer.pixels": layerPixels,
+              "corte.images.bytes":
+                pixels.reduce((n, p) => n + p.rgba.byteLength, 0) + encoded.reduce((n, p) => n + p.bytes.byteLength, 0),
+              "corte.output.bytes": bytes.byteLength,
+            }),
+          ),
+          Effect.map(({ bytes }) => bytes),
+          Effect.withSpan(Measure.drawing.raster),
+        )
       })
-
-    // A layer's pixels go with each draw of its frame, which makes them a picture on the thread
-    // that draws it, and only if it shows them: the main thread copies nothing. A source's input is a
-    // frame of its own, drawn with the layers drawn before it.
-    type Call = (
-      native: unknown,
-      svg: string,
-      pixels: ReadonlyArray<Pixels.Canvas & { readonly href: string }>,
-    ) => unknown
     const sizes = Layout.sizesOf(assets)
     // A frame laid out, with its layers and its pixels from sources drawn, as Skia draws them.
-    const resolved = (frame: Scene.Frame) =>
+    const resolved = (frame: Scene.Frame, vectorExport = false) =>
       Effect.gen(function* () {
         const scene = yield* Layout.laidOut(frame, assets.fonts, sizes)
+        if (assets.fonts.defaultFamily === undefined) {
+          yield* Svg.checkTextWithoutFont({ scene, fonts: assets.fonts, filters: assets.filters })
+        }
         const registered: Array<Pixels.Canvas & { readonly href: string }> = []
         // Numbered in the frame, so the same frame is the same SVG; each draw takes its own.
+        const nativeLayers = new Map<string, Svg.NativeLayer>()
         let nextLayer = 0
         const layers = yield* Svg.resolveLayers({
           scene,
           fonts: assets.fonts,
           sources: assets.sources,
           filters: assets.filters,
-          draw: (frame, layers) =>
-            drawWith(frame, layers, (native, svg) =>
-              Reflect.apply(methods.rgba, native, [svg, undefined, registered.slice()]),
-            ),
+          draw: (frame, layers) => drawWith(frame, layers, registered, nativeLayers, "layer"),
+          ...(vectorExport
+            ? {}
+            : {
+                nativeLayer: (plan: Svg.NativeLayer) =>
+                  Effect.sync(() => {
+                    const href = `corte:layer:${nextLayer++}`
+                    nativeLayers.set(href, plan)
+                    return href
+                  }),
+              }),
           // Skia takes the pixels as they are: nothing to encode, and nothing to decode.
           register: (pixels) =>
             Effect.sync(() => {
@@ -250,41 +422,84 @@ const prepare = (binding: Binding, assets: Assets.Loaded) =>
               return href
             }),
         })
-        return { scene, layers, registered }
+        return { scene, layers, registered, nativeLayers }
       })
-    const draw = (frame: Scene.Frame, call: Call) =>
-      Effect.flatMap(resolved(frame), ({ scene, layers, registered }) =>
-        drawWith(scene, layers, (native, svg) => call(native, svg, registered)),
+    const draw = (frame: Scene.Frame, png: boolean, background?: number) =>
+      Effect.flatMap(resolved(frame), ({ scene, layers, registered, nativeLayers }) =>
+        drawWith(scene, layers, registered, nativeLayers, png ? "png" : "rgba", background),
       )
-
     const canvas: Canvas = {
-      rgba: (scene, options): Effect.Effect<Uint8Array, DrawError> =>
-        Effect.flatMap(backgroundOf(options?.background), (background) =>
-          draw(scene, (native, svg, pixels) => Reflect.apply(methods.rgba, native, [svg, background, pixels])),
-        ),
-      png: (scene): Effect.Effect<Uint8Array, DrawError> =>
-        draw(scene, (native, svg, pixels) => Reflect.apply(methods.png, native, [svg, pixels])),
+      rgba: (frame, options) =>
+        Effect.flatMap(backgroundOf(options?.background), (background) => draw(frame, false, background)),
+      png: (frame) => draw(frame, true),
       svg: (frame): Effect.Effect<string, DrawError> =>
-        Effect.flatMap(resolved(frame), ({ scene, layers }) =>
+        Effect.flatMap(resolved(frame, true), ({ scene, layers }) =>
           Svg.render({
             scene,
             fonts: assets.fonts,
             // Pictures by the hrefs Skia knows them by; a video's frame by its time, as nothing decodes it.
-            hrefs: { image: (id) => shownAs.get(id), video: (id, time) => `corte:video:${id}@${time}` },
+            hrefs: { image: svgImage, video: (id, time) => `corte:video:${id}@${time}` },
             layers,
-          }),
+          }).pipe(Effect.withSpan(Measure.drawing.svg)),
         ),
     }
     return canvas
   })
 
+const layerFor = (
+  select: (binding: Binding) => Effect.Effect<Device["Service"], RasterError>,
+): Layer.Layer<Rasterizer | Device, RasterError, Path.Path> =>
+  Layer.effectContext(
+    Effect.gen(function* () {
+      const binding = yield* load()
+      const device = yield* select(binding)
+      return Context.make(Rasterizer, {
+        prepare: (assets) => prepare(binding, assets, device.info._tag === "Gpu"),
+      }).pipe(Context.add(Device, device))
+    }),
+  )
+
 /**
- * Skia on the CPU as the `Rasterizer`. It decodes images once, when a composition's assets load, and
- * draws several frames at once on the libuv pool.
+ * Skia as the `Rasterizer`, drawing on the CPU. Use this for reference frames that will be
+ * compared pixel for pixel, as `corte snapshot` does.
  *
  * @category layers
  */
-export const layer: Layer.Layer<Rasterizer, RasterError, Path.Path> = Layer.effect(
-  Rasterizer,
-  Effect.map(load(), (binding) => Rasterizer.of({ prepare: (assets) => prepare(binding, assets) })),
+export const layer: Layer.Layer<Rasterizer | Device, RasterError, Path.Path> = layerFor(() =>
+  Effect.succeed(cpu("selected", "Skia's CPU layer")),
+)
+
+/**
+ * Skia as the `Rasterizer`, requiring Metal on macOS or Vulkan on Linux and Windows.
+ * A software Vulkan device can exercise the GPU backend in tests. If neither API can draw,
+ * building the layer fails with a `RasterError` whose reason is `GpuUnavailableError`.
+ *
+ * ```ts
+ * import { BunServices } from "@effect/platform-bun"
+ * import { Effect, Layer } from "effect"
+ * import { Skia } from "corte-video"
+ * import { Device } from "corte-video/Rasterizer"
+ *
+ * const gpu = Device.pipe(
+ *   Effect.map(({ info }) => info),
+ *   Effect.provide(Skia.layerGpu.pipe(Layer.provide(BunServices.layer))),
+ * )
+ * ```
+ *
+ * @category layers
+ */
+export const layerGpu: Layer.Layer<Rasterizer | Device, RasterError, Path.Path> = layerFor((binding) =>
+  deviceOf(binding, "gpu"),
+)
+
+/**
+ * Skia as the `Rasterizer`, probing for a hardware GPU when the layer is built and using the CPU
+ * if the probe fails. Read the `Device` service for the selected device. The chosen device draws
+ * every frame. If a frame exceeds a GPU's limits, use `Skia.layer` to render on the CPU.
+ * GPU contexts and their surface caches are shared for the life of the process.
+ *
+ * @category layers
+ */
+export const layerAuto: Layer.Layer<Rasterizer | Device, RasterError, Path.Path> = layerFor((binding) =>
+  deviceOf(binding, "auto"),
 )

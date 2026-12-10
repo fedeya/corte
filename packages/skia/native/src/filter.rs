@@ -13,9 +13,7 @@ use usvg::filter::{self as fe, ColorInterpolation, Input, Kind};
 
 use crate::render::{self, Context, rect};
 
-/// The region a filter keeps when all it does is bound its group: one offset by nothing of the
-/// group itself. corte writes these so resvg's layers stay small; on Skia they are a clip. resvg
-/// doesn't cut an offset to its own subregion, so only the filter's region counts.
+/// A zero-offset SourceGraphic in imported artwork clips the group's output to the filter region.
 pub(crate) fn bound(filters: &[Arc<fe::Filter>]) -> Option<Rect> {
     let [filter] = filters else { return None };
     let [primitive] = filter.primitives() else {
@@ -401,7 +399,7 @@ fn channel(channel: fe::ColorChannel) -> ColorChannel {
 }
 
 // The matrices SVG defines for each kind of feColorMatrix, on straight color, offsets in 0..1.
-fn color_matrix(kind: &fe::ColorMatrixKind) -> sk::ColorFilter {
+pub(crate) fn color_matrix(kind: &fe::ColorMatrixKind) -> sk::ColorFilter {
     let rows: [f32; 20] = match kind {
         fe::ColorMatrixKind::Matrix(values) => {
             let mut rows = [0.0; 20];

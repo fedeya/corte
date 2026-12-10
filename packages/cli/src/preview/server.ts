@@ -19,7 +19,7 @@ import * as Composition from "@corte/core/Composition"
 import * as FilmSound from "@corte/core/internal/film-sound"
 import * as Rate from "@corte/core/internal/rate"
 import * as Movie from "@corte/core/Movie"
-import { type Canvas, Rasterizer } from "@corte/core/Rasterizer"
+import type { Canvas } from "@corte/core/Rasterizer"
 import * as Scene from "@corte/core/Scene"
 import { page } from "./page.ts"
 
@@ -74,7 +74,7 @@ export const serve = Effect.fn("CLI.preview.serve")(function* <E, R>({
   port,
   json,
 }: {
-  readonly prepare: Effect.Effect<Composition.Prepared<unknown>, E, R>
+  readonly prepare: Effect.Effect<{ readonly prepared: Composition.Prepared<unknown>; readonly canvas: Canvas }, E, R>
   readonly file: string
   readonly port: number
   /** Say where to look as one JSON line on stdout, for an agent, instead of a line for a person. */
@@ -82,16 +82,9 @@ export const serve = Effect.fn("CLI.preview.serve")(function* <E, R>({
 }) {
   const fs = yield* FileSystem.FileSystem
   const path = yield* Path.Path
-  const rasterizer = yield* Rasterizer
   const build = yield* Effect.sync(() => Date.now().toString(36))
   // A composition that fails to load still gets a page, which shows why and reloads when it's fixed.
-  const loaded = yield* Effect.exit(
-    Effect.gen(function* () {
-      const prepared = yield* prepare
-      const canvas: Canvas = yield* rasterizer.prepare(prepared.assets)
-      return { prepared, canvas }
-    }),
-  )
+  const loaded = yield* Effect.exit(prepare)
   const directory = yield* fs.makeTempDirectoryScoped({ prefix: "corte-preview-" })
   const soundtrack = Exit.isSuccess(loaded)
     ? yield* Effect.cached(

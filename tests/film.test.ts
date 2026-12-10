@@ -2,7 +2,7 @@ import { describe, expect, it } from "@effect/vitest"
 import { Duration, Effect, Equal, Exit, Option, Random, Schema, Stream } from "effect"
 import { Atom } from "effect/reactivity"
 import { Component, UiAtom } from "effect/ui"
-import { Cut, Film, Mix, Moment, Sound, Tempo, Video } from "corte-video"
+import { Cut, Film, Mix, Moment, Sound, Tempo, Transition, Video } from "corte-video"
 
 // A film's timeline laid out, without drawing: when every shot and sound starts and ends.
 
@@ -68,7 +68,7 @@ describe("Film.layout", () => {
               expect(Moment.isLessThan(land, yield* Film.now)).toBe(true)
               yield* Effect.sleep("0.5 seconds")
             }),
-            { enter: { kind: "fade", over: Duration.millis(400) } },
+            { transition: Transition.fade(Duration.millis(400)) },
           )
         }),
       )
@@ -77,7 +77,7 @@ describe("Film.layout", () => {
         ["Ball", 0.8, 3.4],
         ["Black", 3.4, 3.9],
       ])
-      expect(timing.shots[2]?.enter?.kind).toBe("fade")
+      expect(timing.shots[2]?.transition?.name).toBe("fade")
       // The bed, started outside every shot, plays until the film ends.
       const looped = timing.sounds.find((sound) => sound.sound === "bed")
       expect(looped).toMatchObject({ loop: true, gain: 0.4 })
@@ -409,17 +409,14 @@ describe("Film.layout", () => {
       ).toBe("DuplicateNameError")
       expect(
         yield* reason(
-          Film.shot(Black, Effect.sleep("1 second"), { enter: { kind: "fade", over: Duration.millis(200) } }),
+          Film.shot(Black, Effect.sleep("1 second"), { transition: Transition.fade(Duration.millis(200)) }),
         ),
       ).toBe("NothingToTransitionFromError")
       expect(
         yield* reason(
           Effect.andThen(
             Film.shot(Black, Effect.sleep("1 second")),
-            Film.shot(Black, Effect.sleep("1 second"), {
-              key: "b",
-              enter: { kind: "wipe", over: Duration.seconds(5) },
-            }),
+            Film.shot(Black, Effect.sleep("1 second"), { key: "b", transition: Transition.wipe(Duration.seconds(5)) }),
           ),
         ),
       ).toBe("TransitionTooLongError")

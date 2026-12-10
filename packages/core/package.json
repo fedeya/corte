@@ -11,6 +11,7 @@
     "./Captions": "./src/captions.ts",
     "./Composition": "./src/composition.ts",
     "./Cut": "./src/cut.ts",
+    "./Easing": "./src/easing.ts",
     "./ElevenLabs": "./src/eleven-labs.ts",
     "./Film": "./src/film.ts",
     "./Foley": "./src/foley.ts",
@@ -29,6 +30,7 @@
     "./Space": "./src/space.ts",
     "./Speech": "./src/speech/speech.ts",
     "./Tempo": "./src/tempo.ts",
+    "./Transition": "./src/transition.ts",
     "./Video": "./src/effect-ui/vocabulary.ts",
     "./VideoUI": "./src/effect-ui/video-ui.ts",
     "./internal/composition": "./src/internal/composition.ts",
@@ -36,6 +38,7 @@
     "./internal/drawn": "./src/render/drawn.ts",
     "./internal/footage-clip": "./src/internal/footage-clip.ts",
     "./internal/grid": "./src/internal/grid.ts",
+    "./internal/text-lines": "./src/render/text-lines.ts",
     "./internal/layout": "./src/render/layout.ts",
     "./internal/listening": "./src/internal/listening.ts",
     "./internal/loudness": "./src/internal/loudness.ts",
@@ -97,17 +100,11 @@
     }
   },
   "optionalDependencies": {
-    "corte-skia-darwin-arm64": "workspace:*",
-    "corte-skia-darwin-x64": "workspace:*",
-    "corte-skia-linux-arm64-gnu": "workspace:*",
-    "corte-skia-linux-x64-gnu": "workspace:*",
-    "corte-skia-win32-arm64-msvc": "workspace:*",
-    "corte-skia-win32-x64-msvc": "workspace:*",
-    "corte-space-darwin-arm64": "workspace:*",
-    "corte-space-darwin-x64": "workspace:*",
-    "corte-space-linux-arm64-gnu": "workspace:*",
-    "corte-space-linux-x64-gnu": "workspace:*",
-    "corte-space-win32-arm64-msvc": "workspace:*",
-    "corte-space-win32-x64-msvc": "workspace:*"
+    "corte-native-darwin-arm64": "workspace:*",
+    "corte-native-darwin-x64": "workspace:*",
+    "corte-native-linux-arm64-gnu": "workspace:*",
+    "corte-native-linux-x64-gnu": "workspace:*",
+    "corte-native-win32-arm64-msvc": "workspace:*",
+    "corte-native-win32-x64-msvc": "workspace:*"
   }
 }
