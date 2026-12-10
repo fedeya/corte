@@ -46,6 +46,26 @@ describe("two-link kinematics", () => {
     expect(longSecond.end.x).toBeCloseTo(40)
   })
 
+  it("preserves bend limits when the endpoint distance rounds to a straight or folded chain", () => {
+    const almostStraight = Kinematics.reach({
+      ...chain,
+      lengths: [1e8, 1e8],
+      target: { x: 2e8, y: 0 },
+      jointAngle: { min: 0.000001, max: 180 },
+    })
+    expect(almostStraight.joint.y).toBeCloseTo(-0.872664626, 8)
+    expect(almostStraight.rotations[1] - almostStraight.rotations[0]).toBeCloseTo(0.000001, 12)
+
+    const almostFolded = Kinematics.reach({
+      ...chain,
+      lengths: [1e8, 5e7],
+      target: { x: 0, y: 0 },
+      jointAngle: { min: 0, max: 179.999999 },
+    })
+    expect(almostFolded.joint.y).toBeCloseTo(-1.745329248, 7)
+    expect(almostFolded.rotations[1] - almostFolded.rotations[0]).toBeCloseTo(179.999999, 10)
+  })
+
   it("distinguishes reaching the geometric bound from stopping at it", () => {
     for (const limit of [40, 100]) {
       const exact = Kinematics.reach({ ...chain, lengths: [70, 30], target: { x: limit, y: 0 } })

@@ -92,10 +92,13 @@ export const reach = (options: ReachOptions): Pose => {
   const reachAt = (angle: number) => {
     if (angle === 0) return straight
     if (angle === 180) return folded
-    return Math.hypot(folded, 2 * Math.sqrt(first * second) * Math.cos((angle * Math.PI) / 360))
+    const halfCos = angle > 90 ? Math.sin(((180 - angle) * Math.PI) / 360) : Math.cos((angle * Math.PI) / 360)
+    return Math.hypot(folded, 2 * Math.sqrt(first * second) * halfCos)
   }
-  const nearest = reachAt(jointAngle?.max ?? 180)
-  const farthest = reachAt(jointAngle?.min ?? 0)
+  const minimum = jointAngle?.min ?? 0
+  const maximum = jointAngle?.max ?? 180
+  const nearest = reachAt(maximum)
+  const farthest = reachAt(minimum)
   const offset = Math.max(Math.abs(x), Math.abs(y))
   const aimX = offset === 0 ? 1 : x / offset
   const aimY = offset === 0 ? 0 : y / offset
@@ -119,7 +122,13 @@ export const reach = (options: ReachOptions): Pose => {
             ? first
             : -first
           : (distance + ((first - second) / distance) * straight) / 2
-  const height = Math.sqrt(Math.max(0, (first - Math.abs(along)) * (first + Math.abs(along))))
+  const clampedAngle = requested >= farthest ? minimum : requested <= nearest ? maximum : undefined
+  // At an angle limit the triangle's base can round to a fully straight or folded distance.
+  // Its area still gives the joint's height through the sine of the specified angle.
+  const height =
+    clampedAngle !== undefined && distance > 0
+      ? ((first * second) / distance) * Math.sin((Math.min(clampedAngle, 180 - clampedAngle) * Math.PI) / 180)
+      : Math.sqrt(Math.max(0, (first - Math.abs(along)) * (first + Math.abs(along))))
   const across = bend === "left" ? -height : height
   const jointX = along * forwardX - across * forwardY
   const jointY = along * forwardY + across * forwardX

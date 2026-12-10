@@ -114,6 +114,22 @@ describe("2D rigs", () => {
     closeTo({ x: end[0] ?? Number.NaN, y: end[1] ?? Number.NaN }, posed.joints.wrist.at)
   })
 
+  it("asks for an open rest drawing before binding art to overlapping links", () => {
+    const folded = {
+      joints: {
+        shoulder: { rest: { x: 0, y: 0 } },
+        elbow: { parent: "shoulder", rest: { x: 10, y: 0 } },
+        wrist: { parent: "elbow", rest: { x: 2, y: 0 } },
+      },
+      chains: { arm: { joints: ["shoulder", "elbow", "wrist"], bend: "right" } },
+    } satisfies Rig2D.Definition<"shoulder" | "elbow" | "wrist", "arm", never>
+    const posed = Rig2D.pose(Rig2D.make(folded), { rotations: { elbow: 90 } })
+    closeTo(posed.joints.wrist.at, { x: 10, y: -8 })
+    expect(() => Rig2D.make({ ...folded, paths: { cuff: { d: "M 4 0 L 2 0", chain: "arm", blendWidth: 2 } } })).toThrow(
+      /path "cuff".*chain "arm".*drawn apart at rest/,
+    )
+  })
+
   it("rejects cycles, disconnected chains, and paths without segments at preparation", () => {
     expect(() =>
       Rig2D.make({

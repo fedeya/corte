@@ -33,7 +33,8 @@ const decodeDefinition = Schema.decodeUnknownResult(
  * consecutive joints and owns rotation of the first two while reaching. One chain can start at
  * another's tip or farther down its branch. Each solved joint belongs to one chain. A path's
  * `d` is SVG path data in the same drawing space. `blendWidth` is the width in drawing pixels of
- * the transition between the two links, centered on the middle joint.
+ * the transition between the two links, centered on the middle joint. Use a rest pose where the
+ * links meet at the middle joint and extend into different parts of the drawing.
  *
  * @category models
  */
@@ -111,10 +112,6 @@ const namedLike = <Name extends string, Definition>(authored: Readonly<Record<Na
 }
 
 const heading = (from: Point, to: Point) => (Math.atan2(from.y - to.y, to.x - from.x) * 180) / Math.PI
-const direction = (angle: number): Point => ({
-  x: Math.cos((angle * Math.PI) / 180),
-  y: -Math.sin((angle * Math.PI) / 180),
-})
 const distance = (a: Point, b: Point) => Math.hypot(b.x - a.x, b.y - a.y)
 const position = (bone: Bone): Point => ({ x: bone.worldX, y: -bone.worldY })
 const finitePoint = (p: Point) => Number.isFinite(p.x) && Number.isFinite(p.y)
@@ -249,6 +246,7 @@ export const make = <
         {
           root,
           middle,
+          tip,
           solve: {
             bend: chain.bend,
             lengths: [first, second],
@@ -265,13 +263,16 @@ export const make = <
     const chain = chains.get(art.chain) ?? invalid("make", `path "${name}" names unknown chain "${art.chain}"`)
     const upper = getJoint(chain.root).rest
     const lower = getJoint(chain.middle).rest
-    const first = direction(chain.firstHeading)
-    const second = direction(chain.secondHeading)
+    const tip = getJoint(chain.tip).rest
+    const [first, second] = chain.solve.lengths
     // Center the weight transition on the bisector when the artwork is drawn already bent.
-    const x = first.x + second.x
-    const y = first.y + second.y
+    const x = (lower.x - upper.x) / first + (tip.x - lower.x) / second
+    const y = (lower.y - upper.y) / first + (tip.y - lower.y) / second
     const length = Math.hypot(x, y)
-    const axis = length <= 4 * Number.EPSILON ? first : { x: x / length, y: y / length }
+    if (length <= 4 * Number.EPSILON) {
+      return invalid("make", `path "${name}" needs the links of chain "${art.chain}" drawn apart at rest`)
+    }
+    const axis = { x: x / length, y: y / length }
     const attachments = Path.bind(
       name,
       art.d,
