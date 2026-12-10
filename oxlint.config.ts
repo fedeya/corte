@@ -119,13 +119,13 @@ export default defineConfig({
   overrides: [
     {
       // As Effect: tests, examples, benchmarks and scripts may log.
-      files: ["tests/**", "examples/**", "benchmarks/**", "scripts/**", "skills/**"],
+      files: ["tests/**", "packages/*/test/**", "examples/**", "benchmarks/**", "scripts/**", "skills/**"],
       rules: { "eslint/no-console": "off" },
     },
     {
       // The rule doesn't read types, so it takes a pixel source's Drawer.fill(canvas, params) for
       // Array#fill with a shared object; these files call only that fill.
-      files: ["packages/core/src/render/svg.ts", "tests/**"],
+      files: ["packages/core/src/render/svg.ts", "tests/**", "packages/*/test/**"],
       rules: { "unicorn/no-array-fill-with-reference-type": "off" },
     },
     {
