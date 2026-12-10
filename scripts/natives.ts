@@ -1,26 +1,17 @@
 import { BunRuntime, BunServices } from "@effect/platform-bun"
 import { Console, Effect, Equal, FileSystem, Path, Schema, Stdio } from "effect"
 import { ChildProcess, ChildProcessSpawner } from "effect/process"
-import { nativePlatform } from "../packages/core/src/internal/native.ts"
-import {
-  type Addon,
-  addons,
-  corte,
-  nativeDirectory,
-  nativeName,
-  natives,
-  type Platform,
-  platforms,
-} from "./packages.ts"
+import * as Native from "../packages/core/src/internal/native.ts"
+import { type Addon, addons, corte, nativeDirectory, natives, type Platform, platforms } from "./packages.ts"
 
 // corte's native addons, a package per platform, all from the table in packages.ts.
-//   bun scripts/natives.ts sync [--check]   writes each platform's packages, and what lists them
+//   bun scripts/natives.ts sync [--check]   writes each platform's package, and what lists them
 //                                           (corte, core, skia, the changesets' fixed group);
 //                                           --check only says what is out of step, and fails
 //   bun scripts/natives.ts build [skia|space] [--platform <key>]
 //                                           builds the addons, for this machine or for <key>, into
 //                                           their packages (bun run build:skia, build:space)
-//   bun scripts/natives.ts smoke [--platform <key>]
+//   bun scripts/natives.ts smoke [skia|space] [--platform <key>]
 //                                           opens each built addon and checks what it exports
 //   bun scripts/natives.ts matrix           the release workflow's build matrices, for $GITHUB_OUTPUT
 
@@ -43,45 +34,51 @@ const json = (value: unknown) => `${JSON.stringify(value, null, 2)}\n`
 
 // ─── sync ──────────────────────────────────────────────────────────────────────────────────────
 
-const manifestOf = (addon: Addon, platform: Platform, directory: string, corteManifest: typeof Corte.Type) => ({
-  name: nativeName(addon, platform),
+const manifestOf = ({ name, platform, directory }: (typeof natives)[number], corteManifest: typeof Corte.Type) => ({
+  name,
   version: corteManifest.version,
-  description: addon.description.replace("{platform}", platform.label),
-  // Sorted, as the formatter sorts them.
-  keywords: ["corte", addon.name, platform.os, platform.cpu].sort(),
+  description: `Native Skia rasterizer and GPU renderer for corte on ${platform.label}. Installed by corte when it fits.`,
+  keywords: ["corte", ...addons.map(({ name }) => name), platform.os, platform.cpu].sort(),
   homepage: corteManifest.homepage,
   bugs: corteManifest.bugs,
   // npm's trusted publishing checks that a release from CI comes from this repository.
   repository: { type: corteManifest.repository.type, url: corteManifest.repository.url, directory },
   license: "MIT",
-  files: [addon.file, "LICENSE", "README.md"],
+  files: [...addons.map(({ file }) => file), "LICENSE", "README.md"],
   os: [platform.os],
   cpu: [platform.cpu],
   ...(platform.libc === undefined ? {} : { libc: [platform.libc] }),
-  exports: { [`./${addon.file}`]: `./${addon.file}`, "./package.json": "./package.json" },
+  exports: {
+    ...Object.fromEntries(addons.map(({ file }) => [`./${file}`, `./${file}`])),
+    "./package.json": "./package.json",
+  },
   // Yarn's Plug'n'Play keeps packages zipped, and a native addon can only be opened from a file.
   preferUnplugged: true,
 })
 
-const readmeOf = (addon: Addon, platform: Platform) => {
-  const what =
-    addon.name === "skia"
-      ? `The native Skia addon behind \`corte\`'s Skia rasterizer on ${platform.label}`
-      : `The native renderer behind \`corte\`'s 3D (\`Space\`) and shaders (\`Pixels.shader\`) on ${platform.label}`
-  const needs = addon.needs[platform.os]
-  return `# ${nativeName(addon, platform)}
+const readmeOf = ({ name, platform }: (typeof natives)[number]) => {
+  const renderers = addons.map((addon) => {
+    const needs = addon.needs[platform.os]
+    return `- \`${addon.file}\` is ${addon.description}. It draws ${addon.draws[platform.os]}.${needs === undefined ? "" : ` It needs ${needs}.`}`
+  })
+  return `# ${name}
 
-${what}: it draws ${addon.draws[platform.os]}. You don't install it yourself: \`corte\` lists it as an optional dependency, and your package manager installs the one that fits the machine.
-${needs === undefined ? "" : `\nIt needs ${needs}.\n`}
+This package contains corte's native renderers for ${platform.label}. \`corte-video\` lists it as an optional dependency, and your package manager installs the one that fits the machine.
+
+${renderers.join("\n")}
+
 ## Third-party code
 
-${addon.notice}
+The addons link code under these licenses, each available from its crate on crates.io:
+
+${addons.map(({ notice }) => notice).join("\n")}
+- [napi-rs](https://napi.rs): MIT.
 
 corte itself is MIT licensed.
 `
 }
 
-const isNative = (name: string) => /^corte-(skia|space)-/.test(name)
+const isNative = (name: string) => /^corte-(native|skia|space)-/.test(name)
 
 const DependencyMap = Schema.Record(Schema.String, Schema.String)
 type DependencyMap = typeof DependencyMap.Type
@@ -135,27 +132,18 @@ const sync = Effect.fn("Natives.sync")(function* (check: boolean) {
 
   // Every file as it should be.
   const wanted = new Map<string, string>()
-  for (const { addon, platform, directory } of natives) {
-    wanted.set(`${directory}/package.json`, json(manifestOf(addon, platform, directory, corteManifest)))
-    wanted.set(`${directory}/README.md`, readmeOf(addon, platform))
-    wanted.set(`${directory}/LICENSE`, license)
+  for (const native of natives) {
+    wanted.set(`${native.directory}/package.json`, json(manifestOf(native, corteManifest)))
+    wanted.set(`${native.directory}/README.md`, readmeOf(native))
+    wanted.set(`${native.directory}/LICENSE`, license)
   }
-  const named = (name: Addon["name"]) => natives.filter(({ addon }) => addon.name === name).map(({ name }) => name)
-  const lists = [
-    { file: `${corte}/package.json`, names: natives.map(({ name }) => name) },
-    // core opens both: Space draws 3D, and Skia's addon converts frames for the encoder.
-    { file: "packages/core/package.json", names: natives.map(({ name }) => name) },
-    { file: "packages/skia/package.json", names: named("skia") },
-  ]
-  for (const { file, names } of lists) {
+  const names = natives.map(({ name }) => name)
+  for (const file of [`${corte}/package.json`, "packages/core/package.json", "packages/skia/package.json"]) {
     const manifest = yield* Schema.decodeEffect(Manifest)(yield* fs.readFileString(at(file)))
     wanted.set(file, json(listing(manifest, names)))
   }
   const changesets = yield* Schema.decodeEffect(Json)(yield* fs.readFileString(at(".changeset/config.json")))
-  wanted.set(
-    ".changeset/config.json",
-    json({ ...changesets, fixed: [[corteName, ...natives.map(({ name }) => name)]] }),
-  )
+  wanted.set(".changeset/config.json", json({ ...changesets, fixed: [[corteName, ...names]] }))
 
   // JSON is compared as data, whatever the order of its keys: the formatter decides its layout.
   const same = (file: string, current: string, next: string) =>
@@ -198,7 +186,7 @@ const sync = Effect.fn("Natives.sync")(function* (check: boolean) {
 
 const platformOf = (key: string | undefined) =>
   Effect.gen(function* () {
-    const wanted = key ?? (yield* nativePlatform)
+    const wanted = key ?? (yield* Native.nativePlatform)
     const platform = platforms.find((candidate) => candidate.key === wanted)
     if (platform === undefined) {
       return yield* new NativesError({
@@ -229,7 +217,7 @@ const build = Effect.fn("Natives.build")(function* (addon: Addon, platform: Plat
   const path = yield* Path.Path
   const base = root(path)
   const manifest = path.join(base, addon.manifest)
-  yield* Console.log(`Building ${nativeName(addon, platform)} (${platform.target})`)
+  yield* Console.log(`Building ${addon.file} for ${Native.nativePackageName(platform.key)} (${platform.target})`)
   // Rust's standard library for the target: there already when it's the machine's own.
   yield* run("rustup", ["target", "add", platform.target], base)
   yield* run(
@@ -247,7 +235,7 @@ const build = Effect.fn("Natives.build")(function* (addon: Addon, platform: Plat
     base,
   )
   const built = path.join(path.dirname(manifest), "target", platform.target, "release", libraryFile(addon, platform))
-  const shipped = path.join(base, nativeDirectory(addon, platform), addon.file)
+  const shipped = path.join(base, nativeDirectory(platform), addon.file)
   yield* fs.copyFile(built, shipped)
   // A macOS library names itself by the path it was linked at; the package's file is its name now,
   // and the copy needs signing again.
@@ -260,34 +248,23 @@ const build = Effect.fn("Natives.build")(function* (addon: Addon, platform: Plat
 
 // ─── smoke ─────────────────────────────────────────────────────────────────────────────────────
 
-/** What a native addon fills in as it loads. */
-interface NativeModule {
-  exports: unknown
-}
-
 const Exports = Schema.Record(Schema.String, Schema.Unknown)
 
 const smoke = Effect.fn("Natives.smoke")(function* (addon: Addon, platform: Platform) {
-  const path = yield* Path.Path
+  const target = `${Native.nativePackageName(platform.key)}/${addon.file}`
   // A cross build, such as darwin-x64 on Apple silicon, opens only on its own platform.
-  if (platform.key !== (yield* nativePlatform)) {
-    return yield* Console.log(`${nativeName(addon, platform)}: not this machine's platform, not opened`)
+  if (platform.key !== (yield* Native.nativePlatform)) {
+    return yield* Console.log(`${target}: not this machine's platform, not opened`)
   }
-  const file = path.join(root(path), nativeDirectory(addon, platform), addon.file)
-  const opened = yield* Effect.try({
-    try: (): NativeModule => {
-      const module: NativeModule = { exports: {} }
-      process.dlopen(module, file)
-      return module
-    },
-    catch: (cause) => new NativesError({ message: `${nativeName(addon, platform)} doesn't open: ${String(cause)}` }),
-  })
+  const opened = yield* Native.open(`corte-${addon.name}`).pipe(
+    Effect.mapError(({ cause }) => new NativesError({ message: `${target} doesn't open: ${String(cause)}` })),
+  )
   const names = Object.keys(yield* Schema.decodeUnknownEffect(Exports)(opened.exports))
   const missing = addon.exports.filter((name) => !names.includes(name))
   if (missing.length > 0) {
-    return yield* new NativesError({ message: `${nativeName(addon, platform)} doesn't export ${missing.join(", ")}` })
+    return yield* new NativesError({ message: `${target} doesn't export ${missing.join(", ")}` })
   }
-  yield* Console.log(`${nativeName(addon, platform)} opens and exports ${addon.exports.join(", ")}`)
+  yield* Console.log(`${target} opens and exports ${addon.exports.join(", ")}`)
 })
 
 // ─── matrix ────────────────────────────────────────────────────────────────────────────────────

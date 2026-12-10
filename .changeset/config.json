@@ -5,18 +5,12 @@
   "fixed": [
     [
       "corte-video",
-      "corte-skia-darwin-arm64",
-      "corte-space-darwin-arm64",
-      "corte-skia-darwin-x64",
-      "corte-space-darwin-x64",
-      "corte-skia-linux-x64-gnu",
-      "corte-space-linux-x64-gnu",
-      "corte-skia-linux-arm64-gnu",
-      "corte-space-linux-arm64-gnu",
-      "corte-skia-win32-x64-msvc",
-      "corte-space-win32-x64-msvc",
-      "corte-skia-win32-arm64-msvc",
-      "corte-space-win32-arm64-msvc"
+      "corte-native-darwin-arm64",
+      "corte-native-darwin-x64",
+      "corte-native-linux-x64-gnu",
+      "corte-native-linux-arm64-gnu",
+      "corte-native-win32-x64-msvc",
+      "corte-native-win32-arm64-msvc"
     ]
   ],
   "linked": [],

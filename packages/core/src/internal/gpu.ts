@@ -9,8 +9,8 @@ import type { Canvas } from "../pixels.ts"
 import * as Native from "./native.ts"
 
 // The GPU that 3D and shaders draw on, as a service: what Space and shaders use of it, typed. Its
-// layer is corte's native renderer, a module that draws with wgpu and ships in a package of its own
-// a platform, such as corte-space-linux-x64-gnu, which corte lists as an optional dependency. The
+// layer is corte's native renderer, a module that draws with wgpu and ships in the platform
+// package, such as corte-native-linux-x64-gnu, which corte lists as an optional dependency. The
 // layer decodes the module's exports here, at its boundary, and nowhere else.
 
 // Why the GPU failed: it isn't installed, isn't the one corte expects, or refused what it was asked.
@@ -30,7 +30,7 @@ export class GpuNotInstalledError extends Schema.TaggedError<GpuNotInstalledErro
   }
 
   override get message(): string {
-    return `3D and shaders draw on the GPU through corte-space-${this.platform}, which isn't installed: corte has no build of it for ${this.platform} yet, or it was installed without its optional dependencies`
+    return `3D and shaders need the GPU renderer from ${Native.nativePackageName(this.platform)}. Corte has no build for this platform, or it was installed without its optional dependencies.`
   }
 }
 
@@ -50,7 +50,7 @@ export class GpuLoadError extends Schema.TaggedError<GpuLoadError>("corte/Pixels
   }
 
   override get message(): string {
-    return `Could not load the GPU renderer from corte-space-${this.platform} (${this.path}). Reinstall corte.`
+    return `Could not load the GPU renderer from ${Native.nativePackageName(this.platform)} (${this.path}). Reinstall corte.`
   }
 }
 

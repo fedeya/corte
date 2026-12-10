@@ -89,18 +89,12 @@
         "@types/wawoff2": "1.0.2",
       },
       "optionalDependencies": {
-        "corte-skia-darwin-arm64": "workspace:*",
-        "corte-skia-darwin-x64": "workspace:*",
-        "corte-skia-linux-arm64-gnu": "workspace:*",
-        "corte-skia-linux-x64-gnu": "workspace:*",
-        "corte-skia-win32-arm64-msvc": "workspace:*",
-        "corte-skia-win32-x64-msvc": "workspace:*",
-        "corte-space-darwin-arm64": "workspace:*",
-        "corte-space-darwin-x64": "workspace:*",
-        "corte-space-linux-arm64-gnu": "workspace:*",
-        "corte-space-linux-x64-gnu": "workspace:*",
-        "corte-space-win32-arm64-msvc": "workspace:*",
-        "corte-space-win32-x64-msvc": "workspace:*",
+        "corte-native-darwin-arm64": "workspace:*",
+        "corte-native-darwin-x64": "workspace:*",
+        "corte-native-linux-arm64-gnu": "workspace:*",
+        "corte-native-linux-x64-gnu": "workspace:*",
+        "corte-native-win32-arm64-msvc": "workspace:*",
+        "corte-native-win32-x64-msvc": "workspace:*",
       },
       "peerDependencies": {
         "@huggingface/tokenizers": ">=0.2.0",
@@ -149,18 +143,12 @@
         "tsdown": "0.23.7",
       },
       "optionalDependencies": {
-        "corte-skia-darwin-arm64": "workspace:*",
-        "corte-skia-darwin-x64": "workspace:*",
-        "corte-skia-linux-arm64-gnu": "workspace:*",
-        "corte-skia-linux-x64-gnu": "workspace:*",
-        "corte-skia-win32-arm64-msvc": "workspace:*",
-        "corte-skia-win32-x64-msvc": "workspace:*",
-        "corte-space-darwin-arm64": "workspace:*",
-        "corte-space-darwin-x64": "workspace:*",
-        "corte-space-linux-arm64-gnu": "workspace:*",
-        "corte-space-linux-x64-gnu": "workspace:*",
-        "corte-space-win32-arm64-msvc": "workspace:*",
-        "corte-space-win32-x64-msvc": "workspace:*",
+        "corte-native-darwin-arm64": "workspace:*",
+        "corte-native-darwin-x64": "workspace:*",
+        "corte-native-linux-arm64-gnu": "workspace:*",
+        "corte-native-linux-x64-gnu": "workspace:*",
+        "corte-native-win32-arm64-msvc": "workspace:*",
+        "corte-native-win32-x64-msvc": "workspace:*",
       },
       "peerDependencies": {
         "@effect/platform-bun": "^4.2.0",
@@ -175,52 +163,28 @@
         "phonemizer",
       ],
     },
-    "packages/natives/skia-darwin-arm64": {
-      "name": "corte-skia-darwin-arm64",
+    "packages/natives/native-darwin-arm64": {
+      "name": "corte-native-darwin-arm64",
       "version": "0.1.2",
     },
-    "packages/natives/skia-darwin-x64": {
-      "name": "corte-skia-darwin-x64",
+    "packages/natives/native-darwin-x64": {
+      "name": "corte-native-darwin-x64",
       "version": "0.1.2",
     },
-    "packages/natives/skia-linux-arm64-gnu": {
-      "name": "corte-skia-linux-arm64-gnu",
+    "packages/natives/native-linux-arm64-gnu": {
+      "name": "corte-native-linux-arm64-gnu",
       "version": "0.1.2",
     },
-    "packages/natives/skia-linux-x64-gnu": {
-      "name": "corte-skia-linux-x64-gnu",
+    "packages/natives/native-linux-x64-gnu": {
+      "name": "corte-native-linux-x64-gnu",
       "version": "0.1.2",
     },
-    "packages/natives/skia-win32-arm64-msvc": {
-      "name": "corte-skia-win32-arm64-msvc",
+    "packages/natives/native-win32-arm64-msvc": {
+      "name": "corte-native-win32-arm64-msvc",
       "version": "0.1.2",
     },
-    "packages/natives/skia-win32-x64-msvc": {
-      "name": "corte-skia-win32-x64-msvc",
-      "version": "0.1.2",
-    },
-    "packages/natives/space-darwin-arm64": {
-      "name": "corte-space-darwin-arm64",
-      "version": "0.1.2",
-    },
-    "packages/natives/space-darwin-x64": {
-      "name": "corte-space-darwin-x64",
-      "version": "0.1.2",
-    },
-    "packages/natives/space-linux-arm64-gnu": {
-      "name": "corte-space-linux-arm64-gnu",
-      "version": "0.1.2",
-    },
-    "packages/natives/space-linux-x64-gnu": {
-      "name": "corte-space-linux-x64-gnu",
-      "version": "0.1.2",
-    },
-    "packages/natives/space-win32-arm64-msvc": {
-      "name": "corte-space-win32-arm64-msvc",
-      "version": "0.1.2",
-    },
-    "packages/natives/space-win32-x64-msvc": {
-      "name": "corte-space-win32-x64-msvc",
+    "packages/natives/native-win32-x64-msvc": {
+      "name": "corte-native-win32-x64-msvc",
       "version": "0.1.2",
     },
     "packages/skia": {
@@ -231,12 +195,12 @@
         "effect": "4.2.0",
       },
       "optionalDependencies": {
-        "corte-skia-darwin-arm64": "workspace:*",
-        "corte-skia-darwin-x64": "workspace:*",
-        "corte-skia-linux-arm64-gnu": "workspace:*",
-        "corte-skia-linux-x64-gnu": "workspace:*",
-        "corte-skia-win32-arm64-msvc": "workspace:*",
-        "corte-skia-win32-x64-msvc": "workspace:*",
+        "corte-native-darwin-arm64": "workspace:*",
+        "corte-native-darwin-x64": "workspace:*",
+        "corte-native-linux-arm64-gnu": "workspace:*",
+        "corte-native-linux-x64-gnu": "workspace:*",
+        "corte-native-win32-arm64-msvc": "workspace:*",
+        "corte-native-win32-x64-msvc": "workspace:*",
       },
     },
   },
@@ -635,31 +599,43 @@
 
     "comma-separated-tokens": ["comma-separated-tokens@2.0.3", "", {}, "sha512-Fu4hJdvzeylCfQPp9SGWidpzrMs7tTrlu6Vb8XGaRGck8QSNZJJp538Wrb60Lax4fPwR64ViY468OIUTbRlGZg=="],
 
+    "corte-native-darwin-arm64": ["corte-native-darwin-arm64@workspace:packages/natives/native-darwin-arm64"],
+
+    "corte-native-darwin-x64": ["corte-native-darwin-x64@workspace:packages/natives/native-darwin-x64"],
+
+    "corte-native-linux-arm64-gnu": ["corte-native-linux-arm64-gnu@workspace:packages/natives/native-linux-arm64-gnu"],
+
+    "corte-native-linux-x64-gnu": ["corte-native-linux-x64-gnu@workspace:packages/natives/native-linux-x64-gnu"],
+
+    "corte-native-win32-arm64-msvc": ["corte-native-win32-arm64-msvc@workspace:packages/natives/native-win32-arm64-msvc"],
+
+    "corte-native-win32-x64-msvc": ["corte-native-win32-x64-msvc@workspace:packages/natives/native-win32-x64-msvc"],
+
     "corte-og": ["corte-video@0.1.2", "", { "dependencies": { "@effect/ui-opentui": "4.2.0", "@gltf-transform/core": "4.5.1", "@gltf-transform/extensions": "4.5.1", "@jsquash/jpeg": "1.6.0", "@jsquash/png": "3.1.1", "@jsquash/webp": "1.5.0", "@opentui/core": "0.9.13", "culori": "4.0.2", "draco3dgltf": "1.5.9", "earcut": "3.2.4", "fft.js": "4.0.4", "gl-matrix": "3.4.4", "image-size": "2.3.0", "meshoptimizer": "1.3.0", "n2words": "6.4.0", "skills": "1.10.1", "svg-path-bbox": "2.1.0", "svgpath": "2.7.0", "wawoff2": "2.0.1" }, "optionalDependencies": { "corte-skia-darwin-arm64": "0.1.2", "corte-skia-darwin-x64": "0.1.2", "corte-skia-linux-arm64-gnu": "0.1.2", "corte-skia-linux-x64-gnu": "0.1.2", "corte-skia-win32-arm64-msvc": "0.1.2", "corte-skia-win32-x64-msvc": "0.1.2", "corte-space-darwin-arm64": "0.1.2", "corte-space-darwin-x64": "0.1.2", "corte-space-linux-arm64-gnu": "0.1.2", "corte-space-linux-x64-gnu": "0.1.2", "corte-space-win32-arm64-msvc": "0.1.2", "corte-space-win32-x64-msvc": "0.1.2" }, "peerDependencies": { "@effect/platform-bun": "^4.2.0", "@huggingface/tokenizers": ">=0.2.0", "effect": "^4.2.0", "onnxruntime-node": ">=1.30.0", "phonemizer": ">=1.2.1" }, "optionalPeers": ["@huggingface/tokenizers", "onnxruntime-node", "phonemizer"], "bin": { "corte": "cli.js" } }, "sha512-rbPk+65CQcLGpc8RMSW9dr/D4dqmSrJDp624McHE7QaELENT4FXqFb+4EO48oOzJYUi29NEW5VPDkPXpcmWC3g=="],
 
-    "corte-skia-darwin-arm64": ["corte-skia-darwin-arm64@workspace:packages/natives/skia-darwin-arm64"],
+    "corte-skia-darwin-arm64": ["corte-skia-darwin-arm64@0.1.2", "", { "os": "darwin", "cpu": "arm64" }, "sha512-O5lqLWKaEYg7kCzcdC3EIeFiZApUHn/VGwEzSq4RYtOtHnPFZVzILPhTdy6jZ+XzjwX5A8YxVzsqOsKoq9LEaA=="],
 
-    "corte-skia-darwin-x64": ["corte-skia-darwin-x64@workspace:packages/natives/skia-darwin-x64"],
+    "corte-skia-darwin-x64": ["corte-skia-darwin-x64@0.1.2", "", { "os": "darwin", "cpu": "x64" }, "sha512-iX0DPtZQU4AhZdfjaUXK4XM2DDyWAEN4jbFWub3m7PZrQ8c5+JSFh/LkFNG0D0gdd1XgGn6R/Et6tVpLfB1bwg=="],
 
-    "corte-skia-linux-arm64-gnu": ["corte-skia-linux-arm64-gnu@workspace:packages/natives/skia-linux-arm64-gnu"],
+    "corte-skia-linux-arm64-gnu": ["corte-skia-linux-arm64-gnu@0.1.2", "", { "os": "linux", "cpu": "arm64" }, "sha512-19Ez/McsFEHmHT56hAUwEZkFgPASPgmi9PvxXtDh16SLP6xTty/VDoMF9jLJ/GHvbeBDTXo9VpcCm4maWzkJTQ=="],
 
-    "corte-skia-linux-x64-gnu": ["corte-skia-linux-x64-gnu@workspace:packages/natives/skia-linux-x64-gnu"],
+    "corte-skia-linux-x64-gnu": ["corte-skia-linux-x64-gnu@0.1.2", "", { "os": "linux", "cpu": "x64" }, "sha512-Owp10lUbkKZttmWa7VOwM8IBGpcF+nXZOKKtADRfZxB7/IVG4ZQUfVmcjA81fNXcssda7GD8qGZmeAUgUwgzeA=="],
 
-    "corte-skia-win32-arm64-msvc": ["corte-skia-win32-arm64-msvc@workspace:packages/natives/skia-win32-arm64-msvc"],
+    "corte-skia-win32-arm64-msvc": ["corte-skia-win32-arm64-msvc@0.1.2", "", { "os": "win32", "cpu": "arm64" }, "sha512-R1SW/f0EguAmUUQLN+1GwBqQFmeirskBs9ANi35oZF1NIA5zXLCNsxY8cA5m80Yx8D1hjdS98urRlqv+P++GPA=="],
 
-    "corte-skia-win32-x64-msvc": ["corte-skia-win32-x64-msvc@workspace:packages/natives/skia-win32-x64-msvc"],
+    "corte-skia-win32-x64-msvc": ["corte-skia-win32-x64-msvc@0.1.2", "", { "os": "win32", "cpu": "x64" }, "sha512-TD8KaS0aUtZmsYyVG7HMzs5luX1xm2X3NmDdJ8QEui3w8xh9o98iwvZUfrFzmt2h4rJ/CQHgJQNIm/mFbzxk4Q=="],
 
-    "corte-space-darwin-arm64": ["corte-space-darwin-arm64@workspace:packages/natives/space-darwin-arm64"],
+    "corte-space-darwin-arm64": ["corte-space-darwin-arm64@0.1.2", "", { "os": "darwin", "cpu": "arm64" }, "sha512-S8bvPkl5vqAu6Ux1Z4DepkxxahH1T4iNUYLldGn6f6+uj4l1Ed/tZyxcwT43d1jLd7s821aSdb+Ih//YBLaDNg=="],
 
-    "corte-space-darwin-x64": ["corte-space-darwin-x64@workspace:packages/natives/space-darwin-x64"],
+    "corte-space-darwin-x64": ["corte-space-darwin-x64@0.1.2", "", { "os": "darwin", "cpu": "x64" }, "sha512-QYKAOQkaaDTXas2F6QVw7cArowYBUIgDhGZsxyENthXiFmGCV5OkBKi1GntWU9mindu0HMcdu1/c6Lb5OVhlqg=="],
 
-    "corte-space-linux-arm64-gnu": ["corte-space-linux-arm64-gnu@workspace:packages/natives/space-linux-arm64-gnu"],
+    "corte-space-linux-arm64-gnu": ["corte-space-linux-arm64-gnu@0.1.2", "", { "os": "linux", "cpu": "arm64" }, "sha512-mAAmblwAFIeLEmK+sTjweEdIxptaDEAz4XzZJ6bH1lKKLaaqD7CE+8afsj8QqjnRd6+l89YnYVxLGkN7YkDWIw=="],
 
-    "corte-space-linux-x64-gnu": ["corte-space-linux-x64-gnu@workspace:packages/natives/space-linux-x64-gnu"],
+    "corte-space-linux-x64-gnu": ["corte-space-linux-x64-gnu@0.1.2", "", { "os": "linux", "cpu": "x64" }, "sha512-wqJRTntEZlpxMAVudD/c9ZqeNP30SwI1JV5z5B0TuzNH5CpAezkcL6M57sLGOIAoMl93ZBZeT4ynQerRRVhOog=="],
 
-    "corte-space-win32-arm64-msvc": ["corte-space-win32-arm64-msvc@workspace:packages/natives/space-win32-arm64-msvc"],
+    "corte-space-win32-arm64-msvc": ["corte-space-win32-arm64-msvc@0.1.2", "", { "os": "win32", "cpu": "arm64" }, "sha512-O0VFk9UzQQP4Oyql8411BeMZzwDjBxQdT6q3Zr7FmQoPpPaQwPZBfxF8asujjtRum0udFIZjgsLxoqVDtUky5A=="],
 
-    "corte-space-win32-x64-msvc": ["corte-space-win32-x64-msvc@workspace:packages/natives/space-win32-x64-msvc"],
+    "corte-space-win32-x64-msvc": ["corte-space-win32-x64-msvc@0.1.2", "", { "os": "win32", "cpu": "x64" }, "sha512-nRtHORDX2/maN115u0UyBwFucv9unkV4XrF/vDxPVuIqmB8jFvJySOL5BiaXHT60y+8He/zpkp5VqJ35tBd/PQ=="],
 
     "corte-video": ["corte-video@workspace:packages/corte"],
 
@@ -1080,30 +1056,6 @@
     "@quansync/fs/quansync": ["quansync@1.0.0", "", {}, "sha512-5xZacEEufv3HSTPQuchrvV6soaiACMFnq1H8wkVioctoH3TRha9Sz66lOxRwPK/qZj7HPiSveih9yAyh98gvqA=="],
 
     "@rollup/pluginutils/estree-walker": ["estree-walker@2.0.2", "", {}, "sha512-Rfkk/Mp/DL7JVje3u18FxFujQlTNR2q6QfMSMB7AvCBx91NGj/ba3kCfza0f6dVDbw7YlRf/nDrn7pQrCCyQ/w=="],
-
-    "corte-og/corte-skia-darwin-arm64": ["corte-skia-darwin-arm64@0.1.2", "", { "os": "darwin", "cpu": "arm64" }, "sha512-O5lqLWKaEYg7kCzcdC3EIeFiZApUHn/VGwEzSq4RYtOtHnPFZVzILPhTdy6jZ+XzjwX5A8YxVzsqOsKoq9LEaA=="],
-
-    "corte-og/corte-skia-darwin-x64": ["corte-skia-darwin-x64@0.1.2", "", { "os": "darwin", "cpu": "x64" }, "sha512-iX0DPtZQU4AhZdfjaUXK4XM2DDyWAEN4jbFWub3m7PZrQ8c5+JSFh/LkFNG0D0gdd1XgGn6R/Et6tVpLfB1bwg=="],
-
-    "corte-og/corte-skia-linux-arm64-gnu": ["corte-skia-linux-arm64-gnu@0.1.2", "", { "os": "linux", "cpu": "arm64" }, "sha512-19Ez/McsFEHmHT56hAUwEZkFgPASPgmi9PvxXtDh16SLP6xTty/VDoMF9jLJ/GHvbeBDTXo9VpcCm4maWzkJTQ=="],
-
-    "corte-og/corte-skia-linux-x64-gnu": ["corte-skia-linux-x64-gnu@0.1.2", "", { "os": "linux", "cpu": "x64" }, "sha512-Owp10lUbkKZttmWa7VOwM8IBGpcF+nXZOKKtADRfZxB7/IVG4ZQUfVmcjA81fNXcssda7GD8qGZmeAUgUwgzeA=="],
-
-    "corte-og/corte-skia-win32-arm64-msvc": ["corte-skia-win32-arm64-msvc@0.1.2", "", { "os": "win32", "cpu": "arm64" }, "sha512-R1SW/f0EguAmUUQLN+1GwBqQFmeirskBs9ANi35oZF1NIA5zXLCNsxY8cA5m80Yx8D1hjdS98urRlqv+P++GPA=="],
-
-    "corte-og/corte-skia-win32-x64-msvc": ["corte-skia-win32-x64-msvc@0.1.2", "", { "os": "win32", "cpu": "x64" }, "sha512-TD8KaS0aUtZmsYyVG7HMzs5luX1xm2X3NmDdJ8QEui3w8xh9o98iwvZUfrFzmt2h4rJ/CQHgJQNIm/mFbzxk4Q=="],
-
-    "corte-og/corte-space-darwin-arm64": ["corte-space-darwin-arm64@0.1.2", "", { "os": "darwin", "cpu": "arm64" }, "sha512-S8bvPkl5vqAu6Ux1Z4DepkxxahH1T4iNUYLldGn6f6+uj4l1Ed/tZyxcwT43d1jLd7s821aSdb+Ih//YBLaDNg=="],
-
-    "corte-og/corte-space-darwin-x64": ["corte-space-darwin-x64@0.1.2", "", { "os": "darwin", "cpu": "x64" }, "sha512-QYKAOQkaaDTXas2F6QVw7cArowYBUIgDhGZsxyENthXiFmGCV5OkBKi1GntWU9mindu0HMcdu1/c6Lb5OVhlqg=="],
-
-    "corte-og/corte-space-linux-arm64-gnu": ["corte-space-linux-arm64-gnu@0.1.2", "", { "os": "linux", "cpu": "arm64" }, "sha512-mAAmblwAFIeLEmK+sTjweEdIxptaDEAz4XzZJ6bH1lKKLaaqD7CE+8afsj8QqjnRd6+l89YnYVxLGkN7YkDWIw=="],
-
-    "corte-og/corte-space-linux-x64-gnu": ["corte-space-linux-x64-gnu@0.1.2", "", { "os": "linux", "cpu": "x64" }, "sha512-wqJRTntEZlpxMAVudD/c9ZqeNP30SwI1JV5z5B0TuzNH5CpAezkcL6M57sLGOIAoMl93ZBZeT4ynQerRRVhOog=="],
-
-    "corte-og/corte-space-win32-arm64-msvc": ["corte-space-win32-arm64-msvc@0.1.2", "", { "os": "win32", "cpu": "arm64" }, "sha512-O0VFk9UzQQP4Oyql8411BeMZzwDjBxQdT6q3Zr7FmQoPpPaQwPZBfxF8asujjtRum0udFIZjgsLxoqVDtUky5A=="],
-
-    "corte-og/corte-space-win32-x64-msvc": ["corte-space-win32-x64-msvc@0.1.2", "", { "os": "win32", "cpu": "x64" }, "sha512-nRtHORDX2/maN115u0UyBwFucv9unkV4XrF/vDxPVuIqmB8jFvJySOL5BiaXHT60y+8He/zpkp5VqJ35tBd/PQ=="],
 
     "micromatch/picomatch": ["picomatch@2.3.2", "", {}, "sha512-V7+vQEJ06Z+c5tSye8S+nHUfI51xoXIXjHQ99cQtKUkQqqO1kO/KCJUfZXuB47h/YBlDhah2H3hdUGXn8ie0oA=="],
 

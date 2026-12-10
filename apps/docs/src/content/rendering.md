@@ -112,7 +112,7 @@ Use MOV or WebM for overlays and lower thirds you'll place in an editor. MP4, MO
 
 ## Skia
 
-Every frame is drawn by Skia through its native addon, which comes in a package for each platform (macOS, Linux with glibc and Windows, on x64 and ARM64). It decodes images and video frames once instead of every frame, and draws several frames at once on worker threads.
+Every frame is drawn by Skia through its native addon. Each platform package ships Skia alongside the addon for 3D and shaders (macOS, Linux with glibc and Windows, on x64 and ARM64). Skia decodes images and video frames once instead of every frame, and draws several frames at once on worker threads.
 
 Pass `--raster-device cpu` to draw on CPU or `--raster-device gpu` to require a GPU backend. Set `CORTE_RASTER_DEVICE` for a default across commands such as `render` and `frame`. An explicit flag takes priority. When neither is set, `auto` uses a hardware GPU through Metal on macOS or Vulkan on Linux and Windows. It uses the CPU if the probe fails, finds only software Vulkan, or the requested dimensions exceed Skia's GPU surface limit. Each render uses one device.
 

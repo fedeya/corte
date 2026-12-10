@@ -1,12 +1,11 @@
 import { existsSync, readFileSync } from "node:fs"
-import { fileURLToPath } from "node:url"
 import { BunServices } from "@effect/platform-bun"
 import { ConfigProvider, Effect, FileSystem, Layer } from "effect"
 import { HttpClient, HttpClientError, HttpClientResponse } from "effect/http"
 import { Assets, Pixels, type Scene, Skia, Speech } from "corte-video"
 import { Rasterizer } from "corte-video/Rasterizer"
 import { inter } from "../examples/hello-video/settings.ts"
-import { nativePlatform } from "../packages/core/src/internal/native.ts"
+import * as Native from "../packages/core/src/internal/native.ts"
 
 export const mono = { path: new URL("./fixtures/JetBrainsMono-Medium.ttf", import.meta.url), family: "JetBrains Mono" }
 
@@ -130,8 +129,10 @@ export const skiaOver = Effect.fnUntraced(function* (loaded: Assets.Loaded) {
  * Whether Space's GPU renderer is built here (`bun run build:space`), in its package for this
  * machine's platform. Where it isn't, such as CI without a GPU, tests that draw 3D are skipped.
  */
-export const spaceBuild = existsSync(
-  fileURLToPath(
-    new URL(`../packages/natives/space-${Effect.runSync(nativePlatform)}/corte_space.node`, import.meta.url),
+export const spaceBuild = Effect.runSync(
+  Native.resolve("corte-space").pipe(
+    Effect.map(({ path }) => existsSync(path)),
+    Effect.orElseSucceed(() => false),
+    Effect.provide(BunServices.layer),
   ),
 )

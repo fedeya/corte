@@ -12,11 +12,11 @@
     "effect": "4.2.0"
   },
   "optionalDependencies": {
-    "corte-skia-darwin-arm64": "workspace:*",
-    "corte-skia-darwin-x64": "workspace:*",
-    "corte-skia-linux-arm64-gnu": "workspace:*",
-    "corte-skia-linux-x64-gnu": "workspace:*",
-    "corte-skia-win32-arm64-msvc": "workspace:*",
-    "corte-skia-win32-x64-msvc": "workspace:*"
+    "corte-native-darwin-arm64": "workspace:*",
+    "corte-native-darwin-x64": "workspace:*",
+    "corte-native-linux-arm64-gnu": "workspace:*",
+    "corte-native-linux-x64-gnu": "workspace:*",
+    "corte-native-win32-arm64-msvc": "workspace:*",
+    "corte-native-win32-x64-msvc": "workspace:*"
   }
 }

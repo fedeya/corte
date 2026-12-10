@@ -265,8 +265,8 @@ const rectAround = (
 
 /**
  * How far fitted text may paint past the box its lines are measured to cover: glyphs past the
- * metrics, badges past the line, the strokes of the text, its box and its badges, and characters its
- * font's table doesn't list.
+ * metrics, badges past the line, the strokes of the text, its box and its badges, and extra advance
+ * from shaping characters outside the usual sample.
  */
 const textReach = (node: Drawn.Text, fonts: Metrics.Fonts): Spread => {
   const { fontSize, stroke, box } = node
@@ -281,18 +281,26 @@ const textReach = (node: Drawn.Text, fonts: Metrics.Fonts): Spread => {
     ),
   )
   const ink = largest / 2 + badgeReach + Math.max(strokeReach(stroke), strokeReach(box?.stroke))
-  // A character the font's table doesn't list is measured at the table's average, which a wide one
-  // (Œ, an ideograph) runs past: to tell whether it shows, each counts as 2 em wide instead.
+  // The renderer shapes the run, which can give characters more room than their individual
+  // advances. Keep the 2 em allowance outside the usual sample and for missing widths.
   const whole: ReadonlyArray<Drawn.Run> = node.runs ?? [{ text: node.text }]
-  const unlisted = whole.reduce((reach, run) => {
+  const shaping = whole.reduce((reach, run) => {
     const metrics = Metrics.metricsOf(fonts, run.family ?? node.family)
     if (metrics === undefined) return reach
     const size = run.fontSize ?? fontSize
-    let unknown = 0
-    for (const character of run.text) if (character !== "\n" && metrics.advances[character] === undefined) unknown++
-    return reach + unknown * Math.max(0, 2 - metrics.fallback) * size
+    let extra = 0
+    for (const character of run.text) {
+      if (character === "\n") continue
+      const advance = metrics.advances[character]
+      if (advance === undefined || !Metrics.defaultSample.has(character)) {
+        // A wider advance can move the following glyph without reducing ink on the left.
+        const width = Math.min(advance ?? metrics.fallback, metrics.fallback)
+        extra += Math.max(0, 2 - width)
+      }
+    }
+    return reach + extra * size
   }, 0)
-  return { x: ink + unlisted, y: ink }
+  return { x: ink + shaping, y: ink }
 }
 
 const drawText = Effect.fnUntraced(function* (given: Drawn.Text, context: Context) {
