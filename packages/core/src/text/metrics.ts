@@ -40,6 +40,25 @@ const emptyLine: Measurement = { width: 0, runs: [], extents: [], missing: "" }
 type Measure = (runs: ReadonlyArray<TextRun>, spacing: number, inspect: boolean) => Measurement
 const MeasureText: unique symbol = Symbol.for("corte/Fonts/measure")
 
+/** A cluster of a shaped line: the stretch of its runs' text joined, in UTF-8 bytes, and its outline. */
+const ShapedCluster = Schema.Struct({
+  start: Schema.Int,
+  end: Schema.Int,
+  run: Schema.Int,
+  x: Schema.Finite,
+  advance: Schema.Finite,
+  outline: Schema.String,
+})
+const Shaped = Schema.Struct({ width: Schema.Finite, clusters: Schema.Array(ShapedCluster) })
+export type Shaped = typeof Shaped.Type
+type Shape = (
+  runs: ReadonlyArray<TextRun>,
+  spacing: number,
+  origin: { readonly x: number; readonly y: number },
+) => Shaped
+const ShapeText: unique symbol = Symbol.for("corte/Fonts/shape")
+const emptyShape: Shaped = { width: 0, clusters: [] }
+
 // A view needs the live faces a composition loaded. Keeping measurement on the same value
 // makes a copy of the metadata insufficient to act as those faces.
 export class FontSet {
@@ -47,14 +66,16 @@ export class FontSet {
   readonly defaultFamily?: string
   readonly unavailable?: string
   readonly #measure: Measure
+  readonly #shape: Shape
 
   constructor(
     families: Readonly<Record<string, Metrics>>,
     measure: Measure,
-    options: { readonly defaultFamily?: string; readonly unavailable?: string },
+    options: { readonly defaultFamily?: string; readonly unavailable?: string; readonly shape?: Shape },
   ) {
     this.families = families
     this.#measure = measure
+    this.#shape = options.shape ?? (() => emptyShape)
     if (options.defaultFamily !== undefined) this.defaultFamily = options.defaultFamily
     if (options.unavailable !== undefined) this.unavailable = options.unavailable
   }
@@ -62,7 +83,26 @@ export class FontSet {
   [MeasureText](runs: ReadonlyArray<TextRun>, spacing: number, inspect: boolean): Measurement {
     return this.#measure(runs, spacing, inspect)
   }
+
+  [ShapeText](
+    runs: ReadonlyArray<TextRun>,
+    spacing: number,
+    origin: { readonly x: number; readonly y: number },
+  ): Shaped {
+    return this.#shape(runs, spacing, origin)
+  }
 }
+
+/**
+ * A line of styled runs shaped as it's drawn, cluster by cluster, each cluster's outline with the
+ * line's start on its baseline at `origin`.
+ */
+export const shapeLine = (
+  fonts: Fonts,
+  runs: ReadonlyArray<TextRun>,
+  spacing: number,
+  origin: { readonly x: number; readonly y: number },
+): Shaped => fonts[ShapeText](runs, spacing, origin)
 
 /** The composition's loaded faces and the shaper that measures them. */
 export const Fonts = Schema.declare(isLoadedFonts, { expected: "loaded fonts from Assets.fonts or Assets.load" })
@@ -80,13 +120,19 @@ interface NativeRun extends Omit<TextRun, "key"> {
 }
 interface Shaper {
   readonly measure: (runs: ReadonlyArray<NativeRun>, spacing: number, inspect: boolean) => Measurement
+  readonly shape: (runs: ReadonlyArray<NativeRun>, spacing: number, x: number, y: number) => Shaped
 }
 const decodeHandle = Schema.decodeUnknownSync(
   Schema.declare(
-    (value): value is Shaper => Predicate.hasProperty(value, "measure") && Predicate.isFunction(value.measure),
+    (value): value is Shaper =>
+      Predicate.hasProperty(value, "measure") &&
+      Predicate.isFunction(value.measure) &&
+      Predicate.hasProperty(value, "shape") &&
+      Predicate.isFunction(value.shape),
   ),
 )
 const decodeMeasurement = Schema.decodeUnknownSync(Measurement)
+const decodeShaped = Schema.decodeUnknownSync(Shaped)
 
 export const prepare = Effect.fnUntraced(function* (
   files: ReadonlyArray<{ readonly name: string; readonly bytes: Uint8Array; readonly metrics: Metrics }>,
@@ -118,8 +164,18 @@ export const prepare = Effect.fnUntraced(function* (
     cache.set(key, value)
     return value
   }
+  const shape: Shape = (runs, spacing, origin) => {
+    const input: Array<NativeRun> = []
+    for (const { key, size, text } of runs) {
+      const font = indices.get(key ?? first.name)
+      if (font === undefined) return emptyShape
+      input.push({ font, size, text })
+    }
+    return input.length === 0 ? emptyShape : decodeShaped(handle.shape(input, spacing, origin.x, origin.y))
+  }
   return new FontSet(Object.fromEntries(files.map(({ name, metrics }) => [name, metrics])), line, {
     defaultFamily: first.name,
+    shape,
   })
 })
 

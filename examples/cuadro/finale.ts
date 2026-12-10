@@ -1,4 +1,5 @@
-import { Easing, Animation, Scene, Space, Video } from "corte-video"
+import { Result } from "effect"
+import { Easing, Animation, Scene, Space, Text, Video } from "corte-video"
 import { clamp01, Film, full, lerp, type Part, Stamp, type Token, Typed } from "./look.ts"
 import { Stage, type StageThing } from "./sources.ts"
 import { bar, type Era, eras, height, startOf, total, width } from "./timeline.ts"
@@ -366,7 +367,12 @@ const Iris = (h: Video.H, center: { x: number; y: number }, radius: number) =>
 
 export const Corte: Part = (h, { frame }, ctx) => {
   // Where each letter stands, from the font the model was cut from: the word is centered.
-  const advance = letters.map((letter) => Video.textWidth(ctx.fonts, letter, 1, Black))
+  const advance = letters.map((letter) =>
+    Result.match(Text.layout(letter, { fonts: ctx.fonts, fontSize: 1, font: Black }), {
+      onSuccess: ({ width }) => width,
+      onFailure: () => 0,
+    }),
+  )
   const word = advance.reduce((sum, value) => sum + value, 0)
   const centers = advance.map(
     (value, index) =>

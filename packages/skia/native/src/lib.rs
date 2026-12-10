@@ -25,7 +25,7 @@ use skia_safe::{AlphaType, ColorType, ImageInfo, Surface, surfaces};
 use usvg::{ImageHrefResolver, ImageKind, Options, Tree, fontdb};
 
 pub use gpu::{Context as GpuContext, Gpu};
-pub use lettering::{TextMeasurement, TextRun};
+pub use lettering::{ShapedCluster, ShapedText, TextMeasurement, TextRun};
 pub use skia_safe::Color;
 
 /// A picture Skia draws, shared by the threads drawing frames.
@@ -111,6 +111,15 @@ impl Assets {
         inspect: bool,
     ) -> Result<TextMeasurement> {
         lettering::measure(&self.fonts, runs, spacing, inspect)
+    }
+
+    pub fn shape_text(
+        &self,
+        runs: &[TextRun<'_>],
+        spacing: f32,
+        origin: (f32, f32),
+    ) -> Result<ShapedText> {
+        lettering::clusters(&self.fonts, runs, spacing, origin)
     }
 }
 

@@ -710,6 +710,61 @@ impl SkiaText {
             missing: measured.missing.into_iter().collect(),
         })
     }
+
+    /// A line shaped as it's drawn, cluster by cluster, its outlines with the line's start on its
+    /// baseline at (`x`, `y`). A cluster's text is given in bytes of the runs' text joined.
+    #[napi]
+    pub fn shape(
+        &self,
+        runs: Vec<TextRun>,
+        spacing: f64,
+        x: f64,
+        y: f64,
+    ) -> Result<ShapedText> {
+        let runs: Vec<_> = runs
+            .iter()
+            .map(|run| video_skia::TextRun {
+                font: run.font as usize,
+                size: run.size as f32,
+                text: &run.text,
+            })
+            .collect();
+        let shaped = self
+            .assets
+            .shape_text(&runs, spacing as f32, (x as f32, y as f32))
+            .map_err(failure)?;
+        Ok(ShapedText {
+            width: f64::from(shaped.width),
+            clusters: shaped
+                .clusters
+                .into_iter()
+                .map(|cluster| ShapedCluster {
+                    start: cluster.start as u32,
+                    end: cluster.end as u32,
+                    run: cluster.style as u32,
+                    x: f64::from(cluster.x),
+                    advance: f64::from(cluster.advance),
+                    outline: cluster.outline,
+                })
+                .collect(),
+        })
+    }
+}
+
+#[napi(object, object_from_js = false)]
+pub struct ShapedCluster {
+    pub start: u32,
+    pub end: u32,
+    pub run: u32,
+    pub x: f64,
+    pub advance: f64,
+    pub outline: String,
+}
+
+#[napi(object, object_from_js = false)]
+pub struct ShapedText {
+    pub width: f64,
+    pub clusters: Vec<ShapedCluster>,
 }
 
 #[napi]

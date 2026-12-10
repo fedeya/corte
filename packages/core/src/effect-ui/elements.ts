@@ -6,6 +6,7 @@ import { type Clip, timeAt } from "../internal/footage-clip.ts"
 import * as VectorPath from "../path.ts"
 import type * as Assets from "../render/assets.ts"
 import * as Scene from "../scene.ts"
+import type * as Text from "../text.ts"
 import type { Now, Provided } from "./shared.ts"
 import type { ViewReads } from "./vocabulary.ts"
 
@@ -586,6 +587,68 @@ class Label<Msg, R = never> extends View.ContainerBuilder<Msg, R> {
    */
   style(style: EffectsInput & WithFont<Input<typeof Scene.TextStyle>>): this {
     return merge(this, "font" in style ? withFamily(style) : style)
+  }
+
+  /**
+   * Sets text laid out with `Text.layout`: its text, its faces and sizes, its line style and the
+   * width it wraps at, so the label draws each letter where the layout says and what a view draws
+   * from the layout stays on its letters. Its children, if it's given any, split the layout's text
+   * into spans that paint and move. After it, its style takes only how it's painted and moves, and
+   * its geometry only where it goes.
+   */
+  layout(layout: Text.Layout): LaidLabel<Msg, R> {
+    const { text, runs, style, wrap } = layout
+    const laid = merge(this, {
+      ...textLayoutUnset,
+      ...style,
+      width: wrap,
+      laid: { text, ...(runs === undefined ? {} : { runs }) },
+    })
+    // The same builder, its methods narrowed to what doesn't move a letter: builders copy
+    // themselves by their prototype, as Effect UI's `withFields` does.
+    // oxlint-disable-next-line typescript/no-unsafe-return
+    return Object.assign(Object.create(LaidLabel.prototype), laid)
+  }
+}
+
+/** Every field of a label's style that moves a letter, unset: a layout says each one it sets. */
+const textLayoutUnset = {
+  fontSize: undefined,
+  family: undefined,
+  letterSpacing: undefined,
+  lineHeight: undefined,
+  textAlign: undefined,
+  maxLines: undefined,
+  minFontSize: undefined,
+}
+
+/**
+ * A label drawn from a `Text.layout`: it takes how it's painted and how it moves, and where it
+ * goes, but not what would move its letters off the layout.
+ */
+class LaidLabel<Msg, R = never> extends Label<Msg, R> {
+  declare readonly "~With"?: LaidLabel<Msg, R | this["~Add"]>
+
+  /** Where it goes in its group. Its width is its layout's. */
+  override geometry(
+    geometry: GeometryInput & {
+      readonly width?: undefined
+      readonly minWidth?: undefined
+      readonly maxWidth?: undefined
+      readonly path?: undefined
+    },
+  ): this {
+    return place(this, geometry)
+  }
+
+  /** How it's painted, its fill and its outline, and how it moves, fades and blurs as a whole. */
+  override style(
+    style: EffectsInput & {
+      readonly fill?: typeof Scene.Fill.Encoded | undefined
+      readonly stroke?: typeof Scene.Stroke.Encoded | undefined
+    },
+  ): this {
+    return merge(this, style)
   }
 }
 

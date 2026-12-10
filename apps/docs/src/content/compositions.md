@@ -36,7 +36,7 @@ A view doesn't get the frame, the fonts or the frame's size as props. It reads t
 | Key | Holds |
 |---|---|
 | `Video.Time` | The moment: `frame`, `durationInFrames` and `fps` of the shot, and `at`, the same instant in the whole film |
-| `Video.Fonts` | The declared fonts' metrics, to measure text with `Video.textWidth` |
+| `Video.Fonts` | The declared fonts, to lay text out with `Text.layout` |
 | `Video.Size` | The width and height the view is drawn at |
 | `Cut.Cut` | The whole film, laid out: every shot and where it starts |
 

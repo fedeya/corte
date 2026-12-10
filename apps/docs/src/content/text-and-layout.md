@@ -316,31 +316,39 @@ Nothing is clipped unless you clip it: what doesn't fit is drawn where it lands,
 
 A layout that contradicts itself, such as a size of `"fill"` where nothing bounds the room, fails as a `FrameLayoutError` that names the node and says what to change. `corte inspect --json` says where every node lands, at what size each text was drawn, and what it found.
 
-## Measuring by hand
+## Text as a layout
 
-For the rare layouts groups don't cover, such as an underline matching a label's advance, read `Video.Fonts` and measure the full line with `Video.textWidth`:
+When a view needs to know where the letters go, lay the text out with `Text.layout` and draw the label from it with `h.label.layout`. The layout is a value: the text's box, its lines (each with its stretch of the text, its baseline and its width) and its clusters (each letter, ligature or emoji the shaper keeps together, with where it starts, how far it advances, and its glyphs' outline as a `Path.Region`). It's laid out by the same engine as a label, so the label drawn from it sets every letter where the layout says, and what the view draws from the layout stays on its letters when the style changes. `Text.find(layout, "word")` finds a word's clusters by its text.
+
+`Text.layout` returns a `Result`: it fails with a `TextLayoutError` when a face isn't declared in the composition's fonts. After `.layout`, a label's style takes only how it's painted and moves, and its geometry only where it goes; its children, if it has any, split the layout's text into spans that paint and move.
 
 ```ts
-import { Schema } from "effect"
-import { Video } from "corte-video"
+import { Result } from "effect"
+import { Text, Video } from "corte-video"
 
-export const Underlined = Video.view({
-  name: "Underlined",
-  props: Schema.Struct({ name: Schema.String }),
-  reads: { fonts: Video.Fonts },
+// A paragraph whose lines light up one after another, wherever it wraps.
+export const Read = Video.view({
+  name: "Read",
+  reads: { time: Video.Time, fonts: Video.Fonts },
   view: (h) => {
-    const text = `Made by ${h.props.name}`
-    const width = Video.textWidth(h.reads.fonts, text, 96)
-    return h.group
+    const text = "Each line lights up as it's read, wherever the paragraph wraps at its width."
+    const laid = Text.layout(text, { fonts: h.reads.fonts, fontSize: 64, width: 1200 })
+    if (Result.isFailure(laid)) return h.group()
+    const { lines } = laid.success
+    const reading = Math.floor(h.reads.time.frame / 20)
+    return h.label
       .geometry({ align: "center" })
+      .style({ fill: "#FFFAED" })
+      .layout(laid.success)
       .children(
-        h.label.style({ fontSize: 96, fill: "#FFFAED" }).children(text),
-        h.rect.geometry({ at: { x: 0, y: "100%" }, width, height: 8 }).style({ fill: "#DCFF47" }),
+        ...lines.map((line, index) =>
+          h.span
+            .style({ opacity: index === reading ? 1 : 0.35 })
+            .children(text.slice(line.start, lines[index + 1]?.start ?? text.length)),
+        ),
       )
   },
 })
 ```
 
-Widths use the same text shaping as the Skia render, including kerning and ligatures. When drawing
-a view on its own with `VideoUI.prerender`, use the `fonts` returned by `Assets.fonts` as its shared
-`Video.Fonts` value.
+Its clusters' outlines draw the text as shapes: put a path per cluster at the text's top-left corner, `h.path.source(cluster.outline).geometry({ at: { x: 0, y: 0 } })`, in a group as big as the layout, and stroke, trim or scatter them. When drawing a view on its own with `VideoUI.prerender`, use the `fonts` returned by `Assets.fonts` as its shared `Video.Fonts` value.

@@ -195,6 +195,14 @@ export * as Space from "./space.ts"
  */
 export * as Tempo from "./tempo.ts"
 /**
+ * Text laid out as a value a view reads: `Text.layout` sets it as a label would and gives its
+ * lines and its clusters, with their outlines, for `h.label.layout` to draw or a view to draw its
+ * own way; `Text.find` finds a word in it by its text.
+ *
+ * @category authoring
+ */
+export * as Text from "./text.ts"
+/**
  * Transitions between shots of a film: `Transition.make` defines one as a pure `Video` view from
  * `{ outgoing, incoming, progress }`, and the six classics — `Transition.fade`, `Transition.wipe`,
  * `Transition.slide`, `Transition.iris`, `Transition.slice`, `Transition.zoom` — are built on top
