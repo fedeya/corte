@@ -1,6 +1,6 @@
 ---
 title: Pixels and 3D
-summary: Pixels drawn by code, WGSL shaders, and 3D worlds with meshes, materials, lights, shadows, textures, models from files and motion blur.
+summary: Pixels drawn by code, SkSL shaders, and 3D worlds with meshes, materials, lights, shadows, textures, models from files and motion blur.
 order: 3.5
 ---
 
@@ -100,7 +100,7 @@ Declare it in `assets.sources`, beside your sources. It draws where a source dra
 
 ## Shaders
 
-`Pixels.shader` is a source written as a WGSL fragment shader that runs on the GPU. Your code defines `fn shade(uv: vec2f) -> vec4f`. `uv` runs from 0 to 1 across the canvas from its top left; return straight RGBA from 0 to 1.
+`Pixels.shader` is an image source written in SkSL, drawn by Skia. Your code defines `half4 main(float2 p)` with coordinates in raster pixels from the top left and returns premultiplied RGBA. To apply SkSL to an existing layer and its children, add a `Pixels.filter` to that layer.
 
 A shader can take inputs: other parts of the frame, drawn first into textures with `h.texture`. This one melts whatever is drawn under it:
 
@@ -111,10 +111,18 @@ import { Pixels, Scene, Video } from "corte-video"
 export const Melt = Pixels.shader("Melt", {
   params: Schema.Struct({ t: Schema.Finite, drip: Schema.Finite, tint: Scene.Color }),
   inputs: ["picture"],
-  wgsl: `fn shade(uv: vec2f) -> vec4f {
-    let fall = params.drip * (0.5 + 0.5 * sin(uv.x * 40.0 + params.t)) * uv.y;
-    let seen = sample(picture, vec2f(uv.x, uv.y - fall));
-    return vec4f(seen.rgb * params.tint, seen.a);
+  sksl: `
+  uniform shader picture;
+  uniform float2 pictureSize;
+  uniform float2 canvasSize;
+  uniform float t;
+  uniform float drip;
+  uniform float3 tint;
+  half4 main(float2 p) {
+    float2 uv = p / canvasSize;
+    float fall = drip * (0.5 + 0.5 * sin(uv.x * 40.0 + t)) * uv.y;
+    half4 seen = picture.eval(float2(uv.x, uv.y - fall) * pictureSize);
+    return half4(seen.rgb * half3(tint), seen.a);
   }`,
 })
 
@@ -136,13 +144,12 @@ export const Melting = Video.view({
 })
 ```
 
-- Params become `params.<name>`: a number is an `f32`, a tuple of two to four numbers a `vec2f` to `vec4f`, a color a `vec3f`.
-- Each input is a `texture_2d<f32>`. `sample(picture, uv)` reads it smoothly anywhere, even inside an `if`.
-- `canvas.size` is the canvas in pixels.
+- Declare one uniform per param. A number is a `float`, a tuple uses `float2` to `float4`, and a color uses `float3` for RGB.
+- Each named input is a `uniform shader`. Sample it in its own pixel coordinates with `picture.eval(p)`. `pictureSize` and `canvasSize` give the input and output dimensions in pixels.
 
-A shader that doesn't compile fails before the first frame, with the compiler's message pointing at the line. A 1080p frame takes about 3 ms.
+A shader that fails to compile reports its name and line during asset preparation. Skia draws shaders on GPU or CPU, according to the rasterizer selected for the film. A film using `Space` declares a `Pixels.Gpu` requirement. The `corte` command provides it and a program embedding corte can provide `Pixels.Gpu.layer`.
 
-Shaders and 3D run on corte's GPU renderer, built for macOS, Linux and Windows: Metal, Vulkan, and Direct3D 12 or Vulkan. A film that uses one needs `Pixels.Gpu`, and says so in its type. The `corte` command provides it; your own program provides `Pixels.Gpu.layer`.
+When porting a WGSL source, `p / canvasSize` gives the old normalized UV. Multiply that UV by an input's size before calling its `eval` to keep the whole input fitted when either size changes. SkSL inputs return premultiplied colors and sample linearly with clamped edges. Multiply any newly generated RGB by its alpha before returning it. Skia runtime effects use the GLSL ES 2.0 profile, which requires statically bounded loops.
 
 ## 3D
 

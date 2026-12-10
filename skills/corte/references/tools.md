@@ -20,7 +20,7 @@ with its source, author and license.
 
 ## Make it in corte first
 
-Shapes, type, gradients, masks, layers with dither and grain, pixel sources, WGSL shaders
+Shapes, type, gradients, masks, layers with dither and grain, pixel sources, SkSL shaders
 (`Pixels.shader`), 3D meshes made in code (`Space.box`, `lathe`, `extrude`, `tube`, `sweep`,
 `combine`, `text`), synthesized sound effects
 (`Foley.*`, `Sound.synth`), a synthesized score and local voices need no files and no licenses,

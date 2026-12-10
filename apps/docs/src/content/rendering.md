@@ -112,7 +112,7 @@ Use MOV or WebM for overlays and lower thirds you'll place in an editor. MP4, MO
 
 ## Skia
 
-Every frame is drawn by Skia through its native addon. Each platform package ships Skia alongside the addon for 3D and shaders (macOS, Linux with glibc and Windows, on x64 and ARM64). Skia decodes images and video frames once instead of every frame, and draws several frames at once on worker threads.
+Every frame is drawn by Skia through its native addon. Each platform package ships Skia and the 3D renderer in one addon (macOS, Linux with glibc and Windows, on x64 and ARM64). Skia executes SkSL shaders and draws several frames at once on worker threads. Images and video frames are decoded once instead of every frame.
 
 Pass `--raster-device cpu` to draw on CPU or `--raster-device gpu` to require a GPU backend. Set `CORTE_RASTER_DEVICE` for a default across commands such as `render` and `frame`. An explicit flag takes priority. When neither is set, `auto` uses a hardware GPU through Metal on macOS or Vulkan on Linux and Windows. It uses the CPU if the probe fails, finds only software Vulkan, or the requested dimensions exceed Skia's GPU surface limit. Each render uses one device.
 
@@ -161,7 +161,7 @@ const program = Effect.gen(function* () {
 BunRuntime.runMain(program)
 ```
 
-A film with a shader or a 3D world also needs `Pixels.Gpu.layer`, which opens the GPU only when a source first asks for it. A film with voices needs `Speech.layer()`.
+A film with a 3D world also needs `Pixels.Gpu.layer`, which opens the 3D device only when a source first asks for it. A film with voices needs `Speech.layer()`.
 
 `Movie.render` is `Movie.frames`, a `Stream` of drawn frames, run into `Movie.sink`, which encodes them with the sound. Split them to watch or change frames on the way, for example for a progress bar:
 
