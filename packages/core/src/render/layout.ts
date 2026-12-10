@@ -28,7 +28,7 @@ import { layoutText } from "./text-lines.ts"
  * - `GridWithoutWidth`: a grid with no width to share between its columns.
  * - `GridSpanTooWide`: a child that spans more columns than its grid has.
  * - `AspectWithoutSize`: an `aspect` with neither side given nor a room to fit.
- * - `MissingAnchor`, `DuplicateAnchor`, `AnchorCycle`, `AnchorTransform`: an attachment or line
+ * - `MissingAnchor`, `DuplicateAnchor`, `AnchorCycle`, `AnchorTransform`: an attachment or path
  *   whose destination can't be resolved in this frame.
  *
  * @category errors
@@ -168,7 +168,7 @@ interface Inside {
 
 type Axis = "width" | "height"
 type Point = Scene.Point
-type BoxNode = Exclude<Scene.Node, Scene.Line>
+type BoxNode = Exclude<Scene.Node, Scene.LinkedPath>
 
 const nothing: Sized = { width: 0, height: 0, emit: () => Drawn.Group({ children: [] }) }
 
@@ -322,7 +322,7 @@ const kindOf: Record<Scene.Node["_tag"], string> = {
   Rect: "rect",
   Ellipse: "ellipse",
   Path: "path",
-  Line: "line",
+  LinkedPath: "path",
   Text: "label",
   TextPath: "label",
   Image: "image",
@@ -333,7 +333,7 @@ const kindOf: Record<Scene.Node["_tag"], string> = {
 /** How a node is named under its parent: the view it starts, or its kind, index and key. */
 const named = (parent: Where, child: Scene.Node, index: number, node: string, sign = ""): Where => {
   const views = DrawnBy.of(child)
-  const label = child.key ?? (child._tag === "Line" ? undefined : child.id)
+  const label = child.key ?? (child._tag === "LinkedPath" ? undefined : child.id)
   const own = `${kindOf[child._tag]}${sign}[${index}]${label === undefined ? "" : ` "${label}"`}`
   const view = views.at(-1)?.view
   return { at: view === undefined ? `${parent.at} › ${own}` : view, node }
@@ -536,13 +536,13 @@ const layFrame = (frame: Scene.Frame, fonts: Metrics.Fonts, sizes: Sizes): Laid 
    * or a filter is wrapped in a group that's the same node, drawn at its path.
    */
   const withEffects = (
-    node: BoxNode,
+    node: Scene.Node,
     size: { readonly width: number; readonly height: number },
     leaf: (x: number, y: number) => Drawn.Node,
   ) => {
     const { translate, transform, clip, blur, shadow, blend, color } = node
     const wrapped =
-      anchorRef(node.at) !== undefined ||
+      (node._tag !== "LinkedPath" && anchorRef(node.at) !== undefined) ||
       translate !== undefined ||
       transform !== undefined ||
       clip !== undefined ||
@@ -560,7 +560,7 @@ const layFrame = (frame: Scene.Frame, fonts: Metrics.Fonts, sizes: Sizes): Laid 
 
   /** What a node's style does to its laid box, at (`x`, `y`), as a group writes it. */
   const effectsOf = (
-    node: BoxNode,
+    node: Scene.Node,
     { width, height }: { readonly width: number; readonly height: number },
     x: number,
     y: number,
@@ -801,12 +801,26 @@ const layFrame = (frame: Scene.Frame, fonts: Metrics.Fonts, sizes: Sizes): Laid 
   }
 
   /** How a shape is painted, its gradients put in its box at (`x`, `y`). */
-  const paintOf = (node: BoxNode & Scene.ShapeStyle, x: number, y: number, width: number, height: number) => ({
+  const paintOf = (node: Scene.Node & Scene.ShapeStyle, x: number, y: number, width: number, height: number) => ({
     ...(node.fill === undefined ? {} : { fill: gradientIn(node.fill, x, y, width, height) }),
     ...(node.fillOpacity === undefined ? {} : { fillOpacity: node.fillOpacity }),
     ...(node.stroke === undefined ? {} : { stroke: node.stroke }),
     ...(node.opacity === undefined ? {} : { opacity: node.opacity }),
   })
+
+  const paintLinkedPath = (node: Scene.LinkedPath, d: string): Drawn.Node => {
+    const bounds = SvgPath.extent(d)
+    const left = bounds?.left ?? 0
+    const top = bounds?.top ?? 0
+    const width = (bounds?.right ?? 0) - left
+    const height = (bounds?.bottom ?? 0) - top
+    return withEffects(node, { width, height }, (x, y) => ({
+      _tag: "Path",
+      d: x === left && y === top ? d : SvgPath.mapped(d, { scaleX: 1, scaleY: 1, moveX: x - left, moveY: y - top }),
+      ...paintOf(node, x, y, width, height),
+      fillRule: node.fillRule,
+    }))(left, top)
+  }
 
   const glyphsOf = (
     node: Scene.Text | Scene.TextPath,
@@ -1146,10 +1160,10 @@ const layFrame = (frame: Scene.Frame, fonts: Metrics.Fonts, sizes: Sizes): Laid 
     const childAt = (child: Scene.Node, index: number) =>
       whereOf?.(child, index) ?? named(here, child, index, `${here.node}${sign}${index}`)
     const flowingChildren: Array<{ child: BoxNode; index: number }> = []
-    const attachedChildren: Array<{ child: BoxNode | Scene.Line; index: number }> = []
+    const attachedChildren: Array<{ child: Scene.Node; index: number }> = []
     const flowByIndex = new Map<number, BoxNode>()
     node.children.forEach((child, index) => {
-      if (child._tag === "Line" || anchorRef(child.at) !== undefined) {
+      if (child._tag === "LinkedPath" || anchorRef(child.at) !== undefined) {
         attachedChildren.push({ child, index })
       } else {
         flowingChildren.push({ child, index })
@@ -1820,11 +1834,11 @@ const layFrame = (frame: Scene.Frame, fonts: Metrics.Fonts, sizes: Sizes): Laid 
         }
       }
     }
-    // References and lines use the finished group's room, without contributing to its size.
+    // References use the finished group's room, without contributing to its size.
     for (const { child, index } of attachedChildren) {
       const where = childAt(child, index)
       let sized: Sized
-      if (child._tag === "Line") {
+      if (child._tag === "LinkedPath") {
         sized = {
           width: 0,
           height: 0,
@@ -1833,7 +1847,7 @@ const layFrame = (frame: Scene.Frame, fonts: Metrics.Fonts, sizes: Sizes): Laid 
             if (measuring === 0) {
               hasReferences = true
               sources.set(drawn, { node: child })
-              anchors.set(drawn, { _tag: "Line", line: child, where })
+              anchors.set(drawn, { _tag: "LinkedPath", path: child, where })
             }
             return drawn
           },
@@ -1938,7 +1952,7 @@ const layFrame = (frame: Scene.Frame, fonts: Metrics.Fonts, sizes: Sizes): Laid 
     : drawn._tag === "Group"
       ? drawn
       : Drawn.Group({ children: [drawn] })
-  const attached = hasReferences ? Anchors.resolve(top, anchors, boxes, sources, fail) : top
+  const attached = hasReferences ? Anchors.resolve(top, anchors, boxes, sources, fail, paintLinkedPath) : top
   return {
     frame: Drawn.Frame({ width: frame.width, height: frame.height, root: attached }),
     errors,

@@ -16,7 +16,7 @@ export type Placement =
       readonly at: Scene.AnchorRef | undefined
       readonly pin: Drawn.Point
     }
-  | { readonly _tag: "Line"; readonly where: Where; readonly line: Scene.Line }
+  | { readonly _tag: "LinkedPath"; readonly where: Where; readonly path: Scene.LinkedPath }
 
 type Attachment = Extract<Placement, { readonly _tag: "Box" }> & { readonly at: Scene.AnchorRef }
 const isAttachment = (placement: Placement | undefined): placement is Attachment =>
@@ -26,6 +26,7 @@ type Problem = "MissingAnchor" | "DuplicateAnchor" | "AnchorCycle" | "AnchorTran
 
 interface Canvas {
   readonly ids: Map<string, Array<Entry>>
+  readonly outer?: Canvas | undefined
 }
 
 interface Entry {
@@ -57,6 +58,7 @@ export const resolve = (
   boxes: WeakMap<Scene.Node, Drawn.Box>,
   sources: WeakMap<Drawn.Node, Drawn.Source>,
   fail: (where: Where, problem: Problem, detail: string) => void,
+  paint: (path: Scene.LinkedPath, d: string) => Drawn.Node,
 ): Drawn.Group => {
   const entries = new WeakMap<Drawn.Node, Entry>()
   const attachments: Array<Entry> = []
@@ -67,8 +69,11 @@ export const resolve = (
   }
   const index = (node: Drawn.Node, parent: Entry | undefined, outer: Canvas): void => {
     const source = sources.get(node)?.node
+    const scope = source?._tag === "Group" ? source.anchorScope : undefined
     const inside =
-      source?._tag === "Group" && source.anchorScope === true ? { ids: new Map<string, Array<Entry>>() } : outer
+      scope === undefined
+        ? outer
+        : { ids: new Map<string, Array<Entry>>(), outer: scope === "inherit" ? outer : undefined }
     const placement = placements.get(node)
     const entry = { node, placement, parent, canvas: outer }
     entries.set(node, entry)
@@ -109,8 +114,15 @@ export const resolve = (
     readonly from: ReadonlyArray<Entry>
     readonly into: ReadonlyArray<Entry>
   }
+  const lookup = (scope: Canvas, id: string): ReadonlyArray<Entry> => {
+    for (let canvas: Canvas | undefined = scope; canvas !== undefined; canvas = canvas.outer) {
+      const entries = canvas.ids.get(id)
+      if (entries !== undefined) return entries
+    }
+    return []
+  }
   const destination = (entry: Entry, anchor: Scene.AnchorRef, where: Where): Destination | undefined => {
-    const candidates = entry.canvas.ids.get(anchor.id) ?? []
+    const candidates = lookup(entry.canvas, anchor.id)
     const [target] = candidates
     if (target === undefined || target.placement?._tag !== "Box") {
       fail(
@@ -132,7 +144,10 @@ export const resolve = (
     const shared = sharedParent(entry.parent, target)
     const { width, height } = target.placement.box
     return {
-      point: { x: origin(anchor.point.x, width), y: origin(anchor.point.y, height) },
+      point: {
+        x: origin(anchor.point.x, width) + (anchor.offset?.x ?? 0),
+        y: origin(anchor.point.y, height) + (anchor.offset?.y ?? 0),
+      },
       from: route(target, shared),
       into: route(entry.parent, shared),
     }
@@ -244,11 +259,9 @@ export const resolve = (
     if (source !== undefined) {
       const placed = box === undefined ? source : { node: source.node, box }
       sources.set(to, placed)
-      if (box !== undefined) {
-        boxes.set(source.node, box)
-        const child = to._tag === "Group" && to.same === true ? to.children[0] : undefined
-        if (child !== undefined) sources.set(child, placed)
-      }
+      if (box !== undefined) boxes.set(source.node, box)
+      const child = to._tag === "Group" && to.same === true ? to.children[0] : undefined
+      if (child !== undefined) sources.set(child, placed)
     }
     return to
   }
@@ -271,18 +284,19 @@ export const resolve = (
   }
   const rewrite = (node: Drawn.Node): Drawn.Node => {
     const entry = entries.get(node)
-    if (entry?.placement?._tag === "Line") {
-      const { line, where } = entry.placement
-      const from = pointOf(entry, line.from, where)
-      const to = pointOf(entry, line.to, where)
-      if (from === undefined || to === undefined || from === collapsed || to === collapsed) return node
-      return keepSource(node, {
-        _tag: "Path",
-        d: `M ${from.x} ${from.y} L ${to.x} ${to.y}`,
-        line: { from, to },
-        stroke: line.stroke ?? { color: "#FFFFFF", width: 1 },
-        opacity: line.opacity,
+    if (entry?.placement?._tag === "LinkedPath") {
+      const { path, where } = entry.placement
+      const commands = path.commands.map(([command, ...args]) => {
+        const parts = args.map((value) => {
+          if (typeof value === "number") return String(value)
+          const point = "x" in value ? value : pointOf(entry, value, where)
+          return point === undefined || point === collapsed ? undefined : `${point.x} ${point.y}`
+        })
+        return parts.some((part) => part === undefined) ? undefined : [command, ...parts].join(" ")
       })
+      return commands.some((command) => command === undefined)
+        ? node
+        : keepSource(node, paint(path, commands.join(" ")))
     }
     if (node._tag === "Group") return rewriteGroup(node)
     if (node._tag === "Pixels" && node.inputs !== undefined) {

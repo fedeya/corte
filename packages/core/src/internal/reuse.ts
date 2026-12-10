@@ -151,7 +151,7 @@ const walk = (node: Scene.Node, needs: Needs): void => {
     case "Rect":
     case "Ellipse":
     case "Path":
-    case "Line":
+    case "LinkedPath":
     case "Video":
       return
   }

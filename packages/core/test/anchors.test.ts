@@ -1,14 +1,33 @@
 import { expect, it } from "@effect/vitest"
 import { Effect, Schema } from "effect"
-import { Scene, Video, VideoUI } from "corte-video"
+import { Composition, Film, Scene, Transition, Video, VideoUI } from "corte-video"
+import * as SvgPath from "../src/internal/path-data.ts"
+import { pointThrough } from "../src/render/affine.ts"
 import * as Layout from "../src/render/layout.ts"
 import * as Svg from "../src/render/svg.ts"
 import * as Metrics from "../src/text/metrics.ts"
 import { services, skia } from "../../../tests/support.ts"
 
 const viewport = { width: 240, height: 180 }
-const center = (id: string) => Video.anchor(id, { x: "center", y: "center" })
+const center = (id: string) => Video.ref(id).point({ x: "center", y: "center" })
+const line = (from: Scene.AnchorRef, to: Scene.AnchorRef) =>
+  Scene.LinkedPath({
+    commands: [
+      ["M", from],
+      ["L", to],
+    ],
+  })
 const frame = (...children: ReadonlyArray<Scene.Node>) => Scene.Frame({ ...viewport, root: Scene.Group({ children }) })
+const endpoints = (path: Svg.Laid["path"]) => {
+  if (path === undefined) return []
+  return (
+    SvgPath.read(path.d)?.segments.flatMap((segment) => {
+      if (segment[0] === "Z") return []
+      const [x, y] = segment.slice(-2)
+      return typeof x === "number" && typeof y === "number" ? [pointThrough({ x, y }, path.transform)] : []
+    }) ?? []
+  )
+}
 
 it.effect("joins a wrapped label to the same local edge of a rotated card", () =>
   Effect.gen(function* () {
@@ -17,37 +36,36 @@ it.effect("joins a wrapped label to the same local edge of a rotated card", () =
       name: "Diagram",
       props: Schema.Struct({ title: Schema.String, rotation: Schema.Finite }),
       view: (h) => {
-        const label = h.id("label")
-        const card = h.id("card")
+        const label = Video.ref(h.id("label"))
+        const card = Video.ref(h.id("card"))
         return h.group.style({ fill: "#000000" }).children(
           h.label
-            .id(label)
+            .id(label.id)
             .geometry({ at: { x: 20, y: 35 }, maxWidth: 60 })
             .style({ fontSize: 16 })
             .children(h.props.title),
           h.group
             .geometry({ at: { x: 140, y: 70 }, width: 40, height: 30 })
             .style({ transform: { rotation: h.props.rotation, origin: "start" } })
-            .children(h.rect.id(card).style({ fill: "#0055FF" })),
-          h.line
-            .between({
-              from: Video.anchor(label, { x: "end", y: "center" }),
-              to: Video.anchor(card, { x: "end", y: "center" }),
-            })
-            .style({ stroke: { color: "#FF0000", width: 3 } }),
+            .children(h.rect.id(card.id).style({ fill: "#0055FF" })),
+          h.path.style({ stroke: { color: "#FF0000", width: 3 } }).commands([
+            ["M", label.point({ x: "end", y: "center" })],
+            ["C", { x: 80, y: 55 }, { x: 90, y: 75 }, card.point({ x: "end", y: "center" })],
+          ]),
         )
       },
     })
     const before = yield* VideoUI.prerender(Diagram, { title: "In", rotation: 0 }, viewport)
     const after = yield* VideoUI.prerender(Diagram, { title: "Input from source", rotation: 90 }, viewport)
-    const line = (scene: Scene.Frame) =>
-      Svg.layout(scene, loaded.fonts, new Map()).find(({ kind }) => kind === "Line")?.line
-    const first = line(before.scene)
-    const last = line(after.scene)
-    expect(first?.to).toEqual({ x: 180, y: 85 })
-    expect(last?.to.x).toBeCloseTo(125)
-    expect(last?.to.y).toBeCloseTo(110)
-    expect(last?.from.y ?? 0).toBeGreaterThan(first?.from.y ?? 0)
+    const inspect = (scene: Scene.Frame) =>
+      Svg.layout(scene, loaded.fonts, new Map()).find(({ kind }) => kind === "LinkedPath")?.path
+    expect(inspect(after.scene)?.d).toContain(" C 80 55 90 75 ")
+    const [firstFrom, firstTo] = endpoints(inspect(before.scene))
+    const [lastFrom, lastTo] = endpoints(inspect(after.scene))
+    expect(firstTo).toEqual({ x: 180, y: 85 })
+    expect(lastTo?.x).toBeCloseTo(125)
+    expect(lastTo?.y).toBeCloseTo(110)
+    expect(lastFrom?.y ?? 0).toBeGreaterThan(firstFrom?.y ?? 0)
     const { at } = yield* look(after.scene)
     expect(at(124, 109)).toEqual([255, 0, 0])
   }).pipe(Effect.provide(services)),
@@ -59,19 +77,21 @@ it.effect("places an anchored callout and a line outside row spacing, with forwa
     const first = Scene.Rect({ id: "first", width: 20, height: 20 })
     const second = Scene.Rect({ id: "second", width: 20, height: 20 })
     const callout = Scene.Rect({ id: "callout", at: center("second"), anchor: "center", width: 90, height: 8 })
-    const line = Scene.Line({ from: center("first"), to: Video.anchor("callout", { x: "75%", y: "end" }) })
+    const cable = line(center("first"), Video.ref("callout").point({ x: "75%", y: "end" }))
     const scene = frame(
-      Scene.Group({ layout: { direction: "row", gap: 10 }, children: [first, line, callout, second] }),
+      Scene.Group({ layout: { direction: "row", gap: 10 }, children: [first, cable, callout, second] }),
     )
     const laid = Layout.lay(scene, loaded.fonts, new Map())
     expect(laid.errors).toEqual([])
     expect(laid.findings).toEqual([])
     expect(laid.boxes.get(second)).toEqual({ x: 30, y: 0, width: 20, height: 20 })
     expect(laid.boxes.get(callout)).toEqual({ x: -5, y: 6, width: 90, height: 8 })
-    expect(Svg.layout(scene, loaded.fonts, new Map()).find(({ kind }) => kind === "Line")?.line).toEqual({
-      from: { x: 10, y: 10 },
-      to: { x: 62.5, y: 14 },
-    })
+    expect(
+      endpoints(Svg.layout(scene, loaded.fonts, new Map()).find(({ kind }) => kind === "LinkedPath")?.path),
+    ).toEqual([
+      { x: 10, y: 10 },
+      { x: 62.5, y: 14 },
+    ])
   }).pipe(Effect.provide(services)),
 )
 
@@ -79,7 +99,7 @@ it.effect("reports missing targets, duplicate IDs and attachment cycles through 
   Effect.gen(function* () {
     const { canvas, loaded } = yield* skia()
     const target = () => Scene.Rect({ id: "same", width: 12, height: 12 })
-    const missing = Scene.Line({ from: center("gone"), to: center("same") })
+    const missing = line(center("gone"), center("same"))
     const cycle = Scene.Group({
       at: center("its child"),
       children: [Scene.Rect({ id: "its child", width: 12, height: 12 })],
@@ -105,10 +125,13 @@ it.effect("can place the same rendered view twice and keeps each line in its pic
     const Connector = Video.view({
       name: "Connector",
       view: (h) => {
-        const start = h.id("start")
+        const start = Video.ref(h.id("start"))
         return h.group.children(
-          h.rect.id(start).geometry({ width: 20, height: 20 }),
-          h.line.between({ from: center(start), to: Video.anchor(start, { x: "end", y: "end" }) }),
+          h.rect.id(start.id).geometry({ width: 20, height: 20 }),
+          h.path.commands([
+            ["M", center(start.id)],
+            ["L", start.point({ x: "end", y: "end" })],
+          ]),
         )
       },
     })
@@ -116,10 +139,18 @@ it.effect("can place the same rendered view twice and keeps each line in its pic
     const combined = frame(scene.root, Scene.Group({ translate: { x: 60, y: 0 }, children: [scene.root] }))
     expect(Layout.lay(combined, loaded.fonts, new Map()).errors).toEqual([])
     expect(
-      Svg.layout(combined, loaded.fonts, new Map()).flatMap(({ line }) => (line === undefined ? [] : [line])),
+      Svg.layout(combined, loaded.fonts, new Map()).flatMap(({ path }) =>
+        path === undefined ? [] : [endpoints(path)],
+      ),
     ).toEqual([
-      { from: { x: 10, y: 10 }, to: { x: 20, y: 20 } },
-      { from: { x: 70, y: 10 }, to: { x: 80, y: 20 } },
+      [
+        { x: 10, y: 10 },
+        { x: 20, y: 20 },
+      ],
+      [
+        { x: 70, y: 10 },
+        { x: 80, y: 20 },
+      ],
     ])
   }).pipe(Effect.provide(services)),
 )
@@ -134,19 +165,21 @@ it.effect("can still attach to a scoped group's own box and inspects each placem
       at: center("target"),
       width: 40,
       height: 20,
-      children: [Scene.Line({ from: center("picture"), to: Video.anchor("picture", { x: "end", y: "end" }) })],
+      children: [line(center("picture"), Video.ref("picture").point({ x: "end", y: "end" }))],
     })
     const section = (x: number, inside: number) =>
       Scene.Group({
         anchorScope: true,
         at: { x, y: 0 },
-        children: [target(inside), attachment, Scene.Line({ from: center("target"), to: center("picture") })],
+        children: [target(inside), attachment, line(center("target"), center("picture"))],
       })
     const scene = frame(section(0, 20), section(100, 60))
     expect(Layout.lay(scene, loaded.fonts, new Map()).errors).toEqual([])
     const inspected = Svg.layout(scene, loaded.fonts, new Map())
     expect(inspected.filter(({ id }) => id === "picture").map(({ place }) => place?.left)).toEqual([30, 170])
-    expect(inspected.flatMap(({ line }) => (line === undefined ? [] : [line.from.x]))).toEqual([50, 30, 190, 170])
+    expect(inspected.flatMap(({ path }) => (path === undefined ? [] : [endpoints(path)[0]?.x]))).toEqual([
+      50, 30, 190, 170,
+    ])
   }).pipe(Effect.provide(services)),
 )
 
@@ -156,11 +189,11 @@ it.effect("can animate a group with a line to zero scale while its target stays 
     const target = Scene.Rect({ id: "outside", at: { x: 80, y: 0 }, width: 20, height: 20 })
     const connector = Scene.Group({
       transform: { scale: 0 },
-      children: [Scene.Line({ from: center("outside"), to: Video.anchor("outside", { x: "end", y: "center" }) })],
+      children: [line(center("outside"), Video.ref("outside").point({ x: "end", y: "center" }))],
     })
     const scene = frame(target, connector)
     expect(Layout.lay(scene, loaded.fonts, new Map()).errors).toEqual([])
-    expect(Svg.layout(scene, loaded.fonts, new Map()).some(({ line }) => line !== undefined)).toBe(false)
+    expect(Svg.layout(scene, loaded.fonts, new Map()).some(({ path }) => path !== undefined)).toBe(false)
     yield* canvas.rgba(scene)
   }).pipe(Effect.provide(services)),
 )
@@ -171,10 +204,103 @@ it("resolves a long chain of sibling attachments without recursing through the c
     const size = { id: String(index), width: 1, height: 1 }
     return index === count - 1
       ? Scene.Rect({ ...size, at: { x: 4, y: 2 } })
-      : Scene.Rect({ ...size, at: Video.anchor(String(index + 1), { x: "start", y: "start" }) })
+      : Scene.Rect({ ...size, at: Video.ref(String(index + 1)).point({ x: "start", y: "start" }) })
   })
   const [first] = nodes
   const laid = Layout.lay(frame(...nodes), Metrics.empty(), new Map())
   expect(laid.errors).toEqual([])
   expect(first === undefined ? undefined : laid.boxes.get(first)).toEqual({ x: 4, y: 2, width: 1, height: 1 })
 })
+
+it.effect("draws a padded outline around the turned box and keeps its resolved geometry after JSON round-trip", () =>
+  Effect.gen(function* () {
+    const { loaded, look } = yield* skia()
+    const Highlight = Video.view({
+      name: "Highlight",
+      view: (h) => {
+        const card = Video.ref(h.id("card"))
+        const [topLeft, topRight, bottomRight, bottomLeft] = card.box({ padding: 8 }).corners
+        return h.group.style({ fill: "#000000" }).children(
+          h.rect
+            .id(card.id)
+            .geometry({ at: { x: 80, y: 20 }, width: 60, height: 40 })
+            .style({ fill: "#0000FF", transform: { rotation: 90, origin: "start" } }),
+          h.path
+            .commands([["M", topLeft], ["L", topRight], ["L", bottomRight], ["L", bottomLeft], ["Z"]])
+            .style({ stroke: { color: "#00FF00", width: 2 }, translate: { x: 3, y: 4 } }),
+        )
+      },
+    })
+    const { scene } = yield* VideoUI.prerender(Highlight, {}, viewport)
+    const encoded = Schema.encodeSync(Schema.fromJsonString(Scene.Frame))(scene)
+    const revived = yield* Schema.decodeUnknownEffect(Schema.fromJsonString(Scene.Frame))(encoded)
+    const inspected = Svg.layout(revived, loaded.fonts, new Map())
+    const rounded = (points: ReadonlyArray<{ x: number; y: number }>) =>
+      points.map(({ x, y }) => [Math.round(x), Math.round(y)])
+    const target = inspected.find(({ id }) => id !== undefined)?.geometry
+    expect(rounded(target?.corners ?? [])).toEqual([
+      [80, 20],
+      [80, 80],
+      [40, 80],
+      [40, 20],
+    ])
+    expect(target?.bounds).toMatchObject({ left: 40, top: 20, right: 80, bottom: 80 })
+    const outline = inspected.find(({ kind }) => kind === "LinkedPath")?.path
+    expect(rounded(endpoints(outline))).toEqual([
+      [91, 16],
+      [91, 92],
+      [35, 92],
+      [35, 16],
+    ])
+    const { at } = yield* look(revived)
+    expect(at(91, 42)).toEqual([0, 255, 0])
+  }).pipe(Effect.provide(services)),
+)
+
+it.effect(
+  "keeps a shot overlay with its own target when the same view and ID appear on both sides of a transition",
+  () =>
+    Effect.gen(function* () {
+      const { look, loaded } = yield* skia()
+      const Screen = Video.view({
+        name: "Screen",
+        props: Schema.Struct({ x: Schema.Finite }),
+        view: (h) => h.group(h.rect.id("button").geometry({ at: { x: h.props.x, y: 40 }, width: 40, height: 20 })),
+      })
+      const Marker = Video.view({
+        name: "Marker",
+        view: (h) =>
+          h.ellipse
+            .id(h.id("marker"))
+            .geometry({ at: center("button"), anchor: "center", width: 10, height: 10 })
+            .style({ fill: "#FFA044" }),
+      })
+      const held = (x: number) =>
+        Effect.gen(function* () {
+          yield* Film.overlay(Marker)
+          yield* Effect.sleep("1 second")
+          return { x }
+        })
+      const prepared = yield* Composition.prepare(
+        Film.composition({
+          video: { ...viewport, fps: 30 },
+          assets: { fonts: [] },
+          timeline: () =>
+            Effect.gen(function* () {
+              yield* Film.shot(Screen, held(30), { key: "before" })
+              yield* Film.shot(Screen, held(130), { key: "after", transition: Transition.fade("0.4 seconds") })
+            }),
+        }),
+      )
+      for (const [index, expected] of [
+        [0, [45]],
+        [30, [45, 145]],
+        [45, [145]],
+      ] as const) {
+        const scene = yield* prepared.sceneAt(Composition.FrameIndex.make(index))
+        const inspected = Svg.layout(scene, loaded.fonts, new Map())
+        expect(inspected.filter(({ id }) => id?.endsWith("-marker")).map(({ place }) => place?.left)).toEqual(expected)
+        yield* look(scene)
+      }
+    }).pipe(Effect.provide(services)),
+)

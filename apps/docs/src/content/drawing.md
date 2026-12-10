@@ -138,9 +138,9 @@ export const Floor = Video.view({
 })
 ```
 
-## Connect drawings by their anchors
+## Draw from another node's geometry
 
-Give a drawing an `.id(h.id("name"))` and use `Video.anchor` to refer to a point on its box. `h.id` is scoped to the view instance. In a list drawn by one view, use `h.id("card", item.id)` with keys that stay distinct when converted to strings. IDs must be nonempty.
+Use `Video.ref(h.id("name"))` to identify a drawing and refer to its laid-out box. Give the drawing `.id(ref.id)`. `h.id` is scoped to the view instance. In a list drawn by one view, use `h.id("card", item.id)` with keys that stay distinct when converted to strings. IDs must be nonempty.
 
 ```ts
 import { Video } from "corte-video"
@@ -148,19 +148,23 @@ import { Video } from "corte-video"
 export const Diagram = Video.view({
   name: "Diagram",
   view: (h) => {
-    const input = h.id("input")
-    const output = h.id("output")
-    const outputTop = Video.anchor(output, { x: "center", y: "start" })
+    const input = Video.ref(h.id("input"))
+    const output = Video.ref(h.id("output"))
+    const outputTop = output.point({ x: "center", y: "start" })
+    const [topLeft, topRight, bottomRight, bottomLeft] = output.box({ padding: 8 }).corners
 
     return h.group.overlap({ padding: 80 }).children(
       h.group.row({ gap: 120, align: "center" }).children(
-        h.label.id(input).style({ fontSize: 42 }).children("Input"),
-        h.label.id(output).style({ fontSize: 42 }).children("Output"),
+        h.label.id(input.id).style({ fontSize: 42 }).children("Input"),
+        h.label.id(output.id).style({ fontSize: 42 }).children("Output"),
       ),
-      h.line.between({
-        from: Video.anchor(input, { x: "end", y: "center" }),
-        to: Video.anchor(output, { x: "start", y: "center" }),
-      }).style({ stroke: { color: "#BCB1FF", width: 3 } }),
+      h.path.commands([
+        ["M", input.point({ x: "end", y: "center" })],
+        ["L", output.point({ x: "start", y: "center" })],
+      ]).style({ stroke: { color: "#BCB1FF", width: 3 } }),
+      h.path.commands([
+        ["M", topLeft], ["L", topRight], ["L", bottomRight], ["L", bottomLeft], ["Z"],
+      ]).style({ stroke: { color: "#BCB1FF", width: 2 } }),
       h.label.geometry({ at: outputTop, anchor: { x: "center", y: "end" } })
         .style({ fontSize: 24 }).children("Final result"),
     )
@@ -168,9 +172,11 @@ export const Diagram = Video.view({
 })
 ```
 
-By axis, use `start`, `center`, `end` or a percentage of the target's box. Corte takes the point on that box before turning and scaling it with its node and groups, so an anchor on the right edge stays on that edge as it rotates. `geometry({ at, anchor })` puts the drawing's own anchor there before applying its own `translate` or `transform`. Lines and attached drawings take no space in a row, column, grid or overlap group.
+By axis, use `start`, `center`, `end` or a percentage of the target's box. An `offset` in `ref.point` or `padding` in `ref.box` is measured in the target's pixels. Corte takes the point before turning and scaling it with its node and groups. `geometry({ at, anchor })` puts the drawing's own anchor there before applying its own `translate` or `transform`.
 
-An anchor finds IDs in its own drawing. Separately drawn pictures such as shots in a transition and nests resolve their contents' IDs independently. A texture resolves IDs in that texture's pixels. Draw a line or attachment while its targets exist. `corte inspect --json` shows IDs, resolved line endpoints and any layout errors. When a target is missing, ambiguous, or would require a drawing to position itself, `corte check` and render report the frame and the reference.
+`h.path.commands` takes absolute SVG commands, with `{ x, y }` or a point from `ref` wherever SVG takes a coordinate pair. For a cubic bend, use `["C", control1, control2, end]`. The points resolve in the group's coordinates, and the resulting path and other attached drawings take no space in its layout.
+
+A `Film.overlay` started inside a shot can refer to a drawing in that shot by its ID. In a transition, each shot's overlays keep following its own picture. Nests and textures resolve their contents independently. Draw the dependent element while its targets exist. `corte inspect --json` shows a named drawing's four resolved `geometry.corners` and its enclosing `geometry.bounds`. Resolved `path.d` comes with a `path.transform` to map it to frame or texture pixels. Missing targets, duplicate IDs and cycles produce layout errors naming the referring drawing and frame.
 
 ## Articulated parts
 

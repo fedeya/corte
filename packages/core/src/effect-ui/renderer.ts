@@ -255,7 +255,7 @@ const leafTags = {
   rect: "Rect",
   ellipse: "Ellipse",
   path: "Path",
-  line: "Line",
+  "linked-path": "LinkedPath",
   image: "Image",
   video: "Video",
 } as const
@@ -314,7 +314,7 @@ const sceneNodeOf = Effect.fnUntraced(function* (
     case "rect":
     case "ellipse":
     case "path":
-    case "line":
+    case "linked-path":
     case "image":
     case "video":
       if (node.children.length !== 0) return yield* treeError(`A video ${node.tag} cannot contain children`)
@@ -496,7 +496,7 @@ const compile = Effect.fnUntraced(function* (
     if (!Predicate.isObject(raw)) return undefined
     usesAnchors ||=
       "id" in raw ||
-      ("_tag" in raw && raw._tag === "Line") ||
+      ("_tag" in raw && raw._tag === "LinkedPath") ||
       ("at" in raw && Predicate.hasProperty(raw.at, "_tag") && raw.at._tag === "AnchorRef")
     return starts.get(raw)
   })

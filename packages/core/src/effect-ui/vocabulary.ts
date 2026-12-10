@@ -25,20 +25,53 @@ export {
 } from "./shared.ts"
 
 /**
- * A point on an identified node's laid-out box, in its own axes. It follows layout, movement and
- * rotation in every frame. Give the node a nonempty `.id()`, using `h.id()` to generate an
- * identifier for the view instance. A texture resolves its own anchors in its own pixels.
- *
- * Use the point as a `geometry({ at })` destination or as an end of `h.line.between`. A node
- * attached to a reference is placed after layout and takes no space in its group's layout.
+ * A drawing's identity and the points that follow its box after layout.
  *
  * @category layout
  */
-export const anchor = (id: string, point: Scene.AnchorRef["point"]): Scene.AnchorRef => ({
-  _tag: "AnchorRef",
-  id,
-  point,
-})
+export interface DrawingRef {
+  readonly id: string
+  /** A point along each axis of the target box. An offset is in the target's own pixels. */
+  readonly point: (
+    point: Scene.AnchorRef["point"],
+    options?: { readonly offset?: Scene.Translation },
+  ) => Scene.AnchorRef
+  /** Corners in top-left, top-right, bottom-right, bottom-left order, before the target turns. */
+  readonly box: (options?: { readonly padding?: number }) => {
+    readonly corners: readonly [Scene.AnchorRef, Scene.AnchorRef, Scene.AnchorRef, Scene.AnchorRef]
+  }
+}
+
+/**
+ * Refers to a drawing with a nonempty `.id()`. Use the view's `h.id()` to generate distinct IDs
+ * for repeated view instances. A shot overlay can also read IDs from its shot's picture.
+ *
+ * Use a point in `geometry({ at })` or `h.path.commands`. The point follows its target and the
+ * groups around it, in the frame or the texture where the reference is drawn. An attached
+ * drawing is positioned after layout and takes no space in its group's layout.
+ *
+ * @category layout
+ */
+export const ref = (id: string): DrawingRef => {
+  const point: DrawingRef["point"] = (point, options) => ({
+    _tag: "AnchorRef",
+    id,
+    point,
+    ...(options?.offset === undefined ? {} : { offset: options.offset }),
+  })
+  return {
+    id,
+    point,
+    box: ({ padding = 0 } = {}) => ({
+      corners: [
+        point({ x: "start", y: "start" }, { offset: { x: -padding, y: -padding } }),
+        point({ x: "end", y: "start" }, { offset: { x: padding, y: -padding } }),
+        point({ x: "end", y: "end" }, { offset: { x: padding, y: padding } }),
+        point({ x: "start", y: "end" }, { offset: { x: -padding, y: padding } }),
+      ],
+    }),
+  }
+}
 
 /**
  * What a view or a view helper returns: an element, or a builder still taking children. Never bare

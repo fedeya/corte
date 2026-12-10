@@ -2286,20 +2286,36 @@ const prepare = Effect.fnUntraced(function* <E, R, Sources extends Pixels.Any, C
     const onAt = (shot: string | undefined, frame: number) =>
       overlays.filter(({ overlay, from, until }) => overlay.shot === shot && from <= frame && frame < until)
     // A frame with what's drawn over it.
-    const over = Effect.fnUntraced(function* (picture: Scene.Frame, on: ReadonlyArray<Over>, frame: number) {
+    const over = Effect.fnUntraced(function* (
+      picture: Scene.Frame,
+      on: ReadonlyArray<Over>,
+      frame: number,
+      inShot: boolean = false,
+    ) {
       if (on.length === 0) return picture
       const drawn = yield* Effect.forEach(on, (overlay) => draw(overlay, frame))
+      // An overlay belonging to this shot keeps its own IDs and can see the picture's IDs.
+      // Each shot keeps that scope when two pictures are assembled into a transition.
+      const shareAnchors = inShot && drawn.some(({ root }) => root.anchorScope !== undefined)
+      const children = shareAnchors
+        ? [
+            DrawnBy.carry(picture.root, { ...picture.root, anchorScope: undefined }),
+            ...drawn.map(({ root }) =>
+              root.anchorScope === undefined ? root : DrawnBy.carry(root, { ...root, anchorScope: "inherit" }),
+            ),
+          ]
+        : [picture.root, ...drawn.map(({ root }) => root)]
       const group = Scene.Frame({
         width: viewport.width,
         height: viewport.height,
-        root: whole(viewport, { children: [picture.root, ...drawn.map(({ root }) => root)] }),
+        root: whole(viewport, { children, ...(shareAnchors ? { anchorScope: true } : {}) }),
       })
       // Built only from checked frames.
       return Decoded.has(picture) && drawn.every(Decoded.has) ? Decoded.mark(group) : group
     })
     // A shot at a frame, with the overlays that are part of it.
     const drawShot = (placed: Placed, frame: number) =>
-      Effect.flatMap(draw(placed, frame), (picture) => over(picture, onAt(placed.shot.key, frame), frame))
+      Effect.flatMap(draw(placed, frame), (picture) => over(picture, onAt(placed.shot.key, frame), frame, true))
 
     const draw = (placed: { readonly draw: Draw; readonly first: number; readonly last: number }, frame: number) =>
       placed.draw({

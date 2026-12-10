@@ -269,7 +269,7 @@ type GroupStyle = EffectsInput &
 export class Group<Msg, R = never> extends Holder<Msg, R> {
   declare readonly "~With"?: Group<Msg, R | this["~Add"]>
 
-  /** Identifies its box for `Video.anchor`, typically with an `h.id` from the view that places it. */
+  /** Identifies its box for `Video.ref`, typically with an `h.id` from the view that places it. */
   id(id: string): this {
     return merge(this, { id })
   }
@@ -365,7 +365,7 @@ class Mask<Msg, R = never> extends Holder<Msg, R> {
 
 /** What draws in a box of its own: its geometry, and its style. */
 class Leaf<Msg, R, Style extends object> extends View.ElementBuilder<Msg, R> {
-  /** Identifies its box for `Video.anchor`. */
+  /** Identifies its box for `Video.ref`. */
   id(id: string): this {
     return merge(this, { id })
   }
@@ -411,7 +411,9 @@ class Ellipse<Msg, R = never> extends Leaf<Msg, R, ShapeStyleInput> {
  * A path: its outline as SVG path data in its own box. Without a `viewBox` its box spans from
  * (0, 0) to its outline's far edges; with one, it's stretched to its box.
  */
-class Path<Msg, R = never> extends Leaf<Msg, R, EffectsInput & Input<typeof Scene.PathStyle>> {
+type PathStyle = EffectsInput & Input<typeof Scene.PathStyle>
+
+class Path<Msg, R = never> extends Leaf<Msg, R, PathStyle> {
   declare readonly "~With"?: Path<Msg, R | this["~Add"]>
 
   /** Its outline, as SVG path data, in its own box's coordinates. */
@@ -425,30 +427,71 @@ class Path<Msg, R = never> extends Leaf<Msg, R, EffectsInput & Input<typeof Scen
   }
 }
 
-/** A line drawn between two nodes' anchors after layout. */
-class Line<Msg, R = never> extends View.ElementBuilder<Msg, R> {
-  declare readonly "~With"?: Line<Msg, R | this["~Add"]>
+/** A path whose points are resolved in its group's coordinates, after layout. */
+class LinkedPath<Msg, R = never> extends View.ElementBuilder<Msg, R> {
+  declare readonly "~With"?: LinkedPath<Msg, R | this["~Add"]>
 
   override key(key: string): this {
     return merge(super.key(key), { key })
   }
 
-  /** The endpoints to follow, in this frame or texture. */
-  between(ends: Pick<Scene.Line, "from" | "to">): this {
-    return merge(this, ends)
+  /** Its commands in its group's coordinates. Points from `Video.ref` follow their drawings. */
+  commands(commands: typeof Scene.PathCommands.Encoded): this {
+    return merge(this, { commands })
   }
 
-  /** Its stroke, fade and drawing order. The stroke defaults to one white pixel. */
-  style(style: Settable<Pick<typeof Scene.Line.Encoded, "stroke" | "opacity" | "zIndex">>): this {
+  /** How the resulting path is painted, moved, turned and clipped. */
+  style(style: PathStyle): this {
     return merge(this, style)
   }
+}
+
+/** The common options before choosing a fitted SVG path or a path drawn after layout. */
+class PathStart<Msg> extends View.ElementBuilder<Msg> implements PathChoices<Msg> {
+  override key(key: string): this {
+    return merge(super.key(key), { key })
+  }
+  style(style: PathStyle): this {
+    return merge(this, style)
+  }
+  d(d: string): Path<Msg> {
+    return this.fitted().d(d)
+  }
+  commands(commands: typeof Scene.PathCommands.Encoded): LinkedPath<Msg> {
+    return View.withFields(new LinkedPath<Msg>("linked-path"), {
+      elementProps: this.elementProps,
+      elementKey: this.elementKey,
+    }).commands(commands)
+  }
+  id(id: string): Needs<Path<Msg>, "d"> {
+    return this.fitted().id(id)
+  }
+  geometry(geometry: GeometryInput): Needs<Path<Msg>, "d"> {
+    return this.fitted().geometry(geometry)
+  }
+  private fitted(): Path<Msg> {
+    return View.withFields(new Path<Msg>("path"), { elementProps: this.elementProps, elementKey: this.elementKey })
+  }
+}
+
+interface PathChoices<Msg> {
+  key(key: string): PathChoices<Msg>
+  style(style: PathStyle): PathChoices<Msg>
+  /** Draws SVG path data laid out in a box. */
+  d(d: string): Path<Msg>
+  /** Draws in the parent group's coordinates after layout, taking no space in its layout. */
+  commands(commands: typeof Scene.PathCommands.Encoded): LinkedPath<Msg>
+  /** Identifies the box of a fitted SVG path. */
+  id(id: string): Needs<Path<Msg>, "d">
+  /** Places a fitted SVG path in a box. */
+  geometry(geometry: GeometryInput): Needs<Path<Msg>, "d">
 }
 
 /** Text, as its children: strings, and `h.span`s for stretches in a style of their own. */
 class Label<Msg, R = never> extends View.ContainerBuilder<Msg, R> {
   declare readonly "~With"?: Label<Msg, R | this["~Add"]>
 
-  /** Identifies its box for `Video.anchor`. */
+  /** Identifies its box for `Video.ref`. */
   id(id: string): this {
     return merge(this, { id })
   }
@@ -493,7 +536,7 @@ class Span<Msg, R = never> extends View.ContainerBuilder<Msg, R> {
 class Image<Msg, R = never> extends View.ElementBuilder<Msg, R> {
   declare readonly "~With"?: Image<Msg, R | this["~Add"]>
 
-  /** Identifies its box for `Video.anchor`. */
+  /** Identifies its box for `Video.ref`. */
   id(id: string): this {
     return merge(this, { id })
   }
@@ -526,7 +569,7 @@ class Image<Msg, R = never> extends View.ElementBuilder<Msg, R> {
 class VideoClip<Msg, R = never> extends View.ElementBuilder<Msg, R> {
   declare readonly "~With"?: VideoClip<Msg, R | this["~Add"]>
 
-  /** Identifies its box for `Video.anchor`. */
+  /** Identifies its box for `Video.ref`. */
   id(id: string): this {
     return merge(this, { id })
   }
@@ -580,7 +623,7 @@ class VideoClip<Msg, R = never> extends View.ElementBuilder<Msg, R> {
 class Pixels<Msg, R = never> extends Holder<Msg, R> {
   declare readonly "~With"?: Pixels<Msg, R | this["~Add"]>
 
-  /** Identifies its box for `Video.anchor`. */
+  /** Identifies its box for `Video.ref`. */
   id(id: string): this {
     return merge(this, { id })
   }
@@ -722,8 +765,7 @@ interface Tags<Msg> {
   readonly mask: View.Shorthand<Mask<Msg>>
   readonly rect: Rect<Msg>
   readonly ellipse: Ellipse<Msg>
-  readonly path: Needs<Path<Msg>, "d">
-  readonly line: Needs<Line<Msg>, "between">
+  readonly path: PathChoices<Msg>
   readonly label: Label<Msg>
   readonly span: Span<Msg>
   readonly image: Needs<Image<Msg>, "source">
@@ -750,8 +792,7 @@ const vocabulary: View.Vocabulary<Elements> = {
     mask: View.shorthand(new Mask("mask")),
     rect: new Rect("rect"),
     ellipse: new Ellipse("ellipse"),
-    path: new Path("path"),
-    line: new Line("line"),
+    path: new PathStart("path"),
     label: new Label("text"),
     span: new Span("tspan"),
     image: new Image("image"),

@@ -9,7 +9,17 @@ import * as SvgPath from "../internal/path-data.ts"
 import * as Pixels from "../pixels.ts"
 import type * as Scene from "../scene.ts"
 import * as Metrics from "../text/metrics.ts"
-import { affineOf, compose, identity, invert, pointThrough, shifted, transformOf, type Affine } from "./affine.ts"
+import {
+  affineOf,
+  compose,
+  identity,
+  invert,
+  moved,
+  pointThrough,
+  shifted,
+  transformOf,
+  type Affine,
+} from "./affine.ts"
 import type * as Assets from "./assets.ts"
 import * as Drawn from "./drawn.ts"
 import * as Layout from "./layout.ts"
@@ -1022,6 +1032,11 @@ export interface Laid {
   readonly kind: Scene.Node["_tag"]
   /** The identifier this node's anchors can target. */
   readonly id?: string
+  /** The oriented box, in corner order, and its enclosing rectangle in frame or texture pixels. */
+  readonly geometry?: {
+    readonly corners: readonly [Drawn.Point, Drawn.Point, Drawn.Point, Drawn.Point]
+    readonly bounds: Bounds
+  }
   /**
    * What it covers, in the frame's pixels, inside the clips around it; nothing for what draws
    * nothing. In a texture, in the texture's pixels.
@@ -1049,8 +1064,8 @@ export interface Laid {
    * `transform`, which move what's drawn and nothing else. In a texture, in the texture's pixels.
    */
   readonly place?: Bounds
-  /** The resolved endpoints of a line, in frame or texture pixels. */
-  readonly line?: { readonly from: Drawn.Point; readonly to: Drawn.Point }
+  /** A path resolved after layout, with the transform from its coordinates to frame or texture pixels. */
+  readonly path?: { readonly d: string; readonly transform: Affine }
   /**
    * For a node whose drawing runs past its group's box, or past its own when its room held it
    * smaller than its content, that box, in the frame's pixels: what it runs past.
@@ -1235,12 +1250,35 @@ export const layout = (scene: Scene.Frame, fonts: Metrics.Fonts, sizes: Layout.S
     const paint = starts.length === 0 ? undefined : paintedOf(node, fonts)
     // Cut and spread by each group around it in turn: a clip cuts before its group's shadow casts.
     const painted = paint === undefined ? undefined : spread(through(paint, outside), filters)
+    const id = source === undefined || source._tag === "LinkedPath" ? undefined : source.id
+    const geometry =
+      id === undefined || placed === undefined
+        ? undefined
+        : (() => {
+            const { x, y, width, height } = placed
+            const transform =
+              node._tag === "Group"
+                ? compose(outside, affineOf(node))
+                : outside === group
+                  ? compose(outside, moved(x, y))
+                  : outside
+            return {
+              corners: [
+                pointThrough({ x: 0, y: 0 }, transform),
+                pointThrough({ x: width, y: 0 }, transform),
+                pointThrough({ x: width, y: height }, transform),
+                pointThrough({ x: 0, y: height }, transform),
+              ] as const,
+              bounds: through({ left: 0, top: 0, right: width, bottom: height }, transform),
+            }
+          })()
     const add = (entry: Laid) => {
       const viewed = views.length === 0 ? entry : { ...entry, views, ...(painted === undefined ? {} : { painted }) }
       const at = {
         ...viewed,
         ...(place === undefined ? {} : { place }),
-        ...(source === undefined || source._tag === "Line" || source.id === undefined ? {} : { id: source.id }),
+        ...(id === undefined ? {} : { id }),
+        ...(geometry === undefined ? {} : { geometry }),
       }
       found.push(texture === undefined ? at : { ...at, texture })
     }
@@ -1294,9 +1332,7 @@ export const layout = (scene: Scene.Frame, fonts: Metrics.Fonts, sizes: Layout.S
         node: path,
         kind: source?._tag ?? node._tag,
         box,
-        ...(node._tag !== "Path" || node.line === undefined
-          ? {}
-          : { line: { from: pointThrough(node.line.from, outside), to: pointThrough(node.line.to, outside) } }),
+        ...(node._tag === "Path" && source?._tag === "LinkedPath" ? { path: { d: node.d, transform: outside } } : {}),
         ...(node._tag === "Image" || node._tag === "Video"
           ? {
               asset: node.asset,
