@@ -1,12 +1,13 @@
 import * as Duration from "effect/Duration"
 import * as Effect from "effect/Effect"
 import type * as Exit from "effect/Exit"
+import * as Option from "effect/Option"
 import * as Schema from "effect/Schema"
 import * as Tracer from "effect/Tracer"
 import type * as Composition from "@corte/core/Composition"
 import * as Measure from "@corte/core/internal/measure"
 import * as SourceThreads from "@corte/core/internal/source-threads"
-import type * as Rasterizer from "@corte/core/Rasterizer"
+import * as Rasterizer from "@corte/core/Rasterizer"
 
 // What a command learns from the spans corte opens round the parts of its work that can be slow:
 // how long each part took in each frame, and in preparing. A tracer of its own records them as they
@@ -54,9 +55,10 @@ export const added = (parts: Iterable<Part>): ReadonlyArray<Part> => {
  * Where frames are drawn, with the device's tag reported as the CLI's `kind`.
  */
 export const drawnOn = (device: Rasterizer.DeviceInfo) =>
-  device._tag === "Gpu"
-    ? { kind: "gpu", name: device.name, api: device.api, software: device.software }
-    : { kind: "cpu", reason: device.reason, detail: device.detail }
+  Rasterizer.DeviceInfo.match(device, {
+    Gpu: ({ name, api, software }) => ({ kind: "gpu", name, api, software }),
+    Cpu: ({ reason, detail }) => ({ kind: "cpu", reason, detail }),
+  })
 
 // Why a rasterizer draws on the CPU, in words.
 const whyCpu: Record<Extract<Rasterizer.DeviceInfo, { readonly _tag: "Cpu" }>["reason"], (detail: string) => string> = {
@@ -89,7 +91,10 @@ export interface Measured {
   readonly prepared: () => ReadonlyArray<Part>
 }
 
-const spanOf = (parent: Tracer.AnySpan | undefined) => (parent?._tag === "Span" ? parent : undefined)
+const parentSpan = (span: Tracer.Span) => {
+  const parent = Option.getOrUndefined(span.parent)
+  return parent?._tag === "Span" ? parent : undefined
+}
 
 /** A measure, to provide with `Effect.withTracer` round what it measures. */
 export const make = Effect.sync((): Measured => {
@@ -104,14 +109,14 @@ export const make = Effect.sync((): Measured => {
     // The frame it was for, and the part it was inside.
     let frame: number | undefined
     let owner: Tracer.Span | undefined
-    for (let parent = spanOf(span.parent._tag === "Some" ? span.parent.value : undefined); parent !== undefined;) {
+    for (let parent = parentSpan(span); parent !== undefined;) {
       if (owner === undefined && (drawing.has(parent.name) || preparing.has(parent.name))) owner = parent
       if (parent.name === Measure.frame) {
         const at = parent.attributes.get("frame")
         if (typeof at === "number") frame = at
         break
       }
-      parent = spanOf(parent.parent._tag === "Some" ? parent.parent.value : undefined)
+      parent = parentSpan(parent)
     }
     if (kind === undefined) return
     if (owner !== undefined) inside.set(owner, (inside.get(owner) ?? 0) + ms)

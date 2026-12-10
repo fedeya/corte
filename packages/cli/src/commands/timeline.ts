@@ -1,5 +1,6 @@
 import * as Duration from "effect/Duration"
 import * as Effect from "effect/Effect"
+import * as Match from "effect/Match"
 import * as Command from "effect/cli/Command"
 import type * as Composition from "@corte/core/Composition"
 import type * as Film from "@corte/core/Film"
@@ -267,9 +268,10 @@ export const timeline = Command.make(
       const targetWidth = changes.reduce((widest, change) => Math.max(widest, targetLabel(change.target).length), 8)
       // The groups and voices its sounds and lines go through, each with its own place in the mix.
       const strips = (timing?.strips ?? []).map((strip) => ({
-        kind: strip._tag === "Group" ? ("group" as const) : ("voice" as const),
-        name: strip._tag === "Group" ? strip.name : strip.voice,
-        ...(strip._tag === "Group" ? { role: strip.role } : {}),
+        ...Match.valueTags(strip, {
+          Group: ({ name, role }) => ({ kind: "group" as const, name, role }),
+          Voice: ({ voice }) => ({ kind: "voice" as const, name: voice }),
+        }),
         gain: strip.gain,
         pan: strip.pan,
         filters: strip.filters.map(({ _tag }) => _tag.toLowerCase()),

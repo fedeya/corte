@@ -1222,31 +1222,33 @@ function surface<A>(exit: Exit.Exit<A, unknown>): Effect.Effect<A, unknown> {
 // short before, even at that moment.
 const waitedIn = (recorder: Recorder): string | undefined => recorder.runningAtStop.at(-1)?.key
 
+// Resolve how the timeline ran, leaving its program's exit for the caller to handle.
+const timelineExit = <A, E>(
+  recorder: Recorder,
+  outcome: FilmTime.Outcome<A, E>,
+): Effect.Effect<Exit.Exit<A, E>, LayoutError["reason"]> =>
+  Match.valueTags(outcome, {
+    Done: ({ exit }) =>
+      Exit.isFailure(exit) && Cause.hasInterruptsOnly(exit.cause)
+        ? Effect.fail(new InterruptedError())
+        : Effect.succeed(exit),
+    Waiting: ({ at }) => {
+      const shot = waitedIn(recorder)
+      return Effect.fail(new WaitsOutsideError({ at, ...(shot === undefined ? {} : { shot }) }))
+    },
+    Forever: ({ at }) => Effect.fail(neverEnds(recorder, at) ?? new WaitsForeverError({ at })),
+    TooLong: ({ at }) => Effect.fail(neverEnds(recorder, at) ?? new TooLongError({ at })),
+    Stuck: ({ at }) => Effect.fail(new StuckError({ at })),
+  })
+
 // A run that met every line's take: how it ended, checked, and what it recorded, settled.
 const finish = Effect.fnUntraced(function* <E, R>(
   recorder: Recorder,
   outcome: FilmTime.Outcome<void, E>,
   context: Context.Context<Exclude<Exclude<R, Scope.Scope>, Timeline>>,
 ) {
-  switch (outcome._tag) {
-    case "Waiting": {
-      const shot = waitedIn(recorder)
-      return yield* fail(new WaitsOutsideError({ at: outcome.at, ...(shot === undefined ? {} : { shot }) }))
-    }
-    case "Forever":
-      return yield* fail(neverEnds(recorder, outcome.at) ?? new WaitsForeverError({ at: outcome.at }))
-    case "TooLong":
-      return yield* fail(neverEnds(recorder, outcome.at) ?? new TooLongError({ at: outcome.at }))
-    case "Stuck":
-      return yield* fail(new StuckError({ at: outcome.at }))
-    case "Done":
-      break
-  }
-  // A timeline that interrupts itself ends the film, not whoever laid it out.
-  if (Exit.isFailure(outcome.exit) && Cause.hasInterruptsOnly(outcome.exit.cause)) {
-    return yield* fail(new InterruptedError())
-  }
-  yield* surface(outcome.exit)
+  const exit = yield* timelineExit(recorder, outcome).pipe(Effect.mapError((reason) => new LayoutError({ reason })))
+  yield* surface(exit)
   // A film provided a tempo has it from the start, whether or not its timeline asked for it.
   const tempo = Context.getOption(context, Tempo)
   if (recorder.tempo.length === 0 && Option.isSome(tempo)) {
@@ -1745,26 +1747,11 @@ export const nest = <A, E, R>(
     if (recorder.guessedInNests || recorder.lines.some(({ take }) => recorder.film.requests.has(take))) {
       parent.guessedInNests = true
     }
-    const refused = (reason: LayoutError["reason"]) => Effect.fail(new NestError({ nest: name, reason }))
-    switch (outcome._tag) {
-      case "Waiting": {
-        const shot = waitedIn(recorder)
-        return yield* refused(new WaitsOutsideError({ at: outcome.at, ...(shot === undefined ? {} : { shot }) }))
-      }
-      case "Forever":
-        return yield* refused(neverEnds(recorder, outcome.at) ?? new WaitsForeverError({ at: outcome.at }))
-      case "TooLong":
-        return yield* refused(neverEnds(recorder, outcome.at) ?? new TooLongError({ at: outcome.at }))
-      case "Stuck":
-        return yield* refused(new StuckError({ at: outcome.at }))
-      case "Done":
-        break
-    }
-    if (Exit.isFailure(outcome.exit) && Cause.hasInterruptsOnly(outcome.exit.cause)) {
-      return yield* refused(new InterruptedError())
-    }
+    const exit = yield* timelineExit(recorder, outcome).pipe(
+      Effect.mapError((reason) => new NestError({ nest: name, reason })),
+    )
     // What the program failed with is the film's to handle, as a shot's is.
-    const value = yield* outcome.exit
+    const value = yield* exit
     const timing = yield* settle(recorder).pipe(Effect.mapError(({ reason }) => new NestError({ nest: name, reason })))
     registerNest(parent, {
       name,
