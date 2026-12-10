@@ -430,7 +430,9 @@ const InShot = Context.Reference<string | undefined>("corte/Film/InShot", { defa
  *
  * - **Started in a shot's program,** it's part of that shot: on until the shot's cut, over the
  *   shot's own picture, and blended with it through the shot's transitions, as a name over an
- *   interview is. `Film.still` draws the shot with it.
+ *   interview is. `Film.still` draws the shot with it. The overlay's `Video.ref`s can read its own
+ *   drawing's IDs and those of the shot's picture. Give the target an ID known to both views,
+ *   for example one passed to both through props.
  * - **Started outside every shot,** it's over the film: above every shot, and drawn once over a
  *   transition, whole, as a logo all film long is. One started in an `Effect.scoped` around a few
  *   shots is on across them.
@@ -1779,7 +1781,7 @@ const isSide = (side: number) => Number.isSafeInteger(side) && side > 0
 
 // What a node of a frame says about where it goes and what it does, kept when a nest's video is
 // drawn as the nest's frame in its place.
-const placedKeys = ["key", ...Struct.keys(Scene.Geometry.fields), ...Struct.keys(Scene.Effects.fields)] as const
+const placedKeys = ["key", "id", ...Struct.keys(Scene.Geometry.fields), ...Struct.keys(Scene.Effects.fields)] as const
 
 // A nest's frame in the box layout gave its video: a group that goes where the video went, as big
 // along each axis it gave no size as layout made it, holding the nest's frame clipped to its canvas,
@@ -2286,20 +2288,36 @@ const prepare = Effect.fnUntraced(function* <E, R, Sources extends Pixels.Any, C
     const onAt = (shot: string | undefined, frame: number) =>
       overlays.filter(({ overlay, from, until }) => overlay.shot === shot && from <= frame && frame < until)
     // A frame with what's drawn over it.
-    const over = Effect.fnUntraced(function* (picture: Scene.Frame, on: ReadonlyArray<Over>, frame: number) {
+    const over = Effect.fnUntraced(function* (
+      picture: Scene.Frame,
+      on: ReadonlyArray<Over>,
+      frame: number,
+      inShot: boolean = false,
+    ) {
       if (on.length === 0) return picture
       const drawn = yield* Effect.forEach(on, (overlay) => draw(overlay, frame))
+      // An overlay belonging to this shot keeps its own IDs and can see the picture's IDs.
+      // Each shot keeps that scope when two pictures are assembled into a transition.
+      const shareAnchors = inShot && drawn.some(({ root }) => root.anchorScope !== undefined)
+      const children = shareAnchors
+        ? [
+            DrawnBy.carry(picture.root, { ...picture.root, anchorScope: undefined }),
+            ...drawn.map(({ root }) =>
+              root.anchorScope === undefined ? root : DrawnBy.carry(root, { ...root, anchorScope: "inherit" }),
+            ),
+          ]
+        : [picture.root, ...drawn.map(({ root }) => root)]
       const group = Scene.Frame({
         width: viewport.width,
         height: viewport.height,
-        root: whole(viewport, { children: [picture.root, ...drawn.map(({ root }) => root)] }),
+        root: whole(viewport, { children, ...(shareAnchors ? { anchorScope: "isolated" } : {}) }),
       })
       // Built only from checked frames.
       return Decoded.has(picture) && drawn.every(Decoded.has) ? Decoded.mark(group) : group
     })
     // A shot at a frame, with the overlays that are part of it.
     const drawShot = (placed: Placed, frame: number) =>
-      Effect.flatMap(draw(placed, frame), (picture) => over(picture, onAt(placed.shot.key, frame), frame))
+      Effect.flatMap(draw(placed, frame), (picture) => over(picture, onAt(placed.shot.key, frame), frame, true))
 
     const draw = (placed: { readonly draw: Draw; readonly first: number; readonly last: number }, frame: number) =>
       placed.draw({

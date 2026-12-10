@@ -68,6 +68,12 @@ export interface Box {
   readonly height: number
 }
 
+/** What laid out this occurrence, and where the group's layout put it before its own effects. */
+export interface Source {
+  readonly node: Scene.Node
+  readonly box?: Box | undefined
+}
+
 export interface Rect extends Box, ShapeStyle {
   readonly _tag: "Rect"
   readonly radius?: number | undefined

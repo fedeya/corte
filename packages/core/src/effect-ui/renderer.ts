@@ -18,6 +18,7 @@ import type { ReadsOnly } from "../internal/reads.ts"
 import * as Scene from "../scene.ts"
 import * as Moment from "../moment.ts"
 import * as DrawnBy from "../internal/drawn-by.ts"
+import * as Decoded from "../internal/decoded.ts"
 import * as Metrics from "../text/metrics.ts"
 import { component as define, type Drawn, type Elements, name, transitionProp, viewProp } from "./elements.ts"
 import * as Host from "./host.ts"
@@ -253,7 +254,14 @@ const drawnIn = (node: VisibleNode, view: string) => {
 // What sets lines of text, which text along a curve, one line, doesn't take.
 const lineOnly = Object.keys(Scene.Text.fields).filter((key) => key !== "runs" && !(key in Scene.TextPath.fields))
 
-const leafTags = { rect: "Rect", ellipse: "Ellipse", path: "Path", image: "Image", video: "Video" } as const
+const leafTags = {
+  rect: "Rect",
+  ellipse: "Ellipse",
+  path: "Path",
+  "linked-path": "LinkedPath",
+  image: "Image",
+  video: "Video",
+} as const
 
 // What an element's methods set, such as its geometry and its style: the fields of its node.
 const fieldsOf = (paint: unknown): object => (typeof paint === "object" && paint !== null ? paint : {})
@@ -309,10 +317,15 @@ const sceneNodeOf = Effect.fnUntraced(function* (
     case "rect":
     case "ellipse":
     case "path":
+    case "linked-path":
     case "image":
     case "video":
       if (node.children.length !== 0) return yield* treeError(`A video ${node.tag} cannot contain children`)
-      return { ...fieldsOf(node.props["paint"]), _tag: leafTags[node.tag] }
+      return {
+        ...fieldsOf(node.props["paint"]),
+        ...(node.tag === "linked-path" ? { commands: node.props["pathCommands"] } : {}),
+        _tag: leafTags[node.tag],
+      }
     case "pixels": {
       const inputs: Array<unknown> = []
       for (const [child, at] of visible(node.children, view)) {
@@ -485,7 +498,15 @@ const compile = Effect.fnUntraced(function* (
   const scene = { version: 3, width, height, root: group }
   const decoded = yield* Scene.decode(scene).pipe(Effect.mapError((cause) => invalidScene(scene, cause, drawers)))
   // What drew each node, kept by the decoded node, for `corte frame` to say where each view landed.
-  DrawnBy.remember(group, decoded.root, (raw) => (Predicate.isObject(raw) ? starts.get(raw) : undefined))
+  let usesAnchors = false
+  DrawnBy.remember(group, decoded.root, (raw) => {
+    if (!Predicate.isObject(raw)) return undefined
+    usesAnchors ||=
+      "id" in raw ||
+      ("_tag" in raw && raw._tag === "LinkedPath") ||
+      ("at" in raw && Predicate.hasProperty(raw.at, "_tag") && raw.at._tag === "AnchorRef")
+    return starts.get(raw)
+  })
   const rootDrawer =
     (Predicate.isObject(group) ? drawers.get(group) : undefined) ??
     (Predicate.isObject(node) ? drawers.get(node) : undefined)
@@ -493,12 +514,11 @@ const compile = Effect.fnUntraced(function* (
     const owner = viewName(rootDrawer.path)
     if (owner.length > 0) DrawnBy.setOwner(decoded.root, owner)
   }
-  if (slots === undefined || placedSlots.size === 0) return decoded
-  return Scene.Frame({
-    width: decoded.width,
-    height: decoded.height,
-    root: substituteGroup(group, decoded.root, placedSlots, slots),
-  })
+  const scoped = (root: Scene.Group) => (usesAnchors ? DrawnBy.carry(root, { ...root, anchorScope: "isolated" }) : root)
+  if (slots === undefined || placedSlots.size === 0) {
+    return usesAnchors ? Decoded.mark(Scene.Frame({ width, height, root: scoped(decoded.root) })) : decoded
+  }
+  return Scene.Frame({ width, height, root: scoped(substituteGroup(group, decoded.root, placedSlots, slots)) })
 })
 
 type Members<Name extends string, Props, Model, Msg, Events, R> = Component.Members<

@@ -12,6 +12,7 @@ import { FrameIndex } from "../internal/frame.ts"
 import * as SvgPath from "../internal/path-data.ts"
 import type * as Scene from "../scene.ts"
 import type * as Metrics from "../text/metrics.ts"
+import * as Anchors from "./anchors.ts"
 import * as Drawn from "./drawn.ts"
 import { layoutText } from "./text-lines.ts"
 
@@ -27,6 +28,8 @@ import { layoutText } from "./text-lines.ts"
  * - `GridWithoutWidth`: a grid with no width to share between its columns.
  * - `GridSpanTooWide`: a child that spans more columns than its grid has.
  * - `AspectWithoutSize`: an `aspect` with neither side given nor a room to fit.
+ * - `MissingAnchor`, `DuplicateAnchor`, `AnchorCycle`, `AnchorTransform`: an attachment or path
+ *   whose destination can't be resolved in this frame.
  *
  * @category errors
  */
@@ -37,6 +40,10 @@ export const LayoutProblem = Schema.Literals([
   "GridWithoutWidth",
   "GridSpanTooWide",
   "AspectWithoutSize",
+  "MissingAnchor",
+  "DuplicateAnchor",
+  "AnchorCycle",
+  "AnchorTransform",
 ])
 export type LayoutProblem = typeof LayoutProblem.Type
 
@@ -115,8 +122,8 @@ export interface Laid {
   readonly findings: ReadonlyArray<Finding>
   /** Where layout put each node of the frame, in its group's coordinates. */
   readonly boxes: WeakMap<Scene.Node, Box>
-  /** The node of the frame each laid node was laid out from. */
-  readonly sources: WeakMap<Drawn.Node, Scene.Node>
+  /** The source and placed box of each occurrence in the drawn tree. */
+  readonly sources: WeakMap<Drawn.Node, Drawn.Source>
 }
 
 // --- Rooms ---------------------------------------------------------------------------------------
@@ -161,6 +168,7 @@ interface Inside {
 
 type Axis = "width" | "height"
 type Point = Scene.Point
+type BoxNode = Exclude<Scene.Node, Scene.LinkedPath>
 
 const nothing: Sized = { width: 0, height: 0, emit: () => Drawn.Group({ children: [] }) }
 
@@ -179,7 +187,9 @@ const anchorAlong = (anchor: Scene.Anchor | undefined): Point | undefined =>
  */
 const hugsLines = (node: Scene.Node): node is Scene.Text => node._tag === "Text" && node.width === undefined
 /** Whether it's pinned to a point (`at`, or an `anchor` on its `align`). */
-const positioned = (node: Scene.Node) => node.at !== undefined || node.anchor !== undefined
+const positioned = (node: BoxNode) => node.at !== undefined || node.anchor !== undefined
+const anchorRef = (at: BoxNode["at"]) => (at !== undefined && "_tag" in at ? at : undefined)
+const fixedPoint = (at: BoxNode["at"]) => (at !== undefined && "x" in at ? at : undefined)
 /** A child's own alignment over its group's, axis by axis. */
 const alignOf = (own: Scene.Align | undefined, group: Scene.Align | undefined) => {
   const x = alongX(own) ?? alongX(group)
@@ -202,7 +212,7 @@ const originOf = (origin: Scene.Origin | undefined, width: number, height: numbe
 /** What has no content to size it: it fills its room, as SwiftUI's shapes do. */
 const isShape = (node: Scene.Node) => node._tag === "Rect" || node._tag === "Ellipse" || node._tag === "Pixels"
 /** Whether it fills along an axis: said, or a shape without a size there. */
-const fills = (node: Scene.Node, axis: Axis) =>
+const fills = (node: BoxNode, axis: Axis) =>
   node[axis] === "fill" || (isShape(node) && node[axis] === undefined && node.aspect === undefined)
 const sides = (padding: Scene.Padding | undefined) => {
   if (padding === undefined) return { top: 0, right: 0, bottom: 0, left: 0 }
@@ -312,6 +322,7 @@ const kindOf: Record<Scene.Node["_tag"], string> = {
   Rect: "rect",
   Ellipse: "ellipse",
   Path: "path",
+  LinkedPath: "path",
   Text: "label",
   TextPath: "label",
   Image: "image",
@@ -322,7 +333,8 @@ const kindOf: Record<Scene.Node["_tag"], string> = {
 /** How a node is named under its parent: the view it starts, or its kind, index and key. */
 const named = (parent: Where, child: Scene.Node, index: number, node: string, sign = ""): Where => {
   const views = DrawnBy.of(child)
-  const own = `${kindOf[child._tag]}${sign}[${index}]${child.key === undefined ? "" : ` "${child.key}"`}`
+  const label = child.key ?? (child._tag === "LinkedPath" ? undefined : child.id)
+  const own = `${kindOf[child._tag]}${sign}[${index}]${label === undefined ? "" : ` "${label}"`}`
   const view = views.at(-1)?.view
   return { at: view === undefined ? `${parent.at} › ${own}` : view, node }
 }
@@ -351,7 +363,9 @@ const layFrame = (frame: Scene.Frame, fonts: Metrics.Fonts, sizes: Sizes): Laid 
   const findings: Array<Finding> = []
   const reported = new Set<string>()
   const boxes = new WeakMap<Scene.Node, Box>()
-  const sources = new WeakMap<Drawn.Node, Scene.Node>()
+  const sources = new WeakMap<Drawn.Node, Drawn.Source>()
+  const anchors = new WeakMap<Drawn.Node, Anchors.Placement>()
+  let hasReferences = false
 
   // Measuring lays a child out to learn its size, not where it goes: what's wrong then is said when
   // it's laid out for good. What a layout found is kept with it, so a cached one says it again.
@@ -392,14 +406,14 @@ const layFrame = (frame: Scene.Frame, fonts: Metrics.Fonts, sizes: Sizes): Laid 
     warn(where, "ignored", "span needs a grid as its immediate group: remove it, or place this node in a grid")
 
   /** A size clamped to its node's least and most. */
-  const bound = (node: Scene.Node, axis: Axis, value: number) => {
+  const bound = (node: BoxNode, axis: Axis, value: number) => {
     const low = axis === "width" ? node.minWidth : node.minHeight
     const high = axis === "width" ? node.maxWidth : node.maxHeight
     return Math.max(low ?? 0, Math.min(high ?? Number.POSITIVE_INFINITY, value))
   }
 
   /** Its size along one axis before its content: its own, a share, or its room when it fills or the room is tight. */
-  const own = (node: Scene.Node, axis: Axis, room: Room, where: Where): number | undefined => {
+  const own = (node: BoxNode, axis: Axis, room: Room, where: Where): number | undefined => {
     const extent = node[axis]
     const offer = room[axis]
     const tight = axis === "width" ? room.tightWidth : room.tightHeight
@@ -448,7 +462,7 @@ const layFrame = (frame: Scene.Frame, fonts: Metrics.Fonts, sizes: Sizes): Laid 
    * held to its least and most: held off its aspect by them, it says so when the aspect is its own.
    */
   const aspectKept = (
-    node: Scene.Node,
+    node: BoxNode,
     aspect: number,
     width: number | undefined,
     height: number | undefined,
@@ -479,7 +493,7 @@ const layFrame = (frame: Scene.Frame, fonts: Metrics.Fonts, sizes: Sizes): Laid 
    * A picture's or a path's natural size, `natural`, scaled down into its room and its most, or up to
    * its least, keeping its aspect; its least wins, as CSS's min wins over its max.
    */
-  const naturally = (node: Scene.Node, natural: { readonly width: number; readonly height: number }, room: Room) => {
+  const naturally = (node: BoxNode, natural: { readonly width: number; readonly height: number }, room: Room) => {
     const down = Math.min(
       1,
       (least(room.width, node.maxWidth) ?? Number.POSITIVE_INFINITY) / natural.width,
@@ -491,7 +505,7 @@ const layFrame = (frame: Scene.Frame, fonts: Metrics.Fonts, sizes: Sizes): Laid 
 
   /** Its `aspect` kept or lost: lost to a tight room on both axes, or to sizes given both ways. */
   const aspectSized = (
-    node: Scene.Node,
+    node: BoxNode,
     width: number | undefined,
     height: number | undefined,
     room: Room,
@@ -528,6 +542,7 @@ const layFrame = (frame: Scene.Frame, fonts: Metrics.Fonts, sizes: Sizes): Laid 
   ) => {
     const { translate, transform, clip, blur, shadow, blend, color } = node
     const wrapped =
+      (node._tag !== "LinkedPath" && anchorRef(node.at) !== undefined) ||
       translate !== undefined ||
       transform !== undefined ||
       clip !== undefined ||
@@ -589,8 +604,8 @@ const layFrame = (frame: Scene.Frame, fonts: Metrics.Fonts, sizes: Sizes): Laid 
     readonly sized: Sized
     readonly said: ReadonlyArray<Said>
   }
-  const laidByRoom = new WeakMap<Scene.Node, Map<string, Remembered>>()
-  const lay = (node: Scene.Node, room: Room, where: Where): Sized => {
+  const laidByRoom = new WeakMap<BoxNode, Map<string, Remembered>>()
+  const lay = (node: BoxNode, room: Room, where: Where): Sized => {
     const key = [
       room.width,
       room.height,
@@ -608,32 +623,55 @@ const layFrame = (frame: Scene.Frame, fonts: Metrics.Fonts, sizes: Sizes): Laid 
     if (hit !== undefined) {
       keep(hit.said)
       for (const said of hit.said) report(said)
-      return remembered(node, hit.sized)
+      return remembered(node, hit.sized, where)
     }
     found.push({ base: measuring, said: [] })
     const sized = layOnce(node, room, where)
     const mine = found.pop()?.said ?? []
     keep(mine)
     byRoom.set(key, { sized, said: mine })
-    return remembered(node, sized)
+    return remembered(node, sized, where)
   }
 
   /** The node, emitted where it's placed, remembered with its box and what it was laid out from. */
-  const remembered = (node: Scene.Node, sized: Sized): Sized => ({
+  const remembered = (node: BoxNode, sized: Sized, where: Where): Sized => ({
     ...sized,
     emit: (x, y) => {
-      if (measuring === 0) boxes.set(node, { x, y, width: sized.width, height: sized.height })
+      const box = { x, y, width: sized.width, height: sized.height }
       const drawn = sized.emit(x, y)
-      sources.set(drawn, node)
+      const source: Drawn.Source = { node, box: measuring === 0 ? box : undefined }
+      if (measuring === 0) {
+        boxes.set(node, box)
+        const at = anchorRef(node.at)
+        if (node.id !== undefined || at !== undefined) {
+          anchors.set(drawn, { _tag: "Box", id: node.id, box, where, at, pin: pinOf(node, sized) })
+          if (at !== undefined) hasReferences = true
+        }
+      }
+      sources.set(drawn, source)
       if (drawn._tag === "Group" && drawn.same === true) {
         const [inner] = drawn.children
-        if (inner !== undefined) sources.set(inner, node)
+        if (inner !== undefined) sources.set(inner, source)
       }
       return drawn
     },
   })
 
-  const layOnce = (node: Scene.Node, room: Room, where: Where): Sized => {
+  const pinOf = (node: BoxNode, sized: Sized, across = hugsLines(node) ? node.textAlign : undefined, down?: Point) => {
+    const x = anchorOf(node.anchor, "x", across)
+    const y = anchorOf(node.anchor, "y", down)
+    return {
+      x: share(x) * sized.width,
+      y:
+        y === "baseline"
+          ? (sized.baseline ?? 0)
+          : y === "lastBaseline"
+            ? (sized.lastBaseline ?? 0)
+            : share(y) * sized.height,
+    }
+  }
+
+  const layOnce = (node: BoxNode, room: Room, where: Where): Sized => {
     if (node.grow !== undefined && measuring === 0) {
       // Checked by the group: only a row or a column shares what it leaves.
     }
@@ -769,6 +807,20 @@ const layFrame = (frame: Scene.Frame, fonts: Metrics.Fonts, sizes: Sizes): Laid 
     ...(node.stroke === undefined ? {} : { stroke: node.stroke }),
     ...(node.opacity === undefined ? {} : { opacity: node.opacity }),
   })
+
+  const paintLinkedPath = (node: Scene.LinkedPath, d: string): Drawn.Node => {
+    const bounds = SvgPath.extent(d)
+    const left = bounds?.left ?? 0
+    const top = bounds?.top ?? 0
+    const width = (bounds?.right ?? 0) - left
+    const height = (bounds?.bottom ?? 0) - top
+    return withEffects(node, { width, height }, (x, y) => ({
+      _tag: "Path",
+      d: x === left && y === top ? d : SvgPath.mapped(d, { scaleX: 1, scaleY: 1, moveX: x - left, moveY: y - top }),
+      ...paintOf(node, x, y, width, height),
+      fillRule: node.fillRule,
+    }))(left, top)
+  }
 
   const glyphsOf = (
     node: Scene.Text | Scene.TextPath,
@@ -1021,23 +1073,23 @@ const layFrame = (frame: Scene.Frame, fonts: Metrics.Fonts, sizes: Sizes): Laid 
 
   // Where its group places each text across, which its lines follow unless it says `textAlign`: a
   // title centered in its group, or pinned by its middle, has its lines centered too.
-  const placedAlong = new WeakMap<Scene.Node, Point>()
-  const placeAlong = (child: Scene.Node, point: Point | undefined) => {
+  const placedAlong = new WeakMap<BoxNode, Point>()
+  const placeAlong = (child: BoxNode, point: Point | undefined) => {
     if (child._tag === "Text" && point !== undefined) placedAlong.set(child, point)
   }
 
   // A child measured by its content along the axes it would fill, as CSS's stretch measures it.
   // Axes marked here are being measured by content on behalf of a parent that doesn't know its size
   // yet, so growing grandchildren inside don't collapse to zero while measured.
-  const contentOnly = new WeakMap<Scene.Node, Map<string, Scene.Node>>()
-  const strippedAxes = new WeakMap<Scene.Node, ReadonlySet<Axis>>()
-  const byContent = (child: Scene.Node, axes: ReadonlyArray<Axis>, mark: ReadonlyArray<Axis> = []): Scene.Node => {
+  const contentOnly = new WeakMap<BoxNode, Map<string, BoxNode>>()
+  const strippedAxes = new WeakMap<BoxNode, ReadonlySet<Axis>>()
+  const byContent = (child: BoxNode, axes: ReadonlyArray<Axis>, mark: ReadonlyArray<Axis> = []): BoxNode => {
     const along = axes.filter((axis) => fills(child, axis))
     const marked = new Set([...along, ...mark])
     if (marked.size === 0) return child
     const key = `${along.join(",")}|${[...marked].sort().join(",")}`
     let held = contentOnly.get(child)
-    if (held === undefined) contentOnly.set(child, (held = new Map<string, Scene.Node>()))
+    if (held === undefined) contentOnly.set(child, (held = new Map<string, BoxNode>()))
     const cached = held.get(key)
     if (cached !== undefined) return cached
     // A shape by content is nothing; anything else is as big as what it holds.
@@ -1107,10 +1159,21 @@ const layFrame = (frame: Scene.Frame, fonts: Metrics.Fonts, sizes: Sizes): Laid 
       given ?? bound(node, axis, content + padding) - padding
     const childAt = (child: Scene.Node, index: number) =>
       whereOf?.(child, index) ?? named(here, child, index, `${here.node}${sign}${index}`)
+    const flowingChildren: Array<{ child: BoxNode; index: number }> = []
+    const attachedChildren: Array<{ child: Scene.Node; index: number }> = []
+    const flowByIndex = new Map<number, BoxNode>()
+    node.children.forEach((child, index) => {
+      if (child._tag === "LinkedPath" || anchorRef(child.at) !== undefined) {
+        attachedChildren.push({ child, index })
+      } else {
+        flowingChildren.push({ child, index })
+        flowByIndex.set(index, child)
+      }
+    })
     if (layout.direction !== "grid") {
-      node.children.forEach((child, index) => {
+      for (const { child, index } of flowingChildren) {
         if (child.span !== undefined) ignoreSpan(childAt(child, index))
-      })
+      }
     }
     const roomOf = (
       width: number | undefined,
@@ -1118,7 +1181,7 @@ const layFrame = (frame: Scene.Frame, fonts: Metrics.Fonts, sizes: Sizes): Laid 
       height: number | undefined,
       tightHeight: boolean,
     ): Room => ({ width, height, tightWidth, tightHeight, basisWidth: innerW, basisHeight: innerH })
-    const ignoreGrow = (child: Scene.Node, index: number) => {
+    const ignoreGrow = (child: BoxNode, index: number) => {
       if (child.grow !== undefined) {
         warn(
           childAt(child, index),
@@ -1134,31 +1197,29 @@ const layFrame = (frame: Scene.Frame, fonts: Metrics.Fonts, sizes: Sizes): Laid 
     let lastBaseline: number | undefined
 
     if (layout.direction === "overlap") {
-      node.children.forEach(ignoreGrow)
-      for (const child of node.children) {
+      for (const { child, index } of flowingChildren) {
+        ignoreGrow(child, index)
         const explicit = anchorAlong(child.anchor)
         placeAlong(child, child.at === undefined ? (explicit ?? alignOf(child.align, layout.align).x) : explicit)
       }
-      const flowing = node.children.flatMap((child, index) => (positioned(child) ? [] : [{ child, index }]))
-      const atPinned = node.children.flatMap((child, index) => (child.at !== undefined ? [{ child, index }] : []))
-      const alignPinned = node.children.flatMap((child, index) =>
-        child.at === undefined && child.anchor !== undefined ? [{ child, index }] : [],
-      )
+      const flowing = flowingChildren.filter(({ child }) => !positioned(child))
+      const atPinned = flowingChildren.filter(({ child }) => child.at !== undefined)
+      const alignPinned = flowingChildren.filter(({ child }) => child.at === undefined && child.anchor !== undefined)
       // What fills an axis the group has no size along waits until the others size it.
-      const waits = (child: Scene.Node) =>
+      const waits = (child: BoxNode) =>
         (fills(child, "width") && innerW === undefined) || (fills(child, "height") && innerH === undefined)
       // With `fit: "expand"`, what it places takes its whole inside along each axis it knows, as
       // Flutter's `StackFit.expand`: how a parent makes a component fill. A child with an `align`
       // of its own is placed there at its own size, as Flutter's `Align` takes the room and not
       // what it holds, and as the frame places an aligned root.
-      const expands = (child: Scene.Node) => layout.fit === "expand" && child.align === undefined
-      const flowRoom = (child: Scene.Node, width: number | undefined, height: number | undefined) => {
+      const expands = (child: BoxNode) => layout.fit === "expand" && child.align === undefined
+      const flowRoom = (child: BoxNode, width: number | undefined, height: number | undefined) => {
         const tightW = fills(child, "width") || (expands(child) && width !== undefined)
         const tightH = fills(child, "height") || (expands(child) && height !== undefined)
         return roomOf(tightW ? width : maxW, tightW, tightH ? height : maxH, tightH)
       }
       // Pinned at a point, it gets no room but what it fills, as Flutter's positioned children.
-      const atRoom = (child: Scene.Node, width: number | undefined, height: number | undefined) =>
+      const atRoom = (child: BoxNode, width: number | undefined, height: number | undefined) =>
         roomOf(
           fills(child, "width") ? width : undefined,
           fills(child, "width"),
@@ -1174,27 +1235,19 @@ const layFrame = (frame: Scene.Frame, fonts: Metrics.Fonts, sizes: Sizes): Laid 
       }
       // Padding insets all it holds, placed or pinned: `at` and `align` measure the same inside,
       // `width` by `height`.
-      const pin = (child: Scene.Node, sized: Sized, width: number, height: number) => {
-        const { at, anchor } = child
+      const pin = (child: BoxNode, sized: Sized, width: number, height: number) => {
+        const at = fixedPoint(child.at)
         const align = alignOf(child.align, layout.align)
         const x = pad.left + (at === undefined ? share(align.x) * width : resolve(at.x, width))
         const y = pad.top + (at === undefined ? share(align.y) * height : resolve(at.y, height))
-        const ax = anchorOf(anchor, "x", at === undefined ? align.x : hugsLines(child) ? child.textAlign : undefined)
-        const ay = anchorOf(anchor, "y", at === undefined ? align.y : undefined)
-        const top =
-          y -
-          (ay === "baseline"
-            ? (sized.baseline ?? 0)
-            : ay === "lastBaseline"
-              ? (sized.lastBaseline ?? 0)
-              : share(ay) * sized.height)
-        return { x: x - share(ax) * sized.width, y: top }
+        const pin = at === undefined ? pinOf(child, sized, align.x ?? "start", align.y) : pinOf(child, sized)
+        return { x: x - pin.x, y: y - pin.y }
       }
       // Its size: its placed children's biggest, and as far as what's pinned by `at` reaches from
       // its top-left, as an SVG `<g>`'s drawings and a path's outline do. What's pinned by `align`
       // is placed by its size, so it doesn't size it, as SwiftUI's `overlay` doesn't.
-      const reachOf = (child: Scene.Node, sized: Sized) => {
-        const { at } = child
+      const reachOf = (child: BoxNode, sized: Sized) => {
+        const at = fixedPoint(child.at)
         if (at === undefined) return positioned(child) ? [] : [{ right: sized.width, bottom: sized.height }]
         const corner = pin(child, sized, 0, 0)
         return [
@@ -1204,7 +1257,7 @@ const layFrame = (frame: Scene.Frame, fonts: Metrics.Fonts, sizes: Sizes): Laid 
           },
         ]
       }
-      const reached = [...laid].flatMap(([index, sized]) => reachOf(node.children[index] ?? node, sized))
+      const reached = [...laid].flatMap(([index, sized]) => reachOf(flowByIndex.get(index) ?? node, sized))
       // What waits to fill an axis has a size of its own along the other, which sizes the group
       // too: measured by its content where it fills, it reaches along the axes it doesn't.
       const waiting = [...flowing, ...atPinned].filter(({ child }) => waits(child))
@@ -1249,7 +1302,7 @@ const layFrame = (frame: Scene.Frame, fonts: Metrics.Fonts, sizes: Sizes): Laid 
         )
       }
       for (const [index, sized] of laid) {
-        const child = node.children[index] ?? node
+        const child = flowByIndex.get(index) ?? node
         if (positioned(child)) {
           const at = pin(child, sized, inW, inH)
           placed.push({ index, sized, x: at.x, y: at.y })
@@ -1265,7 +1318,7 @@ const layFrame = (frame: Scene.Frame, fonts: Metrics.Fonts, sizes: Sizes): Laid 
       }
       placed.sort((a, b) => a.index - b.index)
       // Its baseline is its highest placed child's, as Flutter's `Stack`'s is.
-      const placedOnes = placed.filter(({ index }) => !positioned(node.children[index] ?? node))
+      const placedOnes = placed.filter(({ index }) => !positioned(flowByIndex.get(index) ?? node))
       const firsts = placedOnes.flatMap(({ y, sized }) => (sized.baseline === undefined ? [] : [y + sized.baseline]))
       const lasts = placedOnes.flatMap(({ y, sized }) =>
         sized.lastBaseline === undefined ? [] : [y + sized.lastBaseline],
@@ -1273,7 +1326,7 @@ const layFrame = (frame: Scene.Frame, fonts: Metrics.Fonts, sizes: Sizes): Laid 
       if (firsts.length > 0) baseline = Math.min(...firsts)
       if (lasts.length > 0) lastBaseline = Math.max(...lasts)
     } else if (layout.direction === "grid") {
-      node.children.forEach(ignoreGrow)
+      for (const { child, index } of flowingChildren) ignoreGrow(child, index)
       const { x: gapX, y: gapY } = gaps(layout.gap)
       const across = innerW ?? maxW
       if (across === undefined) {
@@ -1295,7 +1348,7 @@ const layFrame = (frame: Scene.Frame, fonts: Metrics.Fonts, sizes: Sizes): Laid 
         typeof columns === "number" || "min" in columns ? Array.from({ length: count }, () => "fill" as const) : columns
       const occupiedUntil: Array<number> = []
       let cursor = { row: 0, column: 0 }
-      const cells = node.children.map((child, index) => {
+      const cells = flowingChildren.map(({ child, index }) => {
         placeAlong(child, alignOf(child.align, layout.align).x)
         if (positioned(child)) {
           warn(
@@ -1358,12 +1411,12 @@ const layFrame = (frame: Scene.Frame, fonts: Metrics.Fonts, sizes: Sizes): Laid 
       // A cell fills its cell along each axis neither it nor the grid aligns, but for what keeps an
       // aspect of its own (a picture, a path in a viewBox, an `aspect`), which sits at the start, as
       // CSS grid doesn't stretch items with an aspect ratio.
-      const keepsAspect = (child: Scene.Node) =>
+      const keepsAspect = (child: BoxNode) =>
         child.aspect !== undefined ||
         child._tag === "Image" ||
         child._tag === "Video" ||
         (child._tag === "Path" && child.viewBox !== undefined)
-      const alignIn = (child: Scene.Node) => {
+      const alignIn = (child: BoxNode) => {
         const align = alignOf(child.align, layout.align)
         return keepsAspect(child) ? { x: align.x ?? "start", y: align.y ?? "start" } : align
       }
@@ -1438,7 +1491,7 @@ const layFrame = (frame: Scene.Frame, fonts: Metrics.Fonts, sizes: Sizes): Laid 
         tightCross: boolean,
       ) => (row ? roomOf(along, tightMain, acrossRoom, tightCross) : roomOf(acrossRoom, tightCross, along, tightMain))
 
-      const all = node.children.map((child, index) => ({ child, index }))
+      const all = flowingChildren
       if (!row) for (const { child } of all) placeAlong(child, alignOf(child.align, layout.align).x)
       for (const { child, index } of all) {
         if (positioned(child)) {
@@ -1465,8 +1518,8 @@ const layFrame = (frame: Scene.Frame, fonts: Metrics.Fonts, sizes: Sizes): Laid 
           )
         }
       }
-      const grows = (child: Scene.Node) => child.grow !== undefined || fills(child, main)
-      const weight = (child: Scene.Node) => child.grow ?? (fills(child, main) ? 1 : 0)
+      const grows = (child: BoxNode) => child.grow !== undefined || fills(child, main)
+      const weight = (child: BoxNode) => child.grow ?? (fills(child, main) ? 1 : 0)
       const unbounded = innerMain === undefined
       const contentMain = unbounded && strippedAxes.get(node)?.has(main) === true
       if (!contentMain) {
@@ -1478,19 +1531,19 @@ const layFrame = (frame: Scene.Frame, fonts: Metrics.Fonts, sizes: Sizes): Laid 
           )
         }
       }
-      const flexes = (child: Scene.Node) => grows(child) && !unbounded
-      const sizedAlong = (child: Scene.Node) => typeof child[main] === "number" || percent(child[main]) !== undefined
-      const fillsAcross = (child: Scene.Node) => fills(child, cross)
+      const flexes = (child: BoxNode) => grows(child) && !unbounded
+      const sizedAlong = (child: BoxNode) => typeof child[main] === "number" || percent(child[main]) !== undefined
+      const fillsAcross = (child: BoxNode) => fills(child, cross)
       const wrapping = layout.direction === "row" && layout.wrap === true
       const crossKnown = innerCross !== undefined && !wrapping
-      const crossAlign = (child: Scene.Node): Point | "baseline" => {
+      const crossAlign = (child: BoxNode): Point | "baseline" => {
         const mine = row ? alongY(child.align) : alongX(child.align)
         return mine ?? layout.align ?? "start"
       }
       // While measuring a child along `main`, keep its final cross size when the cross axis is
       // already known, so a filling row inside a column measures at its real width instead of
       // collapsing its growing children.
-      const measureAcross = (child: Scene.Node, stripMain: boolean) => {
+      const measureAcross = (child: BoxNode, stripMain: boolean) => {
         const known = fillsAcross(child) && crossKnown
         const strip: ReadonlyArray<Axis> = stripMain ? (known ? [main] : [cross, main]) : known ? [] : [cross]
         const mark: ReadonlyArray<Axis> = stripMain ? [main] : []
@@ -1524,7 +1577,7 @@ const layFrame = (frame: Scene.Frame, fonts: Metrics.Fonts, sizes: Sizes): Laid 
       )
       const gapsIn = (line: ReadonlyArray<{ index: number }>) =>
         gap * Math.max(0, line.filter(({ index }) => !empty.has(index)).length - 1)
-      const lines: Array<Array<{ child: Scene.Node; index: number }>> = []
+      const lines: Array<Array<{ child: BoxNode; index: number }>> = []
       if (wrapping) {
         // What's empty takes no gap here either, so it moves no break.
         let used = 0
@@ -1634,7 +1687,7 @@ const layFrame = (frame: Scene.Frame, fonts: Metrics.Fonts, sizes: Sizes): Laid 
 
       // 3. Across: its own size, or the line's biggest child, those that fill across measured by
       //    their content, as CSS's stretch is. Then what fills across takes the line's.
-      const layAt = (index: number, child: Scene.Node, acrossRoom: number | undefined, tightCross: boolean) => {
+      const layAt = (index: number, child: BoxNode, acrossRoom: number | undefined, tightCross: boolean) => {
         const { size, tight, capped } = along.get(index) ?? { size: 0, tight: true, capped: false }
         const room = flowRoom(tight || capped ? size : undefined, tight, acrossRoom, tightCross)
         // What grows takes its share, whatever size it says along, as Flutter's `Expanded` does.
@@ -1662,7 +1715,7 @@ const layFrame = (frame: Scene.Frame, fonts: Metrics.Fonts, sizes: Sizes): Laid 
       }
       // By baseline, a line reaches from its highest ascent to its lowest descent, as Flutter's rows do.
       // What has no baseline sits at the top, so its height counts as any child's, not as a descent.
-      const byBaseline = (line: ReadonlyArray<{ child: Scene.Node; index: number }>) => {
+      const byBaseline = (line: ReadonlyArray<{ child: BoxNode; index: number }>) => {
         const held = line.flatMap(({ child, index }) => {
           const sized = laid.get(index)
           return crossAlign(child) === "baseline" && sized?.baseline !== undefined ? [sized] : []
@@ -1769,7 +1822,7 @@ const layFrame = (frame: Scene.Frame, fonts: Metrics.Fonts, sizes: Sizes): Laid 
           x + child.width > width + 0.5 ? "right" : undefined,
           y + child.height > height + 0.5 ? "bottom" : undefined,
         ].filter((side) => side !== undefined)
-        const kid = node.children[index]
+        const kid = flowByIndex.get(index)
         // A child pinned with `at` is where its author put it: only what the layout placed is its to answer for.
         if (past.length > 0 && kid !== undefined && kid.at === undefined) {
           warn(
@@ -1780,6 +1833,48 @@ const layFrame = (frame: Scene.Frame, fonts: Metrics.Fonts, sizes: Sizes): Laid 
           )
         }
       }
+    }
+    // References use the finished group's room, without contributing to its size.
+    for (const { child, index } of attachedChildren) {
+      const where = childAt(child, index)
+      let sized: Sized
+      if (child._tag === "LinkedPath") {
+        sized = {
+          width: 0,
+          height: 0,
+          emit: () => {
+            const drawn = Drawn.Group({ children: [] })
+            if (measuring === 0) {
+              hasReferences = true
+              sources.set(drawn, { node: child })
+              anchors.set(drawn, { _tag: "LinkedPath", path: child, where })
+            }
+            return drawn
+          },
+        }
+      } else {
+        if (child.grow !== undefined || child.span !== undefined) {
+          warn(where, "ignored", "an anchored node is outside the group's layout: remove its grow or span")
+        }
+        const basisWidth = Math.max(0, width - padX)
+        const basisHeight = Math.max(0, height - padY)
+        placeAlong(child, anchorAlong(child.anchor))
+        const fillWidth = fills(child, "width")
+        const fillHeight = fills(child, "height")
+        sized = lay(
+          child,
+          {
+            width: fillWidth ? basisWidth : undefined,
+            height: fillHeight ? basisHeight : undefined,
+            tightWidth: fillWidth,
+            tightHeight: fillHeight,
+            basisWidth,
+            basisHeight,
+          },
+          where,
+        )
+      }
+      placed.push({ index, sized, x: 0, y: 0 })
     }
     // Paint by `zIndex`, then in the view's order.
     const depth = (index: number) => node.children[index]?.zIndex ?? 0
@@ -1857,8 +1952,9 @@ const layFrame = (frame: Scene.Frame, fonts: Metrics.Fonts, sizes: Sizes): Laid 
     : drawn._tag === "Group"
       ? drawn
       : Drawn.Group({ children: [drawn] })
+  const attached = hasReferences ? Anchors.resolve(top, anchors, boxes, sources, fail, paintLinkedPath) : top
   return {
-    frame: Drawn.Frame({ width: frame.width, height: frame.height, root: top }),
+    frame: Drawn.Frame({ width: frame.width, height: frame.height, root: attached }),
     errors,
     findings,
     boxes,
