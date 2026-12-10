@@ -223,7 +223,7 @@ export default Film.composition({
 | `h.layer` | A group drawn to its own pixels first, then through `filters` in order: `.style({ resolution, sampling: "pixelated", filters: [Scene.Filter.Dither(...), Scene.Filter.Grain(...), Scene.Filter.Posterize(...), Scene.Filter.GradientMap(...), Scene.Filter.Displace(...), Scene.Filter.Holes(...), Own.with(params)] })`; `Look` chains them into a look, `filters: Look.chalk()` |
 | `h.mask(...)` | Inside a group: shows the group's other children only where it draws |
 | `h.rect`, `h.ellipse` | `.geometry({ width, height })`; a rect's style takes `radius` |
-| `h.path.source("M 0 0 L 100 0")` | SVG path data or a measured `Path.Path`, in its own box from (0, 0) |
+| `h.path.source("M 0 0 L 100 0")` | SVG path data, a measured `Path.Path`, or a filled `Path.Region`, in its own box from (0, 0) |
 | `h.path.moveTo(from).lineTo(to)` | A path in the parent group's coordinates after layout. Its points can come from `Video.ref` |
 | `h.label.children("text", h.span.style({...}).children("styled"))` | Text in lines, or along a curve with `geometry({ path: { d, offset } })` |
 | `h.image.source(Logo)` | An `Assets.image` declared in `assets.images`; `style({ fit, sampling })` |
@@ -249,6 +249,14 @@ Decode a route with `Schema.decodeEffect(Path.Path)(svgPathData)` when preparing
 visible path directly to `h.path.source`. Pin it to the same origin and box as the marker to
 keep them aligned. For a brush reveal, keep the masked picture together and omit that whole
 group when the trim is empty. A group with an empty mask still draws its children.
+
+Use `Path.bounds(path)` for the tight unpainted box and `Path.resample(path, { maxSpacing })`
+to place marks by local arc length on each contour. `Path.warp(path, mapPoint)` returns a `Result`
+with an outline approximated by joined mapped points. Decode `Path.Region` for a filled silhouette.
+`Path.union`, `Path.subtract`, `Path.intersect` and `Path.offset` give reusable regions in the same
+coordinate space. Use `Effect.fromResult` in shot preparation and handle `Result` in a frame view.
+An empty region drawn inside `h.mask` hides the picture. `Path.boundary(region)` gives an `Option`
+of a measurable edge, and `Path.toSvg(region)` can supply `clip: { d }`.
 
 Every node's style also takes, applied to it and its children after layout: `opacity`,
 `translate: { x, y }`, `transform: { scale, scaleX, scaleY, skewX, skewY, rotation, origin }`

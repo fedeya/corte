@@ -1,4 +1,4 @@
-import { Effect, Option, Schema } from "effect"
+import { Effect, Option, Result, Schema } from "effect"
 import { Animation, Assets, Composition, Easing, Film, Path, Video } from "corte-video"
 import { Valley } from "../cuadro/media.ts"
 import { inter } from "../hello-video/settings.ts"
@@ -15,11 +15,11 @@ const brush = "M -154 101 C 109 52 338 139 558 86 S 973 209 688 256 S 188 187 19
 const logo =
   "M 390 110 C 497 107 556 178 555 264 S 479 442 389 442 S 225 374 225 286 S 290 140 356 142 S 457 198 444 245 S 352 299 333 345 S 343 430 389 442"
 
+const shape = (h: Video.H, path: Path.Path | Path.Region | string) =>
+  h.path.geometry({ ...panel, at: origin, anchor: "start" }).source(path)
+
 const stroke = (h: Video.H, path: Path.Path | string, color: string, width: number) =>
-  h.path
-    .geometry({ ...panel, at: origin, anchor: "start" })
-    .source(path)
-    .style({ stroke: { color, width, cap: "round", join: "round" } })
+  shape(h, path).style({ stroke: { color, width, cap: "round", join: "round" } })
 
 const window = (h: Video.H, fill: string) =>
   h.group
@@ -161,6 +161,138 @@ const Glint = Video.view({
   },
 })
 
+const readPath = Schema.decodeSync(Path.Path)
+const readRegion = Schema.decodeSync(Path.Region)
+
+const Lights = Video.view({
+  name: "PathLights",
+  reads: { time: Video.Time },
+  view: (h) => {
+    const stretch = progressAt(h.reads.time, { lead: 8, hold: 10 })
+    const cable = readPath(`M118 446 C228 446 242 ${240 - 240 * stretch} 411 270 S570 446 ${605 + 54 * stretch} 390`)
+    const { x, y, width, height } = Path.bounds(cable)
+    const lights = Path.resample(cable, { maxSpacing: 23 }).flatMap(({ points }) => points)
+    return poster(h, {
+      heading: "CABLE DE LUCES",
+      title: ["La curva", "crece"],
+      detail: ["Las luces se redistribuyen.", "El rótulo sigue el borde."],
+      background: "#16253D",
+      accent: "#A4D7FF",
+    }).children(
+      window(h, "#203756").children(
+        h.rect
+          .geometry({ at: { x, y }, width, height })
+          .style({ stroke: { color: "#8EAECB", width: 1, dash: [5, 7] } }),
+        stroke(h, cable, "#769CAF", 3),
+        lights.map((at) =>
+          h.ellipse
+            .geometry({ at, anchor: "center", width: 10, height: 10 })
+            .style({ fill: "#FFDF96", shadow: { x: 0, y: 0, blur: 8, color: "#FF9D42", opacity: 0.9 } }),
+        ),
+        text(h, `${lights.length} LUCES`, x + width - 116, y - 42, 21, "#CBEAFF", 130),
+      ),
+    )
+  },
+})
+
+const Plate = Video.view({
+  name: "PathPlate",
+  props: Schema.Struct({ plate: Path.Region, windows: Path.Region }),
+  reads: { time: Video.Time },
+  view: (h) => {
+    const edge = 80 + 620 * progressAt(h.reads.time, { lead: 8, hold: 14 })
+    const slit = readRegion(`M0 0 H${edge} V624 H0 Z`)
+    const opening = Result.getOrThrow(Path.intersect(h.props.windows, slit))
+    const face = Result.getOrThrow(Path.subtract(h.props.plate, opening))
+    return poster(h, {
+      heading: "TROQUEL",
+      title: ["La placa", "se abre"],
+      detail: ["Dos formas se unen.", "Un barrido descubre la foto."],
+      background: "#3C211D",
+      accent: "#FCC682",
+    }).children(
+      window(h, "#4A2922").children(
+        h.group
+          .geometry(panel)
+          .children(
+            h.mask(shape(h, opening).style({ fill: "#FFFFFF" })),
+            h.image.source(Valley).geometry(panel).style({ fit: "cover" }),
+          ),
+        shape(h, face).style({ fill: "#F7D9A6" }),
+        text(h, "VALLE DEL SUR", 104, 144, 22, "#603727"),
+      ),
+    )
+  },
+})
+
+const Sticker = Video.view({
+  name: "PathSticker",
+  props: Schema.Struct({ mark: Path.Region }),
+  reads: { time: Video.Time },
+  view: (h) => {
+    const distance = 24 * progressAt(h.reads.time, { lead: 8, hold: 14 })
+    const backing = Result.getOrThrow(Path.offset(h.props.mark, { distance, join: "round" }))
+    return poster(h, {
+      heading: "STICKER",
+      title: ["El borde", "se expande"],
+      detail: ["La silueta crece hacia", "afuera la misma distancia."],
+      background: "#342132",
+      accent: "#FFBFD3",
+    }).children(
+      window(h, "#673D57").children(
+        shape(h, backing).style({ fill: "#FFF1D5" }),
+        shape(h, h.props.mark).style({ fill: "#DB5A91" }),
+        text(h, `+${Math.round(distance)} PX`, 36, 34, 25, "#FFF1D5"),
+      ),
+    )
+  },
+})
+
+const Wave = Video.view({
+  name: "PathWave",
+  props,
+  reads: { time: Video.Time },
+  view: (h) => {
+    const phase = h.reads.time.frame / 12
+    const amplitude = 48 * progressAt(h.reads.time, { lead: 8, hold: 14 })
+    const waved = Result.getOrThrow(
+      Path.warp(h.props.path, ({ x, y }) => ({ x, y: y + amplitude * Math.sin(x / 94 - phase) }), {
+        maxSegmentLength: 5,
+      }),
+    )
+    return poster(h, {
+      heading: "DEFORMACIÓN",
+      title: ["El logo", "se ondula"],
+      detail: ["La onda mueve cada", "punto de las letras."],
+      background: "#172B25",
+      accent: "#BCED9F",
+    }).children(
+      window(h, "#21443B").children(
+        shape(h, waved).style({
+          fill: "#C3F4A2",
+          fillRule: "evenodd",
+          shadow: { x: 0, y: 14, blur: 18, color: "#14271F", opacity: 0.8 },
+        }),
+      ),
+    )
+  },
+})
+
+const plate = "M106 112 H674 Q706 112 706 144 V480 Q706 512 674 512 H106 Q74 512 74 480 V144 Q74 112 106 112 Z"
+const firstWindow =
+  "M197 278 Q262 182 318 232 L440 324 Q455 339 440 362 L358 435 Q340 449 317 433 L197 340 Q176 322 197 278 Z"
+const secondWindow =
+  "M375 325 L467 245 Q493 222 526 252 L603 327 Q625 347 600 371 L527 435 Q505 451 482 436 L376 364 Q355 347 375 325 Z"
+const spark =
+  "M390 108 C411 240 457 281 603 314 C470 344 416 388 390 520 C359 391 312 344 176 314 C316 285 365 236 390 108 Z"
+const ola = [
+  "M107 316 A75 75 0 1 1 257 316 A75 75 0 1 1 107 316 Z",
+  "M148 316 A34 34 0 1 1 216 316 A34 34 0 1 1 148 316 Z",
+  "M294 241 H335 V351 H414 V391 H294 Z",
+  "M425 391 L480 241 H546 L605 391 H558 L548 361 H480 L470 391 Z",
+  "M494 323 H535 L514 264 Z",
+].join(" ")
+
 export default Composition.entry(
   Film.composition({
     video,
@@ -170,6 +302,21 @@ export default Composition.entry(
         yield* Film.shot(Route, preparePath(route), { length: "5 seconds" })
         yield* Film.shot(Brush, preparePath(brush), { length: "5 seconds" })
         yield* Film.shot(Glint, preparePath(logo), { length: "5 seconds" })
+        yield* Film.shot(Lights, Effect.void, { length: "4 seconds" })
+        yield* Film.shot(
+          Plate,
+          Effect.gen(function* () {
+            const decode = Schema.decodeEffect(Path.Region)
+            const first = yield* decode(firstWindow)
+            const second = yield* decode(secondWindow)
+            return { plate: yield* decode(plate), windows: yield* Effect.fromResult(Path.union(first, second)) }
+          }),
+          { length: "4 seconds" },
+        )
+        yield* Film.shot(Sticker, Schema.decodeEffect(Path.Region)(spark).pipe(Effect.map((mark) => ({ mark }))), {
+          length: "4 seconds",
+        })
+        yield* Film.shot(Wave, preparePath(ola), { length: "4 seconds" })
       }),
   }),
 )

@@ -32,6 +32,9 @@ export const addon = {
     "checkSksl",
     "applySkslFilter",
     "drawSkslSource",
+    "pathRegion",
+    "combinePathRegions",
+    "offsetPathRegion",
   ],
 }
 

@@ -1,12 +1,15 @@
 import * as Cause from "effect/Cause"
 import * as Effect from "effect/Effect"
 import * as Option from "effect/Option"
+import * as Predicate from "effect/Predicate"
+import * as Result from "effect/Result"
 import * as Schema from "effect/Schema"
 import * as SchemaIssue from "effect/SchemaIssue"
 import * as SchemaTransformation from "effect/SchemaTransformation"
 import * as Curves from "./internal/path-curves.ts"
 import * as SvgPath from "./internal/path-data.ts"
 import * as Geometry from "./internal/path-geometry.ts"
+import * as Regions from "./internal/path-region.ts"
 
 class MeasuredPath {
   readonly #geometry: Geometry.Geometry
@@ -17,6 +20,10 @@ class MeasuredPath {
 
   static geometry(path: MeasuredPath): Geometry.Geometry {
     return path.#geometry
+  }
+
+  static is(path: MeasuredPath | FilledRegion): path is MeasuredPath {
+    return #geometry in path
   }
 }
 
@@ -60,6 +67,80 @@ export const Path: Schema.Codec<MeasuredPath, string> = Schema.String.pipe(
 /** A validated path with positive finite length. @category models */
 export type Path = typeof Path.Type
 
+class FilledRegion {
+  readonly #svg: string
+
+  constructor(svg: string) {
+    this.#svg = svg
+  }
+
+  static svg(region: FilledRegion): string {
+    return region.#svg
+  }
+}
+
+/** A geometry operation could not make a usable result. An empty region is a success. @category errors */
+export class GeometryError extends Schema.TaggedError<GeometryError>()("GeometryError", {
+  operation: Schema.Literals(["region", "union", "subtract", "intersect", "offset", "warp"]),
+  message: Schema.String,
+  cause: Schema.optionalKey(Schema.Defect()),
+}) {}
+
+const regionResult = (
+  operation: Exclude<GeometryError["operation"], "warp">,
+  compute: (binding: Effect.Success<typeof Regions.binding>) => string,
+): Result.Result<FilledRegion, GeometryError> =>
+  Effect.runSync(
+    Regions.binding.pipe(
+      Effect.flatMap((binding) => Effect.try(() => new FilledRegion(compute(binding)))),
+      Effect.mapError((cause) => {
+        const detail = "cause" in cause && cause.cause !== undefined ? cause.cause : cause
+        return new GeometryError({
+          operation,
+          message: `Path.${operation}: ${Predicate.isError(detail) ? detail.message : String(detail)}`,
+          cause,
+        })
+      }),
+      Effect.result,
+    ),
+  )
+
+const makeRegion = (svg: string, evenOdd: boolean) =>
+  regionResult("region", (binding) => Regions.inLocalSpace(svg, (local) => binding.pathRegion(local(svg), evenOdd)))
+
+/**
+ * A filled area in local coordinates, possibly empty. The codec reads and writes SVG path data
+ * with the nonzero fill rule. It closes open contours and resolves crossings when decoding. Its
+ * oriented boundaries paint the same area with either fill rule. Contour order can change.
+ * Use `Path.region(path, { fillRule: "evenodd" })` to interpret a measured path by parity instead.
+ * Send a region directly to `h.path.source`, or serialize it with `Path.toSvg` for a clip.
+ * Working with filled areas uses corte's native package. Coordinates must stay distinguishable
+ * at the scale of the operation, which uses Skia's single-precision coordinates.
+ *
+ * @category models
+ */
+export const Region: Schema.Codec<FilledRegion, string> = Schema.String.pipe(
+  Schema.decodeTo(
+    Schema.instanceOf(FilledRegion),
+    SchemaTransformation.transformEffect({
+      decode: (svg, options) => {
+        if (!SvgPath.isPathData(svg)) {
+          return Effect.fail(
+            new SchemaIssue.InvalidValue({ expected: "complete SVG path data with finite coordinates" }, svg, options),
+          )
+        }
+        return Effect.fromResult(makeRegion(svg, false)).pipe(
+          Effect.mapError((error) => new SchemaIssue.InvalidValue({ expected: error.message }, svg, options)),
+        )
+      },
+      encode: (area) => Effect.succeed(toSvg(area)),
+    }),
+  ),
+)
+
+/** A drawable filled area, including the empty area. @category models */
+export type Region = typeof Region.Type
+
 /**
  * The position on a path and the unit vector in its direction of travel, both in the path's own
  * coordinates.
@@ -71,6 +152,20 @@ export interface Sample {
   readonly tangent: Curves.Point
 }
 
+/** A tight, unpainted box in the path's coordinate space. @category models */
+export interface Bounds {
+  readonly x: number
+  readonly y: number
+  readonly width: number
+  readonly height: number
+}
+
+/** The sampled points on one contour in drawing order. @category models */
+export interface ResampledContour {
+  readonly closed: boolean
+  readonly points: readonly [Curves.Point, ...Array<Curves.Point>]
+}
+
 /**
  * Total distance along the path, in its own coordinate units. Moves between disconnected
  * contours add no length. Layout and drawing transforms are applied after measurement.
@@ -78,6 +173,14 @@ export interface Sample {
  * @category measurements
  */
 export const length = (path: Path): number => MeasuredPath.geometry(path).length
+
+/**
+ * Tight bounds of the path's segments, before layout or paint. A horizontal or vertical path can
+ * have a zero dimension. Pad such a box before using it as a `viewBox`, which needs positive sizes.
+ *
+ * @category measurements
+ */
+export const bounds = (path: Path): Bounds => Geometry.bounds(MeasuredPath.geometry(path))
 
 const clampFraction = (method: string, parameter: string, value: number): number => {
   if (!Number.isFinite(value)) {
@@ -121,8 +224,126 @@ export const trim = (path: Path, range: { readonly from: number; readonly to: nu
 }
 
 /**
- * The path as SVG path data, suitable for the `d` attribute on an SVG path or for `clip: { d }`.
+ * Sample each contour independently at equal distances in local units, at most `maxSpacing`
+ * apart along the curve. Open contours include both ends. Closed contours include their seam
+ * once and respect the spacing across it. A zero-length contour gives one point. Revising the
+ * length can change the count. A non-positive or non-finite spacing or a request for more than
+ * one million points raises `Cause.IllegalArgumentError`.
+ *
+ * @category measurements
+ */
+export const resample = (path: Path, options: { readonly maxSpacing: number }): ReadonlyArray<ResampledContour> =>
+  Geometry.resample(MeasuredPath.geometry(path), options.maxSpacing)
+
+/**
+ * Deform a path by mapping points in its own coordinates. Subdivide every source segment into
+ * spans at most `maxSegmentLength` apart along the curve and join the mapped points with straight
+ * segments. The setting controls sampling density on the input and defaults to 1/200 of the
+ * total source length. Preserve contour order, corners and closure. A collapsed or non-finite
+ * result or an invalid sampling request fails.
+ *
+ * @category geometry
+ */
+export const warp = (
+  path: Path,
+  mapPoint: (point: Curves.Point) => Curves.Point,
+  options?: { readonly maxSegmentLength?: number },
+): Result.Result<Path, GeometryError> => {
+  try {
+    const source = MeasuredPath.geometry(path)
+    const maxSegmentLength = options?.maxSegmentLength ?? Math.max(Number.MIN_VALUE, source.length / 200)
+    const geometry = Geometry.warp(source, mapPoint, maxSegmentLength)
+    return geometry === undefined
+      ? Result.fail(
+          new GeometryError({ operation: "warp", message: "Path.warp needs a result with positive finite length" }),
+        )
+      : Result.succeed(new MeasuredPath(geometry))
+  } catch (error) {
+    return Result.fail(
+      new GeometryError({
+        operation: "warp",
+        message: Predicate.isError(error) ? error.message : String(error),
+        cause: error,
+      }),
+    )
+  }
+}
+
+/**
+ * Take the area a path would fill, closing open contours and resolving overlaps. The fill rule
+ * defaults to `nonzero`. An outline with no filled area gives a drawable empty region.
+ *
+ * @category geometry
+ */
+export const region = (
+  path: Path,
+  options?: { readonly fillRule?: "nonzero" | "evenodd" },
+): Result.Result<Region, GeometryError> => makeRegion(toSvg(path), options?.fillRule === "evenodd")
+
+/** The measurable boundary of a filled region, or `None` for an empty region. @category geometry */
+export const boundary = (area: Region): Option.Option<Path> => readBoundary(toSvg(area))
+
+const readBoundary = Schema.decodeOption(Path)
+
+const combine = (left: Region, right: Region, operation: Regions.Operation): Result.Result<Region, GeometryError> => {
+  const a = toSvg(left)
+  const b = toSvg(right)
+  if (a === Regions.empty) return Result.succeed(operation === "union" ? right : left)
+  if (b === Regions.empty) return Result.succeed(operation === "intersect" ? right : left)
+  return regionResult(operation, (binding) =>
+    Regions.inLocalSpace(a, (local) => binding.combinePathRegions(local(a), local(b), operation)),
+  )
+}
+
+/** Combine both filled areas. The regions share one local coordinate space. @category geometry */
+export const union = (left: Region, right: Region): Result.Result<Region, GeometryError> =>
+  combine(left, right, "union")
+
+/** Cut the second filled area out of the first, in their shared coordinates. @category geometry */
+export const subtract = (left: Region, right: Region): Result.Result<Region, GeometryError> =>
+  combine(left, right, "subtract")
+
+/**
+ * Keep the shared area in the regions' common coordinates. Disjoint regions give a successful
+ * empty region. An empty region in `h.mask` masks the entire group.
+ *
+ * @category geometry
+ */
+export const intersect = (left: Region, right: Region): Result.Result<Region, GeometryError> =>
+  combine(left, right, "intersect")
+
+/**
+ * Move the filled boundary by a signed distance in local units. Positive grows the area and
+ * shrinks its holes, and can join islands. Negative shrinks the area and can split or erase it.
+ * Zero returns the same region. Join defaults to `round`. A `miter` join bevels when its length
+ * exceeds the four-to-one limit.
+ * Animate from the original region on each frame to preserve details when the distance reverses.
+ *
+ * @category geometry
+ */
+export const offset = (
+  area: Region,
+  options: { readonly distance: number; readonly join?: Regions.Join },
+): Result.Result<Region, GeometryError> => {
+  if (!Number.isFinite(options.distance)) {
+    return Result.fail(new GeometryError({ operation: "offset", message: "Path.offset expects a finite distance" }))
+  }
+  const svg = toSvg(area)
+  return options.distance === 0 || svg === Regions.empty
+    ? Result.succeed(area)
+    : regionResult("offset", (binding) =>
+        Regions.inLocalSpace(svg, (local) =>
+          binding.offsetPathRegion(local(svg), options.distance, options.join ?? "round"),
+        ),
+      )
+}
+
+/**
+ * The outline as SVG path data, suitable for the `d` attribute on an SVG path or for `clip: { d }`.
+ * Regions use the nonzero fill rule, including when their contours make holes. An empty region
+ * encodes as a move with no drawing commands, so it works as an empty drawing or clip.
  *
  * @category encoding
  */
-export const toSvg = (path: Path): string => MeasuredPath.geometry(path).svg
+export const toSvg = (path: Path | Region): string =>
+  MeasuredPath.is(path) ? MeasuredPath.geometry(path).svg : FilledRegion.svg(path)
