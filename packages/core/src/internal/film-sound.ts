@@ -201,7 +201,7 @@ export type Played = Pick<Film.Layout, "timing" | "sounds" | "takes" | "nests">
  * through its fades, filters, gain and pan, each stem out as its role. Only what its placements play
  * of it is mixed, and what rings into that, so a long nest played briefly costs what it plays.
  */
-export const soundtrack = (played: Played, fps: Moment.FrameRate): Mixing => soundtrackAt(played, fps, 0)
+export const soundtrack = (played: Played, fps: Moment.FrameRate): Mixing => soundtrackAt(played, fps, [played.timing])
 
 /** What of a nest's mix is asked for: `spans` of its samples, of the `total` it runs to. */
 interface Asked {
@@ -223,7 +223,7 @@ interface Planned {
 const soundtrackAt = (
   { timing, sounds, takes, nests }: Played,
   fps: Moment.FrameRate,
-  depth: number,
+  around: ReadonlyArray<Timing>,
   asked?: Asked,
 ): Mixing => {
   const passes = new Map<string, Source>()
@@ -261,7 +261,7 @@ const soundtrackAt = (
   // Each placement of a nest, read from a stem the length of the nest's mix, before it's made.
   const placements = timing.nests.flatMap((placed, index) => {
     const nest = nests.get(placed.nest)
-    if (nest === undefined || unheard(placed) || depth >= Nests.maxNesting) return []
+    if (nest === undefined || around.includes(nest.timing) || unheard(placed)) return []
     const { nest: name, ...clip } = placed
     const asSound = (role: Role): Placed => ({ ...clip, sound: name, role, loop: false })
     const { video, total } = nestVideo(nest.timing, fps)
@@ -306,8 +306,7 @@ const soundtrackAt = (
   const mixed = new Map<string, ReadonlyArray<readonly [Role, ReadonlyArray<Soundtrack.Piece>]>>()
   const nested = placements.flatMap(({ index, name, nest, video, asSound, stem }, at) => {
     const stems =
-      mixed.get(name) ??
-      stemsOf({ timing: nest.timing, sounds, takes, nests }, video, depth + 1, readOf.get(name) ?? [])
+      mixed.get(name) ?? stemsOf({ timing: nest.timing, sounds, takes, nests }, video, around, readOf.get(name) ?? [])
     mixed.set(name, stems)
     return stems.flatMap(([role, pieces]): ReadonlyArray<readonly [Planned, number]> => {
       // Each stem as a recording of the nest, out as its role.
@@ -418,6 +417,7 @@ const mixedNests = new WeakMap<
   Timing,
   Pick<Played, "sounds" | "takes" | "nests"> & {
     readonly fps: Moment.FrameRate
+    readonly around: ReadonlyArray<Timing>
     readonly spans: ReadonlyArray<Soundtrack.Span>
     readonly stems: ReadonlyArray<readonly [Role, ReadonlyArray<Soundtrack.Piece>]>
   }
@@ -432,7 +432,7 @@ const mixedNests = new WeakMap<
 const stemsOf = (
   played: Played,
   video: Spec,
-  depth: number,
+  around: ReadonlyArray<Timing>,
   read: ReadonlyArray<Soundtrack.Span>,
 ): ReadonlyArray<readonly [Role, ReadonlyArray<Soundtrack.Piece>]> => {
   const { totalSamples } = Soundtrack.extent(video)
@@ -445,7 +445,10 @@ const stemsOf = (
     known.fps === video.fps &&
     known.sounds === played.sounds &&
     known.takes === played.takes &&
-    known.nests === played.nests
+    known.nests === played.nests &&
+    // A cyclic layout supplied by hand can skip different placements through different parents.
+    known.around.length === around.length &&
+    known.around.every((timing, index) => timing === around[index])
   if (
     same &&
     spans.every((span) =>
@@ -457,9 +460,9 @@ const stemsOf = (
     return known.stems
   }
   const asked = { spans: same ? Soundtrack.joined([...known.spans, ...spans]) : spans, total: totalSamples }
-  const { clips, strips } = soundtrackAt(played, video.fps, depth, asked)
+  const { clips, strips } = soundtrackAt(played, video.fps, [...around, played.timing], asked)
   const stems = clips.length === 0 ? [] : Soundtrack.stems({ clips, video, strips, spans: asked.spans })
-  mixedNests.set(played.timing, { ...played, fps: video.fps, spans: asked.spans, stems })
+  mixedNests.set(played.timing, { ...played, fps: video.fps, around, spans: asked.spans, stems })
   return stems
 }
 
@@ -661,15 +664,15 @@ const withNests = <H extends Heard>(
   fps: Moment.FrameRate,
   own: (cut: Played, window: Window) => ReadonlyArray<H>,
   window: Window = always,
-  depth = 0,
+  around: ReadonlyArray<Timing> = [played.timing],
 ): ReadonlyArray<H> => {
   const cutEnd = played.timing.end
   const nested = played.timing.nests.flatMap((placed) => {
     const nest = played.nests.get(placed.nest)
-    if (nest === undefined || unheard(placed) || depth >= Nests.maxNesting) return []
+    if (nest === undefined || around.includes(nest.timing) || unheard(placed)) return []
     const within = Nests.heardWindow(placed, window.from, window.to, cutEnd)
     if (within === undefined) return []
-    return withNests({ ...played, timing: nest.timing }, fps, own, within, depth + 1).flatMap(
+    return withNests({ ...played, timing: nest.timing }, fps, own, within, [...around, nest.timing]).flatMap(
       (heard): ReadonlyArray<H> => {
         const at = heardThrough(placed, heard, cutEnd)
         if (at === undefined) return []

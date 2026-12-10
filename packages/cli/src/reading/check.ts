@@ -803,19 +803,21 @@ const activeNests = (
   if (layout === undefined) return new Map()
   const { fps } = prepared.video
   const found = new Map<string, Array<FlickWindow>>()
-  const walk = (timing: Film.Timing, from: number, to: number, depth: number) => {
-    if (depth >= Nests.maxNesting) return
+  const walk = (timing: Film.Timing, from: number, to: number, around: ReadonlyArray<Film.Timing>) => {
     for (const placed of timing.nests) {
+      const inner = layout.nests.get(placed.nest)
+      if (inner !== undefined && around.includes(inner.timing)) continue
       const window = Nests.heardWindow(placed, from, to, timing.end)
       if (window === undefined) continue
       const windows = found.get(placed.nest)
       if (windows === undefined) found.set(placed.nest, [window])
       else windows.push(window)
-      const inner = layout.nests.get(placed.nest)
-      if (inner !== undefined) walk(inner.timing, window.from, window.to, depth + 1)
+      if (inner !== undefined) walk(inner.timing, window.from, window.to, [...around, inner.timing])
     }
   }
-  walk(layout.timing, Moment.fromFrameUnsafe(startFrame, fps).flicks, Moment.fromFrameUnsafe(endFrame, fps).flicks, 0)
+  walk(layout.timing, Moment.fromFrameUnsafe(startFrame, fps).flicks, Moment.fromFrameUnsafe(endFrame, fps).flicks, [
+    layout.timing,
+  ])
   return found
 }
 

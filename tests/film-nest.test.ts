@@ -159,13 +159,13 @@ describe("Film.nest", () => {
       const failed = yield* Effect.flip(prepared.sceneAt(Composition.FrameIndex.make(0)))
       expect(failed).toMatchObject({
         _tag: "FrameError",
-        reason: { _tag: "NestInsideItselfError", nest: "mirror", through: ["mirror", "mirror"] },
+        reason: { _tag: "NestInsideItselfError", nest: "mirror", frame: 0, through: ["mirror", "mirror"] },
       })
-      expect(failed.message).toContain('The nest "mirror" is drawn inside itself, through mirror → mirror')
+      expect(failed.message).toContain('Frame 0 of the nest "mirror" is drawn inside itself, through mirror → mirror')
     }).pipe(Effect.provide(services)),
   )
 
-  it.effect("draws a long chain of nests, each showing the one before, which no nest is inside", () =>
+  it.effect("draws, mixes and captions a chain of 41 nests", () =>
     Effect.gen(function* () {
       const Show = Video.view({
         name: "Show",
@@ -178,7 +178,7 @@ describe("Film.nest", () => {
       })
       const showing = (inner: Film.Nest<unknown>) =>
         Effect.gen(function* () {
-          const clip = yield* Footage.play(inner, { gain: 0 })
+          const clip = yield* Footage.play(inner)
           yield* Film.until(clip.end)
           return { clip }
         })
@@ -187,14 +187,60 @@ describe("Film.nest", () => {
         assets,
         timeline: () =>
           Effect.gen(function* () {
-            // Deeper than any loop the old depth limit let through: a chain is drawn whole.
-            let inner = yield* Film.nest("n0", Film.shot(Show, Effect.as(Effect.sleep("1 second"), {})), {
+            let inner = yield* Film.nest("n0", Film.shot(Show, Narrator.say("Deep.").pipe(Effect.as({}))), {
               size: { width: 20, height: 20 },
             })
             for (let k = 1; k <= 40; k++) {
               inner = yield* Film.nest(`n${k}`, Film.shot(Show, showing(inner)), { size: { width: 20, height: 20 } })
             }
             yield* Film.shot(Show, showing(inner))
+          }),
+      }).pipe(Composition.provide(Narrator.toLayer(fake([]))))
+      const prepared = yield* Composition.prepare(film, undefined)
+      expect(prepared.captions.map(({ text, startFrame }) => [text, startFrame])).toEqual([["Deep.", 0]])
+      const clips = clipsOf(prepared)
+      expect(clips.map(({ name, role }) => [name, role])).toEqual([["n40", "dialogue"]])
+      expect(clips[0]?.channels[0]?.[1000]).toBeGreaterThan(0.1)
+      const alone = yield* Film.nestOf(prepared, "n40")
+      expect(alone.captions.map(({ text }) => text)).toEqual(["Deep."])
+      const { look } = yield* skiaOver(prepared.assets)
+      const pixels = yield* look(yield* prepared.sceneAt(Composition.FrameIndex.make(0)))
+      expect(pixels.at(10, 10)).toEqual([0, 255, 0])
+    }).pipe(Effect.provide(services)),
+  )
+
+  it.effect("draws an earlier frame of the same nest when the reference ends there", () =>
+    Effect.gen(function* () {
+      const Earlier = Video.view({
+        name: "Earlier",
+        props: Schema.Struct({ clip: Footage.Clip }),
+        reads: { time: Video.Time },
+        view: (h, { clip }) => h.video.clip(clip, h.reads.time).geometry({ at: { x: 0, y: 0 }, width: 20, height: 20 }),
+      })
+      const second = Moment.makeUnsafe("0.1 seconds")
+      const end = Moment.makeUnsafe("0.2 seconds")
+      const clip: Footage.Clip = { video: "echo", start: second, end, from: Duration.zero, rate: 1 }
+      const film = Film.composition({
+        video,
+        assets,
+        timeline: () =>
+          Effect.gen(function* () {
+            const echo = yield* Film.nest(
+              "echo",
+              Effect.gen(function* () {
+                yield* Film.shot(Fill, Effect.sleep("0.1 seconds").pipe(Effect.as({ color: green })))
+                yield* Film.shot(Earlier, Effect.sleep("0.1 seconds").pipe(Effect.as({ clip })))
+              }),
+              { size: { width: 20, height: 20 } },
+            )
+            yield* Film.shot(
+              Earlier,
+              Effect.gen(function* () {
+                const clip = yield* Footage.play(echo, { from: "0.1 seconds" })
+                yield* Film.until(clip.end)
+                return { clip }
+              }),
+            )
           }),
       })
       const prepared = yield* Composition.prepare(film, undefined)

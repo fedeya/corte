@@ -2426,17 +2426,23 @@ const prepare = Effect.fnUntraced(function* <E, R, Sources extends Pixels.Any, C
     ...Laying.sizesOf(assets),
     ...[...nests].map(([name, laid]) => [name, laid.size] as const),
   ])
-  const withNests = (picture: Scene.Frame): Effect.Effect<Scene.Frame, PictureError> => {
+  interface NestFrame {
+    readonly nest: string
+    readonly frame: Composition.FrameIndex
+  }
+  const withNests = (
+    picture: Scene.Frame,
+    ancestors: ReadonlyArray<NestFrame> = [],
+  ): Effect.Effect<Scene.Frame, PictureError> => {
     if (nestPictures.size === 0) return Effect.succeed(picture)
     let checked = Decoded.has(picture)
     // Where each video goes is layout's to say: each frame laid out once, a placement's box in it is
     // the nest's, and a nest's own frame says where the nests it places go.
     const boxesOf = (frame: Scene.Frame) => Laying.lay(frame, assets.fonts, sizes).boxes
-    // `around` is the nests a node is drawn inside, outermost first: a nest among them is drawn
-    // inside itself. The film has finitely many nests, so a path that repeats none ends.
+    // Only revisiting the same frame would lead back through the same references.
     const node = (
       given: Scene.Node,
-      around: ReadonlyArray<string>,
+      around: ReadonlyArray<NestFrame>,
       boxes: Laying.Laid["boxes"],
     ): Effect.Effect<Scene.Node, PictureError> => {
       switch (given._tag) {
@@ -2457,20 +2463,20 @@ const prepare = Effect.fnUntraced(function* <E, R, Sources extends Pixels.Any, C
         case "Video": {
           const nested = nestPictures.get(given.asset)
           if (nested === undefined) return Effect.succeed(given)
-          const from = around.indexOf(given.asset)
+          const frame = Composition.FrameIndex.make(nestFrame(given.time, fps, nested.end))
+          const from = around.findIndex((entry) => entry.nest === given.asset && entry.frame === frame)
           if (from >= 0) {
-            const through = [...around.slice(from), given.asset]
+            const through = [...around.slice(from).map(({ nest }) => nest), given.asset]
             return Effect.fail(
               new Composition.FrameError({
-                reason: new Composition.NestInsideItselfError({ nest: given.asset, through }),
+                reason: new Composition.NestInsideItselfError({ nest: given.asset, frame, through }),
               }),
             )
           }
-          const index = nestFrame(given.time, fps, nested.end)
-          return nested.picture.withOverlays(Composition.FrameIndex.make(index)).pipe(
+          return nested.picture.withOverlays(frame).pipe(
             Effect.flatMap((drawn) => {
               checked &&= Decoded.has(drawn)
-              return group(drawn.root, [...around, given.asset], boxesOf(drawn))
+              return group(drawn.root, [...around, { nest: given.asset, frame }], boxesOf(drawn))
             }),
             // The view that drew the video draws the nest in its place.
             Effect.map((root) =>
@@ -2487,7 +2493,7 @@ const prepare = Effect.fnUntraced(function* <E, R, Sources extends Pixels.Any, C
     }
     const group = (
       given: Scene.Group,
-      around: ReadonlyArray<string>,
+      around: ReadonlyArray<NestFrame>,
       boxes: Laying.Laid["boxes"],
     ): Effect.Effect<Scene.Group, PictureError> =>
       Effect.map(
@@ -2500,7 +2506,7 @@ const prepare = Effect.fnUntraced(function* <E, R, Sources extends Pixels.Any, C
         }),
         ({ children, mask }) => DrawnBy.carry(given, { ...given, children, ...(mask === undefined ? {} : { mask }) }),
       )
-    return Effect.map(group(picture.root, [], boxesOf(picture)), (root) => {
+    return Effect.map(group(picture.root, ancestors, boxesOf(picture)), (root) => {
       const drawn = Scene.Frame({ width: picture.width, height: picture.height, root })
       return checked ? Decoded.mark(drawn) : drawn
     })
@@ -2729,7 +2735,9 @@ const prepare = Effect.fnUntraced(function* <E, R, Sources extends Pixels.Any, C
                 reason: new Composition.FrameOutOfRangeError({ frame, durationInFrames: nested.frames }),
               }),
             )
-          : Effect.flatMap(nested.picture.withOverlays(frame), withNests),
+          : Effect.flatMap(nested.picture.withOverlays(frame), (picture) =>
+              withNests(picture, [{ nest: name, frame }]),
+            ),
       scenes: scenesOf(nested.picture),
       layout: nestLayout,
       captions: captionsOf(nestLayout, fps, nested.frames, lingerFrames),
