@@ -1,10 +1,10 @@
-import { createHash } from "node:crypto"
 import * as Effect from "effect/Effect"
 import * as FileSystem from "effect/FileSystem"
 import * as Layer from "effect/Layer"
 import * as Option from "effect/Option"
 import * as Path from "effect/Path"
 import * as Schema from "effect/Schema"
+import * as Digest from "effect/crypto/Digest"
 import { pcm16 } from "../internal/wav.ts"
 import * as Measure from "../internal/measure.ts"
 import * as Cache from "./cache.ts"
@@ -291,32 +291,35 @@ export const trimSilence = (wav: Uint8Array): Uint8Array => {
   return wav
 }
 
+// With WebCrypto's SHA-256, which every runtime corte runs on has: a take's settings, not a secret.
+const sha256 = (bytes: Uint8Array) =>
+  Digest.Digest.use((digest) => digest.digestHex(Digest.sha256, bytes)).pipe(Effect.provide(Digest.layerWebCrypto))
+
+const encoder = new TextEncoder()
+
+// A take's key: the first half of its description's SHA-256, in hex.
+const keyOf = (described: string) => Effect.map(sha256(encoder.encode(described)), (hex) => hex.slice(0, 32))
+
 // A take is the line, its settings, what said it, and how corte trims it.
 const takeKey = (engine: string, line: Line, recording: string | undefined) =>
-  createHash("sha256")
-    .update(
-      JSON.stringify([
-        "trimmed",
-        engine,
-        line.model ?? null,
-        line.text,
-        line.voice ?? null,
-        line.language ?? null,
-        line.speed ?? null,
-        // Only when set, so a take said before intensities or recorded voices keeps its key.
-        ...(line.intensity === undefined ? [] : [line.intensity]),
-        ...(recording === undefined ? [] : [recording]),
-      ]),
-    )
-    .digest("hex")
-    .slice(0, 32)
+  keyOf(
+    JSON.stringify([
+      "trimmed",
+      engine,
+      line.model ?? null,
+      line.text,
+      line.voice ?? null,
+      line.language ?? null,
+      line.speed ?? null,
+      // Only when set, so a take said before intensities or recorded voices keeps its key.
+      ...(line.intensity === undefined ? [] : [line.intensity]),
+      ...(recording === undefined ? [] : [recording]),
+    ]),
+  )
 
 // A take an engine of any kind said, by the cast's id: the line, its pace and how it's acted.
 const engineKey = (id: string, language: string | undefined, line: Voice.Line<Voice.Acting>) =>
-  createHash("sha256")
-    .update(JSON.stringify(["engine", id, language ?? null, line.text, line.speed ?? null, line.intensity ?? null]))
-    .digest("hex")
-    .slice(0, 32)
+  keyOf(JSON.stringify(["engine", id, language ?? null, line.text, line.speed ?? null, line.intensity ?? null]))
 
 /**
  * Takes kept in corte's cache, a file each by its key: those missing are said, all at once, and
@@ -373,15 +376,15 @@ const takes = Effect.fnUntraced(function* (synthesizer: Synthesizer["Service"], 
       Effect.flatMap((url) => path.fromFileUrl(url).pipe(Effect.mapError(failed(`"${voice}" isn't a file URL`)))),
     )
     const bytes = yield* fs.readFile(file).pipe(Effect.mapError(failed(`Cannot read the voice ${file}`)))
-    recordings.set(voice, createHash("sha256").update(bytes).digest("hex"))
+    recordings.set(voice, yield* sha256(bytes))
   }
-  return yield* keep(
-    lines.map((line) => ({
-      line,
-      key: takeKey(synthesizer.id(line), line, line.voice === undefined ? undefined : recordings.get(line.voice)),
-    })),
-    (missing) => Effect.map(synthesizer.speak(missing), (said) => said.map(trimSilence)),
+  const wanted = yield* Effect.forEach(lines, (line) =>
+    Effect.map(
+      takeKey(synthesizer.id(line), line, line.voice === undefined ? undefined : recordings.get(line.voice)),
+      (key) => ({ line, key }),
+    ),
   )
+  return yield* keep(wanted, (missing) => Effect.map(synthesizer.speak(missing), (said) => said.map(trimSilence)))
 })
 
 /**
@@ -423,10 +426,10 @@ export const cached = <const Acts extends Voice.Acting = never, E = never, R = n
       ...(language === undefined ? {} : { language }),
       ...(acts === undefined ? {} : { acts }),
       speak: (lines) =>
-        keep(
-          lines.map((line) => ({ line, key: engineKey(id, language, line) })),
-          (missing) => engine.speak(missing),
-        ).pipe(Effect.provideContext(platform)),
+        Effect.forEach(lines, (line) => Effect.map(engineKey(id, language, line), (key) => ({ line, key }))).pipe(
+          Effect.flatMap((wanted) => keep(wanted, (missing) => engine.speak(missing))),
+          Effect.provideContext(platform),
+        ),
     }
     return implementation
   })

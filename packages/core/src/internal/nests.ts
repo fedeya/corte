@@ -6,11 +6,27 @@ import type { PlacedNest, Timing } from "./timeline.ts"
 // how a moment of the nest's own time maps to the cut that's walked from. A cut holds only what it
 // places itself, so this is the one place a moment crosses from a nest to the cut around it.
 
-/** How deep nests are placed inside each other: one past it can only be placed inside itself. */
-export const maxNesting = 32
-
 /** The nests a walk reads, by name: each one's own timing. */
 export type NestTimings = ReadonlyMap<string, { readonly timing: Timing }>
+
+/** Whether the same cut can be reached again on its own placement path. */
+export const hasCycle = (timing: Timing, nests: NestTimings): boolean => {
+  const active = new Set<Timing>()
+  const finished = new Set<Timing>()
+  const walk = (cut: Timing): boolean => {
+    if (active.has(cut)) return true
+    if (finished.has(cut)) return false
+    active.add(cut)
+    for (const placed of cut.nests) {
+      const inner = nests.get(placed.nest)
+      if (inner !== undefined && walk(inner.timing)) return true
+    }
+    active.delete(cut)
+    finished.add(cut)
+    return false
+  }
+  return walk(timing)
+}
 
 /**
  * The moment of the cut a nest is placed in at which the nest's own `moment` plays: through the
@@ -62,17 +78,17 @@ export const firstPlayed = (
   nests: NestTimings,
 ): ReadonlyMap<string, (moment: Moment.Moment) => Moment.Moment> => {
   const found = new Map<string, (moment: Moment.Moment) => Moment.Moment>()
-  const walk = (cut: Timing, depth: number, toRoot: (moment: Moment.Moment) => Moment.Moment) => {
-    if (depth >= maxNesting) return
+  const walk = (cut: Timing, toRoot: (moment: Moment.Moment) => Moment.Moment) => {
     for (const placed of cut.nests) {
       if (found.has(placed.nest)) continue
+      const inner = nests.get(placed.nest)
+      if (inner?.timing === timing) continue
       const played = (moment: Moment.Moment) => toRoot(toPlacing(placed, moment))
       found.set(placed.nest, played)
-      const inner = nests.get(placed.nest)
-      if (inner !== undefined) walk(inner.timing, depth + 1, played)
+      if (inner !== undefined) walk(inner.timing, played)
     }
   }
-  walk(timing, 0, (moment) => moment)
+  walk(timing, (moment) => moment)
   return found
 }
 
@@ -122,31 +138,29 @@ export const heardIn = <A extends { readonly start: Moment.Moment; readonly end:
   own: (timing: Timing) => ReadonlyArray<A>,
   plays: (placed: PlacedNest) => boolean = () => true,
 ): ReadonlyArray<Found<A>> => {
-  const walk = (cut: Timing, depth: number): ReadonlyArray<Found<A>> => [
+  const walk = (cut: Timing, around: ReadonlyArray<Timing>): ReadonlyArray<Found<A>> => [
     ...own(cut),
-    ...(depth >= maxNesting
-      ? []
-      : cut.nests.flatMap((placed, index) => {
-          const inner = nests.get(placed.nest)
-          if (inner === undefined || !plays(placed)) return []
-          return walk(inner.timing, depth + 1).flatMap((found) => {
-            const at = playedThrough(placed, found.start, found.end, cut.end)
-            if (at === undefined) return []
-            const label = `${placed.nest} #${index}${found.nest === undefined ? "" : ` / ${found.nest}`}`
-            return [
-              {
-                ...found,
-                start: at.start,
-                end: at.end,
-                nest: label,
-                cut: at.cut || found.cut === true,
-                through: [{ placed, cut }, ...(found.through ?? [])],
-              },
-            ]
-          })
-        })),
+    ...cut.nests.flatMap((placed, index) => {
+      const inner = nests.get(placed.nest)
+      if (inner === undefined || around.includes(inner.timing) || !plays(placed)) return []
+      return walk(inner.timing, [...around, inner.timing]).flatMap((found) => {
+        const at = playedThrough(placed, found.start, found.end, cut.end)
+        if (at === undefined) return []
+        const label = `${placed.nest} #${index}${found.nest === undefined ? "" : ` / ${found.nest}`}`
+        return [
+          {
+            ...found,
+            start: at.start,
+            end: at.end,
+            nest: label,
+            cut: at.cut || found.cut === true,
+            through: [{ placed, cut }, ...(found.through ?? [])],
+          },
+        ]
+      })
+    }),
   ]
-  return walk(timing, 0)
+  return walk(timing, [timing])
 }
 
 /** The nests placed under `timing`, at any depth, by name, in the order a walk first meets them. */

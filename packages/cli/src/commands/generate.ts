@@ -7,6 +7,7 @@ import * as Option from "effect/Option"
 import * as Path from "effect/Path"
 import * as Result from "effect/Result"
 import * as Schema from "effect/Schema"
+import * as Stdio from "effect/Stdio"
 import * as Digest from "effect/crypto/Digest"
 import * as Argument from "effect/cli/Argument"
 import * as Command from "effect/cli/Command"
@@ -64,26 +65,29 @@ const asker = Effect.fnUntraced(function* (shareReferences: boolean) {
 })
 
 /** This command again, with `--share-references`: what to run once the user agrees. */
-const withConsent = Effect.sync(
-  () =>
-    `corte ${process.argv
-      .slice(2)
-      .filter((word) => word !== "--share-references")
-      .map(quoted)
-      .join(" ")} --share-references`,
+const withConsent = Stdio.Stdio.use(({ args }) => args).pipe(
+  Effect.map(
+    (words) =>
+      `corte ${words
+        .filter((word) => word !== "--share-references")
+        .map(quoted)
+        .join(" ")} --share-references`,
+  ),
 )
 
 /** This command again, choosing one take: as it was typed, its `--takes` (and any `--take`, `--dry-run`) swapped for `--take <n>`. */
-const pickCommand = Effect.sync(() => {
-  const words = process.argv.slice(2)
-  const kept: Array<string> = []
-  for (let index = 0; index < words.length; index++) {
-    const word = words[index] ?? ""
-    if (word === "--takes" || word === "--take") index++
-    else if (!word.startsWith("--takes=") && !word.startsWith("--take=") && word !== "--dry-run") kept.push(word)
-  }
-  return `corte ${kept.map(quoted).join(" ")} --take <n>`
-})
+const pickCommand = Effect.map(
+  Stdio.Stdio.use(({ args }) => args),
+  (words) => {
+    const kept: Array<string> = []
+    for (let index = 0; index < words.length; index++) {
+      const word = words[index] ?? ""
+      if (word === "--takes" || word === "--take") index++
+      else if (!word.startsWith("--takes=") && !word.startsWith("--take=") && word !== "--dry-run") kept.push(word)
+    }
+    return `corte ${kept.map(quoted).join(" ")} --take <n>`
+  },
+)
 
 /** What to say of takes of one picture that came out the same: the generator may ignore the take. */
 const sameTakes = Effect.fnUntraced(
@@ -116,10 +120,13 @@ const sameTakes = Effect.fnUntraced(
 
 /** This plan's command again, as it was typed, without `--dry-run`, choosing a take for each `image`. */
 const chooseCommand = (images: ReadonlyArray<number>) =>
-  Effect.sync(() => {
-    const words = process.argv.slice(2).filter((word) => word !== "--dry-run")
-    return `corte ${[...words.map(quoted), ...images.map((image) => `--choose ${image}=<n>`)].join(" ")}`
-  })
+  Effect.map(
+    Stdio.Stdio.use(({ args }) => args),
+    (args) => {
+      const words = args.filter((word) => word !== "--dry-run")
+      return `corte ${[...words.map(quoted), ...images.map((image) => `--choose ${image}=<n>`)].join(" ")}`
+    },
+  )
 
 /** The refusal again, with the command that sends once the user agrees. */
 const withRetry = (refused: Generate.ConsentRequired) =>

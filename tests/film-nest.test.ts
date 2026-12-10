@@ -119,6 +119,156 @@ describe("Film.nest", () => {
     }).pipe(Effect.provide(services)),
   )
 
+  it.effect("reports every frame in a nest's picture cycle", () =>
+    Effect.gen(function* () {
+      // A clip is a value, so a nest's own view can name the nest: drawing it would never end.
+      const Again = Video.view({
+        name: "Again",
+        props: Schema.Struct({ clip: Footage.Clip }),
+        reads: { time: Video.Time },
+        view: (h, { clip }) => h.video.clip(clip, h.reads.time).geometry({ at: { x: 0, y: 0 }, width: 20, height: 20 }),
+      })
+      const second = Moment.makeUnsafe("0.1 seconds")
+      const next: Footage.Clip = {
+        video: "mirror",
+        start: Moment.zero,
+        end: second,
+        from: Duration.millis(100),
+        rate: 1,
+      }
+      const previous: Footage.Clip = {
+        ...next,
+        start: second,
+        end: Moment.makeUnsafe("0.2 seconds"),
+        from: Duration.zero,
+      }
+      const film = Film.composition({
+        video,
+        assets,
+        timeline: () =>
+          Effect.gen(function* () {
+            const mirror = yield* Film.nest(
+              "mirror",
+              Effect.gen(function* () {
+                yield* Film.shot(Again, Effect.as(Effect.sleep("0.1 seconds"), { clip: next }), { key: "first" })
+                yield* Film.shot(Again, Effect.as(Effect.sleep("0.1 seconds"), { clip: previous }), { key: "second" })
+              }),
+              { size: { width: 20, height: 20 } },
+            )
+            yield* Film.shot(
+              Split,
+              Effect.gen(function* () {
+                const left = yield* Footage.play(mirror, { gain: 0 })
+                yield* Film.until(left.end)
+                return { left, right: left }
+              }),
+            )
+          }),
+      })
+      const prepared = yield* Composition.prepare(film, undefined)
+      const failed = yield* Effect.flip(prepared.sceneAt(Composition.FrameIndex.make(0)))
+      expect(failed).toMatchObject({
+        _tag: "FrameError",
+        reason: {
+          _tag: "NestInsideItselfError",
+          through: [
+            { nest: "mirror", frame: 0 },
+            { nest: "mirror", frame: 1 },
+            { nest: "mirror", frame: 0 },
+          ],
+        },
+      })
+      expect(failed.message).toContain(
+        'Frame 0 of the nest "mirror" is drawn inside itself, through mirror[0] → mirror[1] → mirror[0]',
+      )
+    }).pipe(Effect.provide(services)),
+  )
+
+  it.effect("draws, mixes and captions a chain of 41 nests", () =>
+    Effect.gen(function* () {
+      const Show = Video.view({
+        name: "Show",
+        props: Schema.Struct({ clip: Schema.optional(Footage.Clip) }),
+        reads: { time: Video.Time },
+        view: (h, { clip }) =>
+          clip === undefined
+            ? h.rect.geometry({ at: { x: 0, y: 0 }, width: 20, height: 20 }).style({ fill: green })
+            : h.video.clip(clip, h.reads.time).geometry({ at: { x: 0, y: 0 }, width: 20, height: 20 }),
+      })
+      const showing = (inner: Film.Nest<unknown>) =>
+        Effect.gen(function* () {
+          const clip = yield* Footage.play(inner)
+          yield* Film.until(clip.end)
+          return { clip }
+        })
+      const film = Film.composition({
+        video,
+        assets,
+        timeline: () =>
+          Effect.gen(function* () {
+            let inner = yield* Film.nest("n0", Film.shot(Show, Narrator.say("Deep.").pipe(Effect.as({}))), {
+              size: { width: 20, height: 20 },
+            })
+            for (let k = 1; k <= 40; k++) {
+              inner = yield* Film.nest(`n${k}`, Film.shot(Show, showing(inner)), { size: { width: 20, height: 20 } })
+            }
+            yield* Film.shot(Show, showing(inner))
+          }),
+      }).pipe(Composition.provide(Narrator.toLayer(fake([]))))
+      const prepared = yield* Composition.prepare(film, undefined)
+      expect(prepared.captions.map(({ text, startFrame }) => [text, startFrame])).toEqual([["Deep.", 0]])
+      const clips = clipsOf(prepared)
+      expect(clips.map(({ name, role }) => [name, role])).toEqual([["n40", "dialogue"]])
+      expect(clips[0]?.channels[0]?.[1000]).toBeGreaterThan(0.1)
+      const alone = yield* Film.nestOf(prepared, "n40")
+      expect(alone.captions.map(({ text }) => text)).toEqual(["Deep."])
+      const { look } = yield* skiaOver(prepared.assets)
+      const pixels = yield* look(yield* prepared.sceneAt(Composition.FrameIndex.make(0)))
+      expect(pixels.at(10, 10)).toEqual([0, 255, 0])
+    }).pipe(Effect.provide(services)),
+  )
+
+  it.effect("draws an earlier frame of the same nest when the reference ends there", () =>
+    Effect.gen(function* () {
+      const Earlier = Video.view({
+        name: "Earlier",
+        props: Schema.Struct({ clip: Footage.Clip }),
+        reads: { time: Video.Time },
+        view: (h, { clip }) => h.video.clip(clip, h.reads.time).geometry({ at: { x: 0, y: 0 }, width: 20, height: 20 }),
+      })
+      const second = Moment.makeUnsafe("0.1 seconds")
+      const end = Moment.makeUnsafe("0.2 seconds")
+      const clip: Footage.Clip = { video: "echo", start: second, end, from: Duration.zero, rate: 1 }
+      const film = Film.composition({
+        video,
+        assets,
+        timeline: () =>
+          Effect.gen(function* () {
+            const echo = yield* Film.nest(
+              "echo",
+              Effect.gen(function* () {
+                yield* Film.shot(Fill, Effect.sleep("0.1 seconds").pipe(Effect.as({ color: green })))
+                yield* Film.shot(Earlier, Effect.sleep("0.1 seconds").pipe(Effect.as({ clip })))
+              }),
+              { size: { width: 20, height: 20 } },
+            )
+            yield* Film.shot(
+              Earlier,
+              Effect.gen(function* () {
+                const clip = yield* Footage.play(echo, { from: "0.1 seconds" })
+                yield* Film.until(clip.end)
+                return { clip }
+              }),
+            )
+          }),
+      })
+      const prepared = yield* Composition.prepare(film, undefined)
+      const { look } = yield* skiaOver(prepared.assets)
+      const pixels = yield* look(yield* prepared.sceneAt(Composition.FrameIndex.make(0)))
+      expect(pixels.at(10, 10)).toEqual([0, 255, 0])
+    }).pipe(Effect.provide(services)),
+  )
+
   it.effect("tells a view which of its shots a placement shows, with Cut.nested", () =>
     Effect.gen(function* () {
       const Green = Video.view({ name: "Green", view: (h) => h.group() })

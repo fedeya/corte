@@ -1,3 +1,5 @@
+// A download is hashed as it streams in, and Effect's Digest hashes only whole buffers: a model of
+// hundreds of megabytes would sit in memory to be checked.
 import { createHash } from "node:crypto"
 import * as Effect from "effect/Effect"
 import * as FileSystem from "effect/FileSystem"
