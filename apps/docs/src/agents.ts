@@ -447,7 +447,7 @@ export const sections: ReadonlyArray<Section> = [
           "$ corte doctor",
           "corte doctor · darwin-arm64",
           "✓ ffmpeg                   9.0.2, with libx264 · rendering movies, reading video and sound",
-          "✓ gpu                      corte-space-darwin-arm64 · 3D (Space) and shaders",
+          "✓ gpu                      corte-native-darwin-arm64 · 3D (Space) and shaders",
           "✓ voice:kokoro             Kokoro 82M · Speech.model",
           "✓ hearing                  Whisper small · corte listen's words",
           "✓ reading:pp-ocrv6-medium  PP-OCRv6 medium · corte find --text, recommended",

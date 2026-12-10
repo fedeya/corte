@@ -1,11 +1,13 @@
 // The packages npm has of corte: what the build, the publish and the release workflow agree on.
 
+import { nativePackageName } from "../packages/core/src/internal/native.ts"
+
 /** corte itself, published from dist/, where `bun run build` writes the manifest npm sees. */
 export const corte = "packages/corte"
 
-/** A native addon of corte's: a Rust library, shipped in a package per platform. */
+/** A native addon of corte's, built as a Rust library and shipped with the other addons. */
 export interface Addon {
-  /** Its packages are corte-<name>-<platform>. */
+  /** The name `natives build` and `natives smoke` use to select it. */
   readonly name: "skia" | "space"
   /** The file its package ships, which corte opens. */
   readonly file: string
@@ -13,7 +15,7 @@ export interface Addon {
   readonly manifest: string
   readonly member?: string
   readonly library: string
-  /** What the package is, for its manifest and README, with `{platform}` for where it runs. */
+  /** What the addon does, for the package README. */
   readonly description: string
   /** How it draws, on each operating system: "it draws …". */
   readonly draws: Readonly<Record<Platform["os"], string>>
@@ -48,8 +50,7 @@ export const addons: ReadonlyArray<Addon> = [
     manifest: "packages/skia/native/Cargo.toml",
     member: "video-skia-addon",
     library: "video_skia_addon",
-    description:
-      "The Skia rasterizer of corte, and its frame converter for the encoder, built for {platform}. Installed by corte when it fits.",
+    description: "the Skia rasterizer and frame converter for the encoder",
     draws: {
       darwin: "on the CPU or on the GPU with Metal",
       linux: "on the CPU or on the GPU with Vulkan",
@@ -57,23 +58,21 @@ export const addons: ReadonlyArray<Addon> = [
     },
     needs: { linux: "fontconfig and FreeType, which most systems have (`apt install libfontconfig1`)" },
     exports: ["SkiaRasterizer", "openGpu", "rgbaToYuv420"],
-    notice: `The addon links code under these licenses, each available from its crate on crates.io:
-
-- [Skia](https://skia.org) and [skia-safe](https://github.com/rust-skia/rust-skia): BSD-3-Clause and MIT.
+    notice: `- [Skia](https://skia.org) and [skia-safe](https://github.com/rust-skia/rust-skia): BSD-3-Clause and MIT.
 - [ash](https://github.com/ash-rs/ash) for Vulkan: MIT or Apache-2.0. [objc2](https://github.com/madsmtm/objc2)
   for Metal: MIT, with the framework bindings also available under Zlib or Apache-2.0.
 - [usvg](https://github.com/linebender/resvg), which imports SVG artwork, and the crates it
   reads text with (fontdb, harfrust, skrifa): MIT or Apache-2.0.
 - [yuvutils-rs](https://github.com/awxkee/yuvutils-rs), which converts frames for the encoder:
   BSD-3-Clause or Apache-2.0.
-- [napi-rs](https://napi.rs): MIT. [image](https://github.com/image-rs/image): MIT or Apache-2.0.`,
+- [image](https://github.com/image-rs/image): MIT or Apache-2.0.`,
   },
   {
     name: "space",
     file: "corte_space.node",
     manifest: "packages/space-native/Cargo.toml",
     library: "corte_space",
-    description: "The GPU renderer behind corte's 3D, built for {platform}. Installed by corte when it fits.",
+    description: "the renderer for 3D (`Space`) and shaders (`Pixels.shader`)",
     draws: {
       darwin: "on the GPU with Metal",
       linux: "on the GPU with Vulkan",
@@ -81,11 +80,9 @@ export const addons: ReadonlyArray<Addon> = [
     },
     needs: { linux: "a Vulkan driver; without a GPU, Mesa's software one draws (`apt install mesa-vulkan-drivers`)" },
     exports: ["Renderer", "Shader", "textMesh"],
-    notice: `The addon links code under these licenses, each available from its crate on crates.io:
-
-- [wgpu](https://wgpu.rs) and [naga](https://github.com/gfx-rs/wgpu): MIT or Apache-2.0.
+    notice: `- [wgpu](https://wgpu.rs) and [naga](https://github.com/gfx-rs/wgpu): MIT or Apache-2.0.
 - [ttf-parser](https://github.com/harfbuzz/ttf-parser) and [lyon](https://github.com/nical/lyon), for 3D text: MIT or Apache-2.0.
-- [napi-rs](https://napi.rs): MIT. [serde](https://serde.rs), [bytemuck](https://github.com/Lokathor/bytemuck)
+- [serde](https://serde.rs), [bytemuck](https://github.com/Lokathor/bytemuck)
   and [pollster](https://github.com/zesterer/pollster): MIT or Apache-2.0 (bytemuck also Zlib).`,
   },
 ]
@@ -146,18 +143,12 @@ export const platforms: ReadonlyArray<Platform> = [
   },
 ]
 
-/** The package of `addon` for `platform`. */
-export const nativeName = (addon: Addon, platform: Platform) => `corte-${addon.name}-${platform.key}`
-
 /** Where that package lives in the repo. */
-export const nativeDirectory = (addon: Addon, platform: Platform) => `packages/natives/${addon.name}-${platform.key}`
+export const nativeDirectory = (platform: Platform) => `packages/natives/native-${platform.key}`
 
 /** Every native package, platform by platform. */
-export const natives = platforms.flatMap((platform) =>
-  addons.map((addon) => ({
-    addon,
-    platform,
-    name: nativeName(addon, platform),
-    directory: nativeDirectory(addon, platform),
-  })),
-)
+export const natives = platforms.map((platform) => ({
+  platform,
+  name: nativePackageName(platform.key),
+  directory: nativeDirectory(platform),
+}))

@@ -1,0 +1,26 @@
+# corte-native-darwin-x64
+
+This package contains corte's native renderers for macOS on Intel. `corte-video` lists it as an optional dependency, and your package manager installs the one that fits the machine.
+
+- `corte_skia.node` is the Skia rasterizer and frame converter for the encoder. It draws on the CPU or on the GPU with Metal.
+- `corte_space.node` is the renderer for 3D (`Space`) and shaders (`Pixels.shader`). It draws on the GPU with Metal.
+
+## Third-party code
+
+The addons link code under these licenses, each available from its crate on crates.io:
+
+- [Skia](https://skia.org) and [skia-safe](https://github.com/rust-skia/rust-skia): BSD-3-Clause and MIT.
+- [ash](https://github.com/ash-rs/ash) for Vulkan: MIT or Apache-2.0. [objc2](https://github.com/madsmtm/objc2)
+  for Metal: MIT, with the framework bindings also available under Zlib or Apache-2.0.
+- [usvg](https://github.com/linebender/resvg), which imports SVG artwork, and the crates it
+  reads text with (fontdb, harfrust, skrifa): MIT or Apache-2.0.
+- [yuvutils-rs](https://github.com/awxkee/yuvutils-rs), which converts frames for the encoder:
+  BSD-3-Clause or Apache-2.0.
+- [image](https://github.com/image-rs/image): MIT or Apache-2.0.
+- [wgpu](https://wgpu.rs) and [naga](https://github.com/gfx-rs/wgpu): MIT or Apache-2.0.
+- [ttf-parser](https://github.com/harfbuzz/ttf-parser) and [lyon](https://github.com/nical/lyon), for 3D text: MIT or Apache-2.0.
+- [serde](https://serde.rs), [bytemuck](https://github.com/Lokathor/bytemuck)
+  and [pollster](https://github.com/zesterer/pollster): MIT or Apache-2.0 (bytemuck also Zlib).
+- [napi-rs](https://napi.rs): MIT.
+
+corte itself is MIT licensed.
