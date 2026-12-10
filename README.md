@@ -84,7 +84,7 @@ and Windows, x64 and ARM64.
 - **3D**: meshes, tubes swept along a path, OBJ/glTF/GLB models with skeletons, materials from chalk to glass, toon
   shading, shadows, fog and bloom, drawn on the GPU.
 - **Media**: images and video clips, and pixel sources drawn from code.
-- **Animation**: easing, tracks, springs, typewriter text, seeded noise.
+- **Animation**: easing, tracks, springs, seeded noise.
 - **Sound**: clips placed in film time, music ducked under voice, synthesized foley, filters
   such as a radio or a hall.
 - **Voices and captions**: lines said on your machine by a model `corte install speech` downloads

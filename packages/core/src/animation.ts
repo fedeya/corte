@@ -213,28 +213,3 @@ export const noise = (t: number, seed = 0): number => {
   const from = random(seed, cell) * 2 - 1
   return from + (random(seed, cell + 1) * 2 - 1 - from) * eased
 }
-
-const segmenter = new Intl.Segmenter()
-
-/**
- * `text` split into what reads as one character each: a letter with its accents, an emoji with its
- * skin tone, a flag. Splitting a string with `[...text]` cuts those in two.
- *
- * @category text
- */
-export const graphemes = (text: string): ReadonlyArray<string> =>
-  Array.from(segmenter.segment(text), ({ segment }) => segment)
-
-/**
- * The part of `text` typed by `frame`, at `perFrame` characters a frame from `start`.
- *
- * @category text
- */
-export const typewriter = (
-  text: string,
-  frame: number,
-  { start = 0, perFrame = 1 }: { readonly start?: number; readonly perFrame?: number } = {},
-) =>
-  graphemes(text)
-    .slice(0, Math.max(0, Math.floor((frame - start) * perFrame)))
-    .join("")

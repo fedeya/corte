@@ -347,7 +347,6 @@ export const Card = Video.view({
     const lift = Animation.interpolate(frame, [[84, 0], [87, -0.08, Easing.easeOut], [108, 1, Easing.backOut]]) // each point eases the way to it
     const glow = Animation.interpolate(frame, Schema.decodeUnknownSync(Animation.Track)(data)) // a track from data, checked
     const pop = Animation.spring({ frame, fps: now.fps, delay: 6, stiffness: 170, damping: 26, mass: 1, from: 0, to: 1 })
-    const typed = Animation.typewriter("Hello.", frame, { start: 0, perFrame: 0.5 }) // the text typed so far
     const tilt = Animation.random(7, 0) // [0, 1), same for the same keys (numbers)
     const drift = Animation.noise(frame / 30, 7) // smooth [-1, 1), for drift and shake
     // Placed by layout, in the middle; the motion moves it from there.
@@ -360,7 +359,7 @@ export const Card = Video.view({
         translate: { x: 40 * drift, y },
         transform: { scale: pop * (1 + 0.2 * lift), rotation: 4 * tilt },
       })
-      .children(typed)
+      .children("Hello.")
   },
 })
 ```
