@@ -1,7 +1,7 @@
 import { expect, it } from "@effect/vitest"
 import { Effect, Layer, Tracer } from "effect"
 import { Assets, Rasterizer, Scene, Skia, Space } from "corte-video"
-import { spaceBuild, withGpu } from "./support.ts"
+import { spaceBuild, withGpu } from "../../../tests/support.ts"
 
 const Room = Space.source("Room", { meshes: { box: Space.box() } })
 const RgbaRoom = { ...Room, prepare: Room.prepare.pipe(Effect.map(({ fill }) => ({ fill }))) }
