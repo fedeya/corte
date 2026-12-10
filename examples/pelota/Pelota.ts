@@ -60,7 +60,8 @@ const Title = Video.view({
   name: "Title",
   props: Schema.Struct({ text: Schema.String }),
   reads: { time: Video.Time, cut: Cut.Cut },
-  view: (h, { text }) => {
+  view: (h) => {
+    const { text } = h.props
     // A swell on every beat that dies away before the next, stronger on the downbeat.
     const swell = Option.match(Cut.beat(h.reads.cut, h.reads.time.at), {
       onNone: () => 0,
@@ -79,7 +80,8 @@ const Falling = Video.view({
   name: "Falling",
   props: Schema.Struct({ drop: Moment.Moment, land: Moment.Moment }),
   reads: { time: Video.Time },
-  view: (h, { drop, land }) => {
+  view: (h) => {
+    const { drop, land } = h.props
     const { at } = h.reads.time
     const fall = Moment.progress(at, { from: drop, to: land })
     // After it lands, a squash that springs back over a fifth of a second.

@@ -28,9 +28,9 @@ const attachment = Schema.Struct({ at: Point })
 const Boot = Video.view({
   name: "Boot",
   props: attachment,
-  view: (h, { at }) =>
+  view: (h) =>
     h.group
-      .geometry({ at, anchor: "start" })
+      .geometry({ at: h.props.at, anchor: "start" })
       .children(
         h.path.d("M -22 -16 H 17 L 26 2 Q 37 6 57 7 Q 71 8 73 20 H -25 Z").style({ fill: navy }),
         h.path.d("M -25 20 H 73 V 26 H -25 Z").style({ fill: "#BA654A" }),
@@ -88,7 +88,8 @@ const PlantedFoot = Video.view({
 const Sleeve = Video.view({
   name: "Sleeve",
   props: Schema.Struct({ shoulder: Point, elbow: Point, wrist: Point, heading: Schema.Finite }),
-  view: (h, { shoulder, elbow, wrist, heading }) => {
+  view: (h) => {
+    const { shoulder, elbow, wrist, heading } = h.props
     const angle = (heading * Math.PI) / 180
     const cuff = { x: wrist.x - 15 * Math.cos(angle), y: wrist.y - 15 * Math.sin(angle) }
     return h.group(
@@ -103,9 +104,9 @@ const Sleeve = Video.view({
 const Glove = Video.view({
   name: "Glove",
   props: attachment,
-  view: (h, { at }) =>
+  view: (h) =>
     h.group
-      .geometry({ at, anchor: "start" })
+      .geometry({ at: h.props.at, anchor: "start" })
       .children(
         h.path
           .d(

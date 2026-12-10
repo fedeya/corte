@@ -104,14 +104,16 @@ const Screen = Video.view({
   name: "Screen",
   props: Schema.Struct({ clip: Footage.Clip, title: Schema.String }),
   reads: { time: Video.Time },
-  view: (h, { clip, title }) =>
-    h.group(
+  view: (h) => {
+    const { clip, title } = h.props
+    return h.group(
       h.video.clip(clip, h.reads.time).geometry(full),
       h.label
         .geometry({ at: { x: 2, y: 34 }, anchor: { y: "baseline" } })
         .style({ fontSize: 6, fill: "#FF0000" })
         .children(title),
-    ),
+    )
+  },
 })
 const Black = Video.view({ name: "Black", view: (h) => h.group() })
 const Split = (mutedFirst: boolean) =>
@@ -119,7 +121,8 @@ const Split = (mutedFirst: boolean) =>
     name: mutedFirst ? "SplitMutedFirst" : "Split",
     props: Schema.Struct({ heard: Footage.Clip, muted: Footage.Clip }),
     reads: { time: Video.Time },
-    view: (h, { heard, muted }) => {
+    view: (h) => {
+      const { heard, muted } = h.props
       const left = h.video
         .clip(heard, h.reads.time)
         .key("heard")

@@ -189,8 +189,9 @@ import { Video } from "corte-video"
 export const Card = Video.view({
   name: "Card",
   props: Schema.Struct({ title: Schema.String }),
-  view: (h, { title }) =>
-    h.group
+  view: (h) => {
+    const { title } = h.props
+    return h.group
       .column({ padding: 96, gap: 32, align: "center", justify: "center" })
       .geometry({ width: "fill", height: "fill" })
       .children(
@@ -200,7 +201,8 @@ export const Card = Video.view({
           .row({ padding: { x: 40, y: 16 } })
           .style({ fill: "#DCFF47", radius: 16 })
           .children(h.label.style({ fontSize: 40, fill: "#141222" }).children("Start")),
-      ),
+      )
+  },
 })
 ```
 
@@ -215,8 +217,9 @@ import { Video } from "corte-video"
 export const Grid = Video.view({
   name: "Grid",
   props: Schema.Struct({ features: Schema.Array(Schema.String) }),
-  view: (h, { features }) =>
-    h.group
+  view: (h) => {
+    const { features } = h.props
+    return h.group
       .grid({ columns: 2, gap: 32, padding: 96 })
       .geometry({ width: "fill", height: "fill" })
       .children(
@@ -227,7 +230,8 @@ export const Grid = Video.view({
             .style({ fill: "#22203A", radius: 24 })
             .children(h.label.style({ fontSize: 48, fill: "#FFFAED", minFontSize: 24 }).children(feature)),
         ),
-      ),
+      )
+  },
 })
 ```
 
@@ -294,8 +298,8 @@ export const Underlined = Video.view({
   name: "Underlined",
   props: Schema.Struct({ name: Schema.String }),
   reads: { fonts: Video.Fonts },
-  view: (h, { name }) => {
-    const text = `Made by ${name}`
+  view: (h) => {
+    const text = `Made by ${h.props.name}`
     const width = Video.textWidth(h.reads.fonts, text, 96)
     return h.group
       .geometry({ align: "center" })

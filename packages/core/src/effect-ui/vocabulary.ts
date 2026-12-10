@@ -4,7 +4,7 @@ import * as Schema from "effect/Schema"
 import type * as Assets from "../render/assets.ts"
 import * as DrawnBy from "../internal/drawn-by.ts"
 import * as Metrics from "../text/metrics.ts"
-import { component, countingTextures, type Drawn, type Elements, type H, viewProp } from "./elements.ts"
+import { component, countingTextures, type Drawn, type Elements, viewProp } from "./elements.ts"
 import type { Fonts, Provided } from "./shared.ts"
 
 export { component, type Drawn, type DrawnInput, type Elements, type FilterInput, type H, name } from "./elements.ts"
@@ -49,10 +49,42 @@ export type ViewReads = {
       }
 }
 
+type Empty = Record<never, never>
+
+type ViewDefinition<Name extends string, Props, Sl extends string> = Pick<
+  Component.DefineOptions<
+    Name,
+    Empty,
+    never,
+    Props,
+    never,
+    Empty,
+    Empty,
+    Empty,
+    never,
+    Sl,
+    Empty,
+    Empty,
+    Empty,
+    never,
+    never
+  >,
+  "name" | "slots"
+>
+
+type ViewHelper<Props, Sl extends string, SR extends ViewReads> = Component.ViewHelper<
+  Props,
+  never,
+  Elements,
+  Empty,
+  Sl,
+  SR
+>
+
 /**
- * A component that draws its props and nothing else, which is what most video components are.
- * Nothing is stored between frames: what changes with the frame comes from the owners it reads,
- * `reads: { time: Video.Time }`, as `h.reads.time`. Read it once, as `now`.
+ * A video component without state. Read its decoded `h.props` and shared values, such as
+ * `h.reads.time` with `reads: { time: Video.Time }`. To let the parent supply part of the drawing,
+ * declare `slots: ["body"]` and place `h.slots.body` in the view.
  *
  * ```ts
  * import { Animation, Video } from "corte-video"
@@ -62,12 +94,12 @@ export type ViewReads = {
  *   name: "Title",
  *   props: Schema.Struct({ text: Schema.String }),
  *   reads: { time: Video.Time },
- *   view: (h, { text }) => {
+ *   view: (h) => {
  *     const now = h.reads.time
  *     return h.label
  *       .geometry({ align: "center" })
  *       .style({ fontSize: 96, fill: "#FFFFFF", opacity: Animation.progress(now.frame, { from: 0, to: 20 }) })
- *       .children(text)
+ *       .children(h.props.text)
  *   },
  * })
  * ```
@@ -76,38 +108,44 @@ export type ViewReads = {
  */
 export const view = <
   const Name extends string,
-  Props = Record<never, never>,
-  const SR extends ViewReads = Record<never, never>,
-  R = never,
->(options: {
-  readonly name: Name
-  /** The props, when the view takes any. */
-  readonly props?: Schema.Codec<Props, unknown>
-  /** The owners it reads, by the name `h.reads` has them: `{ time: Video.Time, fonts: Video.Fonts }`. */
-  readonly reads?: SR
-  readonly view: (h: H & Component.SharedHelpers<SR>, props: Props) => Drawn<never, R>
-}): Component.Component<
+  Props = Empty,
+  const SR extends ViewReads = Empty,
+  const Sl extends string = never,
+  C extends Drawn<never, unknown> = Drawn<never>,
+>(
+  options: ViewDefinition<Name, Props, Sl> & {
+    /** The props, when the view takes any. */
+    readonly props?: Schema.Codec<Props, unknown> | undefined
+    /** The owners it reads, by the name `h.reads` has them: `{ time: Video.Time, fonts: Video.Fonts }`. */
+    readonly reads?: SR | undefined
+    readonly view: (h: ViewHelper<NoInfer<Props>, NoInfer<Sl>, NoInfer<SR>>) => C
+  } & (Empty extends NoInfer<Props> ? unknown : { readonly props: Schema.Codec<Props, unknown> }) &
+    (Empty extends NoInfer<SR> ? unknown : { readonly reads: SR }) &
+    ([NoInfer<Sl>] extends [never] ? unknown : { readonly slots: ReadonlyArray<Sl> }),
+): Component.Component<
   Name,
   Props,
-  Record<never, never>,
+  Empty,
   never,
   never,
-  R | Component.SharedRequirements<SR>,
-  Elements
+  View.Requirements<C> | Component.SharedRequirements<SR>,
+  Elements,
+  Empty,
+  Sl
 > => {
-  const { view: draw, ...definition } = options
-  DrawnBy.register(options.name)
+  const { name, props, reads, slots, view: draw } = options
+  DrawnBy.register(name)
   // As Effect UI's own `withElements`: `define` can't infer `reads` again from a generic, so the
   // signature above checks it and the call forwards it.
   // oxlint-disable-next-line typescript/no-explicit-any, typescript/no-unsafe-type-assertion, typescript/no-unsafe-call, typescript/no-unsafe-member-access, typescript/no-unsafe-return
-  return (component as any)({ ...definition, model: Schema.Struct({}), message: Schema.Never }).make({
+  return (component as any)({ name, props, reads, slots, model: Schema.Struct({}), message: Schema.Never }).make({
     init: () => ({}),
     update: {},
     // What it draws carries its name, for an error about a value it drew to name it: a view that
     // keeps no state leaves no other trace in what's drawn.
-    view: (h: H & Component.SharedHelpers<SR> & { readonly props: Props }) => {
-      const drawn = countingTextures(h, () => draw(h, h.props))
-      return View.isElementBuilder(drawn) ? drawn.prop(viewProp, options.name) : drawn
+    view: (h: ViewHelper<Props, Sl, SR>) => {
+      const drawn = countingTextures(h, () => draw(h))
+      return View.isElementBuilder(drawn) ? drawn.prop(viewProp, name) : drawn
     },
   })
 }

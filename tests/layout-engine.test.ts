@@ -318,7 +318,8 @@ it.effect("keeps each gap axis through layout revisions and lets it be unset", (
     const Board = Video.view({
       name: "Board",
       props: Schema.Struct({ revision: Schema.Literals(["vertical", "column", "unset", "number"]) }),
-      view: (h, { revision }) => {
+      view: (h) => {
+        const { revision } = h.props
         const row = h.group.row({ wrap: true, gap: { x: 16, y: 24 } })
         const layout =
           revision === "vertical"

@@ -49,10 +49,12 @@ it.effect("takes looks and filters on a layer as a list of them, with holes, in 
     const Worn = Video.view({
       name: "Worn",
       props: Schema.Struct({ worn: Schema.Boolean }),
-      view: (h, { worn }) =>
-        h.layer
+      view: (h) => {
+        const { worn } = h.props
+        return h.layer
           .style({ filters: [Look.chalk(), worn && Scene.Filter.Holes({ amount: 0.5, size: 4 }), Look.sepia()] })
-          .children(h.group()),
+          .children(h.group())
+      },
     })
     const filtersOf = (worn: boolean) =>
       VideoUI.prerender(Worn, { worn }, viewport).pipe(Effect.map(({ scene }) => scene.root.layer?.filters))

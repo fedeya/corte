@@ -23,7 +23,10 @@ const Show = Video.view({
   name: "Show",
   props: Schema.Struct({ clip: Footage.Clip }),
   reads: { time: Video.Time },
-  view: (h, { clip }) => h.video.clip(clip, h.reads.time).geometry({ width: 20, height: 20 }),
+  view: (h) => {
+    const { clip } = h.props
+    return h.video.clip(clip, h.reads.time).geometry({ width: 20, height: 20 })
+  },
 })
 
 /** `seconds` of a sine at `frequency`, `amplitude` at its peak, in one channel. */

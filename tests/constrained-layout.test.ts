@@ -49,8 +49,9 @@ const cell = (h: Video.H, color: string, share = 1) =>
 const Grid = Video.view({
   name: "Grid",
   props: Size,
-  view: (h, { width, height }) =>
-    h.group
+  view: (h) => {
+    const { width, height } = h.props
+    return h.group
       .column({ padding: 8, gap: 8 })
       .geometry({ width, height })
       .style({ fill: "#202020" })
@@ -60,7 +61,8 @@ const Grid = Video.view({
           .geometry({ grow: 1, width: "fill" })
           .children(cell(h, "#FF0000"), cell(h, "#00FF00", 3)),
         h.group.row({ gap: 8 }).geometry({ grow: 1, width: "fill" }).children(cell(h, "#0000FF"), cell(h, "#FFFF00")),
-      ),
+      )
+  },
 })
 
 it.effect("lays a grid of growing cells out in a box, at 16:9 and 9:16 by its size alone", () =>
@@ -85,9 +87,9 @@ it.effect("lays a grid of growing cells out in a box, at 16:9 and 9:16 by its si
 const Card = Video.view({
   name: "Card",
   props: Schema.Struct({ ...Size.fields, title: Schema.String }),
-  view: (h, { width, height, title }) =>
-    // Centered, the box is centered on its origin, as a centered stack without a size is.
-    h.group
+  view: (h) => {
+    const { width, height, title } = h.props
+    return h.group
       .column({ padding: 16, gap: 10, align: "center", justify: "center" })
       .geometry({ at: { x: width / 2, y: height / 2 }, anchor: "center", width, height })
       .children(
@@ -97,7 +99,8 @@ const Card = Video.view({
           .row({ padding: { x: 12, y: 6 } })
           .style({ fill: "#FF0000" })
           .children(h.label.style({ fontSize: 14, fill: "#000000" }).children("Start")),
-      ),
+      )
+  },
 })
 
 it.effect("lays the same view out at 16:9 and at 9:16, from the frame's size it reads", () =>
@@ -333,7 +336,8 @@ it.effect("keeps a centered column's middle where it was when it's given a size"
     const Centered = Video.view({
       name: "Centered",
       props: Schema.Struct({ sized: Schema.Boolean }),
-      view: (h, { sized }) => {
+      view: (h) => {
+        const { sized } = h.props
         const column = h.group
           .column({ align: "center", justify: "center" })
           .geometry({ at: { x: 160, y: 90 }, anchor: "center", ...(sized ? { width: 320, height: 180 } : {}) })
@@ -378,8 +382,9 @@ it.effect("fits text with a smallest size to the height the rest of its column l
     const Fitted = Video.view({
       name: "Fitted",
       props: Size,
-      view: (h, { width, height }) =>
-        h.group
+      view: (h) => {
+        const { width, height } = h.props
+        return h.group
           .column({ padding: 10, gap: 10 })
           .geometry({ width, height })
           .children(
@@ -387,7 +392,8 @@ it.effect("fits text with a smallest size to the height the rest of its column l
               .style({ fontSize: 60, fill: "#FFFFFF", font: Mono, minFontSize: 8 })
               .children("a title that has to fit"),
             h.group.column().geometry({ height: 40, width: "fill" }).style({ fill: "#FF0000" }),
-          ),
+          )
+      },
     })
     for (const [width, height] of [
       [320, 180],

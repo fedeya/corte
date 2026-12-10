@@ -455,8 +455,10 @@ const InShot = Context.Reference<string | undefined>("corte/Film/InShot", { defa
  * const Title = Video.view({
  *   name: "Title",
  *   props: Schema.Struct({ name: Schema.String }),
- *   view: (h, { name }) =>
- *     h.group.overlap({ padding: { x: 120, y: 80 }, align: { x: "start", y: "end" } }).children(h.label.children(name)),
+ *   view: (h) => {
+ *     const { name } = h.props
+ *     return h.group.overlap({ padding: { x: 120, y: 80 }, align: { x: "start", y: "end" } }).children(h.label.children(name))
+ *   },
  * })
  * const Black = Video.view({ name: "Black", view: (h) => h.group() })
  *
@@ -1661,13 +1663,15 @@ const isNestName = Schema.is(Scene.AssetId)
  *   name: "Split",
  *   props: Schema.Struct({ left: Footage.Clip, right: Footage.Clip }),
  *   reads: { time: Video.Time },
- *   view: (h, { left, right }) =>
- *     h.group
+ *   view: (h) => {
+ *     const { left, right } = h.props
+ *     return h.group
  *       .row()
  *       .children(
  *         h.video.clip(left, h.reads.time).geometry({ width: "fill", height: "fill" }),
  *         h.video.clip(right, h.reads.time).geometry({ width: "fill", height: "fill" }),
- *       ),
+ *       )
+ *   },
  * })
  *
  * export const timeline = Effect.gen(function* () {
@@ -1870,18 +1874,21 @@ export type Needs<R> = Exclude<Exclude<Exclude<R, Assets.Assets>, Scope.Scope>, 
  *   name: "Title",
  *   props: Schema.Struct({ text: Schema.String }),
  *   reads: { time: Video.Time },
- *   view: (h, { text }) =>
- *     h.label
+ *   view: (h) => {
+ *     const { text } = h.props
+ *     return h.label
  *       .geometry({ align: "center" })
  *       .style({ fontSize: 96, fill: "#FFFFFF", opacity: Animation.progress(h.reads.time.frame, { from: 0, to: 12 }) })
- *       .children(text),
+ *       .children(text)
+ *   },
  * })
  *
  * const Ball = Video.view({
  *   name: "Ball",
  *   props: Schema.Struct({ drop: Moment.Moment, land: Moment.Moment }),
  *   reads: { time: Video.Time },
- *   view: (h, { drop, land }) => {
+ *   view: (h) => {
+ *     const { drop, land } = h.props
  *     const fall = Moment.progress(h.reads.time.at, { from: drop, to: land })
  *     return h.ellipse
  *       .geometry({ at: { x: "50%", y: 100 + 800 * fall * fall }, anchor: "center", width: 120, height: 120 })
@@ -1987,8 +1994,10 @@ export function composition<Props, E, R, Sources extends Pixels.Any, C>(
  *   name: "Title",
  *   props: Schema.Struct({ text: Schema.String }),
  *   reads: { time: Video.Time },
- *   view: (h, { text }) =>
- *     h.label.children(`${text} ${h.reads.time.frame}`),
+ *   view: (h) => {
+ *     const { text } = h.props
+ *     return h.label.children(`${text} ${h.reads.time.frame}`)
+ *   },
  * })
  *
  * const film = Film.composition({

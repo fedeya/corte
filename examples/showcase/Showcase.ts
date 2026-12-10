@@ -18,7 +18,8 @@ const ShowcaseProps = Schema.Struct({ frame: FrameIndex, title: Title })
 const Showcase = Video.view({
   name: "Showcase",
   props: ShowcaseProps,
-  view: (h, { frame, title }) => {
+  view: (h) => {
+    const { frame, title } = h.props
     const time = frame / video.fps
     const enter = 1 - (1 - Math.min(1, time / 1.2)) ** 3
     const drift = Math.sin((time * Math.PI) / 2) * 12

@@ -73,10 +73,10 @@ const film = [
   '  name: "Monitor",',
   "  props: Schema.Struct({ clip: Footage.Clip }),",
   "  reads: { time: Video.Time },",
-  "  view: (h, { clip }) =>",
+  "  view: (h) =>",
   "    h.group(",
   '      h.rect.geometry({ at: { x: 0, y: 0 }, width: 480, height: 270 }).style({ fill: "#303030" }),',
-  "      h.video.clip(clip, h.reads.time).geometry({ at: { x: 100, y: 50 }, width: 160, height: 90 }),",
+  "      h.video.clip(h.props.clip, h.reads.time).geometry({ at: { x: 100, y: 50 }, width: 160, height: 90 }),",
   "    ),",
   "})",
   "export default Film.composition({",
@@ -183,9 +183,9 @@ describe.concurrent("corte find", { timeout: 60_000 }, () => {
         yield* fs.writeFileString(
           `${folder}/Film.ts`,
           film.replace(
-            "      h.video.clip(clip, h.reads.time).geometry({ at: { x: 100, y: 50 }, width: 160, height: 90 }),",
+            "      h.video.clip(h.props.clip, h.reads.time).geometry({ at: { x: 100, y: 50 }, width: 160, height: 90 }),",
             [
-              "      h.video.clip(clip, h.reads.time).geometry({ at: { x: 100, y: 50 }, width: 160, height: 90 }),",
+              "      h.video.clip(h.props.clip, h.reads.time).geometry({ at: { x: 100, y: 50 }, width: 160, height: 90 }),",
               '      h.rect.geometry({ at: { x: 190, y: 90 }, width: 50, height: 50 }).style({ fill: "#808080" }),',
             ].join("\n"),
           ),
@@ -546,9 +546,9 @@ describe.concurrent("corte find", { timeout: 60_000 }, () => {
             '  name: "Monitor",',
             "  props: Schema.Struct({ clip: Footage.Clip }),",
             "  reads: { time: Video.Time },",
-            "  view: (h, { clip }) =>",
+            "  view: (h) =>",
             "    h.group(",
-            "      h.video.clip(clip, h.reads.time).geometry({ at: { x: 0, y: 0 }, width: 640, height: 360 }),",
+            "      h.video.clip(h.props.clip, h.reads.time).geometry({ at: { x: 0, y: 0 }, width: 640, height: 360 }),",
             ...(cover
               ? ['      h.rect.geometry({ at: { x: 40, y: 255 }, width: 260, height: 60 }).style({ fill: "#E0E0E0" }),']
               : []),

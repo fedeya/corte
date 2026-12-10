@@ -98,7 +98,8 @@ const decodeMade = Schema.decodeUnknownSync(Now.mapFields(({ at: _, ...fields })
  *   name: "Card",
  *   props: Schema.Struct({ hit: Moment.Moment }),
  *   reads: { time: Video.Time },
- *   view: (h, { hit }) => {
+ *   view: (h) => {
+ *     const { hit } = h.props
  *     const now = h.reads.time
  *     const scale = Animation.spring({ frame: Video.since(now, hit), fps: now.fps, from: 2, to: 1 })
  *     return h.label.geometry({ align: "center" }).style({ fontSize: 120, transform: { scale } }).children("30 fps")

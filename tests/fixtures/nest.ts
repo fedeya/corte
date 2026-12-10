@@ -16,7 +16,10 @@ const Screen = Video.view({
   name: "Screen",
   props: Schema.Struct({ playing: Footage.Clip }),
   reads: { time: Video.Time },
-  view: (h, { playing }) => h.video.clip(playing, h.reads.time).geometry({ at: { x: 0, y: 0 }, width: 40, height: 20 }),
+  view: (h) => {
+    const { playing } = h.props
+    return h.video.clip(playing, h.reads.time).geometry({ at: { x: 0, y: 0 }, width: 40, height: 20 })
+  },
 })
 
 const film = Film.composition({

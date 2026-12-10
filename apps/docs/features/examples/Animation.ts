@@ -24,15 +24,17 @@ const clac = (name: "Bounce" | "Spring" | "Ease") =>
   Video.view({
     name,
     props: Place,
-    view: (h, { across, lift }) =>
-      h.image
+    view: (h) => {
+      const { across, lift } = h.props
+      return h.image
         .source(ClacHops)
         .geometry({
           at: { x: `${100 * across}%`, y: "100%" },
           anchor: { x: "center", y: "end" },
           height: 170,
         })
-        .style({ translate: { x: 0, y: -lift } }),
+        .style({ translate: { x: 0, y: -lift } })
+    },
   })
 
 const Bounce = clac("Bounce")

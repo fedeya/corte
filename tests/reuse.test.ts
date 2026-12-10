@@ -486,10 +486,12 @@ it.live("keeps the cache under its limit, dropping the entries read longest ago"
 const Card = Video.view({
   name: "Card",
   props: Schema.Struct({ text: Schema.String }),
-  view: (h, { text }) =>
-    h.group
+  view: (h) => {
+    const { text } = h.props
+    return h.group
       .style({ fill: "#101018" })
-      .children(h.label.geometry({ align: "center" }).style({ fontSize: 14, fill: "#F4F1EA" }).children(text)),
+      .children(h.label.geometry({ align: "center" }).style({ fontSize: 14, fill: "#F4F1EA" }).children(text))
+  },
 })
 
 const film = ({ lead, first, second }: { readonly lead: number; readonly first: string; readonly second: string }) =>

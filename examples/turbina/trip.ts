@@ -82,7 +82,8 @@ export const Efecto = Video.view({
   name: "Efecto",
   props: Schema.Struct({ beat: Moment.Moment }),
   reads: { time: Video.Time, cut: Cut.Cut },
-  view: (h, props) => {
+  view: (h) => {
+    const props = h.props
     const now = h.reads.time
     const { cut } = h.reads
     const { frame } = now

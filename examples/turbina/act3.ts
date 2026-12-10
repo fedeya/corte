@@ -53,7 +53,8 @@ export const Bajon = Video.view({
   name: "Bajon",
   props: Schema.Struct({ fox: Moment.Moment, mu: Said, returned: Said, mostly: Said }),
   reads: { time: Video.Time },
-  view: (h, props) => {
+  view: (h) => {
+    const props = h.props
     const now = h.reads.time
     const { frame } = now
     const walked = Video.since(now, props.fox)
@@ -235,7 +236,8 @@ export const Fin = Video.view({
   name: "Fin",
   props: Schema.Struct({ lunge: Moment.Moment, bite: Moment.Moment, title: Moment.Moment }),
   reads: { time: Video.Time, cut: Cut.Cut },
-  view: (h, { lunge, bite, title }) => {
+  view: (h) => {
+    const { lunge, bite, title } = h.props
     const now = h.reads.time
     const titled = Video.since(now, title)
     if (titled >= 0) return TitleCard(h, now, h.reads.cut, titled)
