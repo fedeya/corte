@@ -1,0 +1,43 @@
+{
+  "name": "corte-native-linux-arm64-gnu",
+  "version": "0.1.2",
+  "description": "Native Skia rasterizer and GPU renderer for corte on Linux on ARM64 with glibc 2.30 or later. Installed by corte when it fits.",
+  "keywords": [
+    "arm64",
+    "corte",
+    "linux",
+    "skia",
+    "space"
+  ],
+  "homepage": "https://corte.fedeya.sh",
+  "bugs": {
+    "url": "https://github.com/fedeya/corte/issues"
+  },
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/fedeya/corte.git",
+    "directory": "packages/natives/native-linux-arm64-gnu"
+  },
+  "files": [
+    "corte_skia.node",
+    "corte_space.node",
+    "LICENSE",
+    "README.md"
+  ],
+  "os": [
+    "linux"
+  ],
+  "cpu": [
+    "arm64"
+  ],
+  "libc": [
+    "glibc"
+  ],
+  "exports": {
+    "./corte_skia.node": "./corte_skia.node",
+    "./corte_space.node": "./corte_space.node",
+    "./package.json": "./package.json"
+  },
+  "preferUnplugged": true
+}

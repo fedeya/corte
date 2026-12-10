@@ -15,7 +15,7 @@ import { answer } from "../terminal/answer.ts"
 import type * as Cards from "../terminal/cards/index.ts"
 import * as Monitor from "../terminal/monitor.ts"
 import { answering } from "../terminal/report.ts"
-import { nativePlatform } from "@corte/core/internal/native"
+import { nativePackageName, nativePlatform } from "@corte/core/internal/native"
 import { packageName } from "@corte/core/internal/package-name"
 import * as SpeechInstall from "@corte/core/internal/speech-install"
 
@@ -66,6 +66,7 @@ const has = (name: string) =>
 /** Every check, run at once. */
 export const checks = Effect.gen(function* () {
   const platform = yield* nativePlatform
+  const nativePackage = nativePackageName(platform)
   // How to install a tool, on this machine's operating system.
   const install = (how: { readonly mac: string; readonly linux: string; readonly windows: string }) =>
     platform.startsWith("darwin-") ? how.mac : platform.startsWith("win32-") ? how.windows : how.linux
@@ -100,7 +101,7 @@ export const checks = Effect.gen(function* () {
       }),
     )
     return yield* (yield* Pixels.Gpu).stage.pipe(
-      Effect.as(ready(true, `corte-space-${platform}`)),
+      Effect.as(ready(true, nativePackage)),
       Effect.catch((error) => Effect.succeed(ready(false, error.message))),
     )
   })
@@ -110,7 +111,7 @@ export const checks = Effect.gen(function* () {
     return yield* Layer.build(rasterizer).pipe(
       Effect.map((built) => Context.get(built, Rasterizer.Device).info),
       Effect.map((device) => ({
-        check: ready(true, `corte-skia-${platform}, drawing ${CliMeasure.onDevice(device)}`),
+        check: ready(true, `${nativePackage}, drawing ${CliMeasure.onDevice(device)}`),
         device: Option.some(device),
       })),
       // Why it doesn't load: no build for this machine, or one installed that won't open; or why it

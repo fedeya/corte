@@ -3,12 +3,11 @@ import * as Option from "effect/Option"
 import * as Path from "effect/Path"
 import * as Schema from "effect/Schema"
 
-// corte's native modules. Each ships in a package of its own a platform, such as
-// corte-skia-linux-x64-gnu, which corte lists as an optional dependency: package managers install
-// only the one that fits the machine. Platforms are named the way napi-rs names them, so Linux says
-// which C library a build is for (gnu, musl) and Windows which toolchain (msvc). A native module registers itself once a process, and opened
-// a second time it gives empty exports, so every module is opened here and nowhere else, and its
-// first open, whatever came of it, is kept for the process.
+// corte's native modules ship together in a package per platform, such as
+// corte-native-linux-x64-gnu. Platforms are named the way napi-rs names them, so Linux says which
+// C library a build is for (gnu, musl) and Windows which toolchain (msvc). A native module registers
+// itself once per process. Opening it again gives empty exports, so each module's first open,
+// whatever came of it, is kept for the process.
 
 /**
  * One of corte's native modules: `corte-skia` draws vectors and converts frames for the encoder,
@@ -80,31 +79,39 @@ const platformName = (): string => {
  */
 export const nativePlatform: Effect.Effect<string> = Effect.sync(platformName)
 
+/** The npm package with both native modules for `platform`. */
+export const nativePackageName = (platform: string): string => `corte-native-${platform}`
+
+/** The path of a native module for this machine, without opening it. */
+export const resolve = Effect.fnUntraced(function* (module: Module) {
+  const platform = platformName()
+  const href = yield* Effect.try({
+    try: () => import.meta.resolve(`${nativePackageName(platform)}/${module.replace("-", "_")}.node`),
+    catch: (cause) => new NativeNotInstalledError({ module, platform, cause }),
+  })
+  const path = yield* Path.Path
+  const binary = yield* path
+    .fromFileUrl(new URL(href))
+    .pipe(Effect.mapError((cause) => new NativeLoadError({ module, platform, path: href, cause })))
+  return { path: binary, platform }
+})
+
 /** What a native addon fills in as it loads. */
 interface Loaded {
   exports: unknown
 }
 
-const load = (module: Module) =>
-  Effect.gen(function* () {
-    const platform = platformName()
-    const href = yield* Effect.try({
-      try: () => import.meta.resolve(`${module}-${platform}/${module.replace("-", "_")}.node`),
-      catch: (cause) => new NativeNotInstalledError({ module, platform, cause }),
-    })
-    const path = yield* Path.Path
-    const binary = yield* path
-      .fromFileUrl(new URL(href))
-      .pipe(Effect.mapError((cause) => new NativeLoadError({ module, platform, path: href, cause })))
-    return yield* Effect.try({
-      try: (): Opened => {
-        const loaded: Loaded = { exports: {} }
-        process.dlopen(loaded, binary)
-        return { exports: loaded.exports, path: binary, platform }
-      },
-      catch: (cause) => new NativeLoadError({ module, platform, path: binary, cause }),
-    })
+const load = Effect.fnUntraced(function* (module: Module) {
+  const { path, platform } = yield* resolve(module)
+  return yield* Effect.try({
+    try: (): Opened => {
+      const loaded: Loaded = { exports: {} }
+      process.dlopen(loaded, path)
+      return { exports: loaded.exports, path, platform }
+    },
+    catch: (cause) => new NativeLoadError({ module, platform, path, cause }),
   })
+})
 
 // Making the caches opens nothing: each module opens the first time something asks for it.
 const opened: Record<Module, Effect.Effect<Opened, NativeNotInstalledError | NativeLoadError, Path.Path>> = {
