@@ -218,18 +218,21 @@ export interface Stage {
 }
 
 type Size = Pick<Canvas, "width" | "height">
+export interface MetalTexture {
+  readonly handle: object
+}
 type TextureStage = (
   size: Size,
   frames: ReadonlyArray<WorldFrame>,
   textures: ReadonlyArray<FrameTexture>,
   driverKey: string,
-) => Effect.Effect<object | undefined, GpuError>
+) => Effect.Effect<MetalTexture | undefined, GpuError>
 type TextureDrawer = (
   size: Size,
   params: unknown,
   inputs: Inputs,
   driverKey: string,
-) => Effect.Effect<object | undefined, SourceError>
+) => Effect.Effect<MetalTexture | undefined, SourceError>
 
 // A native capability of the actual stage and its prepared drawer. Custom implementations of
 // Gpu and Pixels keep their existing contracts and go through their normal RGBA path.
@@ -465,7 +468,7 @@ const renderer = Effect.fnUntraced(function* (addon: Effect.Effect<unknown, GpuE
           )
           .pipe(
             Effect.flatMap((image) => decodeTexture(image).pipe(Effect.mapError(callFailed("draw", true)))),
-            Effect.map((image) => image ?? undefined),
+            Effect.map((image) => (image === null || image === undefined ? undefined : { handle: image })),
           ),
       )
     }

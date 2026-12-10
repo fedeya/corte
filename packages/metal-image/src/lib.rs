@@ -15,7 +15,6 @@ const IMAGE_TAG: sys::napi_type_tag = sys::napi_type_tag {
 
 /// Private RGBA8Unorm, premultiplied sRGB bytes with the origin at the top left. The producer
 /// submits to this queue before exporting the image. Its consumer submits to the same queue.
-#[derive(Clone)]
 #[repr(C)]
 pub struct MetalImage {
     pub texture: Retained<ProtocolObject<dyn MTLTexture>>,
@@ -27,18 +26,29 @@ pub struct MetalImage {
 unsafe impl Send for MetalImage {}
 
 #[repr(C)]
+enum Slot {
+    Empty,
+    Image(MetalImage),
+}
+
+#[repr(C)]
 struct Payload {
-    image: MetalImage,
+    slot: Slot,
     reported_bytes: i64,
+}
+
+fn release_accounting(env: sys::napi_env, payload: &mut Payload) {
+    let bytes = std::mem::take(&mut payload.reported_bytes);
+    if !env.is_null() && bytes != 0 {
+        let mut total = 0;
+        unsafe { sys::napi_adjust_external_memory(env, -bytes, &mut total) };
+    }
 }
 
 unsafe extern "C" fn finalize(env: sys::napi_env, data: *mut c_void, _: *mut c_void) {
     // SAFETY: `to_napi_value` transfers this Box exactly once to the external's finalizer.
-    let payload = unsafe { Box::from_raw(data.cast::<Payload>()) };
-    if !env.is_null() && payload.reported_bytes != 0 {
-        let mut total = 0;
-        unsafe { sys::napi_adjust_external_memory(env, -payload.reported_bytes, &mut total) };
-    }
+    let mut payload = unsafe { Box::from_raw(data.cast::<Payload>()) };
+    release_accounting(env, &mut payload);
 }
 
 impl TypeName for MetalImage {
@@ -57,7 +67,7 @@ impl ToNapiValue for MetalImage {
     unsafe fn to_napi_value(env: sys::napi_env, image: Self) -> Result<sys::napi_value> {
         let bytes = (image.texture.width() * image.texture.height() * 4) as i64;
         let payload = Box::into_raw(Box::new(Payload {
-            image,
+            slot: Slot::Image(image),
             reported_bytes: 0,
         }));
         let mut value = ptr::null_mut();
@@ -106,10 +116,18 @@ impl FromNapiValue for MetalImage {
             unsafe { sys::napi_get_value_external(env, value, &mut data) },
             "could not open the Metal image"
         )?;
-        // SAFETY: only the producer can set this type tag, and the live local value keeps its
-        // payload alive until the clone independently retains both Metal objects.
-        let payload = unsafe { data.cast::<Payload>().as_ref() }
+        // SAFETY: only the producer can set this type tag. The live local value keeps the payload
+        // alive, and both argument conversions and finalization run on the JS environment's thread.
+        let payload = unsafe { data.cast::<Payload>().as_mut() }
             .ok_or_else(|| Error::from_reason("empty Metal image"))?;
-        Ok(payload.image.clone())
+        match std::mem::replace(&mut payload.slot, Slot::Empty) {
+            Slot::Image(image) => {
+                release_accounting(env, payload);
+                Ok(image)
+            }
+            Slot::Empty => Err(Error::from_reason(
+                "the Metal image was already passed to Skia",
+            )),
+        }
     }
 }

@@ -30,7 +30,12 @@ usvg = "=0.50.0"
 corte-metal-image = { path = "../../metal-image" }
 skia-safe = { version = "=0.153.3", features = ["no-compile", "gl", "metal", "svg"] }
 objc2 = "0.6"
-objc2-metal = { version = "0.3", default-features = false, features = ["std", "MTLDevice", "MTLCommandQueue", "MTLTexture"] }
+objc2-metal = { version = "0.3", default-features = false, features = [
+  "std",
+  "MTLDevice",
+  "MTLCommandQueue",
+  "MTLTexture",
+] }
 
 # Vulkan's loader is opened when the addon looks for a GPU, not linked: a machine without one draws
 # on the CPU.

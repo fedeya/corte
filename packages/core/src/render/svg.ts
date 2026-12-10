@@ -7,7 +7,7 @@ import * as Vector from "../internal/vector.ts"
 import { FrameIndex } from "../internal/frame.ts"
 import * as SvgPath from "../internal/path-data.ts"
 import * as Pixels from "../pixels.ts"
-import { textureDrawers } from "../internal/gpu.ts"
+import { type MetalTexture, textureDrawers } from "../internal/gpu.ts"
 import type * as Scene from "../scene.ts"
 import * as Metrics from "../text/metrics.ts"
 import type * as Assets from "./assets.ts"
@@ -1869,7 +1869,7 @@ export const resolveLayers = <E>({
    */
   readonly nativeLayer?: ((layer: NativeLayer) => Effect.Effect<string, E | TextWithoutFontError>) | undefined
   /** A Metal compositor can register a source texture for the final frame. */
-  readonly textureDevice?: { readonly driverKey: string; readonly register: (image: object) => string }
+  readonly textureDevice?: { readonly driverKey: string; readonly register: (image: MetalTexture) => string }
 }): Effect.Effect<Layers, E | MissingAsset | Pixels.SourceError | TextWithoutFontError> =>
   resolveWith<Uint8Array, E | MissingAsset | Pixels.SourceError | TextWithoutFontError>(scene, fonts, {
     frame: draw,

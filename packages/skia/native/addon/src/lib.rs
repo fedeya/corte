@@ -110,8 +110,12 @@ fn lend(gpu: &Arc<Gpu>) -> Result<Lent> {
         }
         // A context per libuv thread would keep a separate texture and glyph cache on each.
         if workers.count < GPU_WORKERS || !workers.idle.is_empty() {
-            let other = workers.idle.pop();
-            workers.count += usize::from(other.is_none());
+            let other = if workers.count < GPU_WORKERS {
+                workers.count += 1;
+                None
+            } else {
+                workers.idle.pop()
+            };
             drop(workers);
             drop(other);
             return match gpu.context().map_err(failure) {
@@ -537,7 +541,7 @@ impl SkiaRasterizer {
             .into_iter()
             .map(|SharedImage { href, image }| {
                 // SAFETY: the JS input is live during argument conversion. The conversion checks the
-                // external's native type tag and takes its own Metal references.
+                // external's native type tag and moves its Metal references to the draw task.
                 let texture = unsafe {
                     napi::bindgen_prelude::FromNapiValue::from_napi_value(env.raw(), image.raw())
                 }?;

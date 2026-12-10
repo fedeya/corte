@@ -420,14 +420,14 @@ const prepare = (binding: Binding, assets: Assets.Loaded, onGpu: boolean) =>
           sources: assets.sources,
           filters: assets.filters,
           draw: (frame, layers) => drawWith(frame, layers, registered, nativeLayers, "layer"),
-          ...(vectorExport || driverKey == null
+          ...(vectorExport || driverKey === null || driverKey === undefined
             ? {}
             : {
                 textureDevice: {
                   driverKey,
-                  register: (image) => {
+                  register: ({ handle }) => {
                     const href = `corte:layer:${nextLayer++}`
-                    shared.push({ href, image })
+                    shared.push({ href, image: handle })
                     return href
                   },
                 },
