@@ -30,7 +30,7 @@ export const unit = (a: Vec): Vec => {
 }
 
 /** An sRGB-encoded share, 0 to 1, as linear light. */
-export const decoded = (channel: number) => (channel <= 0.04045 ? channel / 12.92 : ((channel + 0.055) / 1.055) ** 2.4)
+export const decoded = Color.toLinear
 
 /**
  * A color as linear light, three numbers from 0 to 1, as Space lights it and the renderer encodes

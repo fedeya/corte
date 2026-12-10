@@ -53,7 +53,7 @@ export const shown = (now: Video.Now, enter: Moment.Moment, index: number, step 
 | Follow-through / overlap | Same spring on child parts with `delay: 2..4` frames |
 | Squash & stretch | `.style({ transform: { scaleX: 1 + s, scaleY: 1 / (1 + s), origin: { x: "center", y: "end" } } })` |
 | Camera push / pan / drift / shake | Wrapper `h.group.style({ transform: { scale, translate, origin } })`; handheld drift/shake via `Animation.noise` |
-| Motion blur | `Space.shutter` in 3D; 2–3 fading offset smears in 2D only on very fast swings |
+| Motion blur | `Video.shutter(h, { open: 0.5, samples: 8 }, (now) => …)` for a moving part of a view, using `now` to animate it. `Space.shutter` for a world in 3D. |
 
 ## Choosing a timing regime (match material & genre)
 

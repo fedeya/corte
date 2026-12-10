@@ -3,6 +3,7 @@
 // sharing the scene geometry and visibility rules from `geometry.ts`.
 import * as Effect from "effect/Effect"
 import type * as Schema from "effect/Schema"
+import * as Color from "../internal/color.ts"
 import * as Filters from "../internal/filters.ts"
 import { type MetalTexture, textureDrawers } from "../internal/gpu.ts"
 import * as Measure from "../internal/measure.ts"
@@ -294,6 +295,10 @@ export type { NativeFilter } from "../internal/filters.ts"
  */
 interface Resolver<A, E> {
   readonly frame: (frame: Drawn.Frame, layers: Layers) => Effect.Effect<A, E>
+  readonly exposures: (
+    frame: Drawn.Frame,
+    samples: ReadonlyArray<Effect.Effect<A, E | TextWithoutFontError>>,
+  ) => Effect.Effect<A, E | TextWithoutFontError>
   /** How far, in the layer's units, its filters read past what the frame shows of it. */
   readonly reach: (placement: LayerPlacement) => Effect.Effect<number, E>
   readonly canNativeLayer?: (placement: LayerPlacement) => boolean
@@ -358,7 +363,8 @@ const resolveWith = <A, E>(scene: Drawn.Frame, fonts: Metrics.Fonts, resolver: R
         }
         const plan = planLayer(placement, frame, yield* resolver.reach(placement))
         if (plan === undefined) continue
-        if (resolver.nativeLayer !== undefined && resolver.canNativeLayer?.(placement)) {
+        const exposures = placement.layer.composite === "average" && plan.frame.root.children.length > 1
+        if (!exposures && resolver.nativeLayer !== undefined && resolver.canNativeLayer?.(placement)) {
           const innerLayers = yield* resolve(plan.frame).pipe(Effect.mapError(rebased(layerWithin(placement))))
           drawn.set(placement.path, {
             href: yield* resolver.nativeLayer(placement, plan, innerLayers),
@@ -367,7 +373,18 @@ const resolveWith = <A, E>(scene: Drawn.Frame, fonts: Metrics.Fonts, resolver: R
           })
           continue
         }
-        const pixels = yield* inPlace(plan.frame, layerWithin(placement))
+        const pixels = yield* exposures
+          ? resolver.exposures(
+              plan.frame,
+              plan.frame.root.children.map((child, index) => {
+                const path = Geometry.childPath(placement.node, placement.path, index)
+                return inPlace(
+                  { ...plan.frame, root: { ...plan.frame.root, children: [child], order: undefined } },
+                  (inner) => path + inner.slice(`${Geometry.rootPath}.0`.length),
+                )
+              }),
+            )
+          : inPlace(plan.frame, layerWithin(placement))
         drawn.set(placement.path, {
           href: yield* resolver.layer(placement, plan, pixels),
           ...plan.place,
@@ -398,6 +415,43 @@ const reachOf = (filters: ReadonlyMap<string, Pixels.FilterDrawer>) =>
       reach += yield* drawer.reach(given(params)).pipe(Effect.mapError(onLayer(path)))
     }
     return reach
+  })
+
+const linearChannel = Float64Array.from({ length: 256 }, (_, channel) => Color.toLinear(channel / 255))
+
+// Each sample is straight RGBA. Weight linear color by coverage before combining the samples,
+// then return straight RGBA so the frame can composite the result once over what's behind it.
+const averageExposures = <E>(
+  { width, height }: Drawn.Frame,
+  samples: ReadonlyArray<Effect.Effect<Uint8Array, E>>,
+): Effect.Effect<Uint8Array, E> =>
+  Effect.gen(function* () {
+    const sum = new Float32Array(width * height * 4)
+    for (const draw of samples) {
+      const pixels = yield* draw
+      if (pixels.length !== sum.length) {
+        return yield* Effect.die(new Error(`An exposure drew ${pixels.length} bytes, expected ${sum.length}`))
+      }
+      for (let offset = 0; offset < pixels.length; offset += 4) {
+        const alpha = pixels[offset + 3] ?? 0
+        if (alpha === 0) continue
+        for (let channel = offset; channel < offset + 3; channel++) {
+          sum[channel] = (sum[channel] ?? 0) + (linearChannel[pixels[channel] ?? 0] ?? 0) * alpha
+        }
+        sum[offset + 3] = (sum[offset + 3] ?? 0) + alpha
+      }
+    }
+    const pixels = new Uint8Array(sum.length)
+    for (let offset = 0; offset < pixels.length; offset += 4) {
+      const alpha = sum[offset + 3] ?? 0
+      const coverage = Math.round(alpha / samples.length)
+      if (coverage === 0) continue
+      for (let channel = offset; channel < offset + 3; channel++) {
+        pixels[channel] = Math.round(255 * Color.fromLinear((sum[channel] ?? 0) / alpha))
+      }
+      pixels[offset + 3] = coverage
+    }
+    return pixels
   })
 
 /**
@@ -436,6 +490,7 @@ export const resolveLayers = <E>({
 }): Effect.Effect<Layers, E | MissingAsset | Pixels.SourceError | TextWithoutFontError> =>
   resolveWith<Uint8Array, E | MissingAsset | Pixels.SourceError | TextWithoutFontError>(scene, fonts, {
     frame: draw,
+    exposures: averageExposures,
     reach: reachOf(filters),
     ...(nativeLayer === undefined
       ? {}
@@ -633,6 +688,7 @@ export const checkTextWithoutFont = Effect.fnUntraced(function* ({
     }).pipe(Effect.asVoid)
   const layers = yield* resolveWith<void, FontCheckError | Pixels.SourceError>(scene, fonts, {
     frame: check,
+    exposures: (_, samples) => Effect.all(samples, { discard: true }),
     reach: reachOf(filters),
     layer: () => Effect.succeed(""),
     pixels: () => Effect.succeed(""),
