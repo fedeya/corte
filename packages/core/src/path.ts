@@ -114,7 +114,8 @@ const makeRegion = (svg: string, evenOdd: boolean) =>
  * oriented boundaries paint the same area with either fill rule. Contour order can change.
  * Use `Path.region(path, { fillRule: "evenodd" })` to interpret a measured path by parity instead.
  * Send a region directly to `h.path.source`, or serialize it with `Path.toSvg` for a clip.
- * Working with filled areas uses corte's native package.
+ * Working with filled areas uses corte's native package. Coordinates must stay distinguishable
+ * at the scale of the operation, which uses Skia's single-precision coordinates.
  *
  * @category models
  */

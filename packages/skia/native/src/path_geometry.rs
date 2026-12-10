@@ -1,3 +1,5 @@
+use std::collections::HashMap;
+
 use anyhow::{Context, Result, bail, ensure};
 use skia_safe::{
     Paint, PaintJoin, PaintStyle, Path, PathBuilder, PathContourIter, PathFillType, PathOp,
@@ -6,11 +8,36 @@ use skia_safe::{
 
 use crate::scene::{FillRule, path_builder};
 
-fn read(d: &str, fill_rule: FillRule) -> Result<Path> {
-    let mut builder = path_builder(d, Some(&fill_rule), true);
+#[derive(Default)]
+struct Coordinates {
+    points: HashMap<(u32, u32), (f64, f64)>,
+    collapsed: bool,
+}
+
+fn bits(value: f32) -> u32 {
+    if value == 0.0 { 0 } else { value.to_bits() }
+}
+
+fn distinct(a: f64, b: f64) -> bool {
+    // Ignore differences on the scale of f64 arithmetic noise, such as those from SVG arcs.
+    (a - b).abs() > a.abs().max(b.abs()) * f64::EPSILON * 8.0
+}
+
+fn read(d: &str, fill_rule: FillRule, coordinates: &mut Coordinates) -> Result<Path> {
+    let mut builder = path_builder(d, Some(&fill_rule), true, |x, y| {
+        let point = (x as f32, y as f32);
+        let key = (bits(point.0), bits(point.1));
+        let (ref_x, ref_y) = *coordinates.points.entry(key).or_insert((x, y));
+        coordinates.collapsed |= distinct(x, ref_x) || distinct(y, ref_y);
+        point
+    });
     ensure!(
         builder.is_finite(),
         "path coordinates exceed Skia's finite range"
+    );
+    ensure!(
+        !coordinates.collapsed,
+        "path coordinates are too close together for Skia at this scale"
     );
     Ok(builder.detach())
 }
@@ -32,7 +59,7 @@ pub fn region(d: &str, even_odd: bool) -> Result<String> {
     } else {
         FillRule::Nonzero
     };
-    let path = read(d, rule)?;
+    let path = read(d, rule, &mut Coordinates::default())?;
     write(
         path.simplify()
             .context("could not resolve the filled contours")?,
@@ -46,8 +73,9 @@ pub fn combine(left: &str, right: &str, operation: &str) -> Result<String> {
         "intersect" => PathOp::Intersect,
         _ => bail!("unknown path operation {operation}"),
     };
-    let left = read(left, FillRule::Nonzero)?;
-    let right = read(right, FillRule::Nonzero)?;
+    let mut coordinates = Coordinates::default();
+    let left = read(left, FillRule::Nonzero, &mut coordinates)?;
+    let right = read(right, FillRule::Nonzero, &mut coordinates)?;
     write(
         left.op(&right, op)
             .context("could not combine the filled regions")?,
@@ -55,7 +83,7 @@ pub fn combine(left: &str, right: &str, operation: &str) -> Result<String> {
 }
 
 pub fn offset(d: &str, distance: f64, join: &str) -> Result<String> {
-    let path = read(d, FillRule::Nonzero)?;
+    let path = read(d, FillRule::Nonzero, &mut Coordinates::default())?;
     let width = (2.0 * distance.abs()) as f32;
     ensure!(
         width.is_finite() && width > 0.0,

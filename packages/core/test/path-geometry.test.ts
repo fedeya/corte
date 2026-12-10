@@ -113,14 +113,17 @@ it("offsets both edges of a ring, grows away holes, and can erase an area", () =
 it("preserves thin shapes authored far from the origin", () => {
   const strip = region("M100000000 0 H100000001 V10 H100000000 Z")
   const moving = region("M100000000 5 H100000002 V15 H100000000 Z")
-  expect(Path.bounds(edge(strip))).toEqual({ x: 100000000, y: 0, width: 1, height: 10 })
-  expect(Path.bounds(edge(value(Path.intersect(strip, moving))))).toEqual({ x: 100000000, y: 5, width: 1, height: 5 })
+  expect(Path.bounds(edge(strip))).toEqual({ x: 100_000_000, y: 0, width: 1, height: 10 })
+  expect(Path.bounds(edge(value(Path.intersect(strip, moving))))).toEqual({ x: 100_000_000, y: 5, width: 1, height: 5 })
   expect(Path.bounds(edge(value(Path.offset(strip, { distance: 1, join: "miter" }))))).toEqual({
-    x: 99999999,
+    x: 99_999_999,
     y: -1,
     width: 3,
     height: 12,
   })
+  const distant = region("M0 0 H1 V10 H0 Z")
+  expect(Result.isFailure(Path.union(distant, strip))).toBe(true)
+  expect(Result.isFailure(Path.region(path("M0 0 H1e-50 V1e-50 H0 Z")))).toBe(true)
 })
 
 it.effect("paints a region's hole and keeps an empty region active as a mask or clip", () =>
