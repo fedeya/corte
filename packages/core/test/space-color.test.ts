@@ -1,7 +1,8 @@
 import { expect, it } from "@effect/vitest"
 import { Effect } from "effect"
 import { Space } from "corte-video"
-import { spaceBuild, withGpu } from "../../../tests/support.ts"
+import { withGpu } from "../../../tests/support.ts"
+import { spaceReady } from "../../../tests/space-support.ts"
 
 // Color in 3D: every color named comes in as sRGB and is lit as linear light, then encoded back
 // as sRGB, through a curve when the world asks for one.
@@ -32,7 +33,7 @@ const drawn = (world: Omit<Space.World, "camera">) =>
     return (x: number, y: number) => [...canvas.rgba.subarray((y * 40 + x) * 4, (y * 40 + x) * 4 + 3)]
   })
 
-it.effect.skipIf(!spaceBuild)("shows every color it's given as it's named, unlit or painted behind", () =>
+it.effect.skipIf(!spaceReady)("shows every color it's given as it's named, unlit or painted behind", () =>
   Effect.gen(function* () {
     for (const color of ["#000000", "#010203", "#0B1F3A", "#808080", "#E8574A", "#FFFFFF"]) {
       const at = yield* drawn({
@@ -51,7 +52,7 @@ it.effect.skipIf(!spaceBuild)("shows every color it's given as it's named, unlit
   }).pipe(Effect.provide(withGpu)),
 )
 
-it.effect.skipIf(!spaceBuild)("lights in linear light: half the light shows as 188, not 128", () =>
+it.effect.skipIf(!spaceReady)("lights in linear light: half the light shows as 188, not 128", () =>
   Effect.gen(function* () {
     // A white card the sun strikes at 60°: half the light it would face on.
     const at = yield* drawn({
@@ -73,7 +74,7 @@ it.effect.skipIf(!spaceBuild)("lights in linear light: half the light shows as 1
   }).pipe(Effect.provide(withGpu)),
 )
 
-it.effect.skipIf(!spaceBuild)("averages a texture's texels as light when it's seen small", () =>
+it.effect.skipIf(!spaceReady)("averages a texture's texels as light when it's seen small", () =>
   Effect.gen(function* () {
     // Sixty-four texels in ten pixels: each pixel is half white and half black light, 188.
     const at = yield* drawn({
@@ -83,7 +84,7 @@ it.effect.skipIf(!spaceBuild)("averages a texture's texels as light when it's se
   }).pipe(Effect.provide(withGpu)),
 )
 
-it.effect.skipIf(!spaceBuild)("rolls light past white off through a curve, when the world asks for one", () =>
+it.effect.skipIf(!spaceReady)("rolls light past white off through a curve, when the world asks for one", () =>
   Effect.gen(function* () {
     const glowing = (tone?: "agx" | "neutral") =>
       drawn({
@@ -112,7 +113,7 @@ it.effect.skipIf(!spaceBuild)("rolls light past white off through a curve, when 
   }).pipe(Effect.provide(withGpu)),
 )
 
-it.effect.skipIf(!spaceBuild)("shows colors through a curve as its docs say, and brightens them by stops", () =>
+it.effect.skipIf(!spaceReady)("shows colors through a curve as its docs say, and brightens them by stops", () =>
   Effect.gen(function* () {
     const shown = (color: string, look: Pick<Space.World, "tone" | "exposure">) =>
       drawn({ background: color, things: [], ...look }).pipe(Effect.map((at) => at(20, 20)))
@@ -150,7 +151,7 @@ it.effect.skipIf(!spaceBuild)("shows colors through a curve as its docs say, and
   }).pipe(Effect.provide(withGpu)),
 )
 
-it.effect.skipIf(!spaceBuild)("refuses a shutter whose moments ask for different curves", () =>
+it.effect.skipIf(!spaceReady)("refuses a shutter whose moments ask for different curves", () =>
   Effect.gen(function* () {
     const canvas = { width: 4, height: 4, rgba: new Uint8Array(64) }
     const source = yield* World.prepare

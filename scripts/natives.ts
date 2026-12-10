@@ -2,17 +2,16 @@ import { BunRuntime, BunServices } from "@effect/platform-bun"
 import { Console, Effect, Equal, FileSystem, Path, Schema, Stdio } from "effect"
 import { ChildProcess, ChildProcessSpawner } from "effect/process"
 import * as Native from "../packages/core/src/internal/native.ts"
-import { type Addon, addons, corte, nativeDirectory, natives, type Platform, platforms } from "./packages.ts"
+import { addon, corte, nativeDirectory, natives, type Platform, platforms, renderers } from "./packages.ts"
 
 // corte's native addons, a package per platform, all from the table in packages.ts.
 //   bun scripts/natives.ts sync [--check]   writes each platform's package, and what lists them
 //                                           (corte, core, skia, the changesets' fixed group);
 //                                           --check only says what is out of step, and fails
-//   bun scripts/natives.ts build [skia|space] [--platform <key>]
-//                                           builds the addons, for this machine or for <key>, into
-//                                           their packages (bun run build:skia, build:space)
-//   bun scripts/natives.ts smoke [skia|space] [--platform <key>]
-//                                           opens each built addon and checks what it exports
+//   bun scripts/natives.ts build [--platform <key>]
+//                                           builds the addon into its package (bun run build:native)
+//   bun scripts/natives.ts smoke [--platform <key>]
+//                                           opens the built addon and checks what it exports
 //   bun scripts/natives.ts matrix           the release workflow's build matrices, for $GITHUB_OUTPUT
 
 class NativesError extends Schema.TaggedError<NativesError>()("NativesError", { message: Schema.String }) {}
@@ -38,40 +37,39 @@ const manifestOf = ({ name, platform, directory }: (typeof natives)[number], cor
   name,
   version: corteManifest.version,
   description: `Native Skia rasterizer and GPU renderer for corte on ${platform.label}. Installed by corte when it fits.`,
-  keywords: ["corte", ...addons.map(({ name }) => name), platform.os, platform.cpu].sort(),
+  keywords: ["corte", "skia", "space", platform.os, platform.cpu].sort(),
   homepage: corteManifest.homepage,
   bugs: corteManifest.bugs,
   // npm's trusted publishing checks that a release from CI comes from this repository.
   repository: { type: corteManifest.repository.type, url: corteManifest.repository.url, directory },
   license: "MIT",
-  files: [...addons.map(({ file }) => file), "LICENSE", "README.md"],
+  files: [addon.file, "LICENSE", "README.md"],
   os: [platform.os],
   cpu: [platform.cpu],
   ...(platform.libc === undefined ? {} : { libc: [platform.libc] }),
-  exports: {
-    ...Object.fromEntries(addons.map(({ file }) => [`./${file}`, `./${file}`])),
-    "./package.json": "./package.json",
-  },
+  exports: { [`./${addon.file}`]: `./${addon.file}`, "./package.json": "./package.json" },
   // Yarn's Plug'n'Play keeps packages zipped, and a native addon can only be opened from a file.
   preferUnplugged: true,
 })
 
 const readmeOf = ({ name, platform }: (typeof natives)[number]) => {
-  const renderers = addons.map((addon) => {
-    const needs = addon.needs[platform.os]
-    return `- \`${addon.file}\` is ${addon.description}. It draws ${addon.draws[platform.os]}.${needs === undefined ? "" : ` It needs ${needs}.`}`
+  const features = renderers.map((renderer) => {
+    const needs = renderer.needs[platform.os]
+    return `- ${renderer.description}. It draws ${renderer.draws[platform.os]}.${needs === undefined ? "" : ` It needs ${needs}.`}`
   })
   return `# ${name}
 
 This package contains corte's native renderers for ${platform.label}. \`corte-video\` lists it as an optional dependency, and your package manager installs the one that fits the machine.
 
-${renderers.join("\n")}
+Its addon is \`${addon.file}\`.
+
+${features.join("\n")}
 
 ## Third-party code
 
-The addons link code under these licenses, each available from its crate on crates.io:
+The addon links code under these licenses, each available from its crate on crates.io:
 
-${addons.map(({ notice }) => notice).join("\n")}
+${renderers.map(({ notice }) => notice).join("\n")}
 - [napi-rs](https://napi.rs): MIT.
 
 corte itself is MIT licensed.
@@ -197,7 +195,7 @@ const platformOf = (key: string | undefined) =>
   })
 
 /** The file the linker writes for a library, as each operating system names it. */
-const libraryFile = (addon: Addon, platform: Platform) =>
+const libraryFile = (platform: Platform) =>
   platform.os === "darwin"
     ? `lib${addon.library}.dylib`
     : platform.os === "linux"
@@ -212,29 +210,15 @@ const run = Effect.fn("Natives.run")(function* (command: string, args: ReadonlyA
   if (status !== 0) return yield* new NativesError({ message: `${command} ${args.join(" ")} exited with ${status}` })
 })
 
-const build = Effect.fn("Natives.build")(function* (addon: Addon, platform: Platform) {
+const build = Effect.fn("Natives.build")(function* (platform: Platform) {
   const fs = yield* FileSystem.FileSystem
   const path = yield* Path.Path
   const base = root(path)
-  const manifest = path.join(base, addon.manifest)
   yield* Console.log(`Building ${addon.file} for ${Native.nativePackageName(platform.key)} (${platform.target})`)
   // Rust's standard library for the target: there already when it's the machine's own.
   yield* run("rustup", ["target", "add", platform.target], base)
-  yield* run(
-    "cargo",
-    [
-      "build",
-      "--release",
-      "--locked",
-      "--manifest-path",
-      manifest,
-      ...(addon.member === undefined ? [] : ["-p", addon.member]),
-      "--target",
-      platform.target,
-    ],
-    base,
-  )
-  const built = path.join(path.dirname(manifest), "target", platform.target, "release", libraryFile(addon, platform))
+  yield* run("cargo", ["build", "--release", "--locked", "-p", addon.crate, "--target", platform.target], base)
+  const built = path.join(base, "target", platform.target, "release", libraryFile(platform))
   const shipped = path.join(base, nativeDirectory(platform), addon.file)
   yield* fs.copyFile(built, shipped)
   // A macOS library names itself by the path it was linked at; the package's file is its name now,
@@ -250,13 +234,13 @@ const build = Effect.fn("Natives.build")(function* (addon: Addon, platform: Plat
 
 const Exports = Schema.Record(Schema.String, Schema.Unknown)
 
-const smoke = Effect.fn("Natives.smoke")(function* (addon: Addon, platform: Platform) {
+const smoke = Effect.fn("Natives.smoke")(function* (platform: Platform) {
   const target = `${Native.nativePackageName(platform.key)}/${addon.file}`
   // A cross build, such as darwin-x64 on Apple silicon, opens only on its own platform.
   if (platform.key !== (yield* Native.nativePlatform)) {
     return yield* Console.log(`${target}: not this machine's platform, not opened`)
   }
-  const opened = yield* Native.open(`corte-${addon.name}`).pipe(
+  const opened = yield* Native.open.pipe(
     Effect.mapError(({ cause }) => new NativesError({ message: `${target} doesn't open: ${String(cause)}` })),
   )
   const names = Object.keys(yield* Schema.decodeUnknownEffect(Exports)(opened.exports))
@@ -285,23 +269,19 @@ const program = Effect.gen(function* () {
     return index === -1 ? undefined : args[index + 1]
   }
   const [command, ...rest] = args.filter((arg, index) => !arg.startsWith("--") && args[index - 1] !== "--platform")
-  const unknown = rest.filter((name) => !addons.some((addon) => addon.name === name))
-  if (unknown.length > 0) {
-    return yield* new NativesError({
-      message: `no addon named ${unknown.join(", ")}: ${addons.map(({ name }) => name).join(", ")}`,
-    })
+  if (rest.length > 0) {
+    return yield* new NativesError({ message: `unexpected arguments: ${rest.join(", ")}` })
   }
-  const chosen = rest.length === 0 ? addons : addons.filter((addon) => rest.includes(addon.name))
   switch (command) {
     case "sync":
       return yield* sync(args.includes("--check"))
     case "build": {
       const platform = yield* platformOf(option("--platform"))
-      return yield* Effect.forEach(chosen, (addon) => build(addon, platform), { discard: true })
+      return yield* build(platform)
     }
     case "smoke": {
       const platform = yield* platformOf(option("--platform"))
-      return yield* Effect.forEach(chosen, (addon) => smoke(addon, platform), { discard: true })
+      return yield* smoke(platform)
     }
     case "matrix":
       return yield* matrix

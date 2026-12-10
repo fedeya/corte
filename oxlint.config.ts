@@ -89,7 +89,7 @@ export default defineConfig({
     "**/dist/**",
     "out/**",
     "apps/docs/src/generated/**",
-    "packages/space-native/target/**",
+    "target/**",
   ],
   rules: {
     ...effectRules,

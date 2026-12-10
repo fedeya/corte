@@ -4,11 +4,6 @@ version = "0.1.0"
 edition = "2024"
 publish = false
 
-[workspace]
-members = ["addon"]
-default-members = ["."]
-resolver = "3"
-
 [dependencies]
 anyhow = "1"
 harfrust = "0.15"
@@ -29,7 +24,14 @@ usvg = "=0.50.0"
 [target.'cfg(target_os = "macos")'.dependencies]
 skia-safe = { version = "=0.153.3", features = ["no-compile", "gl", "metal", "svg"] }
 objc2 = "0.6"
-objc2-metal = { version = "0.3", default-features = false, features = ["std", "MTLDevice", "MTLCommandQueue"] }
+objc2-metal = { version = "0.3", default-features = false, features = [
+  "std",
+  "MTLAllocation",
+  "MTLDevice",
+  "MTLCommandQueue",
+  "MTLResource",
+  "MTLTexture",
+] }
 
 # Vulkan's loader is opened when the addon looks for a GPU, not linked: a machine without one draws
 # on the CPU.

@@ -3,20 +3,8 @@ import * as Option from "effect/Option"
 import * as Path from "effect/Path"
 import * as Schema from "effect/Schema"
 
-// corte's native modules ship together in a package per platform, such as
-// corte-native-linux-x64-gnu. Platforms are named the way napi-rs names them, so Linux says which
-// C library a build is for (gnu, musl) and Windows which toolchain (msvc). A native module registers
-// itself once per process. Opening it again gives empty exports, so each module's first open,
-// whatever came of it, is kept for the process.
-
-/**
- * One of corte's native modules: `corte-skia` draws vectors and converts frames for the encoder,
- * `corte-space` draws 3D and shaders on the GPU.
- *
- * @category models
- */
-export const Module = Schema.Literals(["corte-skia", "corte-space"])
-export type Module = typeof Module.Type
+// The addon registers its exports once per process. All native features share that first open.
+export const nativeFilename = "corte_native.node"
 
 /**
  * The module has no build for this platform, or corte was installed without its optional
@@ -25,7 +13,6 @@ export type Module = typeof Module.Type
  * @category errors
  */
 export class NativeNotInstalledError extends Schema.TaggedError<NativeNotInstalledError>()("NativeNotInstalledError", {
-  module: Module,
   platform: Schema.String,
   cause: Schema.Defect(),
 }) {}
@@ -36,7 +23,6 @@ export class NativeNotInstalledError extends Schema.TaggedError<NativeNotInstall
  * @category errors
  */
 export class NativeLoadError extends Schema.TaggedError<NativeLoadError>()("NativeLoadError", {
-  module: Module,
   platform: Schema.String,
   path: Schema.String,
   cause: Schema.Defect(),
@@ -79,20 +65,20 @@ const platformName = (): string => {
  */
 export const nativePlatform: Effect.Effect<string> = Effect.sync(platformName)
 
-/** The npm package with both native modules for `platform`. */
+/** The npm package with the native addon for `platform`. */
 export const nativePackageName = (platform: string): string => `corte-native-${platform}`
 
 /** The path of a native module for this machine, without opening it. */
-export const resolve = Effect.fnUntraced(function* (module: Module) {
+export const resolve = Effect.gen(function* () {
   const platform = platformName()
   const href = yield* Effect.try({
-    try: () => import.meta.resolve(`${nativePackageName(platform)}/${module.replace("-", "_")}.node`),
-    catch: (cause) => new NativeNotInstalledError({ module, platform, cause }),
+    try: () => import.meta.resolve(`${nativePackageName(platform)}/${nativeFilename}`),
+    catch: (cause) => new NativeNotInstalledError({ platform, cause }),
   })
   const path = yield* Path.Path
   const binary = yield* path
     .fromFileUrl(new URL(href))
-    .pipe(Effect.mapError((cause) => new NativeLoadError({ module, platform, path: href, cause })))
+    .pipe(Effect.mapError((cause) => new NativeLoadError({ platform, path: href, cause })))
   return { path: binary, platform }
 })
 
@@ -101,29 +87,21 @@ interface Loaded {
   exports: unknown
 }
 
-const load = Effect.fnUntraced(function* (module: Module) {
-  const { path, platform } = yield* resolve(module)
+const load = Effect.gen(function* () {
+  const { path, platform } = yield* resolve
   return yield* Effect.try({
     try: (): Opened => {
       const loaded: Loaded = { exports: {} }
       process.dlopen(loaded, path)
       return { exports: loaded.exports, path, platform }
     },
-    catch: (cause) => new NativeLoadError({ module, platform, path, cause }),
+    catch: (cause) => new NativeLoadError({ platform, path, cause }),
   })
 })
 
-// Making the caches opens nothing: each module opens the first time something asks for it.
-const opened: Record<Module, Effect.Effect<Opened, NativeNotInstalledError | NativeLoadError, Path.Path>> = {
-  "corte-skia": Effect.runSync(Effect.cached(load("corte-skia"))),
-  "corte-space": Effect.runSync(Effect.cached(load("corte-space"))),
-}
-
 /**
- * A native module, opened the first time it's asked for and the same every time after in a
- * process. Decode what you use of its exports at your own boundary.
+ * The native addon, opened the first time it's asked for and shared by all features in the process.
  *
  * @category constructors
  */
-export const open = (module: Module): Effect.Effect<Opened, NativeNotInstalledError | NativeLoadError, Path.Path> =>
-  opened[module]
+export const open = Effect.runSync(Effect.cached(load))

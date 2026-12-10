@@ -3,7 +3,8 @@ import { Effect, Schema } from "effect"
 import { Component } from "effect/ui"
 import { Easing, Composition, Cut, Film, Footage, Pixels, Scene, Transition, Video } from "corte-video"
 import { assets } from "../../../examples/hello-video/settings.ts"
-import { services, skiaOver, spaceBuild, withGpu } from "../../../tests/support.ts"
+import { services, skiaOver, withGpu } from "../../../tests/support.ts"
+import { spaceReady } from "../../../tests/space-support.ts"
 
 // Programmable transitions between shots: the unified `Transition` catalog (`fade`, `wipe`, `slide`,
 // `iris`, `slice`, `zoom`), `Transition.make` custom Effect UI views, WGSL shader transitions,
@@ -391,7 +392,7 @@ describe("Transition.make", () => {
     }).pipe(Effect.provide(services)),
   )
 
-  it.effect.skipIf(!spaceBuild)(
+  it.effect.skipIf(!spaceReady)(
     "runs a WGSL shader transition sampling both outgoing and incoming textures on the GPU",
     () =>
       Effect.gen(function* () {

@@ -9,6 +9,7 @@ import * as Stream from "effect/Stream"
 import * as ChildProcess from "effect/process/ChildProcess"
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner"
 import { FfmpegUnavailableError } from "./internal/ffmpeg.ts"
+import { textureDrawers } from "./internal/gpu.ts"
 import {
   InvalidPanoramaError,
   InvalidSurfacesError,
@@ -2330,16 +2331,24 @@ export const source = <const Names extends string, const Panoramas extends strin
         allRound[key] = panorama
       }
       const draw = yield* Gpu.stage(name, loaded, pictures, reliefs, own, held, allRound)
-      return {
-        fill: (canvas, input, inputs = new Map()) =>
-          decode(input).pipe(
-            Effect.mapError(
-              ({ message }) =>
-                new Pixels.SourceError({ source: name, reason: new Pixels.InvalidParamsError({ issue: message }) }),
-            ),
-            Effect.flatMap((shot) => draw(canvas, shot, inputs)),
+      const shot = (input: unknown) =>
+        decode(input).pipe(
+          Effect.mapError(
+            ({ message }) =>
+              new Pixels.SourceError({ source: name, reason: new Pixels.InvalidParamsError({ issue: message }) }),
           ),
+        )
+      const drawer: Pixels.Drawer = {
+        fill: (canvas, input, inputs = new Map()) =>
+          shot(input).pipe(Effect.flatMap((world) => draw.fill(canvas, world, inputs))),
       }
+      const texture = draw.texture
+      if (texture !== undefined) {
+        textureDrawers.set(drawer, (size, input, inputs, driverKey) =>
+          shot(input).pipe(Effect.flatMap((world) => texture(size, world, inputs, driverKey))),
+        )
+      }
+      return drawer
     }),
   }
 }

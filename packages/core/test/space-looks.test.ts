@@ -1,7 +1,8 @@
 import { expect, it } from "@effect/vitest"
 import { Effect } from "effect"
 import { Pixels, Scene, Space } from "corte-video"
-import { fonts, skia, spaceBuild, withGpu } from "../../../tests/support.ts"
+import { fonts, skia, withGpu } from "../../../tests/support.ts"
+import { spaceReady } from "../../../tests/space-support.ts"
 
 // Materials, lamps, glass, toon and outlines, the sky, low fog, bloom, rays, 3D text and the
 // frame's own textures: each against a picture drawn with it and without it.
@@ -33,7 +34,7 @@ const drawn = (shot: Space.World | Space.Exposures, inputs: Pixels.Inputs = new 
 
 const front: Space.Camera = { position: [0, 0, 5], target: [0, 0, 0], projection: { kind: "perspective", fov: 30 } }
 
-it.effect.skipIf(!spaceBuild)(
+it.effect.skipIf(!spaceReady)(
   "shines: smooth metal shows the sky round it, in its own color; no material stays matte",
   () =>
     Effect.gen(function* () {
@@ -53,7 +54,7 @@ it.effect.skipIf(!spaceBuild)(
     }).pipe(Effect.provide(withGpu)),
 )
 
-it.effect.skipIf(!spaceBuild)(
+it.effect.skipIf(!spaceReady)(
   "lacquers: a clear coat glints and reflects the sky over a rough color, more at its rim; none without strength",
   () =>
     Effect.gen(function* () {
@@ -110,7 +111,7 @@ it.effect.skipIf(!spaceBuild)(
     }).pipe(Effect.provide(withGpu)),
 )
 
-it.effect.skipIf(!spaceBuild)("glows in its own color, lit or not, and blooms past the threshold", () =>
+it.effect.skipIf(!spaceReady)("glows in its own color, lit or not, and blooms past the threshold", () =>
   Effect.gen(function* () {
     const world = (bloom: boolean): Space.World => ({
       camera: front,
@@ -127,7 +128,7 @@ it.effect.skipIf(!spaceBuild)("glows in its own color, lit or not, and blooms pa
   }).pipe(Effect.provide(withGpu)),
 )
 
-it.effect.skipIf(!spaceBuild)("lets what's behind glass show through, and a clear thing casts a light shadow", () =>
+it.effect.skipIf(!spaceReady)("lets what's behind glass show through, and a clear thing casts a light shadow", () =>
   Effect.gen(function* () {
     const world = (opacity: number): Space.World => ({
       camera: front,
@@ -145,7 +146,7 @@ it.effect.skipIf(!spaceBuild)("lets what's behind glass show through, and a clea
   }).pipe(Effect.provide(withGpu)),
 )
 
-it.effect.skipIf(!spaceBuild)(
+it.effect.skipIf(!spaceReady)(
   "lights things with lamps in their color, and a spot's shadow falls behind what it lights",
   () =>
     Effect.gen(function* () {
@@ -186,7 +187,7 @@ it.effect.skipIf(!spaceBuild)(
     }).pipe(Effect.provide(withGpu)),
 )
 
-it.effect.skipIf(!spaceBuild)("lights a toon material in bands, and outlines what ends and what turns", () =>
+it.effect.skipIf(!spaceReady)("lights a toon material in bands, and outlines what ends and what turns", () =>
   Effect.gen(function* () {
     const world = (toon: boolean): Space.World => ({
       camera: front,
@@ -210,7 +211,7 @@ it.effect.skipIf(!spaceBuild)("lights a toon material in bands, and outlines wha
   }).pipe(Effect.provide(withGpu)),
 )
 
-it.effect.skipIf(!spaceBuild)("draws the sky where nothing covers, the sun in it, and fog that lies low", () =>
+it.effect.skipIf(!spaceReady)("draws the sky where nothing covers, the sun in it, and fog that lies low", () =>
   Effect.gen(function* () {
     const camera: Space.Camera = {
       position: [0, 1, 6],
@@ -243,7 +244,7 @@ it.effect.skipIf(!spaceBuild)("draws the sky where nothing covers, the sun in it
   }).pipe(Effect.provide(withGpu)),
 )
 
-it.effect.skipIf(!spaceBuild)("sends rays of sunlight past what stands in front of the sun", () =>
+it.effect.skipIf(!spaceReady)("sends rays of sunlight past what stands in front of the sun", () =>
   Effect.gen(function* () {
     const world = (rays: boolean): Space.World => ({
       camera: { position: [0, 0, 6], target: [0, 0, 0], projection: { kind: "perspective", fov: 60 } },
@@ -258,7 +259,7 @@ it.effect.skipIf(!spaceBuild)("sends rays of sunlight past what stands in front 
   }).pipe(Effect.provide(withGpu)),
 )
 
-it.effect.skipIf(!spaceBuild)("makes text solid from a font's outlines, the hole in a letter left open", () =>
+it.effect.skipIf(!spaceReady)("makes text solid from a font's outlines, the hole in a letter left open", () =>
   Effect.gen(function* () {
     const { lit, at } = yield* Effect.gen(function* () {
       const canvas = { width: 200, height: 100, rgba: new Uint8Array(200 * 100 * 4) }
@@ -279,7 +280,7 @@ it.effect.skipIf(!spaceBuild)("makes text solid from a font's outlines, the hole
   }).pipe(Effect.provide(withGpu)),
 )
 
-it.effect.skipIf(!spaceBuild)("paints a thing with a texture the frame gives the source, by name", () =>
+it.effect.skipIf(!spaceReady)("paints a thing with a texture the frame gives the source, by name", () =>
   Effect.gen(function* () {
     const green = {
       width: 2,
@@ -353,7 +354,7 @@ it.effect("draws a pixels node's inputs before its source, and hands them over b
   }).pipe(Effect.provide(withGpu)),
 )
 
-it.effect.skipIf(!spaceBuild)(
+it.effect.skipIf(!spaceReady)(
   "unlit: shows its color as it is, in the dark, by a lamp or crowded, and glows on top",
   () =>
     Effect.gen(function* () {

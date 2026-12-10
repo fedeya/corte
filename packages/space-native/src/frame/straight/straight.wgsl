@@ -66,8 +66,7 @@ fn encoded(linear: vec3<f32>) -> vec3<f32> {
   return select(1.055 * pow(c, vec3<f32>(1.0 / 2.4)) - 0.055, c * 12.92, c <= vec3<f32>(0.0031308));
 }
 
-@fragment
-fn fs_straight(@builtin(position) position: vec4<f32>) -> @location(0) vec4<f32> {
+fn straight(position: vec4<f32>) -> vec4<f32> {
   let color = textureLoad(picture_map, vec2<i32>(position.xy), 0);
   if (color.a <= 0.0) {
     return vec4<f32>(0.0);
@@ -81,4 +80,17 @@ fn fs_straight(@builtin(position) position: vec4<f32>) -> @location(0) vec4<f32>
     light = agx(light);
   }
   return vec4<f32>(encoded(light), min(color.a, 1.0));
+}
+
+@fragment
+fn fs_straight(@builtin(position) position: vec4<f32>) -> @location(0) vec4<f32> {
+  return straight(position);
+}
+
+@fragment
+fn fs_premul(@builtin(position) position: vec4<f32>) -> @location(0) vec4<f32> {
+  // Match the CPU import: quantize straight sRGB to bytes first, then premultiply before Skia
+  // interpolates between texels. A straight-alpha image would interpolate hidden colors.
+  let bytes = round(straight(position) * 255.0);
+  return vec4<f32>(bytes.rgb * bytes.a / (255.0 * 255.0), bytes.a / 255.0);
 }

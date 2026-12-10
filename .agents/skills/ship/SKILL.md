@@ -38,7 +38,7 @@ bun run lint; echo "lint $?"
 bun run test; echo "test $?"
 ```
 
-Add `bun run build` and `bun run pack:check` when exports change, and `bun run build:skia` first
+Add `bun run build` and `bun run pack:check` when exports change, and `bun run build:native` first
 in a fresh worktree. GitHub Actions may not run (the account's minutes can run out); then these
 checks are the CI, and the pull request's Verification says so.
 
