@@ -324,7 +324,7 @@ export const Now: Part = (h, { frame }, ctx) => {
               // Struck through.
               h.path
                 .geometry({ align: "center" })
-                .d("M 0 0 L 580 0")
+                .source("M 0 0 L 580 0")
                 .style({
                   stroke: { color: coral, width: 26, cap: "round", dash: [600, 600], dashOffset: 600 * (1 - strike) },
                 }),
@@ -358,7 +358,7 @@ const features = [
 /** A black frame with a round hole in it: the iris that closes a silent film. */
 const Iris = (h: Video.H, center: { x: number; y: number }, radius: number) =>
   h.path
-    .d(
+    .source(
       `M -10 -10 L ${width + 10} -10 L ${width + 10} ${height + 10} L -10 ${height + 10} Z ` +
         `M ${center.x - radius} ${center.y} a ${radius} ${radius} 0 1 0 ${2 * radius} 0 a ${radius} ${radius} 0 1 0 ${-2 * radius} 0 Z`,
     )
@@ -422,7 +422,7 @@ export const Corte: Part = (h, { frame }, ctx) => {
       .geometry({ at: { x: 960 + side * 620, y: -120 } })
       .style({ transform: { origin: { x: 0, y: 0 }, rotation: side * 18 + 7 * Math.sin(frame / 30 + side) } })
       .children(
-        h.path.d("M -40 0 L 40 0 L 260 1300 L -260 1300 Z").style({
+        h.path.source("M -40 0 L 40 0 L 260 1300 L -260 1300 Z").style({
           fill: Scene.Gradient.Linear({
             from: { x: 0, y: 0 },
             to: { x: 0, y: 1300 },

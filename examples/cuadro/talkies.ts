@@ -37,7 +37,7 @@ const Curtain = (h: Video.H, side: 1 | -1) => {
         .geometry(full)
         .style({ clip: { d: edge } })
         .children(...folds),
-      h.path.d("M 470 0 Q 380 520 300 1080").style({ stroke: { color: "#0C0C0C", width: 10 } }),
+      h.path.source("M 470 0 Q 380 520 300 1080").style({ stroke: { color: "#0C0C0C", width: 10 } }),
     )
 }
 
@@ -47,7 +47,7 @@ const Valance = (h: Video.H) => {
     " ",
   )
   return h.group(
-    h.path.d(`M 0 0 L 1920 0 L 1920 130 L 0 130 Z M 0 130 ${scallops}`).style({
+    h.path.source(`M 0 0 L 1920 0 L 1920 130 L 0 130 Z M 0 130 ${scallops}`).style({
       fill: Scene.Gradient.Linear({
         from: { x: 0, y: 0 },
         to: { x: 0, y: 200 },
@@ -57,7 +57,7 @@ const Valance = (h: Video.H) => {
         ],
       }),
     }),
-    h.path.d(`M 0 130 ${scallops}`).style({ stroke: { color: "#C9C9C9", width: 6, dash: [3, 6] } }),
+    h.path.source(`M 0 130 ${scallops}`).style({ stroke: { color: "#C9C9C9", width: 6, dash: [3, 6] } }),
   )
 }
 
@@ -71,7 +71,7 @@ const Sunburst = (h: Video.H, frame: number) =>
         const a = (index * Math.PI) / 12
         const b = a + Math.PI / 24
         return h.path
-          .d(`M 0 0 L ${1600 * Math.cos(a)} ${1600 * Math.sin(a)} L ${1600 * Math.cos(b)} ${1600 * Math.sin(b)} Z`)
+          .source(`M 0 0 L ${1600 * Math.cos(a)} ${1600 * Math.sin(a)} L ${1600 * Math.cos(b)} ${1600 * Math.sin(b)} Z`)
           .style({ fill: "#5C5C5C" })
       }),
     )
@@ -104,7 +104,7 @@ const Soundtrack = (h: Video.H, frame: number, speaking: (at: number) => boolean
     .children(
       h.rect.geometry(full).style({ fill: "#050505", opacity: 0.92 }),
       ...holes,
-      h.path.d(`M ${right} L ${left} Z`).style({ fill: "#F2F2F2" }),
+      h.path.source(`M ${right} L ${left} Z`).style({ fill: "#F2F2F2" }),
     )
 }
 
@@ -156,7 +156,7 @@ export const Talkie: Part = (h, now, ctx) => {
         })
         .geometry(full),
       // The stage floor and the spotlight's pool on it.
-      h.path.d("M 0 1080 L 300 860 L 1620 860 L 1920 1080 Z").style({
+      h.path.source("M 0 1080 L 300 860 L 1620 860 L 1920 1080 Z").style({
         fill: Scene.Gradient.Linear({
           from: { x: 0, y: 860 },
           to: { x: 0, y: 1080 },
@@ -167,7 +167,9 @@ export const Talkie: Part = (h, now, ctx) => {
         }),
       }),
       ...Array.from({ length: 13 }, (_, index) =>
-        h.path.d(`M ${300 + index * 110} 860 L ${index * 160} 1080`).style({ stroke: { color: "#0E0E0E", width: 3 } }),
+        h.path
+          .source(`M ${300 + index * 110} 860 L ${index * 160} 1080`)
+          .style({ stroke: { color: "#0E0E0E", width: 3 } }),
       ),
       h.ellipse.geometry({ at: { x: 960, y: 930 }, anchor: "center", width: 840, height: 140 }).style({
         fill: Scene.Gradient.Radial({
@@ -229,7 +231,7 @@ export const Talkie: Part = (h, now, ctx) => {
       ...rings,
       // The spotlight, from the gallery down onto the microphone.
       h.group.style({ blend: "screen", opacity: 0.55 + 0.08 * Animation.noise(frame / 3, 29) }).children(
-        h.path.d("M 880 -40 L 1040 -40 L 1400 940 L 520 940 Z").style({
+        h.path.source("M 880 -40 L 1040 -40 L 1400 940 L 520 940 Z").style({
           fill: Scene.Gradient.Linear({
             from: { x: 0, y: 0 },
             to: { x: 0, y: 940 },
@@ -256,7 +258,7 @@ const city = { x: 1300, y: 300 }
 /** A four-pointed glint. */
 const Glint = (h: Video.H, x: number, y: number, size: number, opacity: number) =>
   h.path
-    .d(
+    .source(
       `M ${x} ${y - size} Q ${x} ${y} ${x + size} ${y} Q ${x} ${y} ${x} ${y + size} Q ${x} ${y} ${x - size} ${y} Q ${x} ${y} ${x} ${y - size} Z`,
     )
     .style({ fill: "#FFFFFF", opacity })
@@ -520,7 +522,7 @@ const Room = (h: Video.H, frame: number, glow: number) => {
   )
   const grain = Array.from({ length: 14 }, (_, index) =>
     h.path
-      .d(`M 580 ${260 + index * 42} q 200 ${8 * Math.sin(index)} 400 0 t 360 0`)
+      .source(`M 580 ${260 + index * 42} q 200 ${8 * Math.sin(index)} 400 0 t 360 0`)
       .style({ stroke: { color: "#2E1A0C", width: 2, opacity: 0.35 } }),
   )
   const knob = (cy: number, turn: number) =>
@@ -576,14 +578,16 @@ const Room = (h: Video.H, frame: number, glow: number) => {
         ],
       }),
     }),
-    h.path.d("M 1640 380 L 1800 380 L 1840 520 L 1600 520 Z").style({ fill: "#D9A55E" }),
+    h.path.source("M 1640 380 L 1800 380 L 1840 520 L 1600 520 Z").style({ fill: "#D9A55E" }),
     h.rect.geometry({ at: { x: 1712, y: 520 }, width: 16, height: 380 }).style({ fill: "#3A2A1A" }),
     // The antenna, the cabinet, the screen and the knobs.
-    h.path.d("M 960 232 L 770 40 M 960 232 L 1170 30").style({ stroke: { color: "#B8B8B8", width: 5, cap: "round" } }),
+    h.path
+      .source("M 960 232 L 770 40 M 960 232 L 1170 30")
+      .style({ stroke: { color: "#B8B8B8", width: 5, cap: "round" } }),
     h.ellipse.geometry({ at: { x: 770, y: 40 }, anchor: "center", width: 18, height: 18 }).style({ fill: "#D8D8D8" }),
     h.ellipse.geometry({ at: { x: 1170, y: 30 }, anchor: "center", width: 18, height: 18 }).style({ fill: "#D8D8D8" }),
     h.path
-      .d("M 640 870 L 600 1000 L 630 1000 L 690 870 Z M 1280 870 L 1320 1000 L 1290 1000 L 1230 870 Z")
+      .source("M 640 870 L 600 1000 L 630 1000 L 690 870 Z M 1280 870 L 1320 1000 L 1290 1000 L 1230 870 Z")
       .style({ fill: "#2A1A0E" }),
     h.group.style({ shadow: { x: 0, y: 30, blur: 40, color: "#000000", opacity: 0.6 } }).children(
       h.rect.geometry({ at: { x: 560, y: 230 }, width: 800, height: 640 }).style({

@@ -23,6 +23,6 @@ export const Hose = (h: Video.H, from: Point, to: Point, bow: number, width: num
   const cx = (fx + tx) / 2 - dy * bow
   const cy = (fy + ty) / 2 + dx * bow
   return h.path
-    .d(`M ${fx} ${fy} Q ${cx} ${cy} ${tx} ${ty}`)
+    .source(`M ${fx} ${fy} Q ${cx} ${cy} ${tx} ${ty}`)
     .style({ stroke: { color: ink, width, cap: "round", join: "round" } })
 }

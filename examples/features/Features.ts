@@ -121,7 +121,7 @@ const Tour = Video.view({
               .overlap({ align: "center" })
               .children(
                 h.path
-                  .d("M 0 180 C 100 0 260 0 360 180")
+                  .source("M 0 180 C 100 0 260 0 360 180")
                   .style({
                     stroke: {
                       color: lime,

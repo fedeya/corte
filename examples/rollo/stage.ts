@@ -51,10 +51,10 @@ export const Stage = (h: Video.H, f: Format, boards = true) =>
               .geometry({ width: "fill", height: "fill" })
               .style({ fill: color.mid })
               .children(
-                h.path.d(`M 0 0 L ${f.width} 0`).style({ stroke: { color: color.ink, width: 4 } }),
+                h.path.source(`M 0 0 L ${f.width} 0`).style({ stroke: { color: color.ink, width: 4 } }),
                 ...seams(f).map((below) =>
                   h.path
-                    .d(`M 0 ${below} L ${f.width} ${below}`)
+                    .source(`M 0 ${below} L ${f.width} ${below}`)
                     .style({ stroke: { color: color.dark, width: 2, opacity: 0.5 } }),
                 ),
               ),
@@ -74,7 +74,9 @@ export const Burst = (h: Video.H, x: number, y: number, from: number, to: number
     const near = (40 + 30 * (1 - hit)) * reach
     const far = near + 55 * hit * reach
     return h.path
-      .d(`M ${x + Math.cos(a) * near} ${y + Math.sin(a) * near} L ${x + Math.cos(a) * far} ${y + Math.sin(a) * far}`)
+      .source(
+        `M ${x + Math.cos(a) * near} ${y + Math.sin(a) * near} L ${x + Math.cos(a) * far} ${y + Math.sin(a) * far}`,
+      )
       .style({ stroke: { color: color.ink, width: 8, cap: "round" } })
   })
 
@@ -156,9 +158,9 @@ export const IdleEyes = (h: Video.H, tall: number, look: number) => {
     const cut = `M ${cx - prx * s} ${cy - 20 * s} L ${cx - s} ${cy} L ${cx - prx * s} ${cy + 20 * s} Z`
     return h.group.style({ clip: { d: ellipse(x(wx), y(wy), wrx * s, wry * s) } }).children(
       // The pupil as drawn, painted out.
-      h.path.d(ellipse(x(px), y(py), (prx + 5) * s, (pry + 6) * s)).style({ fill: color.paper }),
-      h.path.d(ellipse(cx, cy, prx * s, pry * s)).style({ fill: color.ink }),
-      h.path.d(cut).style({ fill: color.paper }),
+      h.path.source(ellipse(x(px), y(py), (prx + 5) * s, (pry + 6) * s)).style({ fill: color.paper }),
+      h.path.source(ellipse(cx, cy, prx * s, pry * s)).style({ fill: color.ink }),
+      h.path.source(cut).style({ fill: color.paper }),
     )
   })
 }
@@ -187,7 +189,7 @@ export const Card = (h: Video.H, f: Format, lines: ReadonlyArray<string>, asked 
   // A leaf drawn into the top-left corner, and mirrored into the others.
   const leaf = (x: "start" | "end", y: "start" | "end") =>
     h.path
-      .d("M 0 70 Q 0 0 70 0 M 18 50 Q 18 18 50 18")
+      .source("M 0 70 Q 0 0 70 0 M 18 50 Q 18 18 50 18")
       .geometry({ align: { x, y } })
       .style({
         stroke: { color: color.paper, width: 4, cap: "round" },

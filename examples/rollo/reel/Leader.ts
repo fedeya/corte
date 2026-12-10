@@ -36,7 +36,7 @@ const Countdown = (
     .style({ fill: color.light, clip: "box" })
     .children(
       h.path
-        .d(`M ${cx} ${cy} L ${cx} ${cy - r * 1.6} A ${r * 1.6} ${r * 1.6} 0 ${large} 1 ${x} ${y} Z`)
+        .source(`M ${cx} ${cy} L ${cx} ${cy - r * 1.6} A ${r * 1.6} ${r * 1.6} 0 ${large} 1 ${x} ${y} Z`)
         .style({ fill: color.mid, opacity: 0.55 }),
       h.rect.geometry({ align: { y: "center" }, width: "fill", height: 4 }).style({ fill: color.ink }),
       h.rect.geometry({ align: { x: "center" }, width: 4, height: "fill" }).style({ fill: color.ink }),

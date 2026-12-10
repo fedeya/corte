@@ -93,7 +93,9 @@ const Built = (h: Video.H, f: Format, at: Staging, t: number, frame: number, cla
             .children(Crowned(h, "clac-wave", 0, 0, 560 * stands.size)),
           ...[0, 1].map((index) =>
             h.path
-              .d(`M ${stands.x + 120 + index * 40} ${stands.ground - 650 * stands.size - index * 20} q 40 -30 80 0`)
+              .source(
+                `M ${stands.x + 120 + index * 40} ${stands.ground - 650 * stands.size - index * 20} q 40 -30 80 0`,
+              )
               .style({ stroke: { color: "#141311", width: 6, cap: "round" } }),
           ),
         )

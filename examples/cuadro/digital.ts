@@ -32,7 +32,7 @@ const arcade = ["#05010F", "#1B1464", "#6A1B9A", "#E5097F", "#FF6F3C", "#FFD23F"
 /** A pointer, drawn the way the first ones were, point at the origin. */
 const Pointer = (h: Video.H) =>
   h.path
-    .d("M 0 0 L 0 54 L 13 41 L 23 64 L 33 60 L 23 38 L 41 38 Z")
+    .source("M 0 0 L 0 54 L 13 41 L 23 64 L 33 60 L 23 38 L 41 38 Z")
     .style({ fill: "#000000", stroke: { color: "#FFFFFF", width: 4, join: "miter" } })
 
 export const PixelEra: Part = (h, now, ctx) => {
@@ -374,7 +374,7 @@ export const Triangles: Part = (h, { frame }, ctx) => {
         .geometry({ at: { x: at.x, y: at.y }, anchor: "center", width: 14, height: 14 })
         .style({ fill: "#FFFFFF" }),
       h.path
-        .d(`M ${at.x} ${at.y} L ${end.x} ${end.y} L ${end.x + side * 30} ${end.y}`)
+        .source(`M ${at.x} ${at.y} L ${end.x} ${end.y} L ${end.x + side * 30} ${end.y}`)
         .style({ stroke: { color: "#FFFFFF", width: 3, dash: [400, 400], dashOffset: 400 * (1 - shown) } }),
       h.group
         .geometry({
@@ -410,7 +410,7 @@ export const Triangles: Part = (h, { frame }, ctx) => {
           const length = Math.hypot(dx, dy) || 1
           const end = { x: 120 + (dx / length) * 64, y: 960 + (dy / length) * 64 }
           return [
-            h.path.d(`M 120 960 L ${end.x} ${end.y}`).style({ stroke: { color, width: 5, cap: "round" } }),
+            h.path.source(`M 120 960 L ${end.x} ${end.y}`).style({ stroke: { color, width: 5, cap: "round" } }),
             h.label
               .geometry({
                 at: { x: end.x + (dx / length) * 18, y: end.y + (dy / length) * 18 + 9 },

@@ -178,8 +178,8 @@ export const Spot = Video.view({
         : h.group.style({ opacity: lines }).children(
             h.group
               .style({ blur: 5, opacity: 0.7 })
-              .children(h.path.d(wire).style({ stroke: { color: "#38E8FF", width: 2.2 } })),
-            h.path.d(wire).style({ stroke: { color: "#B9F7FF", width: 0.9 } }),
+              .children(h.path.source(wire).style({ stroke: { color: "#38E8FF", width: 2.2 } })),
+            h.path.source(wire).style({ stroke: { color: "#B9F7FF", width: 0.9 } }),
             h.group
               .column({ gap: 0, padding: { left: 120, top: 58 } })
               .style({ shadow: { x: 0, y: 0, blur: 14, color: "#38E8FF", opacity: 0.8 } })

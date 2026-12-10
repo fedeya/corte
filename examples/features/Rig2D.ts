@@ -59,8 +59,8 @@ const Sleeve = Video.view({
   props: Schema.Struct({ outline: Schema.String, stitching: Schema.String }),
   view: (h) =>
     h.group(
-      h.path.d(h.props.outline).style({ fill: canvas, stroke: { color: seam, width: 1.5, join: "round" } }),
-      h.path.d(h.props.stitching).style({ stroke: { color: seam, width: 1.25, cap: "round" } }),
+      h.path.source(h.props.outline).style({ fill: canvas, stroke: { color: seam, width: 1.5, join: "round" } }),
+      h.path.source(h.props.stitching).style({ stroke: { color: seam, width: 1.25, cap: "round" } }),
     ),
 })
 
@@ -73,12 +73,12 @@ const Hand = Video.view({
       .style({ transform: { rotation: h.props.rotation, origin: "start" } })
       .children(
         h.path
-          .d(
+          .source(
             "M -9 -6 L 0 -6 Q 5 -10 12 -7 L 25 -6 Q 30 -5 28 -2 Q 27 -1 14 -2 Q 19 0 18 3 Q 19 6 14 8 Q 8 12 1 7 L -9 7 Z",
           )
           .style({ fill: skin, stroke: { color: darkSkin, width: 1, join: "round" } }),
-        h.path.d("M 14 -2 Q 10 -2 7 2 L 12 4").style({ stroke: { color: darkSkin, width: 1, cap: "round" } }),
-        h.path.d("M -11 -8 H -5 V 9 H -11 Z").style({ fill: seam }),
+        h.path.source("M 14 -2 Q 10 -2 7 2 L 12 4").style({ stroke: { color: darkSkin, width: 1, cap: "round" } }),
+        h.path.source("M -11 -8 H -5 V 9 H -11 Z").style({ fill: seam }),
       ),
 })
 
@@ -88,17 +88,17 @@ const Legs = Video.view({
   view: (h) => {
     const { back, front, backOutline, frontOutline } = h.props
     return h.group(
-      h.path.d(backOutline).style({ fill: "#394A4D" }),
-      h.path.d(frontOutline).style({ fill: trousers }),
+      h.path.source(backOutline).style({ fill: "#394A4D" }),
+      h.path.source(frontOutline).style({ fill: trousers }),
       ...[back, front].map((at, index) =>
         h.group
           .key(index === 0 ? "back" : "front")
           .geometry({ at, anchor: "start" })
           .children(
             h.path
-              .d("M -10 -9 Q -1 -10 9 -8 L 14 1 Q 23 5 29 6 Q 34 7 34 13 H -11 Q -13 8 -10 -9 Z")
+              .source("M -10 -9 Q -1 -10 9 -8 L 14 1 Q 23 5 29 6 Q 34 7 34 13 H -11 Q -13 8 -10 -9 Z")
               .style({ fill: index === 0 ? "#29383A" : ink }),
-            h.path.d("M -11 12 H 34 V 15 H -11 Z").style({ fill: index === 0 ? "#68716A" : "#868477" }),
+            h.path.source("M -11 12 H 34 V 15 H -11 Z").style({ fill: index === 0 ? "#68716A" : "#868477" }),
           ),
       ),
     )
@@ -114,18 +114,20 @@ const Profile = Video.view({
       .style({ transform: { rotation: h.props.rotation, origin: "start" } })
       .children(
         h.path
-          .d(
+          .source(
             "M -20 -12 C -26 -32 -14 -43 1 -42 Q 21 -41 23 -23 L 23 -15 L 31 -7 Q 33 -4 27 -2 H 25 L 24 7 Q 24 17 14 17 L 7 16 L 6 33 L -13 31 L -11 13 Q -20 6 -20 -12 Z",
           )
           .style({ fill: skin }),
         h.path
-          .d(
+          .source(
             "M -17 10 C -25 5 -30 -9 -27 -21 Q -26 -42 -7 -45 Q 12 -49 22 -35 Q 27 -30 22 -23 Q 19 -31 13 -30 L 2 -27 L 1 -13 L -6 -11 L -9 8 Z",
           )
           .style({ fill: "#39322F" }),
-        h.path.d("M -1 -10 Q -10 -15 -9 -4 Q -8 3 -1 3").style({ fill: skin, stroke: { color: darkSkin, width: 1 } }),
         h.path
-          .d("M 12 -19 Q 17 -22 21 -19 M 18 5 Q 22 6 24 4")
+          .source("M -1 -10 Q -10 -15 -9 -4 Q -8 3 -1 3")
+          .style({ fill: skin, stroke: { color: darkSkin, width: 1 } }),
+        h.path
+          .source("M 12 -19 Q 17 -22 21 -19 M 18 5 Q 22 6 24 4")
           .style({ stroke: { color: "#523B32", width: 1.25, cap: "round" } }),
         circle(h, { x: 18, y: -15 }, 2.5, "#332E2D"),
       ),
@@ -161,19 +163,19 @@ const drawWorker = (h: Video.H, posed: ReturnType<typeof poseWorker>) => {
       .style({ transform: { rotation: joints.spine.rotation, origin: "start" } })
       .children(
         h.path
-          .d("M -19 -87 Q -24 -71 -22 -54 L -27 -10 Q -27 7 -16 14 L -7 12 Q -3 3 -10 0 L -7 -47 L -2 -80 Z")
+          .source("M -19 -87 Q -24 -71 -22 -54 L -27 -10 Q -27 7 -16 14 L -7 12 Q -3 3 -10 0 L -7 -47 L -2 -80 Z")
           .style({ fill: "#A96C53" }),
         h.path
-          .d(
+          .source(
             "M -14 -106 Q -28 -99 -27 -76 L -20 -31 L -24 19 Q -5 28 25 22 L 21 -25 Q 25 -43 26 -69 Q 27 -91 11 -101 L 6 -106 Z",
           )
           .style({ fill: canvas }),
-        h.path.d("M -16 -105 L -7 -94 L 9 -101 L 7 -107 Z").style({ fill: seam }),
+        h.path.source("M -16 -105 L -7 -94 L 9 -101 L 7 -107 Z").style({ fill: seam }),
         h.path
-          .d("M 15 -75 Q 15 -60 13 -46 M -19 13 Q 0 20 23 16")
+          .source("M 15 -75 Q 15 -60 13 -46 M -19 13 Q 0 20 23 16")
           .style({ stroke: { color: seam, width: 1.5, cap: "round" } }),
         h.path
-          .d("M -16 -39 L -2 -39 L -2 -23 L -15 -23 Z")
+          .source("M -16 -39 L -2 -39 L -2 -23 L -15 -23 Z")
           .style({ stroke: { color: seam, width: 1.5, join: "round" } }),
       ),
     Sleeve(h, { props: { outline: paths.sleeve, stitching: paths.stitching } }),
@@ -210,7 +212,7 @@ const Station = Video.view({
         h.rect
           .geometry({ at: { x: 0, y: 412 }, width: "fill", height: 68 })
           .style({ fill: high ? "#A9BCB9" : "#C4B39F" }),
-        h.path.d("M 0 412 H 640").style({ stroke: { color: high ? "#98AEAA" : "#AD9B87", width: 2 } }),
+        h.path.source("M 0 412 H 640").style({ stroke: { color: high ? "#98AEAA" : "#AD9B87", width: 2 } }),
         h.ellipse
           .geometry({ at: { x: 256, y: 416 }, anchor: "center", width: 140, height: 16 })
           .style({ fill: "#405A52", opacity: 0.13 }),
