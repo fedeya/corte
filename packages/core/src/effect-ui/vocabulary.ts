@@ -9,7 +9,6 @@ import { component, countingTextures, type Drawn, type Elements, viewProp } from
 import type { Fonts, Provided } from "./shared.ts"
 
 export { component, type Drawn, type DrawnInput, type Elements, type FilterInput, type H, name } from "./elements.ts"
-export { PathCommand } from "./path-command.ts"
 export {
   at,
   during,

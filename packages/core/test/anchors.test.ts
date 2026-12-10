@@ -133,8 +133,8 @@ it.effect("can place the same rendered view twice and keeps each line in its pic
         return h.group.children(
           h.rect.id(start.id).geometry({ width: 20, height: 20 }),
           h.path.commands([
-            Video.PathCommand.MoveTo(center(start.id)),
-            Video.PathCommand.LineTo(start.point({ x: "end", y: "end" })),
+            Scene.PathCommand.MoveTo(center(start.id)),
+            Scene.PathCommand.LineTo(start.point({ x: "end", y: "end" })),
           ]),
         )
       },
@@ -273,13 +273,14 @@ it.effect("composes generated path commands with fluent segments and keeps each 
       name: "Routes",
       props: Schema.Struct({ waypoints: Schema.Array(stop) }),
       view: (h) => {
-        const command = Video.PathCommand
+        const command = Scene.PathCommand
         const route = h.path.style({ stroke: { color: "#FFAA00", width: 2 } }).moveTo({ x: 10, y: 30 })
         const legs = h.props.waypoints.map(command.LineTo)
         return h.group.children(
           route.append(legs).quadraticTo({ control: { x: 80, y: 10 }, to: { x: 95, y: 30 } }),
           route
             .append([])
+            .prop("pathCommands", "untyped element property")
             .lineTo({ x: 20, y: 55 })
             .moveTo({ x: 130, y: 90 })
             .ellipticalArcTo({
@@ -314,6 +315,22 @@ it.effect("composes generated path commands with fluent segments and keeps each 
     ])
   }).pipe(Effect.provide(services)),
 )
+
+it("uses the same schema for reusable command fragments and complete paths", () => {
+  const { MoveTo, LineTo, EllipticalArcTo } = Scene.PathCommand
+  const start = MoveTo({ x: 10, y: 20 })
+  const target = center("card")
+  const arc = EllipticalArcTo({ to: target, radiusX: -5, radiusY: 20, size: "small", direction: "clockwise" })
+  const decodeFragment = Schema.decodeUnknownSync(Schema.Array(Scene.PathCommand))
+  const fragment = decodeFragment([LineTo(target), arc])
+  expect(fragment).toEqual([
+    ["L", target],
+    ["A", 0, 20, 0, 0, 1, target],
+  ])
+  const decodePath = Schema.decodeUnknownSync(Scene.PathCommands)
+  expect(decodePath([start, ...fragment])).toEqual([start, ...fragment])
+  expect(() => decodePath(fragment)).toThrow()
+})
 
 it.effect(
   "keeps a shot overlay with its own target when the same view and ID appear on both sides of a transition",

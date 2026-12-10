@@ -224,16 +224,24 @@ export default Film.composition({
 | `h.mask(...)` | Inside a group: shows the group's other children only where it draws |
 | `h.rect`, `h.ellipse` | `.geometry({ width, height })`; a rect's style takes `radius` |
 | `h.path.d("M 0 0 L 100 0")` | SVG path data, in its own box from (0, 0) |
+| `h.path.moveTo(from).lineTo(to)` | A path in the parent group's coordinates after layout. Its points can come from `Video.ref` |
 | `h.label.children("text", h.span.style({...}).children("styled"))` | Text in lines, or along a curve with `geometry({ path: { d, offset } })` |
 | `h.image.source(Logo)` | An `Assets.image` declared in `assets.images`; `style({ fit, sampling })` |
 | `h.video.source(Demo).time(seconds)` | A frame of an `Assets.video` you time yourself, silent |
 | `h.video.clip(clip, h.reads.time)` | The picture of a clip `Footage.play` placed, in step with its sound (see Footage) |
 | `h.pixels.source(Source.with(params))` | A pixel source, 3D included; its `h.texture.name("in")` children are scenes it reads |
 
-Every node takes `.geometry(...)` (where it goes and how big) and `.style(...)` (how it looks), in
-any order; a later `.style` adds to an earlier one, and a key given `undefined` unsets it. A path
-needs `.d`, an image `.source`, a video `.time` or `.clip`, or it doesn't compile. A rect without a
+Use `.geometry(...)` to place and size boxes and `.style(...)` to paint them. A later `.style`
+adds to an earlier one, and a key given `undefined` unsets it. A path starts with `.d`, `.moveTo`,
+or `.commands`. An image needs `.source` and a video needs `.time` or `.clip`. A rect without a
 size is as big as nothing. Bare text goes only in an `h.label`.
+
+Give a target `.id(ref.id)` where `ref = Video.ref(h.id("target"))`. Use `ref.point({ x: "end", y: "center" })`
+as a path endpoint or as `geometry({ at })` to attach an element outside its group's flow. Use
+`h.path.moveTo(start).append(waypoints.map(Scene.PathCommand.LineTo))` to add generated steps
+to a path. Pass a complete `Scene.PathCommands` list beginning with `Scene.PathCommand.MoveTo(start)`
+to `h.path.commands(...)`. To verify where a path landed, read `path.d` and `path.transform` in
+`corte inspect --json`.
 
 Every node's style also takes, applied to it and its children after layout: `opacity`,
 `translate: { x, y }`, `transform: { scale, scaleX, scaleY, skewX, skewY, rotation, origin }`

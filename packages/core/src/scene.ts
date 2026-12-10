@@ -1065,9 +1065,10 @@ export const Path: typeof PathSchema & ((fields: Omit<Path, "_tag">) => Path) = 
 export type Path = (typeof PathSchema)["Type"]
 
 const PathPoint = Schema.Union([AnchorRef, Schema.Struct({ x: Schema.Finite, y: Schema.Finite })])
+type PathPoint = typeof PathPoint.Type
 const MoveTo = Schema.Tuple([Schema.Literal("M"), PathPoint])
 const ArcFlag = Schema.Literals([0, 1])
-const PathCommand = Schema.Union([
+const PathCommandSchema = Schema.Union([
   MoveTo,
   Schema.Tuple([Schema.Literal("L"), PathPoint]),
   Schema.Tuple([Schema.Literal("Q"), PathPoint, PathPoint]),
@@ -1075,6 +1076,75 @@ const PathCommand = Schema.Union([
   Schema.Tuple([Schema.Literal("A"), Length, Length, Schema.Finite, ArcFlag, ArcFlag, PathPoint]),
   Schema.Tuple([Schema.Literal("Z")]),
 ])
+
+/**
+ * A reusable step in a path built from coordinates or references to laid-out boxes.
+ *
+ * @category geometry
+ */
+export type PathCommand = typeof PathCommandSchema.Type
+
+type CommandWith<Tag extends PathCommand[0]> = Extract<PathCommand, readonly [Tag, ...ReadonlyArray<unknown>]>
+
+interface EllipticalArc {
+  readonly to: PathPoint
+  readonly radiusX: number
+  readonly radiusY: number
+  /** Rotation of the ellipse's axes, in degrees. Defaults to zero. */
+  readonly rotationDegrees?: number
+  readonly size: "small" | "large"
+  readonly direction: "clockwise" | "counterclockwise"
+}
+
+/**
+ * A path step's schema and unchecked constructors. Use `PathCommands` for a complete path
+ * starting with `MoveTo`, or append a fragment to a path that has already started. Points are
+ * in the parent group's pixels or reference another drawing's laid-out box. Numeric inputs
+ * must be finite. Decoding clamps negative radii to zero.
+ *
+ * @category geometry
+ */
+export const PathCommand = Object.assign(PathCommandSchema, {
+  /** Starts a new contour at `to`. */
+  MoveTo: (to: PathPoint): CommandWith<"M"> => ["M", to],
+  /** Draws a straight segment to `to`. */
+  LineTo: (to: PathPoint): CommandWith<"L"> => ["L", to],
+  /** Draws a quadratic Bézier curve with one control point. */
+  QuadraticTo: ({ control, to }: { readonly control: PathPoint; readonly to: PathPoint }): CommandWith<"Q"> => [
+    "Q",
+    control,
+    to,
+  ],
+  /** Draws a cubic Bézier curve with one control point at each end. */
+  CubicTo: ({
+    control1,
+    control2,
+    to,
+  }: {
+    readonly control1: PathPoint
+    readonly control2: PathPoint
+    readonly to: PathPoint
+  }): CommandWith<"C"> => ["C", control1, control2, to],
+  /** Draws an SVG elliptical arc to `to`, with radii in the parent group's pixels. */
+  EllipticalArcTo: ({
+    to,
+    radiusX,
+    radiusY,
+    rotationDegrees = 0,
+    size,
+    direction,
+  }: EllipticalArc): CommandWith<"A"> => [
+    "A",
+    radiusX,
+    radiusY,
+    rotationDegrees,
+    size === "large" ? 1 : 0,
+    direction === "clockwise" ? 1 : 0,
+    to,
+  ],
+  /** Closes the current contour and returns its current point to the start. */
+  ClosePath: (): CommandWith<"Z"> => ["Z"],
+} as const)
 
 /**
  * Absolute SVG path commands with a point object where SVG would take an `x y` pair. A point is
