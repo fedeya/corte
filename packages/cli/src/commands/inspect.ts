@@ -3,7 +3,7 @@ import * as Option from "effect/Option"
 import * as Command from "effect/cli/Command"
 import * as Scenes from "@corte/core/internal/scenes"
 import * as Layout from "@corte/core/internal/layout"
-import * as Svg from "@corte/core/internal/svg"
+import * as Inspect from "@corte/core/internal/inspect"
 import * as Focus from "../reading/focus.ts"
 import { answer, near } from "../terminal/answer.ts"
 import type * as Cards from "../terminal/cards/index.ts"
@@ -26,7 +26,7 @@ export const inspect = Command.make(
       const scene = yield* prepared.sceneAt(index)
       // Where each node lands once laid out, and what layout found wrong or likely not meant.
       const sizes = Layout.sizesOf(prepared.assets)
-      const layout = Svg.layout(scene, prepared.assets.fonts, sizes)
+      const layout = Inspect.layout(scene, prepared.assets.fonts, sizes)
       const { errors, findings } = Layout.lay(scene, prepared.assets.fonts, sizes)
       const result = {
         frame: index,

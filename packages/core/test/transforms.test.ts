@@ -35,7 +35,6 @@ it.effect("stretches a group across and down on their own, and slants it", () =>
     const squashed = yield* look(frame(transformed({ scaleX: 3, scaleY: 0.5 }, [square()])))
     expect(squashed.inkColumns()).toEqual(Array.from({ length: 30 }, (_, x) => x))
     expect(squashed.inkRows()).toEqual([0, 1, 2, 3, 4])
-    expect(squashed.svg).toContain('transform="scale(3 0.5)"')
 
     // At 45°, each row moves right as far as it is down: row 15 of a 10-wide bar runs from 15 to 25.
     const slanted = yield* look(

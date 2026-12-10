@@ -50,7 +50,6 @@ it.effect("rasterizes the bundled image and reports undeclared image IDs", () =>
     const { look } = yield* skia(files)
     const raster = yield* look(scene)
     const center = (540 * scene.width + 1435) * 4
-    expect(raster.svg).toContain('xlink:href="corte:image:Wave"')
     expect([...raster.pixels.subarray(center, center + 4)]).not.toEqual([11, 18, 29, 255])
 
     const missing = yield* skia({ fonts: files.fonts })

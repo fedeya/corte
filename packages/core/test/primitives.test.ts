@@ -4,7 +4,9 @@ import { assets } from "../../../examples/hello-video/settings.ts"
 import { interpolate, noise, progress, random, spring, Track, typewriter } from "corte-video/Animation"
 import { FrameIndex, make, prepare } from "corte-video/Composition"
 import { Easing, Assets, type Rasterizer, Scene, Skia, Video, VideoUI } from "corte-video"
+import * as Layout from "../src/render/layout.ts"
 import * as Strip from "../src/render/strip.ts"
+import { layoutText } from "../src/render/text-lines.ts"
 import { fonts as declared, mono, Mono, services, skia, withCache } from "../../../tests/support.ts"
 
 const viewport = { width: 200, height: 100 }
@@ -40,7 +42,7 @@ it.effect("centers and right-aligns text on its anchor", () =>
 
 it.effect("styles runs of one line and keeps its spaces", () =>
   Effect.gen(function* () {
-    const { svg, at } = yield* raster({
+    const { at } = yield* raster({
       _tag: "Text",
       at: { x: 10, y: 70 },
       anchor: { y: "baseline" },
@@ -50,8 +52,6 @@ it.effect("styles runs of one line and keeps its spaces", () =>
       text: "■  ■",
       runs: [{ text: "■", fill: "#FF0000" }, { text: "  " }, { text: "■", fill: "#00FF00", family: mono.family }],
     })
-    expect(svg).toContain('<tspan fill="#FF0000">')
-    expect(svg).toContain('xml:space="preserve"')
     expect(at(30, 50)).toEqual([255, 0, 0])
   }).pipe(Effect.provide(services)),
 )
@@ -124,7 +124,6 @@ it.effect("fades groups, clips them, and paints ellipses, strokes and gradients"
         },
       }),
     )
-    expect(vignette.svg).toContain("gradientTransform")
     const [vertical = 0] = vignette.at(100, 25)
     const [horizontal = 0] = vignette.at(150, 50)
     expect(Math.abs(vertical - horizontal)).toBeLessThan(5)
@@ -210,7 +209,7 @@ it.effect("draws a frame over the background it's given, of any color, and fails
   }).pipe(Effect.provide(services)),
 )
 
-it.effect("writes the same SVG for the same frame, its layers named in the frame", () =>
+it.effect("draws the same pixels for the same layered frame across repeated draws", () =>
   Effect.gen(function* () {
     const { canvas } = yield* skia()
     const layered = Scene.Frame({
@@ -226,9 +225,8 @@ it.effect("writes the same SVG for the same frame, its layers named in the frame
         ],
       }),
     })
-    const first = yield* canvas.svg(layered)
-    expect(first).toContain("corte:layer:0")
-    expect(yield* canvas.svg(layered)).toBe(first)
+    const first = yield* canvas.rgba(layered)
+    expect(yield* canvas.rgba(layered)).toEqual(first)
   }).pipe(Effect.provide(services)),
 )
 
@@ -575,8 +573,7 @@ it.effect("sizes a group around its label, pinned by its anchor", () =>
           },
         ],
       })
-    const { svg, inkColumns } = yield* raster(boxed("center"))
-    expect(svg).toContain('rx="6"')
+    const { inkColumns } = yield* raster(boxed("center"))
     const columns = inkColumns()
     const left = columns[0] ?? 0
     const right = columns.at(-1) ?? 0
@@ -593,8 +590,19 @@ it.effect("sizes a group around its label, pinned by its anchor", () =>
 
 it.effect("sizes runs on one baseline and makes room for badges", () =>
   Effect.gen(function* () {
-    // A smaller run flows on the line's baseline: SVG lays it out, no positions needed.
-    const sized = yield* raster({
+    const { loaded } = yield* skia()
+    const laidText = (node: Scene.Text) => {
+      const laid = Layout.lay(
+        Scene.Frame({ width: viewport.width, height: viewport.height, root: Scene.Group({ children: [node] }) }),
+        loaded.fonts,
+        new Map(),
+      )
+      const text = laid.frame.root.children[0]
+      if (text?._tag !== "Text") throw new Error("Expected laid Text")
+      return layoutText(text, loaded.fonts)
+    }
+    // A smaller run flows on the line's baseline without badge positioning.
+    const sizedNode: Scene.Text = {
       _tag: "Text",
       at: { x: 10, y: 60 },
       anchor: { y: "baseline" },
@@ -603,13 +611,18 @@ it.effect("sizes runs on one baseline and makes room for badges", () =>
       opacity: 1,
       text: "12 / 99",
       runs: [{ text: "12" }, { text: " / 99", fontSize: 16 }],
-    })
-    expect(sized.svg).toContain('<tspan font-size="16">')
-    expect(sized.svg).not.toContain("<tspan x=")
+    }
+    const sizedLayout = laidText(sizedNode)
+    expect(sizedLayout.lines[0]?.badges).toBe(false)
+    expect(sizedLayout.lines[0]?.pieces.map(({ text, size }) => [text, size])).toEqual([
+      ["12", 40],
+      [" / 99", 16],
+    ])
+    expect((yield* raster(sizedNode)).inkColumns().length).toBeGreaterThan(0)
 
     // A badge gets room for its padding: the text after it starts past the badge's right edge.
     const badge = { fill: "#FF0000", padding: { x: 10, y: 4 }, radius: 0 } as const
-    const { svg, at } = yield* raster({
+    const badgedNode: Scene.Text = {
       _tag: "Text",
       at: { x: 20, y: 60 },
       anchor: { y: "baseline" },
@@ -619,14 +632,15 @@ it.effect("sizes runs on one baseline and makes room for badges", () =>
       family: mono.family,
       text: "TAG ok",
       runs: [{ text: "TAG", box: badge, fill: "#FFFFFF" }, { text: " ok" }],
-    })
+    }
+    const badgedLayout = laidText(badgedNode)
+    const { at } = yield* raster(badgedNode)
     const tagWidth = 3 * 0.6 * 24
     const badgeEnd = 20 + tagWidth + 20
-    expect(svg).toContain('<tspan x="30"')
+    expect(badgedLayout.lines[0]?.pieces[0]?.x).toBe(30)
+    expect(badgedLayout.lines[0]?.pieces[1]?.x).toBeCloseTo(badgeEnd)
     expect(at(21, 50)).toEqual([255, 0, 0])
     expect(at(Math.floor(badgeEnd) - 1, 50)).toEqual([255, 0, 0])
     expect(at(Math.ceil(badgeEnd) + 1, 50)).not.toEqual([255, 0, 0])
-    const next = svg.match(/<tspan x="([\d.]+)" y="60"> ok<\/tspan>/)
-    expect(Number(next?.[1])).toBeCloseTo(badgeEnd)
   }).pipe(Effect.provide(services)),
 )

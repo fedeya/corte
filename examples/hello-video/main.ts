@@ -16,9 +16,8 @@ const main = Effect.gen(function* () {
   yield* fs.makeDirectory(directory, { recursive: true })
 
   const write = Effect.fn("Demo.writeFrame")(function* (name: string, scene: Scene.Frame) {
-    yield* fs.writeFileString(path.join(directory, `${name}.svg`), yield* canvas.svg(scene))
     yield* fs.writeFile(path.join(directory, `${name}.png`), yield* canvas.png(scene))
-    yield* Console.log(`out/${name}.svg · out/${name}.png`)
+    yield* Console.log(`out/${name}.png`)
   })
 
   for (const number of [29, 0, 15]) {

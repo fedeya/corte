@@ -4,7 +4,7 @@ import { Effect, Predicate, Queue, Schema, Stream } from "effect"
 import { expectTypeOf } from "vitest"
 import { assets } from "../../../examples/hello-video/settings.ts"
 import { Assets, Composition, Film, Pixels, Replay, Video, VideoUI } from "corte-video"
-import * as Svg from "../src/render/svg.ts"
+import * as Inspect from "../src/render/inspect.ts"
 import { Mono, services } from "../../../tests/support.ts"
 
 /** Every rect a value holds, in the order its JSON lists them: a scene's, its textures' included. */
@@ -79,7 +79,7 @@ it.effect("places optional slots through keyed components in export and preview"
     expect(shown.scene).toEqual(filled.scene)
     const { fonts } = yield* Assets.fonts({ fonts: [Mono] })
     for (const scene of [filled.scene, shown.scene]) {
-      const layout = Svg.layout(scene, fonts, new Map())
+      const layout = Inspect.layout(scene, fonts, new Map())
       expect(layout.find(({ kind }) => kind === "Rect")?.place).toMatchObject({ left: 0, right: 14 })
       const panels = layout.flatMap(({ views }) => (views ?? []).filter(({ name }) => name === "Panel"))
       expect(panels).toHaveLength(2)

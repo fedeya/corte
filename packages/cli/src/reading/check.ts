@@ -17,7 +17,7 @@ import type * as Scene from "@corte/core/Scene"
 import * as Scenes from "@corte/core/internal/scenes"
 import * as Layers from "@corte/core/internal/layers"
 import * as Layout from "@corte/core/internal/layout"
-import * as Svg from "@corte/core/internal/svg"
+import * as Inspect from "@corte/core/internal/inspect"
 import { problemOf } from "../terminal/report.ts"
 
 // What `corte check` finds without drawing a pixel: it builds every frame's Scene IR, as a render
@@ -273,7 +273,7 @@ interface Before {
 
 /** What's wrong with one frame's picture, before it's gathered over frames. */
 const pictureOf = (
-  laid: ReadonlyArray<Svg.Laid>,
+  laid: ReadonlyArray<Inspect.Laid>,
   layout: Layout.Laid,
   before: Before,
   frame: Box,
@@ -292,7 +292,7 @@ const layoutCodes = {
  * What layout found, where it put each node it names. A child that runs past its group is reported
  * by what of it shows there: nothing when a clip, a mask or a fade hides what runs past.
  */
-const layoutOf = (laid: ReadonlyArray<Svg.Laid>, { errors, findings }: Layout.Laid): ReadonlyArray<Found> => {
+const layoutOf = (laid: ReadonlyArray<Inspect.Laid>, { errors, findings }: Layout.Laid): ReadonlyArray<Found> => {
   if (errors.length === 0 && findings.length === 0) return []
   const byNode = new Map(laid.map((entry) => [entry.node, entry]))
   const nowhere = { left: 0, top: 0, right: 0, bottom: 0 }
@@ -337,7 +337,7 @@ const layoutOf = (laid: ReadonlyArray<Svg.Laid>, { errors, findings }: Layout.La
 
 /** What's wrong with what a frame draws, node by node. */
 const drawingOf = (
-  laid: ReadonlyArray<Svg.Laid>,
+  laid: ReadonlyArray<Inspect.Laid>,
   before: Before,
   frame: Box,
   safe: Box | undefined,
@@ -953,7 +953,7 @@ export const check = Effect.fnUntraced(function* <E>(prepared: Composition.Prepa
             // An undeclared name is found below.
             Effect.orElseSucceed(() => undefined),
           )
-    const laid = Svg.layout(built.value, assets.fonts, sizes)
+    const laid = Inspect.layout(built.value, assets.fonts, sizes)
     // Text with no font is found in the picture, below, where the layout reaches it. Where it doesn't,
     // as text the layout passes by because it can't show, the render still stops on it: it's broken.
     const unreached =

@@ -73,7 +73,6 @@ it.effect("binds typed SkSL parameters and follows a translated, scaled layer in
     expect(resampled[(14 * size.width + 21) * 4]).toBe(255)
     expect(alpha(resampled, 22, 14)).toBe(64)
     expect(yield* canvas.rgba(picture([fractional, PassThrough.with({}), half], 10, 1))).toEqual(resampled)
-    expect(yield* canvas.svg(moved)).toContain("corte:layer:")
   }).pipe(Effect.provide(Skia.layer.pipe(Layer.provideMerge(services)))),
 )
 

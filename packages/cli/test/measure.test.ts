@@ -23,9 +23,14 @@ describe("measuring a render's parts", () => {
   it.effect("gives each frame its parts, each its own time without the parts inside it", () =>
     Effect.gen(function* () {
       const measured = yield* Measure.make
-      // Frame 12: a source that draws another frame's SVG inside it, then the raster.
+      // Frame 12: a source with a filter nested inside it, then the raster.
       const frame = Effect.gen(function* () {
-        yield* part("Pixels.draw", 30, { "corte.name": "Rain" }, part("Svg.write", 10))
+        yield* part(
+          "Pixels.draw",
+          30,
+          { "corte.name": "Rain" },
+          part("Layer.filters", 10, { "corte.name": "corte/Grain" }),
+        )
         yield* part("Rasterizer.draw", 50)
         yield* part("Rasterizer.draw", 5)
       }).pipe(Effect.withSpan("Movie.frame", { attributes: { frame: 12 } }))
@@ -33,7 +38,7 @@ describe("measuring a render's parts", () => {
       expect(measured.take(12)).toEqual([
         { kind: "raster", ms: 55 },
         { kind: "source", name: "Rain", ms: 30 },
-        { kind: "svg", ms: 10 },
+        { kind: "filters", name: "corte/Grain", ms: 10 },
       ])
       // Taken once: what's kept for a frame goes with it.
       expect(measured.take(12)).toEqual([])

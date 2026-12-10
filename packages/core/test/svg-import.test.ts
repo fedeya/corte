@@ -49,21 +49,19 @@ const meanDifference = (a: Uint8Array, b: Uint8Array) => {
 describe("SVG images", () => {
   it.effect("draws a logo as resvg draws the file, small and zoomed, as vectors", () =>
     Effect.gen(function* () {
-      const { canvas, loaded, look } = yield* skia(declared)
+      const { canvas, loaded } = yield* skia(declared)
       const image = loaded.images.get(Scene.AssetId.make("Logo"))
       expect([image?.type, image?.width, image?.height]).toEqual(["image/svg+xml", 240, 120])
       for (const width of [120, 960]) {
         const drawn = yield* canvas.rgba(logoFrame(width))
         expect(meanDifference(drawn, reference(width))).toBeLessThan(1)
       }
-      // Drawn inline, its ids its own: no picture of it, and nothing it says runs.
-      const { svg } = yield* look(logoFrame(120))
-      // Its viewBox, -40 -20 480 240, fitted in its 240 by 120 (usvg writes it as the content's
-      // transform), then that in its box of 120 by 60.
-      expect(svg).toContain('<svg x="0" y="0" width="120" height="60" viewBox="0 0 240 120">')
-      expect(svg).toContain('transform="matrix(0.5 0 0 0.5 20 10)"')
-      expect(svg).toContain('id="svg.Logo.1"')
-      expect(svg).not.toContain("data:image/svg+xml")
+      // Drawn as vectors, its ids its own: no picture of it, and nothing it says runs.
+      if (image?.type !== "image/svg+xml") throw new Error("Expected VectorImage")
+      // Its viewBox, -40 -20 480 240, fitted in its 240 by 120 (usvg writes it as the content's transform).
+      expect(image.drawing.content).toContain('transform="matrix(0.5 0 0 0.5 20 10)"')
+      expect(image.drawing.content).toContain('id="svg.Logo.1"')
+      expect(image.drawing.content).not.toContain("data:image/svg+xml")
     }).pipe(Effect.provide(services)),
   )
 

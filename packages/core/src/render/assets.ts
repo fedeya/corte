@@ -670,10 +670,10 @@ export type ImageType = RasterType | "image/svg+xml"
 export type RasterType = "image/png" | "image/jpeg" | "image/webp" | "image/gif"
 
 /**
- * An SVG image, read to draw inline in a frame, as vectors at any size: its markup, written plain,
- * its CSS applied, its shapes and text turned to paths with the film's fonts and its ids its own, and
- * the pictures it embeds, which its markup names by index for the rasterizer to give each an href,
- * `Svg.inline`.
+ * An SVG image, read to draw as vectors at any size: its markup, written plain, its CSS applied,
+ * its shapes and text turned to paths with the film's fonts and its ids its own, and the pictures
+ * it embeds, which `content` references as `corte:picture:<index>` for a rasterizer to resolve
+ * from `pictures`.
  *
  * @category models
  */
@@ -717,7 +717,7 @@ export interface RasterImage extends ImageFields {
 }
 
 /**
- * An SVG image, which a frame draws inline, as vectors.
+ * An SVG image, which a rasterizer prepares and draws as vectors.
  *
  * @category models
  */

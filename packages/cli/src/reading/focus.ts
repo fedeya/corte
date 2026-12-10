@@ -1,7 +1,7 @@
 import * as Effect from "effect/Effect"
 import * as Schema from "effect/Schema"
 import * as Scene from "@corte/core/Scene"
-import type * as Svg from "@corte/core/internal/svg"
+import type * as Inspect from "@corte/core/internal/inspect"
 
 // Where each view landed on a frame, and the frame cropped round some of them: `corte frame --focus
 // Hand` shows a hand up close without guessing where it moved to. An instance of a view covers what
@@ -36,11 +36,11 @@ export interface Instance extends Placed {
 }
 
 /** The views drawn on a frame, each instance in the order the frame draws them, with its box. */
-export const placed = (layout: ReadonlyArray<Svg.Laid>): ReadonlyArray<Placed> =>
+export const placed = (layout: ReadonlyArray<Inspect.Laid>): ReadonlyArray<Placed> =>
   instances(layout).map(({ view, node, box }) => ({ view, node, box }))
 
 /** The views drawn on a frame, each instance with what tells it apart, in the order the frame draws them. */
-export const instances = (layout: ReadonlyArray<Svg.Laid>): ReadonlyArray<Instance> => {
+export const instances = (layout: ReadonlyArray<Inspect.Laid>): ReadonlyArray<Instance> => {
   const found = new Map<string, { view: string; node: string; box: Box }>()
   for (const { node, views, painted: covers, texture } of layout) {
     // What paints nothing, faded out or without fill or stroke, isn't there to see.

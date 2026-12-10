@@ -41,6 +41,7 @@
     "./internal/footage-clip": "./src/internal/footage-clip.ts",
     "./internal/grid": "./src/internal/grid.ts",
     "./internal/text-lines": "./src/render/text-lines.ts",
+    "./internal/inspect": "./src/render/inspect.ts",
     "./internal/layers": "./src/render/layers.ts",
     "./internal/layout": "./src/render/layout.ts",
     "./internal/listening": "./src/internal/listening.ts",
@@ -59,8 +60,7 @@
     "./internal/source-threads": "./src/internal/source-threads.ts",
     "./internal/speech-install": "./src/speech/install.ts",
     "./internal/still": "./src/render/still.ts",
-    "./internal/strip": "./src/render/strip.ts",
-    "./internal/svg": "./src/render/svg.ts"
+    "./internal/strip": "./src/render/strip.ts"
   },
   "dependencies": {
     "@gltf-transform/core": "4.5.1",

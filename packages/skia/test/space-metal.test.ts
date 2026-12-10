@@ -74,7 +74,6 @@ it.effect.skipIf(process.platform !== "darwin" || !spaceReady)(
       expect(draws.filter((span) => span.attributes.get("corte.images.metal") === 4)).toHaveLength(4)
       expect(draws.filter((span) => span.attributes.get("corte.images.metal") === 0)).toHaveLength(4)
       expect(draws.filter((span) => span.attributes.get("corte.images.bytes") === 0)).toHaveLength(4)
-      expect(yield* canvas.svg(frame(0))).toContain("corte:layer:")
       const filtered = Scene.Frame({
         ...frame(0),
         root: Scene.Group({

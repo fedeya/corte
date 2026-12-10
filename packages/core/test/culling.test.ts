@@ -2,12 +2,14 @@ import { describe, expect, it } from "@effect/vitest"
 import { Resvg } from "@resvg/resvg-js"
 import { Effect } from "effect"
 import { Assets, Scene } from "corte-video"
+import * as Geometry from "../src/render/geometry.ts"
+import * as Inspect from "../src/render/inspect.ts"
 import * as Layout from "../src/render/layout.ts"
-import * as Svg from "../src/render/svg.ts"
+import { layoutText } from "../src/render/text-lines.ts"
 import { fonts, services, skia } from "../../../tests/support.ts"
 
-// The SVG writer leaves out what can't show, so the box it gives a path must hold all its ink: an
-// arc's radii scaled up as SVG scales them, and the control points `S` and `T` reflect.
+// Visibility and bounds helpers leave out what can't show, so the box given to a path must hold
+// all its ink: an arc's radii scaled up as SVG scales them, and the control points `S` and `T` reflect.
 
 const viewport = { width: 120, height: 80 }
 const white = "#FFFFFF"
@@ -110,19 +112,8 @@ const piece = (d: string, x: number, y: number): Scene.Node =>
     ],
   })
 
-/** The SVG a frame is written as, its layers drawn as plain groups. */
-const svgOf = Effect.fnUntraced(function* (scene: Scene.Frame) {
-  const loaded = yield* Assets.load(
-    {
-      ...fonts,
-      images: [Assets.image("face", new URL("../../../examples/showcase/assets/wave.png", import.meta.url))],
-    },
-    { fps: 30, width: viewport.width },
-  )
-  const hrefs = { image: () => "data:image/png;base64,", video: () => undefined }
-  const laid = yield* Layout.laidOut(scene, loaded.fonts, Layout.sizesOf(loaded))
-  return yield* Svg.render({ scene: laid, fonts: loaded.fonts, hrefs })
-})
+const frameBox: Geometry.Bounds = { left: 0, top: 0, right: viewport.width, bottom: viewport.height }
+const frameSight: Geometry.Sight = { toFrame: Geometry.identity, view: frameBox }
 
 describe("Culling", () => {
   it.effect("draws a path whose ink is in view, wherever its written points are", () =>
@@ -223,7 +214,7 @@ describe("Culling", () => {
 
   it.effect("draws extended text whose shaping makes it reach past its measured widths", () =>
     Effect.gen(function* () {
-      const { look } = yield* skia()
+      const { look, loaded } = yield* skia()
       // Inter spaces repeated ї farther apart than their individual advances predict.
       const spaced = Scene.Text({
         at: { x: -84, y: 50 },
@@ -234,22 +225,33 @@ describe("Culling", () => {
       })
       const drawn = yield* look(frame(spaced))
       expect(lit(drawn.pixels)).toBeGreaterThan(0)
-      expect(drawn.svg).toContain(spaced.text)
+      const laid = Layout.lay(frame(spaced), loaded.fonts, new Map())
+      const text = laid.frame.root.children[1]
+      if (text?._tag !== "Text") throw new Error("Expected laid Text")
+      expect(
+        Geometry.visible(frameSight, Geometry.paintedText(text, layoutText(text, loaded.fonts), loaded.fonts), 1),
+      ).toBeDefined()
     }).pipe(Effect.provide(services)),
   )
 
   it.effect("keeps an italic glyph when its ink reaches left of the line into the frame", () =>
     Effect.gen(function* () {
       const italic = new URL("../../../examples/cuadro/assets/fonts/IMFellEnglish-Italic.ttf", import.meta.url)
-      const { look } = yield* skia({ fonts: [Assets.font("Italic", italic)] })
+      const { look, loaded } = yield* skia({ fonts: [Assets.font("Italic", italic)] })
       const text = (x: number) =>
         frame(Scene.Text({ at: { x, y: 60 }, anchor: { y: "baseline" }, fontSize: 80, fill: white, text: "f" }))
+      const visibleText = (scene: Scene.Frame) => {
+        const laid = Layout.lay(scene, loaded.fonts, new Map())
+        const node = laid.frame.root.children[1]
+        if (node?._tag !== "Text") throw new Error("Expected laid Text")
+        return Geometry.visible(frameSight, Geometry.paintedText(node, layoutText(node, loaded.fonts), loaded.fonts), 1)
+      }
       const reaching = yield* look(text(viewport.width + 9))
       expect(lit(reaching.pixels)).toBeGreaterThan(0)
-      expect(reaching.svg).toContain(">f</text>")
+      expect(visibleText(text(viewport.width + 9))).toBeDefined()
       const outside = yield* look(text(viewport.width + 25))
       expect(lit(outside.pixels)).toBe(0)
-      expect(outside.svg).not.toContain(">f</text>")
+      expect(visibleText(text(viewport.width + 25))).toBeUndefined()
     }).pipe(Effect.provide(services)),
   )
 
@@ -261,9 +263,9 @@ describe("Culling", () => {
     }).pipe(Effect.provide(services)),
   )
 
-  it.effect("writes what's under a group scaled small, once a group inside it scales it back", () =>
+  it.effect("keeps what's under a group scaled small, once a group inside it scales it back", () =>
     Effect.gen(function* () {
-      const { look } = yield* skia()
+      const { look, loaded } = yield* skia()
       // Shrunk to a millionth and grown back: Skia draws the square, though resvg drops a
       // transform this small on its own.
       const tiny = Scene.Group({
@@ -281,16 +283,16 @@ describe("Culling", () => {
           },
         ],
       })
-      const { svg } = yield* look(frame(tiny))
-      expect(svg).toContain('<rect x="0" y="0" width="100" height="100" rx="0" fill="#FFFFFF"/>')
+      const scene = frame(tiny)
+      expect(lit((yield* look(scene)).pixels)).toBeGreaterThan(5000)
+      expect(Inspect.layout(scene, loaded.fonts, new Map()).some((entry) => entry.node === "r.1.0.0.0")).toBe(true)
     }).pipe(Effect.provide(services)),
   )
 
   it.effect(
-    "writes every random path whose ink just touches an edge of the frame",
+    "keeps every random path whose ink just touches an edge of the frame",
     () =>
-      Effect.gen(function* () {
-        const { look } = yield* skia()
+      Effect.sync(() => {
         const random = sequence(7)
         const missed: Array<string> = []
         let shown = 0
@@ -310,24 +312,45 @@ describe("Culling", () => {
           for (const move of moves) {
             if (!inkShows(d, move)) continue
             shown++
-            const { svg } = yield* look(frame(Scene.Group({ at: move, children: [Scene.Path({ d, fill: white })] })))
-            if (!svg.includes(`d="${d}"`)) missed.push(`${d} moved by ${JSON.stringify(move)}`)
+            const visible = Geometry.shapeBox(
+              { _tag: "Path", d, fill: white },
+              { toFrame: Geometry.moved(move.x, move.y), view: frameBox },
+            )
+            if (visible === undefined) missed.push(`${d} moved by ${JSON.stringify(move)}`)
           }
         }
         expect(missed).toEqual([])
         // Most of the moves put ink on the frame, so the check isn't empty.
         expect(shown).toBeGreaterThan(400)
-      }).pipe(Effect.provide(services)),
+      }),
     30_000,
   )
 
   it.effect("leaves out what can't show: a label beside the frame, a splash faded out, a piece clipped far away", () =>
     Effect.gen(function* () {
-      // Of three labels, two lie more than twice the frame's width away; only the one in view is written.
-      expect((yield* svgOf(frame(label(420, 0.5), label(-300, 0.5), label(60, 1)))).match(/<text/g)).toHaveLength(1)
+      const loaded = yield* Assets.load(
+        {
+          ...fonts,
+          images: [Assets.image("face", new URL("../../../examples/showcase/assets/wave.png", import.meta.url))],
+        },
+        { fps: 30, width: viewport.width },
+      )
+      const sizes = Layout.sizesOf(loaded)
+      // Of three labels, two lie more than twice the frame's width away; only the one in view is visible.
+      const labels = Layout.lay(frame(label(420, 0.5), label(-300, 0.5), label(60, 1)), loaded.fonts, sizes)
+      const visibleLabels = labels.frame.root.children.filter(
+        (node) =>
+          node._tag === "Text" &&
+          Geometry.visible(
+            frameSight,
+            Geometry.paintedText(node, layoutText(node, loaded.fonts), loaded.fonts),
+            node.opacity,
+          ) !== undefined,
+      )
+      expect(visibleLabels).toHaveLength(1)
       // A splash at opacity 0, in a grainy layer under groups that move, scale and turn it, is gone;
       // the disc beside it stays.
-      const splash = yield* svgOf(
+      const splash = Inspect.layout(
         frame({
           _tag: "Group",
           layer: { filters: [Scene.Filter.Grain({ amount: 0.2, seed: 3 })] },
@@ -359,11 +382,13 @@ describe("Culling", () => {
             }),
           ],
         }),
+        loaded.fonts,
+        sizes,
       )
-      expect(splash.match(/<ellipse/g)).toHaveLength(1)
+      expect(splash.filter((entry) => entry.kind === "Ellipse")).toHaveLength(1)
       // A picture cut into quarters by path clips, flying apart, zoomed in twelve times: of the four,
-      // only the one in view is written, with its clip.
-      const pieces = yield* svgOf(
+      // only the one in view survives group visibility.
+      const pieces = Layout.lay(
         frame({
           _tag: "Group",
           at: { x: -40, y: -40 },
@@ -375,11 +400,26 @@ describe("Culling", () => {
             piece("M 16 16 L 32 16 L 32 32 L 16 32 Z", -60, -60),
           ],
         }),
+        loaded.fonts,
+        sizes,
       )
-      expect(pieces.match(/<image/g)).toHaveLength(1)
-      expect(pieces.match(/<clipPath/g)).toHaveLength(1)
-      // A disc with neither a fill nor a stroke paints nothing, and casts no shadow: it's left out.
-      const unpainted = yield* svgOf(
+      const zoomed = pieces.frame.root.children[1]
+      if (zoomed?._tag !== "Group") throw new Error("Expected zoomed Group")
+      const zoomedSight = Geometry.groupSight(zoomed, frameSight)
+      if (zoomedSight === undefined) throw new Error("Expected zoomed Group in view")
+      const visiblePieces = zoomed.children.filter((child) => {
+        if (child._tag !== "Group") return false
+        const outer = Geometry.groupSight(child, { toFrame: zoomedSight.inside, view: zoomedSight.view })
+        if (outer === undefined) return false
+        const clipped = child.children[0]
+        return (
+          clipped?._tag === "Group" &&
+          Geometry.groupSight(clipped, { toFrame: outer.inside, view: outer.view }) !== undefined
+        )
+      })
+      expect(visiblePieces).toHaveLength(1)
+      // A disc with neither a fill nor a stroke paints nothing, and casts no shadow.
+      const unpainted = Layout.lay(
         frame({
           _tag: "Group",
           shadow: { x: -228, y: 0, blur: 0, color: white },
@@ -388,8 +428,14 @@ describe("Culling", () => {
             Scene.Ellipse({ at: { x: 305, y: 40 }, anchor: "center", width: 10, height: 10, opacity: 0.5 }),
           ],
         }),
+        loaded.fonts,
+        sizes,
       )
-      expect(unpainted).not.toContain("<ellipse")
+      const shadowed = unpainted.frame.root.children[1]
+      if (shadowed?._tag !== "Group") throw new Error("Expected shadowed Group")
+      const disc = shadowed.children[1]
+      if (disc?._tag !== "Ellipse") throw new Error("Expected unpainted Ellipse")
+      expect(Geometry.shapeBox(disc, frameSight)).toBeUndefined()
     }).pipe(Effect.provide(services)),
   )
 })

@@ -2,7 +2,7 @@ import { expect, it } from "@effect/vitest"
 import { Effect, Schema } from "effect"
 import { Composition, Film, Scene, Video, VideoUI } from "corte-video"
 import * as Layout from "../src/render/layout.ts"
-import * as Svg from "../src/render/svg.ts"
+import * as Inspect from "../src/render/inspect.ts"
 import { assets } from "../../../examples/hello-video/settings.ts"
 import { Mono, mono, skia, services } from "../../../tests/support.ts"
 
@@ -187,8 +187,12 @@ it.effect("shrinks a long title to fit its box, down to its smallest size, past 
           ],
         }),
       })
-    const fitted = yield* drawn(title({ maxHeight: 64, minFontSize: 24 }, "a title much too long"))
-    const size = Number(/font-size="([\d.]+)"/.exec(fitted.svg)?.[1])
+    const { loaded } = yield* skia()
+    const fontSizeOf = (scene: Scene.Frame) =>
+      Inspect.layout(scene, loaded.fonts, new Map()).find((n) => n.text)?.text?.fontSize
+    const fittedScene = title({ maxHeight: 64, minFontSize: 24 }, "a title much too long")
+    const fitted = yield* drawn(fittedScene)
+    const size = fontSizeOf(fittedScene) ?? 0
     expect(size).toBeLessThan(48)
     expect(size).toBeGreaterThanOrEqual(24)
     const ink = fitted.boxOf("#FFFFFF")
@@ -196,16 +200,18 @@ it.effect("shrinks a long title to fit its box, down to its smallest size, past 
     expect(ink === undefined ? Infinity : ink.right - ink.left).toBeLessThanOrEqual(200)
 
     // Not below its smallest size: there it overflows.
-    const over = yield* drawn(title({ maxHeight: 64, minFontSize: 40 }, "a title much too long"))
-    expect(over.svg).toContain('font-size="40"')
+    const overScene = title({ maxHeight: 64, minFontSize: 40 }, "a title much too long")
+    const over = yield* drawn(overScene)
+    expect(fontSizeOf(overScene)).toBe(40)
     const overInk = over.boxOf("#FFFFFF")
     expect(overInk === undefined ? 0 : overInk.bottom - overInk.top).toBeGreaterThan(64)
 
     // A word wider than the width shrinks to fit it, with no height to fit: 0.6 em a letter.
-    const word = yield* drawn(title({ minFontSize: 10 }, "Supercalifragilistic"))
+    const wordScene = title({ minFontSize: 10 }, "Supercalifragilistic")
+    const word = yield* drawn(wordScene)
     const wordInk = word.boxOf("#FFFFFF")
     expect(wordInk === undefined ? Infinity : wordInk.right - wordInk.left).toBeLessThanOrEqual(200)
-    expect(Number(/font-size="([\d.]+)"/.exec(word.svg)?.[1])).toBeCloseTo(200 / 20 / 0.6, 1)
+    expect(fontSizeOf(wordScene)).toBeCloseTo(200 / 20 / 0.6, 1)
   }).pipe(Effect.provide(services)),
 )
 
@@ -414,10 +420,10 @@ it.effect("fits text with a smallest size to the height the rest of its column l
   }).pipe(Effect.provide(services)),
 )
 
-/** A frame laid out: each node as `Svg.layout` says it lands, and what layout found. */
+/** A frame laid out: each node as `Inspect.layout` says it lands, and what layout found. */
 const laidOf = Effect.fnUntraced(function* (scene: Scene.Frame) {
   const { loaded } = yield* skia()
-  const laid = Svg.layout(scene, loaded.fonts, new Map())
+  const laid = Inspect.layout(scene, loaded.fonts, new Map())
   return {
     laid,
     findings: Layout.lay(scene, loaded.fonts, new Map()).findings,

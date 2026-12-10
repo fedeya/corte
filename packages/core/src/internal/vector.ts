@@ -64,11 +64,6 @@ export interface Vector {
 }
 
 const placeholder = (index: number) => `corte:picture:${index}`
-const placeholders = /corte:picture:(\d+)/g
-
-/** A vector's content with each picture's href filled in, as `href` gives it. */
-export const withHrefs = (content: string, href: (index: number) => string): string =>
-  content.replaceAll(placeholders, (_, index: string) => href(Number(index)))
 
 /**
  * Whether an SVG has text to set: a `<text>` of any prefix with something in it, outside comments.
@@ -157,7 +152,7 @@ const generic = /^(?:serif|sans-serif|monospace|cursive|fantasy|system-ui|ui-[a-
  * A word such as the `2P` of "Press Start 2P" can't stand bare, and a renderer that reads CSS by the
  * letter, as usvg does, drops the whole family for its fallback.
  */
-export const cssFamily = (name: string, quote = "'"): string =>
+const cssFamily = (name: string, quote = "'"): string =>
   name.split(" ").every((word) => /^-?[\p{L}_][\p{L}\p{N}_-]*$/u.test(word)) ? name : `${quote}${name}${quote}`
 
 // What CSS lets any property take, a family's included: it says where the value comes from, not a font.

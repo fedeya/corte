@@ -33,7 +33,7 @@ const Passing = Video.view({
 
 it.effect("averages independent sample times as linear light and leaves siblings sharp", () =>
   Effect.gen(function* () {
-    const { look, canvas } = yield* skia()
+    const { look } = yield* skia()
     const { scene } = yield* VideoUI.prerender(Passing, { open: 1, samples: 2 }, viewport, {
       shared: [[Video.Time, timeAt(2)]],
     })
@@ -42,7 +42,6 @@ it.effect("averages independent sample times as linear light and leaves siblings
     expect(rgbaAt(picture.pixels, 20, 4)).toEqual([188, 0, 188, 255])
     expect(rgbaAt(picture.pixels, 28, 4)).toEqual([0, 0, 255, 128])
     expect(rgbaAt(picture.pixels, 38, 4)).toEqual([255, 255, 255, 255])
-    expect(yield* canvas.svg(scene)).toContain('xlink:href="corte:layer:')
   }).pipe(Effect.provide(services)),
 )
 

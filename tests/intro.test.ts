@@ -114,9 +114,12 @@ it.effect("freezes export inputs and replays title edits in frame order", () =>
       if (number === 15) expect(exported.scene).toEqual(live.scene)
     }
 
-    const { look } = yield* skia(assets)
+    const { look, loaded } = yield* skia(assets)
     const frame = yield* look(live.scene)
-    expect(frame.svg).toContain("Live &lt;edit&gt; &amp; title")
+    expect(frame.inkColumns().length).toBeGreaterThan(0)
+    const original = yield* VideoUI.prerender(Intro, intro.propsAt(IntroFrame.make(14)), video)
+    expect(frame.pixels).not.toEqual((yield* look(original.scene)).pixels)
+    expect(loaded.fonts.families).toBeDefined()
   }).pipe(Effect.provide(services)),
 )
 

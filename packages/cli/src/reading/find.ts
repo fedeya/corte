@@ -340,7 +340,7 @@ export const occurrencesOf = (
 
 // --- Through a film -----------------------------------------------------------------------------
 
-/** Where a film draws a picture: as `Svg.Laid` says it, for an image or a video. */
+/** Where a film draws a picture: as `Inspect.Laid` says it, for an image or a video. */
 export interface Placement {
   /** The box it fills in its own coordinates, and how it fills it. */
   readonly box: Box

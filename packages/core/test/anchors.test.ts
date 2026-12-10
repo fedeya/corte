@@ -4,7 +4,7 @@ import { Composition, Film, Scene, Transition, Video, VideoUI } from "corte-vide
 import * as SvgPath from "../src/internal/path-data.ts"
 import { pointThrough } from "../src/render/affine.ts"
 import * as Layout from "../src/render/layout.ts"
-import * as Svg from "../src/render/svg.ts"
+import * as Inspect from "../src/render/inspect.ts"
 import * as Metrics from "../src/text/metrics.ts"
 import { services, skia } from "../../../tests/support.ts"
 
@@ -18,7 +18,7 @@ const line = (from: Scene.AnchorRef, to: Scene.AnchorRef) =>
     ],
   })
 const frame = (...children: ReadonlyArray<Scene.Node>) => Scene.Frame({ ...viewport, root: Scene.Group({ children }) })
-const endpoints = (path: Svg.Laid["path"]) => {
+const endpoints = (path: Inspect.Laid["path"]) => {
   if (path === undefined) return []
   return (
     SvgPath.read(path.d)?.segments.flatMap((segment) => {
@@ -62,7 +62,7 @@ it.effect("joins a wrapped label to the same local edge of a rotated card", () =
     const before = yield* VideoUI.prerender(Diagram, { title: "In", rotation: 0 }, viewport)
     const after = yield* VideoUI.prerender(Diagram, { title: "Input from source", rotation: 90 }, viewport)
     const inspect = (scene: Scene.Frame) =>
-      Svg.layout(scene, loaded.fonts, new Map()).find(({ kind }) => kind === "LinkedPath")?.path
+      Inspect.layout(scene, loaded.fonts, new Map()).find(({ kind }) => kind === "LinkedPath")?.path
     expect(inspect(after.scene)?.d).toContain(" C 80 55 90 75 ")
     const [firstFrom, firstTo] = endpoints(inspect(before.scene))
     const [lastFrom, lastTo] = endpoints(inspect(after.scene))
@@ -91,7 +91,7 @@ it.effect("places an anchored callout and a line outside row spacing, with forwa
     expect(laid.boxes.get(second)).toEqual({ x: 30, y: 0, width: 20, height: 20 })
     expect(laid.boxes.get(callout)).toEqual({ x: -5, y: 6, width: 90, height: 8 })
     expect(
-      endpoints(Svg.layout(scene, loaded.fonts, new Map()).find(({ kind }) => kind === "LinkedPath")?.path),
+      endpoints(Inspect.layout(scene, loaded.fonts, new Map()).find(({ kind }) => kind === "LinkedPath")?.path),
     ).toEqual([
       { x: 10, y: 10 },
       { x: 62.5, y: 14 },
@@ -143,7 +143,7 @@ it.effect("can place the same rendered view twice and keeps each line in its pic
     const combined = frame(scene.root, Scene.Group({ translate: { x: 60, y: 0 }, children: [scene.root] }))
     expect(Layout.lay(combined, loaded.fonts, new Map()).errors).toEqual([])
     expect(
-      Svg.layout(combined, loaded.fonts, new Map()).flatMap(({ path }) =>
+      Inspect.layout(combined, loaded.fonts, new Map()).flatMap(({ path }) =>
         path === undefined ? [] : [endpoints(path)],
       ),
     ).toEqual([
@@ -179,7 +179,7 @@ it.effect("can still attach to a scoped group's own box and inspects each placem
       })
     const scene = frame(section(0, 20), section(100, 60))
     expect(Layout.lay(scene, loaded.fonts, new Map()).errors).toEqual([])
-    const inspected = Svg.layout(scene, loaded.fonts, new Map())
+    const inspected = Inspect.layout(scene, loaded.fonts, new Map())
     expect(inspected.filter(({ id }) => id === "picture").map(({ place }) => place?.left)).toEqual([30, 170])
     expect(inspected.flatMap(({ path }) => (path === undefined ? [] : [endpoints(path)[0]?.x]))).toEqual([
       50, 30, 190, 170,
@@ -197,7 +197,7 @@ it.effect("can animate a group with a line to zero scale while its target stays 
     })
     const scene = frame(target, connector)
     expect(Layout.lay(scene, loaded.fonts, new Map()).errors).toEqual([])
-    expect(Svg.layout(scene, loaded.fonts, new Map()).some(({ path }) => path !== undefined)).toBe(false)
+    expect(Inspect.layout(scene, loaded.fonts, new Map()).some(({ path }) => path !== undefined)).toBe(false)
     yield* canvas.rgba(scene)
   }).pipe(Effect.provide(services)),
 )
@@ -243,7 +243,7 @@ it.effect("draws a padded outline around the turned box and keeps its resolved g
     const wire = Schema.fromJsonString(Scene.Frame)
     const encoded = yield* Schema.encodeEffect(wire)(scene)
     const revived = yield* Schema.decodeEffect(wire)(encoded)
-    const inspected = Svg.layout(revived, loaded.fonts, new Map())
+    const inspected = Inspect.layout(revived, loaded.fonts, new Map())
     const rounded = (points: ReadonlyArray<{ x: number; y: number }>) =>
       points.map(({ x, y }) => [Math.round(x), Math.round(y)])
     const target = inspected.find(({ id }) => id !== undefined)?.geometry
@@ -307,7 +307,7 @@ it.effect("composes generated path commands with fluent segments and keeps each 
       viewport,
     )
     expect(
-      Svg.layout(scene, Metrics.empty(), new Map()).flatMap(({ path }) => (path === undefined ? [] : [path.d])),
+      Inspect.layout(scene, Metrics.empty(), new Map()).flatMap(({ path }) => (path === undefined ? [] : [path.d])),
     ).toEqual([
       "M 10 30 L 45 50 L 65 45 Q 80 10 95 30",
       "M 10 30 L 20 55 M 130 90 A 15 10 0 1 1 160 90",
@@ -373,7 +373,7 @@ it.effect(
         [45, [145]],
       ] as const) {
         const scene = yield* prepared.sceneAt(Composition.FrameIndex.make(index))
-        const inspected = Svg.layout(scene, loaded.fonts, new Map())
+        const inspected = Inspect.layout(scene, loaded.fonts, new Map())
         expect(inspected.filter(({ id }) => id?.endsWith("-marker")).map(({ place }) => place?.left)).toEqual(expected)
         yield* look(scene)
       }

@@ -13,8 +13,6 @@ export const drawing = {
   filters: "Layer.filters",
   /** A frame of footage, decoded, named by the asset. */
   footage: "Footage.frame",
-  /** The frame written as SVG on an explicit vector export. */
-  svg: "Svg.write",
   /** Skia painting and compositing the scene on a render worker. */
   raster: "Rasterizer.draw",
 } as const

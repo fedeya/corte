@@ -44,11 +44,7 @@ const effects = frame(
 it.effect("blurs, casts shadows, blends, masks, clips to paths and dashes strokes", () =>
   Effect.gen(function* () {
     const { look } = yield* skia()
-    const { svg, at } = yield* look(effects)
-    expect(svg).toContain("<feGaussianBlur")
-    expect(svg).toContain("<feDropShadow")
-    expect(svg).toContain("mix-blend-mode:screen")
-    expect(svg).toContain('mask-type="alpha"')
+    const { at } = yield* look(effects)
     // A blur spreads past the square's edge and softens its middle less.
     expect(at(8, 25)[0]).toBeGreaterThan(20)
     expect(at(25, 25)[0]).toBeGreaterThan(200)
@@ -102,10 +98,7 @@ const colors = frame(
 it.effect("adjusts saturation, brightness, contrast and hue", () =>
   Effect.gen(function* () {
     const { look } = yield* skia()
-    const { svg, at } = yield* look(colors)
-    expect(svg).toContain('<feColorMatrix type="saturate" values="0"/>')
-    expect(svg).toContain('<feColorMatrix type="hueRotate" values="120"/>')
-    expect(svg).toContain("<feComponentTransfer>")
+    const { at } = yield* look(colors)
     const near = (actual: ReadonlyArray<number>, expected: ReadonlyArray<number>) =>
       expected.forEach((value, channel) => expect(Math.abs((actual[channel] ?? 0) - value)).toBeLessThanOrEqual(3))
     // Red without its color is the gray of its luminance; white at half brightness, middle gray.

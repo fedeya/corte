@@ -124,7 +124,6 @@ it.effect("reads a frame's input by name, drawn from the scene under it", () =>
     // Blue comes up top as yellow, red goes down as cyan.
     expect(shown.at(20, 5)).toEqual([255, 255, 0])
     expect(shown.at(20, 35)).toEqual([0, 255, 255])
-    expect(shown.svg).toContain("corte:layer:")
   }).pipe(Effect.provide(services)),
 )
 

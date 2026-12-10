@@ -794,7 +794,6 @@ export const make = Effect.fnUntraced(function* (drawnOn: string, options: Optio
           const keyOf = yield* keys(assets)
           const drawn: Canvas = {
             png: canvas.png,
-            svg: canvas.svg,
             rgba: (frame, drawOptions) =>
               Effect.gen(function* () {
                 const started = yield* Clock.currentTimeMillis

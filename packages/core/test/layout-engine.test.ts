@@ -3,7 +3,7 @@ import { Effect, Schema } from "effect"
 import { Pixels, Scene, Video, VideoUI } from "corte-video"
 import * as SvgPath from "../src/internal/path-data.ts"
 import * as Layout from "../src/render/layout.ts"
-import * as Svg from "../src/render/svg.ts"
+import * as Inspect from "../src/render/inspect.ts"
 import { skia, services } from "../../../tests/support.ts"
 
 const rect = (more: Partial<Scene.Rect> = {}) => Scene.Rect({ fill: "#FFFFFF", ...more })
@@ -625,7 +625,7 @@ it.effect("places a leaf with effects where layout put it, in its group's coordi
     const blurred = rect({ at: { x: 50, y: 20 }, width: 10, height: 10, blur: 1 })
     const places = [plain, blurred].map((node) => {
       const frame = Scene.Frame({ width: 400, height: 200, root: Scene.Group({ children: [node] }) })
-      return Svg.layout(frame, loaded.fonts, new Map()).find((entry) => entry.node === "r.0")?.place
+      return Inspect.layout(frame, loaded.fonts, new Map()).find((entry) => entry.node === "r.0")?.place
     })
     expect(places[1]).toEqual(places[0])
   }).pipe(Effect.provide(services)),

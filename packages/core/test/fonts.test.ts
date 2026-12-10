@@ -32,7 +32,6 @@ it.effect("sets text in an extra font and rejects undeclared ones", () =>
     const { look } = yield* skia()
     const proportional = yield* look(line())
     const monospaced = yield* look(line(mono.family))
-    expect(monospaced.svg).toContain('font-family="JetBrains Mono" font-weight="500"')
     // Eight narrow glyphs take far more room in a monospaced face.
     expect(monospaced.inkColumns().at(-1) ?? 0).toBeGreaterThan((proportional.inkColumns().at(-1) ?? 0) + 60)
 
@@ -42,15 +41,11 @@ it.effect("sets text in an extra font and rejects undeclared ones", () =>
   }).pipe(Effect.provide(services)),
 )
 
-it.effect("names fonts by any key: the SVG names the face the file holds", () =>
+it.effect("names fonts by any key: each draws with the face its file holds", () =>
   Effect.gen(function* () {
     // "Heading" isn't the file's family; renderers match JetBrains Mono, weight 500, all the same.
     const aliased = yield* skia({ fonts: [Assets.font("Body", inter), Assets.font("Heading", mono.path)] })
     const heading = yield* aliased.look(line("Heading"))
-    expect(heading.svg).toContain('font-family="JetBrains Mono" font-weight="500"')
-    expect(heading.svg).toContain(
-      '<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="320" height="80" viewBox="0 0 320 80" font-family="Inter" font-weight="600">',
-    )
     const { look } = yield* skia()
     const named = yield* look(line(mono.family))
     expect(heading.inkColumns()).toEqual(named.inkColumns())
@@ -81,7 +76,6 @@ it.effect("draws a film without text with no font offline, and names the text an
         }),
       )
       expect(blank.at(20, 10)).toEqual([255, 0, 0])
-      expect(blank.svg).not.toContain("font-family")
 
       const error = yield* Effect.flip(look(line()))
       expect(error).toMatchObject({ _tag: "TextWithoutFontError", node: "r.1", text: "iiiiiiii" })
@@ -639,7 +633,6 @@ it.effect("sets a family CSS reads only quoted, such as Press Start 2P", () =>
     const pixel = new URL("../../../examples/cuadro/assets/fonts/PressStart2P-Regular.ttf", import.meta.url)
     const { look } = yield* skia({ fonts: [Inter, Assets.font("Pixel", pixel)] })
     const drawn = yield* look(line("Pixel"))
-    expect(drawn.svg).toContain(`font-family="'Press Start 2P'"`)
     // Eight glyphs of a wide pixel face run far past where Inter's would end.
     expect(drawn.inkColumns().at(-1) ?? 0).toBeGreaterThan(250)
   }).pipe(Effect.scoped, Effect.provide(services)),

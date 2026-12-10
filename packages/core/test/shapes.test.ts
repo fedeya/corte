@@ -254,32 +254,5 @@ it.effect("prepares moving artwork once and writes SVG only for an explicit vect
     expect(names().filter((name) => name === "Skia.prepareVector")).toHaveLength(1)
     expect(names().filter((name) => name === "Rasterizer.draw")).toHaveLength(3)
     expect(spans.find((span) => span.name === "Rasterizer.draw")?.attributes.get("corte.layer.pixels")).toEqual([1024])
-    expect(names()).not.toContain("Svg.write")
-    const svg = yield* canvas.svg(moved).pipe(Effect.withTracer(tracer))
-    expect(svg).toContain("Skia")
-    expect(names()).toContain("Svg.write")
-  }).pipe(Effect.provide(services)),
-)
-
-it.effect("writes shape paint to the export SVG", () =>
-  Effect.gen(function* () {
-    const { scene } = yield* prerender()
-    const { look } = yield* skia()
-    const { svg } = yield* look(scene)
-    for (const attribute of [
-      'rx="16"',
-      'ry="6"',
-      'fill="none"',
-      'fill-opacity="0.5"',
-      'fill-rule="evenodd"',
-      'stroke-opacity="0.75"',
-      'stroke-linecap="butt"',
-      'stroke-linejoin="miter"',
-      'stroke-miterlimit="2"',
-      'stroke-dasharray="10 10"',
-      'stroke-dashoffset="2"',
-    ]) {
-      expect(svg).toContain(attribute)
-    }
   }).pipe(Effect.provide(services)),
 )

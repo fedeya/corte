@@ -29,7 +29,6 @@ import * as Layers from "@corte/core/internal/layers"
 import * as Layout from "@corte/core/internal/layout"
 import * as Native from "@corte/core/internal/native"
 import * as Measure from "@corte/core/internal/measure"
-import * as Svg from "@corte/core/internal/svg"
 import { DrawSize } from "./draw-size.ts"
 
 const NativeFunction = Schema.declare(Predicate.isFunction)
@@ -277,17 +276,6 @@ const prepare = (binding: Binding, assets: Assets.Loaded, onGpu: boolean) =>
         })
       }
     }
-    const inline = new Map<Scene.AssetId, Svg.Inline>()
-    const svgImage = (id: Scene.AssetId) => {
-      const image = assets.images.get(id)
-      if (image === undefined) return undefined
-      if (image.type !== "image/svg+xml") return `corte:image:${id}`
-      const cached = inline.get(id)
-      if (cached !== undefined) return cached
-      const art = Svg.inline(image, (index) => `corte:image:${id}:${index}`)
-      inline.set(id, art)
-      return art
-    }
     const drawWith = (
       scene: Drawn.Frame,
       layers: Layers.Layers,
@@ -437,7 +425,7 @@ const prepare = (binding: Binding, assets: Assets.Loaded, onGpu: boolean) =>
       })
     const sizes = Layout.sizesOf(assets)
     // A frame laid out, with its layers and its pixels from sources drawn, as Skia draws them.
-    const resolved = (frame: Scene.Frame, vectorExport = false) =>
+    const resolved = (frame: Scene.Frame) =>
       Effect.gen(function* () {
         const scene = yield* Layout.laidOut(frame, assets.fonts, sizes)
         if (assets.fonts.defaultFamily === undefined) {
@@ -445,7 +433,6 @@ const prepare = (binding: Binding, assets: Assets.Loaded, onGpu: boolean) =>
         }
         const registered: Array<Pixels.Canvas & { readonly href: string }> = []
         const shared: Array<SharedImage> = []
-        // Numbered in the frame, so the same frame is the same SVG; each draw takes its own.
         const nativeDraws = new Map<string, Layers.NativeLayer | Layers.NativeShader>()
         let nextLayer = 0
         const registerNative = (plan: Layers.NativeLayer | Layers.NativeShader) => {
@@ -459,7 +446,7 @@ const prepare = (binding: Binding, assets: Assets.Loaded, onGpu: boolean) =>
           sources: assets.sources,
           filters: assets.filters,
           draw: (frame, layers) => drawWith(frame, layers, registered, nativeDraws, "layer"),
-          ...(vectorExport || driverKey === null || driverKey === undefined
+          ...(driverKey === null || driverKey === undefined
             ? {}
             : {
                 textureDevice: {
@@ -471,12 +458,8 @@ const prepare = (binding: Binding, assets: Assets.Loaded, onGpu: boolean) =>
                   },
                 },
               }),
-          ...(vectorExport
-            ? {}
-            : {
-                nativeLayer: (plan: Layers.NativeLayer) => Effect.sync(() => registerNative(plan)),
-                nativeShader: registerNative,
-              }),
+          nativeLayer: (plan: Layers.NativeLayer) => Effect.sync(() => registerNative(plan)),
+          nativeShader: registerNative,
           // Skia takes the pixels as they are: nothing to encode, and nothing to decode.
           register: (pixels) =>
             Effect.sync(() => {
@@ -495,16 +478,6 @@ const prepare = (binding: Binding, assets: Assets.Loaded, onGpu: boolean) =>
       rgba: (frame, options) =>
         Effect.flatMap(backgroundOf(options?.background), (background) => draw(frame, false, background)),
       png: (frame) => draw(frame, true),
-      svg: (frame): Effect.Effect<string, DrawError> =>
-        Effect.flatMap(resolved(frame, true), ({ scene, layers }) =>
-          Svg.render({
-            scene,
-            fonts: assets.fonts,
-            // Pictures by the hrefs Skia knows them by; a video's frame by its time, as nothing decodes it.
-            hrefs: { image: svgImage, video: (id, time) => `corte:video:${id}@${time}` },
-            layers,
-          }).pipe(Effect.withSpan(Measure.drawing.svg)),
-        ),
     }
     return canvas
   })

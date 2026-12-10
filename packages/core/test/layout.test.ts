@@ -1,6 +1,8 @@
 import { expect, it } from "@effect/vitest"
 import { Effect } from "effect"
 import { Scene, Video } from "corte-video"
+import * as Layout from "../src/render/layout.ts"
+import { layoutText } from "../src/render/text-lines.ts"
 import { mono, skia, services } from "../../../tests/support.ts"
 
 const viewport = { width: 400, height: 240 }
@@ -15,59 +17,74 @@ const frame = (...nodes: ReadonlyArray<Scene.Node>) =>
 
 it.effect("breaks text at newlines and wraps it at a width, a line height apart", () =>
   Effect.gen(function* () {
-    const { look } = yield* skia()
-    const lines = yield* look(
-      frame(
-        Scene.Text({
-          at: { x: 20, y: 40 },
-          anchor: { y: "baseline" },
-          fontSize: 20,
-          fill: "#FFFFFF",
-          lineHeight: 1.5,
-          text: "one\ntwo\nthree",
-        }),
-      ),
+    const { look, loaded } = yield* skia()
+    const linesOf = (scene: Scene.Frame) => {
+      const laid = Layout.lay(scene, loaded.fonts, new Map())
+      const text = laid.frame.root.children.find((node) => node._tag === "Text")
+      if (text === undefined) throw new Error("Expected a Text node")
+      return layoutText(text, loaded.fonts).lines.map((line) => ({
+        baseline: line.baseline,
+        text: line.pieces.map((piece) => piece.text).join(""),
+      }))
+    }
+    const linesScene = frame(
+      Scene.Text({
+        at: { x: 20, y: 40 },
+        anchor: { y: "baseline" },
+        fontSize: 20,
+        fill: "#FFFFFF",
+        lineHeight: 1.5,
+        text: "one\ntwo\nthree",
+      }),
     )
-    expect(lines.svg).toContain(
-      '<tspan x="20" y="40">one</tspan><tspan x="20" y="70">two</tspan><tspan x="20" y="100">three</tspan>',
-    )
+    expect(linesOf(linesScene)).toEqual([
+      { baseline: 40, text: "one" },
+      { baseline: 70, text: "two" },
+      { baseline: 100, text: "three" },
+    ])
+    expect((yield* look(linesScene)).inkRows().at(-1) ?? 0).toBeGreaterThan(95)
 
     // JetBrains Mono: 0.6 em a character, so "aaaa " fits five to a 70 px line at 20 px.
-    const wrapped = yield* look(
-      frame(
-        Scene.Text({
-          at: { x: 20, y: 40 },
-          anchor: { y: "baseline" },
-          fontSize: 20,
-          fill: "#FFFFFF",
-          family: mono.family,
-          maxWidth: 70,
-          text: "aaaa bbbb cccc",
-        }),
-      ),
+    const wrappedScene = frame(
+      Scene.Text({
+        at: { x: 20, y: 40 },
+        anchor: { y: "baseline" },
+        fontSize: 20,
+        fill: "#FFFFFF",
+        family: mono.family,
+        maxWidth: 70,
+        text: "aaaa bbbb cccc",
+      }),
     )
-    expect(wrapped.svg).toContain(
-      '<tspan x="20" y="40">aaaa</tspan><tspan x="20" y="64">bbbb</tspan><tspan x="20" y="88">cccc</tspan>',
-    )
+    expect(linesOf(wrappedScene)).toEqual([
+      { baseline: 40, text: "aaaa" },
+      { baseline: 64, text: "bbbb" },
+      { baseline: 88, text: "cccc" },
+    ])
+    const wrapped = yield* look(wrappedScene)
     const columns = wrapped.inkColumns()
     expect(columns.at(-1) ?? 0).toBeLessThanOrEqual(20 + 70)
 
     // Growing upward: the last line sits on y.
-    const up = yield* look(
-      frame(
-        Scene.Text({
-          at: { x: 20, y: 200 },
-          anchor: { y: "lastBaseline" },
-          fontSize: 20,
-          fill: "#FFFFFF",
-          family: mono.family,
-          maxWidth: 70,
-          text: "aaaa bbbb cccc",
-        }),
-      ),
+    const upScene = frame(
+      Scene.Text({
+        at: { x: 20, y: 200 },
+        anchor: { y: "lastBaseline" },
+        fontSize: 20,
+        fill: "#FFFFFF",
+        family: mono.family,
+        maxWidth: 70,
+        text: "aaaa bbbb cccc",
+      }),
     )
-    expect(up.svg).toContain('<tspan x="20" y="200">cccc</tspan>')
-    expect(up.svg).toContain('<tspan x="20" y="152">aaaa</tspan>')
+    expect(linesOf(upScene)).toEqual([
+      { baseline: 152, text: "aaaa" },
+      { baseline: 176, text: "bbbb" },
+      { baseline: 200, text: "cccc" },
+    ])
+    const up = yield* look(upScene)
+    expect(up.inkRows()[0] ?? 0).toBeGreaterThan(130)
+    expect(up.inkRows().at(-1) ?? 0).toBeLessThanOrEqual(205)
   }).pipe(Effect.provide(services)),
 )
 
@@ -97,36 +114,43 @@ it.effect("fits and draws a title using its kerned advance", () =>
 
 it.effect("keeps a badge whole when wrapping, and boxes every line", () =>
   Effect.gen(function* () {
-    const { look } = yield* skia()
+    const { look, loaded } = yield* skia()
     const badge = { fill: "#FF0000", padding: { x: 6, y: 2 } } as const
-    const { svg } = yield* look(
-      frame(
-        Scene.Group({
-          at: { x: 10, y: 40 },
-          anchor: { y: "baseline" },
-          layout: { direction: "overlap", padding: 10 },
-          fill: "#202020",
-          children: [
-            {
-              _tag: "Text",
-              fontSize: 20,
-              fill: "#FFFFFF",
-              family: mono.family,
-              maxWidth: 120,
-              text: "NEW some words here",
-              runs: [{ text: "NEW", box: badge }, { text: " some words here" }],
-            },
-          ],
-        }),
-      ),
+    const scene = frame(
+      Scene.Group({
+        at: { x: 10, y: 40 },
+        anchor: { y: "baseline" },
+        layout: { direction: "overlap", padding: 10 },
+        fill: "#202020",
+        children: [
+          {
+            _tag: "Text",
+            fontSize: 20,
+            fill: "#FFFFFF",
+            family: mono.family,
+            maxWidth: 120,
+            text: "NEW some words here",
+            runs: [{ text: "NEW", box: badge }, { text: " some words here" }],
+          },
+        ],
+      }),
     )
+    const laid = Layout.lay(scene, loaded.fonts, new Map())
+    const group = laid.frame.root.children[1]
+    if (group?._tag !== "Group") throw new Error("Expected laid Group")
+    const text = group.children[0]
+    if (text?._tag !== "Text") throw new Error("Expected laid Text")
     // The group sits at 10, its first baseline on 40; what it holds is drawn in its own coordinates.
-    expect(svg).toMatch(
-      /<g transform="translate\(10 [\d.]+\)"><rect x="0" y="0" width="[\d.]+" height="[\d.]+" rx="0" fill="#202020"\/>/,
-    )
+    expect(group.translate?.x).toBe(10)
+    expect(group.backdrop).toMatchObject({ _tag: "Rect", x: 0, y: 0, fill: "#202020" })
+    const lines = layoutText(text, loaded.fonts).lines
     // The badged line places its pieces, 6 px into the badge; the others flow from the padding's edge.
-    expect(svg).toContain('<tspan x="16" y="')
-    expect(svg).toMatch(/<tspan x="10" y="[\d.]+">words here<\/tspan>/)
+    expect(lines[0]?.badges).toBe(true)
+    expect(lines[0]?.pieces[0]?.x).toBe(16)
+    expect(lines[1]?.pieces.map((p) => p.text).join("")).toBe("words here")
+    expect(text.x).toBe(10)
+    const drawn = yield* look(scene)
+    expect(drawn.at(12, 30)).toEqual([32, 32, 32])
   }).pipe(Effect.provide(services)),
 )
 
@@ -150,7 +174,6 @@ it.effect("tracks letters out and measures them that wide", () =>
         }),
       ),
     )
-    expect(tracked.svg).toContain('letter-spacing="10"')
     // Four gaps between five letters, ten pixels each.
     expect((tracked.inkColumns().at(-1) ?? 0) - (tight.at(-1) ?? 0)).toBeGreaterThan(36)
   }).pipe(Effect.provide(services)),
@@ -232,15 +255,15 @@ it.effect("clamps animation overshoot instead of failing the frame, and defaults
 
     // A rect with no radius is square and text with no opacity is opaque; zero-size nodes draw nothing.
     const { look } = yield* skia()
-    const { svg, at } = yield* look(
+    const { at } = yield* look(
       frame(
         Scene.Rect({ at: { x: 10, y: 10 }, width: 20, height: 20, fill: "#FFFFFF" }),
         Scene.Rect({ at: { x: 50, y: 10 }, width: 0, height: 20, fill: "#FFFFFF" }),
         Scene.Text({ at: { x: 100, y: 40 }, anchor: { y: "baseline" }, fontSize: 0, fill: "#FFFFFF", text: "hidden" }),
       ),
     )
-    expect(svg).toContain('rx="0"')
-    expect(svg).not.toContain("hidden")
     expect(at(10, 10)).toEqual([255, 255, 255])
+    expect(at(50, 15)).toEqual([0, 0, 0])
+    expect(at(105, 35)).toEqual([0, 0, 0])
   }).pipe(Effect.provide(services)),
 )
