@@ -223,7 +223,7 @@ export default Film.composition({
 | `h.layer` | A group drawn to its own pixels first, then through `filters` in order: `.style({ resolution, sampling: "pixelated", filters: [Scene.Filter.Dither(...), Scene.Filter.Grain(...), Scene.Filter.Posterize(...), Scene.Filter.GradientMap(...), Scene.Filter.Displace(...), Scene.Filter.Holes(...), Own.with(params)] })`; `Look` chains them into a look, `filters: Look.chalk()` |
 | `h.mask(...)` | Inside a group: shows the group's other children only where it draws |
 | `h.rect`, `h.ellipse` | `.geometry({ width, height })`; a rect's style takes `radius` |
-| `h.path.source("M 0 0 L 100 0")` | SVG path data, in its own box from (0, 0) |
+| `h.path.source("M 0 0 L 100 0")` | SVG path data or a measured `Path.Path`, in its own box from (0, 0) |
 | `h.path.moveTo(from).lineTo(to)` | A path in the parent group's coordinates after layout. Its points can come from `Video.ref` |
 | `h.label.children("text", h.span.style({...}).children("styled"))` | Text in lines, or along a curve with `geometry({ path: { d, offset } })` |
 | `h.image.source(Logo)` | An `Assets.image` declared in `assets.images`; `style({ fit, sampling })` |
@@ -232,7 +232,7 @@ export default Film.composition({
 | `h.pixels.source(Source.with(params))` | A pixel source, 3D included; its `h.texture.name("in")` children are scenes it reads |
 
 Use `.geometry(...)` to place and size boxes and `.style(...)` to paint them. A later `.style`
-adds to an earlier one, and a key given `undefined` unsets it. A path starts with `.d`, `.moveTo`,
+adds to an earlier one, and a key given `undefined` unsets it. A path starts with `.source`, `.moveTo`,
 or `.commands`. An image needs `.source` and a video needs `.time` or `.clip`. A rect without a
 size is as big as nothing. Bare text goes only in an `h.label`.
 
@@ -242,6 +242,13 @@ as a path endpoint or as `geometry({ at })` to attach an element outside its gro
 to a path. Pass a complete `Scene.PathCommands` list beginning with `Scene.PathCommand.MoveTo(start)`
 to `h.path.commands(...)`. To verify where a path landed, read `path.d` and `path.transform` in
 `corte inspect --json`.
+
+Decode a route with `Schema.decodeEffect(Path.Path)(svgPathData)` when preparing the shot.
+`Path.sample(route, progress)` gives `{ position, tangent }` along its length.
+`Path.trim(route, { from: 0, to: progress })` gives an `Option` of a drawable path. Pass the
+visible path directly to `h.path.source`. Pin it to the same origin and box as the marker to
+keep them aligned. For a brush reveal, keep the masked picture together and omit that whole
+group when the trim is empty. A group with an empty mask still draws its children.
 
 Every node's style also takes, applied to it and its children after layout: `opacity`,
 `translate: { x, y }`, `transform: { scale, scaleX, scaleY, skewX, skewY, rotation, origin }`

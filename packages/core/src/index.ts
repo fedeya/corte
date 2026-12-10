@@ -126,6 +126,13 @@ export * as Moment from "./moment.ts"
  */
 export * as Movie from "./render/movie.ts"
 /**
+ * Measure and cut vector paths, and place a drawing at a fraction of the distance along a path.
+ * Paths can be read from SVG path data and drawn with `h.path.source`.
+ *
+ * @category authoring
+ */
+export * as Path from "./path.ts"
+/**
  * Pixels drawn by code: `Pixels.source`, a pure function from params to pixels that a frame shows
  * with `h.pixels`, and `Pixels.shader`, a source written in SkSL.
  *

@@ -5,7 +5,7 @@ import svgpath from "svgpath"
 // measured by svg-path-bbox, which finds each curve's and arc's own extremes on svgpath's reading.
 
 /** svgpath's reading of path data, when it's path data that draws: none for anything else. */
-export const read = (data: string) => {
+export const read = (data: string): ReturnType<typeof svgpath> | undefined => {
   if (data.trim() === "") return undefined
   const path = svgpath(data)
   if (path.err !== "") return undefined

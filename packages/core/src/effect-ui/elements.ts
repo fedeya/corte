@@ -3,6 +3,7 @@ import * as View from "effect/ui/View"
 import * as Predicate from "effect/Predicate"
 import * as Schema from "effect/Schema"
 import { type Clip, timeAt } from "../internal/footage-clip.ts"
+import * as VectorPath from "../path.ts"
 import type * as Assets from "../render/assets.ts"
 import * as Scene from "../scene.ts"
 import type { Now, Provided } from "./shared.ts"
@@ -424,12 +425,12 @@ type PathPoint = Scene.PathCommands[0][1]
 class Path<Msg, R = never> extends Leaf<Msg, R, PathStyle> {
   declare readonly "~With"?: Path<Msg, R | this["~Add"]>
 
-  /** Its outline, as SVG path data, in its own box's coordinates. */
-  source(path: string): this {
-    return merge(this, { d: path })
+  /** Its outline, as a measured path or SVG path data, in its own box's coordinates. */
+  source(path: VectorPath.Path | string): this {
+    return merge(this, { d: typeof path === "string" ? path : VectorPath.toSvg(path) })
   }
 
-  /** Alias for `source`. */
+  /** Alias for supplying SVG path data to `source`. */
   d(path: string): this {
     return this.source(path)
   }
@@ -510,7 +511,7 @@ class PathStart<Msg> extends View.ElementBuilder<Msg> implements PathChoices<Msg
   style(style: PathStyle): this {
     return merge(this, style)
   }
-  source(path: string): Path<Msg> {
+  source(path: VectorPath.Path | string): Path<Msg> {
     return this.fitted().source(path)
   }
   d(path: string): Path<Msg> {
@@ -536,9 +537,12 @@ class PathStart<Msg> extends View.ElementBuilder<Msg> implements PathChoices<Msg
 interface PathChoices<Msg> {
   key(key: string): PathChoices<Msg>
   style(style: PathStyle): PathChoices<Msg>
-  /** Draws SVG path data laid out in a box. */
-  source(path: string): Path<Msg>
-  /** Alias for `source`. */
+  /**
+   * Draws a measured path or SVG path data, laid out in a box. Strings are checked when the view
+   * builds its scene. To validate and measure one when preparing a shot, decode `Path.Path` first.
+   */
+  source(path: VectorPath.Path | string): Path<Msg>
+  /** Alias for supplying SVG path data to `source`. */
   d(path: string): Path<Msg>
   /** Starts a path in the parent group's coordinates after layout, taking no space in its layout. */
   moveTo(to: PathPoint): LinkedPath<Msg>

@@ -53,6 +53,7 @@
     "./Mix": "./src/Mix.ts",
     "./Moment": "./src/Moment.ts",
     "./Movie": "./src/Movie.ts",
+    "./Path": "./src/Path.ts",
     "./Pixels": "./src/Pixels.ts",
     "./Rasterizer": "./src/Rasterizer.ts",
     "./Replay": "./src/Replay.ts",

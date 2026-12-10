@@ -23,6 +23,7 @@
     "./Mix": "./src/mix.ts",
     "./Moment": "./src/moment.ts",
     "./Movie": "./src/render/movie.ts",
+    "./Path": "./src/path.ts",
     "./Pixels": "./src/pixels.ts",
     "./Rasterizer": "./src/render/rasterizer.ts",
     "./Replay": "./src/effect-ui/replay.ts",
