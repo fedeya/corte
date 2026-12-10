@@ -8,6 +8,7 @@ import type * as Scope from "effect/Scope"
 import type * as ChildProcessSpawner from "effect/process/ChildProcessSpawner"
 import * as Css from "./internal/color.ts"
 import { Gpu, GpuError } from "./internal/gpu.ts"
+import * as Sksl from "./internal/sksl.ts"
 import * as SourceThreads from "./internal/source-threads.ts"
 import { SpaceError } from "./internal/space-errors.ts"
 import type * as Scene from "./scene.ts"
@@ -60,7 +61,7 @@ export class InvalidParamsError extends Schema.TaggedError<InvalidParamsError>("
 }
 
 /**
- * Its `draw` threw.
+ * Its drawing failed, or its SkSL program could not be prepared.
  *
  * @category errors
  */
@@ -561,6 +562,20 @@ export type FilterDraw<P> = (canvas: Placed, params: P, layer: Canvas) => void
 /** How far a filter reads for params, as `reach` gives it: a length in the layer's units, 0 or more. */
 const lengthOf = (reach: number): number => (Number.isNaN(reach) ? 0 : Math.max(0, reach))
 
+type FilterParams<S extends Schema.Codec<unknown, unknown>> = {
+  readonly params: S
+  readonly reach?: ((params: S["Type"]) => number) | undefined
+}
+
+type CallbackFilter<P, E, R> =
+  | { readonly draw: FilterDraw<P>; readonly prepare?: never; readonly sksl?: never }
+  | { readonly prepare: Effect.Effect<FilterDraw<P>, E, R>; readonly draw?: never; readonly sksl?: never }
+
+type SkslParams = Schema.Codec<Readonly<Record<string, number>>, Schema.JsonObject> & {
+  readonly fields: Schema.Struct.Fields & Readonly<Record<symbol, never> & { layer?: never; layerSize?: never }>
+}
+type ShaderFilter = { readonly sksl: string; readonly draw?: never; readonly prepare?: never }
+
 /**
  * A filter named `name`, whose params `params` decodes, that draws a layer's pixels anew: a layer
  * runs it with `h.layer.style({ filters: [Rings.with(params)] })`, after the filters before it and
@@ -571,6 +586,35 @@ const lengthOf = (reach: number): number => (Number.isNaN(reach) ? 0 : Math.max(
  * A filter that reads pixels around the one it writes says how far, in the layer's units, with
  * `reach`: the layer is drawn that much past what the frame shows, so what it reads at the frame's
  * edge is the layer and not the edge. The reaches of a layer's filters add up.
+ *
+ * An `sksl` filter declares `uniform shader layer;` for the previous filter's image, or the
+ * layer itself if this is the first. Each field of its params struct is a `uniform float` with
+ * the same name. An optional number left out is zero. The shader's `half4 main(float2 p)`
+ * receives the layer's local coordinates, in the same units as `reach`. Declare
+ * `uniform float2 layerSize;` to read the layer's layout width and height in those units.
+ * Sample with `layer.eval(p)` and return premultiplied RGBA. Time can be passed as any other param.
+ * Corte supplies `layer` and `layerSize`, so those names are reserved. A compiler error fails
+ * asset preparation with the filter's name and the compiler's report.
+ *
+ * ```ts
+ * import { Pixels } from "corte-video"
+ * import { Schema } from "effect"
+ *
+ * const Ripple = Pixels.filter("Ripple", {
+ *   params: Schema.Struct({ amount: Schema.Finite, phase: Schema.Finite }),
+ *   reach: ({ amount }) => Math.abs(amount),
+ *   sksl: `
+ *     uniform shader layer;
+ *     uniform float amount;
+ *     uniform float phase;
+ *     half4 main(float2 p) {
+ *       return layer.eval(p + float2(amount * sin(p.y / 16.0 + phase), 0.0));
+ *     }
+ *   `,
+ * })
+ *
+ * export const filters = [Ripple.with({ amount: 6, phase: 0 })]
+ * ```
  *
  * ```ts
  * import { Composition, Film, Pixels, Video } from "corte-video"
@@ -613,23 +657,22 @@ const lengthOf = (reach: number): number => (Number.isNaN(reach) ? 0 : Math.max(
  *
  * @category filters
  */
+export function filter<S extends SkslParams>(
+  name: string,
+  options: FilterParams<S> & ShaderFilter,
+): Filter<S["~type.make.in"]>
 export function filter<S extends Schema.Codec<unknown, unknown>, E = never, R = never>(
   name: string,
-  options: { readonly params: S; readonly reach?: ((params: S["Type"]) => number) | undefined } & (
-    | { readonly draw: FilterDraw<S["Type"]> }
-    | { readonly prepare: Effect.Effect<FilterDraw<S["Type"]>, E, R> }
-  ),
+  options: FilterParams<S> & CallbackFilter<S["Type"], E, R>,
 ): Filter<S["~type.make.in"], Exclude<R, Platform | Scope.Scope>, E>
 // As `source`'s: `R` keeps the platform and the Scope here.
 export function filter<S extends Schema.Codec<unknown, unknown>, E, R>(
   name: string,
-  options: { readonly params: S; readonly reach?: ((params: S["Type"]) => number) | undefined } & (
-    | { readonly draw: FilterDraw<S["Type"]> }
-    | { readonly prepare: Effect.Effect<FilterDraw<S["Type"]>, E, R> }
-  ),
+  options: FilterParams<S> & (CallbackFilter<S["Type"], E, R> | (ShaderFilter & { readonly params: SkslParams })),
 ): Filter<S["~type.make.in"], R, E> {
-  const encode = Schema.encodeSync(options.params)
-  const decode = Schema.decodeUnknownEffect(options.params)
+  const params: S = options.params
+  const encode = Schema.encodeSync(params)
+  const decode = Schema.decodeUnknownEffect(params)
   const failed = sourceError(name)
   const decoded = (input: unknown) =>
     decode(input).pipe(Effect.mapError(({ message }) => failed(new InvalidParamsError({ issue: message }))))
@@ -669,27 +712,58 @@ export function filter<S extends Schema.Codec<unknown, unknown>, E, R>(
       }
       return filling(draw)(canvas, input, layer, placement)
     }
+  const drawFailed = (cause: unknown) => failed(new DrawFailedError({ cause }))
   const prepare: Filter<S["~type.make.in"], R, E>["prepare"] =
-    "draw" in options
+    options.sksl !== undefined
       ? Effect.gen(function* () {
-          // As a source's: a render's threads draw it when this is the only filter of its name.
-          const here = drawer(options.draw)
-          const threads = yield* SourceThreads.Threads
-          if (threads === undefined || SourceThreads.find(name) !== listed) {
-            return here
-          }
-          const spread = SourceThreads.spread(threads, name, listing(options.draw))
-          return {
-            fill: (canvas, input, layer, placement) => spread(canvas, input, new Map([["layer", layer]]), placement),
+          const source = options.sksl
+          const names = Object.keys(options.params.fields)
+          const apply = yield* Sksl.compile(source, names).pipe(Effect.mapError(drawFailed))
+          const bind = (input: unknown) =>
+            decoded(input).pipe(
+              Effect.flatMap((value) =>
+                Sksl.uniforms(value).pipe(
+                  Effect.mapError(({ message }) => failed(new InvalidParamsError({ issue: message }))),
+                ),
+              ),
+              Effect.map((values) => ({
+                name,
+                source,
+                uniforms: Object.fromEntries(names.map((key) => [key, values[key] ?? 0])),
+              })),
+            )
+          const compiled: FilterDrawer = {
             reach: reachOf,
-          } satisfies FilterDrawer
+            fill: (canvas, input, layer, placement) =>
+              bind(input).pipe(
+                Effect.flatMap((filter) => apply(layer, placement, filter).pipe(Effect.mapError(drawFailed))),
+                Effect.tap((pixels) => Effect.sync(() => canvas.rgba.set(pixels))),
+                Effect.asVoid,
+              ),
+          }
+          Sksl.prepared.set(compiled, bind)
+          return compiled
         })
-      : options.prepare.pipe(Effect.map(drawer))
-  const listed = "draw" in options ? SourceThreads.list(name, { draw: listing(options.draw) }) : undefined
+      : options.draw !== undefined
+        ? Effect.gen(function* () {
+            // As a source's: a render's threads draw it when this is the only filter of its name.
+            const here = drawer(options.draw)
+            const threads = yield* SourceThreads.Threads
+            if (threads === undefined || SourceThreads.find(name) !== listed) {
+              return here
+            }
+            const spread = SourceThreads.spread(threads, name, listing(options.draw))
+            return {
+              fill: (canvas, input, layer, placement) => spread(canvas, input, new Map([["layer", layer]]), placement),
+              reach: reachOf,
+            } satisfies FilterDrawer
+          })
+        : options.prepare.pipe(Effect.map(drawer))
+  const listed = options.draw === undefined ? undefined : SourceThreads.list(name, { draw: listing(options.draw) })
   return {
     [FilterTypeId]: FilterTypeId,
     name,
-    with: (value) => ({ filter: name, params: toJson(encode(options.params.make(value, unchecked), unchecked)) }),
+    with: (value) => ({ filter: name, params: toJson(encode(params.make(value, unchecked), unchecked)) }),
     prepare,
   }
 }

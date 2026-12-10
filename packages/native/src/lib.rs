@@ -299,10 +299,11 @@ impl ToNapiValue for TrackedBuffer {
 pub struct Rendered {
     pub bytes: TrackedBuffer,
     pub layer_pixels: Vec<f64>,
+    pub sksl_gpu_layers: u32,
 }
 
 impl Task for Render {
-    type Output = (Vec<u8>, Vec<f64>);
+    type Output = (Vec<u8>, Vec<f64>, u32);
     type JsValue = Rendered;
 
     fn compute(&mut self) -> Result<Self::Output> {
@@ -355,12 +356,14 @@ impl Task for Render {
         #[cfg(not(target_os = "macos"))]
         let textures = HashMap::new();
         let layer_pixels = RefCell::new(Vec::new());
+        let sksl_gpu_layers = Cell::new(0);
         let drawing = Drawing {
             root: &self.root,
             assets: &self.assets,
             layers: &layers,
             textures: &textures,
             layer_pixels: &layer_pixels,
+            sksl_gpu_layers: &sksl_gpu_layers,
         };
         let (width, height) = self.size;
         let background = match self.output {
@@ -393,13 +396,18 @@ impl Task for Render {
             Output::Png => video_skia::encode_picture(&pixels, width as u32, height as u32, true)
                 .map_err(failure)?,
         };
-        Ok((bytes, layer_pixels.into_inner()))
+        Ok((bytes, layer_pixels.into_inner(), sksl_gpu_layers.get()))
     }
 
-    fn resolve(&mut self, _env: Env, (bytes, layer_pixels): Self::Output) -> Result<Rendered> {
+    fn resolve(
+        &mut self,
+        _env: Env,
+        (bytes, layer_pixels, sksl_gpu_layers): Self::Output,
+    ) -> Result<Rendered> {
         Ok(Rendered {
             bytes: TrackedBuffer(bytes),
             layer_pixels,
+            sksl_gpu_layers,
         })
     }
 }
@@ -741,4 +749,47 @@ pub fn apply_layer_filters(
     let pixels = unsafe { rgba.as_mut() };
     video_skia::layer_filters::apply(pixels, width, height, placement, &decoded);
     Ok(())
+}
+
+#[napi]
+pub fn check_sksl_filter(source: String, names: Vec<String>) -> Result<()> {
+    video_skia::runtime_filter::check(&source, &names).map_err(failure)
+}
+
+pub struct SkslRgba {
+    rgba: Uint8Array,
+    size: Size,
+    grid: scene::LayerGrid,
+    filter: video_skia::runtime_filter::Filter,
+}
+
+impl Task for SkslRgba {
+    type Output = Vec<u8>;
+    type JsValue = TrackedBuffer;
+
+    fn compute(&mut self) -> Result<Self::Output> {
+        video_skia::runtime_filter::rgba(&self.rgba, self.size, &self.grid, &self.filter)
+            .map_err(failure)
+    }
+
+    fn resolve(&mut self, _env: Env, output: Self::Output) -> Result<Self::JsValue> {
+        Ok(TrackedBuffer(output))
+    }
+}
+
+#[napi]
+pub fn apply_sksl_filter(
+    env: Env,
+    rgba: Uint8Array,
+    width: i32,
+    height: i32,
+    grid: Unknown,
+    filter: Unknown,
+) -> Result<AsyncTask<SkslRgba>> {
+    Ok(AsyncTask::new(SkslRgba {
+        rgba,
+        size: (width, height),
+        grid: env.from_js_value(grid)?,
+        filter: env.from_js_value(filter)?,
+    }))
 }

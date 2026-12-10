@@ -52,7 +52,11 @@ const decodeMethods = Schema.decodeUnknownEffect(
     close: NativeFunction,
   }),
 )
-const Rendered = Schema.Struct({ bytes: Schema.Uint8Array, layerPixels: Schema.Array(Schema.Finite) })
+const Rendered = Schema.Struct({
+  bytes: Schema.Uint8Array,
+  layerPixels: Schema.Array(Schema.Finite),
+  skslGpuLayers: Schema.Int,
+})
 const decodeRendered = Schema.decodeUnknownEffect(Rendered)
 const decodeMetalDevice = Schema.decodeUnknownEffect(Schema.NullishOr(Schema.String))
 
@@ -388,9 +392,10 @@ const prepare = (binding: Binding, assets: Assets.Loaded, onGpu: boolean) =>
           catch: failed("draw"),
         }).pipe(
           Effect.flatMap((result) => decodeRendered(result).pipe(Effect.mapError(failed("readPixels")))),
-          Effect.tap(({ bytes, layerPixels }) =>
+          Effect.tap(({ bytes, layerPixels, skslGpuLayers }) =>
             Effect.annotateCurrentSpan({
               "corte.layer.pixels": layerPixels,
+              "corte.layers.sksl.gpu": skslGpuLayers,
               "corte.images.bytes":
                 pixels.reduce((n, p) => n + p.rgba.byteLength, 0) + encoded.reduce((n, p) => n + p.bytes.byteLength, 0),
               "corte.images.metal": textures.length,

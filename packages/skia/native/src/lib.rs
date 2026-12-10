@@ -5,6 +5,7 @@ mod gpu;
 pub mod layer_filters;
 mod lettering;
 mod render;
+pub mod runtime_filter;
 pub mod scene;
 
 use std::collections::HashMap;
@@ -156,6 +157,7 @@ pub struct Drawing<'a> {
     pub textures: &'a HashMap<String, skia_safe::Image>,
     /// Number of pixels in each intermediate bitmap allocated to composite a native layer.
     pub layer_pixels: &'a std::cell::RefCell<Vec<f64>>,
+    pub sksl_gpu_layers: &'a std::cell::Cell<u32>,
 }
 
 /// An SVG file as usvg reads it and writes it back plain: its CSS applied, its shapes and text as

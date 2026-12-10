@@ -20,7 +20,17 @@ export const addon = {
   file: nativeFilename,
   crate: "corte-native",
   library: "corte_native",
-  exports: ["SkiaRasterizer", "SkiaText", "openGpu", "rgbaToYuv420", "Renderer", "Shader", "textMesh"],
+  exports: [
+    "SkiaRasterizer",
+    "SkiaText",
+    "openGpu",
+    "rgbaToYuv420",
+    "Renderer",
+    "Shader",
+    "textMesh",
+    "checkSkslFilter",
+    "applySkslFilter",
+  ],
 }
 
 /** A platform corte's addons are built for: npm's names for it, Rust's, and the runner that builds it. */

@@ -1,7 +1,7 @@
 //! corte's laid geometry, in pixels. The worker constructs paths, applies transforms and
 //! paints the group's children in layout order directly on the frame's Skia canvas.
 
-use crate::{Drawing, Picture};
+use crate::{Drawing, Picture, runtime_filter};
 use anyhow::{Context, Result};
 use serde::Deserialize;
 use skia_safe::{
@@ -49,7 +49,7 @@ pub enum Node {
         columns: i32,
         rows: i32,
         root: Box<Node>,
-        filters: Vec<crate::layer_filters::LayerFilter>,
+        filters: LayerFilters,
         placement: LayerGrid,
     },
     Rect {
@@ -638,10 +638,23 @@ pub struct LayerGrid {
     origin: Origin,
     scale: f64,
 }
+
+#[derive(Deserialize)]
+#[serde(tag = "kind")]
+pub enum LayerFilters {
+    BuiltIn {
+        passes: Vec<crate::layer_filters::LayerFilter>,
+    },
+    SkSL {
+        passes: Vec<runtime_filter::Filter>,
+    },
+}
 #[derive(Deserialize)]
 struct Origin {
     left: f64,
     top: f64,
+    width: f64,
+    height: f64,
 }
 impl LayerGrid {
     pub fn placement(&self, x: i32, y: i32) -> crate::layer_filters::Placement {
@@ -650,6 +663,13 @@ impl LayerGrid {
             box_top: self.origin.top - f64::from(y),
             scale: self.scale,
         }
+    }
+
+    pub fn local_size(&self) -> (f32, f32) {
+        (
+            (self.origin.width / self.scale) as f32,
+            (self.origin.height / self.scale) as f32,
+        )
     }
 }
 
@@ -739,11 +759,31 @@ fn draw_layer(
     columns: i32,
     rows: i32,
     root: &Node,
-    filters: &[crate::layer_filters::LayerFilter],
+    filters: &LayerFilters,
     grid: &LayerGrid,
     frame: &Drawing,
 ) -> Result<()> {
     let full = Rect::from_wh(columns as f32, rows as f32);
+    let filters = match filters {
+        LayerFilters::BuiltIn { passes } => passes,
+        LayerFilters::SkSL { passes } => {
+            let size = (columns, rows);
+            let mut surface = runtime_filter::surface(canvas, size)?;
+            surface.canvas().clear(Color::TRANSPARENT);
+            root.draw(surface.canvas(), frame)?;
+            let bitmap =
+                runtime_filter::apply(canvas, surface.image_snapshot(), size, grid, passes)?;
+            if bitmap.is_texture_backed() {
+                frame.sksl_gpu_layers.set(frame.sksl_gpu_layers.get() + 1);
+            }
+            frame
+                .layer_pixels
+                .borrow_mut()
+                .push(f64::from(columns) * f64::from(rows));
+            place_layer(canvas, image, (columns, rows), &bitmap, full);
+            return Ok(());
+        }
+    };
     let m = canvas.local_to_device_as_3x3();
     let dx = image.x + m.translate_x();
     let dy = image.y + m.translate_y();
@@ -825,18 +865,34 @@ fn draw_layer(
         );
         surface.image_snapshot()
     };
-    let saved = canvas.save();
-    canvas.translate((image.x, image.y));
-    canvas.scale((image.width / columns as f32, image.height / rows as f32));
-    draw_bitmap(
+    place_layer(
         canvas,
+        image,
+        (columns, rows),
         &bitmap,
         Rect::from_xywh(rect.left as f32, rect.top as f32, w as f32, h as f32),
+    );
+    Ok(())
+}
+
+fn place_layer(
+    canvas: &Canvas,
+    image: &PlacedImage,
+    grid: (i32, i32),
+    bitmap: &sk::Image,
+    bounds: Rect,
+) {
+    let saved = canvas.save();
+    canvas.translate((image.x, image.y));
+    canvas.scale((image.width / grid.0 as f32, image.height / grid.1 as f32));
+    draw_bitmap(
+        canvas,
+        bitmap,
+        bounds,
         image.sampling.as_ref(),
         image.opacity,
     );
     canvas.restore_to_count(saved);
-    Ok(())
 }
 
 impl Node {
