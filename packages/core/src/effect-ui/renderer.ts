@@ -491,7 +491,15 @@ const compile = Effect.fnUntraced(function* (
   const scene = { version: 3, width, height, root: group }
   const decoded = yield* Scene.decode(scene).pipe(Effect.mapError((cause) => invalidScene(scene, cause, drawers)))
   // What drew each node, kept by the decoded node, for `corte frame` to say where each view landed.
-  DrawnBy.remember(group, decoded.root, (raw) => (Predicate.isObject(raw) ? starts.get(raw) : undefined))
+  let usesAnchors = false
+  DrawnBy.remember(group, decoded.root, (raw) => {
+    if (!Predicate.isObject(raw)) return undefined
+    usesAnchors ||=
+      "id" in raw ||
+      ("_tag" in raw && raw._tag === "Line") ||
+      ("at" in raw && Predicate.hasProperty(raw.at, "_tag") && raw.at._tag === "AnchorRef")
+    return starts.get(raw)
+  })
   const rootDrawer =
     (Predicate.isObject(group) ? drawers.get(group) : undefined) ??
     (Predicate.isObject(node) ? drawers.get(node) : undefined)
@@ -499,19 +507,11 @@ const compile = Effect.fnUntraced(function* (
     const owner = viewName(rootDrawer.path)
     if (owner.length > 0) DrawnBy.setOwner(decoded.root, owner)
   }
+  const scoped = (root: Scene.Group) => (usesAnchors ? DrawnBy.carry(root, { ...root, anchorScope: true }) : root)
   if (slots === undefined || placedSlots.size === 0) {
-    return Decoded.mark(
-      Scene.Frame({ width, height, root: DrawnBy.carry(decoded.root, { ...decoded.root, anchorScope: true }) }),
-    )
+    return usesAnchors ? Decoded.mark(Scene.Frame({ width, height, root: scoped(decoded.root) })) : decoded
   }
-  const placed = substituteGroup(group, decoded.root, placedSlots, slots)
-  return Decoded.mark(
-    Scene.Frame({
-      width: decoded.width,
-      height: decoded.height,
-      root: DrawnBy.carry(placed, { ...placed, anchorScope: true }),
-    }),
-  )
+  return Scene.Frame({ width, height, root: scoped(substituteGroup(group, decoded.root, placedSlots, slots)) })
 })
 
 type Members<Name extends string, Props, Model, Msg, Events, R> = Component.Members<

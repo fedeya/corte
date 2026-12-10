@@ -1204,7 +1204,8 @@ export const layout = (scene: Scene.Frame, fonts: Metrics.Fonts, sizes: Layout.S
       visit(only, path, inside, sight.children, texture, within, group)
       return
     }
-    const source = laid.sources.get(node)
+    const here = laid.sources.get(node)
+    const source = here?.node
     // What it shows, for what its group placed past it: not what's faded out or paints nothing.
     const showing = shownOf(node, fonts)
     const seenShowing = showing === undefined ? undefined : through(showing, outside)
@@ -1214,7 +1215,7 @@ export const layout = (scene: Scene.Frame, fonts: Metrics.Fonts, sizes: Layout.S
     const drawn = ink === undefined ? undefined : through(ink, outside)
     const box = drawn === undefined || seen === undefined ? drawn : meet(drawn, seen)
     // Where layout put it, before its own `translate` and `transform`, in the frame's pixels.
-    const placed = source === undefined ? undefined : laid.boxes.get(source)
+    const placed = here?.box
     const place =
       placed === undefined
         ? undefined
@@ -1337,7 +1338,7 @@ export const layout = (scene: Scene.Frame, fonts: Metrics.Fonts, sizes: Layout.S
     // What it shows is cut by its own clip and mask too.
     add({
       node: path,
-      kind: node._tag,
+      kind: source?._tag ?? node._tag,
       box: box === undefined || shownWithin === undefined ? box : meet(box, shownWithin),
     })
     node.children.forEach((child, index) =>

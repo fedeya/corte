@@ -1318,7 +1318,7 @@ export const Pixels: typeof PixelsSchema & ((fields: Omit<Pixels, "_tag">) => Pi
 
 const GroupSchema = Schema.TaggedStruct("Group", {
   ...NodeFields,
-  /** Resolves anchors in this tree independently, as for a separately drawn shot or nest. */
+  /** Resolves anchors among its contents independently, as for a separately drawn shot or nest. Its own box belongs to both scopes. */
   anchorScope: Schema.optional(Schema.Literal(true)),
   /** How it places its children: over each other when it has none. */
   layout: Schema.optional(Layout),

@@ -26,7 +26,7 @@ export {
 
 /**
  * A point on an identified node's laid-out box, in its own axes. It follows layout, movement and
- * rotation in every frame. Give the node its `id` with `.id()`, using `h.id()` to generate an
+ * rotation in every frame. Give the node a nonempty `.id()`, using `h.id()` to generate an
  * identifier for the view instance. A texture resolves its own anchors in its own pixels.
  *
  * Use the point as a `geometry({ at })` destination or as an end of `h.line.between`. A node

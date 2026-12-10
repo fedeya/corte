@@ -140,7 +140,7 @@ export const Floor = Video.view({
 
 ## Connect drawings by their anchors
 
-Give a drawing an `.id(h.id("name"))` and use `Video.anchor` to refer to a point on its box. `h.id` is scoped to the view instance. In a list drawn by one view, use `h.id("card", item.id)` to give each card its own ID.
+Give a drawing an `.id(h.id("name"))` and use `Video.anchor` to refer to a point on its box. `h.id` is scoped to the view instance. In a list drawn by one view, use `h.id("card", item.id)` with keys that stay distinct when converted to strings. IDs must be nonempty.
 
 ```ts
 import { Video } from "corte-video"
@@ -170,7 +170,7 @@ export const Diagram = Video.view({
 
 By axis, use `start`, `center`, `end` or a percentage of the target's box. Corte takes the point on that box before turning and scaling it with its node and groups, so an anchor on the right edge stays on that edge as it rotates. `geometry({ at, anchor })` puts the drawing's own anchor there before applying its own `translate` or `transform`. Lines and attached drawings take no space in a row, column, grid or overlap group.
 
-An anchor finds IDs in its own drawing. Separately drawn pictures such as shots in a transition and nests each have their own IDs. A texture resolves IDs in that texture's pixels. Draw a line or attachment while its targets exist. `corte inspect --json` shows IDs and resolved line endpoints. When a target is missing, ambiguous, or would require a drawing to position itself, `corte check` and render report the frame and the reference.
+An anchor finds IDs in its own drawing. Separately drawn pictures such as shots in a transition and nests resolve their contents' IDs independently. A texture resolves IDs in that texture's pixels. Draw a line or attachment while its targets exist. `corte inspect --json` shows IDs, resolved line endpoints and any layout errors. When a target is missing, ambiguous, or would require a drawing to position itself, `corte check` and render report the frame and the reference.
 
 ## Articulated parts
 

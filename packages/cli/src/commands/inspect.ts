@@ -35,6 +35,9 @@ export const inspect = Command.make(
         scene,
         layout,
         views: Focus.placed(layout),
+        ...(errors.length === 0
+          ? {}
+          : { errors: errors.map(({ node, at, problem, detail }) => ({ node, at, problem, detail, frame: index })) }),
         ...(selected === undefined ? {} : { segment: selected, localFrame }),
       }
       const unfit = [

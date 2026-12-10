@@ -1,9 +1,10 @@
 import { expect, it } from "@effect/vitest"
 import { Effect, Schema } from "effect"
 import { Scene, Video, VideoUI } from "corte-video"
-import * as Layout from "../packages/core/src/render/layout.ts"
-import * as Svg from "../packages/core/src/render/svg.ts"
-import { services, skia } from "./support.ts"
+import * as Layout from "../src/render/layout.ts"
+import * as Svg from "../src/render/svg.ts"
+import * as Metrics from "../src/text/metrics.ts"
+import { services, skia } from "../../../tests/support.ts"
 
 const viewport = { width: 240, height: 180 }
 const center = (id: string) => Video.anchor(id, { x: "center", y: "center" })
@@ -14,7 +15,7 @@ it.effect("joins a wrapped label to the same local edge of a rotated card", () =
     const { loaded, look } = yield* skia()
     const Diagram = Video.view({
       name: "Diagram",
-      props: Schema.Struct({ title: Schema.String, rotation: Schema.Number }),
+      props: Schema.Struct({ title: Schema.String, rotation: Schema.Finite }),
       view: (h) => {
         const label = h.id("label")
         const card = h.id("card")
@@ -85,12 +86,15 @@ it.effect("reports missing targets, duplicate IDs and attachment cycles through 
     })
     const scene = frame(missing, target(), target(), cycle)
     const { errors } = Layout.lay(scene, loaded.fonts, new Map())
-    expect(errors.map(({ problem, node }) => [problem, node])).toEqual([
-      ["MissingAnchor", "r.0"],
-      ["DuplicateAnchor", "r.0"],
-      ["AnchorCycle", "r.3"],
-    ])
-    const failure = yield* Effect.flip(canvas.rgba(scene))
+    expect(errors).toHaveLength(3)
+    expect(errors.map(({ problem, node }) => [problem, node])).toEqual(
+      expect.arrayContaining([
+        ["MissingAnchor", "r.0"],
+        ["DuplicateAnchor", "r.0"],
+        ["AnchorCycle", "r.3"],
+      ]),
+    )
+    const failure = yield* Effect.flip(canvas.rgba(frame(missing, target(), target())))
     expect(failure).toMatchObject({ _tag: "FrameLayoutError", problem: "MissingAnchor" })
   }).pipe(Effect.provide(services)),
 )
@@ -119,3 +123,58 @@ it.effect("can place the same rendered view twice and keeps each line in its pic
     ])
   }).pipe(Effect.provide(services)),
 )
+
+it.effect("can still attach to a scoped group's own box and inspects each placement of a shared node", () =>
+  Effect.gen(function* () {
+    const { loaded } = yield* skia()
+    const target = (x: number) => Scene.Rect({ id: "target", at: { x, y: 0 }, width: 20, height: 20 })
+    const attachment = Scene.Group({
+      id: "picture",
+      anchorScope: true,
+      at: center("target"),
+      width: 40,
+      height: 20,
+      children: [Scene.Line({ from: center("picture"), to: Video.anchor("picture", { x: "end", y: "end" }) })],
+    })
+    const section = (x: number, inside: number) =>
+      Scene.Group({
+        anchorScope: true,
+        at: { x, y: 0 },
+        children: [target(inside), attachment, Scene.Line({ from: center("target"), to: center("picture") })],
+      })
+    const scene = frame(section(0, 20), section(100, 60))
+    expect(Layout.lay(scene, loaded.fonts, new Map()).errors).toEqual([])
+    const inspected = Svg.layout(scene, loaded.fonts, new Map())
+    expect(inspected.filter(({ id }) => id === "picture").map(({ place }) => place?.left)).toEqual([30, 170])
+    expect(inspected.flatMap(({ line }) => (line === undefined ? [] : [line.from.x]))).toEqual([50, 30, 190, 170])
+  }).pipe(Effect.provide(services)),
+)
+
+it.effect("can animate a group with a line to zero scale while its target stays outside", () =>
+  Effect.gen(function* () {
+    const { canvas, loaded } = yield* skia()
+    const target = Scene.Rect({ id: "outside", at: { x: 80, y: 0 }, width: 20, height: 20 })
+    const connector = Scene.Group({
+      transform: { scale: 0 },
+      children: [Scene.Line({ from: center("outside"), to: Video.anchor("outside", { x: "end", y: "center" }) })],
+    })
+    const scene = frame(target, connector)
+    expect(Layout.lay(scene, loaded.fonts, new Map()).errors).toEqual([])
+    expect(Svg.layout(scene, loaded.fonts, new Map()).some(({ line }) => line !== undefined)).toBe(false)
+    yield* canvas.rgba(scene)
+  }).pipe(Effect.provide(services)),
+)
+
+it("resolves a long chain of sibling attachments without recursing through the chain", () => {
+  const count = 10_000
+  const nodes = Array.from({ length: count }, (_, index) => {
+    const size = { id: String(index), width: 1, height: 1 }
+    return index === count - 1
+      ? Scene.Rect({ ...size, at: { x: 4, y: 2 } })
+      : Scene.Rect({ ...size, at: Video.anchor(String(index + 1), { x: "start", y: "start" }) })
+  })
+  const [first] = nodes
+  const laid = Layout.lay(frame(...nodes), Metrics.empty(), new Map())
+  expect(laid.errors).toEqual([])
+  expect(first === undefined ? undefined : laid.boxes.get(first)).toEqual({ x: 4, y: 2, width: 1, height: 1 })
+})

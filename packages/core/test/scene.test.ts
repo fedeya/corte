@@ -102,7 +102,7 @@ it.effect("refuses a frame of another version, and names the tags a node could h
     const decode = (node: unknown) =>
       Effect.flip(Scene.decode({ version: 3, width: 8, height: 8, root: { _tag: "Group", children: [node] } }))
     expect((yield* decode({ kind: "rect", paint: { x: 0, y: 0, width: 8, height: 8 } })).message).toBe(
-      "Expected a node, whose _tag is Group, Rect, Ellipse, Path, Text, TextPath, Image, Video or Pixels\n" +
+      "Expected a node, whose _tag is Group, Rect, Ellipse, Path, Line, Text, TextPath, Image, Video or Pixels\n" +
         '  at ["root"]["children"][0]',
     )
     // A node with a tag it has says what's wrong in it.

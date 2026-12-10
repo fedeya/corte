@@ -122,8 +122,8 @@ export interface Laid {
   readonly findings: ReadonlyArray<Finding>
   /** Where layout put each node of the frame, in its group's coordinates. */
   readonly boxes: WeakMap<Scene.Node, Box>
-  /** The node of the frame each laid node was laid out from. */
-  readonly sources: WeakMap<Drawn.Node, Scene.Node>
+  /** The source and placed box of each occurrence in the drawn tree. */
+  readonly sources: WeakMap<Drawn.Node, Drawn.Source>
 }
 
 // --- Rooms ---------------------------------------------------------------------------------------
@@ -363,7 +363,7 @@ const layFrame = (frame: Scene.Frame, fonts: Metrics.Fonts, sizes: Sizes): Laid 
   const findings: Array<Finding> = []
   const reported = new Set<string>()
   const boxes = new WeakMap<Scene.Node, Box>()
-  const sources = new WeakMap<Drawn.Node, Scene.Node>()
+  const sources = new WeakMap<Drawn.Node, Drawn.Source>()
   const anchors = new WeakMap<Drawn.Node, Anchors.Placement>()
   let hasReferences = false
 
@@ -639,6 +639,7 @@ const layFrame = (frame: Scene.Frame, fonts: Metrics.Fonts, sizes: Sizes): Laid 
     emit: (x, y) => {
       const box = { x, y, width: sized.width, height: sized.height }
       const drawn = sized.emit(x, y)
+      const source: Drawn.Source = { node, box: measuring === 0 ? box : undefined }
       if (measuring === 0) {
         boxes.set(node, box)
         const at = anchorRef(node.at)
@@ -647,10 +648,10 @@ const layFrame = (frame: Scene.Frame, fonts: Metrics.Fonts, sizes: Sizes): Laid 
           if (at !== undefined) hasReferences = true
         }
       }
-      sources.set(drawn, node)
+      sources.set(drawn, source)
       if (drawn._tag === "Group" && drawn.same === true) {
         const [inner] = drawn.children
-        if (inner !== undefined) sources.set(inner, node)
+        if (inner !== undefined) sources.set(inner, source)
       }
       return drawn
     },
@@ -1831,7 +1832,7 @@ const layFrame = (frame: Scene.Frame, fonts: Metrics.Fonts, sizes: Sizes): Laid 
             const drawn = Drawn.Group({ children: [] })
             if (measuring === 0) {
               hasReferences = true
-              sources.set(drawn, child)
+              sources.set(drawn, { node: child })
               anchors.set(drawn, { _tag: "Line", line: child, where })
             }
             return drawn

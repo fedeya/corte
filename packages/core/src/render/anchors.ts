@@ -18,6 +18,10 @@ export type Placement =
     }
   | { readonly _tag: "Line"; readonly where: Where; readonly line: Scene.Line }
 
+type Attachment = Extract<Placement, { readonly _tag: "Box" }> & { readonly at: Scene.AnchorRef }
+const isAttachment = (placement: Placement | undefined): placement is Attachment =>
+  placement?._tag === "Box" && placement.at !== undefined
+
 type Problem = "MissingAnchor" | "DuplicateAnchor" | "AnchorCycle" | "AnchorTransform"
 
 interface Canvas {
@@ -32,6 +36,7 @@ interface Entry {
 }
 
 const zero: Drawn.Point = { x: 0, y: 0 }
+const collapsed = Symbol("collapsed group")
 const origin = (coordinate: Scene.AnchorRef["point"]["x"], size: number) => {
   switch (coordinate) {
     case "start":
@@ -50,25 +55,31 @@ export const resolve = (
   root: Drawn.Group,
   placements: WeakMap<Drawn.Node, Placement>,
   boxes: WeakMap<Scene.Node, Drawn.Box>,
-  sources: WeakMap<Drawn.Node, Scene.Node>,
+  sources: WeakMap<Drawn.Node, Drawn.Source>,
   fail: (where: Where, problem: Problem, detail: string) => void,
 ): Drawn.Group => {
   const entries = new WeakMap<Drawn.Node, Entry>()
+  const attachments: Array<Entry> = []
+  const register = (canvas: Canvas, id: string, entry: Entry) => {
+    const found = canvas.ids.get(id)
+    if (found === undefined) canvas.ids.set(id, [entry])
+    else found.push(entry)
+  }
   const index = (node: Drawn.Node, parent: Entry | undefined, outer: Canvas): void => {
-    const source = sources.get(node)
-    const canvas =
+    const source = sources.get(node)?.node
+    const inside =
       source?._tag === "Group" && source.anchorScope === true ? { ids: new Map<string, Array<Entry>>() } : outer
     const placement = placements.get(node)
-    const entry = { node, placement, parent, canvas }
+    const entry = { node, placement, parent, canvas: outer }
     entries.set(node, entry)
+    if (isAttachment(placement)) attachments.push(entry)
     if (placement?._tag === "Box" && placement.id !== undefined) {
-      const found = canvas.ids.get(placement.id)
-      if (found === undefined) canvas.ids.set(placement.id, [entry])
-      else found.push(entry)
+      register(outer, placement.id, entry)
+      if (inside !== outer) register(inside, placement.id, entry)
     }
     if (node._tag === "Group") {
-      for (const child of node.children) index(child, entry, canvas)
-      for (const child of node.mask ?? []) index(child, entry, canvas)
+      for (const child of node.children) index(child, entry, inside)
+      for (const child of node.mask ?? []) index(child, entry, inside)
     }
     if (node._tag === "Pixels") {
       for (const input of node.inputs ?? []) {
@@ -79,65 +90,33 @@ export const resolve = (
   }
   index(root, undefined, { ids: new Map() })
 
-  const shifting = new WeakSet<Entry>()
-  const shifted = new WeakMap<Entry, Drawn.Point | undefined>()
-  const shiftOf = (entry: Entry): Drawn.Point | undefined => {
-    const { placement } = entry
-    if (placement?._tag !== "Box" || placement.at === undefined) return zero
-    if (shifted.has(entry)) return shifted.get(entry)
-    if (shifting.has(entry)) {
-      fail(
-        placement.where,
-        "AnchorCycle",
-        `its placement depends on itself through ${JSON.stringify(placement.at.id)}: attach to a different node`,
-      )
-      return undefined
-    }
-    shifting.add(entry)
-    const point = pointOf(entry, placement.at, placement.where)
-    shifting.delete(entry)
-    const shift =
-      point === undefined
-        ? undefined
-        : { x: point.x - placement.box.x - placement.pin.x, y: point.y - placement.box.y - placement.pin.y }
-    shifted.set(entry, shift)
-    return shift
-  }
-
-  // Only go as far as the shared group. Its transform applies to both nodes, even when it scales
-  // them to zero, and never needs to be inverted. The target itself is included in its route.
+  // Stop at the shared group. Its transform applies to both drawings, even when it flattens
+  // them, and never needs to be inverted.
   const sharedParent = (parent: Entry | undefined, target: Entry): Entry | undefined => {
     const above = new Set<Entry>()
     for (let up = parent; up !== undefined; up = up.parent) above.add(up)
     for (let up: Entry | undefined = target; up !== undefined; up = up.parent) if (above.has(up)) return up
     return undefined
   }
-
-  const upTo = (entry: Entry | undefined, end: Entry | undefined): Affine | undefined => {
-    let map = identity
-    for (let up = entry; up !== undefined && up !== end; up = up.parent) {
-      const shift = shiftOf(up)
-      if (shift === undefined) return undefined
-      const { node, placement } = up
-      const local =
-        node._tag === "Group"
-          ? affineOf(node)
-          : placement?._tag === "Box"
-            ? moved(placement.box.x, placement.box.y)
-            : identity
-      map = compose(compose(moved(shift.x, shift.y), local), map)
-    }
-    return map
+  const route = (from: Entry | undefined, end: Entry | undefined): ReadonlyArray<Entry> => {
+    const path: Array<Entry> = []
+    for (let up = from; up !== undefined && up !== end; up = up.parent) path.push(up)
+    return path
   }
 
-  const pointOf = (entry: Entry, anchor: Scene.AnchorRef, where: Where): Drawn.Point | undefined => {
+  interface Destination {
+    readonly point: Drawn.Point
+    readonly from: ReadonlyArray<Entry>
+    readonly into: ReadonlyArray<Entry>
+  }
+  const destination = (entry: Entry, anchor: Scene.AnchorRef, where: Where): Destination | undefined => {
     const candidates = entry.canvas.ids.get(anchor.id) ?? []
     const [target] = candidates
     if (target === undefined || target.placement?._tag !== "Box") {
       fail(
         where,
         "MissingAnchor",
-        `there is no node with id ${JSON.stringify(anchor.id)} in this frame or texture: give the target that id, or draw the reference only while its target is present`,
+        `there is no node with id ${JSON.stringify(anchor.id)} here: give the target that id, or draw the reference only while its target is present`,
       )
       return undefined
     }
@@ -151,27 +130,126 @@ export const resolve = (
       return undefined
     }
     const shared = sharedParent(entry.parent, target)
-    const from = upTo(target, shared)
-    const into = upTo(entry.parent, shared)
-    if (from === undefined || into === undefined) return undefined
-    const back = invert(into)
     const { width, height } = target.placement.box
-    const point =
-      back === undefined
-        ? undefined
-        : pointThrough({ x: origin(anchor.point.x, width), y: origin(anchor.point.y, height) }, compose(back, from))
-    if (point !== undefined && Number.isFinite(point.x) && Number.isFinite(point.y)) return point
+    return {
+      point: { x: origin(anchor.point.x, width), y: origin(anchor.point.y, height) },
+      from: route(target, shared),
+      into: route(entry.parent, shared),
+    }
+  }
+  const shifts = new WeakMap<Entry, Drawn.Point | undefined>()
+  const shiftOf = (entry: Entry) => (isAttachment(entry.placement) ? shifts.get(entry) : zero)
+  const mapAlong = (path: ReadonlyArray<Entry>): Affine | undefined => {
+    let map = identity
+    for (const entry of path) {
+      const shift = shiftOf(entry)
+      if (shift === undefined) return undefined
+      const { node, placement } = entry
+      const local =
+        node._tag === "Group"
+          ? affineOf(node)
+          : placement?._tag === "Box"
+            ? moved(placement.box.x, placement.box.y)
+            : identity
+      map = compose(compose(moved(shift.x, shift.y), local), map)
+    }
+    return map
+  }
+  const cannotMap = (where: Where, id: string) =>
     fail(
       where,
       "AnchorTransform",
-      `the point on ${JSON.stringify(anchor.id)} can't be mapped into this group: move the reference out of the collapsed group or give the group a finite, nonzero scale`,
+      `the point on ${JSON.stringify(id)} can't be mapped into this group: check the scale and coordinates of both drawings`,
     )
+  const pointAt = (target: Destination, where: Where, id: string): Drawn.Point | typeof collapsed | undefined => {
+    const from = mapAlong(target.from)
+    const into = mapAlong(target.into)
+    if (from === undefined || into === undefined) return undefined
+    const back = invert(into)
+    // A group flattened by its transform has no drawable interior for this endpoint.
+    if (back === undefined && into.a * into.d === into.b * into.c) return collapsed
+    const point = back === undefined ? undefined : pointThrough(target.point, compose(back, from))
+    if (point !== undefined && Number.isFinite(point.x) && Number.isFinite(point.y)) return point
+    cannotMap(where, id)
     return undefined
   }
 
-  const keepSource = (from: Drawn.Node, to: Drawn.Node) => {
+  // An attachment reads the moves of the attached drawings on both routes. Resolve those first,
+  // keeping the active route so cycles get a layout error and long chains don't use the call stack.
+  interface Step {
+    readonly entry: Entry
+    readonly placement: Attachment
+    readonly target: Destination
+    readonly dependencies: Iterator<Entry>
+  }
+  const steps: Array<Step> = []
+  const active = new Set<Entry>()
+  const visit = (entry: Entry) => {
+    const { placement } = entry
+    if (!isAttachment(placement) || shifts.has(entry)) return
+    if (active.has(entry)) {
+      fail(
+        placement.where,
+        "AnchorCycle",
+        `its placement depends on itself through ${JSON.stringify(placement.at.id)}: attach to a different node`,
+      )
+      shifts.set(entry, undefined)
+      return
+    }
+    const target = destination(entry, placement.at, placement.where)
+    if (target === undefined) {
+      shifts.set(entry, undefined)
+      return
+    }
+    active.add(entry)
+    steps.push({ entry, placement, target, dependencies: [...target.from, ...target.into].values() })
+  }
+  for (const attachment of attachments) {
+    visit(attachment)
+    for (let step = steps.at(-1); step !== undefined; step = steps.at(-1)) {
+      const next = step.dependencies.next()
+      if (!next.done) {
+        visit(next.value)
+        continue
+      }
+      const {
+        entry,
+        placement: { at, where, box, pin },
+      } = step
+      if (!shifts.has(entry)) {
+        const point = pointAt(step.target, where, at.id)
+        const shift =
+          point === collapsed
+            ? zero
+            : point === undefined
+              ? undefined
+              : { x: point.x - box.x - pin.x, y: point.y - box.y - pin.y }
+        if (shift === undefined || (Number.isFinite(shift.x) && Number.isFinite(shift.y))) shifts.set(entry, shift)
+        else {
+          cannotMap(where, at.id)
+          shifts.set(entry, undefined)
+        }
+      }
+      active.delete(entry)
+      steps.pop()
+    }
+  }
+  const pointOf = (entry: Entry, anchor: Scene.AnchorRef, where: Where) => {
+    const target = destination(entry, anchor, where)
+    return target === undefined ? undefined : pointAt(target, where, anchor.id)
+  }
+
+  const keepSource = (from: Drawn.Node, to: Drawn.Node, box?: Drawn.Box) => {
     const source = sources.get(from)
-    if (source !== undefined) sources.set(to, source)
+    if (source !== undefined) {
+      const placed = box === undefined ? source : { node: source.node, box }
+      sources.set(to, placed)
+      if (box !== undefined) {
+        boxes.set(source.node, box)
+        const child = to._tag === "Group" && to.same === true ? to.children[0] : undefined
+        if (child !== undefined) sources.set(child, placed)
+      }
+    }
     return to
   }
   const rewriteGroup = (node: Drawn.Group): Drawn.Group => {
@@ -179,11 +257,7 @@ export const resolve = (
     const shift = entry === undefined ? zero : shiftOf(entry)
     if (shift === undefined) return Drawn.Group({ children: [] })
     const { placement } = entry ?? {}
-    if (placement?._tag === "Box" && placement.at !== undefined) {
-      const source = sources.get(node)
-      const { box } = placement
-      if (source !== undefined) boxes.set(source, { ...box, x: box.x + shift.x, y: box.y + shift.y })
-    }
+    const box = isAttachment(placement) ? placement.box : undefined
     const group = Drawn.Group({
       ...node,
       ...(shift === zero
@@ -192,7 +266,7 @@ export const resolve = (
       children: node.children.map(rewrite),
       ...(node.mask === undefined ? {} : { mask: node.mask.map(rewrite) }),
     })
-    keepSource(node, group)
+    keepSource(node, group, box === undefined ? undefined : { ...box, x: box.x + shift.x, y: box.y + shift.y })
     return group
   }
   const rewrite = (node: Drawn.Node): Drawn.Node => {
@@ -201,7 +275,7 @@ export const resolve = (
       const { line, where } = entry.placement
       const from = pointOf(entry, line.from, where)
       const to = pointOf(entry, line.to, where)
-      if (from === undefined || to === undefined) return node
+      if (from === undefined || to === undefined || from === collapsed || to === collapsed) return node
       return keepSource(node, {
         _tag: "Path",
         d: `M ${from.x} ${from.y} L ${to.x} ${to.y}`,
