@@ -106,7 +106,7 @@ const regionResult = (
   )
 
 const makeRegion = (svg: string, evenOdd: boolean) =>
-  regionResult("region", (binding) => binding.pathRegion(svg, evenOdd))
+  regionResult("region", (binding) => Regions.inLocalSpace(svg, (local) => binding.pathRegion(local(svg), evenOdd)))
 
 /**
  * A filled area in local coordinates, possibly empty. The codec reads and writes SVG path data
@@ -284,8 +284,15 @@ export const boundary = (area: Region): Option.Option<Path> => readBoundary(toSv
 
 const readBoundary = Schema.decodeOption(Path)
 
-const combine = (left: Region, right: Region, operation: Regions.Operation) =>
-  regionResult(operation, (binding) => binding.combinePathRegions(toSvg(left), toSvg(right), operation))
+const combine = (left: Region, right: Region, operation: Regions.Operation): Result.Result<Region, GeometryError> => {
+  const a = toSvg(left)
+  const b = toSvg(right)
+  if (a === Regions.empty) return Result.succeed(operation === "union" ? right : left)
+  if (b === Regions.empty) return Result.succeed(operation === "intersect" ? right : left)
+  return regionResult(operation, (binding) =>
+    Regions.inLocalSpace(a, (local) => binding.combinePathRegions(local(a), local(b), operation)),
+  )
+}
 
 /** Combine both filled areas. The regions share one local coordinate space. @category geometry */
 export const union = (left: Region, right: Region): Result.Result<Region, GeometryError> =>
@@ -306,8 +313,9 @@ export const intersect = (left: Region, right: Region): Result.Result<Region, Ge
 
 /**
  * Move the filled boundary by a signed distance in local units. Positive grows the area and
- * shrinks its holes, and can join islands. Negative shrinks the area and can split or erase it. Zero returns the same
- * region. Join defaults to `round`; `miter` bevels when its length exceeds the four-to-one limit.
+ * shrinks its holes, and can join islands. Negative shrinks the area and can split or erase it.
+ * Zero returns the same region. Join defaults to `round`. A `miter` join bevels when its length
+ * exceeds the four-to-one limit.
  * Animate from the original region on each frame to preserve details when the distance reverses.
  *
  * @category geometry
@@ -322,7 +330,11 @@ export const offset = (
   const svg = toSvg(area)
   return options.distance === 0 || svg === Regions.empty
     ? Result.succeed(area)
-    : regionResult("offset", (binding) => binding.offsetPathRegion(svg, options.distance, options.join ?? "round"))
+    : regionResult("offset", (binding) =>
+        Regions.inLocalSpace(svg, (local) =>
+          binding.offsetPathRegion(local(svg), options.distance, options.join ?? "round"),
+        ),
+      )
 }
 
 /**

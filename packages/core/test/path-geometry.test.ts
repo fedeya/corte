@@ -57,6 +57,10 @@ it("subdivides the distance on each contour separately and omits the duplicate c
   ])
   expect(() => Path.resample(input, { maxSpacing: 0 })).toThrow("maxSpacing")
   expect(() => Path.resample(input, { maxSpacing: 1e-10 })).toThrow("increase maxSpacing")
+  expect(Path.resample(path("M0 0 H1e-100"), { maxSpacing: 1e308 })[0]?.points).toEqual([
+    { x: 0, y: 0 },
+    { x: 1e-100, y: 0 },
+  ])
 })
 
 it("warps subdivided curves, keeping corners, closed seams and distinct contours", () => {
@@ -103,6 +107,19 @@ it("offsets both edges of a ring, grows away holes, and can erase an area", () =
     y: -3,
     width: 26,
     height: 26,
+  })
+})
+
+it("preserves thin shapes authored far from the origin", () => {
+  const strip = region("M100000000 0 H100000001 V10 H100000000 Z")
+  const moving = region("M100000000 5 H100000002 V15 H100000000 Z")
+  expect(Path.bounds(edge(strip))).toEqual({ x: 100000000, y: 0, width: 1, height: 10 })
+  expect(Path.bounds(edge(value(Path.intersect(strip, moving))))).toEqual({ x: 100000000, y: 5, width: 1, height: 5 })
+  expect(Path.bounds(edge(value(Path.offset(strip, { distance: 1, join: "miter" }))))).toEqual({
+    x: 99999999,
+    y: -1,
+    width: 3,
+    height: 12,
   })
 })
 

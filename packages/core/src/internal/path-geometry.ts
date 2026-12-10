@@ -170,7 +170,7 @@ const subdivisions = (operation: string, parameter: string, spacing: number) => 
   }
   let remaining = 1_000_000
   return (distance: number, extraPoints = 0): number => {
-    const count = Math.ceil(distance / spacing)
+    const count = distance === 0 ? 0 : Math.max(1, Math.ceil(distance / spacing))
     remaining -= count + extraPoints
     if (remaining < 0) {
       throw new Cause.IllegalArgumentError(`${operation} needs more than 1,000,000 points; increase ${parameter}`)

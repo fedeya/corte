@@ -2,6 +2,7 @@ import * as Effect from "effect/Effect"
 import * as Predicate from "effect/Predicate"
 import * as Schema from "effect/Schema"
 import * as Native from "./native.ts"
+import * as SvgPath from "./path-data.ts"
 
 export type Operation = "union" | "subtract" | "intersect"
 export type Join = "round" | "bevel" | "miter"
@@ -23,3 +24,14 @@ export const binding = Effect.runSync(Effect.cached(Native.open.pipe(Effect.flat
 // This makes a drawable path node that paints no pixels, including strokes with round caps.
 // Its presence inside a mask tells the compositor to apply the mask even when it has zero alpha.
 export const empty = "M0 0"
+
+/** Work near the artwork's origin before Skia narrows coordinates to floats. */
+export const inLocalSpace = (d: string, compute: (local: (d: string) => string) => string): string => {
+  const move = SvgPath.read(d)?.segments[0]
+  const x = move?.[0] === "M" || move?.[0] === "m" ? move[1] : 0
+  const y = move?.[0] === "M" || move?.[0] === "m" ? move[2] : 0
+  const translate = (data: string, moveX: number, moveY: number) =>
+    SvgPath.mapped(data, { scaleX: 1, scaleY: 1, moveX, moveY })
+  const result = compute((data) => translate(data, -x, -y))
+  return result === empty ? result : translate(result, x, y)
+}
