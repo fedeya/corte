@@ -8,9 +8,9 @@ import * as Scene from "../scene.ts"
 import * as Native from "./native.ts"
 
 // corte's six built-in layer filters (`Dither`, `Grain`, `Posterize`, `GradientMap`, `Displace`,
-// `Holes`). Their pixel math lives in one place — `corte-skia`'s native Rust module
+// `Holes`). Their pixel math lives in one place — Skia's native Rust module
 // (`layer_filters.rs`) — so there is no duplicated TypeScript implementation. Layers whose filters
-// are all built-in run directly on `corte-skia`'s worker threads without round-tripping pixels
+// are all built-in run directly on the addon's worker threads without round-tripping pixels
 // through JS; layers that mix a built-in filter with a custom `Pixels.filter` call the same Rust
 // function via `applyLayerFilters`.
 
@@ -128,10 +128,10 @@ export const HolesParams = Schema.Struct({
 
 const builtInNames: ReadonlySet<string> = new Set(Object.values(names))
 
-/** Whether `name` is one of corte's six built-in layer filters that `corte-skia` runs natively. */
+/** Whether `name` is one of corte's built-in filters that Skia runs natively. */
 export const isBuiltIn = (name: string): boolean => builtInNames.has(name)
 
-/** A decoded built-in filter in the flat shape `corte-skia`'s native addon takes. */
+/** A decoded built-in filter in the flat shape the native addon takes. */
 export interface NativeFilter {
   readonly kind: "Dither" | "Grain" | "Posterize" | "GradientMap" | "Displace" | "Holes"
   readonly amount?: number | undefined
@@ -239,10 +239,10 @@ const decodeApply = Schema.decodeUnknownEffect(
 
 // Opened once a process so built-in filters mixed with a custom `Pixels.filter` call the same
 // native Rust implementation as the Skia worker path. Missing addon stays `None` during prepare
-// and only fails if a filter actually draws without `corte-skia`.
+// and only fails if a filter draws without the native addon.
 const nativeApply = Effect.runSync(
   Effect.cached(
-    Native.open("corte-skia").pipe(
+    Native.open.pipe(
       Effect.flatMap(({ exports }) => decodeApply(exports)),
       Effect.map(({ applyLayerFilters }) => applyLayerFilters),
       Effect.option,
@@ -262,7 +262,7 @@ const nativeFilter = <S extends Schema.Codec<unknown, unknown>>(
     prepare: Effect.map(nativeApply, (apply): Pixels.FilterDraw<S["Type"]> => (canvas, value) => {
       if (canvas.width <= 0 || canvas.height <= 0) return
       if (Option.isNone(apply)) {
-        throw new Error(`The filter "${name}" needs the native corte-skia addon installed`)
+        throw new Error(`The filter "${name}" needs corte's native addon installed`)
       }
       apply.value(canvas.rgba, canvas.width, canvas.height, canvas.box.left, canvas.box.top, canvas.scale, [
         convert(value),

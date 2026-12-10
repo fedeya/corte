@@ -38,6 +38,8 @@ mod world;
 
 pub(crate) use frame::pass;
 pub(crate) use gpu::{OUT, gpu};
+#[cfg(target_os = "macos")]
+pub use frame::metal::MetalImage;
 
 pub(crate) fn failure(message: impl std::fmt::Display) -> Error {
     Error::from_reason(message.to_string())

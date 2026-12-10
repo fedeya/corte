@@ -5,7 +5,7 @@ import * as Predicate from "effect/Predicate"
 import * as Schema from "effect/Schema"
 import * as Native from "./native.ts"
 
-// Frames of straight RGBA as planar YUV 4:2:0, the way an MP4 stores them, converted by corte-skia's
+// Frames of straight RGBA as planar YUV 4:2:0, the way an MP4 stores them, converted by corte's
 // native module on the libuv pool, several at once, so the encoder only encodes. BT.709's matrix in
 // the limited range, each chroma sample the mean of its 2×2 block, alpha ignored. Where the module
 // isn't installed, FFmpeg converts instead: the same colours within a code value, but chroma at a
@@ -31,7 +31,7 @@ const decodeExports = Schema.decodeUnknownEffect(Schema.Struct({ rgbaToYuv420: N
 const decodeBytes = Schema.decodeUnknownEffect(Schema.Uint8Array)
 
 /**
- * corte-skia failed to convert a frame it was given whole: corte's fault, not the film's.
+ * The native addon failed to convert a frame it was given whole.
  *
  * @category errors
  */
@@ -41,12 +41,12 @@ export class YuvConversionError extends Schema.TaggedError<YuvConversionError>()
   cause: Schema.Defect(),
 }) {
   override get message(): string {
-    return `corte-skia couldn't convert a ${this.width}×${this.height} frame to YUV: ${String(this.cause)}`
+    return `The native addon couldn't convert a ${this.width}×${this.height} frame to YUV: ${String(this.cause)}`
   }
 }
 
 /**
- * The corte-skia installed predates converting frames for the encoder.
+ * The installed addon predates converting frames for the encoder.
  *
  * @category errors
  */
@@ -55,7 +55,7 @@ export class YuvOutdatedError extends Schema.TaggedError<YuvOutdatedError>()("Yu
   cause: Schema.Defect(),
 }) {
   override get message(): string {
-    return `corte-skia at ${this.path} predates converting frames for the encoder`
+    return `The addon at ${this.path} predates converting frames for the encoder`
   }
 }
 
@@ -77,7 +77,7 @@ const converter =
     )
   }
 
-const find = Native.open("corte-skia").pipe(
+const find = Native.open.pipe(
   Effect.flatMap(({ exports, path }) =>
     decodeExports(exports).pipe(Effect.mapError((cause) => new YuvOutdatedError({ path, cause }))),
   ),
@@ -85,7 +85,7 @@ const find = Native.open("corte-skia").pipe(
   Effect.catchTag("NativeNotInstalledError", () => Effect.succeedNone),
   Effect.catchTag(["NativeLoadError", "YuvOutdatedError"], (error) =>
     Effect.logWarning(
-      `${error._tag === "NativeLoadError" ? `Could not load corte-skia from ${error.path}` : error.message}: FFmpeg converts frames instead, slower. Reinstall corte.`,
+      `${error._tag === "NativeLoadError" ? `Could not load the native addon from ${error.path}` : error.message}: FFmpeg converts frames instead, slower. Reinstall corte.`,
     ).pipe(Effect.as(Option.none<ToYuv420>())),
   ),
 )
@@ -94,7 +94,7 @@ const find = Native.open("corte-skia").pipe(
 const found = Effect.runSync(Effect.cached(find))
 
 /**
- * corte's converter, when corte-skia is installed for this machine; none when it isn't, or when the
+ * corte's converter, when the native addon is installed for this machine; none when it isn't, or when the
  * build installed lacks it, which also logs a warning.
  *
  * @category constructors

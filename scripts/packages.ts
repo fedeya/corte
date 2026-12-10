@@ -1,30 +1,26 @@
 // The packages npm has of corte: what the build, the publish and the release workflow agree on.
 
-import { nativePackageName } from "../packages/core/src/internal/native.ts"
+import { nativeFilename, nativePackageName } from "../packages/core/src/internal/native.ts"
 
 /** corte itself, published from dist/, where `bun run build` writes the manifest npm sees. */
 export const corte = "packages/corte"
 
-/** A native addon of corte's, built as a Rust library and shipped with the other addons. */
-export interface Addon {
-  /** The name `natives build` and `natives smoke` use to select it. */
-  readonly name: "skia" | "space"
-  /** The file its package ships, which corte opens. */
-  readonly file: string
-  /** The crate: its manifest, the workspace member to build if not the root, and its library. */
-  readonly manifest: string
-  readonly member?: string
-  readonly library: string
-  /** What the addon does, for the package README. */
+/** A renderer in the native addon, as the platform package describes it. */
+interface Renderer {
   readonly description: string
   /** How it draws, on each operating system: "it draws …". */
   readonly draws: Readonly<Record<Platform["os"], string>>
   /** What the machine needs for it to load or draw, where it needs something, for the README. */
   readonly needs: Readonly<Partial<Record<Platform["os"], string>>>
-  /** The names its library exports, which the smoke test checks. */
-  readonly exports: ReadonlyArray<string>
   /** The README's notice of the third-party code the library links. */
   readonly notice: string
+}
+
+export const addon = {
+  file: nativeFilename,
+  crate: "corte-native",
+  library: "corte_native",
+  exports: ["SkiaRasterizer", "SkiaText", "openGpu", "rgbaToYuv420", "Renderer", "Shader", "textMesh"],
 }
 
 /** A platform corte's addons are built for: npm's names for it, Rust's, and the runner that builds it. */
@@ -43,21 +39,15 @@ export interface Platform {
   readonly label: string
 }
 
-export const addons: ReadonlyArray<Addon> = [
+export const renderers: ReadonlyArray<Renderer> = [
   {
-    name: "skia",
-    file: "corte_skia.node",
-    manifest: "packages/skia/native/Cargo.toml",
-    member: "video-skia-addon",
-    library: "video_skia_addon",
-    description: "the Skia rasterizer and frame converter for the encoder",
+    description: "The Skia rasterizer and frame converter for the encoder",
     draws: {
       darwin: "on the CPU or on the GPU with Metal",
       linux: "on the CPU or on the GPU with Vulkan",
       win32: "on the CPU or on the GPU with Vulkan",
     },
     needs: { linux: "fontconfig and FreeType, which most systems have (`apt install libfontconfig1`)" },
-    exports: ["SkiaRasterizer", "openGpu", "rgbaToYuv420"],
     notice: `- [Skia](https://skia.org) and [skia-safe](https://github.com/rust-skia/rust-skia): BSD-3-Clause and MIT.
 - [ash](https://github.com/ash-rs/ash) for Vulkan: MIT or Apache-2.0. [objc2](https://github.com/madsmtm/objc2)
   for Metal: MIT, with the framework bindings also available under Zlib or Apache-2.0.
@@ -68,18 +58,13 @@ export const addons: ReadonlyArray<Addon> = [
 - [image](https://github.com/image-rs/image): MIT or Apache-2.0.`,
   },
   {
-    name: "space",
-    file: "corte_space.node",
-    manifest: "packages/space-native/Cargo.toml",
-    library: "corte_space",
-    description: "the renderer for 3D (`Space`) and shaders (`Pixels.shader`)",
+    description: "The renderer for 3D (`Space`) and shaders (`Pixels.shader`)",
     draws: {
       darwin: "on the GPU with Metal",
       linux: "on the GPU with Vulkan",
       win32: "on the GPU with Direct3D 12 or Vulkan",
     },
     needs: { linux: "a Vulkan driver; without a GPU, Mesa's software one draws (`apt install mesa-vulkan-drivers`)" },
-    exports: ["Renderer", "Shader", "textMesh"],
     notice: `- [wgpu](https://wgpu.rs) and [naga](https://github.com/gfx-rs/wgpu): MIT or Apache-2.0.
 - [ttf-parser](https://github.com/harfbuzz/ttf-parser) and [lyon](https://github.com/nical/lyon), for 3D text: MIT or Apache-2.0.
 - [serde](https://serde.rs), [bytemuck](https://github.com/Lokathor/bytemuck)

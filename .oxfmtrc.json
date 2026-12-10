@@ -14,7 +14,7 @@
     "**/dist/**",
     "out/**",
     "apps/docs/src/generated/**",
-    "packages/space-native/target/**",
+    "target/**",
     "**/*.md",
     ".agents/**",
     ".claude/**",

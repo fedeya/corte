@@ -33,7 +33,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
       # Also checks that the generated TypeScript matches the Rust types.
-      - run: cargo test --locked --lib --manifest-path packages/space-native/Cargo.toml
+      - run: cargo test --locked --lib -p corte-space
 
   test-skia-native:
     name: unit test (skia-native)
@@ -42,10 +42,10 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
       - run: sudo apt-get update && sudo apt-get install -y --no-install-recommends libfontconfig1-dev
-      - run: cargo test --locked --lib --manifest-path packages/skia/native/Cargo.toml
+      - run: cargo test --locked --lib -p video-skia
 
   # Tests and the package check share the Linux addon. Rebuild it when its inputs change.
-  skia:
+  native:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -56,10 +56,12 @@ jobs:
       - id: addon
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
-          path: packages/natives/native-linux-x64-gnu/corte_skia.node
+          path: packages/natives/native-linux-x64-gnu/corte_native.node
           key: >-
-            skia-ci-${{ runner.arch }}-${{ steps.image.outputs.version }}-${{ steps.rust.outputs.cachekey }}-${{
-            hashFiles('packages/skia/native/**', '!packages/skia/native/target/**',
+            native-ci-${{ runner.arch }}-${{ steps.image.outputs.version }}-${{ steps.rust.outputs.cachekey }}-${{
+            hashFiles('Cargo.toml', 'Cargo.lock', 'packages/native/**',
+            'packages/skia/native/src/**', 'packages/skia/native/Cargo.toml',
+            'packages/space-native/src/**', 'packages/space-native/Cargo.toml',
             'packages/core/src/internal/native.ts', 'scripts/natives.ts', 'scripts/packages.ts',
             '.github/workflows/ci.yml', '.github/actions/setup/action.yml') }}
       # Skia's text needs fontconfig.
@@ -68,17 +70,17 @@ jobs:
       - if: steps.addon.outputs.cache-hit != 'true'
         uses: ./.github/actions/setup
       - if: steps.addon.outputs.cache-hit != 'true'
-        run: bun run build:skia
+        run: bun run build:native
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: skia-linux
-          path: packages/natives/native-linux-x64-gnu/corte_skia.node
+          name: native-linux
+          path: packages/natives/native-linux-x64-gnu/corte_native.node
           if-no-files-found: error
 
   # Split the test files across three runners.
   test:
     name: test (${{ matrix.shard }}/3)
-    needs: skia
+    needs: native
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
@@ -95,20 +97,20 @@ jobs:
       - uses: ./.github/actions/setup
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          name: skia-linux
+          name: native-linux
           path: packages/natives/native-linux-x64-gnu
       - run: bun run test --shard=${{ matrix.shard }}/3
 
   build:
-    # Verify packaging with the Linux Skia addon from the test build.
-    needs: skia
+    # Verify packaging with the Linux addon from the test build.
+    needs: native
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
       - uses: ./.github/actions/setup
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          name: skia-linux
+          name: native-linux
           path: packages/natives/native-linux-x64-gnu
       - run: bun run build
       - run: bun run pack:check

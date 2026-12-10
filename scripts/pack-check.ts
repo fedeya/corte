@@ -1,7 +1,7 @@
 import { BunRuntime, BunServices } from "@effect/platform-bun"
 import { Console, Effect, FileSystem, Path, Schema, Stdio } from "effect"
 import { ChildProcess, ChildProcessSpawner } from "effect/process"
-import { addons, corte, natives } from "./packages.ts"
+import { addon, corte, natives } from "./packages.ts"
 import * as Readme from "./readme.ts"
 
 // After `bun run build`: every published entry point exists, `bun pm pack` ships it, the bundle
@@ -9,7 +9,7 @@ import * as Readme from "./readme.ts"
 // corte's repository, which npm's trusted publishing requires of a package the workflow publishes,
 // and its site and issues, which npm's page links.
 //   bun scripts/pack-check.ts             checks the addons built on this machine
-//   bun scripts/pack-check.ts --natives   requires both addons for every platform, as a release does
+//   bun scripts/pack-check.ts --natives   requires the addon for every platform, as a release does
 const publishable = [`${corte}/dist`, ...natives.map(({ directory }) => directory)]
 
 const Target = Schema.Union([Schema.String, Schema.Record(Schema.String, Schema.String)])
@@ -85,21 +85,13 @@ const check = Effect.fn("PackCheck.package")(function* (
     })
   }
   const platform = nativePlatforms.get(directory)
-  const unbuilt =
-    platform === undefined
-      ? []
-      : yield* Effect.filter(addons, ({ file }) =>
-          Effect.map(fs.exists(path.join(directory, file)), (exists) => !exists),
-        )
-  if (platform !== undefined && unbuilt.length > 0) {
-    const files = unbuilt.map(({ file }) => file).join(", ")
+  if (platform !== undefined && !(yield* fs.exists(path.join(directory, addon.file)))) {
     if (allNatives) {
       return yield* new PackError({
-        message: `${manifest.name}: missing ${files} (bun scripts/natives.ts build --platform ${platform.key})`,
+        message: `${manifest.name}: missing ${addon.file} (bun scripts/natives.ts build --platform ${platform.key})`,
       })
     }
-    yield* Console.log(`${manifest.name}: skipping unbuilt ${files}`)
-    if (unbuilt.length === addons.length) return
+    return yield* Console.log(`${manifest.name}: skipping unbuilt ${addon.file}`)
   }
   const targets = [
     ...Object.values(manifest.exports ?? {}).flatMap((target) =>
@@ -107,10 +99,7 @@ const check = Effect.fn("PackCheck.package")(function* (
     ),
     ...Object.values(manifest.bin ?? {}),
     ...(assets.get(directory) ?? []),
-  ].flatMap((entry) => {
-    const target = path.normalize(entry)
-    return unbuilt.some(({ file }) => file === target) ? [] : [target]
-  })
+  ].map((entry) => path.normalize(entry))
   const missing = yield* Effect.filter(targets, (target) =>
     Effect.map(fs.exists(path.join(directory, target)), (exists) => !exists),
   )

@@ -2,7 +2,8 @@ import { expect, it } from "@effect/vitest"
 import { Effect, FileSystem, Path } from "effect"
 import { ChildProcess, ChildProcessSpawner } from "effect/process"
 import { Space } from "corte-video"
-import { spaceBuild, withGpu } from "../../../tests/support.ts"
+import { withGpu } from "../../../tests/support.ts"
+import { spaceReady } from "../../../tests/space-support.ts"
 import * as MeshFiles from "../src/internal/mesh-files.ts"
 
 // Shadows, sky light, occlusion, fog, focus, textures, groups and exposures: each against a
@@ -77,7 +78,7 @@ it("combines parts into one mesh, placed and colored", () => {
   expect([Math.min(...second), Math.max(...second)]).toEqual([-1, 1])
 })
 
-it.effect.skipIf(!spaceBuild)("casts shadows where things block the light, softer with softness", () =>
+it.effect.skipIf(!spaceReady)("casts shadows where things block the light, softer with softness", () =>
   Effect.gen(function* () {
     const world = (shadow: Space.Light["shadow"]): Space.World => ({
       camera: above,
@@ -112,7 +113,7 @@ it.effect.skipIf(!spaceBuild)("casts shadows where things block the light, softe
   }).pipe(Effect.provide(withGpu)),
 )
 
-it.effect.skipIf(!spaceBuild)("colors ambient light by the sky above and the ground below", () =>
+it.effect.skipIf(!spaceReady)("colors ambient light by the sky above and the ground below", () =>
   Effect.gen(function* () {
     const side: Space.Camera = { position: [0, 0, 5], projection: { kind: "orthographic", height: 3 } }
     const { at } = yield* drawn({
@@ -128,7 +129,7 @@ it.effect.skipIf(!spaceBuild)("colors ambient light by the sky above and the gro
   }).pipe(Effect.provide(withGpu)),
 )
 
-it.effect.skipIf(!spaceBuild)("darkens where things crowd each other, and fogs what's far", () =>
+it.effect.skipIf(!spaceReady)("darkens where things crowd each other, and fogs what's far", () =>
   Effect.gen(function* () {
     const camera: Space.Camera = {
       position: [3, 3, 3],
@@ -158,7 +159,7 @@ it.effect.skipIf(!spaceBuild)("darkens where things crowd each other, and fogs w
   }).pipe(Effect.provide(withGpu)),
 )
 
-it.effect.skipIf(!spaceBuild)("keeps what's in focus sharp and blurs what isn't", () =>
+it.effect.skipIf(!spaceReady)("keeps what's in focus sharp and blurs what isn't", () =>
   Effect.gen(function* () {
     const camera: Space.Camera = {
       position: [0, 0, 5],
@@ -185,7 +186,7 @@ it.effect.skipIf(!spaceBuild)("keeps what's in focus sharp and blurs what isn't"
   }).pipe(Effect.provide(withGpu)),
 )
 
-it.effect.skipIf(!spaceBuild)(
+it.effect.skipIf(!spaceReady)(
   "tells a world that doesn't decode what's wrong with it as a world, not that it lacks exposures",
   () =>
     Effect.gen(function* () {
@@ -202,7 +203,7 @@ it.effect.skipIf(!spaceBuild)(
     }).pipe(Effect.provide(withGpu)),
 )
 
-it.effect.skipIf(!spaceBuild)("paints textures by texture coordinates, with holes where they're clear", () =>
+it.effect.skipIf(!spaceReady)("paints textures by texture coordinates, with holes where they're clear", () =>
   Effect.gen(function* () {
     const front: Space.Camera = { position: [0, 0, 5], projection: { kind: "orthographic", height: 2 } }
     const { at } = yield* drawn({
@@ -221,7 +222,7 @@ it.effect.skipIf(!spaceBuild)("paints textures by texture coordinates, with hole
   }).pipe(Effect.provide(withGpu)),
 )
 
-it.effect.skipIf(!spaceBuild)("reads image files into textures with FFmpeg", () =>
+it.effect.skipIf(!spaceReady)("reads image files into textures with FFmpeg", () =>
   Effect.gen(function* () {
     const fs = yield* FileSystem.FileSystem
     const path = yield* Path.Path
@@ -266,7 +267,7 @@ it.effect.skipIf(!spaceBuild)("reads image files into textures with FFmpeg", () 
   }).pipe(Effect.scoped, Effect.provide(withGpu)),
 )
 
-it.effect.skipIf(!spaceBuild)(
+it.effect.skipIf(!spaceReady)(
   "places a group's things relative to it, and draws a floor that runs behind the camera",
   () =>
     Effect.gen(function* () {
@@ -301,7 +302,7 @@ it.effect.skipIf(!spaceBuild)(
     }).pipe(Effect.provide(withGpu)),
 )
 
-it.effect.skipIf(!spaceBuild)("averages exposures, so what moves blurs along its path", () =>
+it.effect.skipIf(!spaceReady)("averages exposures, so what moves blurs along its path", () =>
   Effect.gen(function* () {
     const front: Space.Camera = { position: [0, 0, 5], projection: { kind: "orthographic", height: 4 } }
     const at = (offset: number): Space.World => ({

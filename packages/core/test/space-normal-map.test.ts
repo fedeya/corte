@@ -2,7 +2,8 @@ import { expect, it } from "@effect/vitest"
 import { Effect } from "effect"
 import { Space } from "corte-video"
 import type { Pixels } from "corte-video"
-import { spaceBuild, withGpu } from "../../../tests/support.ts"
+import { withGpu } from "../../../tests/support.ts"
+import { spaceReady } from "../../../tests/space-support.ts"
 import * as MeshFiles from "../src/internal/mesh-files.ts"
 
 /** A GLB: its header, its JSON chunk padded with spaces, its binary chunk padded with zeros. */
@@ -169,7 +170,7 @@ const flat = (red: number, green: number, blue: number): Space.Texture => ({
   rgba: new Uint8Array([red, green, blue, 255, red, green, blue, 255, red, green, blue, 255, red, green, blue, 255]),
 })
 
-it.effect.skipIf(!spaceBuild)(
+it.effect.skipIf(!spaceReady)(
   "tilts a surface's light as its normal map says: across the picture, up it, mirrored, and by its scale",
   () =>
     Effect.gen(function* () {
@@ -340,7 +341,7 @@ it.effect.skipIf(!spaceBuild)(
     }).pipe(Effect.provide(withGpu)),
 )
 
-it.effect.skipIf(!spaceBuild)("refuses tangents that aren't four numbers a vertex, a direction and a side", () =>
+it.effect.skipIf(!spaceReady)("refuses tangents that aren't four numbers a vertex, a direction and a side", () =>
   Effect.gen(function* () {
     const card = Space.plane()
     const wrong = (tangents: Float32Array) =>
