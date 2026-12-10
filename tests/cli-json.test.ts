@@ -1,16 +1,18 @@
 import { fileURLToPath } from "node:url"
 import { describe, expect, it } from "@effect/vitest"
-import { Cause, Effect, Exit, FileSystem, Path, Schema, Stream, Terminal } from "effect"
+import { Cause, Effect, Exit, FileSystem, Option, Path, Schema, Stream, Terminal } from "effect"
 import { CliError } from "effect/cli"
 import { Assets, Pixels } from "corte-video"
 import { ChildProcess, ChildProcessSpawner } from "effect/process"
 import * as Generate from "../packages/cli/src/generate/pictures.ts"
+import * as Doctor from "../packages/cli/src/commands/doctor.ts"
 import * as Make from "../packages/cli/src/commands/generate.ts"
+import { RasterDevice } from "../packages/cli/src/flags.ts"
 import * as Motion from "../packages/cli/src/reading/motion.ts"
 import { answering, Json, problemOf } from "../packages/cli/src/terminal/report.ts"
 import * as Sheet from "../packages/cli/src/generate/sheet.ts"
 import { nativePlatform } from "../packages/core/src/internal/native.ts"
-import { services } from "./support.ts"
+import { services, withGpu } from "./support.ts"
 
 const cli = fileURLToPath(new URL("../packages/cli/src/cli.ts", import.meta.url))
 const png = fileURLToPath(new URL("../packages/core/src/internal/png.ts", import.meta.url))
@@ -1400,7 +1402,7 @@ describe.concurrent("the CLI answers in JSON", { timeout: 60_000 }, () => {
         expect(answer).toMatchObject({
           ok: true,
           platform: yield* nativePlatform,
-          can: { render: true },
+          can: { render: true, mp4Encoders: expect.arrayContaining(["libx264"]) },
           drawsOn: { kind: expect.stringMatching(/^(cpu|gpu)$/) },
         })
         for (const selected of [cpu, cpuFromEnv]) {
@@ -1433,6 +1435,65 @@ describe.concurrent("the CLI answers in JSON", { timeout: 60_000 }, () => {
         })
       }).pipe(Effect.scoped, Effect.provide(services)),
     120_000,
+  )
+
+  it.effect("rejects --encoder before loading a composition for a non-MP4 output", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem
+      const folder = yield* fs.makeTempDirectoryScoped()
+      yield* fs.writeFileString(`${folder}/Film.ts`, 'throw new Error("unexpected composition load")')
+      for (const extension of ["MOV", "webm", "gif", "wav"]) {
+        const { code, answer } = yield* corte(folder, [
+          "render",
+          "Film.ts",
+          "--encoder",
+          "h264_nvenc",
+          "--output",
+          `preview.${extension}`,
+          "--json",
+        ])
+        expect(code).toBe(1)
+        expect(answer).toMatchObject({
+          ok: false,
+          code: "encoder_error",
+          reason: "encoder_requires_mp4_error",
+          message: expect.stringContaining(`preview.${extension}`),
+        })
+      }
+    }).pipe(Effect.scoped, Effect.provide(services)),
+  )
+
+  it.live("doctor accepts a working hardware encoder and rules out one that cannot write", () =>
+    Effect.gen(function* () {
+      const actual = yield* ChildProcessSpawner.ChildProcessSpawner
+      // Simulate an FFmpeg build with two hardware encoder names. Use the real software encoder
+      // for the functioning one so the probe can run on hosts without either device.
+      const spawner: ChildProcessSpawner.ChildProcessSpawner["Service"] = {
+        ...actual,
+        string: (command, options) =>
+          command._tag === "StandardCommand" && command.command === "ffmpeg" && command.args.includes("-encoders")
+            ? Effect.succeed(" V....D h264_videotoolbox    Apple VideoToolbox\n V....D h264_nvenc    NVIDIA NVENC\n")
+            : actual.string(command, options),
+        spawn: (command) =>
+          command._tag === "StandardCommand" && command.command === "ffmpeg"
+            ? actual.spawn(
+                ChildProcess.make(
+                  command.command,
+                  command.args.map((arg) =>
+                    arg === "h264_videotoolbox" ? "libx264" : arg === "h264_nvenc" ? "unsupported_encoder" : arg,
+                  ),
+                  command.options,
+                ),
+              )
+            : actual.spawn(command),
+      }
+      const found = yield* Doctor.checks.pipe(Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner))
+      expect(found.mp4Encoders).toEqual(["h264_videotoolbox"])
+      expect(found.checks.find((check) => check.id === "ffmpeg")).toMatchObject({
+        ok: true,
+        detail: expect.stringContaining("use --encoder h264_videotoolbox"),
+      })
+    }).pipe(Effect.provideService(RasterDevice, Option.some("cpu")), Effect.provide(withGpu)),
   )
 
   it.effect(
