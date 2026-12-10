@@ -252,7 +252,7 @@ const chrome: Scene.Fill = Scene.Gradient.Linear({
 
 export const Demo: Part = (h, { frame }, ctx) => {
   const tunnel = frame >= 90
-  const logo = Animation.graphemes("CUADRO")
+  const logo = Array.from(new Intl.Segmenter().segment("CUADRO"), (part) => part.segment)
   const spacing = 190
   const scroll = lerp(1.05, -1.9, frame / 180)
   return h.group(
