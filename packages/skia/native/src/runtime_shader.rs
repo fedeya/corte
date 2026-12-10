@@ -4,8 +4,8 @@ use std::cell::RefCell;
 use std::collections::{BTreeMap, VecDeque};
 
 use anyhow::{Context, Result, anyhow, ensure};
-use skia_safe::runtime_effect::{ChildPtr, ChildType, uniform};
-use skia_safe::{self as sk, Canvas, Image, Matrix, Paint, RuntimeEffect, TileMode};
+use skia_safe::runtime_effect::{ChildPtr, ChildType, RuntimeShaderBuilder, uniform};
+use skia_safe::{self as sk, Canvas, Image, Paint, Rect, RuntimeEffect, TileMode};
 
 use crate::scene::LayerGrid;
 
@@ -128,14 +128,32 @@ pub fn check(
     Ok(())
 }
 
-fn image_shader(input: &Image, mode: TileMode, matrix: Option<&Matrix>) -> Result<sk::Shader> {
+fn image_shader(input: &Image) -> Result<sk::Shader> {
     input
         .to_shader(
-            (mode, mode),
+            (TileMode::Clamp, TileMode::Clamp),
             sk::SamplingOptions::from(sk::FilterMode::Linear),
-            matrix,
+            None,
         )
         .context("could not sample the shader input")
+}
+
+fn uniform_values<'a>(
+    shader: &'a Program,
+    uniform: &sk::runtime_effect::Uniform,
+    dimension: Option<&'a [f32; 2]>,
+) -> Result<&'a [f32]> {
+    let name = uniform.name();
+    let values = dimension
+        .map(|value| value.as_slice())
+        .or_else(|| shader.uniforms.get(name).map(Vec::as_slice))
+        .with_context(|| format!("the uniform \"{name}\" has no value"))?;
+    ensure!(
+        values.len() == floats(uniform) && values.iter().all(|value| value.is_finite()),
+        "the uniform \"{name}\" needs {} finite floats",
+        floats(uniform)
+    );
+    Ok(values)
 }
 
 fn paint(
@@ -146,18 +164,8 @@ fn paint(
     let effect = program(&shader.source)?;
     let mut bytes = vec![0; effect.uniform_size()];
     for uniform in effect.uniforms() {
-        let name = uniform.name();
-        let dimension = size(name);
-        let values = dimension
-            .as_ref()
-            .map(|v| v.as_slice())
-            .or_else(|| shader.uniforms.get(name).map(Vec::as_slice))
-            .with_context(|| format!("the uniform \"{name}\" has no value"))?;
-        ensure!(
-            values.len() == floats(uniform) && values.iter().all(|value| value.is_finite()),
-            "the uniform \"{name}\" needs {} finite floats",
-            floats(uniform)
-        );
+        let dimension = size(uniform.name());
+        let values = uniform_values(shader, uniform, dimension.as_ref())?;
         let offset = uniform.offset();
         for (i, value) in values.iter().enumerate() {
             let at = offset + i * size_of::<f32>();
@@ -178,31 +186,6 @@ fn paint(
     Ok(paint)
 }
 
-fn draw(target: &Canvas, input: &Image, grid: &LayerGrid, filter: &Program) -> Result<()> {
-    let placement = grid.placement(0, 0);
-    let scale = placement.scale as f32;
-    ensure!(
-        scale.is_finite() && scale > 0.,
-        "the layer has no usable scale"
-    );
-    let origin = (placement.box_left as f32, placement.box_top as f32);
-    let image_to_layer = Matrix::scale_translate(
-        (1. / scale, 1. / scale),
-        (-origin.0 / scale, -origin.1 / scale),
-    );
-    let paint = paint(
-        filter,
-        |name| (name == LAYER_SIZE).then(|| grid.local_size().into()),
-        |_| image_shader(input, TileMode::Decal, Some(&image_to_layer)),
-    )?;
-    let saved = target.save();
-    target.translate(origin);
-    target.scale((scale, scale));
-    target.draw_paint(&paint);
-    target.restore_to_count(saved);
-    Ok(())
-}
-
 pub fn surface(canvas: &Canvas, size: (i32, i32)) -> Result<sk::Surface> {
     let info = sk::ImageInfo::new_n32_premul(size, None);
     let surface = if canvas.recording_context().is_some() {
@@ -214,26 +197,84 @@ pub fn surface(canvas: &Canvas, size: (i32, i32)) -> Result<sk::Surface> {
 }
 
 pub fn apply(
-    canvas: &Canvas,
-    mut image: Image,
+    target: &Canvas,
     size: (i32, i32),
     grid: &LayerGrid,
     filters: &[Program],
-) -> Result<Image> {
-    let mut output = surface(canvas, size)?;
+    contents: impl FnOnce(&Canvas) -> Result<()>,
+) -> Result<()> {
+    let placement = grid.placement(0, 0);
+    let scale = placement.scale as f32;
+    ensure!(
+        scale.is_finite() && scale > 0.,
+        "the layer has no usable scale"
+    );
+    let origin = (placement.box_left as f32, placement.box_top as f32);
+    let bounds = Rect::from_xywh(
+        -origin.0 / scale,
+        -origin.1 / scale,
+        size.0 as f32 / scale,
+        size.1 as f32 / scale,
+    );
+    ensure!(bounds.is_finite(), "the layer has no usable bounds");
+    // The grid already contains the margin requested by the film. A shader may sample anywhere
+    // on that grid; cropping every pass keeps samples beyond it transparent.
+    let radius = bounds.width().max(bounds.height());
+    let mut input = sk::image_filters::crop(bounds, TileMode::Decal, None)
+        .context("could not crop the layer to the grid")?;
+    let layer_size = grid.local_size().into();
     for filter in filters {
-        draw(output.canvas(), &image, grid, filter)
-            .with_context(|| format!("the SkSL filter \"{}\"", filter.name))?;
-        image = output.image_snapshot();
+        let next = || -> Result<sk::ImageFilter> {
+            let effect = program(&filter.source)?;
+            let mut builder = RuntimeShaderBuilder::new(effect.clone());
+            for uniform in effect.uniforms() {
+                let name = uniform.name();
+                let values =
+                    uniform_values(filter, uniform, (name == LAYER_SIZE).then_some(&layer_size))?;
+                builder
+                    .set_uniform_float(name, values)
+                    .context("could not bind the filter uniform")?;
+            }
+            let pass = sk::image_filters::runtime_shader_with_options(
+                &builder, radius, "layer", input, false,
+            )
+            .context("could not attach the layer shader")?;
+            sk::image_filters::crop(bounds, TileMode::Decal, pass)
+                .context("could not crop the filtered layer to the grid")
+        };
+        input = next().with_context(|| format!("the SkSL filter \"{}\"", filter.name))?;
     }
-    Ok(image)
+    let mut paint = Paint::default();
+    paint.set_image_filter(input);
+    let saved = target.save();
+    target.translate(origin);
+    target.scale((scale, scale));
+    target.save_layer(
+        &sk::canvas::SaveLayerRec::default()
+            .bounds(&bounds)
+            .paint(&paint),
+    );
+    // Only the filters use layer-local coordinates. The children are already on the pixel grid.
+    target.reset_matrix();
+    let result = contents(target);
+    target.restore_to_count(saved);
+    result
 }
 
 pub fn rgba(input: &[u8], size: (i32, i32), grid: &LayerGrid, filter: &Program) -> Result<Vec<u8>> {
     let image = from_rgba(input, size)?;
     let mut output =
         sk::surfaces::raster_n32_premul(size).context("could not allocate the RGBA layer")?;
-    draw(output.canvas(), &image, grid, filter)?;
+    apply(
+        output.canvas(),
+        size,
+        grid,
+        std::slice::from_ref(filter),
+        |target| {
+            target.draw_image(&image, (0, 0), None);
+            Ok(())
+        },
+    )?;
     read_rgba(&mut output, size)
 }
 
@@ -276,7 +317,7 @@ pub fn draw_source(
             let image = inputs
                 .get(name)
                 .with_context(|| format!("the input \"{name}\" has no image"))?;
-            image_shader(image, TileMode::Clamp, None)
+            image_shader(image)
         },
     )
     .with_context(|| format!("the SkSL source \"{}\"", shader.name))?;

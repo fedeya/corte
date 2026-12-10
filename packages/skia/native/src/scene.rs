@@ -786,9 +786,10 @@ fn draw_layer(
             let size = (columns, rows);
             let mut surface = runtime_shader::surface(canvas, size)?;
             surface.canvas().clear(Color::TRANSPARENT);
-            root.draw(surface.canvas(), frame)?;
-            let bitmap =
-                runtime_shader::apply(canvas, surface.image_snapshot(), size, grid, passes)?;
+            runtime_shader::apply(surface.canvas(), size, grid, passes, |target| {
+                root.draw(target, frame)
+            })?;
+            let bitmap = surface.image_snapshot();
             if bitmap.is_texture_backed() {
                 frame.sksl_gpu_layers.set(frame.sksl_gpu_layers.get() + 1);
             }

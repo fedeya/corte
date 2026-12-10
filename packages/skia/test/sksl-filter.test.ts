@@ -67,6 +67,12 @@ it.effect("binds typed SkSL parameters and follows a translated, scaled layer in
     expect(edge(unmoved) - edge(second)).toBeCloseTo(12, 0)
     const mixed = yield* canvas.rgba(picture([shift, PassThrough.with({}), half], 28, 2))
     expect(mixed).toEqual(second)
+    const fractional = Ripple.with({ amount: 0.5 })
+    const resampled = yield* canvas.rgba(picture([fractional, half], 10, 1))
+    expect(alpha(resampled, 21, 14)).toBe(32)
+    expect(resampled[(14 * size.width + 21) * 4]).toBe(255)
+    expect(alpha(resampled, 22, 14)).toBe(64)
+    expect(yield* canvas.rgba(picture([fractional, PassThrough.with({}), half], 10, 1))).toEqual(resampled)
     expect(yield* canvas.svg(moved)).toContain("corte:layer:")
   }).pipe(Effect.provide(Skia.layer.pipe(Layer.provideMerge(services)))),
 )
