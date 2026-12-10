@@ -93,7 +93,7 @@ const merge = <B extends View.ElementBuilder<unknown, unknown, any, any>>(builde
 /**
  * Where a node goes and how big it is, in its group: pinned at a point (`at`) or aligned
  * (`align`), each with an `anchor`; its size in pixels, a percentage of its group's inside, or
- * `"fill"`; its least and most; its `grow` in a row or a column; its `aspect`. A node is pinned at
+ * `"fill"`; its least and most; its `grow` in a row or a column; its `span` in a grid; its `aspect`. A node is pinned at
  * a point or aligned, not both. A box such as `{ x, y, width, height }` isn't one: its corner goes
  * in `at`, so one held in a variable is refused as a literal would be.
  */
@@ -259,7 +259,7 @@ export class Group<Msg, R = never> extends Holder<Msg, R> {
     return laidOut(this, "overlap", options)
   }
 
-  /** Its children side by side, `gap` apart, placed along by `justify` and across by `align`. */
+  /** Its children side by side. With `wrap`, `gap: { x, y }` sets space between children and lines. */
   row(options: LayoutInput<Layouts["row"]> = {}): this {
     return laidOut(this, "row", options)
   }
@@ -269,7 +269,7 @@ export class Group<Msg, R = never> extends Holder<Msg, R> {
     return laidOut(this, "column", options)
   }
 
-  /** Its children in cells, left to right and then down, in `columns`. */
+  /** Its children in cells, left to right and then down, honoring each child's geometry `span`. */
   grid(options: LayoutInput<Layouts["grid"]>): this {
     return laidOut(this, "grid", options)
   }
