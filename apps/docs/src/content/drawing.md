@@ -172,6 +172,49 @@ export const PlantedFoot = Video.view({
 
 Here `pose.end` places the ankle and the shoe stays level. If you draw the links as separate pieces, aim the unrotated art along +x, give each piece a pivot at the start of its link, and apply its entry in `pose.rotations` in the shared parent space. If a target falls short of or beyond the allowed range, the pose stops at the nearest limit and `pose.reached` is `false`. When the target and root coincide the solver uses +x to choose a reproducible pose. See both the planted foot and a hand pressing a key in the [Reach example](https://github.com/fedeya/corte/blob/main/examples/features/Reach.ts).
 
+## Reusable 2D rigs
+
+Use `Rig2D` when several parts share a joint hierarchy or when an outline has to bend along with a limb. Make the rig once with named joints and the SVG paths in their rest positions. Pose it inside the view with that frame's root placement and targets. The same definition can serve separate shots and characters.
+
+```ts
+import { Animation, Easing, Rig2D, Video } from "corte-video"
+
+const puppet = Rig2D.make({
+  joints: {
+    body: { rest: { x: 0, y: 0 } },
+    shoulder: { parent: "body", rest: { x: 20, y: 0 } },
+    elbow: { parent: "shoulder", rest: { x: 60, y: 0 } },
+    wrist: { parent: "elbow", rest: { x: 100, y: 0 } },
+  },
+  chains: {
+    arm: { joints: ["shoulder", "elbow", "wrist"], bend: "left", jointAngle: { min: 8, max: 120 } },
+  },
+  paths: {
+    sleeve: { d: "M 14 -10 H 99 V 10 H 14 Z", chain: "arm", blendWidth: 28 },
+  },
+})
+
+export const ReachingPuppet = Video.view({
+  name: "ReachingPuppet",
+  reads: { time: Video.Time },
+  view: (h) => {
+    const t = Animation.progress(h.reads.time.frame, 0, 24, Easing.easeInOut)
+    const posed = Rig2D.pose(puppet, {
+      root: { at: { x: 90, y: 100 } },
+      targets: { arm: { x: 160 + 35 * t, y: 80 } },
+    })
+    return h.group(
+      h.path.d(posed.paths.sleeve).style({ fill: "#BA654A" }),
+      h.ellipse
+        .geometry({ at: posed.joints.wrist.at, anchor: "center", width: 20, height: 16 })
+        .style({ fill: "#193342" }),
+    )
+  },
+})
+```
+
+The sleeve follows both links. Use the same `chain` and `blendWidth` for a stripe painted onto it. The hand follows the actual wrist even if `posed.reached.arm` is `false`. Use `rotations` to pose joints by hand, with local clockwise angles from rest. A named target controls the two rotations of its chain. The [Rig2D example](https://github.com/fedeya/corte/blob/main/examples/features/Rig2D.ts) reuses the same drawing in two shots with a planted foot and different hand targets.
+
 ## Effects
 
 Effects go in a node's style, and apply to all of it, a group's children and all, after it's drawn.

@@ -146,6 +146,12 @@ export * as Rasterizer from "./render/rasterizer.ts"
  */
 export * as Replay from "./effect-ui/replay.ts"
 /**
+ * Pose a reusable 2D drawing with named joints, target-driven limbs, and deformable SVG paths.
+ *
+ * @category authoring
+ */
+export * as Rig2D from "./rig-2d.ts"
+/**
  * The scene IR every frame is made of: groups, shapes, text, pictures and pixels, as plain data
  * that Skia draws.
  *

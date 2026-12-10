@@ -5,7 +5,7 @@ option and field, read the types, `node_modules/corte-video/<Module>.d.ts` (thei
 the reference, with examples), or let the type checker say (`bunx tsc` with the template's
 `tsconfig.json`). For a command's flags and what its JSON holds, `bunx corte <command> --help`.
 Import every module from `"corte-video"`:
-`import { Animation, Assets, Captions, Composition, Cut, Easing, ElevenLabs, Film, Foley, Footage, Futz, GoogleFonts, Kinematics, Mix, Moment, Movie, Pixels, Replay, Scene, Sound, Space, Speech, Tempo, Transition, Video, VideoUI } from "corte-video"`.
+`import { Animation, Assets, Captions, Composition, Cut, Easing, ElevenLabs, Film, Foley, Footage, Futz, GoogleFonts, Kinematics, Mix, Moment, Movie, Pixels, Replay, Rig2D, Scene, Sound, Space, Speech, Tempo, Transition, Video, VideoUI } from "corte-video"`.
 
 ## Contents
 
@@ -291,6 +291,8 @@ What animates takes a count of frames: the frames since a mark the timeline retu
 `Video.since(now, mark)`, so the motion moves with the mark.
 
 To plant a foot or guide a hand, use `Kinematics.reach({ root, lengths: [65, 65], target, bend: "left", jointAngle: { min: 5, max: 135 } })`. Give root and target in the same drawing space. Draw through the returned `joint` and `end`, or rotate pieces about their starting points with `rotations`. Place attachments at `end` and check `reached` for contact. The two links retain their lengths at every pose.
+
+For a reusable character, prepare `Rig2D.make({ joints, chains, paths })` once. Give each joint an absolute `rest` point and every child a named `parent`. Each chain names three consecutive joints and a `bend` side. Each SVG path names its `chain` and a `blendWidth` in pixels around the middle joint. In the view, call `Rig2D.pose(rig, { root: { at }, targets: { arm: target } })`. Draw `posed.paths.sleeve` with `h.path.d`, place a glove at `posed.joints.wrist.at`, and read `posed.reached.arm` for contact.
 
 ```ts
 import { Animation, Easing, Moment, Video } from "corte-video"
