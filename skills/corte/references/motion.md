@@ -11,7 +11,7 @@ edits propagate automatically.
 
 ## Corte motion code patterns
 
-- **Easing**: `Animation.progress(Video.since(now, mark), 0, frames, Easing.easeOut)`. Use
+- **Easing**: `Animation.progress(Video.since(now, mark), { from: 0, to: frames, easing: Easing.easeOut })`. Use
   `Easing.cubicBezier({ x1, y1, x2, y2 })` for a custom curve or `Easing.piecewise` to join curves.
   - Linear is valid for dolly/slider camera moves, steady pans, mechanical loops, scrolling credits,
     and deadpan graphic wipes.
@@ -41,7 +41,7 @@ import { Animation, Easing, Moment, Video } from "corte-video"
 
 /** Staggered progress for item `index`, offset by `step` frames from `enter`. */
 export const shown = (now: Video.Now, enter: Moment.Moment, index: number, step = 3) =>
-  Animation.progress(Video.since(now, enter) - index * step, 0, 10, Easing.easeOut)
+  Animation.progress(Video.since(now, enter) - index * step, { from: 0, to: 10, easing: Easing.easeOut })
 ```
 
 - **Expressive techniques in corte code** (use only when they fit the material — skip for crisp

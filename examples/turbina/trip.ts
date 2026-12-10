@@ -89,11 +89,11 @@ export const Efecto = Video.view({
     const time = filmTime(now)
     const on = Video.since(now, props.beat) >= 0
     const beat = on ? beatAt(cut, now) : Option.none()
-    const level = Animation.progress(frame, 25, 370, Easing.easeIn)
+    const level = Animation.progress(frame, { from: 25, to: 395, easing: Easing.easeIn })
     const kick = on ? pulse(cut, now, 6) : 0
     const spin = frame > 330 ? ((frame - 330) / 90) ** 2 : 0
-    const angle = 8 + 200 * Animation.progress(frame, 60, 330, Easing.easeInOut) + 400 * spin
-    const away = Animation.progress(frame, 50, 250, Easing.easeInOut)
+    const angle = 8 + 200 * Animation.progress(frame, { from: 60, to: 390, easing: Easing.easeInOut }) + 400 * spin
+    const away = Animation.progress(frame, { from: 50, to: 300, easing: Easing.easeInOut })
     const distance = 1.5 + 3.4 * away - 1.2 * spin
     const target: Vec3 = [0, 1.12 - 0.3 * away, 0.45 * (1 - away)]
     const camera = orbit(target, distance, angle, 0.05 + 1.2 * level, 34 - 6 * kick, 18 * Math.sin(frame / 40) * level)
@@ -121,7 +121,7 @@ export const Efecto = Video.view({
           : Option.exists(beat, ({ index }) => index % 4 === 3)
             ? "spiral"
             : "wide"
-    const open = Animation.progress(frame, 0, 26, Easing.easeOut)
+    const open = Animation.progress(frame, { from: 0, to: 26, easing: Easing.easeOut })
     return h.group(
       h.group
         .geometry(full)
@@ -159,7 +159,10 @@ export const Efecto = Video.view({
       h.rect.geometry(full).style({ fill: "#000000", opacity: 1 - open }),
       h.rect
         .geometry(full)
-        .style({ fill: "#FFFFFF", opacity: 0.25 * kick + Animation.progress(frame, 400, 20, Easing.easeIn) }),
+        .style({
+          fill: "#FFFFFF",
+          opacity: 0.25 * kick + Animation.progress(frame, { from: 400, to: 420, easing: Easing.easeIn }),
+        }),
     )
   },
 })
@@ -187,7 +190,7 @@ export const Bit = Video.view({
     const bar = Math.floor(beat.index / 4) % palettes.length
     const palette = palettes[bar] ?? palettes[0]
     const kick = pulse(h.reads.cut, now, 7)
-    const last = frame > 180 ? Animation.progress(frame, 180, 60, Easing.easeIn) : 0
+    const last = frame > 180 ? Animation.progress(frame, { from: 180, to: 240, easing: Easing.easeIn }) : 0
     const resolution = Math.max(1 / 60, (steps[beat.index % steps.length] ?? 1 / 8) * (1 - 0.9 * last))
     const snap = (beat.index + Easing.evaluate(Easing.backOut, Math.min(1, beat.phase * 2.5))) * 90
     const camera = orbit([0, 0.8, 0], 2.7, frame * 2.2, 0.5, 40)
@@ -331,7 +334,7 @@ export const Manada = Video.view({
     const time = filmTime(now)
     const beat = beatNow(h.reads.cut, now)
     const kick = pulse(h.reads.cut, now, 6)
-    const rise = Animation.progress(frame, 0, 250, Easing.easeInOut)
+    const rise = Animation.progress(frame, { from: 0, to: 250, easing: Easing.easeInOut })
     const heightUp = 6 + 24 * rise ** 1.4
     const turn = (frame * 0.7 + 90 * rise) * (Math.PI / 180)
     const camera: Space.Camera = {
@@ -444,10 +447,11 @@ export const Muuu = Video.view({
     const beat = beatNow(h.reads.cut, now)
     const eighth = 1 - ((beat.phase * 2) % 1)
     const kick = pulse(h.reads.cut, now, 6)
-    const moo = Animation.progress(frame, 0, 12, Easing.easeOut) * (0.5 + 0.5 * Math.sin(frame / 3.2))
+    const moo =
+      Animation.progress(frame, { from: 0, to: 12, easing: Easing.easeOut }) * (0.5 + 0.5 * Math.sin(frame / 3.2))
     const camera = orbit(
       [0, 0.95, 0.3],
-      3.6 - 0.5 * Animation.progress(frame, 0, 240, Easing.easeOut),
+      3.6 - 0.5 * Animation.progress(frame, { from: 0, to: 240, easing: Easing.easeOut }),
       15 * Math.sin(frame / 30),
       0.1,
       34,

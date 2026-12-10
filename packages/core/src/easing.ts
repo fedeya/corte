@@ -148,7 +148,7 @@ const decodeSteps = Schema.decodeSync(Steps.pipe(brand))
  * import { Animation, Easing } from "corte-video"
  *
  * const shutter = Easing.steps(4)
- * export const opens = (frame: number) => Animation.progress(frame, 0, 40, shutter)
+ * export const opens = (frame: number) => Animation.progress(frame, { from: 0, to: 40, easing: shutter })
  * ```
  *
  * @category constructors

@@ -1873,7 +1873,7 @@ export type Needs<R> = Exclude<Exclude<Exclude<R, Assets.Assets>, Scope.Scope>, 
  *   view: (h, { text }) =>
  *     h.label
  *       .geometry({ align: "center" })
- *       .style({ fontSize: 96, fill: "#FFFFFF", opacity: Animation.progress(h.reads.time.frame, 0, 12) })
+ *       .style({ fontSize: 96, fill: "#FFFFFF", opacity: Animation.progress(h.reads.time.frame, { from: 0, to: 12 }) })
  *       .children(text),
  * })
  *
