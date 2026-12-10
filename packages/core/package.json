@@ -18,6 +18,7 @@
     "./Footage": "./src/footage.ts",
     "./Futz": "./src/futz.ts",
     "./GoogleFonts": "./src/google-fonts.ts",
+    "./Kinematics": "./src/kinematics.ts",
     "./Look": "./src/look.ts",
     "./Mix": "./src/mix.ts",
     "./Moment": "./src/moment.ts",

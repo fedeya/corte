@@ -138,6 +138,40 @@ export const Floor = Video.view({
 })
 ```
 
+## Articulated parts
+
+Use `Kinematics.reach` to aim two fixed-length links at a point. A leg can keep its foot on a floor as the hip moves, and a sleeve can follow a hand as it reaches for a key. Give the root and target in the same drawing space. `bend` chooses the joint's side looking from root toward target. Optional `jointAngle` limits how far it can fold, with `0` straight and `180` folded back, in degrees.
+
+```ts
+import { Animation, Easing, Kinematics, Video } from "corte-video"
+
+export const PlantedFoot = Video.view({
+  name: "PlantedFoot",
+  reads: { time: Video.Time },
+  view: (h) => {
+    const hip = { x: 80, y: 40 + 40 * Animation.progress(h.reads.time.frame, 0, 24, Easing.easeInOut) }
+    const floor = { x: 135, y: 169 }
+    const pose = Kinematics.reach({
+      root: hip,
+      lengths: [65, 65],
+      target: { x: floor.x, y: floor.y - 12 },
+      bend: "left",
+      jointAngle: { min: 5, max: 135 },
+    })
+    return h.group(
+      h.path.d(`M ${hip.x} ${hip.y} L ${pose.joint.x} ${pose.joint.y} L ${pose.end.x} ${pose.end.y}`).style({
+        stroke: { color: "#BA654A", width: 16, cap: "round", join: "round" },
+      }),
+      h.rect
+        .geometry({ at: pose.end, anchor: "center", width: 34, height: 24 })
+        .style({ fill: "#193342", radius: 5 }),
+    )
+  },
+})
+```
+
+Here `pose.end` places the ankle and the shoe stays level. If you draw the links as separate pieces, aim the unrotated art along +x, give each piece a pivot at the start of its link, and apply its entry in `pose.rotations` in the shared parent space. If a target falls short of or beyond the allowed range, the pose stops at the nearest limit and `pose.reached` is `false`. When the target and root coincide the solver uses +x to choose a reproducible pose. See both the planted foot and a hand pressing a key in the [Reach example](https://github.com/fedeya/corte/blob/main/examples/features/Reach.ts).
+
 ## Effects
 
 Effects go in a node's style, and apply to all of it, a group's children and all, after it's drawn.

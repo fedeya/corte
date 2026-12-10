@@ -5,7 +5,7 @@ option and field, read the types, `node_modules/corte-video/<Module>.d.ts` (thei
 the reference, with examples), or let the type checker say (`bunx tsc` with the template's
 `tsconfig.json`). For a command's flags and what its JSON holds, `bunx corte <command> --help`.
 Import every module from `"corte-video"`:
-`import { Animation, Assets, Captions, Composition, Cut, Easing, ElevenLabs, Film, Foley, Footage, Futz, GoogleFonts, Mix, Moment, Movie, Pixels, Replay, Scene, Sound, Space, Speech, Tempo, Transition, Video, VideoUI } from "corte-video"`.
+`import { Animation, Assets, Captions, Composition, Cut, Easing, ElevenLabs, Film, Foley, Footage, Futz, GoogleFonts, Kinematics, Mix, Moment, Movie, Pixels, Replay, Scene, Sound, Space, Speech, Tempo, Transition, Video, VideoUI } from "corte-video"`.
 
 ## Contents
 
@@ -289,6 +289,8 @@ places it. Nothing is measured in the view.
 
 What animates takes a count of frames: the frames since a mark the timeline returned,
 `Video.since(now, mark)`, so the motion moves with the mark.
+
+To plant a foot or guide a hand, use `Kinematics.reach({ root, lengths: [65, 65], target, bend: "left", jointAngle: { min: 5, max: 135 } })`. Give root and target in the same drawing space. Draw through the returned `joint` and `end`, or rotate pieces about their starting points with `rotations`. Place attachments at `end` and check `reached` for contact. The two links retain their lengths at every pose.
 
 ```ts
 import { Animation, Easing, Moment, Video } from "corte-video"

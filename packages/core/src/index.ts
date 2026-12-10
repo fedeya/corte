@@ -89,6 +89,12 @@ export * as Futz from "./futz.ts"
  */
 export * as GoogleFonts from "./google-fonts.ts"
 /**
+ * Pose articulated 2D drawings with fixed-length links, a target and a limit on how far they bend.
+ *
+ * @category authoring
+ */
+export * as Kinematics from "./kinematics.ts"
+/**
  * A catalog of how a picture looks, as `Futz` is of what a sound goes through: `Look.grain(h.reads.time)`,
  * `Look.chalk()`, `Look.boil(h.reads.time)`, `Look.sepia()`, …, each a chain of `Scene.Filter`s for
  * a layer's `filters`, so any of them can be copied out and changed, and two put in a row.
