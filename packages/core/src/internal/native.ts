@@ -1,6 +1,6 @@
-import { fileURLToPath } from "node:url"
 import * as Effect from "effect/Effect"
 import * as Option from "effect/Option"
+import * as Path from "effect/Path"
 import * as Schema from "effect/Schema"
 
 // The addon registers its exports once per process. All native features share that first open.
@@ -75,12 +75,10 @@ export const resolve = Effect.gen(function* () {
     try: () => import.meta.resolve(`${nativePackageName(platform)}/${nativeFilename}`),
     catch: (cause) => new NativeNotInstalledError({ platform, cause }),
   })
-  // The Node addon also serves synchronous geometry in frame views. Use Node's path conversion
-  // here so that those calls share the same process-wide loader on Windows as well as POSIX.
-  const binary = yield* Effect.try({
-    try: () => fileURLToPath(href),
-    catch: (cause) => new NativeLoadError({ platform, path: href, cause }),
-  })
+  const path = yield* Path.Path
+  const binary = yield* path
+    .fromFileUrl(new URL(href))
+    .pipe(Effect.mapError((cause) => new NativeLoadError({ platform, path: href, cause })))
   return { path: binary, platform }
 })
 

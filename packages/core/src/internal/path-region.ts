@@ -1,3 +1,4 @@
+import * as BunPath from "@effect/platform-bun/BunPath"
 import * as Effect from "effect/Effect"
 import * as Predicate from "effect/Predicate"
 import * as Schema from "effect/Schema"
@@ -19,7 +20,16 @@ const decode = Schema.decodeUnknownEffect(
   }),
 )
 
-export const binding = Effect.runSync(Effect.cached(Native.open.pipe(Effect.flatMap(({ exports }) => decode(exports)))))
+// A frame view can resolve its first region before a renderer is open. BunPath supplies the
+// host's Node-compatible path service synchronously, including for Windows file URLs.
+export const binding = Effect.runSync(
+  Effect.cached(
+    Native.open.pipe(
+      Effect.flatMap(({ exports }) => decode(exports)),
+      Effect.provide(BunPath.layer),
+    ),
+  ),
+)
 
 // This makes a drawable path node that paints no pixels, including strokes with round caps.
 // Its presence inside a mask tells the compositor to apply the mask even when it has zero alpha.
