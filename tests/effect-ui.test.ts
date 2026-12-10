@@ -5,7 +5,7 @@ import { expectTypeOf } from "vitest"
 import { assets } from "../examples/hello-video/settings.ts"
 import { Assets, Composition, Film, Pixels, Replay, Video, VideoUI } from "corte-video"
 import * as Svg from "../packages/core/src/render/svg.ts"
-import { services } from "./support.ts"
+import { Mono, services } from "./support.ts"
 
 /** Every rect a value holds, in the order its JSON lists them: a scene's, its textures' included. */
 const rectsOf = (value: unknown): ReadonlyArray<{ readonly width: unknown; readonly height: unknown }> => {
@@ -77,15 +77,16 @@ it.effect("places optional slots through keyed components in export and preview"
     expect((yield* live.capture()).scene).toEqual(empty.scene)
     const shown = yield* live.capture({ props: { filled: true } })
     expect(shown.scene).toEqual(filled.scene)
+    const { fonts } = yield* Assets.fonts({ fonts: [Mono] })
     for (const scene of [filled.scene, shown.scene]) {
-      const layout = Svg.layout(scene, { families: {} }, new Map())
+      const layout = Svg.layout(scene, fonts, new Map())
       expect(layout.find(({ kind }) => kind === "Rect")?.place).toMatchObject({ left: 0, right: 14 })
       const panels = layout.flatMap(({ views }) => (views ?? []).filter(({ name }) => name === "Panel"))
       expect(panels).toHaveLength(2)
       expect(new Set(panels.map(({ instance }) => instance)).size).toBe(2)
     }
     expect((yield* live.capture({ props: { filled: false } })).scene).toEqual(empty.scene)
-  }),
+  }).pipe(Effect.provide(services)),
 )
 
 it.effect("reads the caller's time and size inside a slot", () =>

@@ -796,8 +796,9 @@ const modelAt = <Model>(
  * Renders a component tree once, server-side, into a scene frame, and returns its Model. A component
  * that reads shared state is drawn under the values `shared` gives, each under the key it's read by,
  * as Effect UI's `Steps.given` gives them: `{ shared: [[Video.Time, now], [Mood, { hue: 30 }]] }`,
- * written in the call or `as const`. One that reads a key it isn't given doesn't compile. Each value
- * is decoded with its key's Schema first, and one it doesn't take fails with
+ * written in the call or `as const`. The types check which keys the list declares. If the list is
+ * built dynamically, it must contain the required keys at runtime. Each value is decoded with its
+ * key's Schema first, and one it doesn't take fails with
  * `InvalidSharedValueError`. It's for a component on its own terms, at a moment and under values you
  * choose; a shot of a film, as the film draws it, is `Film.still`'s.
  *

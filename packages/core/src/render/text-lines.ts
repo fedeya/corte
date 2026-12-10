@@ -1,5 +1,5 @@
 // Text in lines: where each piece of each line goes, and the box the text covers, from the
-// declared fonts' metrics (kerning aside). Layout measures text with it, and svg.ts draws it.
+// declared fonts. Layout measures text with it, and the renderers use its positions.
 import * as Metrics from "../text/metrics.ts"
 import type * as Drawn from "./drawn.ts"
 
@@ -20,6 +20,18 @@ interface Piece {
   readonly run: Drawn.Run
   readonly runIndex: number
   readonly text: string
+}
+
+// Wrap at spaces, then draw consecutive pieces of one run as one stretch.
+const merge = (pieces: ReadonlyArray<Piece>) => {
+  const merged: Array<Piece> = []
+  for (const piece of pieces) {
+    const last = merged.at(-1)
+    if (last !== undefined && last.runIndex === piece.runIndex && piece.run.box === undefined) {
+      merged[merged.length - 1] = { ...last, text: last.text + piece.text }
+    } else merged.push(piece)
+  }
+  return merged
 }
 
 export interface Placed {
@@ -55,10 +67,19 @@ export const layoutText = (node: Drawn.Text, fonts: Metrics.Fonts) => {
     return { ascent: (metrics?.ascent ?? 0.9) * size, descent: (metrics?.descent ?? 0.25) * size }
   }
   const runs: ReadonlyArray<Drawn.Run> = node.runs ?? [{ text: node.text }]
-  const measure = (run: Drawn.Run, text: string) => {
-    const size = run.fontSize ?? fontSize
-    const key = run.family ?? lineKey
-    return { size, key, width: Metrics.width(fonts, text, size, key, letterSpacing) }
+  const sizing = (piece: Piece) => ({
+    ...piece,
+    size: piece.run.fontSize ?? fontSize,
+    key: piece.run.family ?? lineKey,
+  })
+  const pieceWidth = ({ text, size, key }: ReturnType<typeof sizing>) =>
+    Metrics.width(fonts, text, size, key, letterSpacing)
+  const lineWidth = (pieces: ReadonlyArray<ReturnType<typeof sizing>>) => {
+    // When there are badges, each piece is drawn separately at the position layout gives it.
+    if (pieces.some(({ run }) => run.box !== undefined)) {
+      return pieces.reduce((total, piece) => total + pieceWidth(piece) + paddingOf(piece.run.box).x * 2, 0)
+    }
+    return Metrics.lineWidth(fonts, pieces, letterSpacing)
   }
 
   // Split into lines at "\n", then wrap each at spaces. A badge is one unbreakable piece.
@@ -74,31 +95,28 @@ export const layoutText = (node: Drawn.Text, fonts: Metrics.Fonts) => {
     maxWidth === undefined
       ? lines
       : lines.flatMap((pieces) => {
+          if (letterSpacing >= 0 && lineWidth(pieces.map(sizing)) <= maxWidth) return [pieces]
           const words = pieces.flatMap((piece) =>
             piece.run.box !== undefined
               ? [piece]
               : (piece.text.match(/\s+|\S+/g) ?? []).map((text) => ({ ...piece, text })),
           )
-          const result: Array<Array<Piece>> = [[]]
-          let width = 0
+          let current: Array<Piece> = []
+          const result = [current]
+          let hasWord = false
           const isBlank = (piece: Piece) => piece.run.box === undefined && piece.text.trim() === ""
           for (const word of words) {
             const blank = isBlank(word)
-            const pad = word.run.box === undefined ? 0 : paddingOf(word.run.box).x * 2
-            const wordWidth = measure(word.run, word.text).width + pad
-            const current = result.at(-1) ?? []
-            // A line breaks only after a word: spaces it starts with stay on it, as they're drawn.
-            if (!blank && current.some((piece) => !isBlank(piece)) && width + wordWidth > maxWidth) {
+            // Shape the candidate as it would draw. A token on its own can have different advances.
+            if (!blank && hasWord && lineWidth(merge([...current, word]).map(sizing)) > maxWidth) {
               // Spaces where a line breaks belong to neither line.
               for (let last = current.at(-1); last !== undefined && isBlank(last); last = current.at(-1)) current.pop()
-              result.push([word])
-              width = wordWidth
+              current = [word]
+              result.push(current)
               continue
             }
-            // Spaces at the start of a line the text wrapped onto belong to neither line.
-            if (blank && current.length === 0 && result.length > 1) continue
             current.push(word)
-            width += wordWidth
+            hasWord ||= !blank
           }
           return result
         })
@@ -106,25 +124,22 @@ export const layoutText = (node: Drawn.Text, fonts: Metrics.Fonts) => {
   // Text that grows upward puts its last line on `y`.
   const y = node.y - (from === "last" ? (wrapped.length - 1) * fontSize * lineHeight : 0)
   const placed = wrapped.map((pieces, index): Line => {
-    // Consecutive words of one run draw as one stretch again.
-    const merged: Array<Piece> = []
-    for (const piece of pieces) {
-      const last = merged.at(-1)
-      if (last !== undefined && last.runIndex === piece.runIndex && piece.run.box === undefined) {
-        merged[merged.length - 1] = { ...last, text: last.text + piece.text }
-      } else merged.push(piece)
-    }
+    const sized = merge(pieces).map(sizing)
+    const badges = sized.some(({ run }) => run.box !== undefined)
     const baseline = y + index * fontSize * lineHeight
     const line = extentOf(lineKey, fontSize)
     const middle = (line.descent - line.ascent) / 2
-    const measured = merged.map((piece) => {
-      const { size, key, width } = measure(piece.run, piece.text)
-      return { ...piece, size, key, width, ...extentOf(key, size), pad: paddingOf(piece.run.box) }
-    })
-    const width = measured.reduce(
-      (total, { width, run, pad }) => total + width + (run.box === undefined ? 0 : pad.x * 2),
-      0,
-    )
+    const measured = sized.map((piece) => ({
+      ...piece,
+      width: pieceWidth(piece),
+      ...extentOf(piece.key, piece.size),
+      pad: paddingOf(piece.run.box),
+    }))
+    const width = badges
+      ? measured.reduce((total, { width, pad }) => total + width + pad.x * 2, 0)
+      : measured.length === 1
+        ? (measured[0]?.width ?? 0)
+        : lineWidth(sized)
     const left = anchor === "middle" ? x - width / 2 : anchor === "end" ? x - width : x
     let cursor = left
     const placedPieces = measured.map((entry): Placed => {
@@ -144,7 +159,7 @@ export const layoutText = (node: Drawn.Text, fonts: Metrics.Fonts) => {
           })
     return {
       pieces: placedPieces,
-      badges: placedPieces.some(({ run }) => run.box !== undefined),
+      badges,
       left,
       width,
       baseline,
@@ -180,3 +195,16 @@ export const textBounds = (node: Drawn.Text, { bounds }: ReturnType<typeof layou
     bottom: bounds.bottom + extra.y,
   }
 }
+
+/** Where the shaper puts ink and which characters remain missing in the laid lines. */
+export const inspectLines = (fonts: Metrics.Fonts, lines: ReadonlyArray<Line>, spacing: number) =>
+  lines.flatMap((line) => {
+    const inspect = (runs: ReadonlyArray<Placed>, x: number, y: number) => ({
+      ...Metrics.inspectLine(fonts, runs, spacing),
+      x,
+      y,
+    })
+    return line.badges
+      ? line.pieces.map((piece) => inspect([piece], piece.x, piece.baseline))
+      : [inspect(line.pieces, line.left, line.baseline)]
+  })
