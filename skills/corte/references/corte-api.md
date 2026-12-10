@@ -308,7 +308,7 @@ export const Card = Video.view({
     const now = h.reads.time
     const { height } = h.reads.size
     const frame = Video.since(now, enter) // frames since the mark, below 0 before it
-    const fade = Animation.progress(frame, 0, 12, Easing.easeOut) // 0..1, linear unless eased; holds outside the span
+    const fade = Animation.progress(frame, { from: 0, to: 12, easing: Easing.easeOut }) // 0..1, linear unless eased; holds outside the span
     // From a third of the frame below its place, up into it, held, then off the top: at any size.
     const y = Animation.interpolate(frame, [[0, height / 3], [24, 0], [90, 0], [110, -height]], Easing.easeInOut)
     const lift = Animation.interpolate(frame, [[84, 0], [87, -0.08, Easing.easeOut], [108, 1, Easing.backOut]]) // each point eases the way to it

@@ -15,11 +15,11 @@ export const LowerThird = (
     to,
   }: { readonly title: string; readonly subtitle: string; readonly from: number; readonly to: number },
 ) => {
-  const enter = Animation.progress(frame, from, 24, Easing.easeOut)
-  const leave = 1 - Animation.progress(frame, to - 18, 18, Easing.easeIn)
+  const enter = Animation.progress(frame, { from, to: from + 24, easing: Easing.easeOut })
+  const leave = 1 - Animation.progress(frame, { from: to - 18, to, easing: Easing.easeIn })
   const show = Math.min(enter, leave)
   if (show <= 0) return h.group()
-  const rule = 420 * Animation.progress(frame, from, 30, Easing.easeInOut)
+  const rule = 420 * Animation.progress(frame, { from, to: from + 30, easing: Easing.easeInOut })
   return h.group
     .geometry(full)
     .overlap({ padding: { left: 120, bottom: 166 }, align: { x: "start", y: "end" } })

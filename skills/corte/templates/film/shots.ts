@@ -81,7 +81,7 @@ export const Turn = Video.view({
           fill: color.ink,
           opacity: Moment.isLessThan(now.at, from)
             ? 0
-            : Animation.progress(Video.since(now, from), 0, 6, Easing.easeOut),
+            : Animation.progress(Video.since(now, from), { from: 0, to: 6, easing: Easing.easeOut }),
         })
         .children(text)
     return Frame(h).children(
@@ -148,7 +148,7 @@ export const Landing = Video.view({
   reads: { time: Video.Time, cut: Cut.Cut },
   view: (h) => {
     const now = h.reads.time
-    const settle = Animation.progress(now.frame, 0, 24, Easing.easeOut)
+    const settle = Animation.progress(now.frame, { from: 0, to: 24, easing: Easing.easeOut })
     // The opening's first frame, as the film drew it.
     const hook = Option.gen(function* () {
       const shot = yield* Cut.find(h.reads.cut, Hook)

@@ -145,13 +145,13 @@ export const Stamp = (h: Video.H, frame: number, ctx: Ctx, options: StampProps) 
   const age = frame - start
   if (age < 0) return h.group()
   const pop = Animation.spring({ frame: age, fps: 30, damping: 13, stiffness: 220 })
-  const move = Animation.progress(age, 24, 16, Easing.easeInOut)
+  const move = Animation.progress(age, { from: 24, to: 40, easing: Easing.easeInOut })
   const fontSize = lerp(size, small, move)
   const measured = (at: number) =>
     Video.textWidth(ctx.fonts, text, at, font) + letterSpacing * (at / size) * text.length
   const x = lerp(width / 2, 64 + measured(small) / 2, move)
   const y = lerp(height / 2 + size * 0.34, top, move)
-  const rule = Animation.progress(age, 34, 14, Easing.easeOut)
+  const rule = Animation.progress(age, { from: 34, to: 48, easing: Easing.easeOut })
   return h.group.style({ shadow: { x: 0, y: 4, blur: 12, color: "#000000", opacity: 0.75 } }).children(
     h.group
       .geometry({ at: { x, y } })

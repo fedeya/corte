@@ -23,7 +23,7 @@ export const LowerThird = Video.view({
       .overlap({ padding: 96, align: { x: "start", y: "end" } })
       .children(
         h.label
-          .style({ fontSize: 56, fill: "#FFFAED", opacity: Animation.progress(h.reads.time.frame, 0, 12) })
+          .style({ fontSize: 56, fill: "#FFFAED", opacity: Animation.progress(h.reads.time.frame, { from: 0, to: 12 }) })
           .children(name),
       ),
 })
