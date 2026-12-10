@@ -2,6 +2,7 @@ import { constants, zstdCompress, zstdDecompress } from "node:zlib"
 import * as Clock from "effect/Clock"
 import * as Context from "effect/Context"
 import * as Deferred from "effect/Deferred"
+import * as Duration from "effect/Duration"
 import * as Effect from "effect/Effect"
 import * as Exit from "effect/Exit"
 import * as FiberSet from "effect/FiberSet"
@@ -651,11 +652,13 @@ export const make = Effect.fnUntraced(function* (drawnOn: string, options: Optio
         id,
         {
           ...video,
-          frameAt: (time: number) =>
-            Effect.tap(video.frameAt(time), (p) =>
+          frameAt: (at) =>
+            Effect.tap(video.frameAt(at), (p) =>
               Effect.gen(function* () {
                 const recording = yield* Effect.serviceOption(Recording)
                 if (Option.isSome(recording)) {
+                  const duration = Duration.fromInputUnsafe(at)
+                  const time = Duration.isFinite(duration) ? Duration.toSeconds(duration) : video.seconds
                   recording.value.calls.push({
                     _tag: "DecodedVideo",
                     asset: id,
@@ -681,7 +684,7 @@ export const make = Effect.fnUntraced(function* (drawnOn: string, options: Optio
           if (call._tag === "DecodedVideo") {
             const video = assets.videos.get(Scene.AssetId.make(call.asset))
             if (video === undefined) return false
-            const p = yield* video.frameAt(call.time)
+            const p = yield* video.frameAt(Duration.seconds(call.time))
             return p.width === call.width && p.height === call.height && (yield* hash(p.rgba)) === call.digest
           }
           const source = assets.sources.get(call.name)

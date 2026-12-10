@@ -8,7 +8,7 @@ mod render;
 pub mod runtime_shader;
 pub mod scene;
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::mem::ManuallyDrop;
 use std::sync::{Arc, Mutex};
 
@@ -142,26 +142,75 @@ fn group_has_drawn(group: &usvg::Group) -> bool {
     })
 }
 
-fn count_group_paths(group: &usvg::Group) -> u32 {
-    group
-        .children()
-        .iter()
-        .map(|node| match node {
-            usvg::Node::Path(_) => 1,
-            usvg::Node::Text(text) => count_group_paths(text.flattened()),
-            usvg::Node::Group(inner) => count_group_paths(inner),
-            usvg::Node::Image(image) => match image.kind() {
-                usvg::ImageKind::SVG(tree) => count_group_paths(tree.root()),
-                _ => 0,
-            },
-        })
-        .sum()
+fn count_paint_paths(paint: &usvg::Paint, seen: &mut HashSet<usize>) -> u32 {
+    match paint {
+        usvg::Paint::Pattern(pattern) => count_group_paths(pattern.root(), seen),
+        _ => 0,
+    }
 }
 
-/// Counts path shapes usvg produces for an SVG with no fonts loaded.
+fn count_clip_paths(clip: &usvg::ClipPath, seen: &mut HashSet<usize>) -> u32 {
+    let mut total = count_group_paths(clip.root(), seen);
+    if let Some(inner) = clip.clip_path() {
+        total += count_clip_paths(inner, seen);
+    }
+    total
+}
+
+fn count_mask_paths(mask: &usvg::Mask, seen: &mut HashSet<usize>) -> u32 {
+    let mut total = count_group_paths(mask.root(), seen);
+    if let Some(inner) = mask.mask() {
+        total += count_mask_paths(inner, seen);
+    }
+    total
+}
+
+fn count_group_paths(group: &usvg::Group, seen: &mut HashSet<usize>) -> u32 {
+    if !seen.insert(std::ptr::from_ref(group) as usize) {
+        return 0;
+    }
+    let mut total = 0;
+    if let Some(clip) = group.clip_path() {
+        total += count_clip_paths(clip, seen);
+    }
+    if let Some(mask) = group.mask() {
+        total += count_mask_paths(mask, seen);
+    }
+    for filter in group.filters() {
+        for primitive in filter.primitives() {
+            if let usvg::filter::Kind::Image(image) = primitive.kind() {
+                total += count_group_paths(image.root(), seen);
+            }
+        }
+    }
+    for node in group.children() {
+        total += match node {
+            usvg::Node::Path(path) => {
+                let mut count = 1;
+                if let Some(fill) = path.fill() {
+                    count += count_paint_paths(fill.paint(), seen);
+                }
+                if let Some(stroke) = path.stroke() {
+                    count += count_paint_paths(stroke.paint(), seen);
+                }
+                count
+            }
+            usvg::Node::Text(text) => count_group_paths(text.flattened(), seen),
+            usvg::Node::Group(inner) => count_group_paths(inner, seen),
+            usvg::Node::Image(image) => match image.kind() {
+                usvg::ImageKind::SVG(tree) => count_group_paths(tree.root(), seen),
+                _ => 0,
+            },
+        };
+    }
+    total
+}
+
+/// Counts path shapes usvg produces for an SVG with no fonts loaded, including referenced
+/// patterns, masks, clip paths, and filter images.
 pub fn count_svg_paths(text: &str) -> Result<u32> {
     let tree = Tree::from_str(text, &Options::default()).context("could not parse the SVG")?;
-    Ok(count_group_paths(tree.root()))
+    Ok(count_group_paths(tree.root(), &mut HashSet::new()))
 }
 
 /// Parses an SVG once with the film's fonts and records it directly as a Skia picture.

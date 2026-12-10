@@ -761,11 +761,13 @@ export interface DecodedVideo {
    */
   readonly sound: Effect.Effect<Samples, AssetError> | undefined
   /**
-   * Decoded straight-RGBA pixels for the frame showing `time` seconds in, at the composition's
-   * frame rate. Values outside `[0, seconds)` clamp to the first or last frame. Backed by a
-   * decoder bound to the `Scope` that loaded the assets; do not mutate the returned `rgba` buffer.
+   * Decoded straight-RGBA pixels for the frame showing `at` into the video, at the composition's
+   * frame rate. Takes a `Duration` or span in words (`"2.5 seconds"`, `Duration.seconds(2.5)`); a
+   * bare number does not compile because Effect reads numbers as milliseconds. Values outside
+   * `[0, seconds)` clamp to the first or last frame. Backed by a decoder bound to the `Scope` that
+   * loaded the assets; do not mutate the returned `rgba` buffer.
    */
-  readonly frameAt: (time: number) => Effect.Effect<VideoFrame, AssetError>
+  readonly frameAt: (at: Exclude<Duration.Input, number | bigint>) => Effect.Effect<VideoFrame, AssetError>
 }
 
 /**
@@ -1170,9 +1172,11 @@ const decodeVideo = Effect.fnUntraced(function* (
     cursor = undefined
     return old === undefined ? Effect.void : Scope.close(old.owner, Exit.void)
   })
-  const frameAt = (time: number) =>
+  const frameAt = (at: Exclude<Duration.Input, number | bigint>) =>
     lock.withPermits(1)(
       Effect.gen(function* () {
+        const duration = Duration.fromInputUnsafe(at)
+        const time = Duration.isFinite(duration) ? Duration.toSeconds(duration) : seconds
         let index = Math.min(frames - 1, Math.max(0, Math.floor(time * fps + 1e-6)))
         while (index >= 0) {
           const saved = cache.get(index)

@@ -596,6 +596,32 @@ describe("SVG images", () => {
       expect(embeddedPixels.some((value) => value > 0)).toBe(true)
       const lost = loaded.images.get(Scene.AssetId.make("Lost"))
       expect(lost?.type === "image/svg+xml" ? lost.missingFonts : undefined).toEqual(["Nowhere"])
+      // Embedded SVGs referenced through a used <pattern> also resolve composition font keys and missingFonts.
+      const patternWith = (inner: string) =>
+        `<svg xmlns="http://www.w3.org/2000/svg" width="320" height="60">` +
+        `<defs><pattern id="p" width="320" height="60" patternUnits="userSpaceOnUse">` +
+        `<image width="320" height="60" href="data:image/svg+xml;base64,${Buffer.from(inner).toString("base64")}"/>` +
+        `</pattern></defs><rect width="320" height="60" fill="url(#p)"/></svg>`
+      const patternFile = path.join(directory, "Pattern.svg")
+      const patternLostFile = path.join(directory, "PatternLost.svg")
+      yield* fs.writeFileString(patternFile, patternWith(words("Heading")))
+      yield* fs.writeFileString(patternLostFile, patternWith(words("Nowhere")))
+      const patterned = yield* skia({
+        fonts: [Assets.font("Body", inter), Assets.font("Heading", mono.path)],
+        images: [Assets.image("Pattern", patternFile), Assets.image("PatternLost", patternLostFile)],
+      })
+      const patternPixels = yield* patterned.canvas.rgba(
+        Scene.Frame({
+          width: 320,
+          height: 60,
+          root: Scene.Group({
+            children: [Scene.Image({ asset: Scene.AssetId.make("Pattern"), width: 320, height: 60 })],
+          }),
+        }),
+      )
+      expect(patternPixels).toEqual(alonePixels)
+      const patternLost = patterned.loaded.images.get(Scene.AssetId.make("PatternLost"))
+      expect(patternLost?.type === "image/svg+xml" ? patternLost.missingFonts : undefined).toEqual(["Nowhere"])
     }).pipe(Effect.scoped, Effect.provide(services)),
   )
 

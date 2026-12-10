@@ -1,6 +1,7 @@
 import { layoutText, paddingOf } from "@corte/core/internal/text-lines"
 import { release } from "node:os"
 import * as Context from "effect/Context"
+import * as Duration from "effect/Duration"
 import * as Effect from "effect/Effect"
 import * as Layer from "effect/Layer"
 import type * as Path from "effect/Path"
@@ -385,7 +386,7 @@ const prepare = (binding: Binding, assets: Assets.Loaded, onGpu: boolean) =>
                     const span = Effect.withSpan(Measure.drawing.footage, {
                       attributes: { [Measure.name]: node.asset },
                     })
-                    const frame = yield* clip.frameAt(node.time).pipe(span)
+                    const frame = yield* clip.frameAt(Duration.seconds(node.time)).pipe(span)
                     href = `corte:video:${node.asset}:${frame.index}`
                     rawFrames.set(href, { ...frame, href })
                     frames.set(key, href)
