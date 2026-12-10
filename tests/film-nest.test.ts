@@ -32,10 +32,12 @@ const Fill = Video.view({
   name: "Fill",
   props: Schema.Struct({ color: Schema.String }),
   reads: { size: Video.Size },
-  view: (h, { color }) =>
-    h.rect
+  view: (h) => {
+    const { color } = h.props
+    return h.rect
       .geometry({ at: { x: 0, y: 0 }, width: h.reads.size.width, height: h.reads.size.height })
-      .style({ fill: color }),
+      .style({ fill: color })
+  },
 })
 
 const Black = Video.view({ name: "Black", view: (h) => h.group() })
@@ -45,11 +47,13 @@ const Split = Video.view({
   name: "Split",
   props: Schema.Struct({ left: Footage.Clip, right: Footage.Clip }),
   reads: { time: Video.Time },
-  view: (h, { left, right }) =>
-    h.group(
+  view: (h) => {
+    const { left, right } = h.props
+    return h.group(
       h.video.clip(left, h.reads.time).geometry({ at: { x: 0, y: 0 }, width: 20, height: 20 }),
       h.video.clip(right, h.reads.time).geometry({ at: { x: 20, y: 0 }, width: 20, height: 20 }),
-    ),
+    )
+  },
 })
 
 // A cut of two shots, a second of green, then a second of blue, at 20 by 20.
@@ -127,7 +131,8 @@ describe("Film.nest", () => {
         name: "Which",
         props: Schema.Struct({ left: Footage.Clip, right: Footage.Clip }),
         reads: { time: Video.Time, cut: Cut.Cut },
-        view: (h, { left, right }) => {
+        view: (h) => {
+          const { left, right } = h.props
           const color = (clip: Footage.Clip) =>
             Option.match(
               Option.flatMap(Cut.nested(h.reads.cut, clip, h.reads.time), (nested) =>
@@ -923,7 +928,10 @@ const Placed = (name: string, width: number, height: number) =>
     name,
     props: Schema.Struct({ clip: Footage.Clip }),
     reads: { time: Video.Time },
-    view: (h, { clip }) => h.group(h.video.clip(clip, h.reads.time).geometry({ at: { x: 0, y: 0 }, width, height })),
+    view: (h) => {
+      const { clip } = h.props
+      return h.group(h.video.clip(clip, h.reads.time).geometry({ at: { x: 0, y: 0 }, width, height }))
+    },
   })
 const Inset = Placed("Inset", 10, 10)
 const Whole = Placed("Whole", 40, 20)

@@ -8,7 +8,7 @@ A film has two halves. **Views** draw a picture for a given moment. The **timeli
 
 ## Views
 
-`Video.view` defines a view: a name, optional props, the shared values it reads, and a function that returns what to draw.
+`Video.view` defines a view with a name and a function that returns what to draw. Its declared props are on `h.props`.
 
 ```ts
 import { Schema } from "effect"
@@ -18,14 +18,16 @@ export const LowerThird = Video.view({
   name: "LowerThird",
   props: Schema.Struct({ name: Schema.String }),
   reads: { time: Video.Time },
-  view: (h, { name }) =>
-    h.group
+  view: (h) => {
+    const { name } = h.props
+    return h.group
       .overlap({ padding: 96, align: { x: "start", y: "end" } })
       .children(
         h.label
           .style({ fontSize: 56, fill: "#FFFAED", opacity: Animation.progress(h.reads.time.frame, 0, 12) })
           .children(name),
-      ),
+      )
+  },
 })
 ```
 
@@ -64,6 +66,41 @@ export const Board = Video.view({
 
 Leave the return type off. If you annotate it as `Video.Content`, callers can no longer chain methods like `.style()` on the result.
 
+### Slots
+
+Use a view function to share drawing code, a `Video.view` to give a reusable drawing its own props or reads, and named slots when the view owns the layout and the caller supplies parts of the picture. Both `Video.view` and `Video.component` take the same Effect UI slots.
+
+```ts
+import { Video } from "corte-video"
+import { View } from "effect/ui"
+
+const Panel = Video.view({
+  name: "Panel",
+  slots: ["title", "body"],
+  view: (h) =>
+    h.group
+      .column({ padding: 24, gap: 12 })
+      .geometry({ width: 400 })
+      .children(h.label.style({ fontSize: 32 }).children(h.slots.title), h.slots.body),
+})
+
+export const Board = Video.view({
+  name: "Board",
+  reads: { time: Video.Time },
+  view: (h) =>
+    Panel(h, {
+      slots: {
+        title: "Progress",
+        body: View.toNode(h.rect.geometry({ width: Math.min(h.reads.time.frame * 4, 352), height: 8 })),
+      },
+    }),
+})
+```
+
+The caller builds slot content with its own `h`. A component passed in a slot reads the caller's time and size. The receiving view controls where the slot is laid out. Place each slot at most once per render. An omitted slot draws nothing, and content for a slot the receiver leaves unplaced does not mount. To preview or prerender the panel with `VideoUI`, draw its caller, `Board` in this example.
+
+Slots take builders, child components, and arrays of content. If TypeScript reports excessive type instantiation for a builder in a slot, `View.toNode(builder)` supplies its finished node with the same drawing and requirements. A slot placed directly in a group takes drawings. To use a plain string, place the outlet inside a label, as with `title` above.
+
 ## The moment
 
 `h.reads.time` is a `Video.Now`. Its `frame` counts from the start of the shot, so a view doesn't need to know where its shot falls in the film.
@@ -90,7 +127,8 @@ const Ball = Video.view({
   name: "Ball",
   props: Schema.Struct({ drop: Moment.Moment, land: Moment.Moment }),
   reads: { time: Video.Time },
-  view: (h, { drop, land }) => {
+  view: (h) => {
+    const { drop, land } = h.props
     const fall = Moment.progress(h.reads.time.at, { from: drop, to: land, easing: Easing.easeIn })
     return h.group
       .style({ fill: "#101018" })
@@ -277,10 +315,12 @@ const Logo = Video.view({
 const Name = Video.view({
   name: "Name",
   props: Schema.Struct({ name: Schema.String }),
-  view: (h, { name }) =>
-    h.group
+  view: (h) => {
+    const { name } = h.props
+    return h.group
       .overlap({ padding: 96, align: { x: "start", y: "end" } })
-      .children(h.label.style({ fontSize: 56, fill: "#FFFFFF" }).children(name)),
+      .children(h.label.style({ fontSize: 56, fill: "#FFFFFF" }).children(name))
+  },
 })
 
 export const timeline = Effect.gen(function* () {
@@ -424,13 +464,15 @@ const Split = Video.view({
   name: "Split",
   props: Schema.Struct({ left: Footage.Clip, right: Footage.Clip }),
   reads: { time: Video.Time },
-  view: (h, { left, right }) =>
-    h.group
+  view: (h) => {
+    const { left, right } = h.props
+    return h.group
       .row()
       .children(
         h.video.clip(left, h.reads.time).geometry({ width: "fill", height: "fill" }),
         h.video.clip(right, h.reads.time).geometry({ width: "fill", height: "fill" }),
-      ),
+      )
+  },
 })
 
 export const timeline = Effect.gen(function* () {
@@ -462,11 +504,13 @@ import { Composition, Film, Video } from "corte-video"
 const Title = Video.view({
   name: "Title",
   props: Schema.Struct({ text: Schema.String }),
-  view: (h, { text }) =>
-    h.label
+  view: (h) => {
+    const { text } = h.props
+    return h.label
       .geometry({ align: "center" })
       .style({ fontSize: 96, fill: "#FFFFFF" })
-      .children(text),
+      .children(text)
+  },
 })
 
 export default Composition.entry(

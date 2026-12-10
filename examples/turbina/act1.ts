@@ -92,7 +92,8 @@ export const Pampas = Video.view({
   name: "Pampas",
   props: Schema.Struct({ herd: Said }),
   reads: { time: Video.Time },
-  view: (h, { herd }) => {
+  view: (h) => {
+    const { herd } = h.props
     const now = h.reads.time
     const { frame } = now
     const hero = cow({ position: [0, 0, 0], heading: 120, graze: 7 + 3 * Math.sin(frame / 11), texture: "skin" })
@@ -155,7 +156,8 @@ export const Spot = Video.view({
   name: "Spot",
   props: Schema.Struct({ mesh: Wire.Wire, triangles: Said, know: Said }),
   reads: { time: Video.Time },
-  view: (h, { mesh, triangles: counted, know }) => {
+  view: (h) => {
+    const { mesh, triangles: counted, know } = h.props
     const now = h.reads.time
     const { frame } = now
     const counting = Video.since(now, counted.start)
@@ -275,7 +277,8 @@ export const Cubo = Video.view({
     bite: Moment.Moment,
   }),
   reads: { time: Video.Time },
-  view: (h, { found, wide, pov, dont, bite }) => {
+  view: (h) => {
+    const { found, wide, pov, dont, bite } = h.props
     const now = h.reads.time
     const { frame } = now
     if (Video.since(now, bite) >= 0) return h.rect.style({ fill: "#000000" }).geometry(full)

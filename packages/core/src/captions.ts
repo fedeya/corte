@@ -234,7 +234,8 @@ type CaptionReads<S> = ReadsOnly<
  *   name: "Caption",
  *   props: Schema.Struct({ caption: Captions.Active }),
  *   reads: { time: Video.Time, cut: Cut.Cut },
- *   view: (h, { caption }) => {
+ *   view: (h) => {
+ *     const { caption } = h.props
  *     const night = Option.exists(Cut.at(h.reads.cut, h.reads.time.at), Cut.is(Night))
  *     return h.group
  *       .overlap({ padding: 64, align: { x: "center", y: "end" } })

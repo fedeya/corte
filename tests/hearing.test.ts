@@ -573,8 +573,9 @@ describe("Mix.listen and the cut's readers", () => {
         name: "Meter",
         props: Schema.Struct({ heard: Schema.Array(Mix.Listening) }),
         reads: { time: Video.Time, cut: Cut.Cut },
-        view: (h, { heard }) =>
-          h.group.children(
+        view: (h) => {
+          const { heard } = h.props
+          return h.group.children(
             heard.map((listening) =>
               h.label.children(
                 Option.match(Cut.level(h.reads.cut, listening, h.reads.time.at), {
@@ -583,14 +584,18 @@ describe("Mix.listen and the cut's readers", () => {
                 }),
               ),
             ),
-          ),
+          )
+        },
       })
       let ids: ReadonlyArray<string> = []
       const Screen = Video.view({
         name: "Screen",
         props: Schema.Struct({ clip: Footage.Clip }),
         reads: { time: Video.Time },
-        view: (h, { clip }) => h.video.clip(clip, h.reads.time).geometry({ width: 40, height: 20 }),
+        view: (h) => {
+          const { clip } = h.props
+          return h.video.clip(clip, h.reads.time).geometry({ width: 40, height: 20 })
+        },
       })
       const prepared = yield* Composition.prepare(
         Film.composition({
@@ -647,13 +652,15 @@ describe("Mix.listen and the cut's readers", () => {
         name: "Meter",
         props: Schema.Struct({ heard: Mix.Listening }),
         reads: { time: Video.Time, cut: Cut.Cut },
-        view: (h, { heard }) =>
-          h.label.children(
+        view: (h) => {
+          const { heard } = h.props
+          return h.label.children(
             Option.match(Cut.level(h.reads.cut, heard, h.reads.time.at), {
               onNone: () => "none",
               onSome: (db) => `${Math.round(db)}`,
             }),
-          ),
+          )
+        },
       })
       const prepared = yield* Composition.prepare(
         Film.composition({

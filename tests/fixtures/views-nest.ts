@@ -13,11 +13,13 @@ const Wall = Video.view({
   name: "Wall",
   props: Schema.Struct({ playing: Footage.Clip }),
   reads: { time: Video.Time },
-  view: (h, { playing }) =>
-    h.group(
+  view: (h) => {
+    const { playing } = h.props
+    return h.group(
       h.video.clip(playing, h.reads.time).geometry({ at: { x: 0, y: 0 }, width: 20, height: 20 }),
       h.video.clip(playing, h.reads.time).geometry({ at: { x: 40, y: 0 }, width: 20, height: 20 }),
-    ),
+    )
+  },
 })
 
 export default Composition.entry(

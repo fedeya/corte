@@ -331,14 +331,16 @@ const Screen = Video.view({
   name: "Screen",
   props: Schema.Struct({ clip: Footage.Clip, title: Schema.String }),
   reads: { time: Video.Time },
-  view: (h, { clip, title }) =>
-    h.group(
+  view: (h) => {
+    const { clip, title } = h.props
+    return h.group(
       h.video.clip(clip, h.reads.time).geometry({ width: "fill", height: "fill" }),
       h.group
         .geometry({ width: "fill", height: "fill" })
         .overlap({ padding: 80, align: { x: "start", y: "end" } })
         .children(h.label.style({ fontSize: 64, fill: "#FFFFFF" }).children(title)),
-    ),
+    )
+  },
 })
 
 export const timeline = Effect.gen(function* () {

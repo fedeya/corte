@@ -807,7 +807,7 @@ describe.concurrent("the CLI answers in JSON", { timeout: 60_000 }, () => {
             "const Title = Video.view({",
             '  name: "Title",',
             "  props: Props,",
-            '  view: (h, { title }) => h.label.geometry({ at: { x: 0, y: 0 }, anchor: { y: "baseline" } }).children(title),',
+            '  view: (h) => h.label.geometry({ at: { x: 0, y: 0 }, anchor: { y: "baseline" } }).children(h.props.title),',
             "})",
             "export default Composition.entry(",
             "  Film.composition({",

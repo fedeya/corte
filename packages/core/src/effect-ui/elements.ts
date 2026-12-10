@@ -182,8 +182,24 @@ class Holder<Msg, R = never> extends View.ElementBuilder<Msg, R> {
     ...inputs: C
   ): View.WithRequirements<This, View.Requirements<C[number]>>
   children(...inputs: ReadonlyArray<View.Input<Msg, unknown>>): unknown {
-    return View.withNoTextContent(this, inputs, { name, textParents })
+    return withDrawings(this, inputs)
   }
+}
+
+const withDrawings = <Msg, B extends View.ElementBuilder<Msg, unknown>>(
+  builder: B,
+  inputs: ReadonlyArray<View.Input<Msg, unknown>>,
+): B => {
+  // A drawing-only outlet in Effect UI replaces text with an empty marker and queues a failure.
+  // The zero-budget render can finish before that failure. Keep outlet content for the scene
+  // converter to check in export and preview, and check direct children here as usual.
+  const drawn = View.withContent(builder, inputs)
+  if (drawn.content?.some((child) => child._tag === "Text")) {
+    throw new Error(
+      `<${builder.tag}> can't hold text in the ${name} vocabulary; text goes inside ${textParents.join(", ")}`,
+    )
+  }
+  return drawn
 }
 
 /** What each layout takes, besides its direction. */
@@ -595,7 +611,7 @@ class Texture<Msg, R = never> extends View.ElementBuilder<Msg, R> {
     const held =
       inputs.length === 1 && isContent(only)
         ? only
-        : View.withNoTextContent(new Group<Msg>("group").overlap({ fit: "expand" }), inputs, { name, textParents })
+        : withDrawings(new Group<Msg>("group").overlap({ fit: "expand" }), inputs)
     // Elements aren't in the path of the components under them, so every texture a view draws keys
     // its provider apart: by the key given, or by its name, which `Needs` gives first, and how many of
     // that name the view drew before it, as a world in a world draws its textures twice.
@@ -610,11 +626,7 @@ class Texture<Msg, R = never> extends View.ElementBuilder<Msg, R> {
     const before = drawing.drawn.get(named) ?? 0
     drawing.drawn.set(named, before + 1)
     const key = this.elementKey ?? (before === 0 ? `texture ${named}` : `texture ${named} ${before + 1}`)
-    return View.withNoTextContent(
-      this,
-      [SizeProvider(drawing.h, { key, props: { size: { width, height } }, view: () => held })],
-      { name, textParents },
-    )
+    return withDrawings(this, [SizeProvider(drawing.h, { key, props: { size: { width, height } }, view: () => held })])
   }
 }
 

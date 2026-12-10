@@ -211,7 +211,8 @@ export const Turbina = Video.view({
   name: "Turbina",
   props: Schema.Struct({ drop: Moment.Moment }),
   reads: { time: Video.Time, cut: Cut.Cut },
-  view: (h, { drop }) => {
+  view: (h) => {
+    const { drop } = h.props
     const now = h.reads.time
     const { cut } = h.reads
     const beat = beatNow(cut, now)

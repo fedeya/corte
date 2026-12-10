@@ -259,7 +259,10 @@ describe("Transition.make", () => {
         name: "Outer",
         props: Schema.Struct({ clip: Footage.Clip }),
         reads: { time: Video.Time },
-        view: (h, { clip }) => h.video.clip(clip, h.reads.time).geometry({ width: "fill", height: "fill" }),
+        view: (h) => {
+          const { clip } = h.props
+          return h.video.clip(clip, h.reads.time).geometry({ width: "fill", height: "fill" })
+        },
       })
 
       const prepared = yield* prepare(

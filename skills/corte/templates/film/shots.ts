@@ -31,7 +31,8 @@ export const Hook = Video.view({
   name: "Hook",
   props: Schema.Struct({ punch: Moment.Moment }),
   reads: { time: Video.Time },
-  view: (h, { punch }) => {
+  view: (h) => {
+    const { punch } = h.props
     const now = h.reads.time
     const pop = Animation.spring({
       frame: Video.since(now, punch),
@@ -66,7 +67,8 @@ export const Turn = Video.view({
   name: "Turn",
   props: Schema.Struct({ setup: Said, change: Said }),
   reads: { time: Video.Time, cut: Cut.Cut },
-  view: (h, { setup, change }) => {
+  view: (h) => {
+    const { setup, change } = h.props
     const now = h.reads.time
     const morph = Animation.spring({ frame: Video.since(now, change.start), fps: now.fps, stiffness: 160, damping: 14 })
     const beat = 1 + 0.04 * pulse(h.reads.cut, now)
@@ -115,7 +117,8 @@ export const Button = Video.view({
   name: "Button",
   props: Schema.Struct({ hit: Moment.Moment }),
   reads: { time: Video.Time },
-  view: (h, { hit }) => {
+  view: (h) => {
+    const { hit } = h.props
     const now = h.reads.time
     const age = Video.since(now, hit)
     const slam = Animation.spring({ frame: age, fps: now.fps, stiffness: 300, damping: 16 })

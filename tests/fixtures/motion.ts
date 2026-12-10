@@ -9,8 +9,10 @@ import { Composition, Film, Video } from "corte-video"
 const Ball = Video.view({
   name: "Ball",
   props: Schema.Struct({ x: Schema.Finite }),
-  view: (h, { x }) =>
-    h.ellipse.geometry({ at: { x, y: 140 }, anchor: "center", width: 20, height: 20 }).style({ fill: "#E8543A" }),
+  view: (h) => {
+    const { x } = h.props
+    return h.ellipse.geometry({ at: { x, y: 140 }, anchor: "center", width: 20, height: 20 }).style({ fill: "#E8543A" })
+  },
 })
 
 const Post = Video.view({
@@ -21,20 +23,28 @@ const Post = Video.view({
 const Bird = Video.view({
   name: "Bird",
   props: Schema.Struct({ x: Schema.Finite }),
-  view: (h, { x }) => h.rect.geometry({ at: { x, y: 20 }, width: 12, height: 6 }).style({ fill: "#202020" }),
+  view: (h) => {
+    const { x } = h.props
+    return h.rect.geometry({ at: { x, y: 20 }, width: 12, height: 6 }).style({ fill: "#202020" })
+  },
 })
 
 const Kite = Video.view({
   name: "Kite",
   props: Schema.Struct({ x: Schema.Finite }),
-  view: (h, { x }) => h.rect.geometry({ at: { x, y: 40 }, width: 20, height: 20 }).style({ fill: "#30A0E0" }),
+  view: (h) => {
+    const { x } = h.props
+    return h.rect.geometry({ at: { x, y: 40 }, width: 20, height: 20 }).style({ fill: "#30A0E0" })
+  },
 })
 
 const Moon = Video.view({
   name: "Moon",
   props: Schema.Struct({ x: Schema.Finite }),
-  view: (h, { x }) =>
-    h.ellipse.geometry({ at: { x, y: 20 }, anchor: "center", width: 10, height: 10 }).style({ fill: "#F0E8C0" }),
+  view: (h) => {
+    const { x } = h.props
+    return h.ellipse.geometry({ at: { x, y: 20 }, anchor: "center", width: 10, height: 10 }).style({ fill: "#F0E8C0" })
+  },
 })
 
 const Field = Video.view({

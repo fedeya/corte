@@ -78,7 +78,10 @@ const view = (era: Era) =>
     name: era,
     props: Props,
     reads: { time: Video.Time, fonts: Video.Fonts, cut: Cut.Cut },
-    view: (h, { lines }) => parts[era](h, h.reads.time, context(h.reads.fonts, h.reads.cut, era, era, lines)),
+    view: (h) => {
+      const { lines } = h.props
+      return parts[era](h, h.reads.time, context(h.reads.fonts, h.reads.cut, era, era, lines))
+    },
   })
 
 const views: Readonly<Record<Era, ReturnType<typeof view>>> = {
@@ -215,7 +218,8 @@ const Caption = Video.view({
   name: "Caption",
   props: Schema.Struct({ caption: Captions.Active }),
   reads: { time: Video.Time },
-  view: (h, { caption }) => {
+  view: (h) => {
+    const { caption } = h.props
     const look = looks[eraAt(h.reads.time.frame).era]
     const rise = Math.min(1, caption.age / 6)
     // At the foot of the frame, in the middle.

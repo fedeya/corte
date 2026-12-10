@@ -153,11 +153,27 @@ type VisibleNode = Exclude<Renderer.ServerNode, { readonly _tag: "Range" }>
 
 // The views each scene node was drawn by, the innermost instance's path, kept to name the view that
 // drew a value the scene doesn't take.
-type Drawers = WeakMap<object, string>
+type Drawers = WeakMap<object, { readonly node: VisibleNode; readonly path: string }>
 
 // The view instances each scene node starts: a view's root element, and the views whose ranges
 // open on it.
 type Starts = WeakMap<object, ReadonlyArray<DrawnBy.Instance>>
+
+const providerNames = new Set<string>([
+  TimeAt.definition.name,
+  SizeProvider.definition.name,
+  FontsProvider.definition.name,
+  CutProvider.definition.name,
+])
+
+// Server ranges for outlets end in `Receiver[key]/[slot]`. The receiver's parent authored the
+// content, through any of corte's providers that run part of that parent's view.
+const rangeOwner = (path: string): string => {
+  if (path[path.lastIndexOf("/") + 1] !== "[") return path
+  const segments = path.split("/").slice(0, -2)
+  while (providerNames.has(DrawnBy.viewName(segments.at(-1) ?? ""))) segments.pop()
+  return segments.join("/")
+}
 
 // Nodes as drawn, each with the path of the innermost view instance it's in, and the ranges that
 // open on it, outermost first: a range is one instance, the nodes it holds at its top its own.
@@ -167,8 +183,11 @@ function* visible(
   opening: ReadonlyArray<string> = [],
 ): IterableIterator<readonly [VisibleNode, string, ReadonlyArray<string>]> {
   for (const node of nodes) {
-    if (node._tag === "Range") yield* visible(node.children, node.path, [...opening, node.path])
-    else yield [node, view, opening]
+    if (node._tag === "Range") {
+      yield* visible(node.children, rangeOwner(node.path), [...opening, node.path])
+    }
+    // Effect UI represents an unfilled outlet with an empty text node to keep its position.
+    else if (node._tag !== "Text" || node.text !== "") yield [node, view, opening]
   }
 }
 
@@ -203,12 +222,12 @@ const sceneNode = Effect.fnUntraced(function* (
     // What's wrong where it's drawn is the innermost view's: a view inside it named it already.
     Effect.mapError((error) =>
       error.reason._tag === "InvalidTreeError" && error.reason.view === undefined
-        ? treeError(error.reason.problem, viewName(at))
+        ? treeError(error.reason.problem, viewName(drawnIn(node, Host.ownerOf(node) ?? at)))
         : error,
     ),
   )
   if (typeof built === "object" && built !== null) {
-    drawers.set(built, at)
+    drawers.set(built, { node, path: at })
     // Where instances start: the views whose ranges open here, and a view's root element.
     const named = node._tag === "Element" ? node.props[viewProp] : undefined
     const opened = DrawnBy.ranges(opening)
@@ -305,7 +324,7 @@ const sceneNodeOf = Effect.fnUntraced(function* (
           children.push(yield* sceneNode(inner, inTexture, drawers, starts, opening, placedSlots, slots))
         }
         const input = { ...fieldsOf(paint), children }
-        drawers.set(input, texture)
+        drawers.set(input, { node: child, path: texture })
         inputs.push(input)
       }
       return { ...fieldsOf(node.props["paint"]), _tag: "Pixels", ...(inputs.length === 0 ? {} : { inputs }) }
@@ -330,7 +349,7 @@ const sceneNodeOf = Effect.fnUntraced(function* (
         }
         const paint: unknown = child.props["paint"]
         const run = { ...fieldsOf(paint), text }
-        drawers.set(run, span)
+        drawers.set(run, { node: child, path: span })
         runs.push(run)
         styled = true
       }
@@ -370,15 +389,16 @@ const invalidScene = (scene: unknown, error: Schema.SchemaError, drawers: Drawer
   if (issue === undefined) return treeError(`A view drew an invalid scene: ${error.message}`)
   const path = (issue.path ?? []).map((segment) => (typeof segment === "object" ? segment.key : segment))
   let at: unknown = scene
-  let view: string | undefined
+  let drawer: { readonly node: VisibleNode; readonly path: string } | undefined
   for (const key of path) {
-    if (typeof at === "object" && at !== null) view = drawers.get(at) ?? view
+    if (typeof at === "object" && at !== null) drawer = drawers.get(at) ?? drawer
     at = Predicate.hasProperty(at, key) ? at[key] : undefined
   }
   const value = shown(at)
   const got = value === undefined || issue.message.includes(", got ") ? "" : `, got ${value}`
   const where = path.map((key) => (typeof key === "number" ? `[${key}]` : `[${JSON.stringify(String(key))}]`))
-  const name = view === undefined ? undefined : viewName(view)
+  const name =
+    drawer === undefined ? undefined : viewName(drawnIn(drawer.node, Host.ownerOf(drawer.node) ?? drawer.path))
   return treeError(
     `${name === undefined ? "A view" : `The view "${name}"`} drew an invalid scene: ${issue.message}${got}\n  at ${where.join("")}`,
     name,
@@ -467,7 +487,7 @@ const compile = Effect.fnUntraced(function* (
     (Predicate.isObject(group) ? drawers.get(group) : undefined) ??
     (Predicate.isObject(node) ? drawers.get(node) : undefined)
   if (rootDrawer !== undefined) {
-    const owner = viewName(rootDrawer)
+    const owner = viewName(rootDrawer.path)
     if (owner.length > 0) DrawnBy.setOwner(decoded.root, owner)
   }
   if (slots === undefined || placedSlots.size === 0) return decoded
@@ -898,6 +918,7 @@ const mountTree = Effect.fnUntraced(function* <Name extends string, Props, Model
     Effect.provide(Renderer.layer(host.host)),
     Effect.provideService(MessageLog.MessageLog, watch(trouble)),
   )
+  host.trackOwners(root)
 
   const closed = yield* Ref.make(false)
   yield* Effect.addFinalizer(() => Ref.set(closed, true))
@@ -988,7 +1009,10 @@ export interface Mounted<Model, Msg, Props> {
  * const LiveClock = Video.view({
  *   name: "LiveClock",
  *   props: Schema.Struct({ now: Video.Now }),
- *   view: (h, { now }) => Video.at(h, { key: "clock", now }, () => Clock(h, {})),
+ *   view: (h) => {
+ *     const { now } = h.props
+ *     return Video.at(h, { key: "clock", now }, () => Clock(h, {}))
+ *   },
  * })
  *
  * const at = (frame: number) => Video.makeNow({ frame, durationInFrames: 60, fps: 30 })
