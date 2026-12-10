@@ -309,4 +309,5 @@ export const Underlined = Video.view({
 })
 ```
 
-Widths come from the font's own tables, so they match the render. Kerning isn't applied.
+Widths from loaded fonts use the same text shaping as the Skia render, including kerning and
+ligatures.

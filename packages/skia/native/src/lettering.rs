@@ -52,6 +52,12 @@ pub struct Run {
     paint: Style,
 }
 
+pub struct TextRun<'a> {
+    pub font: usize,
+    pub size: f32,
+    pub text: &'a str,
+}
+
 struct Glyph {
     id: u16,
     x: f32,
@@ -171,22 +177,22 @@ fn shape(
         .collect())
 }
 
-pub(crate) fn draw(
-    canvas: &Canvas,
-    frame: &Drawing,
-    x: f32,
-    y: f32,
-    runs: &[Run],
+struct ShapedSpan<'a> {
+    style: usize,
+    face: &'a Face,
+    glyphs: Vec<Glyph>,
+}
+
+fn shape_line<'a>(
+    faces: &'a [Face],
+    runs: &[TextRun<'_>],
     spacing: f32,
-    anchor: Option<Anchor>,
-    curve: Option<&Curve>,
-) -> Result<()> {
-    let faces = &frame.assets.fonts;
+) -> Result<(f32, Vec<ShapedSpan<'a>>)> {
     let mut text = String::new();
     let mut style_ends = Vec::with_capacity(runs.len());
     for run in runs {
         anyhow::ensure!(run.font < faces.len(), "missing declared font");
-        text.push_str(&run.text);
+        text.push_str(run.text);
         style_ends.push(text.len());
     }
     let spans = visual_spans(&text, &style_ends, |style, cluster| {
@@ -211,8 +217,38 @@ pub(crate) fn draw(
         let face = &faces[span.font];
         let glyphs = shape(&text, &span, &face.shape, run.size, spacing)?;
         width += glyphs.iter().map(|g| g.advance).sum::<f32>();
-        shaped.push((span.style, face, glyphs));
+        shaped.push(ShapedSpan {
+            style: span.style,
+            face,
+            glyphs,
+        });
     }
+    Ok((width, shaped))
+}
+
+pub(crate) fn width(faces: &[Face], runs: &[TextRun<'_>], spacing: f32) -> Result<f32> {
+    shape_line(faces, runs, spacing).map(|(width, _)| width)
+}
+
+pub(crate) fn draw(
+    canvas: &Canvas,
+    frame: &Drawing,
+    x: f32,
+    y: f32,
+    runs: &[Run],
+    spacing: f32,
+    anchor: Option<Anchor>,
+    curve: Option<&Curve>,
+) -> Result<()> {
+    let text_runs: Vec<_> = runs
+        .iter()
+        .map(|run| TextRun {
+            font: run.font,
+            size: run.size,
+            text: &run.text,
+        })
+        .collect();
+    let (width, shaped) = shape_line(&frame.assets.fonts, &text_runs, spacing)?;
     let saved = canvas.save();
     let (x, y) = if curve.is_some() {
         canvas.translate((x, y));
@@ -238,7 +274,12 @@ pub(crate) fn draw(
         };
     let mut outline = PathBuilder::new();
     let mut spans = shaped.into_iter().peekable();
-    while let Some((style, face, glyphs)) = spans.next() {
+    while let Some(ShapedSpan {
+        style,
+        face,
+        glyphs,
+    }) = spans.next()
+    {
         let run = &runs[style];
         let mut font = Font::from_typeface(face.face.clone(), run.size);
         font.set_hinting(FontHinting::None);
@@ -270,7 +311,7 @@ pub(crate) fn draw(
             }
             cursor += g.advance;
         }
-        if spans.peek().is_none_or(|next| next.0 != style) {
+        if spans.peek().is_none_or(|next| next.style != style) {
             run.paint.draw(canvas, outline.detach())?;
         }
     }

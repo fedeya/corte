@@ -1,3 +1,5 @@
+mod font;
+
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use std::rc::Rc;
@@ -330,6 +332,44 @@ impl Task for Render {
             bytes: TrackedBuffer(bytes),
             layer_pixels,
         })
+    }
+}
+
+#[napi]
+pub struct SkiaText {
+    assets: Assets,
+}
+
+#[napi(object)]
+pub struct TextRun {
+    pub font: u32,
+    pub size: f64,
+    pub text: String,
+}
+
+#[napi]
+impl SkiaText {
+    #[napi(constructor)]
+    pub fn new(fonts: Vec<Uint8Array>) -> Result<Self> {
+        let assets =
+            Assets::new(fonts.iter().map(|font| font.to_vec()).collect()).map_err(failure)?;
+        Ok(Self { assets })
+    }
+
+    #[napi]
+    pub fn width(&self, runs: Vec<TextRun>, spacing: f64) -> Result<f64> {
+        let runs: Vec<_> = runs
+            .iter()
+            .map(|run| video_skia::TextRun {
+                font: run.font as usize,
+                size: run.size as f32,
+                text: &run.text,
+            })
+            .collect();
+        self.assets
+            .text_width(&runs, spacing as f32)
+            .map(f64::from)
+            .map_err(failure)
     }
 }
 
