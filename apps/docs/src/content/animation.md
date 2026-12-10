@@ -10,16 +10,16 @@ The `Animation` module is plain math on a frame number. Each example below is a 
 
 ## Progress and easing
 
-`Animation.progress(frame, start, duration, easing)` goes from 0 to 1 over a stretch of frames, and holds at 0 before and at 1 after. The easings are `linear` (the default), `easeIn`, `easeOut`, `easeInOut`, `backIn`, `backOut` and `elasticOut`.
+`Animation.progress(frame, start, duration, easing)` goes from 0 to 1 over a stretch of frames. It holds at 0 before and at 1 after. Use `Easing.linear` (the default), `Easing.easeIn`, `Easing.easeOut`, `Easing.easeInOut`, `Easing.backIn`, `Easing.backOut` or `Easing.elasticOut`.
 
 ```ts
-import { Animation, Video } from "corte-video"
+import { Animation, Easing, Video } from "corte-video"
 
 export const Slide = Video.view({
   name: "Slide",
   reads: { time: Video.Time },
   view: (h) => {
-    const slide = Animation.progress(h.reads.time.frame, 30, 20, "easeOut") // frames 30 to 50
+    const slide = Animation.progress(h.reads.time.frame, 30, 20, Easing.easeOut) // frames 30 to 50
     return h.rect.geometry({ at: { x: 120 + 600 * slide, y: 300 }, width: 120, height: 120 }).style({ fill: "#FF6443" })
   },
 })
@@ -27,12 +27,30 @@ export const Slide = Video.view({
 
 To animate between moments rather than frames, such as from when a line starts to when it ends, use `Moment.progress(now.at, { from, to, easing })` (see [Films](/docs/compositions)).
 
+### Design a curve
+
+Use the same curve in motion, a transition, an audio fade or a keyframe envelope. Changing the duration stretches the curve over the new span. Its input runs from 0 to 1, and the output can overshoot or move backwards between those endpoints. Transitions sample progress on the film's frame grid, so changing the frame rate can move the visible frame of a sharp jump.
+
+```ts
+import { Easing, Transition } from "corte-video"
+
+export const glide = Easing.cubicBezier({ x1: 0.22, y1: 0.8, x2: 0.3, y2: 1 })
+export const settle = Easing.piecewise([
+  [0, 0],
+  [0.68, 1.08, glide],
+  [1, 1, Easing.easeInOut],
+])
+export const wipe = Transition.wipe("0.6 seconds").pipe(Transition.easing(glide))
+```
+
+`Easing.cubicBezier` uses the two control points of CSS `cubic-bezier`. In a `piecewise` curve, each point after the first can ease the way to it. Repeating a progress value makes a jump there. For a curve defined by a formula, `Easing.sample(t => t ** 1.5, { segments: 256 })` approximates it with straight lines between samples. Create that value once and reuse it. Read any curve with `Easing.evaluate(curve, progress)`, or put `Easing.Easing` in a Schema to store the curve in JSON or pass it to an Effect UI component.
+
 ## Interpolate
 
 `Animation.interpolate(frame, points, easing)` reads a value off `[frame, value]` points, and holds the first and last values outside them:
 
 ```ts
-import { Animation, Video } from "corte-video"
+import { Animation, Easing, Video } from "corte-video"
 
 export const Card = Video.view({
   name: "Card",
@@ -47,13 +65,13 @@ export const Card = Video.view({
         [90, 360],
         [110, -200],
       ],
-      "easeInOut",
+      Easing.easeInOut,
     )
     // A point can carry the easing of the way to it.
     const lift = Animation.interpolate(frame, [
       [84, 0],
-      [87, -0.08, "easeOut"],
-      [108, 1, "backOut"],
+      [87, -0.08, Easing.easeOut],
+      [108, 1, Easing.backOut],
     ])
     // The card's middle rides the frame's middle line at `y`, and it scales about its middle.
     return h.rect
@@ -71,7 +89,9 @@ A track that comes as data, from a file or a model's answer, is decoded with `An
 import { Schema } from "effect"
 import { Animation } from "corte-video"
 
-const track = Schema.decodeUnknownSync(Animation.Track)(JSON.parse("[[0, 0], [30, 1, \"easeOut\"]]"))
+const track = Schema.decodeUnknownSync(Animation.Track)(
+  JSON.parse('[[0, 0], [30, 1, { "_tag": "Preset", "name": "easeOut" }]]'),
+)
 
 export const at = (frame: number) => Animation.interpolate(frame, track)
 ```

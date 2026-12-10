@@ -1,9 +1,9 @@
 import { expect, it } from "@effect/vitest"
 import { Effect, FileSystem, Layer, Path, Schema } from "effect"
 import { assets } from "../examples/hello-video/settings.ts"
-import { Easing, interpolate, noise, progress, random, spring, Track, typewriter } from "corte-video/Animation"
+import { interpolate, noise, progress, random, spring, Track, typewriter } from "corte-video/Animation"
 import { FrameIndex, make, prepare } from "corte-video/Composition"
-import { Assets, type Rasterizer, Scene, Skia, Video, VideoUI } from "corte-video"
+import { Easing, Assets, type Rasterizer, Scene, Skia, Video, VideoUI } from "corte-video"
 import * as Strip from "../packages/core/src/render/strip.ts"
 import { fonts as declared, mono, Mono, services, skia, withCache } from "./support.ts"
 
@@ -287,14 +287,16 @@ it("eases, springs and types", () => {
         [0, 0],
         [10, 1],
       ],
-      "easeOut",
+      Easing.easeOut,
     ),
-  ).toBeCloseTo(Easing.easeOut(0.5))
+  ).toBeCloseTo(Easing.evaluate(Easing.easeOut, 0.5))
   expect(progress(20, 10, 10)).toBe(1)
   // Linear unless eased, as Moment.progress is.
   expect(progress(15, 10, 10)).toBe(0.5)
-  expect(progress(15, 10, 10, "easeOut")).toBeCloseTo(Easing.easeOut(0.5))
-  expect(Math.max(...Array.from({ length: 30 }, (_, frame) => Easing.backOut(frame / 29)))).toBeGreaterThan(1)
+  expect(progress(15, 10, 10, Easing.easeOut)).toBeCloseTo(Easing.evaluate(Easing.easeOut, 0.5))
+  expect(
+    Math.max(...Array.from({ length: 30 }, (_, frame) => Easing.evaluate(Easing.backOut, frame / 29))),
+  ).toBeGreaterThan(1)
 
   const bouncy = Array.from({ length: 90 }, (_, frame) => spring({ frame, fps: 30, damping: 8 }))
   expect(Math.max(...bouncy)).toBeGreaterThan(1.1)
@@ -340,7 +342,7 @@ it("eases each point of a track by its own curve, at any frame", () => {
   const lift = (frame: number) =>
     interpolate(frame, [
       [0, 0],
-      [10, 1, "backOut"],
+      [10, 1, Easing.backOut],
       [20, 0],
     ])
   expect(Math.max(...Array.from({ length: 11 }, (_, frame) => lift(frame)))).toBeGreaterThan(1)
@@ -348,7 +350,7 @@ it("eases each point of a track by its own curve, at any frame", () => {
   expect(lift(15)).toBeCloseTo(0.5)
   // A view's frames can be negative or between two.
   expect(lift(-2)).toBe(0)
-  expect(lift(2.5)).toBeCloseTo(Easing.backOut(0.25))
+  expect(lift(2.5)).toBeCloseTo(Easing.evaluate(Easing.backOut, 0.25))
   expect(() =>
     interpolate(0, [
       [4, 0],
@@ -364,7 +366,7 @@ it("eases each point of a track by its own curve, at any frame", () => {
     ])
   expect([flash(29), flash(30), flash(35), flash(40)]).toEqual([0, 1, 0.5, 0])
   // The first point has nothing to ease from.
-  const eased = [0, 0, "easeIn"] as const
+  const eased = [0, 0, Easing.easeIn] as const
   // @ts-expect-error the first point takes no easing
   expect(interpolate(5, [eased, [10, 1]])).toBe(0.5)
 })
@@ -372,8 +374,10 @@ it("eases each point of a track by its own curve, at any frame", () => {
 it("decodes a track that comes as data into the points interpolate takes, or says what's wrong", () => {
   const decode = Schema.decodeUnknownExit(Track)
   // As it comes from a file.
-  const track = Schema.decodeUnknownSync(Track)(JSON.parse('[[0, 0], [12, 1, "backOut"], [12, 0.5]]'))
-  expect([interpolate(6, track), interpolate(12, track)]).toEqual([Easing.backOut(0.5), 0.5])
+  const track = Schema.decodeUnknownSync(Track)(
+    JSON.parse('[[0, 0], [12, 1, {"_tag": "Preset", "name": "backOut"}], [12, 0.5]]'),
+  )
+  expect([interpolate(6, track), interpolate(12, track)]).toEqual([Easing.evaluate(Easing.backOut, 0.5), 0.5])
   const failure = (input: unknown) => {
     const exit = decode(input)
     return exit._tag === "Failure" ? String(exit.cause) : "decoded"
@@ -385,22 +389,71 @@ it("decodes a track that comes as data into the points interpolate takes, or say
     ]),
   ).toContain("A point at frame 2 can't come after the one at frame 4")
   expect(failure([[0, Number.NaN]])).not.toBe("decoded")
-  expect(failure([[0, 0, "easeOut"]])).not.toBe("decoded")
+  expect(failure([[0, 0, Easing.easeOut]])).not.toBe("decoded")
   expect(
     failure([
       [0, 0],
-      [5, 1, "bouncy"],
+      [5, 1, "easeOut"],
     ]),
   ).not.toBe("decoded")
   expect(failure([])).not.toBe("decoded")
   expect(failure([[0, 0], [5]])).not.toBe("decoded")
 })
 
+it("solves Bézier time, jumps at curve points and round-trips nested curves through JSON", () => {
+  const root = Easing.cubicBezier({ x1: 0, y1: 1 / 3, x2: 0, y2: 2 / 3 })
+  // Elapsed progress is t³ and the y coordinate is t.
+  expect(Easing.evaluate(root, 0.125)).toBeCloseTo(0.5, 10)
+  const curve = Easing.piecewise([
+    [0, 0],
+    [0.5, 1.5, root],
+    [0.5, -0.5],
+    [1, 1],
+  ])
+  const codec = Schema.fromJsonString(Schema.toCodecJson(Easing.Easing))
+  const decoded = Schema.decodeSync(codec)(Schema.encodeSync(codec)(curve))
+  expect(decoded).toEqual(curve)
+  expect(progress(6.25, 0, 100, decoded)).toBeCloseTo(0.75, 10)
+  expect([0, 49, 50, 100].map((frame) => progress(frame, 0, 100, decoded))).toEqual([
+    0,
+    expect.closeTo(1.49, 2),
+    -0.5,
+    1,
+  ])
+  expect(Easing.evaluate(Easing.cubicBezier({ x1: 0.2, y1: 2, x2: 0.8, y2: 2 }), 0.5)).toBeGreaterThan(1)
+})
+
+it("samples formulas with fixed endpoints and rejects invalid curves at construction or decoding", () => {
+  const sampled = Easing.sample((t) => t ** 2, { segments: 4 })
+  expect([0, 0.25, 0.375, 1].map((at) => Easing.evaluate(sampled, at))).toEqual([0, 0.0625, 0.15625, 1])
+  expect(() => Easing.sample(() => Number.NaN)).toThrow()
+  expect(() => Easing.sample((t) => t, { segments: 0 })).toThrow()
+  expect(() => Easing.sample((t) => t, { segments: 2 ** 32 + 1 })).toThrow(Schema.SchemaError)
+  expect(() => Easing.cubicBezier({ x1: -0.1, y1: 0, x2: 1, y2: 1 })).toThrow()
+  expect(() =>
+    Easing.piecewise([
+      [0, 0],
+      [0.8, 0.5],
+      [0.2, 0.5],
+      [1, 1],
+    ]),
+  ).toThrow(/can't come after/)
+  expect(
+    Schema.is(Easing.Easing)({
+      _tag: "Piecewise",
+      points: [
+        [0, 0],
+        [1, 0],
+      ],
+    }),
+  ).toBe(false)
+})
+
 it("jumps at its end when a progress has no length, as Moment.progress does", () => {
   expect([progress(9, 10, 0), progress(10, 10, 0), progress(11, 10, 0)]).toEqual([0, 1, 1])
   // Ending before it starts, at frame 7.
   expect([progress(6, 10, -3), progress(7, 10, -3)]).toEqual([0, 1])
-  expect(progress(10, 10, 0, "backOut")).toBe(1)
+  expect(progress(10, 10, 0, Easing.backOut)).toBe(1)
   // A length that isn't a number gives none.
   expect(progress(5, 10, Number.NaN)).toBeNaN()
 })

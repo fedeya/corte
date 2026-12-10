@@ -1,4 +1,4 @@
-import { Animation, type Video } from "corte-video"
+import { Easing, Animation, type Video } from "corte-video"
 import { cream, full, ink } from "./look.ts"
 import { CrimsonBold, CrimsonItalic } from "./fonts.ts"
 
@@ -15,11 +15,11 @@ export const LowerThird = (
     to,
   }: { readonly title: string; readonly subtitle: string; readonly from: number; readonly to: number },
 ) => {
-  const enter = Animation.progress(frame, from, 24, "easeOut")
-  const leave = 1 - Animation.progress(frame, to - 18, 18, "easeIn")
+  const enter = Animation.progress(frame, from, 24, Easing.easeOut)
+  const leave = 1 - Animation.progress(frame, to - 18, 18, Easing.easeIn)
   const show = Math.min(enter, leave)
   if (show <= 0) return h.group()
-  const rule = 420 * Animation.progress(frame, from, 30, "easeInOut")
+  const rule = 420 * Animation.progress(frame, from, 30, Easing.easeInOut)
   return h.group
     .geometry(full)
     .overlap({ padding: { left: 120, bottom: 166 }, align: { x: "start", y: "end" } })

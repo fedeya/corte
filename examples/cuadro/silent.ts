@@ -1,4 +1,4 @@
-import { Animation, Moment, Scene, Video } from "corte-video"
+import { Easing, Animation, Moment, Scene, Video } from "corte-video"
 import { GallopClip, Hearse, HorseCard, MoonPhoto, Street } from "./media.ts"
 import { Burn } from "./sources.ts"
 import { clamp01, type Ctx, Film, full, length, lerp, type Part, Stamp, type Token, Typed, Vignette } from "./look.ts"
@@ -25,7 +25,7 @@ const panel = (index: number) => {
 
 /** The clapperboard that starts the film: its stick claps on frame 9. */
 const Clapper = (h: Video.H, frame: number) => {
-  const shut = Animation.progress(frame, 2, 7, "easeIn")
+  const shut = Animation.progress(frame, 2, 7, Easing.easeIn)
   const angle = lerp(-26, 0, shut)
   const knock = frame >= 9 ? 10 * Math.exp(-(frame - 9) / 3) * Math.sin(frame * 2.4) : 0
   const stripes = (y: number) =>
@@ -150,7 +150,7 @@ export const Horse: Part = (h, _, ctx) =>
 const Gallop = (h: Video.H, now: Video.Now, ctx: Ctx) => {
   const f = now.frame
   // The camera moves into the first photograph until it fills the frame.
-  const zoom = Animation.progress(f, 78, 42, "easeInOut")
+  const zoom = Animation.progress(f, 78, 42, Easing.easeInOut)
   const first = panel(0)
   const target = { x: first.at.x + first.width / 2, y: first.at.y + first.height / 2 }
   const scale = (width / first.width) ** zoom
@@ -326,11 +326,11 @@ export const Jam: Part = (h, { frame }, ctx) => {
   const burning = frame >= burnAt && frame < resumeAt
   const dark = frame >= resumeAt - 6 && frame < resumeAt
   const hearse = { x: 770, y: 600 }
-  const circled = Animation.progress(frame, 176, 20, "easeInOut")
+  const circled = Animation.progress(frame, 176, 20, Easing.easeInOut)
   const label = Animation.spring({ frame: frame - 194, fps: 30, damping: 11 })
   // A line to cut along, from the bottom left corner to the top right, where the next shot slices.
-  const cut = Animation.progress(frame, 262, 16, "easeOut")
-  const travel = Animation.progress(frame, 268, 30, "easeIn")
+  const cut = Animation.progress(frame, 262, 16, Easing.easeOut)
+  const travel = Animation.progress(frame, 268, 30, Easing.easeIn)
   const diagonal = (Math.atan2(-height, width) * 180) / Math.PI
   return h.group.geometry(full).children(
     h.rect.style({ fill: "#000000" }).geometry(full),
@@ -373,7 +373,7 @@ export const Jam: Part = (h, { frame }, ctx) => {
                   fontSize: 34,
                   fill: cream,
                   font: FellItalic,
-                  opacity: Animation.progress(frame, 40, 10, "easeOut"),
+                  opacity: Animation.progress(frame, 40, 10, Easing.easeOut),
                 })
                 .children("Georges Méliès, Paris"),
             ),
@@ -466,7 +466,7 @@ const Rocket = (h: Video.H) =>
   )
 
 export const Moon: Part = (h, { frame }, ctx) => {
-  const flying = Animation.progress(frame, launchAt, hitAt - launchAt, (t) => t ** 1.25)
+  const flying = Animation.progress(frame, launchAt, hitAt - launchAt) ** 1.25
   const at = flight(Math.min(1, flying))
   const ahead = flight(Math.min(1, flying + 0.01))
   const heading = (Math.atan2(ahead.y - at.y, ahead.x - at.x) * 180) / Math.PI
@@ -505,7 +505,7 @@ export const Moon: Part = (h, { frame }, ctx) => {
             .style({ fill: "#F1E6C8", opacity: 1 - after / 40 })
         })
       : []
-  const title = Animation.progress(frame, 112, 30, "easeOut")
+  const title = Animation.progress(frame, 112, 30, Easing.easeOut)
   return h.group.geometry(full).children(
     Film(
       h,

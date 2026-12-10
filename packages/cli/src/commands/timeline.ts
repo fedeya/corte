@@ -2,6 +2,7 @@ import * as Duration from "effect/Duration"
 import * as Effect from "effect/Effect"
 import * as Command from "effect/cli/Command"
 import type * as Composition from "@corte/core/Composition"
+import type * as Easing from "@corte/core/Easing"
 import type * as Film from "@corte/core/Film"
 import type * as Mix from "@corte/core/Mix"
 import * as FilmSound from "@corte/core/internal/film-sound"
@@ -172,6 +173,19 @@ const settingsOf = (change: Film.Change) =>
         ...(change.release.easing === undefined ? {} : { releaseEasing: change.release.easing }),
       }
 
+const describeEasing = (easing: Easing.Easing | undefined) => {
+  switch (easing?._tag) {
+    case "Preset":
+      return ` (${easing.name})`
+    case "CubicBezier":
+      return ` (Bézier ${easing.x1}, ${easing.y1}, ${easing.x2}, ${easing.y2})`
+    case "Piecewise":
+      return ` (curve with ${easing.points.length} points)`
+    case undefined:
+      return ""
+  }
+}
+
 // A change made to the mix, as `corte timeline` lists it: what it does, and how it gets there and back.
 const describeChange = (change: Film.Change) => {
   const length = (duration: Duration.Duration) => `${Number(Duration.toSeconds(duration).toFixed(3))} s`
@@ -180,12 +194,10 @@ const describeChange = (change: Film.Change) => {
       ? "insert nothing"
       : `insert ${change.filters.map(({ _tag }) => _tag.toLowerCase()).join(", ")}`
   }
-  const over = Duration.isZero(change.over)
-    ? ""
-    : ` over ${length(change.over)}${change.easing === undefined ? "" : ` (${change.easing})`}`
+  const over = Duration.isZero(change.over) ? "" : ` over ${length(change.over)}${describeEasing(change.easing)}`
   const back = Duration.isZero(change.release.over)
     ? ""
-    : `, back over ${length(change.release.over)}${change.release.easing === undefined ? "" : ` (${change.release.easing})`}`
+    : `, back over ${length(change.release.over)}${describeEasing(change.release.easing)}`
   return `${change._tag === "Fade" ? "fade" : "pan"} to ${change.to}${over}${back}`
 }
 

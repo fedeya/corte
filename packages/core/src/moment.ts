@@ -11,7 +11,7 @@ import * as Pipeable from "effect/Pipeable"
 import * as Predicate from "effect/Predicate"
 import * as Schema from "effect/Schema"
 import * as SchemaTransformation from "effect/SchemaTransformation"
-import { Easing, type EasingName } from "./animation.ts"
+import * as Easing from "./easing.ts"
 import * as Rate from "./internal/rate.ts"
 import type { FrameRate } from "./internal/rate.ts"
 
@@ -287,7 +287,7 @@ export interface Motion {
   readonly from: Moment
   readonly to: Moment
   /** Linear unless given. */
-  readonly easing?: EasingName | Easing
+  readonly easing?: Easing.Easing
 }
 
 /**
@@ -296,25 +296,25 @@ export interface Motion {
  * there: 0 before `to`, 1 from it.
  *
  * ```ts
- * import { Moment } from "corte-video"
+ * import { Easing, Moment } from "corte-video"
  *
  * const drop = Moment.makeUnsafe("1 second")
  * const land = Moment.makeUnsafe("1.6 seconds")
  * // Halfway between the two, eased in: less than half fallen.
- * export const fallen = Moment.progress(Moment.makeUnsafe("1.3 seconds"), { from: drop, to: land, easing: "easeIn" })
+ * export const fallen = Moment.progress(Moment.makeUnsafe("1.3 seconds"), { from: drop, to: land, easing: Easing.easeIn })
  * ```
  *
  * @category motion
  */
 export const progress: { (motion: Motion): (self: Moment) => number; (self: Moment, motion: Motion): number } =
-  Function.dual(2, (self: Moment, { from, to, easing = "linear" }: Motion): number => {
+  Function.dual(2, (self: Moment, { from, to, easing = Easing.linear }: Motion): number => {
     const linear =
       to.flicks <= from.flicks
         ? self.flicks < to.flicks
           ? 0
           : 1
-        : Math.min(1, Math.max(0, (self.flicks - from.flicks) / (to.flicks - from.flicks)))
-    return (typeof easing === "string" ? Easing[easing] : easing)(linear)
+        : (self.flicks - from.flicks) / (to.flicks - from.flicks)
+    return Easing.evaluate(easing, linear)
   })
 
 /**

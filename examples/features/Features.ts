@@ -1,5 +1,5 @@
 import { Effect } from "effect"
-import { Animation, Assets, Composition, Film, Scene, Video } from "corte-video"
+import { Easing, Animation, Assets, Composition, Film, Scene, Video } from "corte-video"
 import { inter } from "../hello-video/settings.ts"
 
 // A tour of what corte draws without measuring: a title over a grid of what it does, wrapped text,
@@ -32,8 +32,8 @@ const Tour = Video.view({
   view: (h) => {
     const { frame } = h.reads.time
     const enter = Animation.spring({ frame, fps: video.fps, damping: 12 })
-    const draw = Animation.progress(frame, 20, 60, "easeInOut")
-    const roll = Animation.progress(frame, 0, 120, "easeInOut")
+    const draw = Animation.progress(frame, 20, 60, Easing.easeInOut)
+    const roll = Animation.progress(frame, 0, 120, Easing.easeInOut)
     const length = 620
     // A column down the frame: the title and its chips, then the features in a grid of three.
     return h.group

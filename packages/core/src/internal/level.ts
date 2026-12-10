@@ -1,7 +1,9 @@
 import * as Duration from "effect/Duration"
 import * as Option from "effect/Option"
+import * as Result from "effect/Result"
 import * as Schema from "effect/Schema"
 import * as Animation from "../animation.ts"
+import * as Easing from "../easing.ts"
 
 // A number in the mix that may move: a placement's gain or pan, as a number or as points over time,
 // the way an animation's keyframes are, counted from where the placement starts and held at the
@@ -20,7 +22,7 @@ export type Time = Exclude<Duration.Input, number | bigint>
  *
  * @category models
  */
-export type Point<At extends string = never> = readonly [at: Time | At, value: number, easing?: Animation.EasingName]
+export type Point<At extends string = never> = readonly [at: Time | At, value: number, easing?: Easing.Easing]
 
 /**
  * A value moving over time: points `[at, value, easing?]`, in order, the first without an easing,
@@ -43,11 +45,11 @@ export type Envelope<At extends string = never> = readonly [
 export type Level<At extends string = never> = number | Envelope<At>
 
 /**
- * How long a fade takes, eased if it says: `"0.5 seconds"`, or `{ over: "2 seconds", easing: "easeOut" }`.
+ * How long a fade takes, eased if it says: `"0.5 seconds"`, or `{ over: "2 seconds", easing: Easing.easeOut }`.
  *
  * @category models
  */
-export type Fade = Time | { readonly over: Time; readonly easing?: Animation.EasingName | undefined }
+export type Fade = Time | { readonly over: Time; readonly easing?: Easing.Easing | undefined }
 
 /**
  * The values a level may take, a gain's from 0 up and a pan's from -1 to 1, whole numbers only when
@@ -75,10 +77,7 @@ export const levelSchema = (range: Range) => {
   const from = (range.whole === true ? Schema.Int : Schema.Finite).check(Schema.isGreaterThanOrEqualTo(range.minimum))
   const Value = Number.isFinite(range.maximum) ? from.check(Schema.isLessThanOrEqualTo(range.maximum)) : from
   const Moving = Schema.TupleWithRest(Schema.Tuple([Schema.Tuple([Schema.Duration, Value])]), [
-    Schema.Union([
-      Schema.Tuple([Schema.Duration, Value]),
-      Schema.Tuple([Schema.Duration, Value, Animation.EasingNames]),
-    ]),
+    Schema.Union([Schema.Tuple([Schema.Duration, Value]), Schema.Tuple([Schema.Duration, Value, Easing.Easing])]),
   ]).check(
     Schema.makeFilter(([first, ...rest]) => {
       if (Duration.isNegative(first[0])) return `A point can't be at ${Duration.format(first[0])}, before its start`
@@ -103,7 +102,7 @@ export type Resolved = typeof GainSchema.Type
 type Step = Exclude<Resolved, number>[number]
 
 /** A fade as the timing keeps it: how long, and its easing when it has one. */
-export const FadeSchema = Schema.Struct({ over: Schema.Duration, easing: Schema.optionalKey(Animation.EasingNames) })
+export const FadeSchema = Schema.Struct({ over: Schema.Duration, easing: Schema.optionalKey(Easing.Easing) })
 export type ResolvedFade = typeof FadeSchema.Type
 
 /**
@@ -115,7 +114,7 @@ export type PointTimes = ReadonlyMap<string, Duration.Duration | string>
 export const inRange = (value: number, { minimum, maximum, whole }: Range) =>
   Number.isFinite(value) && value >= minimum && value <= maximum && (whole !== true || Number.isInteger(value))
 
-const isEasing = Schema.is(Animation.EasingNames)
+const decodeEasing = Schema.decodeUnknownResult(Easing.Easing)
 
 // A Duration said in words, as `"1 second"`, when it's one.
 const fromWords = Schema.decodeUnknownOption(Schema.DurationFromString)
@@ -158,13 +157,18 @@ export const resolve = (
     }
     if (!inRange(value, range)) return `${what} with a point of ${value}: ${range.says}`
     if (easing !== undefined && before === undefined) {
-      return `${what} whose first point is eased by "${String(easing)}": an easing shapes the way to a point, so give it to the second`
-    }
-    if (easing !== undefined && !isEasing(easing)) {
-      return `${what} with a point eased by "${String(easing)}", which isn't an easing's name`
+      return `${what} with easing on its first point: an easing shapes the way to a point, so give it to the second`
     }
     before = { time: time.value, said }
-    points.push(easing === undefined ? [time.value, value] : [time.value, value, easing])
+    if (easing === undefined) {
+      points.push([time.value, value])
+    } else {
+      const curve = decodeEasing(easing)
+      if (Result.isFailure(curve)) {
+        return `${what} at ${said} needs an Easing curve, such as Easing.easeOut: ${curve.failure.message}`
+      }
+      points.push([time.value, value, curve.success])
+    }
   }
   const [first, ...rest] = points
   if (first === undefined) return `${what} of no points`
@@ -213,19 +217,21 @@ export const resolveFade = (fade: Fade, what: string): ResolvedFade | string => 
   if (Option.isNone(over) || !Duration.isFinite(over.value) || Duration.isNegative(over.value)) {
     return `${what} over ${say(given.over)}: a fade takes a finite Duration from 0 up, as "1 second"`
   }
-  if (given.easing !== undefined && !isEasing(given.easing)) {
-    return `${what} eased by "${String(given.easing)}", which isn't an easing's name`
-  }
-  return given.easing === undefined ? { over: over.value } : { over: over.value, easing: given.easing }
+  if (given.easing === undefined) return { over: over.value }
+  const curve = decodeEasing(given.easing)
+  if (Result.isFailure(curve)) return `${what} needs an Easing curve, such as Easing.easeOut: ${curve.failure.message}`
+  return { over: over.value, easing: curve.success }
 }
 
 // Quieter than this is silence: a gain moves in decibels down to it, and below it is nothing.
 const floor = -60
+// Leave the Float32 mix enough precision for its limiter to attenuate an overshoot back to unity.
+const ceiling = 20 * Math.log10(2 ** 23)
 
 /** A gain in decibels, silence at the floor, -60 dB. */
 export const decibels = (gain: number) => (gain > 0 ? Math.max(floor, 20 * Math.log10(gain)) : floor)
-/** A gain from decibels, silence at the floor or under it. */
-export const fromDecibels = (level: number) => (level <= floor ? 0 : 10 ** (level / 20))
+/** A gain from decibels, silence at the floor and held to the mixer's numeric headroom above it. */
+export const fromDecibels = (level: number) => (level <= floor ? 0 : 10 ** (Math.min(ceiling, level) / 20))
 
 /** Whether a level is silence all the way: a gain of 0, or of points all 0. */
 export const isSilent = (level: Resolved) =>
@@ -258,15 +264,18 @@ export const valueAt = (level: Resolved, range: Range, scale: Scale): ((seconds:
 }
 
 /**
- * How far a fade has come `seconds` into it, as a gain from silence to 1, moving in decibels and
- * eased as it says: 0 at its start, 1 at its end and after.
+ * The gain `seconds` after a fade starts. Move between silence and 1 in decibels, running its
+ * easing forwards in elapsed time whether it comes in or goes out.
  */
-export const fadeAt = ({ over, easing }: ResolvedFade): ((seconds: number) => number) => {
+export const fadeAt = ({ over, easing }: ResolvedFade, direction: "in" | "out"): ((seconds: number) => number) => {
   const length = Duration.toSeconds(over)
-  const ease = Animation.Easing[easing ?? "linear"]
+  const curve = easing ?? Easing.linear
+  const from = direction === "in" ? 0 : 1
+  const to = 1 - from
   return (seconds) => {
-    if (seconds >= length) return 1
-    if (seconds <= 0) return 0
-    return Math.min(1, fromDecibels(floor - floor * ease(seconds / length)))
+    if (seconds >= length) return to
+    if (seconds <= 0) return from
+    const gain = from + (to - from) * Easing.evaluate(curve, seconds / length)
+    return Math.min(1, fromDecibels(floor - floor * gain))
   }
 }

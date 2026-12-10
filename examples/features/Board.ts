@@ -1,5 +1,5 @@
 import { Effect } from "effect"
-import { Animation, Assets, Composition, Film, Scene, Space, Video } from "corte-video"
+import { Assets, Composition, Easing, Film, Scene, Space, Video } from "corte-video"
 import type { MeshName, Thing } from "corte-video/Space"
 import { inter } from "../hello-video/settings.ts"
 
@@ -79,7 +79,7 @@ const lineup: ReadonlyArray<readonly [Piece["mesh"], number, number, string]> = 
   ["king", 4, 7, dark],
 ]
 
-const ease = (value: number) => Animation.Easing.easeInOut(Math.max(0, Math.min(1, value)))
+const ease = (value: number) => Easing.evaluate(Easing.easeInOut, value)
 const turnFrom = 30
 const jumpFrom = 120
 

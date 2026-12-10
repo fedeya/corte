@@ -1,7 +1,7 @@
 import { describe, expect, it } from "@effect/vitest"
 import { Effect, Schema } from "effect"
 import { Component } from "effect/ui"
-import { Composition, Cut, Film, Footage, Pixels, Scene, Transition, Video } from "corte-video"
+import { Easing, Composition, Cut, Film, Footage, Pixels, Scene, Transition, Video } from "corte-video"
 import { assets } from "../examples/hello-video/settings.ts"
 import { services, skiaOver, spaceBuild, withGpu } from "./support.ts"
 
@@ -108,11 +108,11 @@ describe("Transition catalog", () => {
       expect(sliceHoriz.at(20, 19)).toEqual([255, 0, 0])
 
       // Slide with overshooting `backOut` clamps progress to [0, 1] so no empty canvas gap opens on the trailing edge.
-      const backOutSlide = yield* middle(Transition.slide("0.6 seconds").pipe(Transition.easing("backOut")))
+      const backOutSlide = yield* middle(Transition.slide("0.6 seconds").pipe(Transition.easing(Easing.backOut)))
       expect(backOutSlide.at(39, 10)).toEqual([0, 0, 255])
 
       // Zoom from custom scale with overshooting easing (`backOut`) stays valid and blends cleanly.
-      const zoom = yield* middle(Transition.zoom("0.4 seconds", { scale: 0.6 }).pipe(Transition.easing("backOut")))
+      const zoom = yield* middle(Transition.zoom("0.4 seconds", { scale: 0.6 }).pipe(Transition.easing(Easing.backOut)))
       const [, , blue = 0] = zoom.at(20, 10)
       expect(blue).toBeGreaterThan(100)
 
@@ -126,7 +126,7 @@ describe("Transition catalog", () => {
             Effect.gen(function* () {
               yield* Film.shot(Scarlet, Effect.sleep("1 second"))
               yield* Film.shot(Navy, Effect.sleep("1 second"), {
-                transition: Transition.easing(Transition.slice("0.4 seconds", { angle: 0 }), "backIn"),
+                transition: Transition.easing(Transition.slice("0.4 seconds", { angle: 0 }), Easing.backIn),
               })
             }),
         }),
@@ -144,10 +144,15 @@ describe("Transition catalog", () => {
 describe("Transition.make", () => {
   it.effect("draws a broadcast wipe with custom graphics and typed props across the cut", () =>
     Effect.gen(function* () {
+      const timing = Easing.piecewise([
+        [0, 0],
+        [0.4, 0.65],
+        [1, 1],
+      ])
       const BroadcastWipe = Transition.make("BroadcastWipe", {
         props: Schema.Struct({ band: Scene.Color, bandWidth: Schema.Finite }),
         reads: { size: Video.Size },
-        easing: "linear",
+        easing: timing,
         view: (h, { outgoing, incoming, progress }, { band, bandWidth }) => {
           const { width, height } = h.reads.size
           const x = progress * width
@@ -180,13 +185,13 @@ describe("Transition.make", () => {
       // `prepared.scenes` names the transition by its own name.
       expect(prepared.scenes[1]?.transition).toEqual({ name: "BroadcastWipe", startFrame: 8, durationInFrames: 4 })
 
-      // Mid-transition (frame 9 -> raw = (9 - 8 + 1) / (4 + 1) = 0.4 -> x = 16):
-      // left of band is Navy, band at x=16 is green, right of band is Scarlet.
+      expect(prepared.layout?.timing.shots[1]?.transition?.easing).toEqual(timing)
+      // Frame 9 is 40% through the transition, and the curve moves the band to 65% of the frame.
       const frame = yield* (yield* skiaOver(prepared.assets)).look(
         yield* prepared.sceneAt(Composition.FrameIndex.make(9)),
       )
       expect(frame.at(4, 10)).toEqual([0, 0, 255])
-      expect(frame.at(16, 10)).toEqual([0, 255, 0])
+      expect(frame.at(26, 10)).toEqual([0, 255, 0])
       expect(frame.at(35, 10)).toEqual([255, 0, 0])
     }).pipe(Effect.provide(services)),
   )
@@ -460,11 +465,11 @@ describe("Transition.make", () => {
 describe("transition validation and typing", () => {
   it("guards genuine Transition values with Transition.isTransition", () => {
     const fade = Transition.fade("0.5 seconds")
-    const eased = fade.pipe(Transition.easing("linear"))
+    const eased = fade.pipe(Transition.easing(Easing.linear))
     expect(Transition.isTransition(fade)).toBe(true)
     expect(Transition.isTransition(eased)).toBe(true)
-    expect(eased.easing).toBe("linear")
-    expect(fade.easing).toBe("easeInOut")
+    expect(eased.easing).toEqual(Easing.linear)
+    expect(fade.easing).toEqual(Easing.easeInOut)
     expect(Transition.isTransition({ name: "fade", over: "0.5 seconds" })).toBe(false)
     expect(Transition.isTransition(null)).toBe(false)
   })
@@ -580,7 +585,7 @@ describe("transition validation and typing", () => {
         runBadTransition(Transition.iris("0.4 seconds", { at: { x: Number.NaN, y: 0 } })),
         runBadTransition(Transition.slice("0.4 seconds", { angle: Number.POSITIVE_INFINITY })),
         runBadTransition(Transition.zoom("0.4 seconds", { scale: 0 })),
-        // @ts-expect-error runtime guard for invalid easing name
+        // @ts-expect-error easing is a curve value
         runBadTransition(Transition.fade("0.4 seconds").pipe(Transition.easing("nope"))),
         runBadTransition(NeedsColor("0.4 seconds", { color: "not-a-color" })),
         runBadTransition(Unnamed("0.4 seconds")),

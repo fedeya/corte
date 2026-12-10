@@ -11,7 +11,8 @@ edits propagate automatically.
 
 ## Corte motion code patterns
 
-- **Easing**: `Animation.progress(Video.since(now, mark), 0, frames, "easeOut" | "easeIn" | "easeInOut" | "backOut" | "linear")`.
+- **Easing**: `Animation.progress(Video.since(now, mark), 0, frames, Easing.easeOut)`. Use
+  `Easing.cubicBezier({ x1, y1, x2, y2 })` for a custom curve or `Easing.piecewise` to join curves.
   - Linear is valid for dolly/slider camera moves, steady pans, mechanical loops, scrolling credits,
     and deadpan graphic wipes.
   - Never overshoot `opacity` or color (clamping at `[0, 1]` stutters) — use monotonic `progress`
@@ -35,11 +36,11 @@ export const spring = (now: Video.Now, mark: Moment.Moment, duration = 0.5, boun
 - **Staggered group helper**:
 
 ```ts
-import { Animation, Moment, Video } from "corte-video"
+import { Animation, Easing, Moment, Video } from "corte-video"
 
 /** Staggered progress for item `index`, offset by `step` frames from `enter`. */
 export const shown = (now: Video.Now, enter: Moment.Moment, index: number, step = 3) =>
-  Animation.progress(Video.since(now, enter) - index * step, 0, 10, "easeOut")
+  Animation.progress(Video.since(now, enter) - index * step, 0, 10, Easing.easeOut)
 ```
 
 - **Expressive techniques in corte code** (use only when they fit the material — skip for crisp
@@ -47,7 +48,7 @@ export const shown = (now: Video.Now, enter: Moment.Moment, index: number, step 
 
 | Technique | In corte |
 |---|---|
-| Anticipation | `Animation.interpolate(Video.since(now, mark), [[0, 0], [3, -0.08, "easeOut"], [15, 1, "easeOut"]])` |
+| Anticipation | `Animation.interpolate(Video.since(now, mark), [[0, 0], [3, -0.08, Easing.easeOut], [15, 1, Easing.easeOut]])` |
 | Follow-through / overlap | Same spring on child parts with `delay: 2..4` frames |
 | Squash & stretch | `.style({ transform: { scaleX: 1 + s, scaleY: 1 / (1 + s), origin: { x: "center", y: "end" } } })` |
 | Camera push / pan / drift / shake | Wrapper `h.group.style({ transform: { scale, translate, origin } })`; handheld drift/shake via `Animation.noise` |

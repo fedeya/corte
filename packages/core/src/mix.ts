@@ -4,7 +4,7 @@ import * as Effect from "effect/Effect"
 import * as Predicate from "effect/Predicate"
 import * as Schema from "effect/Schema"
 import type * as Scope from "effect/Scope"
-import type * as Animation from "./animation.ts"
+import type * as Easing from "./easing.ts"
 import type * as Footage from "./footage.ts"
 import { type Fade, type Level, resolveFade, type Time } from "./internal/level.ts"
 import * as Listening_ from "./internal/listening.ts"
@@ -69,13 +69,13 @@ export const highpass = <At extends string = never>(
  * opens up or closes in: a frequency moves by octaves, so a sweep climbs evenly.
  *
  * ```ts
- * import { Foley, Mix, Sound } from "corte-video"
+ * import { Easing, Foley, Mix, Sound } from "corte-video"
  *
  * export const muffled = Sound.play(Foley.impact(), { filters: [Mix.lowpass(900)] })
  *
  * // Through a wall, then the door opens at its peak.
  * export const opened = Sound.play(Foley.whoosh({ length: "2 seconds" }), {
- *   filters: [Mix.lowpass([["start", 400], ["peak", 12_000, "easeIn"]])],
+ *   filters: [Mix.lowpass([["start", 400], ["peak", 12_000, Easing.easeIn]])],
  * })
  * ```
  *
@@ -393,7 +393,7 @@ const targetOf = (target: Target): Effect.Effect<TimelineTarget, InvalidValueErr
 export interface ChangeOptions {
   readonly to: number
   readonly over?: Time | undefined
-  readonly easing?: Animation.EasingName | undefined
+  readonly easing?: Easing.Easing | undefined
   readonly release?: Fade | undefined
 }
 
@@ -643,14 +643,14 @@ export const panScoped = (
  *
  * ```ts
  * import { Effect } from "effect"
- * import { Film, Mix, Video } from "corte-video"
+ * import { Easing, Film, Mix, Video } from "corte-video"
  *
  * const Black = Video.view({ name: "Black", view: (h) => h.group() })
  *
  * // The music opens up from a muffle over eight seconds.
  * export const sweep = Film.shot(
  *   Black,
- *   Effect.sleep("8 seconds").pipe(Mix.insert("music", Mix.lowpass([["start", 300], ["8 seconds", 16_000, "easeIn"]]))),
+ *   Effect.sleep("8 seconds").pipe(Mix.insert("music", Mix.lowpass([["start", 300], ["8 seconds", 16_000, Easing.easeIn]]))),
  * )
  * ```
  *

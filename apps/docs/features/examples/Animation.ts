@@ -2,6 +2,7 @@ import { Effect, Schema } from "effect"
 import {
   Animation,
   Composition,
+  Easing,
   Film,
   GoogleFonts,
   Video,
@@ -69,7 +70,7 @@ const Easings = Video.view({
     // Clac dropped on the boards: each bounce lower, and the last ones quicker.
     const bounce = Math.abs(Math.cos(t * Math.PI * 3.5)) * (1 - t) ** 1.6
     const spring = Animation.spring({ frame, fps, damping: 7 })
-    const easeOut = Animation.progress(frame, 0, frames, "easeOut")
+    const easeOut = Animation.progress(frame, 0, frames, Easing.easeOut)
     const bounced = Bounce(h, { props: { across: t, lift: 220 * bounce } })
     const sprung = Spring(h, { props: { across: t, lift: 120 * spring } })
     const eased = Ease(h, { props: { across: easeOut, lift: 0 } })

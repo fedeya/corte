@@ -1,4 +1,4 @@
-import { Mix, Sound, Tempo } from "corte-video"
+import { Easing, Mix, Sound, Tempo } from "corte-video"
 import { Duration, Effect, Schema, Stream } from "effect"
 import type { ShotName } from "./timeline.ts"
 
@@ -188,7 +188,7 @@ export const section = (name: ShotName) => {
             filters: [
               Mix.lowpass([
                 ["start", 1600],
-                ["80 millis", 180, "easeOut"],
+                ["80 millis", 180, Easing.easeOut],
               ]),
             ],
           })
