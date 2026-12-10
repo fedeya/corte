@@ -371,7 +371,8 @@ impl Rasterizer {
         canvas.restore_to_count(1);
         canvas.reset_matrix();
         canvas.clear(background.unwrap_or(Color::TRANSPARENT));
-        drawing.root.draw(canvas, &drawing)?;
+        let gpu_canvas = canvas.recording_context().map(|_| canvas);
+        drawing.root.draw(canvas, &drawing, gpu_canvas)?;
         // Over an opaque background every pixel is opaque, and its straight color is its
         // premultiplied one: read as is, the bytes only change order, with nothing to divide.
         let info = match background {
