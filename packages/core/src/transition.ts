@@ -7,7 +7,7 @@ import * as Pipeable from "effect/Pipeable"
 import * as Result from "effect/Result"
 import * as Schema from "effect/Schema"
 import * as SchemaAST from "effect/SchemaAST"
-import * as Animation from "./animation.ts"
+import * as Easing from "./easing.ts"
 import { type Drawn, type H, transitionView } from "./effect-ui/elements.ts"
 import type { Provided } from "./effect-ui/shared.ts"
 import * as Vocabulary from "./effect-ui/vocabulary.ts"
@@ -51,9 +51,8 @@ export interface Frame {
   /** The incoming shot's picture, sized to the frame, with its shot overlays. */
   readonly incoming: Drawn<never>
   /**
-   * Progress across the transition after easing: 0 to 1 for monotonic easings; overshooting
-   * easings (`backIn`, `backOut`, `elasticOut`) can move below 0 or past 1, so clamp values passed
-   * to non-negative properties such as `clip` width or `color.brightness`.
+   * Progress across the transition after easing, sampled on the film's frame grid. Overshooting
+   * curves can move below 0 or past 1, so clamp values passed to properties such as `clip` width.
    */
   readonly progress: number
 }
@@ -62,7 +61,7 @@ export interface Frame {
  * A transition ready to pass to `Film.shot(..., { transition })`: its name, how long it lasts
  * centred on the cut (`over`, kept as `Duration.Input` until `Film.shot` validates it so factories
  * never throw), and its easing. Pipeable, so
- * `Transition.iris("0.6 seconds").pipe(Transition.easing("easeOut"))` overrides its easing without
+ * `Transition.iris("0.6 seconds").pipe(Transition.easing(Easing.easeOut))` overrides its easing without
  * repeating its props.
  *
  * @category models
@@ -71,22 +70,22 @@ export interface Transition extends Pipeable.Pipeable {
   readonly [TypeId]: typeof TypeId
   readonly name: string
   readonly over: Duration.Input
-  readonly easing?: Animation.EasingName | undefined
+  readonly easing?: Easing.Easing | undefined
 }
 
-const isEasingName = Schema.is(Animation.EasingNames)
+const isEasing = Schema.is(Easing.Easing)
 
 class TransitionImpl extends Pipeable.Class implements Transition {
   readonly [TypeId]: typeof TypeId = TypeId
   readonly name: string
   readonly over: Duration.Input
-  readonly easing?: Animation.EasingName | undefined
+  readonly easing?: Easing.Easing | undefined
 
   constructor(bound: Bound) {
     super()
     this.name = bound.name
     this.over = bound.over
-    if (isEasingName(bound.easing)) this.easing = bound.easing
+    if (isEasing(bound.easing)) this.easing = bound.easing
     setBound(this, bound)
   }
 }
@@ -103,17 +102,17 @@ export const isTransition = (u: unknown): u is Transition => hasBound(u)
 
 /**
  * Overrides the `easing` of `transition` for a cut: data-first or piped,
- * `Transition.iris("0.6 seconds").pipe(Transition.easing("easeOut"))`.
+ * `Transition.iris("0.6 seconds").pipe(Transition.easing(Easing.easeOut))`.
  *
  * @category combinators
  */
 export const easing: {
-  (easing: Animation.EasingName): (self: Transition) => Transition
-  (self: Transition, easing: Animation.EasingName): Transition
-} = Function.dual(2, (self: Transition, name: Animation.EasingName): Transition => {
+  (easing: Easing.Easing): (self: Transition) => Transition
+  (self: Transition, easing: Easing.Easing): Transition
+} = Function.dual(2, (self: Transition, easing: Easing.Easing): Transition => {
   const bound = boundOf(self)
   if (bound === undefined) return self
-  return makeValue({ ...bound, easing: name })
+  return makeValue({ ...bound, easing })
 })
 
 type OptionalProps<Props> = undefined extends Props ? true : Record<never, never> extends Props ? true : false
@@ -153,12 +152,12 @@ const hasFields = (schema: Schema.Top) => {
  *
  * ```ts
  * import { Effect, Schema } from "effect"
- * import { Film, Scene, Transition, Video } from "corte-video"
+ * import { Easing, Film, Scene, Transition, Video } from "corte-video"
  *
  * const BandWipe = Transition.make("BandWipe", {
  *   props: Schema.Struct({ color: Scene.Color }),
  *   reads: { size: Video.Size },
- *   easing: "easeInOut",
+ *   easing: Easing.easeInOut,
  *   view: (h, { outgoing, incoming, progress }, { color }) => {
  *     const { width, height } = h.reads.size
  *     const x = Math.max(0, Math.min(1, progress)) * width
@@ -187,8 +186,8 @@ export function make<const Name extends string, const SR extends ViewReads = Rec
     readonly props?: undefined
     /** The shared values it reads: `Video.Time`, `Video.Fonts`, `Video.Size` and `Cut.Cut`. */
     readonly reads?: SR | undefined
-    /** Default easing applied to `progress` when not overridden with `Transition.easing` (`"linear"` by default). */
-    readonly easing?: Animation.EasingName | undefined
+    /** Default easing applied to `progress` when not overridden with `Transition.easing` (`Easing.linear` by default). */
+    readonly easing?: Easing.Easing | undefined
     readonly view: (h: H & Component.SharedHelpers<SR>, frame: Frame) => Drawn<never, R>
   } & ReadsOnly<
     Exclude<R | Component.SharedRequirements<SR>, Given>,
@@ -208,8 +207,8 @@ export function make<
     readonly props: S
     /** The shared values it reads: `Video.Time`, `Video.Fonts`, `Video.Size` and `Cut.Cut`. */
     readonly reads?: SR | undefined
-    /** Default easing applied to `progress` when not overridden with `Transition.easing` (`"linear"` by default). */
-    readonly easing?: Animation.EasingName | undefined
+    /** Default easing applied to `progress` when not overridden with `Transition.easing` (`Easing.linear` by default). */
+    readonly easing?: Easing.Easing | undefined
     readonly view: (h: H & Component.SharedHelpers<SR>, frame: Frame, props: S["Type"]) => Drawn<never, R>
   } & ReadsOnly<
     Exclude<R | Component.SharedRequirements<SR>, Given>,
@@ -225,13 +224,13 @@ export function make<Props, const SR extends ViewReads = Record<never, never>>(
     | {
         readonly props?: undefined
         readonly reads?: SR | undefined
-        readonly easing?: Animation.EasingName | undefined
+        readonly easing?: Easing.Easing | undefined
         readonly view: (h: H & Component.SharedHelpers<SR>, frame: Frame) => Drawn<never, unknown>
       }
     | {
         readonly props: Schema.Codec<Props, unknown>
         readonly reads?: SR | undefined
-        readonly easing?: Animation.EasingName | undefined
+        readonly easing?: Easing.Easing | undefined
         readonly view: (h: H & Component.SharedHelpers<SR>, frame: Frame, props: Props) => Drawn<never, unknown>
       },
 ): (over: Duration.Input, ...args: ReadonlyArray<unknown>) => Transition {
@@ -335,7 +334,7 @@ const resolveCoord = (value: Scene.Coordinate, span: number): number =>
  * @category catalog
  */
 export const fade = make("fade", {
-  easing: "easeInOut",
+  easing: Easing.easeInOut,
   view: (h, { outgoing, incoming, progress }) =>
     h.group
       .geometry({ width: "fill", height: "fill" })
@@ -351,7 +350,7 @@ export const fade = make("fade", {
 export const wipe = make("wipe", {
   props: Schema.Struct({ from: Schema.optionalKey(Edge) }),
   reads: { size: Vocabulary.Size },
-  easing: "easeInOut",
+  easing: Easing.easeInOut,
   view: (h, { outgoing, incoming, progress }, { from = "left" }) => {
     const { width, height } = h.reads.size
     const t = Math.min(1, Math.max(0, progress))
@@ -378,7 +377,7 @@ export const wipe = make("wipe", {
 export const slide = make("slide", {
   props: Schema.Struct({ from: Schema.optionalKey(Edge) }),
   reads: { size: Vocabulary.Size },
-  easing: "easeInOut",
+  easing: Easing.easeInOut,
   view: (h, { outgoing, incoming, progress }, { from = "right" }) => {
     const { width, height } = h.reads.size
     const t = Math.min(1, Math.max(0, progress))
@@ -432,7 +431,7 @@ export const slide = make("slide", {
 export const iris = make("iris", {
   props: Schema.Struct({ at: Schema.optionalKey(Scene.Position) }),
   reads: { size: Vocabulary.Size },
-  easing: "easeInOut",
+  easing: Easing.easeInOut,
   view: (h, { outgoing, incoming, progress }, { at }) => {
     const { width, height } = h.reads.size
     const cx = at === undefined ? width / 2 : resolveCoord(at.x, width)
@@ -463,7 +462,7 @@ export const iris = make("iris", {
 export const slice = make("slice", {
   props: Schema.Struct({ angle: Schema.optionalKey(Schema.Finite) }),
   reads: { size: Vocabulary.Size },
-  easing: "easeInOut",
+  easing: Easing.easeInOut,
   view: (h, { outgoing, incoming, progress }, { angle }) => {
     const { width, height } = h.reads.size
     const t = Math.max(0, progress)
@@ -516,7 +515,7 @@ export const slice = make("slice", {
  */
 export const zoom = make("zoom", {
   props: Schema.Struct({ scale: Schema.optionalKey(Positive) }),
-  easing: "easeInOut",
+  easing: Easing.easeInOut,
   view: (h, { outgoing, incoming, progress }, { scale: start = 1.12 }) => {
     const scale = Math.max(0.01, start + (1 - start) * progress)
     return h.group

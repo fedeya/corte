@@ -1,59 +1,7 @@
 import * as Cause from "effect/Cause"
 import * as Schema from "effect/Schema"
+import * as Easing from "./easing.ts"
 import { hash } from "./internal/hash.ts"
-
-/**
- * Maps progress in [0, 1] to eased progress. Overshooting curves leave [0, 1] on the way.
- *
- * @category easing
- */
-export type Easing = (progress: number) => number
-
-const clamp01 = (value: number) => Math.max(0, Math.min(1, value))
-const backOvershoot = 1.70158
-
-/**
- * The easings' names, as a Schema: for a view whose props carry an easing, which cross the runtime
- * as data, `props: Schema.Struct({ easing: Animation.EasingNames })`.
- *
- * @category easing
- */
-export const EasingNames = Schema.Literals([
-  "linear",
-  "easeIn",
-  "easeOut",
-  "easeInOut",
-  "backOut",
-  "backIn",
-  "elasticOut",
-])
-
-/**
- * The name of an easing: `"linear"`, `"easeOut"`, `"backOut"`, …, as `EasingNames` decodes it.
- *
- * @category easing
- */
-export type EasingName = typeof EasingNames.Type
-
-/**
- * The easings, by name: what `progress`, `interpolate` and `Moment.progress` take as a name, or
- * call yourself, `Animation.Easing.backOut(t)`.
- *
- * @category easing
- */
-export const Easing = {
-  linear: (t) => t,
-  easeIn: (t) => t ** 3,
-  easeOut: (t) => 1 - (1 - t) ** 3,
-  easeInOut: (t) => (t < 0.5 ? 4 * t ** 3 : 1 - (-2 * t + 2) ** 3 / 2),
-  /** Runs past the target, then settles back: good for things that land. */
-  backOut: (t) => 1 + (backOvershoot + 1) * (t - 1) ** 3 + backOvershoot * (t - 1) ** 2,
-  /** Pulls back first, then goes: good for things that leave. */
-  backIn: (t) => (backOvershoot + 1) * t ** 3 - backOvershoot * t ** 2,
-  elasticOut: (t) => (t === 0 || t === 1 ? t : 2 ** (-10 * t) * Math.sin((t * 10 - 0.75) * ((2 * Math.PI) / 3)) + 1),
-} as const satisfies Record<EasingName, Easing>
-
-const curveOf = (easing: Easing | EasingName): Easing => (typeof easing === "string" ? Easing[easing] : easing)
 
 /**
  * A point of a track for `interpolate`: `[frame, value]`, or `[frame, value, easing]` to ease the way
@@ -61,19 +9,19 @@ const curveOf = (easing: Easing | EasingName): Easing => (typeof easing === "str
  *
  * @category motion
  */
-export type Point = readonly [frame: number, value: number, easing?: Easing | EasingName]
+export type Point = readonly [frame: number, value: number, easing?: Easing.Easing]
 
 /**
  * A track for `interpolate`, as data: `[frame, value]` first, then each `[frame, value]` or
- * `[frame, value, easing]` with the easing by name, in ascending frame order, every number finite.
+ * `[frame, value, easing]` with an `Easing` value, in ascending frame order, every number finite.
  * Decode a track that comes from outside the code, a file or a model's answer, with it, and the
  * points it gives are what `interpolate` takes.
  *
  * ```ts
- * import { Animation } from "corte-video"
+ * import { Animation, Easing } from "corte-video"
  * import { Schema } from "effect"
  *
- * const track = Schema.decodeUnknownSync(Animation.Track)([[0, 0], [12, 1, "backOut"], [12, 0.5]])
+ * const track = Schema.decodeUnknownSync(Animation.Track)([[0, 0], [12, 1, Easing.backOut], [12, 0.5]])
  * export const at = (frame: number) => Animation.interpolate(frame, track)
  * ```
  *
@@ -82,7 +30,7 @@ export type Point = readonly [frame: number, value: number, easing?: Easing | Ea
 export const Track = Schema.TupleWithRest(Schema.Tuple([Schema.Tuple([Schema.Finite, Schema.Finite])]), [
   Schema.Union([
     Schema.Tuple([Schema.Finite, Schema.Finite]),
-    Schema.Tuple([Schema.Finite, Schema.Finite, EasingNames]),
+    Schema.Tuple([Schema.Finite, Schema.Finite, Easing.Easing]),
   ]),
 ]).check(
   Schema.makeFilter(([first, ...rest]) => {
@@ -96,7 +44,7 @@ export const Track = Schema.TupleWithRest(Schema.Tuple([Schema.Tuple([Schema.Fin
 )
 
 /**
- * A track, as `Track` decodes it: what `interpolate` takes, with each easing by name.
+ * A track, as `Track` decodes it, ready for `interpolate`.
  *
  * @category motion
  */
@@ -113,11 +61,11 @@ export type Track = typeof Track.Type
  * decoded with `Track` first, which fails on it instead.
  *
  * ```ts
- * import { Animation } from "corte-video"
+ * import { Animation, Easing } from "corte-video"
  *
  * // Anticipation: a small counter-move, then the jump, landing with an overshoot.
  * export const lift = (frame: number) =>
- *   Animation.interpolate(frame, [[84, 0], [87, -0.08, "easeOut"], [108, 1, "backOut"]])
+ *   Animation.interpolate(frame, [[84, 0], [87, -0.08, Easing.easeOut], [108, 1, Easing.backOut]])
  *
  * // On at frame 30, at once, off over the next ten.
  * export const flash = (frame: number) => Animation.interpolate(frame, [[30, 0], [30, 1], [40, 0]])
@@ -128,10 +76,10 @@ export type Track = typeof Track.Type
 export const interpolate = (
   frame: number,
   points: readonly [readonly [frame: number, value: number], ...Array<Point>],
-  easing: Easing | EasingName = "linear",
+  easing: Easing.Easing = Easing.linear,
 ): number => {
   const [first] = points
-  let from: readonly [number, number, (Easing | EasingName)?] = first
+  let from: Point = first
   for (const to of points.slice(1)) {
     if (to[0] < from[0]) {
       throw new Cause.IllegalArgumentError(`A point at frame ${to[0]} can't come after the one at frame ${from[0]}`)
@@ -144,7 +92,7 @@ export const interpolate = (
   // point ahead is always later than the one before it here, so the span between them isn't empty.
   for (const to of points.slice(1)) {
     if (frame < to[0]) {
-      return from[1] + (to[1] - from[1]) * curveOf(to[2] ?? easing)((frame - from[0]) / (to[0] - from[0]))
+      return from[1] + (to[1] - from[1]) * Easing.evaluate(to[2] ?? easing, (frame - from[0]) / (to[0] - from[0]))
     }
     from = to
   }
@@ -162,11 +110,11 @@ export const progress = (
   frame: number,
   start: number,
   duration: number,
-  easing: Easing | EasingName = "linear",
+  easing: Easing.Easing = Easing.linear,
 ): number => {
   const end = start + duration
   // A duration that isn't a number isn't 0 or less either: it gives NaN, as a frame that isn't one does.
-  return curveOf(easing)(duration <= 0 ? (frame < end ? 0 : 1) : clamp01((frame - start) / duration))
+  return Easing.evaluate(easing, duration <= 0 ? (frame < end ? 0 : 1) : (frame - start) / duration)
 }
 
 /**

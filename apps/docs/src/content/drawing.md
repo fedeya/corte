@@ -86,14 +86,14 @@ export const Vignette = Video.view({
 A stroke has a `color` and a `width`, and optionally a `cap` (`butt`, `round`, `square`), a `join` (`miter`, `round`, `bevel`) and a `dash` pattern. A single dash at least as long as the path, offset by what's left to draw, draws a line on:
 
 ```ts
-import { Animation, Video } from "corte-video"
+import { Animation, Easing, Video } from "corte-video"
 
 export const Signature = Video.view({
   name: "Signature",
   reads: { time: Video.Time },
   view: (h) => {
     const length = 660 // the curve is about 656 pixels long: a dash a little longer hides all of it
-    const drawn = Animation.progress(h.reads.time.frame, 0, 45, "easeInOut")
+    const drawn = Animation.progress(h.reads.time.frame, 0, 45, Easing.easeInOut)
     return h.path
       .d("M 100 300 C 250 100 400 500 700 300")
       .style({

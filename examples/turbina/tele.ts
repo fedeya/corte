@@ -1,4 +1,4 @@
-import { Animation, Cut, Moment, Scene, type Space, Video } from "corte-video"
+import { Easing, Animation, Cut, Moment, Scene, type Space, Video } from "corte-video"
 import { landscape } from "./act1.ts"
 import { type Beat, beatNow, filmTime, frameBox, full, ink, PampaView, pulse, TripView, Vignette } from "./look.ts"
 import { Skin } from "./skin.ts"
@@ -148,7 +148,7 @@ export const Tele = Video.view({
             .children(h.rect.style({ fill: "#808080" }).geometry(full)),
       Vignette(h, 0.45),
       h.rect
-        .style({ fill: "#FFFFFF", opacity: 0.12 * kick * Animation.progress(frame, 0, 10, "easeOut") })
+        .style({ fill: "#FFFFFF", opacity: 0.12 * kick * Animation.progress(frame, 0, 10, Easing.easeOut) })
         .geometry(full),
     )
   },

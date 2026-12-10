@@ -1,5 +1,5 @@
 /**
- * Easing curves, interpolation, springs, noise and typewriter text: plain math on a frame
+ * Progress, interpolation, springs, noise and typewriter text: plain math on a frame
  * number.
  *
  * @category authoring
@@ -35,6 +35,13 @@ export * as Composition from "./composition.ts"
  * @category authoring
  */
 export * as Cut from "./cut.ts"
+/**
+ * Reusable timing curves for animation, transitions and audio, with presets, cubic Bézier and
+ * curves made of segments or sampled from a function.
+ *
+ * @category authoring
+ */
+export * as Easing from "./easing.ts"
 /**
  * A film's timeline, an Effect run in film time: shots as Scopes, overlays drawn over them,
  * `Film.now` and `Film.until`, and `Film.layout`, which lays it out as data.

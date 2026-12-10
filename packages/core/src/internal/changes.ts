@@ -1,5 +1,5 @@
 import * as Duration from "effect/Duration"
-import * as Animation from "../animation.ts"
+import * as Easing from "../easing.ts"
 import * as Moment from "../moment.ts"
 import { decibels, fromDecibels } from "./level.ts"
 import { type Change, type Strip, type Target, targetKey } from "./timeline.ts"
@@ -19,9 +19,9 @@ export interface Ramp {
   readonly end: number
   readonly to: number
   readonly over: number
-  readonly easing?: Animation.EasingName | undefined
+  readonly easing?: Easing.Easing | undefined
   readonly release: number
-  readonly releaseEasing?: Animation.EasingName | undefined
+  readonly releaseEasing?: Easing.Easing | undefined
 }
 
 /** What a gain or a pan moves on: its own value, how it moves, and the values it may take. */
@@ -41,13 +41,13 @@ interface Segment {
   readonly from: number
   readonly target: (seconds: number) => number
   readonly over: number
-  readonly ease: (progress: number) => number
+  readonly easing: Easing.Easing
 }
 
 const valueOn = (segment: Segment, seconds: number) => {
   const target = segment.target(seconds)
   if (segment.over <= 0 || seconds >= segment.at + segment.over) return target
-  return segment.from + (target - segment.from) * segment.ease((seconds - segment.at) / segment.over)
+  return segment.from + (target - segment.from) * Easing.evaluate(segment.easing, (seconds - segment.at) / segment.over)
 }
 
 /** What changes leave of a value at each second, if they change it, and which of them change nothing, by index. */
@@ -55,6 +55,9 @@ export interface Changed {
   readonly curve: ((seconds: number) => number) | undefined
   readonly idle: ReadonlySet<number>
 }
+
+const hasCustomCurve = ({ easing, releaseEasing }: Ramp) =>
+  (easing !== undefined && easing._tag !== "Preset") || (releaseEasing !== undefined && releaseEasing._tag !== "Preset")
 
 /**
  * What `ramps` leave of a value moving on `scale`, at each second, and which of them change nothing:
@@ -75,6 +78,19 @@ export const curveOf = (ramps: ReadonlyArray<Ramp>, scale: Scale): Changed => {
   for (const index of idle) {
     const ramp = ramps[index]
     if (ramp === undefined || !(ramp.end > ramp.start)) continue
+    // Keep overlapping ramps with a custom curve, whose movement can fall between the probes.
+    const overlapsCustom = ramps.some(
+      (other, at) =>
+        at !== index &&
+        other.end > other.start &&
+        other.start <= ramp.end + ramp.release &&
+        ramp.start <= other.end + other.release &&
+        (hasCustomCurve(ramp) || hasCustomCurve(other)),
+    )
+    if (overlapsCustom) {
+      idle.delete(index)
+      continue
+    }
     const without = followed(
       ramps.filter((_, other) => other !== index),
       scale,
@@ -126,7 +142,7 @@ const followed = (ramps: ReadonlyArray<Ramp>, scale: Scale) => {
   let before = base
   // A return under way, and when it gets there: one that ends under it, with a shorter release, goes
   // on returning, now to what's in force under that one, until then.
-  let returning: { readonly until: number; readonly ease: (progress: number) => number } | undefined
+  let returning: { readonly until: number; readonly easing: Easing.Easing } | undefined
   for (const { at, starts, index } of events) {
     const ramp = ramps[index]
     if (ramp === undefined) continue
@@ -141,13 +157,7 @@ const followed = (ramps: ReadonlyArray<Ramp>, scale: Scale) => {
       const inForce = top === undefined ? base : into(ramps[top]?.to ?? scale.base)
       const to = into(ramp.to)
       if (to === inForce && heard === to) idle.add(index)
-      const way: Segment = {
-        at,
-        from: heard,
-        target: () => to,
-        over: ramp.over,
-        ease: Animation.Easing[ramp.easing ?? "linear"],
-      }
+      const way: Segment = { at, from: heard, target: () => to, over: ramp.over, easing: ramp.easing ?? Easing.linear }
       ways.set(index, way)
       lasting.push(index)
       segments.push(way)
@@ -159,14 +169,14 @@ const followed = (ramps: ReadonlyArray<Ramp>, scale: Scale) => {
     if (!wasTop) continue
     const under = lasting.at(-1)
     const beneath = under === undefined ? undefined : ways.get(under)
-    const own = { until: at + ramp.release, ease: Animation.Easing[ramp.releaseEasing ?? "linear"] }
+    const own = { until: at + ramp.release, easing: ramp.releaseEasing ?? Easing.linear }
     returning = returning !== undefined && returning.until > own.until ? returning : own
     segments.push({
       at,
       from: before,
       target: beneath === undefined ? () => base : (seconds) => valueOn(beneath, seconds),
       over: returning.until - at,
-      ease: returning.ease,
+      easing: returning.easing,
     })
   }
   return { value, idle, back }

@@ -13,8 +13,7 @@ import * as Schema from "effect/Schema"
 import * as SchemaAST from "effect/SchemaAST"
 import * as Scope from "effect/Scope"
 import * as Struct from "effect/Struct"
-import * as Animation from "./animation.ts"
-import { Easing } from "./animation.ts"
+import * as Easing from "./easing.ts"
 import * as Captions from "./captions.ts"
 import * as Composition from "./composition.ts"
 import * as Cut from "./cut.ts"
@@ -575,7 +574,7 @@ const lengthOf = (
   )
 }
 
-const isEasingName = Schema.is(Animation.EasingNames)
+const decodeEasing = Schema.decodeUnknownResult(Easing.Easing)
 
 // A shot's transition: any `Transition` value (built-in or made with `Transition.make`), over a
 // finite positive span and an optional easing. Another fails the shot.
@@ -602,11 +601,11 @@ const transitionOf = (
       `The shot "${key}" transitions over ${String(bound.over)}: a transition takes some time, finite and more than none. Leave transition out for a cut`,
     )
   }
-  if (bound.easing !== undefined && !isEasingName(bound.easing)) {
-    const names = Animation.EasingNames.literals
+  const easing = decodeEasing(bound.easing === undefined ? Easing.linear : bound.easing)
+  if (Result.isFailure(easing)) {
     return refuse(
       "transition",
-      `The transition "${bound.name}" eases with ${JSON.stringify(bound.easing)}: easing is one of ${names.map((name) => `"${name}"`).join(", ")}`,
+      `The transition "${bound.name}" needs an Easing curve, such as Easing.easeOut: ${easing.failure.message}`,
     )
   }
   const encoded = bound.encodeProps(bound.props, bound.explicit)
@@ -619,7 +618,7 @@ const transitionOf = (
     name: bound.name,
     props: encoded.success,
     over: over.value,
-    ...(bound.easing === undefined ? {} : { easing: bound.easing }),
+    ...(bound.easing === undefined ? {} : { easing: easing.success }),
   })
 }
 
@@ -2338,8 +2337,7 @@ const prepare = Effect.fnUntraced(function* <E, R, Sources extends Pixels.Any, C
       })
       const drawTransition = incoming.transitionDraw
       if (drawTransition === undefined) return yield* Effect.die(`No drawing for the transition "${transition.name}"`)
-      const easing = transition.easing === undefined ? Easing.linear : Easing[transition.easing]
-      const progress = easing(raw)
+      const progress = Easing.evaluate(transition.easing ?? Easing.linear, raw)
       const blended = yield* drawTransition({
         now: {
           frame: span === undefined ? 0 : frame - span.from,

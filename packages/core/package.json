@@ -11,6 +11,7 @@
     "./Captions": "./src/captions.ts",
     "./Composition": "./src/composition.ts",
     "./Cut": "./src/cut.ts",
+    "./Easing": "./src/easing.ts",
     "./ElevenLabs": "./src/eleven-labs.ts",
     "./Film": "./src/film.ts",
     "./Foley": "./src/foley.ts",

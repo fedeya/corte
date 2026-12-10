@@ -1,4 +1,4 @@
-import { Animation, Cut, Moment, type Space, Video } from "corte-video"
+import { Easing, Animation, Cut, Moment, type Space, Video } from "corte-video"
 import { Schema } from "effect"
 import { landscape, missing } from "./act1.ts"
 import { beatNow, cream, filmTime, full, ink, magenta, PampaView, pulse, Vignette } from "./look.ts"
@@ -22,13 +22,13 @@ const foxFacing = (from: Vec3, to: Vec3) => heading(from, to)
 
 /** The fox, `walked` frames after it came, at the shot's `frame`: walking in, then stopping to look at her. */
 const foxAt = (frame: number, walked: number): Space.Thing<Mesh> => {
-  const walk = Animation.progress(walked, 0, 110, "easeOut")
+  const walk = Animation.progress(walked, 0, 110, Easing.easeOut)
   const walking = walked >= 0 && walked < 106
   const position = lerp3(enter, stop, walk)
   const look =
     walked < 106
       ? foxFacing(enter, stop)
-      : lerp(foxFacing(enter, stop), foxFacing(stop, [0, 0, 0]), Animation.progress(walked, 106, 14, "easeInOut"))
+      : lerp(foxFacing(enter, stop), foxFacing(stop, [0, 0, 0]), Animation.progress(walked, 106, 14, Easing.easeInOut))
   return {
     mesh: "fox",
     position,
@@ -126,7 +126,7 @@ export const Bajon = Video.view({
     return h.group(
       PampaView(h, world, [Skin(h, { frame, eyes })]),
       Vignette(h, 0.5),
-      h.rect.style({ fill: "#FFFFFF", opacity: 1 - Animation.progress(frame, 0, 40, "easeOut") }).geometry(full),
+      h.rect.style({ fill: "#FFFFFF", opacity: 1 - Animation.progress(frame, 0, 40, Easing.easeOut) }).geometry(full),
     )
   },
 })
@@ -138,8 +138,8 @@ const cubeNearFox: Vec3 = [2.05, 0.2, 2.1]
 
 /** The fox finds the cube, looks at it, is told not to, and lunges for it, `lunged` frames ago. */
 const FinOutro = (h: Video.H, frame: number, lunged: number) => {
-  const look = Animation.progress(frame, 8, 20, "easeInOut")
-  const pounce = Animation.progress(lunged, 0, 12, "easeIn")
+  const look = Animation.progress(frame, 8, 20, Easing.easeInOut)
+  const pounce = Animation.progress(lunged, 0, 12, Easing.easeIn)
   const position = lerp3(stop, [cubeNearFox[0] - 0.25, 0, cubeNearFox[2] - 0.25], pounce)
   const fox: Space.Thing<Mesh> = {
     mesh: "fox",
@@ -203,7 +203,7 @@ const TitleCard = (h: Video.H, now: Video.Now, cut: Cut.Shape, age: number) => {
           ),
         h.group
           .column({ align: "center", gap: 20 })
-          .style({ opacity: Animation.progress(age, 14, 18, "easeOut") })
+          .style({ opacity: Animation.progress(age, 14, 18, Easing.easeOut) })
           .children(
             h.label.style({ fontSize: 40, fill: "#E9DCC8", font: CrimsonItalic }).children("a nature documentary"),
             h.label
@@ -213,7 +213,7 @@ const TitleCard = (h: Video.H, now: Video.Now, cut: Cut.Shape, age: number) => {
       ),
     h.group
       .overlap({ padding: { bottom: 44 }, align: { x: "center", y: "end" } })
-      .style({ opacity: 0.75 * Animation.progress(age, 30, 18, "easeOut") })
+      .style({ opacity: 0.75 * Animation.progress(age, 30, 18, Easing.easeOut) })
       .children(
         h.label
           .style({ fontSize: 19, fill: "#8C809C", font: Inter, lineHeight: 1.45, textAlign: "center" })

@@ -78,7 +78,7 @@ A `Moment` isn't a number, so you can't pass one where frames or milliseconds go
 
 ```ts
 import { Effect, Schema } from "effect"
-import { Composition, Film, Moment, Sound, Video } from "corte-video"
+import { Composition, Easing, Film, Moment, Sound, Video } from "corte-video"
 
 const thud = Sound.synth("thud", {
   length: "0.4 seconds",
@@ -91,7 +91,7 @@ const Ball = Video.view({
   props: Schema.Struct({ drop: Moment.Moment, land: Moment.Moment }),
   reads: { time: Video.Time },
   view: (h, { drop, land }) => {
-    const fall = Moment.progress(h.reads.time.at, { from: drop, to: land, easing: "easeIn" })
+    const fall = Moment.progress(h.reads.time.at, { from: drop, to: land, easing: Easing.easeIn })
     return h.group
       .style({ fill: "#101018" })
       .children(
@@ -203,13 +203,13 @@ export const timeline = Effect.gen(function* () {
 | `Transition.slice(over, props?)` | The outgoing shot is cut in two and its halves part. | `angle` (degrees) |
 | `Transition.zoom(over, props?)` | The incoming shot fades in as it settles from a scale. | `scale` (`1.12` by default) |
 
-Pipe any transition through `Transition.easing("easeOut")` to override its easing.
+Pipe any transition through `Transition.easing(Easing.easeOut)` to override its easing. It takes any [easing curve](/docs/animation#design-a-curve).
 
 Every built-in transition is built on `Transition.make`. For custom choreography, overlays across the seam, filtered dissolves, or WGSL shader transitions, define your own with `Transition.make`. Its `view` receives `{ outgoing, incoming, progress }` — ordinary `Video` drawings you can place inside `h.group`, `h.layer`, `h.mask`, or `h.texture` (for `h.pixels` shaders), even more than once.
 
 ```ts
 import { Effect, Schema } from "effect"
-import { Film, Pixels, Transition, Video } from "corte-video"
+import { Easing, Film, Pixels, Transition, Video } from "corte-video"
 
 const Burn = Pixels.shader("Burn", {
   params: Schema.Struct({ progress: Schema.Finite }),
@@ -224,7 +224,7 @@ const Burn = Pixels.shader("Burn", {
 
 const PaperBurn = Transition.make("PaperBurn", {
   reads: { size: Video.Size },
-  easing: "easeInOut",
+  easing: Easing.easeInOut,
   view: (h, { outgoing, incoming, progress }) =>
     h.pixels
       .source(Burn.with({ progress }))

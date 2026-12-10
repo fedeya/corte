@@ -7,7 +7,7 @@ import * as Option from "effect/Option"
 import * as Predicate from "effect/Predicate"
 import * as Schema from "effect/Schema"
 import type * as Scope from "effect/Scope"
-import * as Animation from "../animation.ts"
+import * as Easing from "../easing.ts"
 import * as Moment from "../moment.ts"
 import type * as Assets from "../render/assets.ts"
 import type * as Sound from "../sound.ts"
@@ -71,7 +71,7 @@ export const Transition = Schema.Struct({
   name: Schema.NonEmptyString,
   props: Schema.Unknown,
   over: Schema.Duration,
-  easing: Schema.optionalKey(Animation.EasingNames),
+  easing: Schema.optionalKey(Easing.Easing),
 })
 export type Transition = typeof Transition.Type
 
@@ -177,7 +177,7 @@ const Lasts = {
 const Ramps = {
   /** How long it takes to get to `to` from what's heard where it starts. */
   over: Schema.Duration,
-  easing: Schema.optionalKey(Animation.EasingNames),
+  easing: Schema.optionalKey(Easing.Easing),
   /** How long it takes, once it ends, to get back to what's in force then, and how it's eased. */
   release: FadeSchema,
 }
@@ -1040,11 +1040,11 @@ export const filtersOf = (
  * film's end at the latest: a score that plays to the end fades over its last `fadeOut`.
  *
  * ```ts
- * import { Foley, Sound } from "corte-video"
+ * import { Easing, Foley, Sound } from "corte-video"
  *
  * // A car going by: in from the left, loudest at its peak, out to the right by its end.
  * export const by = Sound.play(Foley.whoosh({ length: "2 seconds" }), {
- *   pan: [["start", -1], ["end", 1, "easeInOut"]],
+ *   pan: [["start", -1], ["end", 1, Easing.easeInOut]],
  *   gain: [["start", 0.3], ["peak", 1], ["end", 0.3]],
  * })
  * ```

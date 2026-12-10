@@ -1,8 +1,8 @@
 import { describe, expect, it } from "@effect/vitest"
 import { Duration, Effect, Layer, Schema } from "effect"
-import { Composition, Film, Footage, Moment, Sound, Speech, Video } from "corte-video"
+import { Easing, Composition, Film, Footage, Moment, Sound, Speech, Video } from "corte-video"
 import { soundtrack } from "../packages/core/src/internal/film-sound.ts"
-import { GainSchema, PanSchema } from "../packages/core/src/internal/level.ts"
+import { GainSchema, panRange, PanSchema, valueAt } from "../packages/core/src/internal/level.ts"
 import { mix, sampleRate } from "../packages/core/src/render/soundtrack.ts"
 import { services } from "./support.ts"
 import { stereoPcm16 } from "./fixtures/wav.ts"
@@ -89,6 +89,20 @@ describe("a sound's place in the mix", () => {
     }),
   )
 
+  it("reads envelope jumps and holds when samples are requested out of order", () => {
+    const at = valueAt(
+      [
+        [Duration.seconds(0.5), -1],
+        [Duration.seconds(1), 0, Easing.steps(2)],
+        [Duration.seconds(1), 1],
+        [Duration.seconds(2), 0],
+      ],
+      panRange,
+      "linear",
+    )
+    expect([2.5, 0.1, 1, 0.74, 1.5, 0.75, 0.99, 2].map(at)).toEqual([0, -1, 1, -1, 0.5, -0.5, -0.5, 0])
+  })
+
   it.effect("moves a gain in decibels, so halfway from 1 to 0.01 is 0.1", () =>
     Effect.gen(function* () {
       const { at } = yield* heard(
@@ -104,6 +118,28 @@ describe("a sound's place in the mix", () => {
     }),
   )
 
+  it.effect("keeps samples finite when a gain envelope overshoots the mixer's headroom", () =>
+    Effect.gen(function* () {
+      const sound = Sound.synth("rest", { length: "2 seconds", render: (age) => (age > 0.92 && age < 1.08 ? 0 : 0.2) })
+      const easing = Easing.piecewise([
+        [0, 0],
+        [0.5, 120],
+        [1, 1],
+      ])
+      const { at } = yield* heard(
+        Sound.play(sound, {
+          gain: [
+            ["start", 0],
+            ["end", 1, easing],
+          ],
+        }),
+      )
+      expect(at(1)).toEqual([0, 0])
+      expect(at(0.9)[0]).toBeGreaterThan(0)
+      expect(at(0.9)[0]).toBeLessThanOrEqual(1)
+    }),
+  )
+
   it.effect("fades in from silence and out to it in decibels, eased as it says", () =>
     Effect.gen(function* () {
       const { at } = yield* heard(Sound.play(short("edges", 1), { fadeIn: "0.5 seconds", fadeOut: "0.5 seconds" }))
@@ -112,8 +148,15 @@ describe("a sound's place in the mix", () => {
       expect(at(0.25)[0]).toBeCloseTo(middle * 10 ** (-30 / 20), 6)
       expect(at(0.5)[0]).toBeCloseTo(middle, 6)
       expect(at(0.75)[0]).toBeCloseTo(middle * 10 ** (-30 / 20), 6)
-      const eased = yield* heard(Sound.play(short("eased", 1), { fadeIn: { over: "0.5 seconds", easing: "easeOut" } }))
-      expect(eased.at(0.25)[0]).toBeCloseTo(middle * 10 ** ((-60 + 60 * (1 - 0.5 ** 3)) / 20), 6)
+      const easing = Easing.piecewise([
+        [0, 0],
+        [0.5, 0.75],
+        [1, 1],
+      ])
+      const fade = { over: "0.5 seconds", easing } as const
+      const eased = yield* heard(Sound.play(short("eased", 1), { fadeIn: fade, fadeOut: fade }))
+      expect(eased.at(0.25)[0]).toBeCloseTo(middle * 10 ** (-15 / 20), 6)
+      expect(eased.at(0.75)[0]).toBeCloseTo(middle * 10 ** (-45 / 20), 6)
     }),
   )
 
@@ -241,7 +284,7 @@ describe("a sound's place in the mix", () => {
     expect(
       Schema.is(PanSchema)([
         [Duration.zero, -1],
-        [Duration.seconds(1), 1, "easeIn"],
+        [Duration.seconds(1), 1, Easing.easeIn],
       ]),
     ).toBe(true)
   })
@@ -253,13 +296,13 @@ describe("a sound's place in the mix", () => {
       // @ts-expect-error: a bare number is milliseconds
       { fadeIn: 2 },
       // @ts-expect-error: nothing comes before the first point to ease from
-      { gain: [["start", 0, "easeIn"]] },
+      { gain: [["start", 0, Easing.easeIn]] },
       {
         pan: [
           ["start", -1],
-          ["1 second", 1, "easeOut"],
+          ["1 second", 1, Easing.easeOut],
         ],
-        fadeOut: { over: "0.5 seconds", easing: "easeIn" },
+        fadeOut: { over: "0.5 seconds", easing: Easing.easeIn },
       },
     ]
     expect(options).toHaveLength(4)

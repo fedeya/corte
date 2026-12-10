@@ -1,6 +1,6 @@
 import { describe, expect, it } from "@effect/vitest"
 import { Duration, Effect, Exit, Scope } from "effect"
-import { Composition, Film, Footage, Futz, Mix, Moment, Sound, Video } from "corte-video"
+import { Easing, Composition, Film, Footage, Futz, Mix, Moment, Sound, Video } from "corte-video"
 import { curveOf, gainScale, panScale } from "../packages/core/src/internal/changes.ts"
 import { soundtrack } from "../packages/core/src/internal/film-sound.ts"
 import { integrated, kWeighted } from "../packages/core/src/internal/loudness.ts"
@@ -87,6 +87,23 @@ describe("a change's value over time", () => {
     const { idle } = curveOf([ramp(1, 1, 0.5), ramp(2, 3, 1), ramp(4, 5, 0.5), ramp(4.5, 4.8, 0.5)], gainScale)
     expect([...idle]).toEqual([0, 1, 3])
   })
+
+  it("keeps a pan that covers a brief move in the curve beneath it", () => {
+    const easing = Easing.piecewise([
+      [0, 0],
+      [0.15, 1],
+      [0.39, 1],
+      [0.4, 0],
+      [0.45, 1],
+      [1, 1],
+    ])
+    const out = { ...ramp(0, 1, 1, { over: 1 }), easing }
+    const hold = ramp(0.25, 0.75, 1)
+    expect(curveOf([out], panScale).curve?.(0.4)).toBe(0)
+    const withHold = curveOf([out, hold], panScale)
+    expect(withHold.curve?.(0.4)).toBe(1)
+    expect(withHold.idle.has(1)).toBe(false)
+  })
 })
 
 describe("Mix.fade, Mix.pan and Mix.insert", () => {
@@ -96,7 +113,7 @@ describe("Mix.fade, Mix.pan and Mix.insert", () => {
         Effect.gen(function* () {
           yield* Effect.sleep("1 second")
           yield* Effect.sleep("2 seconds").pipe(
-            Mix.fade("music", { to: 0.3, over: "0.2 seconds", easing: "easeOut", release: "0.5 seconds" }),
+            Mix.fade("music", { to: 0.3, over: "0.2 seconds", easing: Easing.easeOut, release: "0.5 seconds" }),
             Mix.pan("music", { to: -0.5 }),
           )
         }),
@@ -113,7 +130,7 @@ describe("Mix.fade, Mix.pan and Mix.insert", () => {
         { kind: "Fade", target: "music", from: 1, to: 3 },
       ])
       const fade = timing.changes.find((change) => change._tag === "Fade")
-      expect(fade).toMatchObject({ to: 0.3, easing: "easeOut" })
+      expect(fade).toMatchObject({ to: 0.3, easing: Easing.easeOut })
       expect(
         fade?._tag === "Fade" ? [Duration.toSeconds(fade.over), Duration.toSeconds(fade.release.over)] : [],
       ).toEqual([0.2, 0.5])
@@ -230,7 +247,7 @@ describe("Mix.fade, Mix.pan and Mix.insert", () => {
             Mix.insert("music", [
               Mix.lowpass([
                 ["start", 300],
-                ["2 seconds", 16_000, "easeIn"],
+                ["2 seconds", 16_000, Easing.easeIn],
               ]),
             ]),
             Mix.insert("music", Futz.radio()),
@@ -354,10 +371,10 @@ describe("Mix.fade, Mix.pan and Mix.insert", () => {
       )
       expect(
         yield* refused(
-          // @ts-expect-error: an easing no mix knows
+          // @ts-expect-error: easing is a curve value
           Mix.fadeScoped("effects", { to: 0.5, easing: "wobbly", over: "1 second" }),
         ),
-      ).toBe("A fade of the effects eased by \"wobbly\", which isn't an easing's name")
+      ).toContain("A fade of the effects needs an Easing curve, such as Easing.easeOut")
       expect(yield* refused(Mix.insertScoped("master", Mix.lowpass(5)))).toMatch(/^the master goes through a lowpass/)
     }),
   )
@@ -458,7 +475,10 @@ describe("what the mix makes of a nest, the master and a release", () => {
   )
 
   it("eases a release as it's told", () => {
-    const { curve } = curveOf([{ start: 0, end: 1, to: -1, over: 0, release: 2, releaseEasing: "easeIn" }], panScale)
+    const { curve } = curveOf(
+      [{ start: 0, end: 1, to: -1, over: 0, release: 2, releaseEasing: Easing.easeIn }],
+      panScale,
+    )
     // Halfway back from the left, eased in: less than halfway there.
     expect(curve?.(2)).toBeLessThan(-0.5)
     expect(curve?.(3)).toBe(0)
@@ -736,7 +756,7 @@ describe("a change after one that overshoots", () => {
   it("ramps from what's heard, inside the range", () => {
     const { curve } = curveOf(
       [
-        { start: 0, end: 5, to: 1, over: 1, easing: "backOut", release: 0 },
+        { start: 0, end: 5, to: 1, over: 1, easing: Easing.backOut, release: 0 },
         { start: 0.6, end: 5, to: 0, over: 1, release: 0 },
       ],
       panScale,
