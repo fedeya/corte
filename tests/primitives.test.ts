@@ -624,6 +624,7 @@ it.effect("sizes runs on one baseline and makes room for badges", () =>
     expect(at(21, 50)).toEqual([255, 0, 0])
     expect(at(Math.floor(badgeEnd) - 1, 50)).toEqual([255, 0, 0])
     expect(at(Math.ceil(badgeEnd) + 1, 50)).not.toEqual([255, 0, 0])
-    expect(svg).toContain(`<tspan x="${badgeEnd}"`)
+    const next = svg.match(/<tspan x="([\d.]+)" y="60"> ok<\/tspan>/)
+    expect(Number(next?.[1])).toBeCloseTo(badgeEnd)
   }).pipe(Effect.provide(services)),
 )

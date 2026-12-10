@@ -1,6 +1,6 @@
 import { expect, it } from "@effect/vitest"
 import { Effect } from "effect"
-import { Scene } from "corte-video"
+import { Scene, Video } from "corte-video"
 import { mono, skia, services } from "./support.ts"
 
 const viewport = { width: 400, height: 240 }
@@ -68,6 +68,30 @@ it.effect("breaks text at newlines and wraps it at a width, a line height apart"
     )
     expect(up.svg).toContain('<tspan x="20" y="200">cccc</tspan>')
     expect(up.svg).toContain('<tspan x="20" y="152">aaaa</tspan>')
+  }).pipe(Effect.provide(services)),
+)
+
+it.effect("fits and draws a title using its kerned advance", () =>
+  Effect.gen(function* () {
+    const {
+      loaded: { fonts },
+      look,
+    } = yield* skia()
+    const fontSize = 100
+    const text = "AV AV"
+    const width = Video.textWidth(fonts, text, fontSize)
+    const unkerned =
+      2 * (Video.textWidth(fonts, "A", fontSize) + Video.textWidth(fonts, "V", fontSize)) +
+      Video.textWidth(fonts, " ", fontSize)
+    expect(width).toBeLessThan(unkerned - 10)
+    expect(Video.textWidth(fonts, "Cafe\u0301", fontSize)).toBe(Video.textWidth(fonts, "Café", fontSize))
+    expect(() => Video.textWidth(fonts, text, 1e39)).toThrow("font size is outside Skia's coordinate range")
+
+    const title = Scene.Text({ at: { x: 20, y: 110 }, anchor: { y: "baseline" }, fontSize, fill: "#FFFFFF", text })
+    const unwrapped = yield* look(frame(title))
+    const fitted = yield* look(frame({ ...title, maxWidth: (width + unkerned) / 2 }))
+    expect(fitted.pixels).toEqual(unwrapped.pixels)
+    expect(fitted.inkColumns().at(-1)).toBeCloseTo(20 + width, -1)
   }).pipe(Effect.provide(services)),
 )
 

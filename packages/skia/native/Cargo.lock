@@ -1253,6 +1253,7 @@ dependencies = [
  "napi",
  "napi-build",
  "napi-derive",
+ "skrifa",
  "video-skia",
  "yuvutils-rs",
 ]

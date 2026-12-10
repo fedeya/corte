@@ -128,8 +128,9 @@ export const since = (now: Now, mark: MomentValue.Moment): number => {
 export const Time = Component.sharedKey({ name: "TimeProvider", schema: Now })
 
 /**
- * The metrics of the composition's fonts, to measure text with `Video.textWidth`:
- * `reads: { fonts: Video.Fonts }`, then `h.reads.fonts`. VideoUI puts them above everything it draws.
+ * The composition's loaded fonts for `Video.textWidth`: `reads: { fonts: Video.Fonts }`, then
+ * `h.reads.fonts`. VideoUI shares them with every frame. When drawing a view alone, pass the value
+ * returned by `Assets.fonts` in its shared state.
  *
  * @category shared state
  */

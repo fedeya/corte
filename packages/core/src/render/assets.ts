@@ -91,7 +91,14 @@ export class AssetUnreadableError extends Schema.TaggedError<AssetUnreadableErro
   { kind: AssetKind, asset: Schema.String, path: Schema.String, cause: Schema.Defect() },
 ) {
   override get message(): string {
-    return `Cannot read the ${this.kind} "${this.asset}": ${this.path}`
+    const file = `Cannot read the ${this.kind} "${this.asset}": ${this.path}`
+    if (this.kind === "font" && Predicate.isTagged(this.cause, "NativeNotInstalledError")) {
+      return `${file}. The Skia native addon is missing. Reinstall corte with its optional dependencies.`
+    }
+    if (this.kind === "font" && Predicate.isTagged(this.cause, "NativeLoadError")) {
+      return `${file}. The Skia native addon could not open or is out of date. Run corte doctor to check the installation.`
+    }
+    return file
   }
 }
 
@@ -840,7 +847,7 @@ const faceOf = Effect.fnUntraced(function* (
   asset: string,
   path: string,
   face: string | undefined,
-  names: ReadonlyArray<ReturnType<typeof Metrics.namesOf>>,
+  names: ReadonlyArray<Metrics.FontNames | undefined>,
 ) {
   const wanted = face?.toLowerCase()
   const found =
@@ -885,7 +892,7 @@ export const fonts = Effect.fn("Assets.fonts")(function* (options: Pick<Options,
   if (given.length === 0) {
     const fetched = yield* Fonts.google(Fonts.googleName(Fonts.defaultFace), Fonts.defaultFace).pipe(Effect.result)
     if (Result.isFailure(fetched)) {
-      const fonts: Metrics.Fonts = { families: {}, unavailable: String(fetched.failure.cause) }
+      const fonts = Metrics.empty(String(fetched.failure.cause))
       const none: ReadonlyArray<Font> = []
       return { fonts, files: none }
     }
@@ -935,12 +942,17 @@ export const fonts = Effect.fn("Assets.fonts")(function* (options: Pick<Options,
             : { path: file, bytes: read }
         // A WOFF2 may hold a collection too.
         if (FontFiles.container(unwrapped.bytes) !== "collection") {
-          if (face !== undefined) yield* faceOf(name, file, face, [Metrics.namesOf(unwrapped.bytes)])
+          if (face !== undefined) {
+            const named = yield* Metrics.namesOf(unwrapped.bytes, 0).pipe(Effect.mapError(unreadable(file)))
+            yield* faceOf(name, file, face, [named])
+          }
           return unwrapped
         }
-        // Names read in place; only the face chosen is copied out, once.
+        // Only the face chosen is copied out. Skrifa reads the names in place in the collection.
         const directories = yield* FontFiles.directories(unwrapped.bytes)
-        const names = directories.map((directory) => Metrics.namesOf(unwrapped.bytes, directory))
+        const names = yield* Effect.forEach(directories, (_, index) =>
+          Metrics.namesOf(unwrapped.bytes, index).pipe(Effect.mapError(unreadable(file))),
+        )
         const index = yield* faceOf(name, file, face, names)
         const hash = yield* FontFiles.hashOf(unwrapped.bytes)
         return yield* FontFiles.kept(
@@ -949,7 +961,11 @@ export const fonts = Effect.fn("Assets.fonts")(function* (options: Pick<Options,
           FontFiles.faceAt(unwrapped.bytes, directories[index] ?? 0),
         )
       }).pipe(Effect.catchIf(isUnwrapFailure, (failure) => Effect.fail(failed(failure))))
-      const metrics = yield* Metrics.parse(bytes, name).pipe(Effect.mapError(({ problem }) => notAFont(problem)))
+      const metrics = yield* Metrics.parse(bytes).pipe(
+        Effect.mapError((cause) =>
+          cause._tag === "FontMetricsError" ? notAFont(cause.problem) : unreadable(file)(cause),
+        ),
+      )
       return { name, face: metrics.face, path, bytes, metrics }
     }),
   )
@@ -960,10 +976,18 @@ export const fonts = Effect.fn("Assets.fonts")(function* (options: Pick<Options,
     if (other !== undefined) return yield* fail(new SameFaceError({ first: other, second: name, face }))
     seen.set(id, name)
   }
-  const measured: Metrics.Fonts = {
-    ...(files[0] === undefined ? {} : { defaultFamily: files[0].name }),
-    families: Object.fromEntries(files.map(({ name, metrics }) => [name, metrics])),
-  }
+  const first = files[0]
+  const measured =
+    first === undefined
+      ? Metrics.empty()
+      : yield* Metrics.prepare(files).pipe(
+          Effect.mapError(
+            (cause) =>
+              new AssetError({
+                reason: new AssetUnreadableError({ kind: "font", asset: first.name, path: first.path, cause }),
+              }),
+          ),
+        )
   return { fonts: measured, files: files.map(({ name, face, path, bytes }): Font => ({ name, face, path, bytes })) }
 })
 

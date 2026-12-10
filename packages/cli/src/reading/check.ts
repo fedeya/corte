@@ -75,7 +75,7 @@ export interface Box {
  * - `text_off_safe_area` (warning, with `--safe-area`): the same, past the safe area's edge.
  * - `text_off_texture` (warning): the same, past the edge of the `h.texture` it's drawn in, which
  *   cuts it before a source draws the texture on the frame.
- * - `text_missing_glyphs` (warning): text with characters its font has no glyph for, which draw as
+ * - `text_missing_glyphs` (warning): text with characters the renderer couldn't find in its fonts, which draw as
  *   an empty box or nothing.
  * - `svg_font_missing` (warning): an SVG image whose text asks for a font family that is neither
  *   the name of one of the composition's fonts nor a face of one, so it's drawn in the default font
@@ -396,7 +396,7 @@ const drawingOf = (
         text: text.text,
         missing: text.missing,
         box,
-        message: `Text ${quoted} at ${node} has ${characters}, which its font lacks: they draw as an empty box or nothing. Use other characters, or a font that has them`,
+        message: `Text ${quoted} at ${node} has ${characters}, which its fonts couldn't draw: they appear as an empty box or nothing. Use other characters, or declare a font that has them`,
       })
     }
     // The edges are about its lines, not the padding of a box around them. Only text that holds

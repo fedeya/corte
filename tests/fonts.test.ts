@@ -580,10 +580,11 @@ it.effect("sets text in a face by value, a label's or a stretch's own", () =>
     // @ts-expect-error fonts are a list of faces, not keys
     const record: Assets.Options = { fonts: { Body: inter } }
     expect(record).toBeDefined()
+    const { fonts } = yield* Assets.fonts({ fonts: [Body] })
     // @ts-expect-error a face is a value, not a name
-    expect(Video.textWidth({ families: {} }, "a", 10, "Body")).toBe(0)
+    expect(Video.textWidth(fonts, "a", 10, "Body")).toBeGreaterThan(0)
     expect(Body.name).toBe("Body")
-  }),
+  }).pipe(Effect.provide(services)),
 )
 
 it.effect("takes the first font as the default, one face per name, and checks image ids and formats", () =>
@@ -609,36 +610,26 @@ it.effect("takes the first font as the default, one face per name, and checks im
   }).pipe(Effect.provide(services)),
 )
 
-it.effect("tells a font's missing characters from its character map, past those corte measures", () =>
+it.effect("reports characters the shaper cannot find in the loaded fonts", () =>
   Effect.gen(function* () {
-    const bytes = yield* (yield* FileSystem.FileSystem).readFile(fileURLToPath(inter))
-    const metrics = yield* Metrics.parse(bytes, "Inter")
-    // Cyrillic is in Inter; Japanese and emoji aren't. Spaces and an emoji's joiner draw nothing either way.
-    expect(Metrics.missing(metrics, "Жук 映画 🎬‍✓")).toEqual(["映", "画", "🎬"])
+    const { fonts } = yield* Assets.fonts({ fonts: [Inter] })
+    const missing = (text: string) => Metrics.inspectLine(fonts, [{ text, size: 20, key: Inter.name }], 0).missing
+    // Cyrillic is in Inter; Japanese and emoji aren't.
+    expect(missing("Жук 映画 🎬‍✓")).toBe("映画🎬")
     // A variation selector picks how the character before it is drawn: it needs no glyph of its own.
-    expect(Metrics.missing(metrics, "✓\uFE0F ✓\uFE0E")).toEqual([])
+    expect(missing("✓\uFE0F ✓\uFE0E")).toBe("")
   }).pipe(Effect.provide(services)),
 )
 
 it.effect("measures real glyph advances for extended Latin and Cyrillic mapped by the font", () =>
   Effect.gen(function* () {
-    const bytes = yield* (yield* FileSystem.FileSystem).readFile(fileURLToPath(inter))
-    const metrics = yield* Metrics.parse(bytes, "Inter")
-    // Polish diacritics outside Latin-1 (U+0104..U+017C) and Cyrillic must use their real hmtx
-    // advances rather than falling back to the average width.
+    const { fonts } = yield* Assets.fonts({ fonts: [Inter] })
+    const width = (text: string) => Video.textWidth(fonts, text, 100)
     for (const ch of ["ą", "ć", "ę", "ł", "ń", "ś", "ź", "ż", "Ł", "Ż", "Ж"]) {
-      expect(metrics.advances[ch]).toBeDefined()
+      expect(width(ch)).toBeGreaterThan(0)
     }
-    // Narrow "ł" must be measurably narrower than wide "Ż" and "Ж" in proportional Inter.
-    expect(metrics.advances["ł"]!).toBeLessThan(metrics.advances["Ż"]! - 0.2)
-    expect(metrics.advances["ł"]!).toBeLessThan(metrics.advances["Ж"]! - 0.4)
-    expect(metrics.advances["ł"]).not.toBe(metrics.fallback)
-    // An explicit character list still restricts what parse measures.
-    const subset = yield* Metrics.parse(bytes, "Inter", ["a", "b"])
-    expect(Object.keys(subset.advances).sort()).toEqual(["a", "b"])
-    // Measuring the rest of the map preserves the fallback of the original sample.
-    const latin = yield* Metrics.parse(bytes, "Inter", Metrics.defaultCharacters)
-    expect(metrics.fallback).toBe(latin.fallback)
+    expect(width("ł")).toBeLessThan(width("Ż") - 20)
+    expect(width("ł")).toBeLessThan(width("Ж") - 40)
   }).pipe(Effect.provide(services)),
 )
 
