@@ -321,7 +321,11 @@ const sceneNodeOf = Effect.fnUntraced(function* (
     case "image":
     case "video":
       if (node.children.length !== 0) return yield* treeError(`A video ${node.tag} cannot contain children`)
-      return { ...fieldsOf(node.props["paint"]), _tag: leafTags[node.tag] }
+      return {
+        ...fieldsOf(node.props["paint"]),
+        ...(node.tag === "linked-path" ? { commands: node.props["pathCommands"] } : {}),
+        _tag: leafTags[node.tag],
+      }
     case "pixels": {
       const inputs: Array<unknown> = []
       for (const [child, at] of visible(node.children, view)) {

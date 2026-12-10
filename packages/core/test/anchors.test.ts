@@ -48,10 +48,14 @@ it.effect("joins a wrapped label to the same local edge of a rotated card", () =
             .geometry({ at: { x: 140, y: 70 }, width: 40, height: 30 })
             .style({ transform: { rotation: h.props.rotation, origin: "start" } })
             .children(h.rect.id(card.id).style({ fill: "#0055FF" })),
-          h.path.style({ stroke: { color: "#FF0000", width: 3 } }).commands([
-            ["M", label.point({ x: "end", y: "center" })],
-            ["C", { x: 80, y: 55 }, { x: 90, y: 75 }, card.point({ x: "end", y: "center" })],
-          ]),
+          h.path
+            .style({ stroke: { color: "#FF0000", width: 3 } })
+            .moveTo(label.point({ x: "end", y: "center" }))
+            .cubicTo({
+              control1: { x: 80, y: 55 },
+              control2: { x: 90, y: 75 },
+              to: card.point({ x: "end", y: "center" }),
+            }),
         )
       },
     })
@@ -129,8 +133,8 @@ it.effect("can place the same rendered view twice and keeps each line in its pic
         return h.group.children(
           h.rect.id(start.id).geometry({ width: 20, height: 20 }),
           h.path.commands([
-            ["M", center(start.id)],
-            ["L", start.point({ x: "end", y: "end" })],
+            Video.PathCommand.MoveTo(center(start.id)),
+            Video.PathCommand.LineTo(start.point({ x: "end", y: "end" })),
           ]),
         )
       },
@@ -226,7 +230,11 @@ it.effect("draws a padded outline around the turned box and keeps its resolved g
             .geometry({ at: { x: 80, y: 20 }, width: 60, height: 40 })
             .style({ fill: "#0000FF", transform: { rotation: 90, origin: "start" } }),
           h.path
-            .commands([["M", topLeft], ["L", topRight], ["L", bottomRight], ["L", bottomLeft], ["Z"]])
+            .moveTo(topLeft)
+            .lineTo(topRight)
+            .lineTo(bottomRight)
+            .lineTo(bottomLeft)
+            .closePath()
             .style({ stroke: { color: "#00FF00", width: 2 }, translate: { x: 3, y: 4 } }),
         )
       },
@@ -255,6 +263,55 @@ it.effect("draws a padded outline around the turned box and keeps its resolved g
     ])
     const { at } = yield* look(revived)
     expect(at(91, 42)).toEqual([0, 255, 0])
+  }).pipe(Effect.provide(services)),
+)
+
+it.effect("composes generated path commands with fluent segments and keeps each branch of a shared path", () =>
+  Effect.gen(function* () {
+    const stop = Schema.Struct({ x: Schema.Finite, y: Schema.Finite })
+    const Routes = Video.view({
+      name: "Routes",
+      props: Schema.Struct({ waypoints: Schema.Array(stop) }),
+      view: (h) => {
+        const command = Video.PathCommand
+        const route = h.path.style({ stroke: { color: "#FFAA00", width: 2 } }).moveTo({ x: 10, y: 30 })
+        const legs = h.props.waypoints.map(command.LineTo)
+        return h.group.children(
+          route.append(legs).quadraticTo({ control: { x: 80, y: 10 }, to: { x: 95, y: 30 } }),
+          route
+            .append([])
+            .lineTo({ x: 20, y: 55 })
+            .moveTo({ x: 130, y: 90 })
+            .ellipticalArcTo({
+              to: { x: 160, y: 90 },
+              radiusX: 15,
+              radiusY: 10,
+              size: "large",
+              direction: "clockwise",
+            }),
+          h.path
+            .commands([command.MoveTo({ x: 20, y: 90 }), ...legs, command.ClosePath()])
+            .style({ stroke: { color: "#0066FF", width: 2 } }),
+        )
+      },
+    })
+    const { scene } = yield* VideoUI.prerender(
+      Routes,
+      {
+        waypoints: [
+          { x: 45, y: 50 },
+          { x: 65, y: 45 },
+        ],
+      },
+      viewport,
+    )
+    expect(
+      Svg.layout(scene, Metrics.empty(), new Map()).flatMap(({ path }) => (path === undefined ? [] : [path.d])),
+    ).toEqual([
+      "M 10 30 L 45 50 L 65 45 Q 80 10 95 30",
+      "M 10 30 L 20 55 M 130 90 A 15 10 0 1 1 160 90",
+      "M 20 90 L 45 50 L 65 45 Z",
+    ])
   }).pipe(Effect.provide(services)),
 )
 

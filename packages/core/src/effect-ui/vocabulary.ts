@@ -9,6 +9,7 @@ import { component, countingTextures, type Drawn, type Elements, viewProp } from
 import type { Fonts, Provided } from "./shared.ts"
 
 export { component, type Drawn, type DrawnInput, type Elements, type FilterInput, type H, name } from "./elements.ts"
+export { PathCommand } from "./path-command.ts"
 export {
   at,
   during,
@@ -47,7 +48,7 @@ export interface DrawingRef {
  * Refers to a drawing with a nonempty `.id()`. Use the view's `h.id()` to generate distinct IDs
  * for repeated view instances. A shot overlay can also read IDs from its shot's picture.
  *
- * Use a point in `geometry({ at })` or `h.path.commands`. The point follows its target and the
+ * Use a point in `geometry({ at })` or a path started with `h.path.moveTo`. The point follows its target and the
  * groups around it, in the frame or the texture where the reference is drawn. An attached
  * drawing is positioned after layout and takes no space in its group's layout.
  *
