@@ -1,7 +1,8 @@
 import { expect, it } from "@effect/vitest"
 import { Effect } from "effect"
 import { Space } from "corte-video"
-import { spaceBuild, withGpu } from "../../../tests/support.ts"
+import { withGpu } from "../../../tests/support.ts"
+import { spaceReady } from "../../../tests/space-support.ts"
 
 type Vec3 = Space.Vec3
 
@@ -199,7 +200,7 @@ const cone = Space.lathe({
 })
 const Aimed = Space.source("aimed", { meshes: { ball: Space.sphere(), cone, rod: Space.cylinder() } })
 
-it.effect.skipIf(!spaceBuild)(
+it.effect.skipIf(!spaceReady)(
   "draws cones pointed at a mark from every side, one in a turned group, and a rod between two points",
   () =>
     Effect.gen(function* () {

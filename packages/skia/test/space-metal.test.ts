@@ -1,7 +1,8 @@
 import { expect, it } from "@effect/vitest"
 import { Effect, Layer, Tracer } from "effect"
 import { Assets, Rasterizer, Scene, Skia, Space } from "corte-video"
-import { spaceBuild, withGpu } from "../../../tests/support.ts"
+import { withGpu } from "../../../tests/support.ts"
+import { spaceReady } from "../../../tests/space-support.ts"
 
 const Room = Space.source("Room", { meshes: { box: Space.box() } })
 const RgbaRoom = { ...Room, prepare: Room.prepare.pipe(Effect.map(({ fill }) => ({ fill }))) }
@@ -36,7 +37,7 @@ const frame = (index: number) =>
     }),
   })
 
-it.effect.skipIf(process.platform !== "darwin" || !spaceBuild)(
+it.effect.skipIf(process.platform !== "darwin" || !spaceReady)(
   "composites multiple Space textures in flight through GPU Skia and preserves RGBA and SVG output",
   () =>
     Effect.gen(function* () {

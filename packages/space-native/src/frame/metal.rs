@@ -1,13 +1,24 @@
-use corte_metal_image::MetalImage;
 use napi::bindgen_prelude::Result;
-use objc2::rc::Retained;
-use objc2_metal::{MTLDevice, MTLHazardTrackingMode, MTLResource, MTLStorageMode};
+use objc2::{rc::Retained, runtime::ProtocolObject};
+use objc2_metal::{
+    MTLCommandQueue, MTLDevice, MTLHazardTrackingMode, MTLResource, MTLStorageMode, MTLTexture,
+};
 use wgpu::hal::api::Metal;
 
 use super::{Exposure, straight};
 use crate::api::FrameTexture;
 use crate::gpu::{OUT, gpu};
 use crate::store::Stage;
+
+/// Immutable premultiplied RGBA8 with sRGB bytes and its producer queue. Skia submits to that queue.
+pub struct MetalImage {
+    pub texture: Retained<ProtocolObject<dyn MTLTexture>>,
+    pub queue: Retained<ProtocolObject<dyn MTLCommandQueue>>,
+}
+
+// SAFETY: Metal textures and queues are thread-safe. The producer submits writes before
+// publishing this image and never modifies it again.
+unsafe impl Send for MetalImage {}
 
 impl Stage {
     /// Submit a standalone image for Skia to sample, if its selected device is ours. The target

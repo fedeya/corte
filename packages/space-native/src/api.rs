@@ -71,16 +71,16 @@ pub struct RenderTexture {
 
 #[cfg(target_os = "macos")]
 impl Task for RenderTexture {
-    type Output = Option<corte_metal_image::MetalImage>;
-    type JsValue = Self::Output;
+    type Output = Option<crate::MetalImage>;
+    type JsValue = Option<napi::bindgen_prelude::ExternalRef<Self::Output>>;
 
     fn compute(&mut self) -> Result<Self::Output> {
         let exposures = self.frame.exposures()?;
         self.frame.stage.render_texture(self.frame.width, self.frame.height, &exposures, &self.frame.textures, &self.driver_key)
     }
 
-    fn resolve(&mut self, _: Env, image: Self::Output) -> Result<Self::JsValue> {
-        Ok(image)
+    fn resolve(&mut self, env: Env, image: Self::Output) -> Result<Self::JsValue> {
+        image.map(|image| napi::bindgen_prelude::ExternalRef::new(&env, Some(image))).transpose()
     }
 }
 
@@ -159,9 +159,12 @@ impl Renderer {
         let frame = self.frame(width, height, worlds, instances, palettes, textures)?;
         Ok(AsyncTask::new(Render { frame, into }))
     }
+}
 
+#[cfg(target_os = "macos")]
+#[napi]
+impl Renderer {
     /// Draws into a standalone Metal texture for the given compositor device, when it is ours.
-    #[cfg(target_os = "macos")]
     #[napi]
     pub fn render_texture(
         &self,

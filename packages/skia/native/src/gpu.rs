@@ -8,6 +8,10 @@ use std::rc::Rc;
 use std::sync::{Arc, MutexGuard};
 
 use anyhow::{Context as _, Result, ensure};
+#[cfg(target_os = "macos")]
+use objc2::{rc::Retained, runtime::ProtocolObject};
+#[cfg(target_os = "macos")]
+use objc2_metal::{MTLCommandQueue, MTLTexture};
 use skia_safe::gpu::{self, DirectContext};
 use skia_safe::{AlphaType, Color, ColorType, ImageInfo, Surface};
 
@@ -26,13 +30,15 @@ impl Gpu {
     }
 
     #[cfg(target_os = "macos")]
-    pub fn from_metal_image(image: &corte_metal_image::MetalImage) -> Result<Arc<Self>> {
-        Backend::shared(image)
+    pub fn from_metal_queue(
+        queue: &Retained<ProtocolObject<dyn MTLCommandQueue>>,
+    ) -> Result<Arc<Self>> {
+        Backend::shared(queue.clone())
     }
 
     #[cfg(target_os = "macos")]
-    pub fn shares_metal_queue(&self, image: &corte_metal_image::MetalImage) -> bool {
-        self.backend.shares_queue(image)
+    pub fn shares_metal_queue(&self, queue: &ProtocolObject<dyn MTLCommandQueue>) -> bool {
+        self.backend.shares_queue(queue)
     }
 
     fn checked(backend: Backend, name: String, software: bool) -> Result<(Arc<Self>, i32)> {
@@ -160,22 +166,26 @@ impl Context {
     #[cfg(target_os = "macos")]
     pub fn borrow_metal_image(
         &self,
-        image: &corte_metal_image::MetalImage,
+        image: &ProtocolObject<dyn MTLTexture>,
+        queue: &ProtocolObject<dyn MTLCommandQueue>,
     ) -> Result<skia_safe::Image> {
-        use objc2::rc::Retained;
-        use objc2_metal::MTLTexture;
+        use objc2_metal::{MTLCommandQueue, MTLResource};
         use skia_safe::gpu::{Mipmapped, SurfaceOrigin, mtl};
 
         ensure!(
-            self.gpu().shares_metal_queue(image),
+            self.gpu().shares_metal_queue(queue),
             "the Space and Skia Metal queues differ"
         );
-        let size = (image.texture.width() as i32, image.texture.height() as i32);
+        ensure!(
+            std::ptr::eq(&*image.device(), &*queue.device()),
+            "the texture and queue use different Metal devices"
+        );
+        let size = (image.width() as i32, image.height() as i32);
         // SAFETY: the image keeps an immutable, private Metal texture on this context's device
         // and queue. Skia retains the texture when it wraps it.
         pooled(|| {
             let texture = unsafe {
-                let info = mtl::TextureInfo::new(Retained::as_ptr(&image.texture).cast());
+                let info = mtl::TextureInfo::new(std::ptr::from_ref(image).cast());
                 gpu::backend_textures::make_mtl(size, Mipmapped::No, &info, "Space")
             };
             gpu::images::borrow_texture_from(
@@ -250,17 +260,18 @@ mod metal {
             super::Gpu::checked(Self { device, queue }, name, false)
         }
 
-        pub(super) fn shared(image: &corte_metal_image::MetalImage) -> Result<Arc<super::Gpu>> {
+        pub(super) fn shared(
+            queue: Retained<ProtocolObject<dyn MTLCommandQueue>>,
+        ) -> Result<Arc<super::Gpu>> {
             super::pooled(|| {
-                let queue = image.queue.clone();
                 let device = queue.device();
                 let name = device.name().to_string();
                 super::Gpu::checked(Self { device, queue }, name, false).map(|(gpu, _)| gpu)
             })
         }
 
-        pub(super) fn shares_queue(&self, image: &corte_metal_image::MetalImage) -> bool {
-            Retained::as_ptr(&self.queue) == Retained::as_ptr(&image.queue)
+        pub(super) fn shares_queue(&self, queue: &ProtocolObject<dyn MTLCommandQueue>) -> bool {
+            std::ptr::eq(&*self.queue, queue)
         }
 
         // Metal's queue takes command buffers from any thread.

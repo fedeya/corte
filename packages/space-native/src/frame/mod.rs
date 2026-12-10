@@ -24,7 +24,7 @@ mod clear;
 mod composite;
 mod focus;
 #[cfg(target_os = "macos")]
-mod metal;
+pub(crate) mod metal;
 mod occlusion;
 mod outline;
 mod pick;

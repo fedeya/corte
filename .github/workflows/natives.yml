@@ -1,11 +1,14 @@
 name: Natives
 
-# Builds corte's native addons for every platform in scripts/packages.ts, opens each where it runs,
+# Builds corte's native addon for each platform in scripts/packages.ts, opens each where it runs,
 # and keeps the builds as artifacts named native-<platform>. On pull requests that touch native
 # code; the release workflow calls it to build what it publishes.
 on:
   pull_request:
     paths:
+      - Cargo.toml
+      - Cargo.lock
+      - packages/native/**
       - packages/skia/native/**
       - packages/space-native/**
       - packages/core/src/internal/generated/**
@@ -52,7 +55,7 @@ jobs:
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: native-${{ matrix.key }}
-          path: packages/natives/native-${{ matrix.key }}/corte_*.node
+          path: packages/natives/native-${{ matrix.key }}/corte_native.node
           if-no-files-found: error
 
   # Linux, in Ubuntu 20.04, so the builds run on glibc 2.30 and later rather than the runner's own.
@@ -82,5 +85,5 @@ jobs:
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: native-${{ matrix.key }}
-          path: packages/natives/native-${{ matrix.key }}/corte_*.node
+          path: packages/natives/native-${{ matrix.key }}/corte_native.node
           if-no-files-found: error

@@ -4,11 +4,6 @@ version = "0.1.0"
 edition = "2024"
 publish = false
 
-[workspace]
-members = ["addon"]
-default-members = ["."]
-resolver = "3"
-
 [dependencies]
 anyhow = "1"
 harfrust = "0.15"
@@ -27,13 +22,14 @@ usvg = "=0.50.0"
 # ARM64) and Windows (msvc, x64 and ARM64) all have. Without a prebuilt match, skia-bindings would
 # build Skia from source, which no-compile refuses.
 [target.'cfg(target_os = "macos")'.dependencies]
-corte-metal-image = { path = "../../metal-image" }
 skia-safe = { version = "=0.153.3", features = ["no-compile", "gl", "metal", "svg"] }
 objc2 = "0.6"
 objc2-metal = { version = "0.3", default-features = false, features = [
   "std",
+  "MTLAllocation",
   "MTLDevice",
   "MTLCommandQueue",
+  "MTLResource",
   "MTLTexture",
 ] }
 

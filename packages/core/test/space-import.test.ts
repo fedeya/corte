@@ -2,7 +2,8 @@ import { expect, it } from "@effect/vitest"
 import { Effect, FileSystem, Path } from "effect"
 import { ChildProcess, ChildProcessSpawner } from "effect/process"
 import { Assets, Scene, Space } from "corte-video"
-import { fonts, services, skiaOver, spaceBuild, withGpu } from "../../../tests/support.ts"
+import { fonts, services, skiaOver, withGpu } from "../../../tests/support.ts"
+import { spaceReady } from "../../../tests/space-support.ts"
 import * as MeshFiles from "../src/internal/mesh-files.ts"
 
 // A square two units across, facing +z, as glTF: four corners, two triangles, a red material,
@@ -168,7 +169,7 @@ it.effect(
     }),
 )
 
-it.effect.skipIf(!spaceBuild)(
+it.effect.skipIf(!spaceReady)(
   "fits a model to a size, standing on the ground, and draws both sides only of meshes that ask",
   () =>
     Effect.gen(function* () {
@@ -201,7 +202,7 @@ it.effect.skipIf(!spaceBuild)(
     }).pipe(Effect.provide(withGpu)),
 )
 
-it.effect.skipIf(!spaceBuild)("loads models from files with the composition's assets, and names the one it can't", () =>
+it.effect.skipIf(!spaceReady)("loads models from files with the composition's assets, and names the one it can't", () =>
   Effect.gen(function* () {
     const fs = yield* FileSystem.FileSystem
     const path = yield* Path.Path
@@ -328,7 +329,7 @@ it.effect("reads a glTF skin: its joints, weights and bones, and its animations 
   }),
 )
 
-it.effect.skipIf(!spaceBuild)("bends a skinned mesh as its clip says, at the time a thing plays it", () =>
+it.effect.skipIf(!spaceReady)("bends a skinned mesh as its clip says, at the time a thing plays it", () =>
   Effect.gen(function* () {
     const Bent = Space.source("Bent", { meshes: { strip: yield* MeshFiles.glb(bending()) } })
     const drawer = yield* Bent.prepare
@@ -551,7 +552,7 @@ it.effect("combines meshes keeping what each one's surfaces are made of, each pa
   }),
 )
 
-it.effect.skipIf(!spaceBuild)(
+it.effect.skipIf(!spaceReady)(
   "draws each surface of a mesh as its own material, a thing's over it, exactly as one mesh would be",
   () =>
     Effect.gen(function* () {
@@ -665,7 +666,7 @@ it.effect.skipIf(!spaceBuild)(
     }).pipe(Effect.provide(withGpu)),
 )
 
-it.effect.skipIf(!spaceBuild)(
+it.effect.skipIf(!spaceReady)(
   "reads a surface's finish pixel by pixel, and a thing's materials by its surfaces' names",
   () =>
     Effect.gen(function* () {

@@ -31,7 +31,7 @@ const textOf = (cause: unknown) =>
   Predicate.hasProperty(cause, "message") && Predicate.isString(cause.message) ? cause.message : String(cause)
 
 // The addon opens once a process; what fails to open it, or an addon without `readSvg`, is why.
-const usvg = Native.open("corte-skia").pipe(
+const usvg = Native.open.pipe(
   Effect.flatMap(({ exports }) => decodeExports(exports)),
   Effect.map(
     ({ readSvg }): Usvg =>

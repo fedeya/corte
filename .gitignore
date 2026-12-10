@@ -2,6 +2,7 @@ node_modules/
 out/
 benchmarks/skia/target/
 packages/skia/native/target/
+/target/
 packages/*/dist/
 packages/natives/*/corte_*.node
 coverage/

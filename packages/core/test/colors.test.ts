@@ -2,7 +2,8 @@ import { expect, it } from "@effect/vitest"
 import { Effect, Exit, Schema } from "effect"
 import { Scene, Space } from "corte-video"
 import * as Filters from "../src/internal/filters.ts"
-import { skia, spaceBuild, withGpu, services } from "../../../tests/support.ts"
+import { skia, withGpu, services } from "../../../tests/support.ts"
+import { spaceReady } from "../../../tests/space-support.ts"
 
 // Colors as CSS writes them, read into the `#rrggbb` every renderer draws; gradients and palettes
 // worked out in loops.
@@ -119,7 +120,7 @@ it.effect("takes gradient stops and dither palettes made in a loop, and needs a 
 
 const Card = Space.source("Card", { meshes: { card: Space.plane({ width: 4, height: 4 }) } })
 
-it.effect.skipIf(!spaceBuild)("colors things in 3D the same way", () =>
+it.effect.skipIf(!spaceReady)("colors things in 3D the same way", () =>
   Effect.gen(function* () {
     const canvas = { width: 20, height: 20, rgba: new Uint8Array(20 * 20 * 4) }
     yield* (yield* Card.prepare).fill(

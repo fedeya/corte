@@ -2,12 +2,14 @@
 
 This package contains corte's native renderers for Linux on ARM64 with glibc 2.30 or later. `corte-video` lists it as an optional dependency, and your package manager installs the one that fits the machine.
 
-- `corte_skia.node` is the Skia rasterizer and frame converter for the encoder. It draws on the CPU or on the GPU with Vulkan. It needs fontconfig and FreeType, which most systems have (`apt install libfontconfig1`).
-- `corte_space.node` is the renderer for 3D (`Space`) and shaders (`Pixels.shader`). It draws on the GPU with Vulkan. It needs a Vulkan driver; without a GPU, Mesa's software one draws (`apt install mesa-vulkan-drivers`).
+Its addon is `corte_native.node`.
+
+- The Skia rasterizer and frame converter for the encoder. It draws on the CPU or on the GPU with Vulkan. It needs fontconfig and FreeType, which most systems have (`apt install libfontconfig1`).
+- The renderer for 3D (`Space`) and shaders (`Pixels.shader`). It draws on the GPU with Vulkan. It needs a Vulkan driver; without a GPU, Mesa's software one draws (`apt install mesa-vulkan-drivers`).
 
 ## Third-party code
 
-The addons link code under these licenses, each available from its crate on crates.io:
+The addon links code under these licenses, each available from its crate on crates.io:
 
 - [Skia](https://skia.org) and [skia-safe](https://github.com/rust-skia/rust-skia): BSD-3-Clause and MIT.
 - [ash](https://github.com/ash-rs/ash) for Vulkan: MIT or Apache-2.0. [objc2](https://github.com/madsmtm/objc2)

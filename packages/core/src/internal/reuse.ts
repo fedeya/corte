@@ -235,7 +235,7 @@ const skipped = new Set(["node_modules", "target", "test", ".git", ".turbo"])
 
 /**
  * The code that draws frames, as one digest: corte's own files, every package of its workspace when
- * it runs from one, and the Skia addon it loads. A change to any of them makes every key new.
+ * it runs from one, and the native addon it loads. A change to any of them makes every key new.
  */
 const codeIdentity = Effect.gen(function* () {
   const fs = yield* FileSystem.FileSystem
@@ -266,8 +266,8 @@ const codeIdentity = Effect.gen(function* () {
       ),
     )
   yield* visit(root)
-  // The Skia addon is installed alongside corte's JavaScript package.
-  const addon = yield* Native.resolve("corte-skia").pipe(
+  // The native addon is installed alongside corte's JavaScript package.
+  const addon = yield* Native.resolve.pipe(
     Effect.map(({ path }) => path),
     Effect.option,
   )

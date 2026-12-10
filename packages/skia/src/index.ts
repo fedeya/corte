@@ -61,7 +61,7 @@ const skiaError = (reason: RasterError["reason"]) => new RasterError({ reason })
 // The addon opens once a process, through the one opener corte's native modules have: the encoder
 // uses it too.
 const load = Effect.fn("Skia.load")(function* () {
-  const { exports, path, platform } = yield* Native.open("corte-skia").pipe(
+  const { exports, path, platform } = yield* Native.open.pipe(
     Effect.mapError((cause) =>
       skiaError(
         cause._tag === "NativeNotInstalledError"

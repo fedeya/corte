@@ -292,7 +292,7 @@ const callFailed = (operation: GpuOperation, answered: boolean) => (cause: unkno
   fail(new GpuCallError({ operation, answered, cause }))
 
 // A native module opens once a process, whichever layer asks first.
-const opened = Native.open("corte-space").pipe(
+const opened = Native.open.pipe(
   Effect.mapError((cause) =>
     fail(
       cause._tag === "NativeNotInstalledError"

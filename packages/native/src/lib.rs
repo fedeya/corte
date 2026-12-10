@@ -5,6 +5,9 @@ use std::collections::HashMap;
 use std::rc::Rc;
 use std::sync::{Arc, Condvar, Mutex, OnceLock, PoisonError};
 
+// The Space crate registers its Node-API exports in this addon.
+use corte_space as _;
+
 use napi::bindgen_prelude::{
     AsyncTask, Buffer, BufferSlice, Error, Result, ToNapiValue, TypeName, Uint8Array, Unknown,
 };
@@ -138,13 +141,13 @@ fn lend(gpu: &Arc<Gpu>) -> Result<Lent> {
 }
 
 #[cfg(target_os = "macos")]
-fn shared_gpu(image: &corte_metal_image::MetalImage) -> Result<&'static Arc<Gpu>> {
+fn shared_gpu(image: &corte_space::MetalImage) -> Result<&'static Arc<Gpu>> {
     static SHARED: OnceLock<std::result::Result<Arc<Gpu>, String>> = OnceLock::new();
     let gpu = SHARED
-        .get_or_init(|| Gpu::from_metal_image(image).map_err(|error| format!("{error:#}")))
+        .get_or_init(|| Gpu::from_metal_queue(&image.queue).map_err(|error| format!("{error:#}")))
         .as_ref()
         .map_err(|error| Error::from_reason(error.as_str()))?;
-    if !gpu.shares_metal_queue(image) {
+    if !gpu.shares_metal_queue(&image.queue) {
         return Err(Error::from_reason("the Space and Skia Metal queues differ"));
     }
     Ok(gpu)
@@ -231,7 +234,7 @@ pub struct Render {
     encoded: Vec<EncodedImage>,
     output: Output,
     #[cfg(target_os = "macos")]
-    shared: Vec<(String, corte_metal_image::MetalImage)>,
+    shared: Vec<(String, corte_space::MetalImage)>,
 }
 
 /// A `Vec<u8>` handed to JS as an external `Buffer` whose bytes are reported via
@@ -339,7 +342,10 @@ impl Task for Render {
                 .map(|(href, image)| {
                     Ok((
                         href,
-                        worker.context.borrow_metal_image(&image).map_err(failure)?,
+                        worker
+                            .context
+                            .borrow_metal_image(&image.texture, &image.queue)
+                            .map_err(failure)?,
                     ))
                 })
                 .collect::<Result<HashMap<_, _>>>()?
@@ -508,14 +514,6 @@ impl SkiaRasterizer {
         )
     }
 
-    #[cfg(target_os = "macos")]
-    #[napi]
-    pub fn metal_device(&self) -> Result<Option<String>> {
-        self.on_gpu
-            .then(|| gpu().map(|(gpu, _)| gpu.driver_key()))
-            .transpose()
-    }
-
     #[napi]
     pub fn draw_scene(
         &self,
@@ -540,11 +538,15 @@ impl SkiaRasterizer {
         let shared = shared
             .into_iter()
             .map(|SharedImage { href, image }| {
-                // SAFETY: the JS input is live during argument conversion. The conversion checks the
-                // external's native type tag and moves its Metal references to the draw task.
-                let texture = unsafe {
-                    napi::bindgen_prelude::FromNapiValue::from_napi_value(env.raw(), image.raw())
+                if image.get_type()? != ValueType::External {
+                    return Err(Error::from_reason("expected a Space Metal image"));
+                }
+                // SAFETY: the handle lives in this call's Node-API scope. ExternalRef checks the
+                // payload's type and acquires an exclusive borrow before we take the image.
+                let mut handle = unsafe {
+                    image.cast::<napi::bindgen_prelude::ExternalRef<Option<corte_space::MetalImage>>>()
                 }?;
+                let texture = handle.take().ok_or_else(|| Error::from_reason("the Metal image was already passed to Skia"))?;
                 Ok((href, texture))
             })
             .collect::<Result<_>>()?;
@@ -571,6 +573,17 @@ impl SkiaRasterizer {
     #[napi]
     pub fn close(&mut self) {
         self.assets.take();
+    }
+}
+
+#[cfg(target_os = "macos")]
+#[napi]
+impl SkiaRasterizer {
+    #[napi]
+    pub fn metal_device(&self) -> Result<Option<String>> {
+        self.on_gpu
+            .then(|| gpu().map(|(gpu, _)| gpu.driver_key()))
+            .transpose()
     }
 }
 

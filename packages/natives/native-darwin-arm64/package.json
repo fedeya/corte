@@ -20,8 +20,7 @@
     "directory": "packages/natives/native-darwin-arm64"
   },
   "files": [
-    "corte_skia.node",
-    "corte_space.node",
+    "corte_native.node",
     "LICENSE",
     "README.md"
   ],
@@ -32,8 +31,7 @@
     "arm64"
   ],
   "exports": {
-    "./corte_skia.node": "./corte_skia.node",
-    "./corte_space.node": "./corte_space.node",
+    "./corte_native.node": "./corte_native.node",
     "./package.json": "./package.json"
   },
   "preferUnplugged": true

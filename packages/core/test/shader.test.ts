@@ -1,7 +1,8 @@
 import { expect, it } from "@effect/vitest"
 import { Effect, Schema } from "effect"
 import { Pixels, Scene } from "corte-video"
-import { fonts, skia, spaceBuild, withGpu } from "../../../tests/support.ts"
+import { fonts, skia, withGpu } from "../../../tests/support.ts"
+import { spaceReady } from "../../../tests/space-support.ts"
 
 // Pixels.shader: WGSL on the GPU, with its params as a uniform struct laid out from their Schema.
 
@@ -33,7 +34,7 @@ const Layout = Pixels.shader("Layout", {
 }`,
 })
 
-it.effect.skipIf(!spaceBuild)("lays its params out as WGSL does: numbers, colors and vectors", () =>
+it.effect.skipIf(!spaceReady)("lays its params out as WGSL does: numbers, colors and vectors", () =>
   Effect.gen(function* () {
     const at = yield* drawn(Layout, { a: 0.2, tint: "hsl(120 100% 50%)", b: 0.6, at: [0.4, 1] })
     expect(at(0, 0)).toEqual([51, 255, 153, 255])
@@ -49,7 +50,7 @@ const Defaults = Pixels.shader("Defaults", {
   wgsl: "fn shade(uv: vec2f) -> vec4f { return vec4f(params.gain, params.lift, uv.x, 1.0); }",
 })
 
-it.effect.skipIf(!spaceBuild)(
+it.effect.skipIf(!spaceReady)(
   "makes its params as their Schema does: a default where one is left out, 0 for an optional one; uv runs from the top left",
   () =>
     Effect.gen(function* () {
@@ -74,7 +75,7 @@ const Flip = Pixels.shader("Flip", {
 }`,
 })
 
-it.effect.skipIf(!spaceBuild)("reads a frame's input by name, drawn from the scene under it", () =>
+it.effect.skipIf(!spaceReady)("reads a frame's input by name, drawn from the scene under it", () =>
   Effect.gen(function* () {
     const { look } = yield* skia({ ...fonts, sources: [Flip] })
     const viewport = { width: 40, height: 40 }
@@ -112,7 +113,7 @@ it.effect.skipIf(!spaceBuild)("reads a frame's input by name, drawn from the sce
   }).pipe(Effect.provide(withGpu)),
 )
 
-it.effect.skipIf(!spaceBuild)(
+it.effect.skipIf(!spaceReady)(
   "fails with the line that doesn't compile, a missing input, or params a shader can't take",
   () =>
     Effect.gen(function* () {
