@@ -331,6 +331,7 @@ export const Card = Video.view({
 Reuse one curve in animation, transitions and audio. Use presets such as `Easing.easeOut` or
 `Easing.cubicBezier({ x1: 0.22, y1: 0.8, x2: 0.3, y2: 1 })`. To combine curves, use
 `Easing.piecewise([[0, 0], [0.7, 1.08, Easing.easeOut], [1, 1, Easing.easeInOut]])`.
+`Easing.steps(4)` holds through four equal intervals, jumping at the end of each.
 `Easing.sample(t => t ** 1.5)` approximates a formula with straight segments. A spring with damping
 8 to 12 overshoots. A damping of 20 to 30 settles. Stagger a row with `Video.since(now, mark) - index * 3`.
 

@@ -45,6 +45,8 @@ export const wipe = Transition.wipe("0.6 seconds").pipe(Transition.easing(glide)
 
 `Easing.cubicBezier` uses the two control points of CSS `cubic-bezier`. In a `piecewise` curve, each point after the first can ease the way to it. Repeating a progress value makes a jump there. For a curve defined by a formula, `Easing.sample(t => t ** 1.5, { segments: 256 })` approximates it with straight lines between samples. Create that value once and reuse it. Read any curve with `Easing.evaluate(curve, progress)`, or put `Easing.Easing` in a Schema to store the curve in JSON or pass it to an Effect UI component.
 
+`Easing.steps(4)` divides the span into four equal intervals and jumps at the end of each. It holds at 0 through the first interval, then returns 0.25 at 25% elapsed and reaches 1 at the end. Use `Easing.steps(1)` to hold until a single jump at the end. To see that final jump within a shot, end the motion on its last visible frame or earlier.
+
 ## Interpolate
 
 `Animation.interpolate(frame, points, easing)` reads a value off `[frame, value]` points, and holds the first and last values outside them:

@@ -11,6 +11,7 @@ const CubicBezier = Schema.TaggedStruct("CubicBezier", {
   x2: Progress,
   y2: Schema.Finite,
 })
+const Steps = Schema.TaggedStruct("Steps", { count: Schema.Int.check(Schema.isGreaterThan(0)) })
 
 type Point<Curve> = readonly [at: number, value: number] | readonly [at: number, value: number, easing: Curve]
 type Points<Curve> = readonly [
@@ -30,14 +31,15 @@ const brand = Schema.brand("corte/Easing")
  *
  * @category models
  */
-export type Easing = (typeof Preset.Type | typeof CubicBezier.Type | Pieces<Easing>) & Brand.Brand<"corte/Easing">
+export type Easing = (typeof Preset.Type | typeof CubicBezier.Type | typeof Steps.Type | Pieces<Easing>) &
+  Brand.Brand<"corte/Easing">
 
 /**
  * The JSON form of a curve, accepted by the `Easing` schema.
  *
  * @category models
  */
-export type Encoded = typeof Preset.Encoded | typeof CubicBezier.Encoded | Pieces<Encoded>
+export type Encoded = typeof Preset.Encoded | typeof CubicBezier.Encoded | typeof Steps.Encoded | Pieces<Encoded>
 
 const Nested = Schema.suspend((): Schema.Codec<Easing, Encoded> => Easing)
 const End = Schema.Literal(1)
@@ -63,7 +65,7 @@ const Piecewise = Schema.TaggedStruct("Piecewise", {
  *
  * @category models
  */
-export const Easing: Schema.Codec<Easing, Encoded> = Schema.Union([Preset, CubicBezier, Piecewise]).pipe(brand)
+export const Easing: Schema.Codec<Easing, Encoded> = Schema.Union([Preset, CubicBezier, Steps, Piecewise]).pipe(brand)
 
 const PresetValue = Preset.pipe(brand)
 const preset = (name: typeof Preset.Type.name): Easing => Object.freeze(PresetValue.make({ name }))
@@ -133,6 +135,26 @@ const decodePiecewise = Schema.decodeSync(Piecewise.pipe(brand))
  */
 export const piecewise = (points: Points<Easing>): Easing => decodePiecewise({ _tag: "Piecewise", points })
 
+const decodeSteps = Schema.decodeSync(Steps.pipe(brand))
+
+/**
+ * Holds progress for equally spaced intervals, jumping by `1 / count` at the end of each.
+ * `steps(4)` jumps to 0.25 at 25% elapsed and reaches 1 at the end, like CSS `steps(4)`.
+ * The curve stores the count in JSON. A count that isn't a positive safe integer throws a schema
+ * validation error.
+ * To show the final jump in a shot, end the motion on a frame the shot renders.
+ *
+ * ```ts
+ * import { Animation, Easing } from "corte-video"
+ *
+ * const shutter = Easing.steps(4)
+ * export const opens = (frame: number) => Animation.progress(frame, 0, 40, shutter)
+ * ```
+ *
+ * @category constructors
+ */
+export const steps = (count: number): Easing => decodeSteps({ _tag: "Steps", count })
+
 // A sampled curve stores the segment count plus one point in a JavaScript array.
 const decodeSegmentCount = Schema.decodeSync(Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 2 ** 32 - 2 })))
 
@@ -187,6 +209,16 @@ const bezierAt = ({ x1, y1, x2, y2 }: typeof CubicBezier.Type, progress: number)
   return bezierCoordinate((low + high) / 2, y1, y2)
 }
 
+const stepsAt = (count: number, progress: number): number => {
+  const step = Math.floor(progress * count)
+  // Multiplication can round across a jump. Compare with the normalized jump positions.
+  const before = step / count
+  const after = (step + 1) / count
+  if (progress >= after) return after
+  if (progress < before) return (step - 1) / count
+  return before
+}
+
 const piecewiseAt = (points: Points<Easing>, progress: number): number => {
   // Find the last point at or before progress, including the later point of a jump.
   let left = 0
@@ -218,6 +250,8 @@ export const evaluate = (easing: Easing, progress: number): number => {
       return presets[easing.name](progress)
     case "CubicBezier":
       return bezierAt(easing, progress)
+    case "Steps":
+      return stepsAt(easing.count, progress)
     case "Piecewise":
       return piecewiseAt(easing.points, progress)
   }

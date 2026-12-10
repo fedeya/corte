@@ -423,6 +423,33 @@ it("solves Bézier time, jumps at curve points and round-trips nested curves thr
   expect(Easing.evaluate(Easing.cubicBezier({ x1: 0.2, y1: 2, x2: 0.8, y2: 2 }), 0.5)).toBeGreaterThan(1)
 })
 
+it("jumps at the end of each step and keeps the holds through JSON", () => {
+  const codec = Schema.fromJsonString(Schema.toCodecJson(Easing.Easing))
+  const encoded = Schema.encodeSync(codec)(Easing.steps(3))
+  expect(JSON.parse(encoded)).toEqual({ _tag: "Steps", count: 3 })
+  const curve = Schema.decodeSync(codec)(encoded)
+  expect([0, 9.99, 10, 12, 19.99, 20, 24, 29.99, 30].map((frame) => progress(frame, 0, 30, curve))).toEqual([
+    0,
+    0,
+    1 / 3,
+    1 / 3,
+    1 / 3,
+    2 / 3,
+    2 / 3,
+    2 / 3,
+    1,
+  ])
+  const jump = Easing.steps(1)
+  expect([0, 0.5, 1].map((at) => Easing.evaluate(jump, at))).toEqual([0, 0, 1])
+  expect(Easing.evaluate(Easing.steps(22), 15 / 22)).toBe(15 / 22)
+  expect(Easing.evaluate(Easing.steps(6), 0.8333333333333333)).toBe(4 / 6)
+  const many = Easing.steps(Number.MAX_SAFE_INTEGER)
+  expect(Schema.decodeSync(codec)(Schema.encodeSync(codec)(many))).toEqual(many)
+  for (const invalid of [0, 2.5, Number.POSITIVE_INFINITY, Number.MAX_SAFE_INTEGER + 1]) {
+    expect(() => Easing.steps(invalid)).toThrow(Schema.SchemaError)
+  }
+})
+
 it("samples formulas with fixed endpoints and rejects invalid curves at construction or decoding", () => {
   const sampled = Easing.sample((t) => t ** 2, { segments: 4 })
   expect([0, 0.25, 0.375, 1].map((at) => Easing.evaluate(sampled, at))).toEqual([0, 0.0625, 0.15625, 1])

@@ -2,7 +2,7 @@
 "corte-video": patch
 ---
 
-Add `corte-video/Easing` with presets, cubic Bézier curves, piecewise curves, and curves sampled from functions. Use the same JSON-serializable curve for animation, transitions, and audio automation.
+Add `corte-video/Easing` with presets, cubic Bézier curves, piecewise curves, regular steps, and curves sampled from functions. Use the same JSON-serializable curve for animation, transitions, and audio automation.
 
 **Breaking changes**
 

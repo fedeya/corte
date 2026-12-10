@@ -18,6 +18,7 @@ edits propagate automatically.
   - Never overshoot `opacity` or color (clamping at `[0, 1]` stutters) — use monotonic `progress`
     or critically damped springs (`bounce = 0`).
 - **Stepped time** (on twos/threes): `Math.floor(frame / 2) * 2` for tactile/stop-motion/editorial feel.
+  For a fixed number of jumps over a duration, use `Easing.steps(count)` as the curve.
 - **Springs** (parameterized by duration `d` in seconds and `bounce` in `0..0.4`):
 
 ```ts
