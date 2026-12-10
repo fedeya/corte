@@ -18,6 +18,7 @@ import type { ReadsOnly } from "../internal/reads.ts"
 import * as Scene from "../scene.ts"
 import * as Moment from "../moment.ts"
 import * as DrawnBy from "../internal/drawn-by.ts"
+import * as Decoded from "../internal/decoded.ts"
 import * as Metrics from "../text/metrics.ts"
 import { component as define, type Drawn, type Elements, name, transitionProp, viewProp } from "./elements.ts"
 import * as Host from "./host.ts"
@@ -250,7 +251,14 @@ const drawnIn = (node: VisibleNode, view: string) => {
 // What sets lines of text, which text along a curve, one line, doesn't take.
 const lineOnly = Object.keys(Scene.Text.fields).filter((key) => key !== "runs" && !(key in Scene.TextPath.fields))
 
-const leafTags = { rect: "Rect", ellipse: "Ellipse", path: "Path", image: "Image", video: "Video" } as const
+const leafTags = {
+  rect: "Rect",
+  ellipse: "Ellipse",
+  path: "Path",
+  line: "Line",
+  image: "Image",
+  video: "Video",
+} as const
 
 // What an element's methods set, such as its geometry and its style: the fields of its node.
 const fieldsOf = (paint: unknown): object => (typeof paint === "object" && paint !== null ? paint : {})
@@ -306,6 +314,7 @@ const sceneNodeOf = Effect.fnUntraced(function* (
     case "rect":
     case "ellipse":
     case "path":
+    case "line":
     case "image":
     case "video":
       if (node.children.length !== 0) return yield* treeError(`A video ${node.tag} cannot contain children`)
@@ -490,12 +499,19 @@ const compile = Effect.fnUntraced(function* (
     const owner = viewName(rootDrawer.path)
     if (owner.length > 0) DrawnBy.setOwner(decoded.root, owner)
   }
-  if (slots === undefined || placedSlots.size === 0) return decoded
-  return Scene.Frame({
-    width: decoded.width,
-    height: decoded.height,
-    root: substituteGroup(group, decoded.root, placedSlots, slots),
-  })
+  if (slots === undefined || placedSlots.size === 0) {
+    return Decoded.mark(
+      Scene.Frame({ width, height, root: DrawnBy.carry(decoded.root, { ...decoded.root, anchorScope: true }) }),
+    )
+  }
+  const placed = substituteGroup(group, decoded.root, placedSlots, slots)
+  return Decoded.mark(
+    Scene.Frame({
+      width: decoded.width,
+      height: decoded.height,
+      root: DrawnBy.carry(placed, { ...placed, anchorScope: true }),
+    }),
+  )
 })
 
 type Members<Name extends string, Props, Model, Msg, Events, R> = Component.Members<

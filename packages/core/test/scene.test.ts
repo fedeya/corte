@@ -8,6 +8,7 @@ const describe = Scene.Node.match({
   Rect: ({ width, height }) => `a rect ${width} by ${height}`,
   Ellipse: ({ width }) => `an ellipse ${width} across`,
   Path: ({ d }) => `a path ${d}`,
+  Line: () => "a line between anchors",
   Text: ({ text }) => `the text ${text}`,
   TextPath: ({ text, path }) => `the text ${text} along ${path.d}`,
   Image: ({ asset }) => `the image ${asset}`,

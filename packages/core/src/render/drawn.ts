@@ -86,6 +86,8 @@ export interface Path extends ShapeStyle {
   readonly _tag: "Path"
   readonly d: string
   readonly fillRule?: "nonzero" | "evenodd" | undefined
+  /** The resolved ends of a Scene.Line, in its group's coordinates. */
+  readonly line?: { readonly from: Point; readonly to: Point } | undefined
 }
 
 export interface TextBox {

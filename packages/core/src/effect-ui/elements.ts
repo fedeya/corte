@@ -99,7 +99,7 @@ const merge = <B extends View.ElementBuilder<unknown, unknown, any, any>>(builde
  */
 type GeometryInput = Settable<Omit<typeof Scene.Geometry.Encoded, "at" | "align">> &
   (
-    | { readonly at?: typeof Scene.Position.Encoded | undefined; readonly align?: undefined }
+    | { readonly at?: (typeof Scene.Geometry.Encoded)["at"]; readonly align?: undefined }
     | { readonly align?: typeof Scene.Align.Encoded | undefined; readonly at?: undefined }
   ) & { readonly x?: AtCorner; readonly y?: AtCorner }
 
@@ -138,7 +138,8 @@ type Needs<
     ? unknown
     : B extends { geometry(geometry: infer Geometry): unknown }
       ? { geometry(geometry: Geometry): Needs<B, Missing, Joint, Closed> }
-      : unknown) & {
+      : unknown) &
+  (B extends { id(id: string): unknown } ? { id(id: string): Needs<B, Missing, Joint, Closed> } : unknown) & {
     readonly [K in Missing]: (value: Argument<B[K]>) => Given<B, Exclude<Missing, K>, Joint, Closed>
   } & {
     readonly [M in keyof Joint as Joint[M] extends Missing ? M : never]: M extends keyof B
@@ -268,6 +269,11 @@ type GroupStyle = EffectsInput &
 export class Group<Msg, R = never> extends Holder<Msg, R> {
   declare readonly "~With"?: Group<Msg, R | this["~Add"]>
 
+  /** Identifies its box for `Video.anchor`, typically with an `h.id` from the view that places it. */
+  id(id: string): this {
+    return merge(this, { id })
+  }
+
   /**
    * Keeps its node when its siblings move, unique among them. The frame keeps it too, so a layout
    * error and `corte inspect` name the node by it: `Card › group[1] "row" › rect[0]`.
@@ -359,6 +365,11 @@ class Mask<Msg, R = never> extends Holder<Msg, R> {
 
 /** What draws in a box of its own: its geometry, and its style. */
 class Leaf<Msg, R, Style extends object> extends View.ElementBuilder<Msg, R> {
+  /** Identifies its box for `Video.anchor`. */
+  id(id: string): this {
+    return merge(this, { id })
+  }
+
   /**
    * Keeps its node when its siblings move, unique among them. The frame keeps it too, so a layout
    * error and `corte inspect` name the node by it: `Card › group[1] "row" › rect[0]`.
@@ -414,9 +425,33 @@ class Path<Msg, R = never> extends Leaf<Msg, R, EffectsInput & Input<typeof Scen
   }
 }
 
+/** A line drawn between two nodes' anchors after layout. */
+class Line<Msg, R = never> extends View.ElementBuilder<Msg, R> {
+  declare readonly "~With"?: Line<Msg, R | this["~Add"]>
+
+  override key(key: string): this {
+    return merge(super.key(key), { key })
+  }
+
+  /** The endpoints to follow, in this frame or texture. */
+  between(ends: Pick<Scene.Line, "from" | "to">): this {
+    return merge(this, ends)
+  }
+
+  /** Its stroke, fade and drawing order. The stroke defaults to one white pixel. */
+  style(style: Settable<Pick<typeof Scene.Line.Encoded, "stroke" | "opacity" | "zIndex">>): this {
+    return merge(this, style)
+  }
+}
+
 /** Text, as its children: strings, and `h.span`s for stretches in a style of their own. */
 class Label<Msg, R = never> extends View.ContainerBuilder<Msg, R> {
   declare readonly "~With"?: Label<Msg, R | this["~Add"]>
+
+  /** Identifies its box for `Video.anchor`. */
+  id(id: string): this {
+    return merge(this, { id })
+  }
 
   /**
    * Keeps its node when its siblings move, unique among them. The frame keeps it too, so a layout
@@ -458,6 +493,11 @@ class Span<Msg, R = never> extends View.ContainerBuilder<Msg, R> {
 class Image<Msg, R = never> extends View.ElementBuilder<Msg, R> {
   declare readonly "~With"?: Image<Msg, R | this["~Add"]>
 
+  /** Identifies its box for `Video.anchor`. */
+  id(id: string): this {
+    return merge(this, { id })
+  }
+
   /**
    * Keeps its node when its siblings move, unique among them. The frame keeps it too, so a layout
    * error and `corte inspect` name the node by it: `Card › group[1] "row" › rect[0]`.
@@ -485,6 +525,11 @@ class Image<Msg, R = never> extends View.ElementBuilder<Msg, R> {
 /** A frame of a video the composition declares in its assets. */
 class VideoClip<Msg, R = never> extends View.ElementBuilder<Msg, R> {
   declare readonly "~With"?: VideoClip<Msg, R | this["~Add"]>
+
+  /** Identifies its box for `Video.anchor`. */
+  id(id: string): this {
+    return merge(this, { id })
+  }
 
   /**
    * Keeps its node when its siblings move, unique among them. The frame keeps it too, so a layout
@@ -534,6 +579,11 @@ class VideoClip<Msg, R = never> extends View.ElementBuilder<Msg, R> {
  */
 class Pixels<Msg, R = never> extends Holder<Msg, R> {
   declare readonly "~With"?: Pixels<Msg, R | this["~Add"]>
+
+  /** Identifies its box for `Video.anchor`. */
+  id(id: string): this {
+    return merge(this, { id })
+  }
 
   /**
    * Keeps its node when its siblings move, unique among them. The frame keeps it too, so a layout
@@ -673,6 +723,7 @@ interface Tags<Msg> {
   readonly rect: Rect<Msg>
   readonly ellipse: Ellipse<Msg>
   readonly path: Needs<Path<Msg>, "d">
+  readonly line: Needs<Line<Msg>, "between">
   readonly label: Label<Msg>
   readonly span: Span<Msg>
   readonly image: Needs<Image<Msg>, "source">
@@ -700,6 +751,7 @@ const vocabulary: View.Vocabulary<Elements> = {
     rect: new Rect("rect"),
     ellipse: new Ellipse("ellipse"),
     path: new Path("path"),
+    line: new Line("line"),
     label: new Label("text"),
     span: new Span("tspan"),
     image: new Image("image"),

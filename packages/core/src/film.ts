@@ -1779,7 +1779,7 @@ const isSide = (side: number) => Number.isSafeInteger(side) && side > 0
 
 // What a node of a frame says about where it goes and what it does, kept when a nest's video is
 // drawn as the nest's frame in its place.
-const placedKeys = ["key", ...Struct.keys(Scene.Geometry.fields), ...Struct.keys(Scene.Effects.fields)] as const
+const placedKeys = ["key", "id", ...Struct.keys(Scene.Geometry.fields), ...Struct.keys(Scene.Effects.fields)] as const
 
 // A nest's frame in the box layout gave its video: a group that goes where the video went, as big
 // along each axis it gave no size as layout made it, holding the nest's frame clipped to its canvas,

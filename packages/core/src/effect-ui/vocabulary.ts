@@ -3,6 +3,7 @@ import * as View from "effect/ui/View"
 import * as Schema from "effect/Schema"
 import type * as Assets from "../render/assets.ts"
 import * as DrawnBy from "../internal/drawn-by.ts"
+import type * as Scene from "../scene.ts"
 import * as Metrics from "../text/metrics.ts"
 import { component, countingTextures, type Drawn, type Elements, viewProp } from "./elements.ts"
 import type { Fonts, Provided } from "./shared.ts"
@@ -22,6 +23,22 @@ export {
   type Timed,
   type Window,
 } from "./shared.ts"
+
+/**
+ * A point on an identified node's laid-out box, in its own axes. It follows layout, movement and
+ * rotation in every frame. Give the node its `id` with `.id()`, using `h.id()` to generate an
+ * identifier for the view instance. A texture resolves its own anchors in its own pixels.
+ *
+ * Use the point as a `geometry({ at })` destination or as an end of `h.line.between`. A node
+ * attached to a reference is placed after layout and takes no space in its group's layout.
+ *
+ * @category layout
+ */
+export const anchor = (id: string, point: Scene.AnchorRef["point"]): Scene.AnchorRef => ({
+  _tag: "AnchorRef",
+  id,
+  point,
+})
 
 /**
  * What a view or a view helper returns: an element, or a builder still taking children. Never bare

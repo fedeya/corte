@@ -138,6 +138,40 @@ export const Floor = Video.view({
 })
 ```
 
+## Connect drawings by their anchors
+
+Give a drawing an `.id(h.id("name"))` and use `Video.anchor` to refer to a point on its box. `h.id` is scoped to the view instance. In a list drawn by one view, use `h.id("card", item.id)` to give each card its own ID.
+
+```ts
+import { Video } from "corte-video"
+
+export const Diagram = Video.view({
+  name: "Diagram",
+  view: (h) => {
+    const input = h.id("input")
+    const output = h.id("output")
+    const outputTop = Video.anchor(output, { x: "center", y: "start" })
+
+    return h.group.overlap({ padding: 80 }).children(
+      h.group.row({ gap: 120, align: "center" }).children(
+        h.label.id(input).style({ fontSize: 42 }).children("Input"),
+        h.label.id(output).style({ fontSize: 42 }).children("Output"),
+      ),
+      h.line.between({
+        from: Video.anchor(input, { x: "end", y: "center" }),
+        to: Video.anchor(output, { x: "start", y: "center" }),
+      }).style({ stroke: { color: "#BCB1FF", width: 3 } }),
+      h.label.geometry({ at: outputTop, anchor: { x: "center", y: "end" } })
+        .style({ fontSize: 24 }).children("Final result"),
+    )
+  },
+})
+```
+
+By axis, use `start`, `center`, `end` or a percentage of the target's box. Corte takes the point on that box before turning and scaling it with its node and groups, so an anchor on the right edge stays on that edge as it rotates. `geometry({ at, anchor })` puts the drawing's own anchor there before applying its own `translate` or `transform`. Lines and attached drawings take no space in a row, column, grid or overlap group.
+
+An anchor finds IDs in its own drawing. Separately drawn pictures such as shots in a transition and nests each have their own IDs. A texture resolves IDs in that texture's pixels. Draw a line or attachment while its targets exist. `corte inspect --json` shows IDs and resolved line endpoints. When a target is missing, ambiguous, or would require a drawing to position itself, `corte check` and render report the frame and the reference.
+
 ## Articulated parts
 
 Use `Kinematics.reach` to aim two fixed-length links at a point. A leg can keep its foot on a floor as the hip moves, and a sleeve can follow a hand as it reaches for a key. Give the root and target in the same drawing space. `bend` chooses the joint's side looking from root toward target. Optional `jointAngle` limits how far it can fold, with `0` straight and `180` folded back, in degrees.

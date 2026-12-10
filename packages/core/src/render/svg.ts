@@ -9,10 +9,13 @@ import * as SvgPath from "../internal/path-data.ts"
 import * as Pixels from "../pixels.ts"
 import type * as Scene from "../scene.ts"
 import * as Metrics from "../text/metrics.ts"
+import { affineOf, compose, identity, invert, pointThrough, shifted, transformOf, type Affine } from "./affine.ts"
 import type * as Assets from "./assets.ts"
 import * as Drawn from "./drawn.ts"
 import * as Layout from "./layout.ts"
 import { inspectLines, layoutText, paddingOf, type Placed, textBounds } from "./text-lines.ts"
+
+export type { Affine } from "./affine.ts"
 
 const assetKinds = {
   font: "Font",
@@ -413,133 +416,16 @@ const union = (all: ReadonlyArray<Bounds | undefined>): Bounds | undefined => {
 
 const pathBounds = (d: string): Bounds | undefined => SvgPath.extent(d)
 
-// Transforms: one affine map per group, which the SVG, the bounds and the layers all agree on.
-
-/**
- * An affine map as SVG writes one: x' = a x + c y + e, y' = b x + d y + f.
- *
- * @category models
- */
-export interface Affine {
-  readonly a: number
-  readonly b: number
-  readonly c: number
-  readonly d: number
-  readonly e: number
-  readonly f: number
-}
-
-const identity: Affine = { a: 1, b: 0, c: 0, d: 1, e: 0, f: 0 }
-
-const moved = (x: number, y: number): Affine => ({ a: 1, b: 0, c: 0, d: 1, e: x, f: y })
-
-/** `outer` after `inner`: a point goes through `inner` first. */
-const compose = (outer: Affine, inner: Affine): Affine => ({
-  a: outer.a * inner.a + outer.c * inner.b,
-  b: outer.b * inner.a + outer.d * inner.b,
-  c: outer.a * inner.c + outer.c * inner.d,
-  d: outer.b * inner.c + outer.d * inner.d,
-  e: outer.a * inner.e + outer.c * inner.f + outer.e,
-  f: outer.b * inner.e + outer.d * inner.f + outer.f,
-})
-
-const degrees = (angle: number) => (angle * Math.PI) / 180
-
-// A transform and a clip have no tag: each is one of two shapes, told apart by the key only one of
-// them has, which counts only when it's set.
-
-/** Whether a transform is a matrix rather than parts. */
-const isMatrix = (transform: Drawn.Transform): transform is Drawn.Matrix =>
-  "matrix" in transform && transform.matrix !== undefined
+// Transforms: the same affine map for drawing, inspection and attached geometry.
 
 /** Whether a clip is a path rather than a rectangle. */
 const isClipPath = (clip: Drawn.Clip): clip is Drawn.ClipPath => "d" in clip && clip.d !== undefined
-
-/** A transform as a map of points, and as the SVG operations that write it. */
-interface SvgTransform {
-  readonly affine: Affine
-  readonly operations: ReadonlyArray<string>
-}
-
-/** The SVG operation that moves by `by`, or nothing for no move. */
-const shifted = (by: { readonly x: number; readonly y: number } | undefined) =>
-  by === undefined || (by.x === 0 && by.y === 0) ? undefined : `translate(${by.x} ${by.y})`
-
-/**
- * A transform's map and the SVG operations that write it, in one order: around the origin, a
- * point is scaled, slanted by skewX and then skewY, then turned. SVG applies its list from the
- * right, so the operations are written turn first.
- */
-const transformOf = (transform: Drawn.Transform): SvgTransform => {
-  if (isMatrix(transform)) {
-    const [a, b, c, d, e, f] = transform.matrix
-    return { affine: { a, b, c, d, e, f }, operations: [`matrix(${a} ${b} ${c} ${d} ${e} ${f})`] }
-  }
-  const { scale, scaleX, scaleY, skewX, skewY, rotation, origin } = transform
-  const across = (scale ?? 1) * (scaleX ?? 1)
-  const down = (scale ?? 1) * (scaleY ?? 1)
-  const turn = degrees(rotation ?? 0)
-  const parts: ReadonlyArray<readonly [Affine, string | undefined]> = [
-    [moved(origin?.x ?? 0, origin?.y ?? 0), shifted(origin)],
-    [
-      { a: Math.cos(turn), b: Math.sin(turn), c: -Math.sin(turn), d: Math.cos(turn), e: 0, f: 0 },
-      rotation === undefined ? undefined : `rotate(${rotation})`,
-    ],
-    [
-      { a: 1, b: Math.tan(degrees(skewY ?? 0)), c: 0, d: 1, e: 0, f: 0 },
-      skewY === undefined ? undefined : `skewY(${skewY})`,
-    ],
-    [
-      { a: 1, b: 0, c: Math.tan(degrees(skewX ?? 0)), d: 1, e: 0, f: 0 },
-      skewX === undefined ? undefined : `skewX(${skewX})`,
-    ],
-    [
-      { a: across, b: 0, c: 0, d: down, e: 0, f: 0 },
-      scaleX === undefined && scaleY === undefined
-        ? scale === undefined
-          ? undefined
-          : `scale(${scale})`
-        : `scale(${across} ${down})`,
-    ],
-    [
-      moved(-(origin?.x ?? 0), -(origin?.y ?? 0)),
-      shifted(origin === undefined ? undefined : { x: -origin.x, y: -origin.y }),
-    ],
-  ]
-  return {
-    affine: parts.reduce((outer, [inner]) => compose(outer, inner), identity),
-    operations: parts.flatMap(([, operation]) => (operation === undefined ? [] : [operation])),
-  }
-}
-
-/** What a group's translate and transform do to its children, in the order `drawGroup` writes them. */
-const affineOf = ({ translate, transform }: Drawn.Group): Affine => {
-  const shift = translate === undefined ? identity : moved(translate.x, translate.y)
-  return transform === undefined ? shift : compose(shift, transformOf(transform).affine)
-}
 
 /** The most a map stretches anything, in any direction: its largest singular value. */
 const stretchOf = ({ a, b, c, d }: Affine) => {
   const sum = a * a + b * b + c * c + d * d
   const determinant = a * d - b * c
   return Math.sqrt((sum + Math.sqrt(Math.max(0, sum * sum - 4 * determinant * determinant))) / 2)
-}
-
-/**
- * The map that undoes this one, or nothing for one that flattens the plane to a line or a point. A
- * map that only shrinks the plane a great deal still has one: a group inside can scale it back up.
- */
-const invert = ({ a, b, c, d, e, f }: Affine): Affine | undefined => {
-  const determinant = a * d - b * c
-  const back = {
-    a: d / determinant,
-    b: -b / determinant,
-    c: -c / determinant,
-    d: a / determinant,
-    e: (c * f - d * e) / determinant,
-    f: (b * e - a * f) / determinant,
-  }
-  return Object.values(back).every(Number.isFinite) ? back : undefined
 }
 
 const isIdentity = ({ a, b, c, d, e, f }: Affine) => a === 1 && b === 0 && c === 0 && d === 1 && e === 0 && f === 0
@@ -1133,7 +1019,9 @@ export interface Laid {
    */
   readonly node: string
   /** What it is: its tag in the scene IR, `Group`, `Text`, `Image`, and so on. */
-  readonly kind: Drawn.Node["_tag"]
+  readonly kind: Scene.Node["_tag"]
+  /** The identifier this node's anchors can target. */
+  readonly id?: string
   /**
    * What it covers, in the frame's pixels, inside the clips around it; nothing for what draws
    * nothing. In a texture, in the texture's pixels.
@@ -1161,6 +1049,8 @@ export interface Laid {
    * `transform`, which move what's drawn and nothing else. In a texture, in the texture's pixels.
    */
   readonly place?: Bounds
+  /** The resolved endpoints of a line, in frame or texture pixels. */
+  readonly line?: { readonly from: Drawn.Point; readonly to: Drawn.Point }
   /**
    * For a node whose drawing runs past its group's box, or past its own when its room held it
    * smaller than its content, that box, in the frame's pixels: what it runs past.
@@ -1346,7 +1236,11 @@ export const layout = (scene: Scene.Frame, fonts: Metrics.Fonts, sizes: Layout.S
     const painted = paint === undefined ? undefined : spread(through(paint, outside), filters)
     const add = (entry: Laid) => {
       const viewed = views.length === 0 ? entry : { ...entry, views, ...(painted === undefined ? {} : { painted }) }
-      const at = place === undefined ? viewed : { ...viewed, place }
+      const at = {
+        ...viewed,
+        ...(place === undefined ? {} : { place }),
+        ...(source === undefined || source._tag === "Line" || source.id === undefined ? {} : { id: source.id }),
+      }
       found.push(texture === undefined ? at : { ...at, texture })
     }
     // Along a curve, its characters are checked as any text's; it has no lines to fit or keep in.
@@ -1397,8 +1291,11 @@ export const layout = (scene: Scene.Frame, fonts: Metrics.Fonts, sizes: Layout.S
     if (node._tag !== "Group") {
       add({
         node: path,
-        kind: node._tag,
+        kind: source?._tag ?? node._tag,
         box,
+        ...(node._tag !== "Path" || node.line === undefined
+          ? {}
+          : { line: { from: pointThrough(node.line.from, outside), to: pointThrough(node.line.to, outside) } }),
         ...(node._tag === "Image" || node._tag === "Video"
           ? {
               asset: node.asset,

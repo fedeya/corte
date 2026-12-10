@@ -111,6 +111,18 @@ export const Point = Schema.Literals(["start", "center", "end"])
 export type Point = typeof Point.Type
 
 /**
+ * A point on the laid-out box of a node identified within the frame or texture. The point moves
+ * with the node and the groups around it. A percentage is relative to that node's own box.
+ *
+ * @category layout
+ */
+export const AnchorRef = Schema.TaggedStruct("AnchorRef", {
+  id: Schema.NonEmptyString,
+  point: Schema.Struct({ x: Schema.Union([Point, Percent]), y: Schema.Union([Point, Percent]) }),
+})
+export type AnchorRef = typeof AnchorRef.Type
+
+/**
  * The point of a box that turns and scales stay on: a point both ways (`"center"`), or each axis
  * apart, as a word, pixels or a share: `{ x: "center", y: "end" }` for a bar that grows from its
  * foot.
@@ -328,15 +340,15 @@ const TrackCount = Schema.Int.check(Schema.isGreaterThanOrEqualTo(1))
 
 /**
  * Where a node goes in its group, and how big it is. A node is placed by its group, aligned by
- * `align`, or pinned: at a point of its group's inside (`at`), or by its `anchor` to the `align`
- * point of the inside. Pinned by `at`, it sizes its group only by how far it reaches; pinned by
- * `align`, not at all.
+ * `align`, or pinned: at a point of its group's inside (`at`), at a reference to another node
+ * (`at`), or by its `anchor` to the `align` point of the inside. A reference positions the node
+ * after layout and keeps it out of the group's sizing and spacing.
  *
  * @category layout
  */
 export const Geometry = Schema.Struct({
-  /** A point of its group's inside, from its top-left corner, that its `anchor` sits on. */
-  at: Schema.optional(Position),
+  /** A point in the group's inside or on another node, where this node's `anchor` sits. */
+  at: Schema.optional(Schema.Union([Position, AnchorRef])),
   /**
    * Where its group places it, over the group's own `align`, axis by axis. A group's layout has an
    * `align` of its own, for its children.
@@ -972,6 +984,8 @@ const sameByTag = <S extends Schema.Top & { readonly Type: { readonly _tag: stri
 const NodeFields = {
   /** The key a view gave it, which layout errors and `corte inspect` name it by. */
   key: Schema.optional(Schema.String),
+  /** Identifies this node's laid-out box for `AnchorRef`s in the frame or texture. */
+  id: Schema.optional(Schema.NonEmptyString),
   ...Geometry.fields,
   ...Effects.fields,
 }
@@ -1045,6 +1059,27 @@ export const Path: typeof PathSchema & ((fields: Omit<Path, "_tag">) => Path) = 
   (fields: Omit<Path, "_tag">): Path => ({ ...fields, _tag: "Path" }),
 )
 export type Path = (typeof PathSchema)["Type"]
+
+const LineSchema = Schema.TaggedStruct("Line", {
+  key: Schema.optional(Schema.String),
+  from: AnchorRef,
+  to: AnchorRef,
+  stroke: Schema.optional(Stroke),
+  opacity: Effects.fields.opacity,
+  zIndex: Effects.fields.zIndex,
+})
+
+/**
+ * A line between two nodes' anchors. It is drawn after layout and takes no space in its group.
+ * Its stroke defaults to a one-pixel white line.
+ *
+ * @category nodes
+ */
+export const Line: typeof LineSchema & ((fields: Omit<Line, "_tag">) => Line) = callable(
+  LineSchema,
+  (fields: Omit<Line, "_tag">): Line => ({ ...fields, _tag: "Line" }),
+)
+export type Line = (typeof LineSchema)["Type"]
 
 const TextSchema = Schema.TaggedStruct("Text", {
   ...NodeFields,
@@ -1151,10 +1186,12 @@ export type Video = (typeof VideoSchema)["Type"]
 
 interface NodeOf extends Geometry, Effects {
   readonly key?: string | undefined
+  readonly id?: string | undefined
 }
 
 interface GroupOf<Child> extends NodeOf, ShapeStyle {
   readonly _tag: "Group"
+  readonly anchorScope?: true | undefined
   readonly layout?: Layout | undefined
   readonly radius?: Radius | undefined
   readonly mask?: ReadonlyArray<Child> | undefined
@@ -1228,6 +1265,7 @@ export type Pixels = PixelsOf<Node>
  *   Rect: () => "a rect",
  *   Ellipse: () => "an ellipse",
  *   Path: () => "a path",
+ *   Line: () => "a line between anchors",
  *   Text: ({ text }) => `the text ${text}`,
  *   TextPath: ({ text }) => `the text ${text} along a curve`,
  *   Image: ({ asset }) => `the image ${asset}`,
@@ -1242,13 +1280,14 @@ export type Pixels = PixelsOf<Node>
  *
  * @category nodes
  */
-export type Node = Group | Rect | Ellipse | Path | Text | TextPath | Image | Video | Pixels
+export type Node = Group | Rect | Ellipse | Path | Line | Text | TextPath | Image | Video | Pixels
 type EncodedNode =
   | GroupOf<EncodedNode>
   | PixelsOf<EncodedNode>
   | (typeof RectSchema)["Encoded"]
   | (typeof EllipseSchema)["Encoded"]
   | (typeof PathSchema)["Encoded"]
+  | (typeof LineSchema)["Encoded"]
   | (typeof TextSchema)["Encoded"]
   | (typeof TextPathSchema)["Encoded"]
   | (typeof ImageSchema)["Encoded"]
@@ -1279,6 +1318,8 @@ export const Pixels: typeof PixelsSchema & ((fields: Omit<Pixels, "_tag">) => Pi
 
 const GroupSchema = Schema.TaggedStruct("Group", {
   ...NodeFields,
+  /** Resolves anchors in this tree independently, as for a separately drawn shot or nest. */
+  anchorScope: Schema.optional(Schema.Literal(true)),
   /** How it places its children: over each other when it has none. */
   layout: Schema.optional(Layout),
   ...ShapeStyle.fields,
@@ -1309,19 +1350,23 @@ export const Node = Schema.Union([
   RectSchema,
   EllipseSchema,
   PathSchema,
+  LineSchema,
   TextSchema,
   TextPathSchema,
   ImageSchema,
   VideoSchema,
   PixelsSchema,
 ])
-  .annotate({ expected: "a node, whose _tag is Group, Rect, Ellipse, Path, Text, TextPath, Image, Video or Pixels" })
+  .annotate({
+    expected: "a node, whose _tag is Group, Rect, Ellipse, Path, Line, Text, TextPath, Image, Video or Pixels",
+  })
   .pipe(
     sameByTag({
       Group: GroupSchema,
       Rect: RectSchema,
       Ellipse: EllipseSchema,
       Path: PathSchema,
+      Line: LineSchema,
       Text: TextSchema,
       TextPath: TextPathSchema,
       Image: ImageSchema,
