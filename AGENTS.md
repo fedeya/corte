@@ -21,6 +21,12 @@ off; `oxlint.config.ts` says why each rule it changes is changed. Every public m
 (`corte-video/Movie`), as in Effect: a new one needs an export in `@corte/core`'s `package.json` and
 `src/index.ts`, and a facade in `packages/corte/src`.
 
+Put a package's TypeScript tests in its `test/` directory. Site tests sit beside their
+components. Use the root `tests/` for checks of repository tooling, examples and contracts
+between packages, and for fixtures and helpers shared across suites. From the root,
+`bun run test` runs everything and `bun run test --project core` runs one Vitest project.
+The project names are `core`, `cli`, `skia`, `corte`, `docs` and `workspace`.
+
 The API reference is built from the TSDoc, as Effect's is: `scripts/api.ts` runs in
 `bun run check` and fails on what's missing. Every export needs a comment with a `@category`, as
 Effect names them where they fit (`constructors`, `models`, `errors`, …), and every module a
