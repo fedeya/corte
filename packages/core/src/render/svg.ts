@@ -7,6 +7,7 @@ import * as Vector from "../internal/vector.ts"
 import { FrameIndex } from "../internal/frame.ts"
 import * as SvgPath from "../internal/path-data.ts"
 import * as Pixels from "../pixels.ts"
+import { textureDrawers } from "../internal/gpu.ts"
 import type * as Scene from "../scene.ts"
 import * as Metrics from "../text/metrics.ts"
 import type * as Assets from "./assets.ts"
@@ -1770,13 +1771,14 @@ interface Resolver<A, E> {
     placement: PixelsPlacement,
     plan: NonNullable<ReturnType<typeof planPixels>>,
     inputs: ReadonlyArray<{ readonly input: Drawn.PixelsInput<Drawn.Node>; readonly drawn: A }>,
+    rootFrame: boolean,
   ) => Effect.Effect<string, E>
 }
 
 /** A frame's layers and pixels from sources, innermost first, as a resolver draws or writes them. */
 const resolveWith = <A, E>(scene: Drawn.Frame, fonts: Metrics.Fonts, resolver: Resolver<A, E>) => {
-  const resolve: (frame: Drawn.Frame) => Effect.Effect<Layers, E | TextWithoutFontError> = Effect.fnUntraced(
-    function* (frame) {
+  const resolve: (frame: Drawn.Frame, rootFrame?: boolean) => Effect.Effect<Layers, E | TextWithoutFontError> =
+    Effect.fnUntraced(function* (frame, rootFrame = false) {
       const placements = layersIn(frame.root, fonts)
       if (placements.length === 0) return noLayers
       // A frame drawn for a layer or an input names text without a font in it where it is in this one.
@@ -1804,7 +1806,7 @@ const resolveWith = <A, E>(scene: Drawn.Frame, fonts: Metrics.Fonts, resolver: R
             inputs.push({ input, drawn: yield* inPlace(scene, inputWithin(placement, index)) })
           }
           drawn.set(placement.path, {
-            href: yield* resolver.pixels(placement, plan, inputs),
+            href: yield* resolver.pixels(placement, plan, inputs, rootFrame),
             x: node.x,
             y: node.y,
             width: node.width,
@@ -1833,9 +1835,8 @@ const resolveWith = <A, E>(scene: Drawn.Frame, fonts: Metrics.Fonts, resolver: R
         })
       }
       return drawn
-    },
-  )
-  return resolve(scene)
+    })
+  return resolve(scene, true)
 }
 
 /** A filter's failure, saying which layer it filtered. */
@@ -1877,6 +1878,7 @@ export const resolveLayers = <E>({
   draw,
   register,
   nativeLayer,
+  textureDevice,
 }: {
   readonly scene: Drawn.Frame
   readonly fonts: Metrics.Fonts
@@ -1889,6 +1891,8 @@ export const resolveLayers = <E>({
    * natively on the rasterizer's worker thread and returns its href without round-tripping pixels.
    */
   readonly nativeLayer?: ((layer: NativeLayer) => Effect.Effect<string, E | TextWithoutFontError>) | undefined
+  /** A Metal compositor can register a source texture for the final frame. */
+  readonly textureDevice?: { readonly driverKey: string; readonly register: (image: object) => string }
 }): Effect.Effect<Layers, E | MissingAsset | Pixels.SourceError | TextWithoutFontError> =>
   resolveWith<Uint8Array, E | MissingAsset | Pixels.SourceError | TextWithoutFontError>(scene, fonts, {
     frame: draw,
@@ -1940,16 +1944,23 @@ export const resolveLayers = <E>({
       }
       return yield* register(drawn)
     }),
-    pixels: Effect.fnUntraced(function* ({ node }, plan, inputs) {
+    pixels: Effect.fnUntraced(function* ({ node }, plan, inputs, rootFrame) {
       const source = sources.get(node.source)
       if (source === undefined) return yield* new MissingAsset({ kind: "source", key: node.source })
-      const canvas = { width: plan.columns, height: plan.rows, rgba: new Uint8Array(plan.columns * plan.rows * 4) }
+      const size = { width: plan.columns, height: plan.rows }
       const canvases = new Map(
         inputs.map(({ input: { name, width, height }, drawn }) => [name, { width, height, rgba: drawn }] as const),
       )
-      yield* source
-        .fill(canvas, given(node.params), canvases)
-        .pipe(Effect.withSpan(Measure.drawing.source, { attributes: { [Measure.name]: node.source } }))
+      const span = Effect.withSpan(Measure.drawing.source, { attributes: { [Measure.name]: node.source } })
+      if (rootFrame && textureDevice !== undefined) {
+        const drawTexture = textureDrawers.get(source)
+        if (drawTexture !== undefined) {
+          const image = yield* drawTexture(size, given(node.params), canvases, textureDevice.driverKey).pipe(span)
+          if (image !== undefined) return textureDevice.register(image)
+        }
+      }
+      const canvas = { ...size, rgba: new Uint8Array(size.width * size.height * 4) }
+      yield* source.fill(canvas, given(node.params), canvases).pipe(span)
       return yield* register(canvas)
     }),
   })

@@ -14,6 +14,11 @@ use crate::world::World;
 use crate::{failure, gpu, text};
 
 pub struct Render {
+    frame: Frame,
+    into: Uint8Array,
+}
+
+struct Frame {
     stage: Arc<Stage>,
     width: u32,
     height: u32,
@@ -21,18 +26,14 @@ pub struct Render {
     instances: Vec<Vec<Instance>>,
     palettes: Vec<Vec<f32>>,
     textures: Vec<FrameTexture>,
-    into: Uint8Array,
 }
 
-impl Task for Render {
-    type Output = ();
-    type JsValue = ();
-
-    fn compute(&mut self) -> Result<()> {
+impl Frame {
+    fn exposures(&mut self) -> Result<Vec<Exposure>> {
         if self.worlds.is_empty() || self.worlds.len() != self.instances.len() || self.worlds.len() != self.palettes.len() {
             return Err(failure("every world needs its instances and its palette"));
         }
-        let exposures = self
+        self
             .worlds
             .iter()
             .zip(std::mem::take(&mut self.instances))
@@ -41,15 +42,45 @@ impl Task for Render {
                 let world = serde_json::from_str::<World>(json).map_err(|error| failure(format!("A world the renderer can't read: {error}")))?;
                 Ok(Exposure { world, instances, palette })
             })
-            .collect::<Result<Vec<_>>>()?;
+            .collect()
+    }
+}
+
+impl Task for Render {
+    type Output = ();
+    type JsValue = ();
+
+    fn compute(&mut self) -> Result<()> {
+        let exposures = self.frame.exposures()?;
         // SAFETY: `into` is the canvas the frame is drawn for, which JavaScript leaves alone until
         // this task settles; the task holds a reference to it, so it lives that long.
         let into = unsafe { self.into.as_mut() };
-        self.stage.render(self.width, self.height, &exposures, &self.textures, into)
+        self.frame.stage.render(self.frame.width, self.frame.height, &exposures, &self.frame.textures, into)
     }
 
     fn resolve(&mut self, _env: Env, _output: ()) -> Result<()> {
         Ok(())
+    }
+}
+
+#[cfg(target_os = "macos")]
+pub struct RenderTexture {
+    frame: Frame,
+    driver_key: String,
+}
+
+#[cfg(target_os = "macos")]
+impl Task for RenderTexture {
+    type Output = Option<corte_metal_image::MetalImage>;
+    type JsValue = Self::Output;
+
+    fn compute(&mut self) -> Result<Self::Output> {
+        let exposures = self.frame.exposures()?;
+        self.frame.stage.render_texture(self.frame.width, self.frame.height, &exposures, &self.frame.textures, &self.driver_key)
+    }
+
+    fn resolve(&mut self, _: Env, image: Self::Output) -> Result<Self::JsValue> {
+        Ok(image)
     }
 }
 
@@ -122,14 +153,38 @@ impl Renderer {
         textures: Vec<FrameTexture>,
         into: Uint8Array,
     ) -> Result<AsyncTask<Render>> {
+        if u64::from(width) * u64::from(height) != into.len() as u64 / 4 || into.len() % 4 != 0 {
+            return Err(failure(format!("a {width}×{height} picture can't be drawn into {} bytes", into.len())));
+        }
+        let frame = self.frame(width, height, worlds, instances, palettes, textures)?;
+        Ok(AsyncTask::new(Render { frame, into }))
+    }
+
+    /// Draws into a standalone Metal texture for the given compositor device, when it is ours.
+    #[cfg(target_os = "macos")]
+    #[napi]
+    pub fn render_texture(
+        &self,
+        width: u32,
+        height: u32,
+        worlds: Vec<String>,
+        instances: Vec<Float32Array>,
+        palettes: Vec<Float32Array>,
+        textures: Vec<FrameTexture>,
+        driver_key: String,
+    ) -> Result<AsyncTask<RenderTexture>> {
+        let frame = self.frame(width, height, worlds, instances, palettes, textures)?;
+        Ok(AsyncTask::new(RenderTexture { frame, driver_key }))
+    }
+}
+
+impl Renderer {
+    fn frame(&self, width: u32, height: u32, worlds: Vec<String>, instances: Vec<Float32Array>, palettes: Vec<Float32Array>, textures: Vec<FrameTexture>) -> Result<Frame> {
         if width == 0 || height == 0 {
             return Err(failure("an empty picture"));
         }
-        if into.len() != (width * height * 4) as usize {
-            return Err(failure(format!("a {width}×{height} picture can't be drawn into {} bytes", into.len())));
-        }
         for texture in &textures {
-            if texture.width == 0 || texture.height == 0 || texture.rgba.len() != (texture.width * texture.height * 4) as usize {
+            if texture.width == 0 || texture.height == 0 || u64::from(texture.width) * u64::from(texture.height) != texture.rgba.len() as u64 / 4 || texture.rgba.len() % 4 != 0 {
                 return Err(failure(format!("a {}×{} frame texture with {} bytes", texture.width, texture.height, texture.rgba.len())));
             }
         }
@@ -141,7 +196,7 @@ impl Renderer {
                     .map_err(|_| failure(format!("instances come {INSTANCE_FLOATS} floats a thing; a world has {}", rows.len())))
             })
             .collect::<Result<Vec<_>>>()?;
-        Ok(AsyncTask::new(Render {
+        Ok(Frame {
             stage: Arc::clone(&self.stage),
             width,
             height,
@@ -149,8 +204,7 @@ impl Renderer {
             instances,
             palettes: palettes.iter().map(|rows| rows.to_vec()).collect(),
             textures,
-            into,
-        }))
+        })
     }
 }
 

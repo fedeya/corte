@@ -160,6 +160,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "corte-metal-image"
+version = "0.1.0"
+dependencies = [
+ "napi",
+ "objc2",
+ "objc2-metal",
+]
+
+[[package]]
 name = "crc32fast"
 version = "1.5.6"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1232,6 +1241,7 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "ash",
+ "corte-metal-image",
  "harfrust",
  "image",
  "kurbo",
@@ -1250,6 +1260,7 @@ name = "video-skia-addon"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "corte-metal-image",
  "napi",
  "napi-build",
  "napi-derive",

@@ -47,12 +47,14 @@ const decodeMethods = Schema.decodeUnknownEffect(
   Schema.Struct({
     addVector: NativeFunction,
     drawScene: NativeFunction,
+    metalDevice: Schema.optional(NativeFunction),
     addImage: NativeFunction,
     close: NativeFunction,
   }),
 )
 const Rendered = Schema.Struct({ bytes: Schema.Uint8Array, layerPixels: Schema.Array(Schema.Finite) })
 const decodeRendered = Schema.decodeUnknownEffect(Rendered)
+const decodeMetalDevice = Schema.decodeUnknownEffect(Schema.NullishOr(Schema.String))
 
 const skiaError = (reason: RasterError["reason"]) => new RasterError({ reason })
 
@@ -125,6 +127,7 @@ const backgroundOf = (background: string | undefined): Effect.Effect<number | un
       )
 
 type Bitmap = Pixels.Canvas & { readonly href: string }
+type SharedImage = { readonly href: string; readonly image: object }
 type Image = Omit<Drawn.Image, "asset"> & { readonly href: string }
 type GlyphRun = {
   readonly text: string
@@ -233,6 +236,14 @@ const prepare = (binding: Binding, assets: Assets.Loaded, onGpu: boolean) =>
           Reflect.apply(methods.close, target, [])
         }),
     )
+    const metalDevice = methods.metalDevice
+    const driverKey =
+      onGpu && metalDevice !== undefined
+        ? yield* Effect.try({
+            try: (): unknown => Reflect.apply(metalDevice, native, []),
+            catch: failed("createSurface"),
+          }).pipe(Effect.flatMap((key) => decodeMetalDevice(key).pipe(Effect.mapError(failed("createSurface")))))
+        : undefined
     const fonts = new Map(assets.files.map(({ name }, index) => [name, index]))
     for (const [id, image] of assets.images) {
       const href = `corte:image:${id}`
@@ -271,6 +282,7 @@ const prepare = (binding: Binding, assets: Assets.Loaded, onGpu: boolean) =>
       nativeLayers: ReadonlyMap<string, Svg.NativeLayer>,
       output: "layer" | "rgba" | "png",
       background?: number,
+      shared: ReadonlyArray<SharedImage> = [],
     ) =>
       Effect.gen(function* () {
         const frames = new Map<string, string>()
@@ -357,6 +369,7 @@ const prepare = (binding: Binding, assets: Assets.Loaded, onGpu: boolean) =>
         }
         const root = yield* command(scene.root, "r", layers)
         const pixels = [...registered.filter(({ href }) => visibleLayers.has(href)), ...rawFrames.values()]
+        const textures = shared.filter(({ href }) => visibleLayers.has(href))
         const encoded = [...encodedFrames.values()]
         return yield* Effect.tryPromise({
           try: (): Promise<typeof Rendered.Type> =>
@@ -369,6 +382,7 @@ const prepare = (binding: Binding, assets: Assets.Loaded, onGpu: boolean) =>
                 encoded,
                 output === "png",
                 background,
+                textures,
               ]),
             ),
           catch: failed("draw"),
@@ -379,6 +393,7 @@ const prepare = (binding: Binding, assets: Assets.Loaded, onGpu: boolean) =>
               "corte.layer.pixels": layerPixels,
               "corte.images.bytes":
                 pixels.reduce((n, p) => n + p.rgba.byteLength, 0) + encoded.reduce((n, p) => n + p.bytes.byteLength, 0),
+              "corte.images.metal": textures.length,
               "corte.output.bytes": bytes.byteLength,
             }),
           ),
@@ -395,6 +410,7 @@ const prepare = (binding: Binding, assets: Assets.Loaded, onGpu: boolean) =>
           yield* Svg.checkTextWithoutFont({ scene, fonts: assets.fonts, filters: assets.filters })
         }
         const registered: Array<Pixels.Canvas & { readonly href: string }> = []
+        const shared: Array<SharedImage> = []
         // Numbered in the frame, so the same frame is the same SVG; each draw takes its own.
         const nativeLayers = new Map<string, Svg.NativeLayer>()
         let nextLayer = 0
@@ -404,6 +420,18 @@ const prepare = (binding: Binding, assets: Assets.Loaded, onGpu: boolean) =>
           sources: assets.sources,
           filters: assets.filters,
           draw: (frame, layers) => drawWith(frame, layers, registered, nativeLayers, "layer"),
+          ...(vectorExport || driverKey == null
+            ? {}
+            : {
+                textureDevice: {
+                  driverKey,
+                  register: (image) => {
+                    const href = `corte:layer:${nextLayer++}`
+                    shared.push({ href, image })
+                    return href
+                  },
+                },
+              }),
           ...(vectorExport
             ? {}
             : {
@@ -422,11 +450,11 @@ const prepare = (binding: Binding, assets: Assets.Loaded, onGpu: boolean) =>
               return href
             }),
         })
-        return { scene, layers, registered, nativeLayers }
+        return { scene, layers, registered, nativeLayers, shared }
       })
     const draw = (frame: Scene.Frame, png: boolean, background?: number) =>
-      Effect.flatMap(resolved(frame), ({ scene, layers, registered, nativeLayers }) =>
-        drawWith(scene, layers, registered, nativeLayers, png ? "png" : "rgba", background),
+      Effect.flatMap(resolved(frame), ({ scene, layers, registered, nativeLayers, shared }) =>
+        drawWith(scene, layers, registered, nativeLayers, png ? "png" : "rgba", background, shared),
       )
     const canvas: Canvas = {
       rgba: (frame, options) =>

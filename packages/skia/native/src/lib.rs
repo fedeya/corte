@@ -142,6 +142,8 @@ pub struct Drawing<'a> {
     pub root: &'a scene::Node,
     pub assets: &'a Assets,
     pub layers: &'a HashMap<String, Picture>,
+    /// Texture-backed images bound to this drawing's GPU context and worker thread.
+    pub textures: &'a HashMap<String, skia_safe::Image>,
     /// Number of pixels in each intermediate bitmap allocated to composite a native layer.
     pub layer_pixels: &'a std::cell::RefCell<Vec<f64>>,
 }

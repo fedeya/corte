@@ -655,13 +655,33 @@ impl LayerGrid {
 
 impl PlacedImage {
     fn draw(&self, canvas: &Canvas, picture: &Picture) {
+        match picture {
+            Picture::Raster(image) => self.draw_image(canvas, &image.0),
+            Picture::Vector(picture, size) => {
+                self.draw_placed(canvas, (size.width, size.height), |canvas, _| {
+                    if let Some(alpha) = self.opacity.filter(|a| *a < 1.) {
+                        canvas.save_layer_alpha_f(Rect::from_wh(size.width, size.height), alpha);
+                    }
+                    canvas.draw_picture(picture, None, None);
+                })
+            }
+        }
+    }
+
+    fn draw_image(&self, canvas: &Canvas, image: &sk::Image) {
+        self.draw_placed(
+            canvas,
+            (image.width() as f32, image.height() as f32),
+            |canvas, rect| {
+                draw_bitmap(canvas, image, rect, self.sampling.as_ref(), self.opacity);
+            },
+        );
+    }
+
+    fn draw_placed(&self, canvas: &Canvas, (w, h): (f32, f32), draw: impl FnOnce(&Canvas, Rect)) {
         if self.width <= 0. || self.height <= 0. {
             return;
         }
-        let (w, h) = match picture {
-            Picture::Raster(image) => (image.0.width() as f32, image.0.height() as f32),
-            Picture::Vector(_, size) => (size.width, size.height),
-        };
         let (sx, sy) = (self.width / w, self.height / h);
         let (sx, sy) = match self.fit {
             Some(Fit::Fill) => (sx, sy),
@@ -679,21 +699,7 @@ impl PlacedImage {
             self.y + (self.height - h * sy) * 0.5,
         ));
         canvas.scale((sx, sy));
-        match picture {
-            Picture::Raster(image) => draw_bitmap(
-                canvas,
-                &image.0,
-                Rect::from_wh(w, h),
-                self.sampling.as_ref(),
-                self.opacity,
-            ),
-            Picture::Vector(picture, _) => {
-                if let Some(alpha) = self.opacity.filter(|a| *a < 1.) {
-                    canvas.save_layer_alpha_f(Rect::from_wh(w, h), alpha);
-                }
-                canvas.draw_picture(picture, None, None);
-            }
-        }
+        draw(canvas, Rect::from_wh(w, h));
         canvas.restore_to_count(saved);
     }
 }
@@ -998,6 +1004,10 @@ impl Node {
             }
             Self::Image(image) => {
                 let href = &image.href;
+                if let Some(texture) = frame.textures.get(href) {
+                    image.draw_image(canvas, texture);
+                    return Ok(());
+                }
                 let picture = frame
                     .layers
                     .get(href)

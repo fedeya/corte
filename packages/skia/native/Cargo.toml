@@ -27,9 +27,10 @@ usvg = "=0.50.0"
 # ARM64) and Windows (msvc, x64 and ARM64) all have. Without a prebuilt match, skia-bindings would
 # build Skia from source, which no-compile refuses.
 [target.'cfg(target_os = "macos")'.dependencies]
+corte-metal-image = { path = "../../metal-image" }
 skia-safe = { version = "=0.153.3", features = ["no-compile", "gl", "metal", "svg"] }
 objc2 = "0.6"
-objc2-metal = { version = "0.3", default-features = false, features = ["std", "MTLDevice", "MTLCommandQueue"] }
+objc2-metal = { version = "0.3", default-features = false, features = ["std", "MTLDevice", "MTLCommandQueue", "MTLTexture"] }
 
 # Vulkan's loader is opened when the addon looks for a GPU, not linked: a machine without one draws
 # on the CPU.

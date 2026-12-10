@@ -12,15 +12,22 @@ use crate::targets::Targets;
 
 pub(super) struct Straight {
     pipeline: wgpu::RenderPipeline,
+    #[cfg(target_os = "macos")]
+    premul: wgpu::RenderPipeline,
 }
 
 impl Straight {
     pub(super) fn new(kit: &Kit) -> Self {
-        Straight { pipeline: kit.pass("straight", include_str!("straight.wgsl"), "fs_straight", 1, OUT) }
+        let shader = include_str!("straight.wgsl");
+        Straight {
+            pipeline: kit.pass("straight", shader, "fs_straight", 1, OUT),
+            #[cfg(target_os = "macos")]
+            premul: kit.pass("premultiplied", shader, "fs_premul", 1, OUT),
+        }
     }
 
     /// Encodes the picture to straight sRGB bytes in the output texture.
-    pub(super) fn encode(&self, gpu: &Gpu, targets: &Targets, exposures: &[Exposure]) -> wgpu::CommandEncoder {
+    fn encode(&self, gpu: &Gpu, targets: &Targets, exposures: &[Exposure], view: &wgpu::TextureView, pipeline: &wgpu::RenderPipeline) -> wgpu::CommandEncoder {
         let device = &gpu.device;
         let (width, height) = (targets.size.width, targets.size.height);
         let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor { label: Some("out") });
@@ -47,22 +54,27 @@ impl Straight {
                     wgpu::BindGroupEntry { binding: 1, resource: wgpu::BindingResource::TextureView(&targets.picture) },
                 ],
             });
-            let mut pass = pass(&mut encoder, "straight", &targets.out_view, wgpu::LoadOp::Clear(wgpu::Color::TRANSPARENT));
-            pass.set_pipeline(&self.pipeline);
+            let mut pass = pass(&mut encoder, "output", view, wgpu::LoadOp::Clear(wgpu::Color::TRANSPARENT));
+            pass.set_pipeline(pipeline);
             pass.set_bind_group(0, &group, &[]);
             pass.draw(0..3, 0..1);
         }
         encoder
     }
 
+    #[cfg(target_os = "macos")]
+    pub(super) fn encode_premul(&self, gpu: &Gpu, targets: &Targets, exposures: &[Exposure], view: &wgpu::TextureView) -> wgpu::CommandEncoder {
+        self.encode(gpu, targets, exposures, view, &self.premul)
+    }
+
     /// The picture of `exposures` in `targets` as straight RGBA in `into`, once the GPU has drawn
     /// it with no error in `scope`.
     pub(super) fn run(&self, gpu: &Gpu, targets: &Targets, exposures: &[Exposure], scope: wgpu::ErrorScopeGuard, into: &mut [u8]) -> Result<()> {
-        let mut encoder = self.encode(gpu, targets, exposures);
         let (width, height) = (targets.size.width, targets.size.height);
         let readback = targets.readback(&gpu.device);
+        let mut encoder = self.encode(gpu, targets, exposures, &readback.view, &self.pipeline);
         encoder.copy_texture_to_buffer(
-            wgpu::TexelCopyTextureInfo { texture: &targets.out, mip_level: 0, origin: wgpu::Origin3d::ZERO, aspect: wgpu::TextureAspect::All },
+            wgpu::TexelCopyTextureInfo { texture: &readback.texture, mip_level: 0, origin: wgpu::Origin3d::ZERO, aspect: wgpu::TextureAspect::All },
             wgpu::TexelCopyBufferInfo {
                 buffer: &readback.buffer,
                 layout: wgpu::TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(readback.row), rows_per_image: Some(height) },

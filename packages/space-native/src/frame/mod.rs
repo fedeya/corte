@@ -23,8 +23,8 @@ mod bloom;
 mod clear;
 mod composite;
 mod focus;
-#[cfg(all(test, target_os = "macos"))]
-mod metal_composite;
+#[cfg(target_os = "macos")]
+mod metal;
 mod occlusion;
 mod outline;
 mod pick;
@@ -220,14 +220,14 @@ impl Stage {
     }
 
     /// Gives the output pass exclusive use of this frame's targets until it finishes consuming them.
-    fn render_with(
+    fn render_with<A>(
         &self,
         width: u32,
         height: u32,
         exposures: &[Exposure],
         frame_textures: &[FrameTexture],
-        output: impl FnOnce(&Gpu, &Targets, wgpu::ErrorScopeGuard) -> Result<()>,
-    ) -> Result<()> {
+        output: impl FnOnce(&Gpu, &Targets, wgpu::ErrorScopeGuard) -> Result<A>,
+    ) -> Result<A> {
         let gpu = gpu()?;
         let device = &gpu.device;
         // Smooth edges, from `MSAA` samples a pixel, or hard ones.
@@ -248,14 +248,14 @@ impl Stage {
         drawn
     }
 
-    fn draw(
+    fn draw<A>(
         &self,
         gpu: &'static Gpu,
         targets: &Targets,
         exposures: &[Exposure],
         frame_textures: &[FrameTexture],
-        output: impl FnOnce(&Gpu, &Targets, wgpu::ErrorScopeGuard) -> Result<()>,
-    ) -> Result<()> {
+        output: impl FnOnce(&Gpu, &Targets, wgpu::ErrorScopeGuard) -> Result<A>,
+    ) -> Result<A> {
         let device = &gpu.device;
         let scope = device.push_error_scope(wgpu::ErrorFilter::Validation);
         // Textures of this frame, such as screens showing scenes: uploaded for this call only.

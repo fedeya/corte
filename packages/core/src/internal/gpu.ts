@@ -5,7 +5,7 @@ import * as Path from "effect/Path"
 import * as Predicate from "effect/Predicate"
 import * as Schema from "effect/Schema"
 import * as Semaphore from "effect/Semaphore"
-import type { Canvas } from "../pixels.ts"
+import type { Canvas, Drawer, Inputs, SourceError } from "../pixels.ts"
 import * as Native from "./native.ts"
 
 // The GPU that 3D and shaders draw on, as a service: what Space and shaders use of it, typed. Its
@@ -217,6 +217,25 @@ export interface Stage {
   ) => Effect.Effect<void, GpuError>
 }
 
+type Size = Pick<Canvas, "width" | "height">
+type TextureStage = (
+  size: Size,
+  frames: ReadonlyArray<WorldFrame>,
+  textures: ReadonlyArray<FrameTexture>,
+  driverKey: string,
+) => Effect.Effect<object | undefined, GpuError>
+type TextureDrawer = (
+  size: Size,
+  params: unknown,
+  inputs: Inputs,
+  driverKey: string,
+) => Effect.Effect<object | undefined, SourceError>
+
+// A native capability of the actual stage and its prepared drawer. Custom implementations of
+// Gpu and Pixels keep their existing contracts and go through their normal RGBA path.
+export const textureStages = new WeakMap<Stage, TextureStage>()
+export const textureDrawers = new WeakMap<Drawer, TextureDrawer>()
+
 /**
  * Text made solid: positions, normals and texture coordinates a vertex, three indices a triangle.
  *
@@ -289,6 +308,7 @@ const decodeStage = Schema.decodeUnknownEffect(
     addTexture: NativeFunction,
     addPanorama: NativeFunction,
     render: NativeFunction,
+    renderTexture: Schema.optional(NativeFunction),
   }),
 )
 const decodeShaders = Schema.decodeUnknownEffect(Schema.Struct({ Shader: NativeFunction }))
@@ -321,6 +341,7 @@ const call = <A>(
 const framesInFlight = 3
 
 const decodeDrawn = Schema.decodeUnknownEffect(Schema.Undefined)
+const decodeTexture = Schema.decodeUnknownEffect(Schema.NullishOr(Schema.declare(Predicate.isObject)))
 
 /**
  * A native call that draws into a canvas off the main thread, once the GPU has room for it. The
@@ -395,7 +416,19 @@ const renderer = Effect.fnUntraced(function* (addon: Effect.Effect<unknown, GpuE
       try: (): unknown => Reflect.construct(Renderer, []),
       catch: callFailed("start", false),
     })
-    return {
+    const args = (
+      { width, height }: Size,
+      frames: ReadonlyArray<WorldFrame>,
+      textures: ReadonlyArray<FrameTexture>,
+    ) => [
+      width,
+      height,
+      frames.map(({ json }) => json),
+      frames.map(({ rows }) => rows),
+      frames.map(({ palette }) => palette),
+      textures.map(({ canvas, color }) => ({ ...canvas, pixelated: false, color })),
+    ]
+    const staged: Stage = {
       addMesh: (
         vertices: Float32Array,
         indices: Uint32Array,
@@ -414,23 +447,29 @@ const renderer = Effect.fnUntraced(function* (addon: Effect.Effect<unknown, GpuE
         call("addPanorama", decodeIndex, (): unknown => Reflect.apply(methods.addPanorama, made, [width, height, rgb])),
       render: (canvas: Canvas, frames: ReadonlyArray<WorldFrame>, textures: ReadonlyArray<FrameTexture>) =>
         drawn(permits, "space", (): unknown =>
-          Reflect.apply(methods.render, made, [
-            canvas.width,
-            canvas.height,
-            frames.map(({ json }) => json),
-            frames.map(({ rows }) => rows),
-            frames.map(({ palette }) => palette),
-            textures.map(({ canvas: { width, height, rgba }, color }) => ({
-              width,
-              height,
-              rgba,
-              pixelated: false,
-              color,
-            })),
-            canvas.rgba,
-          ]),
+          Reflect.apply(methods.render, made, [...args(canvas, frames, textures), canvas.rgba]),
         ),
     }
+    const renderTexture = methods.renderTexture
+    if (renderTexture !== undefined) {
+      textureStages.set(staged, (size, frames, textures, driverKey) =>
+        permits
+          .withPermits(1)(
+            Effect.uninterruptible(
+              Effect.tryPromise({
+                try: (): Promise<unknown> =>
+                  Promise.resolve(Reflect.apply(renderTexture, made, [...args(size, frames, textures), driverKey])),
+                catch: callFailed("draw", false),
+              }),
+            ),
+          )
+          .pipe(
+            Effect.flatMap((image) => decodeTexture(image).pipe(Effect.mapError(callFailed("draw", true)))),
+            Effect.map((image) => image ?? undefined),
+          ),
+      )
+    }
+    return staged
   })
 
   const solidText = (

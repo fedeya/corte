@@ -25,6 +25,16 @@ impl Gpu {
         Backend::open()
     }
 
+    #[cfg(target_os = "macos")]
+    pub fn from_metal_image(image: &corte_metal_image::MetalImage) -> Result<Arc<Self>> {
+        Backend::shared(image)
+    }
+
+    #[cfg(target_os = "macos")]
+    pub fn shares_metal_queue(&self, image: &corte_metal_image::MetalImage) -> bool {
+        self.backend.shares_queue(image)
+    }
+
     fn checked(backend: Backend, name: String, software: bool) -> Result<(Arc<Self>, i32)> {
         let gpu = Arc::new(Self {
             backend,
@@ -143,6 +153,43 @@ impl Context {
         &self.0.gpu
     }
 
+    pub fn uses(&self, gpu: &Gpu) -> bool {
+        std::ptr::eq(self.gpu(), gpu)
+    }
+
+    #[cfg(target_os = "macos")]
+    pub fn borrow_metal_image(
+        &self,
+        image: &corte_metal_image::MetalImage,
+    ) -> Result<skia_safe::Image> {
+        use objc2::rc::Retained;
+        use objc2_metal::MTLTexture;
+        use skia_safe::gpu::{Mipmapped, SurfaceOrigin, mtl};
+
+        ensure!(
+            self.gpu().shares_metal_queue(image),
+            "the Space and Skia Metal queues differ"
+        );
+        let size = (image.texture.width() as i32, image.texture.height() as i32);
+        // SAFETY: the image keeps an immutable, private Metal texture on this context's device
+        // and queue. Skia retains the texture when it wraps it.
+        pooled(|| {
+            let texture = unsafe {
+                let info = mtl::TextureInfo::new(Retained::as_ptr(&image.texture).cast());
+                gpu::backend_textures::make_mtl(size, Mipmapped::No, &info, "Space")
+            };
+            gpu::images::borrow_texture_from(
+                &mut self.0.direct.borrow_mut(),
+                &texture,
+                SurfaceOrigin::TopLeft,
+                ColorType::RGBA8888,
+                AlphaType::Premul,
+                None,
+            )
+            .context("Skia could not sample the Space texture")
+        })
+    }
+
     /// A surface of this size to draw frames on, with no multisampling: Skia's GPU paths smooth
     /// their own edges, as its CPU ones do.
     pub(crate) fn surface(&self, width: i32, height: i32) -> Result<Surface> {
@@ -201,6 +248,19 @@ mod metal {
                 .context("Metal could not make a command queue")?;
             let name = device.name().to_string();
             super::Gpu::checked(Self { device, queue }, name, false)
+        }
+
+        pub(super) fn shared(image: &corte_metal_image::MetalImage) -> Result<Arc<super::Gpu>> {
+            super::pooled(|| {
+                let queue = image.queue.clone();
+                let device = queue.device();
+                let name = device.name().to_string();
+                super::Gpu::checked(Self { device, queue }, name, false).map(|(gpu, _)| gpu)
+            })
+        }
+
+        pub(super) fn shares_queue(&self, image: &corte_metal_image::MetalImage) -> bool {
+            Retained::as_ptr(&self.queue) == Retained::as_ptr(&image.queue)
         }
 
         // Metal's queue takes command buffers from any thread.

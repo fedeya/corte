@@ -11,7 +11,7 @@ import {
   type WorldSettings,
   writeInstance,
 } from "./generated/space-native.ts"
-import { Gpu, type GpuError } from "./gpu.ts"
+import { Gpu, type GpuError, textureStages } from "./gpu.ts"
 import { InvalidSurfacesError, SpaceError } from "./space-errors.ts"
 import * as M from "./space-math.ts"
 import { pose } from "./space-skin.ts"
@@ -699,9 +699,10 @@ export const stage = Effect.fnUntraced(function* (
     const picture = own[name]
     staged.set(name, { mesh, pieces, names, texture: picture === undefined ? -1 : yield* add(picture) })
   }
-  return Effect.fnUntraced(function* (
-    canvas: Pixels.Canvas,
-    shot: World<string, string> | Exposures<string, string>,
+  type Shot = World<string, string> | Exposures<string, string>
+  const prepareFrame = Effect.fnUntraced(function* (
+    canvas: Pick<Pixels.Canvas, "width" | "height">,
+    shot: Shot,
     inputs: Pixels.Inputs,
   ) {
     const worlds = "exposures" in shot ? shot.exposures : [shot]
@@ -722,6 +723,24 @@ export const stage = Effect.fnUntraced(function* (
       canvas: input,
       color: used.uses.get(name) !== "normalMap",
     }))
-    yield* staging.render(canvas, frames, frameTextures).pipe(Effect.mapError(failed))
+    return { frames, frameTextures }
   })
+  const texture = textureStages.get(staging)
+  return {
+    fill: (canvas: Pixels.Canvas, shot: Shot, inputs: Pixels.Inputs) =>
+      prepareFrame(canvas, shot, inputs).pipe(
+        Effect.flatMap(({ frames, frameTextures }) =>
+          staging.render(canvas, frames, frameTextures).pipe(Effect.mapError(failed)),
+        ),
+      ),
+    texture:
+      texture === undefined
+        ? undefined
+        : (size: Pick<Pixels.Canvas, "width" | "height">, shot: Shot, inputs: Pixels.Inputs, driverKey: string) =>
+            prepareFrame(size, shot, inputs).pipe(
+              Effect.flatMap(({ frames, frameTextures }) =>
+                texture(size, frames, frameTextures, driverKey).pipe(Effect.mapError(failed)),
+              ),
+            ),
+  }
 })

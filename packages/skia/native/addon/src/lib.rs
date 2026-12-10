@@ -96,17 +96,23 @@ impl Drop for Lent {
     }
 }
 
-fn lend() -> Result<Lent> {
+fn lend(gpu: &Arc<Gpu>) -> Result<Lent> {
     let mut workers = WORKERS.lock().unwrap_or_else(PoisonError::into_inner);
     loop {
-        if let Some(worker) = workers.idle.pop() {
-            return Ok(Lent(Some(worker)));
+        if let Some(index) = workers
+            .idle
+            .iter()
+            .position(|worker| worker.context.uses(gpu))
+        {
+            return Ok(Lent(Some(workers.idle.swap_remove(index))));
         }
         // A context per libuv thread would keep a separate texture and glyph cache on each.
-        if workers.count < GPU_WORKERS {
-            workers.count += 1;
+        if workers.count < GPU_WORKERS || !workers.idle.is_empty() {
+            let other = workers.idle.pop();
+            workers.count += usize::from(other.is_none());
             drop(workers);
-            return match gpu().and_then(|(gpu, _)| gpu.context().map_err(failure)) {
+            drop(other);
+            return match gpu.context().map_err(failure) {
                 Ok(context) => Ok(Lent(Some(Worker {
                     surfaces: Surfaces::default(),
                     context,
@@ -123,6 +129,19 @@ fn lend() -> Result<Lent> {
             .wait(workers)
             .unwrap_or_else(PoisonError::into_inner);
     }
+}
+
+#[cfg(target_os = "macos")]
+fn shared_gpu(image: &corte_metal_image::MetalImage) -> Result<&'static Arc<Gpu>> {
+    static SHARED: OnceLock<std::result::Result<Arc<Gpu>, String>> = OnceLock::new();
+    let gpu = SHARED
+        .get_or_init(|| Gpu::from_metal_image(image).map_err(|error| format!("{error:#}")))
+        .as_ref()
+        .map_err(|error| Error::from_reason(error.as_str()))?;
+    if !gpu.shares_metal_queue(image) {
+        return Err(Error::from_reason("the Space and Skia Metal queues differ"));
+    }
+    Ok(gpu)
 }
 
 #[napi(object)]
@@ -191,6 +210,12 @@ pub struct EncodedImage {
     pub bytes: Uint8Array,
 }
 
+#[napi(object)]
+pub struct SharedImage<'env> {
+    pub href: String,
+    pub image: Unknown<'env>,
+}
+
 pub struct Render {
     assets: Arc<Assets>,
     root: scene::Node,
@@ -199,6 +224,8 @@ pub struct Render {
     pixels: Vec<Pixels>,
     encoded: Vec<EncodedImage>,
     output: Output,
+    #[cfg(target_os = "macos")]
+    shared: Vec<(String, corte_metal_image::MetalImage)>,
 }
 
 /// A `Vec<u8>` handed to JS as an external `Buffer` whose bytes are reported via
@@ -286,11 +313,41 @@ impl Task for Render {
                 Picture::decode(&image.bytes).map_err(failure)?,
             );
         }
+        let mut lent = if self.on_gpu {
+            let (device, _) = gpu()?;
+            #[cfg(target_os = "macos")]
+            let device = if let Some((_, image)) = self.shared.first() {
+                shared_gpu(image)?
+            } else {
+                device
+            };
+            Some(lend(device)?)
+        } else {
+            None
+        };
+        let worker = lent.as_mut().and_then(|lent| lent.0.as_mut());
+        #[cfg(target_os = "macos")]
+        let textures = if let Some(worker) = &worker {
+            self.shared
+                .drain(..)
+                .map(|(href, image)| {
+                    Ok((
+                        href,
+                        worker.context.borrow_metal_image(&image).map_err(failure)?,
+                    ))
+                })
+                .collect::<Result<HashMap<_, _>>>()?
+        } else {
+            HashMap::new()
+        };
+        #[cfg(not(target_os = "macos"))]
+        let textures = HashMap::new();
         let layer_pixels = RefCell::new(Vec::new());
         let drawing = Drawing {
             root: &self.root,
             assets: &self.assets,
             layers: &layers,
+            textures: &textures,
             layer_pixels: &layer_pixels,
         };
         let (width, height) = self.size;
@@ -298,9 +355,7 @@ impl Task for Render {
             Output::Rgba { background } => background,
             Output::Png => None,
         };
-        let pixels = if self.on_gpu {
-            let mut lent = lend()?;
-            let worker = lent.0.as_mut().expect("the worker is held until drop");
+        let pixels = if let Some(worker) = worker {
             worker.surfaces.draw(
                 self.size,
                 || Rasterizer::gpu(&worker.context, width, height),
@@ -317,6 +372,10 @@ impl Task for Render {
                 )
             })
         }?;
+        // A texture-backed image belongs to its Ganesh context. Drop these before returning the
+        // worker to the pool and leave the CPU-only encoding to run without the GPU slot.
+        drop(textures);
+        drop(lent);
         let bytes = match self.output {
             Output::Rgba { .. } => pixels,
             Output::Png => video_skia::encode_picture(&pixels, width as u32, height as u32, true)
@@ -380,6 +439,14 @@ impl SkiaRasterizer {
         )
     }
 
+    #[cfg(target_os = "macos")]
+    #[napi]
+    pub fn metal_device(&self) -> Result<Option<String>> {
+        self.on_gpu
+            .then(|| gpu().map(|(gpu, _)| gpu.driver_key()))
+            .transpose()
+    }
+
     #[napi]
     pub fn draw_scene(
         &self,
@@ -391,8 +458,27 @@ impl SkiaRasterizer {
         encoded: Vec<EncodedImage>,
         png: bool,
         background: Option<u32>,
+        shared: Option<Vec<SharedImage>>,
     ) -> Result<AsyncTask<Render>> {
         let root = env.from_js_value(root)?;
+        let shared = shared.unwrap_or_default();
+        if !shared.is_empty() && (!self.on_gpu || !cfg!(target_os = "macos")) {
+            return Err(Error::from_reason(
+                "shared Space images require GPU Skia on Metal",
+            ));
+        }
+        #[cfg(target_os = "macos")]
+        let shared = shared
+            .into_iter()
+            .map(|SharedImage { href, image }| {
+                // SAFETY: the JS input is live during argument conversion. The conversion checks the
+                // external's native type tag and takes its own Metal references.
+                let texture = unsafe {
+                    napi::bindgen_prelude::FromNapiValue::from_napi_value(env.raw(), image.raw())
+                }?;
+                Ok((href, texture))
+            })
+            .collect::<Result<_>>()?;
         Ok(AsyncTask::new(Render {
             assets: self
                 .assets
@@ -403,6 +489,8 @@ impl SkiaRasterizer {
             on_gpu: self.on_gpu,
             pixels,
             encoded,
+            #[cfg(target_os = "macos")]
+            shared,
             output: if png {
                 Output::Png
             } else {

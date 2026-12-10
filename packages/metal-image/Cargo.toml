@@ -1,0 +1,10 @@
+[package]
+name = "corte-metal-image"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[dependencies]
+napi = { version = "=3.16.3", features = ["napi8"] }
+objc2 = "0.6"
+objc2-metal = { version = "0.3", default-features = false, features = ["std", "MTLAllocation", "MTLCommandQueue", "MTLDevice", "MTLTexture", "MTLResource", "MTLPixelFormat"] }

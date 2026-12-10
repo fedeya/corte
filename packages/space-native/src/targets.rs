@@ -88,8 +88,6 @@ pub(crate) struct Targets {
     pub(crate) reach: wgpu::TextureView,
     pub(crate) glow: [wgpu::TextureView; 2],
     pub(crate) picture: wgpu::TextureView,
-    pub(crate) out: wgpu::Texture,
-    pub(crate) out_view: wgpu::TextureView,
     pub(crate) sun: wgpu::TextureView,
     pub(crate) spots: wgpu::TextureView,
     pub(crate) spot_layers: Vec<wgpu::TextureView>,
@@ -97,6 +95,8 @@ pub(crate) struct Targets {
 }
 
 pub(crate) struct Readback {
+    pub(crate) texture: wgpu::Texture,
+    pub(crate) view: wgpu::TextureView,
     pub(crate) buffer: wgpu::Buffer,
     pub(crate) row: u32,
 }
@@ -105,13 +105,24 @@ impl Targets {
     pub(crate) fn readback(&self, device: &wgpu::Device) -> &Readback {
         self.readback.get_or_init(|| {
             let row = (self.size.width * 4).div_ceil(wgpu::COPY_BYTES_PER_ROW_ALIGNMENT) * wgpu::COPY_BYTES_PER_ROW_ALIGNMENT;
+            let texture = device.create_texture(&wgpu::TextureDescriptor {
+                label: Some("out"),
+                size: wgpu::Extent3d { width: self.size.width, height: self.size.height, depth_or_array_layers: 1 },
+                mip_level_count: 1,
+                sample_count: 1,
+                dimension: wgpu::TextureDimension::D2,
+                format: OUT,
+                usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
+                view_formats: &[],
+            });
+            let view = texture.create_view(&Default::default());
             let buffer = device.create_buffer(&wgpu::BufferDescriptor {
                 label: Some("readback"),
                 size: u64::from(row) * u64::from(self.size.height),
                 usage: wgpu::BufferUsages::MAP_READ | wgpu::BufferUsages::COPY_DST,
                 mapped_at_creation: false,
             });
-            Readback { buffer, row }
+            Readback { texture, view, buffer, row }
         })
     }
 
@@ -145,11 +156,6 @@ impl Targets {
         let view = |texture: wgpu::Texture| texture.create_view(&Default::default());
         let (tiles_w, tiles_h) = (w.div_ceil(16), h.div_ceil(16));
         let (glow_w, glow_h) = (w.div_ceil(4), h.div_ceil(4));
-        #[cfg(all(test, target_os = "macos"))]
-        let out_usage = drawn | wgpu::TextureUsages::COPY_SRC;
-        #[cfg(not(all(test, target_os = "macos")))]
-        let out_usage = wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC;
-        let out = target("out", size.width, size.height, 1, OUT, out_usage);
         // An array texture of one layer is read as a plain one: always keep two.
         let spot_count = size.spots.max(2);
         let spot_size = if size.spots == 0 { 1 } else { SPOT_SIZE };
@@ -188,8 +194,6 @@ impl Targets {
             reach: view(target("reach", tiles_w, tiles_h, 1, SINGLE, drawn)),
             glow: [view(target("glow a", glow_w, glow_h, 1, COLOR, drawn)), view(target("glow b", glow_w, glow_h, 1, COLOR, drawn))],
             picture: view(target("picture", size.width, size.height, 1, COLOR, drawn)),
-            out_view: out.create_view(&Default::default()),
-            out,
             sun: view(target("sun", size.shadow, size.shadow, 1, DEPTH, drawn)),
             spots: spots.create_view(&wgpu::TextureViewDescriptor { dimension: Some(wgpu::TextureViewDimension::D2Array), ..Default::default() }),
             spot_layers,
