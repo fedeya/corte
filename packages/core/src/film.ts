@@ -2426,10 +2426,7 @@ const prepare = Effect.fnUntraced(function* <E, R, Sources extends Pixels.Any, C
     ...Laying.sizesOf(assets),
     ...[...nests].map(([name, laid]) => [name, laid.size] as const),
   ])
-  interface NestFrame {
-    readonly nest: string
-    readonly frame: Composition.FrameIndex
-  }
+  type NestFrame = Composition.NestInsideItselfError["through"][number]
   const withNests = (
     picture: Scene.Frame,
     ancestors: ReadonlyArray<NestFrame> = [],
@@ -2464,19 +2461,21 @@ const prepare = Effect.fnUntraced(function* <E, R, Sources extends Pixels.Any, C
           const nested = nestPictures.get(given.asset)
           if (nested === undefined) return Effect.succeed(given)
           const frame = Composition.FrameIndex.make(nestFrame(given.time, fps, nested.end))
-          const from = around.findIndex((entry) => entry.nest === given.asset && entry.frame === frame)
+          const current = { nest: given.asset, frame }
+          const from = around.findIndex((entry) => entry.nest === current.nest && entry.frame === current.frame)
           if (from >= 0) {
-            const through = [...around.slice(from).map(({ nest }) => nest), given.asset]
             return Effect.fail(
               new Composition.FrameError({
-                reason: new Composition.NestInsideItselfError({ nest: given.asset, frame, through }),
+                reason: new Composition.NestInsideItselfError({
+                  through: [current, ...around.slice(from + 1), current],
+                }),
               }),
             )
           }
           return nested.picture.withOverlays(frame).pipe(
             Effect.flatMap((drawn) => {
               checked &&= Decoded.has(drawn)
-              return group(drawn.root, [...around, { nest: given.asset, frame }], boxesOf(drawn))
+              return group(drawn.root, [...around, current], boxesOf(drawn))
             }),
             // The view that drew the video draws the nest in its place.
             Effect.map((root) =>
@@ -2708,6 +2707,7 @@ const prepare = Effect.fnUntraced(function* <E, R, Sources extends Pixels.Any, C
   for (const [name, laid] of nests) {
     const nested = nestPictures.get(name)
     if (nested === undefined) continue
+    const nest = Scene.AssetId.make(name)
     const nestVideo: Composition.Spec = Object.freeze({
       ...format,
       width: nested.size.width,
@@ -2735,9 +2735,7 @@ const prepare = Effect.fnUntraced(function* <E, R, Sources extends Pixels.Any, C
                 reason: new Composition.FrameOutOfRangeError({ frame, durationInFrames: nested.frames }),
               }),
             )
-          : Effect.flatMap(nested.picture.withOverlays(frame), (picture) =>
-              withNests(picture, [{ nest: name, frame }]),
-            ),
+          : Effect.flatMap(nested.picture.withOverlays(frame), (picture) => withNests(picture, [{ nest, frame }])),
       scenes: scenesOf(nested.picture),
       layout: nestLayout,
       captions: captionsOf(nestLayout, fps, nested.frames, lingerFrames),

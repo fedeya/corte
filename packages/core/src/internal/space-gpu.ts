@@ -250,24 +250,27 @@ const flatten = (
     // A skinned mesh is bent by its joints first, then placed where `fit` put it, then where the thing is.
     const matrix = mesh.placed === undefined ? placement : M.compose(placement, mesh.placed)
     let skinBase = 0
-    if (mesh.skin !== undefined) {
-      const clip = thing.animation === undefined ? undefined : mesh.skin.clips[thing.animation.clip]
-      if (thing.animation !== undefined && clip === undefined) {
+    const { skin } = mesh
+    const { animation } = thing
+    if (skin !== undefined) {
+      const clip =
+        animation !== undefined && Object.hasOwn(skin.clips, animation.clip) ? skin.clips[animation.clip] : undefined
+      if (animation !== undefined && clip === undefined) {
         throw invalid(
           here,
           "animation",
-          thing.animation.clip,
-          `The mesh "${thing.mesh}" has no clip "${thing.animation.clip}"; it has ${Object.keys(mesh.skin.clips).join(", ") || "none"}`,
+          animation.clip,
+          `The mesh "${thing.mesh}" has no clip "${animation.clip}"; it has ${Object.keys(skin.clips).join(", ") || "none"}`,
         )
       }
       skinBase = frame.palette.length / 16
-      for (const value of pose(mesh.skin, clip, thing.animation?.time ?? 0)) frame.palette.push(value)
-    } else if (thing.animation !== undefined) {
+      for (const value of pose(skin, clip, animation?.time ?? 0)) frame.palette.push(value)
+    } else if (animation !== undefined) {
       throw invalid(
         here,
         "animation",
-        thing.animation.clip,
-        `The mesh "${thing.mesh}" has no skin to play "${thing.animation.clip}" on: only a skinned mesh, as a glTF with joints, plays clips; drop the thing's animation, or give it a skinned mesh`,
+        animation.clip,
+        `The mesh "${thing.mesh}" has no skin to play "${animation.clip}" on: only a skinned mesh, as a glTF with joints, plays clips; drop the thing's animation, or give it a skinned mesh`,
       )
     }
     const { normal, mirrored } = M.normalsOf(matrix)
@@ -389,9 +392,10 @@ const frameOf = (
   height: number,
   meshes: ReadonlyMap<string, Staged>,
   pictures: Pictures,
+  prefix: string,
 ) => {
   const frame: Frame = { placed: [], palette: [] }
-  flatten(world.things, M.identity, meshes, pictures, frame, "things")
+  flatten(world.things, M.identity, meshes, pictures, frame, `${prefix}things`)
   const { placed } = frame
   const view = M.viewOf(world.camera)
   const { eye, right, up, forward } = view
@@ -553,7 +557,7 @@ const frameOf = (
     const index = pictures.panoramas.get(pictured.panorama)
     if (index === undefined) {
       throw invalid(
-        "sky",
+        `${prefix}sky`,
         "panorama",
         pictured.panorama,
         `No panorama is named "${pictured.panorama}"; ${holding(pictures.panoramas.keys(), "panoramas")}`,
@@ -755,7 +759,6 @@ export const stage = Effect.fnUntraced(function* (
     shot: World<string, string> | Exposures<string, string>,
     inputs: Pixels.Inputs,
   ) {
-    const worlds = "exposures" in shot ? shot.exposures : [shot]
     // The frame's own textures come after the source's, numbered on from them.
     const named = new Map(pictures)
     const drawn = new Map<string, number>()
@@ -764,8 +767,13 @@ export const stage = Effect.fnUntraced(function* (
       drawn.set(name, statics + index)
     }
     const used: Pictures = { textures: named, normalMaps: reliefs, panoramas: allRound, inputs: drawn, uses: new Map() }
+    const draw = (world: World<string, string>, prefix: string) =>
+      frameOf(world, canvas.width, canvas.height, staged, used, prefix)
     const frames = yield* Effect.try({
-      try: () => worlds.map((world) => frameOf(world, canvas.width, canvas.height, staged, used)),
+      try: () =>
+        "exposures" in shot
+          ? shot.exposures.map((world, index) => draw(world, `exposures[${index}].`))
+          : [draw(shot, "")],
       // A part the frame named wrong is its own reason, which says what to change; anything else is a bug.
       catch: (cause) =>
         new Pixels.SourceError({

@@ -504,18 +504,22 @@ export class UnknownNestError extends Schema.TaggedError<UnknownNestError>("cort
   }
 }
 
+const NestFrame = Schema.Struct({ nest: Scene.AssetId, frame: FrameIndex })
+
 /**
  * A frame of a nest shows the same frame again, directly or through other nest frames, so drawing
- * it would never end. `frame` is the repeated frame in the nest's own time. `through` lists the
- * nests in the loop, from `nest` back to it, as in `["screen", "tv", "screen"]`.
+ * it would never end. `through` lists the frames in the loop in order, starting and ending with
+ * the repeated frame. Each frame number is in its own nest's time.
  *
  * @category errors
  */
 export class NestInsideItselfError extends Schema.TaggedError<NestInsideItselfError>(
   "corte/Composition/NestInsideItselfError",
-)("NestInsideItselfError", { nest: Schema.String, frame: FrameIndex, through: Schema.Array(Schema.String) }) {
+)("NestInsideItselfError", { through: Schema.TupleWithRest(Schema.Tuple([NestFrame]), [NestFrame, NestFrame]) }) {
   override get message(): string {
-    return `Frame ${this.frame} of the nest "${this.nest}" is drawn inside itself, through ${this.through.join(" → ")}. Change a clip in the loop to show a frame that doesn't lead back to this one`
+    const { nest, frame } = this.through[0]
+    const loop = this.through.map(({ nest, frame }) => `${nest}[${frame}]`).join(" → ")
+    return `Frame ${frame} of the nest "${nest}" is drawn inside itself, through ${loop}. Change a clip in the loop to show a frame that doesn't lead back to this one`
   }
 }
 

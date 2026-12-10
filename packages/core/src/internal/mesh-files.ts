@@ -591,7 +591,7 @@ const skinOf = (
       }
     })
   }
-  const clips: Record<string, Clip> = {}
+  const clips = new Map<string, Clip>()
   for (const [index, animation] of root.listAnimations().entries()) {
     const tracks: Array<Track> = []
     let duration = 0
@@ -624,9 +624,16 @@ const skinOf = (
         interpolation: sampler.getInterpolation(),
       })
     }
-    clips[animation.getName() === "" ? `clip ${index}` : animation.getName()] = { duration, tracks }
+    clips.set(animation.getName() === "" ? `clip ${index}` : animation.getName(), { duration, tracks })
   }
-  return { joints, weights, bones, jointBones, inverseBind: Float32Array.from(inverseBind), clips }
+  return {
+    joints,
+    weights,
+    bones,
+    jointBones,
+    inverseBind: Float32Array.from(inverseBind),
+    clips: Object.fromEntries(clips),
+  }
 }
 
 const ascii = (bytes: Uint8Array, start: number, length: number) =>

@@ -188,6 +188,17 @@ it.effect.skipIf(!spaceBuild)(
         }),
       )
       expect(grouped.reason).toMatchObject({ at: "things[0].things[1].mesh", named: "teapot" })
+      const shutter = Space.shutter({ samples: 2 }, (offset) => ({
+        camera: front,
+        things: [{ mesh: offset < 0 ? "pawn" : "teapot", color: "#FFFFFF" }],
+      }))
+      const prepared = yield* World.prepare
+      const invalidExposure = yield* Effect.flip(prepared.fill(once.canvas, shutter))
+      expect(invalidExposure.reason).toMatchObject({
+        _tag: "InvalidPartError",
+        at: "exposures[1].things[0].mesh",
+        named: "teapot",
+      })
     }).pipe(Effect.provide(withGpu)),
 )
 

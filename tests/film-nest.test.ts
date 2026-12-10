@@ -119,7 +119,7 @@ describe("Film.nest", () => {
     }).pipe(Effect.provide(services)),
   )
 
-  it.effect("fails with its name when a frame of it places it again", () =>
+  it.effect("reports every frame in a nest's picture cycle", () =>
     Effect.gen(function* () {
       // A clip is a value, so a nest's own view can name the nest: drawing it would never end.
       const Again = Video.view({
@@ -128,12 +128,19 @@ describe("Film.nest", () => {
         reads: { time: Video.Time },
         view: (h, { clip }) => h.video.clip(clip, h.reads.time).geometry({ at: { x: 0, y: 0 }, width: 20, height: 20 }),
       })
-      const itself: Footage.Clip = {
+      const second = Moment.makeUnsafe("0.1 seconds")
+      const next: Footage.Clip = {
         video: "mirror",
         start: Moment.zero,
-        end: Moment.makeUnsafe("1 second"),
-        from: Duration.zero,
+        end: second,
+        from: Duration.millis(100),
         rate: 1,
+      }
+      const previous: Footage.Clip = {
+        ...next,
+        start: second,
+        end: Moment.makeUnsafe("0.2 seconds"),
+        from: Duration.zero,
       }
       const film = Film.composition({
         video,
@@ -142,7 +149,10 @@ describe("Film.nest", () => {
           Effect.gen(function* () {
             const mirror = yield* Film.nest(
               "mirror",
-              Film.shot(Again, Effect.as(Effect.sleep("1 second"), { clip: itself })),
+              Effect.gen(function* () {
+                yield* Film.shot(Again, Effect.as(Effect.sleep("0.1 seconds"), { clip: next }), { key: "first" })
+                yield* Film.shot(Again, Effect.as(Effect.sleep("0.1 seconds"), { clip: previous }), { key: "second" })
+              }),
               { size: { width: 20, height: 20 } },
             )
             yield* Film.shot(
@@ -159,9 +169,18 @@ describe("Film.nest", () => {
       const failed = yield* Effect.flip(prepared.sceneAt(Composition.FrameIndex.make(0)))
       expect(failed).toMatchObject({
         _tag: "FrameError",
-        reason: { _tag: "NestInsideItselfError", nest: "mirror", frame: 0, through: ["mirror", "mirror"] },
+        reason: {
+          _tag: "NestInsideItselfError",
+          through: [
+            { nest: "mirror", frame: 0 },
+            { nest: "mirror", frame: 1 },
+            { nest: "mirror", frame: 0 },
+          ],
+        },
       })
-      expect(failed.message).toContain('Frame 0 of the nest "mirror" is drawn inside itself, through mirror → mirror')
+      expect(failed.message).toContain(
+        'Frame 0 of the nest "mirror" is drawn inside itself, through mirror[0] → mirror[1] → mirror[0]',
+      )
     }).pipe(Effect.provide(services)),
   )
 

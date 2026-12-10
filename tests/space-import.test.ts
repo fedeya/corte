@@ -259,7 +259,7 @@ it.effect.skipIf(!spaceBuild)("loads models from files with the composition's as
 
 // A strip two units tall on two bones, the upper one at y = 1, and a clip that bends it a quarter
 // turn round z over a second: the strip's top swings over to the left.
-const bending = () => {
+const bending = (clipName = "bend") => {
   const positions = new Float32Array([-0.1, 0, 0, 0.1, 0, 0, -0.1, 1, 0, 0.1, 1, 0, -0.1, 2, 0, 0.1, 2, 0])
   const indices = new Uint16Array([0, 1, 3, 0, 3, 2, 2, 3, 5, 2, 5, 4])
   const joints = new Uint8Array([0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0])
@@ -292,7 +292,7 @@ const bending = () => {
     skins: [{ joints: [1, 2], inverseBindMatrices: 4 }],
     animations: [
       {
-        name: "bend",
+        name: clipName,
         channels: [{ sampler: 0, target: { node: 2, path: "rotation" } }],
         samplers: [{ input: 5, output: 6 }],
       },
@@ -318,6 +318,8 @@ it.effect("reads a glTF skin: its joints, weights and bones, and its animations 
     expect(mesh.skin?.jointBones).toEqual([1, 2])
     expect(mesh.skin?.bones.map(({ name }) => name)).toEqual(["node 0", "root", "tip"])
     expect(mesh.skin?.clips["bend"]?.duration).toBe(1)
+    const named = yield* MeshFiles.glb(bending("__proto__"))
+    expect(Object.keys(named.skin?.clips ?? {})).toEqual(["__proto__"])
     expect([...(mesh.skin?.joints.subarray(16, 20) ?? [])]).toEqual([1, 0, 0, 0])
     // Fitting a skinned mesh moves it after it's bent, not its vertices.
     const fitted = MeshFiles.fit(mesh, { size: 1 })
@@ -347,16 +349,17 @@ it.effect.skipIf(!spaceBuild)("bends a skinned mesh as its clip says, at the tim
     expect(bent(50, 30)).toBe(0)
     expect(straight(35, 50)).toBe(0)
     expect(bent(35, 50)).toBe(255)
-    const missing = yield* Effect.flip(
-      Effect.gen(function* () {
-        const canvas = { width: 10, height: 10, rgba: new Uint8Array(400) }
-        yield* drawer.fill(canvas, {
+    for (const clip of ["wave", "constructor"]) {
+      const canvas = { width: 10, height: 10, rgba: new Uint8Array(400) }
+      const missing = yield* Effect.flip(
+        drawer.fill(canvas, {
           camera: { position: [0, 0, 5], projection: { kind: "orthographic", height: 4 } },
-          things: [{ mesh: "strip", color: "#FFFFFF", animation: { clip: "wave", time: 0 } }],
-        })
-      }),
-    )
-    expect(missing.message).toContain('has no clip "wave"; it has bend')
+          things: [{ mesh: "strip", color: "#FFFFFF", animation: { clip, time: 0 } }],
+        }),
+      )
+      expect(missing.reason).toMatchObject({ _tag: "InvalidPartError", at: "things[0].animation", named: clip })
+      expect(missing.message).toContain(`has no clip "${clip}"; it has bend`)
+    }
   }).pipe(Effect.provide(withGpu)),
 )
 
