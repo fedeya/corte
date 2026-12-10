@@ -778,16 +778,17 @@ fn draw_layer(
     filters: &LayerFilters,
     grid: &LayerGrid,
     frame: &Drawing,
+    gpu_canvas: Option<&Canvas>,
 ) -> Result<()> {
     let full = Rect::from_wh(columns as f32, rows as f32);
     let filters = match filters {
         LayerFilters::BuiltIn { passes } => passes,
         LayerFilters::SkSL { passes } => {
             let size = (columns, rows);
-            let mut surface = runtime_shader::surface(canvas, size)?;
+            let mut surface = runtime_shader::surface(gpu_canvas, size)?;
             surface.canvas().clear(Color::TRANSPARENT);
             runtime_shader::apply(surface.canvas(), size, grid, passes, |target| {
-                root.draw(target, frame)
+                root.draw(target, frame, gpu_canvas)
             })?;
             let bitmap = surface.image_snapshot();
             if bitmap.is_texture_backed() {
@@ -814,11 +815,12 @@ fn draw_layer(
         canvas.translate((image.x, image.y));
         canvas.clip_rect(full, ClipOp::Intersect, false);
         canvas.save_layer(&SaveLayerRec::default().bounds(&full));
-        root.draw(canvas, frame)?;
+        root.draw(canvas, frame, gpu_canvas)?;
         canvas.restore_to_count(saved);
         return Ok(());
     }
-    let picture = root.record_layer(full, frame)?;
+    // This picture plays back on a raster surface for the built-in filters.
+    let picture = root.record_layer(full, frame, None)?;
     let reach = filters
         .iter()
         .map(|f| match f {
@@ -915,15 +917,26 @@ fn place_layer(
 impl Node {
     // Record both native and JS-bound layer inputs the same way. Skia can fold opacity into a
     // recorded shape; even one rounding difference can flip a pixel across a dither threshold.
-    fn record_layer(&self, bounds: Rect, frame: &Drawing) -> Result<sk::Picture> {
+    fn record_layer(
+        &self,
+        bounds: Rect,
+        frame: &Drawing,
+        gpu_canvas: Option<&Canvas>,
+    ) -> Result<sk::Picture> {
         let mut recorder = PictureRecorder::new();
-        self.draw(recorder.begin_recording(bounds, true), frame)?;
+        self.draw(recorder.begin_recording(bounds, true), frame, gpu_canvas)?;
         recorder
             .finish_recording_as_picture(None)
             .context("could not record layer")
     }
 
-    pub(crate) fn draw(&self, canvas: &Canvas, frame: &Drawing) -> Result<()> {
+    // A picture can record texture-backed images for later playback on the frame's GPU canvas.
+    pub(crate) fn draw(
+        &self,
+        canvas: &Canvas,
+        frame: &Drawing,
+        gpu_canvas: Option<&Canvas>,
+    ) -> Result<()> {
         match self {
             Self::Shader {
                 image,
@@ -934,13 +947,14 @@ impl Node {
             } => {
                 let mut drawn = BTreeMap::new();
                 for (name, input) in inputs {
-                    let mut surface = runtime_shader::surface(canvas, (input.width, input.height))?;
+                    let mut surface =
+                        runtime_shader::surface(gpu_canvas, (input.width, input.height))?;
                     surface.canvas().clear(Color::TRANSPARENT);
-                    input.root.draw(surface.canvas(), frame)?;
+                    input.root.draw(surface.canvas(), frame, gpu_canvas)?;
                     drawn.insert(name.clone(), surface.image_snapshot());
                 }
                 let size = (*columns, *rows);
-                let mut surface = runtime_shader::surface(canvas, size)?;
+                let mut surface = runtime_shader::surface(gpu_canvas, size)?;
                 runtime_shader::draw_source(surface.canvas(), size, shader, &drawn)?;
                 let bitmap = surface.image_snapshot();
                 if bitmap.is_texture_backed() {
@@ -960,7 +974,7 @@ impl Node {
                 root,
             } => {
                 let bounds = Rect::from_wh(*width as f32, *height as f32);
-                canvas.draw_picture(root.record_layer(bounds, frame)?, None, None);
+                canvas.draw_picture(root.record_layer(bounds, frame, gpu_canvas)?, None, None);
             }
             Self::Group {
                 translate,
@@ -990,18 +1004,18 @@ impl Node {
                 // hierarchy. Use it to isolate only the pixels the translucent group can touch.
                 let draw_children = |target: &Canvas| -> Result<()> {
                     if let Some(box_) = backdrop {
-                        box_.draw(target, frame)?;
+                        box_.draw(target, frame, gpu_canvas)?;
                     }
                     if let Some(order) = order {
                         for &index in order {
                             children
                                 .get(index)
                                 .context("invalid child paint order")?
-                                .draw(target, frame)?;
+                                .draw(target, frame, gpu_canvas)?;
                         }
                     } else {
                         for child in children {
-                            child.draw(target, frame)?;
+                            child.draw(target, frame, gpu_canvas)?;
                         }
                     }
                     Ok(())
@@ -1054,7 +1068,7 @@ impl Node {
                         if let Some(nodes) = mask {
                             target.save_layer(&SaveLayerRec::default().paint(&keep));
                             for node in nodes {
-                                node.draw(target, frame)?;
+                                node.draw(target, frame, gpu_canvas)?;
                             }
                             target.restore();
                         }
@@ -1126,7 +1140,7 @@ impl Node {
                 placement,
             } => {
                 draw_layer(
-                    canvas, image, *columns, *rows, root, filters, placement, frame,
+                    canvas, image, *columns, *rows, root, filters, placement, frame, gpu_canvas,
                 )?;
             }
             Self::Line {

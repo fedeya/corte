@@ -186,9 +186,9 @@ fn paint(
     Ok(paint)
 }
 
-pub fn surface(canvas: &Canvas, size: (i32, i32)) -> Result<sk::Surface> {
+pub fn surface(gpu_canvas: Option<&Canvas>, size: (i32, i32)) -> Result<sk::Surface> {
     let info = sk::ImageInfo::new_n32_premul(size, None);
-    let surface = if canvas.recording_context().is_some() {
+    let surface = if let Some(canvas) = gpu_canvas {
         canvas.new_surface(&info, None)
     } else {
         sk::surfaces::raster(&info, None, None)

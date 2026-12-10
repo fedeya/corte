@@ -161,7 +161,7 @@ const spaceFrame = Scene.Frame({
 })
 
 it.effect.skipIf(process.platform !== "darwin" || !spaceReady)(
-  "composes a Space texture through an SkSL source and filter chain on Metal and preserves the CPU result",
+  "keeps a Space texture and its SkSL passes on Metal through a group fade and clip",
   () =>
     Effect.gen(function* () {
       const loaded = yield* Assets.load({ sources: [Ripple, Half, Copy, Room] }, { width: size.width, fps: 30 })
@@ -178,18 +178,40 @@ it.effect.skipIf(process.platform !== "darwin" || !spaceReady)(
           return span
         },
       })
-      const result = yield* gpu.rgba(spaceFrame).pipe(Effect.withTracer(tracer))
-      const reference = yield* cpu.rgba(spaceFrame)
-      expect(result.some((byte, offset) => offset % 4 === 3 && byte > 100)).toBe(true)
-      const delta = result.reduce(
-        (max, channel, offset) => Math.max(max, Math.abs(channel - (reference[offset] ?? 0))),
-        0,
-      )
-      expect(delta).toBeLessThanOrEqual(2)
+      const fading = Scene.Frame({ ...size, root: Scene.Group({ opacity: 0.5, children: [spaceFrame.root] }) })
+      const clipped = Scene.Frame({
+        ...size,
+        root: Scene.Group({ clip: { x: 36, y: 12, width: 18, height: 32 }, children: [fading.root] }),
+      })
+      for (const frame of [spaceFrame, fading, clipped]) {
+        spans.length = 0
+        const result = yield* gpu.rgba(frame).pipe(Effect.withTracer(tracer))
+        const reference = yield* cpu.rgba(frame)
+        expect(result.some((byte, offset) => offset % 4 === 3 && byte > 50)).toBe(true)
+        const delta = result.reduce(
+          (max, channel, offset) => Math.max(max, Math.abs(channel - (reference[offset] ?? 0))),
+          0,
+        )
+        expect(delta).toBeLessThanOrEqual(2)
+        const draw = spans.find((span) => span.name === "Rasterizer.draw")
+        expect(draw?.attributes.get("corte.layers.sksl.gpu")).toBe(1)
+        expect(draw?.attributes.get("corte.sources.sksl.gpu")).toBe(1)
+        expect(draw?.attributes.get("corte.images.metal")).toBe(1)
+        expect(draw?.attributes.get("corte.images.bytes")).toBe(0)
+      }
+
+      const softwareLayer = Scene.Frame({
+        ...size,
+        root: Scene.Group({
+          layer: { filters: [Scene.Filter.Grain({ amount: 0.2, seed: 7 })] },
+          children: [fading.root],
+        }),
+      })
+      spans.length = 0
+      const result = yield* gpu.rgba(softwareLayer).pipe(Effect.withTracer(tracer))
+      expect(result).toEqual(yield* cpu.rgba(softwareLayer))
       const draw = spans.find((span) => span.name === "Rasterizer.draw")
-      expect(draw?.attributes.get("corte.layers.sksl.gpu")).toBe(1)
-      expect(draw?.attributes.get("corte.sources.sksl.gpu")).toBe(1)
-      expect(draw?.attributes.get("corte.images.metal")).toBe(1)
-      expect(draw?.attributes.get("corte.images.bytes")).toBe(0)
+      expect(draw?.attributes.get("corte.layers.sksl.gpu")).toBe(0)
+      expect(draw?.attributes.get("corte.sources.sksl.gpu")).toBe(0)
     }).pipe(Effect.provide(Skia.layerGpu.pipe(Layer.provideMerge(withGpu)))),
 )
