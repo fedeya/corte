@@ -63,27 +63,6 @@ impl Task for Render {
     }
 }
 
-#[cfg(target_os = "macos")]
-pub struct RenderTexture {
-    frame: Frame,
-    driver_key: String,
-}
-
-#[cfg(target_os = "macos")]
-impl Task for RenderTexture {
-    type Output = Option<crate::MetalImage>;
-    type JsValue = Option<napi::bindgen_prelude::ExternalRef<Self::Output>>;
-
-    fn compute(&mut self) -> Result<Self::Output> {
-        let exposures = self.frame.exposures()?;
-        self.frame.stage.render_texture(self.frame.width, self.frame.height, &exposures, &self.frame.textures, &self.driver_key)
-    }
-
-    fn resolve(&mut self, env: Env, image: Self::Output) -> Result<Self::JsValue> {
-        image.map(|image| napi::bindgen_prelude::ExternalRef::new(&env, Some(image))).transpose()
-    }
-}
-
 /// A texture of this frame: its size, its straight RGBA, whether it keeps its texels square, and
 /// whether it holds colors, encoded as sRGB, or numbers read as they are, as a normal map's.
 #[napi(object)]
@@ -161,27 +140,12 @@ impl Renderer {
     }
 }
 
-#[cfg(target_os = "macos")]
-#[napi]
 impl Renderer {
-    /// Draws into a standalone Metal texture for the given compositor device, when it is ours.
-    #[napi]
-    pub fn render_texture(
-        &self,
-        width: u32,
-        height: u32,
-        worlds: Vec<String>,
-        instances: Vec<Float32Array>,
-        palettes: Vec<Float32Array>,
-        textures: Vec<FrameTexture>,
-        driver_key: String,
-    ) -> Result<AsyncTask<RenderTexture>> {
-        let frame = self.frame(width, height, worlds, instances, palettes, textures)?;
-        Ok(AsyncTask::new(RenderTexture { frame, driver_key }))
+    /// Returns a shared handle to the underlying GPU stage for native render-graph integration.
+    pub fn stage(&self) -> Arc<Stage> {
+        Arc::clone(&self.stage)
     }
-}
 
-impl Renderer {
     fn frame(&self, width: u32, height: u32, worlds: Vec<String>, instances: Vec<Float32Array>, palettes: Vec<Float32Array>, textures: Vec<FrameTexture>) -> Result<Frame> {
         if width == 0 || height == 0 {
             return Err(failure("an empty picture"));

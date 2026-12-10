@@ -13,8 +13,8 @@ use wgpu::util::DeviceExt;
 
 use crate::api::FrameTexture;
 use crate::gpu::{Gpu, Layouts, MSAA, gpu};
-use crate::layout::Instance;
-use crate::store::{Holds, Stage, material, upload_texture};
+use crate::layout::{INSTANCE_FLOATS, Instance};
+use crate::store::{Holds, Stage, material, upload_texture_into};
 use crate::targets::{Size, Targets};
 use crate::world::World;
 use crate::failure;
@@ -25,6 +25,7 @@ mod composite;
 mod focus;
 #[cfg(target_os = "macos")]
 pub(crate) mod metal;
+pub(crate) mod mipmap;
 mod occlusion;
 mod outline;
 mod pick;
@@ -41,6 +42,60 @@ use post::Post;
 use scene::{Scene, Things, View};
 #[cfg(test)]
 pub(crate) use scene::scene_source;
+
+/// One exposure's raw inputs validated on the JS thread and parsed into `Exposure` off-thread.
+pub struct PreparedFrame {
+    pub(crate) world: String,
+    pub(crate) instances: Vec<Instance>,
+    pub(crate) palette: Vec<f32>,
+}
+
+/// Validates and copies world frames for off-thread rendering in `Stage::render_cpu` / `render_metal`.
+pub fn prepare_frames(frames: Vec<(String, &[f32], &[f32])>) -> Result<Vec<PreparedFrame>> {
+    if frames.is_empty() {
+        return Err(failure("every world needs its instances and its palette"));
+    }
+    frames
+        .into_iter()
+        .map(|(world, rows, palette)| {
+            let instances = bytemuck::try_cast_slice::<f32, Instance>(rows)
+                .map(<[Instance]>::to_vec)
+                .map_err(|_| failure(format!("instances come {INSTANCE_FLOATS} floats a thing; a world has {}", rows.len())))?;
+            Ok(PreparedFrame { world, instances, palette: palette.to_vec() })
+        })
+        .collect()
+}
+
+pub(crate) fn parse_exposures(frames: &[PreparedFrame]) -> Result<Vec<Exposure>> {
+    if frames.is_empty() {
+        return Err(failure("every world needs its instances and its palette"));
+    }
+    frames
+        .iter()
+        .map(|frame| {
+            let world = serde_json::from_str::<World>(&frame.world).map_err(|error| failure(format!("A world the renderer can't read: {error}")))?;
+            Ok(Exposure { world, instances: frame.instances.clone(), palette: frame.palette.clone() })
+        })
+        .collect()
+}
+
+/// A per-frame texture input to a native `Stage` draw: either straight CPU RGBA or a premultiplied
+/// Metal texture already rendered on the shared queue by Skia.
+pub enum NativeTexture<'a> {
+    Cpu {
+        width: u32,
+        height: u32,
+        rgba: &'a [u8],
+        pixelated: bool,
+        color: bool,
+    },
+    #[cfg(target_os = "macos")]
+    Metal {
+        input: &'a metal::MetalInput,
+        pixelated: bool,
+        color: bool,
+    },
+}
 
 /// One exposure: the world, its instances, and the joints of its skins.
 pub(crate) struct Exposure {
@@ -78,6 +133,7 @@ const CLEARED: wgpu::LoadOp<wgpu::Color> = wgpu::LoadOp::Clear(wgpu::Color::TRAN
 
 /// Every pass, its pipelines made once a process.
 pub(crate) struct Passes {
+    pub(crate) mipmap: mipmap::Mipmap,
     shadow: shadow::Shadow,
     solid: solid::Solid,
     pick: pick::Pick,
@@ -97,6 +153,7 @@ impl Passes {
         let things = Things::new(device, layouts);
         let kit = post::Kit::new(device, layouts);
         Passes {
+            mipmap: mipmap::Mipmap::new(device),
             shadow: shadow::Shadow::new(device, layouts),
             solid: solid::Solid::new(&things),
             pick: pick::Pick::new(&kit),
@@ -214,18 +271,41 @@ fn run(scene: &Scene, view: &View, targets: &Targets, encoder: &mut wgpu::Comman
 impl Stage {
     /// Draws `exposures` averaged into straight RGBA `width` by `height` in `into`.
     pub(crate) fn render(&self, width: u32, height: u32, exposures: &[Exposure], frame_textures: &[FrameTexture], into: &mut [u8]) -> Result<()> {
-        self.render_with(width, height, exposures, frame_textures, |gpu, targets, scope| {
+        let textures: Vec<NativeTexture<'_>> = frame_textures
+            .iter()
+            .map(|texture| NativeTexture::Cpu {
+                width: texture.width,
+                height: texture.height,
+                rgba: &texture.rgba,
+                pixelated: texture.pixelated,
+                color: texture.color,
+            })
+            .collect();
+        self.render_with(width, height, exposures, &textures, |gpu, targets, scope| {
             gpu.passes.straight.run(gpu, targets, exposures, scope, into)
         })
     }
 
+    /// Draws `frames` averaged into a fresh straight-RGBA buffer, accepting GPU or CPU textures.
+    pub fn render_cpu(&self, width: u32, height: u32, frames: &[PreparedFrame], frame_textures: &[NativeTexture<'_>]) -> Result<Vec<u8>> {
+        if width == 0 || height == 0 {
+            return Err(failure("an empty picture"));
+        }
+        let exposures = parse_exposures(frames)?;
+        let mut into = vec![0u8; (width as usize) * (height as usize) * 4];
+        self.render_with(width, height, &exposures, frame_textures, |gpu, targets, scope| {
+            gpu.passes.straight.run(gpu, targets, &exposures, scope, &mut into)
+        })?;
+        Ok(into)
+    }
+
     /// Gives the output pass exclusive use of this frame's targets until it finishes consuming them.
-    fn render_with<A>(
+    pub(crate) fn render_with<A>(
         &self,
         width: u32,
         height: u32,
         exposures: &[Exposure],
-        frame_textures: &[FrameTexture],
+        frame_textures: &[NativeTexture<'_>],
         output: impl FnOnce(&Gpu, &Targets, wgpu::ErrorScopeGuard) -> Result<A>,
     ) -> Result<A> {
         let gpu = gpu()?;
@@ -253,20 +333,40 @@ impl Stage {
         gpu: &'static Gpu,
         targets: &Targets,
         exposures: &[Exposure],
-        frame_textures: &[FrameTexture],
+        frame_textures: &[NativeTexture<'_>],
         output: impl FnOnce(&Gpu, &Targets, wgpu::ErrorScopeGuard) -> Result<A>,
     ) -> Result<A> {
         let device = &gpu.device;
         let scope = device.push_error_scope(wgpu::ErrorFilter::Validation);
-        // Textures of this frame, such as screens showing scenes: uploaded for this call only.
-        let frame_materials: Vec<wgpu::BindGroup> = frame_textures
-            .iter()
-            .map(|texture| {
-                let holds = if texture.color { Holds::Color } else { Holds::Data };
-                let view = upload_texture(device, &gpu.queue, texture.width, texture.height, &texture.rgba, holds);
-                material(device, &gpu.layouts.material, &view, if texture.pixelated { &gpu.pixelated_sampler } else { &gpu.smooth_sampler })
-            })
-            .collect();
+        // Textures of this frame, such as screens showing scenes: prepared in one GPU batch.
+        let frame_materials: Vec<wgpu::BindGroup> = if frame_textures.is_empty() {
+            Vec::new()
+        } else {
+            let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor { label: Some("frame textures") });
+            let mut needs_submit = false;
+            let materials = frame_textures
+                .iter()
+                .map(|texture| match texture {
+                    NativeTexture::Cpu { width, height, rgba, pixelated, color } => {
+                        let holds = if *color { Holds::Color } else { Holds::Data };
+                        let (view, generated) = upload_texture_into(device, &gpu.queue, &gpu.passes.mipmap, &mut encoder, *width, *height, rgba, holds);
+                        needs_submit |= generated;
+                        material(device, &gpu.layouts.material, &view, if *pixelated { &gpu.pixelated_sampler } else { &gpu.smooth_sampler })
+                    }
+                    #[cfg(target_os = "macos")]
+                    NativeTexture::Metal { input, pixelated, color } => {
+                        let holds = if *color { Holds::Color } else { Holds::Data };
+                        let view = gpu.passes.mipmap.from_premul(device, &mut encoder, input.texture(), holds);
+                        needs_submit = true;
+                        material(device, &gpu.layouts.material, &view, if *pixelated { &gpu.pixelated_sampler } else { &gpu.smooth_sampler })
+                    }
+                })
+                .collect();
+            if needs_submit {
+                gpu.queue.submit([encoder.finish()]);
+            }
+            materials
+        };
         for (index, exposure) in exposures.iter().enumerate() {
             self.expose(gpu, targets, exposure, &frame_materials, index == 0, exposures.len() as u32)?;
         }

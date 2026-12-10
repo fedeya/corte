@@ -8,12 +8,18 @@ mod render;
 pub mod runtime_shader;
 pub mod scene;
 
+use std::any::Any;
+use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, HashSet};
 use std::mem::ManuallyDrop;
 use std::sync::{Arc, Mutex};
 
 use anyhow::{Context, Result, ensure};
 use image::{ExtendedColorType, ImageEncoder, codecs::png::PngEncoder};
+#[cfg(target_os = "macos")]
+use objc2::{rc::Retained, runtime::ProtocolObject};
+#[cfg(target_os = "macos")]
+use objc2_metal::{MTLCommandQueue, MTLTexture};
 use skia_safe::{AlphaType, ColorType, ImageInfo, Surface, surfaces};
 use usvg::{ImageHrefResolver, ImageKind, Options, Tree, fontdb};
 
@@ -107,16 +113,80 @@ impl Assets {
     }
 }
 
+#[cfg(target_os = "macos")]
+pub struct SpaceMetalInput {
+    pub texture: Retained<ProtocolObject<dyn MTLTexture>>,
+    pub queue: Retained<ProtocolObject<dyn MTLCommandQueue>>,
+    /// Opaque texture owner handed back to `SpaceBridge::render_metal`.
+    pub owner: Box<dyn Any>,
+}
+
+#[cfg(target_os = "macos")]
+pub struct SpaceMetalOutput {
+    pub texture: Retained<ProtocolObject<dyn MTLTexture>>,
+    pub queue: Retained<ProtocolObject<dyn MTLCommandQueue>>,
+    /// Opaque texture owner kept alive until after top-level `draw_surface` finishes.
+    pub owner: Box<dyn Any>,
+}
+
+/// An input texture drawn by Skia for a `Node::Space` pass.
+pub enum SpaceInputImage {
+    Cpu {
+        width: u32,
+        height: u32,
+        rgba: Vec<u8>,
+        pixelated: bool,
+        color: bool,
+    },
+    #[cfg(target_os = "macos")]
+    Metal {
+        owner: Box<dyn Any>,
+        pixelated: bool,
+        color: bool,
+    },
+}
+
+/// Native bridge from `video-skia`'s render graph into `corte-space`, avoiding CPU round trips
+/// whenever Skia and Space share a Metal command queue.
+pub trait SpaceBridge {
+    #[cfg(target_os = "macos")]
+    fn supports_metal(&self, driver_key: &str) -> bool;
+
+    #[cfg(target_os = "macos")]
+    fn create_metal_input(&self, width: u32, height: u32) -> Result<Option<SpaceMetalInput>>;
+
+    #[cfg(target_os = "macos")]
+    fn render_metal(
+        &self,
+        space: usize,
+        width: u32,
+        height: u32,
+        inputs: Vec<SpaceInputImage>,
+        driver_key: &str,
+    ) -> Result<Option<SpaceMetalOutput>>;
+
+    fn render_cpu(
+        &self,
+        space: usize,
+        width: u32,
+        height: u32,
+        inputs: Vec<SpaceInputImage>,
+    ) -> Result<Vec<u8>>;
+}
+
 pub struct Drawing<'a> {
     pub root: &'a scene::Node,
     pub assets: &'a Assets,
     pub layers: &'a HashMap<String, Picture>,
-    /// Texture-backed images bound to this drawing's GPU context and worker thread.
-    pub textures: &'a HashMap<String, skia_safe::Image>,
     /// Number of pixels in each intermediate bitmap allocated to composite a native layer.
-    pub layer_pixels: &'a std::cell::RefCell<Vec<f64>>,
-    pub sksl_gpu_layers: &'a std::cell::Cell<u32>,
-    pub sksl_gpu_sources: &'a std::cell::Cell<u32>,
+    pub layer_pixels: &'a RefCell<Vec<f64>>,
+    pub sksl_gpu_layers: &'a Cell<u32>,
+    pub sksl_gpu_sources: &'a Cell<u32>,
+    pub space: Option<&'a dyn SpaceBridge>,
+    pub space_gpu: &'a Cell<u32>,
+    pub space_cpu: &'a Cell<u32>,
+    pub space_inputs_gpu: &'a Cell<u32>,
+    pub space_inputs_cpu: &'a Cell<u32>,
 }
 
 /// An imported SVG parsed once with usvg and recorded directly into a reusable Skia picture.
@@ -401,9 +471,18 @@ impl Rasterizer {
         pixels: &mut [u8],
         background: Option<Color>,
     ) -> Result<()> {
-        let draw =
-            || Self::draw_surface(&mut self.surface, &self.rgba, drawing, pixels, background);
-        if let Some(context) = &self.gpu {
+        let gpu = self.gpu.as_ref();
+        let draw = || {
+            Self::draw_surface(
+                &mut self.surface,
+                &self.rgba,
+                drawing,
+                gpu,
+                pixels,
+                background,
+            )
+        };
+        if let Some(context) = gpu {
             let _queue = context.gpu().queue();
             gpu::pooled(draw)
         } else {
@@ -415,15 +494,19 @@ impl Rasterizer {
         surface: &mut Surface,
         rgba: &ImageInfo,
         drawing: Drawing<'_>,
+        gpu_context: Option<&GpuContext>,
         pixels: &mut [u8],
         background: Option<Color>,
     ) -> Result<()> {
+        let retained: RefCell<Vec<Box<dyn Any>>> = RefCell::new(Vec::new());
         let canvas = surface.canvas();
         canvas.restore_to_count(1);
         canvas.reset_matrix();
         canvas.clear(background.unwrap_or(Color::TRANSPARENT));
         let gpu_canvas = canvas.recording_context().map(|_| canvas);
-        drawing.root.draw(canvas, &drawing, gpu_canvas)?;
+        drawing
+            .root
+            .draw(canvas, &drawing, gpu_canvas, gpu_context, &retained)?;
         // Over an opaque background every pixel is opaque, and its straight color is its
         // premultiplied one: read as is, the bytes only change order, with nothing to divide.
         let info = match background {
@@ -434,6 +517,8 @@ impl Rasterizer {
             surface.read_pixels(&info, pixels, info.min_row_bytes(), (0, 0)),
             "failed to read pixels from the Skia surface"
         );
+        // Drop any GPU texture owners retained by Space nodes only after `read_pixels` completes.
+        drop(retained);
         Ok(())
     }
 }

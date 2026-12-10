@@ -1,9 +1,11 @@
 //! corte's laid geometry, in pixels. The worker constructs paths, applies transforms and
 //! paints the group's children in layout order directly on the frame's Skia canvas.
 
+use std::any::Any;
+use std::cell::RefCell;
 use std::collections::BTreeMap;
 
-use crate::{Drawing, Picture, runtime_shader};
+use crate::{Drawing, GpuContext, Picture, SpaceInputImage, runtime_shader};
 use anyhow::{Context, Result};
 use serde::Deserialize;
 use skia_safe::{
@@ -61,6 +63,13 @@ pub enum Node {
         rows: i32,
         shader: runtime_shader::Program,
         inputs: BTreeMap<String, ShaderInput>,
+    },
+    Space {
+        image: PlacedImage,
+        space: usize,
+        columns: i32,
+        rows: i32,
+        inputs: Vec<SpaceInput>,
     },
     Rect {
         x: f32,
@@ -666,6 +675,16 @@ pub struct ShaderInput {
     height: i32,
     root: Node,
 }
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SpaceInput {
+    width: i32,
+    height: i32,
+    pixelated: bool,
+    color: bool,
+    root: Node,
+}
 #[derive(Deserialize)]
 struct Origin {
     left: f64,
@@ -852,6 +871,7 @@ fn average_pictures(
     Ok((surface, info, bytes))
 }
 
+#[allow(clippy::too_many_arguments)]
 fn draw_layer(
     canvas: &Canvas,
     image: &PlacedImage,
@@ -863,6 +883,8 @@ fn draw_layer(
     grid: &LayerGrid,
     frame: &Drawing,
     gpu_canvas: Option<&Canvas>,
+    gpu_context: Option<&GpuContext>,
+    retained: &RefCell<Vec<Box<dyn Any>>>,
 ) -> Result<()> {
     let full = Rect::from_wh(columns as f32, rows as f32);
     let filters = match filters {
@@ -875,7 +897,7 @@ fn draw_layer(
                 Some(exposures) if exposures.len() > 1 => {
                     let pictures = exposures
                         .iter()
-                        .map(|sample| sample.record_layer(full, frame, None))
+                        .map(|sample| sample.record_layer(full, frame, None, None, retained))
                         .collect::<Result<Vec<_>>>()?;
                     let rect = sk::IRect::from_wh(columns, rows);
                     let (mut avg_surface, info, bytes) = average_pictures(&pictures, rect)?;
@@ -894,7 +916,7 @@ fn draw_layer(
                     target.draw_image(bitmap, (0, 0), None);
                     Ok(())
                 } else {
-                    root.draw(target, frame, gpu_canvas)
+                    root.draw(target, frame, gpu_canvas, gpu_context, retained)
                 }
             })?;
             let bitmap = surface.image_snapshot();
@@ -923,7 +945,7 @@ fn draw_layer(
         canvas.translate((image.x, image.y));
         canvas.clip_rect(full, ClipOp::Intersect, false);
         canvas.save_layer(&SaveLayerRec::default().bounds(&full));
-        root.draw(canvas, frame, gpu_canvas)?;
+        root.draw(canvas, frame, gpu_canvas, gpu_context, retained)?;
         canvas.restore_to_count(saved);
         return Ok(());
     }
@@ -945,7 +967,7 @@ fn draw_layer(
     if let Some(exposures) = exposures {
         let pictures = exposures
             .iter()
-            .map(|sample| sample.record_layer(full, frame, None))
+            .map(|sample| sample.record_layer(full, frame, None, None, retained))
             .collect::<Result<Vec<_>>>()?;
         let mut bounds = Rect::new_empty();
         for picture in &pictures {
@@ -991,7 +1013,7 @@ fn draw_layer(
         return Ok(());
     }
     // This picture plays back on a raster surface for the built-in filters.
-    let picture = root.record_layer(full, frame, None)?;
+    let picture = root.record_layer(full, frame, None, None, retained)?;
     let mut bounds = picture.cull_rect().with_outset((pad, pad));
     if !bounds.intersect(full) {
         return Ok(());
@@ -1070,6 +1092,122 @@ fn place_layer(
     canvas.restore_to_count(saved);
 }
 
+fn render_cpu_space_input(
+    input: &SpaceInput,
+    frame: &Drawing,
+    retained: &RefCell<Vec<Box<dyn Any>>>,
+) -> Result<SpaceInputImage> {
+    let mut surface = sk::surfaces::raster_n32_premul((input.width, input.height))
+        .context("could not allocate Space input surface")?;
+    let target = surface.canvas();
+    target.clear(Color::TRANSPARENT);
+    input.root.draw(target, frame, None, None, retained)?;
+    let info = sk::ImageInfo::new(
+        (input.width, input.height),
+        sk::ColorType::RGBA8888,
+        sk::AlphaType::Unpremul,
+        None,
+    );
+    let mut rgba = vec![0; info.compute_min_byte_size()];
+    anyhow::ensure!(
+        surface.read_pixels(&info, &mut rgba, info.min_row_bytes(), (0, 0)),
+        "could not read Space input pixels"
+    );
+    Ok(SpaceInputImage::Cpu {
+        width: input.width as u32,
+        height: input.height as u32,
+        rgba,
+        pixelated: input.pixelated,
+        color: input.color,
+    })
+}
+
+#[allow(clippy::too_many_arguments)]
+fn draw_space(
+    canvas: &Canvas,
+    image: &PlacedImage,
+    space: usize,
+    columns: i32,
+    rows: i32,
+    inputs: &[SpaceInput],
+    frame: &Drawing,
+    gpu_canvas: Option<&Canvas>,
+    gpu_context: Option<&GpuContext>,
+    retained: &RefCell<Vec<Box<dyn Any>>>,
+) -> Result<()> {
+    let bridge = frame
+        .space
+        .context("missing Space renderer for native Space node")?;
+    let bounds = Rect::from_wh(columns as f32, rows as f32);
+    #[cfg(target_os = "macos")]
+    if let (Some(_), Some(ctx)) = (gpu_canvas, gpu_context) {
+        let driver_key = ctx.gpu().driver_key();
+        if bridge.supports_metal(&driver_key) {
+            let mut drawn_inputs = Vec::with_capacity(inputs.len());
+            let mut inputs_gpu = 0u32;
+            let mut inputs_cpu = 0u32;
+            for input in inputs {
+                if let Some(metal_in) =
+                    bridge.create_metal_input(input.width as u32, input.height as u32)?
+                {
+                    let mut surface = ctx.wrap_metal_surface(&metal_in.texture, &metal_in.queue)?;
+                    {
+                        let target = surface.canvas();
+                        target.clear(Color::TRANSPARENT);
+                        input
+                            .root
+                            .draw(target, frame, Some(target), Some(ctx), retained)?;
+                    }
+                    ctx.flush_and_submit_surface(&mut surface);
+                    drop(surface);
+                    drawn_inputs.push(SpaceInputImage::Metal {
+                        owner: metal_in.owner,
+                        pixelated: input.pixelated,
+                        color: input.color,
+                    });
+                    inputs_gpu += 1;
+                } else {
+                    drawn_inputs.push(render_cpu_space_input(input, frame, retained)?);
+                    inputs_cpu += 1;
+                }
+            }
+            if let Some(metal_out) = bridge.render_metal(
+                space,
+                columns as u32,
+                rows as u32,
+                drawn_inputs,
+                &driver_key,
+            )? {
+                let bitmap = ctx.borrow_metal_image(&metal_out.texture, &metal_out.queue)?;
+                retained.borrow_mut().push(metal_out.owner);
+                frame.space_gpu.set(frame.space_gpu.get() + 1);
+                frame
+                    .space_inputs_gpu
+                    .set(frame.space_inputs_gpu.get() + inputs_gpu);
+                frame
+                    .space_inputs_cpu
+                    .set(frame.space_inputs_cpu.get() + inputs_cpu);
+                place_layer(canvas, image, (columns, rows), &bitmap, bounds);
+                return Ok(());
+            }
+        }
+    }
+    #[cfg(not(target_os = "macos"))]
+    let _ = (gpu_canvas, gpu_context);
+    let mut drawn_inputs = Vec::with_capacity(inputs.len());
+    for input in inputs {
+        drawn_inputs.push(render_cpu_space_input(input, frame, retained)?);
+    }
+    let rgba = bridge.render_cpu(space, columns as u32, rows as u32, drawn_inputs)?;
+    let bitmap = crate::raster(columns as u32, rows as u32, &rgba)?.0;
+    frame.space_cpu.set(frame.space_cpu.get() + 1);
+    frame
+        .space_inputs_cpu
+        .set(frame.space_inputs_cpu.get() + inputs.len() as u32);
+    place_layer(canvas, image, (columns, rows), &bitmap, bounds);
+    Ok(())
+}
+
 impl Node {
     // Record both native and JS-bound layer inputs the same way. Skia can fold opacity into a
     // recorded shape; even one rounding difference can flip a pixel across a dither threshold.
@@ -1078,9 +1216,17 @@ impl Node {
         bounds: Rect,
         frame: &Drawing,
         gpu_canvas: Option<&Canvas>,
+        gpu_context: Option<&GpuContext>,
+        retained: &RefCell<Vec<Box<dyn Any>>>,
     ) -> Result<sk::Picture> {
         let mut recorder = PictureRecorder::new();
-        self.draw(recorder.begin_recording(bounds, true), frame, gpu_canvas)?;
+        self.draw(
+            recorder.begin_recording(bounds, true),
+            frame,
+            gpu_canvas,
+            gpu_context,
+            retained,
+        )?;
         recorder
             .finish_recording_as_picture(None)
             .context("could not record layer")
@@ -1092,6 +1238,8 @@ impl Node {
         canvas: &Canvas,
         frame: &Drawing,
         gpu_canvas: Option<&Canvas>,
+        gpu_context: Option<&GpuContext>,
+        retained: &RefCell<Vec<Box<dyn Any>>>,
     ) -> Result<()> {
         match self {
             Self::Shader {
@@ -1106,7 +1254,9 @@ impl Node {
                     let mut surface =
                         runtime_shader::surface(gpu_canvas, (input.width, input.height))?;
                     surface.canvas().clear(Color::TRANSPARENT);
-                    input.root.draw(surface.canvas(), frame, gpu_canvas)?;
+                    input
+                        .root
+                        .draw(surface.canvas(), frame, gpu_canvas, gpu_context, retained)?;
                     drawn.insert(name.clone(), surface.image_snapshot());
                 }
                 let size = (*columns, *rows);
@@ -1124,13 +1274,37 @@ impl Node {
                     Rect::from_wh(*columns as f32, *rows as f32),
                 );
             }
+            Self::Space {
+                image,
+                space,
+                columns,
+                rows,
+                inputs,
+            } => {
+                draw_space(
+                    canvas,
+                    image,
+                    *space,
+                    *columns,
+                    *rows,
+                    inputs,
+                    frame,
+                    gpu_canvas,
+                    gpu_context,
+                    retained,
+                )?;
+            }
             Self::LayerInput {
                 width,
                 height,
                 root,
             } => {
                 let bounds = Rect::from_wh(*width as f32, *height as f32);
-                canvas.draw_picture(root.record_layer(bounds, frame, gpu_canvas)?, None, None);
+                canvas.draw_picture(
+                    root.record_layer(bounds, frame, gpu_canvas, gpu_context, retained)?,
+                    None,
+                    None,
+                );
             }
             Self::Group {
                 translate,
@@ -1160,18 +1334,18 @@ impl Node {
                 // hierarchy. Use it to isolate only the pixels the translucent group can touch.
                 let draw_children = |target: &Canvas| -> Result<()> {
                     if let Some(box_) = backdrop {
-                        box_.draw(target, frame, gpu_canvas)?;
+                        box_.draw(target, frame, gpu_canvas, gpu_context, retained)?;
                     }
                     if let Some(order) = order {
                         for &index in order {
                             children
                                 .get(index)
                                 .context("invalid child paint order")?
-                                .draw(target, frame, gpu_canvas)?;
+                                .draw(target, frame, gpu_canvas, gpu_context, retained)?;
                         }
                     } else {
                         for child in children {
-                            child.draw(target, frame, gpu_canvas)?;
+                            child.draw(target, frame, gpu_canvas, gpu_context, retained)?;
                         }
                     }
                     Ok(())
@@ -1224,7 +1398,7 @@ impl Node {
                         if let Some(nodes) = mask {
                             target.save_layer(&SaveLayerRec::default().paint(&keep));
                             for node in nodes {
-                                node.draw(target, frame, gpu_canvas)?;
+                                node.draw(target, frame, gpu_canvas, gpu_context, retained)?;
                             }
                             target.restore();
                         }
@@ -1276,10 +1450,6 @@ impl Node {
             }
             Self::Image(image) => {
                 let href = &image.href;
-                if let Some(texture) = frame.textures.get(href) {
-                    image.draw_image(canvas, texture);
-                    return Ok(());
-                }
                 let picture = frame
                     .layers
                     .get(href)
@@ -1307,6 +1477,8 @@ impl Node {
                     placement,
                     frame,
                     gpu_canvas,
+                    gpu_context,
+                    retained,
                 )?;
             }
             Self::Line {

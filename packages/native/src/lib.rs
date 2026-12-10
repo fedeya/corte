@@ -9,13 +9,17 @@ use std::sync::{Arc, Condvar, Mutex, OnceLock, PoisonError};
 use corte_space as _;
 
 use napi::bindgen_prelude::{
-    AsyncTask, Buffer, BufferSlice, Error, Result, ToNapiValue, TypeName, Uint8Array, Unknown,
+    AsyncTask, Buffer, BufferSlice, Error, Float32Array, Result, ToNapiValue, TypeName, Uint8Array,
+    Unknown,
 };
 use napi::{Env, JsValue, Task, ValueType, sys};
 use napi_derive::napi;
 use video_skia::layer_filters::{LayerFilter, Placement};
 use video_skia::runtime_shader;
-use video_skia::{Assets, Color, Drawing, Gpu, GpuContext, Picture, Rasterizer, scene};
+use video_skia::{
+    Assets, Color, Drawing, Gpu, GpuContext, Picture, Rasterizer, SpaceBridge, SpaceInputImage,
+    scene,
+};
 
 fn failure(error: anyhow::Error) -> Error {
     Error::from_reason(format!("{error:#}"))
@@ -142,16 +146,26 @@ fn lend(gpu: &Arc<Gpu>) -> Result<Lent> {
 }
 
 #[cfg(target_os = "macos")]
-fn shared_gpu(image: &corte_space::MetalImage) -> Result<&'static Arc<Gpu>> {
+fn shared_gpu(space_driver_key: &str) -> Result<Option<&'static Arc<Gpu>>> {
+    let (default_gpu, _) = gpu()?;
+    if default_gpu.driver_key() != space_driver_key {
+        return Ok(None);
+    }
+    let Some((queue, driver_key)) = corte_space::metal_queue()? else {
+        return Ok(None);
+    };
+    if driver_key != space_driver_key {
+        return Ok(None);
+    }
     static SHARED: OnceLock<std::result::Result<Arc<Gpu>, String>> = OnceLock::new();
     let gpu = SHARED
-        .get_or_init(|| Gpu::from_metal_queue(&image.queue).map_err(|error| format!("{error:#}")))
+        .get_or_init(|| Gpu::from_metal_queue(&queue).map_err(|error| format!("{error:#}")))
         .as_ref()
         .map_err(|error| Error::from_reason(error.as_str()))?;
-    if !gpu.shares_metal_queue(&image.queue) {
+    if !gpu.shares_metal_queue(&queue) {
         return Err(Error::from_reason("the Space and Skia Metal queues differ"));
     }
-    Ok(gpu)
+    Ok(Some(gpu))
 }
 
 #[napi(object)]
@@ -215,9 +229,187 @@ pub struct Pixels {
 }
 
 #[napi(object)]
-pub struct SharedImage<'env> {
-    pub href: String,
-    pub image: Unknown<'env>,
+pub struct SpaceWorldFrame {
+    pub json: String,
+    pub rows: Float32Array,
+    pub palette: Float32Array,
+}
+
+#[napi(object)]
+pub struct SpaceDraw {
+    pub stage: u32,
+    pub frames: Vec<SpaceWorldFrame>,
+}
+
+struct PreparedSpace {
+    stage: Arc<corte_space::Stage>,
+    frames: Vec<corte_space::PreparedFrame>,
+}
+
+struct NativeSpaceBridge<'a> {
+    spaces: &'a [PreparedSpace],
+    #[cfg(target_os = "macos")]
+    metal_driver_key: Option<String>,
+}
+
+enum ResolvedInput {
+    Cpu {
+        width: u32,
+        height: u32,
+        rgba: Vec<u8>,
+        pixelated: bool,
+        color: bool,
+    },
+    #[cfg(target_os = "macos")]
+    Metal {
+        input: Box<corte_space::MetalInput>,
+        pixelated: bool,
+        color: bool,
+    },
+}
+
+fn resolve_space_inputs(inputs: Vec<SpaceInputImage>) -> anyhow::Result<Vec<ResolvedInput>> {
+    inputs
+        .into_iter()
+        .map(|input| match input {
+            SpaceInputImage::Cpu {
+                width,
+                height,
+                rgba,
+                pixelated,
+                color,
+            } => Ok(ResolvedInput::Cpu {
+                width,
+                height,
+                rgba,
+                pixelated,
+                color,
+            }),
+            #[cfg(target_os = "macos")]
+            SpaceInputImage::Metal {
+                owner,
+                pixelated,
+                color,
+            } => {
+                let input = owner
+                    .downcast::<corte_space::MetalInput>()
+                    .map_err(|_| anyhow::anyhow!("invalid Metal input texture handle"))?;
+                Ok(ResolvedInput::Metal {
+                    input,
+                    pixelated,
+                    color,
+                })
+            }
+        })
+        .collect()
+}
+
+fn native_textures(inputs: &[ResolvedInput]) -> Vec<corte_space::NativeTexture<'_>> {
+    inputs
+        .iter()
+        .map(|input| match input {
+            ResolvedInput::Cpu {
+                width,
+                height,
+                rgba,
+                pixelated,
+                color,
+            } => corte_space::NativeTexture::Cpu {
+                width: *width,
+                height: *height,
+                rgba,
+                pixelated: *pixelated,
+                color: *color,
+            },
+            #[cfg(target_os = "macos")]
+            ResolvedInput::Metal {
+                input,
+                pixelated,
+                color,
+            } => corte_space::NativeTexture::Metal {
+                input,
+                pixelated: *pixelated,
+                color: *color,
+            },
+        })
+        .collect()
+}
+
+impl SpaceBridge for NativeSpaceBridge<'_> {
+    #[cfg(target_os = "macos")]
+    fn supports_metal(&self, driver_key: &str) -> bool {
+        self.metal_driver_key.as_deref() == Some(driver_key)
+    }
+
+    #[cfg(target_os = "macos")]
+    fn create_metal_input(
+        &self,
+        width: u32,
+        height: u32,
+    ) -> anyhow::Result<Option<video_skia::SpaceMetalInput>> {
+        let Some(input) = corte_space::create_metal_input(width, height)
+            .map_err(|error| anyhow::anyhow!("{error}"))?
+        else {
+            return Ok(None);
+        };
+        let texture = input.raw.clone();
+        let queue = input.queue.clone();
+        Ok(Some(video_skia::SpaceMetalInput {
+            texture,
+            queue,
+            owner: Box::new(input),
+        }))
+    }
+
+    #[cfg(target_os = "macos")]
+    fn render_metal(
+        &self,
+        space: usize,
+        width: u32,
+        height: u32,
+        inputs: Vec<SpaceInputImage>,
+        driver_key: &str,
+    ) -> anyhow::Result<Option<video_skia::SpaceMetalOutput>> {
+        let prepared = self
+            .spaces
+            .get(space)
+            .ok_or_else(|| anyhow::anyhow!("missing Space draw {space}"))?;
+        let resolved = resolve_space_inputs(inputs)?;
+        let textures = native_textures(&resolved);
+        let Some(image) = prepared
+            .stage
+            .render_metal(width, height, &prepared.frames, &textures, driver_key)
+            .map_err(|error| anyhow::anyhow!("{error}"))?
+        else {
+            return Ok(None);
+        };
+        let texture = image.texture.clone();
+        let queue = image.queue.clone();
+        Ok(Some(video_skia::SpaceMetalOutput {
+            texture,
+            queue,
+            owner: Box::new(image),
+        }))
+    }
+
+    fn render_cpu(
+        &self,
+        space: usize,
+        width: u32,
+        height: u32,
+        inputs: Vec<SpaceInputImage>,
+    ) -> anyhow::Result<Vec<u8>> {
+        let prepared = self
+            .spaces
+            .get(space)
+            .ok_or_else(|| anyhow::anyhow!("missing Space draw {space}"))?;
+        let resolved = resolve_space_inputs(inputs)?;
+        let textures = native_textures(&resolved);
+        prepared
+            .stage
+            .render_cpu(width, height, &prepared.frames, &textures)
+            .map_err(|error| anyhow::anyhow!("{error}"))
+    }
 }
 
 pub struct Render {
@@ -226,9 +418,8 @@ pub struct Render {
     size: Size,
     on_gpu: bool,
     pixels: Vec<Pixels>,
+    spaces: Vec<PreparedSpace>,
     output: Output,
-    #[cfg(target_os = "macos")]
-    shared: Vec<(String, corte_space::MetalImage)>,
 }
 
 /// A `Vec<u8>` handed to JS as an external `Buffer` whose bytes are reported via
@@ -295,10 +486,25 @@ pub struct Rendered {
     pub layer_pixels: Vec<f64>,
     pub sksl_gpu_layers: u32,
     pub sksl_gpu_sources: u32,
+    pub space_gpu: u32,
+    pub space_cpu: u32,
+    pub space_inputs_gpu: u32,
+    pub space_inputs_cpu: u32,
+}
+
+pub struct RenderOutput {
+    bytes: Vec<u8>,
+    layer_pixels: Vec<f64>,
+    sksl_gpu_layers: u32,
+    sksl_gpu_sources: u32,
+    space_gpu: u32,
+    space_cpu: u32,
+    space_inputs_gpu: u32,
+    space_inputs_cpu: u32,
 }
 
 impl Task for Render {
-    type Output = (Vec<u8>, Vec<f64>, u32, u32);
+    type Output = RenderOutput;
     type JsValue = Rendered;
 
     fn compute(&mut self) -> Result<Self::Output> {
@@ -312,11 +518,22 @@ impl Task for Render {
                 ))
             })
             .collect::<Result<HashMap<_, _>>>()?;
+        #[cfg(target_os = "macos")]
+        let mut metal_driver_key: Option<String> = None;
         let mut lent = if self.on_gpu {
             let (device, _) = gpu()?;
             #[cfg(target_os = "macos")]
-            let device = if let Some((_, image)) = self.shared.first() {
-                shared_gpu(image)?
+            let device = if !self.spaces.is_empty() {
+                if let Some((_, space_key)) = corte_space::metal_queue()? {
+                    if let Some(shared) = shared_gpu(&space_key)? {
+                        metal_driver_key = Some(space_key);
+                        shared
+                    } else {
+                        device
+                    }
+                } else {
+                    device
+                }
             } else {
                 device
             };
@@ -325,36 +542,30 @@ impl Task for Render {
             None
         };
         let worker = lent.as_mut().and_then(|lent| lent.0.as_mut());
-        #[cfg(target_os = "macos")]
-        let textures = if let Some(worker) = &worker {
-            self.shared
-                .drain(..)
-                .map(|(href, image)| {
-                    Ok((
-                        href,
-                        worker
-                            .context
-                            .borrow_metal_image(&image.texture, &image.queue)
-                            .map_err(failure)?,
-                    ))
-                })
-                .collect::<Result<HashMap<_, _>>>()?
-        } else {
-            HashMap::new()
-        };
-        #[cfg(not(target_os = "macos"))]
-        let textures = HashMap::new();
         let layer_pixels = RefCell::new(Vec::new());
         let sksl_gpu_layers = Cell::new(0);
         let sksl_gpu_sources = Cell::new(0);
+        let space_gpu = Cell::new(0);
+        let space_cpu = Cell::new(0);
+        let space_inputs_gpu = Cell::new(0);
+        let space_inputs_cpu = Cell::new(0);
+        let bridge = NativeSpaceBridge {
+            spaces: &self.spaces,
+            #[cfg(target_os = "macos")]
+            metal_driver_key,
+        };
         let drawing = Drawing {
             root: &self.root,
             assets: &self.assets,
             layers: &layers,
-            textures: &textures,
             layer_pixels: &layer_pixels,
             sksl_gpu_layers: &sksl_gpu_layers,
             sksl_gpu_sources: &sksl_gpu_sources,
+            space: (!self.spaces.is_empty()).then_some(&bridge as &dyn SpaceBridge),
+            space_gpu: &space_gpu,
+            space_cpu: &space_cpu,
+            space_inputs_gpu: &space_inputs_gpu,
+            space_inputs_cpu: &space_inputs_cpu,
         };
         let (width, height) = self.size;
         let background = match self.output {
@@ -378,9 +589,7 @@ impl Task for Render {
                 )
             })
         }?;
-        // A texture-backed image belongs to its Ganesh context. Drop these before returning the
-        // worker to the pool and leave the CPU-only encoding to run without the GPU slot.
-        drop(textures);
+        // Return the worker before CPU-only PNG encoding runs.
         drop(lent);
         let bytes = match self.output {
             Output::Rgba { .. } => pixels,
@@ -388,24 +597,28 @@ impl Task for Render {
                 video_skia::encode_png(&pixels, width as u32, height as u32).map_err(failure)?
             }
         };
-        Ok((
+        Ok(RenderOutput {
             bytes,
-            layer_pixels.into_inner(),
-            sksl_gpu_layers.get(),
-            sksl_gpu_sources.get(),
-        ))
+            layer_pixels: layer_pixels.into_inner(),
+            sksl_gpu_layers: sksl_gpu_layers.get(),
+            sksl_gpu_sources: sksl_gpu_sources.get(),
+            space_gpu: space_gpu.get(),
+            space_cpu: space_cpu.get(),
+            space_inputs_gpu: space_inputs_gpu.get(),
+            space_inputs_cpu: space_inputs_cpu.get(),
+        })
     }
 
-    fn resolve(
-        &mut self,
-        _env: Env,
-        (bytes, layer_pixels, sksl_gpu_layers, sksl_gpu_sources): Self::Output,
-    ) -> Result<Rendered> {
+    fn resolve(&mut self, _env: Env, output: Self::Output) -> Result<Rendered> {
         Ok(Rendered {
-            bytes: TrackedBuffer(bytes),
-            layer_pixels,
-            sksl_gpu_layers,
-            sksl_gpu_sources,
+            bytes: TrackedBuffer(output.bytes),
+            layer_pixels: output.layer_pixels,
+            sksl_gpu_layers: output.sksl_gpu_layers,
+            sksl_gpu_sources: output.sksl_gpu_sources,
+            space_gpu: output.space_gpu,
+            space_cpu: output.space_cpu,
+            space_inputs_gpu: output.space_inputs_gpu,
+            space_inputs_cpu: output.space_inputs_cpu,
         })
     }
 }
@@ -518,6 +731,7 @@ impl SkiaRasterizer {
     }
 
     #[napi]
+    #[allow(clippy::too_many_arguments)]
     pub fn draw_scene(
         &self,
         env: Env,
@@ -527,31 +741,28 @@ impl SkiaRasterizer {
         pixels: Vec<Pixels>,
         png: bool,
         background: Option<u32>,
-        shared: Option<Vec<SharedImage>>,
+        stages: Option<Vec<&corte_space::Renderer>>,
+        spaces: Option<Vec<SpaceDraw>>,
     ) -> Result<AsyncTask<Render>> {
         let root = env.from_js_value(root)?;
-        let shared = shared.unwrap_or_default();
-        if !shared.is_empty() && (!self.on_gpu || !cfg!(target_os = "macos")) {
-            return Err(Error::from_reason(
-                "shared Space images require GPU Skia on Metal",
-            ));
-        }
-        #[cfg(target_os = "macos")]
-        let shared = shared
+        let stages = stages.unwrap_or_default();
+        let spaces = spaces
+            .unwrap_or_default()
             .into_iter()
-            .map(|SharedImage { href, image }| {
-                if image.get_type()? != ValueType::External {
-                    return Err(Error::from_reason("expected a Space Metal image"));
-                }
-                // SAFETY: the handle lives in this call's Node-API scope. ExternalRef checks the
-                // payload's type and acquires an exclusive borrow before we take the image.
-                let mut handle = unsafe {
-                    image.cast::<napi::bindgen_prelude::ExternalRef<Option<corte_space::MetalImage>>>()
-                }?;
-                let texture = handle.take().ok_or_else(|| Error::from_reason("the Metal image was already passed to Skia"))?;
-                Ok((href, texture))
+            .map(|draw| {
+                let stage = stages
+                    .get(draw.stage as usize)
+                    .ok_or_else(|| Error::from_reason(format!("missing Space stage {}", draw.stage)))?
+                    .stage();
+                let frames = corte_space::prepare_frames(
+                    draw.frames
+                        .iter()
+                        .map(|frame| (frame.json.clone(), frame.rows.as_ref(), frame.palette.as_ref()))
+                        .collect(),
+                )?;
+                Ok(PreparedSpace { stage, frames })
             })
-            .collect::<Result<_>>()?;
+            .collect::<Result<Vec<_>>>()?;
         Ok(AsyncTask::new(Render {
             assets: self
                 .assets
@@ -561,8 +772,7 @@ impl SkiaRasterizer {
             size: (width, height),
             on_gpu: self.on_gpu,
             pixels,
-            #[cfg(target_os = "macos")]
-            shared,
+            spaces,
             output: if png {
                 Output::Png
             } else {
@@ -574,17 +784,6 @@ impl SkiaRasterizer {
     #[napi]
     pub fn close(&mut self) {
         self.assets.take();
-    }
-}
-
-#[cfg(target_os = "macos")]
-#[napi]
-impl SkiaRasterizer {
-    #[napi]
-    pub fn metal_device(&self) -> Result<Option<String>> {
-        self.on_gpu
-            .then(|| gpu().map(|(gpu, _)| gpu.driver_key()))
-            .transpose()
     }
 }
 

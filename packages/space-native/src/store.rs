@@ -6,6 +6,7 @@ use std::sync::RwLock;
 use napi::bindgen_prelude::Result;
 use wgpu::util::DeviceExt;
 
+use crate::frame::mipmap::Mipmap;
 use crate::layout::VERTEX_FLOATS;
 use crate::{failure, gpu, sky, tangents};
 
@@ -17,22 +18,19 @@ pub(crate) enum Holds {
     Data,
 }
 
-/// An sRGB-encoded byte as linear light.
-fn decode_srgb(byte: u8) -> f32 {
-    let c = f32::from(byte) / 255.0;
-    if c <= 0.04045 { c / 12.92 } else { ((c + 0.055) / 1.055).powf(2.4) }
-}
-
-/// Linear light as an sRGB-encoded byte.
-fn encode_srgb(linear: f32) -> u8 {
-    let c = linear.clamp(0.0, 1.0);
-    let encoded = if c <= 0.003_130_8 { c * 12.92 } else { 1.055 * c.powf(1.0 / 2.4) - 0.055 };
-    (encoded * 255.0).round() as u8
-}
-
-/// A texture with its mipmaps, each level the box-filtered half of the one before: colors averaged
-/// as light, in linear, and their alpha and numbers as they are.
-pub(crate) fn upload_texture(device: &wgpu::Device, queue: &wgpu::Queue, width: u32, height: u32, rgba: &[u8], holds: Holds) -> wgpu::TextureView {
+/// Uploads mip 0 of a straight RGBA texture and encodes GPU mipmap generation (`1..levels`) into
+/// `encoder` when the texture has more than one level. Returns the view and whether `encoder`
+/// recorded work that must be submitted.
+pub(crate) fn upload_texture_into(
+    device: &wgpu::Device,
+    queue: &wgpu::Queue,
+    mipmap: &Mipmap,
+    encoder: &mut wgpu::CommandEncoder,
+    width: u32,
+    height: u32,
+    rgba: &[u8],
+    holds: Holds,
+) -> (wgpu::TextureView, bool) {
     let levels = 32 - width.max(height).leading_zeros();
     let texture = device.create_texture(&wgpu::TextureDescriptor {
         label: Some("texture"),
@@ -41,43 +39,41 @@ pub(crate) fn upload_texture(device: &wgpu::Device, queue: &wgpu::Queue, width: 
         sample_count: 1,
         dimension: wgpu::TextureDimension::D2,
         format: if holds == Holds::Color { wgpu::TextureFormat::Rgba8UnormSrgb } else { wgpu::TextureFormat::Rgba8Unorm },
-        usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+        usage: wgpu::TextureUsages::TEXTURE_BINDING
+            | wgpu::TextureUsages::COPY_DST
+            | if levels > 1 { wgpu::TextureUsages::RENDER_ATTACHMENT } else { wgpu::TextureUsages::empty() },
         view_formats: &[],
     });
-    let decoded: [f32; 256] = std::array::from_fn(|byte| decode_srgb(byte as u8));
-    let (mut w, mut h) = (width, height);
-    let mut level = rgba.to_vec();
-    for mip in 0..levels {
-        queue.write_texture(
-            wgpu::TexelCopyTextureInfo { texture: &texture, mip_level: mip, origin: wgpu::Origin3d::ZERO, aspect: wgpu::TextureAspect::All },
-            &level,
-            wgpu::TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(4 * w), rows_per_image: Some(h) },
-            wgpu::Extent3d { width: w, height: h, depth_or_array_layers: 1 },
-        );
-        if mip + 1 == levels {
-            break;
-        }
-        let (nw, nh) = ((w / 2).max(1), (h / 2).max(1));
-        let mut next = vec![0u8; (nw * nh * 4) as usize];
-        for y in 0..nh {
-            for x in 0..nw {
-                for channel in 0..4 {
-                    let texels = [(0, 0), (1, 0), (0, 1), (1, 1)].map(|(dx, dy)| {
-                        let (sx, sy) = ((x * 2 + dx).min(w - 1), (y * 2 + dy).min(h - 1));
-                        level[((sy * w + sx) * 4 + channel) as usize]
-                    });
-                    next[((y * nw + x) * 4 + channel) as usize] = if holds == Holds::Color && channel < 3 {
-                        encode_srgb(texels.iter().map(|&byte| decoded[usize::from(byte)]).sum::<f32>() / 4.0)
-                    } else {
-                        (texels.iter().map(|&byte| u32::from(byte)).sum::<u32>() / 4) as u8
-                    };
-                }
-            }
-        }
-        level = next;
-        (w, h) = (nw, nh);
+    queue.write_texture(
+        wgpu::TexelCopyTextureInfo { texture: &texture, mip_level: 0, origin: wgpu::Origin3d::ZERO, aspect: wgpu::TextureAspect::All },
+        rgba,
+        wgpu::TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(4 * width), rows_per_image: Some(height) },
+        wgpu::Extent3d { width, height, depth_or_array_layers: 1 },
+    );
+    let generated = levels > 1;
+    if generated {
+        mipmap.generate(device, encoder, &texture, levels, holds);
     }
-    texture.create_view(&Default::default())
+    (texture.create_view(&Default::default()), generated)
+}
+
+/// A texture with its mipmaps, each level the GPU box-filtered half of the one before: colors
+/// averaged as light, in linear, and their alpha and numbers as they are.
+pub(crate) fn upload_texture(
+    device: &wgpu::Device,
+    queue: &wgpu::Queue,
+    mipmap: &Mipmap,
+    width: u32,
+    height: u32,
+    rgba: &[u8],
+    holds: Holds,
+) -> wgpu::TextureView {
+    let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor { label: Some("texture mipmaps") });
+    let (view, generated) = upload_texture_into(device, queue, mipmap, &mut encoder, width, height, rgba, holds);
+    if generated {
+        queue.submit([encoder.finish()]);
+    }
+    view
 }
 
 /// Half-float levels of a picture, widest first, as one texture.
@@ -167,7 +163,7 @@ pub(crate) struct Mesh {
 }
 
 /// The meshes, textures and skies one source draws with, each numbered by the order it was added in.
-pub(crate) struct Stage {
+pub struct Stage {
     pub(crate) meshes: RwLock<Vec<Mesh>>,
     pub(crate) materials: RwLock<Vec<wgpu::BindGroup>>,
     pub(crate) skies: RwLock<Vec<StagedSky>>,
@@ -224,7 +220,7 @@ impl Stage {
         if width == 0 || height == 0 || rgba.len() != (width * height * 4) as usize {
             return Err(failure(format!("a {width}×{height} texture needs {} bytes; it has {}", width * height * 4, rgba.len())));
         }
-        let view = upload_texture(&gpu.device, &gpu.queue, width, height, rgba, if color { Holds::Color } else { Holds::Data });
+        let view = upload_texture(&gpu.device, &gpu.queue, &gpu.passes.mipmap, width, height, rgba, if color { Holds::Color } else { Holds::Data });
         let sampler = if pixelated { &gpu.pixelated_sampler } else { &gpu.smooth_sampler };
         let group = material(&gpu.device, &gpu.layouts.material, &view, sampler);
         let mut materials = self.materials.write().map_err(|_| failure("the textures are unusable after a panic"))?;

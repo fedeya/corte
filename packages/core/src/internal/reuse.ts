@@ -14,9 +14,11 @@ import * as Schema from "effect/Schema"
 import * as Semaphore from "effect/Semaphore"
 import * as Digest from "effect/crypto/Digest"
 import * as Scene from "../scene.ts"
+import type * as Pixels from "../pixels.ts"
 import type { Loaded } from "../render/assets.ts"
 import { type Canvas, type DrawError, Rasterizer } from "../render/rasterizer.ts"
 import * as Cache from "./cache.ts"
+import { nativeSpaceBinders } from "./gpu.ts"
 import { defaultConcurrency } from "./movie.ts"
 import * as Native from "./native.ts"
 
@@ -623,9 +625,8 @@ export const make = Effect.fnUntraced(function* (drawnOn: string, options: Optio
   const traced = (assets: Loaded): Loaded => ({
     ...assets,
     sources: new Map(
-      Array.from(assets.sources, ([name, drawer]) => [
-        name,
-        {
+      Array.from(assets.sources, ([name, drawer]) => {
+        const wrapped: Pixels.Drawer = {
           fill: (canvas, params, inputs) =>
             Effect.gen(function* () {
               yield* drawer.fill(canvas, params, inputs)
@@ -644,8 +645,22 @@ export const make = Effect.fnUntraced(function* (drawnOn: string, options: Optio
                 digest: yield* hash(canvas.rgba),
               })
             }),
-        },
-      ]),
+        }
+        const spaceBinder = nativeSpaceBinders.get(drawer)
+        if (spaceBinder !== undefined) {
+          nativeSpaceBinders.set(wrapped, (size, params, inputNames) =>
+            Effect.gen(function* () {
+              const recording = yield* Effect.serviceOption(Recording)
+              if (Option.isSome(recording)) {
+                if (inputNames.length === 0) return undefined
+                recording.value.fromInputs = true
+              }
+              return yield* spaceBinder(size, params, inputNames)
+            }),
+          )
+        }
+        return [name, wrapped] as const
+      }),
     ),
     videos: new Map(
       Array.from(assets.videos, ([id, video]) => [
