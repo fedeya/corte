@@ -179,6 +179,18 @@ it.effect("leaves a glow or a coat out when its picture can't be laid, rather th
   }),
 )
 
+it.effect("reads a model all cut out as one that draws nothing, and one with no triangles as broken", () =>
+  Effect.gen(function* () {
+    const hidden = (document: Document) => [
+      document.createMaterial("Hidden").setAlphaMode("MASK").setAlphaCutoff(0.6).setBaseColorFactor([1, 1, 1, 0.5]),
+    ]
+    const empty = yield* model(hidden)
+    expect([empty.positions.length, empty.triangles.length, empty.surfaces]).toEqual([0, 0, undefined])
+    const none = yield* Effect.flip(model(() => []))
+    expect(none.message).toBe("The glTF has no triangles")
+  }),
+)
+
 it.effect("turns a mirrored node's triangles back, so they face as its normals do", () =>
   Effect.gen(function* () {
     const facing = (mesh: Space.Mesh) =>
@@ -369,6 +381,22 @@ it.effect.skipIf(!spaceReady)(
       expect(solid).toBe(255)
       expect(through).toBeGreaterThan(70)
       expect(through).toBeLessThan(130)
+      // Faded by a thing's opacity, each reads its alpha as it says: a cutout stays cut where it was
+      // and whole where it wasn't, an opaque one reads none, and only a blended one lets it through.
+      const faded = (mesh: string) =>
+        Effect.map(
+          draw({ mesh, color: "#FFFFFF", material: { unlit: true, opacity: 0.5 } }, dark),
+          ({ at }) => [at(33)[3] ?? 0, at(46)[3] ?? 0] as const,
+        )
+      const [fadedSolid, fadedCut] = yield* faded("cut")
+      expect(fadedSolid).toBeGreaterThan(0)
+      expect(fadedCut).toBe(0)
+      for (const whole of ["opaque", "lower"]) {
+        const [left, right] = yield* faded(whole)
+        expect(right).toBe(left)
+      }
+      const [fadedLeft, fadedThrough] = yield* faded("blended")
+      expect(fadedThrough).toBeLessThan(fadedLeft)
 
       // Its sides as its surface's material says, over its mesh, and a thing's material over both,
       // all of it or a part by name.

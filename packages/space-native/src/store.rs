@@ -171,6 +171,9 @@ pub(crate) struct Surface {
     pub(crate) glow: Option<[f32; 3]>,
     /// The alpha below which its picture cuts it out; 0 reads no alpha.
     pub(crate) cutoff: f32,
+    /// Whether its picture's alpha is how much light it lets through, which the cutoff only cuts
+    /// its shadow by.
+    pub(crate) blend: bool,
 }
 
 pub(crate) struct Mesh {
@@ -223,6 +226,7 @@ impl Stage {
         uniform.glow = surface.glow.unwrap_or([0.0; 3]);
         uniform.glows = if surface.glow.is_some() { 1.0 } else { 0.0 };
         uniform.cutoff = surface.cutoff;
+        uniform.blends = if surface.blend { 1.0 } else { 0.0 };
         let said = gpu.device.create_buffer_init(&wgpu::util::BufferInitDescriptor { label: Some("surface"), contents: bytemuck::bytes_of(&uniform), usage: wgpu::BufferUsages::UNIFORM });
         fn picture(binding: u32, view: &wgpu::TextureView) -> wgpu::BindGroupEntry<'_> {
             wgpu::BindGroupEntry { binding, resource: wgpu::BindingResource::TextureView(view) }

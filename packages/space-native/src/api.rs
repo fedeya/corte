@@ -77,8 +77,9 @@ pub struct FrameTexture {
 /// What a mesh's surface holds of its own: the textures added before it that it reads pixel by
 /// pixel, each -1 without one (its roughness in green and metalness in blue, the colors it glows
 /// in, how much clear coat it has in red, and the coat's roughness in green); the color it glows
-/// in, linear, which its glow map scales, or none to glow in its own color; and the alpha below
-/// which its picture cuts it out, 0 to read no alpha.
+/// in, linear, which its glow map scales, or none to glow in its own color; the alpha below which
+/// its picture cuts it out, 0 to read no alpha; and whether that alpha is how much light it lets
+/// through instead, which the cutoff only cuts its shadow by.
 #[napi(object)]
 pub struct MeshSurface {
     pub finish: i32,
@@ -87,6 +88,7 @@ pub struct MeshSurface {
     pub coat_roughness: i32,
     pub glow: Option<Vec<f64>>,
     pub cutoff: f64,
+    pub blend: bool,
 }
 
 /// The meshes and textures one source of 3D draws with, on the process's GPU.
@@ -132,6 +134,7 @@ impl Renderer {
             coat_roughness: surface.coat_roughness,
             glow,
             cutoff: surface.cutoff as f32,
+            blend: surface.blend,
         };
         self.stage.add_mesh(&vertices, &indices, &surface, make_tangents)
     }

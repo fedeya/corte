@@ -138,8 +138,9 @@ export interface FrameTexture {
  * What a mesh's surface holds of its own, as the renderer reads it: the textures added before it
  * that it reads pixel by pixel, each -1 without one (its roughness in green and metalness in blue,
  * the colors it glows in, how much clear coat it has in red, and the coat's roughness in green);
- * the color it glows in, linear, which its glow map scales, or none to glow in its own color; and
- * the alpha below which its picture cuts it out, 0 to read no alpha.
+ * the color it glows in, linear, which its glow map scales, or none to glow in its own color; the
+ * alpha below which its picture cuts it out, 0 to read no alpha; and whether that alpha is how much
+ * light it lets through instead, which the cutoff only cuts its shadow by.
  *
  * @category services
  */
@@ -150,6 +151,7 @@ export interface MeshSurface {
   readonly coatRoughness: number
   readonly glow?: readonly [number, number, number] | undefined
   readonly cutoff: number
+  readonly blend: boolean
 }
 
 /**

@@ -373,7 +373,7 @@ fn fs_scene_covered(in: Lit, @builtin(front_facing) front: bool) -> Samples {
 // and what it reflects whatever its opacity. Fogged as the samples behind it were.
 @fragment
 fn fs_clear(in: Lit, @builtin(front_facing) front: bool) -> @location(0) vec4<f32> {
-  let alpha = alpha_of(textureSample(albedo_map, albedo_sampler, in.uv));
+  let alpha = clear_alpha_of(textureSample(albedo_map, albedo_sampler, in.uv));
   if (alpha < 0.02) {
     discard;
   }

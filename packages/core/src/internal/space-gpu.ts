@@ -766,6 +766,7 @@ export const stage = Effect.fnUntraced(function* (
         coat,
         coatRoughness,
         cutoff: alpha === "opaque" ? 0 : alpha === "blend" ? 0.5 : alpha.cutoff,
+        blend: alpha === "blend",
         glow,
       }
       const index = yield* staging

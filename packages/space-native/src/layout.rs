@@ -296,7 +296,10 @@ laid_out! {
         /// The alpha below which its picture cuts it out; 0 reads no alpha, as if every pixel
         /// were opaque.
         cutoff: f32,
-        _cutoff: [f32; 3],
+        /// 1 when its picture's alpha is how much light it lets through, which a cutoff only cuts
+        /// its shadow by; 0 when what the cutoff keeps is whole.
+        blends: f32,
+        _blends: [f32; 2],
     }
 }
 

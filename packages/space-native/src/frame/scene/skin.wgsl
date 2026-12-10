@@ -10,6 +10,9 @@ struct Surface {
   glows: f32,
   // The alpha below which its picture cuts it out; 0 reads no alpha.
   cutoff: f32,
+  // 1 when its picture's alpha is how much light it lets through, which a cutoff only cuts its
+  // shadow by; 0 when what the cutoff keeps is whole.
+  blends: f32,
 }
 
 // What the mesh's surface says of its own.
@@ -18,6 +21,13 @@ struct Surface {
 // The alpha its picture is read with: none at all, as if opaque, where its surface reads none.
 fn alpha_of(texel: vec4<f32>) -> f32 {
   return select(texel.a, 1.0, own.cutoff <= 0.0);
+}
+
+// How much of it shows when it's drawn with what's behind it: its picture's alpha where it blends,
+// and else all of it where its alpha reaches the cutoff and none where it doesn't, as when opaque.
+fn clear_alpha_of(texel: vec4<f32>) -> f32 {
+  let alpha = alpha_of(texel);
+  return select(select(0.0, 1.0, alpha >= own.cutoff), alpha, own.blends > 0.5);
 }
 
 struct Vertex {

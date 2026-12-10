@@ -318,6 +318,9 @@ const fromDocument = (document: Document): Result.Result<Mesh, InvalidGltfError>
   const tangents: Array<number> = []
   let everyTangent = true
   const triangles: Array<number> = []
+  // Whether any primitive was left out as cut out everywhere: a file of nothing else is a model
+  // that draws nothing, not one with no triangles.
+  let cutOut = false
   // Each primitive's triangles, in order, and the material it names.
   const drawn: Array<{
     readonly triangles: number
@@ -343,7 +346,10 @@ const fromDocument = (document: Document): Result.Result<Mesh, InvalidGltfError>
         // A cutout whose base color's alpha is below its cutoff is cut out everywhere: glTF draws
         // none of it, nor its shadow.
         const made = primitive.getMaterial()
-        if (made !== null && made.getAlphaMode() === "MASK" && made.getAlpha() < made.getAlphaCutoff()) continue
+        if (made !== null && made.getAlphaMode() === "MASK" && made.getAlpha() < made.getAlphaCutoff()) {
+          cutOut = true
+          continue
+        }
         const positionAccessor = primitive.getAttribute("POSITION")
         if (positionAccessor === null) {
           return yield* Result.fail(new InvalidGltfError({ issue: "A glTF primitive has no positions" }))
@@ -481,7 +487,9 @@ const fromDocument = (document: Document): Result.Result<Mesh, InvalidGltfError>
     const scene = root.getDefaultScene() ?? root.listScenes()[0]
     if (scene !== undefined) for (const node of scene.listChildren()) yield* visit(node, identity, 0)
     else for (const mesh of root.listMeshes()) yield* place(mesh, identity, null)
-    if (triangles.length === 0) return yield* Result.fail(new InvalidGltfError({ issue: "The glTF has no triangles" }))
+    if (triangles.length === 0 && !cutOut) {
+      return yield* Result.fail(new InvalidGltfError({ issue: "The glTF has no triangles" }))
+    }
     const skin = skinned ? skinOf(document, numbered, Float32Array.from(joints), Float32Array.from(weights)) : undefined
     // A surface a primitive, as glTF draws them: each its own, and sorted by where it is when clear.
     // Surfaces that use one texture share its picture.
