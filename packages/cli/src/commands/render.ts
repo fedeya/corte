@@ -83,6 +83,11 @@ const incremental = Flag.Boolean("incremental").pipe(
   Flag.withDefault(false),
 )
 
+const videoEncoder = Flag.Literals("encoder", Movie.H264Encoder.literals).pipe(
+  Flag.withDescription("H.264 encoder for MP4 output: libx264 (default), h264_nvenc, or h264_videotoolbox"),
+  Flag.optional,
+)
+
 const seconds = (milliseconds: number) => `${(milliseconds / 1000).toFixed(3)}s`
 const rounded = (value: number, places: number) => Number(value.toFixed(places))
 
@@ -292,6 +297,7 @@ const inProcesses = Effect.fnUntraced(function* ({
   processes,
   concurrency,
   incremental,
+  videoEncoder,
   prepared,
   count,
   offset,
@@ -310,6 +316,7 @@ const inProcesses = Effect.fnUntraced(function* ({
   readonly processes: number
   readonly concurrency: number | undefined
   readonly incremental: boolean
+  readonly videoEncoder: Movie.H264Encoder | undefined
   readonly prepared: Composition.Prepared<unknown>
   readonly count: number
   readonly offset: number
@@ -394,6 +401,7 @@ const inProcesses = Effect.fnUntraced(function* ({
                 ...(scene === undefined ? [] : ["--scene", scene]),
                 ...(inputFile === undefined ? [] : ["--input", inputFile]),
                 ...(incremental ? ["--incremental"] : []),
+                ...(videoEncoder === undefined ? [] : ["--encoder", videoEncoder]),
               ],
               { stdout: "ignore", env: { [Monitor.partVariable]: "1" }, extendEnv: true },
             ),
@@ -684,7 +692,18 @@ const renderedOf = Effect.fnUntraced(function* (
 
 export const render = Command.make(
   "render",
-  { ...sourceArgs, scene: namedScene, range, output: moviePath, concurrency, silent, loudness, processes, incremental },
+  {
+    ...sourceArgs,
+    scene: namedScene,
+    range,
+    output: moviePath,
+    concurrency,
+    silent,
+    loudness,
+    processes,
+    incremental,
+    videoEncoder,
+  },
   Effect.fn("CLI.render")(
     function* ({
       composition,
@@ -698,7 +717,14 @@ export const render = Command.make(
       loudness,
       processes,
       incremental,
+      videoEncoder: requestedEncoder,
     }) {
+      const videoEncoder = Option.getOrUndefined(requestedEncoder)
+      if (videoEncoder !== undefined && MovieInternal.formatOf(output) !== "mp4") {
+        return yield* new Movie.EncoderError({
+          reason: new Movie.EncoderRequiresMp4Error({ output, encoder: videoEncoder }),
+        })
+      }
       // The CPU loading corte took, which the render's isn't.
       const cpuBefore = yield* Monitor.cpuTime
       // What preparing and each frame are made of, from the spans corte opens round them.
@@ -751,6 +777,7 @@ export const render = Command.make(
           processes,
           concurrency: Option.getOrUndefined(concurrency),
           incremental,
+          videoEncoder,
           prepared,
           count,
           offset,
@@ -803,6 +830,7 @@ export const render = Command.make(
                   output,
                   silent,
                   parallel,
+                  encoder: videoEncoder,
                   monitor,
                   measured,
                 })
@@ -836,6 +864,7 @@ export const render = Command.make(
                   output,
                   audio: !silent,
                   loudness: Option.getOrUndefined(loudness),
+                  encoder: videoEncoder,
                 }),
               ),
               // The encoder takes as many threads as frames are in flight: this process's share of the cores.
