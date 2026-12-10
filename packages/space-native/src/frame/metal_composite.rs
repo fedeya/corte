@@ -316,6 +316,7 @@ fn verify() {
                 .frame(&stage, 30, Transfer::Readback, filter)
                 .unwrap();
             let mut shared = vec![0; BYTES];
+            let mut next_delta = 0;
             let exposures = [exposure(0)];
             stage
                 .render_with(WIDTH, HEIGHT, &exposures, &[], |gpu, targets, scope| {
@@ -330,14 +331,11 @@ fn verify() {
                         max_delta(&baseline, &next) > 20,
                         "fixture must change between frames"
                     );
-                    assert!(
-                        max_delta(&next_expected, &next) <= 2,
-                        "second frame differs from readback"
-                    );
+                    next_delta = max_delta(&next_expected, &next);
                     compositor.shared(targets, filter, &mut shared)
                 })
                 .unwrap();
-            let delta = max_delta(&baseline, &shared);
+            let delta = max_delta(&baseline, &shared).max(next_delta);
             println!(
                 "maximum channel delta with grayscale={}: {delta}",
                 filter.is_some()
