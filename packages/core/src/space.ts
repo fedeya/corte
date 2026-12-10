@@ -977,7 +977,11 @@ export interface Part {
   readonly scale?: number | Vec3
   /** Its color, which its own colors are tinted by: white by default. */
   readonly color?: string
-  /** What it's made of, over what its mesh's surfaces are made of, field by field. */
+  /**
+   * What it's made of, over what its mesh's surfaces are made of, field by field. A coat's
+   * strength or roughness it says is the coat's, as a thing's is, which its surfaces' coat maps
+   * no longer scale.
+   */
   readonly material?: Material
   /**
    * The name of every surface it brings, over the names they had, as a thing's `materials` reach
@@ -1020,11 +1024,19 @@ export const combine = (parts: ReadonlyArray<Part>): Mesh => {
     broken ||= Result.isFailure(runs)
     const own = Result.isSuccess(runs) ? runs.success.map(surfaceOf) : (part.mesh.surfaces ?? [])
     const sides = part.mesh.doubleSided === true
-    for (const { material: inner, ...surface } of own) {
+    // A coat the part says is the coat, as a thing's is: not scaled by its surfaces' coat maps.
+    const coat = part.material?.coat
+    for (const { material: inner, ...whole } of own) {
+      const { coatMap, coatRoughnessMap, ...surface } = whole
+      const maps = {
+        ...(coatMap === undefined || coat?.strength !== undefined ? {} : { coatMap }),
+        ...(coatRoughnessMap === undefined || coat?.roughness !== undefined ? {} : { coatRoughnessMap }),
+      }
       const said = materialOver(part.material, inner)
       const material = said?.doubleSided !== undefined || sides === doubleSided ? said : { ...said, doubleSided: sides }
       surfaces.push({
         ...surface,
+        ...maps,
         ...(part.name === undefined ? {} : { name: part.name }),
         ...(material === undefined ? {} : { material }),
       })

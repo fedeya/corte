@@ -249,6 +249,18 @@ it("combines parts keeping each one's pictures and sides", () => {
     { triangles: 12 },
     { triangles: 2, material: { doubleSided: false } },
   ])
+  // A coat a part says is its coat, as a thing's is: its surfaces' coat maps no longer scale it.
+  const lacquered: Space.Mesh = {
+    ...card,
+    surfaces: [{ triangles: 2, coatMap: lights, coatRoughnessMap: lacquer, material: { coat: {} } }],
+  }
+  const surfaceOf = (coat: Space.Material["coat"]) =>
+    Space.combine([{ mesh: lacquered, material: { coat } }]).surfaces?.[0]
+  expect(surfaceOf({ strength: 1 })).toMatchObject({ coatRoughnessMap: lacquer })
+  expect(surfaceOf({ strength: 1 })?.coatMap).toBeUndefined()
+  expect(surfaceOf({ roughness: 0.2 })).toMatchObject({ coatMap: lights })
+  expect(surfaceOf({ roughness: 0.2 })?.coatRoughnessMap).toBeUndefined()
+  expect(surfaceOf({})).toMatchObject({ coatMap: lights, coatRoughnessMap: lacquer })
 })
 
 it.effect.skipIf(!spaceReady)(
@@ -282,6 +294,7 @@ it.effect.skipIf(!spaceReady)(
           lower: made({ image: half, alpha: { cutoff: 0.3 } }),
           full: made({ image: half, alpha: { cutoff: 1 } }),
           blended: made({ image: half, alpha: "blend" }),
+          faint: made({ image: png([255, 0, 0, 4]), alpha: "blend" }),
           oneSided: made({ name: "Leaf", material: { doubleSided: false } }),
           twoSided: made({ material: { doubleSided: true } }, { ...card, doubleSided: false }),
           shiny: made({ name: "Paint", finish: png([0, 40, 255, 255]), material: { roughness: 0.3, metalness: 1 } }),
@@ -381,6 +394,8 @@ it.effect.skipIf(!spaceReady)(
       expect(solid).toBe(255)
       expect(through).toBeGreaterThan(70)
       expect(through).toBeLessThan(130)
+      // However little of it shows, some does.
+      expect((yield* alpha("faint"))[0]).toBeGreaterThan(0)
       // Faded by a thing's opacity, each reads its alpha as it says: a cutout stays cut where it was
       // and whole where it wasn't, an opaque one reads none, and only a blended one lets it through.
       const faded = (mesh: string) =>

@@ -374,7 +374,7 @@ fn fs_scene_covered(in: Lit, @builtin(front_facing) front: bool) -> Samples {
 @fragment
 fn fs_clear(in: Lit, @builtin(front_facing) front: bool) -> @location(0) vec4<f32> {
   let alpha = clear_alpha_of(textureSample(albedo_map, albedo_sampler, in.uv));
-  if (alpha < 0.02) {
+  if (alpha <= 0.0) {
     discard;
   }
   let shaded = shade(in, front);
