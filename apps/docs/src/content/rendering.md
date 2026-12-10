@@ -118,6 +118,16 @@ Pass `--raster-device cpu` to draw on CPU or `--raster-device gpu` to require a 
 
 `corte doctor` reports the selected device and `corte render --json` records it in `drawnOn`. A GPU can change antialiasing and filter pixels slightly, so `corte snapshot` always uses the CPU. The GPU path still reads each frame back to memory for encoding. Compare total render time on your film when choosing a device.
 
+## Hardware encoding for MP4
+
+`corte render` encodes MP4 with `libx264` by default. Run `corte doctor` to see which encoders can write an MP4 on this machine. Its JSON answer lists their names in `can.mp4Encoders`. If `can.render` is true and the list has only hardware encoders, pass one of those names explicitly.
+
+```sh
+corte render Film.ts --output film.mp4 --encoder h264_nvenc
+```
+
+Use `h264_nvenc` on a machine with NVIDIA NVENC or `h264_videotoolbox` on macOS. The `--encoder` flag requires an `.mp4` output. `Movie.write`, `Movie.sink` and `Movie.render` take the same names in their `encoder` option. Drawing still uses the raster device you selected.
+
 ## From your own program
 
 `Composition.prepare` loads a film's assets and lays it out. `Movie.render` renders a prepared film, with a `Rasterizer` (`Skia.layer`) and an `Encoder` (`Movie.Encoder.layer`):
