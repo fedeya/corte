@@ -465,11 +465,28 @@ const Rocket = (h: Video.H) =>
       .style({ fill: "#2B3E55", stroke: { color: ink, width: 4 } }),
   )
 
-export const Moon: Part = (h, { frame }, ctx) => {
-  const flying = Animation.progress(frame, { from: launchAt, to: hitAt }) ** 1.25
-  const at = flight(Math.min(1, flying))
-  const ahead = flight(Math.min(1, flying + 0.01))
+const rocketAt = (frame: number) => {
+  const share = Animation.progress(frame, { from: launchAt, to: hitAt }) ** 1.25
+  const at = flight(share)
+  const ahead = flight(Math.min(1, share + 0.01))
   const heading = (Math.atan2(ahead.y - at.y, ahead.x - at.x) * 180) / Math.PI
+  return { share, at, heading }
+}
+
+const FlyingRocket = Video.view({
+  name: "FlyingRocket",
+  reads: { time: Video.Time },
+  view: (h) => {
+    const { at, heading, share } = rocketAt(h.reads.time.frame)
+    return h.group
+      .geometry({ at })
+      .style({ transform: { origin: { x: 0, y: 0 }, rotation: heading, scale: lerp(0.55, 0.85, share) } })
+      .children(Rocket(h))
+  },
+})
+
+export const Moon: Part = (h, { frame }, ctx) => {
+  const { share: flying, heading } = rocketAt(frame)
   const after = frame - hitAt
   const hit = after >= 0
   const wobble = hit ? Math.sin(after * 0.9) * Math.exp(-after / 9) : 0
@@ -592,14 +609,7 @@ export const Moon: Part = (h, { frame }, ctx) => {
                 opacity: hit ? Math.max(0, 1 - after / 20) : 0.85,
               },
             }),
-          ...(hit
-            ? []
-            : [
-                h.group
-                  .geometry({ at: at })
-                  .style({ transform: { origin: { x: 0, y: 0 }, rotation: heading, scale: lerp(0.55, 0.85, flying) } })
-                  .children(Rocket(h)),
-              ]),
+          !hit && Video.shutter(h, { open: 0.5, samples: 8 }, () => FlyingRocket(h, {})),
           ...splash,
           h.group.style({ shadow: { x: 0, y: 6, blur: 10, color: "#000000", opacity: 0.9 } }).children(
             h.label

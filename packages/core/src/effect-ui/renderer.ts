@@ -196,12 +196,15 @@ function* visible(
 const layerKeys = ["resolution", "sampling", "filters"] as const
 
 /** A layer's fields: a group's, with how its pixels are drawn apart, as its `layer`. */
-const layerFields = (fields: object) => {
+const layerFields = (fields: object, composite: unknown) => {
   const entries: ReadonlyArray<readonly [string, unknown]> = Object.entries(fields)
   const ofLayer = (key: string) => layerKeys.some((name) => name === key)
   return {
     ...Object.fromEntries(entries.filter(([key]) => !ofLayer(key))),
-    layer: Object.fromEntries(entries.filter(([key, value]) => ofLayer(key) && value !== undefined)),
+    layer: {
+      ...Object.fromEntries(entries.filter(([key, value]) => ofLayer(key) && value !== undefined)),
+      ...(composite === undefined ? {} : { composite }),
+    },
   }
 }
 
@@ -293,7 +296,7 @@ const sceneNodeOf = Effect.fnUntraced(function* (
       }
       const fields = fieldsOf(node.props["paint"])
       return {
-        ...(node.tag === "layer" ? layerFields(fields) : fields),
+        ...(node.tag === "layer" ? layerFields(fields, node.props["composite"]) : fields),
         _tag: "Group",
         children,
         ...(masks.length > 0 ? { mask: masks } : {}),

@@ -359,7 +359,7 @@ export type FilterInput = typeof Scene.Filter.Encoded | false | null | undefined
  * How a layer's pixels are drawn, as its style takes it. Its `filters` are filters or lists of
  * them, such as a `Look`, run in order: `filters: [Look.chalk(), Look.sepia()]`.
  */
-type LayerStyle = Omit<Input<typeof Scene.Layer>, "filters"> & {
+type LayerStyle = Omit<Input<typeof Scene.Layer>, "filters" | "composite"> & {
   readonly filters?: ReadonlyArray<FilterInput | ReadonlyArray<FilterInput>> | undefined
 }
 

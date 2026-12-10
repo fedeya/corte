@@ -949,6 +949,8 @@ export const Layer = Schema.Struct({
   sampling: Schema.optional(Sampling),
   /** What happens to the layer's pixels once they're drawn, in order. */
   filters: Schema.optional(Schema.Array(Filter)),
+  /** Draws each child as a separate exposure and averages their pixels in linear light before filtering. */
+  composite: Schema.optional(Schema.Literal("average")),
 })
 export type Layer = typeof Layer.Type
 

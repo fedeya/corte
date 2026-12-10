@@ -184,6 +184,15 @@ const decodeStretch = Schema.decodeUnknownSync(Stretch)
 // A moment someone built, checked where it's drawn: a frame that can't be fails, saying what's wrong.
 const decodeNow = Schema.decodeUnknownSync(Now)
 
+// `Now` describes a whole count of output frames. A window under a retimed clock can close
+// between those frames. Remember its precise end while that clock is being used for sampling.
+const exactLengths = new WeakMap<Now, number>()
+const lengthOf = (now: Now) => exactLengths.get(now) ?? now.durationInFrames
+const withLength = (now: Now, length: number) => {
+  if (length !== now.durationInFrames) exactLengths.set(now, length)
+  return now
+}
+
 // The film's frame a stretch's frame 0 is at: a whole number of frames from the film's when it keeps
 // the film's grid, slow motion included, and between two when its clock was set off the grid, as
 // `Video.makeNow` with its own `at` can be. Moments are whole flicks, so a frame a flick off the grid
@@ -201,18 +210,21 @@ const origin = (above: Now) => {
 // where its `durationInFrames` rounds it up, so a frame past it is still before that.
 const stretch = (above: Now, { from, opens, durationInFrames, to, closes, frame }: typeof Stretch.Type) => {
   const start = opens === undefined ? (from ?? 0) : MomentValue.toFrame(opens, above.fps) - origin(above)
-  const end = closes === undefined ? (to ?? above.durationInFrames) : framesBefore(closes, above.fps) - origin(above)
+  const end = closes === undefined ? (to ?? lengthOf(above)) : framesBefore(closes, above.fps) - origin(above)
   const at = frame ?? above.frame - start
   const length = durationInFrames ?? Math.max(0, end - start)
   return {
-    now: {
-      frame: at,
-      // Its frames count up from 0 by one: those before its end.
-      durationInFrames: Math.ceil(length),
-      fps: above.fps,
-      // The film's moment moves with the frame: as many frames on, or back, as it's drawn from.
-      at: MomentValue.fromFlicksUnsafe(Rate.shift(above.at.flicks, start + at - above.frame, above.fps)),
-    } satisfies Now,
+    now: withLength(
+      {
+        frame: at,
+        // Its frames count up from 0 by one: those before its end.
+        durationInFrames: Math.ceil(length),
+        fps: above.fps,
+        // The film's moment moves with the frame: as many frames on, or back, as it's drawn from.
+        at: MomentValue.fromFlicksUnsafe(Rate.shift(above.at.flicks, start + at - above.frame, above.fps)),
+      },
+      length,
+    ),
     length,
   }
 }
@@ -364,7 +376,7 @@ export function at<Msg, R = never>(
   draw: (now: Now) => Drawn<Msg, R>,
 ): View.Child<Msg, Exclude<R, Timed> | Timed> {
   if ("now" in options) {
-    const now = decodeNow(options.now)
+    const now = withLength(decodeNow(options.now), lengthOf(options.now))
     return TimeAt(h, { key: options.key ?? "at", props: { now }, view: () => countingTextures(h, () => draw(now)) })
   }
   const { frame } = options
@@ -374,6 +386,97 @@ export function at<Msg, R = never>(
     view: ({ now }) => countingTextures(h, () => draw(now)),
   })
 }
+
+const ShutterOptions = Schema.Struct({
+  open: Schema.optional(Schema.Finite.check(Schema.isBetween({ minimum: 0, maximum: 1 }))),
+  samples: Schema.optional(Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 64 }))),
+})
+const decodeShutter = Schema.decodeUnknownSync(ShutterOptions)
+
+const Shutter = component({
+  name: "Shutter",
+  props: ShutterOptions,
+  model: Schema.Null,
+  message: Schema.Never,
+  reads: { time: Time },
+}).make({
+  init: () => null,
+  update: {},
+  parts: ({ reads: { time }, props: { open = 0.5, samples = 8 } }) => ({ exposures: exposuresAt(time, open, samples) }),
+})
+
+const exposuresAt = (time: Now, open: number, samples: number): ReadonlyArray<Now> => {
+  const { frame, fps, at } = time
+  const length = lengthOf(time)
+  if (open === 0 || samples === 1 || frame < 0 || frame >= length) return [time]
+  const first = Math.max(0, frame - open / 2)
+  const last = Math.min(length, frame + open / 2)
+  return Array.from({ length: samples }, (_, index) => {
+    const sample = first + ((last - first) * (index + 0.5)) / samples
+    return withLength(
+      { ...time, frame: sample, at: MomentValue.fromFlicksUnsafe(Rate.shift(at.flicks, sample - frame, fps)) },
+      length,
+    )
+  })
+}
+
+/**
+ * Motion blur in a view. Draws `draw` at evenly spaced moments during an exposure centered on the
+ * current frame and averages their pictures in linear light, including transparency. The callback's
+ * `now` and the `Video.Time` read by its children both describe the sample. Put the animation inside
+ * `draw` so it follows that time, including any transform that should contribute to the blur.
+ *
+ * `open` is a share of a frame between 0 and 1, half by default. `samples` is an integer from 1 to 64,
+ * 8 by default. Zero exposure or one sample draws once at the current time. The window stays within
+ * the current stretch, so it doesn't take a sample from a neighboring shot at a cut. If the current
+ * time is already outside the stretch, as in a transition's preroll, it draws once at that time.
+ * The shutter uses the time of its nearest `Video.Time` owner. Each sample costs a drawing of the
+ * wrapped view. Its samples are placed in one layer. Set `geometry` to place that layer or size it
+ * for its contents, for example `{ width: "fill", height: "fill" }` to align children in the parent's
+ * box. Give sibling shutters distinct `key`s.
+ *
+ * ```ts
+ * import { Video } from "corte-video"
+ *
+ * export const Spinner = Video.view({
+ *   name: "Spinner",
+ *   view: (h) =>
+ *     Video.shutter(h, { open: 0.5, samples: 8 }, (now) =>
+ *       h.group.geometry({ at: { x: 160, y: 90 } })
+ *         .style({ transform: { origin: { x: 0, y: 0 }, rotation: now.frame * 32 } })
+ *         .children(h.rect.geometry({ width: 76, height: 9 }).style({ fill: "#FF6443" })),
+ *     ),
+ * })
+ * ```
+ *
+ * @category timing
+ */
+export const shutter = <Msg, R = never>(
+  h: H<Msg>,
+  {
+    key,
+    geometry,
+    ...options
+  }: typeof ShutterOptions.Encoded & {
+    readonly key?: string | undefined
+    readonly geometry?: Parameters<H<Msg>["layer"]["geometry"]>[0] | undefined
+  },
+  draw: (now: Now) => Drawn<Msg, R>,
+): View.Child<Msg, Exclude<R, Timed> | Timed> =>
+  Shutter(h, {
+    ...(key === undefined ? {} : { key }),
+    props: decodeShutter(options),
+    view: ({ exposures }) =>
+      h.layer
+        .prop("composite", "average")
+        .geometry(geometry ?? {})
+        .overlap({ fit: "expand" })
+        .children(
+          exposures.map((now, index) =>
+            at(h, { key: String(index), now }, (sample) => h.group.overlap({ fit: "expand" }).children(draw(sample))),
+          ),
+        ),
+  })
 
 /**
  * Draws at another size: a group `width` by `height`, which lays out what it holds in that size, as
