@@ -178,6 +178,54 @@ Use `h.path.source(svgPathData)` for a path with its own layout box. Pass the va
 
 Use `Scene.PathCommand` to create steps from data. Pass `waypoints.map(Scene.PathCommand.LineTo)` to `.append()` to continue from the current point. For a complete `Scene.PathCommands` list, begin with `Scene.PathCommand.MoveTo(start)` and pass it to `h.path.commands(...)`. `Schema.Array(Scene.PathCommand)` can decode imported fragments before you append them.
 
+## Measure and trim a path
+
+Decode `Path.Path` when preparing a shot. It reads SVG path data and requires positive finite length. Pass the resulting path directly to `h.path.source(...)`. Passing a string directly to `source` checks the SVG syntax when the view builds its scene. The `.d()` alias takes the string form.
+
+`Path.sample(path, progress)` gives the point and tangent at a fraction of the distance. To sample at a distance in the path's own units, use `distance / Path.length(path)`. `Path.trim(path, { from, to })` gives geometry for the interval. Animate only `to` to draw a line, or move both ends to send a highlight along it.
+
+```ts
+import { Option, Schema } from "effect"
+import { Path, Video } from "corte-video"
+
+const route = Schema.decodeSync(Path.Path)("M 20 150 C 90 0 210 0 280 150")
+
+const DrawRoute = (h: Video.H, progress: number) => {
+  const visible = Path.trim(route, { from: 0, to: progress })
+  const { position } = Path.sample(route, progress)
+  return h.group.geometry({ width: 300, height: 180 }).children(
+    Option.isSome(visible) && h.path.source(visible.value)
+      .geometry({ at: { x: 0, y: 0 }, anchor: "start", width: 300, height: 180 })
+      .style({ stroke: { color: "#FF9F1C", width: 6, cap: "round" } }),
+    h.ellipse.geometry({ at: position, anchor: "center", width: 14, height: 14 })
+      .style({ fill: "#FFFAED" }),
+  )
+}
+```
+
+The visible stroke and the marker use the same origin and a fixed box. Transform their group to move or scale them together. A `viewBox` set on the stroke alone maps only that stroke, while `Path.sample` continues to report positions and directions in the original coordinates.
+
+To reveal a picture with a brush, put the trimmed stroke inside `h.mask`. When `Path.trim` gives `None`, omit the whole masked picture from a fixed root group. A mask with no drawings leaves its group visible.
+
+```ts
+import { Option, Schema } from "effect"
+import { Assets, Path, Video } from "corte-video"
+
+const photo = Assets.image("Valley", new URL("./valley.jpg", import.meta.url))
+const brush = Schema.decodeSync(Path.Path)("M 0 60 C 140 0 260 120 400 60")
+const box = { width: 400, height: 120 }
+
+const Reveal = (h: Video.H, progress: number) => {
+  const visible = Path.trim(brush, { from: 0, to: progress })
+  return h.group.geometry(box).children(
+    Option.isSome(visible) && h.group.geometry(box).children(
+      h.mask(h.path.source(visible.value).style({ stroke: { color: "#FFFFFF", width: 64, cap: "round" } })),
+      h.image.source(photo).geometry(box).style({ fit: "cover" }),
+    ),
+  )
+}
+```
+
 A `Film.overlay` started inside a shot looks for IDs in its own drawing first, then in the shot's picture. Pass the target's ID to both views through props when they are built separately. In a transition, each shot's overlays keep following its own picture. Other overlays, nests and textures resolve their contents independently. Draw the dependent element while its targets exist. `corte inspect --json` shows a named drawing's four resolved `geometry.corners` and its enclosing `geometry.bounds`. Resolved `path.d` comes with a `path.transform` to map it to frame or texture pixels. Missing targets, duplicate IDs and cycles produce layout errors naming the referring drawing and frame.
 
 ## Articulated parts

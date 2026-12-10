@@ -1,4 +1,5 @@
-import { Easing, Animation, Moment, Scene, Video } from "corte-video"
+import { Option, Schema } from "effect"
+import { Easing, Animation, Moment, Path, Scene, Video } from "corte-video"
 import { GallopClip, Hearse, HorseCard, MoonPhoto, Street } from "./media.ts"
 import { Burn } from "./sources.ts"
 import { clamp01, type Ctx, Film, full, length, lerp, type Part, Stamp, type Token, Typed, Vignette } from "./look.ts"
@@ -272,29 +273,19 @@ const Scissors = (h: Video.H, open: number) => {
   )
 }
 
-/** A circle drawn by hand around a point, `drawn` of the way round. */
-const Marker = (h: Video.H, center: { x: number; y: number }, radius: { x: number; y: number }, drawn: number) => {
+/** A circle drawn by hand around a point, measured once before the shot. */
+const markerOutline = (center: { x: number; y: number }, radius: { x: number; y: number }) => {
   const steps = 48
   const points = Array.from({ length: steps + 6 }, (_, index) => {
     const angle = -2.2 + (index / steps) * Math.PI * 2
     const wobble = 1 + 0.05 * Animation.noise(index / 5, 41) + (index / steps) * 0.06
     return `${center.x + Math.cos(angle) * radius.x * wobble} ${center.y + Math.sin(angle) * radius.y * wobble}`
   })
-  const d = `M ${points.join(" L ")}`
-  const total = 2 * Math.PI * Math.sqrt((radius.x ** 2 + radius.y ** 2) / 2) * 1.15
-  return h.path
-    .source(d)
-    .style({
-      stroke: {
-        color: "#FF2D2D",
-        width: 10,
-        cap: "round",
-        join: "round",
-        dash: [total, total],
-        dashOffset: total * (1 - drawn),
-      },
-    })
+  return Schema.decodeSync(Path.Path)(`M ${points.join(" L ")}`)
 }
+
+const hearse = { x: 770, y: 600 }
+const hearseOutline = markerOutline(hearse, { x: 430, y: 300 })
 
 export const Jam: Part = (h, { frame }, ctx) => {
   const push = { scale: 1.02 + (0.05 * frame) / 300, origin: { x: "50%", y: "52%" } } as const
@@ -325,8 +316,10 @@ export const Jam: Part = (h, { frame }, ctx) => {
     )
   const burning = frame >= burnAt && frame < resumeAt
   const dark = frame >= resumeAt - 6 && frame < resumeAt
-  const hearse = { x: 770, y: 600 }
-  const circled = Animation.progress(frame, { from: 176, to: 196, easing: Easing.easeInOut })
+  const circled = Path.trim(hearseOutline, {
+    from: 0,
+    to: Animation.progress(frame, { from: 176, to: 196, easing: Easing.easeInOut }),
+  })
   const label = Animation.spring({ frame: frame - 194, fps: 30, damping: 11 })
   // A line to cut along, from the bottom left corner to the top right, where the next shot slices.
   const cut = Animation.progress(frame, { from: 262, to: 278, easing: Easing.easeOut })
@@ -386,7 +379,10 @@ export const Jam: Part = (h, { frame }, ctx) => {
             .geometry(full)
             .style({ transform: push })
             .children(
-              Marker(h, hearse, { x: 430, y: 300 }, circled),
+              Option.isSome(circled) &&
+                h.path
+                  .source(circled.value)
+                  .style({ stroke: { color: "#FF2D2D", width: 10, cap: "round", join: "round" } }),
               ...(frame < 194
                 ? []
                 : [
