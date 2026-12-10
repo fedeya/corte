@@ -31,6 +31,7 @@ it.effect("draws every look as filters a layer runs, each changing the card", ()
     const { canvas } = yield* skia(fonts)
     const plain = yield* canvas.rgba(card([]))
     for (const [name, filters] of Object.entries({
+      grain: Look.grain(at(0, 30)),
       chalk: Look.chalk(),
       boil: Look.boil(at(0, 30)),
       sepia: Look.sepia(),
@@ -83,6 +84,36 @@ it("boils a line again at a rate of the film's seconds, the same at any frame ra
   // Two layers that boil apart.
   expect(Look.boil(at(0, 30), { seed: 1 })).not.toEqual(Look.boil(at(0, 30), { seed: 2 }))
 })
+
+it("changes film grain at a rate of the film's seconds, omits the filter at amount 0, and defaults to size 2", () => {
+  expect(Look.grain(at(0, 30))).toEqual([
+    expect.objectContaining({ filter: "corte/Grain", params: expect.objectContaining({ amount: 0.06, size: 2 }) }),
+  ])
+  expect(Look.grain(at(2, 30))).toEqual(Look.grain(at(0, 30)))
+  expect(Look.grain(at(3, 30))).not.toEqual(Look.grain(at(2, 30)))
+  expect(Look.grain(at(6, 60))).toEqual(Look.grain(at(3, 30)))
+  // perSecond: 0 holds the same grain on every frame.
+  expect(Look.grain(at(90, 30), { perSecond: 0 })).toEqual(Look.grain(at(0, 30), { perSecond: 0 }))
+  // amount <= 0 emits no filter so fading grain out keeps incremental frame reuse intact.
+  expect(Look.grain(at(0, 30), { amount: 0 })).toEqual([])
+  expect(Look.grain(at(3, 30), { amount: 0 })).toEqual([])
+  // Two layers grained apart.
+  expect(Look.grain(at(0, 30), { seed: 1 })).not.toEqual(Look.grain(at(0, 30), { seed: 2 }))
+})
+
+it.effect("fails with Pixels.SourceError when Look.grain receives non-finite seed or perSecond", () =>
+  Effect.gen(function* () {
+    const { canvas } = yield* skia(fonts)
+    for (const filters of [
+      Look.grain(at(0, 30), { seed: Number.NaN }),
+      Look.grain(at(0, 30), { perSecond: Number.POSITIVE_INFINITY }),
+      Look.grain(at(0, 30), { amount: 0, seed: Number.NaN }),
+    ]) {
+      const error = yield* Effect.flip(canvas.rgba(card(filters)))
+      expect(error._tag).toBe("SourceError")
+    }
+  }).pipe(Effect.provide(services)),
+)
 
 it.effect("gives the same chalk for the same seed, and other specks for another", () =>
   Effect.gen(function* () {

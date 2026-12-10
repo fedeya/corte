@@ -11,7 +11,7 @@ import * as Monitor from "../terminal/monitor.ts"
 import * as Position from "../reading/position.ts"
 import { namedScene, quality, sourceArgs, stillPath } from "../flags.ts"
 import { stillFacts, stillOf } from "../still.ts"
-import { prepare, rasterizer, withMeant } from "../film.ts"
+import { prepare, rasterizerFor, withMeant } from "../film.ts"
 
 const samples = Flag.Int("samples").pipe(
   Flag.withSchema(Strip.Samples),
@@ -54,7 +54,7 @@ export const strip = Command.make(
           scene: Option.getOrUndefined(scene),
           frames: shown,
           quality: still.quality,
-        }).pipe(meantInList),
+        }).pipe(meantInList, Effect.provide(rasterizerFor(prepared.video))),
       )
       const facts = stillFacts(still.format, drawn)
       yield* answer(
@@ -74,7 +74,7 @@ export const strip = Command.make(
         }),
       )
     },
-    (effect) => effect.pipe(Effect.provide(rasterizer), Effect.scoped, answering),
+    (effect) => effect.pipe(Effect.scoped, answering),
   ),
 ).pipe(
   Command.withDescription("Render a labeled contact sheet: PNG, JPEG or WebP, by the output's extension"),

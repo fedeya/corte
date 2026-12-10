@@ -1,26 +1,27 @@
-//! corte's Skia renderer: usvg reads a frame's SVG into a tree, and this crate draws that tree with
-//! Skia, following resvg's semantics, the reference for how SVG draws.
+//! Draws corte's laid geometry and parsed SVG trees on a shared Skia raster surface.
 
 mod filter;
+mod gpu;
+pub mod layer_filters;
+mod lettering;
 mod render;
+pub mod scene;
 
 use std::collections::HashMap;
-use std::hash::{DefaultHasher, Hash, Hasher};
-use std::io::Cursor;
+use std::mem::ManuallyDrop;
 use std::sync::{Arc, Mutex};
 
 use anyhow::{Context, Result, ensure};
 use image::{ExtendedColorType, ImageEncoder, codecs::png::PngEncoder};
-use skia_safe::{
-    AlphaType, ColorType, Data, ImageInfo, Surface, image::CachingHint, images, surfaces,
-};
+use skia_safe::{AlphaType, ColorType, ImageInfo, Surface, surfaces};
 use usvg::{ImageHrefResolver, ImageKind, Options, Tree, fontdb};
 
+pub use gpu::{Context as GpuContext, Gpu};
 pub use skia_safe::Color;
 
 /// A picture Skia draws, shared by the threads drawing frames.
 #[derive(Clone)]
-pub(crate) struct Shared(skia_safe::Image);
+pub struct Shared(skia_safe::Image);
 
 // SAFETY: these are raster images, immutable once made, and Skia counts their references
 // atomically, so threads may draw one at once and drop it from any of them.
@@ -34,25 +35,15 @@ fn raster(width: u32, height: u32, rgba: &[u8]) -> Result<Shared> {
         AlphaType::Unpremul,
         None,
     );
-    let row = info.min_row_bytes();
-    let straight = images::raster_from_data(&info, Data::new_copy(rgba), row)
-        .context("Skia could not make an image of the pixels")?;
-    // Skia draws premultiplied pixels in its own order fastest: converted once here, not per draw.
-    let native = ImageInfo::new_n32_premul((width as i32, height as i32), None);
-    let mut pixels = vec![0u8; native.compute_min_byte_size()];
+    let mut surface = surfaces::raster_n32_premul((width as i32, height as i32))
+        .context("Skia could not allocate the image")?;
     ensure!(
-        straight.read_pixels(
-            &native,
-            &mut pixels,
-            native.min_row_bytes(),
-            (0, 0),
-            CachingHint::Disallow
-        ),
+        surface
+            .canvas()
+            .write_pixels(&info, rgba, info.min_row_bytes(), (0, 0)),
         "Skia could not convert the pixels"
     );
-    images::raster_from_data(&native, Data::new_copy(&pixels), native.min_row_bytes())
-        .map(Shared)
-        .context("Skia could not make an image of the pixels")
+    Ok(Shared(surface.image_snapshot()))
 }
 
 pub(crate) fn decode(bytes: &[u8]) -> Result<Shared> {
@@ -63,177 +54,96 @@ pub(crate) fn decode(bytes: &[u8]) -> Result<Shared> {
     raster(width, height, pixels.as_raw())
 }
 
-// What usvg reads in place of an image: a PNG's signature and header, which tell it the size to lay
-// the image out at, and nothing to decode. The renderer knows the image by where this lives.
-fn stand_in(width: u32, height: u32) -> Arc<Vec<u8>> {
-    let mut png = b"\x89PNG\r\n\x1a\n\0\0\0\x0dIHDR".to_vec();
-    png.extend_from_slice(&width.to_be_bytes());
-    png.extend_from_slice(&height.to_be_bytes());
-    png.extend_from_slice(&[8, 6, 0, 0, 0, 0, 0, 0, 0]);
-    Arc::new(png)
+/// Resources shared by the workers of one prepared composition.
+#[derive(Clone)]
+pub struct Assets {
+    fonts: Arc<[lettering::Face]>,
+    pub images: HashMap<String, Arc<Picture>>,
 }
 
-fn digest(bytes: &[u8]) -> u64 {
-    let mut hasher = DefaultHasher::new();
-    bytes.hash(&mut hasher);
-    hasher.finish()
-}
-
-/// An image ready to show, made away from the assets so frames drawing meanwhile don't wait on it.
-pub struct Picture {
-    image: Shared,
-    stand_in: Arc<Vec<u8>>,
-    // An image named by a data URL is found by its bytes, which is all usvg hands over for those.
-    content: Option<u64>,
+pub enum Picture {
+    Raster(Shared),
+    Vector(skia_safe::Picture, skia_safe::Size),
 }
 
 impl Picture {
-    /// An encoded image: PNG, JPEG, WebP or GIF.
-    pub fn decode(href: &str, bytes: &[u8]) -> Result<Self> {
-        let image = decode(bytes).with_context(|| format!("could not decode the image {href}"))?;
-        Ok(Self::new(href, image, Some(bytes)))
+    pub fn decode(bytes: &[u8]) -> Result<Self> {
+        Ok(Self::Raster(decode(bytes)?))
     }
 
-    /// Straight RGBA drawn this frame, such as a layer's: nothing to decode.
-    pub fn pixels(href: &str, width: u32, height: u32, rgba: &[u8]) -> Result<Self> {
+    pub fn pixels(width: u32, height: u32, bytes: &[u8]) -> Result<Self> {
         ensure!(
-            width > 0 && height > 0 && rgba.len() == (width as usize) * (height as usize) * 4,
-            "a {width}×{height} picture needs {} bytes; it has {}",
-            (width as usize) * (height as usize) * 4,
-            rgba.len()
+            (width as usize)
+                .checked_mul(height as usize)
+                .and_then(|n| n.checked_mul(4))
+                == Some(bytes.len()),
+            "invalid RGBA image dimensions"
         );
-        Ok(Self::new(href, raster(width, height, rgba)?, None))
+        Ok(Self::Raster(raster(width, height, bytes)?))
     }
 
-    fn new(href: &str, image: Shared, bytes: Option<&[u8]>) -> Self {
-        let stand_in = stand_in(image.0.width() as u32, image.0.height() as u32);
-        let content = bytes.filter(|_| href.starts_with("data:")).map(digest);
-        Self {
-            image,
-            stand_in,
-            content,
+    /// Import a standalone vector drawing once. Resolve only embedded data and retain decoded
+    /// images alongside the tree, so replay at another scale still draws the original vectors.
+    pub fn vector(svg: &str, embedded: Vec<Vec<u8>>) -> Result<Self> {
+        let mut images = HashMap::new();
+        let mut kinds = Vec::with_capacity(embedded.len());
+        for bytes in embedded {
+            let data = Arc::new(bytes);
+            images.insert(Arc::as_ptr(&data) as usize, decode(&data)?);
+            kinds.push(match image::guess_format(&data)? {
+                image::ImageFormat::Png => ImageKind::PNG(data),
+                image::ImageFormat::Jpeg => ImageKind::JPEG(data),
+                image::ImageFormat::WebP => ImageKind::WEBP(data),
+                image::ImageFormat::Gif => ImageKind::GIF(data),
+                _ => anyhow::bail!("unsupported picture in vector resource"),
+            });
         }
-    }
-}
-
-pub struct Assets {
-    fonts: Arc<fontdb::Database>,
-    font_family: String,
-    images: HashMap<String, Picture>,
-    contents: HashMap<u64, String>,
-}
-
-/// A frame read from its SVG, with the pictures it shows.
-pub struct Frame {
-    tree: Tree,
-    images: HashMap<usize, Shared>,
-}
-
-impl Assets {
-    // The first font is the fallback; text picks the others by the family, weight and style the
-    // SVG names. A film without text may declare no font, and then `font_family` is empty.
-    pub fn new(fonts: Vec<Vec<u8>>, font_family: String) -> Result<Self> {
-        let mut database = fontdb::Database::new();
-        for font in fonts {
-            let before = database.len();
-            database.load_font_data(font);
-            ensure!(
-                database.len() > before,
-                "no font face loaded from a declared font"
-            );
-        }
-        if !font_family.is_empty() {
-            database.set_sans_serif_family(&font_family);
-        }
-        Ok(Self {
-            fonts: Arc::new(database),
-            font_family,
-            images: HashMap::new(),
-            contents: HashMap::new(),
-        })
-    }
-
-    // Images are decoded once, so frames that show them only look them up.
-    pub fn add_image(&mut self, href: String, bytes: &[u8]) -> Result<()> {
-        let picture = Picture::decode(&href, bytes)?;
-        self.insert(href, picture);
-        Ok(())
-    }
-
-    /// Shows `picture` by `href`. Making a picture takes the time; this takes none.
-    pub fn insert(&mut self, href: String, picture: Picture) {
-        if let Some(content) = picture.content {
-            self.contents.insert(content, href.clone());
-        }
-        if let Some(old) = self.images.insert(href, picture)
-            && let Some(content) = old.content
-        {
-            self.contents.remove(&content);
-        }
-    }
-
-    pub fn remove_image(&mut self, href: &str) {
-        if let Some(content) = self.images.remove(href).and_then(|picture| picture.content) {
-            self.contents.remove(&content);
-        }
-    }
-
-    pub fn parse(&self, svg: &str) -> Result<Frame> {
-        self.parse_with(svg, |_| None)
-    }
-
-    /// As `parse`, with pictures of this frame's own besides the registered ones: `own` makes the
-    /// picture an href names, or `None` for an href that isn't one of them. It's asked only for
-    /// what the frame shows, on the thread that parses, so a frame's pixels are made into pictures
-    /// there and only when shown.
-    pub fn parse_with(&self, svg: &str, own: impl Fn(&str) -> Option<Result<Picture>> + Sync) -> Result<Frame> {
-        let failed: Mutex<Option<anyhow::Error>> = Mutex::new(None);
-        let shown: Mutex<HashMap<usize, Shared>> = Mutex::new(HashMap::new());
-        let show = |picture: &Picture| {
-            if let Ok(mut shown) = shown.lock() {
-                shown.insert(
-                    Arc::as_ptr(&picture.stand_in) as usize,
-                    picture.image.clone(),
-                );
-            }
-            Some(ImageKind::PNG(Arc::clone(&picture.stand_in)))
-        };
         let options = Options {
-            font_family: self.font_family.clone(),
-            fontdb: Arc::clone(&self.fonts),
             image_href_resolver: ImageHrefResolver {
-                resolve_data: Box::new(|mime, data, options| {
-                    match self
-                        .contents
-                        .get(&digest(&data))
-                        .and_then(|href| self.images.get(href))
-                    {
-                        Some(picture) => show(picture),
-                        None => (ImageHrefResolver::default_data_resolver())(mime, data, options),
-                    }
+                resolve_string: Box::new(|href, _| {
+                    let index = href.strip_prefix("corte:picture:")?.parse::<usize>().ok()?;
+                    kinds.get(index).cloned()
                 }),
-                // Only images registered by href are shown: a frame never reads files.
-                resolve_string: Box::new(|href, _| match own(href) {
-                    Some(Ok(picture)) => show(&picture),
-                    Some(Err(error)) => {
-                        if let Ok(mut failed) = failed.lock() {
-                            failed.get_or_insert(error);
-                        }
-                        None
-                    }
-                    None => self.images.get(href).and_then(show),
-                }),
+                resolve_data: ImageHrefResolver::default_data_resolver(),
             },
             ..Options::default()
         };
-        let tree = Tree::from_str(svg, &options).context("could not parse the SVG")?;
+        let tree = Tree::from_str(svg, &options)?;
         drop(options);
-        if let Some(error) = failed.into_inner().ok().flatten() {
-            return Err(error);
-        }
-        let images = shown.into_inner().unwrap_or_default();
-        Ok(Frame { tree, images })
+        let size = skia_safe::Size::new(tree.size().width(), tree.size().height());
+        let bounds = skia_safe::Rect::from_wh(size.width, size.height);
+        let mut recorder = skia_safe::PictureRecorder::new();
+        render::tree(
+            &tree,
+            recorder.begin_recording(bounds, true),
+            &render::Context { images: &images },
+        );
+        let picture = recorder
+            .finish_recording_as_picture(Some(&bounds))
+            .context("could not record SVG artwork")?;
+        Ok(Self::Vector(picture, size))
     }
+}
+
+impl Assets {
+    pub fn new(fonts: Vec<Vec<u8>>) -> Result<Self> {
+        let fonts = fonts
+            .into_iter()
+            .map(lettering::Face::new)
+            .collect::<Result<Vec<_>>>()?;
+        Ok(Self {
+            fonts: fonts.into(),
+            images: HashMap::new(),
+        })
+    }
+}
+
+pub struct Drawing<'a> {
+    pub root: &'a scene::Node,
+    pub assets: &'a Assets,
+    pub layers: &'a HashMap<String, Picture>,
+    /// Number of pixels in each intermediate bitmap allocated to composite a native layer.
+    pub layer_pixels: &'a std::cell::RefCell<Vec<f64>>,
 }
 
 /// An SVG file as usvg reads it and writes it back plain: its CSS applied, its shapes and text as
@@ -336,9 +246,52 @@ fn pictures_in_place(tree: &Tree, mut svg: String) -> String {
     }
 }
 
+/// Encode a decoded video frame only when requested as an image.
+pub fn encode_picture(rgba: &[u8], width: u32, height: u32, alpha: bool) -> Result<Vec<u8>> {
+    ensure!(
+        (width as usize)
+            .checked_mul(height as usize)
+            .and_then(|n| n.checked_mul(4))
+            == Some(rgba.len()),
+        "invalid video frame dimensions"
+    );
+    let mut bytes = Vec::new();
+    if alpha {
+        PngEncoder::new(&mut bytes).write_image(rgba, width, height, ExtendedColorType::Rgba8)?;
+    } else {
+        let rgb: Vec<u8> = rgba
+            .chunks_exact(4)
+            .flat_map(|p| [p[0], p[1], p[2]])
+            .collect();
+        image::codecs::jpeg::JpegEncoder::new_with_quality(&mut bytes, 95).encode(
+            &rgb,
+            width,
+            height,
+            ExtendedColorType::Rgb8,
+        )?;
+    }
+    Ok(bytes)
+}
+
 pub struct Rasterizer {
-    surface: Surface,
+    surface: ManuallyDrop<Surface>,
     rgba: ImageInfo,
+    gpu: Option<GpuContext>,
+}
+
+impl Drop for Rasterizer {
+    fn drop(&mut self) {
+        let mut drop_surface = || {
+            // SAFETY: this is the sole drop of the surface, before its context is released.
+            unsafe { ManuallyDrop::drop(&mut self.surface) };
+        };
+        if let Some(context) = &self.gpu {
+            let _queue = context.gpu().queue();
+            gpu::pooled(drop_surface);
+        } else {
+            drop_surface();
+        }
+    }
 }
 
 impl Rasterizer {
@@ -346,13 +299,29 @@ impl Rasterizer {
         ensure!(width > 0 && height > 0, "empty surface");
         let surface = surfaces::raster_n32_premul((width, height))
             .context("Skia could not make a surface")?;
+        Ok(Self::new(surface, None))
+    }
+
+    pub fn gpu(context: &GpuContext, width: i32, height: i32) -> Result<Self> {
+        ensure!(width > 0 && height > 0, "empty surface");
+        Ok(Self::new(
+            context.surface(width, height)?,
+            Some(context.clone()),
+        ))
+    }
+
+    fn new(surface: Surface, gpu: Option<GpuContext>) -> Self {
         let rgba = ImageInfo::new(
-            (width, height),
+            (surface.width(), surface.height()),
             ColorType::RGBA8888,
             AlphaType::Unpremul,
             None,
         );
-        Ok(Self { surface, rgba })
+        Self {
+            surface: ManuallyDrop::new(surface),
+            rgba,
+            gpu,
+        }
     }
 
     pub fn frame_bytes(&self) -> usize {
@@ -362,53 +331,42 @@ impl Rasterizer {
     /// Draws over `background`, or over transparency for formats that keep alpha.
     pub fn draw(
         &mut self,
-        frame: &Frame,
+        drawing: Drawing<'_>,
         pixels: &mut [u8],
         background: Option<Color>,
     ) -> Result<()> {
-        let size = frame.tree.size();
-        ensure!(
-            size.width() == self.rgba.width() as f32 && size.height() == self.rgba.height() as f32,
-            "SVG viewport does not match the surface"
-        );
-        let canvas = self.surface.canvas();
+        let draw =
+            || Self::draw_surface(&mut self.surface, &self.rgba, drawing, pixels, background);
+        if let Some(context) = &self.gpu {
+            let _queue = context.gpu().queue();
+            gpu::pooled(draw)
+        } else {
+            draw()
+        }
+    }
+
+    fn draw_surface(
+        surface: &mut Surface,
+        rgba: &ImageInfo,
+        drawing: Drawing<'_>,
+        pixels: &mut [u8],
+        background: Option<Color>,
+    ) -> Result<()> {
+        let canvas = surface.canvas();
         canvas.restore_to_count(1);
         canvas.reset_matrix();
         canvas.clear(background.unwrap_or(Color::TRANSPARENT));
-        render::tree(
-            &frame.tree,
-            canvas,
-            &render::Context {
-                images: &frame.images,
-            },
-        );
+        drawing.root.draw(canvas, &drawing)?;
         // Over an opaque background every pixel is opaque, and its straight color is its
         // premultiplied one: read as is, the bytes only change order, with nothing to divide.
         let info = match background {
-            Some(color) if color.a() == 255 => self.rgba.with_alpha_type(AlphaType::Premul),
-            _ => self.rgba.clone(),
+            Some(color) if color.a() == 255 => rgba.with_alpha_type(AlphaType::Premul),
+            _ => rgba.clone(),
         };
         ensure!(
-            self.surface
-                .read_pixels(&info, pixels, info.min_row_bytes(), (0, 0)),
+            surface.read_pixels(&info, pixels, info.min_row_bytes(), (0, 0)),
             "failed to read pixels from the Skia surface"
         );
         Ok(())
-    }
-
-    /// The frame as a PNG, transparent where nothing is drawn.
-    pub fn png(&mut self, frame: &Frame) -> Result<Vec<u8>> {
-        let mut pixels = vec![0; self.frame_bytes()];
-        self.draw(frame, &mut pixels, None)?;
-        let mut png = Vec::new();
-        PngEncoder::new(Cursor::new(&mut png))
-            .write_image(
-                &pixels,
-                self.rgba.width() as u32,
-                self.rgba.height() as u32,
-                ExtendedColorType::Rgba8,
-            )
-            .context("could not encode the frame as PNG")?;
-        Ok(png)
     }
 }

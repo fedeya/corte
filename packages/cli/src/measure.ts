@@ -1,12 +1,13 @@
 import * as Duration from "effect/Duration"
 import * as Effect from "effect/Effect"
 import type * as Exit from "effect/Exit"
+import * as Option from "effect/Option"
 import * as Schema from "effect/Schema"
 import * as Tracer from "effect/Tracer"
 import type * as Composition from "@corte/core/Composition"
 import * as Measure from "@corte/core/internal/measure"
 import * as SourceThreads from "@corte/core/internal/source-threads"
-import type * as Rasterizer from "@corte/core/Rasterizer"
+import * as Rasterizer from "@corte/core/Rasterizer"
 
 // What a command learns from the spans corte opens round the parts of its work that can be slow:
 // how long each part took in each frame, and in preparing. A tracer of its own records them as they
@@ -50,6 +51,37 @@ export const added = (parts: Iterable<Part>): ReadonlyArray<Part> => {
   return [...sums.values()].sort((a, b) => b.ms - a.ms)
 }
 
+/**
+ * Where frames are drawn, with the device's tag reported as the CLI's `kind`.
+ */
+export const drawnOn = (device: Rasterizer.DeviceInfo) =>
+  Rasterizer.DeviceInfo.match(device, {
+    Gpu: ({ name, api, software }) => ({ kind: "gpu", name, api, software }),
+    Cpu: ({ reason, detail }) => ({ kind: "cpu", reason, detail }),
+  })
+
+// Why a rasterizer draws on the CPU, in words.
+const whyCpu: Record<Extract<Rasterizer.DeviceInfo, { readonly _tag: "Cpu" }>["reason"], (detail: string) => string> = {
+  selected: (detail) => detail,
+  missing: (detail) => `GPU unavailable (${detail})`,
+  emulated: (detail) => `the only GPU, ${detail}, is emulated in software`,
+}
+
+/** Where frames are drawn, in words: `on the GPU: Apple M3 Max, through Metal`, or on the CPU and why. */
+export const onDevice = (device: Rasterizer.DeviceInfo) =>
+  device._tag === "Gpu"
+    ? `on the GPU: ${device.name}, through ${device.api}${device.software ? " (emulated in software)" : ""}`
+    : `on the CPU: ${whyCpu[device.reason](device.detail)}`
+
+/**
+ * What a process asks the processes it splits a render among to draw on: where it draws itself, so
+ * the parts draw alike, and one that can't fails rather than draw elsewhere.
+ */
+export const askedOf = (device: Rasterizer.DeviceInfo): "gpu" | "cpu" => (device._tag === "Gpu" ? "gpu" : "cpu")
+
+/** Where frames were drawn, as a line of a command's report. */
+export const drawnOnLine = (device: Rasterizer.DeviceInfo) => `Drawn ${onDevice(device)}`
+
 /** What a measure has recorded, and the tracer that records it. */
 export interface Measured {
   readonly tracer: Tracer.Tracer
@@ -59,7 +91,10 @@ export interface Measured {
   readonly prepared: () => ReadonlyArray<Part>
 }
 
-const spanOf = (parent: Tracer.AnySpan | undefined) => (parent?._tag === "Span" ? parent : undefined)
+const parentSpan = (span: Tracer.Span) => {
+  const parent = Option.getOrUndefined(span.parent)
+  return parent?._tag === "Span" ? parent : undefined
+}
 
 /** A measure, to provide with `Effect.withTracer` round what it measures. */
 export const make = Effect.sync((): Measured => {
@@ -74,14 +109,14 @@ export const make = Effect.sync((): Measured => {
     // The frame it was for, and the part it was inside.
     let frame: number | undefined
     let owner: Tracer.Span | undefined
-    for (let parent = spanOf(span.parent._tag === "Some" ? span.parent.value : undefined); parent !== undefined;) {
+    for (let parent = parentSpan(span); parent !== undefined;) {
       if (owner === undefined && (drawing.has(parent.name) || preparing.has(parent.name))) owner = parent
       if (parent.name === Measure.frame) {
         const at = parent.attributes.get("frame")
         if (typeof at === "number") frame = at
         break
       }
-      parent = spanOf(parent.parent._tag === "Some" ? parent.parent.value : undefined)
+      parent = parentSpan(parent)
     }
     if (kind === undefined) return
     if (owner !== undefined) inside.set(owner, (inside.get(owner) ?? 0) + ms)

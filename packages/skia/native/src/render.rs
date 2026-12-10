@@ -74,13 +74,7 @@ fn blend_mode(mode: usvg::BlendMode) -> BlendMode {
     }
 }
 
-// A group draws on a layer of its own when it must, as resvg's does: its filters, then its clip,
-// then its mask apply to that layer, which then lands with the group's opacity and blend. Two cases
-// need no layer of their own, as they cut what's drawn rather than change it: a filter that only
-// bounds its group, which corte writes to keep resvg's layers small and which cuts in whole
-// pixels, and a clip by one path, such as a nested `<svg>`'s viewport. Either keeps its layer when
-// something inside blends, since that layer is the backdrop it blends with: an imported SVG's
-// `mix-blend-mode` blends within the SVG.
+// Record group isolation, filter, clip and mask in the imported drawing's own coordinates.
 fn group(group: &usvg::Group, canvas: &sk::Canvas, context: &Context) {
     canvas.save();
     canvas.concat(&matrix(group.transform()));
@@ -116,12 +110,11 @@ fn group(group: &usvg::Group, canvas: &sk::Canvas, context: &Context) {
         canvas.set_matrix(&at);
     }
     let clip = group.clip_path().filter(|_| filter.is_none());
-    // Skia clips each shape on its own, so shapes overlapping a soft edge would add up their
-    // coverage there; resvg clips the group as one. A soft edge is clipped directly only when one
-    // shape meets it, or when it falls on whole pixels and so isn't soft at all.
-    let clipped = clip.and_then(single_path).filter(|(path, anti_alias)| {
-        !*anti_alias || on_whole_pixels(path, canvas) || shapes(group, 2) < 2
-    });
+    // At replay scale even a rectangular clip can have soft edges. Apply the clip once
+    // to overlapping shapes so their coverage never accumulates along that edge.
+    let clipped = clip
+        .and_then(single_path)
+        .filter(|(_, aa)| !*aa || shapes(group, 2) < 2);
     if let Some((path, anti_alias)) = &clipped {
         canvas.clip_path(path, ClipOp::Intersect, *anti_alias);
     }
@@ -187,27 +180,6 @@ fn blends(parent: &usvg::Group) -> bool {
     })
 }
 
-// Whether `path` is a rectangle whose every edge falls between two pixels of the canvas.
-fn on_whole_pixels(path: &sk::Path, canvas: &sk::Canvas) -> bool {
-    let Some((rect, _, _)) = path.is_rect() else {
-        return false;
-    };
-    let matrix = canvas.local_to_device_as_3x3();
-    if !matrix.rect_stays_rect() {
-        return false;
-    }
-    let (on_canvas, _) = matrix.map_rect(rect);
-    [
-        on_canvas.left,
-        on_canvas.top,
-        on_canvas.right,
-        on_canvas.bottom,
-    ]
-    .iter()
-    .all(|edge| (edge - edge.round()).abs() < 1.0 / 256.0)
-}
-
-// How many shapes `parent` draws, counted up to `most`: a fill and a stroke count as two.
 fn shapes(parent: &usvg::Group, most: usize) -> usize {
     let mut count = 0;
     for node in parent.children() {
@@ -486,15 +458,9 @@ fn stops(
     (colors, positions, tile)
 }
 
-// How an image's pixels are sampled, by its `image-rendering` and how it lands on the frame. An
-// image only moved, not scaled or turned, takes the nearest pixel, as tiny-skia's does; a smooth
-// one, the bilinear blend. resvg samples those with Mitchell's cubic, which softens an enlarged
-// image a shade more and costs Skia as much as the rest of the frame.
-fn sampling(rendering: usvg::ImageRendering, placed: &Matrix) -> SamplingOptions {
+// Sampling follows the artwork at any replay scale.
+fn sampling(rendering: usvg::ImageRendering) -> SamplingOptions {
     let nearest = SamplingOptions::new(FilterMode::Nearest, MipmapMode::None);
-    if placed.is_translate() {
-        return nearest;
-    }
     match rendering {
         usvg::ImageRendering::OptimizeSpeed
         | usvg::ImageRendering::CrispEdges
@@ -526,7 +492,7 @@ fn image(image: &usvg::Image, canvas: &sk::Canvas, context: &Context) {
     };
     let picture = match context.images.get(&(Arc::as_ptr(data) as usize)) {
         Some(Shared(picture)) => picture.clone(),
-        // An image the SVG carries itself, which nothing registered: decoded for this frame.
+        // An image embedded in nested artwork is decoded while recording the asset.
         None => match crate::decode(data) {
             Ok(Shared(picture)) => picture,
             Err(_) => return,
@@ -534,6 +500,6 @@ fn image(image: &usvg::Image, canvas: &sk::Canvas, context: &Context) {
     };
     let mut paint = Paint::default();
     paint.set_anti_alias(true);
-    let sampling = sampling(image.rendering_mode(), &canvas.local_to_device_as_3x3());
+    let sampling = sampling(image.rendering_mode());
     canvas.draw_image_rect_with_sampling_options(&picture, None, bounds, sampling, &paint);
 }

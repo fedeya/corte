@@ -1442,7 +1442,7 @@ export const Camera = Schema.Struct({
    * something infinitely far away is, as a share of the picture's height: 0.01 is a soft
    * background, 0.03 a portrait's. Things nearer than the focus blur faster. A blur of 0 is all
    * sharp, as no `focus` is, so a depth of field can ease down to none; one eased with an easing
-   * that overshoots, as `"backOut"` or a spring does, goes below 0 on the way: hold it there with
+   * that overshoots, such as `Easing.backOut` or a spring, goes below 0 on the way: hold it there with
    * `Math.max(0, blur)`.
    */
   focus: Schema.optionalKey(Schema.Struct({ distance: Schema.optionalKey(Positive), blur: NonNegative })),

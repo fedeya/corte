@@ -1,5 +1,5 @@
 import { Effect } from "effect"
-import { Composition, Film, Mix, Sound, Speech, Video } from "corte-video"
+import { Composition, Film, Mix, Sound, Speech, Transition, Video } from "corte-video"
 import { assets } from "../../examples/hello-video/settings.ts"
 import { stereoPcm16 } from "./wav.ts"
 
@@ -48,7 +48,7 @@ const film = Film.composition({
           // The music down for the rest of the shot, though none plays.
           yield* Effect.sleep("0.3 seconds").pipe(Mix.fade("music", { to: 0.5, over: "0.1 seconds" }))
         }),
-        { enter: { kind: "fade", over: "0.4 seconds" }, length: "0.3 seconds" },
+        { transition: Transition.fade("0.4 seconds"), length: "0.3 seconds" },
       )
     }),
 })

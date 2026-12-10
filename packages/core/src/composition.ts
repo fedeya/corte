@@ -50,15 +50,14 @@ export { FrameIndex } from "./internal/frame.ts"
 import { FrameIndex } from "./internal/frame.ts"
 
 /**
- * How a scene enters over the end of the one before it, in frames, as a film's shot enters by its
- * `Film.Transition`: a `fade`, a `wipe` from the left, a `slide` that pushes the last one out, an
- * `iris` that opens from the middle, a `slice` that cuts the last one in two and parts the halves, or
- * a `zoom` that fades in as it settles.
+ * How a scene transitions in over the end of the one before it, in frames, as a film's shot
+ * transitions by its `Transition`: its name (such as `"fade"`, `"iris"`, or a transition made
+ * with `Transition.make`), where the blend starts, and how many frames it lasts.
  *
  * @category models
  */
 export const SceneTransition = Schema.Struct({
-  kind: Schema.Literals(["fade", "wipe", "slide", "iris", "slice", "zoom"]),
+  name: Schema.NonEmptyString,
   /** The first frame that blends: a film's transition is centred on the cut, so it starts before the scene does. */
   startFrame: FrameIndex,
   durationInFrames: PositiveInt,
@@ -119,7 +118,7 @@ export interface Definition<Props, E, P, R, Sources extends Pixels.Any> {
   /** Its scenes by name, for `--scene` to render one alone: whole frames, checked when it's prepared. */
   readonly scenes?: ReadonlyArray<
     Omit<typeof SceneSpan.Encoded, "transition"> & {
-      /** Only a film's shots enter with a transition: its own, `Film.shot`'s `enter`. */
+      /** Only a film's shots enter with a transition: its own, `Film.shot`'s `transition`. */
       readonly transition?: never
     }
   >

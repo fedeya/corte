@@ -1,4 +1,4 @@
-import { Animation, Scene, Space, Video } from "corte-video"
+import { Easing, Animation, Scene, Space, Video } from "corte-video"
 import { clamp01, Film, full, lerp, type Part, Stamp, type Token, Typed } from "./look.ts"
 import { Stage, type StageThing } from "./sources.ts"
 import { bar, type Era, eras, height, startOf, total, width } from "./timeline.ts"
@@ -87,7 +87,7 @@ const scrub = (frame: number) =>
         [104, 1500],
         [118, 1979],
       ],
-      "easeInOut",
+      Easing.easeInOut,
     ),
   )
 
@@ -211,7 +211,7 @@ export const Now: Part = (h, { frame }, ctx) => {
     const player = h.group
       .geometry({ width: screen.width })
       .column({ gap: 0 })
-      .style({ opacity: Animation.progress(frame, 10, 10, "easeOut") })
+      .style({ opacity: Animation.progress(frame, 10, 10, Easing.easeOut) })
       .children(
         h.label.style({ fontSize: 26, fill: lilac, font: Bold, letterSpacing: 8 }).children("FRAME"),
         h.label
@@ -256,7 +256,7 @@ export const Now: Part = (h, { frame }, ctx) => {
     )
   }
   // Every frame you just saw: the wall of eras, all playing.
-  const out = Animation.progress(frame, 120, 54, "easeInOut")
+  const out = Animation.progress(frame, 120, 54, Easing.easeInOut)
   const scale = lerp(3.2, 0.9, out)
   const tile = { width: 600, height: 337.5 }
   const tiles = wall.map(([era, offset], index) => {
@@ -270,14 +270,14 @@ export const Now: Part = (h, { frame }, ctx) => {
         .children(Tag(h, String(eras.find(({ name }) => name === era)?.year ?? ""), cream, { x: 8, y: 4 }, 5)),
     )
   })
-  const dim = Animation.progress(frame, 176, 6, "easeOut")
-  const dark = Animation.progress(frame, 238, 10, "easeOut")
+  const dim = Animation.progress(frame, 176, 6, Easing.easeOut)
+  const dark = Animation.progress(frame, 238, 10, Easing.easeOut)
   const slam = [...slams].reverse().find(([at]) => frame >= at)
   const age = slam === undefined ? 0 : frame - slam[0]
   const punch = Animation.spring({ frame: age, fps: 30, damping: 12, stiffness: 320 })
   const shake = slam === undefined || frame >= 240 ? 0 : 16 * Math.exp(-age / 4)
-  const cut = Animation.progress(frame, 246, 12, "easeOut")
-  const strike = Animation.progress(frame, 274, 10, "easeInOut")
+  const cut = Animation.progress(frame, 246, 12, Easing.easeOut)
+  const strike = Animation.progress(frame, 274, 10, Easing.easeInOut)
   return h.group.geometry(full).children(
     backdrop,
     h.group
@@ -372,7 +372,7 @@ export const Corte: Part = (h, { frame }, ctx) => {
     (value, index) =>
       (advance.slice(0, index).reduce((sum, other) => sum + other, 0) + value / 2 - word / 2) * letterScale,
   )
-  const drift = Animation.progress(frame, 30, 210, "easeInOut")
+  const drift = Animation.progress(frame, 30, 210, Easing.easeInOut)
   const azimuth = (16 * Math.sin(drift * Math.PI * 1.2) * Math.PI) / 180
   const distance = lerp(9.4, 8.4, drift)
   const camera: Space.Camera = {
@@ -449,9 +449,9 @@ export const Corte: Part = (h, { frame }, ctx) => {
   })
   const tagline = Animation.spring({ frame: frame - 66, fps: 30, damping: 15 })
   const install = Animation.spring({ frame: frame - 168, fps: 30, damping: 15 })
-  const ending = Animation.progress(frame, 240, 18, "easeInOut")
-  const closing = Animation.progress(frame, 244, 26, (t) => t * t)
-  const fin = Animation.progress(frame, 274, 8, "easeOut")
+  const ending = Animation.progress(frame, 240, 18, Easing.easeInOut)
+  const closing = Animation.progress(frame, 244, 26) ** 2
+  const fin = Animation.progress(frame, 274, 8, Easing.easeOut)
   const picture = h.group.geometry(full).children(
     h.rect
       .style({

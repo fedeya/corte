@@ -7,7 +7,7 @@ import * as Schema from "effect/Schema"
 import { imageSize } from "image-size"
 import * as Native from "./native.ts"
 
-// An SVG file, read as a picture to draw inside the frame's SVG: usvg, in corte's Skia addon, reads
+// Imported vector artwork, normalized for Skia and for explicit SVG export. The addon reads
 // it and writes it back plain, its CSS applied, its shapes and text turned to paths with the film's
 // fonts. Its ids are renumbered as its own, an SVG it embeds as a picture is drawn inline, and the
 // pictures it embeds as data are kept apart, for Skia to give its own href: it doesn't draw a picture

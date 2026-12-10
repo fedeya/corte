@@ -18,7 +18,7 @@ order: 7
 | `corte snapshot` | `save` approves frames, kept by their shot and their frame in it; `check` draws only those and says which changed, with a picture of each change, and which are missing; `forget` drops a cut shot's |
 | `corte motion` | Follows `--view Ball` over a run of frames: its path, speed, entrances, exits and jumps, a cut told apart from a jump; `--output` draws the paths over a frame |
 | `corte find` | Finds what is where, and when, in a video or a picture: where `--text` shows and when a `--region` changes, at the frames' own times; through a film, `--footage Screen`, on the frames that show it, checked as they're drawn, so what the film draws over it hides it |
-| `corte check` | Builds every frame without drawing it, and reports what's wrong (see below) |
+| `corte check` | Builds every frame, or one `--scene` or `--range`, without drawing it, and reports what's wrong (see below) |
 | `corte captions` | Writes the captions as SRT or VTT |
 | `corte listen` | Measures the mix: loudness, how far each voice stands over the music, and what a speech recognizer hears |
 | `corte rhythm` | Reads a film's pacing from its render: shot lengths, how much the picture moves, the cuts and hits against the film's beats and the sound's onsets, loudness and intensity second by second, and flags for still or black stretches, silences, drops, clipping, flashing, jumps, soft and off-beat cuts; `--output` draws it |
@@ -32,7 +32,7 @@ Positions take a frame (`--at 45`), seconds (`--at 1.5s`) or a timecode (`--at 0
 
 ### corte check
 
-`check` lays out every frame without drawing it, and exits with an error if it finds:
+`check` lays out every frame, or one `--scene` or `--range`, without drawing it, and exits with an error if it finds:
 
 - a font, image, video or source a frame uses that the assets don't declare;
 - a frame that fails;
@@ -44,7 +44,7 @@ It also warns of what a group places past its box or holds past its room, of tex
 
 `render` draws one frame per core at a time; `--concurrency` changes that. The output is the same either way.
 
-Each render says where its time went. At a terminal, its card has a row for each shot, with how fast its frames came, a bar of what one cost to build (magenta) and to rasterize (cyan) and how many cores it kept busy, then the slowest frames, the CPU and the memory. Under `--json`, `scenes` gives each shot's `frames`, `fps`, `sceneMsPerFrame` and `rasterMsPerFrame`, `coresBusy` and `rssMiB`, and `slowestFrames` the costliest frames, each with its `frame` and `scene`, for `corte frame --at` to look at; `cpuSeconds`, `coresBusy` of `cores` and `peakRssMiB` describe the whole render:
+Each render says where its time went. At a terminal, its card has a row for each shot, with how fast its frames came, a bar of what one cost to build (magenta) and to rasterize (cyan) and how many cores it kept busy, then the slowest frames, the CPU and the memory. Under `--json`, `scenes` gives each shot's `frames`, `fps`, `sceneMsPerFrame` and `rasterMsPerFrame`, `coresBusy` and `rssMiB`, and `slowestFrames` the costliest frames, each with its `frame` and `scene`, for `corte frame --at` to look at. `cpuSeconds`, `coresBusy` of `cores` and `peakRssMiB` describe the whole render. `drawnOn` identifies the Skia device by `kind`, with `name`, `api` and a `software` flag for a GPU or `reason` and `detail` for the CPU.
 
 ```json
 {
@@ -59,7 +59,7 @@ Each render says where its time went. At a terminal, its card has a row for each
 }
 ```
 
-Each shot's `parts` say what drawing a frame was made of, in milliseconds a frame: each `source` by name (3D and shaders included), a layer's `filters`, `footage` decoded, the `svg` written for the rasterizer and the `raster` itself. `parts` and `prepareParts` at the top add up the render's and what preparing was made of (modules, fonts, videos, sounds, sources made ready, the timeline, voices). Each of the slowest frames has its `parts` too, and its `contents`: what it draws, counted, from nodes to blurs, masks, layers and sources.
+Each shot's `parts` say what drawing a frame was made of, in milliseconds a frame: each `source` by name (3D and shaders included), callbacks for a layer's custom `filters`, `footage` decoded, and `raster` time spent drawing and applying built-in filters in Skia. The `Rasterizer.draw` trace span also records the number of pixels in each intermediate layer bitmap and the input image and output byte counts. `parts` and `prepareParts` at the top add up the render's and what preparing was made of (modules, fonts, videos, sounds, sources made ready, the timeline, voices). Each of the slowest frames has its `parts` too, and its `contents`: what it draws, counted, from nodes to blurs, masks, layers and sources.
 
 Each scene also says what its frames weigh in the written file, `bitrateKbps` and `bytes`, read back with ffprobe (not for a WebM, whose alpha ffprobe can't weigh): grain, noise and fast detail take many more bits than a still title, so when the file is too big, or a platform's bitrate cap would blur it, it names the shot to calm.
 
@@ -112,7 +112,11 @@ Use MOV or WebM for overlays and lower thirds you'll place in an editor. MP4, MO
 
 ## Skia
 
-Every frame is drawn by Skia, on the CPU, through its native addon, which comes in a package for each platform (macOS, Linux with glibc and Windows, on x64 and ARM64). It decodes images and video frames once instead of every frame, and draws several frames at once on worker threads. `corte doctor` says whether it loads on this machine.
+Every frame is drawn by Skia through its native addon, which comes in a package for each platform (macOS, Linux with glibc and Windows, on x64 and ARM64). It decodes images and video frames once instead of every frame, and draws several frames at once on worker threads.
+
+Pass `--raster-device cpu` to draw on CPU or `--raster-device gpu` to require a GPU backend. Set `CORTE_RASTER_DEVICE` for a default across commands such as `render` and `frame`. An explicit flag takes priority. When neither is set, `auto` uses a hardware GPU through Metal on macOS or Vulkan on Linux and Windows. It uses the CPU if the probe fails, finds only software Vulkan, or the requested dimensions exceed Skia's GPU surface limit. Each render uses one device.
+
+`corte doctor` reports the selected device and `corte render --json` records it in `drawnOn`. A GPU can change antialiasing and filter pixels slightly, so `corte snapshot` always uses the CPU. The GPU path still reads each frame back to memory for encoding. Compare total render time on your film when choosing a device.
 
 ## From your own program
 

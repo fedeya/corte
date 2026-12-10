@@ -139,8 +139,8 @@ Read `warnings` in every answer: a picture enlarged more than 1.5 times to fill 
 look soft (ask for a smaller size, or use it smaller), and takes that came out the same mean the
 generator ignores the take.
 
-- Prompt with the film's tokens: its palette as hex, its era, its materials, the framing, and
-  "no text" unless the text is the point.
+- Prompt with the film's tokens and style: its palette as hex, its era, its materials, lighting,
+  framing, and "no text" unless the text is the point.
 - For a subject to place on a shot, `--transparent`; or a plain flat background, cut out after
   (below).
 - Look at the sheet before a picture goes in a shot: one read shows every take, and one with

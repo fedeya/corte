@@ -41,6 +41,7 @@
     "./Captions": "./src/Captions.ts",
     "./Composition": "./src/Composition.ts",
     "./Cut": "./src/Cut.ts",
+    "./Easing": "./src/Easing.ts",
     "./ElevenLabs": "./src/ElevenLabs.ts",
     "./Film": "./src/Film.ts",
     "./Foley": "./src/Foley.ts",
@@ -60,6 +61,7 @@
     "./Space": "./src/Space.ts",
     "./Speech": "./src/Speech.ts",
     "./Tempo": "./src/Tempo.ts",
+    "./Transition": "./src/Transition.ts",
     "./Video": "./src/Video.ts",
     "./VideoUI": "./src/VideoUI.ts"
   },

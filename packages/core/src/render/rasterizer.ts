@@ -9,8 +9,7 @@ import type { AssetError, Loaded } from "./assets.ts"
 import type { FrameLayoutError } from "./layout.ts"
 import type { MissingAsset, TextWithoutFontError } from "./svg.ts"
 
-// What drawing a frame fails with before Skia sees it, as SVG is laid out: the errors a canvas's
-// methods name, so a program can match them.
+// Layout and resource errors that the canvas reports before a native draw.
 export { FrameLayoutError } from "./layout.ts"
 export { MissingAsset, TextWithoutFontError } from "./svg.ts"
 
@@ -86,12 +85,26 @@ export class SkiaLoadError extends Schema.TaggedError<SkiaLoadError>("corte/Rast
 }
 
 /**
+ * Skia was asked to draw on the GPU, and the machine has none it can draw on: `cause` says why.
+ * Drawing on the CPU instead works anywhere.
+ *
+ * @category errors
+ */
+export class GpuUnavailableError extends Schema.TaggedError<GpuUnavailableError>(
+  "corte/Rasterizer/GpuUnavailableError",
+)("GpuUnavailableError", { cause: Schema.Defect() }) {
+  override get message(): string {
+    return `no GPU to draw on: ${textOf(this.cause)}. Choose the CPU or let Skia select a device.`
+  }
+}
+
+/**
  * Skia couldn't draw, and `reason` says why.
  *
  * @category errors
  */
 export class RasterError extends Schema.TaggedError<RasterError>("corte/Rasterizer/RasterError")("RasterError", {
-  reason: Schema.Union([RasterFailedError, SkiaNotInstalledError, SkiaLoadError]),
+  reason: Schema.Union([RasterFailedError, SkiaNotInstalledError, SkiaLoadError, GpuUnavailableError]),
 }) {
   override readonly cause = this.reason
 
@@ -133,6 +146,33 @@ export interface Canvas {
    */
   readonly svg: (frame: Scene.Frame) => Effect.Effect<string, DrawError>
 }
+
+/**
+ * Where a rasterizer draws frames. The GPU variant gives its `name`, `api`, and whether the GPU
+ * API uses `software` emulation. The CPU variant gives a
+ * `reason`: the CPU backend was `selected`, the machine has no GPU it can draw on (`missing`),
+ * or its only GPU device is emulated in software (`emulated`). `detail` describes the reason.
+ *
+ * The backends can produce different pixels along edges and in effects. Reference snapshots
+ * use the CPU to keep the backend consistent.
+ *
+ * @category models
+ */
+export const DeviceInfo = Schema.TaggedUnion({
+  Gpu: { name: Schema.NonEmptyString, api: Schema.Literals(["Metal", "Vulkan"]), software: Schema.Boolean },
+  Cpu: { reason: Schema.Literals(["selected", "missing", "emulated"]), detail: Schema.String },
+})
+export type DeviceInfo = typeof DeviceInfo.Type
+
+/**
+ * The device selected by Skia's layer. The cache key distinguishes backends and GPU drivers
+ * that can draw different pixels.
+ *
+ * @category services
+ */
+export class Device extends Context.Service<Device, { readonly info: DeviceInfo; readonly cacheKey: string }>()(
+  "corte-video/Rasterizer/Device",
+) {}
 
 /**
  * Draws scene frames. `Skia.layer` provides it; the export, `frame`, `strip` and `preview` all draw

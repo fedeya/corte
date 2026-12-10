@@ -1,39 +1,178 @@
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::sync::{Arc, Mutex, RwLock};
+use std::rc::Rc;
+use std::sync::{Arc, Condvar, Mutex, OnceLock, PoisonError};
 
-use napi::bindgen_prelude::{AsyncTask, Buffer, Error, Result, Uint8Array};
-use napi::{Env, Task};
+use napi::bindgen_prelude::{
+    AsyncTask, Buffer, BufferSlice, Error, Result, ToNapiValue, TypeName, Uint8Array, Unknown,
+};
+use napi::{Env, JsValue, Task, ValueType, sys};
 use napi_derive::napi;
-use video_skia::{Assets, Color, Picture, Rasterizer};
+use video_skia::layer_filters::{LayerFilter, Placement};
+use video_skia::{Assets, Color, Drawing, Gpu, GpuContext, Picture, Rasterizer, scene};
 
 fn failure(error: anyhow::Error) -> Error {
     Error::from_reason(format!("{error:#}"))
 }
 
-static NEXT_ID: AtomicU64 = AtomicU64::new(1);
-// Renderers closed since their surfaces were made; each worker thread drops its own when it next draws.
-static CLOSED: Mutex<Vec<u64>> = Mutex::new(Vec::new());
-
 thread_local! {
-    // Frames draw on the libuv pool's threads. Each thread keeps a surface per renderer, so a
-    // surface never crosses threads and several frames draw at once.
-    static SURFACES: RefCell<HashMap<u64, Rasterizer>> = RefCell::new(HashMap::new());
+    // A worker draws one frame at a time. Keep a bounded set of recently used surface sizes.
+    static SURFACES: RefCell<Surfaces> = const { RefCell::new(Surfaces(Vec::new())) };
 }
 
-struct Shared {
-    id: u64,
-    width: i32,
-    height: i32,
-    assets: RwLock<Assets>,
-    closed: AtomicBool,
+type OpenedGpu = (Arc<Gpu>, i32);
+static GPU: OnceLock<std::result::Result<OpenedGpu, String>> = OnceLock::new();
+
+fn gpu() -> Result<&'static OpenedGpu> {
+    GPU.get_or_init(|| Gpu::open().map_err(|error| format!("{error:#}")))
+        .as_ref()
+        .map_err(|error| Error::from_reason(error.as_str()))
+}
+
+type Size = (i32, i32);
+
+#[derive(Default)]
+struct Surfaces(Vec<(Size, Rasterizer)>);
+
+impl Surfaces {
+    fn draw(
+        &mut self,
+        size: Size,
+        make: impl FnOnce() -> anyhow::Result<Rasterizer>,
+        drawing: Drawing<'_>,
+        background: Option<Color>,
+    ) -> Result<Vec<u8>> {
+        let mut renderer = match self.0.iter().position(|(cached, _)| *cached == size) {
+            Some(index) => self.0.remove(index).1,
+            None => make().map_err(failure)?,
+        };
+        let mut pixels = vec![0; renderer.frame_bytes()];
+        renderer
+            .draw(drawing, &mut pixels, background)
+            .map_err(failure)?;
+        const BUDGET: usize = 32 * 1024 * 1024;
+        if renderer.frame_bytes() <= BUDGET {
+            self.0.push((size, renderer));
+            while self.0.len() > 4
+                || self.0.iter().map(|(_, r)| r.frame_bytes()).sum::<usize>() > BUDGET
+            {
+                self.0.remove(0);
+            }
+        }
+        Ok(pixels)
+    }
+}
+
+struct Worker {
+    surfaces: Surfaces,
+    context: GpuContext,
+}
+
+// SAFETY: the worker owns its context, surfaces and their references. The pool gives them all
+// to one thread at a time, as required by the Metal and Vulkan contexts.
+unsafe impl Send for Worker {}
+
+struct Workers {
+    idle: Vec<Worker>,
+    count: usize,
+}
+
+static WORKERS: Mutex<Workers> = Mutex::new(Workers {
+    idle: Vec::new(),
+    count: 0,
+});
+static RETURNED: Condvar = Condvar::new();
+const GPU_WORKERS: usize = 2;
+
+struct Lent(Option<Worker>);
+
+impl Drop for Lent {
+    fn drop(&mut self) {
+        if let Some(worker) = self.0.take() {
+            let mut workers = WORKERS.lock().unwrap_or_else(PoisonError::into_inner);
+            workers.idle.push(worker);
+            RETURNED.notify_one();
+        }
+    }
+}
+
+fn lend() -> Result<Lent> {
+    let mut workers = WORKERS.lock().unwrap_or_else(PoisonError::into_inner);
+    loop {
+        if let Some(worker) = workers.idle.pop() {
+            return Ok(Lent(Some(worker)));
+        }
+        // A context per libuv thread would keep a separate texture and glyph cache on each.
+        if workers.count < GPU_WORKERS {
+            workers.count += 1;
+            drop(workers);
+            return match gpu().and_then(|(gpu, _)| gpu.context().map_err(failure)) {
+                Ok(context) => Ok(Lent(Some(Worker {
+                    surfaces: Surfaces::default(),
+                    context,
+                }))),
+                Err(error) => {
+                    let mut workers = WORKERS.lock().unwrap_or_else(PoisonError::into_inner);
+                    workers.count -= 1;
+                    RETURNED.notify_one();
+                    Err(error)
+                }
+            };
+        }
+        workers = RETURNED
+            .wait(workers)
+            .unwrap_or_else(PoisonError::into_inner);
+    }
+}
+
+#[napi(object)]
+pub struct GpuDevice {
+    pub name: String,
+    pub api: String,
+    pub software: bool,
+    pub driver_key: String,
+    pub max_size: i32,
+}
+
+pub struct OpenGpu;
+
+impl Task for OpenGpu {
+    type Output = GpuDevice;
+    type JsValue = GpuDevice;
+
+    fn compute(&mut self) -> Result<GpuDevice> {
+        let (gpu, max_size) = gpu()?;
+        Ok(GpuDevice {
+            name: gpu.name().to_owned(),
+            api: gpu.api().to_owned(),
+            software: gpu.is_software(),
+            driver_key: gpu.driver_key(),
+            max_size: *max_size,
+        })
+    }
+
+    fn resolve(&mut self, _env: Env, output: GpuDevice) -> Result<GpuDevice> {
+        Ok(output)
+    }
+}
+
+#[napi]
+pub fn open_gpu() -> AsyncTask<OpenGpu> {
+    AsyncTask::new(OpenGpu)
 }
 
 #[derive(Clone, Copy)]
 enum Output {
     Rgba { background: Option<Color> },
     Png,
+}
+
+impl Output {
+    fn rgba(rgb: Option<u32>) -> Self {
+        Self::Rgba {
+            background: rgb.map(|c| Color::from_rgb((c >> 16) as u8, (c >> 8) as u8, c as u8)),
+        }
+    }
 }
 
 /// Pixels a frame shows by `href`, straight RGBA, such as a layer drawn for this frame. They are
@@ -46,152 +185,267 @@ pub struct Pixels {
     pub rgba: Uint8Array,
 }
 
+#[napi(object)]
+pub struct EncodedImage {
+    pub href: String,
+    pub bytes: Uint8Array,
+}
+
 pub struct Render {
-    shared: Arc<Shared>,
-    svg: String,
+    assets: Arc<Assets>,
+    root: scene::Node,
+    size: Size,
+    on_gpu: bool,
     pixels: Vec<Pixels>,
+    encoded: Vec<EncodedImage>,
     output: Output,
 }
 
-impl Task for Render {
-    type Output = Vec<u8>;
-    type JsValue = Buffer;
+/// A `Vec<u8>` handed to JS as an external `Buffer` whose bytes are reported via
+/// `napi_adjust_external_memory` on creation and subtracted on finalization, so Bun/JSC collects
+/// dead 8 MiB frame buffers promptly instead of letting hundreds of them pile up in RSS.
+pub struct TrackedBuffer(Vec<u8>);
 
-    fn compute(&mut self) -> Result<Vec<u8>> {
-        let shared = &self.shared;
-        if shared.closed.load(Ordering::Acquire) {
-            return Err(Error::from_reason("Skia renderer is closed"));
+impl TypeName for TrackedBuffer {
+    fn type_name() -> &'static str {
+        Buffer::type_name()
+    }
+
+    fn value_type() -> ValueType {
+        Buffer::value_type()
+    }
+}
+
+impl ToNapiValue for TrackedBuffer {
+    unsafe fn to_napi_value(raw_env: sys::napi_env, mut val: Self) -> Result<sys::napi_value> {
+        let len = val.0.len();
+        if len == 0 {
+            return unsafe { ToNapiValue::to_napi_value(raw_env, Buffer::from(val.0)) };
         }
-        let tree = {
-            let assets = shared
-                .assets
-                .read()
-                .map_err(|_| Error::from_reason("the Skia assets are unusable after a panic"))?;
-            let pixels = &self.pixels;
-            assets
-                .parse_with(&self.svg, |href| {
-                    pixels
-                        .iter()
-                        .find(|own| own.href == href)
-                        .map(|own| Picture::pixels(&own.href, own.width, own.height, &own.rgba))
-                })
-                .map_err(failure)?
+        let env = Env::from_raw(raw_env);
+        let bytes = len as i64;
+        let _ = env.adjust_external_memory(bytes);
+        let ptr = val.0.as_mut_ptr();
+        let cap = val.0.capacity();
+        let finalized = Rc::new(Cell::new(false));
+        let mark = Rc::clone(&finalized);
+        let slice = unsafe {
+            BufferSlice::from_external(
+                &env,
+                ptr,
+                len,
+                (ptr, len, cap, bytes, mark),
+                |env, (ptr, len, cap, bytes, mark)| {
+                    mark.set(true);
+                    drop(Vec::from_raw_parts(ptr, len, cap));
+                    let _ = env.adjust_external_memory(-bytes);
+                },
+            )
         };
-        SURFACES.with(|cell| {
-            let mut surfaces = cell.borrow_mut();
-            if let Ok(closed) = CLOSED.lock() {
-                surfaces.retain(|id, _| !closed.contains(id));
+        match slice {
+            Ok(slice) => {
+                std::mem::forget(val.0);
+                Ok(slice.raw())
             }
-            if !surfaces.contains_key(&shared.id) {
-                let surface = Rasterizer::cpu(shared.width, shared.height).map_err(failure)?;
-                surfaces.insert(shared.id, surface);
-            }
-            let renderer = surfaces
-                .get_mut(&shared.id)
-                .ok_or_else(|| Error::from_reason("the Skia surface is missing"))?;
-            match self.output {
-                Output::Rgba { background } => {
-                    // Each frame owns its bytes while FFmpeg's stdin is draining.
-                    let mut pixels = vec![0; renderer.frame_bytes()];
-                    renderer
-                        .draw(&tree, &mut pixels, background)
-                        .map_err(failure)?;
-                    Ok(pixels)
+            Err(error) => {
+                if finalized.get() {
+                    std::mem::forget(val.0);
+                } else {
+                    let _ = env.adjust_external_memory(-bytes);
                 }
-                Output::Png => renderer.png(&tree).map_err(failure),
+                Err(error)
             }
+        }
+    }
+}
+
+#[napi(object, object_from_js = false)]
+pub struct Rendered {
+    pub bytes: TrackedBuffer,
+    pub layer_pixels: Vec<f64>,
+}
+
+impl Task for Render {
+    type Output = (Vec<u8>, Vec<f64>);
+    type JsValue = Rendered;
+
+    fn compute(&mut self) -> Result<Self::Output> {
+        let mut layers = self
+            .pixels
+            .iter()
+            .map(|p| {
+                Ok((
+                    p.href.clone(),
+                    Picture::pixels(p.width, p.height, &p.rgba).map_err(failure)?,
+                ))
+            })
+            .collect::<Result<HashMap<_, _>>>()?;
+        for image in &self.encoded {
+            layers.insert(
+                image.href.clone(),
+                Picture::decode(&image.bytes).map_err(failure)?,
+            );
+        }
+        let layer_pixels = RefCell::new(Vec::new());
+        let drawing = Drawing {
+            root: &self.root,
+            assets: &self.assets,
+            layers: &layers,
+            layer_pixels: &layer_pixels,
+        };
+        let (width, height) = self.size;
+        let background = match self.output {
+            Output::Rgba { background } => background,
+            Output::Png => None,
+        };
+        let pixels = if self.on_gpu {
+            let mut lent = lend()?;
+            let worker = lent.0.as_mut().expect("the worker is held until drop");
+            worker.surfaces.draw(
+                self.size,
+                || Rasterizer::gpu(&worker.context, width, height),
+                drawing,
+                background,
+            )
+        } else {
+            SURFACES.with(|cell| {
+                cell.borrow_mut().draw(
+                    self.size,
+                    || Rasterizer::cpu(width, height),
+                    drawing,
+                    background,
+                )
+            })
+        }?;
+        let bytes = match self.output {
+            Output::Rgba { .. } => pixels,
+            Output::Png => video_skia::encode_picture(&pixels, width as u32, height as u32, true)
+                .map_err(failure)?,
+        };
+        Ok((bytes, layer_pixels.into_inner()))
+    }
+
+    fn resolve(&mut self, _env: Env, (bytes, layer_pixels): Self::Output) -> Result<Rendered> {
+        Ok(Rendered {
+            bytes: TrackedBuffer(bytes),
+            layer_pixels,
+        })
+    }
+}
+
+#[napi]
+pub struct SkiaRasterizer {
+    assets: Option<Arc<Assets>>,
+    on_gpu: bool,
+}
+
+#[napi]
+impl SkiaRasterizer {
+    #[napi(constructor)]
+    pub fn new(fonts: Vec<Uint8Array>, on_gpu: bool) -> Result<Self> {
+        let assets =
+            Assets::new(fonts.iter().map(|font| font.to_vec()).collect()).map_err(failure)?;
+        Ok(Self {
+            assets: Some(Arc::new(assets)),
+            on_gpu,
         })
     }
 
-    fn resolve(&mut self, _env: Env, output: Vec<u8>) -> Result<Buffer> {
-        Ok(output.into())
+    fn set(&mut self, href: String, picture: Picture) -> Result<()> {
+        let snapshot = self
+            .assets
+            .as_mut()
+            .ok_or_else(|| Error::from_reason("Skia renderer is closed"))?;
+        let assets = Arc::make_mut(snapshot);
+        assets.images.insert(href, Arc::new(picture));
+        Ok(())
     }
-}
 
-#[napi]
-pub struct CpuRasterizer {
-    shared: Arc<Shared>,
-}
+    #[napi]
+    pub fn add_image(&mut self, href: String, bytes: Uint8Array) -> Result<()> {
+        self.set(href, Picture::decode(&bytes).map_err(failure)?)
+    }
 
-#[napi]
-impl CpuRasterizer {
-    /// `fonts` in fallback order, `family` the fallback's family; `images` decoded once, by href.
-    #[napi(constructor)]
-    pub fn new(
+    #[napi]
+    pub fn add_vector(
+        &mut self,
+        href: String,
+        svg: String,
+        embedded: Vec<Uint8Array>,
+    ) -> Result<()> {
+        self.set(
+            href,
+            Picture::vector(&svg, embedded.iter().map(|b| b.to_vec()).collect())
+                .map_err(failure)?,
+        )
+    }
+
+    #[napi]
+    pub fn draw_scene(
+        &self,
+        env: Env,
+        root: Unknown,
         width: i32,
         height: i32,
-        fonts: Vec<Uint8Array>,
-        family: String,
-        hrefs: Vec<String>,
-        images: Vec<Uint8Array>,
-    ) -> Result<Self> {
-        if width <= 0 || height <= 0 {
-            return Err(Error::from_reason("empty surface"));
-        }
-        if hrefs.len() != images.len() {
-            return Err(Error::from_reason("every image needs an href"));
-        }
-        let mut assets =
-            Assets::new(fonts.iter().map(|font| font.to_vec()).collect(), family).map_err(failure)?;
-        for (href, image) in hrefs.into_iter().zip(images.iter()) {
-            assets.add_image(href, image).map_err(failure)?;
-        }
-        Ok(Self {
-            shared: Arc::new(Shared {
-                id: NEXT_ID.fetch_add(1, Ordering::Relaxed),
-                width,
-                height,
-                assets: RwLock::new(assets),
-                closed: AtomicBool::new(false),
-            }),
-        })
-    }
-
-    fn assets(&self) -> Result<std::sync::RwLockWriteGuard<'_, Assets>> {
-        if self.shared.closed.load(Ordering::Acquire) {
-            return Err(Error::from_reason("Skia renderer is closed"));
-        }
-        self.shared
-            .assets
-            .write()
-            .map_err(|_| Error::from_reason("the Skia assets are unusable after a panic"))
-    }
-
-    /// Decodes an image frames can show by `href`, such as a video frame. Frames drawing meanwhile
-    /// wait only while it's filed, not while it's decoded.
-    #[napi]
-    pub fn add_image(&self, href: String, bytes: Uint8Array) -> Result<()> {
-        let picture = Picture::decode(&href, &bytes).map_err(failure)?;
-        self.assets()?.insert(href, picture);
-        Ok(())
+        pixels: Vec<Pixels>,
+        encoded: Vec<EncodedImage>,
+        png: bool,
+        background: Option<u32>,
+    ) -> Result<AsyncTask<Render>> {
+        let root = env.from_js_value(root)?;
+        Ok(AsyncTask::new(Render {
+            assets: self
+                .assets
+                .clone()
+                .ok_or_else(|| Error::from_reason("Skia renderer is closed"))?,
+            root,
+            size: (width, height),
+            on_gpu: self.on_gpu,
+            pixels,
+            encoded,
+            output: if png {
+                Output::Png
+            } else {
+                Output::rgba(background)
+            },
+        }))
     }
 
     #[napi]
-    pub fn remove_image(&self, href: String) -> Result<()> {
-        self.assets()?.remove_image(&href);
-        Ok(())
+    pub fn close(&mut self) {
+        self.assets.take();
     }
+}
 
-    /// The frame's RGBA pixels, over `background`, a color as 0xRRGGBB, when given, over transparency
-    /// otherwise. `pixels` are what it shows of its own, besides the images registered.
-    #[napi]
-    pub fn rgba(&self, svg: String, background: Option<u32>, pixels: Vec<Pixels>) -> AsyncTask<Render> {
-        let background = background.map(|rgb| Color::from_rgb((rgb >> 16) as u8, (rgb >> 8) as u8, rgb as u8));
-        AsyncTask::new(Render { shared: Arc::clone(&self.shared), svg, pixels, output: Output::Rgba { background } })
+pub struct EncodePicture {
+    rgba: Uint8Array,
+    width: u32,
+    height: u32,
+    alpha: bool,
+}
+impl Task for EncodePicture {
+    type Output = Vec<u8>;
+    type JsValue = TrackedBuffer;
+    fn compute(&mut self) -> Result<Vec<u8>> {
+        video_skia::encode_picture(&self.rgba, self.width, self.height, self.alpha).map_err(failure)
     }
-
-    #[napi]
-    pub fn png(&self, svg: String, pixels: Vec<Pixels>) -> AsyncTask<Render> {
-        AsyncTask::new(Render { shared: Arc::clone(&self.shared), svg, pixels, output: Output::Png })
+    fn resolve(&mut self, _: Env, output: Vec<u8>) -> Result<TrackedBuffer> {
+        Ok(TrackedBuffer(output))
     }
-
-    #[napi]
-    pub fn close(&self) {
-        self.shared.closed.store(true, Ordering::Release);
-        if let Ok(mut closed) = CLOSED.lock() {
-            closed.push(self.shared.id);
-        }
-    }
+}
+#[napi]
+pub fn encode_picture(
+    rgba: Uint8Array,
+    width: u32,
+    height: u32,
+    alpha: bool,
+) -> AsyncTask<EncodePicture> {
+    AsyncTask::new(EncodePicture {
+        rgba,
+        width,
+        height,
+        alpha,
+    })
 }
 
 // A frame of straight RGBA as planar YUV 4:2:0 for the encoder: BT.709's matrix in the limited
@@ -206,11 +460,12 @@ pub struct ToYuv420 {
 
 impl Task for ToYuv420 {
     type Output = Vec<u8>;
-    type JsValue = Buffer;
+    type JsValue = TrackedBuffer;
 
     fn compute(&mut self) -> Result<Vec<u8>> {
         use yuvutils_rs::{
-            BufferStoreMut, YuvConversionMode, YuvPlanarImageMut, YuvRange, YuvStandardMatrix, rgba_to_yuv420,
+            BufferStoreMut, YuvConversionMode, YuvPlanarImageMut, YuvRange, YuvStandardMatrix,
+            rgba_to_yuv420,
         };
         let (width, height) = (self.width, self.height);
         let expected = width as usize * height as usize * 4;
@@ -249,8 +504,8 @@ impl Task for ToYuv420 {
         Ok(planes)
     }
 
-    fn resolve(&mut self, _env: Env, output: Vec<u8>) -> Result<Buffer> {
-        Ok(output.into())
+    fn resolve(&mut self, _env: Env, output: Vec<u8>) -> Result<TrackedBuffer> {
+        Ok(TrackedBuffer(output))
     }
 }
 
@@ -278,5 +533,42 @@ pub fn read_svg(text: String, font_files: Vec<String>, family: Option<String>) -
 
 #[napi]
 pub fn rgba_to_yuv420(rgba: Uint8Array, width: u32, height: u32) -> AsyncTask<ToYuv420> {
-    AsyncTask::new(ToYuv420 { rgba, width, height })
+    AsyncTask::new(ToYuv420 {
+        rgba,
+        width,
+        height,
+    })
+}
+
+/// Runs built-in layer filters in place on `rgba` (`width × height` straight RGBA). Used when a
+/// layer mixes built-in filters with a custom JS `Pixels.filter` so there is one filter
+/// implementation in Rust and no duplicated TS math.
+#[napi]
+pub fn apply_layer_filters(
+    env: Env,
+    mut rgba: Uint8Array,
+    width: u32,
+    height: u32,
+    box_left: f64,
+    box_top: f64,
+    scale: f64,
+    filters: Unknown,
+) -> Result<()> {
+    let expected = (width as usize) * (height as usize) * 4;
+    if rgba.len() != expected {
+        return Err(Error::from_reason(format!(
+            "a {width}×{height} layer needs {expected} bytes of RGBA, not {}",
+            rgba.len()
+        )));
+    }
+    let decoded: Vec<LayerFilter> = env.from_js_value(filters)?;
+    let placement = Placement {
+        box_left,
+        box_top,
+        scale,
+    };
+    // SAFETY: synchronous N-API call on the JS thread; nothing else aliases `rgba` while this runs.
+    let pixels = unsafe { rgba.as_mut() };
+    video_skia::layer_filters::apply(pixels, width, height, placement, &decoded);
+    Ok(())
 }

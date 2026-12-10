@@ -1,4 +1,4 @@
-import { Animation, Cut, Moment, Video } from "corte-video"
+import { Easing, Animation, Cut, Moment, Video } from "corte-video"
 import { Option, Schema } from "effect"
 import { clamp01, color, font, Frame, lerp, pulse, Safe, size } from "./look.ts"
 import { Said } from "./script.ts"
@@ -79,7 +79,9 @@ export const Turn = Video.view({
           fontSize: size.title,
           font: font.display,
           fill: color.ink,
-          opacity: Moment.isLessThan(now.at, from) ? 0 : Animation.progress(Video.since(now, from), 0, 6, "easeOut"),
+          opacity: Moment.isLessThan(now.at, from)
+            ? 0
+            : Animation.progress(Video.since(now, from), 0, 6, Easing.easeOut),
         })
         .children(text)
     return Frame(h).children(
@@ -146,7 +148,7 @@ export const Landing = Video.view({
   reads: { time: Video.Time, cut: Cut.Cut },
   view: (h) => {
     const now = h.reads.time
-    const settle = Animation.progress(now.frame, 0, 24, "easeOut")
+    const settle = Animation.progress(now.frame, 0, 24, Easing.easeOut)
     // The opening's first frame, as the film drew it.
     const hook = Option.gen(function* () {
       const shot = yield* Cut.find(h.reads.cut, Hook)

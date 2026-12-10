@@ -142,10 +142,11 @@ const fadesOf = (
   out: number,
 ): Curve | undefined => {
   if (fadeIn === undefined && fadeOut === undefined) return undefined
-  const coming = fadeIn === undefined ? () => 1 : fadeAt(fadeIn)
-  const going = fadeOut === undefined ? () => 1 : fadeAt(fadeOut)
+  const coming = fadeIn === undefined ? () => 1 : fadeAt(fadeIn, "in")
+  const going = fadeOut === undefined ? () => 1 : fadeAt(fadeOut, "out")
   const from = seconds(start)
-  return (at) => coming(at - from) * going(out - at)
+  const leave = fadeOut === undefined ? out : out - Duration.toSeconds(fadeOut.over)
+  return (at) => coming(at - from) * going(at - leave)
 }
 
 /**

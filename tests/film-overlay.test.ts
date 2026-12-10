@@ -1,7 +1,7 @@
 import { describe, expect, it } from "@effect/vitest"
 import { Effect, Schema, type Scope } from "effect"
 import { assets } from "../examples/hello-video/settings.ts"
-import { Composition, Film, Moment, type Scene, Video } from "corte-video"
+import { Composition, Film, Moment, type Scene, Transition, Video } from "corte-video"
 import { services } from "./support.ts"
 
 // A view drawn over the shots for as long as the Scope it started in: a logo all film long, a name
@@ -54,7 +54,7 @@ describe("Film.overlay", () => {
         Effect.gen(function* () {
           yield* Film.overlay(Logo)
           yield* Film.shot(A, Effect.sleep("1 second"))
-          yield* Film.shot(B, Effect.sleep("1 second"), { enter: { kind: "fade", over: "0.4 seconds" } })
+          yield* Film.shot(B, Effect.sleep("1 second"), { transition: Transition.fade("0.4 seconds") })
         }),
       )
       // Frame 10 is the fade's middle: both shots, blended, and the logo over them, once, whole.
@@ -134,7 +134,7 @@ describe("Film.overlay", () => {
           yield* Film.shot(
             B,
             Effect.andThen(Film.overlay(Name, { props: { name: "Grace" } }), Effect.sleep("1 second")),
-            { enter: { kind: "fade", over: "0.6 seconds" } },
+            { transition: Transition.fade("0.6 seconds") },
           )
         }),
       )
@@ -166,7 +166,7 @@ describe("Film.overlay", () => {
               yield* brief.stop
               yield* Effect.sleep("0.95 seconds")
             }),
-            { enter: { kind: "fade", over: "0.6 seconds" } },
+            { transition: Transition.fade("0.6 seconds") },
           )
         }),
       )

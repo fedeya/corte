@@ -614,7 +614,7 @@ export function filter<S extends Schema.Codec<unknown, unknown>, E, R>(
     (draw: FilterDraw<S["Type"]>) => (canvas: Canvas, input: unknown, layer: Canvas, placement: Placement) =>
       Effect.gen(function* () {
         const value = yield* decoded(input)
-        canvas.rgba.set(layer.rgba)
+        if (canvas.rgba !== layer.rgba) canvas.rgba.set(layer.rgba)
         yield* Effect.try({
           try: () =>
             draw({ width: canvas.width, height: canvas.height, rgba: canvas.rgba, ...placement }, value, layer),

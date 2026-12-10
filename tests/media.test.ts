@@ -262,7 +262,7 @@ it("takes no sound files and no transitions in a composition drawn frame by fram
         startFrame: 0,
         durationInFrames: 10,
         // @ts-expect-error: only a film's shots enter with a transition.
-        transition: { kind: "fade", startFrame: 0, durationInFrames: 2 },
+        transition: { name: "fade", startFrame: 0, durationInFrames: 2 },
       },
     ],
     prepare: () => Effect.succeed(frame),
