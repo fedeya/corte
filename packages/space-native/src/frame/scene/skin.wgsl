@@ -1,5 +1,24 @@
 // A vertex and the thing it belongs to, and where it lands in the world: bent by its joints
-// when the thing has a skin, then placed. Each module that uses it declares `palette`.
+// when the thing has a skin, then placed. Each module that uses it declares `palette`. And what
+// the mesh's surface says of its own, which the scene and the shadow maps cut it out by.
+
+// As `SurfaceUniform` in layout.rs lays it out.
+struct Surface {
+  // The color it glows in, linear, times its glow map, and 1 when it glows in that rather than in
+  // its own color.
+  glow: vec3<f32>,
+  glows: f32,
+  // The alpha below which its picture cuts it out; 0 reads no alpha.
+  cutoff: f32,
+}
+
+// What the mesh's surface says of its own.
+@group(2) @binding(5) var<uniform> own: Surface;
+
+// The alpha its picture is read with: none at all, as if opaque, where its surface reads none.
+fn alpha_of(texel: vec4<f32>) -> f32 {
+  return select(texel.a, 1.0, own.cutoff <= 0.0);
+}
 
 struct Vertex {
   @location(0) position: vec3<f32>,

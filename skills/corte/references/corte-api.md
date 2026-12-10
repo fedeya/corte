@@ -588,7 +588,15 @@ export const Swirl = Video.view({
   `Space.between(a, b, 0.1)` on a cylinder is a rod from `a` to `b`.
 - Materials: chrome `{ roughness: 0.15, metalness: 1 }`, glass `{ roughness: 0.05, opacity: 0.2 }`,
   car paint `{ roughness: 0.5, metalness: 0.8, coat: {} }`, neon `{ emission: 4 }` with `bloom`,
-  cel shading `{ toon: 3 }` with `outline`.
+  cel shading `{ toon: 3 }` with `outline`, clay `{ matte: true }` whatever else says it shines,
+  under whatever coat it has.
+- A glTF model is drawn as its materials say, part by part: its pictures, metal, roughness, glow,
+  coat, alpha and sides. A thing's `materials: { Tires: { matte: true, coat: { strength: 0 } } }`
+  restyles the parts of one name, here rubber tires under a lacquered body's
+  `material: { coat: {} }`; `Space.read(file)` lists the names in its mesh's `surfaces`, and a
+  misspelled one fails with `InvalidPartError`, naming the ones there are. A model with holes
+  where its faces point the wrong way: `material: { doubleSided: true }`, or a leaf's
+  `materials: { Leaves: { doubleSided: true } }`.
 - `Space.shutter` is motion blur; `Space.project(camera, box, point)` pins a sharp 2D label to a 3D
   point. A world with `antialias: false` in a pixelated, dithered `h.layer` is a 1-bit world.
 

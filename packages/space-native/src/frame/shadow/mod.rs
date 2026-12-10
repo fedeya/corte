@@ -26,8 +26,9 @@ impl Shadow {
         let module = device.create_shader_module(wgpu::ShaderModuleDescriptor { label: Some("shadow"), source: wgpu::ShaderSource::Wgsl(source().into()) });
         let layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
             label: Some("shadow"),
-            // The finish and the normal map go unread, but are bound all the same, as the scene binds them.
-            bind_group_layouts: &[Some(&layouts.cast), Some(&layouts.material), Some(&layouts.material), Some(&layouts.material)],
+            // Of the surface only where its alpha cuts it out is read, and the normal map goes
+            // unread, but they're bound all the same, as the scene binds them.
+            bind_group_layouts: &[Some(&layouts.cast), Some(&layouts.material), Some(&layouts.surface), Some(&layouts.material)],
             immediate_size: 0,
         });
         let (vertex, instance) = (vertex_attributes(), instance_attributes());
@@ -87,6 +88,6 @@ impl Shadow {
         });
         pass.set_pipeline(&self.pipeline);
         pass.set_bind_group(0, &group, &[]);
-        scene.draw(&mut pass, &scene.casters, &|_, _| None)
+        scene.draw(&mut pass, &scene.casters, &|_| None)
     }
 }

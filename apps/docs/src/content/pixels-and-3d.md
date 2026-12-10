@@ -369,11 +369,13 @@ export const things: ReadonlyArray<Space.Thing<"ball" | "box">> = [
 |---|---|
 | `roughness` | From 0, a mirror, to 1, chalk. 0.5 by default once it shines |
 | `metalness` | From 0 to 1. Metal reflects in its own color |
-| `emission` | Glows in its own color. Above 1 it blooms, with `bloom` on |
+| `emission` | Glows in its own color, or in the one a model's part glows in. Above 1 it blooms, with `bloom` on |
 | `opacity` | Below 1 it's glass |
+| `matte` | Matte as clay whatever else says it shines, under whatever coat it has: takes a model's part back to it |
 | `coat` | A clear coat on top, as lacquer or varnish: a sharp glint and the sky reflected over whatever is under it, more at a glancing angle. `roughness` is the coat's own, 0.03 by default; `strength`, from 0 to 1, how much coat, 1 by default |
 | `toon` | Light in this many hard bands |
 | `unlit` | Shows its color and texture exactly, ignoring every light: a screen, a sign, a sprite |
+| `doubleSided` | Both sides of its triangles drawn: a leaf or a flag seen from behind. `false` only the side they face. By default as its mesh says: planes, open sweeps and OBJ files both, a glTF model's parts as their materials say, other meshes one |
 | `normalScale` | How much the thing's normal map tilts its light (see Normal maps): 1 by default, 0 flat, 2 twice as deep, below 0 ridges turned into grooves |
 
 ### Lamps and the sky
@@ -571,7 +573,9 @@ export const Spin = Video.view({
 
 `Space.file` loads an `.obj`, `.gltf` or `.glb` file when the assets load. `size` scales the model so its longest side is that many units, centered and standing on y = 0.
 
-A glTF model is drawn as its materials say, each part of it apart: how metal and how rough it is, its clear coat, or unlit. Where its file keeps metal and roughness in a texture, they're read from it pixel by pixel, so rust on a bumper stays rough and the chrome around it shines, and its normal maps lay its seams, rivets and vents on its parts, as deep as the file's `scale` says; a thing's `normalMap` lays its own instead. A thing's own `material` goes over the model's, field by field, so `{ metalness: 1 }` makes all of it metal and keeps each part's roughness. Its `materials` go over the parts of one name, as the file names its materials, and a name the model doesn't have fails, saying which it has:
+A glTF model is drawn as its materials say, each part of it apart: its own picture, how metal and how rough it is, its glow, its clear coat, how its picture's alpha shows, which sides of it are drawn, or unlit. A car's tires show their own picture and its body its own. Where its file keeps metal and roughness in a texture, they're read from it pixel by pixel, so rust on a bumper stays rough and the chrome around it shines; its lights glow in their own colors, as its emissive texture paints them, as bright as its `emissive_strength` says; a coat in a texture covers only where it says; and its normal maps lay its seams, rivets and vents on its parts, as deep as the file's `scale` says, while a thing's `normalMap` lays its own instead. A blended part is glass, as clear as its base color's alpha, and a cutout part has holes where its alpha is below its cutoff. A part is drawn on one side unless its material says both, as glTF has it, so a model whose faces point the wrong way shows holes it didn't in a viewer that ignores the rule: a thing's `material: { doubleSided: true }` draws every part of it on both sides, and `materials` just the parts of one name.
+
+A thing's own `material` goes over the model's, field by field, so `{ metalness: 1 }` makes all of it metal and keeps each part's roughness, and `{ matte: true }` takes a part back to matte clay. Its `materials` go over the parts of one name, as the file names its materials; a name the model doesn't have fails with an `InvalidPartError` that lists the names it has, and `Space.read` lists them before anything is drawn, in its mesh's `surfaces`:
 
 ```ts
 import { Space } from "corte-video"
@@ -584,11 +588,11 @@ export const car: Space.Thing<"car"> = {
   mesh: "car",
   color: "#FFFFFF",
   material: { coat: { strength: 1 } },
-  materials: { Tires: { roughness: 1, metalness: 0, coat: { strength: 0 } } },
+  materials: { Tires: { matte: true, coat: { strength: 0 } } },
 }
 ```
 
-The car is lacquered and its tires are rubber: what `material` says reaches every part, so the tires take the coat off again. A mesh you build yourself names its parts with `combine`, each part's `name` naming its surfaces. OBJ files bring no materials.
+The car is lacquered and its tires are rubber: what `material` says reaches every part, so the tires take the coat off again. A mesh you build yourself names its parts with `combine`, each part's `name` naming its surfaces, which keep their pictures and sides. OBJ files bring no materials.
 
 A glTF model with a skeleton brings its animations. A thing plays one with `animation: { clip, time }`, in seconds; it loops.
 

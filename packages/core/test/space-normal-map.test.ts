@@ -121,7 +121,13 @@ it.effect("reads a glTF material's normal map, its scale, and the tangents its m
   Effect.gen(function* () {
     const mesh = yield* MeshFiles.glb(relieved({ scale: 0.5, tangents: true }))
     expect(mesh.surfaces).toEqual([
-      { triangles: 2, name: "Hull", material: { normalScale: 0.5, roughness: 0.6, metalness: 0 }, normalMap: bumps },
+      {
+        triangles: 2,
+        name: "Hull",
+        alpha: "opaque",
+        material: { normalScale: 0.5, roughness: 0.6, metalness: 0 },
+        normalMap: bumps,
+      },
     ])
     expect(rounded(mesh.tangents)).toEqual([1, 0, 0, 1, 1, 0, 0, 1, 1, 0, 0, 1, 1, 0, 0, 1])
     // glTF's scale of 1, said or not, is the map as it was made: nothing to say.
@@ -140,9 +146,14 @@ it.effect("reads a glTF material's normal map, its scale, and the tangents its m
     expect(rounded(mirrored.tangents).slice(0, 4)).toEqual([-1, 0, 0, -1])
     // A map read by other texture coordinates can't be laid, and nothing tilts an unlit surface.
     const other = yield* MeshFiles.glb(relieved({ texCoord: 1, scale: 0.5 }))
-    expect(other.surfaces?.[0]).toEqual({ triangles: 2, name: "Hull", material: { roughness: 0.6, metalness: 0 } })
+    expect(other.surfaces?.[0]).toEqual({
+      triangles: 2,
+      name: "Hull",
+      alpha: "opaque",
+      material: { roughness: 0.6, metalness: 0 },
+    })
     const unlit = yield* MeshFiles.glb(relieved({ unlit: true }))
-    expect(unlit.surfaces?.[0]).toEqual({ triangles: 2, name: "Hull", material: { unlit: true } })
+    expect(unlit.surfaces?.[0]).toEqual({ triangles: 2, name: "Hull", alpha: "opaque", material: { unlit: true } })
     // Sized, a model keeps them.
     expect(MeshFiles.fit(mesh, { size: 2 }).tangents).toEqual(mesh.tangents)
   }),

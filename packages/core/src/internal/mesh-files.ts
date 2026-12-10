@@ -7,12 +7,14 @@ import {
   type Mesh as GltfMesh,
   type Node,
   type Skin as GltfSkin,
+  type Texture,
+  type TextureInfo,
   Logger,
   MathUtils,
   PlatformIO,
   Primitive,
 } from "@gltf-transform/core"
-import { ALL_EXTENSIONS, type Clearcoat } from "@gltf-transform/extensions"
+import { ALL_EXTENSIONS, type Clearcoat, type EmissiveStrength } from "@gltf-transform/extensions"
 import { createDecoderModule } from "draco3dgltf"
 import * as Effect from "effect/Effect"
 import * as FileSystem from "effect/FileSystem"
@@ -338,6 +340,10 @@ const fromDocument = (document: Document): Result.Result<Mesh, InvalidGltfError>
       for (const primitive of mesh.listPrimitives()) {
         // Only triangles: points, lines, strips and fans draw nothing here.
         if (primitive.getMode() !== Primitive.Mode.TRIANGLES) continue
+        // A cutout whose base color's alpha is below its cutoff is cut out everywhere: glTF draws
+        // none of it, nor its shadow.
+        const made = primitive.getMaterial()
+        if (made !== null && made.getAlphaMode() === "MASK" && made.getAlpha() < made.getAlphaCutoff()) continue
         const positionAccessor = primitive.getAttribute("POSITION")
         if (positionAccessor === null) {
           return yield* Result.fail(new InvalidGltfError({ issue: "A glTF primitive has no positions" }))
@@ -450,7 +456,13 @@ const fromDocument = (document: Document): Result.Result<Mesh, InvalidGltfError>
               }),
             )
           }
-          triangles.push(base + corner)
+        }
+        // A mirrored node's triangles turn the other way: turned back, they face out, as glTF draws
+        // them, and one side of them is culled.
+        for (let at = 0; at + 2 < corners.length; at += 3) {
+          const [a = 0, b = 0, c = 0] = [corners[at], corners[at + 1], corners[at + 2]]
+          if (mirror) triangles.push(base + a, base + c, base + b)
+          else triangles.push(base + a, base + b, base + c)
         }
         drawn.push({ triangles: Math.floor(corners.length / 3), material, coordinates: coordinates !== undefined })
       }
@@ -470,41 +482,22 @@ const fromDocument = (document: Document): Result.Result<Mesh, InvalidGltfError>
     if (scene !== undefined) for (const node of scene.listChildren()) yield* visit(node, identity, 0)
     else for (const mesh of root.listMeshes()) yield* place(mesh, identity, null)
     if (triangles.length === 0) return yield* Result.fail(new InvalidGltfError({ issue: "The glTF has no triangles" }))
-    const image = textured ? imageOf(document) : undefined
     const skin = skinned ? skinOf(document, numbered, Float32Array.from(joints), Float32Array.from(weights)) : undefined
     // A surface a primitive, as glTF draws them: each its own, and sorted by where it is when clear.
     // Surfaces that use one texture share its picture.
-    const surfaces = drawn.map(({ triangles: count, material, coordinates }): Surface => {
-      const texture = material?.getMetallicRoughnessTexture() ?? null
-      const finish =
-        coordinates && texture !== null && (material?.getMetallicRoughnessTextureInfo()?.getTexCoord() ?? 0) === 0
-          ? (texture.getImage() ?? undefined)
-          : undefined
-      const relief = material?.getNormalTexture() ?? null
-      const normalMap =
-        coordinates && relief !== null && (material?.getNormalTextureInfo()?.getTexCoord() ?? 0) === 0
-          ? (relief.getImage() ?? undefined)
-          : undefined
-      const made = material === null ? undefined : materialOf(material, finish !== undefined, normalMap !== undefined)
-      const lit = made?.unlit !== true
-      const name = material?.getName() ?? ""
-      return {
-        triangles: count,
-        ...(name === "" ? {} : { name }),
-        ...(made === undefined ? {} : { material: made }),
-        ...(finish === undefined || !lit ? {} : { finish }),
-        ...(normalMap === undefined || !lit ? {} : { normalMap }),
-      }
-    })
+    const surfaces = drawn.map(({ triangles: count, material, coordinates }): Surface => ({
+      triangles: count,
+      ...(material === null ? { alpha: "opaque" } : surfaceOf(material, coordinates)),
+    }))
+    // Each surface's material says whether it's drawn on both sides, as the file's does; one with
+    // no material is drawn on one and opaque, as glTF's default material is.
     const mesh: Mesh = {
       positions: Float32Array.from(positions),
       normals: Float32Array.from(normals),
       colors: Float32Array.from(colors),
       triangles: Uint32Array.from(triangles),
-      doubleSided: true,
       ...(textured ? { uvs: Float32Array.from(uvs) } : {}),
       ...(textured && everyTangent && tangents.length > 0 ? { tangents: Float32Array.from(tangents) } : {}),
-      ...(image === undefined ? {} : { image }),
       ...(skin === undefined ? {} : { skin }),
       ...(surfaces.some((surface) => Object.keys(surface).length > 1) ? { surfaces } : {}),
     }
@@ -515,45 +508,92 @@ const fromDocument = (document: Document): Result.Result<Mesh, InvalidGltfError>
 const share = (value: number) => Math.min(1, Math.max(0, value))
 
 /**
- * What a glTF material is made of, as Space's materials say it: its metalness and roughness, as
- * glTF's defaults of 1 have them when it doesn't say, its clear coat, or unlit. Its
- * metallic-roughness texture is the surface's finish, which these scale, when `finished`; one
- * that can't be read, from other texture coordinates or another file, leaves the surface matte
- * unless a thing says, as its factors alone would make it a dull metal. A coat from a texture,
- * which a surface can't hold, leaves it uncoated, and a coat's roughness from one Space's default.
- * Its normal map's `scale` is its `normalScale` when the map is read, `relieved`.
+ * The picture of a texture a material names, when it can be laid: by the first texture
+ * coordinates, which a primitive with `coordinates` has. One by other coordinates, or with no
+ * picture glTF Transform read, can't.
  */
-const materialOf = (material: GltfMaterial, finished: boolean, relieved: boolean): Material | undefined => {
-  if (material.getExtension("KHR_materials_unlit") !== null) return { unlit: true }
-  const coat = material.getExtension<Clearcoat>("KHR_materials_clearcoat")
-  const strength = coat === null || coat.getClearcoatTexture() !== null ? 0 : share(coat.getClearcoatFactor())
+const laid = (texture: Texture | null, info: TextureInfo | null, coordinates: boolean): Uint8Array | undefined =>
+  coordinates && texture !== null && (info?.getTexCoord() ?? 0) === 0 ? (texture.getImage() ?? undefined) : undefined
+
+/**
+ * What a glTF material makes a surface: its name, its pictures, and what it's made of, as Space's
+ * materials say it, an unlit one only its picture and how its alpha shows.
+ *
+ * Its metalness and roughness are as glTF's defaults of 1 have them when it doesn't say, and its
+ * metallic-roughness texture is the surface's finish, which these scale; one that can't be laid
+ * leaves the surface matte unless a thing says, as its factors alone would make it a dull metal.
+ * Its emissive factor is the surface's glow, at its `emissive_strength`, and its emissive texture
+ * the glow map; one that can't be laid leaves it dark, rather than glowing all over. Its clear coat
+ * is its coat, and the coat's textures its coat maps; a coat's texture that can't be laid leaves it
+ * uncoated, and a coat roughness's leaves Space's default. Its normal map's `scale` is its
+ * `normalScale`, and its `doubleSided` its own. Its alpha mode is its surface's `alpha`: a blended
+ * material's base color alpha is its opacity, and a cutout's alpha cutoff is the surface's over its
+ * base color's alpha, which Space's cutoff doesn't read.
+ */
+const surfaceOf = (material: GltfMaterial, coordinates: boolean): Omit<Surface, "triangles"> => {
+  const name = material.getName()
+  const image = laid(material.getBaseColorTexture(), material.getBaseColorTextureInfo(), coordinates)
+  const alpha = material.getAlpha()
+  const mode = material.getAlphaMode()
+  // A cutout cuts where the picture's alpha times the base color's is below its cutoff: where the
+  // picture's is below the cutoff over the base color's. One that can never reach it isn't read.
+  const cutoff = alpha > 0 ? share(material.getAlphaCutoff() / alpha) : 0
+  const shown: Omit<Surface, "triangles"> = {
+    ...(name === "" ? {} : { name }),
+    ...(image === undefined ? {} : { image }),
+    alpha: mode === "OPAQUE" ? "opaque" : mode === "BLEND" ? "blend" : { cutoff },
+  }
+  const opacity = mode === "BLEND" && alpha < 1 ? { opacity: share(alpha) } : {}
+  const sided = material.getDoubleSided() ? { doubleSided: true } : {}
+  if (material.getExtension("KHR_materials_unlit") !== null) {
+    return { ...shown, material: { unlit: true, ...opacity, ...sided } }
+  }
+  const finish = laid(material.getMetallicRoughnessTexture(), material.getMetallicRoughnessTextureInfo(), coordinates)
+  const normalMap = laid(material.getNormalTexture(), material.getNormalTextureInfo(), coordinates)
   const scale = material.getNormalScale()
+  const [red = 0, green = 0, blue = 0] = material.getEmissiveFactor()
+  const glowMap = laid(material.getEmissiveTexture(), material.getEmissiveTextureInfo(), coordinates)
+  const glows = red + green + blue > 0 && (material.getEmissiveTexture() === null || glowMap !== undefined)
+  const strength =
+    material.getExtension<EmissiveStrength>("KHR_materials_emissive_strength")?.getEmissiveStrength() ?? 1
+  const coat = material.getExtension<Clearcoat>("KHR_materials_clearcoat")
+  const coatMap =
+    coat === null ? undefined : laid(coat.getClearcoatTexture(), coat.getClearcoatTextureInfo(), coordinates)
+  const coatRoughnessMap =
+    coat === null
+      ? undefined
+      : laid(coat.getClearcoatRoughnessTexture(), coat.getClearcoatRoughnessTextureInfo(), coordinates)
+  const coated = coat !== null && (coat.getClearcoatTexture() === null || coatMap !== undefined)
+  const coatStrength = coated ? share(coat.getClearcoatFactor()) : 0
   const made: Material = {
-    ...(relieved && scale !== 1 ? { normalScale: scale } : {}),
-    ...(material.getMetallicRoughnessTexture() === null || finished
+    ...(normalMap !== undefined && scale !== 1 ? { normalScale: scale } : {}),
+    ...(material.getMetallicRoughnessTexture() === null || finish !== undefined
       ? { roughness: share(material.getRoughnessFactor()), metalness: share(material.getMetallicFactor()) }
       : {}),
-    ...(coat !== null && strength > 0
+    ...(coat !== null && coatStrength > 0
       ? {
           coat: {
-            strength,
-            ...(coat.getClearcoatRoughnessTexture() === null
+            strength: coatStrength,
+            ...(coat.getClearcoatRoughnessTexture() === null || coatRoughnessMap !== undefined
               ? { roughness: share(coat.getClearcoatRoughnessFactor()) }
               : {}),
           },
         }
       : {}),
+    ...(glows && strength > 0 ? { emission: strength } : {}),
+    ...opacity,
+    ...sided,
   }
-  return Object.keys(made).length === 0 ? undefined : made
-}
-
-/** The bytes of the first base color texture a glTF's materials use. */
-const imageOf = (document: Document): Uint8Array | undefined => {
-  for (const material of document.getRoot().listMaterials()) {
-    const bytes = material.getBaseColorTexture()?.getImage()
-    if (bytes !== undefined && bytes !== null) return bytes
+  return {
+    ...shown,
+    ...(Object.keys(made).length === 0 ? {} : { material: made }),
+    ...(finish === undefined ? {} : { finish }),
+    ...(normalMap === undefined ? {} : { normalMap }),
+    ...(made.emission === undefined ? {} : { glow: [red, green, blue] as const }),
+    ...(made.emission === undefined || glowMap === undefined ? {} : { glowMap }),
+    ...(made.coat === undefined || coatMap === undefined ? {} : { coatMap }),
+    ...(made.coat?.roughness === undefined || coatRoughnessMap === undefined ? {} : { coatRoughnessMap }),
   }
-  return undefined
 }
 
 /** A glTF document's skeleton, every node a bone, its skins' joints in a row, and its animations. */

@@ -41,6 +41,6 @@ impl Clear {
         });
         pass.set_bind_group(0, &view.group, &[]);
         let pipelines = &self.pipelines[many];
-        scene.draw(&mut pass, &scene.clears, &|batch, mesh| Some(&pipelines[usize::from(mesh.double_sided)][usize::from(batch.mirrored)]))
+        scene.draw(&mut pass, &scene.clears, &|batch| Some(&pipelines[usize::from(batch.double_sided)][usize::from(batch.mirrored)]))
     }
 }

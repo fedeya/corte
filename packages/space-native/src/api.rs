@@ -9,7 +9,7 @@ use napi_derive::napi;
 
 use crate::frame::Exposure;
 use crate::layout::{INSTANCE_FLOATS, Instance};
-use crate::store::Stage;
+use crate::store::{Stage, Surface};
 use crate::world::World;
 use crate::{failure, gpu, text};
 
@@ -74,6 +74,21 @@ pub struct FrameTexture {
     pub color: bool,
 }
 
+/// What a mesh's surface holds of its own: the textures added before it that it reads pixel by
+/// pixel, each -1 without one (its roughness in green and metalness in blue, the colors it glows
+/// in, how much clear coat it has in red, and the coat's roughness in green); the color it glows
+/// in, linear, which its glow map scales, or none to glow in its own color; and the alpha below
+/// which its picture cuts it out, 0 to read no alpha.
+#[napi(object)]
+pub struct MeshSurface {
+    pub finish: i32,
+    pub glow_map: i32,
+    pub coat: i32,
+    pub coat_roughness: i32,
+    pub glow: Option<Vec<f64>>,
+    pub cutoff: f64,
+}
+
 /// The meshes and textures one source of 3D draws with, on the process's GPU.
 #[napi]
 pub struct Renderer {
@@ -95,13 +110,30 @@ impl Renderer {
     }
 
     /// A mesh: twenty-four floats a vertex (position, normal, texture coordinates, color, a pad,
-    /// four joints, four weights and a tangent) and three indices a triangle, and the texture added
-    /// before it that its roughness (green) and metalness (blue) are read from, or -1. With
+    /// four joints, four weights and a tangent) and three indices a triangle, and what its surface
+    /// holds of its own: textures added before it, its glow and where its alpha cuts it out. With
     /// `make_tangents`, its tangents are made as MikkTSpace makes them, as normal maps are baked
-    /// against, whatever the vertices say. Its number is the order it was added in.
+    /// against, whatever the vertices say. Its number is the order it was added in. Which of its
+    /// sides are drawn is each thing's, in its instance's flags.
     #[napi]
-    pub fn add_mesh(&self, vertices: Float32Array, indices: Uint32Array, double_sided: bool, finish: i32, make_tangents: bool) -> Result<u32> {
-        self.stage.add_mesh(&vertices, &indices, double_sided, finish, make_tangents)
+    pub fn add_mesh(&self, vertices: Float32Array, indices: Uint32Array, surface: MeshSurface, make_tangents: bool) -> Result<u32> {
+        let glow = match surface.glow.as_deref() {
+            None => None,
+            Some(&[r, g, b]) if [r, g, b].iter().all(|c| c.is_finite() && *c >= 0.0) => Some([r as f32, g as f32, b as f32]),
+            Some(given) => return Err(failure(format!("a surface glows in three numbers of 0 or more; it has {given:?}"))),
+        };
+        if !(0.0..=1.0).contains(&surface.cutoff) {
+            return Err(failure(format!("a surface's alpha cuts it out from 0 to 1; it has {}", surface.cutoff)));
+        }
+        let surface = Surface {
+            finish: surface.finish,
+            glow_map: surface.glow_map,
+            coat: surface.coat,
+            coat_roughness: surface.coat_roughness,
+            glow,
+            cutoff: surface.cutoff as f32,
+        };
+        self.stage.add_mesh(&vertices, &indices, &surface, make_tangents)
     }
 
     /// A texture of straight RGBA, `pixelated` to keep its texels square up close: colors encoded

@@ -27,8 +27,13 @@ struct Light {
 
 @group(1) @binding(0) var albedo_map: texture_2d<f32>;
 @group(1) @binding(1) var albedo_sampler: sampler;
+// The mesh's surface, pixel by pixel: its finish, the colors it glows in, and its coat's two
+// pictures, white where it has none. What it says of its glow and its alpha is in skin.wgsl.
 @group(2) @binding(0) var finish_map: texture_2d<f32>;
-@group(2) @binding(1) var finish_sampler: sampler;
+@group(2) @binding(1) var surface_sampler: sampler;
+@group(2) @binding(2) var glow_map: texture_2d<f32>;
+@group(2) @binding(3) var coat_map: texture_2d<f32>;
+@group(2) @binding(4) var coat_roughness_map: texture_2d<f32>;
 @group(3) @binding(0) var normal_map: texture_2d<f32>;
 @group(3) @binding(1) var normal_sampler: sampler;
 
@@ -44,7 +49,7 @@ struct Lit {
   @location(7) unlit: f32,
   // How much clear coat, and its roughness.
   @location(8) coat: vec2<f32>,
-  // Which of roughness (1) and metalness (2) its mesh's finish scales.
+  // Which of its roughness, metalness, coat and coat roughness its mesh's pictures scale.
   @location(9) finish: f32,
   // The way its texture's `u` grows in the world, w the side its `v` goes.
   @location(10) tangent: vec4<f32>,
@@ -194,6 +199,11 @@ fn relieved(in: Lit, normal: vec3<f32>) -> vec3<f32> {
 
 fn shade(in: Lit, front: bool) -> Shaded {
   let texel = textureSample(albedo_map, albedo_sampler, in.uv);
+  // The surface's pictures, each read where its flag says, white where it has none.
+  let finish = textureSample(finish_map, surface_sampler, in.uv);
+  let glowing = textureSample(glow_map, surface_sampler, in.uv).rgb;
+  let coat_read = textureSample(coat_map, surface_sampler, in.uv).r;
+  let coat_roughness_read = textureSample(coat_roughness_map, surface_sampler, in.uv).g;
   var surface = normalize(in.normal);
   // The normal map tilts the normal it was made against, the front's; a face seen from behind,
   // drawn on both sides, is lit by its other side, tilted alike.
@@ -203,18 +213,21 @@ fn shade(in: Lit, front: bool) -> Shaded {
     normal = -normal;
   }
   let albedo = texel.rgb * in.color.rgb;
+  // What it glows in, as much as its emission says: its own color, or the one its surface glows
+  // in, pixel by pixel, as a glTF's emissive factor and texture say.
+  let glow = select(albedo, own.glow * glowing, own.glows > 0.5) * in.material.z;
   if (in.unlit > 0.5) {
     // As it is, whatever the light, and glowing on top if it glows.
     var flat: Shaded;
     flat.normal = surface;
     flat.fresnel = 0.0;
     flat.reflected = vec3<f32>(0.0);
-    flat.color = albedo * (1.0 + in.material.z);
+    flat.color = albedo + glow;
     return flat;
   }
-  // A finish read pixel by pixel scales what the material says, as a glTF's metallic-roughness
-  // texture does: green the roughness, blue the metalness, each where its flag says it's read.
-  let finish = textureSample(finish_map, finish_sampler, in.uv);
+  // Pictures read pixel by pixel scale what the material says, as a glTF's textures do: the
+  // finish's green the roughness and blue the metalness, the coat's red how much coat, and the
+  // coat roughness's green the coat's, each where its flag says it's read.
   let reads = u32(in.finish + 0.5);
   let roughness = clamp(in.material.x * select(1.0, finish.g, (reads & FINISH_ROUGHNESS) != 0u), 0.02, 1.0);
   let metalness = in.material.y * select(1.0, finish.b, (reads & FINISH_METALNESS) != 0u);
@@ -227,9 +240,9 @@ fn shade(in: Lit, front: bool) -> Shaded {
   // under it, which reflects more at a glancing angle and lets through what it doesn't reflect.
   // It lies smooth over the relief a normal map draws, as varnish over wood grain, as glTF's
   // clearcoat, three.js and Blender have it: it's shaded by the surface as it is.
-  let coat = in.coat.x;
+  let coat = in.coat.x * select(1.0, coat_read, (reads & FINISH_COAT) != 0u);
   let coated = coat > 0.0;
-  let coat_roughness = clamp(in.coat.y, 0.02, 1.0);
+  let coat_roughness = clamp(in.coat.y * select(1.0, coat_roughness_read, (reads & FINISH_COAT_ROUGHNESS) != 0u), 0.02, 1.0);
   let coat_glancing = glancing(dot(surface, toward_eye));
   let coat_fresnel = coat * (0.04 + 0.96 * coat_glancing);
   let under = 1.0 - coat_fresnel;
@@ -310,7 +323,7 @@ fn shade(in: Lit, front: bool) -> Shaded {
     out.fresnel = max(out.fresnel, coat * coat_glancing * (1.0 - coat_roughness));
   }
   // Its own glow is under the coat too, as glTF's clearcoat dims emission.
-  out.color = (diffuse * light + glint + albedo * in.material.z) * under + coat_glint + out.reflected;
+  out.color = (diffuse * light + glint + glow) * under + coat_glint + out.reflected;
   return out;
 }
 
@@ -323,7 +336,7 @@ struct Samples {
 
 @fragment
 fn fs_scene(in: Lit, @builtin(front_facing) front: bool) -> Samples {
-  if (textureSample(albedo_map, albedo_sampler, in.uv).a < 0.5) {
+  if (alpha_of(textureSample(albedo_map, albedo_sampler, in.uv)) < own.cutoff) {
     discard;
   }
   let shaded = shade(in, front);
@@ -339,8 +352,12 @@ fn fs_scene(in: Lit, @builtin(front_facing) front: bool) -> Samples {
 // alpha does across the pixel, so its edge is smooth where `fs_scene` cuts it hard.
 @fragment
 fn fs_scene_covered(in: Lit, @builtin(front_facing) front: bool) -> Samples {
-  let alpha = textureSample(albedo_map, albedo_sampler, in.uv).a;
-  let coverage = clamp((alpha - 0.5) / max(fwidth(alpha), 1e-4) + 0.5, 0.0, 1.0);
+  let alpha = alpha_of(textureSample(albedo_map, albedo_sampler, in.uv));
+  // Where its alpha doesn't change across the pixel, there's no edge to smooth: it's covered
+  // where it reaches the cutoff, as `fs_scene` has it, an alpha of 1 at a cutoff of 1 included.
+  let across = fwidth(alpha);
+  let edge = select(clamp((alpha - own.cutoff) / max(across, 1e-4) + 0.5, 0.0, 1.0), select(0.0, 1.0, alpha >= own.cutoff), across < 1e-4);
+  let coverage = select(edge, 1.0, own.cutoff <= 0.0);
   if (coverage <= 0.0) {
     discard;
   }
@@ -356,12 +373,12 @@ fn fs_scene_covered(in: Lit, @builtin(front_facing) front: bool) -> Samples {
 // and what it reflects whatever its opacity. Fogged as the samples behind it were.
 @fragment
 fn fs_clear(in: Lit, @builtin(front_facing) front: bool) -> @location(0) vec4<f32> {
-  let texel = textureSample(albedo_map, albedo_sampler, in.uv);
-  if (texel.a < 0.02) {
+  let alpha = alpha_of(textureSample(albedo_map, albedo_sampler, in.uv));
+  if (alpha < 0.02) {
     discard;
   }
   let shaded = shade(in, front);
-  let opacity = clamp(in.color.a * texel.a + (1.0 - in.color.a) * shaded.fresnel, 0.0, 1.0);
+  let opacity = clamp(in.color.a * alpha + (1.0 - in.color.a) * shaded.fresnel, 0.0, 1.0);
   var color = (shaded.color - shaded.reflected) * opacity + shaded.reflected;
   let amount = mist(in.depth, in.world.y);
   color = mix(color, frame.fog * opacity, amount);

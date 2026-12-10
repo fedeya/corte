@@ -86,7 +86,7 @@ laid_out! {
         mesh: f32,
         /// The texture it's painted with, or -1.
         texture: f32,
-        /// What it does: `CASTS_SHADOW`, `MIRRORED` and `CLEAR`.
+        /// What it does: `CASTS_SHADOW`, `MIRRORED`, `CLEAR` and `DOUBLE_SIDED`.
         flags: f32,
         /// The texture that tilts its normals, or -1.
         normal_map: f32,
@@ -95,8 +95,9 @@ laid_out! {
         model_y: [f32; 4],
         model_z: [f32; 4],
         /// The rows of the matrix that turns its normals, each with a number of its material's:
-        /// how much clear coat it has, the coat's roughness, and which of its roughness and
-        /// metalness its mesh's finish scales (`FINISH_ROUGHNESS`, `FINISH_METALNESS`).
+        /// how much clear coat it has, the coat's roughness, and which of these and of its
+        /// roughness and metalness its mesh's pictures scale (`FINISH_ROUGHNESS`,
+        /// `FINISH_METALNESS`, `FINISH_COAT`, `FINISH_COAT_ROUGHNESS`).
         normal_x: Vec3,
         coat: f32,
         normal_y: Vec3,
@@ -143,14 +144,22 @@ pub(crate) const INSTANCE_ATTRIBUTES: [(u32, &str, &str); 9] = [
 pub(crate) const CASTS_SHADOW: u32 = 1;
 pub(crate) const MIRRORED: u32 = 2;
 pub(crate) const CLEAR: u32 = 4;
+/// Drawn on both sides of its triangles, as its material says: none of them culled.
+pub(crate) const DOUBLE_SIDED: u32 = 8;
 
-// What a mesh's finish scales, in an instance's `finish`.
+// What a mesh's pictures scale, in an instance's `finish`: its finish's green the roughness and
+// blue the metalness, its coat's red how much coat, and its coat roughness's green the coat's.
 pub(crate) const FINISH_ROUGHNESS: u32 = 1;
 pub(crate) const FINISH_METALNESS: u32 = 2;
+pub(crate) const FINISH_COAT: u32 = 4;
+pub(crate) const FINISH_COAT_ROUGHNESS: u32 = 8;
 
 /// The constants the scene's shaders share with this side, as WGSL declares them.
 pub(crate) fn wgsl_constants() -> String {
-    format!("const FINISH_ROUGHNESS: u32 = {FINISH_ROUGHNESS}u;\nconst FINISH_METALNESS: u32 = {FINISH_METALNESS}u;\n")
+    [("FINISH_ROUGHNESS", FINISH_ROUGHNESS), ("FINISH_METALNESS", FINISH_METALNESS), ("FINISH_COAT", FINISH_COAT), ("FINISH_COAT_ROUGHNESS", FINISH_COAT_ROUGHNESS)]
+        .iter()
+        .map(|(name, value)| format!("const {name}: u32 = {value}u;\n"))
+        .collect()
 }
 
 /// The field named `name`: only ever one the tables here name, as a test checks.
@@ -277,6 +286,21 @@ laid_out! {
 }
 
 laid_out! {
+    /// What a mesh's surface says of its own, as skin.wgsl's `Surface` reads it: the color it glows
+    /// in, and where its picture's alpha cuts it out.
+    pub(crate) struct SurfaceUniform {
+        /// The color it glows in, linear, times its glow map, and 1 when it glows in that rather
+        /// than in its own color.
+        glow: Vec3,
+        glows: f32,
+        /// The alpha below which its picture cuts it out; 0 reads no alpha, as if every pixel
+        /// were opaque.
+        cutoff: f32,
+        _cutoff: [f32; 3],
+    }
+}
+
+laid_out! {
     /// A lamp, as scene.wgsl's `Light` reads it.
     pub(crate) struct LampUniform {
         position: Vec3,
@@ -343,6 +367,11 @@ mod tests {
     #[test]
     fn a_lamp_is_laid_out_as_the_shaders_read_it() {
         same_as_shaders(LampUniform::FIELDS, size_of::<LampUniform>(), "Light");
+    }
+
+    #[test]
+    fn a_surface_is_laid_out_as_the_shaders_read_it() {
+        same_as_shaders(SurfaceUniform::FIELDS, size_of::<SurfaceUniform>(), "Surface");
     }
 
     #[test]
