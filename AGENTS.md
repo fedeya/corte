@@ -51,6 +51,8 @@ source is needed, clone the repo at the pinned revision.
 These come from reading what slowed down a day of sessions: messages that only said "yes", design
 that had to be pushed twice, and review loops that didn't end.
 
+- **Investigate before proposing.** Use [investigate-issue](.agents/skills/investigate-issue/SKILL.md)
+  when asked to find or prioritize an issue or explain an issue and recommend a design.
 - **Design the version you'd keep.** corte isn't public yet, so propose the design you'd pick if
   nothing had to keep working: films, examples and APIs move with it. A design shaped to keep
   today's code running is a compromise; offer it only as one, next to the other.
