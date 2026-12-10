@@ -182,7 +182,6 @@ it.effect("draws a shape whose fill is undefined without a fill", () =>
     })
     const backdrop = Scene.Rect({ at: { x: 0, y: 0 }, width: 60, height: 60, fill: "#000000" })
     const drawn = yield* look(Scene.Frame({ width: 60, height: 60, root: Scene.Group({ children: [backdrop, ring] }) }))
-    expect(drawn.svg).toContain('fill="none"')
     expect(drawn.at(10, 30)).toEqual([255, 255, 255])
     expect(drawn.at(30, 30)).toEqual([0, 0, 0])
   }).pipe(Effect.provide(services)),

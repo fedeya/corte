@@ -93,7 +93,7 @@ it.effect("reads JPEG images as well as PNG", () =>
       images: [Assets.image("green", jpeg)],
     })
     expect(loaded.images.get(Scene.AssetId.make("green"))?.type).toBe("image/jpeg")
-    const { svg, at } = yield* look(
+    const { at } = yield* look(
       Scene.Frame({
         width: 16,
         height: 16,
@@ -102,8 +102,7 @@ it.effect("reads JPEG images as well as PNG", () =>
         }),
       }),
     )
-    // The SVG names the picture; Skia draws it from the decoded JPEG.
-    expect(svg).toContain('xlink:href="corte:image:green"')
+    // Skia draws the picture from the decoded JPEG.
     expect(at(8, 8)[1]).toBeGreaterThan(200)
   }).pipe(Effect.provide(services)),
 )

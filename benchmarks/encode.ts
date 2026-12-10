@@ -53,7 +53,6 @@ const verify = Effect.fn("SkiaProbe.verify")(function* () {
             prepare: () =>
               Effect.succeed({
                 png: canvas.png,
-                svg: canvas.svg,
                 rgba: (frame, options) =>
                   supplied++ === 0
                     ? canvas.rgba(frame, options)

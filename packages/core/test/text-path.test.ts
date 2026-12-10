@@ -16,8 +16,6 @@ it.effect("runs text along a curve, its anchor at an offset along it", () =>
   Effect.gen(function* () {
     const { look } = yield* skia()
     const centered = yield* look(frame(along({ d: arch, offset: 0.5 }, { textAlign: "center" })))
-    expect(centered.svg).toContain("<textPath")
-    expect(centered.svg).toContain('startOffset="50%"')
     const columns = centered.inkColumns()
     const middle = ((columns[0] ?? 0) + (columns.at(-1) ?? 0)) / 2
     expect(Math.abs(middle - 200)).toBeLessThan(8)

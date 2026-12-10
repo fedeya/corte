@@ -3,7 +3,6 @@ import { Effect, FileSystem, Path, Schema } from "effect"
 import { Assets, Scene, Video, VideoUI } from "corte-video"
 import * as Layers from "../src/render/layers.ts"
 import * as Layout from "../src/render/layout.ts"
-import * as Svg from "../src/render/svg.ts"
 import { fonts, services, skia, withCache } from "../../../tests/support.ts"
 
 const viewport = { width: 120, height: 80 }
@@ -642,24 +641,6 @@ it.effect("lets go of a frame's layers once it's drawn, and draws frames of many
     yield* Effect.forEach([41, 42, 43, 44, 45, 46, 47], (width) => canvas.rgba(sized(width)), { concurrency: 4 })
     expect(difference(yield* canvas.rgba(sized(40)), first)).toBe(0)
   }).pipe(Effect.scoped, Effect.provide(services)),
-)
-
-it.effect("writes a layer as a plain group for a rasterizer that doesn't draw layers", () =>
-  Effect.gen(function* () {
-    const { canvas, loaded } = yield* skia()
-    const scene = frame(pixelated(1 / 4, disc))
-    const plain = yield* Svg.render({
-      scene: yield* Layout.laidOut(scene, loaded.fonts, new Map()),
-      fonts: loaded.fonts,
-      hrefs: { image: () => undefined, video: () => undefined },
-    })
-    expect(plain).toContain("<ellipse")
-    expect(plain).not.toContain("<image")
-    // Drawn, the layer shows its pixels in its children's place, scaled up as squares.
-    const drawn = yield* canvas.svg(scene)
-    expect(drawn).not.toContain("<ellipse")
-    expect(drawn).toContain('preserveAspectRatio="none" image-rendering="optimizeSpeed"')
-  }).pipe(Effect.provide(services)),
 )
 
 // A still filmed as phone footage: zoomed far past the frame, turned, softened by a blur, in a

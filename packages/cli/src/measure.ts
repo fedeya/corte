@@ -22,7 +22,6 @@ const drawing = new Map<string, string>([
   [Measure.drawing.source, "source"],
   [Measure.drawing.filters, "filters"],
   [Measure.drawing.footage, "footage"],
-  [Measure.drawing.svg, "svg"],
   [Measure.drawing.raster, "raster"],
 ])
 

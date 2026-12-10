@@ -25,7 +25,7 @@ const assetKinds = {
  *
  * @category errors
  */
-export class MissingAsset extends Schema.TaggedError<MissingAsset>()("MissingAsset", {
+export class MissingAsset extends Schema.TaggedError<MissingAsset>("corte/Rasterizer/MissingAsset")("MissingAsset", {
   kind: Schema.Literals(["font", "image", "video", "source", "filter"]),
   /** The key it was asked for by, which the composition's assets don't declare. */
   key: Schema.String,
@@ -44,19 +44,18 @@ export class MissingAsset extends Schema.TaggedError<MissingAsset>()("MissingAss
  *
  * @category errors
  */
-export class TextWithoutFontError extends Schema.TaggedError<TextWithoutFontError>("corte/Svg/TextWithoutFontError")(
-  "TextWithoutFontError",
-  {
-    /** Where the text is in the frame, as `corte inspect` prints the frame. */
-    node: Schema.String,
-    /** What it says. */
-    text: Schema.String,
-    /** The frame it happened in, once a render, a strip or `corte frame` knows it. */
-    frame: Schema.optionalKey(FrameIndex),
-    /** Why Google's Inter, which a film that declares no font is set in, isn't there. */
-    unavailable: Schema.optionalKey(Schema.String),
-  },
-) {
+export class TextWithoutFontError extends Schema.TaggedError<TextWithoutFontError>(
+  "corte/Rasterizer/TextWithoutFontError",
+)("TextWithoutFontError", {
+  /** Where the text is in the frame, as `corte inspect` prints the frame. */
+  node: Schema.String,
+  /** What it says. */
+  text: Schema.String,
+  /** The frame it happened in, once a render, a strip or `corte frame` knows it. */
+  frame: Schema.optionalKey(FrameIndex),
+  /** Why Google's Inter, which a film that declares no font is set in, isn't there. */
+  unavailable: Schema.optionalKey(Schema.String),
+}) {
   override get message(): string {
     const said = JSON.stringify(this.text.length > 40 ? `${this.text.slice(0, 39)}…` : this.text)
     const where = this.frame === undefined ? "" : ` in frame ${this.frame}`
@@ -195,17 +194,10 @@ export interface Canvas {
    */
   readonly rgba: (
     frame: Scene.Frame,
-    options?: { readonly background?: string },
+    options?: { readonly background?: string | undefined },
   ) => Effect.Effect<Uint8Array, DrawError>
   /** The frame as a PNG, transparent where nothing is drawn. */
   readonly png: (frame: Scene.Frame) => Effect.Effect<Uint8Array, DrawError>
-  /**
-   * The SVG of the frame, to read what it draws, its layers and its pixels from sources drawn first
-   * to get it. It names its pictures by `corte:image:<name>`, a video's frame by
-   * `corte:video:<name>@<seconds>` and a layer's or source's pixels by `corte:layer:<n>`, numbered
-   * in the frame: the same frame gives the same SVG.
-   */
-  readonly svg: (frame: Scene.Frame) => Effect.Effect<string, DrawError>
 }
 
 /**

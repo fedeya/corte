@@ -119,7 +119,7 @@ export const skiaOver = Effect.fnUntraced(function* (loaded: Assets.Loaded) {
       }
       return rows
     }
-    return { svg: yield* canvas.svg(scene), pixels, at, inkColumns, inkRows }
+    return { pixels, at, inkColumns, inkRows }
   })
   return { loaded, canvas, look }
 })

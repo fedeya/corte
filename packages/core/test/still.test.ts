@@ -22,7 +22,6 @@ const frame = Scene.Frame({ width, height, root: Scene.Group({ children: [] }) }
 const canvas: Rasterizer.Canvas = {
   rgba: () => Effect.succeed(pixels.slice()),
   png: () => Effect.die("this canvas draws pixels only"),
-  svg: () => Effect.die("this canvas draws pixels only"),
 }
 
 /** A picture file decoded by FFmpeg, as RGB. */
