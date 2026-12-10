@@ -26,24 +26,38 @@ jobs:
       - run: bun run format:check
       - run: bun run lint
 
-  # Skia draws every frame, so the tests need its addon: built once here, for every shard.
+  # Tests and the package check share the Linux addon. Rebuild it when its inputs change.
   skia:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+      - id: rust
+        uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
+      - id: image
+        run: echo "version=${ImageOS:?}-${ImageVersion:?}" >> "$GITHUB_OUTPUT"
+      - id: addon
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: packages/natives/skia-linux-x64-gnu/corte_skia.node
+          key: >-
+            skia-ci-${{ runner.arch }}-${{ steps.image.outputs.version }}-${{ steps.rust.outputs.cachekey }}-${{
+            hashFiles('packages/skia/native/**', '!packages/skia/native/target/**',
+            'packages/core/src/internal/native.ts', 'scripts/natives.ts', 'scripts/packages.ts',
+            '.github/workflows/ci.yml', '.github/actions/setup/action.yml') }}
       # Skia's text needs fontconfig.
-      - run: sudo apt-get update && sudo apt-get install -y --no-install-recommends libfontconfig1-dev
-      - uses: ./.github/actions/setup
-      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
-      - run: bun run build:skia
+      - if: steps.addon.outputs.cache-hit != 'true'
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends libfontconfig1-dev
+      - if: steps.addon.outputs.cache-hit != 'true'
+        uses: ./.github/actions/setup
+      - if: steps.addon.outputs.cache-hit != 'true'
+        run: bun run build:skia
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: skia-linux
           path: packages/natives/skia-*/*.node
           if-no-files-found: error
 
-  # The test files split three ways, each a runner of its own, as one runner's four cores take a
-  # minute and a half for all of them.
+  # Split the test files across three runners.
   test:
     name: test (${{ matrix.shard }}/3)
     needs: skia
@@ -68,7 +82,7 @@ jobs:
       - run: bun run test --shard=${{ matrix.shard }}/3
 
   build:
-    # The docs draw their OG cards with corte, which draws with Skia.
+    # Verify the Linux native package with its built addon.
     needs: skia
     runs-on: ubuntu-latest
     steps:
