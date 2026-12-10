@@ -187,26 +187,61 @@ const adaptiveLength = (speed: (t: number) => number, a: number, b: number, whol
   return adaptiveLength(speed, a, mid, left, depth - 1) + adaptiveLength(speed, mid, b, right, depth - 1)
 }
 
-const arcLength = (curve: Curve, to: number): number => {
+const slopeRoots = (start: number, middle: number, end: number): ReadonlyArray<number> => {
+  if (Math.min(start, middle, end) >= 0 || Math.max(start, middle, end) <= 0) return []
+  const scale = Math.max(Math.abs(start), Math.abs(middle), Math.abs(end))
+  const constant = start / scale
+  const linear = 2 * (middle / scale - constant)
+  const quadratic = end / scale - constant - linear
+  if (quadratic === 0) return [-constant / linear]
+  const discriminant = linear * linear - 4 * quadratic * constant
+  if (discriminant < 0) return []
+  if (discriminant === 0) return [-linear / (2 * quadratic)]
+  const root = Math.sqrt(discriminant)
+  const q = -(linear + (linear < 0 ? -root : root)) / 2
+  return [q / quadratic, constant / q]
+}
+
+const lengthBreaks = (curve: Curve): ReadonlyArray<number> => {
+  if (curve.kind !== "cubic") return []
+  const a = subtract(curve.control1, curve.start)
+  const b = subtract(curve.control2, curve.control1)
+  const c = subtract(curve.end, curve.control2)
+  // Quadrature can miss a short reversal when all its samples fall on one side of it.
+  return [...slopeRoots(a.x, b.x, c.x), ...slopeRoots(a.y, b.y, c.y)]
+    .filter((t) => t > 0 && t < 1)
+    .sort((a, b) => a - b)
+}
+
+const arcLength = (curve: Curve, to: number, breaks: ReadonlyArray<number>): number => {
   if (curve.kind === "line") return magnitude(subtract(curve.end, curve.start)) * to
   const speed =
     curve.kind === "arc"
       ? (t: number) => magnitude(arcVelocity(curve, t))
       : (t: number) => 3 * magnitude(cubicSlope(curve, t))
-  return adaptiveLength(speed, 0, to, integrate(speed, 0, to), 14)
+  let from = 0
+  let sum = 0
+  for (const split of breaks) {
+    if (split >= to) break
+    if (split === from) continue
+    sum += adaptiveLength(speed, from, split, integrate(speed, from, split), 14)
+    from = split
+  }
+  return sum + adaptiveLength(speed, from, to, integrate(speed, from, to), 14)
 }
 
-export const length = (curve: Curve): number => arcLength(curve, 1)
+export const length = (curve: Curve): number => arcLength(curve, 1, lengthBreaks(curve))
 
 export const parameter = (curve: Curve, distance: number, total: number): number => {
   if (distance <= 0) return 0
   if (distance >= total) return 1
   if (curve.kind === "line") return distance / total
+  const breaks = lengthBreaks(curve)
   let low = 0
   let high = 1
   for (let i = 0; i < 44; i++) {
     const mid = (low + high) / 2
-    const measured = arcLength(curve, mid)
+    const measured = arcLength(curve, mid, breaks)
     if (measured < distance) low = mid
     else high = mid
   }

@@ -62,6 +62,25 @@ it("preserves elliptical arcs when recutting and corrects undersized SVG radii",
   })
 })
 
+it("measures short reversals at the start of a cubic", () => {
+  const path = read("M 0 0 C -50 0 1000 0 1000 0")
+  const turnaround = 1 / 43
+  const remaining = 1 - turnaround
+  const minimum = -150 * remaining ** 2 * turnaround + 3000 * remaining * turnaround ** 2 + 1000 * turnaround ** 3
+  const total = 1000 - 2 * minimum
+  expect(Path.length(path)).toBeCloseTo(total, 8)
+  expect(Path.sample(path, 1 / total)).toEqual({
+    position: { x: expect.closeTo(-1, 8), y: 0 },
+    tangent: { x: -1, y: 0 },
+  })
+  const firstThree = take(path, 0, 3 / total)
+  expect(Path.length(firstThree)).toBeCloseTo(3, 8)
+  expect(Path.sample(firstThree, 1)).toEqual({
+    position: { x: expect.closeTo(3 + 2 * minimum, 8), y: 0 },
+    tangent: { x: 1, y: 0 },
+  })
+})
+
 it("keeps contours separate and includes zero-length dots as the reveal reaches them", () => {
   const path = read("M 0 0 L 10 0 M 60 100 L 60 100 M 100 0 L 110 0")
   expect(Path.sample(path, 0.5)).toEqual({ position: { x: 10, y: 0 }, tangent: { x: 1, y: 0 } })
