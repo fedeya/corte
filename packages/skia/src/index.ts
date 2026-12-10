@@ -10,6 +10,7 @@ import * as Schema from "effect/Schema"
 import type * as Assets from "@corte/core/Assets"
 import {
   GpuUnavailableError,
+  MissingAsset,
   SkiaLoadError,
   SkiaNotInstalledError,
   type Canvas,
@@ -24,6 +25,7 @@ import {
 import type * as Pixels from "@corte/core/Pixels"
 import * as Scene from "@corte/core/Scene"
 import type * as Drawn from "@corte/core/internal/drawn"
+import * as Layers from "@corte/core/internal/layers"
 import * as Layout from "@corte/core/internal/layout"
 import * as Native from "@corte/core/internal/native"
 import * as Measure from "@corte/core/internal/measure"
@@ -156,7 +158,7 @@ type RasterLayer = {
   readonly columns: number
   readonly rows: number
   readonly root: Command
-  readonly filters: Svg.NativeLayer["filters"]
+  readonly filters: Layers.NativeLayer["filters"]
   readonly placement: Pixels.Placement
 }
 type Command = RasterLayer | Group | Drawn.Rect | Drawn.Ellipse | Drawn.Path | Image | Line
@@ -171,12 +173,12 @@ const textCommand = (
   node: Drawn.Text | Drawn.TextPath,
   metrics: Assets.Loaded["fonts"],
   fonts: ReadonlyMap<string, number>,
-): Effect.Effect<Command, Svg.MissingAsset> => {
+): Effect.Effect<Command, MissingAsset> => {
   if (node.fontSize === 0) return Effect.succeed(empty)
   const key = node.family ?? metrics.defaultFamily
   if (key === undefined) return Effect.succeed(empty) // Visible fontless text is diagnosed before drawing.
   const font = fonts.get(key)
-  if (font === undefined) return Effect.fail(new Svg.MissingAsset({ kind: "font", key }))
+  if (font === undefined) return Effect.fail(new MissingAsset({ kind: "font", key }))
   const base = { font, fill: node.fill, size: node.fontSize, stroke: node.stroke }
   if (node._tag === "TextPath") {
     return Effect.succeed({
@@ -199,7 +201,7 @@ const textCommand = (
       const { run } = piece
       const index = run.family === undefined ? font : fonts.get(run.family)
       if (index === undefined) {
-        return Effect.fail(new Svg.MissingAsset({ kind: "font", key: run.family ?? key }))
+        return Effect.fail(new MissingAsset({ kind: "font", key: run.family ?? key }))
       }
       const glyph = {
         ...base,
@@ -277,9 +279,9 @@ const prepare = (binding: Binding, assets: Assets.Loaded, onGpu: boolean) =>
     }
     const drawWith = (
       scene: Drawn.Frame,
-      layers: Svg.Layers,
+      layers: Layers.Layers,
       registered: ReadonlyArray<Bitmap>,
-      nativeLayers: ReadonlyMap<string, Svg.NativeLayer>,
+      nativeLayers: ReadonlyMap<string, Layers.NativeLayer>,
       output: "layer" | "rgba" | "png",
       background?: number,
       shared: ReadonlyArray<SharedImage> = [],
@@ -289,7 +291,7 @@ const prepare = (binding: Binding, assets: Assets.Loaded, onGpu: boolean) =>
         const rawFrames = new Map<string, Bitmap>()
         const encodedFrames = new Map<string, { href: string; bytes: Uint8Array }>()
         const visibleLayers = new Set<string>()
-        const command = (node: Drawn.Node, path: string, layers: Svg.Layers): Effect.Effect<Command, DrawError> => {
+        const command = (node: Drawn.Node, path: string, layers: Layers.Layers): Effect.Effect<Command, DrawError> => {
           if (node.opacity === 0) return Effect.succeed(empty)
           switch (node._tag) {
             case "Path":
@@ -339,11 +341,11 @@ const prepare = (binding: Binding, assets: Assets.Loaded, onGpu: boolean) =>
                 let href = `corte:image:${node.asset}`
                 if (node._tag === "Image") {
                   if (!assets.images.has(node.asset)) {
-                    return yield* new Svg.MissingAsset({ kind: "image", key: node.asset })
+                    return yield* new MissingAsset({ kind: "image", key: node.asset })
                   }
                 } else {
                   const clip = assets.videos.get(node.asset)
-                  if (clip === undefined) return yield* new Svg.MissingAsset({ kind: "video", key: node.asset })
+                  if (clip === undefined) return yield* new MissingAsset({ kind: "video", key: node.asset })
                   const key = `${node.asset}@${node.time}`
                   const known = frames.get(key)
                   if (known !== undefined) href = known
@@ -407,14 +409,14 @@ const prepare = (binding: Binding, assets: Assets.Loaded, onGpu: boolean) =>
       Effect.gen(function* () {
         const scene = yield* Layout.laidOut(frame, assets.fonts, sizes)
         if (assets.fonts.defaultFamily === undefined) {
-          yield* Svg.checkTextWithoutFont({ scene, fonts: assets.fonts, filters: assets.filters })
+          yield* Layers.checkTextWithoutFont({ scene, fonts: assets.fonts, filters: assets.filters })
         }
         const registered: Array<Pixels.Canvas & { readonly href: string }> = []
         const shared: Array<SharedImage> = []
         // Numbered in the frame, so the same frame is the same SVG; each draw takes its own.
-        const nativeLayers = new Map<string, Svg.NativeLayer>()
+        const nativeLayers = new Map<string, Layers.NativeLayer>()
         let nextLayer = 0
-        const layers = yield* Svg.resolveLayers({
+        const layers = yield* Layers.resolveLayers({
           scene,
           fonts: assets.fonts,
           sources: assets.sources,
@@ -435,7 +437,7 @@ const prepare = (binding: Binding, assets: Assets.Loaded, onGpu: boolean) =>
           ...(vectorExport
             ? {}
             : {
-                nativeLayer: (plan: Svg.NativeLayer) =>
+                nativeLayer: (plan: Layers.NativeLayer) =>
                   Effect.sync(() => {
                     const href = `corte:layer:${nextLayer++}`
                     nativeLayers.set(href, plan)
