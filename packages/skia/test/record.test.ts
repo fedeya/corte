@@ -1,5 +1,5 @@
 import { expect, it } from "@effect/vitest"
-import { Clock, Effect, FileSystem, Option, Path, Schema, Stream } from "effect"
+import { Clock, Effect, Exit, FileSystem, Option, Path, Schema, Stream } from "effect"
 import { type Assets, Film, Scene } from "corte-video"
 import { type Canvas, type Encoded, make, type Recorded } from "corte-video/Rasterizer"
 import * as Reuse from "../../core/src/internal/reuse.ts"
@@ -468,4 +468,30 @@ it.live(
       expect(Option.isSome(done)).toBe(true)
     }).pipe(Effect.provide(services)),
   30_000,
+)
+
+it.live("closes while a frame is still being drawn: the frame is left, and closing doesn't fail", () =>
+  Effect.gen(function* () {
+    // Large and blurred, so it is still being drawn when whoever asked for it is interrupted.
+    const slow = Scene.Frame({
+      width: 3840,
+      height: 2160,
+      root: Scene.Group({
+        blur: 40,
+        children: Array.from({ length: 400 }, (_, index) =>
+          Scene.Rect({
+            at: { x: (index * 97) % 3800, y: (index * 53) % 2100 },
+            width: 300,
+            height: 300,
+            fill: "#FF77A8",
+          }),
+        ),
+      }),
+    })
+    const closed = yield* Effect.gen(function* () {
+      const { canvas } = yield* skia()
+      yield* canvas.rgba(slow).pipe(Effect.timeoutOption("15 millis"))
+    }).pipe(Effect.scoped, Effect.exit)
+    expect(closed).toEqual(Exit.void)
+  }).pipe(Effect.provide(services)),
 )

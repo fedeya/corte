@@ -5,7 +5,7 @@ use std::cell::{Cell, RefCell};
 use std::collections::{BTreeMap, HashMap};
 use std::rc::Rc;
 use std::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::{Arc, Condvar, Mutex, OnceLock, PoisonError};
+use std::sync::{Arc, Condvar, Mutex, MutexGuard, OnceLock, PoisonError};
 
 // The Space crate registers its Node-API exports in this addon.
 use corte_space as _;
@@ -844,7 +844,10 @@ pub struct LaidText {
 
 #[napi]
 pub struct SkiaRasterizer {
-    assets: Option<Arc<Assets>>,
+    // Behind a lock, so that every method takes `&self`: a frame still being drawn holds the
+    // rasterizer until it's done, and closing it then mustn't fail, nor wait. The frame keeps the
+    // assets it started with.
+    assets: Mutex<Option<Arc<Assets>>>,
     on_gpu: bool,
 }
 
@@ -855,35 +858,40 @@ impl SkiaRasterizer {
         let assets =
             Assets::new(fonts.iter().map(|font| font.to_vec()).collect()).map_err(failure)?;
         Ok(Self {
-            assets: Some(Arc::new(assets)),
+            assets: Mutex::new(Some(Arc::new(assets))),
             on_gpu,
         })
     }
 
-    fn set(&mut self, href: String, picture: Picture) -> Result<()> {
-        let snapshot = self
-            .assets
+    fn lock(&self) -> MutexGuard<'_, Option<Arc<Assets>>> {
+        self.assets.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// The assets as they are now, for a frame to draw with.
+    pub(crate) fn assets(&self) -> Result<Arc<Assets>> {
+        self.lock()
+            .clone()
+            .ok_or_else(|| Error::from_reason("Skia renderer is closed"))
+    }
+
+    // A frame being drawn keeps the assets it has: these are a copy from then on.
+    fn set(&self, href: String, picture: Arc<Picture>) -> Result<()> {
+        let mut assets = self.lock();
+        let snapshot = assets
             .as_mut()
             .ok_or_else(|| Error::from_reason("Skia renderer is closed"))?;
-        let assets = Arc::make_mut(snapshot);
-        assets.images.insert(href, Arc::new(picture));
+        Arc::make_mut(snapshot).images.insert(href, picture);
         Ok(())
     }
 
     #[napi]
-    pub fn add_image(&mut self, href: String, bytes: Uint8Array) -> Result<()> {
-        self.set(href, Picture::decode(&bytes).map_err(failure)?)
+    pub fn add_image(&self, href: String, bytes: Uint8Array) -> Result<()> {
+        self.set(href, Arc::new(Picture::decode(&bytes).map_err(failure)?))
     }
 
     #[napi]
-    pub fn add_vector(&mut self, href: String, svg: &PreparedSvg) -> Result<()> {
-        let snapshot = self
-            .assets
-            .as_mut()
-            .ok_or_else(|| Error::from_reason("Skia renderer is closed"))?;
-        let assets = Arc::make_mut(snapshot);
-        assets.images.insert(href, Arc::clone(&svg.picture));
-        Ok(())
+    pub fn add_vector(&self, href: String, svg: &PreparedSvg) -> Result<()> {
+        self.set(href, Arc::clone(&svg.picture))
     }
 
     #[napi]
@@ -903,10 +911,7 @@ impl SkiaRasterizer {
         let root = env.from_js_value(root)?;
         let spaces = prepared_spaces(stages, spaces)?;
         Ok(AsyncTask::new(Render {
-            assets: self
-                .assets
-                .clone()
-                .ok_or_else(|| Error::from_reason("Skia renderer is closed"))?,
+            assets: self.assets()?,
             root,
             size: (width, height),
             on_gpu: self.on_gpu,
@@ -921,9 +926,10 @@ impl SkiaRasterizer {
         }))
     }
 
+    /// Lets its assets go. A frame still being drawn finishes with them.
     #[napi]
-    pub fn close(&mut self) {
-        self.assets.take();
+    pub fn close(&self) {
+        self.lock().take();
     }
 }
 

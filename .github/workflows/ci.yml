@@ -35,17 +35,39 @@ jobs:
       # Also checks that the generated TypeScript matches the Rust types.
       - run: cargo test --locked --lib -p corte-space
 
+  # Skia for Linux, which corte builds from source (skia.yml): from the cache unless what it is
+  # built from changed. For ARM64 too, which nothing here uses: a cache made on main is one every
+  # pull request and release can read, so natives.yml finds both there.
+  skia:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - platform: linux-x64-gnu
+            runner: ubuntu-latest
+          - platform: linux-arm64-gnu
+            runner: ubuntu-26.04-arm
+    uses: ./.github/workflows/skia.yml
+    with:
+      platform: ${{ matrix.platform }}
+      runner: ${{ matrix.runner }}
+
   test-skia-native:
     name: unit test (skia-native)
+    needs: skia
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
       - run: sudo apt-get update && sudo apt-get install -y --no-install-recommends libfontconfig1-dev
+      - uses: ./.github/actions/skia
+        with:
+          platform: linux-x64-gnu
       - run: cargo test --locked --lib -p video-skia
 
   # Tests and the package check share the Linux addon. Rebuild it when its inputs change.
   native:
+    needs: skia
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -63,12 +85,17 @@ jobs:
             'packages/skia/native/src/**', 'packages/skia/native/Cargo.toml',
             'packages/space-native/src/**', 'packages/space-native/Cargo.toml',
             'packages/core/src/internal/native.ts', 'scripts/natives.ts', 'scripts/packages.ts',
-            '.github/workflows/ci.yml', '.github/actions/setup/action.yml') }}
+            '.github/workflows/ci.yml', '.github/workflows/skia.yml', '.github/actions/skia/action.yml',
+            '.github/actions/setup/action.yml') }}
       # Skia's text needs fontconfig.
       - if: steps.addon.outputs.cache-hit != 'true'
         run: sudo apt-get update && sudo apt-get install -y --no-install-recommends libfontconfig1-dev
       - if: steps.addon.outputs.cache-hit != 'true'
         uses: ./.github/actions/setup
+      - if: steps.addon.outputs.cache-hit != 'true'
+        uses: ./.github/actions/skia
+        with:
+          platform: linux-x64-gnu
       - if: steps.addon.outputs.cache-hit != 'true'
         run: bun run build:native
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
