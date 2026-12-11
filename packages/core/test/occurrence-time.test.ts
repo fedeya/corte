@@ -1,7 +1,7 @@
 import { describe, expect, it } from "@effect/vitest"
 import { Effect, Option } from "effect"
 import { assets } from "../../../examples/hello-video/settings.ts"
-import { Composition, Cut, Film, Moment, Sound, Speech, Tempo, Video } from "corte-video"
+import { Cut, Film, Moment, Sound, Speech, Tempo, Video } from "corte-video"
 import { clipsOf } from "../../../tests/fixtures/mix.ts"
 import { stereoPcm16 } from "../../../tests/fixtures/wav.ts"
 import { services } from "../../../tests/support.ts"
@@ -32,7 +32,7 @@ describe("A line or a sound stopped early", () => {
   it.effect("keeps where it was placed, and says where it ended, to the mix and the captions", () =>
     Effect.gen(function* () {
       const seen: Array<unknown> = []
-      const film = Film.composition({
+      const film = Film.make({
         video,
         assets,
         timeline: () =>
@@ -67,12 +67,12 @@ describe("A line or a sound stopped early", () => {
               yield* Effect.sleep("1 second")
             }),
           ),
-      }).pipe(Composition.provide(narrator))
-      const prepared = yield* Composition.prepare(film)
+      }).pipe(Film.provide(narrator))
+      const prepared = yield* Film.prepare(film)
       expect(seen).toEqual([{ placed: [2.4, 2], ended: [1, 1], peakHeard: false }, 1.5, [2.5, 2.5]])
-      const timing = prepared.layout?.timing
-      expect(timing?.lines.map(({ start, end }) => [seconds(start), seconds(end)])).toEqual([[0, 1]])
-      expect(timing?.sounds.map(({ sound, start, end }) => [sound, seconds(start), seconds(end)])).toEqual([
+      const timing = prepared.layout.timing
+      expect(timing.lines.map(({ start, end }) => [seconds(start), seconds(end)])).toEqual([[0, 1]])
+      expect(timing.sounds.map(({ sound, start, end }) => [sound, seconds(start), seconds(end)])).toEqual([
         ["swell", 0, 1],
         ["swell", 2.5, 2.5],
       ])
@@ -234,7 +234,7 @@ describe("A moment's exact time and the frame it's shown in", () => {
 
   it.effect("puts a sound on its exact sample, in the frame it starts in", () =>
     Effect.gen(function* () {
-      const prepared = yield* Composition.prepare(Film.composition({ video, assets, timeline: () => timeline }))
+      const prepared = yield* Film.prepare(Film.make({ video, assets, timeline: () => timeline }))
       const clip = clipsOf(prepared)[0]
       if (clip === undefined) return yield* Effect.die("no clip")
       // From frame 10, half a frame of silence: the swell is heard from 1.05 s, not 1.00 s.

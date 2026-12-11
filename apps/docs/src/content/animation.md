@@ -25,7 +25,7 @@ export const Slide = Video.view({
 })
 ```
 
-To animate between moments rather than frames, such as from when a line starts to when it ends, use `Moment.progress(now.at, { from, to, easing })` (see [Films](/docs/compositions)).
+To animate between moments rather than frames, such as from when a line starts to when it ends, use `Moment.progress(now.at, { from, to, easing })` (see [Films](/docs/films)).
 
 ### Design a curve
 

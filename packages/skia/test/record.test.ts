@@ -1,6 +1,6 @@
 import { expect, it } from "@effect/vitest"
 import { Effect, FileSystem, Option, Path, Schema, Stream } from "effect"
-import { type Assets, Composition, Scene } from "corte-video"
+import { type Assets, Film, Scene } from "corte-video"
 import { type Canvas, type Ended, make, type Recorded } from "corte-video/Rasterizer"
 import * as Reuse from "../../core/src/internal/reuse.ts"
 import { toYuv420 } from "../../core/src/internal/yuv.ts"
@@ -56,7 +56,7 @@ const keeps = (file: string): readonly [string, ...Array<string>] => ["sh", "-c"
 /** Three parts of the film, uneven, each kept in a file of `directory`. */
 const partsIn = (directory: string, path: Path.Path): readonly [Piece, Piece, Piece] => {
   const piece = (startFrame: number, durationInFrames: number): Piece => ({
-    startFrame: Composition.FrameIndex.make(startFrame),
+    startFrame: Film.FrameIndex.make(startFrame),
     durationInFrames,
     file: path.join(directory, `part-${startFrame}.raw`),
   })
@@ -64,7 +64,7 @@ const partsIn = (directory: string, path: Path.Path): readonly [Piece, Piece, Pi
 }
 
 interface Piece {
-  readonly startFrame: Composition.FrameIndex
+  readonly startFrame: Film.FrameIndex
   readonly durationInFrames: number
   readonly file: string
 }
@@ -176,7 +176,7 @@ it.live("records pixels handed over already drawn as they are", () =>
           {
             ...size,
             pixels: "rgba",
-            parts: [{ startFrame: Composition.FrameIndex.make(0), durationInFrames: count, command: keeps(file) }],
+            parts: [{ startFrame: Film.FrameIndex.make(0), durationInFrames: count, command: keeps(file) }],
             encoding: 1,
             concurrency: 4,
           },
@@ -196,7 +196,7 @@ it.live("fails as the frame that fails does, and says how a process that fails e
     const one = (command: readonly [string, ...Array<string>]) => ({
       ...size,
       pixels: "rgba" as const,
-      parts: [{ startFrame: Composition.FrameIndex.make(0), durationInFrames: count, command }] as const,
+      parts: [{ startFrame: Film.FrameIndex.make(0), durationInFrames: count, command }] as const,
       encoding: 1,
       concurrency: 4,
     })

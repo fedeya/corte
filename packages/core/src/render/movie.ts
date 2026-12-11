@@ -1,9 +1,12 @@
+import * as Cause from "effect/Cause"
 import * as Clock from "effect/Clock"
 import * as Effect from "effect/Effect"
+import * as Exit from "effect/Exit"
 import * as FileSystem from "effect/FileSystem"
 import * as Option from "effect/Option"
 import * as Path from "effect/Path"
-import type * as PlatformError from "effect/PlatformError"
+import * as PlatformError from "effect/PlatformError"
+import * as Ref from "effect/Ref"
 import * as Schema from "effect/Schema"
 import * as Stream from "effect/Stream"
 import * as Duration from "effect/Duration"
@@ -23,6 +26,8 @@ import {
   H264Encoder,
   OddDimensionsError,
   UnsupportedFormatError,
+  WrongFrameCountError,
+  WrongFrameSizeError,
 } from "../internal/encoding.ts"
 import { FfmpegUnavailableError } from "../internal/ffmpeg.ts"
 import * as Meter from "../internal/loudness.ts"
@@ -30,9 +35,10 @@ import * as Measure from "../internal/measure.ts"
 import { clearMargin, defaultConcurrency, formatOf, platformLoudness, select } from "../internal/movie.ts"
 import * as Rate from "../internal/rate.ts"
 import { pcm16 } from "../internal/wav.ts"
+import * as Yuv from "../internal/yuv.ts"
 import * as Words from "../internal/words.ts"
 import type { Sound, SpeechError } from "../speech/synthesizer.ts"
-import * as Composition from "../composition.ts"
+import * as Film from "../internal/film-value.ts"
 import * as Moment from "../moment.ts"
 import * as Scene from "../scene.ts"
 import * as Output from "./output.ts"
@@ -48,6 +54,8 @@ export {
   H264Encoder,
   OddDimensionsError,
   UnsupportedFormatError,
+  WrongFrameCountError,
+  WrongFrameSizeError,
 }
 
 /**
@@ -56,6 +64,155 @@ export {
 interface MixOptions extends Delivery {
   readonly segment?: Span | undefined
 }
+
+const decodeSpec = Schema.decodeUnknownEffect(Film.Spec)
+
+// Frames converting to YUV at once. One takes under a millisecond at 1080p, so two keep ahead of
+// any encoder, and each one more would only hold another frame's pixels.
+const framesConverting = 2
+
+const describe = (cause: unknown) => (cause instanceof Error ? cause.message : String(cause))
+
+/**
+ * What `Movie.write` writes a movie from: its format, the path, the RGBA frames in order, its sound
+ * and its title.
+ *
+ * @category rendering
+ */
+export interface WriteOptions<E> {
+  /**
+   * Its size, frame rate and length: a prepared film's `video`, or one written as numbers,
+   * `{ width: 1920, height: 1080, fps: 30000 / 1001, durationInFrames: 90 }`, decoded here.
+   */
+  readonly video: typeof Film.Spec.Encoded
+  readonly output: string
+  /** Each `width × height × 4` bytes of straight RGBA, as `Canvas.rgba` draws them. */
+  readonly frames: Stream.Stream<Uint8Array, E>
+  /**
+   * A WAV laid under the picture, such as `Movie.soundtrack` writes: cut to the picture's length, or
+   * padded with silence to it. Without one the movie is silent, as a GIF always is.
+   */
+  readonly soundtrack?: string | undefined
+  readonly title?: string | undefined
+  /** H.264 encoder for MP4 output (`libx264` by default). Leave it out for other formats. */
+  readonly encoder?: H264Encoder | undefined
+}
+
+/**
+ * Writes a movie from frames of pixels a program has, whatever drew them: frames no film's view
+ * drew, such as scene IR drawn with the `Rasterizer`, or another program's. A film is rendered
+ * with `Movie.render`, which draws and encodes its frames without their pixels passing through
+ * the program.
+ *
+ * Fails with the frame stream's own error when it stops early, with an `EncoderError` when FFmpeg
+ * does or the frames aren't the movie's, and with a `SchemaError` for a `video` that doesn't
+ * decode, such as `fps: 29.97`.
+ *
+ * @category rendering
+ */
+export const write = Effect.fn("Movie.write")(function* <E>({
+  video,
+  output,
+  frames,
+  soundtrack: sound,
+  title,
+  encoder: requested,
+}: WriteOptions<E>) {
+  const { format, encoder = "libx264" } = yield* decodeOutput(output, requested)
+  const { width, height, fps, durationInFrames } = yield* decodeSpec(video)
+  if ((format === "mp4" || format === "webm") && (width % 2 !== 0 || height % 2 !== 0)) {
+    return yield* encoderError(new OddDimensionsError({ format, width, height }))
+  }
+  const spawner = yield* ChildProcessSpawner.ChildProcessSpawner
+  yield* Output.publish(
+    output,
+    Effect.fnUntraced(function* (temporary) {
+      const path = yield* Path.Path
+      const frameBytes = width * height * 4
+      // An MP4's frames go to FFmpeg as YUV 4:2:0, converted here, off the main thread where the
+      // native module is installed, so FFmpeg's one thread that converts doesn't hold back the
+      // ones that encode.
+      const toYuv =
+        format === "mp4"
+          ? Option.some(Option.getOrElse(yield* Yuv.toYuv420, () => Yuv.convert))
+          : Option.none<Yuv.ToYuv420>()
+      const supplied = yield* Ref.make(0)
+      const frameFailure = yield* Ref.make(Option.none<Cause.Cause<E | EncoderError>>())
+      const stdin = frames.pipe(
+        Stream.mapEffect(
+          Effect.fnUntraced(function* (bytes) {
+            const index = yield* Ref.get(supplied)
+            if (bytes.byteLength !== frameBytes) {
+              return yield* encoderError(
+                new WrongFrameSizeError({ frame: index, bytes: bytes.byteLength, expected: frameBytes }),
+              )
+            }
+            if (index === durationInFrames) {
+              return yield* encoderError(new WrongFrameCountError({ received: index + 1, expected: durationInFrames }))
+            }
+            yield* Ref.set(supplied, index + 1)
+            return bytes
+          }),
+        ),
+        (checked) =>
+          Option.match(toYuv, {
+            onNone: () => checked,
+            onSome: (convert) =>
+              checked.pipe(Stream.mapEffect((rgba) => convert(rgba, width, height), { concurrency: framesConverting })),
+          }),
+        // The process API takes only PlatformError on stdin; keep the original to report it unchanged.
+        Stream.tapCause((cause) => Ref.set(frameFailure, Option.some(cause))),
+        Stream.mapError((cause) =>
+          PlatformError.systemError({
+            _tag: "Unknown",
+            module: "Movie",
+            method: "write",
+            description: describe(cause),
+            cause,
+          }),
+        ),
+      )
+      const [program, ...args] = Encoding.commandOf({
+        video: { width, height, fps },
+        frames: durationInFrames,
+        format,
+        encoder,
+        threads: yield* defaultConcurrency,
+        file: temporary,
+        sound: sound === undefined ? undefined : path.resolve(sound),
+        title,
+        whole: true,
+      })
+      const child = yield* spawner
+        .spawn(ChildProcess.make(program, args, { stdin, stdout: "ignore", forceKillAfter: "2 seconds" }))
+        .pipe(Effect.mapError((cause) => encoderError(new FfmpegUnavailableError({ tool: "ffmpeg", cause }))))
+      const [status, stderr] = yield* Effect.all(
+        [
+          Effect.exit(child.exitCode),
+          child.stderr.pipe(
+            Stream.decodeText(),
+            Stream.runFold(
+              () => "",
+              (tail, part) => (tail + part).slice(-8192),
+            ),
+          ),
+        ],
+        { concurrency: 2 },
+      )
+      const stopped = yield* Ref.get(frameFailure)
+      if (Option.isSome(stopped)) return yield* Effect.failCause(stopped.value)
+      const log = Encoding.logOf(stderr)
+      if (Exit.isFailure(status)) {
+        return yield* encoderError(new FfmpegFailedError({ log, cause: Cause.squash(status.cause) }))
+      }
+      if (status.value !== 0) return yield* encoderError(new FfmpegFailedError({ exitCode: status.value, log }))
+      const received = yield* Ref.get(supplied)
+      if (received !== durationInFrames) {
+        return yield* encoderError(new WrongFrameCountError({ received, expected: durationInFrames }))
+      }
+    }, Effect.scoped),
+  )
+})
 
 /**
  * A stretch of frames: `durationInFrames` of them from `startFrame`.
@@ -68,7 +225,7 @@ export interface Span {
 }
 
 /**
- * Movies rendered from consecutive parts of one composition, joined end to end without encoding
+ * Movies rendered from consecutive parts of one film, joined end to end without encoding
  * the picture again, with `soundtrack`, a WAV such as `soundtrack` writes, laid under them. It's how
  * `corte render --processes` puts together what its processes render. MP4, MOV and WebM; a GIF's
  * palette comes from all of its frames, so it renders in one piece.
@@ -166,24 +323,23 @@ export const join = Effect.fn("Movie.join")(function* (
 })
 
 const { sampleRate } = Soundtrack
-// What a prepared film plays, as clips for the mix, and the changes made to its roles and its master:
-// nothing for a composition drawn frame by frame.
-const clipsOfPrepared = <E>(prepared: Composition.Prepared<E>): Soundtrack.Mixing =>
-  prepared.layout === undefined ? { clips: [], strips: {} } : clipsOf(prepared.layout, prepared.video.fps)
+// What a prepared film plays, as clips for the mix, and the changes made to its roles and its master.
+const clipsOfPrepared = <E>(prepared: Film.Prepared<E>): Soundtrack.Mixing =>
+  clipsOf(prepared.layout, prepared.video.fps)
 
-// The video a segment of a prepared composition is, and where it is in the whole.
-const windowOf = <E>(prepared: Composition.Prepared<E>, segment: Span | undefined) => ({
+// The video a segment of a prepared film is, and where it is in the whole.
+const windowOf = <E>(prepared: Film.Prepared<E>, segment: Span | undefined) => ({
   video: segment === undefined ? prepared.video : { ...prepared.video, durationInFrames: segment.durationInFrames },
   window:
     segment === undefined
       ? undefined
-      : { startFrame: Composition.FrameIndex.make(segment.startFrame), totalFrames: prepared.video.durationInFrames },
+      : { startFrame: Film.FrameIndex.make(segment.startFrame), totalFrames: prepared.video.durationInFrames },
 })
 
 // Mixes clips into a 16-bit WAV at `file`, as long as the segment and as loud as it's delivered.
 const mixInto = Effect.fnUntraced(function* <E>(
   file: string,
-  prepared: Composition.Prepared<E>,
+  prepared: Film.Prepared<E>,
   { clips, strips }: Soundtrack.Mixing,
   { segment, loudness }: MixOptions,
 ) {
@@ -207,7 +363,7 @@ const decodeLoudness = (loudness: number | undefined) =>
 
 /**
  * How loud a film's sound is delivered: `loudness`, the integrated loudness in LUFS the whole film's
- * mix is brought to, as platforms measure it. A scene or a span rendered alone gets the film's gain,
+ * mix is brought to, as platforms measure it. A shot or a span rendered alone gets the film's gain,
  * so it sounds as it does in the film. The mix is turned by one gain after the master's own changes
  * and before its limiter, so no peak passes the limiter's ceiling and the voices stand as far over
  * the music, and `Movie.listen` with the same `loudness` measures what's delivered. It's turned up
@@ -226,7 +382,7 @@ export interface Delivery {
 }
 
 /**
- * Where `Movie.soundtrack` writes the WAV, which part of the film's sound, a scene's or a span's
+ * Where `Movie.soundtrack` writes the WAV, which part of the film's sound, a shot's or a span's
  * only, as a movie of them would carry it, or all of it, and how loud.
  *
  * @category rendering
@@ -238,16 +394,16 @@ export interface SoundtrackOptions extends Selection, Delivery {
 /**
  * A film's mixed soundtrack as a 48 kHz WAV, as its movie would carry it: every sound and line it
  * plays, from the sample each starts on, the music ducked under the voices. Nothing, and `false`,
- * when it plays none, as a composition drawn frame by frame doesn't.
+ * when it plays none.
  *
  * @category rendering
  */
 export const soundtrack = Effect.fn("Movie.soundtrack")(function* <E>(
-  prepared: Composition.Prepared<E>,
-  { output, scene, span, loudness }: SoundtrackOptions,
+  prepared: Film.Prepared<E>,
+  { output, shot, span, loudness }: SoundtrackOptions,
 ) {
   const delivered = yield* decodeLoudness(loudness)
-  const segment = yield* select(prepared, { scene, span })
+  const segment = yield* select(prepared, { shot, span })
   const mixing = clipsOfPrepared(prepared)
   if (mixing.clips.length === 0) return false
   return yield* Output.publish(output, (temporary) =>
@@ -256,7 +412,7 @@ export const soundtrack = Effect.fn("Movie.soundtrack")(function* <E>(
 })
 
 // A prepared film's sound mixed into a WAV in a directory of its own, for as long as the Scope.
-const mixed = Effect.fnUntraced(function* <E>(prepared: Composition.Prepared<E>, options: MixOptions = {}) {
+const mixed = Effect.fnUntraced(function* <E>(prepared: Film.Prepared<E>, options: MixOptions = {}) {
   const mixing = clipsOfPrepared(prepared)
   if (mixing.clips.length === 0) return Option.none<string>()
   const directory = yield* (yield* FileSystem.FileSystem).makeTempDirectoryScoped({ prefix: "corte-mix-" })
@@ -265,7 +421,7 @@ const mixed = Effect.fnUntraced(function* <E>(prepared: Composition.Prepared<E>,
   return Option.some(file)
 })
 
-// Rendering: a prepared composition, through the Rasterizer and the Encoder, to a movie.
+// Rendering: a prepared film, through the Rasterizer and the Encoder, to a movie.
 
 /**
  * How many frames are built and rasterized at once. Frames still reach the encoder in order.
@@ -276,27 +432,28 @@ export const Concurrency = Schema.Int.check(Schema.isBetween({ minimum: 1, maxim
 const decodeConcurrency = Schema.decodeUnknownEffect(Concurrency)
 
 /**
- * The part of a composition a render covers, in its own frames: a scene's, a span of the
- * composition's or of that scene's, or all of it.
+ * The part of a film a render covers, in its own frames: a shot's, a span of the
+ * film's or of that shot's, or all of it.
  *
  * @category rendering
  */
 export interface Selection {
-  readonly scene?: string | undefined
-  /** Only these frames: of the composition, or of `scene` when one is named. */
+  /** Only this shot, by its key: its view's name unless `Film.shot` gave it one. */
+  readonly shot?: string | undefined
+  /** Only these frames: of the film, or of `shot` when one is named. */
   readonly span?: Span | undefined
 }
 
 /**
- * One frame of a render: where it is in the composition, and among the frames drawn, for a progress
+ * One frame of a render: where it is in the film, and among the frames drawn, for a progress
  * bar; its RGBA pixels, `width × height × 4` bytes, transparent where nothing draws or over black;
  * and how long it took to build its Scene IR and to rasterize it.
  *
  * @category rendering
  */
 export interface Frame {
-  /** Its frame in the composition. */
-  readonly frame: Composition.FrameIndex
+  /** Its frame in the film. */
+  readonly frame: Film.FrameIndex
   /** Its place among the frames drawn, from 0. */
   readonly index: number
   /** How many frames are drawn. */
@@ -323,15 +480,15 @@ export interface FramesOptions extends Selection {
 
 /**
  * A prepared composition's frames as pixels, built and rasterized by the `Rasterizer`,
- * `concurrency` at once and in order: all of them, or a `scene`'s or a `span`'s. For a program
+ * `concurrency` at once and in order: all of them, or a `shot`'s or a `span`'s. For a program
  * that wants the pixels, to look at them or send them elsewhere; `Movie.render` writes a movie
  * without them passing through the program.
  *
  * ```ts
  * import { Effect, Stream } from "effect"
- * import { Composition, Movie } from "corte-video"
+ * import { Film, Movie } from "corte-video"
  *
- * declare const prepared: Composition.Prepared<never>
+ * declare const prepared: Film.Prepared<never>
  *
  * // How much of each frame is drawn on, from its pixels' alpha.
  * const covered = Movie.frames(prepared, { transparent: true }).pipe(
@@ -347,9 +504,9 @@ export interface FramesOptions extends Selection {
  * @category rendering
  */
 export const frames = <E>(
-  prepared: Composition.Prepared<E>,
+  prepared: Film.Prepared<E>,
   options: FramesOptions = {},
-): Stream.Stream<Frame, E | DrawError | Composition.FrameError | Schema.SchemaError, Rasterizer> =>
+): Stream.Stream<Frame, E | DrawError | Film.FrameError | Schema.SchemaError, Rasterizer> =>
   Stream.unwrap(
     Effect.gen(function* () {
       const rasterizer = yield* Rasterizer
@@ -361,7 +518,7 @@ export const frames = <E>(
       const transparent = options.transparent === true
       const background = transparent ? {} : { background: "#000000" }
       const draw = Effect.fnUntraced(function* (index: number) {
-        const frame = Composition.FrameIndex.make(startFrame + index)
+        const frame = Film.FrameIndex.make(startFrame + index)
         const [sceneTime, scene] = yield* Effect.timed(prepared.sceneAt(frame))
         const [rasterTime, rgba] = yield* Effect.timed(
           canvas
@@ -419,7 +576,7 @@ export const Progress = Schema.TaggedUnion({
   SoundMixed: {},
   Drawn: {
     /** Its frame in the composition. */
-    frame: Composition.FrameIndex,
+    frame: Film.FrameIndex,
     /** Its place among the frames drawn, from 0, as they play. */
     index: Schema.Int,
     /** How many are drawn, this one included, of how many. */
@@ -485,9 +642,9 @@ const piecesOf = (count: number, starts: ReadonlySet<number>, fps: number): Read
  *
  * ```ts
  * import { Effect, Stream } from "effect"
- * import { Composition, Movie } from "corte-video"
+ * import { Film, Movie } from "corte-video"
  *
- * declare const prepared: Composition.Prepared<never>
+ * declare const prepared: Film.Prepared<never>
  *
  * const film = Movie.streamRender(prepared, { output: "film.mp4" }).pipe(
  *   Stream.runForEach((said) =>
@@ -499,11 +656,11 @@ const piecesOf = (count: number, starts: ReadonlySet<number>, fps: number): Read
  * @category rendering
  */
 export const streamRender = <E>(
-  prepared: Composition.Prepared<E>,
+  prepared: Film.Prepared<E>,
   options: RenderOptions,
 ): Stream.Stream<
   Progress,
-  E | DrawError | EncoderError | Composition.FrameError | Schema.SchemaError | PlatformError.PlatformError,
+  E | DrawError | EncoderError | Film.FrameError | Schema.SchemaError | PlatformError.PlatformError,
   Rasterizer | FileSystem.FileSystem | Path.Path | ChildProcessSpawner.ChildProcessSpawner
 > =>
   Stream.unwrap(
@@ -528,7 +685,7 @@ export const streamRender = <E>(
       const sound = audio && format !== "gif" ? yield* mixed(prepared, { segment, loudness }) : Option.none<string>()
       // A GIF's palette comes from all its frames, and a hardware encoder takes few sessions: those
       // are written whole, as is a film of one piece. The others in pieces, joined over the sound.
-      const starts = new Set(prepared.scenes.map((shot) => shot.startFrame - startFrame))
+      const starts = new Set(prepared.shots.map((shot) => shot.startFrame - startFrame))
       const cuts = format === "gif" || encoder !== "libx264" ? [0] : piecesOf(count, starts, fps)
       const whole = cuts.length === 1
       const target = path.resolve(output)
@@ -607,16 +764,16 @@ export const streamRender = <E>(
 
 /**
  * Renders a prepared composition to a movie, in the format `output`'s extension asks for, with its
- * mixed sound: all of it, or a `scene`'s or a `span`'s. It's `Movie.streamRender` run to its last
+ * mixed sound: all of it, or a `shot`'s or a `span`'s. It's `Movie.streamRender` run to its last
  * word, which it returns: how long the render took, its frames and its encoding. `corte render` is
  * this.
  *
  * ```ts
  * import { BunServices } from "@effect/platform-bun"
  * import { Effect } from "effect"
- * import { Composition, Movie, Skia } from "corte-video"
+ * import { Film, Movie, Skia } from "corte-video"
  *
- * declare const prepared: Composition.Prepared<never>
+ * declare const prepared: Film.Prepared<never>
  *
  * const film = Movie.render(prepared, { output: "film.mp4" }).pipe(
  *   Effect.provide(Skia.layerAuto),
@@ -626,10 +783,7 @@ export const streamRender = <E>(
  *
  * @category rendering
  */
-export const render = Effect.fn("Movie.render")(function* <E>(
-  prepared: Composition.Prepared<E>,
-  options: RenderOptions,
-) {
+export const render = Effect.fn("Movie.render")(function* <E>(prepared: Film.Prepared<E>, options: RenderOptions) {
   const last = yield* Stream.runLast(streamRender(prepared, options))
   if (Option.isSome(last) && last.value._tag === "Written") return last.value
   return yield* Effect.die("a render ends with its movie written")
@@ -691,7 +845,7 @@ export interface HeardRecording extends Audible {
 export type Heard = HeardLine | HeardRecording
 
 /**
- * A composition's sound, measured: the whole mix, every voice line, and what's likely wrong.
+ * A film's sound, measured: the whole mix, every voice line, and what's likely wrong.
  *
  * @category listening
  */
@@ -706,7 +860,7 @@ export interface Listening {
   readonly lines: ReadonlyArray<Heard>
   /** What the film, and each nest, listens to with `Mix.listen`, as their views read it. */
   readonly listened: ReadonlyArray<Listened>
-  readonly warnings: ReadonlyArray<Composition.Warning>
+  readonly warnings: ReadonlyArray<Film.Warning>
 }
 
 /**
@@ -738,7 +892,7 @@ export interface Listened {
 }
 
 /**
- * What `Movie.listen` listens to, a scene's or a span's mix or all of it, as loud as it would be
+ * What `Movie.listen` listens to, a shot's or a span's mix or all of it, as loud as it would be
  * delivered, and who writes down what each line says, such as `Speech.Transcriber`'s `transcribe`.
  *
  * @category listening
@@ -751,7 +905,7 @@ export interface ListenOptions extends Selection, Delivery {
 
 // What the film and its nests listen to: the film's over the frames listened to, a nest's over its own.
 const listenedOf = (
-  layout: NonNullable<Composition.Prepared<unknown>["layout"]>,
+  layout: NonNullable<Film.Prepared<unknown>["layout"]>,
   fps: Moment.FrameRate,
   segment: Span | undefined,
 ): ReadonlyArray<Listened> => {
@@ -779,7 +933,7 @@ const listenedOf = (
 }
 
 /**
- * Listens to a film's mix, or a scene's, or a span's, as a movie of it would carry it. Measures its
+ * Listens to a film's mix, or a shot's, or a span's, as a movie of it would carry it. Measures its
  * loudness, and how far every line stands over the music and sounds under it, from the voices and
  * the rest mixed apart, the music ducked as it is in the mix. With `transcribe`, such as
  * `Speech.Transcriber`'s, a model that hears writes down each line from the finished mix, and
@@ -793,14 +947,14 @@ const listenedOf = (
  * @category listening
  */
 export const listen = Effect.fn("Movie.listen")(function* <E>(
-  prepared: Composition.Prepared<E>,
-  { scene, span, transcribe, loudness: asked }: ListenOptions = {},
+  prepared: Film.Prepared<E>,
+  { shot, span, transcribe, loudness: asked }: ListenOptions = {},
 ) {
   const delivery = yield* decodeLoudness(asked)
-  const segment = yield* select(prepared, { scene, span })
+  const segment = yield* select(prepared, { shot, span })
   const { layout } = prepared
   const { clips, strips } = clipsOfPrepared(prepared)
-  const listened = layout === undefined ? [] : listenedOf(layout, prepared.video.fps, segment)
+  const listened = listenedOf(layout, prepared.video.fps, segment)
   const silent: Listening = {
     loudness: Number.NEGATIVE_INFINITY,
     truePeak: Number.NEGATIVE_INFINITY,
@@ -808,7 +962,7 @@ export const listen = Effect.fn("Movie.listen")(function* <E>(
     listened,
     warnings: [],
   }
-  if (layout === undefined || clips.length === 0) return silent
+  if (clips.length === 0) return silent
   const { fps } = prepared.video
   const { video, window } = windowOf(prepared, segment)
   const offset = segment?.startFrame ?? 0
@@ -922,13 +1076,13 @@ export const listen = Effect.fn("Movie.listen")(function* <E>(
       ),
   )
   const loudness = Meter.integrated(weighted.mix)
-  const warnings: Array<Composition.Warning> = []
+  const warnings: Array<Film.Warning> = []
   const who = (line: Heard) =>
     line._tag === "Line"
       ? `${line.speaker === undefined ? "" : `${line.speaker} `}("${line.text.split("\n")[0] ?? line.text}")`
       : `The recording "${line.name}"`
   // A line already playing when what was listened to starts is warned about on its first frame.
-  const onFrame = (line: Heard) => Composition.FrameIndex.make(Math.max(0, line.startFrame))
+  const onFrame = (line: Heard) => Film.FrameIndex.make(Math.max(0, line.startFrame))
   for (const [index, line] of lines.entries()) {
     if (line.margin < clearMargin) {
       warnings.push({
@@ -946,7 +1100,7 @@ export const listen = Effect.fn("Movie.listen")(function* <E>(
   }
   if (delivery === undefined && Number.isFinite(loudness) && Math.abs(loudness - platformLoudness) > 4) {
     warnings.push({
-      frame: Composition.FrameIndex.make(0),
+      frame: Film.FrameIndex.make(0),
       message:
         `The mix is ${loudness.toFixed(1)} LUFS; platforms play videos at about ${platformLoudness}, ` +
         (loudness > platformLoudness ? "so they'll turn it down" : "so it will sound quiet next to others") +
@@ -954,10 +1108,10 @@ export const listen = Effect.fn("Movie.listen")(function* <E>(
     })
   }
   // Turned up no further than its peaks let it be, the mix stays short of where it's delivered. Over
-  // a scene or a span, the film's gain plays it as loud as it is in the film, so only the whole is held to it.
+  // a shot or a span, the film's gain plays it as loud as it is in the film, so only the whole is held to it.
   if (delivery !== undefined && segment === undefined && Number.isFinite(loudness) && delivery - loudness > 0.5) {
     warnings.push({
-      frame: Composition.FrameIndex.make(0),
+      frame: Film.FrameIndex.make(0),
       message: `Delivered at ${delivery} LUFS, the mix reaches only ${loudness.toFixed(1)}: any louder and the limiter would pull its peaks down more than ${Meter.squashing} dB. Turn the loudest sounds down`,
     })
   }
@@ -968,13 +1122,13 @@ export const listen = Effect.fn("Movie.listen")(function* <E>(
   const pulled = Math.round(10 * squeezed) / 10
   if (pulled > Meter.squashing) {
     warnings.push({
-      frame: Composition.FrameIndex.make(0),
+      frame: Film.FrameIndex.make(0),
       message: `The limiter pulls the mix's peaks down ${pulled.toFixed(1)} dB: it may sound squashed. Turn the loudest sounds down`,
     })
   }
   if (truePeak > -1) {
     warnings.push({
-      frame: Composition.FrameIndex.make(0),
+      frame: Film.FrameIndex.make(0),
       message: `The mix's true peak is ${truePeak.toFixed(1)} dBTP, over −1: an encoder may clip it. Turn the loudest sounds down`,
     })
   }

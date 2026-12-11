@@ -12,7 +12,7 @@ import * as Result from "effect/Result"
 import * as Schema from "effect/Schema"
 import * as Stream from "effect/Stream"
 import type * as Assets from "@corte/core/Assets"
-import * as Composition from "@corte/core/Composition"
+import * as Film from "@corte/core/Film"
 import {
   GpuUnavailableError,
   MissingAsset,
@@ -657,7 +657,7 @@ const prepare = (binding: Binding, assets: Assets.Loaded, onGpu: boolean) =>
     const record: Canvas["record"] = <E, R>(
       options: RecordOptions,
       frame: (
-        frame: Composition.FrameIndex,
+        frame: Film.FrameIndex,
         record: (recordable: Recordable) => Effect.Effect<void, DrawError>,
       ) => Effect.Effect<void, E, R>,
     ) =>
@@ -693,7 +693,7 @@ const prepare = (binding: Binding, assets: Assets.Loaded, onGpu: boolean) =>
               }),
           )
           // What a frame is recorded from, described and handed over: drawn where it's recorded.
-          const hand = (index: Composition.FrameIndex, source: Recordable) => {
+          const hand = (index: Film.FrameIndex, source: Recordable) => {
             if (source._tag === "Pixels") {
               return Effect.try({
                 try: () => {
@@ -727,7 +727,7 @@ const prepare = (binding: Binding, assets: Assets.Loaded, onGpu: boolean) =>
           }
           // A frame the recording asked for. One that can't be recorded stops the recording, and
           // ends the stream as it failed.
-          const ask = (index: Composition.FrameIndex) =>
+          const ask = (index: Film.FrameIndex) =>
             Effect.suspend(() => {
               let handed = false
               return frame(index, (source) =>
@@ -756,7 +756,7 @@ const prepare = (binding: Binding, assets: Assets.Loaded, onGpu: boolean) =>
             yield* Queue.offerAll(queue, [
               ...turn.recorded.map((recorded): Recorded => ({
                 _tag: "Recorded",
-                frame: Composition.FrameIndex.make(recorded.frame),
+                frame: Film.FrameIndex.make(recorded.frame),
                 rasterMs: recorded.rasterMs,
                 color: `#${recorded.color.toString(16).padStart(6, "0")}`,
                 thumbnail:
@@ -789,7 +789,7 @@ const prepare = (binding: Binding, assets: Assets.Loaded, onGpu: boolean) =>
               const process = turn.failure.startsWith("the process of part ")
               return yield* process ? Queue.end(queue) : Queue.fail(queue, failed("draw")(turn.failure))
             }
-            yield* Effect.forEach(turn.wanted, (index) => Effect.forkScoped(ask(Composition.FrameIndex.make(index))), {
+            yield* Effect.forEach(turn.wanted, (index) => Effect.forkScoped(ask(Film.FrameIndex.make(index))), {
               discard: true,
             })
           }

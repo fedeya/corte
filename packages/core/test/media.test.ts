@@ -1,9 +1,8 @@
 import { expect, it } from "@effect/vitest"
-import { Effect, FileSystem, Path, Schema } from "effect"
+import { Effect, FileSystem, Path, Schema, Stream } from "effect"
 import { ChildProcess, ChildProcessSpawner } from "effect/process"
 import { inter } from "../../../examples/hello-video/settings.ts"
-import { Assets, Composition, Film, Movie, Scene, Sound, Video } from "corte-video"
-import { renderPixels } from "../../../tests/pixel-film.ts"
+import { Assets, Film, Movie, Scene, Sound, Video } from "corte-video"
 import { skia, services } from "../../../tests/support.ts"
 
 const ffmpeg = Effect.fnUntraced(function* (args: ReadonlyArray<string>) {
@@ -142,7 +141,7 @@ it.live("writes MOV and WebM that keep transparency, and GIFs, by extension", ()
       ["a.gif", "gif", "bgra"],
     ] as const) {
       const output = path.join(directory, name)
-      yield* renderPixels({ video, output, frames: () => Effect.succeed(translucent) })
+      yield* Movie.write({ video, output, frames: Stream.make(translucent, translucent, translucent, translucent) })
       const [stream] = yield* streams(output)
       expect(stream?.codec_name).toBe(codec)
       if (name !== "a.webm") expect(stream?.pix_fmt).toBe(pixels)
@@ -162,7 +161,7 @@ it.live("writes MOV and WebM that keep transparency, and GIFs, by extension", ()
     expect(tags.trim()).toBe("1")
 
     const error = yield* Effect.flip(
-      renderPixels({ video, output: path.join(directory, "a.avi"), frames: () => Effect.succeed(translucent) }),
+      Movie.write({ video, output: path.join(directory, "a.avi"), frames: Stream.empty }),
     )
     expect(error).toMatchObject({ _tag: "EncoderError", reason: { _tag: "UnsupportedFormatError" } })
   }).pipe(Effect.provide(services)),
@@ -176,7 +175,7 @@ it.live("mixes the soundtrack on its own, as the movie would carry it", () =>
     const tone = new Float32Array(24_000).fill(0.25)
     const Blank = Video.view({ name: "Blank", view: (h) => h.group() })
     // A second of film, with half a second of tone from 0.2 s.
-    const film = Film.composition({
+    const film = Film.make({
       video: { width: 16, height: 16, fps: 10 },
       assets: { fonts: [Assets.font("Inter", inter)] },
       timeline: () =>
@@ -189,7 +188,7 @@ it.live("mixes the soundtrack on its own, as the movie would carry it", () =>
           }),
         ),
     })
-    const prepared = yield* Composition.prepare(film, undefined)
+    const prepared = yield* Film.prepare(film, undefined)
     const output = path.join(directory, "mix.wav")
     expect(yield* Movie.soundtrack(prepared, { output })).toBe(true)
     const bytes = yield* fs.readFile(output)
@@ -197,18 +196,44 @@ it.live("mixes the soundtrack on its own, as the movie would carry it", () =>
     expect(bytes.length).toBeGreaterThanOrEqual(44 + 48_000 * 4)
     expect(bytes.length).toBeLessThan(44 + 48_000 * 4 + 1024)
 
-    // A composition drawn frame by frame plays nothing.
-    const silent = yield* Composition.prepare(
-      Composition.make({
-        video: { width: 16, height: 16, fps: 10, durationInFrames: 10 },
-        assets: { fonts: [Assets.font("Inter", inter)] },
-        prepare: () =>
-          Effect.succeed(() =>
-            Effect.succeed(Scene.Frame({ width: 16, height: 16, root: Scene.Group({ children: [] }) })),
-          ),
+    // A film that plays nothing has no soundtrack to write.
+    const silent = yield* Film.prepare(
+      Film.make({
+        video: { width: 16, height: 16, fps: 10 },
+        timeline: () => Film.shot(Blank, { length: "1 second" }),
       }),
-      undefined,
     )
     expect(yield* Movie.soundtrack(silent, { output: path.join(directory, "none.wav") })).toBe(false)
+  }).pipe(Effect.provide(services)),
+)
+
+it.live("lays a soundtrack under the picture as long as it: cut when longer, padded when shorter", () =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem
+    const path = yield* Path.Path
+    const spawner = yield* ChildProcessSpawner.ChildProcessSpawner
+    const directory = yield* fs.makeTempDirectoryScoped()
+    const video = { width: 16, height: 16, fps: 10, durationInFrames: 10 }
+    const black = new Uint8Array(video.width * video.height * 4)
+    for (const seconds of [3, 0.2]) {
+      const soundtrack = path.join(directory, `${seconds}.wav`)
+      yield* ffmpeg(["-f", "lavfi", "-i", `sine=frequency=440:sample_rate=48000:duration=${seconds}`, soundtrack])
+      const output = path.join(directory, `${seconds}.mp4`)
+      yield* Movie.write({ video, output, frames: Stream.make(...Array.from({ length: 10 }, () => black)), soundtrack })
+      const audio = yield* spawner.string(
+        ChildProcess.make("ffprobe", [
+          "-v",
+          "error",
+          "-select_streams",
+          "a:0",
+          "-show_entries",
+          "stream=duration",
+          "-of",
+          "csv=p=0",
+          output,
+        ]),
+      )
+      expect(Number(audio.trim()), `${seconds} s under 1 s of picture`).toBeCloseTo(1, 2)
+    }
   }).pipe(Effect.provide(services)),
 )

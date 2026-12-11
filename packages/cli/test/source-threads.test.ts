@@ -10,7 +10,7 @@ import { PrepareId } from "../../core/src/internal/sources.ts"
 
 // A render draws a slow source on threads of its own, once three draws in a row, or one very slow
 // one, show it's worth one. Each thread loads the film's module, finds the source among its
-// composition's, and draws it with the data the render's own thread loaded, sent once: it builds
+// film's, and draws it with the data the render's own thread loaded, sent once: it builds
 // none of the film's services. These sources paint green there and red on the main thread.
 
 const film = fileURLToPath(new URL("./fixtures/threads.ts", import.meta.url))
@@ -155,7 +155,7 @@ it.layer(threads, { excludeTestServices: true })("source threads", (it) => {
       expect(yield* draw({ shade: 2, wait: 0 })).toEqual(red)
       expect((yield* SourceThreads.Kept).get("Stray")).toEqual({
         reason: "not_declared",
-        message: `the film's composition declares no source "Stray" in assets.sources`,
+        message: `the film declares no source "Stray" in assets.sources`,
       })
     }),
   )

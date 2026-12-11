@@ -1,7 +1,7 @@
 import { expect, it } from "@effect/vitest"
 import { fileURLToPath, pathToFileURL } from "node:url"
 import { ConfigProvider, Effect, FileSystem, Layer, Path, Predicate } from "effect"
-import { Composition, Pixels, Speech } from "corte-video"
+import { Film, Pixels, Speech } from "corte-video"
 import { stereoPcm16 } from "./fixtures/wav.ts"
 import { inter } from "../examples/hello-video/settings.ts"
 
@@ -49,8 +49,8 @@ const copied = Effect.gen(function* () {
   })
   const module: unknown = yield* Effect.promise(() => import(pathToFileURL(path.join(directory, "Film.ts")).href))
   const film = Predicate.hasProperty(module, "default") ? module.default : undefined
-  // A module loaded at run time has no types left: `Composition.entry` checked them, as the command trusts.
-  return Composition.isEntry(film) ? film : yield* Effect.die(new Error("The template's Film.ts exports no entry"))
+  // A module loaded at run time has no types left: `Film.entry` checked them, as the command trusts.
+  return Film.isEntry(film) ? film : yield* Effect.die(new Error("The template's Film.ts exports no entry"))
 })
 
 // Takes go to a cache of the test's own, never the machine's.
@@ -67,19 +67,19 @@ it.effect(
   () =>
     withCache(
       Effect.gen(function* () {
-        const prepared = yield* Composition.prepare(yield* copied)
+        const prepared = yield* Film.prepare(yield* copied)
         // Every script fits its bars, so each shot starts on its bar line, through the tempo change:
         // at 30 fps a bar is 60 frames at 120 BPM, and 72 at Landing's 100.
         expect(prepared.video.durationInFrames).toBe(684)
-        expect(prepared.scenes.map(({ name, startFrame }) => ({ name, startFrame }))).toEqual([
-          { name: "Hook", startFrame: 0 },
-          { name: "Turn", startFrame: 120 },
-          { name: "Button", startFrame: 360 },
-          { name: "Landing", startFrame: 540 },
+        expect(prepared.shots.map(({ key, startFrame }) => ({ key, startFrame }))).toEqual([
+          { key: "Hook", startFrame: 0 },
+          { key: "Turn", startFrame: 120 },
+          { key: "Button", startFrame: 360 },
+          { key: "Landing", startFrame: 540 },
         ])
         // The grid the film keeps, as corte rhythm reads it, has every beat of every shot's bars.
-        const timing = prepared.layout?.timing
-        expect(timing === undefined ? 0 : Grid.linesOf(timing.tempo, timing.end.flicks).length).toBe(
+        const timing = prepared.layout.timing
+        expect(Grid.linesOf(timing.tempo, timing.end.flicks).length).toBe(
           shots.reduce((sum, shot) => sum + shot.bars * 4, 0),
         )
 
@@ -105,13 +105,13 @@ it.effect(
         expect(payoff?.startFrame).toBeGreaterThan(hit)
 
         const { look } = yield* skiaOver(prepared.assets)
-        const frames = prepared.scenes.flatMap(({ startFrame, durationInFrames }) => [
+        const frames = prepared.shots.flatMap(({ startFrame, durationInFrames }) => [
           startFrame,
           startFrame + Math.floor(durationInFrames / 2),
           startFrame + durationInFrames - 1,
         ])
         for (const frame of frames) {
-          const scene = yield* prepared.sceneAt(Composition.FrameIndex.make(frame))
+          const scene = yield* prepared.sceneAt(Film.FrameIndex.make(frame))
           yield* look(scene)
         }
         // Every line is captioned, with its speaker: the words on screen are keywords, not the lines.

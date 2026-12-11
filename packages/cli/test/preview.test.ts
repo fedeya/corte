@@ -1,7 +1,7 @@
 import { expect, it } from "@effect/vitest"
 import { Console, Effect, Exit, Layer, Schedule, Stream } from "effect"
 import { inter } from "../../../examples/hello-video/settings.ts"
-import { Assets, Composition, Film, Skia, Video } from "corte-video"
+import { Assets, Film, Skia, Video } from "corte-video"
 import { Rasterizer } from "corte-video/Rasterizer"
 import { answerOnce, serve } from "../src/preview/server.ts"
 import { services } from "../../../tests/support.ts"
@@ -15,13 +15,13 @@ const Dot = Video.view({
       h.rect.geometry({ at: { x: h.reads.time.frame * 4, y: 8 }, width: 16, height: 16 }).style({ fill: "#DCFF47" }),
     ),
 })
-const composition = Film.composition({
+const film = Film.make({
   video: { width: 64, height: 32, fps: 10 },
   assets: { fonts: [Assets.font("Inter", inter)] },
   timeline: () => Film.shot(Dot, Effect.void, { length: "1 second" }),
 })
 const prepare = Effect.gen(function* () {
-  const prepared = yield* Composition.prepare(composition, undefined)
+  const prepared = yield* Film.prepare(film, undefined)
   const rasterizer = yield* Rasterizer
   const canvas = yield* rasterizer.prepare(prepared.assets)
   return { prepared, canvas }

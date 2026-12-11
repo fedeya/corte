@@ -19,7 +19,6 @@ import { answer } from "../terminal/answer.ts"
 import type * as Cards from "../terminal/cards/index.ts"
 import * as Monitor from "../terminal/monitor.ts"
 import { answering } from "../terminal/report.ts"
-import * as Encoding from "@corte/core/internal/encoding"
 import { nativePackageName, nativePlatform } from "@corte/core/internal/native"
 import { packageName } from "@corte/core/internal/package-name"
 import * as SpeechInstall from "@corte/core/internal/speech-install"
@@ -76,20 +75,15 @@ const usableEncoders = Effect.fnUntraced(function* (registered: ReadonlyArray<Mo
   const fs = yield* FileSystem.FileSystem
   const path = yield* Path.Path
   const directory = yield* fs.makeTempDirectoryScoped({ prefix: "corte-doctor-" })
-  const spawner = yield* ChildProcessSpawner.ChildProcessSpawner
-  return yield* Effect.filter(registered, (encoder) => {
-    const {
-      command: [program, ...args],
-      frame,
-    } = Encoding.trial(encoder, path.join(directory, `${encoder}.mp4`))
-    return spawner
-      .exitCode(ChildProcess.make(program, args, { stdin: Stream.make(frame), stdout: "ignore", stderr: "ignore" }))
-      .pipe(
-        Effect.map((code) => code === 0),
-        Effect.timeout("5 seconds"),
-        Effect.orElseSucceed(() => false),
-      )
-  })
+  const video = { width: 320, height: 180, fps: 30, durationInFrames: 1 }
+  const rgba = new Uint8Array(video.width * video.height * 4)
+  return yield* Effect.filter(registered, (encoder) =>
+    Movie.write({ video, output: path.join(directory, `${encoder}.mp4`), encoder, frames: Stream.make(rgba) }).pipe(
+      Effect.as(true),
+      Effect.timeout("5 seconds"),
+      Effect.orElseSucceed(() => false),
+    ),
+  )
 }, Effect.scoped)
 
 /** Every check, run at once. */

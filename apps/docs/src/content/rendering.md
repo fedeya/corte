@@ -10,7 +10,7 @@ order: 7
 |---|---|
 | `corte new <directory>` | Creates a project in a new directory and installs its dependencies and the `corte` skill, ready to preview: one animated shot, or with `--template film` a film of four shots on a tempo map, with a narrator, a score on the beat, captions and an animatic |
 | `corte preview` | Serves a live preview that redraws when you save |
-| `corte render` | Renders the film, or one `--scene`, to MP4, MOV, WebM or GIF, or its sound alone to WAV |
+| `corte render` | Renders the film, or one `--shot`, to MP4, MOV, WebM or GIF, or its sound alone to WAV |
 | `corte frame` | Renders one frame to PNG, or with `--focus Hand` the part round a view, wherever it moved, scaled up; `--json` says where each view landed, and `--measure` what the frame takes to build and draw alone, and its parts. The output's extension picks the format: `.png`, `.jpg` or `.webp`, with `--quality` for the last two |
 | `corte strip` | Lays chosen `--frames` out as one contact sheet, a PNG, JPEG or WebP by its extension; given a rendered video instead of the film, `corte strip out/film.mp4 --samples 24`, its frames, each labeled with its timecode |
 | `corte timeline` | Lists shots, sounds and lines with their frames, and warns of likely mistakes |
@@ -18,7 +18,7 @@ order: 7
 | `corte snapshot` | `save` approves frames, kept by their shot and their frame in it; `check` draws only those and says which changed, with a picture of each change, and which are missing; `forget` drops a cut shot's |
 | `corte motion` | Follows `--view Ball` over a run of frames: its path, speed, entrances, exits and jumps, a cut told apart from a jump; `--output` draws the paths over a frame |
 | `corte find` | Finds what is where, and when, in a video or a picture: where `--text` shows and when a `--region` changes, at the frames' own times; through a film, `--footage Screen`, on the frames that show it, checked as they're drawn, so what the film draws over it hides it |
-| `corte check` | Builds every frame, or one `--scene` or `--range`, without drawing it, and reports what's wrong (see below) |
+| `corte check` | Builds every frame, or one `--shot` or `--range`, without drawing it, and reports what's wrong (see below) |
 | `corte captions` | Writes the captions as SRT or VTT |
 | `corte listen` | Measures the mix: loudness, how far each voice stands over the music, and what a speech recognizer hears; given a rendered video, its loudness, true peak and the words heard, phrase by phrase at their timecodes |
 | `corte rhythm` | Reads a film's pacing from its render: shot lengths, how much the picture moves, the cuts and hits against the film's beats and the sound's onsets, loudness and intensity second by second, and flags for still or black stretches, silences, drops, clipping, flashing, jumps, soft and off-beat cuts; `--output` draws it |
@@ -28,11 +28,11 @@ order: 7
 
 Every command takes `--json` and then prints one JSON object on stdout: `ok` and what it made, or `ok: false` with a `code`, a `message` and, when there is one, `next`, a command that fixes the problem. Progress goes to stderr. That's how an agent or a script reads corte's output.
 
-Positions take a frame (`--at 45`), seconds (`--at 1.5s`) or a timecode (`--at 00:00:01:15`). `--range 4s:16s` renders part of a film, and `--silent` leaves the sound out. `--loudness -14` delivers the sound at that integrated loudness, in LUFS: −14 as video platforms play it, −16 for podcasts, −23 for broadcast. The whole mix is turned by one gain before its limiter, measured over the whole film, so a `--scene` sounds as it does in the film; it's turned up no further than where the limiter would pull the peaks down more than 3 dB, and `corte listen --loudness -14` says how far short that leaves it. `--nest <name>` works on one of the film's nests on its own.
+Positions take a frame (`--at 45`), seconds (`--at 1.5s`) or a timecode (`--at 00:00:01:15`). `--range 4s:16s` renders part of a film, and `--silent` leaves the sound out. `--loudness -14` delivers the sound at that integrated loudness, in LUFS: −14 as video platforms play it, −16 for podcasts, −23 for broadcast. The whole mix is turned by one gain before its limiter, measured over the whole film, so a `--shot` sounds as it does in the film; it's turned up no further than where the limiter would pull the peaks down more than 3 dB, and `corte listen --loudness -14` says how far short that leaves it. `--nest <name>` works on one of the film's nests on its own.
 
 ### corte check
 
-`check` lays out every frame, or one `--scene` or `--range`, without drawing it, and exits with an error if it finds:
+`check` lays out every frame, or one `--shot` or `--range`, without drawing it, and exits with an error if it finds:
 
 - a font, image, video or source a frame uses that the assets don't declare;
 - a frame that fails;
@@ -52,16 +52,16 @@ Each render says where its time went. At a terminal, its card has a row for each
   "cores": 18,
   "coresBusy": 1.1,
   "peakRssMiB": 1797.5,
-  "scenes": [
-    { "name": "Fractal", "startFrame": 2733, "frames": 90, "seconds": 61.419, "fps": 1.47, "sceneSeconds": 0.116, "rasterSeconds": 188.084, "sceneMsPerFrame": 1.3, "rasterMsPerFrame": 2089.8, "cpuSeconds": 67.389, "coresBusy": 1.1, "rssMiB": 1765 }
+  "shots": [
+    { "key": "Fractal", "startFrame": 2733, "frames": 90, "seconds": 61.419, "fps": 1.47, "sceneSeconds": 0.116, "rasterSeconds": 188.084, "sceneMsPerFrame": 1.3, "rasterMsPerFrame": 2089.8, "cpuSeconds": 67.389, "coresBusy": 1.1, "rssMiB": 1765 }
   ],
-  "slowestFrames": [{ "frame": 2812, "scene": "Fractal", "sceneMs": 1.2, "rasterMs": 3894.1 }]
+  "slowestFrames": [{ "frame": 2812, "shot": "Fractal", "sceneMs": 1.2, "rasterMs": 3894.1 }]
 }
 ```
 
 Each shot's `parts` say what drawing a frame was made of, in milliseconds a frame: each `source` by name (3D and shaders included), callbacks for a layer's custom `filters`, `footage` decoded, and `raster` time spent drawing and applying built-in filters in Skia. The `Rasterizer.draw` trace span also records the number of pixels in each intermediate layer bitmap and the input image and output byte counts. `parts` and `prepareParts` at the top add up the render's and what preparing was made of (modules, fonts, videos, sounds, sources made ready, the timeline, voices). Each of the slowest frames has its `parts` too, and its `contents`: what it draws, counted, from nodes to blurs, masks, layers and sources.
 
-Each scene also says what its frames weigh in the written file, `bitrateKbps` and `bytes`, read back with ffprobe (not for a WebM, whose alpha ffprobe can't weigh): grain, noise and fast detail take many more bits than a still title, so when the file is too big, or a platform's bitrate cap would blur it, it names the shot to calm.
+Each shot also says what its frames weigh in the written file, `bitrateKbps` and `bytes`, read back with ffprobe (not for a WebM, whose alpha ffprobe can't weigh): grain, noise and fast detail take many more bits than a still title, so when the file is too big, or a platform's bitrate cap would blur it, it names the shot to calm.
 
 Once the frames are drawn, the slowest shot's slowest frame is drawn again alone, warm, and `slowestFrameAlone` says what it takes without the wait of a render. `findings` says what the measures show, each with a `code`, a `message` and the command to run `next`: a slow source a thread couldn't draw (`source_on_main_thread`, with its reason), a shot that waits on one thread (`one_thread`, with the command that renders it in processes), the slowest frame alone (`slow_frame`), memory that keeps growing (`memory_grows`) and a long prepare (`preparing`). `corte frame --at 2811 --measure` measures one frame the same way, to compare it before and after a change.
 
@@ -130,13 +130,13 @@ Use `h264_nvenc` on a machine with NVIDIA NVENC or `h264_videotoolbox` on macOS.
 
 ## From your own program
 
-`Composition.prepare` loads a film's assets and lays it out. `Movie.render` renders a prepared film with a `Rasterizer` (`Skia.layer`), and FFmpeg from the platform's layer:
+`Film.prepare` loads a film's assets and lays it out. `Movie.render` renders a prepared film with a `Rasterizer` (`Skia.layer`), and FFmpeg from the platform's layer:
 
 ```ts
 import { BunRuntime, BunServices } from "@effect/platform-bun"
 import { Effect } from "effect"
 import { FetchHttpClient } from "effect/http"
-import { Composition, Film, Movie, Skia, Video } from "corte-video"
+import { Film, Movie, Skia, Video } from "corte-video"
 
 const Title = Video.view({
   name: "Title",
@@ -144,13 +144,13 @@ const Title = Video.view({
     h.label.geometry({ align: "center" }).style({ fontSize: 96, fill: "#FFFFFF" }).children("Hola"),
 })
 
-const film = Film.composition({
+const film = Film.make({
   video: { width: 1280, height: 720, fps: 30 },
   timeline: () => Film.shot(Title, Effect.void, { length: "2 seconds" }),
 })
 
 const program = Effect.gen(function* () {
-  const prepared = yield* Composition.prepare(film)
+  const prepared = yield* Film.prepare(film)
   yield* Movie.render(prepared, { output: "title.mp4" })
 }).pipe(
   Effect.scoped,
@@ -169,9 +169,9 @@ A render describes each frame in your program and draws and encodes it outside i
 
 ```ts
 import { Console, Effect, Stream } from "effect"
-import { Composition, Movie } from "corte-video"
+import { Film, Movie } from "corte-video"
 
-export const render = <E>(prepared: Composition.Prepared<E>) =>
+export const render = <E>(prepared: Film.Prepared<E>) =>
   Movie.streamRender(prepared, { output: "trailer.mp4" }).pipe(
     Stream.runForEach((said) =>
       said._tag === "Drawn" && said.done % 100 === 0 ? Console.log(`${said.done} of ${said.count}`) : Effect.void,
@@ -179,18 +179,18 @@ export const render = <E>(prepared: Composition.Prepared<E>) =>
   )
 ```
 
-`Movie.frames` gives a film's frames as pixels, in order, for a program that wants to look at them or send them elsewhere.
+`Movie.frames` gives a film's frames as pixels, in order, for a program that wants to look at them or send them elsewhere; `Movie.write` writes a movie from frames of pixels a program has, whatever drew them.
 
 For one frame, ask the `Rasterizer` for a canvas and draw the scene at that frame:
 
 ```ts
 import { Effect } from "effect"
-import { Composition, Rasterizer } from "corte-video"
+import { Film, Rasterizer } from "corte-video"
 
-export const png = Effect.fn(function* <E>(prepared: Composition.Prepared<E>, frame: number) {
+export const png = Effect.fn(function* <E>(prepared: Film.Prepared<E>, frame: number) {
   const rasterizer = yield* Rasterizer.Rasterizer
   const canvas = yield* rasterizer.prepare(prepared.assets)
-  return yield* canvas.png(yield* prepared.sceneAt(Composition.FrameIndex.make(frame)))
+  return yield* canvas.png(yield* prepared.sceneAt(Film.FrameIndex.make(frame)))
 })
 ```
 

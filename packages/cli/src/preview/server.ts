@@ -15,7 +15,7 @@ import * as HttpServerRequest from "effect/http/HttpServerRequest"
 import * as HttpServerResponse from "effect/http/HttpServerResponse"
 import * as ChildProcess from "effect/process/ChildProcess"
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner"
-import * as Composition from "@corte/core/Composition"
+import * as Film from "@corte/core/Film"
 import * as FilmSound from "@corte/core/internal/film-sound"
 import * as Rate from "@corte/core/internal/rate"
 import * as Movie from "@corte/core/Movie"
@@ -25,7 +25,7 @@ import { page } from "./page.ts"
 
 const Scale = Schema.FiniteFromString.check(Schema.isBetween({ minimum: 0.1, maximum: 1 }))
 const decodeScale = Schema.decodeUnknownEffect(Scale)
-const decodeIndex = Schema.decodeUnknownEffect(Schema.FiniteFromString.pipe(Schema.decodeTo(Composition.FrameIndex)))
+const decodeIndex = Schema.decodeUnknownEffect(Schema.FiniteFromString.pipe(Schema.decodeTo(Film.FrameIndex)))
 
 const describe = (cause: unknown) => (cause instanceof Error ? cause.message : String(cause))
 const failure = (cause: unknown) => HttpServerResponse.text(describe(cause), { status: 500 })
@@ -38,7 +38,7 @@ export const serverFlag = "CORTE_PREVIEW_SERVER"
 export const isServer = Config.Boolean(serverFlag).pipe(Config.withDefault(false))
 
 /**
- * Runs the preview server under `bun --watch`, which restarts it whenever the composition or a
+ * Runs the preview server under `bun --watch`, which restarts it whenever the film or a
  * module it imports changes; the page reconnects and redraws.
  */
 export const watch = Effect.fn("CLI.preview.watch")(function* (options: { readonly json: boolean }) {
@@ -74,7 +74,7 @@ export const serve = Effect.fn("CLI.preview.serve")(function* <E, R>({
   port,
   json,
 }: {
-  readonly prepare: Effect.Effect<{ readonly prepared: Composition.Prepared<unknown>; readonly canvas: Canvas }, E, R>
+  readonly prepare: Effect.Effect<{ readonly prepared: Film.Prepared<unknown>; readonly canvas: Canvas }, E, R>
   readonly file: string
   readonly port: number
   /** Say where to look as one JSON line on stdout, for an agent, instead of a line for a person. */
@@ -83,7 +83,7 @@ export const serve = Effect.fn("CLI.preview.serve")(function* <E, R>({
   const fs = yield* FileSystem.FileSystem
   const path = yield* Path.Path
   const build = yield* Effect.sync(() => Date.now().toString(36))
-  // A composition that fails to load still gets a page, which shows why and reloads when it's fixed.
+  // A film that fails to load still gets a page, which shows why and reloads when it's fixed.
   const loaded = yield* Effect.exit(prepare)
   const directory = yield* fs.makeTempDirectoryScoped({ prefix: "corte-preview-" })
   const soundtrack = Exit.isSuccess(loaded)
@@ -98,16 +98,16 @@ export const serve = Effect.fn("CLI.preview.serve")(function* <E, R>({
   const timeline = Effect.gen(function* () {
     if (Exit.isFailure(loaded)) return yield* HttpServerResponse.json({ error: describe(Cause.squash(loaded.cause)) })
     const { prepared } = loaded.value
-    const timing = prepared.layout?.timing
+    const { timing } = prepared.layout
     return yield* HttpServerResponse.json({
       file,
       build,
       video: prepared.video,
       // The rate as a person reads it, `29.97 fps (30000/1001)`, for the page to show.
       frameRate: Rate.format(prepared.video.fps),
-      scenes: prepared.scenes.map(({ name, startFrame, durationInFrames }) => ({ name, startFrame, durationInFrames })),
+      shots: prepared.shots.map(({ key, startFrame, durationInFrames }) => ({ key, startFrame, durationInFrames })),
       // What the mix leaves out plays at no gain.
-      audio: timing !== undefined && [...timing.sounds, ...timing.lines].some((placed) => !FilmSound.unheard(placed)),
+      audio: [...timing.sounds, ...timing.lines].some((placed) => !FilmSound.unheard(placed)),
     })
   })
 
@@ -144,7 +144,7 @@ export const serve = Effect.fn("CLI.preview.serve")(function* <E, R>({
   const audio = soundtrack.pipe(
     Effect.map((bytes) =>
       bytes === undefined
-        ? HttpServerResponse.text("This composition plays no sound", { status: 404 })
+        ? HttpServerResponse.text("This film plays no sound", { status: 404 })
         : HttpServerResponse.uint8Array(bytes, { contentType: "audio/wav", headers: { "cache-control": "no-store" } }),
     ),
     Effect.catch((error) => Effect.succeed(failure(error))),
@@ -184,7 +184,7 @@ export const serve = Effect.fn("CLI.preview.serve")(function* <E, R>({
           ? { ok: true, url, file }
           : {
               ok: false,
-              code: "composition_failed",
+              code: "film_failed",
               url,
               file,
               message: describe(Cause.squash(loaded.cause)),

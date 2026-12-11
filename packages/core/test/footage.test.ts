@@ -2,7 +2,7 @@ import { describe, expect, it } from "@effect/vitest"
 import { Duration, Effect, FileSystem, Option, Path, Schema, type Scope, Stream } from "effect"
 import { ChildProcess, ChildProcessSpawner } from "effect/process"
 import { assets } from "../../../examples/hello-video/settings.ts"
-import { Assets, Composition, Film, Footage, Mix, Moment, Movie, Skia, Sound, Video } from "corte-video"
+import { Assets, Film, Footage, Mix, Moment, Movie, Skia, Sound, Video } from "corte-video"
 import { soundtrack } from "../src/internal/film-sound.ts"
 import { clipsOf } from "../../../tests/fixtures/mix.ts"
 import * as Check from "../../cli/src/reading/check.ts"
@@ -81,7 +81,7 @@ const onsets = (values: ArrayLike<number>, perSecond: number, above: number) => 
 }
 
 /** The frames a flash starts on, in a render, and the frames a click starts in, in its soundtrack. */
-const seenAndHeard = Effect.fnUntraced(function* (prepared: Composition.Prepared<unknown>, directory: string) {
+const seenAndHeard = Effect.fnUntraced(function* (prepared: Film.Prepared<unknown>, directory: string) {
   const path = yield* Path.Path
   const output = path.join(directory, "film.mp4")
   const wav = path.join(directory, "film.wav")
@@ -153,7 +153,7 @@ const shotOf = (
 const prepare = (
   videos: ReadonlyArray<Assets.VideoFile>,
   timeline: () => Effect.Effect<void, Film.InvalidValueError, Film.Timeline | Assets.Assets | Scope.Scope>,
-) => Composition.prepare(Film.composition({ video, assets: { ...assets, videos }, timeline }), undefined)
+) => Film.prepare(Film.make({ video, assets: { ...assets, videos }, timeline }), undefined)
 
 const seconds = (moment: Moment.Moment) => Number(Moment.toSeconds(moment).toFixed(6))
 
@@ -189,7 +189,7 @@ describe("Footage", () => {
         ]
         for (const options of cases) {
           const prepared = yield* prepare([Demo], film(options))
-          const { timing } = prepared.layout ?? expect.fail("a film has a layout")
+          const { timing } = prepared.layout
           // Where each clip's flash falls in the film: its start, plus the video's time to it at its rate.
           const flashAt = timing.sounds.map(
             (clip, index) =>
@@ -288,7 +288,7 @@ describe("Footage", () => {
         }),
       )
       expect(info?.sound).toBe(false)
-      expect(prepared.layout?.timing.sounds).toEqual([])
+      expect(prepared.layout.timing.sounds).toEqual([])
       expect(clipsOf(prepared)).toEqual([])
       const { seen, heard } = yield* seenAndHeard(prepared, directory)
       expect([seen, heard]).toEqual([[15], []])
@@ -328,7 +328,7 @@ describe("Footage", () => {
         }),
       )
       expect(ended).toEqual([1, 1])
-      const sounds = prepared.layout?.timing.sounds.map(({ sound, start, end, from, gain, rate }) => ({
+      const sounds = prepared.layout.timing.sounds.map(({ sound, start, end, from, gain, rate }) => ({
         sound,
         start: seconds(start),
         end: seconds(end),
@@ -351,7 +351,7 @@ describe("Footage", () => {
       // Its picture: the video's time each frame shows, from the same values.
       const timeOn = (frame: number) =>
         Effect.map(
-          prepared.sceneAt(Composition.FrameIndex.make(frame)),
+          prepared.sceneAt(Film.FrameIndex.make(frame)),
           (scene) => JSON.stringify(scene).match(/"time":([0-9.e-]+)/)?.[1],
         )
       expect(yield* Effect.forEach([0, 15, 29, 31], timeOn)).toEqual(["1", "1.75", "2.45", "0.03333333333333333"])
@@ -392,7 +392,6 @@ describe("Footage", () => {
         }),
       )
       const layout = prepared.layout
-      if (layout === undefined) return yield* Effect.die("no layout")
       const sounds = layout.timing.sounds
       expect(
         sounds.map(({ end, ringsTo }) => [seconds(end), ringsTo === undefined ? undefined : seconds(ringsTo)]),
@@ -415,8 +414,8 @@ describe("Footage", () => {
       const samples = new Float32Array(40 * own)
       samples.fill(0.5, 30 * own)
       const step = Sound.fromSamples("Step", { sampleRate: own, channels: [samples] })
-      const prepared = yield* Composition.prepare(
-        Film.composition({
+      const prepared = yield* Film.prepare(
+        Film.make({
           video,
           assets,
           timeline: () =>
@@ -430,7 +429,7 @@ describe("Footage", () => {
         }),
         undefined,
       )
-      const layout = prepared.layout ?? expect.fail("a film has a layout")
+      const layout = prepared.layout
       // Placed as a clip played at that rate, to the film's end.
       const rate = 0.1000625
       const sounds = layout.timing.sounds.map((placed) => ({ ...placed, end: layout.timing.end, rate }))
@@ -486,7 +485,7 @@ describe("Footage", () => {
           expect(Option.isNone(recovered)).toBe(true)
         }),
       )
-      expect(caught.layout?.timing.problems.map(({ _tag }) => _tag)).toEqual(["Refused"])
+      expect(caught.layout.timing.problems.map(({ _tag }) => _tag)).toEqual(["Refused"])
     }).pipe(Effect.scoped, Effect.provide(services)),
   )
 
@@ -550,8 +549,8 @@ describe("Footage", () => {
         ])
         // A nest that plays it heard and draws something else: the nest is named, as the shot to look in.
         const nested = yield* Effect.flatMap(
-          Composition.prepare(
-            Film.composition({
+          Film.prepare(
+            Film.make({
               video,
               assets: { ...assets, videos: [Demo] },
               timeline: () =>
@@ -579,8 +578,8 @@ describe("Footage", () => {
         // A nest played and heard, whose own clip is drawn, and the shot that plays it draws something
         // else: the nest is what's unseen, in the film.
         const nestUndrawn = yield* Effect.flatMap(
-          Composition.prepare(
-            Film.composition({
+          Film.prepare(
+            Film.make({
               video,
               assets: { ...assets, videos: [Demo] },
               timeline: () =>
@@ -608,8 +607,8 @@ describe("Footage", () => {
         // The same, its master turned all the way down inside it: nothing of it is heard, so its
         // picture isn't missed.
         const nestMuted = yield* Effect.flatMap(
-          Composition.prepare(
-            Film.composition({
+          Film.prepare(
+            Film.make({
               video,
               assets: { ...assets, videos: [Demo] },
               timeline: () =>
@@ -639,8 +638,8 @@ describe("Footage", () => {
         expect(nestMuted.footage).toEqual([])
         // The same nest in two shots: drawn in the first, not in the second, which is unseen alone.
         const nestTwice = yield* Effect.flatMap(
-          Composition.prepare(
-            Film.composition({
+          Film.prepare(
+            Film.make({
               video,
               assets: { ...assets, videos: [Demo] },
               timeline: () =>
@@ -677,8 +676,8 @@ describe("Footage", () => {
         // A nest whose clip is stopped half a second in and held, placed from its second second: its
         // sound isn't in the film's span, and its picture moves on without it, in the nest's frames.
         const nestedSilent = yield* Effect.flatMap(
-          Composition.prepare(
-            Film.composition({
+          Film.prepare(
+            Film.make({
               video,
               assets: { ...assets, videos: [Demo] },
               timeline: () =>
@@ -885,8 +884,8 @@ describe("Footage", () => {
         const InsideA = Inside("InsideA")
         const InsideB = Inside("InsideB")
         const InsideC = Inside("InsideC")
-        const nestedScoped = yield* Composition.prepare(
-          Film.composition({
+        const nestedScoped = yield* Film.prepare(
+          Film.make({
             video,
             assets: { ...assets, videos: [Demo] },
             timeline: () =>
@@ -945,17 +944,17 @@ describe("Footage", () => {
         )
         // Shot without the nest skips it completely.
         nestBuilt.length = 0
-        const plainShot = yield* Check.check(nestedScoped, { scene: "plain" })
+        const plainShot = yield* Check.check(nestedScoped, { shot: "plain" })
         expect(plainShot.footage).toEqual([])
         expect(nestBuilt).toEqual([])
         // Shot playing only the clean middle second builds only InsideB and reports no warnings from InsideA/InsideC.
         nestBuilt.length = 0
-        const middleShot = yield* Check.check(nestedScoped, { scene: "middle-slice" })
+        const middleShot = yield* Check.check(nestedScoped, { shot: "middle-slice" })
         expect(middleShot.footage).toEqual([])
         expect([...new Set(nestBuilt)]).toEqual(Array.from({ length: 30 }, (_, frame) => `InsideB:${frame}`))
         // Shot with two disjoint placements builds only those two 15-frame windows and reports both unseen clips.
         nestBuilt.length = 0
-        const twoSlices = yield* Check.check(nestedScoped, { scene: "two-slices" })
+        const twoSlices = yield* Check.check(nestedScoped, { shot: "two-slices" })
         expect(
           twoSlices.footage.map(({ code, video, nest, shot, firstFrame, lastFrame, frames }) => ({
             code,
@@ -1010,7 +1009,7 @@ describe("Footage", () => {
         ])
         // Overlapping placements merge into one ascending frame span with no duplicate frame builds.
         nestBuilt.length = 0
-        const overlapping = yield* Check.check(nestedScoped, { scene: "overlapping-slices" })
+        const overlapping = yield* Check.check(nestedScoped, { shot: "overlapping-slices" })
         expect(nestBuilt).toEqual(Array.from({ length: 18 }, (_, frame) => `InsideA:${frame}`))
         expect(
           overlapping.footage

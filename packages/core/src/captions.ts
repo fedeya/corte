@@ -2,7 +2,7 @@ import type * as Component from "effect/ui/Component"
 import type * as Duration from "effect/Duration"
 import * as Effect from "effect/Effect"
 import * as Schema from "effect/Schema"
-import type { FrameIndex, Spec } from "./composition.ts"
+import type { FrameIndex, Spec } from "./internal/film-value.ts"
 import type * as Cut from "./cut.ts"
 import { drawCaption } from "./effect-ui/renderer.ts"
 import type { Provided } from "./effect-ui/shared.ts"
@@ -208,7 +208,7 @@ type CaptionReads<S> = ReadsOnly<
 >
 
 /**
- * Burned-in captions drawn by a component, as `box` draws the usual subtitle, for `Film.composition`'s
+ * Burned-in captions drawn by a component, as `box` draws the usual subtitle, for `Film.make`'s
  * `captions: { draw: Captions.view(Caption) }`. A component whose props are `{ caption }` takes the
  * caption on screen; one with props of its own maps it to them,
  * `Captions.view(Caption, (caption) => ({ caption, size: 44 }))`. Draw only the caption; the rest

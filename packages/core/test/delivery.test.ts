@@ -1,8 +1,8 @@
 import { expect, it } from "@effect/vitest"
 import { Duration, Effect, FileSystem, Path } from "effect"
 import { assets } from "../../../examples/hello-video/settings.ts"
-import { Composition, Film, Moment, Movie, Sound, Speech, Video } from "corte-video"
-import { prepare } from "corte-video/Composition"
+import { Film, Moment, Movie, Sound, Speech, Video } from "corte-video"
+import { prepare } from "corte-video/Film"
 import * as Loudness from "../src/internal/loudness.ts"
 import { services } from "../../../tests/support.ts"
 
@@ -20,7 +20,7 @@ const Black = Video.view({ name: "Black", view: (h) => h.group() })
 
 /** Four seconds of film, at 10 fps: forty frames, under what `play` plays. */
 const movie = <R>(play: Effect.Effect<void, Film.InvalidValueError, R>) =>
-  Film.composition({
+  Film.make({
     video: format,
     assets,
     timeline: () => Film.shot(Black, Effect.andThen(play, Film.until(Moment.makeUnsafe("4 seconds")))),
@@ -246,7 +246,7 @@ it.effect("turns the voices and what's under them alike: a line stands as far ov
         yield* Loud.say("Clear.")
       }),
     ).pipe(
-      Composition.provide(
+      Film.provide(
         Loud.toLayer({
           speak: (lines) =>
             Effect.succeed(lines.map(() => Speech.wav({ sampleRate: 48_000, channels: [tone(300, 0.3, 1)] }))),

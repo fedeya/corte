@@ -17,8 +17,8 @@ const ball = (frame: number, x: number, { instance = "r.0", shot = "One" } = {})
 })
 
 const shots: ReadonlyArray<Motion.Shot> = [
-  { name: "One", startFrame: 0, durationInFrames: 10 },
-  { name: "Two", startFrame: 10, durationInFrames: 4 },
+  { key: "One", startFrame: 0, durationInFrames: 10 },
+  { key: "Two", startFrame: 10, durationInFrames: 4 },
 ]
 
 /** A frame with a Ball at each of `xs`, in the order it draws them, named by where they sit. */
@@ -112,9 +112,9 @@ describe("motion", () => {
 
   it("takes a cut from where the shot starts, however sparse the samples, a short shot too", () => {
     const film: ReadonlyArray<Motion.Shot> = [
-      { name: "Field", startFrame: 0, durationInFrames: 20 },
-      { name: "Flash", startFrame: 20, durationInFrames: 3 },
-      { name: "Field again", startFrame: 23, durationInFrames: 10 },
+      { key: "Field", startFrame: 0, durationInFrames: 20 },
+      { key: "Flash", startFrame: 20, durationInFrames: 3 },
+      { key: "Field again", startFrame: 23, durationInFrames: 10 },
     ]
     expect(Motion.cutsOf(film, 0, 33)).toEqual([
       { frame: 20, from: "Field", to: "Flash" },

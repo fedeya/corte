@@ -4,7 +4,7 @@ import type * as Exit from "effect/Exit"
 import * as Option from "effect/Option"
 import * as Schema from "effect/Schema"
 import * as Tracer from "effect/Tracer"
-import type * as Composition from "@corte/core/Composition"
+import type * as Film from "@corte/core/Film"
 import * as Measure from "@corte/core/internal/measure"
 import * as SourceThreads from "@corte/core/internal/source-threads"
 import * as Rasterizer from "@corte/core/Rasterizer"
@@ -27,7 +27,7 @@ const drawing = new Map<string, string>([
 
 /** Each span round a part of preparing, by the kind of part it is. */
 const preparing = new Map<string, string>([
-  ["CLI.loadComposition", "modules"],
+  ["CLI.loadFilm", "modules"],
   [Measure.preparing.fonts, "fonts"],
   [Measure.preparing.video, "video"],
   [Measure.preparing.sound, "sound"],
@@ -36,7 +36,7 @@ const preparing = new Map<string, string>([
   [Measure.preparing.voices, "voices"],
   [Measure.preparing.footage, "footage"],
   [Measure.preparing.listening, "listening"],
-  [Measure.preparing.composition, "composition"],
+  [Measure.preparing.film, "film"],
 ])
 
 /** Parts added up by kind and name, the longest first. */
@@ -84,7 +84,7 @@ export const drawnOnLine = (device: Rasterizer.DeviceInfo) => `Drawn ${onDevice(
 /** What a measure has recorded, and the tracer that records it. */
 export interface Measured {
   readonly tracer: Tracer.Tracer
-  /** The parts of drawing a frame of the composition, added up, taken once the frame is drawn. */
+  /** The parts of drawing a frame of the film, added up, taken once the frame is drawn. */
   readonly take: (frame: number) => ReadonlyArray<Part>
   /** The parts of preparing, added up, the longest first. */
   readonly prepared: () => ReadonlyArray<Part>
@@ -168,9 +168,9 @@ const runs = 3
  * they're its own.
  */
 export const frameAlone = Effect.fnUntraced(function* <E>(
-  prepared: Composition.Prepared<E>,
+  prepared: Film.Prepared<E>,
   canvas: Rasterizer.Canvas,
-  frame: Composition.FrameIndex,
+  frame: Film.FrameIndex,
 ) {
   const measured = yield* make
   const once = Effect.gen(function* () {

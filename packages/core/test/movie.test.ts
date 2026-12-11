@@ -1,11 +1,9 @@
 import { expect, it } from "@effect/vitest"
-import { Deferred, Effect, Fiber, FileSystem, Path, Schema } from "effect"
+import { Deferred, Effect, Fiber, FileSystem, Path, Schema, Stream } from "effect"
 import { ChildProcess, ChildProcessSpawner } from "effect/process"
+import { stereoPcm16 } from "../../../tests/fixtures/wav.ts"
 import { Movie } from "corte-video"
-import { renderPixels } from "../../../tests/pixel-film.ts"
 import { services } from "../../../tests/support.ts"
-
-class Unbuilt extends Schema.TaggedError<Unbuilt>()("Unbuilt", { message: Schema.String }) {}
 
 const video = { width: 64, height: 32, fps: 2, durationInFrames: 3 }
 const rgba = new Uint8Array(video.width * video.height * 4).fill(255)
@@ -28,12 +26,7 @@ const probe = Schema.fromJsonString(
 it.effect("rejects an explicit H.264 encoder for a non-MP4 output before reading frames", () =>
   Effect.gen(function* () {
     const error = yield* Effect.flip(
-      renderPixels({
-        video,
-        output: "video.MOV",
-        encoder: "libx264",
-        frames: () => Effect.die("unexpected frame read"),
-      }),
+      Movie.write({ video, output: "video.MOV", encoder: "libx264", frames: Stream.die("unexpected frame read") }),
     )
     expect(error).toMatchObject({
       _tag: "EncoderError",
@@ -42,13 +35,13 @@ it.effect("rejects an explicit H.264 encoder for a non-MP4 output before reading
   }).pipe(Effect.provide(services)),
 )
 
-it.live("writes a complete H.264 MP4 from frames of RGBA", () =>
+it.live("writes a complete H.264 MP4 from a stream of RGBA frames", () =>
   Effect.gen(function* () {
     const fs = yield* FileSystem.FileSystem
     const path = yield* Path.Path
     const directory = yield* fs.makeTempDirectoryScoped()
     const output = path.join(directory, "video.mp4")
-    yield* renderPixels({ video, output, frames: () => Effect.succeed(rgba) })
+    yield* Movie.write({ video, output, frames: Stream.make(rgba, rgba, rgba) })
 
     const processes = yield* ChildProcessSpawner.ChildProcessSpawner
     const metadata = yield* processes.string(
@@ -98,7 +91,7 @@ it.live.each(["mp4", "webm", "mov"])(
       for (let i = 0; i < frame.length; i += 4) {
         frame.set((i / 4) % video.width < video.width / 2 ? [255, 0, 0, 255] : [128, 128, 128, 255], i)
       }
-      yield* renderPixels({ video, output, frames: () => Effect.succeed(frame) })
+      yield* Movie.write({ video, output, frames: Stream.make(frame, frame, frame) })
 
       const tags = yield* processes.string(
         ChildProcess.make("ffprobe", [
@@ -154,10 +147,9 @@ it.live("preserves the previous output and removes staging on frame failure", ()
     const directory = yield* fs.makeTempDirectoryScoped()
     const output = path.join(directory, "video.mp4")
     yield* fs.writeFileString(output, "previous output")
-    const frames = (index: number) =>
-      index === 0 ? Effect.succeed(rgba) : Effect.fail(new Unbuilt({ message: "frame evaluation failed" }))
+    const frames = Stream.concat(Stream.make(rgba), Stream.fail(new Error("frame evaluation failed")))
 
-    const error = yield* Effect.flip(renderPixels({ video, output, frames }))
+    const error = yield* Effect.flip(Movie.write({ video, output, frames }))
     expect(error.message).toContain("frame evaluation failed")
     expect(yield* fs.readFileString(output)).toBe("previous output")
     expect(yield* fs.readDirectory(directory)).toEqual(["video.mp4"])
@@ -169,13 +161,14 @@ it.live("cancels FFmpeg and discards the movie it staged on interruption", () =>
     const fs = yield* FileSystem.FileSystem
     const path = yield* Path.Path
     const directory = yield* fs.makeTempDirectoryScoped()
+    const soundtrack = path.join(yield* fs.makeTempDirectoryScoped(), "soundtrack.wav")
+    yield* fs.writeFile(soundtrack, stereoPcm16(48_000, 48_000).bytes)
     const output = path.join(directory, "video.mp4")
     yield* fs.writeFileString(output, "previous output")
     const started = yield* Deferred.make<void>()
-    // The first frame comes, and the second never does.
-    const frames = (index: number) =>
-      index === 0 ? Effect.succeed(rgba) : Deferred.succeed(started, undefined).pipe(Effect.andThen(Effect.never))
-    const encoding = yield* Effect.forkScoped(renderPixels({ video, output, frames }))
+    const stalled = Stream.fromEffect(Deferred.succeed(started, undefined).pipe(Effect.andThen(Effect.never)))
+    const frames = Stream.concat(Stream.make(rgba), stalled)
+    const encoding = yield* Effect.forkScoped(Movie.write({ video, output, frames, soundtrack }))
     yield* Deferred.await(started)
 
     yield* Fiber.interrupt(encoding)
@@ -190,7 +183,7 @@ it.live.each(hardwareEncoders)("encodes MP4 with %s and BT.709 color accuracy on
   Effect.gen(function* () {
     const processes = yield* ChildProcessSpawner.ChildProcessSpawner
     // A compiled encoder may lack a usable device or driver. Try FFmpeg directly so a regression
-    // in the render's own flags still fails the test on supported hardware.
+    // in Movie.write's own flags still fails the test on supported hardware.
     const available = yield* processes
       .exitCode(
         ChildProcess.make(
@@ -231,7 +224,12 @@ it.live.each(hardwareEncoders)("encodes MP4 with %s and BT.709 color accuracy on
     for (let i = 0; i < frame.length; i += 4) {
       frame.set((i / 4) % nvVideo.width < nvVideo.width / 2 ? [255, 0, 0, 255] : [128, 128, 128, 255], i)
     }
-    yield* renderPixels({ video: nvVideo, output, encoder, frames: () => Effect.succeed(frame) })
+    yield* Movie.write({
+      video: nvVideo,
+      output,
+      encoder,
+      frames: Stream.fromIterable(Array.from({ length: nvVideo.durationInFrames }, () => frame)),
+    })
 
     const tags = yield* processes.string(
       ChildProcess.make("ffprobe", [

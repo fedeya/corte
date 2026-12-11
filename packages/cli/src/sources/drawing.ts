@@ -9,7 +9,7 @@ import * as Pixels from "@corte/core/Pixels"
 // the first time a thread asks for it, the data the source loaded, encoded; and the pixels back.
 
 /** The film each thread loads to find its sources, as a file URL. */
-export const Film = Schema.Struct({ film: Schema.String })
+export const FilmUrl = Schema.Struct({ film: Schema.String })
 
 /** Why a source slow enough for threads drew on the render's own thread. */
 export const KeptReason = Schema.Literals([

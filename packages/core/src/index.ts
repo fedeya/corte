@@ -5,7 +5,7 @@
  */
 export * as Animation from "./animation.ts"
 /**
- * The fonts, images, videos and sound files a composition declares, loaded once: `Assets.sound`,
+ * The fonts, images, videos and sound files a film declares, loaded once: `Assets.sound`,
  * `Assets.load` and the `Assets` service.
  *
  * @category rendering
@@ -18,14 +18,6 @@ export * as Assets from "./render/assets.ts"
  * @category authoring
  */
 export * as Captions from "./captions.ts"
-/**
- * A film: its format, its props, its assets and how it draws each frame. `Composition.make` makes
- * one, `Composition.provide` gives it services, and `Composition.entry` checks the one a film's
- * module exports.
- *
- * @category authoring
- */
-export * as Composition from "./composition.ts"
 /**
  * The laid-out film as Effect UI shared state, for the views that read across time, such as a cold
  * open that shows a later shot: `Cut.find` and `Cut.at`. It reads a moment as a picture shows it, by
@@ -42,8 +34,11 @@ export * as Cut from "./cut.ts"
  */
 export * as Easing from "./easing.ts"
 /**
- * A film's timeline, an Effect run in film time: shots as Scopes, overlays drawn over them,
- * `Film.now` and `Film.until`, and `Film.layout`, which lays it out as data.
+ * A film, from its timeline to its frames. The timeline is an Effect run in film time: `Film.shot`
+ * puts a view on screen, `Film.overlay` draws over it, `Film.now` and `Film.until` read and wait on
+ * the film's clock. `Film.make` makes a film of it, a value `Film.provide` gives services and
+ * `Film.entry` checks for the command, and `Film.prepare` prepares one to render: its frames by
+ * number, its shots and its layout.
  *
  * @category authoring
  */
@@ -119,7 +114,7 @@ export * as Mix from "./mix.ts"
  */
 export * as Moment from "./moment.ts"
 /**
- * A prepared composition to a movie: MP4, MOV, WebM or GIF, through the `Rasterizer` and FFmpeg.
+ * A prepared film to a movie: MP4, MOV, WebM or GIF, through the `Rasterizer` and FFmpeg.
  *
  * @category rendering
  */
@@ -220,7 +215,7 @@ export * as Transition from "./transition.ts"
 export * as Video from "./effect-ui/vocabulary.ts"
 /**
  * Renders `Video` components to the scene IR on their own: `VideoUI.prerender`, under values you give,
- * and `VideoUI.mount`, kept mounted for a live preview. A film draws its shots with `Film.composition`.
+ * and `VideoUI.mount`, kept mounted for a live preview. A film draws its shots with `Film.make`.
  *
  * @category authoring
  */

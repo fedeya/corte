@@ -2,7 +2,7 @@ import { BunRuntime, BunServices } from "@effect/platform-bun"
 import { Console, Deferred, Duration, Effect, Fiber, FileSystem, Path, Schema, Stdio, Stream } from "effect"
 import { FetchHttpClient } from "effect/http"
 import showcase from "../examples/showcase/Showcase.ts"
-import { Composition, Movie, Skia } from "corte-video"
+import { Film, Movie, Skia } from "corte-video"
 import { RasterError, RasterFailedError, Rasterizer } from "corte-video/Rasterizer"
 
 // `verify`, or where to write the movie.
@@ -20,8 +20,8 @@ const verify = Effect.fn("SkiaProbe.verify")(function* () {
   const output = path.join(directory, "previous.mp4")
   const previous = "previous output"
   yield* fs.writeFileString(output, previous)
-  const prepared = yield* Composition.prepare(showcase, undefined)
-  const firstFrame = yield* prepared.sceneAt(Composition.FrameIndex.make(0))
+  const prepared = yield* Film.prepare(showcase, undefined)
+  const firstFrame = yield* prepared.sceneAt(Film.FrameIndex.make(0))
   const skia = yield* Rasterizer.pipe(Effect.provide(Skia.layer))
 
   for (const test of ["cancel", "failure"]) {
@@ -97,7 +97,7 @@ const main = Effect.gen(function* () {
   if (mode === "verify") return yield* verify()
   const output = mode
 
-  const [preparation, prepared] = yield* Effect.timed(Composition.prepare(showcase, undefined))
+  const [preparation, prepared] = yield* Effect.timed(Film.prepare(showcase, undefined))
   const result = yield* Movie.render(prepared, { output }).pipe(Effect.provide(Skia.layer))
   const prepareMs = Duration.toMillis(preparation)
   const peakRssMiB = yield* Effect.sync(() => process.resourceUsage().maxRSS / 1024)

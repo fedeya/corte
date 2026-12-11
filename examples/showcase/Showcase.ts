@@ -1,29 +1,33 @@
 import { Effect, Schema } from "effect"
-import { FrameIndex, type Spec } from "corte-video/Composition"
-import { Assets, Composition, Scene, Video, VideoUI } from "corte-video"
-import { assets, titleAt } from "../hello-video/settings.ts"
+import { Animation, Assets, Easing, Film, Moment, Scene, Video } from "corte-video"
+import { assets } from "../hello-video/settings.ts"
 
-export const video = Object.freeze({
-  width: 1920,
-  height: 1080,
-  fps: 30,
-  durationInFrames: 300,
-} satisfies typeof Spec.Encoded)
+// A title beside a picture, over a bar that fills as the film goes: one shot, ten seconds long,
+// whose title changes on the way.
+//
+//   bunx corte frame examples/showcase/Showcase.ts --at 5s --output out/showcase.png
+//   bunx corte render examples/showcase/Showcase.ts --input '{"title":"Hello"}' --output out/showcase.mp4
+
 const Wave = Assets.image("Wave", new URL("./assets/wave.png", import.meta.url))
 
 const Title = Scene.PlainText.check(Schema.isMinLength(1))
-/** The frame is the renderer's, and the title the one at that frame, so both come in as props. */
-const ShowcaseProps = Schema.Struct({ frame: FrameIndex, title: Title })
 
 const Showcase = Video.view({
   name: "Showcase",
-  props: ShowcaseProps,
+  props: Schema.Struct({
+    title: Title,
+    /** The titles that replace it, each from its moment on, earlier first. */
+    edits: Schema.Array(Schema.Struct({ at: Moment.Moment, title: Title })),
+  }),
+  reads: { time: Video.Time },
   view: (h) => {
-    const { frame, title } = h.props
-    const time = frame / video.fps
-    const enter = 1 - (1 - Math.min(1, time / 1.2)) ** 3
-    const drift = Math.sin((time * Math.PI) / 2) * 12
-    const progress = (frame + 1) / video.durationInFrames
+    const { at, frame, fps, durationInFrames } = h.reads.time
+    // The last edit made by now, or the title the film started with.
+    const title =
+      h.props.edits.filter((edit) => Moment.isGreaterThanOrEqualTo(at, edit.at)).at(-1)?.title ?? h.props.title
+    const enter = Animation.progress(frame, { from: 0, to: 1.2 * fps, easing: Easing.easeOut })
+    const drift = Math.sin((frame / fps) * (Math.PI / 2)) * 12
+    const progress = (frame + 1) / durationInFrames
     const counter = String(frame + 1).padStart(3, "0")
 
     // One padded frame in two bands: the words and the picture side by side, and the progress
@@ -70,30 +74,40 @@ const Showcase = Video.view({
               .geometry({ width: "fill" })
               .children(
                 h.label.style({ fontSize: 24, fill: "#A6BAC3" }).children("NATIVE RENDER PIPELINE"),
-                h.label
-                  .style({ fontSize: 24, fill: "#A6BAC3" })
-                  .children(`FRAME ${counter} / ${video.durationInFrames}`),
+                h.label.style({ fontSize: 24, fill: "#A6BAC3" }).children(`FRAME ${counter} / ${durationInFrames}`),
               ),
           ),
       )
   },
 })
 
-/** What `--input` gives the film: its title, and the edits to it, each from a frame on. */
-const Input = Schema.Struct({
+/** What `--input` gives the film: its title, and the edits to it, each from a time into the shot on. */
+export const Input = Schema.Struct({
   title: Title.pipe(Schema.withDecodingDefaultKey(Effect.succeed("Built with Effect"))),
-  titleEdits: Schema.Array(
-    Schema.Struct({ frame: FrameIndex.check(Schema.isLessThan(video.durationInFrames)), title: Title }),
-  ).pipe(Schema.withDecodingDefaultKey(Effect.succeed([{ frame: 150, title: "Rendered natively" }]))),
+  titleEdits: Schema.Array(Schema.Struct({ at: Schema.DurationFromString, title: Title })).pipe(
+    Schema.withDecodingDefaultKey(Effect.succeed([{ at: "5 seconds", title: "Rendered natively" }])),
+  ),
 })
 
-/** The showcase's files, for a benchmark that reads them itself. */
+export const video = { width: 1920, height: 1080, fps: 30 }
+
+/** The showcase's files, for a program that draws its frames itself. */
 export const files = { fonts: assets.fonts, images: [Wave] }
 
-export const prepare = Effect.fn("Showcase.prepare")(function* ({ title, titleEdits }: typeof Input.Type) {
-  const at = titleAt(title, titleEdits)
-  return (frame: FrameIndex) =>
-    VideoUI.prerender(Showcase, { frame, title: at(frame) }, video).pipe(Effect.map(({ scene }) => scene))
-})
+/** The showcase's shot, ten seconds long. A film that plays it more than once gives each a `key`. */
+export const shot = ({ title, titleEdits }: typeof Input.Type, options?: { readonly key: string }) =>
+  Film.shot(
+    Showcase,
+    Effect.gen(function* () {
+      const start = yield* Film.now
+      yield* Effect.sleep("10 seconds")
+      // Edits at one moment keep the order they were made in: the sort is stable.
+      const edits = titleEdits
+        .map((edit) => ({ at: Moment.add(start, edit.at), title: edit.title }))
+        .sort((a, b) => Moment.Order(a.at, b.at))
+      return { title, edits }
+    }),
+    options,
+  )
 
-export default Composition.entry(Composition.make({ video, props: Input, assets: files, prepare }))
+export default Film.make({ video, props: Input, assets: files, timeline: shot }).pipe(Film.entry)

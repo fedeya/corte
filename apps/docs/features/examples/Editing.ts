@@ -1,7 +1,6 @@
 import { Effect } from "effect"
 import {
   type Assets,
-  Composition,
   Film,
   Foley,
   GoogleFonts,
@@ -47,8 +46,8 @@ const timeline = Effect.gen(function* () {
 })
 // #endregion
 
-export default Composition.entry(
-  Film.composition({
+export default Film.entry(
+  Film.make({
     video: { width: 1280, height: 720, fps: 30 },
     assets: { fonts: [Display], images: [ClacAction, MegaDirects] },
     timeline: () => timeline,

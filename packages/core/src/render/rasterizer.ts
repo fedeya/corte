@@ -26,17 +26,17 @@ const assetKinds = {
 } as const
 
 /**
- * A frame names a font, image, video, source of pixels or filter its composition never declared.
+ * A frame names a font, image, video, source of pixels or filter its film never declared.
  *
  * @category errors
  */
 export class MissingAsset extends Schema.TaggedError<MissingAsset>("corte/Rasterizer/MissingAsset")("MissingAsset", {
   kind: Schema.Literals(["font", "image", "video", "source", "filter"]),
-  /** The key it was asked for by, which the composition's assets don't declare. */
+  /** The key it was asked for by, which the film's assets don't declare. */
   key: Schema.String,
 }) {
   override get message(): string {
-    const declared = `${assetKinds[this.kind]} "${this.key}" is not declared in the composition assets`
+    const declared = `${assetKinds[this.kind]} "${this.key}" is not declared in the film's assets`
     // A film's own filter is declared beside its sources; corte's own are always there.
     return this.kind === "filter" ? `${declared}: declare it in assets.sources` : declared
   }
@@ -187,7 +187,7 @@ export class RasterError extends Schema.TaggedError<RasterError>("corte/Rasteriz
 export type DrawError = RasterError | MissingAsset | TextWithoutFontError | FrameLayoutError | AssetError | SourceError
 
 /**
- * A rasterizer ready for the frames of one composition, with its assets loaded. A rasterizer of
+ * A rasterizer ready for the frames of one film, with its assets loaded. A rasterizer of
  * functions that draw pixels is made with `Rasterizer.make`, whose canvas records through them.
  *
  * @category models
@@ -380,7 +380,7 @@ export class Rasterizer extends Context.Service<
 >()("corte-video/Rasterizer") {}
 
 /**
- * A `Rasterizer` from what draws a frame to pixels: `prepare` gives, for a composition's assets,
+ * A `Rasterizer` from what draws a frame to pixels: `prepare` gives, for a film's assets,
  * what draws its frames, and the canvas made of it records through those pixels, each part's
  * frames drawn with `rgba`, in order and a few ahead of the part's process, and written to it, as
  * YUV when that's what the process takes. For a rasterizer of your own, or a test's; Skia's canvas

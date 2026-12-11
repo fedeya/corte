@@ -1,6 +1,6 @@
 import { expect, it } from "@effect/vitest"
 import { Duration, Effect, FileSystem, Path, Schema, Stream } from "effect"
-import { Assets, Composition, Film, Movie, Scene, Skia, Transition, Video } from "corte-video"
+import { Assets, Film, Movie, Scene, Skia, Transition, Video } from "corte-video"
 import type { Pixels } from "corte-video"
 import { make as rasterizerOf, Rasterizer } from "corte-video/Rasterizer"
 import * as Reuse from "../src/internal/reuse.ts"
@@ -69,7 +69,7 @@ const drawers = (shade: number, shown: number) => ({
         sound: undefined,
         frameAt: (at) =>
           Effect.succeed({
-            index: Composition.FrameIndex.make(Math.round(Duration.toSeconds(Duration.fromInputUnsafe(at)) * 30)),
+            index: Film.FrameIndex.make(Math.round(Duration.toSeconds(Duration.fromInputUnsafe(at)) * 30)),
             width: 8,
             height: 8,
             rgba: new Uint8Array(8 * 8 * 4).fill(shown),
@@ -498,7 +498,7 @@ const Card = Video.view({
 })
 
 const film = ({ lead, first, second }: { readonly lead: number; readonly first: string; readonly second: string }) =>
-  Film.composition({
+  Film.make({
     video: { width: 64, height: 36, fps: 10 },
     assets,
     timeline: () =>
@@ -517,8 +517,8 @@ const film = ({ lead, first, second }: { readonly lead: number; readonly first: 
   })
 
 /** Each frame's RGBA as `Movie.frames` draws it, through a cache in `directory` when one is given. */
-const framesOf = Effect.fnUntraced(function* (composition: ReturnType<typeof film>, directory?: string) {
-  const prepared = yield* Composition.prepare(composition, undefined)
+const framesOf = Effect.fnUntraced(function* (revision: ReturnType<typeof film>, directory?: string) {
+  const prepared = yield* Film.prepare(revision, undefined)
   const skia = yield* Effect.service(Rasterizer).pipe(Effect.provide(Skia.layer))
   const cache = directory === undefined ? undefined : yield* Reuse.make("cpu", { directory })
   const frames = yield* Movie.frames(prepared, { concurrency: 4 }).pipe(

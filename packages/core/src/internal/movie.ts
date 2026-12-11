@@ -1,7 +1,7 @@
 import * as Effect from "effect/Effect"
-import * as Composition from "../composition.ts"
+import * as Film from "./film-value.ts"
 import type { Format, Selection } from "../render/movie.ts"
-import { findScene } from "./scenes.ts"
+import { findShot } from "./shots.ts"
 
 // What `corte render` and the Movie module decide a render with, apart from the public module: the
 // format an output path asks for, the frames a render covers, how many frames are in the works,
@@ -18,16 +18,13 @@ export const formatOf = (output: string): Format | undefined => {
 // Formats that carry an alpha channel: their frames are rasterized over transparency, not black.
 export const transparent = (format: Format) => format === "mov" || format === "webm"
 
-// The frames a render or a soundtrack covers, in the composition's own: a scene's, a span of the
-// composition's or of that scene's, or all of them (`undefined`). A span that runs outside fails
+// The frames a render or a soundtrack covers, in the film's own: a shot's, a span of the
+// film's or of that shot's, or all of them (`undefined`). A span that runs outside fails
 // with the frame that's out of range.
-export const select = Effect.fnUntraced(function* <E>(prepared: Composition.Prepared<E>, { scene, span }: Selection) {
-  const named = scene === undefined ? undefined : yield* findScene(prepared, scene)
+export const select = Effect.fnUntraced(function* <E>(prepared: Film.Prepared<E>, { shot, span }: Selection) {
+  const named = shot === undefined ? undefined : yield* findShot(prepared, shot)
   if (span === undefined) return named
-  const base = named ?? {
-    startFrame: Composition.FrameIndex.make(0),
-    durationInFrames: prepared.video.durationInFrames,
-  }
+  const base = named ?? { startFrame: Film.FrameIndex.make(0), durationInFrames: prepared.video.durationInFrames }
   const outside =
     span.startFrame < 0 || !Number.isInteger(span.startFrame)
       ? span.startFrame
@@ -37,12 +34,12 @@ export const select = Effect.fnUntraced(function* <E>(prepared: Composition.Prep
           ? span.startFrame + span.durationInFrames - 1
           : undefined
   if (outside !== undefined) {
-    return yield* new Composition.FrameError({
-      reason: new Composition.FrameOutOfRangeError({ frame: outside, durationInFrames: base.durationInFrames }),
+    return yield* new Film.FrameError({
+      reason: new Film.FrameOutOfRangeError({ frame: outside, durationInFrames: base.durationInFrames }),
     })
   }
   return {
-    startFrame: Composition.FrameIndex.make(base.startFrame + span.startFrame),
+    startFrame: Film.FrameIndex.make(base.startFrame + span.startFrame),
     durationInFrames: span.durationInFrames,
   }
 })

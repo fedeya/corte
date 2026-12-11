@@ -1,7 +1,7 @@
 import { expect, it } from "@effect/vitest"
-import { Effect, FileSystem, Option, Path } from "effect"
+import { Effect, FileSystem, Option, Path, Stream } from "effect"
 import { ChildProcess, ChildProcessSpawner } from "effect/process"
-import { renderPixels } from "../../../tests/pixel-film.ts"
+import { Movie } from "corte-video"
 import { convert, type ToYuv420, toYuv420, yuv420Bytes } from "../src/internal/yuv.ts"
 import { services } from "../../../tests/support.ts"
 
@@ -92,23 +92,6 @@ it.effect("converts every row and column with BT.709's limited range, chroma the
   }).pipe(Effect.provide(services)),
 )
 
-it.effect("converts the same in TypeScript, for a machine without the module: each sample within one", () =>
-  Effect.gen(function* () {
-    const native = yield* converter
-    for (const [width, height] of [
-      [34, 18],
-      [5, 3],
-    ] as const) {
-      const rgba = noise(width, height)
-      const { y, u, v } = yield* worst(convert, rgba, width, height)
-      expect(Math.max(y, u, v), `the formula at ${width}×${height}`).toBeLessThanOrEqual(0.51)
-      const [here, there] = yield* Effect.all([convert(rgba, width, height), native(rgba, width, height)])
-      const apart = here.reduce((most, sample, at) => Math.max(most, Math.abs(sample - (there[at] ?? 0))), 0)
-      expect(apart, `the module at ${width}×${height}`).toBeLessThanOrEqual(1)
-    }
-  }).pipe(Effect.provide(services)),
-)
-
 it.effect("ignores alpha when it converts, as an MP4 has none", () =>
   Effect.gen(function* () {
     const convert = yield* converter
@@ -153,6 +136,23 @@ const greysOf = (output: string, decoded: string) =>
     return Array.from({ length: bytes.byteLength / size }, (_, frame) => bytes[frame * size] ?? 0)
   })
 
+it.effect("converts the same in TypeScript, for a machine without the module: each sample within one", () =>
+  Effect.gen(function* () {
+    const native = yield* converter
+    for (const [width, height] of [
+      [34, 18],
+      [5, 3],
+    ] as const) {
+      const rgba = noise(width, height)
+      const { y, u, v } = yield* worst(convert, rgba, width, height)
+      expect(Math.max(y, u, v), `the formula at ${width}×${height}`).toBeLessThanOrEqual(0.51)
+      const [here, there] = yield* Effect.all([convert(rgba, width, height), native(rgba, width, height)])
+      const apart = here.reduce((most, sample, at) => Math.max(most, Math.abs(sample - (there[at] ?? 0))), 0)
+      expect(apart, `the module at ${width}×${height}`).toBeLessThanOrEqual(1)
+    }
+  }).pipe(Effect.provide(services)),
+)
+
 it.live(
   "keeps an MP4's frames in order while it converts several at once",
   () =>
@@ -162,7 +162,7 @@ it.live(
       const directory = yield* fs.makeTempDirectoryScoped()
       const output = path.join(directory, "order.mp4")
       const values = Array.from({ length: video.durationInFrames }, (_, i) => 20 + ((i * 37) % 220))
-      yield* renderPixels({ video, output, frames: (index) => Effect.succeed(grey(values[index] ?? 0)) })
+      yield* Movie.write({ video, output, frames: Stream.fromIterable(values.map((value) => grey(value))) })
       const greys = yield* greysOf(output, path.join(directory, "order.gray"))
       expect(greys).toHaveLength(values.length)
       greys.forEach((got, frame) =>
@@ -182,10 +182,10 @@ it.live(
       const directory = yield* fs.makeTempDirectoryScoped()
       const output = path.join(directory, "translucent.mp4")
       const frames = [grey(128, 0), grey(128, 64), grey(128, 255), grey(200, 0), grey(200, 128), grey(200, 255)]
-      yield* renderPixels({
+      yield* Movie.write({
         video: { ...video, durationInFrames: frames.length },
         output,
-        frames: (index) => Effect.succeed(frames[index] ?? grey(0)),
+        frames: Stream.fromIterable(frames),
       })
       const greys = yield* greysOf(output, path.join(directory, "translucent.gray"))
       expect(greys.map((value) => Math.abs(value - (greys[0] ?? 0)) <= 2)).toEqual([

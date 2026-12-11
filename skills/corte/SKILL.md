@@ -1,6 +1,6 @@
 ---
 name: corte
-description: Writes, checks and renders videos in TypeScript with corte (Effect UI views drawn frame by frame, a timeline in film time, FFmpeg encoding). Use whenever the user wants a video, animation, motion graphic, explainer, launch or product video, ad, social clip, title card, music video, data story or any rendered MP4 made with corte, or asks to change, fix, check, speed up or render a corte film (Video.view, Film.composition, corte preview, corte render), even if they don't name corte. Covers starting a project, the API, reference analysis, anti-slop craft, sound, voices, music, captions and 3D, and verifying renders with frames, contact sheets, loudness and rhythm. For multi-director exploration or films over ~45 s, pair with the corte-director skill.
+description: Writes, checks and renders videos in TypeScript with corte (Effect UI views drawn frame by frame, a timeline in film time, FFmpeg encoding). Use whenever the user wants a video, animation, motion graphic, explainer, launch or product video, ad, social clip, title card, music video, data story or any rendered MP4 made with corte, or asks to change, fix, check, speed up or render a corte film (Video.view, Film.make, corte preview, corte render), even if they don't name corte. Covers starting a project, the API, reference analysis, anti-slop craft, sound, voices, music, captions and 3D, and verifying renders with frames, contact sheets, loudness and rhythm. For multi-director exploration or films over ~45 s, pair with the corte-director skill.
 license: MIT
 compatibility: Requires Bun, FFmpeg and the corte package. 3D (Space) draws on macOS, Linux (Vulkan) and Windows. Spoken lines need `corte install speech`.
 metadata:
@@ -9,7 +9,7 @@ metadata:
 
 # Making videos with corte
 
-corte renders video from TypeScript (`Film.composition`): size, frame rate, declared `assets`, and a
+corte renders video from TypeScript (`Film.make`): size, frame rate, declared `assets`, and a
 **timeline** (an Effect in film time where `yield*` sequences shots/sounds and `Effect.sleep`
 pauses). Shots are Effect UI views (`Film.shot(View, program)`).
 
@@ -65,7 +65,7 @@ downstream automatically; do not cut/retime/grade the rendered MP4 in FFmpeg bey
 Always read any PNG you generate. Keep checks proportional — do **not** run every diagnostic command
 on every short clip or minor edit (`references/review.md`):
 
-- **Localized edit** (copy, color, single tweak): `bunx tsc` → `bunx corte check Film.ts --scene <Shot>` (or `--range`) →
+- **Localized edit** (copy, color, single tweak): `bunx tsc` → `bunx corte check Film.ts --shot <Shot>` (or `--range`) →
   `corte frame`/`strip` on the touched frames (or `corte snapshot check`) → render.
 - **Standard short film / new shot**: `bunx tsc` → `bunx corte check Film.ts` → `corte strip` on
   key moments/cuts (read the PNG) → `corte render Film.ts --output out/film.mp4` → `ffprobe` sanity
@@ -97,7 +97,7 @@ Start `bunx corte preview Film.ts` in the background only when the user wants li
 | `listen [--loudness -14]` | Integrated loudness, true peak, speech-over-bed margins, Whisper check |
 | `rhythm Film.ts film.mp4` | Motion, beat/onset sync, loudness, intensity profile (diagnostic) |
 | `find --text … \| --changes` | Locate text or pixel changes in footage or rendered frames |
-| `render --output film.mp4 [--scene] [--range] [--loudness -14] [--processes n] [--incremental]` | Encode MP4/MOV/WebM/GIF or `.wav` |
+| `render --output film.mp4 [--shot] [--range] [--loudness -14] [--processes n] [--incremental]` | Encode MP4/MOV/WebM/GIF or `.wav` |
 | `captions --output film.srt` | Export SRT/VTT subtitles |
 | `install speech \| hearing \| reading \| skill` | Install local voices, Whisper, OCR, or skills |
 | `generate image "<prompt>" \| images <plan>` | Generate images (`references/tools.md`) |
@@ -120,7 +120,7 @@ All commands accept `--json` (`{ ok: true, ... }` or `{ ok: false, code, next | 
 - **Audio & transitions**: sounds continue across shot cuts (use for J/L cuts and tails);
   `transition: Transition.fade(over)` centers on the cut so total length and beat grids stay unchanged.
 - **Identity & entry**: construct views, sounds, and voices once at module scope; keep shot prop
-  schemas compact; export `Composition.entry(film)`.
+  schemas compact; export `Film.entry(film)`.
 - **Formats & loudness**: MP4 has no alpha (use MOV/WebM); GIF has no audio. Pass `--loudness -14`
   (web) or `-23` (broadcast) on `render`/`listen` unless intentionally silent or whisper-quiet.
 

@@ -8,17 +8,17 @@ import * as Path from "effect/Path"
 import * as Schema from "effect/Schema"
 import * as Stream from "effect/Stream"
 import type * as Tracer from "effect/Tracer"
-import type * as Composition from "../composition.ts"
 import type { Canvas, DrawError, Part, Thumbnail } from "../render/rasterizer.ts"
 import * as Soundtrack from "../render/soundtrack.ts"
 import { FfmpegUnavailableError } from "./ffmpeg.ts"
 import { FrameIndex } from "./frame.ts"
+import type * as Film from "./film-value.ts"
 import * as Measure from "./measure.ts"
 import { formatOf } from "./movie.ts"
 import * as Rate from "./rate.ts"
 
 // How a movie is encoded: the formats corte writes, FFmpeg's arguments for each, why FFmpeg
-// didn't write one, and the recording of a prepared composition's frames into the processes that
+// didn't write one, and the recording of a prepared film's frames into the processes that
 // encode them. `Movie` is the public face of what's here; `corte render --incremental` records its
 // segments with the same.
 
@@ -69,7 +69,7 @@ export class EncoderRequiresMp4Error extends Schema.TaggedError<EncoderRequiresM
 }
 
 /**
- * The format needs an even width and height, and the composition's aren't.
+ * The format needs an even width and height, and the film's aren't.
  *
  * @category errors
  */
@@ -104,6 +104,35 @@ export class FfmpegFailedError extends Schema.TaggedError<FfmpegFailedError>("co
 }
 
 /**
+ * A frame's pixels aren't `width` by `height` of RGBA.
+ *
+ * @category errors
+ */
+export class WrongFrameSizeError extends Schema.TaggedError<WrongFrameSizeError>("corte/Movie/WrongFrameSizeError")(
+  "WrongFrameSizeError",
+  { frame: Schema.Int, bytes: Schema.Int, expected: Schema.Int },
+) {
+  override get message(): string {
+    return `Frame ${this.frame} has ${this.bytes} bytes; expected ${this.expected} bytes of RGBA`
+  }
+}
+
+/**
+ * The frame stream ended early, or ran past the movie's length.
+ *
+ * @category errors
+ */
+export class WrongFrameCountError extends Schema.TaggedError<WrongFrameCountError>("corte/Movie/WrongFrameCountError")(
+  "WrongFrameCountError",
+  { received: Schema.Int, expected: Schema.Int },
+) {
+  override get message(): string {
+    const given = this.received > this.expected ? "ran past them" : `ended after ${this.received}`
+    return `The movie has ${this.expected} frames, and its frame stream ${given}: give it as many frames as its video's durationInFrames`
+  }
+}
+
+/**
  * The movie couldn't be written: its format, its size, or FFmpeg. `reason` says which.
  *
  * @category errors
@@ -115,6 +144,8 @@ export class EncoderError extends Schema.TaggedError<EncoderError>("corte/Movie/
     OddDimensionsError,
     FfmpegUnavailableError,
     FfmpegFailedError,
+    WrongFrameSizeError,
+    WrongFrameCountError,
   ]),
 }) {
   override readonly cause = this.reason
@@ -244,7 +275,7 @@ export interface Timings {
 }
 
 /**
- * A piece of a movie: these frames of the composition, encoded into `file`. A movie written whole
+ * A piece of a movie: these frames of the film, encoded into `file`. A movie written whole
  * is one piece; several are joined with `Movie.join`, each starting where the one before ends.
  */
 export interface Piece {
@@ -253,7 +284,7 @@ export interface Piece {
   readonly file: string
 }
 
-/** What recording a composition's frames takes, besides the frames. */
+/** What recording a film's frames takes, besides the frames. */
 export interface RecordOptions {
   readonly format: Format
   readonly encoder: H264Encoder
@@ -295,7 +326,7 @@ export const shares = (concurrency: number, pieces: number, encoder: H264Encoder
 const { sampleRate } = Soundtrack
 
 /** The FFmpeg that encodes a piece from the frames on its standard input. */
-const commandOf = ({
+export const commandOf = ({
   video: { width, height, fps },
   frames,
   format,
@@ -306,7 +337,7 @@ const commandOf = ({
   title,
   whole,
 }: {
-  readonly video: Pick<Composition.Spec, "width" | "height" | "fps">
+  readonly video: Pick<Film.Spec, "width" | "height" | "fps">
   readonly frames: number
   readonly format: Format
   readonly encoder: H264Encoder
@@ -376,34 +407,11 @@ const commandOf = ({
   ]
 }
 
-// A size every encoder takes, NVENC's minimums included.
-const trialVideo = { width: 320, height: 180, fps: Schema.decodeSync(Rate.FrameRate)(30) }
-
-/**
- * A render of one frame into `file` with `encoder`, as FFmpeg runs it, and the frame to give its
- * standard input: for checking that an encoder FFmpeg lists can start on this machine.
- */
-export const trial = (encoder: H264Encoder, file: string) => ({
-  command: commandOf({
-    video: trialVideo,
-    frames: 1,
-    format: "mp4",
-    encoder,
-    threads: 1,
-    file,
-    sound: undefined,
-    title: undefined,
-    whole: true,
-  }),
-  // Planar YUV 4:2:0, as an MP4's frames reach FFmpeg.
-  frame: new Uint8Array((trialVideo.width * trialVideo.height * 3) / 2),
-})
-
 /** The last lines of what FFmpeg printed, for an error to show. */
-const logOf = (stderr: string) => stderr.trim().split("\n").slice(-8).join("\n")
+export const logOf = (stderr: string) => stderr.trim().split("\n").slice(-8).join("\n")
 
 /**
- * Records `pieces` of a prepared composition with `canvas`, each into its file: every frame's scene
+ * Records `pieces` of a prepared film with `canvas`, each into its file: every frame's scene
  * built and described here, drawn and encoded where the canvas records. An MP4's frames are drawn
  * over black and reach FFmpeg as YUV; a GIF's over black, as RGBA; a MOV's and a WebM's keep what
  * nothing draws on transparent.
@@ -412,10 +420,10 @@ const logOf = (stderr: string) => stderr.trim().split("\n").slice(-8).join("\n")
  * drawing, done off the program's thread, is told to the tracer as a span inside it once it's done.
  */
 export const record = <E>(
-  prepared: Composition.Prepared<E>,
+  prepared: Film.Prepared<E>,
   canvas: Canvas,
   options: RecordOptions,
-): Stream.Stream<Said, E | DrawError | EncoderError | Composition.FrameError, Path.Path> =>
+): Stream.Stream<Said, E | DrawError | EncoderError | Film.FrameError, Path.Path> =>
   Stream.unwrap(
     Effect.gen(function* () {
       const path = yield* Path.Path

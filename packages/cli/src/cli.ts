@@ -32,7 +32,7 @@ import { newProject } from "./commands/new.ts"
 import corte from "../../corte/package.json" with { type: "json" }
 
 const cli = Command.make("corte").pipe(
-  Command.withDescription("Render TypeScript compositions with Effect UI"),
+  Command.withDescription("Make, check and render films written in TypeScript with Effect UI"),
   // Flat, so a command is one word to type; grouped by what it's for where --help lists them.
   Command.withSubcommands([
     { group: "Look at a film", commands: [frame, strip, inspect, motion, timeline, listen, rhythm, find] },

@@ -1,15 +1,11 @@
-import { Effect, type Schema } from "effect"
-import showcase, { files, prepare, video } from "../examples/showcase/Showcase.ts"
-import { entry, FrameIndex, make } from "corte-video/Composition"
+import { Effect } from "effect"
+import { Film } from "corte-video"
+import { files, Input, shot, video } from "../examples/showcase/Showcase.ts"
 
-export default entry(
-  make({
-    video: { ...video, durationInFrames: video.durationInFrames * 3 },
-    props: showcase.props,
-    assets: files,
-    prepare: (props: Schema.Schema.Type<typeof showcase.props>) =>
-      prepare(props).pipe(
-        Effect.map((sceneAt) => (frame: FrameIndex) => sceneAt(FrameIndex.make(frame % video.durationInFrames))),
-      ),
-  }),
-)
+// The showcase three times over, cut to cut: a render long enough to time.
+export default Film.make({
+  video,
+  props: Input,
+  assets: files,
+  timeline: (input) => Effect.forEach(["first", "second", "third"], (key) => shot(input, { key }), { discard: true }),
+}).pipe(Film.entry)

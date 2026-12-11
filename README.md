@@ -43,7 +43,7 @@ Every frame is an [Effect UI](https://github.com/Effect-TS/effect/tree/main/pack
 view, a pure function of its moment; the timeline is an Effect program in film time.
 
 ```ts
-import { Animation, Composition, Film, Video } from "corte-video"
+import { Animation, Film, Video } from "corte-video"
 
 const Title = Video.view({
   name: "Title",
@@ -61,8 +61,8 @@ const Title = Video.view({
   },
 })
 
-export default Composition.entry(
-  Film.composition({
+export default Film.entry(
+  Film.make({
     video: { width: 1280, height: 720, fps: 30 },
     timeline: () => Film.shot(Title, { length: "3 seconds" }),
   }),

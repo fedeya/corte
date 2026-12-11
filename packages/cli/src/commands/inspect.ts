@@ -1,7 +1,7 @@
 import * as Effect from "effect/Effect"
 import * as Option from "effect/Option"
 import * as Command from "effect/cli/Command"
-import * as Scenes from "@corte/core/internal/scenes"
+import * as Shots from "@corte/core/internal/shots"
 import * as Layout from "@corte/core/internal/layout"
 import * as Inspect from "@corte/core/internal/inspect"
 import * as Focus from "../reading/focus.ts"
@@ -10,19 +10,19 @@ import type * as Cards from "../terminal/cards/index.ts"
 import { answering } from "../terminal/report.ts"
 import * as Monitor from "../terminal/monitor.ts"
 import * as Position from "../reading/position.ts"
-import { at, namedScene, sourceArgs } from "../flags.ts"
+import { at, namedShot, sourceArgs } from "../flags.ts"
 import { meantAt, prepare, withRatio } from "../film.ts"
 
 export const inspect = Command.make(
   "inspect",
-  { ...sourceArgs, at, scene: namedScene },
+  { ...sourceArgs, at, shot: namedShot },
   Effect.fn("CLI.inspect")(
-    function* ({ composition, input, nest, at, scene: selection }) {
-      const file = yield* near(composition)
-      const prepared = yield* Monitor.spinning(`preparing ${file}`, prepare(composition, input, nest))
-      const selected = Option.isSome(selection) ? yield* Scenes.findScene(prepared, selection.value) : undefined
+    function* ({ film, input, nest, at, shot: selection }) {
+      const file = yield* near(film)
+      const prepared = yield* Monitor.spinning(`preparing ${file}`, prepare(film, input, nest))
+      const selected = Option.isSome(selection) ? yield* Shots.findShot(prepared, selection.value) : undefined
       const localFrame = yield* Position.toFrame(at, prepared.video.fps)
-      const index = yield* Scenes.globalFrame(selected, localFrame)
+      const index = yield* Shots.globalFrame(selected, localFrame)
       const scene = yield* prepared.sceneAt(index)
       // Where each node lands once laid out, and what layout found wrong or likely not meant.
       const sizes = Layout.sizesOf(prepared.assets)
@@ -38,7 +38,17 @@ export const inspect = Command.make(
         ...(errors.length === 0
           ? {}
           : { errors: errors.map(({ node, at, problem, detail }) => ({ node, at, problem, detail, frame: index })) }),
-        ...(selected === undefined ? {} : { segment: selected, localFrame }),
+        ...(selected === undefined
+          ? {}
+          : {
+              shot: {
+                key: selected.key,
+                view: selected.view,
+                startFrame: selected.startFrame,
+                durationInFrames: selected.durationInFrames,
+              },
+              localFrame,
+            }),
       }
       const unfit = [
         ...errors.map((error) => `${error.node}: ${error.message}`),
