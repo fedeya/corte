@@ -67,6 +67,8 @@ pub struct TextRun<'a> {
 
 struct Glyph {
     id: u16,
+    /// Where the glyph's cluster starts in the line's text, in bytes.
+    cluster: usize,
     /// The run whose text the glyph's cluster starts in.
     style: usize,
     x: f32,
@@ -209,6 +211,7 @@ fn shape(
             let at = span.bytes.start + g.cluster as usize;
             Glyph {
                 id: g.glyph_id as u16,
+                cluster: at,
                 style: style_ends.partition_point(|&end| end <= at),
                 x: p.x_offset as f32 * factor,
                 y: -(p.y_offset as f32) * factor,
@@ -340,6 +343,78 @@ pub(crate) fn measure(
         ink: (!ink.is_empty()).then_some(ink),
         missing,
     })
+}
+
+/// A cluster of a shaped line: the smallest stretch of its text the shaper keeps together, a letter
+/// with its marks, a ligature, an emoji, and where it is drawn.
+pub struct ShapedCluster {
+    /// Its stretch of the line's text, in bytes.
+    pub start: usize,
+    pub end: usize,
+    /// The run its text starts in.
+    pub style: usize,
+    /// Where it starts along the line, from the line's start, and how far it advances.
+    pub x: f32,
+    pub advance: f32,
+    /// Its glyphs' outlines as SVG path data, with the line's start on its baseline at `origin`.
+    pub outline: String,
+}
+
+pub struct ShapedText {
+    pub width: f32,
+    /// In the order they're drawn, left to right.
+    pub clusters: Vec<ShapedCluster>,
+}
+
+/// A line shaped as it's drawn, cluster by cluster, with each cluster's outline.
+pub(crate) fn clusters(
+    faces: &[Face],
+    runs: &[TextRun<'_>],
+    spacing: f32,
+    origin: (f32, f32),
+) -> Result<ShapedText> {
+    let (width, shaped) = shape_line(faces, runs, spacing, |_| {})?;
+    let mut clusters: Vec<ShapedCluster> = Vec::new();
+    let mut outlines: Vec<PathBuilder> = Vec::new();
+    let mut cursor = 0.;
+    for span in &shaped {
+        let font = drawing_font(span.face, runs[span.style].size);
+        for g in &span.glyphs {
+            if clusters.last().is_none_or(|last| last.start != g.cluster) {
+                clusters.push(ShapedCluster {
+                    start: g.cluster,
+                    end: g.cluster,
+                    style: g.style,
+                    x: cursor,
+                    advance: 0.,
+                    outline: String::new(),
+                });
+                outlines.push(PathBuilder::new());
+            }
+            if let (Some(cluster), Some(outline)) = (clusters.last_mut(), outlines.last_mut()) {
+                cluster.advance += g.advance;
+                if let Some(path) = font.get_path(g.id) {
+                    outline.add_path_with_transform(
+                        &path,
+                        &Matrix::translate((origin.0 + cursor + g.x, origin.1 + g.y)),
+                        None,
+                    );
+                }
+            }
+            cursor += g.advance;
+        }
+    }
+    // A cluster's text runs to where the next one, in the text's order, starts.
+    let total: usize = runs.iter().map(|run| run.text.len()).sum();
+    let mut starts: Vec<usize> = clusters.iter().map(|cluster| cluster.start).collect();
+    starts.sort_unstable();
+    starts.dedup();
+    for (cluster, mut outline) in clusters.iter_mut().zip(outlines) {
+        let next = starts.partition_point(|&start| start <= cluster.start);
+        cluster.end = starts.get(next).copied().unwrap_or(total);
+        cluster.outline = skia_safe::utils::parse_path::to_svg(&outline.detach());
+    }
+    Ok(ShapedText { width, clusters })
 }
 
 fn drawing_font(face: &Face, size: f32) -> Font {

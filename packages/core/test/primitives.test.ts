@@ -7,6 +7,7 @@ import { Easing, Assets, type Rasterizer, Scene, Skia, Video, VideoUI } from "co
 import * as Layout from "../src/render/layout.ts"
 import * as Strip from "../src/render/strip.ts"
 import { layoutText } from "../src/render/text-lines.ts"
+import * as Metrics from "../src/text/metrics.ts"
 import { fonts as declared, mono, Mono, services, skia, withCache } from "../../../tests/support.ts"
 
 const viewport = { width: 200, height: 100 }
@@ -488,9 +489,9 @@ it.effect("measures text from the declared fonts' own tables", () =>
     const fs = yield* FileSystem.FileSystem
     const path = yield* Path.Path
     const { fonts } = yield* Assets.fonts(declared)
-    expect(Video.textWidth(fonts, "iiii", 10)).toBeLessThan(Video.textWidth(fonts, "MMMM", 10))
+    expect(Metrics.width(fonts, "iiii", 10)).toBeLessThan(Metrics.width(fonts, "MMMM", 10))
     // JetBrains Mono sets every glyph, arrows included, on a 0.6 em advance.
-    expect(Video.textWidth(fonts, "iM→", 10, Mono)).toBeCloseTo(18)
+    expect(Metrics.width(fonts, "iM→", 10, Mono.name)).toBeCloseTo(18)
     expect(fonts.families.Inter?.ascent).toBeGreaterThan(0.8)
     expect(fonts.families.Inter?.descent).toBeGreaterThan(0.15)
 

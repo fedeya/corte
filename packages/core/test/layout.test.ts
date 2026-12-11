@@ -1,8 +1,9 @@
 import { expect, it } from "@effect/vitest"
 import { Effect } from "effect"
-import { Scene, Video } from "corte-video"
+import { Scene } from "corte-video"
 import * as Layout from "../src/render/layout.ts"
 import { layoutText } from "../src/render/text-lines.ts"
+import * as Metrics from "../src/text/metrics.ts"
 import { mono, skia, services } from "../../../tests/support.ts"
 
 const viewport = { width: 400, height: 240 }
@@ -96,13 +97,13 @@ it.effect("fits and draws a title using its kerned advance", () =>
     } = yield* skia()
     const fontSize = 100
     const text = "AV AV"
-    const width = Video.textWidth(fonts, text, fontSize)
+    const width = Metrics.width(fonts, text, fontSize)
     const unkerned =
-      2 * (Video.textWidth(fonts, "A", fontSize) + Video.textWidth(fonts, "V", fontSize)) +
-      Video.textWidth(fonts, " ", fontSize)
+      2 * (Metrics.width(fonts, "A", fontSize) + Metrics.width(fonts, "V", fontSize)) +
+      Metrics.width(fonts, " ", fontSize)
     expect(width).toBeLessThan(unkerned - 10)
-    expect(Video.textWidth(fonts, "Cafe\u0301", fontSize)).toBe(Video.textWidth(fonts, "Café", fontSize))
-    expect(() => Video.textWidth(fonts, text, 1e39)).toThrow("font size is outside Skia's coordinate range")
+    expect(Metrics.width(fonts, "Cafe\u0301", fontSize)).toBe(Metrics.width(fonts, "Café", fontSize))
+    expect(() => Metrics.width(fonts, text, 1e39)).toThrow("font size is outside Skia's coordinate range")
 
     const title = Scene.Text({ at: { x: 20, y: 110 }, anchor: { y: "baseline" }, fontSize, fill: "#FFFFFF", text })
     const unwrapped = yield* look(frame(title))

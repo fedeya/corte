@@ -33,6 +33,7 @@
     "./Space": "./src/space.ts",
     "./Speech": "./src/speech/speech.ts",
     "./Tempo": "./src/tempo.ts",
+    "./Text": "./src/text.ts",
     "./Transition": "./src/transition.ts",
     "./Video": "./src/effect-ui/vocabulary.ts",
     "./VideoUI": "./src/effect-ui/video-ui.ts",

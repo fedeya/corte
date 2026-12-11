@@ -322,7 +322,13 @@ places it. Nothing is measured in the view.
 - `translate` and `transform` move a child from its place without moving the others: animate a
   card in a grid with them. `at` inside a row, column or grid has no say (`layout_ignored`).
 - `corte check` reports what doesn't fit, frame by frame; `corte inspect --at <frame> --json`
-  gives each node's box. When nothing else fits, `Video.textWidth(h.reads.fonts, text, size, font)`.
+  gives each node's box.
+- Where the letters go: `Text.layout(text, { fonts: h.reads.fonts, font, fontSize, width })` is a
+  `Result` of the text laid out as a label lays it out: `lines` (stretch, baseline, width) and
+  `clusters` (each letter's x, width and outline as a `Path.Region`); `Text.find(layout, "word")`.
+  Draw it with `h.label.layout(layout)`, children optional, spans split its text by line or word;
+  draw outlines with `h.path.source(c.outline).geometry({ at: { x: 0, y: 0 } })` in a group as big as
+  the layout to write text stroke by stroke or scatter it.
 
 ## Animation helpers
 

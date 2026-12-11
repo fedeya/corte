@@ -369,8 +369,43 @@ const sceneNodeOf = Effect.fnUntraced(function* (
         runs.push(run)
         styled = true
       }
+      const { laid, ...fields }: { readonly laid?: unknown } = fieldsOf(node.props["paint"])
+      if (isLaid(laid)) {
+        const set = runs.map((run) => run.text).join("")
+        // A label drawn from a layout sets its layout's text: its children, if it has any, split
+        // that text into spans that paint and move, as the layout decided where each letter goes.
+        if (runs.length > 0 && set !== laid.text) {
+          return yield* treeError(
+            `A label drawn from Text.layout holds its layout's text, ${shown(laid.text)}, but its children say ${shown(set)}: split the layout's text into its spans, or leave the label's children out`,
+          )
+        }
+        const moved = runs.flatMap((run) => Object.keys(run).filter((key) => key !== "text" && !spanPaint.has(key)))
+        if (moved.length > 0) {
+          return yield* treeError(
+            `A label drawn from Text.layout takes its faces and sizes from its layout, so its spans can't set ${[...new Set(moved)].join(" or ")}: give them to Text.layout`,
+          )
+        }
+        // A span ends where the layout's letters do: cutting a glyph the shaper drew from two letters,
+        // as "ffi", would shape them apart, and draw other glyphs than the layout's.
+        let edge = 0
+        for (const run of runs.slice(0, -1)) {
+          edge += run.text.length
+          const cut = laid.joined?.find(([start, end]) => start < edge && edge < end)
+          if (cut !== undefined) {
+            return yield* treeError(
+              `A span of a label drawn from Text.layout cuts ${shown(laid.text.slice(cut[0], cut[1]))}, which the layout draws as one glyph: end the span before or after it`,
+            )
+          }
+        }
+        const split = splitRuns(laid.runs ?? [{ text: laid.text }], runs.length > 0 ? runs : [{ text: laid.text }])
+        return {
+          ...fields,
+          _tag: "Text",
+          text: laid.text,
+          ...(laid.runs !== undefined || styled ? { runs: split } : {}),
+        }
+      }
       const text = runs.map((run) => run.text).join("")
-      const fields = fieldsOf(node.props["paint"])
       if (Predicate.hasProperty(fields, "path") && fields.path !== undefined) {
         if (styled) return yield* treeError("A video label along a path is drawn in one style; its spans can't be")
         const lined = Object.entries(fields).flatMap(([key, value]) =>
@@ -391,6 +426,53 @@ const sceneNodeOf = Effect.fnUntraced(function* (
 })
 
 const viewName = DrawnBy.viewName
+
+/** What a span in a label drawn from a layout may still set: how it's painted and how it moves. */
+const spanPaint = new Set(["fill", "opacity", "translate", "transform", "blur"])
+
+type TextRun = Record<string, unknown> & { readonly text: string }
+
+/**
+ * What a label drawn from `Text.layout` keeps of its layout: its text, its faces and sizes, and the
+ * stretches of its text the shaper drew as one glyph.
+ */
+const isLaid = (
+  value: unknown,
+): value is {
+  readonly text: string
+  readonly runs?: ReadonlyArray<TextRun>
+  readonly joined?: ReadonlyArray<readonly [number, number]>
+} => Predicate.hasProperty(value, "text") && typeof value.text === "string"
+
+/**
+ * One text split two ways at once, into runs with both one's fields and the other's: a layout's
+ * faces and sizes, and a label's spans that paint and move.
+ */
+const splitRuns = (faces: ReadonlyArray<TextRun>, paints: ReadonlyArray<TextRun>): Array<TextRun> => {
+  const ends = (runs: ReadonlyArray<TextRun>) => {
+    let at = 0
+    return runs.map((run) => (at += run.text.length))
+  }
+  const cuts = [...new Set([...ends(faces), ...ends(paints)])].sort((a, b) => a - b)
+  const text = faces.map((run) => run.text).join("")
+  const owner = (runs: ReadonlyArray<TextRun>, at: number) => {
+    let end = 0
+    for (const run of runs) {
+      end += run.text.length
+      if (at < end) return run
+    }
+    return runs.at(-1)
+  }
+  let start = 0
+  return cuts.flatMap((end) => {
+    const from = start
+    start = end
+    if (end <= from) return []
+    const { text: _face, ...face } = owner(faces, from) ?? { text: "" }
+    const { text: _paint, ...paint } = owner(paints, from) ?? { text: "" }
+    return [{ ...face, ...paint, text: text.slice(from, end) }]
+  })
+}
 
 // A value as an error shows it: text quoted and cut short, a number as it is.
 const shown = (value: unknown) => {
