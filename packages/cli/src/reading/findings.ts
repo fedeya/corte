@@ -1,4 +1,5 @@
 import type * as Measure from "../measure.ts"
+import type { KeptHere } from "../sources/threads.ts"
 import { quoted } from "../terminal/report.ts"
 import * as Screen from "../terminal/screen.ts"
 
@@ -8,7 +9,7 @@ import * as Screen from "../terminal/screen.ts"
 
 /** Something a render's measures show, with the command to run next when there's one. */
 export interface Finding {
-  readonly code: "kept_here" | "one_thread" | "slow_frame" | "memory_grows" | "preparing"
+  readonly code: "source_on_main_thread" | "one_thread" | "slow_frame" | "memory_grows" | "preparing"
   readonly message: string
   readonly next?: string
 }
@@ -34,7 +35,7 @@ export interface Facts {
   /** The slowest shot's slowest frame, measured alone once the render was done. */
   readonly alone?: { readonly frame: number; readonly shot: string; readonly took: Measure.Alone } | undefined
   /** The sources slow enough for the render's threads that a thread couldn't draw, by name, with why. */
-  readonly keptHere?: ReadonlyMap<string, string> | undefined
+  readonly onMainThread?: ReadonlyMap<string, KeptHere> | undefined
 }
 
 // A share of the drawing small enough not to say anything about.
@@ -97,11 +98,12 @@ export const findings = (facts: Facts): ReadonlyArray<Finding> => {
   const found: Array<Finding> = []
   const processes = processesFor(facts.cores)
 
-  // A source slow enough to draw on threads that drew on the render's own: what to change is in why.
-  for (const [source, why] of facts.keptHere ?? []) {
+  // A source slow enough to draw on threads that drew on the render's main thread: what to change
+  // is in why. No command tries a fix: the fix is in the film.
+  for (const [source, { reason, message }] of facts.onMainThread ?? []) {
     found.push({
-      code: "kept_here",
-      message: `The source ${source} was slow enough to draw on the render's threads, but drew on its own thread: ${why}`,
+      code: "source_on_main_thread",
+      message: `The source ${source} was slow enough to draw on the render's threads, but drew on its main thread (${reason}): ${message}`,
     })
   }
 

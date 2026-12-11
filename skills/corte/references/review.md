@@ -68,7 +68,7 @@ Never force motion or loudness spikes just to clear flags:
   `coresBusy` (~1 with high scene cost → try `--processes`), `rssMiB`, and `bitrateKbps`/`bytes`.
 - `parts` & `prepareParts`: millisecond split across `source`, `filters`, `footage`, `svg`, `raster`
   and prepare phases.
-- `slowestFrames`, `slowestFrameAlone`, and `findings` (`kept_here`, `one_thread`, `slow_frame`,
+- `slowestFrames`, `slowestFrameAlone`, and `findings` (`source_on_main_thread`, `one_thread`, `slow_frame`,
   `memory_grows`, `preparing`) with `next` commands.
 - Benchmark single-frame speedups directly:
   `corte frame Film.ts --at <f> --output out/slow.png --measure --json`.

@@ -5,12 +5,12 @@ import { BunServices } from "@effect/platform-bun"
 import type { Pixels } from "corte-video"
 import * as CoreThreads from "../../core/src/internal/source-threads.ts"
 import * as SourceThreads from "../src/sources/threads.ts"
-import { Dry, Ink, Inked, Placing, Ready, Stray, Where } from "./fixtures/threads.ts"
+import { Inked, Inkwell, Local, Placing, Stray, Where } from "./fixtures/threads.ts"
 
 // A render draws a slow source on threads of its own, once three draws in a row, or one very slow
-// one, show it's worth one. Each thread loads the film's module and prepares the source from its
-// composition by name, given `draw` or `prepare`, with the services the film is provided. These
-// sources paint green there and red on the main thread.
+// one, show it's worth one. Each thread loads the film's module, finds the source among its
+// composition's, and draws it with the data the render's own thread loaded, sent once: it builds
+// none of the film's services. These sources paint green there and red on the main thread.
 
 const film = fileURLToPath(new URL("./fixtures/threads.ts", import.meta.url))
 const threads = Layer.merge(SourceThreads.layer(film, 4), BunServices.layer).pipe(Layer.provide(BunServices.layer))
@@ -48,23 +48,26 @@ it.layer(threads, { excludeTestServices: true })("source threads", (it) => {
     }),
   )
 
-  it.effect("draw a prepared source on threads, each preparing it from the film", () =>
+  it.effect("draw on threads with what a source loaded from the film's service, sent, without building it there", () =>
     Effect.gen(function* () {
-      const draw = yield* prepared(Ready)
+      const draw = yield* prepared(Inked).pipe(Effect.provideService(Inkwell, { green: 200 }))
       expect(yield* tried(draw)).toEqual([red, red, red])
-      expect(yield* draw({ shade: 1, wait: 0 })).toEqual([0, 255, 1, 255])
+      const shades = [0, 1, 2, 3, 4, 5, 6, 7]
+      // As many draws at once as threads, so each thread is asked for it, and sent the data.
+      const there = yield* Effect.forEach(shades, (shade) => draw({ shade, wait: slow }), { concurrency: 8 })
+      expect(there).toEqual(shades.map((shade) => [0, 200, shade, 255]))
     }),
   )
 
-  it.effect("prepare a source on threads with the services the film is provided", () =>
+  it.effect("draw on threads what a source loaded from what only the main thread has", () =>
     Effect.gen(function* () {
-      const draw = yield* prepared(Inked).pipe(Effect.provideService(Ink, { green: 200 }))
+      const draw = yield* prepared(Local)
       yield* tried(draw)
-      expect(yield* draw({ shade: 1, wait: 0 })).toEqual([0, 200, 1, 255])
+      expect(yield* draw({ shade: 1, wait: 0 })).toEqual([0, 150, 1, 255])
     }),
   )
 
-  it.effect("draw a slow filter on threads, told where the layer is, on a copy of the layer", () =>
+  it.effect("draw a slow filter on threads with what it loaded, told where the layer is, on a copy of the layer", () =>
     Effect.gen(function* () {
       const made = yield* Placing.prepare
       const moving = yield* CoreThreads.Threads
@@ -133,17 +136,16 @@ it.layer(threads, { excludeTestServices: true })("source threads", (it) => {
     }),
   )
 
-  it.effect("draw here a source a thread can't prepare, and say why", () =>
+  it.effect("draw here a source the film doesn't declare, and say why", () =>
     Effect.gen(function* () {
-      for (const source of [Dry, Stray]) {
-        const draw = yield* prepared(source)
-        yield* tried(draw)
-        expect(yield* draw({ shade: 1, wait: 0 })).toEqual(red)
-        expect(yield* draw({ shade: 2, wait: 0 })).toEqual(red)
-      }
-      const kept = yield* SourceThreads.Kept
-      expect(kept.get("Dry")).toBe("preparing it on a thread failed: The ink is only on the main thread")
-      expect(kept.get("Stray")).toBe(`the film's composition declares no source "Stray" in assets.sources`)
+      const draw = yield* prepared(Stray)
+      yield* tried(draw)
+      expect(yield* draw({ shade: 1, wait: 0 })).toEqual(red)
+      expect(yield* draw({ shade: 2, wait: 0 })).toEqual(red)
+      expect((yield* SourceThreads.Kept).get("Stray")).toEqual({
+        reason: "not_declared",
+        message: `the film's composition declares no source "Stray" in assets.sources`,
+      })
     }),
   )
 
@@ -182,9 +184,10 @@ it.layer(
       yield* tried(draw)
       expect(yield* draw({ shade: 1, wait: 0 })).toEqual(red)
       expect(yield* draw({ shade: 1, wait: 0 })).toEqual(red)
-      expect((yield* SourceThreads.Kept).get("Where")).toBe(
-        "the film didn't load on a thread: This module only loads on the main thread",
-      )
+      expect((yield* SourceThreads.Kept).get("Where")).toEqual({
+        reason: "film_not_loaded",
+        message: "the film didn't load on a thread: This module only loads on the main thread",
+      })
     }),
   )
 })

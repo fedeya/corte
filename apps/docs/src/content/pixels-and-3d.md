@@ -43,9 +43,30 @@ export default Composition.entry(
 
 `draw` must be a pure function of the canvas and the params, so a frame always draws the same. For pixels that move, pass the frame (or anything derived from it) as a param.
 
-A source that needs to load something first, such as a model or a table of data, gives `prepare` instead of `draw`: an Effect that returns the `draw` function. It runs when the assets load, so a missing file fails the render before the first frame. It may read services the film provides with `Composition.provide`.
+A source that needs something first, such as a table read from a file, a model, or a service the film provides with `Composition.provide`, gets it in `load`, an Effect that runs once, when the assets load, so a missing file fails the render before the first frame. What `load` returns is data, described by the Schema `data`, and `draw` is given it after its inputs:
 
-When a source takes a while to draw, `corte render` draws it on threads of its own, one for each frame it draws at once, so a source in TypeScript uses every core; `--json` counts its frames there in `sourcesOnThreads`. Each thread loads the film's file again and prepares the source from the composition's `assets.sources` by its name, with the same services, so `prepare` may run once on each thread and `draw` reads only its canvas, params, inputs and what `prepare` read: a seed the file picks with `Math.random()` as it loads, or a value the film changes later, is another on each thread. Take randomness from `Animation.random(seed, ...keys)`, with the seed as a param. A source a thread can't prepare draws on the render's own thread, and `--json` names it in `sourcesKeptHere` with why.
+```ts
+import { Effect, FileSystem, Schema } from "effect"
+import { Pixels } from "corte-video"
+
+// A height map read from a file once, drawn as gray, `rise` lifting it.
+export const Terrain = Pixels.source("Terrain", {
+  params: Schema.Struct({ rise: Schema.Finite }),
+  data: Schema.Struct({ heights: Schema.Uint8Array }),
+  load: Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem
+    return { heights: yield* fs.readFile("heights.raw") }
+  }),
+  draw: ({ width, height, rgba }, { rise }, _inputs, { heights }) => {
+    for (let at = 0; at < width * height; at++) {
+      const shade = Math.min(255, (heights[at % heights.length] ?? 0) + rise)
+      rgba.set([shade, shade, shade, 255], at * 4)
+    }
+  },
+})
+```
+
+When a source takes a while to draw, `corte render` draws it on threads of its own, one for each frame it draws at once, so a source in TypeScript uses every core; `--json` counts its frames there in `sourcesOnThreads`. `load` runs only on the render's own thread: each thread loads the film's file again, finds the source among the composition's `assets.sources`, and is sent the data once, encoded with `data`. The film's services are never built on a thread, and every draw, on every thread, is given the same data: the render's own thread draws with the data encoded and decoded again too, and a `load` whose result doesn't fit its Schema fails the preparation with an `InvalidDataError`. An array of numbers in a `SharedArrayBuffer` reaches every thread without a copy. So `draw` reads only its canvas, params, inputs and data: a seed the file picks with `Math.random()` as it loads, or a value the film changes later, is another on each thread. Take randomness from `Animation.random(seed, ...keys)`, with the seed as a param. A source a thread can't draw draws on the render's main thread, and `--json` names it in `sourcesOnMainThread` with a `reason` and a `message`.
 
 A source draws only as many pixels as its box covers in the frame. `.style({ resolution, sampling: "pixelated" })` draws fewer and scales them up as squares. Inside a layer, a source draws at the layer's resolution, and the layer's filters apply to it: a 3D world in one bit is a source inside a dithered layer, its world with `antialias: false` so its edges step like the layer's pixels.
 
@@ -98,7 +119,7 @@ export default Composition.entry(
 )
 ```
 
-Declare it in `assets.sources`, beside your sources. It draws where a source draws, on threads when it's slow, with the same rules for `draw` and `prepare`. A filter that reads pixels around the one it writes, such as a blur or a smear, says how far with `reach: (params) => units`: the layer is then drawn that much past what the frame shows, so what it reads at the frame's edge is the layer. The reaches of a layer's filters add up.
+Declare it in `assets.sources`, beside your sources. It draws where a source draws, on threads when it's slow, with the same rules for `draw`, `load` and `data`: its `draw` is given the layer after its params, and the data last. A filter that reads pixels around the one it writes, such as a blur or a smear, says how far with `reach: (params) => units`: the layer is then drawn that much past what the frame shows, so what it reads at the frame's edge is the layer. The reaches of a layer's filters add up.
 
 ## Shaders
 

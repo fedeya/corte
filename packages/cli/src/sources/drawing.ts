@@ -5,16 +5,32 @@ import * as Transferable from "effect/workers/Transferable"
 import * as Pixels from "@corte/core/Pixels"
 
 // What a render asks the threads that draw its sources and filters: one by name, with the params a
-// frame gives it and either a source's inputs or the layer a filter draws over and where it is, and
-// the pixels back.
+// frame gives it, either a source's inputs or the layer a filter draws over and where it is, and,
+// the first time a thread asks for it, the data the source loaded, encoded; and the pixels back.
 
-/** The film each thread loads to prepare its sources, as a file URL. */
+/** The film each thread loads to find its sources, as a file URL. */
 export const Film = Schema.Struct({ film: Schema.String })
 
-/** The thread couldn't prepare the source, for the reason `why`: it's drawn where it's prepared. */
+/** Why a source slow enough for threads drew on the render's own thread. */
+export const KeptReason = Schema.Literals([
+  "film_not_loaded",
+  "not_declared",
+  "not_movable",
+  "data_not_decoded",
+  "thread_stopped",
+])
+export type KeptReason = typeof KeptReason.Type
+
+/** The thread can't draw the source, for `reason`, which `message` says in words: it's drawn where it's prepared. */
 export class NotHere extends Schema.TaggedError<NotHere>("corte/cli/NotHere")("NotHere", {
   source: Schema.String,
-  why: Schema.String,
+  reason: KeptReason,
+  message: Schema.String,
+}) {}
+
+/** The thread hasn't the data the source loaded yet: ask again with it. */
+export class NeedsData extends Schema.TaggedError<NeedsData>("corte/cli/NeedsData")("NeedsData", {
+  source: Schema.String,
 }) {}
 
 const Picture = Schema.Struct({ width: Schema.Int, height: Schema.Int, rgba: Schema.Uint8Array })
@@ -36,8 +52,16 @@ const Job = Schema.Union([
 
 export class Drawing extends RpcGroup.make(
   Rpc.make("Draw", {
-    payload: { source: Schema.String, params: Schema.Unknown, width: Schema.Int, height: Schema.Int, job: Job },
+    payload: {
+      source: Schema.String,
+      params: Schema.Unknown,
+      width: Schema.Int,
+      height: Schema.Int,
+      job: Job,
+      // What the source loaded, encoded by its `data` Schema: sent once a thread asks for it.
+      data: Schema.optionalKey(Schema.Struct({ encoded: Schema.Unknown })),
+    },
     success: Transferable.Uint8Array,
-    error: Schema.Union([Pixels.SourceError, NotHere]),
+    error: Schema.Union([Pixels.SourceError, NotHere, NeedsData]),
   }),
 ) {}
