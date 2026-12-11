@@ -2,6 +2,7 @@ import { expect, it } from "@effect/vitest"
 import { Effect } from "effect"
 import { Pixels, Space } from "corte-video"
 import { services } from "../../../tests/support.ts"
+import { PrepareId } from "../src/internal/sources.ts"
 
 // The GPU is a service: what Space uses of it, typed. These tests stand others in for
 // corte's renderer, so they never open it and run on any platform: one that has nothing to draw
@@ -38,7 +39,7 @@ const Room = Space.source("Room", { meshes: { cube: Space.box(), floor: Space.pl
 
 it.effect("fails a world with why, when the GPU it's given has nothing to draw on", () =>
   Effect.gen(function* () {
-    const world = yield* Effect.flip(Room.prepare)
+    const world = yield* Effect.flip(Room[PrepareId])
     expect(world).toMatchObject({
       _tag: "SourceError",
       source: "Room",
@@ -59,7 +60,7 @@ it.effect("stages a world's meshes on the GPU it's given, and hands it each expo
       ],
     }
     yield* Effect.gen(function* () {
-      yield* (yield* Room.prepare).fill(canvas, Room.with(Space.shutter({ samples: 3 }, () => world)).params)
+      yield* (yield* Room[PrepareId]).fill(canvas, Room.with(Space.shutter({ samples: 3 }, () => world)).params)
     }).pipe(Effect.provideService(Pixels.Gpu, gpu))
     expect(asked.meshes).toBe(2)
     expect(asked.frames[0]?.length).toBe(3)

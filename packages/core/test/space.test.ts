@@ -3,6 +3,7 @@ import { Effect } from "effect"
 import { Scene, Space } from "corte-video"
 import { fonts, skia, withGpu } from "../../../tests/support.ts"
 import { spaceReady } from "../../../tests/space-support.ts"
+import { PrepareId } from "../src/internal/sources.ts"
 
 const meshes = {
   cube: Space.box(),
@@ -40,7 +41,7 @@ const front: Space.Camera = { position: [0, 0, 5], projection: { kind: "orthogra
 const drawn = (world: Space.World, size = 100) =>
   Effect.gen(function* () {
     const canvas = { width: size, height: size, rgba: new Uint8Array(size * size * 4) }
-    yield* (yield* World.prepare).fill(canvas, world)
+    yield* (yield* World[PrepareId]).fill(canvas, world)
     const at = (x: number, y: number) => [...canvas.rgba.subarray((y * size + x) * 4, (y * size + x) * 4 + 4)]
     const lit: Array<readonly [number, number]> = []
     for (let y = 0; y < size; y++) {
@@ -163,7 +164,7 @@ it.effect.skipIf(!spaceReady)(
       // A shutter's moments are averaged into one picture, so they draw their edges alike.
       const canvas = { width: 10, height: 10, rgba: new Uint8Array(400) }
       const mixed = Space.shutter({ samples: 2 }, (offset) => ({ ...world, antialias: offset > 0 }))
-      const disagree = yield* Effect.flip((yield* World.prepare).fill(canvas, mixed))
+      const disagree = yield* Effect.flip((yield* World[PrepareId]).fill(canvas, mixed))
       expect(disagree).toMatchObject({ _tag: "SourceError", reason: { _tag: "InvalidParamsError" } })
       expect(disagree.message).toContain("same antialias")
 
@@ -193,7 +194,7 @@ it.effect.skipIf(!spaceReady)(
         camera: front,
         things: [{ mesh: offset < 0 ? "pawn" : "teapot", color: "#FFFFFF" }],
       }))
-      const prepared = yield* World.prepare
+      const prepared = yield* World[PrepareId]
       const invalidExposure = yield* Effect.flip(prepared.fill(once.canvas, shutter))
       expect(invalidExposure.reason).toMatchObject({
         _tag: "InvalidPartError",

@@ -155,7 +155,7 @@ export interface Composition<out E = unknown, out R = never, out Props = unknown
   readonly props: Schema.Codec<Props, unknown>
   /** corte's own: what `Composition.prepare` runs, with the props decoded. */
   [Internal.PrepareId](props: Props): Effect.Effect<Prepared<E>, E | PrepareError, R | PrepareRequirements>
-  /** @internal The sources it declares, among which a render's thread finds the one it draws. */
+  /** corte's own: the sources it declares, among which a render's thread finds the one it draws. */
   readonly [Internal.SourcesId]: ReadonlyArray<Pixels.Any>
 }
 

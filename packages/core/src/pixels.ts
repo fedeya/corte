@@ -10,6 +10,7 @@ import * as Css from "./internal/color.ts"
 import { GpuError } from "./internal/gpu.ts"
 import * as Sksl from "./internal/sksl.ts"
 import * as SourceThreads from "./internal/source-threads.ts"
+import * as Sources from "./internal/sources.ts"
 import { SpaceError } from "./internal/space-errors.ts"
 import type * as Scene from "./scene.ts"
 
@@ -60,8 +61,8 @@ export class InvalidParamsError extends Schema.TaggedError<InvalidParamsError>("
 }
 
 /**
- * What its `load` returned doesn't encode with its `data` Schema, so it can't reach the render's
- * threads as it is: make the Schema describe what `load` returns, as data.
+ * What its `Pixels.load` returned doesn't decode with the Schema given with it: return the data in
+ * the form that Schema encodes to.
  *
  * @category errors
  */
@@ -70,7 +71,7 @@ export class InvalidDataError extends Schema.TaggedError<InvalidDataError>("cort
   { issue: Schema.String },
 ) {
   override get message(): string {
-    return `What its load returned doesn't fit its data Schema: ${this.issue}`
+    return `What it loaded doesn't decode with its data Schema: ${this.issue}`
   }
 }
 
@@ -336,11 +337,8 @@ export interface Source<P, R = never, E = never> {
   readonly name: string
   /** This source drawing `params`, as a `pixels` node holds it: its name, and the params as data. */
   readonly with: (params: P) => Scene.PixelsSource
-  /**
-   * Gets the source ready, once a preparation, when its assets load: reads what it needs, and holds
-   * what it opens until the preparation's `Scope` closes.
-   */
-  readonly prepare: Effect.Effect<Drawer, SourceError | E, Platform | Scope.Scope | R>
+  /** corte's own: how it gets ready, once a preparation, when the composition's assets load. */
+  readonly [Sources.PrepareId]: Effect.Effect<Drawer, SourceError | E, Platform | Scope.Scope | R>
 }
 
 /**
@@ -363,8 +361,8 @@ export interface Filter<P, R = never, E = never> {
   readonly name: string
   /** This filter with `params`, as a layer's `filters` hold it: its name, and the params as data. */
   readonly with: (params: P) => Scene.Filter
-  /** Gets the filter ready, once a preparation, as a source's `prepare` does. */
-  readonly prepare: Effect.Effect<FilterDrawer, SourceError | E, Platform | Scope.Scope | R>
+  /** corte's own: how it gets ready, once a preparation, as a source does. */
+  readonly [Sources.PrepareId]: Effect.Effect<FilterDrawer, SourceError | E, Platform | Scope.Scope | R>
 }
 
 /**
@@ -428,21 +426,15 @@ const unchecked = { disableChecks: true }
  * frame draws the same on every render: give it the frame number as a param for pixels that move.
  *
  * A source that needs something first, such as a model or a table read from a file, or a service of
- * the film's own, gets it in `load`, once a preparation, as data that `data`, a Schema, describes;
- * `draw` is then given it. `load` may run processes, as FFmpeg decodes images, and fail with errors
- * of its own, which loading the composition's assets fails with unchanged. A service it reads the
- * composition then needs, for `Composition.provide`. It gets ready before the composition's assets
- * are loaded, so it can't read `Assets.Assets`: declare a file it reads as its own. What it returns
- * is encoded with `data` and decoded again before any draw, so every draw, on every thread, is
- * given the same data; one that doesn't encode fails the preparation with an `InvalidDataError`.
+ * the film's own, gets it with `load`, a `Pixels.load`, once a preparation; `draw` is then given
+ * what it loaded, last. A service it reads the composition then needs, for `Composition.provide`.
  *
  * When a source takes a while to draw, `corte render` draws it on threads of its own, as many as
  * the frames it draws at once. Each thread loads the film's module again, finds the source among
- * the composition's `assets.sources`, and is sent its data, encoded, once: `load` runs only on the
- * render's own thread, and the film's services are never built again. A large array of numbers
- * that lives in a `SharedArrayBuffer` reaches every thread without a copy. `corte render --json`
- * counts the frames each source drew on threads, in `sourcesOnThreads`, and names one a thread
- * couldn't draw, in `sourcesOnMainThread`, with its reason.
+ * the composition's `assets.sources`, and is sent what it loaded once: `load` runs only on the
+ * render's own thread, and the film's services are never built again. `corte render --json` counts
+ * the frames each source drew on threads, in `sourcesOnThreads`, and names one a thread couldn't
+ * draw, in `sourcesOnMainThread`, with its reason.
  *
  * ```ts
  * import { Composition, Film, Pixels, Video } from "corte-video"
@@ -493,8 +485,10 @@ const unchecked = { disableChecks: true }
  * // Bands of the film's palette, one a color, `shift` bands along.
  * const Bands = Pixels.source("Bands", {
  *   params: Schema.Struct({ shift: Schema.Int }),
- *   data: Schema.Struct({ colors: Schema.Array(Rgb) }),
- *   load: Effect.map(Effect.service(Palette), (colors) => ({ colors })),
+ *   load: Pixels.load(
+ *     Schema.Struct({ colors: Schema.Array(Rgb) }),
+ *     Effect.map(Effect.service(Palette), (colors) => ({ colors })),
+ *   ),
  *   draw: ({ width, height, rgba }, { shift }, _inputs, { colors }) => {
  *     for (let x = 0; x < width; x++) {
  *       const [r, g, b] = colors[(Math.floor((x / width) * colors.length) + shift) % colors.length] ?? [0, 0, 0]
@@ -530,19 +524,9 @@ const unchecked = { disableChecks: true }
  *
  * @category sources
  */
-export function source<
-  S extends Schema.Codec<unknown, unknown>,
-  D extends Schema.Codec<unknown, unknown>,
-  E = never,
-  R = never,
->(
+export function source<S extends Schema.Codec<unknown, unknown>, D, E = never, R = never>(
   name: string,
-  options: {
-    readonly params: S
-    readonly data: D
-    readonly load: Effect.Effect<D["Type"], E, R>
-    readonly draw: Draw<S["Type"], D["Type"]>
-  },
+  options: { readonly params: S; readonly load: Load<D, E, R>; readonly draw: Draw<S["Type"], D> },
 ): Source<S["~type.make.in"], Exclude<R, Platform | Scope.Scope>, E>
 /**
  * A source that loads nothing: `draw` alone, a function of the canvas, its params and its inputs.
@@ -555,11 +539,11 @@ export function source<S extends Schema.Codec<unknown, unknown>>(
 ): Source<S["~type.make.in"]>
 // The platform and the Scope are what `Source` always has, so the signature above leaves them out
 // of `R`; here `R` keeps them, which TypeScript can't take out of a type parameter itself.
-export function source<S extends Schema.Codec<unknown, unknown>, D extends Schema.Codec<unknown, unknown>, E, R>(
+export function source<S extends Schema.Codec<unknown, unknown>, D, E, R>(
   name: string,
   options: { readonly params: S } & (
     | { readonly draw: Draw<S["Type"]> }
-    | { readonly data: D; readonly load: Effect.Effect<D["Type"], E, R>; readonly draw: Draw<S["Type"], D["Type"]> }
+    | { readonly load: Load<D, E, R>; readonly draw: Draw<S["Type"], D> }
   ),
 ): Source<S["~type.make.in"], R, E> {
   const { params } = options
@@ -582,19 +566,80 @@ export function source<S extends Schema.Codec<unknown, unknown>, D extends Schem
       )
   const loaded: Loaded<Drawer["fill"], E, R> =
     "load" in options
-      ? loading(name, options.data, options.load, filling(options.draw))
+      ? loading(name, options.load, filling(options.draw))
       : loadingNothing(filling(options.draw)(undefined))
   const made: Source<S["~type.make.in"], R, E> = {
     name,
     with: (value) => ({ source: name, params: toJson(encode(params.make(value, unchecked), unchecked)) }),
     // Drawn by a function of the film's own, with data a thread is sent, so a render's threads can
     // draw it too.
-    prepare: Effect.map(loaded.prepare, ({ bound, sent }) =>
+    [Sources.PrepareId]: Effect.map(loaded.prepare, ({ bound, sent }) =>
       SourceThreads.movableDrawer<Drawer>({ fill: bound }, sent),
     ),
   }
   return SourceThreads.drawnByFunction(made, { kind: "source", loads: "load" in options, bind: loaded.bind })
 }
+
+/**
+ * What a source or filter loads first, once a preparation, made with `Pixels.load`: given to its
+ * `draw` as `D`, on the render's own thread and on each of its threads alike. `E` and `R` are what
+ * loading fails with and needs.
+ *
+ * @category sources
+ */
+export interface Load<D, E = never, R = never> {
+  /** corte's own: what loads it, and how the data it loads decodes, wherever the source draws. */
+  readonly [Sources.LoadId]: {
+    readonly effect: Effect.Effect<unknown, E, R>
+    readonly decode: (encoded: unknown) => Effect.Effect<D, Schema.SchemaError>
+  }
+}
+
+/**
+ * Loads what a source or filter needs first, once a preparation, for its `draw`. `effect` returns
+ * it as data, in the form `data`, a Schema, encodes to: plain numbers, strings, arrays and typed
+ * arrays. `data` decodes it into what `draw` is given, on the render's own thread and again on each
+ * of the threads `corte render` draws a slow source on, from the same data, sent once: every draw
+ * is given the same, and `effect` runs only once, with the film's services. A decode can build what
+ * isn't data, such as a lookup structure or a compiled program, from the data on each thread.
+ *
+ * `effect` may read files, as `Assets` would, run processes and fail with errors of its own, which
+ * loading the composition's assets fails with unchanged; a service it reads the composition then
+ * needs, for `Composition.provide`. It runs before the composition's assets are loaded, so it can't
+ * read `Assets.Assets`: read a file from a path of its own, `new URL("./x", import.meta.url)`. Data
+ * that doesn't decode fails the preparation with an `InvalidDataError`. Each thread is sent a copy
+ * of the data, but a typed array in shared memory, described with `SharedMemory.schema` from
+ * `effect/workers` and made with `SharedMemory.make`, reaches every thread without a copy.
+ *
+ * ```ts
+ * import { Effect, FileSystem, Schema } from "effect"
+ * import { Pixels } from "corte-video"
+ *
+ * // A height map read from a file once, drawn as gray, `rise` lifting it.
+ * export const Terrain = Pixels.source("Terrain", {
+ *   params: Schema.Struct({ rise: Schema.Finite }),
+ *   load: Pixels.load(
+ *     Schema.Struct({ heights: Schema.Uint8Array }),
+ *     Effect.gen(function* () {
+ *       const fs = yield* FileSystem.FileSystem
+ *       return { heights: yield* fs.readFile(new URL("./heights.raw", import.meta.url).pathname) }
+ *     }),
+ *   ),
+ *   draw: ({ width, height, rgba }, { rise }, _inputs, { heights }) => {
+ *     for (let at = 0; at < width * height; at++) {
+ *       const shade = Math.min(255, (heights[at % heights.length] ?? 0) + rise)
+ *       rgba.set([shade, shade, shade, 255], at * 4)
+ *     }
+ *   },
+ * })
+ * ```
+ *
+ * @category sources
+ */
+export const load = <S extends Schema.Codec<unknown, unknown>, E = never, R = never>(
+  data: S,
+  effect: Effect.Effect<S["Encoded"], E, R>,
+): Load<S["Type"], E, R> => ({ [Sources.LoadId]: { effect, decode: Schema.decodeUnknownEffect(data) } })
 
 /**
  * A source's or a filter's drawing bound to what its `load` made: ready once a preparation, and on a
@@ -616,29 +661,23 @@ const loadingNothing = <B>(bound: B): Loaded<B, never, never> => ({
 })
 
 /**
- * Drawing with what `load` made: encoded by its `data` Schema and decoded again, so every draw is
- * given the same data wherever it runs, and a thread is sent the encoded data.
+ * Drawing with what `load` made: the data its effect returned, decoded by its Schema here and on
+ * each thread it's sent to, so every draw is given the same wherever it runs.
  */
-const loading = <X, E, R, B>(
-  name: string,
-  schema: Schema.Codec<X, unknown>,
-  load: Effect.Effect<X, E, R>,
-  bind: (data: X) => B,
-): Loaded<B, E, R> => {
-  const encodeData = Schema.encodeEffect(schema)
-  const decodeData = Schema.decodeUnknownEffect(schema)
+const loading = <X, E, R, B>(name: string, load: Load<X, E, R>, bind: (data: X) => B): Loaded<B, E, R> => {
+  const { effect, decode } = load[Sources.LoadId]
   const invalid = ({ message }: Schema.SchemaError) => sourceError(name)(new InvalidDataError({ issue: message }))
   return {
     prepare: Effect.gen(function* () {
-      // A Schema error of `load`'s own is its own, and fails as it is: only encoding its result is ours.
-      const encoded = yield* Effect.flatMap(load, (value) => Effect.mapError(encodeData(value), invalid))
-      const data = yield* Effect.mapError(decodeData(encoded), invalid)
+      // A Schema error of the effect's own is its own, and fails as it is: only decoding is ours.
+      const encoded = yield* effect
+      const data = yield* Effect.mapError(decode(encoded), invalid)
       return { bound: bind(data), sent: { encoded } }
     }),
     bind: (sent) =>
       sent === undefined
         ? Effect.fail("it loads data, and the thread was sent none")
-        : decodeData(sent.encoded).pipe(
+        : decode(sent.encoded).pipe(
             Effect.mapError(({ message }) => `its data doesn't decode: ${message}`),
             Effect.map(bind),
           ),
@@ -672,8 +711,8 @@ type SkslParams = Schema.Codec<Readonly<Record<string, number>>, Schema.JsonObje
  * A filter named `name`, whose params `params` decodes, that draws a layer's pixels anew: a layer
  * runs it with `h.layer.style({ filters: [Rings.with(params)] })`, after the filters before it and
  * before the next. It's declared in `assets.sources` and drawn as a source is: `draw` a pure
- * function of the pixels and the params, given what `load` made as data `data` describes when it
- * needs something first. It moves to the render's threads when it takes a while, as a source does.
+ * function of the pixels and the params, given what a `Pixels.load` loaded first, last, when it
+ * needs something. It moves to the render's threads when it takes a while, as a source does.
  *
  * A filter that reads pixels around the one it writes says how far, in the layer's units, with
  * `reach`: the layer is drawn that much past what the frame shows, so what it reads at the frame's
@@ -759,18 +798,9 @@ export function filter<S extends SkslParams>(
  *
  * @category filters
  */
-export function filter<
-  S extends Schema.Codec<unknown, unknown>,
-  D extends Schema.Codec<unknown, unknown>,
-  E = never,
-  R = never,
->(
+export function filter<S extends Schema.Codec<unknown, unknown>, D, E = never, R = never>(
   name: string,
-  options: FilterParams<S> & {
-    readonly data: D
-    readonly load: Effect.Effect<D["Type"], E, R>
-    readonly draw: FilterDraw<S["Type"], D["Type"]>
-  },
+  options: FilterParams<S> & { readonly load: Load<D, E, R>; readonly draw: FilterDraw<S["Type"], D> },
 ): Filter<S["~type.make.in"], Exclude<R, Platform | Scope.Scope>, E>
 /**
  * A filter drawn by `draw`, a function of the layer's pixels and its params.
@@ -782,17 +812,13 @@ export function filter<S extends Schema.Codec<unknown, unknown>>(
   options: FilterParams<S> & { readonly draw: FilterDraw<S["Type"]> },
 ): Filter<S["~type.make.in"]>
 // As `source`'s: `R` keeps the platform and the Scope here.
-export function filter<S extends Schema.Codec<unknown, unknown>, D extends Schema.Codec<unknown, unknown>, E, R>(
+export function filter<S extends Schema.Codec<unknown, unknown>, D, E, R>(
   name: string,
   options: FilterParams<S> &
     (
       | { readonly sksl: string; readonly params: SkslParams }
       | { readonly draw: FilterDraw<S["Type"]> }
-      | {
-          readonly data: D
-          readonly load: Effect.Effect<D["Type"], E, R>
-          readonly draw: FilterDraw<S["Type"], D["Type"]>
-        }
+      | { readonly load: Load<D, E, R>; readonly draw: FilterDraw<S["Type"], D> }
     ),
 ): Filter<S["~type.make.in"], R, E> {
   const params: S = options.params
@@ -838,13 +864,13 @@ export function filter<S extends Schema.Codec<unknown, unknown>, D extends Schem
     // render's threads can draw it too.
     const loaded: Loaded<FilterDrawer["fill"], E, R> =
       "load" in options
-        ? loading(name, options.data, options.load, filling(options.draw))
+        ? loading(name, options.load, filling(options.draw))
         : loadingNothing(filling(options.draw)(undefined))
     const made: Filter<S["~type.make.in"], R, E> = {
       [FilterTypeId]: FilterTypeId,
       name,
       with: with_,
-      prepare: Effect.map(loaded.prepare, ({ bound, sent }) =>
+      [Sources.PrepareId]: Effect.map(loaded.prepare, ({ bound, sent }) =>
         SourceThreads.movableDrawer<FilterDrawer>({ fill: bound, reach: reachOf }, sent),
       ),
     }
@@ -856,7 +882,7 @@ export function filter<S extends Schema.Codec<unknown, unknown>, D extends Schem
     [FilterTypeId]: FilterTypeId,
     name,
     with: with_,
-    prepare: Effect.gen(function* () {
+    [Sources.PrepareId]: Effect.gen(function* () {
       const source = shaded.sksl
       const names = Object.keys(shaded.params.fields)
       const apply = yield* Sksl.compileFilter(source, names).pipe(Effect.mapError(shaderFailed(name)))
@@ -996,7 +1022,7 @@ export const shader = <
   return {
     name,
     with: (value) => ({ source: name, params: toJson(encode(params.make(value, unchecked), unchecked)) }),
-    prepare: Effect.gen(function* () {
+    [Sources.PrepareId]: Effect.gen(function* () {
       yield* decodeNames(Object.keys(params.fields)).pipe(
         Effect.mapError(({ message }) => failed(new InvalidShaderNameError({ of: "param", issue: message }))),
       )

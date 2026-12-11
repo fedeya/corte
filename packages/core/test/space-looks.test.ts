@@ -3,6 +3,7 @@ import { Effect } from "effect"
 import { Pixels, Scene, Space } from "corte-video"
 import { fonts, skia, withGpu } from "../../../tests/support.ts"
 import { spaceReady } from "../../../tests/space-support.ts"
+import { PrepareId } from "../src/internal/sources.ts"
 
 // Materials, lamps, glass, toon and outlines, the sky, low fog, bloom, rays, 3D text and the
 // frame's own textures: each against a picture drawn with it and without it.
@@ -22,7 +23,7 @@ const World = Space.source("World", {
 const drawn = (shot: Space.World | Space.Exposures, inputs: Pixels.Inputs = new Map(), size = 100) =>
   Effect.gen(function* () {
     const canvas = { width: size, height: size, rgba: new Uint8Array(size * size * 4) }
-    yield* (yield* World.prepare).fill(canvas, shot, inputs)
+    yield* (yield* World[PrepareId]).fill(canvas, shot, inputs)
     const at = (x: number, y: number) => [...canvas.rgba.subarray((y * size + x) * 4, (y * size + x) * 4 + 4)]
     const brightness = (x: number, y: number) => {
       const [r = 0, g = 0, b = 0] = at(x, y)
@@ -263,7 +264,7 @@ it.effect.skipIf(!spaceReady)("makes text solid from a font's outlines, the hole
   Effect.gen(function* () {
     const { lit, at } = yield* Effect.gen(function* () {
       const canvas = { width: 200, height: 100, rgba: new Uint8Array(200 * 100 * 4) }
-      yield* (yield* World.prepare).fill(canvas, {
+      yield* (yield* World[PrepareId]).fill(canvas, {
         camera: { position: [0, 0.35, 5], target: [0, 0.35, 0], projection: { kind: "orthographic", height: 1 } },
         light: { direction: [0, 0, 1], ambient: 1 },
         things: [{ mesh: "title", color: "#FFFFFF" }],

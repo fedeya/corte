@@ -3,6 +3,7 @@ import { Effect } from "effect"
 import { Space } from "corte-video"
 import { withGpu } from "../../../tests/support.ts"
 import { spaceReady } from "../../../tests/space-support.ts"
+import { PrepareId } from "../src/internal/sources.ts"
 
 type Vec3 = Space.Vec3
 
@@ -227,7 +228,7 @@ it.effect.skipIf(!spaceReady)(
         `#${color.map((channel) => channel.toString(16).padStart(2, "0")).join("")}`
       const turn = { position: [1, -0.5, 0.3], rotation: [20, 75, -30] } as const satisfies Space.Placement
       const canvas = { width: size, height: size, rgba: new Uint8Array(size * size * 4) }
-      yield* (yield* Aimed.prepare).fill(canvas, {
+      yield* (yield* Aimed[PrepareId]).fill(canvas, {
         camera,
         background: "#202020",
         things: [

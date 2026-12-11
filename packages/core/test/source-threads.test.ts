@@ -13,8 +13,7 @@ const Params = Schema.Struct({ shade: Schema.Int })
 const Drawn = Pixels.source("Drawn", { params: Params, draw: ({ rgba }, { shade }) => rgba.fill(shade) })
 const Loaded = Pixels.source("Loaded", {
   params: Params,
-  data: Schema.Struct({ boost: Schema.Int }),
-  load: Effect.succeed({ boost: 2 }),
+  load: Pixels.load(Schema.Struct({ boost: Schema.Int }), Effect.succeed({ boost: 2 })),
   draw: ({ rgba }, { shade }, _inputs, { boost }) => rgba.fill(shade + boost),
 })
 const Shaded = Pixels.shader("Shaded", {

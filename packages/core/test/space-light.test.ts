@@ -5,6 +5,7 @@ import { Space } from "corte-video"
 import { withGpu } from "../../../tests/support.ts"
 import { spaceReady } from "../../../tests/space-support.ts"
 import * as MeshFiles from "../src/internal/mesh-files.ts"
+import { PrepareId } from "../src/internal/sources.ts"
 
 // Shadows, sky light, occlusion, fog, focus, textures, groups and exposures: each against a
 // picture drawn with it and without it.
@@ -29,7 +30,7 @@ const World = Space.source("World", { meshes, textures: { flag } })
 const drawn = (shot: Space.World | Space.Exposures, width = 100, height = width) =>
   Effect.gen(function* () {
     const canvas = { width, height, rgba: new Uint8Array(width * height * 4) }
-    yield* (yield* World.prepare).fill(canvas, shot)
+    yield* (yield* World[PrepareId]).fill(canvas, shot)
     const at = (x: number, y: number) => [...canvas.rgba.subarray((y * width + x) * 4, (y * width + x) * 4 + 4)]
     const brightness = (x: number, y: number) => {
       const [r = 0, g = 0, b = 0] = at(x, y)
@@ -246,7 +247,7 @@ it.effect.skipIf(!spaceReady)("reads image files into textures with FFmpeg", () 
       meshes,
       textures: { green: Space.image(file), gone: Space.image(path.join(directory, "gone.png")) },
     })
-    const failed = yield* Effect.flip(Pictured.prepare)
+    const failed = yield* Effect.flip(Pictured[PrepareId])
     expect(failed).toMatchObject({
       _tag: "SourceError",
       source: "Pictured",
@@ -255,7 +256,7 @@ it.effect.skipIf(!spaceReady)("reads image files into textures with FFmpeg", () 
     expect(failed.message).toContain('Cannot load "gone"')
     const Green = Space.source("Green", { meshes, textures: { green: Space.image(file) } })
     const canvas = { width: 10, height: 10, rgba: new Uint8Array(400) }
-    yield* (yield* Green.prepare).fill(canvas, {
+    yield* (yield* Green[PrepareId]).fill(canvas, {
       camera: { position: [0, 0, 5], projection: { kind: "orthographic", height: 2 } },
       light: { direction: [0, 0, 1], ambient: 1 },
       things: [{ mesh: "card", color: "#FFFFFF", texture: "green" }],

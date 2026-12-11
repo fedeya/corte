@@ -15,9 +15,10 @@ export const Film = Schema.Struct({ film: Schema.String })
 export const KeptReason = Schema.Literals([
   "film_not_loaded",
   "not_declared",
+  "kind_mismatch",
   "not_movable",
   "data_not_decoded",
-  "thread_stopped",
+  "thread_failed",
 ])
 export type KeptReason = typeof KeptReason.Type
 

@@ -87,7 +87,7 @@ const Handlers = Drawing.toLayer(
           } else {
             return yield* new NotHere({
               source,
-              reason: "not_declared",
+              reason: "kind_mismatch",
               message: `the film declares "${source}" as a ${ready.kind}, drawn as a ${job.kind}`,
             })
           }

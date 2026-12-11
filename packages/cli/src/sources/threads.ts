@@ -68,7 +68,7 @@ const threads = (drawn: Map<string, number>, kept: Map<string, KeptHere>) =>
           Effect.catchTag("NeedsData", (asked) =>
             data === undefined
               ? Effect.fail(
-                  new NotHere({ source, reason: "data_not_decoded", message: `${asked.source} loads no data to send` }),
+                  new NotHere({ source, reason: "thread_failed", message: `${asked.source} loads no data to send` }),
                 )
               : client.Draw({ ...payload, data }),
           ),
@@ -82,8 +82,9 @@ const threads = (drawn: Map<string, number>, kept: Map<string, KeptHere>) =>
         Effect.catchTags({
           NotHere: ({ reason, message }) => keep(source, { reason, message }),
           NeedsData: () =>
-            keep(source, { reason: "data_not_decoded", message: "a thread asked twice for the data it was sent" }),
-          RpcClientError: ({ message }) => keep(source, { reason: "thread_stopped", message }),
+            keep(source, { reason: "thread_failed", message: "a thread asked twice for the data it was sent" }),
+          RpcClientError: ({ message }) =>
+            keep(source, { reason: "thread_failed", message: `a thread stopped: ${message}` }),
         }),
       )
     }

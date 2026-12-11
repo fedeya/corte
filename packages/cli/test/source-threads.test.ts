@@ -5,7 +5,8 @@ import { BunServices } from "@effect/platform-bun"
 import type { Pixels } from "corte-video"
 import * as CoreThreads from "../../core/src/internal/source-threads.ts"
 import * as SourceThreads from "../src/sources/threads.ts"
-import { Inked, Inkwell, Local, Placing, Stray, Where } from "./fixtures/threads.ts"
+import { Built, Inked, Inkwell, Local, Placing, Stray, Where } from "./fixtures/threads.ts"
+import { PrepareId } from "../../core/src/internal/sources.ts"
 
 // A render draws a slow source on threads of its own, once three draws in a row, or one very slow
 // one, show it's worth one. Each thread loads the film's module, finds the source among its
@@ -21,7 +22,7 @@ const slow = 20
 /** A source prepared as a render's assets prepare it: what each of its draws leaves in a canvas's first pixel. */
 const prepared = <P, R>(source: Pixels.Source<P, R>) =>
   Effect.gen(function* () {
-    const made = yield* source.prepare
+    const made = yield* source[PrepareId]
     const moving = yield* CoreThreads.Threads
     const drawer = moving === undefined ? made : CoreThreads.spreadSource(moving, source.name, made)
     return (params: unknown, inputs: Pixels.Inputs = new Map()) => {
@@ -59,6 +60,16 @@ it.layer(threads, { excludeTestServices: true })("source threads", (it) => {
     }),
   )
 
+  it.effect("build on each thread, with the source's Schema, what isn't data from the data it's sent", () =>
+    Effect.gen(function* () {
+      const draw = yield* prepared(Built)
+      expect(yield* tried(draw)).toEqual([red, red, red])
+      const shades = [0, 1, 2, 3, 4, 5, 6, 7]
+      const there = yield* Effect.forEach(shades, (shade) => draw({ shade, wait: slow }), { concurrency: 8 })
+      expect(there).toEqual(shades.map((shade) => [0, 120, shade, 255]))
+    }),
+  )
+
   it.effect("draw on threads what a source loaded from what only the main thread has", () =>
     Effect.gen(function* () {
       const draw = yield* prepared(Local)
@@ -69,7 +80,7 @@ it.layer(threads, { excludeTestServices: true })("source threads", (it) => {
 
   it.effect("draw a slow filter on threads with what it loaded, told where the layer is, on a copy of the layer", () =>
     Effect.gen(function* () {
-      const made = yield* Placing.prepare
+      const made = yield* Placing[PrepareId]
       const moving = yield* CoreThreads.Threads
       const drawer = moving === undefined ? made : CoreThreads.spreadFilter(moving, Placing.name, made)
       const placement = { box: { left: -3, top: 5, width: 10, height: 6 }, scale: 0.5 }

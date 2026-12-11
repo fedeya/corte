@@ -6,6 +6,7 @@ import * as SchemaTransformation from "effect/SchemaTransformation"
 import * as Pixels from "../pixels.ts"
 import * as Scene from "../scene.ts"
 import * as Native from "./native.ts"
+import * as Sources from "./sources.ts"
 
 // corte's six built-in layer filters (`Dither`, `Grain`, `Posterize`, `GradientMap`, `Displace`,
 // `Holes`). Their pixel math lives in one place — Skia's native Rust module
@@ -274,13 +275,13 @@ const nativeFilter = <S extends Schema.Codec<unknown, unknown>>(
   })
   const made: Pixels.Filter<S["~type.make.in"]> = {
     ...drawn,
-    prepare: nativeApply.pipe(
+    [Sources.PrepareId]: nativeApply.pipe(
       Effect.tap((opened) =>
         Effect.sync(() => {
           apply = opened
         }),
       ),
-      Effect.andThen(drawn.prepare),
+      Effect.andThen(drawn[Sources.PrepareId]),
     ),
   }
   return made

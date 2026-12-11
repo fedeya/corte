@@ -516,7 +516,7 @@ export const demo = Effect.gen(function* () {
   `h.pixels.source(Source.with(params)).geometry({ width: "fill", height: "fill" })`. `draw` is
   pure: pass the frame or seconds as a param, and a seed instead of `Math.random()` (it runs on
   `corte render`'s threads). A source that reads a file or a film's service first adds
-  `data: Schema` and `load: Effect`, run once; `draw` gets that data last,
+  `load: Pixels.load(dataSchema, effect)`, run once; `draw` gets what it loaded last,
   `(canvas, params, inputs, data)`, on every thread alike.
   `resolution: 0.5` makes a costly source cheap while you iterate.
 - **A filter of your own** is `Pixels.filter`, run in a layer's `filters` with `Own.with(params)`;

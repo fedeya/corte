@@ -10,6 +10,7 @@ import * as ChildProcess from "effect/process/ChildProcess"
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner"
 import { FfmpegUnavailableError } from "./internal/ffmpeg.ts"
 import { nativeSpaceBinders } from "./internal/gpu.ts"
+import * as Sources from "./internal/sources.ts"
 import {
   InvalidPanoramaError,
   InvalidSurfacesError,
@@ -2357,7 +2358,7 @@ export const source = <const Names extends string, const Panoramas extends strin
       source: name,
       params: toJson("exposures" in value ? encodeExposures(value) : encodeWorld(value)),
     }),
-    prepare: Effect.gen(function* () {
+    [Sources.PrepareId]: Effect.gen(function* () {
       const loaded: Record<string, Mesh> = {}
       const parts: Readonly<Record<string, Mesh | MeshFile | TextShape>> = meshes
       for (const [key, mesh] of Object.entries(parts)) {
