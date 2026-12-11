@@ -978,9 +978,11 @@ export const SizeSchema = Schema.Struct({
 
 /**
  * The size of what a view draws in, in pixels: `reads: { size: Video.Size }`, then `h.reads.size`.
- * It's the frame's, or, under a `Video.room`, a `Video.sized` or a texture, the nearest one's; a
- * room's can be a fraction of a pixel, or 0. Groups lay a view out at any size without it; read it
- * for what layout doesn't decide, such as a type size that follows the space it has.
+ * At a shot's root it's the picture's, the film's or a nest's; under a `Video.room`, a
+ * `Video.sized` or a texture, the nearest one's, and a room's can be a fraction of a pixel, or 0.
+ * Groups lay a view out at any size without it; read it for what layout doesn't decide, such as a
+ * type size that follows the space it has. A view under a room that needs the picture's size too
+ * gets it as a prop from the shot's root, which reads it here.
  *
  * ```ts
  * import { Video } from "corte-video"
