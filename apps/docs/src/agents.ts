@@ -427,7 +427,7 @@ export const sections: ReadonlyArray<Section> = [
     id: "skills",
     commands: "corte install skill · doctor · generate",
     title: "Your agent, set up",
-    lede: "Teach an agent corte, see what this machine can do, and make the pictures a film needs. For an agent to read up on corte, point it at `corte.fedeya.sh/llms.txt`.",
+    lede: "Teach an agent corte, see what this machine can do, and make the pictures a film needs. For an agent to read up on corte, point it at `corte.film/llms.txt`.",
     cameo: { pose: "mega-teach", side: "right" },
     beats: [
       {

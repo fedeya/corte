@@ -70,7 +70,7 @@ const Card = Video.view({
                   .style({ radius: 12, clip: "box" })
                   .children(h.image.source(Mark).geometry({ width: "fill", height: "fill" })),
                 h.label.style({ font: Limelight, fontSize: 34, fill: chalk }).children("corte"),
-                h.label.style({ font: Mono, fontSize: 17, fill: muted, letterSpacing: 1 }).children("corte.fedeya.sh"),
+                h.label.style({ font: Mono, fontSize: 17, fill: muted, letterSpacing: 1 }).children("corte.film"),
               ),
             ),
           h.rect.geometry({ width: fade, height: "fill" }).style({
