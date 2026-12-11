@@ -160,8 +160,8 @@ export * as Rig2D from "./rig-2d.ts"
  */
 export * as Scene from "./scene.ts"
 /**
- * A film's voices and the models that say their lines on this machine: `Speech.Voice`,
- * `Speech.model` and the `Synthesizer` service.
+ * A film's voices and what says their lines: `Speech.Voice`, a role; `Speech.model`, a model that
+ * runs on this machine; and `Speech.cached`, an engine of your own whose takes corte keeps.
  *
  * @category authoring
  */

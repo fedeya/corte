@@ -21,7 +21,6 @@ import { FrameRate } from "./rate.ts"
 import * as Moment from "../moment.ts"
 import type * as Assets from "../render/assets.ts"
 import * as Scene from "../scene.ts"
-import type * as Speech from "../speech/speech.ts"
 
 // The film as a value, preparing it, and a prepared film: public as part of `Film`, which exports
 // all of this module. It's apart from `film.ts`, the timeline, so that what renders a prepared film
@@ -127,17 +126,11 @@ export interface Film<out Props = NoProps, out E = never, out R = never> extends
 }
 
 /**
- * What `corte` provides a film: the platform, the GPU that `Space` and shaders draw on, and the
- * `Speech.Synthesizer` that says its voices' lines with the models `corte install speech` downloads.
+ * What `corte` provides a film: the platform, and the GPU that `Space` and shaders draw on.
  *
  * @category type-level
  */
-export type Provided =
-  | FileSystem.FileSystem
-  | Path.Path
-  | ChildProcessSpawner.ChildProcessSpawner
-  | Gpu
-  | Speech.Synthesizer
+export type Provided = FileSystem.FileSystem | Path.Path | ChildProcessSpawner.ChildProcessSpawner | Gpu
 
 /**
  * A film the command can run: one that needs nothing besides what the command provides, as

@@ -400,6 +400,6 @@ it.effect.skipIf(!ready)(
       const quiet = yield* Movie.listen(yield* prepare(said, undefined), { transcribe: transcriber.transcribe })
       expect(quiet.lines[0]).toMatchObject({ _tag: "Line", understood: 1 })
       expect(quiet.lines[0]?.margin).toBeGreaterThan(10)
-    }).pipe(Effect.provide([Speech.layer(), Speech.transcriber]), Effect.provide(services)),
+    }).pipe(Effect.provide(Speech.transcriber.pipe(Layer.provideMerge(services)))),
   120_000,
 )

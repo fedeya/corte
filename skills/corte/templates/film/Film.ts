@@ -53,7 +53,11 @@ const timeline = () =>
     })
   })
 
-export default Film.make({
+/**
+ * The film before its voices are cast, so a test lays it out with voices of its own, without the
+ * models: `film.pipe(Film.provide(Narrator.toLayer(tones)))`.
+ */
+export const film = Film.make({
   video: { width, height, fps },
   assets,
   timeline,
@@ -68,4 +72,6 @@ export default Film.make({
       opacity: 0.85,
     }),
   },
-}).pipe(Film.provide([Tempo.layer({ bpm: shots[0].bpm }), ...cast]), Film.entry)
+}).pipe(Film.provide(Tempo.layer({ bpm: shots[0].bpm })))
+
+export default film.pipe(Film.provide([...cast]), Film.entry)

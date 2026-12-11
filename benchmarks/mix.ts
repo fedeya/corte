@@ -3,7 +3,7 @@ import * as BunCrypto from "@effect/platform-bun/BunCrypto"
 import * as BunServices from "@effect/platform-bun/BunServices"
 import { Console, Effect, Path, Predicate } from "effect"
 import { FetchHttpClient } from "effect/http"
-import { Film, Pixels, Speech } from "corte-video"
+import { Film, Pixels } from "corte-video"
 import { compress, duck } from "../packages/core/src/internal/dsp/compressor.ts"
 import { equalizer } from "../packages/core/src/internal/dsp/filters.ts"
 import { limiter } from "../packages/core/src/internal/dsp/limiter.ts"
@@ -75,7 +75,7 @@ const main = Effect.gen(function* () {
   if (over) return yield* Effect.die("the mix is slower than FFmpeg's graph was")
 }).pipe(
   Effect.scoped,
-  Effect.provide([Speech.layer(), Pixels.Gpu.layer]),
+  Effect.provide(Pixels.Gpu.layer),
   Effect.provide([BunServices.layer, BunCrypto.layerDigest, FetchHttpClient.layer]),
 )
 

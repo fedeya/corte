@@ -4,32 +4,50 @@ import { pathToFileURL } from "node:url"
 import { ConfigProvider, Context, Effect, FileSystem, Layer } from "effect"
 import { stereoPcm16, wavSeconds } from "../../../tests/fixtures/wav.ts"
 import { inter } from "../../../examples/hello-video/settings.ts"
-import { Assets, Film, Speech, Video } from "corte-video"
+import { Assets, Film, Moment, Speech, Video } from "corte-video"
 import { services } from "../../../tests/support.ts"
 import * as Chatterbox from "../src/speech/chatterbox.ts"
 import * as SpeechInstall from "../src/speech/install.ts"
+import type { Line } from "../src/speech/line.ts"
+import * as Local from "../src/speech/local.ts"
+import type * as Models from "../src/speech/model.ts"
+import { registry } from "../src/speech/registry.ts"
 
 const video = { width: 32, height: 16, fps: 10 }
 
-// A synthesizer that says every line as a tone a twentieth of a second per character, and counts.
-const toneSynthesizer = (spoken: Array<string>) =>
-  Layer.succeed(
-    Speech.Synthesizer,
-    Speech.Synthesizer.of({
-      id: () => "tone",
-      speak: (lines) =>
-        Effect.sync(() =>
-          lines.map((line) => {
-            spoken.push(line.text)
-            const samples = Math.round((48_000 * line.text.length) / 20) + 48_000
-            const tone = stereoPcm16(48_000, samples)
-            // Half a second of silence each side, which the takes lose.
-            for (let i = 24_000; i < samples - 24_000; i++) tone.write(i, 4000, 4000)
-            return tone.bytes
-          }),
-        ),
-    }),
-  )
+// A take of a line: a tone a twentieth of a second per character, between half seconds of silence.
+const toneOf = (text: string) => {
+  const samples = Math.round((48_000 * text.length) / 20) + 48_000
+  const tone = stereoPcm16(48_000, samples)
+  for (let i = 24_000; i < samples - 24_000; i++) tone.write(i, 4000, 4000)
+  return tone.bytes
+}
+
+// A model that says every line as such a tone, and keeps what it was asked. It has no files, so
+// it's installed on any machine; it acts an intensity and copies a voice, as Chatterbox does.
+const toneModel = (spoken: Array<string>): Models.Model<"intensity"> => ({
+  name: "tone",
+  title: "Tone",
+  description: "Says a line as a tone",
+  license: "none",
+  repository: "corte/tone",
+  revision: "0000000000000000000000000000000000000000",
+  files: [],
+  packages: [],
+  voices: ["low", "high"],
+  languages: ["en", "es"],
+  voice: "low",
+  language: "en",
+  acts: ["intensity"],
+  copies: true,
+  speak: (_directory, takes) =>
+    Effect.sync(() =>
+      takes.map(({ text, voice, language, speed }) => {
+        spoken.push(`${voice} ${language} ${speed} ${text}`)
+        return toneOf(text)
+      }),
+    ),
+})
 
 const withCache = <A, E, R>(effect: (directory: string) => Effect.Effect<A, E, R>) =>
   Effect.gen(function* () {
@@ -43,11 +61,10 @@ const withCache = <A, E, R>(effect: (directory: string) => Effect.Effect<A, E, R
 class Narrator extends Speech.Voice<Narrator>()("speech/Narrator") {}
 const Black = Video.view({ name: "Black", view: (h) => h.group() })
 
-it.effect("trims the silence around a model's takes: a line starts when it's said, captioned while it's heard", () =>
-  withCache((directory) =>
+it.effect(
+  "trims the silence around a take, whatever says it: a line starts when it's said, captioned while it's heard",
+  () =>
     Effect.gen(function* () {
-      const fs = yield* FileSystem.FileSystem
-      const spoken: Array<string> = []
       const film = Film.make({
         video,
         assets: { fonts: [Assets.font("Inter", inter)] },
@@ -60,47 +77,71 @@ it.effect("trims the silence around a model's takes: a line starts when it's sai
             }),
           ),
         captions: { linger: "0.3 seconds" },
-      }).pipe(Film.provide(Narrator.toLayer(Speech.model("supertonic-3")).pipe(Layer.provide(toneSynthesizer(spoken)))))
+      }).pipe(
+        Film.provide(Narrator.toLayer({ speak: (lines) => Effect.succeed(lines.map(({ text }) => toneOf(text))) })),
+      )
       const prepared = yield* Film.prepare(film, undefined)
       // "Hello there." is 12 characters, 0.6 s of tone, and its take keeps 0.18 s around it of the
       // second of silence it was said with: 0.78 s, heard on 8 frames, and it lingers 3.
       expect(prepared.captions).toEqual([{ text: "Hello there.", startFrame: 0, endFrame: 11 }])
-      expect(spoken).toEqual(["Hello there."])
-      expect(yield* fs.readDirectory(join(directory, "speech"))).toHaveLength(1)
-    }),
-  ).pipe(Effect.provide(services)),
+    }).pipe(Effect.provide(services)),
 )
 
-it.effect("checks every line's model, voice and language before loading anything", () =>
+it.effect("trims a take of 32-bit float samples as one of 16-bit PCM", () =>
+  Effect.gen(function* () {
+    // A second of tone between half seconds of silence, mono, at 8 kHz.
+    const frames = 16_000
+    const wav = new Uint8Array(44 + frames * 4)
+    const view = new DataView(wav.buffer)
+    wav.set(new TextEncoder().encode("RIFF"), 0)
+    view.setUint32(4, wav.length - 8, true)
+    wav.set(new TextEncoder().encode("WAVEfmt "), 8)
+    view.setUint32(16, 16, true)
+    view.setUint16(20, 3, true)
+    view.setUint16(22, 1, true)
+    view.setUint32(24, 8000, true)
+    view.setUint32(28, 32_000, true)
+    view.setUint16(32, 4, true)
+    view.setUint16(34, 32, true)
+    wav.set(new TextEncoder().encode("data"), 36)
+    view.setUint32(40, frames * 4, true)
+    for (let frame = 4000; frame < 12_000; frame++) view.setFloat32(44 + frame * 4, 0.2, true)
+    const { timing } = yield* Film.layout(Film.shot(Black, Narrator.say("Hello."))).pipe(
+      Effect.provide(Narrator.toLayer({ speak: () => Effect.succeed([wav]) })),
+    )
+    // The second of tone, and the 0.18 s corte keeps around it.
+    expect(timing.lines.map(({ start, end }) => Moment.toSeconds(end) - Moment.toSeconds(start))).toEqual([1.18])
+  }).pipe(Effect.provide(services)),
+)
+
+it.effect("checks every line's voice, language, pace and acting before loading anything", () =>
   withCache((directory) =>
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem
-      const synthesizer = yield* Speech.Synthesizer.pipe(Effect.provide(Speech.layer()))
-      const refusal = (line: Speech.Line) =>
-        Effect.flip(synthesizer.speak([{ text: "Hi." }, line])).pipe(Effect.map((error) => error.message))
-      expect(yield* refusal({ text: "Hi.", model: "tortoise" })).toBe(
-        'There is no speech model "tortoise": use supertonic-3, kokoro, kitten-nano, chatterbox',
-      )
-      expect(yield* refusal({ text: "Hi.", model: "chatterbox", voice: "villain" })).toBe(
+      const refusal = (model: Speech.Model, line: Line) =>
+        Effect.flip(Local.say(registry[model], [{ text: "Hi." }, line])).pipe(Effect.map((error) => error.message))
+      expect(yield* refusal("chatterbox", { text: "Hi.", voice: "villain" })).toBe(
         'Chatterbox Multilingual has no voice "villain": use default, or a WAV\'s file URL to copy its voice',
       )
-      expect(yield* refusal({ text: "Hi.", model: "kokoro", voice: "file:///villain.wav" })).toContain(
+      expect(yield* refusal("kokoro", { text: "Hi.", voice: "file:///villain.wav" })).toContain(
         'Kokoro 82M has no voice "file:///villain.wav"',
       )
-      expect(yield* refusal({ text: "Hi.", model: "kokoro", intensity: 2 })).toBe(
+      expect(yield* refusal("kokoro", { text: "Hi.", intensity: 2 })).toBe(
         'Kokoro 82M doesn\'t act an intensity, asked of "Hi."; chatterbox does',
       )
-      expect(yield* refusal({ text: "Hi.", model: "chatterbox", intensity: 2.5 })).toBe(
+      expect(yield* refusal("chatterbox", { text: "Hi.", intensity: 2.5 })).toBe(
         '"Hi." is acted at an intensity of 2.5: an intensity goes from 0 to 2',
       )
-      expect(yield* refusal({ text: "Hi.", voice: "Z9" })).toContain('Supertonic 3 has no voice "Z9": use F1, F2')
-      expect(yield* refusal({ text: "Hi.", model: "kokoro", voice: "F1" })).toContain(
+      expect(yield* refusal("supertonic-3", { text: "Hi.", voice: "Z9" })).toContain(
+        'Supertonic 3 has no voice "Z9": use F1, F2',
+      )
+      expect(yield* refusal("kokoro", { text: "Hi.", voice: "F1" })).toContain(
         'Kokoro 82M has no voice "F1": use af_alloy',
       )
-      expect(yield* refusal({ text: "Hola.", model: "kitten-nano", language: "es" })).toBe(
+      expect(yield* refusal("kitten-nano", { text: "Hola.", language: "es" })).toBe(
         'Kitten TTS Nano doesn\'t speak "es"; supertonic-3 and chatterbox do',
       )
-      expect(yield* refusal({ text: "Hi.", language: "tlh" })).toBe('Supertonic 3 doesn\'t speak "tlh"')
+      expect(yield* refusal("supertonic-3", { text: "Hi.", language: "tlh" })).toBe('Supertonic 3 doesn\'t speak "tlh"')
       expect(yield* fs.readDirectory(directory)).toEqual([])
     }),
   ).pipe(Effect.provide(services)),
@@ -109,14 +150,40 @@ it.effect("checks every line's model, voice and language before loading anything
 it.effect("says how to install a model that isn't there", () =>
   withCache(() =>
     Effect.gen(function* () {
-      const synthesizer = yield* Speech.Synthesizer.pipe(Effect.provide(Speech.layer({ model: "kitten-nano" })))
-      expect(synthesizer.id({ text: "Hi." })).toBe("kitten-nano@84781d7.2/Leo/en")
-      expect(synthesizer.id({ text: "Hi.", model: "kokoro", voice: "bm_george" })).toBe("kokoro@1939ad2/bm_george/en")
-      const error = yield* Effect.flip(synthesizer.speak([{ text: "Hi." }]))
+      // What says a line keys its take: the model, its files, and the voice and language.
+      expect(Local.sayer(registry["kitten-nano"], { text: "Hi." })).toBe("kitten-nano@84781d7.2/Leo/en")
+      expect(Local.sayer(registry.kokoro, { text: "Hi.", voice: "bm_george" })).toBe("kokoro@1939ad2/bm_george/en")
+      const voice = yield* Speech.model("kitten-nano")
+      const error = yield* Effect.flip(voice.speak([{ text: "Hi." }]))
       expect(error.message).toBe(
         "Kitten TTS Nano is not installed. Run `corte install speech kitten-nano` to download it once (28 MB)",
       )
       expect(yield* SpeechInstall.installed("kitten-nano")).toBe(false)
+    }),
+  ).pipe(Effect.provide(services)),
+)
+
+it.effect("keeps a model's takes: each said once, with the cast's voice and pace and the line's own", () =>
+  withCache((directory) =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem
+      const spoken: Array<string> = []
+      const cast = Narrator.toLayer(Local.voiceOf(toneModel(spoken), { voice: "high", speed: 0.9 }))
+      const timeline = Film.shot(
+        Black,
+        Effect.gen(function* () {
+          yield* Narrator.say("This is Spot.")
+          yield* Narrator.say("Mostly.", { speed: 0.8 })
+        }),
+      )
+      const layout = Film.layout(timeline).pipe(Effect.provide(cast))
+      const { timing } = yield* layout
+      expect(spoken).toEqual(["high en 0.9 This is Spot.", "high en 0.8 Mostly."])
+      expect(timing.lines.map(({ language }) => language)).toEqual(["en", "en"])
+      expect(yield* fs.readDirectory(join(directory, "speech"))).toHaveLength(2)
+      // Laid out again, every take is in the cache.
+      yield* layout
+      expect(spoken).toHaveLength(2)
     }),
   ).pipe(Effect.provide(services)),
 )
@@ -177,18 +244,10 @@ const voiced = (wav: Uint8Array | undefined) => {
   return loud === 0 ? 0 : pitched / loud
 }
 
-const lines: ReadonlyArray<readonly [Speech.Model, Speech.Line, Speech.Line]> = [
+const lines: ReadonlyArray<readonly [Speech.Model, Line, Line]> = [
   ["supertonic-3", { text: "Hello." }, { text: "¡Corten!", language: "es", voice: "M1" }],
-  [
-    "kokoro",
-    { text: "Hello.", model: "kokoro" },
-    { text: "Cut! That's the one.", model: "kokoro", voice: "bm_george" },
-  ],
-  [
-    "kitten-nano",
-    { text: "Hello.", model: "kitten-nano" },
-    { text: "Cut! That's the one.", model: "kitten-nano", voice: "Bella" },
-  ],
+  ["kokoro", { text: "Hello." }, { text: "Cut! That's the one.", voice: "bm_george" }],
+  ["kitten-nano", { text: "Hello." }, { text: "Cut! That's the one.", voice: "Bella" }],
 ]
 
 it("acts corte's intensity as Chatterbox's exaggeration: flat, its own, and the most", () => {
@@ -327,17 +386,15 @@ it.effect("says a recorded voice's lines again when the recording changes", () =
       yield* fs.writeFile(recording, tone(4000))
       const spoken: Array<string> = []
       class Villain extends Speech.Voice<Villain>()("film/Villain", { acts: ["intensity"] }) {}
-      const cast = Villain.toLayer(Speech.model("chatterbox", { voice: pathToFileURL(recording) })).pipe(
-        Layer.provide(toneSynthesizer(spoken)),
-      )
+      const cast = Villain.toLayer(Local.voiceOf(toneModel(spoken), { voice: pathToFileURL(recording) }))
       const layout = Film.layout(Film.shot(Black, Villain.say("Die.", { intensity: 2 }))).pipe(Effect.provide(cast))
       yield* layout
       yield* layout
-      expect(spoken).toEqual(["Die."])
+      expect(spoken).toHaveLength(1)
       // Recorded again, it's another voice.
       yield* fs.writeFile(recording, tone(8000))
       yield* layout
-      expect(spoken).toEqual(["Die.", "Die."])
+      expect(spoken).toHaveLength(2)
     }),
   ).pipe(Effect.provide(services)),
 )
@@ -346,17 +403,17 @@ it.effect.skipIf(!present("chatterbox"))(
   "says lines with chatterbox, acted and the same every time, and keeps its own pace",
   () =>
     Effect.gen(function* () {
-      const synthesizer = yield* Speech.Synthesizer.pipe(Effect.provide(Speech.layer({ model: "chatterbox" })))
+      const say = (said: ReadonlyArray<Line>) => Local.say(registry.chatterbox, said).pipe(Effect.scoped)
       const calm = { text: "Hello there." }
       const shout = { text: "¡Corten!", language: "es", intensity: 2 }
-      const [one, two] = yield* synthesizer.speak([calm, shout])
-      const [again] = yield* synthesizer.speak([calm])
+      const [one, two] = yield* say([calm, shout])
+      const [again] = yield* say([calm])
       const seconds = (wav: Uint8Array | undefined) => (wav === undefined ? 0 : (wavSeconds(wav) ?? 0))
       expect(voiced(two)).toBeLessThan(0.95)
       expect(seconds(one)).toBeGreaterThan(0.5)
       expect(seconds(two)).toBeGreaterThan(0.3)
       expect(one?.every((byte, index) => byte === again?.[index])).toBe(true)
-      const paced = yield* Effect.flip(synthesizer.speak([{ text: "Slowly.", speed: 0.8 }]))
+      const paced = yield* Effect.flip(say([{ text: "Slowly.", speed: 0.8 }]))
       expect(paced.message).toContain("Chatterbox keeps its own pace")
     }).pipe(Effect.provide(services)),
   600_000,
@@ -367,9 +424,9 @@ for (const [name, first, second] of lines) {
     `says lines with ${name}, the same every time`,
     () =>
       Effect.gen(function* () {
-        const synthesizer = yield* Speech.Synthesizer.pipe(Effect.provide(Speech.layer()))
-        const [one, two] = yield* synthesizer.speak([first, second])
-        const [again] = yield* synthesizer.speak([first])
+        const say = (said: ReadonlyArray<Line>) => Local.say(registry[name], said).pipe(Effect.scoped)
+        const [one, two] = yield* say([first, second])
+        const [again] = yield* say([first])
         const seconds = (wav: Uint8Array | undefined) => (wav === undefined ? 0 : (wavSeconds(wav) ?? 0))
         // Speech has unvoiced sounds and pauses; a voice pitched all the way through is a drone.
         expect(voiced(two)).toBeLessThan(0.95)

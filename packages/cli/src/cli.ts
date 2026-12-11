@@ -46,7 +46,7 @@ const cli = Command.make("corte").pipe(
   Effect.provideServiceEffect(CliOutput.Formatter, formatter),
   // A film's voices say their lines on this machine, and heard by corte listen; nothing
   // loads until a line is said or heard. The GPU opens when a source first draws on it.
-  Effect.provide([Speech.layer(), Speech.transcriber, Pixels.Gpu.layer]),
+  Effect.provide([Speech.transcriber, Pixels.Gpu.layer]),
   Effect.provide([BunServices.layer, BunCrypto.layerDigest, FetchHttpClient.layer]),
 )
 

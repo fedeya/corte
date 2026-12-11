@@ -24,7 +24,7 @@ import {
 import { placeable } from "../internal/level.ts"
 import { levelsOf } from "../internal/mix-filter.ts"
 import * as Moment from "../moment.ts"
-import type { Line as SpeechLine, SpeechError } from "./synthesizer.ts"
+import type { Line as SpeechLine, SpeechError } from "./line.ts"
 
 // A voice is a role in a film, as a service: its class is the key a timeline asks for, and a Layer
 // casts it, before film time starts. `say` places a line in film time and waits for it; the layout
@@ -102,10 +102,12 @@ export declare namespace Voice {
 
   /**
    * What says a voice's lines: a model, as `Speech.model` makes one, an engine of your own, such as
-   * a cloud service, or a fake in a test. `speak` returns one WAV for each line, in order. `Acts` is
-   * how it acts a line, which a voice whose lines ask for it needs to be cast with it: `acts` says it
-   * for an engine written in place, as the annotation `Implementation<"intensity">` does for one
-   * typed apart.
+   * a cloud service, or a fake in a test. `speak` returns one WAV for each line, in order, 16-bit PCM
+   * or 32-bit float. The film takes the silence around each take off, whatever said it, keeping 30 ms
+   * before its first sound and 150 ms after its last: a line starts when it's said, and its caption
+   * lasts as long as it's heard. `Acts` is how it acts a line, which a voice whose lines ask for it
+   * needs to be cast with it: `acts` says it for an engine written in place, as the annotation
+   * `Implementation<"intensity">` does for one typed apart.
    *
    * @category voices
    */

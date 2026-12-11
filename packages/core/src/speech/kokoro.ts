@@ -5,7 +5,7 @@ import * as Schema from "effect/Schema"
 import * as Struct from "effect/Struct"
 import * as English from "./english.ts"
 import * as Model from "./model.ts"
-import { SpeechError } from "./synthesizer.ts"
+import { SpeechError } from "./line.ts"
 
 // Kokoro 82M v1.0 (hexgrad), as onnx-community exported it: an 82M-parameter StyleTTS 2 model that
 // reads English phonemes, the most natural of the three, at 24 kHz. Apache-2.0. Its American and

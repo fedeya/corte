@@ -60,6 +60,11 @@ Sound does not need to mirror every visible move, nor does every sound need an o
 - User recordings: `Assets.sound("Take", file, { role: "dialogue" })` + word timestamps (`references/tools.md`).
   Cloud voices (ElevenLabs / custom `Narrator.toLayer`): wrap with `Speech.cached`. Disclose
   synthetic voices in `assets/CREDITS.md` (required by Supertonic's license).
+- A voice says its lines with what its cast gave it; a program that renders the film provides
+  nothing for it. To lay a film out in a test without the models, export the film before its
+  voices are cast, as the template's `film`, and cast it there with a `{ speak }` of your own:
+  `film.pipe(Film.provide(Narrator.toLayer(tones)))`.
+- corte takes the silence around every take off, whatever said it: a line starts when it's said.
 
 ## Music on the grid & audio-reactive views
 

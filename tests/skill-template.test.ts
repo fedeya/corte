@@ -1,7 +1,6 @@
 import { expect, it } from "@effect/vitest"
-import { fileURLToPath, pathToFileURL } from "node:url"
-import { ConfigProvider, Effect, FileSystem, Layer, Path, Predicate } from "effect"
-import { Film, Pixels, Speech } from "corte-video"
+import { ConfigProvider, Effect, FileSystem } from "effect"
+import { Film, Pixels, type Speech } from "corte-video"
 import { stereoPcm16 } from "./fixtures/wav.ts"
 import { inter } from "../examples/hello-video/settings.ts"
 
@@ -11,6 +10,8 @@ const fonts = google({
   "Inter 700": new URL("../examples/cuadro/assets/fonts/Inter-Bold.otf", import.meta.url),
 })
 import * as Grid from "../packages/core/src/internal/grid.ts"
+import entry, { film } from "../skills/corte/templates/film/Film.ts"
+import { Narrator } from "../skills/corte/templates/film/script.ts"
 import { shots } from "../skills/corte/templates/film/timeline.ts"
 import { BunServices } from "@effect/platform-bun"
 import { google, skiaOver } from "./support.ts"
@@ -20,40 +21,20 @@ import { clipsOf } from "./fixtures/mix.ts"
 // is: every shot drawn, every cut on a bar line, every hit where its script plays it.
 
 // Says every line as a tone, a twentieth of a second a character, between half seconds of silence.
-const tones = Layer.succeed(
-  Speech.Synthesizer,
-  Speech.Synthesizer.of({
-    id: () => "tone",
-    speak: (lines) =>
-      Effect.sync(() =>
-        lines.map((line) => {
-          const samples = Math.round((48_000 * line.text.length) / 20) + 48_000
-          const tone = stereoPcm16(48_000, samples)
-          for (let index = 24_000; index < samples - 24_000; index++) tone.write(index, 4000, 4000)
-          return tone.bytes
-        }),
-      ),
-  }),
-)
+// The test casts the template's voice with it, so it runs where no speech model is installed.
+const tones: Speech.Voice.Implementation = {
+  speak: (lines) =>
+    Effect.sync(() =>
+      lines.map((line) => {
+        const samples = Math.round((48_000 * line.text.length) / 20) + 48_000
+        const tone = stereoPcm16(48_000, samples)
+        for (let index = 24_000; index < samples - 24_000; index++) tone.write(index, 4000, 4000)
+        return tone.bytes
+      }),
+    ),
+}
 
-// The template's fonts are placeholders for the faces a film picks. As an agent does, the test
-// copies the template and gives it fonts, Inter and JetBrains Mono, in a folder git ignores.
-const copied = Effect.gen(function* () {
-  const fs = yield* FileSystem.FileSystem
-  const path = yield* Path.Path
-  const root = fileURLToPath(new URL("..", import.meta.url))
-  yield* fs.makeDirectory(path.join(root, "out"), { recursive: true })
-  const directory = yield* fs.makeTempDirectoryScoped({ directory: path.join(root, "out"), prefix: "template-" })
-  yield* fs.copy(fileURLToPath(new URL("../skills/corte/templates/film", import.meta.url)), directory, {
-    overwrite: true,
-  })
-  const module: unknown = yield* Effect.promise(() => import(pathToFileURL(path.join(directory, "Film.ts")).href))
-  const film = Predicate.hasProperty(module, "default") ? module.default : undefined
-  // A module loaded at run time has no types left: `Film.entry` checked them, as the command trusts.
-  return Film.isEntry(film) ? film : yield* Effect.die(new Error("The template's Film.ts exports no entry"))
-})
-
-// Takes go to a cache of the test's own, never the machine's.
+// What the film keeps goes to a cache of the test's own, never the machine's.
 const withCache = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
   Effect.gen(function* () {
     const directory = yield* (yield* FileSystem.FileSystem).makeTempDirectoryScoped()
@@ -67,7 +48,9 @@ it.effect(
   () =>
     withCache(
       Effect.gen(function* () {
-        const prepared = yield* Film.prepare(yield* copied)
+        // What a command loads is the template's default export, the film with its cast.
+        expect(Film.isEntry(entry)).toBe(true)
+        const prepared = yield* Film.prepare(film.pipe(Film.provide(Narrator.toLayer(tones))))
         // Every script fits its bars, so each shot starts on its bar line, through the tempo change:
         // at 30 fps a bar is 60 frames at 120 BPM, and 72 at Landing's 100.
         expect(prepared.video.durationInFrames).toBe(684)
@@ -124,6 +107,6 @@ it.effect(
         ])
         expect(new Set(captions.map(({ speaker }) => speaker))).toEqual(new Set(["NARRATOR"]))
       }),
-    ).pipe(Effect.provide([tones, Pixels.Gpu.layer]), Effect.scoped, Effect.provide([BunServices.layer, fonts])),
+    ).pipe(Effect.provide(Pixels.Gpu.layer), Effect.scoped, Effect.provide([BunServices.layer, fonts])),
   60_000,
 )
