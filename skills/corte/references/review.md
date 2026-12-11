@@ -38,6 +38,13 @@ blind screenings and taste files belong to `corte-director`.)
 
 Always read any PNG you write.
 
+## A drawing, part by part
+
+When a drawing has a reference, or a body with hands and joints, don't judge it from the whole
+frame. Crop the parts you drew or changed at full size with `corte frame --focus`, at the poses
+that are new, and set each beside the reference: which side of a hand faces us, where a limb meets
+a shoe or a body, what overlaps what. Name what is wrong before saying it looks right.
+
 ## Diagnosing `corte rhythm` without optimizing proxies
 
 ```sh

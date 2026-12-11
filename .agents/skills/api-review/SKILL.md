@@ -1,6 +1,6 @@
 ---
 name: api-review
-description: Adversarial design review of corte's public API by a fresh agent that never saw how it was designed. Focuses strictly on API design and contracts — not implementation bug-hunting — asking whether the API models what a filmmaker means, holds up under revisions, compares well against film-industry conventions and comparable video tools, is idiomatic Effect and Effect UI, and expresses its contract in types. Use when designing a new API or before merging any change that adds or changes an export of corte (a `corte-video/*` module, `Video.*`, `VideoUI.*`, an option, a signature), when the user asks whether an API is right or idiomatic, or with /api-review.
+description: Adversarial design review of corte's public API by a fresh agent that never saw how it was designed. Focuses strictly on API design and contracts — not implementation bug-hunting — asking whether the API models what a filmmaker means, holds up under revisions, compares well against film-industry conventions and comparable video tools, is idiomatic Effect and Effect UI, and expresses its contract in types. Use when designing a new API or before opening a pull request for any change that adds or changes an export of corte (a `corte-video/*` module, `Video.*`, `VideoUI.*`, an option, a signature), when the user asks whether an API is right or idiomatic, or with /api-review.
 ---
 
 # API review
@@ -24,6 +24,11 @@ Three forces shape the API:
 - **Effect and Effect UI** decide how the API looks in TypeScript. Parity with an upstream twin is
   strong evidence, not a blind rule: a deviation with a stated reason from the film's side is fine,
   and a twin copied against the film's meaning is a finding.
+
+[`DESIGN.md`](../../../DESIGN.md) holds what has already been decided under these forces, each
+decision with the case that made it and what it cost. The review checks a design against it; it
+doesn't reopen a decision without a new case, and it doesn't treat that page's "Not decided yet"
+list as settled either way.
 
 ## 1. Scope the API surface
 
@@ -92,6 +97,10 @@ Tell the user, in their language:
   repo slip through;
 - **Generalization check:** what looks fitted to the repo's current examples rather than designed in
   general;
+- **Against `DESIGN.md`:** which of its principles the design leans on, which it breaks, and whether
+  it settles something on the "Not decided yet" list. A design that breaks a principle on purpose
+  is a change to that page, to make in the same pull request; say so instead of leaving the two
+  to disagree;
 - **Recommended API changes** before committing to the surface. A verified finding is answered by
   changing the API, not by documenting a workaround; a workaround is a compromise to offer only next
   to the change, and "no film hits it yet" doesn't make a finding smaller.

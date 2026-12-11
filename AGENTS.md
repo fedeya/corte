@@ -35,6 +35,9 @@ sidebar. Comments are Markdown; each `ts` block in one is an example, type-check
 its own that imports `corte-video`, so write it whole, imports included. The guides in
 `apps/docs/src/content` are checked the same way.
 
+Before designing or changing a public API, read [DESIGN.md](DESIGN.md): the decisions the API
+rests on, each with the case that made it and what it cost, and the ones that are still open.
+
 Before reading or editing TypeScript, apply
 [Type System Discipline](.agents/skills/principle-type-system-discipline/SKILL.md)
 and [TypeScript Best Practices](.agents/skills/typescript-best-practices/SKILL.md),
@@ -44,8 +47,10 @@ For Effect v4 work, apply the [project Effect skill](.agents/skills/effect-ts/SK
 and the relevant sections of the [Effect reference skill](.agents/skills/effect/SKILL.md).
 For anything built on Effect UI, the vocabulary included, apply
 [Idiomatic Effect UI](.agents/skills/idiomatic-effect-ui/SKILL.md).
-Before merging a change to corte's public API, run the [API review](.agents/skills/api-review/SKILL.md):
-a fresh agent reviews it adversarially, and every finding is checked before it reaches the user.
+Before opening a pull request that changes corte's public API, run the
+[API review](.agents/skills/api-review/SKILL.md): a fresh agent reviews it adversarially, and every
+finding is checked before it reaches the user. An open pull request can be merged at any moment,
+so the review comes first.
 Read [`node_modules/effect/AGENTS.md`](node_modules/effect/AGENTS.md); Effect UI ships inside
 `effect` as `effect/ui`, and its section "Building user interfaces with `effect/ui`" links the
 guides in `node_modules/effect/ai-docs/src/90_ui`.
@@ -59,7 +64,7 @@ that had to be pushed twice, and review loops that didn't end.
 
 - **Investigate before proposing.** Use [investigate-issue](.agents/skills/investigate-issue/SKILL.md)
   when asked to find or prioritize an issue or explain an issue and recommend a design.
-- **Design the version you'd keep.** corte isn't public yet, so propose the design you'd pick if
+- **Design the version you'd keep.** corte is in alpha, so propose the design you'd pick if
   nothing had to keep working: films, examples and APIs move with it. A design shaped to keep
   today's code running is a compromise; offer it only as one, next to the other.
 - **Fix the library, not the case in front of you.** corte is a library in alpha, judged by every
@@ -87,7 +92,7 @@ that had to be pushed twice, and review loops that didn't end.
   be asked what corte made hard.
 - **Look outside first.** Before designing an API, a command or anything visual, look at what
   Remotion, HyperFrames, fframes and the field's references do, and say what you found. They tell
-  you what corte needs; how the API looks comes from Effect and Effect UI.
+  you what corte needs, not how its API looks: [DESIGN.md](DESIGN.md), principle 7.
 - **Report in plain words.** Write in the user's language. Don't use names the user hasn't seen,
   such as an option's letter, a step's number or an internal term: say what each thing does. Give
   each option for an API a few lines of the code a film would write.
@@ -98,10 +103,6 @@ that had to be pushed twice, and review loops that didn't end.
   will type, and breaking something the user made.
 - **One task per session.** A session works on one issue or pull request. Once it merges, the next
   task starts fresh, with what it needs written in the issue or the pull request.
-- **Look at a picture part by part before showing it.** Crop each part of a drawing at full size
-  with `corte frame --focus` and set it beside its reference, at every pose: hands (which side
-  the thumb and palm are on), joints, where limbs meet shoes or bodies, and whatever overlaps.
-  Name what's wrong before saying it looks right.
 
 ## Effect conventions
 
