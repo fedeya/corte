@@ -14,6 +14,7 @@ export {
   makeNow,
   Now,
   type Provided,
+  room,
   shutter,
   since,
   Size,

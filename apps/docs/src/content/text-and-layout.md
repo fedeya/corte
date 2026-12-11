@@ -259,6 +259,38 @@ export const Card = Video.view({
 
 A shot's view gets the film's size. `Video.sized(h, { key, width, height }, draw)` draws part of a view in a box of another size, as each half of a split screen does; what reads `Video.Size` inside it gets that size.
 
+`Video.room(h, (room) => …)` draws with the room layout gives it instead: the cell, the column or the frame it lands in, `room.width` by `room.height`, which can be a fraction of a pixel. What reads `Video.Size` inside it gets the room too, so a view that sizes itself by `Video.Size` fits a cell as it fits a frame. A view in a room that also needs the picture's size gets it as a prop from the shot's root, where `Video.Size` is the picture's. A room takes all the room it's offered, as a node sized `"fill"` both ways does, and what it draws can't make it bigger. The frame is laid out first with each room empty, and drawn again with what each one got. Two rooms in one view need a `key` each, `Video.room(h, { key: "left" }, draw)`.
+
+A label already wraps to its cell, and a size in `"%"` or `"fill"` already follows it, so you don't need a room for those. Use a room when you need the number itself: a type size, a stroke's width, or the width `Text.layout` wraps at, to draw something by each line where it really breaks. Here a marker runs under every line of a caption, whatever width its cell has:
+
+```ts
+import { Result } from "effect"
+import { Text, Video } from "corte-video"
+
+export const Marked = Video.view({
+  name: "Marked",
+  reads: { fonts: Video.Fonts },
+  view: (h) =>
+    Video.room(h, (room) => {
+      const laid = Text.layout("A caption marked line by line, wherever its cell breaks it.", {
+        fonts: h.reads.fonts,
+        fontSize: 40,
+        width: room.width,
+      })
+      if (Result.isFailure(laid)) return h.group()
+      const { lines } = laid.success
+      return h.group.overlap().children(
+        ...lines.map((line) =>
+          h.rect
+            .geometry({ at: { x: line.left, y: line.bottom - 14 }, width: line.width, height: 12 })
+            .style({ fill: "#DCFF47" }),
+        ),
+        h.label.geometry({ at: { x: 0, y: 0 } }).style({ fill: "#141222" }).layout(laid.success),
+      )
+    }),
+})
+```
+
 A grid sizes its cells for you. Each cell's content fills its cell, so cards in a grid line up:
 
 ```ts

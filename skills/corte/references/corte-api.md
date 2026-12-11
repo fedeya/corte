@@ -63,7 +63,7 @@ export const Title = Video.view({
 ```
 
 - A view reads what the whole film shares from its owners: `reads: { time: Video.Time }` (the
-  moment), `Video.Fonts` (font metrics), `Video.Size` (the frame's size), `Cut.Cut` (the film laid
+  moment), `Video.Fonts` (font metrics), `Video.Size` (the size it draws in: the picture's at a shot's root, a room's or `Video.sized`'s below one), `Cut.Cut` (the film laid
   out). Anything else is a prop with a Schema: `props: Schema.Struct({ punch: Moment.Moment })`,
   then read `h.props.punch` in `view: (h) => …`.
 - Parts of a view are view functions, as in Effect UI: CapitalCase, `h` first, returning the
@@ -303,7 +303,7 @@ places it. Nothing is measured in the view.
   column. A node is placed by its row, column or grid, or by `align` in its group, or pinned
   `at: { x, y }` with an `anchor`. Lay frames out with groups and `align`; keep `at` for what moves
   on its own path or follows a point: a title placed by pixels breaks at another aspect.
-- The root has the frame's size: `h.label.geometry({ align: "center" })` centers a title,
+- A shot's root has the picture's size (the film's, or a nest's): `h.label.geometry({ align: "center" })` centers a title,
   `h.group.overlap({ padding: 64, align: { x: "center", y: "end" } })` holds a caption at the
   bottom.
 - Groups that fill the frame, `.column({ padding: 96, gap: 32 }).geometry({ width: "fill", height: "fill" })`,
@@ -703,7 +703,10 @@ export const Landing = Video.view({
 ```
 
 `Video.sized(h, { key, width, height }, draw)` lays out what it draws at a size of its own: a split
-screen of two halves.
+screen of two halves. `Video.room(h, (room) => …)` draws with the room layout gives it (a grid cell,
+a column, what a row leaves), `room.width` by `room.height`, and `Video.Size` read inside it is the
+room. Use it for a number layout doesn't decide: a type size, or `Text.layout(text, { …, width:
+room.width })`. A label wraps to its cell without one. It fills that room; its contents can't grow it.
 
 **A segment played once at a time** (an intro, a recurring bit) is just a function that returns its
 shots' Effect, called where it plays. **A nest** is for one edit shown at once in several places,
