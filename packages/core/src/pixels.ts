@@ -387,11 +387,11 @@ export type Error<S extends Any> =
 export type Platform = FileSystem.FileSystem | Path.Path | ChildProcessSpawner.ChildProcessSpawner
 
 /**
- * How a source draws a frame: a pure function of the canvas, its params and its inputs. `corte
- * render` may run it on threads of its own, each of which loads the film's module again, so it
- * reads nothing else: a value the module makes as it loads, such as a seed from `Math.random()`,
- * or one the film changes later is another on each thread. Take randomness from
- * `Animation.random(seed, ...keys)`, with the seed in the params.
+ * How a source draws a frame: a pure function of the canvas, its params and its inputs, and of what
+ * its `prepare` read. `corte render` may run it on threads of its own, each of which loads the
+ * film's module again and prepares it there, so it reads nothing else: a value the module makes as
+ * it loads, such as a seed from `Math.random()`, or one the film changes later is another on each
+ * thread. Take randomness from `Animation.random(seed, ...keys)`, with the seed in the params.
  *
  * @category sources
  */
@@ -408,17 +408,21 @@ const unchecked = { disableChecks: true }
  * A source named `name`, whose params `params` decodes, drawn into a canvas as many pixels across
  * as the frame shows it. Drawing must be a pure function of the canvas and the params, so the same
  * frame draws the same on every render: give it the frame number as a param for pixels that move.
- * When a source given `draw` takes a while, `corte render` draws it on threads of its own, as
- * many as the frames it draws at once, each of which loads the film's module again: so `draw`
- * reads only the canvas, the params and the inputs. `corte render --json` counts the frames each
- * source drew there, in `sourcesOnThreads`. A source given `prepare`, or made twice under its name,
- * draws on the render's own thread.
+ *
  * A source that needs files, such as models, reads them in `prepare`, once a preparation, and
  * returns its `draw`; it may run processes, as FFmpeg decodes images, and fail with errors of its
  * own, which loading the composition's assets fails with unchanged. It may need a service of the
  * film's own, which the composition then needs, for `Composition.provide`, and hold a resource with
  * `Effect.acquireRelease` until the preparation closes. It gets ready before the composition's
  * assets are loaded, so it can't read `Assets.Assets`: declare a file it reads as its own.
+ *
+ * When a source takes a while to draw, `corte render` draws it on threads of its own, as many as
+ * the frames it draws at once. Each thread loads the film's module again and prepares the source
+ * from the composition's `assets.sources`, by its name, with the services the composition is
+ * provided: so `draw` reads only the canvas, the params and the inputs, and `prepare` may run once
+ * on each thread, reading the same files and services each time. `corte render --json` counts the
+ * frames each source drew there, in `sourcesOnThreads`, and names one a thread couldn't prepare, in
+ * `sourcesKeptHere`, with why.
  *
  * ```ts
  * import { Composition, Film, Pixels, Video } from "corte-video"
@@ -536,31 +540,14 @@ export function source<S extends Schema.Codec<unknown, unknown>, E, R>(
           }),
         ),
       )
+  // Drawn by a function of the film's own, so a render's threads can draw it too, each preparing it
+  // from the film's composition.
   const drawer = (draw: Draw<S["Type"]>): Drawer => {
     const fill = filling(draw)
-    return { fill: (canvas, input, inputs = new Map()) => fill(canvas, input, inputs) }
+    return SourceThreads.drawnByFunction({ fill: (canvas, input, inputs = new Map()) => fill(canvas, input, inputs) })
   }
-  const listing =
-    (draw: Draw<S["Type"]>): SourceThreads.Fill =>
-    (canvas, input, inputs) =>
-      filling(draw)(canvas, input, inputs)
   const prepare: Source<S["~type.make.in"], R, E>["prepare"] =
-    "draw" in options
-      ? Effect.gen(function* () {
-          // Drawing needs only the params, so a render's threads can draw it, each from the film's
-          // module, when this is the only source of its name the module made and it's slow enough.
-          const here = drawer(options.draw)
-          const threads = yield* SourceThreads.Threads
-          if (threads === undefined || SourceThreads.find(name) !== listed) {
-            return here
-          }
-          const spread = SourceThreads.spread(threads, name, listing(options.draw))
-          return {
-            fill: (canvas, input, inputs = new Map()) => spread(canvas, input, inputs, undefined),
-          } satisfies Drawer
-        })
-      : options.prepare.pipe(Effect.map(drawer))
-  const listed = "draw" in options ? SourceThreads.list(name, { draw: listing(options.draw) }) : undefined
+    "draw" in options ? Effect.sync(() => drawer(options.draw)) : options.prepare.pipe(Effect.map(drawer))
   return {
     name,
     with: (value) => ({ source: name, params: toJson(encode(options.params.make(value, unchecked), unchecked)) }),
@@ -600,8 +587,8 @@ type ShaderFilter = { readonly sksl: string; readonly draw?: never; readonly pre
  * A filter named `name`, whose params `params` decodes, that draws a layer's pixels anew: a layer
  * runs it with `h.layer.style({ filters: [Rings.with(params)] })`, after the filters before it and
  * before the next. It's declared in `assets.sources` and drawn as a source is: `draw` a pure
- * function of the pixels and the params, moved to the render's threads when it takes a while, or
- * `prepare`, which reads what it needs once and returns `draw`, on the render's own thread.
+ * function of the pixels and the params, or `prepare`, which reads what it needs once and returns
+ * `draw`. Either moves to the render's threads when it takes a while, as a source's does.
  *
  * A filter that reads pixels around the one it writes says how far, in the layer's units, with
  * `reach`: the layer is drawn that much past what the frame shows, so what it reads at the frame's
@@ -720,18 +707,9 @@ export function filter<S extends Schema.Codec<unknown, unknown>, E, R>(
               }),
             ),
           )
-  const drawer = (draw: FilterDraw<S["Type"]>): FilterDrawer => ({ fill: filling(draw), reach: reachOf })
-  // On a thread, the layer travels as the input `layer` and the placement beside it.
-  const listing =
-    (draw: FilterDraw<S["Type"]>): SourceThreads.Fill =>
-    (canvas, input, inputs, placement) => {
-      const layer = inputs.get("layer")
-      if (layer === undefined) return Effect.fail(failed(new MissingInputError({ input: "layer" })))
-      if (placement === undefined) {
-        return Effect.die(new Error(`The filter "${name}" was drawn on a thread without where the layer is`))
-      }
-      return filling(draw)(canvas, input, layer, placement)
-    }
+  // As a source's: a render's threads can draw it too.
+  const drawer = (draw: FilterDraw<S["Type"]>): FilterDrawer =>
+    SourceThreads.drawnByFunction({ fill: filling(draw), reach: reachOf })
   const drawFailed = (cause: unknown) => failed(new DrawFailedError({ cause }))
   const prepare: Filter<S["~type.make.in"], R, E>["prepare"] =
     options.sksl !== undefined
@@ -765,21 +743,8 @@ export function filter<S extends Schema.Codec<unknown, unknown>, E, R>(
           return compiled
         })
       : options.draw !== undefined
-        ? Effect.gen(function* () {
-            // As a source's: a render's threads draw it when this is the only filter of its name.
-            const here = drawer(options.draw)
-            const threads = yield* SourceThreads.Threads
-            if (threads === undefined || SourceThreads.find(name) !== listed) {
-              return here
-            }
-            const spread = SourceThreads.spread(threads, name, listing(options.draw))
-            return {
-              fill: (canvas, input, layer, placement) => spread(canvas, input, new Map([["layer", layer]]), placement),
-              reach: reachOf,
-            } satisfies FilterDrawer
-          })
+        ? Effect.sync(() => drawer(options.draw))
         : options.prepare.pipe(Effect.map(drawer))
-  const listed = options.draw === undefined ? undefined : SourceThreads.list(name, { draw: listing(options.draw) })
   return {
     [FilterTypeId]: FilterTypeId,
     name,

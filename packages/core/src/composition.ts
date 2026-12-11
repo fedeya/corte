@@ -15,6 +15,7 @@ import type * as ChildProcessSpawner from "effect/process/ChildProcessSpawner"
 import type * as Captions from "./captions.ts"
 import type * as Film from "./film.ts"
 import * as Internal from "./internal/composition.ts"
+import * as DeclaredSources from "./internal/declared-sources.ts"
 import * as Decoded from "./internal/decoded.ts"
 import * as Measure from "./internal/measure.ts"
 import type { Gpu } from "./internal/gpu.ts"
@@ -155,6 +156,8 @@ export interface Composition<out E = unknown, out R = never, out Props = unknown
   readonly props: Schema.Codec<Props, unknown>
   /** corte's own: what `Composition.prepare` runs, with the props decoded. */
   [Internal.PrepareId](props: Props): Effect.Effect<Prepared<E>, E | PrepareError, R | PrepareRequirements>
+  /** corte's own: how a render's thread prepares one of its declared sources, by name. */
+  readonly [Internal.SourcesId]: Internal.PrepareSources<E, R>
 }
 
 /**
@@ -245,19 +248,20 @@ export function make<Props, E, P, R, Sources extends Pixels.Any>(
 ):
   | Composition<E | P | Pixels.Error<Sources>, Exclude<R, Assets.Assets> | Pixels.Services<Sources>, NoProps>
   | Composition<E | P | Pixels.Error<Sources>, Exclude<R, Assets.Assets> | Pixels.Services<Sources>, Props> {
+  const sources = DeclaredSources.preparer(definition.assets?.sources ?? [])
   if (definition.props === undefined) {
     const { props: _, ...rest } = definition
     return new Internal.CompositionImpl<
       E | P | Pixels.Error<Sources>,
       Exclude<R, Assets.Assets> | Pixels.Services<Sources>,
       NoProps
-    >(definition.video, NoProps, (props) => run(rest, props))
+    >({ video: definition.video, props: NoProps, prepare: (props) => run(rest, props), sources })
   }
   return new Internal.CompositionImpl<
     E | P | Pixels.Error<Sources>,
     Exclude<R, Assets.Assets> | Pixels.Services<Sources>,
     Props
-  >(definition.video, definition.props, (props) => run(definition, props))
+  >({ video: definition.video, props: definition.props, prepare: (props) => run(definition, props), sources })
 }
 
 /**
@@ -287,7 +291,12 @@ export function make<Props, E, P, R, Sources extends Pixels.Any>(
  * @category constructors
  */
 export const entry = <E, R, Props>(composition: Composition<E, R, Props> & Unprovided<R>): Entry<E, R, Props> =>
-  new Internal.EntryImpl(composition.video, composition.props, (props) => composition[Internal.PrepareId](props))
+  new Internal.EntryImpl({
+    video: composition.video,
+    props: composition.props,
+    prepare: (props) => composition[Internal.PrepareId](props),
+    sources: composition[Internal.SourcesId],
+  })
 
 /**
  * What `Composition.entry` asks of a composition besides being one: nothing when it needs only what
@@ -404,11 +413,20 @@ const provideLayer = <E, R, Props, ROut, E2, RIn>(
   self: Composition<E, R, Props>,
   layer: Layer.Layer<ROut, E2, RIn>,
 ): Composition<E | E2, RIn | Exclude<R, ROut>, Props> =>
-  new Internal.CompositionImpl(self.video, self.props, (props) =>
+  new Internal.CompositionImpl({
+    video: self.video,
+    props: self.props,
     // Built in the preparation's scope, not just around `prepare`, so the services outlive it and
     // serve every frame: `Effect.provide` would release them as soon as `prepare` returned.
-    Layer.build(layer).pipe(Effect.flatMap((context) => self[Internal.PrepareId](props).pipe(Effect.provide(context)))),
-  )
+    prepare: (props) =>
+      Layer.build(layer).pipe(
+        Effect.flatMap((context) => self[Internal.PrepareId](props).pipe(Effect.provide(context))),
+      ),
+    // A thread prepares its sources with the same services, built once on that thread.
+    sources: Layer.build(layer).pipe(
+      Effect.flatMap((context) => self[Internal.SourcesId].pipe(Effect.provide(context))),
+    ),
+  })
 
 /**
  * The error a composition fails with.

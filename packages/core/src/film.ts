@@ -21,6 +21,7 @@ import type { Elements } from "./effect-ui/elements.ts"
 import type { SceneTreeError } from "./effect-ui/renderer.ts"
 import type { Provided } from "./effect-ui/shared.ts"
 import * as Internal from "./internal/composition.ts"
+import * as DeclaredSources from "./internal/declared-sources.ts"
 import * as Decoded from "./internal/decoded.ts"
 import * as DrawnBy from "./internal/drawn-by.ts"
 import * as Measure from "./internal/measure.ts"
@@ -1961,20 +1962,27 @@ export function composition<Props, E, R, Sources extends Pixels.Any, C>(
       Needs<R> | Pixels.Services<Sources>,
       Props
     > {
+  // A film's nests draw with the film's assets, so its sources are all the composition declares.
+  const sources = DeclaredSources.preparer(options.assets?.sources ?? [])
   if (options.props === undefined) {
     const { timeline } = options
     return new Internal.CompositionImpl<
       Exclude<E, InvalidValueError> | C | LayoutError | ShotBetweenFramesError | SceneTreeError | Pixels.Error<Sources>,
       Needs<R> | Pixels.Services<Sources>,
       Composition.NoProps
-    >(options.video, Composition.NoProps, (props) => prepare(options, timeline(props)))
+    >({
+      video: options.video,
+      props: Composition.NoProps,
+      prepare: (props) => prepare(options, timeline(props)),
+      sources,
+    })
   }
   const { timeline } = options
   return new Internal.CompositionImpl<
     Exclude<E, InvalidValueError> | C | LayoutError | ShotBetweenFramesError | SceneTreeError | Pixels.Error<Sources>,
     Needs<R> | Pixels.Services<Sources>,
     Props
-  >(options.video, options.props, (props) => prepare(options, timeline(props)))
+  >({ video: options.video, props: options.props, prepare: (props) => prepare(options, timeline(props)), sources })
 }
 
 /**

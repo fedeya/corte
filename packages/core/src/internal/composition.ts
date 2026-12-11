@@ -3,13 +3,21 @@ import * as Function from "effect/Function"
 import * as Pipeable from "effect/Pipeable"
 import type * as Schema from "effect/Schema"
 import type { Composition, Entry, Format, Prepared, PrepareError, PrepareRequirements } from "../composition.ts"
+import type { Prepared as PreparedSource, Preparer } from "./declared-sources.ts"
+
+export type { PreparedSource }
 
 // A composition's value, apart from the public module so that `Composition.make` and
-// `Film.composition` build one alike: its format, its props' Schema, and how it prepares.
+// `Film.composition` build one alike: its format, its props' Schema, how it prepares, and how a
+// render's thread prepares one of its sources.
 
 export const TypeId = "~corte/Composition" as const
 
 export const PrepareId = "~corte/Composition/prepare" as const
+
+// How a render's thread prepares one of the composition's declared sources, by name, with the
+// services the composition is provided, without preparing the rest of it.
+export const SourcesId = "~corte/Composition/sources" as const
 
 export const EntryId = "~corte/Composition/Entry" as const
 
@@ -32,17 +40,27 @@ export type Prepare<E, R, Props> = (
   props: Props,
 ) => Effect.Effect<Prepared<E>, E | PrepareError, R | PrepareRequirements>
 
+/** What a render's thread runs to prepare the composition's sources one by one: its services, built once. */
+export type PrepareSources<E, R> = Effect.Effect<Preparer<E>, E | PrepareError, R | PrepareRequirements>
+
 export class CompositionImpl<E, R, Props> extends Pipeable.Class implements Composition<E, R, Props> {
   readonly [TypeId] = variance
   readonly video: typeof Format.Encoded
   readonly props: Schema.Codec<Props, unknown>
   readonly [PrepareId]: Prepare<E, R, Props>
+  readonly [SourcesId]: PrepareSources<E, R>
 
-  constructor(video: typeof Format.Encoded, props: Schema.Codec<Props, unknown>, prepare: Prepare<E, R, Props>) {
+  constructor(options: {
+    readonly video: typeof Format.Encoded
+    readonly props: Schema.Codec<Props, unknown>
+    readonly prepare: Prepare<E, R, Props>
+    readonly sources: PrepareSources<E, R>
+  }) {
     super()
-    this.video = video
-    this.props = props
-    this[PrepareId] = prepare
+    this.video = options.video
+    this.props = options.props
+    this[PrepareId] = options.prepare
+    this[SourcesId] = options.sources
   }
 }
 

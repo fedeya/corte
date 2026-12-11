@@ -12,8 +12,9 @@ import { Drawing, Film } from "./drawing.ts"
 
 // A render draws its sources on threads, one frame's source on each, as many as frames are drawn
 // at once: a source written in TypeScript runs on one core, and a render has them all. A thread
-// starts the first time it's needed, loads the film's module, and stops a while after its last
-// draw, so a film without such sources starts none.
+// starts the first time it's needed, loads the film's module, prepares each source it's asked for
+// from the film's composition, and stops a while after its last draw, so a film without such
+// sources starts none.
 
 // Bun's web `Worker`, which `BunWorker` drives: the workspace's types are Node's, which don't have it.
 declare const Worker: new (url: URL) => { readonly terminate: () => void }
@@ -26,28 +27,44 @@ export const Drawn = Context.Reference<ReadonlyMap<string, number>>("corte/cli/s
   defaultValue: () => new Map(),
 })
 
-const threads = (drawn: Map<string, number>) =>
+/** The sources slow enough for threads that a thread couldn't draw, by name, with why. */
+export const Kept = Context.Reference<ReadonlyMap<string, string>>("corte/cli/sources/Kept", {
+  defaultValue: () => new Map(),
+})
+
+const jobOf = (job: SourceThreads.Job) =>
+  job.kind === "source"
+    ? {
+        kind: job.kind,
+        inputs: Array.from(job.inputs, ([name, { width, height, rgba }]) => ({ name, width, height, rgba })),
+      }
+    : {
+        kind: job.kind,
+        layer: { width: job.layer.width, height: job.layer.height, rgba: job.layer.rgba },
+        placement: { box: job.placement.box, scale: job.placement.scale },
+      }
+
+const threads = (drawn: Map<string, number>, kept: Map<string, string>) =>
   Effect.gen(function* () {
     const client = yield* RpcClient.make(Drawing)
-    const fill: SourceThreads.Threads["fill"] = (source, canvas, params, inputs, placement) =>
-      client
-        .Draw({
-          source,
-          params,
-          width: canvas.width,
-          height: canvas.height,
-          inputs: Array.from(inputs, ([name, input]) => ({ name, ...input })),
-          ...(placement === undefined ? {} : { placement }),
-        })
-        .pipe(
-          Effect.map((rgba) => {
-            canvas.rgba.set(rgba)
-            drawn.set(source, (drawn.get(source) ?? 0) + 1)
-            return true
-          }),
-          // A thread that hasn't the source, or stopped, leaves it to the render's own.
-          Effect.catchTags({ NotHere: () => Effect.succeed(false), RpcClientError: () => Effect.succeed(false) }),
-        )
+    // A thread that can't draw the source leaves it to the render's own, which says why.
+    const keep = (source: string, why: string) =>
+      Effect.sync(() => {
+        kept.set(source, why)
+        return false
+      })
+    const fill: SourceThreads.Threads["fill"] = (source, canvas, params, job) =>
+      client.Draw({ source, params, width: canvas.width, height: canvas.height, job: jobOf(job) }).pipe(
+        Effect.map((rgba) => {
+          canvas.rgba.set(rgba)
+          drawn.set(source, (drawn.get(source) ?? 0) + 1)
+          return true
+        }),
+        Effect.catchTags({
+          NotHere: ({ why }) => keep(source, why),
+          RpcClientError: ({ message }) => keep(source, `a thread stopped: ${message}`),
+        }),
+      )
     // A 1080p frame's pixels take a few milliseconds to come back from a thread.
     const made: SourceThreads.Threads = { worth: Duration.millis(15), fill }
     return made
@@ -65,8 +82,10 @@ export const layer = (file: string, concurrency: number | undefined): Layer.Laye
       const path = yield* Path.Path
       const film = (yield* path.toFileUrl(path.resolve(file)).pipe(Effect.orDie)).href
       const drawn = new Map<string, number>()
-      return Layer.effect(SourceThreads.Threads, threads(drawn)).pipe(
+      const kept = new Map<string, string>()
+      return Layer.effect(SourceThreads.Threads, threads(drawn, kept)).pipe(
         Layer.merge(Layer.succeed(Drawn, drawn)),
+        Layer.merge(Layer.succeed(Kept, kept)),
         Layer.provide(RpcClient.layerProtocolWorker({ minSize: 0, maxSize: size, timeToLive: "20 seconds" })),
         Layer.provide(BunWorker.layer(() => new Worker(workerUrl))),
         Layer.provide(RpcWorker.layerInitialMessage(Film, Effect.succeed({ film }))),
