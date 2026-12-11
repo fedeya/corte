@@ -703,10 +703,11 @@ impl SkiaText {
         Ok(Self { assets })
     }
 
-    /// Text laid out as a paragraph, as it's drawn: its lines, broken no wider than `width`, each
-    /// run's piece of each line and each cluster, in bytes of the laid text. With `inspect`, where
-    /// each line puts ink; with `origins`, where each line starts on its baseline, each cluster's
-    /// outline there.
+    /// Text laid out as a paragraph, as it's drawn: its lines, broken no wider than `width`, and
+    /// each run's piece of each line, in bytes of the laid text. With `inspect`, each cluster and
+    /// where each line puts ink; with `origins`, where each line starts on its baseline, each
+    /// cluster and its outline there. Without either it gives no clusters: a paragraph is laid out
+    /// for its lines many times a frame, and a cluster each is most of what that would cost.
     #[napi]
     pub fn lay(
         &self,
@@ -736,11 +737,8 @@ impl SkiaText {
                 .collect()
         });
         let sizes: Vec<f32> = runs.iter().map(|run| run.size as f32).collect();
-        let detail = if inspect || origins.is_some() {
-            Some(self.assets.text_detail(&laid, &sizes, origins.as_deref()))
-        } else {
-            None
-        };
+        let detailed = inspect || origins.is_some();
+        let detail = detailed.then(|| self.assets.text_detail(&laid, &sizes, origins.as_deref()));
         let lines = laid
             .lines
             .iter()
@@ -756,6 +754,8 @@ impl SkiaText {
                         .iter()
                         .map(|piece| LaidPiece {
                             run: piece.run as u32,
+                            start: piece.text.start as u32,
+                            end: piece.text.end as u32,
                             x: f64::from(piece.x),
                             width: f64::from(piece.width),
                             advance: f64::from(piece.advance),
@@ -764,6 +764,7 @@ impl SkiaText {
                     clusters: line
                         .clusters
                         .iter()
+                        .filter(|_| detailed)
                         .enumerate()
                         .map(|(at, cluster)| LaidCluster {
                             run: cluster.run as u32,
@@ -807,6 +808,9 @@ pub struct LayRun {
 #[napi(object, object_from_js = false)]
 pub struct LaidPiece {
     pub run: u32,
+    /// Its stretch of the laid text, in bytes.
+    pub start: u32,
+    pub end: u32,
     pub x: f64,
     pub width: f64,
     pub advance: f64,
