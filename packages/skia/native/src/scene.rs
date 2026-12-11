@@ -34,6 +34,15 @@ pub enum Node {
         order: Option<Vec<usize>>,
         children: Vec<Node>,
     },
+    Paragraph {
+        x: f32,
+        y: f32,
+        line_advance: f32,
+        runs: Vec<crate::lettering::Run>,
+        anchor: Option<crate::lettering::Anchor>,
+        spacing: Option<f32>,
+        width: Option<f32>,
+    },
     Line {
         x: f32,
         y: f32,
@@ -1500,6 +1509,25 @@ impl Node {
                     retained,
                 )?;
             }
+            Self::Paragraph {
+                x,
+                y,
+                line_advance,
+                runs,
+                anchor,
+                spacing,
+                width,
+            } => crate::lettering::draw_paragraph(
+                canvas,
+                frame,
+                *x,
+                *y,
+                *line_advance,
+                runs,
+                spacing.unwrap_or(0.),
+                *width,
+                *anchor,
+            )?,
             Self::Line {
                 x,
                 y,

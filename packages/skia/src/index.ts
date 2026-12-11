@@ -147,6 +147,20 @@ type GlyphRun = {
   readonly stroke?: Scene.Stroke | undefined
   readonly matrix?: readonly [number, number, number, number, number, number] | undefined
   readonly blur?: number | undefined
+  /** A badge's width: the run is a box on its line, its lettering drawn on its own. */
+  readonly badge?: number | undefined
+}
+/** Text the native side lays out with the same engine and the same runs as layout did, and paints. */
+type Paragraph = {
+  readonly _tag: "Paragraph"
+  readonly x: number
+  /** The first line's baseline; each next one `lineAdvance` below. */
+  readonly y: number
+  readonly lineAdvance: number
+  readonly runs: ReadonlyArray<GlyphRun>
+  readonly anchor?: Drawn.Text["anchor"]
+  readonly spacing?: number | undefined
+  readonly width?: number | undefined
 }
 type Line = {
   readonly _tag: "Line"
@@ -190,7 +204,17 @@ type SpaceCommand = Pick<Layers.NativeSpace, "columns" | "rows"> & {
   }>
 }
 type NativeDraw = Layers.NativeLayer | Layers.NativeShader | Layers.NativeSpace
-type Command = RasterLayer | Shader | SpaceCommand | Group | Drawn.Rect | Drawn.Ellipse | Drawn.Path | Image | Line
+type Command =
+  | RasterLayer
+  | Shader
+  | SpaceCommand
+  | Group
+  | Drawn.Rect
+  | Drawn.Ellipse
+  | Drawn.Path
+  | Image
+  | Line
+  | Paragraph
 const empty: Group = { _tag: "Group", children: [] }
 
 const textBox = (box: Drawn.TextBox, x: number, y: number, width: number, height: number): Drawn.Rect => {
@@ -229,58 +253,81 @@ const textCommand = (
       runs: [{ ...base, text: node.text, opacity: node.opacity }],
     })
   }
-  const { bounds, lines } = layoutText(node, metrics)
-  const boxes: Array<Command> =
-    node.box === undefined ? [] : [textBox(node.box, bounds.left, bounds.top, bounds.width, bounds.bottom - bounds.top)]
-  const glyphs: Array<Line> = []
-  for (const line of lines) {
-    const runs: Array<GlyphRun> = []
-    for (const piece of line.pieces) {
-      const { run } = piece
-      const index = run.family === undefined ? font : fonts.get(run.family)
-      if (index === undefined) {
-        return Effect.fail(new MissingAsset({ kind: "font", key: run.family ?? key }))
-      }
-      const glyph = {
-        ...base,
-        font: index,
-        text: piece.text,
-        size: piece.size,
-        fill: run.fill ?? node.fill,
-        opacity: run.opacity,
-      }
-      if (run.box !== undefined) {
-        // A badge moves, turns and blurs whole: its box with its lettering.
-        const matrix = runMatrix(run, piece.span)
-        const badge: Array<Command> = [
-          textBox(run.box, piece.x, piece.baseline - piece.ascent, piece.width, piece.ascent + piece.descent),
-          { _tag: "Line", x: piece.x, y: piece.baseline, spacing: node.letterSpacing, runs: [glyph] },
-        ]
-        boxes.push(
-          matrix === undefined && (run.blur ?? 0) <= 0
-            ? { _tag: "Group", children: badge }
-            : {
-                _tag: "Group",
-                ...(matrix === undefined ? {} : { transform: { matrix } }),
-                ...(run.blur !== undefined && run.blur > 0 ? { blur: run.blur } : {}),
-                children: badge,
-              },
-        )
-      } else if (line.badges) {
-        glyphs.push({
-          _tag: "Line",
+  const layout = layoutText(node, metrics)
+  const { bounds, lines } = layout
+  const runs = node.runs ?? [{ text: node.text }]
+  // Each run moves about its span, the box of all its pieces.
+  const spans = new Map(lines.flatMap((line) => line.pieces.map((piece) => [piece.runIndex, piece.span] as const)))
+  const commands: Array<Command> = []
+  const painted: Array<GlyphRun> = []
+  for (const [index, given] of layout.input.entries()) {
+    const run = runs[index]
+    if (run === undefined) continue
+    const font = fonts.get(given.key ?? key)
+    if (font === undefined) return Effect.fail(new MissingAsset({ kind: "font", key: given.key ?? key }))
+    const glyph = {
+      ...base,
+      font,
+      text: given.text,
+      size: given.size,
+      fill: run.fill ?? node.fill,
+      opacity: run.opacity,
+    }
+    const span = spans.get(index)
+    if (given.badge === undefined) {
+      painted.push(span === undefined ? glyph : { ...glyph, ...runMotion(run, span) })
+      continue
+    }
+    // A badge holds its place in the paragraph; its box and its lettering are drawn where it landed,
+    // and move, turn and blur whole.
+    painted.push({ ...glyph, badge: given.badge })
+    for (const piece of lines.flatMap((line) => line.pieces.filter(({ runIndex }) => runIndex === index))) {
+      const badge: Array<Command> = [
+        textBox(
+          run.box ?? { fill: node.fill },
+          piece.x,
+          piece.baseline - piece.ascent,
+          piece.width,
+          piece.ascent + piece.descent,
+        ),
+        {
+          _tag: "Paragraph",
           x: piece.x,
           y: piece.baseline,
+          lineAdvance: 0,
           spacing: node.letterSpacing,
-          runs: [{ ...glyph, ...runMotion(run, piece.span) }],
-        })
-      } else runs.push({ ...glyph, ...runMotion(run, piece.span) })
-    }
-    if (runs.length) {
-      glyphs.push({ _tag: "Line", x: node.x, y: line.baseline, anchor: node.anchor, spacing: node.letterSpacing, runs })
+          runs: [{ ...glyph, text: piece.text }],
+        },
+      ]
+      const matrix = runMatrix(run, piece.span)
+      const blur = run.blur !== undefined && run.blur > 0 ? run.blur : undefined
+      commands.push({
+        _tag: "Group",
+        ...(matrix === undefined ? {} : { transform: { matrix } }),
+        ...(blur === undefined ? {} : { blur }),
+        children: badge,
+      })
     }
   }
-  return Effect.succeed({ _tag: "Group", opacity: node.opacity, children: [...boxes, ...glyphs] })
+  const boxes: Array<Command> =
+    node.box === undefined ? [] : [textBox(node.box, bounds.left, bounds.top, bounds.width, bounds.bottom - bounds.top)]
+  const first = lines[0]
+  const text: Array<Command> =
+    first === undefined
+      ? []
+      : [
+          {
+            _tag: "Paragraph",
+            x: node.x,
+            y: first.baseline,
+            lineAdvance: node.fontSize * (node.lineHeight ?? 1.2),
+            anchor: node.anchor,
+            spacing: node.letterSpacing,
+            width: node.maxWidth,
+            runs: painted,
+          },
+        ]
+  return Effect.succeed({ _tag: "Group", opacity: node.opacity, children: [...boxes, ...commands, ...text] })
 }
 
 const prepare = (binding: Binding, assets: Assets.Loaded, onGpu: boolean) =>

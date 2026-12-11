@@ -70,32 +70,6 @@ export const pieceBox = (piece: Pick<Placed, "x" | "baseline" | "ascent" | "desc
   height: piece.ascent + piece.descent,
 })
 
-// A badge is kept whole, as an inline block is. Nothing else a run sets keeps it from breaking.
-const unbreakable = (run: Drawn.Run) => run.box !== undefined
-
-// Where a line may break: at a stretch of spaces, but never at a no-break space (U+00A0, U+2007,
-// U+202F), which keeps the words on either side together.
-const tokens = (text: string) => text.match(/[^\S\u00A0\u2007\u202F]+|[\S\u00A0\u2007\u202F]+/gu) ?? []
-const spaces = /^[^\S\u00A0\u2007\u202F]+$/u
-
-interface Piece {
-  readonly run: Drawn.Run
-  readonly runIndex: number
-  readonly text: string
-}
-
-// Wrap at spaces, then draw consecutive pieces of one run as one stretch.
-const merge = (pieces: ReadonlyArray<Piece>) => {
-  const merged: Array<Piece> = []
-  for (const piece of pieces) {
-    const last = merged.at(-1)
-    if (last !== undefined && last.runIndex === piece.runIndex && piece.run.box === undefined) {
-      merged[merged.length - 1] = { ...last, text: last.text + piece.text }
-    } else merged.push(piece)
-  }
-  return merged
-}
-
 export interface Placed {
   readonly run: Drawn.Run
   /** Which of the text's runs it's a piece of. */
@@ -124,7 +98,41 @@ export interface Line {
   readonly bottom: number
 }
 
-/** Where every piece of every line goes, and the box the text covers. */
+const encoder = new TextEncoder()
+
+/** Each UTF-8 byte offset of `text`, up to its length, as an index into the string. */
+export const offsetsOf = (text: string): ReadonlyArray<number> => {
+  const offsets: Array<number> = []
+  let index = 0
+  for (const character of text) {
+    const bytes = encoder.encode(character).length
+    for (let byte = 0; byte < bytes; byte++) offsets.push(index)
+    index += character.length
+  }
+  offsets.push(index)
+  return offsets
+}
+
+/** The runs a text is laid out from, as the engine takes them: a badge's lettering is set alone. */
+const runsOf = (node: Drawn.Text, fonts: Metrics.Fonts): ReadonlyArray<Metrics.TextRun> => {
+  const lineKey = node.family ?? fonts.defaultFamily
+  return (node.runs ?? [{ text: node.text }]).map((run) => {
+    const size = run.fontSize ?? node.fontSize
+    const key = run.family ?? lineKey
+    if (run.box === undefined) return { text: run.text, key, size }
+    // A badge is kept whole, as an inline block is, its padding around its lettering.
+    const text = run.text.replaceAll("\n", " ")
+    const lettering = Metrics.lineWidth(fonts, [{ text, key, size }], node.letterSpacing ?? 0)
+    return { text, key, size, badge: lettering + paddingOf(run.box).x * 2 }
+  })
+}
+
+/**
+ * Where every piece of every line goes, and the box the text covers, as the engine that draws it
+ * lays it out: lines break where Unicode allows within `maxWidth`, never at a no-break space nor
+ * inside a word two runs share, and at every "\n". A run's motion comes after, so it never moves a
+ * break.
+ */
 export const layoutText = (node: Drawn.Text, fonts: Metrics.Fonts) => {
   const { x, fontSize, anchor, letterSpacing = 0, lineHeight = 1.2, maxWidth, baseline: from = "first" } = node
   const lineKey = node.family ?? fonts.defaultFamily
@@ -133,120 +141,56 @@ export const layoutText = (node: Drawn.Text, fonts: Metrics.Fonts) => {
     return { ascent: (metrics?.ascent ?? 0.9) * size, descent: (metrics?.descent ?? 0.25) * size }
   }
   const runs: ReadonlyArray<Drawn.Run> = node.runs ?? [{ text: node.text }]
-  const sizing = (piece: Piece) => ({
-    ...piece,
-    size: piece.run.fontSize ?? fontSize,
-    key: piece.run.family ?? lineKey,
-  })
-  const pieceWidth = ({ text, size, key }: ReturnType<typeof sizing>) =>
-    Metrics.width(fonts, text, size, key, letterSpacing)
-  const lineWidth = (pieces: ReadonlyArray<ReturnType<typeof sizing>>) => {
-    // When there are badges, each piece is drawn separately at the position layout gives it.
-    if (pieces.some(({ run }) => run.box !== undefined)) {
-      return pieces.reduce((total, piece) => total + pieceWidth(piece) + paddingOf(piece.run.box).x * 2, 0)
-    }
-    return Metrics.lineWidth(fonts, pieces, letterSpacing)
-  }
-
-  // Split into lines at "\n", then wrap each at spaces. A badge is one unbreakable piece.
-  const lines: Array<Array<Piece>> = [[]]
-  runs.forEach((run, runIndex) => {
-    const parts = run.box === undefined ? run.text.split("\n") : [run.text.replaceAll("\n", " ")]
-    parts.forEach((part, index) => {
-      if (index > 0) lines.push([])
-      if (part !== "") lines.at(-1)?.push({ run, runIndex, text: part })
-    })
-  })
-  const wrapped =
-    maxWidth === undefined
-      ? lines
-      : lines.flatMap((pieces) => {
-          if (letterSpacing >= 0 && lineWidth(pieces.map(sizing)) <= maxWidth) return [pieces]
-          const isBlank = (piece: Piece) => piece.run.box === undefined && spaces.test(piece.text)
-          // The units a line breaks between: a stretch of spaces, a badge, or a word, which two runs
-          // meeting with no space between them share.
-          const units: Array<Array<Piece>> = []
-          for (const piece of pieces) {
-            const parts = unbreakable(piece.run)
-              ? [piece]
-              : tokens(piece.text).map((text): Piece => ({ ...piece, text }))
-            for (const part of parts) {
-              const last = units.at(-1)
-              const joins =
-                last !== undefined &&
-                !unbreakable(part.run) &&
-                !isBlank(part) &&
-                last.every((held) => !unbreakable(held.run) && !isBlank(held))
-              if (joins) last.push(part)
-              else units.push([part])
-            }
-          }
-          let current: Array<Piece> = []
-          const result = [current]
-          let hasWord = false
-          for (const unit of units) {
-            const blank = unit.every(isBlank)
-            // Shape the candidate as it would draw. A token on its own can have different advances.
-            if (!blank && hasWord && lineWidth(merge([...current, ...unit]).map(sizing)) > maxWidth) {
-              // Spaces where a line breaks belong to neither line.
-              for (let last = current.at(-1); last !== undefined && isBlank(last); last = current.at(-1)) current.pop()
-              current = [...unit]
-              result.push(current)
-              continue
-            }
-            current.push(...unit)
-            hasWord ||= !blank
-          }
-          return result
-        })
-
+  const input = runsOf(node, fonts)
+  const paragraph = Metrics.lay(fonts, input, letterSpacing, { width: maxWidth })
+  const offsets = offsetsOf(paragraph.text)
+  const textAt = (start: number, end: number) => paragraph.text.slice(offsets[start] ?? 0, offsets[end] ?? 0)
+  const laidLines = paragraph.lines.length === 0 ? [undefined] : paragraph.lines
   // Text that grows upward puts its last line on `y`.
-  const y = node.y - (from === "last" ? (wrapped.length - 1) * fontSize * lineHeight : 0)
-  const laid = wrapped.map((pieces, index) => {
-    const sized = merge(pieces).map(sizing)
-    const badges = sized.some(({ run }) => run.box !== undefined)
+  const y = node.y - (from === "last" ? (laidLines.length - 1) * fontSize * lineHeight : 0)
+  const laid = laidLines.map((laidLine, index) => {
     const baseline = y + index * fontSize * lineHeight
     const line = extentOf(lineKey, fontSize)
     const middle = (line.descent - line.ascent) / 2
-    // Shaped together, as the line is drawn, each piece is where its glyphs are: after the kerning
-    // before it, and where bidi puts a right-to-left one.
-    const spans = badges || sized.length === 0 ? undefined : Metrics.runExtents(fonts, sized, letterSpacing)
-    const measured = sized.map((piece, index) => {
-      const span = spans?.[index]
-      return {
-        ...piece,
-        start: span?.[0],
-        width: span === undefined ? pieceWidth(piece) : span[1] - span[0],
-        ...extentOf(piece.key, piece.size),
-        pad: paddingOf(piece.run.box),
-      }
-    })
-    // The line's advance, signed as the line is drawn and anchored: a letter spacing below the
-    // glyphs' advances runs it back. Where each piece's glyphs are is its box, not its advance.
-    const width = badges
-      ? measured.reduce((total, { width, pad }) => total + width + pad.x * 2, 0)
-      : sized.length === 0
-        ? 0
-        : lineWidth(sized)
+    const width = laidLine?.advance ?? 0
     const left = anchor === "middle" ? x - width / 2 : anchor === "end" ? x - width : x
-    let cursor = left
-    const placedPieces = measured.map(({ start: drawn, ...entry }) => {
-      const badge = entry.run.box !== undefined
-      if (badge) cursor += entry.pad.x
-      const start = drawn === undefined ? cursor : left + drawn
-      cursor += entry.width + (badge ? entry.pad.x : 0)
-      return { ...entry, x: start, baseline: badge ? baseline + middle - (entry.descent - entry.ascent) / 2 : baseline }
+    const pieces = (laidLine?.pieces ?? []).flatMap((piece) => {
+      const run = runs[piece.run]
+      const given = input[piece.run]
+      if (run === undefined || given === undefined) return []
+      const pad = paddingOf(run.box)
+      const badge = run.box !== undefined
+      const clusters = laidLine?.clusters.filter((cluster) => cluster.run === piece.run) ?? []
+      const text = badge
+        ? given.text
+        : textAt(Math.min(...clusters.map(({ start }) => start)), Math.max(...clusters.map(({ end }) => end)))
+      const extent = extentOf(given.key, given.size)
+      return [
+        {
+          run,
+          runIndex: piece.run,
+          text,
+          size: given.size,
+          key: given.key,
+          ...extent,
+          pad,
+          width: badge ? piece.width - pad.x * 2 : piece.width,
+          x: left + piece.x + (badge ? pad.x : 0),
+          baseline: badge ? baseline + middle - (extent.descent - extent.ascent) / 2 : baseline,
+        },
+      ]
     })
+    const badges = pieces.some(({ run }) => run.box !== undefined)
     // A badge reaches past its glyphs by its padding.
     const extents =
-      placedPieces.length === 0
+      pieces.length === 0
         ? [{ top: baseline - line.ascent, bottom: baseline + line.descent }]
-        : placedPieces.map(({ run, baseline, ascent, descent, pad }) => {
+        : pieces.map(({ run, baseline, ascent, descent, pad }) => {
             const reach = run.box === undefined ? 0 : pad.y
             return { top: baseline - ascent - reach, bottom: baseline + descent + reach }
           })
     return {
-      pieces: placedPieces,
+      pieces,
       badges,
       left,
       width,
@@ -297,6 +241,9 @@ export const layoutText = (node: Drawn.Text, fonts: Metrics.Fonts) => {
     lines: placed,
     simple: placed.length === 1 && !(placed[0]?.badges ?? false),
     bounds: { left, top, width: right - left, bottom },
+    /** What the engine was given and what it laid out, to inspect it or draw it the same. */
+    input,
+    paragraph,
   }
 }
 
@@ -317,10 +264,12 @@ export const textBounds = (node: Drawn.Text, { bounds, lines }: ReturnType<typeo
     const box = pieceBox(piece)
     const matrix = runMatrix(piece.run, piece.span)
     // Glyphs reach past their advance by up to an em, and a badge by its padding, which the run's
-    // matrix scales and turns with them; a blur then reaches three standard deviations past wherever
-    // they went.
+    // matrix scales and turns with them; a blur, blurred in the moved space as a group's is, then
+    // reaches three standard deviations, scaled as far as the matrix stretches, past where they went.
     const out = { x: piece.size + piece.pad.x, y: piece.size + piece.pad.y }
-    const reach = 3 * (piece.run.blur ?? 0)
+    const stretch =
+      matrix === undefined ? 1 : Math.max(Math.hypot(matrix[0], matrix[1]), Math.hypot(matrix[2], matrix[3]))
+    const reach = 3 * (piece.run.blur ?? 0) * stretch
     const corners = [
       { x: box.x - out.x, y: box.y - out.y },
       { x: box.x + box.width + out.x, y: box.y - out.y },
@@ -341,15 +290,33 @@ export const textBounds = (node: Drawn.Text, { bounds, lines }: ReturnType<typeo
   return covered
 }
 
-/** Where the shaper puts ink and which characters remain missing in the laid lines. */
-export const inspectLines = (fonts: Metrics.Fonts, lines: ReadonlyArray<Line>, spacing: number) =>
-  lines.flatMap((line) => {
-    const inspect = (runs: ReadonlyArray<Placed>, x: number, y: number) => ({
-      ...Metrics.inspectLine(fonts, runs, spacing),
-      x,
-      y,
-    })
-    return line.badges
-      ? line.pieces.map((piece) => inspect([piece], piece.x, piece.baseline))
-      : [inspect(line.pieces, line.left, line.baseline)]
+/** Where each line puts ink, and which characters no declared face could draw, as the text is drawn. */
+export const inspectLines = (node: Drawn.Text, fonts: Metrics.Fonts, layout: ReturnType<typeof layoutText>) => {
+  const inspected = Metrics.lay(fonts, layout.input, node.letterSpacing ?? 0, { width: node.maxWidth, inspect: true })
+  const offsets = offsetsOf(inspected.text)
+  const lines = layout.lines.map((line, index) => {
+    const laid = inspected.lines[index]
+    const joined = (laid?.clusters ?? [])
+      .filter((cluster) => cluster.missing)
+      .map(({ start, end }) => inspected.text.slice(offsets[start] ?? 0, offsets[end] ?? 0))
+      .join("")
+    const missing = Metrics.missingText(joined)
+    return {
+      ...(laid?.ink === undefined || laid.ink === null ? {} : { ink: laid.ink }),
+      missing,
+      x: line.left,
+      y: line.baseline,
+    }
   })
+  // A badge holds a place in its line; its lettering is set and drawn on its own, where it landed.
+  const badges = layout.lines.flatMap((line) =>
+    line.pieces
+      .filter(({ run }) => run.box !== undefined)
+      .map((piece) => ({
+        ...Metrics.inspect(fonts, [{ text: piece.text, key: piece.key, size: piece.size }], node.letterSpacing ?? 0),
+        x: piece.x,
+        y: piece.baseline,
+      })),
+  )
+  return [...lines, ...badges]
+}

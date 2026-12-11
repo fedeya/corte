@@ -603,7 +603,10 @@ class Label<Msg, R = never> extends View.ContainerBuilder<Msg, R> {
     // its lines where it put them, at its start without a `textAlign`, whatever its group aligns;
     // and at the width it wraps at or, laid out without one, the width it took.
     const scale = style.fontSize > 0 ? fontSize / style.fontSize : 1
-    const { minFontSize: _shrunk, ...kept } = style
+    // A line `maxLines` cut ends in a "…" the text doesn't have: an empty cluster where it was cut,
+    // wherever the line's direction draws it.
+    const cut = clusters.find((cluster) => cluster.text === "…" && cluster.start === cluster.end)?.start
+    const { minFontSize: _shrunk, maxLines: _cut, ...kept } = style
     const laid = merge(this, {
       ...textLayoutUnset,
       ...kept,
@@ -611,6 +614,8 @@ class Label<Msg, R = never> extends View.ContainerBuilder<Msg, R> {
       ...(style.letterSpacing === undefined ? {} : { letterSpacing: style.letterSpacing * scale }),
       textAlign: style.textAlign ?? "start",
       width: wrap ?? width,
+      minWidth: undefined,
+      maxWidth: undefined,
       laid: {
         text,
         ...(runs === undefined
@@ -622,6 +627,9 @@ class Label<Msg, R = never> extends View.ContainerBuilder<Msg, R> {
             }),
         // The letters the shaper drew as one glyph, which a span can't cut.
         joined: clusters.flatMap(({ start, end }) => (end - start > 1 ? [[start, end] as const] : [])),
+        // Where `maxLines` cut it, its "…" there: the label draws the text up to it and the "…",
+        // however its spans split it, and cuts nothing again.
+        ...(cut === undefined ? {} : { cut }),
       },
     })
     // The same builder, its methods narrowed to what doesn't move a letter: builders copy

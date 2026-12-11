@@ -4,6 +4,7 @@ import { Assets, Path, Scene, Text, Video, VideoUI } from "corte-video"
 import type * as Drawn from "../src/render/drawn.ts"
 import * as Laying from "../src/render/layout.ts"
 import { layoutText } from "../src/render/text-lines.ts"
+import * as Metrics from "../src/text/metrics.ts"
 import { services, skia } from "../../../tests/support.ts"
 
 const lyric = "AVATAR Toward office"
@@ -263,5 +264,56 @@ it.effect("keeps its layout's alignment and size wherever it's placed", () =>
     const lefts = drawn === undefined ? [] : layoutText(drawn, loaded.fonts).lines.map(({ left }) => left)
     expect(lefts.length).toBe(layout.lines.length)
     expect(new Set(lefts).size).toBe(1)
+  }).pipe(Effect.provide(services)),
+)
+
+it.effect("maps a cut line to the start of its text even when the text repeats it later", () =>
+  Effect.gen(function* () {
+    const { loaded } = yield* skia()
+    const text = "hello world hello…"
+    const width = Metrics.width(loaded.fonts, "hello world", 48) - 4
+    const layout = Result.getOrThrow(Text.layout(text, { fonts: loaded.fonts, fontSize: 48, width, maxLines: 1 }))
+    const found = Text.find(layout, "hello")
+    expect(found.map((cluster) => cluster.text).join("")).toBe("hello")
+    expect(found[0]?.start).toBe(0)
+    const ellipsis = layout.clusters.at(-1)
+    expect(ellipsis?.start).toBe(ellipsis?.end)
+  }).pipe(Effect.provide(services)),
+)
+
+it.effect("draws a laid label's lines and cut whatever widths and spans it's given", () =>
+  Effect.gen(function* () {
+    const { loaded } = yield* skia()
+    const text = "alpha betabetabeta tail"
+    const width = Metrics.width(loaded.fonts, "alpha beta", 48)
+    const layout = Result.getOrThrow(Text.layout(text, { fonts: loaded.fonts, fontSize: 48, width, maxLines: 1 }))
+    const shown = layout.lines.map((line) => line.text)
+    const Cut = Video.view({
+      name: "Cut",
+      view: (h) =>
+        h.label
+          .geometry({ maxWidth: 60 })
+          .layout(layout)
+          .children(text.slice(0, 10), h.span.style({ fill: "#FF0000" }).children(text.slice(10))),
+    })
+    const { scene } = yield* VideoUI.prerender(Cut, {}, { width: 600, height: 300 })
+    const drawn = drawnLines(scene, loaded.fonts)
+    expect(drawn.map((line) => line.replace("…", ""))).toEqual(shown)
+    expect(drawn.at(-1)?.endsWith("…")).toBe(true)
+  }).pipe(Effect.provide(services)),
+)
+
+it.effect("draws a right-to-left layout's cut as the layout cut it", () =>
+  Effect.gen(function* () {
+    const { loaded } = yield* skia()
+    const text = "אבג דהו זחט יכל מנס"
+    const width = Metrics.width(loaded.fonts, "אבג דהו", 48)
+    const layout = Result.getOrThrow(Text.layout(text, { fonts: loaded.fonts, fontSize: 48, width, maxLines: 1 }))
+    expect(layout.lines).toHaveLength(1)
+    const Cut = Video.view({ name: "RtlCut", view: (h) => h.label.layout(layout) })
+    const { scene } = yield* VideoUI.prerender(Cut, {}, { width: 600, height: 300 })
+    const drawn = drawnLines(scene, loaded.fonts)
+    expect(drawn).toHaveLength(1)
+    expect(drawn[0]).toContain("…")
   }).pipe(Effect.provide(services)),
 )

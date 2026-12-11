@@ -246,7 +246,7 @@ export const layout = (scene: Scene.Frame, fonts: Metrics.Fonts, sizes: Layout.S
     }
     // Along a curve, its characters are checked as any text's; it has no lines to fit or keep in.
     if (node._tag === "TextPath") {
-      const shaped = Metrics.inspectLine(
+      const shaped = Metrics.inspect(
         fonts,
         [{ text: node.text, key: node.family, size: node.fontSize }],
         node.letterSpacing ?? 0,
@@ -267,13 +267,14 @@ export const layout = (scene: Scene.Frame, fonts: Metrics.Fonts, sizes: Layout.S
       return
     }
     if (node._tag === "Text") {
-      const { bounds, lines: set } = layoutText(node, fonts)
+      const layout = layoutText(node, fonts)
+      const { bounds, lines: set } = layout
       const own = Geometry.through(
         { left: bounds.left, top: bounds.top, right: bounds.left + bounds.width, bottom: bounds.bottom },
         outside,
       )
       const lines = seen === undefined ? own : Geometry.meet(own, seen)
-      const shaped = inspectLines(fonts, set, node.letterSpacing ?? 0)
+      const shaped = inspectLines(node, fonts, layout)
       const missing = missingGlyphs(shaped.map(({ missing }) => missing).join(""))
       const fontless = node.family === undefined && fonts.defaultFamily === undefined && node.fontSize > 0
       const { maxWidth } = node

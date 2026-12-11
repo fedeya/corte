@@ -17,122 +17,119 @@ export interface Metrics {
   readonly descent: number
 }
 
-interface TextRun {
+/** A stretch of a paragraph in one font and size, or a badge: a box `badge` wide on its line. */
+export interface TextRun {
   readonly text: string
   readonly key: string | undefined
   readonly size: number
+  readonly badge?: number | undefined
 }
 
 const TextInk = Schema.Struct({ left: Schema.Finite, top: Schema.Finite, right: Schema.Finite, bottom: Schema.Finite })
 
-const Measurement = Schema.Struct({
-  width: Schema.Finite,
-  /** Each run's share of the width, the line shaped whole: the kerning between runs is in it. */
-  runs: Schema.Array(Schema.Finite),
-  /** Where each run's glyphs start and end on the line as drawn, right-to-left runs where bidi puts them. */
-  extents: Schema.Array(Schema.Tuple([Schema.Finite, Schema.Finite])),
-  ink: Schema.optionalKey(TextInk),
-  missing: Schema.String,
+/**
+ * A paragraph as the engine that draws it lays it out: its lines, each run's piece of each line
+ * and each cluster, in UTF-8 bytes of its runs' text joined (a badge as one object replacement
+ * character), from each line's start on its baseline.
+ */
+const Laid = Schema.Struct({
+  text: Schema.String,
+  starts: Schema.Array(Schema.Int),
+  lines: Schema.Array(
+    Schema.Struct({
+      start: Schema.Int,
+      end: Schema.Int,
+      /** Without the spaces it breaks at; signed, as a letter spacing below the glyphs' runs it back. */
+      advance: Schema.Finite,
+      pieces: Schema.Array(
+        Schema.Struct({ run: Schema.Int, x: Schema.Finite, width: Schema.Finite, advance: Schema.Finite }),
+      ),
+      clusters: Schema.Array(
+        Schema.Struct({
+          run: Schema.Int,
+          start: Schema.Int,
+          end: Schema.Int,
+          x: Schema.Finite,
+          advance: Schema.Finite,
+          missing: Schema.Boolean,
+          outline: Schema.optionalKey(Schema.NullOr(Schema.String)),
+        }),
+      ),
+      ink: Schema.optionalKey(Schema.NullOr(TextInk)),
+    }),
+  ),
 })
-type Measurement = typeof Measurement.Type
+export type Laid = typeof Laid.Type
+export type LaidLine = Laid["lines"][number]
 
-const emptyLine: Measurement = { width: 0, runs: [], extents: [], missing: "" }
-type Measure = (runs: ReadonlyArray<TextRun>, spacing: number, inspect: boolean) => Measurement
-const MeasureText: unique symbol = Symbol.for("corte/Fonts/measure")
+/** How to lay a paragraph out: where its lines break, and what else to read from it. */
+export interface LayOptions {
+  /** The width its lines break at. Without one it breaks only at "\n". */
+  readonly width?: number | undefined
+  /** Where each line puts ink. */
+  readonly inspect?: boolean | undefined
+  /** Where each line starts on its baseline, to give each cluster's outline there. */
+  readonly origins?: ReadonlyArray<readonly [number, number]> | undefined
+}
 
-/** A cluster of a shaped line: the stretch of its runs' text joined, in UTF-8 bytes, and its outline. */
-const ShapedCluster = Schema.Struct({
-  start: Schema.Int,
-  end: Schema.Int,
-  run: Schema.Int,
-  x: Schema.Finite,
-  advance: Schema.Finite,
-  outline: Schema.String,
-})
-const Shaped = Schema.Struct({ width: Schema.Finite, clusters: Schema.Array(ShapedCluster) })
-export type Shaped = typeof Shaped.Type
-type Shape = (
-  runs: ReadonlyArray<TextRun>,
-  spacing: number,
-  origin: { readonly x: number; readonly y: number },
-) => Shaped
-const ShapeText: unique symbol = Symbol.for("corte/Fonts/shape")
-const emptyShape: Shaped = { width: 0, clusters: [] }
+type Lay = (runs: ReadonlyArray<TextRun>, spacing: number, options: LayOptions) => Laid
+const LayText: unique symbol = Symbol.for("corte/Fonts/lay")
+const emptyLaid: Laid = { text: "", starts: [], lines: [] }
 
-// A view needs the live faces a composition loaded. Keeping measurement on the same value
-// makes a copy of the metadata insufficient to act as those faces.
+// A view needs the live faces a composition loaded. Keeping layout on the same value makes a copy
+// of the metadata insufficient to act as those faces.
 export class FontSet {
   readonly families: Readonly<Record<string, Metrics>>
   readonly defaultFamily?: string
   readonly unavailable?: string
-  readonly #measure: Measure
-  readonly #shape: Shape
+  readonly #lay: Lay
 
   constructor(
     families: Readonly<Record<string, Metrics>>,
-    measure: Measure,
-    options: { readonly defaultFamily?: string; readonly unavailable?: string; readonly shape?: Shape },
+    lay: Lay,
+    options: { readonly defaultFamily?: string; readonly unavailable?: string },
   ) {
     this.families = families
-    this.#measure = measure
-    this.#shape = options.shape ?? (() => emptyShape)
+    this.#lay = lay
     if (options.defaultFamily !== undefined) this.defaultFamily = options.defaultFamily
     if (options.unavailable !== undefined) this.unavailable = options.unavailable
   }
 
-  [MeasureText](runs: ReadonlyArray<TextRun>, spacing: number, inspect: boolean): Measurement {
-    return this.#measure(runs, spacing, inspect)
-  }
-
-  [ShapeText](
-    runs: ReadonlyArray<TextRun>,
-    spacing: number,
-    origin: { readonly x: number; readonly y: number },
-  ): Shaped {
-    return this.#shape(runs, spacing, origin)
+  [LayText](runs: ReadonlyArray<TextRun>, spacing: number, options: LayOptions): Laid {
+    return this.#lay(runs, spacing, options)
   }
 }
 
-/**
- * A line of styled runs shaped as it's drawn, cluster by cluster, each cluster's outline with the
- * line's start on its baseline at `origin`.
- */
-export const shapeLine = (
-  fonts: Fonts,
-  runs: ReadonlyArray<TextRun>,
-  spacing: number,
-  origin: { readonly x: number; readonly y: number },
-): Shaped => fonts[ShapeText](runs, spacing, origin)
-
-/** The composition's loaded faces and the shaper that measures them. */
+/** The composition's loaded faces and the engine that lays text out in them. */
 export const Fonts = Schema.declare(isLoadedFonts, { expected: "loaded fonts from Assets.fonts or Assets.load" })
 export type Fonts = typeof Fonts.Type
 
 function isLoadedFonts(value: unknown): value is FontSet {
-  return Predicate.hasProperty(value, MeasureText) && Predicate.isFunction(value[MeasureText])
+  return Predicate.hasProperty(value, LayText) && Predicate.isFunction(value[LayText])
 }
 
 export const empty = (unavailable?: string): Fonts =>
-  new FontSet({}, () => emptyLine, unavailable === undefined ? {} : { unavailable })
+  new FontSet({}, () => emptyLaid, unavailable === undefined ? {} : { unavailable })
 
-interface NativeRun extends Omit<TextRun, "key"> {
+interface NativeRun {
   readonly font: number
+  readonly size: number
+  readonly text: string
+  readonly badge?: number | undefined
 }
-interface Shaper {
-  readonly measure: (runs: ReadonlyArray<NativeRun>, spacing: number, inspect: boolean) => Measurement
-  readonly shape: (runs: ReadonlyArray<NativeRun>, spacing: number, x: number, y: number) => Shaped
+interface Engine {
+  readonly lay: (
+    runs: ReadonlyArray<NativeRun>,
+    spacing: number,
+    width: number | undefined,
+    inspect: boolean,
+    origins: ReadonlyArray<readonly [number, number]> | undefined,
+  ) => typeof Laid.Encoded
 }
 const decodeHandle = Schema.decodeUnknownSync(
-  Schema.declare(
-    (value): value is Shaper =>
-      Predicate.hasProperty(value, "measure") &&
-      Predicate.isFunction(value.measure) &&
-      Predicate.hasProperty(value, "shape") &&
-      Predicate.isFunction(value.shape),
-  ),
+  Schema.declare((value): value is Engine => Predicate.hasProperty(value, "lay") && Predicate.isFunction(value.lay)),
 )
-const decodeMeasurement = Schema.decodeUnknownSync(Measurement)
-const decodeShaped = Schema.decodeUnknownSync(Shaped)
+const decodeLaid = Schema.decodeUnknownSync(Laid)
 
 export const prepare = Effect.fnUntraced(function* (
   files: ReadonlyArray<{ readonly name: string; readonly bytes: Uint8Array; readonly metrics: Metrics }>,
@@ -142,21 +139,21 @@ export const prepare = Effect.fnUntraced(function* (
   const { SkiaText } = yield* binding
   const handle = yield* Effect.try(() => decodeHandle(Reflect.construct(SkiaText, [files.map(({ bytes }) => bytes)])))
   const indices = new Map(files.map(({ name }, index) => [name, index]))
-  const cache = new Map<string, Measurement>()
-  const line: Measure = (runs, spacing, inspect) => {
+  const cache = new Map<string, Laid>()
+  const lay: Lay = (runs, spacing, { width, inspect = false, origins }) => {
     const input: Array<NativeRun> = []
-    for (const { key, size, text } of runs) {
+    for (const { key, size, text, badge } of runs) {
       const font = indices.get(key ?? first.name)
-      if (font === undefined) return emptyLine
-      input.push({ font, size, text })
+      if (font === undefined) return emptyLaid
+      input.push(badge === undefined ? { font, size, text } : { font, size, text, badge })
     }
-    if (input.length === 0) return emptyLine
-    const key = JSON.stringify([inspect, spacing, input])
-    const cached = cache.get(key)
+    if (input.length === 0) return emptyLaid
+    const key = origins === undefined ? JSON.stringify([inspect, spacing, width ?? null, input]) : undefined
+    const cached = key === undefined ? undefined : cache.get(key)
     if (cached !== undefined) return cached
-    const value = decodeMeasurement(handle.measure(input, spacing, inspect))
-    if (key.length > 4096) return value
-    // Repeated passes over a frame and static titles reuse measurements. Bound the cache for animated text.
+    const value = decodeLaid(handle.lay(input, spacing, width, inspect, origins))
+    if (key === undefined || key.length > 4096) return value
+    // Repeated passes over a frame and static titles reuse layouts. Bound the cache for animated text.
     if (cache.size >= 512) {
       const oldest = cache.keys().next().value
       if (oldest !== undefined) cache.delete(oldest)
@@ -164,20 +161,24 @@ export const prepare = Effect.fnUntraced(function* (
     cache.set(key, value)
     return value
   }
-  const shape: Shape = (runs, spacing, origin) => {
-    const input: Array<NativeRun> = []
-    for (const { key, size, text } of runs) {
-      const font = indices.get(key ?? first.name)
-      if (font === undefined) return emptyShape
-      input.push({ font, size, text })
-    }
-    return input.length === 0 ? emptyShape : decodeShaped(handle.shape(input, spacing, origin.x, origin.y))
-  }
-  return new FontSet(Object.fromEntries(files.map(({ name, metrics }) => [name, metrics])), line, {
+  return new FontSet(Object.fromEntries(files.map(({ name, metrics }) => [name, metrics])), lay, {
     defaultFamily: first.name,
-    shape,
   })
 })
+
+/**
+ * Lays styled runs out as one paragraph, as it's drawn: where its lines break, where each run's
+ * piece of each line is, and each cluster.
+ */
+export function lay(fonts: Fonts, runs: ReadonlyArray<TextRun>, spacing: number, options?: LayOptions): Laid
+export function lay(fonts: unknown, runs: ReadonlyArray<TextRun>, spacing: number, options: LayOptions = {}): Laid {
+  if (!isLoadedFonts(fonts)) {
+    throw new TypeError(
+      "Laying text out requires fonts loaded by Assets.fonts or Assets.load from the same version of corte",
+    )
+  }
+  return fonts[LayText](runs, spacing, options)
+}
 
 /** Why font bytes can't be read. */
 export const Problem = Schema.Literals(["Malformed", "MissingTables", "NoFamilyName", "NoCharacterMap", "NoCharacters"])
@@ -210,37 +211,48 @@ export const metricsOf = (fonts: Fonts, family?: string): Metrics | undefined =>
   return key === undefined ? undefined : fonts.families[key]
 }
 
+// Joiners and variation selectors tell the shaper how to draw the character before them: they need
+// no glyph of their own.
+const joiners = /\u{200C}|\u{200D}|[\u{FE00}-\u{FE0F}]|[\u{E0100}-\u{E01EF}]/gu
+
+/** Text no declared face has a glyph for, without what needs none. */
+export const missingText = (text: string) => text.replaceAll(joiners, "")
+
+/** Where styled runs set on one line put ink, and the characters no declared face could draw. */
+export const inspect = (fonts: Fonts, runs: ReadonlyArray<TextRun>, spacing: number) => {
+  const laid = lay(fonts, runs, spacing, { inspect: true })
+  const bytes = new TextEncoder().encode(laid.text)
+  const decoder = new TextDecoder()
+  const missing = laid.lines
+    .flatMap(({ clusters }) => clusters.filter((cluster) => cluster.missing))
+    .map(({ start, end }) => decoder.decode(bytes.subarray(start, end)))
+    .join("")
+    .replaceAll(joiners, "")
+  const inks = laid.lines.flatMap(({ ink }) => (ink === undefined || ink === null ? [] : [ink]))
+  const [first] = inks
+  return {
+    missing,
+    ...(first === undefined
+      ? {}
+      : {
+          ink: {
+            left: Math.min(...inks.map(({ left }) => left)),
+            top: Math.min(...inks.map(({ top }) => top)),
+            right: Math.max(...inks.map(({ right }) => right)),
+            bottom: Math.max(...inks.map(({ bottom }) => bottom)),
+          },
+        }),
+  }
+}
+
 /** Width of `text` set at `fontSize` in `family`, or in the default font, in pixels. */
 export const width = (fonts: Fonts, text: string, fontSize: number, family?: string, letterSpacing = 0): number =>
   lineWidth(fonts, [{ text, size: fontSize, key: family }], letterSpacing)
 
-/** Advance width of a line of styled runs. */
-export const lineWidth = (fonts: Fonts, runs: ReadonlyArray<TextRun>, spacing: number): number =>
-  measureLine(fonts, runs, spacing, false).width
-
-/**
- * Where each run of a line of styled runs starts and ends, from the line's start, shaped together
- * and ordered as the line is drawn: the kerning between runs is in it, and a right-to-left run
- * sits where bidi puts it.
- */
-export const runExtents = (
-  fonts: Fonts,
-  runs: ReadonlyArray<TextRun>,
-  spacing: number,
-): ReadonlyArray<readonly [number, number]> => measureLine(fonts, runs, spacing, false).extents
-
-/** Glyph ink and characters that none of the eligible faces could draw. */
-export const inspectLine = (fonts: Fonts, runs: ReadonlyArray<TextRun>, spacing: number) =>
-  measureLine(fonts, runs, spacing, true)
-
-function measureLine(fonts: Fonts, runs: ReadonlyArray<TextRun>, spacing: number, inspect: boolean): Measurement
-function measureLine(fonts: unknown, runs: ReadonlyArray<TextRun>, spacing: number, inspect: boolean): Measurement {
-  if (!isLoadedFonts(fonts)) {
-    throw new TypeError(
-      "Measuring text requires fonts loaded by Assets.fonts or Assets.load from the same version of corte",
-    )
-  }
-  return fonts[MeasureText](runs, spacing, inspect)
+/** Advance width of styled runs set on one line: the widest of its lines, if it has "\n"s. */
+export const lineWidth = (fonts: Fonts, runs: ReadonlyArray<TextRun>, spacing: number): number => {
+  const { lines } = lay(fonts, runs, spacing)
+  return lines.length === 0 ? 0 : Math.max(...lines.map(({ advance }) => advance))
 }
 
 const FontNames = Schema.Struct({
