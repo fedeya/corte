@@ -25,6 +25,11 @@ Three forces shape the API:
   strong evidence, not a blind rule: a deviation with a stated reason from the film's side is fine,
   and a twin copied against the film's meaning is a finding.
 
+[`DESIGN.md`](../../../DESIGN.md) holds what has already been decided under these forces, each
+decision with the case that made it and what it cost. The review checks a design against it; it
+doesn't reopen a decision without a new case, and it doesn't treat that page's "Not decided yet"
+list as settled either way.
+
 ## 1. Scope the API surface
 
 Works both on an existing branch and on a proposed API before implementation:
@@ -92,6 +97,10 @@ Tell the user, in their language:
   repo slip through;
 - **Generalization check:** what looks fitted to the repo's current examples rather than designed in
   general;
+- **Against `DESIGN.md`:** which of its principles the design leans on, which it breaks, and whether
+  it settles something on the "Not decided yet" list. A design that breaks a principle on purpose
+  is a change to that page, to make in the same pull request; say so instead of leaving the two
+  to disagree;
 - **Recommended API changes** before committing to the surface. A verified finding is answered by
   changing the API, not by documenting a workaround; a workaround is a compromise to offer only next
   to the change, and "no film hits it yet" doesn't make a finding smaller.

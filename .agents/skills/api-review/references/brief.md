@@ -36,6 +36,9 @@ concrete.
 
 - The project's rules: `AGENTS.md`, `.agents/skills/principle-type-system-discipline/SKILL.md` and
   `.agents/skills/typescript-best-practices/SKILL.md`.
+- `DESIGN.md`: the decisions corte's API rests on, each with its case and its cost. Hold the API to
+  them. You may argue that one is wrong for this case, as a finding of its own with the case that
+  shows it. Its "Not decided yet" list is open: don't assume an answer to anything on it.
 - Effect: `node_modules/effect/AGENTS.md`.
 - How Effect UI code is meant to be written: `.agents/skills/idiomatic-effect-ui/SKILL.md` and the
   references it points to (`references/parity.md` included). Its design checklist is part of yours.
@@ -129,4 +132,6 @@ concrete.
   one, small ones included.
 - **Generalization check:** one short film snippet outside current examples and how the API holds
   up.
+- **Against `DESIGN.md`:** the principles this API leans on, the ones it breaks, and anything on
+  the "Not decided yet" list it settles without saying so. A few lines.
 - At most about 900 words, not counting the two tables.

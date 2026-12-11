@@ -35,6 +35,9 @@ sidebar. Comments are Markdown; each `ts` block in one is an example, type-check
 its own that imports `corte-video`, so write it whole, imports included. The guides in
 `apps/docs/src/content` are checked the same way.
 
+Before designing or changing a public API, read [DESIGN.md](DESIGN.md): the decisions the API
+rests on, each with the case that made it and what it cost, and the ones that are still open.
+
 Before reading or editing TypeScript, apply
 [Type System Discipline](.agents/skills/principle-type-system-discipline/SKILL.md)
 and [TypeScript Best Practices](.agents/skills/typescript-best-practices/SKILL.md),
