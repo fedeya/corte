@@ -6,6 +6,12 @@
   "cleanUrls": true,
   "trailingSlash": false,
   "redirects": [
+    {
+      "source": "/:path*",
+      "has": [{ "type": "host", "value": "corte.fedeya.sh" }],
+      "destination": "https://corte.film/:path*",
+      "permanent": true
+    },
     { "source": "/docs/compositions", "destination": "/docs/films", "permanent": true },
     { "source": "/api/composition", "destination": "/api/film", "permanent": true }
   ],

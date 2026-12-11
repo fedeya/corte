@@ -11,7 +11,7 @@ import { inlineStyles } from "./inline-styles.ts"
 // for another origin.
 const origin = Effect.runSync(
   Config.String("SITE_URL").pipe(
-    Config.withDefault("https://corte.fedeya.sh"),
+    Config.withDefault("https://corte.film"),
     Config.map((url) => url.replace(/\/+$/, "")),
   ),
 )

@@ -1,5 +1,5 @@
 <p align="center">
-  <a href="https://corte.fedeya.sh">
+  <a href="https://corte.film">
     <img src="apps/docs/public/brand/clac-seal.svg" width="200" alt="Clac, the clapperboard of Corte Pictures" />
   </a>
 </p>
@@ -12,10 +12,10 @@
 </p>
 
 <p align="center">
-  <a href="https://corte.fedeya.sh">Website</a> ·
-  <a href="https://corte.fedeya.sh/docs/getting-started">Getting started</a> ·
-  <a href="https://corte.fedeya.sh/api/film">API reference</a> ·
-  <a href="https://corte.fedeya.sh/llms.txt">Docs for agents</a>
+  <a href="https://corte.film">Website</a> ·
+  <a href="https://corte.film/docs/getting-started">Getting started</a> ·
+  <a href="https://corte.film/api/film">API reference</a> ·
+  <a href="https://corte.film/llms.txt">Docs for agents</a>
 </p>
 
 ---
