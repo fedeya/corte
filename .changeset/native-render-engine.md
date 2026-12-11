@@ -2,7 +2,7 @@
 "corte-video": patch
 ---
 
-Renders are faster: `Movie.render` and `corte render` describe each frame in TypeScript and draw, convert and encode it in the native module, several pieces of the film at once, each with an FFmpeg of its own, joined over the sound. A film of flat graphics renders about twice as fast, and one with layers and effects about 1.4 times.
+Renders are faster: `Movie.render` and `corte render` describe each frame in TypeScript and draw, convert and encode it in the native module, several pieces of the film at once, each with an FFmpeg of its own, joined over the sound. A film of flat graphics renders up to twice as fast, and one with layers and effects up to 1.4 times; a film whose time goes to its sources, 3D or footage gains less.
 
 `Movie.streamRender` is the same render as a stream of what it does (`SoundMixed`, `Drawn`, `Written`), for a progress view. `Rasterizer.make` makes a rasterizer of your own from what draws a frame to pixels.
 
