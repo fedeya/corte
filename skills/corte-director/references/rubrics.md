@@ -105,7 +105,7 @@ is a weakness; the same break, named and reasoned, is a choice. Keep the strong 
    then the beats fit those seconds (about four beats and one setting in 30),
    narration runs at about 2.5 words a second and text holds long enough to read.
 9. It can be built: every shot is something corte can draw with assets you have or can get
-   (shapes, type, images, footage, 3D, shaders, synthesized sound), in the time there is.
+   (shapes, type, images, footage, 3D, shaders, synthesized sound).
 10. **gate** The peak: one sequence a viewer would describe to a friend afterward, concrete in
     picture and in sound.
 11. The sound is designed: a motif, music that changes with the film's sections, and sounds that

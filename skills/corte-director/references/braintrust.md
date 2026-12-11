@@ -151,8 +151,8 @@ Revise in rounds: critique, decide, fix, render, check. Stop when:
 - a round finds no defect, and no weakness a first viewer would notice;
 - a round finds only what the last round found, or variants of it (then the problem is upstream:
   go back a rung on the ladder in `development.md`);
-- the budget for the mode is spent (tell the user what another round would likely fix, and what it
-  costs); or
+- the mode's rounds are run (Quick runs one; tell the user what another round would likely fix);
+  or
 - the user says so.
 
 There's no fixed number of rounds, and passing every checklist item proves the film isn't broken,

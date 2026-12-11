@@ -59,11 +59,13 @@ Your folder: studio/<label>/. Use only it. The corte skill says how to build in 
 
 1. Write studio/<label>/treatment.md in the form below, under 400 words.
 2. Build the pilot it describes in studio/<label>/, from the corte skill's templates/film/:
-   <seconds> seconds, rendered with sound to studio/<label>/out/pilot-v1.mp4. Budget: <time>.
-   Fidelity: audition (see below). Look at a contact sheet of every shot and of the transition
+   <seconds> seconds, rendered with sound to studio/<label>/out/pilot-v1.mp4. Fidelity: audition
+   (see below). It is done when it shows the film's most important moment, a transition, its
+   motion language and its sound; after three render-and-fix passes on the same problem, stop and
+   hand in what you have. Look at a contact sheet of every shot and of the transition
    before rendering, and fix what's wrong.
 3. Return: the treatment's title and one line, the pilot's path, what it proves and what it
-   doesn't yet, what failed or what corte couldn't do, and roughly how long it took.
+   doesn't yet, what failed or what corte couldn't do, and how many render passes it took.
 ```
 
 ## The treatment
@@ -122,20 +124,22 @@ keeps growing. Render with `corte render studio/<label>/Film.ts --output studio/
 
 | Tier | What it is | Comparable? | When |
 |---|---|---|---|
-| **Study** | A rough test of one question: does this character read, does this transition work, is this sound right? Minutes, not hours | No: a study answers one question | Any time, inside one direction |
+| **Study** | A rough test of one question: does this character read, does this transition work, is this sound right? A few shapes and one render, not a film | No: a study answers one question | Any time, inside one direction |
 | **Audition** | A pilot at a fidelity every direction can reach in the same budget | Yes: every pilot in a screening is an audition at the same tier | Step 3, and any later round of pilots |
 | **Proof** | One sequence at final quality, to show the hardest thing can be done | No | After a direction is chosen, for its riskiest shot (step 5) |
 
-Don't spend an audition's budget polishing: a pilot wins on the film it promises, and polish
+Don't polish an audition: a pilot wins on the film it promises, and polish
 spent on a direction that isn't chosen is lost. Don't screen a study next to an audition: the
 rougher one loses for the wrong reason.
 
 ## Budgets
 
 Every director gets the same: the same pilot length range, the same tools and machine, the same
-fidelity tier, and the same time cap (about forty-five minutes of agent work for a 10 second pilot
-in Studio mode, as a starting point; adjust to the film and say so). Record what each actually took
-in `studio/screening.json`. A director that runs out of budget hands in what it has, labeled.
+fidelity tier, and the same list of what the pilot has to show (the moment, a transition, the
+motion language, the sound). Never a time: an agent can't judge how long it has worked, and one
+told to fit a clock cuts the film to fit it. A director is done when its pilot shows the list at
+audition fidelity; one that is stuck after three render-and-fix passes on the same problem hands in
+what it has, labeled with what's missing. Record what each ran in `studio/screening.json`.
 
 If a pilot fails (a render error, a missing capability, an interrupted agent), the director's folder
 keeps what was made and `studio/decisions.md` says what failed and what would fix it. The other
@@ -159,7 +163,8 @@ Choosing happens in the screening room (`screening.md`), on the pilots, blind fi
 - what the first viewers understood, remembered and felt, from their notes;
 - which film the person, or the taste file, would rather watch, and how sure that is;
 - how much each pilot proves: a pilot that shows its moment beats one that promises it;
-- whether the rest of the film can be built in the time there is.
+- whether corte can build the rest of the film at this quality: what the pilot had to fake or
+  leave out, and why.
 
 The options are to pick one, reject all, run another round, or make a synthesis. A synthesis is a
 new direction ("B's world, A's editing, C's sound") with its own treatment and its own pilot,
@@ -176,5 +181,4 @@ the next film may start from them.
 Run the same steps. Screen the pilots blind with a fresh first viewer (`braintrust.md`), then with
 the taste file's predicted pick, then informed. Choose, and write in `studio/decisions.md` which
 pilot won, what each first viewer said, what the taste file predicted, and why you chose as you did.
-Never skip to one direction because exploring is slow: if the budget allows only one, say so and
-run Quick mode with two.
+Never skip to one direction to save work: the least exploration is Quick mode, with two.

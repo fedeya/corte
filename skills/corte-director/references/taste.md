@@ -101,7 +101,8 @@ corte):
 - techniques that worked, with the file and the shot where they live;
 - what failed, and why, so it isn't tried again blind;
 - gaps in corte a pilot or a build hit, and how they were worked around;
-- what each mode actually cost: how long the pilots, reels and rounds took.
+- what each mode actually ran: pilots, reels, render passes and rounds, and which round stopped
+  finding anything.
 
 Each entry names its film and its evidence (a screening, a critique, a render). Directors read the
 lessons before treatments; a lesson is a starting point, never a rule.
