@@ -12,12 +12,21 @@ import * as Path from "effect/Path"
 import * as Ref from "effect/Ref"
 import * as Schema from "effect/Schema"
 import * as Semaphore from "effect/Semaphore"
+import * as Stream from "effect/Stream"
 import * as Digest from "effect/crypto/Digest"
 import * as Scene from "../scene.ts"
 import type * as Pixels from "../pixels.ts"
 import type { Loaded } from "../render/assets.ts"
-import { type Canvas, type DrawError, Rasterizer } from "../render/rasterizer.ts"
+import {
+  type Canvas,
+  type DrawError,
+  Rasterizer,
+  type Recordable,
+  type Recorded,
+  type RecordOptions,
+} from "../render/rasterizer.ts"
 import * as Cache from "./cache.ts"
+import type { FrameIndex } from "./frame.ts"
 import { nativeSpaceBinders } from "./gpu.ts"
 import { defaultConcurrency } from "./movie.ts"
 import * as Native from "./native.ts"
@@ -851,6 +860,109 @@ export const make = Effect.fnUntraced(function* (drawnOn: string, options: Optio
                 ).pipe(Effect.onInterrupt(() => Effect.sync(() => inFlight.delete(key))))
                 return rgba
               }),
+            // Recorded through the cache: a frame it has goes to its process as the pixels kept, and
+            // one it hasn't is drawn where it's recorded, its pixels asked back to be kept.
+            record: <E, R>(
+              recordOptions: RecordOptions,
+              frame: (
+                frame: FrameIndex,
+                record: (recordable: Recordable) => Effect.Effect<void, DrawError>,
+              ) => Effect.Effect<void, E, R>,
+            ) => {
+              // Frames being drawn to be kept, by number, until their pixels come back.
+              const awaited = new Map<
+                number,
+                {
+                  readonly key: string
+                  readonly scene: Scene.Frame
+                  readonly recording: Recording["Service"]
+                  readonly deferred: Deferred.Deferred<Uint8Array, DrawError>
+                  readonly asked: boolean
+                }
+              >()
+              const through = (
+                index: FrameIndex,
+                source: Recordable,
+                record: (recordable: Recordable) => Effect.Effect<void, DrawError>,
+              ) =>
+                Effect.gen(function* () {
+                  if (source._tag === "Pixels") return yield* record(source)
+                  const started = yield* Clock.currentTimeMillis
+                  const key = yield* keyOf(source.scene, recordOptions.background)
+                  const keyed = yield* Clock.currentTimeMillis
+                  yield* count((s) => ({ ...s, keyMs: s.keyMs + (keyed - started) }))
+                  // A frame like one being read or drawn now waits for its pixels, rather than drawing too.
+                  const pending = inFlight.get(key)
+                  if (pending !== undefined) {
+                    const shared = yield* Deferred.await(pending)
+                    yield* count((s) => ({ ...s, hits: s.hits + 1 }))
+                    return yield* record({ _tag: "Pixels", rgba: shared })
+                  }
+                  const deferred = yield* Deferred.make<Uint8Array, DrawError>()
+                  inFlight.set(key, deferred)
+                  return yield* Effect.gen(function* () {
+                    const found = yield* lookUp(key, source.scene, assets)
+                    const readMs = yield* since(keyed)
+                    yield* count((s) => ({ ...s, readMs: s.readMs + readMs }))
+                    if (Option.isSome(found)) {
+                      yield* count((s) => ({ ...s, hits: s.hits + 1 }))
+                      ledger.set(key, found.value.calls)
+                      yield* Deferred.succeed(deferred, found.value.rgba)
+                      inFlight.delete(key)
+                      return yield* record({ _tag: "Pixels", rgba: found.value.rgba })
+                    }
+                    // Drawn, with what its sources and videos give recorded as they're asked for.
+                    const recording: Recording["Service"] = { calls: [], fromInputs: false }
+                    awaited.set(index, { key, scene: source.scene, recording, deferred, asked: source.keep === true })
+                    yield* record({ ...source, keep: true }).pipe(Effect.provideService(Recording, recording))
+                    yield* count((s) => ({ ...s, misses: s.misses + 1 }))
+                  }).pipe(
+                    // Whatever comes of it, interrupted too, whoever waits on it is told.
+                    Effect.onExit((exit) => {
+                      if (Exit.isSuccess(exit)) return Effect.void
+                      inFlight.delete(key)
+                      awaited.delete(index)
+                      return Deferred.failCause(deferred, exit.cause)
+                    }),
+                  )
+                })
+              return canvas
+                .record(recordOptions, (index, record) => frame(index, (source) => through(index, source, record)))
+                .pipe(
+                  Stream.mapEffect((event) =>
+                    Effect.gen(function* () {
+                      if (event._tag !== "Recorded") return event
+                      const drawn = awaited.get(event.frame)
+                      if (drawn === undefined) return event
+                      awaited.delete(event.frame)
+                      const { key, scene, recording, deferred, asked } = drawn
+                      if (Option.isNone(event.rgba)) {
+                        return yield* Effect.die(`frame ${event.frame} was recorded without the pixels asked back`)
+                      }
+                      const rgba = event.rgba.value
+                      ledger.set(key, recording.fromInputs ? undefined : recording.calls)
+                      yield* Deferred.succeed(deferred, rgba)
+                      // Whoever asked for the pixels gets a copy of its own: it may write on them.
+                      const passed: Recorded = { ...event, rgba: asked ? Option.some(rgba.slice()) : Option.none() }
+                      if (recording.fromInputs) {
+                        yield* count((s) => ({ ...s, unkept: s.unkept + 1 }))
+                        inFlight.delete(key)
+                        return passed
+                      }
+                      // Kept in the background. Until it's kept, a frame like it waits for this one.
+                      yield* inBackground(
+                        Effect.gen(function* () {
+                          const started = yield* Clock.currentTimeMillis
+                          yield* store(key, scene, recording.calls, rgba)
+                          const storeMs = yield* since(started)
+                          yield* count((s) => ({ ...s, storeMs: s.storeMs + storeMs }))
+                        }).pipe(Effect.ensuring(Effect.sync(() => inFlight.delete(key)))),
+                      ).pipe(Effect.onInterrupt(() => Effect.sync(() => inFlight.delete(key))))
+                      return passed
+                    }),
+                  ),
+                )
+            },
           }
           return drawn
         }),

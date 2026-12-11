@@ -1,8 +1,9 @@
 import { expect, it } from "@effect/vitest"
-import { Duration, Effect, FileSystem, Path, Schema, Stream } from "effect"
+import { Duration, Effect, FileSystem, Path, Schema } from "effect"
 import { ChildProcess, ChildProcessSpawner } from "effect/process"
 import { assets } from "../../../examples/hello-video/settings.ts"
 import { Composition, Film, Futz, Mix, Moment, Movie, Skia, Sound, Video } from "corte-video"
+import { renderPixels } from "../../../tests/pixel-film.ts"
 import { services } from "../../../tests/support.ts"
 
 const format = { width: 64, height: 32, fps: 25 }
@@ -124,7 +125,7 @@ it.live(
         ),
         undefined,
       )
-      yield* Movie.render(prepared, { output }).pipe(Effect.provide([Skia.layer, Movie.Encoder.layer]))
+      yield* Movie.render(prepared, { output }).pipe(Effect.provide(Skia.layer))
       // The soundtrack mixed for it is gone.
       expect(yield* fs.readDirectory(directory)).toEqual(["video.mp4"])
 
@@ -169,15 +170,41 @@ it.live("keeps the output as it was when the soundtrack under it can't be read",
     const directory = yield* fs.makeTempDirectoryScoped()
     const output = path.join(directory, "video.mp4")
     yield* fs.writeFileString(output, "previous output")
-    const soundtrack = path.join(yield* fs.makeTempDirectoryScoped(), "soundtrack.wav")
+    const parts = yield* fs.makeTempDirectoryScoped()
+    const soundtrack = path.join(parts, "soundtrack.wav")
     yield* fs.writeFile(soundtrack, new Uint8Array(32))
     const rgba = new Uint8Array(format.width * format.height * 4).fill(255)
-    const error = yield* Effect.flip(
-      Movie.write({ video: { ...format, durationInFrames: 1 }, frames: Stream.make(rgba), output, soundtrack }),
-    )
+    const picture = path.join(parts, "picture.mp4")
+    yield* renderPixels({
+      video: { ...format, durationInFrames: 1 },
+      frames: () => Effect.succeed(rgba),
+      output: picture,
+    })
+    const error = yield* Effect.flip(Movie.join([picture], { output, soundtrack }))
     expect(error.message).toContain("FFmpeg")
     expect(yield* fs.readFileString(output)).toBe("previous output")
     expect(yield* fs.readDirectory(directory)).toEqual(["video.mp4"])
+  }).pipe(Effect.provide(services)),
+)
+
+it.live("delivers a movie's sound at the loudness the render asks for", () =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem
+    const path = yield* Path.Path
+    const directory = yield* fs.makeTempDirectoryScoped()
+    // A sine at a tenth of full scale in both channels: -20 LUFS as it's mixed.
+    const sine = samples(1.8, (i) => 0.1 * Math.sin((2 * Math.PI * 1000 * i) / sampleRate))
+    const prepared = yield* Composition.prepare(
+      film(Sound.play(Sound.fromSamples("sine", { sampleRate, channels: [sine, sine], role: "music" }))),
+      undefined,
+    )
+    const mixed = path.join(directory, "mixed.mp4")
+    yield* Movie.render(prepared, { output: mixed }).pipe(Effect.provide(Skia.layer))
+    expect((yield* decoded(mixed))(0, 0.3, 1.5)).toBeCloseTo(0.1 / Math.SQRT2, 2)
+    // Delivered 6 dB up, twice as loud.
+    const delivered = path.join(directory, "delivered.mp4")
+    yield* Movie.render(prepared, { output: delivered, loudness: -14 }).pipe(Effect.provide(Skia.layer))
+    expect((yield* decoded(delivered))(0, 0.3, 1.5)).toBeCloseTo((0.1 * 10 ** (6 / 20)) / Math.SQRT2, 2)
   }).pipe(Effect.provide(services)),
 )
 
@@ -208,7 +235,7 @@ it.live("filters each sound on its own: a megaphone thins a hum, a hall rings af
       ),
       undefined,
     )
-    yield* Movie.render(prepared, { output }).pipe(Effect.provide([Skia.layer, Movie.Encoder.layer]))
+    yield* Movie.render(prepared, { output }).pipe(Effect.provide(Skia.layer))
     const rms = yield* decoded(output)
     expect(rms(1, 0.1, 0.5)).toBeGreaterThan(0.1)
     expect(rms(0, 0.1, 0.5)).toBeLessThan(rms(1, 0.1, 0.5) * 0.25)

@@ -126,11 +126,11 @@ Pass `--raster-device cpu` to draw on CPU or `--raster-device gpu` to require a 
 corte render Film.ts --output film.mp4 --encoder h264_nvenc
 ```
 
-Use `h264_nvenc` on a machine with NVIDIA NVENC or `h264_videotoolbox` on macOS. The `--encoder` flag requires an `.mp4` output. `Movie.write`, `Movie.sink` and `Movie.render` take the same names in their `encoder` option. Drawing still uses the raster device you selected.
+Use `h264_nvenc` on a machine with NVIDIA NVENC or `h264_videotoolbox` on macOS. The `--encoder` flag requires an `.mp4` output. `Movie.render` takes the same names in its `encoder` option. Drawing still uses the raster device you selected.
 
 ## From your own program
 
-`Composition.prepare` loads a film's assets and lays it out. `Movie.render` renders a prepared film, with a `Rasterizer` (`Skia.layer`) and an `Encoder` (`Movie.Encoder.layer`):
+`Composition.prepare` loads a film's assets and lays it out. `Movie.render` renders a prepared film with a `Rasterizer` (`Skia.layer`), and FFmpeg from the platform's layer:
 
 ```ts
 import { BunRuntime, BunServices } from "@effect/platform-bun"
@@ -154,7 +154,7 @@ const program = Effect.gen(function* () {
   yield* Movie.render(prepared, { output: "title.mp4" })
 }).pipe(
   Effect.scoped,
-  Effect.provide([Skia.layer, Movie.Encoder.layer]),
+  Effect.provide(Skia.layer),
   Effect.provide([BunServices.layer, FetchHttpClient.layer]),
 )
 
@@ -163,18 +163,23 @@ BunRuntime.runMain(program)
 
 A film with a 3D world also needs `Pixels.Gpu.layer`, which opens the 3D device only when a source first asks for it. A film with voices needs `Speech.layer()`.
 
-`Movie.render` is `Movie.frames`, a `Stream` of drawn frames, run into `Movie.sink`, which encodes them with the sound. Split them to watch or change frames on the way, for example for a progress bar:
+A render describes each frame in your program and draws and encodes it outside it: the film is cut into pieces of a few seconds, several are drawn and encoded at once, each by an FFmpeg of its own, and they're joined over the sound, mixed once. The pieces depend on the film alone, so every machine writes the same movie. `concurrency` says how many frames are in the works at once, one per core by default.
+
+`Movie.streamRender` is the same render as a `Stream` of what it does, for a progress bar: `SoundMixed`, a `Drawn` for each frame as it's drawn, in no order, with how many are done, its average colour and now and then a thumbnail of it, and `Written` last, with how long the render took, its frames and its encoding. `Movie.render` is that stream run to its last word, which it returns.
 
 ```ts
 import { Console, Effect, Stream } from "effect"
 import { Composition, Movie } from "corte-video"
 
 export const render = <E>(prepared: Composition.Prepared<E>) =>
-  Movie.frames(prepared).pipe(
-    Stream.tap(({ frame }) => Console.log(`Frame ${frame + 1}`)),
-    Stream.run(Movie.sink(prepared, { output: "trailer.mp4" })),
+  Movie.streamRender(prepared, { output: "trailer.mp4" }).pipe(
+    Stream.runForEach((said) =>
+      said._tag === "Drawn" && said.done % 100 === 0 ? Console.log(`${said.done} of ${said.count}`) : Effect.void,
+    ),
   )
 ```
+
+`Movie.frames` gives a film's frames as pixels, in order, for a program that wants to look at them or send them elsewhere.
 
 For one frame, ask the `Rasterizer` for a canvas and draw the scene at that frame:
 

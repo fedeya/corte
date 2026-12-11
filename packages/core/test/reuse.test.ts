@@ -2,7 +2,7 @@ import { expect, it } from "@effect/vitest"
 import { Duration, Effect, FileSystem, Path, Schema, Stream } from "effect"
 import { Assets, Composition, Film, Movie, Scene, Skia, Transition, Video } from "corte-video"
 import type { Pixels } from "corte-video"
-import { Rasterizer } from "corte-video/Rasterizer"
+import { make as rasterizerOf, Rasterizer } from "corte-video/Rasterizer"
 import * as Reuse from "../src/internal/reuse.ts"
 import { assets } from "../../../examples/hello-video/settings.ts"
 import { services } from "../../../tests/support.ts"
@@ -22,34 +22,33 @@ const logo = Scene.Image({ asset: Scene.AssetId.make("logo"), width: 8, height: 
  * from the cache is told from one drawn again. It asks for the sources and the videos the frame's
  * top nodes show, as Skia does.
  */
-const counting = () => {
+const counting = Effect.gen(function* () {
   const drawn = { count: 0 }
-  const rasterizer = Rasterizer.of({
-    prepare: (loaded) =>
-      Effect.succeed({
-        png: () => Effect.succeed(new Uint8Array()),
-        rgba: (frame) =>
-          Effect.gen(function* () {
-            for (const node of frame.root.children) {
-              if (node._tag === "Pixels") {
-                const canvas = { width: 8, height: 8, rgba: new Uint8Array(8 * 8 * 4) }
-                const inputs = new Map(
-                  (node.inputs ?? []).map(({ name, width, height }) => [
-                    name,
-                    { width, height, rgba: new Uint8Array(width * height * 4) },
-                  ]),
-                )
-                yield* loaded.sources.get(node.source)!.fill(canvas, node.params ?? {}, inputs)
-              }
-              if (node._tag === "Video") yield* loaded.videos.get(node.asset)!.frameAt(Duration.seconds(node.time))
+  const rasterizer = yield* rasterizerOf((loaded) =>
+    Effect.succeed({
+      png: () => Effect.succeed(new Uint8Array()),
+      rgba: (frame) =>
+        Effect.gen(function* () {
+          for (const node of frame.root.children) {
+            if (node._tag === "Pixels") {
+              const canvas = { width: 8, height: 8, rgba: new Uint8Array(8 * 8 * 4) }
+              const inputs = new Map(
+                (node.inputs ?? []).map(({ name, width, height }) => [
+                  name,
+                  { width, height, rgba: new Uint8Array(width * height * 4) },
+                ]),
+              )
+              yield* loaded.sources.get(node.source)!.fill(canvas, node.params ?? {}, inputs)
             }
-            drawn.count++
-            return new Uint8Array(frame.width * frame.height * 4).fill(drawn.count % 256)
-          }).pipe(Effect.orDie),
-      }),
-  })
+            if (node._tag === "Video") yield* loaded.videos.get(node.asset)!.frameAt(Duration.seconds(node.time))
+          }
+          drawn.count++
+          return new Uint8Array(frame.width * frame.height * 4).fill(drawn.count % 256)
+        }).pipe(Effect.orDie),
+    }),
+  )
   return { drawn, rasterizer }
-}
+})
 
 /** A source of pixels that fills its canvas with `shade`, and a video whose every frame is `shown`. */
 const drawers = (shade: number, shown: number) => ({
@@ -114,7 +113,7 @@ it.live("reads a frame drawn by an earlier render, and draws one it hasn't seen"
   Effect.gen(function* () {
     const directory = yield* temporary
     const loaded = yield* loadedWith()
-    const { drawn, rasterizer } = counting()
+    const { drawn, rasterizer } = yield* counting
     const first = yield* through(directory, rasterizer, loaded)
     const red = yield* first.canvas.rgba(frameOf(rect("#FF0000")))
     expect(yield* first.cache.stats).toMatchObject({ hits: 0, misses: 1, stored: 1 })
@@ -132,7 +131,7 @@ it.live("keys a frame by its background", () =>
     const directory = yield* temporary
     const loaded = yield* loadedWith()
     const frame = frameOf(rect("#FF0000"))
-    const { drawn, rasterizer } = counting()
+    const { drawn, rasterizer } = yield* counting
     const one = yield* through(directory, rasterizer, loaded)
     yield* one.canvas.rgba(frame)
     yield* one.canvas.rgba(frame, { background: "#000000" })
@@ -145,7 +144,7 @@ it.live("keeps CPU and GPU frames separate", () =>
     const directory = yield* temporary
     const loaded = yield* loadedWith()
     const frame = frameOf(rect("#FF0000"))
-    const { drawn, rasterizer } = counting()
+    const { drawn, rasterizer } = yield* counting
     const cpu = yield* through(directory, rasterizer, loaded)
     yield* cpu.canvas.rgba(frame)
     expect(yield* cpu.cache.stats).toMatchObject({ misses: 1, stored: 1 })
@@ -160,7 +159,7 @@ it.live("keeps CPU and GPU frames separate", () =>
 it.live("draws again the frames an image's new bytes change, under the same name, and only those", () =>
   Effect.gen(function* () {
     const directory = yield* temporary
-    const { drawn, rasterizer } = counting()
+    const { drawn, rasterizer } = yield* counting
     const before = yield* through(directory, rasterizer, yield* loadedWith([png(1)]))
     yield* before.canvas.rgba(frameOf(logo))
     yield* before.canvas.rgba(frameOf(rect("#FF0000")))
@@ -177,7 +176,7 @@ it.live("draws again the frames an image's new bytes change, under the same name
 it.live("draws again the frames with text when a font's bytes change, under the same name, and only those", () =>
   Effect.gen(function* () {
     const directory = yield* temporary
-    const { rasterizer } = counting()
+    const { rasterizer } = yield* counting
     const loaded = yield* loadedWith()
     const before = yield* through(directory, rasterizer, loaded)
     yield* before.canvas.rgba(frameOf(label))
@@ -200,7 +199,7 @@ it.live(
   () =>
     Effect.gen(function* () {
       const directory = yield* temporary
-      const { drawn, rasterizer } = counting()
+      const { drawn, rasterizer } = yield* counting
       const pixels = frameOf(Scene.Pixels({ source: "fill", params: { phase: 1 }, width: 8, height: 8 }))
       const video = frameOf(Scene.Video({ asset: Scene.AssetId.make("clip"), time: 0.5, width: 8, height: 8 }))
       const render = Effect.fnUntraced(function* (shade: number, shown: number) {
@@ -223,7 +222,7 @@ it.live(
 it.live("draws every time, and keeps not, a frame whose source draws from inputs", () =>
   Effect.gen(function* () {
     const directory = yield* temporary
-    const { drawn, rasterizer } = counting()
+    const { drawn, rasterizer } = yield* counting
     const screen = frameOf(
       Scene.Pixels({
         source: "fill",
@@ -246,7 +245,7 @@ it.live("draws again a frame whose entry is corrupt, cut short or gone, and neve
     const fs = yield* FileSystem.FileSystem
     const path = yield* Path.Path
     const directory = yield* temporary
-    const { rasterizer } = counting()
+    const { rasterizer } = yield* counting
     const loaded = yield* loadedWith()
     const frame = frameOf(rect("#FF0000"))
     const first = yield* through(directory, rasterizer, loaded)
@@ -280,7 +279,7 @@ it.live("draws again a frame whose entry keeps its source's params or canvas dam
     const fs = yield* FileSystem.FileSystem
     const path = yield* Path.Path
     const directory = yield* temporary
-    const { drawn, rasterizer } = counting()
+    const { drawn, rasterizer } = yield* counting
     const loaded = yield* loadedWith()
     const frame = frameOf(Scene.Pixels({ source: "fill", params: { phase: 1 }, width: 8, height: 8 }))
     const first = yield* through(directory, rasterizer, loaded)
@@ -344,7 +343,7 @@ it.live("asks sources again at most as many at once as it's allowed, for frames 
     const fs = yield* FileSystem.FileSystem
     const path = yield* Path.Path
     const directory = yield* temporary
-    const { rasterizer } = counting()
+    const { rasterizer } = yield* counting
     const { filling, drawn } = slowSource()
     const loaded = yield* loadedWith([], drawn)
     const frames = Array.from({ length: 8 }, (_, phase) =>
@@ -380,7 +379,7 @@ it.live("holds back drawing while the frames waiting to be written fill their ro
   Effect.gen(function* () {
     const fs = yield* FileSystem.FileSystem
     const directory = yield* temporary
-    const { rasterizer } = counting()
+    const { rasterizer } = yield* counting
     const loaded = yield* loadedWith()
     // A slow disk: each write takes a while, and the most waiting at once is counted.
     const writes = { now: 0, most: 0 }
@@ -412,7 +411,7 @@ it.live("keeps the entries a part of a render read, when the parent prunes after
     const fs = yield* FileSystem.FileSystem
     const path = yield* Path.Path
     const directory = yield* temporary
-    const { rasterizer } = counting()
+    const { rasterizer } = yield* counting
     const loaded = yield* loadedWith()
     const red = frameOf(rect("#FF0000"))
     const green = frameOf(rect("#00FF00"))
@@ -443,7 +442,7 @@ it.live("keeps the entries a part of a render read, when the parent prunes after
 it.live("draws a frame once when frames like it are asked for at the same time", () =>
   Effect.gen(function* () {
     const directory = yield* temporary
-    const { drawn, rasterizer } = counting()
+    const { drawn, rasterizer } = yield* counting
     const { cache, canvas } = yield* through(directory, rasterizer, yield* loadedWith())
     const frames = yield* Effect.forEach([1, 2, 3, 4], () => canvas.rgba(frameOf(rect("#FF0000"))), {
       concurrency: "unbounded",
@@ -457,7 +456,7 @@ it.live("draws a frame once when frames like it are asked for at the same time",
 it.live("keeps the cache under its limit, dropping the entries read longest ago", () =>
   Effect.gen(function* () {
     const directory = yield* temporary
-    const { rasterizer } = counting()
+    const { rasterizer } = yield* counting
     const loaded = yield* loadedWith()
     const colours = ["#FF0000", "#00FF00", "#0000FF", "#FFFF00"]
     const first = yield* through(directory, rasterizer, loaded)
@@ -584,7 +583,7 @@ it.live("joins a kept segment while its frames' sources give what they gave, and
     const path = yield* Path.Path
     const directory = yield* temporary
     const scratch = yield* temporary
-    const { rasterizer } = counting()
+    const { rasterizer } = yield* counting
     const pixels = frameOf(Scene.Pixels({ source: "fill", params: { phase: 1 }, width: 8, height: 8 }))
     const plain = frameOf(rect("#FF0000"))
     const movie = path.join(scratch, "segment.mp4")

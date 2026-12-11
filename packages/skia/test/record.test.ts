@@ -1,0 +1,248 @@
+import { expect, it } from "@effect/vitest"
+import { Effect, FileSystem, Option, Path, Schema, Stream } from "effect"
+import { type Assets, Composition, Scene } from "corte-video"
+import { type Canvas, type Ended, make, type Recorded } from "corte-video/Rasterizer"
+import * as Reuse from "../../core/src/internal/reuse.ts"
+import { toYuv420 } from "../../core/src/internal/yuv.ts"
+import { services, skia, withCache } from "../../../tests/support.ts"
+
+// Recording: frames drawn and written to the processes that encode them, without their pixels
+// passing through the program. What reaches each process is what `Canvas.rgba` draws, byte for
+// byte, in order; here the processes are `cat`, which keeps what it's given.
+
+/** A canvas that records through what `canvas` draws to pixels, as a rasterizer of one's own does. */
+const throughPixels = (canvas: Canvas, loaded: Assets.Loaded) =>
+  Effect.flatMap(
+    make(() => Effect.succeed({ rgba: canvas.rgba, png: canvas.png })),
+    (rasterizer) => rasterizer.prepare(loaded),
+  )
+
+const size = { width: 96, height: 54 }
+const count = 23
+
+/** A frame unlike any other: a gradient, a tilted square that travels, its number in text. */
+const sceneOf = (frame: number) =>
+  Scene.Frame({
+    ...size,
+    root: Scene.Group({
+      children: [
+        Scene.Rect({
+          ...size,
+          fill: Scene.Gradient.Linear({
+            from: { x: 0, y: 0 },
+            to: { x: "100%", y: "100%" },
+            stops: [
+              { offset: 0, color: "#1D2B53" },
+              { offset: 1, color: "#FF77A8" },
+            ],
+          }),
+        }),
+        Scene.Rect({
+          at: { x: 4 + frame * 2.7, y: 10 + frame / 3 },
+          width: 20,
+          height: 20,
+          radius: 3,
+          opacity: 0.8,
+          fill: "#FFEC27",
+        }),
+        Scene.Text({ at: { x: 6, y: 40 }, fontSize: 11.5 + frame / 7, fill: "#FFFFFF", text: `frame ${frame}` }),
+      ],
+    }),
+  })
+
+/** `cat` into `file`, as a part's process. */
+const keeps = (file: string): readonly [string, ...Array<string>] => ["sh", "-c", `cat > "${file}"`]
+
+/** Three parts of the film, uneven, each kept in a file of `directory`. */
+const partsIn = (directory: string, path: Path.Path): readonly [Piece, Piece, Piece] => {
+  const piece = (startFrame: number, durationInFrames: number): Piece => ({
+    startFrame: Composition.FrameIndex.make(startFrame),
+    durationInFrames,
+    file: path.join(directory, `part-${startFrame}.raw`),
+  })
+  return [piece(0, 9), piece(9, 1), piece(10, 13)]
+}
+
+interface Piece {
+  readonly startFrame: Composition.FrameIndex
+  readonly durationInFrames: number
+  readonly file: string
+}
+
+/** Records the film with `canvas` into `cat`, and gives what it said and what each part kept. */
+const recorded = Effect.fnUntraced(function* (
+  canvas: Canvas,
+  pixels: "rgba" | "yuv420p",
+  options: { readonly keep?: boolean; readonly background?: string } = {},
+) {
+  const fs = yield* FileSystem.FileSystem
+  const path = yield* Path.Path
+  const directory = yield* fs.makeTempDirectoryScoped()
+  const [first, ...rest] = partsIn(directory, path)
+  const part = ({ file, ...span }: Piece) => ({ ...span, command: keeps(file) })
+  const shared = { ...size, parts: [part(first), ...rest.map(part)] as const, encoding: 2, concurrency: 6 }
+  const said = yield* canvas
+    .record(
+      pixels === "yuv420p"
+        ? { ...shared, pixels, background: options.background ?? "#000000" }
+        : { ...shared, pixels, ...(options.background === undefined ? {} : { background: options.background }) },
+      (frame, record) => record({ _tag: "Scene", scene: sceneOf(frame), keep: options.keep === true }),
+    )
+    .pipe(Stream.runCollect)
+  const kept = yield* Effect.forEach([first, ...rest], ({ file }) => fs.readFile(file))
+  return {
+    frames: said.filter((event): event is Recorded => event._tag === "Recorded"),
+    ended: said.filter((event): event is Ended => event._tag !== "Recorded"),
+    bytes: Uint8Array.from(kept.flatMap((part) => [...part])),
+  }
+})
+
+/** Every frame as `Canvas.rgba` draws it, one after the other. */
+const drawn = (canvas: Canvas, background?: string) =>
+  Effect.forEach(
+    Array.from({ length: count }, (_, frame) => frame),
+    (frame) => canvas.rgba(sceneOf(frame), background === undefined ? {} : { background }),
+  )
+
+const joined = (frames: ReadonlyArray<Uint8Array>) => Uint8Array.from(frames.flatMap((frame) => [...frame]))
+
+it.live(
+  "records each part's frames in order, the pixels Canvas.rgba draws, and says each and how each process ended",
+  () =>
+    Effect.gen(function* () {
+      const { canvas } = yield* skia()
+      const { frames, ended, bytes } = yield* recorded(canvas, "rgba")
+      expect(Buffer.compare(bytes, joined(yield* drawn(canvas)))).toBe(0)
+      expect(frames.map(({ frame }) => frame).sort((a, b) => a - b)).toEqual(Array.from({ length: count }, (_, i) => i))
+      expect(frames.every(({ rgba }) => Option.isNone(rgba))).toBe(true)
+      // The first frame said comes with a picture of it, no wider than the frame.
+      expect(frames.some(({ thumbnail }) => Option.isSome(thumbnail) && thumbnail.value.width === size.width)).toBe(
+        true,
+      )
+      expect(ended.map(({ part }) => part).sort((a, b) => a - b)).toEqual([0, 1, 2])
+      expect(ended.every((end) => end._tag === "Exited" && end.code === 0)).toBe(true)
+    }).pipe(Effect.provide(services)),
+)
+
+it.live("records over a background, and as YUV what the frames over black convert to", () =>
+  Effect.gen(function* () {
+    const { canvas } = yield* skia()
+    const over = yield* recorded(canvas, "rgba", { background: "#204060" })
+    expect(Buffer.compare(over.bytes, joined(yield* drawn(canvas, "#204060")))).toBe(0)
+    const convert = Option.getOrThrow(yield* toYuv420)
+    const planes = yield* Effect.forEach(yield* drawn(canvas, "#000000"), (rgba) =>
+      convert(rgba, size.width, size.height),
+    )
+    const { bytes } = yield* recorded(canvas, "yuv420p")
+    expect(Buffer.compare(bytes, joined(planes))).toBe(0)
+  }).pipe(Effect.provide(services)),
+)
+
+it.live("gives back the pixels of a frame asked to keep, the ones its process got", () =>
+  Effect.gen(function* () {
+    const { canvas } = yield* skia()
+    const { frames, bytes } = yield* recorded(canvas, "rgba", { keep: true })
+    const ordered = [...frames].sort((a, b) => a.frame - b.frame).map(({ rgba }) => Option.getOrThrow(rgba))
+    expect(Buffer.compare(joined(ordered), bytes)).toBe(0)
+  }).pipe(Effect.provide(services)),
+)
+
+it.live("records the same through a canvas that only draws pixels, as RGBA and as YUV", () =>
+  Effect.gen(function* () {
+    const { canvas, loaded } = yield* skia()
+    const plain = yield* throughPixels(canvas, loaded)
+    for (const pixels of ["rgba", "yuv420p"] as const) {
+      const here = yield* recorded(plain, pixels)
+      const there = yield* recorded(canvas, pixels)
+      expect(Buffer.compare(here.bytes, there.bytes), pixels).toBe(0)
+      const colours = (frames: ReadonlyArray<Recorded>) =>
+        [...frames].sort((a, b) => a.frame - b.frame).map(({ frame, color }) => [frame, color])
+      expect(colours(here.frames)).toEqual(colours(there.frames))
+      expect(here.ended.every((end) => end._tag === "Exited" && end.code === 0)).toBe(true)
+    }
+  }).pipe(Effect.provide(services)),
+)
+
+it.live("records pixels handed over already drawn as they are", () =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem
+    const path = yield* Path.Path
+    const { canvas, loaded } = yield* skia()
+    const frames = yield* drawn(canvas)
+    const file = path.join(yield* fs.makeTempDirectoryScoped(), "given.raw")
+    for (const recording of [canvas, yield* throughPixels(canvas, loaded)]) {
+      yield* recording
+        .record(
+          {
+            ...size,
+            pixels: "rgba",
+            parts: [{ startFrame: Composition.FrameIndex.make(0), durationInFrames: count, command: keeps(file) }],
+            encoding: 1,
+            concurrency: 4,
+          },
+          (frame, record) => record({ _tag: "Pixels", rgba: frames[frame] ?? new Uint8Array() }),
+        )
+        .pipe(Stream.runDrain)
+      expect(Buffer.compare(yield* fs.readFile(file), joined(frames))).toBe(0)
+    }
+  }).pipe(Effect.provide(services)),
+)
+
+class Glitch extends Schema.TaggedError<Glitch>()("Glitch", { frame: Schema.Int }) {}
+
+it.live("fails as the frame that fails does, and says how a process that fails ended", () =>
+  Effect.gen(function* () {
+    const { canvas, loaded } = yield* skia()
+    const one = (command: readonly [string, ...Array<string>]) => ({
+      ...size,
+      pixels: "rgba" as const,
+      parts: [{ startFrame: Composition.FrameIndex.make(0), durationInFrames: count, command }] as const,
+      encoding: 1,
+      concurrency: 4,
+    })
+    for (const recording of [canvas, yield* throughPixels(canvas, loaded)]) {
+      const error = yield* recording
+        .record(one(["sh", "-c", "cat > /dev/null"]), (frame, record) =>
+          Effect.andThen(
+            frame === 5 ? Effect.fail(new Glitch({ frame })) : Effect.void,
+            record({ _tag: "Scene", scene: sceneOf(frame) }),
+          ),
+        )
+        .pipe(Stream.runDrain, Effect.flip)
+      expect(error).toMatchObject({ _tag: "Glitch", frame: 5 })
+
+      // A process that reads a little, complains and leaves.
+      const said = yield* recording
+        .record(one(["sh", "-c", "head -c 64 > /dev/null; echo no room left >&2; exit 3"]), (frame, record) =>
+          record({ _tag: "Scene", scene: sceneOf(frame) }),
+        )
+        .pipe(Stream.runCollect)
+      const ended = said.filter((event): event is Ended => event._tag !== "Recorded")
+      expect(ended).toHaveLength(1)
+      expect(ended[0]).toMatchObject({ _tag: "Exited", part: 0, code: 3 })
+      expect(ended[0]?._tag === "Exited" ? ended[0].stderr : "").toContain("no room left")
+
+      const missing = yield* recording
+        .record(one(["corte-no-such-program"]), (frame, record) => record({ _tag: "Scene", scene: sceneOf(frame) }))
+        .pipe(Stream.runCollect)
+      const unavailable = missing.filter((event): event is Ended => event._tag !== "Recorded")
+      expect(unavailable).toHaveLength(1)
+      expect(unavailable[0]?._tag).toBe("Unavailable")
+    }
+  }).pipe(Effect.provide(services)),
+)
+
+it.live("records through the cache: a frame it has goes in as the pixels kept, and nothing is drawn again", () =>
+  Effect.gen(function* () {
+    const { canvas, loaded } = yield* skia()
+    const cache = yield* Reuse.make("test")
+    const through = yield* cache.through({ prepare: () => Effect.succeed(canvas) }).prepare(loaded)
+    const first = yield* recorded(through, "rgba")
+    expect(Buffer.compare(first.bytes, joined(yield* drawn(canvas)))).toBe(0)
+    expect(first.frames.every(({ rgba }) => Option.isNone(rgba))).toBe(true)
+    expect(yield* cache.stats).toMatchObject({ hits: 0, misses: count })
+    const again = yield* recorded(through, "rgba")
+    expect(Buffer.compare(again.bytes, first.bytes)).toBe(0)
+    expect(yield* cache.stats).toMatchObject({ hits: count, misses: count })
+  }).pipe(withCache, Effect.scoped, Effect.provide(services)),
+)

@@ -40,6 +40,7 @@
     "./internal/composition": "./src/internal/composition.ts",
     "./internal/film-sound": "./src/internal/film-sound.ts",
     "./internal/drawn": "./src/render/drawn.ts",
+    "./internal/encoding": "./src/internal/encoding.ts",
     "./internal/footage-clip": "./src/internal/footage-clip.ts",
     "./internal/grid": "./src/internal/grid.ts",
     "./internal/text-lines": "./src/render/text-lines.ts",

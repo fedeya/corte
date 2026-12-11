@@ -4,11 +4,15 @@ import * as Context from "effect/Context"
 import * as Duration from "effect/Duration"
 import * as Effect from "effect/Effect"
 import * as Layer from "effect/Layer"
+import * as Option from "effect/Option"
 import type * as Path from "effect/Path"
 import * as Predicate from "effect/Predicate"
+import * as Queue from "effect/Queue"
 import * as Result from "effect/Result"
 import * as Schema from "effect/Schema"
+import * as Stream from "effect/Stream"
 import type * as Assets from "@corte/core/Assets"
+import * as Composition from "@corte/core/Composition"
 import {
   GpuUnavailableError,
   MissingAsset,
@@ -18,10 +22,14 @@ import {
   Device,
   DeviceInfo,
   type DrawError,
+  type Ended,
   RasterError,
   RasterFailedError,
   type RasterOperation,
   Rasterizer,
+  type Recordable,
+  type Recorded,
+  type RecordOptions,
 } from "@corte/core/Rasterizer"
 import type * as Pixels from "@corte/core/Pixels"
 import * as Scene from "@corte/core/Scene"
@@ -35,7 +43,7 @@ import { DrawSize } from "./draw-size.ts"
 
 const NativeFunction = Schema.declare(Predicate.isFunction)
 const decodeBinding = Schema.decodeUnknownEffect(
-  Schema.Struct({ SkiaRasterizer: NativeFunction, openGpu: NativeFunction }),
+  Schema.Struct({ SkiaRasterizer: NativeFunction, Recording: NativeFunction, openGpu: NativeFunction }),
 )
 const decodeGpu = Schema.decodeUnknownEffect(
   Schema.Struct({
@@ -51,9 +59,47 @@ const decodeMethods = Schema.decodeUnknownEffect(
     addVector: NativeFunction,
     drawScene: NativeFunction,
     addImage: NativeFunction,
+    record: NativeFunction,
     close: NativeFunction,
   }),
 )
+const decodeRecorder = Schema.decodeUnknownEffect(
+  Schema.Struct({
+    turn: NativeFunction,
+    draw: NativeFunction,
+    put: NativeFunction,
+    abandon: NativeFunction,
+    close: NativeFunction,
+  }),
+)
+// What a recording says each time it's asked: the frames it wants, the ones it recorded, the
+// processes that ended.
+const Turn = Schema.Struct({
+  wanted: Schema.Array(Schema.Int),
+  recorded: Schema.Array(
+    Schema.Struct({
+      frame: Schema.Int,
+      rasterMs: Schema.Finite,
+      color: Schema.Int,
+      picture: Schema.optional(Schema.Uint8Array),
+      pictureWidth: Schema.Int,
+      pictureHeight: Schema.Int,
+      rgba: Schema.optional(Schema.Uint8Array),
+    }),
+  ),
+  ended: Schema.Array(
+    Schema.Struct({
+      part: Schema.Int,
+      code: Schema.optional(Schema.Int),
+      unavailable: Schema.optional(Schema.String),
+      stderr: Schema.String,
+      wallSeconds: Schema.Finite,
+    }),
+  ),
+  done: Schema.Boolean,
+  failure: Schema.optional(Schema.String),
+})
+const decodeTurn = Schema.decodeUnknownEffect(Turn)
 const Rendered = Schema.Struct({
   bytes: Schema.Uint8Array,
   layerPixels: Schema.Array(Schema.Finite),
@@ -81,9 +127,10 @@ const load = Effect.fn("Skia.load")(function* () {
     ),
   )
   const outdated = (cause: unknown) => skiaError(new SkiaLoadError({ platform, path, cause }))
-  const { SkiaRasterizer, openGpu } = yield* decodeBinding(exports).pipe(Effect.mapError(outdated))
+  const { SkiaRasterizer, Recording, openGpu } = yield* decodeBinding(exports).pipe(Effect.mapError(outdated))
   const methods = yield* decodeMethods(SkiaRasterizer.prototype).pipe(Effect.mapError(outdated))
-  return { SkiaRasterizer, openGpu, methods, outdated }
+  const recorder = yield* decodeRecorder(Recording.prototype).pipe(Effect.mapError(outdated))
+  return { SkiaRasterizer, openGpu, methods, recorder, outdated }
 })
 
 type Binding = Effect.Success<ReturnType<typeof load>>
@@ -332,7 +379,7 @@ const textCommand = (
 
 const prepare = (binding: Binding, assets: Assets.Loaded, onGpu: boolean) =>
   Effect.gen(function* () {
-    const { SkiaRasterizer, methods } = binding
+    const { SkiaRasterizer, methods, recorder } = binding
     const native: unknown = yield* Effect.acquireRelease(
       Effect.try({
         try: (): unknown => Reflect.construct(SkiaRasterizer, [assets.files.map((font) => font.bytes), onGpu]),
@@ -366,13 +413,12 @@ const prepare = (binding: Binding, assets: Assets.Loaded, onGpu: boolean) =>
         })
       }
     }
-    const drawWith = (
+    // A frame as the native side draws it: its commands, the pixels they show, and its 3D.
+    const described = (
       scene: Drawn.Frame,
       layers: Layers.Layers,
       registered: ReadonlyArray<Bitmap>,
       nativeDraws: ReadonlyMap<string, NativeDraw>,
-      output: "layer" | "rgba" | "png",
-      background?: number,
     ) =>
       Effect.gen(function* () {
         const frames = new Map<string, string>()
@@ -512,6 +558,18 @@ const prepare = (binding: Binding, assets: Assets.Loaded, onGpu: boolean) =>
         }
         const root = yield* command(scene.root, "r", layers)
         const pixels = [...registered.filter(({ href }) => visibleLayers.has(href)), ...rawFrames.values()]
+        return { root, pixels, stages, spaces }
+      })
+    const drawWith = (
+      scene: Drawn.Frame,
+      layers: Layers.Layers,
+      registered: ReadonlyArray<Bitmap>,
+      nativeDraws: ReadonlyMap<string, NativeDraw>,
+      output: "layer" | "rgba" | "png",
+      background?: number,
+    ) =>
+      Effect.gen(function* () {
+        const { root, pixels, stages, spaces } = yield* described(scene, layers, registered, nativeDraws)
         return yield* Effect.tryPromise({
           try: (): Promise<typeof Rendered.Type> =>
             Promise.resolve(
@@ -596,10 +654,152 @@ const prepare = (binding: Binding, assets: Assets.Loaded, onGpu: boolean) =>
       Effect.flatMap(resolved(frame), ({ scene, layers, registered, nativeDraws }) =>
         drawWith(scene, layers, registered, nativeDraws, png ? "png" : "rgba", background),
       )
+    const record: Canvas["record"] = <E, R>(
+      options: RecordOptions,
+      frame: (
+        frame: Composition.FrameIndex,
+        record: (recordable: Recordable) => Effect.Effect<void, DrawError>,
+      ) => Effect.Effect<void, E, R>,
+    ) =>
+      Stream.callback<Recorded | Ended, E | DrawError, R>(
+        Effect.fnUntraced(function* (queue) {
+          const background = yield* backgroundOf(options.background)
+          const recording = yield* Effect.acquireRelease(
+            Effect.try({
+              try: (): unknown =>
+                Reflect.apply(methods.record, native, [
+                  {
+                    width: options.width,
+                    height: options.height,
+                    yuv: options.pixels === "yuv420p",
+                    background,
+                    parts: options.parts.map(({ startFrame, durationInFrames, command }) => ({
+                      start: startFrame,
+                      frames: durationInFrames,
+                      command,
+                    })),
+                    encoding: options.encoding,
+                    // A GPU draws fast with few frames at once; a CPU needs about half the cores.
+                    drawing: onGpu
+                      ? Math.max(2, Math.min(8, Math.round(options.concurrency / 3)))
+                      : Math.max(1, Math.round(options.concurrency / 2)),
+                  },
+                ]),
+              catch: failed("createSurface"),
+            }),
+            (recording) =>
+              Effect.sync(() => {
+                Reflect.apply(recorder.close, recording, [])
+              }),
+          )
+          // What a frame is recorded from, described and handed over: drawn where it's recorded.
+          const hand = (index: Composition.FrameIndex, source: Recordable) => {
+            if (source._tag === "Pixels") {
+              return Effect.try({
+                try: () => {
+                  Reflect.apply(recorder.put, recording, [native, index, source.rgba])
+                },
+                catch: failed("draw"),
+              })
+            }
+            return resolved(source.scene).pipe(
+              Effect.flatMap(({ scene, layers, registered, nativeDraws }) =>
+                described(scene, layers, registered, nativeDraws),
+              ),
+              Effect.flatMap(({ root, pixels, stages, spaces }) =>
+                Effect.try({
+                  try: () => {
+                    Reflect.apply(recorder.draw, recording, [
+                      native,
+                      index,
+                      JSON.stringify(root),
+                      pixels,
+                      stages,
+                      spaces,
+                      source.keep === true,
+                    ])
+                  },
+                  catch: failed("draw"),
+                }),
+              ),
+              Effect.catchTag("TextWithoutFontError", (error) => Effect.fail(error.inFrame(index))),
+            )
+          }
+          // A frame the recording asked for. One that can't be recorded stops the recording, and
+          // ends the stream as it failed.
+          const ask = (index: Composition.FrameIndex) =>
+            Effect.suspend(() => {
+              let handed = false
+              return frame(index, (source) =>
+                Effect.suspend(() => {
+                  if (handed) return Effect.die(`frame ${index} was recorded twice`)
+                  handed = true
+                  return hand(index, source)
+                }),
+              ).pipe(
+                Effect.andThen(
+                  Effect.suspend(() => (handed ? Effect.void : Effect.die(`frame ${index} was never recorded`))),
+                ),
+              )
+            }).pipe(
+              Effect.catchCause((cause) =>
+                Effect.sync(() => {
+                  Reflect.apply(recorder.abandon, recording, [`frame ${index} couldn't be recorded`])
+                }).pipe(Effect.andThen(Queue.failCause(queue, cause))),
+              ),
+            )
+          for (;;) {
+            const turn = yield* Effect.tryPromise({
+              try: (): Promise<unknown> => Promise.resolve(Reflect.apply(recorder.turn, recording, [])),
+              catch: failed("draw"),
+            }).pipe(Effect.flatMap((turn) => decodeTurn(turn).pipe(Effect.mapError(failed("draw")))))
+            yield* Queue.offerAll(queue, [
+              ...turn.recorded.map((recorded): Recorded => ({
+                _tag: "Recorded",
+                frame: Composition.FrameIndex.make(recorded.frame),
+                rasterMs: recorded.rasterMs,
+                color: `#${recorded.color.toString(16).padStart(6, "0")}`,
+                thumbnail:
+                  recorded.picture === undefined
+                    ? Option.none()
+                    : Option.some({
+                        width: recorded.pictureWidth,
+                        height: recorded.pictureHeight,
+                        rgba: recorded.picture,
+                      }),
+                rgba: Option.fromUndefinedOr(recorded.rgba),
+              })),
+              ...turn.ended.map((ended): Ended => {
+                if (ended.unavailable !== undefined) {
+                  return { _tag: "Unavailable", part: ended.part, reason: ended.unavailable }
+                }
+                if (ended.code === undefined) return { _tag: "Stopped", part: ended.part }
+                return {
+                  _tag: "Exited",
+                  part: ended.part,
+                  code: ended.code,
+                  stderr: ended.stderr,
+                  wallMs: ended.wallSeconds * 1000,
+                }
+              }),
+            ])
+            if (turn.done) return yield* Queue.end(queue)
+            if (turn.failure !== undefined) {
+              // A process that failed says so in how it ended; anything else is a frame that didn't draw.
+              const process = turn.failure.startsWith("the process of part ")
+              return yield* process ? Queue.end(queue) : Queue.fail(queue, failed("draw")(turn.failure))
+            }
+            yield* Effect.forEach(turn.wanted, (index) => Effect.forkScoped(ask(Composition.FrameIndex.make(index))), {
+              discard: true,
+            })
+          }
+        }),
+      )
     const canvas: Canvas = {
       rgba: (frame, options) =>
         Effect.flatMap(backgroundOf(options?.background), (background) => draw(frame, false, background)),
       png: (frame) => draw(frame, true),
+      record,
     }
     return canvas
   })

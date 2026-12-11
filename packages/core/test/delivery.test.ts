@@ -1,7 +1,7 @@
 import { expect, it } from "@effect/vitest"
-import { Duration, Effect, FileSystem, Layer, Path, Stream } from "effect"
+import { Duration, Effect, FileSystem, Path } from "effect"
 import { assets } from "../../../examples/hello-video/settings.ts"
-import { Composition, Film, Moment, Movie, Skia, Sound, Speech, Video } from "corte-video"
+import { Composition, Film, Moment, Movie, Sound, Speech, Video } from "corte-video"
 import { prepare } from "corte-video/Composition"
 import * as Loudness from "../src/internal/loudness.ts"
 import { services } from "../../../tests/support.ts"
@@ -270,23 +270,5 @@ it.effect("refuses a loudness no mix is delivered at", () =>
       const error = yield* Effect.flip(Movie.listen(prepared, { loudness }))
       expect(error._tag).toBe("SchemaError")
     }
-  }).pipe(Effect.provide(services)),
-)
-
-it.effect("hands the loudness to the Encoder's mix", () =>
-  Effect.gen(function* () {
-    const prepared = yield* prepare(movie(Sound.play(sine("sine", 0.1))), undefined)
-    const asked: Array<Movie.MixOptions | undefined> = []
-    const encoder = Movie.Encoder.of({
-      mix: (_, options) =>
-        Effect.sync(() => {
-          asked.push(options)
-        }).pipe(Effect.as(Effect.succeedNone), Effect.flatten),
-      write: ({ frames }) => Stream.runDrain(frames).pipe(Effect.as(undefined)),
-    })
-    yield* Movie.render(prepared, { output: "unused.mp4", loudness: -14 }).pipe(
-      Effect.provide([Skia.layer, Layer.succeed(Movie.Encoder, encoder)]),
-    )
-    expect(asked).toEqual([{ segment: undefined, loudness: -14 }])
   }).pipe(Effect.provide(services)),
 )

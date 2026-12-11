@@ -1,3 +1,4 @@
+import * as Clock from "effect/Clock"
 import * as Duration from "effect/Duration"
 import * as Effect from "effect/Effect"
 import * as FileSystem from "effect/FileSystem"
@@ -7,24 +8,25 @@ import * as Stream from "effect/Stream"
 import * as ChildProcess from "effect/process/ChildProcess"
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner"
 import * as Composition from "@corte/core/Composition"
+import * as Encoding from "@corte/core/internal/encoding"
 import * as MovieInternal from "@corte/core/internal/movie"
 import * as Rate from "@corte/core/internal/rate"
 import * as Reuse from "@corte/core/internal/reuse"
 import * as Movie from "@corte/core/Movie"
-import * as Rasterizer from "@corte/core/Rasterizer"
+import type * as Rasterizer from "@corte/core/Rasterizer"
 import type * as Monitor from "./terminal/monitor.ts"
 import type * as CliMeasure from "./measure.ts"
 
 // A render with --incremental, in segments: the movie is cut where its frames' keys say, and each
 // segment kept encoded. A segment whose frames are those of a kept one, sources and videos giving
-// what they gave, is joined into the movie as it was kept; the others are drawn, through the cache
-// of frames, and encoded in runs, each with a keyframe where a segment starts, then cut into their
-// segments without encoding again and kept. The sound is mixed once and laid under the whole.
+// what they gave, is joined into the movie as it was kept; the others are recorded, through the
+// cache of frames, each by an FFmpeg of its own, several at once, and kept. The sound is mixed once
+// and laid under the whole.
 
 /** What a render in segments did, besides its frames. */
 export interface Segmented {
   /** What FFmpeg reported it took to encode the segments drawn, added up; none when none were. */
-  readonly encoder: Movie.EncoderTimings
+  readonly encoder: { readonly cpuSeconds: number; readonly wallSeconds: number } | undefined
   readonly segments: number
   readonly reused: number
   /** Frames of the segments joined as they were kept: neither drawn nor read. */
@@ -33,95 +35,11 @@ export interface Segmented {
   readonly planMs: number
 }
 
-/**
- * The most segments encoded in one run: their keyframes go to FFmpeg as one expression, about 14
- * bytes each, and one argument holds 128 KiB on Linux. A film of thousands of one-frame shots
- * encodes in several runs.
- */
-export const segmentsPerRun = 1000
-
 /** The first line FFmpeg's `-version` gives and the rest of what it says, as one string. */
 const ffmpegVersion = Effect.gen(function* () {
   const spawner = yield* ChildProcessSpawner.ChildProcessSpawner
   return yield* spawner.string(ChildProcess.make("ffmpeg", ["-version"], { stdin: "ignore", stderr: "ignore" }))
 }).pipe(Effect.orElseSucceed(() => "unknown"))
-
-/** How many pictures the movie at `file` holds, counted from its packets, without decoding them. */
-const picturesIn = (file: string) =>
-  Effect.gen(function* () {
-    const spawner = yield* ChildProcessSpawner.ChildProcessSpawner
-    const out = yield* spawner.string(
-      ChildProcess.make(
-        "ffprobe",
-        [
-          "-v",
-          "error",
-          "-count_packets",
-          "-select_streams",
-          "v:0",
-          "-show_entries",
-          "stream=nb_read_packets",
-          "-of",
-          "csv=p=0",
-          file,
-        ],
-        { stdin: "ignore", stderr: "ignore" },
-      ),
-    )
-    return Number(out.trim())
-  }).pipe(Effect.orElseSucceed(() => Number.NaN))
-
-/**
- * Cuts `file`, encoded with a keyframe at each of `cuts` (its frames, from 0) and `frames` long,
- * into one movie for each stretch between them, without encoding again: their paths in order, or
- * nothing when FFmpeg can't, or doesn't cut where it was asked to.
- */
-const split = Effect.fnUntraced(function* (
-  file: string,
-  cuts: ReadonlyArray<number>,
-  frames: number,
-  format: Movie.Format,
-) {
-  const path = yield* Path.Path
-  const spawner = yield* ChildProcessSpawner.ChildProcessSpawner
-  const base = file.slice(0, -path.extname(file).length)
-  const code = yield* spawner
-    .exitCode(
-      ChildProcess.make(
-        "ffmpeg",
-        [
-          "-hide_banner",
-          "-loglevel",
-          "error",
-          "-nostdin",
-          "-y",
-          "-i",
-          file,
-          "-map",
-          "0:v:0",
-          "-c",
-          "copy",
-          "-f",
-          "segment",
-          "-segment_frames",
-          cuts.slice(1).join(","),
-          "-segment_format",
-          format,
-          "-reset_timestamps",
-          "1",
-          `${base}-%05d.${format}`,
-        ],
-        { stdin: "ignore", stdout: "ignore", stderr: "ignore" },
-      ),
-    )
-    .pipe(Effect.option)
-  if (Option.isNone(code) || code.value !== 0) return Option.none<ReadonlyArray<string>>()
-  // Each piece holds the frames it was cut for, or none is used.
-  const pieces = cuts.map((_, index) => `${base}-${String(index).padStart(5, "0")}.${format}`)
-  const counted = yield* Effect.forEach(pieces, picturesIn, { concurrency: 8 })
-  const exact = counted.every((count, index) => count === (cuts[index + 1] ?? frames) - (cuts[index] ?? 0))
-  return exact ? Option.some(pieces) : Option.none<ReadonlyArray<string>>()
-})
 
 /**
  * Renders `span` of `prepared` to `output` in segments through `cache`, drawing what's drawn with
@@ -225,75 +143,54 @@ export const render = Effect.fnUntraced(function* <E>({
   }
   yield* monitor.phase(undefined)
 
-  // The others, in runs of consecutive ones, each drawn and encoded at once.
-  // At most `segmentsPerRun` a run, so the keyframes FFmpeg is asked for fit in one argument.
-  const runs: Array<Array<(typeof segments)[number]>> = []
-  for (const [index, segment] of segments.entries()) {
-    if (found[index]?._tag === "Reused") continue
-    const last = runs.at(-1)
-    const previous = last?.at(-1)
-    const joins = last !== undefined && previous !== undefined && previous.to === segment.from
-    if (joins && last.length < segmentsPerRun) last.push(segment)
-    else runs.push([segment])
-  }
-  const pieces = new Map<number, ReadonlyArray<string>>()
-  for (const [index, segment] of segments.entries()) {
-    if (found[index]?._tag === "Reused") pieces.set(segment.from, [segment.file])
-  }
+  // The others recorded, each into its file, and kept with its frames' colours once it's encoded.
+  const missing = segments.filter((_, index) => found[index]?._tag !== "Reused")
   let cpuSeconds = 0
-  let wallSeconds = 0
   let encoded = false
-  for (const [index, run] of runs.entries()) {
-    const first = run[0]
-    const last = run.at(-1)
-    if (first === undefined || last === undefined) continue
-    const runSpan = { startFrame: span.startFrame + first.from, durationInFrames: last.to - first.from }
-    const file = path.join(directory, `run-${String(index).padStart(5, "0")}.${format}`)
-    const inner = run.map((segment) => segment.from - first.from)
-    const timings = yield* Movie.frames(prepared, { span: runSpan, concurrency: parallel, transparent }).pipe(
-      Stream.tap((frame) =>
-        monitor.drawn({
-          lane: 0,
-          index: frame.frame - span.startFrame,
-          picture: { width, height, rgba: frame.rgba, transparent: frame.transparent },
-          sceneMs: frame.sceneMs,
-          rasterMs: frame.rasterMs,
-          parts: measured.take(frame.frame),
-        }),
-      ),
-      Stream.run(Movie.sink(prepared, { span: runSpan, output: file, audio: false, encoder })),
-      Effect.provideService(MovieInternal.KeyframesAt, inner),
-      Effect.provideService(MovieInternal.FramesInFlight, parallel),
-      Effect.provideService(Rasterizer.Rasterizer, rasterizer),
-    )
-    if (timings !== undefined) {
-      encoded = true
-      cpuSeconds += timings.cpuSeconds
-      wallSeconds += timings.wallSeconds
-    }
-    // Cut into its segments and kept, each with its frames' colours; when it can't be cut, joined
-    // whole and not kept.
-    const cut = run.length === 1 ? Option.some([file]) : yield* split(file, inner, last.to - first.from, format)
-    if (Option.isNone(cut)) {
-      pieces.set(first.from, [file])
-      continue
-    }
-    pieces.set(first.from, cut.value)
-    yield* Effect.forEach(
-      run,
-      (segment, at) => {
-        const piece = cut.value[at]
-        if (piece === undefined) return Effect.void
+  const [first, ...rest] = missing.map((segment) => ({
+    startFrame: span.startFrame + segment.from,
+    durationInFrames: segment.to - segment.from,
+    file: segment.file,
+  }))
+  const recordingStarted = yield* Clock.currentTimeMillis
+  if (first !== undefined) {
+    const canvas = yield* rasterizer.prepare(prepared.assets)
+    yield* Encoding.record(prepared, canvas, {
+      format,
+      encoder: encoder ?? "libx264",
+      pieces: [first, ...rest],
+      concurrency: parallel,
+    }).pipe(
+      Stream.runForEach((said) => {
+        if (said._tag === "Drawn") {
+          return monitor.drawn({
+            lane: 0,
+            index: said.frame - span.startFrame,
+            color: Number.parseInt(said.color.slice(1), 16),
+            sceneMs: said.sceneMs,
+            rasterMs: said.rasterMs,
+            parts: measured.take(said.frame),
+            ...Option.match(said.thumbnail, {
+              onNone: () => ({}),
+              onSome: (thumbnail) => ({ picture: { ...thumbnail, transparent } }),
+            }),
+          })
+        }
+        const segment = missing[said.piece]
+        if (said.timings !== undefined) {
+          encoded = true
+          cpuSeconds += said.timings.cpuMs / 1000
+        }
+        if (segment === undefined) return Effect.void
         const colors = Array.from(monitor.render.colors.subarray(segment.from, segment.to))
-        return cache.segments.keep(segment.key, segment.frames, piece, colors)
-      },
-      { discard: true },
+        return cache.segments.keep(segment.key, segment.frames, segment.file, colors)
+      }),
     )
   }
+  const wallSeconds = ((yield* Clock.currentTimeMillis) - recordingStarted) / 1000
 
   // The pieces in order, over the sound mixed once.
-  const ordered = [...pieces.entries()].sort(([a], [b]) => a - b).flatMap(([, files]) => files)
-  const [head, ...rest] = ordered
+  const [head, ...tail] = segments.map(({ file }) => file)
   if (head === undefined) return yield* Effect.die("a render in segments has at least one frame")
   yield* monitor.phase("mixing the sound")
   const sound = path.join(directory, "soundtrack.wav")
@@ -304,8 +201,8 @@ export const render = Effect.fnUntraced(function* <E>({
         ...(scene === undefined ? {} : { scene }),
         ...(selection === undefined ? {} : { span: selection }),
       })
-  yield* monitor.phase(`joining ${ordered.length} segments${mixed ? " over the sound" : ""}`)
-  yield* Movie.join([head, ...rest], { output, soundtrack: mixed ? sound : undefined })
+  yield* monitor.phase(`joining ${segments.length} segments${mixed ? " over the sound" : ""}`)
+  yield* Movie.join([head, ...tail], { output, soundtrack: mixed ? sound : undefined })
   const segmented: Segmented = {
     encoder: encoded ? { cpuSeconds, wallSeconds } : undefined,
     segments: segments.length,

@@ -1,7 +1,7 @@
 import { describe, expect, it } from "@effect/vitest"
 import { Effect, FileSystem, Stream } from "effect"
 import { ChildProcess, ChildProcessSpawner } from "effect/process"
-import { Scene, type Rasterizer } from "corte-video"
+import { Scene } from "corte-video"
 import * as Still from "../src/render/still.ts"
 import { services } from "../../../tests/support.ts"
 
@@ -19,10 +19,7 @@ for (let y = 0; y < height; y++) {
   }
 }
 const frame = Scene.Frame({ width, height, root: Scene.Group({ children: [] }) })
-const canvas: Rasterizer.Canvas = {
-  rgba: () => Effect.succeed(pixels.slice()),
-  png: () => Effect.die("this canvas draws pixels only"),
-}
+const canvas = { rgba: () => Effect.succeed(pixels.slice()), png: () => Effect.die("this canvas draws pixels only") }
 
 /** A picture file decoded by FFmpeg, as RGB. */
 const rgbOf = Effect.fnUntraced(function* (bytes: Uint8Array, extension: string) {

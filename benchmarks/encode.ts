@@ -1,5 +1,5 @@
 import { BunRuntime, BunServices } from "@effect/platform-bun"
-import { Console, Deferred, Duration, Effect, Fiber, FileSystem, Layer, Path, Schema, Stdio, Stream } from "effect"
+import { Console, Deferred, Duration, Effect, Fiber, FileSystem, Path, Schema, Stdio, Stream } from "effect"
 import { FetchHttpClient } from "effect/http"
 import showcase from "../examples/showcase/Showcase.ts"
 import { Composition, Movie, Skia } from "corte-video"
@@ -31,15 +31,13 @@ const verify = Effect.fn("SkiaProbe.verify")(function* () {
         if (test === "cancel") {
           const secondFrame = yield* Deferred.make<void>()
           const encode = yield* Effect.forkScoped(
-            Movie.frames(prepared).pipe(
-              Stream.tap(({ index }) =>
-                index === 1 ? Deferred.succeed(secondFrame, undefined).pipe(Effect.andThen(Effect.never)) : Effect.void,
+            Movie.streamRender(prepared, { output }).pipe(
+              Stream.runForEach((said) =>
+                said._tag === "Drawn" && said.done === 2
+                  ? Deferred.succeed(secondFrame, undefined).pipe(Effect.andThen(Effect.never))
+                  : Effect.void,
               ),
-              Stream.run(Movie.sink(prepared, { output })),
-              Effect.provide([
-                Layer.succeed(Rasterizer, Rasterizer.of({ prepare: () => Effect.succeed(canvas) })),
-                Movie.Encoder.layer,
-              ]),
+              Effect.provideService(Rasterizer, Rasterizer.of({ prepare: () => Effect.succeed(canvas) })),
             ),
           )
           yield* Effect.raceFirst(
@@ -49,24 +47,27 @@ const verify = Effect.fn("SkiaProbe.verify")(function* () {
           yield* Fiber.interrupt(encode)
         } else {
           let supplied = 0
+          // Records the first frame it's handed, and fails the next.
           const failing = Rasterizer.of({
             prepare: () =>
               Effect.succeed({
-                png: canvas.png,
-                rgba: (frame, options) =>
-                  supplied++ === 0
-                    ? canvas.rgba(frame, options)
-                    : Effect.fail(
-                        new RasterError({
-                          reason: new RasterFailedError({ operation: "draw", cause: "injected failure" }),
-                        }),
-                      ),
+                ...canvas,
+                record: (options, frame) =>
+                  canvas.record(options, (index, record) =>
+                    frame(index, (source) =>
+                      supplied++ === 0
+                        ? record(source)
+                        : Effect.fail(
+                            new RasterError({
+                              reason: new RasterFailedError({ operation: "draw", cause: "injected failure" }),
+                            }),
+                          ),
+                    ),
+                  ),
               }),
           })
           const error = yield* Effect.flip(
-            Movie.render(prepared, { output, concurrency: 1 }).pipe(
-              Effect.provide([Layer.succeed(Rasterizer, failing), Movie.Encoder.layer]),
-            ),
+            Movie.render(prepared, { output, concurrency: 1 }).pipe(Effect.provideService(Rasterizer, failing)),
           )
           if (!error.message.includes("injected failure")) {
             return yield* new ProbeError({ message: `Unexpected failure: ${error.message}` })
@@ -97,7 +98,7 @@ const main = Effect.gen(function* () {
   const output = mode
 
   const [preparation, prepared] = yield* Effect.timed(Composition.prepare(showcase, undefined))
-  const result = yield* Movie.render(prepared, { output }).pipe(Effect.provide([Skia.layer, Movie.Encoder.layer]))
+  const result = yield* Movie.render(prepared, { output }).pipe(Effect.provide(Skia.layer))
   const prepareMs = Duration.toMillis(preparation)
   const peakRssMiB = yield* Effect.sync(() => process.resourceUsage().maxRSS / 1024)
   yield* Console.log(JSON.stringify({ ...result, prepareMs, totalMs: prepareMs + result.wallMs, peakRssMiB }))

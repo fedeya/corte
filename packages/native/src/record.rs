@@ -1,0 +1,784 @@
+//! A recording: frames drawn straight into the processes that encode them. JavaScript describes
+//! each frame the recording asks for and hears of it once it's with its encoder; the pixels stay
+//! here, drawn, converted and written on threads of the recording's own.
+//!
+//! A recording is made of parts, each a run of consecutive frames and the command that encodes
+//! it, fed on its standard input. A few parts are encoded at once, so their frames are asked for
+//! in turns, and each part's frames, drawn several at once, are written in order.
+
+use std::collections::{BTreeMap, VecDeque};
+use std::io::{Read, Write};
+use std::process::{Command, Stdio};
+use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
+use std::thread::JoinHandle;
+use std::time::{Duration, Instant};
+
+use napi::bindgen_prelude::{AsyncTask, Buffer, Error, Result, Uint8Array};
+use napi::{Env, Task};
+use napi_derive::napi;
+use video_skia::{Assets, scene};
+
+use super::{
+    Output, Pixels, PreparedSpace, Render, Size, SkiaRasterizer, SpaceDraw, TrackedBuffer,
+    gpu_workers_at_least, prepared_spaces, rgba_into_yuv420, yuv420_bytes,
+};
+
+/// A run of consecutive frames and the command that encodes it.
+#[napi(object)]
+pub struct RecordPart {
+    /// Its first frame, and how many it has.
+    pub start: u32,
+    pub frames: u32,
+    /// The program and its arguments. It reads the frames on its standard input.
+    pub command: Vec<String>,
+}
+
+#[napi(object)]
+pub struct RecordOptions {
+    pub width: i32,
+    pub height: i32,
+    /// Whether each process is fed planar YUV 4:2:0 (BT.709, limited range), or RGBA as drawn.
+    pub yuv: bool,
+    /// Drawn over it, as 0xRRGGBB, or left transparent without it.
+    pub background: Option<u32>,
+    pub parts: Vec<RecordPart>,
+    /// How many parts are encoded at once.
+    pub encoding: u32,
+    /// How many frames are drawn at once.
+    pub drawing: u32,
+}
+
+/// A frame recorded: drawn, and with its encoder's writer.
+#[napi(object, object_from_js = false)]
+pub struct RecordedFrame {
+    pub frame: u32,
+    pub raster_ms: f64,
+    /// Its average colour, as 0xRRGGBB.
+    pub color: u32,
+    /// A small picture of it, straight RGBA, now and then.
+    pub picture: Option<Buffer>,
+    pub picture_width: u32,
+    pub picture_height: u32,
+    /// Its pixels, when they were asked to be kept.
+    pub rgba: Option<TrackedBuffer>,
+    pub layer_pixels: Vec<f64>,
+    pub sksl_gpu_layers: u32,
+    pub sksl_gpu_sources: u32,
+    pub space_gpu: u32,
+    pub space_cpu: u32,
+    pub space_inputs_gpu: u32,
+    pub space_inputs_cpu: u32,
+}
+
+/// How a part's process ended.
+#[napi(object)]
+pub struct EndedPart {
+    /// Which part, by its place among them.
+    pub part: u32,
+    /// Its exit code, when it ran and ended by itself.
+    pub code: Option<i32>,
+    /// Why it couldn't be started, when it couldn't.
+    pub unavailable: Option<String>,
+    /// The end of what it wrote to its standard error.
+    pub stderr: String,
+    pub wall_seconds: f64,
+}
+
+/// What a recording has to say since it was last asked.
+#[napi(object, object_from_js = false)]
+pub struct Turn {
+    /// Frames it has room for, to be described and handed over.
+    pub wanted: Vec<u32>,
+    pub recorded: Vec<RecordedFrame>,
+    pub ended: Vec<EndedPart>,
+    /// Every frame is written and every process has ended.
+    pub done: bool,
+    /// Why it stopped, when a frame couldn't be drawn or a process failed.
+    pub failure: Option<String>,
+}
+
+struct Recorded {
+    frame: u32,
+    raster_ms: f64,
+    color: u32,
+    picture: Option<(Vec<u8>, u32, u32)>,
+    rgba: Option<Vec<u8>>,
+    layer_pixels: Vec<f64>,
+    counts: [u32; 6],
+}
+
+enum Source {
+    Scene {
+        json: String,
+        pixels: Vec<Pixels>,
+        spaces: Vec<PreparedSpace>,
+        keep: bool,
+    },
+    Pixels(Uint8Array),
+}
+
+struct Job {
+    frame: u32,
+    part: usize,
+    assets: Arc<Assets>,
+    source: Source,
+}
+
+/// What JavaScript lent a frame, held only to be let go of on its own thread.
+#[allow(dead_code)]
+enum Lent {
+    Layers(Vec<Pixels>),
+    Frame(Uint8Array),
+}
+
+struct Part {
+    start: u32,
+    end: u32,
+    command: Vec<String>,
+    /// The next frame to ask for, and the next to write.
+    ask: u32,
+    write: u32,
+    /// Frames asked for and not yet written.
+    in_works: usize,
+    /// Frames drawn, waiting for the ones before them.
+    ready: BTreeMap<u32, Vec<u8>>,
+    running: bool,
+    ended: bool,
+}
+
+#[derive(Default)]
+struct State {
+    parts: Vec<Part>,
+    jobs: VecDeque<Job>,
+    wanted: Vec<u32>,
+    recorded: Vec<Recorded>,
+    lent: Vec<Lent>,
+    ended: Vec<EndedPart>,
+    failure: Option<String>,
+    closed: bool,
+    /// Parts running, the next to start, and how many have ended.
+    running: usize,
+    next: usize,
+    finished: usize,
+    writers: Vec<JoinHandle<()>>,
+}
+
+struct Shared {
+    state: Mutex<State>,
+    /// Something to say to JavaScript; a job for a thread that draws; a frame for a writer.
+    news: Condvar,
+    work: Condvar,
+    ready: Condvar,
+    size: Size,
+    yuv: bool,
+    background: Option<u32>,
+    on_gpu: bool,
+    encoding: usize,
+    /// How many of a part's frames are in the works at once.
+    room: usize,
+    /// Buffers used before: of RGBA, and of what the processes are fed.
+    drawn: Mutex<Vec<Vec<u8>>>,
+    fed: Mutex<Vec<Vec<u8>>>,
+    pictured: Mutex<Option<Instant>>,
+}
+
+// A picture of a frame this often at most, this wide at most.
+const PICTURE_EVERY: Duration = Duration::from_millis(80);
+const PICTURE_WIDTH: u32 = 192;
+
+impl Shared {
+    fn lock(&self) -> MutexGuard<'_, State> {
+        self.state.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    fn rgba_bytes(&self) -> usize {
+        self.size.0 as usize * self.size.1 as usize * 4
+    }
+
+    fn take(pool: &Mutex<Vec<Vec<u8>>>) -> Vec<u8> {
+        pool.lock().unwrap_or_else(PoisonError::into_inner).pop().unwrap_or_default()
+    }
+
+    fn give(pool: &Mutex<Vec<Vec<u8>>>, buffer: Vec<u8>, most: usize) {
+        let mut pool = pool.lock().unwrap_or_else(PoisonError::into_inner);
+        if pool.len() < most {
+            pool.push(buffer);
+        }
+    }
+
+    fn fail(&self, state: &mut State, why: String) {
+        if state.failure.is_none() {
+            state.failure = Some(why);
+        }
+        self.news.notify_all();
+        self.work.notify_all();
+        self.ready.notify_all();
+    }
+}
+
+/// Starts the parts there's room for and asks for their frames, in turns. Called with the state held.
+fn schedule(shared: &Arc<Shared>, state: &mut State) {
+    if state.failure.is_some() || state.closed {
+        return;
+    }
+    while state.running < shared.encoding && state.next < state.parts.len() {
+        let at = state.next;
+        state.next += 1;
+        state.running += 1;
+        state.parts[at].running = true;
+        let shared = Arc::clone(shared);
+        state.writers.push(std::thread::spawn(move || write_part(&shared, at)));
+    }
+    loop {
+        let mut asked = false;
+        for part in state.parts.iter_mut().filter(|part| part.running && !part.ended) {
+            if part.in_works < shared.room && part.ask < part.end {
+                state.wanted.push(part.ask);
+                part.ask += 1;
+                part.in_works += 1;
+                asked = true;
+            }
+        }
+        if !asked {
+            break;
+        }
+    }
+    if !state.wanted.is_empty() {
+        shared.news.notify_all();
+    }
+}
+
+/// The end of what a process wrote to its standard error.
+fn tail(mut stderr: impl Read) -> String {
+    const KEPT: usize = 8192;
+    let mut kept = Vec::new();
+    let mut chunk = [0u8; 4096];
+    while let Ok(read) = stderr.read(&mut chunk) {
+        if read == 0 {
+            break;
+        }
+        kept.extend_from_slice(&chunk[..read]);
+        if kept.len() > 2 * KEPT {
+            kept.drain(..kept.len() - KEPT);
+        }
+    }
+    if kept.len() > KEPT {
+        kept.drain(..kept.len() - KEPT);
+    }
+    String::from_utf8_lossy(&kept).into_owned()
+}
+
+/// Runs a part's process and writes it the part's frames, in order, as they're drawn.
+fn write_part(shared: &Arc<Shared>, at: usize) {
+    let command = shared.lock().parts[at].command.clone();
+    let started = Instant::now();
+    let end = |code: Option<i32>, unavailable: Option<String>, stderr: String| {
+        let mut state = shared.lock();
+        let failed = unavailable.is_some() || code != Some(0);
+        let part = &mut state.parts[at];
+        part.ended = true;
+        part.running = false;
+        let unwritten = part.end - part.write;
+        part.ready.clear();
+        state.running -= 1;
+        state.finished += 1;
+        state.ended.push(EndedPart {
+            part: at as u32,
+            code,
+            unavailable,
+            stderr,
+            wall_seconds: started.elapsed().as_secs_f64(),
+        });
+        if failed || unwritten > 0 {
+            if !state.closed {
+                shared.fail(&mut state, format!("the process of part {at} failed"));
+            }
+        } else {
+            schedule(shared, &mut state);
+        }
+        shared.news.notify_all();
+    };
+    let Some((program, arguments)) = command.split_first() else {
+        return end(None, Some("no command".to_owned()), String::new());
+    };
+    let mut child = match Command::new(program)
+        .args(arguments)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::null())
+        .stderr(Stdio::piped())
+        .spawn()
+    {
+        Ok(child) => child,
+        Err(error) => return end(None, Some(error.to_string()), String::new()),
+    };
+    let errors = child.stderr.take().map(|stderr| std::thread::spawn(move || tail(stderr)));
+    let mut stdin = child.stdin.take();
+    let mut stopped = false;
+    loop {
+        let frame = {
+            let mut state = shared.lock();
+            loop {
+                if state.failure.is_some() || state.closed {
+                    stopped = true;
+                    break None;
+                }
+                let part = &mut state.parts[at];
+                if part.write == part.end {
+                    break None;
+                }
+                let next = part.write;
+                if let Some(frame) = part.ready.remove(&next) {
+                    break Some(frame);
+                }
+                state = shared.ready.wait(state).unwrap_or_else(PoisonError::into_inner);
+            }
+        };
+        let Some(frame) = frame else { break };
+        let wrote = stdin.as_mut().is_some_and(|stdin| stdin.write_all(&frame).is_ok());
+        Shared::give(&shared.fed, frame, 4 * shared.encoding * shared.room);
+        if !wrote {
+            // The process ended early: its exit code and what it said tell why.
+            break;
+        }
+        let mut state = shared.lock();
+        let part = &mut state.parts[at];
+        part.write += 1;
+        part.in_works -= 1;
+        schedule(shared, &mut state);
+    }
+    drop(stdin);
+    if stopped {
+        let _ = child.kill();
+    }
+    let code = child.wait().ok().and_then(|status| status.code());
+    let stderr = errors.and_then(|errors| errors.join().ok()).unwrap_or_default();
+    end(code, None, stderr);
+}
+
+/// A frame's average colour and, now and then, a small picture of it.
+fn glance(shared: &Shared, rgba: &[u8]) -> (u32, Option<(Vec<u8>, u32, u32)>) {
+    let (width, height) = (shared.size.0 as usize, shared.size.1 as usize);
+    let step = (width.max(height) / 96).max(1);
+    let (mut r, mut g, mut b, mut n) = (0u64, 0u64, 0u64, 0u64);
+    for y in (0..height).step_by(step) {
+        for x in (0..width).step_by(step) {
+            let at = (y * width + x) * 4;
+            // Over black, as a movie without transparency shows it.
+            let a = u64::from(rgba[at + 3]);
+            r += u64::from(rgba[at]) * a / 255;
+            g += u64::from(rgba[at + 1]) * a / 255;
+            b += u64::from(rgba[at + 2]) * a / 255;
+            n += 1;
+        }
+    }
+    let n = n.max(1);
+    let color = ((r / n) as u32) << 16 | ((g / n) as u32) << 8 | (b / n) as u32;
+    let due = {
+        let mut pictured = shared.pictured.lock().unwrap_or_else(PoisonError::into_inner);
+        let due = pictured.is_none_or(|at| at.elapsed() >= PICTURE_EVERY);
+        if due {
+            *pictured = Some(Instant::now());
+        }
+        due
+    };
+    if !due {
+        return (color, None);
+    }
+    let small_width = (width as u32).min(PICTURE_WIDTH).max(1);
+    let small_height = ((height as u64 * u64::from(small_width)) / width.max(1) as u64).max(1) as u32;
+    let mut small = Vec::with_capacity(small_width as usize * small_height as usize * 4);
+    for y in 0..small_height as usize {
+        let from_y = y * height / small_height as usize;
+        for x in 0..small_width as usize {
+            let from = (from_y * width + x * width / small_width as usize) * 4;
+            small.extend_from_slice(&rgba[from..from + 4]);
+        }
+    }
+    (color, Some((small, small_width, small_height)))
+}
+
+/// Draws a frame, or takes its pixels, and makes of it what its process is fed.
+fn record(shared: &Shared, job: Job) -> (std::result::Result<(Vec<u8>, Recorded), String>, Option<Lent>) {
+    let Job { frame, assets, source, .. } = job;
+    let (width, height) = (shared.size.0 as u32, shared.size.1 as u32);
+    let started = Instant::now();
+    let feed = |rgba: &[u8]| -> Result<Vec<u8>> {
+        let mut fed = Shared::take(&shared.fed);
+        if shared.yuv {
+            fed.resize(yuv420_bytes(width, height), 0);
+            rgba_into_yuv420(rgba, width, height, &mut fed)?;
+        } else {
+            fed.clear();
+            fed.extend_from_slice(rgba);
+        }
+        Ok(fed)
+    };
+    match source {
+        Source::Pixels(rgba) => {
+            let made = if rgba.len() != shared.rgba_bytes() {
+                Err(format!(
+                    "frame {frame} is {} bytes of RGBA, not the {} of a {width}×{height} frame",
+                    rgba.len(),
+                    shared.rgba_bytes()
+                ))
+            } else {
+                feed(&rgba).map_err(|error| format!("frame {frame}: {}", error.reason)).map(|fed| {
+                    let (color, picture) = glance(shared, &rgba);
+                    let recorded = Recorded {
+                        frame,
+                        raster_ms: started.elapsed().as_secs_f64() * 1000.,
+                        color,
+                        picture,
+                        rgba: None,
+                        layer_pixels: Vec::new(),
+                        counts: [0; 6],
+                    };
+                    (fed, recorded)
+                })
+            };
+            (made, Some(Lent::Frame(rgba)))
+        }
+        Source::Scene { json, pixels, spaces, keep } => {
+            let root: scene::Node = match serde_json::from_str(&json) {
+                Ok(root) => root,
+                Err(error) => {
+                    return (Err(format!("frame {frame} can't be read: {error}")), Some(Lent::Layers(pixels)));
+                }
+            };
+            drop(json);
+            let mut render = Render {
+                assets,
+                root,
+                size: shared.size,
+                on_gpu: shared.on_gpu,
+                pixels,
+                spaces,
+                output: Output::rgba(shared.background),
+                buffer: Shared::take(&shared.drawn),
+            };
+            let drawn = render.compute();
+            let lent = Lent::Layers(std::mem::take(&mut render.pixels));
+            drop(render);
+            let made = drawn
+                .and_then(|drawn| {
+                    let raster_ms = started.elapsed().as_secs_f64() * 1000.;
+                    let fed = feed(&drawn.bytes)?;
+                    let (color, picture) = glance(shared, &drawn.bytes);
+                    let rgba = if keep {
+                        Some(drawn.bytes)
+                    } else {
+                        Shared::give(&shared.drawn, drawn.bytes, 2 * shared.encoding * shared.room);
+                        None
+                    };
+                    let recorded = Recorded {
+                        frame,
+                        raster_ms,
+                        color,
+                        picture,
+                        rgba,
+                        layer_pixels: drawn.layer_pixels,
+                        counts: [
+                            drawn.sksl_gpu_layers,
+                            drawn.sksl_gpu_sources,
+                            drawn.space_gpu,
+                            drawn.space_cpu,
+                            drawn.space_inputs_gpu,
+                            drawn.space_inputs_cpu,
+                        ],
+                    };
+                    Ok((fed, recorded))
+                })
+                .map_err(|error| format!("frame {frame}: {}", error.reason));
+            (made, Some(lent))
+        }
+    }
+}
+
+/// A thread that draws: a job at a time, each handed to its part's writer.
+fn draw(shared: &Arc<Shared>) {
+    loop {
+        let job = {
+            let mut state = shared.lock();
+            loop {
+                if state.failure.is_some() || state.closed {
+                    return;
+                }
+                if let Some(job) = state.jobs.pop_front() {
+                    break job;
+                }
+                state = shared.work.wait(state).unwrap_or_else(PoisonError::into_inner);
+            }
+        };
+        let (frame, part) = (job.frame, job.part);
+        let (made, lent) = record(shared, job);
+        let mut state = shared.lock();
+        state.lent.extend(lent);
+        match made {
+            Ok((fed, recorded)) => {
+                state.parts[part].ready.insert(frame, fed);
+                state.recorded.push(recorded);
+                shared.ready.notify_all();
+                shared.news.notify_all();
+            }
+            Err(why) => shared.fail(&mut state, why),
+        }
+    }
+}
+
+#[napi]
+pub struct Recording {
+    shared: Arc<Shared>,
+    drawers: Mutex<Vec<JoinHandle<()>>>,
+}
+
+impl Recording {
+    /// The part a frame belongs to, once it was asked for.
+    fn part_of(state: &State, frame: u32) -> Result<usize> {
+        state
+            .parts
+            .iter()
+            .position(|part| (part.start..part.ask).contains(&frame))
+            .ok_or_else(|| Error::from_reason(format!("frame {frame} wasn't asked for")))
+    }
+
+    fn hand(&self, frame: u32, assets: Arc<Assets>, source: Source) -> Result<()> {
+        let mut state = self.shared.lock();
+        // A recording that stopped takes no more: what it was lent is let go of here.
+        if state.failure.is_some() || state.closed {
+            return Ok(());
+        }
+        let part = Self::part_of(&state, frame)?;
+        state.jobs.push_back(Job { frame, part, assets, source });
+        self.shared.work.notify_one();
+        Ok(())
+    }
+
+    // Through `&self`: a turn still waiting holds the recording, and closing has to end it.
+    fn stop(&self) {
+        let writers = {
+            let mut state = self.shared.lock();
+            state.closed = true;
+            self.shared.news.notify_all();
+            self.shared.work.notify_all();
+            self.shared.ready.notify_all();
+            std::mem::take(&mut state.writers)
+        };
+        let drawers = std::mem::take(&mut *self.drawers.lock().unwrap_or_else(PoisonError::into_inner));
+        for thread in drawers.into_iter().chain(writers) {
+            let _ = thread.join();
+        }
+        // Now that no thread holds any, what JavaScript lent is let go of on its thread.
+        let mut state = self.shared.lock();
+        state.jobs.clear();
+        state.lent.clear();
+        state.recorded.clear();
+        for part in &mut state.parts {
+            part.ready.clear();
+        }
+    }
+}
+
+impl Drop for Recording {
+    fn drop(&mut self) {
+        self.stop();
+    }
+}
+
+pub struct Turning(Arc<Shared>);
+
+pub struct Turned {
+    wanted: Vec<u32>,
+    recorded: Vec<Recorded>,
+    lent: Vec<Lent>,
+    ended: Vec<EndedPart>,
+    done: bool,
+    failure: Option<String>,
+}
+
+impl Task for Turning {
+    type Output = Turned;
+    type JsValue = Turn;
+
+    fn compute(&mut self) -> Result<Turned> {
+        let shared = &self.0;
+        let mut state = shared.lock();
+        loop {
+            let done = state.finished == state.parts.len();
+            // A failure is told once every process has been heard of, so its log comes with it.
+            let failed = state.failure.is_some() && state.running == 0;
+            let news = !state.wanted.is_empty() || !state.recorded.is_empty() || !state.lent.is_empty();
+            if done || failed || state.closed || (news && state.failure.is_none()) {
+                return Ok(Turned {
+                    wanted: if state.failure.is_some() { Vec::new() } else { std::mem::take(&mut state.wanted) },
+                    recorded: std::mem::take(&mut state.recorded),
+                    lent: std::mem::take(&mut state.lent),
+                    ended: std::mem::take(&mut state.ended),
+                    done: done && state.failure.is_none(),
+                    failure: if failed || state.closed {
+                        Some(state.failure.clone().unwrap_or_else(|| "the recording was closed".to_owned()))
+                    } else {
+                        None
+                    },
+                });
+            }
+            state = shared.news.wait(state).unwrap_or_else(PoisonError::into_inner);
+        }
+    }
+
+    fn resolve(&mut self, _env: Env, turned: Turned) -> Result<Turn> {
+        // On JavaScript's thread: what it lent is let go of here.
+        drop(turned.lent);
+        Ok(Turn {
+            wanted: turned.wanted,
+            recorded: turned
+                .recorded
+                .into_iter()
+                .map(|recorded| {
+                    let (picture, picture_width, picture_height) = match recorded.picture {
+                        Some((picture, width, height)) => (Some(Buffer::from(picture)), width, height),
+                        None => (None, 0, 0),
+                    };
+                    let [sksl_gpu_layers, sksl_gpu_sources, space_gpu, space_cpu, space_inputs_gpu, space_inputs_cpu] =
+                        recorded.counts;
+                    RecordedFrame {
+                        frame: recorded.frame,
+                        raster_ms: recorded.raster_ms,
+                        color: recorded.color,
+                        picture,
+                        picture_width,
+                        picture_height,
+                        rgba: recorded.rgba.map(TrackedBuffer),
+                        layer_pixels: recorded.layer_pixels,
+                        sksl_gpu_layers,
+                        sksl_gpu_sources,
+                        space_gpu,
+                        space_cpu,
+                        space_inputs_gpu,
+                        space_inputs_cpu,
+                    }
+                })
+                .collect(),
+            ended: turned.ended,
+            done: turned.done,
+            failure: turned.failure,
+        })
+    }
+}
+
+#[napi]
+impl Recording {
+    /// What happened since it was last asked, once something has: the frames it wants, the ones
+    /// it recorded, the processes that ended. One at a time.
+    #[napi]
+    pub fn turn(&self) -> AsyncTask<Turning> {
+        AsyncTask::new(Turning(Arc::clone(&self.shared)))
+    }
+
+    /// Hands over a frame it asked for, as JSON, to be drawn with `renderer`'s assets.
+    #[napi]
+    #[allow(clippy::too_many_arguments)]
+    pub fn draw(
+        &self,
+        renderer: &SkiaRasterizer,
+        frame: u32,
+        json: String,
+        pixels: Vec<Pixels>,
+        stages: Option<Vec<&corte_space::Renderer>>,
+        spaces: Option<Vec<SpaceDraw>>,
+        keep: bool,
+    ) -> Result<()> {
+        let assets = renderer
+            .assets
+            .clone()
+            .ok_or_else(|| Error::from_reason("Skia renderer is closed"))?;
+        let spaces = prepared_spaces(stages, spaces)?;
+        self.hand(frame, assets, Source::Scene { json, pixels, spaces, keep })
+    }
+
+    /// Hands over a frame it asked for, already drawn: straight RGBA.
+    #[napi]
+    pub fn put(&self, renderer: &SkiaRasterizer, frame: u32, rgba: Uint8Array) -> Result<()> {
+        let assets = renderer
+            .assets
+            .clone()
+            .ok_or_else(|| Error::from_reason("Skia renderer is closed"))?;
+        self.hand(frame, assets, Source::Pixels(rgba))
+    }
+
+    /// Stops it: a frame it asked for can't be described.
+    #[napi]
+    pub fn abandon(&self, why: String) {
+        let mut state = self.shared.lock();
+        self.shared.fail(&mut state, why);
+    }
+
+    /// Ends it, whatever it was doing: its processes are stopped and its threads joined.
+    #[napi]
+    pub fn close(&self) {
+        self.stop();
+    }
+}
+
+#[napi]
+impl SkiaRasterizer {
+    /// Starts recording frames into the processes of `options.parts`.
+    #[napi]
+    pub fn record(&self, options: RecordOptions) -> Result<Recording> {
+        if options.width <= 0 || options.height <= 0 {
+            return Err(Error::from_reason("a recording needs a size"));
+        }
+        let mut next = options.parts.first().map_or(0, |part| part.start);
+        let mut parts = Vec::with_capacity(options.parts.len());
+        for part in options.parts {
+            if part.start != next || part.frames == 0 || part.command.is_empty() {
+                return Err(Error::from_reason(
+                    "a recording's parts follow each other, and each has frames and a command",
+                ));
+            }
+            next = part.start + part.frames;
+            parts.push(Part {
+                start: part.start,
+                end: next,
+                command: part.command,
+                ask: part.start,
+                write: part.start,
+                in_works: 0,
+                ready: BTreeMap::new(),
+                running: false,
+                ended: false,
+            });
+        }
+        if parts.is_empty() {
+            return Err(Error::from_reason("a recording has at least one part"));
+        }
+        let drawing = options.drawing.clamp(1, 64) as usize;
+        let encoding = (options.encoding.max(1) as usize).min(parts.len());
+        if self.on_gpu {
+            gpu_workers_at_least(drawing);
+        }
+        let shared = Arc::new(Shared {
+            state: Mutex::new(State { parts, ..State::default() }),
+            news: Condvar::new(),
+            work: Condvar::new(),
+            ready: Condvar::new(),
+            size: (options.width, options.height),
+            yuv: options.yuv,
+            background: options.background,
+            on_gpu: self.on_gpu,
+            encoding,
+            // Twice what's drawn at once, shared among the parts: a frame waiting for each drawing.
+            room: (2 * drawing).div_ceil(encoding).max(2),
+            drawn: Mutex::new(Vec::new()),
+            fed: Mutex::new(Vec::new()),
+            pictured: Mutex::new(None),
+        });
+        let drawers = (0..drawing)
+            .map(|_| {
+                let shared = Arc::clone(&shared);
+                std::thread::spawn(move || draw(&shared))
+            })
+            .collect();
+        schedule(&shared, &mut shared.lock());
+        Ok(Recording { shared, drawers: Mutex::new(drawers) })
+    }
+}

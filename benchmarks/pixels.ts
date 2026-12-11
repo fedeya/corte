@@ -58,9 +58,7 @@ const one = Effect.fn("PixelsBenchmark.one")(function* (name: typeof Case.Type) 
   const output = path.join(yield* fs.makeTempDirectoryScoped(), "film.mp4")
   const longest = yield* Ref.make(0)
   yield* Effect.forkScoped(watchMainThread(longest))
-  const rendered = yield* Movie.render(prepared, { output, span, audio: false }).pipe(
-    Effect.provide([Skia.layer, Movie.Encoder.layer]),
-  )
+  const rendered = yield* Movie.render(prepared, { output, span, audio: false }).pipe(Effect.provide(Skia.layer))
   const frames = span?.durationInFrames ?? prepared.video.durationInFrames
   const result: Result = {
     case: name,
