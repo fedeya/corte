@@ -17,9 +17,9 @@ export const inspect = Command.make(
   "inspect",
   { ...sourceArgs, at, shot: namedShot },
   Effect.fn("CLI.inspect")(
-    function* ({ composition, input, nest, at, shot: selection }) {
-      const file = yield* near(composition)
-      const prepared = yield* Monitor.spinning(`preparing ${file}`, prepare(composition, input, nest))
+    function* ({ film, input, nest, at, shot: selection }) {
+      const file = yield* near(film)
+      const prepared = yield* Monitor.spinning(`preparing ${file}`, prepare(film, input, nest))
       const selected = Option.isSome(selection) ? yield* Shots.findShot(prepared, selection.value) : undefined
       const localFrame = yield* Position.toFrame(at, prepared.video.fps)
       const index = yield* Shots.globalFrame(selected, localFrame)

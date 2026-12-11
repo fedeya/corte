@@ -4,7 +4,7 @@ import * as Option from "effect/Option"
 import * as Schema from "effect/Schema"
 import * as Command from "effect/cli/Command"
 import * as Flag from "effect/cli/Flag"
-import * as Composition from "@corte/core/Composition"
+import * as Film from "@corte/core/Film"
 import * as MovieInternal from "@corte/core/internal/movie"
 import * as Output from "@corte/core/internal/output"
 import * as Layout from "@corte/core/internal/layout"
@@ -47,13 +47,13 @@ export const motion = Command.make(
     ),
   },
   Effect.fn("CLI.motion")(
-    function* ({ composition, input, nest, view, shot: named, range, every, output }) {
-      const file = yield* near(composition)
-      const prepared = yield* Monitor.spinning(`preparing ${file}`, prepare(composition, input, nest))
+    function* ({ film, input, nest, view, shot: named, range, every, output }) {
+      const file = yield* near(film)
+      const prepared = yield* Monitor.spinning(`preparing ${file}`, prepare(film, input, nest))
       const { fps, width, height, durationInFrames } = prepared.video
       const span = Option.isSome(range) ? yield* Position.toSpan(range.value, fps) : undefined
       const selected = yield* MovieInternal.select(prepared, { shot: Option.getOrUndefined(named), span })
-      const startFrame = selected?.startFrame ?? Composition.FrameIndex.make(0)
+      const startFrame = selected?.startFrame ?? Film.FrameIndex.make(0)
       const endFrame = startFrame + (selected?.durationInFrames ?? durationInFrames)
       const names = [...new Set(view.split(",").map((name) => name.trim()))].filter((name) => name !== "")
       const indices = Array.from(
@@ -64,7 +64,7 @@ export const motion = Command.make(
       const frames = yield* Monitor.spinning(
         `following ${names.join(", ")} over ${indices.length} frames`,
         Effect.forEach(indices, (index) =>
-          Effect.map(prepared.sceneAt(Composition.FrameIndex.make(index)), (picture): Motion.Frame => ({
+          Effect.map(prepared.sceneAt(Film.FrameIndex.make(index)), (picture): Motion.Frame => ({
             frame: index,
             shot: prepared.shots.find(
               ({ startFrame: start, durationInFrames: length }) => index >= start && index < start + length,

@@ -1,5 +1,5 @@
 import { Effect } from "effect"
-import { Composition, Film, Speech, Video } from "corte-video"
+import { Film, Speech, Video } from "corte-video"
 import { ClacFlinches, MegaShouts, light } from "../cast.ts"
 
 // #region show
@@ -18,7 +18,7 @@ const Stage = Video.view({
       ),
 })
 
-export default Film.composition({
+export default Film.make({
   video: { width: 1280, height: 720, fps: 30 },
   assets: { images: [MegaShouts, ClacFlinches] },
   timeline: () =>
@@ -36,11 +36,11 @@ export default Film.composition({
 })
   // #endregion
   .pipe(
-    Composition.provide([
+    Film.provide([
       Mega.toLayer(
         Speech.model("supertonic-3", { voice: "F2", language: "es" }),
       ),
       Clac.toLayer(Speech.model("kokoro", { voice: "bm_george" })),
     ]),
-    Composition.entry,
+    Film.entry,
   )

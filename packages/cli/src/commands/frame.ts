@@ -40,10 +40,10 @@ export const frame = Command.make(
   "frame",
   { ...sourceArgs, at, shot: namedShot, focus: focusViews, output: stillPath, quality, measure },
   Effect.fn("CLI.frame")(
-    function* ({ composition, input, nest, at, output, shot: named, focus, quality, measure }) {
+    function* ({ film, input, nest, at, output, shot: named, focus, quality, measure }) {
       const still = yield* stillOf(output, quality)
-      const file = yield* near(composition)
-      const prepared = yield* Monitor.spinning(`preparing ${file}`, prepare(composition, input, nest))
+      const file = yield* near(film)
+      const prepared = yield* Monitor.spinning(`preparing ${file}`, prepare(film, input, nest))
       const { fps } = prepared.video
       const selected = Option.isSome(named) ? yield* Shots.findShot(prepared, named.value) : undefined
       const index = yield* Shots.globalFrame(selected, yield* Position.toFrame(at, fps))

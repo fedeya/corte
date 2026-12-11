@@ -8,12 +8,12 @@ import * as RpcWorker from "effect/rpc/RpcWorker"
 import * as BunWorker from "@effect/platform-bun/BunWorker"
 import * as MovieInternal from "@corte/core/internal/movie"
 import * as SourceThreads from "@corte/core/internal/source-threads"
-import { Drawing, Film, type KeptReason, NotHere } from "./drawing.ts"
+import { Drawing, FilmUrl, type KeptReason, NotHere } from "./drawing.ts"
 
 // A render draws its sources on threads, one frame's source on each, as many as frames are drawn
 // at once: a source written in TypeScript runs on one core, and a render has them all. A thread
 // starts the first time it's needed, loads the film's module, prepares each source it's asked for
-// from the film's composition, and stops a while after its last draw, so a film without such
+// from the film, and stops a while after its last draw, so a film without such
 // sources starts none.
 
 // Bun's web `Worker`, which `BunWorker` drives: the workspace's types are Node's, which don't have it.
@@ -111,7 +111,7 @@ export const layer = (file: string, concurrency: number | undefined): Layer.Laye
         Layer.merge(Layer.succeed(Kept, kept)),
         Layer.provide(RpcClient.layerProtocolWorker({ minSize: 0, maxSize: size, timeToLive: "20 seconds" })),
         Layer.provide(BunWorker.layer(() => new Worker(workerUrl))),
-        Layer.provide(RpcWorker.layerInitialMessage(Film, Effect.succeed({ film }))),
+        Layer.provide(RpcWorker.layerInitialMessage(FilmUrl, Effect.succeed({ film }))),
         Layer.orDie,
       )
     }),

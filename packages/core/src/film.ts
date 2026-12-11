@@ -15,12 +15,25 @@ import * as Scope from "effect/Scope"
 import * as Struct from "effect/Struct"
 import * as Easing from "./easing.ts"
 import * as Captions from "./captions.ts"
-import * as Composition from "./composition.ts"
+import {
+  type Film,
+  Format,
+  FrameError,
+  FrameIndex,
+  FrameOutOfRangeError,
+  InvalidSceneError,
+  NestInsideItselfError,
+  NoProps,
+  type Prepared,
+  type ShotSpan,
+  type Spec,
+  UnknownShotError,
+} from "./internal/film-value.ts"
 import * as Cut from "./cut.ts"
 import type { Elements } from "./effect-ui/elements.ts"
 import { PictureSizes, type SceneTreeError } from "./effect-ui/renderer.ts"
 import type { Provided } from "./effect-ui/shared.ts"
-import * as Internal from "./internal/composition.ts"
+import * as Internal from "./internal/film-impl.ts"
 import * as Decoded from "./internal/decoded.ts"
 import * as DrawnBy from "./internal/drawn-by.ts"
 import * as Measure from "./internal/measure.ts"
@@ -107,6 +120,9 @@ export {
 } from "./internal/timeline.ts"
 // Only `Film.layout` provides the timeline's service, so only its type is public: it's what `R` names.
 export type { Timeline } from "./internal/timeline.ts"
+// The film as a value, preparing it and a prepared film: `Film.Film`, `Film.provide`, `Film.entry`,
+// `Film.prepare`, `Film.Prepared`, `Film.FrameIndex` and the errors a frame fails with.
+export * from "./internal/film-value.ts"
 
 /**
  * The film's moment now: one clock for the whole film, from its start.
@@ -661,7 +677,7 @@ const encode = (
  * happens, such as a `Deferred` nothing completes or `Effect.never`. `shot` is the key of the shot
  * still running it waited in, if any; a shot's own errors call it `key`. Film time doesn't wait on
  * the real world, and a layout may run the timeline more than once, so what the timeline reads from
- * outside is prepared before it: in a Layer given with `Composition.provide`, built once, whose
+ * outside is prepared before it: in a Layer given with `Film.provide`, built once, whose
  * service the timeline reads.
  *
  * @category errors
@@ -673,7 +689,7 @@ export class WaitsOutsideError extends Schema.TaggedError<WaitsOutsideError>("co
   override get message(): string {
     const where = this.shot === undefined ? "" : `In the shot "${this.shot}", `
     const when = `${where}at ${Moment.toSeconds(this.at)} s`
-    return `${when.charAt(0).toUpperCase()}${when.slice(1)} the timeline waits on something film time can't move: something outside the film, such as a file, a request or a promise, or something in it that never happens, such as a Deferred nothing completes or Effect.never. Prepare what it reads from outside before the film: build it in a Layer given with Composition.provide, which runs once, before film time starts, and read its service in the timeline`
+    return `${when.charAt(0).toUpperCase()}${when.slice(1)} the timeline waits on something film time can't move: something outside the film, such as a file, a request or a promise, or something in it that never happens, such as a Deferred nothing completes or Effect.never. Prepare what it reads from outside before the film: build it in a Layer given with Film.provide, which runs once, before film time starts, and read its service in the timeline`
   }
 }
 
@@ -1026,17 +1042,24 @@ const LayoutReason = Schema.Union([
 ])
 
 /**
- * Why a film can't be laid out.
+ * Why a film can't be laid out, or one of its nests: `nest` is then the nest's name, as `Film.nest`
+ * was given it, and the moments `reason` holds are the nest's own, from its zero, not the film's.
  *
  * @category errors
  */
 export class LayoutError extends Schema.TaggedError<LayoutError>("corte/Film/LayoutError")("LayoutError", {
   reason: LayoutReason,
+  /** The nest that can't be laid out, when it's a nest and not the film. */
+  nest: Schema.optionalKey(Schema.String),
 }) {
   override readonly cause = this.reason
 
   override get message(): string {
-    return this.reason.message
+    const why = this.reason.message
+    if (this.nest === undefined) return why
+    return this.reason._tag === "WaitsOutsideError"
+      ? `The nest "${this.nest}" can't be laid out: ${why}. A nest is laid out whole where Film.nest is called, before the film goes on, so it can't wait on the film's timeline either: pass it what it needs as a value`
+      : `The nest "${this.nest}" can't be laid out: ${why}`
   }
 }
 
@@ -1059,7 +1082,7 @@ export interface Layout {
   readonly keys: ReadonlyMap<string, Component.SharedKey.Any>
   /**
    * The sounds it plays, by name. The sound of the footage it plays is decoded once it's laid out,
-   * by `Film.composition`: a layout of its own has the placements, not those sounds.
+   * by `Film.make`: a layout of its own has the placements, not those sounds.
    */
   readonly sounds: ReadonlyMap<string, Sound.Sound>
   /** The WAV of each line's take, by the key `Timing`'s lines give. */
@@ -1094,7 +1117,7 @@ const runs = 8
  *   What it places, shots, sounds and lines, is kept from the last run only; anything else it does,
  *   a counter, a log, a write, happens once a run.
  * - So what the timeline needs from outside is prepared before it, in a Layer around it (with
- *   `Composition.provide` in a film), built once, and read in the timeline as a service.
+ *   `Film.provide` in a film), built once, and read in the timeline as a service.
  *
  * @category laying out
  */
@@ -1103,7 +1126,7 @@ export const layout = <E, R>(
 ): Effect.Effect<Layout, LayoutError | Exclude<E, InvalidValueError>, Exclude<Exclude<R, Scope.Scope>, Timeline>> =>
   Effect.map(run(timeline), ({ layout }) => layout)
 
-// Lays a film out, and keeps what draws each of its shots, for `Film.composition`. A line lasts as
+// Lays a film out, and keeps what draws each of its shots, for `Film.make`. A line lasts as
 // long as its take, which its voice says between runs: a run that meets lines without takes guesses
 // how long they last, and the layout asks for them and runs the timeline again, until one meets none.
 const run = Effect.fnUntraced(function* <E, R>(timeline: Effect.Effect<void, E, R>) {
@@ -1610,26 +1633,6 @@ export interface NestOptions {
   readonly size: Scene.Viewport
 }
 
-/**
- * A nest that can't be laid out as a cut: why, as a film that can't is, with the nest's name. Its
- * moments are the nest's own, from its zero.
- *
- * @category errors
- */
-export class NestError extends Schema.TaggedError<NestError>("corte/Film/NestError")("NestError", {
-  nest: Schema.String,
-  reason: LayoutReason,
-}) {
-  override readonly cause = this.reason
-
-  override get message(): string {
-    const why = this.reason.message
-    return this.reason._tag === "WaitsOutsideError"
-      ? `The nest "${this.nest}" can't be laid out: ${why}. A nest is laid out whole where Film.nest is called, before the film goes on, so it can't wait on the film's timeline either: pass it what it needs as a value`
-      : `The nest "${this.nest}" can't be laid out: ${why}`
-  }
-}
-
 const isNestName = Schema.is(Scene.AssetId)
 
 /**
@@ -1641,9 +1644,12 @@ const isNestName = Schema.is(Scene.AssetId)
  * program runs from its own zero, on the film's rules: `Effect.sleep` moves its time, `Film.now`
  * reads it, each `Film.shot` it starts is a shot of the nest, and `Film.overlay` started outside a
  * shot draws over it. It starts with the tempo in effect where it's called, and its `Random` is
- * seeded by its name. It's laid out whole there, so it can't wait on the film's timeline.
+ * seeded by its name. It's laid out whole there, so it can't wait on the film's timeline. When it
+ * can't be laid out, it fails as a film does, with a `LayoutError`, whose `nest` is its name.
  *
- * - **Its name** is required: tools print it and errors name it, never code, which passes the value.
+ * - **Its name** is required. In the timeline, code passes the nest by value; outside it there's no
+ *   value to pass, so the name finds it: `Film.nestOf(prepared, name)`, `--nest name`, what tools
+ *   print and what errors name.
  *   It's a valid asset id, `^[\w-]+$`, and no video, sound or other nest of the film has it.
  * - **Its size** is required, as a film's is: its shots' views read it in `Video.Size`.
  * - **Its sound** is mixed once, alone, in its own time, as a film's is: its groups, voices, fades
@@ -1702,7 +1708,7 @@ export const nest = <A, E, R>(
   name: string,
   program: Effect.Effect<A, E, R>,
   options: NestOptions,
-): Effect.Effect<Nest<A>, E | InvalidValueError | NestError, Exclude<Exclude<R, Scope.Scope>, Timeline> | Timeline> =>
+): Effect.Effect<Nest<A>, E | InvalidValueError | LayoutError, Exclude<Exclude<R, Scope.Scope>, Timeline> | Timeline> =>
   Effect.gen(function* () {
     if (!isNestName(name)) {
       return yield* refuse(
@@ -1757,11 +1763,13 @@ export const nest = <A, E, R>(
       parent.guessedInNests = true
     }
     const exit = yield* timelineExit(recorder, outcome).pipe(
-      Effect.mapError((reason) => new NestError({ nest: name, reason })),
+      Effect.mapError((reason) => new LayoutError({ nest: name, reason })),
     )
     // What the program failed with is the film's to handle, as a shot's is.
     const value = yield* exit
-    const timing = yield* settle(recorder).pipe(Effect.mapError(({ reason }) => new NestError({ nest: name, reason })))
+    const timing = yield* settle(recorder).pipe(
+      Effect.mapError(({ reason }) => new LayoutError({ nest: name, reason })),
+    )
     registerNest(parent, {
       name,
       at,
@@ -1818,7 +1826,7 @@ const placement = (video: Scene.Video, box: Laying.Box, size: Scene.Viewport, ro
 }
 
 // ---------------------------------------------------------------------------
-// A film as a composition.
+// A film as a value.
 // ---------------------------------------------------------------------------
 
 /**
@@ -1830,10 +1838,10 @@ const placement = (video: Scene.Video, box: Laying.Box, size: Scene.Viewport, ro
 export interface Options<Props, E, R, Sources extends Pixels.Any, C = never> {
   /**
    * Its size and frame rate, and nothing else: it lasts as long as its timeline keeps a shot on
-   * screen, so a `Composition.Spec`, which has a length, isn't one. Plain numbers, decoded when the
+   * screen, so a `Film.Spec`, which has a length, isn't one. Plain numbers, decoded when the
    * film is prepared: `fps: 30`, or `fps: 30000 / 1001` for NTSC's 29.97.
    */
-  readonly video: typeof Composition.Format.Encoded & {
+  readonly video: typeof Format.Encoded & {
     /** A film has no length to give: the type says so where a number is written. */
     readonly durationInFrames?:
       | "A film lasts as long as its timeline keeps a shot on screen: give a shot its length instead, Film.shot(View, { length: '3 seconds' })"
@@ -1873,13 +1881,13 @@ export type Needs<R> = Exclude<Exclude<Exclude<R, Assets.Assets>, Scope.Scope>, 
  * their cut, and plays what the timeline plays. A shot is on screen from the frame its start falls
  * in, so what starts with it is heard on its first frame. Every shot's view reads the moment, the fonts and
  * the cut (`Cut.Cut`). What the timeline needs, such as a `Tempo`, goes in `R`, for
- * `Composition.provide`. The timeline runs in film time, and may run more than once while its lines
+ * `Film.provide`. The timeline runs in film time, and may run more than once while its lines
  * are said, as `Film.layout` says: what it reads from outside, a file or a request, is prepared in a
- * Layer the composition provides, built once.
+ * Layer the film provides, built once.
  *
  * ```ts
  * import { Effect, Schema } from "effect"
- * import { Animation, Composition, Film, Moment, Sound, Tempo, Transition, Video } from "corte-video"
+ * import { Animation, Film, Moment, Sound, Tempo, Transition, Video } from "corte-video"
  *
  * const Title = Video.view({
  *   name: "Title",
@@ -1913,7 +1921,7 @@ export type Needs<R> = Exclude<Exclude<Exclude<R, Assets.Assets>, Scope.Scope>, 
  *   render: (age) => Math.sin(2 * Math.PI * 60 * age) * Math.exp(-age * 12),
  * })
  *
- * export default Film.composition({
+ * export default Film.make({
  *   video: { width: 1920, height: 1080, fps: 30 },
  *   timeline: () =>
  *     Effect.gen(function* () {
@@ -1931,65 +1939,60 @@ export type Needs<R> = Exclude<Exclude<Exclude<R, Assets.Assets>, Scope.Scope>, 
  *         { transition: Transition.fade("0.4 seconds") },
  *       )
  *     }),
- * }).pipe(Composition.provide(Tempo.layer({ bpm: 96 })), Composition.entry)
+ * }).pipe(Film.provide(Tempo.layer({ bpm: 96 })), Film.entry)
  * ```
  *
  * @category constructors
  */
-export function composition<E = never, R = never, Sources extends Pixels.Any = never, C = never>(
+export function make<E = never, R = never, Sources extends Pixels.Any = never, C = never>(
   options: Options<Record<never, never>, E, R, Sources, C> & { readonly props?: undefined },
-): Composition.Composition<
+): Film<
+  NoProps,
   Exclude<E, InvalidValueError> | C | LayoutError | ShotBetweenFramesError | SceneTreeError | Pixels.Error<Sources>,
-  Needs<R> | Pixels.Services<Sources>,
-  Composition.NoProps
+  Needs<R> | Pixels.Services<Sources>
 >
 /**
  * A film that takes props: `--input` holds them as JSON, decoded with `props`, and its timeline gets them.
  *
  * @category constructors
  */
-export function composition<Props, E = never, R = never, Sources extends Pixels.Any = never, C = never>(
+export function make<Props, E = never, R = never, Sources extends Pixels.Any = never, C = never>(
   options: Options<Props, E, R, Sources, C> & { readonly props: Schema.Codec<Props, unknown> },
-): Composition.Composition<
+): Film<
+  Props,
   Exclude<E, InvalidValueError> | C | LayoutError | ShotBetweenFramesError | SceneTreeError | Pixels.Error<Sources>,
-  Needs<R> | Pixels.Services<Sources>,
-  Props
+  Needs<R> | Pixels.Services<Sources>
 >
-export function composition<Props, E, R, Sources extends Pixels.Any, C>(
+export function make<Props, E, R, Sources extends Pixels.Any, C>(
   options:
     | (Options<Record<never, never>, E, R, Sources, C> & { readonly props?: undefined })
     | (Options<Props, E, R, Sources, C> & { readonly props: Schema.Codec<Props, unknown> }),
 ):
-  | Composition.Composition<
+  | Film<
+      NoProps,
       Exclude<E, InvalidValueError> | C | LayoutError | ShotBetweenFramesError | SceneTreeError | Pixels.Error<Sources>,
-      Needs<R> | Pixels.Services<Sources>,
-      Composition.NoProps
+      Needs<R> | Pixels.Services<Sources>
     >
-  | Composition.Composition<
+  | Film<
+      Props,
       Exclude<E, InvalidValueError> | C | LayoutError | ShotBetweenFramesError | SceneTreeError | Pixels.Error<Sources>,
-      Needs<R> | Pixels.Services<Sources>,
-      Props
+      Needs<R> | Pixels.Services<Sources>
     > {
-  // A film's nests draw with the film's assets, so its sources are all the composition declares.
+  // A film's nests draw with the film's assets, so its sources are all the film declares.
   const sources = options.assets?.sources ?? []
   if (options.props === undefined) {
     const { timeline } = options
-    return new Internal.CompositionImpl<
+    return new Internal.FilmImpl<
+      NoProps,
       Exclude<E, InvalidValueError> | C | LayoutError | ShotBetweenFramesError | SceneTreeError | Pixels.Error<Sources>,
-      Needs<R> | Pixels.Services<Sources>,
-      Composition.NoProps
-    >({
-      video: options.video,
-      props: Composition.NoProps,
-      prepare: (props) => prepare(options, timeline(props)),
-      sources,
-    })
+      Needs<R> | Pixels.Services<Sources>
+    >({ video: options.video, props: NoProps, prepare: (props) => prepare(options, timeline(props)), sources })
   }
   const { timeline } = options
-  return new Internal.CompositionImpl<
+  return new Internal.FilmImpl<
+    Props,
     Exclude<E, InvalidValueError> | C | LayoutError | ShotBetweenFramesError | SceneTreeError | Pixels.Error<Sources>,
-    Needs<R> | Pixels.Services<Sources>,
-    Props
+    Needs<R> | Pixels.Services<Sources>
   >({ video: options.video, props: options.props, prepare: (props) => prepare(options, timeline(props)), sources })
 }
 
@@ -2002,10 +2005,10 @@ export function composition<Props, E, R, Sources extends Pixels.Any, C>(
  * name, as `Film.shot` keys it and `--shot` finds it, or, with no key asked and none keyed by the
  * view's name, the view's first, as `Cut.find` finds it. A nest's shots are its own: draw one from
  * the nest `Film.nestOf` gives. When the film has no such shot, or `at` is before the shot or past
- * it, a `Composition.FrameError` says so.
+ * it, a `Film.FrameError` says so.
  *
  * ```ts
- * import { Composition, Film, Video } from "corte-video"
+ * import { Film, Video } from "corte-video"
  * import { Effect, Schema } from "effect"
  *
  * const Title = Video.view({
@@ -2018,7 +2021,7 @@ export function composition<Props, E, R, Sources extends Pixels.Any, C>(
  *   },
  * })
  *
- * const film = Film.composition({
+ * const film = Film.make({
  *   video: { width: 320, height: 80, fps: 30 },
  *   timeline: () =>
  *     Effect.gen(function* () {
@@ -2029,7 +2032,7 @@ export function composition<Props, E, R, Sources extends Pixels.Any, C>(
  *
  * // "Night 15": the night half a second in, as the film draws it.
  * export const check = Effect.gen(function* () {
- *   const prepared = yield* Composition.prepare(film)
+ *   const prepared = yield* Film.prepare(film)
  *   return yield* Film.still(prepared, Title, { key: "night", at: "0.5 seconds" })
  * })
  * ```
@@ -2037,33 +2040,34 @@ export function composition<Props, E, R, Sources extends Pixels.Any, C>(
  * @category shots
  */
 export const still = <E>(
-  prepared: Composition.Prepared<E>,
+  prepared: Prepared<E>,
   view: { readonly definition: { readonly name: string } },
   options: { readonly at?: Duration.Input | undefined; readonly key?: string | undefined } = {},
-): Effect.Effect<Scene.Frame, E | Composition.FrameError> =>
+): Effect.Effect<Scene.Frame, E | FrameError> =>
   Effect.suspend(() => prepared[Internal.StillId](view.definition.name, options.key, options.at ?? Duration.zero)).pipe(
     Effect.withSpan("Film.still"),
   )
 
 /**
- * A nest the prepared film lays out, by the name `Film.nest` gave it, as a composition of its own:
- * at its size, in its own time, with its own shots, its sound, its captions and what its
+ * A nest the prepared film lays out, by the name `Film.nest` gave it, prepared on its own as a film
+ * is: its cut at its size, in its own time, with its own shots, its sound, its captions and what its
  * layout found likely wrong on its own frames. Whatever takes a prepared film takes it: `Film.still`
  * draws one of its shots, `Movie.render` renders it alone, as `--nest` does for every command. Its
- * captions aren't drawn on it: the film draws them over its own frames. When the film lays out no
- * such nest, a `Composition.FrameError` lists the ones it does.
+ * captions aren't drawn on it: the film draws them over its own frames. A nest's own nests are the
+ * film's: ask the film for one a nest places, not that nest. When the film lays out no such nest,
+ * a `Film.FrameError` lists the ones it does.
  *
  * ```ts
- * import { Composition, Film, Video } from "corte-video"
+ * import { Film, Video } from "corte-video"
  * import { Effect } from "effect"
  *
  * const Goal = Video.view({ name: "Goal", view: (h) => h.group() })
  *
- * declare const film: Composition.Composition<never, never, void>
+ * declare const film: Film.Film
  *
  * // The goal in the replay, half a second in, at the replay's size.
  * export const check = Effect.gen(function* () {
- *   const prepared = yield* Composition.prepare(film)
+ *   const prepared = yield* Film.prepare(film)
  *   const replay = yield* Film.nestOf(prepared, "replay")
  *   return yield* Film.still(replay, Goal, { at: "0.5 seconds" })
  * })
@@ -2071,10 +2075,7 @@ export const still = <E>(
  *
  * @category shots
  */
-export const nestOf = <E>(
-  prepared: Composition.Prepared<E>,
-  name: string,
-): Effect.Effect<Composition.Prepared<E>, Composition.FrameError> =>
+export const nestOf = <E>(prepared: Prepared<E>, name: string): Effect.Effect<Prepared<E>, FrameError> =>
   findNest(prepared, name).pipe(Effect.withSpan("Film.nestOf"))
 
 /**
@@ -2092,7 +2093,7 @@ export class ShotBetweenFramesError extends Schema.TaggedError<ShotBetweenFrames
 }
 
 const decodeFormat = Schema.decodeUnknownEffect(
-  Composition.Format.annotate({
+  Format.annotate({
     messageUnexpectedKey:
       "A film's video takes its width, height and fps alone: it lasts as long as its timeline keeps a shot on screen",
   }),
@@ -2120,7 +2121,7 @@ const withFootage = Effect.fnUntraced(function* (layout: Layout, footage: Readon
 
 const prepare = Effect.fnUntraced(function* <E, R, Sources extends Pixels.Any, C>(
   options: {
-    readonly video: typeof Composition.Format.Encoded
+    readonly video: typeof Format.Encoded
     readonly assets?: Assets.Options<Sources> | undefined
     readonly captions?: Captions.Options<C> | undefined
   },
@@ -2150,7 +2151,7 @@ const prepare = Effect.fnUntraced(function* <E, R, Sources extends Pixels.Any, C
     ...[...nests].map(([name, laid]) => [name, laid.size] as const),
   ])
   const { timing } = laidOut
-  const video: Composition.Spec = Object.freeze({ ...format, durationInFrames: framesBefore(timing.end, fps) })
+  const video: Spec = Object.freeze({ ...format, durationInFrames: framesBefore(timing.end, fps) })
   // Each line with a caption, from the frame it's heard on, while it's heard and a little after: from
   // the timeline's lines, so neither burning them in nor exporting them waits for the mix.
   const linger = options.captions?.linger
@@ -2380,10 +2381,10 @@ const prepare = Effect.fnUntraced(function* <E, R, Sources extends Pixels.Any, C
       return Decoded.has(before) && Decoded.has(after) ? Decoded.mark(blended) : blended
     })
 
-    const pictureAt = Effect.fnUntraced(function* (frame: Composition.FrameIndex) {
+    const pictureAt = Effect.fnUntraced(function* (frame: FrameIndex) {
       if (frame >= durationInFrames) {
-        return yield* new Composition.FrameError({
-          reason: new Composition.FrameOutOfRangeError({ frame, durationInFrames: durationInFrames }),
+        return yield* new FrameError({
+          reason: new FrameOutOfRangeError({ frame, durationInFrames: durationInFrames }),
         })
       }
       const index = shots.findIndex(({ first, last }) => first <= frame && frame < last)
@@ -2420,7 +2421,7 @@ const prepare = Effect.fnUntraced(function* <E, R, Sources extends Pixels.Any, C
     })
 
     // The shots, and the overlays over the film on at the frame over them, outside the shots' transitions.
-    const withOverlays = (frame: Composition.FrameIndex) =>
+    const withOverlays = (frame: FrameIndex) =>
       Effect.flatMap(pictureAt(frame), (picture) => over(picture, onAt(undefined, frame), frame))
 
     return { cut, ordered, shots, entrances, overlays, drawShot, withOverlays }
@@ -2459,7 +2460,7 @@ const prepare = Effect.fnUntraced(function* <E, R, Sources extends Pixels.Any, C
   // A frame with each placement of a nest drawn in: the nest's frame its time falls in, as a video's
   // is, held before its first and past its last, clipped to its canvas, then fitted into its box and
   // clipped to it. A nest's frame may place nests of its own, drawn in the same way.
-  type NestFrame = Composition.NestInsideItselfError["through"][number]
+  type NestFrame = NestInsideItselfError["through"][number]
   const withNests = (
     picture: Scene.Frame,
     ancestors: ReadonlyArray<NestFrame> = [],
@@ -2493,15 +2494,13 @@ const prepare = Effect.fnUntraced(function* <E, R, Sources extends Pixels.Any, C
         case "Video": {
           const nested = nestPictures.get(given.asset)
           if (nested === undefined) return Effect.succeed(given)
-          const frame = Composition.FrameIndex.make(nestFrame(given.time, fps, nested.end))
+          const frame = FrameIndex.make(nestFrame(given.time, fps, nested.end))
           const current = { nest: given.asset, frame }
           const from = around.findIndex((entry) => entry.nest === current.nest && entry.frame === current.frame)
           if (from >= 0) {
             return Effect.fail(
-              new Composition.FrameError({
-                reason: new Composition.NestInsideItselfError({
-                  through: [current, ...around.slice(from + 1), current],
-                }),
+              new FrameError({
+                reason: new NestInsideItselfError({ through: [current, ...around.slice(from + 1), current] }),
               }),
             )
           }
@@ -2560,8 +2559,8 @@ const prepare = Effect.fnUntraced(function* <E, R, Sources extends Pixels.Any, C
       const placed = picked === undefined ? undefined : shots[ordered.indexOf(picked)]
       if (placed === undefined) {
         return Effect.fail(
-          new Composition.FrameError({
-            reason: new Composition.UnknownShotError({
+          new FrameError({
+            reason: new UnknownShotError({
               asked: { _tag: "View", view: name, ...(key === undefined ? {} : { key }) },
               shots: ordered.map((shot) => ({ key: shot.key, view: shot.view })),
               ...withShot(name, key),
@@ -2577,7 +2576,7 @@ const prepare = Effect.fnUntraced(function* <E, R, Sources extends Pixels.Any, C
       const durationInFrames = placed.last - placed.first
       if (frame < 0 || frame >= durationInFrames) {
         return Effect.fail(
-          new Composition.FrameError({
+          new FrameError({
             reason: outsideShot({ key: placed.shot.key, startFrame: placed.first, durationInFrames }, frame),
           }),
         )
@@ -2586,7 +2585,7 @@ const prepare = Effect.fnUntraced(function* <E, R, Sources extends Pixels.Any, C
     }
 
   // A picture's shots on its frames, with the frames each one's entrance blends.
-  const spansOf = ({ shots, entrances }: Picture): ReadonlyArray<Composition.ShotSpan> =>
+  const spansOf = ({ shots, entrances }: Picture): ReadonlyArray<ShotSpan> =>
     shots.map(({ shot, first, last }, index) => {
       const blend = entrances[index]
       return {
@@ -2594,14 +2593,14 @@ const prepare = Effect.fnUntraced(function* <E, R, Sources extends Pixels.Any, C
         view: shot.view,
         start: shot.start,
         end: shot.end,
-        startFrame: Composition.FrameIndex.make(first),
+        startFrame: FrameIndex.make(first),
         durationInFrames: last - first,
         ...(shot.transition === undefined || blend === undefined || blend.frames === 0
           ? {}
           : {
               transition: {
                 name: shot.transition.name,
-                startFrame: Composition.FrameIndex.make(blend.from),
+                startFrame: FrameIndex.make(blend.from),
                 durationInFrames: blend.frames,
               },
             }),
@@ -2616,12 +2615,12 @@ const prepare = Effect.fnUntraced(function* <E, R, Sources extends Pixels.Any, C
   const warningOf = (
     problem: Problem,
     end: Moment.Moment,
-    frameOf: (moment: Moment.Moment) => Composition.FrameIndex,
-    last: Composition.FrameIndex,
+    frameOf: (moment: Moment.Moment) => FrameIndex,
+    last: FrameIndex,
   ) =>
     Match.valueTags(problem, {
       SoundBeforeStart: (problem) => ({
-        frame: Composition.FrameIndex.make(0),
+        frame: FrameIndex.make(0),
         message: `"${problem.sound}" starts ${seconds(Moment.distance(problem.start, Moment.zero))} before the film: what plays before the film starts isn't heard`,
       }),
       SoundPastEnd: (problem) => ({
@@ -2678,8 +2677,8 @@ const prepare = Effect.fnUntraced(function* <E, R, Sources extends Pixels.Any, C
   const ownWarnings = (
     timing: Timing,
     overlays: Picture["overlays"],
-    frameOf: (moment: Moment.Moment) => Composition.FrameIndex,
-    last: Composition.FrameIndex,
+    frameOf: (moment: Moment.Moment) => FrameIndex,
+    last: FrameIndex,
   ) => [
     ...timing.problems.map((problem) => warningOf(problem, timing.end, frameOf, last)),
     // An overlay on for some time, but within a frame: no frame shows it.
@@ -2694,11 +2693,10 @@ const prepare = Effect.fnUntraced(function* <E, R, Sources extends Pixels.Any, C
     cut: { readonly timing: Timing; readonly durationInFrames: number; readonly overlays: Picture["overlays"] },
     unplayed: boolean,
   ) => {
-    const last = Composition.FrameIndex.make(Math.max(0, cut.durationInFrames - 1))
-    const frameOf = (moment: Moment.Moment) =>
-      Composition.FrameIndex.make(Math.min(last, Math.max(0, Moment.toFrame(moment, fps))))
+    const last = FrameIndex.make(Math.max(0, cut.durationInFrames - 1))
+    const frameOf = (moment: Moment.Moment) => FrameIndex.make(Math.min(last, Math.max(0, Moment.toFrame(moment, fps))))
     const played = Nests.firstPlayed(cut.timing, nests)
-    const first = Composition.FrameIndex.make(0)
+    const first = FrameIndex.make(0)
     const named = unplayed ? [...nests.keys()] : [...played.keys()]
     const inNests = named.flatMap((name) => {
       const laid = nests.get(name)
@@ -2715,7 +2713,7 @@ const prepare = Effect.fnUntraced(function* <E, R, Sources extends Pixels.Any, C
   }
   const warnings = warningsOf({ timing, durationInFrames: video.durationInFrames, overlays }, true)
   const drawCaption = options.captions?.draw
-  const sceneAt = Effect.fnUntraced(function* (frame: Composition.FrameIndex) {
+  const sceneAt = Effect.fnUntraced(function* (frame: FrameIndex) {
     const picture = yield* Effect.flatMap(film.withOverlays(frame), withNests)
     const caption = drawCaption === undefined ? undefined : Captions.at(cues, frame)
     if (drawCaption === undefined || caption === undefined) return picture
@@ -2725,9 +2723,7 @@ const prepare = Effect.fnUntraced(function* <E, R, Sources extends Pixels.Any, C
     const overlay = Decoded.has(drawn)
       ? drawn
       : yield* Scene.decode(drawn).pipe(
-          Effect.mapError(
-            (cause) => new Composition.FrameError({ reason: new Composition.InvalidSceneError({ frame, cause }) }),
-          ),
+          Effect.mapError((cause) => new FrameError({ reason: new InvalidSceneError({ frame, cause }) })),
         )
     return Decoded.mark(
       Scene.Frame({
@@ -2737,15 +2733,15 @@ const prepare = Effect.fnUntraced(function* <E, R, Sources extends Pixels.Any, C
       }),
     )
   })
-  // Each nest as a composition of its own, at its size, in its own time, for `Film.nestOf` and the
+  // Each nest prepared on its own, at its size, in its own time, for `Film.nestOf` and the
   // command: its picture with the nests it places, its sound in its layout, its captions and what its
   // layout found likely wrong, on its own frames. Its captions aren't drawn on it: the film's are.
-  const nestCompositions = new Map<string, Composition.Prepared<SceneTreeError | C>>()
+  const nestFilms = new Map<string, Prepared<SceneTreeError | C>>()
   for (const [name, laid] of nests) {
     const nested = nestPictures.get(name)
     if (nested === undefined) continue
     const nest = Scene.AssetId.make(name)
-    const nestVideo: Composition.Spec = Object.freeze({
+    const nestVideo: Spec = Object.freeze({
       ...format,
       width: nested.size.width,
       height: nested.size.height,
@@ -2762,15 +2758,13 @@ const prepare = Effect.fnUntraced(function* <E, R, Sources extends Pixels.Any, C
         }),
       ),
     }
-    nestCompositions.set(name, {
+    nestFilms.set(name, {
       video: nestVideo,
       assets,
       sceneAt: (frame) =>
         frame < 0 || frame >= nested.frames
           ? Effect.fail(
-              new Composition.FrameError({
-                reason: new Composition.FrameOutOfRangeError({ frame, durationInFrames: nested.frames }),
-              }),
+              new FrameError({ reason: new FrameOutOfRangeError({ frame, durationInFrames: nested.frames }) }),
             )
           : Effect.flatMap(nested.picture.withOverlays(frame), (picture) => withNests(picture, [{ nest, frame }])),
       shots: spansOf(nested.picture),
@@ -2787,7 +2781,7 @@ const prepare = Effect.fnUntraced(function* <E, R, Sources extends Pixels.Any, C
     })
   }
 
-  const prepared: Composition.Prepared<SceneTreeError | C> = {
+  const prepared: Prepared<SceneTreeError | C> = {
     video,
     assets,
     sceneAt,
@@ -2796,7 +2790,7 @@ const prepare = Effect.fnUntraced(function* <E, R, Sources extends Pixels.Any, C
     captions: cues,
     warnings,
     [Internal.StillId]: still,
-    [Internal.NestsId]: nestCompositions,
+    [Internal.NestsId]: nestFilms,
     [Internal.UnnestedId]: film.withOverlays,
   }
   return prepared

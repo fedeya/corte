@@ -1,7 +1,7 @@
 import * as Schema from "effect/Schema"
 
-// Its own module so the audio, animation and composition modules can share it without a cycle.
-// It is public as `Composition.FrameIndex`.
+// Its own module so the audio, animation and film modules can share it without a cycle.
+// It is public as `Film.FrameIndex`.
 /**
  * A frame number: a whole number from 0.
  *

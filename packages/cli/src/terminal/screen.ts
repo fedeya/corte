@@ -262,7 +262,7 @@ export interface Render {
   readonly fps: number
   /** How the frames are drawn: how many at once, and in how many processes. */
   readonly how: string
-  /** The composition's frame the first one drawn is. */
+  /** The film's frame the first one drawn is. */
   readonly offset: number
   readonly count: number
   readonly shots: ReadonlyArray<Shot>
@@ -295,7 +295,7 @@ export const unspent = (count: number): Spent => ({
 /** What a shot's frames cost, summed: how many were drawn, the wait for them, and their work. */
 export interface ShotSpent {
   readonly name: string
-  /** Its first frame drawn, in the composition. */
+  /** Its first frame drawn, in the film. */
   readonly startFrame: number
   readonly frames: number
   readonly waitMs: number
@@ -309,7 +309,7 @@ export interface ShotSpent {
   readonly parts: ReadonlyArray<Measure.Part>
 }
 
-/** A frame that cost more than the others: where it is in the composition, in which shot, and its work. */
+/** A frame that cost more than the others: where it is in the film, in which shot, and its work. */
 export interface SlowFrame {
   readonly frame: number
   readonly shot?: string | undefined

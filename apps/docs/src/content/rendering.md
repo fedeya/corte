@@ -130,13 +130,13 @@ Use `h264_nvenc` on a machine with NVIDIA NVENC or `h264_videotoolbox` on macOS.
 
 ## From your own program
 
-`Composition.prepare` loads a film's assets and lays it out. `Movie.render` renders a prepared film, with a `Rasterizer` (`Skia.layer`) and an `Encoder` (`Movie.Encoder.layer`):
+`Film.prepare` loads a film's assets and lays it out. `Movie.render` renders a prepared film, with a `Rasterizer` (`Skia.layer`) and an `Encoder` (`Movie.Encoder.layer`):
 
 ```ts
 import { BunRuntime, BunServices } from "@effect/platform-bun"
 import { Effect } from "effect"
 import { FetchHttpClient } from "effect/http"
-import { Composition, Film, Movie, Skia, Video } from "corte-video"
+import { Film, Movie, Skia, Video } from "corte-video"
 
 const Title = Video.view({
   name: "Title",
@@ -144,13 +144,13 @@ const Title = Video.view({
     h.label.geometry({ align: "center" }).style({ fontSize: 96, fill: "#FFFFFF" }).children("Hola"),
 })
 
-const film = Film.composition({
+const film = Film.make({
   video: { width: 1280, height: 720, fps: 30 },
   timeline: () => Film.shot(Title, Effect.void, { length: "2 seconds" }),
 })
 
 const program = Effect.gen(function* () {
-  const prepared = yield* Composition.prepare(film)
+  const prepared = yield* Film.prepare(film)
   yield* Movie.render(prepared, { output: "title.mp4" })
 }).pipe(
   Effect.scoped,
@@ -167,9 +167,9 @@ A film with a 3D world also needs `Pixels.Gpu.layer`, which opens the 3D device 
 
 ```ts
 import { Console, Effect, Stream } from "effect"
-import { Composition, Movie } from "corte-video"
+import { Film, Movie } from "corte-video"
 
-export const render = <E>(prepared: Composition.Prepared<E>) =>
+export const render = <E>(prepared: Film.Prepared<E>) =>
   Movie.frames(prepared).pipe(
     Stream.tap(({ frame }) => Console.log(`Frame ${frame + 1}`)),
     Stream.run(Movie.sink(prepared, { output: "trailer.mp4" })),
@@ -180,12 +180,12 @@ For one frame, ask the `Rasterizer` for a canvas and draw the scene at that fram
 
 ```ts
 import { Effect } from "effect"
-import { Composition, Rasterizer } from "corte-video"
+import { Film, Rasterizer } from "corte-video"
 
-export const png = Effect.fn(function* <E>(prepared: Composition.Prepared<E>, frame: number) {
+export const png = Effect.fn(function* <E>(prepared: Film.Prepared<E>, frame: number) {
   const rasterizer = yield* Rasterizer.Rasterizer
   const canvas = yield* rasterizer.prepare(prepared.assets)
-  return yield* canvas.png(yield* prepared.sceneAt(Composition.FrameIndex.make(frame)))
+  return yield* canvas.png(yield* prepared.sceneAt(Film.FrameIndex.make(frame)))
 })
 ```
 

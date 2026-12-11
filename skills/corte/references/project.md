@@ -18,7 +18,7 @@ starts you with (the skill's `templates/film/`).
 
 ```text
 <film>/
-  Film.ts        the default export: Film.composition, the assets, the timeline, the captions, the cast
+  Film.ts        the default export: Film.make, the assets, the timeline, the captions, the cast
   timeline.ts    fps, size, the tempo map, the shot list (bars, tempo, key poses in seconds)
   look.ts        palette, type keys and sizes, safe margins, pulse(), shared drawing
   script.ts      the voices and their cast, and each shot's script: its lines and sounds, and the marks it returns

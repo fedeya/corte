@@ -2,7 +2,7 @@ import { expect, it } from "@effect/vitest"
 import { Effect, FileSystem, Path, Schema, Stream } from "effect"
 import { ChildProcess, ChildProcessSpawner } from "effect/process"
 import { inter } from "../../../examples/hello-video/settings.ts"
-import { Assets, Composition, Film, Movie, Scene, Sound, Video } from "corte-video"
+import { Assets, Film, Movie, Scene, Sound, Video } from "corte-video"
 import { skia, services } from "../../../tests/support.ts"
 
 const ffmpeg = Effect.fnUntraced(function* (args: ReadonlyArray<string>) {
@@ -175,7 +175,7 @@ it.live("mixes the soundtrack on its own, as the movie would carry it", () =>
     const tone = new Float32Array(24_000).fill(0.25)
     const Blank = Video.view({ name: "Blank", view: (h) => h.group() })
     // A second of film, with half a second of tone from 0.2 s.
-    const film = Film.composition({
+    const film = Film.make({
       video: { width: 16, height: 16, fps: 10 },
       assets: { fonts: [Assets.font("Inter", inter)] },
       timeline: () =>
@@ -188,7 +188,7 @@ it.live("mixes the soundtrack on its own, as the movie would carry it", () =>
           }),
         ),
     })
-    const prepared = yield* Composition.prepare(film, undefined)
+    const prepared = yield* Film.prepare(film, undefined)
     const output = path.join(directory, "mix.wav")
     expect(yield* Movie.soundtrack(prepared, { output })).toBe(true)
     const bytes = yield* fs.readFile(output)
@@ -197,8 +197,8 @@ it.live("mixes the soundtrack on its own, as the movie would carry it", () =>
     expect(bytes.length).toBeLessThan(44 + 48_000 * 4 + 1024)
 
     // A film that plays nothing has no soundtrack to write.
-    const silent = yield* Composition.prepare(
-      Film.composition({
+    const silent = yield* Film.prepare(
+      Film.make({
         video: { width: 16, height: 16, fps: 10 },
         timeline: () => Film.shot(Blank, { length: "1 second" }),
       }),

@@ -4,12 +4,11 @@ import * as Effect from "effect/Effect"
 import * as Exit from "effect/Exit"
 import * as Schema from "effect/Schema"
 import * as SchemaTransformation from "effect/SchemaTransformation"
-import * as Composition from "@corte/core/Composition"
-import * as CompositionInternal from "@corte/core/internal/composition"
+import * as Film from "@corte/core/Film"
+import * as FilmInternal from "@corte/core/internal/film-impl"
 import * as Moment from "@corte/core/Moment"
 import * as FilmSound from "@corte/core/internal/film-sound"
 import * as Nests from "@corte/core/internal/nests"
-import type * as Film from "@corte/core/Film"
 import type * as Movie from "@corte/core/Movie"
 import * as MovieInternal from "@corte/core/internal/movie"
 import * as Clips from "@corte/core/internal/footage-clip"
@@ -21,18 +20,18 @@ import * as Inspect from "@corte/core/internal/inspect"
 import { problemOf } from "../terminal/report.ts"
 
 // What `corte check` finds without drawing a pixel: it builds every frame's Scene IR, as a render
-// would, and names what a frame draws that the composition never declared, and the frames that
+// would, and names what a frame draws that the film never declared, and the frames that
 // don't build or can't be written. A render would stop at the first of them, at its frame; this lists them all at once. It also lays each frame out as the renderer
 // does, and names what can't be laid out, what lays out but likely isn't meant, such as a node past
 // its group's box, and text cut by the frame's edge.
 
-/** What a frame draws with, by the name the composition declares it under. */
+/** What a frame draws with, by the name the film declares it under. */
 export interface Reference {
   readonly kind: "font" | "image" | "video" | "source" | "filter"
   readonly key: string
 }
 
-/** A name a frame draws with that the composition doesn't declare, and the frames that do. */
+/** A name a frame draws with that the film doesn't declare, and the frames that do. */
 export interface Undeclared extends Reference {
   readonly firstFrame: number
   readonly lastFrame: number
@@ -79,7 +78,7 @@ export interface Box {
  * - `text_missing_glyphs` (warning): text with characters the renderer couldn't find in its fonts, which draw as
  *   an empty box or nothing.
  * - `svg_font_missing` (warning): an SVG image whose text asks for a font family that is neither
- *   the name of one of the composition's fonts nor a face of one, so it's drawn in the default font
+ *   the name of one of the film's fonts nor a face of one, so it's drawn in the default font
  *   instead.
  */
 export interface Finding {
@@ -158,9 +157,9 @@ export interface FootageFinding {
 export interface Report {
   /** How many frames it checked: all of them, or the selected shot or range. */
   readonly frames: number
-  /** First composition frame checked, when checking a shot or range. */
+  /** First film frame checked, when checking a shot or range. */
   readonly startFrame?: number
-  /** Composition frame past the last one checked, when checking a shot or range. */
+  /** Film frame past the last one checked, when checking a shot or range. */
   readonly endFrame?: number
   readonly undeclared: ReadonlyArray<Undeclared>
   readonly broken: ReadonlyArray<Broken>
@@ -211,7 +210,7 @@ export const SafeAreaText = Schema.String.check(
 export interface Options {
   /** Only this shot, by its key: its view's name unless `Film.shot` gave it one. */
   readonly shot?: string | undefined
-  /** Only these frames: of the composition, or of `shot` when one is named. */
+  /** Only these frames: of the film, or of `shot` when one is named. */
   readonly span?: Movie.Span | undefined
   /**
    * What's kept clear at the edges, as a platform's interface needs: one share of the frame's width
@@ -536,7 +535,7 @@ const videosIn = (node: Scene.Node): ReadonlyArray<{ readonly asset: string; rea
 
 /** The shot each frame is in, by the key `--shot` takes, but none while a transition blends two. */
 const shotsOf =
-  (prepared: Composition.Prepared<unknown>) =>
+  (prepared: Film.Prepared<unknown>) =>
   (frame: number): string | undefined => {
     const within = (span: { readonly startFrame: number; readonly durationInFrames: number }) =>
       frame >= span.startFrame && frame < span.startFrame + span.durationInFrames
@@ -551,7 +550,7 @@ const shotsOf =
  * clip, and its picture drawn as it was placed past where its sound ended, with no clip of the video
  * playing then; at the end, what came apart.
  */
-const watchFootage = (prepared: Composition.Prepared<unknown>, nest: string | undefined) => {
+const watchFootage = (prepared: Film.Prepared<unknown>, nest: string | undefined) => {
   const { assets } = prepared
   const fps = prepared.video.fps
   const shotAt = shotsOf(prepared)
@@ -763,13 +762,13 @@ const watchFootage = (prepared: Composition.Prepared<unknown>, nest: string | un
 
 /** A frame's picture before the nests it draws are drawn into it, for a cut that plays nests: none when it fails, as the check names it. */
 const unnestedAt = <E>(
-  prepared: Composition.Prepared<E>,
+  prepared: Film.Prepared<E>,
   footage: { readonly playsNests: boolean },
   frame: number,
 ): Effect.Effect<Scene.Node | undefined> => {
   return !footage.playsNests
     ? Effect.undefined
-    : prepared[CompositionInternal.UnnestedId](Composition.FrameIndex.make(frame)).pipe(
+    : prepared[FilmInternal.UnnestedId](Film.FrameIndex.make(frame)).pipe(
         Effect.map(({ root }): Scene.Node | undefined => root),
         Effect.orElseSucceed(() => undefined),
       )
@@ -792,7 +791,7 @@ interface FrameSpan {
  * played during that span, including nests placed inside other nests.
  */
 const activeNests = (
-  prepared: Composition.Prepared<unknown>,
+  prepared: Film.Prepared<unknown>,
   startFrame: number,
   endFrame: number,
 ): ReadonlyMap<string, ReadonlyArray<FlickWindow>> => {
@@ -845,14 +844,14 @@ const frameSpans = (
 
 /** The footage of a nest, watched over its own frames, in its own time: one that fails to build is skipped, as the film's check names it. */
 const nestFootage = Effect.fnUntraced(function* <E>(
-  prepared: Composition.Prepared<E>,
+  prepared: Film.Prepared<E>,
   name: string,
   spans: ReadonlyArray<FrameSpan> = [{ startFrame: 0, endFrame: prepared.video.durationInFrames }],
 ) {
   const footage = watchFootage(prepared, name)
   for (const { startFrame, endFrame } of spans) {
     for (let frame = startFrame; frame < endFrame; frame++) {
-      const built = yield* Effect.exit(prepared.sceneAt(Composition.FrameIndex.make(frame)))
+      const built = yield* Effect.exit(prepared.sceneAt(Film.FrameIndex.make(frame)))
       if (Exit.isSuccess(built)) footage.frame(frame, built.value.root, yield* unnestedAt(prepared, footage, frame))
     }
   }
@@ -869,10 +868,10 @@ const declare = {
   filter: (key: string) => `Filter "${key}" isn't declared: add the filter it names to assets.sources`,
 } as const
 
-/** Builds the Scene IR of each of a prepared composition's frames, and says what isn't declared and what doesn't fit. */
-export const check = Effect.fnUntraced(function* <E>(prepared: Composition.Prepared<E>, options: Options = {}) {
+/** Builds the Scene IR of each of a prepared film's frames, and says what isn't declared and what doesn't fit. */
+export const check = Effect.fnUntraced(function* <E>(prepared: Film.Prepared<E>, options: Options = {}) {
   const selected = yield* MovieInternal.select(prepared, { shot: options.shot, span: options.span })
-  const startFrame = selected?.startFrame ?? Composition.FrameIndex.make(0)
+  const startFrame = selected?.startFrame ?? Film.FrameIndex.make(0)
   const durationInFrames = selected?.durationInFrames ?? prepared.video.durationInFrames
   const endFrame = startFrame + durationInFrames
   const { assets } = prepared
@@ -925,7 +924,7 @@ export const check = Effect.fnUntraced(function* <E>(prepared: Composition.Prepa
   const checked = options.checked ?? (() => Effect.void)
   for (let frame = startFrame; frame < endFrame; frame++) {
     yield* checked(frame - startFrame)
-    const built = yield* Effect.exit(prepared.sceneAt(Composition.FrameIndex.make(frame)))
+    const built = yield* Effect.exit(prepared.sceneAt(Film.FrameIndex.make(frame)))
     if (Exit.isFailure(built)) {
       const { code, message } = problemOf(Cause.squash(built.cause))
       const seen = broken.get(message)
@@ -960,7 +959,7 @@ export const check = Effect.fnUntraced(function* <E>(prepared: Composition.Prepa
       const id = `${unreached._tag}:${unreached.node}`
       const seen = broken.get(id)
       if (seen === undefined) {
-        const { code, message } = problemOf(unreached.inFrame(Composition.FrameIndex.make(frame)))
+        const { code, message } = problemOf(unreached.inFrame(Film.FrameIndex.make(frame)))
         broken.set(id, { firstFrame: frame, frames: 1, code, message })
       } else seen.frames++
     }

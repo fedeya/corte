@@ -49,7 +49,7 @@ const home = SiteRoute.print(SiteRoute.Home())
 const features = SiteRoute.print(SiteRoute.Features())
 const agents = SiteRoute.print(SiteRoute.Agents())
 const guides = SiteRoute.print(SiteRoute.Guide({ params: { slug: "getting-started" } }))
-const api = SiteRoute.print(SiteRoute.Reference({ params: { module: "composition" } }))
+const api = SiteRoute.print(SiteRoute.Reference({ params: { module: "film" } }))
 const github = "https://github.com/fedeya/corte"
 const sponsor = "https://github.com/sponsors/fedeya"
 

@@ -1,5 +1,5 @@
 import { Effect, Schema } from "effect"
-import { Composition, Film, Footage, Video } from "corte-video"
+import { Film, Footage, Video } from "corte-video"
 import { assets } from "../../../../examples/hello-video/settings.ts"
 
 // A film for the CLI's tests that lays out a nest of two shots, 20 by 20, and plays it at half speed.
@@ -22,7 +22,7 @@ const Screen = Video.view({
   },
 })
 
-const film = Film.composition({
+const film = Film.make({
   video: { width: 40, height: 20, fps: 10 },
   assets,
   timeline: () =>
@@ -46,4 +46,4 @@ const film = Film.composition({
     }),
 })
 
-export default Composition.entry(film)
+export default Film.entry(film)

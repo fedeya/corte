@@ -1,10 +1,10 @@
 import { describe, expect, expectTypeOf, it } from "@effect/vitest"
 import { Context, Effect, Layer, Schema, type Scope } from "effect"
-import { Assets, Composition, Film, Pixels, Video } from "corte-video"
+import { Assets, Film, Pixels, Video } from "corte-video"
 import { fonts, services, skiaOver } from "../../../tests/support.ts"
 import { PrepareId } from "../src/internal/sources.ts"
 
-// A source of pixels loads what it needs: a service of the film's own, which the composition then
+// A source of pixels loads what it needs: a service of the film's own, which the film then
 // needs, and a resource held until the preparation closes.
 
 class Level extends Context.Service<Level, number>()("test/Level") {}
@@ -45,7 +45,7 @@ const Shown = Video.view({
   view: (h) => h.pixels.source(Gray.with({})).geometry({ at: { x: 0, y: 0 }, width: 20, height: 20 }),
 })
 
-const film = Film.composition({
+const film = Film.make({
   video: { width: 20, height: 20, fps: 10 },
   // Gray twice, as a list built from parts might have it: it gets ready once.
   assets: { ...fonts, sources: [Gray, Tinted, Gray] },
@@ -53,16 +53,14 @@ const film = Film.composition({
 })
 
 describe("What a source of pixels needs", () => {
-  it("is what the composition needs, for every source in the list", () => {
+  it("is what the film needs, for every source in the list", () => {
     expectTypeOf<Pixels.Services<typeof Gray>>().toEqualTypeOf<Level>()
     expectTypeOf<Pixels.Services<typeof Gray | typeof Tinted>>().toEqualTypeOf<Level | Tone>()
-    // @ts-expect-error: the film needs Level and Tone, for Composition.provide.
-    Composition.entry(film)
+    // @ts-expect-error: the film needs Level and Tone, for Film.provide.
+    Film.entry(film)
     // @ts-expect-error: and Tone, besides Level.
-    Composition.entry(film.pipe(Composition.provide(Layer.succeed(Level, 1))))
-    Composition.entry(
-      film.pipe(Composition.provide(Layer.mergeAll(Layer.succeed(Level, 1), Layer.succeed(Tone, [0, 0, 0])))),
-    )
+    Film.entry(film.pipe(Film.provide(Layer.succeed(Level, 1))))
+    Film.entry(film.pipe(Film.provide(Layer.mergeAll(Layer.succeed(Level, 1), Layer.succeed(Tone, [0, 0, 0])))))
     // Loading them needs what they do, and fails with what their own load does.
     class Broke extends Schema.TaggedError<Broke>("test/Broke")("Broke", {}) {}
     const Fragile = Pixels.source("Fragile", {
@@ -85,14 +83,14 @@ describe("What a source of pixels needs", () => {
     Effect.gen(function* () {
       opened.length = 0
       const provided = film.pipe(
-        Composition.provide(Layer.mergeAll(Layer.succeed(Level, 200), Layer.succeed(Tone, [1, 2, 3]))),
+        Film.provide(Layer.mergeAll(Layer.succeed(Level, 200), Layer.succeed(Tone, [1, 2, 3]))),
       )
       yield* Effect.scoped(
         Effect.gen(function* () {
-          const { sceneAt, assets } = yield* Composition.prepare(provided)
+          const { sceneAt, assets } = yield* Film.prepare(provided)
           expect(opened).toEqual(["lamp on"])
           const { look } = yield* skiaOver(assets)
-          const shown = yield* look(yield* sceneAt(Composition.FrameIndex.make(0)))
+          const shown = yield* look(yield* sceneAt(Film.FrameIndex.make(0)))
           expect(shown.at(10, 10)).toEqual([200, 200, 200])
         }),
       )

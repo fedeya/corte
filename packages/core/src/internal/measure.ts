@@ -2,7 +2,7 @@
 // them, and `corte render` adds them up to say where a frame's time went and what preparing cost.
 // A span's `name` attribute says which source, asset or voice it was.
 
-/** Around each frame `Movie.frames` draws; its `frame` attribute is the frame in the composition. */
+/** Around each frame `Movie.frames` draws; its `frame` attribute is the frame in the film. */
 export const frame = "Movie.frame"
 
 /** What drawing a frame is made of, besides building its scene. */
@@ -17,7 +17,7 @@ export const drawing = {
   raster: "Rasterizer.draw",
 } as const
 
-/** What preparing a composition is made of. */
+/** What preparing a film is made of. */
 export const preparing = {
   /** The fonts, read and measured. */
   fonts: "Assets.fonts",
@@ -35,8 +35,8 @@ export const preparing = {
   footage: "Film.footage",
   /** What a film listens to, with `Mix.listen`, mixed and analysed for its pictures. */
   listening: "Film.listening",
-  /** The whole of `Composition.prepare`: what it took besides the parts above is its own. */
-  composition: "Composition.prepare",
+  /** The whole of `Film.prepare`: what it took besides the parts above is its own. */
+  film: "Film.prepare",
 } as const
 
 /** The attribute that names which source, asset or voice a span was for. */

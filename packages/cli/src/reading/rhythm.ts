@@ -1,4 +1,3 @@
-import type * as Composition from "@corte/core/Composition"
 import type * as Film from "@corte/core/Film"
 import * as Grid from "@corte/core/internal/grid"
 import * as Listening from "@corte/core/internal/listening"
@@ -24,7 +23,7 @@ export interface Shot {
 }
 
 /** The transition name a shot enters with. */
-export type Transition = NonNullable<Composition.ShotSpan["transition"]>["name"]
+export type Transition = NonNullable<Film.ShotSpan["transition"]>["name"]
 
 /** Frames where two shots blend, as a shot entering with a transition does over the cut. */
 export interface Blend {
@@ -55,7 +54,7 @@ export interface Plan {
 export interface Planned {
   readonly fps: Moment.FrameRate
   /** Each shot's frames and how it enters: what a prepared film's `shots` hold, and no more than is read. */
-  readonly shots: ReadonlyArray<Pick<Composition.ShotSpan, "key" | "startFrame" | "durationInFrames" | "transition">>
+  readonly shots: ReadonlyArray<Pick<Film.ShotSpan, "key" | "startFrame" | "durationInFrames" | "transition">>
   readonly tempo: Film.Timing["tempo"]
   /** Where the film ends, in flicks: its beat grid runs to it. */
   readonly end: number

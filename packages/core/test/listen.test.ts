@@ -1,9 +1,9 @@
 import { expect, it } from "@effect/vitest"
 import { Duration, Effect, Layer } from "effect"
 import { assets } from "../../../examples/hello-video/settings.ts"
-import { Composition, Film, Mix, Moment, Movie, Sound, Speech, Video } from "corte-video"
+import { Film, Mix, Moment, Movie, Sound, Speech, Video } from "corte-video"
 import { clearMargin } from "../src/internal/movie.ts"
-import { prepare } from "corte-video/Composition"
+import { prepare } from "corte-video/Film"
 import * as Loudness from "../src/internal/loudness.ts"
 import * as Words from "../src/internal/words.ts"
 import { services } from "../../../tests/support.ts"
@@ -30,7 +30,7 @@ const saying = (samples: Float32Array, language?: string) => ({
 
 /** Four seconds of film, at 10 fps: forty frames, under what `play` plays. */
 const movie = <R>(play: Effect.Effect<void, Film.InvalidValueError, R>) =>
-  Film.composition({
+  Film.make({
     video: format,
     assets,
     timeline: () => Film.shot(Black, Effect.andThen(play, Film.until(Moment.makeUnsafe("4 seconds")))),
@@ -108,7 +108,7 @@ it.effect("says how far each line stands over what's under it, and warns when it
         yield* at(2.5)
         yield* Soft.say("Buried.")
       }),
-    ).pipe(Composition.provide([Loud.toLayer(saying(tone(1000, 0.4, 1))), Soft.toLayer(saying(tone(1000, 0.08, 1)))]))
+    ).pipe(Film.provide([Loud.toLayer(saying(tone(1000, 0.4, 1))), Soft.toLayer(saying(tone(1000, 0.08, 1)))]))
     const prepared = yield* prepare(film, undefined)
     const heard = yield* Movie.listen(prepared)
     const [first, second] = heard.lines
@@ -158,7 +158,7 @@ it.effect("hands each line, from the finished mix, to whatever hears, and compar
         // A caption that translates: what's compared is what the voice said.
         yield* Spanish.say("¿Todo bien, vaca?", { caption: "¿Todo bien, vaca?\nYou good, cow?" })
       }),
-    ).pipe(Composition.provide([English.toLayer(saying(line)), Spanish.toLayer(saying(line, "es"))]))
+    ).pipe(Film.provide([English.toLayer(saying(line)), Spanish.toLayer(saying(line, "es"))]))
     const prepared = yield* prepare(film, undefined)
     const transcriber = yield* Speech.Transcriber
     const heard = yield* Movie.listen(prepared, { transcribe: transcriber.transcribe })
@@ -251,7 +251,7 @@ it.effect("measures a recording played as dialogue, and doesn't hold a stopped o
         yield* at(2.7)
         yield* English.say("Wow, okay.")
       }),
-    ).pipe(Composition.provide([Host.toLayer(saying(tone(300, 0.3, 1))), English.toLayer(saying(tone(300, 0.3, 1)))]))
+    ).pipe(Film.provide([Host.toLayer(saying(tone(300, 0.3, 1))), English.toLayer(saying(tone(300, 0.3, 1)))]))
     const prepared = yield* prepare(film, undefined)
     const transcriber = yield* Speech.Transcriber
     const heard = yield* Movie.listen(prepared, { transcribe: transcriber.transcribe })
@@ -303,7 +303,7 @@ it.effect("holds lines said back to back, or over a recording, to their text, an
         yield* Host.say("One.")
         yield* Host.say("Two.")
       }),
-    ).pipe(Composition.provide([Host.toLayer(saying(tone(300, 0.3, 0.73)))]))
+    ).pipe(Film.provide([Host.toLayer(saying(tone(300, 0.3, 0.73)))]))
     const prepared = yield* prepare(film, undefined)
     const transcriber = yield* Speech.Transcriber
     const heard = yield* Movie.listen(prepared, { transcribe: transcriber.transcribe })
@@ -336,7 +336,7 @@ it.effect("tells a recording's silence from its own samples, whatever its gain o
         )
         yield* Host.say("Over the silence.")
       }),
-    ).pipe(Composition.provide([Host.toLayer(saying(tone(300, 0.3, 1)))]))
+    ).pipe(Film.provide([Host.toLayer(saying(tone(300, 0.3, 1)))]))
     const prepared = yield* prepare(film, undefined)
     const heard = yield* Movie.listen(prepared)
     expect(heard.lines.map((line) => (line._tag === "Line" ? line.text : line.name))).toEqual([
@@ -382,7 +382,7 @@ it.effect.skipIf(!ready)(
   () =>
     Effect.gen(function* () {
       const music = Sound.fromSamples("music", { sampleRate: 48_000, channels: [tone(220, 0.02, 4)], role: "music" })
-      const said = Film.composition({
+      const said = Film.make({
         video: format,
         assets,
         timeline: () =>
@@ -395,7 +395,7 @@ it.effect.skipIf(!ready)(
               yield* Effect.sleep("1 second")
             }),
           ),
-      }).pipe(Composition.provide(Narrator.toLayer(Speech.model("kokoro", { voice: "bm_george" }))))
+      }).pipe(Film.provide(Narrator.toLayer(Speech.model("kokoro", { voice: "bm_george" }))))
       const transcriber = yield* Speech.Transcriber
       const quiet = yield* Movie.listen(yield* prepare(said, undefined), { transcribe: transcriber.transcribe })
       expect(quiet.lines[0]).toMatchObject({ _tag: "Line", understood: 1 })

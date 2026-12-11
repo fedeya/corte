@@ -14,7 +14,7 @@ import * as Command from "effect/cli/Command"
 import * as Flag from "effect/cli/Flag"
 import * as ChildProcess from "effect/process/ChildProcess"
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner"
-import * as Composition from "@corte/core/Composition"
+import * as Film from "@corte/core/Film"
 import * as Layout from "@corte/core/internal/layout"
 import * as MovieInternal from "@corte/core/internal/movie"
 import * as Rate from "@corte/core/internal/rate"
@@ -215,12 +215,12 @@ const tooLongToMeasure = 10_000
  * without the wait frames in flight put on each other. Nothing when it would take too long, or when
  * it fails: the render said what it could.
  */
-const aloneOf = <E>(prepared: Composition.Prepared<E>, breakdown: Screen.Breakdown) =>
+const aloneOf = <E>(prepared: Film.Prepared<E>, breakdown: Screen.Breakdown) =>
   Effect.gen(function* () {
     const chosen = Findings.frameToMeasure(breakdown)
     if (chosen === undefined || chosen.ms > tooLongToMeasure) return undefined
     const canvas = yield* (yield* Rasterizer.Rasterizer).prepare(prepared.assets)
-    const took = yield* CliMeasure.frameAlone(prepared, canvas, Composition.FrameIndex.make(chosen.frame))
+    const took = yield* CliMeasure.frameAlone(prepared, canvas, Film.FrameIndex.make(chosen.frame))
     return { frame: chosen.frame, shot: chosen.shot.name, took }
   }).pipe(
     Effect.scoped,
@@ -234,7 +234,7 @@ const sharedWithFrame = ["--input", "--nest"] as const
  * What a command needs to look again at the film a render drew: the render again, as typed, in the
  * processes suggested for this machine, and `corte frame` for the same film.
  */
-const commandsOf = Effect.fnUntraced(function* (composition: string, cores: number) {
+const commandsOf = Effect.fnUntraced(function* (film: string, cores: number) {
   // The flags `corte frame` shares with the render that make it the same film drawn the same way;
   // not `--shot`, since the frame told is counted in the whole film.
   const shared: Array<string> = []
@@ -244,7 +244,7 @@ const commandsOf = Effect.fnUntraced(function* (composition: string, cores: numb
   }
   return {
     again: yield* again({ "--processes": String(Findings.processesFor(cores)) }),
-    frame: ["corte", "frame", yield* near(composition), ...shared],
+    frame: ["corte", "frame", yield* near(film), ...shared],
   }
 })
 
@@ -264,10 +264,10 @@ const aloneJson = (alone: Findings.Facts["alone"]) =>
       }
 
 /** What the slowest frames draw, built again: a frame that fails to build again is left out. */
-const contentsOf = <E>(prepared: Composition.Prepared<E>, breakdown: Screen.Breakdown) => {
+const contentsOf = <E>(prepared: Film.Prepared<E>, breakdown: Screen.Breakdown) => {
   const sizes = Layout.sizesOf(prepared.assets)
   return Effect.forEach(breakdown.slowest, ({ frame }) =>
-    prepared.sceneAt(Composition.FrameIndex.make(frame)).pipe(
+    prepared.sceneAt(Film.FrameIndex.make(frame)).pipe(
       Effect.map((scene) => [
         [frame, Contents.contents(Layout.lay(scene, prepared.assets.fonts, sizes).frame)] as const,
       ]),
@@ -286,7 +286,7 @@ const coresHere = Effect.sync(() => Math.max(1, globalThis.navigator?.hardwareCo
  * process builds its frames on a thread of its own, which is what frames built in TypeScript need.
  */
 const inProcesses = Effect.fnUntraced(function* ({
-  composition,
+  film,
   input,
   output,
   nest,
@@ -305,7 +305,7 @@ const inProcesses = Effect.fnUntraced(function* ({
   cpuBefore,
   prepareParts,
 }: {
-  readonly composition: string
+  readonly film: string
   readonly input: Option.Option<unknown>
   readonly output: string
   readonly nest: string | undefined
@@ -317,7 +317,7 @@ const inProcesses = Effect.fnUntraced(function* ({
   readonly concurrency: number | undefined
   readonly incremental: boolean
   readonly videoEncoder: Movie.H264Encoder | undefined
-  readonly prepared: Composition.Prepared<unknown>
+  readonly prepared: Film.Prepared<unknown>
   readonly count: number
   readonly offset: number
   readonly prepareMs: number
@@ -348,7 +348,7 @@ const inProcesses = Effect.fnUntraced(function* ({
   const each = concurrency ?? Math.max(1, Math.round(cores / shares))
   const [runtime, script] = yield* Effect.sync(() => [process.execPath, process.argv[1] ?? ""] as const)
   const plan = yield* planOf({
-    composition,
+    film,
     prepared,
     shot,
     offset,
@@ -387,7 +387,7 @@ const inProcesses = Effect.fnUntraced(function* ({
               [
                 script,
                 "render",
-                composition,
+                film,
                 "--output",
                 file,
                 "--silent",
@@ -465,7 +465,7 @@ const inProcesses = Effect.fnUntraced(function* ({
   const breakdown = Screen.breakdown(render)
   const alone = yield* aloneOf(prepared, breakdown)
   const found = Findings.findings({
-    ...(yield* commandsOf(composition, yield* coresHere)),
+    ...(yield* commandsOf(film, yield* coresHere)),
     processes: shares,
     splits: true,
     cores: yield* coresHere,
@@ -613,7 +613,7 @@ const reusedOf = (
 
 /** What the monitor needs to know of a render before it starts. */
 const planOf = Effect.fnUntraced(function* ({
-  composition,
+  film,
   prepared,
   shot,
   offset,
@@ -621,8 +621,8 @@ const planOf = Effect.fnUntraced(function* ({
   how,
   shares,
 }: {
-  readonly composition: string
-  readonly prepared: Composition.Prepared<unknown>
+  readonly film: string
+  readonly prepared: Film.Prepared<unknown>
   readonly shot: string | undefined
   readonly offset: number
   readonly count: number
@@ -630,9 +630,9 @@ const planOf = Effect.fnUntraced(function* ({
   readonly shares: ReadonlyArray<{ readonly from: number; readonly to: number }>
 }) {
   const path = yield* Path.Path
-  const near = path.relative(path.resolve("."), composition)
+  const near = path.relative(path.resolve("."), film)
   const plan: Monitor.Plan = {
-    file: near.startsWith("..") ? composition : near,
+    file: near.startsWith("..") ? film : near,
     shot,
     width: prepared.video.width,
     height: prepared.video.height,
@@ -706,7 +706,7 @@ export const render = Command.make(
   },
   Effect.fn("CLI.render")(
     function* ({
-      composition,
+      film,
       input,
       nest,
       output,
@@ -731,9 +731,9 @@ export const render = Command.make(
       const measured = yield* CliMeasure.make
       const [prepTime, { prepared, selected, span }] = yield* Effect.timed(
         Monitor.spinning(
-          `preparing ${composition}`,
+          `preparing ${film}`,
           Effect.gen(function* () {
-            const prepared = yield* prepare(composition, input, nest)
+            const prepared = yield* prepare(film, input, nest)
             const span = Option.isSome(range) ? yield* Position.toSpan(range.value, prepared.video.fps) : undefined
             const selected = yield* MovieInternal.select(prepared, { shot: Option.getOrUndefined(shot), span })
             return { prepared, selected, span }
@@ -744,7 +744,7 @@ export const render = Command.make(
       const count = selected?.durationInFrames ?? durationInFrames
       const offset = selected?.startFrame ?? 0
       const named = Option.getOrUndefined(shot)
-      const compositionMs = Duration.toMillis(prepTime)
+      const prepareMs = Duration.toMillis(prepTime)
       // The sound alone: mixed as the movie would carry it, its frames never drawn.
       if (soundOnly(output)) {
         if (silent) return yield* new NoSoundToWriteError({ output, silent })
@@ -757,16 +757,16 @@ export const render = Command.make(
           }),
         )
         if (!wrote) return yield* new NoSoundToWriteError({ output, silent })
-        const milliseconds = compositionMs + Duration.toMillis(mixTime)
+        const milliseconds = prepareMs + Duration.toMillis(mixTime)
         return yield* say({ output, seconds: rounded(count / fps, 3), milliseconds: Math.round(milliseconds) }, [
           `Wrote ${output} · the sound alone · ${seconds(milliseconds)} total`,
         ])
       }
       const [rasterizerTime, rendering] = yield* Effect.timed(Layer.build(rasterizerFor(prepared.video)))
-      const prepMs = compositionMs + Duration.toMillis(rasterizerTime)
+      const prepMs = prepareMs + Duration.toMillis(rasterizerTime)
       if (processes > 1 && !output.toLowerCase().endsWith(".gif")) {
         return yield* inProcesses({
-          composition,
+          film,
           input,
           output,
           nest: Option.getOrUndefined(nest),
@@ -792,7 +792,7 @@ export const render = Command.make(
       // With --incremental, frames are drawn through the cache: those it has are read, the rest drawn and kept.
       const cache = incremental ? Option.some(yield* Reuse.make(cacheKey)) : Option.none<Reuse.Reuse>()
       const plan = yield* planOf({
-        composition,
+        film,
         prepared,
         shot: named,
         offset,
@@ -906,7 +906,7 @@ export const render = Command.make(
             aloneOf(prepared, breakdown).pipe(Effect.provide(rendering)),
           )
       const found = Findings.findings({
-        ...(yield* commandsOf(composition, yield* coresHere)),
+        ...(yield* commandsOf(film, yield* coresHere)),
         processes: 1,
         splits: MovieInternal.formatOf(output) !== "gif",
         cores: yield* coresHere,
@@ -974,15 +974,15 @@ export const render = Command.make(
         }),
       )
     },
-    (effect, { composition, concurrency }) =>
+    (effect, { film, concurrency }) =>
       effect.pipe(
-        Effect.provide([Movie.Encoder.layer, SourceThreads.layer(composition, Option.getOrUndefined(concurrency))]),
+        Effect.provide([Movie.Encoder.layer, SourceThreads.layer(film, Option.getOrUndefined(concurrency))]),
         Effect.scoped,
         answering,
       ),
   ),
 ).pipe(
-  Command.withDescription("Export a composition to MP4, MOV, WebM or GIF with FFmpeg, or its sound alone to WAV"),
+  Command.withDescription("Export a film to MP4, MOV, WebM or GIF with FFmpeg, or its sound alone to WAV"),
   Command.withExamples([
     { command: "corte render Film.ts --output out/film.mp4", description: "The whole film" },
     {

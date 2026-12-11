@@ -1,4 +1,4 @@
-import { Composition, Film, Video } from "corte-video"
+import { Film, Video } from "corte-video"
 import { keyAssets } from "../keys.ts"
 import { Dust, font, type Format, fps, Print, Printed, Picture, wide } from "../look.ts"
 import { Crowned, cues, Flat, Shadow, Stage } from "../stage.ts"
@@ -39,11 +39,11 @@ export const heroKnown = (f: Format) => {
       )
     },
   })
-  return Film.composition({
+  return Film.make({
     video: { width: f.width, height: f.height, fps },
     assets: { fonts: [font.sign], images: keyAssets, sources: [Print] },
     timeline: () => Film.shot(Known, cues([]), { length: "2 seconds" }),
   })
 }
 
-export default heroKnown(wide).pipe(Composition.entry)
+export default heroKnown(wide).pipe(Film.entry)

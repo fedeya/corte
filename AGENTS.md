@@ -105,7 +105,7 @@ that had to be pushed twice, and review loops that didn't end.
 
 ## Effect conventions
 
-- Keep composition logic pure. Use Effect's platform services for paths, file
+- Keep a film's logic pure. Use Effect's platform services for paths, file
   I/O, standard I/O, and subprocesses; provide Bun layers at the executable and
   test boundaries. Prefer Effect's encoders, clock, and scheduling primitives.
 - Use host or third-party APIs only when Effect has no equivalent. Keep them at

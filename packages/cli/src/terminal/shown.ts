@@ -54,7 +54,7 @@ export const Rendering = Schema.TaggedStruct("Rendering", {
   fps: Schema.Finite,
   /** How the frames are drawn: how many at once, and in how many processes. */
   how: Schema.String,
-  /** The composition's frame the first one drawn is. */
+  /** The film's frame the first one drawn is. */
   offset: Schema.Int,
   count: Schema.Int,
   shots: Schema.Array(Schema.Struct({ name: Schema.String, from: Schema.Int, to: Schema.Int })),

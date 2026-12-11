@@ -810,15 +810,15 @@ describe.concurrent("the CLI answers in JSON", { timeout: 60_000 }, () => {
           `${folder}/Film.ts`,
           [
             'import { Effect, Schema } from "effect"',
-            'import { Composition, Film, Video } from "corte-video"',
+            'import { Film, Video } from "corte-video"',
             'const Props = Schema.Struct({ title: Schema.String.pipe(Schema.withDecodingDefaultKey(() => "Hi")) })',
             "const Title = Video.view({",
             '  name: "Title",',
             "  props: Props,",
             '  view: (h) => h.label.geometry({ at: { x: 0, y: 0 }, anchor: { y: "baseline" } }).children(h.props.title),',
             "})",
-            "export default Composition.entry(",
-            "  Film.composition({",
+            "export default Film.entry(",
+            "  Film.make({",
             "    video: { width: 40, height: 20, fps: 10 },",
             "    props: Props,",
             '    timeline: (props) => Film.shot(Title, Effect.succeed(props), { length: "1 second" }),',
@@ -860,13 +860,13 @@ describe.concurrent("the CLI answers in JSON", { timeout: 60_000 }, () => {
           `${folder}/Film.ts`,
           [
             'import { Effect } from "effect"',
-            'import { Composition, Film, Video } from "corte-video"',
+            'import { Film, Video } from "corte-video"',
             "const Half = Video.view({",
             '  name: "Half",',
             '  view: (h) => h.rect.geometry({ at: { x: 20, y: 0 }, width: 20, height: 20 }).style({ fill: "#E05050" }),',
             "})",
-            "export default Composition.entry(",
-            "  Film.composition({",
+            "export default Film.entry(",
+            "  Film.make({",
             "    video: { width: 40, height: 20, fps: 10 },",
             '    timeline: () => Film.shot(Half, Effect.void, { length: "1 second" }),',
             "  }),",
@@ -1243,7 +1243,7 @@ describe.concurrent("the CLI answers in JSON", { timeout: 60_000 }, () => {
             `${folder}/Film.ts`,
             [
               'import { Effect } from "effect"',
-              'import { Composition, Film, Video } from "corte-video"',
+              'import { Film, Video } from "corte-video"',
               "const Black = Video.view({",
               '  name: "Black",',
               '  view: (h) => h.rect.geometry({ width: 80, height: 40 }).style({ fill: "#000000" }),',
@@ -1267,8 +1267,8 @@ describe.concurrent("the CLI answers in JSON", { timeout: 60_000 }, () => {
                 : "",
               "    ),",
               "})",
-              "export default Composition.entry(",
-              "  Film.composition({",
+              "export default Film.entry(",
+              "  Film.make({",
               `    video: { width: 80, height: 40, fps: ${revision.fps ?? 10} },`,
               "    timeline: () =>",
               "      Effect.gen(function* () {",
@@ -1452,11 +1452,11 @@ describe.concurrent("the CLI answers in JSON", { timeout: 60_000 }, () => {
     120_000,
   )
 
-  it.effect("rejects --encoder before loading a composition for a non-MP4 output", () =>
+  it.effect("rejects --encoder before loading a film for a non-MP4 output", () =>
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem
       const folder = yield* fs.makeTempDirectoryScoped()
-      yield* fs.writeFileString(`${folder}/Film.ts`, 'throw new Error("unexpected composition load")')
+      yield* fs.writeFileString(`${folder}/Film.ts`, 'throw new Error("unexpected film load")')
       for (const extension of ["MOV", "webm", "gif", "wav"]) {
         const { code, answer } = yield* corte(folder, [
           "render",
@@ -1524,7 +1524,7 @@ describe.concurrent("the CLI answers in JSON", { timeout: 60_000 }, () => {
           `${folder}/Film.ts`,
           [
             'import { Effect } from "effect"',
-            'import { Assets, Composition, Film, Video } from "corte-video"',
+            'import { Assets, Film, Video } from "corte-video"',
             `const Font = Assets.font("Mono", new URL(${JSON.stringify(`file://${inter}`)}))`,
             'const Missing = Assets.font("Missing", new URL("file:///nonexistent.ttf"))',
             "const Broken = Video.view({",
@@ -1544,8 +1544,8 @@ describe.concurrent("the CLI answers in JSON", { timeout: 60_000 }, () => {
             "  view: (h) =>",
             '    h.label.geometry({ at: { x: 60, y: 20 }, anchor: { y: "baseline" } }).style({ font: Font, fontSize: 16 }).children("Overflowing"),',
             "})",
-            "export default Composition.entry(",
-            "  Film.composition({",
+            "export default Film.entry(",
+            "  Film.make({",
             "    video: { width: 80, height: 40, fps: 10 },",
             "    assets: { fonts: [Font] },",
             "    timeline: () =>",

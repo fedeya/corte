@@ -1,7 +1,7 @@
 import { expect, it } from "@effect/vitest"
 import { UiSchema } from "effect/ui"
 import { Effect, Predicate, Schema } from "effect"
-import { Assets, Captions, Composition, Film, Speech, Transition, Video, VideoUI } from "corte-video"
+import { Assets, Captions, Film, Speech, Transition, Video, VideoUI } from "corte-video"
 import * as Laying from "../src/render/layout.ts"
 import * as Metrics from "../src/text/metrics.ts"
 import { services } from "../../../tests/support.ts"
@@ -175,8 +175,8 @@ it.effect("gives a picture's natural size its place beside a room in a film", ()
             Video.room(h, (room) => h.rect.geometry({ width: room.width, height: 10 })),
           ),
     })
-    const prepared = yield* Composition.prepare(
-      Film.composition({
+    const prepared = yield* Film.prepare(
+      Film.make({
         video: { width: 1000, height: 700, fps: 10 },
         assets: { images: [Stick] },
         timeline: () => Film.shot(Beside, { length: "1 second" }),
@@ -328,16 +328,16 @@ it.effect("gives a burned-in caption's room what a picture beside it leaves", ()
         Effect.succeed(lines.map(() => Speech.wav({ sampleRate: 48_000, channels: [new Float32Array(4800)] }))),
     })
     const Blank = Video.view({ name: "Blank", view: (h) => h.group() })
-    const prepared = yield* Composition.prepare(
-      Film.composition({
+    const prepared = yield* Film.prepare(
+      Film.make({
         video: { width: 1000, height: 100, fps: 10 },
         assets: { images: [Stick] },
         timeline: () => Film.shot(Blank, Effect.andThen(Voice.say("hi", { wait: false }), Effect.sleep("0.6 seconds"))),
         captions: { draw: Captions.view(Caption) },
-      }).pipe(Composition.provide(hush)),
+      }).pipe(Film.provide(hush)),
       undefined,
     )
-    const scene = yield* prepared.sceneAt(Composition.FrameIndex.make(1))
+    const scene = yield* prepared.sceneAt(Film.FrameIndex.make(1))
     expect(rects(scene.root).map(({ width }) => width)).toContain(765)
   }).pipe(Effect.provide(services)),
 )
@@ -361,8 +361,8 @@ it.effect("crosses between two shots whose rooms differ, each drawn with its own
       view: (h, { outgoing, incoming }) =>
         h.group.geometry({ width: "fill", height: "fill" }).children(outgoing, incoming),
     })
-    const prepared = yield* Composition.prepare(
-      Film.composition({
+    const prepared = yield* Film.prepare(
+      Film.make({
         video: { width: 600, height: 100, fps: 10 },
         timeline: () =>
           Effect.gen(function* () {
@@ -375,7 +375,7 @@ it.effect("crosses between two shots whose rooms differ, each drawn with its own
       }),
       undefined,
     )
-    const scene = yield* prepared.sceneAt(Composition.FrameIndex.make(10))
+    const scene = yield* prepared.sceneAt(Film.FrameIndex.make(10))
     expect(
       rects(scene.root)
         .map(({ width }) => width)

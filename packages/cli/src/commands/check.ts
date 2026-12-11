@@ -26,9 +26,9 @@ export const check = Command.make(
   "check",
   { ...sourceArgs, shot: namedShot, range, safeArea },
   Effect.fn("CLI.check")(
-    function* ({ composition, input, nest, shot: named, range, safeArea: margin }) {
-      const file = yield* near(composition)
-      const prepared = yield* Monitor.spinning(`preparing ${file}`, prepare(composition, input, nest))
+    function* ({ film, input, nest, shot: named, range, safeArea: margin }) {
+      const file = yield* near(film)
+      const prepared = yield* Monitor.spinning(`preparing ${file}`, prepare(film, input, nest))
       const { fps, durationInFrames } = prepared.video
       const span = Option.isSome(range) ? yield* Position.toSpan(range.value, fps) : undefined
       const selected = yield* MovieInternal.select(prepared, { shot: Option.getOrUndefined(named), span })
@@ -49,7 +49,7 @@ export const check = Command.make(
           : `${Option.isSome(named) ? `${named.value} · ` : ""}frames ${selected.startFrame}–${selected.startFrame + count - 1} (${report.frames})`
       const lines = [
         `${scope} · ${Rate.format(fps)}, each built and laid out as a render does`,
-        ...(found === 0 ? ["Every frame builds, and draws only what the composition declares"] : []),
+        ...(found === 0 ? ["Every frame builds, and draws only what the film declares"] : []),
         ...(report.undeclared.length > 0 ? ["\nNot declared"] : []),
         ...report.undeclared.map(
           ({ firstFrame, lastFrame, frames, message }) =>
@@ -124,7 +124,7 @@ export const check = Command.make(
   ),
 ).pipe(
   Command.withDescription(
-    "Build and lay out every frame, or one --shot or --range, as a render does without drawing it, and name the fonts, images, videos and sources a frame draws that the composition doesn't declare, the frames that fail, layouts that contradict themselves, text that doesn't fit its box, what a group places past its box, text maxLines cut, text cut by the frame's edge, its texture's or, with --safe-area, the safe area's, characters a font lacks, and footage heard but never drawn or drawn on after its sound was stopped",
+    "Build and lay out every frame, or one --shot or --range, as a render does without drawing it, and name the fonts, images, videos and sources a frame draws that the film doesn't declare, the frames that fail, layouts that contradict themselves, text that doesn't fit its box, what a group places past its box, text maxLines cut, text cut by the frame's edge, its texture's or, with --safe-area, the safe area's, characters a font lacks, and footage heard but never drawn or drawn on after its sound was stopped",
   ),
   Command.withExamples([
     { command: "corte check Film.ts", description: "Every frame of the film" },

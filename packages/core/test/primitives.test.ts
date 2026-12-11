@@ -2,7 +2,7 @@ import { expect, it } from "@effect/vitest"
 import { Effect, FileSystem, Layer, Path, Schema } from "effect"
 import { assets } from "../../../examples/hello-video/settings.ts"
 import { interpolate, noise, progress, random, spring, Track } from "corte-video/Animation"
-import { FrameIndex, prepare } from "corte-video/Composition"
+import { FrameIndex, prepare } from "corte-video/Film"
 import { Easing, Assets, Film, type Rasterizer, Scene, Skia, Video, VideoUI } from "corte-video"
 import * as Layout from "../src/render/layout.ts"
 import * as Strip from "../src/render/strip.ts"
@@ -507,7 +507,7 @@ it.effect("draws exact frames of a shot in a strip, counted from the shot's star
     const video = { width: 32, height: 16, fps: 10 }
     const Blank = Video.view({ name: "Blank", view: (h) => h.group() })
     const made = yield* prepare(
-      Film.composition({
+      Film.make({
         video,
         assets,
         timeline: () =>
@@ -537,9 +537,7 @@ it.effect("draws exact frames of a shot in a strip, counted from the shot's star
     expect(outside._tag).toBe("FrameError")
     expect(outside.message).toContain("outside")
     // A film with no font has frames without labels.
-    const fontless = yield* prepare(
-      Film.composition({ video, timeline: () => Film.shot(Blank, { length: "0.1 seconds" }) }),
-    )
+    const fontless = yield* prepare(Film.make({ video, timeline: () => Film.shot(Blank, { length: "0.1 seconds" }) }))
     yield* Strip.write(fontless, { output, frames: [FrameIndex.make(0)] })
   }).pipe(withCache, Effect.scoped, Effect.provide(Skia.layer.pipe(Layer.provideMerge(services)))),
 )

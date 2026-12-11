@@ -21,7 +21,7 @@ import { placeOf } from "./internal/grid.ts"
 import * as Moment from "./moment.ts"
 
 // The grid the picture, the cuts and the score share. A film with a beat provides its tempo, a
-// service like any other: `Composition.provide(Tempo.layer({ bpm: 96 }))`. A film has one tempo,
+// service like any other: `Film.provide(Tempo.layer({ bpm: 96 }))`. A film has one tempo,
 // which `Tempo.set` changes where the story turns. Waiting for a beat in a film without one doesn't
 // compile: `Tempo` is missing from what the film provides.
 //

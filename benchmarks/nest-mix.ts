@@ -3,7 +3,7 @@ import * as BunCrypto from "@effect/platform-bun/BunCrypto"
 import * as BunServices from "@effect/platform-bun/BunServices"
 import { Console, Effect, Schema } from "effect"
 import { FetchHttpClient } from "effect/http"
-import { Composition, Film, Footage, Pixels, Sound, Speech, Video } from "corte-video"
+import { Film, Footage, Pixels, Sound, Speech, Video } from "corte-video"
 import { soundtrack } from "../packages/core/src/internal/film-sound.ts"
 import { sampleRate } from "../packages/core/src/render/soundtrack.ts"
 
@@ -43,11 +43,11 @@ const both = (seconds: number) => {
 }
 
 /** A film of the recordings played in it, `seconds` long. */
-const direct = (seconds: number) => Film.composition({ video, timeline: () => Film.shot(Black, both(seconds)) })
+const direct = (seconds: number) => Film.make({ video, timeline: () => Film.shot(Black, both(seconds)) })
 
 /** A film of the recordings, `seconds` long, nested, played from `from` for `length` seconds. */
 const nested = (seconds: number, played?: { readonly from: number; readonly length: number }) =>
-  Film.composition({
+  Film.make({
     video,
     timeline: () =>
       Effect.gen(function* () {
@@ -70,7 +70,7 @@ const nested = (seconds: number, played?: { readonly from: number; readonly leng
 
 /** The recordings played from `from` for `length` seconds in the film itself. */
 const trimmed = (seconds: number, from: number, length: number) =>
-  Film.composition({
+  Film.make({
     video,
     timeline: () =>
       Film.shot(
@@ -92,11 +92,11 @@ const megabytes = () => process.memoryUsage().rss / 2 ** 20
 
 // The clips built for a film, each round from a film prepared afresh, so nothing is kept from the
 // last: the median time, and the most the process grew by.
-const measure = <E, R>(name: string, film: Composition.Composition<E, R>) =>
+const measure = <E, R>(name: string, film: Film.Film<unknown, E, R>) =>
   Effect.gen(function* () {
     const runs: Array<{ readonly ms: number; readonly mb: number }> = []
     for (let round = 0; round < rounds; round++) {
-      const prepared = yield* Composition.prepare(film, undefined)
+      const prepared = yield* Film.prepare(film, undefined)
       const layout = prepared.layout
       const before = megabytes()
       const started = performance.now()

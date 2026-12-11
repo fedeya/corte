@@ -7,7 +7,6 @@ import { assets } from "../../../examples/hello-video/settings.ts"
 import {
   Assets,
   Captions,
-  Composition,
   Cut,
   Film,
   Moment,
@@ -65,7 +64,7 @@ const format = { width: 40, height: 24, fps: 10 }
 
 it.effect("shares the shot's moment, and each window's, with the components below", () =>
   Effect.gen(function* () {
-    const film = Film.composition({
+    const film = Film.make({
       video: format,
       assets,
       timeline: () =>
@@ -74,9 +73,9 @@ it.effect("shares the shot's moment, and each window's, with the components belo
           yield* Film.shot(Reel, Effect.sleep("0.8 seconds"), { key: "b" })
         }),
     })
-    const prepared = yield* Composition.prepare(film, undefined)
+    const prepared = yield* Film.prepare(film, undefined)
     const at = (frame: number) =>
-      prepared.sceneAt(Composition.FrameIndex.make(frame)).pipe(Effect.map((scene) => texts(scene.root)))
+      prepared.sceneAt(Film.FrameIndex.make(frame)).pipe(Effect.map((scene) => texts(scene.root)))
 
     // Before the window opens, and after it closes, nothing in it is drawn.
     expect(yield* at(4)).toEqual(["shot 0/8"])
@@ -108,7 +107,7 @@ it.effect("opens and closes a window on the film's moments, on the frames they f
         )
       },
     })
-    const film = Film.composition({
+    const film = Film.make({
       video: format,
       assets,
       timeline: () =>
@@ -128,9 +127,9 @@ it.effect("opens and closes a window on the film's moments, on the frames they f
           )
         }),
     })
-    const prepared = yield* Composition.prepare(film, undefined)
+    const prepared = yield* Film.prepare(film, undefined)
     const at = (frame: number) =>
-      prepared.sceneAt(Composition.FrameIndex.make(frame)).pipe(Effect.map((scene) => texts(scene.root)))
+      prepared.sceneAt(Film.FrameIndex.make(frame)).pipe(Effect.map((scene) => texts(scene.root)))
     // Open from the frame 1.35 s falls in, on every frame that starts before 1.65 s.
     expect(yield* at(12)).toEqual(["first 0/4 film 13"])
     expect(yield* at(13)).toEqual(["line 0/4", "film 13", "two 0/2", "first 0/4 film 13"])
@@ -220,7 +219,7 @@ it.effect("opens and closes a window on the film's moments, on the frames they f
   }).pipe(Effect.provide(services)),
 )
 
-it.effect("draws a whole composition from the moment and the fonts, with no props", () =>
+it.effect("draws a whole film from the moment and the fonts, with no props", () =>
   Effect.gen(function* () {
     const Measured = Video.view({
       name: "Measured",
@@ -231,13 +230,13 @@ it.effect("draws a whole composition from the moment and the fonts, with no prop
           `${h.reads.time.frame} ${Result.getOrThrow(Text.layout("corte", { fonts: h.reads.fonts, fontSize: 10 })).width > 0 ? "measured" : "unmeasured"}`,
         ),
     })
-    const whole = Film.composition({
+    const whole = Film.make({
       video: format,
       assets,
       timeline: () => Film.shot(Measured, Effect.void, { length: "0.6 seconds" }),
     })
-    const prepared = yield* Composition.prepare(whole, undefined)
-    expect(texts((yield* prepared.sceneAt(Composition.FrameIndex.make(3))).root)).toEqual(["3 measured"])
+    const prepared = yield* Film.prepare(whole, undefined)
+    expect(texts((yield* prepared.sceneAt(Film.FrameIndex.make(3))).root)).toEqual(["3 measured"])
   }).pipe(Effect.provide(services)),
 )
 
@@ -260,13 +259,13 @@ it.effect("draws at a moment of its own, whatever the moment around it", () =>
           ),
         ),
     })
-    const whole = Film.composition({
+    const whole = Film.make({
       video: format,
       assets,
       timeline: () => Film.shot(Callback, Effect.void, { length: "0.6 seconds" }),
     })
-    const prepared = yield* Composition.prepare(whole, undefined)
-    expect(texts((yield* prepared.sceneAt(Composition.FrameIndex.make(3))).root)).toEqual([
+    const prepared = yield* Film.prepare(whole, undefined)
+    expect(texts((yield* prepared.sceneAt(Film.FrameIndex.make(3))).root)).toEqual([
       "here 3",
       "then 40/60",
       "global 70",
@@ -484,7 +483,7 @@ it.effect("draws each shot of a film alone as the film draws it, on every frame 
         yield* Film.shot(Staged, Effect.as(Effect.sleep("0.23 seconds"), { title: "Act I" }), { shares: Stage })
         yield* Film.shot(C, Effect.sleep("0.55 seconds"), { transition: Transition.wipe("0.1 seconds") })
       })
-    const prepared = yield* Composition.prepare(Film.composition({ video: { ...viewport, fps }, assets, timeline }))
+    const prepared = yield* Film.prepare(Film.make({ video: { ...viewport, fps }, assets, timeline }))
     const views = [A, B, C, Staged]
     // The frames a transition blends, where the film draws two shots.
     const blending = new Set(
@@ -508,7 +507,7 @@ it.effect("draws each shot of a film alone as the film draws it, on every frame 
       }
       for (let frame = 0; frame < shot.durationInFrames; frame++) {
         const at = shot.startFrame + frame
-        const film = yield* prepared.sceneAt(Composition.FrameIndex.make(at))
+        const film = yield* prepared.sceneAt(Film.FrameIndex.make(at))
         const alone = yield* Film.still(prepared, view, { at: Duration.seconds(frame / fps) })
         // Elsewhere the shot alone is the frame; over a transition, it's in it, under the blend.
         const same = blending.has(at) ? has(film.root, json(alone.root)) : json(film.root) === json(alone.root)
@@ -559,7 +558,7 @@ it.effect("finds a view's shot as corte frame --shot does: keyed by its name, el
         yield* Film.shot(Plain, Effect.sleep("0.3 seconds"), { key: "first" })
         yield* Film.shot(Plain, Effect.sleep("0.3 seconds"), { key: "second" })
       })
-    const prepared = yield* Composition.prepare(Film.composition({ video: format, assets, timeline }))
+    const prepared = yield* Film.prepare(Film.make({ video: format, assets, timeline }))
     const title = prepared.shots.find(({ key }) => key === "Title")
     expect(title).toBeDefined()
 
@@ -570,7 +569,7 @@ it.effect("finds a view's shot as corte frame --shot does: keyed by its name, el
     expect(texts(night.root)).toEqual(["Night 0"])
     // With none keyed by its name, the view's first.
     const first = yield* Film.still(prepared, Plain)
-    const film = yield* prepared.sceneAt(Composition.FrameIndex.make(10))
+    const film = yield* prepared.sceneAt(Film.FrameIndex.make(10))
     expect(JSON.stringify(first.root)).toBe(JSON.stringify(film.root))
 
     // `--shot` and a render's `shot` ask by key alone, and a key names one shot: a view's name that
@@ -610,14 +609,14 @@ it.effect("hands burned-in captions the film's moment", () =>
       speak: (lines) =>
         Effect.succeed(lines.map(() => Speech.wav({ sampleRate: 48_000, channels: [new Float32Array(4800)] }))),
     })
-    const whole = Film.composition({
+    const whole = Film.make({
       video: format,
       assets,
       timeline: () => Film.shot(Reel, Effect.andThen(Voice.say("hi", { wait: false }), Effect.sleep("0.6 seconds"))),
       captions: { draw: Captions.view(Caption) },
-    }).pipe(Composition.provide(hush))
-    const prepared = yield* Composition.prepare(whole, undefined)
-    expect(texts((yield* prepared.sceneAt(Composition.FrameIndex.make(1))).root)).toContain("hi at 1")
+    }).pipe(Film.provide(hush))
+    const prepared = yield* Film.prepare(whole, undefined)
+    expect(texts((yield* prepared.sceneAt(Film.FrameIndex.make(1))).root)).toContain("hi at 1")
   }).pipe(Effect.provide(services)),
 )
 
@@ -646,7 +645,7 @@ it.effect("hands burned-in captions the film's cut, to style one by the shot it'
     // What each caption is drawn with, to draw another caption with.
     const frames: Array<Captions.CaptionFrame> = []
     const draw = Captions.view(Caption)
-    const whole = Film.composition({
+    const whole = Film.make({
       video: format,
       assets,
       timeline: () =>
@@ -660,10 +659,10 @@ it.effect("hands burned-in captions the film's cut, to style one by the shot it'
           return draw(caption, at)
         },
       },
-    }).pipe(Composition.provide(hush))
-    const prepared = yield* Composition.prepare(whole, undefined)
+    }).pipe(Film.provide(hush))
+    const prepared = yield* Film.prepare(whole, undefined)
     const at = (frame: number) =>
-      Effect.map(prepared.sceneAt(Composition.FrameIndex.make(frame)), (scene) => texts(scene.root))
+      Effect.map(prepared.sceneAt(Film.FrameIndex.make(frame)), (scene) => texts(scene.root))
     expect(yield* at(1)).toContain("hi over Day")
     expect(yield* at(4)).toContain("hi over Night, in gold")
     const [frame] = frames
@@ -757,13 +756,13 @@ it.effect("takes slow motion and unkeyed windows", () =>
         )
       },
     })
-    const whole = Film.composition({
+    const whole = Film.make({
       video: format,
       assets,
       timeline: () => Film.shot(Slow, Effect.void, { length: "0.6 seconds" }),
     })
-    const prepared = yield* Composition.prepare(whole, undefined)
-    expect(texts((yield* prepared.sceneAt(Composition.FrameIndex.make(5))).root)).toEqual(["slow 2.5", "then"])
+    const prepared = yield* Film.prepare(whole, undefined)
+    expect(texts((yield* prepared.sceneAt(Film.FrameIndex.make(5))).root)).toEqual(["slow 2.5", "then"])
   }).pipe(Effect.provide(services)),
 )
 

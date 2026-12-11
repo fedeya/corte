@@ -1,5 +1,5 @@
 import * as Duration from "effect/Duration"
-import type { FrameIndex, Spec } from "../composition.ts"
+import type { FrameIndex, Spec } from "../internal/film-value.ts"
 import { compress, ducker } from "../internal/dsp/compressor.ts"
 import { gate, loudness } from "../internal/dsp/dynamics.ts"
 import {

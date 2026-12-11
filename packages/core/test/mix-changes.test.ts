@@ -1,6 +1,6 @@
 import { describe, expect, it } from "@effect/vitest"
 import { Duration, Effect, Exit, Scope } from "effect"
-import { Easing, Composition, Film, Footage, Futz, Mix, Moment, Sound, Video } from "corte-video"
+import { Easing, Film, Footage, Futz, Mix, Moment, Sound, Video } from "corte-video"
 import { curveOf, gainScale, panScale } from "../src/internal/changes.ts"
 import { soundtrack } from "../src/internal/film-sound.ts"
 import { integrated, kWeighted } from "../src/internal/loudness.ts"
@@ -22,8 +22,8 @@ const tone = (name: string, frequency: number, role: "effects" | "music" | "dial
 /** A film of one shot of `program`, `length` seconds long: its timing, and its mix at a second. */
 const mixed = <E>(program: Effect.Effect<unknown, E, Film.Timeline | Scope.Scope>, length = 4) =>
   Effect.gen(function* () {
-    const prepared = yield* Composition.prepare(
-      Film.composition({
+    const prepared = yield* Film.prepare(
+      Film.make({
         video,
         timeline: () =>
           Film.shot(
@@ -291,8 +291,8 @@ describe("Mix.fade, Mix.pan and Mix.insert", () => {
 
   it.effect("act on a nest's own roles, in its time, wherever the film plays it", () =>
     Effect.gen(function* () {
-      const prepared = yield* Composition.prepare(
-        Film.composition({
+      const prepared = yield* Film.prepare(
+        Film.make({
           video,
           timeline: () =>
             Effect.gen(function* () {
@@ -415,8 +415,8 @@ describe("what the mix makes of a nest, the master and a release", () => {
     filters: ReadonlyArray<Mix.Filter<"start" | "end">> = [],
   ) =>
     Effect.gen(function* () {
-      const prepared = yield* Composition.prepare(
-        Film.composition({
+      const prepared = yield* Film.prepare(
+        Film.make({
           video,
           timeline: () =>
             Effect.gen(function* () {
@@ -513,8 +513,8 @@ describe("a nest's master", () => {
     Effect.gen(function* () {
       const roles = Effect.all([Sound.play(tone("a", 440)), Sound.play(tone("m", 550, "music"))])
       const loud = Effect.andThen(roles, Mix.insertScoped("master", Mix.loudness(-30)))
-      const prepared = yield* Composition.prepare(
-        Film.composition({
+      const prepared = yield* Film.prepare(
+        Film.make({
           video,
           timeline: () =>
             Effect.gen(function* () {
@@ -560,8 +560,8 @@ describe("a return under way, and a nest's pan", () => {
     Effect.gen(function* () {
       const program = Effect.andThen(Sound.play(tone("a", 440)), Mix.panScoped("effects", { to: 1 }))
       const film = yield* mixed(program)
-      const prepared = yield* Composition.prepare(
-        Film.composition({
+      const prepared = yield* Film.prepare(
+        Film.make({
           video,
           timeline: () =>
             Effect.gen(function* () {
@@ -601,8 +601,8 @@ describe("a nest's master insert after a role's", () => {
         yield* Mix.insertScoped("effects", Mix.echo({ delay: "0.5 seconds", decay: 0.5 }))
         yield* Mix.insertScoped("master", Mix.width(1))
       })
-      const prepared = yield* Composition.prepare(
-        Film.composition({
+      const prepared = yield* Film.prepare(
+        Film.make({
           video,
           timeline: () =>
             Effect.gen(function* () {
@@ -638,8 +638,8 @@ describe("a nest played from partway", () => {
         yield* Sound.play(blip)
         yield* Mix.insertScoped("effects", Mix.echo({ delay: "0.5 seconds", decay: 0.5 }))
       })
-      const prepared = yield* Composition.prepare(
-        Film.composition({
+      const prepared = yield* Film.prepare(
+        Film.make({
           video,
           timeline: () =>
             Effect.gen(function* () {
@@ -680,8 +680,8 @@ describe("a nest's inserts, as the film's", () => {
     after: Effect.Effect<unknown, Film.InvalidValueError, Film.Timeline | Scope.Scope> = Effect.void,
   ) =>
     Effect.gen(function* () {
-      const prepared = yield* Composition.prepare(
-        Film.composition({
+      const prepared = yield* Film.prepare(
+        Film.make({
           video,
           timeline: () =>
             Effect.gen(function* () {

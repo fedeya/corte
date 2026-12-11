@@ -2,7 +2,7 @@ import { describe, expect, it } from "@effect/vitest"
 import { Duration, Effect, FileSystem, Path } from "effect"
 import { ChildProcess, ChildProcessSpawner } from "effect/process"
 import { inter } from "../../../examples/hello-video/settings.ts"
-import { Assets, Composition, Film, type Scene, Video } from "corte-video"
+import { Assets, Film, type Scene, Video } from "corte-video"
 import { services } from "../../../tests/support.ts"
 
 // An image or a clip is a value made once with its name and its file: declared in the assets,
@@ -67,7 +67,7 @@ describe("Asset handles", () => {
           return h.image.source(Wave).geometry({ at: { x: 0, y: 0 }, width: width / 8, height: height / 8 })
         },
       })
-      const film = Film.composition({
+      const film = Film.make({
         video: { width: 80, height: 80, fps: 10 },
         assets: { fonts: [Assets.font("Inter", inter)], images: [Wave] },
         timeline: () =>
@@ -80,8 +80,8 @@ describe("Asset handles", () => {
             }),
           ),
       })
-      const { sceneAt } = yield* Composition.prepare(film)
-      const scene = yield* sceneAt(Composition.FrameIndex.make(0))
+      const { sceneAt } = yield* Film.prepare(film)
+      const scene = yield* sceneAt(Film.FrameIndex.make(0))
       expect(images(scene.root)).toMatchObject([{ _tag: "Image", asset: "Wave", width: 80, height: 80 }])
     }).pipe(Effect.scoped, Effect.provide(services)),
   )
@@ -115,9 +115,7 @@ describe("Asset handles", () => {
       const read = Effect.provideService(Assets.Assets, loaded)
       const missing = yield* Effect.flip(read(Assets.info(Bars)))
       expect(missing).toMatchObject({ _tag: "UndeclaredAssetError", kind: "video", asset: "Bars" })
-      expect(missing.message).toBe(
-        `The video file "Bars" isn't in the composition's assets: declare it in assets.videos`,
-      )
+      expect(missing.message).toBe(`The video file "Bars" isn't in the film's assets: declare it in assets.videos`)
       const Other = Assets.image("Wave", new URL("../../../tests/fixtures/other.png", import.meta.url))
       const other = yield* Effect.flip(read(Assets.info(Other)))
       expect(other).toMatchObject({ _tag: "UndeclaredAssetError", kind: "image", asset: "Wave", declared: wave.href })

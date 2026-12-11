@@ -1,7 +1,7 @@
 import { describe, expect, it } from "@effect/vitest"
 import { Effect, Schema, type Scope } from "effect"
 import { assets } from "../../../examples/hello-video/settings.ts"
-import { Composition, Film, Moment, type Scene, Transition, Video } from "corte-video"
+import { Film, Moment, type Scene, Transition, Video } from "corte-video"
 import { services } from "../../../tests/support.ts"
 
 // A view drawn over the shots for as long as the Scope it started in: a logo all film long, a name
@@ -45,10 +45,10 @@ const Clock = Video.view({
 const seconds = (moment: Moment.Moment) => Number(Moment.toSeconds(moment).toFixed(6))
 
 const prepare = <E>(timeline: Effect.Effect<void, E, Film.Timeline | Scope.Scope>) =>
-  Composition.prepare(Film.composition({ video, assets, timeline: () => timeline }))
+  Film.prepare(Film.make({ video, assets, timeline: () => timeline }))
 
-const at = (prepared: Composition.Prepared<unknown>, frame: number) =>
-  Effect.map(prepared.sceneAt(Composition.FrameIndex.make(frame)), ({ root }) => root)
+const at = (prepared: Film.Prepared<unknown>, frame: number) =>
+  Effect.map(prepared.sceneAt(Film.FrameIndex.make(frame)), ({ root }) => root)
 
 describe("Film.overlay", () => {
   it.effect("draws a logo once over a fade, whole, all film long", () =>

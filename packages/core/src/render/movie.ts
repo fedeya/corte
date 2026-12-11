@@ -36,7 +36,7 @@ import { pcm16 } from "../internal/wav.ts"
 import * as Words from "../internal/words.ts"
 import * as Yuv from "../internal/yuv.ts"
 import type { Sound, SpeechError } from "../speech/synthesizer.ts"
-import * as Composition from "../composition.ts"
+import * as Film from "../internal/film-value.ts"
 import * as Moment from "../moment.ts"
 import * as Output from "./output.ts"
 import { type DrawError, Rasterizer } from "./rasterizer.ts"
@@ -89,7 +89,7 @@ export class EncoderRequiresMp4Error extends Schema.TaggedError<EncoderRequiresM
 }
 
 /**
- * The format needs an even width and height, and the composition's aren't.
+ * The format needs an even width and height, and the film's aren't.
  *
  * @category errors
  */
@@ -329,7 +329,7 @@ const videoArgs = (
   }
 }
 
-const decodeSpec = Schema.decodeUnknownEffect(Composition.Spec)
+const decodeSpec = Schema.decodeUnknownEffect(Film.Spec)
 
 /**
  * What `Movie.write` writes a movie from: its format, the path, the RGBA frames in order, its sound
@@ -339,10 +339,10 @@ const decodeSpec = Schema.decodeUnknownEffect(Composition.Spec)
  */
 export interface WriteOptions<E> {
   /**
-   * Its format and length: a prepared composition's `video`, or one written as numbers,
+   * Its size, frame rate and length: a prepared film's `video`, or one written as numbers,
    * `{ width: 1920, height: 1080, fps: 30000 / 1001, durationInFrames: 90 }`, decoded here.
    */
-  readonly video: typeof Composition.Spec.Encoded
+  readonly video: typeof Film.Spec.Encoded
   readonly output: string
   readonly frames: Stream.Stream<Uint8Array, E>
   /**
@@ -562,7 +562,7 @@ export class Encoder extends Context.Service<
   {
     readonly write: <E>(options: WriteOptions<E>) => Effect.Effect<Effect.Success<Written>, E | Effect.Error<Written>>
     readonly mix: <E>(
-      prepared: Composition.Prepared<E>,
+      prepared: Film.Prepared<E>,
       options?: MixOptions,
     ) => Effect.Effect<Effect.Success<Mixed>, Effect.Error<Mixed>, Scope.Scope>
   }
@@ -575,7 +575,7 @@ export class Encoder extends Context.Service<
       >()
       return Encoder.of({
         write: <E>(options: WriteOptions<E>) => write(options).pipe(Effect.provideContext(platform)),
-        mix: <E>(prepared: Composition.Prepared<E>, options?: MixOptions) =>
+        mix: <E>(prepared: Film.Prepared<E>, options?: MixOptions) =>
           mixed(prepared, options).pipe(Effect.provideContext(platform)),
       })
     }),
@@ -593,7 +593,7 @@ export interface Span {
 }
 
 /**
- * Movies rendered from consecutive parts of one composition, joined end to end without encoding
+ * Movies rendered from consecutive parts of one film, joined end to end without encoding
  * the picture again, with `soundtrack`, a WAV such as `soundtrack` writes, laid under them. It's how
  * `corte render --processes` puts together what its processes render. MP4, MOV and WebM; a GIF's
  * palette comes from all of its frames, so it renders in one piece.
@@ -689,22 +689,22 @@ export const join = Effect.fn("Movie.join")(function* (
 
 const { sampleRate } = Soundtrack
 // What a prepared film plays, as clips for the mix, and the changes made to its roles and its master.
-const clipsOfPrepared = <E>(prepared: Composition.Prepared<E>): Soundtrack.Mixing =>
+const clipsOfPrepared = <E>(prepared: Film.Prepared<E>): Soundtrack.Mixing =>
   clipsOf(prepared.layout, prepared.video.fps)
 
-// The video a segment of a prepared composition is, and where it is in the whole.
-const windowOf = <E>(prepared: Composition.Prepared<E>, segment: Span | undefined) => ({
+// The video a segment of a prepared film is, and where it is in the whole.
+const windowOf = <E>(prepared: Film.Prepared<E>, segment: Span | undefined) => ({
   video: segment === undefined ? prepared.video : { ...prepared.video, durationInFrames: segment.durationInFrames },
   window:
     segment === undefined
       ? undefined
-      : { startFrame: Composition.FrameIndex.make(segment.startFrame), totalFrames: prepared.video.durationInFrames },
+      : { startFrame: Film.FrameIndex.make(segment.startFrame), totalFrames: prepared.video.durationInFrames },
 })
 
 // Mixes clips into a 16-bit WAV at `file`, as long as the segment and as loud as it's delivered.
 const mixInto = Effect.fnUntraced(function* <E>(
   file: string,
-  prepared: Composition.Prepared<E>,
+  prepared: Film.Prepared<E>,
   { clips, strips }: Soundtrack.Mixing,
   { segment, loudness }: MixOptions,
 ) {
@@ -764,7 +764,7 @@ export interface SoundtrackOptions extends Selection, Delivery {
  * @category rendering
  */
 export const soundtrack = Effect.fn("Movie.soundtrack")(function* <E>(
-  prepared: Composition.Prepared<E>,
+  prepared: Film.Prepared<E>,
   { output, shot, span, loudness }: SoundtrackOptions,
 ) {
   const delivered = yield* decodeLoudness(loudness)
@@ -777,7 +777,7 @@ export const soundtrack = Effect.fn("Movie.soundtrack")(function* <E>(
 })
 
 // A prepared film's sound mixed into a WAV in a directory of its own, for as long as the Scope.
-const mixed = Effect.fnUntraced(function* <E>(prepared: Composition.Prepared<E>, options: MixOptions = {}) {
+const mixed = Effect.fnUntraced(function* <E>(prepared: Film.Prepared<E>, options: MixOptions = {}) {
   const mixing = clipsOfPrepared(prepared)
   if (mixing.clips.length === 0) return Option.none<string>()
   const directory = yield* (yield* FileSystem.FileSystem).makeTempDirectoryScoped({ prefix: "corte-mix-" })
@@ -786,7 +786,7 @@ const mixed = Effect.fnUntraced(function* <E>(prepared: Composition.Prepared<E>,
   return Option.some(file)
 })
 
-// Rendering: a prepared composition, through the Rasterizer and the Encoder, to a movie.
+// Rendering: a prepared film, through the Rasterizer and the Encoder, to a movie.
 
 /**
  * How many frames are built and rasterized at once. Frames still reach the encoder in order.
@@ -797,28 +797,28 @@ export const Concurrency = Schema.Int.check(Schema.isBetween({ minimum: 1, maxim
 const decodeConcurrency = Schema.decodeUnknownEffect(Concurrency)
 
 /**
- * The part of a composition a render covers, in its own frames: a shot's, a span of the
- * composition's or of that shot's, or all of it.
+ * The part of a film a render covers, in its own frames: a shot's, a span of the
+ * film's or of that shot's, or all of it.
  *
  * @category rendering
  */
 export interface Selection {
   /** Only this shot, by its key: its view's name unless `Film.shot` gave it one. */
   readonly shot?: string | undefined
-  /** Only these frames: of the composition, or of `shot` when one is named. */
+  /** Only these frames: of the film, or of `shot` when one is named. */
   readonly span?: Span | undefined
 }
 
 /**
- * One frame of a render: where it is in the composition, and among the frames drawn, for a progress
+ * One frame of a render: where it is in the film, and among the frames drawn, for a progress
  * bar; its RGBA pixels, `width × height × 4` bytes, transparent where nothing draws or over black;
  * and how long it took to build its Scene IR and to rasterize it.
  *
  * @category rendering
  */
 export interface Frame {
-  /** Its frame in the composition. */
-  readonly frame: Composition.FrameIndex
+  /** Its frame in the film. */
+  readonly frame: Film.FrameIndex
   /** Its place among the frames drawn, from 0. */
   readonly index: number
   /** How many frames are drawn. */
@@ -846,16 +846,16 @@ export interface FramesOptions extends Selection {
 }
 
 /**
- * A prepared composition's frames, built and rasterized by the `Rasterizer`, `concurrency` at once
+ * A prepared film's frames, built and rasterized by the `Rasterizer`, `concurrency` at once
  * and in order: all of them, or a `shot`'s or a `span`'s. Pipe them into `Movie.sink` to write a
  * movie, through whatever watches or changes them on the way, such as a progress bar's
  * `Stream.tap`; `Movie.render` does both at once.
  *
  * ```ts
  * import { Effect, Stream } from "effect"
- * import { Composition, Movie } from "corte-video"
+ * import { Film, Movie } from "corte-video"
  *
- * declare const prepared: Composition.Prepared<never>
+ * declare const prepared: Film.Prepared<never>
  *
  * const film = Movie.frames(prepared).pipe(
  *   Stream.tap(({ frame }) => Effect.log(`frame ${frame}`)),
@@ -866,9 +866,9 @@ export interface FramesOptions extends Selection {
  * @category rendering
  */
 export const frames = <E>(
-  prepared: Composition.Prepared<E>,
+  prepared: Film.Prepared<E>,
   options: FramesOptions = {},
-): Stream.Stream<Frame, E | DrawError | Composition.FrameError | Schema.SchemaError, Rasterizer> =>
+): Stream.Stream<Frame, E | DrawError | Film.FrameError | Schema.SchemaError, Rasterizer> =>
   Stream.unwrap(
     Effect.gen(function* () {
       const rasterizer = yield* Rasterizer
@@ -880,7 +880,7 @@ export const frames = <E>(
       const transparent = options.transparent === true
       const background = transparent ? {} : { background: "#000000" }
       const draw = Effect.fnUntraced(function* (index: number) {
-        const frame = Composition.FrameIndex.make(startFrame + index)
+        const frame = Film.FrameIndex.make(startFrame + index)
         const [sceneTime, scene] = yield* Effect.timed(prepared.sceneAt(frame))
         const [rasterTime, rgba] = yield* Effect.timed(
           canvas
@@ -908,7 +908,7 @@ export const frames = <E>(
 
 /**
  * How `Movie.sink` writes: where, in the format the extension asks for, which part of the
- * composition its frames are, and whether with sound, and how loud.
+ * film its frames are, and whether with sound, and how loud.
  *
  * @category rendering
  */
@@ -929,7 +929,7 @@ export interface SinkOptions extends Selection, Delivery {
 export type EncoderTimings = Effect.Success<Written>
 
 /**
- * Writes the frames it's given as a movie of a prepared composition, with its mixed sound under
+ * Writes the frames it's given as a movie of a prepared film, with its mixed sound under
  * them, through the `Encoder`: the frames of the part of it `shot` and `span` select, in order and
  * drawn for its format, as `Movie.frames` gives them for the same selection, transparent for a MOV
  * or a WebM. A frame out of place fails with `UnexpectedFrameError`, one drawn for another format
@@ -939,13 +939,13 @@ export type EncoderTimings = Effect.Success<Written>
  * @category rendering
  */
 export const sink = <E>(
-  prepared: Composition.Prepared<E>,
+  prepared: Film.Prepared<E>,
   options: SinkOptions,
 ): Sink.Sink<
   EncoderTimings,
   Pick<Frame, "frame" | "rgba" | "transparent">,
   never,
-  EncoderError | Composition.FrameError | Schema.SchemaError | Effect.Error<Written>,
+  EncoderError | Film.FrameError | Schema.SchemaError | Effect.Error<Written>,
   Encoder
 > =>
   Sink.fromTransform((upstream) =>
@@ -1014,16 +1014,13 @@ export interface RenderOptions extends SinkOptions {
 }
 
 /**
- * Renders a prepared composition to a movie, in the format `output`'s extension asks for: its
+ * Renders a prepared film to a movie, in the format `output`'s extension asks for: its
  * frames, as `Movie.frames` draws them, written by `Movie.sink` with its mixed sound. `shot` and
  * `span` render part of it. Returns how long each stage took.
  *
  * @category rendering
  */
-export const render = Effect.fn("Movie.render")(function* <E>(
-  prepared: Composition.Prepared<E>,
-  options: RenderOptions,
-) {
+export const render = Effect.fn("Movie.render")(function* <E>(prepared: Film.Prepared<E>, options: RenderOptions) {
   const { format } = yield* decodeOutput(options.output, options.encoder)
   const parallel = yield* decodeConcurrency(options.concurrency ?? (yield* defaultConcurrency))
   // Stage times add up across concurrent frames, so they can exceed the wall time.
@@ -1096,7 +1093,7 @@ export interface HeardRecording extends Audible {
 export type Heard = HeardLine | HeardRecording
 
 /**
- * A composition's sound, measured: the whole mix, every voice line, and what's likely wrong.
+ * A film's sound, measured: the whole mix, every voice line, and what's likely wrong.
  *
  * @category listening
  */
@@ -1111,7 +1108,7 @@ export interface Listening {
   readonly lines: ReadonlyArray<Heard>
   /** What the film, and each nest, listens to with `Mix.listen`, as their views read it. */
   readonly listened: ReadonlyArray<Listened>
-  readonly warnings: ReadonlyArray<Composition.Warning>
+  readonly warnings: ReadonlyArray<Film.Warning>
 }
 
 /**
@@ -1156,7 +1153,7 @@ export interface ListenOptions extends Selection, Delivery {
 
 // What the film and its nests listen to: the film's over the frames listened to, a nest's over its own.
 const listenedOf = (
-  layout: NonNullable<Composition.Prepared<unknown>["layout"]>,
+  layout: NonNullable<Film.Prepared<unknown>["layout"]>,
   fps: Moment.FrameRate,
   segment: Span | undefined,
 ): ReadonlyArray<Listened> => {
@@ -1198,7 +1195,7 @@ const listenedOf = (
  * @category listening
  */
 export const listen = Effect.fn("Movie.listen")(function* <E>(
-  prepared: Composition.Prepared<E>,
+  prepared: Film.Prepared<E>,
   { shot, span, transcribe, loudness: asked }: ListenOptions = {},
 ) {
   const delivery = yield* decodeLoudness(asked)
@@ -1327,13 +1324,13 @@ export const listen = Effect.fn("Movie.listen")(function* <E>(
       ),
   )
   const loudness = Meter.integrated(weighted.mix)
-  const warnings: Array<Composition.Warning> = []
+  const warnings: Array<Film.Warning> = []
   const who = (line: Heard) =>
     line._tag === "Line"
       ? `${line.speaker === undefined ? "" : `${line.speaker} `}("${line.text.split("\n")[0] ?? line.text}")`
       : `The recording "${line.name}"`
   // A line already playing when what was listened to starts is warned about on its first frame.
-  const onFrame = (line: Heard) => Composition.FrameIndex.make(Math.max(0, line.startFrame))
+  const onFrame = (line: Heard) => Film.FrameIndex.make(Math.max(0, line.startFrame))
   for (const [index, line] of lines.entries()) {
     if (line.margin < clearMargin) {
       warnings.push({
@@ -1351,7 +1348,7 @@ export const listen = Effect.fn("Movie.listen")(function* <E>(
   }
   if (delivery === undefined && Number.isFinite(loudness) && Math.abs(loudness - platformLoudness) > 4) {
     warnings.push({
-      frame: Composition.FrameIndex.make(0),
+      frame: Film.FrameIndex.make(0),
       message:
         `The mix is ${loudness.toFixed(1)} LUFS; platforms play videos at about ${platformLoudness}, ` +
         (loudness > platformLoudness ? "so they'll turn it down" : "so it will sound quiet next to others") +
@@ -1362,7 +1359,7 @@ export const listen = Effect.fn("Movie.listen")(function* <E>(
   // a shot or a span, the film's gain plays it as loud as it is in the film, so only the whole is held to it.
   if (delivery !== undefined && segment === undefined && Number.isFinite(loudness) && delivery - loudness > 0.5) {
     warnings.push({
-      frame: Composition.FrameIndex.make(0),
+      frame: Film.FrameIndex.make(0),
       message: `Delivered at ${delivery} LUFS, the mix reaches only ${loudness.toFixed(1)}: any louder and the limiter would pull its peaks down more than ${Meter.squashing} dB. Turn the loudest sounds down`,
     })
   }
@@ -1373,13 +1370,13 @@ export const listen = Effect.fn("Movie.listen")(function* <E>(
   const pulled = Math.round(10 * squeezed) / 10
   if (pulled > Meter.squashing) {
     warnings.push({
-      frame: Composition.FrameIndex.make(0),
+      frame: Film.FrameIndex.make(0),
       message: `The limiter pulls the mix's peaks down ${pulled.toFixed(1)} dB: it may sound squashed. Turn the loudest sounds down`,
     })
   }
   if (truePeak > -1) {
     warnings.push({
-      frame: Composition.FrameIndex.make(0),
+      frame: Film.FrameIndex.make(0),
       message: `The mix's true peak is ${truePeak.toFixed(1)} dBTP, over −1: an encoder may clip it. Turn the loudest sounds down`,
     })
   }

@@ -204,7 +204,7 @@ it.effect.skipIf(!spaceReady)(
     }).pipe(Effect.provide(withGpu)),
 )
 
-it.effect.skipIf(!spaceReady)("loads models from files with the composition's assets, and names the one it can't", () =>
+it.effect.skipIf(!spaceReady)("loads models from files with the film's assets, and names the one it can't", () =>
   Effect.gen(function* () {
     const fs = yield* FileSystem.FileSystem
     const path = yield* Path.Path

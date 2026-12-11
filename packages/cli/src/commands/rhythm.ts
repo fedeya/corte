@@ -165,10 +165,10 @@ export const rhythm = Command.make(
     ),
   },
   Effect.fn("CLI.rhythm")(
-    function* ({ composition, input, nest, render: movie, shot: named, range, output }) {
-      const file = yield* near(composition)
+    function* ({ film, input, nest, render: movie, shot: named, range, output }) {
+      const file = yield* near(film)
       const shown = yield* near(movie)
-      const prepared = yield* Monitor.spinning(`preparing ${file}`, prepare(composition, input, nest))
+      const prepared = yield* Monitor.spinning(`preparing ${file}`, prepare(film, input, nest))
       const { fps } = prepared.video
       const span = Option.isSome(range) ? yield* Position.toSpan(range.value, fps) : undefined
       const selected = yield* MovieInternal.select(prepared, { shot: Option.getOrUndefined(named), span })

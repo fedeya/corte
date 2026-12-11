@@ -18,7 +18,7 @@ export const preview = Command.make(
   "preview",
   { ...sourceArgs, port },
   Effect.fn("CLI.preview")(
-    function* ({ composition, input, nest, port }) {
+    function* ({ film, input, nest, port }) {
       if (!(yield* Preview.isServer)) {
         const code = yield* Preview.watch({ json: yield* Json })
         if (code !== 0) {
@@ -31,15 +31,15 @@ export const preview = Command.make(
       }
       return yield* Preview.serve({
         prepare: Effect.gen(function* () {
-          const prepared = yield* prepare(composition, input, nest)
+          const prepared = yield* prepare(film, input, nest)
           const canvas = yield* canvasFor(prepared.assets, prepared.video)
           return { prepared, canvas }
         }),
-        file: composition,
+        file: film,
         port,
         json: yield* Json,
       })
     },
     (effect) => effect.pipe(Effect.scoped, answering),
   ),
-).pipe(Command.withDescription("Preview a composition in the browser; it reloads when you save"))
+).pipe(Command.withDescription("Preview a film in the browser; it reloads when you save"))

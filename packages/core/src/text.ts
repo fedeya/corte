@@ -17,7 +17,7 @@ import * as Metrics from "./text/metrics.ts"
  */
 export const Style = Schema.Struct({
   fontSize: Scene.TextStyle.fields.fontSize,
-  /** A font key declared in the composition's assets: the default font without one. */
+  /** A font key declared in the film's assets: the default font without one. */
   family: Scene.TextStyle.fields.family,
   letterSpacing: Scene.TextStyle.fields.letterSpacing,
   lineHeight: Scene.TextStyle.fields.lineHeight,
@@ -118,7 +118,7 @@ export const Layout = Schema.Struct({
 export type Layout = typeof Layout.Type
 
 /**
- * Why text can't be laid out: the composition loaded no fonts, or a face the text asks for isn't
+ * Why text can't be laid out: the film loaded no fonts, or a face the text asks for isn't
  * one it declared.
  *
  * @category errors
@@ -129,8 +129,8 @@ export class TextLayoutError extends Schema.TaggedError<TextLayoutError>()("Text
 }) {
   override get message(): string {
     return this.reason === "NoFonts"
-      ? "No fonts are loaded to lay text out with: declare them in the composition's assets.fonts and read them with Video.Fonts"
-      : `The font "${this.font ?? ""}" isn't declared: add it to the composition's assets.fonts`
+      ? "No fonts are loaded to lay text out with: declare them in the film's assets.fonts and read them with Video.Fonts"
+      : `The font "${this.font ?? ""}" isn't declared: add it to the film's assets.fonts`
   }
 }
 

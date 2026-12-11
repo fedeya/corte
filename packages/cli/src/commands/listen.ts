@@ -46,11 +46,11 @@ const hearer = Effect.gen(function* () {
 
 /** A rendered file listened to: its loudness and true peak, and the words heard in it, phrase by phrase. */
 const listenToFile = Effect.fn("CLI.listen.file")(function* (
-  composition: string,
+  film: string,
   range: Option.Option<Parameters<typeof Position.toSpan>[0]>,
 ) {
-  const file = yield* near(composition)
-  const rendered = yield* Monitor.spinning(`reading ${file}`, Rendered.open(composition))
+  const file = yield* near(film)
+  const rendered = yield* Monitor.spinning(`reading ${file}`, Rendered.open(film))
   const { transcribe, hint } = yield* hearer
   const { fps } = rendered
   const span = Option.isSome(range) ? yield* Rendered.toSpan(rendered, range.value) : undefined
@@ -110,9 +110,9 @@ export const listen = Command.make(
   "listen",
   {
     ...sourceArgs,
-    composition: Argument.File("composition", { mustExist: true }).pipe(
+    film: Argument.File("film", { mustExist: true }).pipe(
       Argument.withDescription(
-        "Local TypeScript module exporting a Composition as default, or a rendered video (.mp4, .mov, .webm or .mkv) to listen to as it was delivered",
+        "Local TypeScript module exporting a film as default, or a rendered video (.mp4, .mov, .webm or .mkv) to listen to as it was delivered",
       ),
     ),
     shot: namedShot,
@@ -120,18 +120,18 @@ export const listen = Command.make(
     loudness,
   },
   Effect.fn("CLI.listen")(
-    function* ({ composition, input, nest, shot: named, range, loudness }) {
-      if (Rendered.isRendered(composition)) {
-        yield* Rendered.filmOnly(yield* near(composition), {
+    function* ({ film, input, nest, shot: named, range, loudness }) {
+      if (Rendered.isRendered(film)) {
+        yield* Rendered.filmOnly(yield* near(film), {
           "--input": input,
           "--nest": nest,
           "--shot": named,
           "--loudness": loudness,
         })
-        return yield* listenToFile(composition, range)
+        return yield* listenToFile(film, range)
       }
-      const file = yield* near(composition)
-      const prepared = yield* Monitor.spinning(`preparing ${file}`, prepare(composition, input, nest))
+      const file = yield* near(film)
+      const prepared = yield* Monitor.spinning(`preparing ${file}`, prepare(film, input, nest))
       const { transcribe, hint } = yield* hearer
       const span = Option.isSome(range) ? yield* Position.toSpan(range.value, prepared.video.fps) : undefined
       const heard = yield* Monitor.spinning(

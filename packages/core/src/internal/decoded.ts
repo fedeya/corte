@@ -1,5 +1,5 @@
 // Frames that went through `Scene.decode`, or were built only from frames that did, need no second
-// check where a composition hands them on. A WeakSet keeps that off the frames themselves.
+// check where a film hands them on. A WeakSet keeps that off the frames themselves.
 import type { Frame } from "../scene.ts"
 
 const decoded = new WeakSet<Frame>()

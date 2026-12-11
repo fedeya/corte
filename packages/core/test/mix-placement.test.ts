@@ -1,6 +1,6 @@
 import { describe, expect, it } from "@effect/vitest"
 import { Duration, Effect, Layer, Schema } from "effect"
-import { Easing, Composition, Film, Footage, Moment, Sound, Speech, Video } from "corte-video"
+import { Easing, Film, Footage, Moment, Sound, Speech, Video } from "corte-video"
 import { soundtrack } from "../src/internal/film-sound.ts"
 import { GainSchema, panRange, PanSchema, valueAt } from "../src/internal/level.ts"
 import { mix, sampleRate } from "../src/render/soundtrack.ts"
@@ -35,8 +35,8 @@ const short = (name: string, seconds: number) => Sound.synth(name, { length: `${
 /** The film's mix of what `program` plays in a two-second shot, and its left and right at a second. */
 const heard = <E>(program: Effect.Effect<unknown, E, Film.Timeline>, seconds = 2) =>
   Effect.gen(function* () {
-    const prepared = yield* Composition.prepare(
-      Film.composition({
+    const prepared = yield* Film.prepare(
+      Film.make({
         video,
         timeline: () => Film.shot(Black, Effect.andThen(program, Effect.sleep(`${seconds} seconds`))),
       }),
@@ -387,11 +387,11 @@ const longVoice: Speech.Voice.Implementation = {
 describe("a line's place in the mix", () => {
   it.effect("pans a line and fades it in, as a sound", () =>
     Effect.gen(function* () {
-      const prepared = yield* Composition.prepare(
-        Film.composition({
+      const prepared = yield* Film.prepare(
+        Film.make({
           video,
           timeline: () => Film.shot(Black, Caller.say("Are you there?", { pan: 1, fadeIn: "0.5 seconds" })),
-        }).pipe(Composition.provide(Caller.toLayer(steadyVoice))),
+        }).pipe(Film.provide(Caller.toLayer(steadyVoice))),
         undefined,
       ).pipe(Effect.provide(services))
       const layout = prepared.layout
@@ -447,8 +447,8 @@ describe("a line's place in the mix", () => {
 describe("a nest's clip in the mix", () => {
   it.effect("turns and pans what the nest plays after its own place, its gain moving from the clip's start", () =>
     Effect.gen(function* () {
-      const prepared = yield* Composition.prepare(
-        Film.composition({
+      const prepared = yield* Film.prepare(
+        Film.make({
           video,
           timeline: () =>
             Effect.gen(function* () {
@@ -493,8 +493,8 @@ describe("a nest's clip in the mix", () => {
   // A nest of one two-second shot, played by `clip` in the film: its sounds and lines mixed.
   const nested = <E>(inside: Effect.Effect<unknown, E, Film.Timeline>, clip: Footage.NestPlayOptions) =>
     Effect.gen(function* () {
-      const prepared = yield* Composition.prepare(
-        Film.composition({
+      const prepared = yield* Film.prepare(
+        Film.make({
           video,
           timeline: () =>
             Effect.gen(function* () {
@@ -550,8 +550,8 @@ describe("a nest's clip in the mix", () => {
 
   it.effect("fades a clip of a nest inside another by that one's end, wherever the film plays it", () =>
     Effect.gen(function* () {
-      const prepared = yield* Composition.prepare(
-        Film.composition({
+      const prepared = yield* Film.prepare(
+        Film.make({
           video,
           timeline: () =>
             Effect.gen(function* () {
