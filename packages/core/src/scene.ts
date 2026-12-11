@@ -6,6 +6,7 @@ import * as Animation from "./animation.ts"
 import * as Css from "./internal/color.ts"
 import * as Decoded from "./internal/decoded.ts"
 import * as SvgPath from "./internal/path-data.ts"
+import * as Quick from "./internal/quick.ts"
 import { taggedEnum } from "./internal/tagged-enum.ts"
 
 // Animation lands on the edges of these ranges all the time: a spring starts at scale 0, an
@@ -1576,7 +1577,9 @@ export const Frame: typeof FrameSchema & ((fields: Omit<Frame, "version">) => Fr
 )
 export type Frame = (typeof FrameSchema)["Type"]
 
-const decodeFrame = Schema.decodeUnknownEffect(FrameSchema, { onExcessProperty: "error" })
+// Every frame of a render goes through this: a frame that passes is decoded by plain functions made
+// from the schema, and any other by Schema, which says what's wrong with it.
+const decodeFrame = Quick.decodeUnknownEffect(FrameSchema, { onExcessProperty: "error" })
 
 /**
  * Checks a frame from anywhere, such as a view, and clamps its out-of-range animation values. A
