@@ -280,6 +280,104 @@ const TimeStretch = component({
   reads: { parent: Time },
 }).make({ init: () => ({}), update: {}, parts: (p) => stretch(p.reads.parent, p.props) })
 
+/**
+ * The room layout gives a `Video.room`: how wide and how high it is, in pixels, as layout found it.
+ * Unlike `Video.Size`, the frame's, it can be a fraction of a pixel, or 0.
+ *
+ * @category layout
+ */
+export const Room = Schema.Struct({
+  width: Schema.Finite.check(Schema.isGreaterThanOrEqualTo(0)),
+  height: Schema.Finite.check(Schema.isGreaterThanOrEqualTo(0)),
+})
+export type Room = typeof Room.Type
+
+/** The rooms layout found for a frame's `Video.room`s, by the id each one's box goes by. */
+const RoomsSchema = Schema.Record(Schema.String, Room)
+export type Rooms = typeof RoomsSchema.Type
+const Rooms = Component.sharedKey({ name: "RoomsProvider", schema: RoomsSchema })
+
+/** The ids a `Video.room`'s box goes by: the renderer finds its room in the laid frame by it. */
+export const roomPrefix = "corte/room:"
+
+/** Shares the rooms a frame's layout found with everything below it. VideoUI puts it at every root. */
+export const RoomsProvider = component({
+  name: "RoomsProvider",
+  props: Schema.Struct({ rooms: RoomsSchema }),
+  model: Schema.Struct({}),
+  message: Schema.Never,
+  shares: { key: Rooms, schema: RoomsSchema, value: ({ props }) => props.rooms },
+}).make({ init: () => ({}), update: {} })
+
+const RoomPart = component({
+  name: "Room",
+  props: Schema.Struct({}),
+  model: Schema.Struct({}),
+  message: Schema.Never,
+  reads: { rooms: { owner: Rooms, optional: true } },
+}).make({
+  init: () => ({}),
+  update: {},
+  parts: (p) => {
+    const id = `${roomPrefix}${p.id("room")}`
+    return { id, room: p.reads.rooms?.[id] }
+  },
+})
+
+/**
+ * Draws with the room layout gives it: `draw` gets how wide and high the room is, as a cell of a
+ * grid, a column or the frame leaves it, and what it draws is laid out in that room. A room takes all
+ * the room its parent offers, as a node sized `"fill"` both ways does: in a row, what the row's other
+ * children leave. Drawing at a size of your own is `Video.sized`'s; the frame's size is `Video.Size`.
+ *
+ * ```ts
+ * import { Video } from "corte-video"
+ *
+ * // A caption sized to its cell, whichever grid or column it's put in.
+ * const Caption = Video.view({
+ *   name: "Caption",
+ *   view: (h) =>
+ *     Video.room(h, (room) =>
+ *       h.label.geometry({ align: "center" }).style({ fontSize: room.width / 10, fill: "#FFFAED" }).children("Hola"),
+ *     ),
+ * })
+ *
+ * export const Grid = Video.view({
+ *   name: "Grid",
+ *   view: (h) => h.group.grid({ columns: 3 }).children(Caption(h, {}), Caption(h, {}), Caption(h, {})),
+ * })
+ * ```
+ *
+ * The frame is laid out first with each room empty, then drawn again with what each room got: what
+ * a room draws can't make it bigger. Two rooms side by side in one view need a `key` each.
+ *
+ * @category layout
+ */
+export function room<Msg, R = never>(h: H<Msg>, draw: (room: Room) => Drawn<Msg, R>): View.Child<Msg, R>
+export function room<Msg, R = never>(
+  h: H<Msg>,
+  options: { readonly key: string },
+  draw: (room: Room) => Drawn<Msg, R>,
+): View.Child<Msg, R>
+export function room<Msg, R = never>(
+  h: H<Msg>,
+  ...args: [(room: Room) => Drawn<Msg, R>] | [{ readonly key: string }, (room: Room) => Drawn<Msg, R>]
+): View.Child<Msg, R> {
+  const [options, draw] = args.length === 1 ? [{ key: "room" }, args[0]] : args
+  return RoomPart(h, {
+    key: options.key,
+    props: {},
+    view: ({ id, room }) =>
+      room === undefined
+        ? h.group.id(id).geometry({ width: "fill", height: "fill" })
+        : h.group
+            .id(id)
+            .geometry({ width: room.width, height: room.height })
+            .overlap({ fit: "expand" })
+            .children(countingTextures(h, () => draw(room))),
+  })
+}
+
 /** Shares the fonts' metrics with everything below it. */
 export const FontsProvider = component({
   name: "FontsProvider",

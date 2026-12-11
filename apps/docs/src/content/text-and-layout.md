@@ -259,6 +259,28 @@ export const Card = Video.view({
 
 A shot's view gets the film's size. `Video.sized(h, { key, width, height }, draw)` draws part of a view in a box of another size, as each half of a split screen does; what reads `Video.Size` inside it gets that size.
 
+`Video.room(h, (room) => …)` draws with the room layout gives it instead: the cell, the column or the frame it lands in, `room.width` by `room.height`, which can be a fraction of a pixel. A room takes all the room it's offered, as a node sized `"fill"` both ways does, and what it draws can't make it bigger. The frame is laid out first with each room empty, and drawn again with what each one got. Two rooms in one view need a `key` each, `Video.room(h, { key: "left" }, draw)`. Together with `Text.layout`, it wraps text where it will really wrap:
+
+```ts
+import { Result } from "effect"
+import { Text, Video } from "corte-video"
+
+export const Lines = Video.view({
+  name: "Lines",
+  reads: { fonts: Video.Fonts },
+  view: (h) =>
+    Video.room(h, (room) => {
+      const laid = Text.layout("A caption that wraps at whatever width its cell has.", {
+        fonts: h.reads.fonts,
+        fontSize: 40,
+        width: room.width,
+      })
+      if (Result.isFailure(laid)) return h.group()
+      return h.label.style({ fill: "#FFFAED" }).layout(laid.success)
+    }),
+})
+```
+
 A grid sizes its cells for you. Each cell's content fills its cell, so cards in a grid line up:
 
 ```ts
