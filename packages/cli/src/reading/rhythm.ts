@@ -13,7 +13,8 @@ import * as Moment from "@corte/core/Moment"
 
 /** A shot as the film plans it: where it starts, how long it lasts, and how it enters. */
 export interface Shot {
-  readonly name: string
+  /** Its key, as `Film.shot` gave it and `--shot` takes it. */
+  readonly key: string
   readonly startFrame: number
   readonly frames: number
   /** The transition it enters with, by name; it cuts in without one. */
@@ -23,7 +24,7 @@ export interface Shot {
 }
 
 /** The transition name a shot enters with. */
-export type Transition = NonNullable<Composition.SceneSpan["transition"]>["name"]
+export type Transition = NonNullable<Composition.ShotSpan["transition"]>["name"]
 
 /** Frames where two shots blend, as a shot entering with a transition does over the cut. */
 export interface Blend {
@@ -50,17 +51,18 @@ export interface Plan {
   readonly tempo: ReadonlyArray<{ readonly seconds: number; readonly bpm: number; readonly beatsPerBar: number }>
 }
 
-/** A film as `planFor` reads it: its rate, its scenes, its changes of tempo and where its grid runs to. */
+/** A film as `planFor` reads it: its rate, its shots, its changes of tempo and where its grid runs to. */
 export interface Planned {
   readonly fps: Moment.FrameRate
-  readonly scenes: ReadonlyArray<Composition.SceneSpan>
+  /** Each shot's frames and how it enters: what a prepared film's `shots` hold, and no more than is read. */
+  readonly shots: ReadonlyArray<Pick<Composition.ShotSpan, "key" | "startFrame" | "durationInFrames" | "transition">>
   readonly tempo: Film.Timing["tempo"]
   /** Where the film ends, in flicks: its beat grid runs to it. */
   readonly end: number
 }
 
 /**
- * What a film plans over `frames` frames from `start`, the stretch a render of a scene or a range
+ * What a film plans over `frames` frames from `start`, the stretch a render of a shot or a range
  * covers, in the stretch's own frames: each shot and blend cut to it, its beats on it, and the tempo
  * in force at its start followed by the changes inside it. A shot or blend reaching into it from
  * before keeps the part inside, and the shot it starts in isn't a cut.
@@ -76,22 +78,17 @@ export const planFor = (
     const last = Math.min(end, from + length)
     return last > first ? { startFrame: first - start, frames: last - first } : undefined
   }
-  const shots = film.scenes.flatMap((scene): ReadonlyArray<Shot> => {
-    const clipped = clip(scene.startFrame, scene.durationInFrames)
+  const shots = film.shots.flatMap((span): ReadonlyArray<Shot> => {
+    const clipped = clip(span.startFrame, span.durationInFrames)
     if (clipped === undefined) return []
-    const enters = scene.startFrame >= start ? scene.transition?.name : undefined
-    const partial = clipped.frames < scene.durationInFrames
+    const enters = span.startFrame >= start ? span.transition?.name : undefined
+    const partial = clipped.frames < span.durationInFrames
     return [
-      {
-        name: scene.name,
-        ...clipped,
-        ...(enters === undefined ? {} : { enters }),
-        ...(partial ? { partial: true } : {}),
-      },
+      { key: span.key, ...clipped, ...(enters === undefined ? {} : { enters }), ...(partial ? { partial: true } : {}) },
     ]
   })
-  const blends = film.scenes.flatMap((scene): ReadonlyArray<Blend> => {
-    const blend = scene.transition
+  const blends = film.shots.flatMap((span): ReadonlyArray<Blend> => {
+    const blend = span.transition
     const clipped = blend === undefined ? undefined : clip(blend.startFrame, blend.durationInFrames)
     return clipped === undefined ? [] : [clipped]
   })
@@ -115,14 +112,7 @@ export const planFor = (
       bpm: change.bpm,
       beatsPerBar: change.beatsPerBar,
     }))
-  return {
-    fps,
-    frames,
-    shots: shots.length === 0 ? [{ name: "", startFrame: 0, frames }] : shots,
-    blends,
-    beats,
-    tempo,
-  }
+  return { fps, frames, shots: shots.length === 0 ? [{ key: "", startFrame: 0, frames }] : shots, blends, beats, tempo }
 }
 
 /** What each frame of the render shows, as the rhythm reads it: in gray, at a small size. */
@@ -513,7 +503,7 @@ const at = (frame: number, fps: number) => `${(frame / fps).toFixed(2)}s`
 export const report = (plan: Plan, picture: Picture, sound: Sound | undefined): Report => {
   const { fps, frames } = plan
   const seconds = frames / fps
-  // The shots it shows whole: one cut short by a scene or a range lasts longer than it shows.
+  // The shots it shows whole: one cut short by a shot or a range lasts longer than it shows.
   const whole = plan.shots.filter((shot) => shot.partial !== true)
   const lengths = (whole.length === 0 ? plan.shots : whole).map((shot) => shot.frames / fps)
   const cuts = plan.shots.slice(1).map((shot) => shot.startFrame)
@@ -529,14 +519,14 @@ export const report = (plan: Plan, picture: Picture, sound: Sound | undefined): 
       flag(
         "long_shot",
         shot.startFrame,
-        `LONG SHOT ${shot.name} holds ${length.toFixed(1)}s from ${at(shot.startFrame, fps)} (the median shot is ${typical.toFixed(1)}s)`,
+        `LONG SHOT ${shot.key} holds ${length.toFixed(1)}s from ${at(shot.startFrame, fps)} (the median shot is ${typical.toFixed(1)}s)`,
       )
     }
     if (shot.frames < 4) {
       flag(
         "flash_shot",
         shot.startFrame,
-        `FLASH SHOT ${shot.name} lasts ${shot.frames} frame${shot.frames === 1 ? "" : "s"} at ${at(shot.startFrame, fps)}`,
+        `FLASH SHOT ${shot.key} lasts ${shot.frames} frame${shot.frames === 1 ? "" : "s"} at ${at(shot.startFrame, fps)}`,
       )
     }
   }
@@ -551,7 +541,7 @@ export const report = (plan: Plan, picture: Picture, sound: Sound | undefined): 
       flag(
         "soft_cut",
         frame,
-        `SOFT CUT into ${shot.name} at ${at(frame, fps)}: the frames either side differ by ${(jump * 100).toFixed(1)}%, as two framings of one set do. Look at them if it should hit harder`,
+        `SOFT CUT into ${shot.key} at ${at(frame, fps)}: the frames either side differ by ${(jump * 100).toFixed(1)}%, as two framings of one set do. Look at them if it should hit harder`,
       )
     }
   }
@@ -662,7 +652,7 @@ export const report = (plan: Plan, picture: Picture, sound: Sound | undefined): 
         flag(
           "off_beat",
           cut,
-          `OFF-BEAT CUT into ${plan.shots[index + 1]?.name ?? "a shot"} at ${at(cut, fps)}, ${offset > 0 ? "+" : ""}${offset} frame${Math.abs(offset) === 1 ? "" : "s"} from the beat, in a film cut on the beat`,
+          `OFF-BEAT CUT into ${plan.shots[index + 1]?.key ?? "a shot"} at ${at(cut, fps)}, ${offset > 0 ? "+" : ""}${offset} frame${Math.abs(offset) === 1 ? "" : "s"} from the beat, in a film cut on the beat`,
         )
       }
     }
@@ -839,6 +829,6 @@ export const report = (plan: Plan, picture: Picture, sound: Sound | undefined): 
 /** The name of the shot on screen at `frame`: the one that starts last at or before it. */
 export const shotAt = (plan: Pick<Plan, "shots">, frame: number) => {
   let name = ""
-  for (const shot of plan.shots) if (shot.startFrame <= frame) name = shot.name
+  for (const shot of plan.shots) if (shot.startFrame <= frame) name = shot.key
   return name
 }

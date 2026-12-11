@@ -32,7 +32,7 @@ import * as Findings from "../reading/findings.ts"
 import * as Position from "../reading/position.ts"
 import * as CliMeasure from "../measure.ts"
 import * as Screen from "../terminal/screen.ts"
-import { loudness, namedScene, range, sourceArgs } from "../flags.ts"
+import { loudness, namedShot, range, sourceArgs } from "../flags.ts"
 import { prepare, rasterizerFor } from "../film.ts"
 import * as SourceThreads from "../sources/threads.ts"
 import * as Segments from "../segments.ts"
@@ -123,7 +123,7 @@ const contentsLine = (contents: Contents.Contents) =>
 
 /**
  * Where a render's time went, as `--json` gives it and as lines: what preparing was made of; each
- * scene's frames in the order they play, how fast they came, what one cost and what drawing it was
+ * shot's frames in the order they play, how fast they came, what one cost and what drawing it was
  * made of; and the frames that cost the most, with what they draw, for `corte frame --at` to look at.
  */
 const spentOf = (
@@ -138,10 +138,10 @@ const spentOf = (
     const weight = weights?.[index]
     return weight === undefined ? shot : { ...shot, kbps: weight.kbps, bytes: weight.bytes }
   })
-  const scenes = weighed
+  const spent = weighed
     .filter((shot) => shot.frames > 0)
     .map((shot) => ({
-      name: shot.name,
+      key: shot.name,
       startFrame: shot.startFrame,
       frames: shot.frames,
       seconds: rounded(shot.waitMs / 1000, 3),
@@ -160,7 +160,7 @@ const spentOf = (
     const contents = drawn.get(frame.frame)
     return {
       frame: frame.frame,
-      ...(frame.shot === undefined ? {} : { scene: frame.shot }),
+      ...(frame.shot === undefined ? {} : { shot: frame.shot }),
       sceneMs: rounded(frame.sceneMs, 1),
       rasterMs: rounded(frame.rasterMs, 1),
       parts: measurable(frame.parts).map((part) => partJson(part, "ms")),
@@ -168,16 +168,16 @@ const spentOf = (
     }
   })
 
-  const width = Math.max(0, ...scenes.map((scene) => scene.name.length))
+  const width = Math.max(0, ...spent.map((shot) => shot.key.length))
   const lines = [
     ...(prepared.length === 0 ? [] : [`Preparing: ${partsLine(prepared, 1, 6)}`]),
     ...shots
       .filter((shot) => shot.frames > 0)
       .map((shot, index) => {
-        const scene = scenes[index]
-        if (scene === undefined) return ""
+        const took = spent[index]
+        if (took === undefined) return ""
         const made = partsLine(shot.parts, shot.frames, 3)
-        return `${scene.name.padEnd(width)}  ${scene.frames} frames · ${scene.fps} fps · scene ${scene.sceneMsPerFrame}ms + raster ${scene.rasterMsPerFrame}ms a frame${made === "" ? "" : ` (${made})`} · ${scene.coresBusy} cores busy · ${scene.rssMiB} MiB${scene.bitrateKbps === undefined ? "" : ` · ${Screen.bitrate(scene.bitrateKbps)}`}`
+        return `${took.key.padEnd(width)}  ${took.frames} frames · ${took.fps} fps · scene ${took.sceneMsPerFrame}ms + raster ${took.rasterMsPerFrame}ms a frame${made === "" ? "" : ` (${made})`} · ${took.coresBusy} cores busy · ${took.rssMiB} MiB${took.bitrateKbps === undefined ? "" : ` · ${Screen.bitrate(took.bitrateKbps)}`}`
       }),
     ...found.map((finding) => `▲ ${finding.message}${finding.next === undefined ? "" : `\n  → ${finding.next}`}`),
     ...slowest.map((frame, index) => {
@@ -190,7 +190,7 @@ const spentOf = (
     json: {
       prepareParts: measurable(prepared).map((part) => partJson(part, "seconds", 1000)),
       parts: measurable(parts).map((part) => partJson(part, "seconds", 1000)),
-      scenes,
+      shots: spent,
       slowestFrames,
       findings: found,
     },
@@ -236,7 +236,7 @@ const sharedWithFrame = ["--input", "--nest"] as const
  */
 const commandsOf = Effect.fnUntraced(function* (composition: string, cores: number) {
   // The flags `corte frame` shares with the render that make it the same film drawn the same way;
-  // not `--scene`, since the frame told is counted in the whole film.
+  // not `--shot`, since the frame told is counted in the whole film.
   const shared: Array<string> = []
   for (const flag of sharedWithFrame) {
     const value = yield* flagValue(flag)
@@ -255,7 +255,7 @@ const aloneJson = (alone: Findings.Facts["alone"]) =>
     : {
         slowestFrameAlone: {
           frame: alone.frame,
-          scene: alone.shot,
+          shot: alone.shot,
           sceneMs: rounded(alone.took.sceneMs, 1),
           rasterMs: rounded(alone.took.rasterMs, 1),
           parts: measurable(alone.took.parts).map((part) => partJson(part, "ms")),
@@ -290,7 +290,7 @@ const inProcesses = Effect.fnUntraced(function* ({
   input,
   output,
   nest,
-  scene,
+  shot,
   span,
   silent,
   loudness,
@@ -309,7 +309,7 @@ const inProcesses = Effect.fnUntraced(function* ({
   readonly input: Option.Option<unknown>
   readonly output: string
   readonly nest: string | undefined
-  readonly scene: string | undefined
+  readonly shot: string | undefined
   readonly span: Movie.Span | undefined
   readonly silent: boolean
   readonly loudness: number | undefined
@@ -335,8 +335,8 @@ const inProcesses = Effect.fnUntraced(function* ({
   const sound = path.join(directory, "soundtrack.wav")
   const inputFile = Option.isSome(input) ? path.join(directory, "input.json") : undefined
   if (Option.isSome(input) && inputFile !== undefined) yield* fs.writeFileString(inputFile, JSON.stringify(input.value))
-  // A part is told its frames as `--range` reads them: from the scene's start when it's given
-  // `--scene`, from the film's otherwise; `offset` is where they are in the film.
+  // A part is told its frames as `--range` reads them: from the shot's start when it's given
+  // `--shot`, from the film's otherwise; `offset` is where they are in the film.
   const asked = span?.startFrame ?? 0
   const shares = Math.min(processes, count)
   const parts = Array.from({ length: shares }, (_, index) => {
@@ -350,7 +350,7 @@ const inProcesses = Effect.fnUntraced(function* ({
   const plan = yield* planOf({
     composition,
     prepared,
-    scene,
+    shot,
     offset,
     count,
     how: `${shares} processes × ${each}`,
@@ -363,7 +363,7 @@ const inProcesses = Effect.fnUntraced(function* ({
     Effect.fnUntraced(function* (monitor) {
       if (monitor.mode === "lines") {
         yield* Console.error(
-          `Rendering ${scene === undefined ? "" : `${scene} · `}${count} frames in ${shares} processes · ${each} at once each`,
+          `Rendering ${shot === undefined ? "" : `${shot} · `}${count} frames in ${shares} processes · ${each} at once each`,
         )
       }
       // The sound first, mixed once for every part, then laid under them when they're joined.
@@ -372,7 +372,7 @@ const inProcesses = Effect.fnUntraced(function* ({
         ? false
         : yield* Movie.soundtrack(prepared, {
             output: sound,
-            ...(scene === undefined ? {} : { scene }),
+            ...(shot === undefined ? {} : { shot }),
             ...(span === undefined ? {} : { span }),
             loudness,
           })
@@ -398,7 +398,7 @@ const inProcesses = Effect.fnUntraced(function* ({
                 "--raster-device",
                 CliMeasure.askedOf(device),
                 ...(nest === undefined ? [] : ["--nest", nest]),
-                ...(scene === undefined ? [] : ["--scene", scene]),
+                ...(shot === undefined ? [] : ["--shot", shot]),
                 ...(inputFile === undefined ? [] : ["--input", inputFile]),
                 ...(incremental ? ["--incremental"] : []),
                 ...(videoEncoder === undefined ? [] : ["--encoder", videoEncoder]),
@@ -615,7 +615,7 @@ const reusedOf = (
 const planOf = Effect.fnUntraced(function* ({
   composition,
   prepared,
-  scene,
+  shot,
   offset,
   count,
   how,
@@ -623,7 +623,7 @@ const planOf = Effect.fnUntraced(function* ({
 }: {
   readonly composition: string
   readonly prepared: Composition.Prepared<unknown>
-  readonly scene: string | undefined
+  readonly shot: string | undefined
   readonly offset: number
   readonly count: number
   readonly how: string
@@ -633,20 +633,20 @@ const planOf = Effect.fnUntraced(function* ({
   const near = path.relative(path.resolve("."), composition)
   const plan: Monitor.Plan = {
     file: near.startsWith("..") ? composition : near,
-    scene,
+    shot,
     width: prepared.video.width,
     height: prepared.video.height,
     fps: prepared.video.fps,
     how,
     offset,
     count,
-    shots: prepared.scenes
-      .map((shot) => ({
-        name: shot.name,
-        from: Math.max(0, shot.startFrame - offset),
-        to: Math.min(count, shot.startFrame + shot.durationInFrames - offset),
+    shots: prepared.shots
+      .map((span) => ({
+        name: span.key,
+        from: Math.max(0, span.startFrame - offset),
+        to: Math.min(count, span.startFrame + span.durationInFrames - offset),
       }))
-      .filter((shot) => shot.to > shot.from),
+      .filter((span) => span.to > span.from),
     shares: shares.map(({ from, to }) => ({ from, to })),
   }
   return plan
@@ -694,7 +694,7 @@ export const render = Command.make(
   "render",
   {
     ...sourceArgs,
-    scene: namedScene,
+    shot: namedShot,
     range,
     output: moviePath,
     concurrency,
@@ -710,7 +710,7 @@ export const render = Command.make(
       input,
       nest,
       output,
-      scene,
+      shot,
       range,
       concurrency,
       silent,
@@ -735,7 +735,7 @@ export const render = Command.make(
           Effect.gen(function* () {
             const prepared = yield* prepare(composition, input, nest)
             const span = Option.isSome(range) ? yield* Position.toSpan(range.value, prepared.video.fps) : undefined
-            const selected = yield* MovieInternal.select(prepared, { scene: Option.getOrUndefined(scene), span })
+            const selected = yield* MovieInternal.select(prepared, { shot: Option.getOrUndefined(shot), span })
             return { prepared, selected, span }
           }),
         ).pipe(Effect.withTracer(measured.tracer)),
@@ -743,7 +743,7 @@ export const render = Command.make(
       const { width, height, fps, durationInFrames } = prepared.video
       const count = selected?.durationInFrames ?? durationInFrames
       const offset = selected?.startFrame ?? 0
-      const named = Option.getOrUndefined(scene)
+      const named = Option.getOrUndefined(shot)
       const compositionMs = Duration.toMillis(prepTime)
       // The sound alone: mixed as the movie would carry it, its frames never drawn.
       if (soundOnly(output)) {
@@ -751,7 +751,7 @@ export const render = Command.make(
         const [mixTime, wrote] = yield* Effect.timed(
           Movie.soundtrack(prepared, {
             output,
-            ...(named === undefined ? {} : { scene: named }),
+            ...(named === undefined ? {} : { shot: named }),
             ...(span === undefined ? {} : { span }),
             loudness: Option.getOrUndefined(loudness),
           }),
@@ -770,7 +770,7 @@ export const render = Command.make(
           input,
           output,
           nest: Option.getOrUndefined(nest),
-          scene: named,
+          shot: named,
           span,
           silent,
           loudness: Option.getOrUndefined(loudness),
@@ -794,13 +794,13 @@ export const render = Command.make(
       const plan = yield* planOf({
         composition,
         prepared,
-        scene: named,
+        shot: named,
         offset,
         count,
         how: `${parallel} at once`,
         shares: [{ from: 0, to: count }],
       })
-      const selection = { scene: named, span }
+      const selection = { shot: named, span }
       const transparent = MovieInternal.transparent(MovieInternal.formatOf(output) ?? "mp4")
       const drawing = Option.match(cache, { onNone: () => rasterizing, onSome: ({ through }) => through(rasterizing) })
       // Movie.render, with the monitor watching each frame on its way to FFmpeg.
@@ -825,7 +825,7 @@ export const render = Command.make(
                   cache: cache.value,
                   rasterizer: drawing,
                   span: { startFrame: offset, durationInFrames: count },
-                  scene: named,
+                  shot: named,
                   selection: span,
                   output,
                   silent,
@@ -986,7 +986,7 @@ export const render = Command.make(
   Command.withExamples([
     { command: "corte render Film.ts --output out/film.mp4", description: "The whole film" },
     {
-      command: "corte render Film.ts --scene title --silent --output out/title.mp4",
+      command: "corte render Film.ts --shot title --silent --output out/title.mp4",
       description: "One shot, without sound",
     },
     {

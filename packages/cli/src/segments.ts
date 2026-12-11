@@ -132,7 +132,7 @@ export const render = Effect.fnUntraced(function* <E>({
   cache,
   rasterizer,
   span,
-  scene,
+  shot,
   selection,
   output,
   silent,
@@ -146,8 +146,8 @@ export const render = Effect.fnUntraced(function* <E>({
   readonly rasterizer: Rasterizer.Rasterizer["Service"]
   /** The frames rendered, in the composition's own. */
   readonly span: Movie.Span
-  /** What was asked for, for the sound: a scene, a span of it or of the film. */
-  readonly scene: string | undefined
+  /** What was asked for, for the sound: a shot, a span of it or of the film. */
+  readonly shot: string | undefined
   readonly selection: Movie.Span | undefined
   readonly output: string
   readonly silent: boolean
@@ -180,7 +180,7 @@ export const render = Effect.fnUntraced(function* <E>({
     }),
   )
   const starts = new Set(
-    prepared.scenes
+    prepared.shots
       .map((shot) => shot.startFrame - span.startFrame)
       .filter((start) => start > 0 && start < span.durationInFrames),
   )
@@ -301,7 +301,7 @@ export const render = Effect.fnUntraced(function* <E>({
     ? false
     : yield* Movie.soundtrack(prepared, {
         output: sound,
-        ...(scene === undefined ? {} : { scene }),
+        ...(shot === undefined ? {} : { shot }),
         ...(selection === undefined ? {} : { span: selection }),
       })
   yield* monitor.phase(`joining ${ordered.length} segments${mixed ? " over the sound" : ""}`)

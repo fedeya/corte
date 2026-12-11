@@ -98,16 +98,16 @@ export const serve = Effect.fn("CLI.preview.serve")(function* <E, R>({
   const timeline = Effect.gen(function* () {
     if (Exit.isFailure(loaded)) return yield* HttpServerResponse.json({ error: describe(Cause.squash(loaded.cause)) })
     const { prepared } = loaded.value
-    const timing = prepared.layout?.timing
+    const { timing } = prepared.layout
     return yield* HttpServerResponse.json({
       file,
       build,
       video: prepared.video,
       // The rate as a person reads it, `29.97 fps (30000/1001)`, for the page to show.
       frameRate: Rate.format(prepared.video.fps),
-      scenes: prepared.scenes.map(({ name, startFrame, durationInFrames }) => ({ name, startFrame, durationInFrames })),
+      shots: prepared.shots.map(({ key, startFrame, durationInFrames }) => ({ key, startFrame, durationInFrames })),
       // What the mix leaves out plays at no gain.
-      audio: timing !== undefined && [...timing.sounds, ...timing.lines].some((placed) => !FilmSound.unheard(placed)),
+      audio: [...timing.sounds, ...timing.lines].some((placed) => !FilmSound.unheard(placed)),
     })
   })
 

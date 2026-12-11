@@ -28,7 +28,7 @@ import { type Nest, NestTypeId } from "./internal/nest.ts"
 import * as Nests from "./internal/nests.ts"
 import { type Draw, type Drawer, drawerOf, type TransitionDraw, type TransitionDrawer } from "./internal/film-render.ts"
 import { nestFrame } from "./internal/footage-clip.ts"
-import { findNest, outsideScene, overlayFrames } from "./internal/scenes.ts"
+import { findNest, outsideShot, overlayFrames } from "./internal/shots.ts"
 import { captionsOf, unheard } from "./internal/film-sound.ts"
 import * as FilmTime from "./internal/film-time.ts"
 import { framesBefore, onLine } from "./internal/frames.ts"
@@ -180,7 +180,11 @@ type Given = Provided | Component.Shared<"CutProvider">
  * @category models
  */
 export interface ShotOptions {
-  /** Tells two shots of one view apart, in the layout and for `Cut.find`. The view's name by default. */
+  /**
+   * The shot's name in the film, and no other shot's: the layout fails with a `DuplicateShotError`
+   * when two share one. The view's name by default, so two shots of one view each take a key.
+   * `corte timeline`, `--shot`, errors and `Cut.find` name the shot by it.
+   */
   readonly key?: string | undefined
   /**
    * How this shot transitions in over the end of the shot before it, centred on the cut — e.g.
@@ -1829,7 +1833,12 @@ export interface Options<Props, E, R, Sources extends Pixels.Any, C = never> {
    * screen, so a `Composition.Spec`, which has a length, isn't one. Plain numbers, decoded when the
    * film is prepared: `fps: 30`, or `fps: 30000 / 1001` for NTSC's 29.97.
    */
-  readonly video: typeof Composition.Format.Encoded & { readonly durationInFrames?: never }
+  readonly video: typeof Composition.Format.Encoded & {
+    /** A film has no length to give: the type says so where a number is written. */
+    readonly durationInFrames?:
+      | "A film lasts as long as its timeline keeps a shot on screen: give a shot its length instead, Film.shot(View, { length: '3 seconds' })"
+      | undefined
+  }
   /**
    * The props `--input` gives, as JSON, decoded with this Schema's JSON form. A film without them
    * takes no `--input`.
@@ -1988,12 +1997,12 @@ export function composition<Props, E, R, Sources extends Pixels.Any, C>(
  * A shot of a prepared film, alone, as the film draws it `at` into the shot: its view under the
  * moment, the fonts and the cut the film gives it on that frame, and the value its shot shares, with
  * no transition and no caption over it, a frame as `sceneAt` gives one. `at` counts from the shot's
- * start, its first frame by default, as `corte frame Film.ts --scene Night --at 0.5s` does; a number
+ * start, its first frame by default, as `corte frame Film.ts --shot Night --at 0.5s` does; a number
  * is milliseconds, as for any `Duration`. The shot is the one keyed `key`, by default the view's
- * name, as `Film.shot` keys it and `--scene` finds it, or, with no key asked and none keyed by the
+ * name, as `Film.shot` keys it and `--shot` finds it, or, with no key asked and none keyed by the
  * view's name, the view's first, as `Cut.find` finds it. A nest's shots are its own: draw one from
  * the nest `Film.nestOf` gives. When the film has no such shot, or `at` is before the shot or past
- * it, a `Composition.FrameError` says so; a composition that isn't a film has no shots.
+ * it, a `Composition.FrameError` says so.
  *
  * ```ts
  * import { Composition, Film, Video } from "corte-video"
@@ -2031,27 +2040,14 @@ export const still = <E>(
   prepared: Composition.Prepared<E>,
   view: { readonly definition: { readonly name: string } },
   options: { readonly at?: Duration.Input | undefined; readonly key?: string | undefined } = {},
-): Effect.Effect<Scene.Frame, E | Composition.FrameError> => {
-  const draw = prepared[Internal.StillId]
-  const name = view.definition.name
-  const drawn =
-    draw === undefined
-      ? Effect.fail(
-          new Composition.FrameError({
-            reason: new Composition.UnknownShotError({
-              view: name,
-              ...(options.key === undefined ? {} : { key: options.key }),
-              shots: [],
-            }),
-          }),
-        )
-      : Effect.suspend(() => draw(name, options.key, options.at ?? Duration.zero))
-  return drawn.pipe(Effect.withSpan("Film.still"))
-}
+): Effect.Effect<Scene.Frame, E | Composition.FrameError> =>
+  Effect.suspend(() => prepared[Internal.StillId](view.definition.name, options.key, options.at ?? Duration.zero)).pipe(
+    Effect.withSpan("Film.still"),
+  )
 
 /**
  * A nest the prepared film lays out, by the name `Film.nest` gave it, as a composition of its own:
- * at its size, in its own time, its shots as its scenes, with its sound, its captions and what its
+ * at its size, in its own time, with its own shots, its sound, its captions and what its
  * layout found likely wrong on its own frames. Whatever takes a prepared film takes it: `Film.still`
  * draws one of its shots, `Movie.render` renders it alone, as `--nest` does for every command. Its
  * captions aren't drawn on it: the film draws them over its own frames. When the film lays out no
@@ -2205,7 +2201,7 @@ const prepare = Effect.fnUntraced(function* <E, R, Sources extends Pixels.Any, C
       }
     }
 
-    // A scene's transition is the frames that blend: centred on its cut, the start of its first frame.
+    // A shot's transition is the frames that blend: centred on its cut, the start of its first frame.
     const blended = (cutAt: Moment.Moment, transition: Transition) => {
       const half = Duration.divideUnsafe(transition.over, 2)
       const from = framesBefore(Moment.subtract(cutAt, half), fps)
@@ -2566,8 +2562,7 @@ const prepare = Effect.fnUntraced(function* <E, R, Sources extends Pixels.Any, C
         return Effect.fail(
           new Composition.FrameError({
             reason: new Composition.UnknownShotError({
-              view: name,
-              ...(key === undefined ? {} : { key }),
+              asked: { _tag: "View", view: name, ...(key === undefined ? {} : { key }) },
               shots: ordered.map((shot) => ({ key: shot.key, view: shot.view })),
               ...withShot(name, key),
             }),
@@ -2583,19 +2578,22 @@ const prepare = Effect.fnUntraced(function* <E, R, Sources extends Pixels.Any, C
       if (frame < 0 || frame >= durationInFrames) {
         return Effect.fail(
           new Composition.FrameError({
-            reason: outsideScene({ name: placed.shot.key, startFrame: placed.first, durationInFrames }, frame),
+            reason: outsideShot({ key: placed.shot.key, startFrame: placed.first, durationInFrames }, frame),
           }),
         )
       }
       return Effect.flatMap(drawShot(placed, placed.first + frame), withNests)
     }
 
-  // A picture's shots as named scenes, with the frames each one's entrance blends.
-  const scenesOf = ({ shots, entrances }: Picture): ReadonlyArray<Composition.SceneSpan> =>
+  // A picture's shots on its frames, with the frames each one's entrance blends.
+  const spansOf = ({ shots, entrances }: Picture): ReadonlyArray<Composition.ShotSpan> =>
     shots.map(({ shot, first, last }, index) => {
       const blend = entrances[index]
       return {
-        name: shot.key,
+        key: shot.key,
+        view: shot.view,
+        start: shot.start,
+        end: shot.end,
         startFrame: Composition.FrameIndex.make(first),
         durationInFrames: last - first,
         ...(shot.transition === undefined || blend === undefined || blend.frames === 0
@@ -2610,7 +2608,7 @@ const prepare = Effect.fnUntraced(function* <E, R, Sources extends Pixels.Any, C
       }
     })
   const still = stillOf(film)
-  const scenes = scenesOf(film)
+  const spans = spansOf(film)
 
   // What the layout found likely wrong, at the frame it's heard: what runs past the end, on the last.
   // A problem's warning, in a cut that ends at `end`, its moments on the film's frames `frameOf` gives,
@@ -2775,7 +2773,7 @@ const prepare = Effect.fnUntraced(function* <E, R, Sources extends Pixels.Any, C
               }),
             )
           : Effect.flatMap(nested.picture.withOverlays(frame), (picture) => withNests(picture, [{ nest, frame }])),
-      scenes: scenesOf(nested.picture),
+      shots: spansOf(nested.picture),
       layout: nestLayout,
       captions: captionsOf(nestLayout, fps, nested.frames, lingerFrames),
       warnings: warningsOf(
@@ -2783,6 +2781,8 @@ const prepare = Effect.fnUntraced(function* <E, R, Sources extends Pixels.Any, C
         false,
       ),
       [Internal.StillId]: stillOf(nested.picture),
+      // A nest's own nests are the film's: `Film.nestOf` and `--nest` take them from the film.
+      [Internal.NestsId]: new Map(),
       [Internal.UnnestedId]: nested.picture.withOverlays,
     })
   }
@@ -2791,7 +2791,7 @@ const prepare = Effect.fnUntraced(function* <E, R, Sources extends Pixels.Any, C
     video,
     assets,
     sceneAt,
-    scenes,
+    shots: spans,
     layout: laidOut,
     captions: cues,
     warnings,

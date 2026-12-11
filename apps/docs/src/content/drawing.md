@@ -623,7 +623,7 @@ export const timeline = Effect.gen(function* () {
 
 ## The scene IR
 
-`corte inspect` prints a frame as the renderers see it: a tree of plain, tagged nodes with absolute positions, such as `{ _tag: "Rect", x, y, width, height, fill }`. You can build frames directly with `Scene.Frame`, `Scene.Group`, `Scene.Rect`, `Scene.Text` and the rest, as `Composition.make` does (see [Films](/docs/compositions)). corte checks them like any other frame.
+`corte inspect` prints a frame as the renderers see it: a tree of plain, tagged nodes with absolute positions, such as `{ _tag: "Rect", x, y, width, height, fill }`. You can build frames directly with `Scene.Frame`, `Scene.Group`, `Scene.Rect`, `Scene.Text` and the rest. `Scene.decode` checks one as corte checks a film's, and a program of yours draws it and writes the movie (see [Films](/docs/compositions), "Frames outside a film").
 
 ```ts
 import { Scene } from "corte-video"

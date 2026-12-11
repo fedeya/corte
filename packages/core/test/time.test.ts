@@ -12,13 +12,14 @@ import {
   Film,
   Moment,
   Replay,
-  Scene,
+  type Scene,
   Speech,
   Text,
   Transition,
   Video,
   VideoUI,
 } from "corte-video"
+import * as Shots from "../src/internal/shots.ts"
 import { services } from "../../../tests/support.ts"
 
 const viewport = { width: 40, height: 24 }
@@ -487,7 +488,7 @@ it.effect("draws each shot of a film alone as the film draws it, on every frame 
     const views = [A, B, C, Staged]
     // The frames a transition blends, where the film draws two shots.
     const blending = new Set(
-      prepared.scenes.flatMap(({ transition }) =>
+      prepared.shots.flatMap(({ transition }) =>
         transition === undefined
           ? []
           : Array.from({ length: transition.durationInFrames }, (_, index) => transition.startFrame + index),
@@ -498,64 +499,47 @@ it.effect("draws each shot of a film alone as the film draws it, on every frame 
       json(node) === wanted || (node._tag === "Group" && node.children.some((child) => has(child, wanted)))
     const differ: Array<string> = []
     let blended = 0
-    for (const scene of prepared.scenes) {
+    for (const shot of prepared.shots) {
       // Each shot's key is its view's name here.
-      const view = views.find(({ definition }) => definition.name === scene.name)
+      const view = views.find(({ definition }) => definition.name === shot.key)
       if (view === undefined) {
-        differ.push(`${scene.name}: no view`)
+        differ.push(`${shot.key}: no view`)
         continue
       }
-      for (let frame = 0; frame < scene.durationInFrames; frame++) {
-        const at = scene.startFrame + frame
+      for (let frame = 0; frame < shot.durationInFrames; frame++) {
+        const at = shot.startFrame + frame
         const film = yield* prepared.sceneAt(Composition.FrameIndex.make(at))
         const alone = yield* Film.still(prepared, view, { at: Duration.seconds(frame / fps) })
         // Elsewhere the shot alone is the frame; over a transition, it's in it, under the blend.
         const same = blending.has(at) ? has(film.root, json(alone.root)) : json(film.root) === json(alone.root)
         if (blending.has(at)) blended++
-        if (!same) differ.push(`${scene.name} ${frame}: ${texts(film.root).join()} | ${texts(alone.root).join()}`)
+        if (!same) differ.push(`${shot.key} ${frame}: ${texts(film.root).join()} | ${texts(alone.root).join()}`)
       }
     }
     expect(blended).toBeGreaterThan(0)
     expect(differ).toEqual([])
 
     // A shot the film doesn't have, a key of another view's shot, a moment before the shot, past it or
-    // past any end, and a composition that isn't a film: each says what's wrong.
+    // past any end: each says what's wrong.
     const unknown = yield* Effect.flip(Film.still(prepared, Probe("D")))
     expect(unknown.message).toBe("The film has no shot of D. Its shots: A, B, Staged, C")
     const elsewhere = yield* Effect.flip(Film.still(prepared, A, { key: "C" }))
     expect(elsewhere.message).toBe('The shot "C" is a shot of C, not of A')
     const past = yield* Effect.flip(Film.still(prepared, C, { at: "10 seconds" }))
-    expect(past).toMatchObject({ reason: { _tag: "OutsideSceneError", scene: "C" } })
+    expect(past).toMatchObject({ reason: { _tag: "OutsideShotError", key: "C" } })
     expect(past).not.toHaveProperty(["reason", "meant"])
     // C starts 1.01 s in: 1.2 s, counted from the film's start, is C's, and the error asks if that was meant.
     const counted = yield* Effect.flip(Film.still(prepared, C, { at: "1.2 seconds" }))
-    expect(counted).toMatchObject({ reason: { _tag: "OutsideSceneError", scene: "C", meant: expect.any(Number) } })
+    expect(counted).toMatchObject({ reason: { _tag: "OutsideShotError", key: "C", meant: expect.any(Number) } })
     expect(counted.message).toContain("did you mean its frame")
     const before = yield* Effect.flip(Film.still(prepared, C, { at: Duration.seconds(-0.1) }))
-    expect(before).toMatchObject({ reason: { _tag: "OutsideSceneError", scene: "C" } })
+    expect(before).toMatchObject({ reason: { _tag: "OutsideShotError", key: "C" } })
     const never = yield* Effect.flip(Film.still(prepared, C, { at: Duration.infinity }))
-    expect(never).toMatchObject({ reason: { _tag: "OutsideSceneError", scene: "C" } })
-    const Plain = Video.view({ name: "Plain", view: (h) => Line(h, "plain") })
-    // A composition made by hand, from the Scene IR: it has no shots.
-    const other = yield* Composition.prepare(
-      Composition.make({
-        video: { ...format, durationInFrames: 3 },
-        assets,
-        prepare: () =>
-          Effect.succeed(() =>
-            Effect.succeed(
-              Scene.Frame({ width: format.width, height: format.height, root: Scene.Group({ children: [] }) }),
-            ),
-          ),
-      }),
-    )
-    const notFilm = yield* Effect.flip(Film.still(other, Plain))
-    expect(notFilm).toMatchObject({ reason: { _tag: "UnknownShotError", view: "Plain", shots: [] } })
-    expect(notFilm.message).toContain("this composition isn't a film")
+    expect(never).toMatchObject({ reason: { _tag: "OutsideShotError", key: "C" } })
   }).pipe(Effect.scoped, Effect.provide(services)),
 )
 
-it.effect("finds a view's shot as corte frame --scene does: keyed by its name, else its first", () =>
+it.effect("finds a view's shot as corte frame --shot does: keyed by its name, else its first", () =>
   Effect.gen(function* () {
     const Title = Video.view({
       name: "Title",
@@ -576,10 +560,10 @@ it.effect("finds a view's shot as corte frame --scene does: keyed by its name, e
         yield* Film.shot(Plain, Effect.sleep("0.3 seconds"), { key: "second" })
       })
     const prepared = yield* Composition.prepare(Film.composition({ video: format, assets, timeline }))
-    const title = prepared.scenes.find(({ name }) => name === "Title")
+    const title = prepared.shots.find(({ key }) => key === "Title")
     expect(title).toBeDefined()
 
-    // With no key, the shot keyed by the view's name, as `--scene Title` finds it.
+    // With no key, the shot keyed by the view's name, as `--shot Title` finds it.
     const day = yield* Film.still(prepared, Title, { at: "0.2 seconds" })
     expect(texts(day.root)).toEqual(["Day 2"])
     const night = yield* Film.still(prepared, Title, { key: "night" })
@@ -588,6 +572,17 @@ it.effect("finds a view's shot as corte frame --scene does: keyed by its name, e
     const first = yield* Film.still(prepared, Plain)
     const film = yield* prepared.sceneAt(Composition.FrameIndex.make(10))
     expect(JSON.stringify(first.root)).toBe(JSON.stringify(film.root))
+
+    // `--shot` and a render's `shot` ask by key alone, and a key names one shot: a view's name that
+    // is no shot's key finds none, so a second shot of the view never changes which one a command draws.
+    const keyed = (key: string) => Effect.map(Shots.findShot(prepared, key), (shot) => shot.key)
+    expect(yield* keyed("Title")).toBe("Title")
+    expect(yield* keyed("night")).toBe("night")
+    const guessed = yield* Effect.flip(keyed("Plain"))
+    expect(guessed.reason).toMatchObject({ _tag: "UnknownShotError", asked: { _tag: "Key", key: "Plain" } })
+    expect(guessed.message).toBe(
+      'The film has no shot "Plain". Its shots: "night" (Title), Title, "first" (Plain), "second" (Plain)',
+    )
 
     // `Cut.find` picks the same shots.
     const cut = Cut.fromTiming((yield* Film.layout(timeline())).timing, Moment.FrameRate.make(10))

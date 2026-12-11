@@ -8,11 +8,10 @@ import { pcm16 } from "../../packages/core/src/internal/wav.ts"
  * samples are read.
  */
 export const clipsOf = <E>(prepared: Composition.Prepared<E>) =>
-  (prepared.layout === undefined ? [] : soundtrack(prepared.layout, prepared.video.fps).clips).map((clip) => ({
+  soundtrack(prepared.layout, prepared.video.fps).clips.map((clip) => ({
     ...clip,
     wav: pcm16(clip.channels, clip.sampleRate),
   }))
 
 /** The changes a prepared film's mix makes to each role and to the master. */
-export const stripsOf = <E>(prepared: Composition.Prepared<E>) =>
-  prepared.layout === undefined ? {} : soundtrack(prepared.layout, prepared.video.fps).strips
+export const stripsOf = <E>(prepared: Composition.Prepared<E>) => soundtrack(prepared.layout, prepared.video.fps).strips

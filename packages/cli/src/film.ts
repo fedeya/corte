@@ -10,7 +10,7 @@ import * as CliError from "effect/cli/CliError"
 import type * as Assets from "@corte/core/Assets"
 import * as Composition from "@corte/core/Composition"
 import * as Rate from "@corte/core/internal/rate"
-import * as Scenes from "@corte/core/internal/scenes"
+import * as Shots from "@corte/core/internal/shots"
 import * as Rasterizer from "@corte/core/Rasterizer"
 import { again, Hinted } from "./terminal/report.ts"
 import type * as SkiaModule from "@corte/skia"
@@ -93,15 +93,15 @@ export const prepare = (source: string, input: Option.Option<unknown>, nest: Opt
       ),
     ),
     Effect.flatMap((prepared) =>
-      Option.match(nest, { onNone: () => Effect.succeed(prepared), onSome: (name) => Scenes.findNest(prepared, name) }),
+      Option.match(nest, { onNone: () => Effect.succeed(prepared), onSome: (name) => Shots.findNest(prepared, name) }),
     ),
   )
 
-// A frame given with --scene past the scene's end, when the number, counted from the start of the
-// whole, is in that scene: the command again, giving the scene's own frame it likely meant.
+// A frame given with --shot past the shot's end, when the number, counted from the start of the
+// whole, is in that shot: the command again, giving the shot's own frame it likely meant.
 const isFrameError = Schema.is(Composition.FrameError)
 const meantFrame = (error: unknown) =>
-  isFrameError(error) && error.reason._tag === "OutsideSceneError" ? error.reason : undefined
+  isFrameError(error) && error.reason._tag === "OutsideShotError" ? error.reason : undefined
 export const withMeant =
   (
     rewrite: (outside: {

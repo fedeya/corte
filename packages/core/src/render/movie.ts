@@ -150,12 +150,12 @@ export class WrongFrameCountError extends Schema.TaggedError<WrongFrameCountErro
 ) {
   override get message(): string {
     const given = this.received > this.expected ? "ran past them" : `ended after ${this.received}`
-    return `The movie has ${this.expected} frames, and its frame stream ${given}: draw the frames of the scene and span it's written for`
+    return `The movie has ${this.expected} frames, and its frame stream ${given}: draw the frames of the shot and span it's written for`
   }
 }
 
 /**
- * A frame given to `Movie.sink` isn't the one it writes next: `Movie.frames` drew another scene or
+ * A frame given to `Movie.sink` isn't the one it writes next: `Movie.frames` drew another shot or
  * span than the sink was given.
  *
  * @category errors
@@ -165,7 +165,7 @@ export class UnexpectedFrameError extends Schema.TaggedError<UnexpectedFrameErro
   { expected: Schema.Int, received: Schema.Int },
 ) {
   override get message(): string {
-    return `Movie.sink writes frame ${this.expected} next and was given frame ${this.received}: give Movie.frames the scene and span you give Movie.sink`
+    return `Movie.sink writes frame ${this.expected} next and was given frame ${this.received}: give Movie.frames the shot and span you give Movie.sink`
   }
 }
 
@@ -688,10 +688,9 @@ export const join = Effect.fn("Movie.join")(function* (
 })
 
 const { sampleRate } = Soundtrack
-// What a prepared film plays, as clips for the mix, and the changes made to its roles and its master:
-// nothing for a composition drawn frame by frame.
+// What a prepared film plays, as clips for the mix, and the changes made to its roles and its master.
 const clipsOfPrepared = <E>(prepared: Composition.Prepared<E>): Soundtrack.Mixing =>
-  prepared.layout === undefined ? { clips: [], strips: {} } : clipsOf(prepared.layout, prepared.video.fps)
+  clipsOf(prepared.layout, prepared.video.fps)
 
 // The video a segment of a prepared composition is, and where it is in the whole.
 const windowOf = <E>(prepared: Composition.Prepared<E>, segment: Span | undefined) => ({
@@ -729,7 +728,7 @@ const decodeLoudness = (loudness: number | undefined) =>
 
 /**
  * How loud a film's sound is delivered: `loudness`, the integrated loudness in LUFS the whole film's
- * mix is brought to, as platforms measure it. A scene or a span rendered alone gets the film's gain,
+ * mix is brought to, as platforms measure it. A shot or a span rendered alone gets the film's gain,
  * so it sounds as it does in the film. The mix is turned by one gain after the master's own changes
  * and before its limiter, so no peak passes the limiter's ceiling and the voices stand as far over
  * the music, and `Movie.listen` with the same `loudness` measures what's delivered. It's turned up
@@ -748,7 +747,7 @@ export interface Delivery {
 }
 
 /**
- * Where `Movie.soundtrack` writes the WAV, which part of the film's sound, a scene's or a span's
+ * Where `Movie.soundtrack` writes the WAV, which part of the film's sound, a shot's or a span's
  * only, as a movie of them would carry it, or all of it, and how loud.
  *
  * @category rendering
@@ -760,16 +759,16 @@ export interface SoundtrackOptions extends Selection, Delivery {
 /**
  * A film's mixed soundtrack as a 48 kHz WAV, as its movie would carry it: every sound and line it
  * plays, from the sample each starts on, the music ducked under the voices. Nothing, and `false`,
- * when it plays none, as a composition drawn frame by frame doesn't.
+ * when it plays none.
  *
  * @category rendering
  */
 export const soundtrack = Effect.fn("Movie.soundtrack")(function* <E>(
   prepared: Composition.Prepared<E>,
-  { output, scene, span, loudness }: SoundtrackOptions,
+  { output, shot, span, loudness }: SoundtrackOptions,
 ) {
   const delivered = yield* decodeLoudness(loudness)
-  const segment = yield* select(prepared, { scene, span })
+  const segment = yield* select(prepared, { shot, span })
   const mixing = clipsOfPrepared(prepared)
   if (mixing.clips.length === 0) return false
   return yield* Output.publish(output, (temporary) =>
@@ -798,14 +797,15 @@ export const Concurrency = Schema.Int.check(Schema.isBetween({ minimum: 1, maxim
 const decodeConcurrency = Schema.decodeUnknownEffect(Concurrency)
 
 /**
- * The part of a composition a render covers, in its own frames: a scene's, a span of the
- * composition's or of that scene's, or all of it.
+ * The part of a composition a render covers, in its own frames: a shot's, a span of the
+ * composition's or of that shot's, or all of it.
  *
  * @category rendering
  */
 export interface Selection {
-  readonly scene?: string | undefined
-  /** Only these frames: of the composition, or of `scene` when one is named. */
+  /** Only this shot, by its key: its view's name unless `Film.shot` gave it one. */
+  readonly shot?: string | undefined
+  /** Only these frames: of the composition, or of `shot` when one is named. */
   readonly span?: Span | undefined
 }
 
@@ -847,7 +847,7 @@ export interface FramesOptions extends Selection {
 
 /**
  * A prepared composition's frames, built and rasterized by the `Rasterizer`, `concurrency` at once
- * and in order: all of them, or a `scene`'s or a `span`'s. Pipe them into `Movie.sink` to write a
+ * and in order: all of them, or a `shot`'s or a `span`'s. Pipe them into `Movie.sink` to write a
  * movie, through whatever watches or changes them on the way, such as a progress bar's
  * `Stream.tap`; `Movie.render` does both at once.
  *
@@ -930,7 +930,7 @@ export type EncoderTimings = Effect.Success<Written>
 
 /**
  * Writes the frames it's given as a movie of a prepared composition, with its mixed sound under
- * them, through the `Encoder`: the frames of the part of it `scene` and `span` select, in order and
+ * them, through the `Encoder`: the frames of the part of it `shot` and `span` select, in order and
  * drawn for its format, as `Movie.frames` gives them for the same selection, transparent for a MOV
  * or a WebM. A frame out of place fails with `UnexpectedFrameError`, one drawn for another format
  * with `WrongTransparencyError`, and too few or too many with `WrongFrameCountError`. Ends with what
@@ -1015,7 +1015,7 @@ export interface RenderOptions extends SinkOptions {
 
 /**
  * Renders a prepared composition to a movie, in the format `output`'s extension asks for: its
- * frames, as `Movie.frames` draws them, written by `Movie.sink` with its mixed sound. `scene` and
+ * frames, as `Movie.frames` draws them, written by `Movie.sink` with its mixed sound. `shot` and
  * `span` render part of it. Returns how long each stage took.
  *
  * @category rendering
@@ -1143,7 +1143,7 @@ export interface Listened {
 }
 
 /**
- * What `Movie.listen` listens to, a scene's or a span's mix or all of it, as loud as it would be
+ * What `Movie.listen` listens to, a shot's or a span's mix or all of it, as loud as it would be
  * delivered, and who writes down what each line says, such as `Speech.Transcriber`'s `transcribe`.
  *
  * @category listening
@@ -1184,7 +1184,7 @@ const listenedOf = (
 }
 
 /**
- * Listens to a film's mix, or a scene's, or a span's, as a movie of it would carry it. Measures its
+ * Listens to a film's mix, or a shot's, or a span's, as a movie of it would carry it. Measures its
  * loudness, and how far every line stands over the music and sounds under it, from the voices and
  * the rest mixed apart, the music ducked as it is in the mix. With `transcribe`, such as
  * `Speech.Transcriber`'s, a model that hears writes down each line from the finished mix, and
@@ -1199,13 +1199,13 @@ const listenedOf = (
  */
 export const listen = Effect.fn("Movie.listen")(function* <E>(
   prepared: Composition.Prepared<E>,
-  { scene, span, transcribe, loudness: asked }: ListenOptions = {},
+  { shot, span, transcribe, loudness: asked }: ListenOptions = {},
 ) {
   const delivery = yield* decodeLoudness(asked)
-  const segment = yield* select(prepared, { scene, span })
+  const segment = yield* select(prepared, { shot, span })
   const { layout } = prepared
   const { clips, strips } = clipsOfPrepared(prepared)
-  const listened = layout === undefined ? [] : listenedOf(layout, prepared.video.fps, segment)
+  const listened = listenedOf(layout, prepared.video.fps, segment)
   const silent: Listening = {
     loudness: Number.NEGATIVE_INFINITY,
     truePeak: Number.NEGATIVE_INFINITY,
@@ -1213,7 +1213,7 @@ export const listen = Effect.fn("Movie.listen")(function* <E>(
     listened,
     warnings: [],
   }
-  if (layout === undefined || clips.length === 0) return silent
+  if (clips.length === 0) return silent
   const { fps } = prepared.video
   const { video, window } = windowOf(prepared, segment)
   const offset = segment?.startFrame ?? 0
@@ -1359,7 +1359,7 @@ export const listen = Effect.fn("Movie.listen")(function* <E>(
     })
   }
   // Turned up no further than its peaks let it be, the mix stays short of where it's delivered. Over
-  // a scene or a span, the film's gain plays it as loud as it is in the film, so only the whole is held to it.
+  // a shot or a span, the film's gain plays it as loud as it is in the film, so only the whole is held to it.
   if (delivery !== undefined && segment === undefined && Number.isFinite(loudness) && delivery - loudness > 0.5) {
     warnings.push({
       frame: Composition.FrameIndex.make(0),

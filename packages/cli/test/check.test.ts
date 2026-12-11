@@ -1043,7 +1043,7 @@ describe("corte check", () => {
       }).pipe(Effect.provide(services)),
   )
 
-  it.effect("checks only one scene or range, without building frames outside it", () =>
+  it.effect("checks only one shot or range, without building frames outside it", () =>
     Effect.gen(function* () {
       const built: Array<string> = []
       const Intro = Video.view({
@@ -1094,7 +1094,7 @@ describe("corte check", () => {
       built.length = 0
       const progress: Array<number> = []
       const clean = yield* Check.check(prepared, {
-        scene: "Clean",
+        shot: "Clean",
         checked: (done) => Effect.sync(() => void progress.push(done)),
       })
       expect(clean).toEqual({
@@ -1111,7 +1111,7 @@ describe("corte check", () => {
 
       // A shot with still text past the edge: attributes its first frame cleanly without crossing startFrame.
       built.length = 0
-      const lot = yield* Check.check(prepared, { scene: "Lot" })
+      const lot = yield* Check.check(prepared, { shot: "Lot" })
       expect(lot.frames).toBe(10)
       expect(lot.startFrame).toBe(20)
       expect(lot.endFrame).toBe(30)
@@ -1122,10 +1122,10 @@ describe("corte check", () => {
       ).toEqual([["text_off_frame", "Lot", 20, 29, 10]])
       expect(built).toEqual(Array.from({ length: 10 }, (_, frame) => `Lot:${frame}`))
 
-      // A span inside a scene: frames local to the scene, reported in composition frames, never before startFrame.
+      // A span inside a shot: frames local to the shot, reported in composition frames, never before startFrame.
       built.length = 0
       const sub = yield* Check.check(prepared, {
-        scene: "Lot",
+        shot: "Lot",
         span: { startFrame: Composition.FrameIndex.make(2), durationInFrames: 5 },
       })
       expect(sub.frames).toBe(5)
@@ -1166,12 +1166,12 @@ describe("corte check", () => {
         "Lot:4",
       ])
 
-      // Unknown scene and out-of-range span fail with FrameError.
-      const unknown = yield* Effect.flip(Check.check(prepared, { scene: "Missing" }))
-      expect(unknown.reason._tag).toBe("UnknownSceneError")
+      // An unknown shot and out-of-range span fail with FrameError.
+      const unknown = yield* Effect.flip(Check.check(prepared, { shot: "Missing" }))
+      expect(unknown.reason._tag).toBe("UnknownShotError")
       const past = yield* Effect.flip(
         Check.check(prepared, {
-          scene: "Clean",
+          shot: "Clean",
           span: { startFrame: Composition.FrameIndex.make(5), durationInFrames: 10 },
         }),
       )

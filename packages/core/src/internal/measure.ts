@@ -35,7 +35,7 @@ export const preparing = {
   footage: "Film.footage",
   /** What a film listens to, with `Mix.listen`, mixed and analysed for its pictures. */
   listening: "Film.listening",
-  /** A composition's own `prepare`, for one drawn frame by frame. */
+  /** The whole of `Composition.prepare`: what it took besides the parts above is its own. */
   composition: "Composition.prepare",
 } as const
 

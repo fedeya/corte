@@ -54,10 +54,14 @@ describe("Film.composition", () => {
       })
       const prepared = yield* prepare(film)
       expect(prepared.video).toEqual({ ...video, durationInFrames: 20 })
-      expect(prepared.scenes).toEqual([
-        { name: "Red", startFrame: 0, durationInFrames: 10 },
+      // Each shot by its key and its view, where it is in film time and the frames it's on screen.
+      expect(prepared.shots).toEqual([
+        { key: "Red", view: "Red", start: Moment.zero, end: at(1), startFrame: 0, durationInFrames: 10 },
         {
-          name: "Blue",
+          key: "Blue",
+          view: "Blue",
+          start: at(1),
+          end: at(2),
           startFrame: 10,
           durationInFrames: 10,
           transition: { name: "fade", startFrame: 8, durationInFrames: 4 },
@@ -112,10 +116,13 @@ describe("Film.composition", () => {
         }),
       )
       // Blue starts at 1.05 s, in frame 10: it's on screen from there, its fade centred on 1 s.
-      expect(prepared.scenes).toEqual([
-        { name: "Red", startFrame: 0, durationInFrames: 10 },
+      expect(prepared.shots).toEqual([
+        { key: "Red", view: "Red", start: Moment.zero, end: at(1.05), startFrame: 0, durationInFrames: 10 },
         {
-          name: "Blue",
+          key: "Blue",
+          view: "Blue",
+          start: at(1.05),
+          end: at(2.05),
           startFrame: 10,
           durationInFrames: 11,
           transition: { name: "fade", startFrame: 8, durationInFrames: 4 },
@@ -125,8 +132,8 @@ describe("Film.composition", () => {
       const [, , blue = 0] = (yield* look(yield* prepared.sceneAt(Composition.FrameIndex.make(12)))).at(20, 5)
       expect(blue).toBe(128)
       // The tick it plays as it starts is heard in frame 10, 0.05 s in.
-      const timing = prepared.layout?.timing
-      expect(timing?.sounds.map(({ start }) => Moment.toFrame(start, prepared.video.fps))).toEqual([10])
+      const timing = prepared.layout.timing
+      expect(timing.sounds.map(({ start }) => Moment.toFrame(start, prepared.video.fps))).toEqual([10])
     }).pipe(Effect.provide(services)),
   )
 

@@ -186,7 +186,7 @@ export const draw = ({ plan, report, motiongram, rows, thumbnails, labeled }: Dr
   for (const shot of plan.shots) {
     nodes.push(
       vertical(xOf(shot.startFrame), 16, names - 16 - gap, ink, 1, 0.18),
-      ...label(shot.name, xOf(shot.startFrame) + 4, names + 14, 13),
+      ...label(shot.key, xOf(shot.startFrame) + 4, names + 14, 13),
     )
   }
   top += 22

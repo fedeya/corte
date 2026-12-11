@@ -365,14 +365,14 @@ describe("Film.nest", () => {
         }).pipe(Composition.provide(Narrator.toLayer(fake(asked)))),
         undefined,
       )
-      const timing = prepared.layout?.timing
+      const timing = prepared.layout.timing
       // "One." lasts 0.4 s, so the second instance starts at 0.9 s, its sound and line with it.
-      expect(timing?.shots.map(({ key, start }) => [key, seconds(start)])).toEqual([
+      expect(timing.shots.map(({ key, start }) => [key, seconds(start)])).toEqual([
         ["segment-One.", 0],
         ["Black", 0.4],
         ["segment-Two, longer.", 0.9],
       ])
-      expect(timing?.sounds.map(({ start }) => seconds(start))).toEqual([0, 0.9])
+      expect(timing.sounds.map(({ start }) => seconds(start))).toEqual([0, 0.9])
       expect(prepared.captions.map(({ text, startFrame }) => [text, startFrame])).toEqual([
         ["One.", 0],
         ["Two, longer.", 9],
@@ -516,11 +516,11 @@ describe("Film.nest", () => {
       // The line is the nest's, in its own time; the film places the nest twice.
       const layout = prepared.layout
       expect(
-        layout?.nests.get("said")?.timing.lines.map(({ text, start, end }) => [text, seconds(start), seconds(end)]),
+        layout.nests.get("said")?.timing.lines.map(({ text, start, end }) => [text, seconds(start), seconds(end)]),
       ).toEqual([["Hello there.", 0, 1.2]])
-      expect(layout?.timing.lines).toEqual([])
+      expect(layout.timing.lines).toEqual([])
       expect(
-        layout?.timing.nests.map(({ nest, start, end, rate }) => ({
+        layout.timing.nests.map(({ nest, start, end, rate }) => ({
           nest,
           start: seconds(start),
           end: seconds(end),
@@ -572,13 +572,13 @@ describe("Film.nest", () => {
           }),
       }).pipe(Composition.provide(Narrator.toLayer(fake([]))))
       const prepared = yield* Composition.prepare(film, undefined)
-      expect(prepared.layout?.timing.problems).toContainEqual(
+      expect(prepared.layout.timing.problems).toContainEqual(
         expect.objectContaining({ _tag: "ListensToNoLine", inNest: true }),
       )
       expect(prepared.warnings.map(({ message }) => message).join("\n")).toContain("its lines are said in a Film.nest")
       // Inside the nest, the voice is heard, and nothing is warned of.
       const alone = yield* Film.nestOf(prepared, "said")
-      expect(alone.layout?.timing.problems).toEqual([])
+      expect(alone.layout.timing.problems).toEqual([])
     }).pipe(Effect.provide(services)),
   )
 
@@ -663,12 +663,12 @@ describe("Film.nest", () => {
       )
       // From its second 1 to its end, in its own time.
       expect(
-        prepared.layout?.nests
+        prepared.layout.nests
           .get("faded")
           ?.timing.changes.map((change) => [change._tag, change.target, seconds(change.start), seconds(change.end)]),
       ).toEqual([["Fade", "music", 1, 2]])
       // The film's own music isn't faded.
-      expect(prepared.layout?.timing.changes).toEqual([])
+      expect(prepared.layout.timing.changes).toEqual([])
       const [clip] = clipsOf(prepared)
       if (clip === undefined) return expect.fail("the bed is heard")
       // The nest's music, mixed in its own time with its fade, written at 24 kHz, half the mix's
@@ -742,7 +742,7 @@ describe("Film.nest", () => {
       // One of the nest's own shots, alone, at the nest's size, half a second in.
       const nest = yield* Film.nestOf(prepared, "colors")
       expect(nest.video).toMatchObject({ width: 20, height: 20, durationInFrames: 20 })
-      expect(nest.scenes.map(({ name }) => name)).toEqual(["green", "blue"])
+      expect(nest.shots.map(({ key }) => key)).toEqual(["green", "blue"])
       const blue = yield* Film.still(nest, Fill, { key: "blue", at: "0.5 seconds" })
       expect([blue.width, blue.height]).toEqual([20, 20])
       expect((yield* look(blue)).at(10, 10)).toEqual([0, 0, 255])
@@ -791,8 +791,8 @@ describe("Film.nest", () => {
         undefined,
       )
       // The problem is the nest's, in its own time; the film has none of its own.
-      expect(prepared.layout?.nests.get("caught")?.timing.problems).toHaveLength(1)
-      expect(prepared.layout?.timing.problems).toEqual([])
+      expect(prepared.layout.nests.get("caught")?.timing.problems).toHaveLength(1)
+      expect(prepared.layout.timing.problems).toEqual([])
       // A second into the nest, placed half a second into the film: frame 15.
       expect(prepared.warnings.map(({ frame }) => frame)).toEqual([15])
       expect(prepared.warnings[0]?.message).toMatch(/^In the nest "caught", in its own time: A fade of the music to -1/)
@@ -925,7 +925,6 @@ describe("Film.nest", () => {
       expect((yield* Film.nestOf(prepared, "inner")).warnings.map(({ frame }) => frame)).toEqual([10])
       // Its cut, from the layout, has the nests too.
       const layout = prepared.layout
-      if (layout === undefined) return expect.fail("a film has a layout")
       expect(Object.keys(Cut.fromLayout(layout, Moment.FrameRate.make(10)).nests)).toEqual(["inner", "outer"])
     }).pipe(Effect.provide(services)),
   )

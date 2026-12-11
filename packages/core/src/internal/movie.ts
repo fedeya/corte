@@ -2,7 +2,7 @@ import * as Context from "effect/Context"
 import * as Effect from "effect/Effect"
 import * as Composition from "../composition.ts"
 import type { Format, Selection } from "../render/movie.ts"
-import { findScene } from "./scenes.ts"
+import { findShot } from "./shots.ts"
 
 // What `corte render` and the Movie module decide a render with, apart from the public module: the
 // format an output path asks for, the frames a render covers, how many frames are in flight, and the
@@ -19,11 +19,11 @@ export const formatOf = (output: string): Format | undefined => {
 // Formats that carry an alpha channel: their frames are rasterized over transparency, not black.
 export const transparent = (format: Format) => format === "mov" || format === "webm"
 
-// The frames a render or a soundtrack covers, in the composition's own: a scene's, a span of the
-// composition's or of that scene's, or all of them (`undefined`). A span that runs outside fails
+// The frames a render or a soundtrack covers, in the composition's own: a shot's, a span of the
+// composition's or of that shot's, or all of them (`undefined`). A span that runs outside fails
 // with the frame that's out of range.
-export const select = Effect.fnUntraced(function* <E>(prepared: Composition.Prepared<E>, { scene, span }: Selection) {
-  const named = scene === undefined ? undefined : yield* findScene(prepared, scene)
+export const select = Effect.fnUntraced(function* <E>(prepared: Composition.Prepared<E>, { shot, span }: Selection) {
+  const named = shot === undefined ? undefined : yield* findShot(prepared, shot)
   if (span === undefined) return named
   const base = named ?? {
     startFrame: Composition.FrameIndex.make(0),

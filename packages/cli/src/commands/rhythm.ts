@@ -18,7 +18,7 @@ import { answer, near, picture, written } from "../terminal/answer.ts"
 import type * as Cards from "../terminal/cards/index.ts"
 import { answering, flagValue, Hinted, quoted } from "../terminal/report.ts"
 import * as Monitor from "../terminal/monitor.ts"
-import { namedScene, range, sourceArgs, stillPath } from "../flags.ts"
+import { namedShot, range, sourceArgs, stillPath } from "../flags.ts"
 import { canvasFor, prepare } from "../film.ts"
 import { stillFacts, stillOf } from "../still.ts"
 
@@ -31,14 +31,14 @@ export class RenderMismatchError extends Schema.TaggedError<RenderMismatchError>
     render: Schema.String,
     film: Schema.String,
     rendered: Schema.Int,
-    /** The frames the film has where the command reads it: in the --scene or --range given, or all. */
+    /** The frames the film has where the command reads it: in the --shot or --range given, or all. */
     expected: Schema.Int,
     fps: Schema.Finite,
-    /** Whether a --scene or --range was given. */
+    /** Whether a --shot or --range was given. */
     part: Schema.Boolean,
     /** The render's own rate, when it isn't the film's. */
     renderedFps: Schema.optionalKey(Schema.Finite),
-    /** Whether the render is the whole film, read here with a --scene or --range. */
+    /** Whether the render is the whole film, read here with a --shot or --range. */
     whole: Schema.optionalKey(Schema.Boolean),
   },
 ) {
@@ -47,10 +47,10 @@ export class RenderMismatchError extends Schema.TaggedError<RenderMismatchError>
       return `${this.render} runs at ${this.renderedFps} fps, and ${this.film} at ${this.fps}: render it again`
     }
     if (this.whole === true) {
-      return `${this.render} is the whole of ${this.film}, ${this.rendered} frames, and the --scene or --range given covers ${this.expected}: read it without them`
+      return `${this.render} is the whole of ${this.film}, ${this.rendered} frames, and the --shot or --range given covers ${this.expected}: read it without them`
     }
-    const there = this.part ? " in the --scene or --range given" : ""
-    return `${this.render} has ${this.rendered} frames, and ${this.film} has ${this.expected} at ${this.fps} fps${there}: it was rendered from another version of the film, or ${this.part ? "another part of it" : "a part of it"}. Render it again${this.part ? " with the same --scene or --range" : ""}`
+    const there = this.part ? " in the --shot or --range given" : ""
+    return `${this.render} has ${this.rendered} frames, and ${this.film} has ${this.expected} at ${this.fps} fps${there}: it was rendered from another version of the film, or ${this.part ? "another part of it" : "a part of it"}. Render it again${this.part ? " with the same --shot or --range" : ""}`
   }
 }
 
@@ -155,7 +155,7 @@ export const rhythm = Command.make(
   {
     ...sourceArgs,
     render,
-    scene: namedScene,
+    shot: namedShot,
     range,
     output: stillPath.pipe(
       Flag.withDescription(
@@ -165,20 +165,20 @@ export const rhythm = Command.make(
     ),
   },
   Effect.fn("CLI.rhythm")(
-    function* ({ composition, input, nest, render: movie, scene, range, output }) {
+    function* ({ composition, input, nest, render: movie, shot: named, range, output }) {
       const file = yield* near(composition)
       const shown = yield* near(movie)
       const prepared = yield* Monitor.spinning(`preparing ${file}`, prepare(composition, input, nest))
       const { fps } = prepared.video
       const span = Option.isSome(range) ? yield* Position.toSpan(range.value, fps) : undefined
-      const selected = yield* MovieInternal.select(prepared, { scene: Option.getOrUndefined(scene), span })
+      const selected = yield* MovieInternal.select(prepared, { shot: Option.getOrUndefined(named), span })
       const start = selected?.startFrame ?? 0
       const frames = selected?.durationInFrames ?? prepared.video.durationInFrames
 
       // What the film plans over the frames the render covers.
-      const timing = prepared.layout?.timing
+      const { timing } = prepared.layout
       const plan = Rhythm.planFor(
-        { fps, scenes: prepared.scenes, tempo: timing?.tempo ?? [], end: timing?.end.flicks ?? 0 },
+        { fps, shots: prepared.shots, tempo: timing.tempo, end: timing.end.flicks },
         { start, frames },
       )
 
@@ -195,7 +195,7 @@ export const rhythm = Command.make(
               (pairs) => pairs.flat(),
             )
           // A render of the whole film is read without the part; any other is made again, of the same
-          // film, with the same input, nest, scene and range, so a whole render isn't written over
+          // film, with the same input, nest, shot and range, so a whole render isn't written over
           // with a part.
           const whole =
             selected !== undefined && renderedFps === undefined && rendered === prepared.video.durationInFrames
@@ -205,7 +205,7 @@ export const rhythm = Command.make(
                 "corte",
                 "render",
                 file,
-                ...(yield* given(["--input", "--nest", "--scene", "--range"])),
+                ...(yield* given(["--input", "--nest", "--shot", "--range"])),
                 "--output",
                 shown,
               ]
@@ -290,7 +290,7 @@ export const rhythm = Command.make(
         {
           file,
           render: shown,
-          // The film's frames the render covers: all of them, or a scene's or a range's.
+          // The film's frames the render covers: all of them, or a shot's or a range's.
           startFrame: start,
           durationInFrames: frames,
           width: media.width,
@@ -347,8 +347,8 @@ export const rhythm = Command.make(
       description: "Also draw it: the frames, the motion with the cuts, the loudness with the beats, the intensity",
     },
     {
-      command: "corte rhythm Film.ts out/chase.mp4 --scene chase",
-      description: "A render of one shot, made with corte render --scene chase",
+      command: "corte rhythm Film.ts out/chase.mp4 --shot chase",
+      description: "A render of one shot, made with corte render --shot chase",
     },
   ]),
 )

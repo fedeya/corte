@@ -98,7 +98,6 @@ const measure = <E, R>(name: string, film: Composition.Composition<E, R>) =>
     for (let round = 0; round < rounds; round++) {
       const prepared = yield* Composition.prepare(film, undefined)
       const layout = prepared.layout
-      if (layout === undefined) return yield* Effect.die(`${name} has no layout`)
       const before = megabytes()
       const started = performance.now()
       const made = soundtrack(layout, prepared.video.fps)

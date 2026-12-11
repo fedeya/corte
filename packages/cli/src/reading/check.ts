@@ -14,7 +14,7 @@ import type * as Movie from "@corte/core/Movie"
 import * as MovieInternal from "@corte/core/internal/movie"
 import * as Clips from "@corte/core/internal/footage-clip"
 import type * as Scene from "@corte/core/Scene"
-import * as Scenes from "@corte/core/internal/scenes"
+import * as Shots from "@corte/core/internal/shots"
 import * as Layers from "@corte/core/internal/layers"
 import * as Layout from "@corte/core/internal/layout"
 import * as Inspect from "@corte/core/internal/inspect"
@@ -104,7 +104,7 @@ export interface Finding {
   readonly missing?: ReadonlyArray<string>
   /** For `svg_font_missing`, the image asset whose text asks for them. */
   readonly asset?: string
-  /** The shot it's in, by the name `--scene` takes; none while a transition blends two. */
+  /** The shot it's in, by the key `--shot` takes; none while a transition blends two. */
   readonly shot?: string
   readonly firstFrame: number
   readonly lastFrame: number
@@ -144,7 +144,7 @@ export interface FootageFinding {
   /** Where its sound plays in the film, or in its nest's time, in seconds. */
   readonly start: number
   readonly end: number
-  /** The shot it's in, by the name `--scene` takes, or its nest's shot. */
+  /** The shot it's in, by the key `--shot` takes, or its nest's shot. */
   readonly shot?: string
   /** In the film's frames, or in its nest's; for `footage_unseen`, the frames its sound is heard on; for `footage_silent`, those its picture plays on silent. */
   readonly firstFrame: number
@@ -156,11 +156,11 @@ export interface FootageFinding {
 
 /** What `corte check` found. */
 export interface Report {
-  /** How many frames it checked: all of them, or the selected scene or range. */
+  /** How many frames it checked: all of them, or the selected shot or range. */
   readonly frames: number
-  /** First composition frame checked, when checking a scene or range. */
+  /** First composition frame checked, when checking a shot or range. */
   readonly startFrame?: number
-  /** Composition frame past the last one checked, when checking a scene or range. */
+  /** Composition frame past the last one checked, when checking a shot or range. */
   readonly endFrame?: number
   readonly undeclared: ReadonlyArray<Undeclared>
   readonly broken: ReadonlyArray<Broken>
@@ -209,9 +209,9 @@ export const SafeAreaText = Schema.String.check(
 
 /** How `corte check` looks at the picture. */
 export interface Options {
-  /** Only this scene, by the name `Film.shot` gave it. */
-  readonly scene?: string | undefined
-  /** Only these frames: of the composition, or of `scene` when one is named. */
+  /** Only this shot, by its key: its view's name unless `Film.shot` gave it one. */
+  readonly shot?: string | undefined
+  /** Only these frames: of the composition, or of `shot` when one is named. */
   readonly span?: Movie.Span | undefined
   /**
    * What's kept clear at the edges, as a platform's interface needs: one share of the frame's width
@@ -534,15 +534,15 @@ const videosIn = (node: Scene.Node): ReadonlyArray<{ readonly asset: string; rea
   }
 }
 
-/** The frames a composition's scenes name, as `--scene` takes them, but none while a transition blends two. */
+/** The shot each frame is in, by the key `--shot` takes, but none while a transition blends two. */
 const shotsOf =
   (prepared: Composition.Prepared<unknown>) =>
   (frame: number): string | undefined => {
     const within = (span: { readonly startFrame: number; readonly durationInFrames: number }) =>
       frame >= span.startFrame && frame < span.startFrame + span.durationInFrames
-    return prepared.scenes.some(({ transition }) => transition !== undefined && within(transition))
+    return prepared.shots.some(({ transition }) => transition !== undefined && within(transition))
       ? undefined
-      : prepared.scenes.find(within)?.name
+      : prepared.shots.find(within)?.key
   }
 
 /**
@@ -558,9 +558,9 @@ const watchFootage = (prepared: Composition.Prepared<unknown>, nest: string | un
   const decoded = new Map<string, { readonly frames: number; readonly heard: boolean }>(
     [...assets.videos.values()].map(({ id, frames, sound }) => [id, { frames, heard: sound !== undefined }]),
   )
-  const timing = prepared.layout?.timing
-  const seen = (timing?.sounds ?? []).flatMap((placed): ReadonlyArray<Watched> =>
-    placed.footage === true && timing !== undefined
+  const { timing } = prepared.layout
+  const seen = timing.sounds.flatMap((placed): ReadonlyArray<Watched> =>
+    placed.footage === true
       ? [
           {
             video: placed.sound,
@@ -608,43 +608,40 @@ const watchFootage = (prepared: Composition.Prepared<unknown>, nest: string | un
             },
           ],
     )
-  const heardThrough =
-    timing === undefined || layout === undefined
-      ? []
-      : timing.nests.flatMap((placed, index) => {
-          const inner = layout.nests.get(placed.nest)
-          if (inner === undefined || FilmSound.unheard(placed)) return []
-          return Nests.heardIn(inner.timing, layout.nests, heardIn, (within) => !FilmSound.unheard(within)).flatMap(
-            ({ start, end, role, own, through = [] }) => {
-              const at = Nests.playedThrough(placed, start, end, timing.end)
-              if (at === undefined) return []
-              // Through each placement down to the sound, outermost first: each as loud as the cut
-              // that places it plays it, then the sound as its own cut plays it.
-              const chain = [{ placed, cut: timing }, ...through].map((step) => ({
-                ...step,
-                gain: FilmSound.gainOf(step.cut, { start: step.placed.start, gain: step.placed.gain, role }),
-              }))
-              const loudness = (flicks: number) => {
-                let moment = Moment.fromFlicksUnsafe(Math.round(flicks))
-                let gain = 1
-                for (const step of chain) {
-                  gain *= step.gain(moment.flicks)
-                  moment = Nests.toNest(step.placed, moment)
-                }
-                return gain * own(moment.flicks)
-              }
-              return [
-                {
-                  nest: placed.nest,
-                  placement: String(index),
-                  start: Moment.toSeconds(at.start),
-                  end: Moment.toSeconds(at.end),
-                  loudness,
-                },
-              ]
-            },
-          )
-        })
+  const heardThrough = timing.nests.flatMap((placed, index) => {
+    const inner = layout.nests.get(placed.nest)
+    if (inner === undefined || FilmSound.unheard(placed)) return []
+    return Nests.heardIn(inner.timing, layout.nests, heardIn, (within) => !FilmSound.unheard(within)).flatMap(
+      ({ start, end, role, own, through = [] }) => {
+        const at = Nests.playedThrough(placed, start, end, timing.end)
+        if (at === undefined) return []
+        // Through each placement down to the sound, outermost first: each as loud as the cut
+        // that places it plays it, then the sound as its own cut plays it.
+        const chain = [{ placed, cut: timing }, ...through].map((step) => ({
+          ...step,
+          gain: FilmSound.gainOf(step.cut, { start: step.placed.start, gain: step.placed.gain, role }),
+        }))
+        const loudness = (flicks: number) => {
+          let moment = Moment.fromFlicksUnsafe(Math.round(flicks))
+          let gain = 1
+          for (const step of chain) {
+            gain *= step.gain(moment.flicks)
+            moment = Nests.toNest(step.placed, moment)
+          }
+          return gain * own(moment.flicks)
+        }
+        return [
+          {
+            nest: placed.nest,
+            placement: String(index),
+            start: Moment.toSeconds(at.start),
+            end: Moment.toSeconds(at.end),
+            loudness,
+          },
+        ]
+      },
+    )
+  })
   for (const { nest: name, placement, start, end } of heardThrough) {
     const known = nests.get(placement)
     if (known === undefined) nests.set(placement, { name, start, end, on: new Set(), drawn: 0 })
@@ -770,10 +767,9 @@ const unnestedAt = <E>(
   footage: { readonly playsNests: boolean },
   frame: number,
 ): Effect.Effect<Scene.Node | undefined> => {
-  const unnested = prepared[CompositionInternal.UnnestedId]
-  return !footage.playsNests || unnested === undefined
+  return !footage.playsNests
     ? Effect.undefined
-    : unnested(Composition.FrameIndex.make(frame)).pipe(
+    : prepared[CompositionInternal.UnnestedId](Composition.FrameIndex.make(frame)).pipe(
         Effect.map(({ root }): Scene.Node | undefined => root),
         Effect.orElseSucceed(() => undefined),
       )
@@ -801,7 +797,6 @@ const activeNests = (
   endFrame: number,
 ): ReadonlyMap<string, ReadonlyArray<FlickWindow>> => {
   const layout = prepared.layout
-  if (layout === undefined) return new Map()
   const { fps } = prepared.video
   const found = new Map<string, Array<FlickWindow>>()
   const walk = (timing: Film.Timing, from: number, to: number, around: ReadonlyArray<Film.Timing>) => {
@@ -876,7 +871,7 @@ const declare = {
 
 /** Builds the Scene IR of each of a prepared composition's frames, and says what isn't declared and what doesn't fit. */
 export const check = Effect.fnUntraced(function* <E>(prepared: Composition.Prepared<E>, options: Options = {}) {
-  const selected = yield* MovieInternal.select(prepared, { scene: options.scene, span: options.span })
+  const selected = yield* MovieInternal.select(prepared, { shot: options.shot, span: options.span })
   const startFrame = selected?.startFrame ?? Composition.FrameIndex.make(0)
   const durationInFrames = selected?.durationInFrames ?? prepared.video.durationInFrames
   const endFrame = startFrame + durationInFrames
@@ -910,9 +905,9 @@ export const check = Effect.fnUntraced(function* <E>(prepared: Composition.Prepa
   const within = (frame: number, span: { readonly startFrame: number; readonly durationInFrames: number }) =>
     frame >= span.startFrame && frame < span.startFrame + span.durationInFrames
   const shotAt = (frame: number) =>
-    prepared.scenes.some(({ transition }) => transition !== undefined && within(frame, transition))
+    prepared.shots.some(({ transition }) => transition !== undefined && within(frame, transition))
       ? undefined
-      : prepared.scenes.find((scene) => within(frame, scene))?.name
+      : prepared.shots.find((span) => within(frame, span))?.key
   // An SVG's text is set when it loads: in the default font where it asks for one there isn't.
   // A film with no font has no SVG with text: it fails to load.
   const fallback = assets.fonts.defaultFamily ?? ""
@@ -1042,8 +1037,8 @@ export const check = Effect.fnUntraced(function* <E>(prepared: Composition.Prepa
   const active = selected === undefined ? undefined : activeNests(prepared, startFrame, endFrame)
   const nests =
     active === undefined
-      ? Scenes.nestsOf(prepared).map(([name, nest]) => ({ name, nest, spans: undefined }))
-      : Scenes.nestsOf(prepared).flatMap(([name, nest]) => {
+      ? Shots.nestsOf(prepared).map(([name, nest]) => ({ name, nest, spans: undefined }))
+      : Shots.nestsOf(prepared).flatMap(([name, nest]) => {
           const windows = active.get(name)
           if (windows === undefined) return []
           const spans = frameSpans(windows, nest.video.fps, nest.video.durationInFrames)

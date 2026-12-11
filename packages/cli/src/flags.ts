@@ -26,7 +26,7 @@ export const sourceArgs = {
   ),
   nest: Flag.String("nest").pipe(
     Flag.withDescription(
-      "Work on one nest the film lays out, by the name Film.nest gave it: at its size, in its own time, its shots as scenes",
+      "Work on one nest the film lays out, by the name Film.nest gave it: at its size, in its own time, with its own shots",
     ),
     Flag.optional,
   ),
@@ -36,8 +36,10 @@ export const at = Flag.String("at").pipe(
   Flag.withSchema(Position.PositionText),
   Flag.withDescription("Where: a zero-based frame (48), seconds (1.6s) or a timecode (00:00:01:18)"),
 )
-export const namedScene = Flag.String("scene").pipe(
-  Flag.withDescription("Select one named scene; frames are relative to it"),
+export const namedShot = Flag.String("shot").pipe(
+  Flag.withDescription(
+    "Only one shot, by its key, which is its view's name unless Film.shot gave it one; frames then count from its start",
+  ),
   Flag.optional,
 )
 export const stillPath = Flag.File("output").pipe(
@@ -68,7 +70,7 @@ export const loudness = Flag.Finite("loudness").pipe(
 export const range = Flag.String("range").pipe(
   Flag.withSchema(Position.RangeText),
   Flag.withDescription(
-    "Only start up to end, not counting it (local to --scene): frames, seconds or timecodes, 120:480, 1s:3.5s",
+    "Only start up to end, not counting it (local to --shot): frames, seconds or timecodes, 120:480, 1s:3.5s",
   ),
   Flag.optional,
 )

@@ -19,9 +19,9 @@ export * as Assets from "./render/assets.ts"
  */
 export * as Captions from "./captions.ts"
 /**
- * A film: its format, its props, its assets and how it draws each frame. `Composition.make` makes
- * one, `Composition.provide` gives it services, and `Composition.entry` checks the one a film's
- * module exports.
+ * A film as a value: its format, its props, its assets and how it draws each frame.
+ * `Film.composition` makes one from a timeline, `Composition.provide` gives it services, and
+ * `Composition.entry` checks the one a film's module exports.
  *
  * @category authoring
  */

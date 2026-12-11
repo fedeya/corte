@@ -1,0 +1,99 @@
+import * as Effect from "effect/Effect"
+import {
+  FrameError,
+  FrameIndex,
+  OutsideShotError,
+  type Prepared,
+  type ShotSpan,
+  UnknownNestError,
+  UnknownShotError,
+} from "../composition.ts"
+import { NestsId } from "./composition.ts"
+import * as Moment from "../moment.ts"
+
+// Picking a shot of a prepared film by its key, and a frame in it, for the command, `Movie` and
+// `Strip`. Not public: a film never needs it.
+
+/**
+ * The shot keyed `key`, or a `FrameError` that lists the shots there are, each with its view, and
+ * the film's nests that have a shot keyed so. A key names one shot and nothing else does: a view's
+ * name finds a shot only as its key, which it is by default.
+ */
+export const findShot = <E>(prepared: Prepared<E>, key: string) => {
+  const shot = prepared.shots.find((candidate) => candidate.key === key)
+  if (shot !== undefined) return Effect.succeed(shot)
+  const nests = nestsOf(prepared).flatMap(([nest, { shots }]) =>
+    shots.some((other) => other.key === key) ? [nest] : [],
+  )
+  return Effect.fail(
+    new FrameError({
+      reason: new UnknownShotError({
+        asked: { _tag: "Key", key },
+        shots: prepared.shots.map(({ key, view }) => ({ key, view })),
+        ...(nests.length === 0 ? {} : { nests }),
+      }),
+    }),
+  )
+}
+
+/** A film's nests, each by its name and as a film of its own. */
+export const nestsOf = <E>(prepared: Prepared<E>): ReadonlyArray<readonly [string, Prepared<E>]> => [
+  ...prepared[NestsId].entries(),
+]
+
+/** A film's nest named `name`, as a film of its own, or a `FrameError` that lists its nests. */
+export const findNest = <E>(prepared: Prepared<E>, name: string): Effect.Effect<Prepared<E>, FrameError> => {
+  const nests = prepared[NestsId]
+  const nest = nests.get(name)
+  return nest === undefined
+    ? Effect.fail(new FrameError({ reason: new UnknownNestError({ nest: name, available: [...nests.keys()] }) }))
+    : Effect.succeed(nest)
+}
+
+/**
+ * A frame of `shot`, counted from its start, as a frame of the whole composition. One past the
+ * shot's end fails; when the number, counted from the composition's start, is in the shot, the
+ * error says which of its frames that is.
+ */
+export const globalFrame = (shot: ShotSpan | undefined, frame: FrameIndex) => {
+  if (shot === undefined) return Effect.succeed(frame)
+  if (frame < shot.durationInFrames) return Effect.succeed(FrameIndex.make(shot.startFrame + frame))
+  return Effect.fail(new FrameError({ reason: outsideShot(shot, frame) }))
+}
+
+/**
+ * A frame `frame` outside `shot`, counted from its start, and the shot's frame it likely meant:
+ * the one it names counted from the composition's start, when that is in the shot.
+ */
+export const outsideShot = (
+  shot: { readonly key: string; readonly startFrame: number; readonly durationInFrames: number },
+  frame: number,
+) => {
+  const meant = frame - shot.startFrame
+  return new OutsideShotError({
+    key: shot.key,
+    frame,
+    durationInFrames: shot.durationInFrames,
+    ...(Number.isSafeInteger(frame) && meant >= 0 && meant < shot.durationInFrames
+      ? { meant: FrameIndex.make(meant) }
+      : {}),
+  })
+}
+
+/**
+ * The frames an overlay is on, from `first` to the one past its last: from the frame its start falls
+ * in to the one its end does, as a shot's are, so one its shot's Scope ends leaves on the frame its
+ * cut shows on; one on at the film's end to the film's last frame, as the last shot is. None for one
+ * on for no time, or that starts at the film's end or past it, and none when they're equal.
+ */
+export const overlayFrames = (
+  overlay: { readonly start: Moment.Moment; readonly end: Moment.Moment },
+  film: { readonly end: Moment.Moment; readonly fps: Moment.FrameRate; readonly durationInFrames: number },
+) => {
+  const first = Moment.toFrame(overlay.start, film.fps)
+  if (!Moment.isLessThan(overlay.start, overlay.end) || !Moment.isLessThan(overlay.start, film.end)) {
+    return { first, last: first }
+  }
+  const last = Moment.isLessThan(overlay.end, film.end) ? Moment.toFrame(overlay.end, film.fps) : film.durationInFrames
+  return { first, last: Math.max(first, last) }
+}

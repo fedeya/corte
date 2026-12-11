@@ -180,7 +180,7 @@ export default Film.composition({
 - **The film lasts as long as its picture:** `video` has no duration. A stretch with nothing on
   screen, two shots at once or a shot of no time fails with a `LayoutError` that says which.
 - **A shot's name is its view's name**, or its `key` for two shots of one view
-  (`{ key: "card-2" }`); `--scene` takes them.
+  (`{ key: "card-2" }`); `--shot` takes them.
 - **`transition` blends a shot over the one before**, half on each side of the cut. Built-in
   catalog: `Transition.fade(over)`, `Transition.wipe(over, { from? })`,
   `Transition.slide(over, { from? })`, `Transition.iris(over, { at? })`,
@@ -212,8 +212,7 @@ export default Film.composition({
 - `Film.composition({ props: Schema, … })` takes props from `--input` as JSON for `timeline(props)`.
   `Film.shot(Stage, program, { shares: Key })` gives what the program returns to every component
   inside under an Effect UI shared key instead of props. `Replay.prepare` plays back a
-  `Video.component`'s messages recorded by frame. `Composition.make` builds one from a frame
-  function by hand: few films need it.
+  `Video.component`'s messages recorded by frame.
 
 ## The vocabulary on `h`
 
@@ -663,7 +662,7 @@ export const Reveal = Video.view({
 - **The cut**, `reads: { cut: Cut.Cut }`: `Cut.beat(cut, now.at)` is where the moment falls on the
   beat (`bar`, `beat`, `phase` 0 to 1, `from`, `to`), so a pulse needs no bpm in the view;
   `Cut.at(cut, moment)` is the shot on screen, `Cut.is(View)` tells it by view.
-- To check one shot, `corte frame Film.ts --scene Night --at 0.5s`, or in code
+- To check one shot, `corte frame Film.ts --shot Night --at 0.5s`, or in code
   `Film.still(yield* Composition.prepare(film), Night, { at: "0.5 seconds" })`.
 
 ## Frames of the film inside the film
@@ -781,7 +780,7 @@ Run it as `bunx corte <command>` in a project (`bun run corte <command>` in the 
 | `corte install speech \| hearing \| reading \| skill` | Voices, the recognizer `listen` uses, the readers `find` uses, the skills |
 | `corte doctor` | What this machine can do, and how to get what's missing |
 
-Commands that take a film take `--scene Hook` (frames counted from the shot's start), `--range
+Commands that take a film take `--shot Hook` (frames counted from the shot's start), `--range
 1s:3s` where it makes sense, and `--nest replay`. For a long render, `--processes 4` splits it,
 and `--incremental` on a revision draws and encodes only the frames that changed.
 

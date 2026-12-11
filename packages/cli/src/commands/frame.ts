@@ -5,7 +5,7 @@ import * as Layer from "effect/Layer"
 import * as Option from "effect/Option"
 import * as Command from "effect/cli/Command"
 import * as Flag from "effect/cli/Flag"
-import * as Scenes from "@corte/core/internal/scenes"
+import * as Shots from "@corte/core/internal/shots"
 import * as Output from "@corte/core/internal/output"
 import * as Rasterizer from "@corte/core/Rasterizer"
 import * as Layout from "@corte/core/internal/layout"
@@ -18,7 +18,7 @@ import { answering } from "../terminal/report.ts"
 import * as Monitor from "../terminal/monitor.ts"
 import * as Position from "../reading/position.ts"
 import * as CliMeasure from "../measure.ts"
-import { at, namedScene, quality, sourceArgs, stillPath } from "../flags.ts"
+import { at, namedShot, quality, sourceArgs, stillPath } from "../flags.ts"
 import { stillFacts, stillOf } from "../still.ts"
 import { meantAt, prepare, rasterizerFor } from "../film.ts"
 
@@ -38,15 +38,15 @@ const measure = Flag.Boolean("measure").pipe(
 
 export const frame = Command.make(
   "frame",
-  { ...sourceArgs, at, scene: namedScene, focus: focusViews, output: stillPath, quality, measure },
+  { ...sourceArgs, at, shot: namedShot, focus: focusViews, output: stillPath, quality, measure },
   Effect.fn("CLI.frame")(
-    function* ({ composition, input, nest, at, output, scene, focus, quality, measure }) {
+    function* ({ composition, input, nest, at, output, shot: named, focus, quality, measure }) {
       const still = yield* stillOf(output, quality)
       const file = yield* near(composition)
       const prepared = yield* Monitor.spinning(`preparing ${file}`, prepare(composition, input, nest))
       const { fps } = prepared.video
-      const selected = Option.isSome(scene) ? yield* Scenes.findScene(prepared, scene.value) : undefined
-      const index = yield* Scenes.globalFrame(selected, yield* Position.toFrame(at, fps))
+      const selected = Option.isSome(named) ? yield* Shots.findShot(prepared, named.value) : undefined
+      const index = yield* Shots.globalFrame(selected, yield* Position.toFrame(at, fps))
       const whole = yield* prepared.sceneAt(index)
       // Where each view landed, after every transform, in the frame's pixels.
       const views = Focus.placed(Inspect.layout(whole, prepared.assets.fonts, Layout.sizesOf(prepared.assets)))
@@ -127,7 +127,7 @@ export const frame = Command.make(
           ...facts.warnings.map((warning) => `Warning: ${warning}`),
         ],
         Effect.gen(function* () {
-          const shot = prepared.scenes.find(
+          const shot = prepared.shots.find(
             ({ startFrame, durationInFrames }) => index >= startFrame && index < startFrame + durationInFrames,
           )
           // The file as written, decoded: a card without it if it can't be.
@@ -135,7 +135,7 @@ export const frame = Command.make(
           const card: Cards.Shown = {
             _tag: "Frame",
             file,
-            ...(shot === undefined ? {} : { shot: shot.name }),
+            ...(shot === undefined ? {} : { shot: shot.key }),
             ...(Option.isSome(shown) ? { picture: { png: shown.value, width, height } } : {}),
             frame: index,
             fps,
@@ -161,8 +161,8 @@ export const frame = Command.make(
       description: "What a slow frame takes to build and draw, and its parts",
     },
     {
-      command: "corte frame Film.ts --scene title --at 0 --output out/title.png --json",
-      description: "The first frame of the shot named title, and where each view landed on it",
+      command: "corte frame Film.ts --shot title --at 0 --output out/title.png --json",
+      description: "The first frame of the shot keyed title, and where each view landed on it",
     },
     {
       command: "corte frame Film.ts --at 3.05s --focus Hand,Hose --output out/hand.png",

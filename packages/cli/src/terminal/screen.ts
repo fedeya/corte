@@ -256,7 +256,7 @@ export interface Spent {
 /** Everything the monitor shows, as it stands. */
 export interface Render {
   readonly file: string
-  readonly scene: string | undefined
+  readonly shot: string | undefined
   readonly width: number
   readonly height: number
   readonly fps: number
