@@ -1,5 +1,5 @@
 import { expect, it } from "@effect/vitest"
-import { Effect, Schema } from "effect"
+import { Duration, Effect, Schema } from "effect"
 import { Look, Scene, Video, VideoUI } from "corte-video"
 import { fonts, services, skia } from "../../../tests/support.ts"
 
@@ -24,7 +24,7 @@ const card = (filters: ReadonlyArray<Scene.Filter>) =>
   })
 
 /** The moment `frame` of a film at `fps`. */
-const at = (frame: number, fps: number) => Video.makeNow({ frame, durationInFrames: 600, fps })
+const at = (frame: number, fps: number) => Video.makeNow({ age: frame / fps, length: Duration.seconds(600 / fps), fps })
 
 it.effect("draws every look as filters a layer runs, each changing the card", () =>
   Effect.gen(function* () {

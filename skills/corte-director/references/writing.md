@@ -2,7 +2,7 @@
 
 The craft that turns an idea into a script worth building: hooks, structures, comedy, the timing
 of words, and endings. The rubrics a judge scores scripts with are in `rubrics.md`; how the room
-runs is in `writers-room.md`. Times are given in seconds and in frames at 30 fps.
+runs is in `writers-room.md`. Times are given in seconds.
 
 ## Contents
 
@@ -106,25 +106,26 @@ Patterns that land reveals:
 - **Buttons**: normality restored, a reversal, a false dawn, a new character, a variation on the
   main joke, going meta, or a callback. Cut on the laugh: within a beat of it.
 
-**Timing in frames.** The first five rows are Richard Williams's (*The Animator's Survival Kit*),
-scaled from 24 fps to 30; the last two are working rules of thumb to adjust by eye:
+**Timing.** The first five rows are Richard Williams's (*The Animator's Survival Kit*), which
+counts them in frames at 24 a second, given here as time; the last two are working rules of thumb
+to adjust by eye:
 
-| Beat | Frames at 30 fps |
+| Beat | How long |
 |---|---|
-| An accent needs to read | About 7 or 8 (6 at 24 fps) |
-| The picture leads the sound | The visual hit 2 frames before its sound effect; never the picture late |
-| A sharp head or body accent | 4 or 5 frames ahead of the sound, with the lips on it |
+| An accent needs to read | About a quarter of a second (6 frames at 24 fps) |
+| The picture leads the sound | The visual hit about 70 milliseconds before its sound effect (2 frames at 30 fps); never the picture late |
+| A sharp head or body accent | About 0.15 seconds ahead of the sound, with the lips on it |
 | A hit that bounces | Contact, bounce, and the sound on the bounce, a frame after contact |
 | A surprise | Anticipate, hold ("wait for it"), act, react |
-| The hold before a reveal | 10 to 20 frames of stillness, sound dropped out |
-| A reaction after the punchline | 15 to 30 frames, held, before the next beat |
+| The hold before a reveal | A third to two thirds of a second of stillness, sound dropped out |
+| A reaction after the punchline | Half a second to a second, held, before the next beat |
 
 In corte the hit is a mark: the shot's script takes it, `const slam = yield* Film.now`, plays its
-sound two frames later in time, `Sound.play(Foley.impact(), { offset: "70 millis" })` (2 frames at
-30 fps, as the table counts them), and returns it for the picture to draw the impact from, counting
-frames from it, `Video.since(now, slam)`. The script counts no frames: its pauses are seconds, its
-waits in the music beats (`Tempo.next("beat")`), and a moment the picture and a sound share is a mark
-it returns. Frames are the view's.
+sound 70 milliseconds later, `Sound.play(Foley.impact(), { offset: "70 millis" })`, and returns it
+for the picture to draw the impact from, in a window that opens on it,
+`Animation.progress(now, { start: slam, length: "0.35 seconds" })`. Nothing counts frames: the
+script's pauses are seconds, its waits in the music beats (`Tempo.next("beat")`), a moment the
+picture and a sound share is a mark it returns, and the view's lengths are written in words too.
 
 ## Words and time
 
@@ -148,7 +149,7 @@ subtitle the written form: `Narrator.say("veinticuatro mil candidatas", { captio
 
 **On-screen text** (motion graphics, not subtitles):
 
-- Hold it half a second plus 0.3 seconds a word (15 frames + 9 a word); the last line of the
+- Hold it half a second plus 0.3 seconds a word; the last line of the
   film at least 2 seconds.
 - At most about six words a line in motion. Text at least 2.6 percent of the frame's short side
   (28 px at 1080), and bigger for anything that matters.
@@ -159,7 +160,7 @@ subtitle the written form: `Narrator.say("veinticuatro mil candidatas", { captio
 - At most 42 characters a line and two lines (three in vertical video), lines no wider than 68
   percent of a 16:9 frame or 90 percent of a 9:16 one. `Captions.box` wraps at 80 percent; for
   narrower lines draw captions with your own component and `maxWidth`.
-- At most 17 to 20 characters a second; at least 5/6 of a second (25 frames) on screen, at most 7.
+- At most 17 to 20 characters a second; at least 5/6 of a second on screen, at most 7.
 - In on the first frame of the voice, out about half a second after it ends (`linger:
   "0.4 seconds"` to `"0.5 seconds"` in corte), never into the next line, and changed on cuts.
 
@@ -235,7 +236,7 @@ its intensity curve should have the troughs and the peak where the script put th
   seeing in one bit."). It describes the picture, and that's the joke; it is not the narration
   that repeats what's shown.
 - **A cold open from the peak**: the first seconds show a moment from the climax, then the film
-  starts from the beginning. In corte it's the peak's part drawn at its own frame
+  starts from the beginning. In corte it's the peak's part drawn at its own moment
   (the corte skill's `references/corte-api.md`, Frames of the film inside the film).
 - **The film inside the film**: earlier scenes playing on a screen in a later one, a wall of every
   shot, a TV showing the shot it's in.

@@ -1,5 +1,5 @@
 import { Effect } from "effect"
-import { Composition, Film, Space, Video } from "corte-video"
+import { Animation, Composition, Film, Space, Video } from "corte-video"
 
 // Estudio: three things on a turntable in a photo studio, lit by the studio alone. The studio is a
 // panorama made in code, a dark room with two tall softboxes and a long one overhead, brighter than
@@ -55,7 +55,8 @@ const Turntable = Video.view({
   name: "Turntable",
   reads: { time: Video.Time },
   view: (h) => {
-    const turn = (h.reads.time.frame / (seconds * video.fps)) * 90
+    // A quarter turn over the shot.
+    const turn = Animation.progress(h.reads.time) * 90
     return h.pixels
       .source(
         Studio.with({

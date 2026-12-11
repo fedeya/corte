@@ -12,7 +12,9 @@ const Dot = Video.view({
   view: (h) =>
     h.group(
       h.rect.geometry({ at: { x: 0, y: 0 }, width: 64, height: 32 }).style({ fill: "#000000" }),
-      h.rect.geometry({ at: { x: h.reads.time.frame * 4, y: 8 }, width: 16, height: 16 }).style({ fill: "#DCFF47" }),
+      h.rect
+        .geometry({ at: { x: Video.frame(h.reads.time) * 4, y: 8 }, width: 16, height: 16 })
+        .style({ fill: "#DCFF47" }),
     ),
 })
 const composition = Film.composition({

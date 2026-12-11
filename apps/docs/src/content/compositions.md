@@ -24,18 +24,18 @@ export const LowerThird = Video.view({
       .overlap({ padding: 96, align: { x: "start", y: "end" } })
       .children(
         h.label
-          .style({ fontSize: 56, fill: "#FFFAED", opacity: Animation.progress(h.reads.time.frame, { from: 0, to: 12 }) })
+          .style({ fontSize: 56, fill: "#FFFAED", opacity: Animation.progress(h.reads.time, { length: "0.4 seconds" }) })
           .children(name),
       )
   },
 })
 ```
 
-A view doesn't get the frame, the fonts or the frame's size as props. It reads them from shared state with `reads`:
+A view doesn't get its moment, the fonts or the frame's size as props. It reads them from shared state with `reads`:
 
 | Key | Holds |
 |---|---|
-| `Video.Time` | The moment: `frame`, `durationInFrames` and `fps` of the shot, and `at`, the same instant in the whole film |
+| `Video.Time` | The moment: the shot's `age` and what `remaining` of it, in seconds, its `fps`, and `at`, the same instant in the whole film |
 | `Video.Fonts` | The declared fonts, to lay text out with `Text.layout` |
 | `Video.Size` | The width and height the view is drawn at |
 | `Cut.Cut` | The whole film, laid out: every shot and where it starts |
@@ -91,7 +91,7 @@ export const Board = Video.view({
     Panel(h, {
       slots: {
         title: "Progress",
-        body: View.toNode(h.rect.geometry({ width: Math.min(h.reads.time.frame * 4, 352), height: 8 })),
+        body: View.toNode(h.rect.geometry({ width: Math.min(h.reads.time.age * 120, 352), height: 8 })),
       },
     }),
 })
@@ -103,9 +103,9 @@ Slots take builders, child components, and arrays of content. If TypeScript repo
 
 ## The moment
 
-`h.reads.time` is a `Video.Now`. Its `frame` counts from the start of the shot, so a view doesn't need to know where its shot falls in the film.
+`h.reads.time` is a `Video.Now`. Its `age` is seconds since the shot began and its `remaining` seconds until it ends, so a view doesn't need to know where its shot falls in the film. A view computes with seconds and writes a length of time in words, `"0.4 seconds"`; nothing is counted in frames, so a motion lasts as long at any frame rate.
 
-Its `at` is a `Moment`: a point in the whole film, counted in flicks (1/705,600,000 of a second). Every common frame rate and sample rate divides a second of flicks evenly, so a picture and a sound placed at the same moment land on the same frame. The `Moment` module converts it: `Moment.toFrame(now.at, now.fps)`, `Moment.toSeconds(now.at)`, and `Moment.progress(now.at, { from, to })` for how far a motion between two moments has gone.
+Its `at` is a `Moment`: a point in the whole film, counted in flicks (1/705,600,000 of a second). Every common frame rate and sample rate divides a second of flicks evenly, so a picture and a sound placed at the same moment land on the same frame. The `Moment` module reads it: `Moment.toSeconds(now.at)`, `Moment.toFrame(now.at, now.fps)`, and `Moment.add(mark, "0.5 seconds")` for the moment half a second later. How far a motion between two moments has gone is `Animation.progress(now, { start, end })` (see [Animation](/docs/animation)).
 
 A `Moment` isn't a number, so you can't pass one where frames or milliseconds go by mistake. Make one with `Moment.make("1.6 seconds")` or `Moment.fromFrame(48, fps)`.
 
@@ -115,7 +115,7 @@ A `Moment` isn't a number, so you can't pass one where frames or milliseconds go
 
 ```ts
 import { Effect, Schema } from "effect"
-import { Composition, Easing, Film, Moment, Sound, Video } from "corte-video"
+import { Animation, Composition, Easing, Film, Moment, Sound, Video } from "corte-video"
 
 const thud = Sound.synth("thud", {
   length: "0.4 seconds",
@@ -129,7 +129,7 @@ const Ball = Video.view({
   reads: { time: Video.Time },
   view: (h) => {
     const { drop, land } = h.props
-    const fall = Moment.progress(h.reads.time.at, { from: drop, to: land, easing: Easing.easeIn })
+    const fall = Animation.progress(h.reads.time, { start: drop, end: land }, { easing: Easing.easeIn })
     return h.group
       .style({ fill: "#101018" })
       .children(
@@ -410,14 +410,14 @@ export const Pulse = Video.view({
 - `Cut.at(cut, moment)` gives the shot on screen at a moment.
 - `Cut.is(View)` tells a shot by its view.
 
-`Video.since(now, moment)` counts the frames since a moment, as the picture shows them: 0 on the frame the moment falls in.
+`Video.since(now, moment)` is the seconds since a moment, as the picture shows them: 0 on the frame the moment falls in, and below 0 before it.
 
 ## Windows inside a view
 
-`Video.during` draws part of a view only for a stretch of frames. Inside, the frame counts from the window's start, as it does in a shot:
+`Video.during` draws part of a view only while a window is open. Inside, `now.age` counts from where the window opens and `now.remaining` to where it closes, as they do in a shot. A window that leaves its end out closes with the shot, and stays open for as long as the shot is drawn: through a fade out, what was on at the shot's last frame is still on.
 
 ```ts
-import { Video } from "corte-video"
+import { Animation, Video } from "corte-video"
 
 const Credits = Video.view({
   name: "Credits",
@@ -427,7 +427,7 @@ const Credits = Video.view({
       .overlap({ padding: 32, align: { x: "center", y: "end" } })
       .children(
         h.label
-          .style({ fontSize: 24, fill: "#FFFFFF", opacity: Math.min(1, h.reads.time.frame / 15) })
+          .style({ fontSize: 24, fill: "#FFFFFF", opacity: Animation.progress(h.reads.time, { length: "0.5 seconds" }) })
           .children("A film by Ada"),
       ),
 })
@@ -438,20 +438,22 @@ export const Reveal = Video.view({
     h.group
       .style({ fill: "#141222" })
       .children(
-        Video.during(h, { from: 30, durationInFrames: 45 }, (now) =>
+        // From a second in, for a second and a half: the title fades in all the while.
+        Video.during(h, { start: "1 second", length: "1.5 seconds" }, (now) =>
           h.label
             .geometry({ align: "center" })
-            .style({ fontSize: 96, fill: "#FFFAED", opacity: now.frame / 45 })
+            .style({ fontSize: 96, fill: "#FFFAED", opacity: Animation.progress(now) })
             .children("Una pelota"),
         ),
-        Video.during(h, { from: 90 }, () => Credits(h, {})),
+        // From three seconds in until the shot ends.
+        Video.during(h, { start: "3 seconds" }, () => Credits(h, {})),
       ),
 })
 ```
 
-`from` and `until` also take moments, so a window can open and close with a line of dialogue: `{ from: line.start, until: line.end }`.
+A window is written as `{ start, end }`, `{ start, length }`, `{ end, length }` or `{ last }` (see [Animation](/docs/animation)). A `start` and an `end` also take moments, so a window can open and close with a line of dialogue. A line is a range, and passes whole: `Video.during(h, line, …)`.
 
-`Video.at` draws part of a view at another moment: a replay in slow motion, or another shot's first frame as a callback. `frame: now.frame / 2` plays a stretch at half speed.
+`Video.at` draws part of a view at another moment: a replay in slow motion, or another shot's first frame as a callback. It takes a window and an `age`, the seconds into it to draw at: `Video.at(h, { length: "2 seconds", age: now.age / 2 }, …)` plays the shot's first two seconds at half speed.
 
 `Video.shutter` gives a moving part of a view motion blur. With `open: 0.5` the exposure spans half a frame. The callback gets each sample's `now`, and a component inside the callback reads that same time through `Video.Time`. Put the moving shape and its animated transform inside the callback. Keep sharp elements alongside it. A shutter draws one picture per sample and keeps its samples inside the current stretch at a cut. Its `geometry` places the layer in the parent and gives its contents a box to fill or align in.
 

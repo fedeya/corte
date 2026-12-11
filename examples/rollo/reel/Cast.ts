@@ -79,7 +79,7 @@ const OnStage = (
   f: Format,
   at: Staging,
   t: number,
-  frame: number,
+  now: Video.Now,
   lines: ReadonlyArray<Line>,
   pose: "idle" | "joy",
 ) => {
@@ -92,7 +92,7 @@ const OnStage = (
       ? Crowned(h, "clac-joy", c.x, c.ground - hop * c.size, 600 * c.size)
       : Crowned(h, "clac-idle", c.x, c.ground, 560 * c.size, 1 - 0.02 * bob)
   const machine = [
-    Typewriter(h, m.x, m.ground, t, frame, lines, 420 * m.size),
+    Typewriter(h, m.x, m.ground, t, now, lines, 420 * m.size),
     Sheet(h, m.x + 10 * m.size, m.ground - 290 * m.size, t, lines, 460 * m.size, 46 * m.size),
   ]
   // Whoever is downstage is drawn last, in front.
@@ -251,12 +251,12 @@ export const cast = (f: Format) => {
     reads: { time: Video.Time },
     view: (h) => {
       const now = h.reads.time
-      const t = onTwos(now) / fps
+      const t = onTwos(now).age
       // The 3D shot is on ones: a camera move, not a drawing.
-      const smooth = now.frame / fps
+      const smooth = now.age
       const scene =
         t < solid
-          ? OnStage(h, f, at, t, now.frame, ask, "idle")
+          ? OnStage(h, f, at, t, now, ask, "idle")
           : t < back
             ? Clac3DShot(
                 h,
@@ -269,7 +269,7 @@ export const cast = (f: Format) => {
                 at.fov,
               )
             : t < sing
-              ? OnStage(h, f, at, t, now.frame, askVoice, during(t, back, 8.4) ? "joy" : "idle")
+              ? OnStage(h, f, at, t, now, askVoice, during(t, back, 8.4) ? "joy" : "idle")
               : t < 12.5
                 ? Singing(h, f, at, t)
                 : t < 15
@@ -277,7 +277,7 @@ export const cast = (f: Format) => {
                   : t < 16.5
                     ? Card(h, f, harmed, 78)
                     : Mostly(h, f, t)
-      return Printed(h, f, now, Picture(h).children(scene, Dust(h, f, now.frame)))
+      return Printed(h, f, now, Picture(h).children(scene, Dust(h, f, now)))
     },
   })
   return Film.composition({

@@ -63,13 +63,13 @@ Sound does not need to mirror every visible move, nor does every sound need an o
 
 ## Music on the grid & audio-reactive views
 
-- Frames/beat = `fps × 60 / BPM` (whole-frame at 30 fps: 60, 72, 75, 90, 100, 120, 150, 180). Wait
+- Seconds/beat = `60 / BPM` (a whole number of frames at 30 fps: 60, 72, 75, 90, 100, 120, 150, 180). Wait
   in beats (`Tempo.beats`, `Tempo.next("beat")`) and align supplied tracks with `trimStart`.
 - Audio-reactive visuals (`Mix.listen` → `Mix.Listening` prop → `Cut.level`, `Cut.spectrum`,
   `Cut.waveform`, `Cut.onset`):
   - Listen to the narrowest source (voice for mouth, `{ hz: { from: 30, to: 150 } }` for kick).
   - Prefer `{ relative: true }` so dynamics survive mix changes; use `Cut.onset` (decay from
-    `Video.since(now, on.from)`) rather than raw thresholds for transient hits.
+    `Video.since(now, on.from)`, in seconds) rather than raw thresholds for transient hits.
 
 ## Verifying audio without ears
 

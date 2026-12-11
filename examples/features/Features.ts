@@ -4,7 +4,7 @@ import { inter } from "../hello-video/settings.ts"
 
 // A tour of what corte draws without measuring: a title over a grid of what it does, wrapped text,
 // effects, a layer drawn with big pixels, a mask, a dashed line that draws itself and a video clip,
-// over 120 frames.
+// over four seconds.
 
 const video = { width: 1280, height: 720, fps: 30 }
 const ink = "#141222"
@@ -16,6 +16,14 @@ const solar = "#FFD048"
 const violet = "#5B3DD5"
 const Wave = Assets.image("Wave", new URL("../showcase/assets/wave.png", import.meta.url))
 const Bars = Assets.video("Bars", new URL("./assets/bars.mp4", import.meta.url))
+
+/** A curve that runs past its end by `over` (0.3 is 30%) and rings back, settled by the window's end. */
+const wobble = (over: number) => {
+  const turn = (-5 * Math.PI) / Math.log(over)
+  return Easing.sample((t) => 1 - Math.exp(-5 * t) * (Math.cos(turn * t) + (5 / turn) * Math.sin(turn * t)))
+}
+/** How the title arrives: a fifth past its size, and back. */
+const pop = wobble(0.2)
 
 const Chip = (h: Video.H, word: string, fill: string) =>
   h.group
@@ -30,10 +38,11 @@ const Tour = Video.view({
   name: "FeatureTour",
   reads: { time: Video.Time },
   view: (h) => {
-    const { frame } = h.reads.time
-    const enter = Animation.spring({ frame, fps: video.fps, damping: 12 })
-    const draw = Animation.progress(frame, { from: 20, to: 80, easing: Easing.easeInOut })
-    const roll = Animation.progress(frame, { from: 0, to: 120, easing: Easing.easeInOut })
+    const now = h.reads.time
+    const enter = Animation.progress(now, { length: "0.83 seconds" }, { easing: pop })
+    const draw = Animation.progress(now, { start: "0.7 seconds", length: "2 seconds" }, { easing: Easing.easeInOut })
+    // The ball rolls across for as long as the shot lasts.
+    const roll = Animation.progress(now, {}, { easing: Easing.easeInOut })
     const length = 620
     // A column down the frame: the title and its chips, then the features in a grid of three.
     return h.group
@@ -136,11 +145,7 @@ const Tour = Video.view({
             Cell(h)
               .style({ clip: { x: 0, y: 0, width: "100%", height: "100%", radius: 16 } })
               .children(
-                h.video
-                  .source(Bars)
-                  .time(frame / video.fps)
-                  .geometry({ width: "fill", height: "fill" })
-                  .style({ fit: "cover" }),
+                h.video.source(Bars).time(now.age).geometry({ width: "fill", height: "fill" }).style({ fit: "cover" }),
               ),
           ),
       )

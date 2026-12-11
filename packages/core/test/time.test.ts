@@ -32,17 +32,20 @@ const Line = (h: Video.H, text: string) =>
     .style({ fontSize: 8, fill: "#FFFFFF" })
     .children(text)
 
-// A component that reads the moment, and takes no frame.
+// Where a moment is in its stretch, counted in frames so a test reads whole numbers: its frame, of
+// how many the stretch lasts.
+const frames = (now: Video.Now) => `${Video.frame(now)}/${Math.round((now.age + now.remaining) * now.fps)}`
+
+// A component that reads the moment, and takes none.
 const Clock = Video.view({
   name: "Clock",
   props: Schema.Struct({ label: Schema.String }),
   reads: { time: Video.Time },
-  view: (h) => {
-    const { label } = h.props
-    const now = h.reads.time
-    return Line(h, `${label} ${now.frame}/${now.durationInFrames}`)
-  },
+  view: (h) => Line(h, `${h.props.label} ${frames(h.reads.time)}`),
 })
+
+// A moment of a stretch a second long at ten frames a second, at one of its frames.
+const moment = (frame: number) => Video.makeNow({ age: frame / 10, length: "1 second", fps: 10 })
 
 // One that never reads the moment: its windows, and the readers and helpers in them, do.
 const Reel = Video.view({
@@ -50,11 +53,11 @@ const Reel = Video.view({
   view: (h) =>
     h.group(
       Clock(h, { key: "shot", props: { label: "shot" } }),
-      Video.during(h, { key: "late", from: 2, durationInFrames: 3 }, (now) =>
+      Video.during(h, { key: "late", start: "0.2 seconds", length: "0.3 seconds" }, (now) =>
         h.group(
           Clock(h, { props: { label: "late" } }),
-          Line(h, `helper ${now.frame} beat ${Moment.toFrame(now.at, now.fps)}`),
-          Video.during(h, { key: "inner", from: 1 }, () => Clock(h, { props: { label: "inner" } })),
+          Line(h, `helper ${Video.frame(now)} beat ${Moment.toFrame(now.at, now.fps)}`),
+          Video.during(h, { key: "inner", start: "0.1 seconds" }, () => Clock(h, { props: { label: "inner" } })),
         ),
       ),
     ),
@@ -80,7 +83,7 @@ it.effect("shares the shot's moment, and each window's, with the components belo
     // Before the window opens, and after it closes, nothing in it is drawn.
     expect(yield* at(4)).toEqual(["shot 0/8"])
     expect(yield* at(9)).toEqual(["shot 5/8"])
-    // Inside it, frames and length count from where it opens; the film's frame doesn't move.
+    // Inside it, age and what remains count from where it opens; the film's moment doesn't move.
     expect(yield* at(7)).toEqual(["shot 3/8", "late 1/3", "helper 1 beat 7", "inner 0/2"])
     expect(yield* at(2)).toEqual(["shot 2/4", "late 0/3", "helper 0 beat 2"])
   }).pipe(Effect.provide(services)),
@@ -94,15 +97,15 @@ it.effect("opens and closes a window on the film's moments, on the frames they f
       view: (h) => {
         const { opens, closes } = h.props
         return h.group(
-          Video.during(h, { key: "line", from: opens, until: closes }, (now) =>
+          Video.during(h, { key: "line", start: opens, end: closes }, (now) =>
             h.group(Clock(h, { props: { label: "line" } }), Line(h, `film ${Moment.toFrame(now.at, now.fps)}`)),
           ),
-          Video.during(h, { key: "two", from: opens, durationInFrames: 2 }, () =>
+          Video.during(h, { key: "two", start: opens, length: "0.2 seconds" }, () =>
             Clock(h, { props: { label: "two" } }),
           ),
           // Its first frame, whenever it's drawn.
-          Video.at(h, { key: "first", from: opens, until: closes, frame: 0 }, (now) =>
-            Line(h, `first ${now.frame}/${now.durationInFrames} film ${Moment.toFrame(now.at, now.fps)}`),
+          Video.at(h, { key: "first", start: opens, end: closes, age: 0 }, (now) =>
+            Line(h, `first ${frames(now)} film ${Moment.toFrame(now.at, now.fps)}`),
           ),
         )
       },
@@ -130,29 +133,28 @@ it.effect("opens and closes a window on the film's moments, on the frames they f
     const prepared = yield* Composition.prepare(film, undefined)
     const at = (frame: number) =>
       prepared.sceneAt(Composition.FrameIndex.make(frame)).pipe(Effect.map((scene) => texts(scene.root)))
-    // Open from the frame 1.35 s falls in, on every frame that starts before 1.65 s.
-    expect(yield* at(12)).toEqual(["first 0/4 film 13"])
-    expect(yield* at(13)).toEqual(["line 0/4", "film 13", "two 0/2", "first 0/4 film 13"])
-    expect(yield* at(16)).toEqual(["line 3/4", "film 16", "first 0/4 film 13"])
-    expect(yield* at(17)).toEqual(["first 0/4 film 13"])
+    // Open from the frame 1.35 s falls in, up to the frame 1.65 s falls in, which a window that
+    // starts there would open on.
+    expect(yield* at(12)).toEqual(["first 0/3 film 13"])
+    expect(yield* at(13)).toEqual(["line 0/3", "film 13", "two 0/2", "first 0/3 film 13"])
+    expect(yield* at(15)).toEqual(["line 2/3", "film 15", "first 0/3 film 13"])
+    expect(yield* at(16)).toEqual(["first 0/3 film 13"])
 
-    // Two that open alike, one lasting two frames and one closing at frame 2, are two windows.
+    // Two that open alike, one lasting 0.2 s and one closing 0.2 s in, are two windows.
     const Twins = Video.view({
       name: "Twins",
       view: (h) =>
         h.group(
-          Video.during(h, { from: 1, durationInFrames: 2 }, (now) => Line(h, `lasts ${now.frame}`)),
-          Video.during(h, { from: 1, until: 2 }, (now) => Line(h, `closes ${now.frame}`)),
+          Video.during(h, { start: "0.1 seconds", length: "0.2 seconds" }, (now) =>
+            Line(h, `lasts ${Video.frame(now)}`),
+          ),
+          Video.during(h, { start: "0.1 seconds", end: "0.2 seconds" }, (now) => Line(h, `closes ${Video.frame(now)}`)),
         ),
     })
     const twins = (frame: number) =>
       Effect.map(
         VideoUI.prerender(
-          Video.view({
-            name: "TwinsAt",
-            view: (h) =>
-              Video.at(h, { now: Video.makeNow({ frame, durationInFrames: 10, fps: 10 }) }, () => Twins(h, {})),
-          }),
+          Video.view({ name: "TwinsAt", view: (h) => Video.at(h, { now: moment(frame) }, () => Twins(h, {})) }),
           {},
           viewport,
         ),
@@ -161,12 +163,12 @@ it.effect("opens and closes a window on the film's moments, on the frames they f
     expect(yield* twins(1)).toEqual(["lasts 0", "closes 0"])
     expect(yield* twins(2)).toEqual(["lasts 1"])
 
-    // A clock set off the film's grid: frame 2 at 1.25 s, in the film's frame 12. A window opening at
-    // 1.3 s, in frame 13, isn't open yet, and is half a frame in at 1.35 s.
+    // A clock set off the film's grid: 0.2 s in at 1.25 s, in the film's frame 12. A window opening
+    // at 1.3 s, in frame 13, isn't open yet, and is half a frame in at 1.35 s.
     const offGrid = (
       frame: number,
       seconds: number,
-      window: Video.Window = { from: Moment.makeUnsafe(Duration.seconds(1.3)), durationInFrames: 2 },
+      window: Video.Window = { start: Moment.makeUnsafe(Duration.seconds(1.3)), length: "0.2 seconds" },
     ) =>
       Effect.map(
         VideoUI.prerender(
@@ -177,13 +179,13 @@ it.effect("opens and closes a window on the film's moments, on the frames they f
                 h,
                 {
                   now: Video.makeNow({
-                    frame,
-                    durationInFrames: 30,
+                    age: frame / 10,
+                    length: "3 seconds",
                     fps: 10,
                     at: Moment.makeUnsafe(Duration.seconds(seconds)),
                   }),
                 },
-                () => Video.during(h, window, (now) => Line(h, `open ${now.frame}`)),
+                () => Video.during(h, window, (now) => Line(h, `open ${Video.frame(now)}`)),
               ),
           }),
           {},
@@ -193,26 +195,24 @@ it.effect("opens and closes a window on the film's moments, on the frames they f
       )
     expect(yield* offGrid(2, 1.25)).toEqual([])
     expect(yield* offGrid(3, 1.35)).toEqual(["open 0.5"])
-    // Opening half a frame into its frame 0 and closing at its frame 3, a window is open on frames 1
-    // and 2, and not on 3, its `until`, though it's two and a half frames from where it opened.
-    const closing = { from: Moment.makeUnsafe(Duration.seconds(1.1)), until: 3 }
+    // Opening half a frame into its first frame and closing 0.3 s into the stretch, a window is open
+    // on frames 1 and 2, and not on 3, its end, though it's two and a half frames from where it opened.
+    const closing: Video.Window = { start: Moment.makeUnsafe(Duration.seconds(1.1)), end: "0.3 seconds" }
     expect(yield* offGrid(0, 1.05, closing)).toEqual([])
     expect(yield* offGrid(1, 1.15, closing)).toEqual(["open 0.5"])
     expect(yield* offGrid(2, 1.25, closing)).toEqual(["open 1.5"])
     expect(yield* offGrid(3, 1.35, closing)).toEqual([])
 
-    const moment = Moment.zero
-    const maybe: number | undefined = undefined
+    const mark = Moment.zero
+    const line = { start: mark, end: mark, text: "a line" }
     const Typed = Video.view({
       name: "Typed",
       view: (h) =>
         h.group(
-          // @ts-expect-error a window closes at a moment or lasts some frames, not both
-          Video.during(h, { from: moment, until: moment, durationInFrames: 3 }, () => h.group()),
-          Video.at(h, { from: 0, until: moment, frame: 0 }, () => h.group()),
-          // Frames and moments at either end, and options that may be undefined.
-          Video.during(h, { from: moment, until: 30 }, () => h.group()),
-          Video.during(h, { key: undefined, from: undefined, durationInFrames: maybe }, () => h.group()),
+          // Spans and moments at either end, and a range with fields of its own.
+          Video.at(h, { start: "0 seconds", end: mark, age: 0 }, () => h.group()),
+          Video.during(h, { start: mark, end: "3 seconds" }, () => h.group()),
+          Video.during(h, line, () => h.group()),
         ),
     })
     expect(Typed).toBeDefined()
@@ -227,7 +227,7 @@ it.effect("draws a whole composition from the moment and the fonts, with no prop
       view: (h) =>
         Line(
           h,
-          `${h.reads.time.frame} ${Result.getOrThrow(Text.layout("corte", { fonts: h.reads.fonts, fontSize: 10 })).width > 0 ? "measured" : "unmeasured"}`,
+          `${Video.frame(h.reads.time)} ${Result.getOrThrow(Text.layout("corte", { fonts: h.reads.fonts, fontSize: 10 })).width > 0 ? "measured" : "unmeasured"}`,
         ),
     })
     const whole = Film.composition({
@@ -247,14 +247,14 @@ it.effect("draws at a moment of its own, whatever the moment around it", () =>
       reads: { time: Video.Time },
       view: (h) =>
         h.group(
-          Line(h, `here ${h.reads.time.frame}`),
-          // Another stretch of the same film, 30 frames on, at its frame 40: a window in it counts
-          // from its moment, and its film's frame is where that stretch is.
-          Video.at(h, { key: "then", from: 30, durationInFrames: 60, frame: 40 }, (now) =>
+          Line(h, `here ${Video.frame(h.reads.time)}`),
+          // Another stretch of the same film, three seconds on, four seconds into it: a window in it
+          // counts from its moment, and its film's moment is where that stretch is.
+          Video.at(h, { key: "then", start: "3 seconds", length: "6 seconds", age: 4 }, (now) =>
             h.group(
               Clock(h, { props: { label: "then" } }),
               Line(h, `global ${Moment.toFrame(now.at, now.fps)}`),
-              Video.during(h, { key: "late", from: 30 }, (late) => Line(h, `late ${late.frame}`)),
+              Video.during(h, { key: "late", start: "3 seconds" }, (late) => Line(h, `late ${Video.frame(late)}`)),
             ),
           ),
         ),
@@ -273,7 +273,7 @@ it.effect("draws at a moment of its own, whatever the moment around it", () =>
     ])
 
     // A moment of its own needs nothing above it: a film inside the film keeps its own time.
-    const now = Video.makeNow({ frame: 0, durationInFrames: 30, fps: 10 })
+    const now = Video.makeNow({ age: 0, length: "3 seconds", fps: 10 })
     const Root = Video.view({
       name: "Root",
       view: (h) => Video.at(h, { key: "reel", now }, () => Clock(h, { props: { label: "reel" } })),
@@ -292,7 +292,6 @@ it.effect("draws at a moment of its own, whatever the moment around it", () =>
 
 it.effect("draws a component under the shared values it's given, by key", () =>
   Effect.gen(function* () {
-    const moment = (frame: number) => Video.makeNow({ frame, durationInFrames: 10, fps: 10 })
     const once = yield* VideoUI.prerender(Clock, { label: "once" }, viewport, { shared: [[Video.Time, moment(4)]] })
     expect(texts(once.scene.root)).toEqual(["once 4/10"])
     // A list built before the call keeps which key is which when it's `as const`.
@@ -327,7 +326,7 @@ it.effect("draws a component under the shared values it's given, by key", () =>
     }).make({
       init: ({ props }) => ({ count: props.from }),
       update: {},
-      view: (h, { count }) => Line(h, `${count} at ${h.reads.time.frame}`),
+      view: (h, { count }) => Line(h, `${count} at ${Video.frame(h.reads.time)}`),
     })
     const counted = yield* VideoUI.prerender(Counter, { from: 3 }, viewport, { shared: [[Video.Time, moment(2)]] })
     expect([texts(counted.scene.root), counted.model]).toEqual([["3 at 2"], { count: 3 }])
@@ -337,7 +336,7 @@ it.effect("draws a component under the shared values it's given, by key", () =>
       name: "Boom",
       reads: { time: Video.Time },
       view: (h) => {
-        if (h.reads.time.frame > 2) throw new Error("boom")
+        if (h.reads.time.age > 0.2) throw new Error("boom")
         return Line(h, "fine")
       },
     })
@@ -387,7 +386,7 @@ it.effect("gives the moment a film gives a view, the film's or a shot's", () =>
       reads: { time: Video.Time, cut: Cut.Cut },
       view: (h) => {
         const night = Option.exists(Cut.at(h.reads.cut, h.reads.time.at), Cut.is(Night))
-        return Line(h, `${h.reads.time.frame}/${h.reads.time.durationInFrames} ${night ? "night" : "day"}`)
+        return Line(h, `${frames(h.reads.time)} ${night ? "night" : "day"}`)
       },
     })
     const layout = yield* Film.layout(
@@ -415,7 +414,7 @@ it.effect("gives the moment a film gives a view, the film's or a shot's", () =>
     // The night shot's, counted from its first frame, as its view has it.
     const night = yield* Effect.fromOption(Cut.find(cut, Night))
     const shot = Option.getOrThrow(Cut.time(cut, seconds(0.5), { shot: night }))
-    expect(shot).toMatchObject({ frame: 2, durationInFrames: 5, fps: 10 })
+    expect(shot).toMatchObject({ age: 0.2, remaining: 0.3, fps: 10 })
     expect(Cut.time(seconds(0.5), { shot: night })(cut)).toEqual(Option.some(shot))
     const { fonts } = yield* Assets.load(assets, { fps: 10, width: 40 })
     const all = yield* VideoUI.prerender(Which, {}, viewport, {
@@ -460,8 +459,8 @@ it.effect("draws each shot of a film alone as the film draws it, on every frame 
           const now = h.reads.time
           const on = Option.match(Cut.at(h.reads.cut, now.at), { onNone: () => "none", onSome: ({ view }) => view })
           return h.group
-            .geometry({ at: { x: now.frame, y: 0 } })
-            .children(Line(h, `${name} ${now.frame}/${now.durationInFrames} ${now.at.flicks} on ${on}`))
+            .geometry({ at: { x: Video.frame(now), y: 0 } })
+            .children(Line(h, `${name} ${frames(now)} ${now.at.flicks} on ${on}`))
         },
       })
     const A = Probe("A")
@@ -472,7 +471,7 @@ it.effect("draws each shot of a film alone as the film draws it, on every frame 
     const Title = Video.view({
       name: "Title",
       reads: { stage: Stage, time: Video.Time },
-      view: (h) => Line(h, `${h.reads.stage.title} ${h.reads.time.frame}/${h.reads.time.durationInFrames}`),
+      view: (h) => Line(h, `${h.reads.stage.title} ${frames(h.reads.time)}`),
     })
     const Staged = Video.view({ name: "Staged", view: (h) => h.group(Title(h, {})) })
     // Lengths between frames, a fade and a wipe, a shot that shares, and a last shot.
@@ -563,7 +562,7 @@ it.effect("finds a view's shot as corte frame --scene does: keyed by its name, e
       reads: { time: Video.Time },
       view: (h) => {
         const { text } = h.props
-        return Line(h, `${text} ${h.reads.time.frame}`)
+        return Line(h, `${text} ${Video.frame(h.reads.time)}`)
       },
     })
     const Plain = Video.view({ name: "Plain", view: (h) => Line(h, "plain") })
@@ -606,7 +605,7 @@ it.effect("hands burned-in captions the film's moment", () =>
       reads: { time: Video.Time },
       view: (h) => {
         const { caption } = h.props
-        return Line(h, `${caption.text} at ${h.reads.time.frame}`)
+        return Line(h, `${caption.text} at ${Video.frame(h.reads.time)}`)
       },
     })
     // A voice that says anything in a tenth of a second of silence.
@@ -716,13 +715,11 @@ it.effect("reads the moment where there is one, and goes without where there isn
     const Maybe = Video.view({
       name: "Maybe",
       reads: { time: { owner: Video.Time, optional: true } },
-      view: (h) => Line(h, h.reads.time === undefined ? "still" : `frame ${h.reads.time.frame}`),
+      view: (h) => Line(h, h.reads.time === undefined ? "still" : `frame ${Video.frame(h.reads.time)}`),
     })
     expect(texts((yield* VideoUI.prerender(Maybe, {}, viewport)).scene.root)).toEqual(["still"])
-    const now = Video.makeNow({ frame: 5, durationInFrames: 10, fps: 10 })
-    expect(texts((yield* VideoUI.prerender(Maybe, {}, viewport, { shared: [[Video.Time, now]] })).scene.root)).toEqual([
-      "frame 5",
-    ])
+    const shared = { shared: [[Video.Time, moment(5)]] } as const
+    expect(texts((yield* VideoUI.prerender(Maybe, {}, viewport, shared)).scene.root)).toEqual(["frame 5"])
   }),
 )
 
@@ -736,9 +733,7 @@ it("needs a moment above every reader and every window, before it runs", () => {
   ]
   expect(orphans).toHaveLength(2)
   // Given one, neither needs anything.
-  const given = VideoUI.prerender(Reel, {}, viewport, {
-    shared: [[Video.Time, Video.makeNow({ frame: 0, durationInFrames: 1, fps: 10 })]],
-  })
+  const given = VideoUI.prerender(Reel, {}, viewport, { shared: [[Video.Time, moment(0)]] })
   expectTypeOf(given).toExtend<Effect.Effect<unknown, unknown>>()
   // The key names the moment; only VideoUI, a window or `Video.at` provide one.
   expectTypeOf(Video.Time).not.toBeFunction()
@@ -752,13 +747,11 @@ it.effect("takes slow motion and unkeyed windows", () =>
       view: (h) => {
         const now = h.reads.time
         return h.group(
-          // Half speed: another stretch of the film, drawn at half its frame.
-          Video.at(h, { from: 0, durationInFrames: now.durationInFrames, frame: now.frame / 2 }, (now) =>
-            Line(h, `slow ${now.frame}`),
-          ),
+          // Half speed: the same stretch of the film, drawn at half its age.
+          Video.at(h, { age: now.age / 2 }, (slow) => Line(h, `slow ${Video.frame(slow)}`)),
           // Two windows with no key: each is keyed by where it opens.
-          Video.during(h, { durationInFrames: 3 }, () => Line(h, "first")),
-          Video.during(h, { from: 3 }, () => Line(h, "then")),
+          Video.during(h, { length: "0.3 seconds" }, () => Line(h, "first")),
+          Video.during(h, { start: "0.3 seconds" }, () => Line(h, "then")),
         )
       },
     })
@@ -779,7 +772,7 @@ it.effect("refuses to replay an edit that reads shared state, typed", () =>
       model: Schema.Struct({ at: Schema.Finite }),
       message: Schema.TaggedStruct("Edited", {}),
       reads: { time: Video.Time },
-    }).make({ init: () => ({ at: 0 }), update: ($) => ({ at: $.reads.time.frame }), view: (h) => h.group() })
+    }).make({ init: () => ({ at: 0 }), update: ($) => ({ at: $.reads.time.age }), view: (h) => h.group() })
     const edits: ReadonlyArray<{ readonly frame: number; readonly message: { readonly _tag: "Edited" } }> = [
       { frame: 2, message: { _tag: "Edited" } },
     ]

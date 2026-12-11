@@ -1,7 +1,6 @@
 import { Easing, Animation, Cut, Moment, Video } from "corte-video"
 import { Option, Schema } from "effect"
 import { clamp01, color, font, Frame, lerp, pulse, Safe, size } from "./look.ts"
-import { Said } from "./script.ts"
 
 // The shots, as placeholders that show the mechanics, not a look: frame 0 that is a thumbnail,
 // words on screen that add to the voice instead of repeating it, a change where a line is said, a
@@ -19,11 +18,14 @@ const Tag = (h: Video.H, text: string) =>
       .children(h.label.style({ fontSize: 30, font: font.body, fill: "#FFFFFF" }).children(`PLACEHOLDER · ${text}`)),
   )
 
-/** A shake that starts `age` frames after a hit and dies out within half a second: noise, so every render matches. */
-const shake = (age: number, amount: number) => {
-  const left = Math.max(0, 1 - age / 14)
-  if (age < 0 || left === 0) return { x: 0, y: 0 }
-  return { x: amount * left * Animation.noise(age / 1.5, 3), y: amount * left * Animation.noise(age / 1.5, 4) }
+/** A shake that starts on a hit and dies out in under half a second: noise, so every render matches. */
+const shake = (now: Video.Now, hit: Moment.Moment, amount: number) => {
+  const dying: Video.Window = { start: hit, length: "0.45 seconds" }
+  if (!Video.within(now, dying)) return { x: 0, y: 0 }
+  const left = amount * (1 - Animation.progress(now, dying))
+  // It changes its mind twenty times a second.
+  const t = Video.since(now, hit) * 20
+  return { x: left * Animation.noise(t, 3), y: left * Animation.noise(t, 4) }
 }
 
 /** Frame 0 is the thumbnail: the title is already there, punched in on the first hit, then still. */
@@ -34,14 +36,12 @@ export const Hook = Video.view({
   view: (h) => {
     const { punch } = h.props
     const now = h.reads.time
-    const pop = Animation.spring({
-      frame: Video.since(now, punch),
-      fps: now.fps,
-      from: 1.08,
-      to: 1,
-      stiffness: 260,
-      damping: 18,
-    })
+    // From a little too big down to its size, a little past it and back, in 0.4 seconds from the punch.
+    const pop = lerp(
+      1.08,
+      1,
+      Animation.progress(now, { start: punch, length: "0.4 seconds" }, { easing: Easing.backOut }),
+    )
     return Frame(h).children(
       // Centered in the frame, it shakes and scales about its middle without moving anything else.
       h.label
@@ -50,7 +50,7 @@ export const Hook = Video.view({
           fontSize: size.hero,
           font: font.display,
           fill: color.ink,
-          translate: shake(Video.since(now, punch), 10),
+          translate: shake(now, punch, 10),
           transform: { scale: pop },
         })
         .children("HOOK"),
@@ -65,25 +65,23 @@ export const Hook = Video.view({
  */
 export const Turn = Video.view({
   name: "Turn",
-  props: Schema.Struct({ setup: Said, change: Said }),
+  props: Schema.Struct({ setup: Moment.Range, change: Moment.Range }),
   reads: { time: Video.Time, cut: Cut.Cut },
   view: (h) => {
     const { setup, change } = h.props
     const now = h.reads.time
-    const morph = Animation.spring({ frame: Video.since(now, change.start), fps: now.fps, stiffness: 160, damping: 14 })
+    const morph = Animation.progress(now, { start: change.start, length: "0.6 seconds" }, { easing: Easing.backOut })
     const beat = 1 + 0.04 * pulse(h.reads.cut, now)
     const side = 260
-    // Each word fades in from its line on. It holds its place before then, so the row doesn't move
-    // when it arrives.
-    const word = (text: string, from: Moment.Moment) =>
+    // Each word fades in over 0.2 seconds from its line on. It holds its place before then, so the
+    // row doesn't move when it arrives.
+    const word = (text: string, said: Moment.Moment) =>
       h.label
         .style({
           fontSize: size.title,
           font: font.display,
           fill: color.ink,
-          opacity: Moment.isLessThan(now.at, from)
-            ? 0
-            : Animation.progress(Video.since(now, from), { from: 0, to: 6, easing: Easing.easeOut }),
+          opacity: Animation.progress(now, { start: said, length: "0.2 seconds" }, { easing: Easing.easeOut }),
         })
         .children(text)
     return Frame(h).children(
@@ -120,9 +118,11 @@ export const Button = Video.view({
   view: (h) => {
     const { hit } = h.props
     const now = h.reads.time
-    const age = Video.since(now, hit)
-    const slam = Animation.spring({ frame: age, fps: now.fps, stiffness: 300, damping: 16 })
-    const flash = age < 0 ? 0 : Math.exp(-age / 3)
+    // In from one and a half times its size, a little past its own and back, in 0.35 seconds.
+    const slam = Animation.progress(now, { start: hit, length: "0.35 seconds" }, { easing: Easing.backOut })
+    // A white flash on the hit that fades to a third every tenth of a second.
+    const since = Video.since(now, hit)
+    const flash = since < 0 ? 0 : Math.exp(-since * 10)
     return Frame(h).children(
       h.label
         .geometry({ align: "center" })
@@ -131,7 +131,7 @@ export const Button = Video.view({
           font: font.display,
           fill: color.accent,
           opacity: slam,
-          translate: shake(age, 18),
+          translate: shake(now, hit, 18),
           transform: { scale: lerp(1.5, 1, slam) },
         })
         .children("PAYOFF"),
@@ -151,7 +151,7 @@ export const Landing = Video.view({
   reads: { time: Video.Time, cut: Cut.Cut },
   view: (h) => {
     const now = h.reads.time
-    const settle = Animation.progress(now.frame, { from: 0, to: 24, easing: Easing.easeOut })
+    const settle = Animation.progress(now, { length: "0.8 seconds" }, { easing: Easing.easeOut })
     // The opening's first frame, as the film drew it.
     const hook = Option.gen(function* () {
       const shot = yield* Cut.find(h.reads.cut, Hook)

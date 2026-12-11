@@ -1,6 +1,6 @@
 import { Easing, Animation, Moment, Scene, Space, Text, Video } from "corte-video"
-import { Result, Schema } from "effect"
-import { type Ctx, clamp01, Film, full, lerp, type Part, Stamp, type Token, Typed } from "./look.ts"
+import { Duration, Result, Schema } from "effect"
+import { type Ctx, clamp01, cycle, Film, full, lerp, type Part, Stamp, type Token, Typed, wobble } from "./look.ts"
 import { Stage, type StageThing } from "./sources.ts"
 import { type Era, eras, height, width } from "./timeline.ts"
 import { Black, Bold, Fell, FellItalic, Mono } from "./fonts.ts"
@@ -71,29 +71,29 @@ const code: ReadonlyArray<ReadonlyArray<Token>> = [
   [["})", plain]],
 ]
 
-/** Where the playhead jumps while the narrator speaks: anywhere before today, instantly. */
-const scrub = (frame: number) =>
-  Math.round(
-    Animation.interpolate(
-      frame,
-      [
-        [0, 0],
-        [18, 0],
-        [32, 1940],
-        [44, 160],
-        [56, 1290],
-        [68, 610],
-        [80, 1730],
-        [92, 960],
-        [104, 1500],
-        [118, 1979],
-      ],
-      Easing.easeInOut,
-    ),
-  )
+/**
+ * Where the playhead jumps while the narrator speaks: anywhere before today, instantly. Each point
+ * is a frame of the film, by its number, and when the playhead is on it: a jump every 0.4 seconds
+ * or so.
+ */
+const jumps: Animation.Track<Video.Edge> = [
+  ["0 seconds", 0],
+  ["0.6 seconds", 0],
+  ["1.1 seconds", 1940],
+  ["1.5 seconds", 160],
+  ["1.9 seconds", 1290],
+  ["2.3 seconds", 610],
+  ["2.7 seconds", 1730],
+  ["3.1 seconds", 960],
+  ["3.5 seconds", 1500],
+  ["3.9 seconds", 1979],
+]
 
-const yearAt = (ctx: Ctx, frame: number) =>
-  [...eras].reverse().find(({ name }) => frame >= ctx.placed(name).start)?.year ?? 1878
+/** The frame of the film the playhead is on. */
+const scrub = (now: Video.Now) => Math.round(Animation.interpolate(now, jumps, { easing: Easing.easeInOut }))
+
+const yearAt = (ctx: Ctx, at: Moment.Moment) =>
+  [...eras].reverse().find(({ name }) => Moment.isGreaterThanOrEqualTo(at, ctx.placed(name).start))?.year ?? 1878
 
 /** The film drawn at a frame, as the frame lays it out, shrunk to `width` wide in a box with rounded corners. */
 const Thumbnail = (
@@ -119,17 +119,21 @@ const Tag = (h: Video.H, year: string, fill: string, padding: { x: number; y: nu
     .style({ fill, radius })
     .children(h.label.style({ fontSize: 22, fill: night, font: Mono }).children(year))
 
+/** The eras on the wall, and how many seconds into itself each is when the wall comes up. */
 const wall: ReadonlyArray<readonly [Era, number]> = [
-  ["horse", 170],
-  ["jam", 175],
-  ["moon", 80],
-  ["talkie", 96],
-  ["color", 70],
-  ["tv", 150],
-  ["pixels", 96],
-  ["demo", 100],
-  ["triangles", 70],
+  ["horse", 5.7],
+  ["jam", 5.8],
+  ["moon", 2.7],
+  ["talkie", 3.2],
+  ["color", 2.3],
+  ["tv", 5],
+  ["pixels", 3.2],
+  ["demo", 3.3],
+  ["triangles", 2.3],
 ]
+
+const cardIn: Video.Window = { length: "0.6 seconds" }
+const slamPunch = wobble(0.33)
 
 /** The four slams, one a beat: no camera, no browser, no GPU, just TypeScript. */
 export const NowMarks = Schema.Struct({
@@ -141,16 +145,19 @@ export const NowMarks = Schema.Struct({
   typescript: Moment.Moment,
   /** The wall goes dark for the setup. */
   setup: Moment.Moment,
+  /** The narrator sets it up: "And in Spanish, a cut is called…" */
+  spanish: Moment.Range,
 })
 
 export const Now: Part<typeof NowMarks.Type> = (h, now, ctx, marks) => {
-  const { frame } = now
+  // What shakes is new on every frame.
+  const frame = Video.frame(now)
   // What each slam says, the last first.
   const slams = [
-    [marks.typescript, "JUST TYPESCRIPT."],
-    [marks.gpu, "NO GPU."],
-    [marks.browser, "NO BROWSER."],
-    [marks.camera, "NO CAMERA."],
+    { mark: marks.typescript, text: "JUST TYPESCRIPT." },
+    { mark: marks.gpu, text: "NO GPU." },
+    { mark: marks.browser, text: "NO BROWSER." },
+    { mark: marks.camera, text: "NO CAMERA." },
   ] as const
   // A night with a violet glow, ruled every 120 pixels.
   const backdrop = h.group
@@ -180,12 +187,10 @@ export const Now: Part<typeof NowMarks.Type> = (h, now, ctx, marks) => {
           .style({ fill: "#FFFFFF", opacity: 0.04 }),
       ),
     )
-  // Frames since the wall came up, and since it went dark for the setup.
-  const walled = Video.since(now, marks.wall)
-  const setup = Video.since(now, marks.setup)
-  // Today, the code: a view that draws the film from a frame number.
-  if (walled < 0) {
-    let left = Math.max(0, (frame - 8) * 2.4)
+  // Today, the code: a view that draws the film from a frame number, typed at 72 characters a
+  // second from a quarter of a second in.
+  if (!Video.within(now, { start: marks.wall })) {
+    let left = Math.max(0, (now.age - 0.25) * 72)
     const lines = code.map((tokens) => {
       const count = Math.min(
         left,
@@ -196,8 +201,12 @@ export const Now: Part<typeof NowMarks.Type> = (h, now, ctx, marks) => {
         .style({ fontSize: 31, fill: plain, font: Mono })
         .children(...(count === 0 ? [" "] : Typed(h, tokens, count)))
     })
-    const cardIn = Animation.spring({ frame, fps: now.fps, damping: 18 })
-    const at = scrub(frame)
+    const card = Animation.progress(now, cardIn, { easing: Easing.backOut })
+    // The frame the playhead is on, by its number, and the moment of the film it is.
+    const on = scrub(now)
+    const at = Moment.fromFrameUnsafe(on, now.fps)
+    const frames = Moment.toFrame(ctx.end, now.fps)
+    const length = Moment.toSeconds(ctx.end)
     const screen = { width: 704, height: 396 }
     // The editor, sliding in from the left: its window's buttons and name, and the code typed in it.
     const editor = h.group
@@ -207,8 +216,8 @@ export const Now: Part<typeof NowMarks.Type> = (h, now, ctx, marks) => {
         fill: "#14121C",
         stroke: { color: "#2A2638", width: 2 },
         radius: 22,
-        opacity: cardIn,
-        translate: { x: -120 * (1 - cardIn), y: 0 },
+        opacity: card,
+        translate: { x: -120 * (1 - card), y: 0 },
         shadow: { x: 0, y: 24, blur: 40, color: "#000000", opacity: 0.55 },
       })
       .children(
@@ -229,15 +238,14 @@ export const Now: Part<typeof NowMarks.Type> = (h, now, ctx, marks) => {
     const player = h.group
       .geometry({ width: screen.width })
       .column({ gap: 0 })
-      .style({ opacity: Animation.progress(frame, { from: 10, to: 20, easing: Easing.easeOut }) })
+      .style({
+        opacity: Animation.progress(now, { start: "0.3 seconds", length: "0.35 seconds" }, { easing: Easing.easeOut }),
+      })
       .children(
         h.label.style({ fontSize: 26, fill: lilac, font: Bold, letterSpacing: 8 }).children("FRAME"),
         h.label
           .style({ fontSize: 132, fill: cream, font: Mono })
-          .children(
-            String(at).padStart(4, "0"),
-            h.span.style({ fontSize: 44, fill: muted }).children(` / ${ctx.total}`),
-          ),
+          .children(String(on).padStart(4, "0"), h.span.style({ fontSize: 44, fill: muted }).children(` / ${frames}`)),
         h.group
           .style({ shadow: { x: 0, y: 20, blur: 36, color: "#000000", opacity: 0.6 } })
           .children(
@@ -255,7 +263,7 @@ export const Now: Part<typeof NowMarks.Type> = (h, now, ctx, marks) => {
             ...eras.map(({ name }) =>
               h.rect
                 .geometry({
-                  at: { x: `${(ctx.placed(name).start / ctx.total) * 100}%`, y: "50%" },
+                  at: { x: `${(Moment.toSeconds(ctx.placed(name).start) / length) * 100}%`, y: "50%" },
                   anchor: "center",
                   width: 2,
                   height: 24,
@@ -263,7 +271,7 @@ export const Now: Part<typeof NowMarks.Type> = (h, now, ctx, marks) => {
                 .style({ fill: muted }),
             ),
             h.rect
-              .geometry({ at: { x: `${(at / ctx.total) * 100}%`, y: "50%" }, anchor: "center", width: 6, height: 48 })
+              .geometry({ at: { x: `${(on / frames) * 100}%`, y: "50%" }, anchor: "center", width: 6, height: 48 })
               .style({ fill: lime, radius: 3 }),
           ),
       )
@@ -273,34 +281,56 @@ export const Now: Part<typeof NowMarks.Type> = (h, now, ctx, marks) => {
         .geometry(full)
         .row({ gap: 39, align: "center", justify: "center", padding: { top: 30 } })
         .children(editor, player),
-      Stamp(h, frame, ctx, { text: "2026", font: Black, fill: cream, start: 2 }),
+      Stamp(h, now, ctx, { text: "2026", font: Black, fill: cream }),
     )
   }
-  // Every frame you just saw: the wall of eras, all playing.
-  const out = Animation.progress(walled, { from: 0, to: 54, easing: Easing.easeInOut })
+  // Every frame you just saw: the wall of eras, all playing, each round and round from where it was.
+  const walled = Video.since(now, marks.wall)
+  const out = Animation.progress(now, { start: marks.wall, length: "1.8 seconds" }, { easing: Easing.easeInOut })
   const scale = lerp(3.2, 0.9, out)
   const tile = { width: 600, height: 337.5 }
-  const tiles = wall.map(([era, offset], index) => {
-    const { start, length } = ctx.placed(era)
-    const local = (offset + walled) % length
+  const tiles = wall.map(([era, into], index) => {
+    const { start, end } = ctx.placed(era)
+    const length = Duration.toSeconds(Moment.distance(start, end))
+    const playing = Moment.add(start, Duration.seconds(cycle(into + walled, length) * length))
     return h.group(
-      Thumbnail(h, `wall ${index}`, ctx.film(h, start + local), tile, 14),
+      Thumbnail(h, `wall ${index}`, ctx.film(h, playing), tile, 14),
       h.group
         .geometry(full)
         .overlap({ padding: { left: 8, bottom: 9 }, align: { x: "start", y: "end" } })
         .children(Tag(h, String(eras.find(({ name }) => name === era)?.year ?? ""), cream, { x: 8, y: 4 }, 5)),
     )
   })
-  // The wall dims under the words, from just before the first.
-  const dim = Animation.progress(Video.since(now, marks.camera), { from: -4, to: 2, easing: Easing.easeOut })
-  const dark = Animation.progress(setup, { from: -2, to: 8, easing: Easing.easeOut })
-  // The last slam to have landed, and how many frames ago.
-  const slam = slams.map(([mark, text]) => ({ age: Video.since(now, mark), text })).find(({ age }) => age >= 0)
-  const age = slam?.age ?? 0
-  const punch = Animation.spring({ frame: age, fps: now.fps, damping: 12, stiffness: 320 })
-  const shake = slam === undefined || setup >= 0 ? 0 : 16 * Math.exp(-age / 4)
-  const cut = Animation.progress(setup, { from: 6, to: 18, easing: Easing.easeOut })
-  const strike = Animation.progress(setup, { from: 34, to: 44, easing: Easing.easeInOut })
+  // The wall dims under the words and goes dark for the setup, each a moment ahead of its beat, so
+  // the beat lands on a picture already giving way.
+  const dim = Animation.progress(
+    now,
+    { start: Moment.subtract(marks.camera, "0.15 seconds"), length: "0.2 seconds" },
+    { easing: Easing.easeOut },
+  )
+  const setup = Video.within(now, { start: marks.setup })
+  const dark = Animation.progress(
+    now,
+    { start: Moment.subtract(marks.setup, "0.05 seconds"), length: "0.3 seconds" },
+    { easing: Easing.easeOut },
+  )
+  // The last slam to have landed: it punches in, and the picture shakes under it and settles.
+  const slam = setup ? undefined : slams.find(({ mark }) => Video.within(now, { start: mark }))
+  const punch =
+    slam === undefined
+      ? 0
+      : Animation.progress(now, { start: slam.mark, length: "0.83 seconds" }, { easing: slamPunch })
+  const shake = slam === undefined ? 0 : 16 * Math.exp(-Video.since(now, slam.mark) * 7.5)
+  // As the narrator starts his line, the word comes up, and grows a little until the cut; a second
+  // in, where he says it, it's struck through.
+  const word = Moment.add(marks.spanish.start, "0.1 seconds")
+  const cut = Animation.progress(now, { start: word, length: "0.4 seconds" }, { easing: Easing.easeOut })
+  const grow = Animation.progress(now, { start: word })
+  const strike = Animation.progress(
+    now,
+    { start: Moment.add(marks.spanish.start, "1 second"), length: "0.35 seconds" },
+    { easing: Easing.easeInOut },
+  )
   return h.group.geometry(full).children(
     backdrop,
     h.group
@@ -316,10 +346,13 @@ export const Now: Part<typeof NowMarks.Type> = (h, now, ctx, marks) => {
           .grid({ columns: 3, gap: 30 })
           .style({ blur: 5 * dim, color: { brightness: 1 - 0.68 * dim }, transform: { scale, rotation: -3 * dim } })
           .children(...tiles),
-        ...(slam === undefined || setup >= 0
+        ...(slam === undefined
           ? []
           : [
-              ...(age < 3 ? [h.rect.style({ fill: "#FFFFFF", opacity: 0.22 }).geometry(full)] : []),
+              // A tenth of a second of light as each lands.
+              ...(Video.within(now, { start: slam.mark, length: "0.1 seconds" })
+                ? [h.rect.style({ fill: "#FFFFFF", opacity: 0.22 }).geometry(full)]
+                : []),
               h.group
                 .geometry(full)
                 .overlap({ align: "center", padding: { top: 22 } })
@@ -336,12 +369,12 @@ export const Now: Part<typeof NowMarks.Type> = (h, now, ctx, marks) => {
             ]),
       ),
     // In Spanish, a cut is called…
-    ...(setup < 6
+    ...(!Video.within(now, { start: word })
       ? []
       : [
           h.group
             .geometry({ align: "center" })
-            .style({ opacity: cut, transform: { scale: lerp(0.9, 1, cut) + (0.04 * (setup - 6)) / 54 } })
+            .style({ opacity: cut, transform: { scale: lerp(0.9, 1, cut) + 0.04 * grow } })
             .children(
               h.label.style({ fontSize: 280, fill: cream, font: Black }).children("cut"),
               // Struck through.
@@ -353,7 +386,7 @@ export const Now: Part<typeof NowMarks.Type> = (h, now, ctx, marks) => {
                 }),
             ),
         ]),
-    ...(setup >= 0 ? [] : [Stamp(h, frame + 60, ctx, { text: "2026", font: Black, fill: cream, start: 2 })]),
+    ...(setup ? [] : [Stamp(h, now, ctx, { text: "2026", font: Black, fill: cream })]),
   )
 }
 
@@ -384,18 +417,26 @@ const Iris = (h: Video.H, center: { x: number; y: number }, radius: number) =>
     )
     .style({ fill: "#000000" })
 
-/** The moments of the name: each letter's drop, how to get it clicking in, and the picture closing. */
+/** A letter of the name: when it drops, and when it lands, where its sound is. */
+const Fall = Schema.Struct({ drop: Moment.Moment, land: Moment.Moment })
+
+/** The moments of the name: each letter's fall, how to get it clicking in, and the picture closing. */
 export const CorteMarks = Schema.Struct({
-  drops: Schema.Tuple([Moment.Moment, Moment.Moment, Moment.Moment, Moment.Moment, Moment.Moment]),
+  letters: Schema.Tuple([Fall, Fall, Fall, Fall, Fall]),
   install: Moment.Moment,
   ending: Moment.Moment,
 })
 
+const letterDrop = wobble(0.28)
+const chipPop = wobble(0.2)
+
 export const Corte: Part<typeof CorteMarks.Type> = (h, now, ctx, marks) => {
-  const { frame } = now
-  const ended = Video.since(now, marks.ending)
-  // The last letter's fall, which the frame flashes under.
-  const last = Video.since(now, marks.drops[4])
+  // What shakes and flickers is new on every frame.
+  const frame = Video.frame(now)
+  const seconds = now.age
+  const ended = Video.within(now, { start: marks.ending })
+  // The picture flashes while the last letter falls.
+  const flash: Video.Window = { start: marks.letters[4].drop, end: marks.letters[4].land }
   // Where each letter stands, from the font the model was cut from: the word is centered.
   const advance = letters.map((letter) =>
     Result.match(Text.layout(letter, { fonts: ctx.fonts, fontSize: 1, font: Black }), {
@@ -408,7 +449,8 @@ export const Corte: Part<typeof CorteMarks.Type> = (h, now, ctx, marks) => {
     (value, index) =>
       (advance.slice(0, index).reduce((sum, other) => sum + other, 0) + value / 2 - word / 2) * letterScale,
   )
-  const drift = Animation.progress(frame, { from: 30, to: 240, easing: Easing.easeInOut })
+  // The camera drifts round the name from a second in until the picture starts to close.
+  const drift = Animation.progress(now, { start: "1 second", end: marks.ending }, { easing: Easing.easeInOut })
   const azimuth = (16 * Math.sin(drift * Math.PI * 1.2) * Math.PI) / 180
   const distance = lerp(9.4, 8.4, drift)
   const camera: Space.Camera = {
@@ -416,48 +458,60 @@ export const Corte: Part<typeof CorteMarks.Type> = (h, now, ctx, marks) => {
     target: [0, 0.2, 0],
     projection: { kind: "perspective", fov: 32 },
   }
-  // Each letter, so many frames into its fall: it lands six frames in, where its sound is.
-  const landings = marks.drops.map((drop) => Video.since(now, drop))
+  // Each letter passes its place where its sound is, and settles there.
+  const landings = marks.letters.map(({ land }) => land)
   const things: ReadonlyArray<StageThing> = [
     { mesh: "box", position: [0, -0.06, 0], scale: [60, 0.1, 60], color: "#1A1430" },
-    ...letters.map((mesh, index): StageThing => {
-      const fall = Animation.spring({ frame: landings[index] ?? 0, fps: now.fps, damping: 13, stiffness: 300 })
-      return {
-        mesh,
-        position: [0, 4.5 * (1 - fall), 0],
-        rotation: [-30 * (1 - fall), 0, 0],
-        scale: letterScale,
-        color: cream,
-      }
+    ...letters.flatMap((mesh, index): ReadonlyArray<StageThing> => {
+      const letter = marks.letters[index]
+      if (letter === undefined) return []
+      const fall = Animation.progress(now, { start: letter.drop, length: "0.77 seconds" }, { easing: letterDrop })
+      return [
+        {
+          mesh,
+          position: [0, 4.5 * (1 - fall), 0],
+          rotation: [-30 * (1 - fall), 0, 0],
+          scale: letterScale,
+          color: cream,
+        },
+      ]
     }),
   ]
+  // The floor shakes for 0.4 seconds from each landing, dying away.
   const shake =
-    frame < 40 ? 14 * Math.max(...landings.map((age) => (age >= 6 && age < 18 ? Math.exp(-(age - 6) / 4) : 0))) : 0
+    14 *
+    Math.max(
+      ...landings.map((landed) =>
+        Video.within(now, { start: landed, length: "0.4 seconds" }) ? Math.exp(-Video.since(now, landed) * 7.5) : 0,
+      ),
+    )
   const box = { x: 0, y: 0, width, height }
-  const dust = letters.flatMap((_, index) => {
-    const age = (landings[index] ?? 0) - 6
-    if (age < 0 || age > 24) return []
+  // And dust puffs out to both sides of it for 0.8 seconds, in pixels a second.
+  const dust = landings.flatMap((landed, index) => {
+    const puffing: Video.Window = { start: landed, length: "0.8 seconds" }
+    if (!Video.within(now, puffing)) return []
+    const age = Video.since(now, landed)
     return Array.from({ length: 8 }, (_, puff) => {
       const side = puff % 2 === 0 ? 1 : -1
       const base = Space.project(camera, box, [(centers[index] ?? 0) + side * 0.25, 0.02, 0.2])
       if (base === undefined) return []
-      const speed = 3 + Animation.random(81, index, puff) * 6
+      const speed = 90 + Animation.random(81, index, puff) * 180
       return [
         h.ellipse
           .geometry({
-            at: { x: base.x + side * speed * age, y: base.y - age * (1 + Animation.random(82, index, puff) * 2) },
+            at: { x: base.x + side * speed * age, y: base.y - age * (30 + Animation.random(82, index, puff) * 60) },
             anchor: "center",
-            width: 2 * (8 + age),
-            height: 2 * (6 + age * 0.7),
+            width: 2 * (8 + age * 30),
+            height: 2 * (6 + age * 21),
           })
-          .style({ fill: lilac, opacity: 0.5 * (1 - age / 24) }),
+          .style({ fill: lilac, opacity: 0.5 * (1 - Animation.progress(now, puffing)) }),
       ]
     }).flat()
   })
   const beams = [-1, 0, 1].map((side) =>
     h.group
       .geometry({ at: { x: 960 + side * 620, y: -120 } })
-      .style({ transform: { origin: { x: 0, y: 0 }, rotation: side * 18 + 7 * Math.sin(frame / 30 + side) } })
+      .style({ transform: { origin: { x: 0, y: 0 }, rotation: side * 18 + 7 * Math.sin(seconds + side) } })
       .children(
         h.path.source("M -40 0 L 40 0 L 260 1300 L -260 1300 Z").style({
           fill: Scene.Gradient.Linear({
@@ -471,24 +525,29 @@ export const Corte: Part<typeof CorteMarks.Type> = (h, now, ctx, marks) => {
         }),
       ),
   )
+  // Motes rise through the beams, each at its own speed, in pixels a second.
   const motes = Array.from({ length: 70 }, (_, index) => {
-    const y =
-      (((Animation.random(83, index, 1) * height - frame * (0.6 + Animation.random(83, index, 2))) % height) + height) %
-      height
+    const risen = seconds * (18 + 30 * Animation.random(83, index, 2))
+    const y = (((Animation.random(83, index, 1) * height - risen) % height) + height) % height
     return h.ellipse
       .geometry({
-        at: { x: Animation.random(83, index, 0) * width + 30 * Animation.noise(frame / 50, index), y: y },
+        at: { x: Animation.random(83, index, 0) * width + 30 * Animation.noise(seconds * 0.6, index), y: y },
         anchor: "center",
         width: 4.4,
         height: 4.4,
       })
       .style({ fill: cream, opacity: 0.35 })
   })
-  const tagline = Animation.spring({ frame: frame - 66, fps: now.fps, damping: 15 })
-  const install = Animation.spring({ frame: Video.since(now, marks.install), fps: now.fps, damping: 15 })
-  const ending = Animation.progress(ended, { from: 0, to: 18, easing: Easing.easeInOut })
-  const closing = Animation.progress(ended, { from: 4, to: 30 }) ** 2
-  const fin = Animation.progress(ended, { from: 34, to: 42, easing: Easing.easeOut })
+  const tagline = Animation.progress(now, { start: "2.2 seconds", length: "0.6 seconds" }, { easing: Easing.backOut })
+  const install = Animation.progress(now, { start: marks.install, length: "0.6 seconds" }, { easing: Easing.backOut })
+  // The ending: the picture turns to old film, an iris closes on it, shut a second in, and the end
+  // card comes up just after.
+  const ending = Animation.progress(now, { start: marks.ending, length: "0.6 seconds" }, { easing: Easing.easeInOut })
+  const closes = Moment.add(marks.ending, "0.15 seconds")
+  const shut = Moment.add(marks.ending, "1 second")
+  const closing = Animation.progress(now, { start: closes, end: shut }) ** 2
+  const card = Moment.add(shut, "0.15 seconds")
+  const fin = Animation.progress(now, { start: card, length: "0.25 seconds" }, { easing: Easing.easeOut })
   const picture = h.group.geometry(full).children(
     h.rect
       .style({
@@ -514,7 +573,9 @@ export const Corte: Part<typeof CorteMarks.Type> = (h, now, ctx, marks) => {
           .geometry(full),
         ...dust,
       ),
-    ...(last >= 0 && last < 6 ? [h.rect.style({ fill: "#FFFFFF", opacity: 0.5 * (1 - last / 6) }).geometry(full)] : []),
+    ...(Video.within(now, flash)
+      ? [h.rect.style({ fill: "#FFFFFF", opacity: 0.5 * (1 - Animation.progress(now, flash)) }).geometry(full)]
+      : []),
     // Under the name: what it is, what it does, and how to get it, each rising in.
     h.group
       .geometry(full)
@@ -530,8 +591,11 @@ export const Corte: Part<typeof CorteMarks.Type> = (h, now, ctx, marks) => {
           })
           .children("TypeScript in. ", h.span.style({ fill: lime }).children("MP4"), " out."),
         h.group.row({ gap: 14, align: "center" }).children(
+          // The chips pop in one after another from three and a half seconds in, the ten of them
+          // over 1.2 seconds.
           ...features.map((feature, index) => {
-            const pop = Animation.spring({ frame: frame - (104 + index * 4), fps: now.fps, damping: 12 })
+            const start = Duration.seconds(3.5 + (1.2 * index) / (features.length - 1))
+            const pop = Animation.progress(now, { start, length: "0.83 seconds" }, { easing: chipPop })
             return h.group
               .overlap({ padding: { x: 14, y: 7 } })
               .style({
@@ -560,20 +624,20 @@ export const Corte: Part<typeof CorteMarks.Type> = (h, now, ctx, marks) => {
       ),
   )
   return h.group.geometry(full).children(
-    ended < 0
+    !ended
       ? picture
       : Film(
           h,
-          frame,
+          now,
           { color: true, sepia: 0.8 * ending, grain: 0.2 * ending, flicker: ending, weave: 3 * ending, seed: 89 },
           h.group
             .geometry(full)
             .style({ color: { saturate: 1 - ending } })
             .children(picture),
         ),
-    ...(ended < 4 ? [] : [Iris(h, { x: 960, y: 520 }, Math.max(0.5, 1200 * (1 - closing)))]),
+    ...(Video.within(now, { start: closes }) ? [Iris(h, { x: 960, y: 520 }, Math.max(0.5, 1200 * (1 - closing)))] : []),
     // The end card, as silent films closed: the word in the middle, and the credits at its foot.
-    ...(ended < 34
+    ...(!Video.within(now, { start: card })
       ? []
       : [
           h.group

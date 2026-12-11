@@ -1,4 +1,4 @@
-import { Animation, GoogleFonts, Pixels, type Video } from "corte-video"
+import { Animation, GoogleFonts, Pixels, Video } from "corte-video"
 import { Effect, Schema } from "effect"
 
 // The look of a 1928 sound cartoon: characters inked and painted flat in black, white and two
@@ -49,8 +49,14 @@ export const font = {
   sign: GoogleFonts.Alfa_Slab_One({ weight: 400 }),
 } as const
 
-/** Down to the 12 drawings a second the cartoons were drawn on: each held for two frames. */
-export const onTwos = (now: Video.Now) => Math.floor(now.frame / 2) * 2
+/**
+ * Down to the 12 drawings a second the cartoons were drawn on, each held for two frames: the moment
+ * the drawing on screen began, whose `age` is the seconds a shot times its business by.
+ */
+export const onTwos = (now: Video.Now) => Video.posterize(now, { frames: 2 })
+
+/** Which drawing of its shot is on screen, counted from 0: what changes with each, the dust or a shake, reads it. */
+export const drawingOf = (now: Video.Now) => Video.frame(onTwos(now)) / 2
 
 const Unit = Schema.Finite
 
@@ -133,13 +139,13 @@ export const Picture = (h: Video.H) => h.group.geometry({ width: "fill", height:
 export const Printed = (h: Video.H, f: Format, now: Video.Now, scene: Video.Content) =>
   h.layer
     .geometry({ width: f.width, height: f.height })
-    .style({ filters: [Print.with({ frame: now.frame })] })
+    .style({ filters: [Print.with({ frame: Video.frame(now) })] })
     .children(scene)
 
 /** Dust on the print: a few specks a drawing, dark and light, and now and then a hair. */
-export const Dust = (h: Video.H, f: Format, frame: number) => {
+export const Dust = (h: Video.H, f: Format, now: Video.Now) => {
   const { width, height } = f
-  const drawing = Math.floor(frame / 2)
+  const drawing = drawingOf(now)
   const random = (...keys: ReadonlyArray<number>) => Animation.random(1928, drawing, ...keys)
   const specks = Array.from({ length: 6 }, (_, index) => {
     if (random(0, index) < 0.35) return undefined

@@ -193,7 +193,7 @@ const findText = (node: Drawn.Node): Drawn.Text | undefined => {
  * style says. `content` is a string, or stretches in faces and sizes of their own.
  *
  * ```ts
- * import { Assets, Text, Video } from "corte-video"
+ * import { Animation, Assets, Text, Video } from "corte-video"
  * import { Result } from "effect"
  *
  * const Serif = Assets.font("Serif", new URL("./Serif.ttf", import.meta.url))
@@ -205,7 +205,7 @@ const findText = (node: Drawn.Node): Drawn.Text | undefined => {
  *   view: (h) => {
  *     const laid = Text.layout("corte", { fonts: h.reads.fonts, font: Serif, fontSize: 240 })
  *     if (Result.isFailure(laid)) return h.group()
- *     const drawn = Math.min(1, h.reads.time.frame / 30)
+ *     const drawn = Animation.progress(h.reads.time, { length: "1 second" })
  *     return h.group
  *       .geometry({ align: "center", width: laid.success.width, height: laid.success.height })
  *       .children(

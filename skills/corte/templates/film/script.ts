@@ -1,5 +1,6 @@
-import { Effect, Schema } from "effect"
-import { Film, Foley, Moment, Sound, Speech, Tempo } from "corte-video"
+import { Effect } from "effect"
+import { Film, Foley, Sound, Speech, Tempo } from "corte-video"
+import type { Moment } from "corte-video"
 
 // Who says what, and every sound, shot by shot: each shot's script runs from its first frame, in
 // film time, where `yield*` is "then" and `Effect.sleep` a pause. A line lasts as long as its take,
@@ -9,7 +10,8 @@ import { Film, Foley, Moment, Sound, Speech, Tempo } from "corte-video"
 //
 // A script counts no frames: a pause is in seconds, a wait in the music is in beats (`Tempo.next`,
 // `Tempo.beats`), and a moment the picture and a sound share is a mark the script takes and returns,
-// `yield* Film.now`. Frames are the views': they count them from a mark, `Video.since(now, mark)`.
+// `yield* Film.now`. A view draws by the mark: a window that opens on it,
+// `{ start: mark, length: "0.4 seconds" }`, or the seconds since it, `Video.since(now, mark)`.
 //
 // The words below are placeholders that say what each shot is for. Replace them with the
 // script's, cast the voices (references/sound.md, Voices), and run `corte timeline` to see how
@@ -25,12 +27,9 @@ export class Narrator extends Speech.Voice<Narrator>()("film/Narrator", { speake
  */
 export const cast = [Narrator.toLayer(Speech.model("kokoro", { voice: "bm_george", speed: 0.95 }))] as const
 
-/** Where a line is said, from its start to its end: what a picture keys to. */
-export const Said = Schema.Struct({ start: Moment.Moment, end: Moment.Moment })
-
-/** Says a line, waits until it's said, and gives where it was said. */
+/** Says a line, waits until it's said, and gives where it was said, from its start to its end: what a picture keys to. */
 const say = (text: string, options?: Speech.Voice.SayOptions) =>
-  Effect.map(Narrator.say(text, options), ({ start, end }) => ({ start, end }))
+  Effect.map(Narrator.say(text, options), ({ start, end }): Moment.Range => ({ start, end }))
 
 /**
  * The hook: the title punches in on its first frame, `punch`, with a hit 70 milliseconds later (two

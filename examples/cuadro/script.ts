@@ -1,6 +1,6 @@
 import { Duration, Effect } from "effect"
 import { Film, Foley, Futz, Moment, Sound, Speech, Tempo } from "corte-video"
-import { blooms, hearse, jammed, today } from "./score.ts"
+import { blooms, demoscene, hearse, jammed, today } from "./score.ts"
 
 // Who says what, and what everything sounds like, era by era. The narrator is Kokoro; the film's own
 // voices are Supertonic, in French, English and Spanish, and an arcade cabinet is Kitten through a
@@ -108,10 +108,10 @@ const span = ({ start, end }: Speech.Voice.Said) => ({ start, end })
 /** A letter of the logo drops now, and lands a fifth of a second later with `sound`; the next comes an eighth after it. */
 const letter = (sound: Sound.Sound, gain: number) =>
   Effect.gen(function* () {
-    const drops = yield* Film.now
-    yield* Sound.play(sound, { gain, offset: "0.2 seconds" })
+    const drop = yield* Film.now
+    const landing = yield* Sound.play(sound, { gain, offset: "0.2 seconds" })
     yield* Effect.sleep("0.13 seconds")
-    return drops
+    return { drop, land: landing.start }
   })
 
 /** What each era plays from its first frame, and the marks its picture is drawn from. */
@@ -139,8 +139,8 @@ export const script = {
     // A second after the line, the other half of it.
     yield* Film.until(line.end)
     yield* Effect.sleep("1 second")
-    yield* Narrator.say("Today, it takes one function.", { wait: false })
-    return { clap, reel, cameras, zoom }
+    const answer = yield* Narrator.say("Today, it takes one function.", { wait: false })
+    return { clap, reel, cameras, zoom, today: span(answer) }
   }),
   jam: Effect.gen(function* () {
     const start = yield* Film.now
@@ -173,17 +173,17 @@ export const script = {
     yield* Effect.forkScoped(hearse)
     yield* Sound.play(reels.rerun, { gain: 0.5 })
     yield* Effect.sleep("0.2 seconds")
-    yield* Narrator.say("Played back, a bus had turned into a hearse.")
+    const played = yield* Narrator.say("Played back, a bus had turned into a hearse.")
     yield* Effect.sleep("0.15 seconds")
     yield* Melies.say("Magnifique !", { caption: "Magnificent!", filters: Futz.radio() })
     yield* Effect.sleep("0.15 seconds")
-    yield* Narrator.say("He had found the cut.", { wait: false })
+    const found = yield* Narrator.say("He had found the cut.", { wait: false })
     // Three cuts, as he says the word.
     yield* Effect.sleep("0.6 seconds")
     for (let snip = 0; snip < 3; snip++) {
       yield* Sound.play(Foley.snip(), { offset: Duration.millis(250 * snip) })
     }
-    return { jam: caught, ...stopped, resume }
+    return { jam: caught, ...stopped, resume, played: span(played), found: span(found) }
   }),
   moon: Effect.gen(function* () {
     const start = yield* Film.now
@@ -261,8 +261,11 @@ export const script = {
     return { game, color, arcade: span(arcade) }
   }),
   demo: Effect.gen(function* () {
+    const start = yield* Film.now
     yield* Effect.sleep("0.25 seconds")
     yield* Narrator.say("Then kids in their bedrooms bent pixels with math.", { wait: false })
+    // The picture drops into the tunnel where the score's drums and tune come in.
+    return { tunnel: yield* beatOf(start, demoscene.drop) }
   }),
   triangles: Effect.gen(function* () {
     yield* Effect.sleep("0.25 seconds")
@@ -295,7 +298,7 @@ export const script = {
     yield* Sound.play(Foley.impact(), { gain: 1.1 })
     // Over a bar of nothing, the setup.
     yield* Effect.sleep("0.6 seconds")
-    yield* Narrator.say("And in Spanish, a cut is called...", { wait: false })
+    const spanish = yield* Narrator.say("And in Spanish, a cut is called...", { wait: false })
     return {
       wall: yield* beatOf(start, today.build),
       camera,
@@ -303,6 +306,7 @@ export const script = {
       gpu,
       typescript,
       setup: yield* beatOf(start, today.setup),
+      spanish: span(spanish),
     }
   }),
   corte: Effect.gen(function* () {
@@ -325,6 +329,6 @@ export const script = {
     yield* Sound.play(reels.end, { gain: 0.45 })
     yield* Effect.sleep("0.75 seconds")
     yield* Sound.play(Foley.powerDown(), { gain: 0.5 })
-    return { drops: [c, o, r, t, e] as const, install, ending }
+    return { letters: [c, o, r, t, e] as const, install, ending }
   }),
 }

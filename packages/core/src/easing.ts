@@ -145,10 +145,10 @@ const decodeSteps = Schema.decodeSync(Steps.pipe(brand))
  * To show the final jump in a shot, end the motion on a frame the shot renders.
  *
  * ```ts
- * import { Animation, Easing } from "corte-video"
+ * import { Animation, Easing, Video } from "corte-video"
  *
  * const shutter = Easing.steps(4)
- * export const opens = (frame: number) => Animation.progress(frame, { from: 0, to: 40, easing: shutter })
+ * export const opens = (now: Video.Now) => Animation.progress(now, { length: "1.2 seconds" }, { easing: shutter })
  * ```
  *
  * @category constructors

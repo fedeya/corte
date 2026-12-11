@@ -1,4 +1,4 @@
-import { Cut, GoogleFonts, Video } from "corte-video"
+import { Animation, Cut, GoogleFonts, type Video } from "corte-video"
 import { Option } from "effect"
 
 // The film's look in one place: its colors, its type, and what every shot shares. Until the look
@@ -41,9 +41,9 @@ export const Safe = (h: Video.H) => h.group.geometry({ width: "fill", height: "f
 export const clamp01 = (value: number) => Math.max(0, Math.min(1, value))
 export const lerp = (from: number, to: number, share: number) => from + (to - from) * share
 
-/** A flash that peaks on every beat of the cut and dies out over `frames`: a light, a scale, a shake. */
-export const pulse = (cut: Cut.Shape, now: Video.Now, frames = 6) =>
+/** A flash that peaks on every beat of the cut and dies out in a fifth of a second: a light, a scale, a shake. */
+export const pulse = (cut: Cut.Shape, now: Video.Now) =>
   Option.match(Cut.beat(cut, now.at), {
     onNone: () => 0,
-    onSome: ({ from }) => Math.max(0, 1 - Video.since(now, from) / frames),
+    onSome: ({ from }) => 1 - Animation.progress(now, { start: from, length: "0.2 seconds" }),
   })

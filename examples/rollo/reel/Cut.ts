@@ -2,7 +2,21 @@ import { Composition, Film, Video } from "corte-video"
 import { keyAssets } from "../keys.ts"
 import { color, Dust, font, type Format, fps, onTwos, per, Print, Printed, Picture, wide } from "../look.ts"
 import { foley, foleyAssets } from "../sounds.ts"
-import { Card, cardFont, Crowned, cues, type Cue, during, Flat, Iris, linear, ramp, Stage, typeFont } from "../stage.ts"
+import {
+  Card,
+  cardFont,
+  Crowned,
+  cues,
+  type Cue,
+  during,
+  flashed,
+  Flat,
+  Iris,
+  linear,
+  ramp,
+  Stage,
+  typeFont,
+} from "../stage.ts"
 import { Curtains, Spotlight } from "../typewriter.ts"
 
 // Reel A, part 5: your turn. Clac, sweetly, hands you the command on a chalkboard. And if anything
@@ -95,7 +109,7 @@ export const cut = (f: Format) => {
     reads: { time: Video.Time },
     view: (h) => {
       const now = h.reads.time
-      const t = onTwos(now) / fps
+      const t = onTwos(now).age
       const breathe = Math.sin(t * Math.PI * 2)
       const scene =
         t < 2
@@ -156,9 +170,10 @@ export const cut = (f: Format) => {
                             })
                             .children(last.lines.join("\n")),
                         )
-      const flash = now.frame === Math.round(snapAt * fps)
+      // The snap: one frame of pure white, over the print.
+      const flash = flashed(now, snapAt)
       return Picture(h).children(
-        Printed(h, f, now, Picture(h).children(scene, ...(during(t, 11, 12) ? [] : [Dust(h, f, now.frame)]))),
+        Printed(h, f, now, Picture(h).children(scene, ...(during(t, 11, 12) ? [] : [Dust(h, f, now)]))),
         ...(flash ? [Flat(h, f, "#FFFFFF")] : []),
       )
     },

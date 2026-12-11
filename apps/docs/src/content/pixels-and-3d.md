@@ -29,7 +29,7 @@ const Rings = Pixels.source("Rings", {
 const Hypnosis = Video.view({
   name: "Hypnosis",
   reads: { time: Video.Time },
-  view: (h) => h.pixels.source(Rings.with({ phase: h.reads.time.frame / 10 })),
+  view: (h) => h.pixels.source(Rings.with({ phase: h.reads.time.age * 3 })),
 })
 
 export default Composition.entry(
@@ -106,11 +106,12 @@ const Postcard = Video.view({
   reads: { time: Video.Time },
   view: (h) =>
     h.layer
-      .geometry({ at: { x: 160 + h.reads.time.frame * 4, y: 160 }, width: 640, height: 400 })
+      .geometry({ at: { x: 160 + h.reads.time.age * 120, y: 160 }, width: 640, height: 400 })
       .style({
         fill: "#E8D5B0",
         filters: [
-          Scene.Filter.Grain({ amount: 0.08, size: 2, seed: Math.floor(h.reads.time.frame / 2) }),
+          // New grain every two frames: the seed is the frame a hold on twos began on.
+          Scene.Filter.Grain({ amount: 0.08, size: 2, seed: Video.frame(Video.posterize(h.reads.time, { frames: 2 })) }),
           Vignette.with({ amount: 0.6 }),
         ],
       })
@@ -161,7 +162,7 @@ export const Melting = Video.view({
   reads: { time: Video.Time },
   view: (h) =>
     h.pixels
-      .source(Melt.with({ t: h.reads.time.frame / 30, drip: 0.2, tint: "#FFD0F0" }))
+      .source(Melt.with({ t: h.reads.time.age, drip: 0.2, tint: "#FFD0F0" }))
       .geometry({ width: "fill", height: "fill" })
       .children(
         h.texture
@@ -206,7 +207,8 @@ export const Chess = Video.view({
   name: "Chess",
   reads: { time: Video.Time },
   view: (h) => {
-    const angle = h.reads.time.frame / 60
+    // The camera goes round the board, half a radian a second.
+    const angle = h.reads.time.age / 2
     return h.pixels
       .source(
         Board.with({
@@ -443,8 +445,8 @@ export const Product = Video.view({
   name: "Product",
   reads: { time: Video.Time },
   view: (h) => {
-    // The studio turns round the bottle, eight degrees a second at any frame rate.
-    const seconds = h.reads.time.frame / h.reads.time.fps
+    // The studio turns round the bottle, eight degrees a second.
+    const seconds = h.reads.time.age
     return h.pixels
       .source(
         Showroom.with({
@@ -533,7 +535,7 @@ export const Living = Video.view({
             h.label
               .geometry({ align: "center" })
               .style({ fontSize: 120, fill: "#DCFF47" })
-              .children(`frame ${h.reads.time.frame}`),
+              .children(`frame ${Video.frame(h.reads.time)}`),
           ),
       ),
 })
@@ -576,7 +578,8 @@ import { Space, Video } from "corte-video"
 
 const Stage = Space.source("Stage", { meshes: { box: Space.box() } })
 
-const worldAt = (frame: number): Space.World<"box"> => ({
+// The world at any moment, in seconds.
+const worldAt = (seconds: number): Space.World<"box"> => ({
   camera: {
     position: [0, 2, 6],
     target: [0, 0.5, 0],
@@ -584,20 +587,24 @@ const worldAt = (frame: number): Space.World<"box"> => ({
     focus: { blur: 0.02 },
   },
   light: { direction: [-0.5, 1, 0.7] },
-  things: [{ mesh: "box", position: [Math.sin(frame / 8) * 2, 0.5, 0], rotation: [0, frame * 6, 0], color: "#E8574A" }],
+  things: [
+    { mesh: "box", position: [Math.sin(seconds * 4) * 2, 0.5, 0], rotation: [0, seconds * 180, 0], color: "#E8574A" },
+  ],
 })
 
 export const Spin = Video.view({
   name: "Spin",
   reads: { time: Video.Time },
-  view: (h) =>
-    h.pixels
-      .source(Stage.with(Space.shutter({ samples: 8, open: 0.5 }, (offset) => worldAt(h.reads.time.frame + offset))))
-      .geometry({ width: "fill", height: "fill" }),
+  view: (h) => {
+    const now = h.reads.time
+    return h.pixels
+      .source(Stage.with(Space.shutter({ samples: 8, open: 0.5 }, (offset) => worldAt(now.age + offset / now.fps))))
+      .geometry({ width: "fill", height: "fill" })
+  },
 })
 ```
 
-`open` is the share of a frame the shutter stays open. Each sample is a full drawing, so eight samples cost eight times as much.
+`open` is the share of a frame the shutter stays open, and each sample's `offset` is in frames from the frame's own moment, so `offset / now.fps` is its seconds. Each sample is a full drawing, so eight samples cost eight times as much.
 
 ### Models from files
 
@@ -640,7 +647,7 @@ export const Walk = Video.view({
   name: "Walk",
   reads: { time: Video.Time },
   view: (h) => {
-    const { frame, fps } = h.reads.time
+    const seconds = h.reads.time.age
     return h.pixels
       .source(
         Farm.with({
@@ -650,10 +657,10 @@ export const Walk = Video.view({
             { mesh: "ground", color: "#7FA55A" },
             {
               mesh: "fox",
-              position: [-4 + frame / 30, 0, 0],
+              position: [-4 + seconds, 0, 0],
               rotation: [0, 90, 0],
               color: "#FFFFFF",
-              animation: { clip: "Walk", time: frame / fps },
+              animation: { clip: "Walk", time: seconds },
             },
           ],
         }),

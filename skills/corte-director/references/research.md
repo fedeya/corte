@@ -72,8 +72,8 @@ Reference: <title, year, timecode>
 What it does: <one or two sentences>
 Principle: <what transfers, without its surface: "a hold of silence before the impact makes the
   impact land bigger than any amount of shake">
-Experiment for this film: <something a pilot can try: "the cow freezes for 20 frames, all sound
-  out, before the cube swallows the field">
+Experiment for this film: <something a pilot can try: "the cow freezes for two thirds of a
+  second, all sound out, before the cube swallows the field">
 ```
 
 Copy the experiment, never the aesthetic: a film that looks like its reference is a pastiche, and

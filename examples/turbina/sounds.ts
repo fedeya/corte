@@ -1,6 +1,5 @@
 import { Animation, Sound } from "corte-video"
 import { Biquad, Bus, crunch, cencerro, limit, noise, play, rate, sampled, tau, tero, type Voice } from "./synth.ts"
-import { fps } from "./timeline.ts"
 
 // What happens, as it sounds: Spot's bell, the missing texture's hum, a bite, the static of a
 // screen, the turbine, a fox's steps. Each is made once and played by the script where it happens,
@@ -65,8 +64,14 @@ export const step = effect(
 export const lapwing = (seed: number) =>
   sampled(`lapwing ${seed}`, 1, (bus) => play(bus, 0, 1, () => tero(seed)), "ambience")
 
-/** Whether the missing texture glitches at `frame` of its own clock: its picture and its hum agree. */
-export const glitching = (frame: number) => Animation.random(88, Math.floor(frame / 3)) > 0.86
+/**
+ * Whether the missing texture glitches `seconds` into its own clock, made up again ten times a
+ * second: its picture and its hum agree.
+ */
+export const glitching = (seconds: number) => Animation.random(88, glitchAt(seconds)) > 0.86
+
+/** Which tenth of a second of the cube's clock it is. */
+const glitchAt = (seconds: number) => Math.floor(seconds * 10)
 
 /** Where the hum changes, as the camera does: close on the cube, far from it, and in its place. */
 const wide = 3.5
@@ -75,7 +80,7 @@ const humLength = 9
 
 /**
  * The missing texture's hum, and its glitches, from when the camera finds it: loud up close, quiet
- * from `wide`, louder from `pov`, and on until it's stopped. Its frames are the cube's clock.
+ * from `wide`, louder from `pov`, and on until it's stopped. Its seconds are the cube's clock.
  */
 export const hum = (() => {
   const bus = new Bus(Math.round(humLength * rate))
@@ -84,9 +89,8 @@ export const hum = (() => {
   let phase = 0
   for (let index = 0; index < bus.length; index++) {
     const age = index / rate
-    const frame = age * fps
-    const glitch = glitching(frame)
-    phase += (glitch ? 240 + 900 * Animation.random(90, Math.floor(frame / 3)) : 120) / rate
+    const glitch = glitching(age)
+    phase += (glitch ? 240 + 900 * Animation.random(90, glitchAt(age)) : 120) / rate
     const tone = Math.sign(Math.sin(tau * phase)) * 0.4 + Math.sin(tau * phase * 0.5) * 0.5
     const loud = age < wide ? 0.14 : age < pov ? 0.05 : 0.09
     bus.add(index, low.run(tone + (glitch ? n() * 0.6 : 0)) * loud * (glitch ? 1.6 : 1), 0.15)

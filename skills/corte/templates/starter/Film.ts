@@ -1,11 +1,11 @@
-import { Animation, Composition, Film, Video } from "corte-video"
+import { Animation, Composition, Easing, Film, Video } from "corte-video"
 
 const Roll = Video.view({
   name: "Roll",
   reads: { time: Video.Time },
   view: (h) => {
-    const { frame, fps } = h.reads.time
-    const slide = Animation.spring({ frame, fps, damping: 14 })
+    // The ball rolls across in the shot's first 0.6 seconds, a little past its place and back.
+    const slide = Animation.progress(h.reads.time, { length: "0.6 seconds" }, { easing: Easing.backOut })
     return h.group
       .overlap({ align: "center" })
       .style({ fill: "#20354D" })

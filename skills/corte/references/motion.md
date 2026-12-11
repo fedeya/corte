@@ -1,56 +1,98 @@
 # Motion
 
-Corte motion patterns, timing regimes, and cut mechanics. Frame counts assume 30 fps (scale by
-`fps / 30` at other rates).
+Corte motion patterns, timing regimes, and cut mechanics. A view computes with seconds and writes
+a length of time in words (`"0.4 seconds"`), so a motion lasts as long at 24 fps as at 60.
 
 ## Technical invariant: mark-driven timing
 
-Drive motion from timeline **marks** (`Film.now`, line `start`/`end`) via `Video.since(now, mark)`
-or `Moment.progress(now.at, { from, to })`, never hardcoded frame numbers inside views, so upstream
-edits propagate automatically.
+Drive motion from timeline **marks** (`Film.now`, line `start`/`end`), never from a time of the
+film written inside a view, so upstream edits propagate automatically. A view says when with a
+**window**, and every reader takes the same four forms:
+
+```ts
+import { Animation, Easing, Video } from "corte-video"
+import type { Moment } from "corte-video"
+
+export const moves = (now: Video.Now, drop: Moment.Moment, land: Moment.Moment, line: Moment.Range) => ({
+  // A length from a start; without a start, the shot's first while.
+  slam: Animation.progress(now, { start: land, length: "0.4 seconds" }, { easing: Easing.backOut }),
+  enter: Animation.progress(now, { length: "0.5 seconds" }, { easing: Easing.easeOut }),
+  // Between two marks; a range (a line, a sound, a shot) passes whole.
+  fall: Animation.progress(now, { start: drop, end: land }, { easing: Easing.easeIn }),
+  read: Animation.progress(now, line),
+  // A length up to an end: the lead-in to a line.
+  lead: Animation.progress(now, { end: line.start, length: "0.3 seconds" }),
+  // The last while of the shot.
+  leave: 1 - Animation.progress(now, { last: "0.4 seconds" }),
+  // Whether a window is open, for what is on or off.
+  lit: Video.within(now, { start: land, length: "0.1 seconds" }),
+})
+```
+
+`Video.during(h, window, (now) => …)` draws only while a window is open, and gives a `now` whose
+`age` counts from where it opens. For plain arithmetic, `now.age` is seconds since the shot (or
+window) began, `now.remaining` seconds until it ends, and `Video.since(now, mark)` seconds since a
+mark: a turn of `Video.since(now, mark) * 90` degrees, a shake that dies away.
 
 ## Corte motion code patterns
 
-- **Easing**: `Animation.progress(Video.since(now, mark), { from: 0, to: frames, easing: Easing.easeOut })`. Use
-  `Easing.cubicBezier({ x1, y1, x2, y2 })` for a custom curve or `Easing.piecewise` to join curves.
+- **Easing**: `Animation.progress(now, { start: mark, length: "0.4 seconds" }, { easing: Easing.easeOut })`.
+  Use `Easing.cubicBezier({ x1, y1, x2, y2 })` for a custom curve or `Easing.piecewise` to join curves.
   - Linear is valid for dolly/slider camera moves, steady pans, mechanical loops, scrolling credits,
     and deadpan graphic wipes.
-  - Never overshoot `opacity` or color (clamping at `[0, 1]` stutters) — use monotonic `progress`
-    or critically damped springs (`bounce = 0`).
-- **Stepped time** (on twos/threes): `Math.floor(frame / 2) * 2` for tactile/stop-motion/editorial feel.
-  For a fixed number of jumps over a duration, use `Easing.steps(count)` as the curve.
-- **Springs** (parameterized by duration `d` in seconds and `bounce` in `0..0.4`):
+  - Never overshoot `opacity` or color (clamping at `[0, 1]` stutters): give them a curve that
+    stays between 0 and 1, such as `Easing.easeOut`.
+- **Overshoot** (a pop, a slam, a settle): what runs past its end and comes back is the easing,
+  and the window's length says how long it takes. `Easing.backOut` runs about a tenth past and
+  settles once: `Animation.progress(now, { start: mark, length: "0.4 seconds" }, { easing: Easing.backOut })`.
+  `Easing.elasticOut` rings several times. For a bounce of the film's own, write its poses as a
+  curve, once, at module level:
 
 ```ts
-import { Animation, Moment, Video } from "corte-video"
+import { Animation, Easing, Video } from "corte-video"
+import type { Moment } from "corte-video"
 
-/** A damped spring from `mark`, parameterized by duration (seconds) and bounce (0..0.4). */
-export const spring = (now: Video.Now, mark: Moment.Moment, duration = 0.5, bounce = 0) =>
-  Animation.spring({
-    frame: Video.since(now, mark),
-    fps: now.fps,
-    stiffness: ((2 * Math.PI) / duration) ** 2,
-    damping: (4 * Math.PI * (1 - bounce)) / duration,
-  })
+/** A fifth past its end, a little back under it, then home. */
+const bounce = Easing.piecewise([
+  [0, 0],
+  [0.35, 1.2, Easing.easeOut],
+  [0.7, 0.96, Easing.easeInOut],
+  [1, 1, Easing.easeInOut],
+])
+
+export const pop = (now: Video.Now, mark: Moment.Moment) =>
+  Animation.progress(now, { start: mark, length: "0.7 seconds" }, { easing: bounce })
 ```
 
+- **Stepped time** (on twos/threes): `Video.posterize(now, { frames: 2 })` gives a `now` held at
+  each pose's start; read it as any `now` (`Animation.progress(held, …)`, `Video.since(held, mark)`)
+  for a tactile/stop-motion/editorial feel. For a fixed number of jumps over a window, use
+  `Easing.steps(count)` as the curve.
 - **Staggered group helper**:
 
 ```ts
+import { Duration } from "effect"
 import { Animation, Easing, Moment, Video } from "corte-video"
 
-/** Staggered progress for item `index`, offset by `step` frames from `enter`. */
-export const shown = (now: Video.Now, enter: Moment.Moment, index: number, step = 3) =>
-  Animation.progress(Video.since(now, enter) - index * step, { from: 0, to: 10, easing: Easing.easeOut })
+/** Staggered progress for item `index`: each enters `step` seconds after the one before, from `enter`. */
+export const shown = (now: Video.Now, enter: Moment.Moment, index: number, step = 0.1) =>
+  Animation.progress(
+    now,
+    { start: Moment.add(enter, Duration.seconds(index * step)), length: "0.35 seconds" },
+    { easing: Easing.easeOut },
+  )
 ```
 
+- **A frame's own**: `Video.frame(now)` is the frame's number, only for what changes on every
+  frame, such as grain (`Animation.random(seed, Video.frame(now))`) or a frame counter. It is not
+  a unit of time: a motion written with it changes speed with the frame rate.
 - **Expressive techniques in corte code** (use only when they fit the material — skip for crisp
   minimal or formal graphics):
 
 | Technique | In corte |
 |---|---|
-| Anticipation | `Animation.interpolate(Video.since(now, mark), [[0, 0], [3, -0.08, Easing.easeOut], [15, 1, Easing.easeOut]])` |
-| Follow-through / overlap | Same spring on child parts with `delay: 2..4` frames |
+| Anticipation | `Animation.interpolate(Video.since(now, mark), [[0, 0], [0.1, -0.08, Easing.easeOut], [0.5, 1, Easing.easeOut]])`, its points in seconds |
+| Follow-through / overlap | The same curve on child parts, each window starting 0.07–0.13 s later: `{ start: Moment.add(mark, "0.1 seconds"), length: "0.4 seconds" }` |
 | Squash & stretch | `.style({ transform: { scaleX: 1 + s, scaleY: 1 / (1 + s), origin: { x: "center", y: "end" } } })` |
 | Camera push / pan / drift / shake | Wrapper `h.group.style({ transform: { scale, translate, origin } })`; handheld drift/shake via `Animation.noise` |
 | Motion blur | `Video.shutter(h, { open: 0.5, samples: 8 }, (now) => …)` for a moving part of a view, using `now` to animate it. `Space.shutter` for a world in 3D. |
@@ -60,9 +102,9 @@ export const shown = (now: Video.Now, enter: Moment.Moment, index: number, step 
 Match each element's motion to its **material and role** (heavy objects, crisp UI, and cameras
 should not be forced onto one curve). Do not extrapolate interactive UI speeds to every genre:
 
-- **Snappy UI / product**: entrances ~8–18 f, exits ~60–80% faster, tight 2–3 f stagger.
-- **Editorial / contemplative / cinema**: slow reveals 24–60+ f, unhurried camera drift, generous holds.
-- **Punchy / kinetic / music**: instant 0–4 f snaps, hard cuts, sharp burst-vs-freeze contrast.
+- **Snappy UI / product**: entrances ~0.25–0.6 s, exits ~60–80% faster, tight 0.07–0.1 s stagger.
+- **Editorial / contemplative / cinema**: slow reveals 0.8–2+ s, unhurried camera drift, generous holds.
+- **Punchy / kinetic / music**: instant snaps of 0–0.13 s, hard cuts, sharp burst-vs-freeze contrast.
 - **Physical / characterful**: anticipation + varied mass timing + follow-through settle.
 
 ## Stillness, reading time, and cuts

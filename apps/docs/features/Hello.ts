@@ -2,6 +2,7 @@ import { Effect } from "effect"
 import {
   Animation,
   Composition,
+  Easing,
   Film,
   GoogleFonts,
   Video,
@@ -19,14 +20,22 @@ const Hello = Video.view({
   name: "Hello",
   reads: { time: Video.Time },
   view: (h) => {
-    const { frame, fps } = h.reads.time
-    const pop = Animation.spring({ frame, fps, damping: 9 })
-    const rise = Animation.spring({ frame, fps, delay: 8, damping: 14 })
+    const now = h.reads.time
+    const pop = Animation.progress(
+      now,
+      { length: "0.6 seconds" },
+      { easing: Easing.backOut },
+    )
+    const rise = Animation.progress(
+      now,
+      { start: "0.25 seconds", length: "0.35 seconds" },
+      { easing: Easing.easeOut },
+    )
     return h.group
       .column({ align: "center", justify: "center", gap: 40 })
       .style({ fill: light })
       .children(
-        // A spotlight on the boards, and Clac springing into it: ta-da.
+        // A spotlight on the boards, and Clac popping up into it: ta-da.
         h.group.overlap({ align: { x: "center", y: "end" } }).children(
           h.ellipse
             .geometry({ width: 520 * pop, height: 100 * pop })
@@ -44,7 +53,7 @@ const Hello = Video.view({
           .children("Hello, film."),
         h.label
           .style({ font: Mono, fontSize: 28, fill: mid })
-          .children(`frame ${frame} · ${(frame / fps).toFixed(2)} s`),
+          .children(`frame ${Video.frame(now)} · ${now.age.toFixed(2)} s`),
       )
   },
 })

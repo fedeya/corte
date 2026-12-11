@@ -1,11 +1,11 @@
 import { expect, it } from "@effect/vitest"
-import { Effect, Schema, Tracer } from "effect"
+import { Duration, Effect, Schema, Tracer } from "effect"
 import { Composition, Film, Moment, Video, VideoUI } from "corte-video"
 import { fonts, services, skia, skiaOver } from "../../../tests/support.ts"
 
 const viewport = { width: 48, height: 24 }
 const fps = 30
-const timeAt = (frame: number) => Video.makeNow({ frame, durationInFrames: 10, fps })
+const timeAt = (frame: number) => Video.makeNow({ age: frame / fps, length: Duration.seconds(10 / fps), fps })
 const rgbaAt = (pixels: Uint8Array, x: number, y: number) => {
   const offset = (y * viewport.width + x) * 4
   return [...pixels.subarray(offset, offset + 4)]
@@ -18,7 +18,7 @@ const Track = Video.view({
   view: (h) =>
     h.rect
       .geometry({ at: { x: h.props.x, y: 2 }, width: 12, height: 8 })
-      .style({ fill: h.reads.time.frame < 2 ? "#FF0000" : "#0000FF" }),
+      .style({ fill: Video.frame(h.reads.time) < 2 ? "#FF0000" : "#0000FF" }),
 })
 
 const Passing = Video.view({
@@ -26,7 +26,7 @@ const Passing = Video.view({
   props: Schema.Struct({ open: Schema.Finite, samples: Schema.Finite }),
   view: (h) =>
     h.group(
-      Video.shutter(h, h.props, (now) => Track(h, { props: { x: now.frame * 8 } })),
+      Video.shutter(h, h.props, (now) => Track(h, { props: { x: Video.frame(now) * 8 } })),
       h.rect.geometry({ at: { x: 36, y: 2 }, width: 8, height: 8 }).style({ fill: "#FFFFFF" }),
     ),
 })
@@ -102,10 +102,10 @@ it.effect("keeps samples before a retimed window's fractional end", () =>
     const Retime = Video.view({
       name: "Retime",
       view: (h) =>
-        Video.at(h, { now: Video.makeNow({ ...timeAt(1.7), at: timeAt(0.95).at }) }, () =>
-          Video.during(h, { until: close }, () =>
+        Video.at(h, { now: { ...timeAt(1.7), at: timeAt(0.95).at } }, () =>
+          Video.during(h, { end: close }, () =>
             Video.shutter(h, { open: 1, samples: 4 }, (now) =>
-              h.label.children(now.at.flicks < close.flicks && now.frame < 1.75 ? "inside" : "outside"),
+              h.label.children(now.at.flicks < close.flicks && Video.frame(now) < 1.75 ? "inside" : "outside"),
             ),
           ),
         ),
@@ -122,9 +122,9 @@ const Incoming = Video.view({
   view: (h) =>
     Video.shutter(h, { open: 1, samples: 2 }, (now) =>
       h.rect
-        .geometry({ at: { x: 8 + now.frame * 16, y: 2 }, width: 12, height: 8 })
+        .geometry({ at: { x: 8 + Video.frame(now) * 16, y: 2 }, width: 12, height: 8 })
         .style({
-          fill: now.frame < 0 || now.at.flicks < Moment.fromFrameUnsafe(3, now.fps).flicks ? "#FF0000" : "#00FF00",
+          fill: now.age < 0 || now.at.flicks < Moment.fromFrameUnsafe(3, now.fps).flicks ? "#FF0000" : "#00FF00",
         }),
     ),
 })

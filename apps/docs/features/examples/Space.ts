@@ -56,10 +56,10 @@ const Turn = Video.view({
   name: "Turn",
   reads: { time: Video.Time },
   view: (h) => {
-    const { frame } = h.reads.time
-    const angle = 0.6 * Math.sin(frame / 30)
+    const seconds = h.reads.time.age
+    const angle = 0.6 * Math.sin(seconds)
     // The clap stick opens and snaps shut, three times a second.
-    const jaw = 24 * Math.abs(Math.sin(frame / 3.2))
+    const jaw = 24 * Math.abs(Math.sin(3 * Math.PI * seconds))
     return h.pixels
       .source(
         Clac3D.with({

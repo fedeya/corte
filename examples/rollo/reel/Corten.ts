@@ -11,7 +11,9 @@ import {
   cues,
   type Cue,
   during,
+  flashed,
   Flat,
+  glimpsed,
   Pose,
   ramp,
   Shadow,
@@ -28,7 +30,8 @@ import {
 
 const shoutAt = 1.5
 const clapAt = 2.5
-const goneAt = clapAt + 2 / 24
+/** The director is gone a drawing after the clap. */
+const goneAt = clapAt + 1 / 12
 const landAt = 3.0
 const darkFrom = 5.0
 const crowned = 12.25
@@ -72,7 +75,7 @@ const FallingBeret = (h: Video.H, f: Format, at: Staging, t: number) => {
   return [Shadow(h, f, x, 60 * fall, floor + 4), Beret(h, x, y, -30 + 390 * fall, 130)]
 }
 
-const Wide = (h: Video.H, f: Format, at: Staging, t: number, frame: number) => {
+const Wide = (h: Video.H, f: Format, at: Staging, t: number, now: Video.Now) => {
   const { clac: c, mega: m } = at
   const bob = Math.abs(Math.sin(Math.PI * t * 2))
   const winding = during(t, 1.0, shoutAt)
@@ -105,7 +108,7 @@ const Wide = (h: Video.H, f: Format, at: Staging, t: number, frame: number) => {
         Pose(
           h,
           mega,
-          m.x + (shouting ? shakeOf(frame, 4) : 0),
+          m.x + (shouting ? shakeOf(now, 4) : 0),
           m.ground,
           (mega === "mega-shout" ? 760 : 830) * m.size,
           megaSquash,
@@ -140,13 +143,12 @@ const Wide = (h: Video.H, f: Format, at: Staging, t: number, frame: number) => {
 }
 
 /**
- * Clac to camera, sweet; for four frames the other face, pushed in and darkened. Tall, it comes
- * closer still, its elbows past the frame's sides.
+ * Clac to camera, sweet; for a sixth of a second the other face, pushed in and darkened. Tall, it
+ * comes closer still, its elbows past the frame's sides.
  */
-const Smile = (h: Video.H, f: Format, t: number, frame: number) => {
+const Smile = (h: Video.H, f: Format, t: number, now: Video.Now) => {
   const close = per(f, { wide: { x: 720, y: 1080, size: 1 }, tall: { x: 540, y: 1950, size: 1.25 } })
-  const local = frame - Math.round(darkFrom * fps)
-  const dark = local >= 0 && local < 4
+  const dark = glimpsed(now, darkFrom)
   const breathe = Math.sin((t - 4) * Math.PI * 2)
   return Picture(h).children(
     Stage(h, f, false),
@@ -195,12 +197,12 @@ export const corten = (f: Format) => {
     reads: { time: Video.Time },
     view: (h) => {
       const now = h.reads.time
-      const t = onTwos(now) / fps
+      const t = onTwos(now).age
       const scene =
         t < 4
-          ? Wide(h, f, at, t, now.frame)
+          ? Wide(h, f, at, t, now)
           : t < 6
-            ? Smile(h, f, t, now.frame)
+            ? Smile(h, f, t, now)
             : t < 8
               ? Card(h, f, hi, 78)
               : t < 9
@@ -211,9 +213,9 @@ export const corten = (f: Format) => {
                     ? Card(h, f, ["Was."], 150, true)
                     : Takes(h, f, at, t)
       // The cut: one frame of pure white, over the print, the moment the director goes.
-      const flash = now.frame === Math.round(clapAt * fps) + 2
+      const flash = flashed(now, goneAt)
       return Picture(h).children(
-        Printed(h, f, now, Picture(h).children(scene, Dust(h, f, now.frame))),
+        Printed(h, f, now, Picture(h).children(scene, Dust(h, f, now))),
         ...(flash ? [Flat(h, f, "#FFFFFF")] : []),
       )
     },
@@ -234,7 +236,7 @@ export const sounds: ReadonlyArray<Cue> = [
   { at: goneAt, sound: Foley.pop(), gain: 0.8 },
   { at: goneAt + 0.02, sound: foley.slideDown, gain: 0.7 },
   { at: landAt, sound: foley.tock, gain: 0.5 },
-  // Four frames of the other face: the dark sound's first time, the softest of its three.
+  // A glimpse of the other face: the dark sound's first time, the softest of its three.
   { at: darkFrom, sound: foley.stab, gain: 0.6 },
   // "Was.": no dark sound here, only a snicker, close.
   { at: 10.7, sound: foley.chuckle1, gain: 0.7 },

@@ -1,7 +1,7 @@
-import { type Assets, GoogleFonts, Scene, Sound, type Video } from "corte-video"
-import { Effect } from "effect"
+import { type Assets, GoogleFonts, Scene, Sound, Video } from "corte-video"
+import { Duration, Effect } from "effect"
 import { Key, type KeyName } from "./keys.ts"
-import { color, type Format, per, Picture } from "./look.ts"
+import { color, drawingOf, type Format, per, Picture } from "./look.ts"
 
 // What every short of the reel shares: the stage, the timing on the band's beat, the intertitles,
 // the iris, and the pieces of business a held drawing is moved with.
@@ -25,6 +25,17 @@ export const linear = (t: number, from: number, to: number) => Math.min(1, Math.
 
 /** Whether `t` is in [`from`, `to`). */
 export const during = (t: number, from: number, to: number) => t >= from && t < to
+
+/** As many frames of the print as a length of time: what flickers by is counted in frames. */
+const framesOf = (now: Video.Now, frames: number) => Duration.seconds(frames / now.fps)
+
+/** Whether the other face is on, when it only flickers by: four frames of the print, from `at` seconds into the shot. */
+export const glimpsed = (now: Video.Now, at: number) =>
+  Video.within(now, { start: Duration.seconds(at), length: framesOf(now, 4) })
+
+/** Whether this is the white frame of a cut: one frame of the print, `at` seconds into the shot. */
+export const flashed = (now: Video.Now, at: number) =>
+  Video.within(now, { start: Duration.seconds(at), length: framesOf(now, 1) })
 
 /** How far below the floor each of the boards' seams runs: more of them on a tall stage. */
 export const seams = (f: Format) => per(f, { wide: [60, 110], tall: [70, 170, 310, 480] })
@@ -245,8 +256,8 @@ export const Iris = (h: Video.H, f: Format, x: number, y: number, radius: number
 export const Flat = (h: Video.H, f: Format, fill: string) =>
   h.rect.geometry({ at: { x: -20, y: -20 }, width: f.width + 40, height: f.height + 40 }).style({ fill })
 
-/** A shake on twos, `amount` either way: a typewriter's hammering, a scream. */
-export const shakeOf = (frame: number, amount: number) => ((Math.floor(frame / 2) % 2) * 2 - 1) * amount
+/** A shake on twos, `amount` one way on a drawing and the other on the next: a typewriter's hammering, a scream. */
+export const shakeOf = (now: Video.Now, amount: number) => ((drawingOf(now) % 2) * 2 - 1) * amount
 
 /** How loud the effects are, under the band the page plays: they peak clear of it, not over it. */
 const effectsLevel = 0.65

@@ -1,7 +1,7 @@
 import * as Component from "effect/ui/Component"
 import type * as View from "effect/ui/View"
 import * as Schema from "effect/Schema"
-import { framesBefore } from "../internal/frames.ts"
+import * as Clock from "../internal/clock.ts"
 import * as Rate from "../internal/rate.ts"
 import * as MomentValue from "../moment.ts"
 import * as Metrics from "../text/metrics.ts"
@@ -17,116 +17,15 @@ import {
 } from "./elements.ts"
 
 export { Size, SizeProvider, SizeSchema } from "./elements.ts"
+export { type Edge, frame, makeNow, Now, posterize, since, type Window, within } from "../internal/clock.ts"
 
 // What every part of a frame's tree shares, as Effect UI shared state: the moment it's at, and the
 // fonts it measures text with. Readers name the keys, `reads: { time: Video.Time }`; the owners
-// behind them, named for the keys they adopt, are VideoUI's, `Video.during`'s and `Video.at`'s.
+// behind them, named for the keys they adopt, are VideoUI's, `Video.during`'s and `Video.at`'s. The
+// moment itself, and the arithmetic on it, is `internal/clock.ts`'s.
 
-/**
- * Where a stretch of the film is at the frame being drawn. A shot is one stretch, a window
- * (`Video.during`) one inside it, with its own frame zero.
- *
- * @category shared state
- */
-export const Now = Schema.Struct({
-  /**
-   * The frame, counted from the stretch's start: negative before it starts, when it's drawn early,
-   * and between two frames when time is stretched, as in slow motion.
-   */
-  frame: Schema.Finite,
-  /** How long the stretch lasts, in frames. */
-  durationInFrames: Schema.Int.check(Schema.isGreaterThanOrEqualTo(0)),
-  /** Its frame rate: the film's, or the stretch's own, as a reel of 24 fps footage inside a film keeps. */
-  fps: MomentValue.FrameRate,
-  /**
-   * The same instant in the film, a `Moment` from its start: what keeps time with the whole film,
-   * such as the beat or a sound, reads this. `Moment.toFrame(now.at, now.fps)` is the film's frame.
-   */
-  at: MomentValue.Moment,
-})
-export type Now = typeof Now.Type
-
-/**
- * A moment to draw at, for `Video.at` and `VideoUI.prerender`: its frame, its length and its rate.
- * Its instant in the film, `at`, follows from its frame and rate unless given, as when a film inside
- * the film keeps its own frames but stays at the outer film's instant.
- *
- * The rate is a plain number, decoded as `Moment.FrameRate` decodes it: `fps: 24`, or
- * `fps: 30000 / 1001`. Decoded as `Now` decodes, and throwing a `SchemaError` where it fails: a rate
- * that isn't a frame rate, such as `29.97`, or a length below zero, isn't a moment.
- *
- * ```ts
- * import { Video } from "corte-video"
- *
- * // A reel of 24 fps footage inside a film, at its own frame: half the film's, in slow motion.
- * const Reel = (h: Video.H, now: Video.Now) =>
- *   h.label.geometry({ align: "center" }).children(`reel ${now.frame}`)
- *
- * export const Screen = Video.view({
- *   name: "Screen",
- *   reads: { time: Video.Time },
- *   view: (h) =>
- *     Video.at(
- *       h,
- *       { key: "reel", now: Video.makeNow({ frame: h.reads.time.frame / 2, durationInFrames: 240, fps: 24 }) },
- *       (now) => Reel(h, now),
- *     ),
- * })
- * ```
- *
- * @category constructors
- */
-export const makeNow = (options: {
-  readonly frame: number
-  readonly durationInFrames: number
-  readonly fps: number
-  readonly at?: MomentValue.Moment
-}): Now => {
-  const { frame, durationInFrames, fps } = decodeMade({
-    frame: options.frame,
-    durationInFrames: options.durationInFrames,
-    fps: options.fps,
-  })
-  return Now.make({ frame, durationInFrames, fps, at: options.at ?? MomentValue.fromFrameUnsafe(frame, fps) })
-}
-
-const decodeMade = Schema.decodeUnknownSync(Now.mapFields(({ at: _, ...fields }) => fields))
-
-/**
- * Frames since `mark` at `now`: 0 on the frame the mark falls in, as a shot counts its frames from
- * the frame its start falls in, below 0 before it, and between two when time is stretched. A motion
- * that starts on a mark the timeline gave, a hit or a line, counts from it, so it starts on the frame
- * the hit is heard in.
- *
- * ```ts
- * import { Schema } from "effect"
- * import { Animation, Moment, Video } from "corte-video"
- *
- * // A card that slams in from twice its size when the hit is heard.
- * export const Card = Video.view({
- *   name: "Card",
- *   props: Schema.Struct({ hit: Moment.Moment }),
- *   reads: { time: Video.Time },
- *   view: (h) => {
- *     const { hit } = h.props
- *     const now = h.reads.time
- *     const scale = Animation.spring({ frame: Video.since(now, hit), fps: now.fps, from: 2, to: 1 })
- *     return h.label.geometry({ align: "center" }).style({ fontSize: 120, transform: { scale } }).children("30 fps")
- *   },
- * })
- * ```
- *
- * @category timing
- */
-export const since = (now: Now, mark: MomentValue.Moment): number => {
-  const from = MomentValue.toFrame(mark, now.fps)
-  // On a frame's start, as every frame but one stretched in time is, the count is whole and exact at
-  // any rate; between two, the fraction of a frame past the mark's.
-  const frame = MomentValue.toFrame(now.at, now.fps)
-  return Rate.frameStart(frame, now.fps) === now.at.flicks
-    ? frame - from
-    : ((now.at.flicks - Rate.frameStart(from, now.fps)) * now.fps) / MomentValue.flicksPerSecond
-}
+type Now = Clock.Now
+const Now = Clock.Now
 
 /**
  * The moment of the stretch a component is in: `reads: { time: Video.Time }`, then `h.reads.time`.
@@ -173,121 +72,30 @@ export const TimeAt = component({
   shares: { key: Time, schema: Now, value: ({ props }) => props.now },
 }).make({ init: () => ({}), update: {}, parts: (p) => ({ now: p.props.now }) })
 
-// A window's props, as they cross the runtime. A frame and a moment are both numbers in JSON, a
-// moment as flicks, so each has a field of its own: `from` or `opens`, `to` or `closes`.
+// A window's props, as they cross the runtime: the window read once, and for `Video.at`, how far
+// into it to draw.
 const Stretch = Schema.Struct({
-  /** Where the stretch starts, in the frames of the one it's in: 0 without it or `opens`. */
-  from: Schema.optional(Schema.Int),
-  /** Or the moment of the film it starts at: on the frame that moment falls in. */
-  opens: Schema.optional(MomentValue.Moment),
-  /** How long it lasts; without a length, `to` or `closes`, until the one it's in ends. */
-  durationInFrames: Schema.optional(Schema.Int.check(Schema.isGreaterThanOrEqualTo(0))),
-  /** Or the frame of the one it's in that it ends before. */
-  to: Schema.optional(Schema.Int),
-  /** Or the moment of the film it ends at: it's on every frame that starts before it. */
-  closes: Schema.optional(MomentValue.Moment),
-  /** The stretch's frame to draw; without one, the same instant as the one it's in. */
-  frame: Schema.optional(Schema.Finite),
+  ...Clock.Read.fields,
+  /** Seconds into the window to draw at; without it, the same instant as the stretch it's in. */
+  age: Schema.optional(Schema.Finite),
 })
-const decodeStretch = Schema.decodeUnknownSync(Stretch)
-// A moment someone built, checked where it's drawn: a frame that can't be fails, saying what's wrong.
-const decodeNow = Schema.decodeUnknownSync(Now)
 
-// `Now` describes a whole count of output frames. A window under a retimed clock can close
-// between those frames. Remember its precise end while that clock is being used for sampling.
-const exactLengths = new WeakMap<Now, number>()
-const lengthOf = (now: Now) => exactLengths.get(now) ?? now.durationInFrames
-const withLength = (now: Now, length: number) => {
-  if (length !== now.durationInFrames) exactLengths.set(now, length)
-  return now
-}
-
-// The film's frame a stretch's frame 0 is at: a whole number of frames from the film's when it keeps
-// the film's grid, slow motion included, and between two when its clock was set off the grid, as
-// `Video.makeNow` with its own `at` can be. Moments are whole flicks, so a frame a flick off the grid
-// is on it.
-const origin = (above: Now) => {
-  const frames = (above.at.flicks * above.fps) / MomentValue.flicksPerSecond - above.frame
-  const whole = Math.round(frames)
-  return Math.abs(frames - whole) * (MomentValue.flicksPerSecond / above.fps) <= 1 ? whole : frames
-}
-
-// The stretch of `above` that starts at its frame `from`, or on the frame `opens` falls in, and ends
-// after `durationInFrames`, before its frame `to`, or after the last frame that starts before
-// `closes`: its frames count from its start, and its film's moment follows the frame it's drawn at.
-// `length` is where it ends, in its own frames, exactly: between two when its clock is off the grid,
-// where its `durationInFrames` rounds it up, so a frame past it is still before that.
-const stretch = (above: Now, { from, opens, durationInFrames, to, closes, frame }: typeof Stretch.Type) => {
-  const start = opens === undefined ? (from ?? 0) : MomentValue.toFrame(opens, above.fps) - origin(above)
-  const end = closes === undefined ? (to ?? lengthOf(above)) : framesBefore(closes, above.fps) - origin(above)
-  const at = frame ?? above.frame - start
-  const length = durationInFrames ?? Math.max(0, end - start)
-  return {
-    now: withLength(
-      {
-        frame: at,
-        // Its frames count up from 0 by one: those before its end.
-        durationInFrames: Math.ceil(length),
-        fps: above.fps,
-        // The film's moment moves with the frame: as many frames on, or back, as it's drawn from.
-        at: MomentValue.fromFlicksUnsafe(Rate.shift(above.at.flicks, start + at - above.frame, above.fps)),
-      },
-      length,
-    ),
-    length,
-  }
-}
-
-/**
- * Where a window opens and how long it's open, for `Video.during` and `Video.at`. Each end is a frame
- * of the stretch it's in or a moment of the film, such as the start and end of a line: it opens on
- * the frame its moment falls in, as a shot does, and is open on every frame that starts before its
- * `until`, as a caption is on every frame its line is heard in. Frames are whole numbers.
- *
- * @category timing
- */
-export type Window = {
-  /** Tells two windows that open and last alike apart. */
-  readonly key?: string | undefined
-  /** Where it opens: a frame of the stretch it's in, 0 by default, or a moment of the film. */
-  readonly from?: number | MomentValue.Moment | undefined
-} & (
-  | {
-      /** How many frames it's open; without it or `until`, to the end of the stretch it's in. */
-      readonly durationInFrames?: number | undefined
-      readonly until?: undefined
-    }
-  | {
-      /** Where it closes: a frame of the stretch it's in, which it's not open on, or a moment of the film. */
-      readonly until: number | MomentValue.Moment
-      readonly durationInFrames?: undefined
-    }
-)
-
-const windowProps = ({ from, durationInFrames, until }: Window) =>
-  decodeStretch({
-    ...(typeof from === "number" ? { from } : from === undefined ? {} : { opens: from }),
-    ...(durationInFrames === undefined ? {} : { durationInFrames }),
-    ...(typeof until === "number" ? { to: until } : until === undefined ? {} : { closes: until }),
-  })
-
-// A window's key among its view's others: where it opens, then `+` how long it lasts or `..` where it
-// closes, so two that open alike and close apart are told apart.
-const windowKey = (kind: string, { from = 0, durationInFrames, until }: Window) => {
-  const instant = (moment: number | MomentValue.Moment) =>
-    typeof moment === "number" ? `${moment}` : `${MomentValue.toSeconds(moment)}s`
-  return `${kind} ${instant(from)}${until === undefined ? `+${durationInFrames ?? ""}` : `..${instant(until)}`}`
-}
-
-/** A stretch of the moment above: its frames count from `from`. */
+/** A window of the moment above: its age counts from where it opens. */
 const TimeStretch = component({
   name: "TimeProvider",
   props: Stretch,
   model: Schema.Struct({}),
   message: Schema.Never,
-  shares: { key: Time, schema: Now, value: ({ props, reads }) => stretch(reads.parent, props).now },
+  shares: { key: Time, schema: Now, value: ({ props, reads }) => Clock.inside(reads.parent, props, props.age) },
   reads: { parent: Time },
-}).make({ init: () => ({}), update: {}, parts: (p) => stretch(p.reads.parent, p.props) })
+}).make({
+  init: () => ({}),
+  update: {},
+  parts: (p) => ({
+    now: Clock.inside(p.reads.parent, p.props, p.props.age),
+    open: Clock.isOpen(Clock.place(p.reads.parent, p.props)),
+  }),
+})
 
 /** The rooms layout found for a frame's `Video.room`s, by the id each one's box goes by. */
 const RoomsSchema = Schema.Record(Schema.String, SizeSchema)
@@ -402,99 +210,143 @@ export const FontsProvider = component({
 }).make({ init: () => ({}), update: {} })
 
 /**
- * A window of the stretch it's in, as Remotion's `<Sequence from>`: `draw` runs only from frame
- * `from`, for `durationInFrames` or to the end, and gets the window's moment, whose frames count
- * from its start. Components inside read that moment too.
+ * Draws while a window is open, as Remotion's `<Sequence>` does: `draw` runs only on the frames the
+ * window is open on, and gets the window's moment, whose `age` counts from where it opened and
+ * whose `remaining` counts to where it closes. Components inside read that moment too.
  *
- * In a film, a window opens and closes on the timeline's moments, wherever its shot is:
- * `{ from: said.start, until: said.end }` is open on every frame the line is heard in, from the one
- * it starts in, as its caption is.
+ * A window is said as `Video.Window` says, in the film's moments and in lengths of time, wherever
+ * its shot is: a line passes as it is, `Video.during(h, line, …)`, and is drawn from the frame it
+ * starts in.
  *
  * Its key, among the other windows of the view, is where it opens and how long it lasts; two that
- * open and last alike need a `key` each, as any two children do.
+ * open and last alike take a `key` each, beside the window's fields, as `Video.sized` and
+ * `Video.shutter` take theirs. A range with a key of its own, as a shot found has, lends it, which
+ * tells two shots' windows apart.
  *
  * Call the window's moment `now`, as the view's: inside, it's the window's, and `h.reads.time` is
  * still the view's.
  *
  * ```ts
- * import { Animation, Video } from "corte-video"
+ * import { Schema } from "effect"
+ * import { Animation, Moment, Video } from "corte-video"
  *
  * // Parts of a view, drawn at the moment they're given.
+ * const Words = (h: Video.H, text: string, opacity = 1) =>
+ *   h.label.geometry({ align: "center" }).style({ fontSize: 96, fill: "#FFFFFF", opacity }).children(text)
  * const Title = (h: Video.H, now: Video.Now) =>
- *   h.label
- *     .geometry({ align: "center" })
- *     .style({ fontSize: 96, fill: "#FFFFFF", opacity: Animation.progress(now.frame, { from: 0, to: 15 }) })
- *     .children("corte")
- * const Credits = (h: Video.H) =>
- *   h.label.geometry({ align: "center" }).style({ fontSize: 48, fill: "#FFFFFF" }).children("fin")
+ *   Words(h, "corte", Animation.progress(now, { length: "0.5 seconds" }))
+ * const EndCard = (h: Video.H, now: Video.Now) => Words(h, "fin", 1 - Animation.progress(now))
  *
- * // The title for the first two seconds, from its own frame 0; the credits from then on.
- * const Film = Video.view({
+ * // The title for the first two seconds, from its own start; the credits from then on; a flash for
+ * // a tenth of a second from the hit; the line while it's said; an end card over the last two seconds.
+ * export const Film = Video.view({
  *   name: "Film",
+ *   props: Schema.Struct({ hit: Moment.Moment, line: Moment.Range }),
  *   view: (h) =>
  *     h.group(
- *       Video.during(h, { durationInFrames: 60 }, (now) => Title(h, now)),
- *       Video.during(h, { from: 60 }, () => Credits(h)),
+ *       Video.during(h, { length: "2 seconds" }, (now) => Title(h, now)),
+ *       Video.during(h, { start: "2 seconds" }, () => Words(h, "credits")),
+ *       Video.during(h, { start: h.props.hit, length: "0.1 seconds" }, () => Words(h, "!")),
+ *       Video.during(h, h.props.line, () => Words(h, "a line")),
+ *       Video.during(h, { last: "2 seconds" }, (now) => EndCard(h, now)),
  *     ),
  * })
  * ```
  *
  * @category timing
  */
-export const during = <Msg, R = never>(h: H<Msg>, window: Window, draw: (now: Now) => Drawn<Msg, R>) =>
-  TimeStretch(h, {
-    key: window.key ?? windowKey("during", window),
-    props: windowProps(window),
-    // Open on the frames before where it ends, exactly: off the grid, a frame can fall past its end
-    // and still before the whole frames it rounds up to.
-    view: ({ now, length }) =>
-      now.frame >= 0 && now.frame < length ? countingTextures(h, () => draw(now)) : h.group(),
+export function during<Msg, R = never>(
+  h: H<Msg>,
+  window: Clock.Window & { readonly key?: string },
+  draw: (now: Now) => Drawn<Msg, R>,
+): View.Child<Msg, Exclude<R, Timed> | Timed>
+export function during<Msg, const W extends object, R = never>(
+  h: H<Msg>,
+  window: W & { readonly key?: string } & NoInfer<Clock.Checked<W, "key">>,
+  draw: (now: Now) => Drawn<Msg, R>,
+): View.Child<Msg, Exclude<R, Timed> | Timed>
+export function during<Msg, R = never>(
+  h: H<Msg>,
+  window: Clock.Written & { readonly key?: string },
+  draw: (now: Now) => Drawn<Msg, R>,
+): View.Child<Msg, Exclude<R, Timed> | Timed> {
+  const read = Clock.read(window)
+  return TimeStretch(h, {
+    key: keyOf(window, "during", read),
+    props: read,
+    view: ({ now, open }) => (open ? countingTextures(h, () => draw(now)) : h.group()),
   })
+}
+
+// A window's key among its view's others: its own, or where it opens and how long it lasts.
+const keyOf = (window: { readonly key?: unknown }, kind: string, read: Clock.Read) =>
+  typeof window.key === "string" ? window.key : `${kind} ${Clock.keyOf(read)}`
 
 /**
  * Draws at another moment, whatever the moment around it: windows and components inside count from
  * that moment, not from the one drawing them.
  *
- * - Another stretch of the same film: a window, as `Video.during` takes, where it starts and how
- *   long it lasts, in this stretch's frames or at the film's moments. It's drawn at `frame`, or at
- *   the same instant without one: at 30 fps, a replay of the shot's first two seconds that starts on
- *   its frame 120 is
- *   `Video.at(h, { from: 0, durationInFrames: 60, frame: now.frame - 120 }, (replay) => Recap(h, replay))`,
- *   and of a line, `Video.at(h, { from: said.start, until: said.end, frame }, …)`. A `frame` between
- *   two, such as `(now.frame - 120) / 2`, stretches its time.
+ * - Another stretch of the same film: a window, as `Video.during` takes, drawn `age` seconds from
+ *   where it opens, or at the same instant without one. `age` is a number, as `now.age` is, since
+ *   it's computed from one: a replay of the shot's first two seconds, four seconds in, is
+ *   `Video.at(h, { length: "2 seconds", age: now.age - 4 }, (replay) => Recap(h, replay))`, and of
+ *   a line, `Video.at(h, { ...line, age }, …)`. At half speed, `age: (now.age - 4) / 2`: an age
+ *   between two frames stretches its time.
  * - Something with a timeline of its own, such as a film inside the film, or another shot found with
- *   `Cut.find`: its whole `now`, made with `Video.makeNow`.
+ *   `Cut.find`: its whole `now`, from `Cut.time`, `Video.posterize` or `Video.makeNow`.
+ *
+ * ```ts
+ * import { Animation, Video } from "corte-video"
+ *
+ * const Recap = (h: Video.H, now: Video.Now) =>
+ *   h.label.style({ fontSize: 96, opacity: 1 - Animation.progress(now) }).children("earlier")
+ *
+ * // From four seconds in, the shot's first two seconds again, at half speed.
+ * export const Shot = Video.view({
+ *   name: "Shot",
+ *   reads: { time: Video.Time },
+ *   view: (h) => {
+ *     const now = h.reads.time
+ *     return Video.during(h, { start: "4 seconds", length: "4 seconds" }, (replaying) =>
+ *       Video.at(h, { length: "2 seconds", age: replaying.age / 2 }, (replay) => Recap(h, replay)),
+ *     )
+ *   },
+ * })
+ * ```
  *
  * @category timing
  */
 export function at<Msg, R = never>(
   h: H<Msg>,
-  options: Window & {
-    /** The window's frame to draw; without one, the same instant as the stretch it's in. */
-    readonly frame?: number | undefined
-  },
-  draw: (now: Now) => Drawn<Msg, R>,
-): View.Child<Msg, Exclude<R, Timed> | Timed>
-export function at<Msg, R = never>(
-  h: H<Msg>,
-  options: { readonly key?: string | undefined; readonly now: Now },
+  options: { readonly key?: string; readonly now: Now },
   draw: (now: Now) => Drawn<Msg, R>,
 ): View.Child<Msg, Exclude<R, Timed>>
 export function at<Msg, R = never>(
   h: H<Msg>,
+  options: Clock.Window & { readonly key?: string; readonly age?: number },
+  draw: (now: Now) => Drawn<Msg, R>,
+): View.Child<Msg, Exclude<R, Timed> | Timed>
+export function at<Msg, const W extends object, R = never>(
+  h: H<Msg>,
+  options: W & { readonly key?: string; readonly age?: number } & NoInfer<Clock.Checked<W, "key" | "age">>,
+  draw: (now: Now) => Drawn<Msg, R>,
+): View.Child<Msg, Exclude<R, Timed> | Timed>
+export function at<Msg, R = never>(
+  h: H<Msg>,
   options:
-    | (Window & { readonly frame?: number | undefined })
-    | { readonly key?: string | undefined; readonly now: Now },
+    | (Clock.Written & { readonly key?: string; readonly age?: number })
+    | { readonly key?: string; readonly now: Now },
   draw: (now: Now) => Drawn<Msg, R>,
 ): View.Child<Msg, Exclude<R, Timed> | Timed> {
   if ("now" in options) {
-    const now = withLength(decodeNow(options.now), lengthOf(options.now))
+    const now = Clock.checked(options.now, "Video.at")
     return TimeAt(h, { key: options.key ?? "at", props: { now }, view: () => countingTextures(h, () => draw(now)) })
   }
-  const { frame } = options
+  const read = Clock.read(options)
+  const { age } = options
   return TimeStretch(h, {
-    key: options.key ?? windowKey("at", options),
-    props: frame === undefined ? windowProps(options) : { ...windowProps(options), frame },
+    key: keyOf(options, "at", read),
+    props: age === undefined ? read : { ...read, age },
     view: ({ now }) => countingTextures(h, () => draw(now)),
   })
 }
@@ -517,18 +369,23 @@ const Shutter = component({
   parts: ({ reads: { time }, props: { open = 0.5, samples = 8 } }) => ({ exposures: exposuresAt(time, open, samples) }),
 })
 
+// The samples of an exposure centered on the frame, each a moment between two frames: counted in
+// frames, as a shutter's opening is a share of one, and kept inside the stretch.
 const exposuresAt = (time: Now, open: number, samples: number): ReadonlyArray<Now> => {
-  const { frame, fps, at } = time
-  const length = lengthOf(time)
-  if (open === 0 || samples === 1 || frame < 0 || frame >= length) return [time]
+  const { fps, at } = time
+  const frame = time.age * fps
+  const left = time.remaining * fps
+  if (open === 0 || samples === 1 || frame < 0 || left <= 0) return [time]
   const first = Math.max(0, frame - open / 2)
-  const last = Math.min(length, frame + open / 2)
+  const last = frame + Math.min(left, open / 2)
   return Array.from({ length: samples }, (_, index) => {
-    const sample = first + ((last - first) * (index + 0.5)) / samples
-    return withLength(
-      { ...time, frame: sample, at: MomentValue.fromFlicksUnsafe(Rate.shift(at.flicks, sample - frame, fps)) },
-      length,
-    )
+    const moved = first + ((last - first) * (index + 0.5)) / samples - frame
+    return {
+      age: time.age + moved / fps,
+      remaining: time.remaining - moved / fps,
+      fps,
+      at: MomentValue.fromFlicksUnsafe(Rate.shift(at.flicks, moved, fps)),
+    }
   })
 }
 
@@ -555,7 +412,7 @@ const exposuresAt = (time: Now, open: number, samples: number): ReadonlyArray<No
  *   view: (h) =>
  *     Video.shutter(h, { open: 0.5, samples: 8 }, (now) =>
  *       h.group.geometry({ at: { x: 160, y: 90 } })
- *         .style({ transform: { origin: { x: 0, y: 0 }, rotation: now.frame * 32 } })
+ *         .style({ transform: { origin: { x: 0, y: 0 }, rotation: now.age * 960 } })
  *         .children(h.rect.geometry({ width: 76, height: 9 }).style({ fill: "#FF6443" })),
  *     ),
  * })

@@ -56,8 +56,8 @@ split shots by act (`opening.ts`, `middle.ts`, `finale.ts`) the way the corte ex
 
 ## One clock: the beat grid
 
-Music and picture share one clock, a tempo map. With `fps` 30 and 120 BPM a beat is 15 frames and
-a bar 60, and every shot lasts whole bars at the tempo in effect, so every cut lands on a downbeat.
+Music and picture share one clock, a tempo map. At 120 BPM a beat is half a second and a bar two
+seconds, and every shot lasts whole bars at the tempo in effect, so every cut lands on a downbeat.
 `timeline.ts` keeps the list; a shot with a `bpm` changes the tempo from there on:
 
 ```ts
@@ -82,10 +82,11 @@ of which bar a moment is on.
 `corte rhythm Film.ts out/film.mp4` reads the same grid from the film, and says which cuts and
 hits land on it.
 
-- Frames a beat: `fps * 60 / bpm`. At 30 fps: 100 BPM is 18, 120 is 15, 90 is 20. A tempo that
-  doesn't divide evenly (128 BPM is 14.06 frames) keeps its moments exact, in flicks, and each cut
-  is on the frame its moment falls in, where what starts with the shot is heard too. That's for
-  planning: a view counts from the beat's line, `Video.since(now, beat.from)`, never from the bpm.
+- Seconds a beat: `60 / bpm`. 100 BPM is 0.6, 120 is 0.5, 90 is 0.667. A tempo whose beat isn't a
+  whole number of frames (128 BPM at 30 fps is 14.06) keeps its moments exact, in flicks, and each
+  cut is on the frame its moment falls in, where what starts with the shot is heard too. That's for
+  planning: a view counts from the beat's line, `{ start: beat.from, length: "0.2 seconds" }`, never
+  from the bpm.
 - **A script longer than its shot's bars fails the layout** with `ShotOverrunError`, which says by
   how much and which lines run past: give the shot another bar or the script fewer words. A shot of
   exactly its bars never moves the cuts after it; one of `length: { atLeast }` does, and
@@ -117,9 +118,10 @@ that says its lines lasts as long as they do. Then:
    `Tempo.next("bar")`. For "the first downbeat at least half a bar after the line", sleep half a
    bar, `Effect.sleep(yield* Tempo.bars(0.5))`, then `Tempo.next("bar", { orNow: true })`, which
    takes a downbeat it's already on.
-4. Inside shots, animate from the marks, `Video.since(now, change.start)` and
-   `Moment.progress(now.at, { from: line.start, to: line.end })`, never from frame numbers you
-   counted. When a line changes, its picture and sounds move with it.
+4. Inside shots, animate from the marks,
+   `Animation.progress(now, { start: change.start, length: "0.4 seconds" })` and
+   `Animation.progress(now, line)`, never from times you counted. When a line changes, its picture
+   and sounds move with it.
 5. Run `timeline` again after every script change: it warns about a voice that starts a line
    before its last one ends.
 6. Score it without knowing its length: the template's `score()` is as long as a film cut on bars,
@@ -145,20 +147,22 @@ that says its lines lasts as long as they do. Then:
 ## Shots as views
 
 Each shot is a `Video.view` in `shots.ts`, named as the shot is, whose props are what its script
-returns: `props: Schema.Struct({ setup: Said, change: Said })`. It reads its moment from
-`Video.Time`, and the cut from `Cut.Cut` when it keeps time with the beat or draws another shot.
-`now` is the moment: `now.frame` counts from the shot's start, and `now.at` is the same instant in
-the whole film, a `Moment`, which the marks are too. Anything else every shot shares (the fonts'
+returns: `props: Schema.Struct({ setup: Moment.Range, change: Moment.Range })`. It reads its moment
+from `Video.Time`, and the cut from `Cut.Cut` when it keeps time with the beat or draws another shot.
+`now` is the moment: `now.age` is seconds since the shot's start, `now.remaining` seconds until its
+end, and `now.at` is the same instant in the whole film, a `Moment`, which the marks are too. Anything else every shot shares (the fonts'
 metrics, a mesh, data) is read from an owner, `reads: { fonts: Video.Fonts }`, or passed as props,
 never kept in module state: frames are drawn in any order on many cores.
 
 A stretch of a shot that starts later, such as a panel after the reveal, goes in a window:
-`Video.during(h, { key, from, durationInFrames }, (now) => ...)` draws only inside its frames, and
-there `now` counts from its start; on marks, `{ from: line.start, until: line.end }`, on every frame
-the line is heard in. It reads better than `frame < at ? [] : [...]` and `frame - at`
-sums, and stays right when the shot is drawn at another moment. Something that starts on a mark
-needs no window: `Animation.spring` holds until its frame passes 0, so `Video.since(now, mark)` is its
-frame.
+`Video.during(h, { start: reveal, length: "2 seconds" }, (now) => ...)` draws only while it's open,
+and there `now.age` counts from its start; a line passes whole, `Video.during(h, line, …)`, and is
+drawn on every frame the line is heard in. A window is `{ start, end }`, `{ start, length }`,
+`{ end, length }` or `{ last }`, its edges marks or spans into the shot (`"2 seconds"`). It reads
+better than an `if` on the time and a subtraction, and stays right when the shot is drawn at
+another moment. Something that moves from a mark needs no `during`:
+`Animation.progress(now, { start: mark, length: "0.4 seconds" }, { easing: Easing.backOut })` is 0
+until the mark, and its easing is what runs past the end and comes back.
 
 Helpers that two shots share go in `look.ts`. A helper that draws (a stamp, a lower third, a
 card) is a view function: CapitalCase, `h` first, and returning its builder unannotated, so any

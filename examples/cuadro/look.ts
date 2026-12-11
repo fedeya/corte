@@ -1,46 +1,88 @@
-import { Easing, Animation, type Assets, Moment, Scene, Text, Video } from "corte-video"
-import { Result, Schema } from "effect"
+import { Animation, type Assets, Easing, type Moment, Scene, Text, Video } from "corte-video"
+import { Duration, Result } from "effect"
 import { type Era, height, width } from "./timeline.ts"
 
 // What every era shares: how a part of the film is drawn, old film stock, the year that opens
 // each era, and code typed one token at a time.
 
-/** Where a line is said, from its start to its end: a mark an era's script returns. */
-export const Said = Schema.Struct({ start: Moment.Moment, end: Moment.Moment })
-
 /** What a part of the film knows besides its moment: the fonts, to measure by, and the rest of the film. */
 export interface Ctx {
   readonly fonts: Video.Fonts
-  /** The film's frame rate. */
-  readonly fps: number
-  /** Where the cut places an era, in frames of the film: its first frame, and how many it lasts. */
-  readonly placed: (era: Era) => { readonly start: number; readonly length: number }
-  /** How many frames the film lasts. */
-  readonly total: number
+  /** Where the cut has an era, from its start to its end. */
+  readonly placed: (era: Era) => Moment.Range
+  /** Where the film ends. */
+  readonly end: Moment.Moment
   /** Whole beats of the film since the era drawn at `now` began, at whatever tempo it's in. */
   readonly beats: (now: Video.Now) => number
-  /** The film at any frame before this era, counted from the film's start: every frame is a function. */
-  readonly film: (h: Video.H, frame: number) => Video.Content
+  /** The film at any moment before this era: every frame is a function. */
+  readonly film: (h: Video.H, at: Moment.Moment) => Video.Content
 }
 
 /**
- * One era of the film, drawn at its moment: its frame counted from its start, and its marks, the
- * moments its script placed and its sounds are heard on, which it counts its frames from with
- * `Video.since(now, mark)`.
+ * One era of the film, drawn at its moment: its seconds counted from its start, and its marks, the
+ * moments its script placed and its sounds are heard on, which it counts from with
+ * `Video.since(now, mark)` and names its windows by.
  */
 export type Part<Marks = void> = (h: Video.H, now: Video.Now, ctx: Ctx, marks: Marks) => Video.Content
 
 /**
- * The frames of its era a line is said on, from the one it starts in through the one it ends in:
- * for a picture drawn for other frames than its own, as an optical soundtrack is.
+ * Whether a line is being said `ahead` seconds from now, counted as a window counts: from the frame
+ * it starts in up to the one it ends in. For a picture of other moments than its own, as an optical
+ * soundtrack is.
  */
-export const spoken = (now: Video.Now, line: typeof Said.Type) => ({
-  start: now.frame - Video.since(now, line.start),
-  end: now.frame - Video.since(now, line.end) + 1,
-})
+export const saidIn = (now: Video.Now, line: Moment.Range, ahead: number) =>
+  Video.since(now, line.start) + ahead >= 0 && Video.since(now, line.end) + ahead < 0
 
 export const clamp01 = (value: number) => Math.max(0, Math.min(1, value))
 export const lerp = (from: number, to: number, share: number) => from + (to - from) * share
+
+/**
+ * How far through its stretch `now` is, not held at its ends: a shot is drawn before its start and
+ * past its end under a transition, and a move that runs through the shot keeps moving there.
+ */
+export const through = (now: Video.Now) => now.age / (now.age + now.remaining)
+
+/**
+ * So many frames of the film, as a length of time: for what is counted in frames whatever the
+ * film's rate, as a flash that lasts one.
+ */
+export const frames = (now: Video.Now, count: number) => Duration.seconds(count / now.fps)
+
+// Seconds since a mark are a hair off the numbers they stand for, as 1.4 + 0.2 is short of 1.6: a
+// count that has just come to a whole number is that number, not the one before it.
+const settled = (count: number) => {
+  const nearest = Math.round(count)
+  return Math.abs(count - nearest) < 1e-6 ? nearest : count
+}
+
+/**
+ * Which pose is on, of something that shows `rate` of them a second: 0 for the first, a whole
+ * number. Counted from the start of the stretch `now` is of, or so many seconds after a mark,
+ * `Video.since(now, mark)`.
+ */
+export const pose = (clock: Video.Now | number, rate: number) =>
+  typeof clock === "number"
+    ? Math.floor(settled(clock * rate))
+    : Math.round(Video.posterize(clock, { rate }).age * rate)
+
+/**
+ * How far through a cycle `period` seconds long it is, `seconds` after a mark: from 0 up to 1, then
+ * round again.
+ */
+export const cycle = (seconds: number, period: number) => {
+  const turns = settled(seconds / period)
+  return turns - Math.floor(turns)
+}
+
+/**
+ * A curve that runs past its end by `over` (0.3 is 30%) and rings back, settled by the end of its
+ * window: how something lands that has weight. Each use is a constant: the curve is sampled once.
+ */
+export const wobble = (over: number) => {
+  const turn = (-5 * Math.PI) / Math.log(over)
+  return Easing.sample((t) => 1 - Math.exp(-5 * t) * (Math.cos(turn * t) + (5 / turn) * Math.sin(turn * t)))
+}
+
 /** A node as big as what holds it: in a part of the film, the whole frame. */
 export const full = { width: "fill", height: "fill" } as const
 
@@ -60,7 +102,7 @@ export const Vignette = (h: Video.H, strength = 0.55, color = "#000000") =>
     })
     .geometry(full)
 
-/** Scratches and dust: a few, different every frame, as a print that has been run many times. */
+/** Scratches and dust: a few, different on every frame, as a print that has been run many times. */
 const Wear = (h: Video.H, frame: number, seed: number): ReadonlyArray<Video.Content> => {
   const random = (...keys: ReadonlyArray<number>) => Animation.random(seed, frame, ...keys)
   const scratches = Array.from({ length: Math.floor(random(0) * 3) }, (_, index) => {
@@ -100,10 +142,15 @@ export interface Stock {
  * Old film stock round a picture: black and white or tinted, grain that moves, light that
  * flickers, a frame that weaves in the gate, scratches, dust, and a dark edge.
  */
-export const Film = (h: Video.H, frame: number, stock: Stock, ...children: ReadonlyArray<Video.Content>) => {
+export const Film = (h: Video.H, now: Video.Now, stock: Stock, ...children: ReadonlyArray<Video.Content>) => {
   const { sepia = 0.75, grain = 0.16, flicker = 1, weave = 3, color = false, seed = 7 } = stock
+  // What is a frame's own: the grain, the light and the wear are new on every one.
+  const frame = Video.frame(now)
   const light = 1 - flicker * (0.04 + 0.1 * Animation.random(seed, frame, 99))
-  const drift = { x: weave * Animation.noise(frame / 3, seed), y: weave * 1.4 * Animation.noise(frame / 2.5, seed + 1) }
+  const drift = {
+    x: weave * Animation.noise(now.age * 10, seed),
+    y: weave * 1.4 * Animation.noise(now.age * 12, seed + 1),
+  }
   // The picture weaves in the gate; its tint reaches past the frame, so no edge shows as it does.
   return h.group.geometry(full).children(
     h.group
@@ -145,21 +192,30 @@ export interface StampProps {
   readonly small?: number
   readonly stroke?: { readonly color: string; readonly width: number }
   readonly letterSpacing?: number
-  readonly start?: number
   /** The baseline of the year once in its corner. */
   readonly top?: number
 }
 
+// When the year does what, from the start of the stretch it's drawn in: it lands just after the
+// cut, moves to its corner, and a rule draws under it there.
+const landing = wobble(0.22)
+const landed: Video.Window = { start: "0.1 seconds" }
+const lands: Video.Window = { start: "0.1 seconds", length: "0.77 seconds" }
+const moves: Video.Window = { start: "0.9 seconds", end: "1.4 seconds" }
+const rules: Video.Window = { start: "1.2 seconds", end: "1.7 seconds" }
+
 /**
  * The year that opens an era: it lands big in the middle of the frame, then moves to the top
- * corner and stays. Measured from the font, so the corner is the same for every typeface.
+ * corner and stays. It counts from the start of the stretch `now` is of: an era's, or a window's
+ * from a mark. Measured from the font, so the corner is the same for every typeface.
  */
-export const Stamp = (h: Video.H, frame: number, ctx: Ctx, options: StampProps) => {
-  const { text, font, fill, size = 230, small = 60, stroke, letterSpacing = 0, start = 0, top = 116 } = options
-  const age = frame - start
-  if (age < 0) return h.group()
-  const pop = Animation.spring({ frame: age, fps: ctx.fps, damping: 13, stiffness: 220 })
-  const move = Animation.progress(age, { from: 24, to: 40, easing: Easing.easeInOut })
+export const Stamp = (h: Video.H, now: Video.Now, ctx: Ctx, options: StampProps) => {
+  const { text, font, fill, size = 230, small = 60, stroke, letterSpacing = 0, top = 116 } = options
+  // Nothing until it lands. From then on it's there, past the end of its stretch too, where a
+  // transition still draws the shot.
+  if (!Video.within(now, landed)) return h.group()
+  const pop = Animation.progress(now, lands, { easing: landing })
+  const move = Animation.progress(now, moves, { easing: Easing.easeInOut })
   const fontSize = lerp(size, small, move)
   const measured = (at: number) =>
     Result.match(
@@ -168,7 +224,7 @@ export const Stamp = (h: Video.H, frame: number, ctx: Ctx, options: StampProps) 
     )
   const x = lerp(width / 2, 64 + measured(small) / 2, move)
   const y = lerp(height / 2 + size * 0.34, top, move)
-  const rule = Animation.progress(age, { from: 34, to: 48, easing: Easing.easeOut })
+  const rule = Animation.progress(now, rules, { easing: Easing.easeOut })
   return h.group.style({ shadow: { x: 0, y: 4, blur: 12, color: "#000000", opacity: 0.75 } }).children(
     h.group
       .geometry({ at: { x, y } })
@@ -197,7 +253,7 @@ export const Stamp = (h: Video.H, frame: number, ctx: Ctx, options: StampProps) 
 /** A stretch of code in one color. */
 export type Token = readonly [text: string, color: string]
 
-/** Code typed `typed` characters in, one span per token, so each keeps its color. */
+/** Code typed `count` characters in, one span per token, so each keeps its color. */
 export const Typed = (h: Video.H, tokens: ReadonlyArray<Token>, count: number): ReadonlyArray<Video.Content> => {
   let left = Math.max(0, Math.floor(count))
   return tokens.flatMap(([text, color]) => {

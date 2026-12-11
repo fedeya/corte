@@ -447,12 +447,12 @@ export const scatter = (center: Vec3, radius: number, count: number, clear: numb
   return out
 }
 
-/** The herd: `count` cows across the plain, none within `clear` of the origin. */
-export const herd = (count: number, clear: number, spread: number, frame = 0, seed = 5): Array<Entry> =>
+/** The herd: `count` cows across the plain, none within `clear` of the origin, grazing as they are at `seconds`. */
+export const herd = (count: number, clear: number, spread: number, seconds = 0, seed = 5): Array<Entry> =>
   Array.from({ length: count }, (_, index) => {
     const x = (Animation.random(seed, index, 0) - 0.5) * 2 * spread
     const z = -clear - Animation.random(seed, index, 1) * spread * 1.4
-    const graze = Animation.random(seed, index, 2) > 0.4 ? 14 + 8 * Animation.noise(frame / 50 + index, seed) : 0
+    const graze = Animation.random(seed, index, 2) > 0.4 ? 14 + 8 * Animation.noise(seconds * 0.6 + index, seed) : 0
     return cow({ position: [x, 0, z], heading: Animation.random(seed, index, 3) * 360, graze })
   })
 

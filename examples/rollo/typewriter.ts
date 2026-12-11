@@ -29,12 +29,12 @@ export const Typewriter = (
   x: number,
   ground: number,
   t: number,
-  frame: number,
+  now: Video.Now,
   lines: ReadonlyArray<Line>,
   tall = 420,
 ) =>
   Key(h, "typewriter", x, ground, tall).style({
-    translate: { x: typing(lines, t) ? shakeOf(frame, 2) : 0, y: typing(lines, t) ? -Math.abs(shakeOf(frame, 3)) : 0 },
+    translate: { x: typing(lines, t) ? shakeOf(now, 2) : 0, y: typing(lines, t) ? -Math.abs(shakeOf(now, 3)) : 0 },
   })
 
 /**

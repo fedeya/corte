@@ -22,7 +22,7 @@ const Busy = Video.view({
   name: "Busy",
   reads: { time: Video.Time },
   view: (h) => {
-    const { frame } = h.reads.time
+    const frame = Video.frame(h.reads.time)
     if (frame === 7) throw new Error("The pen ran dry")
     return h.group(
       h.label
@@ -186,7 +186,7 @@ describe("corte check", () => {
             name: "Poster",
             reads: { time: Video.Time },
             view: (h) => {
-              const { frame } = h.reads.time
+              const frame = Video.frame(h.reads.time)
               // From frame 5 to 14, a title too long for its box, in a scaled group.
               const title =
                 frame >= 5 && frame < 15 && !fixed
@@ -284,7 +284,7 @@ describe("corte check", () => {
         view: (h) =>
           h.label
             .geometry({ at: { x: 20, y: 60 }, anchor: { y: "baseline" } })
-            .style({ fontSize: 20, fill: "#FFFFFF", font: h.reads.time.frame < 2 ? Bungee : VT })
+            .style({ fontSize: 20, fill: "#FFFFFF", font: Video.frame(h.reads.time) < 2 ? Bungee : VT })
             .children("→№"),
       })
       const prepared = yield* Composition.prepare(
@@ -316,7 +316,7 @@ describe("corte check", () => {
           view: (h) =>
             h.group(
               // Something before it from frame 5 moves it from r.0 to r.1 in the tree.
-              h.reads.time.frame >= 5 ? h.rect.geometry({ at: { x: 0, y: 0 }, width: 4, height: 4 }) : null,
+              Video.frame(h.reads.time) >= 5 ? h.rect.geometry({ at: { x: 0, y: 0 }, width: 4, height: 4 }) : null,
               h.label
                 .style({ fontSize: 20, fill: "#FFFFFF", font: Bungee })
                 .geometry(
@@ -485,7 +485,7 @@ describe("corte check", () => {
                 .geometry({ at: { x: 20, y: 60 }, anchor: { y: "baseline" } })
                 .style({ fontSize: 20, fill: "#FFFFFF", font: Bungee })
                 // Inter can draw the check mark when Bungee cannot. No declared face has the emoji.
-                .children(`${h.reads.time.frame} ✓🎬`),
+                .children(`${Video.frame(h.reads.time)} ✓🎬`),
               // Two of the same text, both past the frame's right.
               h.label
                 .geometry({ at: { x: 300, y: 100 }, anchor: { y: "baseline" } })
@@ -658,7 +658,7 @@ describe("corte check", () => {
         view: (h) =>
           h.group(
             // From frame 5, something before it moves it from r.0 to r.1.
-            h.reads.time.frame >= 5 ? h.rect.geometry({ at: { x: 0, y: 0 }, width: 4, height: 4 }) : null,
+            Video.frame(h.reads.time) >= 5 ? h.rect.geometry({ at: { x: 0, y: 0 }, width: 4, height: 4 }) : null,
             h.label
               .geometry({ at: { x: 280, y: 100 }, anchor: { y: "baseline" } })
               .style({ fontSize: 30, fill: "#FFFFFF" })
@@ -833,7 +833,7 @@ describe("corte check", () => {
         name: "Counter",
         reads: { time: Video.Time },
         view: (h) => {
-          const { frame } = h.reads.time
+          const frame = Video.frame(h.reads.time)
           return h.group(
             h.label
               .geometry({ at: { x: 190, y: 20 }, anchor: { y: "baseline" } })
@@ -877,7 +877,7 @@ describe("corte check", () => {
         name: "Blink",
         reads: { time: Video.Time },
         view: (h) => {
-          const { frame } = h.reads.time
+          const frame = Video.frame(h.reads.time)
           return h.group(
             frame === 2 || frame === 3
               ? null
@@ -910,7 +910,7 @@ describe("corte check", () => {
         reads: { time: Video.Time },
         view: (h) =>
           h.label
-            .geometry({ at: { x: -20 + h.reads.time.frame * 0.25, y: 40 }, anchor: { y: "baseline" } })
+            .geometry({ at: { x: -20 + Video.frame(h.reads.time) * 0.25, y: 40 }, anchor: { y: "baseline" } })
             .style({ fontSize: 20, fill: "#FFFFFF" })
             .children("Slowly"),
       })
@@ -935,7 +935,7 @@ describe("corte check", () => {
         view: (h) =>
           h.group.style({ clip: { x: -10, y: 0, width: 400, height: 80 } }).children(
             h.label
-              .geometry({ at: { x: -40 + h.reads.time.frame * 5, y: 40 }, anchor: { y: "baseline" } })
+              .geometry({ at: { x: -40 + Video.frame(h.reads.time) * 5, y: 40 }, anchor: { y: "baseline" } })
               .style({ fontSize: 20, fill: "#FFFFFF" })
               .children("Sliding in"),
           ),
@@ -993,7 +993,7 @@ describe("corte check", () => {
           name: "Squeezed",
           reads: { time: Video.Time },
           view: (h) => {
-            const { frame } = h.reads.time
+            const frame = Video.frame(h.reads.time)
             const item = (style: {
               readonly translate?: { readonly x: number; readonly y: number }
               readonly clip?: "box"
@@ -1050,8 +1050,8 @@ describe("corte check", () => {
         name: "Intro",
         reads: { time: Video.Time },
         view: (h) => {
-          built.push(`Intro:${h.reads.time.frame}`)
-          if (h.reads.time.frame === 3) throw new Error("Intro exploded")
+          built.push(`Intro:${Video.frame(h.reads.time)}`)
+          if (Video.frame(h.reads.time) === 3) throw new Error("Intro exploded")
           return h.label
             .geometry({ at: { x: 10, y: 20 }, anchor: { y: "baseline" } })
             .style({ font: Mono })
@@ -1062,7 +1062,7 @@ describe("corte check", () => {
         name: "Clean",
         reads: { time: Video.Time },
         view: (h) => {
-          built.push(`Clean:${h.reads.time.frame}`)
+          built.push(`Clean:${Video.frame(h.reads.time)}`)
           return h.rect.geometry({ width: 80, height: 40 }).style({ fill: "#112233" })
         },
       })
@@ -1070,7 +1070,7 @@ describe("corte check", () => {
         name: "Lot",
         reads: { time: Video.Time },
         view: (h) => {
-          built.push(`Lot:${h.reads.time.frame}`)
+          built.push(`Lot:${Video.frame(h.reads.time)}`)
           return h.label
             .geometry({ at: { x: 60, y: 20 }, anchor: { y: "baseline" } })
             .style({ fontSize: 16 })

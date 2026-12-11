@@ -98,7 +98,7 @@ const film = (card: string) =>
     "  view: (h) =>",
     '    h.group.style({ fill: "#101018" }).children(',
     "      h.rect",
-    "        .geometry({ at: { x: 10 + 2 * h.reads.time.frame, y: 30 }, width: 30, height: 30 })",
+    "        .geometry({ at: { x: 10 + 2 * Video.frame(h.reads.time), y: 30 }, width: 30, height: 30 })",
     '        .style({ fill: "#E8543A" }),',
     "    ),",
     "})",

@@ -42,7 +42,7 @@ Note only what actually defines the piece (a concise 6–8 bullet mental checkli
   margin structure.
 - **Camera vs. object motion**: from consecutive frames in `out/ref-cut.png`, separate whole-frame
   camera motion (steady linear push/pan/drift) from individual element motion, and check whether
-  motion is smooth, snapped, or stepped (e.g., on twos: `Math.floor(frame / 2) * 2`).
+  motion is smooth, snapped, or stepped (e.g., on twos: `Video.posterize(now, { frames: 2 })`).
 - **Typography & density**: typeface character, scale jumps, weight contrast, alignment, case.
 - **Color, light, and surface**: ground/ink/accent polarity (including light↔dark shot inversions),
   textures, blur/grain/dither.

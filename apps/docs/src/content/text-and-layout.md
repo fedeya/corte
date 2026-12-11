@@ -85,20 +85,26 @@ export const Headline = Video.view({
 A span takes `translate`, `transform` and `blur` as a node does, and they move what it draws from where layout put it. The label is laid out and shaped once, as a whole: its lines, its size and the text around a moving span stay where they are, and the kerning between spans stays. Split a title into a span per word or per letter to move each on its own. Split it with `Intl.Segmenter`, which keeps an accented letter or an emoji whole where `[...text]` cuts it in two, and with `{ granularity: "word" }` gives words. A ligature that joins letters of two spans, as "ffi" in an italic, is drawn with the first, as a browser draws it; to move each glyph on its own in a font with ligatures, split by the clusters of `Text.layout` below, which are what's drawn. A span turns and scales about the middle of its own box; `origin` picks another point. Motion comes after layout, so it never moves a line break: a span that wraps is still one box, the box of all its lines, and moves and turns as a whole. To move each line on its own, give each line a span of its own; to keep two words on one line, join them with a no-break space, `"Effect\u00A0UI"`.
 
 ```ts
+import { Duration } from "effect"
 import { Animation, Easing, Video } from "corte-video"
 
 export const Title = Video.view({
   name: "Title",
   reads: { time: Video.Time },
   view: (h) => {
-    const { frame } = h.reads.time
+    const now = h.reads.time
     const letters = Array.from(new Intl.Segmenter().segment("Hello, world"), (part) => part.segment)
     return h.label
       .geometry({ align: "center" })
       .style({ fontSize: 140, fill: "#FFFAED" })
       .children(
         ...letters.map((letter, i) => {
-          const p = Animation.progress(frame, { from: i * 2, to: 18 + i * 2, easing: Easing.easeOut })
+          // Each letter takes 0.6 seconds, and starts 0.07 seconds after the one before.
+          const p = Animation.progress(
+            now,
+            { start: Duration.seconds(i * 0.07), length: "0.6 seconds" },
+            { easing: Easing.easeOut },
+          )
           return h.span
             .style({ opacity: p, translate: { x: 0, y: (1 - p) * 60 }, transform: { rotation: (1 - p) * 30 } })
             .children(letter)
@@ -388,7 +394,8 @@ export const Read = Video.view({
     const laid = Text.layout(text, { fonts: h.reads.fonts, fontSize: 64, width: 1200 })
     if (Result.isFailure(laid)) return h.group()
     const { lines } = laid.success
-    const reading = Math.floor(h.reads.time.frame / 20)
+    // A new line every two thirds of a second.
+    const reading = Math.floor(h.reads.time.age * 1.5)
     return h.label
       .geometry({ align: "center" })
       .style({ fill: "#FFFAED" })

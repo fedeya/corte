@@ -458,7 +458,7 @@ const unchecked = { disableChecks: true }
  *   reads: { time: Video.Time },
  *   view: (h) =>
  *     h.pixels
- *       .source(Rings.with({ phase: h.reads.time.frame / 4 }))
+ *       .source(Rings.with({ phase: h.reads.time.age * 8 }))
  *       .geometry({ width: "fill", height: "fill" }),
  * })
  *
@@ -502,7 +502,7 @@ const unchecked = { disableChecks: true }
  *   reads: { time: Video.Time },
  *   view: (h) =>
  *     h.pixels
- *       .source(Bands.with({ shift: Math.floor(h.reads.time.frame / 15) }))
+ *       .source(Bands.with({ shift: Math.floor(h.reads.time.age * 2) }))
  *       .geometry({ width: "fill", height: "fill" }),
  * })
  *
@@ -773,7 +773,7 @@ type SkslParams = Schema.Codec<Readonly<Record<string, number>>, Schema.JsonObje
  *     h.layer
  *       .geometry({ align: "center", width: 600, height: 400 })
  *       // Slides across from the left of the middle: the rings move with it.
- *       .style({ fill: "#E8E2D0", translate: { x: h.reads.time.frame * 8 - 480, y: 0 }, filters: [Rings.with({ spacing: 40 })] })
+ *       .style({ fill: "#E8E2D0", translate: { x: h.reads.time.age * 240 - 480, y: 0 }, filters: [Rings.with({ spacing: 40 })] })
  *       .children(h.label.geometry({ align: "center" }).style({ fontSize: 80, fill: "#202020" }).children("card")),
  * })
  *

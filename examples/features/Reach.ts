@@ -41,12 +41,11 @@ const Leg = Video.view({
   name: "Leg",
   reads: { time: Video.Time },
   view: (h) => {
-    const { frame } = h.reads.time
-    const crouch = Animation.interpolate(frame, [
-      [0, 0],
-      [22, 1, Easing.easeInOut],
-      [32, 1],
-      [56, 0, Easing.easeInOut],
+    const crouch = Animation.interpolate(h.reads.time, [
+      ["0 seconds", 0],
+      ["0.9 seconds", 1, Easing.easeInOut],
+      ["1.3 seconds", 1],
+      ["2.3 seconds", 0, Easing.easeInOut],
     ])
     const hip = { x: 274 + 26 * crouch, y: 155 + 75 * crouch }
     const lengths: Kinematics.ReachOptions["lengths"] = [112, 110]
@@ -124,18 +123,22 @@ const OrganKey = Video.view({
   name: "OrganKey",
   reads: { time: Video.Time },
   view: (h) => {
-    const { frame } = h.reads.time
-    const arrive = Animation.interpolate(frame, [
-      [0, 0],
-      [24, 1, Easing.easeInOut],
-      [37, 1],
-      [54, 0, Easing.easeInOut],
+    const now = h.reads.time
+    // The finger lands on the key a second in, and lifts off it half a second later.
+    const lands = "1 second"
+    const lifts = "1.5 seconds"
+    const arrive = Animation.interpolate(now, [
+      ["0 seconds", 0],
+      [lands, 1, Easing.easeInOut],
+      [lifts, 1],
+      ["2.25 seconds", 0, Easing.easeInOut],
     ])
-    const pressed = Animation.interpolate(frame, [
-      [24, 0],
-      [29, 1, Easing.easeOut],
-      [37, 1],
-      [43, 0, Easing.easeOut],
+    // The key goes down as the finger lands, and comes back up as it lifts.
+    const pressed = Animation.interpolate(now, [
+      [lands, 0],
+      ["1.2 seconds", 1, Easing.easeOut],
+      [lifts, 1],
+      ["1.8 seconds", 0, Easing.easeOut],
     ])
     const keyY = 336 + 12 * pressed
     const wrist = { x: 460 - 40 * (1 - arrive), y: keyY - 34 - 67 * (1 - arrive) }

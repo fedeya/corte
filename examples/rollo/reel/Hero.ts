@@ -24,7 +24,7 @@ export const hero = (f: Format) => {
     view: (h) => {
       const now = h.reads.time
       // A breath a second: it rises on the in-breath and settles, so the loop meets itself.
-      const t = onTwos(now) / fps
+      const t = onTwos(now).age
       const breath = Math.sin(Math.PI * t) ** 2
       return Printed(
         h,
@@ -37,7 +37,7 @@ export const hero = (f: Format) => {
           Spotlight(h, f, clac.x, 0.7, 260, clac.ground),
           Shadow(h, f, clac.x, 170, clac.ground + 4),
           Crowned(h, "clac-idle", clac.x, clac.ground, clac.tall, 1 - 0.022 * breath),
-          Dust(h, f, now.frame),
+          Dust(h, f, now),
         ),
       )
     },

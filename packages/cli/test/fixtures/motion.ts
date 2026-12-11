@@ -51,7 +51,7 @@ const Field = Video.view({
   name: "Field",
   reads: { time: Video.Time },
   view: (h) => {
-    const { frame } = h.reads.time
+    const frame = Video.frame(h.reads.time)
     return h.group(
       h.rect.geometry({ width: "fill", height: "fill" }).style({ fill: "#101018" }),
       Post(h, {}),
@@ -69,7 +69,7 @@ const Again = Video.view({
   view: (h) =>
     h.group(
       h.rect.geometry({ width: "fill", height: "fill" }).style({ fill: "#181010" }),
-      Ball(h, { props: { x: 20 + 10 * h.reads.time.frame } }),
+      Ball(h, { props: { x: 20 + 10 * Video.frame(h.reads.time) } }),
     ),
 })
 

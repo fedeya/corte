@@ -1,6 +1,6 @@
 import { describe, expect, it } from "@effect/vitest"
 import { Duration, Effect, Equal, Option, Schema } from "effect"
-import { Animation, Easing, Moment } from "corte-video"
+import { Animation, Moment } from "corte-video"
 
 const at = (seconds: number) => Moment.makeUnsafe(Duration.seconds(seconds))
 const rate = Moment.FrameRate.make
@@ -57,23 +57,11 @@ describe("Moment", () => {
       // @ts-expect-error A moment isn't a span.
       Moment.add(Moment.zero, Moment.zero)
     expect(typeof misplaced).toBe("function")
-    // @ts-expect-error Nor a number of frames.
-    Animation.progress(Moment.zero, { from: 0, to: 30 })
+    // @ts-expect-error Nor a number, nor the view's clock.
+    expect(() => Animation.progress(Moment.zero, { from: 0, to: 30 })).toThrow("not its moment `now.at`")
     // @ts-expect-error Nor a sleep.
     const sleep = Effect.sleep(Moment.zero)
     expect(Effect.isEffect(sleep)).toBe(true)
-  })
-
-  it("measures a motion between two moments, clamped and eased", () => {
-    const motion = { from: at(1), to: at(2) }
-    expect(Moment.progress(at(0.5), motion)).toBe(0)
-    expect(Moment.progress(at(1.5), motion)).toBe(0.5)
-    expect(Moment.progress(at(3), motion)).toBe(1)
-    expect(at(1.25).pipe(Moment.progress(motion))).toBe(0.25)
-    expect(Moment.progress(at(1.5), { ...motion, easing: Easing.easeIn })).toBe(Easing.evaluate(Easing.easeIn, 0.5))
-    // A motion with no length jumps at its moment.
-    expect(Moment.progress(at(0.9), { from: at(1), to: at(1) })).toBe(0)
-    expect(Moment.progress(at(1), { from: at(1), to: at(1) })).toBe(1)
   })
 
   it("orders, compares, prints a timecode, and goes through JSON as its flicks", () => {

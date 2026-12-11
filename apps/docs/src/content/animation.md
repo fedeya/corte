@@ -1,16 +1,16 @@
 ---
 title: Animation
-summary: Every frame is a function of its moment. Easing, interpolation, springs, typing and randomness.
+summary: Every frame is a function of its moment. Windows, easing, interpolation, overshoot and randomness.
 order: 5
 ---
 
-There is no playhead to keep in sync and no state that carries from one frame to the next. A view reads its frame and returns what that frame looks like. Frame 600 renders as fast as frame 0, and two renders of the same frame are identical.
+There is no playhead to keep in sync and no state that carries from one frame to the next. A view reads its moment and returns what that moment looks like. A frame ten minutes in renders as fast as the first, and two renders of the same frame are identical.
 
-The `Animation` module is plain math on a frame number. Each example below is a view you can drop in a shot.
+The `Animation` module is plain math on that moment. A view computes with seconds and writes a length of time in words, `"0.4 seconds"`, so a motion lasts as long at 24 frames a second as at 60. Each example below is a view you can drop in a shot.
 
 ## Progress and easing
 
-`Animation.progress(frame, { from, to, easing })` is 0 at the starting frame `from` and 1 at the ending frame `to`. It holds those values outside the span. If `to` is at or before `from`, it jumps to 1 at `to`. Easing defaults to `Easing.linear`. Use `Easing.easeIn`, `Easing.easeOut`, `Easing.easeInOut`, `Easing.backIn`, `Easing.backOut` or `Easing.elasticOut` to change the motion between the endpoints.
+`Animation.progress(now, window, { easing })` says how far the film is through a window of time: 0 until the window opens, 1 from where it closes. Easing defaults to `Easing.linear`. Use `Easing.easeIn`, `Easing.easeOut`, `Easing.easeInOut`, `Easing.backIn`, `Easing.backOut` or `Easing.elasticOut` to change the motion between the two ends.
 
 ```ts
 import { Animation, Easing, Video } from "corte-video"
@@ -19,13 +19,46 @@ export const Slide = Video.view({
   name: "Slide",
   reads: { time: Video.Time },
   view: (h) => {
-    const slide = Animation.progress(h.reads.time.frame, { from: 30, to: 50, easing: Easing.easeOut })
+    // A second into the shot, it slides across in 0.7 seconds.
+    const slide = Animation.progress(
+      h.reads.time,
+      { start: "1 second", length: "0.7 seconds" },
+      { easing: Easing.easeOut },
+    )
     return h.rect.geometry({ at: { x: 120 + 600 * slide, y: 300 }, width: 120, height: 120 }).style({ fill: "#FF6443" })
   },
 })
 ```
 
-To animate between moments rather than frames, such as from when a line starts to when it ends, use `Moment.progress(now.at, { from, to, easing })` (see [Films](/docs/compositions)).
+### Windows
+
+A window is written one of four ways. A `start` or an `end` is a moment of the film, such as a mark the timeline returned (see [Films](/docs/compositions)), or a span of time into the shot, `"2 seconds"`. A length is always in words or a `Duration`, never a bare number.
+
+```ts
+import { Animation, Easing, Video } from "corte-video"
+import type { Moment } from "corte-video"
+
+export const moves = (now: Video.Now, drop: Moment.Moment, land: Moment.Moment, line: Moment.Range) => ({
+  // A length from a start. Without a start, the shot's first while.
+  slam: Animation.progress(now, { start: land, length: "0.4 seconds" }, { easing: Easing.backOut }),
+  enter: Animation.progress(now, { length: "0.8 seconds" }, { easing: Easing.easeOut }),
+  // Between a start and an end. A line, a sound or a shot is one, and passes whole.
+  fall: Animation.progress(now, { start: drop, end: land }, { easing: Easing.easeIn }),
+  read: Animation.progress(now, line),
+  // A length up to an end: the lead-in to a line.
+  lead: Animation.progress(now, { end: line.start, length: "0.3 seconds" }),
+  // The last while of the shot.
+  leave: 1 - Animation.progress(now, { last: "0.4 seconds" }),
+  // No window: through the whole shot.
+  whole: Animation.progress(now),
+})
+```
+
+A window opens on the frame its start falls in and is closed from the frame its end falls in, so two windows that meet at a mark never both draw on one frame. `Video.within(now, window)` says whether a window is open, for what is on or off: a color, a weight, a count. `Video.during(h, window, (now) => …)` draws only while it's open (see [Films](/docs/compositions)).
+
+For plain arithmetic a view has three numbers, all in seconds: `now.age` since the shot began, `now.remaining` until it ends, and `Video.since(now, mark)` since a mark, below 0 before it. A wheel that turns a quarter turn a second is `rotation: 90 * now.age`.
+
+`Animation.progress` also takes a number that isn't time, with the two numbers it runs between: `Animation.progress(level, { from: -60, to: 0 }, { easing: Easing.easeOut })` is how full a meter is at a level in dB.
 
 ### Design a curve
 
@@ -45,11 +78,53 @@ export const wipe = Transition.wipe("0.6 seconds").pipe(Transition.easing(glide)
 
 `Easing.cubicBezier` uses the two control points of CSS `cubic-bezier`. In a `piecewise` curve, each point after the first can ease the way to it. Repeating a progress value makes a jump there. For a curve defined by a formula, `Easing.sample(t => t ** 1.5, { segments: 256 })` approximates it with straight lines between samples. Create that value once and reuse it. Read any curve with `Easing.evaluate(curve, progress)`, or put `Easing.Easing` in a Schema to store the curve in JSON or pass it to an Effect UI component.
 
-`Easing.steps(4)` divides the span into four equal intervals and jumps at the end of each. It holds at 0 through the first interval, then returns 0.25 at 25% elapsed and reaches 1 at the end. Use `Easing.steps(1)` to hold until a single jump at the end. To see that final jump within a shot, end the motion on its last visible frame or earlier.
+`Easing.steps(4)` divides the span into four equal intervals and jumps at the end of each. It holds at 0 through the first interval, then returns 0.25 at 25% elapsed and reaches 1 at the end. Use `Easing.steps(1)` to hold until a single jump at the end. To see that final jump within a shot, end the window before the shot ends.
+
+### Past the end and back
+
+A pop, a slam and a settle run past their end and come back. That is the easing's job, and the window's length says how long it takes. `Easing.backOut` runs about a tenth past and settles once:
+
+```ts
+import { Animation, Easing, Video } from "corte-video"
+
+export const Pop = Video.view({
+  name: "Pop",
+  reads: { time: Video.Time },
+  view: (h) => {
+    const scale = Animation.progress(
+      h.reads.time,
+      { start: "0.4 seconds", length: "0.4 seconds" },
+      { easing: Easing.backOut },
+    )
+    return h.ellipse
+      .geometry({ align: "center", width: 400, height: 400 })
+      .style({ fill: "#5B3DD5", transform: { scale } })
+  },
+})
+```
+
+Where nothing should pass its end, as an opacity, use `Easing.easeOut`. For a bounce that rings, as a spring does, make a curve of the film's own, once, at module level:
+
+```ts
+import { Animation, Easing, Video } from "corte-video"
+import type { Moment } from "corte-video"
+
+/** A curve that runs past its end by `over` (0.3 is 30%) and rings back, settled by the window's end. */
+const wobble = (over: number) => {
+  const turn = (-5 * Math.PI) / Math.log(over)
+  return Easing.sample((t) => 1 - Math.exp(-5 * t) * (Math.cos(turn * t) + (5 / turn) * Math.sin(turn * t)))
+}
+const bounce = wobble(0.3)
+
+export const pop = (now: Video.Now, hit: Moment.Moment) =>
+  Animation.progress(now, { start: hit, length: "1 second" }, { easing: bounce })
+```
+
+Pass the result straight to the view. corte clamps opacities to [0, 1] and sizes to 0 and up; a negative scale mirrors.
 
 ## Interpolate
 
-`Animation.interpolate(frame, points, easing)` reads a value off `[frame, value]` points, and holds the first and last values outside them:
+`Animation.interpolate(now, points, { easing })` reads a value off a track of `[at, value]` points, and holds the first and last values outside them. Each `at` is a moment of the film or a span of time into the shot:
 
 ```ts
 import { Animation, Easing, Video } from "corte-video"
@@ -58,22 +133,22 @@ export const Card = Video.view({
   name: "Card",
   reads: { time: Video.Time },
   view: (h) => {
-    const { frame } = h.reads.time
+    const now = h.reads.time
     const y = Animation.interpolate(
-      frame,
+      now,
       [
-        [0, 720],
-        [24, 360],
-        [90, 360],
-        [110, -200],
+        ["0 seconds", 720],
+        ["0.8 seconds", 360],
+        ["3 seconds", 360],
+        ["3.7 seconds", -200],
       ],
-      Easing.easeInOut,
+      { easing: Easing.easeInOut },
     )
     // A point can carry the easing of the way to it.
-    const lift = Animation.interpolate(frame, [
-      [84, 0],
-      [87, -0.08, Easing.easeOut],
-      [108, 1, Easing.backOut],
+    const lift = Animation.interpolate(now, [
+      ["2.8 seconds", 0],
+      ["2.9 seconds", -0.08, Easing.easeOut],
+      ["3.6 seconds", 1, Easing.backOut],
     ])
     // The card's middle rides the frame's middle line at `y`, and it scales about its middle.
     return h.rect
@@ -83,42 +158,22 @@ export const Card = Video.view({
 })
 ```
 
-Two points on the same frame make a step: `[[30, 0], [30, 1]]` jumps to 1 on frame 30. Points out of order throw.
+Two points at the same place make a step: `[["1 second", 0], ["1 second", 1]]` jumps to 1 a second in.
 
-A track that comes as data, from a file or a model's answer, is decoded with `Animation.Track` first:
+`Animation.interpolate` also takes a number, with points at numbers in ascending order: an angle against a level, or a move in seconds from a mark, `Animation.interpolate(Video.since(now, mark), [[0, 0], [0.5, 1]])`. There, points out of order throw. A track that comes as data, from a file or a model's answer, is decoded with `Animation.Track` first:
 
 ```ts
 import { Schema } from "effect"
-import { Animation } from "corte-video"
+import { Animation, Video } from "corte-video"
+import type { Moment } from "corte-video"
 
+// Its points are seconds.
 const track = Schema.decodeUnknownSync(Animation.Track)(
-  JSON.parse('[[0, 0], [30, 1, { "_tag": "Preset", "name": "easeOut" }]]'),
+  JSON.parse('[[0, 0], [1, 1, { "_tag": "Preset", "name": "easeOut" }]]'),
 )
 
-export const at = (frame: number) => Animation.interpolate(frame, track)
+export const at = (now: Video.Now, mark: Moment.Moment) => Animation.interpolate(Video.since(now, mark), track)
 ```
-
-## Springs
-
-`Animation.spring` is a damped spring in physical units, so it feels the same at 24, 30 or 60 fps. Lower `damping` overshoots more; `delay` starts it later, in frames.
-
-```ts
-import { Animation, Video } from "corte-video"
-
-export const Pop = Video.view({
-  name: "Pop",
-  reads: { time: Video.Time },
-  view: (h) => {
-    const { frame, fps } = h.reads.time
-    const scale = Animation.spring({ frame, fps, delay: 12, damping: 9 })
-    return h.ellipse
-      .geometry({ align: "center", width: 400, height: 400 })
-      .style({ fill: "#5B3DD5", transform: { scale } })
-  },
-})
-```
-
-Pass the result straight to the view. corte clamps opacities to [0, 1] and sizes to 0 and up; a negative scale mirrors.
 
 ## Randomness
 
@@ -137,7 +192,8 @@ export const Sky = Video.view({
   name: "Sky",
   reads: { time: Video.Time },
   view: (h) => {
-    const { frame } = h.reads.time
+    // Which frame this is: for what changes on every frame, never for a length of time.
+    const frame = Video.frame(h.reads.time)
     return h.group(
       ...stars.map((star, index) =>
         h.ellipse
@@ -151,7 +207,9 @@ export const Sky = Video.view({
 })
 ```
 
-`Animation.noise(t, seed)` is smooth randomness: a value in [-1, 1) that eases between random values at whole numbers of `t`. A hand-held camera drifts by slow noise; a shake adds faster noise that dies away:
+`Video.frame(now)` is the number of the frame being drawn, counted from the shot's first. It's for what is a frame's own, as that flicker or a frame counter. A motion written with it would change speed with the frame rate.
+
+`Animation.noise(t, seed)` is smooth randomness: a value in [-1, 1) that eases between random values at whole numbers of `t`, so `Animation.noise(2 * now.age, seed)` changes its mind twice a second. A hand-held camera drifts by slow noise; a shake adds faster noise that dies away:
 
 ```ts
 import { Animation, Video } from "corte-video"
@@ -160,15 +218,16 @@ export const Handheld = Video.view({
   name: "Handheld",
   reads: { time: Video.Time },
   view: (h) => {
-    const { frame } = h.reads.time
-    const hit = 45
-    const shake = frame < hit ? 0 : 6 * Math.max(0, 1 - (frame - hit) / 20)
+    const now = h.reads.time
+    // A hit a second and a half in, and a shake that dies away in the 0.7 seconds after it.
+    const dying: Video.Window = { start: "1.5 seconds", length: "0.7 seconds" }
+    const shake = Video.within(now, dying) ? 6 * (1 - Animation.progress(now, dying)) : 0
     // The picture moves, and is a twentieth bigger than the frame, so its edges never show.
     return h.rect.geometry({ width: "fill", height: "fill" }).style({
       fill: "#22203A",
       translate: {
-        x: 12 * Animation.noise(frame / 40, 1) + shake * Animation.noise(frame / 2, 3),
-        y: 8 * Animation.noise(frame / 40, 2) + shake * Animation.noise(frame / 2, 4),
+        x: 12 * Animation.noise(0.75 * now.age, 1) + shake * Animation.noise(15 * now.age, 3),
+        y: 8 * Animation.noise(0.75 * now.age, 2) + shake * Animation.noise(15 * now.age, 4),
       },
       transform: { scale: 1.05 },
     })

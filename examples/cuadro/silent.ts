@@ -1,13 +1,29 @@
-import { Option, Schema } from "effect"
+import { Duration, Option, Schema } from "effect"
 import { Easing, Animation, Moment, Path, Scene, Video } from "corte-video"
 import { GallopClip, Hearse, HorseCard, MoonPhoto, Street } from "./media.ts"
 import { Burn } from "./sources.ts"
-import { clamp01, type Ctx, Film, full, length, lerp, type Part, Stamp, type Token, Typed, Vignette } from "./look.ts"
+import {
+  clamp01,
+  type Ctx,
+  Film,
+  frames,
+  full,
+  length,
+  lerp,
+  type Part,
+  pose,
+  Stamp,
+  through,
+  type Token,
+  Typed,
+  Vignette,
+  wobble,
+} from "./look.ts"
 import { height, width } from "./timeline.ts"
 import { Black, Fell, FellItalic, Mono } from "./fonts.ts"
 
 // The silent eras: Muybridge's horse, the jam that gave Méliès the cut, and his rocket in the
-// Moon's eye. Each draws its era's frame, counted from the era's own start.
+// Moon's eye. Each draws its era at its moment, counted from the era's own start.
 
 const cream = "#F4EAD5"
 const ink = "#17110C"
@@ -24,12 +40,15 @@ const panel = (index: number) => {
   return { at: { x: card.at.x + x * toCard, y: card.at.y + y * toCard }, width: 1290 * toCard, height: 820 * toCard }
 }
 
-/** The clapperboard that starts the film: its stick claps on frame 9. */
-/** The slate at `frame` of the film, `clapped` frames after its clap: it shuts over the seven before it. */
-const Clapper = (h: Video.H, frame: number, clapped: number) => {
-  const shut = Animation.progress(clapped, { from: -7, to: 0, easing: Easing.easeIn })
+/**
+ * The clapperboard that starts the film: its stick shuts over the quarter second before `clap`,
+ * and the board knocks as it lands.
+ */
+const Clapper = (h: Video.H, now: Video.Now, clap: Moment.Moment) => {
+  const shut = Animation.progress(now, { end: clap, length: "0.25 seconds" }, { easing: Easing.easeIn })
   const angle = lerp(-26, 0, shut)
-  const knock = clapped >= 0 ? 10 * Math.exp(-clapped / 3) * Math.sin(frame * 2.4) : 0
+  const clapped = Video.since(now, clap)
+  const knock = clapped >= 0 ? 10 * Math.exp(-clapped / 0.1) * Math.sin(now.age * 72) : 0
   const stripes = (y: number) =>
     Array.from({ length: 7 }, (_, index) =>
       h.path.source(`M ${index * 140 - 20} ${y} l 70 0 l 60 70 l -70 0 Z`).style({ fill: "#F2F2F2" }),
@@ -136,53 +155,59 @@ const gallopCode: ReadonlyArray<Token> = [
   ["]", plain],
 ]
 
-/** Which of the eleven photographs of the gallop is on screen. */
-const photo = (frame: number) => Math.floor(Math.max(0, frame) / 2) % 11
+/** Which of the eleven photographs of the gallop is on screen, so many seconds into its run: fifteen a second. */
+const photo = (seconds: number) => pose(Math.max(0, seconds), 15) % 11
 
-/** The moments of the horse: the slate claps, the projector starts, the cameras trip, and the camera moves in. */
+/**
+ * The moments of the horse: the slate claps, the projector starts, the cameras trip, the camera
+ * moves in, and the narrator says what it takes today.
+ */
 export const HorseMarks = Schema.Struct({
   clap: Moment.Moment,
   reel: Moment.Moment,
   cameras: Moment.Moment,
   zoom: Moment.Moment,
+  today: Moment.Range,
 })
 
 export const Horse: Part<typeof HorseMarks.Type> = (h, now, ctx, marks) =>
   h.group
     .geometry(full)
     .children(
-      Video.since(now, marks.reel) < 0
-        ? Clapper(h, now.frame, Video.since(now, marks.clap))
-        : Video.during(h, { key: "gallop", from: marks.reel }, (running) => Gallop(h, running, ctx, marks)),
+      Video.within(now, { start: marks.reel })
+        ? Video.during(h, { key: "gallop", start: marks.reel }, (running) => Gallop(h, now, running, ctx, marks))
+        : Clapper(h, now, marks.clap),
     )
 
 /**
  * Muybridge's card under the lamp: twelve cameras trip one after another, the camera moves into
- * the first photograph, and it runs. Then today's version of it: one function of the frame.
+ * the first photograph, and it runs. Then today's version of it: one function of the frame. Its
+ * `now` counts from when the projector starts; the stock it's printed on runs with the `era`.
  */
-const Gallop = (h: Video.H, now: Video.Now, ctx: Ctx, marks: typeof HorseMarks.Type) => {
-  const f = now.frame
-  // The camera moves into the first photograph until it fills the frame.
-  const zooming = Video.since(now, marks.zoom)
-  const zoom = Animation.progress(zooming, { from: 0, to: 42, easing: Easing.easeInOut })
+const Gallop = (h: Video.H, era: Video.Now, now: Video.Now, ctx: Ctx, marks: typeof HorseMarks.Type) => {
+  // The camera moves into the first photograph until it fills the frame, and then the photographs run.
+  const filled = Moment.add(marks.zoom, "1.4 seconds")
+  const zoom = Animation.progress(now, { start: marks.zoom, end: filled }, { easing: Easing.easeInOut })
   const first = panel(0)
   const target = { x: first.at.x + first.width / 2, y: first.at.y + first.height / 2 }
   const scale = (width / first.width) ** zoom
   const focus = { x: lerp(width / 2, target.x, zoom), y: lerp(height / 2, target.y, zoom) }
   const matrix = [scale, 0, 0, scale, width / 2 - scale * focus.x, height / 2 - scale * focus.y] as const
-  // Twelve cameras, tripped one after another.
+  // Twelve cameras, tripped a tenth of a second apart, where each one's click is heard.
   const flashes = Array.from({ length: 12 }, (_, index) => {
-    const age = Video.since(now, marks.cameras) - index * 3
-    return age < 0 ? [] : [h.rect.style({ fill: "#FFFFFF", opacity: 0.85 * Math.exp(-age / 4) }).geometry(panel(index))]
+    const age = Video.since(now, Moment.add(marks.cameras, Duration.millis(100 * index)))
+    return age < 0
+      ? []
+      : [h.rect.style({ fill: "#FFFFFF", opacity: 0.85 * Math.exp(-age * 7.5) }).geometry(panel(index))]
   }).flat()
-  const running = zooming - 42
-  const video = clamp01(running / 6)
-  const lamp = clamp01(f / 5)
+  const shown = photo(Video.since(now, filled))
+  const video = Animation.progress(now, { start: filled, length: "0.2 seconds" })
+  const lamp = Animation.progress(now, { length: "0.15 seconds" })
   return h.group.geometry(full).children(
     h.rect.style({ fill: "#000000" }).geometry(full),
     Film(
       h,
-      Moment.toFrame(now.at, now.fps),
+      era,
       { sepia: 0.7, grain: 0.18 },
       h.group
         .geometry(full)
@@ -192,23 +217,18 @@ const Gallop = (h: Video.H, now: Video.Now, ctx: Ctx, marks: typeof HorseMarks.T
           h.group.style({ transform: { matrix } }).children(h.image.source(HorseCard).geometry(card), ...flashes),
           h.video
             .source(GallopClip)
-            .time((photo(running) + 0.5) / 12)
+            .time((shown + 0.5) / 12)
             .geometry(full)
             .style({ fit: "cover", opacity: video }),
         ),
     ),
-    Stamp(h, f, ctx, {
-      text: "1878",
-      font: Fell,
-      fill: cream,
-      stroke: { color: ink, width: 10 },
-      letterSpacing: 24,
-      start: 2,
-    }),
-    // Today: one function, and the photograph it picks at this very frame of the film.
-    Video.during(h, { key: "code", from: 154 }, (now) => {
-      const panelIn = Animation.spring({ frame: now.frame, fps: now.fps, damping: 16 })
-      const code = Math.max(0, (now.frame - 6) * 1.6)
+    Stamp(h, now, ctx, { text: "1878", font: Fell, fill: cream, stroke: { color: ink, width: 10 }, letterSpacing: 24 }),
+    // Today: one function, and the photograph it picks at this very frame of the film. Its panel
+    // comes up as the narrator says so, a moment into his line, and once it's up the code is typed
+    // at 48 characters a second.
+    Video.during(h, { key: "code", start: Moment.add(marks.today.start, "0.4 seconds") }, (now) => {
+      const panelIn = Animation.progress(now, { length: "0.6 seconds" }, { easing: Easing.backOut })
+      const code = Math.max(0, (now.age - 0.2) * 48)
       const done = code >= length(gallopCode)
       return h.group
         .geometry(full)
@@ -224,17 +244,14 @@ const Gallop = (h: Video.H, now: Video.Now, ctx: Ctx, marks: typeof HorseMarks.T
               .geometry(full)
               .style({ fill: "#0E0C16", opacity: 0.92, stroke: { color: "#3A3550", width: 2 }, radius: 22 }),
             h.group.column({ gap: 22, padding: { x: 36, y: 34 } }).children(
-              // The caret stands after what's typed, and blinks once it's all there.
+              // The caret stands after what's typed, and blinks twice a second once it's all there.
               h.group
                 .row({ gap: 2, align: "center" })
                 .children(
                   h.label.style({ fontSize: 40, fill: plain, font: Mono }).children(...Typed(h, gallopCode, code)),
                   h.rect
                     .geometry({ width: 4, height: 46 })
-                    .style({
-                      fill: "#DCFF47",
-                      opacity: done && Math.floor(Moment.toFrame(now.at, now.fps) / 8) % 2 === 0 ? 0 : 1,
-                    }),
+                    .style({ fill: "#DCFF47", opacity: done && pose(now, 4) % 2 === 0 ? 0 : 1 }),
                 ),
               ...(done
                 ? [
@@ -242,7 +259,7 @@ const Gallop = (h: Video.H, now: Video.Now, ctx: Ctx, marks: typeof HorseMarks.T
                       .style({ fontSize: 34, fill: muted, font: Mono })
                       .children(
                         `// frame ${String(Moment.toFrame(now.at, now.fps)).padStart(3, "0")}  →  `,
-                        h.span.style({ fill: "#DCFF47" }).children(`photos[${photo(running)}]`),
+                        h.span.style({ fill: "#DCFF47" }).children(`photos[${shown}]`),
                       ),
                   ]
                 : []),
@@ -255,12 +272,17 @@ const Gallop = (h: Video.H, now: Video.Now, ctx: Ctx, marks: typeof HorseMarks.T
 
 // 1896 ------------------------------------------------------------------------------------------
 
-/** The moments of the jam: the gate catches, the film burns, the gate clicks shut, and it runs again, cut. */
+/**
+ * The moments of the jam: the gate catches, the film burns, the gate clicks shut, and it runs
+ * again, cut. Then the narrator's lines over it: what it showed played back, and what he had found.
+ */
 export const JamMarks = Schema.Struct({
   jam: Moment.Moment,
   burn: Moment.Moment,
   shut: Moment.Moment,
   resume: Moment.Moment,
+  played: Moment.Range,
+  found: Moment.Range,
 })
 
 /** Scissors, open by `open` degrees, pointing along +x from their pivot. */
@@ -303,21 +325,22 @@ const markerOutline = (center: { x: number; y: number }, radius: { x: number; y:
 const hearse = { x: 770, y: 600 }
 const hearseOutline = markerOutline(hearse, { x: 430, y: 300 })
 
+const labelPop = wobble(0.23)
+
 export const Jam: Part<typeof JamMarks.Type> = (h, now, ctx, marks) => {
-  const { frame } = now
   const jammed = Video.since(now, marks.jam)
   const burnt = Video.since(now, marks.burn)
-  const resumed = Video.since(now, marks.resume)
-  const push = { scale: 1.02 + (0.05 * frame) / 300, origin: { x: "50%", y: "52%" } } as const
-  const before = resumed < 0
+  // A slow push in, all through the era.
+  const push = { scale: 1.02 + 0.05 * through(now), origin: { x: "50%", y: "52%" } } as const
+  const before = !Video.within(now, { start: marks.resume })
   const street = h.image
     .source(before ? Street : Hearse)
     .geometry(full)
     .style({ fit: "cover" })
   // The film slips in the gate: the picture rolls, and the line between two frames shows.
-  const slipping = jammed >= 0 && burnt < 0
-  const roll = slipping ? (jammed * 97) % (height + 46) : 0
-  const shake = jammed >= 0 && resumed < 0 ? 9 * Animation.noise(frame * 1.7, 5) : 0
+  const slipping = Video.within(now, { start: marks.jam, end: marks.burn })
+  const roll = slipping ? (jammed * 2900) % (height + 46) : 0
+  const shake = Video.within(now, { start: marks.jam, end: marks.resume }) ? 9 * Animation.noise(now.age * 50, 5) : 0
   // Slipping, the frame before it shows above it, past the line between them.
   const picture = h.group
     .geometry(full)
@@ -334,16 +357,27 @@ export const Jam: Part<typeof JamMarks.Type> = (h, now, ctx, marks) => {
           ]
         : []),
     )
-  const burning = burnt >= 0 && resumed < 0
-  const dark = resumed >= -6 && resumed < 0
+  const burning = Video.within(now, { start: marks.burn, end: marks.resume })
+  // Dark for the fifth of a second before it runs again.
+  const dark = Video.within(now, { end: marks.resume, length: "0.2 seconds" })
+  // What today's marker does over the old print: as the narrator says what changed, a circle round
+  // the hearse, and its label as the circle closes.
+  const circling = Moment.add(marks.played.start, "0.7 seconds")
+  const labelling = Moment.add(marks.played.start, "1.3 seconds")
   const circled = Path.trim(hearseOutline, {
     from: 0,
-    to: Animation.progress(frame, { from: 176, to: 196, easing: Easing.easeInOut }),
+    to: Animation.progress(now, { start: circling, length: "0.65 seconds" }, { easing: Easing.easeInOut }),
   })
-  const label = Animation.spring({ frame: frame - 194, fps: now.fps, damping: 11 })
-  // A line to cut along, from the bottom left corner to the top right, where the next shot slices.
-  const cut = Animation.progress(frame, { from: 262, to: 278, easing: Easing.easeOut })
-  const travel = Animation.progress(frame, { from: 268, to: 298, easing: Easing.easeIn })
+  const label = Animation.progress(now, { start: labelling, length: "0.91 seconds" }, { easing: labelPop })
+  // As he names the cut, a line to cut along, from the bottom left corner to the top right, where
+  // the next shot slices, and scissors that run along it for a second.
+  const ruling = Moment.add(marks.found.start, "0.2 seconds")
+  const cut = Animation.progress(now, { start: ruling, length: "0.55 seconds" }, { easing: Easing.easeOut })
+  const travel = Animation.progress(
+    now,
+    { start: Moment.add(marks.found.start, "0.4 seconds"), length: "1 second" },
+    { easing: Easing.easeIn },
+  )
   const diagonal = (Math.atan2(-height, width) * 180) / Math.PI
   return h.group.geometry(full).children(
     h.rect.style({ fill: "#000000" }).geometry(full),
@@ -352,47 +386,46 @@ export const Jam: Part<typeof JamMarks.Type> = (h, now, ctx, marks) => {
       : [
           Film(
             h,
-            frame,
-            { sepia: 0.75, grain: 0.2, flicker: resumed >= 0 && resumed < 10 ? 3 : 1 },
+            now,
+            // The light is unsteady for a moment as it starts again.
+            {
+              sepia: 0.75,
+              grain: 0.2,
+              flicker: Video.within(now, { start: marks.resume, length: "0.3 seconds" }) ? 3 : 1,
+            },
             h.group.geometry(full).style({ transform: push }).children(picture),
             ...(burning
               ? [
                   h.pixels
-                    .source(Burn.with({ progress: (burnt / 24) * 1.3, x: 0.62, y: 0.4, seed: 3 }))
+                    .source(Burn.with({ progress: (burnt / 0.8) * 1.3, x: 0.62, y: 0.4, seed: 3 }))
                     .geometry(full)
                     .style({ resolution: 0.5 }),
                 ]
               : []),
           ),
         ]),
-    ...(Video.since(now, marks.shut) === 0 ? [h.rect.style({ fill: "#FFF6E0" }).geometry(full)] : []),
-    Stamp(h, frame, ctx, {
-      text: "1896",
-      font: Fell,
-      fill: cream,
-      stroke: { color: ink, width: 10 },
-      letterSpacing: 24,
-      start: 2,
-    }),
-    ...(frame < 40 || jammed >= 0
-      ? []
-      : [
-          // Under the year in its corner.
-          h.group
-            .overlap({ padding: { left: 64, top: 166 } })
-            .children(
-              h.label
-                .style({
-                  fontSize: 34,
-                  fill: cream,
-                  font: FellItalic,
-                  opacity: Animation.progress(frame, { from: 40, to: 50, easing: Easing.easeOut }),
-                })
-                .children("Georges Méliès, Paris"),
-            ),
-        ]),
+    // One frame of white, the one the gate shuts in.
+    ...(Video.within(now, { start: marks.shut, length: frames(now, 1) })
+      ? [h.rect.style({ fill: "#FFF6E0" }).geometry(full)]
+      : []),
+    Stamp(h, now, ctx, { text: "1896", font: Fell, fill: cream, stroke: { color: ink, width: 10 }, letterSpacing: 24 }),
+    // Under the year, once it's in its corner, until the gate catches.
+    Video.during(h, { key: "byline", start: "1.4 seconds", end: marks.jam }, (now) =>
+      h.group
+        .overlap({ padding: { left: 64, top: 166 } })
+        .children(
+          h.label
+            .style({
+              fontSize: 34,
+              fill: cream,
+              font: FellItalic,
+              opacity: Animation.progress(now, { length: "0.3 seconds" }, { easing: Easing.easeOut }),
+            })
+            .children("Georges Méliès, Paris"),
+        ),
+    ),
     // Over the print, in today's red marker: what changed in the cut.
-    ...(frame < 176
+    ...(!Video.within(now, { start: circling })
       ? []
       : [
           h.group
@@ -403,7 +436,7 @@ export const Jam: Part<typeof JamMarks.Type> = (h, now, ctx, marks) => {
                 h.path
                   .source(circled.value)
                   .style({ stroke: { color: "#FF2D2D", width: 10, cap: "round", join: "round" } }),
-              ...(frame < 194
+              ...(!Video.within(now, { start: labelling })
                 ? []
                 : [
                     h.group
@@ -427,19 +460,19 @@ export const Jam: Part<typeof JamMarks.Type> = (h, now, ctx, marks) => {
                   ]),
             ),
         ]),
-    ...(frame < 262
+    ...(!Video.within(now, { start: ruling })
       ? []
       : [
           h.path
             .source(`M 0 ${height} L ${width} 0`)
-            .style({ stroke: { color: "#FFFFFF", width: 6, dash: [26, 18], dashOffset: -frame * 2, opacity: cut } }),
+            .style({ stroke: { color: "#FFFFFF", width: 6, dash: [26, 18], dashOffset: -now.age * 60, opacity: cut } }),
           h.group
             .geometry({ at: { x: lerp(-80, width + 80, travel), y: lerp(height + 45, -45, travel) } })
             .style({
               shadow: { x: 0, y: 10, blur: 14, color: "#000000", opacity: 0.6 },
               transform: { origin: { x: 0, y: 0 }, rotation: diagonal, scale: 1.3 },
             })
-            .children(Scissors(h, 4 + 14 * Math.abs(Math.sin(frame * 0.55)))),
+            .children(Scissors(h, 4 + 14 * Math.abs(Math.sin(now.age * 16)))),
         ]),
   )
 }
@@ -457,8 +490,8 @@ const moonBox = {
 const eye = { x: moonBox.at.x + 423 * moonScale, y: moonBox.at.y + 525 * moonScale }
 /** The moments of the Moon: the rocket hits its eye, and the title rises in. */
 export const MoonMarks = Schema.Struct({ hit: Moment.Moment, title: Moment.Moment })
-/** How many frames the rocket flies before it hits. */
-const flightFrames = 89
+/** How long the rocket flies before it hits. */
+const flightTime = "3 seconds"
 const launch = { x: -140, y: 1180 }
 const bend = { x: 380, y: 230 }
 
@@ -482,9 +515,9 @@ const Rocket = (h: Video.H) =>
       .style({ fill: "#2B3E55", stroke: { color: ink, width: 4 } }),
   )
 
-/** The rocket, `toHit` frames after it hits: before it, so many frames short of the eye. */
-const rocketAt = (toHit: number) => {
-  const share = Animation.progress(toHit, { from: -flightFrames, to: 0 }) ** 1.25
+/** The rocket at `now`, on its way to the eye, which it reaches at `hit`. */
+const rocketAt = (now: Video.Now, hit: Moment.Moment) => {
+  const share = Animation.progress(now, { end: hit, length: flightTime }) ** 1.25
   const at = flight(share)
   const ahead = flight(Math.min(1, share + 0.01))
   const heading = (Math.atan2(ahead.y - at.y, ahead.x - at.x) * 180) / Math.PI
@@ -496,7 +529,7 @@ const FlyingRocket = Video.view({
   props: Schema.Struct({ hit: Moment.Moment }),
   reads: { time: Video.Time },
   view: (h) => {
-    const { at, heading, share } = rocketAt(Video.since(h.reads.time, h.props.hit))
+    const { at, heading, share } = rocketAt(h.reads.time, h.props.hit)
     return h.group
       .geometry({ at })
       .style({ transform: { origin: { x: 0, y: 0 }, rotation: heading, scale: lerp(0.55, 0.85, share) } })
@@ -505,15 +538,17 @@ const FlyingRocket = Video.view({
 })
 
 export const Moon: Part<typeof MoonMarks.Type> = (h, now, ctx, marks) => {
-  const { frame } = now
+  // What shakes is new on every frame.
+  const frame = Video.frame(now)
   const after = Video.since(now, marks.hit)
-  const { share: flying, heading } = rocketAt(after)
-  const hit = after >= 0
-  const wobble = hit ? Math.sin(after * 0.9) * Math.exp(-after / 9) : 0
-  const shake = hit ? 14 * Math.exp(-after / 6) : 0
+  const { share: flying, heading } = rocketAt(now, marks.hit)
+  const hit = Video.within(now, { start: marks.hit })
+  // Hit, the Moon wobbles and the picture shakes, and both die away.
+  const squash = hit ? Math.sin(after * 27) * Math.exp(-after / 0.3) : 0
+  const shake = hit ? 14 * Math.exp(-after / 0.2) : 0
   const trail = Array.from({ length: 41 }, (_, index) => flight((Math.min(flying, 1) * index) / 40))
   const stars = Array.from({ length: 150 }, (_, index) => {
-    const twinkle = 0.35 + 0.65 * (0.5 + 0.5 * Animation.noise(frame / 9, index))
+    const twinkle = 0.35 + 0.65 * (0.5 + 0.5 * Animation.noise(now.age / 0.3, index))
     const size = 1 + Animation.random(11, index, 2) ** 4 * 4
     return h.ellipse
       .geometry({
@@ -524,29 +559,30 @@ export const Moon: Part<typeof MoonMarks.Type> = (h, now, ctx, marks) => {
       })
       .style({ fill: "#FFF4D8", opacity: twinkle })
   })
-  const splash =
-    hit && after < 40
-      ? Array.from({ length: 12 }, (_, index) => {
-          const angle = Animation.random(13, index) * Math.PI * 2
-          const speed = 7 + Animation.random(13, index, 1) * 9
-          return h.ellipse
-            .geometry({
-              at: {
-                x: eye.x + Math.cos(angle) * speed * after,
-                y: eye.y + Math.sin(angle) * speed * after + 0.35 * after * after,
-              },
-              anchor: "center",
-              width: 18,
-              height: 18,
-            })
-            .style({ fill: "#F1E6C8", opacity: 1 - after / 40 })
-        })
-      : []
-  const title = Animation.progress(Video.since(now, marks.title), { from: 0, to: 30, easing: Easing.easeOut })
+  // Drops fly out of the eye and fall, in pixels a second, fading as they go.
+  const splashing: Video.Window = { start: marks.hit, length: "1.3 seconds" }
+  const splash = Video.within(now, splashing)
+    ? Array.from({ length: 12 }, (_, index) => {
+        const angle = Animation.random(13, index) * Math.PI * 2
+        const speed = 210 + Animation.random(13, index, 1) * 270
+        return h.ellipse
+          .geometry({
+            at: {
+              x: eye.x + Math.cos(angle) * speed * after,
+              y: eye.y + Math.sin(angle) * speed * after + 320 * after * after,
+            },
+            anchor: "center",
+            width: 18,
+            height: 18,
+          })
+          .style({ fill: "#F1E6C8", opacity: 1 - Animation.progress(now, splashing) })
+      })
+    : []
+  const title = Animation.progress(now, { start: marks.title, length: "1 second" }, { easing: Easing.easeOut })
   return h.group.geometry(full).children(
     Film(
       h,
-      frame,
+      now,
       { color: true, sepia: 0.25, grain: 0.18, seed: 19 },
       h.group
         .geometry(full)
@@ -567,8 +603,8 @@ export const Moon: Part<typeof MoonMarks.Type> = (h, now, ctx, marks) => {
           ...stars,
           h.group
             .style({
-              translate: { x: 0, y: 8 * Animation.noise(frame / 40, 9) },
-              transform: { scaleX: 1 + 0.07 * wobble, scaleY: 1 - 0.07 * wobble, origin: moonCenter },
+              translate: { x: 0, y: 8 * Animation.noise(now.age * 0.75, 9) },
+              transform: { scaleX: 1 + 0.07 * squash, scaleY: 1 - 0.07 * squash, origin: moonCenter },
             })
             .children(
               h.group(
@@ -626,7 +662,7 @@ export const Moon: Part<typeof MoonMarks.Type> = (h, now, ctx, marks) => {
                 width: 5,
                 cap: "round",
                 dash: [20, 16],
-                opacity: hit ? Math.max(0, 1 - after / 20) : 0.85,
+                opacity: hit ? 1 - Animation.progress(now, { start: marks.hit, length: "0.65 seconds" }) : 0.85,
               },
             }),
           !hit && Video.shutter(h, { open: 0.5, samples: 8 }, () => FlyingRocket(h, { props: { hit: marks.hit } })),
@@ -651,16 +687,12 @@ export const Moon: Part<typeof MoonMarks.Type> = (h, now, ctx, marks) => {
               .children("LE VOYAGE DANS LA LUNE"),
           ),
         ),
-      ...(hit && after < 3 ? [h.rect.style({ fill: "#FFFFFF", opacity: 0.8 }).geometry(full)] : []),
+      // A tenth of a second of white as it hits.
+      ...(Video.within(now, { start: marks.hit, length: "0.1 seconds" })
+        ? [h.rect.style({ fill: "#FFFFFF", opacity: 0.8 }).geometry(full)]
+        : []),
     ),
     Vignette(h, 0.4),
-    Stamp(h, frame, ctx, {
-      text: "1902",
-      font: Fell,
-      fill: cream,
-      stroke: { color: ink, width: 10 },
-      letterSpacing: 24,
-      start: 2,
-    }),
+    Stamp(h, now, ctx, { text: "1902", font: Fell, fill: cream, stroke: { color: ink, width: 10 }, letterSpacing: 24 }),
   )
 }

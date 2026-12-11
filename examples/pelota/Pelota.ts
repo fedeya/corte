@@ -1,5 +1,5 @@
 import { Effect, Option, Schema } from "effect"
-import { Composition, Cut, Film, Mix, Moment, Sound, Speech, Tempo, Transition, Video } from "corte-video"
+import { Animation, Composition, Cut, Film, Mix, Moment, Sound, Speech, Tempo, Transition, Video } from "corte-video"
 import { assets } from "../hello-video/settings.ts"
 
 // A ball drops on the beat: a film made from its timeline. The title pulses with the tempo, a
@@ -82,11 +82,10 @@ const Falling = Video.view({
   reads: { time: Video.Time },
   view: (h) => {
     const { drop, land } = h.props
-    const { at } = h.reads.time
-    const fall = Moment.progress(at, { from: drop, to: land })
+    const now = h.reads.time
+    const fall = Animation.progress(now, { start: drop, end: land })
     // After it lands, a squash that springs back over a fifth of a second.
-    const after = Moment.progress(at, { from: land, to: Moment.add(land, "200 millis") })
-    const squash = Moment.isGreaterThanOrEqualTo(at, land) ? Math.sin(Math.PI * after) * 0.35 : 0
+    const squash = Math.sin(Math.PI * Animation.progress(now, { start: land, length: "0.2 seconds" })) * 0.35
     const radius = 60
     // The sky over the floor; the ball falls from a quarter of the way down the sky to its bottom,
     // where it sits on the floor, squashed flat against it, at any size of frame.

@@ -189,13 +189,11 @@ const Station = Video.view({
   reads: { time: Video.Time },
   view: (h) => {
     const { high } = h.props
-    const reach = Animation.interpolate(h.reads.time.frame, [
-      [0, 0],
-      [5, 0],
-      [29, 1, Easing.easeInOut],
-      [43, 1],
-      [59, 0, Easing.easeInOut],
-    ])
+    const now = h.reads.time
+    // Out over a second, held, and back as the shot ends.
+    const out = Animation.progress(now, { start: "0.2 seconds", length: "1 second" }, { easing: Easing.easeInOut })
+    const home = Animation.progress(now, { last: "0.7 seconds" }, { easing: Easing.easeInOut })
+    const reach = out - home
     const at = { x: 237 + 14 * reach, y: 248 + 4 * reach }
     const back = { x: 207, y: 397 }
     const front = { x: 273, y: 397 }

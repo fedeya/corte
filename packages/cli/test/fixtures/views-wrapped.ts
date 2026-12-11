@@ -15,7 +15,7 @@ const Stage = Video.view({ name: "Stage", view: (h) => Shadow(h, {}) })
 const Timed = Video.view({
   name: "Timed",
   view: (h) =>
-    Video.during(h, { from: 0, durationInFrames: 10 }, () =>
+    Video.during(h, { length: "1 second" }, () =>
       h.rect.geometry({ at: { x: 50, y: 10 }, width: 20, height: 20 }).style({ fill: "#3070E0" }),
     ),
 })

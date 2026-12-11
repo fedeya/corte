@@ -1,7 +1,7 @@
 import { expect, it } from "@effect/vitest"
 import { Effect, FileSystem, Layer, Path, Schema } from "effect"
 import { assets } from "../../../examples/hello-video/settings.ts"
-import { interpolate, noise, progress, random, spring, Track } from "corte-video/Animation"
+import { interpolate, noise, progress, random, Track } from "corte-video/Animation"
 import { FrameIndex, make, prepare } from "corte-video/Composition"
 import { Easing, Assets, type Rasterizer, Scene, Skia, Video, VideoUI } from "corte-video"
 import * as Layout from "../src/render/layout.ts"
@@ -286,36 +286,39 @@ it("eases, springs and types", () => {
         [0, 0],
         [10, 1],
       ],
-      Easing.easeOut,
+      { easing: Easing.easeOut },
     ),
   ).toBeCloseTo(Easing.evaluate(Easing.easeOut, 0.5))
   expect(
     Math.max(...Array.from({ length: 30 }, (_, frame) => Easing.evaluate(Easing.backOut, frame / 29))),
   ).toBeGreaterThan(1)
 
-  const bouncy = Array.from({ length: 90 }, (_, frame) => spring({ frame, fps: 30, damping: 8 }))
-  expect(Math.max(...bouncy)).toBeGreaterThan(1.1)
-  expect(bouncy.at(-1)).toBeCloseTo(1, 2)
-  expect(spring({ frame: 10, fps: 30, delay: 20, from: 3, to: 9 })).toBe(3)
-  const stiff = Array.from({ length: 60 }, (_, frame) => spring({ frame, fps: 30, damping: 40 }))
-  expect(Math.max(...stiff)).toBeLessThanOrEqual(1)
-  // Physical units: twice the frame rate, the same curve in seconds.
-  expect(spring({ frame: 20, fps: 60 })).toBeCloseTo(spring({ frame: 10, fps: 30 }), 10)
+  // A curve of the film's own, sampled from a function: a wobble that runs a fifth past its end.
+  const turn = (-5 * Math.PI) / Math.log(0.2)
+  const wobble = Easing.sample((t) => 1 - Math.exp(-5 * t) * (Math.cos(turn * t) + (5 / turn) * Math.sin(turn * t)))
+  const bouncy = Array.from({ length: 31 }, (_, step) => progress(step, { from: 0, to: 30 }, { easing: wobble }))
+  expect(Math.max(...bouncy)).toBeCloseTo(1.2, 1)
+  expect(bouncy.at(-1)).toBe(1)
 })
 
-it("samples progress between named frame endpoints, linear unless eased", () => {
+it("samples progress between two numbers, linear unless eased", () => {
   const span = { from: 30, to: 60 }
-  expect([29, 30, 45, 60, 61].map((frame) => progress(frame, span))).toEqual([0, 0, 0.5, 1, 1])
-  expect([30, 45, 60].map(progress({ ...span, easing: undefined }))).toEqual([0, 0.5, 1])
-  expect(progress(45, { ...span, easing: Easing.easeOut })).toBeCloseTo(Easing.evaluate(Easing.easeOut, 0.5))
+  expect([29, 30, 45, 60, 61].map((value) => progress(value, span))).toEqual([0, 0, 0.5, 1, 1])
+  expect(progress(45, span, { easing: Easing.easeOut })).toBeCloseTo(Easing.evaluate(Easing.easeOut, 0.5))
   expect(progress(-0.5, { from: -2, to: 1 })).toBe(0.5)
   const limit = Number.MAX_VALUE
-  expect([-limit, 0, limit].map(progress({ from: -limit, to: limit }))).toEqual([0, 0.5, 1])
+  expect([-limit, 0, limit].map((value) => progress(value, { from: -limit, to: limit }))).toEqual([0, 0.5, 1])
 })
 
-it("rejects the old positional call and names the required endpoints", () => {
-  // @ts-expect-error Old JavaScript callers can still pass a positional duration at runtime.
-  expect(() => progress(60, 30, 60)).toThrow("Animation.progress expects { from, to, easing? }")
+it("rejects a positional call, an easing beside the endpoints and a call with no value, saying what to write", () => {
+  // @ts-expect-error JavaScript callers can still pass positional endpoints at runtime.
+  expect(() => progress(60, 30, 60)).toThrow("Animation.progress over a number takes { from, to } as numbers")
+  // @ts-expect-error The easing goes in a third argument.
+  expect(() => progress(45, { from: 30, to: 60, easing: Easing.easeOut })).toThrow(
+    "Animation.progress(t, { from, to }, { easing })",
+  )
+  // @ts-expect-error It has no form that takes the value later.
+  expect(() => progress({ from: 30, to: 60 })).toThrow("it has no data-last form")
 })
 
 it("draws the same random numbers and noise for the same seed and keys, in any order", () => {
@@ -346,7 +349,7 @@ it("draws the same random numbers and noise for the same seed and keys, in any o
   expect(noise(4.5, 3)).not.toBe(noise(4.5, 4))
 })
 
-it("eases each point of a track by its own curve, at any frame", () => {
+it("eases each point of a track by its own curve, before, between and past its points", () => {
   const lift = (frame: number) =>
     interpolate(frame, [
       [0, 0],
@@ -356,7 +359,7 @@ it("eases each point of a track by its own curve, at any frame", () => {
   expect(Math.max(...Array.from({ length: 11 }, (_, frame) => lift(frame)))).toBeGreaterThan(1)
   // The segment after it eases with the default, linear.
   expect(lift(15)).toBeCloseTo(0.5)
-  // A view's frames can be negative or between two.
+  // Before the first point, and between two.
   expect(lift(-2)).toBe(0)
   expect(lift(2.5)).toBeCloseTo(Easing.evaluate(Easing.backOut, 0.25))
   expect(() =>
@@ -364,8 +367,8 @@ it("eases each point of a track by its own curve, at any frame", () => {
       [4, 0],
       [2, 1],
     ]),
-  ).toThrow("A point at frame 2 can't come after the one at frame 4")
-  // Two points on one frame are a step: from that frame on, the second holds.
+  ).toThrow("A point at 2 can't come after the one at 4")
+  // Two points at one place are a step: from there on, the second holds.
   const flash = (frame: number) =>
     interpolate(frame, [
       [30, 0],
@@ -376,7 +379,7 @@ it("eases each point of a track by its own curve, at any frame", () => {
   // The first point has nothing to ease from.
   const eased = [0, 0, Easing.easeIn] as const
   // @ts-expect-error the first point takes no easing
-  expect(interpolate(5, [eased, [10, 1]])).toBe(0.5)
+  expect(() => interpolate(5, [eased, [10, 1]])).toThrow("first point takes no easing")
 })
 
 it("decodes a track that comes as data into the points interpolate takes, or says what's wrong", () => {
@@ -395,7 +398,7 @@ it("decodes a track that comes as data into the points interpolate takes, or say
       [4, 0],
       [2, 1],
     ]),
-  ).toContain("A point at frame 2 can't come after the one at frame 4")
+  ).toContain("A point at 2 can't come after the one at 4")
   expect(failure([[0, Number.NaN]])).not.toBe("decoded")
   expect(failure([[0, 0, Easing.easeOut]])).not.toBe("decoded")
   expect(
@@ -421,8 +424,8 @@ it("solves Bézier time, jumps at curve points and round-trips nested curves thr
   const codec = Schema.fromJsonString(Schema.toCodecJson(Easing.Easing))
   const decoded = Schema.decodeSync(codec)(Schema.encodeSync(codec)(curve))
   expect(decoded).toEqual(curve)
-  expect(progress(6.25, { from: 0, to: 100, easing: decoded })).toBeCloseTo(0.75, 10)
-  expect([0, 49, 50, 100].map((frame) => progress(frame, { from: 0, to: 100, easing: decoded }))).toEqual([
+  expect(progress(6.25, { from: 0, to: 100 }, { easing: decoded })).toBeCloseTo(0.75, 10)
+  expect([0, 49, 50, 100].map((value) => progress(value, { from: 0, to: 100 }, { easing: decoded }))).toEqual([
     0,
     expect.closeTo(1.49, 2),
     -0.5,
@@ -437,7 +440,7 @@ it("jumps at the end of each step and keeps the holds through JSON", () => {
   expect(JSON.parse(encoded)).toEqual({ _tag: "Steps", count: 3 })
   const curve = Schema.decodeSync(codec)(encoded)
   expect(
-    [0, 9.99, 10, 12, 19.99, 20, 24, 29.99, 30].map((frame) => progress(frame, { from: 0, to: 30, easing: curve })),
+    [0, 9.99, 10, 12, 19.99, 20, 24, 29.99, 30].map((value) => progress(value, { from: 0, to: 30 }, { easing: curve })),
   ).toEqual([0, 0, 1 / 3, 1 / 3, 1 / 3, 2 / 3, 2 / 3, 2 / 3, 1])
   const jump = Easing.steps(1)
   expect([0, 0.5, 1].map((at) => Easing.evaluate(jump, at))).toEqual([0, 0, 1])
@@ -476,11 +479,11 @@ it("samples formulas with fixed endpoints and rejects invalid curves at construc
   ).toBe(false)
 })
 
-it("jumps at its end when a progress has no length, as Moment.progress does", () => {
+it("jumps at its end when a progress has no length, as a window with no length does", () => {
   expect([9, 10, 11].map((frame) => progress(frame, { from: 10, to: 10 }))).toEqual([0, 1, 1])
-  // Ending before it starts, at frame 7.
+  // Ending before it starts, at 7.
   expect([6, 7].map((frame) => progress(frame, { from: 10, to: 7 }))).toEqual([0, 1])
-  expect(progress(10, { from: 10, to: 10, easing: Easing.backOut })).toBe(1)
+  expect(progress(10, { from: 10, to: 10 }, { easing: Easing.backOut })).toBe(1)
   expect(progress(5, { from: 10, to: Number.NaN })).toBeNaN()
 })
 

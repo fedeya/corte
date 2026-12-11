@@ -1912,7 +1912,7 @@ const GradientSky = Schema.Struct({
  *   name: "Ball",
  *   reads: { time: Video.Time },
  *   view: (h) => {
- *     const seconds = h.reads.time.frame / h.reads.time.fps
+ *     const seconds = h.reads.time.age
  *     return h.pixels
  *       .source(
  *         Studio.with({
@@ -2112,19 +2112,21 @@ export type PanoramaName<S> =
  *
  * const Fan = Space.source("Fan", { meshes: { blade: Space.box({ width: 3, height: 0.2, depth: 0.4 }) } })
  *
- * // The blade at any moment, in frames: 30 degrees a frame is fast enough to blur.
- * const worldAt = (frame: number): Space.World<Space.MeshName<typeof Fan>> => ({
+ * // The blade at any moment, in seconds: 900 degrees a second is fast enough to blur.
+ * const worldAt = (seconds: number): Space.World<Space.MeshName<typeof Fan>> => ({
  *   camera: { position: [0, 0, 6], projection: { kind: "perspective", fov: 40 } },
- *   things: [{ mesh: "blade", color: "#FF6443", rotation: [0, 0, frame * 30] }],
+ *   things: [{ mesh: "blade", color: "#FF6443", rotation: [0, 0, seconds * 900] }],
  * })
  *
  * const Spinning = Video.view({
  *   name: "Spinning",
  *   reads: { time: Video.Time },
- *   view: (h) =>
- *     h.pixels
- *       .source(Fan.with(Space.shutter({ samples: 8 }, (offset) => worldAt(h.reads.time.frame + offset))))
- *       .geometry({ width: "fill", height: "fill" }),
+ *   view: (h) => {
+ *     const now = h.reads.time
+ *     return h.pixels
+ *       .source(Fan.with(Space.shutter({ samples: 8 }, (offset) => worldAt(now.age + offset / now.fps))))
+ *       .geometry({ width: "fill", height: "fill" })
+ *   },
  * })
  * ```
  *
@@ -2307,7 +2309,7 @@ export const project = (
  *           camera: { position: [0, 4, 8], projection: { kind: "perspective", fov: 35 } },
  *           things: [
  *             { mesh: "top", color: "#FFFFFF", texture: "wood" },
- *             { mesh: "cow", color: "#FFFFFF", position: [0, 0.1, 0], rotation: [0, h.reads.time.frame * 2, 0] },
+ *             { mesh: "cow", color: "#FFFFFF", position: [0, 0.1, 0], rotation: [0, h.reads.time.age * 60, 0] },
  *           ],
  *         }),
  *       )

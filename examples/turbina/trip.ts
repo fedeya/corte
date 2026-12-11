@@ -15,6 +15,7 @@ import {
   pulse,
   TripView,
   Vignette,
+  wobble,
 } from "./look.ts"
 import { Skin } from "./skin.ts"
 import { air, cow, type Entry, groundAt, heading, type Mesh, morning, type Sky, type Vec3, windmill } from "./world.ts"
@@ -59,20 +60,26 @@ export const orbit = (
 // ---------------------------------------------------------------------------------------------
 // The texture takes effect.
 
-/** Cubes like the one she ate, one more on every beat since it came in, round her in the grass. */
-const cubes = (frame: number, fps: number, beat: Option.Option<Beat>, kick: number): Array<Entry> => {
+/** How a cube comes in: a third past its size, and back, ringing. */
+const pop = wobble(0.32)
+
+/**
+ * Cubes like the one she ate, one more on every beat since it came in, round her in the grass,
+ * `seconds` into the shot. Each pops in over the 2.2 beats from its own, and they rise at the end.
+ */
+const cubes = (seconds: number, beat: Option.Option<Beat>, kick: number): Array<Entry> => {
   if (Option.isNone(beat)) return []
-  const { index: beats, phase, frames } = beat.value
+  const { index: beats, phase } = beat.value
   return Array.from({ length: Math.min(28, beats + 1) }, (_, index) => {
     const angle = index * 2.399
     const distance = 1.6 + 0.35 * index
-    const pop = Animation.spring({ frame: (beats - index + phase) * frames, fps, damping: 9 })
-    const rise = Math.max(0, frame - 330) * 0.02 * (1 + index * 0.1)
+    const size = Animation.progress(beats - index + phase, { from: 0, to: 2.2 }, { easing: pop })
+    const rise = Math.max(0, seconds - 11) * 0.6 * (1 + index * 0.1)
     return {
       // A plain object, typed by a Schema: the rule takes it for a class instance.
       // oxlint-disable-next-line typescript/no-misused-spread
-      ...missing(frame + index * 17, [Math.cos(angle) * distance, 0.2 + rise, Math.sin(angle) * distance]),
-      scale: Math.max(0.001, pop * (1 + 0.6 * kick)),
+      ...missing(seconds + index * 0.55, [Math.cos(angle) * distance, 0.2 + rise, Math.sin(angle) * distance]),
+      scale: Math.max(0.001, size * (1 + 0.6 * kick)),
     }
   })
 }
@@ -86,20 +93,31 @@ export const Efecto = Video.view({
     const props = h.props
     const now = h.reads.time
     const { cut } = h.reads
-    const { frame } = now
     const time = filmTime(now)
-    const on = Video.since(now, props.beat) >= 0
+    const on = Video.within(now, { start: props.beat })
     const beat = on ? beatAt(cut, now) : Option.none()
-    const level = Animation.progress(frame, { from: 25, to: 395, easing: Easing.easeIn })
-    const kick = on ? pulse(cut, now, 6) : 0
-    const spin = frame > 330 ? ((frame - 330) / 90) ** 2 : 0
-    const angle = 8 + 200 * Animation.progress(frame, { from: 60, to: 390, easing: Easing.easeInOut }) + 400 * spin
-    const away = Animation.progress(frame, { from: 50, to: 300, easing: Easing.easeInOut })
+    // Out of black, and from there it all goes wrong, by thirteen seconds in as wrong as it gets.
+    const open = Animation.progress(now, { length: "0.85 seconds" }, { easing: Easing.easeOut })
+    const level = Animation.progress(now, { start: "0.85 seconds", end: "13 seconds" }, { easing: Easing.easeIn })
+    const kick = on ? pulse(cut, now) : 0
+    // From eleven seconds in, everything spins away.
+    const spin = now.age > 11 ? ((now.age - 11) / 3) ** 2 : 0
+    const angle =
+      8 +
+      200 * Animation.progress(now, { start: "2 seconds", end: "13 seconds" }, { easing: Easing.easeInOut }) +
+      400 * spin
+    const away = Animation.progress(now, { start: "1.7 seconds", end: "10 seconds" }, { easing: Easing.easeInOut })
     const distance = 1.5 + 3.4 * away - 1.2 * spin
     const target: Vec3 = [0, 1.12 - 0.3 * away, 0.45 * (1 - away)]
-    const camera = orbit(target, distance, angle, 0.05 + 1.2 * level, 34 - 6 * kick, 18 * Math.sin(frame / 40) * level)
+    const camera = orbit(
+      target,
+      distance,
+      angle,
+      0.05 + 1.2 * level,
+      34 - 6 * kick,
+      18 * Math.sin(now.age * 0.75) * level,
+    )
     const ground = mix("#FFFFFF", "#FF7AE6", level * 0.85)
-    // The windmill goes faster as everything does.
     const things = landscape(
       [
         cow({
@@ -109,20 +127,20 @@ export const Efecto = Video.view({
           scale: 1 + 0.05 * kick,
           texture: "skin",
         }),
-        ...cubes(frame, now.fps, beat, pulse(cut, now, 5)),
+        ...cubes(now.age, beat, pulse(cut, now, 0.15)),
       ],
-      { ground, spin: spinAt(time) + 800 * level * level * (frame / 400) },
+      // The windmill goes faster as everything does: up to sixty degrees a second more.
+      { ground, spin: spinAt(time) + 60 * level * level * now.age },
     )
     const world = air(acidSky(level), camera, things, { bloom: { strength: 0.4 + level, threshold: 0.79, radius: 30 } })
     const eyes =
-      frame < 40
+      now.age < 1.3
         ? "pinned"
-        : frame < 120
+        : now.age < 4
           ? "wide"
           : Option.exists(beat, ({ index }) => index % 4 === 3)
             ? "spiral"
             : "wide"
-    const open = Animation.progress(frame, { from: 0, to: 26, easing: Easing.easeOut })
     return h.group(
       h.group
         .geometry(full)
@@ -137,17 +155,18 @@ export const Efecto = Video.view({
               split: 0.004 * level + 0.01 * kick,
               acid: 0.45 * level * level,
               bands: 1.4 + 2 * spin,
-              invert: frame > 360 && Option.exists(beat, ({ index }) => index % 2 === 1) ? 0.85 * kick : 0,
+              invert: now.age > 12 && Option.exists(beat, ({ index }) => index % 2 === 1) ? 0.85 * kick : 0,
               hue: time / 1.5,
-              swirl: 0.25 * level * Math.sin(frame / 22) + 1.4 * spin,
+              swirl: 0.25 * level * Math.sin(now.age * 1.4) + 1.4 * spin,
               zoom: 1 + 0.06 * kick + 0.6 * spin,
             },
             [
               PampaView(h, world, [
                 Skin(h, {
-                  frame,
+                  seconds: now.age,
                   missing: clamp01(level * 1.8),
-                  rainbow: clamp01(Video.since(now, props.beat) / 150) * 0.8,
+                  // Her hide takes five seconds to turn, from the first beat.
+                  rainbow: 0.8 * Animation.progress(now, { start: props.beat, length: "5 seconds" }),
                   hue: time * 90,
                   crawl: level,
                   eyes,
@@ -162,7 +181,7 @@ export const Efecto = Video.view({
         .geometry(full)
         .style({
           fill: "#FFFFFF",
-          opacity: 0.25 * kick + Animation.progress(frame, { from: 400, to: 420, easing: Easing.easeIn }),
+          opacity: 0.25 * kick + Animation.progress(now, { last: "0.7 seconds" }, { easing: Easing.easeIn }),
         }),
     )
   },
@@ -186,21 +205,21 @@ export const Bit = Video.view({
   reads: { time: Video.Time, cut: Cut.Cut },
   view: (h) => {
     const now = h.reads.time
-    const { frame } = now
     const beat = beatNow(h.reads.cut, now)
     const bar = Math.floor(beat.index / 4) % palettes.length
     const palette = palettes[bar] ?? palettes[0]
-    const kick = pulse(h.reads.cut, now, 7)
-    const last = frame > 180 ? Animation.progress(frame, { from: 180, to: 240, easing: Easing.easeIn }) : 0
+    const kick = pulse(h.reads.cut, now, 0.25)
+    // Over its last two seconds the picture breaks down to almost nothing.
+    const last = Animation.progress(now, { last: "2 seconds" }, { easing: Easing.easeIn })
     const resolution = Math.max(1 / 60, (steps[beat.index % steps.length] ?? 1 / 8) * (1 - 0.9 * last))
     const snap = (beat.index + Easing.evaluate(Easing.backOut, Math.min(1, beat.phase * 2.5))) * 90
-    const camera = orbit([0, 0.8, 0], 2.7, frame * 2.2, 0.5, 40)
+    const camera = orbit([0, 0.8, 0], 2.7, now.age * 66, 0.5, 40)
     const world = air(
       { ...acidSky(1), zenith: "#3B1A78", horizon: "#B8429A", ground: "#120818", fog: "#4A1C5A", glow: 0.2 },
       camera,
       [
         groundAt("#3A3050"),
-        windmill({ ...mill, spin: frame * 30 }),
+        windmill({ ...mill, spin: now.age * 900 }),
         cow({
           position: [0, 0.25 * (1 - beat.phase) ** 2, 0],
           heading: snap,
@@ -243,7 +262,7 @@ export const Bit = Video.view({
           h.group
             .geometry(full)
             .style({ color: { contrast: 1.35, brightness: 1.1 } })
-            .children(PampaView(h, world, [Skin(h, { frame, missing: 1, eyes: "wide" })])),
+            .children(PampaView(h, world, [Skin(h, { seconds: now.age, missing: 1, eyes: "wide" })])),
         ),
       h.group.overlap({ padding: { left: 82, top: 50 } }).children(
         h.group
@@ -331,13 +350,12 @@ export const Manada = Video.view({
   reads: { time: Video.Time, cut: Cut.Cut },
   view: (h) => {
     const now = h.reads.time
-    const { frame } = now
     const time = filmTime(now)
     const beat = beatNow(h.reads.cut, now)
-    const kick = pulse(h.reads.cut, now, 6)
-    const rise = Animation.progress(frame, { from: 0, to: 250, easing: Easing.easeInOut })
+    const kick = pulse(h.reads.cut, now)
+    const rise = Animation.progress(now, { length: "8.5 seconds" }, { easing: Easing.easeInOut })
     const heightUp = 6 + 24 * rise ** 1.4
-    const turn = (frame * 0.7 + 90 * rise) * (Math.PI / 180)
+    const turn = (now.age * 21 + 90 * rise) * (Math.PI / 180)
     const camera: Space.Camera = {
       position: [0.001, heightUp, 0.001],
       target: [0, 0, 0],
@@ -367,7 +385,7 @@ export const Manada = Video.view({
         ...mandala(beat, time),
       ],
     }
-    const kaleido = frame < 168 ? 0 : frame < 264 ? 6 : 10
+    const kaleido = now.age < 5.6 ? 0 : now.age < 8.8 ? 6 : 10
     return h.group(
       TripView(
         h,
@@ -375,14 +393,18 @@ export const Manada = Video.view({
           t: time,
           kaleido,
           spin: time * 0.6,
-          swirl: kaleido === 0 ? 0.1 * Math.sin(frame / 15) : 0.3 * Math.sin(frame / 25),
+          swirl: kaleido === 0 ? 0.1 * Math.sin(now.age * 2) : 0.3 * Math.sin(now.age * 1.2),
           split: 0.003 + 0.008 * kick,
-          acid: frame < 264 ? 0.15 : 0.45,
+          acid: now.age < 8.8 ? 0.15 : 0.45,
           bands: 2,
           hue: time,
           zoom: 1 + 0.08 * kick,
         },
-        [PampaView(h, world, [Skin(h, { frame, missing: 1, rainbow: 0.7, hue: time * 120, eyes: "spiral" })])],
+        [
+          PampaView(h, world, [
+            Skin(h, { seconds: now.age, missing: 1, rainbow: 0.7, hue: time * 120, eyes: "spiral" }),
+          ]),
+        ],
       ),
       Vignette(h, 0.6),
     )
@@ -445,20 +467,21 @@ export const Muuu = Video.view({
   reads: { time: Video.Time, cut: Cut.Cut },
   view: (h) => {
     const now = h.reads.time
-    const { frame } = now
     const time = filmTime(now)
     const beat = beatNow(h.reads.cut, now)
     const eighth = 1 - ((beat.phase * 2) % 1)
-    const kick = pulse(h.reads.cut, now, 6)
+    const kick = pulse(h.reads.cut, now)
     const moo =
-      Animation.progress(frame, { from: 0, to: 12, easing: Easing.easeOut }) * (0.5 + 0.5 * Math.sin(frame / 3.2))
+      Animation.progress(now, { length: "0.4 seconds" }, { easing: Easing.easeOut }) *
+      (0.5 + 0.5 * Math.sin(now.age * 9.4))
+    // The camera closes in through the whole shot.
     const camera = orbit(
       [0, 0.95, 0.3],
-      3.6 - 0.5 * Animation.progress(frame, { from: 0, to: 240, easing: Easing.easeOut }),
-      15 * Math.sin(frame / 30),
+      3.6 - 0.5 * Animation.progress(now, {}, { easing: Easing.easeOut }),
+      15 * Math.sin(now.age),
       0.1,
       34,
-      10 * Math.sin(frame / 17),
+      10 * Math.sin(now.age * 1.75),
     )
     const world: Space.World<Mesh> = {
       camera,
@@ -479,7 +502,7 @@ export const Muuu = Video.view({
     return h.group(
       TripView(
         h,
-        { t: time, swirl: 0.5 * Math.sin(frame / 18), warp: 0.006 + 0.01 * eighth, waves: 3, split: 0.006 * kick },
+        { t: time, swirl: 0.5 * Math.sin(now.age / 0.6), warp: 0.006 + 0.01 * eighth, waves: 3, split: 0.006 * kick },
         [
           Sunburst(h, time, colors),
           h.group
@@ -490,7 +513,7 @@ export const Muuu = Video.view({
                 h.label
                   .geometry({
                     at: { x: 0, y: 0 },
-                    path: { d: spiralPath(1.5, 1250, (arm * Math.PI) / 2), offset: ((frame * 0.003) % 0.2) - 0.1 },
+                    path: { d: spiralPath(1.5, 1250, (arm * Math.PI) / 2), offset: ((now.age * 0.09) % 0.2) - 0.1 },
                   })
                   .style({
                     fontSize: 104 + 16 * kick,
@@ -501,7 +524,9 @@ export const Muuu = Video.view({
                   .children(word),
               ),
             ),
-          PampaView(h, world, [Skin(h, { frame, missing: 1, rainbow: 0.85, hue: time * 180, eyes: "spiral" })]),
+          PampaView(h, world, [
+            Skin(h, { seconds: now.age, missing: 1, rainbow: 0.85, hue: time * 180, eyes: "spiral" }),
+          ]),
         ],
       ),
       Vignette(h, 0.5),

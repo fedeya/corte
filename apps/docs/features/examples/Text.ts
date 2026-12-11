@@ -9,7 +9,7 @@ const Shout = Video.view({
   name: "Shout",
   reads: { time: Video.Time },
   view: (h) => {
-    const { frame } = h.reads.time
+    const now = h.reads.time
     return h.group
       .overlap({ padding: { left: 60, bottom: 30 } })
       .style({ fill: light })
@@ -24,7 +24,7 @@ const Shout = Video.view({
             at: { x: 740, y: 520 },
             path: {
               d: "M -420 0 Q 0 -420 420 0",
-              offset: 0.35 + frame / 300,
+              offset: 0.35 + now.age / 10,
             },
           })
           .style({ font: Display, fontSize: 140, fill: paper })

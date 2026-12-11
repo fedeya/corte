@@ -68,7 +68,7 @@ export const featuresPage = (data: unknown) => {
               playsinline: "",
               preload: "auto",
               "aria-label":
-                "Hello.ts playing: Clac springs into a spotlight, ta-da, and “Hello, film.” rises under him",
+                "Hello.ts playing: Clac pops up into a spotlight, ta-da, and “Hello, film.” rises under him",
             })
             // As a property too: the browser plays a video without a click only when it is muted.
             .prop("muted", true)
