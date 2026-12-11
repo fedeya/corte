@@ -704,8 +704,9 @@ export const Landing = Video.view({
 
 `Video.sized(h, { key, width, height }, draw)` lays out what it draws at a size of its own: a split
 screen of two halves. `Video.room(h, (room) => …)` draws with the room layout gives it (a grid cell,
-a column, what a row leaves), `room.width` by `room.height`: size type or lay text out to its cell
-with `Text.layout(text, { …, width: room.width })`. It fills that room; its contents can't grow it.
+a column, what a row leaves), `room.width` by `room.height`, and `Video.Size` read inside it is the
+room. Use it for a number layout doesn't decide: a type size, or `Text.layout(text, { …, width:
+room.width })`. A label wraps to its cell without one. It fills that room; its contents can't grow it.
 
 **A segment played once at a time** (an intro, a recurring bit) is just a function that returns its
 shots' Effect, called where it plays. **A nest** is for one edit shown at once in several places,

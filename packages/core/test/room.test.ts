@@ -127,3 +127,30 @@ it.effect("tells two rooms in one view apart by their keys", () =>
     expect(rects(scene.root).map(({ width }) => width)).toEqual([200, 400])
   }).pipe(Effect.provide(services)),
 )
+
+it.effect("gives a view that reads Video.Size the room it's in, a fraction of a pixel too", () =>
+  Effect.gen(function* () {
+    // Sized by what it's drawn in: the frame, or the room it's put in.
+    const Bar = Video.view({
+      name: "Bar",
+      reads: { size: Video.Size },
+      view: (h) => h.rect.geometry({ width: h.reads.size.width, height: h.reads.size.height / 10 }),
+    })
+    const Thirds = Video.view({
+      name: "Thirds",
+      view: (h) =>
+        h.group.grid({ columns: 3 }).children(
+          Video.room(h, { key: "a" }, () => Bar(h, {})),
+          Video.room(h, { key: "b" }, () => Bar(h, {})),
+          Video.room(h, { key: "c" }, () => Bar(h, {})),
+        ),
+    })
+    const { scene } = yield* VideoUI.prerender(Thirds, {}, { width: 700, height: 300 })
+    const bars = rects(scene.root)
+    expect(bars).toHaveLength(3)
+    for (const { width, height } of bars) {
+      expect(width).toBeCloseTo(700 / 3, 9)
+      expect(height).toBe(30)
+    }
+  }).pipe(Effect.provide(services)),
+)

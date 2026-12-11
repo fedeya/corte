@@ -27,11 +27,11 @@ import {
   Fonts,
   FontsProvider,
   Now,
-  Room,
   RoomsProvider,
   roomPrefix,
   Size,
   SizeProvider,
+  SizeSchema,
   Time,
   TimeAt,
 } from "./shared.ts"
@@ -691,7 +691,7 @@ const underRooms = <Name extends string, Props, Model, Msg, Events, R>(
 ) =>
   define({
     name: "Rooms",
-    props: Schema.Struct({ rooms: Schema.Record(Schema.String, Room), props: component.props }),
+    props: Schema.Struct({ rooms: Schema.Record(Schema.String, SizeSchema), props: component.props }),
     model: Schema.Struct({}),
     message: Schema.Never,
   }).make({
@@ -737,12 +737,14 @@ const render = Effect.fnUntraced(function* <Name extends string, Props, Model, M
   // A path as it is with the component drawn at the root.
   const local = (path: string) =>
     path === own || path.startsWith(`${own}/`) ? `/${name}${path.slice(own.length)}` : path
-  const rooms = new Map<string, Room>()
+  const rooms = new Map<string, Size>()
   for (let pass = 0; ; pass++) {
     const trouble: Trouble = { failed: [], issued: [], changed: [], models: new Map() }
-    const result = yield* Renderer.prerender(root, Effect.succeed({ rooms: Object.fromEntries(rooms), props }), options).pipe(
-      Effect.provideService(MessageLog.MessageLog, watch(trouble)),
-    )
+    const result = yield* Renderer.prerender(
+      root,
+      Effect.succeed({ rooms: Object.fromEntries(rooms), props }),
+      options,
+    ).pipe(Effect.provideService(MessageLog.MessageLog, watch(trouble)))
     const [failed] = trouble.failed
     if (failed !== undefined) {
       const error = failure({ ...failed, path: local(failed.path) })

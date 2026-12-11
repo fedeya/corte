@@ -5,9 +5,18 @@ import { framesBefore } from "../internal/frames.ts"
 import * as Rate from "../internal/rate.ts"
 import * as MomentValue from "../moment.ts"
 import * as Metrics from "../text/metrics.ts"
-import { component, countingTextures, type Drawn, type Group, type H, type Size, SizeProvider } from "./elements.ts"
+import {
+  component,
+  countingTextures,
+  type Drawn,
+  type Group,
+  type H,
+  type Size,
+  SizeProvider,
+  SizeSchema,
+} from "./elements.ts"
 
-export { Size, SizeProvider } from "./elements.ts"
+export { Size, SizeProvider, SizeSchema } from "./elements.ts"
 
 // What every part of a frame's tree shares, as Effect UI shared state: the moment it's at, and the
 // fonts it measures text with. Readers name the keys, `reads: { time: Video.Time }`; the owners
@@ -280,20 +289,8 @@ const TimeStretch = component({
   reads: { parent: Time },
 }).make({ init: () => ({}), update: {}, parts: (p) => stretch(p.reads.parent, p.props) })
 
-/**
- * The room layout gives a `Video.room`: how wide and how high it is, in pixels, as layout found it.
- * Unlike `Video.Size`, the frame's, it can be a fraction of a pixel, or 0.
- *
- * @category layout
- */
-export const Room = Schema.Struct({
-  width: Schema.Finite.check(Schema.isGreaterThanOrEqualTo(0)),
-  height: Schema.Finite.check(Schema.isGreaterThanOrEqualTo(0)),
-})
-export type Room = typeof Room.Type
-
 /** The rooms layout found for a frame's `Video.room`s, by the id each one's box goes by. */
-const RoomsSchema = Schema.Record(Schema.String, Room)
+const RoomsSchema = Schema.Record(Schema.String, SizeSchema)
 export type Rooms = typeof RoomsSchema.Type
 const Rooms = Component.sharedKey({ name: "RoomsProvider", schema: RoomsSchema })
 
@@ -325,44 +322,55 @@ const RoomPart = component({
 })
 
 /**
- * Draws with the room layout gives it: `draw` gets how wide and high the room is, as a cell of a
- * grid, a column or the frame leaves it, and what it draws is laid out in that room. A room takes all
- * the room its parent offers, as a node sized `"fill"` both ways does: in a row, what the row's other
- * children leave. Drawing at a size of your own is `Video.sized`'s; the frame's size is `Video.Size`.
+ * Draws with the room layout gives it: a grid's cell, a column's width, what a row's other children
+ * leave. `draw` gets how wide and high the room is, and `Video.Size` read below it is the room, so
+ * a view that sizes itself by `Video.Size` fits the room it's put in as it fits a frame. A room takes
+ * all the room its parent offers, as a node sized `"fill"` both ways does, and what it draws is laid
+ * out in it. Unlike the frame's size, a room's can be a fraction of a pixel, or 0.
+ *
+ * Reach for it for what layout doesn't decide: a type size, a stroke's width, `Text.layout`'s width.
+ * A label wraps to its cell, and a node sized in `"%"` or `"fill"` follows it, without a room.
  *
  * ```ts
  * import { Video } from "corte-video"
  *
- * // A caption sized to its cell, whichever grid or column it's put in.
- * const Caption = Video.view({
- *   name: "Caption",
+ * // A count whose type is as big as its cell lets it be, whichever grid it's put in.
+ * const Count = Video.view({
+ *   name: "Count",
  *   view: (h) =>
  *     Video.room(h, (room) =>
- *       h.label.geometry({ align: "center" }).style({ fontSize: room.width / 10, fill: "#FFFAED" }).children("Hola"),
+ *       h.label
+ *         .geometry({ align: "center" })
+ *         .style({ fontSize: Math.min(room.width / 2, room.height * 0.8), fill: "#FFFAED" })
+ *         .children("42"),
  *     ),
  * })
  *
  * export const Grid = Video.view({
  *   name: "Grid",
- *   view: (h) => h.group.grid({ columns: 3 }).children(Caption(h, {}), Caption(h, {}), Caption(h, {})),
+ *   view: (h) => h.group.grid({ columns: 3 }).children(Count(h, { key: "a" }), Count(h, { key: "b" }), Count(h, { key: "c" })),
  * })
  * ```
  *
  * The frame is laid out first with each room empty, then drawn again with what each room got: what
- * a room draws can't make it bigger. Two rooms side by side in one view need a `key` each.
+ * a room draws can't make it bigger. Drawing at a size of your own is `Video.sized`'s. Two rooms
+ * side by side in one view need a `key` each.
  *
  * @category layout
  */
-export function room<Msg, R = never>(h: H<Msg>, draw: (room: Room) => Drawn<Msg, R>): View.Child<Msg, R>
+export function room<Msg, R = never>(
+  h: H<Msg>,
+  draw: (room: Size) => Drawn<Msg, R>,
+): View.Child<Msg, Exclude<R, Component.Shared<"SizeProvider">>>
 export function room<Msg, R = never>(
   h: H<Msg>,
   options: { readonly key: string },
-  draw: (room: Room) => Drawn<Msg, R>,
-): View.Child<Msg, R>
+  draw: (room: Size) => Drawn<Msg, R>,
+): View.Child<Msg, Exclude<R, Component.Shared<"SizeProvider">>>
 export function room<Msg, R = never>(
   h: H<Msg>,
-  ...args: [(room: Room) => Drawn<Msg, R>] | [{ readonly key: string }, (room: Room) => Drawn<Msg, R>]
-): View.Child<Msg, R> {
+  ...args: [(room: Size) => Drawn<Msg, R>] | [{ readonly key: string }, (room: Size) => Drawn<Msg, R>]
+): View.Child<Msg, Exclude<R, Component.Shared<"SizeProvider">>> {
   const [options, draw] = args.length === 1 ? [{ key: "room" }, args[0]] : args
   return RoomPart(h, {
     key: options.key,
@@ -374,7 +382,7 @@ export function room<Msg, R = never>(
             .id(id)
             .geometry({ width: room.width, height: room.height })
             .overlap({ fit: "expand" })
-            .children(countingTextures(h, () => draw(room))),
+            .children(SizeProvider(h, { props: { size: room }, view: () => countingTextures(h, () => draw(room)) })),
   })
 }
 

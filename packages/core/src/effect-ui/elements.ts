@@ -970,10 +970,17 @@ const vocabulary: View.Vocabulary<Elements> = {
  */
 export const component = Component.withElements(vocabulary)
 
+// A width and a height in pixels, whole or not: a room's can be a fraction of one, or 0.
+export const SizeSchema = Schema.Struct({
+  width: Schema.Finite.check(Schema.isGreaterThanOrEqualTo(0)),
+  height: Schema.Finite.check(Schema.isGreaterThanOrEqualTo(0)),
+})
+
 /**
- * The size of the frame, in pixels: `reads: { size: Video.Size }`, then `h.reads.size`. VideoUI
- * puts it above everything it draws. Groups lay a view out at any size without it; read it for
- * what layout doesn't decide, such as a type size that follows the frame's.
+ * The size of what a view draws in, in pixels: `reads: { size: Video.Size }`, then `h.reads.size`.
+ * It's the frame's, or, under a `Video.room`, a `Video.sized` or a texture, the nearest one's; a
+ * room's can be a fraction of a pixel, or 0. Groups lay a view out at any size without it; read it
+ * for what layout doesn't decide, such as a type size that follows the space it has.
  *
  * ```ts
  * import { Video } from "corte-video"
@@ -998,16 +1005,16 @@ export const component = Component.withElements(vocabulary)
  *
  * @category shared state
  */
-export const Size = Component.sharedKey({ name: "SizeProvider", schema: Scene.Viewport })
-export type Size = Scene.Viewport
+export const Size = Component.sharedKey({ name: "SizeProvider", schema: SizeSchema })
+export type Size = typeof SizeSchema.Type
 
-/** Shares the frame's size with everything below it, or a texture's with what it holds. */
+/** Shares the frame's size with everything below it, or a texture's, a `Video.sized`'s or a room's. */
 export const SizeProvider = component({
   name: "SizeProvider",
-  props: Schema.Struct({ size: Scene.Viewport }),
+  props: Schema.Struct({ size: SizeSchema }),
   model: Schema.Struct({}),
   message: Schema.Never,
-  shares: { key: Size, schema: Scene.Viewport, value: ({ props }) => props.size },
+  shares: { key: Size, schema: SizeSchema, value: ({ props }) => props.size },
 }).make({ init: () => ({}), update: {} })
 
 // The prop a view's root element carries its name in, to name the view in an error about what it drew.
