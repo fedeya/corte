@@ -87,30 +87,121 @@ it.effect(
     }).pipe(Effect.provide(services)),
 )
 
+// A second of tone between half seconds of silence, mono, at 8 kHz, in 32-bit float samples.
+const floatTone = () => {
+  const frames = 16_000
+  const wav = new Uint8Array(44 + frames * 4)
+  const view = new DataView(wav.buffer)
+  wav.set(new TextEncoder().encode("RIFF"), 0)
+  view.setUint32(4, wav.length - 8, true)
+  wav.set(new TextEncoder().encode("WAVEfmt "), 8)
+  view.setUint32(16, 16, true)
+  view.setUint16(20, 3, true)
+  view.setUint16(22, 1, true)
+  view.setUint32(24, 8000, true)
+  view.setUint32(28, 32_000, true)
+  view.setUint16(32, 4, true)
+  view.setUint16(34, 32, true)
+  wav.set(new TextEncoder().encode("data"), 36)
+  view.setUint32(40, frames * 4, true)
+  for (let frame = 4000; frame < 12_000; frame++) view.setFloat32(44 + frame * 4, 0.2, true)
+  return wav
+}
+
+// How long each line of a layout lasts, in seconds, to the millisecond.
+const lengths = ({ timing }: Pick<Film.Layout, "timing">) =>
+  timing.lines.map(({ start, end }) => Math.round((Moment.toSeconds(end) - Moment.toSeconds(start)) * 1000) / 1000)
+
 it.effect("trims a take of 32-bit float samples as one of 16-bit PCM", () =>
   Effect.gen(function* () {
-    // A second of tone between half seconds of silence, mono, at 8 kHz.
-    const frames = 16_000
-    const wav = new Uint8Array(44 + frames * 4)
-    const view = new DataView(wav.buffer)
-    wav.set(new TextEncoder().encode("RIFF"), 0)
-    view.setUint32(4, wav.length - 8, true)
-    wav.set(new TextEncoder().encode("WAVEfmt "), 8)
-    view.setUint32(16, 16, true)
-    view.setUint16(20, 3, true)
-    view.setUint16(22, 1, true)
-    view.setUint32(24, 8000, true)
-    view.setUint32(28, 32_000, true)
-    view.setUint16(32, 4, true)
-    view.setUint16(34, 32, true)
-    wav.set(new TextEncoder().encode("data"), 36)
-    view.setUint32(40, frames * 4, true)
-    for (let frame = 4000; frame < 12_000; frame++) view.setFloat32(44 + frame * 4, 0.2, true)
-    const { timing } = yield* Film.layout(Film.shot(Black, Narrator.say("Hello."))).pipe(
-      Effect.provide(Narrator.toLayer({ speak: () => Effect.succeed([wav]) })),
+    const layout = yield* Film.layout(Film.shot(Black, Narrator.say("Hello."))).pipe(
+      Effect.provide(Narrator.toLayer({ speak: () => Effect.succeed([floatTone()]) })),
     )
     // The second of tone, and the 0.18 s corte keeps around it.
-    expect(timing.lines.map(({ start, end }) => Moment.toSeconds(end) - Moment.toSeconds(start))).toEqual([1.18])
+    expect(lengths(layout)).toEqual([1.18])
+  }).pipe(Effect.provide(services)),
+)
+
+it.effect(
+  "plays a voice's takes whole when what says them sets trim: false, the silence around them the line's and its caption's",
+  () =>
+    Effect.gen(function* () {
+      const film = Film.make({
+        video,
+        assets: { fonts: [Assets.font("Inter", inter)] },
+        timeline: () =>
+          Film.shot(
+            Black,
+            Effect.gen(function* () {
+              yield* Narrator.say("Hello there.")
+              yield* Effect.sleep("1 second")
+            }),
+          ),
+        captions: { linger: "0.3 seconds" },
+      }).pipe(
+        Film.provide(
+          Narrator.toLayer({ trim: false, speak: (lines) => Effect.succeed(lines.map(({ text }) => toneOf(text))) }),
+        ),
+      )
+      const prepared = yield* Film.prepare(film, undefined)
+      // The whole take, 0.6 s of tone and the second of silence it was said with: 1.6 s, heard on
+      // 16 frames, and it lingers 3. Trimmed, it ends on frame 11.
+      expect(prepared.captions).toEqual([{ text: "Hello there.", startFrame: 0, endFrame: 19 }])
+      expect([...prepared.layout.takes.values()]).toEqual([toneOf("Hello there.")])
+    }).pipe(Effect.provide(services)),
+)
+
+it.effect("plays whole takes of 16-bit PCM and of 32-bit float samples as they were said, byte for byte", () =>
+  Effect.gen(function* () {
+    const said = [toneOf("Hello."), floatTone()]
+    const layout = yield* Film.layout(
+      Film.shot(
+        Black,
+        Effect.gen(function* () {
+          yield* Narrator.say("Hello.")
+          yield* Narrator.say("Goodbye.")
+        }),
+      ),
+    ).pipe(Effect.provide(Narrator.toLayer({ trim: false, speak: () => Effect.succeed(said) })))
+    // "Hello." is 0.3 s of tone in a second of silence; the float take is two seconds long.
+    expect(lengths(layout)).toEqual([1.3, 2])
+    expect([...layout.takes.values()]).toEqual(said)
+  }).pipe(Effect.provide(services)),
+)
+
+// A take that starts on a breath: half a second under -40 dBFS, half a second of word, and half a
+// second of pause after it.
+const breathed = () => {
+  const take = stereoPcm16(48_000, 72_000)
+  for (let i = 0; i < 24_000; i++) take.write(i, 200, 200)
+  for (let i = 24_000; i < 48_000; i++) take.write(i, 4000, 4000)
+  return take.bytes
+}
+
+it.effect("cuts a quiet breath and a pause off a take unless its voice keeps its takes whole", () =>
+  Effect.gen(function* () {
+    const timeline = Film.shot(Black, Narrator.say("I was there."))
+    const speak = () => Effect.succeed([breathed()])
+    // The word, with 30 ms of the breath before it and 150 ms of the pause after.
+    const trimmed = yield* Film.layout(timeline).pipe(Effect.provide(Narrator.toLayer({ speak })))
+    expect(lengths(trimmed)).toEqual([0.68])
+    // The breath, the word and the pause.
+    const whole = yield* Film.layout(timeline).pipe(Effect.provide(Narrator.toLayer({ trim: false, speak })))
+    expect(lengths(whole)).toEqual([1.5])
+    expect([...whole.takes.values()]).toEqual([breathed()])
+  }).pipe(Effect.provide(services)),
+)
+
+it.effect("keeps a take whole that never gets above -40 dBFS: a whisper isn't silence", () =>
+  Effect.gen(function* () {
+    // Two seconds, all of it as quiet as a breath.
+    const whisper = stereoPcm16(48_000, 96_000)
+    for (let i = 0; i < 96_000; i++) whisper.write(i, 200, 200)
+    const layout = yield* Film.layout(Film.shot(Black, Narrator.say("Come closer."))).pipe(
+      Effect.provide(Narrator.toLayer({ speak: () => Effect.succeed([whisper.bytes]) })),
+    )
+    expect(lengths(layout)).toEqual([2])
+    expect([...layout.takes.values()]).toEqual([whisper.bytes])
   }).pipe(Effect.provide(services)),
 )
 
@@ -184,6 +275,18 @@ it.effect("keeps a model's takes: each said once, with the cast's voice and pace
       // Laid out again, every take is in the cache.
       yield* layout
       expect(spoken).toHaveLength(2)
+      // They're kept as the model said them: cast to play whole, the same takes last a second more
+      // each, the silence they were said with, and nothing is said again.
+      const whole = Narrator.toLayer(
+        Effect.map(Local.voiceOf(toneModel(spoken), { voice: "high", speed: 0.9 }), (voice) => ({
+          ...voice,
+          trim: false,
+        })),
+      )
+      const kept = yield* Film.layout(timeline).pipe(Effect.provide(whole))
+      expect(spoken).toHaveLength(2)
+      expect(lengths(kept)).toEqual([1.65, 1.35])
+      expect(lengths({ timing })).toEqual([0.83, 0.53])
     }),
   ).pipe(Effect.provide(services)),
 )
@@ -311,6 +414,32 @@ it.effect("keeps an engine's takes by its id: said once, and again when the line
       // Another id is another engine, as far as corte can tell: its lines are said again.
       yield* layout("counting/v2")
       expect(asked).toEqual(["Kneel.", "Die.@2", "Kneel.", "Die.@2"])
+    }),
+  ).pipe(Effect.provide(services)),
+)
+
+it.effect("keeps an engine's takes as it said them: whether they play whole is the cast's, not the id's", () =>
+  withCache(() =>
+    Effect.gen(function* () {
+      const asked: Array<string> = []
+      const engine = (trim: boolean): Speech.Voice.Implementation => ({
+        trim,
+        speak: (lines) =>
+          Effect.sync(() =>
+            lines.map(({ text }) => {
+              asked.push(text)
+              return toneOf(text)
+            }),
+          ),
+      })
+      const layout = (trim: boolean) =>
+        Film.layout(Film.shot(Black, Narrator.say("Hello there."))).pipe(
+          Effect.provide(Narrator.toLayer(Speech.cached("tones/v1", engine(trim)))),
+        )
+      // Whole, the 0.6 s of tone and the second of silence around it; trimmed, 0.18 s of it.
+      expect(lengths(yield* layout(false))).toEqual([1.6])
+      expect(lengths(yield* layout(true))).toEqual([0.78])
+      expect(asked).toEqual(["Hello there."])
     }),
   ).pipe(Effect.provide(services)),
 )

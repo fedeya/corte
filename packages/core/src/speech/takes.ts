@@ -18,13 +18,13 @@ const encoder = new TextEncoder()
 // A take's key: the first half of its description's SHA-256, in hex.
 const keyOf = (described: string) => Effect.map(sha256(encoder.encode(described)), (hex) => hex.slice(0, 32))
 
-// A take is the line, its settings and what said it. "trimmed" is from when a model's takes were
-// kept without the silence around them, which the film takes off every voice's now: it stays so
-// the takes already kept are found.
+// A take is the line, its settings and what said it. "as said" tells the takes kept as a model
+// said them, which the film trims or plays whole, from those kept before under "trimmed", without
+// the silence around them: a take kept that way can't be played whole, so it's said again.
 export const takeKey = (engine: string, line: Line, recording: string | undefined) =>
   keyOf(
     JSON.stringify([
-      "trimmed",
+      "as said",
       engine,
       line.model ?? null,
       line.text,

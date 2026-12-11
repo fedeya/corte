@@ -455,7 +455,8 @@ export const payoff = Effect.gen(function* () {
   keeps every take (new lines need `ELEVENLABS_API_KEY`); audio tags such as `[whispers]` go in
   the text, with a `caption` without them. An engine of your own is
   `Narrator.toLayer({ language, speak: (lines) => … })`, one WAV per line, kept with
-  `Speech.cached("service/model/voice", engine)`.
+  `Speech.cached("service/model/voice", engine)`. The film trims the silence around every take;
+  `trim: false` beside `speak` plays them whole, for takes recorded or made by hand.
 
 | Model | Speaks | Voices |
 |---|---|---|

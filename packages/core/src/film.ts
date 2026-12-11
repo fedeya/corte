@@ -1219,10 +1219,10 @@ const sayRequested = Effect.fnUntraced(function* (requests: ReadonlyMap<string, 
       ),
     )
     for (const [index, [key, { line }]] of asked.entries()) {
-      // Without the silence around it, whatever said it: a line starts when it's said, and its
-      // caption lasts as long as it's heard.
+      // Without the silence around it, unless its voice keeps its takes whole: a line starts when
+      // it's said, and its caption lasts as long as the take the film keeps.
       const said = wavs[index]
-      const wav = said === undefined ? undefined : Wav.withoutSilence(said)
+      const wav = said === undefined || implementation.trim === false ? said : Wav.withoutSilence(said)
       const read = wav === undefined ? undefined : Wav.read(wav)
       const samples = read?.channels[0]?.length ?? 0
       if (wav === undefined || read === undefined || samples === 0) {

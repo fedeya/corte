@@ -113,6 +113,8 @@ export const wav = ({
  * cloud voice one, so a render doesn't pay for lines already said. The `id` names what says the
  * lines, such as `"elevenlabs/eleven_v3/George"`: corte can't see inside an engine, so change the
  * id whenever the engine would say a line differently, with another voice, model or setting.
+ * The takes are kept as the engine said them, and its `trim` stays the cast's: whether the film
+ * takes the silence around them off isn't part of the id.
  *
  * ```ts
  * import { Effect } from "effect"
@@ -141,10 +143,11 @@ export const cached = <const Acts extends Voice.Acting = never, E = never, R = n
     const platform = yield* Effect.context<FileSystem.FileSystem | Path.Path>()
     // Read off the engine and called on it, so one written as a class, with getters and methods
     // that use `this`, is cached as it is.
-    const { language, acts } = engine
+    const { language, acts, trim } = engine
     const implementation: Voice.Implementation<Acts> = {
       ...(language === undefined ? {} : { language }),
       ...(acts === undefined ? {} : { acts }),
+      ...(trim === undefined ? {} : { trim }),
       speak: (lines) =>
         Effect.forEach(lines, (line) => Effect.map(engineKey(id, language, line), (key) => ({ line, key }))).pipe(
           Effect.flatMap((wanted) => keep(wanted, (missing) => engine.speak(missing))),
