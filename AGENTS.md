@@ -62,6 +62,18 @@ that had to be pushed twice, and review loops that didn't end.
 - **Design the version you'd keep.** corte isn't public yet, so propose the design you'd pick if
   nothing had to keep working: films, examples and APIs move with it. A design shaped to keep
   today's code running is a compromise; offer it only as one, next to the other.
+- **Fix the library, not the case in front of you.** corte is a library in alpha, judged by every
+  film anyone could write, not by the films and examples in this repository. "No film needs it
+  yet", "no example takes that path" and "it doesn't affect your films" are not reasons to keep a
+  limitation, a silent fallback or a slow path: whoever hits it later can only work around it,
+  and after the alpha the fix costs a breaking change. When something fails, is slow, needs a
+  workaround, or a review keeps finding edge cases in one place, ask what in the design allows it
+  (a global registry, a model of the renderer instead of the renderer, a special case, a fallback
+  that says nothing) and what else the same cause produces, then propose the fix at that cause,
+  even when it's larger than the task. A patch, a workaround documented for authors or "another
+  issue for later" is a compromise: offer it only next to the root fix, and say which is which.
+  What a concrete case should bound is new vocabulary, options no case in sight uses, not fixes
+  to what corte already has.
 - **Look outside first.** Before designing an API, a command or anything visual, look at what
   Remotion, HyperFrames, fframes and the field's references do, and say what you found. They tell
   you what corte needs; how the API looks comes from Effect and Effect UI.
