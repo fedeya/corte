@@ -20,6 +20,10 @@ and it reads a type and an error before it reads a guide.
 - Everything a film has can be read back as text: `corte frame` prints what a frame shows,
   `corte listen` how a mix sounds. A feature whose result can't be read back isn't finished. A
   frame to look at or a clip to hear adds to that reading; it doesn't stand in for it.
+- A check says what it measured, not that the film is good. A render that finishes proves it ran.
+  A check that passes proves the one thing it checked, on the frames it sampled. Neither says the
+  film works on whoever watches it: the skill reads a flag as a reason to look, never as a
+  verdict, and never changes a film only to clear one.
 - A mistake is refused by the types, with a message that says what to write: a bare number where
   a length of time goes ([#431]), a voice nobody cast, named in the error ([#30]). A lookup by name
   fails with the names there are, where a map would answer `undefined` (`Film.nestOf`, [#419]).
@@ -81,13 +85,19 @@ on it.
 - The same holds inside. A rule is written once, and a check reads what the render reads. [#419]
   lists what happens otherwise: a shot with five records, one rule written in three places, a mix
   that `render` took one way and `listen` another.
-- This counts ideas, not exports. No use in this repository is a reason to look at an export, not
-  to remove it: it goes only if what it expresses can still be written with what's left, without
-  copying the engine ([#419]).
+- This counts ideas, not exports and not ways of working. Two spellings of one thing are one too
+  many. Two things an author means are two ideas, even when both come down to the same mechanism:
+  a window's progress and keyframes both sample the clock, and both stay.
+- What a film could derive still stays when deriving it by hand in every film costs errors or
+  revisions. [#431] took the spring out, and four films now each carry a copy of the same curve.
+  That is why a curve comes back.
+- No use in this repository is a reason to look at an export, not to remove it: it goes only if
+  what it says can still be said with what's left, without copying the engine or writing the same
+  lines in every film ([#419], [#104]).
 - **It costs** a breaking change and a migration at every redesign.
 - **Turned down:** keeping the old path so nothing breaks.
-- **Ask:** after this change, are there two ways to say it? What can the old one still say that
-  the new one can't?
+- **Ask:** after this change, are there two ways to say it? Is the other one a second spelling, or
+  a second thing to say? What can the old one still say that the new one can't?
 
 ## 5. Primitives go in the modules, and what's made with them in catalogs
 
@@ -132,9 +142,10 @@ what lets corte draw several pieces at once ([#429]), keep the frames a revision
   what's missing. They never give the shape of an API.
 - The shape comes from Effect and Effect UI: a voice is a role a Layer casts ([#30]), what can fail
   is a tagged error in the type, what a film needs is in its requirements, and what crosses a
-  boundary is a Schema. Each API is set beside its upstream twin, and a difference needs a reason
-  from the film's side. This repository's own habits aren't one: where corte's style and Effect's
-  differ, corte's changes, even when that runs through every type.
+  boundary is a Schema. Each API is set beside its upstream twin, and a difference needs a reason:
+  what the film means, or a mistake agents are shown to make with the upstream shape. This
+  repository's own habits aren't one, and neither is supposing Effect is hard: where corte's style
+  and Effect's differ, corte's changes, even when that runs through every type.
 - **It costs** churn: corte moves when Effect does, and an API that worked still changes when it
   differs from its twin.
 - **Turned down:** another tool's API copied over, and a private dialect that is easier today.
@@ -183,6 +194,7 @@ with its case.
 | What a film means, and matching Effect's twin | What a film means | The API review: "a twin copied against the film's meaning is a finding" |
 | What a film can express, and a smaller API | What a film can express | [#419]: "fewer concepts and fewer implementations of the same concept, not fewer exports at any cost" |
 | What an agent gets right, and fewer keystrokes | What an agent gets right | [#431] refuses a bare number |
+| What an agent gets right, and matching Effect's twin | What an agent gets right, when the mistake is shown and not supposed | [#431]: Effect's `Duration.Input` reads a bare number as milliseconds, and a length in corte refuses one. [#438] sets out to measure more of these |
 | One way to say it, and films that keep working | One way, while corte is in alpha | [#44], [#51], [#183] |
 | The same pixels, and speed | The same pixels | [#411], [#232] |
 | Effect's idiom, and a smaller diff | Effect's idiom | Principle 7 |
@@ -209,6 +221,9 @@ Don't design as if these were settled. Each is its own decision, with its own AP
   lives in one, isn't decided. Principle 8 only says a render never needs one.
 - **The everyday API and the advanced one.** What a film author is taught first, and what is there
   for a renderer or a Studio ([#96]).
+- **What a film can assert about itself.** Checks a film declares (this shot starts on the
+  downbeat, this title stays inside the frame) are proposed, not designed: what they compare, how
+  much of the film they sample, and what they say when they can't tell ([#47], [#436]).
 - **State between frames.** What a simulation has to promise to keep principle 6 ([#387]).
 
 ## Changing this page
@@ -222,15 +237,24 @@ of decisions.
 A line earns its place here when someone who read only `AGENTS.md` would have designed it another
 way. What follows from the rules there doesn't need saying twice.
 
+A decision here changes on a new case or on a measurement: a trial like [#44]'s, the pilot of
+[#61], the experiments of [#437] to [#439], a result against corte included. So far only
+principles 1 and 2 rest on a trial; the rest rest on cases and on what the maintainer chose. A
+study of another tool says what to test here, not what is true of corte. For any principle, keep
+asking what result would make corte choose the other way.
+
 [#22]: https://github.com/fedeya/corte/issues/22
 [#30]: https://github.com/fedeya/corte/issues/30
 [#44]: https://github.com/fedeya/corte/issues/44
 [#45]: https://github.com/fedeya/corte/issues/45
+[#47]: https://github.com/fedeya/corte/issues/47
 [#51]: https://github.com/fedeya/corte/issues/51
+[#61]: https://github.com/fedeya/corte/issues/61
 [#70]: https://github.com/fedeya/corte/issues/70
 [#74]: https://github.com/fedeya/corte/issues/74
 [#93]: https://github.com/fedeya/corte/issues/93
 [#96]: https://github.com/fedeya/corte/issues/96
+[#104]: https://github.com/fedeya/corte/issues/104
 [#117]: https://github.com/fedeya/corte/issues/117
 [#163]: https://github.com/fedeya/corte/issues/163
 [#183]: https://github.com/fedeya/corte/issues/183
@@ -245,7 +269,11 @@ way. What follows from the rules there doesn't need saying twice.
 [#411]: https://github.com/fedeya/corte/issues/411
 [#415]: https://github.com/fedeya/corte/issues/415
 [#419]: https://github.com/fedeya/corte/issues/419
-[#429]: https://github.com/fedeya/corte/issues/429
 [#423]: https://github.com/fedeya/corte/issues/423
+[#429]: https://github.com/fedeya/corte/issues/429
 [#430]: https://github.com/fedeya/corte/issues/430
 [#431]: https://github.com/fedeya/corte/issues/431
+[#436]: https://github.com/fedeya/corte/issues/436
+[#437]: https://github.com/fedeya/corte/issues/437
+[#438]: https://github.com/fedeya/corte/issues/438
+[#439]: https://github.com/fedeya/corte/issues/439
