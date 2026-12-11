@@ -9,6 +9,8 @@ use skia_safe::{
     Canvas, ContourMeasureIter, Data, Font, FontHinting, FontMgr, Matrix, Paint, Path, PathBuilder,
     Rect, TileMode, Typeface, canvas::SaveLayerRec, image_filters,
 };
+use std::cell::RefCell;
+use std::collections::HashMap;
 
 pub(crate) struct Face {
     face: Typeface,
@@ -58,6 +60,37 @@ fn drawing_font(face: &Face, size: f32) -> Font {
     let mut font = Font::from_typeface(face.face.clone(), size);
     font.set_hinting(FontHinting::None);
     font
+}
+
+/// The size outlines are kept at: the one Skia itself cuts every outline at before scaling it.
+const OUTLINE_SIZE: f32 = 64.;
+
+thread_local! {
+    // Each glyph's outline at `OUTLINE_SIZE`, by its typeface, on the thread that draws with it.
+    // Skia finds an outline behind a lock all its threads share, so frames drawn at once would
+    // wait on each other for every letter; unhinted, an outline only scales with the font's size.
+    static OUTLINES: RefCell<HashMap<(u32, u16), Option<Path>>> = RefCell::new(HashMap::new());
+}
+
+/// A glyph's outline at `size`, from its origin on the baseline, added to `outline` where `place`
+/// puts it.
+fn add_outline(outline: &mut PathBuilder, face: &Face, id: u16, size: f32, place: &Matrix) {
+    const KEPT: usize = 1 << 15;
+    let key = (u32::from(face.face.unique_id()), id);
+    let path = OUTLINES.with_borrow_mut(|outlines| {
+        if outlines.len() >= KEPT && !outlines.contains_key(&key) {
+            outlines.clear();
+        }
+        outlines
+            .entry(key)
+            .or_insert_with(|| drawing_font(face, OUTLINE_SIZE).get_path(id))
+            .clone()
+    });
+    if let Some(path) = path {
+        let mut m = *place;
+        m.pre_scale((size / OUTLINE_SIZE, size / OUTLINE_SIZE), None);
+        outline.add_path_with_transform(&path, &m, None);
+    }
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -162,16 +195,17 @@ pub(crate) fn draw(
             let Some(place) = place else { continue };
             for glyph in &line.glyphs[cluster.glyphs.clone()] {
                 let face = &frame.assets.fonts[glyph.font];
-                let font = drawing_font(face, runs[cluster.run].size);
+                let size = runs[cluster.run].size;
                 let Ok(id) = u16::try_from(glyph.id) else {
                     continue;
                 };
                 let mut m = place;
                 m.pre_translate((glyph.x, glyph.y));
                 if face.color {
+                    let font = drawing_font(face, size);
                     paint(cluster.run, Some(outline.detach()), Some((&font, id, &m)))?;
-                } else if let Some(path) = font.get_path(id) {
-                    outline.add_path_with_transform(&path, &m, None);
+                } else {
+                    add_outline(&mut outline, face, id, size, &m);
                 }
             }
         }
@@ -249,15 +283,16 @@ pub(crate) fn draw_paragraph(
             holding = Some(cluster.run);
             for glyph in &line.glyphs[cluster.glyphs.clone()] {
                 let face = &frame.assets.fonts[glyph.font];
-                let font = drawing_font(face, runs[cluster.run].size);
+                let size = runs[cluster.run].size;
                 let Ok(id) = u16::try_from(glyph.id) else {
                     continue;
                 };
                 let m = Matrix::translate((left + glyph.x, baseline + glyph.y));
                 if face.color {
+                    let font = drawing_font(face, size);
                     paint(cluster.run, Some(outline.detach()), Some((&font, id, &m)))?;
-                } else if let Some(path) = font.get_path(id) {
-                    outline.add_path_with_transform(&path, &m, None);
+                } else {
+                    add_outline(&mut outline, face, id, size, &m);
                 }
             }
         }
@@ -299,13 +334,13 @@ pub(crate) fn paragraph_detail(
                     let mut bounds = [Rect::default()];
                     font.get_bounds(&[id], &mut bounds, None);
                     ink.join(bounds[0].with_offset((glyph.x, glyph.y)));
-                    if let Some((x, y)) = origin
-                        && let Some(path) = font.get_path(id)
-                    {
-                        outline.add_path_with_transform(
-                            &path,
+                    if let Some((x, y)) = origin {
+                        add_outline(
+                            &mut outline,
+                            &faces[glyph.font],
+                            id,
+                            size,
                             &Matrix::translate((x + glyph.x, y + glyph.y)),
-                            None,
                         );
                     }
                 }
@@ -319,4 +354,36 @@ pub(crate) fn paragraph_detail(
             }
         })
         .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const INTER: &[u8] =
+        include_bytes!("../../../../examples/hello-video/assets/Inter-SemiBold.otf");
+
+    #[test]
+    fn a_kept_outline_scaled_is_the_outline_at_that_size() {
+        let face = Face::new(INTER).unwrap();
+        for size in [7.5, 28., 64., 120., 311.] {
+            let font = drawing_font(&face, size);
+            for id in [36u16, 68, 87, 300, 900] {
+                let direct = font.get_path(id).unwrap();
+                let mut kept = PathBuilder::new();
+                add_outline(&mut kept, &face, id, size, &Matrix::new_identity());
+                let kept = kept.detach();
+                assert_eq!(direct.count_points(), kept.count_points());
+                let (a, b) = (direct.bounds(), kept.bounds());
+                for (a, b) in [
+                    (a.left, b.left),
+                    (a.top, b.top),
+                    (a.right, b.right),
+                    (a.bottom, b.bottom),
+                ] {
+                    assert!((a - b).abs() <= 1e-4 * size, "glyph {id} at {size}: {a} {b}");
+                }
+            }
+        }
+    }
 }

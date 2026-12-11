@@ -746,7 +746,7 @@ impl SkiaText {
             })
             .collect();
         Ok(LaidText {
-            text: laid.text,
+            text: laid.text.clone(),
             starts: laid.starts.iter().map(|&start| start as u32).collect(),
             lines,
         })

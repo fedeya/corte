@@ -115,7 +115,7 @@ impl Assets {
         runs: &[paragraph::Run<'_>],
         spacing: f32,
         width: Option<f32>,
-    ) -> Result<paragraph::Paragraph> {
+    ) -> Result<Arc<paragraph::Paragraph>> {
         paragraph::lay(&self.paragraphs, runs, spacing, width)
     }
 
