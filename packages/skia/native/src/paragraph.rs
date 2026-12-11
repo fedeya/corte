@@ -24,6 +24,9 @@ struct Contexts {
 /// it names and the others are its fallbacks, in the order they were declared.
 pub struct Engine {
     contexts: Mutex<Contexts>,
+    /// Paragraphs already laid out: a text is laid out to measure it and again to draw it, and a
+    /// text that stays on screen is the same paragraph on every frame.
+    laid: Mutex<Laid>,
     /// Each font's blob id, by its index: which declared font a shaped run fell on.
     fonts: HashMap<u64, usize>,
     names: Vec<String>,
@@ -53,9 +56,48 @@ impl Engine {
                 fonts: context,
                 layouts: LayoutContext::new(),
             }),
+            laid: Mutex::default(),
             fonts: ids,
             names,
         })
+    }
+}
+
+/// What a paragraph's layout depends on: its text, each run's start, font, size and badge width,
+/// the letter spacing and the width it breaks at, the numbers by their bits.
+#[derive(PartialEq, Eq, Hash)]
+struct Key {
+    text: String,
+    runs: Vec<(usize, usize, u32, Option<u32>)>,
+    spacing: u32,
+    width: Option<u32>,
+}
+
+/// The paragraphs laid out lately, in two generations: one found in the older moves to the newer,
+/// and when the newer fills up it becomes the older, so what's no longer asked for is dropped.
+#[derive(Default)]
+struct Laid {
+    newer: HashMap<Key, Arc<Paragraph>>,
+    older: HashMap<Key, Arc<Paragraph>>,
+}
+
+impl Laid {
+    const GENERATION: usize = 4096;
+
+    fn get(&mut self, key: &Key) -> Option<Arc<Paragraph>> {
+        if let Some(found) = self.newer.get(key) {
+            return Some(found.clone());
+        }
+        let (key, found) = self.older.remove_entry(key)?;
+        self.insert(key, found.clone());
+        Some(found)
+    }
+
+    fn insert(&mut self, key: Key, paragraph: Arc<Paragraph>) {
+        if self.newer.len() >= Self::GENERATION {
+            self.older = std::mem::take(&mut self.newer);
+        }
+        self.newer.insert(key, paragraph);
     }
 }
 
@@ -123,7 +165,7 @@ pub fn lay(
     runs: &[Run<'_>],
     spacing: f32,
     width: Option<f32>,
-) -> Result<Paragraph> {
+) -> Result<Arc<Paragraph>> {
     ensure!(
         spacing.is_finite(),
         "letter spacing is outside Skia's coordinate range"
@@ -143,12 +185,27 @@ pub fn lay(
             text.push_str(run.text);
         }
     }
-    let mut guard = engine
-        .contexts
-        .lock()
-        .map_err(|_| anyhow::anyhow!("text layout poisoned"))?;
+    let poisoned = || anyhow::anyhow!("text layout poisoned");
+    let key = Key {
+        text,
+        runs: runs
+            .iter()
+            .zip(&starts)
+            .map(|(run, start)| {
+                let badge = run.badge.map(f32::to_bits);
+                (*start, run.font, run.size.to_bits(), badge)
+            })
+            .collect(),
+        spacing: spacing.to_bits(),
+        width: width.map(f32::to_bits),
+    };
+    if let Some(found) = engine.laid.lock().map_err(|_| poisoned())?.get(&key) {
+        return Ok(found);
+    }
+    let text = key.text.as_str();
+    let mut guard = engine.contexts.lock().map_err(|_| poisoned())?;
     let Contexts { fonts, layouts } = &mut *guard;
-    let mut builder = layouts.ranged_builder(fonts, &text, 1., false);
+    let mut builder = layouts.ranged_builder(fonts, text, 1., false);
     if spacing != 0. {
         builder.push_default(StyleProperty::LetterSpacing(spacing));
     }
@@ -187,17 +244,24 @@ pub fn lay(
             });
         }
     }
-    let mut layout: Layout<u32> = builder.build(&text);
+    let mut layout: Layout<u32> = builder.build(text);
     layout.break_all_lines(width.map(|width| width.max(0.)));
     let lines = layout
         .lines()
-        .map(|line| lay_line(engine, &line, &text))
+        .map(|line| lay_line(engine, &line, text))
         .collect();
-    Ok(Paragraph {
-        text,
+    drop(guard);
+    let paragraph = Arc::new(Paragraph {
+        text: key.text.clone(),
         starts,
         lines,
-    })
+    });
+    engine
+        .laid
+        .lock()
+        .map_err(|_| poisoned())?
+        .insert(key, paragraph.clone());
+    Ok(paragraph)
 }
 
 fn lay_line(engine: &Engine, line: &parley::Line<'_, u32>, text: &str) -> Line {
@@ -353,6 +417,32 @@ mod tests {
             .iter()
             .map(|line| paragraph.text[line.text.clone()].trim_end())
             .collect()
+    }
+
+    #[test]
+    fn a_paragraph_is_laid_out_once_for_what_it_depends_on() {
+        let engine = engine();
+        let first = lay(&engine, &[run("one two", 0)], 0., Some(900.)).unwrap();
+        let again = lay(&engine, &[run("one two", 0)], 0., Some(900.)).unwrap();
+        assert!(Arc::ptr_eq(&first, &again));
+        // Another width, spacing, font, size or split in runs is another paragraph.
+        for other in [
+            lay(&engine, &[run("one two", 0)], 0., Some(100.)).unwrap(),
+            lay(&engine, &[run("one two", 0)], 2., Some(900.)).unwrap(),
+            lay(&engine, &[run("one two", 1)], 0., Some(900.)).unwrap(),
+            lay(&engine, &[run("one ", 0), run("two", 0)], 0., Some(900.)).unwrap(),
+        ] {
+            assert!(!Arc::ptr_eq(&first, &other));
+        }
+        assert_eq!(first.lines.len(), 1);
+        assert_eq!(lay(&engine, &[run("one two", 0)], 0., Some(100.)).unwrap().lines.len(), 2);
+        // What's laid out since doesn't push out a paragraph still asked for.
+        for index in 0..3 * Laid::GENERATION {
+            lay(&engine, &[run(&format!("text {index}"), 0)], 0., None).unwrap();
+            if index % 1000 == 0 {
+                assert!(Arc::ptr_eq(&first, &lay(&engine, &[run("one two", 0)], 0., Some(900.)).unwrap()));
+            }
+        }
     }
 
     #[test]
