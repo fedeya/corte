@@ -178,6 +178,12 @@ export default defineConfig({
       },
     },
     {
+      // A decoder is where a value of any shape gets its type: its parsers take one and give the
+      // schema's, as Schema's own do, and its test compares what two decoders make of any value.
+      files: ["packages/core/src/internal/quick.ts", "packages/core/test/quick.test.ts"],
+      rules: { "quality/no-unknown-returns": "off", "quality/no-unsafe-dictionary-type": "off" },
+    },
+    {
       // The Effect UI adapter speaks Effect UI's untyped side: an element's props are a
       // Record<string, unknown>, a builder's `children` implementation returns unknown as Effect UI's
       // own do, and a component's defect is any value. It assembles scene nodes that Scene.decode checks.
