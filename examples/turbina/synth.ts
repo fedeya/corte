@@ -1,9 +1,10 @@
-import { Animation, Speech } from "corte-video"
+import { Animation, Sound, Speech } from "corte-video"
 
 // Turbina's instruments, synthesized in TypeScript: wind and lapwings over the pampa, a cowbell, a
 // cow, and acid house: a 303 through a ladder filter, 909 drums, an 808 cowbell, a hoover. Each is
 // a voice, a function of the seconds since it started, built fresh for every note, so it keeps
-// whatever state it needs; `play` lays one on a bus. The score and the effects are made of them.
+// whatever state it needs; `play` lays one on a bus, and `sampled` makes a bus a sound the film
+// plays. The score and the effects are made of them.
 
 export const rate = 48_000
 export const tau = Math.PI * 2
@@ -103,6 +104,27 @@ export const play = (bus: Bus, start: number, seconds: number, make: () => Voice
   const voice = make()
   const length = Math.round(seconds * rate)
   for (let index = 0; index < length; index++) bus.add(start + index, voice(index / rate) * gain, pan)
+}
+
+const made = new Map<string, Sound.Sound>()
+
+/**
+ * A sound of voices that keep state, as a filter does: `seconds` of a bus, filled once. A film
+ * finds a sound by its name, so one name is one sound, however often it's asked for.
+ */
+export const sampled = (
+  name: string,
+  seconds: number,
+  fill: (bus: Bus) => void,
+  role: "music" | "ambience" | "effects" = "music",
+): Sound.Sound => {
+  const known = made.get(name)
+  if (known !== undefined) return known
+  const bus = new Bus(at(seconds))
+  fill(bus)
+  const sound = Sound.fromSamples(`turbina/${name}`, { sampleRate: rate, channels: [bus.left, bus.right], role })
+  made.set(name, sound)
+  return sound
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -222,6 +244,13 @@ export interface Acid {
   /** Samples a sixteenth lasts. */
   readonly step: number
   readonly steps: ReadonlyArray<Step>
+  /** The step of the pattern it starts on: a phrase from the middle of a line. */
+  readonly first?: number
+  /**
+   * Steps played before `from` and not heard, so a phrase from the middle of a line starts as the
+   * line would be there: its filter open, its slide under way.
+   */
+  readonly lead?: number
   readonly transpose?: number
   /** Cutoff in hertz and resonance from 0 to 1, at a sample from `from`. */
   readonly cutoff: (sample: number) => number
@@ -233,10 +262,19 @@ export interface Acid {
   readonly echo?: number
 }
 
-/** A 303 line into `bus`: a saw through a four-pole ladder, an envelope on the filter, slides and accents. */
+/** How long a line rings on after its last step: its gate closing. */
+const release = Math.round(rate * 0.03)
+
+/**
+ * A 303 line into `bus`: a saw through a four-pole ladder, an envelope on the filter, slides and
+ * accents, and a dotted eighth of echo to each side after it.
+ */
 export const acid = (bus: Bus, spec: Acid) => {
   const length = spec.to - spec.from
-  const dry = new Float32Array(length)
+  const lead = Math.round((spec.lead ?? 0) * spec.step)
+  const dry = new Float32Array(length + release)
+  const count = spec.steps.length
+  const stepAt = (index: number) => spec.steps[(((index + (spec.first ?? 0)) % count) + count) % count]
   let phase = 0
   let frequency = 110
   let target = 110
@@ -244,14 +282,14 @@ export const acid = (bus: Bus, spec: Acid) => {
   let amp = 0
   let accent = false
   let [s1, s2, s3, s4, i1, i2, i3, i4] = [0, 0, 0, 0, 0, 0, 0, 0]
-  let last = -1
+  let last: number | undefined
   const decay = spec.decay ?? 0.18
-  for (let index = 0; index < length; index++) {
+  for (let index = -lead; index < length + release; index++) {
     const stepIndex = Math.floor(index / spec.step)
     const within = index - stepIndex * spec.step
-    const current = spec.steps[stepIndex % spec.steps.length] ?? { note: null, accent: false, slide: false }
-    const previous = spec.steps[(stepIndex + spec.steps.length - 1) % spec.steps.length]
-    if (stepIndex !== last) {
+    const current = stepAt(stepIndex) ?? { note: null, accent: false, slide: false }
+    const previous = stepAt(stepIndex - 1)
+    if (stepIndex !== last && index < length) {
       last = stepIndex
       if (current.note !== null) {
         target = hz(current.note + (spec.transpose ?? 0))
@@ -262,7 +300,7 @@ export const acid = (bus: Bus, spec: Acid) => {
         }
       }
     }
-    const gate = current.note !== null && (current.slide || within < spec.step * 0.55)
+    const gate = index < length && current.note !== null && (current.slide || within < spec.step * 0.55)
     frequency += (target - frequency) * 0.0016
     amp += ((gate ? (accent ? 1.25 : 1) : 0) - amp) * (gate ? 0.02 : 0.006)
     env *= Math.exp(-1 / (decay * rate * (accent ? 0.7 : 1)))
@@ -282,13 +320,13 @@ export const acid = (bus: Bus, spec: Acid) => {
     s4 = s3 + 0.3 * i4 + (1 - f) * s4
     i4 = s3
     input = s4
-    dry[index] = Math.tanh(input * (spec.drive ?? 1.6)) * amp
+    if (index >= 0) dry[index] = Math.tanh(input * (spec.drive ?? 1.6)) * amp
   }
   const gain = spec.gain ?? 0.5
   const echo = spec.echo ?? 0.3
   // A dotted eighth to the left, then to the right.
   const delay = Math.round(spec.step * 3)
-  for (let index = 0; index < length; index++) {
+  for (let index = 0; index < dry.length; index++) {
     const value = dry[index] ?? 0
     bus.add(spec.from + index, value * gain, 0)
     bus.add(spec.from + index + delay, value * gain * echo, -0.7)
@@ -439,7 +477,6 @@ export const creak = (seed: number): Voice => {
   }
 }
 
-/** The missing texture's hum, and its glitches. */
 /** Something crunchy being bitten, and a texture breaking as it goes. */
 export const crunch = (seed: number): Voice => {
   const n = noise(seed)
@@ -482,71 +519,7 @@ export const moo = (seconds = 1.25, pitch = 1): Voice => {
 }
 
 // ---------------------------------------------------------------------------------------------
-// Post: things done to what's already mixed.
-
-/** Fewer samples and fewer bits, over a stretch of the bus. */
-export const crush = (bus: Bus, from: number, to: number, hold: number, bits: number) => {
-  const levels = 2 ** bits
-  for (const channel of [bus.left, bus.right]) {
-    let held = 0
-    for (let index = from; index < to; index++) {
-      if ((index - from) % hold === 0) held = Math.round((channel[index] ?? 0) * levels) / levels
-      channel[index] = held
-    }
-  }
-}
-
-/** The tape stopping: what's left of the stretch, played slower and slower until it stops. */
-export const tapeStop = (bus: Bus, from: number, to: number) => {
-  const length = to - from
-  for (const channel of [bus.left, bus.right]) {
-    const source = channel.slice(from, to)
-    let position = 0
-    for (let index = 0; index < length; index++) {
-      const speed = (1 - index / length) ** 1.6
-      const whole = Math.floor(position)
-      const a = source[whole] ?? 0
-      const b = source[whole + 1] ?? 0
-      channel[from + index] = (a + (b - a) * (position - whole)) * Math.min(1, (length - index) / (rate * 0.05))
-      position += speed
-    }
-  }
-}
-
-/** A little room: Schroeder's combs and allpasses, on a send. */
-export const reverb = (send: Bus, into: Bus, amount: number) => {
-  const combs = [1557, 1617, 1491, 1422]
-  const passes = [225, 556]
-  for (const [index, channel] of [send.left, send.right].entries()) {
-    const out = index === 0 ? into.left : into.right
-    const spread = index * 23
-    const buffers = combs.map((size) => new Float32Array(size + spread))
-    const positions = combs.map(() => 0)
-    const damp = combs.map(() => 0)
-    const allpass = passes.map((size) => new Float32Array(size + spread))
-    const allPositions = passes.map(() => 0)
-    for (let at = 0; at < channel.length; at++) {
-      const input = (channel[at] ?? 0) * 0.3
-      let sum = 0
-      buffers.forEach((buffer, k) => {
-        const p = positions[k] ?? 0
-        const value = buffer[p] ?? 0
-        damp[k] = value * 0.6 + (damp[k] ?? 0) * 0.4
-        buffer[p] = input + (damp[k] ?? 0) * 0.84
-        positions[k] = (p + 1) % buffer.length
-        sum += value
-      })
-      allpass.forEach((buffer, k) => {
-        const p = allPositions[k] ?? 0
-        const delayed = buffer[p] ?? 0
-        buffer[p] = sum + delayed * 0.5
-        sum = delayed - sum * 0.5
-        allPositions[k] = (p + 1) % buffer.length
-      })
-      out[at] = (out[at] ?? 0) + sum * amount
-    }
-  }
-}
+// What leads into a drop, and levels.
 
 /** Noise swept up a band, louder and higher as it goes: what comes before a drop. */
 export const riser = (bus: Bus, from: number, to: number, gain = 0.25) => {

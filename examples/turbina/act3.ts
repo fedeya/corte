@@ -2,7 +2,7 @@ import { Easing, Animation, Cut, Moment, type Space, Video } from "corte-video"
 import { Schema } from "effect"
 import { landscape, missing } from "./act1.ts"
 import { beatNow, cream, filmTime, full, ink, magenta, PampaView, pulse, Vignette } from "./look.ts"
-import { Said } from "./script.ts"
+import { Said, Walk } from "./script.ts"
 import { Skin, type Eyes } from "./skin.ts"
 import { air, cow, dusk, type Entry, heading, type Mesh, type Vec3 } from "./world.ts"
 import { CrimsonItalic, Inter, Mono, Monoton } from "./fonts.ts"
@@ -20,25 +20,31 @@ const stop: Vec3 = [1.35, 0, 1.25]
 /** The fox is modelled facing -z, as Spot is. */
 const foxFacing = (from: Vec3, to: Vec3) => heading(from, to)
 
-/** The fox, `walked` frames after it came, at the shot's `frame`: walking in, then stopping to look at her. */
-const foxAt = (frame: number, walked: number): Space.Thing<Mesh> => {
-  const walk = Animation.progress(walked, { from: 0, to: 110, easing: Easing.easeOut })
-  const walking = walked >= 0 && walked < 106
-  const position = lerp3(enter, stop, walk)
+/** The fox, `now`: walking in for as long as `walk` says, then stopping to look at her. */
+const foxAt = (now: Video.Now, walk: typeof Walk.Type): Space.Thing<Mesh> => {
+  const stopped = Video.since(now, walk.end)
+  const walking = Video.since(now, walk.start) >= 0 && stopped < 0
+  const position = lerp3(
+    enter,
+    stop,
+    Moment.progress(now.at, { from: walk.start, to: walk.end, easing: Easing.easeOut }),
+  )
   const look =
-    walked < 106
+    stopped < 0
       ? foxFacing(enter, stop)
       : lerp(
           foxFacing(enter, stop),
           foxFacing(stop, [0, 0, 0]),
-          Animation.progress(walked, { from: 106, to: 120, easing: Easing.easeInOut }),
+          Animation.progress(stopped, { from: 0, to: 14, easing: Easing.easeInOut }),
         )
   return {
     mesh: "fox",
     position,
     rotation: [0, look, 0],
     color: "#FFFFFF",
-    animation: walking ? { clip: "Walk", time: frame / 30 } : { clip: "Survey", time: Math.max(0, walked - 106) / 30 },
+    animation: walking
+      ? { clip: "Walk", time: now.frame / now.fps }
+      : { clip: "Survey", time: Math.max(0, stopped) / now.fps },
   }
 }
 
@@ -46,18 +52,18 @@ const blink = (frame: number, at: ReadonlyArray<number>): boolean =>
   at.some((start) => frame >= start && frame < start + 5)
 
 /**
- * Dusk: a fox comes, `fox`, and asks; Spot answers, `mu`; she has returned, `returned`; and her eyes
+ * Dusk: a fox walks in, `fox`, and asks; Spot answers, `mu`; she has returned, `returned`; and her eyes
  * give her away where the narrator says "Mostly", `mostly`.
  */
 export const Bajon = Video.view({
   name: "Bajon",
-  props: Schema.Struct({ fox: Moment.Moment, mu: Said, returned: Said, mostly: Said }),
+  props: Schema.Struct({ fox: Walk, mu: Said, returned: Said, mostly: Said }),
   reads: { time: Video.Time },
   view: (h) => {
     const props = h.props
     const now = h.reads.time
     const { frame } = now
-    const walked = Video.since(now, props.fox)
+    const walked = Video.since(now, props.fox.start)
     const mostly = Video.since(now, props.mostly.start)
     const eyes: Eyes =
       mostly >= 0 && mostly < 20
@@ -65,7 +71,7 @@ export const Bajon = Video.view({
         : blink(frame, [180, 318, 420]) || (mostly >= 20 && mostly < 25)
           ? "closed"
           : "plain"
-    const fox = foxAt(frame, walked)
+    const fox = foxAt(now, props.fox)
     const answered = Video.since(now, props.mu.start) + 2
     const back = Video.since(now, props.returned.start) + 10
     let camera: Space.Camera
@@ -143,17 +149,19 @@ export const Bajon = Video.view({
 
 const cubeNearFox: Vec3 = [2.05, 0.2, 2.1]
 
-/** The fox finds the cube, looks at it, is told not to, and lunges for it, `lunged` frames ago. */
-const FinOutro = (h: Video.H, frame: number, lunged: number) => {
+/** The fox finds the cube, looks at it, is told not to, and lunges for it, from `lunge` until its `bite`. */
+const FinOutro = (h: Video.H, now: Video.Now, lunge: Moment.Moment, bite: Moment.Moment) => {
+  const { frame } = now
+  const lunged = Video.since(now, lunge)
   const look = Animation.progress(frame, { from: 8, to: 28, easing: Easing.easeInOut })
-  const pounce = Animation.progress(lunged, { from: 0, to: 12, easing: Easing.easeIn })
+  const pounce = Moment.progress(now.at, { from: lunge, to: bite, easing: Easing.easeIn })
   const position = lerp3(stop, [cubeNearFox[0] - 0.25, 0, cubeNearFox[2] - 0.25], pounce)
   const fox: Space.Thing<Mesh> = {
     mesh: "fox",
     position,
     rotation: [0, lerp(foxFacing(stop, [0, 0, 0]), foxFacing(stop, cubeNearFox), look), 0],
     color: "#FFFFFF",
-    animation: lunged < 0 ? { clip: "Survey", time: (frame + 260) / 30 } : { clip: "Run", time: lunged / 30 },
+    animation: lunged < 0 ? { clip: "Survey", time: (frame + 260) / now.fps } : { clip: "Run", time: lunged / now.fps },
   }
   const camera: Space.Camera = {
     position: lerp3([3.3, 0.6, 0.45], [3.05, 0.5, 0.7], frame / 100),
@@ -162,7 +170,8 @@ const FinOutro = (h: Video.H, frame: number, lunged: number) => {
     focus: { blur: 0.018 },
   }
   const things: Array<Entry> = [cow({ position: [0, 0, 0], heading: spotHeading, texture: "skin" }), fox]
-  if (lunged < 10) things.push(missing(frame, cubeNearFox))
+  // The cube is in its mouth a moment before the bite is heard.
+  if (Video.since(now, bite) < -3) things.push(missing(frame, cubeNearFox))
   const world = air(
     dusk,
     camera,
@@ -242,6 +251,6 @@ export const Fin = Video.view({
     const titled = Video.since(now, title)
     if (titled >= 0) return TitleCard(h, now, h.reads.cut, titled)
     if (Video.since(now, bite) >= 0) return h.rect.style({ fill: "#000000" }).geometry(full)
-    return FinOutro(h, now.frame, Video.since(now, lunge))
+    return FinOutro(h, now, lunge, bite)
   },
 })

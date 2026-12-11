@@ -1,8 +1,8 @@
-import { Result } from "effect"
-import { Easing, Animation, Scene, Space, Text, Video } from "corte-video"
-import { clamp01, Film, full, lerp, type Part, Stamp, type Token, Typed } from "./look.ts"
+import { Easing, Animation, Moment, Scene, Space, Text, Video } from "corte-video"
+import { Result, Schema } from "effect"
+import { type Ctx, clamp01, Film, full, lerp, type Part, Stamp, type Token, Typed } from "./look.ts"
 import { Stage, type StageThing } from "./sources.ts"
-import { bar, type Era, eras, height, startOf, total, width } from "./timeline.ts"
+import { type Era, eras, height, width } from "./timeline.ts"
 import { Black, Bold, Fell, FellItalic, Mono } from "./fonts.ts"
 
 // Today, and the cut: every frame of the film is a function of its number, so this era can play
@@ -92,7 +92,8 @@ const scrub = (frame: number) =>
     ),
   )
 
-const yearAt = (frame: number) => [...eras].reverse().find(({ name }) => frame >= startOf(name))?.year ?? 1878
+const yearAt = (ctx: Ctx, frame: number) =>
+  [...eras].reverse().find(({ name }) => frame >= ctx.placed(name).start)?.year ?? 1878
 
 /** The film drawn at a frame, as the frame lays it out, shrunk to `width` wide in a box with rounded corners. */
 const Thumbnail = (
@@ -130,14 +131,27 @@ const wall: ReadonlyArray<readonly [Era, number]> = [
   ["triangles", 70],
 ]
 
-const slams: ReadonlyArray<readonly [number, string]> = [
-  [180, "NO CAMERA."],
-  [195, "NO BROWSER."],
-  [210, "NO GPU."],
-  [225, "JUST TYPESCRIPT."],
-]
+/** The four slams, one a beat: no camera, no browser, no GPU, just TypeScript. */
+export const NowMarks = Schema.Struct({
+  /** The code gives way to the wall of eras. */
+  wall: Moment.Moment,
+  camera: Moment.Moment,
+  browser: Moment.Moment,
+  gpu: Moment.Moment,
+  typescript: Moment.Moment,
+  /** The wall goes dark for the setup. */
+  setup: Moment.Moment,
+})
 
-export const Now: Part = (h, { frame }, ctx) => {
+export const Now: Part<typeof NowMarks.Type> = (h, now, ctx, marks) => {
+  const { frame } = now
+  // What each slam says, the last first.
+  const slams = [
+    [marks.typescript, "JUST TYPESCRIPT."],
+    [marks.gpu, "NO GPU."],
+    [marks.browser, "NO BROWSER."],
+    [marks.camera, "NO CAMERA."],
+  ] as const
   // A night with a violet glow, ruled every 120 pixels.
   const backdrop = h.group
     .geometry(full)
@@ -166,8 +180,11 @@ export const Now: Part = (h, { frame }, ctx) => {
           .style({ fill: "#FFFFFF", opacity: 0.04 }),
       ),
     )
+  // Frames since the wall came up, and since it went dark for the setup.
+  const walled = Video.since(now, marks.wall)
+  const setup = Video.since(now, marks.setup)
   // Today, the code: a view that draws the film from a frame number.
-  if (frame < 120) {
+  if (walled < 0) {
     let left = Math.max(0, (frame - 8) * 2.4)
     const lines = code.map((tokens) => {
       const count = Math.min(
@@ -179,7 +196,7 @@ export const Now: Part = (h, { frame }, ctx) => {
         .style({ fontSize: 31, fill: plain, font: Mono })
         .children(...(count === 0 ? [" "] : Typed(h, tokens, count)))
     })
-    const cardIn = Animation.spring({ frame, fps: 30, damping: 18 })
+    const cardIn = Animation.spring({ frame, fps: now.fps, damping: 18 })
     const at = scrub(frame)
     const screen = { width: 704, height: 396 }
     // The editor, sliding in from the left: its window's buttons and name, and the code typed in it.
@@ -217,14 +234,17 @@ export const Now: Part = (h, { frame }, ctx) => {
         h.label.style({ fontSize: 26, fill: lilac, font: Bold, letterSpacing: 8 }).children("FRAME"),
         h.label
           .style({ fontSize: 132, fill: cream, font: Mono })
-          .children(String(at).padStart(4, "0"), h.span.style({ fontSize: 44, fill: muted }).children(` / ${total}`)),
+          .children(
+            String(at).padStart(4, "0"),
+            h.span.style({ fontSize: 44, fill: muted }).children(` / ${ctx.total}`),
+          ),
         h.group
           .style({ shadow: { x: 0, y: 20, blur: 36, color: "#000000", opacity: 0.6 } })
           .children(
             Thumbnail(h, "now", ctx.film(h, at), screen),
             h.group
               .overlap({ padding: { left: 8, top: 14 } })
-              .children(Tag(h, String(yearAt(at)), lime, { x: 10, y: 5 }, 6)),
+              .children(Tag(h, String(yearAt(ctx, at)), lime, { x: 10, y: 5 }, 6)),
           ),
         // The film's timeline: where each era starts, and the playhead.
         h.group
@@ -235,7 +255,7 @@ export const Now: Part = (h, { frame }, ctx) => {
             ...eras.map(({ name }) =>
               h.rect
                 .geometry({
-                  at: { x: `${(startOf(name) / total) * 100}%`, y: "50%" },
+                  at: { x: `${(ctx.placed(name).start / ctx.total) * 100}%`, y: "50%" },
                   anchor: "center",
                   width: 2,
                   height: 24,
@@ -243,7 +263,7 @@ export const Now: Part = (h, { frame }, ctx) => {
                 .style({ fill: muted }),
             ),
             h.rect
-              .geometry({ at: { x: `${(at / total) * 100}%`, y: "50%" }, anchor: "center", width: 6, height: 48 })
+              .geometry({ at: { x: `${(at / ctx.total) * 100}%`, y: "50%" }, anchor: "center", width: 6, height: 48 })
               .style({ fill: lime, radius: 3 }),
           ),
       )
@@ -257,28 +277,30 @@ export const Now: Part = (h, { frame }, ctx) => {
     )
   }
   // Every frame you just saw: the wall of eras, all playing.
-  const out = Animation.progress(frame, { from: 120, to: 174, easing: Easing.easeInOut })
+  const out = Animation.progress(walled, { from: 0, to: 54, easing: Easing.easeInOut })
   const scale = lerp(3.2, 0.9, out)
   const tile = { width: 600, height: 337.5 }
   const tiles = wall.map(([era, offset], index) => {
-    const length = (eras.find(({ name }) => name === era)?.bars ?? 1) * bar
-    const local = (offset + frame - 120) % length
+    const { start, length } = ctx.placed(era)
+    const local = (offset + walled) % length
     return h.group(
-      Thumbnail(h, `wall ${index}`, ctx.film(h, startOf(era) + local), tile, 14),
+      Thumbnail(h, `wall ${index}`, ctx.film(h, start + local), tile, 14),
       h.group
         .geometry(full)
         .overlap({ padding: { left: 8, bottom: 9 }, align: { x: "start", y: "end" } })
         .children(Tag(h, String(eras.find(({ name }) => name === era)?.year ?? ""), cream, { x: 8, y: 4 }, 5)),
     )
   })
-  const dim = Animation.progress(frame, { from: 176, to: 182, easing: Easing.easeOut })
-  const dark = Animation.progress(frame, { from: 238, to: 248, easing: Easing.easeOut })
-  const slam = [...slams].reverse().find(([at]) => frame >= at)
-  const age = slam === undefined ? 0 : frame - slam[0]
-  const punch = Animation.spring({ frame: age, fps: 30, damping: 12, stiffness: 320 })
-  const shake = slam === undefined || frame >= 240 ? 0 : 16 * Math.exp(-age / 4)
-  const cut = Animation.progress(frame, { from: 246, to: 258, easing: Easing.easeOut })
-  const strike = Animation.progress(frame, { from: 274, to: 284, easing: Easing.easeInOut })
+  // The wall dims under the words, from just before the first.
+  const dim = Animation.progress(Video.since(now, marks.camera), { from: -4, to: 2, easing: Easing.easeOut })
+  const dark = Animation.progress(setup, { from: -2, to: 8, easing: Easing.easeOut })
+  // The last slam to have landed, and how many frames ago.
+  const slam = slams.map(([mark, text]) => ({ age: Video.since(now, mark), text })).find(({ age }) => age >= 0)
+  const age = slam?.age ?? 0
+  const punch = Animation.spring({ frame: age, fps: now.fps, damping: 12, stiffness: 320 })
+  const shake = slam === undefined || setup >= 0 ? 0 : 16 * Math.exp(-age / 4)
+  const cut = Animation.progress(setup, { from: 6, to: 18, easing: Easing.easeOut })
+  const strike = Animation.progress(setup, { from: 34, to: 44, easing: Easing.easeInOut })
   return h.group.geometry(full).children(
     backdrop,
     h.group
@@ -294,7 +316,7 @@ export const Now: Part = (h, { frame }, ctx) => {
           .grid({ columns: 3, gap: 30 })
           .style({ blur: 5 * dim, color: { brightness: 1 - 0.68 * dim }, transform: { scale, rotation: -3 * dim } })
           .children(...tiles),
-        ...(slam === undefined || frame >= 240
+        ...(slam === undefined || setup >= 0
           ? []
           : [
               ...(age < 3 ? [h.rect.style({ fill: "#FFFFFF", opacity: 0.22 }).geometry(full)] : []),
@@ -303,23 +325,23 @@ export const Now: Part = (h, { frame }, ctx) => {
                 .overlap({ align: "center", padding: { top: 22 } })
                 .children(
                   h.group.style({ transform: { scale: lerp(1.7, 1, punch), skewX: -8 } }).children(
-                    slam[1] === "JUST TYPESCRIPT."
+                    slam.text === "JUST TYPESCRIPT."
                       ? h.group
                           .overlap({ padding: { x: 40, y: 18 } })
                           .style({ fill: "#3178C6", radius: 18 })
-                          .children(h.label.style({ fontSize: 170, fill: "#FFFFFF", font: Black }).children(slam[1]))
-                      : h.label.style({ fontSize: 200, fill: cream, font: Black }).children(slam[1]),
+                          .children(h.label.style({ fontSize: 170, fill: "#FFFFFF", font: Black }).children(slam.text))
+                      : h.label.style({ fontSize: 200, fill: cream, font: Black }).children(slam.text),
                   ),
                 ),
             ]),
       ),
     // In Spanish, a cut is called…
-    ...(frame < 246
+    ...(setup < 6
       ? []
       : [
           h.group
             .geometry({ align: "center" })
-            .style({ opacity: cut, transform: { scale: lerp(0.9, 1, cut) + (0.04 * (frame - 246)) / 54 } })
+            .style({ opacity: cut, transform: { scale: lerp(0.9, 1, cut) + (0.04 * (setup - 6)) / 54 } })
             .children(
               h.label.style({ fontSize: 280, fill: cream, font: Black }).children("cut"),
               // Struck through.
@@ -331,9 +353,7 @@ export const Now: Part = (h, { frame }, ctx) => {
                 }),
             ),
         ]),
-    ...(frame < 120 || frame >= 240
-      ? []
-      : [Stamp(h, frame + 60, ctx, { text: "2026", font: Black, fill: cream, start: 2 })]),
+    ...(setup >= 0 ? [] : [Stamp(h, frame + 60, ctx, { text: "2026", font: Black, fill: cream, start: 2 })]),
   )
 }
 
@@ -341,7 +361,6 @@ export const Now: Part = (h, { frame }, ctx) => {
 
 const letters = ["c", "o", "r", "t", "e"] as const
 const letterScale = 2.1
-const landAt = (index: number) => 1 + index * 4
 
 const features = [
   "VIDEO",
@@ -365,7 +384,18 @@ const Iris = (h: Video.H, center: { x: number; y: number }, radius: number) =>
     )
     .style({ fill: "#000000" })
 
-export const Corte: Part = (h, { frame }, ctx) => {
+/** The moments of the name: each letter's drop, how to get it clicking in, and the picture closing. */
+export const CorteMarks = Schema.Struct({
+  drops: Schema.Tuple([Moment.Moment, Moment.Moment, Moment.Moment, Moment.Moment, Moment.Moment]),
+  install: Moment.Moment,
+  ending: Moment.Moment,
+})
+
+export const Corte: Part<typeof CorteMarks.Type> = (h, now, ctx, marks) => {
+  const { frame } = now
+  const ended = Video.since(now, marks.ending)
+  // The last letter's fall, which the frame flashes under.
+  const last = Video.since(now, marks.drops[4])
   // Where each letter stands, from the font the model was cut from: the word is centered.
   const advance = letters.map((letter) =>
     Result.match(Text.layout(letter, { fonts: ctx.fonts, fontSize: 1, font: Black }), {
@@ -386,11 +416,12 @@ export const Corte: Part = (h, { frame }, ctx) => {
     target: [0, 0.2, 0],
     projection: { kind: "perspective", fov: 32 },
   }
-  const landings = letters.map((_, index) => frame - landAt(index))
+  // Each letter, so many frames into its fall: it lands six frames in, where its sound is.
+  const landings = marks.drops.map((drop) => Video.since(now, drop))
   const things: ReadonlyArray<StageThing> = [
     { mesh: "box", position: [0, -0.06, 0], scale: [60, 0.1, 60], color: "#1A1430" },
     ...letters.map((mesh, index): StageThing => {
-      const fall = Animation.spring({ frame: landings[index] ?? 0, fps: 30, damping: 13, stiffness: 300 })
+      const fall = Animation.spring({ frame: landings[index] ?? 0, fps: now.fps, damping: 13, stiffness: 300 })
       return {
         mesh,
         position: [0, 4.5 * (1 - fall), 0],
@@ -453,11 +484,11 @@ export const Corte: Part = (h, { frame }, ctx) => {
       })
       .style({ fill: cream, opacity: 0.35 })
   })
-  const tagline = Animation.spring({ frame: frame - 66, fps: 30, damping: 15 })
-  const install = Animation.spring({ frame: frame - 168, fps: 30, damping: 15 })
-  const ending = Animation.progress(frame, { from: 240, to: 258, easing: Easing.easeInOut })
-  const closing = Animation.progress(frame, { from: 244, to: 270 }) ** 2
-  const fin = Animation.progress(frame, { from: 274, to: 282, easing: Easing.easeOut })
+  const tagline = Animation.spring({ frame: frame - 66, fps: now.fps, damping: 15 })
+  const install = Animation.spring({ frame: Video.since(now, marks.install), fps: now.fps, damping: 15 })
+  const ending = Animation.progress(ended, { from: 0, to: 18, easing: Easing.easeInOut })
+  const closing = Animation.progress(ended, { from: 4, to: 30 }) ** 2
+  const fin = Animation.progress(ended, { from: 34, to: 42, easing: Easing.easeOut })
   const picture = h.group.geometry(full).children(
     h.rect
       .style({
@@ -483,9 +514,7 @@ export const Corte: Part = (h, { frame }, ctx) => {
           .geometry(full),
         ...dust,
       ),
-    ...(frame >= 17 && frame < 23
-      ? [h.rect.style({ fill: "#FFFFFF", opacity: 0.5 * (1 - (frame - 17) / 6) }).geometry(full)]
-      : []),
+    ...(last >= 0 && last < 6 ? [h.rect.style({ fill: "#FFFFFF", opacity: 0.5 * (1 - last / 6) }).geometry(full)] : []),
     // Under the name: what it is, what it does, and how to get it, each rising in.
     h.group
       .geometry(full)
@@ -502,7 +531,7 @@ export const Corte: Part = (h, { frame }, ctx) => {
           .children("TypeScript in. ", h.span.style({ fill: lime }).children("MP4"), " out."),
         h.group.row({ gap: 14, align: "center" }).children(
           ...features.map((feature, index) => {
-            const pop = Animation.spring({ frame: frame - (104 + index * 4), fps: 30, damping: 12 })
+            const pop = Animation.spring({ frame: frame - (104 + index * 4), fps: now.fps, damping: 12 })
             return h.group
               .overlap({ padding: { x: 14, y: 7 } })
               .style({
@@ -531,7 +560,7 @@ export const Corte: Part = (h, { frame }, ctx) => {
       ),
   )
   return h.group.geometry(full).children(
-    frame < 240
+    ended < 0
       ? picture
       : Film(
           h,
@@ -542,9 +571,9 @@ export const Corte: Part = (h, { frame }, ctx) => {
             .style({ color: { saturate: 1 - ending } })
             .children(picture),
         ),
-    ...(frame < 244 ? [] : [Iris(h, { x: 960, y: 520 }, Math.max(0.5, 1200 * (1 - closing)))]),
+    ...(ended < 4 ? [] : [Iris(h, { x: 960, y: 520 }, Math.max(0.5, 1200 * (1 - closing)))]),
     // The end card, as silent films closed: the word in the middle, and the credits at its foot.
-    ...(frame < 274
+    ...(ended < 34
       ? []
       : [
           h.group

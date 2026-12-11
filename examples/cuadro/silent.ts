@@ -25,10 +25,11 @@ const panel = (index: number) => {
 }
 
 /** The clapperboard that starts the film: its stick claps on frame 9. */
-const Clapper = (h: Video.H, frame: number) => {
-  const shut = Animation.progress(frame, { from: 2, to: 9, easing: Easing.easeIn })
+/** The slate at `frame` of the film, `clapped` frames after its clap: it shuts over the seven before it. */
+const Clapper = (h: Video.H, frame: number, clapped: number) => {
+  const shut = Animation.progress(clapped, { from: -7, to: 0, easing: Easing.easeIn })
   const angle = lerp(-26, 0, shut)
-  const knock = frame >= 9 ? 10 * Math.exp(-(frame - 9) / 3) * Math.sin(frame * 2.4) : 0
+  const knock = clapped >= 0 ? 10 * Math.exp(-clapped / 3) * Math.sin(frame * 2.4) : 0
   const stripes = (y: number) =>
     Array.from({ length: 7 }, (_, index) =>
       h.path.source(`M ${index * 140 - 20} ${y} l 70 0 l 60 70 l -70 0 Z`).style({ fill: "#F2F2F2" }),
@@ -138,20 +139,32 @@ const gallopCode: ReadonlyArray<Token> = [
 /** Which of the eleven photographs of the gallop is on screen. */
 const photo = (frame: number) => Math.floor(Math.max(0, frame) / 2) % 11
 
-export const Horse: Part = (h, _, ctx) =>
-  h.group.geometry(full).children(
-    Video.during(h, { key: "slate", durationInFrames: 22 }, ({ frame }) => Clapper(h, frame)),
-    Video.during(h, { key: "gallop", from: 22 }, (now) => Gallop(h, now, ctx)),
-  )
+/** The moments of the horse: the slate claps, the projector starts, the cameras trip, and the camera moves in. */
+export const HorseMarks = Schema.Struct({
+  clap: Moment.Moment,
+  reel: Moment.Moment,
+  cameras: Moment.Moment,
+  zoom: Moment.Moment,
+})
+
+export const Horse: Part<typeof HorseMarks.Type> = (h, now, ctx, marks) =>
+  h.group
+    .geometry(full)
+    .children(
+      Video.since(now, marks.reel) < 0
+        ? Clapper(h, now.frame, Video.since(now, marks.clap))
+        : Video.during(h, { key: "gallop", from: marks.reel }, (running) => Gallop(h, running, ctx, marks)),
+    )
 
 /**
  * Muybridge's card under the lamp: twelve cameras trip one after another, the camera moves into
  * the first photograph, and it runs. Then today's version of it: one function of the frame.
  */
-const Gallop = (h: Video.H, now: Video.Now, ctx: Ctx) => {
+const Gallop = (h: Video.H, now: Video.Now, ctx: Ctx, marks: typeof HorseMarks.Type) => {
   const f = now.frame
   // The camera moves into the first photograph until it fills the frame.
-  const zoom = Animation.progress(f, { from: 78, to: 120, easing: Easing.easeInOut })
+  const zooming = Video.since(now, marks.zoom)
+  const zoom = Animation.progress(zooming, { from: 0, to: 42, easing: Easing.easeInOut })
   const first = panel(0)
   const target = { x: first.at.x + first.width / 2, y: first.at.y + first.height / 2 }
   const scale = (width / first.width) ** zoom
@@ -159,10 +172,10 @@ const Gallop = (h: Video.H, now: Video.Now, ctx: Ctx) => {
   const matrix = [scale, 0, 0, scale, width / 2 - scale * focus.x, height / 2 - scale * focus.y] as const
   // Twelve cameras, tripped one after another.
   const flashes = Array.from({ length: 12 }, (_, index) => {
-    const age = f - (42 + index * 3)
+    const age = Video.since(now, marks.cameras) - index * 3
     return age < 0 ? [] : [h.rect.style({ fill: "#FFFFFF", opacity: 0.85 * Math.exp(-age / 4) }).geometry(panel(index))]
   }).flat()
-  const running = f - 120
+  const running = zooming - 42
   const video = clamp01(running / 6)
   const lamp = clamp01(f / 5)
   return h.group.geometry(full).children(
@@ -242,10 +255,13 @@ const Gallop = (h: Video.H, now: Video.Now, ctx: Ctx) => {
 
 // 1896 ------------------------------------------------------------------------------------------
 
-/** The frames of the jam: the gate catches, the film burns, and it runs again, cut. */
-export const jamAt = 105
-export const burnAt = 117
-export const resumeAt = 150
+/** The moments of the jam: the gate catches, the film burns, the gate clicks shut, and it runs again, cut. */
+export const JamMarks = Schema.Struct({
+  jam: Moment.Moment,
+  burn: Moment.Moment,
+  shut: Moment.Moment,
+  resume: Moment.Moment,
+})
 
 /** Scissors, open by `open` degrees, pointing along +x from their pivot. */
 const Scissors = (h: Video.H, open: number) => {
@@ -287,17 +303,21 @@ const markerOutline = (center: { x: number; y: number }, radius: { x: number; y:
 const hearse = { x: 770, y: 600 }
 const hearseOutline = markerOutline(hearse, { x: 430, y: 300 })
 
-export const Jam: Part = (h, { frame }, ctx) => {
+export const Jam: Part<typeof JamMarks.Type> = (h, now, ctx, marks) => {
+  const { frame } = now
+  const jammed = Video.since(now, marks.jam)
+  const burnt = Video.since(now, marks.burn)
+  const resumed = Video.since(now, marks.resume)
   const push = { scale: 1.02 + (0.05 * frame) / 300, origin: { x: "50%", y: "52%" } } as const
-  const before = frame < resumeAt
+  const before = resumed < 0
   const street = h.image
     .source(before ? Street : Hearse)
     .geometry(full)
     .style({ fit: "cover" })
   // The film slips in the gate: the picture rolls, and the line between two frames shows.
-  const slipping = frame >= jamAt && frame < burnAt
-  const roll = slipping ? ((frame - jamAt) * 97) % (height + 46) : 0
-  const shake = frame >= jamAt && frame < resumeAt ? 9 * Animation.noise(frame * 1.7, 5) : 0
+  const slipping = jammed >= 0 && burnt < 0
+  const roll = slipping ? (jammed * 97) % (height + 46) : 0
+  const shake = jammed >= 0 && resumed < 0 ? 9 * Animation.noise(frame * 1.7, 5) : 0
   // Slipping, the frame before it shows above it, past the line between them.
   const picture = h.group
     .geometry(full)
@@ -314,13 +334,13 @@ export const Jam: Part = (h, { frame }, ctx) => {
           ]
         : []),
     )
-  const burning = frame >= burnAt && frame < resumeAt
-  const dark = frame >= resumeAt - 6 && frame < resumeAt
+  const burning = burnt >= 0 && resumed < 0
+  const dark = resumed >= -6 && resumed < 0
   const circled = Path.trim(hearseOutline, {
     from: 0,
     to: Animation.progress(frame, { from: 176, to: 196, easing: Easing.easeInOut }),
   })
-  const label = Animation.spring({ frame: frame - 194, fps: 30, damping: 11 })
+  const label = Animation.spring({ frame: frame - 194, fps: now.fps, damping: 11 })
   // A line to cut along, from the bottom left corner to the top right, where the next shot slices.
   const cut = Animation.progress(frame, { from: 262, to: 278, easing: Easing.easeOut })
   const travel = Animation.progress(frame, { from: 268, to: 298, easing: Easing.easeIn })
@@ -333,19 +353,19 @@ export const Jam: Part = (h, { frame }, ctx) => {
           Film(
             h,
             frame,
-            { sepia: 0.75, grain: 0.2, flicker: frame >= resumeAt && frame < resumeAt + 10 ? 3 : 1 },
+            { sepia: 0.75, grain: 0.2, flicker: resumed >= 0 && resumed < 10 ? 3 : 1 },
             h.group.geometry(full).style({ transform: push }).children(picture),
             ...(burning
               ? [
                   h.pixels
-                    .source(Burn.with({ progress: ((frame - burnAt) / 24) * 1.3, x: 0.62, y: 0.4, seed: 3 }))
+                    .source(Burn.with({ progress: (burnt / 24) * 1.3, x: 0.62, y: 0.4, seed: 3 }))
                     .geometry(full)
                     .style({ resolution: 0.5 }),
                 ]
               : []),
           ),
         ]),
-    ...(frame === resumeAt - 1 ? [h.rect.style({ fill: "#FFF6E0" }).geometry(full)] : []),
+    ...(Video.since(now, marks.shut) === 0 ? [h.rect.style({ fill: "#FFF6E0" }).geometry(full)] : []),
     Stamp(h, frame, ctx, {
       text: "1896",
       font: Fell,
@@ -354,7 +374,7 @@ export const Jam: Part = (h, { frame }, ctx) => {
       letterSpacing: 24,
       start: 2,
     }),
-    ...(frame < 40 || frame >= jamAt
+    ...(frame < 40 || jammed >= 0
       ? []
       : [
           // Under the year in its corner.
@@ -435,9 +455,10 @@ const moonBox = {
   height: 1254 * moonScale,
 }
 const eye = { x: moonBox.at.x + 423 * moonScale, y: moonBox.at.y + 525 * moonScale }
-const launchAt = 16
-/** The frame the rocket hits the Moon's eye. */
-export const hitAt = 105
+/** The moments of the Moon: the rocket hits its eye, and the title rises in. */
+export const MoonMarks = Schema.Struct({ hit: Moment.Moment, title: Moment.Moment })
+/** How many frames the rocket flies before it hits. */
+const flightFrames = 89
 const launch = { x: -140, y: 1180 }
 const bend = { x: 380, y: 230 }
 
@@ -461,8 +482,9 @@ const Rocket = (h: Video.H) =>
       .style({ fill: "#2B3E55", stroke: { color: ink, width: 4 } }),
   )
 
-const rocketAt = (frame: number) => {
-  const share = Animation.progress(frame, { from: launchAt, to: hitAt }) ** 1.25
+/** The rocket, `toHit` frames after it hits: before it, so many frames short of the eye. */
+const rocketAt = (toHit: number) => {
+  const share = Animation.progress(toHit, { from: -flightFrames, to: 0 }) ** 1.25
   const at = flight(share)
   const ahead = flight(Math.min(1, share + 0.01))
   const heading = (Math.atan2(ahead.y - at.y, ahead.x - at.x) * 180) / Math.PI
@@ -471,9 +493,10 @@ const rocketAt = (frame: number) => {
 
 const FlyingRocket = Video.view({
   name: "FlyingRocket",
+  props: Schema.Struct({ hit: Moment.Moment }),
   reads: { time: Video.Time },
   view: (h) => {
-    const { at, heading, share } = rocketAt(h.reads.time.frame)
+    const { at, heading, share } = rocketAt(Video.since(h.reads.time, h.props.hit))
     return h.group
       .geometry({ at })
       .style({ transform: { origin: { x: 0, y: 0 }, rotation: heading, scale: lerp(0.55, 0.85, share) } })
@@ -481,9 +504,10 @@ const FlyingRocket = Video.view({
   },
 })
 
-export const Moon: Part = (h, { frame }, ctx) => {
-  const { share: flying, heading } = rocketAt(frame)
-  const after = frame - hitAt
+export const Moon: Part<typeof MoonMarks.Type> = (h, now, ctx, marks) => {
+  const { frame } = now
+  const after = Video.since(now, marks.hit)
+  const { share: flying, heading } = rocketAt(after)
   const hit = after >= 0
   const wobble = hit ? Math.sin(after * 0.9) * Math.exp(-after / 9) : 0
   const shake = hit ? 14 * Math.exp(-after / 6) : 0
@@ -518,7 +542,7 @@ export const Moon: Part = (h, { frame }, ctx) => {
             .style({ fill: "#F1E6C8", opacity: 1 - after / 40 })
         })
       : []
-  const title = Animation.progress(frame, { from: 112, to: 142, easing: Easing.easeOut })
+  const title = Animation.progress(Video.since(now, marks.title), { from: 0, to: 30, easing: Easing.easeOut })
   return h.group.geometry(full).children(
     Film(
       h,
@@ -605,7 +629,7 @@ export const Moon: Part = (h, { frame }, ctx) => {
                 opacity: hit ? Math.max(0, 1 - after / 20) : 0.85,
               },
             }),
-          !hit && Video.shutter(h, { open: 0.5, samples: 8 }, () => FlyingRocket(h, {})),
+          !hit && Video.shutter(h, { open: 0.5, samples: 8 }, () => FlyingRocket(h, { props: { hit: marks.hit } })),
           ...splash,
           h.group.style({ shadow: { x: 0, y: 6, blur: 10, color: "#000000", opacity: 0.9 } }).children(
             h.label
