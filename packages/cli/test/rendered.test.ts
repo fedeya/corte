@@ -321,7 +321,11 @@ describe("a rendered file", () => {
         ])
         expect(late).toBe(0)
         const delayed = yield* Rendered.open(`${folder}/late.mkv`)
-        expect(delayed.sound?.start).toBeCloseTo(2, 3)
+        // Its first decoded sample: at 2 s, or 1024 samples of the AAC encoder's priming before,
+        // where FFmpeg's decoder doesn't drop them. Where the tone lands, below, is the same either way.
+        const start = delayed.sound?.start ?? 0
+        expect(start).toBeGreaterThanOrEqual(2 - 1024 / 48_000 - 0.001)
+        expect(start).toBeLessThanOrEqual(2.001)
         const opening = yield* Rendered.listen(delayed, {
           transcribe: (sounds) => Effect.succeed(sounds.map(() => "late")),
         })
