@@ -514,24 +514,36 @@ impl Style {
     }
     pub(crate) fn draw(&self, canvas: &Canvas, path: Path) -> Result<()> {
         let saved = canvas.save_count();
-        if let Some(opacity) = self.opacity.filter(|a| *a < 1.) {
-            if opacity == 0. {
-                return Ok(());
+        let stroke = self.stroke.as_ref().filter(|s| s.width > 0.);
+        let opacity = self.opacity.filter(|a| *a < 1.);
+        if opacity == Some(0.) {
+            return Ok(());
+        }
+        // A fill and a stroke over it fade as one only through a layer: without it the fill shows
+        // through the half of the stroke that covers it. Either one alone fades the same in its
+        // own paint, with no layer to make, fill and blend for each shape.
+        let together = self.fill.is_some() && stroke.is_some();
+        let own = match opacity {
+            Some(opacity) if together => {
+                // A square cap or a miter can extend past the half-width along either axis.
+                let reach = stroke.map_or(0., |s| {
+                    0.5 * s.width * s.miter_limit.unwrap_or(4.).max(2.)
+                });
+                canvas.save_layer_alpha_f(path.bounds().with_outset((reach, reach)), opacity);
+                1.
             }
-            // A square cap or a miter can extend past the half-width along either axis.
-            let reach = self
-                .stroke
-                .as_ref()
-                .map_or(0., |s| 0.5 * s.width * s.miter_limit.unwrap_or(4.).max(2.));
-            canvas.save_layer_alpha_f(path.bounds().with_outset((reach, reach)), opacity);
-        }
+            Some(opacity) => opacity,
+            None => 1.,
+        };
         if let Some(fill) = &self.fill {
-            canvas.draw_path(&path, &fill.paint(self.fill_opacity)?);
+            canvas.draw_path(
+                &path,
+                &fill.paint(Some(self.fill_opacity.unwrap_or(1.) * own))?,
+            );
         }
-        if let Some(stroke) = &self.stroke
-            && stroke.width > 0.
-        {
-            let mut paint = solid_paint(&stroke.color, stroke.opacity)?;
+        if let Some(stroke) = stroke {
+            let mut paint =
+                solid_paint(&stroke.color, Some(stroke.opacity.unwrap_or(1.) * own))?;
             paint.set_style(PaintStyle::Stroke);
             paint.set_stroke_width(stroke.width);
             paint.set_stroke_miter(stroke.miter_limit.unwrap_or(4.));

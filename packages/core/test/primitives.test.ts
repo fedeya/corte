@@ -196,6 +196,47 @@ it.effect("gives a frame's pixels straight, not multiplied by their alpha", () =
   }).pipe(Effect.provide(services)),
 )
 
+// A shape's opacity fades what it draws as one: a fill alone, a stroke alone that crosses itself,
+// and a fill with the stroke over it, where the fill must not show through the stroke's inner half.
+it.effect("fades a fill, a stroke and both together at the shape's opacity", () =>
+  Effect.gen(function* () {
+    const { canvas } = yield* skia()
+    const width = 60
+    const pixels = yield* canvas.rgba(
+      Scene.Frame({
+        width,
+        height: 20,
+        root: Scene.Group({
+          children: [
+            Scene.Rect({ at: { x: 0, y: 0 }, width: 10, height: 10, fill: "#FF0000", fillOpacity: 0.5, opacity: 0.5 }),
+            Scene.Path({ d: "M12 6H28M20 0V12", stroke: { color: "#00FF00", width: 4 }, opacity: 0.5 }),
+            Scene.Rect({
+              at: { x: 40, y: 4 },
+              width: 12,
+              height: 12,
+              fill: "#FF0000",
+              stroke: { color: "#0000FF", width: 4 },
+              opacity: 0.5,
+            }),
+          ],
+        }),
+      }),
+    )
+    const at = (x: number, y: number) => [...pixels.subarray((y * width + x) * 4, (y * width + x) * 4 + 4)]
+    const near = (pixel: ReadonlyArray<number>, expected: ReadonlyArray<number>) =>
+      expect(
+        Math.max(...pixel.map((value, channel) => Math.abs(value - (expected[channel] ?? 0)))),
+      ).toBeLessThanOrEqual(1)
+    near(at(5, 5), [255, 0, 0, 64])
+    near(at(14, 5), [0, 255, 0, 128])
+    // Where the stroke crosses itself it is still one stroke.
+    near(at(20, 5), [0, 255, 0, 128])
+    near(at(46, 10), [255, 0, 0, 128])
+    near(at(40, 10), [0, 0, 255, 128])
+    near(at(39, 10), [0, 0, 255, 128])
+  }).pipe(Effect.provide(services)),
+)
+
 it.effect("draws a frame over the background it's given, of any color, and fails on one that isn't", () =>
   Effect.gen(function* () {
     const { canvas } = yield* skia()
