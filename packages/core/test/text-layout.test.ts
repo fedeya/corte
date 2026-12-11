@@ -227,3 +227,41 @@ it.effect("refuses a span that cuts a glyph the layout drew from two letters", (
     expect(error.message).toContain("which the layout draws as one glyph")
   }).pipe(Effect.provide(services)),
 )
+
+it.effect("keeps its layout's alignment and size wherever it's placed", () =>
+  Effect.gen(function* () {
+    const { loaded } = yield* skia()
+    const text = "AVATAR Toward office and more"
+    const Placed = Video.view({
+      name: "Placed",
+      reads: { fonts: Video.Fonts },
+      view: (h) => {
+        const laid = Text.layout(text, { fonts: h.reads.fonts, fontSize: 48, minFontSize: 12, width: 300 })
+        if (Result.isFailure(laid)) return h.group()
+        // A centering group too short for it.
+        return h.group
+          .column({ align: "center" })
+          .geometry({ width: 600, height: 40 })
+          .children(h.label.layout(laid.success))
+      },
+    })
+    const { scene } = yield* VideoUI.prerender(
+      Placed,
+      {},
+      { width: 600, height: 300 },
+      { shared: [[Video.Fonts, loaded.fonts]] },
+    )
+    const laid = Laying.lay(scene, loaded.fonts, new Map())
+    const texts = (node: Drawn.Node): ReadonlyArray<Drawn.Text> =>
+      node._tag === "Text" ? [node] : node._tag === "Group" ? node.children.flatMap(texts) : []
+    const [drawn] = texts(laid.frame.root)
+    const layout = Result.getOrThrow(
+      Text.layout(text, { fonts: loaded.fonts, fontSize: 48, minFontSize: 12, width: 300 }),
+    )
+    // Its size, not shrunk again for the short box, and its lines at its start, as its clusters are.
+    expect(drawn?.fontSize).toBe(layout.fontSize)
+    const lefts = drawn === undefined ? [] : layoutText(drawn, loaded.fonts).lines.map(({ left }) => left)
+    expect(lefts.length).toBe(layout.lines.length)
+    expect(new Set(lefts).size).toBe(1)
+  }).pipe(Effect.provide(services)),
+)

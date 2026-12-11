@@ -597,16 +597,29 @@ class Label<Msg, R = never> extends View.ContainerBuilder<Msg, R> {
    * its geometry only where it goes.
    */
   layout(layout: Text.Layout): LaidLabel<Msg, R> {
-    const { text, runs, style, wrap, width, clusters } = layout
-    // The width it wraps at, or, laid out without one, the width it took: a parent narrower than
-    // the layout never breaks its lines again.
+    const { text, runs, style, wrap, width, clusters, fontSize } = layout
+    // Set as the layout resolved it, so nothing where it's placed lays it out again: at the size a
+    // `minFontSize` shrank it to, its runs and tracking with it, and no smaller for a shorter box;
+    // its lines where it put them, at its start without a `textAlign`, whatever its group aligns;
+    // and at the width it wraps at or, laid out without one, the width it took.
+    const scale = style.fontSize > 0 ? fontSize / style.fontSize : 1
+    const { minFontSize: _shrunk, ...kept } = style
     const laid = merge(this, {
       ...textLayoutUnset,
-      ...style,
+      ...kept,
+      fontSize,
+      ...(style.letterSpacing === undefined ? {} : { letterSpacing: style.letterSpacing * scale }),
+      textAlign: style.textAlign ?? "start",
       width: wrap ?? width,
       laid: {
         text,
-        ...(runs === undefined ? {} : { runs }),
+        ...(runs === undefined
+          ? {}
+          : {
+              runs: runs.map((run) =>
+                run.fontSize === undefined || scale === 1 ? run : { ...run, fontSize: run.fontSize * scale },
+              ),
+            }),
         // The letters the shaper drew as one glyph, which a span can't cut.
         joined: clusters.flatMap(({ start, end }) => (end - start > 1 ? [[start, end] as const] : [])),
       },
