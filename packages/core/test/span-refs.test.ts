@@ -116,3 +116,14 @@ it.effect("refers to a span as one box across the sizes and lines it's laid out 
     expect(one.right - one.left).toBeGreaterThan(80)
   }).pipe(Effect.provide(services)),
 )
+
+it.effect("refuses two spans of one label named alike", () =>
+  Effect.gen(function* () {
+    const Twice = Video.view({
+      name: "Twice",
+      view: (h) => h.label.children(h.span.id("word").children("one"), " and ", h.span.id("word").children("two")),
+    })
+    const error = yield* Effect.flip(VideoUI.prerender(Twice, {}, viewport))
+    expect(error.message).toContain('both named "word"')
+  }).pipe(Effect.provide(services)),
+)
