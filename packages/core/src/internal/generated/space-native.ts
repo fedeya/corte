@@ -143,10 +143,10 @@ export const Vertex = {
 } as const
 
 /** What an instance's flags say. */
-export const InstanceFlags = { castsShadow: 1, mirrored: 2, clear: 4 } as const
+export const InstanceFlags = { castsShadow: 1, mirrored: 2, clear: 4, doubleSided: 8 } as const
 
-/** What a mesh's finish scales, in an instance's `finish`. */
-export const Finish = { roughness: 1, metalness: 2 } as const
+/** What a mesh's pictures scale, in an instance's `finish`. */
+export const Finish = { roughness: 1, metalness: 2, coat: 4, coatRoughness: 8 } as const
 
 /** Floats an instance. */
 export const INSTANCE_FLOATS = 40
@@ -157,7 +157,7 @@ export interface Instance {
   readonly mesh: number
   /** The texture it's painted with, or -1. */
   readonly texture: number
-  /** What it does: `CASTS_SHADOW`, `MIRRORED` and `CLEAR`. */
+  /** What it does: `CASTS_SHADOW`, `MIRRORED`, `CLEAR` and `DOUBLE_SIDED`. */
   readonly flags: number
   /** The texture that tilts its normals, or -1. */
   readonly normalMap: number
@@ -167,8 +167,9 @@ export interface Instance {
   readonly modelZ: readonly [number, number, number, number]
   /**
    * The rows of the matrix that turns its normals, each with a number of its material's:
-   * how much clear coat it has, the coat's roughness, and which of its roughness and
-   * metalness its mesh's finish scales (`FINISH_ROUGHNESS`, `FINISH_METALNESS`).
+   * how much clear coat it has, the coat's roughness, and which of these and of its
+   * roughness and metalness its mesh's pictures scale (`FINISH_ROUGHNESS`,
+   * `FINISH_METALNESS`, `FINISH_COAT`, `FINISH_COAT_ROUGHNESS`).
    */
   readonly normalX: readonly [number, number, number]
   readonly coat: number

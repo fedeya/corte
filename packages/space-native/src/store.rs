@@ -6,8 +6,11 @@ use std::sync::RwLock;
 use napi::bindgen_prelude::Result;
 use wgpu::util::DeviceExt;
 
+use bytemuck::Zeroable;
+
 use crate::frame::mipmap::Mipmap;
-use crate::layout::VERTEX_FLOATS;
+use crate::gpu::{Gpu, SURFACE_PICTURES, SURFACE_UNIFORM};
+use crate::layout::{SurfaceUniform, VERTEX_FLOATS};
 use crate::{failure, gpu, sky, tangents};
 
 /// What a texture holds: colors, encoded as sRGB and decoded when sampled, or numbers, as a
@@ -153,19 +156,40 @@ pub(crate) fn material(device: &wgpu::Device, layout: &wgpu::BindGroupLayout, vi
     })
 }
 
+/// What a mesh's surface holds of its own, as `api::Renderer::add_mesh` takes it: the textures
+/// added before it that it reads pixel by pixel, each -1 without one, the color it glows in, and
+/// where its picture's alpha cuts it out.
+pub(crate) struct Surface {
+    /// Its roughness (green) and metalness (blue).
+    pub(crate) finish: i32,
+    /// The colors it glows in, times `glow`.
+    pub(crate) glow_map: i32,
+    /// How much clear coat it has (red), and the coat's roughness (green).
+    pub(crate) coat: i32,
+    pub(crate) coat_roughness: i32,
+    /// The color it glows in, linear, or none to glow in its own.
+    pub(crate) glow: Option<[f32; 3]>,
+    /// The alpha below which its picture cuts it out; 0 reads no alpha.
+    pub(crate) cutoff: f32,
+    /// Whether its picture's alpha is how much light it lets through, which the cutoff only cuts
+    /// its shadow by.
+    pub(crate) blend: bool,
+}
+
 pub(crate) struct Mesh {
     pub(crate) vertices: wgpu::Buffer,
     pub(crate) indices: wgpu::Buffer,
     pub(crate) count: u32,
-    pub(crate) double_sided: bool,
-    /// The texture its roughness (green) and metalness (blue) are read from, pixel by pixel, or -1.
-    pub(crate) finish: i32,
+    /// Its surface's pictures and what it says of its glow and its alpha, as the scene binds them.
+    pub(crate) surface: wgpu::BindGroup,
 }
 
 /// The meshes, textures and skies one source draws with, each numbered by the order it was added in.
 pub struct Stage {
     pub(crate) meshes: RwLock<Vec<Mesh>>,
     pub(crate) materials: RwLock<Vec<wgpu::BindGroup>>,
+    /// The textures `materials` bind, for a mesh's surface to bind as well.
+    views: RwLock<Vec<wgpu::TextureView>>,
     pub(crate) skies: RwLock<Vec<StagedSky>>,
 }
 
@@ -181,11 +205,48 @@ pub(crate) struct StagedSky {
 
 impl Stage {
     pub(crate) fn new() -> Self {
-        Self { meshes: RwLock::new(Vec::new()), materials: RwLock::new(Vec::new()), skies: RwLock::new(Vec::new()) }
+        Self { meshes: RwLock::new(Vec::new()), materials: RwLock::new(Vec::new()), views: RwLock::new(Vec::new()), skies: RwLock::new(Vec::new()) }
+    }
+
+    /// A mesh's surface as the scene binds it: its pictures, white where it has none, and what it
+    /// says of its glow and its alpha.
+    fn surface_group(&self, gpu: &Gpu, surface: &Surface) -> Result<wgpu::BindGroup> {
+        let views = self.views.read().map_err(|_| failure("the textures are unusable after a panic"))?;
+        let pictures = [("finish", surface.finish), ("glow map", surface.glow_map), ("coat", surface.coat), ("coat roughness", surface.coat_roughness)]
+            .map(|(what, index)| match index {
+                -1 => Ok(&gpu.white_view),
+                index => usize::try_from(index)
+                    .ok()
+                    .and_then(|index| views.get(index))
+                    .ok_or_else(|| failure(format!("no texture {index} to read a mesh's {what} from; there are {}", views.len()))),
+            });
+        let [finish, glow_map, coat, coat_roughness] = pictures;
+        let (finish, glow_map, coat, coat_roughness) = (finish?, glow_map?, coat?, coat_roughness?);
+        let mut uniform = SurfaceUniform::zeroed();
+        uniform.glow = surface.glow.unwrap_or([0.0; 3]);
+        uniform.glows = if surface.glow.is_some() { 1.0 } else { 0.0 };
+        uniform.cutoff = surface.cutoff;
+        uniform.blends = if surface.blend { 1.0 } else { 0.0 };
+        let said = gpu.device.create_buffer_init(&wgpu::util::BufferInitDescriptor { label: Some("surface"), contents: bytemuck::bytes_of(&uniform), usage: wgpu::BufferUsages::UNIFORM });
+        fn picture(binding: u32, view: &wgpu::TextureView) -> wgpu::BindGroupEntry<'_> {
+            wgpu::BindGroupEntry { binding, resource: wgpu::BindingResource::TextureView(view) }
+        }
+        Ok(gpu.device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("surface"),
+            layout: &gpu.layouts.surface,
+            entries: &[
+                picture(SURFACE_PICTURES[0], finish),
+                wgpu::BindGroupEntry { binding: 1, resource: wgpu::BindingResource::Sampler(&gpu.smooth_sampler) },
+                picture(SURFACE_PICTURES[1], glow_map),
+                picture(SURFACE_PICTURES[2], coat),
+                picture(SURFACE_PICTURES[3], coat_roughness),
+                wgpu::BindGroupEntry { binding: SURFACE_UNIFORM, resource: said.as_entire_binding() },
+            ],
+        }))
     }
 
     /// A mesh, its vertices and triangles as `api::Renderer::add_mesh` takes them.
-    pub(crate) fn add_mesh(&self, vertices: &[f32], indices: &[u32], double_sided: bool, finish: i32, make_tangents: bool) -> Result<u32> {
+    pub(crate) fn add_mesh(&self, vertices: &[f32], indices: &[u32], surface: &Surface, make_tangents: bool) -> Result<u32> {
         let gpu = gpu()?;
         if vertices.len() % VERTEX_FLOATS != 0 || indices.len() % 3 != 0 {
             return Err(failure("a mesh needs twenty-four floats a vertex and three indices a triangle"));
@@ -194,10 +255,7 @@ impl Stage {
             return Err(failure(format!("a triangle names vertex {corner}, and there are {}", vertices.len() / VERTEX_FLOATS)));
         }
         let (vertices, indices) = if make_tangents { tangents::made(vertices, indices) } else { (vertices.to_vec(), indices.to_vec()) };
-        let textures = self.materials.read().map_err(|_| failure("the textures are unusable after a panic"))?.len();
-        if finish < -1 || finish >= textures as i32 {
-            return Err(failure(format!("no texture {finish} to read a mesh's finish from; there are {textures}")));
-        }
+        let surface = self.surface_group(gpu, surface)?;
         let vertices = gpu.device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
             label: Some("vertices"),
             contents: if vertices.is_empty() { &[0; VERTEX_FLOATS * 4] } else { bytemuck::cast_slice(&vertices) },
@@ -210,7 +268,7 @@ impl Stage {
             usage: wgpu::BufferUsages::INDEX,
         });
         let mut meshes = self.meshes.write().map_err(|_| failure("the meshes are unusable after a panic"))?;
-        meshes.push(Mesh { vertices, indices, count, double_sided, finish });
+        meshes.push(Mesh { vertices, indices, count, surface });
         Ok(meshes.len() as u32 - 1)
     }
 
@@ -224,7 +282,9 @@ impl Stage {
         let sampler = if pixelated { &gpu.pixelated_sampler } else { &gpu.smooth_sampler };
         let group = material(&gpu.device, &gpu.layouts.material, &view, sampler);
         let mut materials = self.materials.write().map_err(|_| failure("the textures are unusable after a panic"))?;
+        let mut views = self.views.write().map_err(|_| failure("the textures are unusable after a panic"))?;
         materials.push(group);
+        views.push(view);
         Ok(materials.len() as u32 - 1)
     }
 

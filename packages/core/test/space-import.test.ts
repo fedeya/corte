@@ -1,10 +1,11 @@
 import { expect, it } from "@effect/vitest"
-import { Effect, FileSystem, Path } from "effect"
+import { Effect, FileSystem, Path, Result } from "effect"
 import { ChildProcess, ChildProcessSpawner } from "effect/process"
 import { Assets, Scene, Space } from "corte-video"
 import { fonts, services, skiaOver, withGpu } from "../../../tests/support.ts"
 import { spaceReady } from "../../../tests/space-support.ts"
 import * as MeshFiles from "../src/internal/mesh-files.ts"
+import { runsOf } from "../src/internal/space-surfaces.ts"
 
 // A square two units across, facing +z, as glTF: four corners, two triangles, a red material,
 // and a node that moves it half a unit along x.
@@ -364,7 +365,7 @@ it.effect.skipIf(!spaceReady)("bends a skinned mesh as its clip says, at the tim
   }).pipe(Effect.provide(withGpu)),
 )
 
-it.effect("keeps a glTF's base color texture as it's encoded, for its source to decode", () =>
+it.effect("keeps a glTF's base color texture on its surface as it's encoded, for its source to decode", () =>
   Effect.gen(function* () {
     const positions = new Float32Array([-1, -1, 0, 1, -1, 0, 1, 1, 0])
     const coordinates = new Float32Array([0, 1, 1, 1, 1, 0])
@@ -392,7 +393,7 @@ it.effect("keeps a glTF's base color texture as it's encoded, for its source to 
       buffers: [{ byteLength: binary.byteLength }],
     }
     const mesh = yield* MeshFiles.glb(glbOf(JSON.stringify(document), binary))
-    expect([...(mesh.image ?? [])]).toEqual([...picture])
+    expect([...(mesh.surfaces?.[0]?.image ?? [])]).toEqual([...picture])
     expect([...(mesh.uvs ?? [])]).toEqual([...coordinates])
   }),
 )
@@ -484,31 +485,33 @@ it.effect("reads what a glTF's surfaces are made of: metal, roughness, clear coa
   Effect.gen(function* () {
     const mesh = yield* MeshFiles.glb(surfaced())
     const lacquer = { roughness: 0.4, metalness: 0, coat: { strength: 0.8, roughness: 0.1 } }
+    // Each opaque, as glTF's materials are unless they say.
+    const alpha = "opaque"
     expect(mesh.surfaces).toEqual([
       // A surface a primitive, even two of one material, so each is sorted by where it is.
-      { triangles: 2, name: "Lacquer", material: lacquer },
-      { triangles: 2, name: "Lacquer", material: lacquer },
-      { triangles: 2, name: "Screen", material: { unlit: true } },
-      { triangles: 2 },
+      { triangles: 2, name: "Lacquer", alpha, material: lacquer },
+      { triangles: 2, name: "Lacquer", alpha, material: lacquer },
+      { triangles: 2, name: "Screen", alpha, material: { unlit: true } },
+      { triangles: 2, alpha },
       // Metal and roughness from a texture are its finish, read pixel by pixel, times the factors,
       // glTF's 1 where unsaid.
-      { triangles: 2, name: "Rust", material: { roughness: 0.5, metalness: 1 }, finish: rust },
+      { triangles: 2, name: "Rust", alpha, material: { roughness: 0.5, metalness: 1 }, finish: rust },
       // A coat from a texture varies across a surface, which a material can't say: unsaid rather
       // than guessed from the factor the texture scales.
-      { triangles: 2, material: { roughness: 0.7, metalness: 0 } },
+      { triangles: 2, alpha, material: { roughness: 0.7, metalness: 0 } },
     ])
     // One picture, however many surfaces use it.
     const twice = yield* MeshFiles.glb(surfaced({ rustTwice: true }))
     expect(twice.surfaces?.[4]?.finish).toBe(twice.surfaces?.[3]?.finish)
     // A texture read by other texture coordinates can't be painted: matte, not a dull metal.
     const other = yield* MeshFiles.glb(surfaced({ texCoord: 1 }))
-    expect(other.surfaces?.[4]).toEqual({ triangles: 2, name: "Rust" })
+    expect(other.surfaces?.[4]).toEqual({ triangles: 2, name: "Rust", alpha })
     // Sized, a model keeps them.
     expect(MeshFiles.fit(mesh, { size: 2 }).surfaces).toEqual(mesh.surfaces)
     // A material that says nothing is glTF's default: all metal, all rough.
     const { binary, document } = quad()
     expect((yield* MeshFiles.glb(glbOf(JSON.stringify(document()), binary))).surfaces).toEqual([
-      { triangles: 2, material: { roughness: 1, metalness: 1 } },
+      { triangles: 2, alpha, material: { roughness: 1, metalness: 1 } },
     ])
   }),
 )
@@ -523,15 +526,16 @@ it.effect("combines meshes keeping what each one's surfaces are made of, each pa
       { mesh: box, material: { emission: 2 } },
     ])
     const metal = { roughness: 0.4, metalness: 1, coat: { strength: 0.8, roughness: 0.1 } }
+    const alpha = "opaque"
     expect(combined.surfaces).toEqual([
       { triangles: 12 },
       // Each its own, even beside one alike: a thing may make them glass, sorted one by one.
-      { triangles: 2, name: "Lacquer", material: metal },
-      { triangles: 2, name: "Lacquer", material: metal },
-      { triangles: 2, name: "Screen", material: { unlit: true, metalness: 1 } },
-      { triangles: 2, material: { metalness: 1 } },
-      { triangles: 2, name: "Rust", material: { roughness: 0.5, metalness: 1 }, finish: rust },
-      { triangles: 2, material: { roughness: 0.7, metalness: 1 } },
+      { triangles: 2, name: "Lacquer", alpha, material: metal },
+      { triangles: 2, name: "Lacquer", alpha, material: metal },
+      { triangles: 2, name: "Screen", alpha, material: { unlit: true, metalness: 1 } },
+      { triangles: 2, alpha, material: { metalness: 1 } },
+      { triangles: 2, name: "Rust", alpha, material: { roughness: 0.5, metalness: 1 }, finish: rust },
+      { triangles: 2, alpha, material: { roughness: 0.7, metalness: 1 } },
       { triangles: 12, material: { emission: 2 } },
     ])
     // A part's coat goes over a surface's field by field, as the rest of a material does.
@@ -539,16 +543,22 @@ it.effect("combines meshes keeping what each one's surfaces are made of, each pa
       Space.combine([{ mesh: lacquered, material: { coat: { strength: 0.2 } } }]).surfaces?.[0]?.material?.coat,
     ).toEqual({ strength: 0.2, roughness: 0.1 })
     expect(Space.combine([{ mesh: box }, { mesh: box }]).surfaces).toBeUndefined()
-    // A part whose surfaces don't fit it, which drawing it would refuse, counts as one surface:
-    // none of its material moves onto the next part.
+    // A part whose surfaces don't fit it, which drawing it refuses, comes as it is: drawing the
+    // combination refuses it too, rather than draw it with them dropped.
     for (const triangles of [Number.NaN, -1, 1.5, 13]) {
-      expect(
-        Space.combine([
-          { mesh: { ...box, surfaces: [{ triangles, material: { metalness: 1 } }] } },
-          { mesh: box, material: { emission: 2 } },
-        ]).surfaces,
-      ).toEqual([{ triangles: 12 }, { triangles: 12, material: { emission: 2 } }])
+      const broken = { ...box, surfaces: [{ triangles, material: { metalness: 1 } }] }
+      const combined = Space.combine([{ mesh: broken }, { mesh: box, material: { emission: 2 } }])
+      expect(combined.surfaces).toEqual([
+        { triangles, material: { metalness: 1 } },
+        { triangles: 12, material: { emission: 2 } },
+      ])
+      expect(Result.isFailure(runsOf(combined))).toBe(true)
     }
+    // Even when they say nothing else, which surfaces of nothing of their own would leave out.
+    expect(Space.combine([{ mesh: { ...box, surfaces: [{ triangles: 13 }] } }, { mesh: box }]).surfaces).toEqual([
+      { triangles: 13 },
+      { triangles: 12 },
+    ])
   }),
 )
 

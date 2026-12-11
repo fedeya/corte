@@ -8,7 +8,7 @@ use wgpu::util::DeviceExt;
 use super::{Exposure, storage, uniform};
 use crate::failure;
 use crate::gpu::{COLOR, DEPTH, DEPTH_VIEW, FRAME_SKY, Gpu, Layouts, MSAA, NORMAL, common};
-use crate::layout::{CASTS_SHADOW, CLEAR, FrameUniform, INSTANCE_FLOATS, INSTANCE_HEADER, Instance, MIRRORED, VERTEX_FLOATS, instance_attributes, vertex_attributes, wgsl_constants};
+use crate::layout::{CASTS_SHADOW, CLEAR, DOUBLE_SIDED, FrameUniform, INSTANCE_FLOATS, INSTANCE_HEADER, Instance, MIRRORED, VERTEX_FLOATS, instance_attributes, vertex_attributes, wgsl_constants};
 use crate::store::{Mesh, SkyResources};
 use crate::targets::Targets;
 use crate::world::World;
@@ -47,9 +47,9 @@ impl<'a> Things<'a> {
         let module = device.create_shader_module(wgpu::ShaderModuleDescriptor { label: Some("scene"), source: wgpu::ShaderSource::Wgsl(scene_source().into()) });
         let layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
             label: Some("scene"),
-            // The thing's picture, its mesh's finish (roughness and metalness pixel by pixel), and
-            // the normal map that tilts its normals pixel by pixel.
-            bind_group_layouts: &[Some(&layouts.frame), Some(&layouts.material), Some(&layouts.material), Some(&layouts.material)],
+            // The thing's picture, its mesh's surface (its finish, glow and coat pixel by pixel, and
+            // its alpha), and the normal map that tilts its normals pixel by pixel.
+            bind_group_layouts: &[Some(&layouts.frame), Some(&layouts.material), Some(&layouts.surface), Some(&layouts.material)],
             immediate_size: 0,
         });
         Things { device, module, layout }
@@ -104,12 +104,14 @@ impl<'a> Things<'a> {
     }
 }
 
-/// One run of things that share a mesh, a texture, a normal map and a way of being drawn.
+/// One run of things that share a mesh, a texture, a normal map and a way of being drawn: mirrored
+/// or not, and on both sides or one.
 pub(super) struct Batch {
     mesh: usize,
     texture: i32,
     normal_map: i32,
     pub(super) mirrored: bool,
+    pub(super) double_sided: bool,
     first: u32,
     count: u32,
 }
@@ -118,17 +120,18 @@ pub(super) struct Batch {
 fn batches(instances: &[Instance], keep: impl Fn(u32) -> bool, ordered: bool) -> (Vec<Batch>, Vec<f32>) {
     let mut rows: Vec<&Instance> = instances.iter().filter(|row| keep(row.flags as u32)).collect();
     if !ordered {
-        let key = |row: &Instance| (row.mesh, row.texture, row.normal_map, row.flags as u32 & MIRRORED);
+        let key = |row: &Instance| (row.mesh, row.texture, row.normal_map, row.flags as u32 & (MIRRORED | DOUBLE_SIDED));
         rows.sort_by(|a, b| key(a).partial_cmp(&key(b)).unwrap_or(std::cmp::Ordering::Equal));
     }
     let mut batches: Vec<Batch> = Vec::new();
     let mut data = Vec::with_capacity(rows.len() * (INSTANCE_FLOATS - INSTANCE_HEADER));
     for (index, row) in rows.iter().enumerate() {
-        let (mesh, texture, normal_map, mirrored) = (row.mesh as usize, row.texture as i32, row.normal_map as i32, row.flags as u32 & MIRRORED != 0);
+        let (mesh, texture, normal_map) = (row.mesh as usize, row.texture as i32, row.normal_map as i32);
+        let (mirrored, double_sided) = (row.flags as u32 & MIRRORED != 0, row.flags as u32 & DOUBLE_SIDED != 0);
         data.extend_from_slice(&bytemuck::cast_slice::<Instance, f32>(std::slice::from_ref(*row))[INSTANCE_HEADER..]);
         match batches.last_mut() {
-            Some(last) if last.mesh == mesh && last.texture == texture && last.normal_map == normal_map && last.mirrored == mirrored => last.count += 1,
-            _ => batches.push(Batch { mesh, texture, normal_map, mirrored, first: index as u32, count: 1 }),
+            Some(last) if last.mesh == mesh && last.texture == texture && last.normal_map == normal_map && last.mirrored == mirrored && last.double_sided == double_sided => last.count += 1,
+            _ => batches.push(Batch { mesh, texture, normal_map, mirrored, double_sided, first: index as u32, count: 1 }),
         }
     }
     (batches, data)
@@ -231,15 +234,15 @@ impl<'a> Scene<'a> {
     }
 
     /// Draws `instances`, each batch with the pipeline `pick` gives it, or the one set before.
-    pub(super) fn draw<'p>(&self, pass: &mut wgpu::RenderPass<'_>, instances: &Instances, pick: &dyn Fn(&Batch, &Mesh) -> Option<&'p wgpu::RenderPipeline>) -> Result<()> {
+    pub(super) fn draw<'p>(&self, pass: &mut wgpu::RenderPass<'_>, instances: &Instances, pick: &dyn Fn(&Batch) -> Option<&'p wgpu::RenderPipeline>) -> Result<()> {
         pass.set_vertex_buffer(1, instances.buffer.slice(..));
         for batch in &instances.batches {
             let mesh = self.meshes.get(batch.mesh).ok_or_else(|| failure(format!("no mesh {}", batch.mesh)))?;
-            if let Some(pipeline) = pick(batch, mesh) {
+            if let Some(pipeline) = pick(batch) {
                 pass.set_pipeline(pipeline);
             }
             pass.set_bind_group(1, self.material(batch.texture)?, &[]);
-            pass.set_bind_group(2, self.material(mesh.finish)?, &[]);
+            pass.set_bind_group(2, &mesh.surface, &[]);
             pass.set_bind_group(3, self.material(batch.normal_map)?, &[]);
             pass.set_vertex_buffer(0, mesh.vertices.slice(..));
             pass.set_index_buffer(mesh.indices.slice(..), wgpu::IndexFormat::Uint32);

@@ -96,15 +96,20 @@ const boundsOf = (mesh: Mesh) => {
 }
 
 /**
- * A surface of a mesh, staged as a mesh of its own: its name, what it's made of, whether a finish
- * is read for it pixel by pixel, its own normal map's texture or -1, and its box's corners.
+ * A surface of a mesh, staged as a mesh of its own: its name, what it's made of, the texture of
+ * its own it's painted with when a thing names none, or -1, which of its material's numbers its
+ * pictures scale pixel by pixel (`Finish`), its own normal map's texture or -1, whether it blends
+ * by its picture's alpha, whether it glows in a color of its own, and its box's corners.
  */
 interface Piece {
   readonly index: number
   readonly name?: string
   readonly material?: Material
-  readonly finished: boolean
+  readonly texture: number
+  readonly pictured: number
   readonly normalMap: number
+  readonly blend: boolean
+  readonly glows: boolean
   readonly corners: ReadonlyArray<M.Vec>
 }
 
@@ -114,8 +119,6 @@ interface Staged {
   readonly pieces: ReadonlyArray<Piece>
   /** Its surfaces' names, as a thing's `materials` name them. */
   readonly names: ReadonlySet<string>
-  /** The texture of its own, from its file, that it's painted with when a thing names none. */
-  readonly texture: number
 }
 
 interface Placed {
@@ -198,10 +201,11 @@ const flatten = (
       throw invalid(here, "mesh", thing.mesh, `No mesh is named "${thing.mesh}"; ${holding(meshes.keys(), "meshes")}`)
     }
     const { mesh } = staged
-    let texture = staged.texture
+    // The thing's own texture, over each surface's.
+    let texture: number | undefined
     if (thing.texture !== undefined) {
-      const named = usedAs(pictures, thing.texture, "texture", here) ?? textures.get(thing.texture)
-      if (named === undefined) {
+      texture = usedAs(pictures, thing.texture, "texture", here) ?? textures.get(thing.texture)
+      if (texture === undefined) {
         throw invalid(
           here,
           "texture",
@@ -219,10 +223,6 @@ const flatten = (
           `The mesh "${thing.mesh}" has no texture coordinates to paint "${thing.texture}" by`,
         )
       }
-      texture = named
-    } else if (texture >= 0 && mesh.uvs === undefined) {
-      // A fault of the model's own file, not of the frame: drawing reports it as a failed draw.
-      throw new Error(`The mesh "${thing.mesh}" has a texture of its own and no texture coordinates to paint it by`)
     }
     // A normal map the source holds, or one drawn for the frame in an `h.texture`.
     let normalMap: number | undefined
@@ -302,18 +302,30 @@ const flatten = (
       )
       const outer = materialOver(piece.name === undefined ? undefined : named[piece.name], thing.material)
       const material = materialOver(outer, piece.material)
-      // A finish is read for what the thing doesn't say itself, times the surface's own, 1 unsaid.
-      const reads = !piece.finished
-        ? 0
-        : (outer?.roughness === undefined ? Finish.roughness : 0) |
-          (outer?.metalness === undefined ? Finish.metalness : 0)
+      const matte = material?.matte === true
+      // The surface's pictures are read for what the thing doesn't say itself, times the surface's
+      // own numbers, 1 unsaid; a matte thing reads no roughness or metalness.
+      const unsaid = (read: number, said: unknown) => (said === undefined ? read : 0)
+      const reads =
+        piece.pictured &
+        (matte ? Finish.coat | Finish.coatRoughness : ~0) &
+        (unsaid(Finish.roughness, outer?.roughness) |
+          unsaid(Finish.metalness, outer?.metalness) |
+          unsaid(Finish.coat, outer?.coat?.strength) |
+          unsaid(Finish.coatRoughness, outer?.coat?.roughness))
+      const finished = reads & (Finish.roughness | Finish.metalness)
       const opacity = material?.opacity ?? 1
-      const clear = opacity < 1
+      const clear = opacity < 1 || piece.blend
       const shiny =
-        reads !== 0 ||
-        (material !== undefined && (material.roughness !== undefined || material.metalness !== undefined || clear))
-      const roughness = reads & Finish.roughness ? (material?.roughness ?? 1) : shiny ? (material?.roughness ?? 0.5) : 1
-      const metalness = reads & Finish.metalness ? (material?.metalness ?? 1) : (material?.metalness ?? 0)
+        !matte &&
+        (finished !== 0 ||
+          (material !== undefined && (material.roughness !== undefined || material.metalness !== undefined || clear)))
+      const roughness = !shiny
+        ? 1
+        : reads & Finish.roughness
+          ? (material?.roughness ?? 1)
+          : (material?.roughness ?? 0.5)
+      const metalness = !shiny ? 0 : reads & Finish.metalness ? (material?.metalness ?? 1) : (material?.metalness ?? 0)
       const casts = thing.shadow ?? opacity >= 0.5
       // The thing's normal map over the surface's own, tilting its normals as much as its
       // material says: the surface's depth was its own map's, so the thing's map takes only what
@@ -326,11 +338,13 @@ const flatten = (
       frame.placed.push({
         row: {
           mesh: piece.index,
-          texture,
+          texture: texture ?? piece.texture,
           flags:
             (casts ? InstanceFlags.castsShadow : 0) |
             (mirrored ? InstanceFlags.mirrored : 0) |
-            (clear ? InstanceFlags.clear : 0),
+            (clear ? InstanceFlags.clear : 0) |
+            // Both sides as its material says, or else as its mesh does.
+            ((material?.doubleSided ?? mesh.doubleSided === true) ? InstanceFlags.doubleSided : 0),
           normalMap: tilt === 0 ? -1 : relief,
           modelX: [m(0), m(1), m(2), m(3)],
           modelY: [m(4), m(5), m(6), m(7)],
@@ -345,7 +359,8 @@ const flatten = (
           opacity,
           roughness,
           metalness,
-          emission: material?.emission ?? 0,
+          // A surface that glows in a color of its own glows in it at 1 unless something says.
+          emission: material?.emission ?? (piece.glows ? 1 : 0),
           toon: material?.toon ?? 0,
           skin: mesh.skin === undefined ? -1 : skinBase,
           relief: tilt,
@@ -667,15 +682,14 @@ const frameOf = (
 /**
  * Gets a source's meshes and textures onto the GPU, and returns how it draws a world, or the
  * average of its exposures, into a canvas, with the frame's own textures, its inputs, by name.
- * `own` are the pictures meshes hold, by mesh, `held` the finishes and normal maps their
- * surfaces hold, decoded, and `panoramas` its pictures of all round, of linear light.
+ * `held` are the pictures their surfaces hold, decoded, and `panoramas` its pictures of all round,
+ * of linear light.
  */
 export const stage = Effect.fnUntraced(function* (
   source: string,
   meshes: Readonly<Record<string, Mesh>>,
   textures: Readonly<Record<string, Texture>>,
   normalMaps: Readonly<Record<string, Texture>>,
-  own: Readonly<Record<string, Texture>>,
   held: ReadonlyMap<Uint8Array, Texture>,
   panoramas: Readonly<Record<string, Panorama>>,
 ) {
@@ -701,13 +715,13 @@ export const stage = Effect.fnUntraced(function* (
   for (const [name, { width, height, rgb }] of Object.entries(panoramas)) {
     allRound.set(name, yield* staging.addPanorama(width, height, rgb).pipe(Effect.mapError(failed)))
   }
-  // Each picture a surface holds once, however many surfaces read it.
-  const uploaded = new Map<Uint8Array, number>()
-  const data = Effect.fnUntraced(function* (bytes: Uint8Array | undefined) {
+  // Each picture a surface holds once, however many surfaces read it, as colors or as numbers.
+  const uploaded = { color: new Map<Uint8Array, number>(), data: new Map<Uint8Array, number>() }
+  const upload = Effect.fnUntraced(function* (bytes: Uint8Array | undefined, holds: "color" | "data") {
     const decoded = bytes === undefined ? undefined : held.get(bytes)
     if (bytes === undefined || decoded === undefined) return -1
-    const index = uploaded.get(bytes) ?? (yield* add(decoded, false))
-    uploaded.set(bytes, index)
+    const index = uploaded[holds].get(bytes) ?? (yield* add(decoded, holds === "color"))
+    uploaded[holds].set(bytes, index)
     return index
   })
   const staged = new Map<string, Staged>()
@@ -731,28 +745,52 @@ export const stage = Effect.fnUntraced(function* (
     const names = new Set<string>()
     for (const run of runs.success) {
       const piece = pieceOf(mesh, run)
-      // A finish and a normal map need texture coordinates to be laid by; without them they go unread.
-      const finish = mesh.uvs === undefined ? -1 : yield* data(run.finish)
-      const normalMap = mesh.uvs === undefined ? -1 : yield* data(run.normalMap)
+      // The source refused a picture with no texture coordinates to be laid by.
+      const texture = yield* upload(run.image, "color")
+      const finish = yield* upload(run.finish, "data")
+      const normalMap = yield* upload(run.normalMap, "data")
+      const glowMap = yield* upload(run.glowMap, "color")
+      const coat = yield* upload(run.coatMap, "data")
+      const coatRoughness = yield* upload(run.coatRoughnessMap, "data")
       // Tangents are made for every mesh with texture coordinates and none of its own: any frame's
       // own h.texture can become a thing's normal map, so which meshes will need them isn't known here.
       const makeTangents = mesh.uvs !== undefined && mesh.tangents === undefined
+      // An opaque surface reads no alpha, which a cutoff of 0 says; a blended one reads it all, and
+      // its shadow is cut where it's mostly clear.
+      const alpha = run.alpha ?? { cutoff: 0.5 }
+      // Glowing in a picture's colors with no color said is glowing in them as they are.
+      const glow = run.glow ?? (glowMap >= 0 ? ([1, 1, 1] as const) : undefined)
+      const surface = {
+        finish,
+        glowMap,
+        coat,
+        coatRoughness,
+        cutoff: alpha === "opaque" ? 0 : alpha === "blend" ? 0.5 : alpha.cutoff,
+        blend: alpha === "blend",
+        glow,
+      }
       const index = yield* staging
-        .addMesh(interleave(piece), piece.triangles, mesh.doubleSided === true, finish, makeTangents)
+        .addMesh(interleave(piece), piece.triangles, surface, makeTangents)
         .pipe(Effect.mapError(failed))
       const corners = mesh.skin === undefined ? cornersOf(piece) : whole
       if (run.name !== undefined) names.add(run.name)
+      const pictured =
+        (finish >= 0 ? Finish.roughness | Finish.metalness : 0) |
+        (coat >= 0 ? Finish.coat : 0) |
+        (coatRoughness >= 0 ? Finish.coatRoughness : 0)
       pieces.push({
         index,
         corners,
-        finished: finish >= 0,
+        texture,
+        pictured,
         normalMap,
+        blend: alpha === "blend",
+        glows: glow !== undefined,
         ...(run.name === undefined ? {} : { name: run.name }),
         ...(run.material === undefined ? {} : { material: run.material }),
       })
     }
-    const picture = own[name]
-    staged.set(name, { mesh, pieces, names, texture: picture === undefined ? -1 : yield* add(picture) })
+    staged.set(name, { mesh, pieces, names })
   }
   type Shot = World<string, string> | Exposures<string, string>
   const prepareFrame = Effect.fnUntraced(function* (

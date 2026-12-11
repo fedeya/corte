@@ -23,6 +23,10 @@ pub(crate) const FRAME_SKY: u32 = 7;
 /// Samples a pixel where a world asks for smooth edges: each pixel is lit once, and its edges are
 /// covered by four samples, as wgpu draws on every GPU.
 pub(crate) const MSAA: u32 = 4;
+/// Where a mesh's surface group binds its pictures: its finish, its glow map, its coat and its
+/// coat's roughness; and where it binds what it says of its glow and its alpha.
+pub(crate) const SURFACE_PICTURES: [u32; 4] = [0, 2, 3, 4];
+pub(crate) const SURFACE_UNIFORM: u32 = 5;
 
 /// The layouts of what the shaders bind that more than one pass, or a stage, binds by.
 pub(crate) struct Layouts {
@@ -32,6 +36,9 @@ pub(crate) struct Layouts {
     pub(crate) cast: wgpu::BindGroupLayout,
     /// A texture and how it's sampled.
     pub(crate) material: wgpu::BindGroupLayout,
+    /// A mesh's own surface: its finish, how they're sampled, its glow map, its coat's two
+    /// pictures, and what it says of its glow and its alpha (`SURFACE_PICTURES`).
+    pub(crate) surface: wgpu::BindGroupLayout,
     /// A sky from a picture: its reflected levels, the picture, how they're sampled, and its light
     /// from everywhere as harmonics.
     pub(crate) sky: wgpu::BindGroupLayout,
@@ -52,6 +59,8 @@ pub(crate) struct Gpu {
     pub(crate) pixelated_sampler: wgpu::Sampler,
     pub(crate) shadow_sampler: wgpu::Sampler,
     pub(crate) white: wgpu::BindGroup,
+    /// A texel of white, as numbers: what a mesh's surface binds where it has no picture.
+    pub(crate) white_view: wgpu::TextureView,
     /// The sets of targets frames draw on, each frame on one of its own, so one frame's textures go
     /// up and another's pixels come back while the GPU draws a third.
     pub(crate) targets: Pool,
@@ -142,6 +151,17 @@ impl Layouts {
                 label: Some("material"),
                 entries: &[texture_entry(0, filtered, wgpu::TextureViewDimension::D2), entry(1, fragment, wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering))],
             }),
+            surface: device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+                label: Some("surface"),
+                entries: &[
+                    texture_entry(SURFACE_PICTURES[0], filtered, wgpu::TextureViewDimension::D2),
+                    entry(1, fragment, wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering)),
+                    texture_entry(SURFACE_PICTURES[1], filtered, wgpu::TextureViewDimension::D2),
+                    texture_entry(SURFACE_PICTURES[2], filtered, wgpu::TextureViewDimension::D2),
+                    texture_entry(SURFACE_PICTURES[3], filtered, wgpu::TextureViewDimension::D2),
+                    uniform_entry(SURFACE_UNIFORM, fragment),
+                ],
+            }),
             sky: device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor { label: Some("sky"), entries: &sky_entries(0) }),
             post: (0..=4).map(|textures| sampled_layout(device, &vec![false; textures])).collect(),
         }
@@ -220,6 +240,7 @@ impl Gpu {
             pixelated_sampler,
             shadow_sampler,
             white,
+            white_view,
             targets: Pool::new(),
         })
     }

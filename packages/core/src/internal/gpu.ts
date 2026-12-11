@@ -135,6 +135,26 @@ export interface FrameTexture {
 }
 
 /**
+ * What a mesh's surface holds of its own, as the renderer reads it: the textures added before it
+ * that it reads pixel by pixel, each -1 without one (its roughness in green and metalness in blue,
+ * the colors it glows in, how much clear coat it has in red, and the coat's roughness in green);
+ * the color it glows in, linear, which its glow map scales, or none to glow in its own color; the
+ * alpha below which its picture cuts it out, 0 to read no alpha; and whether that alpha is how much
+ * light it lets through instead, which the cutoff only cuts its shadow by.
+ *
+ * @category services
+ */
+export interface MeshSurface {
+  readonly finish: number
+  readonly glowMap: number
+  readonly coat: number
+  readonly coatRoughness: number
+  readonly glow?: readonly [number, number, number] | undefined
+  readonly cutoff: number
+  readonly blend: boolean
+}
+
+/**
  * A world's frame as the renderer reads it: its settings as JSON, a row of floats a thing, and its
  * skins' joints.
  *
@@ -153,16 +173,15 @@ export interface WorldFrame {
  */
 export interface Stage {
   /**
-   * A mesh, twenty-four floats a vertex and three indices a triangle, and the texture added
-   * before it that its roughness (green) and metalness (blue) are read from, or -1; with
-   * `makeTangents`, its tangents made by MikkTSpace, whatever its vertices say. Its number is the
-   * order it was added in.
+   * A mesh, twenty-four floats a vertex and three indices a triangle, and what its surface holds
+   * of its own; with `makeTangents`, its tangents made by MikkTSpace, whatever its vertices say.
+   * Its number is the order it was added in. Which of its sides are drawn is each thing's, in
+   * its instance's flags.
    */
   readonly addMesh: (
     vertices: Float32Array,
     indices: Uint32Array,
-    doubleSided: boolean,
-    finish: number,
+    surface: MeshSurface,
     makeTangents: boolean,
   ) => Effect.Effect<number, GpuError>
   /**
@@ -355,15 +374,14 @@ const renderer = Effect.fnUntraced(function* (addon: Effect.Effect<unknown, GpuE
       textures.map(({ canvas, color }) => ({ ...canvas, pixelated: false, color })),
     ]
     const staged: Stage = {
-      addMesh: (
-        vertices: Float32Array,
-        indices: Uint32Array,
-        doubleSided: boolean,
-        finish: number,
-        makeTangents: boolean,
-      ) =>
+      addMesh: (vertices: Float32Array, indices: Uint32Array, surface: MeshSurface, makeTangents: boolean) =>
         call("addMesh", decodeIndex, (): unknown =>
-          Reflect.apply(methods.addMesh, made, [vertices, indices, doubleSided, finish, makeTangents]),
+          Reflect.apply(methods.addMesh, made, [
+            vertices,
+            indices,
+            { ...surface, glow: surface.glow === undefined ? undefined : [...surface.glow] },
+            makeTangents,
+          ]),
         ),
       addTexture: ({ width, height, rgba }: Canvas, pixelated: boolean, color: boolean) =>
         call("addTexture", decodeIndex, (): unknown =>

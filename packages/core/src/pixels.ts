@@ -22,6 +22,7 @@ export {
   GpuOperation,
   GpuOutdatedError,
   type SolidText,
+  type MeshSurface as GpuMeshSurface,
   type Stage as GpuStage,
   type WorldFrame,
 } from "./internal/gpu.ts"

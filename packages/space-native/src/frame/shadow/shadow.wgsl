@@ -24,7 +24,7 @@ fn vs_shadow(vertex: Vertex, instance: Instance) -> Caster {
 
 @fragment
 fn fs_shadow(in: Caster) {
-  if (textureSample(albedo_map, albedo_sampler, in.uv).a < 0.5) {
+  if (alpha_of(textureSample(albedo_map, albedo_sampler, in.uv)) < own.cutoff) {
     discard;
   }
 }

@@ -152,7 +152,7 @@ it.effect("reads a glTF's pictures from files beside it", () =>
     }
     yield* fs.writeFileString(path.join(directory, "square.gltf"), JSON.stringify(written.json))
     const mesh = yield* Space.read(Space.file(path.join(directory, "square.gltf")))
-    expect(Array.from(mesh.image ?? [])).toEqual(Array.from(picture))
+    expect(Array.from(mesh.surfaces?.[0]?.image ?? [])).toEqual(Array.from(picture))
 
     // A picture it names that isn't there says which file it couldn't read.
     yield* fs.remove(path.join(directory, "paint.png"))
