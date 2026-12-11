@@ -523,132 +523,186 @@ describe("corte check", () => {
       }).pipe(Effect.provide(services)),
   )
 
-  it.effect("names an SVG whose text asks for a font the film doesn't have", () =>
-    Effect.gen(function* () {
+  describe("an SVG's text and the film's fonts", () => {
+    const bungee = new URL("../../../examples/turbina/assets/fonts/Bungee-Regular.ttf", import.meta.url)
+
+    // An SVG of one line of text. `font` is how the text names its family: an attribute, a `style`, a
+    // `<style>` sheet, or an element of its own beside text set in Inter. `namespace` is a prefix for
+    // its elements, `ns0` for `<ns0:svg>`.
+    const svg = (font: string, shown = "onda", namespace?: string) => {
+      const prefix = namespace === undefined ? "" : `${namespace}:`
+      const declared = namespace === undefined ? "xmlns" : `xmlns:${namespace}`
+      const [sheet, attributes] = font.startsWith("text{")
+        ? [`<style>${font}</style>`, ""]
+        : font.startsWith("<")
+          ? [font, 'font-family="Inter"']
+          : ["", font]
+      return (
+        `<${prefix}svg ${declared}="http://www.w3.org/2000/svg" width="200" height="60">${sheet}` +
+        `<${prefix}text x="10" y="40" ${attributes} font-size="30">${shown}</${prefix}text></${prefix}svg>`
+      )
+    }
+
+    // A film that declares each SVG as an image of its own, `Logo0`, `Logo1` and on in their order,
+    // and draws on each frame the ones `shown` picks. Preparing a film reads its fonts, which is
+    // most of what a case here would cost as a film of its own: so a case is an image of a film that
+    // holds the others with the same fonts, and the test's time doesn't grow with its cases.
+    const filmOf = Effect.fnUntraced(function* (
+      svgs: ReadonlyArray<string>,
+      fonts: ReadonlyArray<Assets.FontFile>,
+      shown: (logos: ReadonlyArray<Assets.ImageFile>, frame: number) => ReadonlyArray<Assets.ImageFile | undefined>,
+    ) {
       const fs = yield* FileSystem.FileSystem
       const directory = yield* fs.makeTempDirectoryScoped()
-      const bungee = new URL("../../../examples/turbina/assets/fonts/Bungee-Regular.ttf", import.meta.url)
-      let files = 0
-      // `font` is how the text names its family: an attribute, a `style`, or a `<style>` sheet.
-      const checked = Effect.fnUntraced(function* (
-        font: string,
-        fonts: Assets.Options["fonts"] = [],
-        copies = 1,
-        shown = "onda",
-        // A namespace's prefix for its elements, `ns0` for `<ns0:svg>`.
-        namespace?: string,
-      ) {
-        const prefix = namespace === undefined ? "" : `${namespace}:`
-        const declared = namespace === undefined ? "xmlns" : `xmlns:${namespace}`
-        const file = `${directory}/${files++}.svg`
-        const [sheet, attributes] = font.startsWith("text{")
-          ? [`<style>${font}</style>`, ""]
-          : font.startsWith("<")
-            ? [font, 'font-family="Inter"']
-            : ["", font]
-        yield* fs.writeFileString(
-          file,
-          `<${prefix}svg ${declared}="http://www.w3.org/2000/svg" width="200" height="60">${sheet}` +
-            `<${prefix}text x="10" y="40" ${attributes} font-size="30">${shown}</${prefix}text></${prefix}svg>`,
-        )
-        const Logo = Assets.image("Logo", file)
-        const Card = Video.view({
-          name: "Card",
-          view: (h) =>
-            h.group(
-              ...Array.from({ length: copies }, (_, copy) =>
-                h.image.source(Logo).geometry({ at: { x: 20, y: 20 + copy * 70 }, width: 200, height: 60 }),
-              ),
-            ),
-        })
-        // Under a key that isn't the face's own name: the SVG falls back to the face, Inter.
-        const prepared = yield* Film.prepare(
-          Film.make({
-            video: { width: 320, height: 180, fps: 10 },
-            assets: { fonts: [Assets.font("Body", inter), ...(fonts ?? [])], images: [Logo] },
-            timeline: () => Film.shot(Card, Effect.sleep("1 second")),
-          }),
-        )
-        const { canvas } = yield* skiaOver(prepared.assets)
-        const drawn = yield* canvas.rgba(yield* prepared.sceneAt(Film.FrameIndex.make(0)))
-        return { picture: (yield* Check.check(prepared)).picture, pixels: drawn }
+      const logos = yield* Effect.forEach(svgs, (text, index) => {
+        const file = `${directory}/${index}.svg`
+        return fs.writeFileString(file, text).pipe(Effect.as(Assets.image(`Logo${index}`, file)))
       })
-      const { picture, pixels: inInter } = yield* checked('font-family="Arial, sans-serif"')
-      expect(picture.map(({ code, node, frames, asset, missing }) => [code, node, frames, asset, missing])).toEqual([
-        ["svg_font_missing", "r.0", 10, "Logo", ["Arial"]],
-      ])
-      expect(picture[0]?.message).toBe(
-        'Image "Logo" at r.0 sets text in "Arial", which none of assets.fonts is, so it\'s drawn in "Inter" instead: declare a font by that name in assets.fonts, its own file (Assets.font("Arial", file)) or a Google face with its metrics ({ name: "Arial" }), or export the SVG\'s text as paths',
+      const Card = Video.view({
+        name: "Card",
+        reads: { time: Video.Time },
+        view: (h) =>
+          h.group(
+            ...shown(logos, h.reads.time.frame).map((logo) =>
+              logo === undefined
+                ? null
+                : h.image.source(logo).geometry({ at: { x: 20, y: 20 }, width: 200, height: 60 }),
+            ),
+          ),
+      })
+      // Inter under a key that isn't the face's own name: the SVG falls back to the face, Inter.
+      return yield* Film.prepare(
+        Film.make({
+          video: { width: 320, height: 180, fps: 10 },
+          assets: { fonts: [Assets.font("Body", inter), ...fonts], images: logos },
+          timeline: () => Film.shot(Card, Effect.sleep("1 second")),
+        }),
       )
-      // Drawn twice, it's one finding: the fault is the image's.
-      expect((yield* checked('font-family="Arial"', [], 2)).picture.map(({ frames }) => frames)).toEqual([10])
-      // A face it has, by the name its file gives it, or only a generic family: nothing to say.
-      expect((yield* checked('font-family="Inter"')).picture).toEqual([])
-      expect((yield* checked('font-family="sans-serif"')).picture).toEqual([])
-      // Text in an element with a namespace's prefix, as Python's ElementTree writes it, asks too.
-      expect(
-        (yield* checked('font-family="Arial"', [], 1, "onda", "ns0")).picture.map(({ missing }) => missing),
-      ).toEqual([["Arial"]])
-      // A keyword that says where the family comes from names no font.
-      for (const keyword of ['font-family="inherit"', `style="font-family: initial"`, "text{font-family:unset}"]) {
-        expect((yield* checked(keyword)).picture).toEqual([])
-      }
-      // Quoted in CSS, as editors write it, and in the `font` shorthand.
-      for (const font of [
-        `style="font-family:'Arial'"`,
-        `style="font-family:&quot;Arial&quot;;fill:#000"`,
-        'text{font-family:"Arial", sans-serif}',
-        `style="font:italic 30px/1.2 'Arial', sans-serif"`,
-        // A weight is a bare number, the size a length or a keyword.
-        `style="font:italic 400 30px Arial"`,
-        `style="font:small-caps bold large Arial"`,
-      ]) {
-        expect((yield* checked(font)).picture.map(({ missing }) => missing)).toEqual([["Arial"]])
-      }
-      // A font declared under the name it asks for draws it, here in another face.
-      const stood = yield* checked('font-family="Arial, sans-serif"', [Assets.font("Arial", bungee)])
-      expect(stood.picture).toEqual([])
-      expect(stood.pixels).not.toEqual(inInter)
-      // So in the shorthand, past its style and weight: Bungee has neither, so it draws the same.
-      const shorthand = yield* checked(`style="font:italic 400 30px Arial"`, [Assets.font("Arial", bungee)])
-      expect(shorthand.picture).toEqual([])
-      expect(shorthand.pixels).toEqual(stood.pixels)
-      // usvg doesn't read the shorthand: it's written out, its size and family drawn as longhands are.
-      const large = yield* checked(`style="font:50px/1.2 Arial"`, [Assets.font("Arial", bungee)])
-      expect(large.pixels).not.toEqual(stood.pixels)
-      expect(large.pixels).toEqual(
-        (yield* checked(`style="font-size:50px;line-height:1.2;font-family:Arial"`, [Assets.font("Arial", bungee)]))
-          .pixels,
+    })
+
+    // One image a frame, alone: frame 0 draws `Logo0`.
+    const alone = (logos: ReadonlyArray<Assets.ImageFile>, frame: number) => [logos[frame]]
+
+    // A film's first frames, drawn by one canvas, which takes the film's fonts once.
+    const drawn = Effect.fnUntraced(function* <E>(prepared: Film.Prepared<E>, frames: number) {
+      const { canvas } = yield* skiaOver(prepared.assets)
+      return yield* Effect.forEach(
+        Array.from({ length: frames }, (_, frame) => Film.FrameIndex.make(frame)),
+        (frame) =>
+          prepared.sceneAt(frame).pipe(
+            Effect.flatMap((scene) => canvas.rgba(scene)),
+            // A copy: the next frame is the same canvas's.
+            Effect.map((pixels) => pixels.slice()),
+          ),
       )
-      // Each shorthand sets what it doesn't say back to normal, as CSS does: a bold one before it is undone.
-      const weights = [
-        Assets.font("Bold", new URL("../../../examples/cuadro/assets/fonts/Inter-Bold.otf", import.meta.url)),
-      ]
-      const regular = (yield* checked(`style="font:30px Inter"`, weights)).pixels
-      expect((yield* checked(`style="font:bold 30px Inter"`, weights)).pixels).not.toEqual(regular)
-      expect((yield* checked(`style="font:bold 30px Inter;font:30px Inter"`, weights)).pixels).toEqual(regular)
-      // Its priority kept, and a name that needs quotes in an attribute in single ones.
-      const important = yield* checked('style="font-family: Arial !important"', [Assets.font("Arial", bungee)])
-      expect(important.picture).toEqual([])
-      expect(important.pixels).toEqual(stood.pixels)
-      expect((yield* checked("font-family='Logo Sans'", [Assets.font("Logo Sans", bungee)])).picture).toEqual([])
-      // A family only what draws no text asks for: a rule that matches nothing, a rectangle's, and a
-      // font's own declaration.
-      for (const unused of [
-        "<style>.unused { font-family: Arial }</style>",
-        '<rect width="10" height="10" font-family="Arial"/>',
-        "<style>@font-face { font-family: Arial; src: local(Arial) }</style>",
-      ]) {
-        expect((yield* checked(unused)).picture).toEqual([])
-      }
-      // Text it shows that reads as CSS isn't its styling.
-      expect((yield* checked('font-family="Inter"', [], 1, "font-family: Arial;")).picture).toEqual([])
-      // And so in CSS, in quotes.
-      const quoted = yield* checked('text{font-family:"Arial"}', [Assets.font("Arial", bungee)])
-      expect(quoted.picture).toEqual([])
-      expect(quoted.pixels).not.toEqual((yield* checked('text{font-family:"Inter"}')).pixels)
-    }).pipe(Effect.scoped, Effect.provide(services)),
-  )
+    })
+
+    it.effect("names an SVG whose text asks for a font the film doesn't have", () =>
+      Effect.gen(function* () {
+        // Each way an SVG's text names a family, and the families it asks for that the film lacks.
+        const cases: ReadonlyArray<readonly [svg: string, missing: ReadonlyArray<string>]> = [
+          [svg('font-family="Arial, sans-serif"'), ["Arial"]],
+          // A face it has, by the name its file gives it, or only a generic family: nothing to say.
+          [svg('font-family="Inter"'), []],
+          [svg('font-family="sans-serif"'), []],
+          // Text in an element with a namespace's prefix, as Python's ElementTree writes it, asks too.
+          [svg('font-family="Arial"', "onda", "ns0"), ["Arial"]],
+          // A keyword that says where the family comes from names no font.
+          [svg('font-family="inherit"'), []],
+          [svg(`style="font-family: initial"`), []],
+          [svg("text{font-family:unset}"), []],
+          // Quoted in CSS, as editors write it, and in the `font` shorthand.
+          [svg(`style="font-family:'Arial'"`), ["Arial"]],
+          [svg(`style="font-family:&quot;Arial&quot;;fill:#000"`), ["Arial"]],
+          [svg('text{font-family:"Arial", sans-serif}'), ["Arial"]],
+          [svg(`style="font:italic 30px/1.2 'Arial', sans-serif"`), ["Arial"]],
+          // A weight is a bare number, the size a length or a keyword.
+          [svg(`style="font:italic 400 30px Arial"`), ["Arial"]],
+          [svg(`style="font:small-caps bold large Arial"`), ["Arial"]],
+          // A family only what draws no text asks for: a rule that matches nothing, a rectangle's, and
+          // a font's own declaration.
+          [svg("<style>.unused { font-family: Arial }</style>"), []],
+          [svg('<rect width="10" height="10" font-family="Arial"/>'), []],
+          [svg("<style>@font-face { font-family: Arial; src: local(Arial) }</style>"), []],
+          // Text it shows that reads as CSS isn't its styling.
+          [svg('font-family="Inter"', "font-family: Arial;"), []],
+        ]
+        // The first is drawn twice. It's one finding: the fault is the image's.
+        const prepared = yield* filmOf(
+          cases.map(([text]) => text),
+          [],
+          (logos) => [...logos, logos[0]],
+        )
+        const { picture } = yield* Check.check(prepared)
+        expect(picture.map(({ code, frames, asset, missing }) => [code, frames, asset, missing])).toEqual(
+          cases.flatMap(([, missing], index) =>
+            missing.length === 0 ? [] : [["svg_font_missing", 10, `Logo${index}`, missing]],
+          ),
+        )
+        expect(picture[0]?.node).toBe("r.0")
+        expect(picture[0]?.message).toBe(
+          'Image "Logo0" at r.0 sets text in "Arial", which none of assets.fonts is, so it\'s drawn in "Inter" instead: declare a font by that name in assets.fonts, its own file (Assets.font("Arial", file)) or a Google face with its metrics ({ name: "Arial" }), or export the SVG\'s text as paths',
+        )
+      }).pipe(Effect.scoped, Effect.provide(services)),
+    )
+
+    it.effect("draws an SVG's text in the font declared under the name it asks for", () =>
+      Effect.gen(function* () {
+        // Without one, in Inter: what the family asked for falls back to, and Inter by its name.
+        const [fallback, inInter] = yield* filmOf(
+          [svg('font-family="Arial, sans-serif"'), svg('text{font-family:"Inter"}')],
+          [],
+          alone,
+        ).pipe(Effect.flatMap((prepared) => drawn(prepared, 2)))
+        const named = yield* filmOf(
+          [
+            svg('font-family="Arial, sans-serif"'),
+            svg(`style="font:italic 400 30px Arial"`),
+            svg(`style="font:50px/1.2 Arial"`),
+            svg(`style="font-size:50px;line-height:1.2;font-family:Arial"`),
+            svg('style="font-family: Arial !important"'),
+            svg('text{font-family:"Arial"}'),
+          ],
+          [Assets.font("Arial", bungee)],
+          alone,
+        )
+        // Every one of them has its font: nothing to say.
+        expect((yield* Check.check(named)).picture).toEqual([])
+        const [stood, shorthand, large, longhand, important, quoted] = yield* drawn(named, 6)
+        // A font declared under the name it asks for draws it, here in another face.
+        expect(stood).not.toEqual(fallback)
+        // So in the shorthand, past its style and weight: Bungee has neither, so it draws the same.
+        expect(shorthand).toEqual(stood)
+        // usvg doesn't read the shorthand: it's written out, its size and family drawn as longhands are.
+        expect(large).not.toEqual(stood)
+        expect(large).toEqual(longhand)
+        // Its priority kept.
+        expect(important).toEqual(stood)
+        // And so in CSS, in quotes.
+        expect(quoted).not.toEqual(inInter)
+        // A name that needs quotes, in an attribute in single ones.
+        const spaced = yield* filmOf([svg("font-family='Logo Sans'")], [Assets.font("Logo Sans", bungee)], alone)
+        expect((yield* Check.check(spaced)).picture).toEqual([])
+      }).pipe(Effect.scoped, Effect.provide(services)),
+    )
+
+    it.effect("sets what an SVG's font shorthand doesn't say back to normal, as CSS does", () =>
+      Effect.gen(function* () {
+        const [regular, bold, undone] = yield* filmOf(
+          [
+            svg(`style="font:30px Inter"`),
+            svg(`style="font:bold 30px Inter"`),
+            // A bold one before a plain one is undone.
+            svg(`style="font:bold 30px Inter;font:30px Inter"`),
+          ],
+          [Assets.font("Bold", new URL("../../../examples/cuadro/assets/fonts/Inter-Bold.otf", import.meta.url))],
+          alone,
+        ).pipe(Effect.flatMap((prepared) => drawn(prepared, 3)))
+        expect(bold).not.toEqual(regular)
+        expect(undone).toEqual(regular)
+      }).pipe(Effect.scoped, Effect.provide(services)),
+    )
+  })
 
   it.effect("keeps one finding for text that holds still while a sibling moves it in the tree", () =>
     Effect.gen(function* () {
