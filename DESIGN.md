@@ -14,11 +14,12 @@ easy" decides between no two designs, so it isn't one.
 ## 1. Right means an agent writes it correctly the first time and can check it alone
 
 corte is written by coding agents. People write it too, and where the two pull apart the agent's
-side wins. An agent can't see a frame or hear a mix, and it reads a type and an error before it
-reads a guide.
+side wins. An agent has to be able to check a film without depending on what it can see or hear,
+and it reads a type and an error before it reads a guide.
 
 - Everything a film has can be read back as text: `corte frame` prints what a frame shows,
-  `corte listen` how a mix sounds. A feature whose result can't be read back isn't finished.
+  `corte listen` how a mix sounds. A feature whose result can't be read back isn't finished. A
+  frame to look at or a clip to hear adds to that reading; it doesn't stand in for it.
 - A mistake is refused by the types, with a message that says what to write: a bare number where
   a length of time goes ([#431]), a voice nobody cast, named in the error ([#30]). A lookup by name
   fails with the names there are, where a map would answer `undefined` (`Film.nestOf`, [#419]).
@@ -55,10 +56,16 @@ on it.
   starts on the sample its moment falls on, not on a frame.
 - A view counts seconds, a length is written with its unit, and a bare number is refused ([#431], in
   review).
-- What belongs to a frame keeps frames: a frame number for grain or a counter, a clock held on
-  twos.
-- A window of time says how long a motion lasts, and an easing says its shape. The spring whose
-  length came out of its physics, one step a frame, was removed ([#431]).
+- What a film means in frames is written in frames: a flash that lasts one frame, a drawing held
+  on twos, a cut two frames long. Nobody should have to turn those into decimal seconds or divide
+  by the frame rate by hand. Today a view can read its frame number and hold its clock on twos
+  ([#431]), and a length can't be written in frames: films write `${frames / fps} seconds`
+  ([#423]). That is a gap, and how to close it is open, below.
+- Motion written in time is the same motion at any frame rate, up to the frame that samples it.
+  Motion written in frames follows the frame rate, on purpose.
+- A window of time says how long a motion lasts, and an easing says its shape. [#431] removes the
+  spring that stepped once a frame and took as long as its physics did; the curve that gives its
+  bounce back isn't settled there yet.
 - **It costs** whoever thinks in frames a conversion, and at another frame rate a cut can land on
   a different frame.
 - **Turned down:** [Remotion](https://www.remotion.dev/docs/the-fundamentals)'s starting point,
@@ -91,6 +98,9 @@ on it.
   primitives and takes arguments, so a revision changes it instead of replacing it.
 - corte's own built-ins go through the contract a film's do: its filters are `Pixels.filter`s
   ([#230]). When a catalog entry or a film needs something private, a primitive is missing.
+- Dependence runs one way. What is built on corte reaches it through what it exports, and nothing
+  underneath depends on what sits on top: no primitive imports a catalog, and drawing a film
+  never needs the command, a skill or a Studio ([#419]).
 - **It costs** time: a look that needs a new primitive waits for it.
 - **Turned down:** a library of templates and effects, where the first video is fast and every
   video looks alike.
@@ -142,7 +152,8 @@ what lets corte draw several pieces at once ([#429]), keep the frames a revision
 - A library reads a standard. It doesn't make the standard a second way to write a film: an SVG
   file is a picture a film places, a view takes no SVG markup, and the looks SVG's filters would
   have given were built as corte's own ([#290]).
-- No browser, ever.
+- Rendering a film never needs a browser, a DOM or CSS. A browser can still be somewhere a film is
+  shown: `corte preview` shows one there, drawn by the same engine.
 - **It costs** a native module for each platform, and dependencies to keep up with.
 - **Turned down:** drawing frames in a headless browser, which brings all of CSS for free.
 - **Ask:** is there a maintained library for this? What did it fail: licence, Bun, the same result
@@ -180,12 +191,22 @@ with its case.
 
 Don't design as if these were settled. Each is its own decision, with its own API review.
 
-- **A length counted in frames.** A view can read its frame number and hold its clock on twos, but
-  a length can only be written in units of time ([#431], [#93]).
+- **How a length in frames is written.** Principle 3 says it has to be possible. Which words, and
+  which frame rate each one counts in (the film's, a source's), aren't decided ([#431], [#93]).
 - **Exact time and shown time.** Whether a film asks "when exactly" and "on which frame" with
   different words ([#70]).
-- **Layers above the core.** Principle 5 settles primitives and catalogs. Which libraries sit
-  between them, and whether any is a package of its own, is open ([#389], [#339]).
+- **Layers above the core.** Proposed in [#389] and [#339], not confirmed: a small core, libraries
+  for one field each above it, a kit of ready-made pieces above those, and a Studio beside them.
+  Principle 5 settles which way dependence runs. Which fields there are, where each mechanism
+  goes and whether any is a package of its own are open. Open doesn't mean the core takes it:
+  what a film could write with what corte exports doesn't go in a primitive's module.
+- **What corte may decide for a film.** corte works out what follows from what a film said
+  (principle 2). Whether it may also do, with no way to say otherwise, something an author could
+  want different is being decided on a case: [#430] takes the silence off every take, which can
+  take a pause or a breath with it. Proposed there: a default for the mechanics, and a way to keep
+  what the author made.
+- **A browser as more than a place to watch.** Whether corte ever draws in a browser, or a Studio
+  lives in one, isn't decided. Principle 8 only says a render never needs one.
 - **The everyday API and the advanced one.** What a film author is taught first, and what is there
   for a renderer or a Studio ([#96]).
 - **State between frames.** What a simulation has to promise to keep principle 6 ([#387]).
@@ -225,4 +246,6 @@ way. What follows from the rules there doesn't need saying twice.
 [#415]: https://github.com/fedeya/corte/issues/415
 [#419]: https://github.com/fedeya/corte/issues/419
 [#429]: https://github.com/fedeya/corte/issues/429
+[#423]: https://github.com/fedeya/corte/issues/423
+[#430]: https://github.com/fedeya/corte/issues/430
 [#431]: https://github.com/fedeya/corte/issues/431
