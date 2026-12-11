@@ -3,20 +3,17 @@ import type * as Effect from "effect/Effect"
 import * as Schema from "effect/Schema"
 
 /**
- * A line for a voice to say. `model`, `voice`, `language`, `speed` and `intensity` mean what the
- * synthesizer says they mean.
- *
- * @category lines
+ * A line as a voice says it. Every voice is asked for its text, its pace and how it's acted, which
+ * is `Speech.Voice.Line`; a model's voice adds the model, voice and language it's cast with.
  */
-export const Line = Schema.Struct({
-  text: Schema.NonEmptyString,
-  model: Schema.optionalKey(Schema.NonEmptyString),
-  voice: Schema.optionalKey(Schema.NonEmptyString),
-  language: Schema.optionalKey(Schema.NonEmptyString),
-  speed: Schema.optionalKey(Schema.Finite),
-  intensity: Schema.optionalKey(Schema.Finite),
-})
-export type Line = typeof Line.Type
+export interface Line {
+  readonly text: string
+  readonly model?: string
+  readonly voice?: string
+  readonly language?: string
+  readonly speed?: number
+  readonly intensity?: number
+}
 
 /**
  * A line couldn't be said or heard: a model isn't installed, or one failed. `message` says why, and
@@ -28,25 +25,6 @@ export class SpeechError extends Schema.TaggedError<SpeechError>()("SpeechError"
   message: Schema.String,
   cause: Schema.optionalKey(Schema.Defect()),
 }) {}
-
-/**
- * Says lines out loud: local models, a cloud service, or a fake in a test. `Speech.layer` runs the
- * models `corte install speech` downloads, on this machine.
- *
- * @category services
- */
-export class Synthesizer extends Context.Service<
-  Synthesizer,
-  {
-    /**
-     * Names what says a line: the engine, model, voice and settings. It keys the cache, so a new
-     * model or setting means a new take.
-     */
-    readonly id: (line: Line) => string
-    /** Says the lines in order, each as a mono WAV. */
-    readonly speak: (lines: ReadonlyArray<Line>) => Effect.Effect<ReadonlyArray<Uint8Array>, SpeechError>
-  }
->()("corte/Speech/Synthesizer") {}
 
 /**
  * A sound to write down: one channel of samples, and its language when it's known.

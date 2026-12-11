@@ -43,9 +43,8 @@ const cli = Command.make("corte").pipe(
   Command.run({ version: corte.version }),
   // Errors as a card at a terminal.
   Effect.provideServiceEffect(CliOutput.Formatter, formatter),
-  // A film's voices say their lines on this machine, and heard by corte listen; nothing
-  // loads until a line is said or heard. The GPU opens when a source first draws on it.
-  Effect.provide([Speech.layer(), Speech.transcriber]),
+  // Only `corte listen` needs the transcriber. The film casts its own voices.
+  Effect.provide(Speech.transcriber),
   Effect.provide([BunServices.layer, BunCrypto.layerDigest, FetchHttpClient.layer]),
 )
 

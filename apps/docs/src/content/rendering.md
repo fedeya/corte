@@ -165,7 +165,7 @@ const program = Effect.gen(function* () {
 BunRuntime.runMain(program)
 ```
 
-A 3D source opens its device on first use. A film with voices needs `Speech.layer()`.
+A 3D source opens its device on first use. A film's voices need nothing more: each says its lines with what its cast gave it.
 
 A render describes each frame in your program and draws and encodes it outside it: the film is cut into pieces of a few seconds, several are drawn and encoded at once, each by an FFmpeg of its own, and they're joined over the sound, mixed once. To split the work, use the same options as the command.
 

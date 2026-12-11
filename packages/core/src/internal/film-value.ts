@@ -19,7 +19,6 @@ import * as Internal from "./film-impl.ts"
 import { FrameRate } from "./rate.ts"
 import type * as Assets from "../render/assets.ts"
 import * as Scene from "../scene.ts"
-import type * as Speech from "../speech/synthesizer.ts"
 
 // The film as a value, preparing it, and a prepared film: public as part of `Film`, which exports
 // all of this module. It's apart from `film.ts`, the timeline, so that what renders a prepared film
@@ -85,12 +84,11 @@ export interface Film<out Props = NoProps, out E = never, out R = never> extends
 }
 
 /**
- * What `corte` provides a film: the platform and the
- * `Speech.Synthesizer` that says its voices' lines with the models `corte install speech` downloads.
+ * The platform services `corte` provides a film.
  *
  * @category type-level
  */
-export type Provided = FileSystem.FileSystem | Path.Path | ChildProcessSpawner.ChildProcessSpawner | Speech.Synthesizer
+export type Provided = FileSystem.FileSystem | Path.Path | ChildProcessSpawner.ChildProcessSpawner
 
 /**
  * A film the command can run: one that needs nothing besides what the command provides, as

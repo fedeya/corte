@@ -102,7 +102,7 @@ import * as Assets from "./render/assets.ts"
 import * as Laying from "./render/layout.ts"
 import * as Scene from "./scene.ts"
 import * as Sound from "./sound.ts"
-import * as Speech from "./speech/synthesizer.ts"
+import * as Speech from "./speech/line.ts"
 import { Tempo } from "./tempo.ts"
 import { boundOf as boundTransitionOf } from "./internal/transition-bound.ts"
 import type * as TransitionModule from "./transition.ts"
@@ -1235,7 +1235,10 @@ const sayRequested = Effect.fnUntraced(function* (requests: ReadonlyMap<string, 
       ),
     )
     for (const [index, [key, { line }]] of asked.entries()) {
-      const wav = wavs[index]
+      // Without the silence around it, whatever said it: a line starts when it's said, and its
+      // caption lasts as long as it's heard.
+      const said = wavs[index]
+      const wav = said === undefined ? undefined : Wav.withoutSilence(said)
       const read = wav === undefined ? undefined : Wav.read(wav)
       const samples = read?.channels[0]?.length ?? 0
       if (wav === undefined || read === undefined || samples === 0) {
