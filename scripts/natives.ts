@@ -1,5 +1,5 @@
 import { BunRuntime, BunServices } from "@effect/platform-bun"
-import { Console, Effect, Equal, FileSystem, Path, Schema, Stdio } from "effect"
+import { Console, Effect, Equal, FileSystem, Option, Path, Schema, Stdio } from "effect"
 import { ChildProcess, ChildProcessSpawner } from "effect/process"
 import * as Native from "../packages/core/src/internal/native.ts"
 import { addon, corte, nativeDirectory, natives, type Platform, platforms, renderers } from "./packages.ts"
@@ -12,6 +12,9 @@ import { addon, corte, nativeDirectory, natives, type Platform, platforms, rende
 //                                           builds the addon into its package (bun run build:native)
 //   bun scripts/natives.ts smoke [--platform <key>]
 //                                           opens the built addon and checks what it exports
+//   bun scripts/natives.ts skia --out <file> [--platform <key>]
+//                                           builds Skia for a Linux platform and packs it, for
+//                                           the builds that follow to take instead of building it
 //   bun scripts/natives.ts matrix           the release workflow's build matrices, for $GITHUB_OUTPUT
 
 class NativesError extends Schema.TaggedError<NativesError>()("NativesError", { message: Schema.String }) {}
@@ -230,6 +233,92 @@ const build = Effect.fn("Natives.build")(function* (platform: Platform) {
   yield* Console.log(`Wrote ${path.relative(base, shipped)}`)
 })
 
+// ─── skia ──────────────────────────────────────────────────────────────────────────────────────
+
+// On Linux corte builds Skia itself (packages/skia/native/Cargo.toml says why), which takes most
+// of an hour on a CI runner. So CI builds it once, in the container the addons are built in, packs
+// what the build left as skia-bindings packs its own prebuilt binaries (a `skia-binaries` directory
+// with the libraries and the bindings), and every build after that names the file in
+// SKIA_BINARIES_URL, where skia-bindings looks before it builds.
+
+/** What cargo says, a line each, when asked for JSON: the one of a build script names its output directory. */
+const Message = Schema.fromJsonString(
+  Schema.Struct({
+    reason: Schema.String,
+    package_id: Schema.optionalKey(Schema.String),
+    out_dir: Schema.optionalKey(Schema.String),
+  }),
+)
+
+const skia = Effect.fn("Natives.skia")(function* (platform: Platform, out: string) {
+  const fs = yield* FileSystem.FileSystem
+  const path = yield* Path.Path
+  const spawner = yield* ChildProcessSpawner.ChildProcessSpawner
+  const base = root(path)
+  if (platform.os !== "linux") {
+    return yield* new NativesError({ message: `Skia is built from source on Linux only, not for ${platform.key}` })
+  }
+  yield* Console.log(`Building Skia for ${platform.key} (${platform.target})`)
+  yield* run("rustup", ["target", "add", platform.target], base)
+  // Skia is compiled with clang, which takes the C++ library's headers from a GCC it picks itself:
+  // the system's, which in the container is older than Skia needs. The addon is linked with the
+  // gcc on the PATH, so that one's C++ library is the one Skia is compiled for, and bound to.
+  const gcc = yield* spawner
+    .string(ChildProcess.make("gcc", ["-print-libgcc-file-name"], { stdin: "ignore" }))
+    .pipe(Effect.mapError((cause) => new NativesError({ message: `gcc isn't there to link with: ${String(cause)}` })))
+  const library = `--gcc-install-dir=${path.dirname(gcc.trim())}`
+  // The release profile, as the addon is built: skia-bindings gives Skia the profile's optimization.
+  const said = yield* spawner
+    .string(
+      ChildProcess.make(
+        "cargo",
+        [
+          ...["build", "--release", "--locked", "-p", "skia-bindings", "--target", platform.target],
+          "--message-format=json-render-diagnostics",
+        ],
+        {
+          cwd: base,
+          stdin: "ignore",
+          stderr: "inherit",
+          env: {
+            CLANGCC: `clang ${library}`,
+            CLANGCXX: `clang++ ${library}`,
+            BINDGEN_EXTRA_CLANG_ARGS: library,
+          },
+          extendEnv: true,
+        },
+      ),
+    )
+    .pipe(Effect.mapError((cause) => new NativesError({ message: `cargo didn't build Skia: ${String(cause)}` })))
+  const messages = yield* Effect.forEach(said.split("\n"), (line) =>
+    Schema.decodeEffect(Message)(line).pipe(Effect.option),
+  )
+  const built = messages.flatMap((message) =>
+    Option.isSome(message) &&
+    message.value.reason === "build-script-executed" &&
+    message.value.package_id?.includes("skia-bindings") === true &&
+    message.value.out_dir !== undefined
+      ? [path.join(message.value.out_dir, "skia")]
+      : [],
+  )[0]
+  if (built === undefined) {
+    return yield* new NativesError({ message: "cargo didn't say where skia-bindings left Skia: the build failed" })
+  }
+  // Skia's libraries and the bindings are the files at the top of the build's directory.
+  const files = (yield* fs.readDirectory(built)).filter((file) => file.endsWith(".a") || file === "bindings.rs")
+  if (!files.includes("libskia.a") || !files.includes("bindings.rs")) {
+    return yield* new NativesError({ message: `${built} has no libskia.a and bindings.rs: Skia wasn't built` })
+  }
+  const staging = yield* fs.makeTempDirectoryScoped({ prefix: "corte-skia-" })
+  const packed = path.join(staging, "skia-binaries")
+  yield* fs.makeDirectory(packed)
+  yield* Effect.forEach(files, (file) => fs.copyFile(path.join(built, file), path.join(packed, file)))
+  const archive = path.resolve(out)
+  yield* fs.makeDirectory(path.dirname(archive), { recursive: true })
+  yield* run("tar", ["-czf", archive, "-C", staging, "skia-binaries"], base)
+  yield* Console.log(`Wrote ${archive}: ${files.toSorted().join(", ")}`)
+}, Effect.scoped)
+
 // ─── smoke ─────────────────────────────────────────────────────────────────────────────────────
 
 const Exports = Schema.Record(Schema.String, Schema.Unknown)
@@ -253,7 +342,7 @@ const smoke = Effect.fn("Natives.smoke")(function* (platform: Platform) {
 
 // ─── matrix ────────────────────────────────────────────────────────────────────────────────────
 
-// Linux builds run in a container of their own (glibc 2.30), so they are a job of their own.
+// Linux builds run in a container of their own (glibc 2.28), so they are a job of their own.
 const matrix = Effect.gen(function* () {
   const entry = ({ key, target, runner }: Platform) => ({ key, target, runner })
   yield* Console.log(`linux=${JSON.stringify(platforms.filter(({ os }) => os === "linux").map(entry))}`)
@@ -268,7 +357,9 @@ const program = Effect.gen(function* () {
     const index = args.indexOf(flag)
     return index === -1 ? undefined : args[index + 1]
   }
-  const [command, ...rest] = args.filter((arg, index) => !arg.startsWith("--") && args[index - 1] !== "--platform")
+  const [command, ...rest] = args.filter(
+    (arg, index) => !arg.startsWith("--") && args[index - 1] !== "--platform" && args[index - 1] !== "--out",
+  )
   if (rest.length > 0) {
     return yield* new NativesError({ message: `unexpected arguments: ${rest.join(", ")}` })
   }
@@ -283,10 +374,16 @@ const program = Effect.gen(function* () {
       const platform = yield* platformOf(option("--platform"))
       return yield* smoke(platform)
     }
+    case "skia": {
+      const platform = yield* platformOf(option("--platform"))
+      const out = option("--out")
+      if (out === undefined) return yield* new NativesError({ message: "skia needs --out <file>" })
+      return yield* skia(platform, out)
+    }
     case "matrix":
       return yield* matrix
     default:
-      return yield* new NativesError({ message: "usage: bun scripts/natives.ts sync|build|smoke|matrix" })
+      return yield* new NativesError({ message: "usage: bun scripts/natives.ts sync|build|smoke|skia|matrix" })
   }
 })
 

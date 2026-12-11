@@ -1,0 +1,59 @@
+name: Skia
+
+# Builds Skia for a Linux platform. corte builds it from source there, with its own FreeType
+# (packages/skia/native/Cargo.toml says why), and that takes most of an hour. So it is built once
+# for each thing it is built from, kept in the cache, and handed to the jobs that build the addon
+# as the artifact skia-<platform>, which .github/actions/skia takes. Called by the workflows that
+# build the addon on Linux.
+on:
+  workflow_call:
+    inputs:
+      platform:
+        description: The platform's key in scripts/packages.ts, such as linux-x64-gnu.
+        type: string
+        required: true
+      runner:
+        description: The runner of that platform's architecture.
+        type: string
+        required: true
+
+permissions:
+  contents: read
+
+jobs:
+  # In the container the addons are built in (natives.yml), so Skia needs no newer glibc or C++
+  # library than they do.
+  skia:
+    name: skia (${{ inputs.platform }})
+    runs-on: ${{ inputs.runner }}
+    container: quay.io/pypa/manylinux_2_28:2026.12.09-1
+    steps:
+      # The checkout needs git.
+      - run: dnf install -y git
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - id: skia
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: skia-binaries.tar.gz
+          key: >-
+            skia-${{ inputs.platform }}-${{ hashFiles('packages/skia/native/Cargo.toml', 'scripts/natives.ts',
+            '.github/workflows/skia.yml') }}
+      # Skia is compiled with clang and built with ninja; its text needs fontconfig; setup-bun
+      # unzips.
+      - if: steps.skia.outputs.cache-hit != 'true'
+        run: |
+          dnf install -y fontconfig-devel clang clang-devel unzip
+          dnf install -y --enablerepo=powertools ninja-build
+      - if: steps.skia.outputs.cache-hit != 'true'
+        uses: ./.github/actions/setup
+      - if: steps.skia.outputs.cache-hit != 'true'
+        uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
+      - if: steps.skia.outputs.cache-hit != 'true'
+        run: bun scripts/natives.ts skia --platform ${{ inputs.platform }} --out skia-binaries.tar.gz
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: skia-${{ inputs.platform }}
+          path: skia-binaries.tar.gz
+          if-no-files-found: error
+          # Already compressed.
+          compression-level: 0

@@ -62,7 +62,7 @@ export const renderers: ReadonlyArray<Renderer> = [
       linux: "on the CPU or on the GPU with Vulkan",
       win32: "on the CPU or on the GPU with Vulkan",
     },
-    needs: { linux: "fontconfig and FreeType, which most systems have (`apt install libfontconfig1`)" },
+    needs: { linux: "fontconfig, which most systems have (`apt install libfontconfig1`)" },
     notice: `- [Skia](https://skia.org) and [skia-safe](https://github.com/rust-skia/rust-skia): BSD-3-Clause and MIT.
 - [ash](https://github.com/ash-rs/ash) for Vulkan: MIT or Apache-2.0. [objc2](https://github.com/madsmtm/objc2)
   for Metal: MIT, with the framework bindings also available under Zlib or Apache-2.0.
@@ -87,7 +87,7 @@ export const renderers: ReadonlyArray<Renderer> = [
   },
 ]
 
-// Linux builds run in an Ubuntu 20.04 container (see natives.yml), so they need glibc 2.30 or later.
+// Linux builds run in a manylinux_2_28 container (see natives.yml), so they need glibc 2.28 or later.
 // darwin-x64 is cross-built on Apple silicon: Intel runners are on their way out. The macOS a
 // runner has doesn't limit where the addons run: Rust targets macOS 11 on ARM and 10.12 on Intel.
 export const platforms: ReadonlyArray<Platform> = [
@@ -114,7 +114,7 @@ export const platforms: ReadonlyArray<Platform> = [
     libc: "glibc",
     target: "x86_64-unknown-linux-gnu",
     runner: "ubuntu-26.04",
-    label: "Linux on x64 with glibc 2.30 or later",
+    label: "Linux on x64 with glibc 2.28 or later",
   },
   {
     key: "linux-arm64-gnu",
@@ -123,7 +123,7 @@ export const platforms: ReadonlyArray<Platform> = [
     libc: "glibc",
     target: "aarch64-unknown-linux-gnu",
     runner: "ubuntu-26.04-arm",
-    label: "Linux on ARM64 with glibc 2.30 or later",
+    label: "Linux on ARM64 with glibc 2.28 or later",
   },
   {
     key: "win32-x64-msvc",

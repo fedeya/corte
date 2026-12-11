@@ -17,6 +17,8 @@ on:
       - scripts/natives.ts
       - scripts/packages.ts
       - .github/workflows/natives.yml
+      - .github/workflows/skia.yml
+      - .github/actions/skia/**
   workflow_call:
 
 permissions:
@@ -58,28 +60,40 @@ jobs:
           path: packages/natives/native-${{ matrix.key }}/corte_native.node
           if-no-files-found: error
 
-  # Linux, in Ubuntu 20.04, so the builds run on glibc 2.30 and later rather than the runner's own.
-  # (Debian 11's security archive is gone since its LTS ended; Ubuntu 20.04's stays, with ESM.)
-  linux:
+  # Skia for each Linux platform, built from source (skia.yml).
+  skia:
     needs: matrix
+    strategy:
+      fail-fast: false
+      matrix:
+        include: ${{ fromJSON(needs.matrix.outputs.linux) }}
+    uses: ./.github/workflows/skia.yml
+    with:
+      platform: ${{ matrix.key }}
+      runner: ${{ matrix.runner }}
+
+  # Linux, in manylinux_2_28 (AlmaLinux 8), so the builds run on glibc 2.28 and later rather than
+  # the runner's own. Its compiler is newer than its system: what the addon uses of a newer C++
+  # library is linked into it, so the system's own is enough where it runs.
+  linux:
+    needs: [matrix, skia]
     name: ${{ matrix.key }}
     runs-on: ${{ matrix.runner }}
-    container: ubuntu:20.04
+    container: quay.io/pypa/manylinux_2_28:2026.12.09-1
     strategy:
       fail-fast: false
       matrix:
         include: ${{ fromJSON(needs.matrix.outputs.linux) }}
     steps:
       # Skia's text needs fontconfig; the FFmpeg bindings are generated with libclang; setup-bun
-      # unzips; rustup and the checkout need curl and git.
-      - run: |
-          apt-get update
-          DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
-            build-essential ca-certificates curl git pkg-config libfontconfig1-dev libclang-dev unzip
-          echo "LIBCLANG_PATH=$(find /usr/lib -maxdepth 1 -name 'llvm-*' | sort | tail -1)/lib" >> "$GITHUB_ENV"
+      # unzips; the checkout needs git.
+      - run: dnf install -y fontconfig-devel clang-devel unzip git
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: ./.github/actions/setup
       - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
+      - uses: ./.github/actions/skia
+        with:
+          platform: ${{ matrix.key }}
       - run: bun scripts/natives.ts build --platform ${{ matrix.key }}
       - run: bun scripts/natives.ts smoke --platform ${{ matrix.key }}
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
