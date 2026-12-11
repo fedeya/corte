@@ -332,8 +332,9 @@ describe("a rendered file", () => {
         expect(opening.phrases).toHaveLength(1)
         expect(Math.abs((opening.phrases?.[0]?.startFrame ?? 0) - 60)).toBeLessThanOrEqual(1)
         expect(Math.abs((opening.phrases?.[0]?.seconds ?? 0) - 2)).toBeLessThanOrEqual(0.06)
-        // The first two seconds have no sound yet; the next one has the tone.
-        const before = yield* Rendered.listen(delayed, { span: { startFrame: 0, durationInFrames: 60 } })
+        // Before the sound starts there's none, up to frame 59 (1.967 s), short of where any FFmpeg
+        // starts it: from 1.979 s its priming may carry a trace of the tone. The next second has it.
+        const before = yield* Rendered.listen(delayed, { span: { startFrame: 0, durationInFrames: 59 } })
         const during = yield* Rendered.listen(delayed, { span: { startFrame: 60, durationInFrames: 30 } })
         expect(before.loudness).toBe(Number.NEGATIVE_INFINITY)
         expect(during.loudness).toBeGreaterThan(-20)
