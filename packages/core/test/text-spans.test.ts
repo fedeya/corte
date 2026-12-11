@@ -190,3 +190,28 @@ it.effect("a span moves with its gradient and its badge, as a node does", () =>
     }
   }).pipe(Effect.provide(services)),
 )
+
+it.effect(
+  "a line's advance stays signed under negative tracking, and a moved badge's padding is in the label's box",
+  () =>
+    Effect.gen(function* () {
+      const { loaded } = yield* skia()
+      const tight: Drawn.Text = { _tag: "Text", x: 0, y: 0, fontSize: 30, fill: white, letterSpacing: -60, text: "AA" }
+      const [line] = layoutText(tight, loaded.fonts).lines
+      expect(line?.width).toBeCloseTo(Metrics.lineWidth(loaded.fonts, [{ text: "AA", key: undefined, size: 30 }], -60))
+      expect(line?.width ?? 0).toBeLessThan(0)
+      const badge: Drawn.Text = {
+        _tag: "Text",
+        x: 0,
+        y: 0,
+        fontSize: 20,
+        fill: white,
+        text: "Hi",
+        runs: [{ text: "Hi", box: { fill: white, padding: 100 }, translate: { x: 1000, y: 0 } }],
+      }
+      const laid = layoutText(badge, loaded.fonts)
+      const piece = laid.lines[0]?.pieces[0]
+      // Moved 1000 right, the badge reaches 100 past its lettering's advance.
+      expect(textBounds(badge, laid).right).toBeGreaterThanOrEqual((piece?.x ?? 0) + (piece?.width ?? 0) + 1000 + 100)
+    }).pipe(Effect.provide(services)),
+)

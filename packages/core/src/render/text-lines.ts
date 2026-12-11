@@ -221,10 +221,12 @@ export const layoutText = (node: Drawn.Text, fonts: Metrics.Fonts) => {
         pad: paddingOf(piece.run.box),
       }
     })
+    // The line's advance, signed as the line is drawn and anchored: a letter spacing below the
+    // glyphs' advances runs it back. Where each piece's glyphs are is its box, not its advance.
     const width = badges
       ? measured.reduce((total, { width, pad }) => total + width + pad.x * 2, 0)
-      : measured.length === 1
-        ? (measured[0]?.width ?? 0)
+      : sized.length === 0
+        ? 0
         : lineWidth(sized)
     const left = anchor === "middle" ? x - width / 2 : anchor === "end" ? x - width : x
     let cursor = left
@@ -312,15 +314,16 @@ export const textBounds = (node: Drawn.Text, { bounds, lines }: ReturnType<typeo
     if (!moves(piece.run)) continue
     const box = pieceBox(piece)
     const matrix = runMatrix(piece.run, piece.span)
-    // Glyphs reach past their advance by up to an em, which the run's matrix scales and turns with
-    // them; a blur then reaches three standard deviations past wherever they went.
-    const em = piece.size
+    // Glyphs reach past their advance by up to an em, and a badge by its padding, which the run's
+    // matrix scales and turns with them; a blur then reaches three standard deviations past wherever
+    // they went.
+    const out = { x: piece.size + piece.pad.x, y: piece.size + piece.pad.y }
     const reach = 3 * (piece.run.blur ?? 0)
     const corners = [
-      { x: box.x - em, y: box.y - em },
-      { x: box.x + box.width + em, y: box.y - em },
-      { x: box.x - em, y: box.y + box.height + em },
-      { x: box.x + box.width + em, y: box.y + box.height + em },
+      { x: box.x - out.x, y: box.y - out.y },
+      { x: box.x + box.width + out.x, y: box.y - out.y },
+      { x: box.x - out.x, y: box.y + box.height + out.y },
+      { x: box.x + box.width + out.x, y: box.y + box.height + out.y },
     ].map((point) => {
       if (matrix === undefined) return point
       const [a, b, c, d, e, f] = matrix
