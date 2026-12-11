@@ -520,6 +520,13 @@ const playing = (cues: ReadonlyArray<Cue>) =>
 // ---------------------------------------------------------------------------------------------
 // The film, era by era: each section's notes, on the beats of its own shot.
 
+/**
+ * The beats today's era turns on, which its script and its picture keep too: the build starts and
+ * the wall of eras comes up, the four words slam one a beat under four stabs, and a bar of nothing
+ * for the setup.
+ */
+export const today = { build: 8, slams: 12, setup: 16 } as const
+
 const sections: Readonly<Record<Era, () => ReadonlyArray<Cue>>> = {
   // The pit piano: a bar of the picture alone, then stride, and the tune from the fourth bar.
   horse: () => {
@@ -655,8 +662,9 @@ const sections: Readonly<Record<Era, () => ReadonlyArray<Cue>>> = {
   },
   // Today: a clock, a build, four stabs under the four words, and a bar of nothing before the drop.
   now: () => {
+    const { build, slams } = today
     const club = new Part(Club)
-    for (let step = 0; step < 24; step++) {
+    for (let step = 0; step < slams * 2; step++) {
       club.hit(`hat ${step}`, step / 2, () => hat(false, 1, step), step % 2 === 0 ? 1 : 0.5, 0.4)
     }
     for (let index = 0; index < 3; index++) {
@@ -664,9 +672,11 @@ const sections: Readonly<Record<Era, () => ReadonlyArray<Cue>>> = {
       for (const note of [57, 60, 64]) club.play(wash, index * 4, note, 4, 0.5)
     }
     // The build: a roll that tightens.
-    for (let step = 0; step < 8; step++) club.hit(`snare ${step}`, 8 + step / 4, () => snare(1, step), 0.25 + step / 16)
+    for (let step = 0; step < 8; step++) {
+      club.hit(`snare ${step}`, build + step / 4, () => snare(1, step), 0.25 + step / 16)
+    }
     for (let step = 0; step < 16; step++) {
-      club.hit(`snare ${step + 20}`, 10 + step / 8, () => snare(1, step + 20), 0.6 + step / 40)
+      club.hit(`snare ${step + 20}`, build + 2 + step / 8, () => snare(1, step + 20), 0.6 + step / 40)
     }
     const stabs = [
       [57, 60, 64, 69],
@@ -675,11 +685,11 @@ const sections: Readonly<Record<Era, () => ReadonlyArray<Cue>>> = {
       [57, 61, 64, 69],
     ]
     stabs.forEach((notes, index) => {
-      for (const note of notes) club.play(saws, 12 + index, note, 0.6, 1.3, 0)
-      club.play(low, 12 + index, (notes[0] ?? 57) - 24, 0.6, 1)
-      club.hit("kick", 12 + index, () => kick())
+      for (const note of notes) club.play(saws, slams + index, note, 0.6, 1.3, 0)
+      club.play(low, slams + index, (notes[0] ?? 57) - 24, 0.6, 1)
+      club.hit("kick", slams + index, () => kick())
     })
-    club.hit("crash", 12, () => crash())
+    club.hit("crash", slams, () => crash())
     return club.cues
   },
   // The drop: a low A swelling under it, the tune in two octaves over four on the floor, then the

@@ -1,6 +1,6 @@
 import { Duration, Effect } from "effect"
 import { Film, Foley, Futz, Moment, Sound, Speech, Tempo } from "corte-video"
-import { blooms, hearse, jammed } from "./score.ts"
+import { blooms, hearse, jammed, today } from "./score.ts"
 
 // Who says what, and what everything sounds like, era by era. The narrator is Kokoro; the film's own
 // voices are Supertonic, in French, English and Spanish, and an arcade cabinet is Kitten through a
@@ -97,12 +97,11 @@ const colorBars = tone("color bars", 0.67, 1000)
 /** The beeps that keyed a radio from the Moon: a quarter second at 2,525 hertz, and 2,475 to let go. */
 const quindar = { key: tone("quindar", 0.25, 2525), release: tone("quindar release", 0.25, 2475) }
 
-/** Waits for beat `beat` of the era that started at `start`, where the score has it, and gives that moment. */
-const onBeat = (start: Moment.Moment, beat: number) =>
-  Effect.flatMap(Tempo.beats(beat), (span) => {
-    const moment = Moment.add(start, span)
-    return Effect.as(Film.until(moment), moment)
-  })
+/** Beat `beat` of the era that started at `start`, where the score has it. */
+const beatOf = (start: Moment.Moment, beat: number) => Effect.map(Tempo.beats(beat), (span) => Moment.add(start, span))
+
+/** Waits for beat `beat` of the era that started at `start`, and gives that moment. */
+const onBeat = (start: Moment.Moment, beat: number) => Effect.tap(beatOf(start, beat), Film.until)
 
 const span = ({ start, end }: Speech.Voice.Said) => ({ start, end })
 
@@ -275,14 +274,14 @@ export const script = {
     return { smooth }
   }),
   now: Effect.gen(function* () {
+    const start = yield* Film.now
     yield* Effect.sleep("0.2 seconds")
     yield* Narrator.say("Every frame is a function of its number.")
     yield* Effect.sleep("1.5 seconds")
     yield* Narrator.say("Everything you just saw is TypeScript.")
-    // On the next downbeat, a riser into four slams, one a beat: no camera, no browser, no GPU,
-    // just TypeScript.
-    yield* Tempo.next("bar")
-    const camera = yield* Film.now
+    // Where the score's build lands, a riser into four slams, one a beat under its stabs: no
+    // camera, no browser, no GPU, just TypeScript.
+    const camera = yield* onBeat(start, today.slams)
     yield* Sound.play(Foley.riser({ length: "2 seconds" }), { gain: 0.6, sync: "end" })
     yield* Sound.play(Foley.impact(), { gain: 0.9 })
     yield* Tempo.next("beat")
@@ -297,7 +296,14 @@ export const script = {
     // Over a bar of nothing, the setup.
     yield* Effect.sleep("0.6 seconds")
     yield* Narrator.say("And in Spanish, a cut is called...", { wait: false })
-    return { camera, browser, gpu, typescript }
+    return {
+      wall: yield* beatOf(start, today.build),
+      camera,
+      browser,
+      gpu,
+      typescript,
+      setup: yield* beatOf(start, today.setup),
+    }
   }),
   corte: Effect.gen(function* () {
     const start = yield* Film.now

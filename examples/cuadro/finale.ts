@@ -133,10 +133,14 @@ const wall: ReadonlyArray<readonly [Era, number]> = [
 
 /** The four slams, one a beat: no camera, no browser, no GPU, just TypeScript. */
 export const NowMarks = Schema.Struct({
+  /** The code gives way to the wall of eras. */
+  wall: Moment.Moment,
   camera: Moment.Moment,
   browser: Moment.Moment,
   gpu: Moment.Moment,
   typescript: Moment.Moment,
+  /** The wall goes dark for the setup. */
+  setup: Moment.Moment,
 })
 
 export const Now: Part<typeof NowMarks.Type> = (h, now, ctx, marks) => {
@@ -176,8 +180,11 @@ export const Now: Part<typeof NowMarks.Type> = (h, now, ctx, marks) => {
           .style({ fill: "#FFFFFF", opacity: 0.04 }),
       ),
     )
+  // Frames since the wall came up, and since it went dark for the setup.
+  const walled = Video.since(now, marks.wall)
+  const setup = Video.since(now, marks.setup)
   // Today, the code: a view that draws the film from a frame number.
-  if (frame < 120) {
+  if (walled < 0) {
     let left = Math.max(0, (frame - 8) * 2.4)
     const lines = code.map((tokens) => {
       const count = Math.min(
@@ -270,12 +277,12 @@ export const Now: Part<typeof NowMarks.Type> = (h, now, ctx, marks) => {
     )
   }
   // Every frame you just saw: the wall of eras, all playing.
-  const out = Animation.progress(frame, { from: 120, to: 174, easing: Easing.easeInOut })
+  const out = Animation.progress(walled, { from: 0, to: 54, easing: Easing.easeInOut })
   const scale = lerp(3.2, 0.9, out)
   const tile = { width: 600, height: 337.5 }
   const tiles = wall.map(([era, offset], index) => {
     const { start, length } = ctx.placed(era)
-    const local = (offset + frame - 120) % length
+    const local = (offset + walled) % length
     return h.group(
       Thumbnail(h, `wall ${index}`, ctx.film(h, start + local), tile, 14),
       h.group
@@ -286,14 +293,14 @@ export const Now: Part<typeof NowMarks.Type> = (h, now, ctx, marks) => {
   })
   // The wall dims under the words, from just before the first.
   const dim = Animation.progress(Video.since(now, marks.camera), { from: -4, to: 2, easing: Easing.easeOut })
-  const dark = Animation.progress(frame, { from: 238, to: 248, easing: Easing.easeOut })
+  const dark = Animation.progress(setup, { from: -2, to: 8, easing: Easing.easeOut })
   // The last slam to have landed, and how many frames ago.
   const slam = slams.map(([mark, text]) => ({ age: Video.since(now, mark), text })).find(({ age }) => age >= 0)
   const age = slam?.age ?? 0
   const punch = Animation.spring({ frame: age, fps: now.fps, damping: 12, stiffness: 320 })
-  const shake = slam === undefined || frame >= 240 ? 0 : 16 * Math.exp(-age / 4)
-  const cut = Animation.progress(frame, { from: 246, to: 258, easing: Easing.easeOut })
-  const strike = Animation.progress(frame, { from: 274, to: 284, easing: Easing.easeInOut })
+  const shake = slam === undefined || setup >= 0 ? 0 : 16 * Math.exp(-age / 4)
+  const cut = Animation.progress(setup, { from: 6, to: 18, easing: Easing.easeOut })
+  const strike = Animation.progress(setup, { from: 34, to: 44, easing: Easing.easeInOut })
   return h.group.geometry(full).children(
     backdrop,
     h.group
@@ -309,7 +316,7 @@ export const Now: Part<typeof NowMarks.Type> = (h, now, ctx, marks) => {
           .grid({ columns: 3, gap: 30 })
           .style({ blur: 5 * dim, color: { brightness: 1 - 0.68 * dim }, transform: { scale, rotation: -3 * dim } })
           .children(...tiles),
-        ...(slam === undefined || frame >= 240
+        ...(slam === undefined || setup >= 0
           ? []
           : [
               ...(age < 3 ? [h.rect.style({ fill: "#FFFFFF", opacity: 0.22 }).geometry(full)] : []),
@@ -329,12 +336,12 @@ export const Now: Part<typeof NowMarks.Type> = (h, now, ctx, marks) => {
             ]),
       ),
     // In Spanish, a cut is called…
-    ...(frame < 246
+    ...(setup < 6
       ? []
       : [
           h.group
             .geometry({ align: "center" })
-            .style({ opacity: cut, transform: { scale: lerp(0.9, 1, cut) + (0.04 * (frame - 246)) / 54 } })
+            .style({ opacity: cut, transform: { scale: lerp(0.9, 1, cut) + (0.04 * (setup - 6)) / 54 } })
             .children(
               h.label.style({ fontSize: 280, fill: cream, font: Black }).children("cut"),
               // Struck through.
@@ -346,9 +353,7 @@ export const Now: Part<typeof NowMarks.Type> = (h, now, ctx, marks) => {
                 }),
             ),
         ]),
-    ...(frame < 120 || frame >= 240
-      ? []
-      : [Stamp(h, frame + 60, ctx, { text: "2026", font: Black, fill: cream, start: 2 })]),
+    ...(setup >= 0 ? [] : [Stamp(h, frame + 60, ctx, { text: "2026", font: Black, fill: cream, start: 2 })]),
   )
 }
 
