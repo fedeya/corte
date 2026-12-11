@@ -313,7 +313,8 @@ places it. Nothing is measured in the view.
 - A row's `align: "baseline"` lines up text; `justify` spreads; `wrap: true`. A grid's `columns` is
   a count, `{ min: 560 }` or widths. A `h.span` with `box: { fill, padding, radius }` is a badge.
 - Kinetic type: split one label into spans (letters with `Intl.Segmenter`, never `[...text]`,
-  which cuts accents and emoji; words with `{ granularity: "word" }`) and give
+  which cuts accents and emoji; in a font with ligatures, by `Text.layout`'s clusters, as a
+  ligature across two spans is drawn with the first; words with `{ granularity: "word" }`) and give
   each `translate`, `transform`, `blur` and `opacity`. They move from where layout put the span:
   the label stays laid out whole, kerning included, and each part starts from its own place on
   the line. Motion never moves a line break; a span that wraps moves as one box. Keep two words

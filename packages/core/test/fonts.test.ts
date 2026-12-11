@@ -607,7 +607,7 @@ it.effect("takes the first font as the default, one face per name, and checks im
 it.effect("reports characters the shaper cannot find in the loaded fonts", () =>
   Effect.gen(function* () {
     const { fonts } = yield* Assets.fonts({ fonts: [Inter] })
-    const missing = (text: string) => Metrics.inspectLine(fonts, [{ text, size: 20, key: Inter.name }], 0).missing
+    const missing = (text: string) => Metrics.inspect(fonts, [{ text, size: 20, key: Inter.name }], 0).missing
     // Cyrillic is in Inter; Japanese and emoji aren't.
     expect(missing("Жук 映画 🎬‍✓")).toBe("映画🎬")
     // A variation selector picks how the character before it is drawn: it needs no glyph of its own.

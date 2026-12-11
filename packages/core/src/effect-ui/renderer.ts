@@ -420,6 +420,11 @@ const sceneNodeOf = Effect.fnUntraced(function* (
           }
         }
         const split = splitRuns(laid.runs ?? [{ text: laid.text }], runs.length > 0 ? runs : [{ text: laid.text }])
+        if (laid.cut !== undefined) {
+          // Cut where the layout cut it, its "…" in the style of the letter before.
+          const kept = keptRuns(split, laid.cut)
+          return { ...fields, _tag: "Text", text: `${laid.text.slice(0, laid.cut)}…`, runs: kept }
+        }
         return {
           ...fields,
           _tag: "Text",
@@ -464,7 +469,23 @@ const isLaid = (
   readonly text: string
   readonly runs?: ReadonlyArray<TextRun>
   readonly joined?: ReadonlyArray<readonly [number, number]>
+  readonly cut?: number
 } => Predicate.hasProperty(value, "text") && typeof value.text === "string"
+
+/** Runs up to `cut` characters of their text, the last ending in "…". */
+const keptRuns = (runs: ReadonlyArray<TextRun>, cut: number): Array<TextRun> => {
+  const kept: Array<TextRun> = []
+  let at = 0
+  for (const run of runs) {
+    if (at >= cut) break
+    kept.push({ ...run, text: run.text.slice(0, cut - at) })
+    at += run.text.length
+  }
+  const last = kept.at(-1)
+  if (last === undefined) return [{ text: "…" }]
+  kept[kept.length - 1] = { ...last, text: `${last.text}…` }
+  return kept
+}
 
 /**
  * One text split two ways at once, into runs with both one's fields and the other's: a layout's
@@ -696,13 +717,8 @@ const underRooms = <Name extends string, Props, Model, Msg, Events, R>(
   })
 
 /** The fonts a frame's root carries, to lay its rooms out with: a shot's, a caption's, or given ones. */
-const fontsIn = (props: unknown): Metrics.Fonts | undefined => {
-  if (Predicate.hasProperty(props, "fonts") && Schema.is(Metrics.Fonts)(props.fonts)) return props.fonts
-  if (Predicate.hasProperty(props, "values") && Array.isArray(props.values)) {
-    return props.values.find((value): value is Metrics.Fonts => Schema.is(Metrics.Fonts)(value))
-  }
-  return undefined
-}
+const fontsIn = (props: unknown): Metrics.Fonts | undefined =>
+  Predicate.hasProperty(props, "fonts") && Schema.is(Metrics.Fonts)(props.fonts) ? props.fonts : undefined
 
 /**
  * The boxes `Video.room`s left in a frame, by id: each one's room is where layout put it. Every node
@@ -770,6 +786,8 @@ const render = Effect.fnUntraced(function* <Name extends string, Props, Model, M
   props: Props,
   viewport: Scene.Viewport,
   slots?: Readonly<Record<string, Scene.Group>>,
+  // What its rooms are measured with: the fonts its root takes, or those given it under `Video.Fonts`.
+  fonts: Metrics.Fonts | undefined = fontsIn(props),
 ) {
   const root = underRooms(component)
   const name = component.definition.name
@@ -813,7 +831,7 @@ const render = Effect.fnUntraced(function* <Name extends string, Props, Model, M
     const model = yield* modelAt(component, models, `/${name}`)
     const scene = yield* compile(viewport, result.nodes, slots)
     // Lay the frame out to learn each room, and draw it again until every one is drawn with its own.
-    const changed = roomsChanged(scene, rooms, fontsIn(props), yield* PictureSizes, settled)
+    const changed = roomsChanged(scene, rooms, fonts, yield* PictureSizes, settled)
     if (changed.length === 0) return { scene, model, models }
     if (pass + 1 >= roomDepth) return yield* tooDeep()
     for (const [id, room] of changed) rooms.set(id, room)
@@ -1106,7 +1124,15 @@ export function prerender<Name extends string, Props, Model, Msg, Events, R>(
   )
   return Effect.gen(function* () {
     const values = yield* decodeGiven(shared)
-    const { scene, models } = yield* render(root, { values, props }, viewport)
+    // The fonts views read under `Video.Fonts`: the last given, as the innermost owner is the last.
+    const fonts = shared.filter(([key]) => key === Fonts).at(-1)?.[1]
+    const { scene, models } = yield* render(
+      root,
+      { values, props },
+      viewport,
+      undefined,
+      Schema.is(Metrics.Fonts)(fonts) ? fonts : undefined,
+    )
     return { scene, model: yield* modelAt(component, models, path) }
   }).pipe(Effect.mapError(alone(path, component.definition.name)))
 }

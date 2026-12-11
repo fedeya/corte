@@ -744,8 +744,10 @@ export type TextCurve = typeof TextCurve.Type
  *
  * A stretch's `translate`, `transform` and `blur` move what's drawn from where layout put it, as a
  * node's do: they come after layout, so its lines, where they break, its label's size and the text
- * after it stay where they are. The label is shaped whole, so the kerning between stretches stays;
- * a ligature never joins two of them. A stretch is one box wherever it lands: one that wraps moves
+ * after it stay where they are. The label is shaped whole, so the kerning between stretches stays,
+ * and a ligature that joins letters of two stretches, as "ffi" across "of" and "fice", is drawn with
+ * the first, as a browser draws it: to move each letter on its own, split by `Text.layout`'s
+ * clusters, which are what's drawn. A stretch is one box wherever it lands: one that wraps moves
  * and turns as a whole, about the box of all its lines. Split a title into a stretch per letter, per
  * word or per line to move each on its own. A no-break space (U+00A0) keeps two words on one line.
  *

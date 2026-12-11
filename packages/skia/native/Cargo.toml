@@ -6,9 +6,7 @@ publish = false
 
 [dependencies]
 anyhow = "1"
-harfrust = "0.15"
-unicode-bidi = "0.3"
-unicode-segmentation = "1.13"
+parley = { version = "0.14", default-features = false, features = ["std", "complex-scripts"] }
 kurbo = "0.13"
 serde = { version = "1", features = ["derive"] }
 svgtypes = "0.16"

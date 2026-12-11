@@ -4,6 +4,7 @@ mod filter;
 mod gpu;
 pub mod layer_filters;
 mod lettering;
+pub mod paragraph;
 pub mod path_geometry;
 mod render;
 pub mod runtime_shader;
@@ -25,7 +26,7 @@ use skia_safe::{AlphaType, ColorType, ImageInfo, Surface, surfaces};
 use usvg::{ImageHrefResolver, ImageKind, Options, Tree, fontdb};
 
 pub use gpu::{Context as GpuContext, Gpu};
-pub use lettering::{ShapedCluster, ShapedText, TextMeasurement, TextRun};
+pub use lettering::LineDetail;
 pub use skia_safe::Color;
 
 /// A picture Skia draws, shared by the threads drawing frames.
@@ -67,6 +68,8 @@ pub(crate) fn decode(bytes: &[u8]) -> Result<Shared> {
 #[derive(Clone)]
 pub struct Assets {
     fonts: Arc<[lettering::Face]>,
+    /// The same fonts laid out with, for measuring text and drawing it alike.
+    paragraphs: Arc<paragraph::Engine>,
     pub images: HashMap<String, Arc<Picture>>,
 }
 
@@ -94,33 +97,39 @@ impl Picture {
 
 impl Assets {
     pub fn new(fonts: Vec<Vec<u8>>) -> Result<Self> {
+        let paragraphs = Arc::new(paragraph::Engine::new(&fonts)?);
         let fonts = fonts
-            .into_iter()
-            .map(lettering::Face::new)
+            .iter()
+            .map(|bytes| lettering::Face::new(bytes))
             .collect::<Result<Vec<_>>>()?;
         Ok(Self {
             fonts: fonts.into(),
+            paragraphs,
             images: HashMap::new(),
         })
     }
 
-    pub fn measure_text(
+    /// Lays text out as a paragraph: its lines, glyphs and clusters, as it's drawn.
+    pub fn lay_text(
         &self,
-        runs: &[TextRun<'_>],
+        runs: &[paragraph::Run<'_>],
         spacing: f32,
-        inspect: bool,
-    ) -> Result<TextMeasurement> {
-        lettering::measure(&self.fonts, runs, spacing, inspect)
+        width: Option<f32>,
+    ) -> Result<paragraph::Paragraph> {
+        paragraph::lay(&self.paragraphs, runs, spacing, width)
     }
 
-    pub fn shape_text(
+    /// Where a laid paragraph's lines put ink, and, given where each line starts on its baseline,
+    /// each cluster's outline there.
+    pub fn text_detail(
         &self,
-        runs: &[TextRun<'_>],
-        spacing: f32,
-        origin: (f32, f32),
-    ) -> Result<ShapedText> {
-        lettering::clusters(&self.fonts, runs, spacing, origin)
+        laid: &paragraph::Paragraph,
+        sizes: &[f32],
+        origins: Option<&[(f32, f32)]>,
+    ) -> Vec<lettering::LineDetail> {
+        lettering::paragraph_detail(&self.fonts, laid, sizes, origins)
     }
+
 }
 
 #[cfg(target_os = "macos")]

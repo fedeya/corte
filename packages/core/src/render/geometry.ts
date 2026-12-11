@@ -220,7 +220,7 @@ export const rectBox = (box: Drawn.Box, opacity: number | undefined, sight: Sigh
 
 /** Include the positioned glyph ink as well as the boxes and their strokes. */
 export const paintedText = (node: Drawn.Text, layout: ReturnType<typeof layoutText>, fonts: Metrics.Fonts): Bounds => {
-  const measured = inspectLines(fonts, layout.lines, node.letterSpacing ?? 0)
+  const measured = inspectLines(node, fonts, layout)
   const ink = measured.reduce(
     (bounds, { ink, x, y }) => (ink === undefined ? bounds : hull(bounds, shift(ink, x, y))),
     textBounds(node, layout),

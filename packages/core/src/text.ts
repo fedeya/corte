@@ -4,7 +4,7 @@ import * as Path from "./path.ts"
 import type * as Assets from "./render/assets.ts"
 import type * as Drawn from "./render/drawn.ts"
 import * as Laying from "./render/layout.ts"
-import { layoutText, type Placed } from "./render/text-lines.ts"
+import { layoutText, offsetsOf } from "./render/text-lines.ts"
 import * as Scene from "./scene.ts"
 import * as Metrics from "./text/metrics.ts"
 
@@ -176,21 +176,6 @@ const regionOf = (svg: string): Path.Region => {
   return region
 }
 
-const encoder = new TextEncoder()
-
-/** The JavaScript index each UTF-8 byte of `text` starts in. */
-const byteIndices = (text: string): ReadonlyArray<number> => {
-  const indices: Array<number> = []
-  let index = 0
-  for (const char of text) {
-    const bytes = encoder.encode(char).length
-    for (let i = 0; i < bytes; i++) indices.push(index)
-    index += char.length
-  }
-  indices.push(index)
-  return indices
-}
-
 const findText = (node: Drawn.Node): Drawn.Text | undefined => {
   if (node._tag === "Text") return node
   if (node._tag !== "Group") return undefined
@@ -323,70 +308,56 @@ const laidOut = (input: {
       clusters: [],
     }
   }
-  const { lines } = layoutText(drawn, fonts)
+  const layout = layoutText(drawn, fonts)
+  const { lines, paragraph } = layout
   const spacing = drawn.letterSpacing ?? 0
+  // The text as it's drawn is the text, or, cut short by `maxLines`, the start of it it keeps and a
+  // "…": each character it keeps is the text's own, and the "…" sits, empty, where the text was cut.
+  const shown = paragraph.text
+  let kept = 0
+  while (kept < shown.length && kept < text.length && shown[kept] === text[kept]) kept++
+  const sourceAt = (index: number) => Math.min(index, kept)
+  const offsets = offsetsOf(shown)
+  // Laid out again by the same engine with each line's place, for each cluster's outline there.
+  const outlined = Metrics.lay(fonts, layout.input, spacing, {
+    width: drawn.maxWidth,
+    origins: lines.map((line) => [line.left - box.x, line.baseline - box.y] as const),
+  })
   const laidLines: Array<Line> = []
   const clusters: Array<Cluster> = []
-  // Each piece of each line is a stretch of the text: lines drop the spaces they break at, and a
-  // line cut short ends in "…", which the text doesn't have.
-  let cursor = 0
   lines.forEach((line, lineIndex) => {
-    // Each piece's own stretch of the text: all of it, or, for the one a cut line ends with, all
-    // but its "…", which the text doesn't have and which sits, empty, where the text was cut.
-    const found = line.pieces.map((piece) => {
-      const whole = text.indexOf(piece.text, cursor)
-      const kept = whole < 0 && piece.text.endsWith("…") ? piece.text.slice(0, -1) : piece.text
-      const at = kept === piece.text ? whole : kept === "" ? cursor : text.indexOf(kept, cursor)
-      const start = at < 0 ? cursor : at
-      if (at >= 0) cursor = at + kept.length
-      return { start, kept: at < 0 ? 0 : kept.length }
-    })
-    const joined = line.pieces.map((piece) => piece.text).join("")
-    const bytes = byteIndices(joined)
-    // Where each character of the joined pieces falls in the text.
-    const sourceOf: Array<number> = []
-    line.pieces.forEach((piece, index) => {
-      const { start, kept } = found[index] ?? { start: cursor, kept: 0 }
-      for (let i = 0; i < piece.text.length; i++) sourceOf.push(i < kept ? start + i : start + kept)
-    })
-    sourceOf.push(cursor)
-    const first = sourceOf[0] ?? cursor
-    const last = sourceOf.at(-1) ?? cursor
+    const laid = outlined.lines[lineIndex]
+    const from = offsets[laid?.start ?? 0] ?? 0
+    // A line ends before the spaces or the "\n" it breaks at.
+    const to = from + shown.slice(from, offsets[laid?.end ?? 0] ?? from).trimEnd().length
     const top = line.top - box.y
     const baseline = line.baseline - box.y
     laidLines.push({
-      text: text.slice(first, last),
-      start: first,
-      end: last,
+      text: text.slice(sourceAt(from), sourceAt(to)),
+      start: sourceAt(from),
+      end: sourceAt(to),
       baseline,
       top,
       bottom: line.bottom - box.y,
       left: line.left - box.x,
       width: line.width,
     })
-    const shaped = Metrics.shapeLine(
-      fonts,
-      line.pieces.map((piece: Placed) => ({ text: piece.text, key: piece.key, size: piece.size })),
-      spacing,
-      { x: line.left - box.x, y: baseline },
-    )
-    for (const cluster of shaped.clusters) {
-      const from = bytes[cluster.start] ?? joined.length
-      const to = bytes[cluster.end] ?? joined.length
-      const piece = line.pieces[cluster.run] ?? line.pieces[0]
-      const start = sourceOf[from] ?? last
-      const end = to >= joined.length ? last : (sourceOf[to] ?? last)
+    for (const cluster of laid?.clusters ?? []) {
+      const start = offsets[cluster.start] ?? to
+      const end = offsets[cluster.end] ?? to
+      if (start >= to) continue
+      const piece = line.pieces.find(({ runIndex }) => runIndex === cluster.run) ?? line.pieces[0]
       clusters.push({
-        text: joined.slice(from, to),
-        start,
-        end: Math.max(start, end),
+        text: shown.slice(start, end),
+        start: sourceAt(start),
+        end: Math.max(sourceAt(start), sourceAt(end)),
         line: lineIndex,
         x: line.left - box.x + cluster.x,
         baseline,
         width: cluster.advance,
         ascent: piece?.ascent ?? 0,
         descent: piece?.descent ?? 0,
-        outline: regionOf(cluster.outline),
+        outline: regionOf(cluster.outline ?? ""),
       })
     }
   })

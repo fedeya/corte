@@ -3,6 +3,7 @@ import { UiSchema } from "effect/ui"
 import { Effect, Predicate, Schema } from "effect"
 import { Assets, Captions, Composition, Film, Speech, Transition, Video, VideoUI } from "corte-video"
 import * as Laying from "../src/render/layout.ts"
+import * as Metrics from "../src/text/metrics.ts"
 import { services } from "../../../tests/support.ts"
 
 const viewport = { width: 600, height: 300 }
@@ -380,5 +381,39 @@ it.effect("crosses between two shots whose rooms differ, each drawn with its own
         .map(({ width }) => width)
         .sort((a, b) => Number(a) - Number(b)),
     ).toEqual([100, 300, 300, 500])
+  }).pipe(Effect.provide(services)),
+)
+
+it.effect("measures rooms with the fonts views read under Video.Fonts, the last given", () =>
+  Effect.gen(function* () {
+    const Fell = Assets.font(
+      "Fell",
+      new URL("../../../examples/cuadro/assets/fonts/IMFellEnglish-Italic.ttf", import.meta.url),
+    )
+    const Inter = Assets.font(
+      "Inter",
+      new URL("../../../examples/hello-video/assets/Inter-SemiBold.otf", import.meta.url),
+    )
+    const first = (yield* Assets.fonts({ fonts: [Inter] })).fonts
+    const second = (yield* Assets.fonts({ fonts: [Fell] })).fonts
+    const Beside = Video.view({
+      name: "BesideWord",
+      view: (h) =>
+        h.group
+          .row()
+          .geometry({ width: "fill", height: "fill" })
+          .children(
+            h.label.style({ fontSize: 60 }).children("measure"),
+            Video.room(h, (room) => h.rect.geometry({ width: room.width, height: 4 })),
+          ),
+    })
+    const { scene } = yield* VideoUI.prerender(Beside, {}, viewport, {
+      shared: [
+        [Video.Fonts, first],
+        [Video.Fonts, second],
+      ],
+    })
+    const word = Metrics.width(second, "measure", 60)
+    expect(rects(scene.root)[0]?.width).toBeCloseTo(viewport.width - word, 3)
   }).pipe(Effect.provide(services)),
 )
