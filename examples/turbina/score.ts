@@ -369,10 +369,15 @@ const arrangement: Readonly<
       rolls(4, 0.25),
     ],
   },
-  // One bit: everything crushed, as the picture is.
+  // One bit: everything crushed, as the picture is. On the buses, where the music is at its full
+  // level: under their gain the same bits would be several times as coarse.
   Bit: {
     parts: [
-      first(Mix.insertScoped("music", Mix.crush({ bits: 5, sampleRate: 9600 }))),
+      first(
+        Effect.forEach([Rave, Room], (bus) => Mix.insertScoped(bus, Mix.crush({ bits: 6, sampleRate: 9600 })), {
+          discard: true,
+        }),
+      ),
       drums({ kick: "909", clap: true, open: true, closed: true, cowbell: true }),
       acidLine("bit"),
     ],
@@ -509,16 +514,21 @@ const beds = {
   Dusk: { wind: 8, windGain: 0.4, chords: [[45, 57, 64]], gain: 0.04, cutoff: 500, crickets: true, windmill: false },
 } as const
 
+/** A sound of the bed's: it plays to its end, or to where the bed's Scope closes, and not past it. */
+const laid = (sound: Sound.Sound, options: { readonly gain: number; readonly pan?: number }) =>
+  Effect.acquireRelease(Sound.play(sound, { through: Pampa, ...options }), (playing) => playing.stop)
+
 /**
  * The pampa's bed, at its own slow tempo: wind, a chord a bar, each swelling into the next, the
  * windmill's squeak every five seconds at dawn and crickets at dusk. Fork it in the Scope of the
- * shots it lies under: it plays until that Scope closes.
+ * shots it lies under: it plays until that Scope closes and nothing of it rings past there, so
+ * what comes next starts from silence. Fade `Pampa` out before, a bite does, or it's cut short.
  */
 export const bed = (name: keyof typeof beds) =>
   Effect.gen(function* () {
     const plan = beds[name]
     yield* Tempo.set({ bpm: pampa })
-    yield* Sound.loop(windOf(plan.wind), { through: Pampa, gain: plan.windGain, fadeOut: "1.5 seconds" })
+    yield* Sound.loop(windOf(plan.wind), { through: Pampa, gain: plan.windGain })
     if (plan.crickets) {
       yield* Effect.forkScoped(
         Effect.andThen(Effect.sleep("1 second"), Sound.loop(chirping, { through: Pampa, gain: 0.02 })),
@@ -528,9 +538,7 @@ export const bed = (name: keyof typeof beds) =>
       yield* Effect.forkScoped(
         Effect.andThen(
           Effect.sleep("1.3 seconds"),
-          Effect.forever(
-            Effect.andThen(Sound.play(creaking, { through: Pampa, gain: 0.05, pan: -0.4 }), Effect.sleep("5 seconds")),
-          ),
+          Effect.forever(Effect.andThen(laid(creaking, { gain: 0.05, pan: -0.4 }), Effect.sleep("5 seconds"))),
         ),
       )
     }
@@ -538,10 +546,7 @@ export const bed = (name: keyof typeof beds) =>
     yield* Tempo.lines("bar", { orNow: true }).pipe(
       Stream.zipWithIndex,
       Stream.runForEach(([, index]) =>
-        Sound.play(padOf(plan.chords[index % plan.chords.length] ?? Am, bar + 1.5, plan.cutoff, 1.5), {
-          through: Pampa,
-          gain: plan.gain,
-        }),
+        laid(padOf(plan.chords[index % plan.chords.length] ?? Am, bar + 1.5, plan.cutoff, 1.5), { gain: plan.gain }),
       ),
     )
   })
