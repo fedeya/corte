@@ -7,8 +7,8 @@ use anyhow::{Context, Result};
 use harfrust::{Buffer, Direction, Feature, Script, ShapeOptions, ShaperFont, Tag};
 use serde::Deserialize;
 use skia_safe::{
-    Canvas, ContourMeasureIter, Data, Font, FontHinting, FontMgr, Matrix, PathBuilder, Rect,
-    Typeface,
+    Canvas, ContourMeasureIter, Data, Font, FontHinting, FontMgr, Matrix, Paint, Path, PathBuilder,
+    Rect, TileMode, Typeface, canvas::SaveLayerRec, image_filters,
 };
 use std::collections::BTreeSet;
 use std::ops::Range;
@@ -50,6 +50,11 @@ pub struct Run {
     font: usize,
     size: f32,
     text: String,
+    /// Where the run's glyphs go once the line is laid out, as SVG's `matrix(a b c d e f)` in the
+    /// line's coordinates. It moves what's drawn, never the glyphs after it.
+    matrix: Option<[f32; 6]>,
+    /// Gaussian blur over the run's glyphs, in pixels.
+    blur: Option<f32>,
     #[serde(flatten)]
     paint: Style,
 }
@@ -62,6 +67,8 @@ pub struct TextRun<'a> {
 
 struct Glyph {
     id: u16,
+    /// The run whose text the glyph's cluster starts in.
+    style: usize,
     x: f32,
     y: f32,
     advance: f32,
@@ -82,11 +89,13 @@ fn strong_script(c: char) -> Option<Script> {
     }
 }
 
-// Resolve visual order on the whole line. Style, font and script boundaries only divide a
-// directional run into buffers that can be shaped together; their byte ranges stay logical.
+// Resolve visual order on the whole line. Font and script boundaries, and styles that `shared`
+// says can't be shaped together, divide a directional run into buffers; their byte ranges stay
+// logical. Styles shaped together keep their kerning, and each glyph remembers its own style.
 fn visual_spans(
     text: &str,
     style_ends: &[usize],
+    shared: impl Fn(usize, usize) -> bool,
     mut font_for: impl FnMut(usize, &str) -> usize,
 ) -> Vec<Span> {
     let bidi = BidiInfo::new(text, Some(Level::ltr()));
@@ -111,7 +120,8 @@ fn visual_spans(
                 let font = font_for(style, cluster);
                 script = cluster.chars().find_map(strong_script).unwrap_or(script);
                 if let Some(last) = spans[first..].last_mut()
-                    && (last.style, last.font, last.script) == (style, font, script)
+                    && (last.font, last.script) == (font, script)
+                    && shared(last.style, style)
                 {
                     last.bytes.end = end;
                 } else {
@@ -135,6 +145,7 @@ fn visual_spans(
 fn shape(
     text: &str,
     span: &Span,
+    style_ends: &[usize],
     face: &harfrust::Font,
     size: f32,
     spacing: f32,
@@ -150,16 +161,42 @@ fn shape(
         Direction::LeftToRight
     });
     buf.set_script(Some(span.script));
-    let tracking = [
-        Feature::new(Tag::new(b"liga"), 0, ..),
-        Feature::new(Tag::new(b"clig"), 0, ..),
-    ];
-    let options = if spacing == 0. {
-        ShapeOptions::new()
+    let optional = [Tag::new(b"liga"), Tag::new(b"clig")];
+    // A ligature can't belong to two styles, a required one such as Arabic's lam-alef included: the
+    // letters on either side of a style's edge stay apart, so each can move, fade or color on its
+    // own. Kerning across it stays.
+    let edges = style_ends
+        .iter()
+        .filter(|&&end| span.bytes.start < end && end < span.bytes.end)
+        .flat_map(|&end| {
+            let before = text[..end]
+                .char_indices()
+                .next_back()
+                .map_or(end, |(i, _)| i);
+            let after = text[end..]
+                .chars()
+                .next()
+                .map_or(end, |c| end + c.len_utf8());
+            let range = before - span.bytes.start..after - span.bytes.start;
+            [Tag::new(b"liga"), Tag::new(b"clig"), Tag::new(b"rlig")]
+                .map(|tag| Feature::new(tag, 0, range.clone()))
+        });
+    // Tracking separates the optional ligatures everywhere.
+    let features: Vec<_> = if spacing == 0. {
+        edges.collect()
     } else {
-        ShapeOptions::new().features(&tracking)
+        optional
+            .map(|tag| Feature::new(tag, 0, ..))
+            .into_iter()
+            .chain(edges)
+            .collect()
     };
-    harfrust::shape(&ShaperFont::new(face), &mut buf, options).context("could not shape text")?;
+    harfrust::shape(
+        &ShaperFont::new(face),
+        &mut buf,
+        ShapeOptions::new().features(&features),
+    )
+    .context("could not shape text")?;
     let infos = buf.glyph_infos();
     Ok(infos
         .iter()
@@ -169,8 +206,10 @@ fn shape(
             let end = infos
                 .get(i + 1)
                 .is_none_or(|next| next.cluster != g.cluster);
+            let at = span.bytes.start + g.cluster as usize;
             Glyph {
                 id: g.glyph_id as u16,
+                style: style_ends.partition_point(|&end| end <= at),
                 x: p.x_offset as f32 * factor,
                 y: -(p.y_offset as f32) * factor,
                 advance: p.x_advance as f32 * factor + if end { spacing } else { 0. },
@@ -206,7 +245,8 @@ fn shape_line<'a>(
         text.push_str(run.text);
         style_ends.push(text.len());
     }
-    let spans = visual_spans(&text, &style_ends, |style, cluster| {
+    let shared = |a: usize, b: usize| runs[a].size == runs[b].size;
+    let spans = visual_spans(&text, &style_ends, shared, |style, cluster| {
         let declared = runs[style].font;
         // Join controls and variation selectors are interpreted by the shaper. They do not
         // need standalone glyphs in a font that otherwise covers the grapheme.
@@ -231,7 +271,7 @@ fn shape_line<'a>(
     for span in spans {
         let run = &runs[span.style];
         let face = &faces[span.font];
-        let glyphs = shape(&text, &span, &face.shape, run.size, spacing)?;
+        let glyphs = shape(&text, &span, &style_ends, &face.shape, run.size, spacing)?;
         width += glyphs.iter().map(|g| g.advance).sum::<f32>();
         shaped.push(ShapedSpan {
             style: span.style,
@@ -248,6 +288,11 @@ fn shape_line<'a>(
 
 pub struct TextMeasurement {
     pub width: f32,
+    /// Each run's share of the width: the advances of the glyphs its text starts.
+    pub runs: Vec<f32>,
+    /// Where each run's glyphs start and end on the line, from its start, in the order they're
+    /// drawn: a right-to-left run sits where bidi puts it. A run with no glyphs starts and ends at 0.
+    pub extents: Vec<[f32; 2]>,
     pub ink: Option<Rect>,
     pub missing: BTreeSet<char>,
 }
@@ -264,6 +309,16 @@ pub(crate) fn measure(
             missing.insert(c);
         }
     })?;
+    let mut widths = vec![0.; runs.len()];
+    let mut extents: Vec<Option<[f32; 2]>> = vec![None; runs.len()];
+    let mut at = 0.;
+    for glyph in shaped.iter().flat_map(|span| &span.glyphs) {
+        widths[glyph.style] += glyph.advance;
+        let [start, end] = extents[glyph.style].get_or_insert([at, at]);
+        *start = start.min(at);
+        *end = end.max(at + glyph.advance);
+        at += glyph.advance;
+    }
     let mut ink = Rect::default();
     if inspect {
         let mut cursor = 0.;
@@ -280,6 +335,8 @@ pub(crate) fn measure(
     }
     Ok(TextMeasurement {
         width,
+        runs: widths,
+        extents: extents.into_iter().map(|e| e.unwrap_or([0., 0.])).collect(),
         ink: (!ink.is_empty()).then_some(ink),
         missing,
     })
@@ -333,17 +390,43 @@ pub(crate) fn draw(
             Some(Anchor::End) => width,
             _ => 0.,
         };
+    // Consecutive glyphs of one run fill one outline, painted once in the run's style. A run with a
+    // blur is painted in a layer of its own that blurs it.
+    let paint = |style: usize, outline: Option<Path>, color: Option<(&Font, u16, &Matrix)>| {
+        let run = &runs[style];
+        let saved = canvas.save();
+        if let Some(r) = run.blur.filter(|r| *r > 0.) {
+            let mut layer = Paint::default();
+            layer.set_image_filter(image_filters::blur((r, r), TileMode::Decal, None, None));
+            canvas.save_layer(&SaveLayerRec::default().paint(&layer));
+        }
+        // The run moves as a node does: its fill and stroke, a gradient's too, move with its glyphs.
+        if let Some([a, b, c, d, e, f]) = run.matrix {
+            canvas.concat(&Matrix::new_all(a, c, e, b, d, f, 0., 0., 1.));
+        }
+        if let Some(outline) = outline {
+            run.paint.draw(canvas, outline)?;
+        }
+        if let Some((font, id, m)) = color {
+            run.paint.draw_color_glyph(canvas, font, id, m)?;
+        }
+        canvas.restore_to_count(saved);
+        anyhow::Ok(())
+    };
     let mut outline = PathBuilder::new();
-    let mut spans = shaped.into_iter().peekable();
-    while let Some(ShapedSpan {
+    let mut holding: Option<usize> = None;
+    for ShapedSpan {
         style,
         face,
         glyphs,
-    }) = spans.next()
+    } in shaped
     {
-        let run = &runs[style];
-        let font = drawing_font(face, run.size);
+        let font = drawing_font(face, runs[style].size);
         for g in glyphs {
+            if let Some(held) = holding.filter(|&held| held != g.style) {
+                paint(held, Some(outline.detach()), None)?;
+            }
+            holding = Some(g.style);
             let mut m = Matrix::translate((x + cursor + g.x, y + g.y));
             if let Some(contours) = &contours {
                 let middle = cursor + g.advance * 0.5;
@@ -364,16 +447,15 @@ pub(crate) fn draw(
                 }
             }
             if face.color {
-                run.paint.draw(canvas, outline.detach())?;
-                run.paint.draw_color_glyph(canvas, &font, g.id, &m)?;
+                paint(g.style, Some(outline.detach()), Some((&font, g.id, &m)))?;
             } else if let Some(path) = font.get_path(g.id) {
                 outline.add_path_with_transform(&path, &m, None);
             }
             cursor += g.advance;
         }
-        if spans.peek().is_none_or(|next| next.style != style) {
-            run.paint.draw(canvas, outline.detach())?;
-        }
+    }
+    if let Some(held) = holding {
+        paint(held, Some(outline.detach()), None)?;
     }
     canvas.restore_to_count(saved);
     Ok(())
@@ -392,7 +474,7 @@ mod tests {
             "Title אבג דהו".len(),
             text.len(),
         ];
-        let spans = visual_spans(text, &ends, |_, _| 0);
+        let spans = visual_spans(text, &ends, |a, b| a == b, |_, _| 0);
         let words: Vec<_> = spans
             .iter()
             .filter(|s| s.rtl && !text[s.bytes.clone()].trim().is_empty())
@@ -404,7 +486,7 @@ mod tests {
     #[test]
     fn itemizes_scripts_even_when_direction_font_and_style_are_shared() {
         let text = "(Title) नमस्ते";
-        let spans = visual_spans(text, &[text.len()], |_, _| 0);
+        let spans = visual_spans(text, &[text.len()], |_, _| true, |_, _| 0);
         let items: Vec<_> = spans
             .iter()
             .map(|s| (&text[s.bytes.clone()], s.script))
@@ -418,7 +500,7 @@ mod tests {
     #[test]
     fn script_boundaries_preserve_graphemes() {
         let text = "a\u{0483}Б";
-        let spans = visual_spans(text, &[text.len()], |_, _| 0);
+        let spans = visual_spans(text, &[text.len()], |_, _| true, |_, _| 0);
         let items: Vec<_> = spans
             .iter()
             .map(|s| (&text[s.bytes.clone()], s.script))
@@ -435,12 +517,71 @@ mod tests {
             include_bytes!("../../../../examples/cuadro/assets/fonts/IMFellEnglish-Italic.ttf");
         let face = harfrust::Font::new(bytes.to_vec(), 0).unwrap();
         let text = "office";
-        let span = visual_spans(text, &[text.len()], |_, _| 0).pop().unwrap();
-        let normal = shape(text, &span, &face, 32., 0.).unwrap();
+        let ends = [text.len()];
+        let span = visual_spans(text, &ends, |_, _| true, |_, _| 0)
+            .pop()
+            .unwrap();
+        let normal = shape(text, &span, &ends, &face, 32., 0.).unwrap();
         for spacing in [-1., 3.] {
-            let tracked = shape(text, &span, &face, 32., spacing).unwrap();
+            let tracked = shape(text, &span, &ends, &face, 32., spacing).unwrap();
             assert_eq!(tracked.len(), text.chars().count());
             assert!(normal.len() < tracked.len());
         }
+    }
+
+    fn italic() -> Face {
+        let bytes =
+            include_bytes!("../../../../examples/cuadro/assets/fonts/IMFellEnglish-Italic.ttf");
+        Face::new(bytes.to_vec()).unwrap()
+    }
+
+    fn runs<'a>(parts: &[&'a str]) -> Vec<TextRun<'a>> {
+        parts
+            .iter()
+            .map(|&text| TextRun {
+                font: 0,
+                size: 64.,
+                text,
+            })
+            .collect()
+    }
+
+    #[test]
+    fn styles_split_one_at_a_time_keep_the_whole_lines_kerning() {
+        let faces = [italic()];
+        for text in ["AVATAR", "Toward", "office"] {
+            let whole = measure(&faces, &runs(&[text]), 0., false).unwrap();
+            let letters: Vec<_> = text
+                .char_indices()
+                .map(|(i, c)| &text[i..i + c.len_utf8()])
+                .collect();
+            let split = measure(&faces, &runs(&letters), 0., false).unwrap();
+            let apart: f32 = letters
+                .iter()
+                .map(|&letter| measure(&faces, &runs(&[letter]), 0., false).unwrap().width)
+                .sum();
+            // The line is as wide as the word set whole, but for the ligatures it no longer forms.
+            if text != "office" {
+                assert!((split.width - whole.width).abs() < 1e-3, "{text}");
+                assert!(whole.width < apart, "{text} has no kerning to keep");
+            }
+            assert_eq!(split.runs.len(), letters.len());
+            assert!((split.runs.iter().sum::<f32>() - split.width).abs() < 1e-3);
+        }
+    }
+
+    #[test]
+    fn a_ligature_never_spans_two_styles() {
+        let faces = [italic()];
+        let text = "office";
+        let ends = [2, text.len()];
+        let span = visual_spans(text, &ends, |_, _| true, |_, _| 0)
+            .pop()
+            .unwrap();
+        let glyphs = shape(text, &span, &ends, &faces[0].shape, 32., 0.).unwrap();
+        let styles: Vec<_> = glyphs.iter().map(|g| g.style).collect();
+        // "of" and "fice": the "ff" can't join across the edge, while "fi" may still form inside.
+        assert_eq!(styles.iter().filter(|&&s| s == 0).count(), 2);
+        assert!(styles.windows(2).all(|w| w[0] <= w[1]));
     }
 }

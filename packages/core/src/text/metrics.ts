@@ -25,10 +25,18 @@ interface TextRun {
 
 const TextInk = Schema.Struct({ left: Schema.Finite, top: Schema.Finite, right: Schema.Finite, bottom: Schema.Finite })
 
-const Measurement = Schema.Struct({ width: Schema.Finite, ink: Schema.optionalKey(TextInk), missing: Schema.String })
+const Measurement = Schema.Struct({
+  width: Schema.Finite,
+  /** Each run's share of the width, the line shaped whole: the kerning between runs is in it. */
+  runs: Schema.Array(Schema.Finite),
+  /** Where each run's glyphs start and end on the line as drawn, right-to-left runs where bidi puts them. */
+  extents: Schema.Array(Schema.Tuple([Schema.Finite, Schema.Finite])),
+  ink: Schema.optionalKey(TextInk),
+  missing: Schema.String,
+})
 type Measurement = typeof Measurement.Type
 
-const emptyLine: Measurement = { width: 0, missing: "" }
+const emptyLine: Measurement = { width: 0, runs: [], extents: [], missing: "" }
 type Measure = (runs: ReadonlyArray<TextRun>, spacing: number, inspect: boolean) => Measurement
 const MeasureText: unique symbol = Symbol.for("corte/Fonts/measure")
 
@@ -153,6 +161,17 @@ export const width = (fonts: Fonts, text: string, fontSize: number, family?: str
 /** Advance width of a line of styled runs. */
 export const lineWidth = (fonts: Fonts, runs: ReadonlyArray<TextRun>, spacing: number): number =>
   measureLine(fonts, runs, spacing, false).width
+
+/**
+ * Where each run of a line of styled runs starts and ends, from the line's start, shaped together
+ * and ordered as the line is drawn: the kerning between runs is in it, and a right-to-left run
+ * sits where bidi puts it.
+ */
+export const runExtents = (
+  fonts: Fonts,
+  runs: ReadonlyArray<TextRun>,
+  spacing: number,
+): ReadonlyArray<readonly [number, number]> => measureLine(fonts, runs, spacing, false).extents
 
 /** Glyph ink and characters that none of the eligible faces could draw. */
 export const inspectLine = (fonts: Fonts, runs: ReadonlyArray<TextRun>, spacing: number) =>

@@ -109,6 +109,10 @@ export interface Run {
   readonly opacity?: number | undefined
   readonly fontSize?: number | undefined
   readonly box?: TextBox | undefined
+  readonly translate?: Scene.Translation | undefined
+  /** About a point of the run's own box on its line, which the renderer knows once it's shaped. */
+  readonly transform?: Scene.Transform | undefined
+  readonly blur?: number | undefined
 }
 
 export interface GlyphStyle {

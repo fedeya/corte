@@ -1,6 +1,8 @@
 // Text in lines: where each piece of each line goes, and the box the text covers, from the
 // declared fonts. Layout measures text with it, and the renderers use its positions.
+import type * as Scene from "../scene.ts"
 import * as Metrics from "../text/metrics.ts"
+import { compose, identity, moved, pointThrough, transformAffine } from "./affine.ts"
 import type * as Drawn from "./drawn.ts"
 
 /** A box: its left, top, right and bottom edges. */
@@ -15,6 +17,66 @@ export const paddingOf = (box: Drawn.TextBox | undefined) => {
   const padding = box?.padding ?? 0
   return typeof padding === "number" ? { x: padding, y: padding } : padding
 }
+
+/**
+ * Whether a run moves, turns or blurs once laid out. That happens after its lines are laid, so it
+ * never changes where they break.
+ */
+export const moves = (run: Drawn.Run) =>
+  run.translate !== undefined || run.transform !== undefined || (run.blur ?? 0) > 0
+
+const along = (value: Scene.Origin | Scene.Coordinate, size: number) => {
+  if (value === "start") return 0
+  if (value === "center") return size / 2
+  if (value === "end") return size
+  if (typeof value === "string" && value.endsWith("%")) return (Number(value.slice(0, -1)) / 100) * size
+  return Number(value)
+}
+
+/**
+ * Where a run's glyphs go once its lines are laid out, as SVG's `matrix(a b c d e f)`: moved by its
+ * `translate`, then turned and scaled about a point of `box`, the box of all its pieces on every
+ * line, as a node is about its own box. Nothing for a run that stays where layout put it.
+ */
+export const runMatrix = (
+  { translate, transform }: Drawn.Run,
+  box: Drawn.Box,
+): readonly [number, number, number, number, number, number] | undefined => {
+  if (translate === undefined && transform === undefined) return undefined
+  const origin = (value: Scene.Origin | undefined) =>
+    value === undefined
+      ? { x: box.width / 2, y: box.height / 2 }
+      : typeof value === "string"
+        ? { x: along(value, box.width), y: along(value, box.height) }
+        : { x: along(value.x, box.width), y: along(value.y, box.height) }
+  const turned =
+    transform === undefined
+      ? identity
+      : transformAffine("matrix" in transform ? transform : { ...transform, origin: origin(transform.origin) })
+  const { a, b, c, d, e, f } = [
+    moved(translate?.x ?? 0, translate?.y ?? 0),
+    moved(box.x, box.y),
+    turned,
+    moved(-box.x, -box.y),
+  ].reduce((outer, inner) => compose(outer, inner), identity)
+  return [a, b, c, d, e, f]
+}
+
+/** A piece's box on its line: its advance across, its run's ascent and descent down. */
+export const pieceBox = (piece: Pick<Placed, "x" | "baseline" | "ascent" | "descent" | "width">): Drawn.Box => ({
+  x: piece.x,
+  y: piece.baseline - piece.ascent,
+  width: piece.width,
+  height: piece.ascent + piece.descent,
+})
+
+// A badge is kept whole, as an inline block is. Nothing else a run sets keeps it from breaking.
+const unbreakable = (run: Drawn.Run) => run.box !== undefined
+
+// Where a line may break: at a stretch of spaces, but never at a no-break space (U+00A0, U+2007,
+// U+202F), which keeps the words on either side together.
+const tokens = (text: string) => text.match(/[^\S\u00A0\u2007\u202F]+|[\S\u00A0\u2007\u202F]+/gu) ?? []
+const spaces = /^[^\S\u00A0\u2007\u202F]+$/u
 
 interface Piece {
   readonly run: Drawn.Run
@@ -36,6 +98,8 @@ const merge = (pieces: ReadonlyArray<Piece>) => {
 
 export interface Placed {
   readonly run: Drawn.Run
+  /** Which of the text's runs it's a piece of. */
+  readonly runIndex: number
   readonly text: string
   readonly size: number
   readonly key: string | undefined
@@ -46,6 +110,8 @@ export interface Placed {
   /** Where the piece starts, and its baseline, once the line is placed. */
   readonly x: number
   readonly baseline: number
+  /** The box of every piece of its run, on every line: what its run moves and turns about. */
+  readonly span: Drawn.Box
 }
 
 export interface Line {
@@ -96,26 +162,39 @@ export const layoutText = (node: Drawn.Text, fonts: Metrics.Fonts) => {
       ? lines
       : lines.flatMap((pieces) => {
           if (letterSpacing >= 0 && lineWidth(pieces.map(sizing)) <= maxWidth) return [pieces]
-          const words = pieces.flatMap((piece) =>
-            piece.run.box !== undefined
+          const isBlank = (piece: Piece) => piece.run.box === undefined && spaces.test(piece.text)
+          // The units a line breaks between: a stretch of spaces, a badge, or a word, which two runs
+          // meeting with no space between them share.
+          const units: Array<Array<Piece>> = []
+          for (const piece of pieces) {
+            const parts = unbreakable(piece.run)
               ? [piece]
-              : (piece.text.match(/\s+|\S+/g) ?? []).map((text) => ({ ...piece, text })),
-          )
+              : tokens(piece.text).map((text): Piece => ({ ...piece, text }))
+            for (const part of parts) {
+              const last = units.at(-1)
+              const joins =
+                last !== undefined &&
+                !unbreakable(part.run) &&
+                !isBlank(part) &&
+                last.every((held) => !unbreakable(held.run) && !isBlank(held))
+              if (joins) last.push(part)
+              else units.push([part])
+            }
+          }
           let current: Array<Piece> = []
           const result = [current]
           let hasWord = false
-          const isBlank = (piece: Piece) => piece.run.box === undefined && piece.text.trim() === ""
-          for (const word of words) {
-            const blank = isBlank(word)
+          for (const unit of units) {
+            const blank = unit.every(isBlank)
             // Shape the candidate as it would draw. A token on its own can have different advances.
-            if (!blank && hasWord && lineWidth(merge([...current, word]).map(sizing)) > maxWidth) {
+            if (!blank && hasWord && lineWidth(merge([...current, ...unit]).map(sizing)) > maxWidth) {
               // Spaces where a line breaks belong to neither line.
               for (let last = current.at(-1); last !== undefined && isBlank(last); last = current.at(-1)) current.pop()
-              current = [word]
+              current = [...unit]
               result.push(current)
               continue
             }
-            current.push(word)
+            current.push(...unit)
             hasWord ||= !blank
           }
           return result
@@ -123,29 +202,38 @@ export const layoutText = (node: Drawn.Text, fonts: Metrics.Fonts) => {
 
   // Text that grows upward puts its last line on `y`.
   const y = node.y - (from === "last" ? (wrapped.length - 1) * fontSize * lineHeight : 0)
-  const placed = wrapped.map((pieces, index): Line => {
+  const laid = wrapped.map((pieces, index) => {
     const sized = merge(pieces).map(sizing)
     const badges = sized.some(({ run }) => run.box !== undefined)
     const baseline = y + index * fontSize * lineHeight
     const line = extentOf(lineKey, fontSize)
     const middle = (line.descent - line.ascent) / 2
-    const measured = sized.map((piece) => ({
-      ...piece,
-      width: pieceWidth(piece),
-      ...extentOf(piece.key, piece.size),
-      pad: paddingOf(piece.run.box),
-    }))
+    // Shaped together, as the line is drawn, each piece is where its glyphs are: after the kerning
+    // before it, and where bidi puts a right-to-left one.
+    const spans = badges || sized.length === 0 ? undefined : Metrics.runExtents(fonts, sized, letterSpacing)
+    const measured = sized.map((piece, index) => {
+      const span = spans?.[index]
+      return {
+        ...piece,
+        start: span?.[0],
+        width: span === undefined ? pieceWidth(piece) : span[1] - span[0],
+        ...extentOf(piece.key, piece.size),
+        pad: paddingOf(piece.run.box),
+      }
+    })
+    // The line's advance, signed as the line is drawn and anchored: a letter spacing below the
+    // glyphs' advances runs it back. Where each piece's glyphs are is its box, not its advance.
     const width = badges
       ? measured.reduce((total, { width, pad }) => total + width + pad.x * 2, 0)
-      : measured.length === 1
-        ? (measured[0]?.width ?? 0)
+      : sized.length === 0
+        ? 0
         : lineWidth(sized)
     const left = anchor === "middle" ? x - width / 2 : anchor === "end" ? x - width : x
     let cursor = left
-    const placedPieces = measured.map((entry): Placed => {
+    const placedPieces = measured.map(({ start: drawn, ...entry }) => {
       const badge = entry.run.box !== undefined
       if (badge) cursor += entry.pad.x
-      const start = cursor
+      const start = drawn === undefined ? cursor : left + drawn
       cursor += entry.width + (badge ? entry.pad.x : 0)
       return { ...entry, x: start, baseline: badge ? baseline + middle - (entry.descent - entry.ascent) / 2 : baseline }
     })
@@ -167,6 +255,31 @@ export const layoutText = (node: Drawn.Text, fonts: Metrics.Fonts) => {
       bottom: Math.max(...extents.map(({ bottom }) => bottom)),
     }
   })
+  // A run is one thing wherever its pieces land: it moves and turns about the box of all of them.
+  const spanOf = new Map<number, Bounds>()
+  for (const piece of laid.flatMap((line) => line.pieces)) {
+    const box = pieceBox(piece)
+    const known = spanOf.get(piece.runIndex)
+    spanOf.set(piece.runIndex, {
+      left: Math.min(known?.left ?? box.x, box.x),
+      top: Math.min(known?.top ?? box.y, box.y),
+      right: Math.max(known?.right ?? box.x + box.width, box.x + box.width),
+      bottom: Math.max(known?.bottom ?? box.y + box.height, box.y + box.height),
+    })
+  }
+  const placed = laid.map((line): Line => ({
+    ...line,
+    pieces: line.pieces.map((piece): Placed => {
+      const span = spanOf.get(piece.runIndex)
+      return {
+        ...piece,
+        span:
+          span === undefined
+            ? pieceBox(piece)
+            : { x: span.left, y: span.top, width: span.right - span.left, height: span.bottom - span.top },
+      }
+    }),
+  }))
   // A line in the middle can reach past the first and the last, by a run larger than theirs. A
   // letter spacing below a glyph's advance runs a line back to the left of where it starts, but each
   // glyph is still drawn rightward from where it's placed, up to an em of its size.
@@ -185,15 +298,45 @@ export const layoutText = (node: Drawn.Text, fonts: Metrics.Fonts) => {
   }
 }
 
-/** The box a text covers, its own box's padding and its badges' included, from its layout. */
-export const textBounds = (node: Drawn.Text, { bounds }: ReturnType<typeof layoutText>): Bounds => {
+/**
+ * The box a text covers, its own box's padding, its badges and wherever its runs moved included,
+ * from its layout. Its layout's own bounds are where the runs were laid, which sizes the label.
+ */
+export const textBounds = (node: Drawn.Text, { bounds, lines }: ReturnType<typeof layoutText>): Bounds => {
   const extra = node.box === undefined ? { x: 0, y: 0 } : paddingOf(node.box)
-  return {
+  let covered: Bounds = {
     left: bounds.left - extra.x,
     top: bounds.top - extra.y,
     right: bounds.left + bounds.width + extra.x,
     bottom: bounds.bottom + extra.y,
   }
+  for (const piece of lines.flatMap((line) => line.pieces)) {
+    if (!moves(piece.run)) continue
+    const box = pieceBox(piece)
+    const matrix = runMatrix(piece.run, piece.span)
+    // Glyphs reach past their advance by up to an em, and a badge by its padding, which the run's
+    // matrix scales and turns with them; a blur then reaches three standard deviations past wherever
+    // they went.
+    const out = { x: piece.size + piece.pad.x, y: piece.size + piece.pad.y }
+    const reach = 3 * (piece.run.blur ?? 0)
+    const corners = [
+      { x: box.x - out.x, y: box.y - out.y },
+      { x: box.x + box.width + out.x, y: box.y - out.y },
+      { x: box.x - out.x, y: box.y + box.height + out.y },
+      { x: box.x + box.width + out.x, y: box.y + box.height + out.y },
+    ].map((point) => {
+      if (matrix === undefined) return point
+      const [a, b, c, d, e, f] = matrix
+      return pointThrough(point, { a, b, c, d, e, f })
+    })
+    covered = {
+      left: Math.min(covered.left, ...corners.map(({ x }) => x - reach)),
+      top: Math.min(covered.top, ...corners.map(({ y }) => y - reach)),
+      right: Math.max(covered.right, ...corners.map(({ x }) => x + reach)),
+      bottom: Math.max(covered.bottom, ...corners.map(({ y }) => y + reach)),
+    }
+  }
+  return covered
 }
 
 /** Where the shaper puts ink and which characters remain missing in the laid lines. */

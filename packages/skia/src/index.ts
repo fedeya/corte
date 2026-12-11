@@ -1,4 +1,4 @@
-import { layoutText, paddingOf } from "@corte/core/internal/text-lines"
+import { layoutText, paddingOf, runMatrix } from "@corte/core/internal/text-lines"
 import { release } from "node:os"
 import * as Context from "effect/Context"
 import * as Duration from "effect/Duration"
@@ -145,6 +145,8 @@ type GlyphRun = {
   readonly fill: Drawn.Fill
   readonly opacity?: number | undefined
   readonly stroke?: Scene.Stroke | undefined
+  readonly matrix?: readonly [number, number, number, number, number, number] | undefined
+  readonly blur?: number | undefined
 }
 type Line = {
   readonly _tag: "Line"
@@ -196,6 +198,15 @@ const textBox = (box: Drawn.TextBox, x: number, y: number, width: number, height
   return { ...box, _tag: "Rect", x: x - pad.x, y: y - pad.y, width: width + 2 * pad.x, height: height + 2 * pad.y }
 }
 
+/** A run's matrix and blur, for the native renderer to apply to its glyphs. */
+const runMotion = (run: Drawn.Run, box: Drawn.Box) => {
+  const matrix = runMatrix(run, box)
+  return {
+    ...(matrix === undefined ? {} : { matrix }),
+    ...(run.blur !== undefined && run.blur > 0 ? { blur: run.blur } : {}),
+  }
+}
+
 const textCommand = (
   node: Drawn.Text | Drawn.TextPath,
   metrics: Assets.Loaded["fonts"],
@@ -239,11 +250,31 @@ const textCommand = (
         opacity: run.opacity,
       }
       if (run.box !== undefined) {
-        boxes.push(textBox(run.box, piece.x, piece.baseline - piece.ascent, piece.width, piece.ascent + piece.descent))
-      }
-      if (line.badges) {
-        glyphs.push({ _tag: "Line", x: piece.x, y: piece.baseline, spacing: node.letterSpacing, runs: [glyph] })
-      } else runs.push(glyph)
+        // A badge moves, turns and blurs whole: its box with its lettering.
+        const matrix = runMatrix(run, piece.span)
+        const badge: Array<Command> = [
+          textBox(run.box, piece.x, piece.baseline - piece.ascent, piece.width, piece.ascent + piece.descent),
+          { _tag: "Line", x: piece.x, y: piece.baseline, spacing: node.letterSpacing, runs: [glyph] },
+        ]
+        boxes.push(
+          matrix === undefined && (run.blur ?? 0) <= 0
+            ? { _tag: "Group", children: badge }
+            : {
+                _tag: "Group",
+                ...(matrix === undefined ? {} : { transform: { matrix } }),
+                ...(run.blur !== undefined && run.blur > 0 ? { blur: run.blur } : {}),
+                children: badge,
+              },
+        )
+      } else if (line.badges) {
+        glyphs.push({
+          _tag: "Line",
+          x: piece.x,
+          y: piece.baseline,
+          spacing: node.letterSpacing,
+          runs: [{ ...glyph, ...runMotion(run, piece.span) }],
+        })
+      } else runs.push({ ...glyph, ...runMotion(run, piece.span) })
     }
     if (runs.length) {
       glyphs.push({ _tag: "Line", x: node.x, y: line.baseline, anchor: node.anchor, spacing: node.letterSpacing, runs })

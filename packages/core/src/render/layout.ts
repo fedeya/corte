@@ -958,6 +958,9 @@ const layFrame = (frame: Scene.Frame, fonts: Metrics.Fonts, sizes: Sizes): Laid 
       ...(run.opacity === undefined ? {} : { opacity: run.opacity }),
       ...(run.fontSize === undefined ? {} : { fontSize: run.fontSize * scale }),
       ...(run.box === undefined ? {} : { box: { ...run.box, fill: into(run.box.fill) } }),
+      ...(run.translate === undefined ? {} : { translate: run.translate }),
+      ...(run.transform === undefined ? {} : { transform: run.transform }),
+      ...(run.blur === undefined ? {} : { blur: run.blur }),
     })
     const measuring: Into = (fill) => gradientIn(fill, 0, 0, 0, 0)
     const given: ReadonlyArray<Scene.Run> = node.runs ?? [{ text: node.text }]
