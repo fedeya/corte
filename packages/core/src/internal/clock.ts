@@ -538,12 +538,13 @@ export const inside = (now: Now, window: Read, age?: number): Now => {
     return { age: opened / flicksPerSecond, remaining: -closed / flicksPerSecond, fps: now.fps, at: now.at }
   }
   if (!Number.isFinite(age)) throw mistake(`Video.at draws a window at an age in seconds, not ${age}`)
-  const moved = Math.round(age * flicksPerSecond) - opened
   return {
     age,
     remaining: (opened - closed) / flicksPerSecond - age,
     fps: now.fps,
-    at: Moment.fromFlicksUnsafe(now.at.flicks + moved),
+    // From where the window opens, counted in frames: an age that is whole frames in is on a
+    // frame's start, at a rate whose frames aren't whole flicks too.
+    at: Moment.fromFlicksUnsafe(Rate.shift(now.at.flicks - opened, whole(age * now.fps), now.fps)),
   }
 }
 

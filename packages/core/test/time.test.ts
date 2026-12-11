@@ -290,6 +290,54 @@ it.effect("draws at a moment of its own, whatever the moment around it", () =>
   }).pipe(Effect.provide(services)),
 )
 
+it.effect("lands a window drawn at a frame's age, and a held pose, on that frame at any rate", () =>
+  Effect.gen(function* () {
+    // At 11 and 29 frames a second a frame isn't a whole number of flicks, the film's unit of time:
+    // an age counted to the nearest one can fall a flick short of the frame it names.
+    for (const fps of [11, 29, 30, 30_000 / 1001]) {
+      const rate = Moment.FrameRate.make(fps)
+      const Jump = Video.view({
+        name: "Jump",
+        reads: { time: Video.Time },
+        view: (h) => {
+          const now = h.reads.time
+          // The pose of each whole second, held from the frame that second falls in.
+          const held = Video.posterize(now, { rate: 1 })
+          return h.group(
+            Line(h, `pose ${Moment.toFrame(held.at, now.fps)}`),
+            ...Array.from({ length: 40 }, (_, frame) =>
+              // The shot as it is `frame` frames in, whenever it's drawn.
+              Video.at(h, { key: `at-${frame}`, age: frame / now.fps }, (then) => {
+                const start = Moment.fromFrameUnsafe(frame, then.fps)
+                return Line(
+                  h,
+                  `${Video.frame(then)} ${Moment.toFrame(then.at, then.fps)} ${Video.within(then, { start })}`,
+                )
+              }),
+            ),
+          )
+        },
+      })
+      const prepared = yield* Film.prepare(
+        Film.make({
+          video: { ...format, fps },
+          assets,
+          timeline: () => Film.shot(Jump, Effect.void, { length: "3 seconds" }),
+        }),
+        undefined,
+      )
+      for (const drawn of [0, 7, 20, 30]) {
+        const [pose, ...jumps] = texts((yield* prepared.sceneAt(Film.FrameIndex.make(drawn))).root)
+        const second = Moment.makeUnsafe(Duration.seconds(Math.floor(drawn / fps + 1e-9)))
+        expect(pose, `${fps} fps, frame ${drawn}`).toBe(`pose ${Moment.toFrame(second, rate)}`)
+        expect(jumps, `${fps} fps, frame ${drawn}`).toEqual(
+          Array.from({ length: 40 }, (_, frame) => `${frame} ${frame} true`),
+        )
+      }
+    }
+  }).pipe(Effect.provide(services)),
+)
+
 it.effect("draws a component under the shared values it's given, by key", () =>
   Effect.gen(function* () {
     const once = yield* VideoUI.prerender(Clock, { label: "once" }, viewport, { shared: [[Video.Time, moment(4)]] })
