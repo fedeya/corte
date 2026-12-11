@@ -2,6 +2,7 @@ import { expect, it } from "@effect/vitest"
 import { Effect } from "effect"
 import { Scene } from "corte-video"
 import type * as Drawn from "../src/render/drawn.ts"
+import * as Inspect from "../src/render/inspect.ts"
 import { layoutText, textBounds } from "../src/render/text-lines.ts"
 import * as Metrics from "../src/text/metrics.ts"
 import { services, skia } from "../../../tests/support.ts"
@@ -232,5 +233,18 @@ it.effect("a scaled span's blur reaches as far as the scale stretches it", () =>
     const piece = laid.lines[0]?.pieces[0]
     // Scaled ten times, a blur of 50 reaches 1500 past the glyphs.
     expect(textBounds(node, laid).right).toBeGreaterThanOrEqual((piece?.x ?? 0) + 10 * (piece?.width ?? 0) + 1500)
+  }).pipe(Effect.provide(services)),
+)
+
+it.effect("a badge's lettering is inspected where it's drawn, its missing characters reported", () =>
+  Effect.gen(function* () {
+    const { loaded } = yield* skia()
+    const laid = Inspect.layout(
+      at([{ text: "a " }, { text: "映画", box: { fill: "#DCFF47", padding: 6 } }], 100),
+      loaded.fonts,
+      new Map(),
+    )
+    const text = laid.find(({ kind }) => kind === "Text")?.text
+    expect(text?.missing).toEqual(expect.arrayContaining(["映", "画"]))
   }).pipe(Effect.provide(services)),
 )

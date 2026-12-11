@@ -294,7 +294,7 @@ export const textBounds = (node: Drawn.Text, { bounds, lines }: ReturnType<typeo
 export const inspectLines = (node: Drawn.Text, fonts: Metrics.Fonts, layout: ReturnType<typeof layoutText>) => {
   const inspected = Metrics.lay(fonts, layout.input, node.letterSpacing ?? 0, { width: node.maxWidth, inspect: true })
   const offsets = offsetsOf(inspected.text)
-  return layout.lines.map((line, index) => {
+  const lines = layout.lines.map((line, index) => {
     const laid = inspected.lines[index]
     const joined = (laid?.clusters ?? [])
       .filter((cluster) => cluster.missing)
@@ -308,4 +308,15 @@ export const inspectLines = (node: Drawn.Text, fonts: Metrics.Fonts, layout: Ret
       y: line.baseline,
     }
   })
+  // A badge holds a place in its line; its lettering is set and drawn on its own, where it landed.
+  const badges = layout.lines.flatMap((line) =>
+    line.pieces
+      .filter(({ run }) => run.box !== undefined)
+      .map((piece) => ({
+        ...Metrics.inspect(fonts, [{ text: piece.text, key: piece.key, size: piece.size }], node.letterSpacing ?? 0),
+        x: piece.x,
+        y: piece.baseline,
+      })),
+  )
+  return [...lines, ...badges]
 }
