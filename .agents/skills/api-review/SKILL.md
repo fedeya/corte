@@ -92,6 +92,8 @@ Tell the user, in their language:
   repo slip through;
 - **Generalization check:** what looks fitted to the repo's current examples rather than designed in
   general;
-- **Recommended API changes** before committing to the surface.
+- **Recommended API changes** before committing to the surface. A verified finding is answered by
+  changing the API, not by documenting a workaround; a workaround is a compromise to offer only next
+  to the change, and "no film hits it yet" doesn't make a finding smaller.
 
 Change nothing until the user decides, unless they already asked for the changes.
