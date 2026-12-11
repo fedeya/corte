@@ -13,8 +13,8 @@ use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
-use napi::bindgen_prelude::{AsyncTask, Buffer, Error, Result, Uint8Array};
-use napi::{Env, Task};
+use napi::bindgen_prelude::{Buffer, Error, Object, Result, Uint8Array};
+use napi::{Env, JsDeferred, Task};
 use napi_derive::napi;
 use video_skia::{Assets, scene};
 
@@ -169,12 +169,14 @@ struct State {
     next: usize,
     finished: usize,
     writers: Vec<JoinHandle<()>>,
+    /// JavaScript waiting for something to be said: told where it happens, by whichever thread
+    /// makes it so. No thread waits on its behalf.
+    waiting: Option<Waiting>,
 }
 
 struct Shared {
     state: Mutex<State>,
-    /// Something to say to JavaScript; a job for a thread that draws; a frame for a writer.
-    news: Condvar,
+    /// A job for a thread that draws; a frame for a writer.
     work: Condvar,
     ready: Condvar,
     size: Size,
@@ -189,6 +191,9 @@ struct Shared {
     fed: Mutex<Vec<Vec<u8>>>,
     pictured: Mutex<Option<Instant>>,
 }
+
+/// A turn asked for and not yet answered. What answers it runs on JavaScript's thread.
+type Waiting = JsDeferred<Turn, Box<dyn FnOnce(Env) -> Result<Turn> + Send>>;
 
 // A picture of a frame this often at most, this wide at most.
 const PICTURE_EVERY: Duration = Duration::from_millis(80);
@@ -222,12 +227,42 @@ impl Shared {
         }
     }
 
+    /// Answers the turn JavaScript waits on, once there's something to say. Called with the
+    /// state held, wherever something may have come to be said.
+    fn tell(&self, state: &mut State) {
+        if state.waiting.is_none() {
+            return;
+        }
+        let done = state.finished == state.parts.len();
+        // A failure is told once every process has been heard of, so its log comes with it.
+        let failed = state.failure.is_some() && state.running == 0;
+        let news = !state.wanted.is_empty() || !state.recorded.is_empty() || !state.lent.is_empty();
+        if !(done || failed || state.closed || (news && state.failure.is_none())) {
+            return;
+        }
+        let turned = Turned {
+            wanted: if state.failure.is_some() { Vec::new() } else { std::mem::take(&mut state.wanted) },
+            recorded: std::mem::take(&mut state.recorded),
+            lent: std::mem::take(&mut state.lent),
+            ended: std::mem::take(&mut state.ended),
+            done: done && state.failure.is_none(),
+            failure: if failed || state.closed {
+                Some(state.failure.clone().unwrap_or_else(|| "the recording was closed".to_owned()))
+            } else {
+                None
+            },
+        };
+        if let Some(waiting) = state.waiting.take() {
+            waiting.resolve(Box::new(move |_env| Ok(turned.told())));
+        }
+    }
+
     fn fail(&self, state: &mut State, why: String) {
         if state.failure.is_none() {
             state.failure = Some(why);
         }
         Self::kill(state);
-        self.news.notify_all();
+        self.tell(state);
         self.work.notify_all();
         self.ready.notify_all();
     }
@@ -260,9 +295,7 @@ fn schedule(shared: &Arc<Shared>, state: &mut State) {
             break;
         }
     }
-    if !state.wanted.is_empty() {
-        shared.news.notify_all();
-    }
+    shared.tell(state);
 }
 
 // How much of what a process says is kept: its end.
@@ -340,7 +373,7 @@ fn write_part(shared: &Arc<Shared>, at: usize) {
         } else if !state.closed {
             shared.fail(&mut state, format!("the process of part {at} failed"));
         }
-        shared.news.notify_all();
+        shared.tell(&mut state);
     };
     let Some((program, arguments)) = command.split_first() else {
         return end(None, Some("no command".to_owned()), String::new());
@@ -587,7 +620,7 @@ fn draw(shared: &Arc<Shared>) {
                 state.parts[part].ready.insert(frame, fed);
                 state.recorded.push(recorded);
                 shared.ready.notify_all();
-                shared.news.notify_all();
+                shared.tell(&mut state);
             }
             Err(why) => shared.fail(&mut state, why),
         }
@@ -629,7 +662,7 @@ impl Recording {
             state.closed = true;
             // Before its threads are waited for: a writer may be held by its process.
             Shared::kill(&state);
-            self.shared.news.notify_all();
+            self.shared.tell(&mut state);
             self.shared.work.notify_all();
             self.shared.ready.notify_all();
             std::mem::take(&mut state.writers)
@@ -655,9 +688,8 @@ impl Drop for Recording {
     }
 }
 
-pub struct Turning(Arc<Shared>);
-
-pub struct Turned {
+/// What a recording has to say, as it leaves the threads that made it.
+struct Turned {
     wanted: Vec<u32>,
     recorded: Vec<Recorded>,
     lent: Vec<Lent>,
@@ -666,42 +698,13 @@ pub struct Turned {
     failure: Option<String>,
 }
 
-impl Task for Turning {
-    type Output = Turned;
-    type JsValue = Turn;
-
-    fn compute(&mut self) -> Result<Turned> {
-        let shared = &self.0;
-        let mut state = shared.lock();
-        loop {
-            let done = state.finished == state.parts.len();
-            // A failure is told once every process has been heard of, so its log comes with it.
-            let failed = state.failure.is_some() && state.running == 0;
-            let news = !state.wanted.is_empty() || !state.recorded.is_empty() || !state.lent.is_empty();
-            if done || failed || state.closed || (news && state.failure.is_none()) {
-                return Ok(Turned {
-                    wanted: if state.failure.is_some() { Vec::new() } else { std::mem::take(&mut state.wanted) },
-                    recorded: std::mem::take(&mut state.recorded),
-                    lent: std::mem::take(&mut state.lent),
-                    ended: std::mem::take(&mut state.ended),
-                    done: done && state.failure.is_none(),
-                    failure: if failed || state.closed {
-                        Some(state.failure.clone().unwrap_or_else(|| "the recording was closed".to_owned()))
-                    } else {
-                        None
-                    },
-                });
-            }
-            state = shared.news.wait(state).unwrap_or_else(PoisonError::into_inner);
-        }
-    }
-
-    fn resolve(&mut self, _env: Env, turned: Turned) -> Result<Turn> {
-        // On JavaScript's thread: what it lent is let go of here.
-        drop(turned.lent);
-        Ok(Turn {
-            wanted: turned.wanted,
-            recorded: turned
+impl Turned {
+    /// As JavaScript takes it. On its thread: what it lent is let go of here.
+    fn told(self) -> Turn {
+        drop(self.lent);
+        Turn {
+            wanted: self.wanted,
+            recorded: self
                 .recorded
                 .into_iter()
                 .map(|recorded| {
@@ -729,10 +732,10 @@ impl Task for Turning {
                     }
                 })
                 .collect(),
-            ended: turned.ended,
-            done: turned.done,
-            failure: turned.failure,
-        })
+            ended: self.ended,
+            done: self.done,
+            failure: self.failure,
+        }
     }
 }
 
@@ -740,9 +743,20 @@ impl Task for Turning {
 impl Recording {
     /// What happened since it was last asked, once something has: the frames it wants, the ones
     /// it recorded, the processes that ended. One at a time.
-    #[napi]
-    pub fn turn(&self) -> AsyncTask<Turning> {
-        AsyncTask::new(Turning(Arc::clone(&self.shared)))
+    ///
+    /// A promise settled by whichever thread makes something to say, not a task that waits for
+    /// it: tasks run on the few threads every addon shares, a draw asked for while a frame is
+    /// described among them, and recordings waiting there would leave none to draw on.
+    #[napi(ts_return_type = "Promise<Turn>")]
+    pub fn turn<'env>(&self, env: &'env Env) -> Result<Object<'env>> {
+        let (waiting, promise) = env.create_deferred()?;
+        let mut state = self.shared.lock();
+        if state.waiting.is_some() {
+            return Err(Error::from_reason("a recording is asked for one turn at a time"));
+        }
+        state.waiting = Some(waiting);
+        self.shared.tell(&mut state);
+        Ok(promise)
     }
 
     /// Hands over a frame it asked for, as JSON, to be drawn with `renderer`'s assets.
@@ -833,7 +847,6 @@ impl SkiaRasterizer {
         }
         let shared = Arc::new(Shared {
             state: Mutex::new(State { parts, ..State::default() }),
-            news: Condvar::new(),
             work: Condvar::new(),
             ready: Condvar::new(),
             size: (options.width, options.height),

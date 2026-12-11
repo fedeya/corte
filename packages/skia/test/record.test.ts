@@ -430,3 +430,42 @@ it.live("gives up the frames of a recording that ends early: one like them is dr
     expect(Buffer.compare(Option.getOrThrow(again).bytes, joined(yield* drawn(canvas)))).toBe(0)
   }).pipe(withCache, Effect.scoped, Effect.provide(services)),
 )
+
+it.live(
+  "records many films at once whose frames ask for a draw of their own: waiting for a recording holds no thread",
+  () =>
+    Effect.gen(function* () {
+      const { canvas } = yield* skia()
+      // More recordings than the threads an addon's tasks run on, which a draw is one of.
+      const many = Array.from({ length: 48 }, (_, at) => at)
+      const done = yield* Effect.forEach(
+        many,
+        () =>
+          canvas
+            .record(
+              {
+                ...size,
+                pixels: "rgba",
+                parts: [
+                  {
+                    startFrame: Film.FrameIndex.make(0),
+                    durationInFrames: 4,
+                    command: ["sh", "-c", "cat > /dev/null"],
+                  },
+                ],
+                encoding: 1,
+                concurrency: 2,
+              },
+              // Every recording is waiting by the time any of them draws.
+              (frame, record) =>
+                Effect.flatMap(Effect.andThen(Effect.sleep("50 millis"), canvas.rgba(sceneOf(frame))), (rgba) =>
+                  record({ _tag: "Pixels", rgba }),
+                ),
+            )
+            .pipe(Stream.runDrain),
+        { concurrency: "unbounded", discard: true },
+      ).pipe(Effect.timeoutOption("15 seconds"))
+      expect(Option.isSome(done)).toBe(true)
+    }).pipe(Effect.provide(services)),
+  30_000,
+)
