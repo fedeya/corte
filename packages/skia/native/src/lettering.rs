@@ -1,4 +1,4 @@
-//! Paint text as `paragraph::lay` lays it out, with the film's font files, on the scene canvas.
+//! Paint text as `paragraph::lay` lays it out, with the composition's font files, on the scene canvas.
 use crate::{
     Drawing,
     scene::{Style, path_data},
