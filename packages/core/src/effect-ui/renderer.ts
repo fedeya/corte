@@ -369,6 +369,15 @@ const sceneNodeOf = Effect.fnUntraced(function* (
         runs.push(run)
         styled = true
       }
+      // A span's id names one span: a layout may cut it in runs where its faces change, but two spans
+      // of one label can't share one.
+      const named = runs.flatMap((run) => (typeof run["id"] === "string" ? [run["id"]] : []))
+      const twice = named.find((id, index) => named.indexOf(id) !== index)
+      if (twice !== undefined) {
+        return yield* treeError(
+          `Two spans of one label are both named ${shown(twice)}: give each its own id, so Video.ref(${shown(twice)}) knows which one it means`,
+        )
+      }
       const { laid, ...fields }: { readonly laid?: unknown } = fieldsOf(node.props["paint"])
       if (isLaid(laid)) {
         const set = runs.map((run) => run.text).join("")
@@ -428,7 +437,7 @@ const sceneNodeOf = Effect.fnUntraced(function* (
 const viewName = DrawnBy.viewName
 
 /** What a span in a label drawn from a layout may still set: how it's painted and how it moves. */
-const spanPaint = new Set(["fill", "opacity", "translate", "transform", "blur"])
+const spanPaint = new Set(["fill", "opacity", "translate", "transform", "blur", "id"])
 
 type TextRun = Record<string, unknown> & { readonly text: string }
 

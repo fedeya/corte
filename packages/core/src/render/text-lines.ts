@@ -256,11 +256,13 @@ export const layoutText = (node: Drawn.Text, fonts: Metrics.Fonts) => {
     }
   })
   // A run is one thing wherever its pieces land: it moves and turns about the box of all of them.
-  const spanOf = new Map<number, Bounds>()
+  // Runs that share an id are one span, cut in runs where its faces or sizes change.
+  const keyOf = (piece: { readonly run: Drawn.Run; readonly runIndex: number }) => piece.run.id ?? piece.runIndex
+  const spanOf = new Map<string | number, Bounds>()
   for (const piece of laid.flatMap((line) => line.pieces)) {
     const box = pieceBox(piece)
-    const known = spanOf.get(piece.runIndex)
-    spanOf.set(piece.runIndex, {
+    const known = spanOf.get(keyOf(piece))
+    spanOf.set(keyOf(piece), {
       left: Math.min(known?.left ?? box.x, box.x),
       top: Math.min(known?.top ?? box.y, box.y),
       right: Math.max(known?.right ?? box.x + box.width, box.x + box.width),
@@ -270,7 +272,7 @@ export const layoutText = (node: Drawn.Text, fonts: Metrics.Fonts) => {
   const placed = laid.map((line): Line => ({
     ...line,
     pieces: line.pieces.map((piece): Placed => {
-      const span = spanOf.get(piece.runIndex)
+      const span = spanOf.get(keyOf(piece))
       return {
         ...piece,
         span:

@@ -21,6 +21,7 @@ export type Gradient =
       readonly center: Point
       readonly radius: number
       readonly radiusY?: number | undefined
+      readonly id?: string | undefined
       readonly stops: Scene.Gradient["stops"]
     }
 
@@ -113,6 +114,8 @@ export interface Run {
   /** About a point of the run's own box on its line, which the renderer knows once it's shaped. */
   readonly transform?: Scene.Transform | undefined
   readonly blur?: number | undefined
+  /** Names its box for references. */
+  readonly id?: string | undefined
 }
 
 export interface GlyphStyle {

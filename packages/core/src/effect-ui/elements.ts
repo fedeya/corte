@@ -676,6 +676,14 @@ class LaidLabel<Msg, R = never> extends Label<Msg, R> {
 class Span<Msg, R = never> extends View.ContainerBuilder<Msg, R> {
   declare readonly "~With"?: Span<Msg, R | this["~Add"]>
 
+  /**
+   * Names its box for `Video.ref`, where layout put it and as it moves: underline or circle a word.
+   * A stretch with an id never wraps.
+   */
+  id(id: string): this {
+    return merge(this, { id })
+  }
+
   /** What sets the stretch apart; the rest it takes from its label. Later calls add to earlier ones. */
   style(style: WithFont<Input<typeof Scene.RunStyle>>): this {
     return merge(this, "font" in style ? withFamily(style) : style)
