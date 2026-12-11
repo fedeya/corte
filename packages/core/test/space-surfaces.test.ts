@@ -254,7 +254,7 @@ it("combines parts keeping each one's pictures and sides", () => {
     ...card,
     surfaces: [{ triangles: 2, coatMap: lights, coatRoughnessMap: lacquer, material: { coat: {} } }],
   }
-  const surfaceOf = (coat: Space.Material["coat"]) =>
+  const surfaceOf = (coat: NonNullable<Space.Material["coat"]>) =>
     Space.combine([{ mesh: lacquered, material: { coat } }]).surfaces?.[0]
   expect(surfaceOf({ strength: 1 })).toMatchObject({ coatRoughnessMap: lacquer })
   expect(surfaceOf({ strength: 1 })?.coatMap).toBeUndefined()
@@ -396,6 +396,14 @@ it.effect.skipIf(!spaceReady)(
       expect(through).toBeLessThan(130)
       // However little of it shows, some does.
       expect((yield* alpha("faint"))[0]).toBeGreaterThan(0)
+      // And what it reflects shows only as much: a metal that's barely there is the color the same
+      // metal is where it's solid, only less of it, not lit up by a shine it no longer has.
+      const metal = (mesh: string, x: number) =>
+        Effect.map(draw({ mesh, color: "#FFFFFF", material: { metalness: 1, roughness: 0.4 } }, dark), ({ at }) =>
+          at(x).slice(0, 3),
+        )
+      const [solidMetal, faintMetal] = [yield* metal("blended", 33), yield* metal("faint", 40)]
+      expect(faintMetal.every((value, channel) => Math.abs(value - (solidMetal[channel] ?? 0)) <= 4)).toBe(true)
       // Faded by a thing's opacity, each reads its alpha as it says: a cutout stays cut where it was
       // and whole where it wasn't, an opaque one reads none, and only a blended one lets it through.
       const faded = (mesh: string) =>

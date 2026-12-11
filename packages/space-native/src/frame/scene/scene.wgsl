@@ -370,7 +370,8 @@ fn fs_scene_covered(in: Lit, @builtin(front_facing) front: bool) -> Samples {
 }
 
 // What light goes through, blended over what's behind it: its opacity, more at a glancing angle,
-// and what it reflects whatever its opacity. Fogged as the samples behind it were.
+// and what it reflects whatever its opacity. Its picture's alpha is how much of it is there at
+// all, which scales both. Fogged as the samples behind it were.
 @fragment
 fn fs_clear(in: Lit, @builtin(front_facing) front: bool) -> @location(0) vec4<f32> {
   let alpha = clear_alpha_of(textureSample(albedo_map, albedo_sampler, in.uv));
@@ -378,8 +379,8 @@ fn fs_clear(in: Lit, @builtin(front_facing) front: bool) -> @location(0) vec4<f3
     discard;
   }
   let shaded = shade(in, front);
-  let opacity = clamp(in.color.a * alpha + (1.0 - in.color.a) * shaded.fresnel, 0.0, 1.0);
-  var color = (shaded.color - shaded.reflected) * opacity + shaded.reflected;
+  let opacity = clamp(alpha * (in.color.a + (1.0 - in.color.a) * shaded.fresnel), 0.0, 1.0);
+  var color = (shaded.color - shaded.reflected) * opacity + shaded.reflected * alpha;
   let amount = mist(in.depth, in.world.y);
   color = mix(color, frame.fog * opacity, amount);
   return vec4<f32>(color, opacity);
