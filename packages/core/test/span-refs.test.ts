@@ -1,6 +1,6 @@
 import { expect, it } from "@effect/vitest"
-import { Effect, Schema } from "effect"
-import { Scene, Video, VideoUI } from "corte-video"
+import { Effect, Result, Schema } from "effect"
+import { Scene, Text, Video, VideoUI } from "corte-video"
 import { services, skia } from "../../../tests/support.ts"
 
 const viewport = { width: 600, height: 200 }
@@ -70,5 +70,49 @@ it.effect("refers to a span's box: a line under a word follows it when the text 
     // A word lifted 30 pixels takes its line along.
     expect(lifted.top).toBeCloseTo(long.top - 30, -1)
     expect(lifted.left).toBe(long.left)
+  }).pipe(Effect.provide(services)),
+)
+
+it.effect("refers to a span as one box across the sizes and lines it's laid out in", () =>
+  Effect.gen(function* () {
+    const { look, loaded } = yield* skia()
+    const black = Scene.Rect({ at: { x: 0, y: 0 }, width: viewport.width, height: viewport.height, fill: "#000000" })
+    // "agents" laid out in two sizes, one span named across them, wrapped or not.
+    const Mixed = Video.view({
+      name: "Mixed",
+      props: Schema.Struct({ width: Schema.optional(Schema.Finite) }),
+      reads: { fonts: Video.Fonts },
+      view: (h) => {
+        const laid = Text.layout(["for ", { text: "age", fontSize: 48 }, { text: "nts today", fontSize: 32 }], {
+          fonts: h.reads.fonts,
+          fontSize: 32,
+          ...(h.props.width === undefined ? {} : { width: h.props.width }),
+        })
+        if (Result.isFailure(laid)) return h.group()
+        return h.group.children(
+          h.label
+            .geometry({ at: { x: 20, y: 60 } })
+            .style({ fill: "#FFFFFF" })
+            .layout(laid.success)
+            .children("for ", h.span.id("word").children("agents"), " today"),
+          h.path
+            .moveTo(Video.ref("word").point({ x: "start", y: "end" }))
+            .lineTo(Video.ref("word").point({ x: "end", y: "end" }))
+            .style({ stroke: { color: "#FF0000", width: 4 } }),
+        )
+      },
+    })
+    const underline = (width?: number) =>
+      Effect.gen(function* () {
+        const { scene } = yield* VideoUI.prerender(Mixed, width === undefined ? {} : { width }, viewport, {
+          shared: [[Video.Fonts, loaded.fonts]],
+        })
+        return redSpan(
+          (yield* look(Scene.Frame({ ...viewport, root: Scene.Group({ children: [black, scene.root] }) }))).pixels,
+        )
+      })
+    // Across its two sizes, one line under the whole word.
+    const one = yield* underline()
+    expect(one.right - one.left).toBeGreaterThan(80)
   }).pipe(Effect.provide(services)),
 )

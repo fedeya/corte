@@ -15,7 +15,7 @@ import type * as Metrics from "../text/metrics.ts"
 import * as Anchors from "./anchors.ts"
 import * as Drawn from "./drawn.ts"
 import { identity } from "./affine.ts"
-import { layoutText, pieceBox, runMatrix } from "./text-lines.ts"
+import { layoutText, runMatrix } from "./text-lines.ts"
 
 // --- Errors and findings ----------------------------------------------------------------------------
 
@@ -1958,28 +1958,26 @@ const layFrame = (frame: Scene.Frame, fonts: Metrics.Fonts, sizes: Sizes): Laid 
     : drawn._tag === "Group"
       ? drawn
       : Drawn.Group({ children: [drawn] })
-  // A span with an id is found where its line put it, moved as it's drawn.
-  const spansOf = (text: Drawn.Text): ReadonlyArray<Anchors.Span> =>
-    text.runs?.some((run) => run.id !== undefined) === true
-      ? layoutText(text, fonts).lines.flatMap((line) =>
-          line.pieces.flatMap((piece) => {
-            const { id } = piece.run
-            if (id === undefined) return []
-            return [
-              {
-                id,
-                box: pieceBox(piece),
-                matrix: (box: Drawn.Box) => {
-                  const matrix = runMatrix(piece.run, box)
-                  if (matrix === undefined) return identity
-                  const [a, b, c, d, e, f] = matrix
-                  return { a, b, c, d, e, f }
-                },
-              },
-            ]
-          }),
-        )
-      : []
+  // A span with an id is one box wherever its lines and faces put its pieces, moved as it's drawn.
+  const spansOf = (text: Drawn.Text): ReadonlyArray<Anchors.Span> => {
+    if (text.runs?.some((run) => run.id !== undefined) !== true) return []
+    const found = new Map<string, Anchors.Span>()
+    for (const piece of layoutText(text, fonts).lines.flatMap((line) => line.pieces)) {
+      const { id } = piece.run
+      if (id === undefined || found.has(id)) continue
+      found.set(id, {
+        id,
+        box: piece.span,
+        matrix: (box: Drawn.Box) => {
+          const matrix = runMatrix(piece.run, box)
+          if (matrix === undefined) return identity
+          const [a, b, c, d, e, f] = matrix
+          return { a, b, c, d, e, f }
+        },
+      })
+    }
+    return [...found.values()]
+  }
   const attached = hasReferences ? Anchors.resolve(top, anchors, boxes, sources, fail, paintLinkedPath, spansOf) : top
   return {
     frame: Drawn.Frame({ width: frame.width, height: frame.height, root: attached }),
