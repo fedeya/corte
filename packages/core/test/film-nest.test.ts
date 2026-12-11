@@ -571,13 +571,15 @@ describe("Film.nest", () => {
 
   it.effect("fails with its name when it can't be laid out, as when it waits on the film", () =>
     Effect.gen(function* () {
-      const error = yield* Film.layout(
+      // A nest fails as a film does: `LayoutError` is all there is to catch.
+      const error: Film.LayoutError = yield* Film.layout(
         Effect.gen(function* () {
           yield* Film.nest("waits", Film.shot(Black, Effect.never), { size: { width: 20, height: 20 } })
           yield* Film.shot(Black, Effect.sleep("1 second"))
         }),
       ).pipe(Effect.flip)
-      expect(error._tag).toBe("NestError")
+      expect(error._tag).toBe("LayoutError")
+      expect(error.nest).toBe("waits")
       expect(error.message).toMatch(/^The nest "waits" can't be laid out: .*wait on the film's timeline either/)
     }),
   )

@@ -466,9 +466,9 @@ export class InvalidSceneError extends Schema.TaggedError<InvalidSceneError>("co
 }
 
 /**
- * A frame couldn't be drawn: its number is out of range, it names a shot or a nest there isn't, it's
- * outside the shot it's counted in, it draws a nest inside itself, or it isn't a valid scene frame.
- * `reason` says which.
+ * What was asked of a prepared film isn't there or can't be drawn: a frame number out of range, a
+ * shot or a nest it doesn't have, a frame outside the shot it's counted in, a nest drawn inside
+ * itself, or a frame that isn't a valid scene frame. `reason` says which.
  *
  * @category errors
  */

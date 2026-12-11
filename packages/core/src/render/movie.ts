@@ -339,7 +339,7 @@ const decodeSpec = Schema.decodeUnknownEffect(Film.Spec)
  */
 export interface WriteOptions<E> {
   /**
-   * Its format and length: a prepared film's `video`, or one written as numbers,
+   * Its size, frame rate and length: a prepared film's `video`, or one written as numbers,
    * `{ width: 1920, height: 1080, fps: 30000 / 1001, durationInFrames: 90 }`, decoded here.
    */
   readonly video: typeof Film.Spec.Encoded

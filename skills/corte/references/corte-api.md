@@ -752,7 +752,7 @@ export const timeline = Effect.gen(function* () {
 ```
 
 A nest's time, shots and sound are its own: it can't wait on the film's marks or tempo
-(`NestError`), and every command takes `--nest replay` to work on it alone.
+(a `LayoutError` that names the nest), and every command takes `--nest replay` to work on it alone.
 
 ## The CLI
 

@@ -1042,17 +1042,24 @@ const LayoutReason = Schema.Union([
 ])
 
 /**
- * Why a film can't be laid out.
+ * Why a film can't be laid out, or one of its nests: `nest` is then the nest's name, as `Film.nest`
+ * was given it, and the moments `reason` holds are the nest's own, from its zero, not the film's.
  *
  * @category errors
  */
 export class LayoutError extends Schema.TaggedError<LayoutError>("corte/Film/LayoutError")("LayoutError", {
   reason: LayoutReason,
+  /** The nest that can't be laid out, when it's a nest and not the film. */
+  nest: Schema.optionalKey(Schema.String),
 }) {
   override readonly cause = this.reason
 
   override get message(): string {
-    return this.reason.message
+    const why = this.reason.message
+    if (this.nest === undefined) return why
+    return this.reason._tag === "WaitsOutsideError"
+      ? `The nest "${this.nest}" can't be laid out: ${why}. A nest is laid out whole where Film.nest is called, before the film goes on, so it can't wait on the film's timeline either: pass it what it needs as a value`
+      : `The nest "${this.nest}" can't be laid out: ${why}`
   }
 }
 
@@ -1626,26 +1633,6 @@ export interface NestOptions {
   readonly size: Scene.Viewport
 }
 
-/**
- * A nest that can't be laid out as a cut: why, as a film that can't is, with the nest's name. Its
- * moments are the nest's own, from its zero.
- *
- * @category errors
- */
-export class NestError extends Schema.TaggedError<NestError>("corte/Film/NestError")("NestError", {
-  nest: Schema.String,
-  reason: LayoutReason,
-}) {
-  override readonly cause = this.reason
-
-  override get message(): string {
-    const why = this.reason.message
-    return this.reason._tag === "WaitsOutsideError"
-      ? `The nest "${this.nest}" can't be laid out: ${why}. A nest is laid out whole where Film.nest is called, before the film goes on, so it can't wait on the film's timeline either: pass it what it needs as a value`
-      : `The nest "${this.nest}" can't be laid out: ${why}`
-  }
-}
-
 const isNestName = Schema.is(Scene.AssetId)
 
 /**
@@ -1657,9 +1644,12 @@ const isNestName = Schema.is(Scene.AssetId)
  * program runs from its own zero, on the film's rules: `Effect.sleep` moves its time, `Film.now`
  * reads it, each `Film.shot` it starts is a shot of the nest, and `Film.overlay` started outside a
  * shot draws over it. It starts with the tempo in effect where it's called, and its `Random` is
- * seeded by its name. It's laid out whole there, so it can't wait on the film's timeline.
+ * seeded by its name. It's laid out whole there, so it can't wait on the film's timeline. When it
+ * can't be laid out, it fails as a film does, with a `LayoutError`, whose `nest` is its name.
  *
- * - **Its name** is required: tools print it and errors name it, never code, which passes the value.
+ * - **Its name** is required. In the timeline, code passes the nest by value; outside it there's no
+ *   value to pass, so the name finds it: `Film.nestOf(prepared, name)`, `--nest name`, what tools
+ *   print and what errors name.
  *   It's a valid asset id, `^[\w-]+$`, and no video, sound or other nest of the film has it.
  * - **Its size** is required, as a film's is: its shots' views read it in `Video.Size`.
  * - **Its sound** is mixed once, alone, in its own time, as a film's is: its groups, voices, fades
@@ -1718,7 +1708,7 @@ export const nest = <A, E, R>(
   name: string,
   program: Effect.Effect<A, E, R>,
   options: NestOptions,
-): Effect.Effect<Nest<A>, E | InvalidValueError | NestError, Exclude<Exclude<R, Scope.Scope>, Timeline> | Timeline> =>
+): Effect.Effect<Nest<A>, E | InvalidValueError | LayoutError, Exclude<Exclude<R, Scope.Scope>, Timeline> | Timeline> =>
   Effect.gen(function* () {
     if (!isNestName(name)) {
       return yield* refuse(
@@ -1773,11 +1763,13 @@ export const nest = <A, E, R>(
       parent.guessedInNests = true
     }
     const exit = yield* timelineExit(recorder, outcome).pipe(
-      Effect.mapError((reason) => new NestError({ nest: name, reason })),
+      Effect.mapError((reason) => new LayoutError({ nest: name, reason })),
     )
     // What the program failed with is the film's to handle, as a shot's is.
     const value = yield* exit
-    const timing = yield* settle(recorder).pipe(Effect.mapError(({ reason }) => new NestError({ nest: name, reason })))
+    const timing = yield* settle(recorder).pipe(
+      Effect.mapError(({ reason }) => new LayoutError({ nest: name, reason })),
+    )
     registerNest(parent, {
       name,
       at,
@@ -2061,8 +2053,9 @@ export const still = <E>(
  * is: its cut at its size, in its own time, with its own shots, its sound, its captions and what its
  * layout found likely wrong on its own frames. Whatever takes a prepared film takes it: `Film.still`
  * draws one of its shots, `Movie.render` renders it alone, as `--nest` does for every command. Its
- * captions aren't drawn on it: the film draws them over its own frames. When the film lays out no
- * such nest, a `Film.FrameError` lists the ones it does.
+ * captions aren't drawn on it: the film draws them over its own frames. A nest's own nests are the
+ * film's: ask the film for one a nest places, not that nest. When the film lays out no such nest,
+ * a `Film.FrameError` lists the ones it does.
  *
  * ```ts
  * import { Film, Video } from "corte-video"
