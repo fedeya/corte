@@ -238,8 +238,11 @@ rest (the music's license doesn't change).
   `Speech.cached("service/model/voice", engine)` so each line is paid for once, not every render. Their lines are still
   lines: timed, captioned, in the dialogue's mix. Their terms require saying the voice is AI and,
   for commercial use, a paid plan. Piper is local but GPL, with per-voice rights.
-- **A voice the user recorded**: played in the film as dialogue (footage's own sound, or
-  `role: "dialogue"`), `corte listen` measures it against what plays under it and, with
+- **A voice the user recorded**: cut into one WAV per line, it casts a voice as an engine of your
+  own does, `Witness.toLayer({ language: "es", trim: false, speak })` with `speak` returning each
+  line's take: its lines are timed and captioned as any line's, and `trim: false` plays each take
+  whole, its breaths and pauses included. As one long recording, it's played in the film as
+  dialogue (footage's own sound, or `role: "dialogue"`), and `corte listen` measures it against what plays under it and, with
   `corte install hearing`, writes down what it hears of it, without word times. Its captions are
   yours to write: `captions:` and `corte captions` cover lines said with `say`. For the picture to
   hit its words, convert it (`ffmpeg -i take.m4a -ar 16000 -ac 1 -c:a pcm_s16le take.wav`),
