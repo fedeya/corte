@@ -90,6 +90,33 @@ describe("a view's clock", () => {
     expect(over([150, 155], (now) => Animation.progress(now, { last: "1 second" }))).toEqual([1, 1])
   })
 
+  it("never opens a window with no length, in the shot or in the fades that draw it before and after", () => {
+    const open = (window: Video.Window) =>
+      over([20, 25, 29, 30, 31, 59, 60, 61, 149, 150, 155, 160], (now) => Video.within(now, window))
+    const never = Array.makeBy(12, () => false)
+    // A length of nothing, or of less: from the shot's start, from a mark, up to a mark, at its end.
+    for (const length of ["0 seconds", "-1 seconds"] as const) {
+      expect(open({ length })).toEqual(never)
+      expect(open({ last: length })).toEqual(never)
+      expect(open({ start: hit, length })).toEqual(never)
+      expect(open({ end: hit, length })).toEqual(never)
+      expect(open({ start: "1 second", length })).toEqual(never)
+    }
+    // An end at its start, or before it.
+    expect(open({ start: hit, end: hit })).toEqual(never)
+    expect(open({ start: hit, end: Moment.makeUnsafe("1.5 seconds") })).toEqual(never)
+    expect(open({ start: "2 seconds", end: "1 second" })).toEqual(never)
+    // Progress through one jumps where it would have opened, as it does in the shot.
+    expect(over([25, 29, 30, 155], (now) => Animation.progress(now, { length: "0 seconds" }))).toEqual([0, 0, 1, 1])
+    expect(over([25, 149, 150, 155], (now) => Animation.progress(now, { last: "0 seconds" }))).toEqual([0, 0, 1, 1])
+    // What makes a window empty is what it says, not where its shot ends. One that only says where
+    // it opens is open from there on, when that's the shot's own end too: only the fade out draws it.
+    const cut = Moment.makeUnsafe("5 seconds")
+    expect(over([149, 150, 155], (now) => Video.within(now, { start: cut }))).toEqual([false, true, true])
+    // And one that only says where it closes is open until then: here, only as the shot fades in.
+    expect(over([25, 29, 30], (now) => Video.within(now, { end: "0 seconds" }))).toEqual([true, true, false])
+  })
+
   it("holds a pose for so many frames, or shows so many a second", () => {
     const twos = Video.posterize(shot(37), { frames: 2 })
     expect([Video.frame(twos), Moment.toFrame(twos.at, fps), twos.fps]).toEqual([6, 36, 30])
@@ -179,6 +206,57 @@ describe("Animation over the view's clock", () => {
       Array.map(words, (word): Animation.Point<Video.Edge> => [word.start, word.x]),
     )
     expect(ball).toBe(200)
+  })
+
+  it("runs the tracks the reference shows, as it writes them", () => {
+    // Animation.interpolate's examples, word for word: the type checker passes a first point with
+    // an easing when the points come from a map, so only running them shows they don't throw.
+    interface Word extends Moment.Range {
+      readonly x: number
+    }
+    const ball = (now: Video.Now, words: Array.NonEmptyReadonlyArray<Word>) =>
+      Animation.interpolate(
+        now,
+        Array.map(words, (word): Animation.Point<Video.Edge> => [word.start, word.x]),
+        { easing: Easing.easeInOut },
+      )
+    const zoom = (now: Video.Now, drop: Moment.Moment, land: Moment.Moment) =>
+      Animation.interpolate(now, [
+        ["0 seconds", 1],
+        [drop, 1.2, Easing.easeIn],
+        [land, 1],
+      ])
+    const lift = (now: Video.Now, mark: Moment.Moment) =>
+      Animation.interpolate(Video.since(now, mark), [
+        [0, 0],
+        [0.1, -0.08, Easing.easeOut],
+        [0.5, 1, Easing.backOut],
+      ])
+    const needle = (db: number) =>
+      Animation.interpolate(db, [
+        [-60, 8],
+        [-6, 540],
+      ])
+    const land = Moment.makeUnsafe("3 seconds")
+    const sung = Array.make(
+      { start: hit, end: land, x: 100 },
+      { start: land, end: Moment.makeUnsafe("4 seconds"), x: 300 },
+    )
+    // Over the first word until it's sung, halfway to the second halfway there, then over it.
+    expect(over([45, 60, 75, 90, 120], (now) => ball(now, sung))).toEqual([100, 100, 200, 300, 300])
+    expect(ball(shot(66), sung)).toBeCloseTo(100 + 200 * Easing.evaluate(Easing.easeInOut, 0.2), 9)
+    expect(over([30, 60, 90], (now) => zoom(now, hit, land))).toEqual([1, 1.2, 1])
+    expect(over([60, 63, 75, 90], (now) => lift(now, hit))).toEqual([0, -0.08, 1, 1])
+    expect([-90, -60, -33, -6, 0].map(needle)).toEqual([8, 8, 274, 540, 540])
+    // What the example used to write, an easing on every point of a map, is the mistake it is.
+    expect(
+      mistake(() =>
+        Animation.interpolate(
+          shot(75),
+          Array.map(sung, (word): Animation.Point<Video.Edge> => [word.start, word.x, Easing.easeInOut]),
+        ),
+      ),
+    ).toContain("first point takes no easing")
   })
 
   it("never throws on the order the film reaches its points in", () => {

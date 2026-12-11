@@ -312,14 +312,17 @@ export type Edge = Moment.Moment | Span_.Span
  * is from 0 up to 0.4, and `Animation.progress` of it is that number over 0.4. On a window's last
  * open frame progress is short of 1, and a fade over it runs evenly out. Under a stretched clock,
  * as slow motion or a shutter's samples, a reader reads the instant between two frames, as
- * `Video.since` does. A window whose end comes before its start, or whose `length` is below zero,
- * as a revision that swaps two marks can make it, has no length: it's never open, and progress
- * through it jumps at its start.
+ * `Video.since` does. A window whose end is at or before its start, or whose `length` or `last`
+ * is zero or below, as a revision that swaps two marks can make it, has no length: it's never
+ * open, and progress through it jumps at its start.
  *
  * An end a window leaves out is its stretch's, not one of its own: the window is open for as long
  * as the stretch is drawn. A shot a transition fades out is drawn past its end, and what was on at
  * its last frame, `{ start: hit }` or `{ last: "1 second" }`, stays on through the fade; progress
  * through it holds at 1. `{ start: hit }` is so whether the hit has happened, however the shot ends.
+ * What gives a window no length is what it says itself, so one with none stays closed there too:
+ * `{ length: "0 seconds" }` draws nothing as its shot fades in, nor `{ last: "0 seconds" }` as it
+ * fades out.
  *
  * A range is a window: a line, a sound, footage and a shot pass as they are,
  * `Video.during(h, line, …)`. It's how a view says when, not data: a view's props carry the marks,
@@ -464,6 +467,11 @@ export interface Place {
   readonly starts: boolean
   /** Whether the window says where it closes: one that doesn't closes with its stretch. */
   readonly ends: boolean
+  /**
+   * Whether the window's own words give it no length: a `length` or a `last` of zero or less, or
+   * an end at or before its start. It is never open, wherever its stretch is drawn.
+   */
+  readonly empty: boolean
 }
 
 // Flicks from an end of the window to `now`.
@@ -472,33 +480,43 @@ const sinceBound = (now: Now, edge: typeof Bound.Type) =>
 
 /** Finds `now` in a window of the stretch it's of. */
 export const place = (now: Now, { start, end, length, last }: Read): Place => {
-  if (last !== undefined) return ordered(-leftOf(now) + last, -leftOf(now), true, false)
+  if (last !== undefined) return ordered(-leftOf(now) + last, -leftOf(now), true, false, last <= 0)
   const opened = start === undefined ? undefined : sinceBound(now, start)
   const closed = end === undefined ? undefined : sinceBound(now, end)
   if (length !== undefined) {
     return opened === undefined && closed !== undefined
-      ? ordered(closed + length, closed, true, true)
-      : ordered(opened ?? agedOf(now), (opened ?? agedOf(now)) - length, opened !== undefined, true)
+      ? ordered(closed + length, closed, true, true, length <= 0)
+      : ordered(opened ?? agedOf(now), (opened ?? agedOf(now)) - length, opened !== undefined, true, length <= 0)
   }
-  return ordered(opened ?? agedOf(now), closed ?? -leftOf(now), opened !== undefined, closed !== undefined)
+  return ordered(
+    opened ?? agedOf(now),
+    closed ?? -leftOf(now),
+    opened !== undefined,
+    closed !== undefined,
+    // Two ends of its own, the second no later than the first: the time since it closed is no less
+    // than the time since it opened.
+    opened !== undefined && closed !== undefined && closed >= opened,
+  )
 }
 
 // A window that would close before it opens has no length: it closes where it opens. Time since
 // it closed is never more than time since it opened.
-const ordered = (opened: number, closed: number, starts: boolean, ends: boolean): Place => ({
+const ordered = (opened: number, closed: number, starts: boolean, ends: boolean, empty: boolean): Place => ({
   opened,
   closed: Math.min(opened, closed),
   starts,
   ends,
+  empty,
 })
 
 /**
  * Whether the window is open where `now` is: from its start up to, not on, its end. An end it
  * leaves to its stretch isn't one of its own: whoever draws the stretch before its start or past
- * its end, as a transition draws the shot it leaves, draws what was open there.
+ * its end, as a transition draws the shot it leaves, draws what was open there. A window with no
+ * length has nothing to draw there either: it is open nowhere.
  */
-export const isOpen = ({ opened, closed, starts, ends }: Place): boolean =>
-  (!starts || opened >= 0) && (!ends || closed < 0)
+export const isOpen = ({ opened, closed, starts, ends, empty }: Place): boolean =>
+  !empty && (!starts || opened >= 0) && (!ends || closed < 0)
 
 /** How far through the window `now` is, from 0 to 1: one with no length jumps at its start. */
 export const through = ({ opened, closed }: Pick<Place, "opened" | "closed">): number =>

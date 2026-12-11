@@ -165,9 +165,13 @@ const isEasing = Schema.is(Easing.Easing)
  *   readonly x: number
  * }
  *
- * // A ball that is over each word of a line as it's sung.
+ * // A ball that is over each word of a line as it's sung: the option eases every hop.
  * export const ball = (now: Video.Now, words: Array.NonEmptyReadonlyArray<Word>) =>
- *   Animation.interpolate(now, Array.map(words, (word): Animation.Point<Video.Edge> => [word.start, word.x, Easing.easeInOut]))
+ *   Animation.interpolate(
+ *     now,
+ *     Array.map(words, (word): Animation.Point<Video.Edge> => [word.start, word.x]),
+ *     { easing: Easing.easeInOut },
+ *   )
  *
  * // A zoom in three moves: held, in to the drop, back out by the landing.
  * export const zoom = (now: Video.Now, drop: Moment.Moment, land: Moment.Moment) =>
