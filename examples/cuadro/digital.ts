@@ -1,5 +1,6 @@
-import { Easing, Animation, Scene, Space, type Video } from "corte-video"
-import { clamp01, lineOr, full, lerp, type Part, Stamp, Vignette } from "./look.ts"
+import { Easing, Animation, Moment, Scene, Space, Video } from "corte-video"
+import { Schema } from "effect"
+import { clamp01, full, lerp, type Part, Said, Stamp, Vignette } from "./look.ts"
 import { GallopClip } from "./media.ts"
 import { Stage, type StageThing, Tunnel } from "./sources.ts"
 import { beat, height, width } from "./timeline.ts"
@@ -35,14 +36,18 @@ const Pointer = (h: Video.H) =>
     .source("M 0 0 L 0 54 L 13 41 L 23 64 L 33 60 L 23 38 L 41 38 Z")
     .style({ fill: "#000000", stroke: { color: "#FFFFFF", width: 4, join: "miter" } })
 
-export const PixelEra: Part = (h, now, ctx) => {
+/** The moments of the pixels: the desktop gives way to a game, the game turns to color, and the cabinet speaks. */
+export const PixelMarks = Schema.Struct({ game: Moment.Moment, color: Moment.Moment, arcade: Said })
+
+export const PixelEra: Part<typeof PixelMarks.Type> = (h, now, ctx, marks) => {
   const { frame } = now
   // One pixel at a time: the picture comes through finer on every beat.
   const steps = [1 / 160, 1 / 96, 1 / 48, 1 / 24, 1 / 12, 1 / 6]
   const fine = steps[Math.min(steps.length - 1, Math.floor(frame / beat))] ?? 1
-  const mac = frame < 90
+  const game = Video.since(now, marks.game)
+  const colored = Video.since(now, marks.color) >= 0
+  const mac = game < 0
   const travel = { x: 1300 + 260 * Animation.noise(frame / 25, 51), y: 700 + 160 * Animation.noise(frame / 25, 52) }
-  const game = frame - 90
   const scroll = game * 18
   const hills = Array.from({ length: 6 }, (_, index) => {
     const x = ((((index * 520 - scroll * 0.35) % 3120) + 3120) % 3120) - 600
@@ -54,9 +59,9 @@ export const PixelEra: Part = (h, now, ctx) => {
     const x = ((((index * 160 - scroll) % 2560) + 2560) % 2560) - 320
     return h.rect.geometry({ at: { x: x, y: 880 }, width: 80, height: 200 }).style({ fill: "#3A3A3A" })
   })
-  const palette = game >= 45 ? arcade : gameBoy
+  const palette = colored ? arcade : gameBoy
   const blink = Math.floor(frame / 8) % 2 === 0
-  const ready = frame >= lineOr(ctx, "arcade", { start: 118, end: 170 }).start
+  const ready = Video.since(now, marks.arcade.start) >= 0
   return h.group(
     mac
       ? h.layer
@@ -126,7 +131,7 @@ export const PixelEra: Part = (h, now, ctx) => {
       : h.layer
           .geometry(full)
           .style({
-            resolution: game >= 45 ? 1 / 8 : 1 / 12,
+            resolution: colored ? 1 / 8 : 1 / 12,
             sampling: "pixelated",
             filters: [Scene.Filter.Dither({ palette, pattern: "bayer4" })],
           })
@@ -321,8 +326,13 @@ const red = "#E0303F"
 const yellow = "#FFD95A"
 const sphere = [1.7, 1.1, 3.0] as const
 
-export const Triangles: Part = (h, { frame }, ctx) => {
-  const smooth = frame >= 60
+/** The moment the facets go smooth. */
+export const TriangleMarks = Schema.Struct({ smooth: Moment.Moment })
+
+export const Triangles: Part<typeof TriangleMarks.Type> = (h, now, ctx, marks) => {
+  const { frame } = now
+  const smoothed = Video.since(now, marks.smooth)
+  const smooth = smoothed >= 0
   const orbit = Animation.progress(frame, { from: 0, to: 240, easing: Easing.easeInOut })
   const angle = ((215 + 85 * orbit) * Math.PI) / 180
   const camera: Space.Camera = {
@@ -331,7 +341,7 @@ export const Triangles: Part = (h, { frame }, ctx) => {
     projection: { kind: "perspective", fov: 36 },
   }
   const box = { x: 0, y: 0, width, height }
-  const appear = Animation.spring({ frame: frame - 60, fps: 30, damping: 11 })
+  const appear = Animation.spring({ frame: smoothed, fps: now.fps, damping: 11 })
   const floor: ReadonlyArray<StageThing> = Array.from({ length: 144 }, (_, index) => ({
     mesh: "box",
     position: [(index % 12) - 5.5, -0.1, Math.floor(index / 12) - 5.5],
@@ -340,7 +350,7 @@ export const Triangles: Part = (h, { frame }, ctx) => {
   }))
   const things: ReadonlyArray<StageThing> = [
     ...floor,
-    ...(frame < 60
+    ...(smoothed < 0
       ? []
       : [
           {

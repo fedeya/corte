@@ -1,9 +1,6 @@
-import { Duration } from "effect"
-import { Transition } from "corte-video"
-
 // One clock for the picture and the score: 120 beats a minute at 30 frames a second, so a beat
-// is 15 frames and a bar 60. Every era lasts whole bars and is cut in on a downbeat, its
-// transition centred on the cut, so the cuts land where the music turns.
+// is 15 frames and a bar 60. Every era lasts whole bars and is cut in on a downbeat, so the cuts
+// land where the music turns. How an era enters over the one before is in Cuadro.ts, beside its shot.
 
 export const fps = 30
 export const width = 1920
@@ -12,31 +9,28 @@ export const bpm = 120
 export const beat = 15
 export const bar = 4 * beat
 
-/**
- * `count` frames of the picture, as time: the eras draw in frames, so what the timeline plays on
- * their moments counts in them too.
- */
-export const frames = (count: number): Duration.Duration => Duration.seconds(count / fps)
-
-/** The eras, in order: how many bars each lasts, and how it transitions in over the one before. */
+/** The eras, in order, and how many bars each lasts. */
 export const eras = [
   { name: "horse", year: 1878, bars: 5 },
   { name: "jam", year: 1896, bars: 5 },
-  { name: "moon", year: 1902, bars: 3, transition: Transition.slice(frames(14)) },
-  { name: "talkie", year: 1927, bars: 3, transition: Transition.iris(frames(20)) },
-  { name: "color", year: 1939, bars: 3, transition: Transition.fade(frames(12)) },
+  { name: "moon", year: 1902, bars: 3 },
+  { name: "talkie", year: 1927, bars: 3 },
+  { name: "color", year: 1939, bars: 3 },
   { name: "tv", year: 1969, bars: 4 },
-  { name: "pixels", year: 1984, bars: 3, transition: Transition.wipe(frames(12)) },
-  { name: "demo", year: 1993, bars: 3, transition: Transition.slide(frames(12)) },
-  { name: "triangles", year: 1995, bars: 4, transition: Transition.zoom(frames(14)) },
+  { name: "pixels", year: 1984, bars: 3 },
+  { name: "demo", year: 1993, bars: 3 },
+  { name: "triangles", year: 1995, bars: 4 },
   { name: "now", year: 2026, bars: 5 },
   { name: "corte", year: 2026, bars: 5 },
-] as const satisfies ReadonlyArray<{
-  readonly name: string
-  readonly year: number
-  readonly bars: number
-  readonly transition?: Transition.Transition
-}>
+] as const satisfies ReadonlyArray<{ readonly name: string; readonly year: number; readonly bars: number }>
+
+/**
+ * The beats of the jam's era its music is written around: the tape stops where the gate catches, and
+ * the march comes in where the film runs again. The score is made before the film is laid out, so it
+ * can't read the script's marks: the script places both moments on these beats, and the score plays
+ * to them.
+ */
+export const jam = { catches: 7, resumes: 10 } as const
 
 export type Era = (typeof eras)[number]["name"]
 

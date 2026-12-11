@@ -1,29 +1,35 @@
-import { Easing, Animation, type Assets, Scene, Video } from "corte-video"
+import { Easing, Animation, type Assets, Moment, Scene, Video } from "corte-video"
+import { Schema } from "effect"
 import { height, width } from "./timeline.ts"
 
 // What every era shares: how a part of the film is drawn, old film stock, the year that opens
 // each era, and code typed one token at a time.
 
-/** When a line is said, in the frames of the era it's said in. */
-export interface Said {
-  readonly start: number
-  readonly end: number
-}
+/** Where a line is said, from its start to its end: a mark an era's script returns. */
+export const Said = Schema.Struct({ start: Moment.Moment, end: Moment.Moment })
 
-/** What a part of the film knows besides its moment: the fonts, to measure by, and its lines. */
+/** What a part of the film knows besides its moment: the fonts, to measure by, and the rest of the film. */
 export interface Ctx {
   readonly fonts: Video.Fonts
   /** The film at any frame before this era, counted from the film's start: every frame is a function. */
   readonly film: (h: Video.H, frame: number) => Video.Content
-  /** The lines its picture follows, by name, as long as their takes. */
-  readonly lines: Readonly<Record<string, Said>>
 }
 
-/** One era of the film, drawn at its moment: its frame counted from its start. */
-export type Part = (h: Video.H, now: Video.Now, ctx: Ctx) => Video.Content
+/**
+ * One era of the film, drawn at its moment: its frame counted from its start, and its marks, the
+ * moments its script placed and its sounds are heard on, which it counts its frames from with
+ * `Video.since(now, mark)`.
+ */
+export type Part<Marks = void> = (h: Video.H, now: Video.Now, ctx: Ctx, marks: Marks) => Video.Content
 
-/** A line of the era by name, or `fallback` where the era has none by that name. */
-export const lineOr = (ctx: Ctx, name: string, fallback: Said): Said => ctx.lines[name] ?? fallback
+/**
+ * The frames of its era a line is said on, from the one it starts in through the one it ends in:
+ * for a picture drawn for other frames than its own, as an optical soundtrack is.
+ */
+export const spoken = (now: Video.Now, line: typeof Said.Type) => ({
+  start: now.frame - Video.since(now, line.start),
+  end: now.frame - Video.since(now, line.end) + 1,
+})
 
 export const clamp01 = (value: number) => Math.max(0, Math.min(1, value))
 export const lerp = (from: number, to: number, share: number) => from + (to - from) * share

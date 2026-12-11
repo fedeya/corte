@@ -1,5 +1,5 @@
 import { Sound } from "corte-video"
-import { bar, type Era, fps, startOf, total } from "./timeline.ts"
+import { bar, type Era, fps, jam, startOf, total } from "./timeline.ts"
 
 // The score, synthesized in TypeScript: one tune, played by each era's instruments. Silent-film
 // piano, a funeral march for the hearse, a clarinet off a record, strings and a harp for color,
@@ -519,8 +519,8 @@ const mix = (into: Bus, from: Bus, gain = 1) => {
 
 // The film, era by era.
 
-const jamAt = (startOf("jam") + 105) / fps
-const resumeBeat = (startOf("jam") + 150) / fps / beat
+const jamAt = (beatOf("jam") + jam.catches) * beat
+const resumeBeat = beatOf("jam") + jam.resumes
 
 const silent = (master: Bus) => {
   const keys = bus()

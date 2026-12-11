@@ -1,5 +1,3 @@
-import { Duration } from "effect"
-
 // Turbina's timeline: every shot, how long it lasts, and the tempo of the trip. The documentary
 // around it lasts seconds; the trip lasts beats, at 120, then 150, then 180, from where each shot's
 // script sets its tempo. Turbina.ts holds each shot for its length, the score lays its music under
@@ -9,9 +7,6 @@ import { Duration } from "effect"
 export const fps = 30
 export const width = 1920
 export const height = 1080
-
-/** `count` frames of the picture, as time: a pause, or a lead, a few frames long. */
-export const frames = (count: number): Duration.Duration => Duration.seconds(count / fps)
 
 interface Shot {
   readonly name: string

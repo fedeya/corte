@@ -1,4 +1,5 @@
-import { Easing, Animation, Scene, Space, Video } from "corte-video"
+import { Easing, Animation, Moment, Scene, Space, Video } from "corte-video"
+import { Schema } from "effect"
 import { clamp01, Film, full, lerp, type Part, Stamp, type Token, Typed } from "./look.ts"
 import { Stage, type StageThing } from "./sources.ts"
 import { bar, type Era, eras, height, startOf, total, width } from "./timeline.ts"
@@ -129,14 +130,23 @@ const wall: ReadonlyArray<readonly [Era, number]> = [
   ["triangles", 70],
 ]
 
-const slams: ReadonlyArray<readonly [number, string]> = [
-  [180, "NO CAMERA."],
-  [195, "NO BROWSER."],
-  [210, "NO GPU."],
-  [225, "JUST TYPESCRIPT."],
-]
+/** The four slams, one a beat: no camera, no browser, no GPU, just TypeScript. */
+export const NowMarks = Schema.Struct({
+  camera: Moment.Moment,
+  browser: Moment.Moment,
+  gpu: Moment.Moment,
+  typescript: Moment.Moment,
+})
 
-export const Now: Part = (h, { frame }, ctx) => {
+export const Now: Part<typeof NowMarks.Type> = (h, now, ctx, marks) => {
+  const { frame } = now
+  // What each slam says, the last first.
+  const slams = [
+    [marks.typescript, "JUST TYPESCRIPT."],
+    [marks.gpu, "NO GPU."],
+    [marks.browser, "NO BROWSER."],
+    [marks.camera, "NO CAMERA."],
+  ] as const
   // A night with a violet glow, ruled every 120 pixels.
   const backdrop = h.group
     .geometry(full)
@@ -270,11 +280,13 @@ export const Now: Part = (h, { frame }, ctx) => {
         .children(Tag(h, String(eras.find(({ name }) => name === era)?.year ?? ""), cream, { x: 8, y: 4 }, 5)),
     )
   })
-  const dim = Animation.progress(frame, { from: 176, to: 182, easing: Easing.easeOut })
+  // The wall dims under the words, from just before the first.
+  const dim = Animation.progress(Video.since(now, marks.camera), { from: -4, to: 2, easing: Easing.easeOut })
   const dark = Animation.progress(frame, { from: 238, to: 248, easing: Easing.easeOut })
-  const slam = [...slams].reverse().find(([at]) => frame >= at)
-  const age = slam === undefined ? 0 : frame - slam[0]
-  const punch = Animation.spring({ frame: age, fps: 30, damping: 12, stiffness: 320 })
+  // The last slam to have landed, and how many frames ago.
+  const slam = slams.map(([mark, text]) => ({ age: Video.since(now, mark), text })).find(({ age }) => age >= 0)
+  const age = slam?.age ?? 0
+  const punch = Animation.spring({ frame: age, fps: now.fps, damping: 12, stiffness: 320 })
   const shake = slam === undefined || frame >= 240 ? 0 : 16 * Math.exp(-age / 4)
   const cut = Animation.progress(frame, { from: 246, to: 258, easing: Easing.easeOut })
   const strike = Animation.progress(frame, { from: 274, to: 284, easing: Easing.easeInOut })
@@ -302,12 +314,12 @@ export const Now: Part = (h, { frame }, ctx) => {
                 .overlap({ align: "center", padding: { top: 22 } })
                 .children(
                   h.group.style({ transform: { scale: lerp(1.7, 1, punch), skewX: -8 } }).children(
-                    slam[1] === "JUST TYPESCRIPT."
+                    slam.text === "JUST TYPESCRIPT."
                       ? h.group
                           .overlap({ padding: { x: 40, y: 18 } })
                           .style({ fill: "#3178C6", radius: 18 })
-                          .children(h.label.style({ fontSize: 170, fill: "#FFFFFF", font: Black }).children(slam[1]))
-                      : h.label.style({ fontSize: 200, fill: cream, font: Black }).children(slam[1]),
+                          .children(h.label.style({ fontSize: 170, fill: "#FFFFFF", font: Black }).children(slam.text))
+                      : h.label.style({ fontSize: 200, fill: cream, font: Black }).children(slam.text),
                   ),
                 ),
             ]),
@@ -340,7 +352,6 @@ export const Now: Part = (h, { frame }, ctx) => {
 
 const letters = ["c", "o", "r", "t", "e"] as const
 const letterScale = 2.1
-const landAt = (index: number) => 1 + index * 4
 
 const features = [
   "VIDEO",
@@ -364,7 +375,18 @@ const Iris = (h: Video.H, center: { x: number; y: number }, radius: number) =>
     )
     .style({ fill: "#000000" })
 
-export const Corte: Part = (h, { frame }, ctx) => {
+/** The moments of the name: each letter's drop, how to get it clicking in, and the picture closing. */
+export const CorteMarks = Schema.Struct({
+  drops: Schema.Tuple([Moment.Moment, Moment.Moment, Moment.Moment, Moment.Moment, Moment.Moment]),
+  install: Moment.Moment,
+  ending: Moment.Moment,
+})
+
+export const Corte: Part<typeof CorteMarks.Type> = (h, now, ctx, marks) => {
+  const { frame } = now
+  const ended = Video.since(now, marks.ending)
+  // The last letter's fall, which the frame flashes under.
+  const last = Video.since(now, marks.drops[4])
   // Where each letter stands, from the font the model was cut from: the word is centered.
   const advance = letters.map((letter) => Video.textWidth(ctx.fonts, letter, 1, Black))
   const word = advance.reduce((sum, value) => sum + value, 0)
@@ -380,7 +402,8 @@ export const Corte: Part = (h, { frame }, ctx) => {
     target: [0, 0.2, 0],
     projection: { kind: "perspective", fov: 32 },
   }
-  const landings = letters.map((_, index) => frame - landAt(index))
+  // Each letter, so many frames into its fall: it lands six frames in, where its sound is.
+  const landings = marks.drops.map((drop) => Video.since(now, drop))
   const things: ReadonlyArray<StageThing> = [
     { mesh: "box", position: [0, -0.06, 0], scale: [60, 0.1, 60], color: "#1A1430" },
     ...letters.map((mesh, index): StageThing => {
@@ -448,10 +471,10 @@ export const Corte: Part = (h, { frame }, ctx) => {
       .style({ fill: cream, opacity: 0.35 })
   })
   const tagline = Animation.spring({ frame: frame - 66, fps: 30, damping: 15 })
-  const install = Animation.spring({ frame: frame - 168, fps: 30, damping: 15 })
-  const ending = Animation.progress(frame, { from: 240, to: 258, easing: Easing.easeInOut })
-  const closing = Animation.progress(frame, { from: 244, to: 270 }) ** 2
-  const fin = Animation.progress(frame, { from: 274, to: 282, easing: Easing.easeOut })
+  const install = Animation.spring({ frame: Video.since(now, marks.install), fps: now.fps, damping: 15 })
+  const ending = Animation.progress(ended, { from: 0, to: 18, easing: Easing.easeInOut })
+  const closing = Animation.progress(ended, { from: 4, to: 30 }) ** 2
+  const fin = Animation.progress(ended, { from: 34, to: 42, easing: Easing.easeOut })
   const picture = h.group.geometry(full).children(
     h.rect
       .style({
@@ -477,9 +500,7 @@ export const Corte: Part = (h, { frame }, ctx) => {
           .geometry(full),
         ...dust,
       ),
-    ...(frame >= 17 && frame < 23
-      ? [h.rect.style({ fill: "#FFFFFF", opacity: 0.5 * (1 - (frame - 17) / 6) }).geometry(full)]
-      : []),
+    ...(last >= 0 && last < 6 ? [h.rect.style({ fill: "#FFFFFF", opacity: 0.5 * (1 - last / 6) }).geometry(full)] : []),
     // Under the name: what it is, what it does, and how to get it, each rising in.
     h.group
       .geometry(full)
@@ -525,7 +546,7 @@ export const Corte: Part = (h, { frame }, ctx) => {
       ),
   )
   return h.group.geometry(full).children(
-    frame < 240
+    ended < 0
       ? picture
       : Film(
           h,
@@ -536,9 +557,9 @@ export const Corte: Part = (h, { frame }, ctx) => {
             .style({ color: { saturate: 1 - ending } })
             .children(picture),
         ),
-    ...(frame < 244 ? [] : [Iris(h, { x: 960, y: 520 }, Math.max(0.5, 1200 * (1 - closing)))]),
+    ...(ended < 4 ? [] : [Iris(h, { x: 960, y: 520 }, Math.max(0.5, 1200 * (1 - closing)))]),
     // The end card, as silent films closed: the word in the middle, and the credits at its foot.
-    ...(frame < 274
+    ...(ended < 34
       ? []
       : [
           h.group

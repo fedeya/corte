@@ -1,5 +1,6 @@
-import { Easing, Animation, Scene, Space, type Video } from "corte-video"
-import { clamp01, lineOr, Film, full, lerp, type Part, Stamp, Vignette } from "./look.ts"
+import { Easing, Animation, Moment, Scene, Space, Video } from "corte-video"
+import { Schema } from "effect"
+import { clamp01, Film, full, lerp, type Part, Said, spoken, Stamp, Vignette } from "./look.ts"
 import { Valley } from "./media.ts"
 import { Snow, Stage, type StageThing } from "./sources.ts"
 import { height, width } from "./timeline.ts"
@@ -108,10 +109,13 @@ const Soundtrack = (h: Video.H, frame: number, speaking: (at: number) => boolean
     )
 }
 
-export const Talkie: Part = (h, now, ctx) => {
+/** The lines of the talkie: the narrator's, and the film's own, which the horn speaks. */
+export const TalkieMarks = Schema.Struct({ talk: Said, film: Said })
+
+export const Talkie: Part<typeof TalkieMarks.Type> = (h, now, ctx, marks) => {
   const { frame } = now
-  const narrator = lineOr(ctx, "talk", { start: 6, end: 90 })
-  const voice = lineOr(ctx, "film", { start: 100, end: 127 })
+  const narrator = spoken(now, marks.talk)
+  const voice = spoken(now, marks.film)
   const speaking = (at: number) => (at >= narrator.start && at < narrator.end) || (at >= voice.start && at < voice.end)
   const talking = frame >= voice.start && frame < voice.end + 6
   const box = { x: 460, y: 60, width: 1000, height: 1000 }
@@ -263,10 +267,13 @@ const Glint = (h: Video.H, x: number, y: number, size: number, opacity: number) 
     )
     .style({ fill: "#FFFFFF", opacity })
 
-export const Color: Part = (h, now, ctx) => {
+/** The moment the color blooms, on its chord. */
+export const ColorMarks = Schema.Struct({ bloom: Moment.Moment })
+
+export const Color: Part<typeof ColorMarks.Type> = (h, now, ctx, marks) => {
   const { frame } = now
-  const bloomAt = lineOr(ctx, "color", { start: 2, end: 76 }).end - 4
-  const bloom = Animation.progress(frame, { from: bloomAt, to: bloomAt + 46, easing: Easing.easeInOut })
+  const bloomed = Video.since(now, marks.bloom)
+  const bloom = Animation.progress(bloomed, { from: 0, to: 46, easing: Easing.easeInOut })
   const push = {
     scale: 1 + 0.14 * Animation.progress(frame, { from: 0, to: 180, easing: Easing.easeInOut }),
     origin: city,
@@ -274,13 +281,13 @@ export const Color: Part = (h, now, ctx) => {
   const valley = h.image.source(Valley).geometry(full).style({ fit: "cover" })
   const radius = 2600 * bloom
   const sparkles =
-    frame < bloomAt
+    bloomed < 0
       ? []
       : Array.from({ length: 36 }, (_, index) => {
           const x = Animation.random(31, index, 0) * width
           const y = Animation.random(31, index, 1) * height * 0.7
           const twinkle =
-            Math.max(0, Animation.noise((frame - bloomAt) / 5, index)) *
+            Math.max(0, Animation.noise(bloomed / 5, index)) *
             clamp01(Math.hypot(x - city.x, y - city.y) < radius ? 1 : 0)
           return Glint(h, x, y, 10 + 26 * Animation.random(31, index, 2), twinkle)
         })
@@ -318,7 +325,7 @@ export const Color: Part = (h, now, ctx) => {
             })
             .children(valley),
         ),
-        ...(frame < bloomAt
+        ...(bloomed < 0
           ? []
           : [
               h.group
@@ -392,11 +399,20 @@ const Bars = (h: Video.H) => {
     )
 }
 
+/** The moments of the broadcast: snow, the bars, the Moon, live, and the radio letting go. */
+export const TvMarks = Schema.Struct({
+  snow: Moment.Moment,
+  bars: Moment.Moment,
+  live: Moment.Moment,
+  release: Moment.Moment,
+})
+
 /** What the network sends: snow, the bars, then the Moon, live. In the screen's own coordinates. */
-const Broadcast = (h: Video.H, frame: number) => {
+const Broadcast = (h: Video.H, now: Video.Now, marks: typeof TvMarks.Type) => {
+  const { frame } = now
   const { width: w, height: hh } = screen
   // The tube warms up: a line in the middle that opens to the whole screen.
-  if (frame < 8) {
+  if (Video.since(now, marks.snow) < 0) {
     const open = Animation.progress(frame, { from: 1, to: 7, easing: Easing.easeOut })
     return h.group
       .geometry(full)
@@ -407,14 +423,14 @@ const Broadcast = (h: Video.H, frame: number) => {
           .style({ fill: "#F4F8FF" }),
       )
   }
-  if (frame < 22) {
+  if (Video.since(now, marks.bars) < 0) {
     return h.pixels
       .source(Snow.with({ seed: frame, roll: frame / 12 }))
       .geometry(full)
       .style({ resolution: 0.35 })
   }
-  if (frame < 42) return Bars(h)
-  const live = frame - 42
+  const live = Video.since(now, marks.live)
+  if (live < 0) return Bars(h)
   const camera: Space.Camera = {
     position: [lerp(-3.4, 2.4, live / 200), 1.5, 9.5],
     target: [0, 1.2, 0],
@@ -625,13 +641,15 @@ const Room = (h: Video.H, frame: number, glow: number) => {
   )
 }
 
-export const Tv: Part = (h, { frame }, ctx) => {
-  const back = Animation.progress(frame, { from: 108, to: 200, easing: Easing.easeInOut })
+export const Tv: Part<typeof TvMarks.Type> = (h, now, ctx, marks) => {
+  const { frame } = now
+  // Out of the screen and back into the living room, over the three seconds before the radio lets go.
+  const back = Animation.progress(Video.since(now, marks.release), { from: -92, to: 0, easing: Easing.easeInOut })
   const zoomed = 1920 / (screen.width - 24)
   const scale = zoomed ** (1 - back)
   const focus = { x: lerp(tvCenter.x, 960, back), y: lerp(tvCenter.y, 540, back) }
   const matrix = [scale, 0, 0, scale, width / 2 - scale * focus.x, height / 2 - scale * focus.y] as const
-  const glow = frame < 8 ? 0 : 0.8 + 0.2 * Animation.noise(frame / 2, 47)
+  const glow = Video.since(now, marks.snow) < 0 ? 0 : 0.8 + 0.2 * Animation.noise(frame / 2, 47)
   return h.group.geometry(full).children(
     h.group.style({ transform: { matrix } }).children(
       Room(h, frame, glow),
@@ -639,7 +657,7 @@ export const Tv: Part = (h, { frame }, ctx) => {
         .geometry({ at: { x: screen.x, y: screen.y }, width: screen.width, height: screen.height })
         .style({ fill: "#000000", clip: { x: 0, y: 0, width: "100%", height: "100%", radius: 40 } })
         .children(
-          Broadcast(h, frame),
+          Broadcast(h, now, marks),
           h.rect.geometry(full).style({
             fill: Scene.Gradient.Radial({
               center: { x: "50%", y: "50%" },
@@ -667,14 +685,15 @@ export const Tv: Part = (h, { frame }, ctx) => {
         ),
     ),
     Vignette(h, 0.5),
-    Stamp(h, frame, ctx, {
+    // The year, once the Moon is on.
+    Stamp(h, Video.since(now, marks.live), ctx, {
       text: "1969",
       font: Michroma,
       fill: "#FFFFFF",
       size: 190,
       small: 50,
       letterSpacing: 20,
-      start: 44,
+      start: 2,
     }),
   )
 }
