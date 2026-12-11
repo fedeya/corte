@@ -41,6 +41,7 @@ const agents = SiteRoute.print(SiteRoute.Agents())
 const guides = SiteRoute.print(SiteRoute.Guide({ params: { slug: "getting-started" } }))
 const api = SiteRoute.print(SiteRoute.Reference({ params: { module: "composition" } }))
 const github = "https://github.com/fedeya/corte"
+const sponsor = "https://github.com/sponsors/fedeya"
 
 /** The footer's columns: site pages, project links and where to support the project. */
 const footerColumns: ReadonlyArray<{
@@ -72,7 +73,7 @@ const footerColumns: ReadonlyArray<{
   {
     title: "Support",
     links: [
-      { label: "GitHub Sponsors", href: "https://github.com/sponsors/fedeya" },
+      { label: "GitHub Sponsors", href: sponsor },
       { label: "Ko-fi", href: "https://ko-fi.com/fedeya" },
     ],
   },
@@ -216,7 +217,20 @@ export const AppNoDeps = Html.component({
             .attr("href", api)
             .children("API"),
           h.a
-            .class(styles.githubLink)
+            .class(styles.iconLink)
+            .attrs({ href: sponsor, "aria-label": "Sponsor corte", title: "Sponsor corte" })
+            .children(
+              h.svg
+                .attrs({ viewBox: "0 0 24 24", width: "18", height: "18", "aria-hidden": "true" })
+                .children(
+                  h.path.attrs({
+                    fill: "currentColor",
+                    d: "M12 21.2s-7.6-4.5-9.8-9.3C.7 8.4 2.9 4.3 6.8 4.3c2.2 0 3.8 1.2 5.2 3 1.4-1.8 3-3 5.2-3 3.9 0 6.1 4.1 4.6 7.6-2.2 4.8-9.8 9.3-9.8 9.3Z",
+                  }),
+                ),
+            ),
+          h.a
+            .class(styles.iconLink)
             .attrs({ href: github, "aria-label": "GitHub", title: "GitHub" })
             .children(
               h.svg.attrs({ viewBox: "0 0 24 24", width: "18", height: "18", "aria-hidden": "true" }).children(

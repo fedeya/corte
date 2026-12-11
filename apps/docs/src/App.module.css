@@ -42,7 +42,8 @@
   background: var(--fg);
   color: var(--bg);
 }
-.githubLink {
+/* The links drawn as icons: sponsoring and GitHub. */
+.iconLink {
   display: grid;
   place-items: center;
 }
@@ -57,7 +58,10 @@
     letter-spacing: 0.02em;
   }
   .links a {
-    padding: 8px;
+    padding: 8px 6px;
+  }
+  .links a.iconLink {
+    padding-inline: 4px;
   }
 }
 
