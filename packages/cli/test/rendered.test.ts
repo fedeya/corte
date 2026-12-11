@@ -245,6 +245,37 @@ describe("a rendered file", () => {
         })
         expect(later.phrases).toHaveLength(1)
         expect(Math.abs((later.phrases?.[0]?.startFrame ?? 0) - 90)).toBeLessThanOrEqual(1)
+
+        // Two seconds of picture and three of sound, a tone said after the picture ends: heard
+        // over the last frame, at its sound's own time.
+        const tail = yield* ffmpeg(folder, [
+          "-f",
+          "lavfi",
+          "-i",
+          "color=c=black:s=64x64:r=30:d=2",
+          "-f",
+          "lavfi",
+          "-i",
+          "aevalsrc='between(t,2.2,2.8)*0.5*sin(2*PI*440*t)':s=48000:d=3",
+          "-c:v",
+          "libx264",
+          "-pix_fmt",
+          "yuv420p",
+          "-c:a",
+          "aac",
+          "tail.mp4",
+        ])
+        expect(tail).toBe(0)
+        const shorter = yield* Rendered.open(`${folder}/tail.mp4`)
+        expect(shorter.frames).toBe(60)
+        const after = yield* Rendered.listen(shorter, {
+          transcribe: (sounds) => Effect.succeed(sounds.map(() => "after")),
+        })
+        expect(after.phrases).toHaveLength(1)
+        const [said] = after.phrases ?? []
+        expect(said).toMatchObject({ startFrame: 59, endFrame: 60 })
+        expect(Math.abs((said?.seconds ?? 0) - 2.2)).toBeLessThanOrEqual(0.06)
+        expect(said?.timecode).toMatch(/^00:00:02:0[5-7]$/)
       }).pipe(Effect.scoped, Effect.provide(services)),
     120_000,
   )

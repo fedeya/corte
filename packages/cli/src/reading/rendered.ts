@@ -139,12 +139,15 @@ export const toSpan = Effect.fnUntraced(function* (
   return { startFrame, durationInFrames: endFrame - startFrame }
 })
 
-/** A frame's timecode, from its own time in the file: `00:00:02:00`. */
-export const timecode = (rendered: Rendered, frame: number) => {
+/** A moment in the file, in seconds from its start, as a timecode counts it: `00:00:02:00`. */
+export const timecodeAt = (rendered: Rendered, seconds: number) => {
   const { fps } = rendered
-  const counted = Math.max(0, Math.floor(timeOf(rendered, frame) * fps + hair))
+  const counted = Math.max(0, Math.floor(seconds * fps + hair))
   return Moment.formatTimecode(Moment.fromFrameUnsafe(counted, fps), fps)
 }
+
+/** A frame's timecode, from its own time in the file. */
+export const timecode = (rendered: Rendered, frame: number) => timecodeAt(rendered, timeOf(rendered, frame))
 
 /** A frame of the file as a person reads it: `00:00:02:00 · frame 48`. */
 export const label = (rendered: Rendered, frame: number) => `${timecode(rendered, frame)}  ·  frame ${frame}`
@@ -241,8 +244,9 @@ export const stretchesOf = (mono: Float32Array, sampleRate: number): ReadonlyArr
 
 /**
  * A phrase a model heard in the file, from the frame it starts on to the one it ends before, and
- * when it starts, in seconds and as a timecode, at the file's own times: a frame's number over the
- * rate isn't its time when the frames come unevenly.
+ * when it starts, in seconds and as a timecode, from its sound: a frame's number over the rate isn't
+ * its time when the frames come unevenly, and a phrase heard after the picture ends is heard over its
+ * last frame, `startFrame` and `endFrame` no further than the frames the file has.
  */
 export interface Phrase {
   readonly startFrame: number
@@ -316,20 +320,25 @@ export const listen = Effect.fn("Rendered.listen")(function* (
               sampleRate,
             })),
           )
-          // The frame on screen when a sample of what's listened to plays, at the file's own times.
-          const frameOf = (sample: number) =>
-            Math.min(rendered.frames, frameAt(rendered, (first + sample) / sampleRate))
+          // When a sample of what's listened to plays, in seconds into the file: a phrase's time is
+          // its sound's, which may run on after the picture ends.
+          const secondsOf = (sample: number) => (first + sample) / sampleRate
+          // The frames it's heard over, at the file's own times: after the picture ends, the last
+          // frame, which stays on screen, and never one the file doesn't have.
+          const last = rendered.frames - 1
+          const frameOf = (sample: number) => Math.min(last, frameAt(rendered, secondsOf(sample)))
           return stretches.flatMap(({ from, to }, index): ReadonlyArray<Phrase> => {
             const text = written[index]?.trim() ?? ""
             const startFrame = frameOf(from)
+            const seconds = secondsOf(from)
             return text === ""
               ? []
               : [
                   {
                     startFrame,
-                    endFrame: Math.max(startFrame + 1, frameOf(to)),
-                    seconds: Math.round(timeOf(rendered, startFrame) * 1000) / 1000,
-                    timecode: timecode(rendered, startFrame),
+                    endFrame: Math.min(rendered.frames, Math.max(startFrame + 1, frameAt(rendered, secondsOf(to)))),
+                    seconds: Math.round(seconds * 1000) / 1000,
+                    timecode: timecodeAt(rendered, seconds),
                     text,
                   },
                 ]
