@@ -29,6 +29,7 @@ const Probe = Schema.Struct({
         height: Schema.Int,
         avg_frame_rate: Schema.optional(Rational),
         r_frame_rate: Schema.optional(Rational),
+        nb_frames: Schema.optional(Schema.String),
         side_data_list: Schema.optional(Schema.Array(Schema.Struct({ rotation: Schema.optional(Schema.Finite) }))),
       }),
     ),
@@ -47,12 +48,20 @@ export interface Media {
   readonly seconds?: number | undefined
   /** The rate its header gives, frames a second, for a video: not always the rate its frames came at. */
   readonly headerRate?: number | undefined
+  /** The same rate, exact: the header's ratio divided out, `30000 / 1001` as that double. */
+  readonly exactRate?: number | undefined
+  /** How many frames its header says it has, when it says. */
+  readonly frames?: number | undefined
 }
 
-const rate = (text: string | undefined) => {
+const exact = (text: string | undefined) => {
   const [over = Number.NaN, under = 1] = (text ?? "").split("/").map(Number)
   const value = over / under
-  return Number.isFinite(value) && value > 0 ? Math.round(value * 1000) / 1000 : undefined
+  return Number.isFinite(value) && value > 0 ? value : undefined
+}
+const rate = (text: string | undefined) => {
+  const value = exact(text)
+  return value === undefined ? undefined : Math.round(value * 1000) / 1000
 }
 
 const pictureFormats = /(^|,)(image2|png_pipe|jpeg_pipe|webp_pipe|gif|bmp_pipe|tiff_pipe|apng)(,|$)/
@@ -69,7 +78,7 @@ export const probe = Effect.fn("Media.probe")(function* (file: string) {
         "-select_streams",
         "v:0",
         "-show_entries",
-        "stream=width,height,avg_frame_rate,r_frame_rate:stream_side_data=rotation:format=format_name,duration",
+        "stream=width,height,avg_frame_rate,r_frame_rate,nb_frames:stream_side_data=rotation:format=format_name,duration",
         "-of",
         "json",
         file,
@@ -89,7 +98,13 @@ export const probe = Effect.fn("Media.probe")(function* (file: string) {
     width: turned ? stream.height : stream.width,
     height: turned ? stream.width : stream.height,
     ...(still || !Number.isFinite(seconds) ? {} : { seconds }),
-    ...(still ? {} : { headerRate: rate(stream.avg_frame_rate) ?? rate(stream.r_frame_rate) }),
+    ...(still
+      ? {}
+      : {
+          headerRate: rate(stream.avg_frame_rate) ?? rate(stream.r_frame_rate),
+          exactRate: exact(stream.avg_frame_rate) ?? exact(stream.r_frame_rate),
+        }),
+    ...(still || !(Number(stream.nb_frames) > 0) ? {} : { frames: Number(stream.nb_frames) }),
   }
   return media
 })

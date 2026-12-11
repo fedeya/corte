@@ -231,6 +231,61 @@ export const sounds = Effect.fn("Played.sounds")(function* (file: string) {
 })
 
 /**
+ * The frames at `indices`, by their place in the file, at `size`, as straight RGBA: in the order
+ * asked for, a frame asked for twice given twice. The file is decoded once, up to the last of them.
+ */
+export const stills = Effect.fn("Played.stills")(function* (
+  file: string,
+  indices: ReadonlyArray<number>,
+  size: { readonly width: number; readonly height: number },
+) {
+  const wanted = [...new Set(indices)].sort((one, other) => one - other)
+  const bytes = size.width * size.height * 4
+  const frames: Array<Uint8Array> = []
+  let current = new Uint8Array(bytes)
+  let filled = 0
+  yield* run(
+    file,
+    [
+      "-map",
+      "0:v:0",
+      "-vf",
+      `select='${wanted.map((index) => `eq(n\\,${index})`).join("+")}',scale=${size.width}:${size.height}`,
+      "-fps_mode",
+      "passthrough",
+      "-frames:v",
+      String(wanted.length),
+      "-f",
+      "rawvideo",
+      "-pix_fmt",
+      "rgba",
+    ],
+    (chunk) => {
+      let offset = 0
+      while (offset < chunk.length) {
+        const part = Math.min(bytes - filled, chunk.length - offset)
+        current.set(chunk.subarray(offset, offset + part), filled)
+        filled += part
+        offset += part
+        if (filled === bytes) {
+          frames.push(current)
+          current = new Uint8Array(bytes)
+          filled = 0
+        }
+      }
+    },
+  )
+  if (frames.length !== wanted.length) {
+    return yield* new MediaError({
+      file,
+      reason: `ffmpeg gave ${frames.length} of the ${wanted.length} frames asked for: the file has fewer frames than its header says`,
+    })
+  }
+  const byIndex = new Map(wanted.map((index, at) => [index, frames[at] ?? new Uint8Array(bytes)]))
+  return indices.map((index) => byIndex.get(index) ?? new Uint8Array(bytes))
+})
+
+/**
  * `count` frames of the render evenly over it, each `height` pixels tall, side by side in one PNG:
  * the film at a glance, as the rhythm's picture shows it.
  */

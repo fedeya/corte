@@ -738,7 +738,7 @@ Run it as `bunx corte <command>` in a project (`bun run corte <command>` in the 
 | `corte new <dir> [--template film]` | Start a project: one shot, or the film template (`project.md`) |
 | `corte preview Film.ts` | A live preview that redraws on save; start it in the background |
 | `corte frame Film.ts --at 1.6s --output out/f.png` | One frame to look at; `--focus Hand` crops round a view, `--measure` times it |
-| `corte strip Film.ts --frames 0,12,1.5s --output out/s.png` | A contact sheet: the fastest review of motion |
+| `corte strip Film.ts --frames 0,12,1.5s --output out/s.png` | A contact sheet: the fastest review of motion; given `out/film.mp4`, or any video, its frames labeled with their timecodes |
 | `corte timeline Film.ts` | Every shot, sound and line where it lands, and warnings |
 | `corte check Film.ts` | Every frame built, not drawn: undeclared assets, text that doesn't fit, off the frame or the safe area, footage not shown |
 | `corte inspect Film.ts --at 120 --json` | One frame's scene: each node's box and text |
@@ -746,7 +746,7 @@ Run it as `bunx corte <command>` in a project (`bun run corte <command>` in the 
 | `corte snapshot save \| check \| forget Film.ts` | Approve frames, then check which changed |
 | `corte render Film.ts --output out/film.mp4` | `.mp4`, `.mov`, `.webm`, `.gif`, or `.wav` for the sound alone |
 | `corte captions Film.ts --output out/film.srt` | Subtitles as SRT or VTT |
-| `corte listen Film.ts` | The mix: loudness, each line over the music, and the words a recognizer hears |
+| `corte listen Film.ts` | The mix: loudness, each line over the music, and the words a recognizer hears; given a video, its loudness, true peak and words, phrase by phrase |
 | `corte rhythm Film.ts out/film.mp4` | A render's pacing and loudness second by second, cuts against beats, and flags |
 | `corte find screen.mp4 --text "Allow once"` | When words show in a recording, or `--changes`; `--footage Screen` on a film |
 | `corte generate image "<prompt>"` / `images plan.json` | Pictures from a generator on this machine (`tools.md`) |

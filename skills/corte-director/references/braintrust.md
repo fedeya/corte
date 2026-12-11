@@ -43,14 +43,17 @@ heard what was only inferred.
   render. Still give it the timeline and `corte rhythm`'s report, and ask it to cite timecodes.
 - **An agent that sees images and reads text** (most): it can't watch, so give it what time looks
   like in pictures and numbers:
-  - contact sheets of every shot and every cut (`corte strip`), and a whole-film sheet;
+  - contact sheets of every shot and every cut (`corte strip`), and a whole-film sheet of the
+    render itself, timecoded (`corte strip out/film.mp4 --samples 24`): an older cut's file reads
+    the same, with no rebuild;
   - dense samples where things happen, not only at even spacing: around each cut, each flag and
     hit `corte rhythm` gives, each motion peak and each line of dialogue;
   - motion paths of the things that move (`corte motion --output`);
   - the rhythm, `corte rhythm Film.ts out/film.mp4 --output out/rhythm.png`, its text and its
     picture: motion, cuts, loudness and intensity, second by second;
   - `corte timeline` for every sound and line, and `corte listen --json` for the mix: loudness,
-    each line's margin over the music, and the words a transcriber actually heard.
+    each line's margin over the music, and the words a transcriber actually heard; for a render,
+    `corte listen out/film.mp4 --json`, its words phrase by phrase at their timecodes.
 - **Nobody heard the music.** Without native audio, the score is judged from its plan (`score.ts`,
   the tempo map), `corte rhythm` and `corte listen`. Say so in the note: "from the loudness
   curve, the drop at 0:42 is 3 LU", not "the drop feels weak".
