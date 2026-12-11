@@ -69,8 +69,8 @@ corte find after.webp --text Megaphone
 
 # How it moves: the three Clacs' paths, and a contact sheet of the hero's film.
 cd "$examples"
-say corte motion Animation.ts --view Bounce,Elastic,Ease
-corte motion Animation.ts --view Bounce,Elastic,Ease
+say corte motion Animation.ts --view Bounce,Spring,Ease
+corte motion Animation.ts --view Bounce,Spring,Ease
 cd "$root/apps/docs/features"
 # It says where it wrote the sheet, which names this machine's folders: the page shows the sheet.
 say corte strip Hello.ts --output strip.webp

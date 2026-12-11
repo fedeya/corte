@@ -17,13 +17,8 @@ const violet = "#5B3DD5"
 const Wave = Assets.image("Wave", new URL("../showcase/assets/wave.png", import.meta.url))
 const Bars = Assets.video("Bars", new URL("./assets/bars.mp4", import.meta.url))
 
-/** A curve that runs past its end by `over` (0.3 is 30%) and rings back, settled by the window's end. */
-const wobble = (over: number) => {
-  const turn = (-5 * Math.PI) / Math.log(over)
-  return Easing.sample((t) => 1 - Math.exp(-5 * t) * (Math.cos(turn * t) + (5 / turn) * Math.sin(turn * t)))
-}
 /** How the title arrives: a fifth past its size, and back. */
-const pop = wobble(0.2)
+const pop = Easing.spring({ overshoot: 0.2 })
 
 const Chip = (h: Video.H, word: string, fill: string) =>
   h.group

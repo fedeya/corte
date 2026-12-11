@@ -2,7 +2,7 @@ import { Easing, Animation, Cut, Moment, Space, Video } from "corte-video"
 import { Option, Schema } from "effect"
 import { mill } from "./act1.ts"
 import { Fractal } from "./fractal.ts"
-import { beatNow, filmTime, frames, full, into, PampaView, pulse, TripView, Vignette, wobble } from "./look.ts"
+import { beatNow, filmTime, frames, full, into, PampaView, pulse, TripView, Vignette } from "./look.ts"
 import { Skin } from "./skin.ts"
 import { Tele } from "./tele.ts"
 import { avance } from "./timeline.ts"
@@ -41,7 +41,7 @@ const swallow = 36
 const white = 40
 
 /** How the turbine's name lands: a third past its size, and back, ringing. */
-const slam = wobble(0.31)
+const slam = Easing.spring({ overshoot: 0.31 })
 
 /** The turbine `seconds` into its shot, and its name, `dropped` seconds since it's heard. */
 const turbineThings = (seconds: number, dropped: number, kick: number, time: number): Array<Entry> => {

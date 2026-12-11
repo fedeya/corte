@@ -74,15 +74,6 @@ export const cycle = (seconds: number, period: number) => {
   return turns - Math.floor(turns)
 }
 
-/**
- * A curve that runs past its end by `over` (0.3 is 30%) and rings back, settled by the end of its
- * window: how something lands that has weight. Each use is a constant: the curve is sampled once.
- */
-export const wobble = (over: number) => {
-  const turn = (-5 * Math.PI) / Math.log(over)
-  return Easing.sample((t) => 1 - Math.exp(-5 * t) * (Math.cos(turn * t) + (5 / turn) * Math.sin(turn * t)))
-}
-
 /** A node as big as what holds it: in a part of the film, the whole frame. */
 export const full = { width: "fill", height: "fill" } as const
 
@@ -198,7 +189,7 @@ export interface StampProps {
 
 // When the year does what, from the start of the stretch it's drawn in: it lands just after the
 // cut, moves to its corner, and a rule draws under it there.
-const landing = wobble(0.22)
+const landing = Easing.spring({ overshoot: 0.22 })
 const landed: Video.Window = { start: "0.1 seconds" }
 const lands: Video.Window = { start: "0.1 seconds", length: "0.77 seconds" }
 const moves: Video.Window = { start: "0.9 seconds", end: "1.4 seconds" }

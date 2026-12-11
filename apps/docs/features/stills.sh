@@ -17,7 +17,7 @@ work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 mkdir -p "$out/tabs" "$out/cards"
 
-# The hero: the film, and its last motion settled as the poster, for a reader who asked for less motion.
+# The hero: the film, and its last spring settled as the poster, for a reader who asked for less motion.
 corte render "$features/Hello.ts" --output "$out/hello.mp4"
 corte frame "$features/Hello.ts" --at 45 --output "$work/hello.png"
 sips -s format jpeg -s formatOptions 82 "$work/hello.png" --out "$out/hello.jpg" >/dev/null
@@ -29,7 +29,7 @@ corte frame "$features/examples/Picture.ts" --at 1s --output "$out/tabs/picture.
 # The clap stick open, and the camera gone round.
 corte frame "$features/examples/Space.ts" --at 35 --output "$out/tabs/space.webp" --quality 80
 corte frame "$features/examples/Text.ts" --at 1s --output "$out/tabs/text.webp" --quality 80
-corte motion "$features/examples/Animation.ts" --view Bounce,Elastic,Ease --output "$out/tabs/animation.webp"
+corte motion "$features/examples/Animation.ts" --view Bounce,Spring,Ease --output "$out/tabs/animation.webp"
 
 # A contact sheet of Cuadro, for `corte strip`.
 corte strip "$root/examples/cuadro/Cuadro.ts" --output "$out/strip.webp" --quality 78

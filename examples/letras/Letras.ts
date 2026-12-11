@@ -28,13 +28,8 @@ const letters = (text: string) => Array.from(new Intl.Segmenter().segment(text),
 const words = (text: string) => text.split(/(\s+)/).filter((part) => part !== "")
 const blank = (part: string) => part.trim() === ""
 
-/** A curve that runs past its end by `over` (0.3 is 30%) and rings back, settled by the window's end. */
-const wobble = (over: number) => {
-  const turn = (-5 * Math.PI) / Math.log(over)
-  return Easing.sample((t) => 1 - Math.exp(-5 * t) * (Math.cos(turn * t) + (5 / turn) * Math.sin(turn * t)))
-}
 /** How a letter lands when it's dropped: a fifth past its place, and back. */
-const bounce = wobble(0.19)
+const bounce = Easing.spring({ overshoot: 0.19 })
 
 /** A small line under a shot that says what it shows, faded in from a second into it. */
 const Note = (h: Video.H, text: string, now: Video.Now) =>

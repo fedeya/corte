@@ -397,7 +397,9 @@ Reuse one curve in animation, transitions and audio. Use presets such as `Easing
 `Easing.piecewise([[0, 0], [0.7, 1.08, Easing.easeOut], [1, 1, Easing.easeInOut]])`.
 `Easing.steps(4)` holds through four equal intervals, jumping at the end of each.
 `Easing.sample(t => t ** 1.5)` approximates a formula with straight segments. What runs past its
-end and comes back is an easing: `Easing.backOut` over a window whose length says how long it takes.
+end and comes back is an easing over a window whose length says how long it takes: `Easing.backOut`
+goes a tenth past and comes back once, and `Easing.spring({ overshoot: 0.2 })` goes a fifth past,
+swings back under and is at rest when the window closes.
 Where nothing should pass its end, as opacity, use `Easing.easeOut`. Stagger a row by moving each
 window's start: `{ start: Moment.add(mark, Duration.seconds(index * 0.1)), length: "0.4 seconds" }`.
 

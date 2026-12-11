@@ -1,6 +1,6 @@
 import { Easing, Animation, Moment, Scene, Space, Video } from "corte-video"
 import { Schema } from "effect"
-import { clamp01, full, lerp, type Part, pose, Stamp, through, Vignette, wobble } from "./look.ts"
+import { clamp01, full, lerp, type Part, pose, Stamp, through, Vignette } from "./look.ts"
 import { GallopClip } from "./media.ts"
 import { Stage, type StageThing, Tunnel } from "./sources.ts"
 import { height, width } from "./timeline.ts"
@@ -346,7 +346,7 @@ const sphere = [1.7, 1.1, 3.0] as const
 /** The moment the facets go smooth. */
 export const TriangleMarks = Schema.Struct({ smooth: Moment.Moment })
 
-const teapotPop = wobble(0.23)
+const teapotPop = Easing.spring({ overshoot: 0.23 })
 
 export const Triangles: Part<typeof TriangleMarks.Type> = (h, now, ctx, marks) => {
   const seconds = now.age

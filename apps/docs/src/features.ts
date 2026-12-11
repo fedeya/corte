@@ -273,9 +273,9 @@ export const tabs: ReadonlyArray<Tab> = [
     file: "Animation.ts",
     output: picture(
       "/features/tabs/animation.webp",
-      "The paths of three Clacs: one bouncing lower each time, one springing up past his height and back, one easing out",
+      "The paths of three Clacs: one bouncing lower each time, one on a spring that overshoots, one easing out",
     ),
-    made: "corte motion Animation.ts --view Bounce,Elastic,Ease",
+    made: "corte motion Animation.ts --view Bounce,Spring,Ease",
   },
   {
     name: "Sound",
@@ -441,7 +441,7 @@ export const departments: ReadonlyArray<Department> = [
     modules: ["Animation", "Easing", "Moment"],
     features: [
       { title: "Easing and interpolation", text: "Through points, with a curve between each pair." },
-      { title: "Overshoot", text: "A pop that runs past its end and back, as long at 24, 30 or 60 fps." },
+      { title: "Springs", text: "Past the end by as much as you say, and at rest when the window closes." },
       { title: "Typing", text: "A character at a time, emoji and accents whole." },
       { title: "Randomness and noise", text: "The same on every render, for a hand-held drift or a shake." },
     ],

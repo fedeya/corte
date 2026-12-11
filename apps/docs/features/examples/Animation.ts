@@ -2,7 +2,7 @@ import { Effect, Schema } from "effect"
 import { Animation, Easing, Film, GoogleFonts, Video } from "corte-video"
 import { ClacHops, ink, mid, paper } from "../cast.ts"
 
-// Three Clacs cross the stage, one bouncing, one springing up and one easing out, and
+// Three Clacs cross the stage, one bouncing, one on a spring and one easing out, and
 // `corte motion` draws the path each one took (features/stills.sh).
 
 const Mono = GoogleFonts.JetBrains_Mono({ weight: 500 })
@@ -11,7 +11,7 @@ const Mono = GoogleFonts.JetBrains_Mono({ weight: 500 })
 const Place = Schema.Struct({ across: Schema.Finite, lift: Schema.Finite })
 
 // Clac, his feet on his lane: pinned to the point he's at, as he moves.
-const clac = (name: "Bounce" | "Elastic" | "Ease") =>
+const clac = (name: "Bounce" | "Spring" | "Ease") =>
   Video.view({
     name,
     props: Place,
@@ -29,7 +29,7 @@ const clac = (name: "Bounce" | "Elastic" | "Ease") =>
   })
 
 const Bounce = clac("Bounce")
-const Elastic = clac("Elastic")
+const Spring = clac("Spring")
 const Ease = clac("Ease")
 
 // A lane: its name, then the boards one Clac crosses.
@@ -64,24 +64,24 @@ const Easings = Video.view({
     const t = Animation.progress(now, crossing)
     // Clac dropped on the boards: each bounce lower, and the last ones quicker.
     const bounce = Math.abs(Math.cos(t * Math.PI * 3.5)) * (1 - t) ** 1.6
-    // Up past his height and back, ringing: the easing says how.
-    const elastic = Animation.progress(
+    // Up on a spring: past his height by 40%, and back, each swing smaller.
+    const spring = Animation.progress(
       now,
-      { length: "1.5 seconds" },
-      { easing: Easing.elasticOut },
+      { length: "1.2 seconds" },
+      { easing: Easing.spring({ overshoot: 0.4 }) },
     )
     const easeOut = Animation.progress(now, crossing, {
       easing: Easing.easeOut,
     })
     const bounced = Bounce(h, { props: { across: t, lift: 220 * bounce } })
-    const sprung = Elastic(h, { props: { across: t, lift: 120 * elastic } })
+    const sprung = Spring(h, { props: { across: t, lift: 120 * spring } })
     const eased = Ease(h, { props: { across: easeOut, lift: 0 } })
     return h.group
       .column({ justify: "end", gap: 20, padding: { x: 160, bottom: 100 } })
       .style({ fill: paper })
       .children(
         Lane(h, "bounce", bounced),
-        Lane(h, "elasticOut", sprung),
+        Lane(h, "spring", sprung),
         Lane(h, "easeOut", eased),
       )
   },

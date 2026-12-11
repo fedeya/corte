@@ -10,7 +10,7 @@ The `Animation` module is plain math on that moment. A view computes with second
 
 ## Progress and easing
 
-`Animation.progress(now, window, { easing })` says how far the film is through a window of time: 0 until the window opens, 1 from where it closes. Easing defaults to `Easing.linear`. Use `Easing.easeIn`, `Easing.easeOut`, `Easing.easeInOut`, `Easing.backIn`, `Easing.backOut` or `Easing.elasticOut` to change the motion between the two ends.
+`Animation.progress(now, window, { easing })` says how far the film is through a window of time: 0 until the window opens, 1 from where it closes. Easing defaults to `Easing.linear`. Use `Easing.easeIn`, `Easing.easeOut`, `Easing.easeInOut`, `Easing.backIn`, `Easing.backOut`, `Easing.elasticOut` or `Easing.spring({ overshoot })` to change the motion between the two ends.
 
 ```ts
 import { Animation, Easing, Video } from "corte-video"
@@ -103,22 +103,21 @@ export const Pop = Video.view({
 })
 ```
 
-Where nothing should pass its end, as an opacity, use `Easing.easeOut`. For a bounce that rings, as a spring does, make a curve of the film's own, once, at module level:
+Where nothing should pass its end, as an opacity, use `Easing.easeOut`.
+
+For what lands with weight, `Easing.spring({ overshoot })` runs past its end, swings back under it and settles, as something on a spring does. `overshoot` says how far past the first swing goes: `0.3` peaks at 130% of the way. Each swing is that much of the one before, so a larger number also rings for longer.
 
 ```ts
 import { Animation, Easing, Video } from "corte-video"
 import type { Moment } from "corte-video"
 
-/** A curve that runs past its end by `over` (0.3 is 30%) and rings back, settled by the window's end. */
-const wobble = (over: number) => {
-  const turn = (-5 * Math.PI) / Math.log(over)
-  return Easing.sample((t) => 1 - Math.exp(-5 * t) * (Math.cos(turn * t) + (5 / turn) * Math.sin(turn * t)))
-}
-const bounce = wobble(0.3)
+const bounce = Easing.spring({ overshoot: 0.3 })
 
 export const pop = (now: Video.Now, hit: Moment.Moment) =>
   Animation.progress(now, { start: hit, length: "1 second" }, { easing: bounce })
 ```
+
+The whole settling fits the window, so the motion is at rest when the window closes and the window's length says how long it takes: the same spring over `"0.5 seconds"` is twice as quick.
 
 Pass the result straight to the view. corte clamps opacities to [0, 1] and sizes to 0 and up; a negative scale mirrors.
 

@@ -16,19 +16,19 @@ const Hello = Video.view({
     const now = h.reads.time
     const pop = Animation.progress(
       now,
-      { length: "0.6 seconds" },
-      { easing: Easing.backOut },
+      { length: "1 second" },
+      { easing: Easing.spring({ overshoot: 0.3 }) },
     )
     const rise = Animation.progress(
       now,
-      { start: "0.25 seconds", length: "0.35 seconds" },
-      { easing: Easing.easeOut },
+      { start: "0.25 seconds", length: "0.7 seconds" },
+      { easing: Easing.spring({ overshoot: 0.13 }) },
     )
     return h.group
       .column({ align: "center", justify: "center", gap: 40 })
       .style({ fill: light })
       .children(
-        // A spotlight on the boards, and Clac popping up into it: ta-da.
+        // A spotlight on the boards, and Clac springing into it: ta-da.
         h.group.overlap({ align: { x: "center", y: "end" } }).children(
           h.ellipse
             .geometry({ width: 520 * pop, height: 100 * pop })

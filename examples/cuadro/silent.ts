@@ -17,7 +17,6 @@ import {
   type Token,
   Typed,
   Vignette,
-  wobble,
 } from "./look.ts"
 import { height, width } from "./timeline.ts"
 import { Black, Fell, FellItalic, Mono } from "./fonts.ts"
@@ -325,7 +324,7 @@ const markerOutline = (center: { x: number; y: number }, radius: { x: number; y:
 const hearse = { x: 770, y: 600 }
 const hearseOutline = markerOutline(hearse, { x: 430, y: 300 })
 
-const labelPop = wobble(0.23)
+const labelPop = Easing.spring({ overshoot: 0.23 })
 
 export const Jam: Part<typeof JamMarks.Type> = (h, now, ctx, marks) => {
   const jammed = Video.since(now, marks.jam)

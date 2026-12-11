@@ -12,6 +12,9 @@ const CubicBezier = Schema.TaggedStruct("CubicBezier", {
   y2: Schema.Finite,
 })
 const Steps = Schema.TaggedStruct("Steps", { count: Schema.Int.check(Schema.isGreaterThan(0)) })
+const Spring = Schema.TaggedStruct("Spring", {
+  overshoot: Schema.Finite.check(Schema.isGreaterThanOrEqualTo(0), Schema.isLessThan(1)),
+})
 
 type Point<Curve> = readonly [at: number, value: number] | readonly [at: number, value: number, easing: Curve]
 type Points<Curve> = readonly [
@@ -31,7 +34,13 @@ const brand = Schema.brand("corte/Easing")
  *
  * @category models
  */
-export type Easing = (typeof Preset.Type | typeof CubicBezier.Type | typeof Steps.Type | Pieces<Easing>) &
+export type Easing = (
+  | typeof Preset.Type
+  | typeof CubicBezier.Type
+  | typeof Steps.Type
+  | typeof Spring.Type
+  | Pieces<Easing>
+) &
   Brand.Brand<"corte/Easing">
 
 /**
@@ -39,7 +48,12 @@ export type Easing = (typeof Preset.Type | typeof CubicBezier.Type | typeof Step
  *
  * @category models
  */
-export type Encoded = typeof Preset.Encoded | typeof CubicBezier.Encoded | typeof Steps.Encoded | Pieces<Encoded>
+export type Encoded =
+  | typeof Preset.Encoded
+  | typeof CubicBezier.Encoded
+  | typeof Steps.Encoded
+  | typeof Spring.Encoded
+  | Pieces<Encoded>
 
 const Nested = Schema.suspend((): Schema.Codec<Easing, Encoded> => Easing)
 const End = Schema.Literal(1)
@@ -65,7 +79,9 @@ const Piecewise = Schema.TaggedStruct("Piecewise", {
  *
  * @category models
  */
-export const Easing: Schema.Codec<Easing, Encoded> = Schema.Union([Preset, CubicBezier, Steps, Piecewise]).pipe(brand)
+export const Easing: Schema.Codec<Easing, Encoded> = Schema.Union([Preset, CubicBezier, Steps, Spring, Piecewise]).pipe(
+  brand,
+)
 
 const PresetValue = Preset.pipe(brand)
 const preset = (name: typeof Preset.Type.name): Easing => Object.freeze(PresetValue.make({ name }))
@@ -155,6 +171,32 @@ const decodeSteps = Schema.decodeSync(Steps.pipe(brand))
  */
 export const steps = (count: number): Easing => decodeSteps({ _tag: "Steps", count })
 
+const decodeSpring = Schema.decodeSync(Spring.pipe(brand))
+
+/**
+ * Runs past 1, swings back and settles, as something on a spring does. `overshoot` is how far past
+ * the end the first swing goes, as a part of the whole move: with `0.2` the curve peaks at 1.2,
+ * comes back to 0.96 and rests on 1. Each swing is `overshoot` times the one before, so a larger
+ * number also rings for longer, and the first peak comes sooner: at 33% of the window with `0.2`,
+ * at 47% with `0.08`. `0` settles with no swing at all.
+ *
+ * The whole settling fits the window the curve is read over, so the motion is at rest when the
+ * window closes, and the window's length says how long it takes. The curve stores only the number
+ * in JSON. An `overshoot` that isn't finite, is below 0, or is 1 or more throws a schema
+ * validation error.
+ *
+ * ```ts
+ * import { Animation, Easing, Video } from "corte-video"
+ *
+ * const pop = Easing.spring({ overshoot: 0.2 })
+ * export const scale = (now: Video.Now) => Animation.progress(now, { length: "0.8 seconds" }, { easing: pop })
+ * ```
+ *
+ * @category constructors
+ */
+export const spring = (options: Omit<typeof Spring.Type, "_tag">): Easing =>
+  decodeSpring({ ...options, _tag: "Spring" })
+
 // A sampled curve stores the segment count plus one point in a JavaScript array.
 const decodeSegmentCount = Schema.decodeSync(Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 2 ** 32 - 2 })))
 
@@ -219,6 +261,18 @@ const stepsAt = (count: number, progress: number): number => {
   return before
 }
 
+// A spring's step from 0 to 1, each swing `overshoot` times the one before. A spring never quite
+// stops, so progress is stretched to reach the end of its settling at 1: the swings die away as
+// (1 - progress) ** 4, and the first one peaks at exactly 1 + overshoot.
+const springAt = (overshoot: number, progress: number): number => {
+  const decay = -4 * Math.log1p(-progress)
+  if (overshoot === 0) return 1 - Math.exp(-decay) * (1 + decay)
+  const turn = (-decay * Math.PI) / Math.log(overshoot)
+  // The smallest progress can round the turn to 0, where sin(turn) / turn is 1.
+  const swing = turn === 0 ? 1 : Math.sin(turn) / turn
+  return 1 - Math.exp(-decay) * (Math.cos(turn) + decay * swing)
+}
+
 const piecewiseAt = (points: Points<Easing>, progress: number): number => {
   // Find the last point at or before progress, including the later point of a jump.
   let left = 0
@@ -252,6 +306,8 @@ export const evaluate = (easing: Easing, progress: number): number => {
       return bezierAt(easing, progress)
     case "Steps":
       return stepsAt(easing.count, progress)
+    case "Spring":
+      return springAt(easing.overshoot, progress)
     case "Piecewise":
       return piecewiseAt(easing.points, progress)
   }

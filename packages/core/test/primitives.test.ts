@@ -292,13 +292,61 @@ it("eases, springs and types", () => {
   expect(
     Math.max(...Array.from({ length: 30 }, (_, frame) => Easing.evaluate(Easing.backOut, frame / 29))),
   ).toBeGreaterThan(1)
+})
 
-  // A curve of the film's own, sampled from a function: a wobble that runs a fifth past its end.
-  const turn = (-5 * Math.PI) / Math.log(0.2)
-  const wobble = Easing.sample((t) => 1 - Math.exp(-5 * t) * (Math.cos(turn * t) + (5 / turn) * Math.sin(turn * t)))
-  const bouncy = Array.from({ length: 31 }, (_, step) => progress(step, { from: 0, to: 30 }, { easing: wobble }))
-  expect(Math.max(...bouncy)).toBeCloseTo(1.2, 1)
-  expect(bouncy.at(-1)).toBe(1)
+it("springs past its end by the overshoot asked for, swings back and rests on 1 when the window closes", () => {
+  const read = (overshoot: number) => {
+    const curve = Easing.spring({ overshoot })
+    return Array.from({ length: 10_001 }, (_, step) => Easing.evaluate(curve, step / 10_000))
+  }
+  for (const overshoot of [0.08, 0.2, 0.36, 0.95]) {
+    const values = read(overshoot)
+    const peak = Math.max(...values)
+    const at = values.indexOf(peak)
+    // The first swing is the highest, and it goes past by the number written.
+    expect(Easing.evaluate(Easing.spring({ overshoot }), 1 - overshoot ** 0.25)).toBeCloseTo(1 + overshoot, 13)
+    expect(peak).toBeLessThanOrEqual(1 + overshoot + 1e-13)
+    expect(at / 10_000).toBeCloseTo(1 - overshoot ** 0.25, 3)
+    expect(values.slice(0, at).every((value, step) => step === 0 || value > (values[step - 1] ?? 0))).toBe(true)
+    // The swing back is that much of the first one, and by the end nothing is left of either.
+    expect(Math.min(...values.slice(at))).toBeCloseTo(1 - overshoot ** 2, 3)
+    expect([values[0], values.at(-1)]).toEqual([0, 1])
+    expect(Math.abs((values.at(-2) ?? 0) - 1)).toBeLessThan(1e-12)
+  }
+  // With none, it only ever rises.
+  const still = read(0)
+  expect(Math.max(...still)).toBe(1)
+  expect(still.every((value, step) => step === 0 || value >= (still[step - 1] ?? 0))).toBe(true)
+  // The same curve at any rate: the window says how long the settling takes.
+  const pop = Easing.spring({ overshoot: 0.2 })
+  expect(progress(0.4, { from: 0, to: 0.8 }, { easing: pop })).toBe(Easing.evaluate(pop, 0.5))
+  // The smallest steps from either end stay numbers.
+  for (const overshoot of [Number.MIN_VALUE, Number.EPSILON, 1 - Number.EPSILON]) {
+    const curve = Easing.spring({ overshoot })
+    for (const at of [Number.MIN_VALUE, Number.EPSILON, 0.5, 1 - Number.EPSILON]) {
+      expect(Number.isFinite(Easing.evaluate(curve, at))).toBe(true)
+    }
+  }
+})
+
+it("keeps a spring as its one number through JSON, and rejects an overshoot it can't settle from", () => {
+  const codec = Schema.fromJsonString(Schema.toCodecJson(Easing.Easing))
+  const encoded = Schema.encodeSync(codec)(Easing.spring({ overshoot: 0.2 }))
+  expect(JSON.parse(encoded)).toEqual({ _tag: "Spring", overshoot: 0.2 })
+  expect(Schema.decodeSync(codec)(encoded)).toEqual(Easing.spring({ overshoot: 0.2 }))
+  // As the way to a point of a longer curve.
+  const landing = Easing.piecewise([
+    [0, 0],
+    [0.5, 0.5, Easing.spring({ overshoot: 0.3 })],
+    [1, 1],
+  ])
+  expect(Schema.decodeSync(codec)(Schema.encodeSync(codec)(landing))).toEqual(landing)
+  for (const invalid of [-0.1, 1, 1.5, Number.NaN, Number.POSITIVE_INFINITY]) {
+    expect(() => Easing.spring({ overshoot: invalid })).toThrow(Schema.SchemaError)
+  }
+  expect(Schema.is(Easing.Easing)({ _tag: "Spring", overshoot: "0.2" })).toBe(false)
+  // @ts-expect-error A spring says how far past its end it goes.
+  expect(() => Easing.spring({})).toThrow(Schema.SchemaError)
 })
 
 it("samples progress between two numbers, linear unless eased", () => {

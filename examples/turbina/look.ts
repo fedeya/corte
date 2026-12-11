@@ -1,4 +1,4 @@
-import { Cut, Easing, Moment, Scene, type Space, Video } from "corte-video"
+import { Cut, Moment, Scene, type Space, Video } from "corte-video"
 import { Duration, Option } from "effect"
 import { type Mesh, Pampa } from "./world.ts"
 import { Viaje, type Trip } from "./shaders.ts"
@@ -63,15 +63,6 @@ export const pulse = (cut: Cut.Shape, now: Video.Now, seconds = 0.2): number =>
     onNone: () => 0,
     onSome: ({ phase, seconds: beat }) => Math.max(0, 1 - (phase * beat) / seconds),
   })
-
-/**
- * A curve that runs past its end by `over`, 0.3 for 30%, and rings back, settled by the end of the
- * window it's given: a pop. Build each once, not on every frame.
- */
-export const wobble = (over: number): Easing.Easing => {
-  const turn = (-5 * Math.PI) / Math.log(over)
-  return Easing.sample((t) => 1 - Math.exp(-5 * t) * (Math.cos(turn * t) + (5 / turn) * Math.sin(turn * t)))
-}
 
 export const frameBox = { x: 0, y: 0, width, height }
 /** A node as big as what holds it: in a shot, the whole frame. */

@@ -44,21 +44,16 @@ mark: a turn of `Video.since(now, mark) * 90` degrees, a shake that dies away.
     stays between 0 and 1, such as `Easing.easeOut`.
 - **Overshoot** (a pop, a slam, a settle): what runs past its end and comes back is the easing,
   and the window's length says how long it takes. `Easing.backOut` runs about a tenth past and
-  settles once: `Animation.progress(now, { start: mark, length: "0.4 seconds" }, { easing: Easing.backOut })`.
-  `Easing.elasticOut` rings several times. For a bounce of the film's own, write its poses as a
-  curve, once, at module level:
+  comes back once: `Animation.progress(now, { start: mark, length: "0.4 seconds" }, { easing: Easing.backOut })`.
+  `Easing.spring({ overshoot: 0.2 })` runs a fifth past, swings back under and settles by the
+  window's end; a larger `overshoot` goes further and rings for longer. Use it for what lands with
+  weight, a title slammed down or a letter dropped:
 
 ```ts
 import { Animation, Easing, Video } from "corte-video"
 import type { Moment } from "corte-video"
 
-/** A fifth past its end, a little back under it, then home. */
-const bounce = Easing.piecewise([
-  [0, 0],
-  [0.35, 1.2, Easing.easeOut],
-  [0.7, 0.96, Easing.easeInOut],
-  [1, 1, Easing.easeInOut],
-])
+const bounce = Easing.spring({ overshoot: 0.2 })
 
 export const pop = (now: Video.Now, mark: Moment.Moment) =>
   Animation.progress(now, { start: mark, length: "0.7 seconds" }, { easing: bounce })

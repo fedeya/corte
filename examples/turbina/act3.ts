@@ -1,7 +1,7 @@
 import { Easing, Animation, Cut, Moment, type Space, Video } from "corte-video"
 import { Schema } from "effect"
 import { landscape, missing } from "./act1.ts"
-import { beatNow, cream, filmTime, full, ink, magenta, PampaView, pulse, Vignette, wobble } from "./look.ts"
+import { beatNow, cream, filmTime, full, ink, magenta, PampaView, pulse, Vignette } from "./look.ts"
 import { Said, Walk } from "./script.ts"
 import { Skin, type Eyes } from "./skin.ts"
 import { air, cow, dusk, type Entry, heading, type Mesh, type Vec3 } from "./world.ts"
@@ -196,7 +196,7 @@ const FinOutro = (h: Video.H, now: Video.Now, lunge: Moment.Moment, bite: Moment
 }
 
 /** How the name comes in: well past its size, and back, ringing. */
-const pop = wobble(0.36)
+const pop = Easing.spring({ overshoot: 0.36 })
 
 /** The title, on the beat that comes back: `now` counts from where it did. */
 const TitleCard = (h: Video.H, now: Video.Now, cut: Cut.Shape) => {

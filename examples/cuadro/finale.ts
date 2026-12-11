@@ -1,6 +1,6 @@
 import { Easing, Animation, Moment, Scene, Space, Text, Video } from "corte-video"
 import { Duration, Result, Schema } from "effect"
-import { type Ctx, clamp01, cycle, Film, full, lerp, type Part, Stamp, type Token, Typed, wobble } from "./look.ts"
+import { type Ctx, clamp01, cycle, Film, full, lerp, type Part, Stamp, type Token, Typed } from "./look.ts"
 import { Stage, type StageThing } from "./sources.ts"
 import { type Era, eras, height, width } from "./timeline.ts"
 import { Black, Bold, Fell, FellItalic, Mono } from "./fonts.ts"
@@ -133,7 +133,7 @@ const wall: ReadonlyArray<readonly [Era, number]> = [
 ]
 
 const cardIn: Video.Window = { length: "0.6 seconds" }
-const slamPunch = wobble(0.33)
+const slamPunch = Easing.spring({ overshoot: 0.33 })
 
 /** The four slams, one a beat: no camera, no browser, no GPU, just TypeScript. */
 export const NowMarks = Schema.Struct({
@@ -427,8 +427,8 @@ export const CorteMarks = Schema.Struct({
   ending: Moment.Moment,
 })
 
-const letterDrop = wobble(0.28)
-const chipPop = wobble(0.2)
+const letterDrop = Easing.spring({ overshoot: 0.28 })
+const chipPop = Easing.spring({ overshoot: 0.2 })
 
 export const Corte: Part<typeof CorteMarks.Type> = (h, now, ctx, marks) => {
   // What shakes and flickers is new on every frame.

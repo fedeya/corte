@@ -15,7 +15,6 @@ import {
   pulse,
   TripView,
   Vignette,
-  wobble,
 } from "./look.ts"
 import { Skin } from "./skin.ts"
 import { air, cow, type Entry, groundAt, heading, type Mesh, morning, type Sky, type Vec3, windmill } from "./world.ts"
@@ -61,7 +60,7 @@ export const orbit = (
 // The texture takes effect.
 
 /** How a cube comes in: a third past its size, and back, ringing. */
-const pop = wobble(0.32)
+const pop = Easing.spring({ overshoot: 0.32 })
 
 /**
  * Cubes like the one she ate, one more on every beat since it came in, round her in the grass,
