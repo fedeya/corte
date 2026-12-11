@@ -210,10 +210,12 @@ export interface Canvas {
    * every process is fed, and `frame` hands over what the frame is recorded from with `record`,
    * which describes it there, in `frame`'s own context and spans, and returns once the frame is
    * on its way to be drawn. The stream says each frame as it's drawn, `Recorded`, in no order,
-   * and each process as it ends, `Ended`. It ends once every process has, or once one failed; it
-   * fails when a frame can't be drawn or `frame` fails, and dies when `frame` ends without
-   * having recorded its frame. The canvas starts the processes, and may do it without the
-   * program's `ChildProcessSpawner`, as Skia does, which feeds them from its own threads.
+   * and each part once its process has encoded it, `Encoded`, and ends when every part is. It
+   * fails when a frame can't be drawn, when `frame` fails, or with a `PartError` when a part's
+   * process doesn't encode its part, whose other processes it stops; what it said before failing
+   * is still said. It dies when `frame` ends without having recorded its frame. The canvas starts
+   * the processes, and may do it without the program's `ChildProcessSpawner`, as Skia does, which
+   * feeds them from its own threads.
    */
   readonly record: <E, R>(
     options: RecordOptions,
@@ -221,7 +223,7 @@ export interface Canvas {
       frame: FrameIndex,
       record: (recordable: Recordable) => Effect.Effect<void, DrawError>,
     ) => Effect.Effect<void, E, R>,
-  ) => Stream.Stream<Recorded | Ended, E | DrawError, R>
+  ) => Stream.Stream<Recorded | Encoded, E | DrawError | PartError, R>
 }
 
 /**
@@ -298,47 +300,92 @@ export interface Recorded {
 }
 
 /**
- * A part's process ran to its end: its exit `code`, the end of what it wrote to its standard
- * error, and how long it ran. `part` is the part's place among them.
+ * A part encoded: its process was written every frame of the part and exited with 0. `stderr` is
+ * the end of what it wrote to its standard error, and `part` the part's place among them.
  *
  * @category models
  */
-export interface Exited {
-  readonly _tag: "Exited"
+export interface Encoded {
+  readonly _tag: "Encoded"
   readonly part: number
-  readonly code: number
   readonly stderr: string
-  readonly wallMs: number
 }
 
 /**
- * A part's process was stopped before its end, because the recording failed elsewhere.
+ * A part's process couldn't be started: its program isn't installed, most often. `cause` says why.
  *
- * @category models
+ * @category errors
  */
-export interface Stopped {
-  readonly _tag: "Stopped"
-  readonly part: number
+export class ProcessNotStartedError extends Schema.TaggedError<ProcessNotStartedError>(
+  "corte/Rasterizer/ProcessNotStartedError",
+)("ProcessNotStartedError", { cause: Schema.Defect() }) {
+  override get message(): string {
+    return `its process couldn't be started: ${textOf(this.cause)}`
+  }
 }
 
 /**
- * A part's process couldn't be started, and `reason` says why: its program isn't installed, most
- * often.
+ * A part's process exited with an error, whatever it had taken of its frames: its exit `code`, and
+ * the end of what it wrote to its standard error.
  *
- * @category models
+ * @category errors
  */
-export interface Unavailable {
-  readonly _tag: "Unavailable"
-  readonly part: number
-  readonly reason: string
+export class ProcessFailedError extends Schema.TaggedError<ProcessFailedError>("corte/Rasterizer/ProcessFailedError")(
+  "ProcessFailedError",
+  { code: Schema.Int, stderr: Schema.String },
+) {
+  override get message(): string {
+    return `its process exited with code ${this.code}`
+  }
 }
 
 /**
- * How a part's process ended.
+ * A part's process was ended by a signal that wasn't the recording's, `SIGKILL` when the system
+ * ran out of memory for it: the `signal`, and the end of what it wrote to its standard error.
  *
- * @category models
+ * @category errors
  */
-export type Ended = Exited | Stopped | Unavailable
+export class ProcessKilledError extends Schema.TaggedError<ProcessKilledError>("corte/Rasterizer/ProcessKilledError")(
+  "ProcessKilledError",
+  { signal: Schema.String, stderr: Schema.String },
+) {
+  override get message(): string {
+    return `its process was ended by ${this.signal}`
+  }
+}
+
+/**
+ * A part's process exited with 0 before it was written every frame of its part: what it encoded
+ * is short. `stderr` is the end of what it wrote to its standard error. A canvas tells by the
+ * write that fails: a process that leaves frames unread which all fit in what its input holds in
+ * wait was written them, and its part is told `Encoded`.
+ *
+ * @category errors
+ */
+export class ProcessLeftEarlyError extends Schema.TaggedError<ProcessLeftEarlyError>(
+  "corte/Rasterizer/ProcessLeftEarlyError",
+)("ProcessLeftEarlyError", { stderr: Schema.String }) {
+  override get message(): string {
+    return "its process exited before taking every frame"
+  }
+}
+
+/**
+ * A part wasn't encoded, and `reason` says how its process ended. `part` is the part's place
+ * among them. A recording fails with the first of its parts that isn't.
+ *
+ * @category errors
+ */
+export class PartError extends Schema.TaggedError<PartError>("corte/Rasterizer/PartError")("PartError", {
+  part: Schema.Int,
+  reason: Schema.Union([ProcessNotStartedError, ProcessFailedError, ProcessKilledError, ProcessLeftEarlyError]),
+}) {
+  override readonly cause = this.reason
+
+  override get message(): string {
+    return `part ${this.part + 1} wasn't encoded: ${this.reason.message}`
+  }
+}
 
 /**
  * Where a rasterizer draws frames. The GPU variant gives its `name`, `api`, and whether the GPU

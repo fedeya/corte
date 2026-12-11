@@ -1,4 +1,4 @@
-import type * as Cause from "effect/Cause"
+import * as Cause from "effect/Cause"
 import * as Clock from "effect/Clock"
 import * as Duration from "effect/Duration"
 import * as Effect from "effect/Effect"
@@ -14,8 +14,13 @@ import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner"
 import {
   type Canvas,
   type DrawError,
-  type Ended,
+  type Encoded,
   type Part,
+  PartError,
+  ProcessFailedError,
+  ProcessKilledError,
+  ProcessLeftEarlyError,
+  ProcessNotStartedError,
   RasterError,
   RasterFailedError,
   type Recordable,
@@ -90,7 +95,7 @@ export const make = Effect.fnUntraced(function* (pixels: Pick<Canvas, "rgba" | "
       record: (recordable: Recordable) => Effect.Effect<void, DrawError>,
     ) => Effect.Effect<void, E, R>,
   ) =>
-    Stream.callback<Recorded | Ended, E | DrawError, R>(
+    Stream.callback<Recorded | Encoded, E | DrawError | PartError, R>(
       Effect.fnUntraced(function* (queue) {
         const { width, height, parts } = options
         // In the film's order and sharing no frame, as any canvas takes them.
@@ -150,8 +155,9 @@ export const make = Effect.fnUntraced(function* (pixels: Pick<Canvas, "rgba" | "
           return { recorded, fed: options.pixels === "yuv420p" ? yield* toYuv(rgba, width, height) : rgba }
         })
         const run = Effect.fnUntraced(function* (part: Part, at: number) {
-          const started = yield* Clock.currentTimeMillis
           const stopped = yield* Ref.make(Option.none<Cause.Cause<E | DrawError>>())
+          // Whether the process asked for what follows the part's last frame: it took them all.
+          const whole = yield* Ref.make(false)
           const [program, ...args] = part.command
           const stdin = Stream.range(part.startFrame, part.startFrame + part.durationInFrames - 1).pipe(
             // Each said as it's drawn, ahead of its process taking it.
@@ -162,6 +168,7 @@ export const make = Effect.fnUntraced(function* (pixels: Pick<Canvas, "rgba" | "
                 ),
               { concurrency: ahead },
             ),
+            Stream.onEnd(Ref.set(whole, true)),
             // A process's input takes only a PlatformError: the frame's own failure is kept, whole.
             Stream.tapCause((cause) => Ref.set(stopped, Option.some(cause))),
             Stream.mapError((cause) =>
@@ -175,16 +182,16 @@ export const make = Effect.fnUntraced(function* (pixels: Pick<Canvas, "rgba" | "
             ),
             Stream.provideContext(context),
           )
+          const notEncoded = (reason: PartError["reason"]) => Effect.fail(new PartError({ part: at, reason }))
           const child = yield* spawner
             .spawn(ChildProcess.make(program, args, { stdin, stdout: "ignore", forceKillAfter: "2 seconds" }))
             .pipe(Effect.result)
           if (child._tag === "Failure") {
-            const unavailable: Ended = { _tag: "Unavailable", part: at, reason: describe(child.failure) }
-            return unavailable
+            return yield* notEncoded(new ProcessNotStartedError({ cause: child.failure }))
           }
           const [status, stderr] = yield* Effect.all(
             [
-              Effect.exit(child.success.exitCode),
+              Effect.exit(child.success.exitStatus),
               child.success.stderr.pipe(
                 Stream.decodeText(),
                 Stream.runFold(
@@ -196,29 +203,24 @@ export const make = Effect.fnUntraced(function* (pixels: Pick<Canvas, "rgba" | "
             ],
             { concurrency: 2 },
           )
+          // A frame that failed ended its input: the recording fails as the frame did.
           const cause = yield* Ref.get(stopped)
           if (Option.isSome(cause)) return yield* Effect.failCause(cause.value)
-          const ended: Ended = Exit.isSuccess(status)
-            ? {
-                _tag: "Exited",
-                part: at,
-                code: Number(status.value),
-                stderr,
-                wallMs: (yield* Clock.currentTimeMillis) - started,
-              }
-            : { _tag: "Stopped", part: at }
-          return ended
+          // What became of the process can't be told.
+          if (Exit.isFailure(status)) return yield* failed(Cause.squash(status.cause))
+          if (status.value._tag === "Signaled") {
+            return yield* notEncoded(new ProcessKilledError({ signal: status.value.signal, stderr }))
+          }
+          const code = Number(status.value.code)
+          if (code !== 0) return yield* notEncoded(new ProcessFailedError({ code, stderr }))
+          if (!(yield* Ref.get(whole))) return yield* notEncoded(new ProcessLeftEarlyError({ stderr }))
+          const encoded: Encoded = { _tag: "Encoded", part: at, stderr }
+          return encoded
         }, Effect.scoped)
-        // The parts, some at once; the first process that doesn't end well ends the recording.
+        // The parts, some at once; the first that isn't encoded ends the recording, and stops the rest.
         yield* Effect.forEach(
           parts,
-          (part, at) =>
-            Effect.flatMap(run(part, at), (ended) =>
-              Effect.andThen(
-                Queue.offer(queue, ended),
-                ended._tag === "Exited" && ended.code === 0 ? Effect.void : Effect.interrupt,
-              ),
-            ),
+          (part, at) => Effect.flatMap(run(part, at), (encoded) => Queue.offer(queue, encoded)),
           { concurrency: encoding, discard: true },
         ).pipe(
           Effect.onInterrupt(() => Queue.end(queue)),

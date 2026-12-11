@@ -8,7 +8,7 @@
 
 use std::collections::{BTreeMap, VecDeque};
 use std::io::{Read, Write};
-use std::process::{Child, Command, Stdio};
+use std::process::{Child, Command, ExitStatus, Stdio};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
@@ -77,11 +77,16 @@ pub struct EndedPart {
     pub part: u32,
     /// Its exit code, when it ran and ended by itself.
     pub code: Option<i32>,
+    /// The signal that ended it, when one did.
+    pub signal: Option<String>,
     /// Why it couldn't be started, when it couldn't.
     pub unavailable: Option<String>,
     /// The end of what it wrote to its standard error.
     pub stderr: String,
-    pub wall_seconds: f64,
+    /// It was written every frame of its part.
+    pub whole: bool,
+    /// The recording ended it, having failed elsewhere or been closed: it didn't end by itself.
+    pub stopped: bool,
 }
 
 /// What a recording has to say since it was last asked.
@@ -279,34 +284,61 @@ fn tail(mut stderr: impl Read, said: &Mutex<Vec<u8>>) {
     }
 }
 
+/// The signal that ended a process, by name where it has the same number everywhere.
+#[cfg(unix)]
+fn signal_of(status: ExitStatus) -> Option<String> {
+    use std::os::unix::process::ExitStatusExt;
+    status.signal().map(|signal| match signal {
+        1 => "SIGHUP".to_owned(),
+        2 => "SIGINT".to_owned(),
+        3 => "SIGQUIT".to_owned(),
+        4 => "SIGILL".to_owned(),
+        6 => "SIGABRT".to_owned(),
+        8 => "SIGFPE".to_owned(),
+        9 => "SIGKILL".to_owned(),
+        11 => "SIGSEGV".to_owned(),
+        13 => "SIGPIPE".to_owned(),
+        15 => "SIGTERM".to_owned(),
+        other => format!("signal {other}"),
+    })
+}
+
+/// Windows ends a process with an exit code, never a signal.
+#[cfg(not(unix))]
+fn signal_of(_status: ExitStatus) -> Option<String> {
+    None
+}
+
 /// Runs a part's process and writes it the part's frames, in order, as they're drawn.
 fn write_part(shared: &Arc<Shared>, at: usize) {
     let command = shared.lock().parts[at].command.clone();
-    let started = Instant::now();
-    let end = |code: Option<i32>, unavailable: Option<String>, stderr: String| {
+    let end = |status: Option<ExitStatus>, unavailable: Option<String>, stderr: String| {
         let mut state = shared.lock();
-        let failed = unavailable.is_some() || code != Some(0);
+        let code = status.and_then(|status| status.code());
         let part = &mut state.parts[at];
         part.ended = true;
         part.running = false;
         part.process = None;
-        let unwritten = part.end - part.write;
+        let whole = part.write == part.end;
         part.ready.clear();
+        // Encoded: written every frame, and exited well. Anything else ends the recording.
+        let encoded = unavailable.is_none() && code == Some(0) && whole;
+        let stopped = !encoded && (state.failure.is_some() || state.closed);
         state.running -= 1;
         state.finished += 1;
         state.ended.push(EndedPart {
             part: at as u32,
             code,
+            signal: status.and_then(signal_of),
             unavailable,
             stderr,
-            wall_seconds: started.elapsed().as_secs_f64(),
+            whole,
+            stopped,
         });
-        if failed || unwritten > 0 {
-            if !state.closed {
-                shared.fail(&mut state, format!("the process of part {at} failed"));
-            }
-        } else {
+        if encoded {
             schedule(shared, &mut state);
+        } else if !state.closed {
+            shared.fail(&mut state, format!("the process of part {at} failed"));
         }
         shared.news.notify_all();
     };
@@ -372,9 +404,9 @@ fn write_part(shared: &Arc<Shared>, at: usize) {
     }
     // Its exit code, asked for rather than waited on: this thread never holds the process while
     // it waits, so stopping it is never kept out.
-    let code = loop {
+    let status = loop {
         match child.lock().unwrap_or_else(PoisonError::into_inner).try_wait() {
-            Ok(Some(status)) => break status.code(),
+            Ok(Some(status)) => break Some(status),
             Ok(None) => std::thread::sleep(Duration::from_millis(1)),
             Err(_) => break None,
         }
@@ -389,7 +421,7 @@ fn write_part(shared: &Arc<Shared>, at: usize) {
         let said = said.lock().unwrap_or_else(PoisonError::into_inner);
         String::from_utf8_lossy(&said[said.len().saturating_sub(SAID)..]).into_owned()
     };
-    end(code, None, stderr);
+    end(status, None, stderr);
 }
 
 /// A frame's average colour and, now and then, a small picture of it.

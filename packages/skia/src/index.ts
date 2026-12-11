@@ -22,7 +22,12 @@ import {
   Device,
   DeviceInfo,
   type DrawError,
-  type Ended,
+  type Encoded,
+  PartError,
+  ProcessFailedError,
+  ProcessKilledError,
+  ProcessLeftEarlyError,
+  ProcessNotStartedError,
   RasterError,
   RasterFailedError,
   type RasterOperation,
@@ -91,9 +96,11 @@ const Turn = Schema.Struct({
     Schema.Struct({
       part: Schema.Int,
       code: Schema.optional(Schema.Int),
+      signal: Schema.optional(Schema.String),
       unavailable: Schema.optional(Schema.String),
       stderr: Schema.String,
-      wallSeconds: Schema.Finite,
+      whole: Schema.Boolean,
+      stopped: Schema.Boolean,
     }),
   ),
   done: Schema.Boolean,
@@ -661,7 +668,7 @@ const prepare = (binding: Binding, assets: Assets.Loaded, onGpu: boolean) =>
         record: (recordable: Recordable) => Effect.Effect<void, DrawError>,
       ) => Effect.Effect<void, E, R>,
     ) =>
-      Stream.callback<Recorded | Ended, E | DrawError, R>(
+      Stream.callback<Recorded | Encoded, E | DrawError | PartError, R>(
         Effect.fnUntraced(function* (queue) {
           const background = yield* backgroundOf(options.background)
           const recording = yield* Effect.acquireRelease(
@@ -769,26 +776,30 @@ const prepare = (binding: Binding, assets: Assets.Loaded, onGpu: boolean) =>
                       }),
                 rgba: Option.fromUndefinedOr(recorded.rgba),
               })),
-              ...turn.ended.map((ended): Ended => {
-                if (ended.unavailable !== undefined) {
-                  return { _tag: "Unavailable", part: ended.part, reason: ended.unavailable }
-                }
-                if (ended.code === undefined) return { _tag: "Stopped", part: ended.part }
-                return {
-                  _tag: "Exited",
-                  part: ended.part,
-                  code: ended.code,
-                  stderr: ended.stderr,
-                  wallMs: ended.wallSeconds * 1000,
-                }
-              }),
+              // A part encoded: written every frame, and its process exited well.
+              ...turn.ended.flatMap((ended): ReadonlyArray<Encoded> =>
+                ended.unavailable === undefined && ended.code === 0 && ended.whole
+                  ? [{ _tag: "Encoded", part: ended.part, stderr: ended.stderr }]
+                  : [],
+              ),
             ])
-            if (turn.done) return yield* Queue.end(queue)
-            if (turn.failure !== undefined) {
-              // A process that failed says so in how it ended; anything else is a frame that didn't draw.
-              const process = turn.failure.startsWith("the process of part ")
-              return yield* process ? Queue.end(queue) : Queue.fail(queue, failed("draw")(turn.failure))
+            // The first process that ended by itself without encoding its part fails the recording.
+            // One the recording stopped, having failed elsewhere, isn't news.
+            for (const ended of turn.ended) {
+              if (ended.stopped || (ended.unavailable === undefined && ended.code === 0 && ended.whole)) continue
+              const reason =
+                ended.unavailable !== undefined
+                  ? new ProcessNotStartedError({ cause: ended.unavailable })
+                  : ended.code === 0
+                    ? new ProcessLeftEarlyError({ stderr: ended.stderr })
+                    : ended.code !== undefined
+                      ? new ProcessFailedError({ code: ended.code, stderr: ended.stderr })
+                      : new ProcessKilledError({ signal: ended.signal ?? "a signal", stderr: ended.stderr })
+              return yield* Queue.fail(queue, new PartError({ part: ended.part, reason }))
             }
+            if (turn.done) return yield* Queue.end(queue)
+            // Anything else that stops it is a frame that didn't draw.
+            if (turn.failure !== undefined) return yield* Queue.fail(queue, failed("draw")(turn.failure))
             yield* Effect.forEach(turn.wanted, (index) => Effect.forkScoped(ask(Film.FrameIndex.make(index))), {
               discard: true,
             })

@@ -1,7 +1,7 @@
 import { expect, it } from "@effect/vitest"
 import { Clock, Effect, FileSystem, Option, Path, Schema, Stream } from "effect"
 import { type Assets, Film, Scene } from "corte-video"
-import { type Canvas, type Ended, make, type Recorded } from "corte-video/Rasterizer"
+import { type Canvas, type Encoded, make, type Recorded } from "corte-video/Rasterizer"
 import * as Reuse from "../../core/src/internal/reuse.ts"
 import { toYuv420 } from "../../core/src/internal/yuv.ts"
 import { services, skia, withCache } from "../../../tests/support.ts"
@@ -92,7 +92,7 @@ const recorded = Effect.fnUntraced(function* (
   const kept = yield* Effect.forEach([first, ...rest], ({ file }) => fs.readFile(file))
   return {
     frames: said.filter((event): event is Recorded => event._tag === "Recorded"),
-    ended: said.filter((event): event is Ended => event._tag !== "Recorded"),
+    encoded: said.filter((event): event is Encoded => event._tag === "Encoded"),
     bytes: Uint8Array.from(kept.flatMap((part) => [...part])),
   }
 })
@@ -107,11 +107,11 @@ const drawn = (canvas: Canvas, background?: string) =>
 const joined = (frames: ReadonlyArray<Uint8Array>) => Uint8Array.from(frames.flatMap((frame) => [...frame]))
 
 it.live(
-  "records each part's frames in order, the pixels Canvas.rgba draws, and says each and how each process ended",
+  "records each part's frames in order, the pixels Canvas.rgba draws, and says each frame and each part encoded",
   () =>
     Effect.gen(function* () {
       const { canvas } = yield* skia()
-      const { frames, ended, bytes } = yield* recorded(canvas, "rgba")
+      const { frames, encoded, bytes } = yield* recorded(canvas, "rgba")
       expect(Buffer.compare(bytes, joined(yield* drawn(canvas)))).toBe(0)
       expect(frames.map(({ frame }) => frame).sort((a, b) => a - b)).toEqual(Array.from({ length: count }, (_, i) => i))
       expect(frames.every(({ rgba }) => Option.isNone(rgba))).toBe(true)
@@ -119,8 +119,7 @@ it.live(
       expect(frames.some(({ thumbnail }) => Option.isSome(thumbnail) && thumbnail.value.width === size.width)).toBe(
         true,
       )
-      expect(ended.map(({ part }) => part).sort((a, b) => a - b)).toEqual([0, 1, 2])
-      expect(ended.every((end) => end._tag === "Exited" && end.code === 0)).toBe(true)
+      expect(encoded.map(({ part }) => part).sort((a, b) => a - b)).toEqual([0, 1, 2])
     }).pipe(Effect.provide(services)),
 )
 
@@ -158,7 +157,7 @@ it.live("records the same through a canvas that only draws pixels, as RGBA and a
       const colours = (frames: ReadonlyArray<Recorded>) =>
         [...frames].sort((a, b) => a.frame - b.frame).map(({ frame, color }) => [frame, color])
       expect(colours(here.frames)).toEqual(colours(there.frames))
-      expect(here.ended.every((end) => end._tag === "Exited" && end.code === 0)).toBe(true)
+      expect(here.encoded.map(({ part }) => part).sort((a, b) => a - b)).toEqual([0, 1, 2])
     }
   }).pipe(Effect.provide(services)),
 )
@@ -190,13 +189,15 @@ it.live("records pixels handed over already drawn as they are", () =>
 
 class Glitch extends Schema.TaggedError<Glitch>()("Glitch", { frame: Schema.Int }) {}
 
-it.live("fails as the frame that fails does, and says how a process that fails ended", () =>
+it.live("fails as the frame that fails does, and with how a process that doesn't encode its part ended", () =>
   Effect.gen(function* () {
     const { canvas, loaded } = yield* skia()
+    // Long enough that its frames don't all fit in what a process's input holds in wait: a canvas
+    // tells a process that left by the write that fails.
     const one = (command: readonly [string, ...Array<string>]) => ({
       ...size,
       pixels: "rgba" as const,
-      parts: [{ startFrame: Film.FrameIndex.make(0), durationInFrames: count, command }] as const,
+      parts: [{ startFrame: Film.FrameIndex.make(0), durationInFrames: 120, command }] as const,
       encoding: 1,
       concurrency: 4,
     })
@@ -211,25 +212,82 @@ it.live("fails as the frame that fails does, and says how a process that fails e
         .pipe(Stream.runDrain, Effect.flip)
       expect(error).toMatchObject({ _tag: "Glitch", frame: 5 })
 
-      // A process that reads a little, complains and leaves.
-      const said = yield* recording
-        .record(one(["sh", "-c", "head -c 64 > /dev/null; echo no room left >&2; exit 3"]), (frame, record) =>
-          record({ _tag: "Scene", scene: sceneOf(frame) }),
-        )
-        .pipe(Stream.runCollect)
-      const ended = said.filter((event): event is Ended => event._tag !== "Recorded")
-      expect(ended).toHaveLength(1)
-      expect(ended[0]).toMatchObject({ _tag: "Exited", part: 0, code: 3 })
-      expect(ended[0]?._tag === "Exited" ? ended[0].stderr : "").toContain("no room left")
+      /** How a recording into `command` fails. */
+      const failure = (command: readonly [string, ...Array<string>]) =>
+        recording
+          .record(one(command), (frame, record) => record({ _tag: "Scene", scene: sceneOf(frame) }))
+          .pipe(Stream.runDrain, Effect.flip)
 
-      const missing = yield* recording
-        .record(one(["corte-no-such-program"]), (frame, record) => record({ _tag: "Scene", scene: sceneOf(frame) }))
-        .pipe(Stream.runCollect)
-      const unavailable = missing.filter((event): event is Ended => event._tag !== "Recorded")
-      expect(unavailable).toHaveLength(1)
-      expect(unavailable[0]?._tag).toBe("Unavailable")
+      // A process that reads a little, complains and leaves.
+      const failed = yield* failure(["sh", "-c", "head -c 64 > /dev/null; echo no room left >&2; exit 3"])
+      expect(failed).toMatchObject({ _tag: "PartError", part: 0, reason: { _tag: "ProcessFailedError", code: 3 } })
+      expect(failed._tag === "PartError" && "stderr" in failed.reason ? failed.reason.stderr : "").toContain(
+        "no room left",
+      )
+
+      // One that leaves the same way and says all went well: what it encoded is short.
+      const short = yield* failure(["sh", "-c", "head -c 64 > /dev/null; echo enough >&2; exit 0"])
+      expect(short).toMatchObject({ _tag: "PartError", part: 0, reason: { _tag: "ProcessLeftEarlyError" } })
+
+      // One ended from outside, by a signal that isn't the recording's.
+      const killed = yield* failure(["sh", "-c", "head -c 64 > /dev/null; kill -9 $$"])
+      expect(killed).toMatchObject({
+        _tag: "PartError",
+        part: 0,
+        reason: { _tag: "ProcessKilledError", signal: "SIGKILL" },
+      })
+
+      const missing = yield* failure(["corte-no-such-program"])
+      expect(missing).toMatchObject({ _tag: "PartError", part: 0, reason: { _tag: "ProcessNotStartedError" } })
     }
   }).pipe(Effect.provide(services)),
+)
+
+it.live("says the parts encoded before one that isn't, and stops the rest", () =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem
+    const path = yield* Path.Path
+    const { canvas, loaded } = yield* skia()
+    const directory = yield* fs.makeTempDirectoryScoped()
+    for (const [name, recording] of [
+      ["skia", canvas],
+      ["pixels", yield* throughPixels(canvas, loaded)],
+    ] as const) {
+      const said: Array<Recorded | Encoded> = []
+      const file = path.join(directory, `${name}.raw`)
+      const error = yield* recording
+        .record(
+          {
+            ...size,
+            pixels: "rgba",
+            // One at a time: the first is encoded before the second, which leaves early, starts.
+            parts: [
+              { startFrame: Film.FrameIndex.make(0), durationInFrames: 5, command: keeps(file) },
+              {
+                startFrame: Film.FrameIndex.make(5),
+                durationInFrames: 120,
+                command: ["sh", "-c", "head -c 64 > /dev/null"],
+              },
+              { startFrame: Film.FrameIndex.make(125), durationInFrames: 6, command: keeps(`${file}.never`) },
+            ],
+            encoding: 1,
+            concurrency: 4,
+          },
+          (frame, record) => record({ _tag: "Scene", scene: sceneOf(frame) }),
+        )
+        .pipe(
+          Stream.runForEach((event) => Effect.sync(() => said.push(event))),
+          Effect.flip,
+        )
+      expect(error, name).toMatchObject({ _tag: "PartError", part: 1, reason: { _tag: "ProcessLeftEarlyError" } })
+      expect(
+        said.flatMap((event) => (event._tag === "Encoded" ? [event.part] : [])),
+        name,
+      ).toEqual([0])
+      expect(Buffer.compare(yield* fs.readFile(file), joined((yield* drawn(canvas)).slice(0, 5))), name).toBe(0)
+      expect(yield* fs.exists(`${file}.never`), name).toBe(false)
+    }
+  }).pipe(Effect.scoped, Effect.provide(services)),
 )
 
 it.live("records through the cache: a frame it has goes in as the pixels kept, and nothing is drawn again", () =>
@@ -285,7 +343,7 @@ it.live("records parts that leave frames between them, and only those frames", (
         asked.sort((a, b) => a - b),
         name,
       ).toEqual(wanted)
-      expect(said.filter((event) => event._tag === "Exited" && event.code === 0)).toHaveLength(spans.length)
+      expect(said.filter((event) => event._tag === "Encoded")).toHaveLength(spans.length)
       for (const [start, frames] of spans) {
         const kept = yield* fs.readFile(path.join(directory, `${name}-${start}.raw`))
         expect(Buffer.compare(kept, joined(all.slice(start, start + frames))), `${name} ${start}`).toBe(0)
@@ -360,7 +418,7 @@ it.live("gives up the frames of a recording that ends early: one like them is dr
     // Its process fails with others on their way.
     yield* through
       .record({ ...one, parts: [{ ...one.parts[0], command: ["sh", "-c", "head -c 64 > /dev/null; exit 3"] }] }, scene)
-      .pipe(Stream.runDrain)
+      .pipe(Stream.runDrain, Effect.flip)
     // Every frame is still there to draw, from the cache or anew, and to record.
     const after = yield* Effect.forEach(
       Array.from({ length: count }, (_, frame) => frame),

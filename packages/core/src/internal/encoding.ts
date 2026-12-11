@@ -8,7 +8,7 @@ import * as Path from "effect/Path"
 import * as Schema from "effect/Schema"
 import * as Stream from "effect/Stream"
 import type * as Tracer from "effect/Tracer"
-import type { Canvas, DrawError, Part, Thumbnail } from "../render/rasterizer.ts"
+import { type Canvas, type DrawError, type Part, PartError, type Thumbnail } from "../render/rasterizer.ts"
 import * as Soundtrack from "../render/soundtrack.ts"
 import { FfmpegUnavailableError } from "./ffmpeg.ts"
 import { FrameIndex } from "./frame.ts"
@@ -469,8 +469,6 @@ export const record = <E>(
         }
       >()
       const tracer = yield* Effect.tracer
-      // Pieces stopped before they ended, which another's failure explains, or nothing does.
-      let stopped: string | undefined
       const recorded = canvas.record(
         format === "mp4"
           ? { ...size, pixels: "yuv420p", background: "#000000" }
@@ -525,33 +523,35 @@ export const record = <E>(
                 color: event.color,
                 thumbnail: event.thumbnail,
               }
-              return Option.some(said)
-            }
-            if (event._tag === "Unavailable") {
-              return yield* encoderError(new FfmpegUnavailableError({ tool: "ffmpeg", cause: event.reason }))
-            }
-            if (event._tag === "Stopped") {
-              stopped ??= `the encoder of piece ${event.part + 1} was stopped before its end`
-              return Option.none<Said>()
-            }
-            if (event.code !== 0) {
-              return yield* encoderError(new FfmpegFailedError({ exitCode: event.code, log: logOf(event.stderr) }))
+              return said
             }
             const said: Said = { _tag: "Encoded", piece: event.part, timings: timings(event.stderr) }
-            return Option.some(said)
+            return said
           }),
         ),
-        Stream.filter(Option.isSome),
-        Stream.map(({ value }) => value),
-        Stream.concat(
-          Stream.unwrap(
-            Effect.suspend(() =>
-              stopped === undefined
-                ? Effect.succeed(Stream.empty)
-                : Effect.fail(encoderError(new FfmpegFailedError({ log: stopped }))),
-            ),
-          ),
-        ),
+        // A piece that wasn't encoded, as what became of its FFmpeg.
+        Stream.mapError((error) => {
+          if (!(error instanceof PartError)) return error
+          const { reason } = error
+          switch (reason._tag) {
+            case "ProcessNotStartedError":
+              return encoderError(new FfmpegUnavailableError({ tool: "ffmpeg", cause: reason.cause }))
+            case "ProcessFailedError":
+              return encoderError(new FfmpegFailedError({ exitCode: reason.code, log: logOf(reason.stderr) }))
+            case "ProcessKilledError":
+              return encoderError(
+                new FfmpegFailedError({
+                  log: `the encoder of piece ${error.part + 1} was ended by ${reason.signal}\n${logOf(reason.stderr)}`,
+                }),
+              )
+            case "ProcessLeftEarlyError":
+              return encoderError(
+                new FfmpegFailedError({
+                  log: `the encoder of piece ${error.part + 1} exited before taking every frame\n${logOf(reason.stderr)}`,
+                }),
+              )
+          }
+        }),
       )
     }),
   )
