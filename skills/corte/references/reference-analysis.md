@@ -13,17 +13,19 @@ scripts or run dozens of `ffmpeg` passes:
 # 1. Exact format, frame rate, duration, and streams
 ffprobe -v error -show_entries format=duration:stream=codec_type,codec_name,width,height,r_frame_rate -of json ref.mp4
 
-# 2. Whole-clip overview sheet (adjust fps so ~12-18 frames cover the clip)
-ffmpeg -v error -i ref.mp4 -vf "fps=2,scale=360:-2,tile=6x3" -frames:v 1 out/ref-overview.png
+# 2. Whole-clip overview sheet, each frame labeled with its timecode
+corte strip ref.mp4 --samples 18 --output out/ref-overview.png
 
 # 3. Consecutive frames around the main cut or fastest move (e.g., frames 84-99)
 ffmpeg -v error -i ref.mp4 -vf "select='between(n,84,99)',scale=360:-2,tile=4x4" -frames:v 1 out/ref-cut.png
 ```
 
-If the reference has audio, run one quick loudness/silence probe:
+If the reference has audio, listen to it: its loudness, true peak and, with `corte install
+hearing`, its words phrase by phrase at their timecodes. For its silences, one probe:
 
 ```sh
-ffmpeg -hide_banner -nostats -i ref.mp4 -af "silencedetect=noise=-35dB:d=0.15,ebur128=peak=true" -f null - 2>&1 | grep -E "silence_|I:|Peak:"
+corte listen ref.mp4
+ffmpeg -hide_banner -nostats -i ref.mp4 -af "silencedetect=noise=-35dB:d=0.15" -f null - 2>&1 | grep silence_
 ```
 
 Read `out/ref-overview.png` and `out/ref-cut.png` before designing.

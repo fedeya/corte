@@ -325,10 +325,9 @@ ffmpeg -i in.mp4 -vf "scale=1920:1080:force_original_aspect_ratio=decrease,pad=1
 # One frame, or two a second
 ffmpeg -ss 3 -i in.mp4 -frames:v 1 f.png
 ffmpeg -i in.mp4 -vf fps=2 frames/%05d.png
-# A contact sheet of a finished file (one frame every 2 s, 6 across)
-ffmpeg -i film.mp4 -vf "fps=1/2,scale=320:-2,tile=6x5" -frames:v 1 sheet.png
-# Loudness of a file corte didn't make: measure it, then bring it to -14 LUFS, the picture copied
-ffmpeg -hide_banner -nostats -i in.mp4 -af ebur128=peak=true -f null - 2>&1 | tail -12
+# A contact sheet of a finished file, each frame labeled with its timecode: corte strip reads any video
+corte strip film.mp4 --samples 24 --output sheet.png
+# Loudness of a file corte didn't make (corte listen in.mp4 measures it), brought to -14 LUFS, the picture copied
 ffmpeg -i in.mp4 -c:v copy -af loudnorm=I=-14:TP=-1.5:LRA=11 -ar 48000 -c:a aac -b:a 192k out.mp4
 # Smaller, for X: a cap on the bitrate, keyframes every 2 s
 ffmpeg -i film.mp4 -c:v libx264 -profile:v high -crf 20 -maxrate 12M -bufsize 24M -pix_fmt yuv420p -g 60 -c:a copy -movflags +faststart film-x.mp4

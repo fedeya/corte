@@ -373,6 +373,23 @@ describe("a command's card", () => {
     }),
   )
 
+  it.effect("lists what a model heard in a rendered file, phrase by phrase, at its timecode", () =>
+    Effect.gen(function* () {
+      const file: Cards.Listen = {
+        ...listened,
+        file: "out/film.mp4",
+        lines: [],
+        listened: [],
+        phrases: [{ startFrame: 45, endFrame: 120, timecode: "00:00:01:15", text: "The box lights up on every beat." }],
+      }
+      const text = (yield* drawn(file)).join("\n")
+      expect(text).toContain("heard, phrase by phrase")
+      expect(text).toMatch(/00:00:01:15 “The box lights up on every beat\.”/)
+      expect(text).not.toContain("voices, in dB")
+      expect((yield* drawn({ ...file, phrases: [] })).join("\n")).toContain("no words heard")
+    }),
+  )
+
   it.effect("says how loud what the film listens to runs, and its onsets", () =>
     Effect.gen(function* () {
       const text = (yield* drawn(listened)).join("\n")

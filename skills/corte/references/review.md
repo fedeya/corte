@@ -32,6 +32,7 @@ blind screenings and taste files belong to `corte-director`.)
 | Revision pixel diff | `corte snapshot save ...` before edit, `corte snapshot check Film.ts --json` after |
 | Layout boxes & sizes | `corte inspect Film.ts --at <f> --json` |
 | Footage text / state changes | `corte find screen.mp4 --text "..."` or `--changes --region x,y,w,h` |
+| The render as delivered | `corte strip out/film.mp4 --samples 24 --output out/render.png` (timecoded) and `corte listen out/film.mp4`: no rebuild, so an older version's file reads too |
 | Dense consecutive frames | `ffmpeg -i out/film.mp4 -vf "select='between(n,120,151)',scale=320:-2,tile=8x4" -frames:v 1 out/dense.png` |
 | Whole-film decode & probe | `ffprobe -v error -show_entries format=duration:stream=codec_name,width,height,r_frame_rate -of compact out/film.mp4` and `ffmpeg -v error -i out/film.mp4 -f null -` |
 

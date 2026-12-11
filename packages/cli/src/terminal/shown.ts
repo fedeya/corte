@@ -216,6 +216,18 @@ export const Listen = Schema.TaggedStruct("Listen", {
       onsets: Schema.Array(Schema.Int),
     }),
   ),
+  /** What a model heard in a rendered file, phrase by phrase: a file has no lines to hold it against. */
+  phrases: Schema.optional(
+    Schema.Array(
+      Schema.Struct({
+        startFrame: Schema.Int,
+        endFrame: Schema.Int,
+        /** Its start's timecode, at the file's own times, which needn't keep to its rate. */
+        timecode: Schema.String,
+        text: Schema.String,
+      }),
+    ),
+  ),
   warnings: Schema.Array(Warning),
   fps: Schema.Finite,
   hint: Schema.optional(Schema.String),
