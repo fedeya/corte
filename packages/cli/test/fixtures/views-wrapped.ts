@@ -1,5 +1,5 @@
 import { Effect } from "effect"
-import { Composition, Film, Video } from "corte-video"
+import { Film, Video } from "corte-video"
 
 // A film for the CLI's tests whose views are where a view's root element doesn't name them: one
 // that returns another view, one that returns a window of time, one a column stretches, one whose
@@ -76,9 +76,6 @@ const Root = Video.view({
     ),
 })
 
-export default Composition.entry(
-  Film.composition({
-    video: { width: 320, height: 180, fps: 10 },
-    timeline: () => Film.shot(Root, Effect.sleep("1 second")),
-  }),
+export default Film.entry(
+  Film.make({ video: { width: 320, height: 180, fps: 10 }, timeline: () => Film.shot(Root, Effect.sleep("1 second")) }),
 )

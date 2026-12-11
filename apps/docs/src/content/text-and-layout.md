@@ -12,7 +12,7 @@ A font face is a value, like an image: make it once, declare it in `assets.fonts
 
 ```ts
 import { Effect } from "effect"
-import { Assets, Composition, Film, GoogleFonts, Video } from "corte-video"
+import { Assets, Film, GoogleFonts, Video } from "corte-video"
 
 const Body = GoogleFonts.Inter()
 const Bold = GoogleFonts.Inter({ weight: 700 })
@@ -28,8 +28,8 @@ const Title = Video.view({
       .children("const ", h.span.style({ fill: "#DCFF47", font: Code }).children("space")),
 })
 
-export default Composition.entry(
-  Film.composition({
+export default Film.entry(
+  Film.make({
     video: { width: 1920, height: 1080, fps: 30 },
     assets: { fonts: [Body, Bold, Code, Brand] },
     timeline: () => Film.shot(Title, Effect.void, { length: "2 seconds" }),
@@ -373,7 +373,7 @@ A layout that contradicts itself, such as a size of `"fill"` where nothing bound
 
 When a view needs to know where the letters go, lay the text out with `Text.layout` and draw the label from it with `h.label.layout`. The layout is a value: the text's box, its lines (each with its stretch of the text, its baseline and its width) and its clusters (each letter, ligature or emoji the shaper keeps together, with where it starts, how far it advances, and its glyphs' outline as a `Path.Region`). It's laid out by the same engine as a label, so the label drawn from it sets every letter where the layout says, and what the view draws from the layout stays on its letters when the style changes. `Text.find(layout, "word")` finds a word's clusters by its text.
 
-`Text.layout` returns a `Result`: it fails with a `TextLayoutError` when a face isn't declared in the composition's fonts. After `.layout`, a label's style takes only how it's painted and moves, and its geometry only where it goes; its children, if it has any, split the layout's text into spans that paint and move.
+`Text.layout` returns a `Result`: it fails with a `TextLayoutError` when a face isn't declared in the film's fonts. After `.layout`, a label's style takes only how it's painted and moves, and its geometry only where it goes; its children, if it has any, split the layout's text into spans that paint and move.
 
 ```ts
 import { Result } from "effect"

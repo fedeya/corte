@@ -1,5 +1,5 @@
 import { Effect } from "effect"
-import { Composition, Film, GoogleFonts, Scene, Video } from "corte-video"
+import { Film, GoogleFonts, Scene, Video } from "corte-video"
 import { ClacPlays, light } from "../cast.ts"
 
 const Mono = GoogleFonts.JetBrains_Mono({ weight: 500 })
@@ -31,8 +31,8 @@ const Retro = Video.view({
 })
 // #endregion
 
-export default Composition.entry(
-  Film.composition({
+export default Film.entry(
+  Film.make({
     video: { width: 1280, height: 720, fps: 30 },
     assets: { fonts: [Mono], images: [ClacPlays] },
     timeline: () => Film.shot(Retro, Effect.void, { length: "2 seconds" }),

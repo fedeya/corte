@@ -2,8 +2,8 @@ import { expect, it } from "@effect/vitest"
 import { Effect, FileSystem, Layer, Path, Schema } from "effect"
 import { assets } from "../../../examples/hello-video/settings.ts"
 import { interpolate, noise, progress, random, spring, Track } from "corte-video/Animation"
-import { FrameIndex, make, prepare } from "corte-video/Composition"
-import { Easing, Assets, type Rasterizer, Scene, Skia, Video, VideoUI } from "corte-video"
+import { FrameIndex, prepare } from "corte-video/Film"
+import { Easing, Assets, Film, type Rasterizer, Scene, Skia, Video, VideoUI } from "corte-video"
 import * as Layout from "../src/render/layout.ts"
 import * as Strip from "../src/render/strip.ts"
 import { layoutText } from "../src/render/text-lines.ts"
@@ -502,53 +502,42 @@ it.effect("measures text from the declared fonts' own tables", () =>
   }).pipe(Effect.provide(services)),
 )
 
-it.effect("draws exact frames of a scene in a strip, counted from the scene's start", () =>
+it.effect("draws exact frames of a shot in a strip, counted from the shot's start", () =>
   Effect.gen(function* () {
-    const format = { width: 32, height: 16, fps: 10 }
+    const video = { width: 32, height: 16, fps: 10 }
+    const Blank = Video.view({ name: "Blank", view: (h) => h.group() })
+    const made = yield* prepare(
+      Film.make({
+        video,
+        assets,
+        timeline: () =>
+          Effect.gen(function* () {
+            const { fonts } = yield* Assets.Assets
+            expect(fonts.defaultFamily).toBe("Inter")
+            yield* Film.shot(Blank, { key: "a", length: "0.3 seconds" })
+            yield* Film.shot(Blank, { key: "b", length: "0.3 seconds" })
+          }),
+      }),
+    )
+    // The frames the strip asks the film for.
     const seen: Array<number> = []
-    const composition = make({
-      video: { ...format, durationInFrames: 6 },
-      assets,
-      scenes: [
-        { name: "a", startFrame: FrameIndex.make(0), durationInFrames: 3 },
-        { name: "b", startFrame: FrameIndex.make(3), durationInFrames: 3 },
-      ],
-      prepare: () =>
-        Effect.gen(function* () {
-          const { fonts } = yield* Assets.Assets
-          expect(fonts.defaultFamily).toBe("Inter")
-          return (frame: FrameIndex) =>
-            Effect.sync(() => {
-              seen.push(frame)
-              return Scene.Frame({ width: format.width, height: format.height, root: Scene.Group({ children: [] }) })
-            })
-        }),
-    })
-    const prepared = yield* prepare(composition, undefined)
+    const prepared: typeof made = {
+      ...made,
+      sceneAt: (frame) => Effect.suspend(() => (seen.push(frame), made.sceneAt(frame))),
+    }
 
     const fs = yield* FileSystem.FileSystem
     const path = yield* Path.Path
     const output = path.join(yield* fs.makeTempDirectoryScoped(), "sheet.png")
-    const scene = prepared.scenes[1]?.name
-    yield* Strip.write(prepared, { output, scene, frames: [FrameIndex.make(0), FrameIndex.make(2)] })
+    const shot = prepared.shots[1]?.key
+    yield* Strip.write(prepared, { output, shot, frames: [FrameIndex.make(0), FrameIndex.make(2)] })
     expect(seen).toEqual([3, 5])
     expect(yield* fs.exists(output)).toBe(true)
-    const outside = yield* Effect.flip(Strip.write(prepared, { output, scene, frames: [FrameIndex.make(3)] }))
+    const outside = yield* Effect.flip(Strip.write(prepared, { output, shot, frames: [FrameIndex.make(3)] }))
     expect(outside._tag).toBe("FrameError")
     expect(outside.message).toContain("outside")
     // A film with no font has frames without labels.
-    const fontless = yield* prepare(
-      make({
-        video: { ...format, durationInFrames: 1 },
-        prepare: () =>
-          Effect.succeed(() =>
-            Effect.succeed(
-              Scene.Frame({ width: format.width, height: format.height, root: Scene.Group({ children: [] }) }),
-            ),
-          ),
-      }),
-      undefined,
-    )
+    const fontless = yield* prepare(Film.make({ video, timeline: () => Film.shot(Blank, { length: "0.1 seconds" }) }))
     yield* Strip.write(fontless, { output, frames: [FrameIndex.make(0)] })
   }).pipe(withCache, Effect.scoped, Effect.provide(Skia.layer.pipe(Layer.provideMerge(services)))),
 )

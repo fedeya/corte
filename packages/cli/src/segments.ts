@@ -6,7 +6,7 @@ import * as Path from "effect/Path"
 import * as Stream from "effect/Stream"
 import * as ChildProcess from "effect/process/ChildProcess"
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner"
-import * as Composition from "@corte/core/Composition"
+import * as Film from "@corte/core/Film"
 import * as MovieInternal from "@corte/core/internal/movie"
 import * as Rate from "@corte/core/internal/rate"
 import * as Reuse from "@corte/core/internal/reuse"
@@ -132,7 +132,7 @@ export const render = Effect.fnUntraced(function* <E>({
   cache,
   rasterizer,
   span,
-  scene,
+  shot,
   selection,
   output,
   silent,
@@ -141,13 +141,13 @@ export const render = Effect.fnUntraced(function* <E>({
   monitor,
   measured,
 }: {
-  readonly prepared: Composition.Prepared<E>
+  readonly prepared: Film.Prepared<E>
   readonly cache: Reuse.Reuse
   readonly rasterizer: Rasterizer.Rasterizer["Service"]
-  /** The frames rendered, in the composition's own. */
+  /** The frames rendered, in the film's own. */
   readonly span: Movie.Span
-  /** What was asked for, for the sound: a scene, a span of it or of the film. */
-  readonly scene: string | undefined
+  /** What was asked for, for the sound: a shot, a span of it or of the film. */
+  readonly shot: string | undefined
   readonly selection: Movie.Span | undefined
   readonly output: string
   readonly silent: boolean
@@ -172,7 +172,7 @@ export const render = Effect.fnUntraced(function* <E>({
       return yield* Effect.forEach(
         Array.from({ length: span.durationInFrames }, (_, index) => index),
         (index) =>
-          Effect.flatMap(prepared.sceneAt(Composition.FrameIndex.make(span.startFrame + index)), (frame) =>
+          Effect.flatMap(prepared.sceneAt(Film.FrameIndex.make(span.startFrame + index)), (frame) =>
             keyOf(frame, transparent ? undefined : "#000000"),
           ),
         { concurrency: parallel },
@@ -180,7 +180,7 @@ export const render = Effect.fnUntraced(function* <E>({
     }),
   )
   const starts = new Set(
-    prepared.scenes
+    prepared.shots
       .map((shot) => shot.startFrame - span.startFrame)
       .filter((start) => start > 0 && start < span.durationInFrames),
   )
@@ -301,7 +301,7 @@ export const render = Effect.fnUntraced(function* <E>({
     ? false
     : yield* Movie.soundtrack(prepared, {
         output: sound,
-        ...(scene === undefined ? {} : { scene }),
+        ...(shot === undefined ? {} : { shot }),
         ...(selection === undefined ? {} : { span: selection }),
       })
   yield* monitor.phase(`joining ${ordered.length} segments${mixed ? " over the sound" : ""}`)

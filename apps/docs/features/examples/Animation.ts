@@ -1,12 +1,5 @@
 import { Effect, Schema } from "effect"
-import {
-  Animation,
-  Composition,
-  Easing,
-  Film,
-  GoogleFonts,
-  Video,
-} from "corte-video"
+import { Animation, Easing, Film, GoogleFonts, Video } from "corte-video"
 import { ClacHops, ink, mid, paper } from "../cast.ts"
 
 // Three Clacs cross the stage, one bouncing, one on a spring and one easing out, and
@@ -92,8 +85,8 @@ const Easings = Video.view({
 })
 // #endregion
 
-export default Composition.entry(
-  Film.composition({
+export default Film.entry(
+  Film.make({
     video: { width: 1920, height: 1080, fps },
     assets: { fonts: [Mono], images: [ClacHops] },
     timeline: () =>

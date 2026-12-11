@@ -1,4 +1,4 @@
-import type * as Composition from "@corte/core/Composition"
+import type * as Film from "@corte/core/Film"
 import * as Png from "@corte/core/internal/png"
 import * as Scene from "@corte/core/Scene"
 import type * as Rhythm from "./rhythm.ts"
@@ -9,7 +9,7 @@ import type * as Rhythm from "./rhythm.ts"
 
 /** An image a picture draws, as the rasterizer is given it. */
 export type Image =
-  Composition.Prepared<never>["assets"]["images"] extends ReadonlyMap<Scene.AssetId, infer Loaded> ? Loaded : never
+  Film.Prepared<never>["assets"]["images"] extends ReadonlyMap<Scene.AssetId, infer Loaded> ? Loaded : never
 
 /** What the picture is drawn from. */
 export interface Drawing {
@@ -186,7 +186,7 @@ export const draw = ({ plan, report, motiongram, rows, thumbnails, labeled }: Dr
   for (const shot of plan.shots) {
     nodes.push(
       vertical(xOf(shot.startFrame), 16, names - 16 - gap, ink, 1, 0.18),
-      ...label(shot.name, xOf(shot.startFrame) + 4, names + 14, 13),
+      ...label(shot.key, xOf(shot.startFrame) + 4, names + 14, 13),
     )
   }
   top += 22

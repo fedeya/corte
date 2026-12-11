@@ -35,7 +35,7 @@ const program = Effect.gen(function* () {
   const docs = yield* path.fromFileUrl(new URL("..", import.meta.url))
   // The film imports the same npm release, which ships with prebuilt Skia.
   const cli = yield* path.fromFileUrl(new URL(cortePackage.bin.corte, import.meta.resolve("corte-og/package.json")))
-  const composition = path.resolve(docs, "og/card.ts")
+  const film = path.resolve(docs, "og/card.ts")
 
   const guides = yield* readGuides(path.join(docs, "src/content"))
   const modules = yield* Schema.decodeEffect(ReferenceJson)(
@@ -77,7 +77,7 @@ const program = Effect.gen(function* () {
         const jpg = path.join(docs, "public", card.path)
         yield* fs.writeFileString(input, JSON.stringify(card.props))
         yield* fs.makeDirectory(path.dirname(jpg), { recursive: true })
-        yield* run("bun", [cli, "frame", composition, "--input", input, "--at", "0", "--output", jpg])
+        yield* run("bun", [cli, "frame", film, "--input", input, "--at", "0", "--output", jpg])
         yield* Console.log(card.path)
       }),
     { concurrency: 4, discard: true },

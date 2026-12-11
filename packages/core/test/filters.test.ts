@@ -164,9 +164,7 @@ it.effect("fails a frame whose filter isn't declared, and a declaration that tak
   Effect.gen(function* () {
     const { canvas } = yield* skia(fonts)
     const missing = yield* Effect.flip(canvas.rgba(card({ x: 30, y: 20 }, 1, [Middle.with({})])))
-    expect(missing.message).toBe(
-      'Filter "Middle" is not declared in the composition assets: declare it in assets.sources',
-    )
+    expect(missing.message).toBe(`Filter "Middle" is not declared in the film's assets: declare it in assets.sources`)
 
     const Taken = Pixels.filter("corte/Dither", { params: Schema.Struct({}), draw: () => {} })
     const taken = yield* Effect.flip(skia({ ...fonts, sources: [Taken] }))

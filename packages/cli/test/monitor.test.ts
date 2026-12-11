@@ -200,7 +200,7 @@ const run = <A, E>(effect: Effect.Effect<A, E, Stdio.Stdio | Terminal.Terminal>,
 
 const plan: Monitor.Plan = {
   file: "Film.ts",
-  scene: undefined,
+  shot: undefined,
   width: 1920,
   height: 1080,
   fps: 30,

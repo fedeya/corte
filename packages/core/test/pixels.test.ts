@@ -148,7 +148,7 @@ it.effect("fails with the source that's missing, the params that don't fit, or w
       canvas.rgba(frame(Scene.Pixels({ at: { x: 0, y: 0 }, source: "nowhere", width: 10, height: 10 }))),
     )
     expect(missing).toMatchObject({ _tag: "MissingAsset", kind: "source", key: "nowhere" })
-    expect(missing.message).toBe('Source of pixels "nowhere" is not declared in the composition assets')
+    expect(missing.message).toBe(`Source of pixels "nowhere" is not declared in the film's assets`)
     const unfit = yield* Effect.flip(
       canvas.rgba(
         frame(Scene.Pixels({ at: { x: 0, y: 0 }, source: "Stripes", params: { count: -1 }, width: 10, height: 10 })),

@@ -82,7 +82,7 @@ export const cards: ReadonlyArray<Card> = [
   {
     title: "Transitions",
     text: "Fade, wipe, slide, iris, slice and zoom, centered on the cut.",
-    guide: "compositions",
+    guide: "films",
     show: picture(card("transition"), "A frame of Cuadro mid-transition: the Moon slicing in over 1896 Paris"),
   },
   {
@@ -230,7 +230,7 @@ export interface Tab {
 export const tabs: ReadonlyArray<Tab> = [
   {
     name: "Editing",
-    guide: "compositions",
+    guide: "films",
     lede: 'The timeline is an Effect program in film time: `yield*` means "then", and a sleep waits in the film. Sounds are placed from the same moments as the shots, so a cut never leaves them behind.',
     file: "Editing.ts",
     output: picture(
@@ -364,8 +364,8 @@ export interface Department {
 export const departments: ReadonlyArray<Department> = [
   {
     name: "Editing",
-    guide: "compositions",
-    modules: ["Film", "Composition", "Cut", "Tempo", "Moment"],
+    guide: "films",
+    modules: ["Film", "Cut", "Tempo", "Moment"],
     features: [
       {
         title: "Shots that keep their length",

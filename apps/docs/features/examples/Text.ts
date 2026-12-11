@@ -1,5 +1,5 @@
 import { Effect } from "effect"
-import { Composition, Film, GoogleFonts, Video } from "corte-video"
+import { Film, GoogleFonts, Video } from "corte-video"
 import { MegaShouts, ink, light, paper } from "../cast.ts"
 
 const Display = GoogleFonts.Limelight()
@@ -35,8 +35,8 @@ const Shout = Video.view({
 })
 // #endregion
 
-export default Composition.entry(
-  Film.composition({
+export default Film.entry(
+  Film.make({
     video: { width: 1280, height: 720, fps: 30 },
     assets: { fonts: [Display], images: [MegaShouts] },
     timeline: () => Film.shot(Shout, Effect.void, { length: "2 seconds" }),

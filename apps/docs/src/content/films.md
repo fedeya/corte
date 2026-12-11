@@ -115,7 +115,7 @@ A `Moment` isn't a number, so you can't pass one where frames or milliseconds go
 
 ```ts
 import { Effect, Schema } from "effect"
-import { Composition, Easing, Film, Moment, Sound, Video } from "corte-video"
+import { Easing, Film, Moment, Sound, Video } from "corte-video"
 
 const thud = Sound.synth("thud", {
   length: "0.4 seconds",
@@ -140,8 +140,8 @@ const Ball = Video.view({
   },
 })
 
-export default Composition.entry(
-  Film.composition({
+export default Film.entry(
+  Film.make({
     video: { width: 1280, height: 720, fps: 30 },
     timeline: () =>
       Film.shot(
@@ -205,7 +205,7 @@ A program that runs past a fixed `length` fails the layout with a `ShotOverrunEr
 
 At the end of a shot, its Scope closes: a loop or an overlay started in it stops at the cut. A sound played once keeps playing to its end. Cleanup that waits in film time can delay the cut.
 
-Two shots of the same view need different `key`s. The key also names the shot in `corte timeline` and in `--scene`.
+Two shots of the same view need different `key`s. A key is unique in the film: it names the shot in `corte timeline`, in `--shot` and in errors.
 
 ### Transitions
 
@@ -284,7 +284,7 @@ const PaperBurn = Transition.make("PaperBurn", {
 const Day = Video.view({ name: "Day", view: (h) => h.group.style({ fill: "#FFD048" }) })
 const Night = Video.view({ name: "Night", view: (h) => h.group.style({ fill: "#141222" }) })
 
-export const customTransition = Film.composition({
+export const customTransition = Film.make({
   video: { width: 1920, height: 1080, fps: 30 },
   assets: { sources: [Burn] },
   timeline: () =>
@@ -358,7 +358,7 @@ To play something on every beat, use `Tempo.lines`. A sleep of one beat in a loo
 
 ```ts
 import { Effect, Stream } from "effect"
-import { Composition, Film, Foley, Sound, Tempo, Video } from "corte-video"
+import { Film, Foley, Sound, Tempo, Video } from "corte-video"
 
 const Floor = Video.view({
   name: "Floor",
@@ -375,10 +375,10 @@ const groove = Tempo.lines("beat", { orNow: true }).pipe(
 // Three seconds in, the tempo goes up: the clicks that follow come faster.
 const faster = Effect.andThen(Effect.sleep("3 seconds"), Tempo.set({ bpm: 140 }))
 
-export default Film.composition({
+export default Film.make({
   video: { width: 1280, height: 720, fps: 30 },
   timeline: () => Film.shot(Floor, Effect.all([groove, faster], { concurrency: 2 })),
-}).pipe(Composition.provide(Tempo.layer({ bpm: 96 })), Composition.entry)
+}).pipe(Film.provide(Tempo.layer({ bpm: 96 })), Film.entry)
 ```
 
 A view keeps time with the beat by reading the cut. `Cut.beat(cut, moment)` says which beat and bar the moment is on, and `phase`, how far through the beat. Nothing in the view knows the tempo, so if you change it, every pulse moves with it:
@@ -505,11 +505,11 @@ A nest takes no time on the film's timeline. Its sound is mixed once, alone, in 
 
 ## Props
 
-A film can take props, from a JSON file given to `corte render --input`. Give `Film.composition` a Schema, and its timeline gets the decoded props:
+A film can take props, from a JSON file given to `corte render --input`. Give `Film.make` a Schema, and its timeline gets the decoded props:
 
 ```ts
 import { Effect, Schema } from "effect"
-import { Composition, Film, Video } from "corte-video"
+import { Film, Video } from "corte-video"
 
 const Title = Video.view({
   name: "Title",
@@ -523,8 +523,8 @@ const Title = Video.view({
   },
 })
 
-export default Composition.entry(
-  Film.composition({
+export default Film.entry(
+  Film.make({
     video: { width: 1080, height: 1080, fps: 30 },
     props: Schema.Struct({ title: Schema.String }),
     timeline: ({ title }) => Film.shot(Title, Effect.succeed({ text: title }), { length: "3 seconds" }),
@@ -541,11 +541,11 @@ An unknown key is an error, not ignored. Give a prop a default with `Schema.with
 
 ## Services
 
-What the timeline needs, such as a `Tempo`, a voice or a service of your own, shows up in the film's type. `Composition.provide` gives it, as `Effect.provide` does. `Composition.entry` doesn't compile until everything the `corte` command can't provide is provided, and the error names what's missing.
+What the timeline needs, such as a `Tempo`, a voice or a service of your own, shows up in the film's type. `Film.provide` gives it, as `Effect.provide` does. `Film.entry` doesn't compile until everything the `corte` command can't provide is provided, and the error names what's missing.
 
 ```ts
 import { Context, Effect, Layer } from "effect"
-import { Composition, Film, Video } from "corte-video"
+import { Film, Video } from "corte-video"
 
 class Stats extends Context.Service<Stats, { readonly visitors: number }>()("Stats") {}
 
@@ -558,45 +558,51 @@ const Count = Video.view({
       .children("…"),
 })
 
-export default Film.composition({
+export default Film.make({
   video: { width: 1280, height: 720, fps: 30 },
   timeline: () =>
     Effect.gen(function* () {
       const { visitors } = yield* Stats
       yield* Film.shot(Count, Effect.void, { length: `${Math.min(10, visitors)} seconds` })
     }),
-}).pipe(Composition.provide(Layer.succeed(Stats, { visitors: 4 })), Composition.entry)
+}).pipe(Film.provide(Layer.succeed(Stats, { visitors: 4 })), Film.entry)
 ```
 
 Layers are built once per render, before the assets load. A connection opened in one serves every frame and closes when the render ends.
 
-## Compositions by hand
+## Frames outside a film
 
-`Composition.make` builds a composition without a timeline: a size, a length, and a `prepare` that returns a function from a frame to a `Scene.Frame`. It has no sound. Use it for frames you compute directly in the scene IR (see [Drawing](/docs/drawing), "The scene IR").
+`corte frame`, `check` and `render` take a film, what `Film.make` makes. A picture computed from the frame number is a view that reads `Video.Time`, in a film of one shot (see [The moment](#the-moment)), and every command reads it.
+
+Frames that don't come from a view need no film: scene IR you build yourself, or that another program wrote as JSON (see [Drawing](/docs/drawing), "The scene IR"). A program of yours draws them with the `Rasterizer` and writes them with `Movie.write`. The `corte` commands don't read them.
 
 ```ts
-import { Effect, Schema } from "effect"
-import { Composition, Scene } from "corte-video"
+import { Effect, Stream } from "effect"
+import { Assets, Movie, Rasterizer, Scene } from "corte-video"
 
-export default Composition.entry(
-  Composition.make({
-    video: { width: 1080, height: 1080, fps: 30, durationInFrames: 90 },
-    props: Schema.Struct({ title: Schema.String }),
-    prepare: ({ title }) =>
-      Effect.succeed((frame: Composition.FrameIndex) =>
-        Effect.succeed(
-          Scene.Frame({
-            width: 1080,
-            height: 1080,
-            root: Scene.Group({
-              fill: `hsl(${frame * 4} 60% 20%)`,
-              children: [Scene.Text({ align: "center", fontSize: 96, fill: "#FFFFFF", text: title })],
-            }),
-          }),
-        ),
-      ),
-  }),
-)
+const video = { width: 1080, height: 1080, fps: 30, durationInFrames: 90 }
+
+// A frame of the scene IR, built by hand: a ground whose hue turns with the frame.
+const hue = (frame: number) =>
+  Scene.Frame({
+    width: video.width,
+    height: video.height,
+    root: Scene.Group({ fill: `hsl(${frame * 4} 60% 20%)`, children: [] }),
+  })
+
+// Run it with `Skia.layer`, which draws, an HTTP client and your platform's services.
+export const write = Effect.gen(function* () {
+  const rasterizer = yield* Rasterizer.Rasterizer
+  const canvas = yield* rasterizer.prepare(yield* Assets.load({}, video))
+  yield* Movie.write({
+    video,
+    output: "out/hues.mp4",
+    frames: Stream.range(0, video.durationInFrames - 1).pipe(
+      // `Scene.decode` checks a frame that no view drew, as corte checks every frame of a film.
+      Stream.mapEffect((frame) => Effect.flatMap(Scene.decode(hue(frame)), (scene) => canvas.rgba(scene))),
+    ),
+  })
+}).pipe(Effect.scoped)
 ```
 
 `VideoUI.prerender` draws a single view to a `Scene.Frame` outside of a film, and `VideoUI.mount` keeps one mounted for a live preview. `Replay.prepare` replays the messages a live preview sent a component, to rebuild its Model at any frame. See the API reference for each.
@@ -616,7 +622,7 @@ A film that can't be laid out fails with a `LayoutError`. Its `reason` says why:
 
 ```ts
 import { Console, Effect } from "effect"
-import { Composition, Film, Video } from "corte-video"
+import { Film, Video } from "corte-video"
 
 const Title = Video.view({
   name: "Title",
@@ -627,13 +633,13 @@ const Title = Video.view({
       .children("Title"),
 })
 
-const film = Film.composition({
+const film = Film.make({
   video: { width: 1280, height: 720, fps: 30 },
   timeline: () =>
     Effect.andThen(Film.shot(Title, Effect.sleep("1 second")), Film.shot(Title, Effect.sleep("1 second"))),
 })
 
-export const program = Composition.prepare(film).pipe(
+export const program = Film.prepare(film).pipe(
   Effect.catchReason("LayoutError", "DuplicateShotError", ({ key }) =>
     Console.error(`Two shots have the key "${key}"`),
   ),

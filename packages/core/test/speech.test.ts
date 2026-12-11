@@ -4,7 +4,7 @@ import { pathToFileURL } from "node:url"
 import { ConfigProvider, Context, Effect, FileSystem, Layer } from "effect"
 import { stereoPcm16, wavSeconds } from "../../../tests/fixtures/wav.ts"
 import { inter } from "../../../examples/hello-video/settings.ts"
-import { Assets, Composition, Film, Speech, Video } from "corte-video"
+import { Assets, Film, Speech, Video } from "corte-video"
 import { services } from "../../../tests/support.ts"
 import * as Chatterbox from "../src/speech/chatterbox.ts"
 import * as SpeechInstall from "../src/speech/install.ts"
@@ -48,7 +48,7 @@ it.effect("trims the silence around a model's takes: a line starts when it's sai
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem
       const spoken: Array<string> = []
-      const film = Film.composition({
+      const film = Film.make({
         video,
         assets: { fonts: [Assets.font("Inter", inter)] },
         timeline: () =>
@@ -60,12 +60,8 @@ it.effect("trims the silence around a model's takes: a line starts when it's sai
             }),
           ),
         captions: { linger: "0.3 seconds" },
-      }).pipe(
-        Composition.provide(
-          Narrator.toLayer(Speech.model("supertonic-3")).pipe(Layer.provide(toneSynthesizer(spoken))),
-        ),
-      )
-      const prepared = yield* Composition.prepare(film, undefined)
+      }).pipe(Film.provide(Narrator.toLayer(Speech.model("supertonic-3")).pipe(Layer.provide(toneSynthesizer(spoken)))))
+      const prepared = yield* Film.prepare(film, undefined)
       // "Hello there." is 12 characters, 0.6 s of tone, and its take keeps 0.18 s around it of the
       // second of silence it was said with: 0.78 s, heard on 8 frames, and it lingers 3.
       expect(prepared.captions).toEqual([{ text: "Hello there.", startFrame: 0, endFrame: 11 }])

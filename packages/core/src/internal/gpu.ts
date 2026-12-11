@@ -241,9 +241,9 @@ export type SolidText = typeof SolidText.Type
 
 /**
  * The GPU that `Space` draws on: a source that needs it says so in its type,
- * and so does every composition that declares one. Provide `Gpu.layer`, corte's own renderer, at
+ * and so does every film that declares one. Provide `Gpu.layer`, corte's own renderer, at
  * the edge of the program with the platform's layers; it opens the renderer only when a source
- * first asks, so a composition that draws nothing on the GPU runs anywhere with it provided. A test
+ * first asks, so a film that draws nothing on the GPU runs anywhere with it provided. A test
  * can provide another implementation.
  *
  * @category services

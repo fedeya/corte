@@ -2,7 +2,7 @@ import { describe, expect, it } from "@effect/vitest"
 import { Duration, Effect, Option, pipe, Schema } from "effect"
 import { Component } from "effect/ui"
 import { assets } from "../../../examples/hello-video/settings.ts"
-import { Composition, Cut, Film, Mix, Moment, Sound, Tempo, Transition, Video } from "corte-video"
+import { Cut, Film, Mix, Moment, Sound, Tempo, Transition, Video } from "corte-video"
 import { services, skiaOver } from "../../../tests/support.ts"
 import { clipsOf, stripsOf } from "../../../tests/fixtures/mix.ts"
 
@@ -37,13 +37,12 @@ const Blue = Video.view({
     ),
 })
 
-const prepare = <E, Props>(composition: Composition.Composition<E, never, Props>) =>
-  Composition.prepare(composition, undefined)
+const prepare = <Props, E>(film: Film.Film<Props, E>) => Film.prepare(film, undefined)
 
-describe("Film.composition", () => {
+describe("Film.make", () => {
   it.effect("draws each frame from the shot on screen, blending two over a transition centred on their cut", () =>
     Effect.gen(function* () {
-      const film = Film.composition({
+      const film = Film.make({
         video,
         assets,
         timeline: () =>
@@ -54,10 +53,14 @@ describe("Film.composition", () => {
       })
       const prepared = yield* prepare(film)
       expect(prepared.video).toEqual({ ...video, durationInFrames: 20 })
-      expect(prepared.scenes).toEqual([
-        { name: "Red", startFrame: 0, durationInFrames: 10 },
+      // Each shot by its key and its view, where it is in film time and the frames it's on screen.
+      expect(prepared.shots).toEqual([
+        { key: "Red", view: "Red", start: Moment.zero, end: at(1), startFrame: 0, durationInFrames: 10 },
         {
-          name: "Blue",
+          key: "Blue",
+          view: "Blue",
+          start: at(1),
+          end: at(2),
           startFrame: 10,
           durationInFrames: 10,
           transition: { name: "fade", startFrame: 8, durationInFrames: 4 },
@@ -65,7 +68,7 @@ describe("Film.composition", () => {
       ])
       const { look } = yield* skiaOver(prepared.assets)
       const frame = Effect.fnUntraced(function* (index: number) {
-        return yield* look(yield* prepared.sceneAt(Composition.FrameIndex.make(index)))
+        return yield* look(yield* prepared.sceneAt(Film.FrameIndex.make(index)))
       })
       // Before the transition: the red shot, at its own frame.
       const five = yield* frame(5)
@@ -85,7 +88,7 @@ describe("Film.composition", () => {
       expect(twelve.at(20, 5)).toEqual([0, 0, 128])
       expect(twelve.inkColumns()).toHaveLength(13)
 
-      const past = yield* Effect.flip(prepared.sceneAt(Composition.FrameIndex.make(20)))
+      const past = yield* Effect.flip(prepared.sceneAt(Film.FrameIndex.make(20)))
       expect(past._tag === "FrameError" && past.reason._tag).toBe("FrameOutOfRangeError")
     }).pipe(Effect.provide(services)),
   )
@@ -94,7 +97,7 @@ describe("Film.composition", () => {
     Effect.gen(function* () {
       const tick = Sound.synth("tick", { length: "50 millis", render: () => 0.5 })
       const prepared = yield* prepare(
-        Film.composition({
+        Film.make({
           video,
           assets,
           timeline: () =>
@@ -112,32 +115,31 @@ describe("Film.composition", () => {
         }),
       )
       // Blue starts at 1.05 s, in frame 10: it's on screen from there, its fade centred on 1 s.
-      expect(prepared.scenes).toEqual([
-        { name: "Red", startFrame: 0, durationInFrames: 10 },
+      expect(prepared.shots).toEqual([
+        { key: "Red", view: "Red", start: Moment.zero, end: at(1.05), startFrame: 0, durationInFrames: 10 },
         {
-          name: "Blue",
+          key: "Blue",
+          view: "Blue",
+          start: at(1.05),
+          end: at(2.05),
           startFrame: 10,
           durationInFrames: 11,
           transition: { name: "fade", startFrame: 8, durationInFrames: 4 },
         },
       ])
       const { look } = yield* skiaOver(prepared.assets)
-      const [, , blue = 0] = (yield* look(yield* prepared.sceneAt(Composition.FrameIndex.make(12)))).at(20, 5)
+      const [, , blue = 0] = (yield* look(yield* prepared.sceneAt(Film.FrameIndex.make(12)))).at(20, 5)
       expect(blue).toBe(128)
       // The tick it plays as it starts is heard in frame 10, 0.05 s in.
-      const timing = prepared.layout?.timing
-      expect(timing?.sounds.map(({ start }) => Moment.toFrame(start, prepared.video.fps))).toEqual([10])
+      const timing = prepared.layout.timing
+      expect(timing.sounds.map(({ start }) => Moment.toFrame(start, prepared.video.fps))).toEqual([10])
     }).pipe(Effect.provide(services)),
   )
 
   it.effect("lasts until its picture's last frame starts, wherever a shot ends between two", () =>
     Effect.gen(function* () {
       const prepared = yield* prepare(
-        Film.composition({
-          video,
-          assets,
-          timeline: () => Effect.asVoid(Film.shot(Red, Effect.sleep("1.01 seconds"))),
-        }),
+        Film.make({ video, assets, timeline: () => Effect.asVoid(Film.shot(Red, Effect.sleep("1.01 seconds"))) }),
       )
       // Frame 10 starts at 1 s, before the shot ends.
       expect(prepared.video.durationInFrames).toBe(11)
@@ -161,7 +163,7 @@ describe("Film.composition", () => {
       })
       const Stage = Video.view({ name: "Stage", view: (h) => h.group(Bar(h, {})) })
       const prepared = yield* prepare(
-        Film.composition({
+        Film.make({
           video,
           assets,
           timeline: () =>
@@ -172,7 +174,7 @@ describe("Film.composition", () => {
         }),
       )
       const { look } = yield* skiaOver(prepared.assets)
-      const first = yield* look(yield* prepared.sceneAt(Composition.FrameIndex.make(3)))
+      const first = yield* look(yield* prepared.sceneAt(Film.FrameIndex.make(3)))
       expect(first.at(6, 5)).toEqual([255, 255, 255])
       expect(first.at(7, 5)).toEqual([0, 0, 0])
       expect(first.at(1, 15)).toEqual([255, 255, 255])
@@ -185,7 +187,7 @@ describe("Film.composition", () => {
       const tick = Sound.synth("tick", { length: "50 millis", render: () => 0.5 })
       const bed = Sound.synth("bed", { length: "0.25 seconds", role: "music", render: () => 0.5 })
       const prepared = yield* prepare(
-        Film.composition({
+        Film.make({
           video,
           assets,
           timeline: () =>
@@ -233,7 +235,7 @@ describe("Film.composition", () => {
       const swoosh = Sound.synth("swoosh", { length: "0.5 seconds", render: () => 0.2 })
       const ring = Sound.synth("ring", { length: "3 seconds", render: () => 0.2 })
       const prepared = yield* prepare(
-        Film.composition({
+        Film.make({
           video,
           assets,
           timeline: () =>
@@ -262,12 +264,12 @@ describe("Film.composition", () => {
 
   it.effect("fails a film whose timeline puts no shot on screen, or a shot no frame shows", () =>
     Effect.gen(function* () {
-      const empty = yield* Effect.flip(prepare(Film.composition({ video, assets, timeline: () => Effect.void })))
+      const empty = yield* Effect.flip(prepare(Film.make({ video, assets, timeline: () => Effect.void })))
       expect(empty._tag === "LayoutError" && empty.reason._tag).toBe("NoShotsError")
       expect((yield* Effect.flip(Film.layout(Effect.void))).reason._tag).toBe("NoShotsError")
       const between = yield* Effect.flip(
         prepare(
-          Film.composition({
+          Film.make({
             video,
             assets,
             timeline: () =>
@@ -288,23 +290,23 @@ describe("Film.composition", () => {
       const spec = { ...video, durationInFrames: 30 }
       const shot = () => Effect.asVoid(Film.shot(Red, Effect.sleep("1 second")))
       // @ts-expect-error A film lasts as long as its picture: its video has no length.
-      const film = Film.composition({ video: spec, assets, timeline: shot })
+      const film = Film.make({ video: spec, assets, timeline: shot })
       const error = yield* Effect.flip(prepare(film))
       expect(error.message).toContain("A film's video takes its width, height and fps alone")
       // @ts-expect-error A film without props gives its timeline none to read.
-      Film.composition({ video, assets, timeline: ({ title }) => Effect.log(title) })
+      Film.make({ video, assets, timeline: ({ title }) => Effect.log(title) })
     }).pipe(Effect.provide(services)),
   )
 
   it.effect("takes props for its timeline from the film's input", () =>
     Effect.gen(function* () {
-      const film = Film.composition({
+      const film = Film.make({
         video,
         assets,
         props: Schema.Struct({ seconds: Schema.Finite }),
         timeline: ({ seconds }) => Effect.asVoid(Film.shot(Red, Effect.sleep(Duration.seconds(seconds)))),
       })
-      const prepared = yield* Composition.prepare(film, { seconds: 0.5 })
+      const prepared = yield* Film.prepare(film, { seconds: 0.5 })
       expect(prepared.video.durationInFrames).toBe(5)
     }).pipe(Effect.provide(services)),
   )
@@ -429,7 +431,7 @@ describe("Film.layout's transitions", () => {
       // The frame on the cut, halfway through a transition from 0.8 to 1.2 seconds.
       const middle = Effect.fnUntraced(function* (transition: Transition.Transition) {
         const prepared = yield* prepare(
-          Film.composition({
+          Film.make({
             video,
             assets,
             timeline: () =>
@@ -439,7 +441,7 @@ describe("Film.layout's transitions", () => {
               }),
           }),
         )
-        return yield* (yield* skiaOver(prepared.assets)).look(yield* prepared.sceneAt(Composition.FrameIndex.make(10)))
+        return yield* (yield* skiaOver(prepared.assets)).look(yield* prepared.sceneAt(Film.FrameIndex.make(10)))
       })
       // The wipe has come from the left; the slide pushes the last shot out to the left.
       const wipe = yield* middle(Transition.wipe("0.4 seconds"))
@@ -497,7 +499,7 @@ describe("Film.layout's transitions", () => {
       expect((yield* Film.layout(timeline())).timing.shots).toHaveLength(3)
       // On frames, it's on frames 10 and 11 only, cut at 1 s and 1.2 s: its entrance blends frames 9
       // to 11, and the next one's 11 to 13, so frame 11 would show two transitions.
-      const error = yield* Effect.flip(prepare(Film.composition({ video, assets, timeline })))
+      const error = yield* Effect.flip(prepare(Film.make({ video, assets, timeline })))
       expect(error._tag === "LayoutError" && error.reason).toMatchObject({
         _tag: "TransitionTooLongError",
         key: "short",

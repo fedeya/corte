@@ -5,6 +5,10 @@
   "outputDirectory": "dist",
   "cleanUrls": true,
   "trailingSlash": false,
+  "redirects": [
+    { "source": "/docs/compositions", "destination": "/docs/films", "permanent": true },
+    { "source": "/api/composition", "destination": "/api/film", "permanent": true }
+  ],
   "rewrites": [
     { "source": "/_fm/script.js", "destination": "https://rybbit.fedeminaya.com/api/script.js" },
     { "source": "/_fm/replay.js", "destination": "https://rybbit.fedeminaya.com/api/replay.js" },

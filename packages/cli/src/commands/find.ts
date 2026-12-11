@@ -5,7 +5,7 @@ import * as Schema from "effect/Schema"
 import * as Argument from "effect/cli/Argument"
 import * as Command from "effect/cli/Command"
 import * as Flag from "effect/cli/Flag"
-import * as Composition from "@corte/core/Composition"
+import * as Film from "@corte/core/Film"
 import * as Scene from "@corte/core/Scene"
 import * as Layout from "@corte/core/internal/layout"
 import * as MovieInternal from "@corte/core/internal/movie"
@@ -20,7 +20,7 @@ import { answer, near } from "../terminal/answer.ts"
 import type * as Cards from "../terminal/cards/index.ts"
 import { answering } from "../terminal/report.ts"
 import * as Monitor from "../terminal/monitor.ts"
-import { namedScene, range, sourceArgs } from "../flags.ts"
+import { namedShot, range, sourceArgs } from "../flags.ts"
 import { canvasFor, prepare } from "../film.ts"
 
 // `corte find`: what is where, and when, in a picture or a video, a screen recording above all,
@@ -40,7 +40,7 @@ export class FootageNotShownError extends Schema.TaggedError<FootageNotShownErro
         this.declared.length === 0 ? "" : `: it declares ${this.declared.map((name) => `"${name}"`).join(", ")}`
       }. --footage takes a video's name, as Assets.video gave it`
     }
-    return `No frame from ${this.startFrame} to ${this.endFrame - 1} draws the video "${this.footage}": look where a shot plays it, with --scene or --range`
+    return `No frame from ${this.startFrame} to ${this.endFrame - 1} draws the video "${this.footage}": look where a shot plays it, with --shot or --range`
   }
 }
 
@@ -150,11 +150,11 @@ export const find = Command.make(
       ),
       Flag.optional,
     ),
-    scene: namedScene,
+    shot: namedShot,
     range,
   },
   Effect.fn("CLI.find")(
-    function* ({ file: target, input, nest, footage, text, reader, changes: wantChanges, region, scene, range }) {
+    function* ({ file: target, input, nest, footage, text, reader, changes: wantChanges, region, shot: named, range }) {
       const path = yield* Path.Path
       const shownFile = yield* near(target)
       if (Option.isNone(footage)) {
@@ -238,8 +238,8 @@ export const find = Command.make(
       const prepared = yield* Monitor.spinning(`preparing ${shownFile}`, prepare(target, input, nest))
       const { fps, durationInFrames } = prepared.video
       const span = Option.isSome(range) ? yield* Position.toSpan(range.value, fps) : undefined
-      const selected = yield* MovieInternal.select(prepared, { scene: Option.getOrUndefined(scene), span })
-      const startFrame = selected?.startFrame ?? Composition.FrameIndex.make(0)
+      const selected = yield* MovieInternal.select(prepared, { shot: Option.getOrUndefined(named), span })
+      const startFrame = selected?.startFrame ?? Film.FrameIndex.make(0)
       const endFrame = startFrame + (selected?.durationInFrames ?? durationInFrames)
       const declared = [...prepared.assets.videos.keys()].map(String)
       const decoded = [...prepared.assets.videos.values()].find((video) => String(video.id) === name)
@@ -257,7 +257,7 @@ export const find = Command.make(
         Effect.forEach(
           Array.from({ length: endFrame - fromFrame }, (_, at) => fromFrame + at),
           (index) =>
-            Effect.map(prepared.sceneAt(Composition.FrameIndex.make(index)), (picture) =>
+            Effect.map(prepared.sceneAt(Film.FrameIndex.make(index)), (picture) =>
               Inspect.layout(picture, prepared.assets.fonts, sizes)
                 .filter(
                   (laid) =>
@@ -305,7 +305,7 @@ export const find = Command.make(
         height: frameSize.height,
         // A box of the frame alone; with `back`, a playing of the footage drawn at another time.
         rgba: (index: number, box: Find.Box, back?: { readonly time: number; readonly then: number }) =>
-          Effect.flatMap(prepared.sceneAt(Composition.FrameIndex.make(index)), (scene) =>
+          Effect.flatMap(prepared.sceneAt(Film.FrameIndex.make(index)), (scene) =>
             canvas
               .rgba(
                 Seen.cropScene(
@@ -319,7 +319,7 @@ export const find = Command.make(
               )
               .pipe(
                 Effect.catchTag("TextWithoutFontError", (error) =>
-                  Effect.fail(error.inFrame(Composition.FrameIndex.make(index))),
+                  Effect.fail(error.inFrame(Film.FrameIndex.make(index))),
                 ),
               ),
           ),

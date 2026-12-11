@@ -2,7 +2,7 @@ import { expect, it } from "@effect/vitest"
 import { Duration, Effect, FileSystem, Path, Schema, Stream } from "effect"
 import { ChildProcess, ChildProcessSpawner } from "effect/process"
 import { assets } from "../../../examples/hello-video/settings.ts"
-import { Composition, Film, Futz, Mix, Moment, Movie, Skia, Sound, Video } from "corte-video"
+import { Film, Futz, Mix, Moment, Movie, Skia, Sound, Video } from "corte-video"
 import { services } from "../../../tests/support.ts"
 
 const format = { width: 64, height: 32, fps: 25 }
@@ -25,7 +25,7 @@ const Black = Video.view({ name: "Black", view: (h) => h.group() })
 
 /** 1.8 seconds of film, 45 frames, under what `play` plays. */
 const film = <E>(play: Effect.Effect<void, E, Film.Timeline>) =>
-  Film.composition({
+  Film.make({
     video: format,
     assets,
     timeline: () => Film.shot(Black, Effect.andThen(play, Film.until(Moment.makeUnsafe("1.8 seconds")))),
@@ -114,7 +114,7 @@ it.live(
         ],
         role: "dialogue",
       })
-      const prepared = yield* Composition.prepare(
+      const prepared = yield* Film.prepare(
         film(
           Effect.gen(function* () {
             yield* Sound.play(music, { gain: 0.5 })
@@ -195,7 +195,7 @@ it.live("filters each sound on its own: a megaphone thins a hum, a hall rings af
     const left = Sound.fromSamples("left", { sampleRate, channels: [hum, silence(0.6)] })
     const right = Sound.fromSamples("right", { sampleRate, channels: [silence(0.6), hum] })
     const clicked = 1.2
-    const prepared = yield* Composition.prepare(
+    const prepared = yield* Film.prepare(
       film(
         Effect.gen(function* () {
           yield* Sound.play(left, { filters: Futz.megaphone() })
@@ -224,7 +224,7 @@ it.live("rings a space out as one tail that dies away by 60 dB over its length",
     const output = path.join(yield* fs.makeTempDirectoryScoped(), "space.wav")
     // A click in both ears, every frequency at once, through a space and nothing else.
     const burst = samples(0.02, (i) => (i === 0 ? 0.9 : 0))
-    const prepared = yield* Composition.prepare(
+    const prepared = yield* Film.prepare(
       film(
         Effect.gen(function* () {
           yield* at(0.1)
@@ -279,7 +279,7 @@ it.live("moves a pitch, lifts a band, wavers, and plays every filter in a chain"
       })
     }
     const output = path.join(directory, "filters.wav")
-    const prepared = yield* Composition.prepare(
+    const prepared = yield* Film.prepare(
       film(
         Effect.gen(function* () {
           // An octave up on the left; a band lifted by 12 dB on the right.
@@ -335,7 +335,7 @@ it.live("moves a pitch, lifts a band, wavers, and plays every filter in a chain"
       Futz.robot(),
       Futz.ghost(),
     ]
-    const everything = yield* Composition.prepare(
+    const everything = yield* Film.prepare(
       film(
         Effect.gen(function* () {
           yield* Sound.play(tone("all", 440, 0, 0.3), { filters: all })
@@ -368,7 +368,7 @@ it.live("ducks music and ambience under dialogue, and leaves effects as they are
         channels: [silence(0.5), samples(0.5, (i) => 0.5 * Math.sin((2 * Math.PI * 660 * i) / sampleRate))],
         role: "dialogue",
       })
-      const prepared = yield* Composition.prepare(
+      const prepared = yield* Film.prepare(
         film(
           Effect.gen(function* () {
             yield* Sound.play(bed)

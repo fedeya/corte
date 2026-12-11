@@ -698,7 +698,7 @@ class Span<Msg, R = never> extends View.ContainerBuilder<Msg, R> {
   }
 }
 
-/** A picture the composition declares in its assets. */
+/** A picture the film declares in its assets. */
 class Image<Msg, R = never> extends View.ElementBuilder<Msg, R> {
   declare readonly "~With"?: Image<Msg, R | this["~Add"]>
 
@@ -715,7 +715,7 @@ class Image<Msg, R = never> extends View.ElementBuilder<Msg, R> {
     return merge(super.key(key), { key })
   }
 
-  /** The picture: an image file made with `Assets.image`, declared in the composition's `assets.images`. */
+  /** The picture: an image file made with `Assets.image`, declared in the film's `assets.images`. */
   source(file: Assets.ImageFile): this {
     return merge(this, { asset: file.name })
   }
@@ -731,7 +731,7 @@ class Image<Msg, R = never> extends View.ElementBuilder<Msg, R> {
   }
 }
 
-/** A frame of a video the composition declares in its assets. */
+/** A frame of a video the film declares in its assets. */
 class VideoClip<Msg, R = never> extends View.ElementBuilder<Msg, R> {
   declare readonly "~With"?: VideoClip<Msg, R | this["~Add"]>
 
@@ -748,7 +748,7 @@ class VideoClip<Msg, R = never> extends View.ElementBuilder<Msg, R> {
     return merge(super.key(key), { key })
   }
 
-  /** The video: a file made with `Assets.video`, declared in the composition's `assets.videos`. */
+  /** The video: a file made with `Assets.video`, declared in the film's `assets.videos`. */
   source(file: Assets.VideoFile): this {
     return merge(this, { asset: file.name })
   }
@@ -802,7 +802,7 @@ class Pixels<Msg, R = never> extends Holder<Msg, R> {
     return merge(super.key(key), { key })
   }
 
-  /** What draws them: a source the composition declares, with its params, as `Rings.with({ phase })` gives it. */
+  /** What draws them: a source the film declares, with its params, as `Rings.with({ phase })` gives it. */
   source(source: Scene.PixelsSource): this {
     return merge(this, source)
   }

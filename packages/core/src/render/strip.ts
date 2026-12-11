@@ -3,8 +3,8 @@ import * as FileSystem from "effect/FileSystem"
 import type * as Path from "effect/Path"
 import type * as PlatformError from "effect/PlatformError"
 import * as Schema from "effect/Schema"
-import { FrameError, FrameIndex, FrameOutOfRangeError, type Prepared } from "../composition.ts"
-import { findScene, globalFrame } from "../internal/scenes.ts"
+import { FrameError, FrameIndex, FrameOutOfRangeError, type Prepared } from "../internal/film-value.ts"
+import { findShot, globalFrame } from "../internal/shots.ts"
 import * as Scene from "../scene.ts"
 import type { Image, Loaded } from "./assets.ts"
 import * as Output from "./output.ts"
@@ -12,8 +12,8 @@ import { type DrawError, type RasterError, Rasterizer } from "./rasterizer.ts"
 import * as Still from "./still.ts"
 
 /**
- * A contact sheet of a prepared composition: how many evenly spaced frames, or which ones, of the
- * whole or of one scene, written to `output` in the format its extension names: `.png`, `.jpg` or
+ * A contact sheet of a prepared film: how many evenly spaced frames, or which ones, of the
+ * whole or of one shot, written to `output` in the format its extension names: `.png`, `.jpg` or
  * `.webp`.
  *
  * @category contact sheets
@@ -22,8 +22,8 @@ export interface WriteOptions {
   readonly output: string
   /** How many evenly spaced frames to show. Six by default. */
   readonly samples?: number | undefined
-  /** A scene to sample instead of the whole composition, by name; `frames` are then local to it. */
-  readonly scene?: string | undefined
+  /** A shot to sample instead of the whole film, by its key; `frames` are then local to it. */
+  readonly shot?: string | undefined
   /** Frames to show instead of `samples` evenly spaced ones. */
   readonly frames?: ReadonlyArray<FrameIndex> | undefined
   /** A JPEG's or a WebP's quality, from 1 to 100. */
@@ -67,7 +67,7 @@ const labelHeight = 32
 const gutter = 8
 
 /**
- * A labeled contact sheet of a composition's frames, drawn by the `Rasterizer`. It returns the
+ * A labeled contact sheet of a film's frames, drawn by the `Rasterizer`. It returns the
  * sheet as written.
  *
  * @category contact sheets
@@ -76,10 +76,10 @@ export const write: <E>(
   prepared: Prepared<E>,
   options: WriteOptions,
 ) => Effect.Effect<Sheet, E | WriteError, FileSystem.FileSystem | Path.Path | Rasterizer> = Effect.fn("Strip.write")(
-  function* <E>(prepared: Prepared<E>, { output, samples = 6, scene, frames, quality }: WriteOptions) {
+  function* <E>(prepared: Prepared<E>, { output, samples = 6, shot, frames, quality }: WriteOptions) {
     const rasterizer = yield* Rasterizer
     const { video } = prepared
-    const segment = scene === undefined ? undefined : yield* findScene(prepared, scene)
+    const segment = shot === undefined ? undefined : yield* findShot(prepared, shot)
     const duration = segment?.durationInFrames ?? video.durationInFrames
     const picked = frames ?? spread(yield* decodeSamples(samples), duration)
     const chosen = yield* Effect.forEach(
@@ -106,10 +106,8 @@ export const write: <E>(
           )
         const active =
           segment ??
-          prepared.scenes.find(
-            (scene) => frame >= scene.startFrame && frame < scene.startFrame + scene.durationInFrames,
-          )
-        const label = active === undefined ? `Frame ${frame}` : `${active.name} / ${frame - active.startFrame}`
+          prepared.shots.find((span) => frame >= span.startFrame && frame < span.startFrame + span.durationInFrames)
+        const label = active === undefined ? `Frame ${frame}` : `${active.key} / ${frame - active.startFrame}`
         const picture: Picture = {
           png,
           width: video.width,
@@ -138,7 +136,7 @@ export interface Picture {
 
 /**
  * Lays pictures out as a labeled contact sheet and writes it to `output`, in the format its
- * extension names: a composition's frames, as `write` draws them, or a rendered file's. Each keeps
+ * extension names: a film's frames, as `write` draws them, or a rendered file's. Each keeps
  * the first picture's shape. The labels are set in the default font of `assets`; without one, the
  * pictures go unlabeled.
  *

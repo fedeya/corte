@@ -1,7 +1,7 @@
 import * as Effect from "effect/Effect"
 import * as Option from "effect/Option"
 import * as Schema from "effect/Schema"
-import * as Composition from "@corte/core/Composition"
+import * as Film from "@corte/core/Film"
 import * as MovieInternal from "@corte/core/internal/movie"
 import * as Meter from "@corte/core/internal/loudness"
 import * as Rate from "@corte/core/internal/rate"
@@ -155,9 +155,9 @@ export const timecode = (rendered: Rendered, frame: number) => timecodeAt(render
 /** A frame of the file as a person reads it: `00:00:02:00 · frame 48`. */
 export const label = (rendered: Rendered, frame: number) => `${timecode(rendered, frame)}  ·  frame ${frame}`
 
-/** A frame that isn't in the file, as a composition's sheet says it. */
+/** A frame that isn't in the file, as a film's sheet says it. */
 export const outOfRange = (frame: number, frames: number) =>
-  new Composition.FrameError({ reason: new Composition.FrameOutOfRangeError({ frame, durationInFrames: frames }) })
+  new Film.FrameError({ reason: new Film.FrameOutOfRangeError({ frame, durationInFrames: frames }) })
 
 /** A stretch of the sound, in samples: where it starts, and where it ends, not counting it. */
 export interface Stretch {
@@ -265,7 +265,7 @@ export interface Listening {
   readonly truePeak: number
   /** What a model heard, phrase by phrase, when one was given to hear it. */
   readonly phrases?: ReadonlyArray<Phrase> | undefined
-  readonly warnings: ReadonlyArray<Composition.Warning>
+  readonly warnings: ReadonlyArray<Film.Warning>
 }
 
 const sampleRate = 48_000
@@ -353,8 +353,8 @@ export const listen = Effect.fn("Rendered.listen")(function* (
           })
         })
 
-  const warnings: Array<Composition.Warning> = []
-  const opening = Composition.FrameIndex.make(startFrame)
+  const warnings: Array<Film.Warning> = []
+  const opening = Film.FrameIndex.make(startFrame)
   const platform = MovieInternal.platformLoudness
   if (span === undefined && Number.isFinite(loudness) && Math.abs(loudness - platform) > 4) {
     warnings.push({

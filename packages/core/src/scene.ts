@@ -682,7 +682,7 @@ export type TextBox = typeof TextBox.Type
 export const GlyphStyle = Schema.Struct({
   fontSize: Length.pipe(Schema.withDecodingDefaultType(Effect.succeed(16))),
   fill: Fill.pipe(Schema.withDecodingDefaultType(Effect.succeed<Fill>("#000000"))),
-  /** A font key declared in the composition assets. Text without one uses the default font. */
+  /** A font key declared in the film assets. Text without one uses the default font. */
   family: Schema.optional(Schema.NonEmptyString),
   /**
    * Where its lines sit in its box, or, along a curve, which point of it sits at its offset.
@@ -825,7 +825,7 @@ export const PictureStyle = Schema.Struct({ fit: Schema.optional(Fit), sampling:
 export type PictureStyle = typeof PictureStyle.Type
 
 /**
- * What a pixels node draws: a source the composition declares, by name, and its params as data.
+ * What a pixels node draws: a source the film declares, by name, and its params as data.
  *
  * @category style
  */
@@ -850,7 +850,7 @@ export const PixelsStyle = Schema.Struct({
 export type PixelsStyle = typeof PixelsStyle.Type
 
 const FilterSchema = Schema.Struct({
-  /** The name of one of corte's own filters, or of a `Pixels.filter` the composition declares. */
+  /** The name of one of corte's own filters, or of a `Pixels.filter` the film declares. */
   filter: Schema.NonEmptyString,
   /** Its params, as data its own Schema decodes when it draws. */
   params: Schema.optional(Schema.Json),
@@ -1362,7 +1362,7 @@ interface PixelsOf<Child> extends NodeOf, PixelsSource, PixelsStyle {
 }
 
 /**
- * Pixels drawn by code: a source the composition declares in `assets.sources`, given `params` as
+ * Pixels drawn by code: a source the film declares in `assets.sources`, given `params` as
  * data, fills its box, which fills its group when it has no size, as a shape's does. It's drawn
  * with as many pixels as the frame shows the box with, or a `resolution` share of them, like a
  * layer. Built with `Scene.Pixels({ source })`, which doesn't check what it's given.
