@@ -105,13 +105,8 @@ export const listen = <M>(h: Tui.H<M>, facts: Listen, width: number) => {
           Tui.blank(h),
           Tui.line(h).children(Tui.dim(h, facts.phrases.length === 0 ? "no words heard" : "heard, phrase by phrase")),
           ...facts.phrases.flatMap((phrase) =>
-            Tui.wrapped(
-              h,
-              width,
-              [Tui.dim(h, Screen.timecode(phrase.startFrame, facts.fps)), " "],
-              12,
-              `“${phrase.text}”`,
-              (row) => Tui.value(h, row),
+            Tui.wrapped(h, width, [Tui.dim(h, phrase.timecode), " "], 12, `“${phrase.text}”`, (row) =>
+              Tui.value(h, row),
             ),
           ),
         ]),

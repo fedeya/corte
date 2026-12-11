@@ -29,7 +29,6 @@ const Probe = Schema.Struct({
         height: Schema.Int,
         avg_frame_rate: Schema.optional(Rational),
         r_frame_rate: Schema.optional(Rational),
-        nb_frames: Schema.optional(Schema.String),
         side_data_list: Schema.optional(Schema.Array(Schema.Struct({ rotation: Schema.optional(Schema.Finite) }))),
       }),
     ),
@@ -50,8 +49,6 @@ export interface Media {
   readonly headerRate?: number | undefined
   /** The same rate, exact: the header's ratio divided out, `30000 / 1001` as that double. */
   readonly exactRate?: number | undefined
-  /** How many frames its header says it has, when it says. */
-  readonly frames?: number | undefined
 }
 
 const exact = (text: string | undefined) => {
@@ -78,7 +75,7 @@ export const probe = Effect.fn("Media.probe")(function* (file: string) {
         "-select_streams",
         "v:0",
         "-show_entries",
-        "stream=width,height,avg_frame_rate,r_frame_rate,nb_frames:stream_side_data=rotation:format=format_name,duration",
+        "stream=width,height,avg_frame_rate,r_frame_rate:stream_side_data=rotation:format=format_name,duration",
         "-of",
         "json",
         file,
@@ -104,22 +101,33 @@ export const probe = Effect.fn("Media.probe")(function* (file: string) {
           headerRate: rate(stream.avg_frame_rate) ?? rate(stream.r_frame_rate),
           exactRate: exact(stream.avg_frame_rate) ?? exact(stream.r_frame_rate),
         }),
-    ...(still || !(Number(stream.nb_frames) > 0) ? {} : { frames: Number(stream.nb_frames) }),
   }
   return media
 })
 
-const Counted = Schema.Struct({
-  streams: Schema.optional(Schema.Array(Schema.Struct({ nb_read_packets: Schema.optional(Schema.String) }))),
+const Packets = Schema.Struct({
+  packets: Schema.optional(
+    Schema.Array(
+      Schema.Struct({
+        pts: Schema.optional(Schema.Finite),
+        dts: Schema.optional(Schema.Finite),
+        flags: Schema.optional(Schema.String),
+      }),
+    ),
+  ),
+  streams: Schema.optional(Schema.Array(Schema.Struct({ time_base: Schema.optional(Rational) }))),
+  format: Schema.optional(Schema.Struct({ start_time: Schema.optional(Schema.String) })),
 })
-const decodeCounted = Schema.decodeEffect(Schema.fromJsonString(Counted))
+const decodePackets = Schema.decodeEffect(Schema.fromJsonString(Packets))
 
 /**
- * How many frames the video has, counted: its picture's packets read through, none decoded. For a
- * file whose header doesn't say, such as a WebM or a Matroska file, where its length times its rate
- * is a guess: its sound may run longer than its picture, and its frames may come unevenly.
+ * Each frame's time, in seconds from the file's start, in the order the frames are shown: its
+ * picture's packets read through, none decoded. A file's frames may come unevenly, as a screen
+ * recording's do, and its header may not count them, as a WebM's or a Matroska file's doesn't: its
+ * length times its average rate would miss either, the more so when its sound runs past its picture.
+ * A packet the file marks to be dropped, as an edit list does, isn't shown, so isn't counted.
  */
-export const count = Effect.fn("Media.count")(function* (file: string) {
+export const times = Effect.fn("Media.times")(function* (file: string) {
   const spawner = yield* ChildProcessSpawner.ChildProcessSpawner
   const failed = (reason: string) => new MediaError({ file, reason })
   const json = yield* spawner
@@ -129,18 +137,25 @@ export const count = Effect.fn("Media.count")(function* (file: string) {
         "error",
         "-select_streams",
         "v:0",
-        "-count_packets",
         "-show_entries",
-        "stream=nb_read_packets",
+        "packet=pts,dts,flags:stream=time_base:format=start_time",
         "-of",
         "json",
         file,
       ]),
     )
     .pipe(Effect.mapError(() => failed("ffprobe didn't run. Install FFmpeg and put it on PATH")))
-  const counted = yield* decodeCounted(json).pipe(Effect.mapError(() => failed("FFmpeg can't read it")))
-  const frames = Number(counted.streams?.[0]?.nb_read_packets)
-  return Number.isSafeInteger(frames) && frames > 0 ? frames : 0
+  const read = yield* decodePackets(json).pipe(Effect.mapError(() => failed("FFmpeg can't read it")))
+  const base = exact(read.streams?.[0]?.time_base)
+  if (base === undefined) return yield* failed("its picture has no time base")
+  const start = Number(read.format?.start_time)
+  const from = Number.isFinite(start) ? start : 0
+  return (read.packets ?? [])
+    .flatMap(({ pts, dts, flags }) => {
+      const at = pts ?? dts
+      return at === undefined || (flags ?? "").includes("D") ? [] : [at * base - from]
+    })
+    .sort((one, other) => one - other)
 })
 
 /** Every frame of a region, in gray and scaled to at most this many pixels across. */

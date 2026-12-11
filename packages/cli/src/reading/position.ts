@@ -35,7 +35,8 @@ const parse = (text: string): Position => {
   return { _tag: "Timecode", hours, minutes, seconds: wholeSeconds, frames }
 }
 
-const print = (position: Position): string => {
+/** A position as it's written: `48`, `1.6s` or `00:00:01:18`. */
+export const print = (position: Position): string => {
   const pad = (value: number) => String(value).padStart(2, "0")
   switch (position._tag) {
     case "Frame":

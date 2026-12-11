@@ -380,7 +380,7 @@ describe("a command's card", () => {
         file: "out/film.mp4",
         lines: [],
         listened: [],
-        phrases: [{ startFrame: 45, endFrame: 120, text: "The box lights up on every beat." }],
+        phrases: [{ startFrame: 45, endFrame: 120, timecode: "00:00:01:15", text: "The box lights up on every beat." }],
       }
       const text = (yield* drawn(file)).join("\n")
       expect(text).toContain("heard, phrase by phrase")

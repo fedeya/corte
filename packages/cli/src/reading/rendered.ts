@@ -9,6 +9,7 @@ import * as Moment from "@corte/core/Moment"
 import type * as Speech from "@corte/core/Speech"
 import * as Media from "./media.ts"
 import * as Played from "./played.ts"
+import * as Position from "./position.ts"
 
 // A rendered video as `corte strip` and `corte listen` read it, when they're given the file and not
 // the film: its frames by their place in the file, and the sound it carries. The film it was made
@@ -40,10 +41,13 @@ export interface Rendered {
   readonly width: number
   readonly height: number
   /**
-   * The rate its frames are counted at, for positions and timecodes: its own, or, when it isn't a
-   * rate corte keeps exactly, such as a screen recording's 29.83, the whole number nearest it.
+   * The rate a timecode counts the file's seconds in: its own, or, when it isn't a rate corte keeps
+   * exactly, such as a screen recording's 29.83, the whole number nearest it. Its frames come at
+   * their own `times`, which needn't keep to it.
    */
   readonly fps: Moment.FrameRate
+  /** Each frame's time, in seconds from the file's start, in the order they're shown. */
+  readonly times: ReadonlyArray<number>
   /** How many frames it has. */
   readonly frames: number
   /** Its length in seconds. */
@@ -52,32 +56,98 @@ export interface Rendered {
   readonly sounds: boolean
 }
 
-/** What the file is: its size, its frames and rate, and whether it carries sound. */
+/** What the file is: its size, each frame's time, the rate a timecode counts in, and whether it carries sound. */
 export const open = Effect.fn("Rendered.open")(function* (file: string) {
   const media = yield* Media.probe(file)
   if (media.kind === "image") return yield* new Media.MediaError({ file, reason: "it's a picture, not a video" })
   const exact = media.exactRate ?? 30
   const fps = Moment.FrameRate.make(Rate.snap(exact) ?? Math.max(1, Math.round(exact)))
+  const times = yield* Media.times(file)
+  if (times.length === 0) return yield* new Media.MediaError({ file, reason: "it has no frames" })
   const seconds = media.seconds ?? 0
-  // The header's count when it gives one, as an MP4's does; counted otherwise, not guessed from
-  // the file's length, which its sound may set.
-  const frames = media.frames ?? (yield* Media.count(file))
-  if (frames < 1) return yield* new Media.MediaError({ file, reason: "it has no frames" })
   const rendered: Rendered = {
     file,
     width: media.width,
     height: media.height,
     fps,
-    frames,
-    seconds: seconds > 0 ? seconds : frames / exact,
+    times,
+    frames: times.length,
+    seconds: seconds > 0 ? seconds : (times.at(-1) ?? 0) + 1 / fps,
     sounds: yield* Played.sounds(file),
   }
   return rendered
 })
 
+// A frame's time and a moment asked for may differ by how each was worked out: under a microsecond.
+const hair = 1e-6
+
+/**
+ * The frame on screen at `seconds` into the file: the last to start by then, or the first. Once the
+ * last frame has shown for as long as the one before it did, the picture has ended: `frames`, one
+ * past the last, as a range's end or a frame the file doesn't have.
+ */
+export const frameAt = (rendered: Rendered, seconds: number) => {
+  const { times } = rendered
+  const last = times.at(-1) ?? 0
+  const lasting = times.length < 2 ? 1 / rendered.fps : last - (times.at(-2) ?? 0)
+  if (seconds + hair >= last + lasting) return times.length
+  let low = 0
+  let high = rendered.times.length - 1
+  while (low < high) {
+    const middle = Math.ceil((low + high) / 2)
+    if ((rendered.times[middle] ?? 0) <= seconds + hair) low = middle
+    else high = middle - 1
+  }
+  return low
+}
+
+/** When a frame starts, in seconds into the file; the file's end for the frame past its last. */
+export const timeOf = (rendered: Rendered, frame: number) => rendered.times[frame] ?? rendered.seconds
+
+/**
+ * The frame a position is in the file: a frame by its place; seconds, and a timecode as the
+ * seconds it counts, by the frame on screen then, at the file's own times.
+ */
+export const toFrame = (rendered: Rendered, position: Position.Position) => {
+  switch (position._tag) {
+    case "Frame":
+      return Effect.succeed(position.index)
+    case "Seconds":
+      return Effect.succeed(frameAt(rendered, position.seconds))
+    case "Timecode":
+      return Effect.map(Position.toFrame(position, rendered.fps), (counted) =>
+        frameAt(rendered, counted / rendered.fps),
+      )
+  }
+}
+
+/** A range in the file, as frames: where it starts and how many it lasts. */
+export const toSpan = Effect.fnUntraced(function* (
+  rendered: Rendered,
+  range: { readonly start: Position.Position; readonly end: Position.Position },
+) {
+  const startFrame = yield* toFrame(rendered, range.start)
+  const endFrame = yield* toFrame(rendered, range.end)
+  if (endFrame <= startFrame) {
+    return yield* new Position.PositionError({
+      reason: new Position.ReversedRangeError({
+        range: `${Position.print(range.start)}:${Position.print(range.end)}`,
+        fps: rendered.fps,
+      }),
+    })
+  }
+  return { startFrame, durationInFrames: endFrame - startFrame }
+})
+
+/** A frame's timecode, from its own time in the file: `00:00:02:00`. */
+export const timecode = (rendered: Rendered, frame: number) => {
+  const { fps } = rendered
+  const counted = Math.max(0, Math.floor(timeOf(rendered, frame) * fps + hair))
+  return Moment.formatTimecode(Moment.fromFrameUnsafe(counted, fps), fps)
+}
+
 /** A frame of the file as a person reads it: `00:00:02:00 · frame 48`. */
-export const label = (frame: number, fps: Moment.FrameRate) =>
-  `${Moment.formatTimecode(Moment.fromFrameUnsafe(frame, fps), fps)}  ·  frame ${frame}`
+export const label = (rendered: Rendered, frame: number) => `${timecode(rendered, frame)}  ·  frame ${frame}`
 
 /** A frame that isn't in the file, as a composition's sheet says it. */
 export const outOfRange = (frame: number, frames: number) =>
@@ -169,10 +239,16 @@ export const stretchesOf = (mono: Float32Array, sampleRate: number): ReadonlyArr
     )
 }
 
-/** A phrase a model heard in the file, from the frame it starts on to the one it ends before. */
+/**
+ * A phrase a model heard in the file, from the frame it starts on to the one it ends before, and
+ * when it starts, in seconds and as a timecode, at the file's own times: a frame's number over the
+ * rate isn't its time when the frames come unevenly.
+ */
 export interface Phrase {
   readonly startFrame: number
   readonly endFrame: number
+  readonly seconds: number
+  readonly timecode: string
   readonly text: string
 }
 
@@ -205,7 +281,6 @@ export const listen = Effect.fn("Rendered.listen")(function* (
       | undefined
   },
 ) {
-  const { fps } = rendered
   const startFrame = span?.startFrame ?? 0
   const endFrame = span === undefined ? rendered.frames : span.startFrame + span.durationInFrames
   if (endFrame > rendered.frames) return yield* outOfRange(endFrame - 1, rendered.frames)
@@ -217,9 +292,11 @@ export const listen = Effect.fn("Rendered.listen")(function* (
   }
   if (!rendered.sounds) return silent
   const whole = yield* Played.sound(rendered.file, rendered.seconds)
-  const from = Rate.firstSample(startFrame, sampleRate, fps)
-  const to = span === undefined ? (whole[0]?.length ?? 0) : Rate.firstSample(endFrame, sampleRate, fps)
-  const channels = whole.map((channel) => channel.subarray(from, to))
+  // From when its first frame starts to when the frame after its last does, at the file's own times.
+  const sampleAt = (frame: number) => Math.round(timeOf(rendered, frame) * sampleRate)
+  const first = span === undefined ? 0 : sampleAt(startFrame)
+  const past = span === undefined ? (whole[0]?.length ?? 0) : sampleAt(endFrame)
+  const channels = whole.map((channel) => channel.subarray(first, past))
   const loudness = Meter.integrated(channels.map(Meter.kWeighted))
   const truePeak = Meter.truePeak(channels)
 
@@ -239,21 +316,32 @@ export const listen = Effect.fn("Rendered.listen")(function* (
               sampleRate,
             })),
           )
-          const frameOf = (sample: number) => startFrame + Math.floor((sample * fps) / sampleRate)
+          // The frame on screen when a sample of what's listened to plays, at the file's own times.
+          const frameOf = (sample: number) =>
+            Math.min(rendered.frames, frameAt(rendered, (first + sample) / sampleRate))
           return stretches.flatMap(({ from, to }, index): ReadonlyArray<Phrase> => {
             const text = written[index]?.trim() ?? ""
+            const startFrame = frameOf(from)
             return text === ""
               ? []
-              : [{ startFrame: frameOf(from), endFrame: Math.max(frameOf(from) + 1, frameOf(to)), text }]
+              : [
+                  {
+                    startFrame,
+                    endFrame: Math.max(startFrame + 1, frameOf(to)),
+                    seconds: Math.round(timeOf(rendered, startFrame) * 1000) / 1000,
+                    timecode: timecode(rendered, startFrame),
+                    text,
+                  },
+                ]
           })
         })
 
   const warnings: Array<Composition.Warning> = []
-  const first = Composition.FrameIndex.make(startFrame)
+  const opening = Composition.FrameIndex.make(startFrame)
   const platform = MovieInternal.platformLoudness
   if (span === undefined && Number.isFinite(loudness) && Math.abs(loudness - platform) > 4) {
     warnings.push({
-      frame: first,
+      frame: opening,
       message:
         `It's ${loudness.toFixed(1)} LUFS; platforms play videos at about ${platform}, ` +
         (loudness > platform ? "so they'll turn it down" : "so it will sound quiet next to others") +
@@ -262,7 +350,7 @@ export const listen = Effect.fn("Rendered.listen")(function* (
   }
   if (truePeak > -1) {
     warnings.push({
-      frame: first,
+      frame: opening,
       message: `Its true peak is ${truePeak.toFixed(1)} dBTP, over −1: a platform encoding it again may clip it. Turn the loudest sounds down`,
     })
   }

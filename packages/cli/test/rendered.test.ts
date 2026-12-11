@@ -2,7 +2,6 @@ import { fileURLToPath } from "node:url"
 import { describe, expect, it } from "@effect/vitest"
 import { Effect, FileSystem, Stream } from "effect"
 import { ChildProcess, ChildProcessSpawner } from "effect/process"
-import * as Media from "../src/reading/media.ts"
 import * as Played from "../src/reading/played.ts"
 import * as Rendered from "../src/reading/rendered.ts"
 import { services } from "../../../tests/support.ts"
@@ -132,6 +131,75 @@ describe("a rendered file", () => {
   )
 
   it.live(
+    "finds seconds and timecodes at the frames' own times, when they come unevenly",
+    () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem
+        yield* fs.makeDirectory(`${root}/out`, { recursive: true })
+        const folder = yield* fs.makeTempDirectoryScoped({ directory: `${root}/out` })
+        // Two seconds of red at 30 fps, then two of blue at 10: 80 frames, though the header says
+        // 30 a second throughout.
+        const made = yield* ffmpeg(folder, [
+          "-f",
+          "lavfi",
+          "-i",
+          "color=c=red:s=64x36:r=30:d=2",
+          "-f",
+          "lavfi",
+          "-i",
+          "color=c=blue:s=64x36:r=10:d=2",
+          "-filter_complex",
+          "[0][1]concat=n=2:v=1:a=0",
+          "-fps_mode",
+          "vfr",
+          "-c:v",
+          "libx264",
+          "-pix_fmt",
+          "yuv420p",
+          "uneven.mkv",
+        ])
+        expect(made).toBe(0)
+        const rendered = yield* Rendered.open(`${folder}/uneven.mkv`)
+        expect(rendered.frames).toBe(80)
+        const at = (text: string) =>
+          Rendered.toFrame(
+            rendered,
+            text.endsWith("s")
+              ? { _tag: "Seconds", seconds: Number(text.slice(0, -1)) }
+              : {
+                  _tag: "Timecode",
+                  hours: 0,
+                  minutes: 0,
+                  seconds: Number(text.split(":")[2]),
+                  frames: Number(text.split(":")[3]),
+                },
+          )
+        // At the file's own times, not at 30 a second, which puts 3 s past its end, at frame 90.
+        expect(yield* at("1s")).toBe(30)
+        expect(yield* at("1.99s")).toBe(59)
+        expect(yield* at("2s")).toBe(60)
+        expect(yield* at("3s")).toBe(70)
+        expect(yield* at("00:00:03:00")).toBe(70)
+        // Past the last frame's end, the picture has ended.
+        expect(yield* at("4s")).toBe(80)
+        expect(Rendered.label(rendered, 70)).toBe("00:00:03:00  ·  frame 70")
+        expect(Rendered.label(rendered, 30)).toBe("00:00:01:00  ·  frame 30")
+        // The frames the file decodes to, by the same count: the last red one, then blue.
+        const frames = yield* Played.stills(rendered.file, [59, 60, 70], { width: 8, height: 4 })
+        const red = (rgba: Uint8Array | undefined) => (rgba?.[0] ?? 0) > 200 && (rgba?.[2] ?? 255) < 60
+        expect(frames.map(red)).toEqual([true, false, false])
+        // A span from 3 s, the span's sound from 3 s.
+        expect(
+          yield* Rendered.toSpan(rendered, {
+            start: { _tag: "Seconds", seconds: 3 },
+            end: { _tag: "Frame", index: 80 },
+          }),
+        ).toEqual({ startFrame: 70, durationInFrames: 10 })
+      }).pipe(Effect.scoped, Effect.provide(services)),
+    120_000,
+  )
+
+  it.live(
     "times the phrases a model hears from where they start in the file",
     () =>
       Effect.gen(function* () {
@@ -233,7 +301,6 @@ describe("corte strip and corte listen on a rendered file", () => {
           "longer.mkv",
         ])
         expect(longer).toBe(0)
-        expect((yield* Media.probe(`${folder}/longer.mkv`)).frames).toBeUndefined()
         expect((yield* Rendered.open(`${folder}/longer.mkv`)).frames).toBe(270)
         const mkv = yield* corte(folder, ["strip", "longer.mkv", "--samples", "4", "--output", "longer.png"])
         expect(mkv).toMatchObject({ code: 0, answer: { ok: true } })

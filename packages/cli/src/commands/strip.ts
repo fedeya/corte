@@ -37,9 +37,9 @@ const fromFile = Effect.fn("CLI.strip.fromFile")(function* (
   options: { readonly samples: number; readonly frames: Option.Option<ReadonlyArray<Position.Position>> },
 ) {
   const rendered = yield* Monitor.spinning(`reading ${file}`, Rendered.open(file))
-  const { fps } = rendered
+  // Seconds and timecodes by the frame on screen then, at the file's own times.
   const shown = Option.isSome(options.frames)
-    ? yield* Effect.forEach(options.frames.value, (position) => Position.toFrame(position, fps))
+    ? yield* Effect.forEach(options.frames.value, (position) => Rendered.toFrame(rendered, position))
     : Strip.spread(options.samples, rendered.frames)
   const outside = shown.find((frame) => frame >= rendered.frames)
   if (outside !== undefined) return yield* Rendered.outOfRange(outside, rendered.frames)
@@ -55,7 +55,7 @@ const fromFile = Effect.fn("CLI.strip.fromFile")(function* (
   const pictures = frames.map((rgba, index): Strip.Picture => ({
     png: Png.encode({ ...size, rgba }),
     ...size,
-    label: Rendered.label(shown[index] ?? 0, fps),
+    label: Rendered.label(rendered, shown[index] ?? 0),
   }))
   const assets: Assets.Loaded = {
     ...fonts,

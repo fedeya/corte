@@ -4,7 +4,6 @@ import * as Option from "effect/Option"
 import * as Argument from "effect/cli/Argument"
 import * as Command from "effect/cli/Command"
 import * as MovieInternal from "@corte/core/internal/movie"
-import * as Moment from "@corte/core/Moment"
 import * as Movie from "@corte/core/Movie"
 import * as Speech from "@corte/core/Speech"
 import { answer, near } from "../terminal/answer.ts"
@@ -54,13 +53,12 @@ const listenToFile = Effect.fn("CLI.listen.file")(function* (
   const rendered = yield* Monitor.spinning(`reading ${file}`, Rendered.open(composition))
   const { transcribe, hint } = yield* hearer
   const { fps } = rendered
-  const span = Option.isSome(range) ? yield* Position.toSpan(range.value, fps) : undefined
+  const span = Option.isSome(range) ? yield* Rendered.toSpan(rendered, range.value) : undefined
   const heard = yield* Monitor.spinning(
     transcribe === undefined ? `listening to ${file}` : `listening with ${SpeechInstall.hearing.title}`,
     Rendered.listen(rendered, { span, transcribe }),
   )
   const phrases = heard.phrases ?? []
-  const timecode = (frame: number) => Moment.formatTimecode(Moment.fromFrameUnsafe(frame, fps), fps)
   const card = Effect.succeed<Cards.Shown>({
     _tag: "Listen",
     file,
@@ -73,7 +71,16 @@ const listenToFile = Effect.fn("CLI.listen.file")(function* (
     warnings: heard.warnings,
     lines: [],
     listened: [],
-    ...(heard.phrases === undefined ? {} : { phrases }),
+    ...(heard.phrases === undefined
+      ? {}
+      : {
+          phrases: phrases.map(({ startFrame, endFrame, timecode, text }) => ({
+            startFrame,
+            endFrame,
+            timecode,
+            text,
+          })),
+        }),
   })
   yield* answer(
     { file, fps, frames: rendered.frames, ...heard },
@@ -87,13 +94,11 @@ const listenToFile = Effect.fn("CLI.listen.file")(function* (
               ? "\nNo words heard"
               : "\nWhat was heard, phrase by phrase: from its timecode, up to its frame (not counting it)",
           ]),
-      ...phrases.map(
-        (phrase) => `${timecode(phrase.startFrame)}  [${phrase.startFrame}, ${phrase.endFrame})  "${phrase.text}"`,
-      ),
+      ...phrases.map((phrase) => `${phrase.timecode}  [${phrase.startFrame}, ${phrase.endFrame})  "${phrase.text}"`),
       ...(heard.warnings.length > 0 ? ["\nWarnings"] : []),
       ...heard.warnings.map(
         (warning) =>
-          `${`frame ${warning.frame}`.padEnd(14)} ${(warning.frame / fps).toFixed(1).padStart(6)}s  ${warning.message}`,
+          `${`frame ${warning.frame}`.padEnd(14)} ${Rendered.timeOf(rendered, warning.frame).toFixed(1).padStart(6)}s  ${warning.message}`,
       ),
       ...(hint === undefined ? [] : [`\n${hint}`]),
     ],
