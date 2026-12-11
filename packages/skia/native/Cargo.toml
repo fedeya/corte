@@ -14,13 +14,13 @@ image = { version = "0.25", default-features = false, features = ["png", "jpeg",
 usvg = "=0.50.0"
 
 # The addon can draw on the CPU or with Skia's Ganesh on Metal (macOS) or Vulkan (Linux and
-# Windows). The features pick a set of Skia's prebuilt
-# binaries that has SVG (skia-binaries 0.153.3): ganesh-gl-…-metal-pdf-svg-textlayout on macOS, and
-# ganesh-…-pdf-svg-textlayout-vulkan-webpd-webpe, the one set with SVG that Linux (gnu, x64 and
-# ARM64) and Windows (msvc, x64 and ARM64) all have. Without a prebuilt match, skia-bindings would
-# build Skia from source, which no-compile refuses.
+# Windows). The features pick a set of Skia's prebuilt binaries that has SVG (skia-binaries
+# 0.158.0): ganesh-gl-jpegd-jpege-metal-pdf-svg-textlayout on macOS, and
+# ganesh-jpegd-jpege-pdf-svg-textlayout-vulkan-webpd-webpe, the one set with SVG that Linux (gnu,
+# x64 and ARM64) and Windows (msvc, x64 and ARM64) all have. Without a prebuilt match,
+# skia-bindings would build Skia from source, which no-compile refuses.
 [target.'cfg(target_os = "macos")'.dependencies]
-skia-safe = { version = "=0.153.3", features = ["no-compile", "gl", "metal", "svg"] }
+skia-safe = { version = "=0.158.0", features = ["no-compile", "gl", "metal", "svg"] }
 objc2 = "0.6"
 objc2-metal = { version = "0.3", default-features = false, features = [
   "std",
@@ -34,5 +34,5 @@ objc2-metal = { version = "0.3", default-features = false, features = [
 # Vulkan's loader is opened when the addon looks for a GPU, not linked: a machine without one draws
 # on the CPU.
 [target.'cfg(not(target_os = "macos"))'.dependencies]
-skia-safe = { version = "=0.153.3", features = ["no-compile", "ganesh", "vulkan", "svg", "webp"] }
+skia-safe = { version = "=0.158.0", features = ["no-compile", "ganesh", "vulkan", "svg", "webp"] }
 ash = "0.38"
