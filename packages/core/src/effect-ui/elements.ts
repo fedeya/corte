@@ -6,6 +6,7 @@ import { type Clip, timeAt } from "../internal/footage-clip.ts"
 import * as VectorPath from "../path.ts"
 import type * as Assets from "../render/assets.ts"
 import * as Scene from "../scene.ts"
+import type * as Text from "../text.ts"
 import type { Now, Provided } from "./shared.ts"
 import type { ViewReads } from "./vocabulary.ts"
 
@@ -587,11 +588,109 @@ class Label<Msg, R = never> extends View.ContainerBuilder<Msg, R> {
   style(style: EffectsInput & WithFont<Input<typeof Scene.TextStyle>>): this {
     return merge(this, "font" in style ? withFamily(style) : style)
   }
+
+  /**
+   * Sets text laid out with `Text.layout`: its text, its faces and sizes, its line style and the
+   * width it wraps at, so the label draws each letter where the layout says and what a view draws
+   * from the layout stays on its letters. Its children, if it's given any, split the layout's text
+   * into spans that paint and move. After it, its style takes only how it's painted and moves, and
+   * its geometry only where it goes.
+   */
+  layout(layout: Text.Layout): LaidLabel<Msg, R> {
+    const { text, runs, style, wrap, width, clusters, fontSize } = layout
+    // Set as the layout resolved it, so nothing where it's placed lays it out again: at the size a
+    // `minFontSize` shrank it to, its runs and tracking with it, and no smaller for a shorter box;
+    // its lines where it put them, at its start without a `textAlign`, whatever its group aligns;
+    // and at the width it wraps at or, laid out without one, the width it took.
+    const scale = style.fontSize > 0 ? fontSize / style.fontSize : 1
+    // A line `maxLines` cut ends in a "…" the text doesn't have: an empty cluster where it was cut,
+    // wherever the line's direction draws it.
+    const cut = clusters.find((cluster) => cluster.text === "…" && cluster.start === cluster.end)?.start
+    const { minFontSize: _shrunk, maxLines: _cut, ...kept } = style
+    const laid = merge(this, {
+      ...textLayoutUnset,
+      ...kept,
+      fontSize,
+      ...(style.letterSpacing === undefined ? {} : { letterSpacing: style.letterSpacing * scale }),
+      textAlign: style.textAlign ?? "start",
+      width: wrap ?? width,
+      minWidth: undefined,
+      maxWidth: undefined,
+      laid: {
+        text,
+        ...(runs === undefined
+          ? {}
+          : {
+              runs: runs.map((run) =>
+                run.fontSize === undefined || scale === 1 ? run : { ...run, fontSize: run.fontSize * scale },
+              ),
+            }),
+        // The letters the shaper drew as one glyph, which a span can't cut.
+        joined: clusters.flatMap(({ start, end }) => (end - start > 1 ? [[start, end] as const] : [])),
+        // Where `maxLines` cut it, its "…" there: the label draws the text up to it and the "…",
+        // however its spans split it, and cuts nothing again.
+        ...(cut === undefined ? {} : { cut }),
+      },
+    })
+    // The same builder, its methods narrowed to what doesn't move a letter: builders copy
+    // themselves by their prototype, as Effect UI's `withFields` does.
+    // oxlint-disable-next-line typescript/no-unsafe-return
+    return Object.assign(Object.create(LaidLabel.prototype), laid)
+  }
+}
+
+/** Every field of a label's style that moves a letter, unset: a layout says each one it sets. */
+const textLayoutUnset = {
+  fontSize: undefined,
+  family: undefined,
+  letterSpacing: undefined,
+  lineHeight: undefined,
+  textAlign: undefined,
+  maxLines: undefined,
+  minFontSize: undefined,
+}
+
+/**
+ * A label drawn from a `Text.layout`: it takes how it's painted and how it moves, and where it
+ * goes, but not what would move its letters off the layout.
+ */
+class LaidLabel<Msg, R = never> extends Label<Msg, R> {
+  declare readonly "~With"?: LaidLabel<Msg, R | this["~Add"]>
+
+  /** Where it goes in its group. Its width is its layout's. */
+  override geometry(
+    geometry: GeometryInput & {
+      readonly width?: undefined
+      readonly minWidth?: undefined
+      readonly maxWidth?: undefined
+      readonly path?: undefined
+    },
+  ): this {
+    return place(this, geometry)
+  }
+
+  /** How it's painted, its fill and its outline, and how it moves, fades and blurs as a whole. */
+  override style(
+    style: EffectsInput & {
+      readonly fill?: typeof Scene.Fill.Encoded | undefined
+      readonly stroke?: typeof Scene.Stroke.Encoded | undefined
+    },
+  ): this {
+    return merge(this, style)
+  }
 }
 
 /** A stretch inside a label in a style of its own: `h.label.geometry(at).children("a ", h.span.style({ fill }).children("b"))`. */
 class Span<Msg, R = never> extends View.ContainerBuilder<Msg, R> {
   declare readonly "~With"?: Span<Msg, R | this["~Add"]>
+
+  /**
+   * Names its box for `Video.ref`, where layout put it and as it moves: underline or circle a word.
+   * A stretch with an id never wraps.
+   */
+  id(id: string): this {
+    return merge(this, { id })
+  }
 
   /** What sets the stretch apart; the rest it takes from its label. Later calls add to earlier ones. */
   style(style: WithFont<Input<typeof Scene.RunStyle>>): this {
@@ -879,10 +978,19 @@ const vocabulary: View.Vocabulary<Elements> = {
  */
 export const component = Component.withElements(vocabulary)
 
+// A width and a height in pixels, whole or not: a room's can be a fraction of one, or 0.
+export const SizeSchema = Schema.Struct({
+  width: Schema.Finite.check(Schema.isGreaterThanOrEqualTo(0)),
+  height: Schema.Finite.check(Schema.isGreaterThanOrEqualTo(0)),
+})
+
 /**
- * The size of the frame, in pixels: `reads: { size: Video.Size }`, then `h.reads.size`. VideoUI
- * puts it above everything it draws. Groups lay a view out at any size without it; read it for
- * what layout doesn't decide, such as a type size that follows the frame's.
+ * The size of what a view draws in, in pixels: `reads: { size: Video.Size }`, then `h.reads.size`.
+ * At a shot's root it's the picture's, the film's or a nest's; under a `Video.room`, a
+ * `Video.sized` or a texture, the nearest one's, and a room's can be a fraction of a pixel, or 0.
+ * Groups lay a view out at any size without it; read it for what layout doesn't decide, such as a
+ * type size that follows the space it has. A view under a room that needs the picture's size too
+ * gets it as a prop from the shot's root, which reads it here.
  *
  * ```ts
  * import { Video } from "corte-video"
@@ -907,16 +1015,16 @@ export const component = Component.withElements(vocabulary)
  *
  * @category shared state
  */
-export const Size = Component.sharedKey({ name: "SizeProvider", schema: Scene.Viewport })
-export type Size = Scene.Viewport
+export const Size = Component.sharedKey({ name: "SizeProvider", schema: SizeSchema })
+export type Size = typeof SizeSchema.Type
 
-/** Shares the frame's size with everything below it, or a texture's with what it holds. */
+/** Shares the frame's size with everything below it, or a texture's, a `Video.sized`'s or a room's. */
 export const SizeProvider = component({
   name: "SizeProvider",
-  props: Schema.Struct({ size: Scene.Viewport }),
+  props: Schema.Struct({ size: SizeSchema }),
   model: Schema.Struct({}),
   message: Schema.Never,
-  shares: { key: Size, schema: Scene.Viewport, value: ({ props }) => props.size },
+  shares: { key: Size, schema: SizeSchema, value: ({ props }) => props.size },
 }).make({ init: () => ({}), update: {} })
 
 // The prop a view's root element carries its name in, to name the view in an error about what it drew.

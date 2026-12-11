@@ -24,6 +24,16 @@ const isAttachment = (placement: Placement | undefined): placement is Attachment
 
 type Problem = "MissingAnchor" | "DuplicateAnchor" | "AnchorCycle" | "AnchorTransform"
 
+/**
+ * A label's span with an id: its box on its line, in the label's parent's coordinates, and how it
+ * moves about that box once it's laid out.
+ */
+export interface Span {
+  readonly id: string
+  readonly box: Drawn.Box
+  readonly matrix: (box: Drawn.Box) => Affine
+}
+
 interface Canvas {
   readonly ids: Map<string, Array<Entry>>
   readonly outer?: Canvas | undefined
@@ -59,6 +69,7 @@ export const resolve = (
   sources: WeakMap<Drawn.Node, Drawn.Source>,
   fail: (where: Where, problem: Problem, detail: string) => void,
   paint: (path: Scene.LinkedPath, d: string) => Drawn.Node,
+  spansOf: (text: Drawn.Text) => ReadonlyArray<Span> = () => [],
 ): Drawn.Group => {
   const entries = new WeakMap<Drawn.Node, Entry>()
   const attachments: Array<Entry> = []
@@ -85,6 +96,35 @@ export const resolve = (
     if (node._tag === "Group") {
       for (const child of node.children) index(child, entry, inside)
       for (const child of node.mask ?? []) index(child, entry, inside)
+    }
+    // A label's spans with ids are boxes inside it: each a group of its own that maps its box, where
+    // its line put it and as it moves, into the label's, so a reference to it follows the span.
+    if (node._tag === "Text") {
+      const offset = placement?._tag === "Box" ? { x: placement.box.x, y: placement.box.y } : zero
+      const where = placement?.where ?? { at: "", node: "label" }
+      for (const span of spansOf(node)) {
+        const box = { ...span.box, x: span.box.x - offset.x, y: span.box.y - offset.y }
+        const moves = compose(span.matrix(box), moved(box.x, box.y))
+        const group = Drawn.Group({
+          transform: { matrix: [moves.a, moves.b, moves.c, moves.d, moves.e, moves.f] },
+          children: [],
+        })
+        const spanEntry: Entry = {
+          node: group,
+          placement: {
+            _tag: "Box",
+            where: { ...where, node: `${where.node} › span "${span.id}"` },
+            box: { x: 0, y: 0, width: box.width, height: box.height },
+            id: span.id,
+            at: undefined,
+            pin: zero,
+          },
+          parent: entry,
+          canvas: outer,
+        }
+        entries.set(group, spanEntry)
+        register(outer, span.id, spanEntry)
+      }
     }
     if (node._tag === "Pixels") {
       for (const input of node.inputs ?? []) {

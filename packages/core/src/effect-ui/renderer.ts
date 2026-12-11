@@ -2,6 +2,7 @@ import type * as Component from "effect/ui/Component"
 import * as MessageLog from "effect/ui/MessageLog"
 import * as Renderer from "effect/ui/Renderer"
 import type * as Cause from "effect/Cause"
+import * as Context from "effect/Context"
 import * as Effect from "effect/Effect"
 import * as Predicate from "effect/Predicate"
 import * as Ref from "effect/Ref"
@@ -22,7 +23,19 @@ import * as Decoded from "../internal/decoded.ts"
 import * as Metrics from "../text/metrics.ts"
 import { component as define, type Drawn, type Elements, name, transitionProp, viewProp } from "./elements.ts"
 import * as Host from "./host.ts"
-import { Fonts, FontsProvider, Now, Size, SizeProvider, Time, TimeAt } from "./shared.ts"
+import * as Laying from "../render/layout.ts"
+import {
+  Fonts,
+  FontsProvider,
+  Now,
+  RoomsProvider,
+  roomPrefix,
+  Size,
+  SizeProvider,
+  SizeSchema,
+  Time,
+  TimeAt,
+} from "./shared.ts"
 
 // Why a component tree didn't become a scene frame.
 
@@ -369,8 +382,57 @@ const sceneNodeOf = Effect.fnUntraced(function* (
         runs.push(run)
         styled = true
       }
+      // A span's id names one span: a layout may cut it in runs where its faces change, but two spans
+      // of one label can't share one.
+      const named = runs.flatMap((run) => (typeof run["id"] === "string" ? [run["id"]] : []))
+      const twice = named.find((id, index) => named.indexOf(id) !== index)
+      if (twice !== undefined) {
+        return yield* treeError(
+          `Two spans of one label are both named ${shown(twice)}: give each its own id, so Video.ref(${shown(twice)}) knows which one it means`,
+        )
+      }
+      const { laid, ...fields }: { readonly laid?: unknown } = fieldsOf(node.props["paint"])
+      if (isLaid(laid)) {
+        const set = runs.map((run) => run.text).join("")
+        // A label drawn from a layout sets its layout's text: its children, if it has any, split
+        // that text into spans that paint and move, as the layout decided where each letter goes.
+        if (runs.length > 0 && set !== laid.text) {
+          return yield* treeError(
+            `A label drawn from Text.layout holds its layout's text, ${shown(laid.text)}, but its children say ${shown(set)}: split the layout's text into its spans, or leave the label's children out`,
+          )
+        }
+        const moved = runs.flatMap((run) => Object.keys(run).filter((key) => key !== "text" && !spanPaint.has(key)))
+        if (moved.length > 0) {
+          return yield* treeError(
+            `A label drawn from Text.layout takes its faces and sizes from its layout, so its spans can't set ${[...new Set(moved)].join(" or ")}: give them to Text.layout`,
+          )
+        }
+        // A span ends where the layout's letters do: cutting a glyph the shaper drew from two letters,
+        // as "ffi", would shape them apart, and draw other glyphs than the layout's.
+        let edge = 0
+        for (const run of runs.slice(0, -1)) {
+          edge += run.text.length
+          const cut = laid.joined?.find(([start, end]) => start < edge && edge < end)
+          if (cut !== undefined) {
+            return yield* treeError(
+              `A span of a label drawn from Text.layout cuts ${shown(laid.text.slice(cut[0], cut[1]))}, which the layout draws as one glyph: end the span before or after it`,
+            )
+          }
+        }
+        const split = splitRuns(laid.runs ?? [{ text: laid.text }], runs.length > 0 ? runs : [{ text: laid.text }])
+        if (laid.cut !== undefined) {
+          // Cut where the layout cut it, its "…" in the style of the letter before.
+          const kept = keptRuns(split, laid.cut)
+          return { ...fields, _tag: "Text", text: `${laid.text.slice(0, laid.cut)}…`, runs: kept }
+        }
+        return {
+          ...fields,
+          _tag: "Text",
+          text: laid.text,
+          ...(laid.runs !== undefined || styled ? { runs: split } : {}),
+        }
+      }
       const text = runs.map((run) => run.text).join("")
-      const fields = fieldsOf(node.props["paint"])
       if (Predicate.hasProperty(fields, "path") && fields.path !== undefined) {
         if (styled) return yield* treeError("A video label along a path is drawn in one style; its spans can't be")
         const lined = Object.entries(fields).flatMap(([key, value]) =>
@@ -391,6 +453,69 @@ const sceneNodeOf = Effect.fnUntraced(function* (
 })
 
 const viewName = DrawnBy.viewName
+
+/** What a span in a label drawn from a layout may still set: how it's painted and how it moves. */
+const spanPaint = new Set(["fill", "opacity", "translate", "transform", "blur", "id"])
+
+type TextRun = Record<string, unknown> & { readonly text: string }
+
+/**
+ * What a label drawn from `Text.layout` keeps of its layout: its text, its faces and sizes, and the
+ * stretches of its text the shaper drew as one glyph.
+ */
+const isLaid = (
+  value: unknown,
+): value is {
+  readonly text: string
+  readonly runs?: ReadonlyArray<TextRun>
+  readonly joined?: ReadonlyArray<readonly [number, number]>
+  readonly cut?: number
+} => Predicate.hasProperty(value, "text") && typeof value.text === "string"
+
+/** Runs up to `cut` characters of their text, the last ending in "…". */
+const keptRuns = (runs: ReadonlyArray<TextRun>, cut: number): Array<TextRun> => {
+  const kept: Array<TextRun> = []
+  let at = 0
+  for (const run of runs) {
+    if (at >= cut) break
+    kept.push({ ...run, text: run.text.slice(0, cut - at) })
+    at += run.text.length
+  }
+  const last = kept.at(-1)
+  if (last === undefined) return [{ text: "…" }]
+  kept[kept.length - 1] = { ...last, text: `${last.text}…` }
+  return kept
+}
+
+/**
+ * One text split two ways at once, into runs with both one's fields and the other's: a layout's
+ * faces and sizes, and a label's spans that paint and move.
+ */
+const splitRuns = (faces: ReadonlyArray<TextRun>, paints: ReadonlyArray<TextRun>): Array<TextRun> => {
+  const ends = (runs: ReadonlyArray<TextRun>) => {
+    let at = 0
+    return runs.map((run) => (at += run.text.length))
+  }
+  const cuts = [...new Set([...ends(faces), ...ends(paints)])].sort((a, b) => a - b)
+  const text = faces.map((run) => run.text).join("")
+  const owner = (runs: ReadonlyArray<TextRun>, at: number) => {
+    let end = 0
+    for (const run of runs) {
+      end += run.text.length
+      if (at < end) return run
+    }
+    return runs.at(-1)
+  }
+  let start = 0
+  return cuts.flatMap((end) => {
+    const from = start
+    start = end
+    if (end <= from) return []
+    const { text: _face, ...face } = owner(faces, from) ?? { text: "" }
+    const { text: _paint, ...paint } = owner(paints, from) ?? { text: "" }
+    return [{ ...face, ...paint, text: text.slice(from, end) }]
+  })
+}
 
 // A value as an error shows it: text quoted and cut short, a number as it is.
 const shown = (value: unknown) => {
@@ -521,16 +646,6 @@ const compile = Effect.fnUntraced(function* (
   return Scene.Frame({ width, height, root: scoped(substituteGroup(group, decoded.root, placedSlots, slots)) })
 })
 
-type Members<Name extends string, Props, Model, Msg, Events, R> = Component.Members<
-  Name,
-  Props,
-  Model,
-  Msg,
-  Events,
-  R,
-  Elements
->
-
 const options = { budget: 0, elements: [name] } as const
 
 // What the message log says went wrong in a render: an instance that failed, and the Commands
@@ -542,6 +657,8 @@ interface Trouble {
   readonly changed: Array<string>
   /** Each instance's Model as it last mounted or updated, by path. */
   readonly models: Map<string, unknown>
+  /** Each instance's number in the log, by path, to send it messages. */
+  readonly instances: Map<string, number>
 }
 
 const commandName = (command: unknown) =>
@@ -554,6 +671,7 @@ const watch = (trouble: Trouble): MessageLog.MessageLog => ({
     else if (entry._tag === "PropsChanged") trouble.changed.push(entry.path)
     else if (entry._tag === "Mounted" || entry._tag === "Update") {
       trouble.models.set(entry.path, entry.model)
+      trouble.instances.set(entry.path, entry.instance)
       if (entry.commands.length > 0) {
         trouble.issued.push({ path: entry.path, command: commandName(entry.commands[0]) })
       }
@@ -580,35 +698,149 @@ const failure = (failed: MessageLog.Failed) =>
     }),
   })
 
+// Every tree is drawn under the rooms its layout gave its `Video.room`s. The owner sits above the
+// root, so a path is the root's own once the owner's part of it is taken off.
+const roomsOwner = "/Rooms/RoomsProvider[]"
+const underRooms = <Name extends string, Props, Model, Msg, Events, R>(
+  component: Rooted<Name, Props, Model, Msg, Events, R>,
+) =>
+  define({
+    name: "Rooms",
+    props: Schema.Struct({ rooms: Schema.Record(Schema.String, SizeSchema), props: component.props }),
+    model: Schema.Struct({}),
+    message: Schema.Never,
+  }).make({
+    init: () => ({}),
+    update: {},
+    view: (h) =>
+      RoomsProvider(h, { props: { rooms: h.props.rooms }, view: () => component(h, { props: h.props.props }) }),
+  })
+
+/** The fonts a frame's root carries, to lay its rooms out with: a shot's, a caption's, or given ones. */
+const fontsIn = (props: unknown): Metrics.Fonts | undefined =>
+  Predicate.hasProperty(props, "fonts") && Schema.is(Metrics.Fonts)(props.fonts) ? props.fonts : undefined
+
+/**
+ * The boxes `Video.room`s left in a frame, by id: each one's room is where layout put it. Every node
+ * a frame holds is visited: a group's children and its mask, and what a source of pixels is given;
+ * but not the pictures in `settled`, drawn already with their own rooms, as a transition's shots.
+ */
+const roomBoxesIn = (
+  node: Scene.Node,
+  found: Array<Scene.Group>,
+  settled: ReadonlySet<Scene.Node> = new Set(),
+): Array<Scene.Group> => {
+  if (settled.has(node)) return found
+  if (node._tag === "Group") {
+    if (node.id?.startsWith(roomPrefix) === true) found.push(node)
+    for (const child of node.children) roomBoxesIn(child, found, settled)
+    for (const child of node.mask ?? []) roomBoxesIn(child, found, settled)
+  }
+  if (node._tag === "Pixels") {
+    for (const input of node.inputs ?? []) for (const child of input.children) roomBoxesIn(child, found, settled)
+  }
+  return found
+}
+
+/**
+ * @internal The natural sizes of the pictures a frame may place, by asset id, which layout sizes them
+ * by: a film gives its declared images', videos' and nests', so a `Video.room` beside a picture gets
+ * the room the picture leaves it. Drawn alone, a component's pictures have none.
+ */
+export const PictureSizes = Context.Reference<Laying.Sizes>("corte/internal/PictureSizes", {
+  defaultValue: () => new Map(),
+})
+
+/** How deep rooms may sit in rooms: each one deeper is one more layout of the frame. */
+const roomDepth = 8
+
+const tooDeep = () =>
+  treeError(`Video.room is nested more than ${roomDepth} deep: draw a room's contents without a room inside`)
+
+/**
+ * Lays a frame out to learn the room each `Video.room` is offered, and gives the ones that differ
+ * from what they were drawn with, `known`: none once every room is drawn with its own. A room's box
+ * takes all it's offered whatever it holds, so one layout says each room as it is now.
+ */
+const roomsChanged = (
+  scene: Scene.Frame,
+  known: ReadonlyMap<string, Size>,
+  fonts: Metrics.Fonts | undefined,
+  sizes: Laying.Sizes,
+  settled?: ReadonlySet<Scene.Node>,
+): ReadonlyArray<readonly [string, Size]> => {
+  const boxes = roomBoxesIn(scene.root, [], settled)
+  if (boxes.length === 0) return []
+  const laid = Laying.lay(scene, fonts ?? Metrics.empty(), sizes)
+  return boxes.flatMap((box) => {
+    if (box.id === undefined) return []
+    const placed = laid.boxes.get(box)
+    const room = { width: placed?.width ?? 0, height: placed?.height ?? 0 }
+    const was = known.get(box.id)
+    return was !== undefined && was.width === room.width && was.height === room.height ? [] : [[box.id, room] as const]
+  })
+}
+
 const render = Effect.fnUntraced(function* <Name extends string, Props, Model, Msg, Events, R>(
-  component: Members<Name, Props, Model, Msg, Events, R>,
+  component: Rooted<Name, Props, Model, Msg, Events, R>,
   props: Props,
   viewport: Scene.Viewport,
   slots?: Readonly<Record<string, Scene.Group>>,
+  // What its rooms are measured with: the fonts its root takes, or those given it under `Video.Fonts`.
+  fonts: Metrics.Fonts | undefined = fontsIn(props),
 ) {
-  const trouble: Trouble = { failed: [], issued: [], changed: [], models: new Map() }
-  const result = yield* Renderer.prerender(component, Effect.succeed(props), options).pipe(
-    Effect.provideService(MessageLog.MessageLog, watch(trouble)),
-  )
-  const [failed] = trouble.failed
-  if (failed !== undefined) return yield* failure(failed)
-  const [command] = trouble.issued
-  if (command !== undefined) return yield* new SceneTreeError({ reason: new CommandIssuedError(command) })
-  const deferred = result.state["~deferred"] ?? []
-  if (result.model === undefined || deferred.length > 0) {
-    return yield* new SceneTreeError({
-      reason: new ComponentDeferredError({
-        paths: deferred.length === 0 ? [`/${component.definition.name}`] : deferred,
-      }),
-    })
+  const root = underRooms(component)
+  const name = component.definition.name
+  const own = `${roomsOwner}/${name}[]`
+  // A path as it is with the component drawn at the root.
+  const local = (path: string) =>
+    path === own || path.startsWith(`${own}/`) ? `/${name}${path.slice(own.length)}` : path
+  const rooms = new Map<string, Size>()
+  // The pictures put in its slots were drawn with their rooms already.
+  const settled = new Set<Scene.Node>(Object.values(slots ?? {}))
+  for (let pass = 0; ; pass++) {
+    const trouble: Trouble = { failed: [], issued: [], changed: [], models: new Map(), instances: new Map() }
+    const result = yield* Renderer.prerender(
+      root,
+      Effect.succeed({ rooms: Object.fromEntries(rooms), props }),
+      options,
+    ).pipe(Effect.provideService(MessageLog.MessageLog, watch(trouble)))
+    const [failed] = trouble.failed
+    if (failed !== undefined) {
+      const error = failure({ ...failed, path: local(failed.path) })
+      const { reason } = error
+      // Effect UI names paths in what it throws too: say them as the component drawn at the root.
+      if (
+        reason._tag === "ComponentFailedError" &&
+        reason.cause instanceof Error &&
+        reason.cause.message.includes(own)
+      ) {
+        reason.cause.message = reason.cause.message.replaceAll(own, `/${name}`)
+      }
+      return yield* error
+    }
+    const [command] = trouble.issued
+    if (command !== undefined) {
+      return yield* new SceneTreeError({ reason: new CommandIssuedError({ ...command, path: local(command.path) }) })
+    }
+    const deferred = result.state["~deferred"] ?? []
+    const models = new Map([...trouble.models].map(([path, model]) => [local(path), model] as const))
+    if (deferred.length > 0) {
+      return yield* new SceneTreeError({ reason: new ComponentDeferredError({ paths: deferred.map(local) }) })
+    }
+    const model = yield* modelAt(component, models, `/${name}`)
+    const scene = yield* compile(viewport, result.nodes, slots)
+    // Lay the frame out to learn each room, and draw it again until every one is drawn with its own.
+    const changed = roomsChanged(scene, rooms, fonts, yield* PictureSizes, settled)
+    if (changed.length === 0) return { scene, model, models }
+    if (pass + 1 >= roomDepth) return yield* tooDeep()
+    for (const [id, room] of changed) rooms.set(id, room)
   }
-  const scene = yield* compile(viewport, result.nodes, slots)
-  return { scene, model: result.model, models: trouble.models }
 })
 
 /** @internal Renders a component tree that places pre-rendered picture slots, as `Transition.make` does. */
 export const prerenderWithSlots = <Name extends string, Props, Model, Msg, Events>(
-  component: Members<Name, Props, Model, Msg, Events, never>,
+  component: Rooted<Name, Props, Model, Msg, Events, never>,
   props: Props,
   viewport: Scene.Viewport,
   slots: Readonly<Record<string, Scene.Group>>,
@@ -892,7 +1124,15 @@ export function prerender<Name extends string, Props, Model, Msg, Events, R>(
   )
   return Effect.gen(function* () {
     const values = yield* decodeGiven(shared)
-    const { scene, models } = yield* render(root, { values, props }, viewport)
+    // The fonts views read under `Video.Fonts`: the last given, as the innermost owner is the last.
+    const fonts = shared.filter(([key]) => key === Fonts).at(-1)?.[1]
+    const { scene, models } = yield* render(
+      root,
+      { values, props },
+      viewport,
+      undefined,
+      Schema.is(Metrics.Fonts)(fonts) ? fonts : undefined,
+    )
     return { scene, model: yield* modelAt(component, models, path) }
   }).pipe(Effect.mapError(alone(path, component.definition.name)))
 }
@@ -931,21 +1171,44 @@ const afterFlush = Effect.yieldNow.pipe(
 )
 
 const mountTree = Effect.fnUntraced(function* <Name extends string, Props, Model, Msg, Events, R>(
-  component: Members<Name, Props, Model, Msg, Events, R>,
+  component: Rooted<Name, Props, Model, Msg, Events, R>,
   props: Props,
   viewport: Scene.Viewport,
 ) {
   const host = Host.make()
   const mutex = yield* Semaphore.make(1)
-  const trouble: Trouble = { failed: [], issued: [], changed: [], models: new Map() }
-  const root = yield* Renderer.mount(component, Effect.succeed(props), host.container, { head: false }).pipe(
-    Effect.provide(Renderer.layer(host.host)),
-    Effect.provideService(MessageLog.MessageLog, watch(trouble)),
-  )
+  const trouble: Trouble = { failed: [], issued: [], changed: [], models: new Map(), instances: new Map() }
+  // Mounted under the rooms its layout gives its `Video.room`s, as a frame is drawn: props reach it
+  // through the owner, messages go to it straight, and paths read as its own.
+  const name = component.definition.name
+  const own = `${roomsOwner}/${name}[]`
+  const local = (path: string) =>
+    path === own || path.startsWith(`${own}/`) ? `/${name}${path.slice(own.length)}` : path
+  const sizes = yield* PictureSizes
+  let current = props
+  const rooms = new Map<string, Size>()
+  const root = yield* Renderer.mount(underRooms(component), Effect.succeed({ rooms: {}, props }), host.container, {
+    head: false,
+  }).pipe(Effect.provide(Renderer.layer(host.host)), Effect.provideService(MessageLog.MessageLog, watch(trouble)))
   host.trackOwners(root)
+  const self = Effect.sync(() => {
+    const number = trouble.instances.get(own)
+    return number === undefined ? undefined : Renderer.instance(root, number)
+  })
 
   const closed = yield* Ref.make(false)
   yield* Effect.addFinalizer(() => Ref.set(closed, true))
+
+  // What the log saw since the last look, the mount included, as the error it fails the capture with.
+  const troubled = () => {
+    const [failed] = trouble.failed.splice(0)
+    const [command] = trouble.issued.splice(0)
+    if (failed !== undefined) return failure({ ...failed, path: local(failed.path) })
+    if (command !== undefined) {
+      return new SceneTreeError({ reason: new CommandIssuedError({ ...command, path: local(command.path) }) })
+    }
+    return undefined
+  }
 
   const captureCommitted = Effect.fnUntraced(function* ({
     props: next,
@@ -955,35 +1218,51 @@ const mountTree = Effect.fnUntraced(function* <Name extends string, Props, Model
     readonly messages?: ReadonlyArray<Msg> | undefined
   }) {
     if (yield* Ref.get(closed)) {
-      return yield* new SceneTreeError({
-        reason: new PreviewUnavailableError({ component: component.definition.name, closed: true }),
-      })
+      return yield* new SceneTreeError({ reason: new PreviewUnavailableError({ component: name, closed: true }) })
     }
-    const before = root.model()
+    const before = trouble.models.get(own)
     const revision = host.committed().revision
 
-    if (next !== undefined) root.setProps(next)
-    for (const message of messages) root.send(message)
+    if (next !== undefined) {
+      current = next
+      root.setProps({ rooms: Object.fromEntries(rooms), props: current })
+    }
+    if (messages.length > 0) {
+      const target = yield* self
+      if (target !== undefined) for (const message of messages) yield* target.dispatch(message)
+    }
     yield* afterFlush
 
-    // Anything the log saw since the last capture, mount included, fails this one.
-    const [failed] = trouble.failed.splice(0)
-    const [command] = trouble.issued.splice(0)
-    const propsChanged = trouble.changed.splice(0).includes(root.path)
-    if (failed !== undefined) return yield* failure(failed)
-    if (command !== undefined) return yield* new SceneTreeError({ reason: new CommandIssuedError(command) })
+    const propsChanged = trouble.changed.splice(0).includes(own)
+    const first = troubled()
+    if (first !== undefined) return yield* first
 
-    const model = root.model()
     const committed = host.committed()
-    const missedCommit = (model !== before || propsChanged) && committed.revision === revision
-    if ((yield* Ref.get(closed)) || model === undefined || committed.revision === 0 || missedCommit) {
-      return yield* new SceneTreeError({
-        reason: new PreviewUnavailableError({ component: component.definition.name, closed: false }),
-      })
+    const missedCommit = (trouble.models.get(own) !== before || propsChanged) && committed.revision === revision
+    if ((yield* Ref.get(closed)) || committed.revision === 0 || missedCommit) {
+      return yield* new SceneTreeError({ reason: new PreviewUnavailableError({ component: name, closed: false }) })
     }
 
-    const scene = yield* compile(viewport, committed.nodes)
-    return { scene, model, models: trouble.models }
+    // Rooms are laid out again on every capture, as what's around one may have changed, and drawn
+    // again only when one did: what they hold stays mounted, with its state.
+    for (let pass = 0; ; pass++) {
+      const scene = yield* compile(viewport, host.committed().nodes)
+      const changed = roomsChanged(scene, rooms, fontsIn(current), sizes)
+      if (changed.length === 0) {
+        // The Model as this last commit left it: what a room's contents did as they mounted included.
+        const model = trouble.models.get(own)
+        if (!Schema.is(component.model)(model)) {
+          return yield* new SceneTreeError({ reason: new PreviewUnavailableError({ component: name, closed: false }) })
+        }
+        return { scene, model }
+      }
+      if (pass + 1 >= roomDepth) return yield* tooDeep()
+      for (const [id, room] of changed) rooms.set(id, room)
+      root.setProps({ rooms: Object.fromEntries(rooms), props: current })
+      yield* afterFlush
+      const later = troubled()
+      if (later !== undefined) return yield* later
+    }
   })
 
   return {
@@ -1060,8 +1339,6 @@ export const mount = <Name extends string, Props, Model, Msg, Events, R>(
   viewport: Scene.Viewport,
 ): Effect.Effect<Mounted<Model, Msg, Props>, never, Scope.Scope | R> =>
   mountTree(component, props, viewport).pipe(
-    Effect.map((live): Mounted<Model, Msg, Props> => ({
-      capture: (change) => Effect.map(live.capture(change), ({ scene, model }) => ({ scene, model })),
-    })),
+    Effect.map((live): Mounted<Model, Msg, Props> => ({ capture: live.capture })),
     Effect.withSpan("VideoUI.mount"),
   )

@@ -644,26 +644,12 @@ pub struct SkiaText {
     assets: Assets,
 }
 
-#[napi(object)]
-pub struct TextRun {
-    pub font: u32,
-    pub size: f64,
-    pub text: String,
-}
-
 #[napi(object, object_from_js = false)]
 pub struct TextBounds {
     pub left: f64,
     pub top: f64,
     pub right: f64,
     pub bottom: f64,
-}
-
-#[napi(object, object_from_js = false)]
-pub struct MeasuredText {
-    pub width: f64,
-    pub ink: Option<TextBounds>,
-    pub missing: String,
 }
 
 #[napi]
@@ -675,31 +661,143 @@ impl SkiaText {
         Ok(Self { assets })
     }
 
+    /// Text laid out as a paragraph, as it's drawn: its lines, broken no wider than `width`, each
+    /// run's piece of each line and each cluster, in bytes of the laid text. With `inspect`, where
+    /// each line puts ink; with `origins`, where each line starts on its baseline, each cluster's
+    /// outline there.
     #[napi]
-    pub fn measure(&self, runs: Vec<TextRun>, spacing: f64, inspect: bool) -> Result<MeasuredText> {
-        let runs: Vec<_> = runs
+    pub fn lay(
+        &self,
+        runs: Vec<LayRun>,
+        spacing: f64,
+        width: Option<f64>,
+        inspect: bool,
+        origins: Option<Vec<Vec<f64>>>,
+    ) -> Result<LaidText> {
+        let laid_runs: Vec<_> = runs
             .iter()
-            .map(|run| video_skia::TextRun {
+            .map(|run| video_skia::paragraph::Run {
+                text: &run.text,
                 font: run.font as usize,
                 size: run.size as f32,
-                text: &run.text,
+                badge: run.badge.map(|width| width as f32),
             })
             .collect();
-        let measured = self
+        let laid = self
             .assets
-            .measure_text(&runs, spacing as f32, inspect)
+            .lay_text(&laid_runs, spacing as f32, width.map(|width| width as f32))
             .map_err(failure)?;
-        Ok(MeasuredText {
-            width: f64::from(measured.width),
-            ink: measured.ink.map(|ink| TextBounds {
-                left: f64::from(ink.left),
-                top: f64::from(ink.top),
-                right: f64::from(ink.right),
-                bottom: f64::from(ink.bottom),
-            }),
-            missing: measured.missing.into_iter().collect(),
+        let origins: Option<Vec<(f32, f32)>> = origins.map(|origins| {
+            origins
+                .iter()
+                .map(|at| (at.first().copied().unwrap_or(0.) as f32, at.get(1).copied().unwrap_or(0.) as f32))
+                .collect()
+        });
+        let sizes: Vec<f32> = runs.iter().map(|run| run.size as f32).collect();
+        let detail = if inspect || origins.is_some() {
+            Some(self.assets.text_detail(&laid, &sizes, origins.as_deref()))
+        } else {
+            None
+        };
+        let lines = laid
+            .lines
+            .iter()
+            .enumerate()
+            .map(|(index, line)| {
+                let detail = detail.as_ref().and_then(|detail| detail.get(index));
+                LaidLine {
+                    start: line.text.start as u32,
+                    end: line.text.end as u32,
+                    advance: f64::from(line.advance),
+                    pieces: line
+                        .pieces
+                        .iter()
+                        .map(|piece| LaidPiece {
+                            run: piece.run as u32,
+                            x: f64::from(piece.x),
+                            width: f64::from(piece.width),
+                            advance: f64::from(piece.advance),
+                        })
+                        .collect(),
+                    clusters: line
+                        .clusters
+                        .iter()
+                        .enumerate()
+                        .map(|(at, cluster)| LaidCluster {
+                            run: cluster.run as u32,
+                            start: cluster.text.start as u32,
+                            end: cluster.text.end as u32,
+                            x: f64::from(cluster.x),
+                            advance: f64::from(cluster.advance),
+                            missing: cluster.missing,
+                            outline: detail.and_then(|detail| detail.outlines.get(at).cloned()),
+                        })
+                        .collect(),
+                    ink: inspect
+                        .then(|| detail.and_then(|detail| detail.ink))
+                        .flatten()
+                        .map(|ink| TextBounds {
+                            left: f64::from(ink.left),
+                            top: f64::from(ink.top),
+                            right: f64::from(ink.right),
+                            bottom: f64::from(ink.bottom),
+                        }),
+                }
+            })
+            .collect();
+        Ok(LaidText {
+            text: laid.text,
+            starts: laid.starts.iter().map(|&start| start as u32).collect(),
+            lines,
         })
     }
+}
+
+#[napi(object)]
+pub struct LayRun {
+    pub font: u32,
+    pub size: f64,
+    pub text: String,
+    /// A badge's width: the run is a box that wide on its line.
+    pub badge: Option<f64>,
+}
+
+#[napi(object, object_from_js = false)]
+pub struct LaidPiece {
+    pub run: u32,
+    pub x: f64,
+    pub width: f64,
+    pub advance: f64,
+}
+
+#[napi(object, object_from_js = false)]
+pub struct LaidCluster {
+    pub run: u32,
+    /// Its stretch of the laid text, in bytes.
+    pub start: u32,
+    pub end: u32,
+    pub x: f64,
+    pub advance: f64,
+    pub missing: bool,
+    pub outline: Option<String>,
+}
+
+#[napi(object, object_from_js = false)]
+pub struct LaidLine {
+    pub start: u32,
+    pub end: u32,
+    pub advance: f64,
+    pub pieces: Vec<LaidPiece>,
+    pub clusters: Vec<LaidCluster>,
+    pub ink: Option<TextBounds>,
+}
+
+#[napi(object, object_from_js = false)]
+pub struct LaidText {
+    /// The runs' text joined, a badge as one object replacement character.
+    pub text: String,
+    pub starts: Vec<u32>,
+    pub lines: Vec<LaidLine>,
 }
 
 #[napi]

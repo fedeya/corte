@@ -14,7 +14,8 @@ import type * as Scene from "../scene.ts"
 import type * as Metrics from "../text/metrics.ts"
 import * as Anchors from "./anchors.ts"
 import * as Drawn from "./drawn.ts"
-import { layoutText } from "./text-lines.ts"
+import { identity } from "./affine.ts"
+import { layoutText, runMatrix } from "./text-lines.ts"
 
 // --- Errors and findings ----------------------------------------------------------------------------
 
@@ -643,7 +644,8 @@ const layFrame = (frame: Scene.Frame, fonts: Metrics.Fonts, sizes: Sizes): Laid 
       if (measuring === 0) {
         boxes.set(node, box)
         const at = anchorRef(node.at)
-        if (node.id !== undefined || at !== undefined) {
+        const namedSpans = node._tag === "Text" && node.runs?.some((run) => run.id !== undefined) === true
+        if (node.id !== undefined || at !== undefined || namedSpans) {
           anchors.set(drawn, { _tag: "Box", id: node.id, box, where, at, pin: pinOf(node, sized) })
           if (at !== undefined) hasReferences = true
         }
@@ -958,6 +960,10 @@ const layFrame = (frame: Scene.Frame, fonts: Metrics.Fonts, sizes: Sizes): Laid 
       ...(run.opacity === undefined ? {} : { opacity: run.opacity }),
       ...(run.fontSize === undefined ? {} : { fontSize: run.fontSize * scale }),
       ...(run.box === undefined ? {} : { box: { ...run.box, fill: into(run.box.fill) } }),
+      ...(run.translate === undefined ? {} : { translate: run.translate }),
+      ...(run.transform === undefined ? {} : { transform: run.transform }),
+      ...(run.blur === undefined ? {} : { blur: run.blur }),
+      ...(run.id === undefined ? {} : { id: run.id }),
     })
     const measuring: Into = (fill) => gradientIn(fill, 0, 0, 0, 0)
     const given: ReadonlyArray<Scene.Run> = node.runs ?? [{ text: node.text }]
@@ -1952,7 +1958,27 @@ const layFrame = (frame: Scene.Frame, fonts: Metrics.Fonts, sizes: Sizes): Laid 
     : drawn._tag === "Group"
       ? drawn
       : Drawn.Group({ children: [drawn] })
-  const attached = hasReferences ? Anchors.resolve(top, anchors, boxes, sources, fail, paintLinkedPath) : top
+  // A span with an id is one box wherever its lines and faces put its pieces, moved as it's drawn.
+  const spansOf = (text: Drawn.Text): ReadonlyArray<Anchors.Span> => {
+    if (text.runs?.some((run) => run.id !== undefined) !== true) return []
+    const found = new Map<string, Anchors.Span>()
+    for (const piece of layoutText(text, fonts).lines.flatMap((line) => line.pieces)) {
+      const { id } = piece.run
+      if (id === undefined || found.has(id)) continue
+      found.set(id, {
+        id,
+        box: piece.span,
+        matrix: (box: Drawn.Box) => {
+          const matrix = runMatrix(piece.run, box)
+          if (matrix === undefined) return identity
+          const [a, b, c, d, e, f] = matrix
+          return { a, b, c, d, e, f }
+        },
+      })
+    }
+    return [...found.values()]
+  }
+  const attached = hasReferences ? Anchors.resolve(top, anchors, boxes, sources, fail, paintLinkedPath, spansOf) : top
   return {
     frame: Drawn.Frame({ width: frame.width, height: frame.height, root: attached }),
     errors,

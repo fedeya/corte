@@ -18,7 +18,7 @@ import * as Captions from "./captions.ts"
 import * as Composition from "./composition.ts"
 import * as Cut from "./cut.ts"
 import type { Elements } from "./effect-ui/elements.ts"
-import type { SceneTreeError } from "./effect-ui/renderer.ts"
+import { PictureSizes, type SceneTreeError } from "./effect-ui/renderer.ts"
 import type { Provided } from "./effect-ui/shared.ts"
 import * as Internal from "./internal/composition.ts"
 import * as Decoded from "./internal/decoded.ts"
@@ -2148,6 +2148,11 @@ const prepare = Effect.fnUntraced(function* <E, R, Sources extends Pixels.Any, C
     if (nests.has(id)) return yield* fail(new DuplicateNameError({ kind: "nest", named: id }))
   }
   const laidOut = yield* withFootage(timed, footage).pipe(Effect.withSpan(Measure.preparing.footage))
+  // The natural sizes layout sizes pictures by: the declared images' and videos', and each nest's.
+  const sizes: Laying.Sizes = new Map([
+    ...Laying.sizesOf(assets),
+    ...[...nests].map(([name, laid]) => [name, laid.size] as const),
+  ])
   const { timing } = laidOut
   const video: Composition.Spec = Object.freeze({ ...format, durationInFrames: framesBefore(timing.end, fps) })
   // Each line with a caption, from the frame it's heard on, while it's heard and a little after: from
@@ -2326,18 +2331,21 @@ const prepare = Effect.fnUntraced(function* <E, R, Sources extends Pixels.Any, C
     const drawShot = (placed: Placed, frame: number) =>
       Effect.flatMap(draw(placed, frame), (picture) => over(picture, onAt(placed.shot.key, frame), frame, true))
 
+    // Layout measures `Video.room`s by the same natural sizes it lays the frame out by.
     const draw = (placed: { readonly draw: Draw; readonly first: number; readonly last: number }, frame: number) =>
-      placed.draw({
-        now: {
-          frame: frame - placed.first,
-          durationInFrames: placed.last - placed.first,
-          fps,
-          at: Moment.fromFrameUnsafe(frame, fps),
-        },
-        fonts: assets.fonts,
-        cut,
-        viewport,
-      })
+      placed
+        .draw({
+          now: {
+            frame: frame - placed.first,
+            durationInFrames: placed.last - placed.first,
+            fps,
+            at: Moment.fromFrameUnsafe(frame, fps),
+          },
+          fonts: assets.fonts,
+          cut,
+          viewport,
+        })
+        .pipe(Effect.provideService(PictureSizes, sizes))
 
     // Two shots over a transition centred on their cut, the incoming one over the outgoing one as the
     // frame goes through it: every frame of it shows both.
@@ -2372,7 +2380,7 @@ const prepare = Effect.fnUntraced(function* <E, R, Sources extends Pixels.Any, C
         progress,
         outgoing: before,
         incoming: after,
-      })
+      }).pipe(Effect.provideService(PictureSizes, sizes))
       return Decoded.has(before) && Decoded.has(after) ? Decoded.mark(blended) : blended
     })
 
@@ -2455,11 +2463,6 @@ const prepare = Effect.fnUntraced(function* <E, R, Sources extends Pixels.Any, C
   // A frame with each placement of a nest drawn in: the nest's frame its time falls in, as a video's
   // is, held before its first and past its last, clipped to its canvas, then fitted into its box and
   // clipped to it. A nest's frame may place nests of its own, drawn in the same way.
-  // The natural sizes layout sizes pictures by: the declared images' and videos', and each nest's.
-  const sizes: Laying.Sizes = new Map([
-    ...Laying.sizesOf(assets),
-    ...[...nests].map(([name, laid]) => [name, laid.size] as const),
-  ])
   type NestFrame = Composition.NestInsideItselfError["through"][number]
   const withNests = (
     picture: Scene.Frame,
@@ -2718,7 +2721,9 @@ const prepare = Effect.fnUntraced(function* <E, R, Sources extends Pixels.Any, C
     const picture = yield* Effect.flatMap(film.withOverlays(frame), withNests)
     const caption = drawCaption === undefined ? undefined : Captions.at(cues, frame)
     if (drawCaption === undefined || caption === undefined) return picture
-    const drawn = yield* drawCaption(caption, { frame, video, fonts: assets.fonts, cut })
+    const drawn = yield* drawCaption(caption, { frame, video, fonts: assets.fonts, cut }).pipe(
+      Effect.provideService(PictureSizes, sizes),
+    )
     const overlay = Decoded.has(drawn)
       ? drawn
       : yield* Scene.decode(drawn).pipe(

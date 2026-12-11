@@ -1,12 +1,10 @@
 import type * as Component from "effect/ui/Component"
 import * as View from "effect/ui/View"
 import * as Schema from "effect/Schema"
-import type * as Assets from "../render/assets.ts"
 import * as DrawnBy from "../internal/drawn-by.ts"
 import type * as Scene from "../scene.ts"
-import * as Metrics from "../text/metrics.ts"
 import { component, countingTextures, type Drawn, type Elements, viewProp } from "./elements.ts"
-import type { Fonts, Provided } from "./shared.ts"
+import type { Provided } from "./shared.ts"
 
 export { component, type Drawn, type DrawnInput, type Elements, type FilterInput, type H, name } from "./elements.ts"
 export {
@@ -16,6 +14,7 @@ export {
   makeNow,
   Now,
   type Provided,
+  room,
   shutter,
   since,
   Size,
@@ -200,15 +199,3 @@ export const view = <
     },
   })
 }
-
-/**
- * Advance width of one line of `text` at `fontSize`, in `font` or the default face, in pixels, from the fonts a view
- * reads: `Video.textWidth(h.reads.fonts, text, 96, Bold)`. Loaded fonts use the same text shaping as
- * the Skia render. Measure the complete line to include positioning between neighboring letters. Reach for it only
- * where boxes, badges, wrapping, rows, columns and grids don't already lay the text out. A face the composition
- * doesn't declare measures 0.
- *
- * @category measuring
- */
-export const textWidth = (fonts: Fonts, text: string, fontSize: number, font?: Assets.FontFile): number =>
-  Metrics.width(fonts, text, fontSize, font?.name)

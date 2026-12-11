@@ -740,14 +740,38 @@ export type TextCurve = typeof TextCurve.Type
 
 /**
  * How a stretch of text differs from the rest of its label: its own fill, family, size, opacity or
- * box.
+ * box, and how it moves once the label is laid out.
+ *
+ * A stretch's `translate`, `transform` and `blur` move what's drawn from where layout put it, as a
+ * node's do: they come after layout, so its lines, where they break, its label's size and the text
+ * after it stay where they are. The label is shaped whole, so the kerning between stretches stays,
+ * and a ligature that joins letters of two stretches, as "ffi" across "of" and "fice", is drawn with
+ * the first, as a browser draws it: to move each letter on its own, split by `Text.layout`'s
+ * clusters, which are what's drawn. A stretch is one box wherever it lands: one that wraps moves
+ * and turns as a whole, about the box of all its lines. Split a title into a stretch per letter, per
+ * word or per line to move each on its own. A no-break space (U+00A0) keeps two words on one line.
  *
  * @category style
  */
 export const RunStyle = Schema.Struct({
   fill: Schema.optional(Fill),
   family: Schema.optional(Schema.NonEmptyString),
+  /** Fades the stretch as one layer. */
   opacity: Schema.optional(Unit),
+  /** Moves the stretch from where layout put it, in pixels. */
+  translate: Schema.optional(Translation),
+  /**
+   * Scales, slants and turns the stretch about `origin`, a point of its own box, the box of all
+   * its lines: its middle by default. After its `translate`.
+   */
+  transform: Schema.optional(Transform),
+  /** Gaussian blur over the stretch, in pixels. */
+  blur: Schema.optional(Length),
+  /**
+   * Names its box, after layout and its own moves, for `Video.ref`: a path that underlines or
+   * circles a word follows it. A stretch with an id never wraps.
+   */
+  id: Schema.optional(Schema.NonEmptyString),
   /** A size of its own, on the line's baseline: `FRAME 0165` then a smaller `/ 990`. */
   fontSize: Schema.optional(Length),
   /**

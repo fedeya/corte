@@ -2,7 +2,7 @@ import { expect, it } from "@effect/vitest"
 import { expectTypeOf } from "vitest"
 import { Atom } from "effect/reactivity"
 import { Component, UiAtom, UiSchema } from "effect/ui"
-import { Duration, Effect, Option, Schema } from "effect"
+import { Duration, Effect, Option, Result, Schema } from "effect"
 import { assets } from "../../../examples/hello-video/settings.ts"
 import {
   Assets,
@@ -14,6 +14,7 @@ import {
   Replay,
   Scene,
   Speech,
+  Text,
   Transition,
   Video,
   VideoUI,
@@ -224,7 +225,10 @@ it.effect("draws a whole composition from the moment and the fonts, with no prop
       name: "Measured",
       reads: { time: Video.Time, fonts: Video.Fonts },
       view: (h) =>
-        Line(h, `${h.reads.time.frame} ${Video.textWidth(h.reads.fonts, "corte", 10) > 0 ? "measured" : "unmeasured"}`),
+        Line(
+          h,
+          `${h.reads.time.frame} ${Result.getOrThrow(Text.layout("corte", { fonts: h.reads.fonts, fontSize: 10 })).width > 0 ? "measured" : "unmeasured"}`,
+        ),
     })
     const whole = Film.composition({
       video: format,
@@ -302,11 +306,15 @@ it.effect("draws a component under the shared values it's given, by key", () =>
     const Measured = Video.view({
       name: "Measured",
       reads: { fonts: Video.Fonts },
-      view: (h) => Line(h, String(Video.textWidth(h.reads.fonts, "AV", 100))),
+      view: (h) => Line(h, String(Result.getOrThrow(Text.layout("AV", { fonts: h.reads.fonts, fontSize: 100 })).width)),
     })
     const measured = yield* VideoUI.prerender(Measured, {}, viewport, { shared: [[Video.Fonts, fonts]] })
-    const width = Video.textWidth(fonts, "AV", 100)
-    expect(width).toBeLessThan(Video.textWidth(fonts, "A", 100) + Video.textWidth(fonts, "V", 100) - 5)
+    const width = Result.getOrThrow(Text.layout("AV", { fonts, fontSize: 100 })).width
+    expect(width).toBeLessThan(
+      Result.getOrThrow(Text.layout("A", { fonts, fontSize: 100 })).width +
+        Result.getOrThrow(Text.layout("V", { fonts, fontSize: 100 })).width -
+        5,
+    )
     expect(texts(measured.scene.root)).toEqual([String(width)])
 
     // A component's Model comes back from under the owners.

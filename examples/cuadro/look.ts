@@ -1,5 +1,5 @@
-import { Easing, Animation, type Assets, Moment, Scene, Video } from "corte-video"
-import { Schema } from "effect"
+import { Easing, Animation, type Assets, Moment, Scene, Text, Video } from "corte-video"
+import { Result, Schema } from "effect"
 import { type Era, height, width } from "./timeline.ts"
 
 // What every era shares: how a part of the film is drawn, old film stock, the year that opens
@@ -162,7 +162,10 @@ export const Stamp = (h: Video.H, frame: number, ctx: Ctx, options: StampProps) 
   const move = Animation.progress(age, { from: 24, to: 40, easing: Easing.easeInOut })
   const fontSize = lerp(size, small, move)
   const measured = (at: number) =>
-    Video.textWidth(ctx.fonts, text, at, font) + letterSpacing * (at / size) * text.length
+    Result.match(
+      Text.layout(text, { fonts: ctx.fonts, fontSize: at, font, letterSpacing: letterSpacing * (at / size) }),
+      { onSuccess: ({ width }) => width, onFailure: () => 0 },
+    )
   const x = lerp(width / 2, 64 + measured(small) / 2, move)
   const y = lerp(height / 2 + size * 0.34, top, move)
   const rule = Animation.progress(age, { from: 34, to: 48, easing: Easing.easeOut })

@@ -63,7 +63,7 @@ export const Title = Video.view({
 ```
 
 - A view reads what the whole film shares from its owners: `reads: { time: Video.Time }` (the
-  moment), `Video.Fonts` (font metrics), `Video.Size` (the frame's size), `Cut.Cut` (the film laid
+  moment), `Video.Fonts` (font metrics), `Video.Size` (the size it draws in: the picture's at a shot's root, a room's or `Video.sized`'s below one), `Cut.Cut` (the film laid
   out). Anything else is a prop with a Schema: `props: Schema.Struct({ punch: Moment.Moment })`,
   then read `h.props.punch` in `view: (h) => …`.
 - Parts of a view are view functions, as in Effect UI: CapitalCase, `h` first, returning the
@@ -303,7 +303,7 @@ places it. Nothing is measured in the view.
   column. A node is placed by its row, column or grid, or by `align` in its group, or pinned
   `at: { x, y }` with an `anchor`. Lay frames out with groups and `align`; keep `at` for what moves
   on its own path or follows a point: a title placed by pixels breaks at another aspect.
-- The root has the frame's size: `h.label.geometry({ align: "center" })` centers a title,
+- A shot's root has the picture's size (the film's, or a nest's): `h.label.geometry({ align: "center" })` centers a title,
   `h.group.overlap({ padding: 64, align: { x: "center", y: "end" } })` holds a caption at the
   bottom.
 - Groups that fill the frame, `.column({ padding: 96, gap: 32 }).geometry({ width: "fill", height: "fill" })`,
@@ -312,10 +312,25 @@ places it. Nothing is measured in the view.
   fit, `maxLines` cuts with "…". Aligned to the bottom, wrapped text grows upward.
 - A row's `align: "baseline"` lines up text; `justify` spreads; `wrap: true`. A grid's `columns` is
   a count, `{ min: 560 }` or widths. A `h.span` with `box: { fill, padding, radius }` is a badge.
+- Kinetic type: split one label into spans (letters with `Intl.Segmenter`, never `[...text]`,
+  which cuts accents and emoji; in a font with ligatures, by `Text.layout`'s clusters, as a
+  ligature across two spans is drawn with the first; words with `{ granularity: "word" }`) and give
+  each `translate`, `transform`, `blur` and `opacity`. They move from where layout put the span:
+  the label stays laid out whole, kerning included, and each part starts from its own place on
+  the line. Motion never moves a line break; a span that wraps moves as one box. Keep two words
+  on one line with a no-break space (`\u00A0`). Don't split a title into separate labels you place
+  by hand. `h.span.id("word")` names a span's box for `Video.ref("word")`: underline or circle a
+  word and the drawing follows it.
 - `translate` and `transform` move a child from its place without moving the others: animate a
   card in a grid with them. `at` inside a row, column or grid has no say (`layout_ignored`).
 - `corte check` reports what doesn't fit, frame by frame; `corte inspect --at <frame> --json`
-  gives each node's box. When nothing else fits, `Video.textWidth(h.reads.fonts, text, size, font)`.
+  gives each node's box.
+- Where the letters go: `Text.layout(text, { fonts: h.reads.fonts, font, fontSize, width })` is a
+  `Result` of the text laid out as a label lays it out: `lines` (stretch, baseline, width) and
+  `clusters` (each letter's x, width and outline as a `Path.Region`); `Text.find(layout, "word")`.
+  Draw it with `h.label.layout(layout)`, children optional, spans split its text by line or word;
+  draw outlines with `h.path.source(c.outline).geometry({ at: { x: 0, y: 0 } })` in a group as big as
+  the layout to write text stroke by stroke or scatter it.
 
 ## Animation helpers
 
@@ -689,7 +704,10 @@ export const Landing = Video.view({
 ```
 
 `Video.sized(h, { key, width, height }, draw)` lays out what it draws at a size of its own: a split
-screen of two halves.
+screen of two halves. `Video.room(h, (room) => …)` draws with the room layout gives it (a grid cell,
+a column, what a row leaves), `room.width` by `room.height`, and `Video.Size` read inside it is the
+room. Use it for a number layout doesn't decide: a type size, or `Text.layout(text, { …, width:
+room.width })`. A label wraps to its cell without one. It fills that room; its contents can't grow it.
 
 **A segment played once at a time** (an intro, a recurring bit) is just a function that returns its
 shots' Effect, called where it plays. **A nest** is for one edit shown at once in several places,

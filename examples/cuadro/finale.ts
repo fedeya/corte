@@ -1,5 +1,5 @@
-import { Easing, Animation, Moment, Scene, Space, Video } from "corte-video"
-import { Schema } from "effect"
+import { Easing, Animation, Moment, Scene, Space, Text, Video } from "corte-video"
+import { Result, Schema } from "effect"
 import { type Ctx, clamp01, Film, full, lerp, type Part, Stamp, type Token, Typed } from "./look.ts"
 import { Stage, type StageThing } from "./sources.ts"
 import { type Era, eras, height, width } from "./timeline.ts"
@@ -392,7 +392,12 @@ export const Corte: Part<typeof CorteMarks.Type> = (h, now, ctx, marks) => {
   // The last letter's fall, which the frame flashes under.
   const last = Video.since(now, marks.drops[4])
   // Where each letter stands, from the font the model was cut from: the word is centered.
-  const advance = letters.map((letter) => Video.textWidth(ctx.fonts, letter, 1, Black))
+  const advance = letters.map((letter) =>
+    Result.match(Text.layout(letter, { fonts: ctx.fonts, fontSize: 1, font: Black }), {
+      onSuccess: ({ width }) => width,
+      onFailure: () => 0,
+    }),
+  )
   const word = advance.reduce((sum, value) => sum + value, 0)
   const centers = advance.map(
     (value, index) =>

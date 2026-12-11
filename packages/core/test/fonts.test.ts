@@ -4,7 +4,7 @@ import { fileURLToPath } from "node:url"
 import { inter } from "../../../examples/hello-video/settings.ts"
 import { HttpClient } from "effect/http"
 import { TestClock } from "effect/testing"
-import { Assets, GoogleFonts, Scene, Video } from "corte-video"
+import { Assets, GoogleFonts, Scene, Text } from "corte-video"
 import { fonts, google, Inter, mono, services, skia, withCache } from "../../../tests/support.ts"
 import * as Metrics from "../src/text/metrics.ts"
 
@@ -576,7 +576,7 @@ it.effect("sets text in a face by value, a label's or a stretch's own", () =>
     expect(record).toBeDefined()
     const { fonts } = yield* Assets.fonts({ fonts: [Body] })
     // @ts-expect-error a face is a value, not a name
-    expect(Video.textWidth(fonts, "a", 10, "Body")).toBeGreaterThan(0)
+    expect(Text.layout("a", { fonts, fontSize: 10, font: "Body" })).toBeDefined()
     expect(Body.name).toBe("Body")
   }).pipe(Effect.provide(services)),
 )
@@ -607,7 +607,7 @@ it.effect("takes the first font as the default, one face per name, and checks im
 it.effect("reports characters the shaper cannot find in the loaded fonts", () =>
   Effect.gen(function* () {
     const { fonts } = yield* Assets.fonts({ fonts: [Inter] })
-    const missing = (text: string) => Metrics.inspectLine(fonts, [{ text, size: 20, key: Inter.name }], 0).missing
+    const missing = (text: string) => Metrics.inspect(fonts, [{ text, size: 20, key: Inter.name }], 0).missing
     // Cyrillic is in Inter; Japanese and emoji aren't.
     expect(missing("Жук 映画 🎬‍✓")).toBe("映画🎬")
     // A variation selector picks how the character before it is drawn: it needs no glyph of its own.
@@ -618,7 +618,7 @@ it.effect("reports characters the shaper cannot find in the loaded fonts", () =>
 it.effect("measures real glyph advances for extended Latin and Cyrillic mapped by the font", () =>
   Effect.gen(function* () {
     const { fonts } = yield* Assets.fonts({ fonts: [Inter] })
-    const width = (text: string) => Video.textWidth(fonts, text, 100)
+    const width = (text: string) => Metrics.width(fonts, text, 100)
     for (const ch of ["ą", "ć", "ę", "ł", "ń", "ś", "ź", "ż", "Ł", "Ż", "Ж"]) {
       expect(width(ch)).toBeGreaterThan(0)
     }

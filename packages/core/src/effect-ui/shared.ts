@@ -5,9 +5,18 @@ import { framesBefore } from "../internal/frames.ts"
 import * as Rate from "../internal/rate.ts"
 import * as MomentValue from "../moment.ts"
 import * as Metrics from "../text/metrics.ts"
-import { component, countingTextures, type Drawn, type Group, type H, type Size, SizeProvider } from "./elements.ts"
+import {
+  component,
+  countingTextures,
+  type Drawn,
+  type Group,
+  type H,
+  type Size,
+  SizeProvider,
+  SizeSchema,
+} from "./elements.ts"
 
-export { Size, SizeProvider } from "./elements.ts"
+export { Size, SizeProvider, SizeSchema } from "./elements.ts"
 
 // What every part of a frame's tree shares, as Effect UI shared state: the moment it's at, and the
 // fonts it measures text with. Readers name the keys, `reads: { time: Video.Time }`; the owners
@@ -129,8 +138,8 @@ export const since = (now: Now, mark: MomentValue.Moment): number => {
 export const Time = Component.sharedKey({ name: "TimeProvider", schema: Now })
 
 /**
- * The composition's loaded fonts for `Video.textWidth`: `reads: { fonts: Video.Fonts }`, then
- * `h.reads.fonts`. VideoUI shares them with every frame. When drawing a view alone, pass the value
+ * The composition's loaded fonts, to lay text out with `Text.layout`: `reads: { fonts: Video.Fonts }`,
+ * then `h.reads.fonts`. VideoUI shares them with every frame. When drawing a view alone, pass the value
  * returned by `Assets.fonts` in its shared state.
  *
  * @category shared state
@@ -279,6 +288,109 @@ const TimeStretch = component({
   shares: { key: Time, schema: Now, value: ({ props, reads }) => stretch(reads.parent, props).now },
   reads: { parent: Time },
 }).make({ init: () => ({}), update: {}, parts: (p) => stretch(p.reads.parent, p.props) })
+
+/** The rooms layout found for a frame's `Video.room`s, by the id each one's box goes by. */
+const RoomsSchema = Schema.Record(Schema.String, SizeSchema)
+export type Rooms = typeof RoomsSchema.Type
+const Rooms = Component.sharedKey({ name: "RoomsProvider", schema: RoomsSchema })
+
+/** The ids a `Video.room`'s box goes by: the renderer finds its room in the laid frame by it. */
+export const roomPrefix = "corte/room:"
+
+/** Shares the rooms a frame's layout found with everything below it. VideoUI puts it at every root. */
+export const RoomsProvider = component({
+  name: "RoomsProvider",
+  props: Schema.Struct({ rooms: RoomsSchema }),
+  model: Schema.Struct({}),
+  message: Schema.Never,
+  shares: { key: Rooms, schema: RoomsSchema, value: ({ props }) => props.rooms },
+}).make({ init: () => ({}), update: {} })
+
+const RoomPart = component({
+  name: "Room",
+  props: Schema.Struct({}),
+  model: Schema.Struct({}),
+  message: Schema.Never,
+  reads: { rooms: { owner: Rooms, optional: true } },
+}).make({
+  init: () => ({}),
+  update: {},
+  parts: (p) => {
+    const id = `${roomPrefix}${p.id("room")}`
+    return { id, room: p.reads.rooms?.[id] }
+  },
+})
+
+/**
+ * Draws with the room layout gives it: a grid's cell, a column's width, what a row's other children
+ * leave. `draw` gets how wide and high the room is, and `Video.Size` read below it is the room, so
+ * a view that sizes itself by `Video.Size` fits the room it's put in as it fits a frame. A room takes
+ * all the room its parent offers, as a node sized `"fill"` both ways does, and what it draws is laid
+ * out in it. Unlike the frame's size, a room's can be a fraction of a pixel, or 0.
+ *
+ * Reach for it for what layout doesn't decide: a type size, a stroke's width, `Text.layout`'s width.
+ * A label wraps to its cell, and a node sized in `"%"` or `"fill"` follows it, without a room.
+ *
+ * ```ts
+ * import { Video } from "corte-video"
+ *
+ * // A count whose type is as big as its cell lets it be, whichever grid it's put in.
+ * const Count = Video.view({
+ *   name: "Count",
+ *   view: (h) =>
+ *     Video.room(h, (room) =>
+ *       h.label
+ *         .geometry({ align: "center" })
+ *         .style({ fontSize: Math.min(room.width / 2, room.height * 0.8), fill: "#FFFAED" })
+ *         .children("42"),
+ *     ),
+ * })
+ *
+ * export const Grid = Video.view({
+ *   name: "Grid",
+ *   view: (h) => h.group.grid({ columns: 3 }).children(Count(h, { key: "a" }), Count(h, { key: "b" }), Count(h, { key: "c" })),
+ * })
+ * ```
+ *
+ * The frame is laid out first with each room empty, then drawn again with what each room got: what
+ * a room draws can't make it bigger. Drawing at a size of your own is `Video.sized`'s. Two rooms
+ * side by side in one view need a `key` each.
+ *
+ * @category layout
+ */
+export function room<Msg, R = never>(
+  h: H<Msg>,
+  draw: (room: Size) => Drawn<Msg, R>,
+): View.Child<Msg, Exclude<R, Component.Shared<"SizeProvider">>>
+export function room<Msg, R = never>(
+  h: H<Msg>,
+  options: { readonly key: string },
+  draw: (room: Size) => Drawn<Msg, R>,
+): View.Child<Msg, Exclude<R, Component.Shared<"SizeProvider">>>
+export function room<Msg, R = never>(
+  h: H<Msg>,
+  ...args: [(room: Size) => Drawn<Msg, R>] | [{ readonly key: string }, (room: Size) => Drawn<Msg, R>]
+): View.Child<Msg, Exclude<R, Component.Shared<"SizeProvider">>> {
+  const [options, draw] = args.length === 1 ? [{ key: "room" }, args[0]] : args
+  return RoomPart(h, {
+    key: options.key,
+    props: {},
+    // The box keeps taking all it's offered once its room is known, so every layout says what the
+    // room is now, and a layout that can't give it any still says so. What it draws sits in a box of
+    // the room's size inside, which what it draws can't grow.
+    view: ({ id, room }) => {
+      const box = h.group.id(id).geometry({ width: "fill", height: "fill" })
+      return room === undefined
+        ? box
+        : box.children(
+            h.group
+              .geometry({ width: room.width, height: room.height })
+              .overlap({ fit: "expand" })
+              .children(SizeProvider(h, { props: { size: room }, view: () => countingTextures(h, () => draw(room)) })),
+          )
+    },
+  })
+}
 
 /** Shares the fonts' metrics with everything below it. */
 export const FontsProvider = component({

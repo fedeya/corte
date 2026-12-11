@@ -55,7 +55,7 @@ Every node has a box. A group lays its children out in its own, the way Flutter 
 
 - A label wraps at its box's width: the room its group gives it, or its own `width` or `maxWidth`. A label with nothing to bound it doesn't wrap.
 - `textAlign` places its lines in its box: `start`, `center` or `end`. Without it, the lines follow where the label is placed: a label centered in its group, in a centered column or pinned by its middle has its lines centered too. A label as wide as its lines, pinned `at` a point with no `anchor` across, is pinned by its `textAlign` point, so `textAlign: "center"` alone centers it on the point.
-- `h.span` gives part of the text its own fill, font, size or opacity.
+- `h.span` gives part of the text its own fill, font, size or opacity, and moves it on its own: see [Moving letters and words](#moving-letters-and-words).
 - `\n` starts a new line, and `lineHeight` (1.2 by default) sets the spacing.
 - A label aligned to the bottom of its group grows upward as it wraps, as a subtitle does. Pinned `at` a point, `anchor: { y: "baseline" }` pins it by its first line's baseline, and `"lastBaseline"` by its last's.
 - `letterSpacing` adds space between letters, in pixels, and `stroke` outlines them.
@@ -76,6 +76,57 @@ export const Headline = Video.view({
         .geometry({ align: { x: "center", y: "end" }, maxWidth: 1400 })
         .style({ fontSize: 44, fill: "#FFFFFF" })
         .children("A subtitle at the bottom of the frame grows up as it wraps, not down past it."),
+    ),
+})
+```
+
+## Moving letters and words
+
+A span takes `translate`, `transform` and `blur` as a node does, and they move what it draws from where layout put it. The label is laid out and shaped once, as a whole: its lines, its size and the text around a moving span stay where they are, and the kerning between spans stays. Split a title into a span per word or per letter to move each on its own. Split it with `Intl.Segmenter`, which keeps an accented letter or an emoji whole where `[...text]` cuts it in two, and with `{ granularity: "word" }` gives words. A ligature that joins letters of two spans, as "ffi" in an italic, is drawn with the first, as a browser draws it; to move each glyph on its own in a font with ligatures, split by the clusters of `Text.layout` below, which are what's drawn. A span turns and scales about the middle of its own box; `origin` picks another point. Motion comes after layout, so it never moves a line break: a span that wraps is still one box, the box of all its lines, and moves and turns as a whole. To move each line on its own, give each line a span of its own; to keep two words on one line, join them with a no-break space, `"Effect\u00A0UI"`.
+
+```ts
+import { Animation, Easing, Video } from "corte-video"
+
+export const Title = Video.view({
+  name: "Title",
+  reads: { time: Video.Time },
+  view: (h) => {
+    const { frame } = h.reads.time
+    const letters = Array.from(new Intl.Segmenter().segment("Hello, world"), (part) => part.segment)
+    return h.label
+      .geometry({ align: "center" })
+      .style({ fontSize: 140, fill: "#FFFAED" })
+      .children(
+        ...letters.map((letter, i) => {
+          const p = Animation.progress(frame, { from: i * 2, to: 18 + i * 2, easing: Easing.easeOut })
+          return h.span
+            .style({ opacity: p, translate: { x: 0, y: (1 - p) * 60 }, transform: { rotation: (1 - p) * 30 } })
+            .children(letter)
+        }),
+      )
+  },
+})
+```
+
+Typing a line out is the same: each letter a span, shown once its time comes. A centered line keeps its place from the first letter, as it's laid out whole.
+
+A span with an `id` is a box `Video.ref` points at, where its line put it and as it moves: a line under a word, or a circle around it, follows the word when the text before it changes or the word jumps. A span with an id never wraps.
+
+```ts
+import { Video } from "corte-video"
+
+export const Underlined = Video.view({
+  name: "Underlined",
+  view: (h) =>
+    h.group.children(
+      h.label
+        .geometry({ align: "center" })
+        .style({ fontSize: 96, fill: "#FFFAED" })
+        .children("made for ", h.span.id("agents").children("agents")),
+      h.path
+        .moveTo(Video.ref("agents").point({ x: "start", y: "end" }))
+        .lineTo(Video.ref("agents").point({ x: "end", y: "end" }))
+        .style({ stroke: { color: "#DCFF47", width: 8, cap: "round" } }),
     ),
 })
 ```
@@ -208,6 +259,38 @@ export const Card = Video.view({
 
 A shot's view gets the film's size. `Video.sized(h, { key, width, height }, draw)` draws part of a view in a box of another size, as each half of a split screen does; what reads `Video.Size` inside it gets that size.
 
+`Video.room(h, (room) => …)` draws with the room layout gives it instead: the cell, the column or the frame it lands in, `room.width` by `room.height`, which can be a fraction of a pixel. What reads `Video.Size` inside it gets the room too, so a view that sizes itself by `Video.Size` fits a cell as it fits a frame. A view in a room that also needs the picture's size gets it as a prop from the shot's root, where `Video.Size` is the picture's. A room takes all the room it's offered, as a node sized `"fill"` both ways does, and what it draws can't make it bigger. The frame is laid out first with each room empty, and drawn again with what each one got. Two rooms in one view need a `key` each, `Video.room(h, { key: "left" }, draw)`.
+
+A label already wraps to its cell, and a size in `"%"` or `"fill"` already follows it, so you don't need a room for those. Use a room when you need the number itself: a type size, a stroke's width, or the width `Text.layout` wraps at, to draw something by each line where it really breaks. Here a marker runs under every line of a caption, whatever width its cell has:
+
+```ts
+import { Result } from "effect"
+import { Text, Video } from "corte-video"
+
+export const Marked = Video.view({
+  name: "Marked",
+  reads: { fonts: Video.Fonts },
+  view: (h) =>
+    Video.room(h, (room) => {
+      const laid = Text.layout("A caption marked line by line, wherever its cell breaks it.", {
+        fonts: h.reads.fonts,
+        fontSize: 40,
+        width: room.width,
+      })
+      if (Result.isFailure(laid)) return h.group()
+      const { lines } = laid.success
+      return h.group.overlap().children(
+        ...lines.map((line) =>
+          h.rect
+            .geometry({ at: { x: line.left, y: line.bottom - 14 }, width: line.width, height: 12 })
+            .style({ fill: "#DCFF47" }),
+        ),
+        h.label.geometry({ at: { x: 0, y: 0 } }).style({ fill: "#141222" }).layout(laid.success),
+      )
+    }),
+})
+```
+
 A grid sizes its cells for you. Each cell's content fills its cell, so cards in a grid line up:
 
 ```ts
@@ -286,31 +369,39 @@ Nothing is clipped unless you clip it: what doesn't fit is drawn where it lands,
 
 A layout that contradicts itself, such as a size of `"fill"` where nothing bounds the room, fails as a `FrameLayoutError` that names the node and says what to change. `corte inspect --json` says where every node lands, at what size each text was drawn, and what it found.
 
-## Measuring by hand
+## Text as a layout
 
-For the rare layouts groups don't cover, such as an underline matching a label's advance, read `Video.Fonts` and measure the full line with `Video.textWidth`:
+When a view needs to know where the letters go, lay the text out with `Text.layout` and draw the label from it with `h.label.layout`. The layout is a value: the text's box, its lines (each with its stretch of the text, its baseline and its width) and its clusters (each letter, ligature or emoji the shaper keeps together, with where it starts, how far it advances, and its glyphs' outline as a `Path.Region`). It's laid out by the same engine as a label, so the label drawn from it sets every letter where the layout says, and what the view draws from the layout stays on its letters when the style changes. `Text.find(layout, "word")` finds a word's clusters by its text.
+
+`Text.layout` returns a `Result`: it fails with a `TextLayoutError` when a face isn't declared in the composition's fonts. After `.layout`, a label's style takes only how it's painted and moves, and its geometry only where it goes; its children, if it has any, split the layout's text into spans that paint and move.
 
 ```ts
-import { Schema } from "effect"
-import { Video } from "corte-video"
+import { Result } from "effect"
+import { Text, Video } from "corte-video"
 
-export const Underlined = Video.view({
-  name: "Underlined",
-  props: Schema.Struct({ name: Schema.String }),
-  reads: { fonts: Video.Fonts },
+// A paragraph whose lines light up one after another, wherever it wraps.
+export const Read = Video.view({
+  name: "Read",
+  reads: { time: Video.Time, fonts: Video.Fonts },
   view: (h) => {
-    const text = `Made by ${h.props.name}`
-    const width = Video.textWidth(h.reads.fonts, text, 96)
-    return h.group
+    const text = "Each line lights up as it's read, wherever the paragraph wraps at its width."
+    const laid = Text.layout(text, { fonts: h.reads.fonts, fontSize: 64, width: 1200 })
+    if (Result.isFailure(laid)) return h.group()
+    const { lines } = laid.success
+    const reading = Math.floor(h.reads.time.frame / 20)
+    return h.label
       .geometry({ align: "center" })
+      .style({ fill: "#FFFAED" })
+      .layout(laid.success)
       .children(
-        h.label.style({ fontSize: 96, fill: "#FFFAED" }).children(text),
-        h.rect.geometry({ at: { x: 0, y: "100%" }, width, height: 8 }).style({ fill: "#DCFF47" }),
+        ...lines.map((line, index) =>
+          h.span
+            .style({ opacity: index === reading ? 1 : 0.35 })
+            .children(text.slice(line.start, lines[index + 1]?.start ?? text.length)),
+        ),
       )
   },
 })
 ```
 
-Widths use the same text shaping as the Skia render, including kerning and ligatures. When drawing
-a view on its own with `VideoUI.prerender`, use the `fonts` returned by `Assets.fonts` as its shared
-`Video.Fonts` value.
+Its clusters' outlines draw the text as shapes: put a path per cluster at the text's top-left corner, `h.path.source(cluster.outline).geometry({ at: { x: 0, y: 0 } })`, in a group as big as the layout, and stroke, trim or scatter them. When drawing a view on its own with `VideoUI.prerender`, use the `fonts` returned by `Assets.fonts` as its shared `Video.Fonts` value.

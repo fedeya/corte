@@ -1,6 +1,7 @@
 import "./global.css"
 import { Command, Component, Head, Mount, Router, Subscription, UiSchema } from "effect/ui"
 import { Html, HtmlHead, HtmlSubscription } from "effect/ui/html"
+import { Drawer, DrawerDismissReason } from "effect/ui/kit"
 import { Effect, Layer, Schema, Stream } from "effect"
 import { AtomRegistry } from "effect/reactivity"
 import { findGuide, guides as guideIndex } from "./guides.ts"
@@ -30,7 +31,16 @@ export const AppMessage = UiSchema.TaggedEnum({
   LeftTab: {},
   ReturnedToTab: {},
   SettledTab: {},
+  RequestedOpenMenu: {},
+  RequestedCloseMenu: { reason: DrawerDismissReason },
+  /** A link in the phone's menu was pressed: the menu closes, even for the page already open. */
+  ClickedMenuLink: {},
+  /** The window grew past a phone's, where the top bar shows every link and the menu has no place. */
+  WidenedWindow: { wide: Schema.Boolean },
 })
+
+/** Up to this width the top bar's links fold into the menu: the same width as in `App.module.css`. */
+const narrow = "(max-width: 560px)"
 
 /** Whether the reader is on the tab: Clac minds being left. */
 const Tab = Schema.Literals(["here", "away", "back"])
@@ -41,8 +51,9 @@ const agents = SiteRoute.print(SiteRoute.Agents())
 const guides = SiteRoute.print(SiteRoute.Guide({ params: { slug: "getting-started" } }))
 const api = SiteRoute.print(SiteRoute.Reference({ params: { module: "composition" } }))
 const github = "https://github.com/fedeya/corte"
+const sponsor = "https://github.com/sponsors/fedeya"
 
-/** The footer's columns: site pages and project links. */
+/** The footer's columns: site pages, project links and where to support the project. */
 const footerColumns: ReadonlyArray<{
   readonly title: string
   readonly links: ReadonlyArray<{ readonly label: string; readonly href: string }>
@@ -69,7 +80,36 @@ const footerColumns: ReadonlyArray<{
       { label: "Report an issue", href: `${github}/issues` },
     ],
   },
+  {
+    title: "Support",
+    links: [
+      { label: "GitHub Sponsors", href: sponsor },
+      { label: "Ko-fi", href: "https://ko-fi.com/fedeya" },
+    ],
+  },
 ]
+
+/** The two links drawn as icons, in the top bar and in the phone's menu. */
+const icons = {
+  // A heart, drawn for the site, centred in its box as the GitHub mark is.
+  sponsor:
+    "M12 20.45s-7.6-4.5-9.8-9.3C.7 7.65 2.9 3.55 6.8 3.55c2.2 0 3.8 1.2 5.2 3 1.4-1.8 3-3 5.2-3 3.9 0 6.1 4.1 4.6 7.6-2.2 4.8-9.8 9.3-9.8 9.3Z",
+  // GitHub's Octicons mark-github-24.
+  github:
+    "M10.226 17.284c-2.965-.36-5.054-2.493-5.054-5.256 0-1.123.404-2.336 1.078-3.144-.292-.741-.247-2.314.09-2.965.898-.112 2.111.36 2.83 1.01.853-.269 1.752-.404 2.853-.404 1.1 0 1.999.135 2.807.382.696-.629 1.932-1.1 2.83-.988.315.606.36 2.179.067 2.942.72.854 1.101 2 1.101 3.167 0 2.763-2.089 4.852-5.098 5.234.763.494 1.28 1.572 1.28 2.807v2.336c0 .674.561 1.056 1.235.786 4.066-1.55 7.255-5.615 7.255-10.646C23.5 6.188 18.334 1 11.978 1 5.62 1 .5 6.188.5 12.545c0 4.986 3.167 9.12 7.435 10.669.606.225 1.19-.18 1.19-.786V20.63a2.9 2.9 0 0 1-1.078.224c-1.483 0-2.359-.808-2.987-2.313-.247-.607-.517-.966-1.034-1.033-.27-.023-.359-.135-.359-.27 0-.27.45-.471.898-.471.652 0 1.213.404 1.797 1.235.45.651.921.943 1.483.943.561 0 .92-.202 1.437-.719.382-.381.674-.718.944-.943",
+} as const
+
+/** One of `icons`, at the top bar's size. */
+const Icon = <M>(h: Html.H<M>, icon: keyof typeof icons) =>
+  h.svg
+    .attrs({ viewBox: "0 0 24 24", width: "18", height: "18", "aria-hidden": "true" })
+    .children(h.path.attrs({ fill: "currentColor", d: icons[icon] }))
+
+/** A line drawing at the top bar's icons' size and weight: the menu's three lines, and its cross. */
+const Stroke = <M>(h: Html.H<M>, d: string) =>
+  h.svg
+    .attrs({ viewBox: "0 0 24 24", width: "20", height: "20", "aria-hidden": "true" })
+    .children(h.path.attrs({ d, stroke: "currentColor", "stroke-width": "1.75", "stroke-linecap": "square" }))
 
 /** A guide or a module the build doesn't have. */
 const Missing = <M>(h: Html.H<M>, title: string) =>
@@ -84,6 +124,8 @@ export const AppNoDeps = Html.component({
   model: Schema.Struct({
     route: SiteRoute,
     tab: Tab,
+    /** Whether the phone's menu, where the top bar's links fold, is open. */
+    menu: Schema.Boolean,
     /** Whether Clac has greeted the reader in the console, once the path was read. */
     greeted: Schema.Boolean,
     /** How many pokes were found when the path last changed: the fourth opens the cut's door. */
@@ -94,10 +136,10 @@ export const AppNoDeps = Html.component({
     secreto: { owner: Secreto, onChange: (secret) => (secret.loaded ? AppMessage.ChangedSecret() : undefined) },
   },
 }).make({
-  init: ($) => ({ route: $.props.route, tab: "here" as const, greeted: false, found: 0 }),
+  init: ($) => ({ route: $.props.route, tab: "here" as const, menu: false, greeted: false, found: 0 }),
   update: ($, message) =>
     AppMessage.match(message, {
-      ChangedRoute: ({ route }) => $.evolve({ route }),
+      ChangedRoute: ({ route }) => $.evolve({ route, menu: false }),
       ClickedHome: () => $.run(Router.push(SiteRoute, SiteRoute.Home()).pipe(Command.asNoop)),
       ChangedSecret: () => {
         const secret = $.reads.secreto
@@ -118,10 +160,15 @@ export const AppNoDeps = Html.component({
       LeftTab: () => ($.reads.secreto.loaded && level($.reads.secreto) < 5 ? $.evolve({ tab: "away" }) : $.model),
       ReturnedToTab: () => $.evolve({ tab: $.model.tab === "away" ? "back" : $.model.tab }),
       SettledTab: () => $.evolve({ tab: "here" }),
+      RequestedOpenMenu: () => $.evolve({ menu: true }),
+      RequestedCloseMenu: () => $.evolve({ menu: false }),
+      ClickedMenuLink: () => $.evolve({ menu: false }),
+      WidenedWindow: ({ wide }) => (wide ? $.evolve({ menu: false }) : $.model),
     }),
   subscriptions: ({ model }) => [
     HtmlSubscription.onWindow("blur", AppMessage.LeftTab()),
     HtmlSubscription.onWindow("focus", AppMessage.ReturnedToTab()),
+    model.menu && HtmlSubscription.onMediaQuery(narrow, (fits) => AppMessage.WidenedWindow({ wide: !fits })),
     model.tab === "back" &&
       Subscription.make("settle-tab", 0, () =>
         Stream.fromEffect(Effect.as(Effect.sleep("2600 millis"), AppMessage.SettledTab())),
@@ -174,7 +221,7 @@ export const AppNoDeps = Html.component({
       Seo.mirror,
     ]
   },
-  view: (h, { route }) => {
+  view: (h, { route, menu }) => {
     const section = route._tag
     const take = cutOf(route)
     const secret = h.reads.secreto
@@ -187,6 +234,17 @@ export const AppNoDeps = Html.component({
     /** A link's class: whether it's the section's, and whether Clac cut it. */
     const linkClass = (href: string, active: boolean) =>
       [active ? styles.active : "", cut.has(href) ? secreto.cut : ""].filter((name) => name !== "").join(" ")
+    /** The site's sections, in the top bar and in the phone's menu. */
+    const pages = [
+      { label: "Features", href: features, active: section === "Features" || section === "Agents" },
+      { label: "Docs", href: guides, active: section === "Guide" },
+      { label: "API", href: api, active: section === "Reference" },
+    ]
+    /** The links out of the site, drawn as icons in the top bar. */
+    const elsewhere = [
+      { label: "Sponsor corte", href: sponsor, icon: "sponsor" },
+      { label: "GitHub", href: github, icon: "github" },
+    ] as const
     const fallen = footerColumns.flatMap((column) => column.links).filter((link) => cut.has(link.href))
     const site = h.div.class(styles.site).onMount(KeepSecret().pipe(Mount.map((never) => never)))
 
@@ -195,32 +253,82 @@ export const AppNoDeps = Html.component({
     return site.children(
       h.header.class(styles.topbar).children(
         ClacLogo(h, { key: "logo", props: { href: home, home: section === "Home" } }),
-        h.nav.class(styles.links).children(
-          h.a
-            .class(linkClass(features, section === "Features" || section === "Agents"))
-            .attr("href", features)
-            .children("Features"),
-          h.a
-            .class(linkClass(guides, section === "Guide"))
-            .attr("href", guides)
-            .children("Docs"),
-          h.a
-            .class(linkClass(api, section === "Reference"))
-            .attr("href", api)
-            .children("API"),
-          h.a
-            .class(styles.githubLink)
-            .attrs({ href: github, "aria-label": "GitHub", title: "GitHub" })
-            .children(
-              h.svg.attrs({ viewBox: "0 0 24 24", width: "18", height: "18", "aria-hidden": "true" }).children(
-                h.path.attrs({
-                  fill: "currentColor",
-                  // GitHub's Octicons mark-github-24.
-                  d: "M10.226 17.284c-2.965-.36-5.054-2.493-5.054-5.256 0-1.123.404-2.336 1.078-3.144-.292-.741-.247-2.314.09-2.965.898-.112 2.111.36 2.83 1.01.853-.269 1.752-.404 2.853-.404 1.1 0 1.999.135 2.807.382.696-.629 1.932-1.1 2.83-.988.315.606.36 2.179.067 2.942.72.854 1.101 2 1.101 3.167 0 2.763-2.089 4.852-5.098 5.234.763.494 1.28 1.572 1.28 2.807v2.336c0 .674.561 1.056 1.235.786 4.066-1.55 7.255-5.615 7.255-10.646C23.5 6.188 18.334 1 11.978 1 5.62 1 .5 6.188.5 12.545c0 4.986 3.167 9.12 7.435 10.669.606.225 1.19-.18 1.19-.786V20.63a2.9 2.9 0 0 1-1.078.224c-1.483 0-2.359-.808-2.987-2.313-.247-.607-.517-.966-1.034-1.033-.27-.023-.359-.135-.359-.27 0-.27.45-.471.898-.471.652 0 1.213.404 1.797 1.235.45.651.921.943 1.483.943.561 0 .92-.202 1.437-.719.382-.381.674-.718.944-.943",
-                }),
-              ),
+        h.nav
+          .class(styles.links)
+          .children(
+            ...pages.map((page) =>
+              h.a.class(linkClass(page.href, page.active)).attr("href", page.href).children(page.label),
             ),
-        ),
+            ...elsewhere.map((link) =>
+              h.a
+                .class(styles.iconLink)
+                .attrs({ href: link.href, "aria-label": link.label, title: link.label })
+                .children(Icon(h, link.icon)),
+            ),
+          ),
+        // On a phone the links fold into a menu that slides in from the right.
+        Drawer(h, {
+          props: { open: menu, swipeDirection: "right" },
+          onEmit: {
+            RequestedOpen: () => AppMessage.RequestedOpenMenu(),
+            RequestedClose: ({ reason }) => AppMessage.RequestedCloseMenu({ reason }),
+            Settled: () => undefined,
+            Snapped: () => undefined,
+          },
+          view: (drawer) =>
+            h.div
+              .class(styles.menu)
+              .children(
+                drawer
+                  .trigger(h.button.class(styles.menuIcon).attrs({ "aria-label": "Open menu", title: "Menu" }))
+                  .children(Stroke(h, "M4 7h16M4 12h16M4 17h16")),
+                drawer
+                  .portal(h.div)
+                  ?.children(
+                    drawer.backdrop(h.div.class(styles.menuBackdrop))?.children(),
+                    drawer
+                      .viewport(h.div.class(styles.menuViewport))
+                      .children(
+                        drawer
+                          .popup(h.div.class(styles.menuPopup).attr("aria-label", "Menu"))
+                          .children(
+                            h.div
+                              .class(styles.menuHead)
+                              .children(
+                                drawer
+                                  .close(
+                                    h.button
+                                      .class(styles.menuIcon)
+                                      .attrs({ "aria-label": "Close menu", title: "Close menu" }),
+                                  )
+                                  .children(Stroke(h, "M5 5l14 14M19 5L5 19")),
+                              ),
+                            h.nav
+                              .class(styles.menuPages)
+                              .children(
+                                ...pages.map((page) =>
+                                  h.a
+                                    .class(linkClass(page.href, page.active))
+                                    .attr("href", page.href)
+                                    .on("click", AppMessage.ClickedMenuLink())
+                                    .children(page.label),
+                                ),
+                              ),
+                            h.div
+                              .class(styles.menuElsewhere)
+                              .children(
+                                ...elsewhere.map((link) =>
+                                  h.a
+                                    .attr("href", link.href)
+                                    .on("click", AppMessage.ClickedMenuLink())
+                                    .children(Icon(h, link.icon), h.span.children(link.label)),
+                                ),
+                              ),
+                          ),
+                      ),
+                  ),
+              ),
+        }),
       ),
       h.p
         .class(styles.releaseNotice)
