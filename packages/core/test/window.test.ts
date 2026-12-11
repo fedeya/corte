@@ -31,6 +31,23 @@ describe("a view's clock", () => {
     expect(Array.range(30, 149).every((frame) => Number.isInteger(Video.frame(shot(frame))))).toBe(true)
   })
 
+  it("makes a clock whose instant is on the frame its age is, at rates whose frames aren't whole flicks too", () => {
+    for (const fps of [11, 23, 24, 29, 30, 30_000 / 1001, 60]) {
+      const rate = Moment.FrameRate.make(fps)
+      for (let frame = 0; frame < 300; frame++) {
+        const now = Video.makeNow({ age: frame / fps, length: "20 seconds", fps })
+        const start = Moment.fromFrameUnsafe(frame, rate)
+        const where = `${fps} fps, frame ${frame}`
+        expect([Video.frame(now), Moment.toFrame(now.at, rate)], where).toEqual([frame, frame])
+        // So a window from that frame's mark is open on it, as it is when the film draws the frame.
+        expect([Video.since(now, start), Video.within(now, { start })], where).toEqual([0, true])
+      }
+      // Between two frames, as slow motion draws: in the frame it's in.
+      const between = Video.makeNow({ age: 7.5 / fps, length: "20 seconds", fps })
+      expect(Moment.toFrame(between.at, rate), `${fps} fps`).toBe(7)
+    }
+  })
+
   it("counts seconds since a mark from the frame the mark falls in, at any rate", () => {
     expect(over([57, 60, 63], (now) => Video.since(now, hit))).toEqual([-0.1, 0, 0.1])
     // A mark between two frames is read as the frame it falls in.
@@ -257,6 +274,17 @@ describe("Animation over the view's clock", () => {
         ),
       ),
     ).toContain("first point takes no easing")
+  })
+
+  it("reads every point after the first, one that is the first point's own tuple again too", () => {
+    // A track that ends on the tuple it began with. In the film's time, its last point is before
+    // the one ahead of it: a step back to 0 where that one is, half a second in.
+    const start = ["0 seconds", 0] as const
+    const back = (now: Video.Now) => Animation.interpolate(now, [start, ["0.5 seconds", 10], start])
+    expect(over([30, 36, 45, 60], back)).toEqual([0, 4, 0, 0])
+    // Along a number, a point before the one ahead of it is the mistake it always is.
+    const rest = [0, 0] as const
+    expect(mistake(() => Animation.interpolate(1, [rest, [1, 10], rest]))).toContain("IllegalArgumentError")
   })
 
   it("never throws on the order the film reaches its points in", () => {

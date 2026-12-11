@@ -114,8 +114,7 @@ const along = <At>(
   // Every point is placed, so a mistake past where `t` is still throws. Past every point at or
   // before `t`, of two at one place the second holds; a point ahead is always later than the one
   // before it here, so the span between them isn't empty.
-  for (const to of track) {
-    if (to === first) continue
+  for (const to of track.slice(1)) {
     const at = place(to[0], from)
     found ??= t < at ? value + (to[1] - value) * Easing.evaluate(to[2] ?? easing, (t - from) / (at - from)) : undefined
     from = at

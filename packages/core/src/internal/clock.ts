@@ -187,7 +187,9 @@ export const makeNow = (options: {
     age: options.age,
     remaining: length / flicksPerSecond - options.age,
     fps,
-    at: options.at ?? Moment.fromFlicksUnsafe(Math.round(options.age * flicksPerSecond)),
+    // Where the film's frame at that age starts, counted as the film counts it: at a rate whose
+    // frames aren't whole flicks, the nearest flick to the age can fall in the frame before.
+    at: options.at ?? Moment.fromFlicksUnsafe(Rate.frameStart(whole(options.age * fps), fps)),
   }
 }
 
