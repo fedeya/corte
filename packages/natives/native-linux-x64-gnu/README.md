@@ -1,10 +1,10 @@
 # corte-native-linux-x64-gnu
 
-This package contains corte's native renderers for Linux on x64 with glibc 2.30 or later. `corte-video` lists it as an optional dependency, and your package manager installs the one that fits the machine.
+This package contains corte's native renderers for Linux on x64 with glibc 2.28 or later. `corte-video` lists it as an optional dependency, and your package manager installs the one that fits the machine.
 
 Its addon is `corte_native.node`.
 
-- The Skia rasterizer and frame converter for the encoder. It draws on the CPU or on the GPU with Vulkan. It needs fontconfig and FreeType, which most systems have (`apt install libfontconfig1`).
+- The Skia rasterizer and frame converter for the encoder. It draws on the CPU or on the GPU with Vulkan. It needs fontconfig, which most systems have (`apt install libfontconfig1`).
 - The renderer for 3D (`Space`). It draws on the GPU with Vulkan. It needs a Vulkan driver; without a GPU, Mesa's software one draws (`apt install mesa-vulkan-drivers`).
 
 ## Third-party code

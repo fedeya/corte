@@ -241,12 +241,16 @@ const build = Effect.fn("Natives.build")(function* (platform: Platform) {
 // with the libraries and the bindings), and every build after that names the file in
 // SKIA_BINARIES_URL, where skia-bindings looks before it builds.
 
-/** What cargo says, a line each, when asked for JSON: the one of a build script names its output directory. */
+/**
+ * What cargo says, a line each, when asked for JSON: the one of a build script names its output
+ * directory and the libraries it asks the linker for.
+ */
 const Message = Schema.fromJsonString(
   Schema.Struct({
     reason: Schema.String,
     package_id: Schema.optionalKey(Schema.String),
     out_dir: Schema.optionalKey(Schema.String),
+    linked_libs: Schema.optionalKey(Schema.Array(Schema.String)),
   }),
 )
 
@@ -268,23 +272,17 @@ const skia = Effect.fn("Natives.skia")(function* (platform: Platform, out: strin
     .pipe(Effect.mapError((cause) => new NativesError({ message: `gcc isn't there to link with: ${String(cause)}` })))
   const library = `--gcc-install-dir=${path.dirname(gcc.trim())}`
   // The release profile, as the addon is built: skia-bindings gives Skia the profile's optimization.
+  const json = "--message-format=json-render-diagnostics"
   const said = yield* spawner
     .string(
       ChildProcess.make(
         "cargo",
-        [
-          ...["build", "--release", "--locked", "-p", "skia-bindings", "--target", platform.target],
-          "--message-format=json-render-diagnostics",
-        ],
+        ["build", "--release", "--locked", "-p", "skia-bindings", "--target", platform.target, json],
         {
           cwd: base,
           stdin: "ignore",
           stderr: "inherit",
-          env: {
-            CLANGCC: `clang ${library}`,
-            CLANGCXX: `clang++ ${library}`,
-            BINDGEN_EXTRA_CLANG_ARGS: library,
-          },
+          env: { CLANGCC: `clang ${library}`, CLANGCXX: `clang++ ${library}`, BINDGEN_EXTRA_CLANG_ARGS: library },
           extendEnv: true,
         },
       ),
@@ -293,21 +291,27 @@ const skia = Effect.fn("Natives.skia")(function* (platform: Platform, out: strin
   const messages = yield* Effect.forEach(said.split("\n"), (line) =>
     Schema.decodeEffect(Message)(line).pipe(Effect.option),
   )
-  const built = messages.flatMap((message) =>
+  const script = messages.flatMap((message) =>
     Option.isSome(message) &&
     message.value.reason === "build-script-executed" &&
-    message.value.package_id?.includes("skia-bindings") === true &&
-    message.value.out_dir !== undefined
-      ? [path.join(message.value.out_dir, "skia")]
+    message.value.package_id?.includes("skia-bindings") === true
+      ? [message.value]
       : [],
   )[0]
-  if (built === undefined) {
+  if (script?.out_dir === undefined) {
     return yield* new NativesError({ message: "cargo didn't say where skia-bindings left Skia: the build failed" })
   }
-  // Skia's libraries and the bindings are the files at the top of the build's directory.
-  const files = (yield* fs.readDirectory(built)).filter((file) => file.endsWith(".a") || file === "bindings.rs")
-  if (!files.includes("libskia.a") || !files.includes("bindings.rs")) {
-    return yield* new NativesError({ message: `${built} has no libskia.a and bindings.rs: Skia wasn't built` })
+  // Skia's own libraries, which the build script links statically, and the bindings: what
+  // skia-bindings packs. The build leaves more beside them, already inside these.
+  const built = path.join(script.out_dir, "skia")
+  const files = [
+    ...(script.linked_libs ?? []).flatMap((library) =>
+      library.startsWith("static=") ? [`lib${library.slice("static=".length)}.a`] : [],
+    ),
+    "bindings.rs",
+  ]
+  if (!files.includes("libskia.a")) {
+    return yield* new NativesError({ message: "skia-bindings didn't link libskia.a: Skia wasn't built" })
   }
   const staging = yield* fs.makeTempDirectoryScoped({ prefix: "corte-skia-" })
   const packed = path.join(staging, "skia-binaries")
@@ -316,7 +320,7 @@ const skia = Effect.fn("Natives.skia")(function* (platform: Platform, out: strin
   const archive = path.resolve(out)
   yield* fs.makeDirectory(path.dirname(archive), { recursive: true })
   yield* run("tar", ["-czf", archive, "-C", staging, "skia-binaries"], base)
-  yield* Console.log(`Wrote ${archive}: ${files.toSorted().join(", ")}`)
+  yield* Console.log(`Wrote ${archive}: ${files.join(", ")}`)
 }, Effect.scoped)
 
 // ─── smoke ─────────────────────────────────────────────────────────────────────────────────────
