@@ -2,7 +2,7 @@ import { expect, it } from "@effect/vitest"
 import { Effect, Fiber, FileSystem, Layer, Option, Path, Ref, Schema, Stream } from "effect"
 import { TestClock } from "effect/testing"
 import { assets } from "../../../examples/hello-video/settings.ts"
-import { type Prepared, prepare } from "corte-video/Composition"
+import { type Prepared, prepare } from "corte-video/Film"
 import { Film, Moment, Movie, Skia, Video } from "corte-video"
 import { Rasterizer } from "corte-video/Rasterizer"
 import { services } from "../../../tests/support.ts"
@@ -25,7 +25,7 @@ const Pixel = Video.view({
 
 // Shots back to back, each a number of frames long.
 const film = (shots: ReadonlyArray<readonly [string, number]>) =>
-  Film.composition({
+  Film.make({
     video: format,
     assets,
     timeline: () =>

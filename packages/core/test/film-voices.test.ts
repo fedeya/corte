@@ -2,7 +2,7 @@ import { describe, expect, it } from "@effect/vitest"
 import { ConfigProvider, Duration, Effect, FileSystem, Layer } from "effect"
 import { stereoPcm16 } from "../../../tests/fixtures/wav.ts"
 import { assets } from "../../../examples/hello-video/settings.ts"
-import { Composition, Film, Mix, Moment, Speech, Video } from "corte-video"
+import { Film, Mix, Moment, Speech, Video } from "corte-video"
 import { clipsOf, stripsOf } from "../../../tests/fixtures/mix.ts"
 import { services } from "../../../tests/support.ts"
 
@@ -231,7 +231,7 @@ describe("Speech.Voice", () => {
       )
       const error = yield* Effect.flip(Film.layout(timeline).pipe(Effect.provide(Narrator.toLayer(fake(asked)))))
       expect(error.message).toBe(
-        '"film/Narrator" is cast twice in one film: cast each voice once, with Composition.provide, and give another actor a voice of its own (in the shot "Black", at 1.2 s)',
+        '"film/Narrator" is cast twice in one film: cast each voice once, with Film.provide, and give another actor a voice of its own (in the shot "Black", at 1.2 s)',
       )
       expect(asked).toEqual([])
     }),
@@ -383,7 +383,7 @@ describe("A film's voices in the mix", () => {
     "plays each line's take from its moment, with its caption, speaker and script, under the dialogue's fades",
     () =>
       Effect.gen(function* () {
-        const film = Film.composition({
+        const film = Film.make({
           video,
           assets,
           timeline: () =>
@@ -398,8 +398,8 @@ describe("A film's voices in the mix", () => {
                 ).pipe(Mix.fade("dialogue", { to: 0.5, over: "0 seconds" }))
               }),
             ),
-        }).pipe(Composition.provide([Narrator.toLayer(fake([], "en")), Fox.toLayer(fake([], "es"))]))
-        const prepared = yield* Composition.prepare(film, undefined)
+        }).pipe(Film.provide([Narrator.toLayer(fake([], "en")), Fox.toLayer(fake([], "es"))]))
+        const prepared = yield* Film.prepare(film, undefined)
         // 0.25 + 0.6 + 1.1 + 0.5 seconds.
         expect(prepared.video.durationInFrames).toBe(25)
         const clips = clipsOf(prepared)
@@ -440,7 +440,7 @@ describe("A film's voices in the mix", () => {
       // At 22,000 Hz a sample is 32,072.7… flicks.
       const tone = stereoPcm16(22_000, 2200)
       for (let i = 0; i < 2200; i++) tone.write(i, 8000, 8000)
-      const film = Film.composition({
+      const film = Film.make({
         video,
         assets,
         timeline: () =>
@@ -451,8 +451,8 @@ describe("A film's voices in the mix", () => {
               yield* Narrator.say("Hi.")
             }),
           ),
-      }).pipe(Composition.provide(Narrator.toLayer({ speak: (lines) => Effect.succeed(lines.map(() => tone.bytes)) })))
-      const prepared = yield* Composition.prepare(film, undefined)
+      }).pipe(Film.provide(Narrator.toLayer({ speak: (lines) => Effect.succeed(lines.map(() => tone.bytes)) })))
+      const prepared = yield* Film.prepare(film, undefined)
       const clip = clipsOf(prepared)[0]
       if (clip === undefined) return yield* Effect.die("no clip")
       // Sample 2,201 is the first after 0.10001 s, one into frame 1, which starts on sample 2,200.
@@ -506,12 +506,12 @@ describe("A film's voices in the mix", () => {
   )
 })
 
-// The type checker sees a voice that isn't cast: it stays in the composition's requirements.
-export const uncast = Film.composition({ video, assets, timeline: () => Film.shot(Black, Narrator.say("Hi.")) })
+// The type checker sees a voice that isn't cast: it stays in the film's requirements.
+export const uncast = Film.make({ video, assets, timeline: () => Film.shot(Black, Narrator.say("Hi.")) })
 // @ts-expect-error `Narrator` isn't provided, and the command doesn't provide it
-export const refused = Composition.entry(uncast)
+export const refused = Film.entry(uncast)
 // A model's voices and languages are its own: a typo doesn't compile.
 // @ts-expect-error Kokoro has no voice "af_hart"
 export const typo = Speech.model("kokoro", { voice: "af_hart" })
 // Cast with a model, it needs only the synthesizer, which the command provides.
-export const accepted = Composition.entry(uncast.pipe(Composition.provide(Narrator.toLayer(Speech.model("kokoro")))))
+export const accepted = Film.entry(uncast.pipe(Film.provide(Narrator.toLayer(Speech.model("kokoro")))))

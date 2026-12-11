@@ -2,9 +2,8 @@ import * as Duration from "effect/Duration"
 import * as Effect from "effect/Effect"
 import * as Match from "effect/Match"
 import * as Command from "effect/cli/Command"
-import type * as Composition from "@corte/core/Composition"
-import type * as Easing from "@corte/core/Easing"
 import type * as Film from "@corte/core/Film"
+import type * as Easing from "@corte/core/Easing"
 import type * as Mix from "@corte/core/Mix"
 import * as FilmSound from "@corte/core/internal/film-sound"
 import * as Nests from "@corte/core/internal/nests"
@@ -49,7 +48,7 @@ const framesBefore = (moment: Moment.Moment, fps: Moment.FrameRate) =>
 // frame each starts in to the first frame it's over by, and the seconds between. One the film doesn't
 // play any of, wholly before or after it, stopped as it starts, or muted, isn't heard, as the
 // soundtrack leaves it out; the warnings say so.
-const filmAudio = (layout: Pick<Film.Layout, "timing" | "nests">, video: Composition.Spec): ReadonlyArray<Heard> => {
+const filmAudio = (layout: Pick<Film.Layout, "timing" | "nests">, video: Film.Spec): ReadonlyArray<Heard> => {
   // Heard to its end, or past a stop as far as its fade out rings; one at no gain is placed, and
   // plays nothing.
   const heardTo = (placed: Pick<Film.Timing["sounds"][number], "end" | "ringsTo">) => placed.ringsTo ?? placed.end
@@ -230,9 +229,9 @@ export const timeline = Command.make(
   "timeline",
   { ...sourceArgs },
   Effect.fn("CLI.timeline")(
-    function* ({ composition, input, nest }) {
-      const file = yield* near(composition)
-      const prepared = yield* Monitor.spinning(`preparing ${file}`, prepare(composition, input, nest))
+    function* ({ film, input, nest }) {
+      const file = yield* near(film)
+      const prepared = yield* Monitor.spinning(`preparing ${file}`, prepare(film, input, nest))
       const { video } = prepared
       const { timing } = prepared.layout
       // Every shot with its frames, its seconds and the length it was given.

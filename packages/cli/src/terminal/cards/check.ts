@@ -22,7 +22,7 @@ export const check = <M>(h: Tui.H<M>, facts: Check, width: number) => {
           done(h),
           " ",
           Tui.strong(h, palette.white, `${facts.frames} frames build`),
-          Tui.dim(h, ", and draw only what the composition declares"),
+          Tui.dim(h, ", and draw only what the film declares"),
         )
       : Tui.line(h).children(
           wrong(h),

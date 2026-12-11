@@ -1,7 +1,7 @@
 import { fileURLToPath } from "node:url"
 import { describe, expect, it } from "@effect/vitest"
 import { Effect, FileSystem, Stream } from "effect"
-import { Composition, Moment } from "corte-video"
+import { Film, Moment } from "corte-video"
 import { ChildProcess, ChildProcessSpawner } from "effect/process"
 import * as Grid from "../../core/src/internal/grid.ts"
 import * as Rhythm from "../src/reading/rhythm.ts"
@@ -150,9 +150,9 @@ describe("the rhythm", () => {
     // 20 frames from 50 of a film cut at 60: the end of a 60-frame shot and the start of a long one.
     const fps = Moment.FrameRate.make(30)
     const shots: Rhythm.Planned["shots"] = [
-      { key: "A", startFrame: Composition.FrameIndex.make(0), durationInFrames: 60 },
-      { key: "B", startFrame: Composition.FrameIndex.make(60), durationInFrames: 120 },
-      { key: "C", startFrame: Composition.FrameIndex.make(180), durationInFrames: 2 },
+      { key: "A", startFrame: Film.FrameIndex.make(0), durationInFrames: 60 },
+      { key: "B", startFrame: Film.FrameIndex.make(60), durationInFrames: 120 },
+      { key: "C", startFrame: Film.FrameIndex.make(180), durationInFrames: 2 },
     ]
     const plan = Rhythm.planFor({ fps, shots, tempo: [], end: 0 }, { start: 50, frames: 20 })
     expect(plan.shots).toEqual([
@@ -223,16 +223,12 @@ describe("the rhythm", () => {
         const blend = index > 0 && next() < 0.4 ? 2 * draw(1, 3) : 0
         shots.push({
           key: `S${index}`,
-          startFrame: Composition.FrameIndex.make(at),
+          startFrame: Film.FrameIndex.make(at),
           durationInFrames: length,
           ...(blend === 0
             ? {}
             : {
-                transition: {
-                  name: "fade",
-                  startFrame: Composition.FrameIndex.make(at - blend / 2),
-                  durationInFrames: blend,
-                },
+                transition: { name: "fade", startFrame: Film.FrameIndex.make(at - blend / 2), durationInFrames: blend },
               }),
         })
         at += length

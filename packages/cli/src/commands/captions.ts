@@ -22,9 +22,9 @@ export const captions = Command.make(
     ),
   },
   Effect.fn("CLI.captions")(
-    function* ({ composition, input, nest, output }) {
-      const file = yield* near(composition)
-      const prepared = yield* Monitor.spinning(`preparing ${file}`, prepare(composition, input, nest))
+    function* ({ film, input, nest, output }) {
+      const file = yield* near(film)
+      const prepared = yield* Monitor.spinning(`preparing ${file}`, prepare(film, input, nest))
       const fs = yield* FileSystem.FileSystem
       // The same cues the film burns in, lingering as long.
       const cues = prepared.captions

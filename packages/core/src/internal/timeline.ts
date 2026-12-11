@@ -997,7 +997,7 @@ export const registerCast = Effect.fnUntraced(function* (
   else if (known !== implementation) {
     yield* invalid(
       "voice",
-      `"${key}" is cast twice in one film: cast each voice once, with Composition.provide, and give another actor a voice of its own`,
+      `"${key}" is cast twice in one film: cast each voice once, with Film.provide, and give another actor a voice of its own`,
     )
   }
 })

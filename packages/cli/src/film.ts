@@ -8,7 +8,7 @@ import * as Schema from "effect/Schema"
 import type * as Stdio from "effect/Stdio"
 import * as CliError from "effect/cli/CliError"
 import type * as Assets from "@corte/core/Assets"
-import * as Composition from "@corte/core/Composition"
+import * as Film from "@corte/core/Film"
 import * as Rate from "@corte/core/internal/rate"
 import * as Shots from "@corte/core/internal/shots"
 import * as Rasterizer from "@corte/core/Rasterizer"
@@ -62,35 +62,33 @@ export const rasterizerFor = (size: Size) => rasterizer.pipe(Layer.provide(Layer
 export const canvasFor = (assets: Assets.Loaded, size: Size) =>
   Effect.flatMap(Rasterizer.Rasterizer, (raster) => raster.prepare(assets)).pipe(Effect.provide(rasterizerFor(size)))
 
-const load = Effect.fn("CLI.loadComposition")(function* (source: string) {
+const load = Effect.fn("CLI.loadFilm")(function* (source: string) {
   const path = yield* Path.Path
   const url = yield* path.toFileUrl(path.resolve(source))
   const module: unknown = yield* Effect.tryPromise({
     try: () => import(url.href),
     catch: (cause) =>
       new CliError.UserError({
-        userMessage: `Cannot load composition ${source}: ${cause instanceof Error ? cause.message : String(cause)}`,
+        userMessage: `Cannot load the film ${source}: ${cause instanceof Error ? cause.message : String(cause)}`,
         cause,
       }),
   })
   const film = Predicate.hasProperty(module, "default") ? module.default : undefined
-  // A module loaded at run time has no types left to check: `Composition.entry` checked them.
-  if (Composition.isEntry(film)) return film
+  // A module loaded at run time has no types left to check: `Film.entry` checked them.
+  if (Film.isEntry(film)) return film
   return yield* new CliError.UserError({
-    userMessage: Composition.isComposition(film)
-      ? `${source} exports a composition that isn't an entry. Export it as \`export default Composition.entry(film)\`, which checks that it needs only what corte provides.`
-      : `${source} must export its film as default: \`export default Composition.entry(film)\``,
+    userMessage: Film.isFilm(film)
+      ? `${source} exports a film that isn't an entry. Export it as \`export default Film.entry(film)\`, which checks that it needs only what corte provides.`
+      : `${source} must export its film as default: \`export default Film.entry(film)\``,
     cause: source,
   })
 })
 
-// The composition, or the nest of it asked for, as a composition of its own.
+// The film, or the nest of it asked for, prepared on its own.
 export const prepare = (source: string, input: Option.Option<unknown>, nest: Option.Option<string>) =>
   load(source).pipe(
     Effect.flatMap((film) =>
-      Composition.decodeInput(film, Option.getOrUndefined(input)).pipe(
-        Effect.flatMap((props) => Composition.prepare(film, props)),
-      ),
+      Film.decodeInput(film, Option.getOrUndefined(input)).pipe(Effect.flatMap((props) => Film.prepare(film, props))),
     ),
     Effect.flatMap((prepared) =>
       Option.match(nest, { onNone: () => Effect.succeed(prepared), onSome: (name) => Shots.findNest(prepared, name) }),
@@ -99,7 +97,7 @@ export const prepare = (source: string, input: Option.Option<unknown>, nest: Opt
 
 // A frame given with --shot past the shot's end, when the number, counted from the start of the
 // whole, is in that shot: the command again, giving the shot's own frame it likely meant.
-const isFrameError = Schema.is(Composition.FrameError)
+const isFrameError = Schema.is(Film.FrameError)
 const meantFrame = (error: unknown) =>
   isFrameError(error) && error.reason._tag === "OutsideShotError" ? error.reason : undefined
 export const withMeant =
@@ -122,5 +120,5 @@ export const meantAt = withMeant(({ meant }) => Effect.succeed({ "--at": String(
 
 // A video's format as `--json` gives it: a rate that isn't whole also as the ratio FFmpeg writes,
 // `rate: "30000/1001"`, since its `fps` is a double.
-export const withRatio = (video: Composition.Spec) =>
+export const withRatio = (video: Film.Spec) =>
   Number.isInteger(video.fps) ? video : { ...video, rate: Rate.ratio(video.fps) }

@@ -37,7 +37,7 @@ it.effect("sets text in an extra font and rejects undeclared ones", () =>
 
     const error = yield* Effect.flip(look(line("Comic Sans")))
     expect(error).toMatchObject({ _tag: "MissingAsset", kind: "font", key: "Comic Sans" })
-    expect(error.message).toBe('Font "Comic Sans" is not declared in the composition assets')
+    expect(error.message).toBe(`Font "Comic Sans" is not declared in the film's assets`)
   }).pipe(Effect.provide(services)),
 )
 

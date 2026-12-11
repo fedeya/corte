@@ -7,8 +7,8 @@ import {
   type ShotSpan,
   UnknownNestError,
   UnknownShotError,
-} from "../composition.ts"
-import { NestsId } from "./composition.ts"
+} from "./film-value.ts"
+import { NestsId } from "./film-impl.ts"
 import * as Moment from "../moment.ts"
 
 // Picking a shot of a prepared film by its key, and a frame in it, for the command, `Movie` and
@@ -51,8 +51,8 @@ export const findNest = <E>(prepared: Prepared<E>, name: string): Effect.Effect<
 }
 
 /**
- * A frame of `shot`, counted from its start, as a frame of the whole composition. One past the
- * shot's end fails; when the number, counted from the composition's start, is in the shot, the
+ * A frame of `shot`, counted from its start, as a frame of the whole film. One past the
+ * shot's end fails; when the number, counted from the film's start, is in the shot, the
  * error says which of its frames that is.
  */
 export const globalFrame = (shot: ShotSpan | undefined, frame: FrameIndex) => {
@@ -63,7 +63,7 @@ export const globalFrame = (shot: ShotSpan | undefined, frame: FrameIndex) => {
 
 /**
  * A frame `frame` outside `shot`, counted from its start, and the shot's frame it likely meant:
- * the one it names counted from the composition's start, when that is in the shot.
+ * the one it names counted from the film's start, when that is in the shot.
  */
 export const outsideShot = (
   shot: { readonly key: string; readonly startFrame: number; readonly durationInFrames: number },

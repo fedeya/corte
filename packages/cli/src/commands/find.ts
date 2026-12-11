@@ -5,7 +5,7 @@ import * as Schema from "effect/Schema"
 import * as Argument from "effect/cli/Argument"
 import * as Command from "effect/cli/Command"
 import * as Flag from "effect/cli/Flag"
-import * as Composition from "@corte/core/Composition"
+import * as Film from "@corte/core/Film"
 import * as Scene from "@corte/core/Scene"
 import * as Layout from "@corte/core/internal/layout"
 import * as MovieInternal from "@corte/core/internal/movie"
@@ -239,7 +239,7 @@ export const find = Command.make(
       const { fps, durationInFrames } = prepared.video
       const span = Option.isSome(range) ? yield* Position.toSpan(range.value, fps) : undefined
       const selected = yield* MovieInternal.select(prepared, { shot: Option.getOrUndefined(named), span })
-      const startFrame = selected?.startFrame ?? Composition.FrameIndex.make(0)
+      const startFrame = selected?.startFrame ?? Film.FrameIndex.make(0)
       const endFrame = startFrame + (selected?.durationInFrames ?? durationInFrames)
       const declared = [...prepared.assets.videos.keys()].map(String)
       const decoded = [...prepared.assets.videos.values()].find((video) => String(video.id) === name)
@@ -257,7 +257,7 @@ export const find = Command.make(
         Effect.forEach(
           Array.from({ length: endFrame - fromFrame }, (_, at) => fromFrame + at),
           (index) =>
-            Effect.map(prepared.sceneAt(Composition.FrameIndex.make(index)), (picture) =>
+            Effect.map(prepared.sceneAt(Film.FrameIndex.make(index)), (picture) =>
               Inspect.layout(picture, prepared.assets.fonts, sizes)
                 .filter(
                   (laid) =>
@@ -305,7 +305,7 @@ export const find = Command.make(
         height: frameSize.height,
         // A box of the frame alone; with `back`, a playing of the footage drawn at another time.
         rgba: (index: number, box: Find.Box, back?: { readonly time: number; readonly then: number }) =>
-          Effect.flatMap(prepared.sceneAt(Composition.FrameIndex.make(index)), (scene) =>
+          Effect.flatMap(prepared.sceneAt(Film.FrameIndex.make(index)), (scene) =>
             canvas
               .rgba(
                 Seen.cropScene(
@@ -319,7 +319,7 @@ export const find = Command.make(
               )
               .pipe(
                 Effect.catchTag("TextWithoutFontError", (error) =>
-                  Effect.fail(error.inFrame(Composition.FrameIndex.make(index))),
+                  Effect.fail(error.inFrame(Film.FrameIndex.make(index))),
                 ),
               ),
           ),

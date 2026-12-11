@@ -12,22 +12,26 @@ import * as Schema from "effect/Schema"
 import type * as Scope from "effect/Scope"
 import type * as Types from "effect/Types"
 import type * as ChildProcessSpawner from "effect/process/ChildProcessSpawner"
-import type * as Captions from "./captions.ts"
-import type * as Film from "./film.ts"
-import * as Internal from "./internal/composition.ts"
-import type { Gpu } from "./internal/gpu.ts"
-import type * as Pixels from "./pixels.ts"
-import { FrameRate } from "./internal/rate.ts"
-import * as Moment from "./moment.ts"
-import type * as Assets from "./render/assets.ts"
-import * as Scene from "./scene.ts"
-import type * as Speech from "./speech/speech.ts"
+import type * as Captions from "../captions.ts"
+import type { Layout } from "../film.ts"
+import * as Internal from "./film-impl.ts"
+import type { Gpu } from "./gpu.ts"
+import type * as Pixels from "../pixels.ts"
+import { FrameRate } from "./rate.ts"
+import * as Moment from "../moment.ts"
+import type * as Assets from "../render/assets.ts"
+import * as Scene from "../scene.ts"
+import type * as Speech from "../speech/speech.ts"
+
+// The film as a value, preparing it, and a prepared film: public as part of `Film`, which exports
+// all of this module. It's apart from `film.ts`, the timeline, so that what renders a prepared film
+// imports its types and errors without importing the timeline.
 
 const PositiveInt = Schema.Int.check(Schema.isGreaterThan(0))
 
 /**
- * A film's size in pixels and its frame rate: what a film whose length comes from its timeline,
- * `Film.composition`, is given. A film writes it as plain numbers, its encoded form,
+ * A film's size in pixels and its frame rate: what `Film.make` is given, and nothing else, as a
+ * film lasts as long as its timeline keeps a shot on screen. A film writes it as plain numbers, its encoded form,
  * `{ width: 1920, height: 1080, fps: 30 }` or `fps: 30000 / 1001`, and it's decoded when the film is
  * prepared: what corte hands back has its `fps` a `Moment.FrameRate`.
  *
@@ -45,8 +49,8 @@ export type Format = typeof Format.Type
 export const Spec = Schema.Struct({ ...Format.fields, durationInFrames: PositiveInt })
 export type Spec = typeof Spec.Type
 
-export { FrameIndex } from "./internal/frame.ts"
-import { FrameIndex } from "./internal/frame.ts"
+export { FrameIndex } from "./frame.ts"
+import { FrameIndex } from "./frame.ts"
 
 /**
  * A shot of a prepared film: the key `Film.shot` gave it, which `--shot` takes, its view's name,
@@ -55,12 +59,12 @@ import { FrameIndex } from "./internal/frame.ts"
  * are the frames that show it, which a render and `--shot` count in.
  *
  * ```ts
- * import { Composition, Cut, Video } from "corte-video"
+ * import { Cut, Film, Video } from "corte-video"
  *
  * const Night = Video.view({ name: "Night", view: (h) => h.group.style({ fill: "#0B0B1E" }) })
  *
  * // The frames the night shots are on.
- * export const nights = <E>(prepared: Composition.Prepared<E>) =>
+ * export const nights = <E>(prepared: Film.Prepared<E>) =>
  *   prepared.shots.filter(Cut.is(Night)).map(({ startFrame, durationInFrames }) => [startFrame, durationInFrames])
  * ```
  *
@@ -87,33 +91,36 @@ export const ShotSpan = Schema.Struct({
 export type ShotSpan = typeof ShotSpan.Type
 
 /**
- * The key that marks a composition, for `isComposition`.
+ * The key that marks a film, for `isFilm`.
  *
  * @category symbols
  */
 export const TypeId = Internal.TypeId
 
 /**
- * A film: its format, its props, and how it prepares and draws its frames. `E` is what it fails
- * with, `R` what it needs that nothing has provided yet. It's a value: `Composition.provide` gives
- * it services, as `Effect.provide` gives an Effect them.
+ * A film as a value: its format, its props, and how it prepares and draws its frames. `Film.make`
+ * makes one from a timeline, and `Film.provide` gives it services, as `Effect.provide` gives an
+ * Effect them. `Props` is what its timeline gets, `E` what it fails with and `R` what it needs that
+ * nothing has provided yet, in the order Effect's types have them: `Film.Film` alone is a film
+ * without props that can't fail and needs nothing, and `Film.Film<unknown, unknown, unknown>` is
+ * any film.
  *
  * @category models
  */
-export interface Composition<out E = unknown, out R = never, out Props = unknown> extends Pipeable.Pipeable {
+export interface Film<out Props = NoProps, out E = never, out R = never> extends Pipeable.Pipeable {
   readonly [Internal.TypeId]: {
+    readonly _Props: Types.Covariant<Props>
     readonly _E: Types.Covariant<E>
     readonly _R: Types.Covariant<R>
-    readonly _Props: Types.Covariant<Props>
   }
   /**
    * Its size and frame rate, as it was written. How long it lasts is known once it's prepared, and
    * its rate decoded: `Prepared.video`.
    */
   readonly video: typeof Format.Encoded
-  /** The Schema of its props, which `Composition.decodeInput` decodes `--input` with. */
+  /** The Schema of its props, which `Film.decodeInput` decodes `--input` with. */
   readonly props: Schema.Codec<Props, unknown>
-  /** corte's own: what `Composition.prepare` runs, with the props decoded. */
+  /** corte's own: what `Film.prepare` runs, with the props decoded. */
   [Internal.PrepareId](props: Props): Effect.Effect<Prepared<E>, E | PrepareError, R | PrepareRequirements>
   /** corte's own: the sources it declares, among which a render's thread finds the one it draws. */
   readonly [Internal.SourcesId]: ReadonlyArray<Pixels.Any>
@@ -133,12 +140,12 @@ export type Provided =
   | Speech.Synthesizer
 
 /**
- * A film the command can run: a composition that needs nothing besides what the command provides,
- * as `Composition.entry` checks. It's what a film's module exports as default.
+ * A film the command can run: one that needs nothing besides what the command provides, as
+ * `Film.entry` checks. It's what a film's module exports as default.
  *
  * @category models
  */
-export interface Entry<out E = unknown, out R = Provided, out Props = unknown> extends Composition<E, R, Props> {
+export interface Entry<out Props = NoProps, out E = never, out R = Provided> extends Film<Props, E, R> {
   readonly [Internal.EntryId]: typeof Internal.EntryId
 }
 
@@ -154,13 +161,13 @@ export const NoProps = Schema.Record(
 export type NoProps = typeof NoProps.Type
 
 /**
- * A film's entry: the composition its module exports as default, for the command to run. The type
+ * A film's entry: the film its module exports as default, for the command to run. The type
  * checker checks here that it needs nothing besides what the command provides, `Provided`; what
- * else it needs, it provides itself with `Composition.provide`. The command runs only an entry, so
- * the check can't be skipped.
+ * else it needs, it provides itself with `Film.provide`. The command runs only an entry, so the
+ * check can't be skipped.
  *
  * ```ts
- * import { Composition, Film, Video } from "corte-video"
+ * import { Film, Video } from "corte-video"
  *
  * const Title = Video.view({
  *   name: "Title",
@@ -169,8 +176,8 @@ export type NoProps = typeof NoProps.Type
  * })
  *
  * // What `corte render Film.ts` runs: the module's default export.
- * export default Composition.entry(
- *   Film.composition({
+ * export default Film.entry(
+ *   Film.make({
  *     video: { width: 1920, height: 1080, fps: 30 },
  *     timeline: () => Film.shot(Title, { length: "3 seconds" }),
  *   }),
@@ -179,51 +186,51 @@ export type NoProps = typeof NoProps.Type
  *
  * @category constructors
  */
-export const entry = <E, R, Props>(composition: Composition<E, R, Props> & Unprovided<R>): Entry<E, R, Props> =>
+export const entry = <Props, E, R>(film: Film<Props, E, R> & Unprovided<R>): Entry<Props, E, R> =>
   new Internal.EntryImpl({
-    video: composition.video,
-    props: composition.props,
-    prepare: (props) => composition[Internal.PrepareId](props),
-    sources: composition[Internal.SourcesId],
+    video: film.video,
+    props: film.props,
+    prepare: (props) => film[Internal.PrepareId](props),
+    sources: film[Internal.SourcesId],
   })
 
 /**
- * What `Composition.entry` asks of a composition besides being one: nothing when it needs only what
- * the command provides; otherwise the services it still needs, named in the type checker's error
- * as what to provide with `Composition.provide`.
+ * What `Film.entry` asks of a film besides being one: nothing when it needs only what the command
+ * provides; otherwise the services it still needs, named in the type checker's error as what to
+ * provide with `Film.provide`.
  *
  * @category type-level
  */
 export type Unprovided<R> = [Exclude<R, Provided>] extends [never]
   ? unknown
-  : { readonly "Provide these with Composition.provide": Exclude<R, Provided> }
+  : { readonly "Provide these with Film.provide": Exclude<R, Provided> }
 
 /**
- * True for a composition from any copy of corte, which `instanceof` can't promise.
+ * True for a film from any copy of corte, which `instanceof` can't promise.
  *
  * @category guards
  */
-export const isComposition = (value: unknown): value is Composition<unknown, unknown, unknown> =>
+export const isFilm = (value: unknown): value is Film<unknown, unknown, unknown> =>
   Predicate.hasProperty(value, Internal.TypeId) && Predicate.hasProperty(value, Internal.PrepareId)
 
 /**
- * True for a composition that went through `Composition.entry`, which checked that it needs only
- * what the command provides: a module loaded at run time has no types left to check.
+ * True for a film that went through `Film.entry`, which checked that it needs only what the
+ * command provides: a module loaded at run time has no types left to check.
  *
  * @category guards
  */
-export const isEntry = (value: unknown): value is Entry =>
-  isComposition(value) && Predicate.hasProperty(value, Internal.EntryId) && value[Internal.EntryId] === Internal.EntryId
+export const isEntry = (value: unknown): value is Entry<unknown, unknown> =>
+  isFilm(value) && Predicate.hasProperty(value, Internal.EntryId) && value[Internal.EntryId] === Internal.EntryId
 
 /**
- * Gives a composition services, from a Layer, several, or a Context: what it needs that they
+ * Gives a film services, from a Layer, several, or a Context: what it needs that they
  * provide leaves its `R`, and what they need joins it. As with `Effect.provide`, the Layers of a
  * tuple don't feed each other: provide one after another for that. They're built once a
  * preparation, before its assets load, and last as long as it: frames drawn later still use them.
  * A Layer that fails fails the preparation.
  *
  * ```ts
- * import { Composition, Film, Video } from "corte-video"
+ * import { Film, Video } from "corte-video"
  * import { Context, Effect, Layer, Schema } from "effect"
  *
  * // What the film needs that the command doesn't provide.
@@ -236,7 +243,7 @@ export const isEntry = (value: unknown): value is Entry =>
  * })
  *
  * // The timeline reads the service once, and the shot draws with what it gave.
- * const film = Film.composition({
+ * const film = Film.make({
  *   video: { width: 1920, height: 1080, fps: 30 },
  *   timeline: () =>
  *     Effect.gen(function* () {
@@ -245,8 +252,8 @@ export const isEntry = (value: unknown): value is Entry =>
  *     }),
  * })
  *
- * // Without the Layer, `Palette` stays in its requirements, and `Composition.entry` doesn't compile.
- * export default Composition.entry(film.pipe(Composition.provide(Layer.succeed(Palette, { ground: "#101018" }))))
+ * // Without the Layer, `Palette` stays in its requirements, and `Film.entry` doesn't compile.
+ * export default film.pipe(Film.provide(Layer.succeed(Palette, { ground: "#101018" })), Film.entry)
  * ```
  *
  * @category combinators
@@ -254,36 +261,34 @@ export const isEntry = (value: unknown): value is Entry =>
 export const provide: {
   <const Layers extends [Layer.Any, ...Array<Layer.Any>]>(
     layers: Layers,
-  ): <E, R, Props>(
-    self: Composition<E, R, Props>,
-  ) => Composition<
+  ): <Props, E, R>(
+    self: Film<Props, E, R>,
+  ) => Film<
+    Props,
     E | Layer.Error<Layers[number]>,
-    Layer.Services<Layers[number]> | Exclude<R, Layer.Success<Layers[number]>>,
-    Props
+    Layer.Services<Layers[number]> | Exclude<R, Layer.Success<Layers[number]>>
   >
   <ROut, E2, RIn>(
     layer: Layer.Layer<ROut, E2, RIn>,
-  ): <E, R, Props>(self: Composition<E, R, Props>) => Composition<E | E2, RIn | Exclude<R, ROut>, Props>
-  <R2>(
-    context: Context.Context<R2>,
-  ): <E, R, Props>(self: Composition<E, R, Props>) => Composition<E, Exclude<R, R2>, Props>
-  <E, R, Props, const Layers extends [Layer.Any, ...Array<Layer.Any>]>(
-    self: Composition<E, R, Props>,
+  ): <Props, E, R>(self: Film<Props, E, R>) => Film<Props, E | E2, RIn | Exclude<R, ROut>>
+  <R2>(context: Context.Context<R2>): <Props, E, R>(self: Film<Props, E, R>) => Film<Props, E, Exclude<R, R2>>
+  <Props, E, R, const Layers extends [Layer.Any, ...Array<Layer.Any>]>(
+    self: Film<Props, E, R>,
     layers: Layers,
-  ): Composition<
+  ): Film<
+    Props,
     E | Layer.Error<Layers[number]>,
-    Layer.Services<Layers[number]> | Exclude<R, Layer.Success<Layers[number]>>,
-    Props
+    Layer.Services<Layers[number]> | Exclude<R, Layer.Success<Layers[number]>>
   >
-  <E, R, Props, ROut, E2, RIn>(
-    self: Composition<E, R, Props>,
+  <Props, E, R, ROut, E2, RIn>(
+    self: Film<Props, E, R>,
     layer: Layer.Layer<ROut, E2, RIn>,
-  ): Composition<E | E2, RIn | Exclude<R, ROut>, Props>
-  <E, R, Props, R2>(self: Composition<E, R, Props>, context: Context.Context<R2>): Composition<E, Exclude<R, R2>, Props>
+  ): Film<Props, E | E2, RIn | Exclude<R, ROut>>
+  <Props, E, R, R2>(self: Film<Props, E, R>, context: Context.Context<R2>): Film<Props, E, Exclude<R, R2>>
 } = Function.dual(
   2,
-  <E, R, Props>(
-    self: Composition<E, R, Props>,
+  <Props, E, R>(
+    self: Film<Props, E, R>,
     source: AnyLayer | readonly [AnyLayer, ...Array<AnyLayer>] | Context.Context<never>,
   ) =>
     provideLayer(
@@ -298,11 +303,11 @@ const isLayers = (
   layers: AnyLayer | readonly [AnyLayer, ...Array<AnyLayer>],
 ): layers is readonly [AnyLayer, ...Array<AnyLayer>] => !Layer.isLayer(layers)
 
-const provideLayer = <E, R, Props, ROut, E2, RIn>(
-  self: Composition<E, R, Props>,
+const provideLayer = <Props, E, R, ROut, E2, RIn>(
+  self: Film<Props, E, R>,
   layer: Layer.Layer<ROut, E2, RIn>,
-): Composition<E | E2, RIn | Exclude<R, ROut>, Props> =>
-  new Internal.CompositionImpl({
+): Film<Props, E | E2, RIn | Exclude<R, ROut>> =>
+  new Internal.FilmImpl({
     video: self.video,
     props: self.props,
     // Built in the preparation's scope, not just around `prepare`, so the services outlive it and
@@ -315,40 +320,41 @@ const provideLayer = <E, R, Props, ROut, E2, RIn>(
   })
 
 /**
- * The error a composition fails with.
+ * The error a film fails with.
  *
  * @category type-level
  */
-export type Error<C> = C extends Composition<infer E, infer _R, infer _Props> ? E : never
+export type Error<F> = F extends Film<infer _Props, infer E, infer _R> ? E : never
 /**
- * What a composition needs that nothing has provided yet.
+ * What a film needs that nothing has provided yet.
  *
  * @category type-level
  */
-export type Services<C> = C extends Composition<infer _E, infer R, infer _Props> ? R : never
+export type Services<F> = F extends Film<infer _Props, infer _E, infer R> ? R : never
 /**
  * The props a film's timeline gets.
  *
  * @category type-level
  */
-export type Props<C> = C extends Composition<infer _E, infer _R, infer P> ? P : never
+export type Props<F> = F extends Film<infer P, infer _E, infer _R> ? P : never
 
 // Why a frame can't be had: each reason says what the frame was and what it should have been.
 
 /**
- * A frame number past the composition's end.
+ * A frame number past the film's end.
  *
  * @category errors
  */
-export class FrameOutOfRangeError extends Schema.TaggedError<FrameOutOfRangeError>(
-  "corte/Composition/FrameOutOfRangeError",
-)("FrameOutOfRangeError", { frame: Schema.Int, durationInFrames: Schema.Int }) {
+export class FrameOutOfRangeError extends Schema.TaggedError<FrameOutOfRangeError>("corte/Film/FrameOutOfRangeError")(
+  "FrameOutOfRangeError",
+  { frame: Schema.Int, durationInFrames: Schema.Int },
+) {
   override get message(): string {
     return `Frame ${this.frame} is outside [0, ${this.durationInFrames})`
   }
 }
 
-// Where a shot the film doesn't have is: in nests it lays out, each a composition of its own.
+// Where a shot the film doesn't have is: in nests it lays out, each with shots of its own.
 const inNests = (what: string, nests: ReadonlyArray<string> | undefined) =>
   nests === undefined || nests.length === 0
     ? ""
@@ -359,7 +365,7 @@ const inNests = (what: string, nests: ReadonlyArray<string> | undefined) =>
  *
  * @category errors
  */
-export class UnknownNestError extends Schema.TaggedError<UnknownNestError>("corte/Composition/UnknownNestError")(
+export class UnknownNestError extends Schema.TaggedError<UnknownNestError>("corte/Film/UnknownNestError")(
   "UnknownNestError",
   { nest: Schema.String, available: Schema.Array(Schema.String) },
 ) {
@@ -382,7 +388,7 @@ const NestFrame = Schema.Struct({ nest: Scene.AssetId, frame: FrameIndex })
  * @category errors
  */
 export class NestInsideItselfError extends Schema.TaggedError<NestInsideItselfError>(
-  "corte/Composition/NestInsideItselfError",
+  "corte/Film/NestInsideItselfError",
 )("NestInsideItselfError", { through: Schema.TupleWithRest(Schema.Tuple([NestFrame]), [NestFrame, NestFrame]) }) {
   override get message(): string {
     const { nest, frame } = this.through[0]
@@ -399,7 +405,7 @@ export class NestInsideItselfError extends Schema.TaggedError<NestInsideItselfEr
  *
  * @category errors
  */
-export class UnknownShotError extends Schema.TaggedError<UnknownShotError>("corte/Composition/UnknownShotError")(
+export class UnknownShotError extends Schema.TaggedError<UnknownShotError>("corte/Film/UnknownShotError")(
   "UnknownShotError",
   {
     asked: Schema.TaggedUnion({
@@ -428,12 +434,12 @@ export class UnknownShotError extends Schema.TaggedError<UnknownShotError>("cort
 
 /**
  * A frame number outside the shot it's counted in, which counts from the shot's start. When the
- * number, counted from the composition's start instead, falls in that same shot, `meant` is the
+ * number, counted from the film's start instead, falls in that same shot, `meant` is the
  * shot's own frame it names there: the frame likely meant.
  *
  * @category errors
  */
-export class OutsideShotError extends Schema.TaggedError<OutsideShotError>("corte/Composition/OutsideShotError")(
+export class OutsideShotError extends Schema.TaggedError<OutsideShotError>("corte/Film/OutsideShotError")(
   "OutsideShotError",
   { key: Schema.String, frame: Schema.Int, durationInFrames: Schema.Int, meant: Schema.optionalKey(FrameIndex) },
 ) {
@@ -450,7 +456,7 @@ export class OutsideShotError extends Schema.TaggedError<OutsideShotError>("cort
  *
  * @category errors
  */
-export class InvalidSceneError extends Schema.TaggedError<InvalidSceneError>("corte/Composition/InvalidSceneError")(
+export class InvalidSceneError extends Schema.TaggedError<InvalidSceneError>("corte/Film/InvalidSceneError")(
   "InvalidSceneError",
   { frame: Schema.Int, cause: Schema.Defect() },
 ) {
@@ -466,7 +472,7 @@ export class InvalidSceneError extends Schema.TaggedError<InvalidSceneError>("co
  *
  * @category errors
  */
-export class FrameError extends Schema.TaggedError<FrameError>("corte/Composition/FrameError")("FrameError", {
+export class FrameError extends Schema.TaggedError<FrameError>("corte/Film/FrameError")("FrameError", {
   reason: Schema.Union([
     FrameOutOfRangeError,
     UnknownShotError,
@@ -484,8 +490,8 @@ export class FrameError extends Schema.TaggedError<FrameError>("corte/Compositio
 }
 
 /**
- * Something in a composition, or in its mix, that is likely a mistake, at the frame where it
- * happens: `corte timeline` prints a composition's, and `corte listen` its mix's.
+ * Something in a film, or in its mix, that is likely a mistake, at the frame where it happens:
+ * `corte timeline` prints a film's, and `corte listen` its mix's.
  *
  * @category models
  */
@@ -494,7 +500,7 @@ export type Warning = typeof Warning.Type
 
 /**
  * A film ready to render: its format and length, its assets loaded, its frames by number, its
- * shots, and its layout, which its sound is mixed from. Only `Composition.prepare` makes one, and
+ * shots, and its layout, which its sound is mixed from. Only `Film.prepare` makes one, and
  * `Film.nestOf` gives one of its nests as one: it isn't a record to build by hand. `Movie.render`,
  * `Film.still` and the `corte` command take it.
  *
@@ -512,7 +518,7 @@ export interface Prepared<E> {
    * sounds and takes they play, which `Movie` mixes, and the nests it lays out, for
    * `Cut.fromLayout`.
    */
-  readonly layout: Pick<Film.Layout, "timing" | "sounds" | "takes" | "nests">
+  readonly layout: Pick<Layout, "timing" | "sounds" | "takes" | "nests">
   /** Its subtitles, from its lines with a caption, timed as they show on screen. */
   readonly captions: ReadonlyArray<Captions.Cue>
   /**
@@ -551,42 +557,39 @@ export type PrepareError = Schema.SchemaError | PlatformError.PlatformError | As
  * Prepares a film with these props, or, without them, the ones `{}` decodes to: loads its assets
  * and lays its timeline out, which says how long it lasts and what each frame draws. It needs a
  * `Scope`: what the film was provided lasts as long as it. Props from JSON go through
- * `Composition.decodeInput` first.
+ * `Film.decodeInput` first.
  *
  * The props are checked against the film's Schema even when they type-check: a
- * `Composition<E, R, unknown>`, such as an entry in a list of films, takes any props, and a wrong
- * one fails here with a `SchemaError` instead of reaching its timeline.
+ * `Film<unknown, E, R>`, such as an entry in a list of films, takes any props, and a wrong one
+ * fails here with a `SchemaError` instead of reaching its timeline.
  *
  * @category preparing
  */
-export const prepare = <E, R, Props>(
-  composition: Composition<E, R, Props>,
+export const prepare = <Props, E, R>(
+  film: Film<Props, E, R>,
   props?: Props,
 ): Effect.Effect<Prepared<E>, E | PrepareError, R | PrepareRequirements> =>
-  (props === undefined
-    ? decodeInput(composition, undefined)
-    : Schema.decodeEffect(Schema.toType(composition.props))(props)
-  ).pipe(
-    Effect.flatMap((props) => composition[Internal.PrepareId](props)),
-    Effect.withSpan("Composition.prepare"),
+  (props === undefined ? decodeInput(film, undefined) : Schema.decodeEffect(Schema.toType(film.props))(props)).pipe(
+    Effect.flatMap((props) => film[Internal.PrepareId](props)),
+    Effect.withSpan("Film.prepare"),
   )
 
 /**
- * A composition's props from JSON, as `--input` holds them, decoded with the JSON form of its
+ * A film's props from JSON, as `--input` holds them, decoded with the JSON form of its
  * `props` Schema. No input is `{}`; a key the Schema doesn't name is an error, not a typo to ignore.
  *
  * @category preparing
  */
-export const decodeInput = <E, R, Props>(
-  composition: Composition<E, R, Props>,
+export const decodeInput = <Props, E, R>(
+  film: Film<Props, E, R>,
   input: unknown,
 ): Effect.Effect<Props, Schema.SchemaError> =>
-  Schema.decodeUnknownEffect(Schema.toCodecJson(composition.props))(input === undefined ? {} : input, {
+  Schema.decodeUnknownEffect(Schema.toCodecJson(film.props))(input === undefined ? {} : input, {
     onExcessProperty: "error",
   })
 
 /**
- * What preparing a composition needs besides what the composition does: the platform, to load its
+ * What preparing a film needs besides what the film does: the platform, to load its
  * assets and run FFmpeg, and a scope for them to last.
  *
  * @category preparing

@@ -64,7 +64,7 @@ pub(crate) fn decode(bytes: &[u8]) -> Result<Shared> {
     raster(width, height, pixels.as_raw())
 }
 
-/// Resources shared by the workers of one prepared composition.
+/// Resources shared by the workers of one prepared film.
 #[derive(Clone)]
 pub struct Assets {
     fonts: Arc<[lettering::Face]>,

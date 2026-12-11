@@ -1,12 +1,12 @@
 import { describe, expect, it } from "@effect/vitest"
 import { Effect, FileSystem, Schema } from "effect"
-import { Assets, Composition, Film, Pixels, Scene, Transition, Video } from "corte-video"
+import { Assets, Film, Pixels, Scene, Transition, Video } from "corte-video"
 import { assets, inter } from "../../../examples/hello-video/settings.ts"
 import * as Check from "../src/reading/check.ts"
 import { services, skiaOver, withCache } from "../../../tests/support.ts"
 
 // `corte check` builds every frame's Scene IR, draws nothing, and names everything a render would
-// stop at: what a frame draws that the composition doesn't declare, and the frames that don't build.
+// stop at: what a frame draws that the film doesn't declare, and the frames that don't build.
 
 const Wave = Assets.image("Wave", new URL("../../../examples/showcase/assets/wave.png", import.meta.url))
 const Mono = Assets.font("Mono", new URL("../../../tests/fixtures/JetBrainsMono-Medium.ttf", import.meta.url))
@@ -40,8 +40,8 @@ const Busy = Video.view({
 })
 
 const prepare = (declared: Assets.Options) =>
-  Composition.prepare(
-    Film.composition({
+  Film.prepare(
+    Film.make({
       video: { width: 80, height: 40, fps: 10 },
       assets: declared,
       timeline: () => Film.shot(Busy, Effect.sleep("1 second")),
@@ -97,8 +97,8 @@ describe("corte check", () => {
             ),
         })
       const checked = (title: boolean, clipped = false) =>
-        Composition.prepare(
-          Film.composition({
+        Film.prepare(
+          Film.make({
             video: { width: 80, height: 40, fps: 10 },
             timeline: () => Film.shot(Titled(title, clipped), Effect.sleep("1 second")),
           }),
@@ -130,8 +130,8 @@ describe("corte check", () => {
               h.rect.geometry({ at: { x: 0, y: 0 }, width: 40, height: 40 }).style({ fill: "#0000FF" }),
             ),
       })
-      const hidden = yield* Composition.prepare(
-        Film.composition({
+      const hidden = yield* Film.prepare(
+        Film.make({
           video: { width: 80, height: 40, fps: 10 },
           timeline: () => Film.shot(Hidden, Effect.sleep("1 second")),
         }),
@@ -150,15 +150,15 @@ describe("corte check", () => {
               .children(h.texture.name("title").geometry({ width: 80, height: 40 }).children(Hidden(h, {}))),
           ),
       })
-      const prepared = yield* Composition.prepare(
-        Film.composition({
+      const prepared = yield* Film.prepare(
+        Film.make({
           video: { width: 80, height: 40, fps: 10 },
           assets: { sources: [Stripes] },
           timeline: () => Film.shot(Nested, Effect.sleep("1 second")),
         }),
       )
       const nested = yield* Check.check(prepared)
-      const frame = Composition.FrameIndex.make(0)
+      const frame = Film.FrameIndex.make(0)
       const { canvas } = yield* skiaOver(prepared.assets)
       const failure = yield* Effect.flip(canvas.rgba(yield* prepared.sceneAt(frame)))
       if (failure._tag !== "TextWithoutFontError") return yield* Effect.die(failure)
@@ -236,8 +236,8 @@ describe("corte check", () => {
             },
           })
         const checked = (fixed: boolean) =>
-          Composition.prepare(
-            Film.composition({
+          Film.prepare(
+            Film.make({
               video: { width: 320, height: 180, fps: 10 },
               assets,
               timeline: () => Film.shot(Poster(fixed), Effect.sleep("2 seconds")),
@@ -287,8 +287,8 @@ describe("corte check", () => {
             .style({ fontSize: 20, fill: "#FFFFFF", font: h.reads.time.frame < 2 ? Bungee : VT })
             .children("→№"),
       })
-      const prepared = yield* Composition.prepare(
-        Film.composition({
+      const prepared = yield* Film.prepare(
+        Film.make({
           video: { width: 320, height: 180, fps: 10 },
           assets: { fonts: [Bungee, VT] },
           timeline: () => Film.shot(Switch, Effect.sleep("0.4 seconds")),
@@ -328,8 +328,8 @@ describe("corte check", () => {
             ),
         })
       const checked = (fixed: boolean, curved = false) =>
-        Composition.prepare(
-          Film.composition({
+        Film.prepare(
+          Film.make({
             video: { width: 320, height: 180, fps: 10 },
             assets: { fonts: [...(assets.fonts ?? []), Bungee] },
             timeline: () => Film.shot(Tick(fixed, curved), Effect.sleep("1 second")),
@@ -378,8 +378,8 @@ describe("corte check", () => {
               ),
         })
       const checked = (fixed: boolean, hidden = false) =>
-        Composition.prepare(
-          Film.composition({
+        Film.prepare(
+          Film.make({
             video: { width: 320, height: 180, fps: 10 },
             assets: { ...assets, sources: [Stripes] },
             timeline: () => Film.shot(Screen(fixed, hidden), Effect.sleep("1 second")),
@@ -434,8 +434,8 @@ describe("corte check", () => {
                 .children(h.texture.name("screen").geometry({ width: 100, height: 40 }).children(inside(h, {}))),
           })
         const checked = (inside: typeof Caption | typeof Placed) =>
-          Composition.prepare(
-            Film.composition({
+          Film.prepare(
+            Film.make({
               video: { width: 320, height: 180, fps: 10 },
               assets: { ...assets, sources: [Stripes] },
               timeline: () => Film.shot(Screen(inside), Effect.sleep("1 second")),
@@ -502,8 +502,8 @@ describe("corte check", () => {
                 .children("low"),
             ),
         })
-        const { picture } = yield* Composition.prepare(
-          Film.composition({
+        const { picture } = yield* Film.prepare(
+          Film.make({
             video: { width: 320, height: 180, fps: 10 },
             assets: { fonts: [...(assets.fonts ?? []), Bungee] },
             timeline: () => Film.shot(Counter, Effect.sleep("1 second")),
@@ -523,7 +523,7 @@ describe("corte check", () => {
       }).pipe(Effect.provide(services)),
   )
 
-  it.effect("names an SVG whose text asks for a font the composition doesn't have", () =>
+  it.effect("names an SVG whose text asks for a font the film doesn't have", () =>
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem
       const directory = yield* fs.makeTempDirectoryScoped()
@@ -562,15 +562,15 @@ describe("corte check", () => {
             ),
         })
         // Under a key that isn't the face's own name: the SVG falls back to the face, Inter.
-        const prepared = yield* Composition.prepare(
-          Film.composition({
+        const prepared = yield* Film.prepare(
+          Film.make({
             video: { width: 320, height: 180, fps: 10 },
             assets: { fonts: [Assets.font("Body", inter), ...(fonts ?? [])], images: [Logo] },
             timeline: () => Film.shot(Card, Effect.sleep("1 second")),
           }),
         )
         const { canvas } = yield* skiaOver(prepared.assets)
-        const drawn = yield* canvas.rgba(yield* prepared.sceneAt(Composition.FrameIndex.make(0)))
+        const drawn = yield* canvas.rgba(yield* prepared.sceneAt(Film.FrameIndex.make(0)))
         return { picture: (yield* Check.check(prepared)).picture, pixels: drawn }
       })
       const { picture, pixels: inInter } = yield* checked('font-family="Arial, sans-serif"')
@@ -665,8 +665,8 @@ describe("corte check", () => {
               .children("EDGE"),
           ),
       })
-      const { picture } = yield* Composition.prepare(
-        Film.composition({
+      const { picture } = yield* Film.prepare(
+        Film.make({
           video: { width: 320, height: 180, fps: 10 },
           assets,
           timeline: () => Film.shot(Shifted, Effect.sleep("1 second")),
@@ -700,8 +700,8 @@ describe("corte check", () => {
             ),
           ),
       })
-      const prepared = yield* Composition.prepare(
-        Film.composition({
+      const prepared = yield* Film.prepare(
+        Film.make({
           video: { width: 200, height: 200, fps: 10 },
           assets,
           timeline: () => Film.shot(Cropped, Effect.sleep("0.1 seconds")),
@@ -726,8 +726,8 @@ describe("corte check", () => {
               .children("Hello"),
           ),
       })
-      const prepared = yield* Composition.prepare(
-        Film.composition({
+      const prepared = yield* Film.prepare(
+        Film.make({
           video: { width: 200, height: 100, fps: 10 },
           assets,
           timeline: () => Film.shot(Collapsed, Effect.sleep("0.1 seconds")),
@@ -753,8 +753,8 @@ describe("corte check", () => {
               .children(h.rect.geometry({ width: 100, height: 100 }).style({ fill: "#FFFFFF" })),
           ),
       })
-      const prepared = yield* Composition.prepare(
-        Film.composition({
+      const prepared = yield* Film.prepare(
+        Film.make({
           video: { width: 200, height: 100, fps: 10 },
           assets,
           timeline: () => Film.shot(Masked, Effect.sleep("0.1 seconds")),
@@ -812,8 +812,8 @@ describe("corte check", () => {
             ),
           ),
       })
-      const prepared = yield* Composition.prepare(
-        Film.composition({
+      const prepared = yield* Film.prepare(
+        Film.make({
           video: { width: 200, height: 300, fps: 10 },
           assets,
           timeline: () => Film.shot(Faded, Effect.sleep("0.1 seconds")),
@@ -850,8 +850,8 @@ describe("corte check", () => {
           )
         },
       })
-      const prepared = yield* Composition.prepare(
-        Film.composition({
+      const prepared = yield* Film.prepare(
+        Film.make({
           video: { width: 200, height: 100, fps: 10 },
           assets,
           timeline: () => Film.shot(Counter, Effect.sleep("0.5 seconds")),
@@ -888,8 +888,8 @@ describe("corte check", () => {
           )
         },
       })
-      const prepared = yield* Composition.prepare(
-        Film.composition({
+      const prepared = yield* Film.prepare(
+        Film.make({
           video: { width: 200, height: 100, fps: 10 },
           assets,
           timeline: () => Film.shot(Blink, Effect.sleep("0.6 seconds")),
@@ -914,8 +914,8 @@ describe("corte check", () => {
             .style({ fontSize: 20, fill: "#FFFFFF" })
             .children("Slowly"),
       })
-      const prepared = yield* Composition.prepare(
-        Film.composition({
+      const prepared = yield* Film.prepare(
+        Film.make({
           video: { width: 200, height: 80, fps: 10 },
           assets,
           timeline: () => Film.shot(Slow, Effect.sleep("16 seconds")),
@@ -940,8 +940,8 @@ describe("corte check", () => {
               .children("Sliding in"),
           ),
       })
-      const prepared = yield* Composition.prepare(
-        Film.composition({
+      const prepared = yield* Film.prepare(
+        Film.make({
           video: { width: 200, height: 80, fps: 10 },
           assets,
           timeline: () => Film.shot(Clipped, Effect.sleep("0.5 seconds")),
@@ -962,8 +962,8 @@ describe("corte check", () => {
             .children("Much too long to fit"),
       })
       const Empty = Video.view({ name: "Empty", view: (h) => h.group })
-      const prepared = yield* Composition.prepare(
-        Film.composition({
+      const prepared = yield* Film.prepare(
+        Film.make({
           video: { width: 200, height: 200, fps: 10 },
           assets,
           timeline: () =>
@@ -1018,8 +1018,8 @@ describe("corte check", () => {
             )
           },
         })
-        const prepared = yield* Composition.prepare(
-          Film.composition({
+        const prepared = yield* Film.prepare(
+          Film.make({
             video: { width: 300, height: 200, fps: 10 },
             assets,
             timeline: () => Film.shot(Squeezed, Effect.sleep("0.6 seconds")),
@@ -1077,8 +1077,8 @@ describe("corte check", () => {
             .children("Overflowing")
         },
       })
-      const prepared = yield* Composition.prepare(
-        Film.composition({
+      const prepared = yield* Film.prepare(
+        Film.make({
           video: { width: 80, height: 40, fps: 10 },
           assets,
           timeline: () =>
@@ -1122,11 +1122,11 @@ describe("corte check", () => {
       ).toEqual([["text_off_frame", "Lot", 20, 29, 10]])
       expect(built).toEqual(Array.from({ length: 10 }, (_, frame) => `Lot:${frame}`))
 
-      // A span inside a shot: frames local to the shot, reported in composition frames, never before startFrame.
+      // A span inside a shot: frames local to the shot, reported in film frames, never before startFrame.
       built.length = 0
       const sub = yield* Check.check(prepared, {
         shot: "Lot",
-        span: { startFrame: Composition.FrameIndex.make(2), durationInFrames: 5 },
+        span: { startFrame: Film.FrameIndex.make(2), durationInFrames: 5 },
       })
       expect(sub.frames).toBe(5)
       expect(sub.startFrame).toBe(22)
@@ -1139,7 +1139,7 @@ describe("corte check", () => {
       // A span across two shots: reports only findings in the span.
       built.length = 0
       const across = yield* Check.check(prepared, {
-        span: { startFrame: Composition.FrameIndex.make(15), durationInFrames: 10 },
+        span: { startFrame: Film.FrameIndex.make(15), durationInFrames: 10 },
       })
       expect(across.frames).toBe(10)
       expect(across.startFrame).toBe(15)
@@ -1170,10 +1170,7 @@ describe("corte check", () => {
       const unknown = yield* Effect.flip(Check.check(prepared, { shot: "Missing" }))
       expect(unknown.reason._tag).toBe("UnknownShotError")
       const past = yield* Effect.flip(
-        Check.check(prepared, {
-          shot: "Clean",
-          span: { startFrame: Composition.FrameIndex.make(5), durationInFrames: 10 },
-        }),
+        Check.check(prepared, { shot: "Clean", span: { startFrame: Film.FrameIndex.make(5), durationInFrames: 10 } }),
       )
       expect(past.reason._tag).toBe("FrameOutOfRangeError")
     }).pipe(Effect.provide(services)),

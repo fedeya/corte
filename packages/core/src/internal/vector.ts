@@ -162,7 +162,7 @@ export interface Fonts {
    * to. None when the film declares no font, and then an SVG has no text to set.
    */
   readonly family: string | undefined
-  /** Each font's face family by the composition's key for it: a family an SVG names is either. */
+  /** Each font's face family by the film's key for it: a family an SVG names is either. */
   readonly keys: ReadonlyMap<string, string>
 }
 
@@ -221,7 +221,7 @@ const textual = new Set(["text", "tspan", "textpath", "svg", "g", "a", "switch",
 const nameOf = (tag: string) => /^<(?:[\w.-]+:)?([A-Za-z][\w.-]*)/.exec(tag)?.[1]?.toLowerCase() ?? ""
 
 /**
- * An SVG's text with each font family it names by a composition's key renamed to that font's face,
+ * An SVG's text with each font family it names by a film's key renamed to that font's face,
  * and the families it asks for that are neither a key nor a face: the first named in each list
  * that has none, generic families aside. Only its styling is read, in its tags' attributes and its
  * style sheets, so text it shows that looks like CSS stays as it is.

@@ -1,6 +1,6 @@
 ---
 name: corte
-description: Writes, checks and renders videos in TypeScript with corte (Effect UI views drawn frame by frame, a timeline in film time, FFmpeg encoding). Use whenever the user wants a video, animation, motion graphic, explainer, launch or product video, ad, social clip, title card, music video, data story or any rendered MP4 made with corte, or asks to change, fix, check, speed up or render a corte film (Video.view, Film.composition, corte preview, corte render), even if they don't name corte. Covers starting a project, the API, reference analysis, anti-slop craft, sound, voices, music, captions and 3D, and verifying renders with frames, contact sheets, loudness and rhythm. For multi-director exploration or films over ~45 s, pair with the corte-director skill.
+description: Writes, checks and renders videos in TypeScript with corte (Effect UI views drawn frame by frame, a timeline in film time, FFmpeg encoding). Use whenever the user wants a video, animation, motion graphic, explainer, launch or product video, ad, social clip, title card, music video, data story or any rendered MP4 made with corte, or asks to change, fix, check, speed up or render a corte film (Video.view, Film.make, corte preview, corte render), even if they don't name corte. Covers starting a project, the API, reference analysis, anti-slop craft, sound, voices, music, captions and 3D, and verifying renders with frames, contact sheets, loudness and rhythm. For multi-director exploration or films over ~45 s, pair with the corte-director skill.
 license: MIT
 compatibility: Requires Bun, FFmpeg and the corte package. 3D (Space) draws on macOS, Linux (Vulkan) and Windows. Spoken lines need `corte install speech`.
 metadata:
@@ -9,7 +9,7 @@ metadata:
 
 # Making videos with corte
 
-corte renders video from TypeScript (`Film.composition`): size, frame rate, declared `assets`, and a
+corte renders video from TypeScript (`Film.make`): size, frame rate, declared `assets`, and a
 **timeline** (an Effect in film time where `yield*` sequences shots/sounds and `Effect.sleep`
 pauses). Shots are Effect UI views (`Film.shot(View, program)`).
 
@@ -120,7 +120,7 @@ All commands accept `--json` (`{ ok: true, ... }` or `{ ok: false, code, next | 
 - **Audio & transitions**: sounds continue across shot cuts (use for J/L cuts and tails);
   `transition: Transition.fade(over)` centers on the cut so total length and beat grids stay unchanged.
 - **Identity & entry**: construct views, sounds, and voices once at module scope; keep shot prop
-  schemas compact; export `Composition.entry(film)`.
+  schemas compact; export `Film.entry(film)`.
 - **Formats & loudness**: MP4 has no alpha (use MOV/WebM); GIF has no audio. Pass `--loudness -14`
   (web) or `-23` (broadcast) on `render`/`listen` unless intentionally silent or whisper-quiet.
 

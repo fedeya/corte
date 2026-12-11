@@ -1,5 +1,5 @@
 import { Effect } from "effect"
-import { Animation, Assets, Composition, Easing, Film, Sound, Transition, Video } from "corte-video"
+import { Animation, Assets, Easing, Film, Sound, Transition, Video } from "corte-video"
 
 // Letters that move on their own: every title here is one label, laid out and shaped once, split
 // into spans that move, turn, fade and blur from where layout put them. The line, its kerning and
@@ -237,8 +237,8 @@ const timeline = Effect.gen(function* () {
   yield* Film.shot(Assemble, { length: "4 seconds", transition: Transition.fade("0.4 seconds") })
 })
 
-export default Film.composition({
+export default Film.make({
   video: { width, height, fps },
   assets: { fonts: [Inter, Bungee, Fell, Crimson] },
   timeline: () => timeline,
-}).pipe(Composition.entry)
+}).pipe(Film.entry)

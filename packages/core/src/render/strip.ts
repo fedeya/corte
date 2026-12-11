@@ -3,7 +3,7 @@ import * as FileSystem from "effect/FileSystem"
 import type * as Path from "effect/Path"
 import type * as PlatformError from "effect/PlatformError"
 import * as Schema from "effect/Schema"
-import { FrameError, FrameIndex, FrameOutOfRangeError, type Prepared } from "../composition.ts"
+import { FrameError, FrameIndex, FrameOutOfRangeError, type Prepared } from "../internal/film-value.ts"
 import { findShot, globalFrame } from "../internal/shots.ts"
 import * as Scene from "../scene.ts"
 import type { Image, Loaded } from "./assets.ts"
@@ -12,7 +12,7 @@ import { type DrawError, type RasterError, Rasterizer } from "./rasterizer.ts"
 import * as Still from "./still.ts"
 
 /**
- * A contact sheet of a prepared composition: how many evenly spaced frames, or which ones, of the
+ * A contact sheet of a prepared film: how many evenly spaced frames, or which ones, of the
  * whole or of one shot, written to `output` in the format its extension names: `.png`, `.jpg` or
  * `.webp`.
  *
@@ -67,7 +67,7 @@ const labelHeight = 32
 const gutter = 8
 
 /**
- * A labeled contact sheet of a composition's frames, drawn by the `Rasterizer`. It returns the
+ * A labeled contact sheet of a film's frames, drawn by the `Rasterizer`. It returns the
  * sheet as written.
  *
  * @category contact sheets
@@ -136,7 +136,7 @@ export interface Picture {
 
 /**
  * Lays pictures out as a labeled contact sheet and writes it to `output`, in the format its
- * extension names: a composition's frames, as `write` draws them, or a rendered file's. Each keeps
+ * extension names: a film's frames, as `write` draws them, or a rendered file's. Each keeps
  * the first picture's shape. The labels are set in the default font of `assets`; without one, the
  * pictures go unlabeled.
  *

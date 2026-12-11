@@ -79,7 +79,7 @@ export const fromTiming = (timing: Timing, fps: Moment.FrameRate): Shape => ({
  * The cut a film's layout gives, drawn at `fps` frames a second, with the nests it lays out, by name,
  * for `Cut.nested`, always there, though none, and what it and each nest heard of what their
  * timelines listened to: the cut its views read, for a Story or a Scene of one. A layout made with
- * `Film.layout` has no footage's sound, which `Film.composition` decodes once it's laid out.
+ * `Film.layout` has no footage's sound, which `Film.make` decodes once it's laid out.
  *
  * @category constructors
  */

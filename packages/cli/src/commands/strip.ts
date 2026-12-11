@@ -76,9 +76,9 @@ export const strip = Command.make(
   "strip",
   {
     ...sourceArgs,
-    composition: Argument.File("composition", { mustExist: true }).pipe(
+    film: Argument.File("film", { mustExist: true }).pipe(
       Argument.withDescription(
-        "Local TypeScript module exporting a Composition as default, or a rendered video (.mp4, .mov, .webm, .mkv or .gif) to lay out its frames",
+        "Local TypeScript module exporting a film as default, or a rendered video (.mp4, .mov, .webm, .mkv or .gif) to lay out its frames",
       ),
     ),
     shot: namedShot,
@@ -88,13 +88,13 @@ export const strip = Command.make(
     quality,
   },
   Effect.fn("CLI.strip")(
-    function* ({ composition, input, nest, shot: named, samples, frames, output, quality }) {
+    function* ({ film, input, nest, shot: named, samples, frames, output, quality }) {
       const still = yield* stillOf(output, quality)
-      const file = yield* near(composition)
-      const { drawn, warnings } = Rendered.isRendered(composition)
+      const file = yield* near(film)
+      const { drawn, warnings } = Rendered.isRendered(film)
         ? yield* Effect.gen(function* () {
             yield* Rendered.filmOnly(file, { "--input": input, "--nest": nest, "--shot": named })
-            const read = yield* fromFile(composition, { samples, frames })
+            const read = yield* fromFile(film, { samples, frames })
             const drawn = yield* Monitor.spinning(
               "drawing the contact sheet",
               Strip.lay(read.pictures, { output, quality: still.quality, assets: read.assets }).pipe(
@@ -104,7 +104,7 @@ export const strip = Command.make(
             return { drawn, warnings: read.unlabeled }
           })
         : yield* Effect.gen(function* () {
-            const prepared = yield* Monitor.spinning(`preparing ${file}`, prepare(composition, input, nest))
+            const prepared = yield* Monitor.spinning(`preparing ${file}`, prepare(film, input, nest))
             const shown = Option.isSome(frames)
               ? yield* Effect.forEach(frames.value, (position) => Position.toFrame(position, prepared.video.fps))
               : undefined

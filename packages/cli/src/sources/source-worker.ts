@@ -5,18 +5,18 @@ import * as RpcServer from "effect/rpc/RpcServer"
 import * as RpcWorker from "effect/rpc/RpcWorker"
 import * as BunRuntime from "@effect/platform-bun/BunRuntime"
 import * as BunWorkerRunner from "@effect/platform-bun/BunWorkerRunner"
-import * as Composition from "@corte/core/Composition"
+import * as Film from "@corte/core/Film"
 import type * as Pixels from "@corte/core/Pixels"
-import * as CompositionInternal from "@corte/core/internal/composition"
+import * as FilmInternal from "@corte/core/internal/film-impl"
 import * as SourceThreads from "@corte/core/internal/source-threads"
-import { Drawing, Film, NeedsData, NotHere } from "./drawing.ts"
+import { Drawing, FilmUrl, NeedsData, NotHere } from "./drawing.ts"
 
 // A thread that draws a render's sources: it loads the film's module, finds the source it's asked
-// for among the composition's declared ones, and draws it with the data the render's own thread
+// for among the film's declared ones, and draws it with the data the render's own thread
 // loaded, sent once, encoded. It builds none of the film's services and runs no `load`: what a
 // source needs first was made once, where the film was prepared.
 
-// The sources the film's composition declares, or why the thread can't have them.
+// The sources the film declares, or why the thread can't have them.
 const declaredIn = (film: string) =>
   Effect.tryPromise(() => import(film)).pipe(
     Effect.mapError(
@@ -24,8 +24,8 @@ const declaredIn = (film: string) =>
     ),
     Effect.flatMap((module: unknown) => {
       const entry = Predicate.hasProperty(module, "default") ? module.default : undefined
-      return Composition.isEntry(entry)
-        ? Effect.succeed(entry[CompositionInternal.SourcesId])
+      return Film.isEntry(entry)
+        ? Effect.succeed(entry[FilmInternal.SourcesId])
         : Effect.fail("the film's module exports no entry as default on a thread")
     }),
   )
@@ -36,7 +36,7 @@ type Bound =
 
 const Handlers = Drawing.toLayer(
   Effect.gen(function* () {
-    const { film } = yield* RpcWorker.initialMessage(Film)
+    const { film } = yield* RpcWorker.initialMessage(FilmUrl)
     const declared = yield* Effect.result(declaredIn(film))
     // Each source bound to its data once on this thread, the first time a frame asks for it.
     const bound = new Map<string, Bound>()
@@ -52,7 +52,7 @@ const Handlers = Drawing.toLayer(
           return yield* new NotHere({
             source,
             reason: "not_declared",
-            message: `the film's composition declares no source "${source}" in assets.sources`,
+            message: `the film declares no source "${source}" in assets.sources`,
           })
         }
         const form = SourceThreads.formOf(made)

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "@effect/vitest"
 import { Effect, Exit, type Scope } from "effect"
-import { Composition, Film, Footage, Mix, Moment, Sound, Speech, Video } from "corte-video"
+import { Film, Footage, Mix, Moment, Sound, Speech, Video } from "corte-video"
 import { soundtrack } from "../src/internal/film-sound.ts"
 import { integrated, kWeighted } from "../src/internal/loudness.ts"
 import { mix, mixApart, sampleRate } from "../src/render/soundtrack.ts"
@@ -56,8 +56,8 @@ const lufsOf = (audio: ReadonlyArray<Float32Array>, from: number, to: number) =>
 /** A film of one shot of `program`, four seconds long, laid out and mixed, and apart. */
 const mixed = <E>(program: Effect.Effect<unknown, E, Film.Timeline | Scope.Scope | Narrator | Quiet | Left>) =>
   Effect.gen(function* () {
-    const prepared = yield* Composition.prepare(
-      Film.composition({
+    const prepared = yield* Film.prepare(
+      Film.make({
         video,
         timeline: () =>
           Film.shot(
@@ -67,7 +67,7 @@ const mixed = <E>(program: Effect.Effect<unknown, E, Film.Timeline | Scope.Scope
               yield* Film.until(Moment.makeUnsafe("4 seconds"))
             }),
           ),
-      }).pipe(Composition.provide([Narrator.toLayer(saying(3)), Quiet.toLayer(saying(3)), Left.toLayer(saying(3))])),
+      }).pipe(Film.provide([Narrator.toLayer(saying(3)), Quiet.toLayer(saying(3)), Left.toLayer(saying(3))])),
       undefined,
     )
     const layout = prepared.layout ?? (yield* Effect.die("no layout"))
@@ -246,8 +246,8 @@ describe("a voice as a strip", () => {
     Effect.gen(function* () {
       const Radio = Mix.group("Radio", { role: "dialogue", filters: [Mix.highpass(1000)] })
       class Pilot extends Speech.Voice<Pilot>()("strips/Pilot", { through: Radio }) {}
-      const prepared = yield* Composition.prepare(
-        Film.composition({
+      const prepared = yield* Film.prepare(
+        Film.make({
           video,
           timeline: () =>
             Film.shot(
@@ -257,7 +257,7 @@ describe("a voice as a strip", () => {
                 yield* Narrator.say("Copy.", { through: Radio })
               }),
             ),
-        }).pipe(Composition.provide([Pilot.toLayer(saying()), Narrator.toLayer(saying())])),
+        }).pipe(Film.provide([Pilot.toLayer(saying()), Narrator.toLayer(saying())])),
         undefined,
       ).pipe(Effect.provide(services))
       const timing = prepared.layout.timing
@@ -286,8 +286,8 @@ describe("a strip in a nest", () => {
   it.effect("is the nest's: its changes in the nest's time, its own place wherever it's played", () =>
     Effect.gen(function* () {
       const Half = Mix.group("Half", { role: "effects", gain: 0.5 })
-      const prepared = yield* Composition.prepare(
-        Film.composition({
+      const prepared = yield* Film.prepare(
+        Film.make({
           video,
           timeline: () =>
             Effect.gen(function* () {
@@ -347,8 +347,8 @@ describe("a change nothing goes through", () => {
         [{ _tag: "Voice", voice: "strips/Narrator" }, "nothingGoesThrough"],
       ])
       expect(warnings.map(({ message }) => message).join("\n")).toContain("change it inside the nest")
-      const prepared = yield* Composition.prepare(
-        Film.composition({
+      const prepared = yield* Film.prepare(
+        Film.make({
           video,
           timeline: () =>
             Effect.gen(function* () {
@@ -364,7 +364,7 @@ describe("a change nothing goes through", () => {
                 }),
               )
             }),
-        }).pipe(Composition.provide([Narrator.toLayer(saying())])),
+        }).pipe(Film.provide([Narrator.toLayer(saying())])),
         undefined,
       ).pipe(Effect.provide(services))
       expect(prepared.layout.timing.problems).toContainEqual(

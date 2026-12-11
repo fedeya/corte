@@ -1,4 +1,4 @@
-import { Captions, Composition, Film, Tempo, Transition } from "corte-video"
+import { Captions, Film, Tempo, Transition } from "corte-video"
 import { Effect } from "effect"
 import { color, font } from "./look.ts"
 import { section } from "./score.ts"
@@ -53,7 +53,7 @@ const timeline = () =>
     })
   })
 
-export default Film.composition({
+export default Film.make({
   video: { width, height, fps },
   assets,
   timeline,
@@ -68,4 +68,4 @@ export default Film.composition({
       opacity: 0.85,
     }),
   },
-}).pipe(Composition.provide([Tempo.layer({ bpm: shots[0].bpm }), ...cast]), Composition.entry)
+}).pipe(Film.provide([Tempo.layer({ bpm: shots[0].bpm }), ...cast]), Film.entry)

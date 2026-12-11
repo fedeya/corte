@@ -5,7 +5,7 @@ option and field, read the types, `node_modules/corte-video/<Module>.d.ts` (thei
 the reference, with examples), or let the type checker say (`bunx tsc` with the template's
 `tsconfig.json`). For a command's flags and what its JSON holds, `bunx corte <command> --help`.
 Import every module from `"corte-video"`:
-`import { Animation, Assets, Captions, Composition, Cut, Easing, ElevenLabs, Film, Foley, Footage, Futz, GoogleFonts, Kinematics, Mix, Moment, Movie, Pixels, Replay, Rig2D, Scene, Sound, Space, Speech, Tempo, Transition, Video, VideoUI } from "corte-video"`.
+`import { Animation, Assets, Captions, Cut, Easing, ElevenLabs, Film, Foley, Footage, Futz, GoogleFonts, Kinematics, Mix, Moment, Movie, Pixels, Replay, Rig2D, Scene, Sound, Space, Speech, Tempo, Transition, Video, VideoUI } from "corte-video"`.
 
 ## Contents
 
@@ -74,12 +74,12 @@ export const Title = Video.view({
   Declare `slots: ["body"]`, place `h.slots.body`, and call `Panel(h, { slots: { body: Title(h, {}) } })`.
   Slot content reads its caller's shared values. Put plain text in a label or supply it to a slot placed inside a label.
 - One view alone is a film of one shot:
-  `Film.composition({ video, assets, timeline: () => Film.shot(Title, { length: "3 seconds" }) })`.
+  `Film.make({ video, assets, timeline: () => Film.shot(Title, { length: "3 seconds" }) })`.
 
 ## A film from its timeline
 
 ```ts
-import { Captions, Composition, Film, Foley, GoogleFonts, Moment, Sound, Speech, Tempo, Transition, Video } from "corte-video"
+import { Captions, Film, Foley, GoogleFonts, Moment, Sound, Speech, Tempo, Transition, Video } from "corte-video"
 import { Effect, Schema } from "effect"
 
 class Narrator extends Speech.Voice<Narrator>()("film/Narrator", { speaker: "NARRATOR" }) {}
@@ -106,18 +106,18 @@ const timeline = () =>
     yield* Film.shot(Reveal, { length: "2 seconds", transition: Transition.iris("0.5 seconds") })
   })
 
-export default Film.composition({
+export default Film.make({
   video: { width: 1920, height: 1080, fps: 30 },
   assets: { fonts: [GoogleFonts.Inter({ weight: 600 })] },
   timeline,
   captions: { linger: "0.4 seconds", draw: Captions.box({ fontSize: 46 }) },
 }).pipe(
-  Composition.provide([Tempo.layer({ bpm: 120 }), Narrator.toLayer(Speech.model("kokoro", { voice: "bm_george" }))]),
-  Composition.entry,
+  Film.provide([Tempo.layer({ bpm: 120 }), Narrator.toLayer(Speech.model("kokoro", { voice: "bm_george" }))]),
+  Film.entry,
 )
 ```
 
-- A composition module **exports its film as default, through `Composition.entry`**: there,
+- A film's module **exports the film as default, through `Film.entry`**: there,
   something the film needs and nobody provides (an uncast voice, `Tempo`, a service of yours) is a
   type error that names it. The CLI runs only an entry.
 - **The timeline is an ordinary Effect in film time.** `yield*` is "then", `Effect.sleep` a pause,
@@ -125,9 +125,9 @@ export default Film.composition({
   `"0.8 seconds"`, `"66 millis"`; a bare number doesn't compile. Nothing in it waits on a file, the
   network or a promise (`WaitsOutsideError`), and it may run several times while voices are said,
   so anything besides placing shots, sounds and lines happens once a run. Read what the film needs
-  from outside in a Layer it provides, `Composition.provide([Tempo.layer({ bpm }), script, …])`,
+  from outside in a Layer it provides, `Film.provide([Tempo.layer({ bpm }), script, …])`,
   then `yield* Script` in the timeline. A list kept in a constant is spread into the call:
-  `Composition.provide([Tempo.layer({ bpm }), ...cast])`.
+  `Film.provide([Tempo.layer({ bpm }), ...cast])`.
 - **The timeline counts no frames: it's in seconds, beats and marks; frames are the views'.** A
   pause between lines is time, `Effect.sleep("0.3 seconds")`, the same at any fps. A wait in the
   music is beats, `Tempo.next("bar")` or `Effect.sleep(yield* Tempo.beats(8))`. A sound lined up
@@ -209,7 +209,7 @@ export default Film.composition({
   exactly its bars is `{ length: yield* Tempo.bars(4) }`; a voice-led one ends its script on
   `Tempo.next("bar", { orNow: true })`.
 - `video.fps` is a whole number, or NTSC's written as the division, `30000 / 1001`; `29.97` fails.
-- `Film.composition({ props: Schema, … })` takes props from `--input` as JSON for `timeline(props)`.
+- `Film.make({ props: Schema, … })` takes props from `--input` as JSON for `timeline(props)`.
   `Film.shot(Stage, program, { shares: Key })` gives what the program returns to every component
   inside under an Effect UI shared key instead of props. `Replay.prepare` plays back a
   `Video.component`'s messages recorded by frame.
@@ -441,9 +441,9 @@ export const payoff = Effect.gen(function* () {
   `Cut.spectrum`, `Cut.waveform`, `Cut.onset`, each an `Option`. **Read `relative`**, 0 at its
   quiet and 1 at its loud, so the picture survives a new mix. Never compute a level from samples in
   a view, or hard-code a beat the music has.
-- **Voices** are roles, each a class, cast once in `Composition.provide`:
+- **Voices** are roles, each a class, cast once in `Film.provide`:
   `Narrator.toLayer(Speech.model("kokoro", { voice: "bm_george", speed: 0.95 }))`. An uncast voice
-  doesn't compile at `Composition.entry`. `Narrator.say(text, options)` waits until the line is
+  doesn't compile at `Film.entry`. `Narrator.say(text, options)` waits until the line is
   said and returns `{ start, end, stop, ended }`: give the view `{ start, end }`, not `stop`.
   `wait: false` goes on at once. Each take is said on this machine, cached, trimmed and captioned
   with its text (`caption` changes it). A voice's class takes `gain`, `pan`, `filters` and
@@ -663,7 +663,7 @@ export const Reveal = Video.view({
   beat (`bar`, `beat`, `phase` 0 to 1, `from`, `to`), so a pulse needs no bpm in the view;
   `Cut.at(cut, moment)` is the shot on screen, `Cut.is(View)` tells it by view.
 - To check one shot, `corte frame Film.ts --shot Night --at 0.5s`, or in code
-  `Film.still(yield* Composition.prepare(film), Night, { at: "0.5 seconds" })`.
+  `Film.still(yield* Film.prepare(film), Night, { at: "0.5 seconds" })`.
 
 ## Frames of the film inside the film
 

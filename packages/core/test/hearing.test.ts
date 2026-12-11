@@ -1,7 +1,7 @@
 import { describe, expect, it } from "@effect/vitest"
 import { type Duration, Effect, Exit, Option, Schema, type Scope } from "effect"
 import { assets } from "../../../examples/hello-video/settings.ts"
-import { Composition, Cut, Film, Footage, Mix, Moment, Movie, type Scene, Sound, Speech, Video } from "corte-video"
+import { Cut, Film, Footage, Mix, Moment, Movie, type Scene, Sound, Speech, Video } from "corte-video"
 import { recordingsHeard } from "../src/internal/film-sound.ts"
 import { services } from "../../../tests/support.ts"
 
@@ -597,8 +597,8 @@ describe("Mix.listen and the cut's readers", () => {
           return h.video.clip(clip, h.reads.time).geometry({ width: 40, height: 20 })
         },
       })
-      const prepared = yield* Composition.prepare(
-        Film.composition({
+      const prepared = yield* Film.prepare(
+        Film.make({
           video: { width: 40, height: 20, fps: 10 },
           assets,
           timeline: () =>
@@ -636,7 +636,7 @@ describe("Mix.listen and the cut's readers", () => {
       const texts = (node: Scene.Node): ReadonlyArray<string> =>
         node._tag === "Group" ? node.children.flatMap(texts) : node._tag === "Text" ? [node.text] : []
       const frame = (index: number) =>
-        Effect.map(prepared.sceneAt(Composition.FrameIndex.make(index)), ({ root }) => texts(root))
+        Effect.map(prepared.sceneAt(Film.FrameIndex.make(index)), ({ root }) => texts(root))
       // A second in, the nest is at its own 0: quiet until its tone, at 1.5 s of the film. The film's
       // mix, read in the nest's cut, is nothing there, though the nest's own mix has the same name.
       expect(ids).toEqual(["mix", "inside: tone #0", "inside: mix", "mix"])
@@ -662,8 +662,8 @@ describe("Mix.listen and the cut's readers", () => {
           )
         },
       })
-      const prepared = yield* Composition.prepare(
-        Film.composition({
+      const prepared = yield* Film.prepare(
+        Film.make({
           video: { width: 40, height: 20, fps: 10 },
           assets,
           timeline: () =>
@@ -714,8 +714,8 @@ describe("Movie.listen of a nest", () => {
           ),
           { size: { width: 20, height: 20 } },
         )
-      const prepared = yield* Composition.prepare(
-        Film.composition({
+      const prepared = yield* Film.prepare(
+        Film.make({
           video: { width: 40, height: 20, fps: 10 },
           assets,
           timeline: () =>
@@ -757,8 +757,8 @@ describe("a nest's dialogue recording", () => {
         render: (t) => (t < 1 ? 0.3 * Math.sin(2 * Math.PI * 220 * t) : 0),
       })
       const film = (from: "0 seconds" | "1 second") =>
-        Composition.prepare(
-          Film.composition({
+        Film.prepare(
+          Film.make({
             video: { width: 40, height: 20, fps: 10 },
             assets,
             timeline: () =>

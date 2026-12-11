@@ -288,7 +288,7 @@ export class NoFramesError extends Schema.TaggedError<NoFramesError>("corte/Asse
 }
 
 /**
- * The rate a composition's videos are drawn at isn't a frame rate: a whole number of frames a
+ * The rate a film's videos are drawn at isn't a frame rate: a whole number of frames a
  * second, or one slowed by 1.001 for NTSC, `30000 / 1001`.
  *
  * @category errors
@@ -372,8 +372,8 @@ export class AssetError extends Schema.TaggedError<AssetError>("corte/Assets/Ass
 type Source = string | URL
 
 /**
- * A font file, TTF, OTF, WOFF or WOFF2, for a composition to set text in: one face, under a name.
- * Make it once, as a value, declare it in the composition's `assets.fonts`, and set text in it with
+ * A font file, TTF, OTF, WOFF or WOFF2, for a film to set text in: one face, under a name.
+ * Make it once, as a value, declare it in the film's `assets.fonts`, and set text in it with
  * `.style({ font: Brand })`. The name is yours: it's what an imported SVG's text names it by, so an
  * SVG asking for `font-family="Arial"` is set in the face named `Arial`, whatever the file holds.
  * Google Fonts' faces come from `GoogleFonts`. A web page's own font, WOFF or WOFF2, is unwrapped
@@ -418,7 +418,7 @@ export interface FontOptions {
 const ImageFileTypeId = "~corte/Assets/ImageFile"
 
 /**
- * An image file a composition draws: its name, which its frames name it by, and its file. It's
+ * An image file a film draws: its name, which its frames name it by, and its file. It's
  * declared in `assets.images`, read when the assets load, and drawn with `h.image.source(Logo)`.
  *
  * @category models
@@ -437,19 +437,19 @@ export interface ImageFile {
 export const isImageFile = (u: unknown): u is ImageFile => Predicate.hasProperty(u, ImageFileTypeId)
 
 /**
- * An image file, a PNG, JPEG, WebP, GIF or SVG, for a composition to draw. An SVG, a logo or an
- * icon, is drawn as vectors, sharp at any size, its text with the composition's fonts; one that
+ * An image file, a PNG, JPEG, WebP, GIF or SVG, for a film to draw. An SVG, a logo or an
+ * icon, is drawn as vectors, sharp at any size, its text with the film's fonts; one that
  * links to a picture outside it fails to load with `UnsupportedSvgError`. Make it once, as a value,
- * declare it in the composition's `assets.images`, and draw it, `h.image.source(Logo)`: a view names
+ * declare it in the film's `assets.images`, and draw it, `h.image.source(Logo)`: a view names
  * it by its value, so a misspelled name doesn't compile. Its size is read when the assets load,
  * `yield* Assets.info(Logo)`. Its name is letters, digits, `_` and `-`, its binding's, as a sound's
- * is, and its own among the composition's images and videos: a name is one file, so two values made
+ * is, and its own among the film's images and videos: a name is one file, so two values made
  * of one name and one file are the same file, and another file under a declared name fails to load.
  * A view keeps only the name, so drawing a file the assets don't declare fails at the frame that
  * draws it, with `MissingAsset`.
  *
  * ```ts
- * import { Assets, Composition, Film, Video } from "corte-video"
+ * import { Assets, Film, Video } from "corte-video"
  * import { Effect } from "effect"
  *
  * const Logo = Assets.image("Logo", new URL("./logo.png", import.meta.url))
@@ -463,11 +463,11 @@ export const isImageFile = (u: unknown): u is ImageFile => Predicate.hasProperty
  *       .style({ fit: "contain" }),
  * })
  *
- * export default Film.composition({
+ * export default Film.make({
  *   video: { width: 1920, height: 1080, fps: 30 },
  *   assets: { images: [Logo] },
  *   timeline: () => Film.shot(Card, Effect.sleep("2 seconds")),
- * }).pipe(Composition.entry)
+ * }).pipe(Film.entry)
  * ```
  *
  * @category constructors
@@ -477,7 +477,7 @@ export const image = (name: string, file: Source): ImageFile => ({ [ImageFileTyp
 const VideoFileTypeId = "~corte/Assets/VideoFile"
 
 /**
- * A video file a composition draws frames of: its name, which its frames name it by, and its file.
+ * A video file a film draws frames of: its name, which its frames name it by, and its file.
  * It's declared in `assets.videos`, probed when the assets load, and drawn with
  * `h.video.source(Demo).time(seconds)`.
  *
@@ -497,8 +497,8 @@ export interface VideoFile {
 export const isVideoFile = (u: unknown): u is VideoFile => Predicate.hasProperty(u, VideoFileTypeId)
 
 /**
- * A video file, anything FFmpeg reads, for a composition to draw frames of. Make it once, as a
- * value, declare it in the composition's `assets.videos`, and draw a frame of it,
+ * A video file, anything FFmpeg reads, for a film to draw frames of. Make it once, as a
+ * value, declare it in the film's `assets.videos`, and draw a frame of it,
  * `h.video.source(Demo).time(seconds)`. Its size and length are read when the assets load,
  * `yield* Assets.info(Demo)`. A clip of it, its picture and its sound together, is
  * `Footage.play`'s, which a view draws with `h.video.clip`.
@@ -538,13 +538,13 @@ type Points = Readonly<Record<string, Duration.Input>> & { readonly start?: neve
 
 /**
  * A sound file, for a film's timeline to play: a track, a recording, an effect from a library,
- * anything FFmpeg reads. Effects unless `role` says. Declare it in the composition's `assets.sounds`
+ * anything FFmpeg reads. Effects unless `role` says. Declare it in the film's `assets.sounds`
  * and play it as any sound, `Sound.play(Track, { sync: "drop" })`: the film reads its length when
  * the assets load. A recording plays as a sound, not as a line: only what a voice says is
  * captioned.
  *
  * ```ts
- * import { Assets, Composition, Film, Sound, Video } from "corte-video"
+ * import { Assets, Film, Sound, Video } from "corte-video"
  * import { Effect } from "effect"
  *
  * // A track whose drop, 12.4 seconds in, lands on the title.
@@ -563,7 +563,7 @@ type Points = Readonly<Record<string, Duration.Input>> & { readonly start?: neve
  *       .children("Drop"),
  * })
  *
- * export default Film.composition({
+ * export default Film.make({
  *   video: { width: 1920, height: 1080, fps: 30 },
  *   assets: { sounds: [Track] },
  *   timeline: () =>
@@ -572,7 +572,7 @@ type Points = Readonly<Record<string, Duration.Input>> & { readonly start?: neve
  *       yield* Film.shot(Dark, Film.until(track.at("drop")))
  *       yield* Film.shot(Title, Effect.sleep("3 seconds"))
  *     }),
- * }).pipe(Composition.entry)
+ * }).pipe(Film.entry)
  * ```
  *
  * A film finds each sound by its name, so a file and a sound made in code don't share one.
@@ -594,7 +594,7 @@ export const sound = <const P extends Points = Record<never, never>>(
 const identity = <A>(a: A) => a
 
 /**
- * Everything a composition draws besides its shapes, and the sound files its timeline plays, read
+ * Everything a film draws besides its shapes, and the sound files its timeline plays, read
  * once before rendering:
  *
  * ```ts
@@ -626,16 +626,16 @@ export interface Options<Sources extends Pixels.Any = Pixels.Source<never> | Pix
    * download fails it renders all the same.
    */
   readonly fonts?: ReadonlyArray<FontFile> | undefined
-  /** Image files the composition draws, made with `Assets.image`: `h.image.source(Logo)` draws one. */
+  /** Image files the film draws, made with `Assets.image`: `h.image.source(Logo)` draws one. */
   readonly images?: ReadonlyArray<ImageFile> | undefined
-  /** Video files the composition draws frames of, made with `Assets.video`, decoded with FFmpeg. */
+  /** Video files the film draws frames of, made with `Assets.video`, decoded with FFmpeg. */
   readonly videos?: ReadonlyArray<VideoFile> | undefined
   /** Sound files a film's timeline plays, made with `Assets.sound`, decoded with FFmpeg. */
   readonly sounds?: ReadonlyArray<SoundFile> | undefined
   /**
    * Sources of pixels drawn by code, and filters of a layer's pixels, each under its own name: a
    * `pixels` node names a `Pixels.source` and a layer's `filters` a `Pixels.filter`. What any of them
-   * needs to get ready, such as `Pixels.Gpu` or a service of the film's own, the composition needs,
+   * needs to get ready, such as `Pixels.Gpu` or a service of the film's own, the film needs,
    * `Pixels.Services<Sources>`, `Sources` being the union of the list's sources, inferred: an
    * annotation `Assets.Options` takes only sources and filters that need nothing. The same one declared twice
    * gets ready once. corte's own filters need no declaring, and their names, `corte/Dither` and the
@@ -718,7 +718,7 @@ export interface VectorImage extends Omit<ImageFields, "from"> {
   readonly from: string
   readonly type: "image/svg+xml"
   /**
-   * The font families its text asks for that are neither the name of one of the composition's fonts
+   * The font families its text asks for that are neither the name of one of the film's fonts
    * nor a face of one, which it draws in the default font instead: `corte check` names them. A
    * family a font is named by is drawn in that font: `GoogleFonts.Arimo({ name: "Arial" })` draws a
    * logo's Arial in Arimo, which has its metrics.
@@ -727,8 +727,8 @@ export interface VectorImage extends Omit<ImageFields, "from"> {
 }
 
 /**
- * A decoded frame of a video: its index at the composition's frame rate and its decoded straight
- * RGBA pixels. `width` and `height` are the decoded pixel dimensions (scaled to the composition's
+ * A decoded frame of a video: its index at the film's frame rate and its decoded straight
+ * RGBA pixels. `width` and `height` are the decoded pixel dimensions (scaled to the film's
  * requested width, which may be smaller than `DecodedVideo.width` and `DecodedVideo.height`).
  *
  * @category models
@@ -742,7 +742,7 @@ export interface VideoFrame {
 }
 
 /**
- * A declared video decoded at the composition's frame rate, with straight RGBA pixels for drawing.
+ * A declared video decoded at the film's frame rate, with straight RGBA pixels for drawing.
  *
  * @category models
  */
@@ -763,7 +763,7 @@ export interface DecodedVideo {
    */
   readonly sound: Effect.Effect<Samples, AssetError> | undefined
   /**
-   * Decoded straight-RGBA pixels for the frame showing `at` into the video, at the composition's
+   * Decoded straight-RGBA pixels for the frame showing `at` into the video, at the film's
    * frame rate. Takes a `Duration` or span in words (`"2.5 seconds"`, `Duration.seconds(2.5)`); a
    * bare number does not compile because Effect reads numbers as milliseconds. Values outside
    * `[0, seconds)` clamp to the first or last frame. Backed by a decoder bound to the `Scope` that
@@ -793,7 +793,7 @@ export interface DecodedSound extends Samples {
 }
 
 /**
- * A composition's assets, loaded: the fonts' metrics and files, the images, the videos, the sounds,
+ * A film's assets, loaded: the fonts' metrics and files, the images, the videos, the sounds,
  * the sources of pixels and the filters, ready. `Assets.load` reads them, and the `Assets` service holds them.
  *
  * @category models
@@ -814,7 +814,7 @@ export interface Loaded {
 }
 
 /**
- * A composition's loaded assets. `Composition.prepare` loads them once and provides them to its
+ * A film's loaded assets. `Film.prepare` loads them once and provides them to its
  * `prepare`.
  *
  * @category services
@@ -1058,7 +1058,7 @@ const decodeVideo = Effect.fnUntraced(function* (
   file: string,
   { fps: written, width: maxWidth }: VideoFormat,
 ) {
-  // Its frames are picked at the composition's rate, exactly: decoded as a film's video is.
+  // Its frames are picked at the film's rate, exactly: decoded as a film's video is.
   const fps = Rate.snap(written)
   if (fps === undefined) return yield* fail(new NotAFrameRateError({ fps: String(written) }))
   const spawner = yield* ChildProcessSpawner.ChildProcessSpawner
@@ -1367,7 +1367,7 @@ const decodeSound = Effect.fnUntraced(function* (sound: SoundFile, file: string)
 })
 
 /**
- * The frame rate a composition draws its videos at, and its width, which they are decoded no wider
+ * The frame rate a film draws its videos at, and its width, which they are decoded no wider
  * than. The rate is a number as a film's video writes it, `30` or `30000 / 1001`, decoded as
  * `Moment.FrameRate` decodes it.
  *
@@ -1379,7 +1379,7 @@ export interface VideoFormat {
 }
 
 /**
- * Reads the fonts and images, probes the videos and decodes the sounds, for a composition drawn at
+ * Reads the fonts and images, probes the videos and decodes the sounds, for a film drawn at
  * `format`.
  *
  * @category loading
@@ -1437,7 +1437,7 @@ const loadAll = Effect.fn("Assets.load")(function* <R, E>(
         handle: prepared,
       } = yield* Vector.read(text, {
         files: files.map(({ path }) => path),
-        // usvg finds faces by the family their files name, not by the composition's keys.
+        // usvg finds faces by the family their files name, not by the film's keys.
         family: fallback === undefined ? undefined : (measured.families[fallback]?.face.family ?? fallback),
         keys: new Map(Object.entries(measured.families).map(([key, { face }]) => [key, face.family])),
       }).pipe(
@@ -1520,7 +1520,7 @@ const loadAll = Effect.fn("Assets.load")(function* <R, E>(
   const declared = new Map<string, Pixels.Source<never, R, E> | Pixels.Filter<never, R, E>>()
   const kindOf = (made: Pixels.Any) => (Pixels.isFilter(made) ? "filter" : "source")
   // A render's threads, when it has them: each of the film's own sources goes there once it's slow,
-  // and the thread prepares it from the composition by its name. corte's own filters, declared by
+  // and the thread prepares it from the film by its name. corte's own filters, declared by
   // no film, stay here.
   const threads = yield* SourceThreads.Threads
   const builtIn: ReadonlySet<Pixels.Any> = new Set(Filters.builtIn)
@@ -1546,7 +1546,7 @@ const loadAll = Effect.fn("Assets.load")(function* <R, E>(
 })
 
 /**
- * An image or a video a film's timeline asks `Assets.info` about that the composition's assets don't
+ * An image or a video a film's timeline asks `Assets.info` about that the film's assets don't
  * declare, or that names another file than the one they declare under its name: declare it, or use
  * the one they declare.
  *
@@ -1563,7 +1563,7 @@ export class UndeclaredAssetError extends Schema.TaggedError<UndeclaredAssetErro
 ) {
   override get message(): string {
     return this.declared === undefined
-      ? `The ${this.kind} file "${this.asset}" isn't in the composition's assets: declare it in assets.${this.kind}s`
+      ? `The ${this.kind} file "${this.asset}" isn't in the film's assets: declare it in assets.${this.kind}s`
       : `"${this.asset}" names ${this.declared} in assets.${this.kind}s, not this file: give each file its own name, made once as a value`
   }
 }

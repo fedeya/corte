@@ -513,7 +513,7 @@ An image is a value: make it once with `Assets.image`, declare it in the film's 
 
 ```ts
 import { Effect } from "effect"
-import { Assets, Composition, Film, Video } from "corte-video"
+import { Assets, Film, Video } from "corte-video"
 
 const Logo = Assets.image("Logo", new URL("./logo.svg", import.meta.url))
 
@@ -526,8 +526,8 @@ const Title = Video.view({
       .style({ fit: "contain" }),
 })
 
-export default Composition.entry(
-  Film.composition({
+export default Film.entry(
+  Film.make({
     video: { width: 1920, height: 1080, fps: 30 },
     assets: { images: [Logo] },
     timeline: () => Film.shot(Title, Effect.void, { length: "2 seconds" }),
@@ -623,7 +623,7 @@ export const timeline = Effect.gen(function* () {
 
 ## The scene IR
 
-`corte inspect` prints a frame as the renderers see it: a tree of plain, tagged nodes with absolute positions, such as `{ _tag: "Rect", x, y, width, height, fill }`. You can build frames directly with `Scene.Frame`, `Scene.Group`, `Scene.Rect`, `Scene.Text` and the rest. `Scene.decode` checks one as corte checks a film's, and a program of yours draws it and writes the movie (see [Films](/docs/compositions), "Frames outside a film").
+`corte inspect` prints a frame as the renderers see it: a tree of plain, tagged nodes with absolute positions, such as `{ _tag: "Rect", x, y, width, height, fill }`. You can build frames directly with `Scene.Frame`, `Scene.Group`, `Scene.Rect`, `Scene.Text` and the rest. `Scene.decode` checks one as corte checks a film's, and a program of yours draws it and writes the movie (see [Films](/docs/films), "Frames outside a film").
 
 ```ts
 import { Scene } from "corte-video"

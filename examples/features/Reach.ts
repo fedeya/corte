@@ -1,5 +1,5 @@
 import { Effect, Schema } from "effect"
-import { Animation, Composition, Easing, Film, Kinematics, Video } from "corte-video"
+import { Animation, Easing, Film, Kinematics, Video } from "corte-video"
 
 const video = { width: 720, height: 480, fps: 24 }
 const navy = "#193342"
@@ -164,8 +164,8 @@ const OrganKey = Video.view({
   },
 })
 
-export default Composition.entry(
-  Film.composition({
+export default Film.entry(
+  Film.make({
     video,
     timeline: () =>
       Effect.gen(function* () {

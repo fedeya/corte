@@ -6,7 +6,7 @@ import type * as Pixels from "../pixels.ts"
 // Sources drawn on other threads, and filters, which draw as sources do. A `Pixels.source` or a
 // `Pixels.filter` loads what it needs once, on the render's own thread, as data its Schema
 // describes, and draws with a pure function of its params, that data and its inputs: a thread
-// that loads the same film finds the source among the composition's declared ones, is sent the
+// that loads the same film finds the source among the film's declared ones, is sent the
 // data once, and draws it the same. Sources corte draws in Skia or on the GPU, shaders and 3D,
 // aren't drawn by such a function and stay where they're prepared.
 
@@ -40,7 +40,7 @@ export type Form =
     }
 
 // The sources and filters a film draws with a function of its own, by value: a thread finds the
-// one a composition declares here.
+// one a film declares here.
 const forms = new WeakMap<Pixels.Any, Form>()
 
 /** Records how a thread draws `made`, a source or filter drawn by a function of the film's own. */

@@ -1,4 +1,4 @@
-import { Composition, Film, Video } from "corte-video"
+import { Film, Video } from "corte-video"
 import { keyAssets } from "../keys.ts"
 import { Dust, font, fps, Print, Printed, Picture, wide } from "../look.ts"
 import { Crowned, cues, Flat, Stage } from "../stage.ts"
@@ -37,8 +37,8 @@ const Caught = Video.view({
   },
 })
 
-export default Film.composition({
+export default Film.make({
   video: { width: 1440, height: 1050, fps },
   assets: { fonts: [font.sign], images: keyAssets, sources: [Print] },
   timeline: () => Film.shot(Caught, cues([]), { length: "2 seconds" }),
-}).pipe(Composition.entry)
+}).pipe(Film.entry)

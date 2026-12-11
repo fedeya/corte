@@ -1,5 +1,5 @@
 import { Effect } from "effect"
-import { Composition, Film, Video } from "corte-video"
+import { Film, Video } from "corte-video"
 import { ClacTaDa } from "../../cast.ts"
 
 // #region show
@@ -12,8 +12,8 @@ const TaDa = Video.view({
 })
 // #endregion
 
-export default Composition.entry(
-  Film.composition({
+export default Film.entry(
+  Film.make({
     video: { width: 1280, height: 720, fps: 30 },
     assets: { images: [ClacTaDa] },
     timeline: () => Film.shot(TaDa, Effect.void, { length: "2 seconds" }),

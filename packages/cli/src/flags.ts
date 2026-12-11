@@ -17,8 +17,8 @@ export const RasterDevice = GlobalFlag.Setting("raster-device")({
 })
 
 export const sourceArgs = {
-  composition: Argument.File("composition", { mustExist: true }).pipe(
-    Argument.withDescription("Local TypeScript module exporting a Composition as default"),
+  film: Argument.File("film", { mustExist: true }).pipe(
+    Argument.withDescription("Local TypeScript module exporting a film as default, `export default Film.entry(film)`"),
   ),
   input: Flag.FileSchema("input", Schema.Json, { format: "json" }).pipe(
     Flag.withDescription("JSON for the film's props, which its `props` Schema decodes; without it, {}"),

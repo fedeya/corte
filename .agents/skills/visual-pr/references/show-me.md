@@ -32,7 +32,7 @@ Use complete target blocks when most of a structure is new or omission hides own
 
 ## UI evidence
 
-For changes to what corte draws or plays, show frames or clips from a real render of a small composition, made with the built package, at the sizes that matter. Stills illustrate states; clips demonstrate motion and timing. Label proposals or illustrative HTML explicitly and never present them as execution evidence. Keep agent fixtures, terminal harnesses and temporary media outside Git; publish only authorized, sanitized evidence through an accessible supported destination. Local paths are not remotely accessible URLs.
+For changes to what corte draws or plays, show frames or clips from a real render of a small film, made with the built package, at the sizes that matter. Stills illustrate states; clips demonstrate motion and timing. Label proposals or illustrative HTML explicitly and never present them as execution evidence. Keep agent fixtures, terminal harnesses and temporary media outside Git; publish only authorized, sanitized evidence through an accessible supported destination. Local paths are not remotely accessible URLs.
 
 ### Real terminal video evidence
 

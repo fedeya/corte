@@ -2279,9 +2279,9 @@ export const project = (
 
 /**
  * A source of pixels that draws a 3D world of these meshes, by name: made in TypeScript, or read
- * from files with `Space.file` when the composition's assets load, textures to paint them with,
+ * from files with `Space.file` when the film's assets load, textures to paint them with,
  * made in code or read with `Space.image`, and panoramas to light them, as `Space.Sky` says. Declare
- * it in the composition's
+ * it in the film's
  * `assets.sources` and show a world with `h.pixels.source(Table.with(world)).geometry(box)`; give it
  * `Space.shutter`'s exposures instead for motion blur.
  *

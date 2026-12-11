@@ -7,7 +7,7 @@ import * as Schema from "effect/Schema"
 import * as Digest from "effect/crypto/Digest"
 import * as Command from "effect/cli/Command"
 import * as Flag from "effect/cli/Flag"
-import * as Composition from "@corte/core/Composition"
+import * as Film from "@corte/core/Film"
 import * as Shots from "@corte/core/internal/shots"
 import * as Rasterizer from "@corte/core/Rasterizer"
 import * as Still from "@corte/core/internal/still"
@@ -42,12 +42,12 @@ class SnapshotMismatch extends Schema.TaggedError<SnapshotMismatch>("corte/cli/S
 }) {}
 
 /** The folder a film's approved frames are in, its manifest, and the manifest's path to the film. */
-const snapshotsOf = Effect.fnUntraced(function* (composition: string, chosen: Option.Option<string>) {
+const snapshotsOf = Effect.fnUntraced(function* (film: string, chosen: Option.Option<string>) {
   const path = yield* Path.Path
-  const film = path.resolve(composition)
-  const stem = path.basename(film).replace(/\.[^.]+$/, "")
-  const folder = Option.isSome(chosen) ? path.resolve(chosen.value) : path.join(path.dirname(film), "snapshots", stem)
-  return { folder, manifest: path.join(folder, "manifest.json"), film: path.relative(folder, film), stem }
+  const module = path.resolve(film)
+  const stem = path.basename(module).replace(/\.[^.]+$/, "")
+  const folder = Option.isSome(chosen) ? path.resolve(chosen.value) : path.join(path.dirname(module), "snapshots", stem)
+  return { folder, manifest: path.join(folder, "manifest.json"), film: path.relative(folder, module), stem }
 })
 
 /** The manifest in a folder, none if nothing was approved there. */
@@ -83,11 +83,11 @@ const snapshotSave = Command.make(
     snapshots: snapshotFolder,
   },
   Effect.fn("CLI.snapshotSave")(
-    function* ({ composition, input, nest, shot: named, frames, snapshots }) {
-      const file = yield* near(composition)
-      const prepared = yield* Monitor.spinning(`preparing ${file}`, prepare(composition, input, nest))
+    function* ({ film, input, nest, shot: named, frames, snapshots }) {
+      const file = yield* near(film)
+      const prepared = yield* Monitor.spinning(`preparing ${file}`, prepare(film, input, nest))
       const { fps, width, height } = prepared.video
-      const where = yield* snapshotsOf(composition, snapshots)
+      const where = yield* snapshotsOf(film, snapshots)
       const selected = Option.isSome(named) ? yield* Shots.findShot(prepared, named.value) : undefined
       const digest = yield* inputDigest(input, nest)
       const fs = yield* FileSystem.FileSystem
@@ -198,13 +198,13 @@ const snapshotCheck = Command.make(
     ),
   },
   Effect.fn("CLI.snapshotCheck")(
-    function* ({ composition, input, nest, snapshots, diffs, tolerance }) {
+    function* ({ film, input, nest, snapshots, diffs, tolerance }) {
       const json = yield* Json
-      const file = yield* near(composition)
-      const where = yield* snapshotsOf(composition, snapshots)
+      const file = yield* near(film)
+      const where = yield* snapshotsOf(film, snapshots)
       const manifest = yield* readManifest(where.manifest)
       if (Option.isNone(manifest)) return yield* new NoSnapshotsError({ folder: yield* near(where.folder) })
-      const prepared = yield* Monitor.spinning(`preparing ${file}`, prepare(composition, input, nest))
+      const prepared = yield* Monitor.spinning(`preparing ${file}`, prepare(film, input, nest))
       const { fps, width, height, durationInFrames } = prepared.video
       const drawer = yield* Rasterizer.Rasterizer
       const now = { width, height, fps, input: yield* inputDigest(input, nest) }
@@ -243,7 +243,7 @@ const snapshotCheck = Command.make(
             }
             const differs = Snapshot.differences(sample, now)
             if (differs.length > 0) return { status: "incomparable", sample, differs } satisfies Snapshot.Result
-            const index = Composition.FrameIndex.make(filmFrame)
+            const index = Film.FrameIndex.make(filmFrame)
             const expected = yield* Still.decode("png", yield* fs.readFile(reference))
             const actual = yield* canvas
               .rgba(yield* prepared.sceneAt(index))
@@ -336,7 +336,7 @@ const snapshotCheck = Command.make(
 const snapshotForget = Command.make(
   "forget",
   {
-    composition: sourceArgs.composition,
+    film: sourceArgs.film,
     shot: Flag.String("shot").pipe(
       Flag.withDescription(
         "The shot whose approved frames to forget, by its key; without it, those approved outside any shot",
@@ -353,9 +353,9 @@ const snapshotForget = Command.make(
     snapshots: snapshotFolder,
   },
   Effect.fn("CLI.snapshotForget")(
-    function* ({ composition, shot: named, frames, snapshots }) {
-      const file = yield* near(composition)
-      const where = yield* snapshotsOf(composition, snapshots)
+    function* ({ film, shot: named, frames, snapshots }) {
+      const file = yield* near(film)
+      const where = yield* snapshotsOf(film, snapshots)
       const manifest = yield* readManifest(where.manifest)
       if (Option.isNone(manifest)) return yield* new NoSnapshotsError({ folder: yield* near(where.folder) })
       const forgotten = Snapshot.chosen(

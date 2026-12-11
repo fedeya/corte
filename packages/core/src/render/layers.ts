@@ -555,7 +555,7 @@ const averageExposures = <E>(
  * Draws a frame's layers and its pixels from sources, innermost first, for a rasterizer to show.
  * A rasterizer passes `draw`, which draws a frame whose own layers are already
  * drawn as straight RGBA over transparency, `register`, which makes straight RGBA an image it can
- * draw, under the href it returns, and the composition's declared `sources` and its `filters`,
+ * draw, under the href it returns, and the film's declared `sources` and its `filters`,
  * corte's own included. A frame without layers or sources costs one walk of its tree. Text without
  * a font in a layer or an input is named where it is in `scene`.
  *

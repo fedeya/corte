@@ -135,7 +135,7 @@ export const reference = (page: { readonly name: string; readonly description: s
           about: { "@id": absolute("/#corte") },
         },
         breadcrumbs([
-          { name: "API", path: SiteRoute.print(SiteRoute.Reference({ params: { module: "composition" } })) },
+          { name: "API", path: SiteRoute.print(SiteRoute.Reference({ params: { module: "film" } })) },
           { name: page.name, path: page.path },
         ]),
       ],

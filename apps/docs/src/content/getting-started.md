@@ -34,7 +34,7 @@ To export `film.mp4`, install FFmpeg with libx264 (`brew install ffmpeg` on macO
 Try writing a second film in the same project. Save this as `Title.ts`:
 
 ```ts
-import { Animation, Composition, Film, GoogleFonts, Video } from "corte-video"
+import { Animation, Film, GoogleFonts, Video } from "corte-video"
 
 const TitleFont = GoogleFonts.Inter()
 
@@ -54,8 +54,8 @@ const Title = Video.view({
   },
 })
 
-export default Composition.entry(
-  Film.composition({
+export default Film.entry(
+  Film.make({
     video: { width: 1280, height: 720, fps: 30 },
     assets: { fonts: [TitleFont] },
     timeline: () => Film.shot(Title, { length: "3 seconds" }),
@@ -66,8 +66,8 @@ export default Composition.entry(
 Three pieces:
 
 - `Video.view` defines a view. It reads the current frame from `Video.Time` and returns what to draw: a group that fills the frame, paints it, and puts each of its children in its middle.
-- `Film.composition` makes a film from a timeline. This one has a single shot, three seconds of `Title`. If something later needs to happen during the shot, add its program before the options.
-- `Composition.entry` marks the module's default export as the film the `corte` command runs. It also checks, at compile time, that the film doesn't need a service nobody provides.
+- `Film.make` makes a film from a timeline. This one has a single shot, three seconds of `Title`. If something later needs to happen during the shot, add its program before the options.
+- `Film.entry` marks the module's default export as the film the `corte` command runs. It also checks, at compile time, that the film doesn't need a service nobody provides.
 
 The film declares Inter in `assets.fonts`. corte downloads the font once into its cache and uses it as the default for this film.
 
@@ -117,7 +117,7 @@ Then ask your agent for a video, for example "use the corte skill to make a 30-s
 ## Where next
 
 - [Features](/features): everything corte does, by department, and the commands that check it.
-- [Films](/docs/compositions): views, the moment, the timeline, shots, transitions and the beat.
+- [Films](/docs/films): views, the moment, the timeline, shots, transitions and the beat.
 - [Drawing](/docs/drawing): shapes, fills, effects, layers, images and video.
 - [Pixels and 3D](/docs/pixels-and-3d): pixels from code, shaders and 3D worlds.
 - [Text and layout](/docs/text-and-layout): fonts, wrapping, badges, rows, columns and grids.

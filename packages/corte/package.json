@@ -39,7 +39,6 @@
     "./Animation": "./src/Animation.ts",
     "./Assets": "./src/Assets.ts",
     "./Captions": "./src/Captions.ts",
-    "./Composition": "./src/Composition.ts",
     "./Cut": "./src/Cut.ts",
     "./Easing": "./src/Easing.ts",
     "./ElevenLabs": "./src/ElevenLabs.ts",

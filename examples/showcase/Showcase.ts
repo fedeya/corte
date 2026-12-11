@@ -1,5 +1,5 @@
 import { Effect, Schema } from "effect"
-import { Animation, Assets, Composition, Easing, Film, Moment, Scene, Video } from "corte-video"
+import { Animation, Assets, Easing, Film, Moment, Scene, Video } from "corte-video"
 import { assets } from "../hello-video/settings.ts"
 
 // A title beside a picture, over a bar that fills as the film goes: one shot, ten seconds long,
@@ -110,4 +110,4 @@ export const shot = ({ title, titleEdits }: typeof Input.Type, options?: { reado
     options,
   )
 
-export default Film.composition({ video, props: Input, assets: files, timeline: shot }).pipe(Composition.entry)
+export default Film.make({ video, props: Input, assets: files, timeline: shot }).pipe(Film.entry)
