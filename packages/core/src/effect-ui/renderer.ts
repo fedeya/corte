@@ -17,7 +17,7 @@ import type { View } from "../film.ts"
 import { CutProvider } from "../internal/cut-provider.ts"
 import type { ReadsOnly } from "../internal/reads.ts"
 import * as Scene from "../scene.ts"
-import * as Moment from "../moment.ts"
+import * as Clock from "../internal/clock.ts"
 import * as DrawnBy from "../internal/drawn-by.ts"
 import * as Decoded from "../internal/decoded.ts"
 import * as Metrics from "../text/metrics.ts"
@@ -1064,22 +1064,22 @@ const modelAt = <Model>(
  *
  * const Mood = Component.sharedKey({ name: "MoodProvider", schema: Schema.Struct({ hue: Schema.Finite }) })
  *
- * // Says its frame, and the mood above it.
+ * // Says how far in it is, and the mood above it.
  * const Sky = Video.view({
  *   name: "Sky",
  *   reads: { time: Video.Time, mood: Mood },
  *   view: (h) =>
- *     h.label.children(`${h.reads.mood.hue}° at ${h.reads.time.frame}`),
+ *     h.label.children(`${h.reads.mood.hue}° at ${h.reads.time.age} s`),
  * })
  *
- * // "30° at 12": the sky at its twelfth frame of sixty, under a warm mood.
+ * // "30° at 0.4 s": the sky 0.4 seconds into its two, under a warm mood.
  * export const check = VideoUI.prerender(
  *   Sky,
  *   {},
  *   { width: 320, height: 80 },
  *   {
  *     shared: [
- *       [Video.Time, Video.makeNow({ frame: 12, durationInFrames: 60, fps: 30 })],
+ *       [Video.Time, Video.makeNow({ age: 0.4, length: "2 seconds", fps: 30 })],
  *       [Mood, { hue: 30 }],
  *     ],
  *   },
@@ -1150,12 +1150,7 @@ export function drawCaption<Props>(
     render(
       root,
       {
-        now: {
-          frame: at.frame,
-          durationInFrames: at.video.durationInFrames,
-          fps: at.video.fps,
-          at: Moment.fromFrameUnsafe(at.frame, at.video.fps),
-        },
+        now: Clock.ofFrames(at.frame, { first: 0, last: at.video.durationInFrames }, at.video.fps),
         fonts: at.fonts,
         size: { width: at.video.width, height: at.video.height },
         props: { cut: at.cut, props: propsOf(caption) },
@@ -1305,7 +1300,7 @@ export interface Mounted<Model, Msg, Props> {
  *   name: "Clock",
  *   reads: { time: Video.Time },
  *   view: (h) =>
- *     h.label.children(`frame ${h.reads.time.frame}`),
+ *     h.label.children(`frame ${Video.frame(h.reads.time)}`),
  * })
  *
  * // Takes the moment as a prop and draws the clock under it.
@@ -1318,7 +1313,7 @@ export interface Mounted<Model, Msg, Props> {
  *   },
  * })
  *
- * const at = (frame: number) => Video.makeNow({ frame, durationInFrames: 60, fps: 30 })
+ * const at = (frame: number) => Video.makeNow({ age: frame / 30, length: "2 seconds", fps: 30 })
  *
  * // "frame 0", then "frame 12".
  * export const preview = Effect.scoped(

@@ -86,6 +86,7 @@ import {
   type Transition,
 } from "./internal/timeline.ts"
 import * as Wav from "./internal/wav.ts"
+import * as Clock from "./internal/clock.ts"
 import * as Moment from "./moment.ts"
 import type * as Pixels from "./pixels.ts"
 import * as Assets from "./render/assets.ts"
@@ -1897,7 +1898,7 @@ export type Needs<R> = Exclude<Exclude<Exclude<R, Assets.Assets>, Scope.Scope>, 
  *     const { text } = h.props
  *     return h.label
  *       .geometry({ align: "center" })
- *       .style({ fontSize: 96, fill: "#FFFFFF", opacity: Animation.progress(h.reads.time.frame, { from: 0, to: 12 }) })
+ *       .style({ fontSize: 96, fill: "#FFFFFF", opacity: Animation.progress(h.reads.time, { length: "0.4 seconds" }) })
  *       .children(text)
  *   },
  * })
@@ -1908,7 +1909,7 @@ export type Needs<R> = Exclude<Exclude<Exclude<R, Assets.Assets>, Scope.Scope>, 
  *   reads: { time: Video.Time },
  *   view: (h) => {
  *     const { drop, land } = h.props
- *     const fall = Moment.progress(h.reads.time.at, { from: drop, to: land })
+ *     const fall = Animation.progress(h.reads.time, { start: drop, end: land })
  *     return h.ellipse
  *       .geometry({ at: { x: "50%", y: 100 + 800 * fall * fall }, anchor: "center", width: 120, height: 120 })
  *       .style({ fill: "#FFFFFF" })
@@ -2017,7 +2018,7 @@ export function make<Props, E, R, Sources extends Pixels.Any, C>(
  *   reads: { time: Video.Time },
  *   view: (h) => {
  *     const { text } = h.props
- *     return h.label.children(`${text} ${h.reads.time.frame}`)
+ *     return h.label.children(`${text} ${Video.frame(h.reads.time)}`)
  *   },
  * })
  *
@@ -2331,17 +2332,7 @@ const prepare = Effect.fnUntraced(function* <E, R, Sources extends Pixels.Any, C
     // Layout measures `Video.room`s by the same natural sizes it lays the frame out by.
     const draw = (placed: { readonly draw: Draw; readonly first: number; readonly last: number }, frame: number) =>
       placed
-        .draw({
-          now: {
-            frame: frame - placed.first,
-            durationInFrames: placed.last - placed.first,
-            fps,
-            at: Moment.fromFrameUnsafe(frame, fps),
-          },
-          fonts: assets.fonts,
-          cut,
-          viewport,
-        })
+        .draw({ now: Clock.ofFrames(frame, placed, fps), fonts: assets.fonts, cut, viewport })
         .pipe(Effect.provideService(PictureSizes, sizes))
 
     // Two shots over a transition centred on their cut, the incoming one over the outgoing one as the
@@ -2365,12 +2356,11 @@ const prepare = Effect.fnUntraced(function* <E, R, Sources extends Pixels.Any, C
       if (drawTransition === undefined) return yield* Effect.die(`No drawing for the transition "${transition.name}"`)
       const progress = Easing.evaluate(transition.easing ?? Easing.linear, raw)
       const blended = yield* drawTransition({
-        now: {
-          frame: span === undefined ? 0 : frame - span.from,
-          durationInFrames: span === undefined ? 1 : span.frames,
+        now: Clock.ofFrames(
+          frame,
+          span === undefined ? { first: frame, last: frame + 1 } : { first: span.from, last: span.from + span.frames },
           fps,
-          at: Moment.fromFrameUnsafe(frame, fps),
-        },
+        ),
         fonts: assets.fonts,
         cut,
         viewport,
@@ -2569,7 +2559,7 @@ const prepare = Effect.fnUntraced(function* <E, R, Sources extends Pixels.Any, C
         )
       }
       // A span no moment holds, as an infinite one, is past every frame of the shot.
-      const frame = Option.match(Moment.make(at), {
+      const frame = Option.match(Option.flatMap(Duration.fromInput(at), Moment.make), {
         onNone: () => Number.MAX_SAFE_INTEGER,
         onSome: (moment) => Moment.toFrame(moment, fps),
       })

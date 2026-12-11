@@ -1,5 +1,5 @@
-import { Effect } from "effect"
-import { Assets, Easing, Film, Scene, Space, Video } from "corte-video"
+import { Effect, Schema } from "effect"
+import { Animation, Assets, Easing, Film, Moment, Scene, Space, Video } from "corte-video"
 import type { MeshName, Thing, Vec3 } from "corte-video/Space"
 import { inter } from "../hello-video/settings.ts"
 
@@ -10,7 +10,6 @@ import { inter } from "../hello-video/settings.ts"
 // Credits for the models: assets/MODELS.md.
 
 const video = { width: 1920, height: 1080, fps: 30 }
-const frames = 300
 const { width, height } = video
 const ink = "#211915"
 const paper = "#EDE4D3"
@@ -78,13 +77,14 @@ const at = (file: number, rank: number, y = 0.1): Vec3 => [file - 3.5, y, 3.5 - 
 const white = "#FFFFFF"
 const black = "#2E2E2E"
 
-const ease = (value: number) => Easing.evaluate(Easing.easeInOut, value)
 const mix = (from: number, to: number, amount: number) => from + (to - from) * amount
-const jumpFrom = 92
-const jumpFrames = 30
-const forkFrom = 128
-const queenFrom = 192
-const pourFrom = 236
+
+/** The film's moments, which its timeline marks: the cow jumps, forks, the camera goes to the queen, and she pours. */
+const Marks = Schema.Struct({ jump: Moment.Moment, fork: Moment.Moment, queen: Moment.Moment, pour: Moment.Moment })
+type Marks = typeof Marks.Type
+
+/** How far through a window the film is, easing in and out. */
+const eased = (now: Video.Now, window: Video.Window) => Animation.progress(now, window, { easing: Easing.easeInOut })
 
 /** The cow's jump from b5 to c7, one file and two ranks as knights go, up in an arc. */
 const jumpAt = (progress: number): Vec3 => {
@@ -99,10 +99,11 @@ interface Shot {
   readonly turn: number
   readonly rise: number
 }
-const wide = (frame: number): Shot => ({
+/** The whole board, turning slowly for as long as the film lasts. */
+const wide = (now: Video.Now): Shot => ({
   target: [-0.3, -0.2, -0.4],
   height: 7.6,
-  turn: 14 + (12 * frame) / frames,
+  turn: 14 + 12 * Animation.progress(now),
   rise: 38,
 })
 const fork: Shot = { target: [-1.6, 0.4, -3], height: 4.4, turn: 24, rise: 34 }
@@ -117,9 +118,15 @@ const between = (a: Shot, b: Shot, amount: number): Shot => ({
   turn: mix(a.turn, b.turn, amount),
   rise: mix(a.rise, b.rise, amount),
 })
-const cameraAt = (frame: number): Space.Camera => {
-  const toFork = between(wide(frame), fork, ease((frame - forkFrom + 8) / 34))
-  const { target, height: shown, turn, rise } = between(toFork, queen, ease((frame - queenFrom) / 40))
+const cameraAt = (now: Video.Now, marks: Marks): Space.Camera => {
+  // In on the fork from a little before it, then across to the queen.
+  const toFork = between(
+    wide(now),
+    fork,
+    eased(now, { start: Moment.subtract(marks.fork, "0.25 seconds"), length: "1.1 seconds" }),
+  )
+  const toQueen = eased(now, { start: marks.queen, length: "1.3 seconds" })
+  const { target, height: shown, turn, rise } = between(toFork, queen, toQueen)
   const [around, up] = [(turn * Math.PI) / 180, (rise * Math.PI) / 180]
   const away = 16
   return {
@@ -135,14 +142,21 @@ const cameraAt = (frame: number): Space.Camera => {
 
 const Caballo = Video.view({
   name: "Caballo",
+  props: Marks,
   reads: { time: Video.Time },
   view: (h) => {
-    const { frame } = h.reads.time
-    const camera = cameraAt(frame)
+    const now = h.reads.time
+    const marks = h.props
+    const camera = cameraAt(now, marks)
     const box = { x: 0, y: 0, width, height }
     const project = (point: Vec3) => Space.project(camera, box, point)
-    const jumped = ease((frame - jumpFrom) / jumpFrames)
-    const pour = ease((frame - pourFrom) / 24) * (1 - ease((frame - pourFrom - 40) / 20))
+    /** Whether the film has reached `mark`. */
+    const past = (mark: Moment.Moment) => Video.within(now, { start: mark })
+    const jumped = eased(now, { start: marks.jump, length: "1 second" })
+    // The teapot tips over most of a second, and rights itself a while after.
+    const pour =
+      eased(now, { start: marks.pour, length: "0.8 seconds" }) *
+      (1 - eased(now, { start: Moment.add(marks.pour, "1.3 seconds"), length: "0.7 seconds" }))
     const cow = jumpAt(jumped)
 
     const squares = Array.from({ length: 64 }, (_, index): Piece => ({
@@ -165,9 +179,9 @@ const Caballo = Video.view({
     ]
 
     // Sharp marks over the world: the jump's trail, then the two pieces the cow attacks from c7.
-    const gone = 1 - ease((frame - queenFrom) / 12)
+    const gone = 1 - eased(now, { start: marks.queen, length: "0.4 seconds" })
     const trail =
-      frame < jumpFrom || gone <= 0
+      !past(marks.jump) || gone <= 0
         ? []
         : [
             h.group.style({ opacity: gone }).children(
@@ -185,7 +199,7 @@ const Caballo = Video.view({
                 }),
             ),
           ]
-    const drawn = ease((frame - forkFrom - 14) / 18) * gone
+    const drawn = eased(now, { start: Moment.add(marks.fork, "0.5 seconds"), length: "0.6 seconds" }) * gone
     const forks =
       drawn <= 0
         ? []
@@ -225,14 +239,14 @@ const Caballo = Video.view({
           ]
     }
 
-    const caption =
-      frame < jumpFrom - 10
-        ? "We had no knights, so the cow plays the horse."
-        : frame < forkFrom + 12
-          ? "Cow to c7."
-          : frame < queenFrom + 10
-            ? "Check. And the rook."
-            : "The queen is the Utah teapot, from 1975."
+    // Each caption comes a moment before its move, or a moment after it.
+    const caption = !past(Moment.subtract(marks.jump, "0.3 seconds"))
+      ? "We had no knights, so the cow plays the horse."
+      : !past(Moment.add(marks.fork, "0.4 seconds"))
+        ? "Cow to c7."
+        : !past(Moment.add(marks.queen, "0.3 seconds"))
+          ? "Check. And the rook."
+          : "The queen is the Utah teapot, from 1975."
     return h.group(
       h.layer
         .geometry({ width: "fill", height: "fill" })
@@ -256,8 +270,19 @@ const Caballo = Video.view({
         ),
       ...trail,
       ...forks,
-      ...tag([cow[0], cow[1] + 1, cow[2]], "spot.obj", ease((frame - 14) / 10) * (1 - ease((frame - jumpFrom) / 8))),
-      ...tag(at(3, 2, 0.72), "teapot.obj", ease((frame - queenFrom - 30) / 10) * (1 - ease((frame - pourFrom) / 8))),
+      // Each model's tag fades in once its piece is in view, and out as the piece moves.
+      ...tag(
+        [cow[0], cow[1] + 1, cow[2]],
+        "spot.obj",
+        eased(now, { start: "0.5 seconds", length: "0.3 seconds" }) *
+          (1 - eased(now, { start: marks.jump, length: "0.25 seconds" })),
+      ),
+      ...tag(
+        at(3, 2, 0.72),
+        "teapot.obj",
+        eased(now, { start: Moment.add(marks.queen, "1 second"), length: "0.3 seconds" }) *
+          (1 - eased(now, { start: marks.pour, length: "0.25 seconds" })),
+      ),
       // The caption, at the bottom middle of the frame, over the board.
       h.group
         .geometry({ width: "fill", height: "fill" })
@@ -277,6 +302,21 @@ export default Film.entry(
   Film.make({
     video,
     assets: { fonts: [Assets.font("Inter", inter)], sources: [ChessSet] },
-    timeline: () => Film.shot(Caballo, Effect.void, { length: `${frames / video.fps} seconds` }),
+    timeline: () =>
+      Film.shot(
+        Caballo,
+        Effect.gen(function* () {
+          yield* Effect.sleep("3 seconds")
+          const jump = yield* Film.now
+          yield* Effect.sleep("1.2 seconds")
+          const fork = yield* Film.now
+          yield* Effect.sleep("2.2 seconds")
+          const queen = yield* Film.now
+          yield* Effect.sleep("1.5 seconds")
+          const pour = yield* Film.now
+          yield* Effect.sleep("2.1 seconds")
+          return { jump, fork, queen, pour }
+        }),
+      ),
   }),
 )

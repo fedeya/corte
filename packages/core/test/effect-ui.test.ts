@@ -91,11 +91,11 @@ it.effect("places optional slots through keyed components in export and preview"
 
 it.effect("reads the caller's time and size inside a slot", () =>
   Effect.gen(function* () {
-    const at = (frame: number) => Video.makeNow({ frame, durationInFrames: 30, fps: 30 })
+    const at = (frame: number) => Video.makeNow({ age: frame / 30, length: "1 second", fps: 30 })
     const Readout = Video.view({
       name: "Readout",
       reads: { time: Video.Time, size: Video.Size },
-      view: (h) => h.label.children(`${h.reads.time.frame} at ${h.reads.size.width}`),
+      view: (h) => h.label.children(`${Video.frame(h.reads.time)} at ${h.reads.size.width}`),
     })
     const Inset = Video.view({
       name: "Inset",
@@ -127,7 +127,7 @@ it.effect("reads the caller's time and size inside a slot", () =>
 it.effect("attributes invalid slot content to the caller in export and preview", () =>
   Effect.gen(function* () {
     const Frame = Video.view({ name: "SlotFrame", slots: ["body"], view: (h) => h.group(h.slots.body) })
-    const now = Video.makeNow({ frame: 4, durationInFrames: 30, fps: 30 })
+    const now = Video.makeNow({ age: 4 / 30, length: "1 second", fps: 30 })
     const Caller = Video.view({
       name: "SlotCaller",
       props: Schema.Struct({ text: Schema.Boolean }),
@@ -151,7 +151,7 @@ it("checks slot names and carries requirements from the supplied content", () =>
   const Clock = Video.view({
     name: "TypedClock",
     reads: { time: Video.Time },
-    view: (h) => h.label.children(String(h.reads.time.frame)),
+    view: (h) => h.label.children(String(Video.frame(h.reads.time))),
   })
   const Good = Video.view({ name: "TypedBoard", view: (h) => Panel(h, { slots: { body: Clock(h, {}) } }) })
   expectTypeOf<Component.Requirements<typeof Good>>().toEqualTypeOf<Component.Shared<"TimeProvider">>()
@@ -246,7 +246,9 @@ it.effect("draws a stateless view as a whole film", () =>
       view: (h) => {
         const { label } = h.props
         return h.group(
-          h.rect.geometry({ at: { x: 0, y: 0 }, width: h.reads.time.frame * 4, height: 4 }).style({ fill: "#FFFFFF" }),
+          h.rect
+            .geometry({ at: { x: 0, y: 0 }, width: Video.frame(h.reads.time) * 4, height: 4 })
+            .style({ fill: "#FFFFFF" }),
           h.label
             .geometry({ at: { x: 0, y: 20 }, anchor: { y: "baseline" } })
             .style({ fontSize: 10, fill: "#FFFFFF" })
@@ -556,7 +558,7 @@ it.effect("lays out textures side by side, and one inside another, each at its o
         shared: [
           [Video.Size, { width: 40, height: 24 }],
           [Video.Fonts, fonts],
-          [Video.Time, Video.makeNow({ frame: 0, fps: 30, durationInFrames: 30 })],
+          [Video.Time, Video.makeNow({ age: 0, length: "1 second", fps: 30 })],
         ],
       },
     )

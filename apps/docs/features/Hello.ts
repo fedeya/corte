@@ -1,5 +1,5 @@
 import { Effect } from "effect"
-import { Animation, Film, GoogleFonts, Video } from "corte-video"
+import { Animation, Easing, Film, GoogleFonts, Video } from "corte-video"
 import { ClacTaDa, ink, light, mid, paper } from "./cast.ts"
 
 // The film the Features page opens on: its code beside it, between the region's marks, and the
@@ -13,9 +13,17 @@ const Hello = Video.view({
   name: "Hello",
   reads: { time: Video.Time },
   view: (h) => {
-    const { frame, fps } = h.reads.time
-    const pop = Animation.spring({ frame, fps, damping: 9 })
-    const rise = Animation.spring({ frame, fps, delay: 8, damping: 14 })
+    const now = h.reads.time
+    const pop = Animation.progress(
+      now,
+      { length: "1 second" },
+      { easing: Easing.spring({ overshoot: 0.3 }) },
+    )
+    const rise = Animation.progress(
+      now,
+      { start: "0.25 seconds", length: "0.7 seconds" },
+      { easing: Easing.spring({ overshoot: 0.13 }) },
+    )
     return h.group
       .column({ align: "center", justify: "center", gap: 40 })
       .style({ fill: light })
@@ -38,7 +46,7 @@ const Hello = Video.view({
           .children("Hello, film."),
         h.label
           .style({ font: Mono, fontSize: 28, fill: mid })
-          .children(`frame ${frame} · ${(frame / fps).toFixed(2)} s`),
+          .children(`frame ${Video.frame(now)} · ${now.age.toFixed(2)} s`),
       )
   },
 })

@@ -113,8 +113,8 @@ describe("frame rates", () => {
     expect(() => decode(12.5)).toThrow("a rate is a whole number of frames a second, such as 30")
     expect(() => decode(1 / 1001)).toThrow("isn't a frame rate corte keeps exactly")
     // A moment made at a rate takes it the same way.
-    expect(Video.makeNow({ frame: 0, durationInFrames: 10, fps: 30 / 1.001 }).fps).toBe(ntsc)
-    expect(() => Video.makeNow({ frame: 0, durationInFrames: 10, fps: 29.97 })).toThrow("write 30000 / 1001")
+    expect(Video.makeNow({ age: 0, length: "1 second", fps: 30 / 1.001 }).fps).toBe(ntsc)
+    expect(() => Video.makeNow({ age: 0, length: "1 second", fps: 29.97 })).toThrow("write 30000 / 1001")
   })
 
   it("takes a plain number where a film writes its rate, and only a frame rate where one is counted with", () => {

@@ -1,5 +1,5 @@
-import { Effect } from "effect"
-import { Assets, Easing, Film, Scene, Space, Video } from "corte-video"
+import { Effect, Schema } from "effect"
+import { Animation, Assets, Easing, Film, Moment, Scene, Space, Video } from "corte-video"
 import type { MeshName, Thing } from "corte-video/Space"
 import { inter } from "../hello-video/settings.ts"
 
@@ -79,13 +79,13 @@ const lineup: ReadonlyArray<readonly [Piece["mesh"], number, number, string]> = 
   ["king", 4, 7, dark],
 ]
 
-const ease = (value: number) => Easing.evaluate(Easing.easeInOut, value)
-const turnFrom = 30
-const jumpFrom = 120
-
-/** Where the camera is: up and away at an isometric slant, turned round the board over a second and a half. */
-const cameraAt = (frame: number): Space.Camera => {
-  const angle = ((45 + 90 * ease((frame - turnFrom) / 45)) * Math.PI) / 180
+/**
+ * Where the camera is: up and away at an isometric slant, turned round the board over a second and
+ * a half from `turn`.
+ */
+const cameraAt = (now: Video.Now, turn: Moment.Moment): Space.Camera => {
+  const turned = Animation.progress(now, { start: turn, length: "1.5 seconds" }, { easing: Easing.easeInOut })
+  const angle = ((45 + 90 * turned) * Math.PI) / 180
   return {
     position: [12 * Math.cos(angle), 10, 12 * Math.sin(angle)],
     target: [0, -0.7, 0],
@@ -101,12 +101,16 @@ const jumpAt = (progress: number): readonly [number, number, number] => {
 
 const Chess = Video.view({
   name: "Chess",
+  /** When the camera starts to turn, and when the pawn jumps. */
+  props: Schema.Struct({ turn: Moment.Moment, jump: Moment.Moment }),
   reads: { time: Video.Time },
   view: (h) => {
-    const { frame } = h.reads.time
-    const camera = cameraAt(frame)
+    const now = h.reads.time
+    const { turn, jump } = h.props
+    const camera = cameraAt(now, turn)
     const box = { x: 0, y: 0, width, height }
-    const jumped = ease((frame - jumpFrom) / 24)
+    const jumping = Video.within(now, { start: jump })
+    const jumped = Animation.progress(now, { start: jump, length: "0.8 seconds" }, { easing: Easing.easeInOut })
     const squares: ReadonlyArray<Piece> = Array.from({ length: 64 }, (_, index) => ({
       mesh: "square",
       position: at(index % 8, Math.floor(index / 8), 0),
@@ -119,24 +123,25 @@ const Chess = Video.view({
       position: mesh === "pawn" && file === 4 && rank === 1 ? jumpAt(jumped) : at(file, rank),
     }))
     // The arc the pawn flies, as dots drawn where the camera sees them.
-    const trail =
-      frame < jumpFrom
-        ? []
-        : Array.from({ length: 9 }, (_, step) => step / 8)
-            .filter((progress) => progress <= jumped)
-            .flatMap((progress) => {
-              const point = Space.project(camera, box, jumpAt(progress))
-              return point === undefined
-                ? []
-                : [
-                    h.ellipse
-                      .geometry({ at: { x: point.x, y: point.y }, anchor: "center", width: 24, height: 24 })
-                      .style({ fill: ink }),
-                  ]
-            })
+    const trail = !jumping
+      ? []
+      : Array.from({ length: 9 }, (_, step) => step / 8)
+          .filter((progress) => progress <= jumped)
+          .flatMap((progress) => {
+            const point = Space.project(camera, box, jumpAt(progress))
+            return point === undefined
+              ? []
+              : [
+                  h.ellipse
+                    .geometry({ at: { x: point.x, y: point.y }, anchor: "center", width: 24, height: 24 })
+                    .style({ fill: ink }),
+                ]
+          })
     const [px, py, pz] = jumpAt(jumped)
     const top = Space.project(camera, box, [px, py + 1, pz])
-    const caption = frame < jumpFrom - 10 ? "Then I rotate the board." : "Pawn to e4."
+    // The move is called a moment before it's made.
+    const called = Video.within(now, { start: Moment.subtract(jump, "0.3 seconds") })
+    const caption = called ? "Pawn to e4." : "Then I rotate the board."
     return h.group(
       h.layer
         .geometry({ width: "fill", height: "fill" })
@@ -160,7 +165,7 @@ const Chess = Video.view({
           ...trail,
         ),
       // The label follows the pawn, from the point above it the camera sees.
-      ...(top === undefined || frame < jumpFrom
+      ...(top === undefined || !jumping
         ? []
         : [
             h.path
@@ -191,6 +196,17 @@ export default Film.entry(
   Film.make({
     video,
     assets: { fonts: [Assets.font("Inter", inter)], sources: [Board] },
-    timeline: () => Film.shot(Chess, Effect.void, { length: "7 seconds" }),
+    timeline: () =>
+      Film.shot(
+        Chess,
+        Effect.gen(function* () {
+          yield* Effect.sleep("1 second")
+          const turn = yield* Film.now
+          yield* Effect.sleep("3 seconds")
+          const jump = yield* Film.now
+          yield* Effect.sleep("3 seconds")
+          return { turn, jump }
+        }),
+      ),
   }),
 )

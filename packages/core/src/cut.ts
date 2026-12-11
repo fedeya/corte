@@ -4,7 +4,6 @@ import * as Option from "effect/Option"
 import * as Predicate from "effect/Predicate"
 import * as Record from "effect/Record"
 import * as Schema from "effect/Schema"
-import type { Now } from "./effect-ui/shared.ts"
 import type { Layout, View } from "./film.ts"
 import * as Duration from "effect/Duration"
 import { frameEnd, framesBefore, onLine } from "./internal/frames.ts"
@@ -14,6 +13,7 @@ import { type Clip, nestFrame, timeAt } from "./internal/footage-clip.ts"
 import { placeOf } from "./internal/grid.ts"
 import { pickShot, Shot, TempoChange, type Timing } from "./internal/timeline.ts"
 import type { Listening as Listened } from "./mix.ts"
+import * as Clock from "./internal/clock.ts"
 import * as Moment from "./moment.ts"
 
 // The laid-out film as Effect UI shared state, for the parts of the picture that read across time:
@@ -256,17 +256,20 @@ type Named = Pick<Placement, "key" | "view">
  * @category finding
  */
 export const time: {
-  (moment: Moment.Moment, options?: { readonly shot?: Named | undefined }): (cut: Shape) => Option.Option<Now>
-  (cut: Shape, moment: Moment.Moment, options?: { readonly shot?: Named | undefined }): Option.Option<Now>
+  (moment: Moment.Moment, options?: { readonly shot?: Named | undefined }): (cut: Shape) => Option.Option<Clock.Now>
+  (cut: Shape, moment: Moment.Moment, options?: { readonly shot?: Named | undefined }): Option.Option<Clock.Now>
 } = Function.dual(
   (args) => Predicate.hasProperty(args[0], "shots"),
-  (cut: Shape, moment: Moment.Moment, options: { readonly shot?: Named | undefined } = {}): Option.Option<Now> => {
+  (
+    cut: Shape,
+    moment: Moment.Moment,
+    options: { readonly shot?: Named | undefined } = {},
+  ): Option.Option<Clock.Now> => {
     const frame = Moment.toFrame(moment, cut.fps)
     const end = framesBefore(cut.end, cut.fps)
     if (moment.flicks < 0 || frame >= end) return Option.none()
-    const at = Moment.fromFrameUnsafe(frame, cut.fps)
     const { shot } = options
-    if (shot === undefined) return Option.some({ frame, durationInFrames: end, fps: cut.fps, at })
+    if (shot === undefined) return Option.some(Clock.ofFrames(frame, { first: 0, last: end }, cut.fps))
     // The shot as this cut has it, by its key: one made by hand, or from a film without it, isn't.
     const own = cut.shots.find((other) => other.key === shot.key && other.view === shot.view)
     if (own === undefined) return Option.none()
@@ -274,7 +277,7 @@ export const time: {
     const first = Moment.toFrame(own.start, cut.fps)
     const latest = cut.shots.every((other) => Moment.isLessThanOrEqualTo(other.start, own.start))
     const last = latest ? end : Moment.toFrame(own.end, cut.fps)
-    return Option.some({ frame: frame - first, durationInFrames: last - first, fps: cut.fps, at })
+    return Option.some(Clock.ofFrames(frame, { first, last }, cut.fps))
   },
 )
 
@@ -327,9 +330,9 @@ export interface Nested {
  * @category finding
  */
 export const nested: {
-  (clip: Clip, now: Pick<Now, "at" | "fps">): (cut: Shape) => Option.Option<Nested>
-  (cut: Shape, clip: Clip, now: Pick<Now, "at" | "fps">): Option.Option<Nested>
-} = Function.dual(3, (cut: Shape, clip: Clip, now: Pick<Now, "at" | "fps">): Option.Option<Nested> => {
+  (clip: Clip, now: Pick<Clock.Now, "at" | "fps">): (cut: Shape) => Option.Option<Nested>
+  (cut: Shape, clip: Clip, now: Pick<Clock.Now, "at" | "fps">): Option.Option<Nested>
+} = Function.dual(3, (cut: Shape, clip: Clip, now: Pick<Clock.Now, "at" | "fps">): Option.Option<Nested> => {
   // Its own nests only: a video named like a property every object has, `toString`, isn't one.
   const found = cut.nests === undefined ? Option.none() : Record.get(cut.nests, clip.video)
   const { at, fps } = now
@@ -359,9 +362,9 @@ export const BeatPosition = Schema.Struct({
   /** How far through its beat, from 0 on its line toward 1 at `to`, the next or a change of tempo. */
   phase: Schema.Finite.check(Schema.isBetween({ minimum: 0, maximum: 1 })),
   /**
-   * Its beat line and the next one, a change of tempo's downbeat when one comes first: a beat is a
-   * `Moment.Motion`, so `Moment.progress(now.at, beat)` is its phase, and what's keyed to the line
-   * counts from it, as a flash of three frames does, `Video.since(now, beat.from) < 3`.
+   * Its beat line and the next one, a change of tempo's downbeat when one comes first. What's keyed
+   * to the line counts from it, as a flash a tenth of a second long does,
+   * `Video.within(now, { start: beat.from, length: "0.1 seconds" })`.
    */
   from: Moment.Moment,
   to: Moment.Moment,
@@ -383,7 +386,7 @@ export type BeatPosition = typeof BeatPosition.Type
  * import { Cut, Video } from "corte-video"
  *
  * // A ring that swells on every beat and twice as much on the downbeat, and a dot that flashes for
- * // three frames from the second and fourth beats of the bar.
+ * // a tenth of a second from the second and fourth beats of the bar.
  * export const Pulse = Video.view({
  *   name: "Pulse",
  *   reads: { time: Video.Time, cut: Cut.Cut },
@@ -394,7 +397,10 @@ export type BeatPosition = typeof BeatPosition.Type
  *       onNone: () => 0,
  *       onSome: ({ beat, phase }) => (beat === 0 ? 2 : 1) * (1 - phase) ** 3,
  *     })
- *     const flash = Option.exists(beat, (on) => on.beat % 2 === 1 && Video.since(now, on.from) < 3)
+ *     const flash = Option.exists(
+ *       beat,
+ *       (on) => on.beat % 2 === 1 && Video.within(now, { start: on.from, length: "0.1 seconds" }),
+ *     )
  *     const r = 200 + 40 * swell
  *     return h.group
  *       .overlap({ align: "center" })
@@ -678,7 +684,7 @@ export const waveform: {
  * An onset of what's listened to and the next one, as `Cut.BeatPosition`'s `from` and `to` are a
  * beat and the next. After the last there's no next, and no `to`: what's heard after a last hit is
  * the hit dying away, as long as it rings, not a span to the film's end. Count from `from` for what
- * follows a hit, `Video.since(now, onset.from)`; for how far to the next, check `to` first.
+ * follows a hit, `Video.since(now, onset.from)` in seconds; for how far to the next, check `to` first.
  *
  * @category listening
  */
@@ -700,7 +706,7 @@ export type Onset = typeof Onset.Type
  * import { Option, Schema } from "effect"
  * import { Cut, Mix, Video } from "corte-video"
  *
- * // White for four frames from every kick.
+ * // White for an eighth of a second from every kick.
  * export const Flash = Video.view({
  *   name: "Flash",
  *   props: Schema.Struct({ kick: Mix.Listening }),
@@ -708,7 +714,9 @@ export type Onset = typeof Onset.Type
  *   view: (h) => {
  *     const { kick } = h.props
  *     const now = h.reads.time
- *     const lit = Option.exists(Cut.onset(h.reads.cut, kick, now.at), (onset) => Video.since(now, onset.from) < 4)
+ *     const lit = Option.exists(Cut.onset(h.reads.cut, kick, now.at), (onset) =>
+ *       Video.within(now, { start: onset.from, length: "0.125 seconds" }),
+ *     )
  *     return h.rect.geometry({ width: "fill", height: "fill" }).style({ fill: lit ? "#FFFFFF" : "#000000" })
  *   },
  * })

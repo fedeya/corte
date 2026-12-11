@@ -1,5 +1,5 @@
-import { Effect } from "effect"
-import { Animation, Assets, Easing, Film, Sound, Transition, Video } from "corte-video"
+import { Duration, Effect, Schema } from "effect"
+import { Animation, Assets, Easing, Film, Moment, Sound, Transition, Video } from "corte-video"
 
 // Letters that move on their own: every title here is one label, laid out and shaped once, split
 // into spans that move, turn, fade and blur from where layout put them. The line, its kerning and
@@ -28,15 +28,18 @@ const letters = (text: string) => Array.from(new Intl.Segmenter().segment(text),
 const words = (text: string) => text.split(/(\s+)/).filter((part) => part !== "")
 const blank = (part: string) => part.trim() === ""
 
-/** A small line under a shot that says what it shows. */
-const Note = (h: Video.H, text: string, frame: number) =>
+/** How a letter lands when it's dropped: a fifth past its place, and back. */
+const bounce = Easing.spring({ overshoot: 0.19 })
+
+/** A small line under a shot that says what it shows, faded in from a second into it. */
+const Note = (h: Video.H, text: string, now: Video.Now) =>
   h.label
     .geometry({ at: { x: "50%", y: "88%" }, anchor: { x: "center", y: "center" } })
     .style({
       fontSize: 34,
       fill: muted,
       font: Inter,
-      opacity: Animation.progress(frame, { from: 30, to: 50, easing: Easing.easeOut }),
+      opacity: Animation.progress(now, { start: "1 second", length: "0.7 seconds" }, { easing: Easing.easeOut }),
     })
     .children(text)
 
@@ -44,24 +47,34 @@ const Note = (h: Video.H, text: string, frame: number) =>
 // 1. Words rise into place one after another, out of a blur.
 // ---------------------------------------------------------------------------
 
+/** The line that rises, and its words: the timeline ticks once for each. */
+const rising = "Text that moves, set once."
+
 const Rise = Video.view({
   name: "Rise",
+  /** When each word starts to rise. */
+  props: Schema.Struct({ rises: Schema.Array(Moment.Moment) }),
   reads: { time: Video.Time },
   view: (h) => {
-    const { frame } = h.reads.time
+    const now = h.reads.time
+    const { rises } = h.props
     let index = 0
     return h.group.style({ fill: paper }).children(
       h.label
         .geometry({ align: "center", width: 1760 })
         .style({ fontSize: 150, fill: ink, font: Crimson, textAlign: "center", lineHeight: 1.05 })
         .children(
-          ...words("Text that moves, set once.").map((word) => {
+          ...words(rising).map((word) => {
             if (blank(word)) return word
-            const p = Animation.progress(frame, { from: 8 + index * 6, to: 30 + index++ * 6, easing: Easing.easeOut })
+            const rise = rises[index++]
+            const p =
+              rise === undefined
+                ? 1
+                : Animation.progress(now, { start: rise, length: "0.75 seconds" }, { easing: Easing.easeOut })
             return h.span.style({ opacity: p, translate: { x: 0, y: (1 - p) * 90 }, blur: (1 - p) * 14 }).children(word)
           }),
         ),
-      Note(h, "each word is a span of one label, wrapped and centered as a whole", frame),
+      Note(h, "each word is a span of one label, wrapped and centered as a whole", now),
     )
   },
 })
@@ -74,26 +87,31 @@ const Drop = Video.view({
   name: "Drop",
   reads: { time: Video.Time },
   view: (h) => {
-    const { frame, fps } = h.reads.time
+    const now = h.reads.time
     const title = letters("AVATAR TYPE")
+    // From two seconds in the letters ride a wave that grows to its full height.
+    const riding = Animation.progress(now, { start: "2 seconds", length: "0.7 seconds" })
     return h.group.style({ fill: paper }).children(
       h.label
         .geometry({ align: "center" })
         .style({ fontSize: 220, fill: lime, font: Bungee })
         .children(
           ...title.map((letter, i) => {
-            const fall = Animation.spring({ frame: frame - i * 3, fps, damping: 11, stiffness: 140, from: 0, to: 1 })
-            const wave = Math.sin((frame - 70) / 7 - i * 0.6) * Animation.progress(frame, { from: 60, to: 80 })
+            // Each letter drops a tenth of a second after the one before it.
+            const drop = Duration.seconds(i * 0.1)
+            const fall = Animation.progress(now, { start: drop, length: "0.9 seconds" }, { easing: bounce })
+            // A crest every second and a half, each letter a little behind the one before it.
+            const wave = Math.sin(((now.age - 2.3) / 1.5) * 2 * Math.PI - i * 0.6) * riding
             return h.span
               .style({
-                opacity: Animation.progress(frame - i * 3, { from: 0, to: 4 }),
+                opacity: Animation.progress(now, { start: drop, length: "0.15 seconds" }),
                 translate: { x: 0, y: (1 - fall) * -520 + wave * 26 },
                 transform: { rotation: (1 - fall) * (i % 2 === 0 ? -40 : 40) + wave * 6 },
               })
               .children(letter)
           }),
         ),
-      Note(h, "AV, VA, TY: every pair keeps its kerning, split one letter at a time", frame),
+      Note(h, "AV, VA, TY: every pair keeps its kerning, split one letter at a time", now),
     )
   },
 })
@@ -106,10 +124,10 @@ const Paragraph = Video.view({
   name: "Paragraph",
   reads: { time: Video.Time },
   view: (h) => {
-    const { frame } = h.reads.time
+    const now = h.reads.time
     // Up and back down in the first half of every second, from the second one on.
-    const beat = (frame % 30) / 15
-    const jump = frame < 30 || beat > 1 ? 0 : Math.sin(Math.PI * beat)
+    const beat = (now.age % 1) * 2
+    const jump = now.age < 1 || beat > 1 ? 0 : Math.sin(Math.PI * beat)
     return h.group.style({ fill: paper }).children(
       h.label
         .geometry({ align: "center", width: 1500 })
@@ -125,7 +143,7 @@ const Paragraph = Video.view({
             .children("word"),
           " can leap out of it on every beat without moving a single letter around it.",
         ),
-      Note(h, "the rest of the paragraph stays put", frame),
+      Note(h, "the rest of the paragraph stays put", now),
     )
   },
 })
@@ -138,27 +156,33 @@ const Typing = Video.view({
   name: "Typing",
   reads: { time: Video.Time },
   view: (h) => {
-    const { frame } = h.reads.time
+    const now = h.reads.time
     const line = letters("¡Pingüino, ñandú y café!")
-    const typed = Math.floor((frame - 10) / 2)
+    // Fifteen letters a second, from a third of a second in.
+    const typedAt = (letter: number) => Duration.seconds(1 / 3 + letter / 15)
     return h.group.style({ fill: paper }).children(
       h.label
         .geometry({ align: "center" })
         .style({ fontSize: 110, fill: ink, font: Inter, textAlign: "center" })
         .children(
           ...line.map((letter, i) => {
-            const age = frame - 10 - i * 2
-            const pop = Animation.progress(age, { from: 0, to: 6, easing: Easing.backOut })
+            const pop = Animation.progress(
+              now,
+              { start: typedAt(i), length: "0.2 seconds" },
+              { easing: Easing.backOut },
+            )
             return h.span
               .style({
-                opacity: i <= typed ? 1 : 0,
-                fill: i === typed ? lime : ink,
+                // On from the moment it's typed.
+                opacity: Video.within(now, { start: typedAt(i) }) ? 1 : 0,
+                // The letter just typed, until the next one is.
+                fill: Video.within(now, { start: typedAt(i), end: typedAt(i + 1) }) ? lime : ink,
                 transform: { scale: 0.4 + 0.6 * pop, origin: { x: "center", y: "end" } },
               })
               .children(letter)
           }),
         ),
-      Note(h, "typed letter by letter, centered from the first one: accents stay whole", frame),
+      Note(h, "typed letter by letter, centered from the first one: accents stay whole", now),
     )
   },
 })
@@ -171,7 +195,7 @@ const Assemble = Video.view({
   name: "Assemble",
   reads: { time: Video.Time },
   view: (h) => {
-    const { frame } = h.reads.time
+    const now = h.reads.time
     const name = letters("corte")
     return h.group.style({ fill: paper }).children(
       h.label
@@ -179,7 +203,12 @@ const Assemble = Video.view({
         .style({ fontSize: 300, fill: ink, font: Crimson })
         .children(
           ...name.map((letter, i) => {
-            const p = Animation.progress(frame, { from: 10 + i * 4, to: 46 + i * 4, easing: Easing.easeInOut })
+            // Each letter sets off a little after the one before it, and takes over a second to arrive.
+            const p = Animation.progress(
+              now,
+              { start: Duration.seconds(0.3 + i * 0.15), length: "1.2 seconds" },
+              { easing: Easing.easeInOut },
+            )
             const away = 1 - p
             const x = (Animation.random(7, i, 0) - 0.5) * 1500
             const y = (Animation.random(7, i, 1) - 0.5) * 800
@@ -193,7 +222,7 @@ const Assemble = Video.view({
               .children(letter)
           }),
         ),
-      Note(h, "h.span.style({ translate, transform, blur, opacity })", frame),
+      Note(h, "h.span.style({ translate, transform, blur, opacity })", now),
     )
   },
 })
@@ -223,12 +252,17 @@ const timeline = Effect.gen(function* () {
   yield* Film.shot(
     Rise,
     Effect.gen(function* () {
-      yield* Effect.sleep(`${8 / fps} seconds`)
-      for (let word = 0; word < 5; word++) {
+      yield* Effect.sleep("0.3 seconds")
+      // A tick as each word starts to rise, a fifth of a second apart.
+      const rises: Array<Moment.Moment> = []
+      for (const word of words(rising)) {
+        if (blank(word)) continue
+        rises.push(yield* Film.now)
         yield* Sound.play(tick, { gain: 0.5 })
-        yield* Effect.sleep(`${6 / fps} seconds`)
+        yield* Effect.sleep("0.2 seconds")
       }
       yield* Effect.sleep("2.2 seconds")
+      return { rises }
     }),
   )
   yield* Film.shot(Drop, { length: "4.5 seconds", transition: Transition.fade("0.4 seconds") })

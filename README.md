@@ -43,14 +43,14 @@ Every frame is an [Effect UI](https://github.com/Effect-TS/effect/tree/main/pack
 view, a pure function of its moment; the timeline is an Effect program in film time.
 
 ```ts
-import { Animation, Film, Video } from "corte-video"
+import { Animation, Easing, Film, Video } from "corte-video"
 
 const Title = Video.view({
   name: "Title",
   reads: { time: Video.Time },
   view: (h) => {
     const now = h.reads.time
-    const pop = Animation.spring({ frame: now.frame, fps: now.fps, delay: 6, damping: 12 })
+    const pop = Animation.progress(now, { start: "0.2 seconds", length: "0.6 seconds" }, { easing: Easing.backOut })
     return h.group(
       h.rect.geometry({ width: "fill", height: "fill" }).style({ fill: "#141222" }),
       h.label
@@ -84,7 +84,7 @@ and Windows, x64 and ARM64.
 - **3D**: meshes, tubes swept along a path, OBJ/glTF/GLB models with skeletons, materials from chalk to glass, toon
   shading, shadows, fog and bloom, drawn on the GPU.
 - **Media**: images and video clips, and pixel sources drawn from code.
-- **Animation**: easing, tracks, springs, seeded noise.
+- **Animation**: easing, tracks, overshoot, seeded noise, all timed in seconds.
 - **Sound**: clips placed in film time, music ducked under voice, synthesized foley, filters
   such as a radio or a hall.
 - **Voices and captions**: lines said on your machine by a model `corte install speech` downloads

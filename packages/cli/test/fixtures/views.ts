@@ -18,7 +18,7 @@ const Arm = Video.view({
   reads: { time: Video.Time },
   view: (h) =>
     h.group
-      .geometry({ at: { x: h.reads.time.frame * 2, y: 10 } })
+      .geometry({ at: { x: Video.frame(h.reads.time) * 2, y: 10 } })
       .children(
         h.rect.geometry({ at: { x: 0, y: 45 }, width: 100, height: 10 }).style({ fill: "#3070E0" }),
         Hand(h, { key: "left", props: { x: 100 } }),

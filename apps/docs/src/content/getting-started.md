@@ -34,7 +34,7 @@ To export `film.mp4`, install FFmpeg with libx264 (`brew install ffmpeg` on macO
 Try writing a second film in the same project. Save this as `Title.ts`:
 
 ```ts
-import { Animation, Film, GoogleFonts, Video } from "corte-video"
+import { Animation, Easing, Film, GoogleFonts, Video } from "corte-video"
 
 const TitleFont = GoogleFonts.Inter()
 
@@ -42,8 +42,8 @@ const Title = Video.view({
   name: "Title",
   reads: { time: Video.Time },
   view: (h) => {
-    const { frame, fps } = h.reads.time
-    const pop = Animation.spring({ frame, fps, damping: 10 })
+    // In the shot's first 0.6 seconds the disc grows to its size, a little past it and back.
+    const pop = Animation.progress(h.reads.time, { length: "0.6 seconds" }, { easing: Easing.backOut })
     return h.group
       .overlap({ align: "center" })
       .style({ fill: "#141222" })
@@ -65,13 +65,13 @@ export default Film.entry(
 
 Three pieces:
 
-- `Video.view` defines a view. It reads the current frame from `Video.Time` and returns what to draw: a group that fills the frame, paints it, and puts each of its children in its middle.
+- `Video.view` defines a view. It reads its moment from `Video.Time` and returns what to draw: a group that fills the frame, paints it, and puts each of its children in its middle.
 - `Film.make` makes a film from a timeline. This one has a single shot, three seconds of `Title`. If something later needs to happen during the shot, add its program before the options.
 - `Film.entry` marks the module's default export as the film the `corte` command runs. It also checks, at compile time, that the film doesn't need a service nobody provides.
 
 The film declares Inter in `assets.fonts`. corte downloads the font once into its cache and uses it as the default for this film.
 
-The spring overshoots 1 before it settles, and that's fine: corte clamps values like a negative radius or an opacity of 1.04 when it checks the frame.
+`Easing.backOut` runs a little past 1 before it settles, and that's fine: corte clamps values like a negative radius or an opacity of 1.04 when it checks the frame.
 
 ## Preview it
 
@@ -121,6 +121,6 @@ Then ask your agent for a video, for example "use the corte skill to make a 30-s
 - [Drawing](/docs/drawing): shapes, fills, effects, layers, images and video.
 - [Pixels and 3D](/docs/pixels-and-3d): pixels from code, shaders and 3D worlds.
 - [Text and layout](/docs/text-and-layout): fonts, wrapping, badges, rows, columns and grids.
-- [Animation](/docs/animation): easing, interpolation, springs and randomness.
+- [Animation](/docs/animation): windows, easing, interpolation, overshoot and randomness.
 - [Audio and captions](/docs/audio-and-captions): sounds, voices, mixing and subtitles.
 - [Rendering](/docs/rendering): the CLI, formats, Skia and rendering from your own program.

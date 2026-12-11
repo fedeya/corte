@@ -109,7 +109,12 @@ All commands accept `--json` (`{ ok: true, ... }` or `{ ok: false, code, next | 
 - **Pure, deterministic frames**: frames render in parallel in any order. Use `Animation.random` /
   `Animation.noise` — never wall clock, `Math.random()`, or mutable state.
 - **Mark-driven timing**: return moments (`Film.now`, line `start`/`end`) from shot programs and
-  animate via `Video.since(now, mark)` or `Moment.progress(now.at, { from, to })`.
+  animate over a window that opens on one, `Animation.progress(now, { start: mark, length: "0.4 seconds" })`
+  or `{ start: a, end: b }`.
+- **Seconds, in words**: a view computes with seconds (`now.age`, `now.remaining`,
+  `Video.since(now, mark)`) and writes a length of time in words (`"0.4 seconds"`), never a bare
+  number or a count of frames. `Video.frame(now)` is only for what changes on every frame (grain,
+  a frame counter).
 - **Colors**: any opaque CSS Color 4 (`#RRGGBB`, `#RGB`, `oklch(...)`, `rgb(...)`, named colors);
   transparency is always `opacity`.
 - **Fonts**: declare each weight in `assets.fonts` (`GoogleFonts.<Family>({ weight })` or static
@@ -131,7 +136,7 @@ All commands accept `--json` (`{ ok: true, ... }` or `{ ok: false, code, next | 
 | `references/corte-api.md` | Corte API, views, timeline, sound/voices, 3D, CLI flags, error diagnostics |
 | `references/reference-analysis.md` | Lean workflow for matching/adapting a supplied reference clip or stills |
 | `references/design.md` | Platform safe areas, format specs, WCAG contrast/flash rules, token patterns |
-| `references/motion.md` | Corte spring/easing/stagger/transform code patterns and timing regimes |
+| `references/motion.md` | Corte window/easing/overshoot/stagger/transform code patterns and timing regimes |
 | `references/sound.md` | Voice casting table, loudness specs, A/V sync, `Sound.synth`, `Mix.listen` |
 | `references/score.md` | Synthesized score DSP recipes (oscillators, filters, drums, bass, plucks, chiptune) |
 | `references/project.md` | Multi-shot file layout, beat grids vs. voice-led timing, incremental renders, credits |

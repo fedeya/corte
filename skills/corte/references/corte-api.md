@@ -34,7 +34,7 @@ any order, several at once. So:
 - A frame never reads a clock, `Math.random()`, a counter or anything a previous frame left.
   Randomness is `Animation.random(seed, ...keys)` and `Animation.noise(t, seed)`.
 - To "remember" an event, the timeline returns the moment it happened, a **mark**, and the view
-  counts from it: frames since a hit, how far through a line.
+  counts from it: seconds since a hit, how far through a line.
 - Seeking is free: `corte frame --at 900` costs what frame 0 costs. Use it to check your work.
 - Values animation pushes past their range are fine: opacities clamp to [0, 1], sizes to 0, and a
   scale below 0 mirrors.
@@ -42,14 +42,15 @@ any order, several at once. So:
 ## A view
 
 ```ts
-import { Animation, Video } from "corte-video"
+import { Animation, Easing, Video } from "corte-video"
 
 export const Title = Video.view({
   name: "Title",
   reads: { time: Video.Time },
   view: (h) => {
     const now = h.reads.time
-    const pop = Animation.spring({ frame: now.frame, fps: now.fps, delay: 6, damping: 12 })
+    // From 0.2 seconds into the shot, up to its size in 0.6 seconds, a little past it and back.
+    const pop = Animation.progress(now, { start: "0.2 seconds", length: "0.6 seconds" }, { easing: Easing.backOut })
     return h.group
       .style({ fill: "#141222" })
       .children(
@@ -128,17 +129,17 @@ export default Film.make({
   from outside in a Layer it provides, `Film.provide([Tempo.layer({ bpm }), script, …])`,
   then `yield* Script` in the timeline. A list kept in a constant is spread into the call:
   `Film.provide([Tempo.layer({ bpm }), ...cast])`.
-- **The timeline counts no frames: it's in seconds, beats and marks; frames are the views'.** A
+- **Nothing counts frames: the timeline is in seconds, beats and marks, and so are the views.** A
   pause between lines is time, `Effect.sleep("0.3 seconds")`, the same at any fps. A wait in the
   music is beats, `Tempo.next("bar")` or `Effect.sleep(yield* Tempo.beats(8))`. A sound lined up
   with the picture is a mark: the timeline takes the moment, plays the sound there and returns the
-  mark, and the view counts its frames from it, so the timing is written once.
+  mark, and the view names a window that opens on it, so the timing is written once.
 
   ```ts
-  import { Film, Foley, Moment, Sound, Video } from "corte-video"
+  import { Animation, Film, Foley, Moment, Sound, Video } from "corte-video"
   import { Effect, Schema } from "effect"
 
-  // The view: the fall between the marks, the dust counted in frames from the landing.
+  // The view: the fall between the marks, the dust for a tenth of a second from the landing.
   const Drop = Video.view({
     name: "Drop",
     props: Schema.Struct({ drop: Moment.Moment, land: Moment.Moment }),
@@ -146,8 +147,8 @@ export default Film.make({
     view: (h) => {
       const { drop, land } = h.props
       const now = h.reads.time
-      const fall = Moment.progress(now.at, { from: drop, to: land })
-      const dust = Video.since(now, land) < 2
+      const fall = Animation.progress(now, { start: drop, end: land })
+      const dust = Video.within(now, { start: land, length: "0.1 seconds" })
       return h.group(
         h.ellipse.geometry({ at: { x: "50%", y: `${90 * fall}%` }, anchor: { x: "center" }, width: 80, height: 80 }).style({ fill: "#FFFAED" }),
         dust ? h.rect.geometry({ align: { y: "end" }, width: "fill", height: 40 }).style({ fill: "#8A7F6B" }) : null,
@@ -333,8 +334,10 @@ places it. Nothing is measured in the view.
 
 ## Animation helpers
 
-What animates takes a count of frames: the frames since a mark the timeline returned,
-`Video.since(now, mark)`, so the motion moves with the mark.
+What animates takes the view's `now` and a window: a length of time from a mark the timeline
+returned, `{ start: mark, length: "0.4 seconds" }`, so the motion moves with the mark. A length is
+written in words, and a view's arithmetic is in seconds: `now.age` since the shot began,
+`now.remaining` until it ends, `Video.since(now, mark)` since a mark. Nothing is counted in frames.
 
 To plant a foot or guide a hand, use `Kinematics.reach({ root, lengths: [65, 65], target, bend: "left", jointAngle: { min: 5, max: 135 } })`. Give root and target in the same drawing space. Draw through the returned `joint` and `end`, or rotate pieces about their starting points with `rotations`. Place attachments at `end` and check `reached` for contact. The two links retain their lengths at every pose.
 
@@ -344,7 +347,9 @@ For a reusable character, prepare `Rig2D.make({ joints, chains, paths })` once. 
 import { Animation, Easing, Moment, Video } from "corte-video"
 import { Schema } from "effect"
 
-const data: unknown = [[0, 0], [30, 1, { _tag: "Preset", name: "easeOut" }]]
+// A track from data, checked once: its points here are seconds.
+const data: unknown = [[0, 0], [1, 1, { _tag: "Preset", name: "easeOut" }]]
+const glowTrack = Schema.decodeUnknownSync(Animation.Track)(data)
 
 export const Card = Video.view({
   name: "Card",
@@ -354,24 +359,33 @@ export const Card = Video.view({
     const { enter } = h.props
     const now = h.reads.time
     const { height } = h.reads.size
-    const frame = Video.since(now, enter) // frames since the mark, below 0 before it
-    const fade = Animation.progress(frame, { from: 0, to: 12, easing: Easing.easeOut }) // 0..1, linear unless eased; holds outside the span
-    // From a third of the frame below its place, up into it, held, then off the top: at any size.
-    const y = Animation.interpolate(frame, [[0, height / 3], [24, 0], [90, 0], [110, -height]], Easing.easeInOut)
-    const lift = Animation.interpolate(frame, [[84, 0], [87, -0.08, Easing.easeOut], [108, 1, Easing.backOut]]) // each point eases the way to it
-    const glow = Animation.interpolate(frame, Schema.decodeUnknownSync(Animation.Track)(data)) // a track from data, checked
-    const pop = Animation.spring({ frame, fps: now.fps, delay: 6, stiffness: 170, damping: 26, mass: 1, from: 0, to: 1 })
+    // 0..1 through a window, linear unless eased; it holds 0 before the window and 1 after it.
+    const fade = Animation.progress(now, { start: enter, length: "0.4 seconds" }, { easing: Easing.easeOut })
+    // A pop: backOut runs a little past 1 and comes back, and the length says how long it takes.
+    const pop = Animation.progress(now, { start: enter, length: "0.6 seconds" }, { easing: Easing.backOut })
+    // The other windows: the shot's first while, its last, between two edges, up to an edge.
+    const enterShot = Animation.progress(now, { length: "0.5 seconds" })
+    const leaveShot = 1 - Animation.progress(now, { last: "0.5 seconds" })
+    const hold = Video.within(now, { start: enter, end: "3 seconds" }) // whether a window is open
+    const t = Video.since(now, enter) // seconds since the mark, below 0 before it
+    // A track of points in seconds: from a third of the frame below its place, up into it, held,
+    // then off the top, at any size.
+    const y = Animation.interpolate(t, [[0, height / 3], [0.8, 0], [3, 0], [3.7, -height]], { easing: Easing.easeInOut })
+    const lift = Animation.interpolate(t, [[2.8, 0], [2.9, -0.08, Easing.easeOut], [3.6, 1, Easing.backOut]]) // each point eases the way to it
+    const glow = Animation.interpolate(t, glowTrack)
+    // A track read with `now` has its points at marks, or at spans into the shot.
+    const zoom = Animation.interpolate(now, [["0 seconds", 1], [enter, 1.1, Easing.easeIn], ["4 seconds", 1]])
     const tilt = Animation.random(7, 0) // [0, 1), same for the same keys (numbers)
-    const drift = Animation.noise(frame / 30, 7) // smooth [-1, 1), for drift and shake
+    const drift = Animation.noise(now.age, 7) // smooth [-1, 1), for drift and shake: a new value every second
     // Placed by layout, in the middle; the motion moves it from there.
     return h.label
       .geometry({ align: "center" })
       .style({
         fontSize: 96,
         fill: "#FFFAED",
-        opacity: fade * glow,
+        opacity: fade * glow * enterShot * leaveShot * (hold ? 1 : 0.6),
         translate: { x: 40 * drift, y },
-        transform: { scale: pop * (1 + 0.2 * lift), rotation: 4 * tilt },
+        transform: { scale: pop * zoom * (1 + 0.2 * lift), rotation: 4 * tilt },
       })
       .children("Hello.")
   },
@@ -382,8 +396,16 @@ Reuse one curve in animation, transitions and audio. Use presets such as `Easing
 `Easing.cubicBezier({ x1: 0.22, y1: 0.8, x2: 0.3, y2: 1 })`. To combine curves, use
 `Easing.piecewise([[0, 0], [0.7, 1.08, Easing.easeOut], [1, 1, Easing.easeInOut]])`.
 `Easing.steps(4)` holds through four equal intervals, jumping at the end of each.
-`Easing.sample(t => t ** 1.5)` approximates a formula with straight segments. A spring with damping
-8 to 12 overshoots. A damping of 20 to 30 settles. Stagger a row with `Video.since(now, mark) - index * 3`.
+`Easing.sample(t => t ** 1.5)` approximates a formula with straight segments. What runs past its
+end and comes back is an easing over a window whose length says how long it takes: `Easing.backOut`
+goes a tenth past and comes back once, and `Easing.spring({ overshoot: 0.2 })` goes a fifth past,
+swings back under and is at rest when the window closes.
+Where nothing should pass its end, as opacity, use `Easing.easeOut`. Stagger a row by moving each
+window's start: `{ start: Moment.add(mark, Duration.seconds(index * 0.1)), length: "0.4 seconds" }`.
+
+What is a frame's own reads the frame, and nothing else does: `Video.frame(now)` for grain that
+changes on every frame (`Animation.random(seed, Video.frame(now))`) or a frame counter, and
+`Video.posterize(now, { frames: 2 })` for a `now` held on twos, read like any other.
 
 ## Sounds, voices, captions
 
@@ -570,7 +592,7 @@ export const Swirl = Video.view({
   reads: { time: Video.Time },
   view: (h) =>
     h.pixels
-      .source(Bend.with({ t: h.reads.time.frame / 30, swirl: 1.5 }))
+      .source(Bend.with({ t: h.reads.time.age, swirl: 1.5 }))
       .geometry({ width: "fill", height: "fill" })
       .children(
         h.texture
@@ -618,31 +640,30 @@ export const Swirl = Video.view({
 
 ## The moment and marks
 
-Every shot's view sits under `Video.Time`, a `Video.Now`: `frame` (from the shot's start),
-`durationInFrames`, `fps`, and `at`, the instant in the whole film, a `Moment`. A `Moment` is an
-opaque point in the film, never a number, read with the `Moment` module: `Moment.toSeconds`,
-`toFrame(now.at, now.fps)`, `progress(now.at, { from, to, easing })`, `distance`, `add`, `between`,
-`min`, `max`, `clamp`.
+Every shot's view sits under `Video.Time`, a `Video.Now`: `age`, seconds since the shot began,
+`remaining`, seconds until it ends, `fps`, and `at`, the instant in the whole film, a `Moment`. A
+`Moment` is an opaque point in the film, never a number, read with the `Moment` module:
+`Moment.toSeconds`, `distance`, `add(mark, "0.5 seconds")`, `subtract`, `between`, `min`, `max`,
+`clamp`. A stretch between two moments, as a line's or a shot's `{ start, end }`, is a
+`Moment.Range`.
 
 **Marks** are the moments a script returns for its shot's picture to key to: `Film.now` at a hit,
-a line's `{ start, end }`. The view takes them as props and counts from them, so a line said later
-moves the picture with it:
+a line's `{ start, end }`. The view takes them as props and names its windows from them, so a line
+said later moves the picture with it:
 
 ```ts
-import { Animation, Moment, Video } from "corte-video"
+import { Animation, Easing, Moment, Video } from "corte-video"
 import { Schema } from "effect"
-
-const Said = Schema.Struct({ start: Moment.Moment, end: Moment.Moment })
 
 export const Reveal = Video.view({
   name: "Reveal",
-  props: Schema.Struct({ slam: Moment.Moment, line: Said }),
+  props: Schema.Struct({ slam: Moment.Moment, line: Moment.Range }),
   reads: { time: Video.Time },
   view: (h) => {
     const { slam, line } = h.props
     const now = h.reads.time
-    const pop = Animation.spring({ frame: Video.since(now, slam), fps: now.fps, damping: 12 }) // from the hit on
-    const read = Moment.progress(now.at, { from: line.start, to: line.end }) // through the line
+    const pop = Animation.progress(now, { start: slam, length: "0.4 seconds" }, { easing: Easing.backOut }) // from the hit on
+    const read = Animation.progress(now, line) // through the line
     return h.group(
       h.label
         .geometry({ align: "center" })
@@ -655,10 +676,19 @@ export const Reveal = Video.view({
 })
 ```
 
-- `Video.since(now, mark)` is 0 on the frame the mark falls in and below 0 before it; springs and
-  `progress` hold until then, so a motion waits for its mark with no `if`.
-- `Video.during(h, { from: line.start, until: line.end }, (now) => ...)` draws only in that window,
-  its moment counted from `from`. Read the moment once as `now`, and call each window's `now` too.
+- **A window** says when, in one of four forms: `{ start, end }` (either may be left out: the
+  shot's own), `{ start, length }`, `{ end, length }` (a lead-in), `{ last }` (the shot's last
+  while). A `start` or an `end` is a mark or a span into the shot, `"2 seconds"`; a length is in
+  words. A range passes whole: `Animation.progress(now, line)`.
+- `Animation.progress(now, window)` is 0 until the window opens, on the frame its start falls in,
+  and 1 from where it closes, so a motion waits for its mark with no `if`.
+  `Video.within(now, window)` is whether it's open: `Video.within(now, { start: hit })` is whether
+  the hit has happened. An end left out is the shot's, and stays open while the shot is drawn, so
+  what was on at its last frame is still on through a fade out.
+- `Video.during(h, line, (now) => ...)` draws only in that window, and its `now.age` counts from
+  where it opens. Read the moment once as `now`, and call each window's `now` too.
+- `Video.since(now, mark)` is seconds since a mark, 0 on the frame it falls in and below 0 before
+  it: for arithmetic, such as a turn of `Video.since(now, mark) * 90` degrees.
 - **The cut**, `reads: { cut: Cut.Cut }`: `Cut.beat(cut, now.at)` is where the moment falls on the
   beat (`bar`, `beat`, `phase` 0 to 1, `from`, `to`), so a pulse needs no bpm in the view;
   `Cut.at(cut, moment)` is the shot on screen, `Cut.is(View)` tells it by view.

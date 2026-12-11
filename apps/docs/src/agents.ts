@@ -259,7 +259,7 @@ export const sections: ReadonlyArray<Section> = [
           "Bounce: 1 path, drawn in 63 samples",
           "  path 0 in Easings: frames 0–62, from (440, 115) to (1760, 335), 1524.5 px, at most 1194.8 px/s",
           "Spring: 1 path, drawn in 63 samples",
-          "  path 0 in Easings: frames 0–62, from (440, 615) to (1760, 495.1), 1421.1 px, at most 1252.9 px/s",
+          "  path 0 in Easings: frames 0–62, from (440, 615) to (1760, 495), 1423 px, at most 1258 px/s",
           "Ease: 1 path, drawn in 63 samples",
           "  path 0 in Easings: frames 0–62, from (440, 895) to (1760, 895), 1320 px, at most 1947 px/s",
         ),

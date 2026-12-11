@@ -1,4 +1,4 @@
-import { type Duration, Effect, Schema } from "effect"
+import { type Duration, Effect } from "effect"
 import { Film, Mix, Moment, Sound, Speech, Tempo } from "corte-video"
 import { Pampa } from "./score.ts"
 import * as Sounds from "./sounds.ts"
@@ -26,12 +26,12 @@ export const cast = [
 ] as const
 
 /** Where a line is said, from its start to its end: what a picture keys to. */
-export const Said = Schema.Struct({ start: Moment.Moment, end: Moment.Moment })
+export const Said = Moment.Range
 
-const said = ({ start, end }: typeof Said.Type) => ({ start, end })
+const said = ({ start, end }: Moment.Range): Moment.Range => ({ start, end })
 
 /** A walk, from its first step to where it stops: what its picture moves over. */
-export const Walk = Schema.Struct({ start: Moment.Moment, end: Moment.Moment })
+export const Walk = Moment.Range
 
 /**
  * A walk's steps: `sound` on each, the first `lead` into the walk and one every `stride` after it,
@@ -39,7 +39,7 @@ export const Walk = Schema.Struct({ start: Moment.Moment, end: Moment.Moment })
  * is walked while the script goes on.
  */
 const steps = (
-  walk: typeof Walk.Type,
+  walk: Moment.Range,
   sound: Sound.Sound,
   gait: { readonly lead: Duration.Input; readonly stride: Duration.Input },
 ) =>

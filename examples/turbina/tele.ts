@@ -35,7 +35,7 @@ const inner = (box: Box, share: number): Box => ({
 })
 
 /** The set: the television, Spot beside it, and the pampa gone strange. */
-const set = (frame: number, beat: Beat): Array<Entry> => {
+const set = (seconds: number, beat: Beat): Array<Entry> => {
   const look =
     Math.floor(beat.index / 8) % 2 === 0
       ? heading([1.25, 0, 0.25], [0, 0.7, 5])
@@ -51,21 +51,21 @@ const set = (frame: number, beat: Beat): Array<Entry> => {
       },
       cow({ position: [1.25, 0.08 * (1 - beat.phase) ** 2, 0.25], heading: look, texture: "skin" }),
     ],
-    { ground: "#E58AD6", spin: frame * 9 },
+    { ground: "#E58AD6", spin: seconds * 270 },
   )
 }
 
-/** The world seen from `distance`, drawn in `box`, with what its screen shows drawn over it, `depth` deep. Recursive, so its return type is written out. */
+/** The world `seconds` into the shot, seen from `distance`, drawn in `box`, with what its screen shows drawn over it, `depth` deep. Recursive, so its return type is written out. */
 const TeleScreen = (
   h: Video.H,
-  frame: number,
+  seconds: number,
   time: number,
   beat: Beat,
   distance: number,
   box: Box,
   depth: number,
 ): Video.Content => {
-  const world = air(acidSky(0.85), cameraAt(distance), set(frame, beat), {
+  const world = air(acidSky(0.85), cameraAt(distance), set(seconds, beat), {
     bloom: { strength: 0.6, threshold: 0.79, radius: 20 },
   })
   const share = near / distance
@@ -77,7 +77,7 @@ const TeleScreen = (
       world,
       [
         Skin(h, {
-          frame,
+          seconds,
           missing: 1,
           rainbow: 0.6,
           hue: time * 120 + depth * 90,
@@ -89,7 +89,7 @@ const TeleScreen = (
     depth <= 0 || glass.height < 2
       ? h.group()
       : h.group.style({ clip: { ...glass, radius: glass.height * 0.04 } }).children(
-          TeleScreen(h, frame, time, beat, far, glass, depth - 1),
+          TeleScreen(h, seconds, time, beat, far, glass, depth - 1),
           // Scanlines, fading out as the screen becomes the frame, so the loop closes on the same picture.
           h.group
             .style({ opacity: 0.22 * (1 - share ** 2) * (level % 2 === 0 ? 1 : 0.8) })
@@ -114,15 +114,14 @@ export const Tele = Video.view({
   reads: { time: Video.Time, cut: Cut.Cut },
   view: (h) => {
     const now = h.reads.time
-    const { frame } = now
     const time = filmTime(now)
     const beat = beatNow(h.reads.cut, now)
-    const kick = pulse(h.reads.cut, now, 5)
+    const kick = pulse(h.reads.cut, now, 0.15)
     // Half a dolly in when the shot starts, so each ends on a bar.
     const through = (beat.index + beat.phase + cycle / 2) % cycle
     const distance = far * (near / far) ** (through / cycle)
-    // Snow for the first three frames through the screen.
-    const snow = Math.max(0, 1 - (through * beat.frames) / 3)
+    // Snow for the first tenth of a second through the screen.
+    const snow = Math.max(0, 1 - (through * beat.seconds) / 0.1)
     return h.group(
       TripView(
         h,
@@ -135,7 +134,7 @@ export const Tele = Video.view({
           hue: time * 0.6,
           zoom: 1 + 0.03 * kick,
         },
-        [TeleScreen(h, frame, time, beat, distance, frameBox, 3)],
+        [TeleScreen(h, now.age, time, beat, distance, frameBox, 3)],
       ),
       snow <= 0
         ? h.group()
@@ -150,7 +149,7 @@ export const Tele = Video.view({
       h.rect
         .style({
           fill: "#FFFFFF",
-          opacity: 0.12 * kick * Animation.progress(frame, { from: 0, to: 10, easing: Easing.easeOut }),
+          opacity: 0.12 * kick * Animation.progress(now, { length: "0.3 seconds" }, { easing: Easing.easeOut }),
         })
         .geometry(full),
     )

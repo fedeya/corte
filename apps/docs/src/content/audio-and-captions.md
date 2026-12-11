@@ -472,8 +472,10 @@ const Pulse = Video.view({
     // How loud the lows are in this frame, from 0 at their quiet to 1 at their loud, as a radius.
     const swell = Option.getOrElse(Cut.level(h.reads.cut, bass, now.at, { relative: true }), () => 0)
     const r = 80 + 160 * swell
-    // White for three frames from each kick.
-    const flash = Option.exists(Cut.onset(h.reads.cut, bass, now.at), (on) => Video.since(now, on.from) < 3)
+    // White for a tenth of a second from each kick.
+    const flash = Option.exists(Cut.onset(h.reads.cut, bass, now.at), (on) =>
+      Video.within(now, { start: on.from, length: "0.1 seconds" }),
+    )
     // The music's spectrum in 16 bars, low first, each from 0 to 1.
     const bands = Option.getOrElse(
       Cut.spectrum(h.reads.cut, music, now.at, { bands: 16, relative: true }),

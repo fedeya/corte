@@ -10,9 +10,12 @@ export { component, type Drawn, type DrawnInput, type Elements, type FilterInput
 export {
   at,
   during,
+  type Edge,
   Fonts,
+  frame,
   makeNow,
   Now,
+  posterize,
   type Provided,
   room,
   shutter,
@@ -22,6 +25,7 @@ export {
   Time,
   type Timed,
   type Window,
+  within,
 } from "./shared.ts"
 
 /**
@@ -148,7 +152,7 @@ type ViewHelper<Props, Sl extends string, SR extends ViewReads> = Component.View
  *     const now = h.reads.time
  *     return h.label
  *       .geometry({ align: "center" })
- *       .style({ fontSize: 96, fill: "#FFFFFF", opacity: Animation.progress(now.frame, { from: 0, to: 20 }) })
+ *       .style({ fontSize: 96, fill: "#FFFFFF", opacity: Animation.progress(now, { length: "0.6 seconds" }) })
  *       .children(h.props.text)
  *   },
  * })

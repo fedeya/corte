@@ -1,5 +1,6 @@
-import { Effect, Option, Result, Schema } from "effect"
+import { Duration, Effect, Option, Result, Schema } from "effect"
 import { Animation, Assets, Easing, Film, Path, Video } from "corte-video"
+import type { Moment } from "corte-video"
 import { Valley } from "../cuadro/media.ts"
 import { inter } from "../hello-video/settings.ts"
 
@@ -55,8 +56,19 @@ const poster = (
       h.rect.geometry({ at: { x: 54, y: 618 }, width: 50, height: 5 }).style({ fill: accent, radius: 2 }),
     )
 
-const progressAt = ({ frame, durationInFrames }: Video.Now, { lead = 0, hold = 0 } = {}) =>
-  Animation.progress(frame, { from: lead, to: durationInFrames - 1 - hold, easing: Easing.easeInOut })
+/**
+ * How far through its shot a move is, easing in and out: it starts `lead` into the shot and arrives
+ * `hold` before the shot ends, however long the shot is.
+ */
+const progressAt = (
+  now: Video.Now,
+  { lead = "0 seconds", hold = "0 seconds" }: { readonly lead?: Moment.Span; readonly hold?: Moment.Span } = {},
+) => {
+  // Where the move arrives, counted from the shot's start as a window's end is: the shot's length
+  // less the hold.
+  const arrives = Duration.seconds(now.age + now.remaining - Duration.toSeconds(hold))
+  return Animation.progress(now, { start: lead, end: arrives }, { easing: Easing.easeInOut })
+}
 
 // A route preview can keep the map and the moving marker in one coordinate space.
 const hills = Array.from({ length: 14 }, (_, index) => {
@@ -74,7 +86,7 @@ const Route = Video.view({
   reads: { time: Video.Time },
   view: (h) => {
     const { path } = h.props
-    const progress = progressAt(h.reads.time, { lead: 6, hold: 14 })
+    const progress = progressAt(h.reads.time, { lead: "0.25 seconds", hold: "0.6 seconds" })
     const visible = Path.trim(path, { from: 0, to: progress })
     const { position, tangent } = Path.sample(path, progress)
     const rotation = (Math.atan2(tangent.y, tangent.x) * 180) / Math.PI
@@ -108,7 +120,10 @@ const Brush = Video.view({
   props,
   reads: { time: Video.Time },
   view: (h) => {
-    const visible = Path.trim(h.props.path, { from: 0, to: progressAt(h.reads.time, { lead: 6, hold: 15 }) })
+    const visible = Path.trim(h.props.path, {
+      from: 0,
+      to: progressAt(h.reads.time, { lead: "0.25 seconds", hold: "0.7 seconds" }),
+    })
     return poster(h, {
       heading: "TRANSICIÓN",
       title: ["La imagen", "sale del", "pincel"],
@@ -135,7 +150,7 @@ const Glint = Video.view({
   reads: { time: Video.Time },
   view: (h) => {
     const { path } = h.props
-    const end = progressAt(h.reads.time, { hold: 6 }) * 1.18
+    const end = progressAt(h.reads.time, { hold: "0.3 seconds" }) * 1.18
     const glint = Path.trim(path, { from: end - 0.18, to: end })
     return poster(h, {
       heading: "CIERRE DE MARCA",
@@ -168,7 +183,7 @@ const Lights = Video.view({
   name: "PathLights",
   reads: { time: Video.Time },
   view: (h) => {
-    const stretch = progressAt(h.reads.time, { lead: 8, hold: 10 })
+    const stretch = progressAt(h.reads.time, { lead: "0.3 seconds", hold: "0.5 seconds" })
     const cable = readPath(`M118 446 C228 446 242 ${240 - 240 * stretch} 411 270 S570 446 ${605 + 54 * stretch} 390`)
     const { x, y, width, height } = Path.bounds(cable)
     const lights = Path.resample(cable, { maxSpacing: 23 }).flatMap(({ points }) => points)
@@ -200,7 +215,7 @@ const Plate = Video.view({
   props: Schema.Struct({ plate: Path.Region, windows: Path.Region }),
   reads: { time: Video.Time },
   view: (h) => {
-    const edge = 80 + 620 * progressAt(h.reads.time, { lead: 8, hold: 14 })
+    const edge = 80 + 620 * progressAt(h.reads.time, { lead: "0.3 seconds", hold: "0.6 seconds" })
     const slit = readRegion(`M0 0 H${edge} V624 H0 Z`)
     const opening = Result.getOrThrow(Path.intersect(h.props.windows, slit))
     const face = Result.getOrThrow(Path.subtract(h.props.plate, opening))
@@ -230,7 +245,7 @@ const Sticker = Video.view({
   props: Schema.Struct({ mark: Path.Region }),
   reads: { time: Video.Time },
   view: (h) => {
-    const distance = 24 * progressAt(h.reads.time, { lead: 8, hold: 14 })
+    const distance = 24 * progressAt(h.reads.time, { lead: "0.3 seconds", hold: "0.6 seconds" })
     const backing = Result.getOrThrow(Path.offset(h.props.mark, { distance, join: "round" }))
     return poster(h, {
       heading: "STICKER",
@@ -253,8 +268,9 @@ const Wave = Video.view({
   props,
   reads: { time: Video.Time },
   view: (h) => {
-    const phase = h.reads.time.frame / 12
-    const amplitude = 48 * progressAt(h.reads.time, { lead: 8, hold: 14 })
+    // The wave travels two radians a second.
+    const phase = h.reads.time.age * 2
+    const amplitude = 48 * progressAt(h.reads.time, { lead: "0.3 seconds", hold: "0.6 seconds" })
     const waved = Result.getOrThrow(
       Path.warp(h.props.path, ({ x, y }) => ({ x, y: y + amplitude * Math.sin(x / 94 - phase) }), {
         maxSegmentLength: 5,

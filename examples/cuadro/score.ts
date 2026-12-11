@@ -527,6 +527,9 @@ const playing = (cues: ReadonlyArray<Cue>) =>
  */
 export const today = { build: 8, slams: 12, setup: 16 } as const
 
+/** The beat the demo turns on: its drums and its tune come in, and the picture drops into the tunnel. */
+export const demoscene = { drop: 6 } as const
+
 const sections: Readonly<Record<Era, () => ReadonlyArray<Cue>>> = {
   // The pit piano: a bar of the picture alone, then stride, and the tune from the fourth bar.
   horse: () => {
@@ -625,13 +628,13 @@ const sections: Readonly<Record<Era, () => ReadonlyArray<Cue>>> = {
         const at = index * 4 + step / 4
         deck.play(bassline, at, root + 12 + (riff[step] ?? 0), 0.2, step % 4 === 0 ? 1 : 0.75, 0)
         deck.hit(`hat ${step}`, at, () => hat(false, 1, step), step % 2 === 0 ? 0.6 : 1, 0.3)
-        if (at >= 6) {
+        if (at >= demoscene.drop) {
           if (step % 4 === 0) deck.hit("kick", at, () => kick())
           if (step % 8 === 4) deck.hit("snare 3", at, () => snare(), 1, -0.1)
         }
       }
     }
-    deck.melody(saws, 6, theme, { to: 6, velocity: 1.1, pan: 0.15 })
+    deck.melody(saws, demoscene.drop, theme, { to: 6, velocity: 1.1, pan: 0.15 })
     return deck.cues
   },
   // The nineties: an electric piano, a sub, a drum machine, and the tune on a bell.

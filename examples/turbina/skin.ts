@@ -9,7 +9,8 @@ export const SpotTexture = Assets.image("SpotTexture", new URL("./assets/spot/sp
 export type Eyes = "plain" | "closed" | "spiral" | "pinned" | "wide" | "checker"
 
 export interface SkinProps {
-  readonly frame: number
+  /** How long the shot that draws her has run, in seconds: what crawls, scrolls and turns on her goes by it. */
+  readonly seconds: number
   /** Her dark spots become magenta and black squares, from 0 to 1. */
   readonly missing?: number
   /** A rainbow over her hide, from 0 to 1, turned `hue` degrees. */
@@ -45,7 +46,7 @@ const spiral = (cx: number, cy: number, radius: number, turn: number) => {
   return points.join(" ")
 }
 
-const DrawEyes = (h: Video.H, eyes: Eyes, frame: number) => {
+const DrawEyes = (h: Video.H, eyes: Eyes, seconds: number) => {
   if (eyes === "plain") return h.group()
   return h.group(
     ...eyesAt.map(({ x, y }, index) => {
@@ -71,7 +72,7 @@ const DrawEyes = (h: Video.H, eyes: Eyes, frame: number) => {
               .style({ transform: { origin: { x: 0, y: 0 }, scaleY: eye.ry / eye.rx } })
               .children(
                 h.path
-                  .source(spiral(0, 0, eye.rx + 3, frame * 0.5 * (index === 0 ? 1 : -1)))
+                  .source(spiral(0, 0, eye.rx + 3, seconds * 15 * (index === 0 ? 1 : -1)))
                   .style({ stroke: { color: "#000000", width: 2.6 } }),
               ),
           )
@@ -132,7 +133,7 @@ const Checkerboard = (h: Video.H, cell: number, offset: number) => {
 /** The skin, as the children of an `h.texture` named `name`. */
 export const Skin = (
   h: Video.H,
-  { frame, missing = 0, rainbow = 0, hue = 0, crawl = 0, eyes = "plain" }: SkinProps,
+  { seconds, missing = 0, rainbow = 0, hue = 0, crawl = 0, eyes = "plain" }: SkinProps,
   name = "skin",
 ) =>
   h.texture
@@ -146,14 +147,14 @@ export const Skin = (
         : h.group.style({ opacity: Math.min(1, crawl) }).children(
             ...Array.from({ length: 22 }, (_, index) => {
               const x =
-                (Animation.random(41, index, 0) * size + frame * (1.2 + Animation.random(41, index, 1) * 2.5)) % size
-              const y = Animation.random(41, index, 2) * 600 + 40 * Animation.noise(frame / 30, index)
+                (Animation.random(41, index, 0) * size + seconds * (36 + Animation.random(41, index, 1) * 75)) % size
+              const y = Animation.random(41, index, 2) * 600 + 40 * Animation.noise(seconds, index)
               const r = 26 + 40 * Animation.random(41, index, 3)
               return h.ellipse
                 .geometry({
                   at: { x: x, y: y },
                   anchor: "center",
-                  width: 2 * (r * (1 + 0.3 * Animation.noise(frame / 20, index + 9))),
+                  width: 2 * (r * (1 + 0.3 * Animation.noise(seconds * 1.5, index + 9))),
                   height: 2 * (r * 0.7),
                 })
                 .style({ fill: "#404040" })
@@ -164,7 +165,7 @@ export const Skin = (
         ? h.group()
         : h.group
             .style({ blend: "lighten", opacity: Math.min(1, missing) })
-            .children(...Checkerboard(h, 32, (frame * 2) % 64)),
+            .children(...Checkerboard(h, 32, (seconds * 60) % 64)),
       rainbow <= 0
         ? h.group()
         : h.group
@@ -183,5 +184,5 @@ export const Skin = (
                   }),
                 }),
             ),
-      DrawEyes(h, eyes, frame),
+      DrawEyes(h, eyes, seconds),
     )

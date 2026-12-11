@@ -39,7 +39,7 @@ const Clock = Video.view({
   name: "Clock",
   reads: { time: Video.Time },
   view: (h) =>
-    h.label.geometry({ at: { x: 0, y: 20 }, anchor: { y: "baseline" } }).children(`frame ${h.reads.time.frame}`),
+    h.label.geometry({ at: { x: 0, y: 20 }, anchor: { y: "baseline" } }).children(`frame ${Video.frame(h.reads.time)}`),
 })
 
 const seconds = (moment: Moment.Moment) => Number(Moment.toSeconds(moment).toFixed(6))

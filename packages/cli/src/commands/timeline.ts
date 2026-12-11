@@ -181,6 +181,8 @@ const describeEasing = (easing: Easing.Easing | undefined) => {
       return ` (Bézier ${easing.x1}, ${easing.y1}, ${easing.x2}, ${easing.y2})`
     case "Steps":
       return ` (steps(${easing.count}))`
+    case "Spring":
+      return ` (spring past by ${easing.overshoot})`
     case "Piecewise":
       return ` (curve with ${easing.points.length} points)`
     case undefined:

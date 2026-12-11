@@ -1,6 +1,6 @@
 import { Easing, Animation, Moment, Scene, Space, Video } from "corte-video"
 import { Schema } from "effect"
-import { clamp01, full, lerp, type Part, Said, Stamp, Vignette } from "./look.ts"
+import { clamp01, full, lerp, type Part, pose, Stamp, through, Vignette } from "./look.ts"
 import { GallopClip } from "./media.ts"
 import { Stage, type StageThing, Tunnel } from "./sources.ts"
 import { height, width } from "./timeline.ts"
@@ -10,17 +10,22 @@ import { Black, Mono, Pixel, Term } from "./fonts.ts"
 // worlds of triangles.
 
 /**
- * The horse of 1878 again, as a sprite: its paper burned to white, its silhouette to black. It fills
- * what holds it, or runs in `box`.
+ * The horse of 1878 again, as a sprite, running at fifteen photographs a second from the start of
+ * the stretch `running` is of, or for so many seconds since a mark: its paper burned to white, its
+ * silhouette to black. It fills what holds it, or runs in `box`.
  */
-const Sprite = (h: Video.H, frame: number, box?: { x: number; y: number; width: number; height: number }) =>
+const Sprite = (
+  h: Video.H,
+  running: Video.Now | number,
+  box?: { x: number; y: number; width: number; height: number },
+) =>
   h.group
     .geometry(box === undefined ? full : {})
     .style({ color: { contrast: 2.6, brightness: 1.35, saturate: 0 } })
     .children(
       h.video
         .source(GallopClip)
-        .time(((Math.floor(frame / 2) % 11) + 0.5) / 12)
+        .time(((pose(running, 15) % 11) + 0.5) / 12)
         .geometry(box === undefined ? full : { at: { x: box.x, y: box.y }, width: box.width, height: box.height })
         .style({ fit: "cover" }),
     )
@@ -37,18 +42,22 @@ const Pointer = (h: Video.H) =>
     .style({ fill: "#000000", stroke: { color: "#FFFFFF", width: 4, join: "miter" } })
 
 /** The moments of the pixels: the desktop gives way to a game, the game turns to color, and the cabinet speaks. */
-export const PixelMarks = Schema.Struct({ game: Moment.Moment, color: Moment.Moment, arcade: Said })
+export const PixelMarks = Schema.Struct({ game: Moment.Moment, color: Moment.Moment, arcade: Moment.Range })
 
 export const PixelEra: Part<typeof PixelMarks.Type> = (h, now, ctx, marks) => {
-  const { frame } = now
   // One pixel at a time: the picture comes through finer on every beat.
   const steps = [1 / 160, 1 / 96, 1 / 48, 1 / 24, 1 / 12, 1 / 6]
   const fine = steps[Math.min(steps.length - 1, ctx.beats(now))] ?? 1
+  // Seconds into the game, once the desktop has given way to it.
   const game = Video.since(now, marks.game)
-  const colored = Video.since(now, marks.color) >= 0
-  const mac = game < 0
-  const travel = { x: 1300 + 260 * Animation.noise(frame / 25, 51), y: 700 + 160 * Animation.noise(frame / 25, 52) }
-  const scroll = game * 18
+  const mac = !Video.within(now, { start: marks.game })
+  const colored = Video.within(now, { start: marks.color })
+  const travel = {
+    x: 1300 + 260 * Animation.noise(now.age * 1.2, 51),
+    y: 700 + 160 * Animation.noise(now.age * 1.2, 52),
+  }
+  // The ground goes by at 540 pixels a second.
+  const scroll = game * 540
   const hills = Array.from({ length: 6 }, (_, index) => {
     const x = ((((index * 520 - scroll * 0.35) % 3120) + 3120) % 3120) - 600
     return h.ellipse
@@ -60,8 +69,11 @@ export const PixelEra: Part<typeof PixelMarks.Type> = (h, now, ctx, marks) => {
     return h.rect.geometry({ at: { x: x, y: 880 }, width: 80, height: 200 }).style({ fill: "#3A3A3A" })
   })
   const palette = colored ? arcade : gameBoy
-  const blink = Math.floor(frame / 8) % 2 === 0
-  const ready = Video.since(now, marks.arcade.start) >= 0
+  // What the game says: for a coin, a moment into it, and that it's ready, once the cabinet speaks.
+  // Each blinks twice a second from when it comes up.
+  const coin = Moment.add(marks.game, "0.2 seconds")
+  const ready = marks.arcade.start
+  const lit = (since: Moment.Moment) => pose(Video.since(now, since), 4) % 2 === 0
   return h.group(
     mac
       ? h.layer
@@ -121,7 +133,7 @@ export const PixelEra: Part<typeof PixelMarks.Type> = (h, now, ctx, marks) => {
                           h.layer
                             .geometry(full)
                             .style({ resolution: fine, sampling: "pixelated" })
-                            .children(Sprite(h, frame)),
+                            .children(Sprite(h, now)),
                         ),
                     ),
                 ),
@@ -161,35 +173,34 @@ export const PixelEra: Part<typeof PixelMarks.Type> = (h, now, ctx, marks) => {
               .children(
                 h.label
                   .style({ fontSize: 64, fill: "#1E1E1E", font: Pixel })
-                  .children(`SCORE ${String(1878 + game * 7).padStart(6, "0")}`),
+                  .children(`SCORE ${String(Math.round(1878 + game * 210)).padStart(6, "0")}`),
               ),
             h.group
               .geometry(full)
               .overlap({ padding: { top: 290 }, align: { x: "center", y: "start" } })
               .children(
-                ...(ready
+                ...(Video.within(now, { start: ready })
                   ? [
                       h.label
-                        .style({ fontSize: 96, fill: "#000000", font: Pixel, opacity: blink ? 1 : 0.15 })
+                        .style({ fontSize: 96, fill: "#000000", font: Pixel, opacity: lit(ready) ? 1 : 0.15 })
                         .children("PLAYER 1 READY"),
                     ]
-                  : game >= 6
+                  : Video.within(now, { start: coin })
                     ? [
                         h.label
-                          .style({ fontSize: 80, fill: "#141414", font: Pixel, opacity: blink ? 1 : 0 })
+                          .style({ fontSize: 80, fill: "#141414", font: Pixel, opacity: lit(coin) ? 1 : 0 })
                           .children("INSERT COIN"),
                       ]
                     : []),
               ),
           ),
-    Stamp(h, frame, ctx, {
+    Stamp(h, now, ctx, {
       text: "1984",
       font: Pixel,
       fill: mac ? "#FFFFFF" : (palette.at(-1) ?? "#FFFFFF"),
       size: 170,
       small: 44,
       stroke: { color: "#000000", width: 18 },
-      start: 2,
       top: 150,
     }),
   )
@@ -201,9 +212,9 @@ const scrollText =
   "CUADRO PRESENTS A 64K INTRO IN TYPESCRIPT  ***  NO GPU WAS HARMED  ***  GREETINGS TO MUYBRIDGE, MELIES AND EVERY FRAME  ***  CORTE 2026  ***  "
 
 /** Stars rushing at the screen, projected by hand: x and y over depth. */
-const Starfield = (h: Video.H, frame: number): ReadonlyArray<Video.Content> =>
+const Starfield = (h: Video.H, seconds: number): ReadonlyArray<Video.Content> =>
   Array.from({ length: 160 }, (_, index) => {
-    const depth = 1 - ((Animation.random(61, index, 2) + frame * 0.012) % 1)
+    const depth = 1 - ((Animation.random(61, index, 2) + seconds * 0.36) % 1)
     const x = (Animation.random(61, index, 0) - 0.5) * 2
     const y = (Animation.random(61, index, 1) - 0.5) * 2
     const size = (1 - depth) * 7 + 1
@@ -216,9 +227,9 @@ const Starfield = (h: Video.H, frame: number): ReadonlyArray<Video.Content> =>
       .style({ fill: "#FFFFFF", opacity: clamp01((1 - depth) * 1.4) })
   })
 
-const Copper = (h: Video.H, frame: number): ReadonlyArray<Video.Content> =>
+const Copper = (h: Video.H, seconds: number): ReadonlyArray<Video.Content> =>
   ["#FF2E63", "#FF9F1C", "#F9F871", "#2EC4B6", "#3A86FF", "#B517FF"].map((color, index) => {
-    const y = height / 2 + Math.sin(frame * 0.06 + index * 0.55) * 330
+    const y = height / 2 + Math.sin(seconds * 1.8 + index * 0.55) * 330
     return h.rect.geometry({ at: { x: 0, y: y - 22 }, width, height: 44 }).style({
       fill: Scene.Gradient.Linear({
         from: { x: 0, y: 0 },
@@ -231,6 +242,9 @@ const Copper = (h: Video.H, frame: number): ReadonlyArray<Video.Content> =>
       }),
     })
   })
+
+/** The moment the stars and the logo give way to the tunnel, on the score's drop. */
+export const DemoMarks = Schema.Struct({ tunnel: Moment.Moment })
 
 /** A sine wave across the frame, for text to ride. */
 const wave = (phase: number) => {
@@ -255,21 +269,24 @@ const chrome: Scene.Fill = Scene.Gradient.Linear({
   ],
 })
 
-export const Demo: Part = (h, { frame }, ctx) => {
-  const tunnel = frame >= 90
+export const Demo: Part<typeof DemoMarks.Type> = (h, now, ctx, marks) => {
+  const seconds = now.age
+  // Stars and the logo, then the tunnel, where the drums come in.
+  const tunnel = Video.within(now, { start: marks.tunnel })
   const logo = Array.from(new Intl.Segmenter().segment("CUADRO"), (part) => part.segment)
   const spacing = 190
-  const scroll = lerp(1.05, -1.9, frame / 180)
+  // The scroller crosses the frame once, all through the era.
+  const scroll = lerp(1.05, -1.9, through(now))
   return h.group(
     h.rect.style({ fill: "#000000" }).geometry(full),
     ...(tunnel
       ? [
           h.pixels
-            .source(Tunnel.with({ time: (frame - 90) / 30 }))
+            .source(Tunnel.with({ time: Video.since(now, marks.tunnel) }))
             .geometry(full)
             .style({ resolution: 1 / 3, sampling: "pixelated" }),
         ]
-      : [...Starfield(h, frame), h.group.style({ blend: "screen", opacity: 0.85 }).children(...Copper(h, frame))]),
+      : [...Starfield(h, seconds), h.group.style({ blend: "screen", opacity: 0.85 }).children(...Copper(h, seconds))]),
     ...(tunnel
       ? []
       : [
@@ -291,8 +308,8 @@ export const Demo: Part = (h, { frame }, ctx) => {
                         font: Black,
                         stroke: { color: "#0B0B2E", width: 8, join: "round" },
                         textAlign: "center",
-                        translate: { x: 0, y: -Math.abs(Math.sin(frame * 0.16 + index * 0.6)) * 70 },
-                        transform: { scaleX: 1 + 0.12 * Math.sin(frame * 0.2 + index), skewX: -10 },
+                        translate: { x: 0, y: -Math.abs(Math.sin(seconds * 4.8 + index * 0.6)) * 70 },
+                        transform: { scaleX: 1 + 0.12 * Math.sin(seconds * 6 + index), skewX: -10 },
                       })
                       .children(letter),
                   ),
@@ -301,7 +318,7 @@ export const Demo: Part = (h, { frame }, ctx) => {
         ]),
     h.group.style({ shadow: { x: 6, y: 6, blur: 0, color: "#000000", opacity: 1 } }).children(
       h.label
-        .geometry({ at: { x: 0, y: 930 }, path: { d: wave(frame * 0.25), offset: scroll } })
+        .geometry({ at: { x: 0, y: 930 }, path: { d: wave(seconds * 7.5), offset: scroll } })
         .style({
           fontSize: 52,
           fill: Scene.Gradient.Linear({
@@ -316,7 +333,7 @@ export const Demo: Part = (h, { frame }, ctx) => {
         })
         .children(scrollText),
     ),
-    Stamp(h, frame, ctx, { text: "1993", font: Term, fill: "#7CFF6B", size: 300, small: 80, start: 2 }),
+    Stamp(h, now, ctx, { text: "1993", font: Term, fill: "#7CFF6B", size: 300, small: 80 }),
   )
 }
 
@@ -329,11 +346,13 @@ const sphere = [1.7, 1.1, 3.0] as const
 /** The moment the facets go smooth. */
 export const TriangleMarks = Schema.Struct({ smooth: Moment.Moment })
 
+const teapotPop = Easing.spring({ overshoot: 0.23 })
+
 export const Triangles: Part<typeof TriangleMarks.Type> = (h, now, ctx, marks) => {
-  const { frame } = now
-  const smoothed = Video.since(now, marks.smooth)
-  const smooth = smoothed >= 0
-  const orbit = Animation.progress(frame, { from: 0, to: 240, easing: Easing.easeInOut })
+  const seconds = now.age
+  const smooth = Video.within(now, { start: marks.smooth })
+  // The camera orbits all through the era.
+  const orbit = Animation.progress(now, {}, { easing: Easing.easeInOut })
   const angle = ((215 + 85 * orbit) * Math.PI) / 180
   const camera: Space.Camera = {
     position: [lerp(10, 8.2, orbit) * Math.cos(angle), lerp(4.6, 2.9, orbit), lerp(10, 8.2, orbit) * Math.sin(angle)],
@@ -341,7 +360,8 @@ export const Triangles: Part<typeof TriangleMarks.Type> = (h, now, ctx, marks) =
     projection: { kind: "perspective", fov: 36 },
   }
   const box = { x: 0, y: 0, width, height }
-  const appear = Animation.spring({ frame: smoothed, fps: now.fps, damping: 11 })
+  // The teapot pops in where the facets go smooth.
+  const appear = Animation.progress(now, { start: marks.smooth, length: "0.91 seconds" }, { easing: teapotPop })
   const floor: ReadonlyArray<StageThing> = Array.from({ length: 144 }, (_, index) => ({
     mesh: "box",
     position: [(index % 12) - 5.5, -0.1, Math.floor(index / 12) - 5.5],
@@ -350,13 +370,13 @@ export const Triangles: Part<typeof TriangleMarks.Type> = (h, now, ctx, marks) =
   }))
   const things: ReadonlyArray<StageThing> = [
     ...floor,
-    ...(smoothed < 0
+    ...(!smooth
       ? []
       : [
           {
             mesh: "teapot",
             position: [0, 0, 0],
-            rotation: [0, 160 + frame * 0.6, 0],
+            rotation: [0, 160 + seconds * 18, 0],
             scale: Math.max(0.001, 1.25 * appear),
             color: "#FFFFFF",
           } satisfies StageThing,
@@ -366,12 +386,12 @@ export const Triangles: Part<typeof TriangleMarks.Type> = (h, now, ctx, marks) =
     { mesh: smooth ? "vase" : "vaseLow", position: [-1.9, 0, 3.2], scale: 1.4, color: "#2BD47D" },
     {
       mesh: "star",
-      position: [3.4, 2.3 + 0.25 * Math.sin(frame / 12), 1.0],
-      rotation: [0, frame * 3, 0],
+      position: [3.4, 2.3 + 0.25 * Math.sin(seconds * 2.5), 1.0],
+      rotation: [0, seconds * 90, 0],
       scale: 1.4,
       color: "#A970FF",
     },
-    { mesh: "box", position: [0.3, 0.45, 4.8], rotation: [0, 30 + frame * 0.5, 0], scale: 0.9, color: "#FF9F1C" },
+    { mesh: "box", position: [0.3, 0.45, 4.8], rotation: [0, 30 + seconds * 15, 0], scale: 0.9, color: "#FF9F1C" },
   ]
   const label = (point: readonly [number, number, number], text: string, preferred: 1 | -1, shown: number) => {
     let side = preferred
@@ -451,13 +471,18 @@ export const Triangles: Part<typeof TriangleMarks.Type> = (h, now, ctx, marks) =
       [0, 1.45, 0],
       "UTAH TEAPOT · 1975",
       1,
-      Animation.progress(frame, { from: 72, to: 86, easing: Easing.easeOut }),
+      // Its label is drawn a moment after it lands.
+      Animation.progress(
+        now,
+        { start: Moment.add(marks.smooth, "0.4 seconds"), length: "0.45 seconds" },
+        { easing: Easing.easeOut },
+      ),
     ),
     ...label(
       [sphere[0], 2.2, sphere[2]],
       smooth ? "SPHERE · 1,024 TRIANGLES" : "SPHERE · 56 TRIANGLES",
       -1,
-      Animation.progress(frame, { from: 24, to: 38, easing: Easing.easeOut }),
+      Animation.progress(now, { start: "0.8 seconds", length: "0.45 seconds" }, { easing: Easing.easeOut }),
     ),
     ...gizmo,
     h.group
@@ -469,13 +494,12 @@ export const Triangles: Part<typeof TriangleMarks.Type> = (h, now, ctx, marks) =
           .children("PERSPECTIVE · ", h.span.style({ fill: "#DCFF47" }).children(smooth ? "SMOOTH" : "FLAT")),
       ),
     Vignette(h, 0.45),
-    Stamp(h, frame, ctx, {
+    Stamp(h, now, ctx, {
       text: "1995",
       font: Black,
       fill: "#FFFFFF",
       stroke: { color: "#7B2CBF", width: 14 },
       size: 240,
-      start: 2,
     }),
   )
 }

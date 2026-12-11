@@ -13,7 +13,7 @@ subject — not one house style.
   padded backdrop (`fill` or `h.span` `box`) over moving footage. Decorative/atmospheric text and
   logotypes are exempt.
 - **Flash safety** (WCAG 2.1 SC 2.3.1): ≤ 3 high-contrast full-frame flashes (or saturated red
-  flashes) per second (≥ 10 frames apart at 30 fps).
+  flashes) per second (≥ a third of a second apart).
 
 ## Tokens in `look.ts`
 

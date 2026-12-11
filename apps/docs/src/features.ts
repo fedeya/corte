@@ -441,7 +441,7 @@ export const departments: ReadonlyArray<Department> = [
     modules: ["Animation", "Easing", "Moment"],
     features: [
       { title: "Easing and interpolation", text: "Through points, with a curve between each pair." },
-      { title: "Springs", text: "In physical units, the same at 24, 30 or 60 fps." },
+      { title: "Springs", text: "Past the end by as much as you say, and at rest when the window closes." },
       { title: "Typing", text: "A character at a time, emoji and accents whole." },
       { title: "Randomness and noise", text: "The same on every render, for a hand-held drift or a shake." },
     ],

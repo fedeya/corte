@@ -828,10 +828,9 @@ describe("Footage", () => {
           name: "TimedByHand",
           reads: { time: Video.Time },
           view: (h) => {
-            const { frame, fps } = h.reads.time
             return h.video
               .source(Demo)
-              .time(frame / fps)
+              .time(h.reads.time.age)
               .geometry({ at: { x: 0, y: 0 }, width: 64, height: 36 })
           },
         })
@@ -877,7 +876,7 @@ describe("Footage", () => {
             name: label,
             reads: { time: Video.Time },
             view: (h) => {
-              nestBuilt.push(`${label}:${h.reads.time.frame}`)
+              nestBuilt.push(`${label}:${Video.frame(h.reads.time)}`)
               return h.rect.geometry({ width: 64, height: 36 }).style({ fill: "#111111" })
             },
           })

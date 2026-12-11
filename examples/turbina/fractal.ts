@@ -1,4 +1,4 @@
-import { Easing, Cut, Video } from "corte-video"
+import { Animation, Easing, Cut, Video } from "corte-video"
 import { beatNow, filmTime, full, pulse, Vignette } from "./look.ts"
 import { Fractal as Mandelbrot } from "./shaders.ts"
 
@@ -14,11 +14,10 @@ export const Fractal = Video.view({
   reads: { time: Video.Time, cut: Cut.Cut },
   view: (h) => {
     const now = h.reads.time
-    const { frame } = now
     const beat = beatNow(h.reads.cut, now)
-    const kick = pulse(h.reads.cut, now, 6)
-    const through = frame / now.durationInFrames
-    const t = Easing.evaluate(Easing.easeIn, Math.min(1, through)) * 0.35 + through * 0.65
+    const kick = pulse(h.reads.cut, now)
+    // Through the whole shot, a little slower at first.
+    const t = Animation.progress(now, {}, { easing: Easing.easeIn }) * 0.35 + Animation.progress(now) * 0.65
     const height = start.height * (end / start.height) ** t
     // The target stays put as everything round it falls away.
     const share = height / start.height
@@ -27,7 +26,7 @@ export const Fractal = Video.view({
     const iterations = 90 + 75 * Math.log10(start.height / height)
     const phase = filmTime(now) * 1.25 + 0.25 * beat.index
     return h.group(
-      h.pixels.source(Mandelbrot.with({ x, y, height, phase, iterations, angle: frame / 90 })).geometry(full),
+      h.pixels.source(Mandelbrot.with({ x, y, height, phase, iterations, angle: now.age / 3 })).geometry(full),
       h.rect.style({ fill: "#FFFFFF", opacity: 0.18 * kick }).geometry(full),
       Vignette(h, 0.55),
     )

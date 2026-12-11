@@ -5,8 +5,6 @@ import { ClacHops, ink, mid, paper } from "../cast.ts"
 // Three Clacs cross the stage, one bouncing, one on a spring and one easing out, and
 // `corte motion` draws the path each one took (features/stills.sh).
 
-const fps = 30
-const frames = 60
 const Mono = GoogleFonts.JetBrains_Mono({ weight: 500 })
 
 // How far across his lane Clac is, from 0 to 1, and how high over it his feet are.
@@ -60,14 +58,19 @@ const Easings = Video.view({
   name: "Easings",
   reads: { time: Video.Time },
   view: (h) => {
-    const { frame } = h.reads.time
-    const t = Math.min(frame / frames, 1)
+    const now = h.reads.time
+    // Across the stage in two seconds.
+    const crossing = { length: "2 seconds" } as const
+    const t = Animation.progress(now, crossing)
     // Clac dropped on the boards: each bounce lower, and the last ones quicker.
     const bounce = Math.abs(Math.cos(t * Math.PI * 3.5)) * (1 - t) ** 1.6
-    const spring = Animation.spring({ frame, fps, damping: 7 })
-    const easeOut = Animation.progress(frame, {
-      from: 0,
-      to: frames,
+    // Up on a spring: past his height by 40%, and back, each swing smaller.
+    const spring = Animation.progress(
+      now,
+      { length: "1.2 seconds" },
+      { easing: Easing.spring({ overshoot: 0.4 }) },
+    )
+    const easeOut = Animation.progress(now, crossing, {
       easing: Easing.easeOut,
     })
     const bounced = Bounce(h, { props: { across: t, lift: 220 * bounce } })
@@ -87,7 +90,7 @@ const Easings = Video.view({
 
 export default Film.entry(
   Film.make({
-    video: { width: 1920, height: 1080, fps },
+    video: { width: 1920, height: 1080, fps: 30 },
     assets: { fonts: [Mono], images: [ClacHops] },
     timeline: () =>
       Film.shot(Easings, Effect.void, { length: "2.1 seconds" }),

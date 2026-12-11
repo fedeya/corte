@@ -126,7 +126,7 @@ const Insert = (h: Video.H, f: Format, t: number, from: number, to: number) => {
   )
 }
 
-const Stage3 = (h: Video.H, f: Format, at: Staging, t: number, frame: number) => {
+const Stage3 = (h: Video.H, f: Format, at: Staging, t: number, now: Video.Now) => {
   if (at.insert !== undefined && during(t, at.insert.from, at.insert.to)) {
     return Insert(h, f, t, at.insert.from, at.insert.to)
   }
@@ -175,7 +175,7 @@ const Stage3 = (h: Video.H, f: Format, at: Staging, t: number, frame: number) =>
             Crowned(h, "clac-idle", c.x, c.ground, 560 * c.size, 1 - 0.08 * Math.exp(-(t - caughtAt) * 9) - 0.02 * bob)
   const showingFrame = showing && !leaping ? [Evidence(h, c.x, c.ground, 560 * c.size, 1 - 0.012 * bob)] : []
   const machine = [
-    Typewriter(h, m.x, m.ground, t, frame, lines, 420 * m.size),
+    Typewriter(h, m.x, m.ground, t, now, lines, 420 * m.size),
     ...(t < snapAt ? [Sheet(h, m.x + 10 * m.size, m.ground - 290 * m.size, t, lines, 440 * m.size, 46 * m.size)] : []),
   ]
   // Upstage of a machine in front, Clac is behind it; once it leaps, it's over it.
@@ -209,9 +209,9 @@ export const sees = (f: Format) => {
     reads: { time: Video.Time },
     view: (h) => {
       const now = h.reads.time
-      const t = onTwos(now) / fps
-      const scene = t < 9 ? Stage3(h, f, at, t, now.frame) : t < 12 ? Card(h, f, tells, 66) : Card(h, f, well, 86, true)
-      return Printed(h, f, now, Picture(h).children(scene, Dust(h, f, now.frame)))
+      const t = onTwos(now).age
+      const scene = t < 9 ? Stage3(h, f, at, t, now) : t < 12 ? Card(h, f, tells, 66) : Card(h, f, well, 86, true)
+      return Printed(h, f, now, Picture(h).children(scene, Dust(h, f, now)))
     },
   })
   return Film.make({

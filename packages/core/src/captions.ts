@@ -216,8 +216,8 @@ type CaptionReads<S> = ReadsOnly<
  *
  * A caption reads what a shot's view reads: the film's moment, its fonts and its cut, so one styled
  * by the shot it's over finds that shot with `Cut.at` and tells it with `Cut.is`. Its moment is the
- * film's, with `frame` counted from the film's start: `Video.since(now, shot.start)` counts the
- * frames since the cut. Over a transition, `Cut.at` gives the shot that enters from the frame its
+ * film's, with `age` counted from the film's start: `Video.since(now, shot.start)` is the seconds
+ * since the cut. Over a transition, `Cut.at` gives the shot that enters from the frame its
  * cut falls on, halfway through: a caption styled by it changes there, at once.
  *
  * ```ts

@@ -1,6 +1,6 @@
 import { Film, Video } from "corte-video"
 import { keyAssets } from "../keys.ts"
-import { Dust, font, type Format, fps, Print, Printed, Picture, wide } from "../look.ts"
+import { Dust, font, type Format, fps, onTwos, Print, Printed, Picture, wide } from "../look.ts"
 import { Crowned, cues, Flat, Shadow, Stage } from "../stage.ts"
 import { Boards, Curtains, Spotlight } from "../typewriter.ts"
 import { heroClac } from "./Hero.ts"
@@ -20,7 +20,7 @@ export const heroKnown = (f: Format) => {
     view: (h) => {
       const now = h.reads.time
       // Two chuckles a second, each a little hop of the shoulders, on twos.
-      const t = (now.frame - (now.frame % 2)) / fps
+      const t = onTwos(now).age
       const chuckle = Math.abs(Math.sin(t * Math.PI * 2))
       return Printed(
         h,
@@ -34,7 +34,7 @@ export const heroKnown = (f: Format) => {
           Spotlight(h, f, clac.x, 0.7, 260, clac.ground),
           Shadow(h, f, clac.x, 170, clac.ground + 4),
           Crowned(h, "clac-scheme", clac.x, clac.ground, clac.tall, 1 - 0.02 * chuckle),
-          Dust(h, f, now.frame),
+          Dust(h, f, now),
         ),
       )
     },

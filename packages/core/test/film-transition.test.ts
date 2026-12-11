@@ -200,8 +200,8 @@ describe("Transition.make", () => {
         view: (h, { outgoing, incoming, progress }) => {
           const { width, height } = h.reads.size
           seen.push({
-            frame: h.reads.time.frame,
-            duration: h.reads.time.durationInFrames,
+            frame: Video.frame(h.reads.time),
+            duration: Math.round((h.reads.time.age + h.reads.time.remaining) * h.reads.time.fps),
             shots: h.reads.cut.shots.length,
           })
           const gap = progress * (width / 2)

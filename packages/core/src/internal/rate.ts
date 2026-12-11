@@ -58,8 +58,7 @@ const Canonical = Schema.Finite.check(Schema.makeFilter((fps: number) => isCanon
  * message that says what to write. `FrameRate.make` takes a rate as corte keeps it, a whole number
  * or `k * 1000 / 1001`, for a literal; a film's `video` takes a plain number and decodes it.
  *
- * It's a number: a view's motion, `Animation.spring({ frame, fps: now.fps })` or `frame / now.fps`,
- * reads it as one. What counts with a rate, `Moment.toFrame`, `fromFrame` and `formatTimecode`,
+ * It's a number: what counts frames, as `Video.frame(now) / now.fps` does, reads it as one. What counts with a rate, `Moment.toFrame`, `fromFrame` and `formatTimecode`,
  * takes this brand, so a sample rate can't be passed for it.
  *
  * ```ts

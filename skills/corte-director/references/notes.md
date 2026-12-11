@@ -86,8 +86,8 @@ a screening side by side, and let them pick. The pick goes in the taste file's v
   `corte snapshot forget Film.ts --shot <key>`; anything else is a regression to fix. A change
   over the whole frame, each pixel a little off (`pixels` near 1, `mean` low), is often grain or
   noise keyed to the film's frame, which moves when a shot before it does: key it to the shot's
-  frame if it should hold still, or approve it again. Equal frames say those frames survived, not
-  the whole shot, its transitions or its sound.
+  frame, `Video.frame(now)`, if it should hold still, or approve it again. Equal frames say those
+  frames survived, not the whole shot, its transitions or its sound.
 - Render the revision with `corte render Film.ts --output out/film-v2.mp4 --incremental`: what an earlier
   `--incremental` render drew the same is reused, and only what the note changed is drawn and encoded,
   whichever shots that reaches (`incremental.rasterizationsAvoided` and `misses` in `--json`). Compare the sheets of the

@@ -21,14 +21,18 @@ const Showcase = Video.view({
   }),
   reads: { time: Video.Time },
   view: (h) => {
-    const { at, frame, fps, durationInFrames } = h.reads.time
+    const now = h.reads.time
     // The last edit made by now, or the title the film started with.
     const title =
-      h.props.edits.filter((edit) => Moment.isGreaterThanOrEqualTo(at, edit.at)).at(-1)?.title ?? h.props.title
-    const enter = Animation.progress(frame, { from: 0, to: 1.2 * fps, easing: Easing.easeOut })
-    const drift = Math.sin((frame / fps) * (Math.PI / 2)) * 12
-    const progress = (frame + 1) / durationInFrames
-    const counter = String(frame + 1).padStart(3, "0")
+      h.props.edits.filter((edit) => Moment.isGreaterThanOrEqualTo(now.at, edit.at)).at(-1)?.title ?? h.props.title
+    const enter = Animation.progress(now, { length: "1.2 seconds" }, { easing: Easing.easeOut })
+    // Up and down once every four seconds.
+    const drift = Math.sin(now.age * (Math.PI / 2)) * 12
+    // The counter shows frames, so the bar counts them too: this one of the shot's, full on the last.
+    const frame = Video.frame(now) + 1
+    const frames = Math.round((now.age + now.remaining) * now.fps)
+    const progress = frame / frames
+    const counter = String(frame).padStart(3, "0")
 
     // One padded frame in two bands: the words and the picture side by side, and the progress
     // under them. The words keep the kicker at their top and the title in their middle.
@@ -74,7 +78,7 @@ const Showcase = Video.view({
               .geometry({ width: "fill" })
               .children(
                 h.label.style({ fontSize: 24, fill: "#A6BAC3" }).children("NATIVE RENDER PIPELINE"),
-                h.label.style({ fontSize: 24, fill: "#A6BAC3" }).children(`FRAME ${counter} / ${durationInFrames}`),
+                h.label.style({ fontSize: 24, fill: "#A6BAC3" }).children(`FRAME ${counter} / ${frames}`),
               ),
           ),
       )

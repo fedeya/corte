@@ -69,7 +69,7 @@ export const leader = (f: Format) => {
     reads: { time: Video.Time },
     view: (h) => {
       const now = h.reads.time
-      const t = onTwos(now) / fps
+      const t = onTwos(now).age
       // 8 to 4, a beat each; then the 3, which the glove takes.
       const counting = t < steal
       const number = counting ? String(8 - Math.floor(t / beat)) : "3"
@@ -103,13 +103,13 @@ export const leader = (f: Format) => {
                       : Hand(h, "open", "left", wrist, -90, 190),
                   ]
                 : []),
-              Dust(h, f, now.frame),
+              Dust(h, f, now),
             )
         : during(t, steal + 2.5 * beat, 4)
           ? Picture(h).children(Flat(h, f, "#050505"))
           : during(t, 4, 6)
-            ? Picture(h).children(Card(h, f, ["CORTE PICTURES", "presents"], 80), Dust(h, f, now.frame))
-            : Picture(h).children(Title(h, f, linear(t, 6, 6.5)), Dust(h, f, now.frame))
+            ? Picture(h).children(Card(h, f, ["CORTE PICTURES", "presents"], 80), Dust(h, f, now))
+            : Picture(h).children(Title(h, f, linear(t, 6, 6.5)), Dust(h, f, now))
       return Printed(h, f, now, scene)
     },
   })

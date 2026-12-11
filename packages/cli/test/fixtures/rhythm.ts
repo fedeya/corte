@@ -48,7 +48,7 @@ const slide = (name: string, from: number) =>
         .style({ fill: "#203040" })
         .children(
           h.rect
-            .geometry({ at: { x: from + 2 * h.reads.time.frame, y: 60 }, width: 60, height: 60 })
+            .geometry({ at: { x: from + 2 * Video.frame(h.reads.time), y: 60 }, width: 60, height: 60 })
             .style({ fill: "#E8543A" }),
         ),
   })

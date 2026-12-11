@@ -11,8 +11,8 @@ import * as Pipeable from "effect/Pipeable"
 import * as Predicate from "effect/Predicate"
 import * as Schema from "effect/Schema"
 import * as SchemaTransformation from "effect/SchemaTransformation"
-import * as Easing from "./easing.ts"
 import * as Rate from "./internal/rate.ts"
+import * as Span_ from "./internal/span.ts"
 import type { FrameRate } from "./internal/rate.ts"
 
 // A point in a film, as `DateTime` is a point in real time: a whole number of flicks since the film
@@ -128,22 +128,41 @@ export const Moment: Schema.declare<Moment> = Schema.declare(isMoment, {
 export const zero: Moment = new MomentImpl(0)
 
 /**
- * The moment `since` into the film, as `DateTime.make` makes a date: a `Duration`, a number of
- * milliseconds, or `"1.6 seconds"`. Exact for whole milliseconds, to the nearest flick otherwise;
- * `None` for an infinite span, or one longer than a moment holds.
+ * A length of time, as a film writes one: in words, `"0.4 seconds"`, or a `Duration`. Never a bare
+ * number: Effect reads one as milliseconds, and in a film a number beside a moment is as likely
+ * seconds or frames, so the types refuse it, and what gets past them throws. It may be negative,
+ * `"-0.2 seconds"`, for what comes before.
+ *
+ * ```ts
+ * import { Duration } from "effect"
+ * import { Moment } from "corte-video"
+ *
+ * const lead: Moment.Span = "0.3 seconds"
+ * const beat: Moment.Span = Duration.seconds(60 / 128)
+ * export const cue = (hit: Moment.Moment) => [Moment.subtract(hit, lead), Moment.add(hit, beat)]
+ * ```
+ *
+ * @category models
+ */
+export type Span = Span_.Span
+
+/**
+ * The moment `since` into the film, as `DateTime.make` makes a date: `"1.6 seconds"`, or a
+ * `Duration`. Exact for whole milliseconds, to the nearest flick otherwise; `None` for an infinite
+ * span, or one longer than a moment holds.
  *
  * @category constructors
  */
-export const make = (since: Duration.Input): Option.Option<Moment> =>
-  Option.flatMap(Duration.fromInput(since), (span) => fromFlicks(toFlicks(span)))
+export const make = (since: Span): Option.Option<Moment> =>
+  fromFlicks(Span_.flicksOf(Span_.durationOf(since, "Moment.make")))
 
 /**
  * `make`, throwing an `IllegalArgumentError` where `make` gives `None`, as `DateTime.makeUnsafe` does.
  *
  * @category constructors
  */
-export const makeUnsafe = (since: Duration.Input): Moment =>
-  checked(toFlicks(Duration.fromInputUnsafe(since)), String(since))
+export const makeUnsafe = (since: Span): Moment =>
+  checked(Span_.flicksOf(Span_.durationOf(since, "Moment.makeUnsafe")), String(since))
 
 /**
  * Where frame `frame` starts at a frame rate: its first whole flick, so the moment reads back as that
@@ -244,26 +263,61 @@ export const formatTimecode: { (fps: FrameRate): (self: Moment) => string; (self
   })
 
 /**
- * The moment a span later. A span is a `Duration`, as `"0.5 seconds"`; a moment isn't one, so it
- * can't be added by mistake. Throws an `IllegalArgumentError` past what a moment holds.
+ * A stretch of the film between two moments, from `start` up to `end`: what the timeline returns
+ * for a line, a sound, footage and a shot, and what a view takes in its props to draw by one. A
+ * range is a window: `Video.during(h, line, …)`, `Animation.progress(now, line)`.
+ *
+ * ```ts
+ * import { Schema } from "effect"
+ * import { Animation, Moment, Video } from "corte-video"
+ *
+ * // A name tag that is on while its line is said.
+ * export const Tag = Video.view({
+ *   name: "Tag",
+ *   props: Schema.Struct({ line: Moment.Range, name: Schema.String }),
+ *   reads: { time: Video.Time },
+ *   view: (h) =>
+ *     Video.during(h, h.props.line, (now) =>
+ *       h.label.style({ opacity: Animation.progress(now, { length: "0.2 seconds" }) }).children(h.props.name),
+ *     ),
+ * })
+ * ```
+ *
+ * @category models
+ */
+export const Range = Schema.Struct({ start: Moment, end: Moment })
+/**
+ * A range, as `Range` decodes it.
+ *
+ * @category models
+ */
+export type Range = typeof Range.Type
+
+/**
+ * The moment a span later, as `DateTime.addDuration`. A span is a length of time in words,
+ * `"0.5 seconds"`, or a `Duration`; a moment isn't one, nor is a bare number, so neither is added
+ * by mistake. Throws an `IllegalArgumentError` past what a moment holds.
  *
  * @category math
  */
-export const add: { (span: Duration.Input): (self: Moment) => Moment; (self: Moment, span: Duration.Input): Moment } =
-  Function.dual(2, (self: Moment, span: Duration.Input): Moment =>
-    checked(self.flicks + toFlicks(Duration.fromInputUnsafe(span)), `${String(self)} plus ${String(span)}`),
-  )
+export const add: { (span: Span): (self: Moment) => Moment; (self: Moment, span: Span): Moment } = Function.dual(
+  2,
+  (self: Moment, span: Span): Moment =>
+    checked(self.flicks + Span_.flicksOf(Span_.durationOf(span, "Moment.add")), `${String(self)} plus ${String(span)}`),
+)
 
 /**
  * The moment a span earlier; throws as `add` does.
  *
  * @category math
  */
-export const subtract: {
-  (span: Duration.Input): (self: Moment) => Moment
-  (self: Moment, span: Duration.Input): Moment
-} = Function.dual(2, (self: Moment, span: Duration.Input): Moment =>
-  checked(self.flicks - toFlicks(Duration.fromInputUnsafe(span)), `${String(self)} minus ${String(span)}`),
+export const subtract: { (span: Span): (self: Moment) => Moment; (self: Moment, span: Span): Moment } = Function.dual(
+  2,
+  (self: Moment, span: Span): Moment =>
+    checked(
+      self.flicks - Span_.flicksOf(Span_.durationOf(span, "Moment.subtract")),
+      `${String(self)} minus ${String(span)}`,
+    ),
 )
 
 /**
@@ -277,45 +331,6 @@ export const distance: {
 } = Function.dual(2, (self: Moment, that: Moment): Duration.Duration =>
   Duration.seconds((that.flicks - self.flicks) / flicksPerSecond),
 )
-
-/**
- * A motion between two moments, for `Moment.progress`.
- *
- * @category models
- */
-export interface Motion {
-  readonly from: Moment
-  readonly to: Moment
-  /** Linear unless given. */
-  readonly easing?: Easing.Easing
-}
-
-/**
- * How far `self` is along a motion `from` one moment `to` another, from 0 to 1, clamped, through
- * `easing`, linear unless given. At `to` or after it, 1. A motion with `to` not after `from` jumps
- * there: 0 before `to`, 1 from it.
- *
- * ```ts
- * import { Easing, Moment } from "corte-video"
- *
- * const drop = Moment.makeUnsafe("1 second")
- * const land = Moment.makeUnsafe("1.6 seconds")
- * // Halfway between the two, eased in: less than half fallen.
- * export const fallen = Moment.progress(Moment.makeUnsafe("1.3 seconds"), { from: drop, to: land, easing: Easing.easeIn })
- * ```
- *
- * @category motion
- */
-export const progress: { (motion: Motion): (self: Moment) => number; (self: Moment, motion: Motion): number } =
-  Function.dual(2, (self: Moment, { from, to, easing = Easing.linear }: Motion): number => {
-    const linear =
-      to.flicks <= from.flicks
-        ? self.flicks < to.flicks
-          ? 0
-          : 1
-        : (self.flicks - from.flicks) / (to.flicks - from.flicks)
-    return Easing.evaluate(easing, linear)
-  })
 
 /**
  * Earlier first.
@@ -390,13 +405,4 @@ const countOf = (self: Moment, rate: number) => {
     throw new Cause.IllegalArgumentError(`${rate} a second isn't a rate to count a film in`)
   }
   return Number(Rate.floorDiv(BigInt(self.flicks) * BigInt(rate), BigInt(flicksPerSecond)))
-}
-
-// A span in flicks: whole milliseconds are exact, as `"0.6 seconds"` is 423,360,000.
-const toFlicks = (span: Duration.Duration) => {
-  const nanos = Duration.toNanos(span)
-  return Option.isSome(nanos)
-    ? // 705,600,000 flicks a second is 0.7056 a nanosecond: rounded half away from zero.
-      Number((nanos.value * 7056n + (nanos.value < 0n ? -5000n : 5000n)) / 10_000n)
-    : Number.NaN
 }

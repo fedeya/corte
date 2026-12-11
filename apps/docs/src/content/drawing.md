@@ -93,7 +93,7 @@ export const Signature = Video.view({
   reads: { time: Video.Time },
   view: (h) => {
     const length = 660 // the curve is about 656 pixels long: a dash a little longer hides all of it
-    const drawn = Animation.progress(h.reads.time.frame, { from: 0, to: 45, easing: Easing.easeInOut })
+    const drawn = Animation.progress(h.reads.time, { length: "1.5 seconds" }, { easing: Easing.easeInOut })
     return h.path
       .source("M 100 300 C 250 100 400 500 700 300")
       .style({
@@ -320,7 +320,8 @@ export const PlantedFoot = Video.view({
   name: "PlantedFoot",
   reads: { time: Video.Time },
   view: (h) => {
-    const hip = { x: 80, y: 40 + 40 * Animation.progress(h.reads.time.frame, { from: 0, to: 24, easing: Easing.easeInOut }) }
+    const drop = Animation.progress(h.reads.time, { length: "0.8 seconds" }, { easing: Easing.easeInOut })
+    const hip = { x: 80, y: 40 + 40 * drop }
     const floor = { x: 135, y: 169 }
     const pose = Kinematics.reach({
       root: hip,
@@ -369,8 +370,7 @@ export const ReachingPuppet = Video.view({
   name: "ReachingPuppet",
   reads: { time: Video.Time },
   view: (h) => {
-    const { frame, fps } = h.reads.time
-    const t = Animation.progress(frame, { from: 0, to: fps, easing: Easing.easeInOut })
+    const t = Animation.progress(h.reads.time, { length: "1 second" }, { easing: Easing.easeInOut })
     const posed = Rig2D.pose(puppet, {
       root: { at: { x: 90, y: 100 } },
       targets: { arm: { x: 160 + 35 * t, y: 80 } },
@@ -457,9 +457,9 @@ export const Retro = Video.view({
           filters: [Scene.Filter.Dither({ palette: ["#0F380F", "#306230", "#8BAC0F", "#9BBC0F"] })],
         })
         .children(
-          // The sun rolls across, from a point that moves each frame.
+          // The sun rolls across, 240 pixels a second.
           h.ellipse
-            .geometry({ at: { x: 400 + h.reads.time.frame * 8, y: "50%" }, anchor: "center", width: 400, height: 400 })
+            .geometry({ at: { x: 400 + h.reads.time.age * 240, y: "50%" }, anchor: "center", width: 400, height: 400 })
             .style({ fill: "#FFD048" }),
         ),
       // Outside the layer, the caption stays sharp, at the bottom middle of the frame.
@@ -554,10 +554,9 @@ export const Background = Video.view({
   name: "Background",
   reads: { time: Video.Time },
   view: (h) => {
-    const { frame, fps } = h.reads.time
     return h.video
       .source(Crowd)
-      .time(frame / fps)
+      .time(h.reads.time.age)
       .geometry({ width: "fill", height: "fill" })
       .style({ fit: "cover" })
   },

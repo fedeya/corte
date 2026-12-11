@@ -55,7 +55,7 @@ const lineEnd = (index: number) => (lines[index]?.at ?? 0) + (lines[index]?.text
  * The stage as the typewriter has built it by `t`, and the two of them on it. With `look`, Clac's
  * eyes move: 0 at us, 1 at the typewriter beside it (as the drawing has them).
  */
-const Built = (h: Video.H, f: Format, at: Staging, t: number, frame: number, clac: "idle" | "wave", look?: number) => {
+const Built = (h: Video.H, f: Format, at: Staging, t: number, now: Video.Now, clac: "idle" | "wave", look?: number) => {
   const { machine } = at
   const bob = Math.abs(Math.sin(Math.PI * t * 2))
   const idle = (stands: Staging["clac"]) => {
@@ -103,7 +103,7 @@ const Built = (h: Video.H, f: Format, at: Staging, t: number, frame: number, cla
     Shadow(h, f, x, 190 * machine.size, machine.ground + 4),
     h.group
       .geometry({ at: { x: 0, y: -hop } })
-      .children(Typewriter(h, x, machine.ground, t, frame, lines, 420 * machine.size)),
+      .children(Typewriter(h, x, machine.ground, t, now, lines, 420 * machine.size)),
     ...(t >= (lines[0]?.at ?? 0) - 0.4
       ? [
           Sheet(
@@ -142,24 +142,24 @@ export const director = (f: Format) => {
     reads: { time: Video.Time },
     view: (h) => {
       const now = h.reads.time
-      const t = onTwos(now) / fps
+      const t = onTwos(now).age
       const scene =
         t < 2
-          ? Built(h, f, at, t, now.frame, "idle")
+          ? Built(h, f, at, t, now, "idle")
           : t < 4
             ? Card(h, f, meet, 78)
             : t < 6
               ? Card(h, f, writes, 66)
               : t < 10
-                ? Built(h, f, at, t, now.frame, "idle")
+                ? Built(h, f, at, t, now, "idle")
                 : t < 11.5
-                  ? Built(h, f, at, t, now.frame, "wave")
+                  ? Built(h, f, at, t, now, "wave")
                   : t < 13
                     ? Card(h, f, blind, 78)
                     : t < 14.5
-                      ? Built(h, f, at, t, now.frame, "idle", lookOf(t))
+                      ? Built(h, f, at, t, now, "idle", lookOf(t))
                       : Card(h, f, ["I like that", "in a boss."], 86, true)
-      return Printed(h, f, now, Picture(h).children(scene, Dust(h, f, now.frame)))
+      return Printed(h, f, now, Picture(h).children(scene, Dust(h, f, now)))
     },
   })
   return Film.make({
