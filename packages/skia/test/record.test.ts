@@ -1,5 +1,5 @@
 import { expect, it } from "@effect/vitest"
-import { Effect, FileSystem, Option, Path, Schema, Stream } from "effect"
+import { Clock, Effect, FileSystem, Option, Path, Schema, Stream } from "effect"
 import { type Assets, Film, Scene } from "corte-video"
 import { type Canvas, type Ended, make, type Recorded } from "corte-video/Rasterizer"
 import * as Reuse from "../../core/src/internal/reuse.ts"
@@ -244,5 +244,131 @@ it.live("records through the cache: a frame it has goes in as the pixels kept, a
     const again = yield* recorded(through, "rgba")
     expect(Buffer.compare(again.bytes, first.bytes)).toBe(0)
     expect(yield* cache.stats).toMatchObject({ hits: count, misses: count })
+  }).pipe(withCache, Effect.scoped, Effect.provide(services)),
+)
+
+it.live("records parts that leave frames between them, and only those frames", () =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem
+    const path = yield* Path.Path
+    const { canvas, loaded } = yield* skia()
+    const directory = yield* fs.makeTempDirectoryScoped()
+    // A render that kept the pieces in between: 5 to 9 and 13 to 19.
+    const spans = [
+      [0, 5],
+      [10, 3],
+      [20, 3],
+    ] as const
+    const wanted = spans.flatMap(([start, frames]) => Array.from({ length: frames }, (_, at) => start + at))
+    const all = yield* drawn(canvas)
+    for (const [name, recording] of [
+      ["skia", canvas],
+      ["pixels", yield* throughPixels(canvas, loaded)],
+    ] as const) {
+      const part = ([start, frames]: readonly [number, number]) => ({
+        startFrame: Film.FrameIndex.make(start),
+        durationInFrames: frames,
+        command: keeps(path.join(directory, `${name}-${start}.raw`)),
+      })
+      const [first, ...rest] = spans
+      const asked: Array<number> = []
+      const said = yield* recording
+        .record(
+          { ...size, pixels: "rgba", parts: [part(first), ...rest.map(part)], encoding: 2, concurrency: 6 },
+          (frame, record) => {
+            asked.push(frame)
+            return record({ _tag: "Scene", scene: sceneOf(frame) })
+          },
+        )
+        .pipe(Stream.runCollect)
+      expect(
+        asked.sort((a, b) => a - b),
+        name,
+      ).toEqual(wanted)
+      expect(said.filter((event) => event._tag === "Exited" && event.code === 0)).toHaveLength(spans.length)
+      for (const [start, frames] of spans) {
+        const kept = yield* fs.readFile(path.join(directory, `${name}-${start}.raw`))
+        expect(Buffer.compare(kept, joined(all.slice(start, start + frames))), `${name} ${start}`).toBe(0)
+      }
+      // Out of the film's order, or sharing a frame: not a recording.
+      for (const wrong of [
+        [part([10, 3]), part([0, 5])],
+        [part([0, 5]), part([4, 3])],
+      ] as const) {
+        const error = yield* recording
+          .record({ ...size, pixels: "rgba", parts: wrong, encoding: 2, concurrency: 6 }, (frame, record) =>
+            record({ _tag: "Scene", scene: sceneOf(frame) }),
+          )
+          .pipe(Stream.runDrain, Effect.flip)
+        expect(error._tag, name).toBe("RasterError")
+      }
+    }
+  }).pipe(Effect.scoped, Effect.provide(services)),
+)
+
+it.live("stops a process that takes no frames and never ends, as soon as the recording is interrupted", () =>
+  Effect.gen(function* () {
+    const { canvas, loaded } = yield* skia()
+    for (const recording of [canvas, yield* throughPixels(canvas, loaded)]) {
+      const started = yield* Clock.currentTimeMillis
+      // `sleep` reads nothing: a few frames fill its input, and whoever writes the next one waits.
+      const outcome = yield* recording
+        .record(
+          {
+            ...size,
+            pixels: "rgba",
+            parts: [{ startFrame: Film.FrameIndex.make(0), durationInFrames: count, command: ["sleep", "60"] }],
+            encoding: 1,
+            concurrency: 4,
+          },
+          (frame, record) => record({ _tag: "Scene", scene: sceneOf(frame) }),
+        )
+        .pipe(Stream.runDrain, Effect.timeoutOption("400 millis"))
+      expect(Option.isNone(outcome)).toBe(true)
+      expect((yield* Clock.currentTimeMillis) - started).toBeLessThan(4000)
+    }
+  }).pipe(Effect.provide(services)),
+)
+
+it.live("gives up the frames of a recording that ends early: one like them is drawn, not waited for", () =>
+  Effect.gen(function* () {
+    const { canvas, loaded } = yield* skia()
+    const cache = yield* Reuse.make("test")
+    const through = yield* cache.through({ prepare: () => Effect.succeed(canvas) }).prepare(loaded)
+    const one = {
+      ...size,
+      pixels: "rgba" as const,
+      parts: [
+        { startFrame: Film.FrameIndex.make(0), durationInFrames: count, command: ["sh", "-c", "cat > /dev/null"] },
+      ] as const,
+      encoding: 1,
+      concurrency: 6,
+    }
+    const scene = (
+      frame: number,
+      record: (recordable: { _tag: "Scene"; scene: Scene.Frame }) => Effect.Effect<void, unknown>,
+    ) => record({ _tag: "Scene", scene: sceneOf(frame) })
+    // Whoever listens leaves after the first frame, with others on their way.
+    yield* through.record(one, scene).pipe(Stream.take(1), Stream.runDrain)
+    // A frame fails with others on their way.
+    const error = yield* through
+      .record(one, (frame, record) =>
+        Effect.andThen(frame === 9 ? Effect.fail(new Glitch({ frame })) : Effect.void, scene(frame, record)),
+      )
+      .pipe(Stream.runDrain, Effect.flip)
+    expect(error).toMatchObject({ _tag: "Glitch", frame: 9 })
+    // Its process fails with others on their way.
+    yield* through
+      .record({ ...one, parts: [{ ...one.parts[0], command: ["sh", "-c", "head -c 64 > /dev/null; exit 3"] }] }, scene)
+      .pipe(Stream.runDrain)
+    // Every frame is still there to draw, from the cache or anew, and to record.
+    const after = yield* Effect.forEach(
+      Array.from({ length: count }, (_, frame) => frame),
+      (frame) => through.rgba(sceneOf(frame)),
+    ).pipe(Effect.timeoutOption("20 seconds"))
+    expect(Option.isSome(after)).toBe(true)
+    expect(Buffer.compare(joined(Option.getOrThrow(after)), joined(yield* drawn(canvas)))).toBe(0)
+    const again = yield* recorded(through, "rgba").pipe(Effect.timeoutOption("20 seconds"))
+    expect(Buffer.compare(Option.getOrThrow(again).bytes, joined(yield* drawn(canvas)))).toBe(0)
   }).pipe(withCache, Effect.scoped, Effect.provide(services)),
 )

@@ -81,13 +81,19 @@ const colorAt = Effect.fnUntraced(function* (file: string, frame: number) {
 }, Effect.scoped)
 
 // Two shots of 1.6 s: a card in a colour, then a square crossing a dark stage, a tick on its start.
-const film = (card: string) =>
+// With `closing`, a third: the card's colour again.
+const film = (card: string, closing = false) =>
   [
     'import { Effect, Schema } from "effect"',
     'import { Film, Sound, Video } from "corte-video"',
     'const tick = Sound.synth("tick", { length: "50 millis", render: () => 0.5 })',
     "const Card = Video.view({",
     '  name: "Card",',
+    "  props: Schema.Struct({}),",
+    `  view: (h) => h.group.style({ fill: "${card}" }),`,
+    "})",
+    "const Closing = Video.view({",
+    '  name: "Closing",',
     "  props: Schema.Struct({}),",
     `  view: (h) => h.group.style({ fill: "${card}" }),`,
     "})",
@@ -115,6 +121,7 @@ const film = (card: string) =>
     "          return {}",
     "        }),",
     "      )",
+    ...(closing ? ['      yield* Film.shot(Closing, Effect.as(Effect.sleep("1.6 seconds"), {}))'] : []),
     "    }),",
     "}).pipe(Film.entry)",
   ].join("\n")
@@ -171,6 +178,39 @@ describe("corte render --incremental", () => {
         expect(blue).toBeLessThan(80)
         // The crossing as the first render drew it.
         expect(yield* colorAt(`${folder}/revised.mp4`, 80)).toEqual(yield* colorAt(`${folder}/first.mp4`, 80))
+      }).pipe(Effect.scoped, Effect.provide(services)),
+    120_000,
+  )
+
+  it.live(
+    "encodes again the segments on both sides of one it kept",
+    () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem
+        yield* fs.makeDirectory(`${root}/out`, { recursive: true })
+        const folder = yield* fs.makeTempDirectoryScoped({ directory: `${root}/out` })
+        const cache = `${folder}/cache`
+        const render = (output: string) =>
+          corte(folder, cache, ["render", "Film.ts", "--output", output, "--incremental"])
+        yield* fs.writeFileString(`${folder}/Film.ts`, film("#2060C0", true))
+        const first = yield* render("first.mp4")
+        expect(first.code).toBe(0)
+        expect(segmentsOf(first.answer).incremental.segments.count).toBeGreaterThanOrEqual(3)
+
+        // The colour of the first and last shots changes: the crossing between them is joined as kept.
+        yield* fs.writeFileString(`${folder}/Film.ts`, film("#C03020", true))
+        const revised = yield* render("revised.mp4")
+        expect(revised.code).toBe(0)
+        const { segments } = segmentsOf(revised.answer).incremental
+        expect(segments.reused).toBeGreaterThanOrEqual(1)
+        expect(segments.encoded).toBeGreaterThanOrEqual(2)
+        for (const frame of [10, 134]) {
+          const [red = 0, , blue = 0] = yield* colorAt(`${folder}/revised.mp4`, frame)
+          expect(red, `frame ${frame}`).toBeGreaterThan(150)
+          expect(blue, `frame ${frame}`).toBeLessThan(80)
+        }
+        expect(yield* colorAt(`${folder}/revised.mp4`, 80)).toEqual(yield* colorAt(`${folder}/first.mp4`, 80))
+        expect(yield* streamsOf(`${folder}/revised.mp4`)).toEqual(yield* streamsOf(`${folder}/first.mp4`))
       }).pipe(Effect.scoped, Effect.provide(services)),
     120_000,
   )

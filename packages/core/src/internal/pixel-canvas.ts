@@ -93,6 +93,16 @@ export const make = Effect.fnUntraced(function* (pixels: Pick<Canvas, "rgba" | "
     Stream.callback<Recorded | Ended, E | DrawError, R>(
       Effect.fnUntraced(function* (queue) {
         const { width, height, parts } = options
+        // In the film's order and sharing no frame, as any canvas takes them.
+        let next = 0
+        for (const part of parts) {
+          if (part.startFrame < next || !(part.durationInFrames > 0)) {
+            return yield* failed(
+              "a recording's parts are in the film's order and don't overlap, and each has frames and a command",
+            )
+          }
+          next = part.startFrame + part.durationInFrames
+        }
         const bytes = width * height * 4
         const encoding = Math.max(1, Math.min(parts.length, Math.floor(options.encoding)))
         // Drawn on the program's one thread: ahead of each process, only what keeps it fed.

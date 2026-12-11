@@ -8,7 +8,7 @@
 
 use std::collections::{BTreeMap, VecDeque};
 use std::io::{Read, Write};
-use std::process::{Command, Stdio};
+use std::process::{Child, Command, Stdio};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
@@ -142,6 +142,9 @@ struct Part {
     in_works: usize,
     /// Frames drawn, waiting for the ones before them.
     ready: BTreeMap<u32, Vec<u8>>,
+    /// Its process while it runs, where whoever stops the recording reaches it: its writer may be
+    /// held by a write the process doesn't take, and only the process ending lets it go.
+    process: Option<Arc<Mutex<Child>>>,
     running: bool,
     ended: bool,
 }
@@ -206,10 +209,19 @@ impl Shared {
         }
     }
 
+    /// Stops the processes running: a writer held by one that doesn't take its frames, or doesn't
+    /// end, is let go. Never waits on a process, so it can be called with the state held.
+    fn kill(state: &State) {
+        for process in state.parts.iter().filter_map(|part| part.process.as_ref()) {
+            let _ = process.lock().unwrap_or_else(PoisonError::into_inner).kill();
+        }
+    }
+
     fn fail(&self, state: &mut State, why: String) {
         if state.failure.is_none() {
             state.failure = Some(why);
         }
+        Self::kill(state);
         self.news.notify_all();
         self.work.notify_all();
         self.ready.notify_all();
@@ -248,24 +260,23 @@ fn schedule(shared: &Arc<Shared>, state: &mut State) {
     }
 }
 
-/// The end of what a process wrote to its standard error.
-fn tail(mut stderr: impl Read) -> String {
-    const KEPT: usize = 8192;
-    let mut kept = Vec::new();
+// How much of what a process says is kept: its end.
+const SAID: usize = 8192;
+
+/// Keeps the end of what a process writes to its standard error, as it's read.
+fn tail(mut stderr: impl Read, said: &Mutex<Vec<u8>>) {
     let mut chunk = [0u8; 4096];
     while let Ok(read) = stderr.read(&mut chunk) {
         if read == 0 {
             break;
         }
-        kept.extend_from_slice(&chunk[..read]);
-        if kept.len() > 2 * KEPT {
-            kept.drain(..kept.len() - KEPT);
+        let mut said = said.lock().unwrap_or_else(PoisonError::into_inner);
+        said.extend_from_slice(&chunk[..read]);
+        if said.len() > 2 * SAID {
+            let over = said.len() - SAID;
+            said.drain(..over);
         }
     }
-    if kept.len() > KEPT {
-        kept.drain(..kept.len() - KEPT);
-    }
-    String::from_utf8_lossy(&kept).into_owned()
 }
 
 /// Runs a part's process and writes it the part's frames, in order, as they're drawn.
@@ -278,6 +289,7 @@ fn write_part(shared: &Arc<Shared>, at: usize) {
         let part = &mut state.parts[at];
         part.ended = true;
         part.running = false;
+        part.process = None;
         let unwritten = part.end - part.write;
         part.ready.clear();
         state.running -= 1;
@@ -311,8 +323,16 @@ fn write_part(shared: &Arc<Shared>, at: usize) {
         Ok(child) => child,
         Err(error) => return end(None, Some(error.to_string()), String::new()),
     };
-    let errors = child.stderr.take().map(|stderr| std::thread::spawn(move || tail(stderr)));
+    let said = Arc::new(Mutex::new(Vec::new()));
+    let reading = child.stderr.take().map(|stderr| {
+        let said = Arc::clone(&said);
+        std::thread::spawn(move || tail(stderr, &said))
+    });
     let mut stdin = child.stdin.take();
+    // From here the process is where a recording that stops can end it. This thread holds it only
+    // for an instant at a time, never while it waits.
+    let child = Arc::new(Mutex::new(child));
+    shared.lock().parts[at].process = Some(Arc::clone(&child));
     let mut stopped = false;
     loop {
         let frame = {
@@ -348,10 +368,27 @@ fn write_part(shared: &Arc<Shared>, at: usize) {
     }
     drop(stdin);
     if stopped {
-        let _ = child.kill();
+        let _ = child.lock().unwrap_or_else(PoisonError::into_inner).kill();
     }
-    let code = child.wait().ok().and_then(|status| status.code());
-    let stderr = errors.and_then(|errors| errors.join().ok()).unwrap_or_default();
+    // Its exit code, asked for rather than waited on: this thread never holds the process while
+    // it waits, so stopping it is never kept out.
+    let code = loop {
+        match child.lock().unwrap_or_else(PoisonError::into_inner).try_wait() {
+            Ok(Some(status)) => break status.code(),
+            Ok(None) => std::thread::sleep(Duration::from_millis(1)),
+            Err(_) => break None,
+        }
+    };
+    // What it said ends with it, unless a process of its own still holds its output: that one is
+    // given a moment and no more, and what was read by then is what's told.
+    let until = Instant::now() + Duration::from_millis(500);
+    while reading.as_ref().is_some_and(|reading| !reading.is_finished()) && Instant::now() < until {
+        std::thread::sleep(Duration::from_millis(1));
+    }
+    let stderr = {
+        let said = said.lock().unwrap_or_else(PoisonError::into_inner);
+        String::from_utf8_lossy(&said[said.len().saturating_sub(SAID)..]).into_owned()
+    };
     end(code, None, stderr);
 }
 
@@ -558,6 +595,8 @@ impl Recording {
         let writers = {
             let mut state = self.shared.lock();
             state.closed = true;
+            // Before its threads are waited for: a writer may be held by its process.
+            Shared::kill(&state);
             self.shared.news.notify_all();
             self.shared.work.notify_all();
             self.shared.ready.notify_all();
@@ -727,15 +766,18 @@ impl SkiaRasterizer {
         if options.width <= 0 || options.height <= 0 {
             return Err(Error::from_reason("a recording needs a size"));
         }
-        let mut next = options.parts.first().map_or(0, |part| part.start);
+        // In the film's order and apart: a render that reuses some pieces records the rest, with
+        // gaps where the ones it kept go.
+        let mut next = 0;
         let mut parts = Vec::with_capacity(options.parts.len());
         for part in options.parts {
-            if part.start != next || part.frames == 0 || part.command.is_empty() {
+            let end = part.start.checked_add(part.frames);
+            let Some(end) = end.filter(|_| part.start >= next && part.frames > 0 && !part.command.is_empty()) else {
                 return Err(Error::from_reason(
-                    "a recording's parts follow each other, and each has frames and a command",
+                    "a recording's parts are in the film's order and don't overlap, and each has frames and a command",
                 ));
-            }
-            next = part.start + part.frames;
+            };
+            next = end;
             parts.push(Part {
                 start: part.start,
                 end: next,
@@ -744,6 +786,7 @@ impl SkiaRasterizer {
                 write: part.start,
                 in_works: 0,
                 ready: BTreeMap::new(),
+                process: None,
                 running: false,
                 ended: false,
             });
