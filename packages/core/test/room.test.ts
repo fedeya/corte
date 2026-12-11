@@ -1,7 +1,7 @@
 import { expect, it } from "@effect/vitest"
 import { UiSchema } from "effect/ui"
 import { Effect, Predicate, Schema } from "effect"
-import { Assets, Captions, Composition, Film, Speech, Video, VideoUI } from "corte-video"
+import { Assets, Captions, Composition, Film, Speech, Transition, Video, VideoUI } from "corte-video"
 import * as Laying from "../src/render/layout.ts"
 import { services } from "../../../tests/support.ts"
 
@@ -338,5 +338,47 @@ it.effect("gives a burned-in caption's room what a picture beside it leaves", ()
     )
     const scene = yield* prepared.sceneAt(Composition.FrameIndex.make(1))
     expect(rects(scene.root).map(({ width }) => width)).toContain(765)
+  }).pipe(Effect.provide(services)),
+)
+
+it.effect("crosses between two shots whose rooms differ, each drawn with its own", () =>
+  Effect.gen(function* () {
+    // The same view in both shots: its room is what its bar leaves, so it differs between them.
+    const Beside = Video.view({
+      name: "BesideBar",
+      props: Schema.Struct({ bar: Schema.Finite }),
+      view: (h) =>
+        h.group
+          .row()
+          .geometry({ width: "fill", height: "fill" })
+          .children(
+            h.rect.geometry({ width: h.props.bar, height: 4 }),
+            Video.room(h, (room) => h.rect.geometry({ width: room.width, height: 4 })),
+          ),
+    })
+    const Both = Transition.make("Both", {
+      view: (h, { outgoing, incoming }) =>
+        h.group.geometry({ width: "fill", height: "fill" }).children(outgoing, incoming),
+    })
+    const prepared = yield* Composition.prepare(
+      Film.composition({
+        video: { width: 600, height: 100, fps: 10 },
+        timeline: () =>
+          Effect.gen(function* () {
+            yield* Film.shot(Beside, Effect.as(Effect.sleep("1 second"), { bar: 100 }), { key: "narrow" })
+            yield* Film.shot(Beside, Effect.as(Effect.sleep("1 second"), { bar: 300 }), {
+              key: "wide",
+              transition: Both("0.4 seconds"),
+            })
+          }),
+      }),
+      undefined,
+    )
+    const scene = yield* prepared.sceneAt(Composition.FrameIndex.make(10))
+    expect(
+      rects(scene.root)
+        .map(({ width }) => width)
+        .sort((a, b) => Number(a) - Number(b)),
+    ).toEqual([100, 300, 300, 500])
   }).pipe(Effect.provide(services)),
 )

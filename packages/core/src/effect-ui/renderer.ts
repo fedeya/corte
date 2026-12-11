@@ -706,16 +706,22 @@ const fontsIn = (props: unknown): Metrics.Fonts | undefined => {
 
 /**
  * The boxes `Video.room`s left in a frame, by id: each one's room is where layout put it. Every node
- * a frame holds is visited: a group's children and its mask, and what a source of pixels is given.
+ * a frame holds is visited: a group's children and its mask, and what a source of pixels is given;
+ * but not the pictures in `settled`, drawn already with their own rooms, as a transition's shots.
  */
-const roomBoxesIn = (node: Scene.Node, found: Array<Scene.Group>): Array<Scene.Group> => {
+const roomBoxesIn = (
+  node: Scene.Node,
+  found: Array<Scene.Group>,
+  settled: ReadonlySet<Scene.Node> = new Set(),
+): Array<Scene.Group> => {
+  if (settled.has(node)) return found
   if (node._tag === "Group") {
     if (node.id?.startsWith(roomPrefix) === true) found.push(node)
-    for (const child of node.children) roomBoxesIn(child, found)
-    for (const child of node.mask ?? []) roomBoxesIn(child, found)
+    for (const child of node.children) roomBoxesIn(child, found, settled)
+    for (const child of node.mask ?? []) roomBoxesIn(child, found, settled)
   }
   if (node._tag === "Pixels") {
-    for (const input of node.inputs ?? []) for (const child of input.children) roomBoxesIn(child, found)
+    for (const input of node.inputs ?? []) for (const child of input.children) roomBoxesIn(child, found, settled)
   }
   return found
 }
@@ -745,8 +751,9 @@ const roomsChanged = (
   known: ReadonlyMap<string, Size>,
   fonts: Metrics.Fonts | undefined,
   sizes: Laying.Sizes,
+  settled?: ReadonlySet<Scene.Node>,
 ): ReadonlyArray<readonly [string, Size]> => {
-  const boxes = roomBoxesIn(scene.root, [])
+  const boxes = roomBoxesIn(scene.root, [], settled)
   if (boxes.length === 0) return []
   const laid = Laying.lay(scene, fonts ?? Metrics.empty(), sizes)
   return boxes.flatMap((box) => {
@@ -771,6 +778,8 @@ const render = Effect.fnUntraced(function* <Name extends string, Props, Model, M
   const local = (path: string) =>
     path === own || path.startsWith(`${own}/`) ? `/${name}${path.slice(own.length)}` : path
   const rooms = new Map<string, Size>()
+  // The pictures put in its slots were drawn with their rooms already.
+  const settled = new Set<Scene.Node>(Object.values(slots ?? {}))
   for (let pass = 0; ; pass++) {
     const trouble: Trouble = { failed: [], issued: [], changed: [], models: new Map(), instances: new Map() }
     const result = yield* Renderer.prerender(
@@ -804,7 +813,7 @@ const render = Effect.fnUntraced(function* <Name extends string, Props, Model, M
     const model = yield* modelAt(component, models, `/${name}`)
     const scene = yield* compile(viewport, result.nodes, slots)
     // Lay the frame out to learn each room, and draw it again until every one is drawn with its own.
-    const changed = roomsChanged(scene, rooms, fontsIn(props), yield* PictureSizes)
+    const changed = roomsChanged(scene, rooms, fontsIn(props), yield* PictureSizes, settled)
     if (changed.length === 0) return { scene, model, models }
     if (pass + 1 >= roomDepth) return yield* tooDeep()
     for (const [id, room] of changed) rooms.set(id, room)
