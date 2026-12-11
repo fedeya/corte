@@ -3,6 +3,7 @@ import { Effect } from "effect"
 import { Space } from "corte-video"
 import { withGpu } from "../../../tests/support.ts"
 import { spaceReady } from "../../../tests/space-support.ts"
+import { PrepareId } from "../src/internal/sources.ts"
 
 // Tubes and sweeps: shapes carried along a path. A swept mesh lays out a ring of `segments + 1`
 // vertices a point, the last a copy of the first where the texture's edges meet, then its caps.
@@ -474,7 +475,7 @@ const Tubes = Space.source("tubes", {
 
 /** Draws worlds of the tubes into fresh canvases `size` square, from one prepared source. */
 const painter = Effect.gen(function* () {
-  const { fill } = yield* Tubes.prepare
+  const { fill } = yield* Tubes[PrepareId]
   return (world: Space.World, size = 100) =>
     Effect.gen(function* () {
       const canvas = { width: size, height: size, rgba: new Uint8Array(size * size * 4) }

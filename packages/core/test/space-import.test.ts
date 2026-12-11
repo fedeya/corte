@@ -6,6 +6,7 @@ import { fonts, services, skiaOver, withGpu } from "../../../tests/support.ts"
 import { spaceReady } from "../../../tests/space-support.ts"
 import * as MeshFiles from "../src/internal/mesh-files.ts"
 import { runsOf } from "../src/internal/space-surfaces.ts"
+import { PrepareId } from "../src/internal/sources.ts"
 
 // A square two units across, facing +z, as glTF: four corners, two triangles, a red material,
 // and a node that moves it half a unit along x.
@@ -189,7 +190,7 @@ it.effect.skipIf(!spaceReady)(
       })
       const back: Space.Mesh = { ...away, triangles: away.triangles.slice(0, 6) }
       const World = Space.source("World", { meshes: { one: back, two: { ...back, doubleSided: true } } })
-      const drawer = yield* World.prepare
+      const drawer = yield* World[PrepareId]
       const covered = Effect.fnUntraced(function* (mesh: string) {
         const canvas = { width: 40, height: 40, rgba: new Uint8Array(40 * 40 * 4) }
         yield* drawer.fill(canvas, {
@@ -333,7 +334,7 @@ it.effect("reads a glTF skin: its joints, weights and bones, and its animations 
 it.effect.skipIf(!spaceReady)("bends a skinned mesh as its clip says, at the time a thing plays it", () =>
   Effect.gen(function* () {
     const Bent = Space.source("Bent", { meshes: { strip: yield* MeshFiles.glb(bending()) } })
-    const drawer = yield* Bent.prepare
+    const drawer = yield* Bent[PrepareId]
     const draw = (time: number) =>
       Effect.gen(function* () {
         const canvas = { width: 100, height: 100, rgba: new Uint8Array(100 * 100 * 4) }
@@ -600,7 +601,7 @@ it.effect.skipIf(!spaceReady)(
         { mesh: pane, position: [0, 0, -0.5], color: "#0000FF", material: { roughness: 0.5 } },
       ])
       const World = Space.source("World", { meshes: { ball, split, strip, skinned, glowing, panes, sheets } })
-      const drawer = yield* World.prepare
+      const drawer = yield* World[PrepareId]
       const draw = (things: ReadonlyArray<Space.Thing>) =>
         Effect.gen(function* () {
           const canvas = { width: 80, height: 80, rgba: new Uint8Array(80 * 80 * 4) }
@@ -666,7 +667,7 @@ it.effect.skipIf(!spaceReady)(
       // Surfaces that count more triangles than the mesh has say so, and so does a material that
       // isn't one, which no type checker saw.
       const refused = (surfaces: ReadonlyArray<Space.Surface>) =>
-        Effect.flip(Space.source("Broken", { meshes: { ball: { ...ball, surfaces } } }).prepare)
+        Effect.flip(Space.source("Broken", { meshes: { ball: { ...ball, surfaces } } })[PrepareId])
       const broken = yield* refused([{ triangles: 10_000 }])
       expect(broken.reason).toMatchObject({ _tag: "PartUnreadableError", part: "ball" })
       expect(broken.message).toContain(`Cannot load "ball": Its surfaces count 10000 triangles`)
@@ -716,7 +717,7 @@ it.effect.skipIf(!spaceReady)(
           car,
         },
       })
-      const drawer = yield* World.prepare
+      const drawer = yield* World[PrepareId]
       // The card ten pixels a unit, across x from 30 to 50, row 20.
       const draw = (thing: Space.Thing) =>
         Effect.gen(function* () {

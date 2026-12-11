@@ -5,6 +5,7 @@ import type { Pixels } from "corte-video"
 import { withGpu } from "../../../tests/support.ts"
 import { spaceReady } from "../../../tests/space-support.ts"
 import * as MeshFiles from "../src/internal/mesh-files.ts"
+import { PrepareId } from "../src/internal/sources.ts"
 
 /** A GLB: its header, its JSON chunk padded with spaces, its binary chunk padded with zeros. */
 const glbOf = (json: string, binary: Uint8Array) => {
@@ -209,7 +210,7 @@ it.effect.skipIf(!spaceReady)(
         // Tilted halfway toward where the picture's `u` grows, and halfway up the picture.
         normalMaps: { right: flat(218, 128, 218), up: flat(128, 218, 218), level: flat(128, 128, 255) },
       })
-      const drawer = yield* World.prepare
+      const drawer = yield* World[PrepareId]
       // The card ten pixels a unit, lit by a sun from `toward`, read at its middle, with the
       // frame's own pictures, `inputs`.
       const lit = (toward: Space.Vec3, thing: Partial<Space.Thing> = {}, inputs: Pixels.Inputs = new Map()) =>
@@ -292,7 +293,7 @@ it.effect.skipIf(!spaceReady)(
       expect(yield* lit(right, { normalMap: "ripples" }, ripples)).toBe(yield* lit(right, { normalMap: "right" }))
       expect(yield* lit(right, { texture: "ripples" }, ripples)).toBeGreaterThan(0)
       // So it is in a source that holds no normal map of its own: its meshes have tangents anyway.
-      const plain = yield* Space.source("Plain", { meshes: { card } }).prepare
+      const plain = yield* Space.source("Plain", { meshes: { card } })[PrepareId]
       const plainLit = (thing: Partial<Space.Thing>) =>
         Effect.gen(function* () {
           const canvas = { width: 40, height: 40, rgba: new Uint8Array(40 * 40 * 4) }
@@ -356,7 +357,7 @@ it.effect.skipIf(!spaceReady)("refuses tangents that aren't four numbers a verte
   Effect.gen(function* () {
     const card = Space.plane()
     const wrong = (tangents: Float32Array) =>
-      Effect.flip(Space.source("Tangents", { meshes: { card: { ...card, tangents } } }).prepare)
+      Effect.flip(Space.source("Tangents", { meshes: { card: { ...card, tangents } } })[PrepareId])
     const three = yield* wrong(new Float32Array(12).fill(1))
     expect(three.message).toContain("Its tangents are 12 numbers; its 4 vertices need four each")
     const none = yield* wrong(new Float32Array(16))
@@ -371,6 +372,6 @@ it.effect.skipIf(!spaceReady)("refuses tangents that aren't four numbers a verte
     expect(upright.message).toContain("not along its normal")
     // Four a vertex, each a direction and a side, draw.
     const given = Float32Array.from({ length: 16 }, (_, index) => (index % 4 === 1 ? 0 : 1))
-    yield* Space.source("Tangents", { meshes: { card: { ...card, tangents: given } } }).prepare
+    yield* Space.source("Tangents", { meshes: { card: { ...card, tangents: given } } })[PrepareId]
   }).pipe(Effect.provide(withGpu)),
 )

@@ -30,6 +30,7 @@ import * as FontFiles from "../internal/font-files.ts"
 import type * as Timeline from "../internal/timeline.ts"
 import * as Filters from "../internal/filters.ts"
 import * as SourceThreads from "../internal/source-threads.ts"
+import * as Sources from "../internal/sources.ts"
 import * as Pixels from "../pixels.ts"
 import type * as Sound from "../sound.ts"
 import { AssetId } from "../scene.ts"
@@ -1533,10 +1534,10 @@ const loadAll = Effect.fn("Assets.load")(function* <R, E>(
     const preparing = Effect.withSpan(Measure.preparing.source, { attributes: { [Measure.name]: made.name } })
     const moving = threads !== undefined && !builtIn.has(made) ? threads : undefined
     if (Pixels.isFilter(made)) {
-      const drawer = yield* made.prepare.pipe(preparing)
+      const drawer = yield* made[Sources.PrepareId].pipe(preparing)
       filters.set(made.name, moving === undefined ? drawer : SourceThreads.spreadFilter(moving, made.name, drawer))
     } else {
-      const drawer = yield* made.prepare.pipe(preparing)
+      const drawer = yield* made[Sources.PrepareId].pipe(preparing)
       sources.set(made.name, moving === undefined ? drawer : SourceThreads.spreadSource(moving, made.name, drawer))
     }
   }

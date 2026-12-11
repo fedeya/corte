@@ -883,7 +883,7 @@ export const render = Command.make(
       // Sources slow enough to draw on threads, and how many of their frames did: counted now, the
       // render's, before anything is drawn again to report on it.
       const onThreads = new Map(yield* SourceThreads.Drawn)
-      const keptHere = new Map(yield* SourceThreads.Kept)
+      const onMainThread = new Map(yield* SourceThreads.Kept)
       const breakdown = Screen.breakdown(render)
       // A part of a render in processes leaves measuring a frame alone and weighing the file to the
       // render that joins the parts.
@@ -916,7 +916,7 @@ export const render = Command.make(
         breakdown,
         render,
         alone,
-        keptHere,
+        onMainThread,
       })
       const spent = spentOf(
         breakdown,
@@ -936,7 +936,7 @@ export const render = Command.make(
           ...cpuJson(cpu, prepMs + wallMs),
           ...(encoder === undefined ? {} : { ffmpeg: encoder }),
           ...(onThreads.size === 0 ? {} : { sourcesOnThreads: Object.fromEntries(onThreads) }),
-          ...(keptHere.size === 0 ? {} : { sourcesKeptHere: Object.fromEntries(keptHere) }),
+          ...(onMainThread.size === 0 ? {} : { sourcesOnMainThread: Object.fromEntries(onMainThread) }),
           peakRssMiB: rss,
           ...(reusing === undefined ? {} : { incremental: reusing.json }),
           ...spent.json,

@@ -4,6 +4,7 @@ import { Scene, Space } from "corte-video"
 import * as Filters from "../src/internal/filters.ts"
 import { skia, withGpu, services } from "../../../tests/support.ts"
 import { spaceReady } from "../../../tests/space-support.ts"
+import { PrepareId } from "../src/internal/sources.ts"
 
 // Colors as CSS writes them, read into the `#rrggbb` every renderer draws; gradients and palettes
 // worked out in loops.
@@ -123,7 +124,7 @@ const Card = Space.source("Card", { meshes: { card: Space.plane({ width: 4, heig
 it.effect.skipIf(!spaceReady)("colors things in 3D the same way", () =>
   Effect.gen(function* () {
     const canvas = { width: 20, height: 20, rgba: new Uint8Array(20 * 20 * 4) }
-    yield* (yield* Card.prepare).fill(
+    yield* (yield* Card[PrepareId]).fill(
       canvas,
       {
         ...Card.with({

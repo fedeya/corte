@@ -8,7 +8,7 @@ import * as RpcWorker from "effect/rpc/RpcWorker"
 import * as BunWorker from "@effect/platform-bun/BunWorker"
 import * as MovieInternal from "@corte/core/internal/movie"
 import * as SourceThreads from "@corte/core/internal/source-threads"
-import { Drawing, Film } from "./drawing.ts"
+import { Drawing, Film, type KeptReason, NotHere } from "./drawing.ts"
 
 // A render draws its sources on threads, one frame's source on each, as many as frames are drawn
 // at once: a source written in TypeScript runs on one core, and a render has them all. A thread
@@ -27,8 +27,14 @@ export const Drawn = Context.Reference<ReadonlyMap<string, number>>("corte/cli/s
   defaultValue: () => new Map(),
 })
 
+/** Why a source slow enough for threads drew on the render's own thread: a reason, and it in words. */
+export interface KeptHere {
+  readonly reason: KeptReason
+  readonly message: string
+}
+
 /** The sources slow enough for threads that a thread couldn't draw, by name, with why. */
-export const Kept = Context.Reference<ReadonlyMap<string, string>>("corte/cli/sources/Kept", {
+export const Kept = Context.Reference<ReadonlyMap<string, KeptHere>>("corte/cli/sources/Kept", {
   defaultValue: () => new Map(),
 })
 
@@ -44,27 +50,44 @@ const jobOf = (job: SourceThreads.Job) =>
         placement: { box: job.placement.box, scale: job.placement.scale },
       }
 
-const threads = (drawn: Map<string, number>, kept: Map<string, string>) =>
+const threads = (drawn: Map<string, number>, kept: Map<string, KeptHere>) =>
   Effect.gen(function* () {
     const client = yield* RpcClient.make(Drawing)
     // A thread that can't draw the source leaves it to the render's own, which says why.
-    const keep = (source: string, why: string) =>
+    const keep = (source: string, why: KeptHere) =>
       Effect.sync(() => {
         kept.set(source, why)
         return false
       })
-    const fill: SourceThreads.Threads["fill"] = (source, canvas, params, job) =>
-      client.Draw({ source, params, width: canvas.width, height: canvas.height, job: jobOf(job) }).pipe(
+    const fill: SourceThreads.Threads["fill"] = (source, canvas, params, job, data) => {
+      const payload = { source, params, width: canvas.width, height: canvas.height, job: jobOf(job) }
+      // The data goes to a thread only when it asks: each thread keeps it once it has it.
+      const draw = client
+        .Draw(payload)
+        .pipe(
+          Effect.catchTag("NeedsData", (asked) =>
+            data === undefined
+              ? Effect.fail(
+                  new NotHere({ source, reason: "thread_failed", message: `${asked.source} loads no data to send` }),
+                )
+              : client.Draw({ ...payload, data }),
+          ),
+        )
+      return draw.pipe(
         Effect.map((rgba) => {
           canvas.rgba.set(rgba)
           drawn.set(source, (drawn.get(source) ?? 0) + 1)
           return true
         }),
         Effect.catchTags({
-          NotHere: ({ why }) => keep(source, why),
-          RpcClientError: ({ message }) => keep(source, `a thread stopped: ${message}`),
+          NotHere: ({ reason, message }) => keep(source, { reason, message }),
+          NeedsData: () =>
+            keep(source, { reason: "thread_failed", message: "a thread asked twice for the data it was sent" }),
+          RpcClientError: ({ message }) =>
+            keep(source, { reason: "thread_failed", message: `a thread stopped: ${message}` }),
         }),
       )
+    }
     // A 1080p frame's pixels take a few milliseconds to come back from a thread.
     const made: SourceThreads.Threads = { worth: Duration.millis(15), fill }
     return made
@@ -82,7 +105,7 @@ export const layer = (file: string, concurrency: number | undefined): Layer.Laye
       const path = yield* Path.Path
       const film = (yield* path.toFileUrl(path.resolve(file)).pipe(Effect.orDie)).href
       const drawn = new Map<string, number>()
-      const kept = new Map<string, string>()
+      const kept = new Map<string, KeptHere>()
       return Layer.effect(SourceThreads.Threads, threads(drawn, kept)).pipe(
         Layer.merge(Layer.succeed(Drawn, drawn)),
         Layer.merge(Layer.succeed(Kept, kept)),

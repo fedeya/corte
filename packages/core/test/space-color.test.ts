@@ -3,6 +3,7 @@ import { Effect } from "effect"
 import { Space } from "corte-video"
 import { withGpu } from "../../../tests/support.ts"
 import { spaceReady } from "../../../tests/space-support.ts"
+import { PrepareId } from "../src/internal/sources.ts"
 
 // Color in 3D: every color named comes in as sRGB and is lit as linear light, then encoded back
 // as sRGB, through a curve when the world asks for one.
@@ -29,7 +30,7 @@ const camera: Space.Camera = { position: [0, 0, 5], projection: { kind: "orthogr
 const drawn = (world: Omit<Space.World, "camera">) =>
   Effect.gen(function* () {
     const canvas = { width: 40, height: 40, rgba: new Uint8Array(40 * 40 * 4) }
-    yield* (yield* World.prepare).fill(canvas, { camera, ...world })
+    yield* (yield* World[PrepareId]).fill(canvas, { camera, ...world })
     return (x: number, y: number) => [...canvas.rgba.subarray((y * 40 + x) * 4, (y * 40 + x) * 4 + 3)]
   })
 
@@ -154,7 +155,7 @@ it.effect.skipIf(!spaceReady)("shows colors through a curve as its docs say, and
 it.effect.skipIf(!spaceReady)("refuses a shutter whose moments ask for different curves", () =>
   Effect.gen(function* () {
     const canvas = { width: 4, height: 4, rgba: new Uint8Array(64) }
-    const source = yield* World.prepare
+    const source = yield* World[PrepareId]
     for (const look of [{ tone: "agx" as const }, { exposure: 1 }]) {
       const mixed = Space.shutter({ samples: 2 }, (offset) => ({ camera, things: [], ...(offset > 0 ? look : {}) }))
       const refused = yield* Effect.flip(source.fill(canvas, mixed))

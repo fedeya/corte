@@ -2,6 +2,7 @@ import { expect, it } from "@effect/vitest"
 import { Effect, Schema } from "effect"
 import { Pixels, Scene } from "corte-video"
 import { fonts, skia, services } from "../../../tests/support.ts"
+import { PrepareId } from "../src/internal/sources.ts"
 
 // SkSL sources, with named uniforms and images bound by the renderer.
 
@@ -14,7 +15,7 @@ const drawn = <P, R>(
 ) =>
   Effect.gen(function* () {
     const canvas = { width, height, rgba: new Uint8Array(width * height * 4) }
-    yield* (yield* source.prepare).fill(canvas, params, inputs)
+    yield* (yield* source[PrepareId]).fill(canvas, params, inputs)
     return (x: number, y: number) => [...canvas.rgba.subarray((y * width + x) * 4, (y * width + x) * 4 + 4)]
   })
 
@@ -133,7 +134,7 @@ it.effect("fails with the line that doesn't compile, a missing input, or params 
       params: Schema.Struct({ t: Schema.Finite }),
       sksl: "uniform float t;\nhalf4 main(float2 p) {\n  return half4(wav, 0.0, 0.0, 1.0);\n}",
     })
-    const typo = yield* Effect.flip(Typo.prepare)
+    const typo = yield* Effect.flip(Typo[PrepareId])
     expect(typo).toMatchObject({
       _tag: "SourceError",
       source: "Typo",
@@ -151,7 +152,7 @@ it.effect("fails with the line that doesn't compile, a missing input, or params 
       params: Schema.Struct({ on: Schema.Boolean }),
       sksl: "half4 main(float2 p) { return half4(1.0); }",
     })
-    const flag = yield* Effect.flip(Flag.prepare)
+    const flag = yield* Effect.flip(Flag[PrepareId])
     expect(flag.reason).toMatchObject({ _tag: "UnsupportedParamError", param: "on" })
 
     const Clash = Pixels.shader("Clash", {
@@ -159,11 +160,11 @@ it.effect("fails with the line that doesn't compile, a missing input, or params 
       inputs: ["canvasSize"],
       sksl: "uniform shader canvasSize; half4 main(float2 p) { return canvasSize.eval(p); }",
     })
-    expect((yield* Effect.flip(Clash.prepare)).message).toContain('"canvasSize" conflicts with a size uniform')
+    expect((yield* Effect.flip(Clash[PrepareId])).message).toContain('"canvasSize" conflicts with a size uniform')
     const Spaced = Pixels.shader("Spaced", {
       params: Schema.Struct({ "big glow": Schema.Finite }),
       sksl: "half4 main(float2 p) { return half4(1.0); }",
     })
-    expect((yield* Effect.flip(Spaced.prepare)).message).toContain("Expected a SkSL identifier")
+    expect((yield* Effect.flip(Spaced[PrepareId])).message).toContain("Expected a SkSL identifier")
   }).pipe(Effect.provide(services)),
 )

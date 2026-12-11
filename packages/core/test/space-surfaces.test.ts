@@ -13,6 +13,7 @@ import { withGpu } from "../../../tests/support.ts"
 import { spaceReady } from "../../../tests/space-support.ts"
 import * as MeshFiles from "../src/internal/mesh-files.ts"
 import { encode } from "../src/internal/png.ts"
+import { PrepareId } from "../src/internal/sources.ts"
 
 // What a glTF material says of a part besides its metal and roughness: its own picture, its glow,
 // its coat's pictures, how its alpha shows and which sides it's drawn on. Read into surfaces, kept
@@ -301,7 +302,7 @@ it.effect.skipIf(!spaceReady)(
         },
         textures: { green: strip([0, 255, 0, 255]) },
       })
-      const drawer = yield* World.prepare
+      const drawer = yield* World[PrepareId]
       // Ten pixels a unit, the card's middle at x 40, row 20: its left half at 33, its right at 46.
       // Lit by a sun and a sky, or in the dark before nothing, where what isn't drawn is clear.
       const draw = (
@@ -467,7 +468,9 @@ it.effect.skipIf(!spaceReady)(
       // A picture on a mesh with no texture coordinates to lay it by is refused, not left unread.
       const { uvs: _, ...bare } = card
       const unlaid = yield* Effect.flip(
-        Space.source("Unlaid", { meshes: { bare: { ...bare, surfaces: [{ triangles: 2, image: paint }] } } }).prepare,
+        Space.source("Unlaid", { meshes: { bare: { ...bare, surfaces: [{ triangles: 2, image: paint }] } } })[
+          PrepareId
+        ],
       )
       expect(unlaid.reason).toMatchObject({ _tag: "PartUnreadableError", part: "bare" })
       expect(String(unlaid.reason.cause)).toContain("has a texture, and its mesh has no uvs")

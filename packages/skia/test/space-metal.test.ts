@@ -4,12 +4,13 @@ import { Assets, Rasterizer, Scene, Skia, Space } from "corte-video"
 import * as Reuse from "../../core/src/internal/reuse.ts"
 import { withGpu } from "../../../tests/support.ts"
 import { spaceReady } from "../../../tests/space-support.ts"
+import { PrepareId } from "../../core/src/internal/sources.ts"
 
 const Room = Space.source("Room", { meshes: { box: Space.box() } })
-const RgbaRoom = { ...Room, prepare: Room.prepare.pipe(Effect.map(({ fill }) => ({ fill }))) }
+const RgbaRoom = { ...Room, [PrepareId]: Room[PrepareId].pipe(Effect.map(({ fill }) => ({ fill }))) }
 
 const CubeStage = Space.source("CubeStage", { meshes: { face: Space.plane() } })
-const RgbaCubeStage = { ...CubeStage, prepare: CubeStage.prepare.pipe(Effect.map(({ fill }) => ({ fill }))) }
+const RgbaCubeStage = { ...CubeStage, [PrepareId]: CubeStage[PrepareId].pipe(Effect.map(({ fill }) => ({ fill }))) }
 
 type FaceSpec = {
   readonly name: string

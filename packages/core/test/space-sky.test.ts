@@ -4,6 +4,7 @@ import { Space } from "corte-video"
 import type { Pixels } from "corte-video"
 import { withGpu } from "../../../tests/support.ts"
 import { spaceReady } from "../../../tests/space-support.ts"
+import { PrepareId } from "../src/internal/sources.ts"
 
 // A sky from a picture: it lights a world from everywhere as the picture is bright, shines in what
 // is smooth, is drawn where nothing covers unless it isn't shown, and turns, strengthens and blurs.
@@ -74,7 +75,7 @@ const drawn = <Names extends string, Panoramas extends string>(
 ) =>
   Effect.gen(function* () {
     const canvas = { width: size, height: size, rgba: new Uint8Array(size * size * 4) }
-    yield* (yield* source.prepare).fill(canvas, world)
+    yield* (yield* source[PrepareId]).fill(canvas, world)
     const at = (x: number, y: number) => [...canvas.rgba.subarray((y * size + x) * 4, (y * size + x) * 4 + 4)]
     return { canvas, at }
   })
@@ -265,7 +266,7 @@ it("takes a panorama sky only from a source with that panorama", () => {
 
 it.effect.skipIf(!spaceReady)("refuses a panorama sky it can't draw as written, instead of another sky", () =>
   Effect.gen(function* () {
-    const filler = yield* Studio.prepare
+    const filler = yield* Studio[PrepareId]
     const canvas = { width: 8, height: 8, rgba: new Uint8Array(8 * 8 * 4) }
     const issue = (params: unknown) =>
       filler.fill(canvas, params).pipe(
@@ -294,7 +295,7 @@ it.effect.skipIf(!spaceReady)("refuses a panorama that isn't all round, and an H
   Effect.scoped(
     Effect.gen(function* () {
       const square = Space.source("Square", { meshes, panoramas: { square: painted(() => [9, 9, 9], 32, 32) } })
-      const stretched = yield* square.prepare.pipe(Effect.flip)
+      const stretched = yield* square[PrepareId].pipe(Effect.flip)
       expect(stretched.message).toContain("twice as wide as it's high")
       expect(stretched.message).toContain("32 by 32")
       const fs = yield* FileSystem.FileSystem
@@ -306,7 +307,7 @@ it.effect.skipIf(!spaceReady)("refuses a panorama that isn't all round, and an H
         radiance(() => [4, 4, 4]),
       )
       const Painted = Space.source("Painted", { meshes, textures: { bright: Space.image(file) } })
-      const clipped = yield* Painted.prepare.pipe(Effect.flip)
+      const clipped = yield* Painted[PrepareId].pipe(Effect.flip)
       expect(clipped.message).toContain("give it to the source's panoramas")
     }),
   ).pipe(Effect.provide(withGpu)),

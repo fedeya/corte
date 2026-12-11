@@ -2,39 +2,42 @@ import { describe, expect, expectTypeOf, it } from "@effect/vitest"
 import { Context, Effect, Layer, Schema, type Scope } from "effect"
 import { Assets, Composition, Film, Pixels, Video } from "corte-video"
 import { fonts, services, skiaOver } from "../../../tests/support.ts"
+import { PrepareId } from "../src/internal/sources.ts"
 
-// A source of pixels gets ready with what it needs: a service of the film's own, which the
-// composition then needs, and a resource held until the preparation closes.
+// A source of pixels loads what it needs: a service of the film's own, which the composition then
+// needs, and a resource held until the preparation closes.
 
 class Level extends Context.Service<Level, number>()("test/Level") {}
 class Tone extends Context.Service<Tone, readonly [number, number, number]>()("test/Tone") {}
 
 const opened: Array<string> = []
 
-// Gray at the film's level, from a lamp opened when the source gets ready and closed with the
-// preparation.
+// Gray at the film's level, loaded with a lamp opened when the source gets ready and closed with
+// the preparation.
 const Gray = Pixels.source("Gray", {
   params: Schema.Struct({}),
-  prepare: Effect.gen(function* () {
-    const level = yield* Level
-    yield* Effect.acquireRelease(
-      Effect.sync(() => opened.push("lamp on")),
-      () => Effect.sync(() => opened.push("lamp off")),
-    )
-    return ({ width, height, rgba }) => {
-      for (let index = 0; index < width * height; index++) rgba.set([level, level, level, 255], index * 4)
-    }
-  }),
+  load: Pixels.load(
+    Schema.Struct({ level: Schema.Int }),
+    Effect.gen(function* () {
+      const level = yield* Level
+      yield* Effect.acquireRelease(
+        Effect.sync(() => opened.push("lamp on")),
+        () => Effect.sync(() => opened.push("lamp off")),
+      )
+      return { level }
+    }),
+  ),
+  draw: ({ width, height, rgba }, _params, _inputs, { level }) => {
+    for (let index = 0; index < width * height; index++) rgba.set([level, level, level, 255], index * 4)
+  },
 })
 
 const Tinted = Pixels.source("Tinted", {
   params: Schema.Struct({}),
-  prepare: Effect.gen(function* () {
-    const [red, green, blue] = yield* Tone
-    return ({ width, height, rgba }) => {
-      for (let index = 0; index < width * height; index++) rgba.set([red, green, blue, 255], index * 4)
-    }
-  }),
+  load: Pixels.load(Schema.Tuple([Schema.Int, Schema.Int, Schema.Int]), Effect.service(Tone)),
+  draw: ({ width, height, rgba }, _params, _inputs, [red, green, blue]) => {
+    for (let index = 0; index < width * height; index++) rgba.set([red, green, blue, 255], index * 4)
+  },
 })
 
 const Shown = Video.view({
@@ -60,9 +63,13 @@ describe("What a source of pixels needs", () => {
     Composition.entry(
       film.pipe(Composition.provide(Layer.mergeAll(Layer.succeed(Level, 1), Layer.succeed(Tone, [0, 0, 0])))),
     )
-    // Loading them needs what they do, and fails with what their own prepare does.
+    // Loading them needs what they do, and fails with what their own load does.
     class Broke extends Schema.TaggedError<Broke>("test/Broke")("Broke", {}) {}
-    const Fragile = Pixels.source("Fragile", { params: Schema.Struct({}), prepare: Effect.fail(new Broke()) })
+    const Fragile = Pixels.source("Fragile", {
+      params: Schema.Struct({}),
+      load: Pixels.load(Schema.Struct({}), Effect.fail(new Broke())),
+      draw: () => {},
+    })
     expectTypeOf<Pixels.Error<typeof Fragile | typeof Gray>>().toEqualTypeOf<Broke>()
     const loading = Assets.load({ ...fonts, sources: [Gray, Tinted, Fragile] }, { fps: 30, width: 20 })
     expectTypeOf<Effect.Services<typeof loading>>().toEqualTypeOf<Assets.LoadRequirements | Level | Tone>()
@@ -108,6 +115,22 @@ describe("What a source of pixels needs", () => {
         first: "source",
         second: "source",
       })
+    }).pipe(Effect.provide(services)),
+  )
+
+  it.effect("fails the preparation when what load returns doesn't fit its data Schema", () =>
+    Effect.gen(function* () {
+      // A level out of its Schema's range: as data, it couldn't reach a thread as it is.
+      const Bright = Pixels.source("Bright", {
+        params: Schema.Struct({}),
+        load: Pixels.load(
+          Schema.Struct({ level: Schema.Int.check(Schema.isBetween({ minimum: 0, maximum: 255 })) }),
+          Effect.succeed({ level: 300 }),
+        ),
+        draw: () => {},
+      })
+      const failed = yield* Effect.flip(Bright[PrepareId].pipe(Effect.scoped))
+      expect(failed).toMatchObject({ _tag: "SourceError", source: "Bright", reason: { _tag: "InvalidDataError" } })
     }).pipe(Effect.provide(services)),
   )
 })

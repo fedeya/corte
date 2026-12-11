@@ -21,7 +21,6 @@ import type { Elements } from "./effect-ui/elements.ts"
 import type { SceneTreeError } from "./effect-ui/renderer.ts"
 import type { Provided } from "./effect-ui/shared.ts"
 import * as Internal from "./internal/composition.ts"
-import * as DeclaredSources from "./internal/declared-sources.ts"
 import * as Decoded from "./internal/decoded.ts"
 import * as DrawnBy from "./internal/drawn-by.ts"
 import * as Measure from "./internal/measure.ts"
@@ -1963,7 +1962,7 @@ export function composition<Props, E, R, Sources extends Pixels.Any, C>(
       Props
     > {
   // A film's nests draw with the film's assets, so its sources are all the composition declares.
-  const sources = DeclaredSources.preparer(options.assets?.sources ?? [])
+  const sources = options.assets?.sources ?? []
   if (options.props === undefined) {
     const { timeline } = options
     return new Internal.CompositionImpl<

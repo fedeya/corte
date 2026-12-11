@@ -15,7 +15,6 @@ import type * as ChildProcessSpawner from "effect/process/ChildProcessSpawner"
 import type * as Captions from "./captions.ts"
 import type * as Film from "./film.ts"
 import * as Internal from "./internal/composition.ts"
-import * as DeclaredSources from "./internal/declared-sources.ts"
 import * as Decoded from "./internal/decoded.ts"
 import * as Measure from "./internal/measure.ts"
 import type { Gpu } from "./internal/gpu.ts"
@@ -156,8 +155,8 @@ export interface Composition<out E = unknown, out R = never, out Props = unknown
   readonly props: Schema.Codec<Props, unknown>
   /** corte's own: what `Composition.prepare` runs, with the props decoded. */
   [Internal.PrepareId](props: Props): Effect.Effect<Prepared<E>, E | PrepareError, R | PrepareRequirements>
-  /** corte's own: how a render's thread prepares one of its declared sources, by name. */
-  readonly [Internal.SourcesId]: Internal.PrepareSources<E, R>
+  /** corte's own: the sources it declares, among which a render's thread finds the one it draws. */
+  readonly [Internal.SourcesId]: ReadonlyArray<Pixels.Any>
 }
 
 /**
@@ -248,7 +247,7 @@ export function make<Props, E, P, R, Sources extends Pixels.Any>(
 ):
   | Composition<E | P | Pixels.Error<Sources>, Exclude<R, Assets.Assets> | Pixels.Services<Sources>, NoProps>
   | Composition<E | P | Pixels.Error<Sources>, Exclude<R, Assets.Assets> | Pixels.Services<Sources>, Props> {
-  const sources = DeclaredSources.preparer(definition.assets?.sources ?? [])
+  const sources = definition.assets?.sources ?? []
   if (definition.props === undefined) {
     const { props: _, ...rest } = definition
     return new Internal.CompositionImpl<
@@ -422,10 +421,7 @@ const provideLayer = <E, R, Props, ROut, E2, RIn>(
       Layer.build(layer).pipe(
         Effect.flatMap((context) => self[Internal.PrepareId](props).pipe(Effect.provide(context))),
       ),
-    // A thread prepares its sources with the same services, built once on that thread.
-    sources: Layer.build(layer).pipe(
-      Effect.flatMap((context) => self[Internal.SourcesId].pipe(Effect.provide(context))),
-    ),
+    sources: self[Internal.SourcesId],
   })
 
 /**

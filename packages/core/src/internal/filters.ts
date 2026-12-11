@@ -6,6 +6,7 @@ import * as SchemaTransformation from "effect/SchemaTransformation"
 import * as Pixels from "../pixels.ts"
 import * as Scene from "../scene.ts"
 import * as Native from "./native.ts"
+import * as Sources from "./sources.ts"
 
 // corte's six built-in layer filters (`Dither`, `Grain`, `Posterize`, `GradientMap`, `Displace`,
 // `Holes`). Their pixel math lives in one place — Skia's native Rust module
@@ -255,11 +256,14 @@ const nativeFilter = <S extends Schema.Codec<unknown, unknown>>(
   params: S,
   convert: (value: S["Type"]) => NativeFilter,
   reach?: (value: S["Type"]) => number,
-) =>
-  Pixels.filter(name, {
+) => {
+  // The addon, opened when the filter gets ready: a built-in filter draws only where it was
+  // prepared, never on a render's threads.
+  let apply: Option.Option<ApplyLayerFilters> = Option.none()
+  const drawn = Pixels.filter(name, {
     params,
     ...(reach === undefined ? {} : { reach }),
-    prepare: Effect.map(nativeApply, (apply): Pixels.FilterDraw<S["Type"]> => (canvas, value) => {
+    draw: (canvas, value) => {
       if (canvas.width <= 0 || canvas.height <= 0) return
       if (Option.isNone(apply)) {
         throw new Error(`The filter "${name}" needs corte's native addon installed`)
@@ -267,8 +271,21 @@ const nativeFilter = <S extends Schema.Codec<unknown, unknown>>(
       apply.value(canvas.rgba, canvas.width, canvas.height, canvas.box.left, canvas.box.top, canvas.scale, [
         convert(value),
       ])
-    }),
+    },
   })
+  const made: Pixels.Filter<S["~type.make.in"]> = {
+    ...drawn,
+    [Sources.PrepareId]: nativeApply.pipe(
+      Effect.tap((opened) =>
+        Effect.sync(() => {
+          apply = opened
+        }),
+      ),
+      Effect.andThen(drawn[Sources.PrepareId]),
+    ),
+  }
+  return made
+}
 
 /** corte's own filters, which every render knows without their being declared. */
 export const builtIn: ReadonlyArray<Pixels.Filter<never>> = [

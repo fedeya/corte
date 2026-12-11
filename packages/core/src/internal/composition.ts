@@ -3,20 +3,18 @@ import * as Function from "effect/Function"
 import * as Pipeable from "effect/Pipeable"
 import type * as Schema from "effect/Schema"
 import type { Composition, Entry, Format, Prepared, PrepareError, PrepareRequirements } from "../composition.ts"
-import type { Prepared as PreparedSource, Preparer } from "./declared-sources.ts"
-
-export type { PreparedSource }
+import type * as Pixels from "../pixels.ts"
 
 // A composition's value, apart from the public module so that `Composition.make` and
-// `Film.composition` build one alike: its format, its props' Schema, how it prepares, and how a
-// render's thread prepares one of its sources.
+// `Film.composition` build one alike: its format, its props' Schema, how it prepares, and the
+// sources it declares.
 
 export const TypeId = "~corte/Composition" as const
 
 export const PrepareId = "~corte/Composition/prepare" as const
 
-// How a render's thread prepares one of the composition's declared sources, by name, with the
-// services the composition is provided, without preparing the rest of it.
+// The sources and filters the composition declares in `assets.sources`: a render's thread finds the
+// one it's asked to draw among them, by name, and draws it with the data it's sent.
 export const SourcesId = "~corte/Composition/sources" as const
 
 export const EntryId = "~corte/Composition/Entry" as const
@@ -40,21 +38,18 @@ export type Prepare<E, R, Props> = (
   props: Props,
 ) => Effect.Effect<Prepared<E>, E | PrepareError, R | PrepareRequirements>
 
-/** What a render's thread runs to prepare the composition's sources one by one: its services, built once. */
-export type PrepareSources<E, R> = Effect.Effect<Preparer<E>, E | PrepareError, R | PrepareRequirements>
-
 export class CompositionImpl<E, R, Props> extends Pipeable.Class implements Composition<E, R, Props> {
   readonly [TypeId] = variance
   readonly video: typeof Format.Encoded
   readonly props: Schema.Codec<Props, unknown>
   readonly [PrepareId]: Prepare<E, R, Props>
-  readonly [SourcesId]: PrepareSources<E, R>
+  readonly [SourcesId]: ReadonlyArray<Pixels.Any>
 
   constructor(options: {
     readonly video: typeof Format.Encoded
     readonly props: Schema.Codec<Props, unknown>
     readonly prepare: Prepare<E, R, Props>
-    readonly sources: PrepareSources<E, R>
+    readonly sources: ReadonlyArray<Pixels.Any>
   }) {
     super()
     this.video = options.video
