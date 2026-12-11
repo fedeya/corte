@@ -96,7 +96,7 @@ or no:
 3. The two frames read as one language.
 4. It could only be this film: swap the subject and the look breaks.
 5. Nothing from the banned list.
-6. It can be built in corte for every shot, in the time there is.
+6. It can be built in corte for every shot, with what corte draws and the assets you can get.
 7. There is at least one image the viewer hasn't seen before.
 
 Then it compares the survivors in pairs, both orders, and gives two separate verdicts: **craft**

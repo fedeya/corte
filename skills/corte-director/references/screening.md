@@ -50,7 +50,7 @@ the manifest lists, on this machine only.
           "intent": "A nature documentary that turns into a trip when a cow eats a missing texture",
           "director": "the subject's world",
           "version": 1,
-          "took": "45 min",
+          "took": "3 render passes",
           "note": "the background is a placeholder",
           "poster": 6.5
         },
@@ -71,7 +71,7 @@ the manifest lists, on this machine only.
 | `reels[].label` | A, B, C… in a screening of directions; `v1`, `v2` for versions of one film |
 | `reels[].file` | The video, from the studio folder (`../out/rough-v2.mp4` for the film's own `out/`) |
 | `title`, `intent`, `director`, `note` | Shown once revealed: what it is, what it's for, whose angle, what's placeholder |
-| `version`, `status`, `took` | Its version, `rendered` or what went wrong, and roughly what it cost |
+| `version`, `status`, `took` | Its version, `rendered` or what went wrong, and what it cost, counted in render passes |
 | `poster` | The second its poster is drawn from (default: 40 percent in) |
 
 Shuffle the order of directions before labeling them, so A isn't always the one you'd pick.
