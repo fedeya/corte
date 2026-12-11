@@ -5,11 +5,12 @@ import { BunServices } from "@effect/platform-bun"
 import type { Pixels } from "corte-video"
 import * as CoreThreads from "../../core/src/internal/source-threads.ts"
 import * as SourceThreads from "../src/sources/threads.ts"
-import { Placing, Ready, Twin, Where } from "./fixtures/threads.ts"
+import { Dry, Ink, Inked, Placing, Ready, Stray, Where } from "./fixtures/threads.ts"
 
-// A render draws a source that only needs its params on threads of its own, each of which loads the
-// film's module, once three draws in a row, or one very slow one, show it's worth one. These sources
-// paint green there and red on the main thread.
+// A render draws a slow source on threads of its own, once three draws in a row, or one very slow
+// one, show it's worth one. Each thread loads the film's module and prepares the source from its
+// composition by name, given `draw` or `prepare`, with the services the film is provided. These
+// sources paint green there and red on the main thread.
 
 const film = fileURLToPath(new URL("./fixtures/threads.ts", import.meta.url))
 const threads = Layer.merge(SourceThreads.layer(film, 4), BunServices.layer).pipe(Layer.provide(BunServices.layer))
@@ -17,11 +18,16 @@ const threads = Layer.merge(SourceThreads.layer(film, 4), BunServices.layer).pip
 const red = [255, 0, 0, 255]
 const slow = 20
 
-/** A source, prepared: what each of its draws leaves in a canvas's first pixel. */
-const prepared = <P>(source: Pixels.Source<P>) =>
-  Effect.map(source.prepare, (drawer) => (params: unknown, inputs: Pixels.Inputs = new Map()) => {
-    const canvas = { width: 4, height: 2, rgba: new Uint8Array(4 * 2 * 4) }
-    return Effect.map(drawer.fill(canvas, params, inputs), () => [...canvas.rgba.subarray(0, 4)])
+/** A source prepared as a render's assets prepare it: what each of its draws leaves in a canvas's first pixel. */
+const prepared = <P, R>(source: Pixels.Source<P, R>) =>
+  Effect.gen(function* () {
+    const made = yield* source.prepare
+    const moving = yield* CoreThreads.Threads
+    const drawer = moving === undefined ? made : CoreThreads.spreadSource(moving, source.name, made)
+    return (params: unknown, inputs: Pixels.Inputs = new Map()) => {
+      const canvas = { width: 4, height: 2, rgba: new Uint8Array(4 * 2 * 4) }
+      return Effect.map(drawer.fill(canvas, params, inputs), () => [...canvas.rgba.subarray(0, 4)])
+    }
   })
 
 /** Three slow draws here, after which a source draws on threads. */
@@ -42,9 +48,27 @@ it.layer(threads, { excludeTestServices: true })("source threads", (it) => {
     }),
   )
 
+  it.effect("draw a prepared source on threads, each preparing it from the film", () =>
+    Effect.gen(function* () {
+      const draw = yield* prepared(Ready)
+      expect(yield* tried(draw)).toEqual([red, red, red])
+      expect(yield* draw({ shade: 1, wait: 0 })).toEqual([0, 255, 1, 255])
+    }),
+  )
+
+  it.effect("prepare a source on threads with the services the film is provided", () =>
+    Effect.gen(function* () {
+      const draw = yield* prepared(Inked).pipe(Effect.provideService(Ink, { green: 200 }))
+      yield* tried(draw)
+      expect(yield* draw({ shade: 1, wait: 0 })).toEqual([0, 200, 1, 255])
+    }),
+  )
+
   it.effect("draw a slow filter on threads, told where the layer is, on a copy of the layer", () =>
     Effect.gen(function* () {
-      const drawer = yield* Placing.prepare
+      const made = yield* Placing.prepare
+      const moving = yield* CoreThreads.Threads
+      const drawer = moving === undefined ? made : CoreThreads.spreadFilter(moving, Placing.name, made)
       const placement = { box: { left: -3, top: 5, width: 10, height: 6 }, scale: 0.5 }
       const draw = (wait: number) => {
         const layer = { width: 4, height: 2, rgba: new Uint8Array(4 * 2 * 4).fill(7) }
@@ -109,13 +133,17 @@ it.layer(threads, { excludeTestServices: true })("source threads", (it) => {
     }),
   )
 
-  it.effect("draw here a source made twice under its name, or prepared", () =>
+  it.effect("draw here a source a thread can't prepare, and say why", () =>
     Effect.gen(function* () {
-      for (const source of [Twin, Ready]) {
+      for (const source of [Dry, Stray]) {
         const draw = yield* prepared(source)
         yield* tried(draw)
         expect(yield* draw({ shade: 1, wait: 0 })).toEqual(red)
+        expect(yield* draw({ shade: 2, wait: 0 })).toEqual(red)
       }
+      const kept = yield* SourceThreads.Kept
+      expect(kept.get("Dry")).toBe("preparing it on a thread failed: The ink is only on the main thread")
+      expect(kept.get("Stray")).toBe(`the film's composition declares no source "Stray" in assets.sources`)
     }),
   )
 
@@ -148,12 +176,15 @@ it.layer(
   ).pipe(Layer.provide(BunServices.layer)),
   { excludeTestServices: true },
 )("source threads of a film that doesn't load on them", (it) => {
-  it.effect("draw its sources here", () =>
+  it.effect("draw its sources here, and say why", () =>
     Effect.gen(function* () {
       const draw = yield* prepared(Where)
       yield* tried(draw)
       expect(yield* draw({ shade: 1, wait: 0 })).toEqual(red)
       expect(yield* draw({ shade: 1, wait: 0 })).toEqual(red)
+      expect((yield* SourceThreads.Kept).get("Where")).toBe(
+        "the film didn't load on a thread: This module only loads on the main thread",
+      )
     }),
   )
 })

@@ -4,49 +4,40 @@ import * as Effect from "effect/Effect"
 import type * as Pixels from "../pixels.ts"
 
 // Sources drawn on other threads, and filters, which draw as sources do. A `Pixels.source` or a
-// `Pixels.filter` given `draw` is pure, so a thread that loads
-// the same film has it too, by its name: each one is listed here as it's made, and another thread
-// that imports the film's module lists the same ones, made by the same code. A name made once is
-// the same source on every thread; one made twice, or only after the module loaded, isn't, and
-// is drawn where it's prepared.
+// `Pixels.filter` drawn by a function of the film's own, given `draw` or returned by `prepare`, is
+// pure, so a thread that loads the same film draws it the same: the thread prepares it from the
+// composition's assets, by its name, as the render's own thread did. Sources corte draws in Skia or
+// on the GPU, shaders and 3D, aren't drawn by such a function and stay where they're prepared.
 
-/**
- * How a source or a filter fills a canvas from params as a frame holds them: a filter is given the
- * layer as the input `layer`, and its placement.
- */
-export type Fill = (
+/** What a thread draws: a source, with the frame's inputs, or a filter, over a layer placed in it. */
+export type Job =
+  | { readonly kind: "source"; readonly inputs: Pixels.Inputs }
+  | { readonly kind: "filter"; readonly layer: Pixels.Canvas; readonly placement: Pixels.Placement }
+
+/** How a source or a filter fills a canvas from params as a frame holds them. */
+export type Fill<J extends Job> = (
   canvas: Pixels.Canvas,
   params: unknown,
-  inputs: Pixels.Inputs,
-  placement: Pixels.Placement | undefined,
+  job: J,
 ) => Effect.Effect<void, Pixels.SourceError>
 
-/** A source or a filter as a thread finds it: what fills a canvas. */
-export interface Listed {
-  readonly draw: Fill
+// The drawers a function of the film's own draws: only these can draw on another thread.
+const movable = new WeakSet<Pixels.Drawer | Pixels.FilterDrawer>()
+
+/** Marks a drawer as drawn by a function of the film's own, which a thread can draw as well. */
+export const drawnByFunction = <D extends Pixels.Drawer | Pixels.FilterDrawer>(drawer: D): D => {
+  movable.add(drawer)
+  return drawer
 }
 
-const listed = new Map<string, Array<Listed>>()
-
-/** Lists a source under its name, as its module makes it. */
-export const list = (name: string, source: Listed): Listed => {
-  const named = listed.get(name)
-  if (named === undefined) listed.set(name, [source])
-  else named.push(source)
-  return source
-}
-
-/** The source made under `name`, when it was the only one: another thread made the same. */
-export const find = (name: string): Listed | undefined => {
-  const named = listed.get(name)
-  return named?.length === 1 ? named[0] : undefined
-}
+/** Whether a prepared drawer can draw on a render's threads. */
+export const isMovable = (drawer: Pixels.Drawer | Pixels.FilterDrawer): boolean => movable.has(drawer)
 
 /**
  * Threads that draw sources: `fill` draws on one of them and answers whether it did. It doesn't
- * when that thread has no source by the name, and the source is drawn here instead. A source goes
- * to them once it took `worth` or longer on each of a few draws in a row here: one that draws
- * faster draws here, where its pixels needn't travel.
+ * when a thread can't prepare the source, and says why to whoever reports the render; the source
+ * is drawn here instead. A source goes to them once it took `worth` or longer on each of a few
+ * draws in a row here: one that draws faster draws here, where its pixels needn't travel.
  */
 export interface Threads {
   readonly worth: Duration.Duration
@@ -54,8 +45,7 @@ export interface Threads {
     source: string,
     canvas: Pixels.Canvas,
     params: unknown,
-    inputs: Pixels.Inputs,
-    placement: Pixels.Placement | undefined,
+    job: Job,
   ) => Effect.Effect<boolean, Pixels.SourceError>
 }
 
@@ -79,16 +69,16 @@ const atOnce = Duration.millis(100)
 
 /**
  * A source drawn here until it has drawn slowly a few times in a row, or once very slowly, then on
- * `threads`: one that is quick at first, while it's small, goes there once it grows. Where it draws changes nothing in
- * what it draws.
+ * `threads`: one that is quick at first, while it's small, goes there once it grows. Where it draws
+ * changes nothing in what it draws.
  */
-export const spread = (threads: Threads, name: string, here: Fill): Fill => {
+const spread = <J extends Job>(threads: Threads, name: string, here: Fill<J>): Fill<J> => {
   let slow = 0
-  // A thread that has no source by its name never will: the source stays here.
+  // A thread that can't draw it never will: the source stays here.
   let place: "here" | "there" | "only here" = "here"
-  const drawHere: Fill = (canvas, params, inputs, placement) =>
+  const drawHere: Fill<J> = (canvas, params, job) =>
     place === "here"
-      ? Effect.timed(here(canvas, params, inputs, placement)).pipe(
+      ? Effect.timed(here(canvas, params, job)).pipe(
           Effect.tap(([took]) =>
             Effect.sync(() => {
               slow = Duration.isLessThan(took, threads.worth) ? 0 : slow + 1
@@ -98,21 +88,40 @@ export const spread = (threads: Threads, name: string, here: Fill): Fill => {
           ),
           Effect.asVoid,
         )
-      : here(canvas, params, inputs, placement)
-  const drawn: Fill = (canvas, params, inputs, placement) =>
+      : here(canvas, params, job)
+  const drawn: Fill<J> = (canvas, params, job) =>
     place === "there"
-      ? threads.fill(name, canvas, params, inputs, placement).pipe(
+      ? threads.fill(name, canvas, params, job).pipe(
           Effect.flatMap((drawn) => {
             if (drawn) return Effect.void
             place = "only here"
-            return drawHere(canvas, params, inputs, placement)
+            return drawHere(canvas, params, job)
           }),
         )
-      : drawHere(canvas, params, inputs, placement)
-  return (canvas, params, inputs, placement) =>
+      : drawHere(canvas, params, job)
+  return (canvas, params, job) =>
     Effect.gen(function* () {
-      return (yield* Here)
-        ? yield* here(canvas, params, inputs, placement)
-        : yield* drawn(canvas, params, inputs, placement)
+      return (yield* Here) ? yield* here(canvas, params, job) : yield* drawn(canvas, params, job)
     })
+}
+
+/** A prepared source that moves to `threads` once it's slow, when a function of the film's own draws it. */
+export const spreadSource = (threads: Threads, name: string, drawer: Pixels.Drawer): Pixels.Drawer => {
+  if (!movable.has(drawer)) return drawer
+  const fill = spread<Extract<Job, { kind: "source" }>>(threads, name, (canvas, params, { inputs }) =>
+    drawer.fill(canvas, params, inputs),
+  )
+  return { fill: (canvas, params, inputs = new Map()) => fill(canvas, params, { kind: "source", inputs }) }
+}
+
+/** A prepared filter that moves to `threads` once it's slow, when a function of the film's own draws it. */
+export const spreadFilter = (threads: Threads, name: string, drawer: Pixels.FilterDrawer): Pixels.FilterDrawer => {
+  if (!movable.has(drawer)) return drawer
+  const fill = spread<Extract<Job, { kind: "filter" }>>(threads, name, (canvas, params, { layer, placement }) =>
+    drawer.fill(canvas, params, layer, placement),
+  )
+  return {
+    fill: (canvas, params, layer, placement) => fill(canvas, params, { kind: "filter", layer, placement }),
+    reach: drawer.reach,
+  }
 }

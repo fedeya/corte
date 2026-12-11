@@ -29,6 +29,7 @@ import * as Vector from "../internal/vector.ts"
 import * as FontFiles from "../internal/font-files.ts"
 import type * as Timeline from "../internal/timeline.ts"
 import * as Filters from "../internal/filters.ts"
+import * as SourceThreads from "../internal/source-threads.ts"
 import * as Pixels from "../pixels.ts"
 import type * as Sound from "../sound.ts"
 import { AssetId } from "../scene.ts"
@@ -1517,6 +1518,11 @@ const loadAll = Effect.fn("Assets.load")(function* <R, E>(
   const filters = new Map<string, Pixels.FilterDrawer>()
   const declared = new Map<string, Pixels.Source<never, R, E> | Pixels.Filter<never, R, E>>()
   const kindOf = (made: Pixels.Any) => (Pixels.isFilter(made) ? "filter" : "source")
+  // A render's threads, when it has them: each of the film's own sources goes there once it's slow,
+  // and the thread prepares it from the composition by its name. corte's own filters, declared by
+  // no film, stay here.
+  const threads = yield* SourceThreads.Threads
+  const builtIn: ReadonlySet<Pixels.Any> = new Set(Filters.builtIn)
   for (const made of [...Filters.builtIn, ...(options.sources ?? [])]) {
     const first = declared.get(made.name)
     if (first === made) continue
@@ -1525,8 +1531,14 @@ const loadAll = Effect.fn("Assets.load")(function* <R, E>(
     }
     declared.set(made.name, made)
     const preparing = Effect.withSpan(Measure.preparing.source, { attributes: { [Measure.name]: made.name } })
-    if (Pixels.isFilter(made)) filters.set(made.name, yield* made.prepare.pipe(preparing))
-    else sources.set(made.name, yield* made.prepare.pipe(preparing))
+    const moving = threads !== undefined && !builtIn.has(made) ? threads : undefined
+    if (Pixels.isFilter(made)) {
+      const drawer = yield* made.prepare.pipe(preparing)
+      filters.set(made.name, moving === undefined ? drawer : SourceThreads.spreadFilter(moving, made.name, drawer))
+    } else {
+      const drawer = yield* made.prepare.pipe(preparing)
+      sources.set(made.name, moving === undefined ? drawer : SourceThreads.spreadSource(moving, made.name, drawer))
+    }
   }
   const loaded: Loaded = { fonts: measured, files, images, videos, sounds, sources, filters }
   return loaded

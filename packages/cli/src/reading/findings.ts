@@ -8,7 +8,7 @@ import * as Screen from "../terminal/screen.ts"
 
 /** Something a render's measures show, with the command to run next when there's one. */
 export interface Finding {
-  readonly code: "one_thread" | "slow_frame" | "memory_grows" | "preparing"
+  readonly code: "kept_here" | "one_thread" | "slow_frame" | "memory_grows" | "preparing"
   readonly message: string
   readonly next?: string
 }
@@ -33,6 +33,8 @@ export interface Facts {
   readonly render: Pick<Screen.Render, "lanes" | "shots" | "spent">
   /** The slowest shot's slowest frame, measured alone once the render was done. */
   readonly alone?: { readonly frame: number; readonly shot: string; readonly took: Measure.Alone } | undefined
+  /** The sources slow enough for the render's threads that a thread couldn't draw, by name, with why. */
+  readonly keptHere?: ReadonlyMap<string, string> | undefined
 }
 
 // A share of the drawing small enough not to say anything about.
@@ -95,6 +97,14 @@ export const findings = (facts: Facts): ReadonlyArray<Finding> => {
   const found: Array<Finding> = []
   const processes = processesFor(facts.cores)
 
+  // A source slow enough to draw on threads that drew on the render's own: what to change is in why.
+  for (const [source, why] of facts.keptHere ?? []) {
+    found.push({
+      code: "kept_here",
+      message: `The source ${source} was slow enough to draw on the render's threads, but drew on its own thread: ${why}`,
+    })
+  }
+
   // A shot whose frames keep about one core busy waits on one thread, or on the GPU.
   if (facts.processes === 1 && facts.splits && facts.cores >= 4 && drawing > 0) {
     for (const shot of shots) {
@@ -106,7 +116,7 @@ export const findings = (facts: Facts): ReadonlyArray<Finding> => {
         message:
           `${shot.name} took ${percent(shot.waitMs / drawing)} of the drawing and kept ${busy.toFixed(1)} of ${facts.cores} cores busy` +
           `${top === undefined ? "" : `, most of it ${named(top)}`}: its frames wait on one thread, or on the GPU. ` +
-          `Views, and sources given prepare, draw on one thread a process: in ${processes} processes, ${processes} at once`,
+          `Views draw on one thread a process: in ${processes} processes, ${processes} at once`,
         next: facts.again,
       })
     }
