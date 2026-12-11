@@ -603,8 +603,9 @@ class Label<Msg, R = never> extends View.ContainerBuilder<Msg, R> {
     // its lines where it put them, at its start without a `textAlign`, whatever its group aligns;
     // and at the width it wraps at or, laid out without one, the width it took.
     const scale = style.fontSize > 0 ? fontSize / style.fontSize : 1
-    const last = clusters.at(-1)
-    const cut = last !== undefined && last.text === "…" && last.start === last.end ? last.start : undefined
+    // A line `maxLines` cut ends in a "…" the text doesn't have: an empty cluster where it was cut,
+    // wherever the line's direction draws it.
+    const cut = clusters.find((cluster) => cluster.text === "…" && cluster.start === cluster.end)?.start
     const { minFontSize: _shrunk, maxLines: _cut, ...kept } = style
     const laid = merge(this, {
       ...textLayoutUnset,

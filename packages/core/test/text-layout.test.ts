@@ -302,3 +302,18 @@ it.effect("draws a laid label's lines and cut whatever widths and spans it's giv
     expect(drawn.at(-1)?.endsWith("…")).toBe(true)
   }).pipe(Effect.provide(services)),
 )
+
+it.effect("draws a right-to-left layout's cut as the layout cut it", () =>
+  Effect.gen(function* () {
+    const { loaded } = yield* skia()
+    const text = "אבג דהו זחט יכל מנס"
+    const width = Metrics.width(loaded.fonts, "אבג דהו", 48)
+    const layout = Result.getOrThrow(Text.layout(text, { fonts: loaded.fonts, fontSize: 48, width, maxLines: 1 }))
+    expect(layout.lines).toHaveLength(1)
+    const Cut = Video.view({ name: "RtlCut", view: (h) => h.label.layout(layout) })
+    const { scene } = yield* VideoUI.prerender(Cut, {}, { width: 600, height: 300 })
+    const drawn = drawnLines(scene, loaded.fonts)
+    expect(drawn).toHaveLength(1)
+    expect(drawn[0]).toContain("…")
+  }).pipe(Effect.provide(services)),
+)
