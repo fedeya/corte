@@ -54,22 +54,6 @@
 .menu {
   display: none;
 }
-.menuButton {
-  padding: 8px 12px;
-  border: 1px solid var(--rule);
-  background: none;
-  color: var(--fg);
-  font: inherit;
-  font-family: var(--mono);
-  font-size: 12px;
-  letter-spacing: 0.08em;
-  text-transform: uppercase;
-  cursor: pointer;
-}
-.menuButton:hover,
-.menuButton:focus-visible {
-  border-color: var(--fg);
-}
 @media (max-width: 560px) {
   .topbar {
     padding-inline: 16px;
@@ -123,6 +107,23 @@
   justify-content: space-between;
   height: 36px;
   margin-bottom: 20px;
+}
+/* The menu's icons, its three lines and its cross: no box, the top bar's gray until pointed at. */
+.menuIcon {
+  display: grid;
+  place-items: center;
+  width: 40px;
+  height: 40px;
+  margin-right: -10px;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--muted);
+  cursor: pointer;
+}
+.menuIcon:hover,
+.menuIcon:focus-visible {
+  color: var(--fg);
 }
 .menuHead h2 {
   margin: 0;

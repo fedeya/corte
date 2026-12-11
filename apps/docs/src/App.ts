@@ -105,6 +105,12 @@ const Icon = <M>(h: Html.H<M>, icon: keyof typeof icons) =>
     .attrs({ viewBox: "0 0 24 24", width: "18", height: "18", "aria-hidden": "true" })
     .children(h.path.attrs({ fill: "currentColor", d: icons[icon] }))
 
+/** A line drawing at the top bar's icons' size and weight: the menu's three lines, and its cross. */
+const Stroke = <M>(h: Html.H<M>, d: string) =>
+  h.svg
+    .attrs({ viewBox: "0 0 24 24", width: "20", height: "20", "aria-hidden": "true" })
+    .children(h.path.attrs({ d, stroke: "currentColor", "stroke-width": "1.75", "stroke-linecap": "square" }))
+
 /** A guide or a module the build doesn't have. */
 const Missing = <M>(h: Html.H<M>, title: string) =>
   h.div.class(docs.docs).children(h.article.class(docs.prose).children(h.h1.children(title)))
@@ -273,7 +279,9 @@ export const AppNoDeps = Html.component({
             h.div
               .class(styles.menu)
               .children(
-                drawer.trigger(h.button.class(styles.menuButton)).children("Menu"),
+                drawer
+                  .trigger(h.button.class(styles.menuIcon).attrs({ "aria-label": "Open menu", title: "Menu" }))
+                  .children(Stroke(h, "M4 7h16M4 12h16M4 17h16")),
                 drawer
                   .portal(h.div)
                   ?.children(
@@ -288,7 +296,13 @@ export const AppNoDeps = Html.component({
                               .class(styles.menuHead)
                               .children(
                                 drawer.title(h.h2).children("Menu"),
-                                drawer.close(h.button.class(styles.menuButton)).children("Close"),
+                                drawer
+                                  .close(
+                                    h.button
+                                      .class(styles.menuIcon)
+                                      .attrs({ "aria-label": "Close menu", title: "Close menu" }),
+                                  )
+                                  .children(Stroke(h, "M5 5l14 14M19 5L5 19")),
                               ),
                             h.nav
                               .class(styles.menuPages)
