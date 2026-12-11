@@ -2,6 +2,7 @@ import type * as Component from "effect/ui/Component"
 import * as MessageLog from "effect/ui/MessageLog"
 import * as Renderer from "effect/ui/Renderer"
 import type * as Cause from "effect/Cause"
+import * as Context from "effect/Context"
 import * as Effect from "effect/Effect"
 import * as Predicate from "effect/Predicate"
 import * as Ref from "effect/Ref"
@@ -624,16 +625,6 @@ const compile = Effect.fnUntraced(function* (
   return Scene.Frame({ width, height, root: scoped(substituteGroup(group, decoded.root, placedSlots, slots)) })
 })
 
-type Members<Name extends string, Props, Model, Msg, Events, R> = Component.Members<
-  Name,
-  Props,
-  Model,
-  Msg,
-  Events,
-  R,
-  Elements
->
-
 const options = { budget: 0, elements: [name] } as const
 
 // What the message log says went wrong in a render: an instance that failed, and the Commands
@@ -645,6 +636,8 @@ interface Trouble {
   readonly changed: Array<string>
   /** Each instance's Model as it last mounted or updated, by path. */
   readonly models: Map<string, unknown>
+  /** Each instance's number in the log, by path, to send it messages. */
+  readonly instances: Map<string, number>
 }
 
 const commandName = (command: unknown) =>
@@ -657,6 +650,7 @@ const watch = (trouble: Trouble): MessageLog.MessageLog => ({
     else if (entry._tag === "PropsChanged") trouble.changed.push(entry.path)
     else if (entry._tag === "Mounted" || entry._tag === "Update") {
       trouble.models.set(entry.path, entry.model)
+      trouble.instances.set(entry.path, entry.instance)
       if (entry.commands.length > 0) {
         trouble.issued.push({ path: entry.path, command: commandName(entry.commands[0]) })
       }
@@ -722,8 +716,34 @@ const roomBoxesIn = (node: Scene.Node, found: Array<Scene.Group>): Array<Scene.G
   return found
 }
 
+/**
+ * @internal The natural sizes of the pictures a frame may place, by asset id, which layout sizes them
+ * by: a film gives its declared images', videos' and nests', so a `Video.room` beside a picture gets
+ * the room the picture leaves it. Drawn alone, a component's pictures have none.
+ */
+export const PictureSizes = Context.Reference<Laying.Sizes>("corte/internal/PictureSizes", {
+  defaultValue: () => new Map(),
+})
+
 /** How deep rooms may sit in rooms: each one deeper is one more layout of the frame. */
 const roomDepth = 8
+
+const tooDeep = () =>
+  treeError(`Video.room is nested more than ${roomDepth} deep: draw a room's contents without a room inside`)
+
+/** Lays a frame out to learn the room each of `pending`, the boxes of rooms not yet known, is offered. */
+const roomsOffered = (
+  scene: Scene.Frame,
+  pending: ReadonlyArray<Scene.Group>,
+  fonts: Metrics.Fonts | undefined,
+  sizes: Laying.Sizes,
+): ReadonlyArray<readonly [string, Size]> => {
+  const laid = Laying.lay(scene, fonts ?? Metrics.empty(), sizes)
+  return pending.flatMap((box) => {
+    const placed = laid.boxes.get(box)
+    return box.id === undefined ? [] : [[box.id, { width: placed?.width ?? 0, height: placed?.height ?? 0 }] as const]
+  })
+}
 
 const render = Effect.fnUntraced(function* <Name extends string, Props, Model, Msg, Events, R>(
   component: Rooted<Name, Props, Model, Msg, Events, R>,
@@ -739,7 +759,7 @@ const render = Effect.fnUntraced(function* <Name extends string, Props, Model, M
     path === own || path.startsWith(`${own}/`) ? `/${name}${path.slice(own.length)}` : path
   const rooms = new Map<string, Size>()
   for (let pass = 0; ; pass++) {
-    const trouble: Trouble = { failed: [], issued: [], changed: [], models: new Map() }
+    const trouble: Trouble = { failed: [], issued: [], changed: [], models: new Map(), instances: new Map() }
     const result = yield* Renderer.prerender(
       root,
       Effect.succeed({ rooms: Object.fromEntries(rooms), props }),
@@ -774,17 +794,8 @@ const render = Effect.fnUntraced(function* <Name extends string, Props, Model, M
     // learn each one's, and draw it again with them.
     const pending = roomBoxesIn(scene.root, []).filter(({ id }) => id !== undefined && !rooms.has(id))
     if (pending.length === 0) return { scene, model, models }
-    if (pass + 1 >= roomDepth) {
-      return yield* treeError(
-        `Video.room is nested more than ${roomDepth} deep: draw a room's contents without a room inside`,
-      )
-    }
-    const laid = Laying.lay(scene, fontsIn(props) ?? Metrics.empty(), new Map())
-    const found = pending.flatMap((box) => {
-      const placed = laid.boxes.get(box)
-      return box.id === undefined ? [] : [[box.id, { width: placed?.width ?? 0, height: placed?.height ?? 0 }] as const]
-    })
-    for (const [id, room] of found) rooms.set(id, room)
+    if (pass + 1 >= roomDepth) return yield* tooDeep()
+    for (const [id, room] of roomsOffered(scene, pending, fontsIn(props), yield* PictureSizes)) rooms.set(id, room)
   }
 })
 
@@ -1113,21 +1124,44 @@ const afterFlush = Effect.yieldNow.pipe(
 )
 
 const mountTree = Effect.fnUntraced(function* <Name extends string, Props, Model, Msg, Events, R>(
-  component: Members<Name, Props, Model, Msg, Events, R>,
+  component: Rooted<Name, Props, Model, Msg, Events, R>,
   props: Props,
   viewport: Scene.Viewport,
 ) {
   const host = Host.make()
   const mutex = yield* Semaphore.make(1)
-  const trouble: Trouble = { failed: [], issued: [], changed: [], models: new Map() }
-  const root = yield* Renderer.mount(component, Effect.succeed(props), host.container, { head: false }).pipe(
-    Effect.provide(Renderer.layer(host.host)),
-    Effect.provideService(MessageLog.MessageLog, watch(trouble)),
-  )
+  const trouble: Trouble = { failed: [], issued: [], changed: [], models: new Map(), instances: new Map() }
+  // Mounted under the rooms its layout gives its `Video.room`s, as a frame is drawn: props reach it
+  // through the owner, messages go to it straight, and paths read as its own.
+  const name = component.definition.name
+  const own = `${roomsOwner}/${name}[]`
+  const local = (path: string) =>
+    path === own || path.startsWith(`${own}/`) ? `/${name}${path.slice(own.length)}` : path
+  const sizes = yield* PictureSizes
+  let current = props
+  const rooms = new Map<string, Size>()
+  const root = yield* Renderer.mount(underRooms(component), Effect.succeed({ rooms: {}, props }), host.container, {
+    head: false,
+  }).pipe(Effect.provide(Renderer.layer(host.host)), Effect.provideService(MessageLog.MessageLog, watch(trouble)))
   host.trackOwners(root)
+  const self = Effect.sync(() => {
+    const number = trouble.instances.get(own)
+    return number === undefined ? undefined : Renderer.instance(root, number)
+  })
 
   const closed = yield* Ref.make(false)
   yield* Effect.addFinalizer(() => Ref.set(closed, true))
+
+  // What the log saw since the last look, the mount included, as the error it fails the capture with.
+  const troubled = () => {
+    const [failed] = trouble.failed.splice(0)
+    const [command] = trouble.issued.splice(0)
+    if (failed !== undefined) return failure({ ...failed, path: local(failed.path) })
+    if (command !== undefined) {
+      return new SceneTreeError({ reason: new CommandIssuedError({ ...command, path: local(command.path) }) })
+    }
+    return undefined
+  }
 
   const captureCommitted = Effect.fnUntraced(function* ({
     props: next,
@@ -1137,35 +1171,44 @@ const mountTree = Effect.fnUntraced(function* <Name extends string, Props, Model
     readonly messages?: ReadonlyArray<Msg> | undefined
   }) {
     if (yield* Ref.get(closed)) {
-      return yield* new SceneTreeError({
-        reason: new PreviewUnavailableError({ component: component.definition.name, closed: true }),
-      })
+      return yield* new SceneTreeError({ reason: new PreviewUnavailableError({ component: name, closed: true }) })
     }
-    const before = root.model()
+    const before = trouble.models.get(own)
     const revision = host.committed().revision
 
-    if (next !== undefined) root.setProps(next)
-    for (const message of messages) root.send(message)
+    // Rooms are laid out again on every capture: what's around one may have changed.
+    const hadRooms = rooms.size > 0
+    if (next !== undefined) current = next
+    rooms.clear()
+    if (next !== undefined || hadRooms) root.setProps({ rooms: {}, props: current })
+    if (messages.length > 0) {
+      const target = yield* self
+      if (target !== undefined) for (const message of messages) yield* target.dispatch(message)
+    }
     yield* afterFlush
 
-    // Anything the log saw since the last capture, mount included, fails this one.
-    const [failed] = trouble.failed.splice(0)
-    const [command] = trouble.issued.splice(0)
-    const propsChanged = trouble.changed.splice(0).includes(root.path)
-    if (failed !== undefined) return yield* failure(failed)
-    if (command !== undefined) return yield* new SceneTreeError({ reason: new CommandIssuedError(command) })
+    const propsChanged = trouble.changed.splice(0).includes(own)
+    const first = troubled()
+    if (first !== undefined) return yield* first
 
-    const model = root.model()
+    const model = trouble.models.get(own)
     const committed = host.committed()
     const missedCommit = (model !== before || propsChanged) && committed.revision === revision
-    if ((yield* Ref.get(closed)) || model === undefined || committed.revision === 0 || missedCommit) {
-      return yield* new SceneTreeError({
-        reason: new PreviewUnavailableError({ component: component.definition.name, closed: false }),
-      })
+    if ((yield* Ref.get(closed)) || !Schema.is(component.model)(model) || committed.revision === 0 || missedCommit) {
+      return yield* new SceneTreeError({ reason: new PreviewUnavailableError({ component: name, closed: false }) })
     }
 
-    const scene = yield* compile(viewport, committed.nodes)
-    return { scene, model, models: trouble.models }
+    for (let pass = 0; ; pass++) {
+      const scene = yield* compile(viewport, host.committed().nodes)
+      const pending = roomBoxesIn(scene.root, []).filter(({ id }) => id !== undefined && !rooms.has(id))
+      if (pending.length === 0) return { scene, model }
+      if (pass + 1 >= roomDepth) return yield* tooDeep()
+      for (const [id, room] of roomsOffered(scene, pending, fontsIn(current), sizes)) rooms.set(id, room)
+      root.setProps({ rooms: Object.fromEntries(rooms), props: current })
+      yield* afterFlush
+      const later = troubled()
+      if (later !== undefined) return yield* later
+    }
   })
 
   return {
@@ -1242,8 +1285,6 @@ export const mount = <Name extends string, Props, Model, Msg, Events, R>(
   viewport: Scene.Viewport,
 ): Effect.Effect<Mounted<Model, Msg, Props>, never, Scope.Scope | R> =>
   mountTree(component, props, viewport).pipe(
-    Effect.map((live): Mounted<Model, Msg, Props> => ({
-      capture: (change) => Effect.map(live.capture(change), ({ scene, model }) => ({ scene, model })),
-    })),
+    Effect.map((live): Mounted<Model, Msg, Props> => ({ capture: live.capture })),
     Effect.withSpan("VideoUI.mount"),
   )

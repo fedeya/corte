@@ -1,6 +1,7 @@
 import { expect, it } from "@effect/vitest"
-import { Effect, Predicate } from "effect"
-import { Video, VideoUI } from "corte-video"
+import { UiSchema } from "effect/ui"
+import { Effect, Predicate, Schema } from "effect"
+import { Assets, Composition, Film, Video, VideoUI } from "corte-video"
 import { services } from "../../../tests/support.ts"
 
 const viewport = { width: 600, height: 300 }
@@ -152,5 +153,64 @@ it.effect("gives a view that reads Video.Size the room it's in, a fraction of a 
       expect(width).toBeCloseTo(700 / 3, 9)
       expect(height).toBe(30)
     }
+  }).pipe(Effect.provide(services)),
+)
+
+it.effect("gives a picture's natural size its place beside a room in a film", () =>
+  Effect.gen(function* () {
+    // 470×80 pixels, set 40 high: 235 wide by its own shape, which leaves the room 765 of the row.
+    const Stick = Assets.image("Stick", new URL("../../../examples/rollo/assets/space/stick.png", import.meta.url))
+    const Beside = Video.view({
+      name: "Beside",
+      view: (h) =>
+        h.group
+          .row()
+          .geometry({ width: "fill", height: "fill" })
+          .children(
+            h.image.source(Stick).geometry({ height: 40 }),
+            Video.room(h, (room) => h.rect.geometry({ width: room.width, height: 10 })),
+          ),
+    })
+    const prepared = yield* Composition.prepare(
+      Film.composition({
+        video: { width: 1000, height: 700, fps: 10 },
+        assets: { images: [Stick] },
+        timeline: () => Film.shot(Beside, { length: "1 second" }),
+      }),
+      undefined,
+    )
+    const still = yield* Film.still(prepared, Beside)
+    expect(rects(still.root).map(({ width }) => width)).toEqual([765])
+  }).pipe(Effect.provide(services)),
+)
+
+it.effect("lays a mounted preview's rooms out again on every capture, messages and props alike", () =>
+  Effect.gen(function* () {
+    const Message = UiSchema.TaggedEnum({ Widened: { by: Schema.Finite } })
+    // A bar as wide as its props and Model say, and a room beside it that takes the rest.
+    const Panel = Video.component({
+      name: "Panel",
+      props: Schema.Struct({ bar: Schema.Finite }),
+      model: Schema.Struct({ extra: Schema.Finite }),
+      message: Message,
+    }).make({
+      init: () => ({ extra: 0 }),
+      update: { Widened: ($, { by }) => $.evolve({ extra: (extra) => extra + by }) },
+      view: (h, model) =>
+        h.group
+          .row()
+          .geometry({ width: "fill", height: "fill" })
+          .children(
+            h.rect.geometry({ width: h.props.bar + model.extra, height: 5 }),
+            Video.room(h, (room) => h.rect.geometry({ width: room.width, height: 5 })),
+          ),
+    })
+    const widths = (scene: { readonly root: unknown }) => rects(scene.root).map(({ width }) => width)
+    const live = yield* VideoUI.mount(Panel, { bar: 100 }, viewport)
+    expect(widths((yield* live.capture()).scene)).toEqual([100, 500])
+    expect(widths((yield* live.capture({ props: { bar: 200 } })).scene)).toEqual([200, 400])
+    const widened = yield* live.capture({ messages: [Message.Widened({ by: 50 })] })
+    expect(widths(widened.scene)).toEqual([250, 350])
+    expect(widened.model).toEqual({ extra: 50 })
   }).pipe(Effect.provide(services)),
 )
