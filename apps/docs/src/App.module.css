@@ -83,7 +83,7 @@
   text-transform: uppercase;
 }
 
-/* The footer: the seal, site and project links, and who made it. On a phone the links go two by two. */
+/* The footer: the seal, site and project links, where to support it, and who made it. On a phone the links go two by two. */
 .footer {
   display: grid;
   grid-template-columns: minmax(200px, 1fr) minmax(0, 3fr);
@@ -126,7 +126,7 @@
 }
 .footerLinks {
   display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
+  grid-template-columns: repeat(5, minmax(0, 1fr));
   gap: 32px;
 }
 .footerLinks h2 {

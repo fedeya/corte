@@ -42,7 +42,7 @@ const guides = SiteRoute.print(SiteRoute.Guide({ params: { slug: "getting-starte
 const api = SiteRoute.print(SiteRoute.Reference({ params: { module: "composition" } }))
 const github = "https://github.com/fedeya/corte"
 
-/** The footer's columns: site pages and project links. */
+/** The footer's columns: site pages, project links and where to support the project. */
 const footerColumns: ReadonlyArray<{
   readonly title: string
   readonly links: ReadonlyArray<{ readonly label: string; readonly href: string }>
@@ -67,6 +67,13 @@ const footerColumns: ReadonlyArray<{
     links: [
       { label: "GitHub", href: github },
       { label: "Report an issue", href: `${github}/issues` },
+    ],
+  },
+  {
+    title: "Support",
+    links: [
+      { label: "GitHub Sponsors", href: "https://github.com/sponsors/fedeya" },
+      { label: "Ko-fi", href: "https://ko-fi.com/fedeya" },
     ],
   },
 ]
