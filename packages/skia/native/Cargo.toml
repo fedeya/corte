@@ -38,10 +38,11 @@ ash = "0.38"
 
 # On Linux Skia is built from source, with its own FreeType inside (embed-freetype), because Skia's
 # prebuilt binaries are made on Ubuntu 22.04 for Ubuntu 22.04: they need its glibc and C++ library,
-# and they read FreeType's color fonts with the layout FreeType 2.11 had, which later ones changed.
-# Built here, the addon needs neither, opens on older systems, and draws a font the same on every
-# one. No prebuilt set has these features, so skia-bindings builds; .github/workflows/natives.yml
-# says with what.
+# and they read a color font's gradients with the layout FreeType 2.11 had, which FreeType 2.13
+# changed. Built here, the addon needs none of them, opens on older systems, and draws a font the
+# same on every one. No prebuilt set has these features, so skia-bindings builds Skia, which needs
+# clang, ninja, python3 and git and takes minutes; CI builds it once and hands it to the builds
+# that follow (.github/workflows/skia.yml).
 [target.'cfg(target_os = "linux")'.dependencies]
 skia-safe = { version = "=0.158.0", features = ["ganesh", "vulkan", "svg", "webp", "embed-freetype"] }
 ash = "0.38"
