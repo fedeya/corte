@@ -101,10 +101,11 @@
 .menuBackdrop[data-ending-style] {
   opacity: 0;
 }
+/* Only the cross: the menu is named for a screen reader, on the popup, and needs no title to see. */
 .menuHead {
   display: flex;
   align-items: center;
-  justify-content: space-between;
+  justify-content: flex-end;
   height: 36px;
   margin-bottom: 20px;
 }
@@ -124,15 +125,6 @@
 .menuIcon:hover,
 .menuIcon:focus-visible {
   color: var(--fg);
-}
-.menuHead h2 {
-  margin: 0;
-  color: var(--muted);
-  font-family: var(--mono);
-  font-size: 11px;
-  font-weight: 500;
-  letter-spacing: 0.14em;
-  text-transform: uppercase;
 }
 .menuPages {
   display: flex;
@@ -168,6 +160,10 @@
   font-size: 13px;
   letter-spacing: 0.04em;
   text-decoration: none;
+}
+/* Centred on its capitals, not on a line box that keeps room for descenders under them. */
+.menuElsewhere span {
+  text-box: trim-both cap alphabetic;
 }
 .menuElsewhere a:hover,
 .menuElsewhere a:focus-visible {
