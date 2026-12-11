@@ -385,6 +385,18 @@ const sceneNodeOf = Effect.fnUntraced(function* (
             `A label drawn from Text.layout takes its faces and sizes from its layout, so its spans can't set ${[...new Set(moved)].join(" or ")}: give them to Text.layout`,
           )
         }
+        // A span ends where the layout's letters do: cutting a glyph the shaper drew from two letters,
+        // as "ffi", would shape them apart, and draw other glyphs than the layout's.
+        let edge = 0
+        for (const run of runs.slice(0, -1)) {
+          edge += run.text.length
+          const cut = laid.joined?.find(([start, end]) => start < edge && edge < end)
+          if (cut !== undefined) {
+            return yield* treeError(
+              `A span of a label drawn from Text.layout cuts ${shown(laid.text.slice(cut[0], cut[1]))}, which the layout draws as one glyph: end the span before or after it`,
+            )
+          }
+        }
         const split = splitRuns(laid.runs ?? [{ text: laid.text }], runs.length > 0 ? runs : [{ text: laid.text }])
         return {
           ...fields,
@@ -420,9 +432,17 @@ const spanPaint = new Set(["fill", "opacity", "translate", "transform", "blur"])
 
 type TextRun = Record<string, unknown> & { readonly text: string }
 
-/** What a label drawn from `Text.layout` keeps of its layout: its text and its faces and sizes. */
-const isLaid = (value: unknown): value is { readonly text: string; readonly runs?: ReadonlyArray<TextRun> } =>
-  Predicate.hasProperty(value, "text") && typeof value.text === "string"
+/**
+ * What a label drawn from `Text.layout` keeps of its layout: its text, its faces and sizes, and the
+ * stretches of its text the shaper drew as one glyph.
+ */
+const isLaid = (
+  value: unknown,
+): value is {
+  readonly text: string
+  readonly runs?: ReadonlyArray<TextRun>
+  readonly joined?: ReadonlyArray<readonly [number, number]>
+} => Predicate.hasProperty(value, "text") && typeof value.text === "string"
 
 /**
  * One text split two ways at once, into runs with both one's fields and the other's: a layout's

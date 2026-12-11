@@ -597,12 +597,19 @@ class Label<Msg, R = never> extends View.ContainerBuilder<Msg, R> {
    * its geometry only where it goes.
    */
   layout(layout: Text.Layout): LaidLabel<Msg, R> {
-    const { text, runs, style, wrap } = layout
+    const { text, runs, style, wrap, width, clusters } = layout
+    // The width it wraps at, or, laid out without one, the width it took: a parent narrower than
+    // the layout never breaks its lines again.
     const laid = merge(this, {
       ...textLayoutUnset,
       ...style,
-      width: wrap,
-      laid: { text, ...(runs === undefined ? {} : { runs }) },
+      width: wrap ?? width,
+      laid: {
+        text,
+        ...(runs === undefined ? {} : { runs }),
+        // The letters the shaper drew as one glyph, which a span can't cut.
+        joined: clusters.flatMap(({ start, end }) => (end - start > 1 ? [[start, end] as const] : [])),
+      },
     })
     // The same builder, its methods narrowed to what doesn't move a letter: builders copy
     // themselves by their prototype, as Effect UI's `withFields` does.

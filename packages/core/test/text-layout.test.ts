@@ -1,6 +1,9 @@
 import { expect, it } from "@effect/vitest"
 import { Effect, Result, Schema } from "effect"
 import { Assets, Path, Scene, Text, Video, VideoUI } from "corte-video"
+import type * as Drawn from "../src/render/drawn.ts"
+import * as Laying from "../src/render/layout.ts"
+import { layoutText } from "../src/render/text-lines.ts"
 import { services, skia } from "../../../tests/support.ts"
 
 const lyric = "AVATAR Toward office"
@@ -127,5 +130,100 @@ it.effect("refuses a label whose children aren't its layout's text", () =>
       ),
     )
     expect(error.message).toContain("holds its layout's text")
+  }).pipe(Effect.provide(services)),
+)
+
+/** The lines a label in a frame is drawn in, as layout breaks them. */
+const drawnLines = (scene: Scene.Frame, fonts: Parameters<typeof Laying.lay>[1]) => {
+  const laid = Laying.lay(scene, fonts, new Map())
+  const texts = (node: Drawn.Node): ReadonlyArray<Drawn.Text> =>
+    node._tag === "Text" ? [node] : node._tag === "Group" ? node.children.flatMap(texts) : []
+  return texts(laid.frame.root).flatMap((text) =>
+    layoutText(text, fonts).lines.map(({ pieces }) => pieces.map(({ text }) => text).join("")),
+  )
+}
+
+it.effect("keeps its layout's lines in a narrower parent and under spans that move", () =>
+  Effect.gen(function* () {
+    const { loaded } = yield* skia()
+    const text = "AVATAR Toward office"
+    const Laid = Video.view({
+      name: "Laid",
+      props: Schema.Struct({ width: Schema.optional(Schema.Finite), moving: Schema.Boolean }),
+      reads: { fonts: Video.Fonts },
+      view: (h) => {
+        const laid = Text.layout(text, {
+          fonts: h.reads.fonts,
+          fontSize: 48,
+          ...(h.props.width === undefined ? {} : { width: h.props.width }),
+        })
+        if (Result.isFailure(laid)) return h.group()
+        const label = h.label.layout(laid.success)
+        // A parent narrower than the text.
+        return h.group
+          .geometry({ width: 120 })
+          .children(
+            h.props.moving
+              ? label.children(h.span.style({ translate: { x: 0, y: 0 }, blur: 2 }).children(text))
+              : label,
+          )
+      },
+    })
+    const lines = (props: { readonly width?: number; readonly moving: boolean }) =>
+      VideoUI.prerender(Laid, props, { width: 600, height: 300 }, { shared: [[Video.Fonts, loaded.fonts]] }).pipe(
+        Effect.map(({ scene }) => drawnLines(scene, loaded.fonts)),
+      )
+    // Laid out without a width it's one line, and stays one.
+    expect(yield* lines({ moving: false })).toEqual([text])
+    // Laid out at 300 it breaks where its layout does, moving or not.
+    const at300 = Result.getOrThrow(Text.layout(text, { fonts: loaded.fonts, fontSize: 48, width: 300 }))
+    const broken = at300.lines.map((line) => line.text)
+    expect(yield* lines({ width: 300, moving: false })).toEqual(broken)
+    expect(yield* lines({ width: 300, moving: true })).toEqual(broken)
+  }).pipe(Effect.provide(services)),
+)
+
+it.effect("maps a line cut short to the text it keeps, its ellipsis where the text was cut", () =>
+  Effect.gen(function* () {
+    const { loaded } = yield* skia()
+    const layout = Result.getOrThrow(
+      Text.layout("first second third fourth", { fonts: loaded.fonts, fontSize: 48, width: 200, maxLines: 1 }),
+    )
+    const [line] = layout.lines
+    expect(layout.lines).toHaveLength(1)
+    expect(line?.text.length).toBeGreaterThan(0)
+    expect("first second third fourth".startsWith(line?.text ?? "x")).toBe(true)
+    expect(
+      Text.find(layout, "first")
+        .map((cluster) => cluster.text)
+        .join(""),
+    ).toBe("first")
+    const ellipsis = layout.clusters.at(-1)
+    expect(ellipsis?.text).toBe("…")
+    expect(ellipsis?.start).toBe(ellipsis?.end)
+    expect(ellipsis?.start).toBe(line?.end)
+  }).pipe(Effect.provide(services)),
+)
+
+it.effect("refuses a span that cuts a glyph the layout drew from two letters", () =>
+  Effect.gen(function* () {
+    const Fell = Assets.font(
+      "Fell",
+      new URL("../../../examples/cuadro/assets/fonts/IMFellEnglish-Italic.ttf", import.meta.url),
+    )
+    const { loaded } = yield* skia({ fonts: [Fell] })
+    const layout = Result.getOrThrow(Text.layout("office", { fonts: loaded.fonts, fontSize: 48 }))
+    const joined = layout.clusters.find((cluster) => cluster.end - cluster.start > 1)
+    expect(joined).toBeDefined()
+    const inside = (joined?.start ?? 0) + 1
+    const Cut = Video.view({
+      name: "Cut",
+      view: (h) =>
+        h.label
+          .layout(layout)
+          .children(h.span.style({ fill: "#FF0000" }).children("office".slice(0, inside)), "office".slice(inside)),
+    })
+    const error = yield* Effect.flip(VideoUI.prerender(Cut, {}, { width: 600, height: 300 }))
+    expect(error.message).toContain("which the layout draws as one glyph")
   }).pipe(Effect.provide(services)),
 )

@@ -331,20 +331,23 @@ const laidOut = (input: {
   // line cut short ends in "…", which the text doesn't have.
   let cursor = 0
   lines.forEach((line, lineIndex) => {
-    const starts = line.pieces.map((piece) => {
-      const at = text.indexOf(piece.text, cursor)
+    // Each piece's own stretch of the text: all of it, or, for the one a cut line ends with, all
+    // but its "…", which the text doesn't have and which sits, empty, where the text was cut.
+    const found = line.pieces.map((piece) => {
+      const whole = text.indexOf(piece.text, cursor)
+      const kept = whole < 0 && piece.text.endsWith("…") ? piece.text.slice(0, -1) : piece.text
+      const at = kept === piece.text ? whole : kept === "" ? cursor : text.indexOf(kept, cursor)
       const start = at < 0 ? cursor : at
-      cursor = at < 0 ? cursor : at + piece.text.length
-      return start
+      if (at >= 0) cursor = at + kept.length
+      return { start, kept: at < 0 ? 0 : kept.length }
     })
     const joined = line.pieces.map((piece) => piece.text).join("")
     const bytes = byteIndices(joined)
     // Where each character of the joined pieces falls in the text.
     const sourceOf: Array<number> = []
     line.pieces.forEach((piece, index) => {
-      const start = starts[index] ?? 0
-      const found = text.startsWith(piece.text, start)
-      for (let i = 0; i < piece.text.length; i++) sourceOf.push(found ? start + i : start)
+      const { start, kept } = found[index] ?? { start: cursor, kept: 0 }
+      for (let i = 0; i < piece.text.length; i++) sourceOf.push(i < kept ? start + i : start + kept)
     })
     sourceOf.push(cursor)
     const first = sourceOf[0] ?? cursor
