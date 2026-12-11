@@ -1198,7 +1198,7 @@ fn draw_space(
                             .root
                             .draw(target, frame, Some(target), Some(ctx), retained)?;
                     }
-                    ctx.flush_and_submit_surface(&mut surface);
+                    ctx.flush_and_submit_surface(&mut surface)?;
                     drop(surface);
                     drawn_inputs.push(SpaceInputImage::Metal {
                         owner: metal_in.owner,

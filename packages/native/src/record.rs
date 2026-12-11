@@ -772,10 +772,7 @@ impl Recording {
         spaces: Option<Vec<SpaceDraw>>,
         keep: bool,
     ) -> Result<()> {
-        let assets = renderer
-            .assets
-            .clone()
-            .ok_or_else(|| Error::from_reason("Skia renderer is closed"))?;
+        let assets = renderer.assets()?;
         let spaces = prepared_spaces(stages, spaces)?;
         self.hand(frame, assets, Source::Scene { json, pixels, spaces, keep })
     }
@@ -783,10 +780,7 @@ impl Recording {
     /// Hands over a frame it asked for, already drawn: straight RGBA.
     #[napi]
     pub fn put(&self, renderer: &SkiaRasterizer, frame: u32, rgba: Uint8Array) -> Result<()> {
-        let assets = renderer
-            .assets
-            .clone()
-            .ok_or_else(|| Error::from_reason("Skia renderer is closed"))?;
+        let assets = renderer.assets()?;
         self.hand(frame, assets, Source::Pixels(rgba))
     }
 

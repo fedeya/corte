@@ -240,11 +240,11 @@ impl Context {
     }
 
     #[cfg(target_os = "macos")]
-    pub fn flush_and_submit_surface(&self, surface: &mut Surface) {
+    pub fn flush_and_submit_surface(&self, surface: &mut Surface) -> Result<()> {
         let mut direct = self.0.direct.borrow_mut();
-        pooled(|| {
-            direct.flush_and_submit_surface(surface, gpu::SyncCpu::No);
-        });
+        pooled(|| direct.flush_and_submit_surface(surface, gpu::SyncCpu::No))
+            .context("Skia could not send the Space input to the GPU")?;
+        Ok(())
     }
 
     /// A surface of this size to draw frames on, with no multisampling: Skia's GPU paths smooth
