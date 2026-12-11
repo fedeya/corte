@@ -1,5 +1,5 @@
 import { Effect, Schema } from "effect"
-import { Animation, Composition, Easing, Film, Kinematics, Rig2D, Video } from "corte-video"
+import { Animation, Easing, Film, Kinematics, Rig2D, Video } from "corte-video"
 
 const video = { width: 640, height: 480, fps: 24 }
 const ink = "#253639"
@@ -228,8 +228,8 @@ const Station = Video.view({
   },
 })
 
-export default Composition.entry(
-  Film.composition({
+export default Film.entry(
+  Film.make({
     video,
     timeline: () =>
       Effect.gen(function* () {

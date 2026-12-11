@@ -19,7 +19,7 @@ export interface Facts {
   /** The render again, as it was typed, in `processesFor(cores)` processes. */
   readonly again: string
   /**
-   * `corte frame` for the film the render drew, before where: its composition, and the input and
+   * `corte frame` for the film the render drew, before where: its file, and the input and
    * nest it was given, `corte frame Film.ts --input props.json`.
    */
   readonly frame: ReadonlyArray<string>

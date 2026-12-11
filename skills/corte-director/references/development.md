@@ -20,15 +20,15 @@ finish.
 
 ## The ladder
 
-| Stage | What exists | What it decides | How cheap to change |
+| Stage | What exists | What it decides | What a change costs |
 |---|---|---|---|
 | Treatment | One page (`directors.md`) | Which film | A paragraph |
 | Pilot | A few seconds at audition fidelity | That the film works on screen | Already chosen |
-| Script and boards | `plan/script.md`, a board per pose | What happens, in what order, how long | Minutes |
-| Story reel | The whole film moving at its real timing, with scratch sound | Whether it plays: story, rhythm, staging, camera | Minutes a shot |
-| Rough cut | Every shot blocked in corte, real timing, scratch or first sound | Story and rhythm, locked at its end | An hour a shot |
-| Fine cut | Motion splined and timed, the look on every shot, real voices and score | Picture and sound | Hours |
-| Polish | Texture, finishing, the mix | Nothing new: only finish | Hours, and it breaks things |
+| Script and boards | `plan/script.md`, a board per pose | What happens, in what order, how long | A line, or a board |
+| Story reel | The whole film moving at its real timing, with scratch sound | Whether it plays: story, rhythm, staging, camera | A pose or a number in `timeline.ts` |
+| Rough cut | Every shot blocked in corte, real timing, scratch or first sound | Story and rhythm, locked at its end | Blocking a shot again |
+| Fine cut | Motion splined and timed, the look on every shot, real voices and score | Picture and sound | Retiming motion, recording voices again, reworking the score |
+| Polish | Texture, finishing, the mix | Nothing new: only finish | Undoing finish work, and it breaks things |
 
 Climb one rung at a time, and only as far as the decision at hand needs: a question about story
 is answered in a reel, never by polishing a shot.
@@ -57,8 +57,8 @@ transitions. The story reel adds them in two steps, both made of the film's own 
    from the second reel on). Now motion, camera and joins can be judged in time.
 
 Screen each reel in the screening room against the one before (`out/reel-v1.mp4`, `out/reel-v2.mp4`),
-and run a first viewer on it (`braintrust.md`). Change boards, timing and staging here: it costs a
-minute a shot.
+and run a first viewer on it (`braintrust.md`). Change boards, timing and staging here: a change is
+a pose or a number, not a rebuilt shot.
 
 ## Picture and sound together
 

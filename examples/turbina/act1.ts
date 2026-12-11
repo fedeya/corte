@@ -1,7 +1,7 @@
 import { Easing, Animation, Moment, type Space, Video } from "corte-video"
 import { Context, Layer, Schema } from "effect"
 import { filmTime, frameBox, full, PampaView, Vignette } from "./look.ts"
-import { Said } from "./script.ts"
+import { Said, Walk } from "./script.ts"
 import { glitching } from "./sounds.ts"
 import { Skin, type Eyes } from "./skin.ts"
 import { LowerThird } from "./text.ts"
@@ -235,13 +235,14 @@ const startHeading = spotHeading
 const towardCube = heading([0, 0, 0], cubeAt)
 
 /**
- * Where Spot is in the cube shot, at its `frame`: grazing until she notices the cube, `noticed`
- * frames ago, then turning, walking to it, and putting her head down when told not to, `told`
- * frames ago.
+ * Where Spot is in the cube shot, `now`: grazing until she notices the cube, `noticed` frames ago,
+ * then turning, walking to it for as long as `walked` says, and putting her head down when told not
+ * to, `told` frames ago.
  */
-const spotWalk = (frame: number, noticed: number, told: number) => {
+const spotWalk = (now: Video.Now, noticed: number, walked: typeof Walk.Type, told: number) => {
+  const { frame } = now
   const turn = Animation.progress(noticed, { from: 7, to: 31, easing: Easing.easeInOut })
-  const walk = Animation.progress(noticed, { from: 25, to: 115, easing: Easing.easeInOut })
+  const walk = Moment.progress(now.at, { from: walked.start, to: walked.end, easing: Easing.easeInOut })
   const distance = Math.hypot(cubeAt[0], cubeAt[2]) - 1.25
   const direction = [cubeAt[0], cubeAt[2]].map((value) => value / Math.hypot(cubeAt[0], cubeAt[2]))
   const step = Math.sin(frame / 4.5)
@@ -272,13 +273,14 @@ export const Cubo = Video.view({
   props: Schema.Struct({
     found: Moment.Moment,
     wide: Moment.Moment,
+    walk: Walk,
     pov: Moment.Moment,
     dont: Said,
     bite: Moment.Moment,
   }),
   reads: { time: Video.Time },
   view: (h) => {
-    const { found, wide, pov, dont, bite } = h.props
+    const { found, wide, walk: walked, pov, dont, bite } = h.props
     const now = h.reads.time
     const { frame } = now
     if (Video.since(now, bite) >= 0) return h.rect.style({ fill: "#000000" }).geometry(full)
@@ -287,7 +289,7 @@ export const Cubo = Video.view({
     const noticed = Video.since(now, wide)
     const looking = Video.since(now, pov)
     const told = Video.since(now, dont.start)
-    const walk = spotWalk(frame, noticed, told)
+    const walk = spotWalk(now, noticed, walked, told)
     const hero = cow({ ...walk, texture: "skin" })
     const eyes: Eyes = noticed >= 15 ? (looking >= 10 && looking < 15 ? "closed" : "wide") : blinkAt(frame, [60])
     let camera: Space.Camera

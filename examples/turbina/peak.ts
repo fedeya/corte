@@ -36,10 +36,10 @@ const montage = { from: 16, to: 36 }
 const swallow = 36
 
 /** The turbine at its `frame`, and its name since `drop`, the frame it's heard on. */
-const turbineThings = (frame: number, drop: number, kick: number, time: number): Array<Entry> => {
+const turbineThings = (fps: number, frame: number, drop: number, kick: number, time: number): Array<Entry> => {
   const morph = Animation.progress(frame, { from: 60, to: 96, easing: Easing.easeInOut })
   const spin = spinAt(frame)
-  const title = Animation.spring({ frame: frame - drop, fps: 30, damping: 7, mass: 0.6 })
+  const title = Animation.spring({ frame: frame - drop, fps, damping: 7, mass: 0.6 })
   const out: Array<Entry> = [
     {
       mesh: "turbine",
@@ -80,6 +80,7 @@ const turbineThings = (frame: number, drop: number, kick: number, time: number):
 }
 
 const peakWorld = (
+  fps: number,
   frame: number,
   drop: number,
   kick: number,
@@ -99,7 +100,7 @@ const peakWorld = (
       // oxlint-disable-next-line typescript/no-misused-spread
       morph >= 1 ? { ...tower, things: tower.things.filter((_, index) => index !== 1) } : tower,
       ...fenceAlong(-22, -60, 60),
-      ...turbineThings(f, drop, kick, time),
+      ...turbineThings(fps, f, drop, kick, time),
     ],
     {
       bloom: { strength: 1.2, threshold: 0.79, radius: 40 },
@@ -161,7 +162,7 @@ const Peak = (h: Video.H, now: Video.Now, cut: Cut.Shape, drop: Moment.Moment) =
   const swallowed = (beats - swallow) * beat.frames
   const camera = cameraAt(frame, swallowed, pulse(cut, now, 4))
   const world = Space.shutter({ samples: 5, open: 0.7 }, (offset) =>
-    peakWorld(frame, frame - dropped, kick, time, camera, offset),
+    peakWorld(now.fps, frame, frame - dropped, kick, time, camera, offset),
   )
   const swirl = swallowed >= 0 ? 6 * Animation.progress(swallowed, { from: 0, to: 40, easing: Easing.easeIn }) ** 2 : 0
   return TripView(
@@ -234,7 +235,7 @@ export const Turbina = Video.view({
   },
 })
 
-/** The cold open: a second and a half of the peak, from `avance` seconds into it. */
+/** The cold open: a bar of the peak, from beat `avance` of its shot, at the tempo it's in there. */
 export const Avance = Video.view({
   name: "Avance",
   reads: { time: Video.Time, cut: Cut.Cut },
@@ -242,10 +243,12 @@ export const Avance = Video.view({
     const now = h.reads.time
     return Option.match(Cut.find(h.reads.cut, Turbina), {
       onNone: () => h.group(),
-      onSome: ({ props, ...shot }) =>
-        Video.at(h, { key: "avance", now: into(shot, now.fps, avance + now.frame / now.fps) }, () =>
+      onSome: ({ props, ...shot }) => {
+        const beat = Option.match(Cut.beat(h.reads.cut, shot.start), { onNone: () => 0, onSome: ({ bpm }) => 60 / bpm })
+        return Video.at(h, { key: "avance", now: into(shot, now.fps, avance * beat + now.frame / now.fps) }, () =>
           Turbina(h, { key: "avance", props }),
-        ),
+        )
+      },
     })
   },
 })

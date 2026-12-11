@@ -341,7 +341,7 @@ const output = (t: Teller, sound: UnderSound["Service"], command: string): Effec
     case "cat can":
       return t.print("out", "it's a film can. you can't cat a film can. try listening.")
     case "cat page":
-      return t.print("out", "export default Film.composition({ /* every frame. one of them is looking back. */ })")
+      return t.print("out", "export default Film.make({ /* every frame. one of them is looking back. */ })")
     case "sudo":
       return t.print("clac", "Clac doesn't do sudo. Clac is sudo.")
     case "rm":

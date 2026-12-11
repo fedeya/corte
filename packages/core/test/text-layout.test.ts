@@ -74,7 +74,7 @@ it.effect("lays text out where a label of its style and width draws it", () =>
   }).pipe(Effect.provide(services)),
 )
 
-it.effect("finds a word by its text, and fails on a face the composition didn't declare", () =>
+it.effect("finds a word by its text, and fails on a face the film didn't declare", () =>
   Effect.gen(function* () {
     const { loaded } = yield* skia()
     const laid = Text.layout("corte hace videos", { fonts: loaded.fonts, fontSize: 40 })

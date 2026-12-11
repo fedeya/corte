@@ -1,6 +1,6 @@
 import * as Duration from "effect/Duration"
 import type * as Captions from "../captions.ts"
-import type { Spec } from "../composition.ts"
+import type { Spec } from "./film-value.ts"
 import type * as Film from "../film.ts"
 import * as Moment from "../moment.ts"
 import * as Rate from "./rate.ts"

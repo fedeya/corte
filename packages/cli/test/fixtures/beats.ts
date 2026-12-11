@@ -1,5 +1,5 @@
 import { Effect } from "effect"
-import { Composition, Film, Sound, Speech, Video } from "corte-video"
+import { Film, Sound, Speech, Video } from "corte-video"
 import { assets } from "../../../../examples/hello-video/settings.ts"
 import { stereoPcm16 } from "../../../../tests/fixtures/wav.ts"
 
@@ -18,7 +18,7 @@ class Beto extends Speech.Voice<Beto>()("fixture/Beto", { speaker: "BETO" }) {}
 const take = stereoPcm16(24_000, 2400).bytes
 const speak = { speak: (lines: ReadonlyArray<unknown>) => Effect.succeed(lines.map(() => take)) }
 
-const film = Film.composition({
+const film = Film.make({
   video: { width: 40, height: 20, fps: 10 },
   assets,
   timeline: () =>
@@ -45,8 +45,4 @@ const film = Film.composition({
     ),
 })
 
-export default film.pipe(
-  Composition.provide(Ana.toLayer(speak)),
-  Composition.provide(Beto.toLayer(speak)),
-  Composition.entry,
-)
+export default film.pipe(Film.provide(Ana.toLayer(speak)), Film.provide(Beto.toLayer(speak)), Film.entry)

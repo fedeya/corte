@@ -285,9 +285,9 @@ ban the obvious more strictly, and lean harder on the pilots.
 | The chosen film, whichever road it came by | Round 4: draft, notes while they find something, punch-up, table read |
 | Over 90 seconds, or a series | The full room, a panel of three judges, and a beat outline judged before the script |
 
-The room takes time: writers working in parallel took about fifteen minutes for a round of
-loglines in testing, and a judge a few more. Tell the user what's happening and roughly how long
-it takes, and while it runs, do what doesn't depend on the pick: the brief's open questions, the
+The room runs several agents before anything is on screen. Tell the user what's happening (which
+round, how many writers, what the judge will pick), without guessing how long it will take, and
+while it runs, do what doesn't depend on the pick: the brief's open questions, the
 subject's world, fonts and assets the film will need whichever idea wins.
 
 ## room.md

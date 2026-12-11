@@ -1,15 +1,15 @@
-import { type Assets, Captions, Composition, Cut, Film, Moment, Sound, Tempo, Video, type Scene } from "corte-video"
+import { type Assets, Captions, Cut, Film, Moment, Tempo, Transition, Video, type Scene } from "corte-video"
 import { Effect, Option, Schema } from "effect"
-import { Demo, PixelEra, Triangles } from "./digital.ts"
-import { Corte, Now } from "./finale.ts"
-import type { Ctx, Part } from "./look.ts"
+import { Demo, PixelEra, PixelMarks, TriangleMarks, Triangles } from "./digital.ts"
+import { Corte, CorteMarks, Now, NowMarks } from "./finale.ts"
+import type { Ctx } from "./look.ts"
 import { images, videos } from "./media.ts"
-import { Horse, Jam, Moon } from "./silent.ts"
-import { Color, Talkie, Tv } from "./talkies.ts"
+import { Horse, HorseMarks, Jam, JamMarks, Moon, MoonMarks } from "./silent.ts"
+import { Color, ColorMarks, Talkie, TalkieMarks, Tv, TvMarks } from "./talkies.ts"
 import { score } from "./score.ts"
-import { cast, type Lines, script } from "./script.ts"
+import { cast, script } from "./script.ts"
 import { Burn, Stage, Snow, Tunnel } from "./sources.ts"
-import { bar, bpm, type Era, eraAt, eras, fps, height, startOf, width } from "./timeline.ts"
+import { bpm, type Era, eras, fps, height, width } from "./timeline.ts"
 import { Body, Deco, FellItalic, Mono, Pixel, Michroma, Term, fonts } from "./fonts.ts"
 
 // Cuadro: a brief history of the moving picture, from Muybridge's horse to this file. In
@@ -17,103 +17,183 @@ import { Body, Deco, FellItalic, Mono, Pixel, Michroma, Term, fonts } from "./fo
 
 const assets = { fonts, images, videos, sources: [Stage, Snow, Tunnel, Burn] }
 
-const parts: Readonly<Record<Era, Part>> = {
-  horse: Horse,
-  jam: Jam,
-  moon: Moon,
-  talkie: Talkie,
-  color: Color,
-  tv: Tv,
-  pixels: PixelEra,
-  demo: Demo,
-  triangles: Triangles,
-  now: Now,
-  corte: Corte,
+/** Where the cut places an era, in frames of the film: its first frame, and how many it lasts. */
+const placed = (cut: Cut.Shape, era: Era) => {
+  const shot = cut.shots.find(({ view }) => view === era)
+  if (shot === undefined) return { start: 0, length: 0 }
+  const start = Moment.toFrame(shot.start, cut.fps)
+  return { start, length: Moment.toFrame(shot.end, cut.fps) - start }
 }
 
-/** Where a line is said, from its start to its end. */
-const Said = Schema.Struct({ start: Moment.Moment, end: Moment.Moment })
-
-/** What an era's shot draws with: the lines its picture follows, by name. */
-const Props = Schema.Struct({ lines: Schema.Record(Schema.String, Said) })
-
-const lengthOf = (era: Era) => (eras.find(({ name }) => name === era)?.bars ?? 0) * bar
-
-const rate = Moment.FrameRate.make(fps)
-
-/** The first frame that starts at `moment` or after it. */
-const frameFrom = (moment: Moment.Moment) => {
-  const frame = Moment.toFrame(moment, rate)
-  return Moment.Equivalence(Moment.fromFrameUnsafe(frame, rate), moment) ? frame : frame + 1
+/** An era, and a frame counted from its start. */
+interface EraFrame {
+  readonly era: Era
+  readonly local: number
 }
 
-/** An era's lines, in its own frames: the frames that start while each is said. */
-const local = (lines: Lines, era: Era): Ctx["lines"] =>
-  Object.fromEntries(
-    Object.entries(lines).map(([name, { start, end }]) => [
-      name,
-      { start: frameFrom(start) - startOf(era), end: frameFrom(end) - startOf(era) },
-    ]),
+/** The era a frame of the film falls in, and the frame counted from its start. */
+const eraAt = (cut: Cut.Shape, frame: number): EraFrame =>
+  eras.reduce<EraFrame>(
+    (found, { name }) => {
+      const { start, length } = placed(cut, name)
+      return length > 0 && frame >= start ? { era: name, local: frame - start } : found
+    },
+    { era: "horse", local: frame },
   )
 
+/** The beat of the film at a moment, counted from the film's start. */
+const beatAt = (cut: Cut.Shape, moment: Moment.Moment) =>
+  Option.match(Cut.beat(cut, moment), { onNone: () => 0, onSome: ({ index }) => index })
+
 /**
- * What `era` knows, drawn inside `here`: the fonts, its lines, and the film at any other frame. That
- * frame is drawn `Video.at` its own era's moment, with that era's lines as the cut has them.
+ * What `era` knows, drawn inside `here`: the fonts, where the cut has each era, and the film at any
+ * other frame. That frame is drawn `Video.at` its own era's moment, with the marks that era's shot
+ * has in the cut.
  */
-const context = (fonts: Video.Fonts, cut: Cut.Shape, here: Era, era: Era, lines: Lines): Ctx => ({
+const context = (fonts: Video.Fonts, cut: Cut.Shape, here: Era, era: Era): Ctx => ({
   fonts,
-  lines: local(lines, era),
+  fps: cut.fps,
+  placed: (of) => placed(cut, of),
+  total: Math.max(0, ...eras.map(({ name }) => placed(cut, name).start + placed(cut, name).length)),
+  beats: (now) => {
+    const shot = cut.shots.find(({ view }) => view === era)
+    return shot === undefined ? 0 : beatAt(cut, now.at) - beatAt(cut, shot.start)
+  },
   film: (h, frame) => {
-    const { era: then, local: at } = eraAt(frame)
+    const { era: then, local: at } = eraAt(cut, frame)
     if (then === here || then === era) return h.group()
-    const theirs = Option.match(Cut.find(cut, views[then]), { onNone: () => ({}), onSome: ({ props }) => props.lines })
-    const drawn = { key: `${frame}`, from: startOf(then) - startOf(era), durationInFrames: lengthOf(then), frame: at }
-    return Video.at(h, drawn, (now) => parts[then](h, now, context(fonts, cut, here, then, theirs)))
+    const { start, length } = placed(cut, then)
+    const drawn = { key: `${frame}`, from: start - placed(cut, era).start, durationInFrames: length, frame: at }
+    return Video.at(h, drawn, (now) => parts[then](h, now, context(fonts, cut, here, then), cut))
   },
 })
 
-/** An era as a view: its part at the shot's moment, with the composition's fonts and its lines. */
-const view = (era: Era) =>
-  Video.view({
-    name: era,
-    props: Props,
-    reads: { time: Video.Time, fonts: Video.Fonts, cut: Cut.Cut },
-    view: (h) => {
-      const { lines } = h.props
-      return parts[era](h, h.reads.time, context(h.reads.fonts, h.reads.cut, era, era, lines))
-    },
-  })
+const reads = { time: Video.Time, fonts: Video.Fonts, cut: Cut.Cut }
 
-const views: Readonly<Record<Era, ReturnType<typeof view>>> = {
-  horse: view("horse"),
-  jam: view("jam"),
-  moon: view("moon"),
-  talkie: view("talkie"),
-  color: view("color"),
-  tv: view("tv"),
-  pixels: view("pixels"),
-  demo: view("demo"),
-  triangles: view("triangles"),
-  now: view("now"),
-  corte: view("corte"),
+/** What an era's own shot knows: itself, at its own moment. */
+const own = (h: { readonly reads: { readonly fonts: Video.Fonts; readonly cut: Cut.Shape } }, era: Era) =>
+  context(h.reads.fonts, h.reads.cut, era, era)
+
+/** Each era as a view: its part at the shot's moment, drawn with the marks its script returns. */
+const views = {
+  horse: Video.view({
+    name: "horse",
+    props: HorseMarks,
+    reads,
+    view: (h) => Horse(h, h.reads.time, own(h, "horse"), h.props),
+  }),
+  jam: Video.view({ name: "jam", props: JamMarks, reads, view: (h) => Jam(h, h.reads.time, own(h, "jam"), h.props) }),
+  moon: Video.view({
+    name: "moon",
+    props: MoonMarks,
+    reads,
+    view: (h) => Moon(h, h.reads.time, own(h, "moon"), h.props),
+  }),
+  talkie: Video.view({
+    name: "talkie",
+    props: TalkieMarks,
+    reads,
+    view: (h) => Talkie(h, h.reads.time, own(h, "talkie"), h.props),
+  }),
+  color: Video.view({
+    name: "color",
+    props: ColorMarks,
+    reads,
+    view: (h) => Color(h, h.reads.time, own(h, "color"), h.props),
+  }),
+  tv: Video.view({ name: "tv", props: TvMarks, reads, view: (h) => Tv(h, h.reads.time, own(h, "tv"), h.props) }),
+  pixels: Video.view({
+    name: "pixels",
+    props: PixelMarks,
+    reads,
+    view: (h) => PixelEra(h, h.reads.time, own(h, "pixels"), h.props),
+  }),
+  demo: Video.view({ name: "demo", reads, view: (h) => Demo(h, h.reads.time, own(h, "demo")) }),
+  triangles: Video.view({
+    name: "triangles",
+    props: TriangleMarks,
+    reads,
+    view: (h) => Triangles(h, h.reads.time, own(h, "triangles"), h.props),
+  }),
+  now: Video.view({ name: "now", props: NowMarks, reads, view: (h) => Now(h, h.reads.time, own(h, "now"), h.props) }),
+  corte: Video.view({
+    name: "corte",
+    props: CorteMarks,
+    reads,
+    view: (h) => Corte(h, h.reads.time, own(h, "corte"), h.props),
+  }),
 }
 
-/** The film: the score from the start, and each era for its bars, playing its script. */
+/** An era drawn from another: with the marks its shot has in the cut, and nothing where the cut has no such shot. */
+const marked = <Marks>(
+  h: Video.H,
+  found: Option.Option<{ readonly props: Marks }>,
+  draw: (marks: Marks) => Video.Content,
+): Video.Content => Option.match(found, { onNone: () => h.group(), onSome: ({ props }) => draw(props) })
+
+/** Each era's part, drawn at any moment of it by another era: the film at any frame. */
+const parts: Readonly<Record<Era, (h: Video.H, now: Video.Now, ctx: Ctx, cut: Cut.Shape) => Video.Content>> = {
+  horse: (h, now, ctx, cut) => marked(h, Cut.find(cut, views.horse), (marks) => Horse(h, now, ctx, marks)),
+  jam: (h, now, ctx, cut) => marked(h, Cut.find(cut, views.jam), (marks) => Jam(h, now, ctx, marks)),
+  moon: (h, now, ctx, cut) => marked(h, Cut.find(cut, views.moon), (marks) => Moon(h, now, ctx, marks)),
+  talkie: (h, now, ctx, cut) => marked(h, Cut.find(cut, views.talkie), (marks) => Talkie(h, now, ctx, marks)),
+  color: (h, now, ctx, cut) => marked(h, Cut.find(cut, views.color), (marks) => Color(h, now, ctx, marks)),
+  tv: (h, now, ctx, cut) => marked(h, Cut.find(cut, views.tv), (marks) => Tv(h, now, ctx, marks)),
+  pixels: (h, now, ctx, cut) => marked(h, Cut.find(cut, views.pixels), (marks) => PixelEra(h, now, ctx, marks)),
+  demo: (h, now, ctx) => Demo(h, now, ctx),
+  triangles: (h, now, ctx, cut) => marked(h, Cut.find(cut, views.triangles), (marks) => Triangles(h, now, ctx, marks)),
+  now: (h, now, ctx, cut) => marked(h, Cut.find(cut, views.now), (marks) => Now(h, now, ctx, marks)),
+  corte: (h, now, ctx, cut) => marked(h, Cut.find(cut, views.corte), (marks) => Corte(h, now, ctx, marks)),
+}
+
+/**
+ * An era's options for its bars: a length of exactly them. A script that returns sooner holds to
+ * them; one that runs past them fails the layout, saying by how much, instead of pushing every cut
+ * after it off the music.
+ */
+const forBars = Effect.fn("forBars")(function* (era: Era) {
+  return { length: yield* Tempo.bars(eras.find(({ name }) => name === era)?.bars ?? 1) }
+})
+
+/** An era's script with its section of the score under it, from its first beat until the shot ends. */
+const scored = <A, E, R>(era: Era, script: Effect.Effect<A, E, R>) =>
+  Effect.andThen(Effect.forkScoped(score(era)), script)
+
+/**
+ * The film: each era for its bars, playing its script over its section of the score. Most eras cut
+ * in on their downbeat; the others enter over the one before, their transition centred on the cut.
+ */
 const timeline = () =>
   Effect.gen(function* () {
-    yield* Sound.play(score(), { gain: 0.6 })
-    for (const era of eras) {
-      yield* Film.shot(
-        views[era.name],
-        Effect.gen(function* () {
-          const start = yield* Film.now
-          const lines = yield* script[era.name](start)
-          yield* Film.until(Moment.add(start, yield* Tempo.bars(era.bars)))
-          return { lines }
-        }),
-        "transition" in era ? { transition: era.transition } : {},
-      )
-    }
+    yield* Film.shot(views.horse, scored("horse", script.horse), yield* forBars("horse"))
+    yield* Film.shot(views.jam, scored("jam", script.jam), yield* forBars("jam"))
+    yield* Film.shot(views.moon, scored("moon", script.moon), {
+      ...(yield* forBars("moon")),
+      transition: Transition.slice("0.5 seconds"),
+    })
+    yield* Film.shot(views.talkie, scored("talkie", script.talkie), {
+      ...(yield* forBars("talkie")),
+      transition: Transition.iris("0.7 seconds"),
+    })
+    yield* Film.shot(views.color, scored("color", script.color), {
+      ...(yield* forBars("color")),
+      transition: Transition.fade("0.4 seconds"),
+    })
+    yield* Film.shot(views.tv, scored("tv", script.tv), yield* forBars("tv"))
+    yield* Film.shot(views.pixels, scored("pixels", script.pixels), {
+      ...(yield* forBars("pixels")),
+      transition: Transition.wipe("0.4 seconds"),
+    })
+    yield* Film.shot(views.demo, scored("demo", script.demo), {
+      ...(yield* forBars("demo")),
+      transition: Transition.slide("0.4 seconds"),
+    })
+    yield* Film.shot(views.triangles, scored("triangles", script.triangles), {
+      ...(yield* forBars("triangles")),
+      transition: Transition.zoom("0.5 seconds"),
+    })
+    yield* Film.shot(views.now, scored("now", script.now), yield* forBars("now"))
+    yield* Film.shot(views.corte, scored("corte", script.corte), yield* forBars("corte"))
   })
 
 /** How each era sets its subtitles: in its own type, on its own kind of card. */
@@ -217,10 +297,10 @@ const boxPaint = ({ padding: _, opacity = 1, stroke, ...paint }: Scene.TextBox) 
 const Caption = Video.view({
   name: "Caption",
   props: Schema.Struct({ caption: Captions.Active }),
-  reads: { time: Video.Time },
+  reads: { time: Video.Time, cut: Cut.Cut },
   view: (h) => {
     const { caption } = h.props
-    const look = looks[eraAt(h.reads.time.frame).era]
+    const look = looks[eraAt(h.reads.cut, h.reads.time.frame).era]
     const rise = Math.min(1, caption.age / 6)
     // At the foot of the frame, in the middle.
     return h.group
@@ -251,9 +331,9 @@ const Caption = Video.view({
   },
 })
 
-export default Film.composition({
+export default Film.make({
   video: { width, height, fps },
   assets,
   timeline,
   captions: { linger: "0.2 seconds", draw: Captions.view(Caption) },
-}).pipe(Composition.provide([Tempo.layer({ bpm }), ...cast]), Composition.entry)
+}).pipe(Film.provide([Tempo.layer({ bpm }), ...cast]), Film.entry)

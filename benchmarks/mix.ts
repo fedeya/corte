@@ -3,7 +3,7 @@ import * as BunCrypto from "@effect/platform-bun/BunCrypto"
 import * as BunServices from "@effect/platform-bun/BunServices"
 import { Console, Effect, Path, Predicate } from "effect"
 import { FetchHttpClient } from "effect/http"
-import { Composition, Pixels, Speech } from "corte-video"
+import { Film, Pixels, Speech } from "corte-video"
 import { compress, duck } from "../packages/core/src/internal/dsp/compressor.ts"
 import { equalizer } from "../packages/core/src/internal/dsp/filters.ts"
 import { limiter } from "../packages/core/src/internal/dsp/limiter.ts"
@@ -60,9 +60,8 @@ const main = Effect.gen(function* () {
     const url = yield* path.toFileUrl(path.resolve(source))
     const module: unknown = yield* Effect.promise(() => import(url.href))
     const film = Predicate.hasProperty(module, "default") ? module.default : undefined
-    if (!Composition.isEntry(film)) return yield* Effect.die(`${source} exports no film`)
-    const prepared = yield* Composition.prepare(film, undefined)
-    if (prepared.layout === undefined) continue
+    if (!Film.isEntry(film)) return yield* Effect.die(`${source} exports no film`)
+    const prepared = yield* Film.prepare(film, undefined)
     const { clips, strips } = soundtrack(prepared.layout, prepared.video.fps)
     const { median, timings } = time(() => mix({ clips, strips, video: prepared.video }))
     over ||= median > ffmpeg

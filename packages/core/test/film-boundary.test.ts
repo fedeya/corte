@@ -2,7 +2,7 @@ import { describe, expect, it } from "@effect/vitest"
 import { Clock, Context, Effect, Layer, Random, Schema } from "effect"
 import { stereoPcm16 } from "../../../tests/fixtures/wav.ts"
 import { assets } from "../../../examples/hello-video/settings.ts"
-import { Composition, Film, Moment, Speech, Video } from "corte-video"
+import { Film, Moment, Speech, Video } from "corte-video"
 import { services } from "../../../tests/support.ts"
 
 // Where a film's timeline ends and the real world begins: what's prepared once, before film time,
@@ -38,7 +38,7 @@ describe("Film's timeline and the real world", () => {
           return { lines: ["The pampas.", "Flat, and far."] }
         }),
       )
-      const film = Film.composition({
+      const film = Film.make({
         video,
         assets,
         timeline: () =>
@@ -50,10 +50,10 @@ describe("Film's timeline and the real world", () => {
               yield* Film.shot(Line, Effect.as(Narrator.say(text), { text }), { key: text })
             }
           }),
-      }).pipe(Composition.provide([script, narrator]))
-      const prepared = yield* Composition.prepare(film)
+      }).pipe(Film.provide([script, narrator]))
+      const prepared = yield* Film.prepare(film)
       // Two shots as long as their lines, 1.1 s and 1.4 s.
-      expect(prepared.scenes.map(({ name, durationInFrames }) => [name, durationInFrames])).toEqual([
+      expect(prepared.shots.map(({ key, durationInFrames }) => [key, durationInFrames])).toEqual([
         ["The pampas.", 11],
         ["Flat, and far.", 14],
       ])
@@ -101,7 +101,7 @@ describe("Film's timeline and the real world", () => {
       const error = yield* Effect.flip(Film.layout(timeline))
       expect(error.reason).toMatchObject({ _tag: "WaitsOutsideError", shot: "Reading" })
       expect(error.message).toBe(
-        'In the shot "Reading", at 1.5 s the timeline waits on something film time can\'t move: something outside the film, such as a file, a request or a promise, or something in it that never happens, such as a Deferred nothing completes or Effect.never. Prepare what it reads from outside before the film: build it in a Layer given with Composition.provide, which runs once, before film time starts, and read its service in the timeline',
+        'In the shot "Reading", at 1.5 s the timeline waits on something film time can\'t move: something outside the film, such as a file, a request or a promise, or something in it that never happens, such as a Deferred nothing completes or Effect.never. Prepare what it reads from outside before the film: build it in a Layer given with Film.provide, which runs once, before film time starts, and read its service in the timeline',
       )
       // Outside every shot, it says when, though a shot cut short before it was still running there.
       const outside = yield* Effect.flip(

@@ -98,7 +98,7 @@ export const progress = <A, E, R>(
 /** What a render is, before it starts. */
 export interface Plan {
   readonly file: string
-  readonly scene: string | undefined
+  readonly shot: string | undefined
   readonly width: number
   readonly height: number
   readonly fps: number
@@ -154,7 +154,7 @@ const snapshot = (render: Screen.Render, now: number, shrunk: (picture: Screen.P
   const rendering: Shown.Rendering = {
     _tag: "Rendering",
     file: render.file,
-    ...(render.scene === undefined ? {} : { scene: render.scene }),
+    ...(render.shot === undefined ? {} : { shot: render.shot }),
     width: render.width,
     height: render.height,
     fps: render.fps,

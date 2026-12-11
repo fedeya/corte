@@ -1,5 +1,5 @@
 import { Animation, Sound } from "corte-video"
-import { Biquad, Bus, crunch, cencerro, limit, noise, play, rate, tau, type Voice } from "./synth.ts"
+import { Biquad, Bus, crunch, cencerro, limit, noise, play, rate, sampled, tau, tero, type Voice } from "./synth.ts"
 import { fps } from "./timeline.ts"
 
 // What happens, as it sounds: Spot's bell, the missing texture's hum, a bite, the static of a
@@ -60,6 +60,10 @@ export const step = effect(
   0.12,
   0.4,
 )
+
+/** A lapwing, the tero that guards the pampa, scolding from somewhere round it: one for each `seed`. */
+export const lapwing = (seed: number) =>
+  sampled(`lapwing ${seed}`, 1, (bus) => play(bus, 0, 1, () => tero(seed)), "ambience")
 
 /** Whether the missing texture glitches at `frame` of its own clock: its picture and its hum agree. */
 export const glitching = (frame: number) => Animation.random(88, Math.floor(frame / 3)) > 0.86

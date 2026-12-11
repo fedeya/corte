@@ -2,7 +2,7 @@ import { describe, expect, it } from "@effect/vitest"
 import { Effect, FileSystem, Path, Schema, Stream } from "effect"
 import { ChildProcess, ChildProcessSpawner } from "effect/process"
 import { assets } from "../../../examples/hello-video/settings.ts"
-import { Composition, Film, Moment, Movie, Skia, Sound, Video } from "corte-video"
+import { Film, Moment, Movie, Skia, Sound, Video } from "corte-video"
 import * as Position from "../../cli/src/reading/position.ts"
 import { extent } from "../src/render/soundtrack.ts"
 import { clipsOf } from "../../../tests/fixtures/mix.ts"
@@ -42,7 +42,7 @@ const beep = Sound.fromSamples("beep", {
 
 // Two and a half seconds: a red shot with a beep at 0.7 s, cut to blue at 1.2 s.
 const fixture = (fps: number) =>
-  Film.composition({
+  Film.make({
     video: { width: 32, height: 18, fps },
     assets,
     timeline: () =>
@@ -122,7 +122,7 @@ describe("frame rates", () => {
     // @ts-expect-error A sample rate isn't a frame rate.
     const samples = () => Moment.toFrame(at, 48_000)
     expect(typeof samples).toBe("function")
-    const written = Film.composition({
+    const written = Film.make({
       video: { width: 32, height: 18, fps: 30_000 / 1001 },
       assets,
       timeline: () => Film.shot(Red, Effect.sleep("1 second")),
@@ -153,8 +153,8 @@ describe("frame rates", () => {
         const end = 3600n * flicksPerSecond
         const cutAt = 35_995n * (flicksPerSecond / 10n)
         const beepAt = 35_998n * (flicksPerSecond / 10n)
-        const prepared = yield* Composition.prepare(
-          Film.composition({
+        const prepared = yield* Film.prepare(
+          Film.make({
             video: { width: 32, height: 18, fps: 30_000 / 1001 },
             assets,
             timeline: () =>
@@ -175,7 +175,7 @@ describe("frame rates", () => {
         // The film is every frame that starts before the hour is up.
         expect(prepared.video.durationInFrames).toBe(Number(frameOf(end - 1n, frames) + 1n))
         // The last cut is on the frame its moment falls in, and that frame starts on a whole flick.
-        const cut = prepared.scenes.at(-1)?.startFrame ?? expect.fail("the film has two shots")
+        const cut = prepared.shots.at(-1)?.startFrame ?? expect.fail("the film has two shots")
         expect(cut).toBe(Number(frameOf(cutAt, frames)))
         expect(Moment.fromFrameUnsafe(cut, prepared.video.fps).flicks).toBe(cut * 23_543_520)
 
@@ -205,7 +205,7 @@ describe("frame rates", () => {
           const spawner = yield* ChildProcessSpawner.ChildProcessSpawner
           const directory = yield* fs.makeTempDirectoryScoped()
           const output = path.join(directory, "film.mp4")
-          const prepared = yield* Composition.prepare(fixture(fps))
+          const prepared = yield* Film.prepare(fixture(fps))
           yield* Movie.render(prepared, { output }).pipe(Effect.provide([Skia.layer, Movie.Encoder.layer]))
 
           // 2.5 seconds is the frames that start before it: 60 at 23.976, 75 at 29.97, 2.5025 s.
@@ -235,7 +235,7 @@ describe("frame rates", () => {
 
           // The cut at 1.2 s is on the frame it falls in: red until it, blue from it.
           const cut = Number(frameOf(12n * (flicksPerSecond / 10n), frames))
-          expect(prepared.scenes[1]?.startFrame).toBe(cut)
+          expect(prepared.shots[1]?.startFrame).toBe(cut)
           const pixels = yield* decoded(["-i", output, "-f", "rawvideo", "-pix_fmt", "rgb24"])
           const size = 32 * 18 * 3
           const colors = Array.from({ length: pixels.length / size }, (_, frame) => {

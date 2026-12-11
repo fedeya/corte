@@ -1,4 +1,4 @@
-import { Composition, Film, Speech, Video } from "corte-video"
+import { Film, Speech, Video } from "corte-video"
 import { Effect } from "effect"
 
 // Clac's laugh, said: a deep voice saying "heh", once, three times, then all of it, a pause between.
@@ -14,7 +14,7 @@ export const laughs = ["Heh.", "Heh. Heh. Heh.", "Heh. Heh. Heh. Heh heh heh heh
 
 const Dark = Video.view({ name: "Dark", view: (h) => h.group.style({ fill: "#000000" }) })
 
-export default Film.composition({
+export default Film.make({
   video: { width: 64, height: 64, fps: 24 },
   assets: {},
   timeline: () =>
@@ -27,7 +27,4 @@ export default Film.composition({
         }
       }),
     ),
-}).pipe(
-  Composition.provide([Clac.toLayer(Speech.model("kokoro", { voice: "am_onyx", speed: 0.8 }))]),
-  Composition.entry,
-)
+}).pipe(Film.provide([Clac.toLayer(Speech.model("kokoro", { voice: "am_onyx", speed: 0.8 }))]), Film.entry)

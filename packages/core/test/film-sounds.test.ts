@@ -1,7 +1,7 @@
 import { describe, expect, it } from "@effect/vitest"
 import { Data, Duration, Effect, Schema } from "effect"
 import { assets } from "../../../examples/hello-video/settings.ts"
-import { Captions, Composition, Film, Foley, Futz, Mix, Sound, Speech, Video } from "corte-video"
+import { Captions, Film, Foley, Futz, Mix, Sound, Speech, Video } from "corte-video"
 import { stereoPcm16 } from "../../../tests/fixtures/wav.ts"
 import { clipsOf } from "../../../tests/fixtures/mix.ts"
 import { services } from "../../../tests/support.ts"
@@ -30,7 +30,7 @@ const header = (bytes: Uint8Array) => {
 describe("A film's sounds", () => {
   it.effect("plays corte's effects, each options' sound one sound, named by them", () =>
     Effect.gen(function* () {
-      const film = Film.composition({
+      const film = Film.make({
         video,
         assets,
         timeline: () =>
@@ -46,7 +46,7 @@ describe("A film's sounds", () => {
             }),
           ),
       })
-      const prepared = yield* Composition.prepare(film, undefined)
+      const prepared = yield* Film.prepare(film, undefined)
       const clips = clipsOf(prepared)
       expect(clips.map(({ name }) => name)).toEqual([
         "corte/impact",
@@ -74,12 +74,12 @@ describe("A film's sounds", () => {
       expect(Duration.toMillis(Foley.kaching({ strikes: 1 }).length)).toBeCloseTo(880)
       expect(Duration.toMillis(Foley.kaching().length)).toBeCloseTo(1000)
       // A rate that isn't one fails the film when it's played, saying why.
-      const film = Film.composition({
+      const film = Film.make({
         video,
         assets,
         timeline: () => Film.shot(Black, Effect.andThen(Sound.play(Foley.zap({ rate: 0 })), Effect.sleep("1 second"))),
       })
-      const error = yield* Effect.flip(Composition.prepare(film, undefined))
+      const error = yield* Effect.flip(Film.prepare(film, undefined))
       expect(error.message).toContain(`"corte/zap" can't take its args`)
     }).pipe(Effect.provide(services)),
   )
@@ -90,7 +90,7 @@ describe("A film's sounds", () => {
       // The loudest frame of a whoosh played on the cut, with the cut this far into its frame, and by
       // how many decibels it's louder than the next loudest.
       const loudest = Effect.fnUntraced(function* (into: number) {
-        const film = Film.composition({
+        const film = Film.make({
           video: { ...video, fps },
           assets,
           timeline: () =>
@@ -103,7 +103,7 @@ describe("A film's sounds", () => {
               )
             }),
         })
-        const prepared = yield* Composition.prepare(film, undefined)
+        const prepared = yield* Film.prepare(film, undefined)
         const [clip] = clipsOf(prepared)
         const bytes = clip?.wav ?? new Uint8Array()
         const { channels, rate } = header(bytes)
@@ -216,7 +216,7 @@ describe("A film's sounds", () => {
       const right = Float32Array.from({ length: 22_050 }, () => -0.25)
       const score = Sound.fromSamples("score", { sampleRate: 44_100, channels: [left, right], role: "music" })
       expect(Duration.toSeconds(score.length)).toBe(0.5)
-      const film = Film.composition({
+      const film = Film.make({
         video,
         assets,
         timeline: () =>
@@ -229,7 +229,7 @@ describe("A film's sounds", () => {
             }),
           ),
       })
-      const prepared = yield* Composition.prepare(film, undefined)
+      const prepared = yield* Film.prepare(film, undefined)
       const clip = clipsOf(prepared)[0]
       if (clip === undefined) return yield* Effect.die("no clip")
       expect(clip).toMatchObject({ startFrame: 2, role: "music" })
@@ -262,7 +262,7 @@ describe("A film's sounds", () => {
 describe("Filters", () => {
   it.effect("put a sound and a line through filters before they're mixed", () =>
     Effect.gen(function* () {
-      const film = Film.composition({
+      const film = Film.make({
         video,
         assets,
         timeline: () =>
@@ -273,8 +273,8 @@ describe("Filters", () => {
               yield* Narrator.say("Hello.", { filters: Futz.hall() })
             }),
           ),
-      }).pipe(Composition.provide(voice))
-      const prepared = yield* Composition.prepare(film, undefined)
+      }).pipe(Film.provide(voice))
+      const prepared = yield* Film.prepare(film, undefined)
       const clips = clipsOf(prepared)
       // As the timing keeps them: the hall's tail as a Duration.
       expect(clips.map(({ filters }) => filters)).toEqual([
@@ -346,7 +346,7 @@ describe("Burned-in captions", () => {
         },
       })
       const draw = Captions.view(Caption)
-      const film = Film.composition({
+      const film = Film.make({
         video,
         assets,
         timeline: () =>
@@ -365,10 +365,10 @@ describe("Burned-in captions", () => {
             return draw(caption, at)
           },
         },
-      }).pipe(Composition.provide(voice))
-      const prepared = yield* Composition.prepare(film, undefined)
+      }).pipe(Film.provide(voice))
+      const prepared = yield* Film.prepare(film, undefined)
       for (let frame = 0; frame < prepared.video.durationInFrames; frame++) {
-        yield* prepared.sceneAt(Composition.FrameIndex.make(frame))
+        yield* prepared.sceneAt(Film.FrameIndex.make(frame))
       }
       // Said from 0.2 s to 0.7 s, frames 2 to 6, and two frames after.
       expect(drawn.map(([frame]) => frame)).toEqual([2, 3, 4, 5, 6, 7, 8])
@@ -389,13 +389,13 @@ describe("Burned-in captions", () => {
           return h.label.geometry({ at: { x: 20, y: 18 }, anchor: { y: "baseline" } }).children(caption.text)
         },
       })
-      const film = Film.composition({
+      const film = Film.make({
         video,
         assets,
         timeline: () => Film.shot(Black, Effect.fail(new Missing())),
         captions: { draw: Captions.view(Caption) },
       })
-      const error = yield* Effect.flip(Composition.prepare(film, undefined))
+      const error = yield* Effect.flip(Film.prepare(film, undefined))
       expect(error._tag).toBe("Missing")
     }).pipe(Effect.provide(services)),
   )

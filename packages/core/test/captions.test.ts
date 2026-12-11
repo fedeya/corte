@@ -1,7 +1,7 @@
 import { expect, it } from "@effect/vitest"
 import { Duration, Effect } from "effect"
 import { assets } from "../../../examples/hello-video/settings.ts"
-import { Captions, Composition, Film, Moment, Speech, Video } from "corte-video"
+import { Captions, Film, Moment, Speech, Video } from "corte-video"
 import type { Scene } from "corte-video"
 import { services } from "../../../tests/support.ts"
 
@@ -27,7 +27,7 @@ const at = (seconds: number) => Film.until(Moment.makeUnsafe(Duration.seconds(se
 
 it.effect("times a film's captions from its lines, lingers, and never overlaps the next one", () =>
   Effect.gen(function* () {
-    const film = Film.composition({
+    const film = Film.make({
       video: { width: 32, height: 16, fps: 10 },
       assets,
       captions: { linger: "0.3 seconds" },
@@ -45,8 +45,8 @@ it.effect("times a film's captions from its lines, lingers, and never overlaps t
             yield* at(10)
           }),
         ),
-    }).pipe(Composition.provide(voice))
-    const { captions: cues } = yield* Composition.prepare(film, undefined)
+    }).pipe(Film.provide(voice))
+    const { captions: cues } = yield* Film.prepare(film, undefined)
     expect(cues).toEqual([
       { text: "First", startFrame: 0, endFrame: 6 },
       { text: "Cut short", startFrame: 6, endFrame: 14 },
@@ -66,13 +66,13 @@ it.effect("times a film's captions from its lines, lingers, and never overlaps t
 it.effect("refuses captions that linger for less than no time, or forever", () =>
   Effect.gen(function* () {
     for (const linger of [-1000, "Infinity"] as const) {
-      const film = Film.composition({
+      const film = Film.make({
         video: { width: 32, height: 16, fps: 10 },
         assets,
         captions: { linger },
         timeline: () => Film.shot(Black, Voice.say("First")),
-      }).pipe(Composition.provide(voice))
-      const error = yield* Effect.flip(Composition.prepare(film, undefined))
+      }).pipe(Film.provide(voice))
+      const error = yield* Effect.flip(Film.prepare(film, undefined))
       expect(error).toMatchObject({ _tag: "LayoutError", reason: { _tag: "InvalidValueError", what: "caption" } })
     }
   }).pipe(Effect.provide(services)),
@@ -96,14 +96,14 @@ class Narrator extends Speech.Voice<Narrator>()("captions/Narrator", { speaker: 
 it.effect("draws a caption where it's told, as wide as it's told, and without the speaker's name", () =>
   Effect.gen(function* () {
     const drawn = Effect.fnUntraced(function* (draw: ReturnType<typeof Captions.box>) {
-      const film = Film.composition({
+      const film = Film.make({
         video: { width: 108, height: 192, fps: 10 },
         assets,
         captions: { draw },
         timeline: () => Film.shot(Black, Narrator.say("Three hearts")),
-      }).pipe(Composition.provide(Narrator.toLayer(speak)))
-      const prepared = yield* Composition.prepare(film)
-      const scene = yield* prepared.sceneAt(Composition.FrameIndex.make(1))
+      }).pipe(Film.provide(Narrator.toLayer(speak)))
+      const prepared = yield* Film.prepare(film)
+      const scene = yield* prepared.sceneAt(Film.FrameIndex.make(1))
       // Each text, with where the box around it is pinned.
       const texts: Array<Scene.Text & { readonly x: unknown }> = []
       const visit = (node: Scene.Node, x: unknown): void => {

@@ -596,7 +596,7 @@ describe("SVG images", () => {
       expect(embeddedPixels.some((value) => value > 0)).toBe(true)
       const lost = loaded.images.get(Scene.AssetId.make("Lost"))
       expect(lost?.type === "image/svg+xml" ? lost.missingFonts : undefined).toEqual(["Nowhere"])
-      // Embedded SVGs referenced through a used <pattern> also resolve composition font keys and missingFonts.
+      // Embedded SVGs referenced through a used <pattern> also resolve film font keys and missingFonts.
       const patternWith = (inner: string) =>
         `<svg xmlns="http://www.w3.org/2000/svg" width="320" height="60">` +
         `<defs><pattern id="p" width="320" height="60" patternUnits="userSpaceOnUse">` +

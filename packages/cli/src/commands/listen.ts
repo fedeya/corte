@@ -13,7 +13,7 @@ import * as Monitor from "../terminal/monitor.ts"
 import * as Position from "../reading/position.ts"
 import * as Rendered from "../reading/rendered.ts"
 import * as SpeechInstall from "@corte/core/internal/speech-install"
-import { loudness, namedScene, range, sourceArgs } from "../flags.ts"
+import { loudness, namedShot, range, sourceArgs } from "../flags.ts"
 import { prepare } from "../film.ts"
 import { megabytes } from "./install.ts"
 
@@ -46,11 +46,11 @@ const hearer = Effect.gen(function* () {
 
 /** A rendered file listened to: its loudness and true peak, and the words heard in it, phrase by phrase. */
 const listenToFile = Effect.fn("CLI.listen.file")(function* (
-  composition: string,
+  film: string,
   range: Option.Option<Parameters<typeof Position.toSpan>[0]>,
 ) {
-  const file = yield* near(composition)
-  const rendered = yield* Monitor.spinning(`reading ${file}`, Rendered.open(composition))
+  const file = yield* near(film)
+  const rendered = yield* Monitor.spinning(`reading ${file}`, Rendered.open(film))
   const { transcribe, hint } = yield* hearer
   const { fps } = rendered
   const span = Option.isSome(range) ? yield* Rendered.toSpan(rendered, range.value) : undefined
@@ -110,34 +110,34 @@ export const listen = Command.make(
   "listen",
   {
     ...sourceArgs,
-    composition: Argument.File("composition", { mustExist: true }).pipe(
+    film: Argument.File("film", { mustExist: true }).pipe(
       Argument.withDescription(
-        "Local TypeScript module exporting a Composition as default, or a rendered video (.mp4, .mov, .webm or .mkv) to listen to as it was delivered",
+        "Local TypeScript module exporting a film as default, or a rendered video (.mp4, .mov, .webm or .mkv) to listen to as it was delivered",
       ),
     ),
-    scene: namedScene,
+    shot: namedShot,
     range,
     loudness,
   },
   Effect.fn("CLI.listen")(
-    function* ({ composition, input, nest, scene, range, loudness }) {
-      if (Rendered.isRendered(composition)) {
-        yield* Rendered.filmOnly(yield* near(composition), {
+    function* ({ film, input, nest, shot: named, range, loudness }) {
+      if (Rendered.isRendered(film)) {
+        yield* Rendered.filmOnly(yield* near(film), {
           "--input": input,
           "--nest": nest,
-          "--scene": scene,
+          "--shot": named,
           "--loudness": loudness,
         })
-        return yield* listenToFile(composition, range)
+        return yield* listenToFile(film, range)
       }
-      const file = yield* near(composition)
-      const prepared = yield* Monitor.spinning(`preparing ${file}`, prepare(composition, input, nest))
+      const file = yield* near(film)
+      const prepared = yield* Monitor.spinning(`preparing ${file}`, prepare(film, input, nest))
       const { transcribe, hint } = yield* hearer
       const span = Option.isSome(range) ? yield* Position.toSpan(range.value, prepared.video.fps) : undefined
       const heard = yield* Monitor.spinning(
         transcribe === undefined ? "listening to the mix" : `listening with ${SpeechInstall.hearing.title}`,
         Movie.listen(prepared, {
-          ...(Option.isSome(scene) ? { scene: scene.value } : {}),
+          ...(Option.isSome(named) ? { shot: named.value } : {}),
           ...(span === undefined ? {} : { span }),
           ...(transcribe === undefined ? {} : { transcribe }),
           loudness: Option.getOrUndefined(loudness),
@@ -185,9 +185,6 @@ export const listen = Command.make(
         heard,
         [
           `${decibels(heard.loudness)} LUFS · true peak ${decibels(heard.truePeak)} dBTP · ${Option.isSome(loudness) ? `delivered at ${loudness.value}` : `platforms play at about ${MovieInternal.platformLoudness}`}`,
-          ...(prepared.layout === undefined
-            ? ["It's drawn frame by frame, so it's silent: only a film plays sounds and says lines"]
-            : []),
           ...(heard.lines.length > 0
             ? [`\nVoices, in dB over what plays under them${transcribe === undefined ? "" : ", and what was heard"}`]
             : []),

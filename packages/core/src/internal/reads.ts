@@ -1,7 +1,7 @@
 import type * as Component from "effect/ui/Component"
 
 // The one check every entry point that draws a component makes on what it reads: a film's shot, a
-// caption, a composition's component, and a component drawn alone. As Effect UI's own guards on
+// caption, a film's component, and a component drawn alone. As Effect UI's own guards on
 // `make` do, it's a property the component's type lacks, named for what to do, so the error at the
 // call says it.
 

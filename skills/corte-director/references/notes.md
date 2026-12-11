@@ -74,16 +74,16 @@ a screening side by side, and let them pick. The pick goes in the taste file's v
 - Write each note as a defect, a weakness or a taste (`braintrust.md`, How a note is written), with
   its timecode, its layer and the fix you chose.
 - Consolidate the notes into one round of changes, then screen the result. Run another round while
-  the person still has notes that matter and the budget allows; say what each round costs.
+  the person still has notes that matter; say what each round would change.
 - Before the round, approve frames of what works, in each shot a note leaves alone and in the ones
-  it touches: `corte snapshot save Film.ts --scene ending --frames 0,2s,4s`. Each is kept by its
+  it touches: `corte snapshot save Film.ts --shot ending --frames 0,2s,4s`. Each is kept by its
   shot and its frame there, so a shot added or cut before it doesn't lose it.
 - After the edit, `corte snapshot check Film.ts --json` draws only those frames: `unchanged`,
   `changed` (with `difference.box`, where, and a `diff` picture: approved, now, and the change in
   red), `missing` (the shot is gone, or shorter than the frame) or `incomparable` (another size,
   rate or input). It never approves. Look at every diff: a change the note asked for is
   approved again with `corte snapshot save` for those frames, a cut shot's frames with
-  `corte snapshot forget Film.ts --scene <shot>`; anything else is a regression to fix. A change
+  `corte snapshot forget Film.ts --shot <key>`; anything else is a regression to fix. A change
   over the whole frame, each pixel a little off (`pixels` near 1, `mean` low), is often grain or
   noise keyed to the film's frame, which moves when a shot before it does: key it to the shot's
   frame if it should hold still, or approve it again. Equal frames say those frames survived, not
