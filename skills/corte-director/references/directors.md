@@ -107,7 +107,7 @@ overlaps with, not what the other says. A director whose treatment has no real r
 A pilot is a representative miniature of the film: the scene or passage that shows what the film
 truly is, not necessarily its opening. It must show:
 
-- **the most important moment**, or the closest thing to it the budget allows;
+- **the most important moment**, or the closest thing to it a few seconds can show;
 - **at least one transition**: how this film gets from one shot to the next is part of what it is;
 - **the motion language**: how things enter, move, hit and act, at final timing;
 - **the sound**, where the film has any: the music's idea, a voice, the sounds of the world, at
