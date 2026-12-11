@@ -91,9 +91,6 @@ that had to be pushed twice, and review loops that didn't end.
   with `corte frame --focus` and set it beside its reference, at every pose: hands (which side
   the thumb and palm are on), joints, where limbs meet shoes or bodies, and whatever overlaps.
   Name what's wrong before saying it looks right.
-- **Edit files with the editor tool, not with scripts in the shell.** A session isolated in a
-  worktree refuses shell commands it can't verify stay inside it, and a heredoc that rewrites a
-  file is one of them.
 
 ## Effect conventions
 
