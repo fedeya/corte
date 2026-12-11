@@ -1,6 +1,6 @@
 ---
 name: api-review
-description: Adversarial design review of corte's public API by a fresh agent that never saw how it was designed. Focuses strictly on API design and contracts — not implementation bug-hunting — asking whether the API models what a filmmaker means, holds up under revisions, compares well against film-industry conventions and comparable video tools, is idiomatic Effect and Effect UI, and expresses its contract in types. Use when designing a new API or before merging any change that adds or changes an export of corte (a `corte-video/*` module, `Video.*`, `VideoUI.*`, an option, a signature), when the user asks whether an API is right or idiomatic, or with /api-review.
+description: Adversarial design review of corte's public API by a fresh agent that never saw how it was designed. Focuses strictly on API design and contracts — not implementation bug-hunting — asking whether the API models what a filmmaker means, holds up under revisions, compares well against film-industry conventions and comparable video tools, is idiomatic Effect and Effect UI, and expresses its contract in types. Use when designing a new API or before opening a pull request for any change that adds or changes an export of corte (a `corte-video/*` module, `Video.*`, `VideoUI.*`, an option, a signature), when the user asks whether an API is right or idiomatic, or with /api-review.
 ---
 
 # API review

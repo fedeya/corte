@@ -136,5 +136,5 @@ All commands accept `--json` (`{ ok: true, ... }` or `{ ok: false, code, next | 
 | `references/score.md` | Synthesized score DSP recipes (oscillators, filters, drums, bass, plucks, chiptune) |
 | `references/project.md` | Multi-shot file layout, beat grids vs. voice-led timing, incremental renders, credits |
 | `references/tools.md` | Blender, image generation, stock assets, transcription, static fonts, FFmpeg |
-| `references/review.md` | Proportional tiers, perception limits, diagnosing `corte rhythm`, render profiling |
+| `references/review.md` | Proportional tiers, perception limits, checking a drawing part by part, diagnosing `corte rhythm`, render profiling |
 | `templates/film/` | Multi-shot scaffold created by `corte new --template film` |
