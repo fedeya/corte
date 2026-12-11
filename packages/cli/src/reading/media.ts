@@ -111,6 +111,7 @@ const Packets = Schema.Struct({
       Schema.Struct({
         pts: Schema.optional(Schema.Finite),
         dts: Schema.optional(Schema.Finite),
+        duration: Schema.optional(Schema.Finite),
         flags: Schema.optional(Schema.String),
       }),
     ),
@@ -120,12 +121,21 @@ const Packets = Schema.Struct({
 })
 const decodePackets = Schema.decodeEffect(Schema.fromJsonString(Packets))
 
+/** A video's picture over time: when each frame starts, and when the last one stops showing. */
+export interface Timeline {
+  /** Each frame's time, in seconds from the file's start, in the order the frames are shown. */
+  readonly times: ReadonlyArray<number>
+  /** When the picture ends: its last frame's time and as long as it shows, which needn't be as long as the one before. */
+  readonly end: number
+}
+
 /**
- * Each frame's time, in seconds from the file's start, in the order the frames are shown: its
- * picture's packets read through, none decoded. A file's frames may come unevenly, as a screen
- * recording's do, and its header may not count them, as a WebM's or a Matroska file's doesn't: its
- * length times its average rate would miss either, the more so when its sound runs past its picture.
- * A packet the file marks to be dropped, as an edit list does, isn't shown, so isn't counted.
+ * When each frame of the picture shows, in seconds from the file's start: its packets read
+ * through, none decoded. A file's frames may come unevenly, as a screen recording's or a GIF's do,
+ * and its header may not count them, as a WebM's or a Matroska file's doesn't: its length times its
+ * average rate would miss either, the more so when its sound runs past its picture. A packet the
+ * file marks to be dropped, as an edit list does, isn't shown, so isn't counted. The last frame
+ * shows for as long as its packet says, a GIF's held one included, or as long as the one before.
  */
 export const times = Effect.fn("Media.times")(function* (file: string) {
   const spawner = yield* ChildProcessSpawner.ChildProcessSpawner
@@ -138,7 +148,7 @@ export const times = Effect.fn("Media.times")(function* (file: string) {
         "-select_streams",
         "v:0",
         "-show_entries",
-        "packet=pts,dts,flags:stream=time_base:format=start_time",
+        "packet=pts,dts,duration,flags:stream=time_base:format=start_time",
         "-of",
         "json",
         file,
@@ -148,14 +158,59 @@ export const times = Effect.fn("Media.times")(function* (file: string) {
   const read = yield* decodePackets(json).pipe(Effect.mapError(() => failed("FFmpeg can't read it")))
   const base = exact(read.streams?.[0]?.time_base)
   if (base === undefined) return yield* failed("its picture has no time base")
-  const start = Number(read.format?.start_time)
-  const from = Number.isFinite(start) ? start : 0
-  return (read.packets ?? [])
-    .flatMap(({ pts, dts, flags }) => {
+  const from = startOf(read.format?.start_time)
+  const frames = (read.packets ?? [])
+    .flatMap(({ pts, dts, duration, flags }) => {
       const at = pts ?? dts
-      return at === undefined || (flags ?? "").includes("D") ? [] : [at * base - from]
+      return at === undefined || (flags ?? "").includes("D")
+        ? []
+        : [{ at: at * base - from, lasting: (duration ?? 0) * base }]
     })
-    .sort((one, other) => one - other)
+    .sort((one, other) => one.at - other.at)
+  const last = frames.at(-1)
+  const before = frames.at(-2)
+  const lasting =
+    last === undefined ? 0 : last.lasting > 0 ? last.lasting : before === undefined ? 0 : last.at - before.at
+  const timeline: Timeline = { times: frames.map(({ at }) => at), end: (last?.at ?? 0) + lasting }
+  return timeline
+})
+
+const startOf = (text: string | undefined) => {
+  const value = Number(text)
+  return Number.isFinite(value) ? value : 0
+}
+
+const Start = Schema.Struct({
+  streams: Schema.optional(Schema.Array(Schema.Struct({ start_time: Schema.optional(Schema.String) }))),
+  format: Schema.optional(Schema.Struct({ start_time: Schema.optional(Schema.String) })),
+})
+const decodeStart = Schema.decodeEffect(Schema.fromJsonString(Start))
+
+/**
+ * When the file's sound starts, in seconds from the file's start, as `Assets.video` places a
+ * video's sound: its first sample may come after the picture's first frame. None when it carries no sound.
+ */
+export const soundStart = Effect.fn("Media.soundStart")(function* (file: string) {
+  const spawner = yield* ChildProcessSpawner.ChildProcessSpawner
+  const failed = (reason: string) => new MediaError({ file, reason })
+  const json = yield* spawner
+    .string(
+      ChildProcess.make("ffprobe", [
+        "-v",
+        "error",
+        "-select_streams",
+        "a:0",
+        "-show_entries",
+        "stream=start_time:format=start_time",
+        "-of",
+        "json",
+        file,
+      ]),
+    )
+    .pipe(Effect.mapError(() => failed("ffprobe didn't run. Install FFmpeg and put it on PATH")))
+  const read = yield* decodeStart(json).pipe(Effect.mapError(() => failed("FFmpeg can't read it")))
+  const stream = read.streams?.[0]
+  return stream === undefined ? undefined : startOf(stream.start_time) - startOf(read.format?.start_time)
 })
 
 /** Every frame of a region, in gray and scaled to at most this many pixels across. */

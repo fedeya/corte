@@ -103,7 +103,8 @@ describe("a rendered file", () => {
         expect((yield* corte(folder, ["render", fixture, "--output", "film.mp4"])).code).toBe(0)
 
         const rendered = yield* Rendered.open(`${folder}/film.mp4`)
-        expect(rendered).toMatchObject({ width: 320, height: 180, fps: 30, frames: 270, sounds: true })
+        expect(rendered).toMatchObject({ width: 320, height: 180, fps: 30, frames: 270, sound: { start: 0 } })
+        expect(rendered.end).toBeCloseTo(9, 6)
 
         // The gray card's last frame, the first black one, the slide's first, and black again.
         const size = { width: 32, height: 18 }
@@ -188,6 +189,26 @@ describe("a rendered file", () => {
         const frames = yield* Played.stills(rendered.file, [59, 60, 70], { width: 8, height: 4 })
         const red = (rgba: Uint8Array | undefined) => (rgba?.[0] ?? 0) > 200 && (rgba?.[2] ?? 255) < 60
         expect(frames.map(red)).toEqual([true, false, false])
+        // A GIF whose last frame is held: frames at 0, 0.01 and 0.02 s, the last shown two seconds.
+        const held = yield* ffmpeg(folder, [
+          "-f",
+          "lavfi",
+          "-i",
+          "color=c=red:s=32x32:r=0.5:d=6",
+          "-vf",
+          "settb=1/100,setpts=N*10",
+          "-fps_mode",
+          "passthrough",
+          "held.gif",
+        ])
+        expect(held).toBe(0)
+        const gif = yield* Rendered.open(`${folder}/held.gif`)
+        expect(gif.frames).toBe(3)
+        expect(gif.end).toBeCloseTo(2.02, 6)
+        // Still on its last frame a second in, not past its end.
+        expect(yield* Rendered.toFrame(gif, { _tag: "Seconds", seconds: 1 })).toBe(2)
+        expect(yield* Rendered.toFrame(gif, { _tag: "Seconds", seconds: 2.02 })).toBe(3)
+
         // A span from 3 s, the span's sound from 3 s.
         expect(
           yield* Rendered.toSpan(rendered, {
@@ -276,6 +297,42 @@ describe("a rendered file", () => {
         expect(said).toMatchObject({ startFrame: 59, endFrame: 60 })
         expect(Math.abs((said?.seconds ?? 0) - 2.2)).toBeLessThanOrEqual(0.06)
         expect(said?.timecode).toMatch(/^00:00:02:0[5-7]$/)
+
+        // Four seconds of picture, and sound that starts two seconds in: a tone at its start is
+        // heard two seconds into the file, and a span is measured over the sound it covers.
+        const late = yield* ffmpeg(folder, [
+          "-f",
+          "lavfi",
+          "-i",
+          "color=c=black:s=64x64:r=30:d=4",
+          "-itsoffset",
+          "2",
+          "-f",
+          "lavfi",
+          "-i",
+          "aevalsrc='between(t,0,0.5)*0.5*sin(2*PI*440*t)':s=48000:d=1",
+          "-c:v",
+          "libx264",
+          "-pix_fmt",
+          "yuv420p",
+          "-c:a",
+          "aac",
+          "late.mkv",
+        ])
+        expect(late).toBe(0)
+        const delayed = yield* Rendered.open(`${folder}/late.mkv`)
+        expect(delayed.sound?.start).toBeCloseTo(2, 3)
+        const opening = yield* Rendered.listen(delayed, {
+          transcribe: (sounds) => Effect.succeed(sounds.map(() => "late")),
+        })
+        expect(opening.phrases).toHaveLength(1)
+        expect(Math.abs((opening.phrases?.[0]?.startFrame ?? 0) - 60)).toBeLessThanOrEqual(1)
+        expect(Math.abs((opening.phrases?.[0]?.seconds ?? 0) - 2)).toBeLessThanOrEqual(0.06)
+        // The first two seconds have no sound yet; the next one has the tone.
+        const before = yield* Rendered.listen(delayed, { span: { startFrame: 0, durationInFrames: 60 } })
+        const during = yield* Rendered.listen(delayed, { span: { startFrame: 60, durationInFrames: 30 } })
+        expect(before.loudness).toBe(Number.NEGATIVE_INFINITY)
+        expect(during.loudness).toBeGreaterThan(-20)
       }).pipe(Effect.scoped, Effect.provide(services)),
     120_000,
   )

@@ -86,7 +86,7 @@ const listenToFile = Effect.fn("CLI.listen.file")(function* (
     { file, fps, frames: rendered.frames, ...heard },
     [
       `${decibels(heard.loudness)} LUFS · true peak ${decibels(heard.truePeak)} dBTP · platforms play at about ${MovieInternal.platformLoudness}`,
-      ...(rendered.sounds ? [] : [`${file} carries no sound`]),
+      ...(rendered.sound === undefined ? [`${file} carries no sound`] : []),
       ...(heard.phrases === undefined
         ? []
         : [
