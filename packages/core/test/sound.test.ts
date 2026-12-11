@@ -1,7 +1,7 @@
 import { expect, it } from "@effect/vitest"
 import { Effect } from "effect"
 import { assets } from "../../../examples/hello-video/settings.ts"
-import { Composition, Film, Foley, Sound, Speech, Video } from "corte-video"
+import { Film, Foley, Sound, Speech, Video } from "corte-video"
 import { clipsOf } from "../../../tests/fixtures/mix.ts"
 import { wavSeconds } from "../../../tests/fixtures/wav.ts"
 import { services } from "../../../tests/support.ts"
@@ -36,7 +36,7 @@ const Black = Video.view({ name: "Black", view: (h) => h.group() })
 
 // The WAV of every clip a film plays, by the name of its sound, each sound played on the film's start.
 const mixOf = Effect.fnUntraced(function* (sounds: ReadonlyArray<Sound.Sound>) {
-  const film = Film.composition({
+  const film = Film.make({
     video: { width: 16, height: 16, fps: 10 },
     assets,
     timeline: () =>
@@ -48,7 +48,7 @@ const mixOf = Effect.fnUntraced(function* (sounds: ReadonlyArray<Sound.Sound>) {
         }),
       ),
   })
-  const prepared = yield* Composition.prepare(film, undefined)
+  const prepared = yield* Film.prepare(film, undefined)
   return new Map(clipsOf(prepared).map((clip) => [clip.name, { bytes: clip.wav, role: clip.role }]))
 })
 

@@ -1,5 +1,5 @@
 import { Effect } from "effect"
-import { Composition, Film, Space, Video } from "corte-video"
+import { Film, Space, Video } from "corte-video"
 import { dark, face, ink, light, mid, paper, stick } from "../cast.ts"
 
 // Toon-shaded, with an inked outline: the same cartoon, only now it has a back.
@@ -123,8 +123,8 @@ const Turn = Video.view({
 })
 // #endregion
 
-export default Composition.entry(
-  Film.composition({
+export default Film.entry(
+  Film.make({
     video: { width: 1280, height: 720, fps: 30 },
     assets: { sources: [Clac3D] },
     timeline: () => Film.shot(Turn, Effect.void, { length: "4 seconds" }),

@@ -1,4 +1,4 @@
-import { Captions, Composition, Film, Mix, Tempo } from "corte-video"
+import { Captions, Film, Mix, Tempo } from "corte-video"
 import { Effect, Fiber } from "effect"
 import { Cubo, Pampas, Spot, SpotMesh } from "./act1.ts"
 import { Bajon, Fin } from "./act3.ts"
@@ -93,9 +93,9 @@ const timeline = () =>
     )
   })
 
-export default Film.composition({
+export default Film.make({
   video: { width, height, fps },
   assets,
   timeline,
   captions: { linger: "333 millis", draw: Captions.view(Caption) },
-}).pipe(Composition.provide([Tempo.layer({ bpm: shots[0].bpm }), ...Script.cast, SpotMesh.layer]), Composition.entry)
+}).pipe(Film.provide([Tempo.layer({ bpm: shots[0].bpm }), ...Script.cast, SpotMesh.layer]), Film.entry)

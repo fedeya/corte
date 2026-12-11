@@ -67,7 +67,7 @@ const recording = (cwd: string) =>
 // A film at 30 fps that shows the recording, from its start, at half its size at (100, 50).
 const film = [
   'import { Effect, Schema } from "effect"',
-  'import { Assets, Composition, Film, Footage, Video } from "corte-video"',
+  'import { Assets, Film, Footage, Video } from "corte-video"',
   'const Recording = Assets.video("Recording", new URL("./screen.mp4", import.meta.url))',
   "const Monitor = Video.view({",
   '  name: "Monitor",',
@@ -79,7 +79,7 @@ const film = [
   "      h.video.clip(h.props.clip, h.reads.time).geometry({ at: { x: 100, y: 50 }, width: 160, height: 90 }),",
   "    ),",
   "})",
-  "export default Film.composition({",
+  "export default Film.make({",
   "  video: { width: 480, height: 270, fps: 30 },",
   "  assets: { videos: [Recording] },",
   "  timeline: () =>",
@@ -91,7 +91,7 @@ const film = [
   "        return { clip }",
   "      }),",
   "    ),",
-  "}).pipe(Composition.entry)",
+  "}).pipe(Film.entry)",
 ].join("\n")
 
 // The tests run at once, each in its own folder and process, and on CI's four cores they wait on
@@ -442,7 +442,7 @@ describe.concurrent("corte find", { timeout: 60_000 }, () => {
           `${folder}/Prompt.ts`,
           [
             'import { Effect } from "effect"',
-            'import { Composition, Film, Video } from "corte-video"',
+            'import { Film, Video } from "corte-video"',
             'import { assets } from "../../examples/hello-video/settings.ts"',
             "const Prompt = Video.view({",
             '  name: "Prompt",',
@@ -453,11 +453,11 @@ describe.concurrent("corte find", { timeout: 60_000 }, () => {
             '      h.label.geometry({ at: { x: 60, y: 120 }, anchor: { y: "baseline" } }).style({ fontSize: 24, fill: "#C0C0C0" }).children("¿Querés guardar el pingüino?"),',
             "    ),",
             "})",
-            "export default Film.composition({",
+            "export default Film.make({",
             "  video: { width: 640, height: 360, fps: 10 },",
             "  assets,",
             '  timeline: () => Film.shot(Prompt, Effect.sleep("1 second")),',
-            "}).pipe(Composition.entry)",
+            "}).pipe(Film.entry)",
           ].join("\n"),
         )
         const drawn = yield* corte(folder, ["frame", "Prompt.ts", "--at", "0", "--output", "prompt.png"])
@@ -540,7 +540,7 @@ describe.concurrent("corte find", { timeout: 60_000 }, () => {
         const playing = (cover: boolean) =>
           [
             'import { Effect, Schema } from "effect"',
-            'import { Assets, Composition, Film, Footage, Video } from "corte-video"',
+            'import { Assets, Film, Footage, Video } from "corte-video"',
             'const Recording = Assets.video("Recording", new URL("./prompt.mp4", import.meta.url))',
             "const Monitor = Video.view({",
             '  name: "Monitor",',
@@ -554,7 +554,7 @@ describe.concurrent("corte find", { timeout: 60_000 }, () => {
               : []),
             "    ),",
             "})",
-            "export default Film.composition({",
+            "export default Film.make({",
             "  video: { width: 640, height: 360, fps: 10 },",
             "  assets: { videos: [Recording] },",
             "  timeline: () =>",
@@ -566,7 +566,7 @@ describe.concurrent("corte find", { timeout: 60_000 }, () => {
             "        return { clip }",
             "      }),",
             "    ),",
-            "}).pipe(Composition.entry)",
+            "}).pipe(Film.entry)",
           ].join("\n")
         const [reader] = readers
         if (reader !== undefined) {

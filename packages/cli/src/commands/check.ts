@@ -11,7 +11,7 @@ import { answer, near } from "../terminal/answer.ts"
 import type * as Cards from "../terminal/cards/index.ts"
 import { answering, Json } from "../terminal/report.ts"
 import * as Monitor from "../terminal/monitor.ts"
-import { namedScene, range, sourceArgs } from "../flags.ts"
+import { namedShot, range, sourceArgs } from "../flags.ts"
 import { prepare } from "../film.ts"
 
 const safeArea = Flag.String("safe-area").pipe(
@@ -24,14 +24,14 @@ const safeArea = Flag.String("safe-area").pipe(
 
 export const check = Command.make(
   "check",
-  { ...sourceArgs, scene: namedScene, range, safeArea },
+  { ...sourceArgs, shot: namedShot, range, safeArea },
   Effect.fn("CLI.check")(
-    function* ({ composition, input, nest, scene, range, safeArea: margin }) {
-      const file = yield* near(composition)
-      const prepared = yield* Monitor.spinning(`preparing ${file}`, prepare(composition, input, nest))
+    function* ({ film, input, nest, shot: named, range, safeArea: margin }) {
+      const file = yield* near(film)
+      const prepared = yield* Monitor.spinning(`preparing ${file}`, prepare(film, input, nest))
       const { fps, durationInFrames } = prepared.video
       const span = Option.isSome(range) ? yield* Position.toSpan(range.value, fps) : undefined
-      const selected = yield* MovieInternal.select(prepared, { scene: Option.getOrUndefined(scene), span })
+      const selected = yield* MovieInternal.select(prepared, { shot: Option.getOrUndefined(named), span })
       const count = selected?.durationInFrames ?? durationInFrames
       const report = yield* Monitor.progress(`checking ${count} frames`, count, (checked) =>
         Check.check(prepared, {
@@ -46,10 +46,10 @@ export const check = Command.make(
       const scope =
         selected === undefined
           ? `${report.frames} frames`
-          : `${Option.isSome(scene) ? `${scene.value} · ` : ""}frames ${selected.startFrame}–${selected.startFrame + count - 1} (${report.frames})`
+          : `${Option.isSome(named) ? `${named.value} · ` : ""}frames ${selected.startFrame}–${selected.startFrame + count - 1} (${report.frames})`
       const lines = [
         `${scope} · ${Rate.format(fps)}, each built and laid out as a render does`,
-        ...(found === 0 ? ["Every frame builds, and draws only what the composition declares"] : []),
+        ...(found === 0 ? ["Every frame builds, and draws only what the film declares"] : []),
         ...(report.undeclared.length > 0 ? ["\nNot declared"] : []),
         ...report.undeclared.map(
           ({ firstFrame, lastFrame, frames, message }) =>
@@ -76,7 +76,7 @@ export const check = Command.make(
         file,
         frames: report.frames,
         ...(selected === undefined ? {} : { startFrame: selected.startFrame }),
-        ...(Option.isSome(scene) ? { scene: scene.value } : {}),
+        ...(Option.isSome(named) ? { shot: named.value } : {}),
         fps,
         sections: [
           {
@@ -124,17 +124,17 @@ export const check = Command.make(
   ),
 ).pipe(
   Command.withDescription(
-    "Build and lay out every frame, or one --scene or --range, as a render does without drawing it, and name the fonts, images, videos and sources a frame draws that the composition doesn't declare, the frames that fail, layouts that contradict themselves, text that doesn't fit its box, what a group places past its box, text maxLines cut, text cut by the frame's edge, its texture's or, with --safe-area, the safe area's, characters a font lacks, and footage heard but never drawn or drawn on after its sound was stopped",
+    "Build and lay out every frame, or one --shot or --range, as a render does without drawing it, and name the fonts, images, videos and sources a frame draws that the film doesn't declare, the frames that fail, layouts that contradict themselves, text that doesn't fit its box, what a group places past its box, text maxLines cut, text cut by the frame's edge, its texture's or, with --safe-area, the safe area's, characters a font lacks, and footage heard but never drawn or drawn on after its sound was stopped",
   ),
   Command.withExamples([
     { command: "corte check Film.ts", description: "Every frame of the film" },
-    { command: "corte check Film.ts --scene Lot", description: "One shot, by the name Film.shot gave it" },
+    { command: "corte check Film.ts --shot Lot", description: "One shot, by the key Film.shot gave it" },
     {
       command: "corte check Film.ts --range 20s:32s",
       description: "A stretch of the film, by frames, seconds or timecodes",
     },
     {
-      command: "corte check Film.ts --scene Lot --range 0s:4s --safe-area 0.05",
+      command: "corte check Film.ts --shot Lot --range 0s:4s --safe-area 0.05",
       description: "The first four seconds of one shot, with a 5% safe-area margin",
     },
   ]),

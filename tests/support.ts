@@ -83,7 +83,7 @@ export const skia = Effect.fnUntraced(function* <Sources extends Pixels.Any = ne
   return yield* skiaOver(yield* options === undefined ? Assets.load(fonts, format) : Assets.load(options, format))
 })
 
-/** Skia over assets already loaded, such as a prepared composition's, for as long as the scope is open. */
+/** Skia over assets already loaded, such as a prepared film's, for as long as the scope is open. */
 export const skiaOver = Effect.fnUntraced(function* (loaded: Assets.Loaded) {
   const canvas = yield* Rasterizer.pipe(
     Effect.flatMap((rasterizer) => rasterizer.prepare(loaded)),

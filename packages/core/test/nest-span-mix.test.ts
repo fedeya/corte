@@ -1,6 +1,6 @@
 import { describe, expect, it } from "@effect/vitest"
 import { Duration, Effect, Schema } from "effect"
-import { Composition, Film, Footage, Mix, Moment, Sound, Video } from "corte-video"
+import { Film, Footage, Mix, Moment, Sound, Video } from "corte-video"
 import { soundtrack } from "../src/internal/film-sound.ts"
 import type { Clip } from "../src/render/soundtrack.ts"
 import { services } from "../../../tests/support.ts"
@@ -39,8 +39,8 @@ const recording = () => {
 
 /** A film that plays a twelve-second nest of everything a nest's mix does, at once as each of `plays` says. */
 const filmOf = (plays: ReadonlyArray<Footage.NestPlayOptions>) =>
-  Composition.prepare(
-    Film.composition({
+  Film.prepare(
+    Film.make({
       video,
       timeline: () =>
         Effect.gen(function* () {
@@ -107,7 +107,7 @@ describe("a nest played in part", () => {
       })
       const size = { width: 20, height: 20 }
       const play = (nest: Film.Nest<unknown>) => Footage.play(nest).pipe(Effect.flatMap((clip) => Film.until(clip.end)))
-      const film = Film.composition({
+      const film = Film.make({
         video,
         timeline: () =>
           Effect.gen(function* () {
@@ -127,9 +127,8 @@ describe("a nest played in part", () => {
             )
           }),
       })
-      const prepared = yield* Composition.prepare(film, undefined)
+      const prepared = yield* Film.prepare(film, undefined)
       const layout = prepared.layout
-      if (layout === undefined) return yield* Effect.die("no layout")
       samples = 0
       expect(nestClips(soundtrack(layout, prepared.video.fps).clips).map(({ name }) => name)).toEqual(["left", "right"])
       expect(samples).toBe(4800)
@@ -146,7 +145,6 @@ describe("a nest played in part", () => {
         { from: "6800 millis", to: "7300 millis", rate: 2 },
       ])
       const layout = prepared.layout
-      if (layout === undefined) return yield* Effect.die("no layout")
       const fps = prepared.video.fps
       const inPart = nestClips(soundtrack(layout, fps).clips)
       // The same film once more, after a placement of the nest whole has had it mixed whole.

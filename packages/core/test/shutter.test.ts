@@ -1,6 +1,6 @@
 import { expect, it } from "@effect/vitest"
 import { Duration, Effect, Schema, Tracer } from "effect"
-import { Composition, Film, Moment, Video, VideoUI } from "corte-video"
+import { Film, Moment, Video, VideoUI } from "corte-video"
 import { fonts, services, skia, skiaOver } from "../../../tests/support.ts"
 
 const viewport = { width: 48, height: 24 }
@@ -131,7 +131,7 @@ const Incoming = Video.view({
 
 it.effect("keeps both clocks on the selected side of a hard cut, independent of drawing order", () =>
   Effect.gen(function* () {
-    const film = Film.composition({
+    const film = Film.make({
       video: { ...viewport, fps },
       assets: fonts,
       timeline: () =>
@@ -140,9 +140,9 @@ it.effect("keeps both clocks on the selected side of a hard cut, independent of 
           yield* Film.shot(Incoming, Effect.sleep("100 millis"))
         }),
     })
-    const prepared = yield* Composition.prepare(film, undefined)
+    const prepared = yield* Film.prepare(film, undefined)
     const { look } = yield* skiaOver(prepared.assets)
-    const draw = (frame: number) => Effect.flatMap(prepared.sceneAt(Composition.FrameIndex.make(frame)), look)
+    const draw = (frame: number) => Effect.flatMap(prepared.sceneAt(Film.FrameIndex.make(frame)), look)
     const isolated = yield* draw(3)
     expect(rgbaAt(isolated.pixels, 11, 4)).toEqual([0, 255, 0, 128])
     expect(rgbaAt(isolated.pixels, 15, 4)).toEqual([0, 255, 0, 255])

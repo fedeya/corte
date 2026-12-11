@@ -178,9 +178,9 @@ const jumpsOf = (path: Path, index: number, floor: number): ReadonlyArray<Event>
   })
 }
 
-/** A shot of the film: its name and its frames. */
+/** A shot of the film: its key and its frames. */
 export interface Shot {
-  readonly name: string
+  readonly key: string
   readonly startFrame: number
   readonly durationInFrames: number
 }
@@ -200,7 +200,7 @@ export const cutsOf = (shots: ReadonlyArray<Shot>, startFrame: number, endFrame:
           other.startFrame < shot.startFrame &&
           shot.startFrame - 1 < other.startFrame + other.durationInFrames,
       )
-      return [{ frame: shot.startFrame, ...(before === undefined ? {} : { from: before.name }), to: shot.name }]
+      return [{ frame: shot.startFrame, ...(before === undefined ? {} : { from: before.key }), to: shot.key }]
     })
 
 /**

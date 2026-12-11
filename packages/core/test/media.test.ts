@@ -2,7 +2,7 @@ import { expect, it } from "@effect/vitest"
 import { Effect, FileSystem, Path, Schema, Stream } from "effect"
 import { ChildProcess, ChildProcessSpawner } from "effect/process"
 import { inter } from "../../../examples/hello-video/settings.ts"
-import { Assets, Composition, Film, Movie, Scene, Sound, Video } from "corte-video"
+import { Assets, Film, Movie, Scene, Sound, Video } from "corte-video"
 import { skia, services } from "../../../tests/support.ts"
 
 const ffmpeg = Effect.fnUntraced(function* (args: ReadonlyArray<string>) {
@@ -175,7 +175,7 @@ it.live("mixes the soundtrack on its own, as the movie would carry it", () =>
     const tone = new Float32Array(24_000).fill(0.25)
     const Blank = Video.view({ name: "Blank", view: (h) => h.group() })
     // A second of film, with half a second of tone from 0.2 s.
-    const film = Film.composition({
+    const film = Film.make({
       video: { width: 16, height: 16, fps: 10 },
       assets: { fonts: [Assets.font("Inter", inter)] },
       timeline: () =>
@@ -188,7 +188,7 @@ it.live("mixes the soundtrack on its own, as the movie would carry it", () =>
           }),
         ),
     })
-    const prepared = yield* Composition.prepare(film, undefined)
+    const prepared = yield* Film.prepare(film, undefined)
     const output = path.join(directory, "mix.wav")
     expect(yield* Movie.soundtrack(prepared, { output })).toBe(true)
     const bytes = yield* fs.readFile(output)
@@ -196,17 +196,12 @@ it.live("mixes the soundtrack on its own, as the movie would carry it", () =>
     expect(bytes.length).toBeGreaterThanOrEqual(44 + 48_000 * 4)
     expect(bytes.length).toBeLessThan(44 + 48_000 * 4 + 1024)
 
-    // A composition drawn frame by frame plays nothing.
-    const silent = yield* Composition.prepare(
-      Composition.make({
-        video: { width: 16, height: 16, fps: 10, durationInFrames: 10 },
-        assets: { fonts: [Assets.font("Inter", inter)] },
-        prepare: () =>
-          Effect.succeed(() =>
-            Effect.succeed(Scene.Frame({ width: 16, height: 16, root: Scene.Group({ children: [] }) })),
-          ),
+    // A film that plays nothing has no soundtrack to write.
+    const silent = yield* Film.prepare(
+      Film.make({
+        video: { width: 16, height: 16, fps: 10 },
+        timeline: () => Film.shot(Blank, { length: "1 second" }),
       }),
-      undefined,
     )
     expect(yield* Movie.soundtrack(silent, { output: path.join(directory, "none.wav") })).toBe(false)
   }).pipe(Effect.provide(services)),
@@ -242,28 +237,3 @@ it.live("lays a soundtrack under the picture as long as it: cut when longer, pad
     }
   }).pipe(Effect.provide(services)),
 )
-
-it("takes no sound files and no transitions in a composition drawn frame by frame", () => {
-  const frame = () => Effect.succeed(Scene.Frame({ width: 16, height: 16, root: Scene.Group({ children: [] }) }))
-  const Brief = Assets.sound("Brief", new URL("./fixtures/brief.flac", import.meta.url))
-  Composition.make({
-    video: { width: 16, height: 16, fps: 10, durationInFrames: 10 },
-    // @ts-expect-error: a composition drawn frame by frame is silent; a film plays sound files.
-    assets: { fonts: [Assets.font("Inter", inter)], sounds: [Brief] },
-    prepare: () => Effect.succeed(frame),
-  })
-  Composition.make({
-    video: { width: 16, height: 16, fps: 10, durationInFrames: 10 },
-    assets: { fonts: [Assets.font("Inter", inter)] },
-    scenes: [
-      {
-        name: "In",
-        startFrame: 0,
-        durationInFrames: 10,
-        // @ts-expect-error: only a film's shots enter with a transition.
-        transition: { name: "fade", startFrame: 0, durationInFrames: 2 },
-      },
-    ],
-    prepare: () => Effect.succeed(frame),
-  })
-})

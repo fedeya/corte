@@ -1,15 +1,4 @@
-import {
-  type Assets,
-  Captions,
-  Composition,
-  Cut,
-  Film,
-  Moment,
-  Tempo,
-  Transition,
-  Video,
-  type Scene,
-} from "corte-video"
+import { type Assets, Captions, Cut, Film, Moment, Tempo, Transition, Video, type Scene } from "corte-video"
 import { Effect, Option, Schema } from "effect"
 import { Demo, DemoMarks, PixelEra, PixelMarks, TriangleMarks, Triangles } from "./digital.ts"
 import { Corte, CorteMarks, Now, NowMarks } from "./finale.ts"
@@ -342,9 +331,9 @@ const Caption = Video.view({
   },
 })
 
-export default Film.composition({
+export default Film.make({
   video: { width, height, fps },
   assets,
   timeline,
   captions: { linger: "0.2 seconds", draw: Captions.view(Caption) },
-}).pipe(Composition.provide([Tempo.layer({ bpm }), ...cast]), Composition.entry)
+}).pipe(Film.provide([Tempo.layer({ bpm }), ...cast]), Film.entry)

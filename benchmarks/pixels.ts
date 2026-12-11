@@ -2,7 +2,7 @@ import { BunRuntime, BunServices } from "@effect/platform-bun"
 import { Clock, Console, Effect, FileSystem, Path, Ref, Schedule, Schema, Stdio, Stream } from "effect"
 import { FetchHttpClient } from "effect/http"
 import { ChildProcess, ChildProcessSpawner } from "effect/process"
-import { Composition, Movie, Pixels, Skia, Speech } from "corte-video"
+import { Film, Movie, Pixels, Skia, Speech } from "corte-video"
 
 // How fast films that draw pixels of their own render, next to one that draws only vectors: a slice
 // of Turbina in 3D on the GPU, one through its trip (a shader over a scene drawn to a texture), and
@@ -54,7 +54,7 @@ const one = Effect.fn("PixelsBenchmark.one")(function* (name: typeof Case.Type) 
   const fs = yield* FileSystem.FileSystem
   const path = yield* Path.Path
   const { film, span } = cases[name]
-  const prepared = yield* Effect.promise(film).pipe(Effect.flatMap((entry) => Composition.prepare(entry, undefined)))
+  const prepared = yield* Effect.promise(film).pipe(Effect.flatMap((entry) => Film.prepare(entry, undefined)))
   const output = path.join(yield* fs.makeTempDirectoryScoped(), "film.mp4")
   const longest = yield* Ref.make(0)
   yield* Effect.forkScoped(watchMainThread(longest))

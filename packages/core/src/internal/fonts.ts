@@ -8,7 +8,7 @@ import * as HttpClientError from "effect/http/HttpClientError"
 import * as HttpClientResponse from "effect/http/HttpClientResponse"
 import * as Cache from "./cache.ts"
 
-// The font faces a composition declares, as values: `Assets.font` makes one from a file, and
+// The font faces a film declares, as values: `Assets.font` makes one from a file, and
 // `GoogleFonts` from a face of a Google Fonts family, which this module downloads into corte's cache.
 
 const FontFileTypeId = "~corte/Assets/FontFile"
@@ -26,7 +26,7 @@ export type FontOrigin =
   | ({ readonly _tag: "Google" } & GoogleFace)
 
 /**
- * A font face a composition sets text in, made once as a value: `Assets.font("Brand", url)` for a
+ * A font face a film sets text in, made once as a value: `Assets.font("Brand", url)` for a
  * file, `GoogleFonts.Inter({ weight: 700 })` for a Google face. Declared in `assets.fonts`, and set
  * with `.style({ font: Brand })`: text names it by its value, so a misspelled name doesn't compile.
  *

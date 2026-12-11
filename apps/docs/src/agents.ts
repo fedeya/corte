@@ -113,7 +113,7 @@ export const loop = {
   passed: terminal(
     "$ corte check Marquee.ts",
     "30 frames · 30 fps, each built and laid out as a render does",
-    "Every frame builds, and draws only what the composition declares",
+    "Every frame builds, and draws only what the film declares",
   ),
   passedMarks: ["Every frame builds"],
 } as const
@@ -138,14 +138,14 @@ export const sections: ReadonlyArray<Section> = [
       },
       {
         title: "A voice no one provided",
-        note: "Mega speaks, but the film doesn't say which voice he has. The missing property is named after the fix: `Composition.provide`.",
+        note: "Mega speaks, but the film doesn't say which voice he has. The missing property is named after the fix: `Film.provide`.",
         left: film("agents/wrong/Unvoiced.ts", "Mega.say("),
         right: terminal(
           "$ tsc --noEmit",
-          "Unvoiced.ts(16,3): error TS2345: Argument of type 'Composition<SceneTreeError | LayoutError | ShotBetweenFramesError, Mega, { readonly [x: string]: never; }>' is not assignable to parameter of type 'Composition<SceneTreeError | LayoutError | ShotBetweenFramesError, Mega, { readonly [x: string]: never; }> & { ...; }'.",
-          `  Property '"Provide these with Composition.provide"' is missing in type 'Composition<SceneTreeError | LayoutError | ShotBetweenFramesError, Mega, { readonly [x: string]: never; }>' but required in type '{ readonly "Provide these with Composition.provide": Mega; }'.`,
+          `Unvoiced.ts(16,3): error TS2345: Argument of type 'Film<{ readonly [x: string]: never; }, SceneTreeError | LayoutError | ShotBetweenFramesError, Mega>' is not assignable to parameter of type 'Film<{ readonly [x: string]: never; }, SceneTreeError | LayoutError | ShotBetweenFramesError, Mega> & { readonly "Provide these with Film.provide": Mega; }'.`,
+          `  Property '"Provide these with Film.provide"' is missing in type 'Film<{ readonly [x: string]: never; }, SceneTreeError | LayoutError | ShotBetweenFramesError, Mega>' but required in type '{ readonly "Provide these with Film.provide": Mega; }'.`,
         ),
-        marks: ['"Provide these with Composition.provide": Mega;'],
+        marks: ['"Provide these with Film.provide": Mega;'],
       },
     ],
   },
@@ -393,7 +393,7 @@ export const sections: ReadonlyArray<Section> = [
           "Rendering 120 frames · 1280×720 at 30 fps · 16 at once",
           "FFmpeg is finishing the file",
           "Prepare 0.033s · scene 0.043s · raster 1.284s",
-          "Preparing: modules 17ms · composition 11ms · timeline 2.9ms · fonts 1.6ms",
+          "Preparing: modules 17ms · film 11ms · timeline 2.9ms · fonts 1.6ms",
           "Clac  60 frames · 437.96 fps · scene 0.4ms + raster 9.8ms a frame (raster 9.0ms · svg 0.4ms) · 6.32 cores busy · 869 MiB · 191 kb/s",
           "Mega  60 frames · 1000 fps · scene 0.3ms + raster 11.6ms a frame (raster 11ms · svg 0.1ms) · 9.58 cores busy · 1066 MiB · 141 kb/s",
           "▲ Frame 0, the slowest of Clac, takes 5.3ms alone: building 0.2ms, drawing 5.1ms (raster 5.0ms). Measure it again after a change",

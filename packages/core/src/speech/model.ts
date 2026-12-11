@@ -121,7 +121,7 @@ export type Ort = typeof OnnxRuntime
 export type Tensor = InstanceType<Ort["Tensor"]>
 export type Session = OnnxRuntime.InferenceSession
 
-// The runtime loads only when a line is said: a composition without speech never needs it.
+// The runtime loads only when a line is said: a film without speech never needs it.
 export const runtime = Effect.tryPromise({
   try: (): Promise<Ort> => import("onnxruntime-node"),
   catch: failed("Speech runs on onnxruntime-node. Install it next to corte: bun add onnxruntime-node"),

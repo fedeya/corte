@@ -25,7 +25,7 @@ blind screenings and taste files belong to `corte-director`.)
 
 | Check | Command |
 |---|---|
-| Key poses / cuts | `corte strip Film.ts [--scene <shot>] --frames ... --output out/strip.png` |
+| Key poses / cuts | `corte strip Film.ts [--shot <key>] --frames ... --output out/strip.png` |
 | Phone-feed legibility | `corte frame`, then `sips -Z 640 f.png --out small.png` (or `ffmpeg -vf scale=640:-1`) |
 | Fine joints / alignment | `corte frame Film.ts --at <f> --focus Part --output out/part.png` |
 | Trajectory & jumps | `corte motion Film.ts --view Name --output out/paths.png` |
@@ -65,7 +65,7 @@ Never force motion or loudness spikes just to clear flags:
 ## Where a render's time went
 
 `corte render --json` profiles the completed render with no second pass:
-- `scenes`: per-shot `fps`, `sceneMsPerFrame` (TS build), `rasterMsPerFrame` (drawing/GPU/3D),
+- `shots`: per-shot `fps`, `sceneMsPerFrame` (TS build), `rasterMsPerFrame` (drawing/GPU/3D),
   `coresBusy` (~1 with high scene cost → try `--processes`), `rssMiB`, and `bitrateKbps`/`bytes`.
 - `parts` & `prepareParts`: millisecond split across `source`, `filters`, `footage`, `svg`, `raster`
   and prepare phases.

@@ -1,5 +1,5 @@
 import { Effect, Schema } from "effect"
-import { Composition, Film, Footage, Video } from "corte-video"
+import { Film, Footage, Video } from "corte-video"
 
 // A film for the CLI's tests that plays one nest twice, side by side: the nest's shot is a view
 // that returns another view, so Effect UI wraps it in a range, the same in both copies.
@@ -22,8 +22,8 @@ const Wall = Video.view({
   },
 })
 
-export default Composition.entry(
-  Film.composition({
+export default Film.entry(
+  Film.make({
     video: { width: 80, height: 20, fps: 10 },
     timeline: () =>
       Effect.gen(function* () {

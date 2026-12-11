@@ -18,7 +18,7 @@ starts you with (the skill's `templates/film/`).
 
 ```text
 <film>/
-  Film.ts        the default export: Film.composition, the assets, the timeline, the captions, the cast
+  Film.ts        the default export: Film.make, the assets, the timeline, the captions, the cast
   timeline.ts    fps, size, the tempo map, the shot list (bars, tempo, key poses in seconds)
   look.ts        palette, type keys and sizes, safe margins, pulse(), shared drawing
   script.ts      the voices and their cast, and each shot's script: its lines and sounds, and the marks it returns
@@ -175,7 +175,7 @@ source of pixels draws on every core on its own, with the data its `load` made s
 `--json`; one a thread couldn't draw is in `sourcesOnMainThread`, with its reason). A film whose views are costly to build in
 TypeScript renders faster in several processes, `--processes 4`, each its share of the frames, joined without encoding again.
 After a change, `--incremental` draws again only the frames it changed (Rendering a revision, below),
-so a long film never has to be cut into scenes by hand and joined. `--scene <shot>` or
+so a long film never has to be cut into parts by hand and joined. `--shot <key>` or
 `--range 1s:3.5s` renders a part to look at, and `--output out/mix.wav` the sound alone, mixed as
 the movie would carry it, in a fraction of the time.
 

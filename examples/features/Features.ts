@@ -1,5 +1,5 @@
 import { Effect } from "effect"
-import { Easing, Animation, Assets, Composition, Film, Scene, Video } from "corte-video"
+import { Easing, Animation, Assets, Film, Scene, Video } from "corte-video"
 import { inter } from "../hello-video/settings.ts"
 
 // A tour of what corte draws without measuring: a title over a grid of what it does, wrapped text,
@@ -152,8 +152,8 @@ const Tour = Video.view({
   },
 })
 
-export default Composition.entry(
-  Film.composition({
+export default Film.entry(
+  Film.make({
     video,
     assets: { fonts: [Assets.font("Inter", inter)], images: [Wave], videos: [Bars] },
     timeline: () => Film.shot(Tour, Effect.void, { length: "4 seconds" }),

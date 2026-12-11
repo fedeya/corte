@@ -324,12 +324,12 @@ export interface FilterDrawer {
 }
 
 /**
- * A source of pixels. Declare it in the composition's `assets.sources`, and show it with
+ * A source of pixels. Declare it in the film's `assets.sources`, and show it with
  * `h.pixels.source(Rings.with(params)).geometry({ width: "fill", height: "fill" })`. `R` is what it needs to
  * get ready beyond the platform and its preparation's `Scope`, such as `Gpu` for 3D or
- * a service of the film's own its `load` reads; a composition that declares it needs it too, for
- * `Composition.provide`. `E` is what its own `load` fails with, besides `SourceError`; loading
- * the composition's assets fails with it, unchanged.
+ * a service of the film's own its `load` reads; a film that declares it needs it too, for
+ * `Film.provide`. `E` is what its own `load` fails with, besides `SourceError`; loading
+ * the film's assets fails with it, unchanged.
  *
  * @category sources
  */
@@ -337,19 +337,19 @@ export interface Source<P, R = never, E = never> {
   readonly name: string
   /** This source drawing `params`, as a `pixels` node holds it: its name, and the params as data. */
   readonly with: (params: P) => Scene.PixelsSource
-  /** corte's own: how it gets ready, once a preparation, when the composition's assets load. */
+  /** corte's own: how it gets ready, once a preparation, when the film's assets load. */
   readonly [Sources.PrepareId]: Effect.Effect<Drawer, SourceError | E, Platform | Scope.Scope | R>
 }
 
 /**
- * What marks a `Pixels.filter`, which a composition's `assets.sources` holds beside its sources.
+ * What marks a `Pixels.filter`, which a film's `assets.sources` holds beside its sources.
  *
  * @category symbols
  */
 export const FilterTypeId = "~corte/Pixels/Filter" as const
 
 /**
- * A filter of a layer's pixels, the film's own. Declare it in the composition's `assets.sources`,
+ * A filter of a layer's pixels, the film's own. Declare it in the film's `assets.sources`,
  * beside its sources, and run it over a layer with
  * `h.layer.style({ filters: [Rings.with(params)] })`. `R` and `E` are what its `load` needs and
  * fails with, as a source's are.
@@ -368,7 +368,7 @@ export interface Filter<P, R = never, E = never> {
 /**
  * Any source or filter, whatever it draws and needs, for a type parameter's constraint. A list of
  * them is left to be inferred: one annotated `ReadonlyArray<Pixels.Any>` forgets what they need,
- * and the composition then needs `unknown`, which nothing provides. Its params are `never`, as a
+ * and the film then needs `unknown`, which nothing provides. Its params are `never`, as a
  * `with` takes its own params and any source is one whose params can't be named.
  *
  * @category sources
@@ -427,17 +427,17 @@ const unchecked = { disableChecks: true }
  *
  * A source that needs something first, such as a model or a table read from a file, or a service of
  * the film's own, gets it with `load`, a `Pixels.load`, once a preparation; `draw` is then given
- * what it loaded, last. A service it reads the composition then needs, for `Composition.provide`.
+ * what it loaded, last. A service it reads the film then needs, for `Film.provide`.
  *
  * When a source takes a while to draw, `corte render` draws it on threads of its own, as many as
  * the frames it draws at once. Each thread loads the film's module again, finds the source among
- * the composition's `assets.sources`, and is sent what it loaded once: `load` runs only on the
+ * the film's `assets.sources`, and is sent what it loaded once: `load` runs only on the
  * render's own thread, and the film's services are never built again. `corte render --json` counts
  * the frames each source drew on threads, in `sourcesOnThreads`, and names one a thread couldn't
  * draw, in `sourcesOnMainThread`, with its reason.
  *
  * ```ts
- * import { Composition, Film, Pixels, Video } from "corte-video"
+ * import { Film, Pixels, Video } from "corte-video"
  * import { Effect, Schema } from "effect"
  *
  * // Rings rippling out from the middle, moved along by `phase`.
@@ -462,8 +462,8 @@ const unchecked = { disableChecks: true }
  *       .geometry({ width: "fill", height: "fill" }),
  * })
  *
- * export default Composition.entry(
- *   Film.composition({
+ * export default Film.entry(
+ *   Film.make({
  *     video: { width: 1920, height: 1080, fps: 30 },
  *     assets: { sources: [Rings] },
  *     timeline: () => Film.shot(Ripples, Effect.void, { length: "4 seconds" }),
@@ -471,11 +471,11 @@ const unchecked = { disableChecks: true }
  * )
  * ```
  *
- * A source that needs a service of the film's own reads it in `load`, and the composition needs it
- * until `Composition.provide` gives it:
+ * A source that needs a service of the film's own reads it in `load`, and the film needs it
+ * until `Film.provide` gives it:
  *
  * ```ts
- * import { Composition, Film, Pixels, Video } from "corte-video"
+ * import { Film, Pixels, Video } from "corte-video"
  * import { Context, Effect, Layer, Schema } from "effect"
  *
  * class Palette extends Context.Service<Palette, ReadonlyArray<readonly [number, number, number]>>()("film/Palette") {}
@@ -506,19 +506,19 @@ const unchecked = { disableChecks: true }
  *       .geometry({ width: "fill", height: "fill" }),
  * })
  *
- * export default Film.composition({
+ * export default Film.make({
  *   video: { width: 1920, height: 1080, fps: 30 },
  *   assets: { sources: [Bands] },
  *   timeline: () => Film.shot(Flag, Effect.void, { length: "4 seconds" }),
  * }).pipe(
- *   Composition.provide(
+ *   Film.provide(
  *     Layer.succeed(Palette, [
  *       [255, 100, 67],
  *       [220, 255, 71],
  *       [91, 61, 213],
  *     ]),
  *   ),
- *   Composition.entry,
+ *   Film.entry,
  * )
  * ```
  *
@@ -604,8 +604,8 @@ export interface Load<D, E = never, R = never> {
  * isn't data, such as a lookup structure or a compiled program, from the data on each thread.
  *
  * `effect` may read files, as `Assets` would, run processes and fail with errors of its own, which
- * loading the composition's assets fails with unchanged; a service it reads the composition then
- * needs, for `Composition.provide`. It runs before the composition's assets are loaded, so it can't
+ * loading the film's assets fails with unchanged; a service it reads the film then
+ * needs, for `Film.provide`. It runs before the film's assets are loaded, so it can't
  * read `Assets.Assets`: read a file from a path of its own, `new URL("./x", import.meta.url)`. Data
  * that doesn't decode fails the preparation with an `InvalidDataError`. Each thread is sent a copy
  * of the data, but a typed array in shared memory, described with `SharedMemory.schema` from
@@ -748,7 +748,7 @@ type SkslParams = Schema.Codec<Readonly<Record<string, number>>, Schema.JsonObje
  * ```
  *
  * ```ts
- * import { Composition, Film, Pixels, Video } from "corte-video"
+ * import { Film, Pixels, Video } from "corte-video"
  * import { Effect, Schema } from "effect"
  *
  * // Darker rings round the middle of the layer, `spacing` units apart, wherever the layer is.
@@ -777,8 +777,8 @@ type SkslParams = Schema.Codec<Readonly<Record<string, number>>, Schema.JsonObje
  *       .children(h.label.geometry({ align: "center" }).style({ fontSize: 80, fill: "#202020" }).children("card")),
  * })
  *
- * export default Composition.entry(
- *   Film.composition({
+ * export default Film.entry(
+ *   Film.make({
  *     video: { width: 1920, height: 1080, fps: 30 },
  *     assets: { sources: [Rings] },
  *     timeline: () => Film.shot(Card, Effect.void, { length: "4 seconds" }),

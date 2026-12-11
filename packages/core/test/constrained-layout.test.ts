@@ -1,6 +1,6 @@
 import { expect, it } from "@effect/vitest"
 import { Effect, Schema } from "effect"
-import { Composition, Film, Scene, Video, VideoUI } from "corte-video"
+import { Film, Scene, Video, VideoUI } from "corte-video"
 import * as Layout from "../src/render/layout.ts"
 import * as Inspect from "../src/render/inspect.ts"
 import { assets } from "../../../examples/hello-video/settings.ts"
@@ -112,8 +112,8 @@ it.effect("lays the same view out at 16:9 and at 9:16, from the frame's size it 
       view: (h) => Grid(h, { props: h.reads.size }),
     })
     const still = (width: number, height: number) =>
-      Composition.prepare(
-        Film.composition({
+      Film.prepare(
+        Film.make({
           video: { width, height, fps: 10 },
           assets,
           timeline: () => Film.shot(Framed, Effect.sleep("1 second")),

@@ -651,9 +651,10 @@ describe.concurrent("the CLI answers in JSON", { timeout: 60_000 }, () => {
         expect(answer).toEqual({
           ok: true,
           video: { width: 40, height: 20, fps: 10, durationInFrames: 14 },
-          scenes: [
+          shots: [
             {
-              name: "Red",
+              key: "Red",
+              view: "Red",
               startFrame: 0,
               durationInFrames: 10,
               startSeconds: 0,
@@ -661,7 +662,8 @@ describe.concurrent("the CLI answers in JSON", { timeout: 60_000 }, () => {
               length: { holds: "atLeast", seconds: 1, overSeconds: 0.05 },
             },
             {
-              name: "Blue",
+              key: "Blue",
+              view: "Blue",
               startFrame: 10,
               durationInFrames: 4,
               transition: { name: "fade", startFrame: 8, durationInFrames: 4 },
@@ -755,25 +757,23 @@ describe.concurrent("the CLI answers in JSON", { timeout: 60_000 }, () => {
         expect(film.code).toBe(0)
         expect(film.answer).toMatchObject({
           video: { width: 40, height: 20, fps: 10, durationInFrames: 30 },
-          nests: [
-            { name: "inset", width: 20, height: 20, durationInFrames: 15, seconds: 1.5, scenes: ["Red", "Blue"] },
-          ],
+          nests: [{ name: "inset", width: 20, height: 20, durationInFrames: 15, seconds: 1.5, shots: ["Red", "Blue"] }],
         })
         const nest = yield* corte(root, ["timeline", "packages/cli/test/fixtures/nest.ts", "--nest", "inset", "--json"])
         expect(nest.code).toBe(0)
         expect(nest.answer).toMatchObject({
           video: { width: 20, height: 20, fps: 10, durationInFrames: 15 },
-          scenes: [
-            { name: "Red", startFrame: 0, durationInFrames: 10 },
-            { name: "Blue", startFrame: 10, durationInFrames: 5 },
+          shots: [
+            { key: "Red", startFrame: 0, durationInFrames: 10 },
+            { key: "Blue", startFrame: 10, durationInFrames: 5 },
           ],
           nests: [],
         })
-        // A nest's scene, asked for on the film, names the nest.
+        // A nest's shot, asked for on the film, names the nest.
         const elsewhere = yield* corte(root, [
           "frame",
           "packages/cli/test/fixtures/nest.ts",
-          "--scene",
+          "--shot",
           "Blue",
           "--at",
           "0",
@@ -810,15 +810,15 @@ describe.concurrent("the CLI answers in JSON", { timeout: 60_000 }, () => {
           `${folder}/Film.ts`,
           [
             'import { Effect, Schema } from "effect"',
-            'import { Composition, Film, Video } from "corte-video"',
+            'import { Film, Video } from "corte-video"',
             'const Props = Schema.Struct({ title: Schema.String.pipe(Schema.withDecodingDefaultKey(() => "Hi")) })',
             "const Title = Video.view({",
             '  name: "Title",',
             "  props: Props,",
             '  view: (h) => h.label.geometry({ at: { x: 0, y: 0 }, anchor: { y: "baseline" } }).children(h.props.title),',
             "})",
-            "export default Composition.entry(",
-            "  Film.composition({",
+            "export default Film.entry(",
+            "  Film.make({",
             "    video: { width: 40, height: 20, fps: 10 },",
             "    props: Props,",
             '    timeline: (props) => Film.shot(Title, Effect.succeed(props), { length: "1 second" }),',
@@ -860,13 +860,13 @@ describe.concurrent("the CLI answers in JSON", { timeout: 60_000 }, () => {
           `${folder}/Film.ts`,
           [
             'import { Effect } from "effect"',
-            'import { Composition, Film, Video } from "corte-video"',
+            'import { Film, Video } from "corte-video"',
             "const Half = Video.view({",
             '  name: "Half",',
             '  view: (h) => h.rect.geometry({ at: { x: 20, y: 0 }, width: 20, height: 20 }).style({ fill: "#E05050" }),',
             "})",
-            "export default Composition.entry(",
-            "  Film.composition({",
+            "export default Film.entry(",
+            "  Film.make({",
             "    video: { width: 40, height: 20, fps: 10 },",
             '    timeline: () => Film.shot(Half, Effect.void, { length: "1 second" }),',
             "  }),",
@@ -930,14 +930,14 @@ describe.concurrent("the CLI answers in JSON", { timeout: 60_000 }, () => {
   )
 
   it.effect(
-    "a frame past its scene that counts from the film's start asks if the scene's own was meant, and gives it",
+    "a frame past its shot that counts from the film's start asks if the shot's own was meant, and gives it",
     () =>
       Effect.gen(function* () {
         const root = fileURLToPath(new URL("../../..", import.meta.url))
         // Frame 12 counted from the film's start is Blue's frame 2.
         const at = [
           "packages/cli/test/fixtures/film.ts",
-          "--scene",
+          "--shot",
           "Blue",
           "--at",
           "12",
@@ -950,16 +950,16 @@ describe.concurrent("the CLI answers in JSON", { timeout: 60_000 }, () => {
         expect(outside.answer).toEqual({
           ok: false,
           code: "frame_error",
-          reason: "outside_scene_error",
+          reason: "outside_shot_error",
           message:
-            'Frame 12 is outside scene "Blue" [0, 4). A scene\'s frames count from its start: did you mean its frame 2, which is frame 12 counted from the start of the whole?',
-          next: "corte frame packages/cli/test/fixtures/film.ts --scene Blue --at 2 --output out/never.png --json",
+            'Frame 12 is outside the shot "Blue" [0, 4). A shot\'s frames count from its start: did you mean its frame 2, which is frame 12 counted from the start of the whole?',
+          next: "corte frame packages/cli/test/fixtures/film.ts --shot Blue --at 2 --output out/never.png --json",
         })
-        // In a strip, only that frame changes; the others keep counting from the scene's start.
+        // In a strip, only that frame changes; the others keep counting from the shot's start.
         const strip = yield* corte(root, [
           "strip",
           "packages/cli/test/fixtures/film.ts",
-          "--scene=Blue",
+          "--shot=Blue",
           "--frames",
           "1,12",
           "--output",
@@ -967,11 +967,11 @@ describe.concurrent("the CLI answers in JSON", { timeout: 60_000 }, () => {
           "--json",
         ])
         expect(strip.answer).toMatchObject({
-          next: "corte strip packages/cli/test/fixtures/film.ts --scene=Blue --frames 1,2 --output out/never.png --json",
+          next: "corte strip packages/cli/test/fixtures/film.ts --shot=Blue --frames 1,2 --output out/never.png --json",
         })
         // Red starts the film: counted from either start, 12 is past it, and nothing is guessed.
         const past = yield* corte(root, ["frame", ...at.map((word) => (word === "Blue" ? "Red" : word))])
-        expect(past.answer).toMatchObject({ ok: false, message: 'Frame 12 is outside scene "Red" [0, 10)' })
+        expect(past.answer).toMatchObject({ ok: false, message: 'Frame 12 is outside the shot "Red" [0, 10)' })
         expect(past.answer).not.toHaveProperty("next")
       }).pipe(Effect.scoped, Effect.provide(services)),
     60_000,
@@ -1201,7 +1201,7 @@ describe.concurrent("the CLI answers in JSON", { timeout: 60_000 }, () => {
         expect(sixth.answer).toMatchObject({ cuts: [{ frame: 20, from: "Field", to: "Again" }] })
 
         // One shot, and part of it.
-        const part = yield* motion("--view", "Ball", "--scene", "Field", "--range", "10:15")
+        const part = yield* motion("--view", "Ball", "--shot", "Field", "--range", "10:15")
         expect(part.answer).toMatchObject({
           frames: { startFrame: 10, endFrame: 15, sampled: 5 },
           cuts: [],
@@ -1243,7 +1243,7 @@ describe.concurrent("the CLI answers in JSON", { timeout: 60_000 }, () => {
             `${folder}/Film.ts`,
             [
               'import { Effect } from "effect"',
-              'import { Composition, Film, Video } from "corte-video"',
+              'import { Film, Video } from "corte-video"',
               "const Black = Video.view({",
               '  name: "Black",',
               '  view: (h) => h.rect.geometry({ width: 80, height: 40 }).style({ fill: "#000000" }),',
@@ -1267,8 +1267,8 @@ describe.concurrent("the CLI answers in JSON", { timeout: 60_000 }, () => {
                 : "",
               "    ),",
               "})",
-              "export default Composition.entry(",
-              "  Film.composition({",
+              "export default Film.entry(",
+              "  Film.make({",
               `    video: { width: 80, height: 40, fps: ${revision.fps ?? 10} },`,
               "    timeline: () =>",
               "      Effect.gen(function* () {",
@@ -1351,7 +1351,7 @@ describe.concurrent("the CLI answers in JSON", { timeout: 60_000 }, () => {
         expect((yield* check()).answer).toMatchObject({ counts: { changed: 2 } })
         // Nor does a save that fails on a frame: frame 99 isn't in the shot, so nothing is written.
         const approved = yield* fs.readFile(picture(red2))
-        const failed = yield* snapshot("save", "--scene", "Red", "--frames", "2,99")
+        const failed = yield* snapshot("save", "--shot", "Red", "--frames", "2,99")
         expect(failed.code).not.toBe(0)
         expect(yield* fs.readFile(picture(red2))).toEqual(approved)
         expect((yield* fs.readDirectory(`${folder}/snapshots/Film`)).filter((name) => name.endsWith(".new"))).toEqual(
@@ -1361,7 +1361,7 @@ describe.concurrent("the CLI answers in JSON", { timeout: 60_000 }, () => {
 
         // Approve the square, as meant: saved again, by where the frames are now. A frame asked for
         // twice is approved once.
-        const again = yield* snapshot("save", "--scene", "Red", "--frames", "2,8,2")
+        const again = yield* snapshot("save", "--shot", "Red", "--frames", "2,8,2")
         expect(again.code).toBe(0)
         expect(again.answer).toMatchObject({ approved: 4, saved: [{ frame: 2 }, { frame: 8 }] })
         expect(again.answer).toHaveProperty("saved.length", 2)
@@ -1379,7 +1379,7 @@ describe.concurrent("the CLI answers in JSON", { timeout: 60_000 }, () => {
           samples: [{}, {}, { status: "missing", reason: "shot_gone" }, { status: "missing", reason: "shot_gone" }],
         })
         // Cut on purpose: forget its frames, and the rest pass.
-        const forgot = yield* snapshot("forget", "--scene", "Red")
+        const forgot = yield* snapshot("forget", "--shot", "Red")
         expect(forgot.answer).toMatchObject({ forgotten: ["Red@2", "Red@8"], approved: 2 })
         expect(yield* fs.exists(picture(red2))).toBe(false)
         expect((yield* check()).answer).toMatchObject({ ok: true, counts: { unchanged: 2 } })
@@ -1452,11 +1452,11 @@ describe.concurrent("the CLI answers in JSON", { timeout: 60_000 }, () => {
     120_000,
   )
 
-  it.effect("rejects --encoder before loading a composition for a non-MP4 output", () =>
+  it.effect("rejects --encoder before loading a film for a non-MP4 output", () =>
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem
       const folder = yield* fs.makeTempDirectoryScoped()
-      yield* fs.writeFileString(`${folder}/Film.ts`, 'throw new Error("unexpected composition load")')
+      yield* fs.writeFileString(`${folder}/Film.ts`, 'throw new Error("unexpected film load")')
       for (const extension of ["MOV", "webm", "gif", "wav"]) {
         const { code, answer } = yield* corte(folder, [
           "render",
@@ -1512,7 +1512,7 @@ describe.concurrent("the CLI answers in JSON", { timeout: 60_000 }, () => {
   )
 
   it.effect(
-    "check: --scene and --range check only the selected frames",
+    "check: --shot and --range check only the selected frames",
     () =>
       Effect.gen(function* () {
         const fs = yield* FileSystem.FileSystem
@@ -1524,7 +1524,7 @@ describe.concurrent("the CLI answers in JSON", { timeout: 60_000 }, () => {
           `${folder}/Film.ts`,
           [
             'import { Effect } from "effect"',
-            'import { Assets, Composition, Film, Video } from "corte-video"',
+            'import { Assets, Film, Video } from "corte-video"',
             `const Font = Assets.font("Mono", new URL(${JSON.stringify(`file://${inter}`)}))`,
             'const Missing = Assets.font("Missing", new URL("file:///nonexistent.ttf"))',
             "const Broken = Video.view({",
@@ -1544,8 +1544,8 @@ describe.concurrent("the CLI answers in JSON", { timeout: 60_000 }, () => {
             "  view: (h) =>",
             '    h.label.geometry({ at: { x: 60, y: 20 }, anchor: { y: "baseline" } }).style({ font: Font, fontSize: 16 }).children("Overflowing"),',
             "})",
-            "export default Composition.entry(",
-            "  Film.composition({",
+            "export default Film.entry(",
+            "  Film.make({",
             "    video: { width: 80, height: 40, fps: 10 },",
             "    assets: { fonts: [Font] },",
             "    timeline: () =>",
@@ -1560,7 +1560,7 @@ describe.concurrent("the CLI answers in JSON", { timeout: 60_000 }, () => {
         )
 
         // Checking the clean shot passes even though Broken fails on frame 2.
-        const lot = yield* corte(folder, ["check", "Film.ts", "--scene", "Lot", "--json"])
+        const lot = yield* corte(folder, ["check", "Film.ts", "--shot", "Lot", "--json"])
         expect(lot.code).toBe(0)
         expect(lot.answer).toEqual({
           ok: true,
@@ -1587,7 +1587,7 @@ describe.concurrent("the CLI answers in JSON", { timeout: 60_000 }, () => {
         })
 
         // Checking a range inside Broken fails with check_failed and reports the selected span.
-        const broken = yield* corte(folder, ["check", "Film.ts", "--scene", "Broken", "--range", "0s:0.5s", "--json"])
+        const broken = yield* corte(folder, ["check", "Film.ts", "--shot", "Broken", "--range", "0s:0.5s", "--json"])
         expect(broken.code).not.toBe(0)
         expect(broken.answer).toMatchObject({
           ok: false,
@@ -1599,10 +1599,10 @@ describe.concurrent("the CLI answers in JSON", { timeout: 60_000 }, () => {
           undeclared: [{ kind: "font", key: "Missing", firstFrame: 0, lastFrame: 4, frames: 4 }],
         })
 
-        // Invalid scene and reversed range fail cleanly before checking frames.
-        const unknown = yield* corte(folder, ["check", "Film.ts", "--scene", "Nowhere", "--json"])
+        // An unknown shot and a reversed range fail cleanly before checking frames.
+        const unknown = yield* corte(folder, ["check", "Film.ts", "--shot", "Nowhere", "--json"])
         expect(unknown.code).not.toBe(0)
-        expect(unknown.answer).toMatchObject({ ok: false, code: "frame_error", reason: "unknown_scene_error" })
+        expect(unknown.answer).toMatchObject({ ok: false, code: "frame_error", reason: "unknown_shot_error" })
 
         const reversed = yield* corte(folder, ["check", "Film.ts", "--range", "2s:1s", "--json"])
         expect(reversed.code).not.toBe(0)

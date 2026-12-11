@@ -1,6 +1,6 @@
 import { describe, expect, it } from "@effect/vitest"
 import { Duration, Effect, Schema } from "effect"
-import { Easing, Composition, Film, Footage, Mix, Moment, Sound, Speech, Video } from "corte-video"
+import { Easing, Film, Footage, Mix, Moment, Sound, Speech, Video } from "corte-video"
 import { chorus, phaser } from "../src/internal/dsp/modulation.ts"
 import { gate, loudness } from "../src/internal/dsp/dynamics.ts"
 import { echo, lowpass, shelf, width, crush } from "../src/internal/dsp/filters.ts"
@@ -248,8 +248,8 @@ describe("a filter's knobs moving", () => {
   it.effect("plays a nest's sound's filters faster when its clip plays faster: points, lengths and LFOs", () =>
     Effect.gen(function* () {
       const steady = Sound.synth("nested", { length: "2 seconds", render: () => 0.2 })
-      const prepared = yield* Composition.prepare(
-        Film.composition({
+      const prepared = yield* Film.prepare(
+        Film.make({
           video,
           timeline: () =>
             Effect.gen(function* () {
@@ -297,7 +297,7 @@ describe("a filter's knobs moving", () => {
       const alone = yield* Film.nestOf(prepared, "bed")
       const mixOf = (of: typeof prepared) => {
         const layout = of.layout
-        return layout === undefined ? [] : mix({ ...soundtrack(layout, of.video.fps), video: of.video })
+        return mix({ ...soundtrack(layout, of.video.fps), video: of.video })
       }
       const [film, nest] = [mixOf(prepared)[0], mixOf(alone)[0]]
       // The nest's mix, its filters in its own time, played twice as fast: the film's second is the
@@ -314,8 +314,8 @@ describe("a nest's mix", () => {
   it.effect("is made once, its master's inserts on all of it, and played whole by each placement", () =>
     Effect.gen(function* () {
       const quiet = Sound.synth("quiet", { length: "1 second", render: (t) => 0.05 * Math.sin(2 * Math.PI * 337 * t) })
-      const prepared = yield* Composition.prepare(
-        Film.composition({
+      const prepared = yield* Film.prepare(
+        Film.make({
           video,
           timeline: () =>
             Effect.gen(function* () {
@@ -350,7 +350,7 @@ describe("a nest's mix", () => {
       const alone = yield* Film.nestOf(prepared, "echoed")
       const mixOf = (of: typeof prepared) => {
         const layout = of.layout
-        return layout === undefined ? [] : mix({ ...soundtrack(layout, of.video.fps), video: of.video })
+        return mix({ ...soundtrack(layout, of.video.fps), video: of.video })
       }
       const [film, nest] = [mixOf(prepared)[0], mixOf(alone)[0]]
       const at = (channel: Float32Array | undefined, second: number) => channel?.[Math.round(second * sampleRate)] ?? 0
@@ -375,8 +375,8 @@ describe("a nest's mix", () => {
         render: (t) => 0.01 * Math.sin(2 * Math.PI * 337 * t),
       })
       const hit = Sound.synth("hit", { length: "1 second", render: (t) => 0.3 * Math.sin(2 * Math.PI * 440 * t) })
-      const prepared = yield* Composition.prepare(
-        Film.composition({
+      const prepared = yield* Film.prepare(
+        Film.make({
           video,
           timeline: () =>
             Effect.gen(function* () {
@@ -403,7 +403,7 @@ describe("a nest's mix", () => {
       const alone = yield* Film.nestOf(prepared, "scene")
       const mixOf = (of: typeof prepared) => {
         const layout = of.layout
-        return layout === undefined ? [] : mix({ ...soundtrack(layout, of.video.fps), video: of.video })
+        return mix({ ...soundtrack(layout, of.video.fps), video: of.video })
       }
       const [film, nest] = [mixOf(prepared)[0], mixOf(alone)[0]]
       const at = (channel: Float32Array | undefined, second: number) => channel?.[Math.round(second * sampleRate)] ?? 0
@@ -416,15 +416,14 @@ describe("a nest's mix", () => {
 /** The film's mix of what `program` plays in a shot, and its left and right at a second. */
 const heard = <E>(program: Effect.Effect<unknown, E, Film.Timeline>, seconds = 2) =>
   Effect.gen(function* () {
-    const prepared = yield* Composition.prepare(
-      Film.composition({
+    const prepared = yield* Film.prepare(
+      Film.make({
         video,
         timeline: () => Film.shot(Black, Effect.andThen(program, Effect.sleep(`${seconds} seconds`))),
       }),
       undefined,
     )
     const layout = prepared.layout
-    if (layout === undefined) return yield* Effect.die("no layout")
     const audio = mix({ ...soundtrack(layout, prepared.video.fps), video: prepared.video })
     return (second: number) => {
       const index = Math.round(second * sampleRate)

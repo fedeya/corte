@@ -1,5 +1,5 @@
 import { Duration, Effect, Option, Result, Schema } from "effect"
-import { Animation, Assets, Composition, Easing, Film, Path, Video } from "corte-video"
+import { Animation, Assets, Easing, Film, Path, Video } from "corte-video"
 import type { Moment } from "corte-video"
 import { Valley } from "../cuadro/media.ts"
 import { inter } from "../hello-video/settings.ts"
@@ -309,8 +309,8 @@ const ola = [
   "M494 323 H535 L514 264 Z",
 ].join(" ")
 
-export default Composition.entry(
-  Film.composition({
+export default Film.entry(
+  Film.make({
     video,
     assets: { fonts: [Assets.font("Inter", inter)], images: [Valley] },
     timeline: () =>

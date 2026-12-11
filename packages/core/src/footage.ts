@@ -144,7 +144,7 @@ export type PlayRange =
  * `assets.videos`, and its sound is decoded once the film is laid out, only when a clip plays it.
  *
  * ```ts
- * import { Assets, Composition, Film, Footage, Video } from "corte-video"
+ * import { Assets, Film, Footage, Video } from "corte-video"
  * import { Effect, Schema } from "effect"
  *
  * const Demo = Assets.video("Demo", new URL("./demo.mp4", import.meta.url))
@@ -164,7 +164,7 @@ export type PlayRange =
  *   },
  * })
  *
- * export default Film.composition({
+ * export default Film.make({
  *   video: { width: 1920, height: 1080, fps: 30 },
  *   assets: { videos: [Demo] },
  *   timeline: () =>
@@ -189,7 +189,7 @@ export type PlayRange =
  *         { key: "export" },
  *       )
  *     }),
- * }).pipe(Composition.entry)
+ * }).pipe(Film.entry)
  * ```
  *
  * A range, a rate, a gain or a filter a film can't keep, or a video the film doesn't declare, fails

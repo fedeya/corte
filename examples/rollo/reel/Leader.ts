@@ -1,4 +1,4 @@
-import { Composition, Film, Foley, Video } from "corte-video"
+import { Film, Foley, Video } from "corte-video"
 import { gloveAssets, Hand } from "../hands.ts"
 import { Hose } from "../ink.ts"
 import { color, Dust, font, type Format, fps, onTwos, per, Print, Printed, Picture, wide } from "../look.ts"
@@ -113,7 +113,7 @@ export const leader = (f: Format) => {
       return Printed(h, f, now, scene)
     },
   })
-  return Film.composition({
+  return Film.make({
     video: { width, height, fps },
     assets: { fonts: [font.sign, cardFont], images: gloveAssets, sources: [Print], sounds: foleyAssets },
     timeline: () => Film.shot(Leader, cues(sounds), { length: "8 seconds" }),
@@ -157,4 +157,4 @@ export const sounds: ReadonlyArray<Cue> = [
   { at: 6, sound: foley.sparkle, gain: 0.6 },
 ]
 
-export default leader(wide).pipe(Composition.entry)
+export default leader(wide).pipe(Film.entry)

@@ -22,31 +22,20 @@ export const captions = Command.make(
     ),
   },
   Effect.fn("CLI.captions")(
-    function* ({ composition, input, nest, output }) {
-      const file = yield* near(composition)
-      const prepared = yield* Monitor.spinning(`preparing ${file}`, prepare(composition, input, nest))
+    function* ({ film, input, nest, output }) {
+      const file = yield* near(film)
+      const prepared = yield* Monitor.spinning(`preparing ${file}`, prepare(film, input, nest))
       const fs = yield* FileSystem.FileSystem
       // The same cues the film burns in, lingering as long.
       const cues = prepared.captions
       const { fps } = prepared.video
       const text = /\.vtt$/i.test(output) ? Captions.toVtt(cues, fps) : Captions.toSrt(cues, fps)
       yield* Output.publish(output, (temporary) => fs.writeFileString(temporary, text))
-      const note =
-        prepared.layout === undefined
-          ? "It's drawn frame by frame, so it has none: captions come from the lines a film's voices say"
-          : undefined
       yield* answer(
         { output, captions: cues.length },
-        [`Wrote ${output} · ${cues.length} captions`, ...(note === undefined ? [] : [note])],
+        [`Wrote ${output} · ${cues.length} captions`],
         Effect.gen(function* () {
-          const card: Cards.Shown = {
-            _tag: "Captions",
-            file,
-            fps,
-            cues,
-            ...(note === undefined ? {} : { note }),
-            written: yield* written(output),
-          }
+          const card: Cards.Shown = { _tag: "Captions", file, fps, cues, written: yield* written(output) }
           return card
         }),
       )

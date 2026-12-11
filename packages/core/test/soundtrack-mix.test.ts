@@ -1,5 +1,5 @@
 import { describe, expect, it } from "@effect/vitest"
-import { Composition, Moment } from "corte-video"
+import { Film, Moment } from "corte-video"
 import { truePeak } from "../src/internal/loudness.ts"
 import { type Clip, extent, mix, mixApart, sampleRate } from "../src/render/soundtrack.ts"
 import { programme } from "../../../tests/fixtures/through-ffmpeg.ts"
@@ -106,7 +106,7 @@ describe("mix", () => {
     const part = mix({
       clips,
       video: { ...video, durationInFrames: 40 },
-      window: { startFrame: Composition.FrameIndex.make(20), totalFrames: video.durationInFrames },
+      window: { startFrame: Film.FrameIndex.make(20), totalFrames: video.durationInFrames },
     })
     const { samplesAt } = extent(video)
     expect(part[0]?.length).toBe(samplesAt(40))

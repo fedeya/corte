@@ -1,12 +1,12 @@
 import { describe, expect, it } from "@effect/vitest"
 import { Effect, FileSystem, Schema } from "effect"
-import { Assets, Composition, Film, Pixels, Scene, Transition, Video } from "corte-video"
+import { Assets, Film, Pixels, Scene, Transition, Video } from "corte-video"
 import { assets, inter } from "../../../examples/hello-video/settings.ts"
 import * as Check from "../src/reading/check.ts"
 import { services, skiaOver, withCache } from "../../../tests/support.ts"
 
 // `corte check` builds every frame's Scene IR, draws nothing, and names everything a render would
-// stop at: what a frame draws that the composition doesn't declare, and the frames that don't build.
+// stop at: what a frame draws that the film doesn't declare, and the frames that don't build.
 
 const Wave = Assets.image("Wave", new URL("../../../examples/showcase/assets/wave.png", import.meta.url))
 const Mono = Assets.font("Mono", new URL("../../../tests/fixtures/JetBrainsMono-Medium.ttf", import.meta.url))
@@ -40,8 +40,8 @@ const Busy = Video.view({
 })
 
 const prepare = (declared: Assets.Options) =>
-  Composition.prepare(
-    Film.composition({
+  Film.prepare(
+    Film.make({
       video: { width: 80, height: 40, fps: 10 },
       assets: declared,
       timeline: () => Film.shot(Busy, Effect.sleep("1 second")),
@@ -97,8 +97,8 @@ describe("corte check", () => {
             ),
         })
       const checked = (title: boolean, clipped = false) =>
-        Composition.prepare(
-          Film.composition({
+        Film.prepare(
+          Film.make({
             video: { width: 80, height: 40, fps: 10 },
             timeline: () => Film.shot(Titled(title, clipped), Effect.sleep("1 second")),
           }),
@@ -130,8 +130,8 @@ describe("corte check", () => {
               h.rect.geometry({ at: { x: 0, y: 0 }, width: 40, height: 40 }).style({ fill: "#0000FF" }),
             ),
       })
-      const hidden = yield* Composition.prepare(
-        Film.composition({
+      const hidden = yield* Film.prepare(
+        Film.make({
           video: { width: 80, height: 40, fps: 10 },
           timeline: () => Film.shot(Hidden, Effect.sleep("1 second")),
         }),
@@ -150,15 +150,15 @@ describe("corte check", () => {
               .children(h.texture.name("title").geometry({ width: 80, height: 40 }).children(Hidden(h, {}))),
           ),
       })
-      const prepared = yield* Composition.prepare(
-        Film.composition({
+      const prepared = yield* Film.prepare(
+        Film.make({
           video: { width: 80, height: 40, fps: 10 },
           assets: { sources: [Stripes] },
           timeline: () => Film.shot(Nested, Effect.sleep("1 second")),
         }),
       )
       const nested = yield* Check.check(prepared)
-      const frame = Composition.FrameIndex.make(0)
+      const frame = Film.FrameIndex.make(0)
       const { canvas } = yield* skiaOver(prepared.assets)
       const failure = yield* Effect.flip(canvas.rgba(yield* prepared.sceneAt(frame)))
       if (failure._tag !== "TextWithoutFontError") return yield* Effect.die(failure)
@@ -236,8 +236,8 @@ describe("corte check", () => {
             },
           })
         const checked = (fixed: boolean) =>
-          Composition.prepare(
-            Film.composition({
+          Film.prepare(
+            Film.make({
               video: { width: 320, height: 180, fps: 10 },
               assets,
               timeline: () => Film.shot(Poster(fixed), Effect.sleep("2 seconds")),
@@ -287,8 +287,8 @@ describe("corte check", () => {
             .style({ fontSize: 20, fill: "#FFFFFF", font: Video.frame(h.reads.time) < 2 ? Bungee : VT })
             .children("→№"),
       })
-      const prepared = yield* Composition.prepare(
-        Film.composition({
+      const prepared = yield* Film.prepare(
+        Film.make({
           video: { width: 320, height: 180, fps: 10 },
           assets: { fonts: [Bungee, VT] },
           timeline: () => Film.shot(Switch, Effect.sleep("0.4 seconds")),
@@ -328,8 +328,8 @@ describe("corte check", () => {
             ),
         })
       const checked = (fixed: boolean, curved = false) =>
-        Composition.prepare(
-          Film.composition({
+        Film.prepare(
+          Film.make({
             video: { width: 320, height: 180, fps: 10 },
             assets: { fonts: [...(assets.fonts ?? []), Bungee] },
             timeline: () => Film.shot(Tick(fixed, curved), Effect.sleep("1 second")),
@@ -378,8 +378,8 @@ describe("corte check", () => {
               ),
         })
       const checked = (fixed: boolean, hidden = false) =>
-        Composition.prepare(
-          Film.composition({
+        Film.prepare(
+          Film.make({
             video: { width: 320, height: 180, fps: 10 },
             assets: { ...assets, sources: [Stripes] },
             timeline: () => Film.shot(Screen(fixed, hidden), Effect.sleep("1 second")),
@@ -434,8 +434,8 @@ describe("corte check", () => {
                 .children(h.texture.name("screen").geometry({ width: 100, height: 40 }).children(inside(h, {}))),
           })
         const checked = (inside: typeof Caption | typeof Placed) =>
-          Composition.prepare(
-            Film.composition({
+          Film.prepare(
+            Film.make({
               video: { width: 320, height: 180, fps: 10 },
               assets: { ...assets, sources: [Stripes] },
               timeline: () => Film.shot(Screen(inside), Effect.sleep("1 second")),
@@ -502,8 +502,8 @@ describe("corte check", () => {
                 .children("low"),
             ),
         })
-        const { picture } = yield* Composition.prepare(
-          Film.composition({
+        const { picture } = yield* Film.prepare(
+          Film.make({
             video: { width: 320, height: 180, fps: 10 },
             assets: { fonts: [...(assets.fonts ?? []), Bungee] },
             timeline: () => Film.shot(Counter, Effect.sleep("1 second")),
@@ -523,132 +523,186 @@ describe("corte check", () => {
       }).pipe(Effect.provide(services)),
   )
 
-  it.effect("names an SVG whose text asks for a font the composition doesn't have", () =>
-    Effect.gen(function* () {
+  describe("an SVG's text and the film's fonts", () => {
+    const bungee = new URL("../../../examples/turbina/assets/fonts/Bungee-Regular.ttf", import.meta.url)
+
+    // An SVG of one line of text. `font` is how the text names its family: an attribute, a `style`, a
+    // `<style>` sheet, or an element of its own beside text set in Inter. `namespace` is a prefix for
+    // its elements, `ns0` for `<ns0:svg>`.
+    const svg = (font: string, shown = "onda", namespace?: string) => {
+      const prefix = namespace === undefined ? "" : `${namespace}:`
+      const declared = namespace === undefined ? "xmlns" : `xmlns:${namespace}`
+      const [sheet, attributes] = font.startsWith("text{")
+        ? [`<style>${font}</style>`, ""]
+        : font.startsWith("<")
+          ? [font, 'font-family="Inter"']
+          : ["", font]
+      return (
+        `<${prefix}svg ${declared}="http://www.w3.org/2000/svg" width="200" height="60">${sheet}` +
+        `<${prefix}text x="10" y="40" ${attributes} font-size="30">${shown}</${prefix}text></${prefix}svg>`
+      )
+    }
+
+    // A film that declares each SVG as an image of its own, `Logo0`, `Logo1` and on in their order,
+    // and draws on each frame the ones `shown` picks. Preparing a film reads its fonts, which is
+    // most of what a case here would cost as a film of its own: so a case is an image of a film that
+    // holds the others with the same fonts, and the test's time doesn't grow with its cases.
+    const filmOf = Effect.fnUntraced(function* (
+      svgs: ReadonlyArray<string>,
+      fonts: ReadonlyArray<Assets.FontFile>,
+      shown: (logos: ReadonlyArray<Assets.ImageFile>, frame: number) => ReadonlyArray<Assets.ImageFile | undefined>,
+    ) {
       const fs = yield* FileSystem.FileSystem
       const directory = yield* fs.makeTempDirectoryScoped()
-      const bungee = new URL("../../../examples/turbina/assets/fonts/Bungee-Regular.ttf", import.meta.url)
-      let files = 0
-      // `font` is how the text names its family: an attribute, a `style`, or a `<style>` sheet.
-      const checked = Effect.fnUntraced(function* (
-        font: string,
-        fonts: Assets.Options["fonts"] = [],
-        copies = 1,
-        shown = "onda",
-        // A namespace's prefix for its elements, `ns0` for `<ns0:svg>`.
-        namespace?: string,
-      ) {
-        const prefix = namespace === undefined ? "" : `${namespace}:`
-        const declared = namespace === undefined ? "xmlns" : `xmlns:${namespace}`
-        const file = `${directory}/${files++}.svg`
-        const [sheet, attributes] = font.startsWith("text{")
-          ? [`<style>${font}</style>`, ""]
-          : font.startsWith("<")
-            ? [font, 'font-family="Inter"']
-            : ["", font]
-        yield* fs.writeFileString(
-          file,
-          `<${prefix}svg ${declared}="http://www.w3.org/2000/svg" width="200" height="60">${sheet}` +
-            `<${prefix}text x="10" y="40" ${attributes} font-size="30">${shown}</${prefix}text></${prefix}svg>`,
-        )
-        const Logo = Assets.image("Logo", file)
-        const Card = Video.view({
-          name: "Card",
-          view: (h) =>
-            h.group(
-              ...Array.from({ length: copies }, (_, copy) =>
-                h.image.source(Logo).geometry({ at: { x: 20, y: 20 + copy * 70 }, width: 200, height: 60 }),
-              ),
-            ),
-        })
-        // Under a key that isn't the face's own name: the SVG falls back to the face, Inter.
-        const prepared = yield* Composition.prepare(
-          Film.composition({
-            video: { width: 320, height: 180, fps: 10 },
-            assets: { fonts: [Assets.font("Body", inter), ...(fonts ?? [])], images: [Logo] },
-            timeline: () => Film.shot(Card, Effect.sleep("1 second")),
-          }),
-        )
-        const { canvas } = yield* skiaOver(prepared.assets)
-        const drawn = yield* canvas.rgba(yield* prepared.sceneAt(Composition.FrameIndex.make(0)))
-        return { picture: (yield* Check.check(prepared)).picture, pixels: drawn }
+      const logos = yield* Effect.forEach(svgs, (text, index) => {
+        const file = `${directory}/${index}.svg`
+        return fs.writeFileString(file, text).pipe(Effect.as(Assets.image(`Logo${index}`, file)))
       })
-      const { picture, pixels: inInter } = yield* checked('font-family="Arial, sans-serif"')
-      expect(picture.map(({ code, node, frames, asset, missing }) => [code, node, frames, asset, missing])).toEqual([
-        ["svg_font_missing", "r.0", 10, "Logo", ["Arial"]],
-      ])
-      expect(picture[0]?.message).toBe(
-        'Image "Logo" at r.0 sets text in "Arial", which none of assets.fonts is, so it\'s drawn in "Inter" instead: declare a font by that name in assets.fonts, its own file (Assets.font("Arial", file)) or a Google face with its metrics ({ name: "Arial" }), or export the SVG\'s text as paths',
+      const Card = Video.view({
+        name: "Card",
+        reads: { time: Video.Time },
+        view: (h) =>
+          h.group(
+            ...shown(logos, Video.frame(h.reads.time)).map((logo) =>
+              logo === undefined
+                ? null
+                : h.image.source(logo).geometry({ at: { x: 20, y: 20 }, width: 200, height: 60 }),
+            ),
+          ),
+      })
+      // Inter under a key that isn't the face's own name: the SVG falls back to the face, Inter.
+      return yield* Film.prepare(
+        Film.make({
+          video: { width: 320, height: 180, fps: 10 },
+          assets: { fonts: [Assets.font("Body", inter), ...fonts], images: logos },
+          timeline: () => Film.shot(Card, Effect.sleep("1 second")),
+        }),
       )
-      // Drawn twice, it's one finding: the fault is the image's.
-      expect((yield* checked('font-family="Arial"', [], 2)).picture.map(({ frames }) => frames)).toEqual([10])
-      // A face it has, by the name its file gives it, or only a generic family: nothing to say.
-      expect((yield* checked('font-family="Inter"')).picture).toEqual([])
-      expect((yield* checked('font-family="sans-serif"')).picture).toEqual([])
-      // Text in an element with a namespace's prefix, as Python's ElementTree writes it, asks too.
-      expect(
-        (yield* checked('font-family="Arial"', [], 1, "onda", "ns0")).picture.map(({ missing }) => missing),
-      ).toEqual([["Arial"]])
-      // A keyword that says where the family comes from names no font.
-      for (const keyword of ['font-family="inherit"', `style="font-family: initial"`, "text{font-family:unset}"]) {
-        expect((yield* checked(keyword)).picture).toEqual([])
-      }
-      // Quoted in CSS, as editors write it, and in the `font` shorthand.
-      for (const font of [
-        `style="font-family:'Arial'"`,
-        `style="font-family:&quot;Arial&quot;;fill:#000"`,
-        'text{font-family:"Arial", sans-serif}',
-        `style="font:italic 30px/1.2 'Arial', sans-serif"`,
-        // A weight is a bare number, the size a length or a keyword.
-        `style="font:italic 400 30px Arial"`,
-        `style="font:small-caps bold large Arial"`,
-      ]) {
-        expect((yield* checked(font)).picture.map(({ missing }) => missing)).toEqual([["Arial"]])
-      }
-      // A font declared under the name it asks for draws it, here in another face.
-      const stood = yield* checked('font-family="Arial, sans-serif"', [Assets.font("Arial", bungee)])
-      expect(stood.picture).toEqual([])
-      expect(stood.pixels).not.toEqual(inInter)
-      // So in the shorthand, past its style and weight: Bungee has neither, so it draws the same.
-      const shorthand = yield* checked(`style="font:italic 400 30px Arial"`, [Assets.font("Arial", bungee)])
-      expect(shorthand.picture).toEqual([])
-      expect(shorthand.pixels).toEqual(stood.pixels)
-      // usvg doesn't read the shorthand: it's written out, its size and family drawn as longhands are.
-      const large = yield* checked(`style="font:50px/1.2 Arial"`, [Assets.font("Arial", bungee)])
-      expect(large.pixels).not.toEqual(stood.pixels)
-      expect(large.pixels).toEqual(
-        (yield* checked(`style="font-size:50px;line-height:1.2;font-family:Arial"`, [Assets.font("Arial", bungee)]))
-          .pixels,
+    })
+
+    // One image a frame, alone: frame 0 draws `Logo0`.
+    const alone = (logos: ReadonlyArray<Assets.ImageFile>, frame: number) => [logos[frame]]
+
+    // A film's first frames, drawn by one canvas, which takes the film's fonts once.
+    const drawn = Effect.fnUntraced(function* <E>(prepared: Film.Prepared<E>, frames: number) {
+      const { canvas } = yield* skiaOver(prepared.assets)
+      return yield* Effect.forEach(
+        Array.from({ length: frames }, (_, frame) => Film.FrameIndex.make(frame)),
+        (frame) =>
+          prepared.sceneAt(frame).pipe(
+            Effect.flatMap((scene) => canvas.rgba(scene)),
+            // A copy: the next frame is the same canvas's.
+            Effect.map((pixels) => pixels.slice()),
+          ),
       )
-      // Each shorthand sets what it doesn't say back to normal, as CSS does: a bold one before it is undone.
-      const weights = [
-        Assets.font("Bold", new URL("../../../examples/cuadro/assets/fonts/Inter-Bold.otf", import.meta.url)),
-      ]
-      const regular = (yield* checked(`style="font:30px Inter"`, weights)).pixels
-      expect((yield* checked(`style="font:bold 30px Inter"`, weights)).pixels).not.toEqual(regular)
-      expect((yield* checked(`style="font:bold 30px Inter;font:30px Inter"`, weights)).pixels).toEqual(regular)
-      // Its priority kept, and a name that needs quotes in an attribute in single ones.
-      const important = yield* checked('style="font-family: Arial !important"', [Assets.font("Arial", bungee)])
-      expect(important.picture).toEqual([])
-      expect(important.pixels).toEqual(stood.pixels)
-      expect((yield* checked("font-family='Logo Sans'", [Assets.font("Logo Sans", bungee)])).picture).toEqual([])
-      // A family only what draws no text asks for: a rule that matches nothing, a rectangle's, and a
-      // font's own declaration.
-      for (const unused of [
-        "<style>.unused { font-family: Arial }</style>",
-        '<rect width="10" height="10" font-family="Arial"/>',
-        "<style>@font-face { font-family: Arial; src: local(Arial) }</style>",
-      ]) {
-        expect((yield* checked(unused)).picture).toEqual([])
-      }
-      // Text it shows that reads as CSS isn't its styling.
-      expect((yield* checked('font-family="Inter"', [], 1, "font-family: Arial;")).picture).toEqual([])
-      // And so in CSS, in quotes.
-      const quoted = yield* checked('text{font-family:"Arial"}', [Assets.font("Arial", bungee)])
-      expect(quoted.picture).toEqual([])
-      expect(quoted.pixels).not.toEqual((yield* checked('text{font-family:"Inter"}')).pixels)
-    }).pipe(Effect.scoped, Effect.provide(services)),
-  )
+    })
+
+    it.effect("names an SVG whose text asks for a font the film doesn't have", () =>
+      Effect.gen(function* () {
+        // Each way an SVG's text names a family, and the families it asks for that the film lacks.
+        const cases: ReadonlyArray<readonly [svg: string, missing: ReadonlyArray<string>]> = [
+          [svg('font-family="Arial, sans-serif"'), ["Arial"]],
+          // A face it has, by the name its file gives it, or only a generic family: nothing to say.
+          [svg('font-family="Inter"'), []],
+          [svg('font-family="sans-serif"'), []],
+          // Text in an element with a namespace's prefix, as Python's ElementTree writes it, asks too.
+          [svg('font-family="Arial"', "onda", "ns0"), ["Arial"]],
+          // A keyword that says where the family comes from names no font.
+          [svg('font-family="inherit"'), []],
+          [svg(`style="font-family: initial"`), []],
+          [svg("text{font-family:unset}"), []],
+          // Quoted in CSS, as editors write it, and in the `font` shorthand.
+          [svg(`style="font-family:'Arial'"`), ["Arial"]],
+          [svg(`style="font-family:&quot;Arial&quot;;fill:#000"`), ["Arial"]],
+          [svg('text{font-family:"Arial", sans-serif}'), ["Arial"]],
+          [svg(`style="font:italic 30px/1.2 'Arial', sans-serif"`), ["Arial"]],
+          // A weight is a bare number, the size a length or a keyword.
+          [svg(`style="font:italic 400 30px Arial"`), ["Arial"]],
+          [svg(`style="font:small-caps bold large Arial"`), ["Arial"]],
+          // A family only what draws no text asks for: a rule that matches nothing, a rectangle's, and
+          // a font's own declaration.
+          [svg("<style>.unused { font-family: Arial }</style>"), []],
+          [svg('<rect width="10" height="10" font-family="Arial"/>'), []],
+          [svg("<style>@font-face { font-family: Arial; src: local(Arial) }</style>"), []],
+          // Text it shows that reads as CSS isn't its styling.
+          [svg('font-family="Inter"', "font-family: Arial;"), []],
+        ]
+        // The first is drawn twice. It's one finding: the fault is the image's.
+        const prepared = yield* filmOf(
+          cases.map(([text]) => text),
+          [],
+          (logos) => [...logos, logos[0]],
+        )
+        const { picture } = yield* Check.check(prepared)
+        expect(picture.map(({ code, frames, asset, missing }) => [code, frames, asset, missing])).toEqual(
+          cases.flatMap(([, missing], index) =>
+            missing.length === 0 ? [] : [["svg_font_missing", 10, `Logo${index}`, missing]],
+          ),
+        )
+        expect(picture[0]?.node).toBe("r.0")
+        expect(picture[0]?.message).toBe(
+          'Image "Logo0" at r.0 sets text in "Arial", which none of assets.fonts is, so it\'s drawn in "Inter" instead: declare a font by that name in assets.fonts, its own file (Assets.font("Arial", file)) or a Google face with its metrics ({ name: "Arial" }), or export the SVG\'s text as paths',
+        )
+      }).pipe(Effect.scoped, Effect.provide(services)),
+    )
+
+    it.effect("draws an SVG's text in the font declared under the name it asks for", () =>
+      Effect.gen(function* () {
+        // Without one, in Inter: what the family asked for falls back to, and Inter by its name.
+        const [fallback, inInter] = yield* filmOf(
+          [svg('font-family="Arial, sans-serif"'), svg('text{font-family:"Inter"}')],
+          [],
+          alone,
+        ).pipe(Effect.flatMap((prepared) => drawn(prepared, 2)))
+        const named = yield* filmOf(
+          [
+            svg('font-family="Arial, sans-serif"'),
+            svg(`style="font:italic 400 30px Arial"`),
+            svg(`style="font:50px/1.2 Arial"`),
+            svg(`style="font-size:50px;line-height:1.2;font-family:Arial"`),
+            svg('style="font-family: Arial !important"'),
+            svg('text{font-family:"Arial"}'),
+          ],
+          [Assets.font("Arial", bungee)],
+          alone,
+        )
+        // Every one of them has its font: nothing to say.
+        expect((yield* Check.check(named)).picture).toEqual([])
+        const [stood, shorthand, large, longhand, important, quoted] = yield* drawn(named, 6)
+        // A font declared under the name it asks for draws it, here in another face.
+        expect(stood).not.toEqual(fallback)
+        // So in the shorthand, past its style and weight: Bungee has neither, so it draws the same.
+        expect(shorthand).toEqual(stood)
+        // usvg doesn't read the shorthand: it's written out, its size and family drawn as longhands are.
+        expect(large).not.toEqual(stood)
+        expect(large).toEqual(longhand)
+        // Its priority kept.
+        expect(important).toEqual(stood)
+        // And so in CSS, in quotes.
+        expect(quoted).not.toEqual(inInter)
+        // A name that needs quotes, in an attribute in single ones.
+        const spaced = yield* filmOf([svg("font-family='Logo Sans'")], [Assets.font("Logo Sans", bungee)], alone)
+        expect((yield* Check.check(spaced)).picture).toEqual([])
+      }).pipe(Effect.scoped, Effect.provide(services)),
+    )
+
+    it.effect("sets what an SVG's font shorthand doesn't say back to normal, as CSS does", () =>
+      Effect.gen(function* () {
+        const [regular, bold, undone] = yield* filmOf(
+          [
+            svg(`style="font:30px Inter"`),
+            svg(`style="font:bold 30px Inter"`),
+            // A bold one before a plain one is undone.
+            svg(`style="font:bold 30px Inter;font:30px Inter"`),
+          ],
+          [Assets.font("Bold", new URL("../../../examples/cuadro/assets/fonts/Inter-Bold.otf", import.meta.url))],
+          alone,
+        ).pipe(Effect.flatMap((prepared) => drawn(prepared, 3)))
+        expect(bold).not.toEqual(regular)
+        expect(undone).toEqual(regular)
+      }).pipe(Effect.scoped, Effect.provide(services)),
+    )
+  })
 
   it.effect("keeps one finding for text that holds still while a sibling moves it in the tree", () =>
     Effect.gen(function* () {
@@ -665,8 +719,8 @@ describe("corte check", () => {
               .children("EDGE"),
           ),
       })
-      const { picture } = yield* Composition.prepare(
-        Film.composition({
+      const { picture } = yield* Film.prepare(
+        Film.make({
           video: { width: 320, height: 180, fps: 10 },
           assets,
           timeline: () => Film.shot(Shifted, Effect.sleep("1 second")),
@@ -700,8 +754,8 @@ describe("corte check", () => {
             ),
           ),
       })
-      const prepared = yield* Composition.prepare(
-        Film.composition({
+      const prepared = yield* Film.prepare(
+        Film.make({
           video: { width: 200, height: 200, fps: 10 },
           assets,
           timeline: () => Film.shot(Cropped, Effect.sleep("0.1 seconds")),
@@ -726,8 +780,8 @@ describe("corte check", () => {
               .children("Hello"),
           ),
       })
-      const prepared = yield* Composition.prepare(
-        Film.composition({
+      const prepared = yield* Film.prepare(
+        Film.make({
           video: { width: 200, height: 100, fps: 10 },
           assets,
           timeline: () => Film.shot(Collapsed, Effect.sleep("0.1 seconds")),
@@ -753,8 +807,8 @@ describe("corte check", () => {
               .children(h.rect.geometry({ width: 100, height: 100 }).style({ fill: "#FFFFFF" })),
           ),
       })
-      const prepared = yield* Composition.prepare(
-        Film.composition({
+      const prepared = yield* Film.prepare(
+        Film.make({
           video: { width: 200, height: 100, fps: 10 },
           assets,
           timeline: () => Film.shot(Masked, Effect.sleep("0.1 seconds")),
@@ -812,8 +866,8 @@ describe("corte check", () => {
             ),
           ),
       })
-      const prepared = yield* Composition.prepare(
-        Film.composition({
+      const prepared = yield* Film.prepare(
+        Film.make({
           video: { width: 200, height: 300, fps: 10 },
           assets,
           timeline: () => Film.shot(Faded, Effect.sleep("0.1 seconds")),
@@ -850,8 +904,8 @@ describe("corte check", () => {
           )
         },
       })
-      const prepared = yield* Composition.prepare(
-        Film.composition({
+      const prepared = yield* Film.prepare(
+        Film.make({
           video: { width: 200, height: 100, fps: 10 },
           assets,
           timeline: () => Film.shot(Counter, Effect.sleep("0.5 seconds")),
@@ -888,8 +942,8 @@ describe("corte check", () => {
           )
         },
       })
-      const prepared = yield* Composition.prepare(
-        Film.composition({
+      const prepared = yield* Film.prepare(
+        Film.make({
           video: { width: 200, height: 100, fps: 10 },
           assets,
           timeline: () => Film.shot(Blink, Effect.sleep("0.6 seconds")),
@@ -914,8 +968,8 @@ describe("corte check", () => {
             .style({ fontSize: 20, fill: "#FFFFFF" })
             .children("Slowly"),
       })
-      const prepared = yield* Composition.prepare(
-        Film.composition({
+      const prepared = yield* Film.prepare(
+        Film.make({
           video: { width: 200, height: 80, fps: 10 },
           assets,
           timeline: () => Film.shot(Slow, Effect.sleep("16 seconds")),
@@ -940,8 +994,8 @@ describe("corte check", () => {
               .children("Sliding in"),
           ),
       })
-      const prepared = yield* Composition.prepare(
-        Film.composition({
+      const prepared = yield* Film.prepare(
+        Film.make({
           video: { width: 200, height: 80, fps: 10 },
           assets,
           timeline: () => Film.shot(Clipped, Effect.sleep("0.5 seconds")),
@@ -962,8 +1016,8 @@ describe("corte check", () => {
             .children("Much too long to fit"),
       })
       const Empty = Video.view({ name: "Empty", view: (h) => h.group })
-      const prepared = yield* Composition.prepare(
-        Film.composition({
+      const prepared = yield* Film.prepare(
+        Film.make({
           video: { width: 200, height: 200, fps: 10 },
           assets,
           timeline: () =>
@@ -1018,8 +1072,8 @@ describe("corte check", () => {
             )
           },
         })
-        const prepared = yield* Composition.prepare(
-          Film.composition({
+        const prepared = yield* Film.prepare(
+          Film.make({
             video: { width: 300, height: 200, fps: 10 },
             assets,
             timeline: () => Film.shot(Squeezed, Effect.sleep("0.6 seconds")),
@@ -1043,7 +1097,7 @@ describe("corte check", () => {
       }).pipe(Effect.provide(services)),
   )
 
-  it.effect("checks only one scene or range, without building frames outside it", () =>
+  it.effect("checks only one shot or range, without building frames outside it", () =>
     Effect.gen(function* () {
       const built: Array<string> = []
       const Intro = Video.view({
@@ -1077,8 +1131,8 @@ describe("corte check", () => {
             .children("Overflowing")
         },
       })
-      const prepared = yield* Composition.prepare(
-        Film.composition({
+      const prepared = yield* Film.prepare(
+        Film.make({
           video: { width: 80, height: 40, fps: 10 },
           assets,
           timeline: () =>
@@ -1094,7 +1148,7 @@ describe("corte check", () => {
       built.length = 0
       const progress: Array<number> = []
       const clean = yield* Check.check(prepared, {
-        scene: "Clean",
+        shot: "Clean",
         checked: (done) => Effect.sync(() => void progress.push(done)),
       })
       expect(clean).toEqual({
@@ -1111,7 +1165,7 @@ describe("corte check", () => {
 
       // A shot with still text past the edge: attributes its first frame cleanly without crossing startFrame.
       built.length = 0
-      const lot = yield* Check.check(prepared, { scene: "Lot" })
+      const lot = yield* Check.check(prepared, { shot: "Lot" })
       expect(lot.frames).toBe(10)
       expect(lot.startFrame).toBe(20)
       expect(lot.endFrame).toBe(30)
@@ -1122,11 +1176,11 @@ describe("corte check", () => {
       ).toEqual([["text_off_frame", "Lot", 20, 29, 10]])
       expect(built).toEqual(Array.from({ length: 10 }, (_, frame) => `Lot:${frame}`))
 
-      // A span inside a scene: frames local to the scene, reported in composition frames, never before startFrame.
+      // A span inside a shot: frames local to the shot, reported in film frames, never before startFrame.
       built.length = 0
       const sub = yield* Check.check(prepared, {
-        scene: "Lot",
-        span: { startFrame: Composition.FrameIndex.make(2), durationInFrames: 5 },
+        shot: "Lot",
+        span: { startFrame: Film.FrameIndex.make(2), durationInFrames: 5 },
       })
       expect(sub.frames).toBe(5)
       expect(sub.startFrame).toBe(22)
@@ -1139,7 +1193,7 @@ describe("corte check", () => {
       // A span across two shots: reports only findings in the span.
       built.length = 0
       const across = yield* Check.check(prepared, {
-        span: { startFrame: Composition.FrameIndex.make(15), durationInFrames: 10 },
+        span: { startFrame: Film.FrameIndex.make(15), durationInFrames: 10 },
       })
       expect(across.frames).toBe(10)
       expect(across.startFrame).toBe(15)
@@ -1166,14 +1220,11 @@ describe("corte check", () => {
         "Lot:4",
       ])
 
-      // Unknown scene and out-of-range span fail with FrameError.
-      const unknown = yield* Effect.flip(Check.check(prepared, { scene: "Missing" }))
-      expect(unknown.reason._tag).toBe("UnknownSceneError")
+      // An unknown shot and out-of-range span fail with FrameError.
+      const unknown = yield* Effect.flip(Check.check(prepared, { shot: "Missing" }))
+      expect(unknown.reason._tag).toBe("UnknownShotError")
       const past = yield* Effect.flip(
-        Check.check(prepared, {
-          scene: "Clean",
-          span: { startFrame: Composition.FrameIndex.make(5), durationInFrames: 10 },
-        }),
+        Check.check(prepared, { shot: "Clean", span: { startFrame: Film.FrameIndex.make(5), durationInFrames: 10 } }),
       )
       expect(past.reason._tag).toBe("FrameOutOfRangeError")
     }).pipe(Effect.provide(services)),

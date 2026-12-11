@@ -141,7 +141,7 @@ const Monitor = <M>(h: Tui.H<M>, render: Rendering, now: number, columns: number
   const across = total - 2
 
   // The header: corte's name in its gradient, what's drawn, and how.
-  const title = `${render.file}${render.scene === undefined ? "" : ` · ${render.scene}`}`
+  const title = `${render.file}${render.shot === undefined ? "" : ` · ${render.shot}`}`
   const header = h.box
     .style({ flexDirection: "row", justifyContent: "space-between", width: total })
     .children(

@@ -1,5 +1,5 @@
 import { Effect } from "effect"
-import { Composition, Film, Mix, Sound, Speech, Transition, Video } from "corte-video"
+import { Film, Mix, Sound, Speech, Transition, Video } from "corte-video"
 import { assets } from "../../../../examples/hello-video/settings.ts"
 import { stereoPcm16 } from "../../../../tests/fixtures/wav.ts"
 
@@ -24,7 +24,7 @@ const tick = Sound.synth("tick", { length: "50 millis", render: () => 0.5 })
 class Narrator extends Speech.Voice<Narrator>()("fixture/Narrator") {}
 const take = stereoPcm16(24_000, 2400).bytes
 
-const film = Film.composition({
+const film = Film.make({
   video: { width: 40, height: 20, fps: 10 },
   assets,
   timeline: () =>
@@ -54,6 +54,6 @@ const film = Film.composition({
 })
 
 export default film.pipe(
-  Composition.provide(Narrator.toLayer({ speak: (lines) => Effect.succeed(lines.map(() => take)) })),
-  Composition.entry,
+  Film.provide(Narrator.toLayer({ speak: (lines) => Effect.succeed(lines.map(() => take)) })),
+  Film.entry,
 )

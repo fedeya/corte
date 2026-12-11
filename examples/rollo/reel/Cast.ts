@@ -1,4 +1,4 @@
-import { Composition, Film, Video } from "corte-video"
+import { Film, Video } from "corte-video"
 import { Clac3D, Clac3DShot } from "../clac3d.ts"
 import { gloveAssets, Hand } from "../hands.ts"
 import { Hose } from "../ink.ts"
@@ -280,7 +280,7 @@ export const cast = (f: Format) => {
       return Printed(h, f, now, Picture(h).children(scene, Dust(h, f, now)))
     },
   })
-  return Film.composition({
+  return Film.make({
     video: { width: f.width, height: f.height, fps },
     assets: {
       fonts: [font.sign, cardFont, typeFont],
@@ -309,4 +309,4 @@ export const sounds: ReadonlyArray<Cue> = [
   { at: pullAt + 0.6, sound: foley.chuckle1, gain: 0.7 },
 ]
 
-export default cast(wide).pipe(Composition.entry)
+export default cast(wide).pipe(Film.entry)

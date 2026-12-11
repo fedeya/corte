@@ -1,7 +1,7 @@
 import { describe, expect, it } from "@effect/vitest"
 import { Effect, Schema } from "effect"
 import { Component } from "effect/ui"
-import { Easing, Composition, Cut, Film, Footage, Pixels, Scene, Transition, Video } from "corte-video"
+import { Easing, Cut, Film, Footage, Pixels, Scene, Transition, Video } from "corte-video"
 import { assets } from "../../../examples/hello-video/settings.ts"
 import { services, skiaOver } from "../../../tests/support.ts"
 
@@ -28,14 +28,14 @@ const Black = Video.view({
   view: (h) => h.rect.geometry({ width: "fill", height: "fill" }).style({ fill: "#000000" }),
 })
 
-const prepare = <E, R>(film: Composition.Composition<E, R, Composition.NoProps>) => Composition.prepare(film, undefined)
+const prepare = <E, R>(film: Film.Film<Film.NoProps, E, R>) => Film.prepare(film, undefined)
 
 describe("Transition catalog", () => {
   it.effect("opens an iris from a custom point in pixels or percentages and covers the farthest corner", () =>
     Effect.gen(function* () {
       const lookAt = Effect.fnUntraced(function* (at: typeof Scene.Position.Encoded, frame: number) {
         const prepared = yield* prepare(
-          Film.composition({
+          Film.make({
             video,
             assets,
             timeline: () =>
@@ -45,9 +45,7 @@ describe("Transition catalog", () => {
               }),
           }),
         )
-        return yield* (yield* skiaOver(prepared.assets)).look(
-          yield* prepared.sceneAt(Composition.FrameIndex.make(frame)),
-        )
+        return yield* (yield* skiaOver(prepared.assets)).look(yield* prepared.sceneAt(Film.FrameIndex.make(frame)))
       })
 
       // Early in an iris opening from near the top-left corner (4, 4): the corner is already Navy,
@@ -68,7 +66,7 @@ describe("Transition catalog", () => {
     Effect.gen(function* () {
       const middle = Effect.fnUntraced(function* (transition: Transition.Transition) {
         const prepared = yield* prepare(
-          Film.composition({
+          Film.make({
             video,
             assets,
             timeline: () =>
@@ -78,7 +76,7 @@ describe("Transition catalog", () => {
               }),
           }),
         )
-        return yield* (yield* skiaOver(prepared.assets)).look(yield* prepared.sceneAt(Composition.FrameIndex.make(10)))
+        return yield* (yield* skiaOver(prepared.assets)).look(yield* prepared.sceneAt(Film.FrameIndex.make(10)))
       })
 
       // Wipe from right: right side is Navy, left side is still Scarlet.
@@ -119,7 +117,7 @@ describe("Transition catalog", () => {
       // Slice with overshooting `backIn` (negative progress on early frame 8) clamps parting to >= 0
       // so the halves never slide inward over each other.
       const backInSlice = yield* prepare(
-        Film.composition({
+        Film.make({
           video,
           assets,
           timeline: () =>
@@ -132,7 +130,7 @@ describe("Transition catalog", () => {
         }),
       )
       const earlySlice = yield* (yield* skiaOver(backInSlice.assets)).look(
-        yield* backInSlice.sceneAt(Composition.FrameIndex.make(8)),
+        yield* backInSlice.sceneAt(Film.FrameIndex.make(8)),
       )
       expect(earlySlice.at(20, 10)).toEqual([255, 0, 0])
       expect(earlySlice.at(20, 0)).toEqual([255, 0, 0])
@@ -169,7 +167,7 @@ describe("Transition.make", () => {
       })
 
       const prepared = yield* prepare(
-        Film.composition({
+        Film.make({
           video,
           assets,
           timeline: () =>
@@ -182,14 +180,12 @@ describe("Transition.make", () => {
         }),
       )
 
-      // `prepared.scenes` names the transition by its own name.
-      expect(prepared.scenes[1]?.transition).toEqual({ name: "BroadcastWipe", startFrame: 8, durationInFrames: 4 })
+      // `prepared.shots` names the transition by its own name.
+      expect(prepared.shots[1]?.transition).toEqual({ name: "BroadcastWipe", startFrame: 8, durationInFrames: 4 })
 
-      expect(prepared.layout?.timing.shots[1]?.transition?.easing).toEqual(timing)
+      expect(prepared.layout.timing.shots[1]?.transition?.easing).toEqual(timing)
       // Frame 9 is 40% through the transition, and the curve moves the band to 65% of the frame.
-      const frame = yield* (yield* skiaOver(prepared.assets)).look(
-        yield* prepared.sceneAt(Composition.FrameIndex.make(9)),
-      )
+      const frame = yield* (yield* skiaOver(prepared.assets)).look(yield* prepared.sceneAt(Film.FrameIndex.make(9)))
       expect(frame.at(4, 10)).toEqual([0, 0, 255])
       expect(frame.at(26, 10)).toEqual([0, 255, 0])
       expect(frame.at(35, 10)).toEqual([255, 0, 0])
@@ -226,7 +222,7 @@ describe("Transition.make", () => {
       })
 
       const prepared = yield* prepare(
-        Film.composition({
+        Film.make({
           video,
           assets,
           timeline: () =>
@@ -237,9 +233,7 @@ describe("Transition.make", () => {
         }),
       )
 
-      const frame = yield* (yield* skiaOver(prepared.assets)).look(
-        yield* prepared.sceneAt(Composition.FrameIndex.make(9)),
-      )
+      const frame = yield* (yield* skiaOver(prepared.assets)).look(yield* prepared.sceneAt(Film.FrameIndex.make(9)))
       // Outer edges still hold both halves of Scarlet, middle reveals Navy, top-centre has the gold marker.
       expect(frame.at(2, 10)).toEqual([255, 0, 0])
       expect(frame.at(37, 10)).toEqual([255, 0, 0])
@@ -266,7 +260,7 @@ describe("Transition.make", () => {
       })
 
       const prepared = yield* prepare(
-        Film.composition({
+        Film.make({
           video,
           assets,
           timeline: () =>
@@ -287,12 +281,8 @@ describe("Transition.make", () => {
 
       const skia = yield* skiaOver(prepared.assets)
       // Frame 8 (progress = 0.2 < 0.5): outgoing Scarlet; Frame 10 (progress = 0.6 >= 0.5): incoming Navy.
-      expect((yield* skia.look(yield* prepared.sceneAt(Composition.FrameIndex.make(8)))).at(20, 10)).toEqual([
-        255, 0, 0,
-      ])
-      expect((yield* skia.look(yield* prepared.sceneAt(Composition.FrameIndex.make(10)))).at(20, 10)).toEqual([
-        0, 0, 255,
-      ])
+      expect((yield* skia.look(yield* prepared.sceneAt(Film.FrameIndex.make(8)))).at(20, 10)).toEqual([255, 0, 0])
+      expect((yield* skia.look(yield* prepared.sceneAt(Film.FrameIndex.make(10)))).at(20, 10)).toEqual([0, 0, 255])
     }).pipe(Effect.provide(services)),
   )
 
@@ -307,7 +297,7 @@ describe("Transition.make", () => {
       })
 
       const prepared = yield* prepare(
-        Film.composition({
+        Film.make({
           video,
           assets,
           timeline: () =>
@@ -318,9 +308,7 @@ describe("Transition.make", () => {
         }),
       )
 
-      const frame = yield* (yield* skiaOver(prepared.assets)).look(
-        yield* prepared.sceneAt(Composition.FrameIndex.make(10)),
-      )
+      const frame = yield* (yield* skiaOver(prepared.assets)).look(yield* prepared.sceneAt(Film.FrameIndex.make(10)))
       let blacks = 0
       let whites = 0
       for (let y = 0; y < video.height; y++) {
@@ -370,7 +358,7 @@ describe("Transition.make", () => {
       })
 
       const prepared = yield* prepare(
-        Film.composition({
+        Film.make({
           video,
           assets: { ...assets, sources: [CheckerDissolve] },
           timeline: () =>
@@ -381,9 +369,7 @@ describe("Transition.make", () => {
         }),
       )
 
-      const frame = yield* (yield* skiaOver(prepared.assets)).look(
-        yield* prepared.sceneAt(Composition.FrameIndex.make(10)),
-      )
+      const frame = yield* (yield* skiaOver(prepared.assets)).look(yield* prepared.sceneAt(Film.FrameIndex.make(10)))
       expect(frame.at(0, 0)).toEqual([255, 0, 0])
       expect(frame.at(1, 0)).toEqual([0, 0, 255])
       expect(frame.at(0, 1)).toEqual([0, 0, 255])
@@ -435,7 +421,7 @@ describe("Transition.make", () => {
       })
 
       const prepared = yield* prepare(
-        Film.composition({
+        Film.make({
           video,
           assets: { ...assets, sources: [BayerDissolve] },
           timeline: () =>
@@ -446,9 +432,7 @@ describe("Transition.make", () => {
         }),
       )
 
-      const frame = yield* (yield* skiaOver(prepared.assets)).look(
-        yield* prepared.sceneAt(Composition.FrameIndex.make(10)),
-      )
+      const frame = yield* (yield* skiaOver(prepared.assets)).look(yield* prepared.sceneAt(Film.FrameIndex.make(10)))
       let reds = 0
       let blues = 0
       for (let y = 0; y < video.height; y++) {
@@ -508,7 +492,7 @@ describe("transition validation and typing", () => {
       })
 
       const prepared = yield* prepare(
-        Film.composition({
+        Film.make({
           video,
           assets,
           timeline: () =>
@@ -524,13 +508,9 @@ describe("transition validation and typing", () => {
         }),
       )
       const skia = yield* skiaOver(prepared.assets)
-      expect((yield* skia.look(yield* prepared.sceneAt(Composition.FrameIndex.make(10)))).at(2, 10)).toEqual([
-        0, 255, 0,
-      ])
-      expect((yield* skia.look(yield* prepared.sceneAt(Composition.FrameIndex.make(20)))).at(2, 10)).toEqual([
-        255, 255, 255,
-      ])
-      expect((yield* skia.look(yield* prepared.sceneAt(Composition.FrameIndex.make(30)))).at(2, 10)).toEqual([0, 0, 0])
+      expect((yield* skia.look(yield* prepared.sceneAt(Film.FrameIndex.make(10)))).at(2, 10)).toEqual([0, 255, 0])
+      expect((yield* skia.look(yield* prepared.sceneAt(Film.FrameIndex.make(20)))).at(2, 10)).toEqual([255, 255, 255])
+      expect((yield* skia.look(yield* prepared.sceneAt(Film.FrameIndex.make(30)))).at(2, 10)).toEqual([0, 0, 0])
     }).pipe(Effect.provide(services)),
   )
 
@@ -606,7 +586,7 @@ describe("transition validation and typing", () => {
         view: (h, { outgoing, incoming }) => h.group.style({ opacity: Number.NaN }).children(outgoing, incoming),
       })
       const brokenPrepared = yield* prepare(
-        Film.composition({
+        Film.make({
           video,
           assets,
           timeline: () =>
@@ -616,11 +596,11 @@ describe("transition validation and typing", () => {
             }),
         }),
       )
-      const brokenErr = yield* Effect.flip(brokenPrepared.sceneAt(Composition.FrameIndex.make(10)))
+      const brokenErr = yield* Effect.flip(brokenPrepared.sceneAt(Film.FrameIndex.make(10)))
       expect(brokenErr.message).toContain('"BrokenWipe"')
       expect(brokenErr.message).not.toContain('"CutProvider"')
 
-      // Sub-frame transitions omitted from `prepared.scenes` do not execute in `sceneAt`.
+      // Sub-frame transitions omitted from `prepared.shots` do not execute in `sceneAt`.
       let ranSubFrame = false
       const SubFrameProbe = Transition.make("SubFrameProbe", {
         view: (h, { outgoing, incoming }) => {
@@ -629,7 +609,7 @@ describe("transition validation and typing", () => {
         },
       })
       const subFramePrepared = yield* prepare(
-        Film.composition({
+        Film.make({
           video,
           assets,
           timeline: () =>
@@ -639,8 +619,8 @@ describe("transition validation and typing", () => {
             }),
         }),
       )
-      expect(subFramePrepared.scenes[1]?.transition).toBeUndefined()
-      yield* subFramePrepared.sceneAt(Composition.FrameIndex.make(10))
+      expect(subFramePrepared.shots[1]?.transition).toBeUndefined()
+      yield* subFramePrepared.sceneAt(Film.FrameIndex.make(10))
       expect(ranSubFrame).toBe(false)
     }).pipe(Effect.provide(services)),
   )

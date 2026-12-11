@@ -1,5 +1,5 @@
 import { Effect, Schema } from "effect"
-import { Composition, Film, Video } from "corte-video"
+import { Film, Video } from "corte-video"
 
 // A film for the CLI's tests whose views sit inside one another: an arm that moves, holding two
 // hands, instances of one view, on a stage.
@@ -32,8 +32,8 @@ const Stage = Video.view({
     h.group(h.rect.geometry({ at: { x: 0, y: 0 }, width: 320, height: 180 }).style({ fill: "#202020" }), Arm(h, {})),
 })
 
-export default Composition.entry(
-  Film.composition({
+export default Film.entry(
+  Film.make({
     video: { width: 320, height: 180, fps: 10 },
     timeline: () => Film.shot(Stage, Effect.sleep("1 second")),
   }),

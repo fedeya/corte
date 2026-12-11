@@ -34,7 +34,7 @@ export const childPath = (group: Drawn.Group, path: string, index: number) =>
 export const maskPath = (path: string, index: number) => `${path}~${index}`
 export const inputPath = (path: string, index: number) => `${path}:${index}`
 
-// Text names fonts by the composition's keys; renderers pick faces by family, weight and style.
+// Text names fonts by the film's keys; renderers pick faces by family, weight and style.
 export const faceOf = (fonts: Metrics.Fonts, key: string) => {
   const metrics = fonts.families[key]
   return metrics === undefined ? Effect.fail(new MissingAsset({ kind: "font", key })) : Effect.succeed(metrics)

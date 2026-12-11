@@ -1,5 +1,5 @@
 import { Effect, Schema } from "effect"
-import { Animation, Assets, Composition, Easing, Film, Moment, Scene, Space, Video } from "corte-video"
+import { Animation, Assets, Easing, Film, Moment, Scene, Space, Video } from "corte-video"
 import type { MeshName, Thing } from "corte-video/Space"
 import { inter } from "../hello-video/settings.ts"
 
@@ -192,8 +192,8 @@ const Chess = Video.view({
   },
 })
 
-export default Composition.entry(
-  Film.composition({
+export default Film.entry(
+  Film.make({
     video,
     assets: { fonts: [Assets.font("Inter", inter)], sources: [Board] },
     timeline: () =>

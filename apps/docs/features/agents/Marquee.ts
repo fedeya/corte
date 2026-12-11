@@ -1,5 +1,5 @@
 import { Effect } from "effect"
-import { Composition, Film, GoogleFonts, Video } from "corte-video"
+import { Film, GoogleFonts, Video } from "corte-video"
 import { MegaDirects, ink, light, paper } from "../cast.ts"
 
 // Mega's name in lights, on a marquee the width it is: the For agents page's loop, a check that
@@ -30,8 +30,8 @@ const Marquee = Video.view({
 })
 // #endregion
 
-export default Composition.entry(
-  Film.composition({
+export default Film.entry(
+  Film.make({
     video: { width: 1280, height: 720, fps: 30 },
     assets: { fonts: [Display], images: [MegaDirects] },
     timeline: () => Film.shot(Marquee, Effect.void, { length: "1 second" }),

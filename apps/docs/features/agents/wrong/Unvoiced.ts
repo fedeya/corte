@@ -1,4 +1,4 @@
-import { Composition, Film, Speech, Video } from "corte-video"
+import { Film, Speech, Video } from "corte-video"
 import { MegaShouts, light } from "../../cast.ts"
 
 // #region show
@@ -12,8 +12,8 @@ const Stage = Video.view({
       .children(h.image.source(MegaShouts).geometry({ height: 520 })),
 })
 
-export default Composition.entry(
-  Film.composition({
+export default Film.entry(
+  Film.make({
     video: { width: 1280, height: 720, fps: 30 },
     assets: { images: [MegaShouts] },
     timeline: () =>

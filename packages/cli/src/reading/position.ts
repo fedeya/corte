@@ -3,7 +3,7 @@ import * as Effect from "effect/Effect"
 import * as Option from "effect/Option"
 import * as Schema from "effect/Schema"
 import * as SchemaTransformation from "effect/SchemaTransformation"
-import * as Composition from "@corte/core/Composition"
+import * as Film from "@corte/core/Film"
 import * as Moment from "@corte/core/Moment"
 import * as Rate from "@corte/core/internal/rate"
 
@@ -160,24 +160,21 @@ const fail = (reason: PositionError["reason"]) => Effect.fail(new PositionError(
  * The frame a position is at `fps`: a moment falls in the frame it's in, and a timecode counts the
  * rate's nominal frames a second, as `Moment.formatTimecode` prints it.
  */
-export const toFrame = (
-  position: Position,
-  fps: Moment.FrameRate,
-): Effect.Effect<Composition.FrameIndex, PositionError> => {
+export const toFrame = (position: Position, fps: Moment.FrameRate): Effect.Effect<Film.FrameIndex, PositionError> => {
   switch (position._tag) {
     case "Frame":
-      return Effect.succeed(Composition.FrameIndex.make(position.index))
+      return Effect.succeed(Film.FrameIndex.make(position.index))
     case "Seconds":
       return Option.match(Moment.make(Duration.seconds(position.seconds)), {
         onNone: () => fail(new TooFarError({ position: print(position) })),
-        onSome: (moment) => Effect.succeed(Composition.FrameIndex.make(Moment.toFrame(moment, fps))),
+        onSome: (moment) => Effect.succeed(Film.FrameIndex.make(Moment.toFrame(moment, fps))),
       })
     case "Timecode": {
       const nominal = Rate.nominal(fps)
       return position.frames >= nominal
         ? fail(new FrameOutOfSecondError({ position: print(position), fps }))
         : Effect.succeed(
-            Composition.FrameIndex.make(
+            Film.FrameIndex.make(
               (position.hours * 3600 + position.minutes * 60 + position.seconds) * nominal + position.frames,
             ),
           )

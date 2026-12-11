@@ -3,20 +3,7 @@ import { Duration, Effect, FileSystem, Option, Path, Schema } from "effect"
 import { ChildProcess, ChildProcessSpawner } from "effect/process"
 import { stereoPcm16 } from "../../../tests/fixtures/wav.ts"
 import { assets } from "../../../examples/hello-video/settings.ts"
-import {
-  Assets,
-  Composition,
-  Cut,
-  Film,
-  Footage,
-  Mix,
-  Moment,
-  type Scene,
-  Sound,
-  Speech,
-  Tempo,
-  Video,
-} from "corte-video"
+import { Assets, Cut, Film, Footage, Mix, Moment, type Scene, Sound, Speech, Tempo, Video } from "corte-video"
 import { clipsOf } from "../../../tests/fixtures/mix.ts"
 import { services, skiaOver } from "../../../tests/support.ts"
 
@@ -86,7 +73,7 @@ const fake = (asked: Array<ReadonlyArray<string>>): Speech.Voice.Implementation 
 describe("Film.nest", () => {
   it.effect("is laid out once and drawn in each placement, from its own in point", () =>
     Effect.gen(function* () {
-      const film = Film.composition({
+      const film = Film.make({
         video,
         assets,
         timeline: () =>
@@ -104,11 +91,11 @@ describe("Film.nest", () => {
             )
           }),
       })
-      const prepared = yield* Composition.prepare(film, undefined)
+      const prepared = yield* Film.prepare(film, undefined)
       expect(prepared.video.durationInFrames).toBe(20)
       const { look } = yield* skiaOver(prepared.assets)
       const pixelsAt = Effect.fnUntraced(function* (frame: number) {
-        const pixels = yield* look(yield* prepared.sceneAt(Composition.FrameIndex.make(frame)))
+        const pixels = yield* look(yield* prepared.sceneAt(Film.FrameIndex.make(frame)))
         return [pixels.at(10, 10), pixels.at(30, 10)]
       })
       // The left from its start, the right a second in; past its end, the right holds its last frame.
@@ -146,7 +133,7 @@ describe("Film.nest", () => {
         end: Moment.makeUnsafe("0.2 seconds"),
         from: Duration.zero,
       }
-      const film = Film.composition({
+      const film = Film.make({
         video,
         assets,
         timeline: () =>
@@ -169,8 +156,8 @@ describe("Film.nest", () => {
             )
           }),
       })
-      const prepared = yield* Composition.prepare(film, undefined)
-      const failed = yield* Effect.flip(prepared.sceneAt(Composition.FrameIndex.make(0)))
+      const prepared = yield* Film.prepare(film, undefined)
+      const failed = yield* Effect.flip(prepared.sceneAt(Film.FrameIndex.make(0)))
       expect(failed).toMatchObject({
         _tag: "FrameError",
         reason: {
@@ -205,7 +192,7 @@ describe("Film.nest", () => {
           yield* Film.until(clip.end)
           return { clip }
         })
-      const film = Film.composition({
+      const film = Film.make({
         video,
         assets,
         timeline: () =>
@@ -218,8 +205,8 @@ describe("Film.nest", () => {
             }
             yield* Film.shot(Show, showing(inner))
           }),
-      }).pipe(Composition.provide(Narrator.toLayer(fake([]))))
-      const prepared = yield* Composition.prepare(film, undefined)
+      }).pipe(Film.provide(Narrator.toLayer(fake([]))))
+      const prepared = yield* Film.prepare(film, undefined)
       expect(prepared.captions.map(({ text, startFrame }) => [text, startFrame])).toEqual([["Deep.", 0]])
       const clips = clipsOf(prepared)
       expect(clips.map(({ name, role }) => [name, role])).toEqual([["n40", "dialogue"]])
@@ -227,7 +214,7 @@ describe("Film.nest", () => {
       const alone = yield* Film.nestOf(prepared, "n40")
       expect(alone.captions.map(({ text }) => text)).toEqual(["Deep."])
       const { look } = yield* skiaOver(prepared.assets)
-      const pixels = yield* look(yield* prepared.sceneAt(Composition.FrameIndex.make(0)))
+      const pixels = yield* look(yield* prepared.sceneAt(Film.FrameIndex.make(0)))
       expect(pixels.at(10, 10)).toEqual([0, 255, 0])
     }).pipe(Effect.provide(services)),
   )
@@ -243,7 +230,7 @@ describe("Film.nest", () => {
       const second = Moment.makeUnsafe("0.1 seconds")
       const end = Moment.makeUnsafe("0.2 seconds")
       const clip: Footage.Clip = { video: "echo", start: second, end, from: Duration.zero, rate: 1 }
-      const film = Film.composition({
+      const film = Film.make({
         video,
         assets,
         timeline: () =>
@@ -266,9 +253,9 @@ describe("Film.nest", () => {
             )
           }),
       })
-      const prepared = yield* Composition.prepare(film, undefined)
+      const prepared = yield* Film.prepare(film, undefined)
       const { look } = yield* skiaOver(prepared.assets)
-      const pixels = yield* look(yield* prepared.sceneAt(Composition.FrameIndex.make(0)))
+      const pixels = yield* look(yield* prepared.sceneAt(Film.FrameIndex.make(0)))
       expect(pixels.at(10, 10)).toEqual([0, 255, 0])
     }).pipe(Effect.provide(services)),
   )
@@ -296,8 +283,8 @@ describe("Film.nest", () => {
           )
         },
       })
-      const prepared = yield* Composition.prepare(
-        Film.composition({
+      const prepared = yield* Film.prepare(
+        Film.make({
           video,
           assets,
           timeline: () =>
@@ -325,7 +312,7 @@ describe("Film.nest", () => {
       )
       const { look } = yield* skiaOver(prepared.assets)
       const pixelsAt = Effect.fnUntraced(function* (frame: number) {
-        const pixels = yield* look(yield* prepared.sceneAt(Composition.FrameIndex.make(frame)))
+        const pixels = yield* look(yield* prepared.sceneAt(Film.FrameIndex.make(frame)))
         return [pixels.at(10, 10), pixels.at(30, 10)]
       })
       const red = [255, 0, 0]
@@ -352,8 +339,8 @@ describe("Film.nest", () => {
           }),
           { key: `segment-${title}` },
         )
-      const prepared = yield* Composition.prepare(
-        Film.composition({
+      const prepared = yield* Film.prepare(
+        Film.make({
           video,
           assets,
           timeline: () =>
@@ -362,17 +349,17 @@ describe("Film.nest", () => {
               yield* Film.shot(Black, Effect.sleep("0.5 seconds"))
               yield* segment("Two, longer.", blue)
             }),
-        }).pipe(Composition.provide(Narrator.toLayer(fake(asked)))),
+        }).pipe(Film.provide(Narrator.toLayer(fake(asked)))),
         undefined,
       )
-      const timing = prepared.layout?.timing
+      const timing = prepared.layout.timing
       // "One." lasts 0.4 s, so the second instance starts at 0.9 s, its sound and line with it.
-      expect(timing?.shots.map(({ key, start }) => [key, seconds(start)])).toEqual([
+      expect(timing.shots.map(({ key, start }) => [key, seconds(start)])).toEqual([
         ["segment-One.", 0],
         ["Black", 0.4],
         ["segment-Two, longer.", 0.9],
       ])
-      expect(timing?.sounds.map(({ start }) => seconds(start))).toEqual([0, 0.9])
+      expect(timing.sounds.map(({ start }) => seconds(start))).toEqual([0, 0.9])
       expect(prepared.captions.map(({ text, startFrame }) => [text, startFrame])).toEqual([
         ["One.", 0],
         ["Two, longer.", 9],
@@ -460,8 +447,8 @@ describe("Film.nest", () => {
   it.effect("keeps a nest's takes for it alone, though the film doesn't hear them", () =>
     Effect.gen(function* () {
       const asked: Array<ReadonlyArray<string>> = []
-      const prepared = yield* Composition.prepare(
-        Film.composition({
+      const prepared = yield* Film.prepare(
+        Film.make({
           video,
           assets,
           timeline: () =>
@@ -477,7 +464,7 @@ describe("Film.nest", () => {
                 }),
               )
             }),
-        }).pipe(Composition.provide(Narrator.toLayer(fake(asked)))),
+        }).pipe(Film.provide(Narrator.toLayer(fake(asked)))),
         undefined,
       )
       expect(clipsOf(prepared)).toEqual([])
@@ -489,7 +476,7 @@ describe("Film.nest", () => {
   it.effect("plays its lines where a placement plays them, at its rate, and not where it's silent", () =>
     Effect.gen(function* () {
       const asked: Array<ReadonlyArray<string>> = []
-      const film = Film.composition({
+      const film = Film.make({
         video,
         assets,
         timeline: () =>
@@ -508,19 +495,19 @@ describe("Film.nest", () => {
               }),
             )
           }),
-      }).pipe(Composition.provide(Narrator.toLayer(fake(asked))))
-      const prepared = yield* Composition.prepare(film, undefined)
+      }).pipe(Film.provide(Narrator.toLayer(fake(asked))))
+      const prepared = yield* Film.prepare(film, undefined)
       // Asked for once, and the film is the slowed placement's 2.4 s.
       expect(asked).toEqual([["Hello there."]])
       expect(prepared.video.durationInFrames).toBe(24)
       // The line is the nest's, in its own time; the film places the nest twice.
       const layout = prepared.layout
       expect(
-        layout?.nests.get("said")?.timing.lines.map(({ text, start, end }) => [text, seconds(start), seconds(end)]),
+        layout.nests.get("said")?.timing.lines.map(({ text, start, end }) => [text, seconds(start), seconds(end)]),
       ).toEqual([["Hello there.", 0, 1.2]])
-      expect(layout?.timing.lines).toEqual([])
+      expect(layout.timing.lines).toEqual([])
       expect(
-        layout?.timing.nests.map(({ nest, start, end, rate }) => ({
+        layout.timing.nests.map(({ nest, start, end, rate }) => ({
           nest,
           start: seconds(start),
           end: seconds(end),
@@ -552,7 +539,7 @@ describe("Film.nest", () => {
 
   it.effect("warns of a voice the film listens to whose lines only a nest says", () =>
     Effect.gen(function* () {
-      const film = Film.composition({
+      const film = Film.make({
         video,
         assets,
         timeline: () =>
@@ -570,27 +557,29 @@ describe("Film.nest", () => {
               }),
             )
           }),
-      }).pipe(Composition.provide(Narrator.toLayer(fake([]))))
-      const prepared = yield* Composition.prepare(film, undefined)
-      expect(prepared.layout?.timing.problems).toContainEqual(
+      }).pipe(Film.provide(Narrator.toLayer(fake([]))))
+      const prepared = yield* Film.prepare(film, undefined)
+      expect(prepared.layout.timing.problems).toContainEqual(
         expect.objectContaining({ _tag: "ListensToNoLine", inNest: true }),
       )
       expect(prepared.warnings.map(({ message }) => message).join("\n")).toContain("its lines are said in a Film.nest")
       // Inside the nest, the voice is heard, and nothing is warned of.
       const alone = yield* Film.nestOf(prepared, "said")
-      expect(alone.layout?.timing.problems).toEqual([])
+      expect(alone.layout.timing.problems).toEqual([])
     }).pipe(Effect.provide(services)),
   )
 
   it.effect("fails with its name when it can't be laid out, as when it waits on the film", () =>
     Effect.gen(function* () {
-      const error = yield* Film.layout(
+      // A nest fails as a film does: `LayoutError` is all there is to catch.
+      const error: Film.LayoutError = yield* Film.layout(
         Effect.gen(function* () {
           yield* Film.nest("waits", Film.shot(Black, Effect.never), { size: { width: 20, height: 20 } })
           yield* Film.shot(Black, Effect.sleep("1 second"))
         }),
       ).pipe(Effect.flip)
-      expect(error._tag).toBe("NestError")
+      expect(error._tag).toBe("LayoutError")
+      expect(error.nest).toBe("waits")
       expect(error.message).toMatch(/^The nest "waits" can't be laid out: .*wait on the film's timeline either/)
     }),
   )
@@ -631,8 +620,8 @@ describe("Film.nest", () => {
   it.effect("fades its own sounds in its own time, wherever the film plays it", () =>
     Effect.gen(function* () {
       const bed = Sound.synth("bed", { length: "2 seconds", role: "music", render: () => 0.1 })
-      const prepared = yield* Composition.prepare(
-        Film.composition({
+      const prepared = yield* Film.prepare(
+        Film.make({
           video,
           assets,
           timeline: () =>
@@ -663,12 +652,12 @@ describe("Film.nest", () => {
       )
       // From its second 1 to its end, in its own time.
       expect(
-        prepared.layout?.nests
+        prepared.layout.nests
           .get("faded")
           ?.timing.changes.map((change) => [change._tag, change.target, seconds(change.start), seconds(change.end)]),
       ).toEqual([["Fade", "music", 1, 2]])
       // The film's own music isn't faded.
-      expect(prepared.layout?.timing.changes).toEqual([])
+      expect(prepared.layout.timing.changes).toEqual([])
       const [clip] = clipsOf(prepared)
       if (clip === undefined) return expect.fail("the bed is heard")
       // The nest's music, mixed in its own time with its fade, written at 24 kHz, half the mix's
@@ -710,8 +699,8 @@ describe("Film.nest", () => {
 
   it.effect("is drawn in a still of a shot that places it, as in the film's frames, and its own shots alone", () =>
     Effect.gen(function* () {
-      const prepared = yield* Composition.prepare(
-        Film.composition({
+      const prepared = yield* Film.prepare(
+        Film.make({
           video,
           assets,
           timeline: () =>
@@ -742,7 +731,7 @@ describe("Film.nest", () => {
       // One of the nest's own shots, alone, at the nest's size, half a second in.
       const nest = yield* Film.nestOf(prepared, "colors")
       expect(nest.video).toMatchObject({ width: 20, height: 20, durationInFrames: 20 })
-      expect(nest.scenes.map(({ name }) => name)).toEqual(["green", "blue"])
+      expect(nest.shots.map(({ key }) => key)).toEqual(["green", "blue"])
       const blue = yield* Film.still(nest, Fill, { key: "blue", at: "0.5 seconds" })
       expect([blue.width, blue.height]).toEqual([20, 20])
       expect((yield* look(blue)).at(10, 10)).toEqual([0, 0, 255])
@@ -759,8 +748,8 @@ describe("Film.nest", () => {
 
   it.effect("reports what it found likely wrong, named by it, on the film's frame a placement plays it", () =>
     Effect.gen(function* () {
-      const prepared = yield* Composition.prepare(
-        Film.composition({
+      const prepared = yield* Film.prepare(
+        Film.make({
           video,
           assets,
           timeline: () =>
@@ -791,8 +780,8 @@ describe("Film.nest", () => {
         undefined,
       )
       // The problem is the nest's, in its own time; the film has none of its own.
-      expect(prepared.layout?.nests.get("caught")?.timing.problems).toHaveLength(1)
-      expect(prepared.layout?.timing.problems).toEqual([])
+      expect(prepared.layout.nests.get("caught")?.timing.problems).toHaveLength(1)
+      expect(prepared.layout.timing.problems).toEqual([])
       // A second into the nest, placed half a second into the film: frame 15.
       expect(prepared.warnings.map(({ frame }) => frame)).toEqual([15])
       expect(prepared.warnings[0]?.message).toMatch(/^In the nest "caught", in its own time: A fade of the music to -1/)
@@ -804,8 +793,8 @@ describe("Film.nest", () => {
 
   it.effect("reports what a nest placed nowhere found, on the film's first frame", () =>
     Effect.gen(function* () {
-      const prepared = yield* Composition.prepare(
-        Film.composition({
+      const prepared = yield* Film.prepare(
+        Film.make({
           video,
           assets,
           timeline: () =>
@@ -838,8 +827,8 @@ describe("Film.nest", () => {
 
   it.effect("reports a problem of a nest played at a rate whose moments fall between flicks", () =>
     Effect.gen(function* () {
-      const prepared = yield* Composition.prepare(
-        Film.composition({
+      const prepared = yield* Film.prepare(
+        Film.make({
           video,
           assets,
           timeline: () =>
@@ -873,8 +862,8 @@ describe("Film.nest", () => {
 
   it.effect("reports a nest's problem inside another nest on the frame both placements play it", () =>
     Effect.gen(function* () {
-      const prepared = yield* Composition.prepare(
-        Film.composition({
+      const prepared = yield* Film.prepare(
+        Film.make({
           video,
           assets,
           timeline: () =>
@@ -925,7 +914,6 @@ describe("Film.nest", () => {
       expect((yield* Film.nestOf(prepared, "inner")).warnings.map(({ frame }) => frame)).toEqual([10])
       // Its cut, from the layout, has the nests too.
       const layout = prepared.layout
-      if (layout === undefined) return expect.fail("a film has a layout")
       expect(Object.keys(Cut.fromLayout(layout, Moment.FrameRate.make(10)).nests)).toEqual(["inner", "outer"])
     }).pipe(Effect.provide(services)),
   )
@@ -981,8 +969,8 @@ describe("Film.nest", () => {
       const file = path.join(yield* fs.makeTempDirectoryScoped(), "colors.mp4")
       const made = ["-v", "error", "-nostdin", "-y", "-f", "lavfi", "-i", "color=red:s=20x20:d=1", file]
       expect(yield* spawner.exitCode(ChildProcess.make("ffmpeg", made))).toBe(0)
-      const error = yield* Composition.prepare(
-        Film.composition({
+      const error = yield* Film.prepare(
+        Film.make({
           video,
           assets: { ...assets, videos: [Assets.video("colors", file)] },
           timeline: () =>
@@ -1011,7 +999,7 @@ describe("Film.nest", () => {
 
   it.effect("plays a line the whole way when a placement speeds it up", () =>
     Effect.gen(function* () {
-      const film = Film.composition({
+      const film = Film.make({
         video,
         assets,
         timeline: () =>
@@ -1028,8 +1016,8 @@ describe("Film.nest", () => {
               }),
             )
           }),
-      }).pipe(Composition.provide(Narrator.toLayer(fake([]))))
-      const prepared = yield* Composition.prepare(film, undefined)
+      }).pipe(Film.provide(Narrator.toLayer(fake([]))))
+      const prepared = yield* Film.prepare(film, undefined)
       const clip = clipsOf(prepared)[0]
       if (clip === undefined) return yield* Effect.die("no clip")
       // The nest's 1.2 s, mixed at 48 kHz, written at 96 kHz: every sample of it, 0.6 s.
@@ -1088,7 +1076,7 @@ const Whole = Placed("Whole", 40, 20)
 
 it.effect("fits a nest inside a nest into the box its frame lays it out in", () =>
   Effect.gen(function* () {
-    const film = Film.composition({
+    const film = Film.make({
       video: { width: 40, height: 20, fps: 10 },
       assets,
       timeline: () =>
@@ -1120,9 +1108,9 @@ it.effect("fits a nest inside a nest into the box its frame lays it out in", () 
           )
         }),
     })
-    const prepared = yield* Composition.prepare(film, undefined)
+    const prepared = yield* Film.prepare(film, undefined)
     const { look } = yield* skiaOver(prepared.assets)
-    const pixels = yield* look(yield* prepared.sceneAt(Composition.FrameIndex.make(2)))
+    const pixels = yield* look(yield* prepared.sceneAt(Film.FrameIndex.make(2)))
     expect(pixels.at(7, 2)).toEqual([0, 0, 255])
   }).pipe(Effect.provide(services)),
 )

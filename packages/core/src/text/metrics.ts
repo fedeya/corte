@@ -3,7 +3,7 @@ import * as Predicate from "effect/Predicate"
 import * as Schema from "effect/Schema"
 import * as Native from "../internal/native.ts"
 
-/** The face renderers select from a font file. The composition can declare it under any name. */
+/** The face renderers select from a font file. The film can declare it under any name. */
 export const Face = Schema.Struct({
   family: Schema.String,
   weight: Schema.Int,
@@ -76,7 +76,7 @@ type Lay = (runs: ReadonlyArray<TextRun>, spacing: number, options: LayOptions) 
 const LayText: unique symbol = Symbol.for("corte/Fonts/lay")
 const emptyLaid: Laid = { text: "", starts: [], lines: [] }
 
-// A view needs the live faces a composition loaded. Keeping layout on the same value makes a copy
+// A view needs the live faces a film loaded. Keeping layout on the same value makes a copy
 // of the metadata insufficient to act as those faces.
 export class FontSet {
   readonly families: Readonly<Record<string, Metrics>>
@@ -100,7 +100,7 @@ export class FontSet {
   }
 }
 
-/** The composition's loaded faces and the engine that lays text out in them. */
+/** The film's loaded faces and the engine that lays text out in them. */
 export const Fonts = Schema.declare(isLoadedFonts, { expected: "loaded fonts from Assets.fonts or Assets.load" })
 export type Fonts = typeof Fonts.Type
 

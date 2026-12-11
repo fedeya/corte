@@ -1,6 +1,6 @@
 import { expect, it } from "@effect/vitest"
 import { Effect, Schema } from "effect"
-import { Composition, Film, Scene, Transition, Video, VideoUI } from "corte-video"
+import { Film, Scene, Transition, Video, VideoUI } from "corte-video"
 import * as SvgPath from "../src/internal/path-data.ts"
 import { pointThrough } from "../src/render/affine.ts"
 import * as Layout from "../src/render/layout.ts"
@@ -356,8 +356,8 @@ it.effect(
           yield* Effect.sleep("1 second")
           return { x }
         })
-      const prepared = yield* Composition.prepare(
-        Film.composition({
+      const prepared = yield* Film.prepare(
+        Film.make({
           video: { ...viewport, fps: 30 },
           assets: { fonts: [] },
           timeline: () =>
@@ -372,7 +372,7 @@ it.effect(
         [30, [45, 145]],
         [45, [145]],
       ] as const) {
-        const scene = yield* prepared.sceneAt(Composition.FrameIndex.make(index))
+        const scene = yield* prepared.sceneAt(Film.FrameIndex.make(index))
         const inspected = Inspect.layout(scene, loaded.fonts, new Map())
         expect(inspected.filter(({ id }) => id?.endsWith("-marker")).map(({ place }) => place?.left)).toEqual(expected)
         yield* look(scene)

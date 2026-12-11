@@ -1,4 +1,4 @@
-import { Composition, Film, Video } from "corte-video"
+import { Film, Video } from "corte-video"
 import { keyAssets } from "../keys.ts"
 import { Dust, font, type Format, fps, onTwos, per, Print, Printed, Picture, wide } from "../look.ts"
 import { foley, foleyAssets, key } from "../sounds.ts"
@@ -162,7 +162,7 @@ export const director = (f: Format) => {
       return Printed(h, f, now, Picture(h).children(scene, Dust(h, f, now)))
     },
   })
-  return Film.composition({
+  return Film.make({
     video: { width: f.width, height: f.height, fps },
     assets: { fonts: [font.sign, cardFont, typeFont], images: keyAssets, sources: [Print], sounds: foleyAssets },
     timeline: () => Film.shot(Director, cues(sounds), { length: "18 seconds" }),
@@ -182,4 +182,4 @@ export const sounds: ReadonlyArray<Cue> = [
   { at: 14.8, sound: foley.chuckle1, gain: 0.75 },
 ]
 
-export default director(wide).pipe(Composition.entry)
+export default director(wide).pipe(Film.entry)

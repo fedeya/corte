@@ -84,7 +84,7 @@ const colorAt = Effect.fnUntraced(function* (file: string, frame: number) {
 const film = (card: string) =>
   [
     'import { Effect, Schema } from "effect"',
-    'import { Composition, Film, Sound, Video } from "corte-video"',
+    'import { Film, Sound, Video } from "corte-video"',
     'const tick = Sound.synth("tick", { length: "50 millis", render: () => 0.5 })',
     "const Card = Video.view({",
     '  name: "Card",',
@@ -102,7 +102,7 @@ const film = (card: string) =>
     '        .style({ fill: "#E8543A" }),',
     "    ),",
     "})",
-    "export default Film.composition({",
+    "export default Film.make({",
     "  video: { width: 160, height: 90, fps: 30 },",
     "  timeline: () =>",
     "    Effect.gen(function* () {",
@@ -116,7 +116,7 @@ const film = (card: string) =>
     "        }),",
     "      )",
     "    }),",
-    "}).pipe(Composition.entry)",
+    "}).pipe(Film.entry)",
   ].join("\n")
 
 describe("corte render --incremental", () => {

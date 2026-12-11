@@ -2,8 +2,8 @@ import { expect, it } from "@effect/vitest"
 import { Effect, Fiber, FileSystem, Layer, Option, Path, Ref, Schema, Stream } from "effect"
 import { TestClock } from "effect/testing"
 import { assets } from "../../../examples/hello-video/settings.ts"
-import { FrameIndex, make, prepare } from "corte-video/Composition"
-import { Movie, Scene, Skia } from "corte-video"
+import { type Prepared, prepare } from "corte-video/Film"
+import { Film, Moment, Movie, Skia, Video } from "corte-video"
 import { Rasterizer } from "corte-video/Rasterizer"
 import { services } from "../../../tests/support.ts"
 
@@ -11,34 +11,34 @@ const format = { width: 16, height: 16, fps: 10 }
 
 class Glitch extends Schema.TaggedError<Glitch>()("Glitch", { frame: Schema.Int }) {}
 
-// Scenes back to back, each frame a white pixel as far across as its number, but the one that fails.
-const film = (scenes: ReadonlyArray<readonly [string, number]>, failAt?: number) => {
-  let startFrame = 0
-  const spans = scenes.map(([name, durationInFrames]) => {
-    const span = { name, startFrame: FrameIndex.make(startFrame), durationInFrames }
-    startFrame += durationInFrames
-    return span
-  })
-  return make({
-    video: { ...format, durationInFrames: startFrame },
+/** A white pixel as far across as the film's frame. */
+const Pixel = Video.view({
+  name: "Pixel",
+  reads: { time: Video.Time },
+  view: (h) => {
+    const { at, fps } = h.reads.time
+    return h.group.children(
+      h.rect.geometry({ at: { x: Moment.toFrame(at, fps), y: 0 }, width: 1, height: 1 }).style({ fill: "#FFFFFF" }),
+    )
+  },
+})
+
+// Shots back to back, each a number of frames long.
+const film = (shots: ReadonlyArray<readonly [string, number]>) =>
+  Film.make({
+    video: format,
     assets,
-    scenes: spans,
-    prepare: () =>
-      Effect.succeed((frame: FrameIndex) =>
-        frame === failAt
-          ? Effect.fail(new Glitch({ frame }))
-          : Effect.succeed(
-              Scene.Frame({
-                width: format.width,
-                height: format.height,
-                root: Scene.Group({
-                  children: [Scene.Rect({ at: { x: frame, y: 0 }, width: 1, height: 1, radius: 0, fill: "#FFFFFF" })],
-                }),
-              }),
-            ),
-      ),
+    timeline: () =>
+      Effect.forEach(shots, ([key, frames]) => Film.shot(Pixel, { key, length: `${frames / format.fps} seconds` }), {
+        discard: true,
+      }),
   })
-}
+
+/** The film with one frame that fails with an error of its own. */
+const failingAt = <E>(prepared: Prepared<E>, failAt: number): Prepared<E | Glitch> => ({
+  ...prepared,
+  sceneAt: (frame) => (frame === failAt ? Effect.fail(new Glitch({ frame })) : prepared.sceneAt(frame)),
+})
 
 it.live("keeps a frame's own error, with its tag, through the MP4 export", () =>
   Effect.gen(function* () {
@@ -46,15 +46,14 @@ it.live("keeps a frame's own error, with its tag, through the MP4 export", () =>
     const path = yield* Path.Path
     const directory = yield* fs.makeTempDirectoryScoped()
     const output = path.join(directory, "broken.mp4")
-    const prepared = yield* prepare(
-      film(
-        [
+    const prepared = failingAt(
+      yield* prepare(
+        film([
           ["a", 2],
           ["b", 3],
-        ],
-        3,
+        ]),
       ),
-      undefined,
+      3,
     )
     const error = yield* Effect.flip(
       Movie.render(prepared, { output }).pipe(Effect.provide([Skia.layer, Movie.Encoder.layer])),
@@ -69,7 +68,7 @@ it.live("keeps a frame's own error, with its tag, through the MP4 export", () =>
 
 it.live("rasterizes frames concurrently and hands them to the encoder in order", () =>
   Effect.gen(function* () {
-    const prepared = yield* prepare(film([["only", 8]]), undefined)
+    const prepared = yield* prepare(film([["only", 8]]))
     const inFlight = yield* Ref.make(0)
     const peak = yield* Ref.make(0)
     // Later frames finish first, so only the stream's ordering can put them back.
@@ -109,7 +108,7 @@ it.live("rasterizes frames concurrently and hands them to the encoder in order",
 
 it.effect("counts mixing the sound in the render's wall time, as writing the movie", () =>
   Effect.gen(function* () {
-    const prepared = yield* prepare(film([["only", 2]]), undefined)
+    const prepared = yield* prepare(film([["only", 2]]))
     const rasterizer = Rasterizer.of({
       prepare: () =>
         Effect.succeed({
@@ -139,7 +138,6 @@ it.effect("writes only the frames a sink is for, drawn for its format, and says 
         ["a", 2],
         ["b", 3],
       ]),
-      undefined,
     )
     const rasterizer = Rasterizer.of({
       prepare: () =>
@@ -155,14 +153,14 @@ it.effect("writes only the frames a sink is for, drawn for its format, and says 
     })
     const provided = Effect.provide([Layer.succeed(Rasterizer, rasterizer), Layer.succeed(Movie.Encoder, encoder)])
     // Each frame says where it is among those drawn, for a progress bar.
-    const drawn = yield* Movie.frames(prepared, { scene: "b" }).pipe(Stream.runCollect, provided)
+    const drawn = yield* Movie.frames(prepared, { shot: "b" }).pipe(Stream.runCollect, provided)
     expect(drawn.map(({ frame, index, count }) => [frame, index, count])).toEqual([
       [2, 0, 3],
       [3, 1, 3],
       [4, 2, 3],
     ])
-    yield* Movie.frames(prepared, { scene: "b" }).pipe(
-      Stream.run(Movie.sink(prepared, { scene: "b", output: "b.mp4" })),
+    yield* Movie.frames(prepared, { shot: "b" }).pipe(
+      Stream.run(Movie.sink(prepared, { shot: "b", output: "b.mp4" })),
       provided,
     )
     yield* Movie.frames(prepared, { transparent: true }).pipe(
@@ -177,14 +175,14 @@ it.effect("writes only the frames a sink is for, drawn for its format, and says 
         Effect.flip,
         Effect.map((error) => (error._tag === "EncoderError" ? error.reason : error)),
       )
-    const elsewhere = yield* failed({ scene: "b" }, { output: "film.mp4" })
+    const elsewhere = yield* failed({ shot: "b" }, { output: "film.mp4" })
     expect(elsewhere).toMatchObject({ _tag: "UnexpectedFrameError", expected: 0, received: 2 })
     expect(elsewhere.message).toBe(
-      "Movie.sink writes frame 0 next and was given frame 2: give Movie.frames the scene and span you give Movie.sink",
+      "Movie.sink writes frame 0 next and was given frame 2: give Movie.frames the shot and span you give Movie.sink",
     )
-    const short = yield* failed({ scene: "a" }, { output: "film.mp4" })
+    const short = yield* failed({ shot: "a" }, { output: "film.mp4" })
     expect(short.message).toBe(
-      "The movie has 5 frames, and its frame stream ended after 2: draw the frames of the scene and span it's written for",
+      "The movie has 5 frames, and its frame stream ended after 2: draw the frames of the shot and span it's written for",
     )
     const opaque = yield* failed({}, { output: "overlay.mov" })
     expect(opaque.message).toBe(

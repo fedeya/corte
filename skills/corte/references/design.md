@@ -69,5 +69,5 @@ or framing). (For multi-director pilot exploration, see the corte-director skill
 | LinkedIn | 1:2.4 to 2.4:1, 10–60 fps, 5 GB | 3 s to 15 min |
 
 corte's MP4 (`H.264 High`, `yuv420p` BT.709/sRGB, `AAC-LC` 48 kHz, `faststart`) uploads cleanly
-everywhere. For multi-aspect variants, create a second composition reading `Video.Size` (preferred)
+everywhere. For multi-aspect variants, create a second film reading `Video.Size` (preferred)
 or frame 16:9 inside 9:16 over a darkened blurred copy inside the safe box.

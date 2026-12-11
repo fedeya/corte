@@ -32,7 +32,7 @@ export const Slide = Video.view({
 
 ### Windows
 
-A window is written one of four ways. A `start` or an `end` is a moment of the film, such as a mark the timeline returned (see [Films](/docs/compositions)), or a span of time into the shot, `"2 seconds"`. A length is always in words or a `Duration`, never a bare number.
+A window is written one of four ways. A `start` or an `end` is a moment of the film, such as a mark the timeline returned (see [Films](/docs/films)), or a span of time into the shot, `"2 seconds"`. A length is always in words or a `Duration`, never a bare number.
 
 ```ts
 import { Animation, Easing, Video } from "corte-video"
@@ -54,7 +54,7 @@ export const moves = (now: Video.Now, drop: Moment.Moment, land: Moment.Moment, 
 })
 ```
 
-A window opens on the frame its start falls in and is closed from the frame its end falls in, so two windows that meet at a mark never both draw on one frame. `Video.within(now, window)` says whether a window is open, for what is on or off: a color, a weight, a count. `Video.during(h, window, (now) => …)` draws only while it's open (see [Films](/docs/compositions)).
+A window opens on the frame its start falls in and is closed from the frame its end falls in, so two windows that meet at a mark never both draw on one frame. `Video.within(now, window)` says whether a window is open, for what is on or off: a color, a weight, a count. `Video.during(h, window, (now) => …)` draws only while it's open (see [Films](/docs/films)).
 
 For plain arithmetic a view has three numbers, all in seconds: `now.age` since the shot began, `now.remaining` until it ends, and `Video.since(now, mark)` since a mark, below 0 before it. A wheel that turns a quarter turn a second is `rotation: 90 * now.age`.
 

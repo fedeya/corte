@@ -1,10 +1,10 @@
-// A film for tests/source-threads.test.ts, whose sources a render's threads find in its composition
+// A film for tests/source-threads.test.ts, whose sources a render's threads find in its film
 // and draw with the data the render's own thread loaded. Each paints where it was drawn: green on a
 // render's thread, red on the main one, and its `shade` in blue. It takes `wait` milliseconds to
 // draw, and throws when told to.
 import { isMainThread } from "node:worker_threads"
 import { Context, Effect, Layer, Schema, SchemaTransformation } from "effect"
-import { Composition, Film, Pixels, Video } from "corte-video"
+import { Film, Pixels, Video } from "corte-video"
 
 const Params = Schema.Struct({ shade: Schema.Int, wait: Schema.Int, fail: Schema.optionalKey(Schema.Boolean) })
 
@@ -33,7 +33,7 @@ export const Where = Pixels.source("Where", {
   draw: (canvas, params, inputs) => paint(canvas, params, inputs, 255),
 })
 
-/** A service of the film's own, which the composition is provided. */
+/** A service of the film's own, which the film is provided. */
 export class Inkwell extends Context.Service<Inkwell, { readonly green: number }>()("fixtures/Inkwell") {}
 
 // Loaded from the film's service: a thread is sent the ink, 200 green, and never builds the service,
@@ -103,13 +103,13 @@ export const Placing = Pixels.filter("Placing", {
 
 const Blank = Video.view({ name: "Blank", view: (h) => h.group() })
 
-export default Composition.entry(
-  Film.composition({
+export default Film.entry(
+  Film.make({
     video: { width: 4, height: 2, fps: 30 },
     assets: { sources: [Where, Inked, Local, Built, Placing] },
     timeline: () => Film.shot(Blank, { length: "1 second" }),
   }).pipe(
-    Composition.provide(
+    Film.provide(
       Layer.effect(
         Inkwell,
         Effect.sync(() => {

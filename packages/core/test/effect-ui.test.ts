@@ -3,7 +3,7 @@ import { expect, it } from "@effect/vitest"
 import { Effect, Predicate, Queue, Schema, Stream } from "effect"
 import { expectTypeOf } from "vitest"
 import { assets } from "../../../examples/hello-video/settings.ts"
-import { Assets, Composition, Film, Pixels, Replay, Video, VideoUI } from "corte-video"
+import { Assets, Film, Pixels, Replay, Video, VideoUI } from "corte-video"
 import * as Inspect from "../src/render/inspect.ts"
 import { Mono, services } from "../../../tests/support.ts"
 
@@ -203,7 +203,7 @@ it.effect("applies child events in a frame, and rejects Commands in the export a
 
 it.effect("says which component threw, where, and with what", () =>
   Effect.gen(function* () {
-    const Props = Schema.Struct({ frame: Composition.FrameIndex })
+    const Props = Schema.Struct({ frame: Film.FrameIndex })
     const Broken = Video.view({
       name: "Broken",
       props: Props,
@@ -213,7 +213,7 @@ it.effect("says which component threw, where, and with what", () =>
         return h.group()
       },
     })
-    const root = yield* Effect.flip(VideoUI.prerender(Broken, { frame: Composition.FrameIndex.make(5) }, viewport))
+    const root = yield* Effect.flip(VideoUI.prerender(Broken, { frame: Film.FrameIndex.make(5) }, viewport))
     expect(root.reason).toMatchObject({
       _tag: "ComponentFailedError",
       component: "Broken",
@@ -231,13 +231,13 @@ it.effect("says which component threw, where, and with what", () =>
         return h.group(Broken(h, { props: { frame } }))
       },
     })
-    const child = yield* Effect.flip(VideoUI.prerender(Parent, { frame: Composition.FrameIndex.make(9) }, viewport))
+    const child = yield* Effect.flip(VideoUI.prerender(Parent, { frame: Film.FrameIndex.make(9) }, viewport))
     expect(child.reason).toMatchObject({ _tag: "ComponentFailedError", component: "Broken", phase: "view" })
     expect(child.message).toContain("the title is undefined")
   }),
 )
 
-it.effect("draws a stateless view as a whole composition", () =>
+it.effect("draws a stateless view as a whole film", () =>
   Effect.gen(function* () {
     const Bar = Video.view({
       name: "Bar",
@@ -257,13 +257,13 @@ it.effect("draws a stateless view as a whole composition", () =>
       },
     })
     const video = { width: 40, height: 24, fps: 10 }
-    const whole = Film.composition({
+    const whole = Film.make({
       video,
       assets,
       timeline: () => Film.shot(Bar, Effect.succeed({ label: "whole" }), { length: "0.6 seconds" }),
     })
-    const prepared = yield* Composition.prepare(whole, undefined)
-    const scene = yield* prepared.sceneAt(Composition.FrameIndex.make(3))
+    const prepared = yield* Film.prepare(whole, undefined)
+    const scene = yield* prepared.sceneAt(Film.FrameIndex.make(3))
     expect(scene.root.children[0]).toMatchObject({ _tag: "Rect", width: 12 })
   }).pipe(Effect.provide(services)),
 )

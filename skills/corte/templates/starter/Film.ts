@@ -1,4 +1,4 @@
-import { Animation, Composition, Easing, Film, Video } from "corte-video"
+import { Animation, Easing, Film, Video } from "corte-video"
 
 const Roll = Video.view({
   name: "Roll",
@@ -18,9 +18,6 @@ const Roll = Video.view({
   },
 })
 
-export default Composition.entry(
-  Film.composition({
-    video: { width: 1280, height: 720, fps: 30 },
-    timeline: () => Film.shot(Roll, { length: "3 seconds" }),
-  }),
+export default Film.entry(
+  Film.make({ video: { width: 1280, height: 720, fps: 30 }, timeline: () => Film.shot(Roll, { length: "3 seconds" }) }),
 )

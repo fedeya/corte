@@ -4,7 +4,7 @@ import * as Option from "effect/Option"
 import * as Schema from "effect/Schema"
 import * as Command from "effect/cli/Command"
 import * as Flag from "effect/cli/Flag"
-import * as Composition from "@corte/core/Composition"
+import * as Film from "@corte/core/Film"
 import * as MovieInternal from "@corte/core/internal/movie"
 import * as Output from "@corte/core/internal/output"
 import * as Layout from "@corte/core/internal/layout"
@@ -17,7 +17,7 @@ import type * as Cards from "../terminal/cards/index.ts"
 import { answering } from "../terminal/report.ts"
 import * as Monitor from "../terminal/monitor.ts"
 import * as Position from "../reading/position.ts"
-import { namedScene, range, sourceArgs, stillPath } from "../flags.ts"
+import { namedShot, range, sourceArgs, stillPath } from "../flags.ts"
 import { canvasFor, meantAt, prepare } from "../film.ts"
 import { stillFacts, stillOf } from "../still.ts"
 
@@ -36,7 +36,7 @@ export const motion = Command.make(
   {
     ...sourceArgs,
     view: motionViews,
-    scene: namedScene,
+    shot: namedShot,
     range,
     every,
     output: stillPath.pipe(
@@ -47,13 +47,13 @@ export const motion = Command.make(
     ),
   },
   Effect.fn("CLI.motion")(
-    function* ({ composition, input, nest, view, scene, range, every, output }) {
-      const file = yield* near(composition)
-      const prepared = yield* Monitor.spinning(`preparing ${file}`, prepare(composition, input, nest))
+    function* ({ film, input, nest, view, shot: named, range, every, output }) {
+      const file = yield* near(film)
+      const prepared = yield* Monitor.spinning(`preparing ${file}`, prepare(film, input, nest))
       const { fps, width, height, durationInFrames } = prepared.video
       const span = Option.isSome(range) ? yield* Position.toSpan(range.value, fps) : undefined
-      const selected = yield* MovieInternal.select(prepared, { scene: Option.getOrUndefined(scene), span })
-      const startFrame = selected?.startFrame ?? Composition.FrameIndex.make(0)
+      const selected = yield* MovieInternal.select(prepared, { shot: Option.getOrUndefined(named), span })
+      const startFrame = selected?.startFrame ?? Film.FrameIndex.make(0)
       const endFrame = startFrame + (selected?.durationInFrames ?? durationInFrames)
       const names = [...new Set(view.split(",").map((name) => name.trim()))].filter((name) => name !== "")
       const indices = Array.from(
@@ -64,17 +64,17 @@ export const motion = Command.make(
       const frames = yield* Monitor.spinning(
         `following ${names.join(", ")} over ${indices.length} frames`,
         Effect.forEach(indices, (index) =>
-          Effect.map(prepared.sceneAt(Composition.FrameIndex.make(index)), (picture): Motion.Frame => ({
+          Effect.map(prepared.sceneAt(Film.FrameIndex.make(index)), (picture): Motion.Frame => ({
             frame: index,
-            shot: prepared.scenes.find(
+            shot: prepared.shots.find(
               ({ startFrame: start, durationInFrames: length }) => index >= start && index < start + length,
-            )?.name,
+            )?.key,
             instances: Focus.instances(Inspect.layout(picture, prepared.assets.fonts, Layout.sizesOf(prepared.assets))),
           })),
         ),
       )
       // Where each shot starts, from the film's shots rather than the samples: exact however sparse.
-      const cuts = Motion.cutsOf(prepared.scenes, startFrame, endFrame)
+      const cuts = Motion.cutsOf(prepared.shots, startFrame, endFrame)
       const motions = names.map((name) => Motion.analyze(name, frames, cuts, { width, height, fps }))
       const missing = motions.flatMap(({ view: name, drawn }) => (drawn === 0 ? [name] : []))
       if (missing.length > 0) {
@@ -145,7 +145,7 @@ export const motion = Command.make(
   Command.withExamples([
     { command: "corte motion Film.ts --view Ball --json", description: "Where the ball goes over the whole film" },
     {
-      command: "corte motion Film.ts --view Hand,Glove --scene catch --range 1s:2.5s",
+      command: "corte motion Film.ts --view Hand,Glove --shot catch --range 1s:2.5s",
       description: "Two views over a second and a half of one shot",
     },
     {
@@ -153,7 +153,7 @@ export const motion = Command.make(
       description: "Every fifth frame: quicker, and a jump is placed between two samples",
     },
     {
-      command: "corte motion Film.ts --view Ball,Kite --scene sky --output out/paths.png",
+      command: "corte motion Film.ts --view Ball,Kite --shot sky --output out/paths.png",
       description: "Both paths drawn over the shot's first frame, to see them at a glance",
     },
   ]),

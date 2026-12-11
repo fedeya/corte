@@ -12,7 +12,7 @@ A film's sound is whatever its timeline plays: sounds, and the lines its voices 
 
 ```ts
 import { Effect } from "effect"
-import { Composition, Film, Foley, Sound, Video } from "corte-video"
+import { Film, Foley, Sound, Video } from "corte-video"
 
 const pad = Sound.synth("pad", {
   length: "2.5 seconds",
@@ -29,8 +29,8 @@ const Logo = Video.view({
       .children("corte"),
 })
 
-export default Composition.entry(
-  Film.composition({
+export default Film.entry(
+  Film.make({
     video: { width: 1280, height: 720, fps: 30 },
     timeline: () =>
       Effect.gen(function* () {
@@ -105,7 +105,7 @@ corte finds a sound by its name, so make each one once, as a value, rather than 
 
 ```ts
 import { Effect } from "effect"
-import { Assets, Composition, Film, Sound, Video } from "corte-video"
+import { Assets, Film, Sound, Video } from "corte-video"
 
 const Track = Assets.sound("Track", new URL("./track.mp3", import.meta.url), {
   role: "music",
@@ -125,8 +125,8 @@ const Title = Video.view({
       .children("DROP"),
 })
 
-export default Composition.entry(
-  Film.composition({
+export default Film.entry(
+  Film.make({
     video: { width: 1280, height: 720, fps: 30 },
     assets: { sounds: [Track] },
     timeline: () =>
@@ -308,7 +308,7 @@ A voice is a role in the film, declared as a class, the way an Effect service is
 
 ```ts
 import { Effect } from "effect"
-import { Composition, Film, Speech, Video } from "corte-video"
+import { Film, Speech, Video } from "corte-video"
 
 class Director extends Speech.Voice<Director>()("film/Director", { speaker: "DIRECTOR" }) {}
 class Narrator extends Speech.Voice<Narrator>()("film/Narrator") {}
@@ -318,7 +318,7 @@ const Stage = Video.view({
   view: (h) => h.group.style({ fill: "#22203A" }),
 })
 
-export default Film.composition({
+export default Film.make({
   video: { width: 1280, height: 720, fps: 30 },
   timeline: () =>
     Film.shot(
@@ -330,11 +330,11 @@ export default Film.composition({
       }),
     ),
 }).pipe(
-  Composition.provide([
+  Film.provide([
     Director.toLayer(Speech.model("supertonic-3", { voice: "F2", language: "es" })),
     Narrator.toLayer(Speech.model("kokoro", { voice: "bm_george" })),
   ]),
-  Composition.entry,
+  Film.entry,
 )
 ```
 
@@ -342,7 +342,7 @@ export default Film.composition({
 - `say` returns the line's `start` and `end`, which a shot can pass to its view, `stop` to cut it short, and `ended` to wait for wherever it actually ends.
 - `speed` and `caption` change how a line is said, and `gain`, `pan`, `fadeIn`, `fadeOut` and `filters` where it sits in the mix, as a sound's do.
 - A voice's class takes its own `gain`, `pan`, `filters` and the dialogue group it goes `through`, for every line it says (see [The mix](#the-mix)).
-- A voice that isn't cast is a compile error at `Composition.entry`, naming the voice.
+- A voice that isn't cast is a compile error at `Film.entry`, naming the voice.
 
 Each take is cached by its text, voice, speed and intensity, so a line is synthesized once until you change it.
 
@@ -448,7 +448,7 @@ A visualizer, a ring that swells with the bass, a mouth that opens with a voice:
 
 ```ts
 import { Effect, Option, Schema } from "effect"
-import { Composition, Cut, Film, Mix, Sound, Video } from "corte-video"
+import { Cut, Film, Mix, Sound, Video } from "corte-video"
 
 const kick = Sound.synth("kick", {
   length: "0.3 seconds",
@@ -503,8 +503,8 @@ const Pulse = Video.view({
   },
 })
 
-export default Composition.entry(
-  Film.composition({
+export default Film.entry(
+  Film.make({
     video: { width: 1280, height: 720, fps: 30 },
     timeline: () =>
       Film.shot(
@@ -555,7 +555,7 @@ To burn captions into the picture, give the film `captions.draw`. `Captions.box(
 
 ```ts
 import { Effect, Schema } from "effect"
-import { Animation, Captions, Composition, Film, Speech, Video } from "corte-video"
+import { Animation, Captions, Film, Speech, Video } from "corte-video"
 
 class Narrator extends Speech.Voice<Narrator>()("film/Narrator") {}
 
@@ -581,11 +581,11 @@ const Stage = Video.view({
   view: (h) => h.group.style({ fill: "#22203A" }),
 })
 
-export default Film.composition({
+export default Film.make({
   video: { width: 1280, height: 720, fps: 30 },
   timeline: () => Film.shot(Stage, Narrator.say("Every line gets a caption.")),
   captions: { linger: "0.4 seconds", draw: Captions.view(Caption) },
-}).pipe(Composition.provide(Narrator.toLayer(Speech.model("kokoro", { voice: "af_heart" }))), Composition.entry)
+}).pipe(Film.provide(Narrator.toLayer(Speech.model("kokoro", { voice: "af_heart" }))), Film.entry)
 ```
 
 The view gets the caption's `text`, `speaker`, `age` (frames since it appeared) and `remaining` frames. A caption view can also read `Video.Time` and `Cut.Cut`, for example to style captions differently over one shot with `Cut.at` and `Cut.is`. If your view takes other props, map the caption to them: `Captions.view(Caption, (caption) => ({ caption, size: 44 }))`.
