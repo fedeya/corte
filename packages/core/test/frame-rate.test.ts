@@ -206,7 +206,7 @@ describe("frame rates", () => {
           const directory = yield* fs.makeTempDirectoryScoped()
           const output = path.join(directory, "film.mp4")
           const prepared = yield* Film.prepare(fixture(fps))
-          yield* Movie.render(prepared, { output }).pipe(Effect.provide([Skia.layer, Movie.Encoder.layer]))
+          yield* Movie.render(prepared, { output }).pipe(Effect.provide(Skia.layer))
 
           // 2.5 seconds is the frames that start before it: 60 at 23.976, 75 at 29.97, 2.5025 s.
           const count = Number(frameOf(25n * (flicksPerSecond / 10n) - 1n, frames) + 1n)

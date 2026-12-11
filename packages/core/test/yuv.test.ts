@@ -2,7 +2,7 @@ import { expect, it } from "@effect/vitest"
 import { Effect, FileSystem, Option, Path, Stream } from "effect"
 import { ChildProcess, ChildProcessSpawner } from "effect/process"
 import { Movie } from "corte-video"
-import { type ToYuv420, toYuv420, yuv420Bytes } from "../src/internal/yuv.ts"
+import { convert, type ToYuv420, toYuv420, yuv420Bytes } from "../src/internal/yuv.ts"
 import { services } from "../../../tests/support.ts"
 
 const converter = toYuv420.pipe(
@@ -135,6 +135,23 @@ const greysOf = (output: string, decoded: string) =>
     const size = video.width * video.height
     return Array.from({ length: bytes.byteLength / size }, (_, frame) => bytes[frame * size] ?? 0)
   })
+
+it.effect("converts the same in TypeScript, for a machine without the module: each sample within one", () =>
+  Effect.gen(function* () {
+    const native = yield* converter
+    for (const [width, height] of [
+      [34, 18],
+      [5, 3],
+    ] as const) {
+      const rgba = noise(width, height)
+      const { y, u, v } = yield* worst(convert, rgba, width, height)
+      expect(Math.max(y, u, v), `the formula at ${width}×${height}`).toBeLessThanOrEqual(0.51)
+      const [here, there] = yield* Effect.all([convert(rgba, width, height), native(rgba, width, height)])
+      const apart = here.reduce((most, sample, at) => Math.max(most, Math.abs(sample - (there[at] ?? 0))), 0)
+      expect(apart, `the module at ${width}×${height}`).toBeLessThanOrEqual(1)
+    }
+  }).pipe(Effect.provide(services)),
+)
 
 it.live(
   "keeps an MP4's frames in order while it converts several at once",

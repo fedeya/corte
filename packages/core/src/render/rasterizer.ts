@@ -1,9 +1,14 @@
 import * as Context from "effect/Context"
-import type * as Effect from "effect/Effect"
+import * as Effect from "effect/Effect"
+import type * as Option from "effect/Option"
+import type * as Path from "effect/Path"
 import * as Predicate from "effect/Predicate"
 import * as Schema from "effect/Schema"
 import type * as Scope from "effect/Scope"
+import type * as Stream from "effect/Stream"
+import type * as ChildProcessSpawner from "effect/process/ChildProcessSpawner"
 import { FrameIndex } from "../internal/frame.ts"
+import * as PixelCanvas from "../internal/pixel-canvas.ts"
 import type * as Scene from "../scene.ts"
 import type { SourceError } from "../pixels.ts"
 import type { AssetError, Loaded } from "./assets.ts"
@@ -182,7 +187,8 @@ export class RasterError extends Schema.TaggedError<RasterError>("corte/Rasteriz
 export type DrawError = RasterError | MissingAsset | TextWithoutFontError | FrameLayoutError | AssetError | SourceError
 
 /**
- * A rasterizer ready for the frames of one film, with its assets loaded.
+ * A rasterizer ready for the frames of one film, with its assets loaded. A rasterizer of
+ * functions that draw pixels is made with `Rasterizer.make`, whose canvas records through them.
  *
  * @category models
  */
@@ -198,6 +204,187 @@ export interface Canvas {
   ) => Effect.Effect<Uint8Array, DrawError>
   /** The frame as a PNG, transparent where nothing is drawn. */
   readonly png: (frame: Scene.Frame) => Effect.Effect<Uint8Array, DrawError>
+  /**
+   * Records frames into the processes that encode them, without their pixels passing through the
+   * program. It calls `frame` for each one once it has room for it, the parts' frames in turns so
+   * every process is fed, and `frame` hands over what the frame is recorded from with `record`,
+   * which describes it there, in `frame`'s own context and spans, and returns once the frame is
+   * on its way to be drawn. The stream says each frame as it's drawn, `Recorded`, in no order,
+   * and each part once its process has encoded it, `Encoded`, and ends when every part is. It
+   * fails when a frame can't be drawn, when `frame` fails, or with a `PartError` when a part's
+   * process doesn't encode its part, whose other processes it stops; what it said before failing
+   * is still said. It dies when `frame` ends without having recorded its frame. The canvas starts
+   * the processes, and may do it without the program's `ChildProcessSpawner`, as Skia does, which
+   * feeds them from its own threads.
+   */
+  readonly record: <E, R>(
+    options: RecordOptions,
+    frame: (
+      frame: FrameIndex,
+      record: (recordable: Recordable) => Effect.Effect<void, DrawError>,
+    ) => Effect.Effect<void, E, R>,
+  ) => Stream.Stream<Recorded | Encoded, E | DrawError | PartError, R>
+}
+
+/**
+ * A run of consecutive frames and the command that encodes it: a program and its arguments, which
+ * reads the frames on its standard input, one after the other, in `RecordOptions`' `pixels`.
+ *
+ * @category models
+ */
+export interface Part {
+  readonly startFrame: FrameIndex
+  readonly durationInFrames: number
+  readonly command: readonly [string, ...ReadonlyArray<string>]
+}
+
+/**
+ * What `Canvas.record` records: frames of `width` by `height`, into `parts`, `encoding` of them
+ * at once, on `concurrency` cores, the processes' included: the canvas draws as many frames at
+ * once as suits where it draws. The parts are in the film's order and share no frame, and needn't
+ * follow each other: a render that kept some of its pieces records the rest, and a recording
+ * whose parts aren't so fails with a `RasterError`. Each process is fed `pixels`:
+ * `yuv420p`, planar YUV 4:2:0 with BT.709's matrix in the limited range, which has no
+ * transparency, so its frames are drawn over `background`; or `rgba`, straight RGBA as
+ * `Canvas.rgba` gives it, over `background` or transparent without one.
+ *
+ * @category models
+ */
+export type RecordOptions = (
+  | { readonly pixels: "yuv420p"; readonly background: string }
+  | { readonly pixels: "rgba"; readonly background?: string | undefined }
+) & {
+  readonly width: number
+  readonly height: number
+  readonly parts: readonly [Part, ...ReadonlyArray<Part>]
+  readonly encoding: number
+  readonly concurrency: number
+}
+
+/**
+ * What a frame is recorded from: its `scene`, to draw, and `keep` to have its pixels back in
+ * `Recorded`; or its pixels, already drawn, `width × height × 4` bytes of straight RGBA.
+ *
+ * @category models
+ */
+export type Recordable =
+  | { readonly _tag: "Scene"; readonly scene: Scene.Frame; readonly keep?: boolean | undefined }
+  | { readonly _tag: "Pixels"; readonly rgba: Uint8Array }
+
+/**
+ * A small picture of a frame, straight RGBA, for a progress view.
+ *
+ * @category models
+ */
+export interface Thumbnail {
+  readonly width: number
+  readonly height: number
+  readonly rgba: Uint8Array
+}
+
+/**
+ * A frame recorded: drawn, and on its way to its process. How long drawing it took, its average
+ * colour over black, a small picture of it now and then, and its pixels when what it was recorded
+ * from asked to keep them.
+ *
+ * @category models
+ */
+export interface Recorded {
+  readonly _tag: "Recorded"
+  readonly frame: FrameIndex
+  readonly rasterMs: number
+  /** As `#RRGGBB`, which `Scene.Color` reads. */
+  readonly color: string
+  readonly thumbnail: Option.Option<Thumbnail>
+  readonly rgba: Option.Option<Uint8Array>
+}
+
+/**
+ * A part encoded: its process was written every frame of the part and exited with 0. `stderr` is
+ * the end of what it wrote to its standard error, and `part` the part's place among them.
+ *
+ * @category models
+ */
+export interface Encoded {
+  readonly _tag: "Encoded"
+  readonly part: number
+  readonly stderr: string
+}
+
+/**
+ * A part's process couldn't be started: its program isn't installed, most often. `cause` says why.
+ *
+ * @category errors
+ */
+export class ProcessNotStartedError extends Schema.TaggedError<ProcessNotStartedError>(
+  "corte/Rasterizer/ProcessNotStartedError",
+)("ProcessNotStartedError", { cause: Schema.Defect() }) {
+  override get message(): string {
+    return `its process couldn't be started: ${textOf(this.cause)}`
+  }
+}
+
+/**
+ * A part's process exited with an error, whatever it had taken of its frames: its exit `code`, and
+ * the end of what it wrote to its standard error.
+ *
+ * @category errors
+ */
+export class ProcessFailedError extends Schema.TaggedError<ProcessFailedError>("corte/Rasterizer/ProcessFailedError")(
+  "ProcessFailedError",
+  { code: Schema.Int, stderr: Schema.String },
+) {
+  override get message(): string {
+    return `its process exited with code ${this.code}`
+  }
+}
+
+/**
+ * A part's process was ended by a signal that wasn't the recording's, `SIGKILL` when the system
+ * ran out of memory for it: the `signal`, and the end of what it wrote to its standard error.
+ *
+ * @category errors
+ */
+export class ProcessKilledError extends Schema.TaggedError<ProcessKilledError>("corte/Rasterizer/ProcessKilledError")(
+  "ProcessKilledError",
+  { signal: Schema.String, stderr: Schema.String },
+) {
+  override get message(): string {
+    return `its process was ended by ${this.signal}`
+  }
+}
+
+/**
+ * A part's process exited with 0 before it was written every frame of its part: what it encoded
+ * is short. `stderr` is the end of what it wrote to its standard error. A canvas tells by the
+ * write that fails: a process that leaves frames unread which all fit in what its input holds in
+ * wait was written them, and its part is told `Encoded`.
+ *
+ * @category errors
+ */
+export class ProcessLeftEarlyError extends Schema.TaggedError<ProcessLeftEarlyError>(
+  "corte/Rasterizer/ProcessLeftEarlyError",
+)("ProcessLeftEarlyError", { stderr: Schema.String }) {
+  override get message(): string {
+    return "its process exited before taking every frame"
+  }
+}
+
+/**
+ * A part wasn't encoded, and `reason` says how its process ended. `part` is the part's place
+ * among them. A recording fails with the first of its parts that isn't.
+ *
+ * @category errors
+ */
+export class PartError extends Schema.TaggedError<PartError>("corte/Rasterizer/PartError")("PartError", {
+  part: Schema.Int,
+  reason: Schema.Union([ProcessNotStartedError, ProcessFailedError, ProcessKilledError, ProcessLeftEarlyError]),
+}) {
+  override readonly cause = this.reason
+
+  override get message(): string {
+    return `part ${this.part + 1} wasn't encoded: ${this.reason.message}`
+  }
 }
 
 /**
@@ -240,3 +427,36 @@ export class Rasterizer extends Context.Service<
     readonly prepare: (assets: Loaded) => Effect.Effect<Canvas, RasterError, Scope.Scope>
   }
 >()("corte-video/Rasterizer") {}
+
+/**
+ * A `Rasterizer` from what draws a frame to pixels: `prepare` gives, for a film's assets,
+ * what draws its frames, and the canvas made of it records through those pixels, each part's
+ * frames drawn with `rgba`, in order and a few ahead of the part's process, and written to it, as
+ * YUV when that's what the process takes. For a rasterizer of your own, or a test's; Skia's canvas
+ * records without the pixels passing through the program.
+ *
+ * ```ts
+ * import { Effect, Layer } from "effect"
+ * import { Rasterizer } from "corte-video"
+ *
+ * // A rasterizer that draws every frame black.
+ * export const black = Layer.effect(
+ *   Rasterizer.Rasterizer,
+ *   Rasterizer.make(() =>
+ *     Effect.succeed({
+ *       rgba: ({ width, height }) => Effect.succeed(new Uint8Array(width * height * 4)),
+ *       png: () => Effect.succeed(new Uint8Array()),
+ *     }),
+ *   ),
+ * )
+ * ```
+ *
+ * @category constructors
+ */
+export const make = (
+  prepare: (assets: Loaded) => Effect.Effect<Pick<Canvas, "rgba" | "png">, RasterError, Scope.Scope>,
+): Effect.Effect<Rasterizer["Service"], never, ChildProcessSpawner.ChildProcessSpawner | Path.Path> =>
+  Effect.map(Effect.context<ChildProcessSpawner.ChildProcessSpawner | Path.Path>(), (context) => ({
+    prepare: (assets) =>
+      Effect.flatMap(prepare(assets), (pixels) => Effect.provideContext(PixelCanvas.make(pixels), context)),
+  }))

@@ -85,7 +85,7 @@ const seenAndHeard = Effect.fnUntraced(function* (prepared: Film.Prepared<unknow
   const path = yield* Path.Path
   const output = path.join(directory, "film.mp4")
   const wav = path.join(directory, "film.wav")
-  yield* Movie.render(prepared, { output, audio: false }).pipe(Effect.provide([Skia.layer, Movie.Encoder.layer]))
+  yield* Movie.render(prepared, { output, audio: false }).pipe(Effect.provide(Skia.layer))
   yield* Movie.soundtrack(prepared, { output: wav })
   const pixels = yield* decode(["-i", output, "-f", "rawvideo", "-pix_fmt", "gray"])
   const size = video.width * video.height

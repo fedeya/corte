@@ -1,8 +1,10 @@
 mod font;
+mod record;
 
 use std::cell::{Cell, RefCell};
 use std::collections::{BTreeMap, HashMap};
 use std::rc::Rc;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Condvar, Mutex, OnceLock, PoisonError};
 
 // The Space crate registers its Node-API exports in this addon.
@@ -67,12 +69,14 @@ impl Surfaces {
         make: impl FnOnce() -> anyhow::Result<Rasterizer>,
         drawing: Drawing<'_>,
         background: Option<Color>,
+        mut pixels: Vec<u8>,
     ) -> Result<Vec<u8>> {
         let mut renderer = match self.0.iter().position(|(cached, _)| *cached == size) {
             Some(index) => self.0.remove(index).1,
             None => make().map_err(failure)?,
         };
-        let mut pixels = vec![0; renderer.frame_bytes()];
+        // Every pixel is read over: a buffer used before needs no clearing.
+        pixels.resize(renderer.frame_bytes(), 0);
         renderer
             .draw(drawing, &mut pixels, background)
             .map_err(failure)?;
@@ -108,7 +112,14 @@ static WORKERS: Mutex<Workers> = Mutex::new(Workers {
     count: 0,
 });
 static RETURNED: Condvar = Condvar::new();
-const GPU_WORKERS: usize = 2;
+// How many GPU contexts draw at once. Two serve frames asked for one by one, whose pixels go back
+// to JavaScript; a recording, which draws on threads of its own, raises it to what it draws at once.
+static GPU_WORKERS: AtomicUsize = AtomicUsize::new(2);
+const GPU_WORKERS_MOST: usize = 8;
+
+fn gpu_workers_at_least(count: usize) {
+    GPU_WORKERS.fetch_max(count.min(GPU_WORKERS_MOST), Ordering::Relaxed);
+}
 
 struct Lent(Option<Worker>);
 
@@ -133,8 +144,9 @@ fn lend(gpu: &Arc<Gpu>) -> Result<Lent> {
             return Ok(Lent(Some(workers.idle.swap_remove(index))));
         }
         // A context per libuv thread would keep a separate texture and glyph cache on each.
-        if workers.count < GPU_WORKERS || !workers.idle.is_empty() {
-            let other = if workers.count < GPU_WORKERS {
+        let limit = GPU_WORKERS.load(Ordering::Relaxed);
+        if workers.count < limit || !workers.idle.is_empty() {
+            let other = if workers.count < limit {
                 workers.count += 1;
                 None
             } else {
@@ -260,6 +272,31 @@ pub struct SpaceDraw {
 struct PreparedSpace {
     stage: Arc<corte_space::Stage>,
     frames: Vec<corte_space::PreparedFrame>,
+}
+
+/// The 3D a frame draws, made ready on the thread that hands the frame over.
+fn prepared_spaces(
+    stages: Option<Vec<&corte_space::Renderer>>,
+    spaces: Option<Vec<SpaceDraw>>,
+) -> Result<Vec<PreparedSpace>> {
+    let stages = stages.unwrap_or_default();
+    spaces
+        .unwrap_or_default()
+        .into_iter()
+        .map(|draw| {
+            let stage = stages
+                .get(draw.stage as usize)
+                .ok_or_else(|| Error::from_reason(format!("missing Space stage {}", draw.stage)))?
+                .stage();
+            let frames = corte_space::prepare_frames(
+                draw.frames
+                    .iter()
+                    .map(|frame| (frame.json.clone(), frame.rows.as_ref(), frame.palette.as_ref()))
+                    .collect(),
+            )?;
+            Ok(PreparedSpace { stage, frames })
+        })
+        .collect()
 }
 
 struct NativeSpaceBridge<'a> {
@@ -436,6 +473,8 @@ pub struct Render {
     pixels: Vec<Pixels>,
     spaces: Vec<PreparedSpace>,
     output: Output,
+    /// Where the frame's pixels are read into: one used before, or none, which makes one.
+    buffer: Vec<u8>,
 }
 
 /// A `Vec<u8>` handed to JS as an external `Buffer` whose bytes are reported via
@@ -588,12 +627,14 @@ impl Task for Render {
             Output::Rgba { background } => background,
             Output::Png => None,
         };
+        let buffer = std::mem::take(&mut self.buffer);
         let pixels = if let Some(worker) = worker {
             worker.surfaces.draw(
                 self.size,
                 || Rasterizer::gpu(&worker.context, width, height),
                 drawing,
                 background,
+                buffer,
             )
         } else {
             SURFACES.with(|cell| {
@@ -602,6 +643,7 @@ impl Task for Render {
                     || Rasterizer::cpu(width, height),
                     drawing,
                     background,
+                    buffer,
                 )
             })
         }?;
@@ -859,24 +901,7 @@ impl SkiaRasterizer {
         spaces: Option<Vec<SpaceDraw>>,
     ) -> Result<AsyncTask<Render>> {
         let root = env.from_js_value(root)?;
-        let stages = stages.unwrap_or_default();
-        let spaces = spaces
-            .unwrap_or_default()
-            .into_iter()
-            .map(|draw| {
-                let stage = stages
-                    .get(draw.stage as usize)
-                    .ok_or_else(|| Error::from_reason(format!("missing Space stage {}", draw.stage)))?
-                    .stage();
-                let frames = corte_space::prepare_frames(
-                    draw.frames
-                        .iter()
-                        .map(|frame| (frame.json.clone(), frame.rows.as_ref(), frame.palette.as_ref()))
-                        .collect(),
-                )?;
-                Ok(PreparedSpace { stage, frames })
-            })
-            .collect::<Result<Vec<_>>>()?;
+        let spaces = prepared_spaces(stages, spaces)?;
         Ok(AsyncTask::new(Render {
             assets: self
                 .assets
@@ -892,6 +917,7 @@ impl SkiaRasterizer {
             } else {
                 Output::rgba(background)
             },
+            buffer: Vec::new(),
         }))
     }
 
@@ -905,6 +931,49 @@ impl SkiaRasterizer {
 // range, each chroma sample the mean of its 2×2 block, alpha ignored. The Y plane, then U, then V,
 // in one buffer, as FFmpeg's yuv420p reads them. It runs on the libuv pool, so frames convert in
 // parallel while the main thread builds others.
+fn yuv420_bytes(width: u32, height: u32) -> usize {
+    width as usize * height as usize + 2 * (width.div_ceil(2) as usize * height.div_ceil(2) as usize)
+}
+
+fn rgba_into_yuv420(rgba: &[u8], width: u32, height: u32, planes: &mut [u8]) -> Result<()> {
+    use yuvutils_rs::{
+        BufferStoreMut, YuvConversionMode, YuvPlanarImageMut, YuvRange, YuvStandardMatrix,
+        rgba_to_yuv420,
+    };
+    let expected = width as usize * height as usize * 4;
+    if rgba.len() != expected {
+        return Err(Error::from_reason(format!(
+            "a {width}×{height} frame is {expected} bytes of RGBA, not {}",
+            rgba.len()
+        )));
+    }
+    let luma = width as usize * height as usize;
+    let (chroma_width, chroma_height) = (width.div_ceil(2), height.div_ceil(2));
+    let chroma = chroma_width as usize * chroma_height as usize;
+    let (y, uv) = planes.split_at_mut(luma);
+    let (u, v) = uv.split_at_mut(chroma);
+    let mut image = YuvPlanarImageMut {
+        y_plane: BufferStoreMut::Borrowed(y),
+        y_stride: width,
+        u_plane: BufferStoreMut::Borrowed(u),
+        u_stride: chroma_width,
+        v_plane: BufferStoreMut::Borrowed(v),
+        v_stride: chroma_width,
+        width,
+        height,
+    };
+    // Professional rounds to nearest, as the formula does; Balanced rounds luma down.
+    rgba_to_yuv420(
+        &mut image,
+        rgba,
+        width * 4,
+        YuvRange::Limited,
+        YuvStandardMatrix::Bt709,
+        YuvConversionMode::Professional,
+    )
+    .map_err(|error| Error::from_reason(format!("{error}")))
+}
+
 pub struct ToYuv420 {
     rgba: Uint8Array,
     width: u32,
@@ -916,44 +985,8 @@ impl Task for ToYuv420 {
     type JsValue = TrackedBuffer;
 
     fn compute(&mut self) -> Result<Vec<u8>> {
-        use yuvutils_rs::{
-            BufferStoreMut, YuvConversionMode, YuvPlanarImageMut, YuvRange, YuvStandardMatrix,
-            rgba_to_yuv420,
-        };
-        let (width, height) = (self.width, self.height);
-        let expected = width as usize * height as usize * 4;
-        if self.rgba.len() != expected {
-            return Err(Error::from_reason(format!(
-                "a {width}×{height} frame is {expected} bytes of RGBA, not {}",
-                self.rgba.len()
-            )));
-        }
-        let luma = width as usize * height as usize;
-        let (chroma_width, chroma_height) = (width.div_ceil(2), height.div_ceil(2));
-        let chroma = chroma_width as usize * chroma_height as usize;
-        let mut planes = vec![0u8; luma + 2 * chroma];
-        let (y, uv) = planes.split_at_mut(luma);
-        let (u, v) = uv.split_at_mut(chroma);
-        let mut image = YuvPlanarImageMut {
-            y_plane: BufferStoreMut::Borrowed(y),
-            y_stride: width,
-            u_plane: BufferStoreMut::Borrowed(u),
-            u_stride: chroma_width,
-            v_plane: BufferStoreMut::Borrowed(v),
-            v_stride: chroma_width,
-            width,
-            height,
-        };
-        // Professional rounds to nearest, as the formula does; Balanced rounds luma down.
-        rgba_to_yuv420(
-            &mut image,
-            &self.rgba,
-            width * 4,
-            YuvRange::Limited,
-            YuvStandardMatrix::Bt709,
-            YuvConversionMode::Professional,
-        )
-        .map_err(|error| Error::from_reason(format!("{error}")))?;
+        let mut planes = vec![0u8; yuv420_bytes(self.width, self.height)];
+        rgba_into_yuv420(&self.rgba, self.width, self.height, &mut planes)?;
         Ok(planes)
     }
 

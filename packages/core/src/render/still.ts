@@ -129,7 +129,7 @@ const previewOf = (format: "jpeg" | "webp", bytes: Uint8Array) => Effect.map(dec
  * from 1 to 100, is the lossy formats'.
  */
 export const draw = Effect.fnUntraced(function* (
-  canvas: Canvas,
+  canvas: Pick<Canvas, "rgba" | "png">,
   frame: Scene.Frame,
   format: Format,
   quality: number = defaultQuality,
