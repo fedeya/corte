@@ -1,41 +1,25 @@
-import { Sound } from "corte-video"
-import { bar, type Era, fps, jam, startOf, total } from "./timeline.ts"
+import { Easing, Mix, Sound, Tempo } from "corte-video"
+import { Effect, Stream } from "effect"
+import { bpm, type Era } from "./timeline.ts"
 
 // The score, synthesized in TypeScript: one tune, played by each era's instruments. Silent-film
 // piano, a funeral march for the hearse, a clarinet off a record, strings and a harp for color,
-// a theremin for the Moon, a sound chip, a tracker, an FM piano, and today's drop. 120 beats a
-// minute, so a beat is half a second and the picture's bars are the music's.
+// a theremin for the Moon, a sound chip, a tracker, an FM piano, and today's drop.
+//
+// Nothing is laid out in seconds. Each era's section is a list of notes on its beats, and plays on
+// the film's own beat lines while its shot runs (Cuadro.ts starts it), so the picture's bars are
+// the music's. What the music does because of the picture, the tape that jams with the camera,
+// the march that comes in when the film runs again, the strings that bloom with the color, the
+// script plays where it happens.
 
 const rate = 48_000
-const seconds = total / fps
-const length = Math.ceil(seconds * rate)
-const beat = 0.5
+/** Seconds in a beat, for how long a note is held: the film keeps one tempo. */
+const beat = 60 / bpm
 const tau = 2 * Math.PI
 const hz = (note: number) => 440 * 2 ** ((note - 69) / 12)
 
-/** A beat of the whole film, counted from its start, where an era starts. */
-const beatOf = (era: Era) => (startOf(era) / bar) * 4
-
-interface Bus {
-  readonly left: Float32Array
-  readonly right: Float32Array
-}
-const bus = (): Bus => ({ left: new Float32Array(length), right: new Float32Array(length) })
-
 /** A sound at a time: `sample` is called once a sample, in order, from the sound's start. */
 type Sample = (age: number) => number
-
-const add = (into: Bus, at: number, duration: number, pan: number, sample: Sample) => {
-  const first = Math.max(0, Math.round(at * rate))
-  const last = Math.min(length, Math.round((at + duration) * rate))
-  const left = Math.cos(((pan + 1) * Math.PI) / 4)
-  const right = Math.sin(((pan + 1) * Math.PI) / 4)
-  for (let index = first; index < last; index++) {
-    const value = sample((index - first) / rate)
-    into.left[index] = (into.left[index] ?? 0) + value * left
-    into.right[index] = (into.right[index] ?? 0) + value * right
-  }
-}
 
 /** Seeded noise in [-1, 1). */
 const noise = (seed: number) => {
@@ -365,124 +349,414 @@ const chords: ReadonlyArray<readonly [root: number, ReadonlyArray<number>]> = [
 ]
 const chordAt = (index: number) => chords[((index % 4) + 4) % 4] ?? [45, [57, 60, 64]]
 
-const play = (
-  into: Bus,
-  instrument: Instrument,
-  atBeat: number,
-  note: number,
-  beats: number,
-  velocity: number,
-  pan = 0,
-) => {
-  const { duration, sample } = instrument(hz(note), beats * beat, velocity)
-  add(into, atBeat * beat, duration, pan, sample)
-}
-const hit = (into: Bus, atBeat: number, note: Note, pan = 0) =>
-  add(into, atBeat * beat, note.duration, pan, note.sample)
+// ---------------------------------------------------------------------------------------------
+// The buses: each era's band, at its level in the mix, in its own room or through its own machine.
 
-const melody = (
-  into: Bus,
-  instrument: Instrument,
-  atBeat: number,
-  phrase: Phrase,
-  options: {
-    readonly from?: number
-    readonly to?: number
-    readonly transpose?: number
-    readonly stretch?: number
-    readonly velocity?: number
-    readonly pan?: number
-  } = {},
-) => {
-  const { from = 0, to = Infinity, transpose = 0, stretch = 1, velocity = 1, pan = 0 } = options
-  for (const [at, note, beats] of phrase) {
-    if (at < from || at >= to) continue
-    play(into, instrument, atBeat + (at - from) * stretch, note + transpose, beats * stretch, velocity, pan)
-  }
-}
+/** The score's level: every bus is this loud times its own gain. */
+const level = 0.34
 
-/** Stride piano: the bass on one and three, the chord on two and four, a bar per chord. */
-const stride = (into: Bus, instrument: Instrument, fromBar: number, bars: number, chord: number, velocity = 1) => {
-  for (let index = 0; index < bars; index++) {
-    const [root, notes] = chordAt(chord + index)
-    const at = (fromBar + index) * 4
-    play(into, instrument, at, root, 0.9, velocity * 1.1, -0.2)
-    play(into, instrument, at + 2, root + 7, 0.9, velocity, -0.2)
-    for (const offset of [1, 3]) {
-      for (const note of notes) play(into, instrument, at + offset, note, 0.6, velocity * 0.55, 0.15)
-    }
-  }
-}
+const bus = (name: string, gain: number, filters: ReadonlyArray<Mix.Filter> = []) =>
+  Mix.group(name, { role: "music", gain: gain * level, filters })
 
-// Effects on a whole bus.
+const room = (wet: number) => Mix.reverb({ tail: "1.6 seconds", wet })
 
-const onePole = (signal: Float32Array, cutoff: number, high: boolean) => {
-  const a = 1 - Math.exp((-tau * cutoff) / rate)
-  let state = 0
-  for (let index = 0; index < signal.length; index++) {
-    const input = signal[index] ?? 0
-    state += a * (input - state)
-    signal[index] = high ? input - state : state
-  }
-}
-
+/** The pit piano of the silent years, which the jam stops. */
+const Pit = bus("Pit", 1.25)
+/** What the jammed tape plays while the pit is stopped. */
+const Tape = bus("Tape", 1.25)
 /** An old record: what's below 300 and above 3,500 hertz worn away. */
-const gramophone = (into: Bus) => {
-  for (const side of [into.left, into.right]) {
-    onePole(side, 3500, false)
-    onePole(side, 3500, false)
-    onePole(side, 300, true)
-  }
+const Gramophone = bus("Gramophone", 1.9, [Mix.highpass(300), Mix.lowpass(3500)])
+const Orchestra = bus("Orchestra", 1.6, [room(0.3)])
+const Space = bus("Space", 1.15, [room(0.45)])
+const Chip = bus("Chip", 1.8)
+const Deck = bus("Deck", 1.2)
+const Studio = bus("Studio", 1, [room(0.2)])
+const Club = bus("Club", 1, [room(0.15)])
+const Floor = bus("Floor", 1.35)
+/** The drop's synths, ducked on every beat as a compressor keyed to the kick would. */
+const Synths = bus("Synths", 1.3, [room(0.15)])
+
+// ---------------------------------------------------------------------------------------------
+// Notes, as the film plays them.
+
+/** A note's sound and its samples: made once, since an instrument keeps state from one sample to the next. */
+interface Tone {
+  readonly sound: Sound.Sound
+  readonly samples: Float32Array
 }
 
-/** A room, after Schroeder: four combs into two allpasses, a little different on each side. */
-const reverb = (from: Bus, into: Bus, amount: number) => {
-  const combs = [1687, 1601, 2053, 2251]
-  const passes = [556, 441]
-  ;(
-    [
-      [from.left, into.left, 0],
-      [from.right, into.right, 23],
-    ] as const
-  ).forEach(([input, output, spread]) => {
-    const lines = combs.map((size) => ({ buffer: new Float32Array(size + spread), index: 0, low: 0 }))
-    const filters = passes.map((size) => ({ buffer: new Float32Array(size + spread), index: 0 }))
-    for (let index = 0; index < length; index++) {
-      const dry = input[index] ?? 0
-      let wet = 0
-      for (const line of lines) {
-        const out = line.buffer[line.index] ?? 0
-        line.low = out * 0.7 + line.low * 0.3
-        line.buffer[line.index] = dry + line.low * 0.84
-        line.index = (line.index + 1) % line.buffer.length
-        wet += out
-      }
-      for (const filter of filters) {
-        const delayed = filter.buffer[filter.index] ?? 0
-        const value = -0.5 * wet + delayed
-        filter.buffer[filter.index] = wet + 0.5 * value
-        filter.index = (filter.index + 1) % filter.buffer.length
-        wet = value
-      }
-      output[index] = (output[index] ?? 0) + wet * amount * 0.25
+const tones = new Map<string, Tone>()
+
+/** The tone under `name`, made the first time it's asked for: a film finds each sound by its name. */
+const toneOf = (name: string, note: () => Note): Tone => {
+  const known = tones.get(name)
+  if (known !== undefined) return known
+  const { duration, sample } = note()
+  const samples = Float32Array.from({ length: Math.round(duration * rate) }, (_, index) => sample(index / rate))
+  const tone = {
+    sound: Sound.fromSamples(`score/${name}`, { sampleRate: rate, channels: [samples], role: "music" }),
+    samples,
+  }
+  tones.set(name, tone)
+  return tone
+}
+
+/** An instrument under the name its notes are found by. */
+interface Voice {
+  readonly name: string
+  readonly instrument: Instrument
+}
+const voice = (name: string, instrument: Instrument): Voice => ({ name, instrument })
+
+const honky = voice("honky piano", piano(0.55))
+const parlor = voice("parlor piano", piano(0.2))
+const grand = voice("piano", piano(0))
+const bells = voice("glockenspiel", glockenspiel)
+const reed = voice("clarinet", clarinet)
+const violins = voice("strings", strings)
+const lead = voice("pulse lead", pulse(0.5))
+const arp = voice("pulse arp", pulse(0.25))
+const triangle = voice("chip triangle", chipTriangle)
+const bassline = voice("acid", acid)
+const saws = voice("supersaw", supersaw)
+const rhodes = voice("electric piano", electricPiano)
+const chime = voice("bell", bell)
+const wash = voice("pad", pad)
+const low = voice("sub", sub)
+
+/** One note of a section: what plays, through which bus, and the beat of the section it plays on. */
+interface Cue {
+  readonly at: number
+  readonly tone: Tone
+  readonly gain: number
+  readonly pan: number
+  readonly through: Mix.Group<"music">
+}
+
+/** A section being written: its notes, in any order. */
+class Part {
+  readonly cues: Array<Cue> = []
+  private readonly through: Mix.Group<"music">
+  constructor(through: Mix.Group<"music">) {
+    this.through = through
+  }
+  /** A note of `instrument` on beat `at`, held `beats` beats. */
+  play(instrument: Voice, at: number, note: number, beats: number, velocity: number, pan = 0) {
+    const tone = toneOf(`${instrument.name} ${note} ${beats}`, () => instrument.instrument(hz(note), beats * beat, 1))
+    this.cues.push({ at, tone, gain: velocity, pan, through: this.through })
+  }
+  /** A drum, or any sound that isn't a note, on beat `at`. */
+  hit(name: string, at: number, drum: () => Note, velocity = 1, pan = 0) {
+    this.cues.push({ at, tone: toneOf(name, drum), gain: velocity, pan, through: this.through })
+  }
+  /** A phrase from beat `at`: all of it, or its notes from `from` to `to`. */
+  melody(
+    instrument: Voice,
+    at: number,
+    phrase: Phrase,
+    options: {
+      readonly from?: number
+      readonly to?: number
+      readonly transpose?: number
+      readonly velocity?: number
+      readonly pan?: number
+    } = {},
+  ) {
+    const { from = 0, to = Infinity, transpose = 0, velocity = 1, pan = 0 } = options
+    for (const [position, note, beats] of phrase) {
+      if (position < from || position >= to) continue
+      this.play(instrument, at + position - from, note + transpose, beats, velocity, pan)
     }
-  })
+  }
+  /** Stride piano: the bass on one and three, the chord on two and four, a bar per chord. */
+  stride(instrument: Voice, fromBar: number, bars: number, chord: number, velocity = 1) {
+    for (let index = 0; index < bars; index++) {
+      const [root, notes] = chordAt(chord + index)
+      const at = (fromBar + index) * 4
+      this.play(instrument, at, root, 0.9, velocity * 1.1, -0.2)
+      this.play(instrument, at + 2, root + 7, 0.9, velocity, -0.2)
+      for (const offset of [1, 3]) {
+        for (const note of notes) this.play(instrument, at + offset, note, 0.6, velocity * 0.55, 0.15)
+      }
+    }
+  }
 }
 
 /**
- * The camera jams, and so does the music: the last sixteenth repeats, the tape slows to a stop,
- * and there's silence until the film runs again.
+ * Notes mixed down to samples in hand, in stereo, from `from` seconds for `seconds`: for what's
+ * done to a stretch of music as a tape would, which the notes one by one can't be asked for.
  */
-const jamTape = (into: Bus, at: number, until: number) => {
-  const start = Math.round(at * rate)
+const mixdown = (cues: ReadonlyArray<Cue>, from: number, seconds: number) => {
+  const length = Math.round(seconds * rate)
+  const first = Math.round(from * rate)
+  const left = new Float32Array(length)
+  const right = new Float32Array(length)
+  for (const { at, tone, gain, pan } of cues) {
+    const start = Math.round(at * beat * rate) - first
+    const angle = ((pan + 1) * Math.PI) / 4
+    for (let index = Math.max(0, start); index < Math.min(length, start + tone.samples.length); index++) {
+      const value = (tone.samples[index - start] ?? 0) * gain
+      left[index] = (left[index] ?? 0) + value * Math.cos(angle)
+      right[index] = (right[index] ?? 0) + value * Math.sin(angle)
+    }
+  }
+  return [left, right] as const
+}
+
+/** A section's notes, each on its beat line as the film reaches it, until the shot it's forked in ends. */
+const playing = (cues: ReadonlyArray<Cue>) =>
+  Tempo.lines("beat", { orNow: true }).pipe(
+    Stream.zipWithIndex,
+    Stream.runForEach(([, index]) =>
+      Effect.forEach(
+        cues.filter(({ at }) => Math.floor(at) === index),
+        ({ at, tone, gain, pan, through }) =>
+          Effect.flatMap(Tempo.beats(at - index), (offset) => Sound.play(tone.sound, { offset, gain, pan, through })),
+        { discard: true },
+      ),
+    ),
+  )
+
+// ---------------------------------------------------------------------------------------------
+// The film, era by era: each section's notes, on the beats of its own shot.
+
+const sections: Readonly<Record<Era, () => ReadonlyArray<Cue>>> = {
+  // The pit piano: a bar of the picture alone, then stride, and the tune from the fourth bar.
+  horse: () => {
+    const pit = new Part(Pit)
+    pit.stride(honky, 1, 4, 0, 0.8)
+    pit.melody(honky, 12, theme, { to: 8, velocity: 0.9, pan: 0.1 })
+    return pit.cues
+  },
+  // The tune goes on, as if nothing were about to happen. The jam stops it: `jammed`.
+  jam: () => {
+    const pit = new Part(Pit)
+    pit.stride(honky, 0, 2, 0, 0.8)
+    pit.melody(honky, 0, theme, { from: 8, velocity: 0.9, pan: 0.1 })
+    return pit.cues
+  },
+  // The Moon: the tune again, a glockenspiel doubling it, and a thud when the rocket lands.
+  moon: () => {
+    const pit = new Part(Pit)
+    pit.stride(honky, 0, 3, 0, 0.75)
+    pit.melody(honky, 0, theme, { to: 12, velocity: 0.85, pan: 0.1 })
+    pit.melody(bells, 0, theme, { to: 12, transpose: 12, velocity: 0.8, pan: 0.4 })
+    pit.play(honky, 7, 33, 2, 1.2)
+    pit.play(honky, 7, 45, 2, 1)
+    return pit.cues
+  },
+  // A clarinet, off a record.
+  talkie: () => {
+    const record = new Part(Gramophone)
+    record.stride(parlor, 0, 3, 0, 0.7)
+    record.melody(reed, 0, theme, { to: 8, velocity: 0.9, pan: -0.1 })
+    record.melody(reed, 8, theme, { from: 12, velocity: 0.9, pan: -0.1 })
+    return record.cues
+  },
+  // Gray, before the color: one soft chord. The harp and the strings come with the color, `blooms`,
+  // and from the third bar the strings are on the beat again.
+  color: () => {
+    const band = new Part(Orchestra)
+    for (const note of [57, 60, 64]) band.play(grand, 0, note, 5, 0.5)
+    for (const note of [50, 62, 66, 69, 74]) band.play(violins, 8, note, 2, 1)
+    for (const note of [52, 64, 68, 71, 76]) band.play(violins, 10, note, 2, 1)
+    return band.cues
+  },
+  // Pads, and a theremin: the tune, half as fast, gliding from note to note.
+  tv: () => {
+    const space = new Part(Space)
+    ;[0, 1, 2].forEach((index) => {
+      const [root, notes] = chordAt(index)
+      for (const note of [root - 12, ...notes]) space.play(wash, 4 + index * 4, note, 4, 0.9)
+    })
+    const notes = theme.filter(([position]) => position < 6)
+    space.hit(
+      "theremin",
+      4,
+      () => {
+        let frequency = hz(69)
+        let phase = 0
+        return {
+          duration: 12 * beat,
+          sample: (age) => {
+            const position = age / beat / 2
+            const current = [...notes].reverse().find(([from]) => from <= position) ?? notes[0]
+            frequency += (hz(current?.[1] ?? 69) - frequency) * 0.0009
+            phase += (frequency * (1 + 0.01 * Math.sin(tau * 6 * age))) / rate
+            return (Math.sin(tau * phase) + 0.12 * Math.sin(2 * tau * phase)) * Math.min(1, age * 3) * 0.13
+          },
+        }
+      },
+      1,
+      0.1,
+    )
+    return space.cues
+  },
+  // A sound chip: an arpeggio, a triangle for the bass, noise for the drums, and the tune.
+  pixels: () => {
+    const chip = new Part(Chip)
+    for (let index = 0; index < 3; index++) {
+      const [root, notes] = chordAt(index)
+      for (let step = 0; step < 16; step++) {
+        const at = index * 4 + step / 4
+        chip.play(arp, at, (notes[step % 3] ?? 60) + 12, 0.22, 0.6, 0.3)
+        if (step % 2 === 0) chip.play(triangle, at, root, 0.45, 1)
+        if (step % 2 === 1) chip.hit("chip noise", at, () => chipNoise(false), 0.8, -0.2)
+        if (step % 8 === 4 && at >= 6) chip.hit("chip crash", at, () => chipNoise(true))
+      }
+    }
+    chip.melody(lead, 0, theme, { to: 8, velocity: 0.8, pan: -0.2 })
+    return chip.cues
+  },
+  // A tracker: an acid riff, and from the middle of the second bar the drums and the tune.
+  demo: () => {
+    const deck = new Part(Deck)
+    const riff = [0, 0, 12, 0, 3, 0, 10, 0, 0, 7, 0, 12, 0, 5, 3, 0]
+    for (let index = 0; index < 3; index++) {
+      const [root] = chordAt(index)
+      for (let step = 0; step < 16; step++) {
+        const at = index * 4 + step / 4
+        deck.play(bassline, at, root + 12 + (riff[step] ?? 0), 0.2, step % 4 === 0 ? 1 : 0.75, 0)
+        deck.hit(`hat ${step}`, at, () => hat(false, 1, step), step % 2 === 0 ? 0.6 : 1, 0.3)
+        if (at >= 6) {
+          if (step % 4 === 0) deck.hit("kick", at, () => kick())
+          if (step % 8 === 4) deck.hit("snare 3", at, () => snare(), 1, -0.1)
+        }
+      }
+    }
+    deck.melody(saws, 6, theme, { to: 6, velocity: 1.1, pan: 0.15 })
+    return deck.cues
+  },
+  // The nineties: an electric piano, a sub, a drum machine, and the tune on a bell.
+  triangles: () => {
+    const studio = new Part(Studio)
+    for (let index = 0; index < 4; index++) {
+      const [root, notes] = chordAt(index)
+      const at = index * 4
+      for (const offset of [0, 1.5, 3]) {
+        for (const note of notes) studio.play(rhodes, at + offset, note, 1, 0.7, 0.2)
+      }
+      studio.play(low, at, root, 1.5, 1)
+      studio.play(low, at + 2.5, root, 1.5, 0.9)
+      for (const offset of [0, 1.75, 2.5]) studio.hit("kick", at + offset, () => kick(), 0.8)
+      for (const offset of [1, 3]) studio.hit("snare 3", at + offset, () => snare(), 0.8)
+      for (let step = 0; step < 8; step++) {
+        studio.hit(
+          `${step % 4 === 3 ? "open hat" : "hat"} ${step}`,
+          at + step / 2,
+          () => hat(step % 4 === 3, 1, step),
+          0.7,
+          0.25,
+        )
+      }
+    }
+    studio.melody(chime, 8, theme, { to: 8, velocity: 1, pan: -0.2 })
+    return studio.cues
+  },
+  // Today: a clock, a build, four stabs under the four words, and a bar of nothing before the drop.
+  now: () => {
+    const club = new Part(Club)
+    for (let step = 0; step < 24; step++) {
+      club.hit(`hat ${step}`, step / 2, () => hat(false, 1, step), step % 2 === 0 ? 1 : 0.5, 0.4)
+    }
+    for (let index = 0; index < 3; index++) {
+      club.play(low, index * 4, 33, 1, 0.8)
+      for (const note of [57, 60, 64]) club.play(wash, index * 4, note, 4, 0.5)
+    }
+    // The build: a roll that tightens.
+    for (let step = 0; step < 8; step++) club.hit(`snare ${step}`, 8 + step / 4, () => snare(1, step), 0.25 + step / 16)
+    for (let step = 0; step < 16; step++) {
+      club.hit(`snare ${step + 20}`, 10 + step / 8, () => snare(1, step + 20), 0.6 + step / 40)
+    }
+    const stabs = [
+      [57, 60, 64, 69],
+      [53, 57, 60, 65],
+      [55, 59, 62, 67],
+      [57, 61, 64, 69],
+    ]
+    stabs.forEach((notes, index) => {
+      for (const note of notes) club.play(saws, 12 + index, note, 0.6, 1.3, 0)
+      club.play(low, 12 + index, (notes[0] ?? 57) - 24, 0.6, 1)
+      club.hit("kick", 12 + index, () => kick())
+    })
+    club.hit("crash", 12, () => crash())
+    return club.cues
+  },
+  // The drop: a low A swelling under it, the tune in two octaves over four on the floor, then the
+  // pit piano again, the tune's last notes, and the end.
+  corte: () => {
+    const club = new Part(Club)
+    club.play(wash, 0, 33, 4, 1.4)
+    const floor = new Part(Floor)
+    const synths = new Part(Synths)
+    const pit = new Part(Pit)
+    floor.hit("crash", 0, () => crash(), 1.3)
+    for (let index = 0; index < 4; index++) {
+      const [root, notes] = chordAt(index)
+      const at = index * 4
+      for (let step = 0; step < 4; step++) {
+        floor.hit("kick", at + step, () => kick())
+        if (step % 2 === 1) floor.hit(`snare ${step}`, at + step, () => snare(1, step), 1.1)
+        floor.hit(`open hat ${step}`, at + step + 0.5, () => hat(true, 1, step), 0.9, 0.3)
+        floor.play(low, at + step, root - 12, 0.5, 1)
+        floor.play(low, at + step + 0.5, root - 12, 0.45, 0.8)
+      }
+      for (const note of [...notes, (notes[0] ?? 57) + 12]) synths.play(saws, at, note, 4, 1, 0)
+    }
+    synths.melody(saws, 0, theme, { velocity: 1.4, transpose: 12, pan: 0.1 })
+    synths.melody(saws, 0, theme, { velocity: 0.8, pan: -0.1 })
+    ;[76, 74, 72, 71].forEach((note, index) => pit.play(honky, 16 + index / 2, note, 0.5, 0.79))
+    for (const note of [33, 45, 57, 60, 64, 69]) pit.play(honky, 18, note, 4, 0.88)
+    return [...club.cues, ...floor.cues, ...synths.cues, ...pit.cues]
+  },
+}
+
+const written = new Map<Era, ReadonlyArray<Cue>>()
+
+/** An era's notes, written the first time they're asked for. */
+const cuesOf = (era: Era): ReadonlyArray<Cue> => {
+  const known = written.get(era)
+  if (known !== undefined) return known
+  const cues = sections[era]()
+  written.set(era, cues)
+  return cues
+}
+
+/** Ducks the drop's synths on every beat of its four bars, and lets them back up before the next. */
+const pump = Tempo.lines("beat", { orNow: true }).pipe(
+  Stream.take(16),
+  Stream.runForEach(() =>
+    Effect.forkScoped(
+      Effect.sleep("20 millis").pipe(
+        Mix.fade(Synths, { to: 0.35, release: { over: "0.3 seconds", easing: Easing.easeOut } }),
+      ),
+    ),
+  ),
+)
+
+/**
+ * An era's section of the score, from its first beat on, on the film's beat lines. Cuadro.ts forks
+ * it in the era's shot, and it stops when the shot ends, its last notes ringing on.
+ */
+export const score = (era: Era) =>
+  era === "corte"
+    ? Effect.asVoid(Effect.all([playing(cuesOf(era)), pump], { concurrency: "unbounded" }))
+    : playing(cuesOf(era))
+
+/**
+ * The camera jams on beat `at` of its era, and so does the music: the last sixteenth repeats, the
+ * tape slows to a stop, and the pit is silent for as long as `until` takes, when the film runs again.
+ */
+export const jammed = <A, E, R>(at: number, until: Effect.Effect<A, E, R>) => {
   const chunk = Math.round((beat / 4) * rate)
   const stutter = Math.round(0.42 * rate)
   const slow = Math.round(0.5 * rate)
-  const end = Math.round(until * rate)
-  for (const side of [into.left, into.right]) {
-    const source = side.slice(start - chunk, start + slow)
+  // What the pit was playing round the jam: the sixteenth before it, and the half second after.
+  const heard = mixdown(cuesOf("jam"), at * beat - chunk / rate, (chunk + slow) / rate + 0.01)
+  const tape = heard.map((source) => {
+    const side = new Float32Array(stutter + slow)
     for (let index = 0; index < stutter; index++) {
-      side[start + index] = (source[index % chunk] ?? 0) * (1 - (index / stutter) * 0.5)
+      side[index] = (source[index % chunk] ?? 0) * (1 - (index / stutter) * 0.5)
     }
     let position = chunk
     for (let index = 0; index < slow; index++) {
@@ -490,286 +764,76 @@ const jamTape = (into: Bus, at: number, until: number) => {
       position += speed
       const whole = Math.floor(position)
       const value = (source[whole] ?? 0) + ((source[whole + 1] ?? 0) - (source[whole] ?? 0)) * (position - whole)
-      side[start + stutter + index] = value * 0.8 * speed
+      side[stutter + index] = value * 0.8 * speed
     }
-    for (let index = start + stutter + slow; index < end; index++) side[index] = 0
-  }
-}
-
-/** Ducks a bus on every beat, as a compressor keyed to the kick would. */
-const pump = (into: Bus, fromBeat: number, toBeat: number) => {
-  for (const side of [into.left, into.right]) {
-    for (
-      let index = Math.round(fromBeat * beat * rate);
-      index < Math.min(length, Math.round(toBeat * beat * rate));
-      index++
-    ) {
-      const since = (index / rate) % beat
-      side[index] = (side[index] ?? 0) * (1 - 0.65 * Math.exp(-since * 10))
-    }
-  }
-}
-
-const mix = (into: Bus, from: Bus, gain = 1) => {
-  for (let index = 0; index < length; index++) {
-    into.left[index] = (into.left[index] ?? 0) + (from.left[index] ?? 0) * gain
-    into.right[index] = (into.right[index] ?? 0) + (from.right[index] ?? 0) * gain
-  }
-}
-
-// The film, era by era.
-
-const jamAt = (beatOf("jam") + jam.catches) * beat
-const resumeBeat = beatOf("jam") + jam.resumes
-
-const silent = (master: Bus) => {
-  const keys = bus()
-  const honky = piano(0.55)
-  const horse = beatOf("horse")
-  stride(keys, honky, 1, 6, 0, 0.8)
-  melody(keys, honky, horse + 12, theme, { velocity: 0.9, pan: 0.1 })
-  jamTape(keys, jamAt, resumeBeat * beat)
-  // The hearse: the march, slow and low, over a drone of open fifths.
-  const funeral = bus()
-  for (let index = 0; index < 8; index++) {
-    play(funeral, honky, resumeBeat + index, 45, 0.9, 0.9, -0.2)
-    play(funeral, honky, resumeBeat + index, 52, 0.9, 0.6, -0.2)
-  }
-  melody(funeral, honky, resumeBeat, march, { velocity: 1, transpose: -12 })
-  // A run up the keys, into the cut.
-  ;[57, 60, 64, 67, 69, 72, 76, 79].forEach((note, index) =>
-    play(funeral, honky, resumeBeat + 8 + index * 0.25, note, 0.3, 0.7, 0.2),
-  )
-  // The Moon: the tune again, a glockenspiel doubling it, and a thud when the rocket lands.
-  const moon = beatOf("moon")
-  stride(keys, honky, moon / 4, 3, 0, 0.75)
-  melody(keys, honky, moon, theme, { to: 12, velocity: 0.85, pan: 0.1 })
-  melody(keys, glockenspiel, moon, theme, { to: 12, transpose: 12, velocity: 0.8, pan: 0.4 })
-  play(keys, honky, moon + 7, 33, 2, 1.2)
-  play(keys, honky, moon + 7, 45, 2, 1)
-  mix(master, keys, 1.25)
-  mix(master, funeral, 1.25)
-}
-
-const talkie = (master: Bus) => {
-  const record = bus()
-  const at = beatOf("talkie")
-  stride(record, piano(0.2), at / 4, 3, 0, 0.7)
-  melody(record, clarinet, at, theme, { to: 8, velocity: 0.9, pan: -0.1 })
-  melody(record, clarinet, at + 8, theme, { from: 12, velocity: 0.9, pan: -0.1 })
-  gramophone(record)
-  mix(master, record, 1.9)
-}
-
-const color = (master: Bus, room: Bus) => {
-  const at = beatOf("color")
-  const bloom = (startOf("color") + 74) / fps / beat
-  const band = bus()
-  // Gray, before the color: one soft chord.
-  for (const note of [57, 60, 64]) play(band, piano(0), at, note, bloom - at, 0.5)
-  // A harp, up the A major scale, and the strings bloom.
-  const harp = [57, 59, 61, 62, 64, 66, 68, 69, 71, 73, 74, 76, 78, 80, 81, 85]
-  harp.forEach((note, index) => play(band, pluck(index), bloom - 0.7 + index * 0.1, note, 1, 0.8, -0.5 + index / 16))
-  const end = at + 12
-  for (const note of [45, 57, 61, 64, 69, 73]) {
-    play(band, strings, bloom, note, at + 8 - bloom, 1, note % 2 === 0 ? -0.3 : 0.3)
-  }
-  for (const note of [50, 62, 66, 69, 74]) play(band, strings, at + 8, note, 2, 1, 0)
-  for (const note of [52, 64, 68, 71, 76]) play(band, strings, at + 10, note, end - at - 10, 1, 0)
-  for (let index = 0; index < 14; index++) {
-    play(
-      band,
-      glockenspiel,
-      bloom + 1 + index * 0.5,
-      [81, 85, 88, 93][index % 4] ?? 81,
-      0.5,
-      0.5,
-      Math.sin(index) * 0.6,
-    )
-  }
-  mix(master, band, 1.4)
-  mix(room, band, 0.8)
-}
-
-const television = (master: Bus, room: Bus) => {
-  const at = beatOf("tv")
-  const space = bus()
-  ;[0, 1, 2].forEach((index) => {
-    const [root, notes] = chordAt(index)
-    for (const note of [root - 12, ...notes]) play(space, pad, at + 4 + index * 4, note, 4, 0.9)
+    return side
   })
-  // A theremin: the tune, half as fast, gliding from note to note.
-  const notes = theme.filter(([position]) => position < 6)
-  let frequency = hz(69)
-  let phase = 0
-  const start = (at + 4) * beat
-  add(space, start, 6 * 2 * beat, 0.1, (age) => {
-    const position = age / beat / 2
-    const current = [...notes].reverse().find(([from]) => from <= position) ?? notes[0]
-    const target = hz(current?.[1] ?? 69)
-    frequency += (target - frequency) * 0.0009
-    phase += (frequency * (1 + 0.01 * Math.sin(tau * 6 * age))) / rate
-    return (Math.sin(tau * phase) + 0.12 * Math.sin(2 * tau * phase)) * Math.min(1, age * 3) * 0.13
-  })
-  mix(master, space, 1)
-  mix(room, space, 1.2)
-}
-
-const chiptune = (master: Bus) => {
-  const at = beatOf("pixels")
-  const chip = bus()
-  for (let index = 0; index < 3; index++) {
-    const [root, notes] = chordAt(index)
-    for (let step = 0; step < 16; step++) {
-      play(chip, pulse(0.25), at + index * 4 + step / 4, (notes[step % 3] ?? 60) + 12, 0.22, 0.6, 0.3)
-      if (step % 2 === 0) play(chip, chipTriangle, at + index * 4 + step / 4, root, 0.45, 1)
-      if (step % 2 === 1) hit(chip, at + index * 4 + step / 4, chipNoise(false, 0.8), -0.2)
-      if (step % 8 === 4 && at + index * 4 + step / 4 >= at + 6) hit(chip, at + index * 4 + step / 4, chipNoise(true))
-    }
-  }
-  melody(chip, pulse(0.5), at, theme, { to: 8, velocity: 0.8, pan: -0.2 })
-  mix(master, chip, 1.8)
-}
-
-const tracker = (master: Bus) => {
-  const at = beatOf("demo")
-  const deck = bus()
-  const riff = [0, 0, 12, 0, 3, 0, 10, 0, 0, 7, 0, 12, 0, 5, 3, 0]
-  for (let index = 0; index < 3; index++) {
-    const [root] = chordAt(index)
-    for (let step = 0; step < 16; step++) {
-      const time = at + index * 4 + step / 4
-      play(deck, acid, time, root + 12 + (riff[step] ?? 0), 0.2, step % 4 === 0 ? 1 : 0.75, 0)
-      hit(deck, time, hat(false, step % 2 === 0 ? 0.6 : 1, step), 0.3)
-      if (time >= at + 6) {
-        if (step % 4 === 0) hit(deck, time, kick())
-        if (step % 8 === 4) hit(deck, time, snare(), -0.1)
-      }
-    }
-  }
-  melody(deck, supersaw, at + 6, theme, { to: 6, velocity: 1.1, pan: 0.15 })
-  mix(master, deck, 1.2)
-}
-
-const nineties = (master: Bus, room: Bus) => {
-  const at = beatOf("triangles")
-  const studio = bus()
-  for (let index = 0; index < 4; index++) {
-    const [root, notes] = chordAt(index)
-    const time = at + index * 4
-    for (const offset of [0, 1.5, 3]) {
-      for (const note of notes) play(studio, electricPiano, time + offset, note, 1, 0.7, 0.2)
-    }
-    play(studio, sub, time, root, 1.5, 1)
-    play(studio, sub, time + 2.5, root, 1.5, 0.9)
-    for (const [offset, drum] of [
-      [0, "k"],
-      [1, "s"],
-      [1.75, "k"],
-      [2.5, "k"],
-      [3, "s"],
-    ] as const) {
-      hit(studio, time + offset, drum === "k" ? kick(0.8) : snare(0.8), 0)
-    }
-    for (let step = 0; step < 8; step++) hit(studio, time + step / 2, hat(step % 4 === 3, 0.7, step), 0.25)
-  }
-  melody(studio, bell, at + 8, theme, { to: 8, velocity: 1, pan: -0.2 })
-  mix(master, studio, 1)
-  mix(room, studio, 0.4)
-}
-
-const today = (master: Bus, room: Bus) => {
-  const at = beatOf("now")
-  const club = bus()
-  // A clock: every frame a tick.
-  for (let step = 0; step < 24; step++) hit(club, at + step / 2, hat(false, step % 2 === 0 ? 1 : 0.5, step), 0.4)
-  for (let index = 0; index < 3; index++) {
-    play(club, sub, at + index * 4, 33, 1, 0.8)
-    for (const note of [57, 60, 64]) play(club, pad, at + index * 4, note, 4, 0.5)
-  }
-  // The build: a roll that tightens.
-  for (let step = 0; step < 8; step++) hit(club, at + 8 + step / 4, snare(0.25 + step / 16, step), 0)
-  for (let step = 0; step < 16; step++) hit(club, at + 10 + step / 8, snare(0.6 + step / 40, step + 20), 0)
-  // The four stabs, under the four words.
-  const stabs = [
-    [57, 60, 64, 69],
-    [53, 57, 60, 65],
-    [55, 59, 62, 67],
-    [57, 61, 64, 69],
-  ]
-  stabs.forEach((notes, index) => {
-    for (const note of notes) play(club, supersaw, at + 12 + index, note, 0.6, 1.3, 0)
-    play(club, sub, at + 12 + index, (notes[0] ?? 57) - 24, 0.6, 1)
-    hit(club, at + 12 + index, kick(1))
-  })
-  hit(club, at + 12, crash())
-  // Then nothing but a low A, swelling into the drop.
-  play(club, pad, at + 20, 33, 4, 1.4)
-  mix(master, club, 1)
-  mix(room, club, 0.3)
-}
-
-const drop = (master: Bus, room: Bus) => {
-  const at = beatOf("corte")
-  const floor = bus()
-  const synths = bus()
-  hit(floor, at, crash(1.3))
-  for (let index = 0; index < 4; index++) {
-    const [root, notes] = chordAt(index)
-    const time = at + index * 4
-    for (let step = 0; step < 4; step++) {
-      hit(floor, time + step, kick())
-      if (step % 2 === 1) hit(floor, time + step, snare(1.1, step))
-      hit(floor, time + step + 0.5, hat(true, 0.9, step), 0.3)
-      play(floor, sub, time + step, root - 12, 0.5, 1)
-      play(floor, sub, time + step + 0.5, root - 12, 0.45, 0.8)
-    }
-    for (const note of [...notes, (notes[0] ?? 57) + 12]) play(synths, supersaw, time, note, 4, 1, 0)
-  }
-  melody(synths, supersaw, at, theme, { velocity: 1.4, transpose: 12, pan: 0.1 })
-  melody(synths, supersaw, at, theme, { velocity: 0.8, pan: -0.1 })
-  pump(synths, at, at + 16)
-  // The reprise: the pit piano again, the tune's last notes, and the end.
-  const pit = bus()
-  const end = at + 16
-  ;[76, 74, 72, 71].forEach((note, index) => play(pit, piano(0.55), end + index / 2, note, 0.5, 0.9))
-  for (const note of [33, 45, 57, 60, 64, 69]) play(pit, piano(0.55), end + 2, note, 4, 1)
-  mix(master, floor, 1.35)
-  mix(master, synths, 1.3)
-  mix(master, pit, 1.1)
-  mix(room, synths, 0.35)
-}
-
-let made: Sound.Sound | undefined
-
-/**
- * The whole score, in stereo at 48 kHz, as long as the film: a sound of the film's music, made the
- * first time it's asked for.
- */
-export const score = (): Sound.Sound => {
-  if (made !== undefined) return made
-  const master = bus()
-  const room = bus()
-  silent(master)
-  talkie(master)
-  color(master, room)
-  television(master, room)
-  chiptune(master)
-  tracker(master)
-  nineties(master, room)
-  today(master, room)
-  drop(master, room)
-  reverb(room, master, 1)
-  let peak = 0
-  for (let index = 0; index < length; index++) {
-    peak = Math.max(peak, Math.abs(master.left[index] ?? 0), Math.abs(master.right[index] ?? 0))
-  }
-  const scale = peak === 0 ? 0 : 0.9 / peak
-  const soften = (channel: Float32Array) => channel.map((value) => Math.tanh(value * scale * 1.1))
-  made = Sound.fromSamples("score", {
+  const sound = Sound.fromSamples(`score/jammed tape ${at}`, {
     sampleRate: rate,
-    channels: [soften(master.left), soften(master.right)],
+    channels: [tape[0] ?? new Float32Array(0), tape[1] ?? new Float32Array(0)],
     role: "music",
   })
-  return made
+  return Effect.andThen(Sound.play(sound, { through: Tape }), until.pipe(Mix.fade(Pit, { to: 0 })))
 }
+
+/**
+ * The hearse, from where the film runs again: Chopin's march, slow and low, over a drone of open
+ * fifths, and a run up the keys into the cut. Fork it there.
+ */
+export const hearse = Effect.suspend(() => {
+  const funeral = new Part(Pit)
+  for (let index = 0; index < 8; index++) {
+    funeral.play(honky, index, 45, 0.9, 0.9, -0.2)
+    funeral.play(honky, index, 52, 0.9, 0.6, -0.2)
+  }
+  funeral.melody(honky, 0, march, { velocity: 1, transpose: -12 })
+  ;[57, 60, 64, 67, 69, 72, 76, 79].forEach((note, index) => funeral.play(honky, 8 + index * 0.25, note, 0.3, 0.7, 0.2))
+  return playing(funeral.cues)
+})
+
+/** How far into the harp's run the color blooms, in beats. */
+const upbeat = 0.7
+
+/**
+ * The color blooms, now: a harp up the A major scale into it, the strings on an A chord until the
+ * next bar, and a glockenspiel over them. Play it where the picture blooms.
+ */
+export const blooms = Effect.gen(function* () {
+  const band = new Part(Orchestra)
+  const scale = [57, 59, 61, 62, 64, 66, 68, 69, 71, 73, 74, 76, 78, 80, 81, 85]
+  scale.forEach((note, index) =>
+    band.play(voice(`harp ${index}`, pluck(index)), index * 0.1, note, 1, 0.8, -0.5 + index / 16),
+  )
+  const [left, right] = mixdown(band.cues, 0, scale.length * 0.1 * beat + 2.2)
+  const harp = Sound.fromSamples("score/harp", {
+    sampleRate: rate,
+    channels: [left, right],
+    role: "music",
+    points: { bloom: `${upbeat * beat} seconds` },
+  })
+  yield* Sound.play(harp, { sync: "bloom", through: Orchestra })
+  // The strings, held for as long as it takes the bar to end.
+  const held = yield* Effect.forEach([45, 57, 61, 64, 69, 73], (note) =>
+    Sound.play(toneOf(`strings ${note} held`, () => strings(hz(note), 8 * beat, 1)).sound, {
+      through: Orchestra,
+      pan: note % 2 === 0 ? -0.3 : 0.3,
+      fadeOut: "0.5 seconds",
+    }),
+  )
+  yield* Effect.forkScoped(
+    Effect.andThen(
+      Tempo.next("bar"),
+      Effect.forEach(held, (string) => string.stop, { discard: true }),
+    ),
+  )
+  const ring = [81, 85, 88, 93]
+  for (let index = 0; index < 14; index++) {
+    const note = ring[index % ring.length] ?? 81
+    yield* Sound.play(toneOf(`glockenspiel ${note} 0.5`, () => glockenspiel(hz(note), 0.5 * beat, 1)).sound, {
+      offset: yield* Tempo.beats(1 + index * 0.5),
+      through: Orchestra,
+      gain: 0.5,
+      pan: Math.sin(index) * 0.6,
+    })
+  }
+})

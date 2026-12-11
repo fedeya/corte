@@ -3,7 +3,7 @@ import { Schema } from "effect"
 import { clamp01, full, lerp, type Part, Said, Stamp, Vignette } from "./look.ts"
 import { GallopClip } from "./media.ts"
 import { Stage, type StageThing, Tunnel } from "./sources.ts"
-import { beat, height, width } from "./timeline.ts"
+import { height, width } from "./timeline.ts"
 import { Black, Mono, Pixel, Term } from "./fonts.ts"
 
 // Computers learn to draw: one bit, then four greens, then the demoscene's tunnels, then whole
@@ -43,7 +43,7 @@ export const PixelEra: Part<typeof PixelMarks.Type> = (h, now, ctx, marks) => {
   const { frame } = now
   // One pixel at a time: the picture comes through finer on every beat.
   const steps = [1 / 160, 1 / 96, 1 / 48, 1 / 24, 1 / 12, 1 / 6]
-  const fine = steps[Math.min(steps.length - 1, Math.floor(frame / beat))] ?? 1
+  const fine = steps[Math.min(steps.length - 1, ctx.beats(now))] ?? 1
   const game = Video.since(now, marks.game)
   const colored = Video.since(now, marks.color) >= 0
   const mac = game < 0

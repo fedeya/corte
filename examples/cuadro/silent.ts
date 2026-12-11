@@ -340,7 +340,7 @@ export const Jam: Part<typeof JamMarks.Type> = (h, now, ctx, marks) => {
     from: 0,
     to: Animation.progress(frame, { from: 176, to: 196, easing: Easing.easeInOut }),
   })
-  const label = Animation.spring({ frame: frame - 194, fps: 30, damping: 11 })
+  const label = Animation.spring({ frame: frame - 194, fps: now.fps, damping: 11 })
   // A line to cut along, from the bottom left corner to the top right, where the next shot slices.
   const cut = Animation.progress(frame, { from: 262, to: 278, easing: Easing.easeOut })
   const travel = Animation.progress(frame, { from: 268, to: 298, easing: Easing.easeIn })

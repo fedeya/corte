@@ -1,6 +1,6 @@
 import { Easing, Animation, type Assets, Moment, Scene, Video } from "corte-video"
 import { Schema } from "effect"
-import { height, width } from "./timeline.ts"
+import { type Era, height, width } from "./timeline.ts"
 
 // What every era shares: how a part of the film is drawn, old film stock, the year that opens
 // each era, and code typed one token at a time.
@@ -11,6 +11,14 @@ export const Said = Schema.Struct({ start: Moment.Moment, end: Moment.Moment })
 /** What a part of the film knows besides its moment: the fonts, to measure by, and the rest of the film. */
 export interface Ctx {
   readonly fonts: Video.Fonts
+  /** The film's frame rate. */
+  readonly fps: number
+  /** Where the cut places an era, in frames of the film: its first frame, and how many it lasts. */
+  readonly placed: (era: Era) => { readonly start: number; readonly length: number }
+  /** How many frames the film lasts. */
+  readonly total: number
+  /** Whole beats of the film since the era drawn at `now` began, at whatever tempo it's in. */
+  readonly beats: (now: Video.Now) => number
   /** The film at any frame before this era, counted from the film's start: every frame is a function. */
   readonly film: (h: Video.H, frame: number) => Video.Content
 }
@@ -150,7 +158,7 @@ export const Stamp = (h: Video.H, frame: number, ctx: Ctx, options: StampProps) 
   const { text, font, fill, size = 230, small = 60, stroke, letterSpacing = 0, start = 0, top = 116 } = options
   const age = frame - start
   if (age < 0) return h.group()
-  const pop = Animation.spring({ frame: age, fps: 30, damping: 13, stiffness: 220 })
+  const pop = Animation.spring({ frame: age, fps: ctx.fps, damping: 13, stiffness: 220 })
   const move = Animation.progress(age, { from: 24, to: 40, easing: Easing.easeInOut })
   const fontSize = lerp(size, small, move)
   const measured = (at: number) =>

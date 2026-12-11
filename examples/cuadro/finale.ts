@@ -1,8 +1,8 @@
 import { Easing, Animation, Moment, Scene, Space, Video } from "corte-video"
 import { Schema } from "effect"
-import { clamp01, Film, full, lerp, type Part, Stamp, type Token, Typed } from "./look.ts"
+import { type Ctx, clamp01, Film, full, lerp, type Part, Stamp, type Token, Typed } from "./look.ts"
 import { Stage, type StageThing } from "./sources.ts"
-import { bar, type Era, eras, height, startOf, total, width } from "./timeline.ts"
+import { type Era, eras, height, width } from "./timeline.ts"
 import { Black, Bold, Fell, FellItalic, Mono } from "./fonts.ts"
 
 // Today, and the cut: every frame of the film is a function of its number, so this era can play
@@ -92,7 +92,8 @@ const scrub = (frame: number) =>
     ),
   )
 
-const yearAt = (frame: number) => [...eras].reverse().find(({ name }) => frame >= startOf(name))?.year ?? 1878
+const yearAt = (ctx: Ctx, frame: number) =>
+  [...eras].reverse().find(({ name }) => frame >= ctx.placed(name).start)?.year ?? 1878
 
 /** The film drawn at a frame, as the frame lays it out, shrunk to `width` wide in a box with rounded corners. */
 const Thumbnail = (
@@ -188,7 +189,7 @@ export const Now: Part<typeof NowMarks.Type> = (h, now, ctx, marks) => {
         .style({ fontSize: 31, fill: plain, font: Mono })
         .children(...(count === 0 ? [" "] : Typed(h, tokens, count)))
     })
-    const cardIn = Animation.spring({ frame, fps: 30, damping: 18 })
+    const cardIn = Animation.spring({ frame, fps: now.fps, damping: 18 })
     const at = scrub(frame)
     const screen = { width: 704, height: 396 }
     // The editor, sliding in from the left: its window's buttons and name, and the code typed in it.
@@ -226,14 +227,17 @@ export const Now: Part<typeof NowMarks.Type> = (h, now, ctx, marks) => {
         h.label.style({ fontSize: 26, fill: lilac, font: Bold, letterSpacing: 8 }).children("FRAME"),
         h.label
           .style({ fontSize: 132, fill: cream, font: Mono })
-          .children(String(at).padStart(4, "0"), h.span.style({ fontSize: 44, fill: muted }).children(` / ${total}`)),
+          .children(
+            String(at).padStart(4, "0"),
+            h.span.style({ fontSize: 44, fill: muted }).children(` / ${ctx.total}`),
+          ),
         h.group
           .style({ shadow: { x: 0, y: 20, blur: 36, color: "#000000", opacity: 0.6 } })
           .children(
             Thumbnail(h, "now", ctx.film(h, at), screen),
             h.group
               .overlap({ padding: { left: 8, top: 14 } })
-              .children(Tag(h, String(yearAt(at)), lime, { x: 10, y: 5 }, 6)),
+              .children(Tag(h, String(yearAt(ctx, at)), lime, { x: 10, y: 5 }, 6)),
           ),
         // The film's timeline: where each era starts, and the playhead.
         h.group
@@ -244,7 +248,7 @@ export const Now: Part<typeof NowMarks.Type> = (h, now, ctx, marks) => {
             ...eras.map(({ name }) =>
               h.rect
                 .geometry({
-                  at: { x: `${(startOf(name) / total) * 100}%`, y: "50%" },
+                  at: { x: `${(ctx.placed(name).start / ctx.total) * 100}%`, y: "50%" },
                   anchor: "center",
                   width: 2,
                   height: 24,
@@ -252,7 +256,7 @@ export const Now: Part<typeof NowMarks.Type> = (h, now, ctx, marks) => {
                 .style({ fill: muted }),
             ),
             h.rect
-              .geometry({ at: { x: `${(at / total) * 100}%`, y: "50%" }, anchor: "center", width: 6, height: 48 })
+              .geometry({ at: { x: `${(at / ctx.total) * 100}%`, y: "50%" }, anchor: "center", width: 6, height: 48 })
               .style({ fill: lime, radius: 3 }),
           ),
       )
@@ -270,10 +274,10 @@ export const Now: Part<typeof NowMarks.Type> = (h, now, ctx, marks) => {
   const scale = lerp(3.2, 0.9, out)
   const tile = { width: 600, height: 337.5 }
   const tiles = wall.map(([era, offset], index) => {
-    const length = (eras.find(({ name }) => name === era)?.bars ?? 1) * bar
+    const { start, length } = ctx.placed(era)
     const local = (offset + frame - 120) % length
     return h.group(
-      Thumbnail(h, `wall ${index}`, ctx.film(h, startOf(era) + local), tile, 14),
+      Thumbnail(h, `wall ${index}`, ctx.film(h, start + local), tile, 14),
       h.group
         .geometry(full)
         .overlap({ padding: { left: 8, bottom: 9 }, align: { x: "start", y: "end" } })
@@ -407,7 +411,7 @@ export const Corte: Part<typeof CorteMarks.Type> = (h, now, ctx, marks) => {
   const things: ReadonlyArray<StageThing> = [
     { mesh: "box", position: [0, -0.06, 0], scale: [60, 0.1, 60], color: "#1A1430" },
     ...letters.map((mesh, index): StageThing => {
-      const fall = Animation.spring({ frame: landings[index] ?? 0, fps: 30, damping: 13, stiffness: 300 })
+      const fall = Animation.spring({ frame: landings[index] ?? 0, fps: now.fps, damping: 13, stiffness: 300 })
       return {
         mesh,
         position: [0, 4.5 * (1 - fall), 0],
@@ -470,7 +474,7 @@ export const Corte: Part<typeof CorteMarks.Type> = (h, now, ctx, marks) => {
       })
       .style({ fill: cream, opacity: 0.35 })
   })
-  const tagline = Animation.spring({ frame: frame - 66, fps: 30, damping: 15 })
+  const tagline = Animation.spring({ frame: frame - 66, fps: now.fps, damping: 15 })
   const install = Animation.spring({ frame: Video.since(now, marks.install), fps: now.fps, damping: 15 })
   const ending = Animation.progress(ended, { from: 0, to: 18, easing: Easing.easeInOut })
   const closing = Animation.progress(ended, { from: 4, to: 30 }) ** 2
@@ -517,7 +521,7 @@ export const Corte: Part<typeof CorteMarks.Type> = (h, now, ctx, marks) => {
           .children("TypeScript in. ", h.span.style({ fill: lime }).children("MP4"), " out."),
         h.group.row({ gap: 14, align: "center" }).children(
           ...features.map((feature, index) => {
-            const pop = Animation.spring({ frame: frame - (104 + index * 4), fps: 30, damping: 12 })
+            const pop = Animation.spring({ frame: frame - (104 + index * 4), fps: now.fps, damping: 12 })
             return h.group
               .overlap({ padding: { x: 14, y: 7 } })
               .style({
