@@ -31,18 +31,24 @@ film at hand, say so and skip it.
 ## Choose the mode first
 
 Scale the studio to how uncertain the film is, not to its length. Say which mode you chose, and
-what it costs, in your first message; the user can change it.
+what it will run, in your first message; the user can change it.
 
-| Mode | When | What runs | Rough cost |
-|---|---|---|---|
-| **Direct** | The user knows exactly what they want: a title card, a lower third, a change to a film, a film already scripted | No studio. Hand it to the corte skill | Minutes |
-| **Quick** | A short piece with a clear goal, or a tight budget | Research in brief, two directors with treatments and 5 to 8 second studies, one screening, then build with one review round | Under an hour |
-| **Studio** (default) | Anything with a story, a trip or a world, or over 45 seconds, or "surprise me" | Every step: three directors, 8 to 15 second pilots, a blind screening, story reels, rough and fine cuts, first viewer and specialist critique | A few hours |
-| **Full studio** | A film that has to be exceptional, or the user asks for more exploration | Studio, plus a second round of pilots or a tested synthesis, a panel of specialists, and more revision rounds while each one still finds something | Half a day or more |
+| Mode | When | What runs |
+|---|---|---|
+| **Direct** | The user knows exactly what they want: a title card, a lower third, a change to a film, a film already scripted | No studio. Hand it to the corte skill |
+| **Quick** | A short piece with a clear goal, or the user wants less work | Research in brief, two directors with treatments and 5 to 8 second studies, one screening, then build with one review round |
+| **Studio** (default) | Anything with a story, a trip or a world, or over 45 seconds, or "surprise me" | Every step: three directors, 8 to 15 second pilots, a blind screening, story reels, rough and fine cuts, first viewer and specialist critique |
+| **Full studio** | A film that has to be exceptional, or the user asks for more exploration | Studio, plus a second round of pilots or a tested synthesis, a panel of specialists, and more revision rounds while each one still finds something |
 
-Report time and cost as you go, in the screening room and in your messages: pilots rendered,
-rounds run, roughly how long each took. Never promise unlimited quality; offer the next round with
-what it would cost.
+Size work by what it makes, never by time. Don't estimate how long a step will take, and don't give
+yourself or a subagent a time to fit: agents misjudge time badly, and work aimed at a clock gets
+cut to fit the clock instead of the film. A budget is a scope (a pilot's length, its fidelity, what
+it has to show) or a count (directors, render passes, review rounds), and a step ends when its
+result passes its check or its count runs out.
+
+Report what has run as you go, in the screening room and in your messages: pilots rendered, reels,
+rounds run and what each one changed. Never promise unlimited quality; offer the next round with
+what it would fix.
 
 **Guided or autonomous.** In guided mode (the default), stop at each greenlight below. If the user
 says "just make it", "surprise me" or "don't ask me", run autonomously: the same exploration, the
@@ -126,7 +132,7 @@ corte, playable with sound, built in its own folder from the corte skill's `temp
 is a representative miniature of the film, not its opening and not a polished still: the most
 important moment, at least one transition that shows how the film joins its shots, the motion
 language, and the sound where the film has sound. Every director gets the same budget: the same
-length range, the same time, the same fidelity. Pilots are auditions, not finished work: they must
+length range, the same fidelity and the same list of what the pilot has to show, never a time. Pilots are auditions, not finished work: they must
 be comparable, and polish waits for the chosen film (`references/directors.md`, Fidelity).
 
 A pilot that fails to render is reported as such, with what failed; the others go on.
@@ -193,7 +199,7 @@ watched or heard what they only inferred from stills. You decide what to change:
 they don't vote.
 
 Revise in rounds while each round still finds something that matters; stop when a round finds no
-defect and no weakness a viewer would notice, when the budget is spent, or when the user says so.
+defect and no weakness a viewer would notice, when the mode's rounds are run, or when the user says so.
 Compare before and after on the renders themselves (the screening room plays versions side by side),
 and check that a fix didn't break what worked.
 

@@ -235,6 +235,7 @@ dependencies = [
  "napi",
  "napi-build",
  "napi-derive",
+ "serde_json",
  "skrifa",
  "video-skia",
  "yuvutils-rs",

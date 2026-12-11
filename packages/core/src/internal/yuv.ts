@@ -26,6 +26,49 @@ export type ToYuv420 = (rgba: Uint8Array, width: number, height: number) => Effe
 export const yuv420Bytes = (width: number, height: number): number =>
   width * height + 2 * Math.ceil(width / 2) * Math.ceil(height / 2)
 
+// BT.709's weights for red and blue; green's is what's left.
+const kr = 0.2126
+const kb = 0.0722
+
+/**
+ * The conversion in TypeScript, for a machine without the native addon: the same planes within a
+ * code value, some ten times slower.
+ *
+ * @category constructors
+ */
+export const convert: ToYuv420 = (rgba, width, height) =>
+  Effect.sync(() => {
+    const chromaWidth = Math.ceil(width / 2)
+    const chromaHeight = Math.ceil(height / 2)
+    const planes = new Uint8Array(yuv420Bytes(width, height))
+    const luma = (at: number) => kr * (rgba[at] ?? 0) + (1 - kr - kb) * (rgba[at + 1] ?? 0) + kb * (rgba[at + 2] ?? 0)
+    for (let y = 0; y < height; y++) {
+      for (let x = 0; x < width; x++) {
+        planes[y * width + x] = Math.round(16 + (219 * luma((y * width + x) * 4)) / 255)
+      }
+    }
+    const u = width * height
+    const v = u + chromaWidth * chromaHeight
+    for (let row = 0; row < chromaHeight; row++) {
+      for (let column = 0; column < chromaWidth; column++) {
+        // The mean of the block's pixels; one cut by an odd edge repeats its last row or column.
+        let blue = 0
+        let red = 0
+        for (let dy = 0; dy < 2; dy++) {
+          for (let dx = 0; dx < 2; dx++) {
+            const at = (Math.min(row * 2 + dy, height - 1) * width + Math.min(column * 2 + dx, width - 1)) * 4
+            const y = luma(at)
+            blue += (rgba[at + 2] ?? 0) - y
+            red += (rgba[at] ?? 0) - y
+          }
+        }
+        planes[u + row * chromaWidth + column] = Math.round(128 + (224 * blue) / 4 / 255 / (2 * (1 - kb)))
+        planes[v + row * chromaWidth + column] = Math.round(128 + (224 * red) / 4 / 255 / (2 * (1 - kr)))
+      }
+    }
+    return planes
+  })
+
 const NativeFunction = Schema.declare(Predicate.isFunction)
 const decodeExports = Schema.decodeUnknownEffect(Schema.Struct({ rgbaToYuv420: NativeFunction }))
 const decodeBytes = Schema.decodeUnknownEffect(Schema.Uint8Array)

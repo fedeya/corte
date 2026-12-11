@@ -124,7 +124,7 @@ it.live(
         ),
         undefined,
       )
-      yield* Movie.render(prepared, { output }).pipe(Effect.provide([Skia.layer, Movie.Encoder.layer]))
+      yield* Movie.render(prepared, { output }).pipe(Effect.provide(Skia.layer))
       // The soundtrack mixed for it is gone.
       expect(yield* fs.readDirectory(directory)).toEqual(["video.mp4"])
 
@@ -181,6 +181,27 @@ it.live("keeps the output as it was when the soundtrack under it can't be read",
   }).pipe(Effect.provide(services)),
 )
 
+it.live("delivers a movie's sound at the loudness the render asks for", () =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem
+    const path = yield* Path.Path
+    const directory = yield* fs.makeTempDirectoryScoped()
+    // A sine at a tenth of full scale in both channels: -20 LUFS as it's mixed.
+    const sine = samples(1.8, (i) => 0.1 * Math.sin((2 * Math.PI * 1000 * i) / sampleRate))
+    const prepared = yield* Film.prepare(
+      film(Sound.play(Sound.fromSamples("sine", { sampleRate, channels: [sine, sine], role: "music" }))),
+      undefined,
+    )
+    const mixed = path.join(directory, "mixed.mp4")
+    yield* Movie.render(prepared, { output: mixed }).pipe(Effect.provide(Skia.layer))
+    expect((yield* decoded(mixed))(0, 0.3, 1.5)).toBeCloseTo(0.1 / Math.SQRT2, 2)
+    // Delivered 6 dB up, twice as loud.
+    const delivered = path.join(directory, "delivered.mp4")
+    yield* Movie.render(prepared, { output: delivered, loudness: -14 }).pipe(Effect.provide(Skia.layer))
+    expect((yield* decoded(delivered))(0, 0.3, 1.5)).toBeCloseTo((0.1 * 10 ** (6 / 20)) / Math.SQRT2, 2)
+  }).pipe(Effect.provide(services)),
+)
+
 it.live("filters each sound on its own: a megaphone thins a hum, a hall rings after a click", () =>
   Effect.gen(function* () {
     const fs = yield* FileSystem.FileSystem
@@ -208,7 +229,7 @@ it.live("filters each sound on its own: a megaphone thins a hum, a hall rings af
       ),
       undefined,
     )
-    yield* Movie.render(prepared, { output }).pipe(Effect.provide([Skia.layer, Movie.Encoder.layer]))
+    yield* Movie.render(prepared, { output }).pipe(Effect.provide(Skia.layer))
     const rms = yield* decoded(output)
     expect(rms(1, 0.1, 0.5)).toBeGreaterThan(0.1)
     expect(rms(0, 0.1, 0.5)).toBeLessThan(rms(1, 0.1, 0.5) * 0.25)

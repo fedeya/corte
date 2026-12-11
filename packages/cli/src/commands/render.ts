@@ -803,7 +803,6 @@ export const render = Command.make(
       const selection = { shot: named, span }
       const transparent = MovieInternal.transparent(MovieInternal.formatOf(output) ?? "mp4")
       const drawing = Option.match(cache, { onNone: () => rasterizing, onSome: ({ through }) => through(rasterizing) })
-      // Movie.render, with the monitor watching each frame on its way to FFmpeg.
       const {
         result: [wallTime, { encoder, segmented }],
         render,
@@ -838,39 +837,49 @@ export const render = Command.make(
               }).pipe(Effect.withTracer(measured.tracer)),
             )
           }
+          // Movie.render, with the monitor told of each frame as it's drawn.
+          let encoder: Segments.Segmented["encoder"]
           return yield* Effect.timed(
-            Movie.frames(prepared, { ...selection, concurrency: parallel, transparent }).pipe(
-              // A frame's wait starts once the encoder takes frames, after it has mixed the sound.
+            Movie.streamRender(prepared, {
+              ...selection,
+              output,
+              audio: !silent,
+              loudness: Option.getOrUndefined(loudness),
+              encoder: videoEncoder,
+              concurrency: parallel,
+            }).pipe(
+              // A frame's wait starts once frames are drawn, after the sound is mixed.
               Stream.onStart(monitor.begin),
-              Stream.tap((frame) =>
-                monitor
-                  .drawn({
-                    lane: 0,
-                    index: frame.index,
-                    picture: { width, height, rgba: frame.rgba, transparent: frame.transparent },
-                    sceneMs: frame.sceneMs,
-                    rasterMs: frame.rasterMs,
-                    parts: measured.take(frame.frame),
-                  })
-                  .pipe(
-                    Effect.andThen(
-                      frame.index + 1 === frame.count ? monitor.phase("FFmpeg is finishing the file") : Effect.void,
-                    ),
-                  ),
-              ),
-              Stream.run(
-                Movie.sink(prepared, {
-                  ...selection,
-                  output,
-                  audio: !silent,
-                  loudness: Option.getOrUndefined(loudness),
-                  encoder: videoEncoder,
+              Stream.runForEach(
+                Movie.Progress.match({
+                  SoundMixed: () => monitor.begin,
+                  Drawn: (frame) =>
+                    monitor
+                      .drawn({
+                        lane: 0,
+                        index: frame.index,
+                        color: Number.parseInt(frame.color.slice(1), 16),
+                        sceneMs: frame.sceneMs,
+                        rasterMs: frame.rasterMs,
+                        parts: measured.take(frame.frame),
+                        ...Option.match(frame.thumbnail, {
+                          onNone: () => ({}),
+                          onSome: (thumbnail) => ({ picture: { ...thumbnail, transparent } }),
+                        }),
+                      })
+                      .pipe(
+                        Effect.andThen(
+                          frame.done === frame.count ? monitor.phase("FFmpeg is finishing the file") : Effect.void,
+                        ),
+                      ),
+                  Written: (written) =>
+                    Effect.sync(() => {
+                      encoder = { cpuSeconds: written.encoder.cpuMs / 1000, wallSeconds: written.encoder.wallMs / 1000 }
+                    }),
                 }),
               ),
-              // The encoder takes as many threads as frames are in flight: this process's share of the cores.
-              Effect.provideService(MovieInternal.FramesInFlight, parallel),
               Effect.provideService(Rasterizer.Rasterizer, drawing),
-              Effect.map((encoder) => ({ encoder, segmented: undefined })),
+              Effect.map(() => ({ encoder, segmented: undefined })),
               Effect.withTracer(measured.tracer),
             ),
           )
@@ -976,7 +985,7 @@ export const render = Command.make(
     },
     (effect, { film, concurrency }) =>
       effect.pipe(
-        Effect.provide([Movie.Encoder.layer, SourceThreads.layer(film, Option.getOrUndefined(concurrency))]),
+        Effect.provide(SourceThreads.layer(film, Option.getOrUndefined(concurrency))),
         Effect.scoped,
         answering,
       ),

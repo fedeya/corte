@@ -197,7 +197,7 @@ starting points, to be judged on the story reel, not rules.
   the calm before a drop or a setup the rest pays off is not dead air: it is earned stillness,
   and contrast makes what follows land harder.
 - Build a story reel (boards and blocked shots with scratch voices and music, `development.md`)
-  before animating anything. It is where pace gets fixed, at a minute a change instead of an hour.
+  before animating anything. It is where pace gets fixed, by changing a number instead of a shot.
 
 ## Films of one to three minutes
 

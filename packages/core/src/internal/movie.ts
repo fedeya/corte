@@ -1,12 +1,11 @@
-import * as Context from "effect/Context"
 import * as Effect from "effect/Effect"
 import * as Film from "./film-value.ts"
 import type { Format, Selection } from "../render/movie.ts"
 import { findShot } from "./shots.ts"
 
 // What `corte render` and the Movie module decide a render with, apart from the public module: the
-// format an output path asks for, the frames a render covers, how many frames are in flight, and the
-// loudness a mix is measured against.
+// format an output path asks for, the frames a render covers, how many frames are in the works,
+// and the loudness a mix is measured against.
 
 // The format an output path asks for, by its extension; `undefined` for one corte can't write.
 export const formatOf = (output: string): Format | undefined => {
@@ -49,21 +48,6 @@ export const select = Effect.fnUntraced(function* <E>(prepared: Film.Prepared<E>
 export const defaultConcurrency = Effect.sync(() =>
   Math.max(1, Math.min(16, globalThis.navigator?.hardwareConcurrency ?? 4)),
 )
-
-// How many frames a process renders at once, which `Movie.render` and `corte render` set from the
-// frames' concurrency; unset, one per core. FFmpeg takes as many threads, so each process of a
-// render split in several takes only its share of the cores: left to choose, FFmpeg takes every
-// core in each, and twice the memory, for nothing.
-export const FramesInFlight = Context.Reference<number | undefined>("corte/internal/FramesInFlight", {
-  defaultValue: () => undefined,
-})
-
-// Frames of a movie being written that start a closed group of pictures, one an encoder's frames
-// don't refer across, so the movie can be cut there and its pieces joined to others without encoding
-// again: how `corte render --incremental` keeps a movie's encoded pieces. Unset, the encoder places them.
-export const KeyframesAt = Context.Reference<ReadonlyArray<number> | undefined>("corte/internal/KeyframesAt", {
-  defaultValue: () => undefined,
-})
 
 // Under this many dB over what plays under it, a line is hard to make out.
 export const clearMargin = 6
