@@ -375,14 +375,20 @@ export function room<Msg, R = never>(
   return RoomPart(h, {
     key: options.key,
     props: {},
-    view: ({ id, room }) =>
-      room === undefined
-        ? h.group.id(id).geometry({ width: "fill", height: "fill" })
-        : h.group
-            .id(id)
-            .geometry({ width: room.width, height: room.height })
-            .overlap({ fit: "expand" })
-            .children(SizeProvider(h, { props: { size: room }, view: () => countingTextures(h, () => draw(room)) })),
+    // The box keeps taking all it's offered once its room is known, so every layout says what the
+    // room is now, and a layout that can't give it any still says so. What it draws sits in a box of
+    // the room's size inside, which what it draws can't grow.
+    view: ({ id, room }) => {
+      const box = h.group.id(id).geometry({ width: "fill", height: "fill" })
+      return room === undefined
+        ? box
+        : box.children(
+            h.group
+              .geometry({ width: room.width, height: room.height })
+              .overlap({ fit: "expand" })
+              .children(SizeProvider(h, { props: { size: room }, view: () => countingTextures(h, () => draw(room)) })),
+          )
+    },
   })
 }
 

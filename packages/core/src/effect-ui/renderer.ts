@@ -704,11 +704,15 @@ const fontsIn = (props: unknown): Metrics.Fonts | undefined => {
   return undefined
 }
 
-/** The boxes `Video.room`s left in a frame, by id: each one's room is where layout put it. */
+/**
+ * The boxes `Video.room`s left in a frame, by id: each one's room is where layout put it. Every node
+ * a frame holds is visited: a group's children and its mask, and what a source of pixels is given.
+ */
 const roomBoxesIn = (node: Scene.Node, found: Array<Scene.Group>): Array<Scene.Group> => {
   if (node._tag === "Group") {
     if (node.id?.startsWith(roomPrefix) === true) found.push(node)
     for (const child of node.children) roomBoxesIn(child, found)
+    for (const child of node.mask ?? []) roomBoxesIn(child, found)
   }
   if (node._tag === "Pixels") {
     for (const input of node.inputs ?? []) for (const child of input.children) roomBoxesIn(child, found)
@@ -731,17 +735,26 @@ const roomDepth = 8
 const tooDeep = () =>
   treeError(`Video.room is nested more than ${roomDepth} deep: draw a room's contents without a room inside`)
 
-/** Lays a frame out to learn the room each of `pending`, the boxes of rooms not yet known, is offered. */
-const roomsOffered = (
+/**
+ * Lays a frame out to learn the room each `Video.room` is offered, and gives the ones that differ
+ * from what they were drawn with, `known`: none once every room is drawn with its own. A room's box
+ * takes all it's offered whatever it holds, so one layout says each room as it is now.
+ */
+const roomsChanged = (
   scene: Scene.Frame,
-  pending: ReadonlyArray<Scene.Group>,
+  known: ReadonlyMap<string, Size>,
   fonts: Metrics.Fonts | undefined,
   sizes: Laying.Sizes,
 ): ReadonlyArray<readonly [string, Size]> => {
+  const boxes = roomBoxesIn(scene.root, [])
+  if (boxes.length === 0) return []
   const laid = Laying.lay(scene, fonts ?? Metrics.empty(), sizes)
-  return pending.flatMap((box) => {
+  return boxes.flatMap((box) => {
+    if (box.id === undefined) return []
     const placed = laid.boxes.get(box)
-    return box.id === undefined ? [] : [[box.id, { width: placed?.width ?? 0, height: placed?.height ?? 0 }] as const]
+    const room = { width: placed?.width ?? 0, height: placed?.height ?? 0 }
+    const was = known.get(box.id)
+    return was !== undefined && was.width === room.width && was.height === room.height ? [] : [[box.id, room] as const]
   })
 }
 
@@ -790,12 +803,11 @@ const render = Effect.fnUntraced(function* <Name extends string, Props, Model, M
     }
     const model = yield* modelAt(component, models, `/${name}`)
     const scene = yield* compile(viewport, result.nodes, slots)
-    // Rooms not yet laid out are boxes that take all the room they're offered: lay the frame out to
-    // learn each one's, and draw it again with them.
-    const pending = roomBoxesIn(scene.root, []).filter(({ id }) => id !== undefined && !rooms.has(id))
-    if (pending.length === 0) return { scene, model, models }
+    // Lay the frame out to learn each room, and draw it again until every one is drawn with its own.
+    const changed = roomsChanged(scene, rooms, fontsIn(props), yield* PictureSizes)
+    if (changed.length === 0) return { scene, model, models }
     if (pass + 1 >= roomDepth) return yield* tooDeep()
-    for (const [id, room] of roomsOffered(scene, pending, fontsIn(props), yield* PictureSizes)) rooms.set(id, room)
+    for (const [id, room] of changed) rooms.set(id, room)
   }
 })
 
@@ -1176,11 +1188,10 @@ const mountTree = Effect.fnUntraced(function* <Name extends string, Props, Model
     const before = trouble.models.get(own)
     const revision = host.committed().revision
 
-    // Rooms are laid out again on every capture: what's around one may have changed.
-    const hadRooms = rooms.size > 0
-    if (next !== undefined) current = next
-    rooms.clear()
-    if (next !== undefined || hadRooms) root.setProps({ rooms: {}, props: current })
+    if (next !== undefined) {
+      current = next
+      root.setProps({ rooms: Object.fromEntries(rooms), props: current })
+    }
     if (messages.length > 0) {
       const target = yield* self
       if (target !== undefined) for (const message of messages) yield* target.dispatch(message)
@@ -1191,19 +1202,27 @@ const mountTree = Effect.fnUntraced(function* <Name extends string, Props, Model
     const first = troubled()
     if (first !== undefined) return yield* first
 
-    const model = trouble.models.get(own)
     const committed = host.committed()
-    const missedCommit = (model !== before || propsChanged) && committed.revision === revision
-    if ((yield* Ref.get(closed)) || !Schema.is(component.model)(model) || committed.revision === 0 || missedCommit) {
+    const missedCommit = (trouble.models.get(own) !== before || propsChanged) && committed.revision === revision
+    if ((yield* Ref.get(closed)) || committed.revision === 0 || missedCommit) {
       return yield* new SceneTreeError({ reason: new PreviewUnavailableError({ component: name, closed: false }) })
     }
 
+    // Rooms are laid out again on every capture, as what's around one may have changed, and drawn
+    // again only when one did: what they hold stays mounted, with its state.
     for (let pass = 0; ; pass++) {
       const scene = yield* compile(viewport, host.committed().nodes)
-      const pending = roomBoxesIn(scene.root, []).filter(({ id }) => id !== undefined && !rooms.has(id))
-      if (pending.length === 0) return { scene, model }
+      const changed = roomsChanged(scene, rooms, fontsIn(current), sizes)
+      if (changed.length === 0) {
+        // The Model as this last commit left it: what a room's contents did as they mounted included.
+        const model = trouble.models.get(own)
+        if (!Schema.is(component.model)(model)) {
+          return yield* new SceneTreeError({ reason: new PreviewUnavailableError({ component: name, closed: false }) })
+        }
+        return { scene, model }
+      }
       if (pass + 1 >= roomDepth) return yield* tooDeep()
-      for (const [id, room] of roomsOffered(scene, pending, fontsIn(current), sizes)) rooms.set(id, room)
+      for (const [id, room] of changed) rooms.set(id, room)
       root.setProps({ rooms: Object.fromEntries(rooms), props: current })
       yield* afterFlush
       const later = troubled()

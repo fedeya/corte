@@ -2721,7 +2721,9 @@ const prepare = Effect.fnUntraced(function* <E, R, Sources extends Pixels.Any, C
     const picture = yield* Effect.flatMap(film.withOverlays(frame), withNests)
     const caption = drawCaption === undefined ? undefined : Captions.at(cues, frame)
     if (drawCaption === undefined || caption === undefined) return picture
-    const drawn = yield* drawCaption(caption, { frame, video, fonts: assets.fonts, cut })
+    const drawn = yield* drawCaption(caption, { frame, video, fonts: assets.fonts, cut }).pipe(
+      Effect.provideService(PictureSizes, sizes),
+    )
     const overlay = Decoded.has(drawn)
       ? drawn
       : yield* Scene.decode(drawn).pipe(

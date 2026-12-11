@@ -1,10 +1,14 @@
 import { expect, it } from "@effect/vitest"
 import { UiSchema } from "effect/ui"
 import { Effect, Predicate, Schema } from "effect"
-import { Assets, Composition, Film, Video, VideoUI } from "corte-video"
+import { Assets, Captions, Composition, Film, Speech, Video, VideoUI } from "corte-video"
+import * as Laying from "../src/render/layout.ts"
 import { services } from "../../../tests/support.ts"
 
 const viewport = { width: 600, height: 300 }
+
+// 470×80 pixels: set 40 high, 235 wide by its own shape.
+const Stick = Assets.image("Stick", new URL("../../../examples/rollo/assets/space/stick.png", import.meta.url))
 
 /** Every rect in a scene, depth first, with the width and height it was given. */
 const rects = (node: unknown): ReadonlyArray<{ readonly width: unknown; readonly height: unknown }> => {
@@ -158,8 +162,7 @@ it.effect("gives a view that reads Video.Size the room it's in, a fraction of a 
 
 it.effect("gives a picture's natural size its place beside a room in a film", () =>
   Effect.gen(function* () {
-    // 470×80 pixels, set 40 high: 235 wide by its own shape, which leaves the room 765 of the row.
-    const Stick = Assets.image("Stick", new URL("../../../examples/rollo/assets/space/stick.png", import.meta.url))
+    // The picture, 235 wide, leaves the room 765 of the row.
     const Beside = Video.view({
       name: "Beside",
       view: (h) =>
@@ -212,5 +215,128 @@ it.effect("lays a mounted preview's rooms out again on every capture, messages a
     const widened = yield* live.capture({ messages: [Message.Widened({ by: 50 })] })
     expect(widths(widened.scene)).toEqual([250, 350])
     expect(widened.model).toEqual({ extra: 50 })
+  }).pipe(Effect.provide(services)),
+)
+
+it.effect("measures a room inside a mask", () =>
+  Effect.gen(function* () {
+    const Masked = Video.view({
+      name: "Masked",
+      view: (h) =>
+        h.group
+          .geometry({ width: "fill", height: "fill" })
+          .children(
+            h.mask(Video.room(h, (room) => h.rect.geometry({ width: room.width / 2, height: room.height }))),
+            h.rect.geometry({ width: "fill", height: "fill" }),
+          ),
+    })
+    const { scene } = yield* VideoUI.prerender(Masked, {}, viewport)
+    expect(JSON.stringify(scene.root)).toContain('"width":300')
+  }).pipe(Effect.provide(services)),
+)
+
+it.effect("still tells a room with no room to take apart from one that's empty", () =>
+  Effect.gen(function* () {
+    // A row with no width of its own can't share any with a room in it.
+    const Squeezed = Video.view({
+      name: "Squeezed",
+      view: (h) =>
+        h.group
+          .row()
+          .geometry({ width: "fill" })
+          .children(h.group.row().children(Video.room(h, (room) => h.rect.geometry({ width: room.width, height: 4 })))),
+    })
+    const { scene } = yield* VideoUI.prerender(Squeezed, {}, viewport)
+    const laid = Laying.lay(scene, (yield* Assets.fonts({ fonts: [] })).fonts, new Map())
+    expect(JSON.stringify(laid.errors.map(({ problem }) => problem))).toContain("WithoutRoom")
+  }).pipe(Effect.provide(services)),
+)
+
+it.effect("keeps what a mounted preview's rooms hold mounted from one capture to the next", () =>
+  Effect.gen(function* () {
+    let mounts = 0
+    const Counted = Video.component({ name: "Counted", model: Schema.Struct({}), message: Schema.Never }).make({
+      init: () => {
+        mounts += 1
+        return {}
+      },
+      update: {},
+      view: (h) => h.rect.geometry({ width: 4, height: 4 }),
+    })
+    const Holder = Video.view({
+      name: "Holder",
+      props: Schema.Struct({ bar: Schema.Finite }),
+      view: (h) =>
+        h.group
+          .row()
+          .geometry({ width: "fill", height: "fill" })
+          .children(
+            h.rect.geometry({ width: h.props.bar, height: 4 }),
+            Video.room(h, () => Counted(h, {})),
+          ),
+    })
+    const live = yield* VideoUI.mount(Holder, { bar: 100 }, viewport)
+    yield* live.capture()
+    yield* live.capture()
+    yield* live.capture({ props: { bar: 200 } })
+    expect(mounts).toBe(1)
+  }).pipe(Effect.provide(services)),
+)
+
+it.effect("gives a mounted preview's Model as its rooms' contents left it", () =>
+  Effect.gen(function* () {
+    const ChildEvents = UiSchema.TaggedEnum({ Ready: {} })
+    const Child = Video.component({
+      name: "Child",
+      model: Schema.Struct({}),
+      message: Schema.Never,
+      events: ChildEvents,
+    }).make({ init: ($) => $.set({}).emit(ChildEvents.Ready()), update: {}, view: (h) => h.group() })
+    const Message = UiSchema.TaggedEnum({ Readied: {} })
+    const Parent = Video.component({
+      name: "Parent",
+      model: Schema.Struct({ ready: Schema.Boolean }),
+      message: Message,
+    }).make({
+      init: () => ({ ready: false }),
+      update: { Readied: ($) => $.set({ ready: true }) },
+      view: (h) => Video.room(h, () => Child(h, { onEmit: { Ready: () => Message.Readied() } })),
+    })
+    const live = yield* VideoUI.mount(Parent, {}, viewport)
+    expect((yield* live.capture()).model).toEqual({ ready: true })
+  }).pipe(Effect.provide(services)),
+)
+
+it.effect("gives a burned-in caption's room what a picture beside it leaves", () =>
+  Effect.gen(function* () {
+    const Caption = Video.view({
+      name: "Caption",
+      props: Schema.Struct({ caption: Captions.Active }),
+      view: (h) =>
+        h.group
+          .row()
+          .geometry({ width: "fill", height: "fill" })
+          .children(
+            h.image.source(Stick).geometry({ height: 40 }),
+            Video.room(h, (room) => h.rect.geometry({ width: room.width, height: 3 })),
+          ),
+    })
+    class Voice extends Speech.Voice<Voice>()("room/Voice") {}
+    const hush = Voice.toLayer({
+      speak: (lines) =>
+        Effect.succeed(lines.map(() => Speech.wav({ sampleRate: 48_000, channels: [new Float32Array(4800)] }))),
+    })
+    const Blank = Video.view({ name: "Blank", view: (h) => h.group() })
+    const prepared = yield* Composition.prepare(
+      Film.composition({
+        video: { width: 1000, height: 100, fps: 10 },
+        assets: { images: [Stick] },
+        timeline: () => Film.shot(Blank, Effect.andThen(Voice.say("hi", { wait: false }), Effect.sleep("0.6 seconds"))),
+        captions: { draw: Captions.view(Caption) },
+      }).pipe(Composition.provide(hush)),
+      undefined,
+    )
+    const scene = yield* prepared.sceneAt(Composition.FrameIndex.make(1))
+    expect(rects(scene.root).map(({ width }) => width)).toContain(765)
   }).pipe(Effect.provide(services)),
 )
