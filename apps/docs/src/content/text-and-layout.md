@@ -82,7 +82,7 @@ export const Headline = Video.view({
 
 ## Moving letters and words
 
-A span takes `translate`, `transform` and `blur` as a node does, and they move what it draws from where layout put it. The label is laid out and shaped once, as a whole: its lines, its size and the text around a moving span stay where they are, and the kerning between spans stays. Split a title into a span per word or per letter to move each on its own. Split it with `Intl.Segmenter`, which keeps an accented letter or an emoji whole where `[...text]` cuts it in two, and with `{ granularity: "word" }` gives words. A span turns and scales about the middle of its own box on its line; `origin` picks another point. A span that moves, turns or blurs never wraps: it goes to the next line whole.
+A span takes `translate`, `transform` and `blur` as a node does, and they move what it draws from where layout put it. The label is laid out and shaped once, as a whole: its lines, its size and the text around a moving span stay where they are, and the kerning between spans stays. Split a title into a span per word or per letter to move each on its own. Split it with `Intl.Segmenter`, which keeps an accented letter or an emoji whole where `[...text]` cuts it in two, and with `{ granularity: "word" }` gives words. A span turns and scales about the middle of its own box; `origin` picks another point. Motion comes after layout, so it never moves a line break: a span that wraps is still one box, the box of all its lines, and moves and turns as a whole. To move each line on its own, give each line a span of its own; to keep two words on one line, join them with a no-break space, `"Effect\u00A0UI"`.
 
 ```ts
 import { Animation, Easing, Video } from "corte-video"

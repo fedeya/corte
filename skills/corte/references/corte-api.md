@@ -316,7 +316,9 @@ places it. Nothing is measured in the view.
   which cuts accents and emoji; words with `{ granularity: "word" }`) and give
   each `translate`, `transform`, `blur` and `opacity`. They move from where layout put the span:
   the label stays laid out whole, kerning included, and each part starts from its own place on
-  the line. Don't split a title into separate labels you place by hand.
+  the line. Motion never moves a line break; a span that wraps moves as one box. Keep two words
+  on one line with a no-break space (`\u00A0`). Don't split a title into separate labels you place
+  by hand.
 - `translate` and `transform` move a child from its place without moving the others: animate a
   card in a grid with them. `at` inside a row, column or grid has no say (`layout_ignored`).
 - `corte check` reports what doesn't fit, frame by frame; `corte inspect --at <frame> --json`

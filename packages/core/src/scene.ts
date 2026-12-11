@@ -743,10 +743,11 @@ export type TextCurve = typeof TextCurve.Type
  * box, and how it moves once the label is laid out.
  *
  * A stretch's `translate`, `transform` and `blur` move what's drawn from where layout put it, as a
- * node's do: its line, its label's size and the text after it stay where they are. The label is
- * shaped whole, so the kerning between stretches stays; a ligature never joins two of them. A
- * stretch that moves, turns or blurs never wraps: it goes to the next line whole, as a badge does.
- * Split a title into a stretch per letter or per word to move each on its own.
+ * node's do: they come after layout, so its lines, where they break, its label's size and the text
+ * after it stay where they are. The label is shaped whole, so the kerning between stretches stays;
+ * a ligature never joins two of them. A stretch is one box wherever it lands: one that wraps moves
+ * and turns as a whole, about the box of all its lines. Split a title into a stretch per letter, per
+ * word or per line to move each on its own. A no-break space (U+00A0) keeps two words on one line.
  *
  * @category style
  */
@@ -758,8 +759,8 @@ export const RunStyle = Schema.Struct({
   /** Moves the stretch from where layout put it, in pixels. */
   translate: Schema.optional(Translation),
   /**
-   * Scales, slants and turns the stretch about `origin`, a point of its own box on its line: its
-   * middle by default. After its `translate`.
+   * Scales, slants and turns the stretch about `origin`, a point of its own box, the box of all
+   * its lines: its middle by default. After its `translate`.
    */
   transform: Schema.optional(Transform),
   /** Gaussian blur over the stretch, in pixels. */

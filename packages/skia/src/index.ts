@@ -1,4 +1,4 @@
-import { layoutText, paddingOf, pieceBox, runMatrix } from "@corte/core/internal/text-lines"
+import { layoutText, paddingOf, runMatrix } from "@corte/core/internal/text-lines"
 import { release } from "node:os"
 import * as Context from "effect/Context"
 import * as Duration from "effect/Duration"
@@ -248,14 +248,33 @@ const textCommand = (
         size: piece.size,
         fill: run.fill ?? node.fill,
         opacity: run.opacity,
-        ...runMotion(run, pieceBox(piece)),
       }
       if (run.box !== undefined) {
-        boxes.push(textBox(run.box, piece.x, piece.baseline - piece.ascent, piece.width, piece.ascent + piece.descent))
-      }
-      if (line.badges) {
-        glyphs.push({ _tag: "Line", x: piece.x, y: piece.baseline, spacing: node.letterSpacing, runs: [glyph] })
-      } else runs.push(glyph)
+        // A badge moves, turns and blurs whole: its box with its lettering.
+        const matrix = runMatrix(run, piece.span)
+        const badge: Array<Command> = [
+          textBox(run.box, piece.x, piece.baseline - piece.ascent, piece.width, piece.ascent + piece.descent),
+          { _tag: "Line", x: piece.x, y: piece.baseline, spacing: node.letterSpacing, runs: [glyph] },
+        ]
+        boxes.push(
+          matrix === undefined && (run.blur ?? 0) <= 0
+            ? { _tag: "Group", children: badge }
+            : {
+                _tag: "Group",
+                ...(matrix === undefined ? {} : { transform: { matrix } }),
+                ...(run.blur !== undefined && run.blur > 0 ? { blur: run.blur } : {}),
+                children: badge,
+              },
+        )
+      } else if (line.badges) {
+        glyphs.push({
+          _tag: "Line",
+          x: piece.x,
+          y: piece.baseline,
+          spacing: node.letterSpacing,
+          runs: [{ ...glyph, ...runMotion(run, piece.span) }],
+        })
+      } else runs.push({ ...glyph, ...runMotion(run, piece.span) })
     }
     if (runs.length) {
       glyphs.push({ _tag: "Line", x: node.x, y: line.baseline, anchor: node.anchor, spacing: node.letterSpacing, runs })

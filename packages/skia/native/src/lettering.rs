@@ -161,28 +161,35 @@ fn shape(
         Direction::LeftToRight
     });
     buf.set_script(Some(span.script));
-    let ligatures = [Tag::new(b"liga"), Tag::new(b"clig")];
+    let optional = [Tag::new(b"liga"), Tag::new(b"clig")];
+    // A ligature can't belong to two styles, a required one such as Arabic's lam-alef included: the
+    // letters on either side of a style's edge stay apart, so each can move, fade or color on its
+    // own. Kerning across it stays.
+    let edges = style_ends
+        .iter()
+        .filter(|&&end| span.bytes.start < end && end < span.bytes.end)
+        .flat_map(|&end| {
+            let before = text[..end]
+                .char_indices()
+                .next_back()
+                .map_or(end, |(i, _)| i);
+            let after = text[end..]
+                .chars()
+                .next()
+                .map_or(end, |c| end + c.len_utf8());
+            let range = before - span.bytes.start..after - span.bytes.start;
+            [Tag::new(b"liga"), Tag::new(b"clig"), Tag::new(b"rlig")]
+                .map(|tag| Feature::new(tag, 0, range.clone()))
+        });
+    // Tracking separates the optional ligatures everywhere.
     let features: Vec<_> = if spacing == 0. {
-        // A ligature can't belong to two styles: the letters on either side of a style's edge
-        // stay apart, so each can move, fade or color on its own. Kerning across it stays.
-        style_ends
-            .iter()
-            .filter(|&&end| span.bytes.start < end && end < span.bytes.end)
-            .flat_map(|&end| {
-                let before = text[..end]
-                    .char_indices()
-                    .next_back()
-                    .map_or(end, |(i, _)| i);
-                let after = text[end..]
-                    .chars()
-                    .next()
-                    .map_or(end, |c| end + c.len_utf8());
-                let range = before - span.bytes.start..after - span.bytes.start;
-                ligatures.map(|tag| Feature::new(tag, 0, range.clone()))
-            })
-            .collect()
+        edges.collect()
     } else {
-        ligatures.map(|tag| Feature::new(tag, 0, ..)).to_vec()
+        optional
+            .map(|tag| Feature::new(tag, 0, ..))
+            .into_iter()
+            .chain(edges)
+            .collect()
     };
     harfrust::shape(
         &ShaperFont::new(face),
@@ -283,6 +290,9 @@ pub struct TextMeasurement {
     pub width: f32,
     /// Each run's share of the width: the advances of the glyphs its text starts.
     pub runs: Vec<f32>,
+    /// Where each run's glyphs start and end on the line, from its start, in the order they're
+    /// drawn: a right-to-left run sits where bidi puts it. A run with no glyphs starts and ends at 0.
+    pub extents: Vec<[f32; 2]>,
     pub ink: Option<Rect>,
     pub missing: BTreeSet<char>,
 }
@@ -300,8 +310,14 @@ pub(crate) fn measure(
         }
     })?;
     let mut widths = vec![0.; runs.len()];
+    let mut extents: Vec<Option<[f32; 2]>> = vec![None; runs.len()];
+    let mut at = 0.;
     for glyph in shaped.iter().flat_map(|span| &span.glyphs) {
         widths[glyph.style] += glyph.advance;
+        let [start, end] = extents[glyph.style].get_or_insert([at, at]);
+        *start = start.min(at);
+        *end = end.max(at + glyph.advance);
+        at += glyph.advance;
     }
     let mut ink = Rect::default();
     if inspect {
@@ -320,6 +336,7 @@ pub(crate) fn measure(
     Ok(TextMeasurement {
         width,
         runs: widths,
+        extents: extents.into_iter().map(|e| e.unwrap_or([0., 0.])).collect(),
         ink: (!ink.is_empty()).then_some(ink),
         missing,
     })
@@ -377,11 +394,15 @@ pub(crate) fn draw(
     // blur is painted in a layer of its own that blurs it.
     let paint = |style: usize, outline: Option<Path>, color: Option<(&Font, u16, &Matrix)>| {
         let run = &runs[style];
-        let blurred = run.blur.filter(|r| *r > 0.);
-        if let Some(r) = blurred {
+        let saved = canvas.save();
+        if let Some(r) = run.blur.filter(|r| *r > 0.) {
             let mut layer = Paint::default();
             layer.set_image_filter(image_filters::blur((r, r), TileMode::Decal, None, None));
             canvas.save_layer(&SaveLayerRec::default().paint(&layer));
+        }
+        // The run moves as a node does: its fill and stroke, a gradient's too, move with its glyphs.
+        if let Some([a, b, c, d, e, f]) = run.matrix {
+            canvas.concat(&Matrix::new_all(a, c, e, b, d, f, 0., 0., 1.));
         }
         if let Some(outline) = outline {
             run.paint.draw(canvas, outline)?;
@@ -389,9 +410,7 @@ pub(crate) fn draw(
         if let Some((font, id, m)) = color {
             run.paint.draw_color_glyph(canvas, font, id, m)?;
         }
-        if blurred.is_some() {
-            canvas.restore();
-        }
+        canvas.restore_to_count(saved);
         anyhow::Ok(())
     };
     let mut outline = PathBuilder::new();
@@ -408,7 +427,6 @@ pub(crate) fn draw(
                 paint(held, Some(outline.detach()), None)?;
             }
             holding = Some(g.style);
-            let run = &runs[g.style];
             let mut m = Matrix::translate((x + cursor + g.x, y + g.y));
             if let Some(contours) = &contours {
                 let middle = cursor + g.advance * 0.5;
@@ -427,9 +445,6 @@ pub(crate) fn draw(
                     m.pre_rotate(t.y.atan2(t.x).to_degrees(), None);
                     m.pre_translate((g.x - g.advance * 0.5, g.y));
                 }
-            }
-            if let Some([a, b, c, d, e, f]) = run.matrix {
-                m = Matrix::concat(&Matrix::new_all(a, c, e, b, d, f, 0., 0., 1.), &m);
             }
             if face.color {
                 paint(g.style, Some(outline.detach()), Some((&font, g.id, &m)))?;

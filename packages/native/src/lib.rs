@@ -664,6 +664,8 @@ pub struct MeasuredText {
     pub width: f64,
     /// Each run's share of the width, in the order the runs were given.
     pub runs: Vec<f64>,
+    /// Where each run's glyphs start and end on the line as drawn, `[start, end]`, in that order.
+    pub extents: Vec<Vec<f64>>,
     pub ink: Option<TextBounds>,
     pub missing: String,
 }
@@ -694,6 +696,11 @@ impl SkiaText {
         Ok(MeasuredText {
             width: f64::from(measured.width),
             runs: measured.runs.into_iter().map(f64::from).collect(),
+            extents: measured
+                .extents
+                .into_iter()
+                .map(|[start, end]| vec![f64::from(start), f64::from(end)])
+                .collect(),
             ink: measured.ink.map(|ink| TextBounds {
                 left: f64::from(ink.left),
                 top: f64::from(ink.top),

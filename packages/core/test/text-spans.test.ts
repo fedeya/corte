@@ -63,11 +63,11 @@ it.effect("a span blurs on its own", () =>
   }).pipe(Effect.provide(services)),
 )
 
-it.effect("a span that moves never wraps, and the label's box covers where it went", () =>
+it.effect("a span's motion never moves a line break, and the label's box covers where it went", () =>
   Effect.gen(function* () {
     const { loaded } = yield* skia()
     const fits = Metrics.width(loaded.fonts, "aaa bbb", 30) + 4
-    const text = (moving: boolean): Drawn.Text => ({
+    const text = (motion: Partial<Drawn.Run>): Drawn.Text => ({
       _tag: "Text",
       x: 0,
       y: 0,
@@ -75,15 +75,118 @@ it.effect("a span that moves never wraps, and the label's box covers where it we
       fill: white,
       maxWidth: fits,
       text: "aaa bbb ccc",
-      runs: [{ text: "aaa " }, { text: "bbb ccc", ...(moving ? { translate: { x: 0, y: -200 } } : {}) }],
+      runs: [{ text: "aaa " }, { text: "bbb ccc", ...motion }],
     })
-    const lines = (moving: boolean) =>
-      layoutText(text(moving), loaded.fonts).lines.map(({ pieces }) => pieces.map(({ text }) => text).join(""))
-    // Still, it wraps between its words; moving, it goes to the next line whole.
-    expect(lines(false)).toEqual(["aaa bbb", "ccc"])
-    expect(lines(true)).toEqual(["aaa", "bbb ccc"])
-    const moved = text(true)
+    const lines = (motion: Partial<Drawn.Run>) =>
+      layoutText(text(motion), loaded.fonts).lines.map(({ pieces }) => pieces.map(({ text }) => text).join(""))
+    // Still, moving, blurring or done blurring, it breaks where its words do.
+    for (const motion of [{}, { translate: { x: 0, y: -200 } }, { blur: 6 }, { blur: 0 }]) {
+      expect(lines(motion)).toEqual(["aaa bbb", "ccc"])
+    }
+    // Across its two lines it's one box, which it moves and turns about.
+    const moved = text({ translate: { x: 0, y: -200 } })
     const laid = layoutText(moved, loaded.fonts)
+    const spans = laid.lines.flatMap(({ pieces }) =>
+      pieces.filter(({ runIndex }) => runIndex === 1).map(({ span }) => span),
+    )
+    expect(spans).toHaveLength(2)
+    expect(spans[1]).toEqual(spans[0])
+    expect(spans[0]?.height).toBeGreaterThan(50)
     expect(textBounds(moved, laid).top).toBeLessThan(laid.bounds.top - 150)
+  }).pipe(Effect.provide(services)),
+)
+
+it.effect("a line breaks at spaces, never at a no-break space nor where two spans meet in a word", () =>
+  Effect.gen(function* () {
+    const { loaded } = yield* skia()
+    const lines = (runs: readonly [Drawn.Run, ...Array<Drawn.Run>], maxWidth: number) =>
+      layoutText(
+        {
+          _tag: "Text",
+          x: 0,
+          y: 0,
+          fontSize: 30,
+          fill: white,
+          maxWidth,
+          text: runs.map(({ text }) => text).join(""),
+          runs,
+        },
+        loaded.fonts,
+      ).lines.map(({ pieces }) => pieces.map(({ text }) => text).join(""))
+    const word = Metrics.width(loaded.fonts, "aaa", 30)
+    expect(lines([{ text: "aaa\u00A0bbb ccc" }], word + 4)).toEqual(["aaa\u00A0bbb", "ccc"])
+    // "aaabbb" is one word whichever span each half is in.
+    expect(lines([{ text: "x aaa" }, { text: "bbb", fill: "#FF0000" }], word + 4)).toEqual(["x", "aaabbb"])
+  }).pipe(Effect.provide(services)),
+)
+
+it.effect("a span's box is where its glyphs are drawn, a right-to-left one where bidi puts it", () =>
+  Effect.gen(function* () {
+    const { loaded } = yield* skia()
+    const laid = layoutText(
+      { _tag: "Text", x: 0, y: 0, fontSize: 30, fill: white, text: "אב גד", runs: [{ text: "אב " }, { text: "גד" }] },
+      loaded.fonts,
+    )
+    const [first, second] = laid.lines[0]?.pieces ?? []
+    // Read right to left, the first span is drawn on the right.
+    expect(first?.x).toBeGreaterThan(second?.x ?? Number.POSITIVE_INFINITY)
+  }).pipe(Effect.provide(services)),
+)
+
+it.effect("the label's box covers a scaled span's glyphs past their advance", () =>
+  Effect.gen(function* () {
+    const { loaded } = yield* skia()
+    const node: Drawn.Text = {
+      _tag: "Text",
+      x: 100,
+      y: 0,
+      fontSize: 30,
+      fill: white,
+      text: "f",
+      runs: [{ text: "f", transform: { scale: 10, origin: "start" } }],
+    }
+    const laid = layoutText(node, loaded.fonts)
+    // Glyphs reach past their advance by up to an em, scaled ten times with them.
+    expect(textBounds(node, laid).left).toBeLessThanOrEqual(100 - 10 * 30)
+  }).pipe(Effect.provide(services)),
+)
+
+const at = (runs: NonNullable<Scene.Text["runs"]>, y: number) =>
+  Scene.Frame({
+    width: 400,
+    height: 200,
+    root: Scene.Group({
+      children: [
+        Scene.Rect({ at: { x: 0, y: 0 }, width: 400, height: 200, fill: "#000000" }),
+        Scene.Text({
+          at: { x: 20, y },
+          anchor: { y: "baseline" },
+          fontSize: 48,
+          fill: white,
+          text: runs.map(({ text }) => text).join(""),
+          runs,
+        }),
+      ],
+    }),
+  })
+
+it.effect("a span moves with its gradient and its badge, as a node does", () =>
+  Effect.gen(function* () {
+    const { look } = yield* skia()
+    const rainbow = Scene.Gradient.Linear({
+      from: { x: 0, y: 0 },
+      to: { x: 0, y: "100%" },
+      stops: [
+        { offset: 0, color: "#FF0000" },
+        { offset: 1, color: "#0000FF" },
+      ],
+    })
+    const badge = { fill: "#DCFF47", padding: 6 }
+    for (const style of [{ fill: rainbow }, { box: badge }]) {
+      // Moved 40 down, it's drawn as it is laid out 40 lower.
+      const moved = yield* look(at([{ text: "Hi", ...style, translate: { x: 0, y: 40 } }], 100))
+      const lower = yield* look(at([{ text: "Hi", ...style }], 140))
+      expect(moved.pixels).toEqual(lower.pixels)
+    }
   }).pipe(Effect.provide(services)),
 )
