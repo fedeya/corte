@@ -48,7 +48,7 @@ export const Progress = Schema.TaggedStruct("Progress", {
 /** A render as it stood at `at`. */
 export const Rendering = Schema.TaggedStruct("Rendering", {
   file: Schema.String,
-  scene: Schema.optional(Schema.String),
+  shot: Schema.optional(Schema.String),
   width: Schema.Int,
   height: Schema.Int,
   fps: Schema.Finite,
@@ -239,7 +239,7 @@ export const Check = Schema.TaggedStruct("Check", {
   file: Schema.String,
   frames: Schema.Int,
   startFrame: Schema.optional(Schema.Int),
-  scene: Schema.optional(Schema.String),
+  shot: Schema.optional(Schema.String),
   fps: Schema.Finite,
   sections: Schema.Array(
     Schema.Struct({
@@ -258,7 +258,6 @@ export const Captions = Schema.TaggedStruct("Captions", {
   fps: Schema.Finite,
   cues: Schema.Array(Schema.Struct({ startFrame: Schema.Int, endFrame: Schema.Int, text: Schema.String })),
   written: Written,
-  note: Schema.optional(Schema.String),
 })
 
 /** `corte doctor`: what this machine can do, each thing ready or how to get it. */

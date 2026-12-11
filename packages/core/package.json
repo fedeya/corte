@@ -58,7 +58,7 @@
     "./internal/reading": "./src/speech/reading.ts",
     "./internal/reuse": "./src/internal/reuse.ts",
     "./internal/rate": "./src/internal/rate.ts",
-    "./internal/scenes": "./src/internal/scenes.ts",
+    "./internal/shots": "./src/internal/shots.ts",
     "./internal/source-threads": "./src/internal/source-threads.ts",
     "./internal/speech-install": "./src/speech/install.ts",
     "./internal/still": "./src/render/still.ts",

@@ -130,7 +130,7 @@ const placement = (shot: Shot): Placement => ({ key: shot.key, view: shot.view, 
 
 /**
  * The shot of `view` keyed `key`, by default the view's name, as `Film.shot` keys a shot and
- * `corte frame --scene` finds one, or, with no key asked and none keyed by the view's name, the
+ * `corte frame --shot` finds one, or, with no key asked and none keyed by the view's name, the
  * view's first: its place in the cut and its props, decoded with the view's own Schema, as
  * `Array.findFirst` finds, `None` when the film has no such shot. A view drawn by a shot that shares
  * a value has no props: it's found with `{}`, and `Film.still` draws it under the value it shares. A

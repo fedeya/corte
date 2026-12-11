@@ -53,7 +53,7 @@ describe("Film's timeline and the real world", () => {
       }).pipe(Composition.provide([script, narrator]))
       const prepared = yield* Composition.prepare(film)
       // Two shots as long as their lines, 1.1 s and 1.4 s.
-      expect(prepared.scenes.map(({ name, durationInFrames }) => [name, durationInFrames])).toEqual([
+      expect(prepared.shots.map(({ key, durationInFrames }) => [key, durationInFrames])).toEqual([
         ["The pampas.", 11],
         ["Flat, and far.", 14],
       ])

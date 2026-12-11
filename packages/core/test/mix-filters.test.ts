@@ -297,7 +297,7 @@ describe("a filter's knobs moving", () => {
       const alone = yield* Film.nestOf(prepared, "bed")
       const mixOf = (of: typeof prepared) => {
         const layout = of.layout
-        return layout === undefined ? [] : mix({ ...soundtrack(layout, of.video.fps), video: of.video })
+        return mix({ ...soundtrack(layout, of.video.fps), video: of.video })
       }
       const [film, nest] = [mixOf(prepared)[0], mixOf(alone)[0]]
       // The nest's mix, its filters in its own time, played twice as fast: the film's second is the
@@ -350,7 +350,7 @@ describe("a nest's mix", () => {
       const alone = yield* Film.nestOf(prepared, "echoed")
       const mixOf = (of: typeof prepared) => {
         const layout = of.layout
-        return layout === undefined ? [] : mix({ ...soundtrack(layout, of.video.fps), video: of.video })
+        return mix({ ...soundtrack(layout, of.video.fps), video: of.video })
       }
       const [film, nest] = [mixOf(prepared)[0], mixOf(alone)[0]]
       const at = (channel: Float32Array | undefined, second: number) => channel?.[Math.round(second * sampleRate)] ?? 0
@@ -403,7 +403,7 @@ describe("a nest's mix", () => {
       const alone = yield* Film.nestOf(prepared, "scene")
       const mixOf = (of: typeof prepared) => {
         const layout = of.layout
-        return layout === undefined ? [] : mix({ ...soundtrack(layout, of.video.fps), video: of.video })
+        return mix({ ...soundtrack(layout, of.video.fps), video: of.video })
       }
       const [film, nest] = [mixOf(prepared)[0], mixOf(alone)[0]]
       const at = (channel: Float32Array | undefined, second: number) => channel?.[Math.round(second * sampleRate)] ?? 0
@@ -424,7 +424,6 @@ const heard = <E>(program: Effect.Effect<unknown, E, Film.Timeline>, seconds = 2
       undefined,
     )
     const layout = prepared.layout
-    if (layout === undefined) return yield* Effect.die("no layout")
     const audio = mix({ ...soundtrack(layout, prepared.video.fps), video: prepared.video })
     return (second: number) => {
       const index = Math.round(second * sampleRate)

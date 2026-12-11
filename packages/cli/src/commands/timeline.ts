@@ -9,7 +9,7 @@ import type * as Mix from "@corte/core/Mix"
 import * as FilmSound from "@corte/core/internal/film-sound"
 import * as Nests from "@corte/core/internal/nests"
 import * as Rate from "@corte/core/internal/rate"
-import * as Scenes from "@corte/core/internal/scenes"
+import * as Shots from "@corte/core/internal/shots"
 import * as Moment from "@corte/core/Moment"
 import { answer, near } from "../terminal/answer.ts"
 import type * as Cards from "../terminal/cards/index.ts"
@@ -234,23 +234,25 @@ export const timeline = Command.make(
       const file = yield* near(composition)
       const prepared = yield* Monitor.spinning(`preparing ${file}`, prepare(composition, input, nest))
       const { video } = prepared
-      const timing = prepared.layout?.timing
-      // A film's shots with their seconds, and the length each was given; a composition's scenes as it named them.
-      const scenes = prepared.scenes.map((scene) => {
-        const shot = timing?.shots.find(({ key }) => key === scene.name)
-        return shot === undefined
-          ? scene
-          : {
-              ...scene,
-              startSeconds: secondsOf(shot.start),
-              endSeconds: secondsOf(shot.end),
-              ...(shot.length === undefined ? {} : { length: lengthOf(shot.length, shot.start, shot.end) }),
-            }
+      const { timing } = prepared.layout
+      // Every shot with its frames, its seconds and the length it was given.
+      const shots = prepared.shots.map(({ key, view, start, end, startFrame, durationInFrames, transition }) => {
+        const given = timing.shots.find((placed) => placed.key === key)?.length
+        return {
+          key,
+          view,
+          startFrame,
+          durationInFrames,
+          ...(transition === undefined ? {} : { transition }),
+          startSeconds: secondsOf(start),
+          endSeconds: secondsOf(end),
+          ...(given === undefined ? {} : { length: lengthOf(given, start, end) }),
+        }
       })
       // Every overlay, in the order they started, with the frames it's on, as the film draws it, and the
       // shot it's part of.
-      const overlays = (timing?.overlays ?? []).map(({ key, view, start, end, shot }) => {
-        const { first, last } = Scenes.overlayFrames({ start, end }, { end: timing?.end ?? end, ...video })
+      const overlays = timing.overlays.map(({ key, view, start, end, shot }) => {
+        const { first, last } = Shots.overlayFrames({ start, end }, { end: timing.end, ...video })
         return {
           key,
           view,
@@ -262,11 +264,11 @@ export const timeline = Command.make(
         }
       })
       // Every sound and line where it plays, lines at the length they were said: the frames to cut on.
-      const sounds = prepared.layout === undefined ? [] : filmAudio(prepared.layout, video)
-      // The silences between lines, the beats a scene holds, and what plays under each.
+      const sounds = filmAudio(prepared.layout, video)
+      // The silences between lines, the beats a shot holds, and what plays under each.
       const silences = silencesOf(sounds)
       // The changes made to the mix, by where they start, with the frames each lasts and what it sets.
-      const changes = [...(timing?.changes ?? [])]
+      const changes = [...timing.changes]
         .sort((a, b) => a.start.flicks - b.start.flicks)
         .map((change) => ({
           target: change.target,
@@ -281,7 +283,7 @@ export const timeline = Command.make(
       // The column a change's target takes: as wide as the widest, a role's at least.
       const targetWidth = changes.reduce((widest, change) => Math.max(widest, targetLabel(change.target).length), 8)
       // The groups and voices its sounds and lines go through, each with its own place in the mix.
-      const strips = (timing?.strips ?? []).map((strip) => ({
+      const strips = (timing.strips ?? []).map((strip) => ({
         ...Match.valueTags(strip, {
           Group: ({ name, role }) => ({ kind: "group" as const, name, role }),
           Voice: ({ voice }) => ({ kind: "voice" as const, name: voice }),
@@ -291,27 +293,28 @@ export const timeline = Command.make(
         filters: strip.filters.map(({ _tag }) => _tag.toLowerCase()),
       }))
       // The nests it lays out, each a cut of its own that `--nest` works on.
-      const nests = Scenes.nestsOf(prepared).map(([name, nested]) => ({
+      const nests = Shots.nestsOf(prepared).map(([name, nested]) => ({
         name,
         width: nested.video.width,
         height: nested.video.height,
         durationInFrames: nested.video.durationInFrames,
         seconds: Number((nested.video.durationInFrames / nested.video.fps).toFixed(3)),
-        scenes: nested.scenes.map((scene) => scene.name),
+        shots: nested.shots.map((shot) => shot.key),
       }))
       // What the film likely gets wrong.
       const warnings = prepared.warnings
       const lines = [
         `${video.durationInFrames} frames · ${Rate.format(video.fps)}`,
-        ...(scenes.length === 0 ? ["No named scenes"] : []),
-        ...scenes.map(
-          (scene) =>
-            `${scene.name} · [${scene.startFrame}, ${scene.startFrame + scene.durationInFrames}) · ${scene.durationInFrames} frames` +
-            ("startSeconds" in scene ? ` · ${interval(scene.startSeconds, scene.endSeconds)}` : "") +
-            ("length" in scene && scene.length !== undefined ? ` · ${describeLength(scene.length)}` : "") +
-            (scene.transition === undefined
+        ...shots.map(
+          (shot) =>
+            shot.key +
+            (shot.view === shot.key ? "" : ` (${shot.view})`) +
+            ` · [${shot.startFrame}, ${shot.startFrame + shot.durationInFrames}) · ${shot.durationInFrames} frames` +
+            ` · ${interval(shot.startSeconds, shot.endSeconds)}` +
+            (shot.length === undefined ? "" : ` · ${describeLength(shot.length)}`) +
+            (shot.transition === undefined
               ? ""
-              : ` · ${scene.transition.name} over [${scene.transition.startFrame}, ${scene.transition.startFrame + scene.transition.durationInFrames})`),
+              : ` · ${shot.transition.name} over [${shot.transition.startFrame}, ${shot.transition.startFrame + shot.transition.durationInFrames})`),
         ),
         ...(overlays.length > 0 ? ["\nOverlays"] : []),
         ...overlays.map(
@@ -324,7 +327,7 @@ export const timeline = Command.make(
         ...(nests.length > 0 ? ["\nNests (--nest <name> for one's own timeline)"] : []),
         ...nests.map(
           (nest) =>
-            `${nest.name} · ${nest.width}×${nest.height} · ${nest.durationInFrames} frames · ${nest.seconds.toFixed(3)} s · ${nest.scenes.join(", ")}`,
+            `${nest.name} · ${nest.width}×${nest.height} · ${nest.durationInFrames} frames · ${nest.seconds.toFixed(3)} s · ${nest.shots.join(", ")}`,
         ),
         ...(sounds.length > 0 ? ["\nSounds and lines"] : []),
         // A silence after the clips that start on its frame: it starts as the line before it ends.
@@ -373,17 +376,17 @@ export const timeline = Command.make(
             })),
         }))
       yield* answer(
-        { video: withRatio(video), scenes, overlays, nests, sounds, silences, strips, changes, warnings },
+        { video: withRatio(video), shots, overlays, nests, sounds, silences, strips, changes, warnings },
         lines,
         Effect.succeed<Cards.Shown>({
           _tag: "Timeline",
           file,
           frames: video.durationInFrames,
           fps: video.fps,
-          shots: scenes.map((scene) => ({
-            startFrame: scene.startFrame,
-            endFrame: scene.startFrame + scene.durationInFrames,
-            label: scene.name,
+          shots: shots.map((shot) => ({
+            startFrame: shot.startFrame,
+            endFrame: shot.startFrame + shot.durationInFrames,
+            label: shot.key,
           })),
           overlays: overlays.map((overlay) => ({
             startFrame: overlay.startFrame,
@@ -406,6 +409,6 @@ export const timeline = Command.make(
   ),
 ).pipe(
   Command.withDescription(
-    "List a composition's scenes, and a film's overlays, sounds and lines, with the frames and seconds each spans, the silences between lines, and what looks wrong",
+    "List a film's shots, overlays, sounds and lines, with the frames and seconds each spans, the silences between lines, and what looks wrong",
   ),
 )

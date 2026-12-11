@@ -65,7 +65,7 @@ describe("Film.overlay", () => {
       expect(fading.filter(([text]) => text === "LOGO")).toEqual([["LOGO", 1]])
       expect(fading.map(([text]) => text)).toEqual(["A", "B", "LOGO"])
       for (const frame of [0, 5, 19]) expect(texts(yield* at(prepared, frame)).at(-1)).toBe("LOGO")
-      const overlays = prepared.layout?.timing.overlays ?? []
+      const overlays = prepared.layout.timing.overlays
       expect(overlays.map(({ key, start, end }) => [key, seconds(start), seconds(end)])).toEqual([["LOGO", 0, 2]])
       expect(prepared.warnings).toEqual([])
     }).pipe(Effect.provide(services)),
@@ -96,7 +96,7 @@ describe("Film.overlay", () => {
       expect(texts(yield* at(prepared, 9))).toEqual(["A", "Ada"])
       // The shot's Scope closed at its cut: the name is gone with it.
       expect(texts(yield* at(prepared, 10))).toEqual(["B"])
-      const overlays = prepared.layout?.timing.overlays ?? []
+      const overlays = prepared.layout.timing.overlays
       expect(overlays.map(({ key, start, end, props }) => [key, seconds(start), seconds(end), props])).toEqual([
         ["Name", 0, 1, { name: "Ada" }],
         ["LOGO", 0.5, 0.8, {}],
@@ -124,7 +124,7 @@ describe("Film.overlay", () => {
       // Part of its shot, it's in the shot's still, half a second in: two frames into the overlay.
       const still = yield* Film.still(prepared, B, { at: "0.5 seconds" })
       expect(texts(still.root)).toEqual(["B", "frame 2"])
-      expect(prepared.layout?.timing.overlays.map(({ key, shot }) => [key, shot])).toEqual([["Clock", "B"]])
+      expect(prepared.layout.timing.overlays.map(({ key, shot }) => [key, shot])).toEqual([["Clock", "B"]])
     }).pipe(Effect.provide(services)),
   )
 
@@ -195,7 +195,7 @@ describe("Film.overlay", () => {
           yield* Film.shot(A, Effect.sleep("1 second"), { key: "After" })
         }),
       )
-      const overlays = prepared.layout?.timing.overlays ?? []
+      const overlays = prepared.layout.timing.overlays
       expect(overlays.map(({ key, start, end, shot }) => [key, seconds(start), seconds(end), shot])).toEqual([
         ["LOGO", 0, 2, undefined],
         ["Name", 0, 1, "Ada"],
@@ -230,7 +230,7 @@ describe("Film.overlay", () => {
           yield* Effect.sleep("1 second")
         }),
       )
-      const overlays = prepared.layout?.timing.overlays ?? []
+      const overlays = prepared.layout.timing.overlays
       expect(overlays.map(({ key, start, end }) => [key, seconds(start), seconds(end)])).toEqual([
         ["LOGO", 0, 1],
         ["scoped", 0, 0],

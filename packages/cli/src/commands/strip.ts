@@ -14,7 +14,7 @@ import * as Monitor from "../terminal/monitor.ts"
 import * as Played from "../reading/played.ts"
 import * as Position from "../reading/position.ts"
 import * as Rendered from "../reading/rendered.ts"
-import { namedScene, quality, sourceArgs, stillPath } from "../flags.ts"
+import { namedShot, quality, sourceArgs, stillPath } from "../flags.ts"
 import { stillFacts, stillOf } from "../still.ts"
 import { prepare, rasterizerFor, withMeant } from "../film.ts"
 
@@ -26,7 +26,7 @@ const samples = Flag.Int("samples").pipe(
 const frameList = Flag.String("frames").pipe(
   Flag.withSchema(Position.PositionList),
   Flag.withDescription(
-    "Exact frames to show, comma separated (local to --scene): frames, seconds or timecodes, 0,20,1.5s,00:00:02:10",
+    "Exact frames to show, comma separated (local to --shot): frames, seconds or timecodes, 0,20,1.5s,00:00:02:10",
   ),
   Flag.optional,
 )
@@ -81,19 +81,19 @@ export const strip = Command.make(
         "Local TypeScript module exporting a Composition as default, or a rendered video (.mp4, .mov, .webm, .mkv or .gif) to lay out its frames",
       ),
     ),
-    scene: namedScene,
+    shot: namedShot,
     samples,
     frames: frameList,
     output: stillPath,
     quality,
   },
   Effect.fn("CLI.strip")(
-    function* ({ composition, input, nest, scene, samples, frames, output, quality }) {
+    function* ({ composition, input, nest, shot: named, samples, frames, output, quality }) {
       const still = yield* stillOf(output, quality)
       const file = yield* near(composition)
       const { drawn, warnings } = Rendered.isRendered(composition)
         ? yield* Effect.gen(function* () {
-            yield* Rendered.filmOnly(file, { "--input": input, "--nest": nest, "--scene": scene })
+            yield* Rendered.filmOnly(file, { "--input": input, "--nest": nest, "--shot": named })
             const read = yield* fromFile(composition, { samples, frames })
             const drawn = yield* Monitor.spinning(
               "drawing the contact sheet",
@@ -108,7 +108,7 @@ export const strip = Command.make(
             const shown = Option.isSome(frames)
               ? yield* Effect.forEach(frames.value, (position) => Position.toFrame(position, prepared.video.fps))
               : undefined
-            // The frame past its scene, given as the one it likely meant; the others as they were.
+            // The frame past its shot, given as the one it likely meant; the others as they were.
             const meantInList = withMeant(({ frame, meant }) =>
               Effect.map(flagValue("--frames"), (list = "") => ({
                 "--frames": list
@@ -122,7 +122,7 @@ export const strip = Command.make(
               Strip.write(prepared, {
                 output,
                 samples,
-                scene: Option.getOrUndefined(scene),
+                shot: Option.getOrUndefined(named),
                 frames: shown,
                 quality: still.quality,
               }).pipe(meantInList, Effect.provide(rasterizerFor(prepared.video))),
@@ -158,7 +158,7 @@ export const strip = Command.make(
   Command.withExamples([
     { command: "corte strip Film.ts --output out/sheet.png", description: "Six frames across the film" },
     {
-      command: "corte strip Film.ts --scene chase --frames 0,12,24,36 --output out/chase.png",
+      command: "corte strip Film.ts --shot chase --frames 0,12,24,36 --output out/chase.png",
       description: "Chosen frames of one shot",
     },
     {

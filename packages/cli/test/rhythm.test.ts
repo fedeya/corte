@@ -81,7 +81,7 @@ describe("the rhythm", () => {
       {
         fps: 30,
         frames: picture.luma.length,
-        shots: [{ name: "Strobe", startFrame: 0, frames: picture.luma.length }],
+        shots: [{ key: "Strobe", startFrame: 0, frames: picture.luma.length }],
         blends: [],
         beats: [],
         tempo: [],
@@ -132,9 +132,9 @@ describe("the rhythm", () => {
         fps: 30,
         frames,
         shots: [
-          { name: "A", startFrame: 0, frames: 30 },
-          { name: "B", startFrame: 30, frames: 30 },
-          { name: "C", startFrame: 60, frames: 30, enters: "fade" },
+          { key: "A", startFrame: 0, frames: 30 },
+          { key: "B", startFrame: 30, frames: 30 },
+          { key: "C", startFrame: 60, frames: 30, enters: "fade" },
         ],
         blends: [{ startFrame: 52, frames: 16 }],
         beats: [],
@@ -149,15 +149,15 @@ describe("the rhythm", () => {
   it("counts only the shots a stretch shows whole in their lengths", () => {
     // 20 frames from 50 of a film cut at 60: the end of a 60-frame shot and the start of a long one.
     const fps = Moment.FrameRate.make(30)
-    const scenes: ReadonlyArray<Composition.SceneSpan> = [
-      { name: "A", startFrame: Composition.FrameIndex.make(0), durationInFrames: 60 },
-      { name: "B", startFrame: Composition.FrameIndex.make(60), durationInFrames: 120 },
-      { name: "C", startFrame: Composition.FrameIndex.make(180), durationInFrames: 2 },
+    const shots: Rhythm.Planned["shots"] = [
+      { key: "A", startFrame: Composition.FrameIndex.make(0), durationInFrames: 60 },
+      { key: "B", startFrame: Composition.FrameIndex.make(60), durationInFrames: 120 },
+      { key: "C", startFrame: Composition.FrameIndex.make(180), durationInFrames: 2 },
     ]
-    const plan = Rhythm.planFor({ fps, scenes, tempo: [], end: 0 }, { start: 50, frames: 20 })
+    const plan = Rhythm.planFor({ fps, shots, tempo: [], end: 0 }, { start: 50, frames: 20 })
     expect(plan.shots).toEqual([
-      { name: "A", startFrame: 0, frames: 10, partial: true },
-      { name: "B", startFrame: 10, frames: 10, partial: true },
+      { key: "A", startFrame: 0, frames: 10, partial: true },
+      { key: "B", startFrame: 10, frames: 10, partial: true },
     ])
     const report = Rhythm.report(plan, still(20), undefined)
     // No shot is whole, so the lengths are what it shows; none is flagged as a flash for being cut short.
@@ -165,7 +165,7 @@ describe("the rhythm", () => {
     expect(report.flags.filter(({ code }) => code === "flash_shot")).toEqual([])
     // Over the whole film, only C is that short.
     const whole = Rhythm.report(
-      Rhythm.planFor({ fps, scenes, tempo: [], end: 0 }, { start: 0, frames: 182 }),
+      Rhythm.planFor({ fps, shots, tempo: [], end: 0 }, { start: 0, frames: 182 }),
       still(182),
       undefined,
     )
@@ -175,7 +175,7 @@ describe("the rhythm", () => {
   it("keeps every number a number on a frame of silence", () => {
     const silent = [new Float32Array(1600), new Float32Array(1600)]
     const one = Rhythm.report(
-      { fps: 30, frames: 1, shots: [{ name: "A", startFrame: 0, frames: 1 }], blends: [], beats: [], tempo: [] },
+      { fps: 30, frames: 1, shots: [{ key: "A", startFrame: 0, frames: 1 }], blends: [], beats: [], tempo: [] },
       still(1),
       silent,
     )
@@ -183,7 +183,7 @@ describe("the rhythm", () => {
     expect(one.sound).toBeUndefined()
     // A second of it: measured, as silence.
     const second = Rhythm.report(
-      { fps: 30, frames: 30, shots: [{ name: "A", startFrame: 0, frames: 30 }], blends: [], beats: [], tempo: [] },
+      { fps: 30, frames: 30, shots: [{ key: "A", startFrame: 0, frames: 30 }], blends: [], beats: [], tempo: [] },
       still(30),
       [new Float32Array(48_000), new Float32Array(48_000)],
     )
@@ -216,13 +216,13 @@ describe("the rhythm", () => {
       const next = random(run + 1)
       const draw = (from: number, to: number) => from + Math.floor(next() * (to - from + 1))
       // Shots of 8 to 40 frames, some entering over a blend centred on their cut.
-      const scenes: Array<Composition.SceneSpan> = []
+      const shots: Array<Rhythm.Planned["shots"][number]> = []
       let at = 0
       for (let index = 0; index < draw(1, 6); index++) {
         const length = draw(8, 40)
         const blend = index > 0 && next() < 0.4 ? 2 * draw(1, 3) : 0
-        scenes.push({
-          name: `S${index}`,
+        shots.push({
+          key: `S${index}`,
           startFrame: Composition.FrameIndex.make(at),
           durationInFrames: length,
           ...(blend === 0
@@ -247,7 +247,7 @@ describe("the rhythm", () => {
           beatsPerBar: draw(2, 5),
         })),
       ]
-      const film = { fps, scenes, tempo, end: moment(total).flicks }
+      const film = { fps, shots, tempo, end: moment(total).flicks }
       const whole = Rhythm.planFor(film, { start: 0, frames: total })
       const start = draw(0, total - 1)
       const frames = draw(1, total - start)

@@ -13,7 +13,7 @@ import * as Monitor from "../terminal/monitor.ts"
 import * as Position from "../reading/position.ts"
 import * as Rendered from "../reading/rendered.ts"
 import * as SpeechInstall from "@corte/core/internal/speech-install"
-import { loudness, namedScene, range, sourceArgs } from "../flags.ts"
+import { loudness, namedShot, range, sourceArgs } from "../flags.ts"
 import { prepare } from "../film.ts"
 import { megabytes } from "./install.ts"
 
@@ -115,17 +115,17 @@ export const listen = Command.make(
         "Local TypeScript module exporting a Composition as default, or a rendered video (.mp4, .mov, .webm or .mkv) to listen to as it was delivered",
       ),
     ),
-    scene: namedScene,
+    shot: namedShot,
     range,
     loudness,
   },
   Effect.fn("CLI.listen")(
-    function* ({ composition, input, nest, scene, range, loudness }) {
+    function* ({ composition, input, nest, shot: named, range, loudness }) {
       if (Rendered.isRendered(composition)) {
         yield* Rendered.filmOnly(yield* near(composition), {
           "--input": input,
           "--nest": nest,
-          "--scene": scene,
+          "--shot": named,
           "--loudness": loudness,
         })
         return yield* listenToFile(composition, range)
@@ -137,7 +137,7 @@ export const listen = Command.make(
       const heard = yield* Monitor.spinning(
         transcribe === undefined ? "listening to the mix" : `listening with ${SpeechInstall.hearing.title}`,
         Movie.listen(prepared, {
-          ...(Option.isSome(scene) ? { scene: scene.value } : {}),
+          ...(Option.isSome(named) ? { shot: named.value } : {}),
           ...(span === undefined ? {} : { span }),
           ...(transcribe === undefined ? {} : { transcribe }),
           loudness: Option.getOrUndefined(loudness),
@@ -185,9 +185,6 @@ export const listen = Command.make(
         heard,
         [
           `${decibels(heard.loudness)} LUFS · true peak ${decibels(heard.truePeak)} dBTP · ${Option.isSome(loudness) ? `delivered at ${loudness.value}` : `platforms play at about ${MovieInternal.platformLoudness}`}`,
-          ...(prepared.layout === undefined
-            ? ["It's drawn frame by frame, so it's silent: only a film plays sounds and says lines"]
-            : []),
           ...(heard.lines.length > 0
             ? [`\nVoices, in dB over what plays under them${transcribe === undefined ? "" : ", and what was heard"}`]
             : []),

@@ -205,7 +205,7 @@ A program that runs past a fixed `length` fails the layout with a `ShotOverrunEr
 
 At the end of a shot, its Scope closes: a loop or an overlay started in it stops at the cut. A sound played once keeps playing to its end. Cleanup that waits in film time can delay the cut.
 
-Two shots of the same view need different `key`s. The key also names the shot in `corte timeline` and in `--scene`.
+Two shots of the same view need different `key`s. A key is unique in the film: it names the shot in `corte timeline`, in `--shot` and in errors.
 
 ### Transitions
 
@@ -570,33 +570,39 @@ export default Film.composition({
 
 Layers are built once per render, before the assets load. A connection opened in one serves every frame and closes when the render ends.
 
-## Compositions by hand
+## Frames outside a film
 
-`Composition.make` builds a composition without a timeline: a size, a length, and a `prepare` that returns a function from a frame to a `Scene.Frame`. It has no sound. Use it for frames you compute directly in the scene IR (see [Drawing](/docs/drawing), "The scene IR").
+Every composition is a film: `corte frame`, `check` and `render` take what `Film.composition` makes. A picture computed from the frame number is a view that reads `Video.Time`, in a film of one shot (see [The moment](#the-moment)), and every command reads it.
+
+Frames that don't come from a view need no composition: scene IR you build yourself, or that another program wrote as JSON (see [Drawing](/docs/drawing), "The scene IR"). A program of yours draws them with the `Rasterizer` and writes them with `Movie.write`. The `corte` commands don't read them.
 
 ```ts
-import { Effect, Schema } from "effect"
-import { Composition, Scene } from "corte-video"
+import { Effect, Stream } from "effect"
+import { Assets, Movie, Rasterizer, Scene } from "corte-video"
 
-export default Composition.entry(
-  Composition.make({
-    video: { width: 1080, height: 1080, fps: 30, durationInFrames: 90 },
-    props: Schema.Struct({ title: Schema.String }),
-    prepare: ({ title }) =>
-      Effect.succeed((frame: Composition.FrameIndex) =>
-        Effect.succeed(
-          Scene.Frame({
-            width: 1080,
-            height: 1080,
-            root: Scene.Group({
-              fill: `hsl(${frame * 4} 60% 20%)`,
-              children: [Scene.Text({ align: "center", fontSize: 96, fill: "#FFFFFF", text: title })],
-            }),
-          }),
-        ),
-      ),
-  }),
-)
+const video = { width: 1080, height: 1080, fps: 30, durationInFrames: 90 }
+
+// A frame of the scene IR, built by hand: a ground whose hue turns with the frame.
+const hue = (frame: number) =>
+  Scene.Frame({
+    width: video.width,
+    height: video.height,
+    root: Scene.Group({ fill: `hsl(${frame * 4} 60% 20%)`, children: [] }),
+  })
+
+// Run it with `Skia.layer`, which draws, an HTTP client and your platform's services.
+export const write = Effect.gen(function* () {
+  const rasterizer = yield* Rasterizer.Rasterizer
+  const canvas = yield* rasterizer.prepare(yield* Assets.load({}, video))
+  yield* Movie.write({
+    video,
+    output: "out/hues.mp4",
+    frames: Stream.range(0, video.durationInFrames - 1).pipe(
+      // `Scene.decode` checks a frame that no view drew, as corte checks every frame of a film.
+      Stream.mapEffect((frame) => Effect.flatMap(Scene.decode(hue(frame)), (scene) => canvas.rgba(scene))),
+    ),
+  })
+}).pipe(Effect.scoped)
 ```
 
 `VideoUI.prerender` draws a single view to a `Scene.Frame` outside of a film, and `VideoUI.mount` keeps one mounted for a live preview. `Replay.prepare` replays the messages a live preview sent a component, to rebuild its Model at any frame. See the API reference for each.

@@ -32,14 +32,14 @@ button.on { background: var(--lime); color: var(--ink); border-color: var(--lime
 .play { width: 44px; font-size: 16px; }
 .clock { font-family: ui-monospace, monospace; font-variant-numeric: tabular-nums; }
 .clock .frame { color: var(--lime); }
-.clock .scene { color: var(--lilac); }
+.clock .shot { color: var(--lilac); }
 .spacer { flex: 1; }
 input[type=range] { width: 100%; accent-color: var(--lime); }
-.scenes { position: relative; height: 26px; border-radius: 6px; overflow: hidden; background: var(--panel); }
-.scenes button { position: absolute; top: 0; bottom: 0; border-radius: 0; border: 0; border-right: 1px solid var(--night);
+.shots { position: relative; height: 26px; border-radius: 6px; overflow: hidden; background: var(--panel); }
+.shots button { position: absolute; top: 0; bottom: 0; border-radius: 0; border: 0; border-right: 1px solid var(--night);
   padding: 0 8px; font-size: 12px; text-align: left; overflow: hidden; white-space: nowrap; text-overflow: ellipsis;
   background: #26223d; color: var(--muted); }
-.scenes button.current { background: #34295a; color: var(--text); }
+.shots button.current { background: #34295a; color: var(--text); }
 kbd { font-family: ui-monospace, monospace; font-size: 11px; color: var(--muted); }
 `
 
@@ -52,7 +52,7 @@ let cache = new Map(), inFlight = 0, clockStart = 0, frameStart = 0, raf = 0, sh
 
 const pad = (value, digits) => String(value).padStart(digits, "0");
 const time = (f) => { const s = f / timeline.video.fps; return pad(Math.floor(s / 60), 2) + ":" + pad(Math.floor(s % 60), 2) + "." + Math.floor((s % 1) * 10); };
-const sceneOf = (f) => timeline.scenes.find((s) => f >= s.startFrame && f < s.startFrame + s.durationInFrames);
+const shotOf = (f) => timeline.shots.find((s) => f >= s.startFrame && f < s.startFrame + s.durationInFrames);
 const total = () => timeline.video.durationInFrames;
 
 const fail = (message) => { $("error").textContent = message; $("error").classList.toggle("on", message !== ""); };
@@ -95,10 +95,10 @@ function draw(f) {
 function show(f) {
   frame = Math.max(0, Math.min(total() - 1, Math.round(f)));
   $("scrub").value = frame;
-  const scene = sceneOf(frame);
+  const shot = shotOf(frame);
   $("clock").innerHTML = time(frame) + " / " + time(total()) + "  <span class=frame>FRAME " + pad(frame, 4) + " / " + total() + "</span>" +
-    (scene ? "  <span class=scene>" + scene.name + " · " + (frame - scene.startFrame) + "</span>" : "");
-  for (const button of document.querySelectorAll(".scenes button")) button.classList.toggle("current", scene !== undefined && button.dataset.scene === scene.name);
+    (shot ? "  <span class=shot>" + shot.key + " · " + (frame - shot.startFrame) + "</span>" : "");
+  for (const button of document.querySelectorAll(".shots button")) button.classList.toggle("current", shot !== undefined && button.dataset.shot === shot.key);
   request(frame);
   if (!draw(frame) && playing) {
     // Hold the newest frame drawn so far until this one arrives.
@@ -166,17 +166,17 @@ async function refresh(reason) {
   $("spec").textContent = next.video.width + "×" + next.video.height + " · " + next.frameRate + " · " + total() + " frames";
   $("scrub").max = total() - 1;
   sizeCanvas();
-  const scenes = $("scenes");
-  scenes.innerHTML = "";
-  scenes.style.display = next.scenes.length === 0 ? "none" : "block";
-  for (const scene of next.scenes) {
+  const shots = $("shots");
+  shots.innerHTML = "";
+  shots.style.display = next.shots.length === 0 ? "none" : "block";
+  for (const shot of next.shots) {
     const button = document.createElement("button");
-    button.textContent = scene.name;
-    button.dataset.scene = scene.name;
-    button.style.left = (100 * scene.startFrame / total()) + "%";
-    button.style.width = (100 * scene.durationInFrames / total()) + "%";
-    button.onclick = () => { const was = playing; pause(); show(scene.startFrame); if (was) play(scene.startFrame); };
-    scenes.appendChild(button);
+    button.textContent = shot.key;
+    button.dataset.shot = shot.key;
+    button.style.left = (100 * shot.startFrame / total()) + "%";
+    button.style.width = (100 * shot.durationInFrames / total()) + "%";
+    button.onclick = () => { const was = playing; pause(); show(shot.startFrame); if (was) play(shot.startFrame); };
+    shots.appendChild(button);
   }
   // A blob URL seeks anywhere, which a plain HTTP response without byte ranges doesn't.
   if (next.audio) {
@@ -246,7 +246,7 @@ export const page = `<!doctype html>
     <button id="mute">Mute</button>
   </div>
   <input type="range" id="scrub" min="0" max="0" value="0">
-  <div class="scenes" id="scenes"></div>
+  <div class="shots" id="shots"></div>
 </footer>
 <script type="module">${script}</script>
 </body>

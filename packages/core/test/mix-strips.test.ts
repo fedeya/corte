@@ -260,8 +260,8 @@ describe("a voice as a strip", () => {
         }).pipe(Composition.provide([Pilot.toLayer(saying()), Narrator.toLayer(saying())])),
         undefined,
       ).pipe(Effect.provide(services))
-      const timing = prepared.layout?.timing
-      expect(timing?.lines.map(({ voice, group }) => [voice, group])).toEqual([
+      const timing = prepared.layout.timing
+      expect(timing.lines.map(({ voice, group }) => [voice, group])).toEqual([
         ["strips/Pilot", "Radio"],
         ["strips/Narrator", "Radio"],
       ])
@@ -367,7 +367,7 @@ describe("a change nothing goes through", () => {
         }).pipe(Composition.provide([Narrator.toLayer(saying())])),
         undefined,
       ).pipe(Effect.provide(services))
-      expect(prepared.layout?.timing.problems).toContainEqual(
+      expect(prepared.layout.timing.problems).toContainEqual(
         expect.objectContaining({ _tag: "ChangeChangesNothing", because: "nothingGoesThrough" }),
       )
     }),

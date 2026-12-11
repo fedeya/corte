@@ -70,9 +70,9 @@ describe("A line or a sound stopped early", () => {
       }).pipe(Composition.provide(narrator))
       const prepared = yield* Composition.prepare(film)
       expect(seen).toEqual([{ placed: [2.4, 2], ended: [1, 1], peakHeard: false }, 1.5, [2.5, 2.5]])
-      const timing = prepared.layout?.timing
-      expect(timing?.lines.map(({ start, end }) => [seconds(start), seconds(end)])).toEqual([[0, 1]])
-      expect(timing?.sounds.map(({ sound, start, end }) => [sound, seconds(start), seconds(end)])).toEqual([
+      const timing = prepared.layout.timing
+      expect(timing.lines.map(({ start, end }) => [seconds(start), seconds(end)])).toEqual([[0, 1]])
+      expect(timing.sounds.map(({ sound, start, end }) => [sound, seconds(start), seconds(end)])).toEqual([
         ["swell", 0, 1],
         ["swell", 2.5, 2.5],
       ])

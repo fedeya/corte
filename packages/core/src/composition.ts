@@ -15,12 +15,11 @@ import type * as ChildProcessSpawner from "effect/process/ChildProcessSpawner"
 import type * as Captions from "./captions.ts"
 import type * as Film from "./film.ts"
 import * as Internal from "./internal/composition.ts"
-import * as Decoded from "./internal/decoded.ts"
-import * as Measure from "./internal/measure.ts"
 import type { Gpu } from "./internal/gpu.ts"
 import type * as Pixels from "./pixels.ts"
 import { FrameRate } from "./internal/rate.ts"
-import * as Assets from "./render/assets.ts"
+import * as Moment from "./moment.ts"
+import type * as Assets from "./render/assets.ts"
 import * as Scene from "./scene.ts"
 import type * as Speech from "./speech/speech.ts"
 
@@ -38,8 +37,8 @@ export const Format = Schema.Struct({ ...Scene.Viewport.fields, fps: FrameRate }
 export type Format = typeof Format.Type
 
 /**
- * A composition's format and how many frames it lasts: what `Composition.make` is given, as plain
- * numbers, its encoded form, and what every prepared composition has, decoded.
+ * A film's format and how many frames it lasts: what every prepared film has, decoded, and what
+ * `Movie.write` is given as plain numbers, its encoded form.
  *
  * @category models
  */
@@ -50,81 +49,42 @@ export { FrameIndex } from "./internal/frame.ts"
 import { FrameIndex } from "./internal/frame.ts"
 
 /**
- * How a scene transitions in over the end of the one before it, in frames, as a film's shot
- * transitions by its `Transition`: its name (such as `"fade"`, `"iris"`, or a transition made
- * with `Transition.make`), where the blend starts, and how many frames it lasts.
+ * A shot of a prepared film: the key `Film.shot` gave it, which `--shot` takes, its view's name,
+ * and where it is, twice. `start` and `end` are the exact moments the timeline placed it at, so
+ * it's a `Cut.Placement`, and `Cut.is` tells whose shot it is; `startFrame` and `durationInFrames`
+ * are the frames that show it, which a render and `--shot` count in.
+ *
+ * ```ts
+ * import { Composition, Cut, Video } from "corte-video"
+ *
+ * const Night = Video.view({ name: "Night", view: (h) => h.group.style({ fill: "#0B0B1E" }) })
+ *
+ * // The frames the night shots are on.
+ * export const nights = <E>(prepared: Composition.Prepared<E>) =>
+ *   prepared.shots.filter(Cut.is(Night)).map(({ startFrame, durationInFrames }) => [startFrame, durationInFrames])
+ * ```
  *
  * @category models
  */
-export const SceneTransition = Schema.Struct({
-  name: Schema.NonEmptyString,
-  /** The first frame that blends: a film's transition is centred on the cut, so it starts before the scene does. */
+export const ShotSpan = Schema.Struct({
+  key: Schema.String,
+  view: Schema.String,
+  start: Moment.Moment,
+  end: Moment.Moment,
+  /** The first frame that shows it: the one its start falls in. */
   startFrame: FrameIndex,
   durationInFrames: PositiveInt,
+  /**
+   * How it enters over the end of the shot before it, in frames, as its `Transition` says in time:
+   * the transition's name (such as `"fade"`, `"iris"`, or one made with `Transition.make`), the
+   * first frame that blends and how many do. A transition is centred on the cut, so it starts
+   * before the shot does.
+   */
+  transition: Schema.optionalKey(
+    Schema.Struct({ name: Schema.NonEmptyString, startFrame: FrameIndex, durationInFrames: PositiveInt }),
+  ),
 })
-export type SceneTransition = typeof SceneTransition.Type
-
-const sceneFields = { name: Schema.NonEmptyString, startFrame: FrameIndex, durationInFrames: PositiveInt }
-
-/**
- * A named scene of a composition: where it starts, how long it lasts, and, in a film, how it enters.
- * A film's scenes are its shots; `--scene` renders one alone.
- *
- * @category models
- */
-export const SceneSpan = Schema.Struct({
-  ...sceneFields,
-  /**
-   * How it enters, and the frames it blends with the scene before: `durationInFrames` of them from
-   * the transition's own `startFrame`, centred on the scene's, its cut.
-   */
-  transition: Schema.optionalKey(SceneTransition),
-})
-export type SceneSpan = typeof SceneSpan.Type
-
-/**
- * How a composition draws: the scene frame at each frame number.
- *
- * @category models
- */
-export type SceneAt<E> = (frame: FrameIndex) => Effect.Effect<Scene.Frame, E>
-
-/**
- * What a composition is made from. `prepare` gets its props, and may use the composition's assets
- * (`Assets.Assets`) and anything else it requires: that goes in `R`, for `Composition.provide` or
- * the command to provide.
- *
- * @category models
- */
-export interface Definition<Props, E, P, R, Sources extends Pixels.Any> {
-  /** Its format and length, as numbers: `{ width: 1920, height: 1080, fps: 30, durationInFrames: 90 }`. */
-  readonly video: typeof Spec.Encoded
-  /**
-   * The props `prepare` gets. `--input` holds them as JSON, decoded with this Schema's JSON form,
-   * so a `Schema.Date` takes an ISO string. No input decodes `{}`: give a prop a default with
-   * `Schema.withDecodingDefaultKey`.
-   */
-  readonly props?: Schema.Codec<Props, unknown> | undefined
-  /**
-   * What it draws with: fonts, images, videos and sources. Left out, it declares none. A source
-   * whose own `prepare` fails puts its errors in `E`.
-   */
-  readonly assets?:
-    | (Omit<Assets.Options<Sources>, "sounds"> & {
-        /** A composition drawn frame by frame is silent: a film plays sound files, `Sound.play` in `Film.composition`. */
-        readonly sounds?: "A composition drawn frame by frame is silent: play sounds in Film.composition" | undefined
-      })
-    | undefined
-  /** Its scenes by name, for `--scene` to render one alone: whole frames, checked when it's prepared. */
-  readonly scenes?: ReadonlyArray<
-    Omit<typeof SceneSpan.Encoded, "transition"> & {
-      /** Only a film's shots enter with a transition: its own, `Film.shot`'s `transition`. */
-      readonly transition?: never
-    }
-  >
-  /** Runs once per preparation, and returns what draws each frame; it captures what frames need. */
-  readonly prepare: (props: Props) => Effect.Effect<SceneAt<E>, P, R>
-}
+export type ShotSpan = typeof ShotSpan.Type
 
 /**
  * The key that marks a composition, for `isComposition`.
@@ -192,76 +152,6 @@ export const NoProps = Schema.Record(
   Schema.Never.annotate({ message: "This film takes no props: give it no --input, or {}" }),
 )
 export type NoProps = typeof NoProps.Type
-
-type WithoutProps<E, P, R, Sources extends Pixels.Any> = Omit<Definition<NoProps, E, P, R, Sources>, "props"> & {
-  readonly props?: undefined
-}
-type WithProps<Props, E, P, R, Sources extends Pixels.Any> = Definition<Props, E, P, R, Sources> & {
-  readonly props: Schema.Codec<Props, unknown>
-}
-
-/**
- * A composition drawn frame by frame: its format, props and assets, and how it renders each frame.
- * It's silent: a film with sound, voices and captions is made from its timeline, with
- * `Film.composition`. Its error is whatever `prepare`, the frames it returns, and its sources fail
- * with, each inferred on its own.
- *
- * ```ts
- * import { Composition, Scene } from "corte-video"
- * import { Effect, Schema } from "effect"
- *
- * const video = { width: 1920, height: 1080, fps: 30, durationInFrames: 90 }
- *
- * // A title that fades in over the three seconds: each frame is a scene, as data.
- * export default Composition.entry(
- *   Composition.make({
- *     video,
- *     props: Schema.Struct({ title: Schema.String }),
- *     prepare: ({ title }) =>
- *       Effect.succeed((frame) =>
- *         Effect.succeed(
- *           Scene.Frame({
- *             width: 1920,
- *             height: 1080,
- *             root: Scene.Group({
- *               fill: "#101018",
- *               children: [Scene.Text({ align: "center", fontSize: 96, fill: "#FFFFFF", opacity: frame / 89, text: title })],
- *             }),
- *           }),
- *         ),
- *       ),
- *   }),
- * )
- * ```
- *
- * @category constructors
- */
-export function make<E = never, P = never, R = never, Sources extends Pixels.Any = never>(
-  definition: WithoutProps<E, P, R, Sources>,
-): Composition<E | P | Pixels.Error<Sources>, Exclude<R, Assets.Assets> | Pixels.Services<Sources>, NoProps>
-export function make<Props, E = never, P = never, R = never, Sources extends Pixels.Any = never>(
-  definition: WithProps<Props, E, P, R, Sources>,
-): Composition<E | P | Pixels.Error<Sources>, Exclude<R, Assets.Assets> | Pixels.Services<Sources>, Props>
-export function make<Props, E, P, R, Sources extends Pixels.Any>(
-  definition: WithoutProps<E, P, R, Sources> | WithProps<Props, E, P, R, Sources>,
-):
-  | Composition<E | P | Pixels.Error<Sources>, Exclude<R, Assets.Assets> | Pixels.Services<Sources>, NoProps>
-  | Composition<E | P | Pixels.Error<Sources>, Exclude<R, Assets.Assets> | Pixels.Services<Sources>, Props> {
-  const sources = definition.assets?.sources ?? []
-  if (definition.props === undefined) {
-    const { props: _, ...rest } = definition
-    return new Internal.CompositionImpl<
-      E | P | Pixels.Error<Sources>,
-      Exclude<R, Assets.Assets> | Pixels.Services<Sources>,
-      NoProps
-    >({ video: definition.video, props: NoProps, prepare: (props) => run(rest, props), sources })
-  }
-  return new Internal.CompositionImpl<
-    E | P | Pixels.Error<Sources>,
-    Exclude<R, Assets.Assets> | Pixels.Services<Sources>,
-    Props
-  >({ video: definition.video, props: definition.props, prepare: (props) => run(definition, props), sources })
-}
 
 /**
  * A film's entry: the composition its module exports as default, for the command to run. The type
@@ -333,25 +223,25 @@ export const isEntry = (value: unknown): value is Entry =>
  * A Layer that fails fails the preparation.
  *
  * ```ts
- * import { Composition, Scene } from "corte-video"
- * import { Context, Effect, Layer } from "effect"
+ * import { Composition, Film, Video } from "corte-video"
+ * import { Context, Effect, Layer, Schema } from "effect"
  *
  * // What the film needs that the command doesn't provide.
  * class Palette extends Context.Service<Palette, { readonly ground: string }>()("Palette") {}
  *
- * const video = { width: 1920, height: 1080, fps: 30, durationInFrames: 30 }
+ * const Ground = Video.view({
+ *   name: "Ground",
+ *   props: Schema.Struct({ ground: Schema.String }),
+ *   view: (h) => h.group.style({ fill: h.props.ground }),
+ * })
  *
- * const film = Composition.make({
- *   video,
- *   prepare: () =>
+ * // The timeline reads the service once, and the shot draws with what it gave.
+ * const film = Film.composition({
+ *   video: { width: 1920, height: 1080, fps: 30 },
+ *   timeline: () =>
  *     Effect.gen(function* () {
  *       const { ground } = yield* Palette
- *       const scene = Scene.Frame({
- *         width: 1920,
- *         height: 1080,
- *         root: Scene.Group({ fill: ground, children: [] }),
- *       })
- *       return () => Effect.succeed(scene)
+ *       yield* Film.shot(Ground, Effect.as(Effect.sleep("1 second"), { ground }))
  *     }),
  * })
  *
@@ -437,7 +327,7 @@ export type Error<C> = C extends Composition<infer E, infer _R, infer _Props> ? 
  */
 export type Services<C> = C extends Composition<infer _E, infer R, infer _Props> ? R : never
 /**
- * The props a composition's `prepare` gets.
+ * The props a film's timeline gets.
  *
  * @category type-level
  */
@@ -458,20 +348,6 @@ export class FrameOutOfRangeError extends Schema.TaggedError<FrameOutOfRangeErro
   }
 }
 
-/**
- * A frame drawn at a size other than the composition's.
- *
- * @category errors
- */
-export class FrameSizeError extends Schema.TaggedError<FrameSizeError>("corte/Composition/FrameSizeError")(
-  "FrameSizeError",
-  { frame: Schema.Int, width: Schema.Int, height: Schema.Int, expected: Scene.Viewport },
-) {
-  override get message(): string {
-    return `Frame ${this.frame} is ${this.width}×${this.height}; expected ${this.expected.width}×${this.expected.height}`
-  }
-}
-
 // Where a shot the film doesn't have is: in nests it lays out, each a composition of its own.
 const inNests = (what: string, nests: ReadonlyArray<string> | undefined) =>
   nests === undefined || nests.length === 0
@@ -479,29 +355,7 @@ const inNests = (what: string, nests: ReadonlyArray<string> | undefined) =>
     : `. ${what} is in the nest${nests.length === 1 ? "" : "s"} ${nests.map((nest) => `"${nest}"`).join(", ")}: a nest's shots are its own, so take the nest with Film.nestOf(prepared, "${nests[0]}"), or pass --nest ${nests[0]}`
 
 /**
- * A scene name the composition doesn't have: `available` lists the ones it has, and `nests` the
- * nests of a film that have a scene of that name.
- *
- * @category errors
- */
-export class UnknownSceneError extends Schema.TaggedError<UnknownSceneError>("corte/Composition/UnknownSceneError")(
-  "UnknownSceneError",
-  {
-    scene: Schema.String,
-    available: Schema.Array(Schema.String),
-    nests: Schema.optionalKey(Schema.Array(Schema.String)),
-  },
-) {
-  override get message(): string {
-    return `Unknown scene "${this.scene}". ${
-      this.available.length === 0 ? "This composition has no named scenes." : `Available: ${this.available.join(", ")}`
-    }${inNests(`"${this.scene}"`, this.nests)}`
-  }
-}
-
-/**
- * A film has no nest named `nest`: `available` are the nests it lays out, by name, none when the
- * composition isn't a film or lays none out.
+ * A film has no nest named `nest`: `available` are the nests it lays out, by name.
  *
  * @category errors
  */
@@ -512,7 +366,7 @@ export class UnknownNestError extends Schema.TaggedError<UnknownNestError>("cort
   override get message(): string {
     return `Unknown nest "${this.nest}". ${
       this.available.length === 0
-        ? "This composition lays out no nests: Film.nest lays one out."
+        ? "This film lays out no nests: Film.nest lays one out."
         : `Available: ${this.available.join(", ")}`
     }`
   }
@@ -538,59 +392,61 @@ export class NestInsideItselfError extends Schema.TaggedError<NestInsideItselfEr
 }
 
 /**
- * A film has no shot of `view`, keyed `key` when one was asked for, to draw alone: `shots` are the
- * shots it has, each its key and its view's name, none when the composition isn't a film, and
- * `nests` the nests it lays out that have one.
+ * A film doesn't have the shot asked for. `asked` says how it was asked: by its key, as `--shot` and
+ * a render's `shot` ask, or as a view's shot, keyed `key` when one was given, as `Film.still` asks.
+ * `shots` are the shots the film has, each its key and its view's name, and `nests` the nests it
+ * lays out that have such a shot.
  *
  * @category errors
  */
 export class UnknownShotError extends Schema.TaggedError<UnknownShotError>("corte/Composition/UnknownShotError")(
   "UnknownShotError",
   {
-    view: Schema.String,
-    key: Schema.optionalKey(Schema.String),
+    asked: Schema.TaggedUnion({
+      Key: { key: Schema.String },
+      View: { view: Schema.String, key: Schema.optionalKey(Schema.String) },
+    }),
     shots: Schema.Array(Schema.Struct({ key: Schema.String, view: Schema.String })),
     /** The nests the film lays out that have such a shot. */
     nests: Schema.optionalKey(Schema.Array(Schema.String)),
   },
 ) {
   override get message(): string {
-    if (this.shots.length === 0) {
-      return `There's no shot of ${this.view} to draw alone: this composition isn't a film, so draw its frames with sceneAt`
-    }
     const listed = this.shots.map((shot) => (shot.key === shot.view ? shot.key : `"${shot.key}" (${shot.view})`))
-    const other = this.shots.find((shot) => shot.key === this.key)
-    if (other !== undefined) return `The shot "${this.key}" is a shot of ${other.view}, not of ${this.view}`
-    const shot = this.key === undefined ? `A shot of ${this.view}` : `The shot "${this.key}"`
-    return (
-      (this.key === undefined
-        ? `The film has no shot of ${this.view}. Its shots: ${listed.join(", ")}`
-        : `The film has no shot "${this.key}". Its shots: ${listed.join(", ")}`) + inNests(shot, this.nests)
-    )
+    const has = this.shots.length === 0 ? "It has no shots" : `Its shots: ${listed.join(", ")}`
+    const { asked } = this
+    if (asked._tag === "Key") {
+      return `The film has no shot "${asked.key}". ${has}${inNests(`The shot "${asked.key}"`, this.nests)}`
+    }
+    const other = this.shots.find((shot) => shot.key === asked.key)
+    if (other !== undefined) return `The shot "${asked.key}" is a shot of ${other.view}, not of ${asked.view}`
+    return asked.key === undefined
+      ? `The film has no shot of ${asked.view}. ${has}${inNests(`A shot of ${asked.view}`, this.nests)}`
+      : `The film has no shot "${asked.key}". ${has}${inNests(`The shot "${asked.key}"`, this.nests)}`
   }
 }
 
 /**
- * A frame number outside the scene it's counted in, which counts from the scene's start. When the
- * number, counted from the composition's start instead, falls in that same scene, `meant` is the
- * scene's own frame it names there: the frame likely meant.
+ * A frame number outside the shot it's counted in, which counts from the shot's start. When the
+ * number, counted from the composition's start instead, falls in that same shot, `meant` is the
+ * shot's own frame it names there: the frame likely meant.
  *
  * @category errors
  */
-export class OutsideSceneError extends Schema.TaggedError<OutsideSceneError>("corte/Composition/OutsideSceneError")(
-  "OutsideSceneError",
-  { scene: Schema.String, frame: Schema.Int, durationInFrames: Schema.Int, meant: Schema.optionalKey(FrameIndex) },
+export class OutsideShotError extends Schema.TaggedError<OutsideShotError>("corte/Composition/OutsideShotError")(
+  "OutsideShotError",
+  { key: Schema.String, frame: Schema.Int, durationInFrames: Schema.Int, meant: Schema.optionalKey(FrameIndex) },
 ) {
   override get message(): string {
-    const outside = `Frame ${this.frame} is outside scene "${this.scene}" [0, ${this.durationInFrames})`
+    const outside = `Frame ${this.frame} is outside the shot "${this.key}" [0, ${this.durationInFrames})`
     return this.meant === undefined
       ? outside
-      : `${outside}. A scene's frames count from its start: did you mean its frame ${this.meant}, which is frame ${this.frame} counted from the start of the whole?`
+      : `${outside}. A shot's frames count from its start: did you mean its frame ${this.meant}, which is frame ${this.frame} counted from the start of the whole?`
   }
 }
 
 /**
- * A frame the composition's code returned is not a valid scene frame.
+ * A frame drawn by hand, as a film's `captions.draw` returns one, is not a valid scene frame.
  *
  * @category errors
  */
@@ -604,21 +460,19 @@ export class InvalidSceneError extends Schema.TaggedError<InvalidSceneError>("co
 }
 
 /**
- * A frame couldn't be drawn: its number is out of range, its size is wrong, it names a scene, a shot
- * or a nest there isn't, it draws a nest inside itself, or it isn't a valid scene frame. `reason`
- * says which.
+ * A frame couldn't be drawn: its number is out of range, it names a shot or a nest there isn't, it's
+ * outside the shot it's counted in, it draws a nest inside itself, or it isn't a valid scene frame.
+ * `reason` says which.
  *
  * @category errors
  */
 export class FrameError extends Schema.TaggedError<FrameError>("corte/Composition/FrameError")("FrameError", {
   reason: Schema.Union([
     FrameOutOfRangeError,
-    FrameSizeError,
-    UnknownSceneError,
     UnknownShotError,
     UnknownNestError,
     NestInsideItselfError,
-    OutsideSceneError,
+    OutsideShotError,
     InvalidSceneError,
   ]),
 }) {
@@ -639,67 +493,69 @@ export const Warning = Schema.Struct({ frame: FrameIndex, message: Schema.String
 export type Warning = typeof Warning.Type
 
 /**
- * A composition ready to render: its format, its assets loaded, its frames by number, its scenes,
- * and, for a film, its layout, which its sound is mixed from. `Composition.prepare` makes it, and
- * `Movie.render` and `Strip.write` take it.
+ * A film ready to render: its format and length, its assets loaded, its frames by number, its
+ * shots, and its layout, which its sound is mixed from. Only `Composition.prepare` makes one, and
+ * `Film.nestOf` gives one of its nests as one: it isn't a record to build by hand. `Movie.render`,
+ * `Film.still` and the `corte` command take it.
  *
  * @category preparing
  */
 export interface Prepared<E> {
   readonly video: Spec
-  /** The composition's fonts, images and videos, loaded once, for the rasterizer to draw with. */
+  /** The film's fonts, images and videos, loaded once, for the rasterizer to draw with. */
   readonly assets: Assets.Loaded
   readonly sceneAt: (frame: FrameIndex) => Effect.Effect<Scene.Frame, E | FrameError>
-  readonly scenes: ReadonlyArray<SceneSpan>
+  /** Its shots in order, each where the timeline placed it and on the frames that show it. */
+  readonly shots: ReadonlyArray<ShotSpan>
   /**
-   * A film's sound, laid out: when each shot, sound and line starts and ends, exact to the flick,
-   * the sounds and takes they play, which `Movie` mixes, and the nests it lays out, for
-   * `Cut.fromLayout`. A composition drawn frame by frame has none, and no sound.
+   * Its sound, laid out: when each shot, sound and line starts and ends, exact to the flick, the
+   * sounds and takes they play, which `Movie` mixes, and the nests it lays out, for
+   * `Cut.fromLayout`.
    */
-  readonly layout?: Pick<Film.Layout, "timing" | "sounds" | "takes" | "nests"> | undefined
-  /** A film's subtitles, from its lines with a caption, timed as they show on screen. */
+  readonly layout: Pick<Film.Layout, "timing" | "sounds" | "takes" | "nests">
+  /** Its subtitles, from its lines with a caption, timed as they show on screen. */
   readonly captions: ReadonlyArray<Captions.Cue>
   /**
-   * What it likely gets wrong, at the frame where it happens: in a film, sounds and lines past its
-   * end, and a voice that starts a line before its last one ends. `corte timeline` lists them.
+   * What it likely gets wrong, at the frame where it happens: sounds and lines past its end, and a
+   * voice that starts a line before its last one ends. `corte timeline` lists them.
    */
   readonly warnings: ReadonlyArray<Warning>
   /**
-   * corte's own, a film's alone: what `Film.still` draws one shot with, by its view's name, its key
-   * when the film has two shots of the view, and how far into the shot.
+   * corte's own: what `Film.still` draws one shot with, by its view's name, its key when the film
+   * has two shots of the view, and how far into the shot.
    */
-  readonly [Internal.StillId]?:
-    | ((view: string, key: string | undefined, at: Duration.Input) => Effect.Effect<Scene.Frame, E | FrameError>)
-    | undefined
-  /** corte's own, a film's alone: each nest it lays out, as a composition of its own, by name. */
-  readonly [Internal.NestsId]?: ReadonlyMap<string, Prepared<E>> | undefined
+  readonly [Internal.StillId]: (
+    view: string,
+    key: string | undefined,
+    at: Duration.Input,
+  ) => Effect.Effect<Scene.Frame, E | FrameError>
+  /** corte's own: each nest it lays out, as a film of its own, by name. A nest's own are the film's. */
+  readonly [Internal.NestsId]: ReadonlyMap<string, Prepared<E>>
   /**
-   * corte's own, a film's alone: its frame before the nests it draws are drawn into it, each a
-   * video node named for its nest, without captions.
+   * corte's own: its frame before the nests it draws are drawn into it, each a video node named for
+   * its nest, without captions.
    */
-  readonly [Internal.UnnestedId]?: ((frame: FrameIndex) => Effect.Effect<Scene.Frame, E | FrameError>) | undefined
+  readonly [Internal.UnnestedId]: (frame: FrameIndex) => Effect.Effect<Scene.Frame, E | FrameError>
 }
 
-const decodeSpec = Schema.decodeUnknownEffect(Spec, { onExcessProperty: "error" })
-
 /**
- * Why a composition couldn't be prepared: its props or scenes don't decode, a file can't be read,
- * or its assets don't load. A film that can't be laid out, its lines unsaid among them, fails with
- * its own `Film.LayoutError`.
+ * Why a film couldn't be prepared: its props don't decode, a file can't be read, or its assets
+ * don't load. A film that can't be laid out, its lines unsaid among them, fails with its own
+ * `Film.LayoutError`.
  *
  * @category preparing
  */
 export type PrepareError = Schema.SchemaError | PlatformError.PlatformError | Assets.LoadError
 
 /**
- * Prepares a composition with these props, or, without them, the ones `{}` decodes to: loads its
- * assets, runs its `prepare` and checks every frame it renders: in range, the declared size, and a
- * valid scene. A film lays its timeline out here. It needs a `Scope`: what the composition was
- * provided lasts as long as it. Props from JSON go through `Composition.decodeInput` first.
+ * Prepares a film with these props, or, without them, the ones `{}` decodes to: loads its assets
+ * and lays its timeline out, which says how long it lasts and what each frame draws. It needs a
+ * `Scope`: what the film was provided lasts as long as it. Props from JSON go through
+ * `Composition.decodeInput` first.
  *
- * The props are checked against the composition's Schema even when they type-check: a
+ * The props are checked against the film's Schema even when they type-check: a
  * `Composition<E, R, unknown>`, such as an entry in a list of films, takes any props, and a wrong
- * one fails here with a `SchemaError` instead of reaching `prepare`.
+ * one fails here with a `SchemaError` instead of reaching its timeline.
  *
  * @category preparing
  */
@@ -728,45 +584,6 @@ export const decodeInput = <E, R, Props>(
   Schema.decodeUnknownEffect(Schema.toCodecJson(composition.props))(input === undefined ? {} : input, {
     onExcessProperty: "error",
   })
-
-const decodeScenes = Schema.decodeUnknownEffect(Schema.Array(Schema.Struct(sceneFields)), { onExcessProperty: "error" })
-
-const run = Effect.fnUntraced(function* <Props, E, P, R, Sources extends Pixels.Any>(
-  definition: Omit<Definition<Props, E, P, R, Sources>, "props">,
-  props: Props,
-) {
-  const video = Object.freeze({ ...(yield* decodeSpec(definition.video)) })
-  const scenes = yield* decodeScenes(definition.scenes ?? [])
-  // Silent: what `sounds` holds is only the message that says so.
-  const { sounds: _silent, ...declared } = definition.assets ?? {}
-  const assets = yield* Assets.load(declared, video)
-  const render = yield* definition
-    .prepare(props)
-    .pipe(Effect.provideService(Assets.Assets, assets), Effect.withSpan(Measure.preparing.composition))
-
-  const sceneAt = Effect.fnUntraced(function* (frame: FrameIndex) {
-    if (frame >= video.durationInFrames) {
-      return yield* new FrameError({
-        reason: new FrameOutOfRangeError({ frame, durationInFrames: video.durationInFrames }),
-      })
-    }
-    const scene = yield* render(frame)
-    if (scene.width !== video.width || scene.height !== video.height) {
-      return yield* new FrameError({
-        reason: new FrameSizeError({ frame, width: scene.width, height: scene.height, expected: video }),
-      })
-    }
-    // Views come decoded from VideoUI; frames built by hand are checked, and clamped, here.
-    return Decoded.has(scene)
-      ? scene
-      : yield* Scene.decode(scene).pipe(
-          Effect.mapError((cause) => new FrameError({ reason: new InvalidSceneError({ frame, cause }) })),
-        )
-  })
-
-  const prepared: Prepared<E> = { video, assets, sceneAt, scenes, captions: [], warnings: [] }
-  return prepared
-})
 
 /**
  * What preparing a composition needs besides what the composition does: the platform, to load its

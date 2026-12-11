@@ -469,7 +469,7 @@ describe("a command's card", () => {
   it.effect("wraps an error and what to do next, so a narrow terminal shows them whole", () =>
     Effect.gen(function* () {
       const message = "Film.ts exports no composition: end it with export default Composition.entry(film)"
-      const next = "corte frame Film.ts --scene title --at 0 --output out/title.png --json"
+      const next = "corte frame Film.ts --shot title --at 0 --output out/title.png --json"
       const lines = yield* drawn({ _tag: "Problem", message, next }, 40)
       // Every word is shown, and none is broken across rows.
       const shown = lines.join(" ").split(/\s+/)
@@ -553,10 +553,9 @@ describe("a command's card", () => {
             file: "Film.ts",
             fps: 30,
             cues: [{ startFrame: 0, endFrame: 45, text: "A ball, on the beat, falls all the way down the stairs" }],
-            note: "It's drawn frame by frame, so it has none: captions come from the lines a film's voices say",
             written,
           },
-          ["falls all the way down the stairs", "captions come from the lines a film's voices say"],
+          ["falls all the way down the stairs"],
         ],
       ]
       // A path with no spaces in it is broken where a row ends, not cut.

@@ -20,7 +20,7 @@ import { answer, near } from "../terminal/answer.ts"
 import type * as Cards from "../terminal/cards/index.ts"
 import { answering } from "../terminal/report.ts"
 import * as Monitor from "../terminal/monitor.ts"
-import { namedScene, range, sourceArgs } from "../flags.ts"
+import { namedShot, range, sourceArgs } from "../flags.ts"
 import { canvasFor, prepare } from "../film.ts"
 
 // `corte find`: what is where, and when, in a picture or a video, a screen recording above all,
@@ -40,7 +40,7 @@ export class FootageNotShownError extends Schema.TaggedError<FootageNotShownErro
         this.declared.length === 0 ? "" : `: it declares ${this.declared.map((name) => `"${name}"`).join(", ")}`
       }. --footage takes a video's name, as Assets.video gave it`
     }
-    return `No frame from ${this.startFrame} to ${this.endFrame - 1} draws the video "${this.footage}": look where a shot plays it, with --scene or --range`
+    return `No frame from ${this.startFrame} to ${this.endFrame - 1} draws the video "${this.footage}": look where a shot plays it, with --shot or --range`
   }
 }
 
@@ -150,11 +150,11 @@ export const find = Command.make(
       ),
       Flag.optional,
     ),
-    scene: namedScene,
+    shot: namedShot,
     range,
   },
   Effect.fn("CLI.find")(
-    function* ({ file: target, input, nest, footage, text, reader, changes: wantChanges, region, scene, range }) {
+    function* ({ file: target, input, nest, footage, text, reader, changes: wantChanges, region, shot: named, range }) {
       const path = yield* Path.Path
       const shownFile = yield* near(target)
       if (Option.isNone(footage)) {
@@ -238,7 +238,7 @@ export const find = Command.make(
       const prepared = yield* Monitor.spinning(`preparing ${shownFile}`, prepare(target, input, nest))
       const { fps, durationInFrames } = prepared.video
       const span = Option.isSome(range) ? yield* Position.toSpan(range.value, fps) : undefined
-      const selected = yield* MovieInternal.select(prepared, { scene: Option.getOrUndefined(scene), span })
+      const selected = yield* MovieInternal.select(prepared, { shot: Option.getOrUndefined(named), span })
       const startFrame = selected?.startFrame ?? Composition.FrameIndex.make(0)
       const endFrame = startFrame + (selected?.durationInFrames ?? durationInFrames)
       const declared = [...prepared.assets.videos.keys()].map(String)

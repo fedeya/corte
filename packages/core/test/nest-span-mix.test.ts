@@ -129,7 +129,6 @@ describe("a nest played in part", () => {
       })
       const prepared = yield* Composition.prepare(film, undefined)
       const layout = prepared.layout
-      if (layout === undefined) return yield* Effect.die("no layout")
       samples = 0
       expect(nestClips(soundtrack(layout, prepared.video.fps).clips).map(({ name }) => name)).toEqual(["left", "right"])
       expect(samples).toBe(4800)
@@ -146,7 +145,6 @@ describe("a nest played in part", () => {
         { from: "6800 millis", to: "7300 millis", rate: 2 },
       ])
       const layout = prepared.layout
-      if (layout === undefined) return yield* Effect.die("no layout")
       const fps = prepared.video.fps
       const inPart = nestClips(soundtrack(layout, fps).clips)
       // The same film once more, after a placement of the nest whole has had it mixed whole.

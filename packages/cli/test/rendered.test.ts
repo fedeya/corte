@@ -421,12 +421,12 @@ describe("corte strip and corte listen on a rendered file", () => {
         const view = new DataView(png.buffer, png.byteOffset, png.byteLength)
         expect([view.getUint32(16), view.getUint32(20)]).toEqual([480 + 16, 270 + 32 + 16])
 
-        const scene = yield* corte(folder, ["strip", "film.mp4", "--scene", "Pulse", "--output", "scene.png"])
-        expect(scene.code).not.toBe(0)
-        expect(scene.answer).toMatchObject({
+        const shot = yield* corte(folder, ["strip", "film.mp4", "--shot", "Pulse", "--output", "scene.png"])
+        expect(shot.code).not.toBe(0)
+        expect(shot.answer).toMatchObject({
           ok: false,
           code: "film_flag_error",
-          message: expect.stringContaining("--scene is for a film, and film.mp4 is a rendered video"),
+          message: expect.stringContaining("--shot is for a film, and film.mp4 is a rendered video"),
         })
 
         // Without a model that hears, in a cache of its own: the loudness the film's mix has.

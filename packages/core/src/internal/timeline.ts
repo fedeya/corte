@@ -36,7 +36,7 @@ import { Kept as Filter, levelsOf, resolveFilter, type Filter as WrittenFilter }
 
 /**
  * The shot of `view` keyed `key`, by default the view's name, as `Film.shot` keys a shot and
- * `corte frame --scene` finds one; with no key asked and no shot of the view keyed by its name, the
+ * `corte frame --shot` finds one; with no key asked and no shot of the view keyed by its name, the
  * view's first. `Cut.find` and `Film.still` both pick a shot this way.
  */
 export const pickShot = <S extends { readonly key: string; readonly view: string }>(
@@ -954,7 +954,7 @@ export const stripTarget = Effect.fnUntraced(function* (strip: Group | VoiceStri
  */
 export type Route =
   | {
-      /** The role it goes out as, instead of its own: a chime that is music in this scene. */
+      /** The role it goes out as, instead of its own: a chime that is music in this shot. */
       readonly role?: Role | undefined
       readonly through?:
         | Says<"a role or a group to go through, not both: the group goes out as its own role">

@@ -544,8 +544,8 @@ const insertOf = (given: Target, filters: Filter<"start"> | ReadonlyArray<Filter
  * Sets the gain of `target` to `to`, from 0 up, while the effect piped into it runs, as a fader's
  * automation does: the effects down under a line. It gets there `over` a length of time, eased by
  * `easing`, from what's heard as it starts, and back to what's in force when it ends over `release`;
- * at once without them. The latest change still lasting wins, so a fade inside a scene's fade is
- * heard while it lasts, then the scene's again; one that ends as another starts hands over to it.
+ * at once without them. The latest change still lasting wins, so a fade inside a shot's fade is
+ * heard while it lasts, then the shot's again; one that ends as another starts hands over to it.
  *
  * It turns the sum of what goes out as `target`, after each sound's filters and after the filters
  * `Mix.insert` puts on it, and moves in decibels, so a fade sounds even. Everything on the target

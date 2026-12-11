@@ -5,9 +5,9 @@ import type * as Schema from "effect/Schema"
 import type { Composition, Entry, Format, Prepared, PrepareError, PrepareRequirements } from "../composition.ts"
 import type * as Pixels from "../pixels.ts"
 
-// A composition's value, apart from the public module so that `Composition.make` and
-// `Film.composition` build one alike: its format, its props' Schema, how it prepares, and the
-// sources it declares.
+// A composition's value, apart from the public module so that `Film.composition` builds one without
+// `Composition` importing `Film`: its format, its props' Schema, how it prepares, and the sources it
+// declares.
 
 export const TypeId = "~corte/Composition" as const
 

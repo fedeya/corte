@@ -189,7 +189,7 @@ describe("Footage", () => {
         ]
         for (const options of cases) {
           const prepared = yield* prepare([Demo], film(options))
-          const { timing } = prepared.layout ?? expect.fail("a film has a layout")
+          const { timing } = prepared.layout
           // Where each clip's flash falls in the film: its start, plus the video's time to it at its rate.
           const flashAt = timing.sounds.map(
             (clip, index) =>
@@ -288,7 +288,7 @@ describe("Footage", () => {
         }),
       )
       expect(info?.sound).toBe(false)
-      expect(prepared.layout?.timing.sounds).toEqual([])
+      expect(prepared.layout.timing.sounds).toEqual([])
       expect(clipsOf(prepared)).toEqual([])
       const { seen, heard } = yield* seenAndHeard(prepared, directory)
       expect([seen, heard]).toEqual([[15], []])
@@ -328,7 +328,7 @@ describe("Footage", () => {
         }),
       )
       expect(ended).toEqual([1, 1])
-      const sounds = prepared.layout?.timing.sounds.map(({ sound, start, end, from, gain, rate }) => ({
+      const sounds = prepared.layout.timing.sounds.map(({ sound, start, end, from, gain, rate }) => ({
         sound,
         start: seconds(start),
         end: seconds(end),
@@ -392,7 +392,6 @@ describe("Footage", () => {
         }),
       )
       const layout = prepared.layout
-      if (layout === undefined) return yield* Effect.die("no layout")
       const sounds = layout.timing.sounds
       expect(
         sounds.map(({ end, ringsTo }) => [seconds(end), ringsTo === undefined ? undefined : seconds(ringsTo)]),
@@ -430,7 +429,7 @@ describe("Footage", () => {
         }),
         undefined,
       )
-      const layout = prepared.layout ?? expect.fail("a film has a layout")
+      const layout = prepared.layout
       // Placed as a clip played at that rate, to the film's end.
       const rate = 0.1000625
       const sounds = layout.timing.sounds.map((placed) => ({ ...placed, end: layout.timing.end, rate }))
@@ -486,7 +485,7 @@ describe("Footage", () => {
           expect(Option.isNone(recovered)).toBe(true)
         }),
       )
-      expect(caught.layout?.timing.problems.map(({ _tag }) => _tag)).toEqual(["Refused"])
+      expect(caught.layout.timing.problems.map(({ _tag }) => _tag)).toEqual(["Refused"])
     }).pipe(Effect.scoped, Effect.provide(services)),
   )
 
@@ -945,17 +944,17 @@ describe("Footage", () => {
         )
         // Shot without the nest skips it completely.
         nestBuilt.length = 0
-        const plainShot = yield* Check.check(nestedScoped, { scene: "plain" })
+        const plainShot = yield* Check.check(nestedScoped, { shot: "plain" })
         expect(plainShot.footage).toEqual([])
         expect(nestBuilt).toEqual([])
         // Shot playing only the clean middle second builds only InsideB and reports no warnings from InsideA/InsideC.
         nestBuilt.length = 0
-        const middleShot = yield* Check.check(nestedScoped, { scene: "middle-slice" })
+        const middleShot = yield* Check.check(nestedScoped, { shot: "middle-slice" })
         expect(middleShot.footage).toEqual([])
         expect([...new Set(nestBuilt)]).toEqual(Array.from({ length: 30 }, (_, frame) => `InsideB:${frame}`))
         // Shot with two disjoint placements builds only those two 15-frame windows and reports both unseen clips.
         nestBuilt.length = 0
-        const twoSlices = yield* Check.check(nestedScoped, { scene: "two-slices" })
+        const twoSlices = yield* Check.check(nestedScoped, { shot: "two-slices" })
         expect(
           twoSlices.footage.map(({ code, video, nest, shot, firstFrame, lastFrame, frames }) => ({
             code,
@@ -1010,7 +1009,7 @@ describe("Footage", () => {
         ])
         // Overlapping placements merge into one ascending frame span with no duplicate frame builds.
         nestBuilt.length = 0
-        const overlapping = yield* Check.check(nestedScoped, { scene: "overlapping-slices" })
+        const overlapping = yield* Check.check(nestedScoped, { shot: "overlapping-slices" })
         expect(nestBuilt).toEqual(Array.from({ length: 18 }, (_, frame) => `InsideA:${frame}`))
         expect(
           overlapping.footage

@@ -10,7 +10,7 @@ import { fps, height, type ShotName, shots, width } from "./timeline.ts"
 // script.ts says its lines and plays its sounds and its section of the score plays under it; the
 // captions over it.
 //
-//   bunx corte strip Film.ts --scene Hook --frames 0,6,12,30,60,119 --output out/hook.png
+//   bunx corte strip Film.ts --shot Hook --frames 0,6,12,30,60,119 --output out/hook.png
 //   bunx corte timeline Film.ts
 //   bunx corte listen Film.ts       the voices over the music, the loudness
 //   ./animatic.sh                   each shot's key poses over the soundtrack

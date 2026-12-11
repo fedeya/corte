@@ -175,7 +175,7 @@ describe("frame rates", () => {
         // The film is every frame that starts before the hour is up.
         expect(prepared.video.durationInFrames).toBe(Number(frameOf(end - 1n, frames) + 1n))
         // The last cut is on the frame its moment falls in, and that frame starts on a whole flick.
-        const cut = prepared.scenes.at(-1)?.startFrame ?? expect.fail("the film has two shots")
+        const cut = prepared.shots.at(-1)?.startFrame ?? expect.fail("the film has two shots")
         expect(cut).toBe(Number(frameOf(cutAt, frames)))
         expect(Moment.fromFrameUnsafe(cut, prepared.video.fps).flicks).toBe(cut * 23_543_520)
 
@@ -235,7 +235,7 @@ describe("frame rates", () => {
 
           // The cut at 1.2 s is on the frame it falls in: red until it, blue from it.
           const cut = Number(frameOf(12n * (flicksPerSecond / 10n), frames))
-          expect(prepared.scenes[1]?.startFrame).toBe(cut)
+          expect(prepared.shots[1]?.startFrame).toBe(cut)
           const pixels = yield* decoded(["-i", output, "-f", "rawvideo", "-pix_fmt", "rgb24"])
           const size = 32 * 18 * 3
           const colors = Array.from({ length: pixels.length / size }, (_, frame) => {

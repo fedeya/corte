@@ -1139,7 +1139,7 @@ export interface MixOptions {
 }
 
 // How close to its loudness a delivered mix is brought, and in how many mixes at most. It's measured
-// over the whole film, whatever part of it is given back, so a scene sounds as it does in the film.
+// over the whole film, whatever part of it is given back, so a shot sounds as it does in the film.
 // Before the limiter, a mix's loudness follows its gain decibel for decibel, and the limiter only ever
 // takes loudness away: turned to where it measures its loudness before the limiter, a mix measures
 // that or less, unless quiet blocks it had fall under BS.1770's gate, and turned up by d dB it gets

@@ -31,22 +31,11 @@ export const captions = Command.make(
       const { fps } = prepared.video
       const text = /\.vtt$/i.test(output) ? Captions.toVtt(cues, fps) : Captions.toSrt(cues, fps)
       yield* Output.publish(output, (temporary) => fs.writeFileString(temporary, text))
-      const note =
-        prepared.layout === undefined
-          ? "It's drawn frame by frame, so it has none: captions come from the lines a film's voices say"
-          : undefined
       yield* answer(
         { output, captions: cues.length },
-        [`Wrote ${output} · ${cues.length} captions`, ...(note === undefined ? [] : [note])],
+        [`Wrote ${output} · ${cues.length} captions`],
         Effect.gen(function* () {
-          const card: Cards.Shown = {
-            _tag: "Captions",
-            file,
-            fps,
-            cues,
-            ...(note === undefined ? {} : { note }),
-            written: yield* written(output),
-          }
+          const card: Cards.Shown = { _tag: "Captions", file, fps, cues, written: yield* written(output) }
           return card
         }),
       )

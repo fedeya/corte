@@ -65,7 +65,7 @@ downstream automatically; do not cut/retime/grade the rendered MP4 in FFmpeg bey
 Always read any PNG you generate. Keep checks proportional — do **not** run every diagnostic command
 on every short clip or minor edit (`references/review.md`):
 
-- **Localized edit** (copy, color, single tweak): `bunx tsc` → `bunx corte check Film.ts --scene <Shot>` (or `--range`) →
+- **Localized edit** (copy, color, single tweak): `bunx tsc` → `bunx corte check Film.ts --shot <Shot>` (or `--range`) →
   `corte frame`/`strip` on the touched frames (or `corte snapshot check`) → render.
 - **Standard short film / new shot**: `bunx tsc` → `bunx corte check Film.ts` → `corte strip` on
   key moments/cuts (read the PNG) → `corte render Film.ts --output out/film.mp4` → `ffprobe` sanity
@@ -97,7 +97,7 @@ Start `bunx corte preview Film.ts` in the background only when the user wants li
 | `listen [--loudness -14]` | Integrated loudness, true peak, speech-over-bed margins, Whisper check |
 | `rhythm Film.ts film.mp4` | Motion, beat/onset sync, loudness, intensity profile (diagnostic) |
 | `find --text … \| --changes` | Locate text or pixel changes in footage or rendered frames |
-| `render --output film.mp4 [--scene] [--range] [--loudness -14] [--processes n] [--incremental]` | Encode MP4/MOV/WebM/GIF or `.wav` |
+| `render --output film.mp4 [--shot] [--range] [--loudness -14] [--processes n] [--incremental]` | Encode MP4/MOV/WebM/GIF or `.wav` |
 | `captions --output film.srt` | Export SRT/VTT subtitles |
 | `install speech \| hearing \| reading \| skill` | Install local voices, Whisper, OCR, or skills |
 | `generate image "<prompt>" \| images <plan>` | Generate images (`references/tools.md`) |

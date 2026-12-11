@@ -21,9 +21,9 @@ it.effect("replays frozen title edits when seeking the showcase out of order", (
     const input = {
       title: "Before",
       titleEdits: [
-        { frame: 240, title: "After" },
-        { frame: 150, title: "Superseded" },
-        { frame: 150, title: "Middle" },
+        { at: "8 seconds", title: "After" },
+        { at: "5 seconds", title: "Superseded" },
+        { at: "5 seconds", title: "Middle" },
       ],
     }
     // As `--input` gives it: JSON, decoded with the film's props.

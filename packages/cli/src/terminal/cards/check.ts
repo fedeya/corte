@@ -13,7 +13,7 @@ export const check = <M>(h: Tui.H<M>, facts: Check, width: number) => {
   const scope =
     facts.startFrame === undefined
       ? `${facts.frames} frames`
-      : `${facts.scene === undefined ? "" : `${facts.scene} · `}frames ${facts.startFrame}–${facts.startFrame + facts.frames - 1} (${facts.frames})`
+      : `${facts.shot === undefined ? "" : `${facts.shot} · `}frames ${facts.startFrame}–${facts.startFrame + facts.frames - 1} (${facts.frames})`
   return [
     header(h, width, "check", facts.file, `${scope} · ${facts.fps} fps`),
     Tui.blank(h),

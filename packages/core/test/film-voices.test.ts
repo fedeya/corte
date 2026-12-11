@@ -409,7 +409,7 @@ describe("A film's voices in the mix", () => {
         ])
         // What each line says and in what language, who says it and its caption, for listen and captions.
         expect(
-          prepared.layout?.timing.lines.map(({ text, language, speaker, caption }) => ({
+          prepared.layout.timing.lines.map(({ text, language, speaker, caption }) => ({
             text,
             language,
             speaker,
@@ -429,7 +429,7 @@ describe("A film's voices in the mix", () => {
         expect(level(second.wav, 1200 + 10)).toBe(8000)
         const gain = stripsOf(prepared).dialogue?.gain
         if (gain === undefined) return expect.fail("the dialogue's fade moves its gain")
-        expect(gain(Moment.toSeconds(prepared.layout?.timing.lines[1]?.start ?? Moment.zero))).toBe(0.5)
+        expect(gain(Moment.toSeconds(prepared.layout.timing.lines[1]?.start ?? Moment.zero))).toBe(0.5)
         expect(prepared.captions).toEqual([{ text: "Hi, cow.", speaker: "FOX", startFrame: 8, endFrame: 23 }])
         expect(prepared.warnings).toEqual([])
       }).pipe(Effect.provide(services)),
