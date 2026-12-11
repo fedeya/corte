@@ -2,6 +2,7 @@ import { fileURLToPath } from "node:url"
 import { describe, expect, it } from "@effect/vitest"
 import { Effect, FileSystem, Stream } from "effect"
 import { ChildProcess, ChildProcessSpawner } from "effect/process"
+import * as Media from "../src/reading/media.ts"
 import * as Played from "../src/reading/played.ts"
 import * as Rendered from "../src/reading/rendered.ts"
 import { services } from "../../../tests/support.ts"
@@ -211,6 +212,31 @@ describe("corte strip and corte listen on a rendered file", () => {
           ok: false,
           message: expect.stringContaining("Frame 270 is outside [0, 270)"),
         })
+
+        // A Matroska file, whose header doesn't count its frames, with a second more sound than
+        // picture: its frames are counted, not guessed from its length, so the last one is there.
+        const longer = yield* ffmpeg(folder, [
+          "-i",
+          "film.mp4",
+          "-f",
+          "lavfi",
+          "-i",
+          "sine=f=440:d=10",
+          "-map",
+          "0:v",
+          "-map",
+          "1:a",
+          "-c:v",
+          "copy",
+          "-c:a",
+          "aac",
+          "longer.mkv",
+        ])
+        expect(longer).toBe(0)
+        expect((yield* Media.probe(`${folder}/longer.mkv`)).frames).toBeUndefined()
+        expect((yield* Rendered.open(`${folder}/longer.mkv`)).frames).toBe(270)
+        const mkv = yield* corte(folder, ["strip", "longer.mkv", "--samples", "4", "--output", "longer.png"])
+        expect(mkv).toMatchObject({ code: 0, answer: { ok: true } })
 
         const scene = yield* corte(folder, ["strip", "film.mp4", "--scene", "Pulse", "--output", "scene.png"])
         expect(scene.code).not.toBe(0)

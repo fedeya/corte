@@ -109,6 +109,40 @@ export const probe = Effect.fn("Media.probe")(function* (file: string) {
   return media
 })
 
+const Counted = Schema.Struct({
+  streams: Schema.optional(Schema.Array(Schema.Struct({ nb_read_packets: Schema.optional(Schema.String) }))),
+})
+const decodeCounted = Schema.decodeEffect(Schema.fromJsonString(Counted))
+
+/**
+ * How many frames the video has, counted: its picture's packets read through, none decoded. For a
+ * file whose header doesn't say, such as a WebM or a Matroska file, where its length times its rate
+ * is a guess: its sound may run longer than its picture, and its frames may come unevenly.
+ */
+export const count = Effect.fn("Media.count")(function* (file: string) {
+  const spawner = yield* ChildProcessSpawner.ChildProcessSpawner
+  const failed = (reason: string) => new MediaError({ file, reason })
+  const json = yield* spawner
+    .string(
+      ChildProcess.make("ffprobe", [
+        "-v",
+        "error",
+        "-select_streams",
+        "v:0",
+        "-count_packets",
+        "-show_entries",
+        "stream=nb_read_packets",
+        "-of",
+        "json",
+        file,
+      ]),
+    )
+    .pipe(Effect.mapError(() => failed("ffprobe didn't run. Install FFmpeg and put it on PATH")))
+  const counted = yield* decodeCounted(json).pipe(Effect.mapError(() => failed("FFmpeg can't read it")))
+  const frames = Number(counted.streams?.[0]?.nb_read_packets)
+  return Number.isSafeInteger(frames) && frames > 0 ? frames : 0
+})
+
 /** Every frame of a region, in gray and scaled to at most this many pixels across. */
 const scanWidth = 960
 

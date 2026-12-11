@@ -59,7 +59,9 @@ export const open = Effect.fn("Rendered.open")(function* (file: string) {
   const exact = media.exactRate ?? 30
   const fps = Moment.FrameRate.make(Rate.snap(exact) ?? Math.max(1, Math.round(exact)))
   const seconds = media.seconds ?? 0
-  const frames = media.frames ?? Math.round(seconds * exact)
+  // The header's count when it gives one, as an MP4's does; counted otherwise, not guessed from
+  // the file's length, which its sound may set.
+  const frames = media.frames ?? (yield* Media.count(file))
   if (frames < 1) return yield* new Media.MediaError({ file, reason: "it has no frames" })
   const rendered: Rendered = {
     file,
