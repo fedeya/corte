@@ -74,6 +74,17 @@ that had to be pushed twice, and review loops that didn't end.
   issue for later" is a compromise: offer it only next to the root fix, and say which is which.
   What a concrete case should bound is new vocabulary, options no case in sight uses, not fixes
   to what corte already has.
+- **Find the primitive under the feature.** Before adding what was asked for, list its siblings,
+  in corte and in the field's tools (words that enter, a typewriter, text on a curve, karaoke),
+  and design the one piece they're all written with; the feature is then a use of it, in a few
+  lines a film writes. A new mechanism in the renderer for each need, or a feature no film could
+  have written from the pieces corte has, means the primitive is missing. Say which it is, and
+  name the primitive even when building it is larger than the task.
+- **A film that was hard to make is a bug report.** When a film, example, mockup or benchmark
+  here needed a workaround (measuring by hand what the renderer already knows, a program of its
+  own for what corte should do, a number found by eye), list each one when you hand it over, with
+  what corte should have offered instead, and treat it as the previous rule says. Don't wait to
+  be asked what corte made hard.
 - **Look outside first.** Before designing an API, a command or anything visual, look at what
   Remotion, HyperFrames, fframes and the field's references do, and say what you found. They tell
   you what corte needs; how the API looks comes from Effect and Effect UI.
