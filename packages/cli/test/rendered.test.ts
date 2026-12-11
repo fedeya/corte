@@ -393,6 +393,29 @@ describe("corte strip and corte listen on a rendered file", () => {
         const mkv = yield* corte(folder, ["strip", "longer.mkv", "--samples", "4", "--output", "longer.png"])
         expect(mkv).toMatchObject({ code: 0, answer: { ok: true } })
 
+        // An anamorphic video, 1440 by 1080 in pixels 4:3 wide: shown, and laid out, 16:9.
+        const wide = yield* ffmpeg(folder, [
+          "-f",
+          "lavfi",
+          "-i",
+          "color=c=red:s=1440x1080:r=30:d=0.2",
+          "-vf",
+          "setsar=4/3",
+          "-c:v",
+          "libx264",
+          "-pix_fmt",
+          "yuv420p",
+          "wide.mkv",
+        ])
+        expect(wide).toBe(0)
+        expect(yield* Rendered.open(`${folder}/wide.mkv`)).toMatchObject({ width: 1920, height: 1080 })
+        const sheetOfWide = yield* corte(folder, ["strip", "wide.mkv", "--samples", "1", "--output", "wide.png"])
+        expect(sheetOfWide.code).toBe(0)
+        // One tile: 480 by 270 and its label's 32, with an 8-pixel gutter round it.
+        const png = yield* fs.readFile(`${folder}/wide.png`)
+        const view = new DataView(png.buffer, png.byteOffset, png.byteLength)
+        expect([view.getUint32(16), view.getUint32(20)]).toEqual([480 + 16, 270 + 32 + 16])
+
         const scene = yield* corte(folder, ["strip", "film.mp4", "--scene", "Pulse", "--output", "scene.png"])
         expect(scene.code).not.toBe(0)
         expect(scene.answer).toMatchObject({

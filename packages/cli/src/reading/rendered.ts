@@ -38,6 +38,7 @@ export const filmOnly = (file: string, flags: Readonly<Record<string, Option.Opt
 /** A rendered video, as its file says it is. */
 export interface Rendered {
   readonly file: string
+  /** The size it's shown at: an anamorphic video's pixels stretched to their aspect ratio. */
   readonly width: number
   readonly height: number
   /**
@@ -72,8 +73,8 @@ export const open = Effect.fn("Rendered.open")(function* (file: string) {
   const start = yield* Media.soundStart(file)
   const rendered: Rendered = {
     file,
-    width: media.width,
-    height: media.height,
+    width: media.shown.width,
+    height: media.shown.height,
     fps,
     times,
     end,

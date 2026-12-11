@@ -29,6 +29,7 @@ const Probe = Schema.Struct({
         height: Schema.Int,
         avg_frame_rate: Schema.optional(Rational),
         r_frame_rate: Schema.optional(Rational),
+        sample_aspect_ratio: Schema.optional(Schema.String),
         side_data_list: Schema.optional(Schema.Array(Schema.Struct({ rotation: Schema.optional(Schema.Finite) }))),
       }),
     ),
@@ -41,8 +42,14 @@ const decodeProbe = Schema.decodeEffect(Schema.fromJsonString(Probe))
 export interface Media {
   readonly file: string
   readonly kind: "image" | "video"
+  /** Its size in the pixels it's stored in, upright: what a region of it is measured in. */
   readonly width: number
   readonly height: number
+  /**
+   * The size it's shown at: its pixels stretched to their aspect ratio, as an anamorphic video's
+   * 1440 by 1080 is shown 1920 by 1080, and upright, as `Assets.video` shows it.
+   */
+  readonly shown: { readonly width: number; readonly height: number }
   /** Its length in seconds, for a video. */
   readonly seconds?: number | undefined
   /** The rate its header gives, frames a second, for a video: not always the rate its frames came at. */
@@ -75,7 +82,7 @@ export const probe = Effect.fn("Media.probe")(function* (file: string) {
         "-select_streams",
         "v:0",
         "-show_entries",
-        "stream=width,height,avg_frame_rate,r_frame_rate:stream_side_data=rotation:format=format_name,duration",
+        "stream=width,height,avg_frame_rate,r_frame_rate,sample_aspect_ratio:stream_side_data=rotation:format=format_name,duration",
         "-of",
         "json",
         file,
@@ -89,11 +96,16 @@ export const probe = Effect.fn("Media.probe")(function* (file: string) {
   const still = pictureFormats.test(probed.format.format_name) && !/gif|apng/.test(probed.format.format_name)
   // FFmpeg turns a turned video upright as it decodes it: its frames are as it's shown.
   const turned = (stream.side_data_list ?? []).some(({ rotation }) => Math.abs(rotation ?? 0) % 180 === 90)
+  // Its pixels' aspect ratio, wider or narrower than square: 4:3 for an anamorphic 1440 by 1080.
+  const [across = 1, down = 1] = (stream.sample_aspect_ratio ?? "1:1").split(":").map(Number)
+  const stretch = across > 0 && down > 0 ? across / down : 1
+  const stretched = Math.round(stream.width * stretch)
   const media: Media = {
     file,
     kind: still ? "image" : "video",
     width: turned ? stream.height : stream.width,
     height: turned ? stream.width : stream.height,
+    shown: turned ? { width: stream.height, height: stretched } : { width: stretched, height: stream.height },
     ...(still || !Number.isFinite(seconds) ? {} : { seconds }),
     ...(still
       ? {}
