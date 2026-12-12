@@ -16,6 +16,9 @@ import * as Cut from "../cut.ts"
 import type { View } from "../film.ts"
 import { CutProvider } from "../internal/cut-provider.ts"
 import type { ReadsOnly } from "../internal/reads.ts"
+import * as Sources from "../internal/sources.ts"
+import * as Pixels from "../pixels.ts"
+import * as Assets from "../render/assets.ts"
 import * as Scene from "../scene.ts"
 import * as Clock from "../internal/clock.ts"
 import * as DrawnBy from "../internal/drawn-by.ts"
@@ -150,6 +153,8 @@ export class SceneTreeError extends Schema.TaggedError<SceneTreeError>("corte/Vi
       InvalidTreeError,
       PreviewUnavailableError,
       InvalidSharedValueError,
+      Pixels.SourceError,
+      Assets.AssetError,
     ]),
   },
 ) {
@@ -295,6 +300,18 @@ const sceneNodeOf = Effect.fnUntraced(function* (
     )
   }
 
+  const bindings = node.props["corte/bindings"]
+  if (Sources.isBindings(bindings)) {
+    const use = yield* Sources.Using
+    if (use !== undefined) {
+      for (const made of bindings.values) {
+        if (made === undefined) {
+          return yield* treeError("Give the view a source or filter called with .with(params)", view)
+        }
+        yield* use(made).pipe(Effect.mapError((reason) => new SceneTreeError({ reason })))
+      }
+    }
+  }
   switch (node.tag) {
     case "group":
     case "layer": {
@@ -341,12 +358,14 @@ const sceneNodeOf = Effect.fnUntraced(function* (
       }
     case "pixels": {
       const inputs: Array<unknown> = []
+      const names: Array<string> = []
       for (const [child, at] of visible(node.children, view)) {
         if (child._tag !== "Element" || child.tag !== "texture") {
           return yield* treeError("A video pixels element can only contain textures")
         }
         const paint: unknown = child.props["paint"]
-        // A texture a view returns is that view's, its own fields as well as what it holds.
+        if (Predicate.hasProperty(paint, "name") && typeof paint.name === "string") names.push(paint.name)
+        // Attribute the input dimensions to the view that supplied the drawing.
         const texture = drawnIn(child, at)
         const children: Array<unknown> = []
         for (const [inner, inTexture, opening] of visible(child.children, texture)) {
@@ -356,6 +375,8 @@ const sceneNodeOf = Effect.fnUntraced(function* (
         drawers.set(input, { node: child, path: texture })
         inputs.push(input)
       }
+      const check = Sources.isBindings(bindings) ? bindings.values[0]?.[Sources.CheckInputs] : undefined
+      if (check !== undefined) yield* check(names).pipe(Effect.mapError((reason) => new SceneTreeError({ reason })))
       return { ...fieldsOf(node.props["paint"]), _tag: "Pixels", ...(inputs.length === 0 ? {} : { inputs }) }
     }
     case "texture":
@@ -1017,6 +1038,8 @@ const alone =
         })
       case "InvalidTreeError":
       case "PreviewUnavailableError":
+      case "SourceError":
+      case "AssetError":
       case "InvalidSharedValueError":
         return error
     }

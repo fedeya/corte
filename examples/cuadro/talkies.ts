@@ -1,4 +1,4 @@
-import { Easing, Animation, Moment, Scene, Space, Video } from "corte-video"
+import { Filters, Easing, Animation, Moment, Scene, Space, Video } from "corte-video"
 import { Schema } from "effect"
 import { clamp01, cycle, Film, frames, full, lerp, type Part, saidIn, Stamp, Vignette } from "./look.ts"
 import { Valley } from "./media.ts"
@@ -325,7 +325,7 @@ export const Color: Part<typeof ColorMarks.Type> = (h, now, ctx, marks) => {
           h.layer
             .geometry(full)
             .style({
-              filters: [Scene.Filter.Grain({ amount: 0.05, seed: Video.frame(now) })],
+              filters: [Filters.Grain.with({ amount: 0.05, seed: Video.frame(now) })],
               color: { saturate: 1.35, contrast: 1.06 },
             })
             .children(valley),
@@ -486,7 +486,7 @@ const Broadcast = (h: Video.H, now: Video.Now, marks: typeof TvMarks.Type) => {
       .geometry(full)
       .style({
         resolution: 0.5,
-        filters: [Scene.Filter.Grain({ amount: 0.22, seed: Video.frame(now) })],
+        filters: [Filters.Grain.with({ amount: 0.22, seed: Video.frame(now) })],
         blur: 0.8,
         color: { saturate: 0, contrast: 1.25, brightness: 1.1 },
       })

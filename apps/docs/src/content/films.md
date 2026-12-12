@@ -243,13 +243,13 @@ export const timeline = Effect.gen(function* () {
 
 Pipe any transition through `Transition.easing(Easing.easeOut)` to override its easing. It takes any [easing curve](/docs/animation#design-a-curve).
 
-Every built-in transition is built on `Transition.make`. For custom choreography, overlays across the seam, filtered dissolves, or SkSL shader transitions, define your own with `Transition.make`. Its `view` receives `{ outgoing, incoming, progress }` — ordinary `Video` drawings you can place inside `h.group`, `h.layer`, `h.mask`, or `h.texture` (for `h.pixels` shaders), even more than once.
+Every built-in transition is built on `Transition.make`. For custom choreography, overlays across the seam, filtered dissolves, or SkSL shader transitions, define your own with `Transition.make`. Its `view` receives `{ outgoing, incoming, progress }` — ordinary `Video` drawings you can place inside `h.group`, `h.layer`, `h.mask`, or a named input of `h.pixels.source`, even more than once.
 
 ```ts
 import { Effect, Schema } from "effect"
 import { Easing, Film, Pixels, Transition, Video } from "corte-video"
 
-const Burn = Pixels.shader("Burn", {
+const Burn = Pixels.source("Burn", {
   params: Schema.Struct({ progress: Schema.Finite }),
   inputs: ["outgoing", "incoming"],
   sksl: `
@@ -269,16 +269,11 @@ const Burn = Pixels.shader("Burn", {
 })
 
 const PaperBurn = Transition.make("PaperBurn", {
-  reads: { size: Video.Size },
   easing: Easing.easeInOut,
   view: (h, { outgoing, incoming, progress }) =>
     h.pixels
-      .source(Burn.with({ progress }))
-      .geometry({ width: "fill", height: "fill" })
-      .children(
-        h.texture.name("outgoing").geometry(h.reads.size).children(outgoing),
-        h.texture.name("incoming").geometry(h.reads.size).children(incoming),
-      ),
+      .source(Burn.with({ progress }), { outgoing, incoming })
+      .geometry({ width: "fill", height: "fill" }),
 })
 
 const Day = Video.view({ name: "Day", view: (h) => h.group.style({ fill: "#FFD048" }) })
@@ -286,7 +281,6 @@ const Night = Video.view({ name: "Night", view: (h) => h.group.style({ fill: "#1
 
 export const customTransition = Film.make({
   video: { width: 1920, height: 1080, fps: 30 },
-  assets: { sources: [Burn] },
   timeline: () =>
     Effect.gen(function* () {
       yield* Film.shot(Day, Effect.sleep("2 seconds"))

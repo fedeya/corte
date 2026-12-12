@@ -88,6 +88,7 @@ import {
 import * as Wav from "./internal/wav.ts"
 import * as Clock from "./internal/clock.ts"
 import * as Moment from "./moment.ts"
+import * as Sources from "./internal/sources.ts"
 import type * as Pixels from "./pixels.ts"
 import * as Assets from "./render/assets.ts"
 import * as Laying from "./render/layout.ts"
@@ -1836,7 +1837,7 @@ const placement = (video: Scene.Video, box: Laying.Box, size: Scene.Viewport, ro
  *
  * @category models
  */
-export interface Options<Props, E, R, Sources extends Pixels.Any, C = never> {
+export interface Options<Props, E, R, C = never> {
   /**
    * Its size and frame rate, and nothing else: it lasts as long as its timeline keeps a shot on
    * screen, so a `Film.Spec`, which has a length, isn't one. Plain numbers, decoded when the
@@ -1854,10 +1855,9 @@ export interface Options<Props, E, R, Sources extends Pixels.Any, C = never> {
    */
   readonly props?: Schema.Codec<Props, unknown> | undefined
   /**
-   * What it draws with: fonts, images, videos, sounds and sources. Left out, it declares none. A
-   * source whose own `prepare` fails puts its errors in `E`.
+   * The fonts, images, videos and sounds it draws with. Views bring their own pixel sources and filters.
    */
-  readonly assets?: Assets.Options<Sources> | undefined
+  readonly assets?: Assets.Options | undefined
   /** The film's timeline, laid out once a preparation, with the film's props. */
   readonly timeline: (props: Props) => Effect.Effect<void, E, R>
   /**
@@ -1870,11 +1870,11 @@ export interface Options<Props, E, R, Sources extends Pixels.Any, C = never> {
 
 /**
  * What a film's timeline needs that the film doesn't provide itself: all but its timeline, its
- * Scope and its assets.
+ * Scope, the files it loads and the preparation shared by pixel sources.
  *
  * @category type-level
  */
-export type Needs<R> = Exclude<Exclude<Exclude<R, Assets.Assets>, Scope.Scope>, Timeline>
+export type Needs<R> = Exclude<Exclude<Exclude<Exclude<R, Assets.Assets>, Sources.Preparation>, Scope.Scope>, Timeline>
 
 /**
  * A film made from its timeline: it lays the timeline out when it's prepared, lasts as long as its
@@ -1945,56 +1945,38 @@ export type Needs<R> = Exclude<Exclude<Exclude<R, Assets.Assets>, Scope.Scope>, 
  *
  * @category constructors
  */
-export function make<E = never, R = never, Sources extends Pixels.Any = never, C = never>(
-  options: Options<Record<never, never>, E, R, Sources, C> & { readonly props?: undefined },
-): Film<
-  NoProps,
-  Exclude<E, InvalidValueError> | C | LayoutError | ShotBetweenFramesError | SceneTreeError | Pixels.Error<Sources>,
-  Needs<R> | Pixels.Services<Sources>
->
+export function make<E = never, R = never, C = never>(
+  options: Options<Record<never, never>, E, R, C> & { readonly props?: undefined },
+): Film<NoProps, Exclude<E, InvalidValueError> | C | LayoutError | ShotBetweenFramesError | SceneTreeError, Needs<R>>
 /**
  * A film that takes props: `--input` holds them as JSON, decoded with `props`, and its timeline gets them.
  *
  * @category constructors
  */
-export function make<Props, E = never, R = never, Sources extends Pixels.Any = never, C = never>(
-  options: Options<Props, E, R, Sources, C> & { readonly props: Schema.Codec<Props, unknown> },
-): Film<
-  Props,
-  Exclude<E, InvalidValueError> | C | LayoutError | ShotBetweenFramesError | SceneTreeError | Pixels.Error<Sources>,
-  Needs<R> | Pixels.Services<Sources>
->
-export function make<Props, E, R, Sources extends Pixels.Any, C>(
+export function make<Props, E = never, R = never, C = never>(
+  options: Options<Props, E, R, C> & { readonly props: Schema.Codec<Props, unknown> },
+): Film<Props, Exclude<E, InvalidValueError> | C | LayoutError | ShotBetweenFramesError | SceneTreeError, Needs<R>>
+export function make<Props, E, R, C>(
   options:
-    | (Options<Record<never, never>, E, R, Sources, C> & { readonly props?: undefined })
-    | (Options<Props, E, R, Sources, C> & { readonly props: Schema.Codec<Props, unknown> }),
+    | (Options<Record<never, never>, E, R, C> & { readonly props?: undefined })
+    | (Options<Props, E, R, C> & { readonly props: Schema.Codec<Props, unknown> }),
 ):
-  | Film<
-      NoProps,
-      Exclude<E, InvalidValueError> | C | LayoutError | ShotBetweenFramesError | SceneTreeError | Pixels.Error<Sources>,
-      Needs<R> | Pixels.Services<Sources>
-    >
-  | Film<
-      Props,
-      Exclude<E, InvalidValueError> | C | LayoutError | ShotBetweenFramesError | SceneTreeError | Pixels.Error<Sources>,
-      Needs<R> | Pixels.Services<Sources>
-    > {
-  // A film's nests draw with the film's assets, so its sources are all the film declares.
-  const sources = options.assets?.sources ?? []
+  | Film<NoProps, Exclude<E, InvalidValueError> | C | LayoutError | ShotBetweenFramesError | SceneTreeError, Needs<R>>
+  | Film<Props, Exclude<E, InvalidValueError> | C | LayoutError | ShotBetweenFramesError | SceneTreeError, Needs<R>> {
   if (options.props === undefined) {
     const { timeline } = options
     return new Internal.FilmImpl<
       NoProps,
-      Exclude<E, InvalidValueError> | C | LayoutError | ShotBetweenFramesError | SceneTreeError | Pixels.Error<Sources>,
-      Needs<R> | Pixels.Services<Sources>
-    >({ video: options.video, props: NoProps, prepare: (props) => prepare(options, timeline(props)), sources })
+      Exclude<E, InvalidValueError> | C | LayoutError | ShotBetweenFramesError | SceneTreeError,
+      Needs<R>
+    >({ video: options.video, props: NoProps, prepare: (props) => prepare(options, timeline(props)) })
   }
   const { timeline } = options
   return new Internal.FilmImpl<
     Props,
-    Exclude<E, InvalidValueError> | C | LayoutError | ShotBetweenFramesError | SceneTreeError | Pixels.Error<Sources>,
-    Needs<R> | Pixels.Services<Sources>
-  >({ video: options.video, props: options.props, prepare: (props) => prepare(options, timeline(props)), sources })
+    Exclude<E, InvalidValueError> | C | LayoutError | ShotBetweenFramesError | SceneTreeError,
+    Needs<R>
+  >({ video: options.video, props: options.props, prepare: (props) => prepare(options, timeline(props)) })
 }
 
 /**
@@ -2120,10 +2102,10 @@ const withFootage = Effect.fnUntraced(function* (layout: Layout, footage: Readon
   return withSound
 })
 
-const prepare = Effect.fnUntraced(function* <E, R, Sources extends Pixels.Any, C>(
+const prepare = Effect.fnUntraced(function* <E, R, C>(
   options: {
     readonly video: typeof Format.Encoded
-    readonly assets?: Assets.Options<Sources> | undefined
+    readonly assets?: Assets.Options | undefined
     readonly captions?: Captions.Options<C> | undefined
   },
   timeline: Effect.Effect<void, E, R>,
@@ -2131,6 +2113,8 @@ const prepare = Effect.fnUntraced(function* <E, R, Sources extends Pixels.Any, C
   const format = Object.freeze({ ...(yield* decodeFormat(options.video)) })
   const { fps } = format
   const assets = yield* Assets.load(options.assets ?? {}, format)
+  const context = yield* Effect.context<Pixels.Platform | Scope.Scope>()
+  const bind = Effect.provideService(Sources.Using, assets[Sources.UseId])
   const {
     layout: timed,
     drawers,
@@ -2138,9 +2122,12 @@ const prepare = Effect.fnUntraced(function* <E, R, Sources extends Pixels.Any, C
     transitionDrawers,
     footage,
     nests,
-  } = yield* run(timeline.pipe(Effect.provideService(Assets.Assets, assets))).pipe(
-    Effect.withSpan(Measure.preparing.timeline),
-  )
+  } = yield* run(
+    timeline.pipe(
+      Effect.provideService(Assets.Assets, assets),
+      Effect.provideService(Sources.Preparation, { context }),
+    ),
+  ).pipe(Effect.withSpan(Measure.preparing.timeline))
   // A nest is drawn where a picture names it, so no video the film declares may have its name.
   for (const { id } of assets.videos.values()) {
     if (nests.has(id)) return yield* fail(new DuplicateNameError({ kind: "nest", named: id }))
@@ -2671,7 +2658,9 @@ const prepare = Effect.fnUntraced(function* <E, R, Sources extends Pixels.Any, C
           ? Effect.fail(
               new FrameError({ reason: new FrameOutOfRangeError({ frame, durationInFrames: nested.frames }) }),
             )
-          : Effect.flatMap(nested.picture.withOverlays(frame), (picture) => withNests(picture, [{ nest, frame }])),
+          : bind(
+              Effect.flatMap(nested.picture.withOverlays(frame), (picture) => withNests(picture, [{ nest, frame }])),
+            ),
       shots: nestLayout.timing.shots,
       layout: nestLayout,
       captions: captionsOf(nestLayout, fps, nested.frames, lingerFrames),
@@ -2679,24 +2668,24 @@ const prepare = Effect.fnUntraced(function* <E, R, Sources extends Pixels.Any, C
         { timing: laid.timing, durationInFrames: nested.frames, overlays: nested.picture.overlays },
         false,
       ),
-      [Internal.StillId]: stillOf(nested.picture),
+      [Internal.StillId]: (...args) => bind(stillOf(nested.picture)(...args)),
       // A nest's own nests are the film's: `Film.nestOf` and `--nest` take them from the film.
       [Internal.NestsId]: new Map(),
-      [Internal.UnnestedId]: nested.picture.withOverlays,
+      [Internal.UnnestedId]: (frame) => bind(nested.picture.withOverlays(frame)),
     })
   }
 
   const prepared: Prepared<SceneTreeError | C> = {
     video,
     assets,
-    sceneAt,
+    sceneAt: (frame) => bind(sceneAt(frame)),
     shots: timing.shots,
     layout: laidOut,
     captions: cues,
     warnings,
-    [Internal.StillId]: still,
+    [Internal.StillId]: (...args) => bind(still(...args)),
     [Internal.NestsId]: nestFilms,
-    [Internal.UnnestedId]: film.withOverlays,
+    [Internal.UnnestedId]: (frame) => bind(film.withOverlays(frame)),
   }
   return prepared
 })

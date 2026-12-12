@@ -9,7 +9,7 @@ import {
 } from "@gltf-transform/extensions"
 import { Effect } from "effect"
 import { Space } from "corte-video"
-import { withGpu } from "../../../tests/support.ts"
+import { services } from "../../../tests/support.ts"
 import { spaceReady } from "../../../tests/space-support.ts"
 import * as MeshFiles from "../src/internal/mesh-files.ts"
 import { encode } from "../src/internal/png.ts"
@@ -474,5 +474,5 @@ it.effect.skipIf(!spaceReady)(
       )
       expect(unlaid.reason).toMatchObject({ _tag: "PartUnreadableError", part: "bare" })
       expect(String(unlaid.reason.cause)).toContain("has a texture, and its mesh has no uvs")
-    }).pipe(Effect.provide(withGpu)),
+    }).pipe(Effect.provide(services)),
 )

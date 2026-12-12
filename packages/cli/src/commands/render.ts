@@ -78,7 +78,8 @@ const incremental = Flag.Boolean("incremental").pipe(
     "For a revision of a film rendered before: join the stretches of movie earlier --incremental renders encoded " +
       "whose frames are the same, read back the frames they drew the same, and draw and encode only the rest. " +
       "A frame is the same when its Scene IR, images, fonts, size and renderer are, and its sources of pixels " +
-      "and videos give what they gave. The sound is mixed again every time",
+      "and videos give what they gave. Shader filters must match their bound programs and reach. " +
+      "Frames with JavaScript filters are redrawn. The sound is mixed again every time",
   ),
   Flag.withDefault(false),
 )
@@ -597,8 +598,8 @@ const reusedOf = (
     `read ${stats.hits} · drew ${stats.misses}`,
     ...(stats.changed + stats.segments.changed === 0
       ? []
-      : [`${stats.changed + stats.segments.changed} whose sources or videos drew otherwise`]),
-    ...(stats.unkept === 0 ? [] : [`${stats.unkept} not kept, their sources drawing from inputs`]),
+      : [`${stats.changed + stats.segments.changed} whose sources, filters or videos changed`]),
+    ...(stats.unkept === 0 ? [] : [`${stats.unkept} not kept, their sources or filters need rendered inputs`]),
     ...(stats.rejected + stats.segments.rejected === 0
       ? []
       : [`${stats.rejected + stats.segments.rejected} unreadable entries made again`]),

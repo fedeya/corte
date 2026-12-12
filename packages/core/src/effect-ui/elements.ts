@@ -1,8 +1,9 @@
 import * as Component from "effect/ui/Component"
 import * as View from "effect/ui/View"
-import * as Predicate from "effect/Predicate"
 import * as Schema from "effect/Schema"
 import { type Clip, timeAt } from "../internal/footage-clip.ts"
+import type * as Pixel from "../pixels.ts"
+import * as Sources from "../internal/sources.ts"
 import * as VectorPath from "../path.ts"
 import type * as Assets from "../render/assets.ts"
 import * as Scene from "../scene.ts"
@@ -27,7 +28,7 @@ export const name = "video"
 const textParents = ["text", "tspan"]
 
 /**
- * What a group, a layer, a mask, a pixels element or a texture holds: anything that draws,
+ * What a group, a layer, a mask or a texture holds: anything that draws,
  * and child components. Text goes inside a label, so a bare string doesn't compile here.
  *
  * @category views
@@ -347,17 +348,25 @@ class Layer<Msg, R = never> extends Group<Msg, R> {
    */
   override style(style: GroupStyle & LayerStyle): this {
     const { filters } = style
-    return merge(this, filters === undefined ? style : { ...style, filters: filters.flat().filter(Predicate.isObject) })
+    if (filters === undefined) {
+      const styled = merge(this, style)
+      return "filters" in style ? styled.prop("corte/bindings", undefined) : styled
+    }
+    const calls = filters.flat().filter((value) => value !== false && value !== null && value !== undefined)
+    return merge(this, { ...style, filters: calls.map(({ filter, params }) => ({ filter, params })) }).prop(
+      "corte/bindings",
+      new Sources.Bindings(calls.map((call) => call[Sources.Owner])),
+    )
   }
 }
 
 /**
  * A filter as a layer's style takes it: one, or a hole (`false`, `null`, `undefined`), so a filter
- * that only some frames have is written in place: `worn && Scene.Filter.Holes({ ... })`.
+ * that only some frames have is written in place: `worn && Filters.Holes.with({ ... })`.
  *
  * @category views
  */
-export type FilterInput = typeof Scene.Filter.Encoded | false | null | undefined
+export type FilterInput = Pixel.FilterCall | false | null | undefined
 
 /**
  * How a layer's pixels are drawn, as its style takes it. Its `filters` are filters or lists of
@@ -782,11 +791,66 @@ class VideoClip<Msg, R = never> extends View.ElementBuilder<Msg, R> {
   }
 }
 
+// A fixed-size texture is a source input. Its name belongs to the source call.
+const fixedSize = Symbol.for("corte/Video/texture")
+interface FixedTexture<C> {
+  readonly [fixedSize]: Scene.Viewport
+  readonly content: C
+}
+
 /**
- * Pixels drawn by a declared source, filling its box: `h.pixels.source(Rings.with({ phase }))`.
- * Its children are `h.texture`s, drawn first and handed to the source by name.
+ * Draws a source input at its own size. The drawing reads this size through `Video.Size`.
+ * Pass a drawing directly when it should follow the source's box and resolution.
+ *
+ * ```ts
+ * import { Video } from "corte-video"
+ *
+ * export const screen = (h: Video.H) =>
+ *   Video.texture({ width: 640, height: 360 }, h.label.children("Live"))
+ * ```
+ *
+ * @category views
  */
-class Pixels<Msg, R = never> extends Holder<Msg, R> {
+export const texture = <const C extends DrawnInput<unknown, unknown>>(
+  size: Scene.Viewport,
+  content: C,
+): FixedTexture<C> => ({ [fixedSize]: size, content })
+
+/**
+ * One named input of a pixel source, either a drawing or a drawing with its own size.
+ *
+ * @category views
+ */
+export type Texture<Msg = never, R = Provided> = DrawnInput<Msg, R> | FixedTexture<DrawnInput<Msg, R>>
+
+type InputKeys<X> = X extends unknown ? keyof X : never
+type ContentOf<T> = T extends FixedTexture<infer C> ? C : T
+type TextureRequirements<X> = X extends unknown
+  ? Exclude<View.Requirements<ContentOf<X[keyof X]>>, Component.Shared<"SizeProvider">>
+  : never
+type InputsOf<K extends string, X> = X & { [N in InputKeys<X>]?: N extends K ? unknown : never }
+
+// Keep source generic. Needs maps single-argument setters and would erase the input names.
+interface PixelsStart<Msg> {
+  key(key: string): this
+  id(id: string): this
+  geometry(geometry: GeometryInput): this
+  style(style: EffectsInput & Input<typeof Scene.PixelsStyle>): this
+  /**
+   * Draws the source with a drawing for each named input. Give repeated instances
+   * of a source with the same inputs in one view distinct keys with `.key(...)`.
+   */
+  source<K extends string, const X extends { readonly [N in keyof X]: Texture<Msg, unknown> } = Record<never, never>>(
+    call: Pixel.SourceCall<K>,
+    ...args: [K] extends [never]
+      ? []
+      : string extends K
+        ? [inputs?: InputsOf<NoInfer<K>, X>]
+        : [inputs: InputsOf<NoInfer<K>, X> & Record<NoInfer<K>, unknown>]
+  ): Pixels<Msg, TextureRequirements<X>>
+}
+
+class Pixels<Msg, R = never> extends View.ElementBuilder<Msg, R> {
   declare readonly "~With"?: Pixels<Msg, R | this["~Add"]>
 
   /** Identifies its box for `Video.ref`. */
@@ -802,11 +866,6 @@ class Pixels<Msg, R = never> extends Holder<Msg, R> {
     return merge(super.key(key), { key })
   }
 
-  /** What draws them: a source the film declares, with its params, as `Rings.with({ phase })` gives it. */
-  source(source: Scene.PixelsSource): this {
-    return merge(this, source)
-  }
-
   /** Where its box goes and how big it is: without a size, it fills its group, as a shape. */
   geometry(geometry: GeometryInput): this {
     return place(this, geometry)
@@ -818,112 +877,45 @@ class Pixels<Msg, R = never> extends Holder<Msg, R> {
   }
 }
 
-/**
- * A texture for the source of the `h.pixels` it's in: its children drawn to pixels of their own,
- * `width` by `height`, under its name. A 3D source paints a thing with it as with any texture:
- * `h.pixels.source(World.with(world)).children(h.texture.name("screen").geometry({ width: 1080, height: 1920 }).children(...))`.
- */
-class Texture<Msg, R = never> extends View.ElementBuilder<Msg, R> {
-  declare readonly "~With"?: Texture<Msg, R | this["~Add"]>
-
-  /** The name the source knows it by. */
-  name(name: string): this {
-    return merge(this, { name })
-  }
-
-  /**
-   * How many pixels it has across and down. What it holds is drawn in them, from its top-left
-   * corner, and a view inside that reads `Video.Size` gets this size: the texture is its frame.
-   */
-  geometry<This extends Texture<Msg, R>>(
-    this: This & { readonly "~filled"?: undefined },
-    size: Pick<Scene.PixelsInput<never>, "width" | "height">,
-  ): This {
-    return merge(this, { width: size.width, height: size.height })
-  }
-
-  /**
-   * Its key among its siblings, given before its children: what it holds is placed under it, so it
-   * keeps what it holds when textures of its name come and go before it.
-   */
-  override key<This extends Texture<Msg, R>>(this: This & { readonly "~filled"?: undefined }, key: string): This {
-    return View.withFields(this, { elementKey: key })
-  }
-
-  /**
-   * What it draws, laid out in its own pixels: `Video.Size` inside is the texture's. Its size is
-   * given first and stays: what it holds is laid out at that size, so `geometry` can't follow.
-   * Textures of one name in one view are told apart in the order it draws them; one keyed before
-   * its children keeps what it holds when another of its name comes or goes before it.
-   */
-  children<This, const C extends ReadonlyArray<DrawnInput<Msg, unknown>>>(
-    this: This,
-    ...inputs: C
-  ): Filled<View.WithRequirements<This, Exclude<View.Requirements<C[number]>, Component.Shared<"SizeProvider">>>>
-  children(...inputs: ReadonlyArray<View.Input<Msg, unknown>>): unknown {
-    // `Needs` gives `children` only once `geometry` is given, so the size is here.
-    const paint = this.elementProps["paint"]
-    const { width, height } = sizeOf(paint)
-    // One child goes in as it is, so its path is what it was; several, in a group that lays them out
-    // as the texture lays one: each but an aligned one takes the whole of it.
-    const [only] = inputs
-    const held =
-      inputs.length === 1 && isContent(only)
-        ? only
-        : withDrawings(new Group<Msg>("group").overlap({ fit: "expand" }), inputs)
-    // Elements aren't in the path of the components under them, so every texture a view draws keys
-    // its provider apart: by the key given, or by its name, which `Needs` gives first, and how many of
-    // that name the view drew before it, as a world in a world draws its textures twice.
-    // The provider is placed by the view drawing the texture, with that view's helper, as a call written
-    // in it would be.
-    if (drawing === undefined) {
-      throw new Error(
-        "A texture is drawn by a Video.view, or a part Video.during, Video.at or Video.sized draws: draw this one in a Video.view, and place that view where it goes",
+class PixelsBuilder<Msg> extends Pixels<Msg> {
+  source<K extends string>(call: Pixel.SourceCall<K>, inputs: Readonly<Record<string, Texture<Msg, unknown>>> = {}) {
+    const node = merge(this, call).prop("corte/bindings", new Sources.Bindings([call[Sources.Owner]]))
+    const entries = Object.entries(inputs)
+    if (entries.length === 0) return node
+    // A helper can add .key after .source. Effect UI forwards the key to the
+    // wrapper, leaving the finished builder's own key in its paint.
+    return node.forward((finished) => {
+      const paint = finished.elementProps["paint"]
+      const owner = typeof paint === "object" && paint !== null && "key" in paint ? paint.key : undefined
+      return View.withContent(
+        finished,
+        entries.map(([name, input]) => inputNode(name, input, JSON.stringify([call.source, owner, name]))),
       )
-    }
-    const named = typeof paint === "object" && paint !== null && "name" in paint ? String(paint.name) : ""
-    const before = drawing.drawn.get(named) ?? 0
-    drawing.drawn.set(named, before + 1)
-    const key = this.elementKey ?? (before === 0 ? `texture ${named}` : `texture ${named} ${before + 1}`)
-    return withDrawings(this, [SizeProvider(drawing.h, { key, props: { size: { width, height } }, view: () => held })])
+    })
   }
 }
 
-// A texture with what it holds: its contents were laid out at its size, under its key, so both are
-// settled. A `geometry` after `children` would draw the texture at one size and lay out what it holds
-// at another, and a `key` after them wouldn't reach what it holds. The mark a filled texture carries,
-// which `geometry` and `key` refuse: the message is what the type checker prints. Methods that hand
-// the texture back, such as `name`, keep it.
-type Filled<B> = B & {
-  readonly "~filled": "a texture's size and key are given before its children, which are laid out at that size under that key"
+// The texture element is private to the UI adapter. Its children see the local size.
+class InputNode<Msg> extends View.ElementBuilder<Msg> {}
+
+const inputNode = <Msg>(name: string, input: Texture<Msg, unknown>, key: string) => {
+  const [size, content] =
+    typeof input === "object" && input !== null && fixedSize in input
+      ? ([input[fixedSize], input.content] as const)
+      : ([undefined, input] as const)
+  const held = isContent(content)
+    ? content
+    : withDrawings(new Group<Msg>("group").overlap({ fit: "expand" }), [content])
+  return InputScope.view(null, { name, key, size, held })
 }
 
-// An element or a node, as a view returns one: not a list, text or nothing.
-const isContent = <Msg>(input: View.Input<Msg, unknown> | undefined): input is View.Content<Msg, unknown> =>
-  View.isElementBuilder(input) || (typeof input === "object" && input !== null && "_tag" in input)
-
-const sizeOf = (paint: unknown): Scene.Viewport =>
-  typeof paint === "object" && paint !== null && "width" in paint && "height" in paint
-    ? { width: Number(paint.width), height: Number(paint.height) }
-    : { width: 0, height: 0 }
-
-// The view drawing now: its helper, and the textures of each name it has drawn so far.
-interface Drawing {
-  readonly h: View.HelperBase<unknown, unknown>
-  readonly drawn: Map<string, number>
-}
-let drawing: Drawing | undefined
-
-/** @internal Draws with `h` as the helper of what's drawn, and a count of its own of the textures drawn. */
-export const countingTextures = <A>(h: View.HelperBase<unknown, unknown>, draw: () => A): A => {
-  const outer = drawing
-  drawing = { h, drawn: new Map() }
-  try {
-    return draw()
-  } finally {
-    drawing = outer
-  }
-}
+// A single drawing keeps its own path. Lists need a group to hold them.
+const isContent = (input: unknown): input is Drawn<unknown, unknown> =>
+  View.isElementBuilder(input) ||
+  (typeof input === "object" &&
+    input !== null &&
+    "_tag" in input &&
+    (input._tag === "Element" || input._tag === "Child" || input._tag === "Outlet"))
 
 interface Tags<Msg> {
   readonly group: View.Shorthand<Group<Msg>>
@@ -936,8 +928,7 @@ interface Tags<Msg> {
   readonly span: Span<Msg>
   readonly image: Needs<Image<Msg>, "source">
   readonly video: Needs<VideoClip<Msg>, "source" | "time", { readonly clip: "source" | "time" }>
-  readonly pixels: Needs<Pixels<Msg>, "source">
-  readonly texture: Needs<Texture<Msg>, "name" | "geometry">
+  readonly pixels: PixelsStart<Msg>
 }
 
 /**
@@ -963,16 +954,13 @@ const vocabulary: View.Vocabulary<Elements> = {
     span: new Span("tspan"),
     image: new Image("image"),
     video: new VideoClip("video"),
-    pixels: new Pixels("pixels"),
-    texture: new Texture("texture"),
+    pixels: new PixelsBuilder("pixels"),
   },
   textParents,
 }
 
 /**
  * Defines a video component with a Model and messages, such as one that replays recorded edits.
- * Its view draws textures through a `Video.view` it places, which tells a view's textures of one
- * name apart: drawn in its own view, a texture fails, saying so.
  *
  * @category views
  */
@@ -1026,6 +1014,92 @@ export const SizeProvider = component({
   message: Schema.Never,
   shares: { key: Size, schema: SizeSchema, value: ({ props }) => props.size },
 }).make({ init: () => ({}), update: {} })
+
+/** The rooms layout found for a frame's `Video.room`s, by the id each one's box goes by. */
+const RoomsSchema = Schema.Record(Schema.String, SizeSchema)
+export type Rooms = typeof RoomsSchema.Type
+const Rooms = Component.sharedKey({ name: "RoomsProvider", schema: RoomsSchema })
+
+/** The ids a `Video.room`'s box goes by: the renderer finds its room in the laid frame by it. */
+export const roomPrefix = "corte/room:"
+
+/** Shares the rooms a frame's layout found with everything below it. VideoUI puts it at every root. */
+export const RoomsProvider = component({
+  name: "RoomsProvider",
+  props: Schema.Struct({ rooms: RoomsSchema }),
+  model: Schema.Struct({}),
+  message: Schema.Never,
+  shares: { key: Rooms, schema: RoomsSchema, value: ({ props }) => props.rooms },
+}).make({ init: () => ({}), update: {} })
+
+const RoomPart = component({
+  name: "Room",
+  props: Schema.Struct({}),
+  model: Schema.Struct({}),
+  message: Schema.Never,
+  reads: { rooms: { owner: Rooms, optional: true } },
+}).make({
+  init: () => ({}),
+  update: {},
+  parts: (p) => {
+    const id = `${roomPrefix}${p.id("room")}`
+    return { id, room: p.reads.rooms?.[id] }
+  },
+})
+
+/** @internal Shared layout pass for Video.room and source inputs that fill their box. */
+export const measured = <Msg, R>(
+  h: View.HelperBase<Msg, unknown>,
+  key: string,
+  draw: (size: Size) => Drawn<Msg, R>,
+): View.Child<Msg, Exclude<R, Component.Shared<"SizeProvider">>> => {
+  return RoomPart(h, {
+    key,
+    props: {},
+    // The box keeps taking all it's offered once its room is known, so every layout says what the
+    // room is now, and a layout that can't give it any still says so. What it draws sits in a box of
+    // the room's size inside, which what it draws can't grow.
+    view: ({ id, room }) => {
+      const box = new Group<Msg>("group").id(id).geometry({ width: "fill", height: "fill" })
+      return room === undefined
+        ? box
+        : box.children(
+            new Group<Msg>("group")
+              .geometry({ width: room.width, height: room.height })
+              .overlap({ fit: "expand" })
+              .children(SizeProvider(h, { props: { size: room }, view: () => draw(room) })),
+          )
+    },
+  })
+}
+
+// Materialize the provider with Effect UI's own helper, even when the pixels
+// builder comes from a stateful component or a view part. Only the provider is
+// mounted. The input's drawing already belongs to the caller.
+const InputScope = component({
+  name: "InputScope",
+  model: Schema.Null,
+  message: Schema.Never,
+  props: Schema.Struct({
+    name: Schema.String,
+    key: Schema.String,
+    size: Schema.UndefinedOr(SizeSchema),
+    held: Schema.declare(isContent),
+  }),
+}).make({
+  init: () => null,
+  update: {},
+  view: (h) => {
+    const { name, key, size, held } = h.props
+    const paint =
+      size === undefined ? { name, width: "fill", height: "fill" } : { name, width: size.width, height: size.height }
+    const provider =
+      size === undefined
+        ? measured<unknown, unknown>(h, key, () => held)
+        : SizeProvider<unknown, unknown>(h, { key, props: { size }, view: () => held })
+    return View.withContent(merge(new InputNode<never>("texture"), paint), [provider])
+  },
+})
 
 // The prop a view's root element carries its name in, to name the view in an error about what it drew.
 export const viewProp = "corte/view"
@@ -1084,8 +1158,10 @@ export const transitionView = <Props, const SR extends ViewReads = Record<never,
       h: H & Component.SharedHelpers<SR> & { readonly props: { readonly progress: number; readonly props: Props } },
     ) => {
       const slots = transitionSlots()
-      const drawn = countingTextures(h, () =>
-        draw(h, { outgoing: slots.outgoing, incoming: slots.incoming, progress: h.props.progress }, h.props.props),
+      const drawn = draw(
+        h,
+        { outgoing: slots.outgoing, incoming: slots.incoming, progress: h.props.progress },
+        h.props.props,
       )
       return View.isElementBuilder(drawn) ? drawn.prop(transitionProp, name) : drawn
     },

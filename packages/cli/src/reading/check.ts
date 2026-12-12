@@ -73,7 +73,7 @@ export interface Box {
  *   padding of a box around them doesn't count. Text that moves across it, as an entrance does,
  *   and text wholly off the frame aren't reported.
  * - `text_off_safe_area` (warning, with `--safe-area`): the same, past the safe area's edge.
- * - `text_off_texture` (warning): the same, past the edge of the `h.texture` it's drawn in, which
+ * - `text_off_texture` (warning): the same, past the edge of the texture it's drawn in, which
  *   cuts it before a source draws the texture on the frame.
  * - `text_missing_glyphs` (warning): text with characters the renderer couldn't find in its fonts, which draw as
  *   an empty box or nothing.
@@ -862,8 +862,9 @@ const declare = {
     `Image "${key}" isn't declared: add the value Assets.image("${key}", …) makes to assets.images`,
   video: (key: string) =>
     `Video "${key}" isn't declared: add the value Assets.video("${key}", …) makes to assets.videos`,
-  source: (key: string) => `Source of pixels "${key}" isn't declared: add the source it names to assets.sources`,
-  filter: (key: string) => `Filter "${key}" isn't declared: add the filter it names to assets.sources`,
+  source: (key: string) =>
+    `Source of pixels "${key}" isn't declared: use the source’s .with(params) in h.pixels.source`,
+  filter: (key: string) => `Filter "${key}" isn't declared: use the filter’s .with(params) in the layer`,
 } as const
 
 /** Builds the Scene IR of each of a prepared film's frames, and says what isn't declared and what doesn't fit. */
@@ -877,8 +878,8 @@ export const check = Effect.fnUntraced(function* <E>(prepared: Film.Prepared<E>,
     font: new Set(Object.keys(assets.fonts.families)),
     image: new Set<string>(assets.images.keys()),
     video: new Set<string>(assets.videos.keys()),
-    source: new Set(assets.sources.keys()),
-    filter: new Set(assets.filters.keys()),
+    source: assets.sources,
+    filter: assets.filters,
   }
   const undeclared = new Map<string, { -readonly [K in keyof Undeclared]: Undeclared[K] }>()
   const broken = new Map<string, { -readonly [K in keyof Broken]: Broken[K] }>()

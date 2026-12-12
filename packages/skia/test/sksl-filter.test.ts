@@ -1,8 +1,8 @@
 import { expect, it } from "@effect/vitest"
 import { Effect, Layer, Schema, Tracer } from "effect"
-import { Assets, Pixels, Rasterizer, Scene, Skia, Space } from "corte-video"
+import { Filters, Assets, Pixels, Rasterizer, Scene, Skia, Space } from "corte-video"
 import { spaceReady } from "../../../tests/space-support.ts"
-import { services, withGpu } from "../../../tests/support.ts"
+import { services } from "../../../tests/support.ts"
 
 const Ripple = Pixels.filter("Ripple", {
   params: Schema.Struct({ amount: Schema.Finite, phase: Schema.optionalKey(Schema.Finite) }),
@@ -118,7 +118,7 @@ it.effect("updates the shader's local layer size when the layer is laid out agai
 )
 
 const Room = Space.source("Room", { meshes: { box: Space.box() } })
-const Copy = Pixels.shader("Copy", {
+const Copy = Pixels.source("Copy", {
   params: Schema.Struct({}),
   inputs: ["picture"],
   sksl: "uniform shader picture; half4 main(float2 p) { return picture.eval(p); }",
@@ -203,7 +203,7 @@ it.effect.skipIf(process.platform !== "darwin" || !spaceReady)(
       const softwareLayer = Scene.Frame({
         ...size,
         root: Scene.Group({
-          layer: { filters: [Scene.Filter.Grain({ amount: 0.2, seed: 7 })] },
+          layer: { filters: [Filters.Grain.with({ amount: 0.2, seed: 7 })] },
           children: [fading.root],
         }),
       })
@@ -213,5 +213,5 @@ it.effect.skipIf(process.platform !== "darwin" || !spaceReady)(
       const draw = spans.find((span) => span.name === "Rasterizer.draw")
       expect(draw?.attributes.get("corte.layers.sksl.gpu")).toBe(0)
       expect(draw?.attributes.get("corte.sources.sksl.gpu")).toBe(0)
-    }).pipe(Effect.provide(Skia.layerGpu.pipe(Layer.provideMerge(withGpu)))),
+    }).pipe(Effect.provide(Skia.layerGpu.pipe(Layer.provideMerge(services)))),
 )

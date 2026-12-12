@@ -1,7 +1,7 @@
 import { describe, expect, it } from "@effect/vitest"
 import { Effect } from "effect"
 import { TestClock } from "effect/testing"
-import { Scene } from "corte-video"
+import { Filters, Scene } from "corte-video"
 import * as Layout from "../../core/src/render/layout.ts"
 import * as Measure from "../src/measure.ts"
 import * as Contents from "../src/reading/contents.ts"
@@ -77,7 +77,7 @@ describe("what a frame draws", () => {
             Scene.Group({
               blur: 40,
               shadow: { x: 0, y: 4, blur: 8, color: "#000000" },
-              layer: { filters: [Scene.Filter.Grain({ amount: 0.2 })] },
+              layer: { filters: [Filters.Grain.with({ amount: 0.2 })] },
               children: [
                 Scene.Text({ text: "Hola", fontSize: 20, fill: "#ffffff" }),
                 Scene.Group({ blur: 4, children: [] }),

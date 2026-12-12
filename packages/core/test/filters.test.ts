@@ -1,6 +1,6 @@
 import { expect, it } from "@effect/vitest"
 import { Effect, Schema } from "effect"
-import { Pixels, Scene } from "corte-video"
+import { Filters, Pixels, Scene } from "corte-video"
 import { fonts, services, skia } from "../../../tests/support.ts"
 
 // A layer's filters: corte's own and a film's own, run in order on the layer's pixels, each told
@@ -88,7 +88,7 @@ it.effect("starts a filter from the layer as it drew, and runs a layer's filters
     expect(yield* canvas.rgba(card({ x: 30, y: 20 }, 1, [Nothing.with({})]))).toEqual(plain)
     // Posterized to two levels, the middle's red stays red, and gray becomes white.
     const after = yield* canvas.rgba(
-      card({ x: 30, y: 20 }, 1, [Middle.with({}), Scene.Filter.Posterize({ levels: 2 })]),
+      card({ x: 30, y: 20 }, 1, [Middle.with({}), Filters.Posterize.with({ levels: 2 })]),
     )
     expect(hexAt(after, 50, 30)).toBe(red)
     expect(hexAt(after, 32, 22)).toBe("#FFFFFF")
@@ -148,13 +148,13 @@ it.effect("maps a layer's light along colors, and posterizes it to even steps", 
           }),
         }),
       )
-    const mapped = yield* ramp(Scene.Filter.GradientMap({ colors: ["#FF0000", "#0000FF"] }))
+    const mapped = yield* ramp(Filters.GradientMap.with({ colors: ["#FF0000", "#0000FF"] }))
     // Dark pixels take the first color, light ones the last, and none takes any green.
     expect(hexAt(mapped, 0, 40)).toMatch(/^#F[A-F]00[0-9]/)
     expect(hexAt(mapped, 119, 40)).toMatch(/^#0[0-9]00F[A-F]/)
     for (let x = 0; x < 120; x += 7) expect(hexAt(mapped, x, 40).slice(3, 5)).toBe("00")
 
-    const banded = yield* ramp(Scene.Filter.Posterize({ levels: 3 }))
+    const banded = yield* ramp(Filters.Posterize.with({ levels: 3 }))
     const steps = new Set(Array.from({ length: 120 }, (_, x) => hexAt(banded, x, 40)))
     expect(steps).toEqual(new Set(["#000000", "#808080", "#FFFFFF"]))
   }).pipe(Effect.provide(services)),
@@ -164,7 +164,9 @@ it.effect("fails a frame whose filter isn't declared, and a declaration that tak
   Effect.gen(function* () {
     const { canvas } = yield* skia(fonts)
     const missing = yield* Effect.flip(canvas.rgba(card({ x: 30, y: 20 }, 1, [Middle.with({})])))
-    expect(missing.message).toBe(`Filter "Middle" is not declared in the film's assets: declare it in assets.sources`)
+    expect(missing.message).toBe(
+      `Filter "Middle" is missing: pass its definition in the sources list of Assets.load for a raw scene`,
+    )
 
     const Taken = Pixels.filter("corte/Dither", { params: Schema.Struct({}), draw: () => {} })
     const taken = yield* Effect.flip(skia({ ...fonts, sources: [Taken] }))
@@ -180,7 +182,7 @@ it.effect("keeps a filter's params as given, and fails the frame that draws ones
     })
     // Written, it's data; drawn, its params decode, and the error names the filter and the layer.
     const over = Fade.with({ amount: 2 })
-    expect(over).toEqual({ filter: "Fade", params: { amount: 2 } })
+    expect(yield* Schema.decodeEffect(Scene.Filter)(over)).toEqual({ filter: "Fade", params: { amount: 2 } })
     const { canvas } = yield* skia({ ...fonts, sources: [Fade] })
     const failed = yield* Effect.flip(canvas.rgba(card({ x: 30, y: 20 }, 1, [over])))
     expect(failed.message).toMatch(/^The filter "Fade" on the layer at .+: Its params don't fit/)
@@ -241,7 +243,7 @@ const grayShare = (pixels: Uint8Array) => {
   return gray / all
 }
 
-const ditherBW = Scene.Filter.Dither({ palette: ["#000000", "#FFFFFF"], pattern: "bayer4" })
+const ditherBW = Filters.Dither.with({ palette: ["#000000", "#FFFFFF"], pattern: "bayer4" })
 
 it.effect("keeps a dithered layer sharp at every fraction of a pixel it moves by", () =>
   Effect.gen(function* () {
@@ -278,12 +280,12 @@ it.effect("moves a layer's pixels by a noise, no farther than its amount, the sa
   Effect.gen(function* () {
     const { canvas } = yield* skia(fonts)
     const plain = yield* canvas.rgba(grayCard(0, []))
-    expect(yield* canvas.rgba(grayCard(0, [Scene.Filter.Displace({ amount: 0, size: 4 })]))).toEqual(plain)
+    expect(yield* canvas.rgba(grayCard(0, [Filters.Displace.with({ amount: 0, size: 4 })]))).toEqual(plain)
 
-    const moved = yield* canvas.rgba(grayCard(0, [Scene.Filter.Displace({ amount: 3, size: 4, seed: 1 })]))
+    const moved = yield* canvas.rgba(grayCard(0, [Filters.Displace.with({ amount: 3, size: 4, seed: 1 })]))
     expect(moved).not.toEqual(plain)
-    expect(yield* canvas.rgba(grayCard(0, [Scene.Filter.Displace({ amount: 3, size: 4, seed: 1 })]))).toEqual(moved)
-    expect(yield* canvas.rgba(grayCard(0, [Scene.Filter.Displace({ amount: 3, size: 4, seed: 2 })]))).not.toEqual(moved)
+    expect(yield* canvas.rgba(grayCard(0, [Filters.Displace.with({ amount: 3, size: 4, seed: 1 })]))).toEqual(moved)
+    expect(yield* canvas.rgba(grayCard(0, [Filters.Displace.with({ amount: 3, size: 4, seed: 2 })]))).not.toEqual(moved)
     // Well inside the card it stays gray; past 3 pixels, and one more for smoothing, nothing of it.
     everyPixel((x, y) => {
       if (x >= 24 && x < 56 && y >= 24 && y < 56) expect(hexAt(moved, x, y), `(${x}, ${y})`).toBe("#808080")
@@ -296,8 +298,8 @@ it.effect("lays the noise on the layer, so it moves with the layer", () =>
   Effect.gen(function* () {
     const { canvas } = yield* skia(fonts)
     for (const filter of [
-      Scene.Filter.Displace({ amount: 3, size: 4, seed: 5 }),
-      Scene.Filter.Holes({ amount: 0.5, size: 3, seed: 5 }),
+      Filters.Displace.with({ amount: 3, size: 4, seed: 5 }),
+      Filters.Holes.with({ amount: 0.5, size: 3, seed: 5 }),
     ]) {
       const here = yield* canvas.rgba(grayCard(0, [filter]))
       const there = yield* canvas.rgba(grayCard(20, [filter]))
@@ -312,8 +314,8 @@ it.effect("clears a share of the layer in holes, hard or soft at their edges, it
   Effect.gen(function* () {
     const { canvas } = yield* skia(fonts)
     const plain = yield* canvas.rgba(grayCard(0, []))
-    expect(yield* canvas.rgba(grayCard(0, [Scene.Filter.Holes({ amount: 0, size: 3 })]))).toEqual(plain)
-    const gone = yield* canvas.rgba(grayCard(0, [Scene.Filter.Holes({ amount: 1, size: 3 })]))
+    expect(yield* canvas.rgba(grayCard(0, [Filters.Holes.with({ amount: 0, size: 3 })]))).toEqual(plain)
+    const gone = yield* canvas.rgba(grayCard(0, [Filters.Holes.with({ amount: 1, size: 3 })]))
     everyPixel((x, y) => expect(hexAt(gone, x, y)).toBe("#FFFFFF"))
 
     // How much of the card is cleared: a pixel's gray goes from the card's, 128, to the white under it.
@@ -325,19 +327,19 @@ it.effect("clears a share of the layer in holes, hard or soft at their edges, it
       return cleared / 1600
     }
     for (const amount of [0.15, 0.4, 0.8]) {
-      const hard = yield* canvas.rgba(grayCard(0, [Scene.Filter.Holes({ amount, softness: 0, size: 2, seed: 3 })]))
+      const hard = yield* canvas.rgba(grayCard(0, [Filters.Holes.with({ amount, softness: 0, size: 2, seed: 3 })]))
       // A hard edge: each pixel of the card is the card's gray or cleared to the white under it.
       for (let y = 20; y < 60; y++) {
         for (let x = 20; x < 60; x++) expect(["#808080", "#FFFFFF"]).toContain(hexAt(hard, x, y))
       }
       // At any softness, the share cleared is the amount.
       for (const softness of [0, 0.5, 1]) {
-        const holed = yield* canvas.rgba(grayCard(0, [Scene.Filter.Holes({ amount, softness, size: 2, seed: 3 })]))
+        const holed = yield* canvas.rgba(grayCard(0, [Filters.Holes.with({ amount, softness, size: 2, seed: 3 })]))
         expect(clearedOf(holed), `${amount} at softness ${softness}`).toBeCloseTo(amount, 1)
       }
     }
 
-    const soft = yield* canvas.rgba(grayCard(0, [Scene.Filter.Holes({ amount: 0.4, softness: 1, size: 2, seed: 3 })]))
+    const soft = yield* canvas.rgba(grayCard(0, [Filters.Holes.with({ amount: 0.4, softness: 1, size: 2, seed: 3 })]))
     const between = new Set<string>()
     for (let y = 20; y < 60; y++) for (let x = 20; x < 60; x++) between.add(hexAt(soft, x, y))
     expect(between.size).toBeGreaterThan(10)
@@ -348,12 +350,12 @@ it.effect("takes any number for a seed, and moves the noise by its offset", () =
   Effect.gen(function* () {
     const { canvas } = yield* skia(fonts)
     // A seed between whole numbers, as half the frame in slow motion is, is a noise of its own.
-    const half = yield* canvas.rgba(grayCard(0, [Scene.Filter.Displace({ amount: 3, size: 4, seed: 0.5 })]))
-    expect(half).not.toEqual(yield* canvas.rgba(grayCard(0, [Scene.Filter.Displace({ amount: 3, size: 4, seed: 0 })])))
+    const half = yield* canvas.rgba(grayCard(0, [Filters.Displace.with({ amount: 3, size: 4, seed: 0.5 })]))
+    expect(half).not.toEqual(yield* canvas.rgba(grayCard(0, [Filters.Displace.with({ amount: 3, size: 4, seed: 0 })])))
 
-    const still = yield* canvas.rgba(grayCard(0, [Scene.Filter.Holes({ amount: 0.5, size: 3, seed: 1 })]))
+    const still = yield* canvas.rgba(grayCard(0, [Filters.Holes.with({ amount: 0.5, size: 3, seed: 1 })]))
     const moved = yield* canvas.rgba(
-      grayCard(0, [Scene.Filter.Holes({ amount: 0.5, size: 3, seed: 1, offset: { x: 6, y: 4 } })]),
+      grayCard(0, [Filters.Holes.with({ amount: 0.5, size: 3, seed: 1, offset: { x: 6, y: 4 } })]),
     )
     for (let y = 20; y < 56; y++) {
       for (let x = 20; x < 54; x++) expect(hexAt(moved, x + 6, y + 4), `(${x}, ${y})`).toBe(hexAt(still, x, y))
@@ -366,7 +368,7 @@ it.effect("moves pixels as far at any detail, the farthest nearly the amount", (
     const { canvas } = yield* skia(fonts)
     const reaches: Array<number> = []
     for (const detail of [1, 2, 6]) {
-      const moved = yield* canvas.rgba(grayCard(0, [Scene.Filter.Displace({ amount: 10, size: 4, detail, seed: 2 })]))
+      const moved = yield* canvas.rgba(grayCard(0, [Filters.Displace.with({ amount: 10, size: 4, detail, seed: 2 })]))
       // How far left of its edge, at 20, the card reaches.
       let farthest = 0
       everyPixel((x, y) => {
@@ -407,17 +409,17 @@ it.effect(
           }),
         })
       const builtIns: ReadonlyArray<readonly [string, Scene.Filter]> = [
-        ["Dither bayer4", Scene.Filter.Dither({ palette: ["#0F380F", "#306230", "#8BAC0F", "#9BBC0F"], bias: 0.1 })],
-        ["Dither none", Scene.Filter.Dither({ palette: ["#111111", "#EEEEEE"], pattern: "none" })],
-        ["Grain size=1", Scene.Filter.Grain({ amount: 0.18, size: 1, seed: 7 })],
-        ["Grain size=2", Scene.Filter.Grain({ amount: 0.18, size: 2, seed: 0.42 })],
-        ["Grain size=32", Scene.Filter.Grain({ amount: 0.18, size: 32, seed: 11 })],
-        ["Posterize", Scene.Filter.Posterize({ levels: 5 })],
-        ["GradientMap", Scene.Filter.GradientMap({ colors: ["#2B1B12", "#8C6A48", "#F4E9D8"] })],
-        ["Displace", Scene.Filter.Displace({ amount: 4, size: 12, detail: 3, seed: 2.5, offset: { x: 3, y: -2 } })],
+        ["Dither bayer4", Filters.Dither.with({ palette: ["#0F380F", "#306230", "#8BAC0F", "#9BBC0F"], bias: 0.1 })],
+        ["Dither none", Filters.Dither.with({ palette: ["#111111", "#EEEEEE"], pattern: "none" })],
+        ["Grain size=1", Filters.Grain.with({ amount: 0.18, size: 1, seed: 7 })],
+        ["Grain size=2", Filters.Grain.with({ amount: 0.18, size: 2, seed: 0.42 })],
+        ["Grain size=32", Filters.Grain.with({ amount: 0.18, size: 32, seed: 11 })],
+        ["Posterize", Filters.Posterize.with({ levels: 5 })],
+        ["GradientMap", Filters.GradientMap.with({ colors: ["#2B1B12", "#8C6A48", "#F4E9D8"] })],
+        ["Displace", Filters.Displace.with({ amount: 4, size: 12, detail: 3, seed: 2.5, offset: { x: 3, y: -2 } })],
         [
           "Holes",
-          Scene.Filter.Holes({ amount: 0.35, softness: 0.6, size: 6, detail: 2, seed: 4, offset: { x: 2, y: 5 } }),
+          Filters.Holes.with({ amount: 0.35, softness: 0.6, size: 6, detail: 2, seed: 4, offset: { x: 2, y: 5 } }),
         ],
       ]
       for (const [label, filter] of builtIns) {

@@ -12,6 +12,7 @@ import { FfmpegUnavailableError } from "./internal/ffmpeg.ts"
 import { nativeSpaceBinders } from "./internal/gpu.ts"
 import * as Sources from "./internal/sources.ts"
 import {
+  PartUnreadableError,
   InvalidPanoramaError,
   InvalidSurfacesError,
   InvalidTangentsError,
@@ -1108,6 +1109,9 @@ export const combine = (parts: ReadonlyArray<Part>): Mesh => {
 // Meshes made elsewhere: OBJ and glTF files, read once when their source gets ready.
 
 export {
+  PartUnreadableError,
+  InvalidPartError,
+  GpuFailedError,
   InvalidGltfError,
   InvalidObjError,
   InvalidPanoramaError,
@@ -1721,13 +1725,13 @@ export const Thing = Schema.Struct({
   color: Color,
   /**
    * A texture by name, painted over the mesh by its texture coordinates and tinted by `color`:
-   * one the source holds, or one of the frame's own, an `h.texture` inside the `h.pixels`.
+   * one the source holds, or one of the frame's own, a named input of `h.pixels.source`.
    */
   texture: Schema.optionalKey(Schema.NonEmptyString),
   /**
    * A normal map by name, laid over the mesh by its texture coordinates as `texture` is: one the
-   * source holds in its `normalMaps`, or one of the frame's own, an `h.texture` inside the
-   * `h.pixels`, for relief that moves, as ripples on water. It's the fine relief of a surface, its
+   * source holds in its `normalMaps`, or one of the frame's own, a named input of
+   * `h.pixels.source`, for relief that moves, as ripples on water. It's the fine relief of a surface, its
    * weave, grain, scratches or brushing, as light falls on it, without the triangles to make it.
    * Each pixel is a direction, red across the picture, green up it and blue out of the surface, as
    * glTF, three.js and Blender's maps hold them: the flat blue of `#8080FF` leaves the surface as
@@ -2086,9 +2090,7 @@ export interface Exposures<Names extends string = string, Panoramas extends stri
  * @category type-level
  */
 export type MeshName<S> =
-  S extends Pixels.Source<World<infer Names, infer _P> | Exposures<infer Names, infer _P>, infer _R, infer _E>
-    ? Names
-    : never
+  S extends Pixels.Source<World<infer Names, infer _P> | Exposures<infer Names, infer _P>, infer _K> ? Names : never
 
 /**
  * The names of a 3D source's panoramas, for a world or a sky built apart from its `with`:
@@ -2098,7 +2100,7 @@ export type MeshName<S> =
  * @category type-level
  */
 export type PanoramaName<S> =
-  S extends Pixels.Source<World<infer _N, infer Panoramas> | Exposures<infer _N, infer Panoramas>, infer _R, infer _E>
+  S extends Pixels.Source<World<infer _N, infer Panoramas> | Exposures<infer _N, infer Panoramas>, infer _K>
     ? Panoramas
     : never
 
@@ -2281,10 +2283,9 @@ export const project = (
 
 /**
  * A source of pixels that draws a 3D world of these meshes, by name: made in TypeScript, or read
- * from files with `Space.file` when the film's assets load, textures to paint them with,
- * made in code or read with `Space.image`, and panoramas to light them, as `Space.Sky` says. Declare
- * it in the film's
- * `assets.sources` and show a world with `h.pixels.source(Table.with(world)).geometry(box)`; give it
+ * from files with `Space.file` on first use, textures to paint them with,
+ * made in code or read with `Space.image`, and panoramas to light them, as `Space.Sky` says.
+ * Show a world with `h.pixels.source(Table.with(world)).geometry(box)`; give it
  * `Space.shutter`'s exposures instead for motion blur.
  *
  * ```ts
@@ -2319,15 +2320,22 @@ export const project = (
  *
  * @category sources
  */
-export const source = <const Names extends string, const Panoramas extends string = never>(
+export const source = <
+  const Names extends string,
+  const Panoramas extends string = never,
+  const A extends ReadonlyArray<string> = ReadonlyArray<string>,
+>(
   name: string,
   {
     meshes,
+    inputs: declared,
     textures = {},
     normalMaps = {},
     panoramas,
   }: {
     readonly meshes: Readonly<Record<Names, Mesh | MeshFile | TextShape>>
+    /** Names of drawings supplied on every call. Omit for worlds whose inputs vary from frame to frame. */
+    readonly inputs?: A
     readonly textures?: Readonly<Record<string, Texture | ImageFile>>
     /**
      * Normal maps, by the name a thing's `normalMap` gives: pictures whose pixels are read as
@@ -2343,7 +2351,8 @@ export const source = <const Names extends string, const Panoramas extends strin
      */
     readonly panoramas?: Readonly<Record<Panoramas, Panorama | Texture | ImageFile>>
   },
-): Pixels.Source<World<Names, Panoramas> | Exposures<Names, Panoramas>, Pixels.Gpu> => {
+): Pixels.Source<World<Names, Panoramas> | Exposures<Names, Panoramas>, Sources.InputKeys<A>> => {
+  const check = declared === undefined ? undefined : Sources.checkInputs(name, declared)
   // Encoded and decoded by shape, so a world that doesn't encode or decode is told what's wrong with
   // it as a world, not also that it lacks the exposures it never meant to have.
   const encodeWorld = Schema.encodeSync(World)
@@ -2354,20 +2363,17 @@ export const source = <const Names extends string, const Panoramas extends strin
     input: unknown,
   ): Effect.Effect<World<string, string> | Exposures<string, string>, Schema.SchemaError> =>
     Predicate.hasProperty(input, "exposures") ? decodeExposures(input) : decodeWorld(input)
-  return {
+  return Sources.picture(
     name,
-    with: (value) => ({
-      source: name,
-      params: toJson("exposures" in value ? encodeExposures(value) : encodeWorld(value)),
-    }),
-    [Sources.PrepareId]: Effect.gen(function* () {
+    (value) => toJson("exposures" in value ? encodeExposures(value) : encodeWorld(value)),
+    Effect.gen(function* () {
       const loaded: Record<string, Mesh> = {}
       const parts: Readonly<Record<string, Mesh | MeshFile | TextShape>> = meshes
       for (const [key, mesh] of Object.entries(parts)) {
         const failed = (cause: SpaceError | Pixels.SourceError) =>
           Schema.is(Pixels.SourceError)(cause)
             ? cause
-            : new Pixels.SourceError({ source: name, reason: new Pixels.PartUnreadableError({ part: key, cause }) })
+            : new Pixels.SourceError({ source: name, reason: new PartUnreadableError({ part: key, cause }) })
         loaded[key] = !("kind" in mesh)
           ? mesh
           : mesh.kind === "file"
@@ -2382,10 +2388,7 @@ export const source = <const Names extends string, const Panoramas extends strin
               ? yield* decodeImage(texture).pipe(
                   Effect.mapError(
                     (cause) =>
-                      new Pixels.SourceError({
-                        source: name,
-                        reason: new Pixels.PartUnreadableError({ part: key, cause }),
-                      }),
+                      new Pixels.SourceError({ source: name, reason: new PartUnreadableError({ part: key, cause }) }),
                   ),
                 )
               : texture
@@ -2409,8 +2412,7 @@ export const source = <const Names extends string, const Panoramas extends strin
           }),
         ).pipe(
           Effect.mapError(
-            (cause) =>
-              new Pixels.SourceError({ source: name, reason: new Pixels.PartUnreadableError({ part, cause }) }),
+            (cause) => new Pixels.SourceError({ source: name, reason: new PartUnreadableError({ part, cause }) }),
           ),
         )
       const held = new Map<Uint8Array, Texture>()
@@ -2426,7 +2428,7 @@ export const source = <const Names extends string, const Panoramas extends strin
         if (wrong !== undefined) {
           return yield* new Pixels.SourceError({
             source: name,
-            reason: new Pixels.PartUnreadableError({ part: key, cause: spaceError(wrong) }),
+            reason: new PartUnreadableError({ part: key, cause: spaceError(wrong) }),
           })
         }
         // Each picture its surfaces hold, decoded once however many read it.
@@ -2441,7 +2443,7 @@ export const source = <const Names extends string, const Panoramas extends strin
       const given: Readonly<Record<string, Panorama | Texture | ImageFile>> = panoramas ?? {}
       for (const [key, picture] of Object.entries(given)) {
         const unreadable = (cause: SpaceError) =>
-          new Pixels.SourceError({ source: name, reason: new Pixels.PartUnreadableError({ part: key, cause }) })
+          new Pixels.SourceError({ source: name, reason: new PartUnreadableError({ part: key, cause }) })
         const panorama =
           "kind" in picture
             ? yield* decodePanorama(picture).pipe(Effect.mapError(unreadable))
@@ -2462,15 +2464,20 @@ export const source = <const Names extends string, const Panoramas extends strin
         )
       const drawer: Pixels.Drawer = {
         fill: (canvas, input, inputs = new Map()) =>
-          shot(input).pipe(Effect.flatMap((world) => draw.fill(canvas, world, inputs))),
+          (check === undefined ? shot(input) : Effect.andThen(check([...inputs.keys()]), shot(input))).pipe(
+            Effect.flatMap((world) => draw.fill(canvas, world, inputs)),
+          ),
       }
       const bind = draw.bind
       if (bind !== undefined) {
         nativeSpaceBinders.set(drawer, (size, input, inputNames) =>
-          shot(input).pipe(Effect.flatMap((world) => bind(size, world, inputNames))),
+          (check === undefined ? shot(input) : Effect.andThen(check(inputNames), shot(input))).pipe(
+            Effect.flatMap((world) => bind(size, world, inputNames)),
+          ),
         )
       }
       return drawer
     }),
-  }
+    check,
+  )
 }

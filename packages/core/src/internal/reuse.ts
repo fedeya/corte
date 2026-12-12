@@ -26,6 +26,8 @@ import {
   type Recorded,
   type RecordOptions,
 } from "../render/rasterizer.ts"
+import { FilterTrace } from "./filter-trace.ts"
+import * as Sksl from "./sksl.ts"
 import * as Cache from "./cache.ts"
 import type { FrameIndex } from "./frame.ts"
 import { nativeSpaceBinders } from "./gpu.ts"
@@ -36,13 +38,13 @@ import * as Native from "./native.ts"
 // a key made of everything its pixels depend on, after its Scene IR is built and before it's drawn.
 // The key is the frame as data, the bytes of the images it draws and of the fonts its text is set
 // in, the background, and the code that draws: the same key, the same pixels, but for
-// what the frame draws from code a key can't see. Its sources of pixels and its video frames are
+// what the frame draws from code a key can't see. Its pixel sources, shader filters and video frames are
 // traced as it's drawn, each with a digest of what it gave, and kept with it: before an entry is
 // read, those are asked for again, a cheap part of drawing it, and it's read only if each gives the
 // same. An entry that can't be read, or reads wrong, is drawn again: never a stale frame.
 
 /** Bumped when an entry, or what a key is made of, changes: older entries are then never read. */
-const format = 3
+const format = 4
 
 /** A canvas `width` by `height`, clear, for a source to draw on again. */
 const clear = (width: number, height: number) => ({ width, height, rgba: new Uint8Array(width * height * 4) })
@@ -59,11 +61,11 @@ export const Stats = Schema.Struct({
   hits: Schema.Int,
   /** Frames drawn because no entry had them that could be read. */
   misses: Schema.Int,
-  /** Of the misses, those whose entry was there and a source or a video gave other pixels this time. */
+  /** Of the misses, those whose entry was there and a source, filter or video changed. */
   changed: Schema.Int,
   /** Of the misses, those whose entry was there and couldn't be read or read wrong: dropped, and drawn again. */
   rejected: Schema.Int,
-  /** Frames drawn and not kept: a source of theirs drew from inputs, which only drawing the frame gives. */
+  /** Frames drawn and not kept: a filter or source needs the rendered input to verify it. */
   unkept: Schema.Int,
   /** Frames written to the cache, and those that couldn't be. */
   stored: Schema.Int,
@@ -75,7 +77,7 @@ export const Stats = Schema.Struct({
   storeMs: Schema.Finite,
   /**
    * Segments of encoded movie: joined into the movie as they were kept, found and not joined because
-   * a source or video gave otherwise or the entry couldn't be read, kept for the next render, and not
+   * a source, filter or video changed or the entry couldn't be read, kept for the next render, and not
    * kept because a frame of theirs couldn't be, or writing failed.
    */
   segments: Schema.Struct({
@@ -191,6 +193,7 @@ const Call = Schema.Union([
     height: Side,
     digest: Schema.String,
   }),
+  Schema.TaggedStruct("ShaderFilter", { name: Schema.String, params: Schema.String, digest: Schema.String }),
   Schema.TaggedStruct("DecodedVideo", {
     asset: Schema.String,
     time: Schema.Finite,
@@ -216,8 +219,8 @@ class Recording extends Context.Service<
   Recording,
   {
     readonly calls: Array<Call>
-    /** A source drew from inputs, which only drawing the frame gives: it can't be asked again alone. */
-    fromInputs: boolean
+    /** Verifying this draw requires its input pixels, so only drawing the frame can verify it. */
+    unverifiable: boolean
   }
 >()("corte/Reuse/Recording") {}
 
@@ -655,6 +658,26 @@ export const make = Effect.fnUntraced(function* (drawnOn: string, options: Optio
 
   const hash = (bytes: Uint8Array) => sha256(bytes).pipe(Effect.provideService(Digest.Digest, digest))
 
+  // A shader is completely described by its bound program and reach. A JS filter can close
+  // over arbitrary code and data. Without the layer it read we cannot check what it produced.
+  const observing = (recording: Recording["Service"]) =>
+    Effect.provideService(FilterTrace, (name, drawer, params, reach) =>
+      Effect.gen(function* () {
+        const bind = Sksl.preparedFilters.get(drawer)
+        if (bind === undefined) {
+          recording.unverifiable = true
+          return
+        }
+        const program = yield* bind(params)
+        recording.calls.push({
+          _tag: "ShaderFilter",
+          name,
+          params: JSON.stringify(params),
+          digest: yield* hash(encoder.encode(JSON.stringify([program, reach]))),
+        })
+      }),
+    )
+
   /** Writes `entry` to `file` whole: a reader sees the entry or nothing. */
   const place = (file: string, entry: Uint8Array) =>
     Effect.gen(function* () {
@@ -668,73 +691,81 @@ export const make = Effect.fnUntraced(function* (drawnOn: string, options: Optio
    * The assets Skia draws from, its sources of pixels and its videos recording what each gave
    * into the frame's recording, when it has one.
    */
-  const traced = (assets: Loaded): Loaded => ({
-    ...assets,
-    sources: new Map(
-      Array.from(assets.sources, ([name, drawer]) => {
-        const wrapped: Pixels.Drawer = {
-          fill: (canvas, params, inputs) =>
-            Effect.gen(function* () {
-              yield* drawer.fill(canvas, params, inputs)
-              const recording = yield* Effect.serviceOption(Recording)
-              if (Option.isNone(recording)) return
-              if (inputs !== undefined && inputs.size > 0) {
-                recording.value.fromInputs = true
-                return
-              }
-              recording.value.calls.push({
-                _tag: "Source",
-                name,
-                params: JSON.stringify(params) ?? "null",
-                width: canvas.width,
-                height: canvas.height,
-                digest: yield* hash(canvas.rgba),
-              })
-            }),
-        }
-        const spaceBinder = nativeSpaceBinders.get(drawer)
-        if (spaceBinder !== undefined) {
-          nativeSpaceBinders.set(wrapped, (size, params, inputNames) =>
-            Effect.gen(function* () {
-              const recording = yield* Effect.serviceOption(Recording)
-              if (Option.isSome(recording)) {
-                if (inputNames.length === 0) return undefined
-                recording.value.fromInputs = true
-              }
-              return yield* spaceBinder(size, params, inputNames)
-            }),
-          )
-        }
-        return [name, wrapped] as const
-      }),
-    ),
-    videos: new Map(
-      Array.from(assets.videos, ([id, video]) => [
-        id,
-        {
-          ...video,
-          frameAt: (at) =>
-            Effect.tap(video.frameAt(at), (p) =>
+  const traced = (assets: Loaded): Loaded => {
+    // A prepared film can encounter another source on any frame. Wrap each drawer
+    // once, including ones discovered after the rasterizer was prepared.
+    const sources = new Map<string, Pixels.Drawer>()
+    return {
+      ...assets,
+      get sources() {
+        if (sources.size === assets.sources.size) return sources
+        for (const [name, drawer] of assets.sources) {
+          if (sources.has(name)) continue
+          const wrapped: Pixels.Drawer = {
+            fill: (canvas, params, inputs) =>
+              Effect.gen(function* () {
+                yield* drawer.fill(canvas, params, inputs)
+                const recording = yield* Effect.serviceOption(Recording)
+                if (Option.isNone(recording)) return
+                if (inputs !== undefined && inputs.size > 0) {
+                  recording.value.unverifiable = true
+                  return
+                }
+                recording.value.calls.push({
+                  _tag: "Source",
+                  name,
+                  params: JSON.stringify(params) ?? "null",
+                  width: canvas.width,
+                  height: canvas.height,
+                  digest: yield* hash(canvas.rgba),
+                })
+              }),
+          }
+          const spaceBinder = nativeSpaceBinders.get(drawer)
+          if (spaceBinder !== undefined) {
+            nativeSpaceBinders.set(wrapped, (size, params, inputNames) =>
               Effect.gen(function* () {
                 const recording = yield* Effect.serviceOption(Recording)
                 if (Option.isSome(recording)) {
-                  const duration = Duration.fromInputUnsafe(at)
-                  const time = Duration.isFinite(duration) ? Duration.toSeconds(duration) : video.seconds
-                  recording.value.calls.push({
-                    _tag: "DecodedVideo",
-                    asset: id,
-                    time,
-                    width: p.width,
-                    height: p.height,
-                    digest: yield* hash(p.rgba),
-                  })
+                  if (inputNames.length === 0) return undefined
+                  recording.value.unverifiable = true
                 }
+                return yield* spaceBinder(size, params, inputNames)
               }),
-            ),
-        },
-      ]),
-    ),
-  })
+            )
+          }
+          sources.set(name, wrapped)
+        }
+        return sources
+      },
+      videos: new Map(
+        Array.from(assets.videos, ([id, video]) => [
+          id,
+          {
+            ...video,
+            frameAt: (at) =>
+              Effect.tap(video.frameAt(at), (p) =>
+                Effect.gen(function* () {
+                  const recording = yield* Effect.serviceOption(Recording)
+                  if (Option.isSome(recording)) {
+                    const duration = Duration.fromInputUnsafe(at)
+                    const time = Duration.isFinite(duration) ? Duration.toSeconds(duration) : video.seconds
+                    recording.value.calls.push({
+                      _tag: "DecodedVideo",
+                      asset: id,
+                      time,
+                      width: p.width,
+                      height: p.height,
+                      digest: yield* hash(p.rgba),
+                    })
+                  }
+                }),
+              ),
+          },
+        ]),
+      ),
+    }
+  }
 
   /** Whether each source and video a frame asked for gives what it gave when the frame was kept. */
   const same = (assets: Loaded, calls: ReadonlyArray<Call>) =>
@@ -747,6 +778,16 @@ export const make = Effect.fnUntraced(function* (drawnOn: string, options: Optio
             if (video === undefined) return false
             const p = yield* video.frameAt(Duration.seconds(call.time))
             return p.width === call.width && p.height === call.height && (yield* hash(p.rgba)) === call.digest
+          }
+          if (call._tag === "ShaderFilter") {
+            const drawer = assets.filters.get(call.name)
+            if (drawer === undefined) return false
+            const bind = Sksl.preparedFilters.get(drawer)
+            if (bind === undefined) return false
+            const params = yield* decodeParams(call.params)
+            const program = yield* bind(params)
+            const reach = yield* drawer.reach(params)
+            return (yield* hash(encoder.encode(JSON.stringify([program, reach])))) === call.digest
           }
           const source = assets.sources.get(call.name)
           if (source === undefined) return false
@@ -861,10 +902,12 @@ export const make = Effect.fnUntraced(function* (drawnOn: string, options: Optio
                     return { rgba: found.value.rgba, recording: undefined }
                   }
                   // Drawn, with what its sources and videos give recorded as they're asked for.
-                  const recording: Recording["Service"] = { calls: [], fromInputs: false }
-                  const rgba = yield* canvas.rgba(frame, drawOptions).pipe(Effect.provideService(Recording, recording))
+                  const recording: Recording["Service"] = { calls: [], unverifiable: false }
+                  const rgba = yield* canvas
+                    .rgba(frame, drawOptions)
+                    .pipe(Effect.provideService(Recording, recording), observing(recording))
                   yield* count((s) => ({ ...s, misses: s.misses + 1 }))
-                  ledger.set(key, recording.fromInputs ? undefined : recording.calls)
+                  ledger.set(key, recording.unverifiable ? undefined : recording.calls)
                   return { rgba, recording }
                 })
                 // Whatever comes of it, interrupted too, whoever waits on it is told.
@@ -875,7 +918,7 @@ export const make = Effect.fnUntraced(function* (drawnOn: string, options: Optio
                       : giveUp(key, flight, done.cause),
                   ),
                 )
-                if (recording === undefined || recording.fromInputs) {
+                if (recording === undefined || recording.unverifiable) {
                   if (recording !== undefined) yield* count((s) => ({ ...s, unkept: s.unkept + 1 }))
                   land(key, flight)
                   return rgba
@@ -951,9 +994,12 @@ export const make = Effect.fnUntraced(function* (drawnOn: string, options: Optio
                       return yield* record({ _tag: "Pixels", rgba: found.value.rgba })
                     }
                     // Drawn, with what its sources and videos give recorded as they're asked for.
-                    const recording: Recording["Service"] = { calls: [], fromInputs: false }
+                    const recording: Recording["Service"] = { calls: [], unverifiable: false }
                     awaited.set(index, { key, scene: source.scene, recording, flight, asked: source.keep === true })
-                    yield* record({ ...source, keep: true }).pipe(Effect.provideService(Recording, recording))
+                    yield* record({ ...source, keep: true }).pipe(
+                      Effect.provideService(Recording, recording),
+                      observing(recording),
+                    )
                     yield* count((s) => ({ ...s, misses: s.misses + 1 }))
                     // Handed over as the recording ended: nothing will say it was drawn.
                     if (over) yield* abandon
@@ -980,11 +1026,11 @@ export const make = Effect.fnUntraced(function* (drawnOn: string, options: Optio
                       }
                       awaited.delete(event.frame)
                       const rgba = event.rgba.value
-                      ledger.set(key, recording.fromInputs ? undefined : recording.calls)
+                      ledger.set(key, recording.unverifiable ? undefined : recording.calls)
                       yield* Deferred.succeed(flight, Option.some(rgba))
                       // Whoever asked for the pixels gets a copy of its own: it may write on them.
                       const passed: Recorded = { ...event, rgba: asked ? Option.some(rgba.slice()) : Option.none() }
-                      if (recording.fromInputs) {
+                      if (recording.unverifiable) {
                         yield* count((s) => ({ ...s, unkept: s.unkept + 1 }))
                         land(key, flight)
                         return passed

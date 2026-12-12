@@ -1,7 +1,7 @@
 import { expect, it } from "@effect/vitest"
 import { Effect } from "effect"
 import { Space } from "corte-video"
-import { withGpu } from "../../../tests/support.ts"
+import { services } from "../../../tests/support.ts"
 import { spaceReady } from "../../../tests/space-support.ts"
 import { PrepareId } from "../src/internal/sources.ts"
 
@@ -274,5 +274,5 @@ it.effect.skipIf(!spaceReady)(
       for (const outside of [add(a, scale(span, -0.25)), add(b, scale(span, 0.25))]) {
         expect(at(outside)).toEqual(background)
       }
-    }).pipe(Effect.provide(withGpu)),
+    }).pipe(Effect.provide(services)),
 )

@@ -1,6 +1,6 @@
 import { Film, Video } from "corte-video"
 import { keyAssets } from "../keys.ts"
-import { drawingOf, Dust, font, fps, onTwos, Print, Printed, Picture, wide } from "../look.ts"
+import { drawingOf, Dust, font, fps, onTwos, Printed, Picture, wide } from "../look.ts"
 import { Crowned, cues, Flat, Stage } from "../stage.ts"
 
 // The lost page, once Clac is caught: the other face stays, chuckling to itself, shoulders going
@@ -38,6 +38,6 @@ const Caught = Video.view({
 
 export default Film.make({
   video: { width: 1440, height: 1050, fps },
-  assets: { fonts: [font.sign], images: keyAssets, sources: [Print] },
+  assets: { fonts: [font.sign], images: keyAssets },
   timeline: () => Film.shot(Caught, cues([]), { length: "2 seconds" }),
 }).pipe(Film.entry)

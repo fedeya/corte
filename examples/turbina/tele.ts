@@ -1,4 +1,4 @@
-import { Easing, Animation, Cut, Moment, Scene, type Space, Video } from "corte-video"
+import { Filters, Easing, Animation, Cut, Moment, type Space, Video } from "corte-video"
 import { landscape } from "./act1.ts"
 import { type Beat, beatNow, filmTime, frameBox, full, ink, PampaView, pulse, TripView, Vignette } from "./look.ts"
 import { Skin } from "./skin.ts"
@@ -75,17 +75,17 @@ const TeleScreen = (
     PampaView(
       h,
       world,
-      [
-        Skin(h, {
+      {
+        skin: Skin(h, {
           seconds,
           missing: 1,
           rainbow: 0.6,
           hue: time * 120 + depth * 90,
           eyes: depth % 2 === 0 ? "spiral" : "wide",
         }),
-      ],
+      },
       box,
-    ),
+    ).key(`screen-${depth}`),
     depth <= 0 || glass.height < 2
       ? h.group()
       : h.group.style({ clip: { ...glass, radius: glass.height * 0.04 } }).children(
@@ -142,7 +142,7 @@ export const Tele = Video.view({
             .geometry(full)
             .style({
               opacity: 0.85 * snow,
-              filters: [Scene.Filter.Grain({ amount: 1, seed: Moment.toFrame(now.at, now.fps) })],
+              filters: [Filters.Grain.with({ amount: 1, seed: Moment.toFrame(now.at, now.fps) })],
             })
             .children(h.rect.style({ fill: "#808080" }).geometry(full)),
       Vignette(h, 0.45),

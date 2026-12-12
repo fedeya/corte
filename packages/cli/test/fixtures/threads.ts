@@ -83,7 +83,7 @@ export const Built = Pixels.source("Built", {
   draw: (canvas, params, inputs, pen) => pen.paint(canvas, params, inputs),
 })
 
-// Not declared by the film: a thread can't find it.
+// A different definition in the test shares this name. It must never run this one by mistake.
 export const Stray = Pixels.source("Stray", {
   params: Params,
   draw: (canvas, params, inputs) => paint(canvas, params, inputs, 255),
@@ -104,11 +104,7 @@ export const Placing = Pixels.filter("Placing", {
 const Blank = Video.view({ name: "Blank", view: (h) => h.group() })
 
 export default Film.entry(
-  Film.make({
-    video: { width: 4, height: 2, fps: 30 },
-    assets: { sources: [Where, Inked, Local, Built, Placing] },
-    timeline: () => Film.shot(Blank, { length: "1 second" }),
-  }).pipe(
+  Film.make({ video: { width: 4, height: 2, fps: 30 }, timeline: () => Film.shot(Blank, { length: "1 second" }) }).pipe(
     Film.provide(
       Layer.effect(
         Inkwell,

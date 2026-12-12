@@ -36,25 +36,6 @@ const atLeast = (minimum: number) =>
 /** How many octaves `Displace` and `Holes` noise sums at most. */
 const finestNoiseDetail = 6
 
-/** The names a layer's `filters` give corte's own. */
-export const names = {
-  Dither: "corte/Dither",
-  Grain: "corte/Grain",
-  Posterize: "corte/Posterize",
-  GradientMap: "corte/GradientMap",
-  Displace: "corte/Displace",
-  Holes: "corte/Holes",
-} as const
-
-/** Corte's filters that change each pixel on its own and never read `layer`: they can run in place. */
-export const inPlace: ReadonlySet<string> = new Set([
-  names.Dither,
-  names.Grain,
-  names.Posterize,
-  names.GradientMap,
-  names.Holes,
-])
-
 const Colors = Schema.Array(Scene.Color).check(Schema.isMinLength(2))
 
 export const DitherParams = Schema.Struct({
@@ -127,11 +108,6 @@ export const HolesParams = Schema.Struct({
   ...NoiseFields,
 })
 
-const builtInNames: ReadonlySet<string> = new Set(Object.values(names))
-
-/** Whether `name` is one of corte's built-in filters that Skia runs natively. */
-export const isBuiltIn = (name: string): boolean => builtInNames.has(name)
-
 /** A decoded built-in filter in the flat shape the native addon takes. */
 export interface NativeFilter {
   readonly kind: "Dither" | "Grain" | "Posterize" | "GradientMap" | "Displace" | "Holes"
@@ -189,40 +165,6 @@ const toNative = {
   }),
 }
 
-const decodeDither = Schema.decodeUnknownEffect(DitherParams)
-const decodeGrain = Schema.decodeUnknownEffect(GrainParams)
-const decodePosterize = Schema.decodeUnknownEffect(PosterizeParams)
-const decodeGradientMap = Schema.decodeUnknownEffect(GradientMapParams)
-const decodeDisplace = Schema.decodeUnknownEffect(DisplaceParams)
-const decodeHoles = Schema.decodeUnknownEffect(HolesParams)
-
-const invalidParams = (source: string) => (error: Schema.SchemaError) =>
-  new Pixels.SourceError({ source, reason: new Pixels.InvalidParamsError({ issue: error.message }) })
-
-/**
- * Decodes and validates one built-in filter's params into the native shape, failing with the exact
- * same `Pixels.SourceError` (`InvalidParamsError`) as a `Pixels.filter`.
- */
-export const decodeNative = (filter: string, params: unknown): Effect.Effect<NativeFilter, Pixels.SourceError> => {
-  const input = params === undefined ? {} : params
-  switch (filter) {
-    case names.Dither:
-      return decodeDither(input).pipe(Effect.mapError(invalidParams(filter)), Effect.map(toNative.Dither))
-    case names.Grain:
-      return decodeGrain(input).pipe(Effect.mapError(invalidParams(filter)), Effect.map(toNative.Grain))
-    case names.Posterize:
-      return decodePosterize(input).pipe(Effect.mapError(invalidParams(filter)), Effect.map(toNative.Posterize))
-    case names.GradientMap:
-      return decodeGradientMap(input).pipe(Effect.mapError(invalidParams(filter)), Effect.map(toNative.GradientMap))
-    case names.Displace:
-      return decodeDisplace(input).pipe(Effect.mapError(invalidParams(filter)), Effect.map(toNative.Displace))
-    case names.Holes:
-      return decodeHoles(input).pipe(Effect.mapError(invalidParams(filter)), Effect.map(toNative.Holes))
-    default:
-      return Effect.die(new Error(`Not a built-in filter: ${filter}`))
-  }
-}
-
 type ApplyLayerFilters = (
   rgba: Uint8Array,
   width: number,
@@ -251,7 +193,7 @@ const nativeApply = Effect.runSync(
   ),
 )
 
-const nativeFilter = <S extends Schema.Codec<unknown, unknown>>(
+const nativeFilter = <S extends Schema.Codec<unknown, Sources.Param>>(
   name: string,
   params: S,
   convert: (value: S["Type"]) => NativeFilter,
@@ -273,8 +215,7 @@ const nativeFilter = <S extends Schema.Codec<unknown, unknown>>(
       ])
     },
   })
-  const made: Pixels.Filter<S["~type.make.in"]> = {
-    ...drawn,
+  const filter: Pixels.Filter<S["~type.make.in"]> = Object.assign(drawn, {
     [Sources.PrepareId]: nativeApply.pipe(
       Effect.tap((opened) =>
         Effect.sync(() => {
@@ -283,16 +224,40 @@ const nativeFilter = <S extends Schema.Codec<unknown, unknown>>(
       ),
       Effect.andThen(drawn[Sources.PrepareId]),
     ),
+  })
+  const decode = Schema.decodeUnknownEffect(params)
+  return {
+    filter,
+    inPlace: reach === undefined,
+    decode: (input: unknown) =>
+      decode(input === undefined ? {} : input).pipe(
+        Effect.mapError(
+          (error) =>
+            new Pixels.SourceError({ source: name, reason: new Pixels.InvalidParamsError({ issue: error.message }) }),
+        ),
+        Effect.map(convert),
+      ),
   }
-  return made
 }
 
-/** corte's own filters, which every render knows without their being declared. */
-export const builtIn: ReadonlyArray<Pixels.Filter<never>> = [
-  nativeFilter(names.Dither, DitherParams, toNative.Dither),
-  nativeFilter(names.Grain, GrainParams, toNative.Grain),
-  nativeFilter(names.Posterize, PosterizeParams, toNative.Posterize),
-  nativeFilter(names.GradientMap, GradientMapParams, toNative.GradientMap),
-  nativeFilter(names.Displace, DisplaceParams, toNative.Displace, ({ amount }) => amount),
-  nativeFilter(names.Holes, HolesParams, toNative.Holes),
-]
+export const Dither = nativeFilter("corte/Dither", DitherParams, toNative.Dither)
+export const Grain = nativeFilter("corte/Grain", GrainParams, toNative.Grain)
+export const Posterize = nativeFilter("corte/Posterize", PosterizeParams, toNative.Posterize)
+export const GradientMap = nativeFilter("corte/GradientMap", GradientMapParams, toNative.GradientMap)
+export const Displace = nativeFilter("corte/Displace", DisplaceParams, toNative.Displace, ({ amount }) => amount)
+export const Holes = nativeFilter("corte/Holes", HolesParams, toNative.Holes)
+
+const catalog = [Dither, Grain, Posterize, GradientMap, Displace, Holes]
+export const builtIn: ReadonlyArray<Pixels.Filter<never>> = catalog.map(({ filter }) => filter)
+const decoders = new Map(catalog.map(({ filter, decode }) => [filter.name, decode]))
+
+/** A filter that never reads a neighbouring pixel can write into the original layer. */
+export const inPlace: ReadonlySet<string> = new Set(
+  catalog.flatMap(({ filter, inPlace }) => (inPlace ? [filter.name] : [])),
+)
+export const isBuiltIn = (name: string): boolean => decoders.has(name)
+
+export const decodeNative = (filter: string, params: unknown): Effect.Effect<NativeFilter, Pixels.SourceError> => {
+  const decode = decoders.get(filter)
+  return decode === undefined ? Effect.die(new Error(`Not a built-in filter: ${filter}`)) : decode(params)
+}

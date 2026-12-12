@@ -1,6 +1,6 @@
 import { describe, expect, it } from "@effect/vitest"
 import { Effect } from "effect"
-import { Assets, Scene } from "corte-video"
+import { Filters, Assets, Scene } from "corte-video"
 import type { Rasterizer } from "corte-video"
 import * as Geometry from "../src/render/geometry.ts"
 import * as Inspect from "../src/render/inspect.ts"
@@ -362,7 +362,7 @@ describe("Culling", () => {
       const splash = Inspect.layout(
         frame({
           _tag: "Group",
-          layer: { filters: [Scene.Filter.Grain({ amount: 0.2, seed: 3 })] },
+          layer: { filters: [Filters.Grain.with({ amount: 0.2, seed: 3 })] },
           children: [
             Scene.Group({
               at: { x: 5, y: 5 },

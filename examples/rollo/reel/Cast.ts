@@ -1,9 +1,9 @@
 import { Film, Video } from "corte-video"
-import { Clac3D, Clac3DShot } from "../clac3d.ts"
+import { Clac3DShot } from "../clac3d.ts"
 import { gloveAssets, Hand } from "../hands.ts"
 import { Hose } from "../ink.ts"
 import { keyAssets } from "../keys.ts"
-import { color, Dust, font, type Format, fps, onTwos, per, Print, Printed, Picture, wide } from "../look.ts"
+import { color, Dust, font, type Format, fps, onTwos, per, Printed, Picture, wide } from "../look.ts"
 import { foley, foleyAssets, key } from "../sounds.ts"
 import {
   Beret,
@@ -282,12 +282,7 @@ export const cast = (f: Format) => {
   })
   return Film.make({
     video: { width: f.width, height: f.height, fps },
-    assets: {
-      fonts: [font.sign, cardFont, typeFont],
-      images: [...keyAssets, ...gloveAssets],
-      sources: [Print, Clac3D],
-      sounds: foleyAssets,
-    },
+    assets: { fonts: [font.sign, cardFont, typeFont], images: [...keyAssets, ...gloveAssets], sounds: foleyAssets },
     timeline: () => Film.shot(Cast, cues(sounds), { length: "20 seconds" }),
   })
 }

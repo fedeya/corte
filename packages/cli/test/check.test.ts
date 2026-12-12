@@ -1,6 +1,6 @@
 import { describe, expect, it } from "@effect/vitest"
 import { Effect, FileSystem, Schema } from "effect"
-import { Assets, Film, Pixels, Scene, Transition, Video } from "corte-video"
+import { Filters, Assets, Film, Pixels, Transition, Video } from "corte-video"
 import { assets, inter } from "../../../examples/hello-video/settings.ts"
 import * as Check from "../src/reading/check.ts"
 import { services, skiaOver, withCache } from "../../../tests/support.ts"
@@ -30,10 +30,10 @@ const Busy = Video.view({
         .style({ font: Mono })
         .children("code"),
       frame < 5 ? h.image.source(Wave).geometry({ at: { x: 0, y: 0 }, width: 10, height: 10 }) : null,
-      // corte's own filters are always declared; a film's own is declared in assets.sources.
+      // The built-in and the film’s own filter use the same call form.
       h.layer
         .geometry({ at: { x: 0, y: 0 }, width: 10, height: 10 })
-        .style({ filters: [Scene.Filter.Grain({ amount: 0.1 }), Glow.with({})] })
+        .style({ filters: [Filters.Grain.with({ amount: 0.1 }), Glow.with({})] })
         .children(h.pixels.source(Stripes.with({})).geometry({ at: { x: 0, y: 0 }, width: 10, height: 10 })),
     )
   },
@@ -49,7 +49,7 @@ const prepare = (declared: Assets.Options) =>
   )
 
 describe("corte check", () => {
-  it.effect("names each undeclared font, image, filter and source once, and each frame that fails", () =>
+  it.effect("resolves pixel calls and names each undeclared font, image and broken frame", () =>
     Effect.gen(function* () {
       const report = yield* Check.check(yield* prepare(assets))
       expect(report.frames).toBe(10)
@@ -64,12 +64,7 @@ describe("corte check", () => {
       ).toEqual([
         ["font", "Mono", 0, 9, 9],
         ["image", "Wave", 0, 4, 5],
-        ["filter", "Glow", 0, 9, 9],
-        ["source", "Stripes", 0, 9, 9],
       ])
-      expect(report.undeclared[2]?.message).toBe(
-        'Filter "Glow" isn\'t declared: add the filter it names to assets.sources',
-      )
       expect(report.undeclared[1]?.message).toBe(
         'Image "Wave" isn\'t declared: add the value Assets.image("Wave", …) makes to assets.images',
       )
@@ -145,15 +140,13 @@ describe("corte check", () => {
         view: (h) =>
           h.layer.children(
             h.pixels
-              .source(Stripes.with({}))
-              .geometry({ width: 80, height: 40 })
-              .children(h.texture.name("title").geometry({ width: 80, height: 40 }).children(Hidden(h, {}))),
+              .source(Stripes.with({}), { title: Video.texture({ width: 80, height: 40 }, Hidden(h, {})) })
+              .geometry({ width: 80, height: 40 }),
           ),
       })
       const prepared = yield* Film.prepare(
         Film.make({
           video: { width: 80, height: 40, fps: 10 },
-          assets: { sources: [Stripes] },
           timeline: () => Film.shot(Nested, Effect.sleep("1 second")),
         }),
       )
@@ -170,7 +163,7 @@ describe("corte check", () => {
 
   it.effect("finds nothing once all of it is declared", () =>
     Effect.gen(function* () {
-      const declared = { fonts: [...(assets.fonts ?? []), Mono], images: [Wave], sources: [Stripes, Glow] }
+      const declared = { fonts: [...(assets.fonts ?? []), Mono], images: [Wave] }
       const report = yield* Check.check(yield* prepare(declared))
       expect(report.undeclared).toEqual([])
       expect(report.broken.map(({ firstFrame }) => firstFrame)).toEqual([7])
@@ -358,22 +351,19 @@ describe("corte check", () => {
               .style({ clip: hidden ? { x: 0, y: 0, width: 10, height: 10 } : { x: 0, y: 0, width: 320, height: 180 } })
               .children(
                 h.pixels
-                  .source(Stripes.with({}))
+                  .source(Stripes.with({}), {
+                    title: Video.texture(
+                      { width: 100, height: 40 },
+                      h.label
+                        .geometry({ at: { x: 4, y: 24 }, anchor: { y: "baseline" } })
+                        .style({ fontSize: fixed ? 7 : 24, fill: "#FFFFFF" })
+                        .children("THE LAST LIGHTHOUSE"),
+                    ),
+                  })
                   .geometry(
                     hidden
                       ? { at: { x: 100, y: 100 }, width: 100, height: 50 }
                       : { at: { x: 0, y: 0 }, width: 320, height: 180 },
-                  )
-                  .children(
-                    h.texture
-                      .name("title")
-                      .geometry({ width: 100, height: 40 })
-                      .children(
-                        h.label
-                          .geometry({ at: { x: 4, y: 24 }, anchor: { y: "baseline" } })
-                          .style({ fontSize: fixed ? 7 : 24, fill: "#FFFFFF" })
-                          .children("THE LAST LIGHTHOUSE"),
-                      ),
                   ),
               ),
         })
@@ -381,7 +371,7 @@ describe("corte check", () => {
         Film.prepare(
           Film.make({
             video: { width: 320, height: 180, fps: 10 },
-            assets: { ...assets, sources: [Stripes] },
+            assets,
             timeline: () => Film.shot(Screen(fixed, hidden), Effect.sleep("1 second")),
           }),
         ).pipe(Effect.flatMap((prepared) => Check.check(prepared, { safeArea: 0.05 })))
@@ -429,15 +419,14 @@ describe("corte check", () => {
             name: "Screen",
             view: (h) =>
               h.pixels
-                .source(Stripes.with({}))
-                .geometry({ at: { x: 0, y: 0 }, width: 320, height: 180 })
-                .children(h.texture.name("screen").geometry({ width: 100, height: 40 }).children(inside(h, {}))),
+                .source(Stripes.with({}), { screen: Video.texture({ width: 100, height: 40 }, inside(h, {})) })
+                .geometry({ at: { x: 0, y: 0 }, width: 320, height: 180 }),
           })
         const checked = (inside: typeof Caption | typeof Placed) =>
           Film.prepare(
             Film.make({
               video: { width: 320, height: 180, fps: 10 },
-              assets: { ...assets, sources: [Stripes] },
+              assets,
               timeline: () => Film.shot(Screen(inside), Effect.sleep("1 second")),
             }),
           ).pipe(Effect.flatMap((prepared) => Check.check(prepared)))
@@ -449,26 +438,6 @@ describe("corte check", () => {
           ["text_off_texture", 0, 10],
         ])
         expect(picture[0]?.message).toMatch(/lies wholly outside it, so it doesn't show: .*own 100×40 pixels/)
-
-        // What a texture holds is laid out at its size, under its key, so neither can change after it.
-        const Resized = Video.view({
-          name: "Resized",
-          view: (h) => {
-            const screen = h.texture
-              .key("s")
-              .name("screen")
-              .geometry({ width: 100, height: 40 })
-              .children(Caption(h, {}))
-            // @ts-expect-error a texture's size and key are given before its children
-            void screen.key("t")
-            // Nor after what hands the texture back: a new name, a prop, more children.
-            // @ts-expect-error a texture's size and key are given before its children
-            void screen.name("other").prop("corte/note", 1).children(h.group()).geometry({ width: 1, height: 1 })
-            // @ts-expect-error a texture's size and key are given before its children
-            return screen.geometry({ width: 320, height: 180 })
-          },
-        })
-        expect(Resized).toBeDefined()
       }).pipe(Effect.provide(services)),
   )
 

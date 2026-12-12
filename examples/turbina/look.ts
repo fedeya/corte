@@ -85,27 +85,23 @@ export const cream = "#FFF4E8"
 export const magenta = "#FF00DC"
 
 /** The vane on the windmill's tail, painted with the maker's name. */
-export const Vane = (h: Video.H, name = "vane") =>
-  h.texture
-    .name(name)
-    .geometry({ width: 512, height: 256 })
-    .children(
-      h.group
-        .overlap({ padding: 10 })
-        .style({ fill: "#C8C0AE" })
-        .children(
-          h.group
-            .geometry(full)
-            .column({ align: "center", justify: "center", gap: 14, padding: { top: 30 } })
-            .style({ stroke: { color: "#8E2A1F", width: 6 } })
-            .children(
-              h.label.style({ fontSize: 88, fill: "#9B2B20", font: Bungee }).children("TURBINA"),
-              h.label
-                .style({ fontSize: 24, fill: "#5C4A3A", font: Inter, letterSpacing: 6 })
-                .children("AYACUCHO · 1931"),
-            ),
-        ),
-    )
+export const Vane = (h: Video.H) =>
+  Video.texture(
+    { width: 512, height: 256 },
+    h.group
+      .overlap({ padding: 10 })
+      .style({ fill: "#C8C0AE" })
+      .children(
+        h.group
+          .geometry(full)
+          .column({ align: "center", justify: "center", gap: 14, padding: { top: 30 } })
+          .style({ stroke: { color: "#8E2A1F", width: 6 } })
+          .children(
+            h.label.style({ fontSize: 88, fill: "#9B2B20", font: Bungee }).children("TURBINA"),
+            h.label.style({ fontSize: 24, fill: "#5C4A3A", font: Inter, letterSpacing: 6 }).children("AYACUCHO · 1931"),
+          ),
+      ),
+  )
 
 /**
  * A world of the pampa, with the textures its frame paints: Spot's skin, the vane, and any screens.
@@ -114,30 +110,16 @@ export const Vane = (h: Video.H, name = "vane") =>
 export const PampaView = (
   h: Video.H,
   world: Space.World<Mesh> | Space.Exposures<Mesh>,
-  textures: ReadonlyArray<Video.Content>,
+  textures: { readonly skin: Video.Texture },
   box?: typeof frameBox,
 ) =>
   h.pixels
-    .source(Pampa.with(world))
+    .source(Pampa.with(world), { vane: Vane(h), ...textures })
     .geometry(box === undefined ? full : { at: { x: box.x, y: box.y }, width: box.width, height: box.height })
-    .children(Vane(h), ...textures)
 
 /** `content` seen through the trip: drawn first to a texture, then bent by `Viaje`. */
 export const TripView = (h: Video.H, params: Trip, content: ReadonlyArray<Video.Content>, resolution = 1) =>
-  h.pixels
-    .source(Viaje.with(params))
-    .geometry(full)
-    .style({ resolution })
-    .children(
-      h.texture
-        .name("picture")
-        .geometry({ width: Math.round(width * resolution), height: Math.round(height * resolution) })
-        .children(
-          resolution === 1
-            ? h.group(...content)
-            : h.group.style({ transform: { origin: { x: 0, y: 0 }, scale: resolution } }).children(...content),
-        ),
-    )
+  h.pixels.source(Viaje.with(params), { picture: content }).geometry(full).style({ resolution })
 
 /** A soft dark edge round the frame. */
 export const Vignette = (h: Video.H, strength = 0.45) =>

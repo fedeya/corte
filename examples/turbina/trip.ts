@@ -1,4 +1,4 @@
-import { Easing, Animation, Cut, Moment, Scene, type Space, Video } from "corte-video"
+import { Filters, Easing, Animation, Cut, Moment, Scene, type Space, Video } from "corte-video"
 import { Option, Schema } from "effect"
 import { landscape, mill, missing, spinAt } from "./act1.ts"
 import {
@@ -160,8 +160,8 @@ export const Efecto = Video.view({
               zoom: 1 + 0.06 * kick + 0.6 * spin,
             },
             [
-              PampaView(h, world, [
-                Skin(h, {
+              PampaView(h, world, {
+                skin: Skin(h, {
                   seconds: now.age,
                   missing: clamp01(level * 1.8),
                   // Her hide takes five seconds to turn, from the first beat.
@@ -170,7 +170,7 @@ export const Efecto = Video.view({
                   crawl: level,
                   eyes,
                 }),
-              ]),
+              }),
             ],
           ),
         ),
@@ -255,13 +255,13 @@ export const Bit = Video.view({
         .style({
           resolution: resolution,
           sampling: "pixelated",
-          filters: [Scene.Filter.Dither({ palette: palette.colors, pattern: "bayer4" })],
+          filters: [Filters.Dither.with({ palette: palette.colors, pattern: "bayer4" })],
         })
         .children(
           h.group
             .geometry(full)
             .style({ color: { contrast: 1.35, brightness: 1.1 } })
-            .children(PampaView(h, world, [Skin(h, { seconds: now.age, missing: 1, eyes: "wide" })])),
+            .children(PampaView(h, world, { skin: Skin(h, { seconds: now.age, missing: 1, eyes: "wide" }) })),
         ),
       h.group.overlap({ padding: { left: 82, top: 50 } }).children(
         h.group
@@ -400,9 +400,9 @@ export const Manada = Video.view({
           zoom: 1 + 0.08 * kick,
         },
         [
-          PampaView(h, world, [
-            Skin(h, { seconds: now.age, missing: 1, rainbow: 0.7, hue: time * 120, eyes: "spiral" }),
-          ]),
+          PampaView(h, world, {
+            skin: Skin(h, { seconds: now.age, missing: 1, rainbow: 0.7, hue: time * 120, eyes: "spiral" }),
+          }),
         ],
       ),
       Vignette(h, 0.6),
@@ -523,9 +523,9 @@ export const Muuu = Video.view({
                   .children(word),
               ),
             ),
-          PampaView(h, world, [
-            Skin(h, { seconds: now.age, missing: 1, rainbow: 0.85, hue: time * 180, eyes: "spiral" }),
-          ]),
+          PampaView(h, world, {
+            skin: Skin(h, { seconds: now.age, missing: 1, rainbow: 0.85, hue: time * 180, eyes: "spiral" }),
+          }),
         ],
       ),
       Vignette(h, 0.5),

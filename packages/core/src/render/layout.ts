@@ -886,14 +886,15 @@ const layFrame = (frame: Scene.Frame, fonts: Metrics.Fonts, sizes: Sizes): Laid 
       case "Pixels": {
         const inputs = node.inputs?.map((input, index) => ({
           name: input.name,
-          width: input.width,
-          height: input.height,
+          ...(input.width === "fill"
+            ? { width, height, followsSource: true }
+            : { width: input.width, height: input.height }),
           // A texture is its contents' frame: what it holds is laid out there as a frame's root is,
           // and painted in the order of their `zIndex`.
           ...layInside(
             input.children,
-            input.width,
-            input.height,
+            input.width === "fill" ? width : input.width,
+            input.height === "fill" ? height : input.height,
             { at: `${where.at} › texture[${index}] "${input.name}"`, node: `${where.node}:${index}` },
             ".",
             { direction: "overlap", fit: "expand" },

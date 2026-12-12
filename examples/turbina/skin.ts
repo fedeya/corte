@@ -1,4 +1,4 @@
-import { Animation, Assets, Scene, type Video } from "corte-video"
+import { Animation, Assets, Scene, Video } from "corte-video"
 
 // Spot's skin, drawn every frame as a texture of its own: her picture, and what the trip does to
 // it. Her spots turn into the missing texture, her eyes into spirals, her hide into a rainbow.
@@ -130,59 +130,55 @@ const Checkerboard = (h: Video.H, cell: number, offset: number) => {
   return squares
 }
 
-/** The skin, as the children of an `h.texture` named `name`. */
+/** The skin drawn at the resolution of the original picture. */
 export const Skin = (
   h: Video.H,
   { seconds, missing = 0, rainbow = 0, hue = 0, crawl = 0, eyes = "plain" }: SkinProps,
-  name = "skin",
 ) =>
-  h.texture
-    .name(name)
-    .geometry({ width: size, height: size })
-    .children(
-      h.image.source(SpotTexture).geometry({ width: "fill", height: "fill" }),
-      // Crawling spots: dark blobs that wander over her, away from her face.
-      crawl <= 0
-        ? h.group()
-        : h.group.style({ opacity: Math.min(1, crawl) }).children(
-            ...Array.from({ length: 22 }, (_, index) => {
-              const x =
-                (Animation.random(41, index, 0) * size + seconds * (36 + Animation.random(41, index, 1) * 75)) % size
-              const y = Animation.random(41, index, 2) * 600 + 40 * Animation.noise(seconds, index)
-              const r = 26 + 40 * Animation.random(41, index, 3)
-              return h.ellipse
-                .geometry({
-                  at: { x: x, y: y },
-                  anchor: "center",
-                  width: 2 * (r * (1 + 0.3 * Animation.noise(seconds * 1.5, index + 9))),
-                  height: 2 * (r * 0.7),
-                })
-                .style({ fill: "#404040" })
-            }),
-          ),
-      // Lighten keeps what's brighter: the cream stays, the dark spots take the squares.
-      missing <= 0
-        ? h.group()
-        : h.group
-            .style({ blend: "lighten", opacity: Math.min(1, missing) })
-            .children(...Checkerboard(h, 32, (seconds * 60) % 64)),
-      rainbow <= 0
-        ? h.group()
-        : h.group
-            .style({ blend: "color", opacity: Math.min(1, rainbow) })
-            .children(
-              h.rect
-                .geometry({ width: "fill", height: "fill" })
-                .style({
-                  fill: Scene.Gradient.Linear({
-                    from: { x: 0, y: 0 },
-                    to: { x: "100%", y: "100%" },
-                    stops: Array.from({ length: 7 }, (_, index) => ({
-                      offset: index / 6,
-                      color: `hsl(${hue + index * 60} 100% 55%)`,
-                    })),
-                  }),
+  Video.texture({ width: size, height: size }, [
+    h.image.source(SpotTexture).geometry({ width: "fill", height: "fill" }),
+    // Crawling spots: dark blobs that wander over her, away from her face.
+    crawl <= 0
+      ? h.group()
+      : h.group.style({ opacity: Math.min(1, crawl) }).children(
+          ...Array.from({ length: 22 }, (_, index) => {
+            const x =
+              (Animation.random(41, index, 0) * size + seconds * (36 + Animation.random(41, index, 1) * 75)) % size
+            const y = Animation.random(41, index, 2) * 600 + 40 * Animation.noise(seconds, index)
+            const r = 26 + 40 * Animation.random(41, index, 3)
+            return h.ellipse
+              .geometry({
+                at: { x: x, y: y },
+                anchor: "center",
+                width: 2 * (r * (1 + 0.3 * Animation.noise(seconds * 1.5, index + 9))),
+                height: 2 * (r * 0.7),
+              })
+              .style({ fill: "#404040" })
+          }),
+        ),
+    // Lighten keeps what's brighter: the cream stays, the dark spots take the squares.
+    missing <= 0
+      ? h.group()
+      : h.group
+          .style({ blend: "lighten", opacity: Math.min(1, missing) })
+          .children(...Checkerboard(h, 32, (seconds * 60) % 64)),
+    rainbow <= 0
+      ? h.group()
+      : h.group
+          .style({ blend: "color", opacity: Math.min(1, rainbow) })
+          .children(
+            h.rect
+              .geometry({ width: "fill", height: "fill" })
+              .style({
+                fill: Scene.Gradient.Linear({
+                  from: { x: 0, y: 0 },
+                  to: { x: "100%", y: "100%" },
+                  stops: Array.from({ length: 7 }, (_, index) => ({
+                    offset: index / 6,
+                    color: `hsl(${hue + index * 60} 100% 55%)`,
+                  })),
                 }),
-            ),
-      DrawEyes(h, eyes, seconds),
-    )
+              }),
+          ),
+    DrawEyes(h, eyes, seconds),
+  ])
