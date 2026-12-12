@@ -59,6 +59,13 @@ it("reads the same own fields as World, including non-enumerable ones, without t
 it("keeps the same placement components it checked", () => {
   const stage = source()
   stage.with({ camera, things: [box] })
+  // Schema reads tuple indices even if an array supplies a different iterator.
+  const indexed: [number, number, number] = [5, 6, 7]
+  Object.defineProperty(indexed, Symbol.iterator, { value: () => [0, 0, 0].values() })
+  const world = { camera, things: [{ ...box, position: indexed }] }
+  expect(stage.with(world).params).toEqual(encode(world))
+  indexed[0] = Number.NaN
+  expect(() => stage.with(world)).toThrow(/position/)
   const position: [number, number, number] = [0, 0, 0]
   let reads = 0
   Object.defineProperty(position, 0, { get: () => (++reads === 1 ? 1 : Number.NaN) })

@@ -36,7 +36,9 @@ const same = (a: unknown, b: unknown): boolean => {
 // Read each component once. A getter must not supply a different value after validation.
 const vector = (value: Vec3 | undefined, before: Vec3 | number): Vec3 | undefined => {
   if (value === undefined || !Array.isArray(value) || value.length !== 3) return undefined
-  const [x, y, z] = value
+  const x = value[0]
+  const y = value[1]
+  const z = value[2]
   if (!Number.isFinite(x) || !Number.isFinite(y) || !Number.isFinite(z)) return undefined
   if (typeof before !== "number" && Object.is(x, before[0]) && Object.is(y, before[1]) && Object.is(z, before[2])) {
     return before
