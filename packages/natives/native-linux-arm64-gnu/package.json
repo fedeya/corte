@@ -1,6 +1,6 @@
 {
   "name": "corte-native-linux-arm64-gnu",
-  "version": "0.1.2",
+  "version": "0.1.3",
   "description": "Native Skia rasterizer and GPU renderer for corte on Linux on ARM64 with glibc 2.28 or later. Installed by corte when it fits.",
   "keywords": [
     "arm64",
