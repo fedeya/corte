@@ -18,6 +18,9 @@ The addon links code under these licenses, each available from its crate on crat
   reads text with (fontdb, harfrust, skrifa): MIT or Apache-2.0.
 - [yuvutils-rs](https://github.com/awxkee/yuvutils-rs), which converts frames for the encoder:
   BSD-3-Clause or Apache-2.0.
+- [iCurve](https://github.com/iShape-Rust/iCurve) for region operations: MIT.
+- [kurbo](https://github.com/linebender/kurbo) and [svgtypes](https://github.com/linebender/svgtypes)
+  for Bézier curves and SVG path data: MIT or Apache-2.0.
 - [image](https://github.com/image-rs/image): MIT or Apache-2.0.
 - [wgpu](https://wgpu.rs) and [naga](https://github.com/gfx-rs/wgpu): MIT or Apache-2.0.
 - [ttf-parser](https://github.com/harfbuzz/ttf-parser) and [lyon](https://github.com/nical/lyon), for 3D text: MIT or Apache-2.0.

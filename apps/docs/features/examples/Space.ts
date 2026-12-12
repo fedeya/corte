@@ -126,7 +126,6 @@ const Turn = Video.view({
 export default Film.entry(
   Film.make({
     video: { width: 1280, height: 720, fps: 30 },
-    assets: { sources: [Clac3D] },
     timeline: () => Film.shot(Turn, Effect.void, { length: "4 seconds" }),
   }),
 )

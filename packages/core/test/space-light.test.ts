@@ -2,7 +2,7 @@ import { expect, it } from "@effect/vitest"
 import { Effect, FileSystem, Path } from "effect"
 import { ChildProcess, ChildProcessSpawner } from "effect/process"
 import { Space } from "corte-video"
-import { withGpu } from "../../../tests/support.ts"
+import { services } from "../../../tests/support.ts"
 import { spaceReady } from "../../../tests/space-support.ts"
 import * as MeshFiles from "../src/internal/mesh-files.ts"
 import { PrepareId } from "../src/internal/sources.ts"
@@ -111,7 +111,7 @@ it.effect.skipIf(!spaceReady)("casts shadows where things block the light, softe
       new Set(Array.from({ length: 30 }, (_, x) => picture.brightness(x + 2, 50)))
     const soft = yield* drawn(slanted(0.6))
     expect(shades(soft).size).toBeGreaterThan(shades(sharp).size)
-  }).pipe(Effect.provide(withGpu)),
+  }).pipe(Effect.provide(services)),
 )
 
 it.effect.skipIf(!spaceReady)("colors ambient light by the sky above and the ground below", () =>
@@ -127,7 +127,7 @@ it.effect.skipIf(!spaceReady)("colors ambient light by the sky above and the gro
     const [bottomRed = 0, , bottomBlue = 0] = at(50, 81)
     expect(topBlue).toBeGreaterThan(topRed)
     expect(bottomRed).toBeGreaterThan(bottomBlue)
-  }).pipe(Effect.provide(withGpu)),
+  }).pipe(Effect.provide(services)),
 )
 
 it.effect.skipIf(!spaceReady)("darkens where things crowd each other, and fogs what's far", () =>
@@ -157,7 +157,7 @@ it.effect.skipIf(!spaceReady)("darkens where things crowd each other, and fogs w
     expect(r).toBeGreaterThan(g)
     const wrong = yield* Effect.flip(drawn({ ...world, fog: { color: "#FF0000", near: 5, far: 2 } }))
     expect(wrong.message).toContain("Fog's far must be beyond its near")
-  }).pipe(Effect.provide(withGpu)),
+  }).pipe(Effect.provide(services)),
 )
 
 it.effect.skipIf(!spaceReady)("keeps what's in focus sharp and blurs what isn't", () =>
@@ -184,7 +184,7 @@ it.effect.skipIf(!spaceReady)("keeps what's in focus sharp and blurs what isn't"
     // A depth of field eased down to none is all sharp, as no focus is, at its last frame too.
     const none = yield* drawn({ ...world, camera: { ...camera, focus: { distance: 1.5, blur: 0 } } })
     expect(between(none)).toBe(between(yield* drawn(world)))
-  }).pipe(Effect.provide(withGpu)),
+  }).pipe(Effect.provide(services)),
 )
 
 it.effect.skipIf(!spaceReady)(
@@ -201,7 +201,7 @@ it.effect.skipIf(!spaceReady)(
       const failed = yield* Effect.flip(drawn(bad))
       expect(failed.message).toContain('["camera"]["focus"]["blur"]')
       expect(failed.message).not.toContain("exposures")
-    }).pipe(Effect.provide(withGpu)),
+    }).pipe(Effect.provide(services)),
 )
 
 it.effect.skipIf(!spaceReady)("paints textures by texture coordinates, with holes where they're clear", () =>
@@ -220,7 +220,7 @@ it.effect.skipIf(!spaceReady)("paints textures by texture coordinates, with hole
       drawn({ camera: front, things: [{ mesh: "card", color: "#FFFFFF", texture: "plaid" }] }),
     )
     expect(missing.message).toContain('No texture is named "plaid"; there are flag')
-  }).pipe(Effect.provide(withGpu)),
+  }).pipe(Effect.provide(services)),
 )
 
 it.effect.skipIf(!spaceReady)("reads image files into textures with FFmpeg", () =>
@@ -265,7 +265,7 @@ it.effect.skipIf(!spaceReady)("reads image files into textures with FFmpeg", () 
     const [r = 0, g = 0, b = 0, a = 0] = canvas.rgba.subarray(220, 224)
     expect([r, b, a]).toEqual([0, 0, 255])
     expect(g).toBeGreaterThanOrEqual(253)
-  }).pipe(Effect.scoped, Effect.provide(withGpu)),
+  }).pipe(Effect.scoped, Effect.provide(services)),
 )
 
 it.effect.skipIf(!spaceReady)(
@@ -300,7 +300,7 @@ it.effect.skipIf(!spaceReady)(
       }
       const { at } = yield* drawn({ camera: low, light, things: [floor] })
       expect(at(50, 98)[3]).toBe(255)
-    }).pipe(Effect.provide(withGpu)),
+    }).pipe(Effect.provide(services)),
 )
 
 it.effect.skipIf(!spaceReady)("averages exposures, so what moves blurs along its path", () =>
@@ -320,7 +320,7 @@ it.effect.skipIf(!spaceReady)("averages exposures, so what moves blurs along its
     )
     expect(new Set(alphas(moving.canvas.rgba)).size).toBeGreaterThan(3)
     expect(moving.at(50, 50)[3]).toBe(255)
-  }).pipe(Effect.provide(withGpu)),
+  }).pipe(Effect.provide(services)),
 )
 
 it.effect("reads an OBJ's texture coordinates, counting v down from the top", () =>

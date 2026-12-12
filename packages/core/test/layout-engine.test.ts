@@ -83,7 +83,7 @@ it.effect("lays a texture's contents out as the frame lays its root", () =>
   }).pipe(Effect.provide(services)),
 )
 
-it.effect("lays several children of an h.texture out as it lays one", () =>
+it.effect("lays several drawings in a texture out as it lays one", () =>
   Effect.gen(function* () {
     const { loaded } = yield* skia()
     const Plain = Pixels.source("Plain", { params: Schema.Struct({}), draw: ({ rgba }) => rgba.fill(255) })
@@ -93,17 +93,13 @@ it.effect("lays several children of an h.texture out as it lays one", () =>
       name: "Wall",
       view: (h) =>
         h.pixels
-          .source(Plain.with({}))
-          .geometry({ width: "fill", height: "fill" })
-          .children(
-            h.texture
-              .name("in")
-              .geometry({ width: 300, height: 150 })
-              .children(
-                h.group(h.rect.geometry({ width: "fill", height: "fill" }).style({ fill: "#202020" })),
-                h.rect.geometry({ align: "center", width: 40, height: 20 }).style({ fill: "#FFFFFF" }),
-              ),
-          ),
+          .source(Plain.with({}), {
+            in: Video.texture({ width: 300, height: 150 }, [
+              h.group(h.rect.geometry({ width: "fill", height: "fill" }).style({ fill: "#202020" })),
+              h.rect.geometry({ align: "center", width: 40, height: 20 }).style({ fill: "#FFFFFF" }),
+            ]),
+          })
+          .geometry({ width: "fill", height: "fill" }),
     })
     const { scene } = yield* VideoUI.prerender(Wall, {}, { width: 400, height: 200 })
     const [pixels] = scene.root._tag === "Group" ? scene.root.children : []

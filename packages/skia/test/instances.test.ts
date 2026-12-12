@@ -50,18 +50,15 @@ it.effect("composites inside a mask, clips the batch and fades all its copies to
             h.mask.children(h.rect.geometry({ width: 28, height: 60 }).style({ fill: "white" })),
             h.instances
               .geometry({ at: { x: 10, y: 5 }, width: 50, height: 30 })
-              .placements([
-                { x: 0, y: 10, tint: "red" },
-                { x: 15, y: 10, tint: "red" },
-                { x: 15, y: 10, tint: "blue" },
-              ])
-              .style({ opacity: 0.5, blendCopies: "plus", sampling: "pixelated" })
-              .children(
-                h.texture
-                  .name("paper")
-                  .geometry({ width: 12, height: 12 })
-                  .children(h.layer.children(h.rect.style({ fill: "white" }))),
-              ),
+              .placements(
+                [
+                  { x: 0, y: 10, tint: "red" },
+                  { x: 15, y: 10, tint: "red" },
+                  { x: 15, y: 10, tint: "blue" },
+                ],
+                { paper: Video.texture({ width: 12, height: 12 }, h.layer.children(h.rect.style({ fill: "white" }))) },
+              )
+              .style({ opacity: 0.5, blendCopies: "plus", sampling: "pixelated" }),
           ),
         ),
     })
@@ -84,11 +81,9 @@ it.effect("renders thousands of copies as one node, identically out of order", (
       view: (h) => {
         const t = h.reads.time.age
         return h.group(
-          h.instances.placements(points.map((p) => ({ ...p, opacity: Animation.random(2, p.id) * t }))).children(
-            h.texture
-              .name("dot")
-              .geometry({ width: 1, height: 1 })
-              .children(h.rect.style({ fill: "white" })),
+          h.instances.placements(
+            points.map((p) => ({ ...p, opacity: Animation.random(2, p.id) * t })),
+            { dot: Video.texture({ width: 1, height: 1 }, h.rect.style({ fill: "white" })) },
           ),
         )
       },
@@ -127,12 +122,9 @@ it.effect("places a path distribution directly and keeps its direction for inspe
       name: "Line",
       view: (h) =>
         h.group(
-          h.instances.placements(points).children(
-            h.texture
-              .name("mark")
-              .geometry({ width: 6, height: 2 })
-              .children(h.rect.style({ fill: "white" })),
-          ),
+          h.instances.placements(points, {
+            mark: Video.texture({ width: 6, height: 2 }, h.rect.style({ fill: "white" })),
+          }),
         ),
     })
     const { scene } = yield* VideoUI.prerender(Line, {}, size)

@@ -89,7 +89,16 @@ const threads = (drawn: Map<string, number>, kept: Map<string, KeptHere>) =>
       )
     }
     // A 1080p frame's pixels take a few milliseconds to come back from a thread.
-    const made: SourceThreads.Threads = { worth: Duration.millis(15), fill }
+    const made: SourceThreads.Threads = {
+      worth: Duration.millis(15),
+      fill,
+      definitions: new Map(),
+      unavailable: (source) =>
+        kept.set(source, {
+          reason: "not_declared",
+          message: `Define "${source}" once at module scope to draw it on workers`,
+        }),
+    }
     return made
   })
 

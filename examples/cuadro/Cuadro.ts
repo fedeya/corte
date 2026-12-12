@@ -8,14 +8,13 @@ import { Horse, HorseMarks, Jam, JamMarks, Moon, MoonMarks } from "./silent.ts"
 import { Color, ColorMarks, Talkie, TalkieMarks, Tv, TvMarks } from "./talkies.ts"
 import { score } from "./score.ts"
 import { cast, script } from "./script.ts"
-import { Burn, Stage, Snow, Tunnel } from "./sources.ts"
 import { bpm, type Era, eras, fps, height, width } from "./timeline.ts"
 import { Body, Deco, FellItalic, Mono, Pixel, Michroma, Term, fonts } from "./fonts.ts"
 
 // Cuadro: a brief history of the moving picture, from Muybridge's horse to this file. In
 // Spanish a "cuadro" is a frame of film, and a painting.
 
-const assets = { fonts, images, videos, sources: [Stage, Snow, Tunnel, Burn] }
+const assets = { fonts, images, videos }
 
 /** Where the cut has an era, from its start to its end: no time at all where it has no such shot. */
 const placed = (cut: Cut.Shape, era: Era): Moment.Range => {

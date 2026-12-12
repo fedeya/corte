@@ -1,7 +1,7 @@
 import { expect, it } from "@effect/vitest"
 import { Effect } from "effect"
-import { Scene, Space } from "corte-video"
-import { fonts, skia, withGpu } from "../../../tests/support.ts"
+import { Filters, Scene, Space, Video, VideoUI } from "corte-video"
+import { fonts, skia, services } from "../../../tests/support.ts"
 import { spaceReady } from "../../../tests/space-support.ts"
 import { PrepareId } from "../src/internal/sources.ts"
 
@@ -100,7 +100,7 @@ it.effect.skipIf(!spaceReady)("draws what's nearest in front, whatever order the
       expect(at(50, 50).slice(0, 3)).toEqual([0, 0, 255])
       expect(at(30, 70).slice(0, 3)).toEqual([255, 0, 0])
     }
-  }).pipe(Effect.provide(withGpu)),
+  }).pipe(Effect.provide(services)),
 )
 
 it.effect.skipIf(!spaceReady)("lights what faces the light, and draws far things smaller in perspective", () =>
@@ -123,7 +123,7 @@ it.effect.skipIf(!spaceReady)("lights what faces the light, and draws far things
       things: [{ mesh: "ball", color: "#FFFFFF", position: [0, 0, -3] }],
     })
     expect(near.lit.length).toBeGreaterThan(far.lit.length * 3)
-  }).pipe(Effect.provide(withGpu)),
+  }).pipe(Effect.provide(services)),
 )
 
 it.effect.skipIf(!spaceReady)("projects a point where the picture draws it", () =>
@@ -140,7 +140,7 @@ it.effect.skipIf(!spaceReady)("projects a point where the picture draws it", () 
     expect(Math.abs((projected?.y ?? 0) - (center[1] ?? 0))).toBeLessThan(1.5)
     // Behind a perspective camera, nothing.
     expect(Space.project(camera, { x: 0, y: 0, width: 200, height: 200 }, [8, 6, 12])).toBeUndefined()
-  }).pipe(Effect.provide(withGpu)),
+  }).pipe(Effect.provide(services)),
 )
 
 it.effect.skipIf(!spaceReady)(
@@ -201,7 +201,7 @@ it.effect.skipIf(!spaceReady)(
         at: "exposures[1].things[0].mesh",
         named: "teapot",
       })
-    }).pipe(Effect.provide(withGpu)),
+    }).pipe(Effect.provide(services)),
 )
 
 it.effect.skipIf(!spaceReady)("veils only what's behind a smooth edge with a clear thing behind it", () =>
@@ -233,7 +233,7 @@ it.effect.skipIf(!spaceReady)("veils only what's behind a smooth edge with a cle
       expect(edges).toBeGreaterThan(20)
       expect(darkest).toBeLessThan(3)
     }
-  }).pipe(Effect.provide(withGpu)),
+  }).pipe(Effect.provide(services)),
 )
 
 it.effect.skipIf(!spaceReady)("draws a world in a frame through a rasterizer, under a layer's dither", () =>
@@ -266,7 +266,7 @@ it.effect.skipIf(!spaceReady)("draws a world in a frame through a rasterizer, un
               layer: {
                 resolution: 1 / 2,
                 sampling: "pixelated",
-                filters: [Scene.Filter.Dither({ palette: [ink, paper] })],
+                filters: [Filters.Dither.with({ palette: [ink, paper] })],
               },
               children: [Scene.Pixels(world)],
             },
@@ -279,7 +279,7 @@ it.effect.skipIf(!spaceReady)("draws a world in a frame through a rasterizer, un
       colors.add([pixels[index], pixels[index + 1], pixels[index + 2]].join())
     }
     expect(colors).toEqual(new Set(["42,26,23", "233,222,200"]))
-  }).pipe(Effect.provide(withGpu)),
+  }).pipe(Effect.provide(services)),
 )
 
 /** The area of a mesh's triangles that face +z, its front cap when it's extruded. */
@@ -322,3 +322,38 @@ it("fills an extruded shape's face whole, a corner given twice or a spiral of hu
   // Positions are 32-bit floats, good to about four places here.
   expect(frontArea(Space.extrude({ shape }))).toBeCloseTo(area, 4)
 })
+
+it.effect.skipIf(!spaceReady)("draws a named video input on a 3D screen at its own size", () =>
+  Effect.gen(function* () {
+    const TV = Space.source("Television", {
+      meshes: { screen: Space.plane({ width: 1.6, height: 1.6 }) },
+      inputs: ["program"],
+    })
+    const world = TV.with({
+      camera: front,
+      things: [{ mesh: "screen", color: "#FFFFFF", material: { unlit: true }, texture: "program" }],
+    })
+    const Program = Video.view({
+      name: "Program",
+      reads: { size: Video.Size },
+      view: (h) =>
+        h.rect
+          .geometry({ width: "fill", height: "fill" })
+          .style({ fill: h.reads.size.width === 32 && h.reads.size.height === 16 ? "#FF0000" : "#0000FF" }),
+    })
+    const Shot = Video.view({
+      name: "TelevisionShot",
+      view: (h) =>
+        h.pixels
+          .source(world, { program: Video.texture({ width: 32, height: 16 }, Program(h, {})) })
+          .style({ resolution: 0.5 }),
+    })
+    const { scene } = yield* VideoUI.prerender(Shot, {}, { width: 80, height: 80 })
+    const { look } = yield* skia({ ...fonts, sources: [TV] })
+    const shown = yield* look(scene)
+    const [r, g, b] = shown.at(40, 40)
+    expect(r).toBeGreaterThan(200)
+    expect(g).toBeLessThan(10)
+    expect(b).toBeLessThan(10)
+  }).pipe(Effect.provide(services)),
+)

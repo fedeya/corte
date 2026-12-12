@@ -1,6 +1,7 @@
+import * as Gpu from "../../core/src/internal/gpu.ts"
 import { expect, it } from "@effect/vitest"
 import { Effect } from "effect"
-import { Pixels, Space } from "corte-video"
+import { type Pixels, Space } from "corte-video"
 import { services } from "../../../tests/support.ts"
 import { PrepareId } from "../src/internal/sources.ts"
 
@@ -8,18 +9,18 @@ import { PrepareId } from "../src/internal/sources.ts"
 // corte's renderer, so they never open it and run on any platform: one that has nothing to draw
 // on, and one that draws on the CPU and keeps what it was asked.
 
-const failing = new Pixels.GpuError({
-  reason: new Pixels.GpuNotInstalledError({ platform: "nowhere", cause: new Error("No GPU on this machine") }),
+const failing = new Gpu.GpuError({
+  reason: new Gpu.GpuNotInstalledError({ platform: "nowhere", cause: new Error("No GPU on this machine") }),
 })
-const nowhere = Pixels.Gpu.of({ stage: Effect.fail(failing), solidText: () => Effect.fail(failing) })
+const nowhere = Gpu.Gpu.of({ stage: Effect.fail(failing), solidText: () => Effect.fail(failing) })
 
 /** A GPU on the CPU: every frame is the color it's told, and it keeps what it was handed. */
 const recording = (color: readonly [number, number, number, number]) => {
-  const asked = { meshes: 0, frames: [] as Array<ReadonlyArray<Pixels.WorldFrame>> }
+  const asked = { meshes: 0, frames: [] as Array<ReadonlyArray<Gpu.WorldFrame>> }
   const fill = ({ rgba }: Pixels.Canvas) => {
     for (let at = 0; at < rgba.length; at += 4) rgba.set(color, at)
   }
-  const gpu = Pixels.Gpu.of({
+  const gpu = Gpu.Gpu.of({
     stage: Effect.sync(() => ({
       addMesh: () => Effect.sync(() => asked.meshes++),
       addTexture: () => Effect.succeed(0),
@@ -45,7 +46,7 @@ it.effect("fails a world with why, when the GPU it's given has nothing to draw o
       source: "Room",
       reason: { _tag: "GpuFailedError", cause: failing },
     })
-  }).pipe(Effect.provideService(Pixels.Gpu, nowhere), Effect.provide(services)),
+  }).pipe(Effect.provideService(Gpu.Gpu, nowhere), Effect.provide(services)),
 )
 
 it.effect("stages a world's meshes on the GPU it's given, and hands it each exposure of a frame", () =>
@@ -61,7 +62,7 @@ it.effect("stages a world's meshes on the GPU it's given, and hands it each expo
     }
     yield* Effect.gen(function* () {
       yield* (yield* Room[PrepareId]).fill(canvas, Room.with(Space.shutter({ samples: 3 }, () => world)).params)
-    }).pipe(Effect.provideService(Pixels.Gpu, gpu))
+    }).pipe(Effect.provideService(Gpu.Gpu, gpu))
     expect(asked.meshes).toBe(2)
     expect(asked.frames[0]?.length).toBe(3)
     expect(asked.frames[0]?.[0]?.rows.length).toBeGreaterThan(0)

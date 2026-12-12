@@ -87,9 +87,11 @@ A frame is the same when what it's drawn from is: its Scene IR, the bytes of the
 
 What a frame draws from code, a source of pixels or 3D, and the video frames it shows, aren't in its key. As a frame is drawn, each source's pixels and each video frame are kept with it, as digests; before it's reused, they're asked for again, a fraction of drawing the frame, and it's reused only if each gives the same. A source whose code changed under the same name and params draws its frames again, and so does a video file replaced under its name. A source must be a pure function of its params, as `Pixels.source` asks; one that draws from inputs, such as a scene on a screen in 3D, draws its frames every time.
 
+A SkSL filter can reuse frames when its shader, bound uniforms and reach all match. A JavaScript filter can read values captured by its drawing function. Verifying its output requires the pixels of the layer it read, so corte redraws those frames and re-encodes the affected stretches. Other stretches can still be reused.
+
 The movie is cut into stretches of one to six seconds, at each shot's start and where its frames' keys say, so that frames an edit moves keep their stretches; each stretch starts on a keyframe of its own, and is joined to the others without encoding it again, as `--processes` joins its parts. The frames are the ones a clean render draws, encoded the same way, though the file isn't a plain render's byte for byte. A GIF, whose palette comes from all its frames, and each part of a render in `--processes` reuse frames only.
 
-`incremental` in `--json` counts the frames reused (`rasterizationsAvoided`), in stretches joined as kept (`segments.framesReused`) or read back (`hits`), and those drawn (`misses`), of them the ones whose sources or videos gave otherwise (`changed`) and the ones not kept because a source drew from inputs (`unkept`); and says how big the cache is. It keeps 8 GiB of frames and 2 GiB of stretches, dropping those read longest ago; `CORTE_CACHE` moves it. An entry that can't be read, or doesn't check out, is made again. A first `--incremental` render costs about a tenth more than a plain one, writing what the next reuses: the 86 seconds of the Cuadro example, 3D, video and grain, render in 124 s, again unchanged in 9 s, and with one subtitle changed in 10 s.
+`incremental` in `--json` counts the frames reused (`rasterizationsAvoided`), in stretches joined as kept (`segments.framesReused`) or read back (`hits`), and those drawn (`misses`), of them the ones whose sources, filters or videos changed (`changed`) and the ones not kept because a source or filter needs the rendered input (`unkept`); and says how big the cache is. It keeps 8 GiB of frames and 2 GiB of stretches, dropping those read longest ago; `CORTE_CACHE` moves it. An entry that can't be read, or doesn't check out, is made again. A first `--incremental` render costs about a tenth more than a plain one, writing what the next reuses: the 86 seconds of the Cuadro example, 3D, video and grain, render in 124 s, again unchanged in 9 s, and with one subtitle changed in 10 s.
 
 ## Preview
 
@@ -163,7 +165,7 @@ const program = Effect.gen(function* () {
 BunRuntime.runMain(program)
 ```
 
-A film with a 3D world also needs `Pixels.Gpu.layer`, which opens the 3D device only when a source first asks for it. A film with voices needs `Speech.layer()`.
+A 3D source opens its device on first use. A film with voices needs `Speech.layer()`.
 
 A render describes each frame in your program and draws and encodes it outside it: the film is cut into pieces of a few seconds, several are drawn and encoded at once, each by an FFmpeg of its own, and they're joined over the sound, mixed once. The pieces depend on the film alone, so every machine writes the same movie. `concurrency` says how many frames are in the works at once, one per core by default.
 

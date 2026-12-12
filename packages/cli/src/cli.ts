@@ -6,7 +6,6 @@ import * as FetchHttpClient from "effect/http/FetchHttpClient"
 import * as Effect from "effect/Effect"
 import * as CliOutput from "effect/cli/CliOutput"
 import * as Command from "effect/cli/Command"
-import * as Pixels from "@corte/core/Pixels"
 import * as Speech from "@corte/core/Speech"
 import { doctor } from "./commands/doctor.ts"
 import { generate } from "./commands/generate.ts"
@@ -46,7 +45,7 @@ const cli = Command.make("corte").pipe(
   Effect.provideServiceEffect(CliOutput.Formatter, formatter),
   // A film's voices say their lines on this machine, and heard by corte listen; nothing
   // loads until a line is said or heard. The GPU opens when a source first draws on it.
-  Effect.provide([Speech.layer(), Speech.transcriber, Pixels.Gpu.layer]),
+  Effect.provide([Speech.layer(), Speech.transcriber]),
   Effect.provide([BunServices.layer, BunCrypto.layerDigest, FetchHttpClient.layer]),
 )
 

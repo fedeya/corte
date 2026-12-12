@@ -1,7 +1,7 @@
 import { describe, expect, it } from "@effect/vitest"
 import { Effect, Schema } from "effect"
 import { Component } from "effect/ui"
-import { Easing, Cut, Film, Footage, Pixels, Scene, Transition, Video } from "corte-video"
+import { Filters, Easing, Cut, Film, Footage, Pixels, Scene, Transition, Video } from "corte-video"
 import { assets } from "../../../examples/hello-video/settings.ts"
 import { services, skiaOver } from "../../../tests/support.ts"
 
@@ -297,7 +297,7 @@ describe("Transition.make", () => {
         view: (h, { outgoing, incoming, progress }) =>
           h.layer
             .geometry({ width: "fill", height: "fill" })
-            .style({ filters: [Scene.Filter.Dither({ palette: ["#000000", "#FFFFFF"], pattern: "bayer4" })] })
+            .style({ filters: [Filters.Dither.with({ palette: ["#000000", "#FFFFFF"], pattern: "bayer4" })] })
             .children(outgoing, h.group.style({ opacity: progress }).children(incoming)),
       })
 
@@ -335,11 +335,11 @@ describe("Transition.make", () => {
   it.effect("runs a CPU Pixels.source transition reading both outgoing and incoming textures", () =>
     Effect.gen(function* () {
       const CheckerDissolve = Pixels.source("CheckerDissolve", {
+        inputs: ["outgoing", "incoming"],
         params: Schema.Struct({ progress: Schema.Finite }),
         draw: ({ rgba, width, height }, _params, inputs) => {
           const out = inputs.get("outgoing")
           const inc = inputs.get("incoming")
-          if (out === undefined || inc === undefined) return
           for (let y = 0; y < height; y++) {
             for (let x = 0; x < width; x++) {
               const offset = (y * width + x) * 4
@@ -351,21 +351,16 @@ describe("Transition.make", () => {
       })
 
       const PixelTransition = Transition.make("PixelTransition", {
-        reads: { size: Video.Size },
         view: (h, { outgoing, incoming, progress }) =>
           h.pixels
-            .source(CheckerDissolve.with({ progress }))
-            .geometry({ width: "fill", height: "fill" })
-            .children(
-              h.texture.name("outgoing").geometry(h.reads.size).children(outgoing),
-              h.texture.name("incoming").geometry(h.reads.size).children(incoming),
-            ),
+            .source(CheckerDissolve.with({ progress }), { outgoing, incoming })
+            .geometry({ width: "fill", height: "fill" }),
       })
 
       const prepared = yield* prepare(
         Film.make({
           video,
-          assets: { ...assets, sources: [CheckerDissolve] },
+          assets,
           timeline: () =>
             Effect.gen(function* () {
               yield* Film.shot(Scarlet, Effect.sleep("1 second"))
@@ -385,7 +380,7 @@ describe("Transition.make", () => {
   it.effect("runs a SkSL shader transition sampling both outgoing and incoming pictures", () =>
     Effect.gen(function* () {
       // 4x4 Bayer dither-threshold shader dissolve: every pixel comes wholly from outgoing or incoming.
-      const BayerDissolve = Pixels.shader("BayerDissolve", {
+      const BayerDissolve = Pixels.source("BayerDissolve", {
         params: Schema.Struct({ progress: Schema.Finite }),
         inputs: ["outgoing", "incoming"],
         sksl: `
@@ -414,21 +409,16 @@ describe("Transition.make", () => {
       })
 
       const ShaderDissolve = Transition.make("ShaderDissolve", {
-        reads: { size: Video.Size },
         view: (h, { outgoing, incoming, progress }) =>
           h.pixels
-            .source(BayerDissolve.with({ progress }))
-            .geometry({ width: "fill", height: "fill" })
-            .children(
-              h.texture.name("outgoing").geometry(h.reads.size).children(outgoing),
-              h.texture.name("incoming").geometry(h.reads.size).children(incoming),
-            ),
+            .source(BayerDissolve.with({ progress }), { outgoing, incoming })
+            .geometry({ width: "fill", height: "fill" }),
       })
 
       const prepared = yield* prepare(
         Film.make({
           video,
-          assets: { ...assets, sources: [BayerDissolve] },
+          assets,
           timeline: () =>
             Effect.gen(function* () {
               yield* Film.shot(Scarlet, Effect.sleep("1 second"))

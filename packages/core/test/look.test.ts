@@ -1,6 +1,6 @@
 import { expect, it } from "@effect/vitest"
 import { Duration, Effect, Schema } from "effect"
-import { Look, Scene, Video, VideoUI } from "corte-video"
+import { Filters, Look, Scene, Video, VideoUI } from "corte-video"
 import { fonts, services, skia } from "../../../tests/support.ts"
 
 // `Look`'s looks: chains of corte's own filters, each drawn over a gray card on a layer.
@@ -23,6 +23,8 @@ const card = (filters: ReadonlyArray<Scene.Filter>) =>
     }),
   })
 
+const data = Schema.decodeSync(Schema.Array(Scene.Filter))
+
 /** The moment `frame` of a film at `fps`. */
 const at = (frame: number, fps: number) => Video.makeNow({ age: frame / fps, length: Duration.seconds(600 / fps), fps })
 
@@ -38,7 +40,7 @@ it.effect("draws every look as filters a layer runs, each changing the card", ()
       thermal: Look.thermal(),
     })) {
       // Data a frame holds, as a layer's `filters` decode it.
-      expect(yield* Schema.decodeEffect(Schema.Array(Scene.Filter))(filters), name).toEqual(filters)
+      expect(data(filters), name).toEqual(filters.map(({ filter, params }) => ({ filter, params })))
       expect(yield* canvas.rgba(card(filters)), name).not.toEqual(plain)
     }
   }).pipe(Effect.provide(services)),
@@ -52,18 +54,16 @@ it.effect("takes looks and filters on a layer as a list of them, with holes, in 
       view: (h) => {
         const { worn } = h.props
         return h.layer
-          .style({ filters: [Look.chalk(), worn && Scene.Filter.Holes({ amount: 0.5, size: 4 }), Look.sepia()] })
+          .style({ filters: [Look.chalk(), worn && Filters.Holes.with({ amount: 0.5, size: 4 }), Look.sepia()] })
           .children(h.group())
       },
     })
     const filtersOf = (worn: boolean) =>
       VideoUI.prerender(Worn, { worn }, viewport).pipe(Effect.map(({ scene }) => scene.root.layer?.filters))
-    expect(yield* filtersOf(false)).toEqual([...Look.chalk(), ...Look.sepia()])
-    expect(yield* filtersOf(true)).toEqual([
-      ...Look.chalk(),
-      Scene.Filter.Holes({ amount: 0.5, size: 4 }),
-      ...Look.sepia(),
-    ])
+    expect(yield* filtersOf(false)).toEqual(data([...Look.chalk(), ...Look.sepia()]))
+    expect(yield* filtersOf(true)).toEqual(
+      data([...Look.chalk(), Filters.Holes.with({ amount: 0.5, size: 4 }), ...Look.sepia()]),
+    )
   }).pipe(Effect.provide(services)),
 )
 

@@ -1,5 +1,6 @@
 mod font;
 mod record;
+mod region;
 
 use std::cell::{Cell, RefCell};
 use std::collections::{BTreeMap, HashMap};
@@ -11,13 +12,12 @@ use std::sync::{Arc, Condvar, Mutex, MutexGuard, OnceLock, PoisonError};
 use corte_space as _;
 
 use napi::bindgen_prelude::{
-    AsyncTask, Buffer, BufferSlice, Error, Float32Array, Float64Array, Result, ToNapiValue,
-    TypeName, Uint8Array, Unknown,
+    AsyncTask, Buffer, BufferSlice, Error, Float32Array, Result, ToNapiValue, TypeName, Uint8Array,
+    Unknown,
 };
 use napi::{Env, JsValue, Task, ValueType, sys};
 use napi_derive::napi;
 use video_skia::layer_filters::{LayerFilter, Placement};
-use video_skia::path_geometry;
 use video_skia::runtime_shader;
 use video_skia::{
     Assets, Color, Drawing, Gpu, GpuContext, Picture, Rasterizer, SpaceBridge, SpaceInputImage,
@@ -26,28 +26,6 @@ use video_skia::{
 
 fn failure(error: anyhow::Error) -> Error {
     Error::from_reason(format!("{error:#}"))
-}
-
-#[napi]
-pub fn path_region(d: String, even_odd: bool) -> Result<String> {
-    path_geometry::region(&d, even_odd).map_err(failure)
-}
-
-#[napi]
-pub fn path_membership(d: String, points: Float64Array) -> Result<Uint8Array> {
-    path_geometry::membership(&d, &points)
-        .map(Uint8Array::from)
-        .map_err(failure)
-}
-
-#[napi]
-pub fn combine_path_regions(left: String, right: String, operation: String) -> Result<String> {
-    path_geometry::combine(&left, &right, &operation).map_err(failure)
-}
-
-#[napi]
-pub fn offset_path_region(d: String, distance: f64, join: String) -> Result<String> {
-    path_geometry::offset(&d, distance, &join).map_err(failure)
 }
 
 thread_local! {

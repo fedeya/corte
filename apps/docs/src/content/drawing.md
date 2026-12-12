@@ -441,7 +441,7 @@ Most of a frame is drawn once, as shapes, at the frame's full resolution. A laye
 A layer at its full resolution, moved but not turned or scaled, has the frame's pixels: they land on the frame's as drawn, at any fraction of a pixel it moves by, so a dither or a grain stays as sharp on every frame. A layer that's turned or scaled, or drawn at a lower `resolution`, is resampled into the frame, smoothly unless `sampling: "pixelated"`.
 
 ```ts
-import { Scene, Video } from "corte-video"
+import { Filters, Video } from "corte-video"
 
 export const Retro = Video.view({
   name: "Retro",
@@ -454,7 +454,7 @@ export const Retro = Video.view({
           fill: "#5B3DD5",
           resolution: 1 / 8,
           sampling: "pixelated",
-          filters: [Scene.Filter.Dither({ palette: ["#0F380F", "#306230", "#8BAC0F", "#9BBC0F"] })],
+          filters: [Filters.Dither.with({ palette: ["#0F380F", "#306230", "#8BAC0F", "#9BBC0F"] })],
         })
         .children(
           // The sun rolls across, 240 pixels a second.
@@ -473,12 +473,12 @@ export const Retro = Video.view({
 
 | Filter | Does |
 |---|---|
-| `Scene.Filter.Dither({ palette, pattern, bias })` | Draws with only the palette's colors, mixing the two closest in an ordered pattern (`bayer2`, `bayer4`, `bayer8`, or `none`). `bias` pushes every pixel toward the first or the last color |
-| `Scene.Filter.Grain({ amount, size, seed })` | Film grain from 0 to 1, `size` pixels across (2 by default, classic 35 mm at 1080p; `1` for fine static, `3` for 16 mm). Keep `seed` fixed for paper texture, or step it every 2–3 frames (or use `Look.grain`) for live grain without bloating MP4 files |
-| `Scene.Filter.Posterize({ levels })` | Keeps `levels` even steps of each of red, green and blue: banded poster colors |
-| `Scene.Filter.GradientMap({ colors })` | Colors each pixel by how light it is, along `colors`, darkest first: a duotone, sepia, a thermal camera |
-| `Scene.Filter.Displace({ amount, size, detail, seed, offset })` | Moves each pixel by a smooth noise, up to `amount` of the layer's units, so edges waver. The noise's waves are `size` units across, with `detail` finer layers from 1 to 6. An animated `offset` makes the waves flow, as heat rises; a new `seed` a few times a second makes a line boil |
-| `Scene.Filter.Holes({ amount, softness, size, detail, seed, offset })` | Clears `amount` of the layer, from 0 to 1, in holes where a smooth noise falls low, their edges hard at `softness` 0 and soft at 1. Animated from 0 to 1, the layer crumbles away |
+| `Filters.Dither.with({ palette, pattern, bias })` | Draws with only the palette's colors, mixing the two closest in an ordered pattern (`bayer2`, `bayer4`, `bayer8`, or `none`). `bias` pushes every pixel toward the first or the last color |
+| `Filters.Grain.with({ amount, size, seed })` | Film grain from 0 to 1, `size` pixels across (2 by default, classic 35 mm at 1080p; `1` for fine static, `3` for 16 mm). Keep `seed` fixed for paper texture, or step it every 2–3 frames (or use `Look.grain`) for live grain without bloating MP4 files |
+| `Filters.Posterize.with({ levels })` | Keeps `levels` even steps of each of red, green and blue: banded poster colors |
+| `Filters.GradientMap.with({ colors })` | Colors each pixel by how light it is, along `colors`, darkest first: a duotone, sepia, a thermal camera |
+| `Filters.Displace.with({ amount, size, detail, seed, offset })` | Moves each pixel by a smooth noise, up to `amount` of the layer's units, so edges waver. The noise's waves are `size` units across, with `detail` finer layers from 1 to 6. An animated `offset` makes the waves flow, as heat rises; a new `seed` a few times a second makes a line boil |
+| `Filters.Holes.with({ amount, softness, size, detail, seed, offset })` | Clears `amount` of the layer, from 0 to 1, in holes where a smooth noise falls low, their edges hard at `softness` 0 and soft at 1. Animated from 0 to 1, the layer crumbles away |
 
 Filters run in order, each on what the one before drew. A filter of your own is a `Pixels.filter`, in the same list: see [Pixels and 3D](/docs/pixels-and-3d).
 
@@ -505,7 +505,7 @@ export const Board = Video.view({
 
 The pixel grid belongs to the layer, so it moves with the layer and holds still while things move inside it. `resolution` can animate: from 1/40 to 1, the picture comes into focus out of a mosaic.
 
-> **Grain and MP4 file size.** H.264 compresses by matching blocks across frames, which fine noise breaks: at 1080p 30 fps (`amount: 0.08`), 1 px grain changing every frame runs around 120 Mbps (~100 MB for 7 s). Raising `size` to 2–3 px and changing the seed every 2–3 frames (`Look.grain(h.reads.time)` defaults to `size: 2, perSecond: 12`) drops that to ~38–60 Mbps (half to a third the file size) while still reading as live film; a fixed `seed` (`Scene.Filter.Grain({ amount: 0.06, size: 2 })`, no `Video.Time` needed) drops under 2 Mbps and reads as paper texture.
+> **Grain and MP4 file size.** H.264 compresses by matching blocks across frames, which fine noise breaks: at 1080p 30 fps (`amount: 0.08`), 1 px grain changing every frame runs around 120 Mbps (~100 MB for 7 s). Raising `size` to 2–3 px and changing the seed every 2–3 frames (`Look.grain(h.reads.time)` defaults to `size: 2, perSecond: 12`) drops that to ~38–60 Mbps (half to a third the file size) while still reading as live film; a fixed `seed` (`Filters.Grain.with({ amount: 0.06, size: 2 })`, no `Video.Time` needed) drops under 2 Mbps and reads as paper texture.
 
 ## Images
 

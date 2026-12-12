@@ -443,32 +443,22 @@ it.effect("names the view that drew a value the scene doesn't take, and the valu
     const spanned = yield* Effect.flip(VideoUI.prerender(Hall, { open: 0, badge: true }, viewport))
     expect(spanned.reason).toMatchObject({ _tag: "InvalidTreeError", view: "Badge" })
 
-    // A view that returns a texture is named for the texture's own fields, too.
+    // A bad texture size belongs to the view that supplied the input.
     const Plain = Pixels.source("Plain", { params: Schema.Struct({}), draw: ({ rgba }) => rgba.fill(255) })
-    const Screen = Video.view({
-      name: "Screen",
-      props: Schema.Struct({ open: Schema.Finite }),
-      view: (h) => {
-        const { open } = h.props
-        return h.texture
-          .name("screen")
-          .geometry({ width: open / open, height: 4 })
-          .children(h.rect.geometry({ at: { x: 0, y: 0 }, width: 4, height: 4 }))
-      },
-    })
     const Wall = Video.view({
       name: "Wall",
       props: Schema.Struct({ open: Schema.Finite }),
       view: (h) => {
         const { open } = h.props
         return h.pixels
-          .source(Plain.with({}))
+          .source(Plain.with({}), {
+            screen: Video.texture({ width: open / open, height: 4 }, h.rect.geometry({ width: 4, height: 4 })),
+          })
           .geometry({ at: { x: 0, y: 0 }, width: 4, height: 4 })
-          .children(Screen(h, { props: { open } }))
       },
     })
     const textured = yield* Effect.flip(VideoUI.prerender(Wall, { open: 0 }, viewport))
-    expect(textured.reason).toMatchObject({ _tag: "InvalidTreeError", view: "Screen" })
+    expect(textured.reason).toMatchObject({ _tag: "InvalidTreeError", view: "Wall" })
   }),
 )
 
@@ -515,35 +505,25 @@ it.effect("lays out textures side by side, and one inside another, each at its o
       name: "Screens",
       view: (h) =>
         h.pixels
-          .source(Plain.with({}))
-          .geometry({ at: { x: 0, y: 0 }, width: 40, height: 24 })
-          .children(
-            h.texture.name("left").geometry({ width: 8, height: 6 }).children(Fill(h, {})),
-            h.texture
-              .name("right")
-              .geometry({ width: 12, height: 10 })
-              .children(
-                Fill(h, {}),
-                h.pixels
-                  .source(Plain.with({}))
-                  .geometry({ at: { x: 0, y: 0 }, width: 12, height: 10 })
-                  .children(h.texture.name("inner").geometry({ width: 4, height: 2 }).children(Fill(h, {}))),
-              ),
-          ),
+          .source(Plain.with({}), {
+            left: Video.texture({ width: 8, height: 6 }, Fill(h, {})),
+            right: Video.texture({ width: 12, height: 10 }, [
+              Fill(h, {}),
+              h.pixels
+                .source(Plain.with({}), { inner: Video.texture({ width: 4, height: 2 }, Fill(h, {})) })
+                .geometry({ at: { x: 0, y: 0 }, width: 12, height: 10 }),
+            ]),
+          })
+          .geometry({ at: { x: 0, y: 0 }, width: 40, height: 24 }),
     })
     // A world in a world, as a TV showing itself: one helper draws its texture at every depth,
     // and another view draws it again.
     const World = (h: Video.H, depth: number): Video.Content =>
       h.group(
         h.pixels
-          .source(Plain.with({}))
-          .geometry({ at: { x: 0, y: 0 }, width: 40, height: 24 })
-          .children(
-            h.texture
-              .name("screen")
-              .geometry({ width: 6 + depth, height: 3 })
-              .children(Fill(h, {})),
-          ),
+          .key(`screen-${depth}`)
+          .source(Plain.with({}), { screen: Video.texture({ width: 6 + depth, height: 3 }, Fill(h, {})) })
+          .geometry({ at: { x: 0, y: 0 }, width: 40, height: 24 }),
         depth > 0 ? World(h, depth - 1) : h.group(),
       )
     const Small = Video.view({ name: "Small", view: (h) => World(h, 0) })
@@ -587,9 +567,8 @@ it.effect("gives what a texture holds its size, so a view that reads it only the
       name: "Screen",
       view: (h) =>
         h.pixels
-          .source(Plain.with({}))
-          .geometry({ at: { x: 0, y: 0 }, width: 4, height: 4 })
-          .children(h.texture.name("a").geometry({ width: 2, height: 2 }).children(Fill(h, {}))),
+          .source(Plain.with({}), { a: Video.texture({ width: 2, height: 2 }, Fill(h, {})) })
+          .geometry({ at: { x: 0, y: 0 }, width: 4, height: 4 }),
     })
     const { scene } = yield* VideoUI.prerender(Screen, {}, { width: 4, height: 4 })
     expect(rectsOf(scene).map((rect) => String(rect.width))).toEqual(["2"])
@@ -606,16 +585,15 @@ it.effect("draws a stateful component's textures through a view, each at its own
     })
     const Screen = (h: Video.H, width: number) =>
       h.pixels
-        .source(Plain.with({}))
+        .source(Plain.with({}), { screen: Video.texture({ width, height: 3 }, Fill(h, {})) })
         .geometry({ at: { x: 0, y: 0 }, width: 40, height: 24 })
-        .children(h.texture.name("screen").geometry({ width, height: 3 }).children(Fill(h, {})))
     // Two textures of one name, drawn by a view the component places with its Model.
     const Screens = Video.view({
       name: "Screens",
       props: Schema.Struct({ wide: Schema.Finite }),
       view: (h) => {
         const { wide } = h.props
-        return h.group(Screen(h, 5), Screen(h, wide))
+        return h.group(Screen(h, 5).key("left"), Screen(h, wide).key("right"))
       },
     })
     const Wall = Video.component({
@@ -626,14 +604,14 @@ it.effect("draws a stateful component's textures through a view, each at its own
     const shared = { shared: [[Video.Size, { width: 40, height: 24 }]] } as const
     const { scene } = yield* VideoUI.prerender(Wall, {}, { width: 40, height: 24 }, shared)
     expect(rectsOf(scene).map((rect) => String(rect.width))).toEqual(["5", "9"])
-    // Drawn in the component's own view, it says where to draw it instead.
+    // The same helper works directly in the stateful view.
     const Direct = Video.component({ name: "Direct", model: Schema.Struct({}), message: Schema.Never }).make({
       init: () => ({}),
       update: {},
       view: (h) => Screen(h, 5),
     })
-    const failed = yield* Effect.flip(VideoUI.prerender(Direct, {}, { width: 40, height: 24 }, shared))
-    expect(failed.message).toContain("draw this one in a Video.view, and place that view where it goes")
+    const direct = yield* VideoUI.prerender(Direct, {}, { width: 40, height: 24 }, shared)
+    expect(rectsOf(direct.scene).map((rect) => rect.width)).toEqual([5])
   }),
 )
 

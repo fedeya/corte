@@ -5,16 +5,7 @@ import * as Clock from "../internal/clock.ts"
 import * as Rate from "../internal/rate.ts"
 import * as MomentValue from "../moment.ts"
 import * as Metrics from "../text/metrics.ts"
-import {
-  component,
-  countingTextures,
-  type Drawn,
-  type Group,
-  type H,
-  type Size,
-  SizeProvider,
-  SizeSchema,
-} from "./elements.ts"
+import { component, type Drawn, type Group, type H, type Size, SizeProvider, measured } from "./elements.ts"
 
 export { Size, SizeProvider, SizeSchema } from "./elements.ts"
 export { type Edge, frame, makeNow, Now, posterize, since, type Window, within } from "../internal/clock.ts"
@@ -97,37 +88,7 @@ const TimeStretch = component({
   }),
 })
 
-/** The rooms layout found for a frame's `Video.room`s, by the id each one's box goes by. */
-const RoomsSchema = Schema.Record(Schema.String, SizeSchema)
-export type Rooms = typeof RoomsSchema.Type
-const Rooms = Component.sharedKey({ name: "RoomsProvider", schema: RoomsSchema })
-
-/** The ids a `Video.room`'s box goes by: the renderer finds its room in the laid frame by it. */
-export const roomPrefix = "corte/room:"
-
-/** Shares the rooms a frame's layout found with everything below it. VideoUI puts it at every root. */
-export const RoomsProvider = component({
-  name: "RoomsProvider",
-  props: Schema.Struct({ rooms: RoomsSchema }),
-  model: Schema.Struct({}),
-  message: Schema.Never,
-  shares: { key: Rooms, schema: RoomsSchema, value: ({ props }) => props.rooms },
-}).make({ init: () => ({}), update: {} })
-
-const RoomPart = component({
-  name: "Room",
-  props: Schema.Struct({}),
-  model: Schema.Struct({}),
-  message: Schema.Never,
-  reads: { rooms: { owner: Rooms, optional: true } },
-}).make({
-  init: () => ({}),
-  update: {},
-  parts: (p) => {
-    const id = `${roomPrefix}${p.id("room")}`
-    return { id, room: p.reads.rooms?.[id] }
-  },
-})
+export { type Rooms, RoomsProvider, roomPrefix } from "./elements.ts"
 
 /**
  * Draws with the room layout gives it: a grid's cell, a column's width, what a row's other children
@@ -180,24 +141,7 @@ export function room<Msg, R = never>(
   ...args: [(room: Size) => Drawn<Msg, R>] | [{ readonly key: string }, (room: Size) => Drawn<Msg, R>]
 ): View.Child<Msg, Exclude<R, Component.Shared<"SizeProvider">>> {
   const [options, draw] = args.length === 1 ? [{ key: "room" }, args[0]] : args
-  return RoomPart(h, {
-    key: options.key,
-    props: {},
-    // The box keeps taking all it's offered once its room is known, so every layout says what the
-    // room is now, and a layout that can't give it any still says so. What it draws sits in a box of
-    // the room's size inside, which what it draws can't grow.
-    view: ({ id, room }) => {
-      const box = h.group.id(id).geometry({ width: "fill", height: "fill" })
-      return room === undefined
-        ? box
-        : box.children(
-            h.group
-              .geometry({ width: room.width, height: room.height })
-              .overlap({ fit: "expand" })
-              .children(SizeProvider(h, { props: { size: room }, view: () => countingTextures(h, () => draw(room)) })),
-          )
-    },
-  })
+  return measured(h, options.key, draw)
 }
 
 /** Shares the fonts' metrics with everything below it. */
@@ -274,7 +218,7 @@ export function during<Msg, R = never>(
   return TimeStretch(h, {
     key: keyOf(window, "during", read),
     props: read,
-    view: ({ now, open }) => (open ? countingTextures(h, () => draw(now)) : h.group()),
+    view: ({ now, open }) => (open ? draw(now) : h.group()),
   })
 }
 
@@ -340,14 +284,14 @@ export function at<Msg, R = never>(
 ): View.Child<Msg, Exclude<R, Timed> | Timed> {
   if ("now" in options) {
     const now = Clock.checked(options.now, "Video.at")
-    return TimeAt(h, { key: options.key ?? "at", props: { now }, view: () => countingTextures(h, () => draw(now)) })
+    return TimeAt(h, { key: options.key ?? "at", props: { now }, view: () => draw(now) })
   }
   const read = Clock.read(options)
   const { age } = options
   return TimeStretch(h, {
     key: keyOf(options, "at", read),
     props: age === undefined ? read : { ...read, age },
-    view: ({ now }) => countingTextures(h, () => draw(now)),
+    view: ({ now }) => draw(now),
   })
 }
 
@@ -453,7 +397,7 @@ export const shutter = <Msg, R = never>(
  * gives it another moment. Place it as any group, `.geometry({ at })` included; it clips nothing,
  * so `.style({ clip: "box" })` cuts what spills. Its size stays the one given here: a width or a
  * height given it after sizes the box around what it draws, which is still laid out, and reads
- * `Video.Size`, at this size. An `h.texture` does this for what it holds, at its own size.
+ * `Video.Size`, at this size. `Video.texture` does this for what it holds, at its own size.
  *
  * ```ts
  * import { Video } from "corte-video"
@@ -497,8 +441,6 @@ export const sized = <Msg, R = never>(
       h.group
         .geometry(given)
         .overlap({ fit: "expand" })
-        .children(
-          SizeProvider(h, { key: named, props: { size: given }, view: () => countingTextures(h, () => draw(given)) }),
-        ),
+        .children(SizeProvider(h, { key: named, props: { size: given }, view: () => draw(given) })),
     )
 }

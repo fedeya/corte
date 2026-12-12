@@ -3,7 +3,7 @@ import * as View from "effect/ui/View"
 import * as Schema from "effect/Schema"
 import * as DrawnBy from "../internal/drawn-by.ts"
 import type * as Scene from "../scene.ts"
-import { component, countingTextures, type Drawn, type Elements, viewProp } from "./elements.ts"
+import { component, type Drawn, type Elements, viewProp } from "./elements.ts"
 import type { Provided } from "./shared.ts"
 
 export {
@@ -12,9 +12,10 @@ export {
   type DrawnInput,
   type Elements,
   type FilterInput,
-  type TextureInput,
   type H,
   name,
+  texture,
+  type Texture,
 } from "./elements.ts"
 export {
   at,
@@ -207,7 +208,7 @@ export const view = <
     // What it draws carries its name, for an error about a value it drew to name it: a view that
     // keeps no state leaves no other trace in what's drawn.
     view: (h: ViewHelper<Props, Sl, SR>) => {
-      const drawn = countingTextures(h, () => draw(h))
+      const drawn = draw(h)
       return View.isElementBuilder(drawn) ? drawn.prop(viewProp, name) : drawn
     },
   })

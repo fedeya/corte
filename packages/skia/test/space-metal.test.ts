@@ -1,8 +1,8 @@
 import { expect, it } from "@effect/vitest"
 import { Effect, FileSystem, Layer, Tracer } from "effect"
-import { Assets, Rasterizer, Scene, Skia, Space } from "corte-video"
+import { Filters, Assets, Rasterizer, Scene, Skia, Space } from "corte-video"
 import * as Reuse from "../../core/src/internal/reuse.ts"
-import { withGpu } from "../../../tests/support.ts"
+import { services } from "../../../tests/support.ts"
 import { spaceReady } from "../../../tests/space-support.ts"
 import { PrepareId } from "../../core/src/internal/sources.ts"
 
@@ -186,14 +186,14 @@ it.effect.skipIf(process.platform !== "darwin" || !spaceReady)(
         ...frame(0),
         root: Scene.Group({
           children: [frame(0).root],
-          layer: { filters: [Scene.Filter.Grain({ amount: 0.2, seed: 7 })] },
+          layer: { filters: [Filters.Grain.with({ amount: 0.2, seed: 7 })] },
         }),
       })
       spans.length = 0
       const filteredPixels = yield* canvas.rgba(filtered).pipe(Effect.withTracer(tracer))
       expect(filteredPixels).toEqual(yield* rgba.rgba(filtered))
       expect(spans.find((span) => span.name === "Rasterizer.draw")?.attributes.get("corte.images.metal")).toBe(0)
-    }).pipe(Effect.provide(Skia.layerGpu.pipe(Layer.provideMerge(withGpu)))),
+    }).pipe(Effect.provide(Skia.layerGpu.pipe(Layer.provideMerge(services)))),
 )
 
 it.effect.skipIf(process.platform !== "darwin" || !spaceReady)(
@@ -270,7 +270,7 @@ it.effect.skipIf(process.platform !== "darwin" || !spaceReady)(
         { concurrency: 4 },
       )
       expect(concurrent[0]).not.toEqual(concurrent[3])
-    }).pipe(Effect.provide(Skia.layerGpu.pipe(Layer.provideMerge(withGpu)))),
+    }).pipe(Effect.provide(Skia.layerGpu.pipe(Layer.provideMerge(services)))),
 )
 
 it.effect.skipIf(process.platform !== "darwin" || !spaceReady)(
@@ -374,7 +374,7 @@ it.effect.skipIf(process.platform !== "darwin" || !spaceReady)(
       const software = Scene.Frame({
         ...planeScene,
         root: Scene.Group({
-          layer: { filters: [Scene.Filter.Grain({ amount: 0.2, seed: 7 })] },
+          layer: { filters: [Filters.Grain.with({ amount: 0.2, seed: 7 })] },
           children: [planeScene.root],
         }),
       })
@@ -386,5 +386,5 @@ it.effect.skipIf(process.platform !== "darwin" || !spaceReady)(
       expect(softwareDraw?.attributes.get("corte.space.cpu")).toBe(1)
       expect(softwareDraw?.attributes.get("corte.space.inputs.gpu")).toBe(0)
       expect(softwareDraw?.attributes.get("corte.space.inputs.cpu")).toBe(2)
-    }).pipe(Effect.scoped, Effect.provide(Skia.layerGpu.pipe(Layer.provideMerge(withGpu)))),
+    }).pipe(Effect.scoped, Effect.provide(Skia.layerGpu.pipe(Layer.provideMerge(services)))),
 )

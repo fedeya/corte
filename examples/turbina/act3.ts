@@ -136,7 +136,7 @@ export const Bajon = Video.view({
       },
     )
     return h.group(
-      PampaView(h, world, [Skin(h, { seconds: now.age, eyes })]),
+      PampaView(h, world, { skin: Skin(h, { seconds: now.age, eyes }) }),
       Vignette(h, 0.5),
       // Out of the white the trip ended on.
       h.rect
@@ -192,7 +192,7 @@ const FinOutro = (h: Video.H, now: Video.Now, lunge: Moment.Moment, bite: Moment
       lights: [{ kind: "point", position: [3.4, 1.6, 0.2], color: "#FFB88A", intensity: 1.6, range: 8 }],
     },
   )
-  return h.group(PampaView(h, world, [Skin(h, { seconds: now.age })]), Vignette(h, 0.5))
+  return h.group(PampaView(h, world, { skin: Skin(h, { seconds: now.age }) }), Vignette(h, 0.5))
 }
 
 /** How the name comes in: well past its size, and back, ringing. */

@@ -16,7 +16,7 @@ const Loaded = Pixels.source("Loaded", {
   load: Pixels.load(Schema.Struct({ boost: Schema.Int }), Effect.succeed({ boost: 2 })),
   draw: ({ rgba }, { shade }, _inputs, { boost }) => rgba.fill(shade + boost),
 })
-const Shaded = Pixels.shader("Shaded", {
+const Shaded = Pixels.source("Shaded", {
   params: Schema.Struct({ shade: Schema.Finite }),
   sksl: `
   uniform float shade;

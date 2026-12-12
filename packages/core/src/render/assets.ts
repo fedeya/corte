@@ -617,7 +617,7 @@ const identity = <A>(a: A) => a
  *
  * @category models
  */
-export interface Options<Sources extends Pixels.Any = Pixels.Source<never> | Pixels.Filter<never>> {
+export interface Options<Sources extends Pixels.Any = never> {
   /**
    * The faces text is set in, made with `Assets.font` or `GoogleFonts`: `.style({ font: Bold })`
    * sets text in one. Text that names none is set in the first, and a face that lacks a character
@@ -633,11 +633,11 @@ export interface Options<Sources extends Pixels.Any = Pixels.Source<never> | Pix
   /** Sound files a film's timeline plays, made with `Assets.sound`, decoded with FFmpeg. */
   readonly sounds?: ReadonlyArray<SoundFile> | undefined
   /**
-   * Sources of pixels drawn by code, and filters of a layer's pixels, each under its own name: a
+   * For rendering raw Scene data with `Assets.load`. A film's views supply these automatically. A
    * `pixels` node names a `Pixels.source` and a layer's `filters` a `Pixels.filter`. What any of them
-   * needs to get ready, such as `Pixels.Gpu` or a service of the film's own, the film needs,
-   * `Pixels.Services<Sources>`, `Sources` being the union of the list's sources, inferred: an
-   * annotation `Assets.Options` takes only sources and filters that need nothing. The same one declared twice
+   * needs to get ready, such as a service of your own, loading needs,
+   * `Pixels.Services<Sources>`, `Sources` being the union of the list's sources, inferred: a
+   * plain `Assets.Options` describes the files a film declares. The same one declared twice
    * gets ready once. corte's own filters need no declaring, and their names, `corte/Dither` and the
    * others, are taken.
    */
@@ -794,11 +794,13 @@ export interface DecodedSound extends Samples {
 
 /**
  * A film's assets, loaded: the fonts' metrics and files, the images, the videos, the sounds,
- * the sources of pixels and the filters, ready. `Assets.load` reads them, and the `Assets` service holds them.
+ * and the pixel sources and filters prepared so far. A view adds its definitions on first use.
  *
  * @category models
  */
 export interface Loaded {
+  /** @internal Resolve calls made by views against this preparation. */
+  readonly [Sources.UseId]: Sources.Use
   /** The metrics of every declared font, by name: what every frame shares as `Video.Fonts`. */
   readonly fonts: Metrics.Fonts
   /** The fonts, in fallback order, the default first. */
@@ -807,15 +809,14 @@ export interface Loaded {
   readonly videos: ReadonlyMap<AssetId, DecodedVideo>
   /** The declared sound files, decoded, by name. */
   readonly sounds: ReadonlyMap<string, DecodedSound>
-  /** The declared sources of pixels, prepared, by name. */
+  /** The sources prepared so far, by name. */
   readonly sources: ReadonlyMap<string, Pixels.Drawer>
-  /** The filters a layer can name, prepared, by name: corte's own, and the declared ones. */
+  /** Built-in filters and the filters prepared so far, by name. */
   readonly filters: ReadonlyMap<string, Pixels.FilterDrawer>
 }
 
 /**
- * A film's loaded assets. `Film.prepare` loads them once and provides them to its
- * `prepare`.
+ * A film's loaded assets. `Film.prepare` provides them to the timeline.
  *
  * @category services
  */
@@ -1396,16 +1397,13 @@ export function load<Sources extends Pixels.Any = never>(
 // from their union; here they're read as one Source, as TypeScript can't read a type parameter's R.
 // tests/source-requirements.test.ts checks the signature above against what loading does.
 export function load<R, E>(
-  options: Options<Pixels.Source<never, R, E> | Pixels.Filter<never, R, E>>,
+  options: Options<Sources.Any<E, R>>,
   format: VideoFormat,
 ): Effect.Effect<Loaded, LoadError | PlatformError.PlatformError | E, LoadRequirements | R> {
   return loadAll(options, format)
 }
 
-const loadAll = Effect.fn("Assets.load")(function* <R, E>(
-  options: Options<Pixels.Source<never, R, E> | Pixels.Filter<never, R, E>>,
-  format: VideoFormat,
-) {
+const loadAll = Effect.fn("Assets.load")(function* <R, E>(options: Options<Sources.Any<E, R>>, format: VideoFormat) {
   const fs = yield* FileSystem.FileSystem
   const { fonts: measured, files } = yield* fonts(options)
   const images = new Map<AssetId, Image>()
@@ -1517,16 +1515,16 @@ const loadAll = Effect.fn("Assets.load")(function* <R, E>(
   // declared twice is one; another under its name takes it, and corte's own filters take theirs.
   const sources = new Map<string, Pixels.Drawer>()
   const filters = new Map<string, Pixels.FilterDrawer>()
-  const declared = new Map<string, Pixels.Source<never, R, E> | Pixels.Filter<never, R, E>>()
+  const declared = new Map<string, Pixels.Any>()
   const kindOf = (made: Pixels.Any) => (Pixels.isFilter(made) ? "filter" : "source")
   // A render's threads, when it has them: each of the film's own sources goes there once it's slow,
   // and the thread prepares it from the film by its name. corte's own filters, declared by
   // no film, stay here.
   const threads = yield* SourceThreads.Threads
   const builtIn: ReadonlySet<Pixels.Any> = new Set(Filters.builtIn)
-  for (const made of [...Filters.builtIn, ...(options.sources ?? [])]) {
+  const install = Effect.fnUntraced(function* <Extra, Failure>(made: Sources.Any<Failure, Extra>) {
     const first = declared.get(made.name)
-    if (first === made) continue
+    if (first === made) return
     if (first !== undefined) {
       return yield* fail(new AssetNameTakenError({ key: made.name, first: kindOf(first), second: kindOf(made) }))
     }
@@ -1540,8 +1538,13 @@ const loadAll = Effect.fn("Assets.load")(function* <R, E>(
       const drawer = yield* made[Sources.PrepareId].pipe(preparing)
       sources.set(made.name, moving === undefined ? drawer : SourceThreads.spreadSource(moving, made.name, drawer))
     }
-  }
-  const loaded: Loaded = { fonts: measured, files, images, videos, sounds, sources, filters }
+  })
+  for (const made of [...Filters.builtIn, ...(options.sources ?? [])]) yield* install(made)
+  const context = yield* Effect.context<Pixels.Platform | Scope.Scope>()
+  const use: Sources.Use = Sources.memoize((made: Sources.Ready) =>
+    install<never, never>(made).pipe(Effect.provide(context)),
+  )
+  const loaded: Loaded = { fonts: measured, files, images, videos, sounds, sources, filters, [Sources.UseId]: use }
   return loaded
 })
 

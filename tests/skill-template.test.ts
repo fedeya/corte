@@ -1,7 +1,7 @@
 import { expect, it } from "@effect/vitest"
 import { fileURLToPath, pathToFileURL } from "node:url"
 import { ConfigProvider, Effect, FileSystem, Layer, Path, Predicate } from "effect"
-import { Film, Pixels, Speech } from "corte-video"
+import { Film, Speech } from "corte-video"
 import { stereoPcm16 } from "./fixtures/wav.ts"
 import { inter } from "../examples/hello-video/settings.ts"
 
@@ -124,6 +124,6 @@ it.effect(
         ])
         expect(new Set(captions.map(({ speaker }) => speaker))).toEqual(new Set(["NARRATOR"]))
       }),
-    ).pipe(Effect.provide([tones, Pixels.Gpu.layer]), Effect.scoped, Effect.provide([BunServices.layer, fonts])),
+    ).pipe(Effect.provide(tones), Effect.scoped, Effect.provide([BunServices.layer, fonts])),
   60_000,
 )

@@ -253,9 +253,9 @@ export const Ripple = Video.view({
       tint: Animation.random(7, id) < 0.5 ? "gold" : "tomato",
     }))
     return h.group(
-      h.instances.placements(dots).children(
-        h.texture.name("dot").geometry({ width: 20, height: 20 }).children(h.ellipse.style({ fill: "white" })),
-      ),
+      h.instances.placements(dots, {
+        dot: Video.texture({ width: 20, height: 20 }, h.ellipse.style({ fill: "white" })),
+      }),
     )
   },
 })
@@ -280,6 +280,6 @@ export const sparks = (now: Video.Now) =>
     }))
 ```
 
-Pass these to `h.instances.placements(sparks(now))`. For a burst use `{ at: "1 second", count: 500, lifetime: "1 second" }`. For several textures set each copy's `texture` to its name. Use `.style({ blendCopies: "plus" })` to add their light together before compositing the batch.
+Pass these to `h.instances.placements(sparks(now), { dot })`. For a burst use `{ at: "1 second", count: 500, lifetime: "1 second" }`. For several textures set each copy's `texture` to its name. Use `.style({ blendCopies: "plus" })` to add their light together before compositing the batch.
 
 A seek visits only births within the longest possible lifetime, up to a million candidates. A variable lifetime supplies that bound as `{ max, duration }`. Motion is a pure calculation at the frame being drawn. There is no simulation to replay or state shared between frames. The cost of preparing and drawing the placements still grows with their count. Use `corte frame --json` to see the count and bounds of each batch.

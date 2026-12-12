@@ -1,6 +1,6 @@
 import * as Context from "effect/Context"
 import * as Effect from "effect/Effect"
-import * as Layer from "effect/Layer"
+import * as Option from "effect/Option"
 import * as Path from "effect/Path"
 import * as Predicate from "effect/Predicate"
 import * as Schema from "effect/Schema"
@@ -8,10 +8,8 @@ import * as Semaphore from "effect/Semaphore"
 import type { Canvas, Drawer, SourceError } from "../pixels.ts"
 import * as Native from "./native.ts"
 
-// The GPU that Space draws on, as a service. Its
-// layer is corte's native renderer, a module that draws with wgpu and ships in the platform
-// package, such as corte-native-linux-x64-gnu, which corte lists as an optional dependency. The
-// layer decodes the module's exports here, at its boundary, and nowhere else.
+// Space opens the platform package's wgpu renderer lazily. Only this boundary
+// decodes the native exports. Tests can substitute the internal service.
 
 // Why the GPU failed: it isn't installed, isn't the one corte expects, or refused what it was asked.
 
@@ -20,7 +18,7 @@ import * as Native from "./native.ts"
  *
  * @category errors
  */
-export class GpuNotInstalledError extends Schema.TaggedError<GpuNotInstalledError>("corte/Pixels/GpuNotInstalledError")(
+export class GpuNotInstalledError extends Schema.TaggedError<GpuNotInstalledError>("corte/Space/GpuNotInstalledError")(
   "GpuNotInstalledError",
   { platform: Schema.String, cause: Schema.Defect() },
 ) {
@@ -39,7 +37,7 @@ export class GpuNotInstalledError extends Schema.TaggedError<GpuNotInstalledErro
  *
  * @category errors
  */
-export class GpuLoadError extends Schema.TaggedError<GpuLoadError>("corte/Pixels/GpuLoadError")("GpuLoadError", {
+export class GpuLoadError extends Schema.TaggedError<GpuLoadError>("corte/Space/GpuLoadError")("GpuLoadError", {
   platform: Schema.String,
   path: Schema.String,
   cause: Schema.Defect(),
@@ -59,7 +57,7 @@ export class GpuLoadError extends Schema.TaggedError<GpuLoadError>("corte/Pixels
  *
  * @category errors
  */
-export class GpuOutdatedError extends Schema.TaggedError<GpuOutdatedError>("corte/Pixels/GpuOutdatedError")(
+export class GpuOutdatedError extends Schema.TaggedError<GpuOutdatedError>("corte/Space/GpuOutdatedError")(
   "GpuOutdatedError",
   { feature: Schema.Literal("space"), cause: Schema.Defect() },
 ) {
@@ -95,7 +93,7 @@ const operations: Record<GpuOperation, string> = {
  *
  * @category errors
  */
-export class GpuCallError extends Schema.TaggedError<GpuCallError>("corte/Pixels/GpuCallError")("GpuCallError", {
+export class GpuCallError extends Schema.TaggedError<GpuCallError>("corte/Space/GpuCallError")("GpuCallError", {
   operation: GpuOperation,
   answered: Schema.Boolean,
   cause: Schema.Defect(),
@@ -113,7 +111,7 @@ export class GpuCallError extends Schema.TaggedError<GpuCallError>("corte/Pixels
  *
  * @category errors
  */
-export class GpuError extends Schema.TaggedError<GpuError>("corte/Pixels/GpuError")("GpuError", {
+export class GpuError extends Schema.TaggedError<GpuError>("corte/Space/GpuError")("GpuError", {
   reason: Schema.Union([GpuNotInstalledError, GpuLoadError, GpuOutdatedError, GpuCallError]),
 }) {
   override readonly cause = this.reason
@@ -239,15 +237,7 @@ export const SolidText = Schema.Struct({
 })
 export type SolidText = typeof SolidText.Type
 
-/**
- * The GPU that `Space` draws on: a source that needs it says so in its type,
- * and so does every film that declares one. Provide `Gpu.layer`, corte's own renderer, at
- * the edge of the program with the platform's layers; it opens the renderer only when a source
- * first asks, so a film that draws nothing on the GPU runs anywhere with it provided. A test
- * can provide another implementation.
- *
- * @category services
- */
+// Internal override for tests. A film never has to provide a 3D device.
 export class Gpu extends Context.Service<
   Gpu,
   {
@@ -260,15 +250,7 @@ export class Gpu extends Context.Service<
       options: { readonly depth: number; readonly tolerance: number; readonly spacing: number },
     ) => Effect.Effect<SolidText, GpuError>
   }
->()("corte/Pixels/Gpu") {
-  static readonly layer = Layer.effect(
-    Gpu,
-    Effect.gen(function* () {
-      const path = yield* Path.Path
-      return yield* renderer(opened.pipe(Effect.provideService(Path.Path, path)))
-    }),
-  )
-}
+>()("corte/internal/Gpu") {}
 
 // corte's renderer: the module, opened once a process, and decoded once a layer.
 
@@ -413,3 +395,20 @@ const renderer = Effect.fnUntraced(function* (addon: Effect.Effect<unknown, GpuE
 
   return Gpu.of({ stage, solidText })
 })
+
+// Share the decoded addon and its draw permits. Each source still gets its own stage.
+const device = Effect.runSync(
+  Effect.cached(
+    Effect.gen(function* () {
+      const path = yield* Path.Path
+      return yield* renderer(opened.pipe(Effect.provideService(Path.Path, path)))
+    }),
+  ),
+)
+
+export const current = Effect.flatMap(
+  Effect.serviceOption(Gpu),
+  Option.match({ onNone: () => device, onSome: Effect.succeed }),
+)
+
+export const probe = Effect.flatMap(current, (gpu) => gpu.stage)

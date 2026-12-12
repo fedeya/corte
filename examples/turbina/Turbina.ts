@@ -7,12 +7,10 @@ import { Fractal } from "./fractal.ts"
 import { Avance, Turbina } from "./peak.ts"
 import { bed, onset, section } from "./score.ts"
 import * as Script from "./script.ts"
-import { Fractal as Mandelbrot, Viaje } from "./shaders.ts"
 import { SpotTexture } from "./skin.ts"
 import { Tele } from "./tele.ts"
 import { fps, height, type ShotName, shot, shots, width } from "./timeline.ts"
 import { Bit, Efecto, Manada, Muuu } from "./trip.ts"
-import { Pampa } from "./world.ts"
 import { fonts } from "./fonts.ts"
 
 // TURBINA. A nature documentary about Spot, the most famous cow in computer graphics, who lives
@@ -21,7 +19,7 @@ import { fonts } from "./fonts.ts"
 // Its trip is drawn in TypeScript, a pixel at a time, so it renders fastest in several processes:
 //   corte render examples/turbina/Turbina.ts --output turbina.mp4 --processes 4
 
-export const assets = { fonts, images: [SpotTexture], sources: [Pampa, Viaje, Mandelbrot] }
+export const assets = { fonts, images: [SpotTexture] }
 
 /**
  * A shot's options for its bars: the tempo it sets, when it sets one, from its start, and a length

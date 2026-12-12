@@ -2,7 +2,7 @@ import { readFileSync } from "node:fs"
 import { BunServices } from "@effect/platform-bun"
 import { ConfigProvider, Effect, FileSystem, Layer } from "effect"
 import { HttpClient, HttpClientError, HttpClientResponse } from "effect/http"
-import { Assets, Pixels, type Scene, Skia, Speech } from "corte-video"
+import { Assets, type Pixels, type Scene, Skia, Speech } from "corte-video"
 import { Rasterizer } from "corte-video/Rasterizer"
 import { inter } from "../examples/hello-video/settings.ts"
 
@@ -58,11 +58,8 @@ export const withCache = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
 /** The platform, offline. */
 export const services = Layer.merge(BunServices.layer, offline)
 
-/** The platform and corte's GPU, for tests that draw 3D or shaders. */
-export const withGpu = Pixels.Gpu.layer.pipe(Layer.provideMerge(services))
-
-/** What the command provides an entry: the platform, the GPU, and the speech models' synthesizer. */
-export const provided = Layer.mergeAll(Pixels.Gpu.layer, Speech.layer()).pipe(Layer.provideMerge(services))
+/** What the command provides an entry: the platform and the speech models' synthesizer. */
+export const provided = Speech.layer().pipe(Layer.provideMerge(services))
 
 /** Inter SemiBold, from a file. */
 export const Inter = Assets.font("Inter", inter)

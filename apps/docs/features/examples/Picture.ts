@@ -1,5 +1,5 @@
 import { Effect } from "effect"
-import { Film, GoogleFonts, Scene, Video } from "corte-video"
+import { Filters, Film, GoogleFonts, Video } from "corte-video"
 import { ClacPlays, light } from "../cast.ts"
 
 const Mono = GoogleFonts.JetBrains_Mono({ weight: 500 })
@@ -15,7 +15,7 @@ const Retro = Video.view({
         .overlap({ align: "center" })
         .geometry({ width: "fill", grow: 1 })
         .style({ fill: light, resolution: 1 / 4, sampling: "pixelated" })
-        .style({ filters: [Scene.Filter.Dither({ palette: greens })] })
+        .style({ filters: [Filters.Dither.with({ palette: greens })] })
         .children(h.image.source(ClacPlays).geometry({ height: 540 })),
       // Outside the layer, the status bar stays sharp.
       h.group

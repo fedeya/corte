@@ -1,7 +1,7 @@
 import { expect, it } from "@effect/vitest"
 import { Effect } from "effect"
 import { Space } from "corte-video"
-import { withGpu } from "../../../tests/support.ts"
+import { services } from "../../../tests/support.ts"
 import { spaceReady } from "../../../tests/space-support.ts"
 import { PrepareId } from "../src/internal/sources.ts"
 
@@ -50,7 +50,7 @@ it.effect.skipIf(!spaceReady)("shows every color it's given as it's named, unlit
       things: [{ mesh: "card", color: "#FFFFFF", texture: "gray", material: { unlit: true } }],
     })
     expect(painted(20, 20)).toEqual([128, 64, 200])
-  }).pipe(Effect.provide(withGpu)),
+  }).pipe(Effect.provide(services)),
 )
 
 it.effect.skipIf(!spaceReady)("lights in linear light: half the light shows as 188, not 128", () =>
@@ -72,7 +72,7 @@ it.effect.skipIf(!spaceReady)("lights in linear light: half the light shows as 1
       })
       for (const channel of shadowed(20, 20)) expect(Math.abs(channel - shade)).toBeLessThanOrEqual(1)
     }
-  }).pipe(Effect.provide(withGpu)),
+  }).pipe(Effect.provide(services)),
 )
 
 it.effect.skipIf(!spaceReady)("averages a texture's texels as light when it's seen small", () =>
@@ -82,7 +82,7 @@ it.effect.skipIf(!spaceReady)("averages a texture's texels as light when it's se
       things: [{ mesh: "card", color: "#FFFFFF", texture: "checker", material: { unlit: true } }],
     })
     for (const channel of at(20, 20)) expect(Math.abs(channel - 188)).toBeLessThanOrEqual(3)
-  }).pipe(Effect.provide(withGpu)),
+  }).pipe(Effect.provide(services)),
 )
 
 it.effect.skipIf(!spaceReady)("rolls light past white off through a curve, when the world asks for one", () =>
@@ -111,7 +111,7 @@ it.effect.skipIf(!spaceReady)("rolls light past white off through a curve, when 
     }
     // The two curves are their own.
     expect((yield* glowing("agx"))(2, 2)).not.toEqual((yield* glowing("neutral"))(2, 2))
-  }).pipe(Effect.provide(withGpu)),
+  }).pipe(Effect.provide(services)),
 )
 
 it.effect.skipIf(!spaceReady)("shows colors through a curve as its docs say, and brightens them by stops", () =>
@@ -149,7 +149,7 @@ it.effect.skipIf(!spaceReady)("shows colors through a curve as its docs say, and
     // Past 16 stops, light would run past what a float holds: refused.
     const overexposed = yield* Effect.flip(shown("#FFFFFF", { tone: "neutral", exposure: 128 }))
     expect(overexposed.message).toContain("exposure")
-  }).pipe(Effect.provide(withGpu)),
+  }).pipe(Effect.provide(services)),
 )
 
 it.effect.skipIf(!spaceReady)("refuses a shutter whose moments ask for different curves", () =>
@@ -161,5 +161,5 @@ it.effect.skipIf(!spaceReady)("refuses a shutter whose moments ask for different
       const refused = yield* Effect.flip(source.fill(canvas, mixed))
       expect(refused.message).toContain("same tone and exposure")
     }
-  }).pipe(Effect.provide(withGpu)),
+  }).pipe(Effect.provide(services)),
 )

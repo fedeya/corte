@@ -38,7 +38,7 @@ or framing). (For multi-director pilot exploration, see the corte-director skill
 - **Framing scale**: tight/large hero (~40–80%) for mobile punch and product focus; balanced medium
   for diagrams/explainers; wide/small subject (<15–25%) with vast negative space for scale, calm, or
   isolation. Never enlarge a subject just to hit an arbitrary percentage.
-- **Textures & effects**: `Scene.Filter.*` (Grain, Dither, Posterize, GradientMap, Displace, Holes),
+- **Textures & effects**: `Filters.*` (Grain, Dither, Posterize, GradientMap, Displace, Holes),
   `Look.grain(h.reads.time)`, `Look.chalk()`, `Look.boil(h.reads.time)`, `Look.sepia()` — use
   purposefully, not as default filler.
 

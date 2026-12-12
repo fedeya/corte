@@ -220,7 +220,7 @@ export default Film.make({
 | Element | Draws |
 |---|---|
 | `h.group(...)` | Children over each other (`.overlap({ align, padding })`), or `.row(...)`, `.column(...)`, `.grid({ columns, ... })`; its style paints its box: `fill`, `stroke`, `radius` |
-| `h.layer` | A group drawn to its own pixels first, then through `filters` in order: `.style({ resolution, sampling: "pixelated", filters: [Scene.Filter.Dither(...), Scene.Filter.Grain(...), Scene.Filter.Posterize(...), Scene.Filter.GradientMap(...), Scene.Filter.Displace(...), Scene.Filter.Holes(...), Own.with(params)] })`; `Look` chains them into a look, `filters: Look.chalk()` |
+| `h.layer` | A group drawn to its own pixels first, then through `filters` in order: `.style({ resolution, sampling: "pixelated", filters: [Filters.Dither.with(...), Filters.Grain.with(...), Filters.Posterize.with(...), Filters.GradientMap.with(...), Filters.Displace.with(...), Filters.Holes.with(...), Own.with(params)] })`; `Look` chains them into a look, `filters: Look.chalk()` |
 | `h.mask(...)` | Inside a group: shows the group's other children only where it draws |
 | `h.rect`, `h.ellipse` | `.geometry({ width, height })`; a rect's style takes `radius` |
 | `h.path.source("M 0 0 L 100 0")` | SVG path data, a measured `Path.Path`, or a filled `Path.Region`, in its own box from (0, 0) |
@@ -229,7 +229,7 @@ export default Film.make({
 | `h.image.source(Logo)` | An `Assets.image` declared in `assets.images`; `style({ fit, sampling })` |
 | `h.video.source(Demo).time(seconds)` | A frame of an `Assets.video` you time yourself, silent |
 | `h.video.clip(clip, h.reads.time)` | The picture of a clip `Footage.play` placed, in step with its sound (see Footage) |
-| `h.pixels.source(Source.with(params))` | A pixel source, 3D included; its `h.texture.name("in")` children are scenes it reads |
+| `h.pixels.source(Source.with(params))` | A pixel source, 3D included; pass named drawings as a second argument, e.g. `{ picture: scene }` |
 
 Use `.geometry(...)` to place and size boxes and `.style(...)` to paint them. A later `.style`
 adds to an earlier one, and a key given `undefined` unsets it. A path starts with `.source`, `.moveTo`,
@@ -548,24 +548,26 @@ export const demo = Effect.gen(function* () {
 ## Pixels and 3D
 
 - `Pixels.source(name, { params: Schema, draw: ({ width, height, rgba }, params, inputs) => void })`
-  draws straight RGBA; declare it in `assets.sources` and show it with
+  draws straight RGBA. Show it directly with
   `h.pixels.source(Source.with(params)).geometry({ width: "fill", height: "fill" })`. `draw` is
   pure: pass the frame or seconds as a param, and a seed instead of `Math.random()` (it runs on
   `corte render`'s threads). A source that reads a file or a film's service first adds
-  `load: Pixels.load(dataSchema, effect)`, run once; `draw` gets what it loaded last,
+  `load: Pixels.load(dataSchema, effect)`. Use `const source = yield* Source.prepare` in the
+  timeline whenever the source or filter has a `load`. It runs once. `draw` gets what it loaded last,
   `(canvas, params, inputs, data)`, on every thread alike.
   `resolution: 0.5` makes a costly source cheap while you iterate.
 - **A filter of your own** is `Pixels.filter`, run in a layer's `filters` with `Own.with(params)`;
+  use `Filters.Grain.with({ amount: 0.08 })` the same way. Both sources and filters accept
+  `sksl` instead of `draw`, with numbers, colors and vectors as uniforms. For JavaScript filters,
   measure from `canvas.box` in `canvas.scale` units so the effect stays on the layer as it moves.
-- **A shader over any scene: `Pixels.shader`**, SkSL in Skia. Its `inputs` are the `h.texture`
-  children of its `h.pixels`, so it can bend whatever a shot draws (the trip in
+- **A shader over any scene: `Pixels.source`**, SkSL in Skia. Its `inputs` name the drawings passed to `h.pixels.source`, so it can bend whatever a shot draws (the trip in
   `examples/turbina`):
 
 ```ts
 import { Pixels, Video } from "corte-video"
 import { Effect, Schema } from "effect"
 
-const Bend = Pixels.shader("Bend", {
+const Bend = Pixels.source("Bend", {
   // One uniform per param: numbers are float, tuples float2 to float4, colors float3.
   params: Schema.Struct({
     t: Schema.Finite,
@@ -592,20 +594,19 @@ export const Swirl = Video.view({
   reads: { time: Video.Time },
   view: (h) =>
     h.pixels
-      .source(Bend.with({ t: h.reads.time.age, swirl: 1.5 }))
-      .geometry({ width: "fill", height: "fill" })
-      .children(
-        h.texture
-          .name("picture")
-          .geometry({ width: 1920, height: 1080 })
-          .children(h.label.geometry({ align: "center" }).style({ fontSize: 240, fill: "#FFFAED" }).children("SWIRL")),
-      ),
+      .source(Bend.with({ t: h.reads.time.age, swirl: 1.5 }), {
+        picture: h.label.geometry({ align: "center" }).style({ fontSize: 240, fill: "#FFFAED" }).children("SWIRL"),
+      })
+      .geometry({ width: "fill", height: "fill" }),
 })
 ```
 
   `main(float2 p)` receives raster pixels from the top left and returns premultiplied RGBA.
   Declare uniforms for params and `canvasSize` for the output size. Sample each input in its
-  own pixels with `picture.eval(p)`. A compile error names the line in `sksl`.
+  own pixels with `picture.eval(p)`. A drawing follows the source box and resolution.
+  Declare fixed input names with `inputs: ["picture"]` on JavaScript or SkSL sources and 3D worlds.
+  Use distinct `.key(...)` values for repeated instances of a source with the same input names.
+  For an independent size, pass `{ screen: Video.texture({ width: 640, height: 360 }, scene) }`. A compile error names the line in `sksl`.
 - **`Space.source(name, { meshes, textures, normalMaps, panoramas })` is a 3D world** drawn on the
   GPU. Meshes: `Space.box`, `plane`, `sphere`, `cylinder`, `lathe`, `extrude`, `tube` (one mesh
   along a path: rails, cables, a horn), `sweep`, `combine`, `text`, and `file(url)` for OBJ, glTF

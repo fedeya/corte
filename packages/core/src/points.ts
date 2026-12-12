@@ -1,10 +1,8 @@
 import * as Cause from "effect/Cause"
-import * as Effect from "effect/Effect"
 import * as Option from "effect/Option"
 import * as Result from "effect/Result"
 import * as Schema from "effect/Schema"
 import * as Animation from "./animation.ts"
-import * as Svg from "./internal/path-data.ts"
 import * as Regions from "./internal/path-region.ts"
 import * as Path from "./path.ts"
 import * as Scene from "./scene.ts"
@@ -79,13 +77,6 @@ export const along = (
   })
 }
 
-// Translate the region and its probes together before Skia reads single-precision coordinates.
-const probe = (region: Path.Region, box: Path.Bounds) => {
-  const d = Svg.mapped(Path.toSvg(region), { scaleX: 1, scaleY: 1, moveX: -box.x, moveY: -box.y })
-  const binding = Effect.runSync(Regions.binding)
-  return (points: Float64Array) => binding.pathMembership(d, points)
-}
-
 /**
  * A grid of points in the fill, respecting holes. Centers are half a spacing from the origin on
  * each axis, including at negative coordinates, so different glyphs share one grid. Order is by
@@ -118,10 +109,10 @@ export const inside = (region: Path.Region, { spacing }: { readonly spacing: num
   if (size === 0) return []
   const sites = new Float64Array(2 * size)
   for (let i = 0; i < size; i++) {
-    sites[i * 2] = (x0 + (i % columns) + 0.5) * spacing - box.x
-    sites[i * 2 + 1] = (y0 + Math.floor(i / columns) + 0.5) * spacing - box.y
+    sites[i * 2] = (x0 + (i % columns) + 0.5) * spacing
+    sites[i * 2 + 1] = (y0 + Math.floor(i / columns) + 0.5) * spacing
   }
-  const mask = probe(region, box)(sites)
+  const mask = region[Regions.membership](sites)
   const points: Array<Point> = []
   for (const [i, hit] of mask.entries()) {
     if (hit) {
@@ -163,7 +154,6 @@ export const scatter = (
   const path = Path.boundary(region)
   if (Option.isNone(path)) return Result.fail(new ScatterError({ count, placed: 0 }))
   const box = Path.bounds(path.value)
-  const test = probe(region, box)
   const limit = Math.max(4096, count * 64)
   const points: Array<Point> = []
   let tried = 0
@@ -171,12 +161,12 @@ export const scatter = (
     const n = Math.min(limit - tried, 65_536, Math.max(128, (count - points.length) * 2))
     const sites = new Float64Array(2 * n)
     for (let i = 0; i < n; i++) {
-      sites[i * 2] = box.width * Animation.random(seed, tried + i, 0)
-      sites[i * 2 + 1] = box.height * Animation.random(seed, tried + i, 1)
+      sites[i * 2] = box.x + box.width * Animation.random(seed, tried + i, 0)
+      sites[i * 2 + 1] = box.y + box.height * Animation.random(seed, tried + i, 1)
     }
-    for (const [i, hit] of test(sites).entries()) {
+    for (const [i, hit] of region[Regions.membership](sites).entries()) {
       if (!hit) continue
-      points.push({ id: points.length, x: box.x + (sites[i * 2] ?? 0), y: box.y + (sites[i * 2 + 1] ?? 0) })
+      points.push({ id: points.length, x: sites[i * 2] ?? 0, y: sites[i * 2 + 1] ?? 0 })
       if (points.length === count) return Result.succeed(points)
     }
     tried += n

@@ -2,7 +2,7 @@ import { expect, it } from "@effect/vitest"
 import { Effect, Exit, Schema } from "effect"
 import { Scene, Space } from "corte-video"
 import * as Filters from "../src/internal/filters.ts"
-import { skia, withGpu, services } from "../../../tests/support.ts"
+import { skia, services } from "../../../tests/support.ts"
 import { spaceReady } from "../../../tests/space-support.ts"
 import { PrepareId } from "../src/internal/sources.ts"
 
@@ -139,5 +139,5 @@ it.effect.skipIf(!spaceReady)("colors things in 3D the same way", () =>
       }.params,
     )
     expect([...canvas.rgba.subarray((10 * 20 + 10) * 4, (10 * 20 + 10) * 4 + 3)]).toEqual([0, 0, 255])
-  }).pipe(Effect.provide(withGpu)),
+  }).pipe(Effect.provide(services)),
 )

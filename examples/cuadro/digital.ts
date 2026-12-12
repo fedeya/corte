@@ -1,4 +1,4 @@
-import { Easing, Animation, Moment, Scene, Space, Video } from "corte-video"
+import { Filters, Easing, Animation, Moment, Scene, Space, Video } from "corte-video"
 import { Schema } from "effect"
 import { clamp01, full, lerp, type Part, pose, Stamp, through, Vignette } from "./look.ts"
 import { GallopClip } from "./media.ts"
@@ -81,7 +81,7 @@ export const PixelEra: Part<typeof PixelMarks.Type> = (h, now, ctx, marks) => {
           .style({
             resolution: 1 / 4,
             sampling: "pixelated",
-            filters: [Scene.Filter.Dither({ palette: ["#000000", "#FFFFFF"] })],
+            filters: [Filters.Dither.with({ palette: ["#000000", "#FFFFFF"] })],
           })
           .children(
             h.group
@@ -145,7 +145,7 @@ export const PixelEra: Part<typeof PixelMarks.Type> = (h, now, ctx, marks) => {
           .style({
             resolution: colored ? 1 / 8 : 1 / 12,
             sampling: "pixelated",
-            filters: [Scene.Filter.Dither({ palette, pattern: "bayer4" })],
+            filters: [Filters.Dither.with({ palette, pattern: "bayer4" })],
           })
           .children(
             h.rect

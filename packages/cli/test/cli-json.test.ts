@@ -1,8 +1,9 @@
+import * as Gpu from "../../core/src/internal/gpu.ts"
 import { fileURLToPath } from "node:url"
 import { describe, expect, it } from "@effect/vitest"
 import { Cause, Effect, Exit, FileSystem, Option, Path, Schema, Stream, Terminal } from "effect"
 import { CliError } from "effect/cli"
-import { Assets, Pixels } from "corte-video"
+import { Assets, Pixels, Space } from "corte-video"
 import { ChildProcess, ChildProcessSpawner } from "effect/process"
 import * as Generate from "../src/generate/pictures.ts"
 import * as Doctor from "../src/commands/doctor.ts"
@@ -12,7 +13,7 @@ import * as Motion from "../src/reading/motion.ts"
 import { answering, Json, problemOf } from "../src/terminal/report.ts"
 import * as Sheet from "../src/generate/sheet.ts"
 import { nativePlatform } from "../../core/src/internal/native.ts"
-import { services, withGpu } from "../../../tests/support.ts"
+import { services } from "../../../tests/support.ts"
 
 const cli = fileURLToPath(new URL("../src/cli.ts", import.meta.url))
 const png = fileURLToPath(new URL("../../core/src/internal/png.ts", import.meta.url))
@@ -63,11 +64,11 @@ describe.concurrent("answers", { timeout: 60_000 }, () => {
       message:
         '"Inter" and "Body" are the same face to corte (Inter 600 normal), which tells faces apart by family, weight and style alone, not by width or optical size: declare one of them',
     })
-    const noGpu = new Pixels.GpuError({
-      reason: new Pixels.GpuNotInstalledError({ platform: "linux-x64", cause: new Error("not found") }),
+    const noGpu = new Gpu.GpuError({
+      reason: new Gpu.GpuNotInstalledError({ platform: "linux-x64", cause: new Error("not found") }),
     })
     expect(
-      problemOf(new Pixels.SourceError({ source: "World", reason: new Pixels.GpuFailedError({ cause: noGpu }) })),
+      problemOf(new Pixels.SourceError({ source: "World", reason: new Space.GpuFailedError({ cause: noGpu }) })),
     ).toMatchObject({ code: "source_error", reason: "gpu_failed_error", next: "corte doctor" })
     expect(
       problemOf(
@@ -1510,7 +1511,7 @@ describe.concurrent("the CLI answers in JSON", { timeout: 60_000 }, () => {
         ok: true,
         detail: expect.stringContaining("use --encoder h264_videotoolbox"),
       })
-    }).pipe(Effect.provideService(RasterDevice, Option.some("cpu")), Effect.provide(withGpu)),
+    }).pipe(Effect.provideService(RasterDevice, Option.some("cpu")), Effect.provide(services)),
   )
 
   it.effect(

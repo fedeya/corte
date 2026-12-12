@@ -1,6 +1,6 @@
 import { Film, Video } from "corte-video"
 import { keyAssets } from "../keys.ts"
-import { Dust, font, type Format, fps, onTwos, Print, Printed, Picture, wide } from "../look.ts"
+import { Dust, font, type Format, fps, onTwos, Printed, Picture, wide } from "../look.ts"
 import { Crowned, cues, Flat, Shadow, Stage } from "../stage.ts"
 import { Boards, Curtains, Spotlight } from "../typewriter.ts"
 import { heroClac } from "./Hero.ts"
@@ -41,7 +41,7 @@ export const heroKnown = (f: Format) => {
   })
   return Film.make({
     video: { width: f.width, height: f.height, fps },
-    assets: { fonts: [font.sign], images: keyAssets, sources: [Print] },
+    assets: { fonts: [font.sign], images: keyAssets },
     timeline: () => Film.shot(Known, cues([]), { length: "2 seconds" }),
   })
 }

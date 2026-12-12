@@ -1,11 +1,10 @@
 import { Effect } from "effect"
-import { Pixels } from "corte-video"
-import { withGpu } from "./support.ts"
+import { probe } from "../packages/core/src/internal/gpu.ts"
+import { services } from "./support.ts"
 
 /** Import only from GPU suites. Having the shared addon installed also covers CPU-only machines. */
 export const spaceReady = Effect.runSync(
-  Pixels.Gpu.pipe(
-    Effect.flatMap((gpu) => gpu.stage),
+  probe.pipe(
     Effect.as(true),
     Effect.catchIf(
       ({ reason }) =>
@@ -16,6 +15,6 @@ export const spaceReady = Effect.runSync(
           reason.cause.message.startsWith("No GPU to draw 3D on")),
       () => Effect.succeed(false),
     ),
-    Effect.provide(withGpu),
+    Effect.provide(services),
   ),
 )

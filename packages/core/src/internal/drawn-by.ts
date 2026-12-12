@@ -95,6 +95,9 @@ export const of = (node: Scene.Node): ReadonlyArray<Instance> => started.get(nod
 /** Rebuild texture children without losing either the owning view or the nonempty batch invariant. */
 export const withInputs = (node: Scene.Pixels | Scene.Instances, inputs: ReadonlyArray<Scene.PixelsInput>) => {
   if (node._tag === "Pixels") return carry(node, { ...node, inputs })
+  if (!inputs.every((input): input is Scene.Instances["inputs"][number] => input.width !== "fill")) {
+    throw new Cause.IllegalArgumentError("An instance batch needs fixed-size textures")
+  }
   if (!Arr.isReadonlyArrayNonEmpty(inputs)) throw new Cause.IllegalArgumentError("An instance batch lost its textures")
   return carry(node, { ...node, inputs })
 }

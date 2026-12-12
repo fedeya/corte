@@ -19,7 +19,7 @@ import * as Scene from "./scene.ts"
 
 // A transition between two shots of a film: one primitive (`Transition.make`) that draws any
 // Effect UI tree from `{ outgoing, incoming, progress }` (clips, transforms, masks, filters,
-// overlays across the cut, or SkSL shaders via `h.pixels` + `h.texture`), and the six classic
+// overlays across the cut, or SkSL shaders via `h.pixels.source`), and the six classic
 // transitions built on top of it so any of them can be copied out and changed.
 
 /**
@@ -39,7 +39,7 @@ const strictMake = { disableChecks: true, parseOptions: { onExcessProperty: "err
  *
  * `outgoing` and `incoming` are full-frame drawings (sized to `Video.Size`). Wrap them in
  * `h.group` or `h.layer` to clip, transform, mask, fade or filter them, place them inside
- * `h.texture` for SkSL shaders in `h.pixels`, or place them more than once (for split or echo
+ * a named input of `h.pixels.source`, or place them more than once (for split or echo
  * effects). They are passed on `frame` rather than single-use slots so a transition can place each
  * shot zero, one or many times.
  *
@@ -136,19 +136,19 @@ const hasFields = (schema: Schema.Top) => {
 
 /**
  * Defines a transition between two shots as a pure Effect UI view, taking its `name` first (as
- * `Pixels.shader` and `Mount.make` do) and a `Video.view`-shaped definition. Returns a callable
+ * `Pixels.source` and `Mount.make` do) and a `Video.view`-shaped definition. Returns a callable
  * factory `(over, props?) => Transition` for `Film.shot(..., { transition })`.
  *
  * Its `view` receives `frame` (`{ outgoing, incoming, progress }`) and its decoded `props` (when
  * `props` is given) and returns any `Video` tree: clipped or transformed groups, masked layers,
- * filters, graphics drawn across the seam, or a SkSL shader via `h.pixels` and `h.texture`.
+ * filters, graphics drawn across the seam, or a SkSL shader via `h.pixels.source`.
  * `progress` sits on `frame` alongside the two pictures because it is specific to each transition
  * frame, while film-wide state (`Video.Time`, `Video.Fonts`, `Video.Size` and `Cut.Cut`) is read
  * through `reads` as in any view.
  *
  * `progress` is linear by default so multi-phase choreography and springs don't double-ease; pass
  * `easing` here as a default or override it per cut with `Transition.easing`. Props with
- * constructor defaults (`Schema.withConstructorDefault`) may be omitted, as in `Pixels.shader`.
+ * constructor defaults (`Schema.withConstructorDefault`) may be omitted, as in `Pixels.source`.
  *
  * ```ts
  * import { Effect, Schema } from "effect"

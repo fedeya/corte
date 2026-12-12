@@ -73,25 +73,17 @@ const Trail = Video.view({
         { ...head, texture: "dot", scale: 2 },
       )
     }
-    return h.group.style({ fill: "#030720" }).children(
-      h.instances
-        .placements(copies)
-        .style({ blendCopies: "plus" })
-        .children(
-          h.texture
-            .name("glow")
-            .geometry({ width: 96, height: 96 })
-            .children(h.rect.style({ fill: glow })),
-          h.texture
-            .name("dot")
-            .geometry({ width: 8, height: 8 })
-            .children(h.ellipse.style({ fill: "white" })),
-          h.texture
-            .name("streak")
-            .geometry({ width: 28, height: 2 })
-            .children(h.ellipse.style({ fill: "white" })),
-        ),
-    )
+    return h.group
+      .style({ fill: "#030720" })
+      .children(
+        h.instances
+          .placements(copies, {
+            glow: Video.texture({ width: 96, height: 96 }, h.rect.style({ fill: glow })),
+            dot: Video.texture({ width: 8, height: 8 }, h.ellipse.style({ fill: "white" })),
+            streak: Video.texture({ width: 28, height: 2 }, h.ellipse.style({ fill: "white" })),
+          })
+          .style({ blendCopies: "plus" }),
+      )
   },
 })
 
@@ -125,14 +117,13 @@ const Letters = Video.view({
         scale: 1 - drift * random(13, id) * 0.5,
       }
     })
-    return h.group.style({ fill: "#170f24" }).children(
-      h.instances.placements(copies).children(
-        h.texture
-          .name("ink")
-          .geometry({ width: 4, height: 4 })
-          .children(h.rect.style({ fill: "white" })),
-      ),
-    )
+    return h.group
+      .style({ fill: "#170f24" })
+      .children(
+        h.instances.placements(copies, {
+          ink: Video.texture({ width: 4, height: 4 }, h.rect.style({ fill: "white" })),
+        }),
+      )
   },
 })
 
@@ -162,20 +153,20 @@ const Garden = Video.view({
         tint: random(2, id) < bloom ? (heart ? "#ed2832" : "#ffa67c") : wave > 0.5 ? "#4324be" : "#997eff",
       }
     })
-    return h.group.style({ fill: "#ffeac8" }).children(
-      h.instances.placements(copies).children(
-        h.texture
-          .name("flower")
-          .geometry({ width: 64, height: 64 })
-          .children(
+    return h.group
+      .style({ fill: "#ffeac8" })
+      .children(
+        h.instances.placements(copies, {
+          flower: Video.texture(
+            { width: 64, height: 64 },
             h.path
               .source(
                 "M32 19 C42 -14 78 24 45 32 C78 42 42 78 32 45 C22 78 -14 42 19 32 C-14 22 22 -14 32 19 Z M39 32 A7 7 0 1 0 25 32 A7 7 0 1 0 39 32 Z",
               )
               .style({ fill: "white" }),
           ),
-      ),
-    )
+        }),
+      )
   },
 })
 

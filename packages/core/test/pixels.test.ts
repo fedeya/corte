@@ -1,6 +1,6 @@
 import { expect, it } from "@effect/vitest"
 import { Effect, Schema } from "effect"
-import { type Assets, Pixels, Scene, Video, VideoUI } from "corte-video"
+import { Filters, type Assets, Pixels, Scene, Video, VideoUI } from "corte-video"
 import * as Layers from "../src/render/layers.ts"
 import * as Layout from "../src/render/layout.ts"
 import { fonts, services, skia } from "../../../tests/support.ts"
@@ -100,7 +100,7 @@ it.effect("draws a source inside a layer at the layer's resolution, under its fi
     const paper = "#E9DEC8"
     const layered = frame({
       _tag: "Group",
-      layer: { resolution: 1 / 4, sampling: "pixelated", filters: [Scene.Filter.Dither({ palette: [ink, paper] })] },
+      layer: { resolution: 1 / 4, sampling: "pixelated", filters: [Filters.Dither.with({ palette: [ink, paper] })] },
       children: [Scene.Pixels({ at: { x: 0, y: 0 }, ...Stripes.with({ count: 3 }), width: 120, height: 80 })],
     })
     const { pixels } = yield* look(layered)
@@ -148,7 +148,9 @@ it.effect("fails with the source that's missing, the params that don't fit, or w
       canvas.rgba(frame(Scene.Pixels({ at: { x: 0, y: 0 }, source: "nowhere", width: 10, height: 10 }))),
     )
     expect(missing).toMatchObject({ _tag: "MissingAsset", kind: "source", key: "nowhere" })
-    expect(missing.message).toBe(`Source of pixels "nowhere" is not declared in the film's assets`)
+    expect(missing.message).toBe(
+      `Source of pixels "nowhere" is missing: pass its definition in the sources list of Assets.load for a raw scene`,
+    )
     const unfit = yield* Effect.flip(
       canvas.rgba(
         frame(Scene.Pixels({ at: { x: 0, y: 0 }, source: "Stripes", params: { count: -1 }, width: 10, height: 10 })),
@@ -224,4 +226,70 @@ it.effect("fades a source's pixels, and draws one stretched as squares in a laye
       [255, 0, 0],
     ])
   }).pipe(Effect.scoped, Effect.provide(services)),
+)
+
+it.effect("keeps the drawing in its layout box as a source changes resolution", () =>
+  Effect.gen(function* () {
+    const Copy = Pixels.source("Copy", {
+      params: Schema.Struct({}),
+      inputs: ["picture", "screen"],
+      draw: ({ width, height, rgba }, _params, inputs) => {
+        const picture = inputs.get("picture")
+        const screen = inputs.get("screen")
+        if (picture?.width !== width || picture.height !== height || screen?.width !== 17 || screen.height !== 9) {
+          throw new Error("Wrong texture dimensions")
+        }
+        rgba.set(picture.rgba)
+      },
+    })
+    const Mark = Video.view({
+      name: "Mark",
+      reads: { size: Video.Size },
+      view: (h) =>
+        h.rect
+          .geometry({ at: { x: h.reads.size.width / 2, y: h.reads.size.height / 2 }, width: 12, height: 8 })
+          .style({ fill: "#FF0000" }),
+    })
+    const Shot = Video.view({
+      name: "Shot",
+      props: Schema.Struct({ resolution: Schema.Finite }),
+      view: (h) =>
+        h.group(
+          h.rect.geometry(viewport).style({ fill: "#000000" }),
+          h.pixels
+            .source(Copy.with({}), { picture: Mark(h, {}), screen: Video.texture({ width: 17, height: 9 }, h.rect) })
+            .geometry({ at: { x: 10, y: 12 }, width: 80, height: 40 })
+            .style({ resolution: h.props.resolution }),
+        ),
+    })
+    const { look } = yield* skia({ ...fonts, sources: [Copy] })
+    for (const resolution of [1, 0.5]) {
+      const { scene } = yield* VideoUI.prerender(Shot, { resolution }, viewport)
+      const shown = yield* look(scene)
+      expect(shown.at(54, 35)).toEqual([255, 0, 0])
+      expect(shown.at(46, 35)).toEqual([0, 0, 0])
+      expect(shown.at(66, 35)).toEqual([0, 0, 0])
+      expect(shown.at(54, 43)).toEqual([0, 0, 0])
+    }
+  }).pipe(Effect.provide(services)),
+)
+
+it.effect("checks computed texture names while building the scene", () =>
+  Effect.gen(function* () {
+    const names: ReadonlyArray<string> = ["picture"]
+    const Source = Pixels.source("Projected", { params: Schema.Struct({}), inputs: names, draw: () => {} })
+    const Shot = Video.view({
+      name: "ProjectedShot",
+      props: Schema.Struct({ extra: Schema.Boolean }),
+      view: (h) => h.pixels.source(Source.with({}), h.props.extra ? { other: h.rect } : {}),
+    })
+    for (const extra of [true, false]) {
+      const error = yield* Effect.flip(VideoUI.prerender(Shot, { extra }, viewport))
+      expect(error.reason).toMatchObject({
+        _tag: "SourceError",
+        source: "Projected",
+        reason: extra ? { _tag: "UnknownInputError", input: "other" } : { _tag: "MissingInputError", input: "picture" },
+      })
+    }
+  }),
 )

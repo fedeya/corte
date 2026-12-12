@@ -2,7 +2,7 @@ import { Pixels } from "corte-video"
 import { Effect, Schema } from "effect"
 
 // Sources of pixels that bend whatever they're handed. `Viaje` takes any scene as its input, an
-// `h.texture` named "picture", and folds, twists, ripples, splits and recolors it in SkSL.
+// input named "picture", and folds, twists, ripples, splits and recolors it in SkSL.
 // `Fractal` draws the Mandelbrot set, deep, on the CPU, in double precision.
 
 const Unit = Schema.Finite
@@ -35,7 +35,7 @@ export const TripParams = Schema.Struct({
 /** A trip as a view writes it, for `Viaje.with`: anything but `t` may be left out. */
 export type Trip = Schema.Struct.MakeIn<typeof TripParams.fields>
 
-export const Viaje = Pixels.shader("Viaje", {
+export const Viaje = Pixels.source("Viaje", {
   params: TripParams,
   inputs: ["picture"],
   sksl: `

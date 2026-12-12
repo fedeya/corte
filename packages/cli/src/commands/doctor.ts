@@ -10,7 +10,7 @@ import * as Command from "effect/cli/Command"
 import * as ChildProcess from "effect/process/ChildProcess"
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner"
 import * as Movie from "@corte/core/Movie"
-import * as Pixels from "@corte/core/Pixels"
+import { probe } from "@corte/core/internal/gpu"
 import * as Rasterizer from "@corte/core/Rasterizer"
 import * as CliMeasure from "../measure.ts"
 import { rasterizer } from "../film.ts"
@@ -129,7 +129,7 @@ export const checks = Effect.gen(function* () {
         windows: addon,
       }),
     )
-    return yield* (yield* Pixels.Gpu).stage.pipe(
+    return yield* probe.pipe(
       Effect.as(ready(true, nativePackage)),
       Effect.catch((error) => Effect.succeed(ready(false, error.message))),
     )

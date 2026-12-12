@@ -21,7 +21,7 @@ with its source, author and license.
 ## Make it in corte first
 
 Shapes, type, gradients, masks, layers with dither and grain, pixel sources, SkSL shaders
-(`Pixels.shader`), 3D meshes made in code (`Space.box`, `lathe`, `extrude`, `tube`, `sweep`,
+(`Pixels.source`), 3D meshes made in code (`Space.box`, `lathe`, `extrude`, `tube`, `sweep`,
 `combine`, `text`), synthesized sound effects
 (`Foley.*`, `Sound.synth`), a synthesized score and local voices need no files and no licenses,
 and render the same everywhere. A picture made from shapes also animates: its parts move,
@@ -309,7 +309,7 @@ one family is often enough.
 
 - **Lospec** palettes, for dithered and pixel looks: `curl https://lospec.com/palette-list/<slug>.json`
   gives `{"colors": ["0f380f", …]}`, which become a dither filter's palette:
-  `Scene.Filter.Dither({ palette: colors.map((hex) => `#${hex}`) })`. Credit the palette's author.
+  `Filters.Dither.with({ palette: colors.map((hex) => `#${hex}`) })`. Credit the palette's author.
 - Ramps between two colors, in a perceptual space: `culori` (`interpolate([a, b], "oklch")`,
   then `formatHex`), or oklch.com to pick by eye.
 

@@ -2,7 +2,7 @@ import { expect, it } from "@effect/vitest"
 import { Effect } from "effect"
 import { Space } from "corte-video"
 import type { Pixels } from "corte-video"
-import { withGpu } from "../../../tests/support.ts"
+import { services } from "../../../tests/support.ts"
 import { spaceReady } from "../../../tests/space-support.ts"
 import * as MeshFiles from "../src/internal/mesh-files.ts"
 import { PrepareId } from "../src/internal/sources.ts"
@@ -287,7 +287,7 @@ it.effect.skipIf(!spaceReady)(
       expect(yield* lit(right, { ...coated, normalMap: "right" })).toBe(yield* lit(right, coated))
       expect(yield* lit(right, coated)).toBeGreaterThan(0)
 
-      // A picture drawn for the frame, as an h.texture, is a normal map when a thing lays it as
+      // A picture drawn for the frame, as a texture input, is a normal map when a thing lays it as
       // one, read as directions, as the source's are: ripples on water move.
       const ripples = new Map([["ripples", flat(218, 128, 218)]])
       expect(yield* lit(right, { normalMap: "ripples" }, ripples)).toBe(yield* lit(right, { normalMap: "right" }))
@@ -350,7 +350,7 @@ it.effect.skipIf(!spaceReady)(
       expect((yield* failed({ mesh: "bare", normalMap: "right" })).message).toContain(
         `The mesh "bare" has no texture coordinates to lay "right" by`,
       )
-    }).pipe(Effect.provide(withGpu)),
+    }).pipe(Effect.provide(services)),
 )
 
 it.effect.skipIf(!spaceReady)("refuses tangents that aren't four numbers a vertex, a direction and a side", () =>
@@ -373,5 +373,5 @@ it.effect.skipIf(!spaceReady)("refuses tangents that aren't four numbers a verte
     // Four a vertex, each a direction and a side, draw.
     const given = Float32Array.from({ length: 16 }, (_, index) => (index % 4 === 1 ? 0 : 1))
     yield* Space.source("Tangents", { meshes: { card: { ...card, tangents: given } } })[PrepareId]
-  }).pipe(Effect.provide(withGpu)),
+  }).pipe(Effect.provide(services)),
 )
