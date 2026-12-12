@@ -29,9 +29,10 @@ export interface TextRun {
 const TextInk = Schema.Struct({ left: Schema.Finite, top: Schema.Finite, right: Schema.Finite, bottom: Schema.Finite })
 
 /**
- * A paragraph as the engine that draws it lays it out: its lines, each run's piece of each line
- * and each cluster, in UTF-8 bytes of its runs' text joined (a badge as one object replacement
- * character), from each line's start on its baseline.
+ * A paragraph as the engine that draws it lays it out: its lines and each run's piece of each line,
+ * in UTF-8 bytes of its runs' text joined (a badge as one object replacement character), from each
+ * line's start on its baseline. Its clusters come only when it's inspected or given its lines'
+ * origins: laying a paragraph out for its lines, which every frame does, doesn't pay for them.
  */
 const Laid = Schema.Struct({
   text: Schema.String,
@@ -43,7 +44,15 @@ const Laid = Schema.Struct({
       /** Without the spaces it breaks at; signed, as a letter spacing below the glyphs' runs it back. */
       advance: Schema.Finite,
       pieces: Schema.Array(
-        Schema.Struct({ run: Schema.Int, x: Schema.Finite, width: Schema.Finite, advance: Schema.Finite }),
+        Schema.Struct({
+          run: Schema.Int,
+          /** Its stretch of the text: from its first cluster on the line to its last. */
+          start: Schema.Int,
+          end: Schema.Int,
+          x: Schema.Finite,
+          width: Schema.Finite,
+          advance: Schema.Finite,
+        }),
       ),
       clusters: Schema.Array(
         Schema.Struct({
@@ -67,9 +76,9 @@ export type LaidLine = Laid["lines"][number]
 export interface LayOptions {
   /** The width its lines break at. Without one it breaks only at "\n". */
   readonly width?: number | undefined
-  /** Where each line puts ink. */
+  /** Where each line puts ink, and each of its clusters. */
   readonly inspect?: boolean | undefined
-  /** Where each line starts on its baseline, to give each cluster's outline there. */
+  /** Where each line starts on its baseline, to give each cluster, and its outline there. */
   readonly origins?: ReadonlyArray<readonly [number, number]> | undefined
 }
 
@@ -168,8 +177,8 @@ export const prepare = Effect.fnUntraced(function* (
 })
 
 /**
- * Lays styled runs out as one paragraph, as it's drawn: where its lines break, where each run's
- * piece of each line is, and each cluster.
+ * Lays styled runs out as one paragraph, as it's drawn: where its lines break and where each run's
+ * piece of each line is, and each cluster when `inspect` or `origins` asks for them.
  */
 export function lay(fonts: Fonts, runs: ReadonlyArray<TextRun>, spacing: number, options?: LayOptions): Laid
 export function lay(fonts: unknown, runs: ReadonlyArray<TextRun>, spacing: number, options: LayOptions = {}): Laid {

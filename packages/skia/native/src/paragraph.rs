@@ -133,6 +133,9 @@ pub struct Cluster {
 /// Where a run is on a line: from the first of its clusters there to the last, as drawn.
 pub struct Piece {
     pub run: usize,
+    /// Its stretch of the paragraph's text, in bytes: from where its first cluster on the line
+    /// starts to where its last ends.
+    pub text: Range<usize>,
     pub x: f32,
     pub width: f32,
     /// Its clusters' advances, signed: a letter spacing below the glyphs' runs it back.
@@ -370,9 +373,12 @@ fn lay_line(engine: &Engine, line: &parley::Line<'_, u32>, text: &str) -> Line {
                 piece.x = piece.x.min(low);
                 piece.width = right - piece.x;
                 piece.advance += cluster.advance;
+                piece.text =
+                    piece.text.start.min(cluster.text.start)..piece.text.end.max(cluster.text.end);
             }
             None => pieces.push(Piece {
                 run: cluster.run,
+                text: cluster.text.clone(),
                 x: low,
                 width: high - low,
                 advance: cluster.advance,
@@ -456,6 +462,44 @@ mod tests {
         let split = lay(&engine, &letters, 0., None).unwrap();
         assert!((whole.lines[0].advance - split.lines[0].advance).abs() < 1e-3);
         assert_eq!(split.lines[0].pieces.len(), 6);
+    }
+
+    #[test]
+    fn a_piece_says_which_of_the_text_it_is() {
+        let engine = engine();
+        // Two runs over two lines: each line's piece of each run is its own stretch of the text.
+        let laid = lay(&engine, &[run("one two ", 0), run("three four", 1)], 0., Some(380.)).unwrap();
+        assert!(laid.lines.len() > 1);
+        let pieces: Vec<Vec<(usize, &str)>> = laid
+            .lines
+            .iter()
+            .map(|line| {
+                line.pieces
+                    .iter()
+                    .map(|piece| (piece.run, laid.text[piece.text.clone()].trim_end()))
+                    .collect()
+            })
+            .collect();
+        let whole: Vec<String> = [0, 1]
+            .iter()
+            .map(|&run| {
+                let mut said = Vec::new();
+                for line in &pieces {
+                    said.extend(line.iter().filter(|piece| piece.0 == run).map(|piece| piece.1));
+                }
+                said.join(" ")
+            })
+            .collect();
+        assert_eq!(whole, ["one two", "three four"]);
+        // And it is what its clusters cover.
+        for line in &laid.lines {
+            for piece in &line.pieces {
+                let clusters = line.clusters.iter().filter(|cluster| cluster.run == piece.run);
+                let start = clusters.clone().map(|cluster| cluster.text.start).min().unwrap();
+                let end = clusters.map(|cluster| cluster.text.end).max().unwrap();
+                assert_eq!(piece.text, start..end);
+            }
+        }
     }
 
     #[test]

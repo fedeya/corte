@@ -6,6 +6,7 @@ import { HttpClient } from "effect/http"
 import { TestClock } from "effect/testing"
 import { Assets, GoogleFonts, Scene, Text } from "corte-video"
 import { fonts, google, Inter, mono, services, skia, withCache } from "../../../tests/support.ts"
+import { layoutText } from "../src/render/text-lines.ts"
 import * as Metrics from "../src/text/metrics.ts"
 
 const line = (family?: string) =>
@@ -612,6 +613,48 @@ it.effect("reports characters the shaper cannot find in the loaded fonts", () =>
     expect(missing("Жук 映画 🎬‍✓")).toBe("映画🎬")
     // A variation selector picks how the character before it is drawn: it needs no glyph of its own.
     expect(missing("✓\uFE0F ✓\uFE0E")).toBe("")
+  }).pipe(Effect.provide(services)),
+)
+
+it.effect("lays a paragraph out for its lines without its clusters, each piece with its stretch of the text", () =>
+  Effect.gen(function* () {
+    const { fonts } = yield* Assets.fonts({ fonts: [Inter] })
+    const runs = [
+      { text: "Año ", size: 40, key: Inter.name },
+      { text: "nuevo, película", size: 60, key: Inter.name },
+    ]
+    const laid = Metrics.lay(fonts, runs, 0, { width: 320 })
+    expect(laid.lines.length).toBeGreaterThan(1)
+    // A piece's stretch is in bytes of the text, which "ñ" and "í" take two of.
+    const bytes = new TextEncoder().encode(laid.text)
+    const decoder = new TextDecoder()
+    const said = (run: number) =>
+      laid.lines
+        .flatMap((line) => line.pieces.filter((piece) => piece.run === run))
+        .map((piece) => decoder.decode(bytes.subarray(piece.start, piece.end)).trimEnd())
+        .join(" ")
+    expect([said(0), said(1)]).toEqual(["Año", "nuevo, película"])
+    expect(laid.lines.flatMap((line) => line.clusters)).toEqual([])
+    // Asked for its ink, it gives its clusters, and a piece is what its clusters cover.
+    const inspected = Metrics.lay(fonts, runs, 0, { width: 320, inspect: true })
+    for (const line of inspected.lines) {
+      for (const piece of line.pieces) {
+        const clusters = line.clusters.filter((cluster) => cluster.run === piece.run)
+        expect(clusters.length).toBeGreaterThan(0)
+        expect([piece.start, piece.end]).toEqual([
+          Math.min(...clusters.map((cluster) => cluster.start)),
+          Math.max(...clusters.map((cluster) => cluster.end)),
+        ])
+      }
+    }
+    expect(inspected.lines.map((line) => line.pieces)).toEqual(laid.lines.map((line) => line.pieces))
+    // The lines a text is drawn in are cut at those stretches, a character's bytes kept together.
+    const lines = layoutText(
+      { _tag: "Text", x: 0, y: 0, text: "Año nuevo, película", fontSize: 60, fill: "#000000", maxWidth: 320 },
+      fonts,
+    ).lines.map((line) => line.pieces.map((piece) => piece.text.trimEnd()).join(""))
+    expect(lines.join(" ")).toBe("Año nuevo, película")
+    expect(lines.length).toBeGreaterThan(1)
   }).pipe(Effect.provide(services)),
 )
 
