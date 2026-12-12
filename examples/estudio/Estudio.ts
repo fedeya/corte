@@ -92,9 +92,5 @@ const Turntable = Video.view({
 })
 
 export default Film.entry(
-  Film.make({
-    video,
-    assets: { sources: [Studio] },
-    timeline: () => Film.shot(Turntable, Effect.void, { length: `${seconds} seconds` }),
-  }),
+  Film.make({ video, timeline: () => Film.shot(Turntable, Effect.void, { length: `${seconds} seconds` }) }),
 )

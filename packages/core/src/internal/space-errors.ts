@@ -1,3 +1,4 @@
+import { GpuError } from "./gpu.ts"
 import * as Schema from "effect/Schema"
 import { FfmpegUnavailableError } from "./ffmpeg.ts"
 
@@ -187,5 +188,54 @@ export class SpaceError extends Schema.TaggedError<SpaceError>("corte/Space/Spac
 
   override get message(): string {
     return this.reason.message
+  }
+}
+
+/**
+ * A mesh or a texture a 3D source reads, by its key, failed to load.
+ *
+ * @category errors
+ */
+export class PartUnreadableError extends Schema.TaggedError<PartUnreadableError>("corte/Space/PartUnreadableError")(
+  "PartUnreadableError",
+  { part: Schema.String, cause: SpaceError },
+) {
+  override get message(): string {
+    return `Cannot load "${this.part}": ${this.cause.message}`
+  }
+}
+
+/**
+ * A 3D frame names a mesh, texture, normal map, animation clip, surface or panorama that the source
+ * doesn't hold, or asks of it what it can't do. `at` is where in the world, as
+ * `things[2].texture`, `sky.panorama` or `exposures[1].things[2].texture` for a shutter sample.
+ * `field` is the field there, `named` the name it gives, and `issue` says what's wrong.
+ *
+ * @category errors
+ */
+export class InvalidPartError extends Schema.TaggedError<InvalidPartError>("corte/Space/InvalidPartError")(
+  "InvalidPartError",
+  {
+    at: Schema.String,
+    field: Schema.Literals(["mesh", "texture", "normalMap", "animation", "materials", "panorama"]),
+    named: Schema.String,
+    issue: Schema.String,
+  },
+) {
+  override get message(): string {
+    return `${this.at}: ${this.issue}`
+  }
+}
+
+/**
+ * The GPU it draws on failed.
+ *
+ * @category errors
+ */
+export class GpuFailedError extends Schema.TaggedError<GpuFailedError>("corte/Space/GpuFailedError")("GpuFailedError", {
+  cause: GpuError,
+}) {
+  override get message(): string {
+    return this.cause.message
   }
 }

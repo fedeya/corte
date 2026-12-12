@@ -1,12 +1,13 @@
 import * as Context from "effect/Context"
 import * as Duration from "effect/Duration"
 import * as Effect from "effect/Effect"
+import * as Semaphore from "effect/Semaphore"
 import type * as Pixels from "../pixels.ts"
 
 // Sources drawn on other threads, and filters, which draw as sources do. A `Pixels.source` or a
 // `Pixels.filter` loads what it needs once, on the render's own thread, as data its Schema
 // describes, and draws with a pure function of its params, that data and its inputs: a thread
-// that loads the same film finds the source among the film's declared ones, is sent the
+// that loads the same module finds a unique definition, is sent the
 // data once, and draws it the same. Sources corte draws in Skia or on the GPU, shaders and 3D,
 // aren't drawn by such a function and stay where they're prepared.
 
@@ -39,18 +40,41 @@ export type Form =
       readonly bind: (sent: Sent | undefined) => Effect.Effect<Pixels.FilterDrawer["fill"], string>
     }
 
-// The sources and filters a film draws with a function of its own, by value: a thread finds the
-// one a film declares here.
-const forms = new WeakMap<Pixels.Any, Form>()
-
-/** Records how a thread draws `made`, a source or filter drawn by a function of the film's own. */
-export const drawnByFunction = <A extends Pixels.Any>(made: A, form: Form): A => {
-  forms.set(made, form)
-  return made
+// A worker imports just one entry. Collect its module-level drawings during that
+// import only. The main thread also checks the actual definition by identity:
+// another module, an ambiguous name or a new closure stays on the main thread.
+const imports = Semaphore.makeUnsafe(1)
+let collecting: Map<string, Form | undefined> | undefined
+export const drawnByFunction = (name: string, form: Form): Form => {
+  if (collecting !== undefined) collecting.set(name, collecting.has(name) ? undefined : form)
+  return form
 }
 
-/** How a thread draws a declared source or filter: none for one corte draws in Skia or on the GPU. */
-export const formOf = (made: Pixels.Any): Form | undefined => forms.get(made)
+export const importing = <A, E, R>(load: Effect.Effect<A, E, R>) =>
+  imports.withPermits(1)(
+    Effect.acquireUseRelease(
+      Effect.sync(() => {
+        const captured = new Map<string, Form | undefined>()
+        collecting = captured
+        return captured
+      }),
+      (captured) => Effect.map(load, (module) => ({ module, captured })),
+      () =>
+        Effect.sync(() => {
+          collecting = undefined
+        }),
+    ),
+  )
+
+export const discover = <A, E, R>(load: Effect.Effect<A, E, R>) =>
+  Effect.flatMap(Threads, (threads) => {
+    if (threads?.definitions === undefined) return load
+    const definitions = threads.definitions
+    return Effect.map(importing(load), ({ module, captured }) => {
+      for (const [name, form] of captured) if (form !== undefined) definitions.set(name, form)
+      return module
+    })
+  })
 
 /** The data a source's `load` made, encoded by its Schema, as a thread is sent it. */
 export interface Sent {
@@ -59,14 +83,19 @@ export interface Sent {
 
 /** What a prepared drawer sends a thread: the data its `load` made, none when it loads nothing. */
 interface Movable {
+  readonly form: Form
   readonly data: Sent | undefined
 }
 
 const movable = new WeakMap<Pixels.Drawer | Pixels.FilterDrawer, Movable>()
 
 /** Marks a prepared drawer as one a thread can draw, sent `data`, what its `load` made, encoded. */
-export const movableDrawer = <D extends Pixels.Drawer | Pixels.FilterDrawer>(drawer: D, data: Sent | undefined): D => {
-  movable.set(drawer, { data })
+export const movableDrawer = <D extends Pixels.Drawer | Pixels.FilterDrawer>(
+  drawer: D,
+  data: Sent | undefined,
+  form: Form,
+): D => {
+  movable.set(drawer, { data, form })
   return drawer
 }
 
@@ -77,6 +106,8 @@ export const movableDrawer = <D extends Pixels.Drawer | Pixels.FilterDrawer>(dra
  * in a row here: one that draws faster draws here, where its pixels needn't travel.
  */
 export interface Threads {
+  readonly definitions?: Map<string, Form>
+  readonly unavailable?: (source: string) => void
   readonly worth: Duration.Duration
   readonly fill: (
     source: string,
@@ -112,6 +143,13 @@ const atOnce = Duration.millis(100)
  */
 const spread = <J extends Job>(threads: Threads, name: string, moving: Movable, here: Fill<J>): Fill<J> => {
   let slow = 0
+  const there = (canvas: Pixels.Canvas, params: unknown, job: J) => {
+    if (threads.definitions !== undefined && threads.definitions.get(name) !== moving.form) {
+      threads.unavailable?.(name)
+      return Effect.succeed(false)
+    }
+    return threads.fill(name, canvas, params, job, moving.data)
+  }
   // A thread that can't draw it never will: the source stays here.
   let place: "here" | "there" | "only here" = "here"
   const drawHere: Fill<J> = (canvas, params, job) =>
@@ -129,7 +167,7 @@ const spread = <J extends Job>(threads: Threads, name: string, moving: Movable, 
       : here(canvas, params, job)
   const drawn: Fill<J> = (canvas, params, job) =>
     place === "there"
-      ? threads.fill(name, canvas, params, job, moving.data).pipe(
+      ? there(canvas, params, job).pipe(
           Effect.flatMap((drawn) => {
             if (drawn) return Effect.void
             place = "only here"

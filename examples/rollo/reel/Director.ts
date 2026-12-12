@@ -1,6 +1,6 @@
 import { Film, Video } from "corte-video"
 import { keyAssets } from "../keys.ts"
-import { Dust, font, type Format, fps, onTwos, per, Print, Printed, Picture, wide } from "../look.ts"
+import { Dust, font, type Format, fps, onTwos, per, Printed, Picture, wide } from "../look.ts"
 import { foley, foleyAssets, key } from "../sounds.ts"
 import {
   Card,
@@ -164,7 +164,7 @@ export const director = (f: Format) => {
   })
   return Film.make({
     video: { width: f.width, height: f.height, fps },
-    assets: { fonts: [font.sign, cardFont, typeFont], images: keyAssets, sources: [Print], sounds: foleyAssets },
+    assets: { fonts: [font.sign, cardFont, typeFont], images: keyAssets, sounds: foleyAssets },
     timeline: () => Film.shot(Director, cues(sounds), { length: "18 seconds" }),
   })
 }

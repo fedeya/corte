@@ -1,7 +1,7 @@
 import { expect, it } from "@effect/vitest"
 import { Effect } from "effect"
-import { Scene, Space } from "corte-video"
-import { fonts, skia, withGpu } from "../../../tests/support.ts"
+import { Filters, Scene, Space } from "corte-video"
+import { fonts, skia, services } from "../../../tests/support.ts"
 import { spaceReady } from "../../../tests/space-support.ts"
 import { PrepareId } from "../src/internal/sources.ts"
 
@@ -100,7 +100,7 @@ it.effect.skipIf(!spaceReady)("draws what's nearest in front, whatever order the
       expect(at(50, 50).slice(0, 3)).toEqual([0, 0, 255])
       expect(at(30, 70).slice(0, 3)).toEqual([255, 0, 0])
     }
-  }).pipe(Effect.provide(withGpu)),
+  }).pipe(Effect.provide(services)),
 )
 
 it.effect.skipIf(!spaceReady)("lights what faces the light, and draws far things smaller in perspective", () =>
@@ -123,7 +123,7 @@ it.effect.skipIf(!spaceReady)("lights what faces the light, and draws far things
       things: [{ mesh: "ball", color: "#FFFFFF", position: [0, 0, -3] }],
     })
     expect(near.lit.length).toBeGreaterThan(far.lit.length * 3)
-  }).pipe(Effect.provide(withGpu)),
+  }).pipe(Effect.provide(services)),
 )
 
 it.effect.skipIf(!spaceReady)("projects a point where the picture draws it", () =>
@@ -140,7 +140,7 @@ it.effect.skipIf(!spaceReady)("projects a point where the picture draws it", () 
     expect(Math.abs((projected?.y ?? 0) - (center[1] ?? 0))).toBeLessThan(1.5)
     // Behind a perspective camera, nothing.
     expect(Space.project(camera, { x: 0, y: 0, width: 200, height: 200 }, [8, 6, 12])).toBeUndefined()
-  }).pipe(Effect.provide(withGpu)),
+  }).pipe(Effect.provide(services)),
 )
 
 it.effect.skipIf(!spaceReady)(
@@ -201,7 +201,7 @@ it.effect.skipIf(!spaceReady)(
         at: "exposures[1].things[0].mesh",
         named: "teapot",
       })
-    }).pipe(Effect.provide(withGpu)),
+    }).pipe(Effect.provide(services)),
 )
 
 it.effect.skipIf(!spaceReady)("veils only what's behind a smooth edge with a clear thing behind it", () =>
@@ -233,7 +233,7 @@ it.effect.skipIf(!spaceReady)("veils only what's behind a smooth edge with a cle
       expect(edges).toBeGreaterThan(20)
       expect(darkest).toBeLessThan(3)
     }
-  }).pipe(Effect.provide(withGpu)),
+  }).pipe(Effect.provide(services)),
 )
 
 it.effect.skipIf(!spaceReady)("draws a world in a frame through a rasterizer, under a layer's dither", () =>
@@ -266,7 +266,7 @@ it.effect.skipIf(!spaceReady)("draws a world in a frame through a rasterizer, un
               layer: {
                 resolution: 1 / 2,
                 sampling: "pixelated",
-                filters: [Scene.Filter.Dither({ palette: [ink, paper] })],
+                filters: [Filters.Dither.with({ palette: [ink, paper] })],
               },
               children: [Scene.Pixels(world)],
             },
@@ -279,7 +279,7 @@ it.effect.skipIf(!spaceReady)("draws a world in a frame through a rasterizer, un
       colors.add([pixels[index], pixels[index + 1], pixels[index + 2]].join())
     }
     expect(colors).toEqual(new Set(["42,26,23", "233,222,200"]))
-  }).pipe(Effect.provide(withGpu)),
+  }).pipe(Effect.provide(services)),
 )
 
 /** The area of a mesh's triangles that face +z, its front cap when it's extruded. */

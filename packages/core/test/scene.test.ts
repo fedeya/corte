@@ -1,6 +1,6 @@
 import { expect, it } from "@effect/vitest"
 import { Effect, Schema } from "effect"
-import { Scene } from "corte-video"
+import { Filters, Scene } from "corte-video"
 import { skia, services } from "../../../tests/support.ts"
 
 const describe = Scene.Node.match({
@@ -140,20 +140,23 @@ it("decodes gradients and filters by tag, and clamps them", () => {
   ).toEqual({ _tag: "Linear", from: { x: 0, y: 0 }, to: { x: 0, y: 10 }, stops: [{ offset: 0, color: "#000000" }] })
 
   // A filter is its name and its params as data: they're decoded as it draws.
-  expect(Scene.Filter.Dither({ palette: ["#000", "#FFF"], bias: 3 })).toEqual({
+  expect(Schema.decodeSync(Scene.Filter)(Filters.Dither.with({ palette: ["#000", "#FFF"], bias: 3 }))).toEqual({
     filter: "corte/Dither",
     params: { palette: ["#000", "#FFF"], bias: 3 },
   })
-  expect(Scene.Filter.Grain({ amount: 0.1 })).toEqual({ filter: "corte/Grain", params: { amount: 0.1 } })
-  expect(Schema.decodeSync(Scene.Filter)(Scene.Filter.Posterize({ levels: 4 }))).toEqual({
+  expect(Schema.decodeSync(Scene.Filter)(Filters.Grain.with({ amount: 0.1 }))).toEqual({
+    filter: "corte/Grain",
+    params: { amount: 0.1 },
+  })
+  expect(Schema.decodeSync(Scene.Filter)(Filters.Posterize.with({ levels: 4 }))).toEqual({
     filter: "corte/Posterize",
     params: { levels: 4 },
   })
-  expect(Scene.Filter.Displace({ amount: 2, size: 12, seed: 3 })).toEqual({
+  expect(Schema.decodeSync(Scene.Filter)(Filters.Displace.with({ amount: 2, size: 12, seed: 3 }))).toEqual({
     filter: "corte/Displace",
     params: { amount: 2, size: 12, seed: 3 },
   })
-  expect(Scene.Filter.Holes({ amount: 0.3, size: 1.5, softness: undefined })).toEqual({
+  expect(Schema.decodeSync(Scene.Filter)(Filters.Holes.with({ amount: 0.3, size: 1.5, softness: undefined }))).toEqual({
     filter: "corte/Holes",
     params: { amount: 0.3, size: 1.5 },
   })

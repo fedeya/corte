@@ -40,20 +40,35 @@ const Tinted = Pixels.source("Tinted", {
   },
 })
 
-const Shown = Video.view({
-  name: "Shown",
-  view: (h) => h.pixels.source(Gray.with({})).geometry({ at: { x: 0, y: 0 }, width: 20, height: 20 }),
-})
+const shownWith = (gray: Pixels.Source<Record<never, never>>) =>
+  Video.view({
+    name: "Shown",
+    view: (h) => h.pixels.source(gray.with({})).geometry({ at: { x: 0, y: 0 }, width: 20, height: 20 }),
+  })
 
 const film = Film.make({
   video: { width: 20, height: 20, fps: 10 },
-  // Gray twice, as a list built from parts might have it: it gets ready once.
-  assets: { ...fonts, sources: [Gray, Tinted, Gray] },
-  timeline: () => Film.shot(Shown, Effect.sleep("1 second")),
+  assets: fonts,
+  timeline: () =>
+    Effect.gen(function* () {
+      const gray = yield* Gray.prepare
+      yield* Tinted.prepare
+      yield* Gray.prepare
+      yield* Film.shot(shownWith(gray), Effect.sleep("1 second"))
+    }),
 })
 
 describe("What a source of pixels needs", () => {
   it("is what the film needs, for every source in the list", () => {
+    expectTypeOf<typeof Gray>().not.toHaveProperty("with")
+    expectTypeOf<typeof Gray>().not.toExtend<Pixels.Source<never>>()
+    const assets = { ...fonts, sources: [Gray] }
+    // @ts-expect-error: a variable must not smuggle a service requirement into the film's files.
+    Film.make({ video: { width: 20, height: 20, fps: 10 }, assets, timeline: () => Effect.void })
+    // @ts-expect-error: BigInt must encode to JSON to cross the scene boundary.
+    Pixels.source("Bad", { params: Schema.BigInt, draw: () => {} })
+    const large = Pixels.source("Large", { params: Schema.BigIntFromString, draw: () => {} })
+    expect([4n].map(large.with)[0]?.params).toBe("4")
     expectTypeOf<Pixels.Services<typeof Gray>>().toEqualTypeOf<Level>()
     expectTypeOf<Pixels.Services<typeof Gray | typeof Tinted>>().toEqualTypeOf<Level | Tone>()
     // @ts-expect-error: the film needs Level and Tone, for Film.provide.

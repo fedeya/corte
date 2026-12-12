@@ -16,6 +16,9 @@ import * as Cut from "../cut.ts"
 import type { View } from "../film.ts"
 import { CutProvider } from "../internal/cut-provider.ts"
 import type { ReadsOnly } from "../internal/reads.ts"
+import * as Sources from "../internal/sources.ts"
+import * as Pixels from "../pixels.ts"
+import * as Assets from "../render/assets.ts"
 import * as Scene from "../scene.ts"
 import * as Clock from "../internal/clock.ts"
 import * as DrawnBy from "../internal/drawn-by.ts"
@@ -150,6 +153,8 @@ export class SceneTreeError extends Schema.TaggedError<SceneTreeError>("corte/Vi
       InvalidTreeError,
       PreviewUnavailableError,
       InvalidSharedValueError,
+      Pixels.SourceError,
+      Assets.AssetError,
     ]),
   },
 ) {
@@ -295,6 +300,18 @@ const sceneNodeOf = Effect.fnUntraced(function* (
     )
   }
 
+  const bindings = node.props["corte/bindings"]
+  if (Sources.isBindings(bindings)) {
+    const use = yield* Sources.Using
+    if (use !== undefined) {
+      for (const made of bindings.values) {
+        if (made === undefined) {
+          return yield* treeError("Give the view a source or filter called with .with(params)", view)
+        }
+        yield* use(made).pipe(Effect.mapError((reason) => new SceneTreeError({ reason })))
+      }
+    }
+  }
   switch (node.tag) {
     case "group":
     case "layer": {
@@ -1017,6 +1034,8 @@ const alone =
         })
       case "InvalidTreeError":
       case "PreviewUnavailableError":
+      case "SourceError":
+      case "AssetError":
       case "InvalidSharedValueError":
         return error
     }

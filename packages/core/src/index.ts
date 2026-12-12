@@ -34,6 +34,12 @@ export * as Cut from "./cut.ts"
  */
 export * as Easing from "./easing.ts"
 /**
+ * Layer filters. Apply `Filters.Grain.with({ amount: 0.08 })` beside a film's own `Pixels.filter`.
+ *
+ * @category authoring
+ */
+export * as Filters from "./filters.ts"
+/**
  * A film, from its timeline to its frames. The timeline is an Effect run in film time: `Film.shot`
  * puts a view on screen, `Film.overlay` draws over it, `Film.now` and `Film.until` read and wait on
  * the film's clock. `Film.make` makes a film of it, a value `Film.provide` gives services and
@@ -128,7 +134,7 @@ export * as Movie from "./render/movie.ts"
 export * as Path from "./path.ts"
 /**
  * Pixels drawn by code: `Pixels.source`, a pure function from params to pixels that a frame shows
- * with `h.pixels`, and `Pixels.shader`, a source written in SkSL.
+ * with `h.pixels`, and `Pixels.filter`, which processes a layer. Both take JavaScript or SkSL.
  *
  * @category authoring
  */

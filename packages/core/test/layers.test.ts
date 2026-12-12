@@ -1,6 +1,6 @@
 import { expect, it } from "@effect/vitest"
 import { Effect, FileSystem, Path, Schema } from "effect"
-import { Assets, Scene, Video, VideoUI } from "corte-video"
+import { Filters, Assets, Scene, Video, VideoUI } from "corte-video"
 import * as Layers from "../src/render/layers.ts"
 import * as Layout from "../src/render/layout.ts"
 import { fonts, services, skia, withCache } from "../../../tests/support.ts"
@@ -408,7 +408,7 @@ it.effect(
           }),
         )
 
-      const pattern = yield* dithered(Scene.Filter.Dither({ palette: [ink, paper] }))
+      const pattern = yield* dithered(Filters.Dither.with({ palette: [ink, paper] }))
       expect(colorsOf(pattern)).toEqual(new Set([ink, paper]))
       // Lighter to the right: a column holds more paper the lighter its gray.
       const shares = [10, 40, 60, 80, 110].map((column) => shareAt(pattern, column, paper))
@@ -417,20 +417,20 @@ it.effect(
       expect(shares[4]).toBeGreaterThan(0.75)
 
       // Without a pattern each pixel takes the nearest color: dark on the left half, light on the right.
-      const nearest = yield* dithered(Scene.Filter.Dither({ palette: [ink, paper], pattern: "none" }))
+      const nearest = yield* dithered(Filters.Dither.with({ palette: [ink, paper], pattern: "none" }))
       expect(shareAt(nearest, 30, ink)).toBe(1)
       expect(shareAt(nearest, 90, paper)).toBe(1)
 
       // A bias pushes everything to one end of the palette.
-      expect(colorsOf(yield* dithered(Scene.Filter.Dither({ palette: [ink, paper], bias: -1 })))).toEqual(
+      expect(colorsOf(yield* dithered(Filters.Dither.with({ palette: [ink, paper], bias: -1 })))).toEqual(
         new Set([ink]),
       )
-      expect(colorsOf(yield* dithered(Scene.Filter.Dither({ palette: [ink, paper], bias: 1 })))).toEqual(
+      expect(colorsOf(yield* dithered(Filters.Dither.with({ palette: [ink, paper], bias: 1 })))).toEqual(
         new Set([paper]),
       )
 
       // Four colors, each where its shade is.
-      const handheld = yield* dithered(Scene.Filter.Dither({ palette: [...gameBoy], pattern: "bayer8" }))
+      const handheld = yield* dithered(Filters.Dither.with({ palette: [...gameBoy], pattern: "bayer8" }))
       expect(colorsOf(handheld)).toEqual(new Set(gameBoy))
       // The gradient's ends are nearly black and nearly white: a few dots of the next shade show.
       expect(shareAt(handheld, 0, gameBoy[0])).toBeGreaterThan(0.8)
@@ -441,7 +441,7 @@ it.effect(
 it.effect("dithers half-transparent pixels to opaque or clear, and keeps the pattern on the layer as it moves", () =>
   Effect.gen(function* () {
     const { canvas } = yield* skia()
-    const filters: ReadonlyArray<Scene.Filter> = [Scene.Filter.Dither({ palette: [ink, paper] })]
+    const filters: ReadonlyArray<Scene.Filter> = [Filters.Dither.with({ palette: [ink, paper] })]
     const veiled = yield* canvas.rgba(
       Scene.Frame({
         width: viewport.width,
@@ -500,17 +500,17 @@ it.effect("adds grain that is the same for the same seed", () =>
           }),
         }),
       )
-    const once = yield* grainy(Scene.Filter.Grain({ amount: 0.2, seed: 7 }))
-    expect(difference(once, yield* grainy(Scene.Filter.Grain({ amount: 0.2, seed: 7 })))).toBe(0)
-    expect(difference(once, yield* grainy(Scene.Filter.Grain({ amount: 0.2, seed: 8 })))).toBeGreaterThan(20)
+    const once = yield* grainy(Filters.Grain.with({ amount: 0.2, seed: 7 }))
+    expect(difference(once, yield* grainy(Filters.Grain.with({ amount: 0.2, seed: 7 })))).toBe(0)
+    expect(difference(once, yield* grainy(Filters.Grain.with({ amount: 0.2, seed: 8 })))).toBeGreaterThan(20)
     // Fractional seeds (as `Animation.random` produces) are distinct too, not truncated to an integer.
     expect(
       difference(
-        yield* grainy(Scene.Filter.Grain({ amount: 0.2, seed: 0.12 })),
-        yield* grainy(Scene.Filter.Grain({ amount: 0.2, seed: 0.87 })),
+        yield* grainy(Filters.Grain.with({ amount: 0.2, seed: 0.12 })),
+        yield* grainy(Filters.Grain.with({ amount: 0.2, seed: 0.87 })),
       ),
     ).toBeGreaterThan(20)
-    expect(colorsOf(yield* grainy(Scene.Filter.Grain({ amount: 0 })))).toEqual(new Set(["#808080"]))
+    expect(colorsOf(yield* grainy(Filters.Grain.with({ amount: 0 })))).toEqual(new Set(["#808080"]))
   }).pipe(Effect.provide(services)),
 )
 
@@ -548,11 +548,11 @@ it.effect(
         }
         return sum / count
       }
-      const fine = yield* grainy(Scene.Filter.Grain({ amount: 0.2, size: 1, seed: 3 }))
-      const medium = yield* grainy(Scene.Filter.Grain({ amount: 0.2, size: 2, seed: 3 }))
-      const defaultGrain = yield* grainy(Scene.Filter.Grain({ amount: 0.2, seed: 3 }))
-      const coarse = yield* grainy(Scene.Filter.Grain({ amount: 0.2, size: 4, seed: 3 }))
-      const huge = yield* grainy(Scene.Filter.Grain({ amount: 0.2, size: 32, seed: 3 }))
+      const fine = yield* grainy(Filters.Grain.with({ amount: 0.2, size: 1, seed: 3 }))
+      const medium = yield* grainy(Filters.Grain.with({ amount: 0.2, size: 2, seed: 3 }))
+      const defaultGrain = yield* grainy(Filters.Grain.with({ amount: 0.2, seed: 3 }))
+      const coarse = yield* grainy(Filters.Grain.with({ amount: 0.2, size: 4, seed: 3 }))
+      const huge = yield* grainy(Filters.Grain.with({ amount: 0.2, size: 32, seed: 3 }))
       expect(difference(defaultGrain, medium)).toBe(0)
       expect(roughness(medium)).toBeLessThan(roughness(fine) * 0.75)
       expect(roughness(coarse)).toBeLessThan(roughness(medium) * 0.75)
@@ -566,9 +566,9 @@ it.effect(
       }
       expect(pairsDiffer).toBeGreaterThan(100)
       // Sizes under 1 clamp to 1.
-      expect(difference(fine, yield* grainy(Scene.Filter.Grain({ amount: 0.2, size: 0.2, seed: 3 })))).toBe(0)
+      expect(difference(fine, yield* grainy(Filters.Grain.with({ amount: 0.2, size: 0.2, seed: 3 })))).toBe(0)
       // Moving the layer by whole pixels carries its grain with it.
-      const shifted = yield* grainy(Scene.Filter.Grain({ amount: 0.2, size: 2, seed: 3 }), { x: 11, y: 7 })
+      const shifted = yield* grainy(Filters.Grain.with({ amount: 0.2, size: 2, seed: 3 }), { x: 11, y: 7 })
       let matched = true
       for (let y = 0; y < viewport.height - 7; y++) {
         for (let x = 0; x < viewport.width - 11; x++) {
@@ -593,7 +593,7 @@ it.effect(
         props: Schema.Struct({}),
         view: (h) =>
           h.layer
-            .style({ resolution: 1 / 3, filters: [Scene.Filter.Dither({ palette: [ink, paper], bias: -2 })] })
+            .style({ resolution: 1 / 3, filters: [Filters.Dither.with({ palette: [ink, paper], bias: -2 })] })
             .children(h.group()),
       })
       const { scene } = yield* VideoUI.prerender(Dithered, {}, { width: 32, height: 32 })
@@ -613,12 +613,12 @@ it.effect(
       // The bias, like other animated values, is clamped to its range.
       expect(
         difference(
-          yield* dithered(Scene.Filter.Dither({ palette: [ink, paper], bias: -2 })),
-          yield* dithered(Scene.Filter.Dither({ palette: [ink, paper], bias: -1 })),
+          yield* dithered(Filters.Dither.with({ palette: [ink, paper], bias: -2 })),
+          yield* dithered(Filters.Dither.with({ palette: [ink, paper], bias: -1 })),
         ),
       ).toBe(0)
 
-      const lonely = yield* Effect.flip(dithered(Scene.Filter.Dither({ palette: [ink] })))
+      const lonely = yield* Effect.flip(dithered(Filters.Dither.with({ palette: [ink] })))
       expect(lonely.message).toMatch(/^The filter "corte\/Dither" on the layer at .+: Its params don't fit/)
       expect(lonely.message).toContain("palette")
     }).pipe(Effect.provide(services)),
@@ -725,7 +725,7 @@ it.effect("blurs a zoomed, turned picture in a layer as it draws it sharp", () =
         root: Scene.Group({
           children: [
             Scene.Rect({ at: { x: 0, y: 0 }, width: 270, height: 480, fill: "#000000" }),
-            layer({ filters: [Scene.Filter.Grain({ amount: 0.07, seed: 3 })] }, [shot]),
+            layer({ filters: [Filters.Grain.with({ amount: 0.07, seed: 3 })] }, [shot]),
           ],
         }),
       })

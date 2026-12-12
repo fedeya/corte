@@ -1,4 +1,4 @@
-import { Animation, type Assets, Easing, type Moment, Scene, Text, Video } from "corte-video"
+import { Filters, Animation, type Assets, Easing, type Moment, Scene, Text, Video } from "corte-video"
 import { Duration, Result } from "effect"
 import { type Era, height, width } from "./timeline.ts"
 
@@ -151,7 +151,7 @@ export const Film = (h: Video.H, now: Video.Now, stock: Stock, ...children: Read
         h.layer
           .geometry(full)
           .style({
-            filters: [Scene.Filter.Grain({ amount: grain, seed: frame })],
+            filters: [Filters.Grain.with({ amount: grain, seed: frame })],
             color: { brightness: light, contrast: 1.1 },
           })
           .children(

@@ -9,6 +9,7 @@ import type * as Stdio from "effect/Stdio"
 import * as CliError from "effect/cli/CliError"
 import type * as Assets from "@corte/core/Assets"
 import * as Film from "@corte/core/Film"
+import * as SourceThreads from "@corte/core/internal/source-threads"
 import * as Rate from "@corte/core/internal/rate"
 import * as Shots from "@corte/core/internal/shots"
 import * as Rasterizer from "@corte/core/Rasterizer"
@@ -65,14 +66,16 @@ export const canvasFor = (assets: Assets.Loaded, size: Size) =>
 const load = Effect.fn("CLI.loadFilm")(function* (source: string) {
   const path = yield* Path.Path
   const url = yield* path.toFileUrl(path.resolve(source))
-  const module: unknown = yield* Effect.tryPromise({
-    try: () => import(url.href),
-    catch: (cause) =>
-      new CliError.UserError({
-        userMessage: `Cannot load the film ${source}: ${cause instanceof Error ? cause.message : String(cause)}`,
-        cause,
-      }),
-  })
+  const module: unknown = yield* SourceThreads.discover(
+    Effect.tryPromise({
+      try: () => import(url.href),
+      catch: (cause) =>
+        new CliError.UserError({
+          userMessage: `Cannot load the film ${source}: ${cause instanceof Error ? cause.message : String(cause)}`,
+          cause,
+        }),
+    }),
+  )
   const film = Predicate.hasProperty(module, "default") ? module.default : undefined
   // A module loaded at run time has no types left to check: `Film.entry` checked them.
   if (Film.isEntry(film)) return film

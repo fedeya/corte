@@ -249,7 +249,7 @@ Every built-in transition is built on `Transition.make`. For custom choreography
 import { Effect, Schema } from "effect"
 import { Easing, Film, Pixels, Transition, Video } from "corte-video"
 
-const Burn = Pixels.shader("Burn", {
+const Burn = Pixels.source("Burn", {
   params: Schema.Struct({ progress: Schema.Finite }),
   inputs: ["outgoing", "incoming"],
   sksl: `
@@ -286,7 +286,6 @@ const Night = Video.view({ name: "Night", view: (h) => h.group.style({ fill: "#1
 
 export const customTransition = Film.make({
   video: { width: 1920, height: 1080, fps: 30 },
-  assets: { sources: [Burn] },
   timeline: () =>
     Effect.gen(function* () {
       yield* Film.shot(Day, Effect.sleep("2 seconds"))

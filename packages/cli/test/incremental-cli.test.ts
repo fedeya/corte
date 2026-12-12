@@ -128,6 +128,95 @@ const film = (card: string, closing = false) =>
 
 describe("corte render --incremental", () => {
   it.live(
+    "checks a shader filter's bound program and reach before reusing a segment",
+    () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem
+        yield* fs.makeDirectory(`${root}/out`, { recursive: true })
+        const folder = yield* fs.makeTempDirectoryScoped({ directory: `${root}/out` })
+        const render = (output: string) =>
+          corte(folder, `${folder}/cache`, ["render", "Film.ts", "--output", output, "--incremental"])
+        const revise = (channels: string, reach: number) =>
+          fs.writeFileString(
+            `${folder}/Film.ts`,
+            `
+        import { Schema } from "effect"
+        import { Film, Pixels, Scene, Video } from "corte-video"
+        const Tint = Pixels.filter("Tint", {
+          params: Schema.Struct({ ink: Scene.Color, gain: Schema.Tuple([Schema.Finite, Schema.Finite]) }),
+          reach: () => ${reach},
+          sksl: "uniform shader layer; uniform float3 ink; uniform float2 gain; half4 main(float2 p) { half a = layer.eval(p).a; return half4(half3(ink.${channels} * gain.x + gain.y) * a, a); }"
+        })
+        const Card = Video.view({
+          name: "Card",
+          view: h => h.layer.geometry({ width: 160, height: 90 })
+            .style({ filters: [Tint.with({ ink: "#FF0000", gain: [1, 0] })] })
+            .children(h.rect.geometry({ width: "fill", height: "fill" }).style({ fill: "#FFFFFF" }))
+        })
+        export default Film.entry(Film.make({
+          video: { width: 160, height: 90, fps: 10 },
+          timeline: () => Film.shot(Card, { length: "1 second" })
+        }))
+      `,
+          )
+        yield* revise("rgb", 0)
+        const first = yield* render("red.mp4")
+        expect(first.code, JSON.stringify(first.answer)).toBe(0)
+        expect((yield* colorAt(`${folder}/red.mp4`, 0))[0]).toBeGreaterThan(240)
+        expect((yield* render("same.mp4")).answer).toMatchObject({ incremental: { segments: { framesReused: 10 } } })
+        yield* revise("bgr", 0)
+        expect((yield* render("blue.mp4")).answer).toMatchObject({ incremental: { segments: { reused: 0 } } })
+        expect((yield* colorAt(`${folder}/blue.mp4`, 0))[2]).toBeGreaterThan(240)
+        yield* revise("bgr", 2)
+        expect((yield* render("wider.mp4")).answer).toMatchObject({ incremental: { segments: { reused: 0 } } })
+      }).pipe(Effect.scoped, Effect.provide(services)),
+    120_000,
+  )
+
+  it.live(
+    "redraws a custom filter when only its implementation changes",
+    () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem
+        yield* fs.makeDirectory(`${root}/out`, { recursive: true })
+        const folder = yield* fs.makeTempDirectoryScoped({ directory: `${root}/out` })
+        const render = (output: string) =>
+          corte(folder, `${folder}/cache`, ["render", "Film.ts", "--output", output, "--incremental"])
+        const revise = (color: string) =>
+          fs.writeFileString(
+            `${folder}/Film.ts`,
+            `
+        import { Schema } from "effect"
+        import { Film, Pixels, Video } from "corte-video"
+        const ink = [${color}, 255]
+        const Tint = Pixels.filter("Tint", {
+          params: Schema.Struct({}),
+          draw: ({ rgba }) => {
+            for (let i = 0; i < rgba.length; i += 4) rgba.set(ink, i)
+          }
+        })
+        const Card = Video.view({
+          name: "Card",
+          view: h => h.layer.geometry({ width: 160, height: 90 }).style({ filters: [Tint.with({})] }).children(h.group.style({ fill: "#ffffff" }))
+        })
+        export default Film.entry(Film.make({
+          video: { width: 160, height: 90, fps: 10 },
+          timeline: () => Film.shot(Card, { length: "1 second" })
+        }))
+      `,
+          )
+        yield* revise("255, 0, 0")
+        expect((yield* render("first.mp4")).code).toBe(0)
+        expect((yield* colorAt(`${folder}/first.mp4`, 0))[0]).toBeGreaterThan(240)
+        yield* revise("0, 0, 255")
+        const revised = yield* render("blue.mp4")
+        expect(revised.answer).toMatchObject({ incremental: { segments: { reused: 0 } } })
+        expect((yield* colorAt(`${folder}/blue.mp4`, 0))[2]).toBeGreaterThan(240)
+      }).pipe(Effect.scoped, Effect.provide(services)),
+    120_000,
+  )
+
+  it.live(
     "joins the segments an earlier render kept, and encodes again only those a revision changed",
     () =>
       Effect.gen(function* () {

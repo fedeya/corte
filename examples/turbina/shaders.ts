@@ -35,7 +35,7 @@ export const TripParams = Schema.Struct({
 /** A trip as a view writes it, for `Viaje.with`: anything but `t` may be left out. */
 export type Trip = Schema.Struct.MakeIn<typeof TripParams.fields>
 
-export const Viaje = Pixels.shader("Viaje", {
+export const Viaje = Pixels.source("Viaje", {
   params: TripParams,
   inputs: ["picture"],
   sksl: `

@@ -1,7 +1,7 @@
 import { expect, it } from "@effect/vitest"
 import { Effect } from "effect"
 import { Space } from "corte-video"
-import { withGpu } from "../../../tests/support.ts"
+import { services } from "../../../tests/support.ts"
 import { spaceReady } from "../../../tests/space-support.ts"
 import { PrepareId } from "../src/internal/sources.ts"
 
@@ -504,7 +504,7 @@ it.effect.skipIf(!spaceReady)("draws a tube where a cylinder laid along it is", 
     expect(differ).toBeLessThan(8)
     expect(tube.at(50, 50)[3]).toBe(255)
     expect(tube.at(50, 40)[3]).toBe(0)
-  }).pipe(Effect.provide(withGpu)),
+  }).pipe(Effect.provide(services)),
 )
 
 it.effect.skipIf(!spaceReady)("shows a tube's texture upright and the right way round seen from outside", () =>
@@ -518,5 +518,5 @@ it.effect.skipIf(!spaceReady)("shows a tube's texture upright and the right way 
     expect(at(60, 30).slice(0, 3)).toEqual([0, 0, 255])
     expect(at(40, 70).slice(0, 3)).toEqual([0, 255, 0])
     expect(at(60, 70).slice(0, 3)).toEqual([255, 255, 0])
-  }).pipe(Effect.provide(withGpu)),
+  }).pipe(Effect.provide(services)),
 )

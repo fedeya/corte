@@ -12,6 +12,7 @@ import { FfmpegUnavailableError } from "./internal/ffmpeg.ts"
 import { nativeSpaceBinders } from "./internal/gpu.ts"
 import * as Sources from "./internal/sources.ts"
 import {
+  PartUnreadableError,
   InvalidPanoramaError,
   InvalidSurfacesError,
   InvalidTangentsError,
@@ -1108,6 +1109,9 @@ export const combine = (parts: ReadonlyArray<Part>): Mesh => {
 // Meshes made elsewhere: OBJ and glTF files, read once when their source gets ready.
 
 export {
+  PartUnreadableError,
+  InvalidPartError,
+  GpuFailedError,
   InvalidGltfError,
   InvalidObjError,
   InvalidPanoramaError,
@@ -2086,9 +2090,7 @@ export interface Exposures<Names extends string = string, Panoramas extends stri
  * @category type-level
  */
 export type MeshName<S> =
-  S extends Pixels.Source<World<infer Names, infer _P> | Exposures<infer Names, infer _P>, infer _R, infer _E>
-    ? Names
-    : never
+  S extends Pixels.Source<World<infer Names, infer _P> | Exposures<infer Names, infer _P>> ? Names : never
 
 /**
  * The names of a 3D source's panoramas, for a world or a sky built apart from its `with`:
@@ -2098,9 +2100,7 @@ export type MeshName<S> =
  * @category type-level
  */
 export type PanoramaName<S> =
-  S extends Pixels.Source<World<infer _N, infer Panoramas> | Exposures<infer _N, infer Panoramas>, infer _R, infer _E>
-    ? Panoramas
-    : never
+  S extends Pixels.Source<World<infer _N, infer Panoramas> | Exposures<infer _N, infer Panoramas>> ? Panoramas : never
 
 /**
  * Motion blur: the world as a camera sees it with its shutter open for `open` of a frame, half by
@@ -2281,10 +2281,9 @@ export const project = (
 
 /**
  * A source of pixels that draws a 3D world of these meshes, by name: made in TypeScript, or read
- * from files with `Space.file` when the film's assets load, textures to paint them with,
- * made in code or read with `Space.image`, and panoramas to light them, as `Space.Sky` says. Declare
- * it in the film's
- * `assets.sources` and show a world with `h.pixels.source(Table.with(world)).geometry(box)`; give it
+ * from files with `Space.file` on first use, textures to paint them with,
+ * made in code or read with `Space.image`, and panoramas to light them, as `Space.Sky` says.
+ * Show a world with `h.pixels.source(Table.with(world)).geometry(box)`; give it
  * `Space.shutter`'s exposures instead for motion blur.
  *
  * ```ts
@@ -2343,7 +2342,7 @@ export const source = <const Names extends string, const Panoramas extends strin
      */
     readonly panoramas?: Readonly<Record<Panoramas, Panorama | Texture | ImageFile>>
   },
-): Pixels.Source<World<Names, Panoramas> | Exposures<Names, Panoramas>, Pixels.Gpu> => {
+): Pixels.Source<World<Names, Panoramas> | Exposures<Names, Panoramas>> => {
   // Encoded and decoded by shape, so a world that doesn't encode or decode is told what's wrong with
   // it as a world, not also that it lacks the exposures it never meant to have.
   const encodeWorld = Schema.encodeSync(World)
@@ -2354,20 +2353,17 @@ export const source = <const Names extends string, const Panoramas extends strin
     input: unknown,
   ): Effect.Effect<World<string, string> | Exposures<string, string>, Schema.SchemaError> =>
     Predicate.hasProperty(input, "exposures") ? decodeExposures(input) : decodeWorld(input)
-  return {
+  return Sources.picture(
     name,
-    with: (value) => ({
-      source: name,
-      params: toJson("exposures" in value ? encodeExposures(value) : encodeWorld(value)),
-    }),
-    [Sources.PrepareId]: Effect.gen(function* () {
+    (value) => toJson("exposures" in value ? encodeExposures(value) : encodeWorld(value)),
+    Effect.gen(function* () {
       const loaded: Record<string, Mesh> = {}
       const parts: Readonly<Record<string, Mesh | MeshFile | TextShape>> = meshes
       for (const [key, mesh] of Object.entries(parts)) {
         const failed = (cause: SpaceError | Pixels.SourceError) =>
           Schema.is(Pixels.SourceError)(cause)
             ? cause
-            : new Pixels.SourceError({ source: name, reason: new Pixels.PartUnreadableError({ part: key, cause }) })
+            : new Pixels.SourceError({ source: name, reason: new PartUnreadableError({ part: key, cause }) })
         loaded[key] = !("kind" in mesh)
           ? mesh
           : mesh.kind === "file"
@@ -2382,10 +2378,7 @@ export const source = <const Names extends string, const Panoramas extends strin
               ? yield* decodeImage(texture).pipe(
                   Effect.mapError(
                     (cause) =>
-                      new Pixels.SourceError({
-                        source: name,
-                        reason: new Pixels.PartUnreadableError({ part: key, cause }),
-                      }),
+                      new Pixels.SourceError({ source: name, reason: new PartUnreadableError({ part: key, cause }) }),
                   ),
                 )
               : texture
@@ -2409,8 +2402,7 @@ export const source = <const Names extends string, const Panoramas extends strin
           }),
         ).pipe(
           Effect.mapError(
-            (cause) =>
-              new Pixels.SourceError({ source: name, reason: new Pixels.PartUnreadableError({ part, cause }) }),
+            (cause) => new Pixels.SourceError({ source: name, reason: new PartUnreadableError({ part, cause }) }),
           ),
         )
       const held = new Map<Uint8Array, Texture>()
@@ -2426,7 +2418,7 @@ export const source = <const Names extends string, const Panoramas extends strin
         if (wrong !== undefined) {
           return yield* new Pixels.SourceError({
             source: name,
-            reason: new Pixels.PartUnreadableError({ part: key, cause: spaceError(wrong) }),
+            reason: new PartUnreadableError({ part: key, cause: spaceError(wrong) }),
           })
         }
         // Each picture its surfaces hold, decoded once however many read it.
@@ -2441,7 +2433,7 @@ export const source = <const Names extends string, const Panoramas extends strin
       const given: Readonly<Record<string, Panorama | Texture | ImageFile>> = panoramas ?? {}
       for (const [key, picture] of Object.entries(given)) {
         const unreadable = (cause: SpaceError) =>
-          new Pixels.SourceError({ source: name, reason: new Pixels.PartUnreadableError({ part: key, cause }) })
+          new Pixels.SourceError({ source: name, reason: new PartUnreadableError({ part: key, cause }) })
         const panorama =
           "kind" in picture
             ? yield* decodePanorama(picture).pipe(Effect.mapError(unreadable))
@@ -2472,5 +2464,5 @@ export const source = <const Names extends string, const Panoramas extends strin
       }
       return drawer
     }),
-  }
+  )
 }

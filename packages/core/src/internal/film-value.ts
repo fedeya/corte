@@ -16,8 +16,6 @@ import type * as Captions from "../captions.ts"
 import type * as Cut from "../cut.ts"
 import type { FramedLayout } from "./cut.ts"
 import * as Internal from "./film-impl.ts"
-import type { Gpu } from "./gpu.ts"
-import type * as Pixels from "../pixels.ts"
 import { FrameRate } from "./rate.ts"
 import type * as Assets from "../render/assets.ts"
 import * as Scene from "../scene.ts"
@@ -84,22 +82,15 @@ export interface Film<out Props = NoProps, out E = never, out R = never> extends
   readonly props: Schema.Codec<Props, unknown>
   /** corte's own: what `Film.prepare` runs, with the props decoded. */
   [Internal.PrepareId](props: Props): Effect.Effect<Prepared<E>, E | PrepareError, R | PrepareRequirements>
-  /** corte's own: the sources it declares, among which a render's thread finds the one it draws. */
-  readonly [Internal.SourcesId]: ReadonlyArray<Pixels.Any>
 }
 
 /**
- * What `corte` provides a film: the platform, the GPU that `Space` and shaders draw on, and the
+ * What `corte` provides a film: the platform and the
  * `Speech.Synthesizer` that says its voices' lines with the models `corte install speech` downloads.
  *
  * @category type-level
  */
-export type Provided =
-  | FileSystem.FileSystem
-  | Path.Path
-  | ChildProcessSpawner.ChildProcessSpawner
-  | Gpu
-  | Speech.Synthesizer
+export type Provided = FileSystem.FileSystem | Path.Path | ChildProcessSpawner.ChildProcessSpawner | Speech.Synthesizer
 
 /**
  * A film the command can run: one that needs nothing besides what the command provides, as
@@ -149,12 +140,7 @@ export type NoProps = typeof NoProps.Type
  * @category constructors
  */
 export const entry = <Props, E, R>(film: Film<Props, E, R> & Unprovided<R>): Entry<Props, E, R> =>
-  new Internal.EntryImpl({
-    video: film.video,
-    props: film.props,
-    prepare: (props) => film[Internal.PrepareId](props),
-    sources: film[Internal.SourcesId],
-  })
+  new Internal.EntryImpl({ video: film.video, props: film.props, prepare: (props) => film[Internal.PrepareId](props) })
 
 /**
  * What `Film.entry` asks of a film besides being one: nothing when it needs only what the command
@@ -278,7 +264,6 @@ const provideLayer = <Props, E, R, ROut, E2, RIn>(
       Layer.build(layer).pipe(
         Effect.flatMap((context) => self[Internal.PrepareId](props).pipe(Effect.provide(context))),
       ),
-    sources: self[Internal.SourcesId],
   })
 
 /**
@@ -520,6 +505,10 @@ export type PrepareError = Schema.SchemaError | PlatformError.PlatformError | As
  * and lays its timeline out, which says how long it lasts and what each frame draws. It needs a
  * `Scope`: what the film was provided lasts as long as it. Props from JSON go through
  * `Film.decodeInput` first.
+ *
+ * A timeline loads data explicitly with `yield* Terrain.prepare`. The first frame that uses
+ * a shader or 3D source compiles its program or loads its models. A failure there reaches
+ * `sceneAt` as a `SceneTreeError` with the original `SourceError` or `AssetError` as its reason.
  *
  * The props are checked against the film's Schema even when they type-check: a
  * `Film<unknown, E, R>`, such as an entry in a list of films, takes any props, and a wrong one

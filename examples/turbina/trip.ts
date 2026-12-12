@@ -1,4 +1,4 @@
-import { Easing, Animation, Cut, Moment, Scene, type Space, Video } from "corte-video"
+import { Filters, Easing, Animation, Cut, Moment, Scene, type Space, Video } from "corte-video"
 import { Option, Schema } from "effect"
 import { landscape, mill, missing, spinAt } from "./act1.ts"
 import {
@@ -255,7 +255,7 @@ export const Bit = Video.view({
         .style({
           resolution: resolution,
           sampling: "pixelated",
-          filters: [Scene.Filter.Dither({ palette: palette.colors, pattern: "bayer4" })],
+          filters: [Filters.Dither.with({ palette: palette.colors, pattern: "bayer4" })],
         })
         .children(
           h.group

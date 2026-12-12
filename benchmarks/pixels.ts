@@ -2,7 +2,7 @@ import { BunRuntime, BunServices } from "@effect/platform-bun"
 import { Clock, Console, Effect, FileSystem, Path, Ref, Schedule, Schema, Stdio, Stream } from "effect"
 import { FetchHttpClient } from "effect/http"
 import { ChildProcess, ChildProcessSpawner } from "effect/process"
-import { Film, Movie, Pixels, Skia, Speech } from "corte-video"
+import { Film, Movie, Skia, Speech } from "corte-video"
 
 // How fast films that draw pixels of their own render, next to one that draws only vectors: a slice
 // of Turbina in 3D on the GPU, one through its trip (a shader over a scene drawn to a texture), and
@@ -116,7 +116,7 @@ const main = Effect.gen(function* () {
   }
 }).pipe(
   Effect.scoped,
-  Effect.provide([Speech.layer(), Speech.transcriber, Pixels.Gpu.layer]),
+  Effect.provide([Speech.layer(), Speech.transcriber]),
   Effect.provide([BunServices.layer, FetchHttpClient.layer]),
 )
 

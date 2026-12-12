@@ -4,6 +4,7 @@
 import * as Effect from "effect/Effect"
 import type * as Schema from "effect/Schema"
 import * as Color from "../internal/color.ts"
+import { FilterTrace } from "../internal/filter-trace.ts"
 import * as Filters from "../internal/filters.ts"
 import { type NativeSpaceBinding, type WorldFrame, nativeSpaceBinders } from "../internal/gpu.ts"
 import * as Measure from "../internal/measure.ts"
@@ -509,7 +510,13 @@ const reachOf = (filters: ReadonlyMap<string, Pixels.FilterDrawer>) =>
     for (const { filter, params } of layer.filters ?? []) {
       const drawer = filters.get(filter)
       if (drawer === undefined) return yield* new MissingAsset({ kind: "filter", key: filter })
-      reach += yield* drawer.reach(given(params)).pipe(Effect.mapError(onLayer(path)))
+      const input = given(params)
+      const distance = yield* drawer.reach(input).pipe(Effect.mapError(onLayer(path)))
+      if (!Filters.isBuiltIn(filter)) {
+        const trace = yield* FilterTrace
+        if (trace !== undefined) yield* trace(filter, drawer, input, distance).pipe(Effect.mapError(onLayer(path)))
+      }
+      reach += distance
     }
     return reach
   })

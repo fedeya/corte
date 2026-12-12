@@ -1,8 +1,9 @@
 import * as Component from "effect/ui/Component"
 import * as View from "effect/ui/View"
-import * as Predicate from "effect/Predicate"
 import * as Schema from "effect/Schema"
 import { type Clip, timeAt } from "../internal/footage-clip.ts"
+import type * as Pixel from "../pixels.ts"
+import * as Sources from "../internal/sources.ts"
 import * as VectorPath from "../path.ts"
 import type * as Assets from "../render/assets.ts"
 import * as Scene from "../scene.ts"
@@ -347,17 +348,25 @@ class Layer<Msg, R = never> extends Group<Msg, R> {
    */
   override style(style: GroupStyle & LayerStyle): this {
     const { filters } = style
-    return merge(this, filters === undefined ? style : { ...style, filters: filters.flat().filter(Predicate.isObject) })
+    if (filters === undefined) {
+      const styled = merge(this, style)
+      return "filters" in style ? styled.prop("corte/bindings", undefined) : styled
+    }
+    const calls = filters.flat().filter((value) => value !== false && value !== null && value !== undefined)
+    return merge(this, { ...style, filters: calls.map(({ filter, params }) => ({ filter, params })) }).prop(
+      "corte/bindings",
+      new Sources.Bindings(calls.map((call) => call[Sources.Owner])),
+    )
   }
 }
 
 /**
  * A filter as a layer's style takes it: one, or a hole (`false`, `null`, `undefined`), so a filter
- * that only some frames have is written in place: `worn && Scene.Filter.Holes({ ... })`.
+ * that only some frames have is written in place: `worn && Filters.Holes.with({ ... })`.
  *
  * @category views
  */
-export type FilterInput = typeof Scene.Filter.Encoded | false | null | undefined
+export type FilterInput = Pixel.FilterCall | false | null | undefined
 
 /**
  * How a layer's pixels are drawn, as its style takes it. Its `filters` are filters or lists of
@@ -783,7 +792,7 @@ class VideoClip<Msg, R = never> extends View.ElementBuilder<Msg, R> {
 }
 
 /**
- * Pixels drawn by a declared source, filling its box: `h.pixels.source(Rings.with({ phase }))`.
+ * Pixels drawn by a source, filling its box: `h.pixels.source(Rings.with({ phase }))`.
  * Its children are `h.texture`s, drawn first and handed to the source by name.
  */
 class Pixels<Msg, R = never> extends Holder<Msg, R> {
@@ -802,9 +811,9 @@ class Pixels<Msg, R = never> extends Holder<Msg, R> {
     return merge(super.key(key), { key })
   }
 
-  /** What draws them: a source the film declares, with its params, as `Rings.with({ phase })` gives it. */
-  source(source: Scene.PixelsSource): this {
-    return merge(this, source)
+  /** What draws them: the source itself, with its params, as `Rings.with({ phase })` gives it. */
+  source(source: Pixel.SourceCall): this {
+    return merge(this, source).prop("corte/bindings", new Sources.Bindings([source[Sources.Owner]]))
   }
 
   /** Where its box goes and how big it is: without a size, it fills its group, as a shape. */

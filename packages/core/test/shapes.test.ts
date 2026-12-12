@@ -1,6 +1,6 @@
 import { expect, it } from "@effect/vitest"
 import { Effect, Schema, Tracer } from "effect"
-import { Assets, type Rasterizer, Scene, Video, VideoUI } from "corte-video"
+import { Filters, Pixels, Assets, type Rasterizer, Scene, Video, VideoUI } from "corte-video"
 import { expectTypeOf } from "vitest"
 import { fonts, services, skia } from "../../../tests/support.ts"
 
@@ -104,7 +104,8 @@ it.effect("asks for what each element can't draw without, in any order", () =>
     expectTypeOf(h.video.source(clip).geometry(box)).not.toExtend<Video.Content>()
     expectTypeOf(h.video.time(1).geometry(box).source(clip)).toExtend<Video.Content>()
     expectTypeOf(h.pixels.geometry(box)).not.toExtend<Video.Content>()
-    expectTypeOf(h.pixels.geometry(box).source({ source: "rings" })).toExtend<Video.Content>()
+    const rings = Pixels.source("rings", { params: Schema.Int, draw: () => {} })
+    expectTypeOf(h.pixels.geometry(box).source(rings.with(0))).toExtend<Video.Content>()
     expectTypeOf(h.texture.name("screen")).not.toExtend<Video.Content>()
     expectTypeOf(h.texture.name("screen").geometry({ width: 4, height: 4 })).toExtend<Video.Content>()
   }),
@@ -239,7 +240,7 @@ it.effect("prepares moving artwork once and writes SVG only for an explicit vect
         root: Scene.Group({
           children: [
             Scene.Group({
-              layer: { filters: [Scene.Filter.Grain({ amount: 0.2, seed: 7 })] },
+              layer: { filters: [Filters.Grain.with({ amount: 0.2, seed: 7 })] },
               children: [Scene.Rect({ at: { x: 0, y: 0 }, width: 32, height: 32, fill: "#808080" })],
             }),
             Scene.Text({ at: { x: 0, y: 50 }, text: "Skia", fontSize: 18, fill: "#ffffff" }),

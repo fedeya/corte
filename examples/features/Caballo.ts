@@ -1,5 +1,5 @@
 import { Effect, Schema } from "effect"
-import { Animation, Assets, Easing, Film, Moment, Scene, Space, Video } from "corte-video"
+import { Filters, Animation, Assets, Easing, Film, Moment, Space, Video } from "corte-video"
 import type { MeshName, Thing, Vec3 } from "corte-video/Space"
 import { inter } from "../hello-video/settings.ts"
 
@@ -250,7 +250,7 @@ const Caballo = Video.view({
     return h.group(
       h.layer
         .geometry({ width: "fill", height: "fill" })
-        .style({ resolution: 1 / 3, sampling: "pixelated", filters: [Scene.Filter.Dither({ palette: [ink, paper] })] })
+        .style({ resolution: 1 / 3, sampling: "pixelated", filters: [Filters.Dither.with({ palette: [ink, paper] })] })
         .children(
           h.pixels
             .source(
@@ -301,7 +301,7 @@ const Caballo = Video.view({
 export default Film.entry(
   Film.make({
     video,
-    assets: { fonts: [Assets.font("Inter", inter)], sources: [ChessSet] },
+    assets: { fonts: [Assets.font("Inter", inter)] },
     timeline: () =>
       Film.shot(
         Caballo,

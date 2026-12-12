@@ -2,7 +2,7 @@ import { expect, it } from "@effect/vitest"
 import { Effect, FileSystem, Path } from "effect"
 import { Space } from "corte-video"
 import type { Pixels } from "corte-video"
-import { withGpu } from "../../../tests/support.ts"
+import { services } from "../../../tests/support.ts"
 import { spaceReady } from "../../../tests/space-support.ts"
 import { PrepareId } from "../src/internal/sources.ts"
 
@@ -69,7 +69,7 @@ const Studio = Space.source("Studio", {
 const front: Space.Camera = { position: [0, 0, 5], target: [0, 0, 0], projection: { kind: "perspective", fov: 30 } }
 
 const drawn = <Names extends string, Panoramas extends string>(
-  source: Pixels.Source<Space.World<Names, Panoramas> | Space.Exposures<Names, Panoramas>, Pixels.Gpu>,
+  source: Pixels.Source<Space.World<Names, Panoramas> | Space.Exposures<Names, Panoramas>>,
   world: Space.World<Names, Panoramas>,
   size = 100,
 ) =>
@@ -113,7 +113,7 @@ it.effect.skipIf(!spaceReady)("lights a matte thing from the side its picture is
       things: [ball()],
     })
     expect(sunlit.at(50, 50)[0]).toBeGreaterThan(200)
-  }).pipe(Effect.provide(withGpu)),
+  }).pipe(Effect.provide(services)),
 )
 
 it.effect.skipIf(!spaceReady)("lights as the picture is: a grey sky of half light shows white as half light", () =>
@@ -132,7 +132,7 @@ it.effect.skipIf(!spaceReady)("lights as the picture is: a grey sky of half ligh
       things: [ball()],
     })
     expect(strong.at(50, 50)[0]).toBeGreaterThan(250)
-  }).pipe(Effect.provide(withGpu)),
+  }).pipe(Effect.provide(services)),
 )
 
 it.effect.skipIf(!spaceReady)("turns round: half a turn puts the bright side behind the other way", () =>
@@ -143,7 +143,7 @@ it.effect.skipIf(!spaceReady)("turns round: half a turn puts the bright side beh
       things: [ball()],
     })
     expect(turned.at(18, 50)[0] ?? 0).toBeGreaterThan((turned.at(82, 50)[0] ?? 0) * 2)
-  }).pipe(Effect.provide(withGpu)),
+  }).pipe(Effect.provide(services)),
 )
 
 it.effect.skipIf(!spaceReady)("reflects the picture sharp in a mirror, and its average in something rough", () =>
@@ -169,7 +169,7 @@ it.effect.skipIf(!spaceReady)("reflects the picture sharp in a mirror, and its a
     const [roughMiddle = 0] = rough.at(50, 50)
     expect(mirrorMiddle).toBeLessThan(40)
     expect(roughMiddle).toBeGreaterThan(mirrorMiddle + 30)
-  }).pipe(Effect.provide(withGpu)),
+  }).pipe(Effect.provide(services)),
 )
 
 it.effect.skipIf(!spaceReady)("is drawn where nothing covers; not shown, the background or nothing is", () =>
@@ -205,7 +205,7 @@ it.effect.skipIf(!spaceReady)("is drawn where nothing covers; not shown, the bac
     })
     expect(sharp.at(60, 50)[0]).toBe(255)
     expect(blurred.at(60, 50)[0] ?? 255).toBeLessThan(240)
-  }).pipe(Effect.provide(withGpu)),
+  }).pipe(Effect.provide(services)),
 )
 
 it.effect.skipIf(!spaceReady)("reads an HDR file's light brighter than white", () =>
@@ -229,7 +229,7 @@ it.effect.skipIf(!spaceReady)("reads an HDR file's light brighter than white", (
       // Four eighths: half light, #BCBCBC.
       for (const channel of at(50, 50).slice(0, 3)) expect(Math.abs(channel - 188)).toBeLessThan(6)
     }),
-  ).pipe(Effect.provide(withGpu)),
+  ).pipe(Effect.provide(services)),
 )
 
 it.effect.skipIf(!spaceReady)("names the panoramas a source has when a world names one it lacks", () =>
@@ -241,7 +241,7 @@ it.effect.skipIf(!spaceReady)("names the panoramas a source has when a world nam
       things: [],
     }).pipe(Effect.flip)
     expect(String(failed.message)).toContain('No panorama is named "sunset"; there are half, grey, black')
-  }).pipe(Effect.provide(withGpu)),
+  }).pipe(Effect.provide(services)),
 )
 
 it("takes a panorama sky only from a source with that panorama", () => {
@@ -288,7 +288,7 @@ it.effect.skipIf(!spaceReady)("refuses a panorama sky it can't draw as written, 
         things: [],
       }),
     ).toContain("set the sky's `strength` instead")
-  }).pipe(Effect.provide(withGpu)),
+  }).pipe(Effect.provide(services)),
 )
 
 it.effect.skipIf(!spaceReady)("refuses a panorama that isn't all round, and an HDR as a texture", () =>
@@ -310,7 +310,7 @@ it.effect.skipIf(!spaceReady)("refuses a panorama that isn't all round, and an H
       const clipped = yield* Painted[PrepareId].pipe(Effect.flip)
       expect(clipped.message).toContain("give it to the source's panoramas")
     }),
-  ).pipe(Effect.provide(withGpu)),
+  ).pipe(Effect.provide(services)),
 )
 
 it.effect.skipIf(!spaceReady)("says to hide a shown sky to paint a background", () =>
@@ -322,5 +322,5 @@ it.effect.skipIf(!spaceReady)("says to hide a shown sky to paint a background", 
       things: [],
     }).pipe(Effect.flip)
     expect(String(failed.message)).toContain("give the sky `shown: false`")
-  }).pipe(Effect.provide(withGpu)),
+  }).pipe(Effect.provide(services)),
 )

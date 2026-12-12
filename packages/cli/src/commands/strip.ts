@@ -51,22 +51,14 @@ const fromFile = Effect.fn("CLI.strip.fromFile")(function* (
   }
   const frames = yield* Monitor.spinning(`reading ${shown.length} frames`, Played.stills(file, shown, size))
   // Labeled in corte's default font, Inter, as a film that declares none is: without it, unlabeled.
-  const fonts = yield* Assets.fonts({})
+  const assets = yield* Assets.load({}, { width: size.width, fps: rendered.fps })
   const pictures = frames.map((rgba, index): Strip.Picture => ({
     png: Png.encode({ ...size, rgba }),
     ...size,
     label: Rendered.label(rendered, shown[index] ?? 0),
   }))
-  const assets: Assets.Loaded = {
-    ...fonts,
-    images: new Map(),
-    videos: new Map(),
-    sounds: new Map(),
-    sources: new Map(),
-    filters: new Map(),
-  }
   const unlabeled =
-    fonts.fonts.defaultFamily === undefined
+    assets.fonts.defaultFamily === undefined
       ? ["corte's default font, Inter, couldn't be downloaded, so the frames go unlabeled: try again online"]
       : []
   return { pictures, assets, size: rendered, unlabeled }

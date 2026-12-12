@@ -1,6 +1,6 @@
 import { expect, it } from "@effect/vitest"
 import { Effect, Schema } from "effect"
-import { type Assets, Pixels, Scene, Video, VideoUI } from "corte-video"
+import { Filters, type Assets, Pixels, Scene, Video, VideoUI } from "corte-video"
 import * as Layers from "../src/render/layers.ts"
 import * as Layout from "../src/render/layout.ts"
 import { fonts, services, skia } from "../../../tests/support.ts"
@@ -100,7 +100,7 @@ it.effect("draws a source inside a layer at the layer's resolution, under its fi
     const paper = "#E9DEC8"
     const layered = frame({
       _tag: "Group",
-      layer: { resolution: 1 / 4, sampling: "pixelated", filters: [Scene.Filter.Dither({ palette: [ink, paper] })] },
+      layer: { resolution: 1 / 4, sampling: "pixelated", filters: [Filters.Dither.with({ palette: [ink, paper] })] },
       children: [Scene.Pixels({ at: { x: 0, y: 0 }, ...Stripes.with({ count: 3 }), width: 120, height: 80 })],
     })
     const { pixels } = yield* look(layered)
@@ -148,7 +148,9 @@ it.effect("fails with the source that's missing, the params that don't fit, or w
       canvas.rgba(frame(Scene.Pixels({ at: { x: 0, y: 0 }, source: "nowhere", width: 10, height: 10 }))),
     )
     expect(missing).toMatchObject({ _tag: "MissingAsset", kind: "source", key: "nowhere" })
-    expect(missing.message).toBe(`Source of pixels "nowhere" is not declared in the film's assets`)
+    expect(missing.message).toBe(
+      `Source of pixels "nowhere" is missing: pass its definition in the sources list of Assets.load for a raw scene`,
+    )
     const unfit = yield* Effect.flip(
       canvas.rgba(
         frame(Scene.Pixels({ at: { x: 0, y: 0 }, source: "Stripes", params: { count: -1 }, width: 10, height: 10 })),

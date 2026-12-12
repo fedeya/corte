@@ -8,7 +8,7 @@ Shapes, text and pictures cover most frames. When you need pixels no shape makes
 
 ## Sources of pixels
 
-`Pixels.source` takes a name, a Schema for its params and a `draw` function. `draw` fills a canvas of straight RGBA, as many pixels across as the frame shows. Declare the source in `assets.sources`, and show it with `h.pixels`. With no geometry, it fills the room it is given: here, the whole frame.
+`Pixels.source` takes a name, a Schema for its params and a `draw` function. `draw` fills a canvas of straight RGBA, as many pixels across as the frame shows. Use the source directly with `h.pixels`. The first frame that uses it gets it ready once for that film, including when it first appears in a nest or transition. With no geometry, it fills the room it is given: here, the whole frame.
 
 ```ts
 import { Schema } from "effect"
@@ -35,7 +35,6 @@ const Hypnosis = Video.view({
 export default Film.entry(
   Film.make({
     video: { width: 1280, height: 720, fps: 30 },
-    assets: { sources: [Rings] },
     timeline: () => Film.shot(Hypnosis, { length: "4 seconds" }),
   }),
 )
@@ -43,12 +42,12 @@ export default Film.entry(
 
 `draw` must be a pure function of the canvas and the params, so a frame always draws the same. For pixels that move, pass the frame (or anything derived from it) as a param.
 
-A source that needs something first, such as a table read from a file, a model, or a service the film provides with `Film.provide`, gets it with `load: Pixels.load(data, effect)`. The effect runs once, when the assets load, so a missing file fails the render before the first frame. It returns data in the form the Schema `data` encodes to, `data` decodes it, and `draw` is given what it decoded after its inputs:
+A source that needs something first, such as a table read from a file, a model, or a service the film provides with `Film.provide`, gets it with `load: Pixels.load(data, effect)`. For every source or filter with a load, use `yield* Terrain.prepare` in the timeline. The film then knows its errors and services. The load runs once for the preparation, even if the timeline runs again. It returns data in the form the Schema `data` encodes to, `data` decodes it, and `draw` is given what it decoded after its inputs:
 
 ```ts
 import { Effect, FileSystem, Schema } from "effect"
 import { SharedMemory } from "effect/workers"
-import { Pixels } from "corte-video"
+import { Film, Pixels, Video } from "corte-video"
 
 // A height map read from a file once, drawn as gray, `rise` lifting it. In shared memory, every
 // thread of a render reads the one copy.
@@ -71,19 +70,31 @@ export const Terrain = Pixels.source("Terrain", {
     }
   },
 })
+
+export const terrain = Film.make({
+  video: { width: 640, height: 360, fps: 30 },
+  timeline: () => Effect.gen(function* () {
+    const ground = yield* Terrain.prepare
+    const Hills = Video.view({
+      name: "Hills",
+      view: (h) => h.pixels.source(ground.with({ rise: 32 })),
+    })
+    yield* Film.shot(Hills, { length: "1 second" })
+  }),
+})
 ```
 
-When a source takes a while to draw, `corte render` draws it on threads of its own, one for each frame it draws at once, so a source in TypeScript uses every core; `--json` counts its frames there in `sourcesOnThreads`. The effect runs only on the render's own thread: each thread loads the film's file again, finds the source among the film's `assets.sources`, and is sent the data once. The film's services are never built on a thread. Every thread, the render's own included, decodes the same data with `data`, so every draw is given the same, and a decode can build what isn't data, such as a lookup structure, on each thread; data that doesn't decode fails the preparation with an `InvalidDataError`. Each thread gets a copy of the data, except typed arrays described with `SharedMemory.schema`, which every thread shares. So `draw` reads only its canvas, params, inputs and data: a seed the file picks with `Math.random()` as it loads, or a value the film changes later, is another on each thread. Take randomness from `Animation.random(seed, ...keys)`, with the seed as a param. A source a thread can't draw draws on the render's main thread, and `--json` names it in `sourcesOnMainThread` with a `reason` and a `message`.
+When a source takes a while to draw, `corte render` draws it on threads of its own, one for each frame it draws at once, so a source in TypeScript uses every core; `--json` counts its frames there in `sourcesOnThreads`. The effect runs only on the render's own thread: each thread loads the film's file again, finds the unique definition made at module scope, and is sent the data once. The film's services are never built on a thread. Every thread, the render's own included, decodes the same data with `data`, so every draw is given the same, and a decode can build what isn't data, such as a lookup structure, on each thread; data that doesn't decode fails the preparation with an `InvalidDataError`. Each thread gets a copy of the data, except typed arrays described with `SharedMemory.schema`, which every thread shares. So `draw` reads only its canvas, params, inputs and data: a seed the file picks with `Math.random()` as it loads, or a value the film changes later, is another on each thread. Take randomness from `Animation.random(seed, ...keys)`, with the seed as a param. A source a thread can't draw draws on the render's main thread, and `--json` names it in `sourcesOnMainThread` with a `reason` and a `message`.
 
 A source draws only as many pixels as its box covers in the frame. `.style({ resolution, sampling: "pixelated" })` draws fewer and scales them up as squares. Inside a layer, a source draws at the layer's resolution, and the layer's filters apply to it: a 3D world in one bit is a source inside a dithered layer, its world with `antialias: false` so its edges step like the layer's pixels.
 
 ## Filters of your own
 
-A layer's `filters` take corte's own, such as `Scene.Filter.Dither`, and yours. `Pixels.filter` is written like a source, but it draws a layer anew: its canvas starts as a copy of the layer's pixels, and it gets the layer as it drew too, to read from. The canvas holds what the frame shows of the layer, so `canvas.box` says where the layer's box is in it, and `canvas.scale` how many pixels a unit of the layer is. Measure from them and what the filter draws stays on the layer as it moves, scales and runs off the frame:
+A layer's `filters` take corte's own, such as `Filters.Dither`, and yours. `Pixels.filter` is written like a source, but it draws a layer anew: its canvas starts as a copy of the layer's pixels, and it gets the layer as it drew too, to read from. The canvas holds what the frame shows of the layer, so `canvas.box` says where the layer's box is in it, and `canvas.scale` how many pixels a unit of the layer is. Measure from them and what the filter draws stays on the layer as it moves, scales and runs off the frame:
 
 ```ts
 import { Effect, Schema } from "effect"
-import { Film, Pixels, Scene, Video } from "corte-video"
+import { Film, Filters, Pixels, Video } from "corte-video"
 
 // A vignette: the layer darker toward the edges of its box, wherever it is.
 const Vignette = Pixels.filter("Vignette", {
@@ -111,7 +122,7 @@ const Postcard = Video.view({
         fill: "#E8D5B0",
         filters: [
           // New grain every two frames: the seed is the frame a hold on twos began on.
-          Scene.Filter.Grain({ amount: 0.08, size: 2, seed: Video.frame(Video.posterize(h.reads.time, { frames: 2 })) }),
+          Filters.Grain.with({ amount: 0.08, size: 2, seed: Video.frame(Video.posterize(h.reads.time, { frames: 2 })) }),
           Vignette.with({ amount: 0.6 }),
         ],
       })
@@ -121,17 +132,16 @@ const Postcard = Video.view({
 export default Film.entry(
   Film.make({
     video: { width: 1280, height: 720, fps: 30 },
-    assets: { sources: [Vignette] },
     timeline: () => Film.shot(Postcard, Effect.void, { length: "4 seconds" }),
   }),
 )
 ```
 
-Declare it in `assets.sources`, beside your sources. It draws where a source draws, on threads when it's slow, with the same rules for `draw` and `load`: its `draw` is given the layer after its params, and what it loaded last. A filter that reads pixels around the one it writes, such as a blur or a smear, says how far with `reach: (params) => units`: the layer is then drawn that much past what the frame shows, so what it reads at the frame's edge is the layer. The reaches of a layer's filters add up.
+Use `Vignette.with(params)` alongside `Filters.Grain.with(params)`. It draws where a source draws, on threads when it's slow, with the same rules for `draw` and `load`: its `draw` is given the layer after its params, and what it loaded last. A filter that reads pixels around the one it writes, such as a blur or a smear, says how far with `reach: (params) => units`: the layer is then drawn that much past what the frame shows, so what it reads at the frame's edge is the layer. The reaches of a layer's filters add up.
 
 ## Shaders
 
-`Pixels.shader` is an image source written in SkSL, drawn by Skia. Your code defines `half4 main(float2 p)` with coordinates in raster pixels from the top left and returns premultiplied RGBA. To apply SkSL to an existing layer and its children, add a `Pixels.filter` to that layer.
+Give `Pixels.source` or `Pixels.filter` an `sksl` program in place of `draw` to use Skia’s shader language. Both bind the same numbers, colors and vectors. Your code defines `half4 main(float2 p)` with coordinates in raster pixels from the top left and returns premultiplied RGBA. To apply SkSL to an existing layer and its children, add a `Pixels.filter` to that layer.
 
 A shader can take inputs: other parts of the frame, drawn first into textures with `h.texture`. This one melts whatever is drawn under it:
 
@@ -139,7 +149,7 @@ A shader can take inputs: other parts of the frame, drawn first into textures wi
 import { Schema } from "effect"
 import { Pixels, Scene, Video } from "corte-video"
 
-export const Melt = Pixels.shader("Melt", {
+export const Melt = Pixels.source("Melt", {
   params: Schema.Struct({ t: Schema.Finite, drip: Schema.Finite, tint: Scene.Color }),
   inputs: ["picture"],
   sksl: `
@@ -178,7 +188,7 @@ export const Melting = Video.view({
 - Declare one uniform per param. A number is a `float`, a tuple uses `float2` to `float4`, and a color uses `float3` for RGB.
 - Each named input is a `uniform shader`. Sample it in its own pixel coordinates with `picture.eval(p)`. `pictureSize` and `canvasSize` give the input and output dimensions in pixels.
 
-A shader that fails to compile reports its name and line during asset preparation. Skia draws shaders on GPU or CPU, according to the rasterizer selected for the film. A film using `Space` declares a `Pixels.Gpu` requirement. The `corte` command provides it and a program embedding corte can provide `Pixels.Gpu.layer`.
+A shader that fails to compile reports its name and line when the film first uses it. Skia draws shaders on GPU or CPU, according to the rasterizer selected for the film. A 3D source opens its device on first use.
 
 When porting a WGSL source, `p / canvasSize` gives the old normalized UV. Multiply that UV by an input's size before calling its `eval` to keep the whole input fitted when either size changes. SkSL inputs return premultiplied colors and sample linearly with clamped edges. Multiply any newly generated RGB by its alpha before returning it. Skia runtime effects use the GLSL ES 2.0 profile, which requires statically bounded loops.
 
@@ -228,7 +238,7 @@ export const Chess = Video.view({
 })
 ```
 
-Things name their mesh by the source's keys, so a typo in `mesh` doesn't compile. Declare the source in `assets.sources`, as with any other.
+Things name their mesh by the source's keys, so a typo in `mesh` doesn't compile. Use it directly in the view, like any other source.
 
 | Mesh | Makes |
 |---|---|
@@ -608,7 +618,7 @@ export const Spin = Video.view({
 
 ### Models from files
 
-`Space.file` loads an `.obj`, `.gltf` or `.glb` file when the assets load. `size` scales the model so its longest side is that many units, centered and standing on y = 0.
+`Space.file` loads an `.obj`, `.gltf` or `.glb` file on the first frame that uses that source. `size` scales the model so its longest side is that many units, centered and standing on y = 0.
 
 A glTF model is drawn as its materials say, each part of it apart: its own picture, how metal and how rough it is, its glow, its clear coat, how its picture's alpha shows, which sides of it are drawn, or unlit. A car's tires show their own picture and its body its own. Where its file keeps metal and roughness in a texture, they're read from it pixel by pixel, so rust on a bumper stays rough and the chrome around it shines; its lights glow in their own colors, as its emissive texture paints them, as bright as its `emissive_strength` says; a coat in a texture covers only where it says; and its normal maps lay its seams, rivets and vents on its parts, as deep as the file's `scale` says, while a thing's `normalMap` lays its own instead. A blended part is glass, as clear as its base color's alpha, and a cutout part has holes where its alpha is below its cutoff. A part is drawn on one side unless its material says both, as glTF has it, so a model whose faces point the wrong way shows holes it didn't in a viewer that ignores the rule: a thing's `material: { doubleSided: true }` draws every part of it on both sides, and `materials` just the parts of one name.
 

@@ -136,7 +136,7 @@ const hasFields = (schema: Schema.Top) => {
 
 /**
  * Defines a transition between two shots as a pure Effect UI view, taking its `name` first (as
- * `Pixels.shader` and `Mount.make` do) and a `Video.view`-shaped definition. Returns a callable
+ * `Pixels.source` and `Mount.make` do) and a `Video.view`-shaped definition. Returns a callable
  * factory `(over, props?) => Transition` for `Film.shot(..., { transition })`.
  *
  * Its `view` receives `frame` (`{ outgoing, incoming, progress }`) and its decoded `props` (when
@@ -148,7 +148,7 @@ const hasFields = (schema: Schema.Top) => {
  *
  * `progress` is linear by default so multi-phase choreography and springs don't double-ease; pass
  * `easing` here as a default or override it per cut with `Transition.easing`. Props with
- * constructor defaults (`Schema.withConstructorDefault`) may be omitted, as in `Pixels.shader`.
+ * constructor defaults (`Schema.withConstructorDefault`) may be omitted, as in `Pixels.source`.
  *
  * ```ts
  * import { Effect, Schema } from "effect"

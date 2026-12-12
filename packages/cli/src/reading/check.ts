@@ -862,8 +862,9 @@ const declare = {
     `Image "${key}" isn't declared: add the value Assets.image("${key}", …) makes to assets.images`,
   video: (key: string) =>
     `Video "${key}" isn't declared: add the value Assets.video("${key}", …) makes to assets.videos`,
-  source: (key: string) => `Source of pixels "${key}" isn't declared: add the source it names to assets.sources`,
-  filter: (key: string) => `Filter "${key}" isn't declared: add the filter it names to assets.sources`,
+  source: (key: string) =>
+    `Source of pixels "${key}" isn't declared: use the source’s .with(params) in h.pixels.source`,
+  filter: (key: string) => `Filter "${key}" isn't declared: use the filter’s .with(params) in the layer`,
 } as const
 
 /** Builds the Scene IR of each of a prepared film's frames, and says what isn't declared and what doesn't fit. */
@@ -877,8 +878,8 @@ export const check = Effect.fnUntraced(function* <E>(prepared: Film.Prepared<E>,
     font: new Set(Object.keys(assets.fonts.families)),
     image: new Set<string>(assets.images.keys()),
     video: new Set<string>(assets.videos.keys()),
-    source: new Set(assets.sources.keys()),
-    filter: new Set(assets.filters.keys()),
+    source: assets.sources,
+    filter: assets.filters,
   }
   const undeclared = new Map<string, { -readonly [K in keyof Undeclared]: Undeclared[K] }>()
   const broken = new Map<string, { -readonly [K in keyof Broken]: Broken[K] }>()

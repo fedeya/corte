@@ -12,8 +12,14 @@ import {
   type WorldSettings,
   writeInstance,
 } from "./generated/space-native.ts"
-import { Gpu, type GpuError, nativeStages } from "./gpu.ts"
-import { InvalidSurfacesError, SpaceError } from "./space-errors.ts"
+import { current, type GpuError, nativeStages } from "./gpu.ts"
+import {
+  InvalidPartError,
+  PartUnreadableError,
+  GpuFailedError,
+  InvalidSurfacesError,
+  SpaceError,
+} from "./space-errors.ts"
 import * as M from "./space-math.ts"
 import { pose } from "./space-skin.ts"
 import { materialOver, pieceOf, runsOf } from "./space-surfaces.ts"
@@ -25,7 +31,7 @@ import { materialOver, pieceOf, runsOf } from "./space-surfaces.ts"
 
 /** The GPU's failure, as the failure of the source that asked. */
 const failedSource = (source: string) => (cause: GpuError) =>
-  new Pixels.SourceError({ source, reason: new Pixels.GpuFailedError({ cause }) })
+  new Pixels.SourceError({ source, reason: new GpuFailedError({ cause }) })
 
 /** `text`'s outlines in a font, made solid by the GPU's own tessellator. */
 export const textMesh = Effect.fnUntraced(function* (
@@ -35,7 +41,7 @@ export const textMesh = Effect.fnUntraced(function* (
   depth: number,
   spacing: number,
 ) {
-  const gpu = yield* Gpu
+  const gpu = yield* current
   const { positions, normals, uvs, triangles } = yield* gpu
     .solidText(font, text, { depth, tolerance: 0.002, spacing })
     .pipe(Effect.mapError(failedSource(source)))
@@ -150,11 +156,11 @@ interface Pictures {
 
 // A frame is laid out in plain loops, which throw this where a thing names a part wrong; drawing
 // catches it as the source's error.
-const isInvalidPart = Schema.is(Pixels.InvalidPartError)
+const isInvalidPart = Schema.is(InvalidPartError)
 
 /** A part named wrong at `thing`, where the world has it, as `things[2]`, in its `field`. */
-const invalid = (thing: string, field: Pixels.InvalidPartError["field"], named: string, issue: string) =>
-  new Pixels.InvalidPartError({ at: `${thing}.${field}`, field, named, issue })
+const invalid = (thing: string, field: InvalidPartError["field"], named: string, issue: string) =>
+  new InvalidPartError({ at: `${thing}.${field}`, field, named, issue })
 
 /** A picture of the frame's own, used as `use`: the same one can't be both a texture and a normal map. */
 const usedAs = (pictures: Pictures, name: string, use: "texture" | "normalMap", thing: string) => {
@@ -694,7 +700,7 @@ export const stage = Effect.fnUntraced(function* (
   panoramas: Readonly<Record<string, Panorama>>,
 ) {
   const failed = failedSource(source)
-  const gpu = yield* Gpu
+  const gpu = yield* current
   const staging = yield* gpu.stage.pipe(Effect.mapError(failed))
   let statics = 0
   // Pictures hold colors; a finish and a normal map hold numbers.
@@ -729,7 +735,7 @@ export const stage = Effect.fnUntraced(function* (
     const runs = runsOf(mesh)
     if (Result.isFailure(runs)) {
       const cause = new SpaceError({ reason: new InvalidSurfacesError({ issue: runs.failure }) })
-      return yield* new Pixels.SourceError({ source, reason: new Pixels.PartUnreadableError({ part: name, cause }) })
+      return yield* new Pixels.SourceError({ source, reason: new PartUnreadableError({ part: name, cause }) })
     }
     const cornersOf = (part: Mesh) => {
       const { low, high } = boundsOf(part)

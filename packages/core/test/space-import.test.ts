@@ -2,7 +2,7 @@ import { expect, it } from "@effect/vitest"
 import { Effect, FileSystem, Path, Result } from "effect"
 import { ChildProcess, ChildProcessSpawner } from "effect/process"
 import { Assets, Scene, Space } from "corte-video"
-import { fonts, services, skiaOver, withGpu } from "../../../tests/support.ts"
+import { fonts, services, skiaOver } from "../../../tests/support.ts"
 import { spaceReady } from "../../../tests/space-support.ts"
 import * as MeshFiles from "../src/internal/mesh-files.ts"
 import { runsOf } from "../src/internal/space-surfaces.ts"
@@ -201,7 +201,7 @@ it.effect.skipIf(!spaceReady)(
       })
       expect(yield* covered("one")).toBe(0)
       expect(yield* covered("two")).toBeGreaterThan(300)
-    }).pipe(Effect.provide(withGpu)),
+    }).pipe(Effect.provide(services)),
 )
 
 it.effect.skipIf(!spaceReady)("loads models from files with the film's assets, and names the one it can't", () =>
@@ -257,7 +257,7 @@ it.effect.skipIf(!spaceReady)("loads models from files with the film's assets, a
       reason: { _tag: "PartUnreadableError", part: "ghost", cause: { reason: { _tag: "MeshUnreadableError" } } },
     })
     expect(failed.message).toContain('Cannot load "ghost"')
-  }).pipe(Effect.scoped, Effect.provide(withGpu)),
+  }).pipe(Effect.scoped, Effect.provide(services)),
 )
 
 // A strip two units tall on two bones, the upper one at y = 1, and a clip that bends it a quarter
@@ -363,7 +363,7 @@ it.effect.skipIf(!spaceReady)("bends a skinned mesh as its clip says, at the tim
       expect(missing.reason).toMatchObject({ _tag: "InvalidPartError", at: "things[0].animation", named: clip })
       expect(missing.message).toContain(`has no clip "${clip}"; it has bend`)
     }
-  }).pipe(Effect.provide(withGpu)),
+  }).pipe(Effect.provide(services)),
 )
 
 it.effect("keeps a glTF's base color texture on its surface as it's encoded, for its source to decode", () =>
@@ -674,7 +674,7 @@ it.effect.skipIf(!spaceReady)(
       const wrong = yield* refused([{ triangles: 1, material: JSON.parse(`{ "roughness": 2 }`) }])
       expect(wrong.message).toContain(`Surface 0's material is wrong`)
       expect(wrong.message).toContain(`roughness`)
-    }).pipe(Effect.provide(withGpu)),
+    }).pipe(Effect.provide(services)),
 )
 
 it.effect.skipIf(!spaceReady)(
@@ -781,5 +781,5 @@ it.effect.skipIf(!spaceReady)(
       expect(near((yield* coated({ coat: { strength: 0 } }))(50), bare(50))).toBe(true)
       const nameless = yield* Effect.flip(draw({ mesh: "card", color: "#FFFFFF", materials: { Tires: {} } }))
       expect(nameless.message).toContain(`none of its surfaces has a name`)
-    }).pipe(Effect.provide(withGpu)),
+    }).pipe(Effect.provide(services)),
 )

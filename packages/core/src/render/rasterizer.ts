@@ -37,8 +37,9 @@ export class MissingAsset extends Schema.TaggedError<MissingAsset>("corte/Raster
 }) {
   override get message(): string {
     const declared = `${assetKinds[this.kind]} "${this.key}" is not declared in the film's assets`
-    // A film's own filter is declared beside its sources; corte's own are always there.
-    return this.kind === "filter" ? `${declared}: declare it in assets.sources` : declared
+    return this.kind === "filter" || this.kind === "source"
+      ? `${assetKinds[this.kind]} "${this.key}" is missing: pass its definition in the sources list of Assets.load for a raw scene`
+      : declared
   }
 }
 

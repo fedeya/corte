@@ -48,7 +48,6 @@ const bytes = Schema.decodeUnknownEffect(Schema.Uint8Array)
 const Float = Schema.Finite.check(
   Schema.makeFilter((value) => Number.isFinite(Math.fround(value)) || "Expected a finite float"),
 )
-export const uniforms = Schema.decodeUnknownEffect(Schema.Record(Schema.String, Float))
 export const values = Schema.decodeUnknownEffect(Schema.Record(Schema.String, Schema.Array(Float)))
 
 class SkslCallError extends Schema.TaggedError<SkslCallError>()("SkslCallError", { cause: Schema.Defect() }) {
@@ -75,8 +74,8 @@ const checked = Effect.fnUntraced(function* (source: string, params: Sizes, inpu
   return native
 })
 
-export const compileFilter = Effect.fnUntraced(function* (source: string, names: ReadonlyArray<string>) {
-  const { applySkslFilter } = yield* checked(source, Object.fromEntries(names.map((name) => [name, 1])))
+export const compileFilter = Effect.fnUntraced(function* (source: string, params: Sizes) {
+  const { applySkslFilter } = yield* checked(source, params)
   return Effect.fnUntraced(function* (input: Pixels.Canvas, placement: Pixels.Placement, filter: Program) {
     const result = yield* Effect.tryPromise({
       try: () => applySkslFilter(input.rgba, input.width, input.height, placement, filter),

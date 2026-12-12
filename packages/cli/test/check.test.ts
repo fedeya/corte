@@ -1,6 +1,6 @@
 import { describe, expect, it } from "@effect/vitest"
 import { Effect, FileSystem, Schema } from "effect"
-import { Assets, Film, Pixels, Scene, Transition, Video } from "corte-video"
+import { Filters, Assets, Film, Pixels, Transition, Video } from "corte-video"
 import { assets, inter } from "../../../examples/hello-video/settings.ts"
 import * as Check from "../src/reading/check.ts"
 import { services, skiaOver, withCache } from "../../../tests/support.ts"
@@ -30,10 +30,10 @@ const Busy = Video.view({
         .style({ font: Mono })
         .children("code"),
       frame < 5 ? h.image.source(Wave).geometry({ at: { x: 0, y: 0 }, width: 10, height: 10 }) : null,
-      // corte's own filters are always declared; a film's own is declared in assets.sources.
+      // The built-in and the film’s own filter use the same call form.
       h.layer
         .geometry({ at: { x: 0, y: 0 }, width: 10, height: 10 })
-        .style({ filters: [Scene.Filter.Grain({ amount: 0.1 }), Glow.with({})] })
+        .style({ filters: [Filters.Grain.with({ amount: 0.1 }), Glow.with({})] })
         .children(h.pixels.source(Stripes.with({})).geometry({ at: { x: 0, y: 0 }, width: 10, height: 10 })),
     )
   },
@@ -49,7 +49,7 @@ const prepare = (declared: Assets.Options) =>
   )
 
 describe("corte check", () => {
-  it.effect("names each undeclared font, image, filter and source once, and each frame that fails", () =>
+  it.effect("resolves pixel calls and names each undeclared font, image and broken frame", () =>
     Effect.gen(function* () {
       const report = yield* Check.check(yield* prepare(assets))
       expect(report.frames).toBe(10)
@@ -64,12 +64,7 @@ describe("corte check", () => {
       ).toEqual([
         ["font", "Mono", 0, 9, 9],
         ["image", "Wave", 0, 4, 5],
-        ["filter", "Glow", 0, 9, 9],
-        ["source", "Stripes", 0, 9, 9],
       ])
-      expect(report.undeclared[2]?.message).toBe(
-        'Filter "Glow" isn\'t declared: add the filter it names to assets.sources',
-      )
       expect(report.undeclared[1]?.message).toBe(
         'Image "Wave" isn\'t declared: add the value Assets.image("Wave", …) makes to assets.images',
       )
@@ -153,7 +148,6 @@ describe("corte check", () => {
       const prepared = yield* Film.prepare(
         Film.make({
           video: { width: 80, height: 40, fps: 10 },
-          assets: { sources: [Stripes] },
           timeline: () => Film.shot(Nested, Effect.sleep("1 second")),
         }),
       )
@@ -170,7 +164,7 @@ describe("corte check", () => {
 
   it.effect("finds nothing once all of it is declared", () =>
     Effect.gen(function* () {
-      const declared = { fonts: [...(assets.fonts ?? []), Mono], images: [Wave], sources: [Stripes, Glow] }
+      const declared = { fonts: [...(assets.fonts ?? []), Mono], images: [Wave] }
       const report = yield* Check.check(yield* prepare(declared))
       expect(report.undeclared).toEqual([])
       expect(report.broken.map(({ firstFrame }) => firstFrame)).toEqual([7])
@@ -381,7 +375,7 @@ describe("corte check", () => {
         Film.prepare(
           Film.make({
             video: { width: 320, height: 180, fps: 10 },
-            assets: { ...assets, sources: [Stripes] },
+            assets,
             timeline: () => Film.shot(Screen(fixed, hidden), Effect.sleep("1 second")),
           }),
         ).pipe(Effect.flatMap((prepared) => Check.check(prepared, { safeArea: 0.05 })))
@@ -437,7 +431,7 @@ describe("corte check", () => {
           Film.prepare(
             Film.make({
               video: { width: 320, height: 180, fps: 10 },
-              assets: { ...assets, sources: [Stripes] },
+              assets,
               timeline: () => Film.shot(Screen(inside), Effect.sleep("1 second")),
             }),
           ).pipe(Effect.flatMap((prepared) => Check.check(prepared)))

@@ -1,7 +1,7 @@
 import { expect, it } from "@effect/vitest"
 import { Effect } from "effect"
 import { Pixels, Scene, Space } from "corte-video"
-import { fonts, skia, withGpu } from "../../../tests/support.ts"
+import { fonts, skia, services } from "../../../tests/support.ts"
 import { spaceReady } from "../../../tests/space-support.ts"
 import { PrepareId } from "../src/internal/sources.ts"
 
@@ -52,7 +52,7 @@ it.effect.skipIf(!spaceReady)(
       const [red = 0, , blue = 0] = metal.at(50, 20)
       expect(blue).toBeGreaterThan(red + 60)
       expect(blue).toBeGreaterThan(matteBlue)
-    }).pipe(Effect.provide(withGpu)),
+    }).pipe(Effect.provide(services)),
 )
 
 it.effect.skipIf(!spaceReady)(
@@ -109,7 +109,7 @@ it.effect.skipIf(!spaceReady)(
         expect(red).toBeGreaterThan(200)
         expect(green).toBeLessThan(20)
       }
-    }).pipe(Effect.provide(withGpu)),
+    }).pipe(Effect.provide(services)),
 )
 
 it.effect.skipIf(!spaceReady)("glows in its own color, lit or not, and blooms past the threshold", () =>
@@ -126,7 +126,7 @@ it.effect.skipIf(!spaceReady)("glows in its own color, lit or not, and blooms pa
     expect(plain.at(50, 50)[0]).toBe(255)
     // Above the bar, the glow.
     expect(bloomed.at(50, 40)[0] ?? 0).toBeGreaterThan((plain.at(50, 40)[0] ?? 0) + 20)
-  }).pipe(Effect.provide(withGpu)),
+  }).pipe(Effect.provide(services)),
 )
 
 it.effect.skipIf(!spaceReady)("lets what's behind glass show through, and a clear thing casts a light shadow", () =>
@@ -144,7 +144,7 @@ it.effect.skipIf(!spaceReady)("lets what's behind glass show through, and a clea
     expect(r).toBeGreaterThan(g + 80)
     const [r2 = 0, g2 = 0] = (yield* drawn(world(1))).at(50, 50)
     expect(Math.abs(r2 - g2)).toBeLessThan(40)
-  }).pipe(Effect.provide(withGpu)),
+  }).pipe(Effect.provide(services)),
 )
 
 it.effect.skipIf(!spaceReady)(
@@ -185,7 +185,7 @@ it.effect.skipIf(!spaceReady)(
       })
       // Lit beside the cube; in its shadow beyond it.
       expect(spot.brightness(62, 30)).toBeGreaterThan(spot.brightness(62, 50) + 100)
-    }).pipe(Effect.provide(withGpu)),
+    }).pipe(Effect.provide(services)),
 )
 
 it.effect.skipIf(!spaceReady)("lights a toon material in bands, and outlines what ends and what turns", () =>
@@ -209,7 +209,7 @@ it.effect.skipIf(!spaceReady)("lights a toon material in bands, and outlines wha
     // The rim of the ball, dark.
     const rim = Array.from({ length: 30 }, (_, k) => toon.brightness(k + 5, 50))
     expect(Math.min(...rim)).toBeLessThan(80)
-  }).pipe(Effect.provide(withGpu)),
+  }).pipe(Effect.provide(services)),
 )
 
 it.effect.skipIf(!spaceReady)("draws the sky where nothing covers, the sun in it, and fog that lies low", () =>
@@ -242,7 +242,7 @@ it.effect.skipIf(!spaceReady)("draws the sky where nothing covers, the sun in it
     const [lowRed = 0] = pillar.at(50, 65)
     const [highRed = 0] = pillar.at(50, 30)
     expect(lowRed).toBeGreaterThan(highRed + 40)
-  }).pipe(Effect.provide(withGpu)),
+  }).pipe(Effect.provide(services)),
 )
 
 it.effect.skipIf(!spaceReady)("sends rays of sunlight past what stands in front of the sun", () =>
@@ -257,7 +257,7 @@ it.effect.skipIf(!spaceReady)("sends rays of sunlight past what stands in front 
     const plain = yield* drawn(world(false))
     const rayed = yield* drawn(world(true))
     expect(rayed.total()).toBeGreaterThan(plain.total() * 1.02)
-  }).pipe(Effect.provide(withGpu)),
+  }).pipe(Effect.provide(services)),
 )
 
 it.effect.skipIf(!spaceReady)("makes text solid from a font's outlines, the hole in a letter left open", () =>
@@ -278,7 +278,7 @@ it.effect.skipIf(!spaceReady)("makes text solid from a font's outlines, the hole
     // The "O"'s ring, and the hole it leaves open.
     expect(at(70, 50)).toBe(255)
     expect(at(100, 50)).toBe(0)
-  }).pipe(Effect.provide(withGpu)),
+  }).pipe(Effect.provide(services)),
 )
 
 it.effect.skipIf(!spaceReady)("paints a thing with a texture the frame gives the source, by name", () =>
@@ -297,7 +297,7 @@ it.effect.skipIf(!spaceReady)("paints a thing with a texture the frame gives the
       new Map([["screen", green]]),
     )
     expect(at(50, 50)).toEqual([0, 255, 0, 255])
-  }).pipe(Effect.provide(withGpu)),
+  }).pipe(Effect.provide(services)),
 )
 
 it.effect("draws a pixels node's inputs before its source, and hands them over by name", () =>
@@ -352,7 +352,7 @@ it.effect("draws a pixels node's inputs before its source, and hands them over b
     expect(new Set(seen)).toEqual(new Set(["4x2"]))
     expect([pixels[(10 * 40 + 5) * 4], pixels[(10 * 40 + 5) * 4 + 2]]).toEqual([255, 0])
     expect([pixels[(10 * 40 + 35) * 4], pixels[(10 * 40 + 35) * 4 + 2]]).toEqual([0, 255])
-  }).pipe(Effect.provide(withGpu)),
+  }).pipe(Effect.provide(services)),
 )
 
 it.effect.skipIf(!spaceReady)(
@@ -390,7 +390,7 @@ it.effect.skipIf(!spaceReady)(
       // Glowing as much again: twice the light of 128 and 64, which, encoded as sRGB, is 176 and 90.
       const [, green = 0, blue = 0] = glowing.at(30, 50)
       expect([green, blue]).toEqual([176, 90])
-    }).pipe(Effect.provide(withGpu)),
+    }).pipe(Effect.provide(services)),
 )
 
 it("places a thing's own points in the world, through its groups, as the source does", () => {

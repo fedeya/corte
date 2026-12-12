@@ -7,7 +7,6 @@ import * as BunRuntime from "@effect/platform-bun/BunRuntime"
 import * as BunWorkerRunner from "@effect/platform-bun/BunWorkerRunner"
 import * as Film from "@corte/core/Film"
 import type * as Pixels from "@corte/core/Pixels"
-import * as FilmInternal from "@corte/core/internal/film-impl"
 import * as SourceThreads from "@corte/core/internal/source-threads"
 import { Drawing, FilmUrl, NeedsData, NotHere } from "./drawing.ts"
 
@@ -18,14 +17,14 @@ import { Drawing, FilmUrl, NeedsData, NotHere } from "./drawing.ts"
 
 // The sources the film declares, or why the thread can't have them.
 const declaredIn = (film: string) =>
-  Effect.tryPromise(() => import(film)).pipe(
+  SourceThreads.importing(Effect.tryPromise<unknown>(() => import(film))).pipe(
     Effect.mapError(
       ({ cause }) => `the film didn't load on a thread: ${Predicate.isError(cause) ? cause.message : String(cause)}`,
     ),
-    Effect.flatMap((module: unknown) => {
+    Effect.flatMap(({ module, captured }) => {
       const entry = Predicate.hasProperty(module, "default") ? module.default : undefined
       return Film.isEntry(entry)
-        ? Effect.succeed(entry[FilmInternal.SourcesId])
+        ? Effect.succeed(captured)
         : Effect.fail("the film's module exports no entry as default on a thread")
     }),
   )
@@ -47,20 +46,12 @@ const Handlers = Drawing.toLayer(
         if (declared._tag === "Failure") {
           return yield* new NotHere({ source, reason: "film_not_loaded", message: declared.failure })
         }
-        const made = declared.success.find((one) => one.name === source)
-        if (made === undefined) {
-          return yield* new NotHere({
-            source,
-            reason: "not_declared",
-            message: `the film declares no source "${source}" in assets.sources`,
-          })
-        }
-        const form = SourceThreads.formOf(made)
+        const form = declared.success.get(source)
         if (form === undefined) {
           return yield* new NotHere({
             source,
-            reason: "not_movable",
-            message: "corte draws it in Skia or on the GPU, on the render's own thread",
+            reason: "not_declared",
+            message: `Define "${source}" once at module scope to draw it on workers`,
           })
         }
         if (form.loads && data === undefined) return yield* new NeedsData({ source })

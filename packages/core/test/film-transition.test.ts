@@ -1,7 +1,7 @@
 import { describe, expect, it } from "@effect/vitest"
 import { Effect, Schema } from "effect"
 import { Component } from "effect/ui"
-import { Easing, Cut, Film, Footage, Pixels, Scene, Transition, Video } from "corte-video"
+import { Filters, Easing, Cut, Film, Footage, Pixels, Scene, Transition, Video } from "corte-video"
 import { assets } from "../../../examples/hello-video/settings.ts"
 import { services, skiaOver } from "../../../tests/support.ts"
 
@@ -297,7 +297,7 @@ describe("Transition.make", () => {
         view: (h, { outgoing, incoming, progress }) =>
           h.layer
             .geometry({ width: "fill", height: "fill" })
-            .style({ filters: [Scene.Filter.Dither({ palette: ["#000000", "#FFFFFF"], pattern: "bayer4" })] })
+            .style({ filters: [Filters.Dither.with({ palette: ["#000000", "#FFFFFF"], pattern: "bayer4" })] })
             .children(outgoing, h.group.style({ opacity: progress }).children(incoming)),
       })
 
@@ -365,7 +365,7 @@ describe("Transition.make", () => {
       const prepared = yield* prepare(
         Film.make({
           video,
-          assets: { ...assets, sources: [CheckerDissolve] },
+          assets,
           timeline: () =>
             Effect.gen(function* () {
               yield* Film.shot(Scarlet, Effect.sleep("1 second"))
@@ -385,7 +385,7 @@ describe("Transition.make", () => {
   it.effect("runs a SkSL shader transition sampling both outgoing and incoming pictures", () =>
     Effect.gen(function* () {
       // 4x4 Bayer dither-threshold shader dissolve: every pixel comes wholly from outgoing or incoming.
-      const BayerDissolve = Pixels.shader("BayerDissolve", {
+      const BayerDissolve = Pixels.source("BayerDissolve", {
         params: Schema.Struct({ progress: Schema.Finite }),
         inputs: ["outgoing", "incoming"],
         sksl: `
@@ -428,7 +428,7 @@ describe("Transition.make", () => {
       const prepared = yield* prepare(
         Film.make({
           video,
-          assets: { ...assets, sources: [BayerDissolve] },
+          assets,
           timeline: () =>
             Effect.gen(function* () {
               yield* Film.shot(Scarlet, Effect.sleep("1 second"))

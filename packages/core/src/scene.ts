@@ -5,7 +5,6 @@ import * as SchemaTransformation from "effect/SchemaTransformation"
 import * as Css from "./internal/color.ts"
 import * as Decoded from "./internal/decoded.ts"
 import * as SvgPath from "./internal/path-data.ts"
-import type * as Filters from "./internal/filters.ts"
 import { taggedEnum } from "./internal/tagged-enum.ts"
 
 // Animation lands on the edges of these ranges all the time: a spring starts at scale 0, an
@@ -856,105 +855,30 @@ const FilterSchema = Schema.Struct({
   params: Schema.optional(Schema.Json),
 })
 
-/** Options as params a filter holds: data, without the ones left out. */
-const paramsOf = (options: { readonly [key: string]: Schema.Json | undefined }): Schema.Json =>
-  Object.fromEntries(Object.entries(options).filter((entry): entry is [string, Schema.Json] => entry[1] !== undefined))
-
-// corte's own filters, by the names every render knows them by. Each builds the data and checks
-// nothing, as a node's constructor does: the filter's Schema decodes it when it draws, clamping a
-// value animation took past its range, and a layer's filter that doesn't fit fails the frame with
-// `Pixels.SourceError`, naming the filter and the layer.
-const corteFilters = {
-  /**
-   * Draws the layer with only a palette's colors, as a ramp from the one its darkest pixels take to
-   * the one its lightest take: two for one-bit art, four greens for a Game Boy. A shade in between
-   * becomes a pattern of the two colors around it, on a grid of the layer's pixels, and a
-   * half-transparent pixel becomes opaque or clear. `pattern` is `bayer2`, `bayer4` (the default)
-   * or `bayer8`, ordered grids that hold still from frame to frame, or `none`, the nearest color;
-   * `bias`, from -1 to 1, pushes every pixel toward the first color or the last.
-   */
-  Dither: (params: typeof Filters.DitherParams.Encoded): Filter => ({
-    filter: "corte/Dither",
-    params: paramsOf(params),
-  }),
-  /**
-   * Adds film grain over the layer's colors, `amount` from 0 to 1, anchored to the layer's pixel
-   * grid and the same for the same `seed`. `size` is how many of the layer's pixels across each
-   * grain is, 2 by default (classic 35 mm film grain at 1080p; pass `1` for raw 1 px static or
-   * `3`–`4` for coarser 16 mm stock). Give `seed` a new value every 2–3 frames — or use
-   * `Look.grain(h.reads.time)` — instead of every frame when file size matters, since per-frame
-   * noise inflates MP4 bitrate sharply.
-   */
-  Grain: (params: typeof Filters.GrainParams.Encoded): Filter => ({ filter: "corte/Grain", params: paramsOf(params) }),
-  /** Keeps `levels` even steps of each of red, green and blue, from 2 to 256: banded, poster colors. */
-  Posterize: (params: typeof Filters.PosterizeParams.Encoded): Filter => ({
-    filter: "corte/Posterize",
-    params: paramsOf(params),
-  }),
-  /**
-   * Colors each pixel by how light it is, along `colors`, the darkest pixels taking the first and
-   * the lightest the last: two for a duotone, a brown to a cream for sepia, a ramp of heat for a
-   * thermal camera.
-   */
-  GradientMap: (params: typeof Filters.GradientMapParams.Encoded): Filter => ({
-    filter: "corte/GradientMap",
-    params: paramsOf(params),
-  }),
-  /**
-   * Moves each pixel of the layer by a smooth noise, up to `amount` of the layer's units and most
-   * by a fraction of it, so its edges waver: a line that boils, air over hot asphalt, a picture
-   * under water, the grain of chalk. The noise's waves are `size` units across, with `detail` finer
-   * layers of them, from 1 to 6; it's laid on the layer, so it moves and scales with it. An
-   * animated `offset` makes its waves flow, as heat rises; a new `seed` is another noise, so
-   * changing it a few times a second makes a line boil, as `Look.boil` does.
-   */
-  Displace: (params: typeof Filters.DisplaceParams.Encoded): Filter => ({
-    filter: "corte/Displace",
-    params: paramsOf(params),
-  }),
-  /**
-   * Clears the layer in holes where a smooth noise falls low, `amount` of it from 0, none, to 1,
-   * all of it: the specks chalk leaves on a board, a worn stamp, rust; animated from 0 to 1, the
-   * layer crumbles away. A hole's edge fades across `softness`, from 0, hard, to 1, and the share
-   * cleared stays `amount` at any softness. The noise is as `Displace`'s, its waves `size` of the
-   * layer's units across, with `detail`, `seed` and `offset`.
-   */
-  Holes: (params: typeof Filters.HolesParams.Encoded): Filter => ({ filter: "corte/Holes", params: paramsOf(params) }),
-}
-
-/** A Schema whose own members are `members`, and whose others are its: `Scene.Filter.Dither` and `Scene.Filter.ast`. */
-const withMembers = <S extends Schema.Top, M extends object>(schema: S, members: M): S & M => {
-  Reflect.setPrototypeOf(members, schema)
-  const extended = (value: M): value is M & S => Reflect.getPrototypeOf(value) === schema
-  if (extended(members)) return members
-  throw new TypeError("A Schema's members can't take it as their prototype")
-}
-
 /**
  * What a layer does to its pixels once they're drawn: a filter, by name, and its params as data.
- * corte's own are made with `Scene.Filter.Dither`, `Grain`, `Posterize`, `GradientMap`, `Displace`
- * and `Holes`; a film's own is a `Pixels.filter`, which makes one with its `with`. A layer's
+ * Call `.with(params)` on a filter from `Filters` or on one made with `Pixels.filter`. A layer's
  * `filters` run in order, each on what the one before drew. Lengths are in the layer's pixels for
  * `Dither` and `Grain`, whose cells are its pixels, and in the layer's own units for a filter that
  * says so. `Look` has them put together: `filters: Look.chalk()`.
  *
  * ```ts
- * import { Scene } from "corte-video"
+ * import { Filters, Scene } from "corte-video"
  *
  * const filters: ReadonlyArray<Scene.Filter> = [
- *   Scene.Filter.Grain({ amount: 0.1, seed: 12 }),
- *   Scene.Filter.GradientMap({ colors: ["#2B1B12", "#C9A27A", "#F4E9D8"] }),
- *   Scene.Filter.Dither({ palette: ["#0F380F", "#306230", "#8BAC0F", "#9BBC0F"], pattern: "bayer4" }),
+ *   Filters.Grain.with({ amount: 0.1, seed: 12 }),
+ *   Filters.GradientMap.with({ colors: ["#2B1B12", "#C9A27A", "#F4E9D8"] }),
+ *   Filters.Dither.with({ palette: ["#0F380F", "#306230", "#8BAC0F", "#9BBC0F"], pattern: "bayer4" }),
  * ]
  *
  * // Air over hot asphalt, `seconds` into the film: the noise rises 40 units a second.
  * const haze = (seconds: number) =>
- *   Scene.Filter.Displace({ amount: 6, size: 60, offset: { x: 0, y: -40 * seconds } })
+ *   Filters.Displace.with({ amount: 6, size: 60, offset: { x: 0, y: -40 * seconds } })
  * ```
  *
  * @category groups
  */
-export const Filter: typeof FilterSchema & typeof corteFilters = withMembers(FilterSchema, corteFilters)
+export const Filter = FilterSchema
 export type Filter = typeof FilterSchema.Type
 
 /**
@@ -1362,7 +1286,7 @@ interface PixelsOf<Child> extends NodeOf, PixelsSource, PixelsStyle {
 }
 
 /**
- * Pixels drawn by code: a source the film declares in `assets.sources`, given `params` as
+ * Pixels drawn by code: a source a view calls with `.with`, given `params` as
  * data, fills its box, which fills its group when it has no size, as a shape's does. It's drawn
  * with as many pixels as the frame shows the box with, or a `resolution` share of them, like a
  * layer. Built with `Scene.Pixels({ source })`, which doesn't check what it's given.

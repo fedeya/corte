@@ -3,7 +3,7 @@ import * as BunCrypto from "@effect/platform-bun/BunCrypto"
 import * as BunServices from "@effect/platform-bun/BunServices"
 import { Console, Effect, Schema } from "effect"
 import { FetchHttpClient } from "effect/http"
-import { Film, Footage, Pixels, Sound, Speech, Video } from "corte-video"
+import { Film, Footage, Sound, Speech, Video } from "corte-video"
 import { soundtrack } from "../packages/core/src/internal/film-sound.ts"
 import { sampleRate } from "../packages/core/src/render/soundtrack.ts"
 
@@ -125,7 +125,7 @@ const main = Effect.gen(function* () {
   )
 }).pipe(
   Effect.scoped,
-  Effect.provide([Speech.layer(), Pixels.Gpu.layer]),
+  Effect.provide(Speech.layer()),
   Effect.provide([BunServices.layer, BunCrypto.layerDigest, FetchHttpClient.layer]),
 )
 

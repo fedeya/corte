@@ -6,8 +6,8 @@ import { PrepareId } from "../src/internal/sources.ts"
 
 // SkSL sources, with named uniforms and images bound by the renderer.
 
-const drawn = <P, R>(
-  source: Pixels.Source<P, R>,
+const drawn = <P>(
+  source: Pixels.Source<P>,
   params: unknown,
   inputs: Pixels.Inputs = new Map(),
   width = 4,
@@ -20,7 +20,7 @@ const drawn = <P, R>(
   })
 
 /** Its params in its pixels: left, `a`, the tint's green and `b`; right, the vector. */
-const Layout = Pixels.shader("Layout", {
+const Layout = Pixels.source("Layout", {
   params: Schema.Struct({
     a: Schema.Finite,
     tint: Scene.Color,
@@ -47,7 +47,7 @@ it.effect("binds numeric, color and vector uniforms by name", () =>
   }).pipe(Effect.provide(services)),
 )
 
-const Defaults = Pixels.shader("Defaults", {
+const Defaults = Pixels.source("Defaults", {
   params: Schema.Struct({
     gain: Schema.Finite.pipe(Schema.withConstructorDefault(Effect.succeed(0.5))),
     lift: Schema.optionalKey(Schema.Literals([0, 1])),
@@ -65,7 +65,7 @@ it.effect(
   () =>
     Effect.gen(function* () {
       const made = Defaults.with({})
-      expect(made).toEqual({ source: "Defaults", params: { gain: 0.5 } })
+      expect(yield* Schema.decodeEffect(Scene.PixelsSource)(made)).toEqual({ source: "Defaults", params: { gain: 0.5 } })
       const at = yield* drawn(Defaults, made.params)
       // Pixel centers: the first column is an eighth of the way across, the last seven eighths.
       expect(at(0, 0)).toEqual([128, 0, 32, 255])
@@ -76,7 +76,7 @@ it.effect(
 )
 
 /** Its input, upside down and in negative. */
-const Flip = Pixels.shader("Flip", {
+const Flip = Pixels.source("Flip", {
   params: Schema.Struct({}),
   inputs: ["picture"],
   sksl: `
@@ -130,7 +130,7 @@ it.effect("reads a frame's input by name, drawn from the scene under it", () =>
 
 it.effect("fails with the line that doesn't compile, a missing input, or params a shader can't take", () =>
   Effect.gen(function* () {
-    const Typo = Pixels.shader("Typo", {
+    const Typo = Pixels.source("Typo", {
       params: Schema.Struct({ t: Schema.Finite }),
       sksl: "uniform float t;\nhalf4 main(float2 p) {\n  return half4(wav, 0.0, 0.0, 1.0);\n}",
     })
@@ -147,21 +147,21 @@ it.effect("fails with the line that doesn't compile, a missing input, or params 
     expect(lonely.reason).toMatchObject({ _tag: "MissingInputError", input: "picture" })
     expect(lonely.message).toBe('The source "Flip": It reads an input named "picture", and the frame gives it none')
 
-    const Flag = Pixels.shader("Flag", {
-      // @ts-expect-error A boolean isn't something a shader's struct holds.
+    // @ts-expect-error A boolean is not a shader uniform.
+    const Flag = Pixels.source("Flag", {
       params: Schema.Struct({ on: Schema.Boolean }),
       sksl: "half4 main(float2 p) { return half4(1.0); }",
     })
     const flag = yield* Effect.flip(Flag[PrepareId])
     expect(flag.reason).toMatchObject({ _tag: "UnsupportedParamError", param: "on" })
 
-    const Clash = Pixels.shader("Clash", {
+    const Clash = Pixels.source("Clash", {
       params: Schema.Struct({}),
       inputs: ["canvasSize"],
       sksl: "uniform shader canvasSize; half4 main(float2 p) { return canvasSize.eval(p); }",
     })
     expect((yield* Effect.flip(Clash[PrepareId])).message).toContain('"canvasSize" conflicts with a size uniform')
-    const Spaced = Pixels.shader("Spaced", {
+    const Spaced = Pixels.source("Spaced", {
       params: Schema.Struct({ "big glow": Schema.Finite }),
       sksl: "half4 main(float2 p) { return half4(1.0); }",
     })
