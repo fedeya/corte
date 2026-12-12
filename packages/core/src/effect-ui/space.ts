@@ -1,5 +1,6 @@
 import * as Repetition from "./instances.ts"
 import type * as Copies from "../internal/instances.ts"
+import type { Capture } from "../internal/space-instances.ts"
 import * as Component from "effect/ui/Component"
 import * as View from "effect/ui/View"
 import * as Record from "effect/Record"
@@ -33,7 +34,9 @@ type Paint<T extends Catalog> = Space.Material & {
 }
 type Environment<T extends Catalog> = Omit<Space.World<T["meshes"], T["panoramas"]>, "camera" | "things" | "lights">
 type Kind = "node" | "world"
-type Binding = Pixels.Source<Space.World<string, string> | Space.Exposures<string, string>>
+type Binding = Pixels.Source<Space.World<string, string> | Space.Exposures<string, string>> & {
+  readonly capture: Capture
+}
 // A spatial call gets its world when the UI tree is captured, after its children
 // have been evaluated. Keep its catalog available to take the same snapshot as .with.
 export class WorldBindings extends Sources.Bindings {

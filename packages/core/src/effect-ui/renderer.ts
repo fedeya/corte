@@ -475,7 +475,12 @@ const spatialParams = Effect.fnUntraced(function* (node: VisibleNode, view: stri
     for (const [world, at] of visible(node.children, view)) exposures.push(yield* spatialWorld(world, at))
     return yield* decodeExposures({ exposures }).pipe(Effect.mapError(invalid))
   }
-  return yield* decodeWorld(yield* spatialWorld(node, view)).pipe(Effect.mapError(invalid))
+  // spatialParts already decoded every mesh and group placement at its
+  // component, where errors can name the author. World checks the camera,
+  // transformed lights and environment together, independently of the meshes.
+  const input = yield* spatialWorld(node, view)
+  const settings = yield* decodeWorld({ ...input, things: [] }).pipe(Effect.mapError(invalid))
+  return { ...settings, things: input.things }
 })
 
 type ElementNode = Extract<VisibleNode, { readonly _tag: "Element" }>
@@ -631,12 +636,7 @@ const sceneNodeOf = Effect.fnUntraced(function* (
       if (check !== undefined) yield* check(names).pipe(Effect.mapError((reason) => new SceneTreeError({ reason })))
       if (node.tag === "space" && shot === undefined) return yield* treeError("h.space needs one world")
       const params =
-        shot !== undefined &&
-        isWorldBindings(bindings) &&
-        !("exposures" in shot) &&
-        shot.things.every((part) => "mesh" in part)
-          ? bindings.source.with(shot).params
-          : shot
+        shot !== undefined && isWorldBindings(bindings) && !("exposures" in shot) ? bindings.source.capture(shot) : shot
       const pixels = {
         ...fieldsOf(node.props["paint"]),
         ...(params === undefined ? {} : { params }),

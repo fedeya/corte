@@ -12,7 +12,7 @@ import {
   type WorldSettings,
   writeInstance,
 } from "./generated/space-native.ts"
-import { current, type GpuError, nativeStages } from "./gpu.ts"
+import { current, type GpuError, nativeStages, type Retain } from "./gpu.ts"
 import {
   InvalidPartError,
   PartUnreadableError,
@@ -461,31 +461,38 @@ const checkRows = (count: number, buffers: number) => {
 
 interface Surfaces {
   readonly rows: Float32Array
-  readonly offsets: ReadonlyArray<number>
+  readonly place: (changes: Float64Array) => Float32Array
 }
 
-// Only rows whose order and material are independent of placement can be kept. Groups,
-// aimed things and fitted or skinned meshes need their full composed placement.
+// Share M.affine with full placement. A tiny difference in a sine or cosine
+// can flip winding after a group with zero scale is composed with a rotation.
+// Only keep rows whose order and material are independent of placement. Each
+// node gives its depth, surface count (-1 for groups) and local transform.
 const surfacesOf = (
-  things: ReadonlyArray<Thing>,
+  things: Instances["base"],
   meshes: ReadonlyMap<string, Staged>,
   pictures: Pictures,
+  retain: Retain,
 ): Surfaces | null => {
-  const offsets = [0]
   let count = 0
-  for (const thing of things) {
-    const staged = meshes.get(thing.mesh)
-    if (
-      thing.target !== undefined ||
-      staged === undefined ||
-      staged.mesh.placed !== undefined ||
-      staged.mesh.skin !== undefined
-    ) {
-      return null
+  const nodes: Array<number> = []
+  const visit = (parts: Instances["base"], depth: number): boolean => {
+    for (const part of parts) {
+      if (part.target !== undefined) return false
+      if ("mesh" in part) {
+        const staged = meshes.get(part.mesh)
+        if (staged === undefined || staged.mesh.placed !== undefined || staged.mesh.skin !== undefined) return false
+        count += staged.pieces.length
+        nodes.push(depth, staged.pieces.length)
+      } else {
+        nodes.push(depth, -1)
+      }
+      nodes.push(...M.affine(part))
+      if ("things" in part && !visit(part.things, depth + 1)) return false
     }
-    count += staged.pieces.length
-    offsets.push(count)
+    return true
   }
+  if (!visit(things, 0)) return null
   checkRows(count, 2)
   const rows = new Float32Array(count * INSTANCE_FLOATS)
   let written = 0
@@ -497,28 +504,17 @@ const surfacesOf = (
   prepare(things, meshes, pictures, { palette: [], place }, "things").draw(M.identity, M.unchanged)
   if (translucent) return null
   checkRows(count, 1)
-  return { rows, offsets }
+  return { rows, place: retain(new Float64Array(nodes), rows) }
 }
 
-// One half-open range of surface rows and nine doubles per moved thing (placement.rs).
-const placements = ({ world: { things }, moved }: Instances, offsets: ReadonlyArray<number>) => {
-  const changes = new Float64Array(11 * moved.length)
+// Preorder index and a 3 by 4 local matrix per change, as read in placement.rs.
+const placements = ({ moved }: Instances) => {
+  const changes = new Float64Array(13 * moved.length)
   let at = 0
-  for (const index of moved) {
-    const thing = things[index]
-    const start = offsets[index]
-    const end = offsets[index + 1]
-    if (thing === undefined || start === undefined || end === undefined) {
-      throw new Error("Missing surfaces for a moved thing")
-    }
-    changes[at++] = start
-    changes[at++] = end
-    if (thing.position !== undefined) changes.set(thing.position, at)
-    if (thing.rotation !== undefined) changes.set(thing.rotation, at + 3)
-    const scale = thing.scale ?? 1
-    if (typeof scale === "number") changes.fill(scale, at + 6, at + 9)
-    else changes.set(scale, at + 6)
-    at += 9
+  for (const { index, placement } of moved) {
+    changes[at++] = index
+    changes.set(M.affine(placement), at)
+    at += 12
   }
   return changes
 }
@@ -953,7 +949,7 @@ export const stage = Effect.fnUntraced(function* (
     staged.set(name, { mesh, pieces, names })
   }
   const nativeStage = nativeStages.get(staging)
-  const surfaces = new WeakMap<ReadonlyArray<Thing>, Surfaces | null>()
+  const surfaces = new WeakMap<Instances["base"], Surfaces | null>()
   const retained = (world: World<string, string>, used: Pictures) => {
     // Orthographic depth and sun shadows depend on the transformed bounds. Frame textures
     // have their own numbering and usage checks, and must be resolved on each draw.
@@ -969,11 +965,11 @@ export const stage = Effect.fnUntraced(function* (
     if (frame === undefined) return undefined
     let held = surfaces.get(frame.base)
     if (held === undefined) {
-      held = surfacesOf(frame.base, staged, used)
+      held = surfacesOf(frame.base, staged, used, nativeStage.retain)
       surfaces.set(frame.base, held)
     }
     if (held === null) return undefined
-    return frame.moved.length === 0 ? held.rows : nativeStage.place(held.rows, placements(frame, held.offsets))
+    return frame.moved.length === 0 ? held.rows : held.place(placements(frame))
   }
   type Shot = World<string, string> | Exposures<string, string>
   const prepareFrame = Effect.fnUntraced(function* (

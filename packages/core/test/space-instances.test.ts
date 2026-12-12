@@ -1,3 +1,4 @@
+import { instances } from "../src/internal/space-instances.ts"
 import { source as spaceSource } from "../src/internal/space-source.ts"
 import { expect, it } from "@effect/vitest"
 import { Effect, Schema } from "effect"
@@ -27,7 +28,11 @@ it.effect("reuses the static mesh when a film draws a moving world with h.space"
         h.space(
           Stage.world
             .camera(camera)
-            .children(Stage.mesh("cube").material({ color: "tomato" }), Stage.mesh("cube").position([h.props.x, 0, 0])),
+            .children(
+              Stage.mesh("cube").material({ color: "tomato" }),
+              Stage.mesh("cube").position([h.props.x, 0, 0]),
+              Stage.group.position([h.props.x, 1, 0]).children(Stage.group(Stage.mesh("cube"))),
+            ),
         ),
     })
     const capture = Effect.fnUntraced(function* (x: number) {
@@ -45,8 +50,56 @@ it.effect("reuses the static mesh when a film draws a moving world with h.space"
     expect(next[0]).toMatchObject({ color: "#FF6347" })
     expect(first[1]).toMatchObject({ position: [0, 0, 0] })
     expect(next[1]).toMatchObject({ position: [1, 0, 0] })
+    const a = first[2]
+    const b = next[2]
+    if (!a || !b || !("things" in a) || !("things" in b)) throw new Error("Expected two groups")
+    expect(b.position).toEqual([1, 1, 0])
+    expect(b.things).toBe(a.things)
+    expect(Object.isFrozen(b.things)).toBe(true)
   }).pipe(Effect.provide(services)),
 )
+
+it.effect("reports invalid nested placements at the component before capturing its world", () =>
+  Effect.gen(function* () {
+    const Stage = Space.make("Invalid", { meshes: { cube } })
+    const view = Video.view({
+      name: "InvalidMotion",
+      view: (h) =>
+        h.space(
+          Stage.world
+            .camera(camera)
+            .children(Stage.group(Stage.group(Stage.mesh("cube").position([0, Number.NaN, 0])))),
+        ),
+    })
+    const error = yield* Effect.flip(VideoUI.prerender(view, {}, { width: 80, height: 80 }))
+    expect(error.message).toContain("position")
+    expect(error.message).toContain("space-mesh")
+  }).pipe(Effect.provide(services)),
+)
+
+it("records only changed nodes in preorder and replaces the base when a nested surface changes", () => {
+  const { capture, frames } = instances()
+  const snapshot = (x: number, color: string) =>
+    capture(
+      encode({
+        camera,
+        things: [
+          { things: [] },
+          { position: [x, 0, 0], things: [box, { things: [{ ...box, color, rotation: [0, x, 0] }] }] },
+          box,
+        ],
+      }),
+    )
+  const first = snapshot(0, "#D32080")
+  const next = snapshot(1, "#D32080")
+  const changed = snapshot(1, "#987654")
+  expect(frames.get(next)?.base).toBe(first.things)
+  expect(frames.get(next)?.moved.map(({ index }) => index)).toEqual([1, 4])
+  expect(frames.get(changed)?.base).toBe(changed.things)
+  expect(frames.get(changed)?.moved).toEqual([])
+  expect(frames.get(snapshot(2, "#987654"))?.base).toBe(changed.things)
+  expect(frames.get(next)?.base).toBe(first.things)
+})
 
 it("keeps complete snapshots when the film edits its inputs in place", () => {
   const stage = source()
@@ -152,6 +205,36 @@ it.effect.skipIf(!spaceReady)(
       const first = frame(0, 0.4, [0, 0, 0])
       const next = frame(0.35, [-0.45, 0.31, 0.52], [12.32, -19.111, 34.995])
       const last = frame(-0.45, 0.5, [-73, 24, 15])
+      const nested = (x: number, spin: number, scale: Space.Vec3, color = "#FFBB00") =>
+        ({
+          camera,
+          things: [
+            { things: [] },
+            {
+              position: [x, 0, 0],
+              scale,
+              rotation: [14, 17, 9],
+              things: [
+                {
+                  things: [
+                    { mesh: "empty", color },
+                    { mesh: "pair", color, rotation: [13, spin, -7] },
+                  ],
+                  rotation: [-20, 9, 1],
+                },
+                { ...box, position: [0, 1, 0] },
+              ],
+            },
+            { ...box, position: [1, 0, 0] },
+          ],
+        }) as const
+      // A last-bit difference in the local rotation used to reverse winding
+      // when a parent collapsed an axis before its child turned.
+      const collapsed = (angle: number) =>
+        ({
+          camera,
+          things: [{ rotation: [angle, 17, 9], scale: [0, 0.4, 0.6], things: [{ ...box, rotation: [13, 17, -7] }] }],
+        }) as const
       const worlds = [
         first,
         next,
@@ -163,9 +246,39 @@ it.effect.skipIf(!spaceReady)(
         { camera, things: [{ ...box, position: [0, 0, 1], material: { opacity: 0.6 } }, box] },
         { camera, things: [{ ...box, target: [1, 1, 0] }] },
         { camera, things: [{ ...box, position: [0.2, 0, 0], target: [1, 1, 0] }] },
+        nested(0, 0, [0.5, 0.4, 0.6]),
+        nested(0.2, 0, [0.5, 0.4, 0.6]),
+        nested(0, 40, [0.5, 0.4, 0.6]),
+        nested(-0.3, 30, [-0.5, 0.4, 0.6]),
+        nested(0.3, 17, [0, 0.4, 0.6]),
+        nested(0.3, 17, [0, 0.4, 0.6], "#AAAAAA"),
+        { camera, things: [{ target: [1, 0, 0], things: [box] }] },
+        { camera, things: [{ target: [1, 0, 0], position: [0, 0.3, 0], things: [box] }] },
+        collapsed(0),
+        collapsed(27),
+        // A template can gain, lose or reorder copies without changing its mesh.
+        { camera, things: [{ things: [{ things: [box] }] }] },
+        { camera, things: [{ things: [{ things: [box], placements: [{}, { position: [1, 0, 0] }] }] }] },
+        { camera, things: [{ things: [{ things: [box], placements: [{ tint: "#22FF22" }] }] }] },
+        {
+          camera,
+          things: [
+            {
+              things: [
+                {
+                  variants: [
+                    { name: "one", things: [box] },
+                    { name: "two", things: [{ ...box, mesh: "pair" }] },
+                  ],
+                  placements: [{ variant: "two" }, { variant: "one", position: [0, 1, 0] }],
+                },
+              ],
+            },
+          ],
+        },
       ] as const
       const params = worlds.map((world) => stage.with(world).params)
-      for (const index of [2, 1, 0, 1, 3, 4, 5, 6, 7, 8, 9, 2]) {
+      for (const index of [...worlds.keys()].reverse().concat([1, 2, 13, 11, 12])) {
         const input = params[index]
         const world = worlds[index]
         if (world === undefined) throw new Error("Expected a world")

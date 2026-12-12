@@ -221,10 +221,8 @@ export type NativeSpaceBinder = (
 
 // A native capability of the actual stage and its prepared drawer. Custom implementations of
 // Gpu and Pixels keep their existing contracts and go through their normal RGBA path.
-export const nativeStages = new WeakMap<
-  Stage,
-  { readonly renderer: unknown; readonly place: (rows: Float32Array, changes: Float64Array) => Float32Array }
->()
+export type Retain = (nodes: Float64Array, rows: Float32Array) => (changes: Float64Array) => Float32Array
+export const nativeStages = new WeakMap<Stage, { readonly renderer: unknown; readonly retain: Retain }>()
 export const nativeSpaceBinders = new WeakMap<Drawer, NativeSpaceBinder>()
 
 /**
@@ -274,16 +272,18 @@ const opened = Native.open.pipe(
 )
 
 const NativeFunction = Schema.declare(Predicate.isFunction)
-const decodeSpace = Schema.decodeUnknownEffect(Schema.Struct({ Renderer: NativeFunction, textMesh: NativeFunction }))
+const decodeSpace = Schema.decodeUnknownEffect(
+  Schema.Struct({ Renderer: NativeFunction, PlacementTree: NativeFunction, textMesh: NativeFunction }),
+)
 const decodeStage = Schema.decodeUnknownEffect(
   Schema.Struct({
     addMesh: NativeFunction,
     addTexture: NativeFunction,
     addPanorama: NativeFunction,
     render: NativeFunction,
-    place: NativeFunction,
   }),
 )
+const decodeTree = Schema.decodeUnknownEffect(Schema.Struct({ place: NativeFunction }))
 const decodeRows = Schema.decodeUnknownSync(Schema.instanceOf(Float32Array))
 const decodeIndex = Schema.decodeUnknownEffect(Schema.Int)
 const decodeSolidText = Schema.decodeUnknownEffect(SolidText)
@@ -335,7 +335,9 @@ const renderer = Effect.fnUntraced(function* (addon: Effect.Effect<unknown, GpuE
       Effect.flatMap((exports) =>
         decodeSpace(exports).pipe(
           Effect.flatMap((binding) =>
-            decodeStage(binding.Renderer.prototype).pipe(Effect.map((methods) => ({ ...binding, methods }))),
+            Effect.all([decodeStage(binding.Renderer.prototype), decodeTree(binding.PlacementTree.prototype)]).pipe(
+              Effect.map(([methods, tree]) => ({ ...binding, methods, tree })),
+            ),
           ),
           Effect.mapError((cause) => fail(new GpuOutdatedError({ feature: "space", cause }))),
         ),
@@ -343,7 +345,7 @@ const renderer = Effect.fnUntraced(function* (addon: Effect.Effect<unknown, GpuE
     ),
   )
   const stage = Effect.gen(function* () {
-    const { Renderer, methods } = yield* space
+    const { Renderer, methods, PlacementTree, tree } = yield* space
     const made = yield* Effect.try({
       try: (): unknown => Reflect.construct(Renderer, []),
       catch: callFailed("start", false),
@@ -383,7 +385,10 @@ const renderer = Effect.fnUntraced(function* (addon: Effect.Effect<unknown, GpuE
     }
     nativeStages.set(staged, {
       renderer: made,
-      place: (rows, changes) => decodeRows(Reflect.apply(methods.place, made, [rows, changes])),
+      retain: (nodes, rows) => {
+        const kept: unknown = Reflect.construct(PlacementTree, [nodes])
+        return (changes) => decodeRows(Reflect.apply(tree.place, kept, [rows, changes]))
+      },
     })
     return staged
   })
