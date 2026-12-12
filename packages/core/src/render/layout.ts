@@ -2006,6 +2006,7 @@ const layFrame = (frame: Scene.Frame, fonts: Metrics.Fonts, sizes: Sizes): Laid 
             : layInside(node.mask, width, height, { at: `${here.at} › mask`, node: here.node }, "~").children
         return Drawn.Group({
           ...effectsOf(node, { width, height }, x, y),
+          ...(node.deformation === undefined ? {} : { deformation: { ...node.deformation, width, height } }),
           ...(mask === undefined ? {} : { mask }),
           ...(node.layer === undefined ? {} : { layer: node.layer, size: { width, height } }),
           ...(fill === undefined && stroke === undefined

@@ -59,8 +59,8 @@ laid_out! {
         position: Vec3,
         normal: Vec3,
         uv: [f32; 2],
-        color: Vec3,
-        _color: f32,
+        // RGB and the original vertex index, retained through tangent splits.
+        color: [f32; 4],
         /// The four joints that bend it, and how much each weighs.
         joints: [f32; 4],
         weights: [f32; 4],

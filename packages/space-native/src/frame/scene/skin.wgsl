@@ -34,7 +34,7 @@ struct Vertex {
   @location(0) position: vec3<f32>,
   @location(1) normal: vec3<f32>,
   @location(2) uv: vec2<f32>,
-  @location(3) color: vec3<f32>,
+  @location(3) color: vec4<f32>,
   @location(4) joints: vec4<f32>,
   @location(5) weights: vec4<f32>,
   // The way its texture's `u` grows, and in w which side its `v` goes: what a normal map tilts by.
@@ -70,10 +70,23 @@ fn place(vertex: Vertex, instance: Instance) -> Placed {
   var p = vec4<f32>(vertex.position, 1.0);
   var n = vertex.normal;
   var t = vertex.tangent.xyz;
+  var skin = instance.extra.x;
+  // -2 - offset selects a block of rest-space samples. Each carries the
+  // derivative, the new position and the joint offset for the next step.
+  if (skin < -1.5) {
+    let sample = palette[u32(-skin - 2.0) + u32(vertex.color.w)];
+    let x = sample[0].xyz;
+    let y = sample[1].xyz;
+    let z = sample[2].xyz;
+    p = vec4<f32>(sample[3].xyz, 1.0);
+    n = mat3x3<f32>(cross(y,z), cross(z,x), cross(x,y)) * n;
+    t = mat3x3<f32>(x,y,z) * t;
+    skin = sample[3].w;
+  }
   // A vertex its skin doesn't weigh, such as a part of the model no bone moves, stays put.
   let weighed = vertex.weights.x + vertex.weights.y + vertex.weights.z + vertex.weights.w;
-  if (instance.extra.x >= 0.0 && weighed > 1e-4) {
-    let base = u32(instance.extra.x);
+  if (skin >= 0.0 && weighed > 1e-4) {
+    let base = u32(skin);
     var skinned = vec4<f32>(0.0);
     var turned = vec3<f32>(0.0);
     var along = vec3<f32>(0.0);

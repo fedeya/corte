@@ -1,3 +1,4 @@
+import * as Sheet from "./sheet.ts"
 // Renderer-neutral layer planning, layer/pixel-source resolution and missing-font validation.
 // Resolves offscreen layers and pixel sources using the shared scene geometry and visibility rules
 // from `geometry.ts`.
@@ -104,7 +105,7 @@ const layersIn = (root: Drawn.Group, fonts: Metrics.Fonts): ReadonlyArray<Placem
       found.push({ kind: "layer", node, layer: node.layer, path, toFrame: inside })
       return
     }
-    node.children.forEach((child, index) => visit(child, Geometry.childPath(node, path, index), inside, sight.children))
+    node.children.forEach((child, index) => visit(child, Geometry.childPath(node, path, index), inside, sight.rest))
   }
   if (hasBitmaps(root)) visit(root, Geometry.rootPath, Geometry.identity, undefined)
   return found
@@ -827,6 +828,10 @@ const checkNode = Effect.fnUntraced(function* (
               checkNode(child, fonts, layers, Geometry.maskPath(path, index), childSight),
             )).filter((box) => box !== undefined)
       if (masks !== undefined && masks.length === 0) return undefined
+      const restSight =
+        node.deformation === undefined
+          ? childSight
+          : { toFrame: group.inside, view: Geometry.through(Sheet.rest(node.deformation), group.inside) }
       const layer = found !== undefined && "href" in found ? found : undefined
       const placed = layer !== undefined ? [] : (node.order ?? node.children.map((_, index) => index))
       const drawnChildren =
@@ -841,10 +846,10 @@ const checkNode = Effect.fnUntraced(function* (
               const child = node.children[index]
               return child === undefined
                 ? Effect.undefined
-                : checkNode(child, fonts, layers, Geometry.childPath(node, path, index), childSight)
+                : checkNode(child, fonts, layers, Geometry.childPath(node, path, index), restSight)
             })
       const backdrop = layer === undefined ? node.backdrop : undefined
-      const behind = backdrop === undefined ? undefined : yield* checkNode(backdrop, fonts, layers, path, childSight)
+      const behind = backdrop === undefined ? undefined : yield* checkNode(backdrop, fonts, layers, path, restSight)
       const contents = [behind, ...drawnChildren].filter((box) => box !== undefined)
       const [first, ...rest] = contents
       if (first === undefined) return undefined

@@ -1,3 +1,4 @@
+import * as Sheet from "./sheet.ts"
 import type * as Scene from "../scene.ts"
 import { affineOf, compose, identity, invert, moved, pointThrough, type Affine } from "./affine.ts"
 import * as Drawn from "./drawn.ts"
@@ -217,6 +218,37 @@ export const resolve = (
       `the point on ${JSON.stringify(id)} can't be mapped into this group: check the scale and coordinates of both drawings`,
     )
   const pointAt = (target: Destination, where: Where, id: string): Drawn.Point | typeof collapsed | undefined => {
+    const sheetOf = (entry: Entry) => (entry.node._tag === "Group" ? entry.node.deformation : undefined)
+    if (target.from.some(sheetOf) || target.into.some(sheetOf)) {
+      let point = target.point
+      for (const entry of target.from) {
+        const local = mapAlong([entry])
+        if (local === undefined) return undefined
+        const sheet = sheetOf(entry)
+        point = pointThrough(sheet === undefined ? point : Sheet.follow(sheet, point), local)
+      }
+      for (const entry of [...target.into].reverse()) {
+        const local = mapAlong([entry])
+        if (local === undefined) return undefined
+        const back = invert(local)
+        if (back === undefined) return collapsed
+        point = pointThrough(point, back)
+        const sheet = sheetOf(entry)
+        if (sheet !== undefined) {
+          const rest = Sheet.unwarp(sheet, point)
+          if (rest === undefined) {
+            fail(
+              where,
+              "AnchorTransform",
+              "The point on " + id + " must fall on exactly one part of the deformed drawing",
+            )
+            return undefined
+          }
+          point = rest
+        }
+      }
+      return point
+    }
     const from = mapAlong(target.from)
     const into = mapAlong(target.into)
     if (from === undefined || into === undefined) return undefined

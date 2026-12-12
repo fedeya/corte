@@ -2,6 +2,7 @@
 //! paints the group's children in layout order directly on the frame's Skia canvas.
 
 mod ribbon;
+mod sheet;
 use std::any::Any;
 use std::cell::RefCell;
 use std::collections::BTreeMap;
@@ -22,6 +23,7 @@ use svgtypes::{SimplePathSegment, SimplifyingPathParser};
 #[serde(tag = "_tag", rename_all_fields = "camelCase")]
 pub enum Node {
     Group {
+        deformation: Option<sheet::Sheet>,
         translate: Option<Point>,
         transform: Option<Transform>,
         opacity: Option<f32>,
@@ -1648,6 +1650,7 @@ impl Node {
                 );
             }
             Self::Group {
+                deformation,
                 translate,
                 transform,
                 backdrop,
@@ -1673,7 +1676,7 @@ impl Node {
                 }
                 // Skia computes a picture's tight cull rect when a recording has a bounding box
                 // hierarchy. Use it to isolate only the pixels the translucent group can touch.
-                let draw_children = |target: &Canvas| -> Result<()> {
+                let draw_rest = |target: &Canvas| -> Result<()> {
                     if let Some(box_) = backdrop {
                         box_.draw(target, frame, gpu_canvas, gpu_context, retained)?;
                     }
@@ -1690,6 +1693,10 @@ impl Node {
                         }
                     }
                     Ok(())
+                };
+                let draw_children = |target: &Canvas| match deformation {
+                    Some(sheet) => sheet.draw(target, draw_rest),
+                    None => draw_rest(target),
                 };
                 let alpha = opacity.unwrap_or(1.);
                 let mode = blend.map_or(BlendMode::SrcOver, Blend::mode);

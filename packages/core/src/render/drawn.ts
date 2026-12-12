@@ -197,6 +197,7 @@ export interface Pixels extends Box {
 }
 
 export interface Group {
+  readonly deformation?: NonNullable<Scene.Group["deformation"]> & { readonly width: number; readonly height: number }
   readonly _tag: "Group"
   readonly translate?: Scene.Translation | undefined
   readonly transform?: Transform | undefined

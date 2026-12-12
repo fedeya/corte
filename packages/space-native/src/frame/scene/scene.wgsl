@@ -65,7 +65,7 @@ fn vs_scene(vertex: Vertex, instance: Instance) -> Lit {
   out.world = placed.position;
   out.normal = placed.normal;
   out.uv = vertex.uv;
-  out.color = vec4<f32>(vertex.color * instance.tint.rgb, instance.tint.a);
+  out.color = vec4<f32>(vertex.color.xyz * instance.tint.rgb, instance.tint.a);
   out.depth = (frame.view * vec4<f32>(placed.position, 1.0)).z;
   out.material = instance.material;
   out.shiny = instance.extra.z;

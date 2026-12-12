@@ -1,3 +1,5 @@
+import { deform, restOf } from "./space-deform.ts"
+import type { Registered } from "./deformation.ts"
 import * as Effect from "effect/Effect"
 import * as Pixels from "../pixels.ts"
 import * as Result from "effect/Result"
@@ -54,7 +56,7 @@ export const textMesh = Effect.fnUntraced(function* (
  * A mesh as the GPU reads it: a vertex's floats interleaved, with its joints, weights and
  * tangents, zero where it has none.
  */
-const interleave = (mesh: Mesh): Float32Array => {
+const interleave = (mesh: Mesh, original: ReadonlyArray<number>): Float32Array => {
   const count = mesh.positions.length / 3
   const out = new Float32Array(count * Vertex.floats)
   const skin = mesh.skin
@@ -65,6 +67,7 @@ const interleave = (mesh: Mesh): Float32Array => {
       out[at + Vertex.normal + k] = mesh.normals[index * 3 + k] ?? 0
       out[at + Vertex.color + k] = mesh.colors?.[index * 3 + k] ?? 1
     }
+    out[at + Vertex.color + 3] = original[index] ?? index
     out[at + Vertex.uv] = mesh.uvs?.[index * 2] ?? 0
     out[at + Vertex.uv + 1] = mesh.uvs?.[index * 2 + 1] ?? 0
     for (let k = 0; k < 4; k++) {
@@ -81,14 +84,17 @@ const interleave = (mesh: Mesh): Float32Array => {
 }
 
 /** A mesh's box: its lowest and highest corner. */
-const boundsOf = (mesh: Mesh) => {
+const boundsOf = (mesh: Mesh, vertices?: ReadonlyArray<number>) => {
   const low = [Infinity, Infinity, Infinity]
   const high = [-Infinity, -Infinity, -Infinity]
-  for (let index = 0; index < mesh.positions.length; index++) {
-    const axis = index % 3
-    const value = mesh.positions[index] ?? 0
-    low[axis] = Math.min(low[axis] ?? 0, value)
-    high[axis] = Math.max(high[axis] ?? 0, value)
+  const count = vertices?.length ?? mesh.positions.length / 3
+  for (let i = 0; i < count; i++) {
+    const offset = 3 * (vertices?.[i] ?? i)
+    for (let axis = 0; axis < 3; axis++) {
+      const value = mesh.positions[offset + axis] ?? 0
+      low[axis] = Math.min(low[axis] ?? 0, value)
+      high[axis] = Math.max(high[axis] ?? 0, value)
+    }
   }
   // A skinned mesh moves beyond where it was bound: half again as much room round it.
   if (mesh.skin !== undefined) {
@@ -102,6 +108,15 @@ const boundsOf = (mesh: Mesh) => {
   return { low, high }
 }
 
+const cornersOf = (part: Mesh, vertices?: ReadonlyArray<number>) => {
+  const { low, high } = boundsOf(part, vertices)
+  return [0, 1, 2, 3, 4, 5, 6, 7].map((bits): M.Vec => [
+    (bits & 1 ? high[0] : low[0]) ?? 0,
+    (bits & 2 ? high[1] : low[1]) ?? 0,
+    (bits & 4 ? high[2] : low[2]) ?? 0,
+  ])
+}
+
 /**
  * A surface of a mesh, staged as a mesh of its own: its name, what it's made of, the texture of
  * its own it's painted with when a thing names none, or -1, which of its material's numbers its
@@ -109,6 +124,7 @@ const boundsOf = (mesh: Mesh) => {
  * by its picture's alpha, whether it glows in a color of its own, and its box's corners.
  */
 interface Piece {
+  readonly vertices: ReadonlyArray<number> | undefined
   readonly index: number
   readonly name?: string
   readonly material?: Material
@@ -121,6 +137,8 @@ interface Piece {
 }
 
 interface Staged {
+  readonly rest: () => ReturnType<typeof restOf>
+  readonly fields: ReadonlyArray<Registered>
   readonly mesh: Mesh
   /** Its surfaces, each staged as a mesh of its own, with what it's made of. */
   readonly pieces: ReadonlyArray<Piece>
@@ -239,7 +257,7 @@ const prepare = (
     }
     const { mesh } = staged
     // A skinned mesh is bent by its joints first, then placed where `fit` put it, then where the thing is.
-    let skinBase = 0
+    let skinBase = -1
     const { skin } = mesh
     const { animation } = thing
     if (skin !== undefined) {
@@ -263,6 +281,14 @@ const prepare = (
         `The mesh "${thing.mesh}" has no skin to play "${animation.clip}" on: only a skinned mesh, as a glTF with joints, plays clips; drop the thing's animation, or give it a skinned mesh`,
       )
     }
+    let warped: Mesh | undefined
+    if (thing.deformation !== undefined) {
+      const moved = deform(mesh, staged.rest(), staged.fields, thing.deformation, frame.palette, skinBase, (reason) => {
+        throw invalid(here, "deformation", thing.mesh, reason)
+      })
+      skinBase = moved.base
+      warped = { ...mesh, positions: moved.positions }
+    }
     const named = thing.materials ?? {}
     for (const key of Object.keys(named)) {
       if (staged.names.has(key)) continue
@@ -276,7 +302,8 @@ const prepare = (
     }
     // Each of its surfaces drawn as a thing of its own, where its own box is, the thing's material
     // over the surface's, and its material for the surface's name over both.
-    const surfaces = staged.pieces.map((piece) => {
+    const surfaces = staged.pieces.map((original) => {
+      const piece = warped === undefined ? original : { ...original, corners: cornersOf(warped, original.vertices) }
       const override = piece.name === undefined || !Object.hasOwn(named, piece.name) ? undefined : named[piece.name]
       const color = M.linear(override?.color ?? thing.color)
       const chosenTexture = override?.texture ?? thing.texture
@@ -398,7 +425,7 @@ const prepare = (
             // A surface that glows in a color of its own glows in it at 1 unless something says.
             emission: material?.emission ?? (piece.glows ? 1 : 0),
             toon: material?.toon ?? 0,
-            skin: mesh.skin === undefined ? -1 : skinBase,
+            skin: skinBase,
             relief: tilt,
             shiny: shiny ? 1 : 0,
             unlit: material?.unlit === true ? 1 : 0,
@@ -481,7 +508,14 @@ const surfacesOf = (
       if (part.target !== undefined) return false
       if ("mesh" in part) {
         const staged = meshes.get(part.mesh)
-        if (staged === undefined || staged.mesh.placed !== undefined || staged.mesh.skin !== undefined) return false
+        if (
+          part.deformation !== undefined ||
+          staged === undefined ||
+          staged.mesh.placed !== undefined ||
+          staged.mesh.skin !== undefined
+        ) {
+          return false
+        }
         count += staged.pieces.length
         nodes.push(depth, staged.pieces.length)
       } else {
@@ -848,6 +882,7 @@ export const stage = Effect.fnUntraced(function* (
   panoramas: Readonly<Record<string, Panorama>>,
   instances: WeakMap<object, Instances>,
   roles: Readonly<Record<string, "texture" | "normalMap">> = {},
+  fields: ReadonlyArray<Registered> = [],
 ) {
   const failed = failedSource(source)
   const gpu = yield* current
@@ -887,20 +922,13 @@ export const stage = Effect.fnUntraced(function* (
       const cause = new SpaceError({ reason: new InvalidSurfacesError({ issue: runs.failure }) })
       return yield* new Pixels.SourceError({ source, reason: new PartUnreadableError({ part: name, cause }) })
     }
-    const cornersOf = (part: Mesh) => {
-      const { low, high } = boundsOf(part)
-      return [0, 1, 2, 3, 4, 5, 6, 7].map((bits): M.Vec => [
-        (bits & 1 ? high[0] : low[0]) ?? 0,
-        (bits & 2 ? high[1] : low[1]) ?? 0,
-        (bits & 4 ? high[2] : low[2]) ?? 0,
-      ])
-    }
     // A skinned surface can be bent anywhere its skeleton reaches: it keeps the whole mesh's box.
     const whole = cornersOf(mesh)
     const pieces: Array<Piece> = []
     const names = new Set<string>()
     for (const run of runs.success) {
-      const piece = pieceOf(mesh, run)
+      const original: Array<number> = []
+      const piece = pieceOf(mesh, run, original)
       // The source refused a picture with no texture coordinates to be laid by.
       const texture = yield* upload(run.image, "color")
       const finish = yield* upload(run.finish, "data")
@@ -926,7 +954,7 @@ export const stage = Effect.fnUntraced(function* (
         glow,
       }
       const index = yield* staging
-        .addMesh(interleave(piece), piece.triangles, surface, makeTangents)
+        .addMesh(interleave(piece, original), piece.triangles, surface, makeTangents)
         .pipe(Effect.mapError(failed))
       const corners = mesh.skin === undefined ? cornersOf(piece) : whole
       if (run.name !== undefined) names.add(run.name)
@@ -935,6 +963,7 @@ export const stage = Effect.fnUntraced(function* (
         (coat >= 0 ? Finish.coat : 0) |
         (coatRoughness >= 0 ? Finish.coatRoughness : 0)
       pieces.push({
+        vertices: piece === mesh || mesh.skin !== undefined ? undefined : original,
         index,
         corners,
         texture,
@@ -946,7 +975,8 @@ export const stage = Effect.fnUntraced(function* (
         ...(run.material === undefined ? {} : { material: run.material }),
       })
     }
-    staged.set(name, { mesh, pieces, names })
+    let rest: ReturnType<typeof restOf> | undefined
+    staged.set(name, { mesh, pieces, names, fields, rest: () => (rest ??= restOf(mesh)) })
   }
   const nativeStage = nativeStages.get(staging)
   const surfaces = new WeakMap<Instances["base"], Surfaces | null>()

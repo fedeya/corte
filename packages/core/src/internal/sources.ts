@@ -37,6 +37,17 @@ export type Param =
   | ReadonlyArray<Param>
   | { readonly [key: string]: Param | undefined }
 
+// Optional fields with explicit undefined are absent in JSON. Invalid numbers must
+// still reach the parameter decoder, which reports the filter and its layer.
+const isList = (value: Param): value is ReadonlyArray<Param> => Array.isArray(value)
+export const toJson = (value: Param): Schema.Json => {
+  if (value === null || typeof value !== "object") return value
+  if (isList(value)) return value.map(toJson)
+  return Object.fromEntries(
+    Object.entries(value).flatMap(([key, field]) => (field === undefined ? [] : [[key, toJson(field)]])),
+  )
+}
+
 export type CheckInputs = (names: ReadonlyArray<string>) => Effect.Effect<void, Pixels.SourceError>
 
 // Only a fixed tuple of literal names promises that each name is present.
