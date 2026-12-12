@@ -36,6 +36,38 @@ it("keeps complete snapshots when the film edits its inputs in place", () => {
   expect(stage.with({ camera, things: [{ things: [box] }] }).params).toEqual({ camera, things: [{ things: [box] }] })
 })
 
+it("reads the same own fields as World, including non-enumerable ones, without touching unrelated getters", () => {
+  const stage = source()
+  const material = { roughness: 0.25 }
+  const thing = { ...box, material }
+  const world = { camera, things: [thing] }
+  stage.with(world)
+  Object.defineProperty(thing, "scale", { value: 0.3 })
+  expect(stage.with(world).params).toEqual(encode(world))
+  Object.defineProperty(material, "metalness", { value: 0.4 })
+  expect(stage.with(world).params).toEqual(encode(world))
+  Object.defineProperty(world, "camera", { enumerable: false })
+  Object.defineProperty(world, "unused", {
+    enumerable: true,
+    get: () => {
+      throw new Error("not a world field")
+    },
+  })
+  expect(stage.with(world).params).toEqual(encode(world))
+})
+
+it("keeps the same placement components it checked", () => {
+  const stage = source()
+  stage.with({ camera, things: [box] })
+  const position: [number, number, number] = [0, 0, 0]
+  let reads = 0
+  Object.defineProperty(position, 0, { get: () => (++reads === 1 ? 1 : Number.NaN) })
+  expect(stage.with({ camera, things: [{ ...box, position }] }).params).toEqual({
+    camera,
+    things: [{ ...box, position: [1, 0, 0] }],
+  })
+})
+
 it("preserves schema errors when a checked placement, material or camera becomes invalid", () => {
   const stage = source()
   const thing = { ...box, rotation: [0, 0, 0], scale: 1, material: { roughness: 0.3 } } as const

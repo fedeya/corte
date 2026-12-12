@@ -307,11 +307,10 @@ export const source = <
   const check = declared === undefined ? undefined : Sources.checkInputs(name, declared)
   // Encoded and decoded by shape, so a world that doesn't encode or decode is told what's wrong with
   // it as a world, not also that it lacks the exposures it never meant to have.
-  const encodeWorld = Schema.encodeSync(World)
   const encodeExposures = Schema.encodeSync(Exposures)
   const decodeWorld = Schema.decodeUnknownEffect(World)
   const decodeExposures = Schema.decodeUnknownEffect(Exposures)
-  const { encode, frames } = instances(encodeWorld, toJson)
+  const { encode, frames } = instances(World, toJson)
   const decode = (
     input: unknown,
   ): Effect.Effect<World<string, string> | Exposures<string, string>, Schema.SchemaError> => {
