@@ -30,6 +30,13 @@ export interface Limit {
   readonly release: number
 }
 
+const attackSamples = (sampleRate: number, attack: number) => Math.max(1, Math.round((attack / 1000) * sampleRate))
+
+// A new peak can affect gain up to lag samples earlier, and the point that
+// sees it may itself be reach samples earlier. Include the whole filter on
+// both sides and a sample of unity gain before the first possible attack.
+export const leadIn = (sampleRate: number, limit: Limit) => attackSamples(sampleRate, limit.attack) + 3 * reach
+
 /**
  * The extreme of a stream of values over a window from `back` before each to `ahead` after it, the
  * window cut at the stream's ends: the least with `lower`, else the most. A queue of indices whose
@@ -94,7 +101,7 @@ export const limiting = (
   },
   emit: (out: Channels, at: number, count: number) => void,
 ) => {
-  const ahead = Math.max(1, Math.round((attack / 1000) * sampleRate))
+  const ahead = attackSamples(sampleRate, attack)
   // A sample's gain is the least any sample needs from `reach` before it to `lag` after it.
   const lag = ahead - 1 + reach
   const releasing = Math.max(1, (release / 1000) * sampleRate)

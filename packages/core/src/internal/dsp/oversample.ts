@@ -61,7 +61,11 @@ const [outer0 = 0, outer1 = 0, outer2 = 0, outer3 = 0] = outer.subarray(near)
 const [inner0 = 0, inner1 = 0, inner2 = 0, inner3 = 0] = inner.subarray(near)
 const [centre0 = 0, centre1 = 0, centre2 = 0, centre3 = 0] = centre.subarray(near)
 const [farQuarter = 1, farMiddle = 1, farThreeQuarters = 1] = far
-const most = Math.max(...phases.map((weights) => weights.reduce((sum, weight) => sum + Math.abs(weight), 0)))
+
+/** Largest sum of absolute weights across all interpolation phases. */
+export const peakBound = Math.max(
+  ...phases.map((weights) => weights.reduce((sum, weight) => sum + Math.abs(weight), 0)),
+)
 
 // The loudest sample of each run of sixteen, the run before and after it included: every point past
 // a sample of the run reads only samples in those three runs.
@@ -99,11 +103,11 @@ export const louder = (
   padded.set(channel, before)
   for (let first = 0; first < length; first += run) {
     const loudest = around[first / run] ?? 0
-    if (loudest * most <= above) continue
+    if (loudest * peakBound <= above) continue
     const last = Math.min(length, first + run)
     for (let index = first; index < last; index++) {
       const limit = floor === undefined ? above : Math.max(above, floor[index] ?? 0)
-      if (loudest * most <= limit) continue
+      if (loudest * peakBound <= limit) continue
       const sample = Math.abs(padded[index + before] ?? 0)
       if (sample > limit) visit(index * 4, sample)
       // The four pairs nearest the points, each folded into its sum and its difference, written out

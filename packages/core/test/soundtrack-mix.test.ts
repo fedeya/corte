@@ -1,4 +1,7 @@
 import { describe, expect, it } from "@effect/vitest"
+import { Effect } from "effect"
+import { services } from "../../../tests/support.ts"
+import * as NativeAudio from "../src/internal/native-audio.ts"
 import { Film, Moment } from "corte-video"
 import { truePeak } from "../src/internal/loudness.ts"
 import { type Clip, extent, mix, mixApart, sampleRate } from "../src/render/soundtrack.ts"
@@ -32,6 +35,32 @@ const rms = (samples: Float32Array | undefined, from: number, to: number) => {
 }
 
 describe("mix", () => {
+  it.effect("matches streaming the whole mix through the limiter, including an attack across a block boundary", () =>
+    Effect.gen(function* () {
+      const native = yield* NativeAudio.audio
+      if (native === undefined) return yield* Effect.die("Missing native mixer")
+      const short = { ...video, durationInFrames: 9 }
+      const window = { startFrame: Film.FrameIndex.make(0), totalFrames: short.durationInFrames }
+      for (const peak of [0, 1.6]) {
+        const score = tone(0.4, 0.1)
+        score[12_288] = peak
+        const clips = [
+          clip({ channels: [score, score], role: "music", gain: 0.93 }),
+          clip({ channels: [tone(0.16, 0.08)], role: "effects", startFrame: 3, gain: 0.39 }),
+          clip({ channels: [tone(0.1, 0.17)], role: "dialogue", startFrame: 1 }),
+        ]
+        const expected = mixApart({ clips, video: short, window })
+        const actual = mixApart({ clips, video: short, addSamples: native.addSamples })
+        expect(actual.peak).toBe(expected.peak)
+        expect(actual.pulled).toBe(expected.pulled)
+        expect(actual.pulled > 0).toBe(peak > 0)
+        for (const [channel, samples] of actual.audio.entries()) {
+          expect(samples.every((value, index) => Object.is(value, expected.audio[channel]?.[index]))).toBe(true)
+        }
+      }
+    }).pipe(Effect.provide(services)),
+  )
+
   it("places a clip on the sample its frame starts on, as long as the film", () => {
     const impulse = new Float32Array(10)
     impulse[0] = 0.5

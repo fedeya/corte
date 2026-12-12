@@ -8,13 +8,20 @@ const interleave = (channels: ReadonlyArray<Float32Array>, view: DataView, offse
   })
 }
 
+export type StereoPcm16 = (left: Float32Array, right: Float32Array) => Uint8Array
+
 /** Signed little-endian samples in bounded blocks, without a WAV header. */
-export function* samples16(channels: ReadonlyArray<Float32Array>) {
+export function* samples16(channels: ReadonlyArray<Float32Array>, stereo?: StereoPcm16) {
+  const [left, right] = channels
   const length = channels.reduce((longest, channel) => Math.max(longest, channel.length), 0)
   const blockAlign = channels.length * 2
   const frames = 16_384
   for (let from = 0; from < length; from += frames) {
     const to = Math.min(length, from + frames)
+    if (stereo && channels.length === 2 && left && right && left.length === right.length) {
+      yield stereo(left.subarray(from, to), right.subarray(from, to))
+      continue
+    }
     const bytes = new Uint8Array((to - from) * blockAlign)
     interleave(
       channels.map((channel) => channel.subarray(from, to)),
@@ -30,7 +37,7 @@ export function* samples16(channels: ReadonlyArray<Float32Array>) {
  * 16-bit PCM WAV from one channel of samples or more, between -1 and 1 and clipped past them,
  * interleaved. Shorter channels are padded with silence to the longest.
  */
-export const pcm16 = (channels: ReadonlyArray<Float32Array>, sampleRate: number): Uint8Array => {
+export const pcm16 = (channels: ReadonlyArray<Float32Array>, sampleRate: number, stereo?: StereoPcm16): Uint8Array => {
   const count = Math.max(1, channels.length)
   const length = channels.reduce((longest, channel) => Math.max(longest, channel.length), 0)
   const blockAlign = count * 2
@@ -51,7 +58,14 @@ export const pcm16 = (channels: ReadonlyArray<Float32Array>, sampleRate: number)
   view.setUint16(34, 16, true)
   ascii(36, "data")
   view.setUint32(40, length * blockAlign, true)
-  interleave(channels, view, 44, blockAlign)
+  if (stereo === undefined) interleave(channels, view, 44, blockAlign)
+  else {
+    let offset = 44
+    for (const block of samples16(channels, stereo)) {
+      bytes.set(block, offset)
+      offset += block.length
+    }
+  }
   return bytes
 }
 
