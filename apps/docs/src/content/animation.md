@@ -236,7 +236,9 @@ export const Handheld = Video.view({
 
 ## Many copies of a drawing
 
-Use `h.instances` when copies share artwork. Give it the centers in its own box, in drawing order. Each texture is drawn once per batch per frame at the size you give it. The renderer packs the textures together and draws the copies in order, clipping them to the batch's box. A white texture takes the color of its tint. Rotation is clockwise in degrees and scale is uniform about the center.
+Use `h.instances.placements(rows).children(...drawings)` to repeat a component or several drawings together. The children form one group, drawn once per frame. Each row places a copy at `x` and `y` in the batch's box, in drawing order. Rotation is clockwise in degrees and scale is uniform around the group's center. A white drawing takes the color of its tint.
+
+The group sizes itself from its children. An ellipse that fills its parent needs a size from its geometry or another child. Use `Video.sized(h, { width: 32, height: 32 }, () => Star(h, {}))` to give a component its own `Video.Size`. Otherwise it reads the surrounding size. Strokes and shadows can extend past the group's edges without changing the center. The batch's own `geometry` sets the box that clips all the copies.
 
 ```ts
 import { Animation, Points, Video } from "corte-video"
@@ -253,15 +255,39 @@ export const Ripple = Video.view({
       tint: Animation.random(7, id) < 0.5 ? "gold" : "tomato",
     }))
     return h.group(
-      h.instances.placements(dots, {
-        dot: Video.texture({ width: 20, height: 20 }, h.ellipse.style({ fill: "white" })),
-      }),
+      h.instances.placements(dots).children(
+        h.ellipse.geometry({ width: 20, height: 20 }).style({ fill: "white" }),
+      ),
     )
   },
 })
 ```
 
 `Points.along(path, { spacing: 10 })` gives positions and unit tangents. Turn a copy to follow its tangent with `Math.atan2(tangent.y, tangent.x) * 180 / Math.PI`. For a filled region such as a text cluster's outline, `Points.inside(region, { spacing: 3 })` keeps grid points inside the ink. `Points.scatter(region, { count: 500, seed: 4 })` samples random positions and returns a Result because an empty or very sparse fill can run out of attempts.
+
+### Choosing between drawings
+
+For several different drawings in one ordered sequence, declare the variants first. Each row picks one name. The same two forms work in a Space view with spatial components and `Space.Instance` rows.
+
+```ts
+import { Scene, Video } from "corte-video"
+
+export const Marks = Video.view({
+  name: "Marks",
+  view: h => {
+    const shapes = {
+      dot: h.ellipse.geometry({ width: 8, height: 8 }).style({ fill: "white" }),
+      line: h.rect.geometry({ width: 24, height: 2 }).style({ fill: "white" }),
+    }
+    const rows: Scene.Placement<keyof typeof shapes>[] = [
+      { x: 60, y: 50, variant: "dot", tint: "gold" },
+      { x: 70, y: 50, variant: "line", opacity: 0.5 },
+      { x: 80, y: 50, variant: "dot", tint: "tomato" },
+    ]
+    return h.instances.variants(shapes).placements(rows)
+  },
+})
+```
 
 ### Births and lifetimes
 
@@ -280,6 +306,6 @@ export const sparks = (now: Video.Now) =>
     }))
 ```
 
-Pass these to `h.instances.placements(sparks(now), { dot })`. For a burst use `{ at: "1 second", count: 500, lifetime: "1 second" }`. For several textures set each copy's `texture` to its name. Use `.style({ blendCopies: "plus" })` to add their light together before compositing the batch.
+Pass these to `h.instances.placements(sparks(now)).children(dot)`. For a burst use `{ at: "1 second", count: 500, lifetime: "1 second" }`. Use `.style({ blendCopies: "plus" })` to add their light together before compositing the batch.
 
-A seek visits only births within the longest possible lifetime, up to a million candidates. A variable lifetime supplies that bound as `{ max, duration }`. Motion is a pure calculation at the frame being drawn. There is no simulation to replay or state shared between frames. The cost of preparing and drawing the placements still grows with their count. Use `corte frame --json` to see the count and bounds of each batch.
+A seek visits only births within the longest possible lifetime, up to a million candidates. A variable lifetime supplies that bound as `{ max, duration }`. Motion is a pure calculation at the frame being drawn. There is no simulation to replay or state shared between frames. The cost of preparing and drawing the placements still grows with their count. Use `corte frame --json` to see the count and bounds of each batch and the count for each selected variant.

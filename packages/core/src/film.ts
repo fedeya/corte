@@ -2452,7 +2452,7 @@ const prepare = Effect.fnUntraced(function* <E, R>(
           return group(given, around, boxes)
         case "Instances":
         case "Pixels": {
-          const replace = (input: Scene.PixelsInput) =>
+          const replace = (input: DrawnBy.DrawingInput) =>
             Effect.map(
               Effect.forEach(input.children, (child) => node(child, around, boxes)),
               (children) => ({ ...input, children }),

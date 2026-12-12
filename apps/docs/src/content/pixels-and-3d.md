@@ -388,11 +388,32 @@ export const Fountain = Night.view({
 })
 ```
 
-The children run once per shutter sample. All copies share their pose, materials and textures. For different wingbeats, for example, make a batch per phase. Each row can set `position`, `rotation`, `scale`, `target` and `up`. The batch itself moves like a group. To follow a point on one copy, include its row between the batch and the part in `Space.placement([batch, row, part])`.
+The children run once per shutter sample. Copies of a component share its pose, materials and textures. For different wingbeats, define a variant per phase. Each variant can hold a full subtree, including lamps.
+
+```ts
+import { Space } from "corte-video"
+
+const Park = Space.make("Park", { meshes: { trunk: Space.cylinder(), crown: Space.sphere() } })
+export const Trees = Park.view({
+  name: "Trees",
+  view: h => {
+    const tree = (width: number) => h.group(
+      h.mesh("trunk").scale([0.2, 2, 0.2]),
+      h.mesh("crown").position([0, 1, 0]).scale([width, 2, width]),
+    )
+    return h.instances.variants({ oak: tree(2), pine: tree(1) }).placements([
+      { variant: "oak", position: [-2, 0, 0] },
+      { variant: "pine", position: [1, 0, -1], tint: "green" },
+    ])
+  },
+})
+```
+
+Use `Space.Instance<"oak" | "pine">` when building those rows separately. Each row can set `position`, `rotation`, `scale`, `target` and `up`. The batch itself moves like a group. To follow a point on one copy, include its row between the batch and the part in `Space.placement([batch, row, part])`.
 
 A tint multiplies colors in linear light. Its alpha and `opacity` fade each surface and dim each lamp. Each lamp still illuminates the scene independently, so use an emissive material when only the spark itself needs to glow. The renderer batches compatible meshes and sorts translucent surfaces across the world.
 
-An empty list draws nothing. Nested placements multiply. With three trees of twelve leaves each, `corte frame` reports three trees and 36 leaves at the first shutter sample, before fading or clipping. In a Video view, `h.instances` instead places 2D textures in pixels.
+An empty list draws nothing. Nested placements multiply. With three trees of twelve leaves each, `corte frame` reports three trees and 36 leaves at the first shutter sample, before fading or clipping. In a Video view the same calls place drawings at pixel coordinates. Repeating `h.space(...)` there repeats the finished picture. Repeat the parts inside the world to give each copy its own depth, lighting and shadows.
 
 ### Turning and aiming
 

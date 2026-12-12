@@ -51,10 +51,10 @@ export const frame = Command.make(
       // Where each view landed, after every transform, in the frame's pixels.
       const layout = Inspect.layout(whole, prepared.assets.fonts, Layout.sizesOf(prepared.assets))
       const views = Focus.placed(layout)
-      const batches = layout.flatMap(({ node, copies, box, spatialBatches }) =>
+      const batches = layout.flatMap(({ node, copies, box, variants, spatialBatches }) =>
         copies === undefined
-          ? (spatialBatches ?? []).map(({ at, copies }) => ({ node: `${node}.${at}`, copies, box }))
-          : [{ node, copies, box }],
+          ? (spatialBatches ?? []).map(({ at, copies, variants }) => ({ node: `${node}.${at}`, copies, box, variants }))
+          : [{ node, copies, box, variants }],
       )
       const names = Option.isSome(focus) ? focus.value.split(",").map((name) => name.trim()) : []
       const focused = names.length === 0 ? undefined : yield* Focus.focus(whole, views, names, index)
@@ -110,7 +110,11 @@ export const frame = Command.make(
         },
         [
           `${output} · ${Position.describe(index, fps)} · ${width}×${height}`,
-          ...batches.map(({ node, copies }) => `${node} · ${copies} copies`),
+          ...batches.map(({ node, copies, variants }) =>
+            [`${node} · ${copies} copies`, ...(variants ?? []).map(({ name, copies }) => `${name} × ${copies}`)].join(
+              " · ",
+            ),
+          ),
           ...(crop === undefined
             ? []
             : [

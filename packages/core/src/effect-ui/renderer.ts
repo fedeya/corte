@@ -1,3 +1,4 @@
+import * as Copies from "../internal/instances.ts"
 import * as Space from "../space.ts"
 import * as Spatial from "../internal/space-math.ts"
 import { name as spaceName } from "./space.ts"
@@ -298,7 +299,37 @@ const Aim = Schema.Union([
 type Light = NonNullable<Space.World["lights"]>[number]
 type SpatialPart = Space.Thing | Space.Group
 const decodePlacement = Schema.decodeEffect(Placement)
-const decodeCopies = Schema.decodeUnknownEffect(Schema.Array(Space.Instance), { onExcessProperty: "error" })
+const decodeCopies = Schema.decodeUnknownEffect(
+  Schema.Array(Schema.Struct({ ...Space.Instance.fields, variant: Schema.optionalKey(Schema.Never) })),
+  { onExcessProperty: "error" },
+)
+const decodeNamed = Schema.decodeUnknownEffect(
+  Schema.Array(Schema.Struct({ ...Space.Instance.fields, variant: Schema.NonEmptyString })),
+  { onExcessProperty: "error" },
+)
+
+// Keep ranges inside each template so the nearest component owns its errors.
+// A single template can contain multiple children. Named templates are siblings.
+const templatesOf = Effect.fnUntraced(function* (node: ElementNode, view: string) {
+  if (node.props["templates"] === "children") return undefined
+  if (node.props["templates"] !== "variants") {
+    return yield* treeError("Give h.instances children or named variants", view)
+  }
+  const variants = []
+  for (const [child, at] of visible(node.children, view)) {
+    if (
+      child._tag !== "Element" ||
+      child.tag !== "instance-variant" ||
+      typeof child.props["name"] !== "string" ||
+      child.props["name"] === ""
+    ) {
+      return yield* treeError("Give each variant a name and use either .children or .variants", at)
+    }
+    variants.push({ name: child.props["name"], children: child.children, at })
+  }
+  if (variants.length === 0) return yield* treeError("Give .variants at least one named drawing", view)
+  return variants
+})
 const decodeMesh = Schema.decodeUnknownEffect(Space.Thing)
 const decodePoint = Schema.decodeUnknownEffect(Space.PointLight)
 const decodeSpot = Schema.decodeUnknownEffect(Space.SpotLight)
@@ -331,20 +362,42 @@ const spatialParts = Effect.fnUntraced(function* (
     if (node._tag !== "Element") return yield* treeError("A Space group takes meshes, lights and groups", at)
     const here = drawnIn(node, at)
     const invalid = (e: Schema.SchemaError) => treeError(`${node.tag}: ${e.message}`, Host.ownerOf(node) ?? here)
-    if (node.tag !== "space-group" && node.tag !== "space-instances" && node.children.length > 0) {
+    if (node.tag !== "space-group" && node.tag !== "instances" && node.children.length > 0) {
       return yield* treeError("Only a Space group or instances element can have parts", here)
     }
     const props = node.props
     switch (node.tag) {
-      case "space-instances":
+      case "instances":
       case "space-group": {
         const placement = yield* decodePlacement(props).pipe(Effect.mapError(invalid))
-        const group =
-          node.tag === "space-instances"
-            ? { ...placement, placements: yield* decodeCopies(props["placements"]).pipe(Effect.mapError(invalid)) }
-            : placement
-        const nested = yield* spatialParts(node.children, here, [...placements, group], lights)
-        things.push({ ...group, things: nested })
+        const templates = node.tag === "instances" ? yield* templatesOf(node, here) : undefined
+        if (templates !== undefined) {
+          const rows = yield* decodeNamed(props["placements"]).pipe(Effect.mapError(invalid))
+          const valid = Copies.check(
+            rows,
+            templates.map((t) => t.name),
+          )
+          if (valid !== true) return yield* treeError(valid, here)
+          const byName = new Map<string, Array<Space.Instance<string>>>()
+          for (const row of rows) {
+            const bucket = byName.get(row.variant)
+            if (bucket === undefined) byName.set(row.variant, [row])
+            else bucket.push(row)
+          }
+          const variants = []
+          for (const { name, children, at } of templates) {
+            const group = { ...placement, placements: byName.get(name) ?? [] }
+            variants.push({ name, things: yield* spatialParts(children, at, [...placements, group], lights) })
+          }
+          things.push({ ...placement, placements: rows, variants })
+        } else {
+          const group =
+            node.tag === "instances"
+              ? { ...placement, placements: yield* decodeCopies(props["placements"]).pipe(Effect.mapError(invalid)) }
+              : placement
+          const nested = yield* spatialParts(node.children, here, [...placements, group], lights)
+          things.push({ ...group, things: nested })
+        }
         break
       }
       case "space-mesh": {
@@ -536,8 +589,19 @@ const sceneNodeOf = Effect.fnUntraced(function* (
         ...(node.tag === "linked-path" ? { commands: node.props["pathCommands"] } : {}),
         _tag: leafTags[node.tag],
       }
+    case "instances": {
+      const templates = yield* templatesOf(node, view)
+      const inputs = []
+      for (const template of templates ?? [{ name: "", children: node.children, at: view }]) {
+        const children = []
+        for (const [inner, at, opening] of visible(template.children, template.at)) {
+          children.push(yield* sceneNode(inner, at, drawers, starts, opening, placedSlots, slots))
+        }
+        inputs.push({ name: template.name, children })
+      }
+      return { ...fieldsOf(node.props["paint"]), _tag: "Instances", placements: node.props["placements"], inputs }
+    }
     case "space":
-    case "instances":
     case "pixels": {
       let params: Space.World<string, string> | Space.Exposures<string, string> | undefined
       const inputs: Array<unknown> = []
@@ -562,10 +626,6 @@ const sceneNodeOf = Effect.fnUntraced(function* (
         drawers.set(input, { node: child, path: texture })
         inputs.push(input)
       }
-      if (node.tag === "instances") {
-        if (inputs.length === 0) return yield* treeError("Give h.instances at least one named Video.texture")
-        return { ...fieldsOf(node.props["paint"]), _tag: "Instances", inputs }
-      }
       const check = Sources.isBindings(bindings) ? bindings.values[0]?.[Sources.CheckInputs] : undefined
       if (check !== undefined) yield* check(names).pipe(Effect.mapError((reason) => new SceneTreeError({ reason })))
       if (node.tag === "space" && params === undefined) return yield* treeError("h.space needs one world")
@@ -579,7 +639,7 @@ const sceneNodeOf = Effect.fnUntraced(function* (
       return pixels
     }
     case "texture":
-      return yield* treeError("A video texture belongs directly inside h.pixels, h.space or h.instances")
+      return yield* treeError("A video texture belongs directly inside h.pixels or h.space")
     case "text": {
       const runs: Array<Record<string, unknown> & { readonly text: string }> = []
       let styled = false
@@ -827,7 +887,7 @@ const substituteNode = (
     Array.isArray(raw.inputs)
   ) {
     const rawInputs: ReadonlyArray<unknown> = raw.inputs
-    const replace = (input: Scene.PixelsInput, index: number) => {
+    const replace = (input: DrawnBy.DrawingInput, index: number) => {
       const rawInput = rawInputs[index]
       const rawChildren =
         Predicate.hasProperty(rawInput, "children") && Array.isArray(rawInput.children) ? rawInput.children : undefined

@@ -203,13 +203,12 @@ it.effect("uses a spatial world as a texture for repeated video drawings", () =>
     const Copies = Video.view({
       name: "HarborCopies",
       view: (h) =>
-        h.instances.placements(
-          [
+        h.instances
+          .placements([
             { x: 20, y: 20 },
             { x: 60, y: 20 },
-          ],
-          { scene: Video.texture({ width: 40, height: 40 }, h.space(Harbor(h, {}), { sign: h.rect })) },
-        ),
+          ])
+          .children(h.space(Harbor(h, {}), { sign: h.rect }).geometry({ width: 40, height: 40 })),
     })
     const { scene } = yield* VideoUI.prerender(Copies, {}, viewport, {
       shared: [[Video.Time, Video.makeNow({ age: 1, fps: 10, length: "4 seconds" })]],
@@ -220,7 +219,7 @@ it.effect("uses a spatial world as a texture for repeated video drawings", () =>
         { x: 20, y: 20 },
         { x: 60, y: 20 },
       ],
-      inputs: [{ name: "scene", children: [{ _tag: "Pixels", source: "Port", inputs: [{ name: "sign" }] }] }],
+      inputs: [{ children: [{ _tag: "Pixels", source: "Port", width: 40, height: 40, inputs: [{ name: "sign" }] }] }],
     })
   }).pipe(Effect.provide(services)),
 )

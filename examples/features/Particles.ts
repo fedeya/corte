@@ -34,7 +34,7 @@ const Trail = Video.view({
   reads: { time: Video.Time },
   view: (h) => {
     const now = h.reads.time
-    const copies: Array<Scene.Placement> = []
+    const copies: Array<Scene.Placement<"glow" | "dot" | "streak">> = []
     const births = Animation.emit(now, {
       during: {},
       perSecond,
@@ -54,12 +54,12 @@ const Trail = Video.view({
         const along = spread * cos(turn) + t * (random(8, id, side) - 0.5) * 106
         const x = p.x - v.y * across + v.x * along
         const y = p.y + v.x * across + v.y * along + 28 * t * t
-        if (id % 4 === 0) copies.push({ x, y, texture: "glow", tint: color, opacity: fade * 0.14, scale: 0.55 })
+        if (id % 4 === 0) copies.push({ x, y, variant: "glow", tint: color, opacity: fade * 0.14, scale: 0.55 })
         const streak = id % 11 === 0
         copies.push({
           x,
           y,
-          texture: streak ? "streak" : "dot",
+          variant: streak ? "streak" : "dot",
           tint: random(1, id) < fade ? bright : color,
           rotation: (Math.atan2(v.y, v.x) * 180) / PI,
           scale: streak ? fade : (0.15 + 0.55 * random(21, id) ** 3) * (0.4 + 0.6 * fade),
@@ -68,22 +68,21 @@ const Trail = Video.view({
       }
       const head = Path.sample(route, (now.age / 6 + side / 2) % 1).position
       copies.push(
-        { ...head, texture: "glow", scale: 3, tint: color, opacity: 0.42 },
-        { ...head, texture: "glow", scale: 1.3, tint: bright },
-        { ...head, texture: "dot", scale: 2 },
+        { ...head, variant: "glow", scale: 3, tint: color, opacity: 0.42 },
+        { ...head, variant: "glow", scale: 1.3, tint: bright },
+        { ...head, variant: "dot", scale: 2 },
       )
     }
-    return h.group
-      .style({ fill: "#030720" })
-      .children(
-        h.instances
-          .placements(copies, {
-            glow: Video.texture({ width: 96, height: 96 }, h.rect.style({ fill: glow })),
-            dot: Video.texture({ width: 8, height: 8 }, h.ellipse.style({ fill: "white" })),
-            streak: Video.texture({ width: 28, height: 2 }, h.ellipse.style({ fill: "white" })),
-          })
-          .style({ blendCopies: "plus" }),
-      )
+    return h.group.style({ fill: "#030720" }).children(
+      h.instances
+        .variants({
+          glow: h.rect.geometry({ width: 96, height: 96 }).style({ fill: glow }),
+          dot: h.ellipse.geometry({ width: 8, height: 8 }).style({ fill: "white" }),
+          streak: h.ellipse.geometry({ width: 28, height: 2 }).style({ fill: "white" }),
+        })
+        .placements(copies)
+        .style({ blendCopies: "plus" }),
+    )
   },
 })
 
@@ -120,9 +119,7 @@ const Letters = Video.view({
     return h.group
       .style({ fill: "#170f24" })
       .children(
-        h.instances.placements(copies, {
-          ink: Video.texture({ width: 4, height: 4 }, h.rect.style({ fill: "white" })),
-        }),
+        h.instances.placements(copies).children(h.rect.geometry({ width: 4, height: 4 }).style({ fill: "white" })),
       )
   },
 })
@@ -156,16 +153,16 @@ const Garden = Video.view({
     return h.group
       .style({ fill: "#ffeac8" })
       .children(
-        h.instances.placements(copies, {
-          flower: Video.texture(
-            { width: 64, height: 64 },
+        h.instances
+          .placements(copies)
+          .children(
             h.path
+              .geometry({ width: 64, height: 64 })
               .source(
                 "M32 19 C42 -14 78 24 45 32 C78 42 42 78 32 45 C22 78 -14 42 19 32 C-14 22 22 -14 32 19 Z M39 32 A7 7 0 1 0 25 32 A7 7 0 1 0 39 32 Z",
               )
               .style({ fill: "white" }),
           ),
-        }),
       )
   },
 })

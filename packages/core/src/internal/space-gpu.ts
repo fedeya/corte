@@ -196,6 +196,33 @@ const prepare = (
   let count = 0
   for (const [place, thing] of things.entries()) {
     const here = `${at}[${place}]`
+    if ("variants" in thing) {
+      const templates = new Map<string, Plan>()
+      const used = new Set<string>()
+      for (const row of thing.placements) if (M.coverage(row) > 0) used.add(row.variant)
+      if (used.size === 0) continue
+      for (const [index, variant] of thing.variants.entries()) {
+        if (used.has(variant.name)) {
+          templates.set(
+            variant.name,
+            prepare(variant.things, meshes, pictures, frame, `${here}.variants[${index}].things`),
+          )
+        }
+      }
+      const selected = (name: string | undefined) => {
+        const result = name === undefined ? undefined : templates.get(name)
+        if (result === undefined) throw new RangeError(`Unknown variant "${name}" at ${here}`)
+        return result
+      }
+      let total = 0
+      for (const row of thing.placements) if (M.coverage(row) > 0) total += selected(row.variant).count
+      if (total === 0) continue
+      count += total
+      draws.push((parent, paint) =>
+        M.visitGroup(thing, parent, paint, (matrix, tint, name) => selected(name).draw(matrix, tint)),
+      )
+      continue
+    }
     if ("things" in thing) {
       const copies = M.visibleCopies(thing)
       if (copies === 0) continue

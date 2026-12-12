@@ -111,10 +111,13 @@ export const ownerOf = (node: Scene.Node): string | undefined => owners.get(node
 export const of = (node: Scene.Node): ReadonlyArray<Instance> => started.get(node) ?? []
 
 /** Rebuild texture children without losing either the owning view or the nonempty batch invariant. */
-export const withInputs = (node: Scene.Pixels | Scene.Instances, inputs: ReadonlyArray<Scene.PixelsInput>) => {
-  if (node._tag === "Pixels") return carry(node, { ...node, inputs })
-  if (!inputs.every((input): input is Scene.Instances["inputs"][number] => input.width !== "fill")) {
-    throw new Cause.IllegalArgumentError("An instance batch needs fixed-size textures")
+export type DrawingInput = Scene.PixelsInput | Scene.Instances["inputs"][number]
+export const withInputs = (node: Scene.Pixels | Scene.Instances, inputs: ReadonlyArray<DrawingInput>) => {
+  if (node._tag === "Pixels") {
+    if (!inputs.every((input): input is Scene.PixelsInput => "width" in input)) {
+      throw new Cause.IllegalArgumentError("A pixel source lost its input dimensions")
+    }
+    return carry(node, { ...node, inputs })
   }
   if (!Arr.isReadonlyArrayNonEmpty(inputs)) throw new Cause.IllegalArgumentError("An instance batch lost its textures")
   return carry(node, { ...node, inputs })

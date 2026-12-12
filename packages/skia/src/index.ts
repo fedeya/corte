@@ -475,7 +475,7 @@ const prepare = (binding: Binding, assets: Assets.Loaded, onGpu: boolean) =>
                 // A hand-built Scene.Frame may still hold CSS colors. Views supply canonical hex.
                 const placements = yield* Effect.try({
                   try: () =>
-                    node.placements.map(({ x, y, scale = 1, rotation = 0, opacity = 1, tint, texture }) => {
+                    node.placements.map(({ x, y, scale = 1, rotation = 0, opacity = 1, tint, variant }) => {
                       const hex =
                         tint === undefined
                           ? "#ffffff"
@@ -485,10 +485,10 @@ const prepare = (binding: Binding, assets: Assets.Loaded, onGpu: boolean) =>
                       const rgb = Number.parseInt(hex.slice(1, 7), 16)
                       const alpha = hex.length === 9 ? Number.parseInt(hex.slice(7), 16) : 255
                       const color = Math.round(opacity * alpha) * 0x1_00_00_00 + rgb
-                      const index = texture === undefined && indices.size === 1 ? 0 : indices.get(texture ?? "")
+                      const index = variant === undefined && indices.size === 1 ? 0 : indices.get(variant ?? "")
                       if (index === undefined) {
                         throw new Error(
-                          `Expected a texture from ${[...indices.keys()].join(", ")} at ${path}, got ${String(texture)}`,
+                          `Expected a variant from ${[...indices.keys()].join(", ")} at ${path}, got ${String(variant)}`,
                         )
                       }
                       return [x, y, scale, rotation, color, index] as const

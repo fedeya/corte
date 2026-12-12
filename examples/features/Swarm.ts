@@ -1,5 +1,5 @@
 import { Animation, Film, Scene, Space, Video } from "corte-video"
-import { Effect, Schema } from "effect"
+import { Effect, Record, Schema } from "effect"
 
 const { sin, cos, PI } = Math
 const { random } = Animation
@@ -79,6 +79,37 @@ const Flight = Garden.view({
         opacity: sin(PI * Animation.progress(life)),
       }),
     )
+    const beat = (i: number) => Butterfly(h, { props: { phase: (i * PI) / 3 } })
+    const wings = { a: beat(0), b: beat(1), c: beat(2), d: beat(3), e: beat(4), f: beat(5) }
+    const flock = Record.keys(wings).flatMap((variant, wave) =>
+      Array.from({ length: 31 }, (_, i): Space.Instance<keyof typeof wings> => {
+        const id = i * 6 + wave
+        const hero = id === 0
+        const x = hero ? 1.47 * (time - 2.5) : ((random(1, id) * 24 + time * (0.8 + random(2, id))) % 24) - 12
+        const z = hero ? 3.9 : -9 + 11 * random(3, id)
+        const arc = 0.52 * x - 0.95 * time + 2.4
+        const y =
+          1.22 * sin(arc) +
+          0.18 * x +
+          0.32 * sin(time * 3 + id) +
+          (hero ? 0 : (random(4, id) + random(5, id) - 1) * 5.4)
+        return {
+          variant,
+          position: [x, y, z],
+          rotation: [15 * cos(id + time * 2), 32 * sin(id + time * 1.7), -52 + 32 * cos(arc) + 20 * sin(id + time * 2)],
+          scale: hero ? 0.88 : 0.09 + 0.32 * random(6, id) ** 2,
+          tint: hero
+            ? "#ffbc4c"
+            : id % 5 === 0
+              ? "#83fff6"
+              : id % 3 === 0
+                ? "#ff5779"
+                : id % 2 === 0
+                  ? "#ff9551"
+                  : "#fff2a0",
+        }
+      }),
+    )
     return h.world
       .camera({ position: [0, 0, 13], projection: { kind: "perspective", fov: 34 } })
       .environment({
@@ -88,41 +119,7 @@ const Flight = Garden.view({
       })
       .children(
         h.instances.placements(dust).children(h.mesh("bead").material({ color: "#ffd571", emission: 4 })),
-        ...Array.from({ length: 6 }, (_, wave) => {
-          const placements = Array.from({ length: 31 }, (_, i): Space.Instance => {
-            const id = i * 6 + wave
-            const hero = id === 0
-            const x = hero ? 1.47 * (time - 2.5) : ((random(1, id) * 24 + time * (0.8 + random(2, id))) % 24) - 12
-            const z = hero ? 3.9 : -9 + 11 * random(3, id)
-            const arc = 0.52 * x - 0.95 * time + 2.4
-            const y =
-              1.22 * sin(arc) +
-              0.18 * x +
-              0.32 * sin(time * 3 + id) +
-              (hero ? 0 : (random(4, id) + random(5, id) - 1) * 5.4)
-            return {
-              position: [x, y, z],
-              rotation: [
-                15 * cos(id + time * 2),
-                32 * sin(id + time * 1.7),
-                -52 + 32 * cos(arc) + 20 * sin(id + time * 2),
-              ],
-              scale: hero ? 0.88 : 0.09 + 0.32 * random(6, id) ** 2,
-              tint: hero
-                ? "#ffbc4c"
-                : id % 5 === 0
-                  ? "#83fff6"
-                  : id % 3 === 0
-                    ? "#ff5779"
-                    : id % 2 === 0
-                      ? "#ff9551"
-                      : "#fff2a0",
-            }
-          })
-          return h.instances
-            .placements(placements)
-            .children(Butterfly(h, { key: String(wave), props: { phase: (wave * PI) / 3 } }))
-        }),
+        h.instances.variants(wings).placements(flock),
       )
   },
 })

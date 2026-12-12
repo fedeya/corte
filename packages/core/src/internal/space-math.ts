@@ -51,13 +51,13 @@ export const unchanged: Modulation = { tint: [1, 1, 1], opacity: 1 }
 export const tinted = (color: Vec, tint: Vec): Vec => [color[0] * tint[0], color[1] * tint[1], color[2] * tint[2]]
 
 // Space.Instance normalizes CSS to #RRGGBB or #RRGGBBAA.
-const coverage = (copy: Instance) =>
+export const coverage = (copy: typeof Instance.Type) =>
   (copy.opacity ?? 1) * (copy.tint?.length === 9 ? Number.parseInt(copy.tint.slice(7), 16) / 255 : 1)
 
 export const visibleCopies = (group: Omit<Group, "things">) =>
   group.placements?.reduce((total, row) => total + (coverage(row) > 0 ? 1 : 0), 0) ?? 1
 
-const modulate = (parent: Modulation, copy: Instance): Modulation => {
+const modulate = (parent: Modulation, copy: typeof Instance.Type): Modulation => {
   if (copy.tint === undefined && copy.opacity === undefined) return parent
   return {
     tint: copy.tint === undefined ? parent.tint : tinted(parent.tint, linear(copy.tint)),
@@ -260,13 +260,13 @@ export const visitGroup = (
   group: Omit<Group, "things">,
   parent: Affine,
   paint: Modulation,
-  visit: (matrix: Affine, paint: Modulation) => void,
+  visit: (matrix: Affine, paint: Modulation, variant?: string) => void,
 ) => {
   const base = placeIn(parent, group)
   if (group.placements === undefined) return visit(base, paint)
   for (const copy of group.placements) {
     const next = modulate(paint, copy)
-    if (next.opacity > 0) visit(placeIn(base, copy), next)
+    if (next.opacity > 0) visit(placeIn(base, copy), next, copy.variant)
   }
 }
 

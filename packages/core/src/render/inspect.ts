@@ -1,6 +1,7 @@
 // Scene inspection: where each laid-out node lands in frame pixels, what text fits or lacks
 // glyphs, and which view instances start at each node. Used by `corte inspect`, `check`,
 // `motion`, `frame --focus`, and `find`, sharing geometry and visibility rules from `geometry.ts`.
+import * as Copies from "../internal/instances.ts"
 import * as Tiles from "../internal/tiles.ts"
 import * as DrawnBy from "../internal/drawn-by.ts"
 import type * as Space from "../space.ts"
@@ -13,17 +14,32 @@ import { inspectLines, layoutText } from "./text-lines.ts"
 
 export type { Affine, Bounds } from "./geometry.ts"
 
+interface Count {
+  readonly copies: number
+  readonly variants?: ReadonlyArray<{ readonly name: string; readonly copies: number }>
+}
+const byVariant = (counts: ReadonlyMap<string, number>) =>
+  counts.size === 0 ? {} : { variants: Array.from(counts, ([name, copies]) => ({ name, copies })) }
+
 const spatialBatches = (node: Scene.Node | undefined) => {
   const world = node === undefined ? undefined : DrawnBy.worlds.get(node)
   if (world === undefined) return {}
-  const batches: Array<{ at: string; copies: number }> = []
+  const batches: Array<Count & { at: string }> = []
   const visit = (things: Space.World["things"], path: string, parent: number) => {
     things.forEach((thing, index) => {
-      if (!("things" in thing)) return
+      if ("mesh" in thing) return
       const at = `${path}[${index}]`
       const copies = parent * (thing.placements?.length ?? 1)
-      if (thing.placements !== undefined) batches.push({ at, copies })
-      visit(thing.things, `${at}.things`, copies)
+      if ("things" in thing) {
+        if (thing.placements !== undefined) batches.push({ at, copies })
+        visit(thing.things, `${at}.things`, copies)
+      } else {
+        const counts = Copies.counts(thing.placements, parent)
+        batches.push({ at, copies, ...byVariant(counts) })
+        thing.variants.forEach(({ name, things }, i) =>
+          visit(things, `${at}.variants[${i}].things`, counts.get(name) ?? 0),
+        )
+      }
     })
   }
   visit(world.things, "things", 1)
@@ -54,8 +70,10 @@ export interface Laid {
   readonly kind: Scene.Node["_tag"]
   /** Number of placements in this batch before clipping or fading individual copies. */
   readonly copies?: number
+  /** Counts for each selected 2D variant, in first-use order. */
+  readonly variants?: Count["variants"]
   /** Spatial batches in the first shutter sample. Copies include all enclosing repetitions, before fading or clipping. */
-  readonly spatialBatches?: ReadonlyArray<{ readonly at: string; readonly copies: number }>
+  readonly spatialBatches?: ReadonlyArray<Count & { readonly at: string }>
   /** Paint and stroke geometry before layout, with the same profile and range drawing reads. */
   readonly fill?: Scene.Paint
   readonly stroke?: Scene.Stroke
@@ -328,7 +346,9 @@ export const layout = (scene: Scene.Frame, fonts: Metrics.Fonts, sizes: Layout.S
       add({
         node: path,
         kind: source?._tag ?? node._tag,
-        ...(node._tag === "Instances" ? { copies: node.placements.length } : {}),
+        ...(node._tag === "Instances"
+          ? { copies: node.placements.length, ...byVariant(Copies.counts(node.placements)) }
+          : {}),
         ...(source?._tag === "Pixels" ? spatialBatches(source) : {}),
         box,
         ...(node._tag === "Path" && source?._tag === "LinkedPath" ? { path: { d: node.d, transform: outside } } : {}),

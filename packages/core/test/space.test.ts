@@ -415,3 +415,22 @@ it.effect.skipIf(!spaceReady)("checks nested counts before allocating and omits 
     expect(empty.lit).toHaveLength(0)
   }).pipe(Effect.provide(services)),
 )
+
+it.effect.skipIf(!spaceReady)("keeps interleaved transparent variants in row order at equal depth", () =>
+  Effect.gen(function* () {
+    const red: Space.Thing = { mesh: "cube", color: "red", material: { opacity: 0.5, unlit: true } }
+    const blue: Space.Thing = { ...red, color: "blue" }
+    const pair: Space.Group = {
+      variants: [
+        { name: "red", things: [red] },
+        { name: "blue", things: [blue] },
+      ],
+      placements: [{ variant: "red" }, { variant: "blue" }, { variant: "red" }],
+    }
+    const copies = yield* drawn({ camera: front, things: [pair] })
+    const explicit = yield* drawn({ camera: front, things: [red, blue, red] })
+    const sorted = yield* drawn({ camera: front, things: [red, red, blue] })
+    expect(copies.at(50, 50)).not.toEqual(sorted.at(50, 50))
+    expect(copies.canvas.rgba.every((value, i) => value === explicit.canvas.rgba[i])).toBe(true)
+  }).pipe(Effect.provide(services)),
+)

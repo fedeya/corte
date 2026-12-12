@@ -5,23 +5,23 @@ import * as Inspect from "../../core/src/render/inspect.ts"
 import { services, skia } from "../../../tests/support.ts"
 
 const size = { width: 100, height: 60 }
-const box = (name: string, fill: string) => ({ name, width: 10, height: 6, children: [Scene.Rect({ fill })] })
+const box = (name: string, fill: string) => ({ name, children: [Scene.Rect({ width: 10, height: 6, fill })] })
 const frame = (batch: Scene.Instances) =>
   Scene.Frame({ ...size, root: Scene.Group({ children: [Scene.Rect({ fill: "#000000" }), batch] }) })
 
-it.effect("draws an ordered batch with separate texture, tint, rotation and opacity per copy", () =>
+it.effect("draws an ordered batch with separate variant, tint, rotation and opacity per copy", () =>
   Effect.gen(function* () {
     const { look, loaded } = yield* skia()
     const scene = frame(
       Scene.Instances({
         inputs: [box("white", "#ffffff"), box("blue", "#0000ff")],
         placements: [
-          { texture: "white", x: 15, y: 15, rotation: 90, scale: 2, tint: "red" },
-          { texture: "white", x: 40, y: 15, tint: "red" },
-          { texture: "blue", x: 40, y: 15, opacity: 0.5 },
-          { texture: "blue", x: 70, y: 15 },
-          { texture: "white", x: 70, y: 15, tint: "lime" },
-          { texture: "white", x: 88, y: 15, scale: 0 },
+          { variant: "white", x: 15, y: 15, rotation: 90, scale: 2, tint: "red" },
+          { variant: "white", x: 40, y: 15, tint: "red" },
+          { variant: "blue", x: 40, y: 15, opacity: 0.5 },
+          { variant: "blue", x: 70, y: 15 },
+          { variant: "white", x: 70, y: 15, tint: "lime" },
+          { variant: "white", x: 88, y: 15, scale: 0 },
         ],
       }),
     )
@@ -38,7 +38,7 @@ it.effect("draws an ordered batch with separate texture, tint, rotation and opac
   }).pipe(Effect.provide(services)),
 )
 
-it.effect("multiplies tint alpha by copy opacity when the texture uses a pattern", () =>
+it.effect("multiplies tint alpha by copy opacity when the template uses a pattern", () =>
   Effect.gen(function* () {
     const Drawing = Video.view({
       name: "PatternedCopies",
@@ -46,14 +46,13 @@ it.effect("multiplies tint alpha by copy opacity when the texture uses a pattern
         const tile = h.pattern.geometry({ width: 4, height: 4 }).children(h.rect.style({ fill: "white" }))
         return h.group(
           h.rect.style({ fill: "black" }),
-          h.instances.placements(
-            [
+          h.instances
+            .placements([
               { x: 15, y: 15, tint: "rgb(255 0 0 / 50%)", opacity: 0.5 },
               { x: 40, y: 15, tint: "#0000FF80" },
               { x: 70, y: 15, tint: "transparent" },
-            ],
-            { dot: Video.texture({ width: 12, height: 12 }, h.rect.style({ fill: tile })) },
-          ),
+            ])
+            .children(h.rect.geometry({ width: 12, height: 12 }).style({ fill: tile })),
         )
       },
     })
@@ -78,14 +77,12 @@ it.effect("composites inside a mask, clips the batch and fades all its copies to
             h.mask.children(h.rect.geometry({ width: 28, height: 60 }).style({ fill: "white" })),
             h.instances
               .geometry({ at: { x: 10, y: 5 }, width: 50, height: 30 })
-              .placements(
-                [
-                  { x: 0, y: 10, tint: "red" },
-                  { x: 15, y: 10, tint: "red" },
-                  { x: 15, y: 10, tint: "blue" },
-                ],
-                { paper: Video.texture({ width: 12, height: 12 }, h.layer.children(h.rect.style({ fill: "white" }))) },
-              )
+              .placements([
+                { x: 0, y: 10, tint: "red" },
+                { x: 15, y: 10, tint: "red" },
+                { x: 15, y: 10, tint: "blue" },
+              ])
+              .children(h.layer.geometry({ width: 12, height: 12 }).children(h.rect.style({ fill: "white" })))
               .style({ opacity: 0.5, blendCopies: "plus", sampling: "pixelated" }),
           ),
         ),
@@ -102,7 +99,7 @@ it.effect("composites inside a mask, clips the batch and fades all its copies to
 it.effect("skips batches hidden by masks, transforms or nested clips and draws their visible sibling", () =>
   Effect.gen(function* () {
     const { look } = yield* skia()
-    const inputs = [box("white", "#ffffff")] as const
+    const inputs = [box("", "#ffffff")] as const
     const batch = Scene.Instances({ ...size, inputs, placements: [{ x: 10, y: 10 }] })
     const hidden = [
       Scene.Group({ mask: [], children: [batch] }),
@@ -140,10 +137,9 @@ it.effect("renders thousands of copies as one node, identically out of order", (
       view: (h) => {
         const t = h.reads.time.age
         return h.group(
-          h.instances.placements(
-            points.map((p) => ({ ...p, opacity: Animation.random(2, p.id) * t })),
-            { dot: Video.texture({ width: 1, height: 1 }, h.rect.style({ fill: "white" })) },
-          ),
+          h.instances
+            .placements(points.map((p) => ({ ...p, opacity: Animation.random(2, p.id) * t })))
+            .children(h.rect.geometry({ width: 1, height: 1 }).style({ fill: "white" })),
         )
       },
     })
@@ -161,14 +157,14 @@ it.effect("renders thousands of copies as one node, identically out of order", (
   }).pipe(Effect.provide(services)),
 )
 
-it("rejects missing, ambiguous and duplicate textures with their names", () => {
+it("rejects missing, ambiguous and duplicate variants with their names", () => {
   const decode = Schema.decodeUnknownSync(Scene.Instances)
   const one = box("one", "black")
   const two = box("two", "white")
   const placements = [{ x: 1, y: 2 }]
   expect(() => decode({ _tag: "Instances", inputs: [one, two], placements })).toThrow(/Placement 0.*one, two/)
   expect(() => decode({ _tag: "Instances", inputs: [one, one], placements })).toThrow(/one.*twice/)
-  expect(() => decode({ _tag: "Instances", inputs: [one], placements: [{ x: 2, y: 1, texture: "typo" }] })).toThrow(
+  expect(() => decode({ _tag: "Instances", inputs: [one], placements: [{ x: 2, y: 1, variant: "typo" }] })).toThrow(
     /typo/,
   )
   expect(() => decode({ _tag: "Instances", inputs: [], placements })).toThrow(/inputs/)
@@ -181,9 +177,7 @@ it.effect("places a path distribution directly and keeps its direction for inspe
       name: "Line",
       view: (h) =>
         h.group(
-          h.instances.placements(points, {
-            mark: Video.texture({ width: 6, height: 2 }, h.rect.style({ fill: "white" })),
-          }),
+          h.instances.placements(points).children(h.rect.geometry({ width: 6, height: 2 }).style({ fill: "white" })),
         ),
     })
     const { scene } = yield* VideoUI.prerender(Line, {}, size)
@@ -193,5 +187,84 @@ it.effect("places a path distribution directly and keeps its direction for inspe
     expect(at(7, 15)).toEqual([255, 255, 255])
     expect(at(5, 17)).toEqual([0, 0, 0])
     expect(points[0]?.tangent).toEqual({ x: 0, y: 1 })
+  }).pipe(Effect.provide(services)),
+)
+
+it.effect("draws a single measured component and keeps off-center shadows outside its box", () =>
+  Effect.gen(function* () {
+    const { look } = yield* skia()
+    const Dot = Video.view({
+      name: "Dot",
+      view: (h) =>
+        h.rect
+          .geometry({ width: 10, height: 6 })
+          .style({ fill: "white", shadow: { x: 12, y: 0, blur: 0, color: "red", opacity: 1 } }),
+    })
+    const Pair = Video.view({
+      name: "Pair",
+      view: (h) =>
+        h.instances.children(Dot(h, {})).placements([
+          { x: 20, y: 16 },
+          { x: 60, y: 16 },
+        ]),
+    })
+    const { scene } = yield* VideoUI.prerender(Pair, {}, size)
+    const { at } = yield* look(scene)
+    expect(at(20, 16)).toEqual([255, 255, 255])
+    expect(at(32, 16)).toEqual([255, 0, 0])
+    expect(at(60, 16)).toEqual([255, 255, 255])
+    expect(at(72, 16)).toEqual([255, 0, 0])
+  }).pipe(Effect.provide(services)),
+)
+
+it.effect("interleaves drawings in placement order, scopes duplicate components and keeps the local size", () =>
+  Effect.gen(function* () {
+    const { look } = yield* skia()
+    const Color = Video.view({
+      name: "Swatch",
+      reads: { size: Video.Size },
+      props: Schema.Struct({ color: Schema.String }),
+      view: (h) =>
+        h.rect.geometry({ width: h.reads.size.width, height: h.reads.size.height }).style({ fill: h.props.color }),
+    })
+    const Picture = Video.view({
+      name: "Swatches",
+      view: (h) => {
+        const fill = (color: string) => Video.sized(h, { width: 8, height: 8 }, () => Color(h, { props: { color } }))
+        const variants = { red: fill("red"), blue: fill("blue") }
+        return h.group(
+          h.instances
+            .key("first")
+            .variants(variants)
+            .placements([
+              { x: 20, y: 20, variant: "red", opacity: 0.5 },
+              { x: 20, y: 20, variant: "blue", opacity: 0.5 },
+              { x: 20, y: 20, variant: "red", opacity: 0.5 },
+            ]),
+          h.instances
+            .variants(variants)
+            .placements([{ x: 60, y: 20, variant: "blue" }])
+            .key("second"),
+        )
+      },
+    })
+    const { scene } = yield* VideoUI.prerender(Picture, {}, size)
+    const { at } = yield* look(scene)
+    expect(at(20, 20)).toEqual([182, 0, 73])
+    expect(at(60, 20)).toEqual([0, 0, 255])
+    expect(at(65, 20)).toEqual([0, 0, 0])
+  }).pipe(Effect.provide(services)),
+)
+
+it.effect("reports an unsized shape instead of making each instance as big as its batch", () =>
+  Effect.gen(function* () {
+    const { look } = yield* skia()
+    const MissingSize = Video.view({
+      name: "MissingSize",
+      view: (h) => h.instances.placements([{ x: 10, y: 20 }]).children(h.ellipse),
+    })
+    const { scene } = yield* VideoUI.prerender(MissingSize, {}, size)
+    const error = yield* Effect.flip(look(scene))
+    expect(String(error)).toContain("fills a group")
   }).pipe(Effect.provide(services)),
 )

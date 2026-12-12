@@ -268,9 +268,9 @@ export const boundsOf = (node: Drawn.Node, fonts: Metrics.Fonts): Bounds | undef
       const textures = new Map(node.inputs.map((input) => [input.name, input]))
       const clip = { left: node.x, top: node.y, right: node.x + node.width, bottom: node.y + node.height }
       let bounds: Bounds | undefined
-      for (const { x, y, scale = 1, rotation = 0, opacity, texture } of node.placements) {
+      for (const { x, y, scale = 1, rotation = 0, opacity, variant } of node.placements) {
         if (opacity === 0 || scale === 0) continue
-        const input = texture === undefined ? node.inputs[0] : textures.get(texture)
+        const input = variant === undefined ? node.inputs[0] : textures.get(variant)
         if (input === undefined) continue
         const angle = (rotation * Math.PI) / 180
         const c = Math.abs(Math.cos(angle) * scale) / 2

@@ -1,3 +1,4 @@
+import * as Copies from "./internal/instances.ts"
 import earcut from "earcut"
 import type * as Effect from "effect/Effect"
 import type * as FileSystem from "effect/FileSystem"
@@ -1562,14 +1563,21 @@ export type Thing<Names extends string = string> = Omit<typeof Thing.Type, "mesh
  *
  * @category worlds
  */
-export const Instance = Schema.Struct({ ...placed, tint: Schema.optionalKey(Tint), opacity: Schema.optionalKey(Share) })
+export const Instance = Schema.Struct({
+  ...placed,
+  variant: Schema.optionalKey(Schema.NonEmptyString),
+  tint: Schema.optionalKey(Tint),
+  opacity: Schema.optionalKey(Share),
+})
 
 /**
  * A placement and optional color and opacity for one copy in `h.instances.placements`.
+ * Use `Space.Instance<"open" | "closed">` for rows that select a named variant.
+ * Omit `variant` for ordinary children.
  *
  * @category worlds
  */
-export type Instance = typeof Instance.Type
+export type Instance<K extends string = never> = Copies.Row<Omit<typeof Instance.Type, "variant">, K>
 
 /**
  * Things placed together: moved, turned and sized as one, each inside it placed relative to it.
@@ -1579,25 +1587,36 @@ export type Instance = typeof Instance.Type
  *
  * @category worlds
  */
-export interface Group<Names extends string = string> {
-  /** When present, repeat the contents once per placement. An empty list draws nothing. */
-  readonly placements?: ReadonlyArray<Instance>
-  readonly things: ReadonlyArray<Thing<Names> | Group<Names>>
-  readonly position?: Vec3
-  /** Turns in degrees round x, then y, then z, as a thing's `rotation` turns. */
-  readonly rotation?: Vec3
-  readonly scale?: number | Vec3
-  /** A point of the world its +z faces, as a thing's `target` does. */
-  readonly target?: Vec3
-  /** With a `target`, which way its +y leans, as a thing's `up` does. */
-  readonly up?: Vec3
-}
+export type Group<Names extends string = string> = Placement &
+  (
+    | { readonly things: ReadonlyArray<Thing<Names> | Group<Names>>; readonly placements?: ReadonlyArray<Instance> }
+    | {
+        readonly variants: ReadonlyArray<{
+          readonly name: string
+          readonly things: ReadonlyArray<Thing<Names> | Group<Names>>
+        }>
+        readonly placements: ReadonlyArray<Instance<string>>
+      }
+  )
 
-export const Group: Schema.Codec<Group> = Schema.Struct({
-  placements: Schema.optionalKey(Schema.Array(Instance)),
-  things: Schema.Array(Schema.Union([Thing, Schema.suspend((): Schema.Codec<Group> => Group)])),
-  ...placed,
-})
+const parts = Schema.Array(Schema.Union([Thing, Schema.suspend((): Schema.Codec<Group> => Group)]))
+const single = Schema.Struct({ ...Instance.fields, variant: Schema.optionalKey(Schema.Never) })
+const selected = Schema.Struct({ ...Instance.fields, variant: Schema.NonEmptyString })
+export const Group: Schema.Codec<Group> = Schema.Union([
+  Schema.Struct({ ...placed, things: parts, placements: Schema.optionalKey(Schema.Array(single)) }),
+  Schema.Struct({
+    ...placed,
+    variants: Schema.Array(Schema.Struct({ name: Schema.NonEmptyString, things: parts })),
+    placements: Schema.Array(selected),
+  }).check(
+    Schema.makeFilter(({ placements, variants }) =>
+      Copies.check(
+        placements,
+        variants.map((v) => v.name),
+      ),
+    ),
+  ),
+])
 
 /**
  * A light that shines every way from a point, as a bulb does, as far as `range`.
