@@ -1,7 +1,7 @@
 import { expect, it } from "@effect/vitest"
 import { Clock, Effect, Exit, FileSystem, Option, Path, Schema, Stream } from "effect"
-import { type Assets, Film, Scene } from "corte-video"
-import { type Canvas, type Encoded, make, type Recorded } from "corte-video/Rasterizer"
+import { type Assets, Film, Scene, Skia } from "corte-video"
+import { type Canvas, type Encoded, make, Rasterizer, type Recorded } from "corte-video/Rasterizer"
 import * as Reuse from "../../core/src/internal/reuse.ts"
 import { toYuv420 } from "../../core/src/internal/yuv.ts"
 import { services, skia, withCache } from "../../../tests/support.ts"
@@ -134,6 +134,31 @@ it.live("records over a background, and as YUV what the frames over black conver
     )
     const { bytes } = yield* recorded(canvas, "yuv420p")
     expect(Buffer.compare(bytes, joined(planes))).toBe(0)
+  }).pipe(Effect.provide(services)),
+)
+
+it.live("reads packed BT.709 planes on the GPU and preserves straight pixels when requested", () =>
+  Effect.gen(function* () {
+    const { loaded } = yield* skia()
+    const gpu = yield* Rasterizer.pipe(
+      Effect.provide(Skia.layerGpu),
+      Effect.catchReason("RasterError", "GpuUnavailableError", () => Effect.succeed(undefined)),
+    )
+    if (gpu === undefined) return
+    const canvas = yield* gpu.prepare(loaded)
+    const convert = Option.getOrThrow(yield* toYuv420)
+    const rgba = yield* drawn(canvas, "#000000")
+    const reference = joined(yield* Effect.forEach(rgba, (frame) => convert(frame, size.width, size.height)))
+    // The GPU and CPU round their BT.709 coefficients differently. A swapped
+    // plane, a skipped row or full-range conversion exceeds a single code value.
+    const { bytes, frames } = yield* recorded(canvas, "yuv420p")
+    expect(bytes.length).toBe(reference.length)
+    expect(bytes.every((value, i) => Math.abs(value - (reference[i] ?? -2)) <= 1)).toBe(true)
+    expect(frames.some(({ thumbnail }) => Option.isSome(thumbnail))).toBe(true)
+    const kept = yield* recorded(canvas, "yuv420p", { keep: true })
+    expect(Buffer.compare(kept.bytes, reference)).toBe(0)
+    const ordered = [...kept.frames].sort((a, b) => a.frame - b.frame).map(({ rgba }) => Option.getOrThrow(rgba))
+    expect(Buffer.compare(joined(ordered), joined(rgba))).toBe(0)
   }).pipe(Effect.provide(services)),
 )
 

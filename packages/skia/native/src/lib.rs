@@ -449,6 +449,14 @@ impl Drop for Rasterizer {
     }
 }
 
+/// The pixels needed by the caller. Encoders can take opaque, even-sized GPU
+/// frames directly in their own format.
+#[derive(Clone, Copy)]
+pub enum Readback {
+    Rgba(Option<Color>),
+    Yuv420(Color),
+}
+
 impl Rasterizer {
     pub fn cpu(width: i32, height: i32) -> Result<Self> {
         ensure!(width > 0 && height > 0, "empty surface");
@@ -488,7 +496,7 @@ impl Rasterizer {
         &mut self,
         drawing: Drawing<'_>,
         pixels: &mut [u8],
-        background: Option<Color>,
+        readback: Readback,
     ) -> Result<()> {
         let gpu = self.gpu.as_ref();
         let draw = || {
@@ -498,7 +506,7 @@ impl Rasterizer {
                 drawing,
                 gpu,
                 pixels,
-                background,
+                readback,
             )
         };
         if let Some(context) = gpu {
@@ -515,17 +523,26 @@ impl Rasterizer {
         drawing: Drawing<'_>,
         gpu_context: Option<&GpuContext>,
         pixels: &mut [u8],
-        background: Option<Color>,
+        readback: Readback,
     ) -> Result<()> {
         let retained: RefCell<Vec<Box<dyn Any>>> = RefCell::new(Vec::new());
         let canvas = surface.canvas();
         canvas.restore_to_count(1);
         canvas.reset_matrix();
+        let background = match readback {
+            Readback::Rgba(background) => background,
+            Readback::Yuv420(color) => Some(color),
+        };
         canvas.clear(background.unwrap_or(Color::TRANSPARENT));
         let gpu_canvas = canvas.recording_context().map(|_| canvas);
         drawing
             .root
             .draw(canvas, &drawing, gpu_canvas, gpu_context, &retained)?;
+        if let Readback::Yuv420(_) = readback {
+            ensure!(surface.width() % 2 == 0 && surface.height() % 2 == 0, "YUV needs an even surface size");
+            ensure!(pixels.len() == rgba.compute_min_byte_size() / 8 * 3, "wrong YUV buffer size");
+            return gpu_context.context("YUV read needs a GPU surface")?.read_yuv420(surface, pixels);
+        }
         // Over an opaque background every pixel is opaque, and its straight color is its
         // premultiplied one: read as is, the bytes only change order, with nothing to divide.
         let info = match background {

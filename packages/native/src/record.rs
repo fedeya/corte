@@ -16,7 +16,7 @@ use std::time::{Duration, Instant};
 use napi::bindgen_prelude::{Buffer, Error, Object, Result, Uint8Array};
 use napi::{Env, JsDeferred, Task};
 use napi_derive::napi;
-use video_skia::{Assets, scene};
+use video_skia::{Assets, Readback, scene};
 
 use super::{
     Output, Pixels, PreparedSpace, Render, Size, SkiaRasterizer, SpaceDraw, TrackedBuffer,
@@ -457,19 +457,40 @@ fn write_part(shared: &Arc<Shared>, at: usize) {
     end(status, None, stderr);
 }
 
+// Sample only what the progress view shows. Expanding a whole YUV frame here
+// would undo the saving of reading just its three planes from the GPU.
+fn preview_pixel(bytes: &[u8], width: usize, height: usize, x: usize, y: usize) -> [u8; 4] {
+    let luma = width * height;
+    let chroma = (y / 2) * (width / 2) + x / 2;
+    let y = i32::from(bytes[y * width + x]) - 16;
+    let u = i32::from(bytes[luma + chroma]) - 128;
+    let v = i32::from(bytes[luma + luma / 4 + chroma]) - 128;
+    // Inverse BT.709 limited, with eight fractional bits.
+    let channel = |c: i32| ((298 * y + c + 128) >> 8).clamp(0, 255) as u8;
+    [channel(459 * v), channel(-55 * u - 136 * v), channel(541 * u), 255]
+}
+
 /// A frame's average colour and, now and then, a small picture of it.
-fn glance(shared: &Shared, rgba: &[u8]) -> (u32, Option<(Vec<u8>, u32, u32)>) {
+fn glance(shared: &Shared, bytes: &[u8], yuv: bool) -> (u32, Option<(Vec<u8>, u32, u32)>) {
     let (width, height) = (shared.size.0 as usize, shared.size.1 as usize);
+    let pixel = |x, y| {
+        if yuv {
+            preview_pixel(bytes, width, height, x, y)
+        } else {
+            let at = (y * width + x) * 4;
+            [bytes[at], bytes[at + 1], bytes[at + 2], bytes[at + 3]]
+        }
+    };
     let step = (width.max(height) / 96).max(1);
     let (mut r, mut g, mut b, mut n) = (0u64, 0u64, 0u64, 0u64);
     for y in (0..height).step_by(step) {
         for x in (0..width).step_by(step) {
-            let at = (y * width + x) * 4;
+            let [red, green, blue, alpha] = pixel(x, y);
             // Over black, as a movie without transparency shows it.
-            let a = u64::from(rgba[at + 3]);
-            r += u64::from(rgba[at]) * a / 255;
-            g += u64::from(rgba[at + 1]) * a / 255;
-            b += u64::from(rgba[at + 2]) * a / 255;
+            let a = u64::from(alpha);
+            r += u64::from(red) * a / 255;
+            g += u64::from(green) * a / 255;
+            b += u64::from(blue) * a / 255;
             n += 1;
         }
     }
@@ -492,8 +513,7 @@ fn glance(shared: &Shared, rgba: &[u8]) -> (u32, Option<(Vec<u8>, u32, u32)>) {
     for y in 0..small_height as usize {
         let from_y = y * height / small_height as usize;
         for x in 0..small_width as usize {
-            let from = (from_y * width + x * width / small_width as usize) * 4;
-            small.extend_from_slice(&rgba[from..from + 4]);
+            small.extend_from_slice(&pixel(x * width / small_width as usize, from_y));
         }
     }
     (color, Some((small, small_width, small_height)))
@@ -525,7 +545,7 @@ fn record(shared: &Shared, job: Job) -> (std::result::Result<(Vec<u8>, Recorded)
                 ))
             } else {
                 feed(&rgba).map_err(|error| format!("frame {frame}: {}", error.reason)).map(|fed| {
-                    let (color, picture) = glance(shared, &rgba);
+                    let (color, picture) = glance(shared, &rgba, false);
                     let recorded = Recorded {
                         frame,
                         raster_ms: started.elapsed().as_secs_f64() * 1000.,
@@ -548,6 +568,11 @@ fn record(shared: &Shared, job: Job) -> (std::result::Result<(Vec<u8>, Recorded)
                 }
             };
             drop(json);
+            // Kept frames must be reusable as straight RGBA. Skia's planar read
+            // requires even dimensions and a GPU-backed opaque surface.
+            let planar = shared.background.filter(|_| {
+                shared.yuv && shared.on_gpu && !keep && width % 2 == 0 && height % 2 == 0
+            });
             let mut render = Render {
                 assets,
                 root,
@@ -555,8 +580,11 @@ fn record(shared: &Shared, job: Job) -> (std::result::Result<(Vec<u8>, Recorded)
                 on_gpu: shared.on_gpu,
                 pixels,
                 spaces,
-                output: Output::rgba(shared.background),
-                buffer: Shared::take(&shared.drawn),
+                output: match planar {
+                    Some(color) => Output::Pixels(Readback::Yuv420(super::opaque(color))),
+                    None => Output::rgba(shared.background),
+                },
+                buffer: Shared::take(if planar.is_some() || (!shared.yuv && !keep) { &shared.fed } else { &shared.drawn }),
             };
             let drawn = render.compute();
             let lent = Lent::Layers(std::mem::take(&mut render.pixels));
@@ -564,13 +592,17 @@ fn record(shared: &Shared, job: Job) -> (std::result::Result<(Vec<u8>, Recorded)
             let made = drawn
                 .and_then(|drawn| {
                     let raster_ms = started.elapsed().as_secs_f64() * 1000.;
-                    let fed = feed(&drawn.bytes)?;
-                    let (color, picture) = glance(shared, &drawn.bytes);
-                    let rgba = if keep {
-                        Some(drawn.bytes)
+                    let (color, picture) = glance(shared, &drawn.bytes, planar.is_some());
+                    let (fed, rgba) = if planar.is_some() || (!shared.yuv && !keep) {
+                        (drawn.bytes, None)
                     } else {
-                        Shared::give(&shared.drawn, drawn.bytes, 2 * shared.encoding * shared.room);
-                        None
+                        let fed = feed(&drawn.bytes)?;
+                        if keep {
+                            (fed, Some(drawn.bytes))
+                        } else {
+                            Shared::give(&shared.drawn, drawn.bytes, 2 * shared.encoding * shared.room);
+                            (fed, None)
+                        }
                     };
                     let recorded = Recorded {
                         frame,
