@@ -1,7 +1,7 @@
 import { describe, expect, it } from "@effect/vitest"
 import { Data, Duration, Effect, Schema } from "effect"
 import { assets } from "../../../examples/hello-video/settings.ts"
-import { Captions, Film, Foley, Futz, Mix, Sound, Speech, Video } from "corte-video"
+import { Captions, Film, Foley, Futz, Mix, type Scene, Sound, Speech, Video } from "corte-video"
 import { stereoPcm16 } from "../../../tests/fixtures/wav.ts"
 import { clipsOf } from "../../../tests/fixtures/mix.ts"
 import { services } from "../../../tests/support.ts"
@@ -336,16 +336,15 @@ describe("Burned-in captions", () => {
       const drawn: Array<readonly [number, string]> = []
       const Caption = Video.view({
         name: "Caption",
-        props: Schema.Struct({ caption: Captions.Active }),
+        props: Captions.Cue,
         view: (h) => {
-          const { caption } = h.props
+          const caption = h.props
           return h.label
             .geometry({ at: { x: 20, y: 18 }, anchor: { y: "baseline" } })
             .style({ fontSize: 8 })
             .children(caption.text)
         },
       })
-      const draw = Captions.view(Caption)
       const film = Film.make({
         video,
         assets,
@@ -358,17 +357,14 @@ describe("Burned-in captions", () => {
               yield* Effect.sleep("1 second")
             }),
           ),
-        captions: {
-          linger: "0.2 seconds",
-          draw: (caption, at) => {
-            drawn.push([at.frame, caption.text])
-            return draw(caption, at)
-          },
-        },
+        captions: { linger: "0.2 seconds", view: Caption },
       }).pipe(Film.provide(voice))
       const prepared = yield* Film.prepare(film, undefined)
+      const texts = (node: Scene.Node): ReadonlyArray<string> =>
+        node._tag === "Group" ? node.children.flatMap(texts) : node._tag === "Text" ? [node.text] : []
       for (let frame = 0; frame < prepared.video.durationInFrames; frame++) {
-        yield* prepared.sceneAt(Film.FrameIndex.make(frame))
+        const scene = yield* prepared.sceneAt(Film.FrameIndex.make(frame))
+        for (const text of texts(scene.root)) drawn.push([frame, text])
       }
       // Said from 0.2 s to 0.7 s, frames 2 to 6, and two frames after.
       expect(drawn.map(([frame]) => frame)).toEqual([2, 3, 4, 5, 6, 7, 8])
@@ -383,9 +379,9 @@ describe("Burned-in captions", () => {
       class Missing extends Data.TaggedError("Missing")<Record<never, never>> {}
       const Caption = Video.view({
         name: "Caption",
-        props: Schema.Struct({ caption: Captions.Active }),
+        props: Captions.Cue,
         view: (h) => {
-          const { caption } = h.props
+          const caption = h.props
           return h.label.geometry({ at: { x: 20, y: 18 }, anchor: { y: "baseline" } }).children(caption.text)
         },
       })
@@ -393,7 +389,7 @@ describe("Burned-in captions", () => {
         video,
         assets,
         timeline: () => Film.shot(Black, Effect.fail(new Missing())),
-        captions: { draw: Captions.view(Caption) },
+        captions: { view: Caption },
       })
       const error = yield* Effect.flip(Film.prepare(film, undefined))
       expect(error._tag).toBe("Missing")

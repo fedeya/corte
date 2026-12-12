@@ -244,7 +244,7 @@ export const at: {
  * With `Option.exists`, whether the shot on screen is one.
  *
  * ```ts
- * import { Option, Schema } from "effect"
+ * import { Option } from "effect"
  * import { Captions, Cut, Video } from "corte-video"
  *
  * const Night = Video.view({
@@ -255,10 +255,10 @@ export const at: {
  * // A caption that turns gold over the night shot.
  * export const Caption = Video.view({
  *   name: "Caption",
- *   props: Schema.Struct({ caption: Captions.Active }),
+ *   props: Captions.Cue,
  *   reads: { time: Video.Time, cut: Cut.Cut },
  *   view: (h) => {
- *     const { caption } = h.props
+ *     const caption = h.props
  *     const night = Option.exists(Cut.at(h.reads.cut, h.reads.time.at), Cut.is(Night))
  *     return h.group
  *       .overlap({ padding: 64, align: { x: "center", y: "end" } })
@@ -289,7 +289,7 @@ export const isAnyOf =
 type Named = Pick<Placement, "key" | "view">
 
 /**
- * The moment a film gives a view at `moment`, as `Video.Time` has it: a caption's, the film's own,
+ * The moment a film gives a view at `moment`, as `Video.Time` has it: the film's own,
  * its frame counted from the film's start and its length the film's; or, with `shot`, that shot's
  * as this cut has it, its frame counted from the frame the shot starts in and its length the
  * shot's, the last shot running to the film's end. A shot is drawn past its span over a transition,

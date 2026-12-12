@@ -10,6 +10,7 @@ import type { Bus, Clip, Curve, Mixing, Strip, Strips } from "../render/soundtra
 import * as Soundtrack from "../render/soundtrack.ts"
 import type * as Sound from "../sound.ts"
 import { changesTo, curveOf, rampOf, scalesOf } from "./changes.ts"
+import { FrameIndex } from "./frame.ts"
 import { framesBefore } from "./frames.ts"
 import { fadeAt, gainRange, isSilent, panRange, type Resolved, type ResolvedFade, valueAt } from "./level.ts"
 import * as Nests from "./nests.ts"
@@ -805,8 +806,10 @@ export const captionsOf = (
   return captioned
     .map(({ line, text, startFrame, frames }, index) => ({
       text,
-      startFrame,
-      endFrame: Math.min(totalFrames, captioned[index + 1]?.startFrame ?? totalFrames, startFrame + frames + linger),
+      startFrame: FrameIndex.make(startFrame),
+      endFrame: FrameIndex.make(
+        Math.min(totalFrames, captioned[index + 1]?.startFrame ?? totalFrames, startFrame + frames + linger),
+      ),
       ...(line.speaker === undefined || line.speaker.length === 0 ? {} : { speaker: line.speaker }),
     }))
     .filter((cue) => cue.endFrame > cue.startFrame)
