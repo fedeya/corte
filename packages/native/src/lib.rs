@@ -1,3 +1,5 @@
+#[cfg(libav)]
+mod av;
 mod font;
 mod record;
 mod region;
@@ -20,7 +22,7 @@ use napi_derive::napi;
 use video_skia::layer_filters::{LayerFilter, Placement};
 use video_skia::runtime_shader;
 use video_skia::{
-    Assets, Color, Drawing, Gpu, GpuContext, Picture, Rasterizer, SpaceBridge, SpaceInputImage,
+    Assets, Color, Drawing, Gpu, GpuContext, Picture, Rasterizer, Readback, SpaceBridge, SpaceInputImage,
     scene,
 };
 
@@ -53,7 +55,7 @@ impl Surfaces {
         size: Size,
         make: impl FnOnce() -> anyhow::Result<Rasterizer>,
         drawing: Drawing<'_>,
-        background: Option<Color>,
+        readback: Readback,
         mut pixels: Vec<u8>,
     ) -> Result<Vec<u8>> {
         let mut renderer = match self.0.iter().position(|(cached, _)| *cached == size) {
@@ -61,9 +63,13 @@ impl Surfaces {
             None => make().map_err(failure)?,
         };
         // Every pixel is read over: a buffer used before needs no clearing.
-        pixels.resize(renderer.frame_bytes(), 0);
+        let bytes = match readback {
+            Readback::Rgba(_) => renderer.frame_bytes(),
+            Readback::Yuv420(_) => yuv420_bytes(size.0 as u32, size.1 as u32),
+        };
+        pixels.resize(bytes, 0);
         renderer
-            .draw(drawing, &mut pixels, background)
+            .draw(drawing, &mut pixels, readback)
             .map_err(failure)?;
         const BUDGET: usize = 32 * 1024 * 1024;
         if renderer.frame_bytes() <= BUDGET {
@@ -219,16 +225,18 @@ pub fn open_gpu() -> AsyncTask<OpenGpu> {
 
 #[derive(Clone, Copy)]
 enum Output {
-    Rgba { background: Option<Color> },
+    Pixels(Readback),
     Png,
+}
+
+// CSS packs alpha last, Skia takes ARGB. Both readback formats use the same background.
+fn background_color(rgba: u32) -> Color {
+    Color::new(rgba.rotate_right(8))
 }
 
 impl Output {
     fn rgba(rgba: Option<u32>) -> Self {
-        Self::Rgba {
-            // CSS packs alpha last, Skia takes ARGB.
-            background: rgba.map(|c| Color::new(c.rotate_right(8))),
-        }
+        Self::Pixels(Readback::Rgba(rgba.map(background_color)))
     }
 }
 
@@ -609,9 +617,9 @@ impl Task for Render {
             space_inputs_cpu: &space_inputs_cpu,
         };
         let (width, height) = self.size;
-        let background = match self.output {
-            Output::Rgba { background } => background,
-            Output::Png => None,
+        let readback = match self.output {
+            Output::Pixels(readback) => readback,
+            Output::Png => Readback::Rgba(None),
         };
         let buffer = std::mem::take(&mut self.buffer);
         let pixels = if let Some(worker) = worker {
@@ -619,7 +627,7 @@ impl Task for Render {
                 self.size,
                 || Rasterizer::gpu(&worker.context, width, height),
                 drawing,
-                background,
+                readback,
                 buffer,
             )
         } else {
@@ -628,7 +636,7 @@ impl Task for Render {
                     self.size,
                     || Rasterizer::cpu(width, height),
                     drawing,
-                    background,
+                    readback,
                     buffer,
                 )
             })
@@ -636,7 +644,7 @@ impl Task for Render {
         // Return the worker before CPU-only PNG encoding runs.
         drop(lent);
         let bytes = match self.output {
-            Output::Rgba { .. } => pixels,
+            Output::Pixels(_) => pixels,
             Output::Png => {
                 video_skia::encode_png(&pixels, width as u32, height as u32).map_err(failure)?
             }

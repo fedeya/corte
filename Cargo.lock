@@ -231,12 +231,16 @@ name = "corte-native"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "bindgen",
+ "clang-sys",
  "corte-space",
  "i_curve",
  "kurbo",
+ "libloading 0.9.1",
  "napi",
  "napi-build",
  "napi-derive",
+ "pkg-config",
  "serde_json",
  "skrifa",
  "svgtypes",

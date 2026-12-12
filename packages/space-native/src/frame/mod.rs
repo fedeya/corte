@@ -177,7 +177,7 @@ enum Step<'a> {
     /// The solid things, lit, into samples: color, normal and depth.
     Solid,
     /// With several samples a pixel, a normal and a depth a pixel for the passes that read them.
-    Pick,
+    Pick { depth: bool },
     /// Ambient occlusion, then smoothed.
     Occlusion,
     /// The solid things with occlusion and fog, and the sky where nothing covers, into the first
@@ -200,9 +200,35 @@ enum Step<'a> {
     Resolve { first: bool },
 }
 
+/// Work backwards from the consumers. The composite reads the original samples, even
+/// when a later pass needs their nearest surface. Rays read only its normal.
+fn plan<'a>(mut passes: Vec<Step<'a>>, samples: u32, outline: bool, exposures: u32, first: bool) -> Vec<Step<'a>> {
+    if samples > 1 {
+        let mut depth = false;
+        let mut before = None;
+        for (at, pass) in passes.iter().enumerate().rev() {
+            match pass {
+                Step::Occlusion | Step::Outline | Step::Focus => depth = true,
+                Step::CompositeSamples(_) if outline => depth = true,
+                Step::Rays => {},
+                _ => continue,
+            }
+            before = Some(at);
+        }
+        if let Some(at) = before {
+            passes.insert(at, Step::Pick { depth });
+        }
+    }
+    // A single exposure already has the output's dimensions, format and weight.
+    if exposures > 1 || passes.iter().any(|pass| matches!(pass, Step::Bloom)) {
+        passes.push(Step::Resolve { first });
+    }
+    passes
+}
+
 /// What an exposure of `scene` draws into `targets`, in order: the first exposure of the frame's
 /// when `first`.
-fn steps<'a>(scene: &Scene, targets: &'a Targets, first: bool) -> Vec<Step<'a>> {
+fn steps<'a>(scene: &Scene, targets: &'a Targets, first: bool, exposures: u32) -> Vec<Step<'a>> {
     let world = scene.world;
     let clears = !scene.clears.batches.is_empty();
     // With several samples a pixel and clear things to draw over them, each sample is composited
@@ -210,10 +236,11 @@ fn steps<'a>(scene: &Scene, targets: &'a Targets, first: bool) -> Vec<Step<'a>> 
     // averaged into the image: a clear thing behind an edge veils only the samples the edge
     // leaves to it. Otherwise the image is composited and outlined a pixel at a time.
     let clear_samples = targets.clear.as_ref().filter(|_| clears);
-    let mut steps = vec![Step::Shadows, Step::Solid];
-    if targets.size.samples > 1 {
-        steps.push(Step::Pick);
+    let mut steps = Vec::with_capacity(10);
+    if world.shadow.is_some() || world.lights.iter().any(|lamp| lamp.shadow.is_some()) {
+        steps.push(Step::Shadows);
     }
+    steps.push(Step::Solid);
     if world.occlusion.is_some() {
         steps.push(Step::Occlusion);
     }
@@ -238,12 +265,11 @@ fn steps<'a>(scene: &Scene, targets: &'a Targets, first: bool) -> Vec<Step<'a>> 
     if world.bloom.is_some() {
         steps.push(Step::Bloom);
     }
-    steps.push(Step::Resolve { first });
-    steps
+    plan(steps, targets.size.samples, world.outline.is_some(), exposures, first)
 }
 
 /// Plays `steps` of `scene`, seen through `view`, into `targets`.
-fn run(scene: &Scene, view: &View, targets: &Targets, encoder: &mut wgpu::CommandEncoder, steps: &[Step]) -> Result<()> {
+fn run(scene: &Scene, view: &View, targets: &Targets, encoder: &mut wgpu::CommandEncoder, steps: &[Step]) -> Result<Option<usize>> {
     let passes = &scene.gpu.passes;
     let post = Post { gpu: scene.gpu, targets, frame: &view.frame, sky: &scene.sky.group };
     let many = usize::from(targets.size.samples > 1);
@@ -253,7 +279,7 @@ fn run(scene: &Scene, view: &View, targets: &Targets, encoder: &mut wgpu::Comman
         match *step {
             Step::Shadows => passes.shadow.run(scene, encoder, targets)?,
             Step::Solid => passes.solid.run(scene, view, targets, encoder, many)?,
-            Step::Pick => passes.pick.run(&post, encoder),
+            Step::Pick { depth } => passes.pick.run(&post, encoder, depth),
             Step::Occlusion => passes.occlusion.run(&post, encoder),
             Step::Composite => passes.composite.run(&post, encoder, many),
             Step::CompositeSamples(samples) => passes.composite.run_samples(&post, encoder, samples),
@@ -262,10 +288,13 @@ fn run(scene: &Scene, view: &View, targets: &Targets, encoder: &mut wgpu::Comman
             Step::Rays => passes.rays.run(&post, encoder, &mut current),
             Step::Focus => passes.focus.run(&post, encoder, &mut current),
             Step::Bloom => passes.bloom.run(&post, encoder, current),
-            Step::Resolve { first } => passes.resolve.run(&post, encoder, current, first),
+            Step::Resolve { first } => {
+                passes.resolve.run(&post, encoder, current, first);
+                return Ok(None);
+            }
         }
     }
-    Ok(())
+    Ok(Some(current))
 }
 
 impl Stage {
@@ -322,8 +351,8 @@ impl Stage {
         if width > 8192 || height > 8192 {
             return Err(failure(format!("{width}×{height} is wider than the GPU draws")));
         }
-        let targets = gpu.targets.take(device, size)?;
-        let drawn = self.draw(gpu, &targets, exposures, frame_textures, output);
+        let mut targets = gpu.targets.take(device, size)?;
+        let drawn = self.draw(gpu, &mut targets, exposures, frame_textures, output);
         gpu.targets.give(drawn.is_ok().then_some(targets));
         drawn
     }
@@ -331,7 +360,7 @@ impl Stage {
     fn draw<A>(
         &self,
         gpu: &'static Gpu,
-        targets: &Targets,
+        targets: &mut Targets,
         exposures: &[Exposure],
         frame_textures: &[NativeTexture<'_>],
         output: impl FnOnce(&Gpu, &Targets, wgpu::ErrorScopeGuard) -> Result<A>,
@@ -374,7 +403,7 @@ impl Stage {
     }
 
     /// Draws one world into the picture, added to it with the weight of one exposure of `exposures`.
-    fn expose(&self, gpu: &'static Gpu, targets: &Targets, exposure: &Exposure, frame_materials: &[wgpu::BindGroup], first: bool, exposures: u32) -> Result<()> {
+    fn expose(&self, gpu: &'static Gpu, targets: &mut Targets, exposure: &Exposure, frame_materials: &[wgpu::BindGroup], first: bool, exposures: u32) -> Result<()> {
         let world = &exposure.world;
         let meshes = self.meshes.read().map_err(|_| failure("the meshes are unusable after a panic"))?;
         let materials = self.materials.read().map_err(|_| failure("the textures are unusable after a panic"))?;
@@ -390,8 +419,42 @@ impl Stage {
         let scene = Scene::new(gpu, exposure, &meshes, &materials, frame_materials, sky);
         let view = scene.view(&uniform::frame(world, picture, targets.size.width, targets.size.height, exposures), targets);
         let mut encoder = gpu.device.create_command_encoder(&wgpu::CommandEncoderDescriptor { label: Some("world") });
-        run(&scene, &view, targets, &mut encoder, &steps(&scene, targets, first))?;
+        let direct = run(&scene, &view, targets, &mut encoder, &steps(&scene, targets, first, exposures))?;
+        if let Some(image) = direct {
+            // All three attachments are interchangeable. Hand the last writer's texture to
+            // the output pass without copying it, including when an effect flipped the pair.
+            std::mem::swap(&mut targets.picture, &mut targets.images[image]);
+        }
         gpu.queue.submit([encoder.finish()]);
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{plan, Step::*};
+
+    #[test]
+    fn only_resolve_images_that_need_accumulation_or_bloom() {
+        let single = plan(vec![Solid, Composite], 4, false, 1, true);
+        assert!(matches!(single.as_slice(), [Solid, Composite]));
+        for first in [true, false] {
+            let multiple = plan(vec![Solid, Composite], 4, false, 2, first);
+            assert!(matches!(multiple.as_slice(), [Solid, Composite, Resolve { first: clear }] if *clear == first));
+        }
+        let glow = plan(vec![Solid, Composite, Bloom], 4, false, 1, true);
+        assert!(matches!(glow.as_slice(), [Solid, Composite, Bloom, Resolve { first: true }]));
+    }
+
+    #[test]
+    fn nearest_surface_is_picked_once_before_its_first_reader() {
+        let rays = plan(vec![Solid, Composite, Rays], 4, false, 1, true);
+        assert!(matches!(rays.as_slice(), [Solid, Composite, Pick { depth: false }, Rays]));
+        let focus = plan(vec![Solid, Composite, Rays, Focus], 4, false, 1, true);
+        assert!(matches!(focus.as_slice(), [Solid, Composite, Pick { depth: true }, Rays, Focus]));
+        let outlines = plan(vec![Solid, Occlusion, Composite, Outline], 4, true, 1, true);
+        assert!(matches!(outlines.as_slice(), [Solid, Pick { depth: true }, Occlusion, Composite, Outline]));
+        let single = plan(vec![Solid, Composite, Outline], 1, true, 1, true);
+        assert!(matches!(single.as_slice(), [Solid, Composite, Outline]));
     }
 }
