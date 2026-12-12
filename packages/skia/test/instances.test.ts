@@ -71,6 +71,37 @@ it.effect("composites inside a mask, clips the batch and fades all its copies to
   }).pipe(Effect.provide(services)),
 )
 
+it.effect("skips batches hidden by masks, transforms or nested clips and draws their visible sibling", () =>
+  Effect.gen(function* () {
+    const { look } = yield* skia()
+    const inputs = [box("white", "#ffffff")] as const
+    const batch = Scene.Instances({ ...size, inputs, placements: [{ x: 10, y: 10 }] })
+    const hidden = [
+      Scene.Group({ mask: [], children: [batch] }),
+      Scene.Group({ mask: [Scene.Rect({ fill: "#ffffff", opacity: 0 })], children: [batch] }),
+      Scene.Group({ transform: { scale: 0 }, children: [batch] }),
+      Scene.Group({
+        clip: { x: 0, y: 0, width: 20, height: 20 },
+        children: [Scene.Group({ clip: { x: 30, y: 0, width: 20, height: 20 }, children: [batch] })],
+      }),
+    ]
+    const { at } = yield* look(
+      Scene.Frame({
+        ...size,
+        root: Scene.Group({
+          children: [
+            Scene.Rect({ fill: "#000000" }),
+            ...hidden,
+            Scene.Instances({ inputs, placements: [{ x: 70, y: 10 }] }),
+          ],
+        }),
+      }),
+    )
+    expect(at(10, 10)).toEqual([0, 0, 0])
+    expect(at(70, 10)).toEqual([255, 255, 255])
+  }).pipe(Effect.provide(services)),
+)
+
 it.effect("renders thousands of copies as one node, identically out of order", () =>
   Effect.gen(function* () {
     const { look } = yield* skia()

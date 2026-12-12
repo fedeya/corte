@@ -488,6 +488,7 @@ const prepare = (binding: Binding, assets: Assets.Loaded, onGpu: boolean) =>
             case "Group":
             case "Pixels": {
               const found = layers.get(path)
+              if (found !== undefined && "hidden" in found) return Effect.succeed(empty)
               const layer = found !== undefined && "href" in found ? found : undefined
               const image: Image | undefined =
                 layer === undefined ? undefined : { ...layer, _tag: "Image", fit: "fill" }

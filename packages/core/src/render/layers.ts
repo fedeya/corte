@@ -32,7 +32,10 @@ export interface Layer {
   readonly opacity?: number
 }
 
-type Resolved = Layer | { readonly textures: NativeShader["inputs"] }
+// A hidden group has no entries for its descendants. Keep that decision so
+// command generation can skip the entire subtree, including the mask.
+const hidden = { hidden: true } as const
+type Resolved = Layer | { readonly textures: NativeShader["inputs"] } | typeof hidden
 
 /**
  * A frame's layers and batches, resolved: `resolveLayers` makes them, and renderers show each in place of its
@@ -54,6 +57,7 @@ const hasBitmaps = (node: Drawn.Node): boolean =>
 
 /** What a frame draws to pixels before compositing: a layer group, or pixels from a source. */
 type Placement =
+  | { readonly kind: "hidden"; readonly path: string }
   | {
       readonly kind: "layer"
       readonly node: Drawn.Group
@@ -84,7 +88,10 @@ const layersIn = (root: Drawn.Group, fonts: Metrics.Fonts): ReadonlyArray<Placem
     if (node._tag !== "Group") return
     const inside = Geometry.compose(outside, Geometry.affineOf(node))
     const sight = Geometry.sightOf(node, inside, seen, fonts)
-    if (sight === undefined) return
+    if (sight === undefined) {
+      found.push({ kind: "hidden", path })
+      return
+    }
     // A layer's mask is drawn in the frame, over its pixels.
     node.mask?.forEach((child, index) => visit(child, Geometry.maskPath(path, index), inside, sight.mask))
     if (node.layer !== undefined) {
@@ -379,6 +386,10 @@ const resolveWith = <A, E>(scene: Drawn.Frame, fonts: Metrics.Fonts, resolver: R
         )
       const drawn = new Map<string, Resolved>()
       for (const placement of placements) {
+        if (placement.kind === "hidden") {
+          drawn.set(placement.path, hidden)
+          continue
+        }
         if (placement.kind !== "layer") {
           const plan = placement.kind === "pixels" ? planPixels(placement, frame) : undefined
           if (placement.kind === "pixels" && plan === undefined) continue
@@ -469,7 +480,10 @@ const resolveWith = <A, E>(scene: Drawn.Frame, fonts: Metrics.Fonts, resolver: R
           continue
         }
         const plan = planLayer(placement, frame, yield* resolver.reach(placement))
-        if (plan === undefined) continue
+        if (plan === undefined) {
+          drawn.set(placement.path, hidden)
+          continue
+        }
         const exposures = placement.layer.composite === "average" && plan.frame.root.children.length > 1
         const native = resolver.nativeFilters?.(placement)
         if (resolver.nativeLayer !== undefined && native !== undefined) {
@@ -780,6 +794,8 @@ const checkNode = Effect.fnUntraced(function* (
 ): Effect.fn.Return<Geometry.Bounds | undefined, FontCheckError> {
   switch (node._tag) {
     case "Group": {
+      const found = layers.get(path)
+      if (found !== undefined && "hidden" in found) return undefined
       const group = Geometry.groupSight(node, sight)
       if (group === undefined) return undefined
       const childSight: Geometry.Sight = { toFrame: group.inside, view: group.view }
@@ -790,7 +806,6 @@ const checkNode = Effect.fnUntraced(function* (
               checkNode(child, fonts, layers, Geometry.maskPath(path, index), childSight),
             )).filter((box) => box !== undefined)
       if (masks !== undefined && masks.length === 0) return undefined
-      const found = layers.get(path)
       const layer = found !== undefined && "href" in found ? found : undefined
       const placed = layer !== undefined ? [] : (node.order ?? node.children.map((_, index) => index))
       const drawnChildren =
@@ -851,7 +866,7 @@ const checkNode = Effect.fnUntraced(function* (
     }
     case "Pixels": {
       const drawn = layers.get(path)
-      if (drawn === undefined || "textures" in drawn) return undefined
+      if (drawn === undefined || !("href" in drawn)) return undefined
       return Geometry.visible(
         sight,
         { left: drawn.x, top: drawn.y, right: drawn.x + drawn.width, bottom: drawn.y + drawn.height },
