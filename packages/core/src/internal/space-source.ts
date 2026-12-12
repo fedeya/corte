@@ -24,6 +24,7 @@ import {
 } from "./space-errors.ts"
 import { load } from "./mesh-files.ts"
 import * as Gpu from "./space-gpu.ts"
+import { instances } from "./space-instances.ts"
 import * as M from "./space-math.ts"
 import { runsOf } from "./space-surfaces.ts"
 import * as Pixels from "../pixels.ts"
@@ -310,13 +311,18 @@ export const source = <
   const encodeExposures = Schema.encodeSync(Exposures)
   const decodeWorld = Schema.decodeUnknownEffect(World)
   const decodeExposures = Schema.decodeUnknownEffect(Exposures)
+  const { encode, frames } = instances(encodeWorld, toJson)
   const decode = (
     input: unknown,
-  ): Effect.Effect<World<string, string> | Exposures<string, string>, Schema.SchemaError> =>
-    Predicate.hasProperty(input, "exposures") ? decodeExposures(input) : decodeWorld(input)
+  ): Effect.Effect<World<string, string> | Exposures<string, string>, Schema.SchemaError> => {
+    if (Predicate.hasProperty(input, "exposures")) return decodeExposures(input)
+    const known = Predicate.isObject(input) ? frames.get(input) : undefined
+    if (known !== undefined) return Effect.succeed(known.world)
+    return decodeWorld(input)
+  }
   return Sources.picture(
     name,
-    (value) => toJson("exposures" in value ? encodeExposures(value) : encodeWorld(value)),
+    (value) => ("exposures" in value ? toJson(encodeExposures(value)) : encode(value)),
     Effect.gen(function* () {
       const loaded: Record<string, Mesh> = {}
       const parts: Readonly<Record<string, Mesh | MeshFile | TextShape>> = meshes
@@ -405,7 +411,7 @@ export const source = <
         if (issue !== undefined) return yield* unreadable(spaceError(new InvalidPanoramaError({ issue })))
         allRound[key] = panorama
       }
-      const draw = yield* Gpu.stage(name, loaded, pictures, reliefs, held, allRound, roles)
+      const draw = yield* Gpu.stage(name, loaded, pictures, reliefs, held, allRound, frames, roles)
       const shot = (input: unknown) =>
         decode(input).pipe(
           Effect.mapError(

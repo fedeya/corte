@@ -221,7 +221,10 @@ export type NativeSpaceBinder = (
 
 // A native capability of the actual stage and its prepared drawer. Custom implementations of
 // Gpu and Pixels keep their existing contracts and go through their normal RGBA path.
-export const nativeStages = new WeakMap<Stage, unknown>()
+export const nativeStages = new WeakMap<
+  Stage,
+  { readonly renderer: unknown; readonly place: (rows: Float32Array, changes: Float64Array) => Float32Array }
+>()
 export const nativeSpaceBinders = new WeakMap<Drawer, NativeSpaceBinder>()
 
 /**
@@ -278,8 +281,10 @@ const decodeStage = Schema.decodeUnknownEffect(
     addTexture: NativeFunction,
     addPanorama: NativeFunction,
     render: NativeFunction,
+    place: NativeFunction,
   }),
 )
+const decodeRows = Schema.decodeUnknownSync(Schema.instanceOf(Float32Array))
 const decodeIndex = Schema.decodeUnknownEffect(Schema.Int)
 const decodeSolidText = Schema.decodeUnknownEffect(SolidText)
 
@@ -376,7 +381,10 @@ const renderer = Effect.fnUntraced(function* (addon: Effect.Effect<unknown, GpuE
           Reflect.apply(methods.render, made, [...args(canvas, frames, textures), canvas.rgba]),
         ),
     }
-    nativeStages.set(staged, made)
+    nativeStages.set(staged, {
+      renderer: made,
+      place: (rows, changes) => decodeRows(Reflect.apply(methods.place, made, [rows, changes])),
+    })
     return staged
   })
 
