@@ -128,17 +128,14 @@ interface Staged {
   readonly names: ReadonlySet<string>
 }
 
-interface Placed {
-  readonly corners: ReadonlyArray<M.Vec>
-  readonly casts: boolean
-  readonly row: Instance
-  readonly clear: boolean
-  readonly center: M.Vec
-}
-
 interface Frame {
-  readonly placed: Array<Placed>
   readonly palette: Array<number>
+  readonly place: (row: Instance, matrix: M.Affine, piece: Piece, casts: boolean, clear: boolean) => void
+}
+type Draw = (parent: M.Affine, paint: M.Modulation) => void
+interface Plan {
+  readonly count: number
+  readonly draw: Draw
 }
 
 /**
@@ -186,21 +183,54 @@ const holding = (names: Iterable<string>, kind: string) => {
   return all.length === 0 ? `the source has no ${kind}` : `there are ${all.join(", ")}`
 }
 
-const flatten = (
+// Resolve names, pose each skeleton and prepare materials once per template per
+// sample. Copy order is significant for equal-depth transparent surfaces.
+const prepare = (
   things: ReadonlyArray<Thing | Group>,
-  parent: M.Affine,
   meshes: ReadonlyMap<string, Staged>,
   pictures: Pictures,
   frame: Frame,
-  // Where these things are in the world, as `things` or `things[0].things`, for an error to say.
   at: string,
-) => {
+): Plan => {
   const { textures, normalMaps } = pictures
+  const draws: Array<Draw> = []
+  let count = 0
   for (const [place, thing] of things.entries()) {
     const here = `${at}[${place}]`
-    const placement = M.placeIn(parent, thing)
+    if ("variants" in thing) {
+      const templates = new Map<string, Plan>()
+      const used = new Set<string>()
+      for (const row of thing.placements) if (M.coverage(row) > 0) used.add(row.variant)
+      if (used.size === 0) continue
+      for (const [index, variant] of thing.variants.entries()) {
+        if (used.has(variant.name)) {
+          templates.set(
+            variant.name,
+            prepare(variant.things, meshes, pictures, frame, `${here}.variants[${index}].things`),
+          )
+        }
+      }
+      const selected = (name: string | undefined) => {
+        const result = name === undefined ? undefined : templates.get(name)
+        if (result === undefined) throw new RangeError(`Unknown variant "${name}" at ${here}`)
+        return result
+      }
+      let total = 0
+      for (const row of thing.placements) if (M.coverage(row) > 0) total += selected(row.variant).count
+      if (total === 0) continue
+      count += total
+      draws.push((parent, paint) =>
+        M.visitGroup(thing, parent, paint, (matrix, tint, name) => selected(name).draw(matrix, tint)),
+      )
+      continue
+    }
     if ("things" in thing) {
-      flatten(thing.things, placement, meshes, pictures, frame, `${here}.things`)
+      const copies = M.visibleCopies(thing)
+      if (copies === 0) continue
+      const nested = prepare(thing.things, meshes, pictures, frame, `${here}.things`)
+      if (nested.count === 0) continue
+      count += nested.count * copies
+      draws.push((parent, paint) => M.visitGroup(thing, parent, paint, nested.draw))
       continue
     }
     const staged = meshes.get(thing.mesh)
@@ -209,7 +239,6 @@ const flatten = (
     }
     const { mesh } = staged
     // A skinned mesh is bent by its joints first, then placed where `fit` put it, then where the thing is.
-    const matrix = mesh.placed === undefined ? placement : M.compose(placement, mesh.placed)
     let skinBase = 0
     const { skin } = mesh
     const { animation } = thing
@@ -234,9 +263,6 @@ const flatten = (
         `The mesh "${thing.mesh}" has no skin to play "${animation.clip}" on: only a skinned mesh, as a glTF with joints, plays clips; drop the thing's animation, or give it a skinned mesh`,
       )
     }
-    const { normal, mirrored } = M.normalsOf(matrix)
-    const m = (index: number) => matrix[index] ?? 0
-    const n = (index: number) => normal[index] ?? 0
     const named = thing.materials ?? {}
     for (const key of Object.keys(named)) {
       if (staged.names.has(key)) continue
@@ -250,18 +276,9 @@ const flatten = (
     }
     // Each of its surfaces drawn as a thing of its own, where its own box is, the thing's material
     // over the surface's, and its material for the surface's name over both.
-    for (const piece of staged.pieces) {
-      const corners = piece.corners.map(([x, y, z]): M.Vec => [
-        m(0) * x + m(1) * y + m(2) * z + m(3),
-        m(4) * x + m(5) * y + m(6) * z + m(7),
-        m(8) * x + m(9) * y + m(10) * z + m(11),
-      ])
-      const center = corners.reduce<M.Vec>(
-        (sum, [x, y, z]) => [sum[0] + x / 8, sum[1] + y / 8, sum[2] + z / 8],
-        [0, 0, 0],
-      )
+    const surfaces = staged.pieces.map((piece) => {
       const override = piece.name === undefined || !Object.hasOwn(named, piece.name) ? undefined : named[piece.name]
-      const [r, g, b] = M.linear(override?.color ?? thing.color)
+      const color = M.linear(override?.color ?? thing.color)
       const chosenTexture = override?.texture ?? thing.texture
       const chosenMap = override?.normalMap ?? thing.normalMap
       // Each named surface can override the mesh's pictures independently.
@@ -324,19 +341,6 @@ const flatten = (
           unsaid(Finish.coat, outer?.coat?.strength) |
           unsaid(Finish.coatRoughness, outer?.coat?.roughness))
       const finished = reads & (Finish.roughness | Finish.metalness)
-      const opacity = material?.opacity ?? 1
-      const clear = opacity < 1 || piece.blend
-      const shiny =
-        !matte &&
-        (finished !== 0 ||
-          (material !== undefined && (material.roughness !== undefined || material.metalness !== undefined || clear)))
-      const roughness = !shiny
-        ? 1
-        : reads & Finish.roughness
-          ? (material?.roughness ?? 1)
-          : (material?.roughness ?? 0.5)
-      const metalness = !shiny ? 0 : reads & Finish.metalness ? (material?.metalness ?? 1) : (material?.metalness ?? 0)
-      const casts = thing.shadow ?? opacity >= 0.5
       // The thing's normal map over the surface's own, tilting its normals as much as its
       // material says: the surface's depth was its own map's, so the thing's map takes only what
       // the thing says. Nothing tilts an unlit thing, which no light shades. Past a thousand the
@@ -345,44 +349,80 @@ const flatten = (
       const relief = normalMap ?? piece.normalMap
       const depth = normalMap === undefined ? material?.normalScale : outer?.normalScale
       const tilt = relief < 0 || material?.unlit === true ? 0 : Math.max(-1000, Math.min(1000, depth ?? 1))
-      frame.placed.push({
-        row: {
-          mesh: piece.index,
-          texture: texture ?? piece.texture,
-          flags:
-            (casts ? InstanceFlags.castsShadow : 0) |
-            (mirrored ? InstanceFlags.mirrored : 0) |
-            (clear ? InstanceFlags.clear : 0) |
-            // Both sides as its material says, or else as its mesh does.
-            ((material?.doubleSided ?? mesh.doubleSided === true) ? InstanceFlags.doubleSided : 0),
-          normalMap: tilt === 0 ? -1 : relief,
-          modelX: [m(0), m(1), m(2), m(3)],
-          modelY: [m(4), m(5), m(6), m(7)],
-          modelZ: [m(8), m(9), m(10), m(11)],
-          normalX: [n(0), n(1), n(2)],
-          coat: material?.coat === undefined ? 0 : (material.coat.strength ?? 1),
-          normalY: [n(3), n(4), n(5)],
-          coatRoughness: material?.coat?.roughness ?? 0.03,
-          normalZ: [n(6), n(7), n(8)],
-          finish: reads,
-          color: [r, g, b],
-          opacity,
-          roughness,
-          metalness,
-          // A surface that glows in a color of its own glows in it at 1 unless something says.
-          emission: material?.emission ?? (piece.glows ? 1 : 0),
-          toon: material?.toon ?? 0,
-          skin: mesh.skin === undefined ? -1 : skinBase,
-          relief: tilt,
-          shiny: shiny ? 1 : 0,
-          unlit: material?.unlit === true ? 1 : 0,
-        },
-        corners,
-        casts,
-        clear,
-        center,
-      })
-    }
+      return (matrix: M.Affine, basis: ReturnType<typeof M.normalsOf>, paint: M.Modulation) => {
+        const { normal, mirrored } = basis
+        const m = (index: number) => matrix[index] ?? 0
+        const n = (index: number) => normal[index] ?? 0
+        const opacity = (material?.opacity ?? 1) * paint.opacity
+        const clear = opacity < 1 || piece.blend
+        const shiny =
+          !matte &&
+          (finished !== 0 ||
+            paint.opacity < 1 ||
+            (material !== undefined && (material.roughness !== undefined || material.metalness !== undefined || clear)))
+        const roughness = !shiny
+          ? 1
+          : reads & Finish.roughness
+            ? (material?.roughness ?? 1)
+            : (material?.roughness ?? 0.5)
+        const metalness = !shiny
+          ? 0
+          : reads & Finish.metalness
+            ? (material?.metalness ?? 1)
+            : (material?.metalness ?? 0)
+        const casts = thing.shadow ?? opacity >= 0.5
+        frame.place(
+          {
+            mesh: piece.index,
+            texture: texture ?? piece.texture,
+            flags:
+              (casts ? InstanceFlags.castsShadow : 0) |
+              (mirrored ? InstanceFlags.mirrored : 0) |
+              (clear ? InstanceFlags.clear : 0) |
+              // Both sides as its material says, or else as its mesh does.
+              ((material?.doubleSided ?? mesh.doubleSided === true) ? InstanceFlags.doubleSided : 0),
+            normalMap: tilt === 0 ? -1 : relief,
+            modelX: [m(0), m(1), m(2), m(3)],
+            modelY: [m(4), m(5), m(6), m(7)],
+            modelZ: [m(8), m(9), m(10), m(11)],
+            normalX: [n(0), n(1), n(2)],
+            coat: material?.coat === undefined ? 0 : (material.coat.strength ?? 1),
+            normalY: [n(3), n(4), n(5)],
+            coatRoughness: material?.coat?.roughness ?? 0.03,
+            normalZ: [n(6), n(7), n(8)],
+            finish: reads,
+            color: M.tinted(color, paint.tint),
+            opacity,
+            roughness,
+            metalness,
+            // A surface that glows in a color of its own glows in it at 1 unless something says.
+            emission: material?.emission ?? (piece.glows ? 1 : 0),
+            toon: material?.toon ?? 0,
+            skin: mesh.skin === undefined ? -1 : skinBase,
+            relief: tilt,
+            shiny: shiny ? 1 : 0,
+            unlit: material?.unlit === true ? 1 : 0,
+          },
+          matrix,
+          piece,
+          casts,
+          clear,
+        )
+      }
+    })
+    count += surfaces.length
+    draws.push((parent, paint) => {
+      const placement = M.placeIn(parent, thing)
+      const matrix = mesh.placed === undefined ? placement : M.compose(placement, mesh.placed)
+      const basis = M.normalsOf(matrix)
+      for (const surface of surfaces) surface(matrix, basis, paint)
+    })
+  }
+  return {
+    count,
+    draw: (parent, paint) => {
+      for (const draw of draws) draw(parent, paint)
+    },
   }
 }
 
@@ -410,10 +450,13 @@ const basis = (forward: M.Vec) => {
 /** Nothing nearer a perspective camera than this is drawn. */
 const NEAR = 1e-3
 
-const rowsOf = (placed: ReadonlyArray<Placed>) => {
-  const rows = new Float32Array(placed.length * INSTANCE_FLOATS)
-  placed.forEach(({ row }, index) => writeInstance(rows, index, row))
-  return rows
+// Space requests wgpu's default 256 MiB per vertex buffer. The native batches
+// omit the four header floats, and split rows between opaque and clear buffers.
+const bufferRows = Math.floor((256 * 1024 * 1024) / ((INSTANCE_FLOATS - 4) * Float32Array.BYTES_PER_ELEMENT))
+const checkRows = (count: number, buffers: number) => {
+  if (count > bufferRows * buffers) {
+    throw new RangeError("The surfaces exceed the GPU buffer. Reduce the number of placements or surfaces per copy")
+  }
 }
 
 interface Surfaces {
@@ -443,10 +486,18 @@ const surfacesOf = (
     count += staged.pieces.length
     offsets.push(count)
   }
-  const frame: Frame = { placed: [], palette: [] }
-  flatten(things, M.identity, meshes, pictures, frame, "things")
-  if (frame.placed.some(({ clear }) => clear)) return null
-  return { rows: rowsOf(frame.placed), offsets }
+  checkRows(count, 2)
+  const rows = new Float32Array(count * INSTANCE_FLOATS)
+  let written = 0
+  let translucent = false
+  const place: Frame["place"] = (row, _matrix, _piece, _casts, clear) => {
+    if (clear) translucent = true
+    writeInstance(rows, written++, row)
+  }
+  prepare(things, meshes, pictures, { palette: [], place }, "things").draw(M.identity, M.unchanged)
+  if (translucent) return null
+  checkRows(count, 1)
+  return { rows, offsets }
 }
 
 // One half-open range of surface rows and nine doubles per moved thing (placement.rs).
@@ -482,11 +533,89 @@ const frameOf = (
   prefix: string,
   retained: Float32Array | undefined,
 ) => {
-  const frame: Frame = { placed: [], palette: [] }
-  if (retained === undefined) flatten(world.things, M.identity, meshes, pictures, frame, `${prefix}things`)
-  const { placed } = frame
   const view = M.viewOf(world.camera)
   const { eye, right, up, forward } = view
+  const light = world.light
+  // A panorama sky lights the world alone, unless the world has a light: then a sun too.
+  const pictured = world.sky?.kind === "panorama" ? world.sky : undefined
+  const sunless = pictured !== undefined && light === undefined
+  const toward = M.unit(light?.direction ?? [-1, 2, 1.5])
+  const sky = light?.sky ?? "#FFFFFF"
+  // The sun's shadow map covers what casts shadows, square, and as deep as everything is from the light.
+  let shadow: WorldSettings["shadow"] = null
+  const across = M.unit(M.cross(Math.abs(toward[1]) < 0.99 ? [0, 1, 0] : [1, 0, 0], toward))
+  const upward = M.cross(toward, across)
+  let [left, rightmost, bottom, top, nearest, farthest] = [
+    Infinity,
+    -Infinity,
+    Infinity,
+    -Infinity,
+    Infinity,
+    -Infinity,
+  ]
+  let [near, far] = [Infinity, -Infinity]
+  const palette: Array<number> = []
+  const transparent: Array<{ readonly index: number; readonly depth: number }> = []
+  let written = 0
+  let casters = 0
+  // Stream opaque surfaces into the native buffer. Only translucent rows need
+  // sorting. Accumulate the camera and shadow bounds without retaining eight
+  // transformed corners and a JS instance object for every copy.
+  const place: Frame["place"] = (row, matrix, piece, casts, clear) => {
+    if (casts) casters++
+    let cx = 0,
+      cy = 0,
+      cz = 0
+    if (!view.perspective || light?.shadow !== undefined || clear) {
+      for (const local of piece.corners) {
+        const corner = M.point(matrix, local)
+        if (clear) {
+          cx += corner[0] / 8
+          cy += corner[1] / 8
+          cz += corner[2] / 8
+        }
+        if (!view.perspective) {
+          const z = M.dot(M.subtract(corner, eye), forward)
+          near = Math.min(near, z)
+          far = Math.max(far, z)
+        }
+        if (light?.shadow === undefined) continue
+        const d = -M.dot(corner, toward)
+        nearest = Math.min(nearest, d)
+        farthest = Math.max(farthest, d)
+        if (!casts) continue
+        const [u, v] = [M.dot(corner, across), M.dot(corner, upward)]
+        left = Math.min(left, u)
+        rightmost = Math.max(rightmost, u)
+        bottom = Math.min(bottom, v)
+        top = Math.max(top, v)
+      }
+    }
+    if (clear) {
+      const index = count - 1 - transparent.length
+      writeInstance(rows, index, row)
+      transparent.push({ index, depth: M.dot(M.subtract([cx, cy, cz], eye), forward) })
+    } else writeInstance(rows, written++, row)
+  }
+  const plan =
+    retained === undefined ? prepare(world.things, meshes, pictures, { palette, place }, `${prefix}things`) : undefined
+  const count = plan?.count ?? 0
+  checkRows(count, 2)
+  const rows = retained ?? new Float32Array(count * INSTANCE_FLOATS)
+  plan?.draw(M.identity, M.unchanged)
+  checkRows(Math.max(transparent.length, written, casters), 1)
+  if (transparent.length > 0) {
+    // Rows for transparent surfaces grow from the end. Sort only their indices,
+    // then copy the packed data once in camera order, stable for equal depths.
+    transparent.sort((a, b) => b.depth - a.depth)
+    const ordered = new Float32Array(transparent.length * INSTANCE_FLOATS)
+    transparent.forEach(({ index }, i) =>
+      ordered.set(rows.subarray(index * INSTANCE_FLOATS, (index + 1) * INSTANCE_FLOATS), i * INSTANCE_FLOATS),
+    )
+    rows.set(ordered, written * INSTANCE_FLOATS)
+    written += transparent.length
+  }
+
   const viewRows = looking(eye, right, up, forward)
   const sx = (2 * view.scale * height) / width
   const sy = 2 * view.scale
@@ -500,14 +629,6 @@ const frameOf = (
       [0, 0, 1, 0],
     ]
   } else {
-    let [near, far] = [Infinity, -Infinity]
-    for (const { corners } of placed) {
-      for (const corner of corners) {
-        const z = M.dot(M.subtract(corner, eye), forward)
-        near = Math.min(near, z)
-        far = Math.max(far, z)
-      }
-    }
     if (!Number.isFinite(near)) [near, far] = [-1, 1]
     near -= 1
     far += 1
@@ -518,39 +639,8 @@ const frameOf = (
       [0, 0, 0, 1],
     ]
   }
-  const light = world.light
-  // A panorama sky lights the world alone, unless the world has a light: then a sun too.
-  const pictured = world.sky?.kind === "panorama" ? world.sky : undefined
-  const sunless = pictured !== undefined && light === undefined
-  const toward = M.unit(light?.direction ?? [-1, 2, 1.5])
-  const sky = light?.sky ?? "#FFFFFF"
-  // The sun's shadow map covers what casts shadows, square, and as deep as everything is from the light.
-  let shadow: WorldSettings["shadow"] = null
   if (light?.shadow !== undefined) {
     const softness = light.shadow.softness ?? 0.05
-    const across = M.unit(M.cross(Math.abs(toward[1]) < 0.99 ? [0, 1, 0] : [1, 0, 0], toward))
-    const upward = M.cross(toward, across)
-    let [left, rightmost, bottom, top, nearest, farthest] = [
-      Infinity,
-      -Infinity,
-      Infinity,
-      -Infinity,
-      Infinity,
-      -Infinity,
-    ]
-    for (const { corners, casts } of placed) {
-      for (const corner of corners) {
-        const d = -M.dot(corner, toward)
-        nearest = Math.min(nearest, d)
-        farthest = Math.max(farthest, d)
-        if (!casts) continue
-        const [u, v] = [M.dot(corner, across), M.dot(corner, upward)]
-        left = Math.min(left, u)
-        rightmost = Math.max(rightmost, u)
-        bottom = Math.min(bottom, v)
-        top = Math.max(top, v)
-      }
-    }
     if (Number.isFinite(left)) {
       const extent = Math.max(rightmost - left, top - bottom, 1e-6)
       const full = extent + 2 * (extent * 0.02 + softness)
@@ -740,16 +830,11 @@ const frameOf = (
     tone: world.tone === undefined ? 0 : world.tone === "agx" ? 1 : 2,
     exposure: world.exposure ?? 0,
   }
-  const json = JSON.stringify(settings)
-  if (retained !== undefined) return { json, rows: retained, palette: new Float32Array(0) }
-  // What lets light through goes after the rest, farthest first.
-  const solid = placed.filter(({ clear }) => !clear)
-  const clear = placed
-    .filter(({ clear }) => clear)
-    .map((thing) => ({ thing, depth: M.dot(M.subtract(thing.center, eye), forward) }))
-    .sort((a, b) => b.depth - a.depth)
-    .map(({ thing }) => thing)
-  return { json, rows: rowsOf([...solid, ...clear]), palette: Float32Array.from(frame.palette) }
+  return {
+    json: JSON.stringify(settings),
+    rows: retained ?? rows.subarray(0, written * INSTANCE_FLOATS),
+    palette: Float32Array.from(palette),
+  }
 }
 
 /**

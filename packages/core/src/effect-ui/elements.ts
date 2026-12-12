@@ -1,3 +1,5 @@
+import * as Repetition from "./instances.ts"
+import type * as Copies from "../internal/instances.ts"
 import * as Spatial from "./space.ts"
 import { ShutterOptions, Shutter, TimeAt, decodeShutter } from "./samples.ts"
 import * as Component from "effect/ui/Component"
@@ -981,17 +983,33 @@ interface PixelsStart<Msg> {
   ): Pixels<Msg, TextureRequirements<X>>
 }
 
-interface Batch<Msg> {
+interface BatchStyle {
   key(key: string): this
   id(id: string): this
   geometry(geometry: GeometryInput): this
   style(style: EffectsInput & Input<typeof Scene.InstancesStyle>): this
-  /** Each copy is centered at its position. Supply one fixed-size Video.texture per name. */
-  placements<const X extends Readonly<Record<string, FixedTexture<DrawnInput<Msg, unknown>>>>>(
-    placements: ReadonlyArray<Scene.Placement>,
-    inputs: keyof X extends never ? never : X,
-  ): Instances<Msg, TextureRequirements<X>>
 }
+type Batch<Msg, R = never, K extends string | undefined = undefined, Placed extends boolean = false> = BatchStyle & {
+  /** Place one copy of the selected drawing per row, in order. */
+  placements<const A extends ReadonlyArray<Scene.Placement<Exclude<K, undefined>>>>(
+    rows: Copies.Rows<Scene.Placement<Exclude<K, undefined>>, A>,
+  ): Batch<Msg, R, K, true>
+} & Copies.Stage<
+    K,
+    Placed,
+    {
+      children<const C extends readonly [DrawnInput<Msg, unknown>, ...Array<DrawnInput<Msg, unknown>>]>(
+        ...children: C
+      ): Batch<Msg, R | View.Requirements<C[number]>, never, Placed>
+    },
+    {
+      /** Give each alternative a name. Select one with variant on each row. */
+      variants<const X extends Readonly<Record<string, DrawnInput<Msg, unknown>>>>(
+        templates: Copies.Choices<X>,
+      ): Batch<Msg, R | View.Requirements<X[keyof X]>, keyof X & string, false>
+    },
+    Instances<Msg, R>
+  >
 
 class Textured<Msg, R = never> extends View.ElementBuilder<Msg, R> {
   declare readonly "~With"?: Textured<Msg, R | this["~Add"]>
@@ -1017,17 +1035,11 @@ class Textured<Msg, R = never> extends View.ElementBuilder<Msg, R> {
 
 class Instances<Msg, R = never> extends Textured<Msg, R> {
   declare readonly "~With"?: Instances<Msg, R | this["~Add"]>
+  override key(key: string) {
+    return super.key(key).prop("batchKey", key)
+  }
   style(style: EffectsInput & Input<typeof Scene.InstancesStyle>): this {
     return merge(this, style)
-  }
-}
-
-class InstancesBuilder<Msg> extends Instances<Msg> {
-  placements(
-    placements: ReadonlyArray<Scene.Placement>,
-    inputs: Readonly<Record<string, FixedTexture<DrawnInput<Msg, unknown>>>> = {},
-  ) {
-    return withInputs(merge(this, { placements }), "instances", inputs)
   }
 }
 
@@ -1183,7 +1195,10 @@ const vocabulary: View.Vocabulary<Elements> = {
     span: new Span("tspan"),
     image: new Image("image"),
     video: new VideoClip("video"),
-    instances: new InstancesBuilder("instances"),
+    instances: Repetition.builder<DrawnInput<never, unknown>, Instances<never>>(
+      new Instances<never>("instances").forward(Repetition.finish),
+      (child) => child,
+    ),
     pixels: new PixelsBuilder("pixels"),
     space: View.shorthand(new SpaceBuilder("space")),
     pattern: new PatternBuilder(),

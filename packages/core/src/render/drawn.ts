@@ -182,7 +182,7 @@ export interface PixelsInput<Child = Node> {
 export interface Instances extends Box, Scene.InstancesStyle {
   readonly _tag: "Instances"
   readonly inputs: ReadonlyArray<PixelsInput>
-  readonly placements: ReadonlyArray<Scene.Placement>
+  readonly placements: Scene.Instances["placements"]
   readonly opacity?: number | undefined
 }
 

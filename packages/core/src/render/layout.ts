@@ -14,6 +14,7 @@ import type * as Scene from "../scene.ts"
 import type * as Metrics from "../text/metrics.ts"
 import * as Anchors from "./anchors.ts"
 import * as Drawn from "./drawn.ts"
+import * as Geometry from "./geometry.ts"
 import { profile } from "../internal/stroke.ts"
 import { transformAffine, identity } from "./affine.ts"
 import { layoutText, runMatrix } from "./text-lines.ts"
@@ -928,7 +929,51 @@ const layFrame = (frame: Scene.Frame, fonts: Metrics.Fonts, sizes: Sizes): Laid 
           ...(node.sampling === undefined ? {} : { sampling: node.sampling }),
           ...(node.opacity === undefined ? {} : { opacity: node.opacity }),
         }
-      case "Instances":
+      case "Instances": {
+        const inputs = node.inputs.map(({ name, children }, index) => {
+          const at = {
+            at: `${where.at} › ${name === "" ? "instance" : "variant " + name}`,
+            node: `${where.node}:${index}`,
+          }
+          // A template sizes itself like an overlap group. The batch box clips
+          // the copies and never forces them to grow to the size of the frame.
+          const sized = layGroup(
+            { _tag: "Group", children },
+            {
+              width: undefined,
+              height: undefined,
+              tightWidth: false,
+              tightHeight: false,
+              basisWidth: undefined,
+              basisHeight: undefined,
+            },
+            at,
+          )
+          const drawn = sized.emit(0, 0)
+          const ink = Geometry.paintedOf(drawn, fonts)
+          // Pad both sides equally so a shadow or stroke cannot move the pivot.
+          const extent = (length: number, low = 0, high = length) =>
+            Math.max(1, Math.ceil(length + 2 * Math.max(0, -low, high - length)))
+          const w = extent(sized.width, ink?.left, ink?.right)
+          const h = extent(sized.height, ink?.top, ink?.bottom)
+          const dx = (w - sized.width) / 2,
+            dy = (h - sized.height) / 2
+          const root = dx === 0 && dy === 0 ? drawn : Drawn.Group({ translate: { x: dx, y: dy }, children: [drawn] })
+          return { name, width: w, height: h, children: [root] }
+        })
+        return {
+          _tag: "Instances",
+          x,
+          y,
+          width,
+          height,
+          placements: node.placements,
+          inputs,
+          sampling: node.sampling,
+          blendCopies: node.blendCopies,
+          opacity: node.opacity,
+        }
+      }
       case "Pixels": {
         const inputs = node.inputs?.map((input, index) => ({
           name: input.name,
@@ -946,20 +991,6 @@ const layFrame = (frame: Scene.Frame, fonts: Metrics.Fonts, sizes: Sizes): Laid 
             { direction: "overlap", fit: "expand" },
           ),
         }))
-        if (node._tag === "Instances") {
-          return {
-            _tag: "Instances",
-            x,
-            y,
-            width,
-            height,
-            placements: node.placements,
-            inputs: inputs ?? [],
-            sampling: node.sampling,
-            blendCopies: node.blendCopies,
-            opacity: node.opacity,
-          }
-        }
         return {
           _tag: "Pixels",
           source: node.source,

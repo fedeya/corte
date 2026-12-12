@@ -1,3 +1,4 @@
+import * as Copies from "./internal/instances.ts"
 import earcut from "earcut"
 import type * as Effect from "effect/Effect"
 import type * as FileSystem from "effect/FileSystem"
@@ -10,7 +11,7 @@ import * as Spatial from "./effect-ui/space.ts"
 import { source } from "./internal/space-source.ts"
 import * as M from "./internal/space-math.ts"
 import { materialOver, runsOf, surfaceOf } from "./internal/space-surfaces.ts"
-import { Opaque as Color } from "./internal/color.ts"
+import { Color as Tint, Opaque as Color } from "./internal/color.ts"
 
 // 3D as a source of pixels: meshes made in TypeScript, a world of them described per frame as
 // data, drawn on the GPU by a renderer corte ships for each platform, light, shadows and all.
@@ -1541,6 +1542,44 @@ export const Thing = Schema.Struct({
 export type Thing<Names extends string = string> = Omit<typeof Thing.Type, "mesh"> & { readonly mesh: Names }
 
 /**
+ * One copy of a spatial subtree. Its position is relative to the enclosing group.
+ * Its target is a world point, as on a mesh. Its rotation is in degrees.
+ * `tint` multiplies the colors in linear light. Its alpha and `opacity` multiply the
+ * opacity of each surface and the intensity of each lamp.
+ *
+ * ```ts
+ * import { Space } from "corte-video"
+ *
+ * const Pier = Space.make("Pier", { meshes: { post: Space.cylinder() } })
+ * const row = Array.from({ length: 12 }, (_, i): Space.Instance => ({
+ *   position: [i * 2, 0, 0],
+ *   tint: i % 2 ? "#FF693D" : "white",
+ * }))
+ * export const Posts = Pier.view({
+ *   name: "Posts",
+ *   view: h => h.instances.placements(row).children(h.mesh("post").scale([0.2, 2, 0.2])),
+ * })
+ * ```
+ *
+ * @category worlds
+ */
+export const Instance = Schema.Struct({
+  ...placed,
+  variant: Schema.optionalKey(Schema.NonEmptyString),
+  tint: Schema.optionalKey(Tint),
+  opacity: Schema.optionalKey(Share),
+})
+
+/**
+ * A placement and optional color and opacity for one copy in `h.instances.placements`.
+ * Use `Space.Instance<"open" | "closed">` for rows that select a named variant.
+ * Omit `variant` for ordinary children.
+ *
+ * @category worlds
+ */
+export type Instance<K extends string = never> = Copies.Row<Omit<typeof Instance.Type, "variant">, K>
+
+/**
  * Things placed together: moved, turned and sized as one, each inside it placed relative to it.
  * A character whose arms swing from its shoulders is a group of a body and two arms, each arm a
  * group turned at the shoulder. A group faces a `target` as a thing does: a head with its eyes,
@@ -1548,22 +1587,36 @@ export type Thing<Names extends string = string> = Omit<typeof Thing.Type, "mesh
  *
  * @category worlds
  */
-export interface Group<Names extends string = string> {
-  readonly things: ReadonlyArray<Thing<Names> | Group<Names>>
-  readonly position?: Vec3
-  /** Turns in degrees round x, then y, then z, as a thing's `rotation` turns. */
-  readonly rotation?: Vec3
-  readonly scale?: number | Vec3
-  /** A point of the world its +z faces, as a thing's `target` does. */
-  readonly target?: Vec3
-  /** With a `target`, which way its +y leans, as a thing's `up` does. */
-  readonly up?: Vec3
-}
+export type Group<Names extends string = string> = Placement &
+  (
+    | { readonly things: ReadonlyArray<Thing<Names> | Group<Names>>; readonly placements?: ReadonlyArray<Instance> }
+    | {
+        readonly variants: ReadonlyArray<{
+          readonly name: string
+          readonly things: ReadonlyArray<Thing<Names> | Group<Names>>
+        }>
+        readonly placements: ReadonlyArray<Instance<string>>
+      }
+  )
 
-export const Group: Schema.Codec<Group> = Schema.Struct({
-  things: Schema.Array(Schema.Union([Thing, Schema.suspend((): Schema.Codec<Group> => Group)])),
-  ...placed,
-})
+const parts = Schema.Array(Schema.Union([Thing, Schema.suspend((): Schema.Codec<Group> => Group)]))
+const single = Schema.Struct({ ...Instance.fields, variant: Schema.optionalKey(Schema.Never) })
+const selected = Schema.Struct({ ...Instance.fields, variant: Schema.NonEmptyString })
+export const Group: Schema.Codec<Group> = Schema.Union([
+  Schema.Struct({ ...placed, things: parts, placements: Schema.optionalKey(Schema.Array(single)) }),
+  Schema.Struct({
+    ...placed,
+    variants: Schema.Array(Schema.Struct({ name: Schema.NonEmptyString, things: parts })),
+    placements: Schema.Array(selected),
+  }).check(
+    Schema.makeFilter(({ placements, variants }) =>
+      Copies.check(
+        placements,
+        variants.map((v) => v.name),
+      ),
+    ),
+  ),
+])
 
 /**
  * A light that shines every way from a point, as a bulb does, as far as `range`.
@@ -1846,7 +1899,8 @@ export interface Placement {
 /**
  * Where a thing's own points land in the world, placed as the source places it: by the thing,
  * then by each group round it. `placements` go from the outermost group in to the thing, as the
- * world nests them; pass the things and groups themselves. Points of a mesh in, points of the
+ * world nests them. For one copy of a repeated group, include the chosen row after its
+ * group, as in `Space.placement([deck, row, lens])`. Points of a mesh in, points of the
  * world out, to project or to measure: lines drawn over a model's edges, a label on its nose.
  *
  * ```ts
@@ -1865,12 +1919,7 @@ export interface Placement {
  */
 export const placement = (placements: ReadonlyArray<Placement>): ((point: Vec3) => Vec3) => {
   const matrix = placements.reduce<M.Affine>((outer, inner) => M.placeIn(outer, inner), M.identity)
-  const m = (index: number) => matrix[index] ?? 0
-  return ([x, y, z]) => [
-    m(0) * x + m(1) * y + m(2) * z + m(3),
-    m(4) * x + m(5) * y + m(6) * z + m(7),
-    m(8) * x + m(9) * y + m(10) * z + m(11),
-  ]
+  return (point) => M.point(matrix, point)
 }
 
 // Turns from directions, in a group's own axes: what a thing's `rotation` takes to stand along a

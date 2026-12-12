@@ -192,23 +192,21 @@ it.effect("draws a shape whose fill is undefined without a fill", () =>
   }).pipe(Effect.provide(services)),
 )
 
-it.effect("requires a drawing for a batch and validates dynamic texture children", () =>
+it.effect("requires a template for a batch and checks variant names", () =>
   Effect.gen(function* () {
     const missing = Video.view<"Missing">({
       name: "Missing",
-      // @ts-expect-error A list of placements needs at least one texture.
-      view: (h) => h.group(h.instances.placements([], {})),
+      // @ts-expect-error A list of placements needs a template.
+      view: (h) => h.group(h.instances.placements([])),
     })
     const shape = Video.view<"Shape">({
       name: "Shape",
-      // @ts-expect-error Only textures can supply the artwork.
-      view: (h) => h.group(h.instances.placements([], { dot: h.ellipse })),
+      // @ts-expect-error Unknown variant.
+      view: (h) => h.group(h.instances.variants({ dot: h.ellipse }).placements([{ x: 0, y: 0, variant: "typo" }])),
     })
     const size = { width: 10, height: 10 }
-    expect((yield* Effect.flip(VideoUI.prerender(missing, {}, size))).message).toContain(
-      "at least one named Video.texture",
-    )
-    expect((yield* Effect.flip(VideoUI.prerender(shape, {}, size))).message).toContain("width")
+    expect((yield* Effect.flip(VideoUI.prerender(missing, {}, size))).message).toContain("children or named variants")
+    expect((yield* Effect.flip(VideoUI.prerender(shape, {}, size))).message).toContain("typo")
     // @ts-expect-error A batch constructed directly has the same requirement.
     const empty = Scene.Instances({ inputs: [], placements: [] })
     expect((yield* Effect.flip(Schema.decodeEffect(Scene.Instances)(empty))).message).toContain("inputs")

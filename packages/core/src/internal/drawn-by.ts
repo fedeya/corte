@@ -6,6 +6,7 @@ import * as Arr from "effect/Array"
 import * as Cause from "effect/Cause"
 import * as Predicate from "effect/Predicate"
 import * as Tiles from "./tiles.ts"
+import type * as Space from "../space.ts"
 import type * as Scene from "../scene.ts"
 
 /**
@@ -19,6 +20,9 @@ export interface Instance {
 }
 
 const started = new WeakMap<object, ReadonlyArray<Instance>>()
+// Only h.space knows its pixels hold a world. Inspection reads the first sample
+// on demand, without guessing from the parameters of a user-defined pixel source.
+export const worlds = new WeakMap<object, Space.World<string, string>>()
 const owners = new WeakMap<object, string>()
 
 // The names `Video.view` gave the views it made: a range of one of them is an instance of a view,
@@ -50,6 +54,10 @@ export const remember = (
   decoded: Scene.Node,
   startedBy: (raw: unknown) => ReadonlyArray<Instance> | undefined,
 ): void => {
+  if (decoded._tag === "Pixels" && Predicate.isObject(raw)) {
+    const world = worlds.get(raw)
+    if (world !== undefined) worlds.set(decoded, world)
+  }
   const instances = startedBy(raw)
   if (instances !== undefined && instances.length > 0) started.set(decoded, instances)
   const each = (rawList: unknown, list: ReadonlyArray<Scene.Node> | undefined) => {
@@ -82,6 +90,10 @@ export const remember = (
 export const carry = <A extends Scene.Node>(from: Scene.Node, to: A): A => {
   const instances = started.get(from)
   if (instances !== undefined) started.set(to, [...(started.get(to) ?? []), ...instances])
+  if (from._tag === "Pixels" && to._tag === "Pixels") {
+    const world = worlds.get(from)
+    if (world !== undefined) worlds.set(to, world)
+  }
   const owner = owners.get(from)
   if (owner !== undefined && !owners.has(to)) owners.set(to, owner)
   return to
@@ -99,10 +111,13 @@ export const ownerOf = (node: Scene.Node): string | undefined => owners.get(node
 export const of = (node: Scene.Node): ReadonlyArray<Instance> => started.get(node) ?? []
 
 /** Rebuild texture children without losing either the owning view or the nonempty batch invariant. */
-export const withInputs = (node: Scene.Pixels | Scene.Instances, inputs: ReadonlyArray<Scene.PixelsInput>) => {
-  if (node._tag === "Pixels") return carry(node, { ...node, inputs })
-  if (!inputs.every((input): input is Scene.Instances["inputs"][number] => input.width !== "fill")) {
-    throw new Cause.IllegalArgumentError("An instance batch needs fixed-size textures")
+export type DrawingInput = Scene.PixelsInput | Scene.Instances["inputs"][number]
+export const withInputs = (node: Scene.Pixels | Scene.Instances, inputs: ReadonlyArray<DrawingInput>) => {
+  if (node._tag === "Pixels") {
+    if (!inputs.every((input): input is Scene.PixelsInput => "width" in input)) {
+      throw new Cause.IllegalArgumentError("A pixel source lost its input dimensions")
+    }
+    return carry(node, { ...node, inputs })
   }
   if (!Arr.isReadonlyArrayNonEmpty(inputs)) throw new Cause.IllegalArgumentError("An instance batch lost its textures")
   return carry(node, { ...node, inputs })

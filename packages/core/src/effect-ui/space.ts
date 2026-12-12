@@ -1,3 +1,5 @@
+import * as Repetition from "./instances.ts"
+import type * as Copies from "../internal/instances.ts"
 import * as Component from "effect/ui/Component"
 import * as View from "effect/ui/View"
 import * as Record from "effect/Record"
@@ -110,6 +112,36 @@ interface Group<T extends Catalog, R = never, Clock extends boolean = never>
   extends Entry<T, "node", R, Clock>, Placement {
   children<const C extends Children<T>>(...xs: C): Group<T, R | Needs<C[number]>, Clock | ClockOf<C[number]>>
 }
+// Copies share the children's clock and requirements. Like a light, the batch
+// becomes a spatial part only once its required field has been supplied.
+type Repeated<
+  T extends Catalog,
+  R = never,
+  Clock extends boolean = never,
+  K extends string | undefined = undefined,
+  Placed extends boolean = false,
+> = Placement & {
+  /** Place one copy of the selected drawing per row, in order. */
+  placements<const A extends ReadonlyArray<Space.Instance<Exclude<K, undefined>>>>(
+    rows: Copies.Rows<Space.Instance<Exclude<K, undefined>>, A>,
+  ): Repeated<T, R, Clock, K, true>
+} & Copies.Stage<
+    K,
+    Placed,
+    {
+      children<const C extends readonly [Input<T>, ...Array<Input<T>>]>(
+        ...children: C
+      ): Repeated<T, R | Needs<C[number]>, Clock | ClockOf<C[number]>, never, Placed>
+    },
+    {
+      /** Give each alternative a name. Select one with variant on each row. */
+      variants<const X extends Readonly<Record<string, Input<T>>>>(
+        templates: Copies.Choices<X>,
+      ): Repeated<T, R | Needs<X[keyof X]>, Clock | ClockOf<X[keyof X]>, keyof X & string, false>
+    },
+    Entry<T, "node", R, Clock>
+  >
+
 interface World<T extends Catalog, R = never, Clock extends boolean = never> extends Entry<T, "world", R, Clock> {
   camera(value: Space.Camera): this
   environment(value: Environment<T>): this
@@ -129,6 +161,8 @@ interface Tags<T extends Catalog> {
   readonly group: Omit<Group<T>, never> & {
     <const C extends Children<T>>(...xs: C): Group<T, Needs<C[number]>, ClockOf<C[number]>>
   }
+  /** Repeat the same parts at every placement, with a single evaluation per sample. */
+  readonly instances: Repeated<T>
   readonly mesh: (name: T["meshes"]) => Model<T>
   readonly pointLight: Light<T, { position: Space.Vec3; style: Point }>
   readonly spotLight: Light<T, { position: Space.Vec3; target: Target; style: Spot }>
@@ -250,8 +284,14 @@ export const catalog = <T extends Catalog>(binding: Binding): Library<T> => {
   }
   class Cluster extends Placed {
     declare readonly "~With"?: Cluster
-    children<const C extends Children<T>>(...xs: C): Cluster {
+    children<const C extends Children<T>>(...xs: C): this {
       return View.withContent(this, children(xs))
+    }
+  }
+  class Instances extends Placed {
+    declare readonly "~With"?: Instances
+    override key(key: string) {
+      return super.key(key).prop("batchKey", key)
     }
   }
   class PointLight extends Element<"node"> {
@@ -286,6 +326,7 @@ export const catalog = <T extends Catalog>(binding: Binding): Library<T> => {
   }
   const tags = {
     group: View.shorthand(new Cluster("space-group")),
+    instances: Repetition.builder<Input<T>, Instances>(new Instances("instances").forward(Repetition.finish), input),
     mesh: View.shorthand(new Mesh("space-mesh")),
     pointLight: new PointLight("space-point"),
     spotLight: new SpotLight("space-spot"),

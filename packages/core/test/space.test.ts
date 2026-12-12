@@ -361,3 +361,76 @@ it.effect.skipIf(!spaceReady)("draws a named video input on a 3D screen at its o
     expect(b).toBeLessThan(10)
   }).pipe(Effect.provide(services)),
 )
+
+it.effect.skipIf(!spaceReady)(
+  "renders nested tinted copies like explicit meshes with mirrored transforms, transparency and shadows",
+  () =>
+    Effect.gen(function* () {
+      const outer: ReadonlyArray<Space.Instance> = [
+        { position: [-0.38, 0, 0], scale: [-1, 1, 1], rotation: [0, 0, 12] },
+        { position: [0.38, 0, 0], rotation: [0, 0, -15] },
+      ]
+      const inner: ReadonlyArray<Space.Instance> = [
+        { position: [0, 0.15, 0.22], tint: "red", opacity: 0.6 },
+        { position: [0, -0.15, -0.2], tint: "blue", opacity: 0.85 },
+      ]
+      const cube: Space.Thing = { mesh: "cube", scale: [0.5, 0.6, 0.25], color: "white", rotation: [0, 25, 0] }
+      const backdrop: Space.Thing = { mesh: "cube", position: [0, 0, -1], scale: [2, 2, 0.1], color: "white" }
+      const light: Space.Light = { direction: [0.2, 0.3, 1], ambient: 0.3, shadow: { softness: 0.05 } }
+      const repeated = yield* drawn({
+        camera: front,
+        light,
+        things: [
+          backdrop,
+          { placements: outer, things: [{ placements: inner, things: [cube] }] },
+          { placements: [], things: [cube] },
+        ],
+      })
+      const explicit = yield* drawn({
+        camera: front,
+        light,
+        things: [
+          backdrop,
+          ...outer.map((group) => ({
+            ...group,
+            things: inner.map(({ tint, opacity = 1, ...placement }) => ({
+              ...placement,
+              things: [{ ...cube, color: tint ?? "white", material: { opacity } }],
+            })),
+          })),
+        ],
+      })
+      expect(repeated.at(30, 50)).not.toEqual(repeated.at(0, 0))
+      expect(repeated.canvas.rgba.every((v, i) => v === explicit.canvas.rgba[i])).toBe(true)
+    }).pipe(Effect.provide(services)),
+)
+
+it.effect.skipIf(!spaceReady)("checks nested counts before allocating and omits fully faded branches", () =>
+  Effect.gen(function* () {
+    const placements = Array.from({ length: 2048 }, () => ({}))
+    const forest: Space.Group = { placements, things: [{ placements, things: [{ mesh: "cube", color: "green" }] }] }
+    const error = yield* Effect.flip(drawn({ camera: front, things: [forest] }))
+    expect(String(error)).toContain("surfaces exceed the GPU buffer")
+    const empty = yield* drawn({ camera: front, things: [{ placements: [{ opacity: 0 }], things: [forest] }] })
+    expect(empty.lit).toHaveLength(0)
+  }).pipe(Effect.provide(services)),
+)
+
+it.effect.skipIf(!spaceReady)("keeps interleaved transparent variants in row order at equal depth", () =>
+  Effect.gen(function* () {
+    const red: Space.Thing = { mesh: "cube", color: "red", material: { opacity: 0.5, unlit: true } }
+    const blue: Space.Thing = { ...red, color: "blue" }
+    const pair: Space.Group = {
+      variants: [
+        { name: "red", things: [red] },
+        { name: "blue", things: [blue] },
+      ],
+      placements: [{ variant: "red" }, { variant: "blue" }, { variant: "red" }],
+    }
+    const copies = yield* drawn({ camera: front, things: [pair] })
+    const explicit = yield* drawn({ camera: front, things: [red, blue, red] })
+    const sorted = yield* drawn({ camera: front, things: [red, red, blue] })
+    expect(copies.at(50, 50)).not.toEqual(sorted.at(50, 50))
+    expect(copies.canvas.rgba.every((value, i) => value === explicit.canvas.rgba[i])).toBe(true)
+  }).pipe(Effect.provide(services)),
+)

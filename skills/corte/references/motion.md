@@ -92,6 +92,8 @@ export const shown = (now: Video.Now, enter: Moment.Moment, index: number, step 
 | Camera push / pan / drift / shake | Wrapper `h.group.style({ transform: { scale, translate, origin } })`; handheld drift/shake via `Animation.noise` |
 | Motion blur | `Video.shutter(h, { open: 0.5, samples: 8 }, (now) => …)` for a moving part of a view, using `now` to animate it. `h.space(World(h, {})).shutter({ samples: 8 })` for a moving 3D world. |
 
+For particles, `Animation.emit(now, { during: {}, perSecond: 200, lifetime: "2 seconds" })` gives the live births on any seek. Use each `id` for stable randomness and `life.age` for motion. In a Space view, map them to `Space.Instance` rows and use `h.instances.placements(rows).children(Spark(h, {}))`. For 2D, use the same call with `Scene.Placement` rows. To interleave different drawings, use `h.instances.variants({ dot, streak }).placements(rows)` with a `variant` name on each row.
+
 ## Choosing a timing regime (match material & genre)
 
 Match each element's motion to its **material and role** (heavy objects, crisp UI, and cameras

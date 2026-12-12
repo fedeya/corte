@@ -352,6 +352,69 @@ export const Beacon = Port.view({
 
 A light's position and its `local` target follow the enclosing group. Use `.target({ world: point })` to keep aiming at a fixed point as the lamp moves. Scaling the group moves its lights and local targets. Their range stays in world units. A helper can take `h: Space.H<typeof Port>` and return `Space.Content<typeof Port>`. The requirements of a component flow through its slots to the video that draws it.
 
+### Repeating a 3D component
+
+Inside a Space view, give `h.instances` the placements and put the parts to repeat in its children. A single mesh, a group with lamps, or a component with moving parts all work. For a shower of sparks, use the births from `Animation.emit` to write the placements.
+
+```ts
+import { Animation, Space, Video } from "corte-video"
+
+const Night = Space.make("Night", { meshes: { bead: Space.sphere() } })
+const Spark = Night.view({
+  name: "Spark",
+  view: h => h.group(
+    h.mesh("bead").scale(0.07).material({ emission: 4 }),
+    h.mesh("bead").position([0, -0.1, 0]).scale([0.03, 0.2, 0.03]).material({ emission: 1 }),
+  ),
+})
+export const Fountain = Night.view({
+  name: "Fountain",
+  reads: { time: Video.Time },
+  view: h => {
+    const sparks = Animation.emit(h.reads.time, { during: {}, perSecond: 300, lifetime: "2 seconds" })
+    const rows = sparks.map(({ id, life }): Space.Instance => {
+      const t = life.age
+      const angle = id * 2.4
+      return {
+        position: [t * Math.cos(angle), 5 * t - 3 * t * t, t * Math.sin(angle)],
+        tint: id % 3 ? "#FFB54C" : "#FFF4D0",
+        opacity: 1 - Animation.progress(life),
+      }
+    })
+    return h.world
+      .camera({ position: [0, 1, 8], projection: { kind: "perspective", fov: 40 } })
+      .children(h.instances.placements(rows).children(Spark(h, {})))
+  },
+})
+```
+
+The children run once per shutter sample. Copies of a component share its pose, materials and textures. For different wingbeats, define a variant per phase. Each variant can hold a full subtree, including lamps.
+
+```ts
+import { Space } from "corte-video"
+
+const Park = Space.make("Park", { meshes: { trunk: Space.cylinder(), crown: Space.sphere() } })
+export const Trees = Park.view({
+  name: "Trees",
+  view: h => {
+    const tree = (width: number) => h.group(
+      h.mesh("trunk").scale([0.2, 2, 0.2]),
+      h.mesh("crown").position([0, 1, 0]).scale([width, 2, width]),
+    )
+    return h.instances.variants({ oak: tree(2), pine: tree(1) }).placements([
+      { variant: "oak", position: [-2, 0, 0] },
+      { variant: "pine", position: [1, 0, -1], tint: "green" },
+    ])
+  },
+})
+```
+
+Use `Space.Instance<"oak" | "pine">` when building those rows separately. Each row can set `position`, `rotation`, `scale`, `target` and `up`. The batch itself moves like a group. To follow a point on one copy, include its row between the batch and the part in `Space.placement([batch, row, part])`.
+
+A tint multiplies colors in linear light. Its alpha and `opacity` fade each surface and dim each lamp. Each lamp still illuminates the scene independently, so use an emissive material when only the spark itself needs to glow. The renderer batches compatible meshes and sorts translucent surfaces across the world.
+
+An empty list draws nothing. Nested placements multiply. With three trees of twelve leaves each, `corte frame` reports three trees and 36 leaves at the first shutter sample, before fading or clipping. In a Video view the same calls place drawings at pixel coordinates. Repeating `h.space(...)` there repeats the finished picture. Repeat the parts inside the world to give each copy its own depth, lighting and shadows.
+
 ### Turning and aiming
 
 The world is right-handed, with +y up, and a mesh's front is its +z: a plane faces +z, text reads from +z, and glTF models face +z by their format's rule. A camera on +z looking at the origin sees an unturned thing face it, +x to the right of the picture.
