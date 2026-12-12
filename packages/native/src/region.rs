@@ -5,7 +5,10 @@ use anyhow::{Result, bail, ensure};
 use i_curve::{
     FillRule, FloatCurveOverlay, FloatCurvePath, FloatCurveSegment as Segment, OverlayRule,
 };
-use kurbo::{Arc, BezPath, Join, ParamCurve, PathEl, PathSeg, Point, Shape, offset::offset_cubic};
+use kurbo::{
+    Arc, BezPath, Join, ParamCurve, PathEl, PathSeg, Point, Shape, TranslateScale,
+    offset::offset_cubic,
+};
 use napi_derive::napi;
 use svgtypes::{SimplePathSegment, SimplifyingPathParser};
 
@@ -233,6 +236,16 @@ fn offset(path: &BezPath, distance: f64, join: &str) -> Result<PathRegion> {
         "miter" => Join::Miter,
         _ => bail!("unknown offset join {join}"),
     };
+    // When even a full step on both axes leaves every vertex and handle
+    // unchanged, refitting the curves would introduce only rounding noise.
+    let forward = TranslateScale::translate((distance, distance));
+    let backward = TranslateScale::translate((-distance, -distance));
+    if path
+        .iter()
+        .all(|el| forward * el == el && backward * el == el)
+    {
+        return Ok(PathRegion { path: path.clone() });
+    }
     let mut out = BezPath::new();
     let mut part = BezPath::new();
     let radius = distance.abs();

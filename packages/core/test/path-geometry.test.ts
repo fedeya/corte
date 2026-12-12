@@ -121,6 +121,7 @@ it("moves the whole curved boundary from the first small offset in either direct
     "M390 108 C411 240 457 281 603 314 C470 344 416 388 390 520 C359 391 312 344 176 314 C316 285 365 236 390 108 Z",
   )
   for (const sign of [-1, 1]) {
+    expect(Path.toSvg(value(Path.offset(spark, { distance: sign * 1e-30 })))).toBe(Path.toSvg(spark))
     for (const distance of [0.00001, 0.00025, 0.0003, 0.0005, 0.01]) {
       const moved = edge(value(Path.offset(spark, { distance: sign * distance })))
       expect(Path.toSvg(moved)).toContain("C")

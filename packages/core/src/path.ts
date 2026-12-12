@@ -393,7 +393,8 @@ export const intersect = (left: Region, right: Region): Result.Result<Region, Ge
 /**
  * Move the filled boundary by a signed distance in local units. Positive grows the area and
  * shrinks its holes, and can join islands. Negative shrinks the area and can split or erase it.
- * Zero returns the same region. Curved offsets are approximated with cubic Béziers.
+ * Zero returns the same region. A step too small to change any vertex or control point in
+ * double precision leaves the boundary unchanged. Curved offsets use cubic Bézier approximations.
  * Join defaults to `round`. A `miter` join bevels when its length
  * exceeds the four-to-one limit.
  * Animate from the original region on each frame to preserve details when the distance reverses.
