@@ -7,6 +7,7 @@ import * as HttpClient from "effect/http/HttpClient"
 import * as HttpClientError from "effect/http/HttpClientError"
 import * as HttpClientResponse from "effect/http/HttpClientResponse"
 import * as Cache from "./cache.ts"
+import * as Files from "./files.ts"
 
 // The font faces a film declares, as values: `Assets.font` makes one from a file, and
 // `GoogleFonts` from a face of a Google Fonts family, which this module downloads into corte's cache.
@@ -14,34 +15,30 @@ import * as Cache from "./cache.ts"
 const FontFileTypeId = "~corte/Assets/FontFile"
 
 /** A face of a Google Fonts family. */
-export interface GoogleFace {
-  readonly family: string
-  readonly weight: number
-  readonly style: "normal" | "italic"
-}
-
-/** Where a face's file comes from: a path or URL, or Google Fonts. */
-export type FontOrigin =
-  | { readonly _tag: "File"; readonly file: string | URL; readonly face?: string }
-  | ({ readonly _tag: "Google" } & GoogleFace)
+const GoogleFace = Schema.Struct({
+  family: Schema.String,
+  weight: Schema.Finite,
+  style: Schema.Literals(["normal", "italic"]),
+})
+export type GoogleFace = typeof GoogleFace.Type
 
 /**
  * A font face a film sets text in, made once as a value: `Assets.font("Brand", url)` for a
- * file, `GoogleFonts.Inter({ weight: 700 })` for a Google face. Declared in `assets.fonts`, and set
+ * file, `GoogleFonts.Inter({ weight: 700 })` for a Google face. Set text
  * with `.style({ font: Brand })`: text names it by its value, so a misspelled name doesn't compile.
  *
  * @category models
  */
-export interface FontFile {
-  readonly [FontFileTypeId]: typeof FontFileTypeId
-  /**
-   * What frames and SVGs name it by: an imported SVG whose text asks for `font-family="Arial"` is set
-   * in the face named `Arial`.
-   */
-  readonly name: string
-  /** Where its file comes from. */
-  readonly origin: FontOrigin
-}
+export const FontFile = Schema.Struct({
+  [FontFileTypeId]: Schema.Literal(FontFileTypeId),
+  name: Schema.String,
+  origin: Schema.Union([
+    Schema.TaggedStruct("File", { file: Files.FileSource, face: Schema.optionalKey(Schema.String) }),
+    Schema.TaggedStruct("Google", GoogleFace.fields),
+  ]),
+})
+export type FontFile = typeof FontFile.Type
+export type FontOrigin = FontFile["origin"]
 
 /**
  * Whether a value is an `Assets.FontFile`.

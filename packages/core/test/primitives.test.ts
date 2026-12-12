@@ -601,7 +601,7 @@ it.effect("draws exact frames of a shot in a strip, counted from the shot's star
     const made = yield* prepare(
       Film.make({
         video,
-        assets,
+        fonts: assets.fonts,
         timeline: () =>
           Effect.gen(function* () {
             const { fonts } = yield* Assets.Assets

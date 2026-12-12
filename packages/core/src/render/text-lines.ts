@@ -5,6 +5,8 @@ import * as Metrics from "../text/metrics.ts"
 import { compose, identity, moved, pointThrough, transformAffine } from "./affine.ts"
 import type * as Drawn from "./drawn.ts"
 
+export { engineOf } from "../text/metrics.ts"
+
 /** A box: its left, top, right and bottom edges. */
 export interface Bounds {
   readonly left: number

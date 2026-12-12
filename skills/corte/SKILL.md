@@ -9,7 +9,7 @@ metadata:
 
 # Making videos with corte
 
-corte renders video from TypeScript (`Film.make`): size, frame rate, declared `assets`, and a
+corte renders video from TypeScript (`Film.make`): size, frame rate, optional default `fonts`, and a
 **timeline** (an Effect in film time where `yield*` sequences shots/sounds and `Effect.sleep`
 pauses). Shots are Effect UI views (`Film.shot(View, program)`).
 
@@ -20,7 +20,7 @@ workflow.
 
 ## Decision precedence
 
-1. **Technical & safety (mandatory)**: pure deterministic frames, declared valid assets, truthful
+1. **Technical & safety (mandatory)**: pure deterministic frames, readable files, truthful
    facts about real subjects, ≤ 3 high-contrast full-frame flashes/s (WCAG 2.3.1), readable
    contrast on informational text/captions (≥ 4.5:1 normal, ≥ 3:1 large, WCAG 1.4.3), platform
    codecs/safe areas/loudness when delivering to a platform.
@@ -117,9 +117,8 @@ All commands accept `--json` (`{ ok: true, ... }` or `{ ok: false, code, next | 
   a frame counter).
 - **Paint colors** accept CSS colors with alpha, including `#RRGGBBAA`, `rgba(...)`,
   `rgb(0 0 0 / 50%)` and `transparent`. Opacity multiplies the color's alpha.
-- **Fonts**: declare each weight in `assets.fonts` (`GoogleFonts.<Family>({ weight })` or static
-  TTF/OTF/WOFF/WOFF2 via `Assets.font`; variable fonts mis-measure). No system fonts; fallback is
-  Inter. Text `y` is baseline.
+- **Fonts**: pass each face directly to `.style({ font })` (`GoogleFonts.<Family>({ weight })` or static
+  TTF/OTF/WOFF/WOFF2 via `Assets.font`; variable fonts mis-measure). Use `Film.make({ fonts })` for the default face, fallbacks and SVG families. Omit it for Inter. Text `y` is baseline.
 - **Media & 3D**: OBJ/glTF/GLB (Draco/meshopt ok; PNG/JPEG/WebP textures; no KTX2/morph targets);
   sounds via `Assets.sound`; Space (3D) uses native GPU/Vulkan.
 - **Audio & transitions**: sounds continue across shot cuts (use for J/L cuts and tails);

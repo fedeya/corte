@@ -26,7 +26,7 @@ const Pixel = Video.view({
 const film = (shots: ReadonlyArray<readonly [string, number]>) =>
   Film.make({
     video: format,
-    assets,
+    fonts: assets.fonts,
     timeline: () =>
       Effect.forEach(shots, ([key, frames]) => Film.shot(Pixel, { key, length: `${frames / format.fps} seconds` }), {
         discard: true,

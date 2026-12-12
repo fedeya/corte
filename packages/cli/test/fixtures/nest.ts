@@ -24,7 +24,7 @@ const Screen = Video.view({
 
 const film = Film.make({
   video: { width: 40, height: 20, fps: 10 },
-  assets,
+  fonts: assets.fonts,
   timeline: () =>
     Effect.gen(function* () {
       const inset = yield* Film.nest(

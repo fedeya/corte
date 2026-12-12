@@ -125,7 +125,7 @@ const script = (name: string) =>
 const film = (fps: number) =>
   Film.make({
     video: { width: 40, height: 24, fps },
-    assets,
+    fonts: assets.fonts,
     timeline: () =>
       Effect.gen(function* () {
         yield* Film.shot(Probe, script("a"), { key: "a" })

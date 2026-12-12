@@ -1,5 +1,5 @@
 import * as Tiles from "@corte/core/internal/tiles"
-import { layoutText, paddingOf, runMatrix } from "@corte/core/internal/text-lines"
+import { engineOf, layoutText, paddingOf, runMatrix } from "@corte/core/internal/text-lines"
 import { release } from "node:os"
 import * as Context from "effect/Context"
 import * as Duration from "effect/Duration"
@@ -64,6 +64,7 @@ const decodeGpu = Schema.decodeUnknownEffect(
 const decodeMethods = Schema.decodeUnknownEffect(
   Schema.Struct({
     addVector: NativeFunction,
+    useFonts: NativeFunction,
     drawScene: NativeFunction,
     addImage: NativeFunction,
     record: NativeFunction,
@@ -399,7 +400,7 @@ const prepare = (binding: Binding, assets: Assets.Loaded, onGpu: boolean) =>
     const { SkiaRasterizer, methods, recorder } = binding
     const native: unknown = yield* Effect.acquireRelease(
       Effect.try({
-        try: (): unknown => Reflect.construct(SkiaRasterizer, [assets.files.map((font) => font.bytes), onGpu]),
+        try: (): unknown => Reflect.construct(SkiaRasterizer, [[], onGpu]),
         catch: failed("createSurface"),
       }),
       (target) =>
@@ -407,7 +408,18 @@ const prepare = (binding: Binding, assets: Assets.Loaded, onGpu: boolean) =>
           Reflect.apply(methods.close, target, [])
         }),
     )
-    const fonts = new Map(assets.files.map(({ name }, index) => [name, index]))
+    // The shaper owns immutable snapshots. A new face keeps all existing
+    // indices stable, and in-flight frames keep their own native snapshot.
+    const fonts = new Map<string, number>()
+    const useFonts = Effect.try({
+      try: () => {
+        const engine = engineOf(assets.fonts)
+        if (engine === undefined) return
+        Reflect.apply(methods.useFonts, native, [engine])
+        for (const [index, font] of assets.files.entries()) fonts.set(font.name, index)
+      },
+      catch: failed("createSurface"),
+    })
     // The canvas may outlive the first frame to draw a file.
     const registeredImages = new Set<string>()
     const register = Effect.fnUntraced(function* (id: string, image: Assets.Image) {
@@ -698,6 +710,7 @@ const prepare = (binding: Binding, assets: Assets.Loaded, onGpu: boolean) =>
     // A frame laid out, with its layers and its pixels from sources drawn, as Skia draws them.
     const resolved = (frame: Scene.Frame) =>
       Effect.gen(function* () {
+        if (fonts.size !== assets.files.length) yield* useFonts
         const scene = yield* Layout.laidOut(frame, assets.fonts, sizes)
         if (assets.fonts.defaultFamily === undefined) {
           yield* Layers.checkTextWithoutFont({ scene, fonts: assets.fonts, filters: assets.filters })

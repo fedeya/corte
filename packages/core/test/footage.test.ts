@@ -152,7 +152,7 @@ const shotOf = (
 
 const prepare = (
   timeline: () => Effect.Effect<void, Film.InvalidValueError, Film.Timeline | Assets.Assets | Scope.Scope>,
-) => Film.prepare(Film.make({ video, assets, timeline }), undefined)
+) => Film.prepare(Film.make({ video, fonts: assets.fonts, timeline }), undefined)
 
 const seconds = (moment: Moment.Moment) => Number(Moment.toSeconds(moment).toFixed(6))
 
@@ -416,7 +416,7 @@ describe("Footage", () => {
       const prepared = yield* Film.prepare(
         Film.make({
           video,
-          assets,
+          fonts: assets.fonts,
           timeline: () =>
             Film.shot(
               Black,
@@ -545,7 +545,7 @@ describe("Footage", () => {
           Film.prepare(
             Film.make({
               video,
-              assets,
+              fonts: assets.fonts,
               timeline: () =>
                 Effect.gen(function* () {
                   const inset = yield* Film.nest(
@@ -574,7 +574,7 @@ describe("Footage", () => {
           Film.prepare(
             Film.make({
               video,
-              assets,
+              fonts: assets.fonts,
               timeline: () =>
                 Effect.gen(function* () {
                   const inset = yield* Film.nest("inset", shotOf(Footage.play(Demo, { to: "1 second" }), "inside"), {
@@ -603,7 +603,7 @@ describe("Footage", () => {
           Film.prepare(
             Film.make({
               video,
-              assets,
+              fonts: assets.fonts,
               timeline: () =>
                 Effect.gen(function* () {
                   const inset = yield* Film.nest(
@@ -634,7 +634,7 @@ describe("Footage", () => {
           Film.prepare(
             Film.make({
               video,
-              assets,
+              fonts: assets.fonts,
               timeline: () =>
                 Effect.gen(function* () {
                   const inset = yield* Film.nest("inset", shotOf(Footage.play(Demo, { to: "1 second" }), "inside"), {
@@ -672,7 +672,7 @@ describe("Footage", () => {
           Film.prepare(
             Film.make({
               video,
-              assets,
+              fonts: assets.fonts,
               timeline: () =>
                 Effect.gen(function* () {
                   const inset = yield* Film.nest(
@@ -879,7 +879,7 @@ describe("Footage", () => {
         const nestedScoped = yield* Film.prepare(
           Film.make({
             video,
-            assets,
+            fonts: assets.fonts,
             timeline: () =>
               Effect.gen(function* () {
                 const inset = yield* Film.nest(

@@ -38,7 +38,7 @@ const Black = Video.view({ name: "Black", view: (h) => h.group() })
 const mixOf = Effect.fnUntraced(function* (sounds: ReadonlyArray<Sound.Sound>) {
   const film = Film.make({
     video: { width: 16, height: 16, fps: 10 },
-    assets,
+    fonts: assets.fonts,
     timeline: () =>
       Film.shot(
         Black,

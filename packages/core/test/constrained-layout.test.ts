@@ -115,7 +115,7 @@ it.effect("lays the same view out at 16:9 and at 9:16, from the frame's size it 
       Film.prepare(
         Film.make({
           video: { width, height, fps: 10 },
-          assets,
+          fonts: assets.fonts,
           timeline: () => Film.shot(Framed, Effect.sleep("1 second")),
         }),
       ).pipe(Effect.flatMap((prepared) => Film.still(prepared, Framed)))

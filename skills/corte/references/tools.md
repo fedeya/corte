@@ -35,9 +35,9 @@ Two limits shape every file you bring in:
   and roughness factors and texture, its normal map, a clear coat, or unlit. Textures are PNG,
   JPEG or WebP, in the file or beside it. Draco and meshopt compression come through; KTX2
   textures and morph targets don't.
-- **Sound** files are anything FFmpeg reads, decoded when the film loads, at their own rate,
-  mono or stereo: declare each with `Assets.sound(name, file, { role, points })` in
-  `assets.sounds`. Trim a file's silence first (below), so it lasts as long as it sounds.
+- **Sound** files are anything FFmpeg reads, decoded on first use, at their own rate,
+  mono or stereo: pass `Assets.sound(name, file, { role, points })` directly to
+  `Sound.play` or `Sound.loop`. Trim a file's silence first (below), so it lasts as long as it sounds.
 
 ## 3D: Blender and model libraries
 

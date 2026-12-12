@@ -57,7 +57,7 @@ const Title = Video.view({
 export default Film.entry(
   Film.make({
     video: { width: 1280, height: 720, fps: 30 },
-    assets: { fonts: [TitleFont] },
+    fonts: [TitleFont],
     timeline: () => Film.shot(Title, { length: "3 seconds" }),
   }),
 )
@@ -69,7 +69,7 @@ Three pieces:
 - `Film.make` makes a film from a timeline. This one has a single shot, three seconds of `Title`. If something later needs to happen during the shot, add its program before the options.
 - `Film.entry` marks the module's default export as the film the `corte` command runs. It also checks, at compile time, that the film doesn't need a service nobody provides.
 
-The film declares Inter in `assets.fonts`. corte downloads the font once into its cache and uses it as the default for this film.
+The film chooses Inter as its default with `fonts: [TitleFont]`. corte downloads the font once into its cache and uses it as the default for this film.
 
 `Easing.backOut` runs a little past 1 before it settles, and that's fine: corte clamps values like a negative radius or an opacity of 1.04 when it checks the frame.
 

@@ -51,7 +51,7 @@ it.effect("binds copied calls to each film, even when two films draw the same na
           const source = plate(red)
           const film = Film.make({
             video,
-            assets: fonts,
+            fonts: fonts.fonts,
             timeline: () =>
               Effect.gen(function* () {
                 const tint = yield* Tint.prepare
@@ -86,7 +86,7 @@ it.effect("reports a name collision in the film that uses both definitions", () 
       view: (h) => h.group.children(h.pixels.source(left.with(0)), h.pixels.source(right.with(0))),
     })
     const { sceneAt } = yield* Film.prepare(
-      Film.make({ video, assets: fonts, timeline: () => Film.shot(Card, { length: "1 second" }) }),
+      Film.make({ video, fonts: fonts.fonts, timeline: () => Film.shot(Card, { length: "1 second" }) }),
     )
     expect(yield* Effect.flip(sceneAt(first))).toMatchObject({
       _tag: "SceneTreeError",
@@ -100,7 +100,7 @@ it.effect("keeps the typed compilation error on the first frame that uses a shad
     const Broken = Pixels.source("Broken", { params: Schema.Struct({}), sksl: "invalid program" })
     const Card = Video.view({ name: "Card", view: (h) => h.pixels.source(Broken.with({})) })
     const { sceneAt } = yield* Film.prepare(
-      Film.make({ video, assets: fonts, timeline: () => Film.shot(Card, { length: "1 second" }) }),
+      Film.make({ video, fonts: fonts.fonts, timeline: () => Film.shot(Card, { length: "1 second" }) }),
     )
     expect(yield* Effect.flip(sceneAt(first))).toMatchObject({
       _tag: "SceneTreeError",
@@ -121,7 +121,7 @@ it.effect("does not compile a filter removed by the next style", () =>
           .children(h.group()),
     })
     const { sceneAt, assets } = yield* Film.prepare(
-      Film.make({ video, assets: fonts, timeline: () => Film.shot(Card, { length: "1 second" }) }),
+      Film.make({ video, fonts: fonts.fonts, timeline: () => Film.shot(Card, { length: "1 second" }) }),
     )
     yield* sceneAt(first)
     expect(assets.filters.has("Broken")).toBe(false)

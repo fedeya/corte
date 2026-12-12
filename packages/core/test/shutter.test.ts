@@ -133,7 +133,7 @@ it.effect("keeps both clocks on the selected side of a hard cut, independent of 
   Effect.gen(function* () {
     const film = Film.make({
       video: { ...viewport, fps },
-      assets: fonts,
+      fonts: fonts.fonts,
       timeline: () =>
         Effect.gen(function* () {
           yield* Film.shot(Red, Effect.sleep("100 millis"))

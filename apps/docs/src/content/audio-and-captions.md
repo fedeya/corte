@@ -101,7 +101,7 @@ corte finds a sound by its name, so make each one once, as a value, rather than 
 
 ## Sound files
 
-`Assets.sound(name, file, { role, points })` declares a file: a track, a recording, anything FFmpeg reads. List it in the film's `assets.sounds`. It's decoded when the assets load, so its length is known before the timeline runs.
+`Assets.sound(name, file, { role, points })` declares a file: a track, a recording, anything FFmpeg reads. Pass it directly to `Sound.play` or `Sound.loop`. The film decodes the file when the timeline first needs its length.
 
 ```ts
 import { Effect } from "effect"
@@ -128,7 +128,6 @@ const Title = Video.view({
 export default Film.entry(
   Film.make({
     video: { width: 1280, height: 720, fps: 30 },
-    assets: { sounds: [Track] },
     timeline: () =>
       Effect.gen(function* () {
         const track = yield* Sound.play(Track, { gain: 0.5 })

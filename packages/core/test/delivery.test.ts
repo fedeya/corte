@@ -22,7 +22,7 @@ const Black = Video.view({ name: "Black", view: (h) => h.group() })
 const movie = <R>(play: Effect.Effect<void, Film.InvalidValueError, R>) =>
   Film.make({
     video: format,
-    assets,
+    fonts: assets.fonts,
     timeline: () => Film.shot(Black, Effect.andThen(play, Film.until(Moment.makeUnsafe("4 seconds")))),
   })
 

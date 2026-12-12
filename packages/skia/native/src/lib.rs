@@ -96,7 +96,12 @@ impl Picture {
 
 impl Assets {
     pub fn new(fonts: Vec<Vec<u8>>) -> Result<Self> {
-        let paragraphs = Arc::new(paragraph::Engine::new(&fonts)?);
+        let count = fonts.len();
+        Self::with_fallbacks(fonts, count)
+    }
+
+    pub fn with_fallbacks(fonts: Vec<Vec<u8>>, fallback_count: usize) -> Result<Self> {
+        let paragraphs = Arc::new(paragraph::Engine::new(&fonts, fallback_count)?);
         let fonts = fonts
             .iter()
             .map(|bytes| lettering::Face::new(bytes))
@@ -106,6 +111,12 @@ impl Assets {
             paragraphs,
             images: HashMap::new(),
         })
+    }
+
+    /// Adopt the exact faces and shaper used for measurement, preserving registered pictures.
+    pub fn use_fonts(&mut self, measured: &Self) {
+        self.fonts = Arc::clone(&measured.fonts);
+        self.paragraphs = Arc::clone(&measured.paragraphs);
     }
 
     /// Lays text out as a paragraph: its lines, glyphs and clusters, as it's drawn.

@@ -44,7 +44,7 @@ const beep = Sound.fromSamples("beep", {
 const fixture = (fps: number) =>
   Film.make({
     video: { width: 32, height: 18, fps },
-    assets,
+    fonts: assets.fonts,
     timeline: () =>
       Effect.gen(function* () {
         yield* Film.shot(
@@ -124,7 +124,7 @@ describe("frame rates", () => {
     expect(typeof samples).toBe("function")
     const written = Film.make({
       video: { width: 32, height: 18, fps: 30_000 / 1001 },
-      assets,
+      fonts: assets.fonts,
       timeline: () => Film.shot(Red, Effect.sleep("1 second")),
     })
     expect(written.video.fps).toBe(30_000 / 1001)
@@ -156,7 +156,7 @@ describe("frame rates", () => {
         const prepared = yield* Film.prepare(
           Film.make({
             video: { width: 32, height: 18, fps: 30_000 / 1001 },
-            assets,
+            fonts: assets.fonts,
             timeline: () =>
               Effect.gen(function* () {
                 yield* Film.shot(Red, Effect.sleep("3599.5 seconds"))

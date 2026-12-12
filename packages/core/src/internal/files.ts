@@ -1,7 +1,22 @@
 import * as Context from "effect/Context"
 import * as Effect from "effect/Effect"
 import * as Schema from "effect/Schema"
+import * as SchemaTransformation from "effect/SchemaTransformation"
 import type * as Assets from "../render/assets.ts"
+
+export const FilmDefaults = Symbol.for("corte/Assets/FilmDefaults")
+
+// A string path can itself look like a URL. Keep the distinction when a shot
+// encodes its props as JSON, so the view opens the same file as the timeline.
+export const FileSource = Schema.Union([
+  Schema.String,
+  Schema.Struct({ url: Schema.URLFromString }).pipe(
+    Schema.decodeTo(
+      Schema.URL,
+      SchemaTransformation.transform({ decode: ({ url }) => url, encode: (url) => ({ url }) }),
+    ),
+  ),
+])
 
 /**
  * Two files under the same name in one preparation, or a file missing from the options of
@@ -39,7 +54,13 @@ export class UndeclaredAssetError extends Schema.TaggedError<UndeclaredAssetErro
 // timeline until the film has read it between runs, like a voice's take.
 export type Picture = Assets.ImageFile | Assets.VideoFile
 export const Requested = Context.Reference<
-  { readonly image: object; readonly video: object; readonly files: Map<string, Picture> } | undefined
+  | {
+      readonly image: object
+      readonly video: object
+      readonly sound: object
+      readonly files: Map<string, Picture | Assets.SoundFile>
+    }
+  | undefined
 >("corte/Assets/Requested", { defaultValue: () => undefined })
 
 /**
@@ -60,7 +81,8 @@ export const declared = <A extends { readonly id: string; readonly from?: string
         if (requests === undefined || held !== requests[kind]) {
           return Effect.fail(new UndeclaredAssetError({ kind, asset: file.name, file: asked }))
         }
-        if (!requests.files.has(file.name)) requests.files.set(file.name, file)
+        const key = "picture/" + file.name
+        if (!requests.files.has(key)) requests.files.set(key, file)
         return Effect.never
       })
     }

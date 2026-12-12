@@ -170,7 +170,7 @@ const Garden = Video.view({
 export default Film.entry(
   Film.make({
     video,
-    assets,
+    fonts: assets.fonts,
     timeline: () =>
       Effect.gen(function* () {
         yield* Film.shot(Trail, Effect.void, { length: "6 seconds" })

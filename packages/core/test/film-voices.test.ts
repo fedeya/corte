@@ -385,7 +385,7 @@ describe("A film's voices in the mix", () => {
       Effect.gen(function* () {
         const film = Film.make({
           video,
-          assets,
+          fonts: assets.fonts,
           timeline: () =>
             Film.shot(
               Black,
@@ -442,7 +442,7 @@ describe("A film's voices in the mix", () => {
       for (let i = 0; i < 2200; i++) tone.write(i, 8000, 8000)
       const film = Film.make({
         video,
-        assets,
+        fonts: assets.fonts,
         timeline: () =>
           Film.shot(
             Black,
@@ -507,7 +507,7 @@ describe("A film's voices in the mix", () => {
 })
 
 // The type checker sees a voice that isn't cast: it stays in the film's requirements.
-export const uncast = Film.make({ video, assets, timeline: () => Film.shot(Black, Narrator.say("Hi.")) })
+export const uncast = Film.make({ video, fonts: assets.fonts, timeline: () => Film.shot(Black, Narrator.say("Hi.")) })
 // @ts-expect-error `Narrator` isn't provided, and the command doesn't provide it
 export const refused = Film.entry(uncast)
 // A model's voices and languages are its own: a typo doesn't compile.

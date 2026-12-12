@@ -38,7 +38,6 @@ const Shout = Video.view({
 export default Film.entry(
   Film.make({
     video: { width: 1280, height: 720, fps: 30 },
-    assets: { fonts: [Display] },
     timeline: () => Film.shot(Shout, Effect.void, { length: "2 seconds" }),
   }),
 )

@@ -1550,7 +1550,7 @@ describe.concurrent("the CLI answers in JSON", { timeout: 60_000 }, () => {
             "export default Film.entry(",
             "  Film.make({",
             "    video: { width: 80, height: 40, fps: 10 },",
-            "    assets: { fonts: [Font] },",
+            "    fonts: [Font],",
             "    timeline: () =>",
             "      Effect.gen(function* () {",
             '        yield* Film.shot(Broken, Effect.sleep("1 second"))',
@@ -1598,8 +1598,11 @@ describe.concurrent("the CLI answers in JSON", { timeout: 60_000 }, () => {
           frames: 5,
           startFrame: 0,
           endFrame: 5,
-          broken: [{ firstFrame: 2, frames: 1 }],
-          undeclared: [{ kind: "font", key: "Missing", firstFrame: 0, lastFrame: 4, frames: 4 }],
+          broken: [
+            { firstFrame: 0, frames: 4, message: expect.stringContaining("nonexistent.ttf") },
+            { firstFrame: 2, frames: 1 },
+          ],
+          undeclared: [],
         })
 
         // An unknown shot and a reversed range fail cleanly before checking frames.

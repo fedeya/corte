@@ -5,7 +5,7 @@ import type { Pixels } from "corte-video"
 import { make as rasterizerOf, Rasterizer } from "corte-video/Rasterizer"
 import * as Reuse from "../src/internal/reuse.ts"
 import { assets } from "../../../examples/hello-video/settings.ts"
-import { services } from "../../../tests/support.ts"
+import { mono, services } from "../../../tests/support.ts"
 
 // Frames reused across renders: the same key, the same pixels, and anything a frame's pixels depend
 // on that changes makes its key new.
@@ -522,7 +522,7 @@ const Card = Video.view({
 const film = ({ lead, first, second }: { readonly lead: number; readonly first: string; readonly second: string }) =>
   Film.make({
     video: { width: 64, height: 36, fps: 10 },
-    assets,
+    fonts: assets.fonts,
     timeline: () =>
       Effect.gen(function* () {
         if (lead > 0) {
@@ -648,5 +648,37 @@ it.live("joins a kept segment while its frames' sources give what they gave, and
     expect(yield* read(1)).toMatchObject({ found: { _tag: "Rejected" }, written: false, stats: { rejected: 1 } })
     expect(yield* fs.exists(file)).toBe(false)
     expect((yield* read(1)).found).toEqual({ _tag: "Missing" })
+  }).pipe(Effect.scoped, Effect.provide(services)),
+)
+
+it.live("keys a span by its own font bytes even when a canvas predates the first view", () =>
+  Effect.gen(function* () {
+    const directory = yield* temporary
+    const { rasterizer } = yield* counting
+    const render = Effect.fnUntraced(function* (file: URL) {
+      const title = Assets.font("Title", file)
+      const Card = Video.view({
+        name: "Card",
+        reads: { time: Video.Time },
+        view: (h) =>
+          h.label
+            .style({ fontSize: 8 })
+            .children(Video.frame(h.reads.time) === 0 ? h.span.style({ font: title }).children("hi") : "default"),
+      })
+      const film = yield* Film.prepare(
+        Film.make({
+          video: { ...size, fps: 10 },
+          fonts: assets.fonts,
+          timeline: () => Film.shot(Card, { length: "1 second" }),
+        }),
+      )
+      const { cache, canvas } = yield* through(directory, rasterizer, film.assets)
+      for (const index of [0, 1]) yield* canvas.rgba(yield* film.sceneAt(Film.FrameIndex.make(index)))
+      return yield* cache.stats
+    })
+    expect(yield* render(mono.path)).toMatchObject({ hits: 0, misses: 2 })
+    expect(
+      yield* render(new URL("../../../examples/cuadro/assets/fonts/VT323-Regular.ttf", import.meta.url)),
+    ).toMatchObject({ hits: 1, misses: 1 })
   }).pipe(Effect.scoped, Effect.provide(services)),
 )

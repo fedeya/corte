@@ -2,7 +2,7 @@ import { Film, Foley, Video } from "corte-video"
 import { Hand } from "../hands.ts"
 import { Hose } from "../ink.ts"
 import { color, Dust, font, type Format, fps, onTwos, per, Printed, Picture, wide } from "../look.ts"
-import { foley, foleyAssets } from "../sounds.ts"
+import { foley } from "../sounds.ts"
 import { beat, Card, cardFont, cues, type Cue, during, Flat, linear, ramp } from "../stage.ts"
 
 // Reel A, part 0: the leader counts down, a white glove reaches in and steals the 3, and the
@@ -115,7 +115,7 @@ export const leader = (f: Format) => {
   })
   return Film.make({
     video: { width, height, fps },
-    assets: { fonts: [font.sign, cardFont], sounds: foleyAssets },
+    fonts: [font.sign],
     timeline: () => Film.shot(Leader, cues(sounds), { length: "8 seconds" }),
   })
 }

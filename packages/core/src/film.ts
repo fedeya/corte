@@ -50,6 +50,7 @@ import {
 import { nestFrame } from "./internal/footage-clip.ts"
 import { findNest, outsideShot, overlayFrames } from "./internal/shots.ts"
 import { captionsOf, unheard } from "./internal/film-sound.ts"
+import * as Metrics from "./text/metrics.ts"
 import * as Files from "./internal/files.ts"
 import * as FilmTime from "./internal/film-time.ts"
 import { layoutAt } from "./internal/cut.ts"
@@ -1120,7 +1121,7 @@ const runs = 8
  *   the same on every layout.
  * - A wait on the real world, a file, a request or a promise, never ends in film time: the layout
  *   fails with `WaitsOutsideError`, naming the shot it waited in.
- * - `Film.prepare` reads files needed by `Assets.info` or `Footage.play` between timeline runs.
+ * - `Film.prepare` reads files for `Assets.info`, `Footage.play`, `Sound.play` and `Sound.loop` between runs.
  *   With `Film.layout` alone, provide the loaded files through `Assets.Assets` before layout.
  * - The timeline may run up to eight times while its voices say lines it met
  *   without a take: each run lays out with what the last one learned, and the last is the layout.
@@ -1871,14 +1872,6 @@ type CheckCaptions<T extends Captions.Options> = {
   readonly captions?: (T & Types.NoExcessProperties<Captions.Options, T>) | undefined
 }
 
-type FilmAssets = Pick<Assets.Options, "fonts" | "sounds"> & {
-  readonly images?: { readonly "Remove assets.images and pass the file to h.image.source or Assets.info": never }
-  readonly videos?: {
-    readonly "Remove assets.videos and pass the file to h.video.source, Assets.info or Footage.play": never
-  }
-  readonly sources?: never
-}
-
 interface Settings<Props, E, R> {
   /**
    * Its size and frame rate, and nothing else: it lasts as long as its timeline keeps a shot on
@@ -1892,9 +1885,13 @@ interface Settings<Props, E, R> {
       | undefined
   }
   /**
-   * The fonts and sounds it uses. Images and videos load when the timeline or a view first uses them.
+   * The default face first, followed by the faces to try for missing characters.
+   * Imported SVGs also look up families here. Omit for Inter. A font passed to a label,
+   * span or `Text.layout` loads on use and never changes another label’s fallback order.
    */
-  readonly assets?: FilmAssets | undefined
+  readonly fonts?: ReadonlyArray<Assets.FontFile> | undefined
+  /** Files are passed directly to the view or timeline that uses them. */
+  readonly assets?: { readonly "Remove assets, pass files at use and put default fonts in Film.make({ fonts })": never }
   /** The film's timeline, laid out once a preparation, with the film's props. */
   readonly timeline: (props: Props) => Effect.Effect<void, E, R>
   /**
@@ -1919,8 +1916,8 @@ export type Needs<R> = Exclude<Exclude<Exclude<Exclude<R, Assets.Assets>, Source
  * in, so what starts with it is heard on its first frame. Every shot's view reads the moment, the fonts and
  * the cut (`Cut.Cut`). What the timeline needs, such as a `Tempo`, goes in `R`, for
  * `Film.provide`. The timeline can run again while the film prepares speech and the files
- * requested by `Assets.info` and `Footage.play`. A view loads an image or video the first time
- * it draws it. Prepare other external data in a Layer given with `Film.provide`, built once.
+ * requested by `Assets.info`, `Footage.play`, `Sound.play` and `Sound.loop`. A view loads an image,
+ * video or font on first use. Prepare other external data in a Layer given with `Film.provide`, built once.
  *
  * ```ts
  * import { Effect, Schema } from "effect"
@@ -2139,7 +2136,7 @@ const withFootage = Effect.fnUntraced(function* (layout: Layout, footage: Readon
 const prepare = Effect.fnUntraced(function* <E, R>(
   options: {
     readonly video: typeof Format.Encoded
-    readonly assets?: FilmAssets | undefined
+    readonly fonts?: ReadonlyArray<Assets.FontFile> | undefined
     readonly captions?: Captions.Options | undefined
   },
   timeline: Effect.Effect<void, E, R>,
@@ -2169,10 +2166,12 @@ const prepare = Effect.fnUntraced(function* <E, R>(
     )
   }
   const lingerFrames = Math.round(Duration.toSeconds(lingering.value) * fps)
-  const assets = yield* Assets.load({ fonts: options.assets?.fonts, sounds: options.assets?.sounds }, format)
+  const settings = { fonts: options.fonts, [Files.FilmDefaults]: true }
+  const assets = yield* Assets.load(settings, format)
+  const defaults = assets.fonts
   const context = yield* Effect.context<Pixels.Platform | Scope.Scope>()
   const use = assets[Sources.UseId]
-  const requested = new Map<string, Files.Picture>()
+  const requested = new Map<string, Files.Picture | Assets.SoundFile>()
   const read = Effect.fnUntraced(function* () {
     if (requested.size === 0) return false
     for (const file of requested.values()) {
@@ -2194,12 +2193,17 @@ const prepare = Effect.fnUntraced(function* <E, R>(
     timeline.pipe(
       Effect.provideService(Assets.Assets, assets),
       Effect.provideService(Sources.Preparation, { context }),
-      Effect.provideService(Files.Requested, { image: assets.images, video: assets.videos, files: requested }),
+      Effect.provideService(Files.Requested, {
+        image: assets.images,
+        video: assets.videos,
+        sound: assets.sounds,
+        files: requested,
+      }),
     ),
     read,
   ).pipe(Effect.withSpan(Measure.preparing.timeline))
   const bind = Effect.provideService(Sources.Using, (value) => {
-    if ((Assets.isImageFile(value) || Assets.isVideoFile(value)) && nests.has(value.name)) {
+    if (nests.has(value.name) && (Assets.isImageFile(value) || Assets.isVideoFile(value))) {
       return Effect.fail(
         new Assets.UndeclaredAssetError({
           kind: Assets.isImageFile(value) ? "image" : "video",
@@ -2354,11 +2358,26 @@ const prepare = Effect.fnUntraced(function* <E, R>(
         over(picture, onAt(placed.shot.key, frame), frame, true),
       )
 
-    // Layout measures `Video.room`s by the same natural sizes it lays the frame out by.
+    // A synchronous Text.layout can request a face before a label even exists.
+    // Resolve those requests outside the view, then measure rooms and text again
+    // if their set of faces grew. Parallel draws each collect their own requests.
+    const withFonts = Effect.fnUntraced(function* (
+      render: (fonts: Metrics.Fonts) => Effect.Effect<Scene.Frame, SceneTreeError>,
+    ) {
+      for (;;) {
+        const before = assets.fonts
+        const faces = new Set<Assets.FontFile>()
+        const drawn = yield* Effect.exit(
+          render(Metrics.requesting(defaults, before, faces)).pipe(Effect.provideService(PictureSizes, sizes)),
+        )
+        for (const face of faces) {
+          yield* use(face).pipe(Effect.mapError((reason) => new SceneTreeError({ reason })))
+        }
+        if (assets.fonts === before) return yield* drawn
+      }
+    })
     const draw = (drawView: Draw, span: { readonly first: number; readonly last: number }, frame: number) =>
-      drawView({ now: Clock.ofFrames(frame, span, fps), fonts: assets.fonts, cut, viewport }).pipe(
-        Effect.provideService(PictureSizes, sizes),
-      )
+      withFonts((fonts) => drawView({ now: Clock.ofFrames(frame, span, fps), fonts, cut, viewport }))
 
     // Two shots over a transition centred on their cut, the incoming one over the outgoing one as the
     // frame goes through it: every frame of it shows both.
@@ -2379,15 +2398,17 @@ const prepare = Effect.fnUntraced(function* <E, R>(
       const drawTransition = incoming.transitionDraw
       if (drawTransition === undefined) return yield* Effect.die(`No drawing for the transition "${transition.name}"`)
       const progress = Easing.evaluate(transition.easing ?? Easing.linear, raw)
-      const blended = yield* drawTransition({
-        now: Clock.ofFrames(frame, bounds(transition), fps),
-        fonts: assets.fonts,
-        cut,
-        viewport,
-        progress,
-        outgoing: before,
-        incoming: after,
-      }).pipe(Effect.provideService(PictureSizes, sizes))
+      const blended = yield* withFonts((fonts) =>
+        drawTransition({
+          now: Clock.ofFrames(frame, bounds(transition), fps),
+          fonts,
+          cut,
+          viewport,
+          progress,
+          outgoing: before,
+          incoming: after,
+        }),
+      )
       return Decoded.has(before) && Decoded.has(after) ? Decoded.mark(blended) : blended
     })
 

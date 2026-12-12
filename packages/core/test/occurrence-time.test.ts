@@ -34,7 +34,7 @@ describe("A line or a sound stopped early", () => {
       const seen: Array<unknown> = []
       const film = Film.make({
         video,
-        assets,
+        fonts: assets.fonts,
         timeline: () =>
           Film.shot(
             Black,
@@ -243,7 +243,7 @@ describe("A moment's exact time and the frame it's shown in", () => {
 
   it.effect("puts a sound on its exact sample, in the frame it starts in", () =>
     Effect.gen(function* () {
-      const prepared = yield* Film.prepare(Film.make({ video, assets, timeline: () => timeline }))
+      const prepared = yield* Film.prepare(Film.make({ video, fonts: assets.fonts, timeline: () => timeline }))
       const clip = clipsOf(prepared)[0]
       if (clip === undefined) return yield* Effect.die("no clip")
       // From frame 10, half a frame of silence: the swell is heard from 1.05 s, not 1.00 s.

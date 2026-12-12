@@ -40,7 +40,7 @@ describe("Film's timeline and the real world", () => {
       )
       const film = Film.make({
         video,
-        assets,
+        fonts: assets.fonts,
         timeline: () =>
           Effect.gen(function* () {
             // A side effect in the timeline happens once a run.

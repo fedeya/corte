@@ -440,7 +440,7 @@ export type Warning = typeof Warning.Type
  */
 export interface Prepared<E> {
   readonly video: Spec
-  /** The film's assets so far. Drawing a frame can add images, videos, sources and filters. */
+  /** The film's assets so far. Drawing a frame can add fonts, images, videos, sources and filters. */
   readonly assets: Assets.Loaded
   readonly sceneAt: (frame: FrameIndex) => Effect.Effect<Scene.Frame, E | FrameError>
   /** Its shots in order, each where the timeline placed it and on the frames that show it. */
@@ -491,9 +491,9 @@ export type PrepareError = Schema.SchemaError | PlatformError.PlatformError | As
  * `Scope`: what the film was provided lasts as long as it. Props from JSON go through
  * `Film.decodeInput` first.
  *
- * Preparation loads fonts and sounds, then reads any file the timeline asks for with
- * `Assets.info` or `Footage.play` between timeline runs. Each file loads once per preparation.
- * Images and videos used only in views load on the first frame that draws them. A failure
+ * Preparation loads the default and fallback faces, then reads files requested by
+ * `Assets.info`, `Footage.play`, `Sound.play` or `Sound.loop` between timeline runs.
+ * Images, videos and fonts used only in views load on the first frame that needs them. A failure
  * opening such a file reaches `sceneAt` as a `SceneTreeError` with an `AssetError` reason.
  *
  * A timeline loads data explicitly with `yield* Terrain.prepare`. The first frame that uses

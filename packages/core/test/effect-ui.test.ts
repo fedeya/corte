@@ -259,7 +259,7 @@ it.effect("draws a stateless view as a whole film", () =>
     const video = { width: 40, height: 24, fps: 10 }
     const whole = Film.make({
       video,
-      assets,
+      fonts: assets.fonts,
       timeline: () => Film.shot(Bar, Effect.succeed({ label: "whole" }), { length: "0.6 seconds" }),
     })
     const prepared = yield* Film.prepare(whole, undefined)

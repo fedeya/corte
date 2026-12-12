@@ -6,6 +6,6 @@ import { files, Input, shot, video } from "../examples/showcase/Showcase.ts"
 export default Film.make({
   video,
   props: Input,
-  assets: files,
+  fonts: files.fonts,
   timeline: (input) => Effect.forEach(["first", "second", "third"], (key) => shot(input, { key }), { discard: true }),
 }).pipe(Film.entry)

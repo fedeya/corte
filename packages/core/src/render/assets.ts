@@ -9,7 +9,6 @@ import type * as PlatformError from "effect/PlatformError"
 import * as Predicate from "effect/Predicate"
 import * as Result from "effect/Result"
 import * as Schema from "effect/Schema"
-import * as SchemaTransformation from "effect/SchemaTransformation"
 import * as Scope from "effect/Scope"
 import * as Exit from "effect/Exit"
 import * as Stream from "effect/Stream"
@@ -25,7 +24,7 @@ import { FrameIndex } from "../internal/frame.ts"
 import * as Measure from "../internal/measure.ts"
 import * as Rate from "../internal/rate.ts"
 import * as Fonts from "../internal/fonts.ts"
-import { FontDownloadError, isFontFile, type FontFile } from "../internal/fonts.ts"
+import { FontDownloadError, isFontFile, FontFile } from "../internal/fonts.ts"
 import * as Files from "../internal/files.ts"
 import { UndeclaredAssetError } from "../internal/files.ts"
 import * as Vector from "../internal/vector.ts"
@@ -42,8 +41,7 @@ import * as Metrics from "../text/metrics.ts"
 // Why the assets can't load: each reason names the asset and what was wrong with it.
 
 export { FfmpegUnavailableError }
-export { FontDownloadError, isFontFile, UndeclaredAssetError }
-export type { FontFile }
+export { FontDownloadError, FontFile, isFontFile, UndeclaredAssetError }
 
 /**
  * What kind of file an asset is.
@@ -376,9 +374,9 @@ type Source = string | URL
 
 /**
  * A font file, TTF, OTF, WOFF or WOFF2, for a film to set text in: one face, under a name.
- * Make it once, as a value, declare it in the film's `assets.fonts`, and set text in it with
- * `.style({ font: Brand })`. The name is yours: it's what an imported SVG's text names it by, so an
- * SVG asking for `font-family="Arial"` is set in the face named `Arial`, whatever the file holds.
+ * Pass it directly to `.style({ font: Brand })` or `Text.layout`. If an SVG names the face in
+ * `font-family`, include it in the film’s `fonts` under that name. For example, a face named
+ * `Arial` sets the SVG’s `font-family="Arial"` text, whatever the file holds.
  * Google Fonts' faces come from `GoogleFonts`. A web page's own font, WOFF or WOFF2, is unwrapped
  * into corte's cache when the assets load.
  *
@@ -388,16 +386,17 @@ type Source = string | URL
  * `FaceNotFoundError`, which lists the faces. On a file of one face, `face` checks it's the one.
  *
  * ```ts
- * import { Assets, GoogleFonts } from "corte-video"
+ * import { Assets, Video } from "corte-video"
  *
  * export const Brand = Assets.font("Brand", new URL("./Brand-Bold.otf", import.meta.url))
- * export const Body = GoogleFonts.Inter()
  * export const Kanji = Assets.font("Kanji", new URL("./NotoSansCJK.ttc", import.meta.url), {
  *   face: "Noto Sans CJK JP Bold",
  * })
  *
- * // Text that names no font is set in the first.
- * export const assets: Assets.Options = { fonts: [Body, Brand] }
+ * export const Title = Video.view({
+ *   name: "Title",
+ *   view: (h) => h.label.style({ font: Brand, fontSize: 72 }).children("corte"),
+ * })
  * ```
  *
  * @category constructors
@@ -418,18 +417,6 @@ export interface FontOptions {
   readonly face?: string | undefined
 }
 
-// A string path can itself look like a URL. Keep the distinction when a shot
-// encodes its props as JSON, so the view opens the same file as the timeline.
-const PictureFile = Schema.Union([
-  Schema.String,
-  Schema.Struct({ url: Schema.URLFromString }).pipe(
-    Schema.decodeTo(
-      Schema.URL,
-      SchemaTransformation.transform({ decode: ({ url }) => url, encode: (url) => ({ url }) }),
-    ),
-  ),
-])
-
 const ImageFileTypeId = "~corte/Assets/ImageFile"
 
 /**
@@ -442,7 +429,7 @@ const ImageFileTypeId = "~corte/Assets/ImageFile"
 export const ImageFile = Schema.Struct({
   [ImageFileTypeId]: Schema.Literal(ImageFileTypeId),
   name: Schema.String,
-  file: PictureFile,
+  file: Files.FileSource,
 })
 export type ImageFile = typeof ImageFile.Type
 
@@ -501,7 +488,7 @@ const VideoFileTypeId = "~corte/Assets/VideoFile"
 export const VideoFile = Schema.Struct({
   [VideoFileTypeId]: Schema.Literal(VideoFileTypeId),
   name: Schema.String,
-  file: PictureFile,
+  file: Files.FileSource,
 })
 export type VideoFile = typeof VideoFile.Type
 
@@ -527,8 +514,8 @@ const SoundFileTypeId = "~corte/Assets/SoundFile"
 
 /**
  * A sound file a film's timeline plays: its name, its file, its role in the mix, and points by name
- * inside it that a placement lines up, as a track's `drop`. It's declared in `assets.sounds`, and
- * its length is read when the assets load, before the timeline runs.
+ * inside it that a placement lines up, as a track's `drop`. The film decodes it
+ * on the first call to `Sound.play` or `Sound.loop`.
  *
  * `Point` is the points it names, as `Sound.Sound`'s: `Assets.SoundFile` alone is any sound file.
  *
@@ -551,12 +538,15 @@ export const isSoundFile = (u: unknown): u is SoundFile => Predicate.hasProperty
 
 /** Points by name, from a sound's start: never `start` or `end`, which every sound has. */
 type Points = Readonly<Record<string, Duration.Input>> & { readonly start?: never; readonly end?: never }
+interface SoundOptions {
+  readonly role?: Timeline.Role | undefined
+  readonly points?: Points | undefined
+}
 
 /**
  * A sound file, for a film's timeline to play: a track, a recording, an effect from a library,
- * anything FFmpeg reads. Effects unless `role` says. Declare it in the film's `assets.sounds`
- * and play it as any sound, `Sound.play(Track, { sync: "drop" })`: the film reads its length when
- * the assets load. A recording plays as a sound, not as a line: only what a voice says is
+ * anything FFmpeg reads. Effects unless `role` says. Play it with `Sound.play(Track, { sync: "drop" })`
+ * or `Sound.loop(Track)`. A recording plays as a sound, not as a line: only what a voice says is
  * captioned.
  *
  * ```ts
@@ -581,7 +571,6 @@ type Points = Readonly<Record<string, Duration.Input>> & { readonly start?: neve
  *
  * export default Film.make({
  *   video: { width: 1920, height: 1080, fps: 30 },
- *   assets: { sounds: [Track] },
  *   timeline: () =>
  *     Effect.gen(function* () {
  *       const track = yield* Sound.play(Track)
@@ -595,23 +584,23 @@ type Points = Readonly<Record<string, Duration.Input>> & { readonly start?: neve
  *
  * @category constructors
  */
-export const sound = <const P extends Points = Record<never, never>>(
+export const sound = <const O extends SoundOptions = Record<never, never>>(
   name: string,
   file: Source,
-  options: { readonly role?: Timeline.Role | undefined; readonly points?: P | undefined } = {},
-): SoundFile<Extract<keyof P, string>> => ({
+  options?: O & Types.NoExcessProperties<SoundOptions, O>,
+): SoundFile<[O] extends [{ readonly points: infer P }] ? Extract<keyof P, string> : never> => ({
   [SoundFileTypeId]: { _Point: identity },
   name,
   file,
-  role: options.role ?? "effects",
-  points: new Map(Object.entries(options.points ?? {}).map(([point, at]) => [point, Duration.fromInputUnsafe(at)])),
+  role: options?.role ?? "effects",
+  points: new Map(Object.entries(options?.points ?? {}).map(([point, at]) => [point, Duration.fromInputUnsafe(at)])),
 })
 
 const identity = <A>(a: A) => a
 
 /**
- * Files and pixel sources that `Assets.load` prepares for a raw scene. In `Film.make`, list only
- * fonts and sounds. A film gets each image or video from the value the view or timeline uses.
+ * Files and pixel sources that `Assets.load` prepares for a raw scene. Films get files directly
+ * from views and the timeline. Set the default and fallback faces with `Film.make({ fonts })`.
  *
  * ```ts
  * import { Assets, GoogleFonts } from "corte-video"
@@ -809,21 +798,23 @@ export interface DecodedSound extends Samples {
 }
 
 /**
- * The fonts and sounds loaded at preparation and the images, videos, pixel sources and filters
- * loaded so far. In a film, drawing another frame can add entries to these maps.
+ * The assets loaded so far. Drawing another frame can add fonts, images, videos, sources or filters.
+ * Read `fonts` after building the frame to get the faces it needs.
  *
  * @category models
  */
 export interface Loaded {
   /** @internal Resolve calls made by views against this preparation. */
   readonly [Sources.UseId]: Sources.Use
-  /** The metrics of every declared font, by name: what every frame shares as `Video.Fonts`. */
+  /** The metrics of every loaded face. Views see only the fixed fallback list in `Video.Fonts.families`. */
   readonly fonts: Metrics.Fonts
-  /** The fonts, in fallback order, the default first. */
+  /** The fixed fallback stack in order, default first. SVGs resolve families here. */
+  readonly fallbackFonts: ReadonlyArray<Font>
+  /** The fallback stack in order, followed by faces used directly. */
   readonly files: ReadonlyArray<Font>
   readonly images: ReadonlyMap<AssetId, Image>
   readonly videos: ReadonlyMap<AssetId, DecodedVideo>
-  /** The declared sound files, decoded, by name. */
+  /** The decoded sound files by name. */
   readonly sounds: ReadonlyMap<string, DecodedSound>
   /** The sources prepared so far, by name. */
   readonly sources: ReadonlyMap<string, Pixels.Drawer>
@@ -903,19 +894,25 @@ const faceOf = Effect.fnUntraced(function* (
  * @category loading
  */
 export const fonts = Effect.fn("Assets.fonts")(function* (options: Pick<Options, "fonts">) {
-  const fs = yield* FileSystem.FileSystem
+  const { fonts, files } = yield* readFonts(options)
+  return { fonts, files: files.map(({ name, face, path, bytes }): Font => ({ name, face, path, bytes })) }
+})
+
+type MeasuredFace = Font & { readonly metrics: Metrics.Metrics }
+const readFonts = Effect.fnUntraced(function* (options: Pick<Options, "fonts">) {
   const given = options.fonts ?? []
+  // A film may use a local file called Inter. The implicit face has its own
+  // key so downloading it does not reserve the name Inter for a film.
+  const defaultName = Files.FilmDefaults in options ? "Inter (default)" : Fonts.googleName(Fonts.defaultFace)
   const declared: ReadonlyArray<FontFile> =
-    given.length > 0
-      ? given
-      : [Fonts.make(Fonts.googleName(Fonts.defaultFace), { _tag: "Google", ...Fonts.defaultFace })]
+    given.length > 0 ? given : [Fonts.make(defaultName, { _tag: "Google", ...Fonts.defaultFace })]
   // The default Inter is only needed for text: without it, the film loads, and text fails where it's
   // drawn, saying why.
   if (given.length === 0) {
     const fetched = yield* Fonts.google(Fonts.googleName(Fonts.defaultFace), Fonts.defaultFace).pipe(Effect.result)
     if (Result.isFailure(fetched)) {
       const fonts = Metrics.empty(String(fetched.failure.cause))
-      const none: ReadonlyArray<Font> = []
+      const none: ReadonlyArray<MeasuredFace> = []
       return { fonts, files: none }
     }
   }
@@ -927,72 +924,80 @@ export const fonts = Effect.fn("Assets.fonts")(function* (options: Pick<Options,
       return yield* fail(new AssetNameTakenError({ key: font.name, first: "font", second: "font" }))
     }
   }
-  const files = yield* Effect.forEach(
-    [...byName.values()],
-    Effect.fnUntraced(function* ({ name, origin }) {
-      const unreadable = (path: string) => (cause: unknown) =>
-        new AssetError({ reason: new AssetUnreadableError({ kind: "font", asset: name, path, cause }) })
-      const file =
-        origin._tag === "File"
-          ? yield* pathOf(origin.file).pipe(Effect.mapError(unreadable(String(origin.file))))
-          : yield* Fonts.google(name, origin).pipe(Effect.mapError((reason) => new AssetError({ reason })))
-      const read = yield* fs.readFile(file).pipe(Effect.mapError(unreadable(file)))
-      const notAFont = (problem: Metrics.Problem) =>
-        new AssetError({ reason: new NotAFontError({ asset: name, path: file, problem }) })
-      const failed = (failure: FontFiles.UnwrapFailure) =>
-        failure._tag === "Malformed"
-          ? notAFont("Malformed")
-          : new AssetError({
-              reason: new CacheUnwritableError({
-                asset: name,
-                ...(failure.path === undefined ? {} : { path: failure.path }),
-                cause: failure.cause,
-              }),
-            })
-      // A web font unwrapped, and a collection's face cut out, into a file of one face in corte's
-      // cache: renderers read that.
-      const face = origin._tag === "File" ? origin.face : undefined
-      const { path, bytes } = yield* Effect.gen(function* () {
-        const kind = FontFiles.container(read)
-        const unwrapped =
-          kind === "woff" || kind === "woff2"
-            ? yield* FontFiles.kept(
-                kind,
-                yield* FontFiles.hashOf(read),
-                kind === "woff" ? FontFiles.unwrapWoff(read) : FontFiles.unwrapWoff2(read),
-              )
-            : { path: file, bytes: read }
-        // A WOFF2 may hold a collection too.
-        if (FontFiles.container(unwrapped.bytes) !== "collection") {
-          if (face !== undefined) {
-            const named = yield* Metrics.namesOf(unwrapped.bytes, 0).pipe(Effect.mapError(unreadable(file)))
-            yield* faceOf(name, file, face, [named])
-          }
-          return unwrapped
-        }
-        // Only the face chosen is copied out. Skrifa reads the names in place in the collection.
-        const directories = yield* FontFiles.directories(unwrapped.bytes)
-        const names = yield* Effect.forEach(directories, (_, index) =>
-          Metrics.namesOf(unwrapped.bytes, index).pipe(Effect.mapError(unreadable(file))),
-        )
-        const index = yield* faceOf(name, file, face, names)
-        const hash = yield* FontFiles.hashOf(unwrapped.bytes)
-        return yield* FontFiles.kept(
-          "collection",
-          `${hash}-${index}`,
-          FontFiles.faceAt(unwrapped.bytes, directories[index] ?? 0),
-        )
-      }).pipe(Effect.catchIf(isUnwrapFailure, (failure) => Effect.fail(failed(failure))))
-      const metrics = yield* Metrics.parse(bytes).pipe(
-        Effect.mapError((cause) =>
-          cause._tag === "FontMetricsError" ? notAFont(cause.problem) : unreadable(file)(cause),
-        ),
-      )
-      return { name, face: metrics.face, path, bytes, metrics }
-    }),
+  const files = yield* Effect.forEach([...byName.values()], readFace)
+  const measured = yield* measureFaces(files, files.length)
+  return { fonts: measured, files }
+})
+
+const readFace = Effect.fnUntraced(function* ({ name, origin }: FontFile) {
+  const fs = yield* FileSystem.FileSystem
+  const unreadable = (path: string) => (cause: unknown) =>
+    new AssetError({ reason: new AssetUnreadableError({ kind: "font", asset: name, path, cause }) })
+  const file =
+    origin._tag === "File"
+      ? yield* pathOf(origin.file).pipe(Effect.mapError(unreadable(String(origin.file))))
+      : yield* Fonts.google(name, origin).pipe(Effect.mapError((reason) => new AssetError({ reason })))
+  const read = yield* fs.readFile(file).pipe(Effect.mapError(unreadable(file)))
+  const notAFont = (problem: Metrics.Problem) =>
+    new AssetError({ reason: new NotAFontError({ asset: name, path: file, problem }) })
+  const failed = (failure: FontFiles.UnwrapFailure) =>
+    failure._tag === "Malformed"
+      ? notAFont("Malformed")
+      : new AssetError({
+          reason: new CacheUnwritableError({
+            asset: name,
+            ...(failure.path === undefined ? {} : { path: failure.path }),
+            cause: failure.cause,
+          }),
+        })
+  // A web font unwrapped, and a collection's face cut out, into a file of one face in corte's
+  // cache: renderers read that.
+  const face = origin._tag === "File" ? origin.face : undefined
+  const { path, bytes } = yield* Effect.gen(function* () {
+    const kind = FontFiles.container(read)
+    const unwrapped =
+      kind === "woff" || kind === "woff2"
+        ? yield* FontFiles.kept(
+            kind,
+            yield* FontFiles.hashOf(read),
+            kind === "woff" ? FontFiles.unwrapWoff(read) : FontFiles.unwrapWoff2(read),
+          )
+        : { path: file, bytes: read }
+    // A WOFF2 may hold a collection too.
+    if (FontFiles.container(unwrapped.bytes) !== "collection") {
+      if (face !== undefined) {
+        const named = yield* Metrics.namesOf(unwrapped.bytes, 0).pipe(Effect.mapError(unreadable(file)))
+        yield* faceOf(name, file, face, [named])
+      }
+      return unwrapped
+    }
+    // Only the face chosen is copied out. Skrifa reads the names in place in the collection.
+    const directories = yield* FontFiles.directories(unwrapped.bytes)
+    const names = yield* Effect.forEach(directories, (_, index) =>
+      Metrics.namesOf(unwrapped.bytes, index).pipe(Effect.mapError(unreadable(file))),
+    )
+    const index = yield* faceOf(name, file, face, names)
+    const hash = yield* FontFiles.hashOf(unwrapped.bytes)
+    return yield* FontFiles.kept(
+      "collection",
+      `${hash}-${index}`,
+      FontFiles.faceAt(unwrapped.bytes, directories[index] ?? 0),
+    )
+  }).pipe(Effect.catchIf(isUnwrapFailure, (failure) => Effect.fail(failed(failure))))
+  const metrics = yield* Metrics.parse(bytes).pipe(
+    Effect.mapError((cause) => (cause._tag === "FontMetricsError" ? notAFont(cause.problem) : unreadable(file)(cause))),
   )
+  return { name, face: metrics.face, path, bytes, metrics }
+})
+
+const measureFaces = Effect.fnUntraced(function* (
+  files: ReadonlyArray<MeasuredFace>,
+  fallbackCount: number,
+  unavailable?: string,
+  implicit = false,
+) {
   const seen = new Map<string, string>()
-  for (const { name, face } of files) {
+  for (const { name, face } of implicit ? files.slice(1) : files) {
     const id = `${face.family}/${face.weight}/${face.style}`
     const other = seen.get(id)
     if (other !== undefined) return yield* fail(new SameFaceError({ first: other, second: name, face }))
@@ -1002,7 +1007,7 @@ export const fonts = Effect.fn("Assets.fonts")(function* (options: Pick<Options,
   const measured =
     first === undefined
       ? Metrics.empty()
-      : yield* Metrics.prepare(files).pipe(
+      : yield* Metrics.prepare(files, fallbackCount, unavailable).pipe(
           Effect.mapError(
             (cause) =>
               new AssetError({
@@ -1010,7 +1015,7 @@ export const fonts = Effect.fn("Assets.fonts")(function* (options: Pick<Options,
               }),
           ),
         )
-  return { fonts: measured, files: files.map(({ name, face, path, bytes }): Font => ({ name, face, path, bytes })) }
+  return measured
 })
 
 const sameOrigin = (a: Fonts.FontOrigin, b: Fonts.FontOrigin) =>
@@ -1421,7 +1426,29 @@ export function load<R, E>(
 
 const loadAll = Effect.fn("Assets.load")(function* <R, E>(options: Options<Sources.Any<E, R>>, format: VideoFormat) {
   const fs = yield* FileSystem.FileSystem
-  const { fonts: measured, files } = yield* fonts(options)
+  const { fonts: measured, files } = yield* readFonts(options)
+  // SVGs and unstyled text always see the same ordered stack, even when a
+  // different frame has already asked for another face.
+  const origins = new Map(options.fonts?.map((font) => [font.name, font.origin]))
+  const implicit = origins.size === 0 && measured.defaultFamily !== undefined
+  if (implicit && measured.defaultFamily !== undefined) {
+    origins.set(measured.defaultFamily, { _tag: "Google", ...Fonts.defaultFace })
+  }
+  const faces = [...files]
+  let current = measured
+  const writing = yield* Semaphore.make(1)
+  const addFace = Effect.fnUntraced(function* (font: FontFile) {
+    const held = origins.get(font.name)
+    if (held !== undefined) {
+      if (sameOrigin(held, font.origin)) return
+      return yield* fail(new AssetNameTakenError({ key: font.name, first: "font", second: "font" }))
+    }
+    const face = yield* readFace(font)
+    const next = yield* measureFaces([...faces, face], files.length, measured.unavailable, implicit)
+    origins.set(font.name, font.origin)
+    faces.push(face)
+    current = next
+  })
   const images = new Map<AssetId, Image>()
   const videos = new Map<AssetId, DecodedVideo>()
   const readImage = Effect.fnUntraced(function* (handle: ImageFile) {
@@ -1511,10 +1538,10 @@ const loadAll = Effect.fn("Assets.load")(function* <R, E>(options: Options<Sourc
   for (const handle of options.images ?? []) yield* readImage(handle)
   for (const handle of options.videos ?? []) yield* readVideo(handle)
   const sounds = new Map<string, DecodedSound>()
-  for (const sound of options.sounds ?? []) {
+  const readSound = Effect.fnUntraced(function* (sound: SoundFile) {
     const declared = sounds.get(sound.name)
     // The same file declared twice is one file; another under its name takes it.
-    if (declared?.file === sound) continue
+    if (declared?.file === sound) return
     if (declared !== undefined) {
       return yield* fail(new AssetNameTakenError({ key: sound.name, first: "sound", second: "sound" }))
     }
@@ -1529,7 +1556,8 @@ const loadAll = Effect.fn("Assets.load")(function* <R, E>(options: Options<Sourc
         Effect.withSpan(Measure.preparing.sound, { attributes: { [Measure.name]: sound.name } }),
       ),
     )
-  }
+  })
+  for (const sound of options.sounds ?? []) yield* readSound(sound)
   // Each source and filter gets ready once: a 3D source reads its models here. The same value
   // declared twice is one; another under its name takes it, and corte's own filters take theirs.
   const sources = new Map<string, Pixels.Drawer>()
@@ -1559,7 +1587,7 @@ const loadAll = Effect.fn("Assets.load")(function* <R, E>(options: Options<Sourc
     }
   })
   for (const made of [...Filters.builtIn, ...(options.sources ?? [])]) yield* install(made)
-  const context = yield* Effect.context<Pixels.Platform | Scope.Scope>()
+  const context = yield* Effect.context<LoadRequirements>()
   // Two frames may ask for distinct values naming the same file at once. Reserve
   // the name before the first read, then share that read for the life of this film.
   const opening = new Map<string, Effect.Effect<void, AssetError>>()
@@ -1583,9 +1611,25 @@ const loadAll = Effect.fn("Assets.load")(function* <R, E>(options: Options<Sourc
   const use: Sources.Use = Sources.memoize((made: Sources.Bound): ReturnType<Sources.Use> =>
     ImageFileTypeId in made || VideoFileTypeId in made
       ? open(made)
-      : install<never, never>(made).pipe(Effect.provide(context)),
+      : SoundFileTypeId in made
+        ? readSound(made).pipe(Effect.provide(context))
+        : "origin" in made
+          ? addFace(made).pipe(writing.withPermits(1), Effect.provide(context))
+          : install<never, never>(made).pipe(Effect.provide(context)),
   )
-  const loaded: Loaded = { fonts: measured, files, images, videos, sounds, sources, filters, [Sources.UseId]: use }
+  const loaded: Loaded = {
+    get fonts() {
+      return current
+    },
+    fallbackFonts: files,
+    files: faces,
+    images,
+    videos,
+    sounds,
+    sources,
+    filters,
+    [Sources.UseId]: use,
+  }
   return loaded
 })
 

@@ -6,7 +6,7 @@ import { stereoPcm16 } from "../../../tests/fixtures/wav.ts"
 import { clipsOf } from "../../../tests/fixtures/mix.ts"
 import { services } from "../../../tests/support.ts"
 
-// Sound files a film's timeline plays: declared in its assets, decoded when they load, and played
+// Sound files a film's timeline plays: decoded on first use and played
 // as any sound, by their points.
 
 const video = { width: 40, height: 20, fps: 10 }
@@ -32,10 +32,8 @@ const writeWav = Effect.gen(function* () {
   return { directory, file }
 })
 
-const prepare = (
-  sounds: ReadonlyArray<Assets.SoundFile>,
-  timeline: () => Effect.Effect<void, Film.InvalidValueError, Film.Timeline | Assets.Assets>,
-) => Film.prepare(Film.make({ video, assets: { ...assets, sounds }, timeline }), undefined)
+const prepare = (timeline: () => Effect.Effect<void, Film.InvalidValueError, Film.Timeline | Assets.Assets>) =>
+  Film.prepare(Film.make({ video, fonts: assets.fonts, timeline }), undefined)
 
 describe("Sound files", () => {
   it.effect("play in a film by their points, at their own rate, every channel kept", () =>
@@ -43,7 +41,7 @@ describe("Sound files", () => {
       const { file } = yield* writeWav
       const Hit = Assets.sound("hit", file, { points: { crack: "0.1 seconds" } })
       let length: Duration.Duration | undefined
-      const prepared = yield* prepare([Hit], () =>
+      const prepared = yield* prepare(() =>
         Film.shot(
           Black,
           Effect.gen(function* () {
@@ -75,7 +73,7 @@ describe("Sound files", () => {
     Effect.gen(function* () {
       const Line = Assets.sound("brief", brief, { role: "dialogue" })
       let length: Duration.Duration | undefined
-      const prepared = yield* prepare([Line], () =>
+      const prepared = yield* prepare(() =>
         Film.shot(
           Black,
           Effect.gen(function* () {
@@ -98,7 +96,7 @@ describe("Sound files", () => {
       const { file } = yield* writeWav
       const Hit = Assets.sound("hit", file, { points: { crack: "0.3 seconds" } })
       let at: { start: number; crack: number; end: number } | undefined
-      const prepared = yield* prepare([Hit], () =>
+      const prepared = yield* prepare(() =>
         Film.shot(
           Black,
           Effect.gen(function* () {
@@ -121,7 +119,7 @@ describe("Sound files", () => {
       expect(clip.wav.byteLength - 44).toBe(Math.round(0.3 * 44_100) * 4)
       const trimmed = (trimStart: Duration.Input, sync?: "crack") =>
         Effect.flip(
-          prepare([Hit], () =>
+          prepare(() =>
             Film.shot(Black, Effect.andThen(Sound.play(Hit, { trimStart, sync }), Effect.sleep("1 second"))),
           ),
         )
@@ -138,7 +136,7 @@ describe("Sound files", () => {
     Effect.gen(function* () {
       const { file } = yield* writeWav
       const Hit = Assets.sound("hit", file)
-      const prepared = yield* prepare([Hit], () =>
+      const prepared = yield* prepare(() =>
         Film.shot(Black, Effect.andThen(Sound.loop(Hit), Effect.sleep("1.2 seconds"))),
       )
       const clip = clipsOf(prepared)[0]
@@ -148,25 +146,28 @@ describe("Sound files", () => {
     }).pipe(Effect.scoped, Effect.provide(services)),
   )
 
-  it.effect("fail the film when the one played isn't in its assets, saying what to declare", () =>
+  it.effect("shares a sound built in the timeline across replays and rejects conflicting definitions", () =>
     Effect.gen(function* () {
       const { file } = yield* writeWav
-      const Hit = Assets.sound("hit", file)
-      const play = (sound: Assets.SoundFile) => () =>
-        Film.shot(Black, Effect.andThen(Sound.play(sound), Effect.sleep("1 second")))
-      const twice = (sound: Assets.SoundFile) => () =>
-        Film.shot(Black, Effect.all([Sound.play(Hit), Sound.play(sound), Effect.sleep("1 second")]))
-      const missing = yield* Effect.flip(prepare([], play(Hit)))
-      expect(missing.message).toBe(
-        `The sound file "hit" isn't in the film's assets: declare it in assets.sounds (in the shot "Black", at 0 s)`,
-      )
-      // Played again, it's still the file to declare, not two sounds of one name.
-      expect((yield* Effect.flip(prepare([], twice(Hit)))).message).toBe(missing.message)
-      const other = yield* Effect.flip(prepare([Hit], play(Assets.sound("hit", file))))
-      expect(other.message).toBe(
-        `"hit" names another sound file in assets.sounds: make each file once, as a value, and declare that one (in the shot "Black", at 0 s)`,
-      )
-      expect((yield* Effect.flip(prepare([Hit], twice(Assets.sound("hit", file))))).message).toBe(other.message)
+      const play = (other: Assets.SoundFile) => () =>
+        Film.shot(
+          Black,
+          Effect.gen(function* () {
+            yield* Sound.play(Assets.sound("hit", file))
+            yield* Sound.play(other)
+            yield* Effect.sleep("1 second")
+          }),
+        )
+      const film = yield* prepare(play(Assets.sound("hit", file)))
+      expect(film.assets.sounds.size).toBe(1)
+      expect(clipsOf(film)).toHaveLength(2)
+      for (const other of [
+        Assets.sound("hit", brief),
+        Assets.sound("hit", file, { role: "music" }),
+        Assets.sound("hit", file, { points: { crack: "0.1 seconds" } }),
+      ]) {
+        expect((yield* Effect.flip(prepare(play(other)))).message).toContain('Two sound files use "hit"')
+      }
     }).pipe(Effect.scoped, Effect.provide(services)),
   )
 
@@ -218,6 +219,8 @@ describe("Sound files", () => {
     ).toThrow()
     // @ts-expect-error start and end are every sound's own points
     Assets.sound("bad", "bad.wav", { points: { start: "0 seconds" } })
+    const optional = (options: { points?: { drop: "2 seconds" } }) => Assets.sound("optional", "track.wav", options)
+    expectTypeOf(optional).returns.toEqualTypeOf<Assets.SoundFile<never>>()
     const any: ReadonlyArray<Assets.SoundFile> = [Track, Assets.sound("hit", "hit.wav")]
     expect(any.every(Assets.isSoundFile)).toBe(true)
     expect(Assets.isSoundFile(Foley.impact())).toBe(false)

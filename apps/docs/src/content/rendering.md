@@ -36,7 +36,7 @@ Positions take a frame (`--at 45`), seconds (`--at 1.5s`) or a timecode (`--at 0
 
 `check` lays out every frame, or one `--shot` or `--range`, without drawing it, and exits with an error if it finds:
 
-- an undeclared font or a file that a frame cannot read;
+- a font, image or video that a frame cannot read;
 - a frame that fails;
 - text that doesn't fit its box, even at its smallest size.
 

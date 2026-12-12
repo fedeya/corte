@@ -1,11 +1,11 @@
 import { expect, it } from "@effect/vitest"
-import { ConfigProvider, Effect, FileSystem, Layer } from "effect"
+import { ConfigProvider, Effect, FileSystem, Layer, Result, Schema } from "effect"
 import { fileURLToPath } from "node:url"
 import { inter } from "../../../examples/hello-video/settings.ts"
 import { HttpClient } from "effect/http"
 import { TestClock } from "effect/testing"
-import { Assets, GoogleFonts, Scene, Text } from "corte-video"
-import { fonts, google, Inter, mono, services, skia, withCache } from "../../../tests/support.ts"
+import { Assets, Film, GoogleFonts, Scene, Text, Video } from "corte-video"
+import { fonts, google, Inter, Mono, mono, services, skia, skiaOver, withCache } from "../../../tests/support.ts"
 import { layoutText } from "../src/render/text-lines.ts"
 import * as Metrics from "../src/text/metrics.ts"
 
@@ -81,7 +81,7 @@ it.effect("draws a film without text with no font offline, and names the text an
       const error = yield* Effect.flip(look(line()))
       expect(error).toMatchObject({ _tag: "TextWithoutFontError", node: "r.1", text: "iiiiiiii" })
       expect(error.message).toMatch(
-        /^Text "iiiiiiii" at r\.1 has no font: assets\.fonts declares none, and Google's Inter, which it would be set in, didn't download \(.*tests run offline.*\)\. Connect once to download Inter, or declare a font$/,
+        /^Text "iiiiiiii" at r\.1 has no font: the film has no default font, and Google's Inter, which it would be set in, didn't download \(.*tests run offline.*\)\. Connect once to download Inter, or pass a font to \.style\(\{ font \}\)$/,
       )
 
       // Text in a layer is named where it is in the frame, not in the layer's own.
@@ -678,5 +678,131 @@ it.effect("sets a family CSS reads only quoted, such as Press Start 2P", () =>
     const drawn = yield* look(line("Pixel"))
     // Eight glyphs of a wide pixel face run far past where Inter's would end.
     expect(drawn.inkColumns().at(-1) ?? 0).toBeGreaterThan(250)
+  }).pipe(Effect.scoped, Effect.provide(services)),
+)
+
+const video = { width: 320, height: 80, fps: 10 }
+const lettering = { fontSize: 40, fill: "#FFFFFF" }
+
+it.effect("loads a label or a span from shot props offline, even on a canvas made before the first seek", () =>
+  withCache(
+    Effect.gen(function* () {
+      const Title = Video.view({
+        name: "Title",
+        props: Schema.Struct({ face: Assets.FontFile }),
+        reads: { time: Video.Time, fonts: Video.Fonts },
+        view: (h) => {
+          const label = h.label.style(lettering)
+          const face = h.props.face
+          if (Object.hasOwn(h.reads.fonts.families, face.name)) return label.children("unexpected")
+          return Video.frame(h.reads.time) === 0
+            ? label.style({ font: face }).children("iiiiiiii")
+            : label.children(h.span.style({ font: face }).children("iiiiiiii"))
+        },
+      })
+      const film = yield* Film.prepare(
+        Film.make({ video, timeline: () => Film.shot(Title, Effect.succeed({ face: Mono }), { length: "1 second" }) }),
+      )
+      const { look } = yield* skiaOver(film.assets)
+      expect(film.assets.files).toHaveLength(0)
+      const columns = Effect.fnUntraced(function* (index: number) {
+        return (yield* look(yield* film.sceneAt(Film.FrameIndex.make(index)))).inkColumns()
+      })
+      const span = yield* columns(7)
+      expect(span.at(-1)).toBeGreaterThan(150)
+      expect(yield* columns(0)).toEqual(span)
+      expect(film.assets.files.map((file) => file.name)).toEqual([Mono.name])
+      expect(film.assets.fonts.defaultFamily).toBeUndefined()
+    }),
+  ).pipe(Effect.scoped, Effect.provide(services)),
+)
+
+it.effect("loads the faces Text.layout needs before returning a measured label, without a default", () =>
+  withCache(
+    Effect.gen(function* () {
+      const Title = Video.view({
+        name: "Measured",
+        reads: { fonts: Video.Fonts, time: Video.Time },
+        view: (h) => {
+          const fonts = h.reads.fonts
+          const layout =
+            Video.frame(h.reads.time) === 0
+              ? Text.layout("iiiiiiii", { fonts, font: Mono, fontSize: 40 })
+              : Text.layout(
+                  [
+                    { text: "iiii", font: Mono },
+                    { text: "iiii", font: Inter },
+                  ],
+                  { fonts, fontSize: 40 },
+                )
+          return h.label.layout(Result.getOrThrow(layout)).style({ fill: "#FFFFFF" })
+        },
+      })
+      const film = yield* Film.prepare(Film.make({ video, timeline: () => Film.shot(Title, { length: "1 second" }) }))
+      const { look } = yield* skiaOver(film.assets)
+      const columns = Effect.fnUntraced(function* (index: number) {
+        return (yield* look(yield* film.sceneAt(Film.FrameIndex.make(index)))).inkColumns()
+      })
+      const mixed = yield* columns(5)
+      const mono = yield* columns(0)
+      expect(mixed.at(-1)).toBeGreaterThan(90)
+      expect(mono.at(-1)).toBeGreaterThan(150)
+      expect(mixed.at(-1)).toBeLessThan(150)
+    }),
+  ).pipe(Effect.scoped, Effect.provide(services)),
+)
+
+it.effect(
+  "keeps the implicit default independent of an explicit font named Inter and rejects conflicting choices",
+  () =>
+    withCache(
+      Effect.gen(function* () {
+        const Title = Video.view({
+          name: "Title",
+          reads: { time: Video.Time },
+          view: (h) => {
+            const index = Video.frame(h.reads.time)
+            const label = h.label.style(lettering)
+            return (
+              index === 0 ? label : label.style({ font: index === 1 ? Assets.font("Inter", mono.path) : Inter })
+            ).children("iiiiiiii")
+          },
+        })
+        const film = yield* Film.prepare(
+          Film.make({ video, timeline: () => Film.shot(Title, { length: "1 second" }) }),
+        ).pipe(Effect.provide(google({ "Inter 400": inter })))
+        const { look } = yield* skiaOver(film.assets)
+        const columns = Effect.fnUntraced(function* (index: number) {
+          return (yield* look(yield* film.sceneAt(Film.FrameIndex.make(index)))).inkColumns()
+        })
+        const first = yield* columns(0)
+        expect((yield* columns(1)).at(-1)).toBeGreaterThan((first.at(-1) ?? 0) + 60)
+        expect(yield* columns(0)).toEqual(first)
+        const failure = yield* Effect.flip(film.sceneAt(Film.FrameIndex.make(2)))
+        expect(failure.message).toContain("Inter")
+      }),
+    ).pipe(Effect.scoped, Effect.provide(services)),
+)
+
+it.effect("carries the explicit faces of a measured title across the shot's JSON boundary", () =>
+  Effect.gen(function* () {
+    const { fonts } = yield* Assets.fonts({ fonts: [Inter, Mono] })
+    const measured = Result.getOrThrow(Text.layout("iiiiiiii", { fonts, font: Mono, fontSize: 40 }))
+    const Title = Video.view({
+      name: "Title",
+      props: Schema.Struct({ title: Text.Layout }),
+      view: (h) => h.label.layout(h.props.title).style({ fill: "#FFFFFF" }),
+    })
+    const film = yield* Film.prepare(
+      Film.make({
+        video,
+        fonts: [Inter],
+        timeline: () => Film.shot(Title, Effect.succeed({ title: measured }), { length: "1 second" }),
+      }),
+    )
+    const { look } = yield* skiaOver(film.assets)
+    const frame = yield* film.sceneAt(Film.FrameIndex.make(0))
+    expect((yield* look(frame)).inkColumns().at(-1)).toBeGreaterThan(150)
+    expect(film.assets.fallbackFonts.map(({ name }) => name)).toEqual([Inter.name])
   }).pipe(Effect.scoped, Effect.provide(services)),
 )

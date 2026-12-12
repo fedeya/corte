@@ -32,7 +32,7 @@ const saying = (samples: Float32Array, language?: string) => ({
 const movie = <R>(play: Effect.Effect<void, Film.InvalidValueError, R>) =>
   Film.make({
     video: format,
-    assets,
+    fonts: assets.fonts,
     timeline: () => Film.shot(Black, Effect.andThen(play, Film.until(Moment.makeUnsafe("4 seconds")))),
   })
 
@@ -384,7 +384,7 @@ it.effect.skipIf(!ready)(
       const music = Sound.fromSamples("music", { sampleRate: 48_000, channels: [tone(220, 0.02, 4)], role: "music" })
       const said = Film.make({
         video: format,
-        assets,
+        fonts: assets.fonts,
         timeline: () =>
           Film.shot(
             Black,

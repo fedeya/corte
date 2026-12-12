@@ -45,7 +45,7 @@ const Clock = Video.view({
 const seconds = (moment: Moment.Moment) => Number(Moment.toSeconds(moment).toFixed(6))
 
 const prepare = <E>(timeline: Effect.Effect<void, E, Film.Timeline | Scope.Scope>) =>
-  Film.prepare(Film.make({ video, assets, timeline: () => timeline }))
+  Film.prepare(Film.make({ video, fonts: assets.fonts, timeline: () => timeline }))
 
 const at = (prepared: Film.Prepared<unknown>, frame: number) =>
   Effect.map(prepared.sceneAt(Film.FrameIndex.make(frame)), ({ root }) => root)

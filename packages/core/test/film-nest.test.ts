@@ -75,7 +75,7 @@ describe("Film.nest", () => {
     Effect.gen(function* () {
       const film = Film.make({
         video,
-        assets,
+        fonts: assets.fonts,
         timeline: () =>
           Effect.gen(function* () {
             const cut = yield* colors
@@ -135,7 +135,7 @@ describe("Film.nest", () => {
       }
       const film = Film.make({
         video,
-        assets,
+        fonts: assets.fonts,
         timeline: () =>
           Effect.gen(function* () {
             const mirror = yield* Film.nest(
@@ -194,7 +194,7 @@ describe("Film.nest", () => {
         })
       const film = Film.make({
         video,
-        assets,
+        fonts: assets.fonts,
         timeline: () =>
           Effect.gen(function* () {
             let inner = yield* Film.nest("n0", Film.shot(Show, Narrator.say("Deep.").pipe(Effect.as({}))), {
@@ -232,7 +232,7 @@ describe("Film.nest", () => {
       const clip: Footage.Clip = { video: "echo", start: second, end, from: Duration.zero, rate: 1 }
       const film = Film.make({
         video,
-        assets,
+        fonts: assets.fonts,
         timeline: () =>
           Effect.gen(function* () {
             const echo = yield* Film.nest(
@@ -286,7 +286,7 @@ describe("Film.nest", () => {
       const prepared = yield* Film.prepare(
         Film.make({
           video,
-          assets,
+          fonts: assets.fonts,
           timeline: () =>
             Effect.gen(function* () {
               const cut = yield* Film.nest(
@@ -342,7 +342,7 @@ describe("Film.nest", () => {
       const prepared = yield* Film.prepare(
         Film.make({
           video,
-          assets,
+          fonts: assets.fonts,
           timeline: () =>
             Effect.gen(function* () {
               yield* segment("One.", green)
@@ -443,7 +443,7 @@ describe("Film.nest", () => {
       const prepared = yield* Film.prepare(
         Film.make({
           video,
-          assets,
+          fonts: assets.fonts,
           timeline: () =>
             Effect.gen(function* () {
               const said = yield* Film.nest("muted", Film.shot(Black, Narrator.say("Hello.")), {
@@ -471,7 +471,7 @@ describe("Film.nest", () => {
       const asked: Array<ReadonlyArray<string>> = []
       const film = Film.make({
         video,
-        assets,
+        fonts: assets.fonts,
         captions: { view: Captions.box({ bottom: 5, fontSize: 4 }) },
         timeline: () =>
           Effect.gen(function* () {
@@ -542,7 +542,7 @@ describe("Film.nest", () => {
     Effect.gen(function* () {
       const film = Film.make({
         video,
-        assets,
+        fonts: assets.fonts,
         timeline: () =>
           Effect.gen(function* () {
             const said = yield* Film.nest("said", Film.shot(Black, Narrator.say("Hello there.")), {
@@ -624,7 +624,7 @@ describe("Film.nest", () => {
       const prepared = yield* Film.prepare(
         Film.make({
           video,
-          assets,
+          fonts: assets.fonts,
           timeline: () =>
             Effect.gen(function* () {
               const faded = yield* Film.nest(
@@ -703,7 +703,7 @@ describe("Film.nest", () => {
       const prepared = yield* Film.prepare(
         Film.make({
           video,
-          assets,
+          fonts: assets.fonts,
           timeline: () =>
             Effect.gen(function* () {
               const cut = yield* colors
@@ -754,7 +754,7 @@ describe("Film.nest", () => {
       const prepared = yield* Film.prepare(
         Film.make({
           video,
-          assets,
+          fonts: assets.fonts,
           timeline: () =>
             Effect.gen(function* () {
               const caught = yield* Film.nest(
@@ -799,7 +799,7 @@ describe("Film.nest", () => {
       const prepared = yield* Film.prepare(
         Film.make({
           video,
-          assets,
+          fonts: assets.fonts,
           timeline: () =>
             Effect.gen(function* () {
               yield* Film.nest(
@@ -833,7 +833,7 @@ describe("Film.nest", () => {
       const prepared = yield* Film.prepare(
         Film.make({
           video,
-          assets,
+          fonts: assets.fonts,
           timeline: () =>
             Effect.gen(function* () {
               const caught = yield* Film.nest(
@@ -868,7 +868,7 @@ describe("Film.nest", () => {
       const prepared = yield* Film.prepare(
         Film.make({
           video,
-          assets,
+          fonts: assets.fonts,
           timeline: () =>
             Effect.gen(function* () {
               const outer = yield* Film.nest(
@@ -975,7 +975,7 @@ describe("Film.nest", () => {
       const error = yield* Film.prepare(
         Film.make({
           video,
-          assets,
+          fonts: assets.fonts,
           timeline: () =>
             Effect.gen(function* () {
               yield* Assets.info(Assets.video("colors", file))
@@ -1005,7 +1005,7 @@ describe("Film.nest", () => {
     Effect.gen(function* () {
       const film = Film.make({
         video,
-        assets,
+        fonts: assets.fonts,
         timeline: () =>
           Effect.gen(function* () {
             const said = yield* Film.nest("fast", Film.shot(Black, Narrator.say("Hello there.")), {
@@ -1082,7 +1082,7 @@ it.effect("fits a nest inside a nest into the box its frame lays it out in", () 
   Effect.gen(function* () {
     const film = Film.make({
       video: { width: 40, height: 20, fps: 10 },
-      assets,
+      fonts: assets.fonts,
       timeline: () =>
         Effect.gen(function* () {
           const outer = yield* Film.nest(

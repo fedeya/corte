@@ -75,7 +75,7 @@ export const Title = Video.view({
   Declare `slots: ["body"]`, place `h.slots.body`, and call `Panel(h, { slots: { body: Title(h, {}) } })`.
   Slot content reads its caller's shared values. Put plain text in a label or supply it to a slot placed inside a label.
 - One view alone is a film of one shot:
-  `Film.make({ video, assets, timeline: () => Film.shot(Title, { length: "3 seconds" }) })`.
+  `Film.make({ video, timeline: () => Film.shot(Title, { length: "3 seconds" }) })`.
 
 ## A film from its timeline
 
@@ -109,7 +109,7 @@ const timeline = () =>
 
 export default Film.make({
   video: { width: 1920, height: 1080, fps: 30 },
-  assets: { fonts: [GoogleFonts.Inter({ weight: 600 })] },
+  fonts: [GoogleFonts.Inter({ weight: 600 })],
   timeline,
   captions: { linger: "0.4 seconds", view: Captions.box({ fontSize: 46 }) },
 }).pipe(
@@ -298,8 +298,8 @@ Every node's style also takes, applied to it and its children after layout: `opa
 Layout works as Flutter's: a group gives each child its room, the child says its size, the group
 places it. Nothing is measured in the view.
 
-- **Fonts are values**, declared in `assets.fonts` and set with `.style({ font: Bold })`; the
-  first declared is the default, and a film that declares none is set in Inter. `GoogleFonts` has a
+- **Fonts are values**, passed to `.style({ font: Bold })` or `Text.layout`. The optional
+  `Film.make({ fonts })` sets the default face, fallback order and SVG families. Omit it for Inter. `GoogleFonts` has a
   function per family, typed with its weights (`GoogleFonts.Lora({ weight: 500, style: "italic" })`),
   downloaded once. `Assets.font("Brand", url)` is a file of yours. One value is one face, so bold
   is its own value. corte never reads system fonts.
@@ -448,8 +448,8 @@ export const payoff = Effect.gen(function* () {
   `sweep`.
 - **Sounds of your own:** `Sound.synth(name, { length, render: (age, noise) => sample })`,
   `Sound.fromSamples(name, { sampleRate, channels })`, `Sound.make(name, { args }, (args) => …)`
-  for a kind that differs by a value. Files: `Assets.sound(name, url, { role, points })`, declared
-  in `assets.sounds`. **A film finds each sound by its name**: make each once, as a value.
+  for a kind that differs by a value. Files: `Assets.sound(name, url, { role, points })`. Pass the value
+  directly to `Sound.play` or `Sound.loop`. Give distinct sounds distinct names.
 - **Roles:** `effects` (default), `music`, `ambience`, `dialogue`; music and ambience duck under
   dialogue.
 - **Groups:** `const Church = Mix.group("Church", { role: "music", filters })`, made once; a sound or
@@ -823,7 +823,7 @@ Every error says what's wrong and what to change; under `--json` it's a `code`, 
 | Error | Means |
 |---|---|
 | `LayoutError` | The timeline can't be laid out, before any frame: nothing on screen, two shots at once, a shot of no time or overrunning its `length`, a transition longer than its shots. The reason names the shot |
-| `Film.InvalidValueError` | A value the film can't keep (a point the sound lacks, a gain below 0, an undeclared file), ending with the shot and second. Caught in the shot, the film plays on without it |
+| `Film.InvalidValueError` | A value the film can't keep (a point the sound lacks, a gain below 0, a recording with conflicting definitions), ending with the shot and second. Caught in the shot, the film plays on without it |
 | `DuplicateNameError` | Two views, sounds or voices share a name: make each once, as a value |
 | `WaitsOutsideError`, `WaitsForeverError` | The timeline waited on a file or a promise (load it in a Layer), or on something that never happens |
 | `UnsaidError` | A voice couldn't say its lines: its model isn't installed, or failed |

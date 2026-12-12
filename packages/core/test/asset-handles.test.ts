@@ -69,7 +69,7 @@ describe("Asset handles", () => {
       })
       const film = Film.make({
         video: { width: 80, height: 80, fps: 10 },
-        assets: { fonts: [Assets.font("Inter", inter)] },
+        fonts: [Assets.font("Inter", inter)],
         timeline: () =>
           Film.shot(
             Picture,
@@ -156,7 +156,7 @@ describe("Asset handles", () => {
     Effect.gen(function* () {
       const film = Film.make({
         video: { width: 40, height: 40, fps: 10 },
-        assets: { fonts: [Assets.font("Inter", inter)] },
+        fonts: [Assets.font("Inter", inter)],
         timeline: () =>
           Effect.gen(function* () {
             if (first !== undefined) yield* Assets.info(first)
@@ -197,6 +197,9 @@ describe("Asset handles", () => {
     Film.make({ video, timeline, assets: images })
     // @ts-expect-error Films load videos from the view or timeline.
     Film.make({ video, timeline, assets: videos })
+    const saved = { video, timeline, assets: { fonts: [Assets.font("Title", inter)], sounds: [] } }
+    // @ts-expect-error Use fonts for the fallback stack and play sound files directly.
+    Film.make(saved)
     expect(Assets.load(images, video)).toBeDefined()
     expect(Assets.load(videos, video)).toBeDefined()
   })
@@ -226,7 +229,7 @@ describe("Asset handles", () => {
       const prepared = yield* Film.prepare(
         Film.make({
           video: { width: 40, height: 40, fps: 10 },
-          assets: { fonts: [Assets.font("Inter", inter)] },
+          fonts: [Assets.font("Inter", inter)],
           timeline: () => Film.shot(picture, { length: "1 second" }),
         }),
       )
@@ -257,7 +260,7 @@ describe("Asset handles", () => {
       const prepared = yield* Film.prepare(
         Film.make({
           video: { width: 40, height: 40, fps: 10 },
-          assets: { fonts: [Assets.font("Inter", inter)] },
+          fonts: [Assets.font("Inter", inter)],
           timeline: () => Film.shot(picture, { length: "1 second" }),
         }),
       )
@@ -274,7 +277,7 @@ describe("Asset handles", () => {
     Effect.gen(function* () {
       const film = Film.make({
         video: { width: 40, height: 40, fps: 10 },
-        assets: { fonts: [Assets.font("Inter", inter)] },
+        fonts: [Assets.font("Inter", inter)],
         timeline: () =>
           Effect.gen(function* () {
             const { width } = yield* Assets.info(Wave)

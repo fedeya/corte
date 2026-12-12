@@ -1,20 +1,7 @@
 import { Film, Video } from "corte-video"
 import { Dust, font, type Format, fps, onTwos, per, Printed, Picture, wide } from "../look.ts"
-import { foley, foleyAssets, key } from "../sounds.ts"
-import {
-  Card,
-  cardFont,
-  Crowned,
-  cues,
-  type Cue,
-  during,
-  IdleEyes,
-  linear,
-  ramp,
-  Shadow,
-  Stage,
-  typeFont,
-} from "../stage.ts"
+import { foley, key } from "../sounds.ts"
+import { Card, Crowned, cues, type Cue, during, IdleEyes, linear, ramp, Shadow, Stage } from "../stage.ts"
 import { Boards, Curtains, type Line, Sheet, Spotlight, strokes, Typewriter } from "../typewriter.ts"
 
 // Reel A, part 2: the new director. A typewriter with no face rolls in; every line it types builds
@@ -163,7 +150,7 @@ export const director = (f: Format) => {
   })
   return Film.make({
     video: { width: f.width, height: f.height, fps },
-    assets: { fonts: [font.sign, cardFont, typeFont], sounds: foleyAssets },
+    fonts: [font.sign],
     timeline: () => Film.shot(Director, cues(sounds), { length: "18 seconds" }),
   })
 }

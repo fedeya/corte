@@ -67,7 +67,7 @@ const timeline = Effect.gen(function* () {
   yield* Film.shot(Again, kicks, { length: "1 second" })
 })
 
-export default Film.make({ video: { width, height, fps: 30 }, assets, timeline: () => timeline }).pipe(
+export default Film.make({ video: { width, height, fps: 30 }, fonts: assets.fonts, timeline: () => timeline }).pipe(
   Film.provide(Tempo.layer({ bpm: 120 })),
   Film.entry,
 )

@@ -44,7 +44,7 @@ describe("Film.make", () => {
     Effect.gen(function* () {
       const film = Film.make({
         video,
-        assets,
+        fonts: assets.fonts,
         timeline: () =>
           Effect.gen(function* () {
             yield* Film.shot(Red, Effect.sleep("1 second"))
@@ -100,7 +100,7 @@ describe("Film.make", () => {
       const prepared = yield* prepare(
         Film.make({
           video,
-          assets,
+          fonts: assets.fonts,
           timeline: () =>
             Effect.gen(function* () {
               yield* Film.shot(Red, Effect.sleep("1.05 seconds"))
@@ -155,7 +155,11 @@ describe("Film.make", () => {
   it.effect("lasts until its picture's last frame starts, wherever a shot ends between two", () =>
     Effect.gen(function* () {
       const prepared = yield* prepare(
-        Film.make({ video, assets, timeline: () => Effect.asVoid(Film.shot(Red, Effect.sleep("1.01 seconds"))) }),
+        Film.make({
+          video,
+          fonts: assets.fonts,
+          timeline: () => Effect.asVoid(Film.shot(Red, Effect.sleep("1.01 seconds"))),
+        }),
       )
       // Frame 10 starts at 1 s, before the shot ends.
       expect(prepared.video.durationInFrames).toBe(11)
@@ -181,7 +185,7 @@ describe("Film.make", () => {
       const prepared = yield* prepare(
         Film.make({
           video,
-          assets,
+          fonts: assets.fonts,
           timeline: () =>
             Effect.gen(function* () {
               yield* Film.shot(Stage, Effect.as(Effect.sleep("1 second"), { width: 7 }), { shares: Width })
@@ -205,7 +209,7 @@ describe("Film.make", () => {
       const prepared = yield* prepare(
         Film.make({
           video,
-          assets,
+          fonts: assets.fonts,
           timeline: () =>
             Effect.gen(function* () {
               yield* Sound.loop(bed, { gain: 0.8 })
@@ -253,7 +257,7 @@ describe("Film.make", () => {
       const prepared = yield* prepare(
         Film.make({
           video,
-          assets,
+          fonts: assets.fonts,
           timeline: () =>
             Film.shot(
               Red,
@@ -280,14 +284,14 @@ describe("Film.make", () => {
 
   it.effect("fails a film whose timeline puts no shot on screen, or a shot no frame shows", () =>
     Effect.gen(function* () {
-      const empty = yield* Effect.flip(prepare(Film.make({ video, assets, timeline: () => Effect.void })))
+      const empty = yield* Effect.flip(prepare(Film.make({ video, fonts: assets.fonts, timeline: () => Effect.void })))
       expect(empty._tag === "LayoutError" && empty.reason._tag).toBe("NoShotsError")
       expect((yield* Effect.flip(Film.layout(Effect.void))).reason._tag).toBe("NoShotsError")
       const between = yield* Effect.flip(
         prepare(
           Film.make({
             video,
-            assets,
+            fonts: assets.fonts,
             timeline: () =>
               Effect.gen(function* () {
                 yield* Film.shot(Red, Effect.sleep("1.01 seconds"))
@@ -306,11 +310,11 @@ describe("Film.make", () => {
       const spec = { ...video, durationInFrames: 30 }
       const shot = () => Effect.asVoid(Film.shot(Red, Effect.sleep("1 second")))
       // @ts-expect-error A film lasts as long as its picture: its video has no length.
-      const film = Film.make({ video: spec, assets, timeline: shot })
+      const film = Film.make({ video: spec, fonts: assets.fonts, timeline: shot })
       const error = yield* Effect.flip(prepare(film))
       expect(error.message).toContain("A film's video takes its width, height and fps alone")
       // @ts-expect-error A film without props gives its timeline none to read.
-      Film.make({ video, assets, timeline: ({ title }) => Effect.log(title) })
+      Film.make({ video, fonts: assets.fonts, timeline: ({ title }) => Effect.log(title) })
     }).pipe(Effect.provide(services)),
   )
 
@@ -337,7 +341,7 @@ describe("Film.make", () => {
     Effect.gen(function* () {
       const film = Film.make({
         video,
-        assets,
+        fonts: assets.fonts,
         props: Schema.Struct({ seconds: Schema.Finite }),
         timeline: ({ seconds }) => Effect.asVoid(Film.shot(Red, Effect.sleep(Duration.seconds(seconds)))),
       })
@@ -466,7 +470,7 @@ describe("Film.layout's transitions", () => {
         const prepared = yield* prepare(
           Film.make({
             video,
-            assets,
+            fonts: assets.fonts,
             timeline: () =>
               Effect.gen(function* () {
                 yield* Film.shot(Scarlet, Effect.sleep("1 second"))
@@ -532,7 +536,7 @@ describe("Film.layout's transitions", () => {
       expect((yield* Film.layout(timeline())).timing.shots).toHaveLength(3)
       // On frames, it's on frames 10 and 11 only, cut at 1 s and 1.2 s: its entrance blends frames 9
       // to 11, and the next one's 11 to 13, so frame 11 would show two transitions.
-      const error = yield* Effect.flip(prepare(Film.make({ video, assets, timeline })))
+      const error = yield* Effect.flip(prepare(Film.make({ video, fonts: assets.fonts, timeline })))
       expect(error._tag === "LayoutError" && error.reason).toMatchObject({
         _tag: "TransitionTooLongError",
         key: "short",

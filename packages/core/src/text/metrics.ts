@@ -1,6 +1,7 @@
 import * as Effect from "effect/Effect"
 import * as Predicate from "effect/Predicate"
 import * as Schema from "effect/Schema"
+import type * as FontFiles from "../internal/fonts.ts"
 import * as Native from "../internal/native.ts"
 import * as Quick from "../internal/quick.ts"
 
@@ -141,18 +142,41 @@ const decodeHandle = Schema.decodeUnknownSync(
 )
 const decodeLaid = Quick.decodeUnknownSync(Laid)
 
+// The renderer takes this exact engine, including its stable fallback order.
+const engines = new WeakMap<FontSet, Engine>()
+export const engineOf = (fonts: FontSet) => engines.get(fonts)
+
+// Text.layout runs synchronously inside a pure view. Only that draw records
+// its requests. Film can load the faces and evaluate the view with them.
+const requests = new WeakMap<FontSet, { readonly loaded: FontSet; readonly files: Set<FontFiles.FontFile> }>()
+export const requesting = (defaults: FontSet, fonts: FontSet, files: Set<FontFiles.FontFile>) => {
+  const local = new FontSet(
+    defaults.families,
+    (runs, spacing, options) => fonts[LayText](runs, spacing, options),
+    fonts,
+  )
+  requests.set(local, { loaded: fonts, files })
+  return local
+}
+export const request = (fonts: FontSet, file: FontFiles.FontFile) => requests.get(fonts)?.files.add(file)
+
 export const prepare = Effect.fnUntraced(function* (
   files: ReadonlyArray<{ readonly name: string; readonly bytes: Uint8Array; readonly metrics: Metrics }>,
+  fallbackCount: number = files.length,
+  unavailable?: string,
 ) {
   const first = files[0]
   if (first === undefined) return empty()
   const { SkiaText } = yield* binding
-  const handle = yield* Effect.try(() => decodeHandle(Reflect.construct(SkiaText, [files.map(({ bytes }) => bytes)])))
+  const handle = yield* Effect.try(() =>
+    decodeHandle(Reflect.construct(SkiaText, [files.map(({ bytes }) => bytes), fallbackCount])),
+  )
   const indices = new Map(files.map(({ name }, index) => [name, index]))
   const cache = new Map<string, Laid>()
   const lay: Lay = (runs, spacing, { width, inspect = false, origins }) => {
     const input: Array<NativeRun> = []
     for (const { key, size, text, badge } of runs) {
+      if (key === undefined && fallbackCount === 0) return emptyLaid
       const font = indices.get(key ?? first.name)
       if (font === undefined) return emptyLaid
       input.push(badge === undefined ? { font, size, text } : { font, size, text, badge })
@@ -171,9 +195,13 @@ export const prepare = Effect.fnUntraced(function* (
     cache.set(key, value)
     return value
   }
-  return new FontSet(Object.fromEntries(files.map(({ name, metrics }) => [name, metrics])), lay, {
-    defaultFamily: first.name,
-  })
+  const prepared = new FontSet(
+    Object.fromEntries(files.map(({ name, metrics }) => [name, metrics])),
+    lay,
+    fallbackCount > 0 ? { defaultFamily: first.name } : unavailable === undefined ? {} : { unavailable },
+  )
+  engines.set(prepared, handle)
+  return prepared
 })
 
 /**
@@ -218,7 +246,8 @@ export class FontMetricsError extends Schema.TaggedError<FontMetricsError>()("Fo
 /** The metrics of the font `family` names, or of the default font. */
 export const metricsOf = (fonts: Fonts, family?: string): Metrics | undefined => {
   const key = family ?? fonts.defaultFamily
-  return key === undefined ? undefined : fonts.families[key]
+  const loaded = requests.get(fonts)?.loaded ?? fonts
+  return key === undefined || !Object.hasOwn(loaded.families, key) ? undefined : loaded.families[key]
 }
 
 // Joiners and variation selectors tell the shaper how to draw the character before them: they need

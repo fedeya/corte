@@ -76,7 +76,7 @@ export const box = ({
   readonly fill?: Scene.Paint | undefined
   /** The color of the speaker's name, before the line, when its voice names one. */
   readonly speakerFill?: Scene.Paint | undefined
-  /** The face to set it in, declared in `assets.fonts`; the first of them by default. */
+  /** The face to load for captions. Omit it to use the film’s default. */
   readonly font?: Assets.FontFile | undefined
   readonly background?: Scene.Paint | undefined
   /** The box's opacity. */

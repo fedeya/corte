@@ -3,7 +3,7 @@ import { Duration, Effect, Schema } from "effect"
 import { assets } from "../../../examples/hello-video/settings.ts"
 import { Captions, Film, Moment, Speech, Transition, Video } from "corte-video"
 import type { Scene } from "corte-video"
-import { services, skiaOver } from "../../../tests/support.ts"
+import { Mono, services, skiaOver } from "../../../tests/support.ts"
 
 const Black = Video.view({ name: "Black", view: (h) => h.group() })
 
@@ -35,7 +35,7 @@ it.effect("times a film's captions from its lines, lingers, and never overlaps t
     })
     const film = Film.make({
       video: { width: 32, height: 16, fps: 10 },
-      assets,
+      fonts: assets.fonts,
       captions: { view: Caption, linger: "0.3 seconds" },
       timeline: () =>
         Film.shot(
@@ -87,7 +87,7 @@ it.effect("refuses captions that linger for less than no time, or forever", () =
     for (const linger of [Duration.seconds(-1), Duration.infinity]) {
       const film = Film.make({
         video: { width: 32, height: 16, fps: 10 },
-        assets,
+        fonts: assets.fonts,
         captions: { linger },
         timeline: () => Film.shot(Black, Voice.say("First")),
       }).pipe(Film.provide(voice))
@@ -114,15 +114,17 @@ class Narrator extends Speech.Voice<Narrator>()("captions/Narrator", { speaker: 
 
 it.effect("draws a caption where it's told, as wide as it's told, and without the speaker's name", () =>
   Effect.gen(function* () {
+    const withFont = Captions.box({ font: Mono, fontSize: 8, bottom: 72, x: 50, maxWidth: 74, speaker: false })
     const drawn = Effect.fnUntraced(function* (view: ReturnType<typeof Captions.box>) {
       const film = Film.make({
         video: { width: 108, height: 192, fps: 10 },
-        assets,
+        fonts: assets.fonts,
         captions: { view },
         timeline: () => Film.shot(Black, Narrator.say("Three hearts")),
       }).pipe(Film.provide(Narrator.toLayer(speak)))
       const prepared = yield* Film.prepare(film)
       const scene = yield* prepared.sceneAt(Film.FrameIndex.make(1))
+      expect(prepared.assets.files.some(({ name }) => name === Mono.name)).toBe(view === withFont)
       // Each text, with where the box around it is pinned.
       const texts: Array<Scene.Text & { readonly x: unknown }> = []
       const visit = (node: Scene.Node, x: unknown): void => {
@@ -136,9 +138,7 @@ it.effect("draws a caption where it's told, as wide as it's told, and without th
       return texts
     })
     // Vertical: centered in the safe area, clear of the buttons down the right.
-    expect(yield* drawn(Captions.box({ fontSize: 8, bottom: 72, x: 50, maxWidth: 74, speaker: false }))).toMatchObject([
-      { text: "Three hearts", x: 50, maxWidth: 74 },
-    ])
+    expect(yield* drawn(withFont)).toMatchObject([{ text: "Three hearts", x: 50, maxWidth: 74, family: Mono.name }])
     // Off the middle without a width, it wraps narrower, so its box stays in the frame.
     expect(yield* drawn(Captions.box({ fontSize: 8, x: 30 }))).toMatchObject([{ x: 30, maxWidth: 52 }])
   }).pipe(Effect.provide(services)),
@@ -155,7 +155,7 @@ it.effect("keeps the caption above film overlays through both halves of a transi
     })
     const film = Film.make({
       video: { width: 32, height: 16, fps: 10 },
-      assets,
+      fonts: assets.fonts,
       captions: { view: Caption, linger: "0 seconds" },
       timeline: () =>
         Effect.gen(function* () {

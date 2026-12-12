@@ -39,29 +39,21 @@ const Busy = Video.view({
   },
 })
 
-const prepare = (declared: Film.Options["assets"]) =>
+const prepare = (declared: Pick<Assets.Options, "fonts">) =>
   Film.prepare(
     Film.make({
       video: { width: 80, height: 40, fps: 10 },
-      assets: declared,
+      fonts: declared.fonts,
       timeline: () => Film.shot(Busy, Effect.sleep("1 second")),
     }),
   )
 
 describe("corte check", () => {
-  it.effect("resolves images and pixel calls and names each undeclared font and broken frame", () =>
+  it.effect("resolves images, fonts and pixel calls and names each broken frame", () =>
     Effect.gen(function* () {
       const report = yield* Check.check(yield* prepare(assets))
       expect(report.frames).toBe(10)
-      expect(
-        report.undeclared.map(({ kind, key, firstFrame, lastFrame, frames }) => [
-          kind,
-          key,
-          firstFrame,
-          lastFrame,
-          frames,
-        ]),
-      ).toEqual([["font", "Mono", 0, 9, 9]])
+      expect(report.undeclared).toEqual([])
       expect(report.broken).toHaveLength(1)
       expect(report.broken[0]).toMatchObject({ firstFrame: 7, frames: 1 })
       expect(report.broken[0]?.message).toContain("The pen ran dry")
@@ -98,7 +90,7 @@ describe("corte check", () => {
         ["text_without_font", "r.1", "Hi", 10],
       ])
       expect(titled.picture[0]?.message).toBe(
-        `Text "Hi" at r.1 has no font: assets.fonts declares none, and Google's Inter, which it would be set in, didn't download. Connect once to download Inter, or declare a font`,
+        `Text "Hi" at r.1 has no font: the film has no default font, and Google's Inter, which it would be set in, didn't download. Connect once to download Inter, or pass a font to .style({ font })`,
       )
       // In a clip too, where text with no font measures nothing and has no box.
       const clipped = yield* checked(true, true)
@@ -226,7 +218,7 @@ describe("corte check", () => {
           Film.prepare(
             Film.make({
               video: { width: 320, height: 180, fps: 10 },
-              assets,
+              fonts: assets.fonts,
               timeline: () => Film.shot(Poster(fixed), Effect.sleep("2 seconds")),
             }),
           ).pipe(Effect.flatMap((prepared) => Check.check(prepared, { safeArea: 0.05 })))
@@ -277,7 +269,7 @@ describe("corte check", () => {
       const prepared = yield* Film.prepare(
         Film.make({
           video: { width: 320, height: 180, fps: 10 },
-          assets: { fonts: [Bungee, VT] },
+          fonts: [Bungee, VT],
           timeline: () => Film.shot(Switch, Effect.sleep("0.4 seconds")),
         }),
       )
@@ -318,7 +310,7 @@ describe("corte check", () => {
         Film.prepare(
           Film.make({
             video: { width: 320, height: 180, fps: 10 },
-            assets: { fonts: [...(assets.fonts ?? []), Bungee] },
+            fonts: [...(assets.fonts ?? []), Bungee],
             timeline: () => Film.shot(Tick(fixed, curved), Effect.sleep("1 second")),
           }),
         ).pipe(Effect.flatMap((prepared) => Check.check(prepared)))
@@ -365,7 +357,7 @@ describe("corte check", () => {
         Film.prepare(
           Film.make({
             video: { width: 320, height: 180, fps: 10 },
-            assets,
+            fonts: assets.fonts,
             timeline: () => Film.shot(Screen(fixed, hidden), Effect.sleep("1 second")),
           }),
         ).pipe(Effect.flatMap((prepared) => Check.check(prepared, { safeArea: 0.05 })))
@@ -420,7 +412,7 @@ describe("corte check", () => {
           Film.prepare(
             Film.make({
               video: { width: 320, height: 180, fps: 10 },
-              assets,
+              fonts: assets.fonts,
               timeline: () => Film.shot(Screen(inside), Effect.sleep("1 second")),
             }),
           ).pipe(Effect.flatMap((prepared) => Check.check(prepared)))
@@ -468,7 +460,7 @@ describe("corte check", () => {
         const { picture } = yield* Film.prepare(
           Film.make({
             video: { width: 320, height: 180, fps: 10 },
-            assets: { fonts: [...(assets.fonts ?? []), Bungee] },
+            fonts: [...(assets.fonts ?? []), Bungee],
             timeline: () => Film.shot(Counter, Effect.sleep("1 second")),
           }),
         ).pipe(Effect.flatMap((prepared) => Check.check(prepared)))
@@ -537,7 +529,7 @@ describe("corte check", () => {
       return yield* Film.prepare(
         Film.make({
           video: { width: 320, height: 180, fps: 10 },
-          assets: { fonts: [Assets.font("Body", inter), ...fonts] },
+          fonts: [Assets.font("Body", inter), ...fonts],
           timeline: () => Film.shot(Card, Effect.sleep("1 second")),
         }),
       )
@@ -604,7 +596,7 @@ describe("corte check", () => {
         )
         expect(picture[0]?.node).toBe("r.0")
         expect(picture[0]?.message).toBe(
-          'Image "Logo0" at r.0 sets text in "Arial", which none of assets.fonts is, so it\'s drawn in "Inter" instead: declare a font by that name in assets.fonts, its own file (Assets.font("Arial", file)) or a Google face with its metrics ({ name: "Arial" }), or export the SVG\'s text as paths',
+          'Image "Logo0" at r.0 sets text in "Arial", which none of the film’s fonts match, so it\'s drawn in "Inter" instead: include a face by that name in Film.make({ fonts }), its own file (Assets.font("Arial", file)) or a Google face with its metrics ({ name: "Arial" }), or export the SVG\'s text as paths',
         )
       }).pipe(Effect.scoped, Effect.provide(services)),
     )
@@ -685,7 +677,7 @@ describe("corte check", () => {
       const { picture } = yield* Film.prepare(
         Film.make({
           video: { width: 320, height: 180, fps: 10 },
-          assets,
+          fonts: assets.fonts,
           timeline: () => Film.shot(Shifted, Effect.sleep("1 second")),
         }),
       ).pipe(Effect.flatMap((prepared) => Check.check(prepared)))
@@ -720,7 +712,7 @@ describe("corte check", () => {
       const prepared = yield* Film.prepare(
         Film.make({
           video: { width: 200, height: 200, fps: 10 },
-          assets,
+          fonts: assets.fonts,
           timeline: () => Film.shot(Cropped, Effect.sleep("0.1 seconds")),
         }),
       )
@@ -746,7 +738,7 @@ describe("corte check", () => {
       const prepared = yield* Film.prepare(
         Film.make({
           video: { width: 200, height: 100, fps: 10 },
-          assets,
+          fonts: assets.fonts,
           timeline: () => Film.shot(Collapsed, Effect.sleep("0.1 seconds")),
         }),
       )
@@ -773,7 +765,7 @@ describe("corte check", () => {
       const prepared = yield* Film.prepare(
         Film.make({
           video: { width: 200, height: 100, fps: 10 },
-          assets,
+          fonts: assets.fonts,
           timeline: () => Film.shot(Masked, Effect.sleep("0.1 seconds")),
         }),
       )
@@ -832,7 +824,7 @@ describe("corte check", () => {
       const prepared = yield* Film.prepare(
         Film.make({
           video: { width: 200, height: 300, fps: 10 },
-          assets,
+          fonts: assets.fonts,
           timeline: () => Film.shot(Faded, Effect.sleep("0.1 seconds")),
         }),
       )
@@ -870,7 +862,7 @@ describe("corte check", () => {
       const prepared = yield* Film.prepare(
         Film.make({
           video: { width: 200, height: 100, fps: 10 },
-          assets,
+          fonts: assets.fonts,
           timeline: () => Film.shot(Counter, Effect.sleep("0.5 seconds")),
         }),
       )
@@ -908,7 +900,7 @@ describe("corte check", () => {
       const prepared = yield* Film.prepare(
         Film.make({
           video: { width: 200, height: 100, fps: 10 },
-          assets,
+          fonts: assets.fonts,
           timeline: () => Film.shot(Blink, Effect.sleep("0.6 seconds")),
         }),
       )
@@ -934,7 +926,7 @@ describe("corte check", () => {
       const prepared = yield* Film.prepare(
         Film.make({
           video: { width: 200, height: 80, fps: 10 },
-          assets,
+          fonts: assets.fonts,
           timeline: () => Film.shot(Slow, Effect.sleep("16 seconds")),
         }),
       )
@@ -960,7 +952,7 @@ describe("corte check", () => {
       const prepared = yield* Film.prepare(
         Film.make({
           video: { width: 200, height: 80, fps: 10 },
-          assets,
+          fonts: assets.fonts,
           timeline: () => Film.shot(Clipped, Effect.sleep("0.5 seconds")),
         }),
       )
@@ -982,7 +974,7 @@ describe("corte check", () => {
       const prepared = yield* Film.prepare(
         Film.make({
           video: { width: 200, height: 200, fps: 10 },
-          assets,
+          fonts: assets.fonts,
           timeline: () =>
             Effect.gen(function* () {
               yield* Film.shot(Long, Effect.sleep("1 second"))
@@ -1038,7 +1030,7 @@ describe("corte check", () => {
         const prepared = yield* Film.prepare(
           Film.make({
             video: { width: 300, height: 200, fps: 10 },
-            assets,
+            fonts: assets.fonts,
             timeline: () => Film.shot(Squeezed, Effect.sleep("0.6 seconds")),
           }),
         )
@@ -1097,7 +1089,7 @@ describe("corte check", () => {
       const prepared = yield* Film.prepare(
         Film.make({
           video: { width: 80, height: 40, fps: 10 },
-          assets,
+          fonts: assets.fonts,
           timeline: () =>
             Effect.gen(function* () {
               yield* Film.shot(Intro, Effect.sleep("1 second"))

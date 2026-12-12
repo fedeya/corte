@@ -4,11 +4,11 @@ summary: Fonts, lines, wrapping, fitting, boxes, badges, text on a curve, rows, 
 order: 4
 ---
 
-corte reads each declared font's metrics, so it knows how wide text is before anything is drawn. That's what lets it wrap lines, size boxes and lay things out in rows, columns and grids without you measuring.
+corte reads each font's metrics, so it knows how wide text is before anything is drawn. That's what lets it wrap lines, size boxes and lay things out in rows, columns and grids without you measuring.
 
 ## Fonts
 
-A font face is a value, like an image: make it once, declare it in `assets.fonts`, and set it with `.style({ font })`. `GoogleFonts` has one function per Google Fonts family, named as `next/font/google` names them. `Assets.font` loads a file of your own.
+A font face is a value, like an image: pass it directly to `.style({ font })`. `GoogleFonts` has one function per Google Fonts family, named as `next/font/google` names them. `Assets.font` loads a file of your own.
 
 ```ts
 import { Effect } from "effect"
@@ -31,14 +31,14 @@ const Title = Video.view({
 export default Film.entry(
   Film.make({
     video: { width: 1920, height: 1080, fps: 30 },
-    assets: { fonts: [Body, Bold, Code, Brand] },
+    fonts: [Body, Brand],
     timeline: () => Film.shot(Title, Effect.void, { length: "2 seconds" }),
   }),
 )
 ```
 
 - One value is one face. A weight or an italic is its own value: `GoogleFonts.Lora({ weight: 500, style: "italic" })`. A weight the family doesn't have doesn't compile.
-- Text without a `font` uses the first declared face. A film that declares none uses Inter.
+- A label, span or `Text.layout` loads its own face on demand. In `Film.make`, the optional `fonts` list sets the default face first, then the fallbacks for missing characters. SVG text can refer to these faces by name. Omit the list for Inter.
 - Google fonts download once into corte's cache (`$CORTE_CACHE`, or `~/.cache/corte`) and work offline after that.
 - `Assets.font(name, url)` reads a TTF, OTF, WOFF or WOFF2. The name is yours: it's what the film and an imported SVG's `font-family` call the face. A collection of faces (`.ttc`, `.otc`) needs the one you want, by its full or PostScript name, as CSS's `local()` names one: `Assets.font("Kanji", url, { face: "Noto Sans CJK JP Bold" })`.
 - corte never falls back to system fonts, so a render looks the same everywhere.
@@ -379,7 +379,7 @@ A layout that contradicts itself, such as a size of `"fill"` where nothing bound
 
 When a view needs to know where the letters go, lay the text out with `Text.layout` and draw the label from it with `h.label.layout`. The layout is a value: the text's box, its lines (each with its stretch of the text, its baseline and its width) and its clusters (each letter, ligature or emoji the shaper keeps together, with where it starts, how far it advances, and its glyphs' outline as a `Path.Region`). It's laid out by the same engine as a label, so the label drawn from it sets every letter where the layout says, and what the view draws from the layout stays on its letters when the style changes. `Text.find(layout, "word")` finds a word's clusters by its text.
 
-`Text.layout` returns a `Result`: it fails with a `TextLayoutError` when a face isn't declared in the film's fonts. After `.layout`, a label's style takes only how it's painted and moves, and its geometry only where it goes; its children, if it has any, split the layout's text into spans that paint and move.
+With `Video.Fonts`, the film loads the faces passed to `Text.layout` before the frame is ready. Reading a bad file fails that frame. Outside a view, load the faces with `Assets.fonts` first. The `Result` from `Text.layout` reports a `TextLayoutError` if a face is missing. After `.layout`, a label's style takes only how it's painted and moves, and its geometry only where it goes; its children, if it has any, split the layout's text into spans that paint and move.
 
 ```ts
 import { Result } from "effect"

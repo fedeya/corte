@@ -114,4 +114,4 @@ export const shot = ({ title, titleEdits }: typeof Input.Type, options?: { reado
     options,
   )
 
-export default Film.make({ video, props: Input, assets: files, timeline: shot }).pipe(Film.entry)
+export default Film.make({ video, props: Input, fonts: files.fonts, timeline: shot }).pipe(Film.entry)

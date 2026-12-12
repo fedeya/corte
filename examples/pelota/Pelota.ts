@@ -150,7 +150,7 @@ const timeline = Effect.gen(function* () {
   )
 })
 
-export default Film.make({ video: { width, height, fps: 30 }, assets, timeline: () => timeline }).pipe(
+export default Film.make({ video: { width, height, fps: 30 }, fonts: assets.fonts, timeline: () => timeline }).pipe(
   Film.provide([
     Tempo.layer({ bpm: 96 }),
     Narrator.toLayer(Speech.model("kokoro", { voice: "af_heart" })),

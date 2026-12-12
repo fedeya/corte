@@ -27,7 +27,7 @@ const Black = Video.view({ name: "Black", view: (h) => h.group() })
 const film = <E>(play: Effect.Effect<void, E, Film.Timeline>) =>
   Film.make({
     video: format,
-    assets,
+    fonts: assets.fonts,
     timeline: () => Film.shot(Black, Effect.andThen(play, Film.until(Moment.makeUnsafe("1.8 seconds")))),
   })
 

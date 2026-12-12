@@ -19,7 +19,7 @@ const Dot = Video.view({
 })
 const film = Film.make({
   video: { width: 64, height: 32, fps: 10 },
-  assets: { fonts: [Assets.font("Inter", inter)] },
+  fonts: [Assets.font("Inter", inter)],
   timeline: () => Film.shot(Dot, Effect.void, { length: "1 second" }),
 })
 const prepare = Effect.gen(function* () {

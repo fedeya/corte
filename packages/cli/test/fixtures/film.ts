@@ -26,7 +26,7 @@ const take = stereoPcm16(24_000, 2400).bytes
 
 const film = Film.make({
   video: { width: 40, height: 20, fps: 10 },
-  assets,
+  fonts: assets.fonts,
   timeline: () =>
     Effect.gen(function* () {
       // At least a second, and a little longer while its program runs.

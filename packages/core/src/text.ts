@@ -1,7 +1,7 @@
 import * as Result from "effect/Result"
 import * as Schema from "effect/Schema"
 import * as Path from "./path.ts"
-import type * as Assets from "./render/assets.ts"
+import * as Assets from "./render/assets.ts"
 import type * as Drawn from "./render/drawn.ts"
 import * as Laying from "./render/layout.ts"
 import { layoutText, offsetsOf } from "./render/text-lines.ts"
@@ -17,7 +17,7 @@ import * as Metrics from "./text/metrics.ts"
  */
 export const Style = Schema.Struct({
   fontSize: Scene.TextStyle.fields.fontSize,
-  /** A font key declared in the film's assets: the default font without one. */
+  /** The face to measure. Omit it for the film’s default. */
   family: Scene.TextStyle.fields.family,
   letterSpacing: Scene.TextStyle.fields.letterSpacing,
   lineHeight: Scene.TextStyle.fields.lineHeight,
@@ -104,6 +104,8 @@ export type Cluster = typeof Cluster.Type
  * @category models
  */
 export const Layout = Schema.Struct({
+  /** Explicit faces to load when a shot passes this layout to another view. */
+  faces: Schema.optionalKey(Schema.Array(Assets.FontFile)),
   text: Schema.String,
   runs: Schema.optional(Schema.NonEmptyArray(Run)),
   style: Style,
@@ -129,8 +131,8 @@ export class TextLayoutError extends Schema.TaggedError<TextLayoutError>()("Text
 }) {
   override get message(): string {
     return this.reason === "NoFonts"
-      ? "No fonts are loaded to lay text out with: declare them in the film's assets.fonts and read them with Video.Fonts"
-      : `The font "${this.font ?? ""}" isn't declared: add it to the film's assets.fonts`
+      ? "No fonts are loaded to lay text out with: pass a font and read Video.Fonts, or set fonts in Film.make"
+      : `The font "${this.font ?? ""}" is unavailable: use Video.Fonts in a view or load the face with Assets.fonts`
   }
 }
 
@@ -141,6 +143,7 @@ export class TextLayoutError extends Schema.TaggedError<TextLayoutError>()("Text
  */
 export interface RunInput {
   readonly text: string
+  readonly family?: never
   readonly font?: Assets.FontFile | undefined
   readonly fontSize?: number | undefined
 }
@@ -154,6 +157,7 @@ export interface RunInput {
  */
 export interface Options {
   readonly fonts: Metrics.Fonts
+  readonly family?: never
   readonly font?: Assets.FontFile | undefined
   readonly fontSize: number
   readonly letterSpacing?: number | undefined
@@ -227,12 +231,27 @@ export const layout = (
   options: Options,
 ): Result.Result<Layout, TextLayoutError> => {
   const { fonts } = options
-  if (fonts.defaultFamily === undefined) return Result.fail(new TextLayoutError({ reason: "NoFonts" }))
+  const faces = new Set<Assets.FontFile>()
+  if (options.font !== undefined) faces.add(options.font)
+  if (typeof content !== "string") {
+    for (const part of content) {
+      if (typeof part !== "string" && part.font !== undefined) faces.add(part.font)
+    }
+  }
+  for (const face of faces) Metrics.request(fonts, face)
+  const first =
+    typeof content !== "string" && content.every((part) => typeof part !== "string" && part.font !== undefined)
+      ? content[0]
+      : undefined
+  const base = options.font ?? (typeof first === "string" ? undefined : first?.font)
+  if (fonts.defaultFamily === undefined && base === undefined) {
+    return Result.fail(new TextLayoutError({ reason: "NoFonts" }))
+  }
   const declared = (font: Assets.FontFile | undefined): Result.Result<string | undefined, TextLayoutError> =>
-    font === undefined || fonts.families[font.name] !== undefined
+    font === undefined || Metrics.metricsOf(fonts, font.name) !== undefined
       ? Result.succeed(font?.name)
       : Result.fail(new TextLayoutError({ reason: "UndeclaredFont", font: font.name }))
-  const family = declared(options.font)
+  const family = declared(base)
   if (Result.isFailure(family)) return Result.fail(family.failure)
   const pieces =
     typeof content === "string" ? undefined : content.map((part) => (typeof part === "string" ? { text: part } : part))
@@ -257,15 +276,14 @@ export const layout = (
     ...(options.maxLines === undefined ? {} : { maxLines: options.maxLines }),
     ...(options.minFontSize === undefined ? {} : { minFontSize: options.minFontSize }),
   }
-  return Result.succeed(
-    laidOut({
-      text,
-      ...(firstRun === undefined ? {} : { runs: [firstRun, ...otherRuns] }),
-      style,
-      ...(options.width === undefined ? {} : { wrap: options.width }),
-      fonts,
-    }),
-  )
+  const measured = laidOut({
+    text,
+    ...(firstRun === undefined ? {} : { runs: [firstRun, ...otherRuns] }),
+    style,
+    ...(options.width === undefined ? {} : { wrap: options.width }),
+    fonts,
+  })
+  return Result.succeed(faces.size === 0 ? measured : { ...measured, faces: [...faces] })
 }
 
 /** Where a layout's text goes once laid out, from what it was laid out from. */

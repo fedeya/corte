@@ -69,7 +69,7 @@ it.effect("shares the shot's moment, and each window's, with the components belo
   Effect.gen(function* () {
     const film = Film.make({
       video: format,
-      assets,
+      fonts: assets.fonts,
       timeline: () =>
         Effect.gen(function* () {
           yield* Film.shot(Reel, Effect.sleep("0.4 seconds"), { key: "a" })
@@ -112,7 +112,7 @@ it.effect("opens and closes a window on the film's moments, on the frames they f
     })
     const film = Film.make({
       video: format,
-      assets,
+      fonts: assets.fonts,
       timeline: () =>
         Effect.gen(function* () {
           yield* Film.shot(Reel, Effect.sleep("1 second"))
@@ -232,7 +232,7 @@ it.effect("draws a whole film from the moment and the fonts, with no props", () 
     })
     const whole = Film.make({
       video: format,
-      assets,
+      fonts: assets.fonts,
       timeline: () => Film.shot(Measured, Effect.void, { length: "0.6 seconds" }),
     })
     const prepared = yield* Film.prepare(whole, undefined)
@@ -261,7 +261,7 @@ it.effect("draws at a moment of its own, whatever the moment around it", () =>
     })
     const whole = Film.make({
       video: format,
-      assets,
+      fonts: assets.fonts,
       timeline: () => Film.shot(Callback, Effect.void, { length: "0.6 seconds" }),
     })
     const prepared = yield* Film.prepare(whole, undefined)
@@ -321,7 +321,7 @@ it.effect("lands a window drawn at a frame's age, and a held pose, on that frame
       const prepared = yield* Film.prepare(
         Film.make({
           video: { ...format, fps },
-          assets,
+          fonts: assets.fonts,
           timeline: () => Film.shot(Jump, Effect.void, { length: "3 seconds" }),
         }),
         undefined,
@@ -532,7 +532,7 @@ it.effect("draws each shot of a film alone as the film draws it, on every frame 
         yield* Film.shot(Staged, Effect.as(Effect.sleep("0.23 seconds"), { title: "Act I" }), { shares: Stage })
         yield* Film.shot(C, Effect.sleep("0.55 seconds"), { transition: Transition.wipe("0.1 seconds") })
       })
-    const prepared = yield* Film.prepare(Film.make({ video: { ...viewport, fps }, assets, timeline }))
+    const prepared = yield* Film.prepare(Film.make({ video: { ...viewport, fps }, fonts: assets.fonts, timeline }))
     const views = [A, B, C, Staged]
     // The frames a transition blends, where the film draws two shots.
     const blending = new Set(
@@ -607,7 +607,7 @@ it.effect("finds a view's shot as corte frame --shot does: keyed by its name, el
         yield* Film.shot(Plain, Effect.sleep("0.3 seconds"), { key: "first" })
         yield* Film.shot(Plain, Effect.sleep("0.3 seconds"), { key: "second" })
       })
-    const prepared = yield* Film.prepare(Film.make({ video: format, assets, timeline }))
+    const prepared = yield* Film.prepare(Film.make({ video: format, fonts: assets.fonts, timeline }))
     const title = prepared.shots.find(({ key }) => key === "Title")
     expect(title).toBeDefined()
 
@@ -664,7 +664,7 @@ it.effect("starts a caption clock at its cue and keeps the film moment", () =>
     })
     const whole = Film.make({
       video: format,
-      assets,
+      fonts: assets.fonts,
       timeline: () =>
         Film.shot(
           Reel,
@@ -709,7 +709,7 @@ it.effect("hands burned-in captions the film's cut, to style one by the shot it'
     })
     const whole = Film.make({
       video: format,
-      assets,
+      fonts: assets.fonts,
       timeline: () =>
         Effect.gen(function* () {
           yield* Film.shot(Day, Effect.andThen(Voice.say("hi", { wait: false }), Effect.sleep("0.3 seconds")))
@@ -824,7 +824,7 @@ it.effect("takes slow motion and unkeyed windows", () =>
     })
     const whole = Film.make({
       video: format,
-      assets,
+      fonts: assets.fonts,
       timeline: () => Film.shot(Slow, Effect.void, { length: "0.6 seconds" }),
     })
     const prepared = yield* Film.prepare(whole, undefined)

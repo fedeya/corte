@@ -691,9 +691,11 @@ pub struct TextBounds {
 #[napi]
 impl SkiaText {
     #[napi(constructor)]
-    pub fn new(fonts: Vec<Uint8Array>) -> Result<Self> {
+    pub fn new(fonts: Vec<Uint8Array>, fallback_count: Option<u32>) -> Result<Self> {
+        let count = fallback_count.map_or(fonts.len(), |n| n as usize);
         let assets =
-            Assets::new(fonts.iter().map(|font| font.to_vec()).collect()).map_err(failure)?;
+            Assets::with_fallbacks(fonts.iter().map(|font| font.to_vec()).collect(), count)
+                .map_err(failure)?;
         Ok(Self { assets })
     }
 
@@ -879,6 +881,16 @@ impl SkiaRasterizer {
             .as_mut()
             .ok_or_else(|| Error::from_reason("Skia renderer is closed"))?;
         Arc::make_mut(snapshot).images.insert(href, picture);
+        Ok(())
+    }
+
+    #[napi]
+    pub fn use_fonts(&self, measured: &SkiaText) -> Result<()> {
+        let mut assets = self.lock();
+        let snapshot = assets
+            .as_mut()
+            .ok_or_else(|| Error::from_reason("Skia renderer is closed"))?;
+        Arc::make_mut(snapshot).use_fonts(&measured.assets);
         Ok(())
     }
 

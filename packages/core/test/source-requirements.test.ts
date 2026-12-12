@@ -48,7 +48,7 @@ const shownWith = (gray: Pixels.Source<Record<never, never>>) =>
 
 const film = Film.make({
   video: { width: 20, height: 20, fps: 10 },
-  assets: fonts,
+  fonts: fonts.fonts,
   timeline: () =>
     Effect.gen(function* () {
       const gray = yield* Gray.prepare
