@@ -1,9 +1,9 @@
-//! A recording: frames drawn straight into the processes that encode them. JavaScript describes
+//! A recording: frames drawn straight into their encoders. JavaScript describes
 //! each frame the recording asks for and hears of it once it's with its encoder; the pixels stay
 //! here, drawn, converted and written on threads of the recording's own.
 //!
-//! A recording is made of parts, each a run of consecutive frames and the command that encodes
-//! it, fed on its standard input. A few parts are encoded at once, so their frames are asked for
+//! A recording is made of parts. Each writer feeds consecutive frames to a native encoder or
+//! to a command on stdin. A few parts are encoded at once, so their frames are asked for
 //! in turns, and each part's frames, drawn several at once, are written in order.
 
 use std::collections::{BTreeMap, VecDeque};
@@ -23,6 +23,17 @@ use super::{
     gpu_workers_at_least, prepared_spaces, rgba_into_yuv420, yuv420_bytes,
 };
 
+/// A video-only MP4 piece that can be encoded in this writer.
+#[napi(object)]
+pub struct H264 {
+    pub file: String,
+    pub num: i32,
+    pub den: i32,
+    pub threads: i32,
+    pub preset: String,
+    pub crf: String,
+}
+
 /// A run of consecutive frames and the command that encodes it.
 #[napi(object)]
 pub struct RecordPart {
@@ -31,6 +42,7 @@ pub struct RecordPart {
     pub frames: u32,
     /// The program and its arguments. It reads the frames on its standard input.
     pub command: Vec<String>,
+    pub h264: Option<H264>,
 }
 
 #[napi(object)]
@@ -140,6 +152,8 @@ struct Part {
     start: u32,
     end: u32,
     command: Vec<String>,
+    #[cfg(libav)]
+    h264: Option<H264>,
     /// The next frame to ask for, and the next to write.
     ask: u32,
     write: u32,
@@ -342,12 +356,46 @@ fn signal_of(_status: ExitStatus) -> Option<String> {
     None
 }
 
-/// Runs a part's process and writes it the part's frames, in order, as they're drawn.
-fn write_part(shared: &Arc<Shared>, at: usize) {
-    let command = shared.lock().parts[at].command.clone();
-    let end = |status: Option<ExitStatus>, unavailable: Option<String>, stderr: String| {
+/// Feed either writer in order, returning false on cancellation. Only a successful
+/// write gives a slot back to the scheduler, so neither path can run ahead.
+fn feed_part<E>(
+    shared: &Arc<Shared>,
+    at: usize,
+    mut write: impl FnMut(&[u8]) -> std::result::Result<(), E>,
+) -> std::result::Result<bool, E> {
+    loop {
+        let frame = {
+            let mut state = shared.lock();
+            loop {
+                if state.failure.is_some() || state.closed {
+                    return Ok(false);
+                }
+                let part = &mut state.parts[at];
+                if part.write == part.end {
+                    return Ok(true);
+                }
+                let next = part.write;
+                if let Some(frame) = part.ready.remove(&next) {
+                    break frame;
+                }
+                state = shared.ready.wait(state).unwrap_or_else(PoisonError::into_inner);
+            }
+        };
+        let wrote = write(&frame);
+        Shared::give(&shared.fed, frame, 4 * shared.encoding * shared.room);
+        wrote?;
         let mut state = shared.lock();
-        let code = status.and_then(|status| status.code());
+        let part = &mut state.parts[at];
+        part.write += 1;
+        part.in_works -= 1;
+        schedule(shared, &mut state);
+    }
+}
+
+/// Open a writer for the part, then feed it the frames in order as they are drawn.
+fn write_part(shared: &Arc<Shared>, at: usize) {
+    let end = |code: Option<i32>, signal: Option<String>, unavailable: Option<String>, stderr: String| {
+        let mut state = shared.lock();
         let part = &mut state.parts[at];
         part.ended = true;
         part.running = false;
@@ -362,7 +410,7 @@ fn write_part(shared: &Arc<Shared>, at: usize) {
         state.ended.push(EndedPart {
             part: at as u32,
             code,
-            signal: status.and_then(signal_of),
+            signal,
             unavailable,
             stderr,
             whole,
@@ -375,8 +423,26 @@ fn write_part(shared: &Arc<Shared>, at: usize) {
         }
         shared.tell(&mut state);
     };
+    #[cfg(libav)]
+    {
+        let spec = shared.lock().parts[at].h264.take();
+        if let Some(opened) = spec.and_then(|spec| super::av::Encoder::try_open(shared.size, &spec)) {
+            let result = opened.and_then(|mut encoder| {
+                if feed_part(shared, at, |frame| encoder.write(frame))? {
+                    encoder.finish()
+                } else {
+                    Err("encoding cancelled".into())
+                }
+            });
+            return match result {
+                Ok(()) => end(Some(0), None, None, String::new()),
+                Err(reason) => end(Some(1), None, None, reason),
+            };
+        }
+    }
+    let command = shared.lock().parts[at].command.clone();
     let Some((program, arguments)) = command.split_first() else {
-        return end(None, Some("no command".to_owned()), String::new());
+        return end(None, None, Some("no command".to_owned()), String::new());
     };
     let mut child = match Command::new(program)
         .args(arguments)
@@ -386,7 +452,7 @@ fn write_part(shared: &Arc<Shared>, at: usize) {
         .spawn()
     {
         Ok(child) => child,
-        Err(error) => return end(None, Some(error.to_string()), String::new()),
+        Err(error) => return end(None, None, Some(error.to_string()), String::new()),
     };
     let said = Arc::new(Mutex::new(Vec::new()));
     let reading = child.stderr.take().map(|stderr| {
@@ -398,39 +464,9 @@ fn write_part(shared: &Arc<Shared>, at: usize) {
     // for an instant at a time, never while it waits.
     let child = Arc::new(Mutex::new(child));
     shared.lock().parts[at].process = Some(Arc::clone(&child));
-    let mut stopped = false;
-    loop {
-        let frame = {
-            let mut state = shared.lock();
-            loop {
-                if state.failure.is_some() || state.closed {
-                    stopped = true;
-                    break None;
-                }
-                let part = &mut state.parts[at];
-                if part.write == part.end {
-                    break None;
-                }
-                let next = part.write;
-                if let Some(frame) = part.ready.remove(&next) {
-                    break Some(frame);
-                }
-                state = shared.ready.wait(state).unwrap_or_else(PoisonError::into_inner);
-            }
-        };
-        let Some(frame) = frame else { break };
-        let wrote = stdin.as_mut().is_some_and(|stdin| stdin.write_all(&frame).is_ok());
-        Shared::give(&shared.fed, frame, 4 * shared.encoding * shared.room);
-        if !wrote {
-            // The process ended early: its exit code and what it said tell why.
-            break;
-        }
-        let mut state = shared.lock();
-        let part = &mut state.parts[at];
-        part.write += 1;
-        part.in_works -= 1;
-        schedule(shared, &mut state);
-    }
+    let stopped = matches!(feed_part(shared, at, |frame| {
+        stdin.as_mut().ok_or(())?.write_all(frame).map_err(|_| ())
+    }), Ok(false));
     drop(stdin);
     if stopped {
         let _ = child.lock().unwrap_or_else(PoisonError::into_inner).kill();
@@ -454,7 +490,7 @@ fn write_part(shared: &Arc<Shared>, at: usize) {
         let said = said.lock().unwrap_or_else(PoisonError::into_inner);
         String::from_utf8_lossy(&said[said.len().saturating_sub(SAID)..]).into_owned()
     };
-    end(status, None, stderr);
+    end(status.and_then(|s| s.code()), status.and_then(signal_of), None, stderr);
 }
 
 // Sample only what the progress view shows. Expanding a whole YUV frame here
@@ -854,6 +890,8 @@ impl SkiaRasterizer {
                 start: part.start,
                 end: next,
                 command: part.command,
+                #[cfg(libav)]
+                h264: part.h264.filter(|_| options.yuv),
                 ask: part.start,
                 write: part.start,
                 in_works: 0,
