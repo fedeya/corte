@@ -80,7 +80,7 @@ it.effect("fades groups, clips them, and paints ellipses, strokes and gradients"
     const { at } = yield* raster(
       { _tag: "Group", opacity: 0.5, clip: { x: 0, y: 0, width: 50, height: 50 }, children: [white] },
       Scene.Ellipse({ at: { x: 150, y: 25 }, anchor: "center", width: 40, height: 40, fill: "#00FF00" }),
-      Scene.Path({ d: "M 60 80 L 140 80", stroke: { color: "#0000FF", width: 6 } }),
+      Scene.Path({ d: "M 60 80 L 140 80", stroke: { paint: "#0000FF", width: 6 } }),
       Scene.Rect({
         at: { x: 0, y: 90 },
         width: 200,
@@ -139,7 +139,7 @@ const Outline = Video.view({
     h.group(
       h.rect
         .geometry({ at: { x: 40, y: 20 }, width: 120, height: 60 })
-        .style({ stroke: { color: "#FF0000", width: 6 } }),
+        .style({ stroke: { paint: "#FF0000", width: 6 } }),
       // Neither fill nor stroke: valid, and nothing to see.
       h.rect.geometry({ at: { x: 0, y: 0 }, width: 200, height: 100 }),
     ),
@@ -209,13 +209,13 @@ it.effect("fades a fill, a stroke and both together at the shape's opacity", () 
         root: Scene.Group({
           children: [
             Scene.Rect({ at: { x: 0, y: 0 }, width: 10, height: 10, fill: "#FF0000", fillOpacity: 0.5, opacity: 0.5 }),
-            Scene.Path({ d: "M12 6H28M20 0V12", stroke: { color: "#00FF00", width: 4 }, opacity: 0.5 }),
+            Scene.Path({ d: "M12 6H28M20 0V12", stroke: { paint: "#00FF00", width: 4 }, opacity: 0.5 }),
             Scene.Rect({
               at: { x: 40, y: 4 },
               width: 12,
               height: 12,
               fill: "#FF0000",
-              stroke: { color: "#0000FF", width: 4 },
+              stroke: { paint: "#0000FF", width: 4 },
               opacity: 0.5,
             }),
           ],
@@ -283,7 +283,7 @@ it.effect("compiles spans, shapes, opacity and clips from an Effect UI view", ()
           h.ellipse
             .geometry({ at: { x: 20, y: 20 }, anchor: "center", width: 16, height: 16 })
             .style({ fill: "#DCFF47" }),
-          h.path.d("M 0 0 L 10 10").style({ stroke: { color: "#FFFFFF", width: 2 } }),
+          h.path.d("M 0 0 L 10 10").style({ stroke: { paint: "#FFFFFF", width: 2 } }),
           h.label
             .geometry({ at: { x: 100, y: 60 }, anchor: { x: "center", y: "baseline" } })
             .style({ fontSize: 20, fill: "#FFFFFF", opacity: 1, textAlign: "center" })

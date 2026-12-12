@@ -62,7 +62,7 @@ const DrawEyes = (h: Video.H, eyes: Eyes, seconds: number) => {
               .style({ fill: "#FFEEE6" }),
             h.path
               .source(`M ${x - eye.rx} ${y + 4} Q ${x} ${y + 12} ${x + eye.rx} ${y + 4}`)
-              .style({ stroke: { color: "#1A1A1A", width: 3, cap: "round" } }),
+              .style({ stroke: { paint: "#1A1A1A", width: 3, cap: "round" } }),
           )
         case "spiral":
           return h.group.style({ clip: { d: clip } }).children(
@@ -73,7 +73,7 @@ const DrawEyes = (h: Video.H, eyes: Eyes, seconds: number) => {
               .children(
                 h.path
                   .source(spiral(0, 0, eye.rx + 3, seconds * 15 * (index === 0 ? 1 : -1)))
-                  .style({ stroke: { color: "#000000", width: 2.6 } }),
+                  .style({ stroke: { paint: "#000000", width: 2.6 } }),
               ),
           )
         case "pinned":
@@ -170,7 +170,7 @@ export const Skin = (
             h.rect
               .geometry({ width: "fill", height: "fill" })
               .style({
-                fill: Scene.Gradient.Linear({
+                fill: Scene.Paint.Linear({
                   from: { x: 0, y: 0 },
                   to: { x: "100%", y: "100%" },
                   stops: Array.from({ length: 7 }, (_, index) => ({

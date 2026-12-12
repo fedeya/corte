@@ -34,6 +34,7 @@ import { PictureSizes, type SceneTreeError } from "./effect-ui/renderer.ts"
 import type { Provided } from "./effect-ui/shared.ts"
 import * as Internal from "./internal/film-impl.ts"
 import * as Decoded from "./internal/decoded.ts"
+import * as Tiles from "./internal/tiles.ts"
 import * as DrawnBy from "./internal/drawn-by.ts"
 import * as Measure from "./internal/measure.ts"
 import { type Nest, NestTypeId } from "./internal/nest.ts"
@@ -2391,6 +2392,18 @@ const prepare = Effect.fnUntraced(function* <E, R, C>(
     // the nest's, and a nest's own frame says where the nests it places go.
     const boxesOf = (frame: Scene.Frame) => Laying.lay(frame, assets.fonts, sizes).boxes
     // Only revisiting the same frame would lead back through the same references.
+    const painted = <N extends Scene.Node>(
+      given: N,
+      around: ReadonlyArray<NestFrame>,
+      boxes: Laying.Laid["boxes"],
+    ): Effect.Effect<N, PictureError> => {
+      const tiles = Tiles.of(given)
+      if (tiles.length === 0) return Effect.succeed(given)
+      return Effect.map(
+        Effect.forEach(tiles, (tile) => Effect.forEach(tile.children, (child) => node(child, around, boxes))),
+        (children) => DrawnBy.carry(given, Tiles.replace(given, children)),
+      )
+    }
     const node = (
       given: Scene.Node,
       around: ReadonlyArray<NestFrame>,
@@ -2439,7 +2452,7 @@ const prepare = Effect.fnUntraced(function* <E, R, C>(
           )
         }
         default:
-          return Effect.succeed(given)
+          return painted(given, around, boxes)
       }
     }
     const group = (
@@ -2449,13 +2462,15 @@ const prepare = Effect.fnUntraced(function* <E, R, C>(
     ): Effect.Effect<Scene.Group, PictureError> =>
       Effect.map(
         Effect.all({
+          style: painted(given, around, boxes),
           children: Effect.forEach(given.children, (child) => node(child, around, boxes)),
           mask:
             given.mask === undefined
               ? Effect.undefined
               : Effect.forEach(given.mask, (child) => node(child, around, boxes)),
         }),
-        ({ children, mask }) => DrawnBy.carry(given, { ...given, children, ...(mask === undefined ? {} : { mask }) }),
+        ({ children, mask, style }) =>
+          DrawnBy.carry(given, { ...style, children, ...(mask === undefined ? {} : { mask }) }),
       )
     return Effect.map(group(picture.root, ancestors, boxesOf(picture)), (root) => {
       const drawn = Scene.Frame({ width: picture.width, height: picture.height, root })

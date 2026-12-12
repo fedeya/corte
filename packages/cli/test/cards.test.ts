@@ -189,7 +189,7 @@ const cards: ReadonlyArray<Cards.Shown> = [
     fps: 30,
     width: 1280,
     height: 720,
-    version: 3,
+    version: 4,
     root: {
       _tag: "Group",
       children: [
@@ -487,7 +487,7 @@ describe("a command's card", () => {
         fps: 30,
         width: 40,
         height: 40,
-        version: 3,
+        version: 4,
         root: {
           _tag: "Group",
           children: [

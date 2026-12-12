@@ -135,7 +135,7 @@ it.effect("maps a layer's light along colors, and posterizes it to even steps", 
                 at: { x: 0, y: 0 },
                 width: 120,
                 height: 80,
-                fill: Scene.Gradient.Linear({
+                fill: Scene.Paint.Linear({
                   from: { x: 0, y: 0 },
                   to: { x: 120, y: 0 },
                   stops: [

@@ -106,12 +106,12 @@ export const box =
     speaker = true,
   }: {
     readonly fontSize?: number | undefined
-    readonly fill?: Scene.Fill | undefined
+    readonly fill?: Scene.Paint | undefined
     /** The color of the speaker's name, before the line, when its voice names one. */
-    readonly speakerFill?: Scene.Fill | undefined
+    readonly speakerFill?: Scene.Paint | undefined
     /** The face to set it in, declared in `assets.fonts`; the first of them by default. */
     readonly font?: Assets.FontFile | undefined
-    readonly background?: Scene.Fill | undefined
+    readonly background?: Scene.Paint | undefined
     /** The box's opacity. */
     readonly opacity?: number | undefined
     /** Distance from the frame's bottom edge to the last line's baseline. */

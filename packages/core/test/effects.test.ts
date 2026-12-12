@@ -38,7 +38,7 @@ const effects = frame(
     clip: { d: "M 80 60 L 120 60 L 80 110 Z" },
     children: [Scene.Rect({ at: { x: 70, y: 50 }, width: 60, height: 70, fill: white })],
   },
-  Scene.Path({ d: "M 140 85 L 190 85", stroke: { color: white, width: 6, dash: [50, 50], dashOffset: 25 } }),
+  Scene.Path({ d: "M 140 85 L 190 85", stroke: { paint: white, width: 6, dash: [50, 50], dashOffset: 25 } }),
 )
 
 it.effect("blurs, casts shadows, blends, masks, clips to paths and dashes strokes", () =>

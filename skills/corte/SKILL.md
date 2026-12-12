@@ -115,8 +115,8 @@ All commands accept `--json` (`{ ok: true, ... }` or `{ ok: false, code, next | 
   `Video.since(now, mark)`) and writes a length of time in words (`"0.4 seconds"`), never a bare
   number or a count of frames. `Video.frame(now)` is only for what changes on every frame (grain,
   a frame counter).
-- **Colors**: any opaque CSS Color 4 (`#RRGGBB`, `#RGB`, `oklch(...)`, `rgb(...)`, named colors);
-  transparency is always `opacity`.
+- **Paint colors** accept CSS colors with alpha, including `#RRGGBBAA`, `rgba(...)`,
+  `rgb(0 0 0 / 50%)` and `transparent`. Opacity multiplies the color's alpha.
 - **Fonts**: declare each weight in `assets.fonts` (`GoogleFonts.<Family>({ weight })` or static
   TTF/OTF/WOFF/WOFF2 via `Assets.font`; variable fonts mis-measure). No system fonts; fallback is
   Inter. Text `y` is baseline.

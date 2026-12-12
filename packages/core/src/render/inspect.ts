@@ -1,6 +1,7 @@
 // Scene inspection: where each laid-out node lands in frame pixels, what text fits or lacks
 // glyphs, and which view instances start at each node. Used by `corte inspect`, `check`,
 // `motion`, `frame --focus`, and `find`, sharing geometry and visibility rules from `geometry.ts`.
+import * as Tiles from "../internal/tiles.ts"
 import * as DrawnBy from "../internal/drawn-by.ts"
 import type * as Scene from "../scene.ts"
 import * as Metrics from "../text/metrics.ts"
@@ -33,6 +34,9 @@ export interface Laid {
   readonly node: string
   /** What it is: its tag in the scene IR, `Group`, `Text`, `Image`, and so on. */
   readonly kind: Scene.Node["_tag"]
+  /** Paint and stroke geometry before layout, with the same profile and range drawing reads. */
+  readonly fill?: Scene.Paint
+  readonly stroke?: Scene.Stroke
   /** The identifier a geometry reference can target. */
   readonly id?: string
   /** The oriented box, in corner order, and its enclosing rectangle in frame or texture pixels. */
@@ -238,11 +242,19 @@ export const layout = (scene: Scene.Frame, fonts: Metrics.Fonts, sizes: Layout.S
       const viewed = views.length === 0 ? entry : { ...entry, views, ...(painted === undefined ? {} : { painted }) }
       const at = {
         ...viewed,
+        ...(source !== undefined && "fill" in source && source.fill !== undefined ? { fill: source.fill } : {}),
+        ...(source !== undefined && "stroke" in source && source.stroke !== undefined ? { stroke: source.stroke } : {}),
         ...(place === undefined ? {} : { place }),
         ...(id === undefined ? {} : { id }),
         ...(geometry === undefined ? {} : { geometry }),
       }
       found.push(texture === undefined ? at : { ...at, texture })
+    }
+    if (box !== undefined) {
+      for (const { name, width, height, children } of Tiles.of(node)) {
+        const into = { node: path, name, width, height }
+        children.forEach((child, index) => visit(child, `${name}.${index}`, Geometry.identity, undefined, into, []))
+      }
     }
     // Along a curve, its characters are checked as any text's; it has no lines to fit or keep in.
     if (node._tag === "TextPath") {

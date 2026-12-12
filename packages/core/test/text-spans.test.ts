@@ -174,7 +174,7 @@ const at = (runs: NonNullable<Scene.Text["runs"]>, y: number) =>
 it.effect("a span moves with its gradient and its badge, as a node does", () =>
   Effect.gen(function* () {
     const { look } = yield* skia()
-    const rainbow = Scene.Gradient.Linear({
+    const rainbow = Scene.Paint.Linear({
       from: { x: 0, y: 0 },
       to: { x: 0, y: "100%" },
       stops: [

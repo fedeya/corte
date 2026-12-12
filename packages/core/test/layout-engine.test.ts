@@ -668,7 +668,7 @@ it.effect("grows a path in a viewBox to its least, keeping its aspect", () =>
       d: "M0 0 L100 100",
       viewBox: { x: 0, y: 0, width: 100, height: 100 },
       minWidth: 150,
-      stroke: { color: "#FFFFFF", width: 1 },
+      stroke: { paint: "#FFFFFF", width: 1 },
     })
     const { box } = yield* laidWith([art])
     expect(box(art)).toEqual({ x: 0, y: 0, width: 150, height: 150 })
@@ -692,7 +692,7 @@ it("measures a path by where its curves and arcs reach, not by where their contr
 
 it.effect("sizes a path without a viewBox by where its curve reaches", () =>
   Effect.gen(function* () {
-    const bump = Scene.Path({ d: "M0 0 C 0 100 100 100 100 0", stroke: { color: "#FFFFFF", width: 1 } })
+    const bump = Scene.Path({ d: "M0 0 C 0 100 100 100 100 0", stroke: { paint: "#FFFFFF", width: 1 } })
     const { box } = yield* laidWith([bump])
     expect(box(bump)).toEqual({ x: 0, y: 0, width: 100, height: 75 })
   }).pipe(Effect.provide(services)),
@@ -717,7 +717,7 @@ it.effect("sizes a path in a viewBox at its natural width by the aspect it's giv
       d: "M0 0 L100 100",
       viewBox: { x: 0, y: 0, width: 100, height: 100 },
       aspect: 2,
-      stroke: { color: "#FFFFFF", width: 1 },
+      stroke: { paint: "#FFFFFF", width: 1 },
     })
     const { box } = yield* laidWith([art])
     expect(box(art)).toEqual({ x: 0, y: 0, width: 100, height: 50 })

@@ -59,8 +59,8 @@ const Sleeve = Video.view({
   props: Schema.Struct({ outline: Schema.String, stitching: Schema.String }),
   view: (h) =>
     h.group(
-      h.path.source(h.props.outline).style({ fill: canvas, stroke: { color: seam, width: 1.5, join: "round" } }),
-      h.path.source(h.props.stitching).style({ stroke: { color: seam, width: 1.25, cap: "round" } }),
+      h.path.source(h.props.outline).style({ fill: canvas, stroke: { paint: seam, width: 1.5, join: "round" } }),
+      h.path.source(h.props.stitching).style({ stroke: { paint: seam, width: 1.25, cap: "round" } }),
     ),
 })
 
@@ -76,8 +76,8 @@ const Hand = Video.view({
           .source(
             "M -9 -6 L 0 -6 Q 5 -10 12 -7 L 25 -6 Q 30 -5 28 -2 Q 27 -1 14 -2 Q 19 0 18 3 Q 19 6 14 8 Q 8 12 1 7 L -9 7 Z",
           )
-          .style({ fill: skin, stroke: { color: darkSkin, width: 1, join: "round" } }),
-        h.path.source("M 14 -2 Q 10 -2 7 2 L 12 4").style({ stroke: { color: darkSkin, width: 1, cap: "round" } }),
+          .style({ fill: skin, stroke: { paint: darkSkin, width: 1, join: "round" } }),
+        h.path.source("M 14 -2 Q 10 -2 7 2 L 12 4").style({ stroke: { paint: darkSkin, width: 1, cap: "round" } }),
         h.path.source("M -11 -8 H -5 V 9 H -11 Z").style({ fill: seam }),
       ),
 })
@@ -125,10 +125,10 @@ const Profile = Video.view({
           .style({ fill: "#39322F" }),
         h.path
           .source("M -1 -10 Q -10 -15 -9 -4 Q -8 3 -1 3")
-          .style({ fill: skin, stroke: { color: darkSkin, width: 1 } }),
+          .style({ fill: skin, stroke: { paint: darkSkin, width: 1 } }),
         h.path
           .source("M 12 -19 Q 17 -22 21 -19 M 18 5 Q 22 6 24 4")
-          .style({ stroke: { color: "#523B32", width: 1.25, cap: "round" } }),
+          .style({ stroke: { paint: "#523B32", width: 1.25, cap: "round" } }),
         circle(h, { x: 18, y: -15 }, 2.5, "#332E2D"),
       ),
 })
@@ -173,10 +173,10 @@ const drawWorker = (h: Video.H, posed: ReturnType<typeof poseWorker>) => {
         h.path.source("M -16 -105 L -7 -94 L 9 -101 L 7 -107 Z").style({ fill: seam }),
         h.path
           .source("M 15 -75 Q 15 -60 13 -46 M -19 13 Q 0 20 23 16")
-          .style({ stroke: { color: seam, width: 1.5, cap: "round" } }),
+          .style({ stroke: { paint: seam, width: 1.5, cap: "round" } }),
         h.path
           .source("M -16 -39 L -2 -39 L -2 -23 L -15 -23 Z")
-          .style({ stroke: { color: seam, width: 1.5, join: "round" } }),
+          .style({ stroke: { paint: seam, width: 1.5, join: "round" } }),
       ),
     Sleeve(h, { props: { outline: paths.sleeve, stitching: paths.stitching } }),
     Hand(h, { props: joints.wrist }),
@@ -210,7 +210,7 @@ const Station = Video.view({
         h.rect
           .geometry({ at: { x: 0, y: 412 }, width: "fill", height: 68 })
           .style({ fill: high ? "#A9BCB9" : "#C4B39F" }),
-        h.path.source("M 0 412 H 640").style({ stroke: { color: high ? "#98AEAA" : "#AD9B87", width: 2 } }),
+        h.path.source("M 0 412 H 640").style({ stroke: { paint: high ? "#98AEAA" : "#AD9B87", width: 2 } }),
         h.ellipse
           .geometry({ at: { x: 256, y: 416 }, anchor: "center", width: 140, height: 16 })
           .style({ fill: "#405A52", opacity: 0.13 }),

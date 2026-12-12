@@ -1,6 +1,6 @@
 // A tagged union whose cases are also its constructors, built with Effect Schema alone, so the
 // Scene IR, which stays apart from Effect UI, can have what `UiSchema.TaggedEnum` gives a view:
-// `Scene.Gradient.Linear({ … })` adds the tag and checks nothing, as a literal would, and decoding
+// `Scene.Paint.Linear({ … })` adds the tag and checks nothing, as a literal would, and decoding
 // the frame checks it.
 
 import * as Predicate from "effect/Predicate"

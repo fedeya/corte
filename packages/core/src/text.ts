@@ -213,7 +213,7 @@ const findText = (node: Drawn.Node): Drawn.Text | undefined => {
  *           h.path
  *             .source(cluster.outline)
  *             .geometry({ at: { x: 0, y: 0 } })
- *             .style({ stroke: { color: "#FFFAED", width: 3, dash: [2000, 2000], dashOffset: 2000 * (1 - drawn) } }),
+ *             .style({ stroke: { paint: "#FFFAED", width: 3, dash: [2000, 2000], dashOffset: 2000 * (1 - drawn) } }),
  *         ),
  *       )
  *   },

@@ -150,7 +150,7 @@ export const chalk = ({ size = 1.5, seed = 0 }: Chalk = {}): ReadonlyArray<Pixel
  *       .children(
  *         h.ellipse
  *           .geometry({ align: "center", width: 300, height: 300 })
- *           .style({ stroke: { color: "#151515", width: 8 } }),
+ *           .style({ stroke: { paint: "#151515", width: 8 } }),
  *       ),
  * })
  * ```

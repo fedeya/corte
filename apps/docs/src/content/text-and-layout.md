@@ -132,7 +132,7 @@ export const Underlined = Video.view({
       h.path
         .moveTo(Video.ref("agents").point({ x: "start", y: "end" }))
         .lineTo(Video.ref("agents").point({ x: "end", y: "end" }))
-        .style({ stroke: { color: "#DCFF47", width: 8, cap: "round" } }),
+        .style({ stroke: { paint: "#DCFF47", width: 8, cap: "round" } }),
     ),
 })
 ```
@@ -184,7 +184,7 @@ export const Arch = Video.view({
       .style({
         fontSize: 170,
         fill: "#FFFAED",
-        stroke: { color: "#141222", width: 22, join: "round" },
+        stroke: { paint: "#141222", width: 22, join: "round" },
         textAlign: "center",
       })
       .children("¡CORTEN!"),

@@ -47,6 +47,13 @@ it.effect("binds numeric, color and vector uniforms by name", () =>
   }).pipe(Effect.provide(services)),
 )
 
+it.effect("reports alpha in an RGB uniform instead of dropping it", () =>
+  Effect.gen(function* () {
+    const error = yield* Effect.flip(drawn(Layout, { a: 0, tint: "#FFFFFF80", b: 0, at: [0, 0] }))
+    expect(String(error)).toContain('"tint" must be an opaque CSS color')
+  }).pipe(Effect.provide(services)),
+)
+
 const Defaults = Pixels.source("Defaults", {
   params: Schema.Struct({
     gain: Schema.Finite.pipe(Schema.withConstructorDefault(Effect.succeed(0.5))),

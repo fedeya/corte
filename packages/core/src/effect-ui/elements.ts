@@ -1,5 +1,6 @@
 import * as Component from "effect/ui/Component"
 import * as View from "effect/ui/View"
+import * as Predicate from "effect/Predicate"
 import * as Schema from "effect/Schema"
 import { type Clip, timeAt } from "../internal/footage-clip.ts"
 import type * as Pixel from "../pixels.ts"
@@ -75,6 +76,106 @@ type WithFont<S> = Omit<S, "family"> & {
   readonly font?: Assets.FontFile | undefined
 }
 
+// A live tile belongs to the UI until its children have been mounted. Only its
+// decoded drawing ever goes into the Scene. Carry the children's requirements.
+const tileId = Symbol("corte/Pattern")
+class Tile<Msg, R> {
+  readonly [tileId] = tileId
+  declare readonly requirements: R
+  readonly content: DrawnInput<Msg, unknown>
+  readonly size: Scene.Viewport
+  readonly options: TileOptions
+  constructor(size: Scene.Viewport, options: TileOptions, content: DrawnInput<Msg, unknown>) {
+    this.size = size
+    this.options = options
+    this.content = content
+  }
+}
+
+type TileOptions = Pick<Extract<Scene.Paint, { readonly _tag: "Pattern" }>, "transform" | "repeat">
+type Painted<S, Msg, R> = {
+  [K in keyof S]: K extends "fill" | "paint"
+    ? S[K] | Tile<Msg, R>
+    : K extends "stroke" | "box"
+      ? Painted<S[K], Msg, R>
+      : S[K]
+}
+type Styled<B, R> = [R] extends [never] ? B : View.WithRequirements<B, R>
+
+interface PatternStart<Msg> {
+  /** The repeating drawing's own frame, in pixels. */
+  geometry(size: Scene.Viewport): PatternReady<Msg>
+  style(options: TileOptions): PatternStart<Msg>
+}
+interface PatternReady<Msg> extends PatternStart<Msg> {
+  style(options: TileOptions): PatternReady<Msg>
+  /** Lay these drawings out in the tile and use it as a fill or stroke paint. */
+  children<const C extends ReadonlyArray<DrawnInput<Msg, unknown>>>(
+    ...children: C
+  ): Tile<Msg, Exclude<View.Requirements<C[number]>, Component.Shared<"SizeProvider">>>
+}
+class PatternBuilder<Msg> extends View.ElementBuilder<Msg> {
+  readonly size: Scene.Viewport | undefined
+  readonly options: TileOptions
+  constructor(size?: Scene.Viewport, options: TileOptions = {}) {
+    super("pattern")
+    this.size = size
+    this.options = options
+  }
+  geometry(size: Scene.Viewport): PatternReady<Msg> {
+    return new PatternBuilder<Msg>(size, this.options)
+  }
+  style(options: TileOptions): PatternReady<Msg> {
+    return new PatternBuilder<Msg>(this.size, { ...this.options, ...options })
+  }
+  children<const C extends ReadonlyArray<DrawnInput<Msg, unknown>>>(...children: C) {
+    if (this.size === undefined) throw new Error("Give the pattern a tile size with .geometry({ width, height })")
+    return new Tile<Msg, Exclude<View.Requirements<C[number]>, Component.Shared<"SizeProvider">>>(
+      this.size,
+      this.options,
+      withDrawings(new Group<Msg>("group").overlap({ fit: "expand" }), children),
+    )
+  }
+}
+
+const isTile = (value: unknown): value is Tile<unknown, unknown> => Predicate.hasProperty(value, tileId)
+const tileEntries = (paint: unknown) => {
+  const entries: Array<readonly [string, Tile<unknown, unknown>]> = []
+  const collect = (style: unknown, prefix: string) => {
+    if (Predicate.hasProperty(style, "fill") && isTile(style.fill)) entries.push([prefix + "fill", style.fill])
+    if (
+      Predicate.hasProperty(style, "stroke") &&
+      Predicate.hasProperty(style.stroke, "paint") &&
+      isTile(style.stroke.paint)
+    ) {
+      entries.push([prefix + "stroke", style.stroke.paint])
+    }
+  }
+  collect(paint, "")
+  if (Predicate.hasProperty(paint, "box")) collect(paint.box, "box.")
+  return entries
+}
+
+// Defer mounting until the builder has its final key and style. An overwritten
+// pattern must not mount its component, run a source or keep an asset alive.
+const attachTiles = <Msg, R>(node: View.ElementBuilder<Msg, R>) => {
+  const paint = node.elementProps["paint"]
+  const entries = tileEntries(paint)
+  if (entries.length === 0) return node
+  const owner = Predicate.hasProperty(paint, "key") ? paint.key : node.elementKey
+  const inputs = entries.map(([field, tile]) =>
+    new InputNode("pattern-input")
+      .prop("field", field)
+      .prop("options", tile.options)
+      .pipe((wrapper) =>
+        View.withContent(wrapper, [
+          inputNode(field, texture(tile.size, tile.content), JSON.stringify(["pattern", node.tag, owner, field])),
+        ]),
+      ),
+  )
+  return View.withContent(node, inputs)
+}
+
 /** The style with its font value turned into the name the frame keeps. */
 const withFamily = ({ font, ...style }: { readonly font?: Assets.FontFile | undefined }) =>
   font === undefined ? { ...style, family: undefined } : { ...style, family: font.name }
@@ -82,7 +183,8 @@ const withFamily = ({ font, ...style }: { readonly font?: Assets.FontFile | unde
 /** The builder with `fields` set in its paint, over what earlier calls set; `undefined` unsets a field. */
 // Any builder: its handlers and host node are invariant, so only any matches every kind.
 // oxlint-disable-next-line typescript/no-explicit-any
-const merge = <B extends View.ElementBuilder<unknown, unknown, any, any>>(builder: B, fields: object): B => {
+function merge<B extends View.ElementBuilder<unknown, unknown, any, any>>(builder: B, fields: object): B
+function merge(builder: View.ElementBuilder<unknown, unknown>, fields: object): unknown {
   const held = builder.elementProps["paint"]
   const paint: Record<string, unknown> = typeof held === "object" && held !== null ? { ...held } : {}
   const entries: ReadonlyArray<readonly [string, unknown]> = Object.entries(fields)
@@ -90,7 +192,15 @@ const merge = <B extends View.ElementBuilder<unknown, unknown, any, any>>(builde
     if (value === undefined) delete paint[key]
     else paint[key] = value
   }
-  return builder.prop("paint", paint)
+  const next = builder.prop("paint", paint)
+  if (
+    builder.elementProps["corte/tiles"] !== undefined ||
+    !("fill" in fields || "stroke" in fields || "box" in fields) ||
+    tileEntries(paint).length === 0
+  ) {
+    return next
+  }
+  return next.prop("corte/tiles", true).forward(attachTiles)
 }
 
 /**
@@ -327,7 +437,8 @@ export class Group<Msg, R = never> extends Holder<Msg, R> {
    * moves, turns, clips, blurs, casts a shadow and blends, children and all, as one. Later calls
    * add to earlier ones.
    */
-  style(style: GroupStyle): this {
+  style<This, R2 = never>(this: This, style: Painted<GroupStyle, Msg, R2>): Styled<This, R2>
+  style(style: Painted<GroupStyle, Msg, unknown>): unknown {
     return merge(this, style)
   }
 }
@@ -346,7 +457,8 @@ class Layer<Msg, R = never> extends Group<Msg, R> {
    * `sampling`, `"pixelated"` for hard-edged squares; `filters`, what happens to them once drawn, in
    * order.
    */
-  override style(style: GroupStyle & LayerStyle): this {
+  override style<This, R2 = never>(this: This, style: Painted<GroupStyle & LayerStyle, Msg, R2>): Styled<This, R2>
+  override style(style: Painted<GroupStyle & LayerStyle, Msg, unknown>): unknown {
     const { filters } = style
     if (filters === undefined) {
       const styled = merge(this, style)
@@ -404,12 +516,14 @@ class Leaf<Msg, R, Style extends object> extends View.ElementBuilder<Msg, R> {
   }
 
   /** How it's painted, and how it fades, moves and turns. Later calls add to earlier ones. */
-  style(style: Style): this {
+  style<This, R2 = never>(this: This, style: Painted<Style, Msg, R2>): Styled<This, R2>
+  style(style: Painted<Style, Msg, unknown>): unknown {
     return merge(this, style)
   }
 }
 
 type ShapeStyleInput = EffectsInput & Input<typeof Scene.ShapeStyle>
+type LaidLabelStyle = Omit<ShapeStyleInput, "fillOpacity">
 
 /** A rect: without a width or a height it fills its group that way, as a shape has no content to size it. */
 class Rect<Msg, R = never> extends Leaf<
@@ -505,20 +619,29 @@ class LinkedPath<Msg, R = never> extends View.ElementBuilder<Msg, R> {
   }
 
   /** How the resulting path is painted, moved, turned and clipped. */
-  style(style: PathStyle): this {
+  style<This, R2 = never>(this: This, style: Painted<PathStyle, Msg, R2>): Styled<This, R2>
+  style(style: Painted<PathStyle, Msg, unknown>): unknown {
     return merge(this, style)
   }
 }
 
 /** Either setter supplies the path data required before this builder can draw. */
-type PathWithoutSource<Msg> = Needs<Path<Msg>, "d", { readonly source: "d" }>
+interface PathWithoutSource<Msg, R = never> {
+  key(key: string): PathWithoutSource<Msg, R>
+  id(id: string): PathWithoutSource<Msg, R>
+  geometry(geometry: GeometryInput): PathWithoutSource<Msg, R>
+  style<R2 = never>(style: Painted<PathStyle, Msg, R2>): PathWithoutSource<Msg, R | R2>
+  d(d: string): Path<Msg, R>
+  source(path: VectorPath.Path | VectorPath.Region | string): Path<Msg, R>
+}
 
 /** The common options before choosing a fitted SVG path or a path drawn after layout. */
-class PathStart<Msg> extends View.ElementBuilder<Msg> implements PathChoices<Msg> {
+class PathStart<Msg> extends View.ElementBuilder<Msg> {
   override key(key: string): this {
     return merge(super.key(key), { key })
   }
-  style(style: PathStyle): this {
+  style<This, R2 = never>(this: This, style: Painted<PathStyle, Msg, R2>): Styled<This, R2>
+  style(style: Painted<PathStyle, Msg, unknown>): unknown {
     return merge(this, style)
   }
   source(path: VectorPath.Path | VectorPath.Region | string): Path<Msg> {
@@ -531,7 +654,8 @@ class PathStart<Msg> extends View.ElementBuilder<Msg> implements PathChoices<Msg
     return this.commands([Scene.PathCommand.MoveTo(to)])
   }
   commands(commands: Scene.PathCommands): LinkedPath<Msg> {
-    return View.withFields(new LinkedPath<Msg>(commands, this.elementProps), { elementKey: this.elementKey })
+    const path = View.withFields(new LinkedPath<Msg>(commands, this.elementProps), { elementKey: this.elementKey })
+    return this.elementProps["corte/tiles"] === undefined ? path : path.forward((node) => attachTiles(node))
   }
   id(id: string): PathWithoutSource<Msg> {
     return this.fitted().id(id)
@@ -540,28 +664,32 @@ class PathStart<Msg> extends View.ElementBuilder<Msg> implements PathChoices<Msg
     return this.fitted().geometry(geometry)
   }
   private fitted(): Path<Msg> {
-    return View.withFields(new Path<Msg>("path"), { elementProps: this.elementProps, elementKey: this.elementKey })
+    const path = View.withFields(new Path<Msg>("path"), {
+      elementProps: this.elementProps,
+      elementKey: this.elementKey,
+    })
+    return this.elementProps["corte/tiles"] === undefined ? path : path.forward((node) => attachTiles(node))
   }
 }
 
-interface PathChoices<Msg> {
-  key(key: string): PathChoices<Msg>
-  style(style: PathStyle): PathChoices<Msg>
+interface PathChoices<Msg, R = never> {
+  key(key: string): PathChoices<Msg, R>
+  style<R2 = never>(style: Painted<PathStyle, Msg, R2>): PathChoices<Msg, R | R2>
   /**
    * Draws a measured path, filled region, or SVG path data, laid out in a box. Strings are checked
    * when the view builds its scene. To validate and measure one at setup, decode `Path.Path` first.
    */
-  source(path: VectorPath.Path | VectorPath.Region | string): Path<Msg>
+  source(path: VectorPath.Path | VectorPath.Region | string): Path<Msg, R>
   /** Alias for supplying SVG path data to `source`. */
-  d(path: string): Path<Msg>
+  d(path: string): Path<Msg, R>
   /** Starts a path in the parent group's coordinates after layout, taking no space in its layout. */
-  moveTo(to: PathPoint): LinkedPath<Msg>
+  moveTo(to: PathPoint): LinkedPath<Msg, R>
   /** Draws a complete `Scene.PathCommands` list, starting with a move, after layout. */
-  commands(commands: Scene.PathCommands): LinkedPath<Msg>
+  commands(commands: Scene.PathCommands): LinkedPath<Msg, R>
   /** Identifies the box of a fitted SVG path. */
-  id(id: string): PathWithoutSource<Msg>
+  id(id: string): PathWithoutSource<Msg, R>
   /** Places a fitted SVG path in a box. */
-  geometry(geometry: GeometryInput): PathWithoutSource<Msg>
+  geometry(geometry: GeometryInput): PathWithoutSource<Msg, R>
 }
 
 /** Text, as its children: strings, and `h.span`s for stretches in a style of their own. */
@@ -594,7 +722,11 @@ class Label<Msg, R = never> extends View.ContainerBuilder<Msg, R> {
    * (`textAlign`). `lineHeight`, `maxLines` and `minFontSize` lay out lines, so text along a curve
    * takes none of them. Later calls add to earlier ones.
    */
-  style(style: EffectsInput & WithFont<Input<typeof Scene.TextStyle>>): this {
+  style<This, R2 = never>(
+    this: This,
+    style: Painted<EffectsInput & WithFont<Input<typeof Scene.TextStyle>>, Msg, R2>,
+  ): Styled<This, R2>
+  style(style: Painted<EffectsInput & WithFont<Input<typeof Scene.TextStyle>>, Msg, unknown>): unknown {
     return merge(this, "font" in style ? withFamily(style) : style)
   }
 
@@ -679,12 +811,8 @@ class LaidLabel<Msg, R = never> extends Label<Msg, R> {
   }
 
   /** How it's painted, its fill and its outline, and how it moves, fades and blurs as a whole. */
-  override style(
-    style: EffectsInput & {
-      readonly fill?: typeof Scene.Fill.Encoded | undefined
-      readonly stroke?: typeof Scene.Stroke.Encoded | undefined
-    },
-  ): this {
+  override style<This, R2 = never>(this: This, style: Painted<LaidLabelStyle, Msg, R2>): Styled<This, R2>
+  override style(style: Painted<LaidLabelStyle, Msg, unknown>): unknown {
     return merge(this, style)
   }
 }
@@ -702,7 +830,8 @@ class Span<Msg, R = never> extends View.ContainerBuilder<Msg, R> {
   }
 
   /** What sets the stretch apart; the rest it takes from its label. Later calls add to earlier ones. */
-  style(style: WithFont<Input<typeof Scene.RunStyle>>): this {
+  style<This, R2 = never>(this: This, style: Painted<WithFont<Input<typeof Scene.RunStyle>>, Msg, R2>): Styled<This, R2>
+  style(style: Painted<WithFont<Input<typeof Scene.RunStyle>>, Msg, unknown>): unknown {
     return merge(this, "font" in style ? withFamily(style) : style)
   }
 }
@@ -929,6 +1058,7 @@ interface Tags<Msg> {
   readonly image: Needs<Image<Msg>, "source">
   readonly video: Needs<VideoClip<Msg>, "source" | "time", { readonly clip: "source" | "time" }>
   readonly pixels: PixelsStart<Msg>
+  readonly pattern: PatternStart<Msg>
 }
 
 /**
@@ -955,6 +1085,7 @@ const vocabulary: View.Vocabulary<Elements> = {
     image: new Image("image"),
     video: new VideoClip("video"),
     pixels: new PixelsBuilder("pixels"),
+    pattern: new PatternBuilder(),
   },
   textParents,
 }

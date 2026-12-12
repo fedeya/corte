@@ -108,7 +108,7 @@ const Tour = Video.view({
             Cell(h).children(
               h.mask(
                 h.rect.geometry({ width: "fill", height: "fill" }).style({
-                  fill: Scene.Gradient.Linear({
+                  fill: Scene.Paint.Linear({
                     from: { x: 0, y: 0 },
                     to: { x: "100%", y: 0 },
                     stops: [
@@ -128,7 +128,7 @@ const Tour = Video.view({
                   .source("M 0 180 C 100 0 260 0 360 180")
                   .style({
                     stroke: {
-                      color: lime,
+                      paint: lime,
                       width: 8,
                       cap: "round",
                       dash: [length, length],

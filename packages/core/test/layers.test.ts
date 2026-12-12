@@ -346,7 +346,7 @@ it.effect("compiles h.layer to a layer group, and clamps its resolution", () =>
     expect((yield* VideoUI.prerender(sharp, {}, { width: 32, height: 32 })).scene.root).toMatchObject({ layer: {} })
 
     const decoded = yield* Scene.decode({
-      version: 3,
+      version: 4,
       width: 32,
       height: 32,
       root: { _tag: "Group", layer: { resolution: 2 }, children: [] },

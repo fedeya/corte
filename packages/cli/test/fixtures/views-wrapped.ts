@@ -28,7 +28,7 @@ const Ring = Video.view({
   view: (h) =>
     h.rect
       .geometry({ at: { x: 200, y: 50 }, width: 20, height: 20 })
-      .style({ fill: "#E05050", stroke: { width: 40, color: "#3070E0" } }),
+      .style({ fill: "#E05050", stroke: { width: 40, paint: "#3070E0" } }),
 })
 const Gone = Video.view({
   name: "Gone",

@@ -471,7 +471,7 @@ export type BeatPosition = typeof BeatPosition.Type
  *     return h.group
  *       .overlap({ align: "center" })
  *       .children(
- *         h.ellipse.geometry({ width: 2 * r, height: 2 * r }).style({ stroke: { width: 8, color: "#FFFFFF" } }),
+ *         h.ellipse.geometry({ width: 2 * r, height: 2 * r }).style({ stroke: { width: 8, paint: "#FFFFFF" } }),
  *         flash && h.ellipse.geometry({ width: 40, height: 40 }).style({ fill: "#FFFFFF" }),
  *       )
  *   },
