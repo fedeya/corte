@@ -13,7 +13,7 @@ const pair = Space.combine([
   { name: "left", mesh: cube, position: [-0.6, 0, 0] },
   { name: "right", mesh: cube, position: [0.6, 0, 0] },
 ])
-const source = () => spaceSource("Stage", { meshes: { cube, pair } })
+const source = () => spaceSource("Stage", { meshes: { cube, pair, empty: Space.combine([]) } })
 const box = { mesh: "cube", color: "#D32080", position: [0, 0, 0] } as const
 const encode = Schema.encodeSync(Space.World)
 
@@ -67,6 +67,8 @@ it.effect.skipIf(!spaceReady)(
           camera,
           things: [
             { ...box, position: [0, 0.8, 0], scale: 0.5 },
+            // A moving mesh with no triangles has an empty range between its neighbours.
+            { mesh: "empty", color: "#FFFFFF", position: [x, 0, 0] },
             {
               mesh: "pair",
               color: "#FFBB00",

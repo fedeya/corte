@@ -12,10 +12,14 @@ pub(crate) fn place(rows: &mut [Instance], changes: &[f64]) -> Result<(), &'stat
     }
     for &[start, end, x, y, z, rx, ry, rz, sx, sy, sz] in placements {
         let range = start as usize..end as usize;
-        if start != range.start as f64 || end != range.end as f64 || range.is_empty() {
+        if start != range.start as f64 || end != range.end as f64 || start > end {
             return Err("invalid placement range");
         }
         let surfaces = rows.get_mut(range).ok_or("placement outside the frame")?;
+        // A mesh without triangles owns a valid empty range, including at the end of the buffer.
+        if surfaces.is_empty() {
+            continue;
+        }
         let angle = |degrees: f64| (degrees * std::f64::consts::PI / 180.0).sin_cos();
         let (snx, cx) = angle(rx);
         let (sny, cy) = angle(ry);
@@ -69,6 +73,16 @@ mod tests {
         assert_eq!(rows[1].flags, CASTS_SHADOW as f32);
         assert_eq!(rows[1].normal_x, [12., 0., 0.]);
         assert_eq!(rows[2].flags, MIRRORED as f32);
+    }
+
+    #[test]
+    fn accepts_empty_meshes_but_rejects_reversed_and_out_of_bounds_ranges() {
+        let mut rows = [Instance::zeroed(); 2];
+        for (start, end, valid) in [(0., 0., true), (1., 1., true), (2., 2., true), (2., 1., false), (3., 3., false)] {
+            let result = place(&mut rows, &[start, end, 1., 2., 3., 0., 0., 0., 1., 1., 1.]);
+            assert_eq!(result.is_ok(), valid);
+        }
+        assert!(rows.iter().all(|row| row.model_x == [0.; 4]));
     }
 
     #[test]
