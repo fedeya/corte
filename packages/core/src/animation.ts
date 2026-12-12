@@ -3,6 +3,7 @@ import * as Schema from "effect/Schema"
 import * as Easing from "./easing.ts"
 import * as Clock from "./internal/clock.ts"
 import { hash } from "./internal/hash.ts"
+import * as Span from "./internal/span.ts"
 import * as Moment from "./moment.ts"
 
 /**
@@ -366,4 +367,115 @@ export const noise = (t: number, seed = 0): number => {
   const eased = into * into * into * (into * (into * 6 - 15) + 10)
   const from = random(seed, cell) * 2 - 1
   return from + (random(seed, cell + 1) * 2 - 1 - from) * eased
+}
+
+/**
+ * One live occurrence. `id` counts from zero at the start of emission, keeping its value as
+ * earlier occurrences die. `born` reads the view's clock at birth, for sampling a moving source.
+ * `life` counts from that birth to death. Its `at` is the current film moment.
+ *
+ * @category models
+ */
+export const Emission = Schema.Struct({ id: Schema.Natural, born: Clock.Now, life: Clock.Now })
+export type Emission = typeof Emission.Type
+
+/**
+ * A burst at one edge or a steady stream through a window. A variable lifetime gives its
+ * longest possible span so a late frame can skip every birth too old to be alive.
+ *
+ * @category models
+ */
+export type EmissionOptions = (
+  | { readonly at: Clock.Edge; readonly count: number; readonly during?: never; readonly perSecond?: never }
+  | { readonly during: Clock.Window; readonly perSecond: number; readonly at?: never; readonly count?: never }
+) & {
+  readonly lifetime:
+    | Moment.Span
+    | { readonly max: Moment.Span; readonly duration: (birth: Pick<Emission, "id" | "born">) => Moment.Span }
+}
+
+/**
+ * The occurrences alive at `now`, oldest first. A stream starts with birth zero when its window
+ * opens and stops before it closes. Existing lives continue after the window. A burst gives all
+ * its births the same time. Death is exclusive. Marks follow the view's usual frame rule. Births
+ * between marks are spaced in seconds, rounded individually to the nearest flick.
+ *
+ * Only the last lifetime of births is visited, in any render order, with no saved state.
+ * Use a pure duration function and key variation by `id`. Invalid rates, counts, lifetimes or
+ * more than a million candidate births at once raise `Cause.IllegalArgumentError`.
+ *
+ * ```ts
+ * import { Animation, Path, Video } from "corte-video"
+ *
+ * export const trail = (now: Video.Now, route: Path.Path, travel: Video.Window) =>
+ *   Animation.emit(now, { during: travel, perSecond: 800, lifetime: "1 second" })
+ *     .map(({ id, born, life }) => {
+ *       const p = Path.sample(route, Animation.progress(born, travel)).position
+ *       return {
+ *         x: p.x + (Animation.random(42, id) - 0.5) * 120 * life.age,
+ *         y: p.y + 45 * life.age ** 2,
+ *         opacity: 1 - Animation.progress(life),
+ *       }
+ *     })
+ * ```
+ *
+ * @category motion
+ */
+export const emit = (now: Clock.Now, options: EmissionOptions): ReadonlyArray<Emission> => {
+  const fail = (message: string): never => {
+    throw new Cause.IllegalArgumentError(`Animation.emit: ${message}`)
+  }
+  const second = Moment.flicksPerSecond
+  const { lifetime } = options
+  const variable = typeof lifetime === "object" && "duration" in lifetime
+  const limit = Span.read(variable ? lifetime.max : lifetime, "Animation.emit lifetime")
+  if (limit <= 0) fail("give a positive lifetime")
+  const burst = options.at !== undefined
+  if (
+    burst !== (options.count !== undefined) ||
+    burst === (options.during !== undefined) ||
+    burst === (options.perSecond !== undefined)
+  ) {
+    fail("give either at and count, or during and perSecond")
+  }
+  const rate = options.perSecond ?? 1
+  if (!(Number.isFinite(rate) && rate > 0 && rate <= second)) fail(`perSecond must be positive and at most ${second}`)
+  if (burst && (!Number.isSafeInteger(options.count) || options.count < 0)) fail("count must be a nonnegative integer")
+  const { opened, closed, empty } = Clock.place(now, Clock.read(burst ? { start: options.at } : options.during))
+  if (opened < 0 || (!burst && empty)) return []
+  const offset = (id: number) => (burst ? 0 : Math.round((id * second) / rate))
+  // First birth at or after a flick. Correct for rounding in the inverse at a boundary.
+  const lowerBound = (flick: number) => {
+    if (flick <= 0) return 0
+    let id = Math.floor((flick / second) * rate)
+    if (!Number.isSafeInteger(id) || id >= Number.MAX_SAFE_INTEGER) fail("birth index exceeds the safe integer range")
+    while (id > 0 && offset(id - 1) >= flick) id--
+    while (offset(id) < flick) {
+      if (id >= Number.MAX_SAFE_INTEGER) fail("birth index exceeds the safe integer range")
+      id++
+    }
+    return id
+  }
+  if (burst && opened >= limit) return []
+  const first = burst ? 0 : lowerBound(opened - limit + 1)
+  const end = burst ? options.count : lowerBound(Math.min(opened + 1, opened - closed))
+  if (end - first > 1_000_000) fail("more than a million candidate births, reduce the count, rate or maximum lifetime")
+  const live: Array<Emission> = []
+  const elapsed = Math.round(now.age * second)
+  const left = Math.round(now.remaining * second)
+  for (let id = first; id < end; id++) {
+    const age = opened - offset(id)
+    const born = {
+      age: (elapsed - age) / second,
+      remaining: (left + age) / second,
+      at: Moment.fromFlicksUnsafe(now.at.flicks - age),
+      fps: now.fps,
+    }
+    const length = variable ? Span.read(lifetime.duration({ id, born }), "Animation.emit duration") : limit
+    if (length <= 0 || length > limit) fail(`birth ${id} needs a positive duration at most its lifetime.max`)
+    if (age < length) {
+      live.push({ id, born, life: { age: age / second, remaining: (length - age) / second, at: now.at, fps: now.fps } })
+    }
+  }
+  return live
 }

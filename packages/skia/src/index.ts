@@ -181,6 +181,8 @@ const deviceOf = Effect.fnUntraced(function* (binding: Binding, mode: "gpu" | "a
   })
 })
 
+const readTint = Schema.decodeSync(Scene.Color)
+
 // A background as Skia takes it, 0xRRGGBBAA, from any color `Scene.Color` reads.
 const decodeColor = Schema.decodeUnknownEffect(Scene.Color)
 const backgroundOf = (background: string | undefined): Effect.Effect<number | undefined, RasterError> =>
@@ -258,8 +260,14 @@ type SpaceCommand = Pick<Layers.NativeSpace, "columns" | "rows"> & {
     readonly root: Command
   }>
 }
+type Instances = Omit<Drawn.Instances, "inputs" | "placements"> & {
+  readonly inputs: ReadonlyArray<{ readonly width: number; readonly height: number; readonly root: Command }>
+  readonly placements: ReadonlyArray<readonly [number, number, number, number, number, number]>
+}
+
 type NativeDraw = Layers.NativeLayer | Layers.NativeShader | Layers.NativeSpace
 type Command =
+  | Instances
   | RasterLayer
   | Shader
   | SpaceCommand
@@ -440,16 +448,61 @@ const prepare = (binding: Binding, assets: Assets.Loaded, onGpu: boolean) =>
           if (node.opacity === 0) return Effect.succeed(empty)
           for (const tile of Tiles.of(node)) {
             const layer = layers.get(tile.name)
-            if (layer !== undefined) tiles.set(layer.href, tile.name)
+            if (layer !== undefined && "href" in layer) tiles.set(layer.href, tile.name)
           }
           switch (node._tag) {
             case "Path":
             case "Rect":
             case "Ellipse":
               return Effect.succeed(node)
+            case "Instances": {
+              if (node.placements.length === 0) return Effect.succeed(empty)
+              const layer = layers.get(path)
+              if (layer === undefined || !("textures" in layer)) {
+                return Effect.fail(failed("draw")(`Missing textures for ${path}`))
+              }
+              const { textures } = layer
+              const indices = new Map(textures.map(({ name }, index) => [name, index]))
+              if (indices.size !== textures.length) {
+                return Effect.fail(failed("draw")(`Duplicate texture name at ${path}`))
+              }
+              return Effect.gen(function* () {
+                const inputs = yield* Effect.forEach(textures, ({ scene, layers }) =>
+                  command(scene.root, "r", layers).pipe(
+                    Effect.map((root) => ({ width: scene.width, height: scene.height, root })),
+                  ),
+                )
+                // A hand-built Scene.Frame may still hold CSS colors. Views supply canonical hex.
+                const placements = yield* Effect.try({
+                  try: () =>
+                    node.placements.map(({ x, y, scale = 1, rotation = 0, opacity = 1, tint, texture }) => {
+                      const hex =
+                        tint === undefined
+                          ? "#ffffff"
+                          : /^#[0-9a-f]{6}([0-9a-f]{2})?$/i.test(tint)
+                            ? tint
+                            : readTint(tint)
+                      const rgb = Number.parseInt(hex.slice(1, 7), 16)
+                      const alpha = hex.length === 9 ? Number.parseInt(hex.slice(7), 16) : 255
+                      const color = Math.round(opacity * alpha) * 0x1_00_00_00 + rgb
+                      const index = texture === undefined && indices.size === 1 ? 0 : indices.get(texture ?? "")
+                      if (index === undefined) {
+                        throw new Error(
+                          `Expected a texture from ${[...indices.keys()].join(", ")} at ${path}, got ${String(texture)}`,
+                        )
+                      }
+                      return [x, y, scale, rotation, color, index] as const
+                    }),
+                  catch: failed("draw"),
+                })
+                return { ...node, inputs, placements } satisfies Instances
+              })
+            }
             case "Group":
             case "Pixels": {
-              const layer = layers.get(path)
+              const found = layers.get(path)
+              if (found !== undefined && "hidden" in found) return Effect.succeed(empty)
+              const layer = found !== undefined && "href" in found ? found : undefined
               const image: Image | undefined =
                 layer === undefined ? undefined : { ...layer, _tag: "Image", fit: "fill" }
               const native = image === undefined ? undefined : nativeDraws.get(image.href)

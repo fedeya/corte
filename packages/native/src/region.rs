@@ -6,9 +6,10 @@ use i_curve::{
     FillRule, FloatCurveOverlay, FloatCurvePath, FloatCurveSegment as Segment, OverlayRule,
 };
 use kurbo::{
-    Arc, BezPath, Join, ParamCurve, PathEl, PathSeg, Point, Shape, TranslateScale,
-    offset::offset_cubic,
+    Arc, BezPath, Join, ParamCurve, ParamCurveNearest, PathEl, PathSeg, Point, Shape,
+    TranslateScale, offset::offset_cubic,
 };
+use napi::bindgen_prelude::{Float64Array, Uint8Array};
 use napi_derive::napi;
 use svgtypes::{SimplePathSegment, SimplifyingPathParser};
 
@@ -34,6 +35,42 @@ impl PathRegion {
         parse(&d)
             .and_then(|path| resolve(&path, rule))
             .map_err(failure)
+    }
+
+    // Test a batch against the resolved curves, including holes, without an SVG round trip.
+    #[napi]
+    pub fn membership(&self, points: Float64Array) -> Uint8Array {
+        // Winding alone assigns shared edges to just one side. Keep the outline of
+        // a hole in the ink too, as when sampling a grid aligned with a glyph.
+        let edges: Vec<_> = self
+            .path
+            .segments()
+            .map(|seg| {
+                let bounds = match seg {
+                    PathSeg::Line(line) => line.bounding_box(),
+                    PathSeg::Quad(quad) => quad.bounding_box(),
+                    PathSeg::Cubic(cubic) => cubic.bounding_box(),
+                };
+                (seg, bounds)
+            })
+            .collect();
+        points
+            .chunks_exact(2)
+            .map(|p| {
+                let point = Point::new(p[0], p[1]);
+                let on_edge = || {
+                    edges.iter().any(|(seg, b)| {
+                        b.x0 <= point.x
+                            && point.x <= b.x1
+                            && b.y0 <= point.y
+                            && point.y <= b.y1
+                            && seg.nearest(point, 1e-9).distance_sq == 0.
+                    })
+                };
+                u8::from(self.path.contains(point) || on_edge())
+            })
+            .collect::<Vec<_>>()
+            .into()
     }
 
     #[napi(factory, catch_unwind)]
