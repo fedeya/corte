@@ -1,8 +1,8 @@
-import * as Filters from "./filters.ts"
-import * as Animation from "./animation.ts"
-import type { Now } from "./effect-ui/shared.ts"
-import * as Moment from "./moment.ts"
-import type * as Pixels from "./pixels.ts"
+import * as Animation from "@corte/core/Animation"
+import * as Filters from "@corte/core/Filters"
+import * as Moment from "@corte/core/Moment"
+import type * as Pixels from "@corte/core/Pixels"
+import type * as Video from "@corte/core/Video"
 
 // A catalog of how a picture looks, as `Futz` is of what a sound goes through: chalk on a board, a
 // line that boils, sepia, a thermal camera. Each is a chain of `Pixels.FilterCall`s, a function of its
@@ -87,7 +87,7 @@ export interface Boil {
  * @category materials
  */
 export const grain = (
-  now: Now,
+  now: Video.Now,
   { amount = 0.06, size = 2, perSecond = 12, seed = 0 }: Grain = {},
 ): ReadonlyArray<Pixels.FilterCall> => {
   // Keep non-finite params flowing into `GrainParams` (`Schema.Finite`) so invalid inputs fail
@@ -158,7 +158,7 @@ export const chalk = ({ size = 1.5, seed = 0 }: Chalk = {}): ReadonlyArray<Pixel
  * @category drawing
  */
 export const boil = (
-  now: Now,
+  now: Video.Now,
   { amount = 2.5, perSecond = 12, seed = 0 }: Boil = {},
 ): ReadonlyArray<Pixels.FilterCall> => {
   // Which drawing of the line the film is at, from its start: counted in whole flicks, so a drawing

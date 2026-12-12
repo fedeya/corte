@@ -1,6 +1,6 @@
 import * as Duration from "effect/Duration"
 import * as Schema from "effect/Schema"
-import * as Sound from "./sound.ts"
+import * as Sound from "@corte/core/Sound"
 
 // A catalog of sound effects, as `GoogleFonts` is of fonts: each one is made with `Sound.make`, from
 // corte's public API and nothing else, so any of them can be copied out and changed. Each is a

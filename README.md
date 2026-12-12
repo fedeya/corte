@@ -112,7 +112,7 @@ bun run corte render examples/cuadro/Cuadro.ts --output out/cuadro.mp4
 
 ## Developing
 
-A Bun workspace: `packages/core`, `packages/cli` and `packages/skia` are bundled into the one
+The Bun workspace bundles `packages/core`, [`packages/kit`](packages/kit), `packages/cli` and `packages/skia` into one
 published package, `packages/corte`. [`AGENTS.md`](AGENTS.md) has the conventions, and
 [`DESIGN.md`](DESIGN.md) the decisions the API rests on and what each one cost.
 

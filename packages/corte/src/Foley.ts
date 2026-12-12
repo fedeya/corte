@@ -1,1 +1,1 @@
-export * from "@corte/core/Foley"
+export * from "@corte/kit/Foley"

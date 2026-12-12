@@ -11,6 +11,7 @@ export default defineConfig({
   test: {
     projects: [
       project("core", "packages/core/test/**/*.test.ts"),
+      project("kit", "packages/kit/test/**/*.test.ts"),
       project("cli", "packages/cli/test/**/*.test.ts"),
       project("skia", "packages/skia/test/**/*.test.ts"),
       project("corte", "packages/corte/test/**/*.test.ts"),

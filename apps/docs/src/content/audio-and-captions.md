@@ -60,7 +60,7 @@ export default Film.entry(
 
 ## Sound effects
 
-`Foley` is a catalog of synthesized effects, the way `GoogleFonts` is a catalog of fonts: nothing to find or license. Each is a function of its options.
+The **Kit** section of the API reference groups editable recipes. `Foley` synthesizes effects and `Futz` puts them through a device or into a space. Both come with `corte-video`. The [station ID](https://github.com/fedeya/corte/blob/main/examples/kit/Station.ts) plays a chime through a radio and holds the picture until the chime ends.
 
 | Kind | Effects |
 |---|---|
@@ -71,7 +71,7 @@ export default Film.entry(
 | Tones | `chime`, `sweep` |
 | Electric | `zap`, `powerDown` |
 
-Every effect is built with `Sound.make` from corte's public API, so you can copy one out of the source and change it.
+Every effect uses `Sound.make`. To change how it sounds, copy the [recipe](https://github.com/fedeya/corte/blob/main/packages/kit/src/foley.ts) and import `Sound` from `corte-video`.
 
 ## Making sounds
 

@@ -103,9 +103,12 @@ on it.
 
 - A module holds what a film couldn't write for itself, named for what it does (`Displace`,
   `Holes`), never for one kind of video. A kit for one genre was turned down.
-- Ready-made things are welcome, in catalogs of their own: `Foley` for sound effects, `Futz` for
-  voice treatments, `Look` for looks ([#117], [#290]). An entry is written only with public
-  primitives and takes arguments, so a revision changes it instead of replacing it.
+- [Kit](packages/kit) holds the editable recipes in their own workspace package ([#339], [#340]).
+  `Foley` makes sound effects, `Futz` chains audio filters and `Look` chains picture filters
+  ([#117], [#290]). An entry uses only public primitives and takes arguments so a revision can
+  change it. A film imports these modules and Core's from the same package, `corte-video`.
+  The workspace boundary lets us check those dependencies without asking a film to manage
+  a second version or learn a second set of imports.
 - corte's own built-ins go through the contract a film's do: its filters are `Pixels.filter`s
   ([#230]). When a catalog entry or a film needs something private, a primitive is missing.
 - Dependence runs one way. What is built on corte reaches it through what it exports, and nothing
@@ -207,11 +210,10 @@ Don't design as if these were settled. Each is its own decision, with its own AP
   which frame rate each one counts in (the film's, a source's), aren't decided ([#431], [#93]).
 - **Exact time and shown time.** Whether a film asks "when exactly" and "on which frame" with
   different words ([#70]).
-- **Layers above the core.** Proposed in [#389] and [#339], not confirmed: a small core, libraries
-  for one field each above it, a kit of ready-made pieces above those, and a Studio beside them.
-  Principle 5 settles which way dependence runs. Which fields there are, where each mechanism
-  goes and whether any is a package of its own are open. Open doesn't mean the core takes it:
-  what a film could write with what corte exports doesn't go in a primitive's module.
+- **Libraries between Core and Kit.** Which fields need libraries of their own, what belongs to
+  each, how they ship and where a Studio fits remain open ([#389]). Principle 5 settles which way
+  dependencies run and where recipes go. A solver that poses a skeleton and a particular
+  character's walk are different decisions.
 - **What corte may decide for a film.** corte works out what follows from what a film said
   (principle 2). Whether it may also do, with no way to say otherwise, something an author could
   want different is being decided on a case: [#430] takes the silence off every take, which can
@@ -264,6 +266,7 @@ asking what result would make corte choose the other way.
 [#280]: https://github.com/fedeya/corte/issues/280
 [#290]: https://github.com/fedeya/corte/issues/290
 [#339]: https://github.com/fedeya/corte/issues/339
+[#340]: https://github.com/fedeya/corte/issues/340
 [#387]: https://github.com/fedeya/corte/issues/387
 [#389]: https://github.com/fedeya/corte/issues/389
 [#411]: https://github.com/fedeya/corte/issues/411
