@@ -17,6 +17,7 @@ import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner"
 import * as Film from "@corte/core/Film"
 import * as Layout from "@corte/core/internal/layout"
 import * as MovieInternal from "@corte/core/internal/movie"
+import * as Parts from "@corte/core/internal/movie-parts"
 import * as Rate from "@corte/core/internal/rate"
 import * as Reuse from "@corte/core/internal/reuse"
 import * as Movie from "@corte/core/Movie"
@@ -294,6 +295,7 @@ const inProcesses = Effect.fnUntraced(function* ({
   nest,
   shot,
   span,
+  selected,
   silent,
   loudness,
   processes,
@@ -301,8 +303,6 @@ const inProcesses = Effect.fnUntraced(function* ({
   incremental,
   videoEncoder,
   prepared,
-  count,
-  offset,
   prepareMs,
   cpuBefore,
   prepareParts,
@@ -313,6 +313,7 @@ const inProcesses = Effect.fnUntraced(function* ({
   readonly nest: string | undefined
   readonly shot: string | undefined
   readonly span: Movie.Span | undefined
+  readonly selected: Movie.Span | undefined
   readonly silent: boolean
   readonly loudness: number | undefined
   readonly processes: number
@@ -320,8 +321,6 @@ const inProcesses = Effect.fnUntraced(function* ({
   readonly incremental: boolean
   readonly videoEncoder: Movie.H264Encoder | undefined
   readonly prepared: Film.Prepared<unknown>
-  readonly count: number
-  readonly offset: number
   readonly prepareMs: number
   /** The CPU the process had used before preparing: loading corte isn't the render's. */
   readonly cpuBefore: number
@@ -334,12 +333,13 @@ const inProcesses = Effect.fnUntraced(function* ({
   const started = yield* Effect.clockWith((clock) => clock.currentTimeMillis)
   const directory = yield* fs.makeTempDirectoryScoped({ prefix: "corte-render-" })
   const extension = path.extname(output)
-  const sound = path.join(directory, "soundtrack.wav")
   const inputFile = Option.isSome(input) ? path.join(directory, "input.json") : undefined
   if (Option.isSome(input) && inputFile !== undefined) yield* fs.writeFileString(inputFile, JSON.stringify(input.value))
   // A part is told its frames as `--range` reads them: from the shot's start when it's given
   // `--shot`, from the film's otherwise; `offset` is where they are in the film.
   const asked = span?.startFrame ?? 0
+  const offset = selected?.startFrame ?? 0
+  const count = selected?.durationInFrames ?? prepared.video.durationInFrames
   const shares = Math.min(processes, count)
   const parts = Array.from({ length: shares }, (_, index) => {
     const from = Math.floor((count * index) / shares)
@@ -368,16 +368,10 @@ const inProcesses = Effect.fnUntraced(function* ({
           `Rendering ${shot === undefined ? "" : `${shot} · `}${count} frames in ${shares} processes · ${each} at once each`,
         )
       }
-      // The sound first, mixed once for every part, then laid under them when they're joined.
       yield* monitor.phase("mixing the sound")
-      const mixed = silent
-        ? false
-        : yield* Movie.soundtrack(prepared, {
-            output: sound,
-            ...(shot === undefined ? {} : { shot }),
-            ...(span === undefined ? {} : { span }),
-            loudness,
-          })
+      const track = silent
+        ? undefined
+        : yield* Parts.start(prepared, { output, directory, segment: selected, loudness })
       yield* monitor.phase(undefined)
       yield* Effect.forEach(
         parts,
@@ -447,8 +441,8 @@ const inProcesses = Effect.fnUntraced(function* ({
       )
       const [first, ...rest] = parts.map(({ file }) => file)
       if (first === undefined) return yield* new CliError.UserError({ userMessage: "Nothing to render", cause: count })
-      yield* monitor.phase(`joining ${shares} parts${mixed === true ? " over the sound" : ""}`)
-      yield* Movie.join([first, ...rest], { output, soundtrack: mixed === true ? sound : undefined })
+      yield* monitor.phase(`joining ${shares} parts${track !== undefined ? " over the sound" : ""}`)
+      yield* Parts.join([first, ...rest], { output, soundtrack: track })
     }),
   )
   const finished = yield* Effect.clockWith((clock) => clock.currentTimeMillis)
@@ -774,6 +768,7 @@ export const render = Command.make(
           nest: Option.getOrUndefined(nest),
           shot: named,
           span,
+          selected,
           silent,
           loudness: Option.getOrUndefined(loudness),
           processes,
@@ -781,8 +776,6 @@ export const render = Command.make(
           incremental,
           videoEncoder,
           prepared,
-          count,
-          offset,
           prepareMs: prepMs,
           cpuBefore,
           prepareParts: measured.prepared(),
@@ -825,9 +818,8 @@ export const render = Command.make(
                   prepared,
                   cache: cache.value,
                   rasterizer: drawing,
-                  span: { startFrame: offset, durationInFrames: count },
-                  shot: named,
-                  selection: span,
+                  loudness: Option.getOrUndefined(loudness),
+                  selection: selected,
                   output,
                   silent,
                   parallel,

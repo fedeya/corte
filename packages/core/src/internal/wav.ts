@@ -1,3 +1,31 @@
+// WAV files and the encoder's raw input must round, clip and pad identically.
+const interleave = (channels: ReadonlyArray<Float32Array>, view: DataView, offset: number, blockAlign: number) => {
+  channels.forEach((samples, channel) => {
+    for (let index = 0; index < samples.length; index++) {
+      const value = Math.max(-1, Math.min(1, samples[index] ?? 0))
+      view.setInt16(offset + index * blockAlign + channel * 2, Math.round(value * 32_767), true)
+    }
+  })
+}
+
+/** Signed little-endian samples in bounded blocks, without a WAV header. */
+export function* samples16(channels: ReadonlyArray<Float32Array>) {
+  const length = channels.reduce((longest, channel) => Math.max(longest, channel.length), 0)
+  const blockAlign = channels.length * 2
+  const frames = 16_384
+  for (let from = 0; from < length; from += frames) {
+    const to = Math.min(length, from + frames)
+    const bytes = new Uint8Array((to - from) * blockAlign)
+    interleave(
+      channels.map((channel) => channel.subarray(from, to)),
+      new DataView(bytes.buffer),
+      0,
+      blockAlign,
+    )
+    yield bytes
+  }
+}
+
 /**
  * 16-bit PCM WAV from one channel of samples or more, between -1 and 1 and clipped past them,
  * interleaved. Shorter channels are padded with silence to the longest.
@@ -23,12 +51,7 @@ export const pcm16 = (channels: ReadonlyArray<Float32Array>, sampleRate: number)
   view.setUint16(34, 16, true)
   ascii(36, "data")
   view.setUint32(40, length * blockAlign, true)
-  channels.forEach((samples, channel) => {
-    for (let index = 0; index < samples.length; index++) {
-      const value = Math.max(-1, Math.min(1, samples[index] ?? 0))
-      view.setInt16(44 + index * blockAlign + channel * 2, Math.round(value * 32_767), true)
-    }
-  })
+  interleave(channels, view, 44, blockAlign)
   return bytes
 }
 

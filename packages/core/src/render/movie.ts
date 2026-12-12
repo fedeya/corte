@@ -12,7 +12,7 @@ import * as Stream from "effect/Stream"
 import * as Duration from "effect/Duration"
 import * as ChildProcess from "effect/process/ChildProcess"
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner"
-import { linesHeard, recordingsHeard, soundtrack as clipsOf } from "../internal/film-sound.ts"
+import { linesHeard, recordingsHeard } from "../internal/film-sound.ts"
 import { heardOf } from "../internal/heard.ts"
 import type { Timing } from "../internal/timeline.ts"
 import * as Encoding from "../internal/encoding.ts"
@@ -32,9 +32,9 @@ import {
 import { FfmpegUnavailableError } from "../internal/ffmpeg.ts"
 import * as Meter from "../internal/loudness.ts"
 import * as Measure from "../internal/measure.ts"
-import { clearMargin, defaultConcurrency, formatOf, platformLoudness, select } from "../internal/movie.ts"
+import { clearMargin, defaultConcurrency, platformLoudness, select } from "../internal/movie.ts"
 import * as Rate from "../internal/rate.ts"
-import { pcm16 } from "../internal/wav.ts"
+import * as Parts from "../internal/movie-parts.ts"
 import * as Yuv from "../internal/yuv.ts"
 import * as Words from "../internal/words.ts"
 import type { Sound, SpeechError } from "../speech/synthesizer.ts"
@@ -56,13 +56,6 @@ export {
   UnsupportedFormatError,
   WrongFrameCountError,
   WrongFrameSizeError,
-}
-
-/**
- * Which frames of the film a mix is of, or all of them, and how loud it's delivered.
- */
-interface MixOptions extends Delivery {
-  readonly segment?: Span | undefined
 }
 
 const decodeSpec = Schema.decodeUnknownEffect(Film.Spec)
@@ -234,118 +227,12 @@ export interface Span {
  */
 export const join = Effect.fn("Movie.join")(function* (
   parts: readonly [string, ...Array<string>],
-  {
-    output,
-    soundtrack: sound,
-    title,
-  }: { readonly output: string; readonly soundtrack?: string | undefined; readonly title?: string | undefined },
+  options: { readonly output: string; readonly soundtrack?: string | undefined; readonly title?: string | undefined },
 ) {
-  const format = formatOf(output)
-  if (format === undefined || format === "gif") return yield* encoderError(new UnsupportedFormatError({ output }))
-  const spawner = yield* ChildProcessSpawner.ChildProcessSpawner
-  const fs = yield* FileSystem.FileSystem
-  const path = yield* Path.Path
-  return yield* Output.publish(
-    output,
-    Effect.fnUntraced(function* (temporary) {
-      const directory = yield* fs.makeTempDirectoryScoped({ prefix: "corte-join-" })
-      const list = path.join(directory, "parts.txt")
-      // The concat demuxer's own quoting: a quote inside a path closes, escapes and reopens.
-      yield* fs.writeFileString(
-        list,
-        parts.map((part) => `file '${path.resolve(part).replaceAll("'", String.raw`'\''`)}'\n`).join(""),
-      )
-      const audio =
-        sound === undefined
-          ? ["-an"]
-          : [
-              "-map",
-              "1:a:0",
-              ...(format === "webm"
-                ? ["-c:a", "libopus", "-b:a", "160k"]
-                : // Preserve sample-accurate audio duration in the MP4 and MOV edit lists.
-                  ["-c:a", "aac", "-b:a", "192k", "-movie_timescale", String(sampleRate)]),
-            ]
-      const command = ChildProcess.make(
-        "ffmpeg",
-        [
-          "-hide_banner",
-          "-loglevel",
-          "error",
-          "-nostdin",
-          "-y",
-          "-f",
-          "concat",
-          "-safe",
-          "0",
-          "-i",
-          list,
-          ...(sound === undefined ? [] : ["-i", path.resolve(sound)]),
-          "-map",
-          "0:v:0",
-          "-c:v",
-          "copy",
-          ...audio,
-          ...(format === "mp4" ? ["-movflags", "+faststart"] : []),
-          ...(title === undefined ? [] : ["-metadata", `title=${title}`]),
-          "-f",
-          format,
-          temporary,
-        ],
-        { stdout: "ignore" },
-      )
-      const child = yield* spawner
-        .spawn(command)
-        .pipe(Effect.mapError((cause) => encoderError(new FfmpegUnavailableError({ tool: "ffmpeg", cause }))))
-      const [code, stderr] = yield* Effect.all(
-        [
-          child.exitCode.pipe(
-            Effect.mapError((cause) => encoderError(new FfmpegUnavailableError({ tool: "ffmpeg", cause }))),
-          ),
-          child.stderr.pipe(
-            Stream.decodeText(),
-            Stream.runFold(
-              () => "",
-              (tail, part) => (tail + part).slice(-8192),
-            ),
-            Effect.orElseSucceed(() => ""),
-          ),
-        ],
-        { concurrency: 2 },
-      )
-      if (code !== 0) {
-        return yield* encoderError(
-          new FfmpegFailedError({ exitCode: code, log: stderr.trim().split("\n").slice(-8).join("\n") }),
-        )
-      }
-    }, Effect.scoped),
-  )
+  yield* Parts.join(parts, options)
 })
 
 const { sampleRate } = Soundtrack
-// What a prepared film plays, as clips for the mix, and the changes made to its roles and its master.
-const clipsOfPrepared = <E>(prepared: Film.Prepared<E>): Soundtrack.Mixing =>
-  clipsOf(prepared.layout, prepared.video.fps)
-
-// The video a segment of a prepared film is, and where it is in the whole.
-const windowOf = <E>(prepared: Film.Prepared<E>, segment: Span | undefined) => ({
-  video: segment === undefined ? prepared.video : { ...prepared.video, durationInFrames: segment.durationInFrames },
-  window:
-    segment === undefined
-      ? undefined
-      : { startFrame: Film.FrameIndex.make(segment.startFrame), totalFrames: prepared.video.durationInFrames },
-})
-
-// Mixes clips into a 16-bit WAV at `file`, as long as the segment and as loud as it's delivered.
-const mixInto = Effect.fnUntraced(function* <E>(
-  file: string,
-  prepared: Film.Prepared<E>,
-  { clips, strips }: Soundtrack.Mixing,
-  { segment, loudness }: MixOptions,
-) {
-  const audio = Soundtrack.mix({ clips, strips, loudness, ...windowOf(prepared, segment) })
-  yield* (yield* FileSystem.FileSystem).writeFile(file, pcm16(audio, Soundtrack.sampleRate))
-})
 
 /**
  * The loudness a film's sound can be delivered at, in LUFS: −14 as video platforms play it, −16 for
@@ -404,21 +291,10 @@ export const soundtrack = Effect.fn("Movie.soundtrack")(function* <E>(
 ) {
   const delivered = yield* decodeLoudness(loudness)
   const segment = yield* select(prepared, { shot, span })
-  const mixing = clipsOfPrepared(prepared)
-  if (mixing.clips.length === 0) return false
-  return yield* Output.publish(output, (temporary) =>
-    Effect.as(mixInto(temporary, prepared, mixing, { segment, loudness: delivered }), true),
-  )
-})
-
-// A prepared film's sound mixed into a WAV in a directory of its own, for as long as the Scope.
-const mixed = Effect.fnUntraced(function* <E>(prepared: Film.Prepared<E>, options: MixOptions = {}) {
-  const mixing = clipsOfPrepared(prepared)
-  if (mixing.clips.length === 0) return Option.none<string>()
-  const directory = yield* (yield* FileSystem.FileSystem).makeTempDirectoryScoped({ prefix: "corte-mix-" })
-  const file = (yield* Path.Path).join(directory, "soundtrack.wav")
-  yield* mixInto(file, prepared, mixing, options)
-  return Option.some(file)
+  const bytes = Parts.wav(prepared, { segment, loudness: delivered })
+  if (bytes === undefined) return false
+  const fs = yield* FileSystem.FileSystem
+  return yield* Output.publish(output, (temporary) => Effect.as(fs.writeFile(temporary, bytes), true))
 })
 
 // Rendering: a prepared film, through the Rasterizer and the Encoder, to a movie.
@@ -681,8 +557,6 @@ export const streamRender = <E>(
       const startFrame = segment?.startFrame ?? 0
       const count = segment?.durationInFrames ?? prepared.video.durationInFrames
       const started = yield* Clock.currentTimeMillis
-      // The sound first, mixed once into a WAV: the wall time counts it.
-      const sound = audio && format !== "gif" ? yield* mixed(prepared, { segment, loudness }) : Option.none<string>()
       // A GIF's palette comes from all its frames, and a hardware encoder takes few sessions: those
       // are written whole, as is a film of one piece. The others in pieces, joined over the sound.
       const starts = new Set(prepared.shots.map((shot) => shot.startFrame - startFrame))
@@ -692,6 +566,17 @@ export const streamRender = <E>(
       yield* fs.makeDirectory(path.dirname(target), { recursive: true })
       // Beside the movie, so the last step is a move: a failed or interrupted render leaves nothing.
       const staging = yield* fs.makeTempDirectoryScoped({ directory: path.dirname(target), prefix: ".video-" })
+      const mix = { segment, loudness }
+      const audible = audio && format !== "gif"
+      const track = audible && !whole ? yield* Parts.start(prepared, { ...mix, output, directory: staging }) : undefined
+      let sound: string | undefined
+      if (audible && whole) {
+        const wave = Parts.wav(prepared, mix)
+        if (wave !== undefined) {
+          sound = path.join(staging, "soundtrack.wav")
+          yield* fs.writeFile(sound, wave)
+        }
+      }
       const fileOf = (at: number) =>
         whole
           ? path.join(staging, path.basename(target))
@@ -710,7 +595,7 @@ export const streamRender = <E>(
         encoder,
         pieces: [first, ...rest],
         concurrency: parallel,
-        ...(whole ? { whole: { soundtrack: Option.getOrUndefined(sound), title } } : {}),
+        ...(whole ? { whole: { soundtrack: sound, title } } : {}),
       }).pipe(
         Stream.map((said) => {
           if (said._tag === "Encoded") {
@@ -740,11 +625,7 @@ export const streamRender = <E>(
         const encoded = yield* Clock.currentTimeMillis
         if (whole) yield* fs.rename(first.file, target)
         else {
-          yield* join([first.file, ...rest.map(({ file }) => file)], {
-            output,
-            soundtrack: Option.getOrUndefined(sound),
-            title,
-          })
+          yield* Parts.join([first.file, ...rest.map(({ file }) => file)], { output, soundtrack: track, title })
         }
         return Progress.cases.Written.make({
           output,
@@ -755,10 +636,9 @@ export const streamRender = <E>(
           encoder: { cpuMs: sums.cpuMs, wallMs: encoded - recording },
         })
       })
-      return Stream.make<Array<Progress>>(...(Option.isSome(sound) ? [Progress.cases.SoundMixed.make({})] : [])).pipe(
-        Stream.concat(drawn),
-        Stream.concat(Stream.fromEffect(written)),
-      )
+      return Stream.make<Array<Progress>>(
+        ...(track !== undefined || sound !== undefined ? [Progress.cases.SoundMixed.make({})] : []),
+      ).pipe(Stream.concat(drawn), Stream.concat(Stream.fromEffect(written)))
     }),
   ).pipe(Stream.withSpan("Movie.streamRender"))
 
@@ -953,7 +833,7 @@ export const listen = Effect.fn("Movie.listen")(function* <E>(
   const delivery = yield* decodeLoudness(asked)
   const segment = yield* select(prepared, { shot, span })
   const { layout } = prepared
-  const { clips, strips } = clipsOfPrepared(prepared)
+  const { clips, strips } = Parts.clipsOfPrepared(prepared)
   const listened = listenedOf(layout, prepared.video.fps, segment)
   const silent: Listening = {
     loudness: Number.NEGATIVE_INFINITY,
@@ -964,7 +844,7 @@ export const listen = Effect.fn("Movie.listen")(function* <E>(
   }
   if (clips.length === 0) return silent
   const { fps } = prepared.video
-  const { video, window } = windowOf(prepared, segment)
+  const { video, window } = Parts.windowOf(prepared, segment)
   const offset = segment?.startFrame ?? 0
   const {
     audio: mix,

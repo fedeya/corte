@@ -10,9 +10,10 @@ import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner"
 import * as Film from "@corte/core/Film"
 import * as Encoding from "@corte/core/internal/encoding"
 import * as MovieInternal from "@corte/core/internal/movie"
+import * as Parts from "@corte/core/internal/movie-parts"
 import * as Rate from "@corte/core/internal/rate"
 import * as Reuse from "@corte/core/internal/reuse"
-import * as Movie from "@corte/core/Movie"
+import type * as Movie from "@corte/core/Movie"
 import type * as Rasterizer from "@corte/core/Rasterizer"
 import type * as Monitor from "./terminal/monitor.ts"
 import type * as CliMeasure from "./measure.ts"
@@ -42,15 +43,14 @@ const ffmpegVersion = Effect.gen(function* () {
 }).pipe(Effect.orElseSucceed(() => "unknown"))
 
 /**
- * Renders `span` of `prepared` to `output` in segments through `cache`, drawing what's drawn with
+ * Renders the selection of `prepared` to `output` in segments through `cache`, drawing what's drawn with
  * `rasterizer`, which draws through the cache, and telling `monitor` of every frame.
  */
 export const render = Effect.fnUntraced(function* <E>({
   prepared,
   cache,
   rasterizer,
-  span,
-  shot,
+  loudness,
   selection,
   output,
   silent,
@@ -62,10 +62,8 @@ export const render = Effect.fnUntraced(function* <E>({
   readonly prepared: Film.Prepared<E>
   readonly cache: Reuse.Reuse
   readonly rasterizer: Rasterizer.Rasterizer["Service"]
-  /** The frames rendered, in the film's own. */
-  readonly span: Movie.Span
-  /** What was asked for, for the sound: a shot, a span of it or of the film. */
-  readonly shot: string | undefined
+  readonly loudness: number | undefined
+  /** The selection in film frames, absent when rendering the whole film. */
   readonly selection: Movie.Span | undefined
   readonly output: string
   readonly silent: boolean
@@ -79,8 +77,12 @@ export const render = Effect.fnUntraced(function* <E>({
   const format = MovieInternal.formatOf(output)
   if (format === undefined || format === "gif") return yield* Effect.die(`${output} can't be joined from segments`)
   const transparent = MovieInternal.transparent(format)
-  const { width, height, fps } = prepared.video
+  const { width, height, fps, durationInFrames } = prepared.video
+  const span = selection ?? { startFrame: 0, durationInFrames }
   const directory = yield* fs.makeTempDirectoryScoped({ prefix: "corte-segments-" })
+
+  yield* monitor.phase("mixing the sound")
+  const track = silent ? undefined : yield* Parts.start(prepared, { output, directory, segment: selection, loudness })
 
   // Every frame keyed, as the cache keys it, to cut the movie where its frames say.
   yield* monitor.phase("keying frames")
@@ -192,17 +194,8 @@ export const render = Effect.fnUntraced(function* <E>({
   // The pieces in order, over the sound mixed once.
   const [head, ...tail] = segments.map(({ file }) => file)
   if (head === undefined) return yield* Effect.die("a render in segments has at least one frame")
-  yield* monitor.phase("mixing the sound")
-  const sound = path.join(directory, "soundtrack.wav")
-  const mixed = silent
-    ? false
-    : yield* Movie.soundtrack(prepared, {
-        output: sound,
-        ...(shot === undefined ? {} : { shot }),
-        ...(selection === undefined ? {} : { span: selection }),
-      })
-  yield* monitor.phase(`joining ${segments.length} segments${mixed ? " over the sound" : ""}`)
-  yield* Movie.join([head, ...tail], { output, soundtrack: mixed ? sound : undefined })
+  yield* monitor.phase(`joining ${segments.length} segments${track !== undefined ? " over the sound" : ""}`)
+  yield* Parts.join([head, ...tail], { output, soundtrack: track })
   const segmented: Segmented = {
     encoder: encoded ? { cpuSeconds, wallSeconds } : undefined,
     segments: segments.length,
