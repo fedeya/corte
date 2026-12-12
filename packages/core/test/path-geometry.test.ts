@@ -83,6 +83,7 @@ it("combines filled areas, closes open contours, and represents edge-only contac
   expect(Path.bounds(edge(value(Path.intersect(left, right))))).toEqual({ x: 10, y: 5, width: 10, height: 15 })
   expect(Option.isNone(Path.boundary(value(Path.intersect(left, touching))))).toBe(true)
   expect(Option.isNone(Path.boundary(value(Path.region(path("M0 0 H10")))))).toBe(true)
+  expect(Option.isNone(Path.boundary(region("M0 0 C0 0 0 0 0 0 Z")))).toBe(true)
   expect(Path.toSvg(region("M10 10"))).toBe(Path.toSvg(region("M0 0")))
   expect(Schema.encodeSync(Path.Region)(left)).toEqual(Path.toSvg(left))
   const big = path("M1e39 0 V10 H2e39 V0 Z")
@@ -102,6 +103,10 @@ it("offsets both edges of a ring, grows away holes, and can erase an area", () =
   expect(value(Path.offset(ring, { distance: 0 }))).toBe(ring)
   expect(Result.isFailure(Path.offset(ring, { distance: Infinity }))).toBe(true)
   const square = region("M0 0 H20 V20 H0 Z")
+  const corner = region("M-2.1 -2.1 h0.2 v0.2 h-0.2 Z")
+  const coversCorner = (area: Path.Region) => Option.isSome(Path.boundary(value(Path.intersect(corner, area))))
+  expect(coversCorner(value(Path.offset(square, { distance: 3, join: "bevel" })))).toBe(false)
+  expect(coversCorner(value(Path.offset(square, { distance: 3 })))).toBe(true)
   expect(Path.bounds(edge(value(Path.offset(square, { distance: -3 }))))).toEqual({ x: 3, y: 3, width: 14, height: 14 })
   expect(Path.bounds(edge(value(Path.offset(square, { distance: 3, join: "miter" }))))).toEqual({
     x: -3,
@@ -111,22 +116,41 @@ it("offsets both edges of a ring, grows away holes, and can erase an area", () =
   })
 })
 
-it("keeps sub-resolution offsets at the original boundary in either direction", () => {
+it("moves the whole curved boundary from the first small offset in either direction", () => {
   const spark = region(
     "M390 108 C411 240 457 281 603 314 C470 344 416 388 390 520 C359 391 312 344 176 314 C316 285 365 236 390 108 Z",
   )
   for (const sign of [-1, 1]) {
-    for (const distance of [0.00001, 0.00025, 0.0003, 0.0005]) {
-      expect(Path.toSvg(value(Path.offset(spark, { distance: sign * distance })))).toBe(Path.toSvg(spark))
+    for (const distance of [0.00001, 0.00025, 0.0003, 0.0005, 0.01]) {
+      const moved = edge(value(Path.offset(spark, { distance: sign * distance })))
+      expect(Path.toSvg(moved)).toContain("C")
+      expect(Path.resample(moved, { maxSpacing: 2 })).toHaveLength(1)
+      const bounds = Path.bounds(moved)
+      for (const change of [bounds.width - 427, bounds.height - 412]) {
+        expect(sign * change).toBeGreaterThan(distance)
+        expect(sign * change).toBeLessThan(12 * distance)
+      }
     }
-    const moved = edge(value(Path.offset(spark, { distance: sign * 0.01 })))
-    expect(Path.resample(moved, { maxSpacing: 2 })).toHaveLength(1)
-    expect(sign * (Path.bounds(moved).width - 427)).toBeGreaterThan(0)
   }
-  const translated = region("M0.0001 0 C1.28828 4 50.124 45 106 3 V40H100Z")
-  expect(Path.toSvg(value(Path.offset(translated, { distance: 1e-8 })))).toBe(Path.toSvg(translated))
+  for (const distance of [0.4, 24]) {
+    const expanded = value(Path.offset(spark, { distance }))
+    const restored = edge(value(Path.offset(expanded, { distance: -distance })))
+    expect(Path.resample(restored, { maxSpacing: 2 })).toHaveLength(1)
+    expect(Path.bounds(restored).width).toBeCloseTo(427, 2)
+    expect(Path.bounds(restored).height).toBeCloseTo(412, 2)
+  }
   const small = region("M0 0H1V1H0Z")
   expect(Path.bounds(edge(value(Path.offset(small, { distance: 0.0003, join: "miter" })))).width).toBeCloseTo(1.0006, 6)
+})
+
+it("offsets thin and widely separated contours independently of the overall width", () => {
+  const strip = region("M0 0 H200000 V2 H0 Z")
+  expect(Option.isNone(Path.boundary(value(Path.offset(strip, { distance: -1 }))))).toBe(true)
+  expect(Path.bounds(edge(value(Path.offset(strip, { distance: 1 })))).height).toBe(4)
+  const islands = region("M0 0 H10 V10 H0 Z M200000 0 h10 v10 h-10 Z")
+  const inset = edge(value(Path.offset(islands, { distance: -1 })))
+  expect(Path.bounds(inset)).toEqual({ x: 1, y: 1, width: 200_008, height: 8 })
+  expect(Path.resample(inset, { maxSpacing: 1 }).map(({ points }) => points.length)).toEqual([32, 32])
 })
 
 it.effect("keeps circular cuts across a gap, at contact, overlapping and repeated", () =>
@@ -141,21 +165,29 @@ it.effect("keeps circular cuts across a gap, at contact, overlapping and repeate
     const render = (area: Path.Region) =>
       VideoUI.prerender(Plate, { area }, size).pipe(Effect.flatMap(({ scene }) => canvas.rgba(scene)))
     const bite = (x: number) => region(`M${x} 405a122 122 0 1 0 244 0a122 122 0 1 0 -244 0Z`)
-    const once = value(Path.subtract(region("M100 100H1700V820H100Z"), bite(1288)))
-    const original = yield* render(once)
-    for (const x of [1043, 1044, 1045, 1288]) {
+    const plate = region("M100 100H1700V820H100Z")
+    const covered = (bytes: Uint8Array, index: number) => (bytes[index] ?? 0) >= 128
+    for (const x of [102.1, 1288, 1288.1]) {
+      const circle = bite(x)
+      const once = value(Path.subtract(plate, circle))
+      expect(Option.isNone(Path.boundary(value(Path.subtract(circle, bite(x)))))).toBe(true)
+      expect(Option.isNone(Path.boundary(value(Path.intersect(once, circle))))).toBe(true)
+      const restored = value(Path.union(once, circle))
+      expect(Option.isNone(Path.boundary(value(Path.subtract(plate, restored))))).toBe(true)
+      const twice = value(Path.subtract(once, bite(x)))
+      const original = yield* render(once)
+      const repeated = yield* render(twice)
+      let changed = 0
+      for (let i = 3; i < original.length; i += 4) {
+        if (covered(repeated, i) !== covered(original, i)) changed++
+      }
+      expect(changed).toBe(0)
+    }
+    const once = value(Path.subtract(plate, bite(1288)))
+    for (const x of [1043, 1044, 1045]) {
       const cut = value(Path.subtract(once, bite(x)))
       const pixels = yield* render(cut)
-      const covered = (bytes: Uint8Array, index: number) => (bytes[index] ?? 0) >= 128
       const filled = (x: number, y: number) => covered(pixels, (y * size.width + x) * 4 + 3)
-      if (x === 1288) {
-        let changed = 0
-        for (let i = 3; i < pixels.length; i += 4) {
-          if (covered(pixels, i) !== covered(original, i)) changed++
-        }
-        expect(changed).toBe(0)
-        continue
-      }
       expect(filled(1410, 405)).toBe(false)
       expect(filled(1166, 405)).toBe(false)
       expect(filled(1286, 405)).toBe(false)
@@ -167,12 +199,14 @@ it.effect("keeps circular cuts across a gap, at contact, overlapping and repeate
   }).pipe(Effect.provide(services)),
 )
 
-it("still rejects collapsed vertices across regions and collapsed handles within a curve", () => {
+it("keeps nearby vertices and curve handles distinct between operations", () => {
+  const circle = region("M0.1 405a122 122 0 1 0 244 0a122 122 0 1 0 -244 0")
+  expect(Option.isNone(Path.boundary(value(Path.subtract(circle, circle))))).toBe(true)
   const flat = path("M0 0 Q100.000001 100 100 100 L0 100Z")
-  expect(Result.isFailure(Path.region(flat))).toBe(true)
+  expect(Path.toSvg(value(Path.region(flat)))).toContain("100.000001")
   const left = region("M0 0 H100 V100 H0 Z")
   const right = region("M100.000001 0 H200 V100 H100.000001 Z")
-  expect(Result.isFailure(Path.union(left, right))).toBe(true)
+  expect(Path.resample(edge(value(Path.union(left, right))), { maxSpacing: 5 })).toHaveLength(2)
 })
 
 it("preserves thin shapes authored far from the origin", () => {
@@ -187,7 +221,12 @@ it("preserves thin shapes authored far from the origin", () => {
     height: 12,
   })
   const distant = region("M0 0 H1 V10 H0 Z")
-  expect(Result.isFailure(Path.union(distant, strip))).toBe(true)
+  expect(
+    Path.resample(edge(value(Path.union(distant, strip))), { maxSpacing: 1 }).map(({ points }) => points.length),
+  ).toEqual([22, 22])
+  expect(Result.isFailure(Path.region(path("M0 0 H1e24 V10 H0 Z")))).toBe(true)
+  const huge = region("M1e24 0 h1e15 v1e15 h-1e15 Z")
+  expect(Result.isFailure(Path.union(distant, huge))).toBe(true)
   expect(Result.isFailure(Path.region(path("M0 0 H1e-50 V1e-50 H0 Z")))).toBe(true)
   const wide = path("M-1e308 0 V10 M1e308 0 v10 h1e300 v-10 Z")
   expect(Result.isFailure(Path.region(wide))).toBe(true)

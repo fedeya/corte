@@ -629,45 +629,21 @@ fn rectangle(
 }
 
 pub(crate) fn path_data(d: &str, fill_rule: Option<&FillRule>) -> Path {
-    path_builder(d, fill_rule, false, |x, y, _| (x as f32, y as f32))
-        .0
-        .detach()
-}
-
-pub(crate) enum PathPoint {
-    Vertex,
-    Control,
-}
-
-pub(crate) fn path_builder(
-    d: &str,
-    fill_rule: Option<&FillRule>,
-    close_contours: bool,
-    mut point: impl FnMut(f64, f64, PathPoint) -> (f32, f32),
-) -> (PathBuilder, bool) {
     let mut builder = PathBuilder::new();
     if matches!(fill_rule, Some(FillRule::Evenodd)) {
         builder.set_fill_type(PathFillType::EvenOdd);
     }
-    let mut complete = true;
     for segment in SimplifyingPathParser::from(d) {
         // SVG draws the valid prefix when a later path command is malformed.
         let Ok(segment) = segment else {
-            complete = false;
             break;
         };
         match segment {
-            SimplePathSegment::MoveTo { x, y } => {
-                if close_contours {
-                    builder.close();
-                }
-                builder.move_to(point(x, y, PathPoint::Vertex))
+            SimplePathSegment::MoveTo { x, y } => builder.move_to((x as f32, y as f32)),
+            SimplePathSegment::LineTo { x, y } => builder.line_to((x as f32, y as f32)),
+            SimplePathSegment::Quadratic { x1, y1, x, y } => {
+                builder.quad_to((x1 as f32, y1 as f32), (x as f32, y as f32))
             }
-            SimplePathSegment::LineTo { x, y } => builder.line_to(point(x, y, PathPoint::Vertex)),
-            SimplePathSegment::Quadratic { x1, y1, x, y } => builder.quad_to(
-                point(x1, y1, PathPoint::Control),
-                point(x, y, PathPoint::Vertex),
-            ),
             SimplePathSegment::CurveTo {
                 x1,
                 y1,
@@ -676,18 +652,15 @@ pub(crate) fn path_builder(
                 x,
                 y,
             } => builder.cubic_to(
-                point(x1, y1, PathPoint::Control),
-                point(x2, y2, PathPoint::Control),
-                point(x, y, PathPoint::Vertex),
+                (x1 as f32, y1 as f32),
+                (x2 as f32, y2 as f32),
+                (x as f32, y as f32),
             ),
             SimplePathSegment::ClosePath => builder.close(),
         };
     }
 
-    if close_contours {
-        builder.close();
-    }
-    (builder, complete)
+    builder.detach()
 }
 
 #[derive(Deserialize)]
