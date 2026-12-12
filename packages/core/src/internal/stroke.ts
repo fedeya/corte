@@ -22,10 +22,22 @@ export const profile = ({ width }: Scene.StrokeGeometry) => {
     peak = Math.max(peak, value)
     samples.push([at, Math.max(0, value)])
   }
-  let [from, start] = first
-  push(from, start)
-  for (const [to, end, easing] of rest) {
+  const span = (from: number, start: number, to: number, end: number, easing?: Easing.Easing): void => {
     if (easing !== undefined && to > from && start !== end) {
+      // Flatten authored pieces in their own coordinates before approximating
+      // smooth curves. A peak or jump can lie entirely between two probes.
+      if (easing._tag === "Piecewise") {
+        let x = from
+        let y = start
+        for (const [at, value, curve] of easing.points.slice(1)) {
+          const nextX = at === 1 ? to : from + (to - from) * at
+          const nextY = value === 1 ? end : start + (end - start) * value
+          span(x, y, nextX, nextY, curve)
+          x = nextX
+          y = nextY
+        }
+        return
+      }
       const evaluate = (t: number) => start + (end - start) * Easing.evaluate(easing, t)
       const divide = (a: number, b: number, left: number, right: number, depth: number): void => {
         const mid = (a + b) / 2
@@ -39,6 +51,11 @@ export const profile = ({ width }: Scene.StrokeGeometry) => {
       divide(0, 1, start, end, 0)
     }
     push(to, end)
+  }
+  let [from, start] = first
+  push(from, start)
+  for (const [to, end, easing] of rest) {
+    span(from, start, to, end, easing)
     from = to
     start = end
   }

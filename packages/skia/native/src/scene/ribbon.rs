@@ -2,6 +2,7 @@
 //! box paint fills its winding area once. A path paint uses those two coordinates.
 use super::{Cap, Join, StrokeShape};
 use anyhow::{Context, Result, ensure};
+use lyon_tessellation::geometry_builder::StrokeVertexConstructor;
 use lyon_tessellation::{
     BuffersBuilder, LineCap, LineJoin, StrokeOptions, StrokeTessellator, StrokeVertex,
     VertexBuffers, math::point, path,
@@ -197,6 +198,86 @@ fn flatten(curve: &ContourMeasure, a: f32, b: f32, steps: &mut Vec<f32>, depth: 
     Ok(())
 }
 
+struct Pen<'a> {
+    width: f32,
+    start: f32,
+    end: f32,
+    end_width: f32,
+    closed: bool,
+    next: u32,
+    incoming: Option<&'a mut Vec<(u32, Vertex)>>,
+}
+
+impl StrokeVertexConstructor<Vertex> for Pen<'_> {
+    fn new_vertex(&mut self, mut v: StrokeVertex) -> Vertex {
+        let id = self.next;
+        self.next += 1;
+        let attrs = v.interpolated_attributes();
+        let (width, distance) = (attrs[0], attrs[1]);
+        let axis = point(attrs[2], attrs[3]).to_vector();
+        let y = if axis.square_length() > 0. {
+            self.width * 0.5 * (1. + v.normal().dot(axis).clamp(-1., 1.))
+        } else if v.side().is_positive() {
+            self.width
+        } else {
+            0.
+        };
+        // Scale the normal after tessellation so zero-width tips stay finite and
+        // the specified width is measured perpendicular to the centerline.
+        let vertex = |width: f32, x: f32| {
+            let p = v.position_on_path() + v.normal() * (width * 0.5);
+            Vertex {
+                at: Point::new(p.x, p.y),
+                uv: Point::new(x, y),
+            }
+        };
+        if distance == self.start {
+            // Lyon emits separate vertices at the two ends of a closed path.
+            // At an interior join the two edges can share vertices instead.
+            if self.closed && v.advancement() > 0. {
+                return vertex(self.end_width, self.end);
+            }
+            if let Some(incoming) = &mut self.incoming {
+                incoming.push((id, vertex(self.end_width, self.end)));
+            }
+        }
+        vertex(width, distance)
+    }
+}
+
+// A wrapped dash has one geometric join, but two paint coordinates. Give
+// incoming triangles their own copies of the seam vertices so the gradient
+// finishes there. Draw the tail last, as on the original contour at a crossing.
+fn split_wrap(
+    mesh: &mut VertexBuffers<Vertex, u32>,
+    first: usize,
+    tail: f32,
+    incoming: Vec<(u32, Vertex)>,
+) {
+    let mut last = Vec::new();
+    let mut next = first;
+    for i in (first..mesh.indices.len()).step_by(3) {
+        let triangle = &mesh.indices[i..i + 3];
+        if triangle
+            .iter()
+            .any(|&id| mesh.vertices[id as usize].uv.x >= tail)
+        {
+            last.extend_from_slice(triangle);
+        } else {
+            mesh.indices.copy_within(i..i + 3, next);
+            next += 3;
+        }
+    }
+    let base = mesh.vertices.len() as u32;
+    for id in &mut last {
+        if let Ok(index) = incoming.binary_search_by_key(id, |(old, _)| *old) {
+            *id = base + index as u32;
+        }
+    }
+    mesh.vertices.extend(incoming.into_iter().map(|(_, v)| v));
+    mesh.indices[next..].copy_from_slice(&last);
+}
+
 pub(super) fn build(path: &Path, shape: &StrokeShape) -> Result<Ribbon> {
     let curves: Vec<_> = ContourMeasureIter::new(path, false, Some(16.)).collect();
     let length = curves.iter().map(|c| c.length()).sum::<f32>();
@@ -211,11 +292,23 @@ pub(super) fn build(path: &Path, shape: &StrokeShape) -> Result<Ribbon> {
 
     let mut start = 0.;
     for curve in curves {
-        // Keep a closed contour's two visits to the seam distinct. Lyon emits
-        // both with the first point's attributes, but different advancements.
         let mut builder = path::Path::builder_with_attributes(4);
         let len = curve.length();
-        let mut seam = false;
+        let mut spans = shape.intervals(start, len, length)?;
+        let closed = curve.is_closed() && spans.as_slice() == [(0., len)];
+        // If both sides of the seam carry ink, the last dash continues into
+        // the first. Give Lyon one subpath with an interior join at distance 0.
+        let wrap = match spans.as_slice() {
+            [(0., head), .., (tail, end)]
+                if curve.is_closed() && *head > 0. && *tail < len && *end == len =>
+            {
+                Some(start + tail)
+            }
+            _ => None,
+        };
+        if wrap.is_some() {
+            spans.rotate_right(1);
+        }
         let mut steps = vec![0.];
         let mut a = 0.;
         for b in curve.verbs().map(|v| v.distance()).chain([len]) {
@@ -261,21 +354,21 @@ pub(super) fn build(path: &Path, shape: &StrokeShape) -> Result<Ribbon> {
             steps.sort_by(f32::total_cmp);
             steps.dedup();
         }
-        for (lo, hi) in shape.intervals(start, len, length)? {
-            let closed = curve.is_closed() && lo == 0. && hi == len;
-            seam = closed;
+        for (index, (lo, hi)) in spans.into_iter().enumerate() {
+            let begins = wrap.is_none() || index != 1;
+            let ends = wrap.is_none() || index != 0;
             let first = steps.partition_point(|&d| d <= lo);
             let last = steps.partition_point(|&d| d < hi).max(first);
             for (i, d) in [lo]
                 .into_iter()
                 .chain(steps[first..last].iter().copied())
-                .chain((!closed).then_some(hi))
+                .chain((ends && !closed).then_some(hi))
                 .enumerate()
             {
                 let p = position(&curve, d)?;
                 // Round caps need the projection on the pen's axis, including
                 // intermediate vertices between its left and right edges.
-                let normal = if !closed && (d == lo || d == hi) {
+                let normal = if !closed && ((begins && d == lo) || (ends && d == hi)) {
                     let dir = curve.pos_tan(d).context("missing tangent")?.1;
                     Point::new(-dir.y, dir.x)
                 } else {
@@ -287,13 +380,15 @@ pub(super) fn build(path: &Path, shape: &StrokeShape) -> Result<Ribbon> {
                     normal.x,
                     normal.y,
                 ];
-                if i == 0 {
+                if begins && i == 0 {
                     builder.begin(point(p.x, p.y), &attrs);
                 } else {
                     builder.line_to(point(p.x, p.y), &attrs);
                 }
             }
-            builder.end(closed);
+            if ends {
+                builder.end(closed);
+            }
         }
         let options = StrokeOptions::tolerance(0.05)
             .with_line_width(shape.width)
@@ -308,42 +403,27 @@ pub(super) fn build(path: &Path, shape: &StrokeShape) -> Result<Ribbon> {
                 _ => LineJoin::Miter,
             })
             .with_miter_limit(shape.miter_limit.unwrap_or(4.));
+        let first_index = mesh.indices.len();
+        let mut incoming = Vec::new();
+        let pen = Pen {
+            width: shape.width,
+            start,
+            end: start + len,
+            end_width: shape.width_at((start + len) / length),
+            closed,
+            next: mesh.vertices.len() as u32,
+            incoming: wrap.map(|_| &mut incoming),
+        };
         StrokeTessellator::new()
             .tessellate_path(
                 &builder.build(),
                 &options,
-                &mut BuffersBuilder::new(&mut mesh, |mut v: StrokeVertex| {
-                    // Scale the normal after tessellation so zero-width tips stay finite and
-                    // the specified width is measured perpendicular to the centerline.
-                    let at_end =
-                        seam && v.interpolated_attributes()[1] == start && v.advancement() > 0.;
-                    let width = if at_end {
-                        shape.width_at((start + len) / length)
-                    } else {
-                        v.interpolated_attributes()[0]
-                    };
-                    let p = v.position_on_path() + v.normal() * (width * 0.5);
-                    let attrs = v.interpolated_attributes();
-                    let axis = point(attrs[2], attrs[3]).to_vector();
-                    let y = if axis.square_length() > 0. {
-                        shape.width * 0.5 * (1. + v.normal().dot(axis).clamp(-1., 1.))
-                    } else if v.side().is_positive() {
-                        shape.width
-                    } else {
-                        0.
-                    };
-                    let x = if at_end {
-                        start + len
-                    } else {
-                        v.interpolated_attributes()[1]
-                    };
-                    Vertex {
-                        at: Point::new(p.x, p.y),
-                        uv: Point::new(x, y),
-                    }
-                }),
+                &mut BuffersBuilder::new(&mut mesh, pen),
             )
             .map_err(|e| anyhow::anyhow!("cannot construct stroke: {e:?}"))?;
+        if let Some(tail) = wrap {
+            split_wrap(&mut mesh, first_index, tail, incoming);
+        }
         start += len;
     }
     ensure!(

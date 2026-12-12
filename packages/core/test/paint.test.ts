@@ -2,7 +2,7 @@ import { expect, it } from "@effect/vitest"
 import { Effect, Option, Result, Schema } from "effect"
 import type { Component } from "effect/ui"
 import { expectTypeOf } from "vitest"
-import { Filters, Path, Scene, Video, VideoUI } from "corte-video"
+import { Easing, Filters, Path, Scene, Video, VideoUI } from "corte-video"
 import { services, skia } from "../../../tests/support.ts"
 
 const size = { width: 160, height: 120 }
@@ -268,5 +268,96 @@ it.effect("mounts patterns in both span paint and badge stroke, leaving the labe
     const bytes = yield* canvas.rgba(scene)
     expect(bytes.some((v, i) => i % 4 === 0 && v === 255)).toBe(true)
     expect(bytes.some((v, i) => i % 4 === 2 && v === 255)).toBe(true)
+  }).pipe(Effect.provide(services)),
+)
+
+it.effect("keeps narrow piecewise pressure peaks in both the drawing and its outline", () =>
+  Effect.gen(function* () {
+    const spike = Easing.piecewise([
+      [0, 0],
+      [0.01, 10],
+      [0.02, 0.02],
+      [1, 1],
+    ])
+    const nested = Easing.piecewise([
+      [0, 0],
+      [0.5, 1, spike],
+      [1, 1],
+    ])
+    const d = "M10 60H1010"
+    const line = yield* Schema.decodeEffect(Path.Path)(d)
+    const { canvas } = yield* skia({})
+    for (const [ease, x] of [
+      [spike, 20],
+      [nested, 15],
+    ] as const) {
+      const pen: Scene.StrokeGeometry = {
+        width: [
+          [0, 10],
+          [1, 20, ease],
+        ],
+      }
+      const region = yield* Effect.fromResult(Path.outline(line, pen))
+      const bounds = Path.bounds(Option.getOrThrow(Path.boundary(region)))
+      expect(bounds.height).toBeCloseTo(110)
+      const Drawing = Video.view({
+        name: "Pressure",
+        view: (h) => h.path.source(d).style({ stroke: { ...pen, paint: "red" } }),
+      })
+      const { scene } = yield* VideoUI.prerender(Drawing, {}, size)
+      const at = read(yield* canvas.rgba(scene))
+      expect(at(x, 25)[3]).toBe(255)
+      expect(at(35, 25)[3]).toBe(0)
+    }
+  }).pipe(Effect.provide(services)),
+)
+
+it.effect("joins a dash across a closed contour's seam without interpolating paint across the wrap", () =>
+  Effect.gen(function* () {
+    const d = "M20 20H120V120H20Z"
+    const { canvas } = yield* skia({})
+    const path = yield* Schema.decodeEffect(Path.Path)(d)
+    const pen: Scene.StrokeGeometry = { width: 10, dash: [70, 20], join: "miter", range: { from: 0, to: 1 } }
+    const outline = yield* Effect.fromResult(Path.outline(path, pen))
+    const cases = ["solid", "outline", "along", "offset", "gap", "partial", "bevel"] as const
+    const Shapes = Video.view({
+      name: "DashedSeam",
+      props: Schema.Struct({ kind: Schema.Literals(cases) }),
+      view: (h) => {
+        const kind = h.props.kind
+        if (kind === "outline") return h.path.source(outline).style({ fill: "red" })
+        return h.path.source(d).style({
+          stroke: {
+            ...pen,
+            paint: kind === "along" ? along : "red",
+            paintSpace: kind === "along" ? "stroke" : "box",
+            join: kind === "bevel" ? "bevel" : "miter",
+            width:
+              kind === "along"
+                ? [
+                    [0, 10],
+                    [0.5, 14],
+                    [1, 18],
+                  ]
+                : 10,
+            dash: kind === "gap" ? [50, 30] : pen.dash,
+            dashOffset: kind === "offset" ? 15 : 0,
+            range: kind === "partial" ? { from: 0, to: 0.97 } : pen.range,
+          },
+        })
+      },
+    })
+    for (const kind of cases) {
+      const { scene } = yield* VideoUI.prerender(Shapes, { kind }, size)
+      const at = read(yield* canvas.rgba(scene))
+      expect(at(16, 16)[3], kind).toBe(["gap", "partial", "bevel"].includes(kind) ? 0 : 255)
+      if (kind === "along") {
+        expect(at(20, 29)[2]).toBeGreaterThan(235)
+        expect(at(29, 20)[0]).toBeGreaterThan(235)
+        expect(at(100, 20)[3]).toBe(0)
+        expect(at(12, 30)[3]).toBe(255)
+        expect(at(30, 12)[3]).toBe(0)
+      }
+    }
   }).pipe(Effect.provide(services)),
 )
