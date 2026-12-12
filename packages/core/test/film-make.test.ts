@@ -54,7 +54,8 @@ describe("Film.make", () => {
       const prepared = yield* prepare(film)
       expect(prepared.video).toEqual({ ...video, durationInFrames: 20 })
       // Each shot by its key and its view, where it is in film time and the frames it's on screen.
-      expect(prepared.shots).toEqual([
+      expect(prepared.shots).toBe(prepared.layout.timing.shots)
+      expect(prepared.shots).toMatchObject([
         { key: "Red", view: "Red", start: Moment.zero, end: at(1), startFrame: 0, durationInFrames: 10 },
         {
           key: "Blue",
@@ -114,8 +115,23 @@ describe("Film.make", () => {
             }),
         }),
       )
+      const cut = Cut.fromLayout(prepared.layout, prepared.video.fps)
+      expect(cut.shots).toBe(prepared.shots)
+      const revised = Cut.fromLayout(prepared.layout, Moment.FrameRate.make(20))
+      expect(revised.shots[1]).toMatchObject({ startFrame: 21, durationInFrames: 20 })
+      const blueShot = Option.getOrThrow(Cut.find(cut, Blue))
+      expect(blueShot.transition).toBe(cut.shots[1]?.transition)
+      expect(blueShot.props).toEqual({})
+      expect(Schema.is(Cut.Shape)(cut)).toBe(true)
+      const shifted = cut.shots.map((shot) =>
+        shot.transition === undefined
+          ? shot
+          : { ...shot, transition: { ...shot.transition, startFrame: Film.FrameIndex.make(9) } },
+      )
+      expect(Schema.is(Cut.Shape)({ ...cut, shots: shifted })).toBe(false)
       // Blue starts at 1.05 s, in frame 10: it's on screen from there, its fade centred on 1 s.
-      expect(prepared.shots).toEqual([
+      expect(prepared.shots).toBe(prepared.layout.timing.shots)
+      expect(prepared.shots).toMatchObject([
         { key: "Red", view: "Red", start: Moment.zero, end: at(1.05), startFrame: 0, durationInFrames: 10 },
         {
           key: "Blue",

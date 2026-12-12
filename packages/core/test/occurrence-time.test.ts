@@ -227,6 +227,15 @@ describe("A moment's exact time and the frame it's shown in", () => {
       const started = (at: number) =>
         black !== undefined && !Moment.isLessThan(Moment.makeUnsafe(`${at} seconds`), black.start)
       expect([1, 1.049, 1.05, 1.1].map(started)).toEqual([false, false, true, true])
+      // The very shot the cut carries, with the last partial frame included.
+      expect(Option.getOrThrow(Cut.at(cut, Moment.makeUnsafe("1 second")))).toBe(black)
+      expect(black).toMatchObject({ startFrame: 10, durationInFrames: 11 })
+      const found = Option.getOrThrow(Cut.find(cut, Black))
+      expect(found).toMatchObject({ startFrame: 10, durationInFrames: 11 })
+      expect(Option.getOrThrow(Cut.time(cut, Moment.makeUnsafe("2 seconds"), { shot: found }))).toMatchObject({
+        age: 1,
+        remaining: 0.1,
+      })
       // A Placement's span is exact, as the timing's is.
       expect(black === undefined ? undefined : seconds(black.start)).toBe(1.05)
     }),

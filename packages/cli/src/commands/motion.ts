@@ -9,6 +9,7 @@ import * as MovieInternal from "@corte/core/internal/movie"
 import * as Output from "@corte/core/internal/output"
 import * as Layout from "@corte/core/internal/layout"
 import * as Inspect from "@corte/core/internal/inspect"
+import * as Shots from "@corte/core/internal/shots"
 import * as Still from "@corte/core/internal/still"
 import * as Focus from "../reading/focus.ts"
 import * as Motion from "../reading/motion.ts"
@@ -66,9 +67,7 @@ export const motion = Command.make(
         Effect.forEach(indices, (index) =>
           Effect.map(prepared.sceneAt(Film.FrameIndex.make(index)), (picture): Motion.Frame => ({
             frame: index,
-            shot: prepared.shots.find(
-              ({ startFrame: start, durationInFrames: length }) => index >= start && index < start + length,
-            )?.key,
+            shot: Shots.shotAt(prepared.shots, index)?.key,
             instances: Focus.instances(Inspect.layout(picture, prepared.assets.fonts, Layout.sizesOf(prepared.assets))),
           })),
         ),

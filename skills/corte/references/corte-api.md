@@ -796,7 +796,7 @@ Run it as `bunx corte <command>` in a project (`bun run corte <command>` in the 
 | `corte preview Film.ts` | A live preview that redraws on save; start it in the background |
 | `corte frame Film.ts --at 1.6s --output out/f.png` | One frame to look at; `--focus Hand` crops round a view, `--measure` times it |
 | `corte strip Film.ts --frames 0,12,1.5s --output out/s.png` | A contact sheet: the fastest review of motion; given `out/film.mp4`, or any video, its frames labeled with their timecodes |
-| `corte timeline Film.ts` | Every shot, sound and line where it lands, and warnings |
+| `corte timeline Film.ts` | Every shot, sound and line where it lands, and warnings. With `--json`, the last frame of a shot is `endFrame - 1` |
 | `corte check Film.ts` | Every frame built, not drawn: undeclared assets, text that doesn't fit, off the frame or the safe area, footage not shown |
 | `corte inspect Film.ts --at 120 --json` | One frame's scene: each node's box and text |
 | `corte motion Film.ts --view Ball` | How a view moves: its path, speed, entrances, exits, jumps |

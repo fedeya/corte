@@ -1,15 +1,17 @@
+import type * as Cut from "../cut.ts"
 import * as Effect from "effect/Effect"
 import {
   FrameError,
   FrameIndex,
   OutsideShotError,
   type Prepared,
-  type ShotSpan,
   UnknownNestError,
   UnknownShotError,
 } from "./film-value.ts"
 import { NestsId } from "./film-impl.ts"
 import * as Moment from "../moment.ts"
+
+export { contains, endFrame, framesBefore, shotAt } from "./frames.ts"
 
 // Picking a shot of a prepared film by its key, and a frame in it, for the command, `Movie` and
 // `Strip`. Not public: a film never needs it.
@@ -55,7 +57,7 @@ export const findNest = <E>(prepared: Prepared<E>, name: string): Effect.Effect<
  * shot's end fails; when the number, counted from the film's start, is in the shot, the
  * error says which of its frames that is.
  */
-export const globalFrame = (shot: ShotSpan | undefined, frame: FrameIndex) => {
+export const globalFrame = (shot: Cut.Shot | undefined, frame: FrameIndex) => {
   if (shot === undefined) return Effect.succeed(frame)
   if (frame < shot.durationInFrames) return Effect.succeed(FrameIndex.make(shot.startFrame + frame))
   return Effect.fail(new FrameError({ reason: outsideShot(shot, frame) }))

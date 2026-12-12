@@ -3,15 +3,19 @@ import * as Function from "effect/Function"
 import * as Option from "effect/Option"
 import * as Predicate from "effect/Predicate"
 import * as Record from "effect/Record"
+import * as Result from "effect/Result"
 import * as Schema from "effect/Schema"
+import * as Struct from "effect/Struct"
 import type { Layout, View } from "./film.ts"
 import * as Duration from "effect/Duration"
-import { frameEnd, framesBefore, onLine } from "./internal/frames.ts"
+import { FrameIndex } from "./internal/frame.ts"
+import { bounds, frameEnd, framesBefore, onLine, shotAt } from "./internal/frames.ts"
+import { shotsAt } from "./internal/cut.ts"
 import { heardOf } from "./internal/heard.ts"
 import * as Listening from "./internal/listening.ts"
 import { type Clip, nestFrame, timeAt } from "./internal/footage-clip.ts"
 import { placeOf } from "./internal/grid.ts"
-import { pickShot, Shot, TempoChange, type Timing } from "./internal/timeline.ts"
+import { pickShot, PropsShot, SharesShot, TempoChange, type Timing, Transition } from "./internal/timeline.ts"
 import type { Listening as Listened } from "./mix.ts"
 import * as Clock from "./internal/clock.ts"
 import * as Moment from "./moment.ts"
@@ -20,19 +24,72 @@ import * as Moment from "./moment.ts"
 // a cold open that shows a later shot, a recap, a caption styled by the shot it's over. The frame's
 // root shares it; a view reads it with `reads: { cut: Cut.Cut }`.
 
+const frames = { startFrame: FrameIndex, durationInFrames: Schema.Int.check(Schema.isGreaterThanOrEqualTo(0)) }
+const onScreen = { ...frames, transition: Schema.optionalKey(Transition.pipe(Schema.fieldsAssign(frames))) }
+
 /**
- * A nest's cut, as `Film.nest` laid it out, in its own time: its end, its shots, its tempo's
- * changes and what its own timeline listened to. `Cut.nested` gives it, with the film's frame rate,
- * where a placement plays it.
+ * A `Film.Shot` on the frames of a cut. Its `start` and `end` are exact. Its `startFrame` is the
+ * frame the cut falls in, and `durationInFrames` counts up to the next cut or the film's end.
+ * Its transition keeps the time it was given and the frames that blend, centred on the cut.
+ * A transition too short to blend any frames has zero duration in frames. A shot can have zero
+ * frames in a cut read at a low rate, but preparing a film at that rate fails.
+ *
+ * ```ts
+ * import { Cut, Film, Video } from "corte-video"
+ *
+ * const Night = Video.view({ name: "Night", view: (h) => h.group.style({ fill: "#0B0B1E" }) })
+ *
+ * export const nights = <E>(prepared: Film.Prepared<E>) =>
+ *   prepared.shots.filter(Cut.is(Night)).map(({ startFrame, durationInFrames }) => [startFrame, durationInFrames])
+ * ```
  *
  * @category models
  */
-export const NestCut = Schema.Struct({
+export const Shot = Schema.Union([
+  PropsShot.pipe(Schema.fieldsAssign(onScreen)),
+  SharesShot.pipe(Schema.fieldsAssign(onScreen)),
+])
+export type Shot = typeof Shot.Type
+
+const single = Schema.Struct({
   end: Moment.Moment,
+  fps: Moment.FrameRate,
   shots: Schema.Array(Shot),
   tempo: Schema.Array(TempoChange),
   heard: Schema.optionalKey(Listening.HeardById),
 })
+
+// Shared state can also come from a test or a saved cut. Refuse frame numbers copied from
+// another rate or an earlier edit. A shot on its own has no rate to check them against.
+const validFrames = Schema.makeFilter((cut: typeof single.Type) => {
+  const sampled = Result.try(() => shotsAt(cut, cut.fps))
+  if (Result.isFailure(sampled)) return "Cannot place the shots on this cut's frames. Check their times and transitions"
+  for (const [index, shot] of cut.shots.entries()) {
+    const expected = sampled.success[index]
+    if (
+      expected === undefined ||
+      shot.key !== expected.key ||
+      shot.startFrame !== expected.startFrame ||
+      shot.durationInFrames !== expected.durationInFrames ||
+      shot.transition?.startFrame !== expected.transition?.startFrame ||
+      shot.transition?.durationInFrames !== expected.transition?.durationInFrames
+    ) {
+      return {
+        path: ["shots", index],
+        issue: `The frames of "${shot.key}" do not match this cut. Rebuild it with Cut.fromTiming(timing, fps) or Cut.fromLayout(layout, fps)`,
+      }
+    }
+  }
+  return true
+})
+
+/**
+ * A nest's cut, as `Film.nest` laid it out, in its own time. `Cut.nested` reads its shots at
+ * the rate of the clock that plays it, even when that differs from the film's.
+ *
+ * @category models
+ */
+export const NestCut = single.check(validFrames)
 export type NestCut = typeof NestCut.Type
 
 /**
@@ -45,14 +102,9 @@ export type NestCut = typeof NestCut.Type
  *
  * @category models
  */
-export const Shape = Schema.Struct({
-  end: Moment.Moment,
-  fps: Moment.FrameRate,
-  shots: Schema.Array(Shot),
-  tempo: Schema.Array(TempoChange),
-  nests: Schema.optionalKey(Schema.Record(Schema.String, NestCut)),
-  heard: Schema.optionalKey(Listening.HeardById),
-})
+export const Shape = single
+  .pipe(Schema.fieldsAssign({ nests: Schema.optionalKey(Schema.Record(Schema.String, NestCut)) }))
+  .check(validFrames)
 export type Shape = typeof Shape.Type
 
 /**
@@ -64,16 +116,15 @@ export const Cut = Component.sharedKey({ name: "CutProvider", schema: Shape })
 
 /**
  * The cut a layout's `Timing` gives, drawn at `fps` frames a second, with no nests: `Cut.fromLayout`
- * gives a film's with its nests.
+ * gives a film's with its nests. To build one for a view's test, give just `end`, `shots` and
+ * `tempo`. To change the rate, pass that timing and the new rate here again.
  *
  * @category constructors
  */
-export const fromTiming = (timing: Timing, fps: Moment.FrameRate): Shape => ({
-  end: timing.end,
-  fps,
-  shots: timing.shots,
-  tempo: timing.tempo,
-})
+export const fromTiming = <T extends Pick<Timing, "end" | "shots" | "tempo">>(
+  timing: T,
+  fps: Moment.FrameRate,
+): Shape => ({ end: timing.end, fps, shots: shotsAt(timing, fps), tempo: timing.tempo })
 
 /**
  * The cut a film's layout gives, drawn at `fps` frames a second, with the nests it lays out, by name,
@@ -94,7 +145,7 @@ export const fromLayout = (
     nests: Object.fromEntries(
       [...layout.nests].map(([name, { timing }]) => {
         const own = heardOf({ timing, sounds, takes, nests }, fps)
-        const nest: NestCut = { end: timing.end, shots: timing.shots, tempo: timing.tempo, heard: own }
+        const nest: NestCut = { ...fromTiming(timing, fps), heard: own }
         return [name, nest]
       }),
     ),
@@ -102,20 +153,26 @@ export const fromLayout = (
   }
 }
 
+const placementFields = [
+  "key",
+  "view",
+  "start",
+  "end",
+  "startFrame",
+  "durationInFrames",
+  "length",
+  "transition",
+] as const
+
 /**
- * A shot as the cut has it: its key, its view's name and its span. `start` and `end` are exact
+ * What a shot carries apart from the data its view draws. `start` and `end` are exact
  * moments, as the timeline placed them, not the frames they fall in: compare a moment with them,
  * `Moment.isLessThan(moment, placement.start)`, for whether it's before the shot, and read the
- * frames with `Moment.toFrame`.
+ * frames it occupies with `startFrame` and `durationInFrames`.
  *
  * @category models
  */
-export interface Placement {
-  readonly key: string
-  readonly view: string
-  readonly start: Moment.Moment
-  readonly end: Moment.Moment
-}
+export type Placement = Pick<Shot, (typeof placementFields)[number]>
 
 /**
  * A shot of a view, found: its place in the cut, and the props it's drawn with.
@@ -125,8 +182,6 @@ export interface Placement {
 export interface Found<Props> extends Placement {
   readonly props: Props
 }
-
-const placement = (shot: Shot): Placement => ({ key: shot.key, view: shot.view, start: shot.start, end: shot.end })
 
 /**
  * The shot of `view` keyed `key`, by default the view's name, as `Film.shot` keys a shot and
@@ -140,37 +195,48 @@ const placement = (shot: Shot): Placement => ({ key: shot.key, view: shot.view, 
  *
  * @category finding
  */
-export const find = <const Name extends string, Props, Model, Msg, Events, S>(
-  cut: Shape,
-  view: View<Name, Props, Model, Msg, Events, S>,
-  options: { readonly key?: string | undefined } = {},
-): Option.Option<Found<Props>> =>
-  Option.flatMap(Option.fromUndefinedOr(pickShot(cut.shots, view.definition.name, options.key)), (shot) =>
-    Option.map(
-      Schema.decodeUnknownOption(Schema.toCodecJson(view.props))(shot._tag === "Props" ? shot.props : {}),
-      (props) => ({ ...placement(shot), props }),
+export const find: {
+  <const Name extends string, Props, Model, Msg, Events, S>(
+    view: View<Name, Props, Model, Msg, Events, S>,
+    options?: { readonly key?: string | undefined },
+  ): (cut: Shape) => Option.Option<Found<Props>>
+  <const Name extends string, Props, Model, Msg, Events, S>(
+    cut: Shape,
+    view: View<Name, Props, Model, Msg, Events, S>,
+    options?: { readonly key?: string | undefined },
+  ): Option.Option<Found<Props>>
+} = Function.dual(
+  (args) => Predicate.hasProperty(args[0], "shots"),
+  <const Name extends string, Props, Model, Msg, Events, S>(
+    cut: Shape,
+    view: View<Name, Props, Model, Msg, Events, S>,
+    options: { readonly key?: string | undefined } = {},
+  ): Option.Option<Found<Props>> =>
+    Option.flatMap(Option.fromUndefinedOr(pickShot(cut.shots, view.definition.name, options.key)), (shot) =>
+      Option.map(
+        Schema.decodeUnknownOption(Schema.toCodecJson(view.props))(shot._tag === "Props" ? shot.props : {}),
+        (props) => ({ ...Struct.pick(shot, placementFields), props }),
+      ),
     ),
-  )
+)
 
 /**
- * The shot on screen at a moment of the film: the one drawn on the frame the moment falls in, which
- * is the last shot to start in it or before it. `None` past the film's end. It's what a picture
- * shows, not when the shot starts: at 10 fps, a shot that starts at 1.05 s is on screen at 1.00 s,
+ * The shot that owns the frame a moment falls in. During a transition both shots are visible,
+ * and ownership passes to the incoming shot on the frame of the cut. `None` past the film's
+ * last frame. At 10 fps, a shot that starts at 1.05 s owns the frame at 1.00 s,
  * as the frame [1.00, 1.10) shows it. Whether a moment is past a shot's exact start is
  * `Moment.isLessThan` on its `start`.
  *
  * @category finding
  */
-export const at = (cut: Shape, moment: Moment.Moment): Option.Option<Placement> => {
+export const at: {
+  (moment: Moment.Moment): (cut: Shape) => Option.Option<Shot>
+  (cut: Shape, moment: Moment.Moment): Option.Option<Shot>
+} = Function.dual(2, (cut: Shape, moment: Moment.Moment): Option.Option<Shot> => {
   const frame = Moment.toFrame(moment, cut.fps)
   if (moment.flicks < 0 || frame >= framesBefore(cut.end, cut.fps)) return Option.none()
-  const started = cut.shots.filter((shot) => Moment.toFrame(shot.start, cut.fps) <= frame)
-  const last = started.reduce<Shot | undefined>(
-    (latest, shot) => (latest === undefined || Moment.isGreaterThanOrEqualTo(shot.start, latest.start) ? shot : latest),
-    undefined,
-  )
-  return Option.map(Option.fromUndefinedOr(last), placement)
-}
+  return Option.fromUndefinedOr(shotAt(cut.shots, frame))
+})
 
 /**
  * Whether a placement is a shot of `view`, told by the view itself rather than its name written out,
@@ -204,8 +270,8 @@ export const at = (cut: Shape, moment: Moment.Moment): Option.Option<Placement> 
  * @category finding
  */
 export const is =
-  <const Name extends string>(view: { readonly definition: { readonly name: Name } }) =>
-  (placement: Placement): placement is Placement & { readonly view: Name } =>
+  <V extends Component.Any>(view: V) =>
+  <P extends Placement>(placement: P): placement is P & { readonly view: V["definition"]["name"] } =>
     placement.view === view.definition.name
 
 /**
@@ -215,8 +281,8 @@ export const is =
  * @category finding
  */
 export const isAnyOf =
-  <const Name extends string>(views: ReadonlyArray<{ readonly definition: { readonly name: Name } }>) =>
-  (placement: Placement): placement is Placement & { readonly view: Name } =>
+  <V extends Component.Any>(views: ReadonlyArray<V>) =>
+  <P extends Placement>(placement: P): placement is P & { readonly view: V["definition"]["name"] } =>
     views.some((view) => placement.view === view.definition.name)
 
 // What names a shot: its key and its view, as a placement `Cut.find` gives has them.
@@ -273,11 +339,7 @@ export const time: {
     // The shot as this cut has it, by its key: one made by hand, or from a film without it, isn't.
     const own = cut.shots.find((other) => other.key === shot.key && other.view === shot.view)
     if (own === undefined) return Option.none()
-    // A shot is on screen from the frame its start falls in; the last runs to the film's last frame.
-    const first = Moment.toFrame(own.start, cut.fps)
-    const latest = cut.shots.every((other) => Moment.isLessThanOrEqualTo(other.start, own.start))
-    const last = latest ? end : Moment.toFrame(own.end, cut.fps)
-    return Option.some(Clock.ofFrames(frame, { first, last }, cut.fps))
+    return Option.some(Clock.ofFrames(frame, bounds(own), cut.fps))
   },
 )
 
@@ -343,7 +405,11 @@ export const nested: {
   const frame = nestFrame(timeAt(clip, now), fps, nest.end)
   // The film's nests, the nest's own end, shots and tempo, on the frames `now` samples, as `at` is.
   // What it heard is its own: the film's sound isn't the nest's.
-  return Option.some({ cut: { ...cut, ...nest, heard: nest.heard ?? {}, fps }, at: Moment.fromFrameUnsafe(frame, fps) })
+  const shots = fps === nest.fps ? nest.shots : shotsAt(nest, fps)
+  return Option.some({
+    cut: { ...cut, ...nest, heard: nest.heard ?? {}, fps, shots },
+    at: Moment.fromFrameUnsafe(frame, fps),
+  })
 })
 
 /**

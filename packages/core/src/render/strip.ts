@@ -4,7 +4,7 @@ import type * as Path from "effect/Path"
 import type * as PlatformError from "effect/PlatformError"
 import * as Schema from "effect/Schema"
 import { FrameError, FrameIndex, FrameOutOfRangeError, type Prepared } from "../internal/film-value.ts"
-import { findShot, globalFrame } from "../internal/shots.ts"
+import { findShot, globalFrame, shotAt } from "../internal/shots.ts"
 import * as Scene from "../scene.ts"
 import type { Image, Loaded } from "./assets.ts"
 import * as Output from "./output.ts"
@@ -104,9 +104,7 @@ export const write: <E>(
           .pipe(
             Effect.catchTag(["TextWithoutFontError", "FrameLayoutError"], (error) => Effect.fail(error.inFrame(frame))),
           )
-        const active =
-          segment ??
-          prepared.shots.find((span) => frame >= span.startFrame && frame < span.startFrame + span.durationInFrames)
+        const active = segment ?? shotAt(prepared.shots, frame)
         const label = active === undefined ? `Frame ${frame}` : `${active.key} / ${frame - active.startFrame}`
         const picture: Picture = {
           png,

@@ -181,7 +181,12 @@ describe("Transition.make", () => {
       )
 
       // `prepared.shots` names the transition by its own name.
-      expect(prepared.shots[1]?.transition).toEqual({ name: "BroadcastWipe", startFrame: 8, durationInFrames: 4 })
+      expect(prepared.shots[1]?.transition).toMatchObject({
+        name: "BroadcastWipe",
+        startFrame: 8,
+        durationInFrames: 4,
+        props: { band: "#00FF00", bandWidth: 6 },
+      })
 
       expect(prepared.layout.timing.shots[1]?.transition?.easing).toEqual(timing)
       // Frame 9 is 40% through the transition, and the curve moves the band to 65% of the frame.
@@ -600,7 +605,7 @@ describe("transition validation and typing", () => {
       expect(brokenErr.message).toContain('"BrokenWipe"')
       expect(brokenErr.message).not.toContain('"CutProvider"')
 
-      // Sub-frame transitions omitted from `prepared.shots` do not execute in `sceneAt`.
+      // A transition with no frames keeps its timing but never draws.
       let ranSubFrame = false
       const SubFrameProbe = Transition.make("SubFrameProbe", {
         view: (h, { outgoing, incoming }) => {
@@ -619,7 +624,7 @@ describe("transition validation and typing", () => {
             }),
         }),
       )
-      expect(subFramePrepared.shots[1]?.transition).toBeUndefined()
+      expect(subFramePrepared.shots[1]?.transition).toMatchObject({ name: "SubFrameProbe", durationInFrames: 0 })
       yield* subFramePrepared.sceneAt(Film.FrameIndex.make(10))
       expect(ranSubFrame).toBe(false)
     }).pipe(Effect.provide(services)),

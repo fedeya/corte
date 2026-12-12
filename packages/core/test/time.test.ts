@@ -479,13 +479,15 @@ it.effect("gives the moment a film gives a view, the film's or a shot's", () =>
     expect(Option.isNone(Cut.time(cut, seconds(0.8), { shot: night }))).toBe(true)
     expect(Option.isNone(Cut.time(cut, seconds(0.5), { shot: { ...night, key: "elsewhere" } }))).toBe(true)
 
-    // A cut at a rate no film has is refused, naming its key.
+    // Assigning frames requires a real rate, and a forged cut is refused at the shared state boundary.
+    // @ts-expect-error A bare number is not a Moment.FrameRate.
+    expect(() => Cut.fromTiming(layout.timing, 29.97)).toThrow("30000 / 1001")
     const refused = yield* Effect.flip(
       VideoUI.prerender(Which, {}, viewport, {
         shared: [
           [Video.Time, shot],
           // @ts-expect-error 29.97 isn't a frame rate: it doesn't compile, and it's refused when decoded.
-          [Cut.Cut, Cut.fromTiming(layout.timing, 29.97)],
+          [Cut.Cut, { ...cut, fps: 29.97 }],
         ],
       }),
     )
@@ -633,6 +635,9 @@ it.effect("finds a view's shot as corte frame --shot does: keyed by its name, el
     // `Cut.find` picks the same shots.
     const cut = Cut.fromTiming((yield* Film.layout(timeline())).timing, Moment.FrameRate.make(10))
     const found = Cut.find(cut, Title)
+    expect(Cut.find(Title)(cut)).toEqual(found)
+    expect(Cut.find(Title, { key: "night" })(cut)).toEqual(Cut.find(cut, Title, { key: "night" }))
+    expect(Cut.at(Moment.zero)(cut)).toEqual(Cut.at(cut, Moment.zero))
     expect(Option.map(found, ({ key, props }) => [key, props])).toEqual(Option.some(["Title", { text: "Day" }]))
     expect(Option.map(Cut.find(cut, Title, { key: "night" }), ({ key }) => key)).toEqual(Option.some("night"))
     expect(Option.map(Cut.find(cut, Plain), ({ key }) => key)).toEqual(Option.some("first"))
@@ -716,8 +721,12 @@ it.effect("hands burned-in captions the film's cut, to style one by the shot it'
     if (frame === undefined) return yield* Effect.die("no caption was drawn")
     // A shot is told by its view, typed by the view's name.
     expectTypeOf(Option.filter(Cut.at(frame.cut, frame.cut.end), Cut.is(Night))).toEqualTypeOf<
-      Option.Option<Cut.Placement & { readonly view: "Night" }>
+      Option.Option<Cut.Shot & { readonly view: "Night" }>
     >()
+    // @ts-expect-error A view's name alone cannot stand in for a component.
+    Cut.is({ definition: { name: "Nigth" } })
+    // @ts-expect-error Every view in the list must be a component.
+    Cut.isAnyOf([Day, { definition: { name: "Nigth" } }])
     // A caption reads what a shot's view reads, and takes the caption alone unless it's mapped.
     const Mood = Component.sharedKey({ name: "MoodProvider", schema: Schema.String })
     const Moody = Video.view({

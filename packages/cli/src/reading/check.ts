@@ -537,11 +537,9 @@ const videosIn = (node: Scene.Node): ReadonlyArray<{ readonly asset: string; rea
 const shotsOf =
   (prepared: Film.Prepared<unknown>) =>
   (frame: number): string | undefined => {
-    const within = (span: { readonly startFrame: number; readonly durationInFrames: number }) =>
-      frame >= span.startFrame && frame < span.startFrame + span.durationInFrames
-    return prepared.shots.some(({ transition }) => transition !== undefined && within(transition))
+    return prepared.shots.some(({ transition }) => transition !== undefined && Shots.contains(transition, frame))
       ? undefined
-      : prepared.shots.find(within)?.key
+      : Shots.shotAt(prepared.shots, frame)?.key
   }
 
 /**
@@ -900,13 +898,7 @@ export const check = Effect.fnUntraced(function* <E>(prepared: Film.Prepared<E>,
           right: width * (1 - margins.right),
           bottom: height * (1 - margins.bottom),
         }
-  // The shot a frame shows, but none while a transition blends two: what's found then may be in either.
-  const within = (frame: number, span: { readonly startFrame: number; readonly durationInFrames: number }) =>
-    frame >= span.startFrame && frame < span.startFrame + span.durationInFrames
-  const shotAt = (frame: number) =>
-    prepared.shots.some(({ transition }) => transition !== undefined && within(frame, transition))
-      ? undefined
-      : prepared.shots.find((span) => within(frame, span))?.key
+  const shotAt = shotsOf(prepared)
   // An SVG's text is set when it loads: in the default font where it asks for one there isn't.
   // A film with no font has no SVG with text: it fails to load.
   const fallback = assets.fonts.defaultFamily ?? ""

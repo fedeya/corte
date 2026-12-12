@@ -368,21 +368,7 @@ describe("Film.nest", () => {
   )
 
   it("isn't found for a video named like an object's own property", () => {
-    const cut = Cut.fromTiming(
-      {
-        end: Moment.makeUnsafe("1 second"),
-        shots: [],
-        overlays: [],
-        sounds: [],
-        lines: [],
-        tempo: [],
-        changes: [],
-        problems: [],
-        listenings: [],
-        nests: [],
-      },
-      Moment.FrameRate.make(10),
-    )
+    const cut = Cut.fromTiming({ end: Moment.makeUnsafe("1 second"), shots: [], tempo: [] }, Moment.FrameRate.make(10))
     const clip = {
       video: "toString",
       start: Moment.zero,
@@ -409,18 +395,25 @@ describe("Film.nest", () => {
       end: seconds(end),
       props: {},
     })
-    // A film at 24 fps, read at 30 by a stretch of its own: the nest's second shot starts at 0.06 s,
-    // in frame 1 at 30 fps and still frame 0 at 24.
-    const cut: Cut.Shape = {
-      end: seconds(1),
-      fps: Moment.FrameRate.make(24),
-      shots: [],
-      tempo: [],
-      nests: { inset: { end: seconds(1), shots: [shot("first", 0, 0.06), shot("second", 0.06, 1)], tempo: [] } },
-    }
+    // The second shot begins at 0.04 s, in frame 0 at 24 fps and frame 1 at 30.
+    const fps = Moment.FrameRate.make(24)
+    const inset = Cut.fromTiming(
+      { end: seconds(1), shots: [shot("first", 0, 0.04), shot("second", 0.04, 1)], tempo: [] },
+      fps,
+    )
+    expect(inset.shots[1]?.startFrame).toBe(0)
+    const thirty = Moment.FrameRate.make(30)
+    const stale = { ...inset, fps: thirty }
+    expect(Schema.is(Cut.Shape)(stale)).toBe(false)
+    expect(Schema.is(Cut.Shape)(Cut.fromTiming(inset, thirty))).toBe(true)
+    const cut: Cut.Shape = { end: seconds(1), fps, shots: [], tempo: [], nests: { inset } }
     const clip = { video: "inset", start: Moment.zero, end: seconds(1), from: Duration.zero, rate: 1 }
+    expect(Schema.is(Cut.Shape)({ ...cut, nests: { inset: stale } })).toBe(false)
+    const same = Option.getOrThrow(Cut.nested(cut, clip, { at: Moment.zero, fps }))
+    expect(same.cut.shots).toBe(inset.shots)
     const nested = Option.getOrThrow(Cut.nested(cut, clip, { at: seconds(1 / 30), fps: Moment.FrameRate.make(30) }))
     expect(nested.cut.fps).toBe(30)
+    expect(nested.cut.shots[1]).toMatchObject({ startFrame: 1, durationInFrames: 29 })
     expect(Option.map(Cut.at(nested.cut, nested.at), ({ key }) => key)).toEqual(Option.some("second"))
   })
 
@@ -731,6 +724,8 @@ describe("Film.nest", () => {
       // One of the nest's own shots, alone, at the nest's size, half a second in.
       const nest = yield* Film.nestOf(prepared, "colors")
       expect(nest.video).toMatchObject({ width: 20, height: 20, durationInFrames: 20 })
+      expect(nest.shots).toBe(prepared.layout.nests.get("colors")?.timing.shots)
+      expect(nest.shots).toBe(nest.layout.timing.shots)
       expect(nest.shots.map(({ key }) => key)).toEqual(["green", "blue"])
       const blue = yield* Film.still(nest, Fill, { key: "blue", at: "0.5 seconds" })
       expect([blue.width, blue.height]).toEqual([20, 20])
