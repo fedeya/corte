@@ -1,3 +1,5 @@
+#[cfg(libav)]
+mod av;
 mod font;
 mod record;
 

@@ -5,6 +5,7 @@ import * as Effect from "effect/Effect"
 import * as Exit from "effect/Exit"
 import * as Option from "effect/Option"
 import * as Path from "effect/Path"
+import * as Predicate from "effect/Predicate"
 import * as Schema from "effect/Schema"
 import * as Stream from "effect/Stream"
 import type * as Tracer from "effect/Tracer"
@@ -189,10 +190,28 @@ const bt709 = [
 // An MP4's frames reach FFmpeg as YUV, already BT.709 in the limited range: they're only marked.
 const markedBt709 = ["-vf", "setparams=color_primaries=bt709:color_trc=iec61966-2-1:colorspace=bt709:range=tv"]
 
+const x264 = { preset: "veryfast", crf: "18" } as const
+
+// The command remains the contract for custom canvases. Only a piece that corte
+// will join later can use the native writer, never a command supplied by a film.
+const videoPiece = Symbol.for("corte/encoding/H264Piece")
+type VideoCommand = Part["command"] & {
+  readonly [videoPiece]: typeof x264 & {
+    readonly file: string
+    readonly threads: number
+    readonly num: number
+    readonly den: number
+  }
+}
+
+const isVideoCommand = (command: Part["command"]): command is VideoCommand => Predicate.hasProperty(command, videoPiece)
+
+export const videoOf = ({ command }: Part) => (isVideoCommand(command) ? command[videoPiece] : undefined)
+
 const mp4EncoderArgs = (encoder: H264Encoder, pixelsPerSecond: number): ReadonlyArray<string> => {
   switch (encoder) {
     case "libx264":
-      return ["-c:v", "libx264", "-preset", "veryfast", "-crf", "18"]
+      return ["-c:v", "libx264", "-preset", x264.preset, "-crf", x264.crf]
     case "h264_nvenc":
       return ["-c:v", "h264_nvenc", "-preset", "p5", "-rc", "vbr", "-cq", "18", "-b:v", "0", "-bf", "0"]
     case "h264_videotoolbox":
@@ -375,7 +394,7 @@ export const commandOf = ({
           "[0:v]split[a][b];[a]palettegen=stats_mode=diff[p];[b][p]paletteuse=dither=bayer:bayer_scale=4",
         ]
       : []
-  return [
+  const command: [string, ...Array<string>] = [
     "ffmpeg",
     "-hide_banner",
     "-loglevel",
@@ -405,6 +424,11 @@ export const commandOf = ({
     ...videoArgs(format, encoder, width * height * fps, whole),
     file,
   ]
+  if (whole || sound !== undefined || title !== undefined || format !== "mp4" || encoder !== "libx264") return command
+  const rate = Rate.ratioOf(fps)
+  return Object.assign(command, {
+    [videoPiece]: { ...x264, file, threads, num: Number(rate.frames), den: Number(rate.per) },
+  })
 }
 
 /** The last lines of what FFmpeg printed, for an error to show. */

@@ -1,7 +1,9 @@
 import { expect, it } from "@effect/vitest"
 import { Clock, Effect, Exit, FileSystem, Option, Path, Schema, Stream } from "effect"
-import { type Assets, Film, Scene, Skia } from "corte-video"
+import { ChildProcess, ChildProcessSpawner } from "effect/process"
+import { type Assets, Film, Moment, Scene, Skia } from "corte-video"
 import { type Canvas, type Encoded, make, Rasterizer, type Recorded } from "corte-video/Rasterizer"
+import * as Encoding from "../../core/src/internal/encoding.ts"
 import * as Reuse from "../../core/src/internal/reuse.ts"
 import { toYuv420 } from "../../core/src/internal/yuv.ts"
 import { services, skia, withCache } from "../../../tests/support.ts"
@@ -142,7 +144,7 @@ it.live("reads packed BT.709 planes on the GPU and preserves straight pixels whe
     const { loaded } = yield* skia()
     const gpu = yield* Rasterizer.pipe(
       Effect.provide(Skia.layerGpu),
-      Effect.catchReason("RasterError", "GpuUnavailableError", () => Effect.succeed(undefined)),
+      Effect.catchReason("RasterError", "GpuUnavailableError", () => Effect.undefined),
     )
     if (gpu === undefined) return
     const canvas = yield* gpu.prepare(loaded)
@@ -159,6 +161,65 @@ it.live("reads packed BT.709 planes on the GPU and preserves straight pixels whe
     expect(Buffer.compare(kept.bytes, reference)).toBe(0)
     const ordered = [...kept.frames].sort((a, b) => a.frame - b.frame).map(({ rgba }) => Option.getOrThrow(rgba))
     expect(Buffer.compare(joined(ordered), joined(rgba))).toBe(0)
+  }).pipe(Effect.provide(services)),
+)
+
+it.live("drains delayed frames and preserves the exact rate and colour of a silent H.264 piece", () =>
+  Effect.gen(function* () {
+    const { canvas } = yield* skia()
+    const fs = yield* FileSystem.FileSystem
+    const path = yield* Path.Path
+    const processes = yield* ChildProcessSpawner.ChildProcessSpawner
+    const directory = yield* fs.makeTempDirectoryScoped()
+    const encode = Effect.fnUntraced(function* (native: boolean, file: string) {
+      const command = Encoding.commandOf({
+        video: { ...size, fps: Moment.FrameRate.make(30_000 / 1001) },
+        frames: count,
+        format: "mp4",
+        encoder: "libx264",
+        threads: 2,
+        file,
+        whole: false,
+        sound: undefined,
+        title: undefined,
+      })
+      // Copy only the arguments to exercise the ordinary command on the same canvas.
+      const part = {
+        startFrame: Film.FrameIndex.make(0),
+        durationInFrames: count,
+        command: native ? command : ([...command] as const),
+      }
+      expect(Encoding.videoOf(part) !== undefined).toBe(native)
+      yield* canvas
+        .record(
+          { ...size, pixels: "yuv420p", background: "#000000", parts: [part], encoding: 1, concurrency: 2 },
+          (frame, record) => record({ _tag: "Scene", scene: sceneOf(frame), keep: false }),
+        )
+        .pipe(Stream.runDrain)
+      const info = yield* processes.string(
+        ChildProcess.make("ffprobe", [
+          "-v",
+          "error",
+          "-count_frames",
+          "-show_entries",
+          "stream=nb_read_frames,avg_frame_rate,color_space,color_range,color_transfer,color_primaries",
+          "-of",
+          "default=nw=1",
+          file,
+        ]),
+      )
+      expect(info).toContain(`nb_read_frames=${count}`)
+      expect(info).toContain("avg_frame_rate=30000/1001")
+      const frames = yield* processes.string(
+        ChildProcess.make("ffmpeg", ["-v", "error", "-i", file, "-f", "framemd5", "-"]),
+      )
+      return { info, frames }
+    })
+    const piece = yield* encode(true, path.join(directory, "piece.mp4"))
+    expect(piece).toEqual(yield* encode(false, path.join(directory, "command.mp4")))
+    // A failure opening the output must release a partially opened encoder and stop the recording.
+    const error = yield* Effect.flip(encode(true, path.join(directory, "missing", "piece.mp4")))
+    expect(error).toMatchObject({ _tag: "PartError", part: 0, reason: { _tag: "ProcessFailedError" } })
   }).pipe(Effect.provide(services)),
 )
 

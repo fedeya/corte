@@ -874,7 +874,13 @@ export const render = Command.make(
                       ),
                   Written: (written) =>
                     Effect.sync(() => {
-                      encoder = { cpuSeconds: written.encoder.cpuMs / 1000, wallSeconds: written.encoder.wallMs / 1000 }
+                      // In-process encoding is already counted in Bun's CPU time.
+                      if (written.encoder.cpuMs > 0) {
+                        encoder = {
+                          cpuSeconds: written.encoder.cpuMs / 1000,
+                          wallSeconds: written.encoder.wallMs / 1000,
+                        }
+                      }
                     }),
                 }),
               ),
