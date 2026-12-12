@@ -51,10 +51,9 @@ export const runsOf = (mesh: Mesh): Result.Result<ReadonlyArray<Run>, string> =>
 }
 
 /** The triangles of a run as a mesh of their own, with only the vertices they use. */
-export const pieceOf = (mesh: Mesh, { from, to }: Run): Mesh => {
+export const pieceOf = (mesh: Mesh, { from, to }: Run, used: Array<number> = []): Mesh => {
   if (from === 0 && to * 3 === mesh.triangles.length) return mesh
   const renumbered = new Map<number, number>()
-  const used: Array<number> = []
   const triangles = new Uint32Array((to - from) * 3)
   for (let corner = from * 3; corner < to * 3; corner++) {
     const vertex = mesh.triangles[corner] ?? 0

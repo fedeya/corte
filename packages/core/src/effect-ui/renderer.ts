@@ -412,6 +412,7 @@ const spatialParts = Effect.fnUntraced(function* (
         break
       }
       case "space-mesh": {
+        if (typeof props["deformationError"] === "string") return yield* treeError(props["deformationError"], here)
         const paint = fieldsOf(props["material"])
         const value = {
           ...props,
@@ -567,6 +568,9 @@ const sceneNodeOf = Effect.fnUntraced(function* (
   switch (node.tag) {
     case "group":
     case "layer": {
+      if (typeof node.props["deformationError"] === "string") {
+        return yield* treeError(node.props["deformationError"], view)
+      }
       const masks: Array<unknown> = []
       const children: Array<unknown> = []
       for (const [child, at, opening] of visible(node.children, view)) {

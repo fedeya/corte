@@ -1,3 +1,4 @@
+import * as Deform from "./deform.ts"
 import * as Copies from "./internal/instances.ts"
 import * as Effect from "effect/Effect"
 import * as Record from "effect/Record"
@@ -1265,6 +1266,7 @@ interface NodeOf extends Geometry, Effects {
 }
 
 interface GroupOf<Child> extends NodeOf, ShapeStyle {
+  readonly deformation?: Deform.Grid | Deform.Perspective | undefined
   readonly _tag: "Group"
   readonly anchorScope?: "isolated" | "inherit" | undefined
   readonly layout?: Layout | undefined
@@ -1470,6 +1472,7 @@ export const Pixels: typeof PixelsSchema & ((fields: Omit<Pixels, "_tag">) => Pi
 )
 
 const GroupSchema = Schema.TaggedStruct("Group", {
+  deformation: Schema.optional(Schema.Union([Schema.toType(Deform.Grid), Schema.toType(Deform.Perspective)])),
   ...NodeFields,
   /** `isolated` keeps its contents' IDs private. `inherit` also lets its drawing look up IDs in the enclosing scope. */
   anchorScope: Schema.optional(Schema.Literals(["isolated", "inherit"])),

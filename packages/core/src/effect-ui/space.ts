@@ -1,3 +1,6 @@
+import type * as Deform from "../deform.ts"
+import { definition, type Registered } from "../internal/deformation.ts"
+import * as Result from "effect/Result"
 import * as Repetition from "./instances.ts"
 import type * as Copies from "../internal/instances.ts"
 import type { Capture } from "../internal/space-instances.ts"
@@ -20,6 +23,8 @@ export type Role = "texture" | "normalMap"
 export interface Catalog {
   readonly name: string
   readonly meshes: string
+  readonly fields: Deform.Call
+  readonly planes: string
   readonly textures: string
   readonly normals: string
   readonly panoramas: string
@@ -105,7 +110,9 @@ interface Placement {
   up(value: Space.Vec3): this
   placement(value: Space.Placement): this
 }
-interface Model<T extends Catalog> extends Entry<T, "node">, Placement {
+interface Model<T extends Catalog, K extends T["meshes"]> extends Entry<T, "node">, Placement {
+  /** Move this copy from its rest shape before its animation and placement. */
+  deform(value: T["fields"] | ([K] extends [T["planes"]] ? Deform.Grid : never)): this
   material(value: Paint<T>): this
   materials(values: Readonly<Record<string, Paint<T>>>): this
   shadow(casts: boolean): this
@@ -166,7 +173,7 @@ interface Tags<T extends Catalog> {
   }
   /** Repeat the same parts at every placement, with a single evaluation per sample. */
   readonly instances: Repeated<T>
-  readonly mesh: (name: T["meshes"]) => Model<T>
+  readonly mesh: <K extends T["meshes"]>(name: K) => Model<T, K>
   readonly pointLight: Light<T, { position: Space.Vec3; style: Point }>
   readonly spotLight: Light<T, { position: Space.Vec3; target: Target; style: Spot }>
   readonly world: { camera(value: Space.Camera): World<T> }
@@ -228,7 +235,11 @@ const fields = (previous: unknown, next: object) => ({
   ...next,
 })
 
-export const catalog = <T extends Catalog>(binding: Binding, names: ReadonlyArray<string>): Library<T> => {
+export const catalog = <T extends Catalog>(
+  binding: Binding,
+  names: ReadonlyArray<string>,
+  programs: ReadonlyArray<Registered> = [],
+): Library<T> => {
   const part = (item: Part<T>) => item && unwrap(binding, item)
   const input = (x: Input<T>) => (!x || content in x ? part(x) : x.map(part))
   const children = (xs: Children<T>) => xs.map(input)
@@ -270,6 +281,17 @@ export const catalog = <T extends Catalog>(binding: Binding, names: ReadonlyArra
     declare readonly "~With"?: Mesh
     children(name: T["meshes"]): Mesh {
       return models.get(name) ?? this.prop("mesh", name)
+    }
+    deform(value: Deform.Call | Deform.Grid) {
+      if (!(definition in value)) return this.prop("deformationError", undefined).prop("deformation", value)
+      const owner = value[definition]
+      const matches = programs.filter((f) => f.name === owner.name)
+      if (matches.length !== 1 || matches[0]?.[definition] !== owner) {
+        return this.prop("deformationError", "Declare the same field once in Space.make fields: " + owner.name)
+      }
+      const encoded = owner.encode(value.params)
+      if (Result.isFailure(encoded)) return this.prop("deformationError", owner.name + ": " + encoded.failure.message)
+      return this.prop("deformationError", undefined).prop("deformation", { name: owner.name, params: encoded.success })
     }
     material(value: Paint<T>) {
       return this.prop("material", fields(this.elementProps["material"], value))

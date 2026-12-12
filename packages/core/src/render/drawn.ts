@@ -1,3 +1,5 @@
+import type { Projection } from "../internal/deformation.ts"
+import type { Grid } from "../deform.ts"
 // The laid tree: what layout makes of a frame and what Skia draws. Every box is where layout put
 // it, in its parent group's coordinates, and every size, clip and origin is in pixels.
 // Stroke-space paints keep their percentages until the renderer measures the contours.
@@ -197,6 +199,10 @@ export interface Pixels extends Box {
 }
 
 export interface Group {
+  readonly deformation?: (typeof Grid.Encoded | { readonly projection: Projection }) & {
+    readonly width: number
+    readonly height: number
+  }
   readonly _tag: "Group"
   readonly translate?: Scene.Translation | undefined
   readonly transform?: Transform | undefined

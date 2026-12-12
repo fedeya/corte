@@ -27,6 +27,12 @@ export * as Captions from "./captions.ts"
  */
 export * as Cut from "./cut.ts"
 /**
+ * Move the points of a drawing or a 3D mesh from their original positions.
+ *
+ * @category authoring
+ */
+export * as Deform from "./deform.ts"
+/**
  * Reusable timing curves for animation, transitions and audio, with presets, cubic Bézier and
  * curves made of segments or sampled from a function.
  *

@@ -1,3 +1,5 @@
+import * as Deform from "./deform.ts"
+import { sheet, type Registered } from "./internal/deformation.ts"
 import * as Copies from "./internal/instances.ts"
 import earcut from "earcut"
 import type * as Effect from "effect/Effect"
@@ -25,6 +27,7 @@ import { Color as Tint, Opaque as Color } from "./internal/color.ts"
  * @category meshes
  */
 export interface Mesh {
+  readonly [sheet]?: Deform.Resolution
   readonly positions: Float32Array
   readonly normals: Float32Array
   readonly triangles: Uint32Array
@@ -367,7 +370,8 @@ export const box = ({
 /**
  * A flat rectangle, `width` across x and `height` up y, facing +z and drawn on both sides: a
  * card, a poster, a sprite stood up in the world, a floor laid down. Its texture shows once, or
- * `repeat` times across and down, tiled.
+ * `repeat` times across and down, tiled. Pass a grid resolution for a flexible sheet.
+ * Each cell has the same two triangles as Deform.grid. The default is one cell.
  *
  * @category meshes
  */
@@ -375,18 +379,33 @@ export const plane = ({
   width = 1,
   height = 1,
   repeat = [1, 1],
-}: { readonly width?: number; readonly height?: number; readonly repeat?: readonly [number, number] } = {}): Mesh => {
+  resolution = Deform.Resolution.make({ columns: 1, rows: 1 }),
+}: {
+  readonly width?: number
+  readonly height?: number
+  readonly repeat?: readonly [number, number]
+  readonly resolution?: Deform.Resolution
+} = {}): Mesh & { readonly [sheet]: Deform.Resolution } => {
   const mesh = builder()
   const [x, y] = [width / 2, height / 2]
   const [across, down] = repeat
   const normal: Vec3 = [0, 0, 1]
-  const a = mesh.vertex([-x, -y, 0], normal, [0, down])
-  const b = mesh.vertex([x, -y, 0], normal, [across, down])
-  const c = mesh.vertex([x, y, 0], normal, [across, 0])
-  const d = mesh.vertex([-x, y, 0], normal, [0, 0])
-  mesh.triangle(a, b, c, normal)
-  mesh.triangle(a, c, d, normal)
-  return { ...mesh.build(), doubleSided: true }
+  const { columns, rows } = resolution
+  for (let j = 0; j <= rows; j++) {
+    for (let i = 0; i <= columns; i++) {
+      const u = i / columns,
+        v = j / rows
+      const d = mesh.vertex([width * u - x, y - height * v, 0], normal, [across * u, down * v])
+      if (i > 0 && j > 0) {
+        const a = d - columns - 2,
+          b = a + 1,
+          c = d - 1
+        mesh.triangle(a, c, b)
+        mesh.triangle(d, b, c)
+      }
+    }
+  }
+  return { ...mesh.build(), doubleSided: true, [sheet]: resolution }
 }
 
 /**
@@ -1472,6 +1491,10 @@ export type Material = typeof Material.Type
  */
 export const Thing = Schema.Struct({
   mesh: Schema.NonEmptyString,
+  /** Rest-space field and its encoded parameters, or destinations for a matching plane. */
+  deformation: Schema.optionalKey(
+    Schema.Union([Schema.toType(Deform.Grid), Schema.Struct({ name: Schema.NonEmptyString, params: Schema.Json })]),
+  ),
   ...placed,
   color: Color,
   /**
@@ -2064,25 +2087,41 @@ export type PanoramaName<A> = A extends Spatial.Library<infer T> ? T["panoramas"
  */
 export const make = <
   const N extends string,
-  const M extends string,
+  const M extends Readonly<Record<string, Mesh | MeshFile | TextShape>>,
   const I extends Spatial.Inputs = Record<never, never>,
   const A extends string = never,
   const B extends string = never,
   const P extends string = never,
+  const F extends ReadonlyArray<Registered> = readonly [],
 >(
   name: N,
   options: {
-    readonly meshes: Readonly<Record<M, Mesh | MeshFile | TextShape>>
+    readonly meshes: M
+    /** Deform.field definitions available to each mesh, each with a distinct name. */
+    readonly fields?: F
     readonly textures?: Readonly<Record<A, Texture | ImageFile>>
     readonly normalMaps?: Readonly<Record<B, Texture | ImageFile>>
     readonly panoramas?: Readonly<Record<P, Panorama | Texture | ImageFile>>
     /** Drawings supplied to h.space on every call, each read as colors or as directions. Use "dynamic" only for names that change per frame. */
     readonly inputs?: I & Spatial.Checked<I>
   },
-): Spatial.Library<{ name: N; meshes: M; inputs: Spatial.InputMap<I>; textures: A; normals: B; panoramas: P }> => {
+): Spatial.Library<{
+  name: N
+  meshes: keyof M & string
+  planes: { [K in keyof M]: M[K] extends { readonly [sheet]: Deform.Resolution } ? K : never }[keyof M] & string
+  fields: ReturnType<F[number]["with"]>
+  inputs: Spatial.InputMap<I>
+  textures: A
+  normals: B
+  panoramas: P
+}> => {
   const { inputs = {}, ...resources } = options
   const roles = inputs === "dynamic" ? {} : { inputs: Object.keys(inputs), roles: inputs }
-  return Spatial.catalog(source<string, string>(name, { ...resources, ...roles }), Object.keys(resources.meshes))
+  return Spatial.catalog(
+    source<string, string>(name, { ...resources, ...roles }),
+    Object.keys(resources.meshes),
+    options.fields,
+  )
 }
 
 /**

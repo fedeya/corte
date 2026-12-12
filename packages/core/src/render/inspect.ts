@@ -1,3 +1,4 @@
+import * as Sheet from "./sheet.ts"
 // Scene inspection: where each laid-out node lands in frame pixels, what text fits or lacks
 // glyphs, and which view instances start at each node. Used by `corte inspect`, `check`,
 // `motion`, `frame --focus`, and `find`, sharing geometry and visibility rules from `geometry.ts`.
@@ -156,6 +157,7 @@ export interface Laid {
 // and casts its shadow, all in its own coordinates, which `inside` maps to the frame's.
 interface Filter {
   readonly inside: Geometry.Affine
+  readonly deformation?: Drawn.Group["deformation"]
   readonly region: Geometry.Bounds | undefined
   readonly blur: number
   readonly shadow: Drawn.Group["shadow"]
@@ -165,10 +167,12 @@ interface Filter {
 // rendering does and `paintedOf` measures a group's own: cut, then spread. Nothing for what the
 // cuts leave nothing of.
 const spread = (box: Geometry.Bounds, filters: ReadonlyArray<Filter>): Geometry.Bounds | undefined =>
-  filters.reduceRight<Geometry.Bounds | undefined>((reach, { inside, region, blur, shadow }) => {
+  filters.reduceRight<Geometry.Bounds | undefined>((reach, { inside, region, blur, shadow, deformation }) => {
     const back = Geometry.invert(inside)
     if (reach === undefined || back === undefined) return undefined
-    const own = Geometry.through(reach, back)
+    const local = Geometry.through(reach, back)
+    const own = deformation === undefined ? local : Sheet.mapped(deformation, local)
+    if (own === undefined) return undefined
     const cut = region === undefined ? own : Geometry.touch(own, region)
     if (cut === undefined) return undefined
     const blurred = Geometry.grow(cut, 3 * Math.max(0, blur))
@@ -234,7 +238,15 @@ export const layout = (scene: Scene.Frame, fonts: Metrics.Fonts, sizes: Layout.S
     if (shown !== undefined) shows.set(path, shown)
     const ink = Geometry.boundsOf(node, fonts)
     const drawn = ink === undefined ? undefined : Geometry.through(ink, outside)
-    const box = drawn === undefined || seen === undefined ? drawn : Geometry.meet(drawn, seen)
+    const localBox = drawn === undefined || seen === undefined ? drawn : Geometry.meet(drawn, seen)
+    const warps = filters.filter((f) => f.deformation !== undefined)
+    const box =
+      localBox === undefined || warps.length === 0
+        ? localBox
+        : spread(
+            localBox,
+            warps.map((f) => ({ ...f, blur: 0, shadow: undefined })),
+          )
     // Where layout put it, before its own `translate` and `transform`, in the frame's pixels.
     const placed = here?.box
     const place =
@@ -268,14 +280,29 @@ export const layout = (scene: Scene.Frame, fonts: Metrics.Fonts, sizes: Layout.S
                 : outside === group
                   ? Geometry.compose(outside, Geometry.moved(x, y))
                   : outside
+            const point = (at: Drawn.Point) => {
+              const local =
+                node._tag === "Group" && node.deformation !== undefined ? Sheet.follow(node.deformation, at) : at
+              return warps.reduceRight(
+                (p, f) => {
+                  const back = Geometry.invert(f.inside)
+                  return back === undefined || f.deformation === undefined
+                    ? p
+                    : Geometry.pointThrough(Sheet.follow(f.deformation, Geometry.pointThrough(p, back)), f.inside)
+                },
+                Geometry.pointThrough(local, transform),
+              )
+            }
             return {
               corners: [
-                Geometry.pointThrough({ x: 0, y: 0 }, transform),
-                Geometry.pointThrough({ x: width, y: 0 }, transform),
-                Geometry.pointThrough({ x: width, y: height }, transform),
-                Geometry.pointThrough({ x: 0, y: height }, transform),
+                point({ x: 0, y: 0 }),
+                point({ x: width, y: 0 }),
+                point({ x: width, y: height }),
+                point({ x: 0, y: height }),
               ] as const,
-              bounds: Geometry.through({ left: 0, top: 0, right: width, bottom: height }, transform),
+              bounds:
+                ((node._tag === "Group" && node.deformation !== undefined) || warps.length > 0 ? box : undefined) ??
+                Geometry.through({ left: 0, top: 0, right: width, bottom: height }, transform),
             }
           })()
     const add = (entry: Laid) => {
@@ -387,8 +414,8 @@ export const layout = (scene: Scene.Frame, fonts: Metrics.Fonts, sizes: Layout.S
     const { region, children: shownWithin } = sight
     const { blur = 0, shadow } = node
     const within =
-      region !== undefined || blur > 0 || shadow !== undefined
-        ? [...filters, { inside, region, blur, shadow }]
+      region !== undefined || blur > 0 || shadow !== undefined || node.deformation !== undefined
+        ? [...filters, { inside, region, blur, shadow, deformation: node.deformation }]
         : filters
     // What it shows is cut by its own clip and mask too.
     add({
@@ -397,7 +424,7 @@ export const layout = (scene: Scene.Frame, fonts: Metrics.Fonts, sizes: Layout.S
       box: box === undefined || shownWithin === undefined ? box : Geometry.meet(box, shownWithin),
     })
     node.children.forEach((child, index) =>
-      visit(child, Geometry.childPath(node, path, index), inside, shownWithin, texture, within),
+      visit(child, Geometry.childPath(node, path, index), inside, sight.rest, texture, within),
     )
     // A mask is drawn in the group's coordinates, cut by the clip, not by itself.
     node.mask?.forEach((child, index) =>

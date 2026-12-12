@@ -24,6 +24,7 @@
     "./Moment": "./src/moment.ts",
     "./Movie": "./src/render/movie.ts",
     "./Path": "./src/path.ts",
+    "./Deform": "./src/deform.ts",
     "./Pixels": "./src/pixels.ts",
     "./Points": "./src/points.ts",
     "./Rasterizer": "./src/render/rasterizer.ts",

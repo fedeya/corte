@@ -1,3 +1,4 @@
+import * as Sheet from "./sheet.ts"
 // Shared scene geometry, transforms, bounds and visibility rules. Layer resolution and scene
 // inspection both read the laid tree through these helpers so they agree on what
 // shows and where it lands.
@@ -242,10 +243,11 @@ export const contentOf = (
   fonts: Metrics.Fonts,
   measure: (node: Drawn.Node, fonts: Metrics.Fonts) => Bounds | undefined = boundsOf,
 ): Bounds | undefined => {
-  const inner = union([
+  const drawn = union([
     group.backdrop === undefined ? undefined : measure(group.backdrop, fonts),
     ...group.children.map((child) => measure(child, fonts)),
   ])
+  const inner = drawn === undefined || group.deformation === undefined ? drawn : Sheet.mapped(group.deformation, drawn)
   const { clip } = group
   return inner === undefined || clip === undefined || isClipPath(clip)
     ? inner
@@ -477,7 +479,13 @@ export const sightOf = (node: Drawn.Group, inside: Affine, seen: Bounds | undefi
   const children = within(region)
   if (region !== undefined && children === undefined) return undefined
   // A mask is drawn in the group's coordinates, cut by the clip, not by itself.
-  return { back, region, children, mask: within(clipped) }
+  return {
+    back,
+    region,
+    children,
+    rest: node.deformation === undefined ? children : through(Sheet.rest(node.deformation), inside),
+    mask: within(clipped),
+  }
 }
 
 /** Where a group can show while drawing or validating a frame. */
@@ -522,6 +530,11 @@ export const groupBox = (
     contrast !== 1 ||
     group.blurred !== undefined ||
     group.cast !== undefined
+  if (node.deformation !== undefined) {
+    const warped = Sheet.mapped(node.deformation, through(content, group.back))
+    if (warped === undefined) return undefined
+    content = through(warped, group.inside)
+  }
   const shown = meet(content, group.view)
   if (shown === undefined) return undefined
   const region = filtered ? meet(group.outward(shown), group.reached) : undefined

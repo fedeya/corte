@@ -366,17 +366,6 @@ export type Draw<P, D = undefined, K extends string = string> = (
   data: D,
 ) => void
 
-// Optional fields with explicit undefined are absent in JSON. Invalid numbers must
-// still reach the parameter decoder, which reports the filter and its layer.
-const isList = (value: Sources.Param): value is ReadonlyArray<Sources.Param> => Array.isArray(value)
-const toJson = (value: Sources.Param): Schema.Json => {
-  if (value === null || typeof value !== "object") return value
-  if (isList(value)) return value.map(toJson)
-  return Object.fromEntries(
-    Object.entries(value).flatMap(([key, field]) => (field === undefined ? [] : [[key, toJson(field)]])),
-  )
-}
-
 // `with` keeps params as given, unchecked, and the frame decodes them when it draws: a value its
 // schema clamps or rejects fails, or is clamped, then, with the source's name and the layer's path,
 // rather than throwing where the film is written.
@@ -605,7 +594,7 @@ export function source<S extends Schema.Codec<unknown, Sources.Param>, D, E, R, 
           catch: (cause) => failed(new DrawFailedError({ cause })),
         })
       })
-  const call = (value: S["~type.make.in"]) => toJson(encode(params.make(value, unchecked), unchecked))
+  const call = (value: S["~type.make.in"]) => Sources.toJson(encode(params.make(value, unchecked), unchecked))
   if (!("load" in options)) {
     const { prepare, bind } = loadingNothing(filling(options.draw)(undefined))
     const form = SourceThreads.drawnByFunction(name, { kind: "source", loads: false, bind })
@@ -916,7 +905,7 @@ export function filter<S extends Schema.Codec<unknown, Sources.Param>, D, E, R>(
       name,
       with: (value) => ({
         filter: name,
-        params: toJson(encode(params.make(value, unchecked), unchecked)),
+        params: Sources.toJson(encode(params.make(value, unchecked), unchecked)),
         [Sources.Owner]: filter,
       }),
       [Sources.PrepareId]: prepare,
@@ -1086,7 +1075,7 @@ const shadedSource = <S extends SkslParams>(name: string, options: ShaderOptions
   const drawFailed = (cause: unknown) => failed(new DrawFailedError({ cause }))
   return Sources.picture(
     name,
-    (value) => toJson(encode(params.make(value, unchecked), unchecked)),
+    (value) => Sources.toJson(encode(params.make(value, unchecked), unchecked)),
     Effect.gen(function* () {
       const { widths, bind: program } = yield* uniformsOf(name, params, sksl, inputs)
       const draw = yield* Sksl.compileSource(sksl, widths, inputs).pipe(Effect.mapError(shaderFailed(name)))

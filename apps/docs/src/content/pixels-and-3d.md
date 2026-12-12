@@ -352,6 +352,145 @@ export const Beacon = Port.view({
 
 A light's position and its `local` target follow the enclosing group. Use `.target({ world: point })` to keep aiming at a fixed point as the lamp moves. Scaling the group moves its lights and local targets. Their range stays in world units. A helper can take `h: Space.H<typeof Port>` and return `Space.Content<typeof Port>`. The requirements of a component flow through its slots to the video that draws it.
 
+### Bending a drawing or a mesh
+
+A field moves each point from its resting position. Declare it once, then give each copy its own
+parameters in the view. Here the left edge stays still while the right edge waves. Seeking to a
+moment gives the same bend regardless of which frame came before.
+
+```ts
+import { Deform, Space, Video } from "corte-video"
+import { Schema } from "effect"
+
+const Wave = Deform.field("Wave", {
+  params: Schema.Struct({ seconds: Schema.Finite }),
+  map: ([x, y, z], { seconds }, bounds) => {
+    const u = bounds.x.length === 0 ? 0 : (x - bounds.x.lo) / bounds.x.length
+    const phase = 2 * Math.PI * (u - seconds)
+    return [x, y + u * 0.12 * Math.sin(phase), z + u * 0.2 * Math.cos(phase)]
+  },
+})
+const resolution = Deform.Resolution.make({ columns: 48, rows: 12 })
+const Set = Space.make("Set", {
+  meshes: { banner: Space.plane({ width: 2, resolution }), ball: Space.sphere() },
+  fields: [Wave],
+})
+
+export const Flags = Video.view({
+  name: "Flags",
+  reads: { time: Video.Time },
+  view: h => {
+    const wave = Wave.with({ seconds: h.reads.time.age })
+    return h.group.row().children(
+      h.group.geometry({ width: 320, height: 160 }).deform(wave, resolution)
+        .children(h.label.style({ fontSize: 48 }).children("PORT")),
+      h.space(Set.world.camera({ position: [0, 0, 6], projection: { kind: "orthographic", height: 3 } }).children(
+        Set.mesh("banner").deform(wave),
+        Set.mesh("ball").position([2, 0, 0]).deform(wave),
+      )).geometry({ width: 480, height: 240 }),
+    )
+  },
+})
+```
+
+A drawing maps the group's layout box to a unit square centered on the origin with y up.
+The background and children move together. Content outside the original box is cropped.
+The group keeps its place in layout. An external label attached with `Video.ref(id).point(...)`
+follows the drawn point. An attachment going into a folded group needs a unique destination.
+
+In Space the coordinates and bounds are local to the mesh, after a file's size adjustment and
+before its joint animation and placement. A bend moves existing vertices. Give a plane enough
+columns and rows for the curve. For normals and normal maps, the renderer samples the field just
+outside each vertex too. Keep the map smooth and orientation preserving. A collapsed or inverted
+local frame gives an error naming the object and vertex.
+
+To share exactly the same triangles across a drawing and a plane, sample once with
+`Deform.grid(resolution, wave)` or give a function of the original point. Across and down start
+at the top left and measure fractions of width and height. Depth is in heights toward the viewer,
+and the drawing ignores it. Cells split along the diagonal from top right to bottom left.
+
+```ts
+import { Deform, Space, Video } from "corte-video"
+import { Result } from "effect"
+
+const resolution = Deform.Resolution.make({ columns: 48, rows: 12 })
+const Stage = Space.make("Banner", { meshes: { cloth: Space.plane({ resolution }) } })
+
+export const banner = (h: Video.H, phase: number) => Result.gen(function* () {
+  const sheet = yield* Deform.grid(resolution, ({ u, v }) => ({
+    across: u,
+    down: v + u * 0.1 * Math.sin(6 * u - phase),
+    depth: u * 0.2 * Math.cos(6 * u - phase),
+  }))
+  const pin = yield* Deform.sample(sheet, { u: 0.87, v: 0.08 })
+  const drawing = h.group.deform(sheet).children(h.label.children("PORT"))
+  const cloth = Stage.mesh("cloth").deform(sheet)
+  return { drawing, cloth, pin }
+})
+```
+
+### Moving a few controls or pinning four corners
+
+For cloth or an illustration, put independent controls on a sparse grid. `Deform.smooth` passes
+a Catmull–Rom curve through them in both directions and samples the result into a denser grid.
+Choose a multiple of each original cell count to keep every handle on a vertex. A straight edge
+stays straight when its controls stay put. Between controls the curve can overshoot. Use the
+dense grid to position a label with `Deform.sample`, or let `Video.ref` follow the drawing directly.
+
+```ts
+import { Deform, Video } from "corte-video"
+import { Result } from "effect"
+
+export const Flag = Video.view({
+  name: "Flag",
+  reads: { time: Video.Time },
+  view: h => {
+    const phase = h.reads.time.age * Math.PI
+    const cloth = Deform.grid({ columns: 4, rows: 2 }, ({ u, v }) => ({
+      across: u,
+      down: v + u * 0.12 * Math.sin(phase - 5 * u + v),
+      depth: 0,
+    })).pipe(Result.flatMap(Deform.smooth({ columns: 48, rows: 24 })))
+    return Result.match(cloth, {
+      onFailure: error => h.label.children(error.message),
+      onSuccess: sheet => h.group.geometry({ width: 480, height: 240 }).deform(sheet)
+        .children(h.label.style({ fontSize: 60 }).children("PORT")),
+    })
+  },
+})
+```
+
+For a flat sign, pin its four corners with `Deform.perspective`. A single projection keeps straight
+lines straight through the entire design, including the diagonal. Use `Deform.Perspective.make`
+for known fixed corners. For animated input, handle `InvalidDeformation` when the corners cross,
+collapse or form a concave shape. The example draws the failure message so a bad frame is visible.
+
+```ts
+import { Deform, Video } from "corte-video"
+import { Result } from "effect"
+
+export const Poster = Video.view({
+  name: "Poster",
+  reads: { time: Video.Time },
+  view: h => {
+    const inset = 0.2 + 0.1 * Math.sin(h.reads.time.age)
+    const sign = Deform.perspective({
+      topLeft: { across: inset, down: 0 }, topRight: { across: 1 - inset, down: 0 },
+      bottomLeft: { across: 0, down: 1 }, bottomRight: { across: 1, down: 1 },
+    })
+    return Result.match(sign, {
+      onFailure: error => h.label.children(error.message),
+      onSuccess: plane => h.group.deform(plane).children(h.label.children("Departures")),
+    })
+  },
+})
+```
+
+For a character, a joint from `Rig2D.pose` can drive a control in the drawing's local box.
+Use `Path.warp` when you need the resulting vector outline. Group deformation works on the
+composed picture, including text, images and nested views. A spatial field gives identical
+rest positions the same destination, so it cannot separate two coincident parts by their identity.
+
 ### Repeating a 3D component
 
 Inside a Space view, give `h.instances` the placements and put the parts to repeat in its children. A single mesh, a group with lamps, or a component with moving parts all work. For a shower of sparks, use the births from `Animation.emit` to write the placements.

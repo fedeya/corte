@@ -1,3 +1,6 @@
+import * as Deform from "../deform.ts"
+import { definition } from "../internal/deformation.ts"
+import * as Result from "effect/Result"
 import * as Repetition from "./instances.ts"
 import type * as Copies from "../internal/instances.ts"
 import * as Spatial from "./space.ts"
@@ -404,6 +407,20 @@ type GroupStyle = EffectsInput &
  */
 export class Group<Msg, R = never> extends Holder<Msg, R> {
   declare readonly "~With"?: Group<Msg, R | this["~Add"]>
+
+  /** Warp the group's box, including its background and children. The layout stays at rest.
+   * Fields sample the centered unit square, y up. A drawing ignores depth. */
+  deform(sheet: Deform.Grid | Deform.Perspective): this
+  deform(field: Deform.Call, resolution: typeof Deform.Resolution.Encoded): this
+  deform(value: Deform.Grid | Deform.Perspective | Deform.Call, resolution?: typeof Deform.Resolution.Encoded): this {
+    if (!(definition in value)) return merge(this.prop("deformationError", undefined), { deformation: value })
+    const owner = value[definition]
+    if (resolution === undefined) return this.prop("deformationError", "Supply the field's columns and rows")
+    const grid = Deform.grid(resolution, value)
+    return Result.isFailure(grid)
+      ? this.prop("deformationError", owner.name + ": " + grid.failure.message)
+      : merge(this.prop("deformationError", undefined), { deformation: grid.success })
+  }
 
   /** Identifies its box for `Video.ref`, typically with an `h.id` from the view that places it. */
   id(id: string): this {

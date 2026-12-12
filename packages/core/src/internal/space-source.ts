@@ -1,3 +1,4 @@
+import type { Registered } from "./deformation.ts"
 import * as Effect from "effect/Effect"
 import * as FileSystem from "effect/FileSystem"
 import * as Path from "effect/Path"
@@ -284,12 +285,14 @@ export const source = <
   name: string,
   {
     meshes,
+    fields,
     inputs: declared,
     roles,
     textures = {},
     normalMaps = {},
     panoramas,
   }: {
+    readonly fields?: ReadonlyArray<Registered>
     readonly meshes: Readonly<Record<Names, Mesh | MeshFile | TextShape>>
     /** Names of drawings supplied on every call. Omit for worlds whose inputs vary from frame to frame. */
     readonly inputs?: A
@@ -419,7 +422,7 @@ export const source = <
         if (issue !== undefined) return yield* unreadable(spaceError(new InvalidPanoramaError({ issue })))
         allRound[key] = panorama
       }
-      const draw = yield* Gpu.stage(name, loaded, pictures, reliefs, held, allRound, frames, roles)
+      const draw = yield* Gpu.stage(name, loaded, pictures, reliefs, held, allRound, frames, roles, fields)
       const shot = (input: unknown) =>
         decode(input).pipe(
           Effect.mapError(

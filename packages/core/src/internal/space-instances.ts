@@ -1,5 +1,4 @@
 import * as Predicate from "effect/Predicate"
-import type * as Schema from "effect/Schema"
 import type { Group, Placement, Thing, World } from "../space.ts"
 
 // A repeated template can produce a different number of rows per copy. Keep
@@ -52,8 +51,8 @@ const same = (a: unknown, b: unknown): boolean => {
 const isTransform = (key: string) => key === "position" || key === "rotation" || key === "scale"
 
 const sameSurface = (before: Thing, next: Thing) => {
-  const a: Schema.JsonObject = before
-  const b: Schema.JsonObject = next
+  const a: Readonly<Record<string, Thing[keyof Thing]>> = before
+  const b: Readonly<Record<string, Thing[keyof Thing]>> = next
   for (const key in a) {
     if (!isTransform(key) && Object.hasOwn(a, key) && (!Object.hasOwn(b, key) || !same(a[key], b[key]))) return false
   }

@@ -54,6 +54,7 @@
     "./Moment": "./src/Moment.ts",
     "./Movie": "./src/Movie.ts",
     "./Path": "./src/Path.ts",
+    "./Deform": "./src/Deform.ts",
     "./Pixels": "./src/Pixels.ts",
     "./Points": "./src/Points.ts",
     "./Rasterizer": "./src/Rasterizer.ts",
