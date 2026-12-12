@@ -111,7 +111,7 @@
     },
     "packages/corte": {
       "name": "corte-video",
-      "version": "0.1.2",
+      "version": "0.1.3",
       "bin": {
         "corte": "./src/cli.ts",
       },
@@ -169,27 +169,27 @@
     },
     "packages/natives/native-darwin-arm64": {
       "name": "corte-native-darwin-arm64",
-      "version": "0.1.2",
+      "version": "0.1.3",
     },
     "packages/natives/native-darwin-x64": {
       "name": "corte-native-darwin-x64",
-      "version": "0.1.2",
+      "version": "0.1.3",
     },
     "packages/natives/native-linux-arm64-gnu": {
       "name": "corte-native-linux-arm64-gnu",
-      "version": "0.1.2",
+      "version": "0.1.3",
     },
     "packages/natives/native-linux-x64-gnu": {
       "name": "corte-native-linux-x64-gnu",
-      "version": "0.1.2",
+      "version": "0.1.3",
     },
     "packages/natives/native-win32-arm64-msvc": {
       "name": "corte-native-win32-arm64-msvc",
-      "version": "0.1.2",
+      "version": "0.1.3",
     },
     "packages/natives/native-win32-x64-msvc": {
       "name": "corte-native-win32-x64-msvc",
-      "version": "0.1.2",
+      "version": "0.1.3",
     },
     "packages/skia": {
       "name": "@corte/skia",
