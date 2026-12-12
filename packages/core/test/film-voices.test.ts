@@ -2,7 +2,7 @@ import { describe, expect, it } from "@effect/vitest"
 import { ConfigProvider, Duration, Effect, FileSystem, Layer } from "effect"
 import { stereoPcm16 } from "../../../tests/fixtures/wav.ts"
 import { defaultFont } from "../../../examples/hello-video/settings.ts"
-import { Film, Mix, Moment, Speech, Video } from "corte-video"
+import { Assets, Film, Mix, Moment, Speech, Video } from "corte-video"
 import { clipsOf, stripsOf } from "../../../tests/fixtures/mix.ts"
 import { services } from "../../../tests/support.ts"
 
@@ -379,6 +379,27 @@ export const anyCast = Narrator.toLayer(actor([]))
 export const flatModel = Speech.model("kokoro", { intensity: 1.2 })
 
 describe("A film's voices in the mix", () => {
+  it.effect("opens only the file chosen by the actual duration of a line", () =>
+    Effect.gen(function* () {
+      const film = Film.make({
+        video,
+        defaultFont,
+        timeline: () =>
+          Film.shot(
+            Black,
+            Effect.gen(function* () {
+              const line = yield* Narrator.say("OneLongWord")
+              const path = seconds(line.end) < 1 ? "./missing.png" : "../../../examples/showcase/assets/wave.png"
+              yield* Assets.info(Assets.image("Card", new URL(path, import.meta.url)))
+            }),
+          ),
+      }).pipe(Film.provide([Narrator.toLayer(fake([]))]))
+      const prepared = yield* Film.prepare(film)
+      expect(prepared.assets.images.size).toBe(1)
+      expect(prepared.video.durationInFrames).toBe(11)
+    }).pipe(Effect.scoped, Effect.provide(services)),
+  )
+
   it.effect(
     "plays each line's take from its moment, with its caption, speaker and script, under the dialogue's fades",
     () =>

@@ -1,7 +1,8 @@
 import * as Effect from "effect/Effect"
 import * as Predicate from "effect/Predicate"
 import * as Schema from "effect/Schema"
-import type * as FontFiles from "../internal/fonts.ts"
+import * as Files from "../internal/files.ts"
+import * as FontFiles from "../internal/fonts.ts"
 import * as Native from "../internal/native.ts"
 import * as Quick from "../internal/quick.ts"
 
@@ -161,12 +162,21 @@ export const requesting = (defaults: FontSet, fonts: FontSet, files: Set<FontFil
   requests.set(local, { loaded: fonts, files, pending: false })
   return local
 }
+// A layout can be serialized and drawn by another film. The file it
+// carries must be the one whose metrics produced the glyph positions.
+const origins = new WeakMap<Metrics, FontFiles.FontOrigin>()
+export const hasFace = (fonts: FontSet, file: FontFiles.FontFile) => {
+  if (!FontFiles.isFontFile(file)) return false
+  const metrics = metricsOf(fonts, file.name)
+  const origin = metrics === undefined ? undefined : origins.get(metrics)
+  return origin !== undefined && Files.sameOrigin(origin, file.origin)
+}
 export const pending = (fonts: FontSet) => requests.get(fonts)?.pending === true
 export const request = (fonts: FontSet, file: FontFiles.FontFile) => {
   const draw = requests.get(fonts)
   if (draw === undefined || draw.pending) return
   draw.files.add(file)
-  draw.pending = !Object.hasOwn(draw.loaded.families, file.name)
+  draw.pending = !hasFace(draw.loaded, file)
 }
 
 export const prepare = Effect.fnUntraced(function* (
@@ -334,10 +344,12 @@ export const namesOf = Effect.fnUntraced(function* (bytes: Uint8Array, index: nu
 })
 
 /** The identity and vertical metrics of a font, read by Skrifa in the native addon. */
-export const parse = Effect.fnUntraced(function* (bytes: Uint8Array) {
+export const parse = Effect.fnUntraced(function* (bytes: Uint8Array, origin: FontFiles.FontOrigin) {
   const native = yield* binding
   const data = yield* Effect.try(() => decodeMetrics(native.fontMetrics(bytes)))
   if (typeof data === "string") return yield* new FontMetricsError({ problem: data })
   const { ascent, descent, ...face } = data
-  return { ascent, descent, face } satisfies Metrics
+  const metrics = { ascent, descent, face }
+  origins.set(metrics, origin)
+  return metrics
 })

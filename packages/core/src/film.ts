@@ -1142,19 +1142,19 @@ export const layout = <E, R>(
 // how long they last, and the layout asks for them and runs the timeline again, until one meets none.
 const run = Effect.fnUntraced(function* <E, R, Failure = never>(
   timeline: Effect.Effect<void, E, R>,
-  read?: () => Effect.Effect<boolean, Failure>,
+  read?: (provisional: boolean) => Effect.Effect<boolean, Failure>,
 ) {
   const context = yield* Effect.context<Exclude<Exclude<R, Scope.Scope>, Timeline>>()
   const takes = new Map<string, Take>()
   for (let round = 1; ;) {
     const { recorder, outcome } = yield* once(timeline, context, takes)
-    // Durations and dimensions have no placeholder. Read the files before
-    // asking for takes, without using up a round of speech synthesis.
-    if (read !== undefined && (yield* read())) continue
+    // A file may be chosen by the duration of a line. Discard requests
+    // made with guessed durations and discover them again with the takes.
+    const { requests } = recorder.film
+    if (read !== undefined && (yield* read(requests.size > 0))) continue
     // A run that met every take is the layout; so is one that can't be a film whatever its takes, so
     // a voice isn't asked for takes for nothing. What a run refused after a line it met without its
     // take may be the guess's, timed from it: say the takes and run again.
-    const { requests } = recorder.film
     if (requests.size === 0 || final(recorder, outcome)) return yield* finish(recorder, outcome, context)
     if (round === runs) {
       return yield* fail(
@@ -2187,8 +2187,9 @@ const prepare = Effect.fnUntraced(function* <E, R>(
   let progress = 0
   let stalled = 0
   let passes = 0
-  const read = Effect.fnUntraced(function* () {
-    if (requested.size === 0) {
+  const read = Effect.fnUntraced(function* (provisional: boolean) {
+    if (provisional || requested.size === 0) {
+      requested.clear()
       progress = 0
       stalled = 0
       used.clear()

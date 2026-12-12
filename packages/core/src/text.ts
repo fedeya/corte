@@ -248,7 +248,7 @@ export const layout = (
     return Result.fail(new TextLayoutError({ reason: "NoFonts" }))
   }
   const declared = (font: Assets.FontFile | undefined): Result.Result<string | undefined, TextLayoutError> =>
-    font === undefined || Metrics.metricsOf(fonts, font.name) !== undefined
+    font === undefined || Metrics.hasFace(fonts, font)
       ? Result.succeed(font?.name)
       : Result.fail(new TextLayoutError({ reason: "UndeclaredFont", font: font.name }))
   const family = declared(base)

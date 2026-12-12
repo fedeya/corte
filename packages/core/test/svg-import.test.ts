@@ -821,6 +821,11 @@ it.effect("keeps the default and aliases distinct when two SVG faces share a fam
       )
       images.push(Assets.image(name, path, { fonts }))
     }
+    const collision = Assets.image("Collision", `${directory}/Headline.svg`, {
+      fonts: [heading, Assets.font("headline", inter)],
+    })
+    const failure = yield* Effect.flip(Assets.load({ fonts: [body], images: [collision] }, { fps: 10, width: 160 }))
+    expect(failure.message).toContain("ignoring case")
     const { canvas } = yield* skia({ fonts: [body], images })
     const draw = (name: string) =>
       canvas.rgba(

@@ -471,7 +471,7 @@ const fileSound = Effect.fnUntraced(function* <P extends string>(file: Assets.So
     if (requests !== undefined && requests.sound === loaded.sounds) {
       const key = "sound/" + file.name
       if (!requests.files.has(key)) requests.files.set(key, file)
-      return yield* Effect.never
+      return yield* Effect.interruptible(Effect.never)
     }
     return yield* Timeline.refuse(
       "sound",

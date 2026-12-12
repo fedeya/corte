@@ -171,6 +171,26 @@ describe("Asset handles", () => {
     }).pipe(Effect.scoped)
   const shows = (file: Assets.ImageFile | Assets.VideoFile) => () => Film.shot(drawing(file), Effect.sleep("1 second"))
 
+  it.effect("releases the discovery pass even inside an uninterruptible region", () =>
+    Effect.gen(function* () {
+      let released = 0
+      yield* firstFrame(undefined, () =>
+        Effect.gen(function* () {
+          yield* Assets.info(Wave).pipe(
+            Effect.ensuring(
+              Effect.sync(() => {
+                released++
+              }),
+            ),
+            Effect.uninterruptible,
+          )
+          yield* shows(Wave)()
+        }),
+      )
+      expect(released).toBe(2)
+    }).pipe(Effect.provide(services)),
+  )
+
   it.effect("stops changing file requests but allows a long sequence of stable reads", () =>
     Effect.gen(function* () {
       const changing = yield* Effect.flip(

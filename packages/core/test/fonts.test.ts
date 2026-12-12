@@ -809,6 +809,43 @@ it.effect(
     ).pipe(Effect.scoped, Effect.provide(services)),
 )
 
+it.effect("rejects a measured layout that would carry another file under the same name", () =>
+  Effect.gen(function* () {
+    const { fonts } = yield* Assets.fonts({ fonts: [Assets.font("Title", inter)] })
+    for (const source of [mono.path, inter.href]) {
+      const measured = Text.layout("Title", { fonts, font: Assets.font("Title", source), fontSize: 40 })
+      expect(Result.isFailure(measured) && measured.failure.reason).toBe("UndeclaredFont")
+    }
+  }).pipe(Effect.provide(services)),
+)
+
+it.effect("gives an explicit face priority over any internal default name", () =>
+  withCache(
+    Effect.gen(function* () {
+      const name = "Inter (default)"
+      const Title = Video.view({
+        name: "Title",
+        reads: { time: Video.Time, fonts: Video.Fonts },
+        view: (h) => {
+          const font = Video.frame(h.reads.time) === 1 ? Assets.font(name, mono.path) : undefined
+          const measured = Text.layout("iiiiiiii", { fonts: h.reads.fonts, font, fontSize: 40 })
+          return h.label.layout(Result.getOrThrow(measured)).style({ fill: "#FFFFFF" })
+        },
+      })
+      const film = yield* Film.prepare(
+        Film.make({ video, timeline: () => Film.shot(Title, { length: "1 second" }) }),
+      ).pipe(Effect.provide(google({ "Inter 400": inter })))
+      const { look } = yield* skiaOver(film.assets)
+      const columns = Effect.fnUntraced(function* (index: number) {
+        return (yield* look(yield* film.sceneAt(Film.FrameIndex.make(index)))).inkColumns()
+      })
+      const normal = yield* columns(0)
+      expect((yield* columns(1)).at(-1)).toBeGreaterThan((normal.at(-1) ?? 0) + 60)
+      expect(yield* columns(0)).toEqual(normal)
+    }),
+  ).pipe(Effect.scoped, Effect.provide(services)),
+)
+
 it.effect("carries the explicit faces of a measured title across the shot's JSON boundary", () =>
   Effect.gen(function* () {
     const { fonts } = yield* Assets.fonts({ fonts: [Inter, Mono] })

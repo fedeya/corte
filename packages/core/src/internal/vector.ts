@@ -458,12 +458,16 @@ export const read = Effect.fnUntraced(function* (text: string, files: ReadonlyAr
   // while keeping the real family available for CSS weight selection.
   const keys = new Map<string, string>()
   const families = new Set(files.map(({ face }) => face.family.toLowerCase()))
-  const aliases = files.map(({ name }, index) => {
+  const aliases = []
+  for (const [index, { name }] of files.entries()) {
+    if (keys.has(name.toLowerCase())) {
+      return yield* problem("unsupported", `two SVG fonts use "${name}" ignoring case. Give each font a distinct name`)
+    }
     let alias = `CorteSvgFace${index}`
     while (families.has(alias.toLowerCase())) alias += "X"
     keys.set(name.toLowerCase(), alias)
-    return alias
-  })
+    aliases.push(alias)
+  }
   const fonts = { keys, families }
   const { prepare, countPaths } = yield* usvg
   const missingFonts = new Set<string>()

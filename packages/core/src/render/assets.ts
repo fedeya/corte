@@ -919,6 +919,14 @@ export const fonts = Effect.fn("Assets.fonts")(function* (options: Pick<Options,
 })
 
 type MeasuredFace = Font & { readonly metrics: Metrics.Metrics }
+// Only explicit faces own names. A default needs a display key for the
+// paragraph engine, and yields it to any file an author gives that name.
+const defaultKey = (explicit: ReadonlyArray<{ readonly name: string }>) => {
+  const names = new Set(explicit.map(({ name }) => name.toLowerCase()))
+  let name = "Inter (default)"
+  for (let i = 2; names.has(name.toLowerCase()); i++) name = `Inter (default ${i})`
+  return name
+}
 const readFonts = Effect.fnUntraced(function* (
   options: Pick<Options, "fonts"> & { readonly [Files.FilmDefaults]?: boolean },
   openFace: typeof readFace = readFace,
@@ -929,7 +937,7 @@ const readFonts = Effect.fnUntraced(function* (
   let unavailable: string | undefined
   if (implicit) {
     // A local face called Inter must not collide with the implicit Google face.
-    const name = options[Files.FilmDefaults] ? "Inter (default)" : Fonts.googleName(Fonts.defaultFace)
+    const name = options[Files.FilmDefaults] ? defaultKey(given) : Fonts.googleName(Fonts.defaultFace)
     const fetched = yield* Fonts.google(Fonts.googleName(Fonts.defaultFace), Fonts.defaultFace).pipe(Effect.result)
     if (Result.isSuccess(fetched)) {
       declared = [Fonts.make(name, { _tag: "Google", ...Fonts.defaultFace }), ...given]
@@ -942,7 +950,7 @@ const readFonts = Effect.fnUntraced(function* (
   const hasImplicit = implicit && unavailable === undefined
   const measured =
     files.length === 0 ? Metrics.empty(unavailable) : yield* measureFaces(files, files.length, undefined, hasImplicit)
-  const origins = new Map(declared.map((font) => [font.name, font.origin]))
+  const origins = new Map(given.map((font) => [font.name, font.origin]))
   return { fonts: measured, files, origins, implicit: hasImplicit }
 })
 
@@ -1015,7 +1023,7 @@ const readFace = Effect.fnUntraced(function* ({ name, origin }: FontFile) {
       FontFiles.faceAt(unwrapped.bytes, directories[index] ?? 0),
     )
   }).pipe(Effect.catchIf(isUnwrapFailure, (failure) => Effect.fail(failed(failure))))
-  const metrics = yield* Metrics.parse(bytes).pipe(
+  const metrics = yield* Metrics.parse(bytes, origin).pipe(
     Effect.mapError((cause) => (cause._tag === "FontMetricsError" ? notAFont(cause.problem) : unreadable(file)(cause))),
   )
   return { name, face: metrics.face, path, bytes, metrics }
@@ -1462,8 +1470,14 @@ const loadAll = Effect.fn("Assets.load")(function* <R, E>(options: Options<Sourc
       return yield* fail(new AssetNameTakenError({ key: font.name, first: "font", second: "font" }))
     }
     const face = yield* openFace(font)
-    const next = yield* measureFaces([...faces, face], files.length, measured.unavailable, implicit)
+    const updated = [...faces, face]
+    const first = faces[0]
+    if (implicit && first !== undefined && first.name === font.name) {
+      updated[0] = { ...first, name: defaultKey(updated.slice(1)) }
+    }
+    const next = yield* measureFaces(updated, files.length, measured.unavailable, implicit)
     origins.set(font.name, font.origin)
+    if (first !== undefined && updated[0] !== undefined) faces[0] = updated[0]
     faces.push(face)
     current = next
   })

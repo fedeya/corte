@@ -126,7 +126,7 @@ export const declared = <A extends ImageFonts & Location & { readonly id: string
         }
         const key = "picture/" + file.name
         if (!requests.files.has(key)) requests.files.set(key, file)
-        return Effect.never
+        return Effect.interruptible(Effect.never)
       })
     }
     if (!matches(found, file.file) || (ImageFileTypeId in file && !sameImageFonts(found, file))) {
