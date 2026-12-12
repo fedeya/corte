@@ -5,6 +5,32 @@ import * as SchemaTransformation from "effect/SchemaTransformation"
 import type * as Assets from "../render/assets.ts"
 
 export const FilmDefaults = Symbol.for("corte/Assets/FilmDefaults")
+export const ImageFileTypeId = "~corte/Assets/ImageFile"
+export const SvgFonts = Symbol.for("corte/Assets/SvgFonts")
+
+export const sameOrigin = (a: Assets.FontFile["origin"], b: Assets.FontFile["origin"]) =>
+  a._tag === "File" && b._tag === "File"
+    ? String(a.file) === String(b.file) && a.face?.toLowerCase() === b.face?.toLowerCase()
+    : a._tag === "Google" && b._tag === "Google"
+      ? a.family === b.family && a.weight === b.weight && a.style === b.style
+      : false
+
+interface ImageFonts {
+  readonly [SvgFonts]?: ReadonlyArray<Assets.FontFile>
+}
+
+export const sameImageFonts = (image: ImageFonts & { readonly id: string }, file: Assets.ImageFile) => {
+  const held = image[SvgFonts]
+  if (held === undefined) return true
+  const requested = file.fonts ?? []
+  return (
+    held.length === requested.length &&
+    held.every((face, i) => {
+      const other = requested[i]
+      return other !== undefined && face.name === other.name && sameOrigin(face.origin, other.origin)
+    })
+  )
+}
 
 // A string path can itself look like a URL. Keep the distinction when a shot
 // encodes its props as JSON, so the view opens the same file as the timeline.
@@ -43,6 +69,10 @@ export class UndeclaredAssetError extends Schema.TaggedError<UndeclaredAssetErro
     if (this.declared === undefined) {
       return `The ${this.kind} file "${this.asset}" is missing: include it in ${list} when calling Assets.load`
     }
+    if (this.kind === "image" && this.file === this.declared) {
+      const where = this.view === undefined ? "" : ` in view "${this.view}"`
+      return `Image "${this.asset}"${where} uses different SVG fonts for ${this.file}. Give each version its own image name`
+    }
     const fix = "give each file its own name, made once as a value"
     return this.view === undefined
       ? `"${this.asset}" names ${this.declared} in this preparation, not ${this.file}: ${fix}`
@@ -68,7 +98,7 @@ export const Requested = Context.Reference<
  * path: one the assets don't hold, or another under a name they do, fails. The one rule the
  * timeline's `Assets.info`, a clip and a view's drawing all look a file up by.
  */
-export const declared = <A extends { readonly id: string; readonly from?: string | undefined }>(
+export const declared = <A extends ImageFonts & { readonly id: string; readonly from?: string | undefined }>(
   kind: "image" | "video",
   held: ReadonlyMap<string, A>,
   file: Picture,
@@ -86,7 +116,7 @@ export const declared = <A extends { readonly id: string; readonly from?: string
         return Effect.never
       })
     }
-    if (found.from !== asked) {
+    if (found.from !== asked || (ImageFileTypeId in file && !sameImageFonts(found, file))) {
       return Effect.fail(
         new UndeclaredAssetError({
           kind,

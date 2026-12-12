@@ -1,6 +1,6 @@
 import { Effect, Option, Schema } from "effect"
 import { Animation, Cut, Film, Mix, Moment, Sound, Speech, Tempo, Transition, Video } from "corte-video"
-import { assets } from "../hello-video/settings.ts"
+import { defaultFont } from "../hello-video/settings.ts"
 
 // A ball drops on the beat: a film made from its timeline. The title pulses with the tempo, a
 // narrator introduces the ball, it falls and lands with a thud on its hit and says so, and a pad
@@ -150,7 +150,7 @@ const timeline = Effect.gen(function* () {
   )
 })
 
-export default Film.make({ video: { width, height, fps: 30 }, fonts: assets.fonts, timeline: () => timeline }).pipe(
+export default Film.make({ video: { width, height, fps: 30 }, defaultFont, timeline: () => timeline }).pipe(
   Film.provide([
     Tempo.layer({ bpm: 96 }),
     Narrator.toLayer(Speech.model("kokoro", { voice: "af_heart" })),

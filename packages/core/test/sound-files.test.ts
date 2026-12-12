@@ -1,6 +1,6 @@
 import { describe, expect, expectTypeOf, it } from "@effect/vitest"
 import { Duration, Effect, FileSystem, Path, type Scope } from "effect"
-import { assets } from "../../../examples/hello-video/settings.ts"
+import { assets, defaultFont } from "../../../examples/hello-video/settings.ts"
 import { Assets, Film, Foley, Moment, Sound, Video } from "corte-video"
 import { stereoPcm16 } from "../../../tests/fixtures/wav.ts"
 import { clipsOf } from "../../../tests/fixtures/mix.ts"
@@ -33,7 +33,7 @@ const writeWav = Effect.gen(function* () {
 })
 
 const prepare = (timeline: () => Effect.Effect<void, Film.InvalidValueError, Film.Timeline | Assets.Assets>) =>
-  Film.prepare(Film.make({ video, fonts: assets.fonts, timeline }), undefined)
+  Film.prepare(Film.make({ video, defaultFont, timeline }), undefined)
 
 describe("Sound files", () => {
   it.effect("play in a film by their points, at their own rate, every channel kept", () =>

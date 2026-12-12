@@ -2,7 +2,7 @@ import { Command, Component, Subscription, UiSchema, View } from "effect/ui"
 import { expect, it } from "@effect/vitest"
 import { Effect, Predicate, Queue, Schema, Stream } from "effect"
 import { expectTypeOf } from "vitest"
-import { assets } from "../../../examples/hello-video/settings.ts"
+import { assets, defaultFont } from "../../../examples/hello-video/settings.ts"
 import { Assets, Film, Pixels, Replay, Video, VideoUI } from "corte-video"
 import * as Inspect from "../src/render/inspect.ts"
 import { Mono, services } from "../../../tests/support.ts"
@@ -259,7 +259,7 @@ it.effect("draws a stateless view as a whole film", () =>
     const video = { width: 40, height: 24, fps: 10 }
     const whole = Film.make({
       video,
-      fonts: assets.fonts,
+      defaultFont,
       timeline: () => Film.shot(Bar, Effect.succeed({ label: "whole" }), { length: "0.6 seconds" }),
     })
     const prepared = yield* Film.prepare(whole, undefined)

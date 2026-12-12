@@ -1,6 +1,6 @@
 import { expect, it } from "@effect/vitest"
 import { Effect, FileSystem, Layer, Path, Schema } from "effect"
-import { assets } from "../../../examples/hello-video/settings.ts"
+import { defaultFont } from "../../../examples/hello-video/settings.ts"
 import { interpolate, noise, progress, random, Track } from "corte-video/Animation"
 import { FrameIndex, prepare } from "corte-video/Film"
 import { Easing, Assets, Film, type Rasterizer, Scene, Skia, Video, VideoUI } from "corte-video"
@@ -601,7 +601,7 @@ it.effect("draws exact frames of a shot in a strip, counted from the shot's star
     const made = yield* prepare(
       Film.make({
         video,
-        fonts: assets.fonts,
+        defaultFont,
         timeline: () =>
           Effect.gen(function* () {
             const { fonts } = yield* Assets.Assets

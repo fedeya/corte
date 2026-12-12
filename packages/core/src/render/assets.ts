@@ -1,3 +1,4 @@
+import * as Arr from "effect/Array"
 import * as Context from "effect/Context"
 import * as Duration from "effect/Duration"
 import * as Effect from "effect/Effect"
@@ -26,7 +27,7 @@ import * as Rate from "../internal/rate.ts"
 import * as Fonts from "../internal/fonts.ts"
 import { FontDownloadError, isFontFile, FontFile } from "../internal/fonts.ts"
 import * as Files from "../internal/files.ts"
-import { UndeclaredAssetError } from "../internal/files.ts"
+import { ImageFileTypeId, UndeclaredAssetError } from "../internal/files.ts"
 import * as Vector from "../internal/vector.ts"
 import * as FontFiles from "../internal/font-files.ts"
 import type * as Timeline from "../internal/timeline.ts"
@@ -63,7 +64,7 @@ export class NoFontsError extends Schema.TaggedError<NoFontsError>("corte/Assets
   path: Schema.String,
 }) {
   override get message(): string {
-    return `The SVG "${this.asset}" (${this.path}) draws text, and there is no font to set it in: connect once to download Google's Inter, declare a font, or export its text as paths`
+    return `The SVG "${this.asset}" (${this.path}) draws text, and there is no font to set it in: connect once to download Google's Inter, give Assets.image a fonts list, or export its text as paths`
   }
 }
 
@@ -375,7 +376,7 @@ type Source = string | URL
 /**
  * A font file, TTF, OTF, WOFF or WOFF2, for a film to set text in: one face, under a name.
  * Pass it directly to `.style({ font: Brand })` or `Text.layout`. If an SVG names the face in
- * `font-family`, include it in the film’s `fonts` under that name. For example, a face named
+ * `font-family`, pass it to `Assets.image` in `{ fonts: [Brand] }` under that name. For example, a face named
  * `Arial` sets the SVG’s `font-family="Arial"` text, whatever the file holds.
  * Google Fonts' faces come from `GoogleFonts`. A web page's own font, WOFF or WOFF2, is unwrapped
  * into corte's cache when the assets load.
@@ -417,11 +418,9 @@ export interface FontOptions {
   readonly face?: string | undefined
 }
 
-const ImageFileTypeId = "~corte/Assets/ImageFile"
-
 /**
- * An image file a film draws: its name, which its frames name it by, and its file. It's
- * loaded on first use by a view or the timeline. Use this Schema for a view’s props and
+ * An image file a film draws. Its name identifies the file and, for an SVG, the ordered
+ * list of fonts supplied with it. It's loaded on first use by a view or the timeline. Use this Schema for a view’s props and
  * draw the file with `h.image.source(Logo)`.
  *
  * @category models
@@ -430,6 +429,8 @@ export const ImageFile = Schema.Struct({
   [ImageFileTypeId]: Schema.Literal(ImageFileTypeId),
   name: Schema.String,
   file: Files.FileSource,
+  /** When present, the SVG resolves text exclusively from these faces, default first. */
+  fonts: Schema.optionalKey(Schema.NonEmptyArray(FontFile)),
 })
 export type ImageFile = typeof ImageFile.Type
 
@@ -442,13 +443,15 @@ export const isImageFile = Schema.is(ImageFile)
 
 /**
  * An image file, a PNG, JPEG, WebP, GIF or SVG, for a film to draw. An SVG, a logo or an
- * icon, is drawn as vectors, sharp at any size, its text with the film's fonts; one that
- * links to a picture outside it fails to load with `UnsupportedSvgError`. Make it once, as a value,
+ * icon, is drawn as vectors, sharp at any size. For SVG text, pass `{ fonts: [Brand, Body] }`
+ * to give that image its own families, default first. Omit or leave empty to inherit the film's
+ * default and fallback faces. Raster images ignore this option. An SVG linking to a picture
+ * outside it fails to load with `UnsupportedSvgError`. Make it once, as a value,
  * and draw it with `h.image.source(Logo)`. To read its size in the timeline use
  * `yield* Assets.info(Logo)`. The film opens the file on first use, even when the first frame
  * you draw is halfway through a shot. Its name uses letters, digits, `_` and `-`. Within a film,
- * one name identifies one file. A view drawing another file under that name fails with
- * `UndeclaredAssetError`, which names the view and both files.
+ * one name identifies one file and one SVG font list. Give two versions of the same logo
+ * different names. A conflict fails with `UndeclaredAssetError`.
  *
  * ```ts
  * import { Assets, Film, Video } from "corte-video"
@@ -473,7 +476,16 @@ export const isImageFile = Schema.is(ImageFile)
  *
  * @category constructors
  */
-export const image = (name: string, file: Source): ImageFile => ({ [ImageFileTypeId]: ImageFileTypeId, name, file })
+export const image = (
+  name: string,
+  file: Source,
+  options?: { readonly fonts?: ReadonlyArray<FontFile> | undefined },
+): ImageFile => ({
+  [ImageFileTypeId]: ImageFileTypeId,
+  name,
+  file,
+  ...(options?.fonts !== undefined && Arr.isReadonlyArrayNonEmpty(options.fonts) ? { fonts: options.fonts } : {}),
+})
 
 const VideoFileTypeId = "~corte/Assets/VideoFile"
 
@@ -600,7 +612,7 @@ const identity = <A>(a: A) => a
 
 /**
  * Files and pixel sources that `Assets.load` prepares for a raw scene. Films get files directly
- * from views and the timeline. Set the default and fallback faces with `Film.make({ fonts })`.
+ * from views and the timeline. Choose `defaultFont` and `fallbackFonts` in `Film.make`.
  *
  * ```ts
  * import { Assets, GoogleFonts } from "corte-video"
@@ -623,6 +635,10 @@ const identity = <A>(a: A) => a
  * @category models
  */
 export interface Options<Sources extends Pixels.Any = never> {
+  /** @internal A raw scene names its faces in the ordered fonts list. */
+  readonly defaultFont?: { readonly "For Assets.load put the default face first in fonts": never }
+  /** @internal A raw scene names its faces in the ordered fonts list. */
+  readonly fallbackFonts?: { readonly "For Assets.load put fallbacks after the default in fonts": never }
   /**
    * The faces text is set in, made with `Assets.font` or `GoogleFonts`: `.style({ font: Bold })`
    * sets text in one. Text that names none is set in the first, and a face that lacks a character
@@ -722,8 +738,12 @@ export interface VectorImage extends Omit<ImageFields, "from"> {
   /** The file it was read from, as declared: its path or URL. */
   readonly from: string
   readonly type: "image/svg+xml"
+  /** The faces available to this SVG, in order, including the aliases it uses. */
+  readonly fonts: ReadonlyArray<Font>
+  /** @internal Compare the requested faces even when the image was passed through shot props. */
+  readonly [Files.SvgFonts]: ReadonlyArray<FontFile>
   /**
-   * The font families its text asks for that are neither the name of one of the film's fonts
+   * The font families its text asks for that are neither the name of one of the SVG's fonts
    * nor a face of one, which it draws in the default font instead: `corte check` names them. A
    * family a font is named by is drawn in that font: `GoogleFonts.Arimo({ name: "Arial" })` draws a
    * logo's Arial in Arimo, which has its metrics.
@@ -808,8 +828,8 @@ export interface Loaded {
   readonly [Sources.UseId]: Sources.Use
   /** The metrics of every loaded face. Views see only the fixed fallback list in `Video.Fonts.families`. */
   readonly fonts: Metrics.Fonts
-  /** The fixed fallback stack in order, default first. SVGs resolve families here. */
-  readonly fallbackFonts: ReadonlyArray<Font>
+  /** The default face followed by its fallbacks. An SVG inherits these unless given its own fonts. */
+  readonly fontStack: ReadonlyArray<Font>
   /** The fallback stack in order, followed by faces used directly. */
   readonly files: ReadonlyArray<Font>
   readonly images: ReadonlyMap<AssetId, Image>
@@ -899,34 +919,45 @@ export const fonts = Effect.fn("Assets.fonts")(function* (options: Pick<Options,
 })
 
 type MeasuredFace = Font & { readonly metrics: Metrics.Metrics }
-const readFonts = Effect.fnUntraced(function* (options: Pick<Options, "fonts">) {
+const readFonts = Effect.fnUntraced(function* (
+  options: Pick<Options, "fonts"> & { readonly [Files.FilmDefaults]?: boolean },
+  openFace: typeof readFace = readFace,
+) {
   const given = options.fonts ?? []
-  // A film may use a local file called Inter. The implicit face has its own
-  // key so downloading it does not reserve the name Inter for a film.
-  const defaultName = Files.FilmDefaults in options ? "Inter (default)" : Fonts.googleName(Fonts.defaultFace)
-  const declared: ReadonlyArray<FontFile> =
-    given.length > 0 ? given : [Fonts.make(defaultName, { _tag: "Google", ...Fonts.defaultFace })]
-  // The default Inter is only needed for text: without it, the film loads, and text fails where it's
-  // drawn, saying why.
-  if (given.length === 0) {
+  const implicit = options[Files.FilmDefaults] ?? given.length === 0
+  let declared = given
+  let unavailable: string | undefined
+  if (implicit) {
+    // A local face called Inter must not collide with the implicit Google face.
+    const name = options[Files.FilmDefaults] ? "Inter (default)" : Fonts.googleName(Fonts.defaultFace)
     const fetched = yield* Fonts.google(Fonts.googleName(Fonts.defaultFace), Fonts.defaultFace).pipe(Effect.result)
-    if (Result.isFailure(fetched)) {
-      const fonts = Metrics.empty(String(fetched.failure.cause))
-      const none: ReadonlyArray<MeasuredFace> = []
-      return { fonts, files: none }
+    if (Result.isSuccess(fetched)) {
+      declared = [Fonts.make(name, { _tag: "Google", ...Fonts.defaultFace }), ...given]
+    } else {
+      // A configured fallback still sets unstyled text when Inter is offline.
+      unavailable = String(fetched.failure.cause)
     }
   }
+  const files = yield* readFaces(declared, openFace)
+  const hasImplicit = implicit && unavailable === undefined
+  const measured =
+    files.length === 0 ? Metrics.empty(unavailable) : yield* measureFaces(files, files.length, undefined, hasImplicit)
+  const origins = new Map(declared.map((font) => [font.name, font.origin]))
+  return { fonts: measured, files, origins, implicit: hasImplicit }
+})
+
+// SVGs own a separate family namespace. They need the files and names, without
+// creating a second paragraph engine or registering faces with other views.
+const readFaces = Effect.fnUntraced(function* (declared: ReadonlyArray<FontFile>, openFace: typeof readFace) {
   const byName = new Map<string, FontFile>()
   for (const font of declared) {
     const other = byName.get(font.name)
     if (other === undefined) byName.set(font.name, font)
-    else if (!sameOrigin(other.origin, font.origin)) {
+    else if (!Files.sameOrigin(other.origin, font.origin)) {
       return yield* fail(new AssetNameTakenError({ key: font.name, first: "font", second: "font" }))
     }
   }
-  const files = yield* Effect.forEach([...byName.values()], readFace)
-  const measured = yield* measureFaces(files, files.length)
-  return { fonts: measured, files }
+  return yield* Effect.forEach([...byName.values()], openFace)
 })
 
 const readFace = Effect.fnUntraced(function* ({ name, origin }: FontFile) {
@@ -1017,13 +1048,6 @@ const measureFaces = Effect.fnUntraced(function* (
         )
   return measured
 })
-
-const sameOrigin = (a: Fonts.FontOrigin, b: Fonts.FontOrigin) =>
-  a._tag === "File" && b._tag === "File"
-    ? String(a.file) === String(b.file) && a.face?.toLowerCase() === b.face?.toLowerCase()
-    : a._tag === "Google" && b._tag === "Google"
-      ? a.family === b.family && a.weight === b.weight && a.style === b.style
-      : false
 
 const Probe = Schema.Struct({
   format: Schema.Struct({ duration: Schema.FiniteFromString, start_time: Schema.optionalKey(Schema.String) }),
@@ -1426,24 +1450,18 @@ export function load<R, E>(
 
 const loadAll = Effect.fn("Assets.load")(function* <R, E>(options: Options<Sources.Any<E, R>>, format: VideoFormat) {
   const fs = yield* FileSystem.FileSystem
-  const { fonts: measured, files } = yield* readFonts(options)
-  // SVGs and unstyled text always see the same ordered stack, even when a
-  // different frame has already asked for another face.
-  const origins = new Map(options.fonts?.map((font) => [font.name, font.origin]))
-  const implicit = origins.size === 0 && measured.defaultFamily !== undefined
-  if (implicit && measured.defaultFamily !== undefined) {
-    origins.set(measured.defaultFamily, { _tag: "Google", ...Fonts.defaultFace })
-  }
+  const openFace = Sources.memoize(readFace)
+  const { fonts: measured, files, origins, implicit } = yield* readFonts(options, openFace)
   const faces = [...files]
   let current = measured
   const writing = yield* Semaphore.make(1)
   const addFace = Effect.fnUntraced(function* (font: FontFile) {
     const held = origins.get(font.name)
     if (held !== undefined) {
-      if (sameOrigin(held, font.origin)) return
+      if (Files.sameOrigin(held, font.origin)) return
       return yield* fail(new AssetNameTakenError({ key: font.name, first: "font", second: "font" }))
     }
-    const face = yield* readFace(font)
+    const face = yield* openFace(font)
     const next = yield* measureFaces([...faces, face], files.length, measured.unavailable, implicit)
     origins.set(font.name, font.origin)
     faces.push(face)
@@ -1459,7 +1477,9 @@ const loadAll = Effect.fn("Assets.load")(function* <R, E>(options: Options<Sourc
     const declared = images.get(id)
     // A name is one file: the same file declared twice, even as two values, is loaded once, and
     // another under its name takes it.
-    if (declared !== undefined && declared.from === String(handle.file)) return
+    if (declared !== undefined && declared.from === String(handle.file) && Files.sameImageFonts(declared, handle)) {
+      return
+    }
     if (declared !== undefined) {
       return yield* fail(new AssetNameTakenError({ key: id, first: "image", second: "image" }))
     }
@@ -1472,17 +1492,18 @@ const loadAll = Effect.fn("Assets.load")(function* <R, E>(options: Options<Sourc
     if (type === undefined) {
       const text = Vector.svgText(bytes)
       if (text === undefined) return yield* notAnImage
-      const fallback = measured.defaultFamily
+      const own = handle.fonts ?? []
+      const svgFonts = own.length === 0 ? files : yield* readFaces(own, openFace)
       const {
         width,
         height,
         missingFonts,
         handle: prepared,
       } = yield* Vector.read(text, {
-        files: files.map(({ path }) => path),
+        files: svgFonts.map(({ path }) => path),
         // usvg finds faces by the family their files name, not by the film's keys.
-        family: fallback === undefined ? undefined : (measured.families[fallback]?.face.family ?? fallback),
-        keys: new Map(Object.entries(measured.families).map(([key, { face }]) => [key, face.family])),
+        family: svgFonts[0]?.face.family,
+        keys: new Map(svgFonts.map(({ name, face }) => [name, face.family])),
       }).pipe(
         Effect.mapError(
           ({ kind, detail }) =>
@@ -1497,6 +1518,8 @@ const loadAll = Effect.fn("Assets.load")(function* <R, E>(options: Options<Sourc
       const image: VectorImage = Vector.attachPrepared(
         {
           [VectorImageTypeId]: VectorImageTypeId,
+          [Files.SvgFonts]: own,
+          fonts: svgFonts,
           id,
           from: String(handle.file),
           type: "image/svg+xml",
@@ -1596,7 +1619,8 @@ const loadAll = Effect.fn("Assets.load")(function* <R, E>(options: Options<Sourc
     const other = kind === "image" ? "video" : "image"
     let ready = opening.get(file.name)
     if (ready === undefined) {
-      const read = ImageFileTypeId in file ? readImage(file) : readVideo(file)
+      const read: Effect.Effect<void, AssetError, LoadRequirements> =
+        ImageFileTypeId in file ? readImage(file) : readVideo(file)
       const shared = yield* Effect.cached(read.pipe(Effect.provide(context)))
       ready = opening.get(file.name) ?? shared
       opening.set(file.name, ready)
@@ -1621,7 +1645,7 @@ const loadAll = Effect.fn("Assets.load")(function* <R, E>(options: Options<Sourc
     get fonts() {
       return current
     },
-    fallbackFonts: files,
+    fontStack: files,
     files: faces,
     images,
     videos,
@@ -1669,7 +1693,7 @@ const heldIn = (
  * as props, `ImageInfo` and `VideoInfo` being Schemas: `const { width, height } = yield*
  * Assets.info(Logo)`. In a film, preparation reads the file between timeline runs. With
  * `Assets.load` alone, include the file in its options. A missing entry there or a different
- * file under the same name fails with `UndeclaredAssetError`.
+ * file or SVG font list under the same name fails with `UndeclaredAssetError`.
  *
  * @category loading
  */

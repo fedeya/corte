@@ -3,7 +3,7 @@ import { Duration, Effect, FileSystem, Path, Schema } from "effect"
 import { ChildProcess, ChildProcessSpawner } from "effect/process"
 import { inter } from "../../../examples/hello-video/settings.ts"
 import { Assets, Film, Footage, type Scene, Video } from "corte-video"
-import { services, skiaOver } from "../../../tests/support.ts"
+import { mono, services, skiaOver } from "../../../tests/support.ts"
 
 // An image or a clip is a value made once with its name and its file: loaded on first use,
 // drawn by its value, and read by the timeline with `Assets.info`. A name is one file.
@@ -69,7 +69,7 @@ describe("Asset handles", () => {
       })
       const film = Film.make({
         video: { width: 80, height: 80, fps: 10 },
-        fonts: [Assets.font("Inter", inter)],
+        defaultFont: Assets.font("Inter", inter),
         timeline: () =>
           Film.shot(
             Picture,
@@ -156,7 +156,7 @@ describe("Asset handles", () => {
     Effect.gen(function* () {
       const film = Film.make({
         video: { width: 40, height: 40, fps: 10 },
-        fonts: [Assets.font("Inter", inter)],
+        defaultFont: Assets.font("Inter", inter),
         timeline: () =>
           Effect.gen(function* () {
             if (first !== undefined) yield* Assets.info(first)
@@ -197,6 +197,16 @@ describe("Asset handles", () => {
     Film.make({ video, timeline, assets: images })
     // @ts-expect-error Films load videos from the view or timeline.
     Film.make({ video, timeline, assets: videos })
+    const filmFonts = { defaultFont: Assets.font("Title", inter), fallbackFonts: [] }
+    // @ts-expect-error raw scenes take their list in fonts, including the default
+    const misplaced = Assets.load({ images: [Wave], ...filmFonts }, video)
+    expect(Effect.isEffect(misplaced)).toBe(true)
+    expect(Assets.image("Logo", "logo.svg", { fonts: [] }).fonts).toBeUndefined()
+    const obsolete = { video, timeline, fonts: [Assets.font("Title", inter)] }
+    // @ts-expect-error Film.make takes a single default and an ordered fallback list.
+    Film.make(obsolete)
+    // @ts-expect-error a list is not a default face
+    Film.make({ video, timeline, defaultFont: obsolete.fonts })
     const saved = { video, timeline, assets: { fonts: [Assets.font("Title", inter)], sounds: [] } }
     // @ts-expect-error Use fonts for the fallback stack and play sound files directly.
     Film.make(saved)
@@ -229,7 +239,7 @@ describe("Asset handles", () => {
       const prepared = yield* Film.prepare(
         Film.make({
           video: { width: 40, height: 40, fps: 10 },
-          fonts: [Assets.font("Inter", inter)],
+          defaultFont: Assets.font("Inter", inter),
           timeline: () => Film.shot(picture, { length: "1 second" }),
         }),
       )
@@ -260,7 +270,7 @@ describe("Asset handles", () => {
       const prepared = yield* Film.prepare(
         Film.make({
           video: { width: 40, height: 40, fps: 10 },
-          fonts: [Assets.font("Inter", inter)],
+          defaultFont: Assets.font("Inter", inter),
           timeline: () => Film.shot(picture, { length: "1 second" }),
         }),
       )
@@ -277,7 +287,7 @@ describe("Asset handles", () => {
     Effect.gen(function* () {
       const film = Film.make({
         video: { width: 40, height: 40, fps: 10 },
-        fonts: [Assets.font("Inter", inter)],
+        defaultFont: Assets.font("Inter", inter),
         timeline: () =>
           Effect.gen(function* () {
             const { width } = yield* Assets.info(Wave)
@@ -377,3 +387,58 @@ describe("Asset handles", () => {
     }).pipe(Effect.provide(services)),
   )
 })
+
+it.effect("keeps SVG aliases local across props, timeline reads and direct seeks", () =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem
+    const directory = yield* fs.makeTempDirectoryScoped()
+    const file = `${directory}/logo.svg`
+    yield* fs.writeFileString(
+      file,
+      '<svg xmlns="http://www.w3.org/2000/svg" width="320" height="80"><text x="10" y="55" fill="white" font-family="Brand" font-size="40">iiiiiiii</text></svg>',
+    )
+    const logo = (name: string, source: URL) => Assets.image(name, file, { fonts: [Assets.font("Brand", source)] })
+    const Card = Video.view({
+      name: "Card",
+      props: Schema.Struct({ image: Assets.ImageFile }),
+      reads: { time: Video.Time },
+      view: (h) => {
+        const frame = Video.frame(h.reads.time)
+        return h.image
+          .source(frame === 0 ? h.props.image : logo(frame === 1 ? "Wide" : "Narrow", mono.path))
+          .geometry({ width: 320, height: 80 })
+      },
+    })
+    const film = yield* Film.prepare(
+      Film.make({
+        video: { width: 320, height: 80, fps: 10 },
+        defaultFont: Assets.font("Brand", inter),
+        timeline: () =>
+          Film.shot(
+            Card,
+            Effect.gen(function* () {
+              const image = logo("Narrow", inter)
+              expect(yield* Assets.info(image)).toEqual({ width: 320, height: 80 })
+              return { image }
+            }),
+            { length: "1 second" },
+          ),
+      }),
+    )
+    const { look } = yield* skiaOver(film.assets)
+    const columns = Effect.fnUntraced(function* (index: number) {
+      return (yield* look(yield* film.sceneAt(Film.FrameIndex.make(index)))).inkColumns()
+    })
+    const wide = yield* columns(1)
+    const narrow = yield* columns(0)
+    expect(narrow.at(-1)).toBeGreaterThan(40)
+    expect(wide.at(-1)).toBeGreaterThan((narrow.at(-1) ?? 0) + 60)
+    expect(film.assets.files.map((face) => face.face.family)).toEqual(["Inter"])
+    const conflict = yield* Effect.flip(film.sceneAt(Film.FrameIndex.make(2)))
+    expect(conflict.message).toContain("different SVG fonts")
+    const wrong = yield* Effect.flip(
+      Assets.info(logo("Narrow", mono.path)).pipe(Effect.provideService(Assets.Assets, film.assets)),
+    )
+    expect(wrong.message).toContain("different SVG fonts")
+  }).pipe(Effect.scoped, Effect.provide(services)),
+)

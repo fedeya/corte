@@ -177,7 +177,7 @@ it.live("mixes the soundtrack on its own, as the movie would carry it", () =>
     // A second of film, with half a second of tone from 0.2 s.
     const film = Film.make({
       video: { width: 16, height: 16, fps: 10 },
-      fonts: [Assets.font("Inter", inter)],
+      defaultFont: Assets.font("Inter", inter),
       timeline: () =>
         Film.shot(
           Blank,

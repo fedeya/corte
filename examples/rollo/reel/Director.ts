@@ -150,7 +150,7 @@ export const director = (f: Format) => {
   })
   return Film.make({
     video: { width: f.width, height: f.height, fps },
-    fonts: [font.sign],
+    defaultFont: font.sign,
     timeline: () => Film.shot(Director, cues(sounds), { length: "18 seconds" }),
   })
 }

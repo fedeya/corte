@@ -90,7 +90,7 @@ const timeline = () =>
 
 export default Film.make({
   video: { width, height, fps },
-  fonts: [Inter],
+  defaultFont: Inter,
   timeline,
   captions: { linger: "333 millis", view: Caption },
 }).pipe(Film.provide([Tempo.layer({ bpm: shots[0].bpm }), ...Script.cast, SpotMesh.layer]), Film.entry)

@@ -221,7 +221,7 @@ export const corten = (f: Format) => {
   })
   return Film.make({
     video: { width: f.width, height: f.height, fps },
-    fonts: [font.sign],
+    defaultFont: font.sign,
     timeline: () => Film.shot(Corten, cues(sounds), { length: "16 seconds" }),
   })
 }

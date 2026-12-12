@@ -1,6 +1,6 @@
 import { Effect } from "effect"
 import { Film, Sound, Speech, Video } from "corte-video"
-import { assets } from "../../../../examples/hello-video/settings.ts"
+import { defaultFont } from "../../../../examples/hello-video/settings.ts"
 import { stereoPcm16 } from "../../../../tests/fixtures/wav.ts"
 
 // A film for the timeline's silences: a held beat with nothing under it, two lines said over each
@@ -20,7 +20,7 @@ const speak = { speak: (lines: ReadonlyArray<unknown>) => Effect.succeed(lines.m
 
 const film = Film.make({
   video: { width: 40, height: 20, fps: 10 },
-  fonts: assets.fonts,
+  defaultFont,
   timeline: () =>
     Film.shot(
       Black,

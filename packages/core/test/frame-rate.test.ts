@@ -1,7 +1,7 @@
 import { describe, expect, it } from "@effect/vitest"
 import { Effect, FileSystem, Path, Schema, Stream } from "effect"
 import { ChildProcess, ChildProcessSpawner } from "effect/process"
-import { assets } from "../../../examples/hello-video/settings.ts"
+import { defaultFont } from "../../../examples/hello-video/settings.ts"
 import { Film, Moment, Movie, Skia, Sound, Video } from "corte-video"
 import * as Position from "../../cli/src/reading/position.ts"
 import { extent } from "../src/render/soundtrack.ts"
@@ -44,7 +44,7 @@ const beep = Sound.fromSamples("beep", {
 const fixture = (fps: number) =>
   Film.make({
     video: { width: 32, height: 18, fps },
-    fonts: assets.fonts,
+    defaultFont,
     timeline: () =>
       Effect.gen(function* () {
         yield* Film.shot(
@@ -124,7 +124,7 @@ describe("frame rates", () => {
     expect(typeof samples).toBe("function")
     const written = Film.make({
       video: { width: 32, height: 18, fps: 30_000 / 1001 },
-      fonts: assets.fonts,
+      defaultFont,
       timeline: () => Film.shot(Red, Effect.sleep("1 second")),
     })
     expect(written.video.fps).toBe(30_000 / 1001)
@@ -156,7 +156,7 @@ describe("frame rates", () => {
         const prepared = yield* Film.prepare(
           Film.make({
             video: { width: 32, height: 18, fps: 30_000 / 1001 },
-            fonts: assets.fonts,
+            defaultFont,
             timeline: () =>
               Effect.gen(function* () {
                 yield* Film.shot(Red, Effect.sleep("3599.5 seconds"))

@@ -131,7 +131,7 @@ export class TextLayoutError extends Schema.TaggedError<TextLayoutError>()("Text
 }) {
   override get message(): string {
     return this.reason === "NoFonts"
-      ? "No fonts are loaded to lay text out with: pass a font and read Video.Fonts, or set fonts in Film.make"
+      ? "No fonts are loaded to lay text out with: pass a font and read Video.Fonts, or set defaultFont in Film.make"
       : `The font "${this.font ?? ""}" is unavailable: use Video.Fonts in a view or load the face with Assets.fonts`
   }
 }

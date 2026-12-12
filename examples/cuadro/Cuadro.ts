@@ -331,7 +331,7 @@ const Caption = Video.view({
 
 export default Film.make({
   video: { width, height, fps },
-  fonts: [Body],
+  defaultFont: Body,
   timeline,
   captions: { linger: "0.2 seconds", view: Caption },
 }).pipe(Film.provide([Tempo.layer({ bpm }), ...cast]), Film.entry)

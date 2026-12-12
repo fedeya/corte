@@ -1550,7 +1550,7 @@ describe.concurrent("the CLI answers in JSON", { timeout: 60_000 }, () => {
             "export default Film.entry(",
             "  Film.make({",
             "    video: { width: 80, height: 40, fps: 10 },",
-            "    fonts: [Font],",
+            "    defaultFont: Font,",
             "    timeline: () =>",
             "      Effect.gen(function* () {",
             '        yield* Film.shot(Broken, Effect.sleep("1 second"))',

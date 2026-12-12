@@ -1,6 +1,6 @@
 import { Animation, Film, Path, Points, Scene, Text, Video } from "corte-video"
 import { Array as Arr, Duration, Effect, Result, Schema } from "effect"
-import { assets } from "../hello-video/settings.ts"
+import { defaultFont } from "../hello-video/settings.ts"
 
 const video = { width: 1280, height: 720, fps: 30 }
 const { random } = Animation
@@ -170,7 +170,7 @@ const Garden = Video.view({
 export default Film.entry(
   Film.make({
     video,
-    fonts: assets.fonts,
+    defaultFont,
     timeline: () =>
       Effect.gen(function* () {
         yield* Film.shot(Trail, Effect.void, { length: "6 seconds" })

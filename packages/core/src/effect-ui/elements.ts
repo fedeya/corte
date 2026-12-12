@@ -879,8 +879,8 @@ class Image<Msg, R = never> extends View.ElementBuilder<Msg, R> {
   }
 
   /**
-   * Draws an `Assets.image`, loaded on first use. If the film already uses another file
-   * under the same name, the frame fails with `Assets.UndeclaredAssetError`, which names this view and both files.
+   * Draws an `Assets.image`, loaded on first use. Another file or a different list of SVG fonts
+   * under the same image name fails with `Assets.UndeclaredAssetError`.
    */
   source(file: Assets.ImageFile): this {
     return bound(merge(this, { asset: file.name }), file)

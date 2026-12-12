@@ -1,6 +1,6 @@
 import { expect, it } from "@effect/vitest"
 import { Effect } from "effect"
-import showcase, { files } from "../examples/showcase/Showcase.ts"
+import showcase, { defaultFont } from "../examples/showcase/Showcase.ts"
 import { Film, type Scene } from "corte-video"
 import { provided, skia, services, skiaOver } from "./support.ts"
 
@@ -50,7 +50,7 @@ it.effect("rasterizes the bundled image and reports undeclared image IDs", () =>
     const center = (540 * scene.width + 1435) * 4
     expect([...raster.pixels.subarray(center, center + 4)]).not.toEqual([11, 18, 29, 255])
 
-    const missing = yield* skia({ fonts: files.fonts })
+    const missing = yield* skia({ fonts: [defaultFont] })
     const error = yield* Effect.flip(missing.look(scene))
     expect(error.message).toBe(`Image "Wave" is not declared in the film's assets`)
   }).pipe(Effect.provide(services)),

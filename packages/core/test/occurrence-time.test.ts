@@ -1,6 +1,6 @@
 import { describe, expect, it } from "@effect/vitest"
 import { Effect, Option } from "effect"
-import { assets } from "../../../examples/hello-video/settings.ts"
+import { defaultFont } from "../../../examples/hello-video/settings.ts"
 import { Cut, Film, Moment, Sound, Speech, Tempo, Video } from "corte-video"
 import { clipsOf } from "../../../tests/fixtures/mix.ts"
 import { stereoPcm16 } from "../../../tests/fixtures/wav.ts"
@@ -34,7 +34,7 @@ describe("A line or a sound stopped early", () => {
       const seen: Array<unknown> = []
       const film = Film.make({
         video,
-        fonts: assets.fonts,
+        defaultFont,
         timeline: () =>
           Film.shot(
             Black,
@@ -243,7 +243,7 @@ describe("A moment's exact time and the frame it's shown in", () => {
 
   it.effect("puts a sound on its exact sample, in the frame it starts in", () =>
     Effect.gen(function* () {
-      const prepared = yield* Film.prepare(Film.make({ video, fonts: assets.fonts, timeline: () => timeline }))
+      const prepared = yield* Film.prepare(Film.make({ video, defaultFont, timeline: () => timeline }))
       const clip = clipsOf(prepared)[0]
       if (clip === undefined) return yield* Effect.die("no clip")
       // From frame 10, half a frame of silence: the swell is heard from 1.05 s, not 1.00 s.

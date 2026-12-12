@@ -1885,13 +1885,17 @@ interface Settings<Props, E, R> {
       | undefined
   }
   /**
-   * The default face first, followed by the faces to try for missing characters.
-   * Imported SVGs also look up families here. Omit for Inter. A font passed to a label,
-   * span or `Text.layout` loads on use and never changes another label’s fallback order.
+   * The face for text without an explicit font. Omit for Inter. When Inter is unavailable,
+   * the first fallback sets unstyled text. Labels, spans, captions and
+   * `Text.layout` can choose their own face without adding it to the film's fallbacks.
    */
-  readonly fonts?: ReadonlyArray<Assets.FontFile> | undefined
+  readonly defaultFont?: Assets.FontFile | undefined
+  /** Additional faces to try in order when a character is missing, after the default face. */
+  readonly fallbackFonts?: ReadonlyArray<Assets.FontFile> | undefined
+  /** Use defaultFont for the primary face and fallbackFonts for missing characters. */
+  readonly fonts?: { readonly "Use defaultFont for one face and fallbackFonts for missing characters": never }
   /** Files are passed directly to the view or timeline that uses them. */
-  readonly assets?: { readonly "Remove assets, pass files at use and put default fonts in Film.make({ fonts })": never }
+  readonly assets?: { readonly "Remove assets, pass files at use and set defaultFont in Film.make": never }
   /** The film's timeline, laid out once a preparation, with the film's props. */
   readonly timeline: (props: Props) => Effect.Effect<void, E, R>
   /**
@@ -2136,7 +2140,8 @@ const withFootage = Effect.fnUntraced(function* (layout: Layout, footage: Readon
 const prepare = Effect.fnUntraced(function* <E, R>(
   options: {
     readonly video: typeof Format.Encoded
-    readonly fonts?: ReadonlyArray<Assets.FontFile> | undefined
+    readonly defaultFont?: Assets.FontFile | undefined
+    readonly fallbackFonts?: ReadonlyArray<Assets.FontFile> | undefined
     readonly captions?: Captions.Options | undefined
   },
   timeline: Effect.Effect<void, E, R>,
@@ -2166,7 +2171,11 @@ const prepare = Effect.fnUntraced(function* <E, R>(
     )
   }
   const lingerFrames = Math.round(Duration.toSeconds(lingering.value) * fps)
-  const settings = { fonts: options.fonts, [Files.FilmDefaults]: true }
+  const fallbacks = options.fallbackFonts ?? []
+  const settings = {
+    fonts: options.defaultFont === undefined ? fallbacks : [options.defaultFont, ...fallbacks],
+    [Files.FilmDefaults]: options.defaultFont === undefined,
+  }
   const assets = yield* Assets.load(settings, format)
   const defaults = assets.fonts
   const context = yield* Effect.context<Pixels.Platform | Scope.Scope>()

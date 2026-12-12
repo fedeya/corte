@@ -1,6 +1,6 @@
 import { Effect, Schema } from "effect"
 import { Animation, Assets, Easing, Film, Moment, Scene, Video } from "corte-video"
-import { assets } from "../hello-video/settings.ts"
+import { defaultFont } from "../hello-video/settings.ts"
 
 // A title beside a picture, over a bar that fills as the film goes: one shot, ten seconds long,
 // whose title changes on the way.
@@ -95,8 +95,7 @@ export const Input = Schema.Struct({
 
 export const video = { width: 1920, height: 1080, fps: 30 }
 
-/** The fonts shared with the benchmark. */
-export const files = assets
+export { defaultFont }
 
 /** The showcase's shot, ten seconds long. A film that plays it more than once gives each a `key`. */
 export const shot = ({ title, titleEdits }: typeof Input.Type, options?: { readonly key: string }) =>
@@ -114,4 +113,4 @@ export const shot = ({ title, titleEdits }: typeof Input.Type, options?: { reado
     options,
   )
 
-export default Film.make({ video, props: Input, fonts: files.fonts, timeline: shot }).pipe(Film.entry)
+export default Film.make({ video, props: Input, defaultFont, timeline: shot }).pipe(Film.entry)

@@ -1,6 +1,6 @@
 import { expect, it } from "@effect/vitest"
 import { Duration, Effect, Schema } from "effect"
-import { assets } from "../../../examples/hello-video/settings.ts"
+import { defaultFont } from "../../../examples/hello-video/settings.ts"
 import { Captions, Film, Moment, Speech, Transition, Video } from "corte-video"
 import type { Scene } from "corte-video"
 import { Mono, services, skiaOver } from "../../../tests/support.ts"
@@ -35,7 +35,7 @@ it.effect("times a film's captions from its lines, lingers, and never overlaps t
     })
     const film = Film.make({
       video: { width: 32, height: 16, fps: 10 },
-      fonts: assets.fonts,
+      defaultFont,
       captions: { view: Caption, linger: "0.3 seconds" },
       timeline: () =>
         Film.shot(
@@ -87,7 +87,7 @@ it.effect("refuses captions that linger for less than no time, or forever", () =
     for (const linger of [Duration.seconds(-1), Duration.infinity]) {
       const film = Film.make({
         video: { width: 32, height: 16, fps: 10 },
-        fonts: assets.fonts,
+        defaultFont,
         captions: { linger },
         timeline: () => Film.shot(Black, Voice.say("First")),
       }).pipe(Film.provide(voice))
@@ -118,7 +118,7 @@ it.effect("draws a caption where it's told, as wide as it's told, and without th
     const drawn = Effect.fnUntraced(function* (view: ReturnType<typeof Captions.box>) {
       const film = Film.make({
         video: { width: 108, height: 192, fps: 10 },
-        fonts: assets.fonts,
+        defaultFont,
         captions: { view },
         timeline: () => Film.shot(Black, Narrator.say("Three hearts")),
       }).pipe(Film.provide(Narrator.toLayer(speak)))
@@ -155,7 +155,7 @@ it.effect("keeps the caption above film overlays through both halves of a transi
     })
     const film = Film.make({
       video: { width: 32, height: 16, fps: 10 },
-      fonts: assets.fonts,
+      defaultFont,
       captions: { view: Caption, linger: "0 seconds" },
       timeline: () =>
         Effect.gen(function* () {

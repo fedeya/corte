@@ -304,7 +304,7 @@ const Caballo = Video.view({
 export default Film.entry(
   Film.make({
     video,
-    fonts: [Assets.font("Inter", inter)],
+    defaultFont: Assets.font("Inter", inter),
     timeline: () =>
       Film.shot(
         Caballo,

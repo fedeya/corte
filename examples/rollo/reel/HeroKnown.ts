@@ -40,7 +40,7 @@ export const heroKnown = (f: Format) => {
   })
   return Film.make({
     video: { width: f.width, height: f.height, fps },
-    fonts: [font.sign],
+    defaultFont: font.sign,
     timeline: () => Film.shot(Known, cues([]), { length: "2 seconds" }),
   })
 }

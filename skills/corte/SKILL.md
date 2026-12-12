@@ -9,7 +9,7 @@ metadata:
 
 # Making videos with corte
 
-corte renders video from TypeScript (`Film.make`): size, frame rate, optional default `fonts`, and a
+corte renders video from TypeScript (`Film.make`): size, frame rate, optional `defaultFont`, and a
 **timeline** (an Effect in film time where `yield*` sequences shots/sounds and `Effect.sleep`
 pauses). Shots are Effect UI views (`Film.shot(View, program)`).
 
@@ -118,7 +118,7 @@ All commands accept `--json` (`{ ok: true, ... }` or `{ ok: false, code, next | 
 - **Paint colors** accept CSS colors with alpha, including `#RRGGBBAA`, `rgba(...)`,
   `rgb(0 0 0 / 50%)` and `transparent`. Opacity multiplies the color's alpha.
 - **Fonts**: pass each face directly to `.style({ font })` (`GoogleFonts.<Family>({ weight })` or static
-  TTF/OTF/WOFF/WOFF2 via `Assets.font`; variable fonts mis-measure). Use `Film.make({ fonts })` for the default face, fallbacks and SVG families. Omit it for Inter. Text `y` is baseline.
+  TTF/OTF/WOFF/WOFF2 via `Assets.font`; variable fonts mis-measure). In `Film.make`, set `defaultFont` (Inter if omitted) and `fallbackFonts` for missing glyphs. Give a logo its own faces with `Assets.image("Logo", url, { fonts: [Brand] })`. Text `y` is baseline.
 - **Media & 3D**: OBJ/glTF/GLB (Draco/meshopt ok; PNG/JPEG/WebP textures; no KTX2/morph targets);
   sounds via `Assets.sound`; Space (3D) uses native GPU/Vulkan.
 - **Audio & transitions**: sounds continue across shot cuts (use for J/L cuts and tails);

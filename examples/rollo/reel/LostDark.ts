@@ -37,6 +37,6 @@ const Caught = Video.view({
 
 export default Film.make({
   video: { width: 1440, height: 1050, fps },
-  fonts: [font.sign],
+  defaultFont: font.sign,
   timeline: () => Film.shot(Caught, cues([]), { length: "2 seconds" }),
 }).pipe(Film.entry)

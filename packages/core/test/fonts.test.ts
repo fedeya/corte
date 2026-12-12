@@ -164,7 +164,7 @@ it.effect("draws a film without text with no font offline, and names the text an
       const sign = yield* Effect.flip(Assets.load({ images: [Assets.image("sign", `${directory}/sign.svg`)] }, format))
       expect(sign.reason).toMatchObject({ _tag: "NoFontsError", asset: "sign", path: `${directory}/sign.svg` })
       expect(sign.message).toBe(
-        `The SVG "sign" (${directory}/sign.svg) draws text, and there is no font to set it in: connect once to download Google's Inter, declare a font, or export its text as paths`,
+        `The SVG "sign" (${directory}/sign.svg) draws text, and there is no font to set it in: connect once to download Google's Inter, give Assets.image a fonts list, or export its text as paths`,
       )
       // Text in a CDATA section, what looks like a comment in one included, and text in an SVG
       // embedded in another beside a shape, need a font too.
@@ -796,13 +796,40 @@ it.effect("carries the explicit faces of a measured title across the shot's JSON
     const film = yield* Film.prepare(
       Film.make({
         video,
-        fonts: [Inter],
+        defaultFont: Inter,
         timeline: () => Film.shot(Title, Effect.succeed({ title: measured }), { length: "1 second" }),
       }),
     )
     const { look } = yield* skiaOver(film.assets)
     const frame = yield* film.sceneAt(Film.FrameIndex.make(0))
     expect((yield* look(frame)).inkColumns().at(-1)).toBeGreaterThan(150)
-    expect(film.assets.fallbackFonts.map(({ name }) => name)).toEqual([Inter.name])
+    expect(film.assets.fontStack.map(({ name }) => name)).toEqual([Inter.name])
   }).pipe(Effect.scoped, Effect.provide(services)),
+)
+
+it.effect("tries fallbackFonts after the default and keeps them available when implicit Inter is offline", () =>
+  withCache(
+    Effect.gen(function* () {
+      const Fell = Assets.font(
+        "Fell",
+        new URL("../../../examples/cuadro/assets/fonts/IMFellEnglish-Italic.ttf", import.meta.url),
+      )
+      const Title = Video.view({ name: "Title", view: (h) => h.label.children("→") })
+      const timeline = () => Film.shot(Title, { length: "1 second" })
+      const plain = yield* Film.prepare(Film.make({ video, timeline, defaultFont: Fell }))
+      const missing = (film: typeof plain) =>
+        Metrics.inspect(film.assets.fonts, [{ text: "→", size: 30, key: undefined }], 0).missing
+      expect(missing(plain)).toContain("→")
+      const mixed = yield* Film.prepare(Film.make({ video, timeline, defaultFont: Fell, fallbackFonts: [Inter, Mono] }))
+      expect(mixed.assets.fonts.defaultFamily).toBe(Fell.name)
+      expect(mixed.assets.fontStack.map(({ name }) => name)).toEqual([Fell.name, Inter.name, Mono.name])
+      expect(missing(mixed)).toHaveLength(0)
+      const offline = yield* Film.prepare(Film.make({ video, timeline, fallbackFonts: [Mono] }))
+      expect(offline.assets.fonts.defaultFamily).toBe(Mono.name)
+      const online = yield* Film.prepare(Film.make({ video, timeline, fallbackFonts: [Mono] })).pipe(
+        Effect.provide(google({ "Inter 400": inter })),
+      )
+      expect(online.assets.fontStack.map(({ face }) => face.family)).toEqual(["Inter", mono.family])
+    }),
+  ).pipe(Effect.scoped, Effect.provide(services)),
 )

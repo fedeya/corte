@@ -1,6 +1,6 @@
 import { describe, expect, it } from "@effect/vitest"
 import { Effect, Schema, type Scope } from "effect"
-import { assets } from "../../../examples/hello-video/settings.ts"
+import { defaultFont } from "../../../examples/hello-video/settings.ts"
 import { Film, Moment, type Scene, Transition, Video } from "corte-video"
 import { services } from "../../../tests/support.ts"
 
@@ -45,7 +45,7 @@ const Clock = Video.view({
 const seconds = (moment: Moment.Moment) => Number(Moment.toSeconds(moment).toFixed(6))
 
 const prepare = <E>(timeline: Effect.Effect<void, E, Film.Timeline | Scope.Scope>) =>
-  Film.prepare(Film.make({ video, fonts: assets.fonts, timeline: () => timeline }))
+  Film.prepare(Film.make({ video, defaultFont, timeline: () => timeline }))
 
 const at = (prepared: Film.Prepared<unknown>, frame: number) =>
   Effect.map(prepared.sceneAt(Film.FrameIndex.make(frame)), ({ root }) => root)

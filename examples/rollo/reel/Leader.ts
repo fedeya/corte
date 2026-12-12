@@ -115,7 +115,7 @@ export const leader = (f: Format) => {
   })
   return Film.make({
     video: { width, height, fps },
-    fonts: [font.sign],
+    defaultFont: font.sign,
     timeline: () => Film.shot(Leader, cues(sounds), { length: "8 seconds" }),
   })
 }

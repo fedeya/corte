@@ -84,7 +84,7 @@ export interface Vector {
   /** Its size, its root's `width` and `height`, or its viewBox's. */
   readonly width: number
   readonly height: number
-  /** The font families its text asks for that none of the film's fonts is: drawn in the default. */
+  /** The font families its text asks for that none of its available faces matches: drawn in the default. */
   readonly missingFonts: ReadonlyArray<string>
   /** Opaque native `PreparedSvg` instance for `SkiaRasterizer.addVector`. */
   readonly handle: unknown
@@ -159,10 +159,10 @@ export interface Fonts {
   readonly files: ReadonlyArray<string>
   /**
    * The family of the default font's face, as its file names it: what any other family falls back
-   * to. None when the film declares no font, and then an SVG has no text to set.
+   * to. Absent when no face is available to this SVG.
    */
   readonly family: string | undefined
-  /** Each font's face family by the film's key for it: a family an SVG names is either. */
+  /** Each font's face family by its key for this SVG: a family an SVG names is either. */
   readonly keys: ReadonlyMap<string, string>
 }
 
@@ -452,7 +452,7 @@ const preprocess = Effect.fnUntraced(function* (
 })
 
 /**
- * Parses an SVG's text once into a prepared Skia picture, applying the film's fonts and refusing
+ * Parses an SVG's text once into a prepared Skia picture, applying the image's fonts and refusing
  * external links, `<foreignObject>`, unreadable embedded pictures, or empty drawings.
  */
 export const read = Effect.fnUntraced(function* (text: string, fonts: Fonts) {

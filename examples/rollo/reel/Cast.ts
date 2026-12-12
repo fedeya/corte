@@ -281,7 +281,7 @@ export const cast = (f: Format) => {
   })
   return Film.make({
     video: { width: f.width, height: f.height, fps },
-    fonts: [font.sign],
+    defaultFont: font.sign,
     timeline: () => Film.shot(Cast, cues(sounds), { length: "20 seconds" }),
   })
 }

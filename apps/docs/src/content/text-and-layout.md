@@ -31,14 +31,15 @@ const Title = Video.view({
 export default Film.entry(
   Film.make({
     video: { width: 1920, height: 1080, fps: 30 },
-    fonts: [Body, Brand],
+    defaultFont: Body,
+    fallbackFonts: [Brand],
     timeline: () => Film.shot(Title, Effect.void, { length: "2 seconds" }),
   }),
 )
 ```
 
 - One value is one face. A weight or an italic is its own value: `GoogleFonts.Lora({ weight: 500, style: "italic" })`. A weight the family doesn't have doesn't compile.
-- A label, span or `Text.layout` loads its own face on demand. In `Film.make`, the optional `fonts` list sets the default face first, then the fallbacks for missing characters. SVG text can refer to these faces by name. Omit the list for Inter.
+- A label, span or `Text.layout` loads its own face on demand. In `Film.make`, `defaultFont` sets unstyled text. Omit it for Inter. If Inter cannot download, the first fallback becomes the default. If a character is missing, corte tries the default face and then `fallbackFonts` in order. A face chosen by another label never changes this order.
 - Google fonts download once into corte's cache (`$CORTE_CACHE`, or `~/.cache/corte`) and work offline after that.
 - `Assets.font(name, url)` reads a TTF, OTF, WOFF or WOFF2. The name is yours: it's what the film and an imported SVG's `font-family` call the face. A collection of faces (`.ttc`, `.otc`) needs the one you want, by its full or PostScript name, as CSS's `local()` names one: `Assets.font("Kanji", url, { face: "Noto Sans CJK JP Bold" })`.
 - corte never falls back to system fonts, so a render looks the same everywhere.

@@ -109,7 +109,7 @@ const timeline = () =>
 
 export default Film.make({
   video: { width: 1920, height: 1080, fps: 30 },
-  fonts: [GoogleFonts.Inter({ weight: 600 })],
+  defaultFont: GoogleFonts.Inter({ weight: 600 }),
   timeline,
   captions: { linger: "0.4 seconds", view: Captions.box({ fontSize: 46 }) },
 }).pipe(
@@ -286,7 +286,7 @@ Every node's style also takes, applied to it and its children after layout: `opa
 - Make an image or video once and draw it directly. The film opens it on first use.
   `const Logo = Assets.image("Logo", new URL("./logo.png", import.meta.url))`, then
   `h.image.source(Logo)`. An SVG file is an image too, drawn as vectors: don't redraw it with
-  `h.path`. Its text uses the film's fonts: declare the one it names, `GoogleFonts.Arimo({ weight: 700, name: "Arial" })`
+  `h.path`. Give an SVG its own font list with `Assets.image("Logo", url, { fonts: [Brand] })`. The first is its default. Otherwise it inherits the film's default and fallback faces
   (`corte check` warns `svg_font_missing`).
 - Text without a style is 16 px and black, as in CSS: give a label its `fontSize` and `fill`.
 - `fit` is `contain` (default), `cover` or `fill`; `sampling: "pixelated"` for pixel art.
@@ -298,8 +298,8 @@ Every node's style also takes, applied to it and its children after layout: `opa
 Layout works as Flutter's: a group gives each child its room, the child says its size, the group
 places it. Nothing is measured in the view.
 
-- **Fonts are values**, passed to `.style({ font: Bold })` or `Text.layout`. The optional
-  `Film.make({ fonts })` sets the default face, fallback order and SVG families. Omit it for Inter. `GoogleFonts` has a
+- **Fonts are values**, passed to `.style({ font: Bold })` or `Text.layout`. Set
+  `defaultFont` (Inter if omitted) and optional `fallbackFonts` in `Film.make`. `GoogleFonts` has a
   function per family, typed with its weights (`GoogleFonts.Lora({ weight: 500, style: "italic" })`),
   downloaded once. `Assets.font("Brand", url)` is a file of yours. One value is one face, so bold
   is its own value. corte never reads system fonts.

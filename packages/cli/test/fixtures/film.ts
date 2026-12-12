@@ -1,6 +1,6 @@
 import { Effect } from "effect"
 import { Film, Mix, Sound, Speech, Transition, Video } from "corte-video"
-import { assets } from "../../../../examples/hello-video/settings.ts"
+import { defaultFont } from "../../../../examples/hello-video/settings.ts"
 import { stereoPcm16 } from "../../../../tests/fixtures/wav.ts"
 
 // A film for the CLI's tests: a cut between two frames, a fade centred on it, a sound on it, the
@@ -26,7 +26,7 @@ const take = stereoPcm16(24_000, 2400).bytes
 
 const film = Film.make({
   video: { width: 40, height: 20, fps: 10 },
-  fonts: assets.fonts,
+  defaultFont,
   timeline: () =>
     Effect.gen(function* () {
       // At least a second, and a little longer while its program runs.

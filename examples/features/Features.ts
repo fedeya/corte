@@ -150,7 +150,7 @@ const Tour = Video.view({
 export default Film.entry(
   Film.make({
     video,
-    fonts: [Assets.font("Inter", inter)],
+    defaultFont: Assets.font("Inter", inter),
     timeline: () => Film.shot(Tour, Effect.void, { length: "4 seconds" }),
   }),
 )

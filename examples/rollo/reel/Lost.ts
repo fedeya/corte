@@ -39,6 +39,6 @@ const Sorry = Video.view({
 
 export default Film.make({
   video: { width: 1440, height: 1050, fps },
-  fonts: [font.sign],
+  defaultFont: font.sign,
   timeline: () => Film.shot(Sorry, cues([]), { length: "4 seconds" }),
 }).pipe(Film.entry)

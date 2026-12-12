@@ -1,6 +1,6 @@
 import { describe, expect, it } from "@effect/vitest"
 import { Data, Duration, Effect, Schema } from "effect"
-import { assets } from "../../../examples/hello-video/settings.ts"
+import { defaultFont } from "../../../examples/hello-video/settings.ts"
 import { Captions, Film, Foley, Futz, Mix, type Scene, Sound, Speech, Video } from "corte-video"
 import { stereoPcm16 } from "../../../tests/fixtures/wav.ts"
 import { clipsOf } from "../../../tests/fixtures/mix.ts"
@@ -32,7 +32,7 @@ describe("A film's sounds", () => {
     Effect.gen(function* () {
       const film = Film.make({
         video,
-        fonts: assets.fonts,
+        defaultFont,
         timeline: () =>
           Film.shot(
             Black,
@@ -76,7 +76,7 @@ describe("A film's sounds", () => {
       // A rate that isn't one fails the film when it's played, saying why.
       const film = Film.make({
         video,
-        fonts: assets.fonts,
+        defaultFont,
         timeline: () => Film.shot(Black, Effect.andThen(Sound.play(Foley.zap({ rate: 0 })), Effect.sleep("1 second"))),
       })
       const error = yield* Effect.flip(Film.prepare(film, undefined))
@@ -92,7 +92,7 @@ describe("A film's sounds", () => {
       const loudest = Effect.fnUntraced(function* (into: number) {
         const film = Film.make({
           video: { ...video, fps },
-          fonts: assets.fonts,
+          defaultFont,
           timeline: () =>
             Effect.gen(function* () {
               yield* Film.shot(Black, Effect.sleep(Duration.seconds((30 + into) / fps)))
@@ -218,7 +218,7 @@ describe("A film's sounds", () => {
       expect(Duration.toSeconds(score.length)).toBe(0.5)
       const film = Film.make({
         video,
-        fonts: assets.fonts,
+        defaultFont,
         timeline: () =>
           Film.shot(
             Black,
@@ -264,7 +264,7 @@ describe("Filters", () => {
     Effect.gen(function* () {
       const film = Film.make({
         video,
-        fonts: assets.fonts,
+        defaultFont,
         timeline: () =>
           Film.shot(
             Black,
@@ -347,7 +347,7 @@ describe("Burned-in captions", () => {
       })
       const film = Film.make({
         video,
-        fonts: assets.fonts,
+        defaultFont,
         timeline: () =>
           Film.shot(
             Black,
@@ -387,7 +387,7 @@ describe("Burned-in captions", () => {
       })
       const film = Film.make({
         video,
-        fonts: assets.fonts,
+        defaultFont,
         timeline: () => Film.shot(Black, Effect.fail(new Missing())),
         captions: { view: Caption },
       })

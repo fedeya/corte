@@ -47,7 +47,7 @@ const timeline = () =>
 
 export default Film.make({
   video: { width, height, fps },
-  fonts: [font.body],
+  defaultFont: font.body,
   timeline,
   captions: {
     linger: "0.4 seconds",

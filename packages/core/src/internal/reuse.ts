@@ -315,12 +315,11 @@ const codeIdentity = Effect.gen(function* () {
 /** The digest of each image's bytes, by its id, and of the fonts' names and bytes in fallback order. */
 const assetDigests = Effect.fnUntraced(function* (assets: Loaded) {
   const images = new Map<string, string>()
-  const vectors = new Set<string>()
-  const count = assets.fallbackFonts.length
+  const count = assets.fontStack.length
   const fonts = yield* sha256(
     joined(assets.files.slice(0, count).flatMap((font) => [encoder.encode(font.name), font.bytes])),
   )
-  return { images, vectors, fonts, count, faces: new Map<string, string>() }
+  return { images, fonts, count, faces: new Map<string, string>() }
 })
 
 // --- Entries --------------------------------------------------------------------------------------
@@ -877,8 +876,11 @@ export const make = Effect.fnUntraced(function* (drawnOn: string, options: Optio
             if (digests.images.has(id)) continue
             const image = assets.images.get(Scene.AssetId.make(id))
             if (image === undefined) continue
-            digests.images.set(id, yield* hash(joined([encoder.encode(image.type), image.bytes])))
-            if (image.type === "image/svg+xml") digests.vectors.add(id)
+            const parts = [encoder.encode(image.type), image.bytes]
+            if (image.type === "image/svg+xml") {
+              for (const font of image.fonts) parts.push(encoder.encode(font.name), font.bytes)
+            }
+            digests.images.set(id, yield* hash(joined(parts)))
           }
           const faces: Array<readonly [string, string]> = []
           if (needs.fonts.size > 0 && assets.files.length > digests.count) {
@@ -892,7 +894,6 @@ export const make = Effect.fnUntraced(function* (drawnOn: string, options: Optio
           }
           const ids = Array.from(needs.images).sort()
           const images = ids.map((id) => [id, digests.images.get(id) ?? "missing"] as const)
-          const text = needs.text || ids.some((id) => digests.vectors.has(id))
           return yield* hash(
             encoder.encode(
               JSON.stringify([
@@ -900,7 +901,7 @@ export const make = Effect.fnUntraced(function* (drawnOn: string, options: Optio
                 code,
                 drawnOn,
                 background ?? null,
-                text ? [digests.fonts, faces] : null,
+                needs.text ? [digests.fonts, faces] : null,
                 images,
                 frame,
               ]),

@@ -590,7 +590,7 @@ export const Portrait = Video.view({
 })
 ```
 
-SVG files are drawn as vectors, sharp at any size. Their text is set in the film's own fonts, never the machine's: declare a font under the family name the SVG asks for, such as `GoogleFonts.Arimo({ name: "Arial" })`. `corte check` warns when one is missing. Scripts and animations inside an SVG don't run.
+SVG files are drawn as vectors, sharp at any size. An SVG inherits the film’s default and fallback faces. Give a logo its own fonts with `Assets.image("Logo", url, { fonts: [GoogleFonts.Arimo({ name: "Arial" })] })`. The first sets its default, and the SVG can name any of them by family or alias. This list replaces the inherited faces for that image alone. `corte check` warns when one is missing. Scripts and animations inside an SVG don't run.
 
 ## Video
 

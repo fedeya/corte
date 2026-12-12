@@ -79,7 +79,7 @@ export interface Box {
  * - `text_missing_glyphs` (warning): text with characters the renderer couldn't find in its fonts, which draw as
  *   an empty box or nothing.
  * - `svg_font_missing` (warning): an SVG image whose text asks for a font family that is neither
- *   the name of one of the film's fonts nor a face of one, so it's drawn in the default font
+ *   the name of one of the SVG’s fonts nor a face of one, so it's drawn in the default font
  *   instead.
  */
 export interface Finding {
@@ -371,7 +371,7 @@ const drawingOf = (
           box,
           missing: drawing.missingFonts,
           asset,
-          message: `Image "${asset}" at ${node} sets text in ${named}, which none of the film’s fonts match, so it's drawn in "${drawing.drawnIn}" instead: include a face by that name in Film.make({ fonts }), its own file (Assets.font(${JSON.stringify(drawing.missingFonts[0])}, file)) or a Google face with its metrics ({ name: ${JSON.stringify(drawing.missingFonts[0])} }), or export the SVG's text as paths`,
+          message: `Image "${asset}" at ${node} sets text in ${named}, which none of the SVG’s fonts match, so it's drawn in "${drawing.drawnIn}" instead: pass a face by that name to Assets.image in { fonts: [...] }, its own file (Assets.font(${JSON.stringify(drawing.missingFonts[0])}, file)) or a Google face with its metrics ({ name: ${JSON.stringify(drawing.missingFonts[0])} }), or export the SVG's text as paths`,
         },
       ]
     }
@@ -869,7 +869,7 @@ const nestFootage = Effect.fnUntraced(function* <E>(
 })
 
 const declare = {
-  font: (key: string) => `Font "${key}" isn't declared: add a file for it to Film.make({ fonts }), under "${key}"`,
+  font: (key: string) => `Font "${key}" isn't declared: set the face with .style({ font }), under "${key}"`,
   image: (key: string) => `Image "${key}" is missing: draw the file with h.image.source`,
   video: (key: string) =>
     `Video "${key}" is missing: draw the file with h.video.source or a playing clip with h.video.clip`,
@@ -912,12 +912,11 @@ export const check = Effect.fnUntraced(function* <E>(prepared: Film.Prepared<E>,
         }
   const shotAt = shotsOf(prepared)
   // An SVG's text is set when it loads: in the default font where it asks for one there isn't.
-  // A film with no font has no SVG with text: it fails to load.
-  const fallback = assets.fonts.defaultFamily ?? ""
-  const drawnIn = assets.fonts.families[fallback]?.face.family ?? fallback
   const svgOf = (asset: Scene.AssetId) => {
     const image = assets.images.get(asset)
-    return image?.type === "image/svg+xml" ? { missingFonts: image.missingFonts, drawnIn } : undefined
+    return image?.type === "image/svg+xml"
+      ? { missingFonts: image.missingFonts, drawnIn: image.fonts[0]?.face.family ?? "" }
+      : undefined
   }
   const footage = watchFootage(prepared, undefined)
   // The pictures' natural sizes, which layout sizes them by.

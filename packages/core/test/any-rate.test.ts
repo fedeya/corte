@@ -1,7 +1,7 @@
 import { describe, expect, it } from "@effect/vitest"
 import { Effect, Schema } from "effect"
 import { Animation, Easing, Film, Moment, type Scene, Transition, Video } from "corte-video"
-import { assets } from "../../../examples/hello-video/settings.ts"
+import { defaultFont } from "../../../examples/hello-video/settings.ts"
 import { services } from "../../../tests/support.ts"
 
 // One film drawn at 24, 30, 60 and 30000/1001 frames a second: what a view reads of its time means
@@ -125,7 +125,7 @@ const script = (name: string) =>
 const film = (fps: number) =>
   Film.make({
     video: { width: 40, height: 24, fps },
-    fonts: assets.fonts,
+    defaultFont,
     timeline: () =>
       Effect.gen(function* () {
         yield* Film.shot(Probe, script("a"), { key: "a" })
