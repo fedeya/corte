@@ -22,7 +22,8 @@ export class Cow extends Speech.Voice<Cow>()("turbina/Cow", { speaker: "SPOT" })
 export const cast = [
   Narrator.toLayer(Speech.model("kokoro", { voice: "bm_george", speed: 0.92 })),
   Fox.toLayer(Speech.model("supertonic-3", { voice: "M2", language: "es" })),
-  Cow.toLayer({ speak: (lines) => Effect.succeed(lines.map(() => voiceWav(1.2, () => moo(1.2, 1.15)))) }),
+  // Her moo is drawn sample by sample, its swell in and its tail included: it plays whole.
+  Cow.toLayer({ trim: false, speak: (lines) => Effect.succeed(lines.map(() => voiceWav(1.2, () => moo(1.2, 1.15)))) }),
 ] as const
 
 /** Where a line is said, from its start to its end: what a picture keys to. */

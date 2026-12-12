@@ -116,7 +116,7 @@ const main = Effect.gen(function* () {
   }
 }).pipe(
   Effect.scoped,
-  Effect.provide([Speech.layer(), Speech.transcriber, Pixels.Gpu.layer]),
+  Effect.provide([Speech.transcriber, Pixels.Gpu.layer]),
   Effect.provide([BunServices.layer, FetchHttpClient.layer]),
 )
 

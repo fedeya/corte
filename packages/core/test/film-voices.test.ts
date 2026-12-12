@@ -1,5 +1,5 @@
 import { describe, expect, it } from "@effect/vitest"
-import { ConfigProvider, Duration, Effect, FileSystem, Layer } from "effect"
+import { ConfigProvider, Duration, Effect, FileSystem } from "effect"
 import { stereoPcm16 } from "../../../tests/fixtures/wav.ts"
 import { assets } from "../../../examples/hello-video/settings.ts"
 import { Film, Mix, Moment, Speech, Video } from "corte-video"
@@ -280,7 +280,7 @@ describe("Speech.Voice", () => {
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem
       const directory = yield* fs.makeTempDirectoryScoped()
-      const cast = Narrator.toLayer(Speech.model("kokoro", { speed: 0 })).pipe(Layer.provide(Speech.layer()))
+      const cast = Narrator.toLayer(Speech.model("kokoro", { speed: 0 }))
       const error = yield* Effect.flip(
         Film.layout(Film.shot(Black, Narrator.say("Hello."))).pipe(
           Effect.provide(cast),
@@ -348,14 +348,6 @@ describe("A voice that acts", () => {
         '"film/Narrator" says "Hello." at an intensity of 1.5, but its voice doesn\'t act one: declare acts: ["intensity"] on its class, or leave intensity out (in the shot "Black", at 0 s)',
       )
     }),
-  )
-
-  it.effect("hands a model's cast an intensity only for a model that acts it, naming one that does", () =>
-    Effect.gen(function* () {
-      const synthesizer = yield* Speech.Synthesizer.pipe(Effect.provide(Speech.layer()))
-      const error = yield* Effect.flip(synthesizer.speak([{ text: "Die.", model: "kokoro", intensity: 2 }]))
-      expect(error.message).toBe('Kokoro 82M doesn\'t act an intensity, asked of "Die."; chatterbox does')
-    }).pipe(Effect.provide(services)),
   )
 })
 
@@ -462,48 +454,6 @@ describe("A film's voices in the mix", () => {
       expect([view.getInt16(44, true), view.getInt16(46, true)]).toEqual([0, 8000])
     }).pipe(Effect.provide(services)),
   )
-
-  it.effect("casts a voice with a model, saying each take once and keeping it in corte's cache", () =>
-    Effect.gen(function* () {
-      const fs = yield* FileSystem.FileSystem
-      const directory = yield* fs.makeTempDirectoryScoped()
-      const spoken: Array<string> = []
-      const synthesizer = Layer.succeed(
-        Speech.Synthesizer,
-        Speech.Synthesizer.of({
-          id: (line) => `tone/${line.voice}/${line.language}`,
-          speak: (lines) =>
-            Effect.sync(() =>
-              lines.map((line) => {
-                spoken.push(`${line.model} ${line.voice} ${line.language} ${line.speed} ${line.text}`)
-                return takeOf(line.text)
-              }),
-            ),
-        }),
-      )
-      const cast = Narrator.toLayer(Speech.model("kokoro", { voice: "bm_george", speed: 0.9 })).pipe(
-        Layer.provide(synthesizer),
-      )
-      const timeline = Film.shot(
-        Black,
-        Effect.gen(function* () {
-          yield* Narrator.say("This is Spot.")
-          yield* Narrator.say("Mostly.", { speed: 0.8 })
-        }),
-      )
-      const layout = Film.layout(timeline).pipe(
-        Effect.provide(cast),
-        Effect.provideService(ConfigProvider.ConfigProvider, ConfigProvider.fromUnknown({ CORTE_CACHE: directory })),
-      )
-      const { timing } = yield* layout
-      expect(spoken).toEqual(["kokoro bm_george undefined 0.9 This is Spot.", "kokoro bm_george undefined 0.8 Mostly."])
-      expect(timing.lines.map(({ language }) => language)).toEqual(["en", "en"])
-      expect(yield* fs.readDirectory(`${directory}/speech`)).toHaveLength(2)
-      // Laid out again, every take is in the cache.
-      yield* layout
-      expect(spoken).toHaveLength(2)
-    }).pipe(Effect.scoped, Effect.provide(services)),
-  )
 })
 
 // The type checker sees a voice that isn't cast: it stays in the film's requirements.
@@ -513,5 +463,5 @@ export const refused = Film.entry(uncast)
 // A model's voices and languages are its own: a typo doesn't compile.
 // @ts-expect-error Kokoro has no voice "af_hart"
 export const typo = Speech.model("kokoro", { voice: "af_hart" })
-// Cast with a model, it needs only the synthesizer, which the command provides.
+// Cast with a model, it needs nothing but what the command provides.
 export const accepted = Film.entry(uncast.pipe(Film.provide(Narrator.toLayer(Speech.model("kokoro")))))

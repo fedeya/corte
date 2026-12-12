@@ -4,7 +4,7 @@ import * as Path from "effect/Path"
 import * as Struct from "effect/Struct"
 import * as English from "./english.ts"
 import * as Model from "./model.ts"
-import { SpeechError } from "./synthesizer.ts"
+import { SpeechError } from "./line.ts"
 
 // Kitten TTS Nano 0.8 (KittenML), int8: a 15M-parameter StyleTTS 2 model, 24 MB, that reads
 // espeak-ng's English phonemes at 24 kHz. The lightest of the three. Apache-2.0. The inference

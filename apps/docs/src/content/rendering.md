@@ -163,7 +163,7 @@ const program = Effect.gen(function* () {
 BunRuntime.runMain(program)
 ```
 
-A film with a 3D world also needs `Pixels.Gpu.layer`, which opens the 3D device only when a source first asks for it. A film with voices needs `Speech.layer()`.
+A film with a 3D world also needs `Pixels.Gpu.layer`, which opens the 3D device only when a source first asks for it. A film's voices need nothing more: each says its lines with what its cast gave it.
 
 A render describes each frame in your program and draws and encodes it outside it: the film is cut into pieces of a few seconds, several are drawn and encoded at once, each by an FFmpeg of its own, and they're joined over the sound, mixed once. The pieces depend on the film alone, so every machine writes the same movie. `concurrency` says how many frames are in the works at once, one per core by default.
 

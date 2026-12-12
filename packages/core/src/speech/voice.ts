@@ -24,7 +24,7 @@ import {
 import { placeable } from "../internal/level.ts"
 import { levelsOf } from "../internal/mix-filter.ts"
 import * as Moment from "../moment.ts"
-import type { Line as SpeechLine, SpeechError } from "./synthesizer.ts"
+import type { SpeechError } from "./line.ts"
 
 // A voice is a role in a film, as a service: its class is the key a timeline asks for, and a Layer
 // casts it, before film time starts. `say` places a line in film time and waits for it; the layout
@@ -98,14 +98,21 @@ export declare namespace Voice {
    *
    * @category voices
    */
-  export type Line<Acts extends Acting = never> = Pick<SpeechLine, "text" | "speed" | Acts>
+  export type Line<Acts extends Acting = never> = {
+    /** What it says. */
+    readonly text: string
+    /** Its pace, when the line sets one: 1 is the voice's own, above is faster. */
+    readonly speed?: number
+  } & { readonly [Act in Acts]?: NonNullable<Acted[Act]> }
 
   /**
    * What says a voice's lines: a model, as `Speech.model` makes one, an engine of your own, such as
-   * a cloud service, or a fake in a test. `speak` returns one WAV for each line, in order. `Acts` is
-   * how it acts a line, which a voice whose lines ask for it needs to be cast with it: `acts` says it
-   * for an engine written in place, as the annotation `Implementation<"intensity">` does for one
-   * typed apart.
+   * a cloud service, or a fake in a test. `speak` returns one WAV for each line, in order, 16-bit PCM
+   * or 32-bit float. A line lasts as long as the take the film keeps of it, and its caption as long
+   * as the line: the film takes the silence around each take off, unless what says it sets
+   * `trim: false`. `Acts` is how it acts a line, which a voice whose lines ask for it needs to be
+   * cast with it: `acts` says it for an engine written in place, as the annotation
+   * `Implementation<"intensity">` does for one typed apart.
    *
    * @category voices
    */
@@ -114,6 +121,15 @@ export declare namespace Voice {
     readonly language?: string | undefined
     /** How it acts a line, for the type checker to cast it with: `["intensity"]`. None unless set. */
     readonly acts?: ReadonlyArray<Acts> | undefined
+    /**
+     * Whether the film takes the silence around each of its takes off, which it does unless this is
+     * `false`: what a model or a service says comes with silence around it that isn't the
+     * performance's, so the film keeps 30 ms before a take's first sound above -40 dBFS and 150 ms
+     * after its last, and a line starts when it's said. With `false` each take plays as `speak`
+     * returned it, and its line lasts that long. A take that never gets above -40 dBFS is kept whole
+     * either way.
+     */
+    readonly trim?: boolean | undefined
     readonly speak: (lines: ReadonlyArray<Line<Acts>>) => Effect.Effect<ReadonlyArray<Uint8Array>, SpeechError>
   }
 
@@ -241,6 +257,25 @@ export declare namespace Voice {
  * export const cast = Villain.toLayer({
  *   acts: ["intensity"],
  *   speak: (lines) => Effect.sync(() => lines.map(({ text, intensity }) => shout(text, intensity ?? 1))),
+ * })
+ * ```
+ *
+ * The film takes the silence around each take off, so a line starts when it's said. A voice of
+ * takes that were recorded or made by hand keeps them whole with `trim: false`, the breath before
+ * a word and the pause after it included, and its lines last as long as the whole takes:
+ *
+ * ```ts
+ * import { Effect } from "effect"
+ * import { Speech } from "corte-video"
+ *
+ * class Witness extends Speech.Voice<Witness>()("film/Witness") {}
+ *
+ * declare const recorded: (text: string) => Effect.Effect<Uint8Array, Speech.SpeechError>
+ *
+ * export const cast = Witness.toLayer({
+ *   language: "es",
+ *   trim: false,
+ *   speak: (lines) => Effect.forEach(lines, ({ text }) => recorded(text)),
  * })
  * ```
  *
