@@ -4,7 +4,7 @@ import * as Effect from "effect/Effect"
 import * as Predicate from "effect/Predicate"
 import * as Result from "effect/Result"
 import * as Schema from "effect/Schema"
-import type { VectorImage } from "../render/assets.ts"
+import type { Font, VectorImage } from "../render/assets.ts"
 import * as Native from "./native.ts"
 
 // Imported vector artwork, parsed once with usvg and recorded directly into a reusable Skia
@@ -34,8 +34,8 @@ const decodeExports = Schema.decodeUnknownEffect(
 
 type PrepareSvg = (
   text: string,
-  files?: ReadonlyArray<string>,
-  family?: string,
+  files: ReadonlyArray<string>,
+  aliases: ReadonlyArray<string>,
 ) => Result.Result<NativePrepared & { readonly handle: unknown }, string>
 type CountSvgPaths = (text: string) => Result.Result<number, string>
 
@@ -51,10 +51,10 @@ const textOf = (cause: unknown) =>
 const usvg = Native.open.pipe(
   Effect.flatMap(({ exports }) => decodeExports(exports)),
   Effect.map(({ prepareSvg, countSvgPaths }): Usvg => ({
-    prepare: (text, files = [], family) =>
+    prepare: (text, files, aliases) =>
       Result.try({
         try: () => {
-          const handle: unknown = Reflect.apply(prepareSvg, undefined, [text, files, family])
+          const handle: unknown = Reflect.apply(prepareSvg, undefined, [text, files, aliases])
           return { ...decodePrepared(handle), handle }
         },
         catch: textOf,
@@ -155,15 +155,9 @@ const showsText = (countPaths: CountSvgPaths, text: string): boolean => {
 }
 
 /** The fonts an SVG's text is drawn with: the film's own, never the machine's. */
-export interface Fonts {
-  readonly files: ReadonlyArray<string>
-  /**
-   * The family of the default font's face, as its file names it: what any other family falls back
-   * to. Absent when no face is available to this SVG.
-   */
-  readonly family: string | undefined
-  /** Each font's face family by its key for this SVG: a family an SVG names is either. */
+interface Fonts {
   readonly keys: ReadonlyMap<string, string>
+  readonly families: ReadonlySet<string>
 }
 
 // Families CSS names by what they look like, which fall back to the default font as they should.
@@ -227,8 +221,7 @@ const nameOf = (tag: string) => /^<(?:[\w.-]+:)?([A-Za-z][\w.-]*)/.exec(tag)?.[1
  * style sheets, so text it shows that looks like CSS stays as it is.
  */
 const withFonts = (text: string, fonts: Fonts) => {
-  const keys = new Map([...fonts.keys].map(([key, face]) => [key.toLowerCase(), face]))
-  const faces = new Set([...fonts.keys.values()].map((face) => face.toLowerCase()))
+  const { keys, families: faces } = fonts
   const missing = new Set<string>()
   const drawsText = textIn(text)
   // The classes and ids its elements carry, for a rule to apply to.
@@ -266,7 +259,12 @@ const withFonts = (text: string, fonts: Fonts) => {
     const names = families.split(",").map((name) => name.trim().replaceAll(/^["']|["']$|&quot;/g, ""))
     const named = names.map((name) => keys.get(name.toLowerCase()) ?? name)
     const asked = names.filter((name) => name !== "" && !generic.test(name) && !cssWide.test(name))
-    if (asked.length > 0 && !named.some((name) => faces.has(name.toLowerCase())) && drawsText && styles) {
+    if (
+      asked.length > 0 &&
+      !names.some((name) => keys.has(name.toLowerCase()) || faces.has(name.toLowerCase())) &&
+      drawsText &&
+      styles
+    ) {
       missing.add(asked[0] ?? "")
     }
     const listed = named.map((name) => cssFamily(name, quote))
@@ -389,7 +387,7 @@ const preprocess = Effect.fnUntraced(function* (
   depth: number,
 ): Effect.fn.Return<{ readonly text: string; readonly markup: string }, Problem> {
   // Checked here, for an SVG embedded in another too: with no font its text would draw as nothing.
-  if (fonts.family === undefined && textIn(source) && showsText(countPaths, source)) {
+  if (fonts.keys.size === 0 && textIn(source) && showsText(countPaths, source)) {
     return yield* problem("fontless", "it draws text")
   }
   const named = withFonts(source, fonts)
@@ -455,11 +453,26 @@ const preprocess = Effect.fnUntraced(function* (
  * Parses an SVG's text once into a prepared Skia picture, applying the image's fonts and refusing
  * external links, `<foreignObject>`, unreadable embedded pictures, or empty drawings.
  */
-export const read = Effect.fnUntraced(function* (text: string, fonts: Fonts) {
+export const read = Effect.fnUntraced(function* (text: string, files: ReadonlyArray<Font>) {
+  // usvg selects by family and CSS weight. Give each key its own family
+  // while keeping the real family available for CSS weight selection.
+  const keys = new Map<string, string>()
+  const families = new Set(files.map(({ face }) => face.family.toLowerCase()))
+  const aliases = files.map(({ name }, index) => {
+    let alias = `CorteSvgFace${index}`
+    while (families.has(alias.toLowerCase())) alias += "X"
+    keys.set(name.toLowerCase(), alias)
+    return alias
+  })
+  const fonts = { keys, families }
   const { prepare, countPaths } = yield* usvg
   const missingFonts = new Set<string>()
   const { text: ready, markup } = yield* preprocess(countPaths, text, fonts, missingFonts, 0)
-  const parsed = prepare(ready, fonts.files, fonts.family)
+  const parsed = prepare(
+    ready,
+    files.map(({ path }) => path),
+    aliases,
+  )
   if (Result.isFailure(parsed)) return yield* problem("unreadable", `it can't be read as SVG (${parsed.failure})`)
   const { width, height, linked, hasDrawn, imageErrorKind, imageErrorDetail, handle } = parsed.success
   if (linked.length > 0) {

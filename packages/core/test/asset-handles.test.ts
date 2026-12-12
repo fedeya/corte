@@ -113,6 +113,9 @@ describe("Asset handles", () => {
     Effect.gen(function* () {
       const loaded = yield* Assets.load({ fonts: [Assets.font("Inter", inter)], images: [Wave] }, format)
       const read = Effect.provideService(Assets.Assets, loaded)
+      const literal = yield* Effect.flip(read(Assets.info(Assets.image("Wave", wave.href))))
+      expect(literal).toMatchObject({ _tag: "UndeclaredAssetError", asset: "Wave" })
+      expect(literal.message).not.toContain("SVG fonts")
       const missing = yield* Effect.flip(read(Assets.info(Bars)))
       expect(missing).toMatchObject({ _tag: "UndeclaredAssetError", kind: "video", asset: "Bars" })
       expect(missing.message).toBe(
@@ -167,6 +170,29 @@ describe("Asset handles", () => {
       return yield* sceneAt(Film.FrameIndex.make(0))
     }).pipe(Effect.scoped)
   const shows = (file: Assets.ImageFile | Assets.VideoFile) => () => Film.shot(drawing(file), Effect.sleep("1 second"))
+
+  it.effect("stops changing file requests but allows a long sequence of stable reads", () =>
+    Effect.gen(function* () {
+      const changing = yield* Effect.flip(
+        firstFrame(undefined, () =>
+          Effect.gen(function* () {
+            const assets = yield* Assets.Assets
+            // A finite backstop keeps a regression from hanging the suite.
+            if (assets.images.size < 20) yield* Assets.info(Assets.image("Card" + assets.images.size, wave))
+            yield* shows(Wave)()
+          }),
+        ),
+      )
+      expect(changing).toMatchObject({ _tag: "LayoutError", reason: { _tag: "InvalidValueError" } })
+      expect(changing.message).toContain("keeps requesting new files")
+      yield* firstFrame(undefined, () =>
+        Effect.gen(function* () {
+          for (let i = 0; i < 12; i++) yield* Assets.info(Assets.image("Card" + i, wave))
+          yield* shows(Wave)()
+        }),
+      )
+    }).pipe(Effect.provide(services)),
+  )
 
   it.effect("passes files from a timeline to a reusable view and preserves paths and URLs", () =>
     Effect.gen(function* () {

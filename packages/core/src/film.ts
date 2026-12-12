@@ -2179,12 +2179,35 @@ const prepare = Effect.fnUntraced(function* <E, R>(
   const assets = yield* Assets.load(settings, format)
   const defaults = assets.fonts
   const context = yield* Effect.context<Pixels.Platform | Scope.Scope>()
-  const use = assets[Sources.UseId]
+  const prepareAsset = assets[Sources.UseId]
   const requested = new Map<string, Files.Picture | Assets.SoundFile>()
+  // Sequential reads can take one pass per file. Count a stall only when
+  // the timeline keeps asking for new names without using more of what it read.
+  const used = new Set<object>()
+  let progress = 0
+  let stalled = 0
+  let passes = 0
   const read = Effect.fnUntraced(function* () {
-    if (requested.size === 0) return false
+    if (requested.size === 0) {
+      progress = 0
+      stalled = 0
+      used.clear()
+      return false
+    }
+    stalled = used.size > progress ? 0 : stalled + 1
+    progress = Math.max(progress, used.size)
+    used.clear()
+    passes++
     for (const file of requested.values()) {
-      yield* use(file).pipe(
+      if (stalled >= runs || passes > tasksPerInstant) {
+        return yield* fail(
+          new InvalidValueError({
+            what: Assets.isSoundFile(file) ? "sound" : Assets.isVideoFile(file) ? "footage" : "shot",
+            detail: `The timeline keeps requesting new files on replay, now "${file.name}". Choose file names from stable inputs, independent of which files have loaded`,
+          }),
+        )
+      }
+      yield* prepareAsset(file).pipe(
         Effect.catchTag("UndeclaredAssetError", (reason) => Effect.fail(new SceneTreeError({ reason }))),
       )
     }
@@ -2206,12 +2229,13 @@ const prepare = Effect.fnUntraced(function* <E, R>(
         image: assets.images,
         video: assets.videos,
         sound: assets.sounds,
+        used,
         files: requested,
       }),
     ),
     read,
   ).pipe(Effect.withSpan(Measure.preparing.timeline))
-  const bind = Effect.provideService(Sources.Using, (value) => {
+  const bindSource: Sources.Use = (value) => {
     if (nests.has(value.name) && (Assets.isImageFile(value) || Assets.isVideoFile(value))) {
       return Effect.fail(
         new Assets.UndeclaredAssetError({
@@ -2222,8 +2246,9 @@ const prepare = Effect.fnUntraced(function* <E, R>(
         }),
       )
     }
-    return use(value)
-  })
+    return prepareAsset(value)
+  }
+  const bind = Effect.provideService(Sources.Using, bindSource)
   // A nest is drawn where a picture names it, so no file the film uses may have its name.
   for (const { id } of [...assets.images.values(), ...assets.videos.values()]) {
     if (nests.has(id)) return yield* fail(new DuplicateNameError({ kind: "nest", named: id }))
@@ -2376,11 +2401,17 @@ const prepare = Effect.fnUntraced(function* <E, R>(
       for (;;) {
         const before = assets.fonts
         const faces = new Set<Assets.FontFile>()
+        const fonts = Metrics.requesting(defaults, before, faces)
         const drawn = yield* Effect.exit(
-          render(Metrics.requesting(defaults, before, faces)).pipe(Effect.provideService(PictureSizes, sizes)),
+          render(fonts).pipe(
+            Effect.provideService(PictureSizes, sizes),
+            // A view may draw a fallback on a failed measurement. Its bindings
+            // are speculative until the first missing face has been measured.
+            Effect.provideService(Sources.Using, (value) => (Metrics.pending(fonts) ? Effect.void : bindSource(value))),
+          ),
         )
         for (const face of faces) {
-          yield* use(face).pipe(Effect.mapError((reason) => new SceneTreeError({ reason })))
+          yield* prepareAsset(face).pipe(Effect.mapError((reason) => new SceneTreeError({ reason })))
         }
         if (assets.fonts === before) return yield* drawn
       }

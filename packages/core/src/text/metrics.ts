@@ -148,17 +148,26 @@ export const engineOf = (fonts: FontSet) => engines.get(fonts)
 
 // Text.layout runs synchronously inside a pure view. Only that draw records
 // its requests. Film can load the faces and evaluate the view with them.
-const requests = new WeakMap<FontSet, { readonly loaded: FontSet; readonly files: Set<FontFiles.FontFile> }>()
+const requests = new WeakMap<
+  FontSet,
+  { readonly loaded: FontSet; readonly files: Set<FontFiles.FontFile>; pending: boolean }
+>()
 export const requesting = (defaults: FontSet, fonts: FontSet, files: Set<FontFiles.FontFile>) => {
   const local = new FontSet(
     defaults.families,
     (runs, spacing, options) => fonts[LayText](runs, spacing, options),
     fonts,
   )
-  requests.set(local, { loaded: fonts, files })
+  requests.set(local, { loaded: fonts, files, pending: false })
   return local
 }
-export const request = (fonts: FontSet, file: FontFiles.FontFile) => requests.get(fonts)?.files.add(file)
+export const pending = (fonts: FontSet) => requests.get(fonts)?.pending === true
+export const request = (fonts: FontSet, file: FontFiles.FontFile) => {
+  const draw = requests.get(fonts)
+  if (draw === undefined || draw.pending) return
+  draw.files.add(file)
+  draw.pending = !Object.hasOwn(draw.loaded.families, file.name)
+}
 
 export const prepare = Effect.fnUntraced(function* (
   files: ReadonlyArray<{ readonly name: string; readonly bytes: Uint8Array; readonly metrics: Metrics }>,

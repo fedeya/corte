@@ -466,8 +466,8 @@ const fromFiles = new WeakMap<Assets.DecodedSound, Sound<string>>()
 const fileSound = Effect.fnUntraced(function* <P extends string>(file: Assets.SoundFile<P>) {
   const loaded = yield* Assets.Assets
   const decoded = loaded.sounds.get(file.name)
+  const requests = yield* Files.Requested
   if (decoded === undefined) {
-    const requests = yield* Files.Requested
     if (requests !== undefined && requests.sound === loaded.sounds) {
       const key = "sound/" + file.name
       if (!requests.files.has(key)) requests.files.set(key, file)
@@ -482,7 +482,7 @@ const fileSound = Effect.fnUntraced(function* <P extends string>(file: Assets.So
   const first = decoded.file
   if (
     first !== file &&
-    (String(first.file) !== String(file.file) ||
+    (!Files.sameFile(first.file, file.file) ||
       first.role !== file.role ||
       first.points.size !== file.points.size ||
       [...first.points].some(([name, point]) => {
@@ -495,6 +495,7 @@ const fileSound = Effect.fnUntraced(function* <P extends string>(file: Assets.So
       `Two sound files use "${file.name}" with different files, roles or points: give each sound its own name`,
     )
   }
+  if (requests !== undefined && requests.sound === loaded.sounds) requests.used.add(decoded)
   const sound: Sound<P> = decodedSound(decoded)
   return sound
 })

@@ -1271,7 +1271,7 @@ const decodeVideo = Effect.fnUntraced(function* (
         )
   const loaded: DecodedVideo = {
     id,
-    from: String(handle.file),
+    ...Files.location(handle.file),
     ...shown(stream),
     seconds,
     frames,
@@ -1477,7 +1477,7 @@ const loadAll = Effect.fn("Assets.load")(function* <R, E>(options: Options<Sourc
     const declared = images.get(id)
     // A name is one file: the same file declared twice, even as two values, is loaded once, and
     // another under its name takes it.
-    if (declared !== undefined && declared.from === String(handle.file) && Files.sameImageFonts(declared, handle)) {
+    if (declared !== undefined && Files.matches(declared, handle.file) && Files.sameImageFonts(declared, handle)) {
       return
     }
     if (declared !== undefined) {
@@ -1499,12 +1499,7 @@ const loadAll = Effect.fn("Assets.load")(function* <R, E>(options: Options<Sourc
         height,
         missingFonts,
         handle: prepared,
-      } = yield* Vector.read(text, {
-        files: svgFonts.map(({ path }) => path),
-        // usvg finds faces by the family their files name, not by the film's keys.
-        family: svgFonts[0]?.face.family,
-        keys: new Map(svgFonts.map(({ name, face }) => [name, face.family])),
-      }).pipe(
+      } = yield* Vector.read(text, svgFonts).pipe(
         Effect.mapError(
           ({ kind, detail }) =>
             new AssetError({
@@ -1521,7 +1516,7 @@ const loadAll = Effect.fn("Assets.load")(function* <R, E>(options: Options<Sourc
           [Files.SvgFonts]: own,
           fonts: svgFonts,
           id,
-          from: String(handle.file),
+          ...Files.location(handle.file),
           type: "image/svg+xml",
           width,
           height,
@@ -1534,14 +1529,14 @@ const loadAll = Effect.fn("Assets.load")(function* <R, E>(options: Options<Sourc
       return
     }
     const { width, height } = yield* Effect.try({ try: () => imageSize(bytes), catch: () => notAnImage })
-    images.set(id, { id, from: String(handle.file), type, width, height, bytes })
+    images.set(id, { id, ...Files.location(handle.file), type, width, height, bytes })
   })
   const readVideo = Effect.fnUntraced(function* (handle: VideoFile) {
     const id = yield* decodeAssetId(handle.name).pipe(
       Effect.mapError(() => new AssetError({ reason: new InvalidAssetNameError({ kind: "video", key: handle.name }) })),
     )
     const declared = videos.get(id)
-    if (declared !== undefined && declared.from === String(handle.file)) return
+    if (declared !== undefined && Files.matches(declared, handle.file)) return
     if (declared !== undefined) {
       return yield* fail(new AssetNameTakenError({ key: id, first: "video", second: "video" }))
     }

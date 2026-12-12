@@ -149,15 +149,19 @@ describe("Sound files", () => {
   it.effect("shares a sound built in the timeline across replays and rejects conflicting definitions", () =>
     Effect.gen(function* () {
       const { file } = yield* writeWav
-      const play = (other: Assets.SoundFile) => () =>
-        Film.shot(
-          Black,
-          Effect.gen(function* () {
-            yield* Sound.play(Assets.sound("hit", file))
-            yield* Sound.play(other)
-            yield* Effect.sleep("1 second")
-          }),
-        )
+      const play =
+        (other: Assets.SoundFile, source: string | URL = file) =>
+        () =>
+          Film.shot(
+            Black,
+            Effect.gen(function* () {
+              yield* Sound.play(Assets.sound("hit", source))
+              yield* Sound.play(other)
+              yield* Effect.sleep("1 second")
+            }),
+          )
+      const literal = yield* Effect.flip(prepare(play(Assets.sound("hit", brief.href), brief)))
+      expect(literal.message).toContain('Two sound files use "hit"')
       const film = yield* prepare(play(Assets.sound("hit", file)))
       expect(film.assets.sounds.size).toBe(1)
       expect(clipsOf(film)).toHaveLength(2)

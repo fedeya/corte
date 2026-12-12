@@ -8,9 +8,21 @@ export const FilmDefaults = Symbol.for("corte/Assets/FilmDefaults")
 export const ImageFileTypeId = "~corte/Assets/ImageFile"
 export const SvgFonts = Symbol.for("corte/Assets/SvgFonts")
 
+export const sameFile = (a: string | URL, b: string | URL) => typeof a === typeof b && String(a) === String(b)
+
+// Keep the public display path and the kind of input used to open it together.
+export const FromUrl = Symbol.for("corte/Assets/FromUrl")
+export const location = (source: string | URL) => ({ from: String(source), [FromUrl]: typeof source !== "string" })
+interface Location {
+  readonly from?: string | undefined
+  readonly [FromUrl]?: boolean
+}
+export const matches = (held: Location, file: string | URL) =>
+  held.from === String(file) && (held[FromUrl] ?? false) === (typeof file !== "string")
+
 export const sameOrigin = (a: Assets.FontFile["origin"], b: Assets.FontFile["origin"]) =>
   a._tag === "File" && b._tag === "File"
-    ? String(a.file) === String(b.file) && a.face?.toLowerCase() === b.face?.toLowerCase()
+    ? sameFile(a.file, b.file) && a.face?.toLowerCase() === b.face?.toLowerCase()
     : a._tag === "Google" && b._tag === "Google"
       ? a.family === b.family && a.weight === b.weight && a.style === b.style
       : false
@@ -88,6 +100,7 @@ export const Requested = Context.Reference<
       readonly image: object
       readonly video: object
       readonly sound: object
+      readonly used: Set<object>
       readonly files: Map<string, Picture | Assets.SoundFile>
     }
   | undefined
@@ -98,7 +111,7 @@ export const Requested = Context.Reference<
  * path: one the assets don't hold, or another under a name they do, fails. The one rule the
  * timeline's `Assets.info`, a clip and a view's drawing all look a file up by.
  */
-export const declared = <A extends ImageFonts & { readonly id: string; readonly from?: string | undefined }>(
+export const declared = <A extends ImageFonts & Location & { readonly id: string }>(
   kind: "image" | "video",
   held: ReadonlyMap<string, A>,
   file: Picture,
@@ -116,17 +129,23 @@ export const declared = <A extends ImageFonts & { readonly id: string; readonly 
         return Effect.never
       })
     }
-    if (found.from !== asked || (ImageFileTypeId in file && !sameImageFonts(found, file))) {
+    if (!matches(found, file.file) || (ImageFileTypeId in file && !sameImageFonts(found, file))) {
       return Effect.fail(
         new UndeclaredAssetError({
           kind,
           asset: file.name,
           file: asked,
-          declared: found.from ?? "a picture made in memory",
+          declared:
+            found.from === asked && !matches(found, file.file)
+              ? `${found[FromUrl] ? "URL" : "literal path"} ${asked}`
+              : (found.from ?? "a picture made in memory"),
         }),
       )
     }
-    return Effect.succeed(found)
+    return Effect.map(Requested, (requests) => {
+      if (requests !== undefined && held === requests[kind]) requests.used.add(found)
+      return found
+    })
   })
 
 /** The error with the view that drew the file, for one met drawing a frame. */

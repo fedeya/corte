@@ -717,6 +717,31 @@ it.effect("loads a label or a span from shot props offline, even on a canvas mad
   ).pipe(Effect.scoped, Effect.provide(services)),
 )
 
+it.effect("never opens a speculative fallback while a measurement is waiting for its face", () =>
+  Effect.gen(function* () {
+    const missing = Assets.font("Missing", new URL("./fixtures/missing.ttf", import.meta.url))
+    const Title = Video.view({
+      name: "Measured",
+      reads: { fonts: Video.Fonts },
+      view: (h) => {
+        const fonts = h.reads.fonts
+        const measured = Text.layout("Title", { fonts, font: Mono, fontSize: 40 })
+        if (Result.isSuccess(measured)) return h.label.layout(measured.success)
+        const fallback = Text.layout("Backup", { fonts, font: missing, fontSize: 40 })
+        return Result.isSuccess(fallback)
+          ? h.label.layout(fallback.success)
+          : h.label.style({ font: missing }).children("Backup")
+      },
+    })
+    const film = yield* Film.prepare(
+      Film.make({ video, defaultFont: Inter, timeline: () => Film.shot(Title, { length: "1 second" }) }),
+    )
+    const cold = yield* film.sceneAt(Film.FrameIndex.make(0))
+    expect(yield* film.sceneAt(Film.FrameIndex.make(0))).toEqual(cold)
+    expect(film.assets.files.map(({ name }) => name)).toEqual([Inter.name, Mono.name])
+  }).pipe(Effect.scoped, Effect.provide(services)),
+)
+
 it.effect("loads the faces Text.layout needs before returning a measured label, without a default", () =>
   withCache(
     Effect.gen(function* () {

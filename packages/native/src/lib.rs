@@ -1061,9 +1061,9 @@ impl PreparedSvg {
 pub fn prepare_svg(
     text: String,
     font_files: Vec<String>,
-    family: Option<String>,
+    aliases: Vec<String>,
 ) -> Result<PreparedSvg> {
-    let prepared = video_skia::prepare_svg(&text, &font_files, family.as_deref()).map_err(failure)?;
+    let prepared = video_skia::prepare_svg(&text, &font_files, &aliases).map_err(failure)?;
     let (image_error_kind, image_error_detail) = match prepared.image_error {
         Some((kind, detail)) => (Some(kind), Some(detail)),
         None => (None, None),
