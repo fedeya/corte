@@ -203,7 +203,7 @@ const spentOf = (
 
 /** What each shot weighs in the written file, read back from it; nothing when it can't be. */
 const weightsOf = (output: string, render: Screen.Render) =>
-  Bitrate.frameBytes(output).pipe(
+  Bitrate.writtenFrameBytes(output, render.count).pipe(
     Effect.map((bytes) =>
       bytes === undefined ? undefined : Bitrate.perShot(bytes, render.shots, render.count, render.fps),
     ),

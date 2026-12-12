@@ -69,6 +69,35 @@ const draw = Effect.fnUntraced(function* (age: number, samples = 1) {
   if (screen?._tag !== "Pixels") return yield* Effect.die("Expected a world")
   return screen
 })
+it.effect("keeps sibling transforms and materials separate when they start from the same mesh", () =>
+  Effect.gen(function* () {
+    const Glass = Space.make("Glass", { meshes: { lens: Space.sphere() } })
+    const Lenses = Glass.view({
+      name: "Lenses",
+      view: (h) =>
+        h.world
+          .camera(camera)
+          .children(
+            h.mesh("lens").position([1, 0, 0]).material({ color: "#FF0000" }),
+            h.mesh("lens").scale(2),
+            h.mesh("lens"),
+            h.mesh("lens"),
+          ),
+    })
+    const Picture = Video.view({ name: "Picture", view: (h) => h.space(Lenses(h, {})) })
+    const { scene } = yield* VideoUI.prerender(Picture, {}, viewport)
+    const screen = scene.root.children[0]
+    if (screen?._tag !== "Pixels") return yield* Effect.die("Expected a world")
+    const world = yield* Schema.decodeUnknownEffect(Space.World)(screen.params)
+    expect(world.things).toEqual([
+      { mesh: "lens", position: [1, 0, 0], color: "#FF0000", material: {} },
+      { mesh: "lens", scale: 2, color: "#FFFFFF" },
+      { mesh: "lens", color: "#FFFFFF" },
+      { mesh: "lens", color: "#FFFFFF" },
+    ])
+  }).pipe(Effect.provide(services)),
+)
+
 it.effect("keeps the same clock across keyed spatial components and outlets on a seek", () =>
   Effect.gen(function* () {
     const screen = yield* draw(1)

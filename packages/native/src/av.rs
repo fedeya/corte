@@ -1,4 +1,4 @@
-//! A writer for a silent H.264 piece. Only corte's own pieces opt in. A standalone
+//! Write silent H.264 pieces and weigh the frames of finished movies. A standalone
 //! FFmpeg executable, a different ABI or a build without headers uses the command.
 use libloading::os::unix::{Library, RTLD_LOCAL, RTLD_NOW};
 use std::ffi::{CStr, CString};
@@ -290,4 +290,108 @@ impl Drop for Encoder {
             }
         }
     }
+}
+
+// Read the finished container, not the pieces. Remuxing can change packet
+// sizes, and B frames are stored in decode order rather than presentation order.
+struct PicturePackets {
+    av: &'static Av,
+    file: *mut AVFormatContext,
+    packet: *mut AVPacket,
+}
+
+impl Drop for PicturePackets {
+    fn drop(&mut self) {
+        // SAFETY: both functions accept null, including after a failed open.
+        unsafe {
+            self.av.av_packet_free(&mut self.packet);
+            self.av.avformat_close_input(&mut self.file);
+        }
+    }
+}
+
+pub struct WeighMovie {
+    path: String,
+    frames: u32,
+}
+
+impl WeighMovie {
+    fn sizes(&self) -> Option<Vec<u32>> {
+        let path = std::path::Path::new(&self.path);
+        if !path.is_absolute() || !path.is_file() {
+            return None;
+        }
+        let av = available()?;
+        let name = CString::new(self.path.as_str()).ok()?;
+        // SAFETY: available checked the library ABIs. Only open a local movie
+        // with the MOV demuxer. The context owns its streams throughout this
+        // walk. PicturePackets owns both allocations on every return path.
+        unsafe {
+            let format = av.av_find_input_format(c"mov".as_ptr());
+            if format.is_null() {
+                return None;
+            }
+            let mut input = PicturePackets {
+                av,
+                file: null_mut(),
+                packet: av.av_packet_alloc(),
+            };
+            if input.packet.is_null()
+                || av.avformat_open_input(&mut input.file, name.as_ptr(), format, null_mut()) < 0
+            {
+                return None;
+            }
+            let file = input.file.as_ref()?;
+            let video = (0..file.nb_streams as usize).find(|&index| {
+                (*file.streams.add(index))
+                    .as_ref()
+                    .and_then(|stream| stream.codecpar.as_ref())
+                    .is_some_and(|codec| codec.codec_type == AVMediaType_AVMEDIA_TYPE_VIDEO)
+            })?;
+            let mut packets = Vec::new();
+            loop {
+                let read = av.av_read_frame(input.file, input.packet);
+                if read == END_OF_FILE {
+                    break;
+                }
+                if read < 0 {
+                    return None;
+                }
+                let packet = &*input.packet;
+                if packet.stream_index == video as i32 {
+                    if packets.len() >= self.frames as usize || packet.pts == i64::MIN {
+                        return None;
+                    }
+                    packets.push((packet.pts, u32::try_from(packet.size).ok()?));
+                }
+                av.av_packet_unref(input.packet);
+            }
+            if packets.len() != self.frames as usize {
+                return None;
+            }
+            packets.sort_by_key(|&(pts, _)| pts);
+            Some(packets.into_iter().map(|(_, size)| size).collect())
+        }
+    }
+}
+
+impl napi::Task for WeighMovie {
+    type Output = Option<Vec<u32>>;
+    type JsValue = Option<napi::bindgen_prelude::Uint32Array>;
+
+    fn compute(&mut self) -> napi::Result<Self::Output> {
+        Ok(self.sizes())
+    }
+
+    fn resolve(&mut self, _: napi::Env, sizes: Self::Output) -> napi::Result<Self::JsValue> {
+        Ok(sizes.map(Into::into))
+    }
+}
+
+#[napi_derive::napi]
+pub fn movie_frame_bytes(
+    path: String,
+    frames: u32,
+) -> napi::bindgen_prelude::AsyncTask<WeighMovie> {
+    napi::bindgen_prelude::AsyncTask::new(WeighMovie { path, frames })
 }

@@ -54,6 +54,17 @@ describe("what each shot weighs in the file", () => {
           "lavfi",
           "-i",
           "testsrc2=size=64x36:rate=12:duration=1",
+          // Put audio first so the reader has to find the video stream.
+          "-f",
+          "lavfi",
+          "-i",
+          "sine=duration=1",
+          "-map",
+          "1:a",
+          "-map",
+          "0:v",
+          "-c:a",
+          "aac",
           "-c:v",
           "libx264",
           "-bf",
@@ -63,8 +74,11 @@ describe("what each shot weighs in the file", () => {
       )
       const bytes = yield* Bitrate.frameBytes(file)
       expect(bytes).toHaveLength(12)
+      expect(yield* Bitrate.writtenFrameBytes(file, 12)).toEqual(bytes)
+      // A count mismatch leaves the ordinary probe to inspect the file.
+      expect(yield* Bitrate.writtenFrameBytes(file, 11)).toEqual(bytes)
       const { size } = yield* fs.stat(file)
-      // The picture's frames are most of the file; the rest is the container.
+      // The file also holds the audio and the container.
       const total = (bytes ?? []).reduce((sum, each) => sum + each, 0)
       expect(total).toBeGreaterThan(0)
       expect(total).toBeLessThanOrEqual(Number(size))
@@ -93,7 +107,7 @@ describe("what each shot weighs in the file", () => {
           file,
         ]),
       )
-      expect(yield* Bitrate.frameBytes(file)).toBeUndefined()
+      expect(yield* Bitrate.writtenFrameBytes(file, 12)).toBeUndefined()
     }).pipe(Effect.scoped, Effect.provide(BunServices.layer)),
   )
 
@@ -102,7 +116,7 @@ describe("what each shot weighs in the file", () => {
       const fs = yield* FileSystem.FileSystem
       const file = yield* fs.makeTempFileScoped({ suffix: ".mp4" })
       yield* fs.writeFileString(file, "not a movie")
-      expect(yield* Bitrate.frameBytes(file)).toBeUndefined()
+      expect(yield* Bitrate.writtenFrameBytes(file, 12)).toBeUndefined()
     }).pipe(Effect.scoped, Effect.provide(BunServices.layer)),
   )
 })

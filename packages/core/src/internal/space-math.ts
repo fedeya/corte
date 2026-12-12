@@ -118,29 +118,32 @@ interface Placed {
 }
 
 export const affine = ({ position, rotation, scale }: Placed): Affine => {
-  const [sx, sy, sz] = typeof scale === "number" ? [scale, scale, scale] : (scale ?? [1, 1, 1])
-  const [rx, ry, rz] =
-    rotation === undefined
-      ? [0, 0, 0]
-      : [rotation[0], rotation[1], rotation[2]].map((degrees) => (degrees * Math.PI) / 180)
-  const [cx, snx] = [Math.cos(rx ?? 0), Math.sin(rx ?? 0)]
-  const [cy, sny] = [Math.cos(ry ?? 0), Math.sin(ry ?? 0)]
-  const [cz, snz] = [Math.cos(rz ?? 0), Math.sin(rz ?? 0)]
-  const [px, py, pz] = position ?? [0, 0, 0]
+  const sx = typeof scale === "number" ? scale : (scale?.[0] ?? 1)
+  const sy = typeof scale === "number" ? scale : (scale?.[1] ?? 1)
+  const sz = typeof scale === "number" ? scale : (scale?.[2] ?? 1)
+  const rx = ((rotation?.[0] ?? 0) * Math.PI) / 180
+  const ry = ((rotation?.[1] ?? 0) * Math.PI) / 180
+  const rz = ((rotation?.[2] ?? 0) * Math.PI) / 180
+  const cx = Math.cos(rx)
+  const snx = Math.sin(rx)
+  const cy = Math.cos(ry)
+  const sny = Math.sin(ry)
+  const cz = Math.cos(rz)
+  const snz = Math.sin(rz)
   // Rz · Ry · Rx, row by row, each column times its scale.
   return [
     cz * cy * sx,
     (cz * sny * snx - snz * cx) * sy,
     (cz * sny * cx + snz * snx) * sz,
-    px,
+    position?.[0] ?? 0,
     snz * cy * sx,
     (snz * sny * snx + cz * cx) * sy,
     (snz * sny * cx - cz * snx) * sz,
-    py,
+    position?.[1] ?? 0,
     -sny * sx,
     cy * snx * sy,
     cy * cx * sz,
-    pz,
+    position?.[2] ?? 0,
   ]
 }
 

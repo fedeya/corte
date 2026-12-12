@@ -235,7 +235,11 @@ const fields = (previous: unknown, next: object) => ({
   ...next,
 })
 
-export const catalog = <T extends Catalog>(binding: Binding, programs: ReadonlyArray<Registered> = []): Library<T> => {
+export const catalog = <T extends Catalog>(
+  binding: Binding,
+  names: ReadonlyArray<string>,
+  programs: ReadonlyArray<Registered> = [],
+): Library<T> => {
   const part = (item: Part<T>) => item && unwrap(binding, item)
   const input = (x: Input<T>) => (!x || content in x ? part(x) : x.map(part))
   const children = (xs: Children<T>) => xs.map(input)
@@ -275,8 +279,8 @@ export const catalog = <T extends Catalog>(binding: Binding, programs: ReadonlyA
   }
   class Mesh extends Placed {
     declare readonly "~With"?: Mesh
-    children(mesh: T["meshes"]) {
-      return this.prop("mesh", mesh)
+    children(name: T["meshes"]): Mesh {
+      return models.get(name) ?? this.prop("mesh", name)
     }
     deform(value: Deform.Call | Deform.Grid) {
       if (!(definition in value)) return this.prop("deformationError", undefined).prop("deformation", value)
@@ -345,10 +349,14 @@ export const catalog = <T extends Catalog>(binding: Binding, programs: ReadonlyA
       return View.withContent(this, children(xs))
     }
   }
+  // Builders are immutable. Start every use of a catalog mesh from the same
+  // unplaced element, including uses in different components and frames.
+  const mesh = new Mesh("space-mesh")
+  const models = new Map(names.map((name) => [name, mesh.prop("mesh", name)]))
   const tags = {
     group: View.shorthand(new Cluster("space-group")),
     instances: Repetition.builder<Input<T>, Instances>(new Instances("instances").forward(Repetition.finish), input),
-    mesh: View.shorthand(new Mesh("space-mesh")),
+    mesh: View.shorthand(mesh),
     pointLight: new PointLight("space-point"),
     spotLight: new SpotLight("space-spot"),
     world: new Root("space-world"),

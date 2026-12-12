@@ -1,3 +1,5 @@
+import * as Quick from "../internal/quick.ts"
+import * as Option from "effect/Option"
 import * as Copies from "../internal/instances.ts"
 import * as Space from "../space.ts"
 import * as Spatial from "../internal/space-math.ts"
@@ -298,12 +300,12 @@ const Aim = Schema.Union([
 ])
 type Light = NonNullable<Space.World["lights"]>[number]
 type SpatialPart = Space.Thing | Space.Group
-const decodePlacement = Schema.decodeEffect(Placement)
-const decodeCopies = Schema.decodeUnknownEffect(
+const decodePlacement = Quick.decodeUnknownEffect(Placement)
+const decodeCopies = Quick.decodeUnknownEffect(
   Schema.Array(Schema.Struct({ ...Space.Instance.fields, variant: Schema.optionalKey(Schema.Never) })),
   { onExcessProperty: "error" },
 )
-const decodeNamed = Schema.decodeUnknownEffect(
+const decodeNamed = Quick.decodeUnknownEffect(
   Schema.Array(Schema.Struct({ ...Space.Instance.fields, variant: Schema.NonEmptyString })),
   { onExcessProperty: "error" },
 )
@@ -330,6 +332,7 @@ const templatesOf = Effect.fnUntraced(function* (node: ElementNode, view: string
   if (variants.length === 0) return yield* treeError("Give .variants at least one named drawing", view)
   return variants
 })
+const meshOf = Quick.decoder(Space.Thing)
 const decodeMesh = Schema.decodeUnknownEffect(Space.Thing)
 const decodePoint = Schema.decodeUnknownEffect(Space.PointLight)
 const decodeSpot = Schema.decodeUnknownEffect(Space.SpotLight)
@@ -410,7 +413,10 @@ const spatialParts = Effect.fnUntraced(function* (
           ...("texture" in paint ? { texture: paint.texture } : {}),
           ...("normalMap" in paint ? { normalMap: paint.normalMap } : {}),
         }
-        things.push(yield* decodeMesh(value).pipe(Effect.mapError(invalid)))
+        // Decode the common case without suspending the tree walk for each
+        // mesh. Schema still reports the full issue at the owning component.
+        const mesh = meshOf(value)
+        things.push(Option.isSome(mesh) ? mesh.value : yield* decodeMesh(value).pipe(Effect.mapError(invalid)))
         break
       }
       case "space-point":
