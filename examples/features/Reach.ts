@@ -79,7 +79,7 @@ const PlantedFoot = Video.view({
       .style({ fill: "#F3E4C4" })
       .children(
         h.rect.geometry({ at: { x: 0, y: floor.y }, width: "fill", height: 110 }).style({ fill: "#D9C6A0" }),
-        h.path.source("M 80 370 H 640").style({ stroke: { color: navy, width: 2 } }),
+        h.path.source("M 80 370 H 640").style({ stroke: { paint: navy, width: 2 } }),
         Leg(h, { props: {} }),
       ),
 })
@@ -94,7 +94,7 @@ const Sleeve = Video.view({
     return h.group(
       h.path
         .source(`M ${shoulder.x} ${shoulder.y} L ${elbow.x} ${elbow.y} L ${cuff.x} ${cuff.y}`)
-        .style({ stroke: { color: "#9E658A", width: 37, cap: "round", join: "round" } }),
+        .style({ stroke: { paint: "#9E658A", width: 37, cap: "round", join: "round" } }),
       joint(h, shoulder, 64, "#BB7799"),
     )
   },
@@ -114,7 +114,7 @@ const Glove = Video.view({
           .style({ fill: ivory }),
         h.path
           .source("M 11 14 Q 19 8 28 10 M 43 9 L 40 3 M 56 7 L 53 0")
-          .style({ stroke: { color: "#BB926F", width: 2, cap: "round" } }),
+          .style({ stroke: { paint: "#BB926F", width: 2, cap: "round" } }),
         h.rect.geometry({ at: { x: -22, y: -19 }, width: 20, height: 36 }).style({ fill: bone, radius: 4 }),
       ),
 })

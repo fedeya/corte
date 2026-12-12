@@ -81,7 +81,7 @@ export const full = { width: "fill", height: "fill" } as const
 export const Vignette = (h: Video.H, strength = 0.55, color = "#000000") =>
   h.rect
     .style({
-      fill: Scene.Gradient.Radial({
+      fill: Scene.Paint.Radial({
         center: { x: "50%", y: "50%" },
         radius: width * 0.62,
         radiusY: height * 0.66,
@@ -181,7 +181,7 @@ export interface StampProps {
   /** The size in the middle of the frame, and in its corner after. */
   readonly size?: number
   readonly small?: number
-  readonly stroke?: { readonly color: string; readonly width: number }
+  readonly stroke?: { readonly paint: string; readonly width: number }
   readonly letterSpacing?: number
   /** The baseline of the year once in its corner. */
   readonly top?: number

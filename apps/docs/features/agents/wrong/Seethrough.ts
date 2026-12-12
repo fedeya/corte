@@ -7,7 +7,7 @@ const TaDa = Video.view({
   name: "TaDa",
   view: (h) =>
     h.group
-      .style({ fill: "#14131180" })
+      .style({ fill: "#1413118" })
       .children(h.image.source(ClacTaDa).geometry({ height: 560 })),
 })
 // #endregion

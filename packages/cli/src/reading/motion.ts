@@ -442,14 +442,14 @@ export const trail = (
             at: { x: box.left, y: box.top },
             width: Math.max(1, box.right - box.left),
             height: Math.max(1, box.bottom - box.top),
-            stroke: { color, width: scale },
+            stroke: { paint: color, width: scale },
           }),
         )
       const line = path.samples.map(({ center }, index) => `${index === 0 ? "M" : "L"}${center.x} ${center.y}`)
       return [
         Scene.Group({ opacity: 0.45, children: outlines }),
         ...(path.samples.length > 1
-          ? [Scene.Path({ d: line.join(" "), stroke: { color, width: 2 * scale, join: "round", cap: "round" } })]
+          ? [Scene.Path({ d: line.join(" "), stroke: { paint: color, width: 2 * scale, join: "round", cap: "round" } })]
           : []),
         ...path.samples.map(({ center }) =>
           Scene.Ellipse({ at: center, anchor: "center", width: 5 * scale, height: 5 * scale, fill: color }),
@@ -463,7 +463,7 @@ export const trail = (
       return [
         Scene.Path({
           d: `M${event.from.x} ${event.from.y} L${event.to.x} ${event.to.y}`,
-          stroke: { color: jumpColor, width: 3 * scale, cap: "round" },
+          stroke: { paint: jumpColor, width: 3 * scale, cap: "round" },
         }),
         ...label(event.to.x, event.to.y + 20 * scale, `jump ${event.frame}`, jumpColor),
       ]

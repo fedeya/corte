@@ -158,8 +158,8 @@ export const sections: ReadonlyArray<Section> = [
     beats: [
       {
         title: "A colour it can't draw",
-        note: "The fill has alpha, which TypeScript can't tell from a string. With `--json`, every command answers with one object an agent can read.",
-        left: film("agents/wrong/Seethrough.ts", '"#14131180"'),
+        note: "The fill is missing the last digit of its alpha byte. TypeScript only sees a string. With `--json`, every command answers with one object an agent can read.",
+        left: film("agents/wrong/Seethrough.ts", '"#1413118"'),
         right: terminal(
           "$ corte check Seethrough.ts --json | jq",
           "{",
@@ -173,14 +173,14 @@ export const sections: ReadonlyArray<Section> = [
           '      "firstFrame": 0,',
           '      "frames": 60,',
           '      "code": "scene_tree_error",',
-          String.raw`      "message": "The view \"TaDa\" drew an invalid scene: Expected an opaque CSS color, such as #FF00DC, #F0D, tomato, rgb(255 0 220), hsl(308 100% 50%) or oklch(70% 0.15 200); got \"#14131180\". For transparency, set opacity, got \"#14131180\"\n  at [\"root\"][\"fill\"]"`,
+          String.raw`      "message": "The view \"TaDa\" drew an invalid scene: Expected a CSS color such as #FF00DC, #FF00DC80, tomato, rgb(255 0 220 / 50%) or oklch(70% 0.15 200), got \"#1413118\"\n  at [\"root\"][\"fill\"]"`,
           "    }",
           "  ],",
           '  "picture": [],',
           '  "footage": []',
           "}",
         ),
-        marks: ["For transparency, set opacity"],
+        marks: ["Expected a CSS color", "#1413118"],
       },
     ],
   },

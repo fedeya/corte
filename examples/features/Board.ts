@@ -169,7 +169,7 @@ const Chess = Video.view({
         : [
             h.path
               .source(`M ${top.x} ${top.y} L ${top.x + 60} ${top.y - 70}`)
-              .style({ stroke: { color: ink, width: 3 } }),
+              .style({ stroke: { paint: ink, width: 3 } }),
             h.group
               .geometry({ at: { x: top.x + 66 - 12, y: top.y - 74 }, anchor: { y: "baseline" } })
               .overlap({ padding: { x: 12, y: 8 } })
@@ -184,7 +184,7 @@ const Chess = Video.view({
           h.group
             .geometry({ align: { x: "center", y: "end" } })
             .overlap({ padding: { x: 26, y: 14 } })
-            .style({ fill: paper, stroke: { color: ink, width: 3 } })
+            .style({ fill: paper, stroke: { paint: ink, width: 3 } })
             .children(h.label.style({ fontSize: 44, fill: ink }).children(caption)),
         ),
     )

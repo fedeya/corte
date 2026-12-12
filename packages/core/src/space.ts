@@ -10,7 +10,7 @@ import * as Spatial from "./effect-ui/space.ts"
 import { source } from "./internal/space-source.ts"
 import * as M from "./internal/space-math.ts"
 import { materialOver, runsOf, surfaceOf } from "./internal/space-surfaces.ts"
-import { Color } from "./scene.ts"
+import { Opaque as Color } from "./internal/color.ts"
 
 // 3D as a source of pixels: meshes made in TypeScript, a world of them described per frame as
 // data, drawn on the GPU by a renderer corte ships for each platform, light, shadows and all.

@@ -255,7 +255,7 @@ it.effect("paints a region's hole and keeps an empty region active as a mask or 
                   .source(area)
                   .style({
                     fill: "#FFFFFF",
-                    stroke: { color: "#FFFFFF", width: 1, cap: "round" },
+                    stroke: { paint: "#FFFFFF", width: 1, cap: "round" },
                     fillRule: "evenodd",
                   }),
               ),

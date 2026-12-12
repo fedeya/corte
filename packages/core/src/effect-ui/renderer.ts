@@ -13,6 +13,7 @@ import * as Schema from "effect/Schema"
 import * as SchemaIssue from "effect/SchemaIssue"
 import type * as Scope from "effect/Scope"
 import * as Semaphore from "effect/Semaphore"
+import * as Tiles from "../internal/tiles.ts"
 import type * as Captions from "../captions.ts"
 import * as Cut from "../cut.ts"
 import type { View } from "../film.ts"
@@ -388,6 +389,45 @@ const spatialParams = Effect.fnUntraced(function* (node: VisibleNode, view: stri
   return yield* decodeWorld(yield* spatialWorld(node, view)).pipe(Effect.mapError(invalid))
 })
 
+type ElementNode = Extract<VisibleNode, { readonly _tag: "Element" }>
+
+// A pattern is a mounted, fixed-size input. Take it out of the ordinary
+// children (which can be text) and put its drawing into the corresponding paint.
+const withTiles = Effect.fnUntraced(function* (
+  node: ElementNode,
+  view: string,
+  drawers: Drawers,
+  starts: Starts,
+  placedSlots: PlacedSlots,
+  slots?: Readonly<Record<string, Scene.Group>>,
+): Effect.fn.Return<ElementNode, SceneTreeError> {
+  const paint = { ...fieldsOf(node.props["paint"]) }
+  const children: Array<Renderer.ServerNode> = []
+  for (const child of node.children) {
+    if (child._tag !== "Element" || child.tag !== "pattern-input") {
+      children.push(child)
+      continue
+    }
+    const field = child.props["field"]
+    if (typeof field !== "string") return yield* treeError("A pattern needs a paint")
+    const [first] = visible(child.children, view)
+    const input = first?.[0]
+    if (input?._tag !== "Element" || input.tag !== "texture") return yield* treeError("A pattern needs a drawing")
+    const content: Array<unknown> = []
+    for (const [inner, at, opening] of visible(input.children, view)) {
+      content.push(yield* sceneNode(inner, at, drawers, starts, opening, placedSlots, slots))
+    }
+    const { name: _, ...size }: { readonly name?: unknown } = fieldsOf(input.props["paint"])
+    const tile = { _tag: "Pattern", ...size, ...fieldsOf(child.props["options"]), children: content }
+    const target = field.startsWith("box.") ? { ...fieldsOf("box" in paint ? paint.box : undefined) } : paint
+    if (field.endsWith("stroke")) {
+      Object.assign(target, { stroke: { ...fieldsOf("stroke" in target ? target.stroke : undefined), paint: tile } })
+    } else Object.assign(target, { fill: tile })
+    if (target !== paint) Object.assign(paint, { box: target })
+  }
+  return { ...node, props: { ...node.props, paint }, children }
+})
+
 const sceneNodeOf = Effect.fnUntraced(function* (
   node: VisibleNode,
   view: string,
@@ -416,6 +456,7 @@ const sceneNodeOf = Effect.fnUntraced(function* (
       }
     }
   }
+  if (node.props["corte/tiles"] === true) node = yield* withTiles(node, view, drawers, starts, placedSlots, slots)
   switch (node.tag) {
     case "group":
     case "layer": {
@@ -508,12 +549,16 @@ const sceneNodeOf = Effect.fnUntraced(function* (
         if (child.tag !== "tspan") return yield* treeError("A video label can only contain text and spans")
         // A span a view returns is that view's, as an element is.
         const span = drawnIn(child, at)
+        const part =
+          child.props["corte/tiles"] === true
+            ? yield* withTiles(child, span, drawers, starts, placedSlots, slots)
+            : child
         let text = ""
-        for (const [inner] of visible(child.children, span)) {
+        for (const [inner] of visible(part.children, span)) {
           if (inner._tag !== "Text") return yield* treeError("A video span can only contain text", viewName(span))
           text += inner.text
         }
-        const paint: unknown = child.props["paint"]
+        const paint: unknown = part.props["paint"]
         const run = { ...fieldsOf(paint), text }
         drawers.set(run, { node: child, path: span })
         runs.push(run)
@@ -683,6 +728,21 @@ const invalidScene = (scene: unknown, error: Schema.SchemaError, drawers: Drawer
   )
 }
 
+const substituteTiles = <N extends Scene.Node>(
+  raw: unknown,
+  decoded: N,
+  placed: PlacedSlots,
+  slots: Readonly<Record<string, Scene.Group>>,
+): N => {
+  const tiles = Tiles.of(decoded)
+  if (tiles.length === 0) return decoded
+  const originals = Tiles.originals(raw)
+  const content = tiles.map((tile, i) =>
+    tile.children.map((child, j) => substituteNode(originals[i]?.[j], child, placed, slots)),
+  )
+  return DrawnBy.carry(decoded, Tiles.replace(decoded, content))
+}
+
 const substituteGroup = (
   raw: unknown,
   decoded: Scene.Group,
@@ -704,7 +764,11 @@ const substituteGroup = (
     decoded.mask === undefined || rawMask === undefined
       ? decoded.mask
       : decoded.mask.map((child, index) => substituteNode(rawMask[index], child, placed, slots))
-  return DrawnBy.carry(decoded, { ...decoded, children, ...(mask === undefined ? {} : { mask }) })
+  return DrawnBy.carry(decoded, {
+    ...substituteTiles(raw, decoded, placed, slots),
+    children,
+    ...(mask === undefined ? {} : { mask }),
+  })
 }
 
 const substituteNode = (
@@ -735,7 +799,7 @@ const substituteNode = (
     })
     return DrawnBy.carry(decoded, { ...decoded, inputs })
   }
-  return decoded
+  return substituteTiles(raw, decoded, placed, slots)
 }
 
 const compile = Effect.fnUntraced(function* (
@@ -757,7 +821,7 @@ const compile = Effect.fnUntraced(function* (
     root._tag === "Element" && (root.tag === "group" || root.tag === "layer" || root.tag === "slot")
       ? node
       : { _tag: "Group", children: [node] }
-  const scene = { version: 3, width, height, root: group }
+  const scene = { version: 4, width, height, root: group }
   const decoded = yield* Scene.decode(scene).pipe(Effect.mapError((cause) => invalidScene(scene, cause, drawers)))
   // What drew each node, kept by the decoded node, for `corte frame` to say where each view landed.
   let usesAnchors = false
@@ -868,6 +932,7 @@ const roomBoxesIn = (
   settled: ReadonlySet<Scene.Node> = new Set(),
 ): Array<Scene.Group> => {
   if (settled.has(node)) return found
+  for (const tile of Tiles.of(node)) for (const child of tile.children) roomBoxesIn(child, found, settled)
   if (node._tag === "Group") {
     if (node.id?.startsWith(roomPrefix) === true) found.push(node)
     for (const child of node.children) roomBoxesIn(child, found, settled)

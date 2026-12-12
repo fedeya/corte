@@ -95,7 +95,7 @@ export const Vane = (h: Video.H) =>
         h.group
           .geometry(full)
           .column({ align: "center", justify: "center", gap: 14, padding: { top: 30 } })
-          .style({ stroke: { color: "#8E2A1F", width: 6 } })
+          .style({ stroke: { paint: "#8E2A1F", width: 6 } })
           .children(
             h.label.style({ fontSize: 88, fill: "#9B2B20", font: Bungee }).children("TURBINA"),
             h.label.style({ fontSize: 24, fill: "#5C4A3A", font: Inter, letterSpacing: 6 }).children("AYACUCHO · 1931"),
@@ -124,7 +124,7 @@ export const TripView = (h: Video.H, params: Trip, content: ReadonlyArray<Video.
 /** A soft dark edge round the frame. */
 export const Vignette = (h: Video.H, strength = 0.45) =>
   h.rect.geometry(full).style({
-    fill: Scene.Gradient.Radial({
+    fill: Scene.Paint.Radial({
       center: { x: "50%", y: "50%" },
       radius: width * 0.62,
       radiusY: height * 0.75,

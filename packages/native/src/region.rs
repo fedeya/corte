@@ -36,6 +36,13 @@ impl PathRegion {
             .map_err(failure)
     }
 
+    #[napi(factory, catch_unwind)]
+    pub fn outline(d: String, shape: serde_json::Value) -> napi::Result<Self> {
+        let geometry = serde_json::from_value(shape).map_err(|e| failure(e.into()))?;
+        let area = video_skia::scene::outline(&d, &geometry).map_err(failure)?;
+        parse(&area).map(|path| Self { path }).map_err(failure)
+    }
+
     #[napi]
     pub fn to_svg(&self) -> String {
         // A move draws no pixels but keeps an empty clip or mask active.

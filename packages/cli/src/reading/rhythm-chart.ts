@@ -153,10 +153,10 @@ export const draw = ({ plan, report, motiongram, rows, thumbnails, labeled }: Dr
         ...label(String(level), left + 4, yOf(level) - 3, 11, faint),
       ]),
       ...(sound.momentary.length > 1
-        ? [Scene.Path({ d: curve(sound.momentary), stroke: { color: colors.momentary, width: 1 } })]
+        ? [Scene.Path({ d: curve(sound.momentary), stroke: { paint: colors.momentary, width: 1 } })]
         : []),
       ...(sound.shortTerm.length > 1
-        ? [Scene.Path({ d: curve(sound.shortTerm), stroke: { color: colors.shortTerm, width: 2.5, join: "round" } })]
+        ? [Scene.Path({ d: curve(sound.shortTerm), stroke: { paint: colors.shortTerm, width: 2.5, join: "round" } })]
         : []),
     ])
   }
@@ -175,7 +175,7 @@ export const draw = ({ plan, report, motiongram, rows, thumbnails, labeled }: Dr
       .join(" ")
     lane("intensity", height, [
       ...(values.length > 1
-        ? [Scene.Path({ d, stroke: { color: colors.intensity, width: 3, join: "round", cap: "round" } })]
+        ? [Scene.Path({ d, stroke: { paint: colors.intensity, width: 3, join: "round", cap: "round" } })]
         : []),
       ...report.motion.hits.map((hit) => vertical(xOf(hit), y + height - 10, 10, colors.hit, 2)),
     ])

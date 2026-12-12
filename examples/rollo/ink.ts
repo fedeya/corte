@@ -9,7 +9,7 @@ export type Point = readonly [number, number]
 
 /** An ink line `width` pixels wide on the screen, for a drawing at `px` pixels a unit. */
 export const pen = (px: number, width = 3.4, ink: string = color.ink) =>
-  ({ color: ink, width: width / px, cap: "round", join: "round" }) as const
+  ({ paint: ink, width: width / px, cap: "round", join: "round" }) as const
 
 /**
  * A rubber-hose limb from `from` to `to`, bowed out by `bow` (a share of its length, to the
@@ -24,5 +24,5 @@ export const Hose = (h: Video.H, from: Point, to: Point, bow: number, width: num
   const cy = (fy + ty) / 2 + dx * bow
   return h.path
     .source(`M ${fx} ${fy} Q ${cx} ${cy} ${tx} ${ty}`)
-    .style({ stroke: { color: ink, width, cap: "round", join: "round" } })
+    .style({ stroke: { paint: ink, width, cap: "round", join: "round" } })
 }

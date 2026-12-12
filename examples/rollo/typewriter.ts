@@ -61,7 +61,7 @@ export const Sheet = (
   // The sheet stands on the carriage, as tall as it has risen; its lines run down from its top.
   return h.group
     .geometry({ at: { x, y: bottom }, anchor: { x: "center", y: "end" }, width: sheet, height: bottom - top })
-    .style({ fill: color.paper, stroke: { color: color.ink, width: 4 } })
+    .style({ fill: color.paper, stroke: { paint: color.ink, width: 4 } })
     .children(
       // What hasn't risen out of the carriage yet doesn't show.
       h.group
@@ -111,7 +111,7 @@ export const Curtains = (h: Video.H, f: Format, drop: number, bob: number) => {
       drape(width - off, true),
       h.path
         .source(`M 0 -10 L ${width} -10 L ${width} 96 ${scallops} Z`)
-        .style({ fill: color.dark, stroke: { color: color.ink, width: 5 } }),
+        .style({ fill: color.dark, stroke: { paint: color.ink, width: 5 } }),
     )
 }
 
@@ -122,11 +122,11 @@ export const Boards = (h: Video.H, f: Format, reveal: number) => {
     h.rect
       .geometry({ at: { x: 0, y: floor }, width: width * reveal, height: height - floor })
       .style({ fill: color.mid }),
-    h.path.source(`M 0 ${floor} L ${width * reveal} ${floor}`).style({ stroke: { color: color.ink, width: 4 } }),
+    h.path.source(`M 0 ${floor} L ${width * reveal} ${floor}`).style({ stroke: { paint: color.ink, width: 4 } }),
     ...seams(f).map((below) =>
       h.path
         .source(`M 0 ${floor + below} L ${width * reveal} ${floor + below}`)
-        .style({ stroke: { color: color.dark, width: 2, opacity: 0.5 } }),
+        .style({ stroke: { paint: color.dark, width: 2, opacity: 0.5 } }),
     ),
   )
 }

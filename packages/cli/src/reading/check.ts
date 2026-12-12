@@ -5,6 +5,7 @@ import * as Exit from "effect/Exit"
 import * as Schema from "effect/Schema"
 import * as SchemaTransformation from "effect/SchemaTransformation"
 import * as Film from "@corte/core/Film"
+import * as Tiles from "@corte/core/internal/tiles"
 import * as FilmInternal from "@corte/core/internal/film-impl"
 import * as Moment from "@corte/core/Moment"
 import * as FilmSound from "@corte/core/internal/film-sound"
@@ -471,7 +472,11 @@ const drawingOf = (
  * Every font, image, video, source and filter a node draws with, inputs to sources and masks
  * included.
  */
-export const references = (node: Scene.Node): ReadonlyArray<Reference> => {
+export const references = (node: Scene.Node): ReadonlyArray<Reference> => [
+  ...Tiles.of(node).flatMap((tile) => tile.children.flatMap(references)),
+  ...ownReferences(node),
+]
+const ownReferences = (node: Scene.Node): ReadonlyArray<Reference> => {
   switch (node._tag) {
     case "Group":
       return [
@@ -520,7 +525,11 @@ interface Watched {
 }
 
 /** The videos a frame draws, by name, and the time into each it shows. */
-const videosIn = (node: Scene.Node): ReadonlyArray<{ readonly asset: string; readonly time: number }> => {
+const videosIn = (node: Scene.Node): ReadonlyArray<{ readonly asset: string; readonly time: number }> => [
+  ...Tiles.of(node).flatMap((tile) => tile.children.flatMap(videosIn)),
+  ...ownVideos(node),
+]
+const ownVideos = (node: Scene.Node): ReadonlyArray<{ readonly asset: string; readonly time: number }> => {
   switch (node._tag) {
     case "Group":
       return [...(node.mask ?? []), ...node.children].flatMap(videosIn)

@@ -10,6 +10,8 @@ import * as CommandData from "./internal/path-command.ts"
 import * as Curves from "./internal/path-curves.ts"
 import * as SvgPath from "./internal/path-data.ts"
 import * as Geometry from "./internal/path-geometry.ts"
+import * as Scene from "./scene.ts"
+import { profile } from "./internal/stroke.ts"
 import * as Regions from "./internal/path-region.ts"
 
 class MeasuredPath {
@@ -165,7 +167,7 @@ class FilledRegion {
 
 /** A geometry operation could not make a usable result. An empty region is a success. @category errors */
 export class GeometryError extends Schema.TaggedError<GeometryError>()("GeometryError", {
-  operation: Schema.Literals(["region", "union", "subtract", "intersect", "offset", "warp"]),
+  operation: Schema.Literals(["region", "union", "subtract", "intersect", "offset", "outline", "warp"]),
   message: Schema.String,
   cause: Schema.optionalKey(Schema.Defect()),
 }) {}
@@ -389,6 +391,35 @@ export const subtract = (left: Region, right: Region): Result.Result<Region, Geo
  */
 export const intersect = (left: Region, right: Region): Result.Result<Region, GeometryError> =>
   combine(left, right, "intersect")
+
+/**
+ * The area a stroke covers in the path's coordinates, including its caps, joins and dashes.
+ * Use the same geometry for a drawing, a clip or a boolean operation. A reversed or empty
+ * range yields the empty region. The range never changes the profile's or dashes' origin.
+ *
+ * ```ts
+ * import { Path } from "corte-video"
+ *
+ * export const ink = (path: Path.Path) =>
+ *   Path.outline(path, { width: [[0, 0], [0.4, 16], [1, 0]], join: "round" })
+ * ```
+ *
+ * @category geometry
+ */
+export const outline = (path: Path, options: Scene.StrokeGeometry): Result.Result<Region, GeometryError> => {
+  const decoded = Schema.decodeResult(Scene.StrokeGeometry)(options)
+  if (Result.isFailure(decoded)) {
+    return Result.fail(
+      new GeometryError({
+        operation: "outline",
+        message: `Path.outline: ${decoded.failure.message}`,
+        cause: decoded.failure,
+      }),
+    )
+  }
+  const shape = decoded.success
+  return regionResult("outline", (binding) => binding.PathRegion.outline(toSvg(path), { ...shape, ...profile(shape) }))
+}
 
 /**
  * Move the filled boundary by a signed distance in local units. Positive grows the area and

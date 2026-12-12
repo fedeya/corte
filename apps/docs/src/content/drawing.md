@@ -34,7 +34,7 @@ export const Card = Video.view({
       .style({ opacity: 0.9, radius: 16, clip: "box" })
       .children(
         h.rect.geometry({ width: "fill", height: "fill" }).style({
-          fill: Scene.Gradient.Linear({
+          fill: Scene.Paint.Linear({
             from: { x: 0, y: 0 },
             to: { x: "100%", y: 0 },
             stops: [
@@ -43,7 +43,7 @@ export const Card = Video.view({
             ],
           }),
         }),
-        h.path.source("M 40 300 C 200 200 440 400 600 300").style({ stroke: { color: "#FFFAED", width: 4, cap: "round" } }),
+        h.path.source("M 40 300 C 200 200 440 400 600 300").style({ stroke: { paint: "#FFFAED", width: 4, cap: "round" } }),
       ),
 })
 ```
@@ -54,12 +54,17 @@ Text without a style is 16 pixels and black, as in CSS. The frame's ground is it
 
 ## Fills and strokes
 
-Colors are written as in CSS: `#FF00DC`, `#F0D`, `tomato`, `rgb(255 0 220)`, `hsl(308 100% 50%)`, `oklch(70% 0.15 200)` or any other opaque CSS color. A color past sRGB, such as a vivid `oklch(…)`, is brought into it as a browser does, keeping its lightness and hue. For transparency, use `fillOpacity`, `stroke.opacity` or `opacity`; a color with alpha fails.
+Write colors as in CSS. Try `tomato`, `#F0D`, `rgb(255 0 220)`, `hsl(308 100% 50%)` or `oklch(70% 0.15 200)`. A color past sRGB is brought into it as a browser does, keeping its lightness and hue.
 
-A shape without `fill` has a clear inside, and without `stroke` no outline. A fill is a color or a gradient:
+For translucent paint use `rgba(255, 0, 0, 0.5)`, `rgb(255 0 0 / 50%)`, `#F008` or `#FF000080`. The last hex digits give the alpha. A gradient can fade from a color to `transparent` without going dark along the way.
 
-- `Scene.Gradient.Linear({ from, to, stops })`
-- `Scene.Gradient.Radial({ center, radius, radiusY, stops })`
+The color's alpha multiplies with `fillOpacity`, `stroke.opacity` and the opacity of a gradient stop or shadow. For example, `{ fill: "rgb(255 0 0 / 50%)", fillOpacity: 0.5 }` paints red at 25% opacity. Animate the node's `opacity` to fade its fill and stroke together after they overlap.
+
+A shape without `fill` has a clear inside, and without `stroke` no outline. A fill and a stroke both take a paint. Use a color, a repeating drawing or one of these gradients.
+
+- `Scene.Paint.Linear({ from, to, stops })`
+- `Scene.Paint.Radial({ center, radius, radiusY, stops })`
+- `Scene.Paint.Conic({ center, angle, stops })` sweeps clockwise from the right. The optional angle rotates the start in degrees.
 
 A gradient is in the painted node's own box: (0, 0) is its top-left corner, and each coordinate is pixels or a share of the box (`"50%"`), as CSS places one, so a card fades from its top to its bottom at any size. A radial gradient with a `radiusY` is elliptical, which makes a good vignette:
 
@@ -70,35 +75,69 @@ export const Vignette = Video.view({
   name: "Vignette",
   view: (h) =>
     h.rect.geometry({ width: "fill", height: "fill" }).style({
-      fill: Scene.Gradient.Radial({
+      fill: Scene.Paint.Radial({
         center: { x: "50%", y: "50%" },
         radius: 1200,
         radiusY: 675,
         stops: [
-          { offset: 0.45, color: "#0D0A14", opacity: 0 },
-          { offset: 1, color: "#0D0A14", opacity: 0.4 },
+          { offset: 0.45, color: "transparent" },
+          { offset: 1, color: "rgb(13 10 20 / 40%)" },
         ],
       }),
     }),
 })
 ```
 
-A stroke has a `color` and a `width`, and optionally a `cap` (`butt`, `round`, `square`), a `join` (`miter`, `round`, `bevel`) and a `dash` pattern. A single dash at least as long as the path, offset by what's left to draw, draws a line on:
+A stroke takes a `paint` and a `width`. Use a number for a fixed pen or a track of widths in pixels at fractions of the total path length. Easing works as in an animation track. The pen holds its first and last widths outside the track and clamps negative widths to zero.
+
+With `paintSpace: "box"` (the default), a stroke and fill share the drawing's coordinates. In `"stroke"` space, x follows the path and y crosses the pen from left to right in the direction of travel. A horizontal gradient follows a bend. A vertical gradient colors the two edges differently. The y axis spans the widest pen and scales with the local width. At a crossing the later pass supplies the color.
+
+Animate `range` to reveal part of the stroke. Its ends are fractions of total length across all contours. A reversed or empty range draws nothing. The width track, paint and dashes keep their original positions as the range changes.
 
 ```ts
-import { Animation, Easing, Video } from "corte-video"
+import { Animation, Easing, Scene, Video } from "corte-video"
 
 export const Signature = Video.view({
   name: "Signature",
   reads: { time: Video.Time },
   view: (h) => {
-    const length = 660 // the curve is about 656 pixels long: a dash a little longer hides all of it
     const drawn = Animation.progress(h.reads.time, { length: "1.5 seconds" }, { easing: Easing.easeInOut })
-    return h.path
-      .source("M 100 300 C 250 100 400 500 700 300")
-      .style({
-        stroke: { color: "#DCFF47", width: 8, cap: "round", dash: [length, length], dashOffset: length * (1 - drawn) },
-      })
+    const ink = Scene.Paint.Linear({
+      from: { x: 0, y: 0 }, to: { x: "100%", y: 0 },
+      stops: [{ offset: 0, color: "#DCFF47" }, { offset: 1, color: "#BCB1FF" }],
+    })
+    return h.path.source("M 100 300 C 250 100 400 500 700 300").style({
+      stroke: {
+        paint: ink, paintSpace: "stroke", cap: "round",
+        width: [[0, 0], [0.35, 28], [1, 3]], range: { from: 0, to: drawn },
+      },
+    })
+  },
+})
+```
+
+Set `cap` to `butt`, `round` or `square`, `join` to `miter`, `round` or `bevel`, and `dash` to alternating pen and gap lengths in pixels. `dashOffset` shifts the pattern. To cut, combine or mask with the ink, pass the measured path and the same geometry to `Path.outline`. It returns a region in the path's local units as a `Result`, before layout stretches the drawing.
+
+### Repeating drawings
+
+Give `h.pattern` a tile size in whole pixels. Its children draw once in that space, including their own layout, images, pixel sources and effects. They read the tile's size through `Video.Size`. By default the tile repeats at its own size. Set `repeat` to scale each copy in the paint's coordinates, and `transform` to move or turn the repeating plane.
+
+```ts
+import { Video } from "corte-video"
+
+export const Ribbon = Video.view({
+  name: "Ribbon",
+  view: (h) => {
+    const dots = h.pattern
+      .geometry({ width: 32, height: 32 })
+      .style({ repeat: { width: 32, height: "100%" } })
+      .children(
+        h.rect.style({ fill: "#DCFF47" }),
+        h.ellipse.geometry({ width: 18, height: 18, align: "center" }).style({ fill: "#18132F" }),
+      )
+    return h.path.source("M50 100 Q200 300 350 100").style({
+      stroke: { paint: dots, paintSpace: "stroke", width: [[0, 8], [0.5, 48], [1, 8]] },
+    })
   },
 })
 ```
@@ -160,9 +199,9 @@ export const Diagram = Video.view({
       ),
       h.path.moveTo(input.point({ x: "end", y: "center" }))
         .lineTo(output.point({ x: "start", y: "center" }))
-        .style({ stroke: { color: "#BCB1FF", width: 3 } }),
+        .style({ stroke: { paint: "#BCB1FF", width: 3 } }),
       h.path.moveTo(topLeft).lineTo(topRight).lineTo(bottomRight).lineTo(bottomLeft).closePath()
-        .style({ stroke: { color: "#BCB1FF", width: 2 } }),
+        .style({ stroke: { paint: "#BCB1FF", width: 2 } }),
       h.label.geometry({ at: outputTop, anchor: { x: "center", y: "end" } })
         .style({ fontSize: 24 }).children("Final result"),
     )
@@ -196,7 +235,7 @@ const DrawRoute = (h: Video.H, progress: number) => {
   return h.group.geometry({ width: 300, height: 180 }).children(
     Option.isSome(visible) && h.path.source(visible.value)
       .geometry({ at: { x: 0, y: 0 }, anchor: "start", width: 300, height: 180 })
-      .style({ stroke: { color: "#FF9F1C", width: 6, cap: "round" } }),
+      .style({ stroke: { paint: "#FF9F1C", width: 6, cap: "round" } }),
     h.ellipse.geometry({ at: position, anchor: "center", width: 14, height: 14 })
       .style({ fill: "#FFFAED" }),
   )
@@ -219,7 +258,7 @@ const Reveal = (h: Video.H, progress: number) => {
   const visible = Path.trim(brush, { from: 0, to: progress })
   return h.group.geometry(box).children(
     Option.isSome(visible) && h.group.geometry(box).children(
-      h.mask(h.path.source(visible.value).style({ stroke: { color: "#FFFFFF", width: 64, cap: "round" } })),
+      h.mask(h.path.source(visible.value).style({ stroke: { paint: "#FFFFFF", width: 64, cap: "round" } })),
       h.image.source(photo).geometry(box).style({ fit: "cover" }),
     ),
   )
@@ -243,7 +282,7 @@ const Lights = (h: Video.H, phase: number) => {
   const { x, y, width } = Path.bounds(curve)
   const lights = Path.resample(curve, { maxSpacing: 14 }).flatMap(({ points }) => points)
   return h.group.geometry({ width: 240, height: 160 }).children(
-    h.path.source(curve).style({ stroke: { color: "#64748B", width: 2 } }),
+    h.path.source(curve).style({ stroke: { paint: "#64748B", width: 2 } }),
     h.label.geometry({ at: { x: x + width, y: y - 24 }, anchor: "end" }).style({ fontSize: 16, fill: "#BCCCDC" })
       .children(`${lights.length} lights`),
     lights.map((at) => h.ellipse.geometry({ at, anchor: "center", width: 6, height: 6 }).style({ fill: "#FFD48F" })),
@@ -272,7 +311,7 @@ const Bend = (h: Video.H, drop: number) => {
   })
   const edited = Result.getOrThrow(Path.fromCommands(updated))
   return h.path.source(edited).geometry({ width: 280, height: 200 })
-    .style({ stroke: { color: "#C5F7D1", width: 4 } })
+    .style({ stroke: { paint: "#C5F7D1", width: 4 } })
 }
 ```
 
@@ -332,7 +371,7 @@ export const PlantedFoot = Video.view({
     })
     return h.group(
       h.path.source(`M ${hip.x} ${hip.y} L ${pose.joint.x} ${pose.joint.y} L ${pose.end.x} ${pose.end.y}`).style({
-        stroke: { color: "#BA654A", width: 16, cap: "round", join: "round" },
+        stroke: { paint: "#BA654A", width: 16, cap: "round", join: "round" },
       }),
       h.rect
         .geometry({ at: pose.end, anchor: "center", width: 34, height: 24 })
@@ -416,7 +455,7 @@ export const Faded = Video.view({
       .children(
         h.mask(
           h.rect.geometry({ width: "fill", height: "fill" }).style({
-            fill: Scene.Gradient.Linear({
+            fill: Scene.Paint.Linear({
               from: { x: 0, y: 0 },
               to: { x: "100%", y: 0 },
               stops: [
@@ -473,10 +512,10 @@ export const Retro = Video.view({
 
 | Filter | Does |
 |---|---|
-| `Filters.Dither.with({ palette, pattern, bias })` | Draws with only the palette's colors, mixing the two closest in an ordered pattern (`bayer2`, `bayer4`, `bayer8`, or `none`). `bias` pushes every pixel toward the first or the last color |
+| `Filters.Dither.with({ palette, pattern, bias })` | Draws with only the palette's opaque colors, mixing the two closest in an ordered pattern (`bayer2`, `bayer4`, `bayer8`, or `none`). `bias` pushes every pixel toward the first or the last color |
 | `Filters.Grain.with({ amount, size, seed })` | Film grain from 0 to 1, `size` pixels across (2 by default, classic 35 mm at 1080p; `1` for fine static, `3` for 16 mm). Keep `seed` fixed for paper texture, or step it every 2–3 frames (or use `Look.grain`) for live grain without bloating MP4 files |
 | `Filters.Posterize.with({ levels })` | Keeps `levels` even steps of each of red, green and blue: banded poster colors |
-| `Filters.GradientMap.with({ colors })` | Colors each pixel by how light it is, along `colors`, darkest first: a duotone, sepia, a thermal camera |
+| `Filters.GradientMap.with({ colors })` | Colors each pixel by how light it is, along the opaque `colors`, darkest first: a duotone, sepia, a thermal camera |
 | `Filters.Displace.with({ amount, size, detail, seed, offset })` | Moves each pixel by a smooth noise, up to `amount` of the layer's units, so edges waver. The noise's waves are `size` units across, with `detail` finer layers from 1 to 6. An animated `offset` makes the waves flow, as heat rises; a new `seed` a few times a second makes a line boil |
 | `Filters.Holes.with({ amount, softness, size, detail, seed, offset })` | Clears `amount` of the layer, from 0 to 1, in holes where a smooth noise falls low, their edges hard at `softness` 0 and soft at 1. Animated from 0 to 1, the layer crumbles away |
 

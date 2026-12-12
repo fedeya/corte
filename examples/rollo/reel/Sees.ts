@@ -102,7 +102,7 @@ const Evidence = (h: Video.H, x: number, ground: number, tall: number, squash: n
                 .style({ fill: color.mid }),
               h.path
                 .source(`M ${box.x} ${floorAt} L ${box.x + box.width} ${floorAt}`)
-                .style({ stroke: { color: color.ink, width: 16 } }),
+                .style({ stroke: { paint: color.ink, width: 16 } }),
               Beret(h, box.x + box.width * 0.62, floorAt, 0, box.width * 0.36),
             ),
         ),
@@ -149,7 +149,7 @@ const Stage3 = (h: Video.H, f: Format, at: Staging, t: number, now: Video.Now) =
           .children(
             h.rect
               .geometry({ at: { x: -27, y: -20 }, width: 54, height: 40 })
-              .style({ fill: color.paper, stroke: { color: color.ink, width: 3 } }),
+              .style({ fill: color.paper, stroke: { paint: color.ink, width: 3 } }),
           )
       })
     : []

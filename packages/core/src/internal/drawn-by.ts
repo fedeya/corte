@@ -3,6 +3,7 @@
 // carries what the node started along, so what drew a node holds through shots, transitions,
 // overlays and nests. A WeakMap keeps it off the scene IR, which knows nothing of views.
 import * as Predicate from "effect/Predicate"
+import * as Tiles from "./tiles.ts"
 import type * as Scene from "../scene.ts"
 
 /**
@@ -52,6 +53,11 @@ export const remember = (
   const each = (rawList: unknown, list: ReadonlyArray<Scene.Node> | undefined) => {
     if (!Array.isArray(rawList) || list === undefined) return
     list.forEach((node, index) => remember(rawList[index], node, startedBy))
+  }
+  const tiles = Tiles.of(decoded)
+  if (tiles.length > 0) {
+    const rawTiles = Tiles.originals(raw)
+    tiles.forEach((tile, index) => each(rawTiles[index], tile.children))
   }
   if (decoded._tag === "Group") {
     if (Predicate.hasProperty(raw, "children")) each(raw.children, decoded.children)

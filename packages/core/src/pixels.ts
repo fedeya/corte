@@ -1041,7 +1041,7 @@ const uniformsOf = Effect.fnUntraced(function* (
     for (const [key, length] of sizes) {
       const value = values[key]
       if (typeof value === "string") {
-        const color = Css.parse(value)
+        const color = Css.parseOpaque(value)
         if (color === undefined) {
           return yield* failed(new InvalidParamsError({ issue: `"${key}" must be an opaque CSS color` }))
         }

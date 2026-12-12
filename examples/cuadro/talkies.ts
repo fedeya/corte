@@ -18,7 +18,7 @@ const Curtain = (h: Video.H, side: 1 | -1) => {
   const folds = Array.from({ length: 8 }, (_, index) => {
     const x = index * 58
     return h.rect.geometry({ at: { x: x, y: 0 }, width: 62, height: "fill" }).style({
-      fill: Scene.Gradient.Linear({
+      fill: Scene.Paint.Linear({
         from: { x: 0, y: 0 },
         to: { x: 62, y: 0 },
         stops: [
@@ -38,7 +38,7 @@ const Curtain = (h: Video.H, side: 1 | -1) => {
         .geometry(full)
         .style({ clip: { d: edge } })
         .children(...folds),
-      h.path.source("M 470 0 Q 380 520 300 1080").style({ stroke: { color: "#0C0C0C", width: 10 } }),
+      h.path.source("M 470 0 Q 380 520 300 1080").style({ stroke: { paint: "#0C0C0C", width: 10 } }),
     )
 }
 
@@ -49,7 +49,7 @@ const Valance = (h: Video.H) => {
   )
   return h.group(
     h.path.source(`M 0 0 L 1920 0 L 1920 130 L 0 130 Z M 0 130 ${scallops}`).style({
-      fill: Scene.Gradient.Linear({
+      fill: Scene.Paint.Linear({
         from: { x: 0, y: 0 },
         to: { x: 0, y: 200 },
         stops: [
@@ -58,7 +58,7 @@ const Valance = (h: Video.H) => {
         ],
       }),
     }),
-    h.path.source(`M 0 130 ${scallops}`).style({ stroke: { color: "#C9C9C9", width: 6, dash: [3, 6] } }),
+    h.path.source(`M 0 130 ${scallops}`).style({ stroke: { paint: "#C9C9C9", width: 6, dash: [3, 6] } }),
   )
 }
 
@@ -143,7 +143,7 @@ export const Talkie: Part<typeof TalkieMarks.Type> = (h, now, ctx, marks) => {
               width: 2 * (120 + 360 * age),
               height: 2 * (90 + 270 * age),
             })
-            .style({ stroke: { color: "#FFFFFF", width: 6, opacity: 1 - age } })
+            .style({ stroke: { paint: "#FFFFFF", width: 6, opacity: 1 - age } })
         })
       : []
   return h.group.geometry(full).children(
@@ -155,7 +155,7 @@ export const Talkie: Part<typeof TalkieMarks.Type> = (h, now, ctx, marks) => {
       Sunburst(h, now),
       h.rect
         .style({
-          fill: Scene.Gradient.Radial({
+          fill: Scene.Paint.Radial({
             center: { x: "50%", y: 700 },
             radius: 900,
             stops: [
@@ -167,7 +167,7 @@ export const Talkie: Part<typeof TalkieMarks.Type> = (h, now, ctx, marks) => {
         .geometry(full),
       // The stage floor and the spotlight's pool on it.
       h.path.source("M 0 1080 L 300 860 L 1620 860 L 1920 1080 Z").style({
-        fill: Scene.Gradient.Linear({
+        fill: Scene.Paint.Linear({
           from: { x: 0, y: 860 },
           to: { x: 0, y: 1080 },
           stops: [
@@ -179,10 +179,10 @@ export const Talkie: Part<typeof TalkieMarks.Type> = (h, now, ctx, marks) => {
       ...Array.from({ length: 13 }, (_, index) =>
         h.path
           .source(`M ${300 + index * 110} 860 L ${index * 160} 1080`)
-          .style({ stroke: { color: "#0E0E0E", width: 3 } }),
+          .style({ stroke: { paint: "#0E0E0E", width: 3 } }),
       ),
       h.ellipse.geometry({ at: { x: 960, y: 930 }, anchor: "center", width: 840, height: 140 }).style({
-        fill: Scene.Gradient.Radial({
+        fill: Scene.Paint.Radial({
           center: { x: 420, y: 70 },
           radius: 420,
           radiusY: 70,
@@ -195,7 +195,7 @@ export const Talkie: Part<typeof TalkieMarks.Type> = (h, now, ctx, marks) => {
       ...(talking
         ? [
             h.ellipse.geometry({ at: { x: 960, y: 470 }, anchor: "center", width: 600, height: 600 }).style({
-              fill: Scene.Gradient.Radial({
+              fill: Scene.Paint.Radial({
                 center: { x: 300, y: 300 },
                 radius: 300,
                 stops: [
@@ -235,7 +235,7 @@ export const Talkie: Part<typeof TalkieMarks.Type> = (h, now, ctx, marks) => {
       // The spotlight, from the gallery down onto the microphone.
       h.group.style({ blend: "screen", opacity: 0.55 + 0.08 * Animation.noise(now.age * 10, 29) }).children(
         h.path.source("M 880 -40 L 1040 -40 L 1400 940 L 520 940 Z").style({
-          fill: Scene.Gradient.Linear({
+          fill: Scene.Paint.Linear({
             from: { x: 0, y: 0 },
             to: { x: 0, y: 940 },
             stops: [
@@ -305,7 +305,7 @@ export const Color: Part<typeof ColorMarks.Type> = (h, now, ctx, marks) => {
                 height: 2 * Math.max(1, radius),
               })
               .style({
-                fill: Scene.Gradient.Radial({
+                fill: Scene.Paint.Radial({
                   center: { x: "50%", y: "50%" },
                   radius: Math.max(1, radius),
                   stops: [
@@ -336,7 +336,7 @@ export const Color: Part<typeof ColorMarks.Type> = (h, now, ctx, marks) => {
                       width: 2 * Math.max(1, radius * 0.8),
                       height: 2 * Math.max(1, radius * 0.8),
                     })
-                    .style({ stroke: { color: "#FFF3C4", width: 90 } }),
+                    .style({ stroke: { paint: "#FFF3C4", width: 90 } }),
                 ),
             ]),
         h.group.style({ blend: "screen" }).children(...sparkles),
@@ -499,7 +499,7 @@ const Broadcast = (h: Video.H, now: Video.Now, marks: typeof TvMarks.Type) => {
           .children(h.space(world).geometry(full)),
       ),
     h.rect.geometry({ at: { x: 0, y: hum }, width: "fill", height: 60 }).style({
-      fill: Scene.Gradient.Linear({
+      fill: Scene.Paint.Linear({
         from: { x: 0, y: 0 },
         to: { x: 0, y: 60 },
         stops: [
@@ -539,7 +539,7 @@ const Room = (h: Video.H, now: Video.Now, glow: number) => {
   const grain = Array.from({ length: 14 }, (_, index) =>
     h.path
       .source(`M 580 ${260 + index * 42} q 200 ${8 * Math.sin(index)} 400 0 t 360 0`)
-      .style({ stroke: { color: "#2E1A0C", width: 2, opacity: 0.35 } }),
+      .style({ stroke: { paint: "#2E1A0C", width: 2, opacity: 0.35 } }),
   )
   const knob = (cy: number, turn: number) =>
     h.group
@@ -547,7 +547,7 @@ const Room = (h: Video.H, now: Video.Now, glow: number) => {
       .style({ transform: { origin: { x: 0, y: 0 }, rotation: turn } })
       .children(
         h.ellipse.geometry({ at: { x: 0, y: 0 }, anchor: "center", width: 80, height: 80 }).style({
-          fill: Scene.Gradient.Radial({
+          fill: Scene.Paint.Radial({
             center: { x: 30, y: 28 },
             radius: 52,
             stops: [
@@ -555,7 +555,7 @@ const Room = (h: Video.H, now: Video.Now, glow: number) => {
               { offset: 1, color: "#6B6B6B" },
             ],
           }),
-          stroke: { color: "#222222", width: 3 },
+          stroke: { paint: "#222222", width: 3 },
         }),
         h.rect.geometry({ at: { x: -3, y: -36 }, width: 6, height: 22 }).style({ fill: "#222222" }),
       )
@@ -567,14 +567,14 @@ const Room = (h: Video.H, now: Video.Now, glow: number) => {
         h.rect.geometry({ at: { x: -150, y: -170 }, width: 300, height: 260 }).style({ fill: "#07090B", radius: 120 }),
         h.ellipse
           .geometry({ at: { x: 0, y: -250 }, anchor: "center", width: 164, height: 192 })
-          .style({ fill: "#07090B", stroke: { color: "#6F8FB0", width: 4, opacity: 0.35 * glow } }),
+          .style({ fill: "#07090B", stroke: { paint: "#6F8FB0", width: 4, opacity: 0.35 * glow } }),
       )
   return h.group(
     h.rect.geometry({ at: { x: -200, y: -200 }, width: 2320, height: 1480 }).style({ fill: "#122626" }),
     ...stripes,
     h.rect.geometry({ at: { x: -200, y: 900 }, width: 2320, height: 400 }).style({ fill: "#1B120C" }),
     h.ellipse.geometry({ at: { x: 960, y: 520 }, anchor: "center", width: 1800, height: 1300 }).style({
-      fill: Scene.Gradient.Radial({
+      fill: Scene.Paint.Radial({
         center: { x: 900, y: 650 },
         radius: 900,
         radiusY: 650,
@@ -585,7 +585,7 @@ const Room = (h: Video.H, now: Video.Now, glow: number) => {
       }),
     }),
     h.ellipse.geometry({ at: { x: 1720, y: 470 }, anchor: "center", width: 840, height: 840 }).style({
-      fill: Scene.Gradient.Radial({
+      fill: Scene.Paint.Radial({
         center: { x: 420, y: 420 },
         radius: 420,
         stops: [
@@ -599,7 +599,7 @@ const Room = (h: Video.H, now: Video.Now, glow: number) => {
     // The antenna, the cabinet, the screen and the knobs.
     h.path
       .source("M 960 232 L 770 40 M 960 232 L 1170 30")
-      .style({ stroke: { color: "#B8B8B8", width: 5, cap: "round" } }),
+      .style({ stroke: { paint: "#B8B8B8", width: 5, cap: "round" } }),
     h.ellipse.geometry({ at: { x: 770, y: 40 }, anchor: "center", width: 18, height: 18 }).style({ fill: "#D8D8D8" }),
     h.ellipse.geometry({ at: { x: 1170, y: 30 }, anchor: "center", width: 18, height: 18 }).style({ fill: "#D8D8D8" }),
     h.path
@@ -607,7 +607,7 @@ const Room = (h: Video.H, now: Video.Now, glow: number) => {
       .style({ fill: "#2A1A0E" }),
     h.group.style({ shadow: { x: 0, y: 30, blur: 40, color: "#000000", opacity: 0.6 } }).children(
       h.rect.geometry({ at: { x: 560, y: 230 }, width: 800, height: 640 }).style({
-        fill: Scene.Gradient.Linear({
+        fill: Scene.Paint.Linear({
           from: { x: -560, y: 0 },
           to: { x: -560, y: 640 },
           stops: [
@@ -615,14 +615,14 @@ const Room = (h: Video.H, now: Video.Now, glow: number) => {
             { offset: 1, color: "#46291A" },
           ],
         }),
-        stroke: { color: "#9A6A44", width: 3 },
+        stroke: { paint: "#9A6A44", width: 3 },
         radius: 34,
       }),
     ),
     ...grain,
     h.rect
       .geometry({ at: { x: 600, y: 270 }, width: 560, height: 450 })
-      .style({ fill: "#151515", stroke: { color: "#000000", width: 4 }, radius: 46 }),
+      .style({ fill: "#151515", stroke: { paint: "#000000", width: 4 }, radius: 46 }),
     knob(360, now.age * 9 + 30),
     knob(470, -40),
     ...Array.from({ length: 9 }, (_, index) =>
@@ -658,7 +658,7 @@ export const Tv: Part<typeof TvMarks.Type> = (h, now, ctx, marks) => {
         .children(
           Broadcast(h, now, marks),
           h.rect.geometry(full).style({
-            fill: Scene.Gradient.Radial({
+            fill: Scene.Paint.Radial({
               center: { x: "50%", y: "50%" },
               radius: screen.width * 0.62,
               radiusY: screen.height * 0.66,
@@ -670,7 +670,7 @@ export const Tv: Part<typeof TvMarks.Type> = (h, now, ctx, marks) => {
           }),
           h.group.style({ blend: "screen" }).children(
             h.ellipse.geometry({ at: { x: 150, y: 90 }, anchor: "center", width: 440, height: 240 }).style({
-              fill: Scene.Gradient.Radial({
+              fill: Scene.Paint.Radial({
                 center: { x: 220, y: 120 },
                 radius: 220,
                 radiusY: 120,

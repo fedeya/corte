@@ -166,7 +166,7 @@ export const Now: Part<typeof NowMarks.Type> = (h, now, ctx, marks) => {
     .children(
       h.rect
         .style({
-          fill: Scene.Gradient.Radial({
+          fill: Scene.Paint.Radial({
             center: { x: "68%", y: "52%" },
             radius: 1100,
             stops: [
@@ -214,7 +214,7 @@ export const Now: Part<typeof NowMarks.Type> = (h, now, ctx, marks) => {
       .column({ gap: 46, padding: { x: 32, top: 26 } })
       .style({
         fill: "#14121C",
-        stroke: { color: "#2A2638", width: 2 },
+        stroke: { paint: "#2A2638", width: 2 },
         radius: 22,
         opacity: card,
         translate: { x: -120 * (1 - card), y: 0 },
@@ -382,7 +382,7 @@ export const Now: Part<typeof NowMarks.Type> = (h, now, ctx, marks) => {
                 .geometry({ align: "center" })
                 .source("M 0 0 L 580 0")
                 .style({
-                  stroke: { color: coral, width: 26, cap: "round", dash: [600, 600], dashOffset: 600 * (1 - strike) },
+                  stroke: { paint: coral, width: 26, cap: "round", dash: [600, 600], dashOffset: 600 * (1 - strike) },
                 }),
             ),
         ]),
@@ -512,7 +512,7 @@ export const Corte: Part<typeof CorteMarks.Type> = (h, now, ctx, marks) => {
       .style({ transform: { origin: { x: 0, y: 0 }, rotation: side * 18 + 7 * Math.sin(seconds + side) } })
       .children(
         h.path.source("M -40 0 L 40 0 L 260 1300 L -260 1300 Z").style({
-          fill: Scene.Gradient.Linear({
+          fill: Scene.Paint.Linear({
             from: { x: 0, y: 0 },
             to: { x: 0, y: 1300 },
             stops: [
@@ -549,7 +549,7 @@ export const Corte: Part<typeof CorteMarks.Type> = (h, now, ctx, marks) => {
   const picture = h.group.geometry(full).children(
     h.rect
       .style({
-        fill: Scene.Gradient.Radial({
+        fill: Scene.Paint.Radial({
           center: { x: "50%", y: "39%" },
           radius: 1200,
           stops: [
@@ -615,7 +615,7 @@ export const Corte: Part<typeof CorteMarks.Type> = (h, now, ctx, marks) => {
           .style({
             fill: "#0E0C16",
             radius: 14,
-            stroke: { color: "#3A3550", width: 2 },
+            stroke: { paint: "#3A3550", width: 2 },
             opacity: clamp01(install),
             translate: { x: 0, y: 30 * (1 - install) },
           })
