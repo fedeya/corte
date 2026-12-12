@@ -495,7 +495,7 @@ it.effect("lays out nothing under a mask that lets nothing through, and what its
             width: 10,
             height: 100,
             fill: "#FFFFFF",
-            stroke: { color: "#FFFFFF", width: 40 },
+            stroke: { paint: "#FFFFFF", width: 40 },
           }),
         ],
         children: [scene.root],
@@ -806,8 +806,8 @@ it.effect(
       const overflows = (child: Scene.Node) =>
         past({ _tag: "Group", layout: { direction: "row" }, width: 100, height: 40, children: [child] }, "r.0.0")
       // A line has no area, but runs 100 px past the row.
-      expect(yield* overflows(Scene.Path({ d: "M0 0 H200", stroke: { color: "#FFFFFF", width: 4 } }))).toBe(true)
-      expect(yield* overflows(Scene.Path({ d: "M0 20 H90", stroke: { color: "#FFFFFF", width: 4 } }))).toBe(false)
+      expect(yield* overflows(Scene.Path({ d: "M0 0 H200", stroke: { paint: "#FFFFFF", width: 4 } }))).toBe(true)
+      expect(yield* overflows(Scene.Path({ d: "M0 20 H90", stroke: { paint: "#FFFFFF", width: 4 } }))).toBe(false)
       // A square past the row, under a mask that paints nothing, or only within the row.
       const square = Scene.Rect({ at: { x: 0, y: 0 }, width: 100, height: 100, fill: "#FFFFFF" })
       const under = (mask: ReadonlyArray<Scene.Node>): Scene.Node => ({ _tag: "Group", mask, children: [square] })
@@ -853,7 +853,7 @@ it.effect(
         ),
       ).toBe(true)
       // A line past a row still runs past it once the row is turned.
-      const line = Scene.Path({ d: "M0 0 H200", stroke: { color: "#FFFFFF", width: 4 } })
+      const line = Scene.Path({ d: "M0 0 H200", stroke: { paint: "#FFFFFF", width: 4 } })
       for (const rotation of [0, 90, 30]) {
         expect(
           yield* past(

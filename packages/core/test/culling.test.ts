@@ -157,7 +157,7 @@ describe("Culling", () => {
     Effect.gen(function* () {
       const { look } = yield* skia()
       const drawn = (node: Scene.Node) => Effect.map(look(frame(node)), ({ pixels }) => lit(pixels))
-      const thick = { color: white, width: 100 }
+      const thick = { paint: white, width: 100 }
       // An empty label left of the frame: only its box's stroke reaches in.
       const boxed = Scene.Group({
         at: { x: -50, y: 40 },
@@ -267,7 +267,7 @@ describe("Culling", () => {
   it.effect("draws a path of more points than a call takes arguments", () =>
     Effect.gen(function* () {
       const { look } = yield* skia()
-      const long = Scene.Path({ d: `M 0 0 ${"L 100 70 ".repeat(200_000)}Z`, stroke: { color: white, width: 4 } })
+      const long = Scene.Path({ d: `M 0 0 ${"L 100 70 ".repeat(200_000)}Z`, stroke: { paint: white, width: 4 } })
       expect(lit((yield* look(frame(long))).pixels)).toBeGreaterThan(0)
     }).pipe(Effect.provide(services)),
   )

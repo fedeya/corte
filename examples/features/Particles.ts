@@ -17,7 +17,7 @@ const route = Schema.decodeSync(Path.Path)(
 const perSecond = 1600
 const lap = 6 * perSecond
 const positions = Points.along(route, { spacing: Path.length(route) / lap })
-const glow = Scene.Gradient.Radial({
+const glow = Scene.Paint.Radial({
   center: { x: "50%", y: "50%" },
   radius: 48,
   stops: [

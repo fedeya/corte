@@ -49,7 +49,7 @@ it.effect("joins a wrapped label to the same local edge of a rotated card", () =
             .style({ transform: { rotation: h.props.rotation, origin: "start" } })
             .children(h.rect.id(card.id).style({ fill: "#0055FF" })),
           h.path
-            .style({ stroke: { color: "#FF0000", width: 3 } })
+            .style({ stroke: { paint: "#FF0000", width: 3 } })
             .moveTo(label.point({ x: "end", y: "center" }))
             .cubicTo({
               control1: { x: 80, y: 55 },
@@ -235,7 +235,7 @@ it.effect("draws a padded outline around the turned box and keeps its resolved g
             .lineTo(bottomRight)
             .lineTo(bottomLeft)
             .closePath()
-            .style({ stroke: { color: "#00FF00", width: 2 }, translate: { x: 3, y: 4 } }),
+            .style({ stroke: { paint: "#00FF00", width: 2 }, translate: { x: 3, y: 4 } }),
         )
       },
     })
@@ -274,7 +274,7 @@ it.effect("composes generated path commands with fluent segments and keeps each 
       props: Schema.Struct({ waypoints: Schema.Array(stop) }),
       view: (h) => {
         const command = Scene.PathCommand
-        const route = h.path.style({ stroke: { color: "#FFAA00", width: 2 } }).moveTo({ x: 10, y: 30 })
+        const route = h.path.style({ stroke: { paint: "#FFAA00", width: 2 } }).moveTo({ x: 10, y: 30 })
         const legs = h.props.waypoints.map(command.LineTo)
         return h.group.children(
           route.append(legs).quadraticTo({ control: { x: 80, y: 10 }, to: { x: 95, y: 30 } }),
@@ -292,7 +292,7 @@ it.effect("composes generated path commands with fluent segments and keeps each 
             }),
           h.path
             .commands([command.MoveTo({ x: 20, y: 90 }), ...legs, command.ClosePath()])
-            .style({ stroke: { color: "#0066FF", width: 2 } }),
+            .style({ stroke: { paint: "#0066FF", width: 2 } }),
         )
       },
     })

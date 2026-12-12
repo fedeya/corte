@@ -40,7 +40,7 @@ const busy = Scene.Frame({
       Scene.Rect({
         width: 320,
         height: 180,
-        fill: Scene.Gradient.Linear({
+        fill: Scene.Paint.Linear({
           from: { x: 0, y: 0 },
           to: { x: 0, y: "100%" },
           stops: [
@@ -63,7 +63,7 @@ const busy = Scene.Frame({
             { offset: 1, color: "#008751" },
           ],
         },
-        stroke: { color: "#FFEC27", width: 3 },
+        stroke: { paint: "#FFEC27", width: 3 },
       }),
       Scene.Rect({
         at: { x: 120, y: 20 },
@@ -75,7 +75,7 @@ const busy = Scene.Frame({
       }),
       Scene.Path({
         d: "M 20 150 C 80 90, 140 190, 200 120 S 290 150, 300 100",
-        stroke: { color: "#FFFFFF", width: 5 },
+        stroke: { paint: "#FFFFFF", width: 5 },
       }),
       Scene.Group({
         opacity: 0.7,

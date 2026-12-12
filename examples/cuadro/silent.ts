@@ -66,7 +66,7 @@ const Clapper = (h: Video.H, now: Video.Now, clap: Moment.Moment) => {
   return h.group
     .geometry(full)
     .style({
-      fill: Scene.Gradient.Radial({
+      fill: Scene.Paint.Radial({
         center: { x: "50%", y: "48%" },
         radius: 900,
         stops: [
@@ -88,7 +88,7 @@ const Clapper = (h: Video.H, now: Video.Now, clap: Moment.Moment) => {
           h.group
             .geometry({ width: "fill", height: 560 })
             .column({ align: "center", gap: 30, padding: { x: 40, top: 52, bottom: 20 } })
-            .style({ fill: "#1C1C1C", stroke: { color: "#D8D8D8", width: 4 }, radius: 10 })
+            .style({ fill: "#1C1C1C", stroke: { paint: "#D8D8D8", width: 4 }, radius: 10 })
             .children(
               h.label.style({ fontSize: 92, fill: "#FFFFFF", font: Fell, letterSpacing: 18 }).children("CUADRO"),
               h.group
@@ -221,7 +221,7 @@ const Gallop = (h: Video.H, era: Video.Now, now: Video.Now, ctx: Ctx, marks: typ
             .style({ fit: "cover", opacity: video }),
         ),
     ),
-    Stamp(h, now, ctx, { text: "1878", font: Fell, fill: cream, stroke: { color: ink, width: 10 }, letterSpacing: 24 }),
+    Stamp(h, now, ctx, { text: "1878", font: Fell, fill: cream, stroke: { paint: ink, width: 10 }, letterSpacing: 24 }),
     // Today: one function, and the photograph it picks at this very frame of the film. Its panel
     // comes up as the narrator says so, a moment into his line, and once it's up the code is typed
     // at 48 characters a second.
@@ -241,7 +241,7 @@ const Gallop = (h: Video.H, era: Video.Now, now: Video.Now, ctx: Ctx, marks: typ
           h.group.geometry({ width: 1290 }).children(
             h.rect
               .geometry(full)
-              .style({ fill: "#0E0C16", opacity: 0.92, stroke: { color: "#3A3550", width: 2 }, radius: 22 }),
+              .style({ fill: "#0E0C16", opacity: 0.92, stroke: { paint: "#3A3550", width: 2 }, radius: 22 }),
             h.group.column({ gap: 22, padding: { x: 36, y: 34 } }).children(
               // The caret stands after what's typed, and blinks twice a second once it's all there.
               h.group
@@ -292,21 +292,21 @@ const Scissors = (h: Video.H, open: number) => {
       .children(
         h.path
           .source("M -6 -9 L 120 -3 Q 128 0 120 3 L -6 9 Z")
-          .style({ fill: "#E9E4DA", stroke: { color: ink, width: 3, join: "round" } }),
+          .style({ fill: "#E9E4DA", stroke: { paint: ink, width: 3, join: "round" } }),
         h.ellipse
           .geometry({ at: { x: -62, y: 0 }, anchor: "center", width: 60, height: 40 })
-          .style({ stroke: { color: ink, width: 14 } }),
+          .style({ stroke: { paint: ink, width: 14 } }),
         h.ellipse
           .geometry({ at: { x: -62, y: 0 }, anchor: "center", width: 60, height: 40 })
-          .style({ stroke: { color: "#C2332B", width: 9 } }),
-        h.path.source("M -36 -4 L -6 -4 L -6 4 L -36 4 Z").style({ fill: "#C2332B", stroke: { color: ink, width: 2 } }),
+          .style({ stroke: { paint: "#C2332B", width: 9 } }),
+        h.path.source("M -36 -4 L -6 -4 L -6 4 L -36 4 Z").style({ fill: "#C2332B", stroke: { paint: ink, width: 2 } }),
       )
   return h.group(
     blade(-1),
     blade(1),
     h.ellipse
       .geometry({ at: { x: 0, y: 0 }, anchor: "center", width: 12, height: 12 })
-      .style({ fill: "#8A8A8A", stroke: { color: ink, width: 2 } }),
+      .style({ fill: "#8A8A8A", stroke: { paint: ink, width: 2 } }),
   )
 }
 
@@ -407,7 +407,7 @@ export const Jam: Part<typeof JamMarks.Type> = (h, now, ctx, marks) => {
     ...(Video.within(now, { start: marks.shut, length: frames(now, 1) })
       ? [h.rect.style({ fill: "#FFF6E0" }).geometry(full)]
       : []),
-    Stamp(h, now, ctx, { text: "1896", font: Fell, fill: cream, stroke: { color: ink, width: 10 }, letterSpacing: 24 }),
+    Stamp(h, now, ctx, { text: "1896", font: Fell, fill: cream, stroke: { paint: ink, width: 10 }, letterSpacing: 24 }),
     // Under the year, once it's in its corner, until the gate catches.
     Video.during(h, { key: "byline", start: "1.4 seconds", end: marks.jam }, (now) =>
       h.group
@@ -434,7 +434,7 @@ export const Jam: Part<typeof JamMarks.Type> = (h, now, ctx, marks) => {
               Option.isSome(circled) &&
                 h.path
                   .source(circled.value)
-                  .style({ stroke: { color: "#FF2D2D", width: 10, cap: "round", join: "round" } }),
+                  .style({ stroke: { paint: "#FF2D2D", width: 10, cap: "round", join: "round" } }),
               ...(!Video.within(now, { start: labelling })
                 ? []
                 : [
@@ -444,10 +444,10 @@ export const Jam: Part<typeof JamMarks.Type> = (h, now, ctx, marks) => {
                       .children(
                         h.path
                           .source("M -40 60 Q -90 110 -150 150")
-                          .style({ stroke: { color: "#FF2D2D", width: 9, cap: "round" } }),
+                          .style({ stroke: { paint: "#FF2D2D", width: 9, cap: "round" } }),
                         h.path
                           .source("M -150 150 l 18 -40 M -150 150 l 42 -8")
-                          .style({ stroke: { color: "#FF2D2D", width: 9, cap: "round" } }),
+                          .style({ stroke: { paint: "#FF2D2D", width: 9, cap: "round" } }),
                         h.group
                           .geometry({ at: { x: -22, y: 40 }, anchor: { y: "baseline" } })
                           .overlap({ padding: { x: 22, y: 10 } })
@@ -464,7 +464,7 @@ export const Jam: Part<typeof JamMarks.Type> = (h, now, ctx, marks) => {
       : [
           h.path
             .source(`M 0 ${height} L ${width} 0`)
-            .style({ stroke: { color: "#FFFFFF", width: 6, dash: [26, 18], dashOffset: -now.age * 60, opacity: cut } }),
+            .style({ stroke: { paint: "#FFFFFF", width: 6, dash: [26, 18], dashOffset: -now.age * 60, opacity: cut } }),
           h.group
             .geometry({ at: { x: lerp(-80, width + 80, travel), y: lerp(height + 45, -45, travel) } })
             .style({
@@ -504,14 +504,14 @@ const Rocket = (h: Video.H) =>
   h.group(
     h.path
       .source("M -150 -30 L -40 -30 Q 30 -30 60 0 Q 30 30 -40 30 L -150 30 Z")
-      .style({ fill: "#C9A15B", stroke: { color: ink, width: 5, join: "round" } }),
+      .style({ fill: "#C9A15B", stroke: { paint: ink, width: 5, join: "round" } }),
     h.path
       .source("M -150 -30 L -190 -62 L -170 -30 Z M -150 30 L -190 62 L -170 30 Z")
-      .style({ fill: "#B8452F", stroke: { color: ink, width: 4, join: "round" } }),
+      .style({ fill: "#B8452F", stroke: { paint: ink, width: 4, join: "round" } }),
     h.rect.geometry({ at: { x: -120, y: -30 }, width: 14, height: 60 }).style({ fill: "#B8452F" }),
     h.ellipse
       .geometry({ at: { x: -40, y: 0 }, anchor: "center", width: 28, height: 28 })
-      .style({ fill: "#2B3E55", stroke: { color: ink, width: 4 } }),
+      .style({ fill: "#2B3E55", stroke: { paint: ink, width: 4 } }),
   )
 
 /** The rocket at `now`, on its way to the eye, which it reaches at `hit`. */
@@ -589,7 +589,7 @@ export const Moon: Part<typeof MoonMarks.Type> = (h, now, ctx, marks) => {
         .children(
           h.rect
             .style({
-              fill: Scene.Gradient.Radial({
+              fill: Scene.Paint.Radial({
                 center: { x: "57%", y: "44%" },
                 radius: 1300,
                 stops: [
@@ -616,7 +616,7 @@ export const Moon: Part<typeof MoonMarks.Type> = (h, now, ctx, marks) => {
                       height: 2 * moonRadius,
                     })
                     .style({
-                      fill: Scene.Gradient.Radial({
+                      fill: Scene.Paint.Radial({
                         center: { x: "50%", y: "50%" },
                         radius: moonRadius,
                         stops: [
@@ -657,7 +657,7 @@ export const Moon: Part<typeof MoonMarks.Type> = (h, now, ctx, marks) => {
             .source(`M ${trail.map(({ x, y }) => `${x} ${y}`).join(" L ")}`)
             .style({
               stroke: {
-                color: "#F6E7C1",
+                paint: "#F6E7C1",
                 width: 5,
                 cap: "round",
                 dash: [20, 16],
@@ -692,6 +692,6 @@ export const Moon: Part<typeof MoonMarks.Type> = (h, now, ctx, marks) => {
         : []),
     ),
     Vignette(h, 0.4),
-    Stamp(h, now, ctx, { text: "1902", font: Fell, fill: cream, stroke: { color: ink, width: 10 }, letterSpacing: 24 }),
+    Stamp(h, now, ctx, { text: "1902", font: Fell, fill: cream, stroke: { paint: ink, width: 10 }, letterSpacing: 24 }),
   )
 }

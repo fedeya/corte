@@ -1,3 +1,4 @@
+import * as Tiles from "@corte/core/internal/tiles"
 import { layoutText, paddingOf, runMatrix } from "@corte/core/internal/text-lines"
 import { release } from "node:os"
 import * as Context from "effect/Context"
@@ -180,14 +181,15 @@ const deviceOf = Effect.fnUntraced(function* (binding: Binding, mode: "gpu" | "a
   })
 })
 
-// A background as Skia takes it, 0xRRGGBB, from any color `Scene.Color` reads.
 const readTint = Schema.decodeSync(Scene.Color)
+
+// A background as Skia takes it, 0xRRGGBBAA, from any color `Scene.Color` reads.
 const decodeColor = Schema.decodeUnknownEffect(Scene.Color)
 const backgroundOf = (background: string | undefined): Effect.Effect<number | undefined, RasterError> =>
   background === undefined
     ? Effect.undefined
     : decodeColor(background).pipe(
-        Effect.map((hex) => Number.parseInt(hex.slice(1), 16)),
+        Effect.map((hex) => Number.parseInt(hex.slice(1).padEnd(8, "F"), 16)),
         Effect.mapError(failed("draw")),
       )
 
@@ -199,7 +201,7 @@ type GlyphRun = {
   readonly size: number
   readonly fill: Drawn.Fill
   readonly opacity?: number | undefined
-  readonly stroke?: Scene.Stroke | undefined
+  readonly stroke?: Drawn.Stroke | undefined
   readonly matrix?: readonly [number, number, number, number, number, number] | undefined
   readonly blur?: number | undefined
   /** A badge's width: the run is a box on its line, its lettering drawn on its own. */
@@ -438,11 +440,16 @@ const prepare = (binding: Binding, assets: Assets.Loaded, onGpu: boolean) =>
         const frames = new Map<string, string>()
         const rawFrames = new Map<string, Bitmap>()
         const visibleLayers = new Set<string>()
+        const tiles = new Map<string, string>()
         const stages: Array<unknown> = []
         const stageIndex = new Map<unknown, number>()
         const spaces: Array<{ readonly stage: number; readonly frames: Layers.NativeSpace["frames"] }> = []
         const command = (node: Drawn.Node, path: string, layers: Layers.Layers): Effect.Effect<Command, DrawError> => {
           if (node.opacity === 0) return Effect.succeed(empty)
+          for (const tile of Tiles.of(node)) {
+            const layer = layers.get(tile.name)
+            if (layer !== undefined && "href" in layer) tiles.set(layer.href, tile.name)
+          }
           switch (node._tag) {
             case "Path":
             case "Rect":
@@ -469,9 +476,15 @@ const prepare = (binding: Binding, assets: Assets.Loaded, onGpu: boolean) =>
                 const placements = yield* Effect.try({
                   try: () =>
                     node.placements.map(({ x, y, scale = 1, rotation = 0, opacity = 1, tint, texture }) => {
-                      const hex = tint === undefined ? "#ffffff" : /^#[0-9a-f]{6}$/i.test(tint) ? tint : readTint(tint)
-                      const rgb = Number.parseInt(hex.slice(1), 16)
-                      const color = Math.round(opacity * 255) * 0x1_00_00_00 + rgb
+                      const hex =
+                        tint === undefined
+                          ? "#ffffff"
+                          : /^#[0-9a-f]{6}([0-9a-f]{2})?$/i.test(tint)
+                            ? tint
+                            : readTint(tint)
+                      const rgb = Number.parseInt(hex.slice(1, 7), 16)
+                      const alpha = hex.length === 9 ? Number.parseInt(hex.slice(7), 16) : 255
+                      const color = Math.round(opacity * alpha) * 0x1_00_00_00 + rgb
                       const index = texture === undefined && indices.size === 1 ? 0 : indices.get(texture ?? "")
                       if (index === undefined) {
                         throw new Error(
@@ -610,7 +623,13 @@ const prepare = (binding: Binding, assets: Assets.Loaded, onGpu: boolean) =>
           }
         }
         const root = yield* command(scene.root, "r", layers)
-        const pixels = [...registered.filter(({ href }) => visibleLayers.has(href)), ...rawFrames.values()]
+        const pixels: Array<Bitmap> = []
+        for (const bitmap of registered) {
+          const tile = tiles.get(bitmap.href)
+          if (tile !== undefined) pixels.push({ ...bitmap, href: tile })
+          if (visibleLayers.has(bitmap.href)) pixels.push(bitmap)
+        }
+        pixels.push(...rawFrames.values())
         return { root, pixels, stages, spaces }
       })
     const drawWith = (
@@ -717,6 +736,9 @@ const prepare = (binding: Binding, assets: Assets.Loaded, onGpu: boolean) =>
       Stream.callback<Recorded | Encoded, E | DrawError | PartError, R>(
         Effect.fnUntraced(function* (queue) {
           const background = yield* backgroundOf(options.background)
+          if (options.pixels === "yuv420p" && background !== undefined && (background & 0xff) !== 0xff) {
+            return yield* failed("draw")(new Error("Use an opaque background for yuv420p or record rgba to keep alpha"))
+          }
           const recording = yield* Effect.acquireRelease(
             Effect.try({
               try: (): unknown =>

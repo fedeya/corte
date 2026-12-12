@@ -1,6 +1,7 @@
 //! corte's laid geometry, in pixels. The worker constructs paths, applies transforms and
 //! paints the group's children in layout order directly on the frame's Skia canvas.
 
+mod ribbon;
 use std::any::Any;
 use std::cell::RefCell;
 use std::collections::BTreeMap;
@@ -198,9 +199,26 @@ pub struct Style {
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct Stroke {
-    color: String,
-    width: f32,
+    paint: Fill,
+    paint_space: Option<PaintSpace>,
+    #[serde(flatten)]
+    shape: StrokeShape,
     opacity: Option<f32>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "lowercase")]
+enum PaintSpace {
+    Box,
+    Stroke,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct StrokeShape {
+    width: f32,
+    profile: Option<Vec<[f32; 2]>>,
+    range: Option<Range>,
     cap: Option<Cap>,
     join: Option<Join>,
     miter_limit: Option<f32>,
@@ -223,6 +241,12 @@ enum Join {
     Bevel,
 }
 
+#[derive(Deserialize)]
+struct Range {
+    from: f32,
+    to: f32,
+}
+
 fn solid_paint(hex: &str, opacity: Option<f32>) -> Result<Paint> {
     if hex == "none" {
         return Ok(Paint::new(Color4f::new(0., 0., 0., 0.), None));
@@ -230,7 +254,7 @@ fn solid_paint(hex: &str, opacity: Option<f32>) -> Result<Paint> {
     let rgb: svgtypes::Color = hex
         .parse()
         .map_err(|_| anyhow::anyhow!("invalid color {hex}"))?;
-    let alpha = (255. * opacity.unwrap_or(1.)).round() as u8;
+    let alpha = (f32::from(rgb.alpha) * opacity.unwrap_or(1.)).round() as u8;
     let mut paint = Paint::default();
     paint.set_color(Color::from_argb(alpha, rgb.red, rgb.green, rgb.blue));
     paint.set_anti_alias(true);
@@ -247,17 +271,62 @@ enum Fill {
 #[derive(Deserialize)]
 #[serde(tag = "_tag", rename_all_fields = "camelCase")]
 enum Gradient {
+    Pattern {
+        name: String,
+        repeat: Option<PaintPoint>,
+        matrix: [f32; 6],
+    },
+    Conic {
+        center: PaintPoint,
+        angle: Option<f32>,
+        stops: Vec<Stop>,
+    },
     Linear {
-        from: Point,
-        to: Point,
+        from: PaintPoint,
+        to: PaintPoint,
         stops: Vec<Stop>,
     },
     Radial {
-        center: Point,
+        center: PaintPoint,
         radius: f32,
         radius_y: Option<f32>,
         stops: Vec<Stop>,
     },
+}
+
+#[derive(Deserialize)]
+struct PaintPoint {
+    x: Coordinate,
+    y: Coordinate,
+}
+#[derive(Deserialize)]
+#[serde(untagged)]
+enum Coordinate {
+    Pixels(f32),
+    Percent(String),
+}
+
+impl Coordinate {
+    fn resolve(&self, size: f32) -> Result<f32> {
+        Ok(match self {
+            Self::Pixels(n) => *n,
+            Self::Percent(text) => {
+                text.strip_suffix('%')
+                    .context("expected a percentage")?
+                    .parse::<f32>()?
+                    * size
+                    / 100.
+            }
+        })
+    }
+}
+impl PaintPoint {
+    fn at(&self, size: (f32, f32)) -> Result<sk::Point> {
+        Ok(sk::Point::new(
+            self.x.resolve(size.0)?,
+            self.y.resolve(size.1)?,
+        ))
+    }
 }
 
 #[derive(Deserialize)]
@@ -268,13 +337,50 @@ struct Stop {
 }
 
 impl Fill {
-    fn paint(&self, opacity: Option<f32>) -> Result<Paint> {
+    fn paint(&self, frame: &Drawing, opacity: Option<f32>, size: (f32, f32)) -> Result<Paint> {
         let g = match self {
             Self::Color(c) => return solid_paint(c, opacity),
             Self::Gradient(g) => g,
         };
         let stops = match g {
-            Gradient::Linear { stops, .. } | Gradient::Radial { stops, .. } => stops,
+            Gradient::Linear { stops, .. }
+            | Gradient::Radial { stops, .. }
+            | Gradient::Conic { stops, .. } => stops,
+            Gradient::Pattern {
+                name,
+                repeat,
+                matrix: [a, b, c, d, e, f],
+            } => {
+                let Some(Picture::Raster(image)) = frame.layers.get(name) else {
+                    anyhow::bail!("missing pattern {name}")
+                };
+                let mut local = Matrix::new_all(*a, *c, *e, *b, *d, *f, 0., 0., 1.);
+                if let Some(repeat) = repeat {
+                    let r = repeat.at(size)?;
+                    local.pre_scale(
+                        (r.x / image.0.width() as f32, r.y / image.0.height() as f32),
+                        None,
+                    );
+                }
+                let mut paint = Paint::default();
+                if local.invert().is_none() {
+                    paint.set_color(Color::TRANSPARENT);
+                    return Ok(paint);
+                }
+                let shader = image
+                    .0
+                    .to_shader(
+                        (TileMode::Repeat, TileMode::Repeat),
+                        sk::FilterMode::Linear,
+                        &local,
+                    )
+                    .context("could not repeat pattern")?;
+                paint
+                    .set_anti_alias(true)
+                    .set_alpha_f(opacity.unwrap_or(1.))
+                    .set_shader(shader);
+                return Ok(paint);
+            }
         };
         let mut colors = Vec::with_capacity(stops.len());
         let mut positions = Vec::with_capacity(stops.len());
@@ -300,20 +406,30 @@ impl Fill {
         }
         let gradient = gradient::Gradient::new(
             gradient::Colors::new(&colors, Some(&positions), TileMode::Clamp, None),
-            gradient::Interpolation::default(),
+            // A transparent stop contributes no hue, even when its RGB is black.
+            gradient::Interpolation {
+                in_premul: gradient::interpolation::InPremul::Yes,
+                ..Default::default()
+            },
         );
         let shader = match g {
-            Gradient::Linear { from, to, .. } => gradient::shaders::linear_gradient(
-                ((from.x, from.y), (to.x, to.y)),
-                &gradient,
-                None,
-            ),
+            Gradient::Linear { from, to, .. } => {
+                gradient::shaders::linear_gradient((from.at(size)?, to.at(size)?), &gradient, None)
+            }
+            Gradient::Pattern { .. } => unreachable!(),
+            Gradient::Conic { center, angle, .. } => {
+                let center = center.at(size)?;
+                let mut local = Matrix::new_identity();
+                local.set_rotate(angle.unwrap_or_default(), center);
+                gradient::shaders::sweep_gradient(center, (0., 360.), &gradient, &local)
+            }
             Gradient::Radial {
                 center,
                 radius,
                 radius_y,
                 ..
             } => {
+                let center = center.at(size)?;
                 let ry = radius_y.unwrap_or(*radius);
                 if *radius <= 0. || ry <= 0. {
                     None
@@ -500,18 +616,80 @@ fn group_filter(
     Ok(filter)
 }
 
+fn configure(paint: &mut Paint, stroke: &StrokeShape) {
+    paint.set_style(PaintStyle::Stroke);
+    paint.set_stroke_width(stroke.width);
+    paint.set_stroke_miter(stroke.miter_limit.unwrap_or(4.));
+    paint.set_stroke_join(match stroke.join {
+        Some(Join::Round) => PaintJoin::Round,
+        Some(Join::Bevel) => PaintJoin::Bevel,
+        _ => PaintJoin::Miter,
+    });
+    paint.set_stroke_cap(match stroke.cap {
+        Some(Cap::Round) => PaintCap::Round,
+        Some(Cap::Square) => PaintCap::Square,
+        _ => PaintCap::Butt,
+    });
+    if let Some(dashes) = &stroke.dash {
+        let doubled;
+        let pattern = if dashes.len() % 2 == 1 {
+            doubled = dashes.repeat(2);
+            &doubled
+        } else {
+            dashes
+        };
+        paint.set_path_effect(PathEffect::dash(pattern, stroke.dash_offset.unwrap_or(0.)));
+    }
+}
+
+/// The same stroke used for drawing, returned as a filled path in local coordinates.
+pub fn outline(d: &str, shape: &StrokeShape) -> Result<String> {
+    let path = path_data(d, None);
+    if shape.width <= 0. {
+        return Ok("M0 0".into());
+    }
+    let area = if shape.profile.is_some() || shape.range.is_some() {
+        ribbon::build(&path, shape)?.area()
+    } else {
+        let mut paint = Paint::default();
+        configure(&mut paint, shape);
+        let mut outline = PathBuilder::new();
+        anyhow::ensure!(
+            sk::path_utils::fill_path_with_paint(&path, &paint, &mut outline, None, None),
+            "cannot outline path"
+        );
+        outline.detach()
+    };
+    if area.is_empty() {
+        return Ok("M0 0".into());
+    }
+    let resolved = area
+        .simplify()
+        .context("could not resolve stroke outline")?
+        .as_winding()
+        .context("could not orient stroke outline")?;
+    Ok(if resolved.is_empty() {
+        "M0 0".into()
+    } else {
+        resolved.to_svg()
+    })
+}
+
 impl Style {
     pub(crate) fn draw_color_glyph(
         &self,
         canvas: &Canvas,
+        frame: &Drawing,
         font: &sk::Font,
         glyph: u16,
         matrix: &Matrix,
     ) -> Result<()> {
         if let Some(fill) = &self.fill {
-            let paint = fill.paint(Some(
-                self.fill_opacity.unwrap_or(1.) * self.opacity.unwrap_or(1.),
-            ))?;
+            let paint = fill.paint(
+                frame,
+                Some(self.fill_opacity.unwrap_or(1.) * self.opacity.unwrap_or(1.)),
+                (0., 0.),
+            )?;
             let saved = canvas.save();
             canvas.concat(matrix);
             canvas.draw_glyphs_at(
@@ -525,9 +703,9 @@ impl Style {
         }
         Ok(())
     }
-    pub(crate) fn draw(&self, canvas: &Canvas, path: Path) -> Result<()> {
+    pub(crate) fn draw(&self, canvas: &Canvas, frame: &Drawing, path: Path) -> Result<()> {
         let saved = canvas.save_count();
-        let stroke = self.stroke.as_ref().filter(|s| s.width > 0.);
+        let stroke = self.stroke.as_ref().filter(|s| s.shape.width > 0.);
         let opacity = self.opacity.filter(|a| *a < 1.);
         if opacity == Some(0.) {
             return Ok(());
@@ -540,7 +718,7 @@ impl Style {
             Some(opacity) if together => {
                 // A square cap or a miter can extend past the half-width along either axis.
                 let reach = stroke.map_or(0., |s| {
-                    0.5 * s.width * s.miter_limit.unwrap_or(4.).max(2.)
+                    0.5 * s.shape.width * s.shape.miter_limit.unwrap_or(4.).max(2.)
                 });
                 canvas.save_layer_alpha_f(path.bounds().with_outset((reach, reach)), opacity);
                 1.
@@ -551,36 +729,25 @@ impl Style {
         if let Some(fill) = &self.fill {
             canvas.draw_path(
                 &path,
-                &fill.paint(Some(self.fill_opacity.unwrap_or(1.) * own))?,
+                &fill.paint(frame, Some(self.fill_opacity.unwrap_or(1.) * own), (0., 0.))?,
             );
         }
         if let Some(stroke) = stroke {
-            let mut paint =
-                solid_paint(&stroke.color, Some(stroke.opacity.unwrap_or(1.) * own))?;
-            paint.set_style(PaintStyle::Stroke);
-            paint.set_stroke_width(stroke.width);
-            paint.set_stroke_miter(stroke.miter_limit.unwrap_or(4.));
-            paint.set_stroke_join(match stroke.join {
-                Some(Join::Round) => PaintJoin::Round,
-                Some(Join::Bevel) => PaintJoin::Bevel,
-                _ => PaintJoin::Miter,
-            });
-            paint.set_stroke_cap(match stroke.cap {
-                Some(Cap::Round) => PaintCap::Round,
-                Some(Cap::Square) => PaintCap::Square,
-                _ => PaintCap::Butt,
-            });
-            if let Some(dashes) = &stroke.dash {
-                let doubled;
-                let pattern = if dashes.len() % 2 == 1 {
-                    doubled = dashes.repeat(2);
-                    &doubled
-                } else {
-                    dashes
-                };
-                paint.set_path_effect(PathEffect::dash(pattern, stroke.dash_offset.unwrap_or(0.)));
+            let opacity = Some(stroke.opacity.unwrap_or(1.) * own);
+            let along = matches!(stroke.paint_space, Some(PaintSpace::Stroke))
+                && !matches!(stroke.paint, Fill::Color(_));
+            if along || stroke.shape.profile.is_some() || stroke.shape.range.is_some() {
+                let mesh = ribbon::build(&path, &stroke.shape)?;
+                let paint =
+                    stroke
+                        .paint
+                        .paint(frame, opacity, (mesh.length, stroke.shape.width))?;
+                mesh.draw(canvas, paint, along)?;
+            } else {
+                let mut paint = stroke.paint.paint(frame, opacity, (0., 0.))?;
+                configure(&mut paint, &stroke.shape);
+                canvas.draw_path(&path, &paint);
             }
-            canvas.draw_path(&path, &paint);
         }
         canvas.restore_to_count(saved);
         Ok(())
@@ -974,9 +1141,12 @@ fn draw_layer(
                     let rect = sk::IRect::from_wh(columns, rows);
                     let (mut avg_surface, info, bytes) = average_pictures(&pictures, rect)?;
                     anyhow::ensure!(
-                        avg_surface
-                            .canvas()
-                            .write_pixels(&info, &bytes, info.min_row_bytes(), (0, 0)),
+                        avg_surface.canvas().write_pixels(
+                            &info,
+                            &bytes,
+                            info.min_row_bytes(),
+                            (0, 0)
+                        ),
                         "could not write averaged layer pixels"
                     );
                     Some(avg_surface.image_snapshot())
@@ -1617,7 +1787,7 @@ impl Node {
                     return Ok(());
                 }
                 let path = rectangle(x, y, width, height, radius, radius_y);
-                paint.draw(canvas, path)?;
+                paint.draw(canvas, frame, path)?;
             }
             Self::Image(image) => {
                 let href = &image.href;
@@ -1704,7 +1874,7 @@ impl Node {
                         quarter(&mut path, start, end, *rx, *ry);
                         start = end;
                     }
-                    paint.draw(canvas, path.close().detach())?;
+                    paint.draw(canvas, frame, path.close().detach())?;
                 }
             }
             Self::Path {
@@ -1712,7 +1882,7 @@ impl Node {
                 fill_rule,
                 paint,
             } => {
-                paint.draw(canvas, path_data(d, fill_rule.as_ref()))?;
+                paint.draw(canvas, frame, path_data(d, fill_rule.as_ref()))?;
             }
         }
         Ok(())

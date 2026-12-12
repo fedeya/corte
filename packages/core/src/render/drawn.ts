@@ -1,12 +1,13 @@
 // The laid tree: what layout makes of a frame and what Skia draws. Every box is where layout put
-// it, in its parent group's coordinates, and every size, gradient, clip and origin is in pixels.
+// it, in its parent group's coordinates, and every size, clip and origin is in pixels.
+// Stroke-space paints keep their percentages until the renderer measures the contours.
 // It's corte's own: a view writes the Scene IR, which says where things go; this says where they
 // are. A node of the frame is one node here, at the same path, so what drawing finds wrong names
 // the node the view drew: a node with effects of its own is wrapped in a group marked `same`, whose
 // only child is drawn at the group's path.
 import type * as Scene from "../scene.ts"
 
-export type { AssetId, Viewport, Stroke, Sampling, Fit, Layer, Filter, Matrix, Shadow, BlendMode } from "../scene.ts"
+export type { AssetId, Viewport, Sampling, Fit, Layer, Filter, Matrix, Shadow, BlendMode } from "../scene.ts"
 export type { ColorAdjust, Translation } from "../scene.ts"
 
 export interface Point {
@@ -14,23 +15,24 @@ export interface Point {
   readonly y: number
 }
 
-export type Gradient =
-  | { readonly _tag: "Linear"; readonly from: Point; readonly to: Point; readonly stops: Scene.Gradient["stops"] }
-  | {
-      readonly _tag: "Radial"
-      readonly center: Point
-      readonly radius: number
-      readonly radiusY?: number | undefined
-      readonly id?: string | undefined
-      readonly stops: Scene.Gradient["stops"]
-    }
+export interface Pattern extends PixelsInput {
+  readonly _tag: "Pattern"
+  readonly repeat?: Scene.Position | undefined
+  readonly matrix: Scene.Matrix["matrix"]
+}
 
-export type Fill = string | Gradient
+export type Gradient = Exclude<Scene.Paint, string | { readonly _tag: "Pattern" }>
+export type Fill = string | Gradient | Pattern
+export interface Stroke extends Omit<Scene.Stroke, "paint" | "width"> {
+  readonly width: number
+  readonly profile?: ReadonlyArray<readonly [number, number]>
+  readonly paint: Fill
+}
 
 export interface ShapeStyle {
   readonly fill?: Fill | undefined
   readonly fillOpacity?: number | undefined
-  readonly stroke?: Scene.Stroke | undefined
+  readonly stroke?: Stroke | undefined
   readonly opacity?: number | undefined
 }
 
@@ -99,7 +101,7 @@ export interface TextBox {
   readonly fill: Fill
   readonly padding?: number | { readonly x: number; readonly y: number } | undefined
   readonly radius?: number | undefined
-  readonly stroke?: Scene.Stroke | undefined
+  readonly stroke?: Stroke | undefined
   readonly opacity?: number | undefined
 }
 
@@ -125,7 +127,7 @@ export interface GlyphStyle {
   readonly family?: string | undefined
   readonly anchor?: "start" | "middle" | "end" | undefined
   readonly letterSpacing?: number | undefined
-  readonly stroke?: Scene.Stroke | undefined
+  readonly stroke?: Stroke | undefined
 }
 
 /** Text in lines from (`x`, `y`): its first line's baseline at `y`, or its last's. */

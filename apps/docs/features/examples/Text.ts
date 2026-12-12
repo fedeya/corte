@@ -28,7 +28,7 @@ const Shout = Video.view({
             },
           })
           .style({ font: Display, fontSize: 140, fill: paper })
-          .style({ textAlign: "center", stroke: { color: ink, width: 8 } })
+          .style({ textAlign: "center", stroke: { paint: ink, width: 8 } })
           .children("¡Corten!"),
       )
   },

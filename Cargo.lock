@@ -2182,6 +2182,7 @@ dependencies = [
  "ash",
  "image",
  "kurbo",
+ "lyon_tessellation",
  "objc2",
  "objc2-metal",
  "parley",

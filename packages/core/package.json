@@ -40,6 +40,7 @@
     "./VideoUI": "./src/effect-ui/video-ui.ts",
     "./internal/film-impl": "./src/internal/film-impl.ts",
     "./internal/film-sound": "./src/internal/film-sound.ts",
+    "./internal/tiles": "./src/internal/tiles.ts",
     "./internal/drawn": "./src/render/drawn.ts",
     "./internal/encoding": "./src/internal/encoding.ts",
     "./internal/footage-clip": "./src/internal/footage-clip.ts",

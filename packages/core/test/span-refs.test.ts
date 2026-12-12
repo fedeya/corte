@@ -25,7 +25,7 @@ const Underlined = Video.view({
       h.path
         .moveTo(Video.ref("word").point({ x: "start", y: "end" }))
         .lineTo(Video.ref("word").point({ x: "end", y: "end" }))
-        .style({ stroke: { color: "#FF0000", width: 4 } }),
+        .style({ stroke: { paint: "#FF0000", width: 4 } }),
     ),
 })
 
@@ -98,7 +98,7 @@ it.effect("refers to a span as one box across the sizes and lines it's laid out 
           h.path
             .moveTo(Video.ref("word").point({ x: "start", y: "end" }))
             .lineTo(Video.ref("word").point({ x: "end", y: "end" }))
-            .style({ stroke: { color: "#FF0000", width: 4 } }),
+            .style({ stroke: { paint: "#FF0000", width: 4 } }),
         )
       },
     })

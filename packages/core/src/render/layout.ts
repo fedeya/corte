@@ -14,7 +14,8 @@ import type * as Scene from "../scene.ts"
 import type * as Metrics from "../text/metrics.ts"
 import * as Anchors from "./anchors.ts"
 import * as Drawn from "./drawn.ts"
-import { identity } from "./affine.ts"
+import { profile } from "../internal/stroke.ts"
+import { transformAffine, identity } from "./affine.ts"
 import { layoutText, runMatrix } from "./text-lines.ts"
 
 // --- Errors and findings ----------------------------------------------------------------------------
@@ -299,24 +300,6 @@ const waterLevel = (wants: ReadonlyArray<number>, room: number, growing = 0) => 
     left -= want
   }
   return Number.POSITIVE_INFINITY
-}
-
-/** A gradient in a box of `width` by `height` whose top-left is at (`x`, `y`). */
-const gradientIn = (fill: Scene.Fill, x: number, y: number, width: number, height: number): Drawn.Fill => {
-  if (typeof fill === "string") return fill
-  const point = (position: Scene.Position) => ({
-    x: x + resolve(position.x, width),
-    y: y + resolve(position.y, height),
-  })
-  return fill._tag === "Linear"
-    ? { _tag: "Linear", from: point(fill.from), to: point(fill.to), stops: fill.stops }
-    : {
-        _tag: "Radial",
-        center: point(fill.center),
-        radius: fill.radius,
-        ...(fill.radiusY === undefined ? {} : { radiusY: fill.radiusY }),
-        stops: fill.stops,
-      }
 }
 
 const kindOf: Record<Scene.Node["_tag"], string> = {
@@ -805,11 +788,70 @@ const layFrame = (frame: Scene.Frame, fonts: Metrics.Fonts, sizes: Sizes): Laid 
     }
   }
 
+  let nextTile = 0
+  const paintIn = (
+    paint: Scene.Paint,
+    x: number,
+    y: number,
+    width: number,
+    height: number,
+    along = false,
+  ): Drawn.Fill => {
+    if (typeof paint === "string") return paint
+    if (paint._tag === "Pattern") {
+      const name = `pattern/${nextTile++}`
+      const { transform } = paint
+      const { a, b, c, d, e, f } =
+        transform === undefined
+          ? identity
+          : transformAffine(
+              "matrix" in transform
+                ? transform
+                : { ...transform, origin: originOf(transform.origin, paint.width, paint.height) },
+            )
+      const { repeat } = paint
+      const inside = layInside(paint.children, paint.width, paint.height, { at: name, node: name }, ".", {
+        direction: "overlap",
+        fit: "expand",
+      })
+      const children = hasReferences
+        ? Anchors.resolve(Drawn.Group(inside), anchors, boxes, sources, fail, paintLinkedPath, spansOf).children
+        : inside.children
+      return {
+        _tag: "Pattern",
+        name,
+        width: paint.width,
+        height: paint.height,
+        ...(repeat === undefined
+          ? {}
+          : {
+              repeat: along
+                ? { x: repeat.width, y: repeat.height }
+                : { x: resolve(repeat.width, width), y: resolve(repeat.height, height) },
+            }),
+        matrix: [a, b, c, d, e + (along ? 0 : x), f + (along ? 0 : y)],
+        ...inside,
+        children,
+      }
+    }
+    // A path's length and the width of its ribbon are known only when the outline is made.
+    if (along) return paint
+    const point = (p: Scene.Position) => ({ x: x + resolve(p.x, width), y: y + resolve(p.y, height) })
+    return paint._tag === "Linear"
+      ? { ...paint, from: point(paint.from), to: point(paint.to) }
+      : { ...paint, center: point(paint.center) }
+  }
+  const strokeIn = (stroke: Scene.Stroke, x: number, y: number, width: number, height: number): Drawn.Stroke => ({
+    ...stroke,
+    ...profile(stroke),
+    paint: paintIn(stroke.paint, x, y, width, height, stroke.paintSpace === "stroke"),
+  })
+
   /** How a shape is painted, its gradients put in its box at (`x`, `y`). */
   const paintOf = (node: Scene.Node & Scene.ShapeStyle, x: number, y: number, width: number, height: number) => ({
-    ...(node.fill === undefined ? {} : { fill: gradientIn(node.fill, x, y, width, height) }),
+    ...(node.fill === undefined ? {} : { fill: paintIn(node.fill, x, y, width, height) }),
     ...(node.fillOpacity === undefined ? {} : { fillOpacity: node.fillOpacity }),
-    ...(node.stroke === undefined ? {} : { stroke: node.stroke }),
+    ...(node.stroke === undefined ? {} : { stroke: strokeIn(node.stroke, x, y, width, height) }),
     ...(node.opacity === undefined ? {} : { opacity: node.opacity }),
   })
 
@@ -836,12 +878,12 @@ const layFrame = (frame: Scene.Frame, fonts: Metrics.Fonts, sizes: Sizes): Laid 
     align: Point = node.textAlign ?? "start",
   ) => ({
     fontSize: node.fontSize,
-    fill: gradientIn(node.fill, x, y, width, height),
+    fill: paintIn(node.fill, x, y, width, height),
     ...(node.opacity === undefined ? {} : { opacity: node.opacity }),
     ...(node.family === undefined ? {} : { family: node.family }),
     ...(align === "start" ? {} : { anchor: align === "center" ? ("middle" as const) : ("end" as const) }),
     ...(node.letterSpacing === undefined ? {} : { letterSpacing: node.letterSpacing }),
-    ...(node.stroke === undefined ? {} : { stroke: node.stroke }),
+    ...(node.stroke === undefined ? {} : { stroke: strokeIn(node.stroke, x, y, width, height) }),
   })
 
   const leafOf = (
@@ -963,7 +1005,14 @@ const layFrame = (frame: Scene.Frame, fonts: Metrics.Fonts, sizes: Sizes): Laid 
     const height = givenH ?? least(room.height, node.maxHeight)
     const lineHeight = node.lineHeight ?? 1.2
     /** Where its gradients are put: nowhere while it's measured, its box once it's placed. */
-    type Into = (fill: Scene.Fill) => Drawn.Fill
+    type Into = (fill: Scene.Paint, along?: boolean) => Drawn.Fill
+    const badge = ({ fill, stroke, ...rest }: Scene.TextBox, into: Into): Drawn.TextBox => ({
+      ...rest,
+      fill: into(fill),
+      ...(stroke === undefined
+        ? {}
+        : { stroke: { ...stroke, ...profile(stroke), paint: into(stroke.paint, stroke.paintSpace === "stroke") } }),
+    })
     const runsOf = (
       runs: ReadonlyArray<Scene.Run>,
       scale: number,
@@ -978,13 +1027,13 @@ const layFrame = (frame: Scene.Frame, fonts: Metrics.Fonts, sizes: Sizes): Laid 
       ...(run.family === undefined ? {} : { family: run.family }),
       ...(run.opacity === undefined ? {} : { opacity: run.opacity }),
       ...(run.fontSize === undefined ? {} : { fontSize: run.fontSize * scale }),
-      ...(run.box === undefined ? {} : { box: { ...run.box, fill: into(run.box.fill) } }),
+      ...(run.box === undefined ? {} : { box: badge(run.box, into) }),
       ...(run.translate === undefined ? {} : { translate: run.translate }),
       ...(run.transform === undefined ? {} : { transform: run.transform }),
       ...(run.blur === undefined ? {} : { blur: run.blur }),
       ...(run.id === undefined ? {} : { id: run.id }),
     })
-    const measuring: Into = (fill) => gradientIn(fill, 0, 0, 0, 0)
+    const measuring: Into = () => "#000000"
     const given: ReadonlyArray<Scene.Run> = node.runs ?? [{ text: node.text }]
     /** The text set from `runs` at a share of its size, at (0, 0), wrapped at `wrap`. */
     const set = (runs: ReadonlyArray<Scene.Run>, scale: number, into: Into = measuring): Drawn.Text => ({
@@ -1069,7 +1118,7 @@ const layFrame = (frame: Scene.Frame, fonts: Metrics.Fonts, sizes: Sizes): Laid 
       lastBaseline,
       emit: withEffects(node, { width, height: boxHeight }, (x, y) => {
         // Its spans' gradients, as its own, are in its box.
-        const text = set(runs, scale, (fill) => gradientIn(fill, x, y, width, boxHeight))
+        const text = set(runs, scale, (fill, along) => paintIn(fill, x, y, width, boxHeight, along))
         return {
           ...text,
           x: align === "start" ? x - bounds.left : x + share(align) * width,
@@ -1938,9 +1987,9 @@ const layFrame = (frame: Scene.Frame, fonts: Metrics.Fonts, sizes: Sizes): Laid 
                   width,
                   height,
                   ...radiusOf(node.radius, width, height),
-                  ...(fill === undefined ? {} : { fill: gradientIn(fill, 0, 0, width, height) }),
+                  ...(fill === undefined ? {} : { fill: paintIn(fill, 0, 0, width, height) }),
                   ...(fillOpacity === undefined ? {} : { fillOpacity }),
-                  ...(stroke === undefined ? {} : { stroke }),
+                  ...(stroke === undefined ? {} : { stroke: strokeIn(stroke, 0, 0, width, height) }),
                 },
               }),
           ...(reordered ? { order } : {}),
@@ -1950,6 +1999,26 @@ const layFrame = (frame: Scene.Frame, fonts: Metrics.Fonts, sizes: Sizes): Laid 
     }
   }
 
+  // A span with an id is one box wherever its lines and faces put its pieces, moved as it's drawn.
+  const spansOf = (text: Drawn.Text): ReadonlyArray<Anchors.Span> => {
+    if (text.runs?.some((run) => run.id !== undefined) !== true) return []
+    const found = new Map<string, Anchors.Span>()
+    for (const piece of layoutText(text, fonts).lines.flatMap((line) => line.pieces)) {
+      const { id } = piece.run
+      if (id === undefined || found.has(id)) continue
+      found.set(id, {
+        id,
+        box: piece.span,
+        matrix: (box: Drawn.Box) => {
+          const matrix = runMatrix(piece.run, box)
+          if (matrix === undefined) return identity
+          const [a, b, c, d, e, f] = matrix
+          return { a, b, c, d, e, f }
+        },
+      })
+    }
+    return [...found.values()]
+  }
   const root = frame.root
   const rootWhere: Where = { at: DrawnBy.of(root).at(-1)?.view ?? DrawnBy.ownerOf(root) ?? "frame", node: "r" }
   // A root pinned or aligned is placed in the frame as in a group the frame's size; one that
@@ -1977,26 +2046,6 @@ const layFrame = (frame: Scene.Frame, fonts: Metrics.Fonts, sizes: Sizes): Laid 
     : drawn._tag === "Group"
       ? drawn
       : Drawn.Group({ children: [drawn] })
-  // A span with an id is one box wherever its lines and faces put its pieces, moved as it's drawn.
-  const spansOf = (text: Drawn.Text): ReadonlyArray<Anchors.Span> => {
-    if (text.runs?.some((run) => run.id !== undefined) !== true) return []
-    const found = new Map<string, Anchors.Span>()
-    for (const piece of layoutText(text, fonts).lines.flatMap((line) => line.pieces)) {
-      const { id } = piece.run
-      if (id === undefined || found.has(id)) continue
-      found.set(id, {
-        id,
-        box: piece.span,
-        matrix: (box: Drawn.Box) => {
-          const matrix = runMatrix(piece.run, box)
-          if (matrix === undefined) return identity
-          const [a, b, c, d, e, f] = matrix
-          return { a, b, c, d, e, f }
-        },
-      })
-    }
-    return [...found.values()]
-  }
   const attached = hasReferences ? Anchors.resolve(top, anchors, boxes, sources, fail, paintLinkedPath, spansOf) : top
   return {
     frame: Drawn.Frame({ width: frame.width, height: frame.height, root: attached }),

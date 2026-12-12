@@ -224,7 +224,7 @@ const Mostly = (h: Video.H, f: Format, t: number) => {
         .children(
           h.group
             .geometry({ width: "fill", height: "fill" })
-            .style({ stroke: { color: color.ink, width: 5 }, radius: 6 })
+            .style({ stroke: { paint: color.ink, width: 5 }, radius: 6 })
             .children(
               h.label
                 .geometry({ align: "center" })

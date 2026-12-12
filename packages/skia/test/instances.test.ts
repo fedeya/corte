@@ -38,6 +38,34 @@ it.effect("draws an ordered batch with separate texture, tint, rotation and opac
   }).pipe(Effect.provide(services)),
 )
 
+it.effect("multiplies tint alpha by copy opacity when the texture uses a pattern", () =>
+  Effect.gen(function* () {
+    const Drawing = Video.view({
+      name: "PatternedCopies",
+      view: (h) => {
+        const tile = h.pattern.geometry({ width: 4, height: 4 }).children(h.rect.style({ fill: "white" }))
+        return h.group(
+          h.rect.style({ fill: "black" }),
+          h.instances.placements(
+            [
+              { x: 15, y: 15, tint: "rgb(255 0 0 / 50%)", opacity: 0.5 },
+              { x: 40, y: 15, tint: "#0000FF80" },
+              { x: 70, y: 15, tint: "transparent" },
+            ],
+            { dot: Video.texture({ width: 12, height: 12 }, h.rect.style({ fill: tile })) },
+          ),
+        )
+      },
+    })
+    const { look } = yield* skia()
+    const { scene } = yield* VideoUI.prerender(Drawing, {}, size)
+    const { at } = yield* look(scene)
+    expect(at(15, 15)).toEqual([64, 0, 0])
+    expect(at(40, 15)).toEqual([0, 0, 128])
+    expect(at(70, 15)).toEqual([0, 0, 0])
+  }).pipe(Effect.provide(services)),
+)
+
 it.effect("composites inside a mask, clips the batch and fades all its copies together", () =>
   Effect.gen(function* () {
     const { look } = yield* skia()

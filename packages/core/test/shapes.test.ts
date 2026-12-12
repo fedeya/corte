@@ -15,14 +15,14 @@ const Shapes = Video.view({
       h.rect
         .key("outline")
         .geometry({ at: { x: 10, y: 10 }, width: 44, height: 38 })
-        .style({ stroke: { color: "#FF0000", width: 4 }, radius: { x: 16, y: 6 } }),
+        .style({ stroke: { paint: "#FF0000", width: 4 }, radius: { x: 16, y: 6 } }),
       h.ellipse
         .geometry({ at: { x: 33, y: 75 }, anchor: "center", width: 40, height: 26 })
         .style({
           fill: "#00FF00",
           fillOpacity: 0.5,
           opacity: 0.5,
-          stroke: { color: "#0000FF", width: 8, opacity: 0.75 },
+          stroke: { paint: "#0000FF", width: 8, opacity: 0.75 },
         }),
       h.path.source(nested).style({ fill: "#FF0000", fillRule: "evenodd" }),
       h.group.geometry({ at: { x: 50, y: 0 } }).children(h.path.d(nested).style({ fill: "#FF0000" })),
@@ -30,7 +30,7 @@ const Shapes = Video.view({
         .source("M60 80H155")
         .style({
           stroke: {
-            color: "#FFFFFF",
+            paint: "#FFFFFF",
             width: 4,
             cap: "butt",
             join: "miter",
@@ -146,7 +146,7 @@ it.effect("takes geometry and style as the Scene schemas check them", () =>
 
 it.effect("sets the same paint in any order, and unsets a key with undefined", () =>
   Effect.gen(function* () {
-    const ring = { color: "#FF0000", width: 2 }
+    const ring = { paint: "#FF0000", width: 2 }
     const Ordered = Video.view({
       name: "Ordered",
       props: Schema.Struct({}),

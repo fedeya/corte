@@ -377,7 +377,7 @@ it.effect("names the view that drew a value the scene doesn't take, and the valu
         const { open } = h.props
         return h.group(
           h.rect.geometry({ at: { x: 0, y: 0 }, width: 10, height: 10 }),
-          h.path.d(`M 12 ${open / open} L 40 ${open / open}`).style({ stroke: { color: "#FFFFFF", width: 1 } }),
+          h.path.d(`M 12 ${open / open} L 40 ${open / open}`).style({ stroke: { paint: "#FFFFFF", width: 1 } }),
         )
       },
     })

@@ -15,6 +15,7 @@ import * as Schema from "effect/Schema"
 import * as Semaphore from "effect/Semaphore"
 import * as Stream from "effect/Stream"
 import * as Digest from "effect/crypto/Digest"
+import * as Tiles from "./tiles.ts"
 import * as Scene from "../scene.ts"
 import type * as Pixels from "../pixels.ts"
 import type { Loaded } from "../render/assets.ts"
@@ -148,6 +149,7 @@ interface Needs {
 
 // Sources of pixels and videos aren't in the key: what they give is traced as the frame is drawn.
 const walk = (node: Scene.Node, needs: Needs): void => {
+  for (const tile of Tiles.of(node)) for (const child of tile.children) walk(child, needs)
   switch (node._tag) {
     case "Group":
       for (const child of node.children) walk(child, needs)

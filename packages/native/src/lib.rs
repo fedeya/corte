@@ -224,9 +224,10 @@ enum Output {
 }
 
 impl Output {
-    fn rgba(rgb: Option<u32>) -> Self {
+    fn rgba(rgba: Option<u32>) -> Self {
         Self::Rgba {
-            background: rgb.map(|c| Color::from_rgb((c >> 16) as u8, (c >> 8) as u8, c as u8)),
+            // CSS packs alpha last, Skia takes ARGB.
+            background: rgba.map(|c| Color::new(c.rotate_right(8))),
         }
     }
 }

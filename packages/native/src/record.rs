@@ -39,7 +39,7 @@ pub struct RecordOptions {
     pub height: i32,
     /// Whether each process is fed planar YUV 4:2:0 (BT.709, limited range), or RGBA as drawn.
     pub yuv: bool,
-    /// Drawn over it, as 0xRRGGBB, or left transparent without it.
+    /// Drawn over it, as 0xRRGGBBAA, or left transparent without it.
     pub background: Option<u32>,
     pub parts: Vec<RecordPart>,
     /// How many parts are encoded at once.

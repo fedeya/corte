@@ -164,7 +164,7 @@ export const Dust = (h: Video.H, f: Format, now: Video.Now) => {
       ? [
           h.path
             .source(`M ${random(10) * width} ${random(11) * height * 0.6} q 24 50 -8 110 t 14 90`)
-            .style({ stroke: { color: color.ink, width: 1.6, cap: "round" }, opacity: 0.7 }),
+            .style({ stroke: { paint: color.ink, width: 1.6, cap: "round" }, opacity: 0.7 }),
         ]
       : []
   return Picture(h).children(...specks, ...hair)

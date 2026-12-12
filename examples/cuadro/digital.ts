@@ -39,7 +39,7 @@ const arcade = ["#05010F", "#1B1464", "#6A1B9A", "#E5097F", "#FF6F3C", "#FFD23F"
 const Pointer = (h: Video.H) =>
   h.path
     .source("M 0 0 L 0 54 L 13 41 L 23 64 L 33 60 L 23 38 L 41 38 Z")
-    .style({ fill: "#000000", stroke: { color: "#FFFFFF", width: 4, join: "miter" } })
+    .style({ fill: "#000000", stroke: { paint: "#FFFFFF", width: 4, join: "miter" } })
 
 /** The moments of the pixels: the desktop gives way to a game, the game turns to color, and the cabinet speaks. */
 export const PixelMarks = Schema.Struct({ game: Moment.Moment, color: Moment.Moment, arcade: Moment.Range })
@@ -106,7 +106,7 @@ export const PixelEra: Part<typeof PixelMarks.Type> = (h, now, ctx, marks) => {
                     .column({ padding: { x: 6, bottom: 6 } })
                     .style({
                       fill: "#FFFFFF",
-                      stroke: { color: "#000000", width: 6 },
+                      stroke: { paint: "#000000", width: 6 },
                       shadow: { x: 16, y: 16, blur: 0, color: "#000000", opacity: 1 },
                     })
                     .children(
@@ -150,7 +150,7 @@ export const PixelEra: Part<typeof PixelMarks.Type> = (h, now, ctx, marks) => {
           .children(
             h.rect
               .style({
-                fill: Scene.Gradient.Linear({
+                fill: Scene.Paint.Linear({
                   from: { x: 0, y: 0 },
                   to: { x: 0, y: 900 },
                   stops: [
@@ -162,7 +162,7 @@ export const PixelEra: Part<typeof PixelMarks.Type> = (h, now, ctx, marks) => {
               .geometry(full),
             h.ellipse
               .geometry({ at: { x: 1540, y: 230 }, anchor: "center", width: 220, height: 220 })
-              .style({ fill: "#FFFFFF", stroke: { color: "#9A9A9A", width: 14 } }),
+              .style({ fill: "#FFFFFF", stroke: { paint: "#9A9A9A", width: 14 } }),
             ...hills,
             h.rect.geometry({ align: { y: "end" }, width: "fill", height: 200 }).style({ fill: "#5A5A5A" }),
             ...stripes,
@@ -200,7 +200,7 @@ export const PixelEra: Part<typeof PixelMarks.Type> = (h, now, ctx, marks) => {
       fill: mac ? "#FFFFFF" : (palette.at(-1) ?? "#FFFFFF"),
       size: 170,
       small: 44,
-      stroke: { color: "#000000", width: 18 },
+      stroke: { paint: "#000000", width: 18 },
       top: 150,
     }),
   )
@@ -231,7 +231,7 @@ const Copper = (h: Video.H, seconds: number): ReadonlyArray<Video.Content> =>
   ["#FF2E63", "#FF9F1C", "#F9F871", "#2EC4B6", "#3A86FF", "#B517FF"].map((color, index) => {
     const y = height / 2 + Math.sin(seconds * 1.8 + index * 0.55) * 330
     return h.rect.geometry({ at: { x: 0, y: y - 22 }, width, height: 44 }).style({
-      fill: Scene.Gradient.Linear({
+      fill: Scene.Paint.Linear({
         from: { x: 0, y: 0 },
         to: { x: 0, y: 44 },
         stops: [
@@ -257,7 +257,7 @@ const wave = (phase: number) => {
 
 // In the letter's box, whose top is 223 px above its baseline at 230 px: from 150 above the
 // baseline to 20 below it.
-const chrome: Scene.Fill = Scene.Gradient.Linear({
+const chrome: Scene.Paint = Scene.Paint.Linear({
   from: { x: 0, y: 73 },
   to: { x: 0, y: 243 },
   stops: [
@@ -306,7 +306,7 @@ export const Demo: Part<typeof DemoMarks.Type> = (h, now, ctx, marks) => {
                         fontSize: 230,
                         fill: chrome,
                         font: Black,
-                        stroke: { color: "#0B0B2E", width: 8, join: "round" },
+                        stroke: { paint: "#0B0B2E", width: 8, join: "round" },
                         textAlign: "center",
                         translate: { x: 0, y: -Math.abs(Math.sin(seconds * 4.8 + index * 0.6)) * 70 },
                         transform: { scaleX: 1 + 0.12 * Math.sin(seconds * 6 + index), skewX: -10 },
@@ -321,7 +321,7 @@ export const Demo: Part<typeof DemoMarks.Type> = (h, now, ctx, marks) => {
         .geometry({ at: { x: 0, y: 930 }, path: { d: wave(seconds * 7.5), offset: scroll } })
         .style({
           fontSize: 52,
-          fill: Scene.Gradient.Linear({
+          fill: Scene.Paint.Linear({
             from: { x: 0, y: -50 },
             to: { x: 0, y: 10 },
             stops: [
@@ -405,7 +405,7 @@ export const Triangles: Part<typeof TriangleMarks.Type> = (h, now, ctx, marks) =
         .style({ fill: "#FFFFFF" }),
       h.path
         .source(`M ${at.x} ${at.y} L ${end.x} ${end.y} L ${end.x + side * 30} ${end.y}`)
-        .style({ stroke: { color: "#FFFFFF", width: 3, dash: [400, 400], dashOffset: 400 * (1 - shown) } }),
+        .style({ stroke: { paint: "#FFFFFF", width: 3, dash: [400, 400], dashOffset: 400 * (1 - shown) } }),
       h.group
         .geometry({
           at: { x: end.x + side * (40 - 14), y: end.y + 11 },
@@ -415,7 +415,7 @@ export const Triangles: Part<typeof TriangleMarks.Type> = (h, now, ctx, marks) =
         .style({
           fill: "#0B0B1A",
           radius: 4,
-          stroke: { color: "#FFFFFF", width: 2, opacity: 0.6 * 0.85 },
+          stroke: { paint: "#FFFFFF", width: 2, opacity: 0.6 * 0.85 },
           fillOpacity: 0.85,
           opacity: clamp01(shown * 2 - 1),
         })
@@ -440,7 +440,7 @@ export const Triangles: Part<typeof TriangleMarks.Type> = (h, now, ctx, marks) =
           const length = Math.hypot(dx, dy) || 1
           const end = { x: 120 + (dx / length) * 64, y: 960 + (dy / length) * 64 }
           return [
-            h.path.source(`M 120 960 L ${end.x} ${end.y}`).style({ stroke: { color, width: 5, cap: "round" } }),
+            h.path.source(`M 120 960 L ${end.x} ${end.y}`).style({ stroke: { paint: color, width: 5, cap: "round" } }),
             h.label
               .geometry({
                 at: { x: end.x + (dx / length) * 18, y: end.y + (dy / length) * 18 + 9 },
@@ -453,7 +453,7 @@ export const Triangles: Part<typeof TriangleMarks.Type> = (h, now, ctx, marks) =
   return h.group(
     h.rect
       .style({
-        fill: Scene.Gradient.Linear({
+        fill: Scene.Paint.Linear({
           from: { x: 0, y: 0 },
           to: { x: 0, y: height },
           stops: [
@@ -498,7 +498,7 @@ export const Triangles: Part<typeof TriangleMarks.Type> = (h, now, ctx, marks) =
       text: "1995",
       font: Black,
       fill: "#FFFFFF",
-      stroke: { color: "#7B2CBF", width: 14 },
+      stroke: { paint: "#7B2CBF", width: 14 },
       size: 240,
     }),
   )

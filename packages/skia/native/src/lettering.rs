@@ -153,10 +153,10 @@ pub(crate) fn draw(
             canvas.save_layer(&SaveLayerRec::default().paint(&layer));
         }
         if let Some(outline) = outline {
-            run.paint.draw(canvas, outline)?;
+            run.paint.draw(canvas, frame, outline)?;
         }
         if let Some((font, id, m)) = color {
-            run.paint.draw_color_glyph(canvas, font, id, m)?;
+            run.paint.draw_color_glyph(canvas, frame, font, id, m)?;
         }
         canvas.restore_to_count(saved);
         anyhow::Ok(())
@@ -256,10 +256,10 @@ pub(crate) fn draw_paragraph(
             canvas.save_layer(&SaveLayerRec::default().paint(&layer));
         }
         if let Some(outline) = outline {
-            run.paint.draw(canvas, outline)?;
+            run.paint.draw(canvas, frame, outline)?;
         }
         if let Some((font, id, m)) = color {
-            run.paint.draw_color_glyph(canvas, font, id, m)?;
+            run.paint.draw_color_glyph(canvas, frame, font, id, m)?;
         }
         canvas.restore_to_count(saved);
         anyhow::Ok(())
@@ -381,7 +381,10 @@ mod tests {
                     (a.right, b.right),
                     (a.bottom, b.bottom),
                 ] {
-                    assert!((a - b).abs() <= 1e-4 * size, "glyph {id} at {size}: {a} {b}");
+                    assert!(
+                        (a - b).abs() <= 1e-4 * size,
+                        "glyph {id} at {size}: {a} {b}"
+                    );
                 }
             }
         }
