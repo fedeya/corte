@@ -5,10 +5,9 @@ import type * as FileSystem from "effect/FileSystem"
 import type * as Path from "effect/Path"
 import * as Result from "effect/Result"
 import * as Schema from "effect/Schema"
-import { load } from "./internal/mesh-files.ts"
 import type { SpaceError } from "./internal/space-errors.ts"
 import * as Spatial from "./effect-ui/space.ts"
-import { source } from "./internal/space-source.ts"
+import { load, source } from "./internal/space-source.ts"
 import * as M from "./internal/space-math.ts"
 import { materialOver, runsOf, surfaceOf } from "./internal/space-surfaces.ts"
 import { Color as Tint, Opaque as Color } from "./internal/color.ts"
@@ -2083,7 +2082,7 @@ export const make = <
 ): Spatial.Library<{ name: N; meshes: M; inputs: Spatial.InputMap<I>; textures: A; normals: B; panoramas: P }> => {
   const { inputs = {}, ...resources } = options
   const roles = inputs === "dynamic" ? {} : { inputs: Object.keys(inputs), roles: inputs }
-  return Spatial.catalog(source<string, string>(name, { ...resources, ...roles }))
+  return Spatial.catalog(source<string, string>(name, { ...resources, ...roles }), Object.keys(resources.meshes))
 }
 
 /**

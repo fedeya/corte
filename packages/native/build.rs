@@ -8,7 +8,7 @@ fn main() {
         return;
     }
 
-    // Generate only the calls used by the MP4 writer. Resolve them together at
+    // Generate only the calls used by the MP4 writer and packet reader. Resolve them together at
     // runtime so that even an installation with just the executable can load corte.
     let mut builder = bindgen::Builder::default()
         .header_contents(
@@ -30,6 +30,8 @@ fn main() {
         .allowlist_function("av_packet_(alloc|free|rescale_ts)|av_image_copy_plane")
         .allowlist_function("av_frame_(alloc|get_buffer|make_writable|free)")
         .allowlist_function("avformat_(alloc_output_context2|new_stream|free_context|write_header)")
+        .allowlist_function("av_find_input_format|avformat_(open_input|close_input)")
+        .allowlist_function("av_read_frame|av_packet_unref")
         .allowlist_function("avio_(open|closep)|av_interleaved_write_frame|av_write_trailer")
         .dynamic_library_name("Av")
         .dynamic_link_require_all(true)

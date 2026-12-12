@@ -22,7 +22,6 @@ import {
   TextureSizeError,
   TextureUnreadableError,
 } from "./space-errors.ts"
-import { load } from "./mesh-files.ts"
 import * as Gpu from "./space-gpu.ts"
 import { type Capture, instances } from "./space-instances.ts"
 import * as M from "./space-math.ts"
@@ -41,6 +40,13 @@ import {
   type Surface,
 } from "../space.ts"
 const spaceError = (reason: SpaceError["reason"]) => new SpaceError({ reason })
+
+// Importing a film should not initialize the file decoders for procedural meshes.
+export const load = (reference: MeshFile) =>
+  Effect.tryPromise({
+    try: () => import("./mesh-files.ts"),
+    catch: (cause) => spaceError(new MeshUnreadableError({ path: String(reference.path), cause })),
+  }).pipe(Effect.flatMap((files) => files.load(reference)))
 
 /** The pictures a surface holds, and what an error that one can't be read calls it. */
 const surfacePictures = [

@@ -29,7 +29,11 @@ export interface Instances {
 
 const freeze = (value: unknown): void => {
   if (typeof value !== "object" || value === null || Object.isFrozen(value)) return
-  for (const child of Object.values(value)) freeze(child)
+  if (Array.isArray(value)) {
+    for (const child of value) freeze(child)
+  } else if (Predicate.isObject(value)) {
+    for (const key in value) if (Object.hasOwn(value, key)) freeze(value[key])
+  }
   Object.freeze(value)
 }
 
@@ -45,14 +49,18 @@ const same = (a: unknown, b: unknown): boolean => {
   return keys.length === Object.keys(a).length && keys.every((key) => Object.hasOwn(a, key) && same(a[key], b[key]))
 }
 
-const surfaceKeys = (thing: Thing) =>
-  Object.keys(thing).filter((key) => key !== "position" && key !== "rotation" && key !== "scale")
+const isTransform = (key: string) => key === "position" || key === "rotation" || key === "scale"
 
 const sameSurface = (before: Thing, next: Thing) => {
   const a: Schema.JsonObject = before
   const b: Schema.JsonObject = next
-  const keys = surfaceKeys(before)
-  return keys.length === surfaceKeys(next).length && keys.every((key) => Object.hasOwn(b, key) && same(a[key], b[key]))
+  for (const key in a) {
+    if (!isTransform(key) && Object.hasOwn(a, key) && (!Object.hasOwn(b, key) || !same(a[key], b[key]))) return false
+  }
+  for (const key in b) {
+    if (!isTransform(key) && Object.hasOwn(b, key) && !Object.hasOwn(a, key)) return false
+  }
+  return true
 }
 
 const reuse = (base: Parts, input: Parts) => {
