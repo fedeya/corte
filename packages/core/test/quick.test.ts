@@ -1,6 +1,6 @@
 import { describe, expect, it } from "@effect/vitest"
 import { Effect, Exit, Option, Schema, SchemaAST, SchemaGetter } from "effect"
-import { Scene } from "corte-video"
+import { Scene, Space } from "corte-video"
 import * as Quick from "../src/internal/quick.ts"
 
 // A quick decoder may only say what Schema says: for any value, when it answers, Schema passes the
@@ -297,6 +297,17 @@ describe("Quick.decoder", () => {
       expect(answered).toBe(passing)
       expect(passing).toBeGreaterThan(300)
       expect(passing).toBeLessThan(1200)
+    })
+
+    it(`says what Schema says of meshes and their placements, ${mode}`, () => {
+      for (const schema of [Space.Thing, Space.Instance]) {
+        const inputs = inputsOf(schema, 13, 600)
+        const { answered, passing, differing, left } = compared(schema, options, inputs)
+        expect(differing).toEqual([])
+        expect(left).toEqual([])
+        expect(answered).toBe(passing)
+        expect(passing).toBeGreaterThan(0)
+      }
     })
 
     it(`says what Schema says of scenes, ${mode}`, () => {

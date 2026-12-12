@@ -2,6 +2,9 @@ import * as Effect from "effect/Effect"
 import * as ChildProcess from "effect/process/ChildProcess"
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner"
 import * as Schema from "effect/Schema"
+import * as Native from "@corte/core/internal/native"
+import * as Path from "effect/Path"
+import * as Predicate from "effect/Predicate"
 
 // What each shot of a written movie weighs: the bytes the encoder gave its frames, read back from
 // the file. A shot of grain, noise or fast detail takes many more bits than a still title, and
@@ -53,6 +56,26 @@ export const frameBytes = (file: string) =>
     // Packets come in decoding order; a frame's place in the film is its place in showing order.
     return [...packets].sort((a, b) => (a.pts ?? 0) - (b.pts ?? 0)).map((packet) => packet.size)
   }).pipe(Effect.orElseSucceed(() => undefined))
+
+type MovieFrameBytes = (file: string, count: number) => Promise<Uint32Array | null>
+const decodeReader = Schema.decodeUnknownEffect(
+  Schema.Struct({ movieFrameBytes: Schema.declare((value): value is MovieFrameBytes => Predicate.isFunction(value)) }),
+)
+const decodeSizes = Schema.decodeUnknownEffect(Schema.instanceOf(Uint32Array))
+
+// The same FFmpeg libraries used for encoding can also demux a finished MP4
+// or MOV. Keep ffprobe for other containers and standalone FFmpeg installs.
+export const writtenFrameBytes = (file: string, count: number) => {
+  if (!/\.(mp4|mov)$/i.test(file)) return frameBytes(file)
+  return Effect.gen(function* () {
+    const path = yield* Path.Path
+    const { exports } = yield* Native.open
+    const { movieFrameBytes } = yield* decodeReader(exports)
+    const result = yield* Effect.tryPromise(() => movieFrameBytes(path.resolve(file), count))
+    const sizes = yield* decodeSizes(result)
+    return sizes.length === count ? Array.from(sizes) : yield* frameBytes(file)
+  }).pipe(Effect.catch(() => frameBytes(file)))
+}
 
 /** What a shot's frames weigh in the file. */
 export interface Weight {
