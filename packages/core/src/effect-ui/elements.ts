@@ -897,13 +897,9 @@ class PixelsBuilder<Msg> extends Pixels<Msg> {
   }
 }
 
-interface SpaceStart<Msg> {
-  key(key: string): this
-  geometry(geometry: GeometryInput): this
-  id(id: string): this
-  style(style: EffectsInput & Input<typeof Scene.PixelsStyle>): this
+interface SpaceTag<Msg> {
   /** A spatial world, with a video drawing for each of its catalog's inputs. */
-  source<
+  <
     T extends Spatial.Catalog,
     R,
     Clock extends boolean,
@@ -915,11 +911,14 @@ interface SpaceStart<Msg> {
       : string extends keyof T["inputs"]
         ? [inputs?: X]
         : [inputs: InputsOf<keyof NoInfer<T>["inputs"] & string, X> & Record<keyof NoInfer<T>["inputs"], unknown>]
-  ): [Clock] extends [never]
-    ? Pixels<Msg, R | TextureRequirements<X>>
-    : [Clock] extends [true]
-      ? SpacePicture<Msg, R | TextureRequirements<X>>
-      : Pixels<Msg, R | TextureRequirements<X>>
+  ): SpaceDrawing<Msg, R | TextureRequirements<X>, Clock>
+}
+
+// Keep the clock through both fluent layout helpers and Effect UI's forward.
+type SpaceDrawing<Msg, R, Clock extends boolean> = SpaceLayer<Msg, R, Clock> &
+  ([Clock] extends [never] ? unknown : [Clock] extends [true] ? Pick<SpacePicture<Msg, R>, "shutter"> : unknown)
+interface SpaceLayer<Msg, R, Clock extends boolean> extends Pixels<Msg, R> {
+  readonly "~With"?: SpaceDrawing<Msg, R | this["~Add"], Clock>
 }
 class SpacePicture<Msg, R = never> extends Pixels<Msg, R> {
   declare readonly "~With"?: SpacePicture<Msg, R | this["~Add"]>
@@ -928,8 +927,10 @@ class SpacePicture<Msg, R = never> extends Pixels<Msg, R> {
     return this.prop("exposure", decodeShutter(options))
   }
 }
+// Each call binds one world and its named drawings. The returned builder holds the
+// video layout and exposure, including properties chained after the call.
 class SpaceBuilder<Msg> extends SpacePicture<Msg> {
-  source<T extends Spatial.Catalog, R>(
+  children<T extends Spatial.Catalog, R>(
     world: Spatial.Entry<T, "world", R, boolean>,
     inputs: Readonly<Record<string, Texture<Msg, unknown>>> = {},
   ) {
@@ -992,7 +993,7 @@ interface Tags<Msg> {
   readonly image: Needs<Image<Msg>, "source">
   readonly video: Needs<VideoClip<Msg>, "source" | "time", { readonly clip: "source" | "time" }>
   readonly pixels: PixelsStart<Msg>
-  readonly space: SpaceStart<Msg>
+  readonly space: SpaceTag<Msg>
 }
 
 /**
@@ -1019,7 +1020,7 @@ const vocabulary: View.Vocabulary<Elements> = {
     image: new Image("image"),
     video: new VideoClip("video"),
     pixels: new PixelsBuilder("pixels"),
-    space: new SpaceBuilder("space"),
+    space: View.shorthand(new SpaceBuilder("space")),
   },
   textParents,
 }

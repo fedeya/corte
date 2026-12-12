@@ -68,20 +68,17 @@ const Table = Studio.view({
         h.group
           .rotation([0, turn, 0])
           .children(
-            h.mesh.source("table").position([0, -0.1, 0]).material({ color: "#77716B", roughness: 0.45 }),
-            h.mesh.source("ball").position([-1.35, 0.55, 0.5]).material({ roughness: 0.02, metalness: 1 }),
-            h.mesh
-              .source("ball")
-              .position([1.35, 0.55, 0.5])
-              .material({ color: "#E8B04A", roughness: 0.3, metalness: 1 }),
-            h.mesh.source("teapot").position([0, 0, -0.7]).material({ color: "#D8CCBE" }),
+            h.mesh("table").position([0, -0.1, 0]).material({ color: "#77716B", roughness: 0.45 }),
+            h.mesh("ball").position([-1.35, 0.55, 0.5]).material({ roughness: 0.02, metalness: 1 }),
+            h.mesh("ball").position([1.35, 0.55, 0.5]).material({ color: "#E8B04A", roughness: 0.3, metalness: 1 }),
+            h.mesh("teapot").position([0, 0, -0.7]).material({ color: "#D8CCBE" }),
           ),
       )
   },
 })
 const Turntable = Video.view({
   name: "Turntable",
-  view: (h) => h.space.source(Table(h, {})).geometry({ width: "fill", height: "fill" }),
+  view: (h) => h.space(Table(h, {})).geometry({ width: "fill", height: "fill" }),
 })
 
 export default Film.entry(

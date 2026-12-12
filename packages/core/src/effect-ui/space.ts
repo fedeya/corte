@@ -118,7 +118,7 @@ interface Tags<T extends Catalog> {
   readonly group: Omit<Group<T>, never> & {
     <const C extends Children<T>>(...xs: C): Group<T, Needs<C[number]>, ClockOf<C[number]>>
   }
-  readonly mesh: { source(name: T["meshes"]): Model<T> }
+  readonly mesh: (name: T["meshes"]) => Model<T>
   readonly pointLight: Light<T, { position: Space.Vec3; style: Point }>
   readonly spotLight: Light<T, { position: Space.Vec3; target: Target; style: Spot }>
   readonly world: { camera(value: Space.Camera): World<T> }
@@ -219,7 +219,8 @@ export const catalog = <T extends Catalog>(binding: Binding): Library<T> => {
     }
   }
   class Mesh extends Placed {
-    source(mesh: T["meshes"]) {
+    declare readonly "~With"?: Mesh
+    children(mesh: T["meshes"]) {
       return this.prop("mesh", mesh)
     }
     material(value: Paint<T>) {
@@ -274,7 +275,7 @@ export const catalog = <T extends Catalog>(binding: Binding): Library<T> => {
   }
   const tags = {
     group: View.shorthand(new Cluster("space-group")),
-    mesh: new Mesh("space-mesh"),
+    mesh: View.shorthand(new Mesh("space-mesh")),
     pointLight: new PointLight("space-point"),
     spotLight: new SpotLight("space-spot"),
     world: new Root("space-world"),

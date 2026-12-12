@@ -113,9 +113,9 @@ export const PampaView = <R, Clock extends boolean>(
   textures: { readonly skin: Video.Texture },
   box?: typeof frameBox,
 ) =>
-  h.space
+  h
+    .space(world, { vane: Vane(h), ...textures })
     .geometry(box === undefined ? full : { at: { x: box.x, y: box.y }, width: box.width, height: box.height })
-    .source(world, { vane: Vane(h), ...textures })
 
 /** `content` seen through the trip: drawn first to a texture, then bent by `Viaje`. */
 export const TripView = (h: Video.H, params: Trip, content: ReadonlyArray<Video.Content>, resolution = 1) =>

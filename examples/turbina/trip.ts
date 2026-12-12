@@ -351,8 +351,7 @@ export const Manada = Video.view({
       .camera(camera)
       .environment({ ...night })
       .children(
-        Pampa.mesh
-          .source("checkerfloor")
+        Pampa.mesh("checkerfloor")
           .rotation([-90, 0, 0])
           .shadow(false)
           .material({

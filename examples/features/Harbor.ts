@@ -23,7 +23,7 @@ const brass = "#F5B451"
 const ink = "#142239"
 const white = "#FFEDC6"
 const drum = (y: number, width: number, height: number, color: string) =>
-  Port.mesh.source("drum").position([0, y, 0]).scale([width, height, width]).material({ color })
+  Port.mesh("drum").position([0, y, 0]).scale([width, height, width]).material({ color })
 
 const Swivel = Port.view({
   name: "Swivel",
@@ -53,18 +53,16 @@ const Lighthouse = Port.view({
       Array.from({ length: 6 }, (_, i) =>
         h.group
           .rotation([0, i * 60, 0])
-          .children(
-            h.mesh.source("block").scale([0.038, 0.64, 0.038]).position([0, 3.43, 0.47]).material({ color: ink }),
-          ),
+          .children(h.mesh("block").scale([0.038, 0.64, 0.038]).position([0, 3.43, 0.47]).material({ color: ink })),
       ),
-      h.mesh.source("roof").position([0, 3.74, 0]).material({ color: h.props.stripe }),
+      h.mesh("roof").position([0, 3.74, 0]).material({ color: h.props.stripe }),
       drum(4.19, 0.08, 0.3, brass),
       Swivel(h, {
         props: { phase: h.props.phase },
         slots: {
           lamp: h.group(
-            h.mesh.source("bulb").position([0, 0, 0.26]).material({ color: brass, emission: 7 }),
-            h.mesh.source("drum").rotation([90, 0, 0]).scale([0.52, 0.36, 0.52]).material({ color: ink }),
+            h.mesh("bulb").position([0, 0, 0.26]).material({ color: brass, emission: 7 }),
+            h.mesh("drum").rotation([90, 0, 0]).scale([0.52, 0.36, 0.52]).material({ color: ink }),
             h.spotLight
               .position([0, 0, 0.58])
               .target({ local: [0, -3.5, 2.8] })
@@ -95,7 +93,7 @@ const Harbor = Port.view({
         fog: { near: 13, far: 29, color: "#254B69" },
       })
       .children(
-        h.mesh.source("sea").rotation([-90, 0, 0]).material({ color: "#286980", roughness: 0.52 }),
+        h.mesh("sea").rotation([-90, 0, 0]).material({ color: "#286980", roughness: 0.52 }),
         h.group
           .position([-2.35, 0, 0.65])
           .children(Lighthouse(h, { key: "west", props: { stripe: "#EF4B39", phase: 25 } })),
@@ -106,8 +104,8 @@ const Harbor = Port.view({
           const x = 18 * (Animation.random(32, i, 0) - 0.5)
           const z = 15 * Animation.random(32, i, 1) - 10
           const wave = Math.sin(2 * z + Math.PI * t)
-          return h.mesh
-            .source("block")
+          return h
+            .mesh("block")
             .position([x, 0.018 + 0.012 * wave, z])
             .scale([0.12 + 0.55 * Animation.random(32, i, 2), 0.02, 0.055])
             .shadow(false)
@@ -116,10 +114,7 @@ const Harbor = Port.view({
       )
   },
 })
-const Beacons = Video.view({
-  name: "Beacons",
-  view: (h) => h.space.source(Harbor(h, {})).shutter({ samples: 3, open: 0.5 }),
-})
+const Beacons = Video.view({ name: "Beacons", view: (h) => h.space(Harbor(h, {})).shutter({ samples: 3, open: 0.5 }) })
 export default Film.entry(
   Film.make({
     video: { width: 960, height: 540, fps: 30 },

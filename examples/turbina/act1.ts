@@ -252,8 +252,7 @@ export const missing = (seconds: number, at: Vec3 = cubeAt): Entry => {
   const glitch = glitching(seconds)
   // While it glitches it twitches: somewhere new on every frame of the film.
   const jitter = glitch ? 0.04 * (Animation.random(89, Math.round(seconds * fps)) - 0.5) : 0
-  return Pampa.mesh
-    .source("cube")
+  return Pampa.mesh("cube")
     .position([at[0] + jitter, at[1] + 0.03 * Math.sin(seconds * 2.1), at[2]])
     .rotation([0, seconds * 48, glitch ? 8 : 0])
     .scale(glitch ? [1.15, 0.9, 1.1] : 1)

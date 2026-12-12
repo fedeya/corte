@@ -110,15 +110,13 @@ const Chess = Video.view({
     const jumping = Video.within(now, { start: jump })
     const jumped = Animation.progress(now, { start: jump, length: "0.8 seconds" }, { easing: Easing.easeInOut })
     const squares = Array.from({ length: 64 }, (_, index) =>
-      Board.mesh
-        .source("square")
+      Board.mesh("square")
         .position(at(index % 8, Math.floor(index / 8), 0))
         .scale([1, 0.2, 1])
         .material({ color: ((index % 8) + Math.floor(index / 8)) % 2 === 0 ? "#5A4A3C" : "#CBBFA9" }),
     )
     const pieces = lineup.map(([mesh, file, rank, color]) =>
-      Board.mesh
-        .source(mesh)
+      Board.mesh(mesh)
         .position(mesh === "pawn" && file === 4 && rank === 1 ? jumpAt(jumped) : at(file, rank))
         .material({ color }),
     )
@@ -147,8 +145,8 @@ const Chess = Video.view({
         .geometry({ width: "fill", height: "fill" })
         .style({ resolution: 1 / 3, sampling: "pixelated", filters: [Filters.Dither.with({ palette: [ink, paper] })] })
         .children(
-          h.space
-            .source(
+          h
+            .space(
               Board.world
                 .camera(camera)
                 .environment({
@@ -157,11 +155,7 @@ const Chess = Video.view({
                   light: { direction: [-0.6, 1.4, 0.8], ambient: 0.1 },
                 })
                 .children(
-                  Board.mesh
-                    .source("base")
-                    .position([0, -0.35, 0])
-                    .scale([8.6, 0.5, 8.6])
-                    .material({ color: "#2E211C" }),
+                  Board.mesh("base").position([0, -0.35, 0]).scale([8.6, 0.5, 8.6]).material({ color: "#2E211C" }),
                   ...squares,
                   ...pieces,
                 ),

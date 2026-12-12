@@ -332,8 +332,7 @@ it.effect.skipIf(!spaceReady)("draws a named video input on a 3D screen at its o
       inputs: { program: "texture" },
     })
     const world = TV.world.camera(front).children(
-      TV.mesh
-        .source("screen")
+      TV.mesh("screen")
         .material({ color: "#00FF00" })
         .materials({ Glass: { color: "#FFFFFF", unlit: true } })
         .materials({ Glass: { texture: "program" } }),
@@ -349,8 +348,8 @@ it.effect.skipIf(!spaceReady)("draws a named video input on a 3D screen at its o
     const Shot = Video.view({
       name: "TelevisionShot",
       view: (h) =>
-        h.space
-          .source(world, { program: Video.texture({ width: 32, height: 16 }, Program(h, {})) })
+        h
+          .space(world, { program: Video.texture({ width: 32, height: 16 }, Program(h, {})) })
           .style({ resolution: 0.5 }),
     })
     const { scene } = yield* VideoUI.prerender(Shot, {}, { width: 80, height: 80 })

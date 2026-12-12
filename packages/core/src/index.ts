@@ -182,7 +182,7 @@ export * as Speech from "./speech/speech.ts"
 export * as Sound from "./sound.ts"
 /**
  * 3D views with named meshes, materials and lights. Compose the parts under a camera,
- * animate them on the film clock and draw the world with `h.space.source`.
+ * animate them on the film clock and draw the world with `h.space`.
  *
  * @category authoring
  */

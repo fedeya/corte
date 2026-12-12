@@ -8,15 +8,13 @@ const flat = { unlit: true } as const
 
 // Rubber-hose arms and legs, and white gloves and shoes.
 const limb = (x: number, y: number, tilt: number, length: number) =>
-  Clac3D.mesh
-    .source("limb")
+  Clac3D.mesh("limb")
     .position([x, y, 0])
     .rotation([0, 0, tilt])
     .scale([1, length, 1])
     .material({ color: ink, ...toon })
 const ball = (x: number, y: number, z: number, scale: Vec3) =>
-  Clac3D.mesh
-    .source("ball")
+  Clac3D.mesh("ball")
     .position([x, y, z])
     .scale(scale)
     .material({ color: paper, ...toon })
@@ -70,20 +68,17 @@ const Puppet = Clac3D.view({
         outline: { color: ink, width: 3 },
       })
       .children(
-        h.mesh
-          .source("floor")
-          .rotation([-90, 0, 0])
-          .material({ color: mid }),
-        h.mesh
-          .source("slate")
+        h.mesh("floor").rotation([-90, 0, 0]).material({ color: mid }),
+        h
+          .mesh("slate")
           .position([0, 2.95, 0])
           .material({ color: dark, ...toon }),
-        h.mesh
-          .source("face")
+        h
+          .mesh("face")
           .position([0, 2.95, 0.36])
           .material({ color: paper, texture: "face", ...flat }),
-        h.mesh
-          .source("stick")
+        h
+          .mesh("stick")
           .position([0, 4.5, 0])
           .material({ color: paper, texture: "stick", ...flat }),
         // The top stick hinges at its left end, and the beret rides on it.
@@ -91,12 +86,12 @@ const Puppet = Clac3D.view({
           .position([-1.62, 4.74, 0])
           .rotation([0, 0, jaw])
           .children(
-            h.mesh
-              .source("stick")
+            h
+              .mesh("stick")
               .position([1.7, 0.24, 0])
               .material({ color: paper, texture: "stick", ...flat }),
-            h.mesh
-              .source("ball")
+            h
+              .mesh("ball")
               .position([1.75, 0.62, 0])
               .scale([2, 0.62, 1.8])
               .material({ color: ink, ...toon }),
@@ -108,9 +103,7 @@ const Puppet = Clac3D.view({
 const Turn = Video.view({
   name: "Turn",
   view: (h) =>
-    h.space
-      .source(Puppet(h, {}))
-      .geometry({ width: "fill", height: "fill" }),
+    h.space(Puppet(h, {})).geometry({ width: "fill", height: "fill" }),
 })
 // #endregion
 

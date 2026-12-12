@@ -608,9 +608,9 @@ export const Swirl = Video.view({
   Use distinct `.key(...)` values for repeated instances of a source with the same input names.
   For an independent size, pass `{ screen: Video.texture({ width: 640, height: 360 }, scene) }`. A compile error names the line in `sksl`.
 - **`const Set = Space.make(name, { meshes, textures, normalMaps, panoramas })`** names the resources shared by 3D components. Use `Space.box`, `plane`, `sphere`, `cylinder`, `lathe`, `extrude`, `tube`, `sweep`, `combine`, `text` and `file(url)` for OBJ, glTF and GLB.
-- `Set.view({ name, props, reads, slots, view })` defines a piece or a world. In its view use `h.mesh.source("car").position(p).material({ color })` and `h.group.rotation(turn).children(...parts)`. Helpers take `Space.H<typeof Set>`. Use the catalog's own builders for static parts.
+- `Set.view({ name, props, reads, slots, view })` defines a piece or a world. In its view use `h.mesh("car").position(p).material({ color })` and `h.group.rotation(turn).children(...parts)`. Helpers take `Space.H<typeof Set>`. Use the catalog's own builders for static parts.
 - `h.world.camera(camera).environment({ light, sky, fog, bloom, outline, tone, exposure }).children(...parts)` draws a world. Put `h.pointLight.position(p).style({ color, range })` or `h.spotLight.position(p).target({ local: q }).style({ color, range, angle })` in any group. Use `{ world: q }` when the target stays fixed.
-- In a Video view use `h.space.source(World(h, {}))`. For live textures declare `inputs: { screen: "texture" }` in `Space.make`, then `.material({ texture: "screen" })` and `h.space.source(World(h, {}), { screen: drawing })`. A map of normals takes `"normalMap"`. If the set of names varies by frame, use `inputs: "dynamic"`.
+- In a Video view use `h.space(World(h, {}))`. For live textures declare `inputs: { screen: "texture" }` in `Space.make`, then `.material({ texture: "screen" })` and `h.space(World(h, {}), { screen: drawing })`. A map of normals takes `"normalMap"`. If the set of names varies by frame, use `inputs: "dynamic"`.
 - **Color is linear light**, as in Blender: half the light shows as `#BCBCBC`, so `ambient` (0.07)
   and bloom's `threshold` are small. Light past white clips: `tone: "agx"` with `exposure` in
   stops, or `"neutral"`, rolls it off.
@@ -629,7 +629,7 @@ export const Swirl = Video.view({
   misspelled one fails with `InvalidPartError`, naming the ones there are. A model with holes
   where its faces point the wrong way can take `.material({ doubleSided: true })`, or
   `.materials({ Leaves: { doubleSided: true } })` just for the leaves.
-- Use `.shutter({ samples: 8, open: 0.5 })` on `h.space.source(...)` to sample views reading `Video.Time` before tone mapping. `Space.project(camera, box, point)` pins a sharp 2D label to a 3D
+- Use `.shutter({ samples: 8, open: 0.5 })` on `h.space(...)` to sample views reading `Video.Time` before tone mapping. `Space.project(camera, box, point)` pins a sharp 2D label to a 3D
   point. A world with `antialias: false` in a pixelated, dithered `h.layer` is a 1-bit world.
 
 ## The moment and marks

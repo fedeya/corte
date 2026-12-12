@@ -188,7 +188,7 @@ When porting a WGSL source, `p / canvasSize` gives the old normalized UV. Multip
 
 ## 3D
 
-Use `Space.make` to name a catalog of meshes and pictures once. Its `.view` defines a component just as `Video.view` does. A component can draw a part, such as a pawn, or a whole world with a camera. Draw the world in a video with `h.space.source`. The GPU handles light, shadows, fog, focus and motion blur.
+Use `Space.make` to name a catalog of meshes and pictures once. Its `.view` defines a component just as `Video.view` does. A component can draw a part, such as a pawn, or a whole world with a camera. Draw the world in a video with `h.space`. The GPU handles light, shadows, fog, focus and motion blur.
 
 ```ts
 import { Space, Video } from "corte-video"
@@ -212,7 +212,7 @@ export const Board = Space.make("Board", { meshes: { square: Space.box(), pawn }
 const Piece = Board.view({
   name: "Piece",
   props: Schema.Struct({ file: Schema.Finite, rank: Schema.Finite }),
-  view: h => h.mesh.source("pawn").position([h.props.file, 0, h.props.rank]),
+  view: h => h.mesh("pawn").position([h.props.file, 0, h.props.rank]),
 })
 
 const Game = Board.view({
@@ -227,7 +227,7 @@ const Game = Board.view({
       })
       .environment({ light: { direction: [-0.6, 1.4, 0.8], ambient: 0.1, shadow: { softness: 0.05 } } })
       .children(
-        h.mesh.source("square").position([0, -0.1, 0]).scale([8, 0.2, 8]).material({ color: "#CBBFA9" }),
+        h.mesh("square").position([0, -0.1, 0]).scale([8, 0.2, 8]).material({ color: "#CBBFA9" }),
         Piece(h, { key: "white", props: { file: 0.5, rank: 2.5 } }),
         Piece(h, { key: "black", props: { file: -0.5, rank: -2.5 } }),
       )
@@ -236,11 +236,26 @@ const Game = Board.view({
 
 export const Chess = Video.view({
   name: "Chess",
-  view: h => h.space.source(Game(h, {})).geometry({ width: "fill", height: "fill" }),
+  view: h => h.space(Game(h, {})).geometry({ width: "fill", height: "fill" }),
 })
 ```
 
-A misspelled mesh, a world inside a group or a piece passed to `h.space.source` fails the type check. Give siblings of the same component distinct keys. Parts without props or shared state can be built directly with `Board.mesh` and `Board.group`. The catalog and its views have the same builders.
+A misspelled mesh, a world inside a group or a piece passed to `h.space` fails the type check. Give siblings of the same component distinct keys. Inside `Board.view`, use `h.mesh("pawn")`. Inside `Video.view`, the catalog provides those same builders for an inline world. Call `h.space(world)` first, then set the drawing's size, key or style.
+
+```ts
+import { Space, Video } from "corte-video"
+
+const Board = Space.make("Board", { meshes: { cube: Space.box() } })
+
+export const Still = Video.view({
+  name: "Still",
+  view: h => h.space(
+    Board.world
+      .camera({ position: [2, 2, 4], projection: { kind: "perspective", fov: 40 } })
+      .children(Board.mesh("cube").material({ color: "#CB632B" })),
+  ).geometry({ width: 320, height: 180 }),
+})
+```
 
 | Mesh | Makes |
 |---|---|
@@ -326,7 +341,7 @@ export const Beacon = Port.view({
   view: h => Swivel(h, {
     slots: {
       body: h.group(
-        h.mesh.source("lens").material({ color: "#FFD580", emission: 3 }),
+        h.mesh("lens").material({ color: "#FFD580", emission: 3 }),
         h.spotLight.position([0, 0, 0.15]).target({ local: [0, -2, 6] })
           .style({ color: "#FFD580", angle: 32, range: 12, intensity: 4 }),
       ),
@@ -359,18 +374,18 @@ const Set = Space.make("Set", {
 })
 export const walker = (heading: number, fly: Space.Vec3) =>
   Set.group.rotation([0, heading, 0]).children(
-    Set.mesh.source("body").material({ color: "#3C6E71" }),
-    Set.mesh.source("head").position([0, 1.6, 0]).target(fly).material({ color: "#F2C9A0" }),
+    Set.mesh("body").material({ color: "#3C6E71" }),
+    Set.mesh("head").position([0, 1.6, 0]).target(fly).material({ color: "#F2C9A0" }),
   )
 
 export const car = (here: Space.Vec3, next: Space.Vec3, normal: Space.Vec3) =>
-  Set.mesh.source("car").position(here).target(next).up(normal).material({ color: "#C8312B" })
+  Set.mesh("car").position(here).target(next).up(normal).material({ color: "#C8312B" })
 
 export const pointer = (base: Space.Vec3, mark: Space.Vec3) =>
-  Set.mesh.source("cone").position(base).rotation([90, 0, 0]).target(mark).material({ color: "#E8574A" })
+  Set.mesh("cone").position(base).rotation([90, 0, 0]).target(mark).material({ color: "#E8574A" })
 
 export const rod = (a: Space.Vec3, b: Space.Vec3) =>
-  Set.mesh.source("rod").placement(Space.between(a, b, 0.1)).material({ color: "#D9DDE3" })
+  Set.mesh("rod").placement(Space.between(a, b, 0.1)).material({ color: "#D9DDE3" })
 ```
 
 | Field or helper | Says |
@@ -391,13 +406,13 @@ import { Space } from "corte-video"
 
 const Shelf = Space.make("Shelf", { meshes: { ball: Space.sphere(), box: Space.box() } })
 export const samples = Shelf.group(
-  Shelf.mesh.source("ball").position([-3, 1, 0]).material({ color: "#E6E9EE", roughness: 0.15, metalness: 1 }),
-  Shelf.mesh.source("box").position([-1, 0.5, 0]).material({ color: "#E8574A", roughness: 0.45 }),
-  Shelf.mesh.source("ball").position([1, 1, 0]).material({ color: "#BFE6FF", roughness: 0.05, opacity: 0.2 }),
-  Shelf.mesh.source("box").position([3, 0.5, 0]).material({ color: "#4AF2FF", emission: 4 }),
-  Shelf.mesh.source("ball").position([5, 1, 0]).material({ toon: 3 }),
-  Shelf.mesh.source("ball").position([7, 1, 0]).material({ color: "#B0102A", roughness: 0.5, metalness: 0.8, coat: {} }),
-  Shelf.mesh.source("box").position([9, 0.5, 0]).material({ color: "#7A4A22", roughness: 0.9, coat: { roughness: 0.15 } }),
+  Shelf.mesh("ball").position([-3, 1, 0]).material({ color: "#E6E9EE", roughness: 0.15, metalness: 1 }),
+  Shelf.mesh("box").position([-1, 0.5, 0]).material({ color: "#E8574A", roughness: 0.45 }),
+  Shelf.mesh("ball").position([1, 1, 0]).material({ color: "#BFE6FF", roughness: 0.05, opacity: 0.2 }),
+  Shelf.mesh("box").position([3, 0.5, 0]).material({ color: "#4AF2FF", emission: 4 }),
+  Shelf.mesh("ball").position([5, 1, 0]).material({ toon: 3 }),
+  Shelf.mesh("ball").position([7, 1, 0]).material({ color: "#B0102A", roughness: 0.5, metalness: 0.8, coat: {} }),
+  Shelf.mesh("box").position([9, 0.5, 0]).material({ color: "#7A4A22", roughness: 0.9, coat: { roughness: 0.15 } }),
 )
 ```
 
@@ -426,7 +441,7 @@ export const dusk = Yard.world.camera({ position: [0, 1, 6], projection: { kind:
   bloom: { strength: 0.9, threshold: 1, radius: 30 },
   rays: { strength: 0.5 },
 }).children(
-  Yard.mesh.source("box"),
+  Yard.mesh("box"),
   Yard.pointLight.position([2.6, 0.8, 1.2]).style({ color: "#FF4FA8", intensity: 2.5, range: 4 }),
   Yard.spotLight.position([-3, 4, 2]).target({ world: [-1.6, 0, 0] })
     .style({ color: "#9FE8FF", intensity: 3, range: 9, angle: 35, shadow: true }),
@@ -453,9 +468,9 @@ const Bottle = Showroom.view({
   view: h => h.world
     .camera({ position: [0, 1, 5], target: [0, 1, 0], projection: { kind: "perspective", fov: 30 } })
     .environment({ sky: { kind: "panorama", panorama: "studio", rotation: [0, h.reads.time.age * 8, 0], blur: 0.6 }, tone: "neutral" })
-    .children(h.mesh.source("bottle")),
+    .children(h.mesh("bottle")),
 })
-export const Product = Video.view({ name: "Product", view: h => h.space.source(Bottle(h, {})) })
+export const Product = Video.view({ name: "Product", view: h => h.space(Bottle(h, {})) })
 ```
 
 | Field | Says |
@@ -494,7 +509,7 @@ A mesh's own `colors` and a glTF's colors are linear light already, as glTF says
 
 A thing's `texture` names a picture the source holds: straight RGBA made in code, or an image file through `Space.image`. White things show a texture as it is; a `color` tints it. Clear parts of a texture are holes, so a sprite on a card is a cutout that casts its own shadow.
 
-A live scene can paint a screen. Name each drawing in `inputs` and supply it to `h.space.source`. Each entry says whether to read colors (`"texture"`) or directions (`"normalMap"`). If the set of names changes between frames, declare `inputs: "dynamic"` and pass the drawings for that frame. With dynamic names, the renderer checks the references at draw time. Use `Video.texture({ width, height }, drawing)` to lay it out at its own resolution.
+A live scene can paint a screen. Name each drawing in `inputs` and supply it to `h.space`. Each entry says whether to read colors (`"texture"`) or directions (`"normalMap"`). If the set of names changes between frames, declare `inputs: "dynamic"` and pass the drawings for that frame. With dynamic names, the renderer checks the references at draw time. Use `Video.texture({ width, height }, drawing)` to lay it out at its own resolution.
 
 ```ts
 import { Space, Video } from "corte-video"
@@ -512,14 +527,14 @@ export const Living = Video.view({
   name: "Living",
   reads: { time: Video.Time },
   view: (h) =>
-    h.space
-      .source(
+    h
+      .space(
         Room.world
           .camera({ position: [0, 1.6, 5], target: [0, 1, 0], projection: { kind: "perspective", fov: 40 } })
           .environment({ light: { direction: [0.4, 1, 0.6], ambient: 0.13 } })
           .children(
-            Room.mesh.source("floor").rotation([-90, 0, 0]).material({ texture: "tiles" }),
-            Room.mesh.source("screen").position([0, 1.2, 0]).material({ texture: "screen", unlit: true }),
+            Room.mesh("floor").rotation([-90, 0, 0]).material({ texture: "tiles" }),
+            Room.mesh("screen").position([0, 1.2, 0]).material({ texture: "screen", unlit: true }),
           ),
         {
           screen: Video.texture({ width: 960, height: 540 }, [
@@ -548,14 +563,14 @@ export const Shop = Space.make("Shop", {
   normalMaps: { grain: Space.image(new URL("./leather-normal.png", import.meta.url)) },
 })
 
-export const bag = Shop.mesh.source("bag").material({
+export const bag = Shop.mesh("bag").material({
   texture: "leather", normalMap: "grain", roughness: 0.6, normalScale: 1.5,
 })
 ```
 
 Each pixel of a normal map is a direction, as glTF, three.js and Blender keep them: red tilts the surface toward the right of the picture, green toward its top, and blue is how much it still faces out, so the flat lilac-blue `#8080FF` leaves it as it is. Its numbers are read as they are, not as colors, which is why normal maps go apart from textures; a name in the wrong one fails, saying where it goes. A map made the other way up, green toward the bottom as DirectX's are, shows its relief upside down along one direction, and nothing fails to say so: libraries such as Poly Haven and ambientCG offer both, so take the OpenGL one (`_NormalGL`), or flip a DirectX map's green with FFmpeg's `-vf lutrgb=g=negval`. `material.normalScale` says how much it tilts the light, 1 as the map was made. A clear coat lies smooth over the relief, as varnish over wood grain.
 
-A normal map can also be made in code, as any texture: a `Space.Texture` whose pixels are the directions. Or it can be drawn every frame, for relief that moves, ripples on water or a flag's folds: a thing's `normalMap` names a drawing passed to `h.space.source`, as `texture` names a screen, and its pixels are read as directions. One named input is either a picture or a normal map in a frame; to use one drawing as both, draw it twice.
+A normal map can also be made in code, as any texture: a `Space.Texture` whose pixels are the directions. Or it can be drawn every frame, for relief that moves, ripples on water or a flag's folds: a thing's `normalMap` names a drawing passed to `h.space`, as `texture` names a screen, and its pixels are read as directions. One named input is either a picture or a normal map in a frame; to use one drawing as both, draw it twice.
 
 ### Focus and motion blur
 
@@ -575,14 +590,14 @@ const Moving = Stage.view({
     return h.world.camera({
       position: [0, 2, 6], target: [0, 0.5, 0], projection: { kind: "perspective", fov: 35 }, focus: { blur: 0.02 },
     }).environment({ light: { direction: [-0.5, 1, 0.7] } }).children(
-      h.mesh.source("box").position([Math.sin(seconds * 4) * 2, 0.5, 0]).rotation([0, seconds * 180, 0])
+      h.mesh("box").position([Math.sin(seconds * 4) * 2, 0.5, 0]).rotation([0, seconds * 180, 0])
         .material({ color: "#E8574A" }),
     )
   },
 })
 export const Spin = Video.view({
   name: "Spin",
-  view: h => h.space.source(Moving(h, {})).shutter({ samples: 8, open: 0.5 }),
+  view: h => h.space(Moving(h, {})).shutter({ samples: 8, open: 0.5 }),
 })
 ```
 
@@ -603,7 +618,7 @@ export const Garage = Space.make("Garage", {
   meshes: { car: Space.file(new URL("./car.glb", import.meta.url), { size: 4 }) },
 })
 
-export const car = Garage.mesh.source("car")
+export const car = Garage.mesh("car")
   .material({ coat: { strength: 1 } })
   .materials({ Tires: { matte: true, coat: { strength: 0 } } })
 ```
@@ -632,12 +647,12 @@ const Fox = Farm.view({
     return h.world.camera({ position: [0, 3, 8], target: [0, 1, 0], projection: { kind: "perspective", fov: 40 } })
       .environment({ light: { direction: [-0.4, 1, 0.5], shadow: { softness: 0.1 } } })
       .children(
-        h.mesh.source("ground").material({ color: "#7FA55A" }),
-        h.mesh.source("fox").position([-4 + seconds, 0, 0]).rotation([0, 90, 0]).animation({ clip: "Walk", time: seconds }),
+        h.mesh("ground").material({ color: "#7FA55A" }),
+        h.mesh("fox").position([-4 + seconds, 0, 0]).rotation([0, 90, 0]).animation({ clip: "Walk", time: seconds }),
       )
   },
 })
-export const Walk = Video.view({ name: "Walk", view: h => h.space.source(Fox(h, {})) })
+export const Walk = Video.view({ name: "Walk", view: h => h.space(Fox(h, {})) })
 ```
 
 Base color textures and normal maps come with the model, and its tangents when the file has them; without them, Space makes them as MikkTSpace does, as Blender bakes its maps. A normal map or a metal and roughness texture laid by a second set of texture coordinates (`texCoord` above 0) isn't read. Meshes compressed with Draco or meshopt are read, and textures in PNG, JPEG or WebP, in the file or beside it; KTX2 textures and morph targets aren't. A file that can't be read fails with a `SpaceError` that says what's wrong.

@@ -33,8 +33,7 @@ const hose = (a: Vec3, b: Vec3): Thing => {
   const dx = b[0] - a[0]
   const dy = b[1] - a[1]
   const length = Math.hypot(dx, dy)
-  return Clac3D.mesh
-    .source("limb")
+  return Clac3D.mesh("limb")
     .position([(a[0] + b[0]) / 2, (a[1] + b[1]) / 2, (a[2] + b[2]) / 2])
     .rotation([0, 0, (-Math.atan2(dx, dy) * 180) / Math.PI])
     .scale([1, length, 1])
@@ -45,33 +44,29 @@ const hose = (a: Vec3, b: Vec3): Thing => {
 const clacThings = (jaw: number, bob: number): ReadonlyArray<Thing> => {
   const lift = bob * 0.06
   const body: ReadonlyArray<Thing> = [
-    Clac3D.mesh
-      .source("slate")
+    Clac3D.mesh("slate")
       .position([0, 2.95, 0])
       .material({ color: "#2A2824", ...toon }),
-    Clac3D.mesh.source("face").position([0, 2.95, 0.36]).material({ texture: "face", unlit: true }),
-    Clac3D.mesh.source("stick").position([0.05, 4.5, 0]).material({ texture: "stick", unlit: true }),
+    Clac3D.mesh("face").position([0, 2.95, 0.36]).material({ texture: "face", unlit: true }),
+    Clac3D.mesh("stick").position([0.05, 4.5, 0]).material({ texture: "stick", unlit: true }),
     Clac3D.group
       .position([-1.62, 4.74, 0])
       .rotation([0, 0, jaw])
       .children(
-        Clac3D.mesh.source("stick").position([1.7, 0.24, 0]).material({ texture: "stick", unlit: true }),
+        Clac3D.mesh("stick").position([1.7, 0.24, 0]).material({ texture: "stick", unlit: true }),
         // The beret rides on the clap stick: it lifts when the jaw opens.
-        Clac3D.mesh
-          .source("ball")
+        Clac3D.mesh("ball")
           .position([1.75, 0.62, 0])
           .rotation([0, 0, -6])
           .scale([2.0, 0.62, 1.8])
           .material({ color: ink, ...toon }),
-        Clac3D.mesh
-          .source("limb")
+        Clac3D.mesh("limb")
           .position([1.8, 1.0, 0])
           .rotation([0, 0, 18])
           .scale([0.5, 0.35, 0.5])
           .material({ color: ink, ...toon }),
       ),
-    Clac3D.mesh
-      .source("hinge")
+    Clac3D.mesh("hinge")
       .position([-1.62, 4.74, 0])
       .rotation([90, 0, 0])
       .material({ color: color.paper, ...toon }),
@@ -80,13 +75,11 @@ const clacThings = (jaw: number, bob: number): ReadonlyArray<Thing> => {
     hose([-2.35, 2.6, 0], [-1.75, 2.0, 0.1]),
     hose([1.6, 3.4, 0], [2.35, 2.6, 0]),
     hose([2.35, 2.6, 0], [1.75, 2.0, 0.1]),
-    Clac3D.mesh
-      .source("ball")
+    Clac3D.mesh("ball")
       .position([-1.75, 1.95, 0.2])
       .scale([0.85, 0.85, 0.75])
       .material({ color: color.paper, ...toon }),
-    Clac3D.mesh
-      .source("ball")
+    Clac3D.mesh("ball")
       .position([1.75, 1.95, 0.2])
       .scale([0.85, 0.85, 0.75])
       .material({ color: color.paper, ...toon }),
@@ -95,13 +88,11 @@ const clacThings = (jaw: number, bob: number): ReadonlyArray<Thing> => {
     Clac3D.group.position([0, lift, 0]).children(body),
     hose([-0.6, 1.7, 0], [-0.7, 0.35, 0]),
     hose([0.6, 1.7, 0], [0.7, 0.35, 0]),
-    Clac3D.mesh
-      .source("ball")
+    Clac3D.mesh("ball")
       .position([-0.85, 0.3, 0.35])
       .scale([1.25, 0.62, 1.7])
       .material({ color: color.paper, ...toon }),
-    Clac3D.mesh
-      .source("ball")
+    Clac3D.mesh("ball")
       .position([0.85, 0.3, 0.35])
       .scale([1.25, 0.62, 1.7])
       .material({ color: color.paper, ...toon }),
@@ -120,8 +111,8 @@ export const Clac3DShot = (
 ) => {
   const angle = (turn * Math.PI) / 180
   const radius = 20
-  return h.space
-    .source(
+  return h
+    .space(
       Clac3D.world
         .camera({
           position: [Math.sin(angle) * radius, 2.7 + rise, Math.cos(angle) * radius],
@@ -134,7 +125,7 @@ export const Clac3DShot = (
           outline: { color: ink, width: 3.2, depth: 0.02, normal: 0.5 },
         })
         .children(
-          Clac3D.mesh.source("floor").rotation([-90, 0, 0]).shadow(false).material({ color: color.mid, toon: 2 }),
+          Clac3D.mesh("floor").rotation([-90, 0, 0]).shadow(false).material({ color: color.mid, toon: 2 }),
           ...clacThings(jaw, bob),
         ),
     )

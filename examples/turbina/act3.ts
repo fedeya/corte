@@ -25,8 +25,7 @@ const foxAt = (now: Video.Now, walk: Moment.Range): Entry => {
   const position = lerp3(enter, stop, Animation.progress(now, walk, { easing: Easing.easeOut }))
   // Stopped, it turns to her.
   const turned = Animation.progress(now, { start: walk.end, length: "0.5 seconds" }, { easing: Easing.easeInOut })
-  return Pampa.mesh
-    .source("fox")
+  return Pampa.mesh("fox")
     .position(position)
     .rotation([0, lerp(foxFacing(enter, stop), foxFacing(stop, [0, 0, 0]), turned), 0])
     .animation(
@@ -160,8 +159,7 @@ const FinOutro = (h: Video.H, now: Video.Now, lunge: Moment.Moment, bite: Moment
   const look = Animation.progress(now, { start: "0.25 seconds", length: "0.7 seconds" }, { easing: Easing.easeInOut })
   const pounce = Animation.progress(now, { start: lunge, end: bite }, { easing: Easing.easeIn })
   const position = lerp3(stop, [cubeNearFox[0] - 0.25, 0, cubeNearFox[2] - 0.25], pounce)
-  const fox: Entry = Pampa.mesh
-    .source("fox")
+  const fox: Entry = Pampa.mesh("fox")
     .position(position)
     .rotation([0, lerp(foxFacing(stop, [0, 0, 0]), foxFacing(stop, cubeNearFox), look), 0])
     .animation(lunged < 0 ? { clip: "Survey", time: now.age + 8.7 } : { clip: "Run", time: lunged })

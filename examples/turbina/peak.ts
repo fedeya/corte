@@ -50,20 +50,17 @@ const turbineThings = (seconds: number, dropped: number, kick: number, time: num
   const spin = spinAt(seconds)
   const title = Animation.progress(dropped, { from: 0, to: 0.85 }, { easing: slam })
   const out: Array<Entry> = [
-    Pampa.mesh
-      .source("turbine")
+    Pampa.mesh("turbine")
       .position(hub)
       .rotation([0, facing, spin * 1.3])
       .scale(Math.max(0.001, morph * 1.25))
       .material({ color: "#E9E4F2", roughness: 0.12, metalness: 1 }),
-    Pampa.mesh
-      .source("cowl")
+    Pampa.mesh("cowl")
       .position(along(hub, front, -0.3))
       .rotation([0, facing, 0])
       .scale(Math.max(0.001, morph * 1.25))
       .material({ color: "#B9B2C8", roughness: 0.2, metalness: 1 }),
-    Pampa.mesh
-      .source("ball")
+    Pampa.mesh("ball")
       .position(along(hub, front, 0.3))
       .scale(0.5 * morph)
       .shadow(false)
@@ -76,9 +73,12 @@ const turbineThings = (seconds: number, dropped: number, kick: number, time: num
         .rotation([4 * Math.sin(seconds / 0.3), facing + 4 * Math.sin(seconds * 2.3), 2 * Math.sin(seconds * 4.3)])
         .scale(Math.max(0.001, 1.35 * title * (1 + 0.06 * kick)))
         .children(
-          Pampa.mesh
-            .source("title")
-            .material({ color: "#FFC93C", roughness: 0.22, metalness: 1, emission: 0.08 + 0.35 * kick }),
+          Pampa.mesh("title").material({
+            color: "#FFC93C",
+            roughness: 0.22,
+            metalness: 1,
+            emission: 0.08 + 0.35 * kick,
+          }),
         ),
     )
   }

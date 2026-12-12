@@ -159,27 +159,25 @@ const Caballo = Video.view({
     const cow = jumpAt(jumped)
 
     const squares = Array.from({ length: 64 }, (_, index) =>
-      ChessSet.mesh
-        .source("square")
+      ChessSet.mesh("square")
         .position(at(index % 8, Math.floor(index / 8), 0))
         .scale([1, 0.2, 1])
         .material({ color: ((index % 8) + Math.floor(index / 8)) % 2 === 0 ? "#585858" : "#B4B4B4" }),
     )
     // The cow's head points along -z, the teapot's spout along +x: turned here to show their sides.
     const pieces = [
-      ChessSet.mesh.source("cow").position(cow).rotation([0, -40, 0]).material({ color: white }),
+      ChessSet.mesh("cow").position(cow).rotation([0, -40, 0]).material({ color: white }),
       // Tipped on its middle, it rises as it pours, so its spout side clears the board.
-      ChessSet.mesh
-        .source("teapot")
+      ChessSet.mesh("teapot")
         .position(at(3, 2, 0.1 + 0.26 * pour))
         .rotation([0, 0, -42 * pour])
         .material({ color: white }),
-      ChessSet.mesh.source("king").position(at(6, 0)).material({ color: white }),
-      ...[5, 6, 7].map((file) => ChessSet.mesh.source("pawn").position(at(file, 1)).material({ color: white })),
-      ChessSet.mesh.source("king").position(at(4, 7)).material({ color: black }),
-      ChessSet.mesh.source("rook").position(at(0, 7)).material({ color: black }),
-      ChessSet.mesh.source("cow").position(at(6, 7)).rotation([0, 130, 0]).material({ color: black }),
-      ...[0, 5, 6, 7].map((file) => ChessSet.mesh.source("pawn").position(at(file, 6)).material({ color: black })),
+      ChessSet.mesh("king").position(at(6, 0)).material({ color: white }),
+      ...[5, 6, 7].map((file) => ChessSet.mesh("pawn").position(at(file, 1)).material({ color: white })),
+      ChessSet.mesh("king").position(at(4, 7)).material({ color: black }),
+      ChessSet.mesh("rook").position(at(0, 7)).material({ color: black }),
+      ChessSet.mesh("cow").position(at(6, 7)).rotation([0, 130, 0]).material({ color: black }),
+      ...[0, 5, 6, 7].map((file) => ChessSet.mesh("pawn").position(at(file, 6)).material({ color: black })),
     ]
 
     // Sharp marks over the world: the jump's trail, then the two pieces the cow attacks from c7.
@@ -256,8 +254,8 @@ const Caballo = Video.view({
         .geometry({ width: "fill", height: "fill" })
         .style({ resolution: 1 / 3, sampling: "pixelated", filters: [Filters.Dither.with({ palette: [ink, paper] })] })
         .children(
-          h.space
-            .source(
+          h
+            .space(
               ChessSet.world
                 .camera(camera)
                 .environment({
@@ -266,11 +264,7 @@ const Caballo = Video.view({
                   light: { direction: [-0.5, 1.3, 0.9], ambient: 0.04 },
                 })
                 .children(
-                  ChessSet.mesh
-                    .source("square")
-                    .position([0, -0.3, 0])
-                    .scale([8.5, 0.4, 8.5])
-                    .material({ color: "#1C1C1C" }),
+                  ChessSet.mesh("square").position([0, -0.3, 0]).scale([8.5, 0.4, 8.5]).material({ color: "#1C1C1C" }),
                   ...squares,
                   ...pieces,
                 ),

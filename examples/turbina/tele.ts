@@ -42,9 +42,8 @@ const set = (seconds: number, beat: Beat): Array<Entry> => {
       : heading([1.25, 0, 0.25], [0, 0.7, 0.4])
   return landscape(
     [
-      Pampa.mesh.source("television").position([0, 0, 0]).material({ roughness: 0.6 }),
-      Pampa.mesh
-        .source("card")
+      Pampa.mesh("television").position([0, 0, 0]).material({ roughness: 0.6 }),
+      Pampa.mesh("card")
         .position([0, screen.center[1], screen.center[2] - 0.002])
         .scale([screen.width + 0.04, screen.height + 0.04, 1])
         .material({ color: "#0C0E12" }),

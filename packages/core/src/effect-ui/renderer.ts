@@ -370,7 +370,7 @@ const spatialParts = Effect.fnUntraced(function* (
 
 const spatialWorld = Effect.fnUntraced(function* (node: VisibleNode, view: string) {
   if (node._tag !== "Element" || node.tag !== "space-world") {
-    return yield* treeError("h.space.source takes a world with a camera", view)
+    return yield* treeError("h.space takes a world with a camera", view)
   }
   const lights: Array<Light> = []
   const at = drawnIn(node, view)
@@ -487,7 +487,7 @@ const sceneNodeOf = Effect.fnUntraced(function* (
       }
       const check = Sources.isBindings(bindings) ? bindings.values[0]?.[Sources.CheckInputs] : undefined
       if (check !== undefined) yield* check(names).pipe(Effect.mapError((reason) => new SceneTreeError({ reason })))
-      if (node.tag === "space" && params === undefined) return yield* treeError("h.space.source needs one world")
+      if (node.tag === "space" && params === undefined) return yield* treeError("h.space needs one world")
       return {
         ...fieldsOf(node.props["paint"]),
         ...(params === undefined ? {} : { params }),

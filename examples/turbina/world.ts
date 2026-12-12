@@ -370,8 +370,7 @@ export const cow = ({
     .rotation([0, turn, 0])
     .scale(scale)
     .children(
-      Pampa.mesh
-        .source("spot")
+      Pampa.mesh("spot")
         .rotation([-graze, 0, roll])
         .material({ color, texture, ...material }),
     )
@@ -394,16 +393,11 @@ export const windmill = ({
     .position(position)
     .rotation([0, facing, 0])
     .children(
-      Pampa.mesh.source("tower").material({ roughness: 0.55, metalness: 0.6 }),
+      Pampa.mesh("tower").material({ roughness: 0.55, metalness: 0.6 }),
       fan &&
-        Pampa.mesh
-          .source("fan")
-          .position([0, 8.05, 0.55])
-          .rotation([0, 0, spin])
-          .material({ roughness: 0.4, metalness: 0.7 }),
-      Pampa.mesh.source("boom").position([0, 8.05, 0.1]).material({ roughness: 0.5, metalness: 0.6 }),
-      Pampa.mesh
-        .source("card")
+        Pampa.mesh("fan").position([0, 8.05, 0.55]).rotation([0, 0, spin]).material({ roughness: 0.4, metalness: 0.7 }),
+      Pampa.mesh("boom").position([0, 8.05, 0.1]).material({ roughness: 0.5, metalness: 0.6 }),
+      Pampa.mesh("card")
         .position([0, 8.2, -2.3])
         .rotation([0, 90, 0])
         .scale([1.5, 0.75, 1])
@@ -411,9 +405,8 @@ export const windmill = ({
     )
 
 export const tankAt = (position: Vec3): Array<Entry> => [
-  Pampa.mesh.source("tank").position(position).material({ texture: "corrugated", roughness: 0.35, metalness: 0.8 }),
-  Pampa.mesh
-    .source("water")
+  Pampa.mesh("tank").position(position).material({ texture: "corrugated", roughness: 0.35, metalness: 0.8 }),
+  Pampa.mesh("water")
     .position([position[0], position[1] + 1.15, position[2]])
     .shadow(false)
     .material({ color: "#3B5F78", roughness: 0.04, metalness: 0.1 }),
@@ -422,7 +415,7 @@ export const tankAt = (position: Vec3): Array<Entry> => [
 /** A fence along x at depth `z`, from `from` to `to`. */
 export const fenceAlong = (z: number, from: number, to: number): Array<Entry> =>
   Array.from({ length: Math.floor((to - from) / 3) }, (_, index) =>
-    Pampa.mesh.source("fence").position([from + index * 3, 0, z] as Vec3),
+    Pampa.mesh("fence").position([from + index * 3, 0, z] as Vec3),
   )
 
 /** Tufts and cortaderas scattered round `center`, not within `clear` of it, seeded. */
@@ -435,8 +428,7 @@ export const scatter = (center: Vec3, radius: number, count: number, clear: numb
     const big = Animation.random(seed, index, 2) > 0.94
     out.push({
       position,
-      part: Pampa.mesh
-        .source(big ? "cortadera" : "tuft")
+      part: Pampa.mesh(big ? "cortadera" : "tuft")
         .position(position)
         .rotation([0, Animation.random(seed, index, 3) * 360, 0])
         .scale(big ? 0.8 + 0.6 * Animation.random(seed, index, 4) : 0.8 + 0.9 * Animation.random(seed, index, 4))
@@ -522,4 +514,4 @@ export const air = (
     .children(things, lights)
 
 export const groundAt = (color = "#FFFFFF"): Entry =>
-  Pampa.mesh.source("ground").rotation([-90, 0, 0]).shadow(false).material({ color, texture: "grass" })
+  Pampa.mesh("ground").rotation([-90, 0, 0]).shadow(false).material({ color, texture: "grass" })

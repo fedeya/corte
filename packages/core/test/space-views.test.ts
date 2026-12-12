@@ -5,7 +5,7 @@ import { services } from "../../../tests/support.ts"
 
 const Port = Space.make("Port", { meshes: { lens: Space.sphere(), board: Space.plane() }, inputs: { sign: "texture" } })
 const camera: Space.Camera = { position: [0, 2, 8], projection: { kind: "perspective", fov: 40 } }
-const Lens = (h: Space.H<typeof Port>) => h.mesh.source("lens").material({ color: "#FFBB00" }).material({ emission: 3 })
+const Lens = (h: Space.H<typeof Port>) => h.mesh("lens").material({ color: "#FFBB00" }).material({ emission: 3 })
 const Swivel = Port.view({
   name: "Swivel",
   slots: ["body"],
@@ -49,16 +49,14 @@ const Harbor = Port.view({
       .children(
         Lighthouse(h, { key: "west", props: { x: -3 } }),
         Lighthouse(h, { key: "east", props: { x: 3 } }),
-        h.mesh.source("board").material({ texture: "sign", unlit: true }),
+        h.mesh("board").material({ texture: "sign", unlit: true }),
       ),
 })
 const Shot = Video.view({
   name: "Shot",
   props: Schema.Struct({ samples: Schema.Finite }),
   view: (h) => {
-    const screen = h.space.source(Harbor(h, {}), {
-      sign: Video.texture({ width: 64, height: 32 }, h.label.children("PORT")),
-    })
+    const screen = h.space(Harbor(h, {}), { sign: Video.texture({ width: 64, height: 32 }, h.label.children("PORT")) })
     return h.props.samples === 1 ? screen : screen.shutter({ samples: h.props.samples, open: 1 })
   },
 })
@@ -134,10 +132,68 @@ it.effect("matches a mounted world and its shutter to fresh renders after seekin
 it.effect("leaves an empty outlet when a caller omits a spatial slot", () =>
   Effect.gen(function* () {
     const Empty = Port.view({ name: "EmptyHarbor", view: (h) => h.world.camera(camera).children(Swivel(h, {})) })
-    const Frame = Video.view({ name: "EmptyHarborFrame", view: (h) => h.space.source(Empty(h, {}), { sign: h.rect }) })
+    const Frame = Video.view({ name: "EmptyHarborFrame", view: (h) => h.space(Empty(h, {}), { sign: h.rect }) })
     const { scene } = yield* VideoUI.prerender(Frame, {}, viewport, {
       shared: [[Video.Time, Video.makeNow({ age: 0, fps: 10, length: "1 second" })]],
     })
     expect(scene.root.children[0]).toMatchObject({ params: { things: [{ things: [] }] } })
+  }).pipe(Effect.provide(services)),
+)
+
+it.effect("keeps inline worlds, keyed textures and layout independent across calls", () =>
+  Effect.gen(function* () {
+    const Pair = Video.view({
+      name: "Pair",
+      view: (h) => {
+        const panel = (key: string, x: number) =>
+          h
+            .space(
+              Port.world
+                .camera(camera)
+                .children(Port.group(Port.mesh("board").position([x, 0, 0]).material({ texture: "sign" }))),
+              { sign: Video.texture({ width: 32, height: 16 }, h.label.children(key)) },
+            )
+            .key(key)
+            .geometry({ width: 80, height: 60 })
+            .style({ resolution: 0.5 })
+        return h.group(panel("west", -1), panel("east", 1))
+      },
+    })
+    const { scene } = yield* VideoUI.prerender(Pair, {}, viewport)
+    const pair = scene.root
+    expect(pair.children).toHaveLength(2)
+    for (const [i, key] of ["west", "east"].entries()) {
+      const screen = pair.children[i]
+      expect(screen).toMatchObject({
+        _tag: "Pixels",
+        key,
+        source: "Port",
+        width: 80,
+        height: 60,
+        resolution: 0.5,
+        params: { things: [{ things: [{ mesh: "board", texture: "sign", position: [2 * i - 1, 0, 0] }] }] },
+        inputs: [{ name: "sign", width: 32, height: 16 }],
+      })
+    }
+  }).pipe(Effect.provide(services)),
+)
+
+it.effect("keeps a moving world's shutter when a layout helper wraps the drawing", () =>
+  Effect.gen(function* () {
+    const Wrapped = Video.view({
+      name: "WrappedHarbor",
+      view: (h) =>
+        h
+          .space(Harbor(h, {}), { sign: h.rect })
+          .geometry({ width: 100, height: 80 })
+          .forward((node) => h.group(node))
+          .shutter({ samples: 2, open: 1 }),
+    })
+    const { scene } = yield* VideoUI.prerender(Wrapped, {}, viewport, {
+      shared: [[Video.Time, Video.makeNow({ age: 1, fps: 10, length: "4 seconds" })]],
+    })
+    const screen = scene.root.children[0]
+    if (screen?._tag !== "Pixels") return yield* Effect.die("Expected the wrapped world")
+    expect(screen.params).toEqual((yield* draw(1, 2)).params)
   }).pipe(Effect.provide(services)),
 )

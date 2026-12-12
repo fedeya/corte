@@ -1476,13 +1476,13 @@ export const Thing = Schema.Struct({
   color: Color,
   /**
    * A texture by name, painted over the mesh by its texture coordinates and tinted by `color`:
-   * one the source holds, or one of the frame's own, a named input of `h.space.source`.
+   * one the source holds, or one of the frame's own, a named input of `h.space`.
    */
   texture: Schema.optionalKey(Schema.NonEmptyString),
   /**
    * A normal map by name, laid over the mesh by its texture coordinates as `texture` is: one the
    * source holds in its `normalMaps`, or one of the frame's own, a named input of
-   * `h.space.source`, for relief that moves, as ripples on water. It's the fine relief of a surface, its
+   * `h.space`, for relief that moves, as ripples on water. It's the fine relief of a surface, its
    * weave, grain, scratches or brushing, as light falls on it, without the triangles to make it.
    * Each pixel is a direction, red across the picture, green up it and blue out of the surface, as
    * glTF, three.js and Blender's maps hold them: the flat blue of `#8080FF` leaves the surface as
@@ -1678,7 +1678,7 @@ const GradientSky = Schema.Struct({
  *   reads: { time: Video.Time },
  *   view: h => h.world.camera({ position: [0, 0, 5], projection: { kind: "perspective", fov: 35 } })
  *     .environment({ sky: { kind: "panorama", panorama: "studio", rotation: [0, h.reads.time.age * 10, 0], blur: 0.4 }, tone: "neutral" })
- *     .children(h.mesh.source("ball").material({ roughness: 0.05, metalness: 1 })),
+ *     .children(h.mesh("ball").material({ roughness: 0.05, metalness: 1 })),
  * })
  * ```
  *
@@ -1796,7 +1796,7 @@ export const World = Schema.Struct({
   ),
 )
 /**
- * A decoded world in a frame. Use `Space.Picture<typeof Set>` for the input of `h.space.source`.
+ * A decoded world in a frame. Use `Space.Picture<typeof Set>` for the input of `h.space`.
  */
 export type World<Names extends string = string, Panoramas extends string = never> = Omit<
   typeof World.Type,
@@ -1999,7 +1999,7 @@ export type PanoramaName<A> = A extends Spatial.Library<infer T> ? T["panoramas"
  *   name: "Beacon",
  *   reads: { time: Video.Time },
  *   view: h => h.group.rotation([0, h.reads.time.age * 90, 0]).children(
- *     h.mesh.source("lens").material({ color: "#FFE5AC", emission: 2 }),
+ *     h.mesh("lens").material({ color: "#FFE5AC", emission: 2 }),
  *     h.spotLight.position([0, 0, 1]).target({ local: [0, -1, 5] })
  *       .style({ color: "#FFE5AC", range: 12, angle: 30 }),
  *   ),
@@ -2009,7 +2009,7 @@ export type PanoramaName<A> = A extends Spatial.Library<infer T> ? T["panoramas"
  *   view: h => h.world.camera({ position: [0, 3, 8], projection: { kind: "perspective", fov: 42 } })
  *     .children(Beacon(h, {})),
  * })
- * export const Shot = Video.view({ name: "Shot", view: h => h.space.source(Harbor(h, {})) })
+ * export const Shot = Video.view({ name: "Shot", view: h => h.space(Harbor(h, {})) })
  * ```
  *
  * @category constructors
@@ -2028,7 +2028,7 @@ export const make = <
     readonly textures?: Readonly<Record<A, Texture | ImageFile>>
     readonly normalMaps?: Readonly<Record<B, Texture | ImageFile>>
     readonly panoramas?: Readonly<Record<P, Panorama | Texture | ImageFile>>
-    /** Drawings supplied to h.space.source on every call, each read as colors or as directions. Use "dynamic" only for names that change per frame. */
+    /** Drawings supplied to h.space on every call, each read as colors or as directions. Use "dynamic" only for names that change per frame. */
     readonly inputs?: I & Spatial.Checked<I>
   },
 ): Spatial.Library<{ name: N; meshes: M; inputs: Spatial.InputMap<I>; textures: A; normals: B; panoramas: P }> => {
@@ -2046,7 +2046,7 @@ export type Content<A, R = never, Clock extends boolean = boolean> =
   A extends Spatial.Library<infer T> ? Spatial.Entry<T, "node", R, Clock> : never
 
 /**
- * A world with its camera, ready for h.space.source. R carries the requirements of its views.
+ * A world with its camera, ready for h.space. R carries the requirements of its views.
  * A generic helper can forward Clock to preserve whether the world reads time during an exposure.
  *
  * @category views
