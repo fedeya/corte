@@ -870,9 +870,8 @@ class Image<Msg, R = never> extends View.ElementBuilder<Msg, R> {
   }
 
   /**
-   * The picture: an image file made with `Assets.image`, declared in the film's `assets.images`.
-   * It's that file, not its name alone: where the assets declare another file under the name, the
-   * frame fails with `Assets.UndeclaredAssetError`, which names this view and both files.
+   * Draws an `Assets.image`, loaded on first use. If the film already uses another file
+   * under the same name, the frame fails with `Assets.UndeclaredAssetError`, which names this view and both files.
    */
   source(file: Assets.ImageFile): this {
     return bound(merge(this, { asset: file.name }), file)
@@ -907,8 +906,8 @@ class VideoClip<Msg, R = never> extends View.ElementBuilder<Msg, R> {
   }
 
   /**
-   * The video: a file made with `Assets.video`, declared in the film's `assets.videos`. It's that
-   * file, not its name alone: where the assets declare another file under the name, the frame fails
+   * Draws an `Assets.video`, probed on first use. If the film already uses another file
+   * under the same name, the frame fails
    * with `Assets.UndeclaredAssetError`, which names this view and both files.
    */
   source(file: Assets.VideoFile): this {

@@ -964,7 +964,7 @@ describe("Film.nest", () => {
     }),
   )
 
-  it.effect("takes no name a video the film declares has", () =>
+  it.effect("takes no name used by a video in the timeline", () =>
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem
       const path = yield* Path.Path
@@ -975,9 +975,10 @@ describe("Film.nest", () => {
       const error = yield* Film.prepare(
         Film.make({
           video,
-          assets: { ...assets, videos: [Assets.video("colors", file)] },
+          assets,
           timeline: () =>
             Effect.gen(function* () {
+              yield* Assets.info(Assets.video("colors", file))
               const cut = yield* colors
               yield* Film.shot(
                 Split,

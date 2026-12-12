@@ -1,5 +1,5 @@
 import { Film, Foley, Video } from "corte-video"
-import { gloveAssets, Hand } from "../hands.ts"
+import { Hand } from "../hands.ts"
 import { Hose } from "../ink.ts"
 import { color, Dust, font, type Format, fps, onTwos, per, Printed, Picture, wide } from "../look.ts"
 import { foley, foleyAssets } from "../sounds.ts"
@@ -115,7 +115,7 @@ export const leader = (f: Format) => {
   })
   return Film.make({
     video: { width, height, fps },
-    assets: { fonts: [font.sign, cardFont], images: gloveAssets, sounds: foleyAssets },
+    assets: { fonts: [font.sign, cardFont], sounds: foleyAssets },
     timeline: () => Film.shot(Leader, cues(sounds), { length: "8 seconds" }),
   })
 }

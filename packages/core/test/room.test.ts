@@ -178,7 +178,6 @@ it.effect("gives a picture's natural size its place beside a room in a film", ()
     const prepared = yield* Film.prepare(
       Film.make({
         video: { width: 1000, height: 700, fps: 10 },
-        assets: { images: [Stick] },
         timeline: () => Film.shot(Beside, { length: "1 second" }),
       }),
       undefined,
@@ -331,7 +330,6 @@ it.effect("gives a burned-in caption's room what a picture beside it leaves", ()
     const prepared = yield* Film.prepare(
       Film.make({
         video: { width: 1000, height: 100, fps: 10 },
-        assets: { images: [Stick] },
         timeline: () => Film.shot(Blank, Effect.andThen(Voice.say("hi", { wait: false }), Effect.sleep("0.6 seconds"))),
         captions: { view: Caption },
       }).pipe(Film.provide(hush)),

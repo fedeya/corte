@@ -91,7 +91,7 @@ const Easings = Video.view({
 export default Film.entry(
   Film.make({
     video: { width: 1920, height: 1080, fps: 30 },
-    assets: { fonts: [Mono], images: [ClacHops] },
+    assets: { fonts: [Mono] },
     timeline: () =>
       Film.shot(Easings, Effect.void, { length: "2.1 seconds" }),
   }),

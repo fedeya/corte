@@ -115,7 +115,7 @@ export interface Box {
 }
 
 /** The natural sizes of the pictures a frame draws, by asset: images, videos and nests. */
-export type Sizes = ReadonlyMap<string, Scene.Viewport>
+export type Sizes = Pick<ReadonlyMap<string, Scene.Viewport>, "get">
 
 /** A frame laid out: the tree to draw, and what layout found on the way. */
 export interface Laid {
@@ -2136,8 +2136,8 @@ export const sizesOf = (assets: {
 }): Sizes => {
   const known = sizesByAssets.get(assets)
   if (known !== undefined) return known
-  const sizes = new Map<string, Scene.Viewport>()
-  for (const [id, { width, height }] of [...assets.images, ...assets.videos]) sizes.set(id, { width, height })
+  // A frame may be the first to use a file, even after layout has been prepared.
+  const sizes: Sizes = { get: (id) => assets.images.get(id) ?? assets.videos.get(id) }
   sizesByAssets.set(assets, sizes)
   return sizes
 }

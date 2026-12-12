@@ -67,7 +67,7 @@ export const Inter = Assets.font("Inter", inter)
 export const Mono = Assets.font(mono.family, mono.path)
 
 /** Inter, the default, and JetBrains Mono. */
-export const fonts: Assets.Options = { fonts: [Inter, Mono] }
+export const fonts = { fonts: [Inter, Mono] } satisfies Assets.Options
 
 /** Skia, as a render draws with it. */
 const drawing = Skia.layer.pipe(Layer.provide(BunServices.layer))

@@ -3,9 +3,9 @@ import { Duration, Effect, FileSystem, Path, Schema } from "effect"
 import { ChildProcess, ChildProcessSpawner } from "effect/process"
 import { inter } from "../../../examples/hello-video/settings.ts"
 import { Assets, Film, Footage, type Scene, Video } from "corte-video"
-import { services } from "../../../tests/support.ts"
+import { services, skiaOver } from "../../../tests/support.ts"
 
-// An image or a clip is a value made once with its name and its file: declared in the assets,
+// An image or a clip is a value made once with its name and its file: loaded on first use,
 // drawn by its value, and read by the timeline with `Assets.info`. A name is one file.
 
 const wave = new URL("../../../examples/showcase/assets/wave.png", import.meta.url)
@@ -69,7 +69,7 @@ describe("Asset handles", () => {
       })
       const film = Film.make({
         video: { width: 80, height: 80, fps: 10 },
-        assets: { fonts: [Assets.font("Inter", inter)], images: [Wave] },
+        assets: { fonts: [Assets.font("Inter", inter)] },
         timeline: () =>
           Film.shot(
             Picture,
@@ -115,7 +115,9 @@ describe("Asset handles", () => {
       const read = Effect.provideService(Assets.Assets, loaded)
       const missing = yield* Effect.flip(read(Assets.info(Bars)))
       expect(missing).toMatchObject({ _tag: "UndeclaredAssetError", kind: "video", asset: "Bars" })
-      expect(missing.message).toBe(`The video file "Bars" isn't in the film's assets: declare it in assets.videos`)
+      expect(missing.message).toBe(
+        `The video file "Bars" is missing: include it in assets.videos when calling Assets.load`,
+      )
       const Other = Assets.image("Wave", new URL("../../../tests/fixtures/other.png", import.meta.url))
       const other = yield* Effect.flip(read(Assets.info(Other)))
       expect(other).toMatchObject({
@@ -126,7 +128,7 @@ describe("Asset handles", () => {
         declared: wave.href,
       })
       expect(other.message).toBe(
-        `"Wave" names ${wave.href} in assets.images, not ${String(Other.file)}: give each file its own name, made once as a value`,
+        `"Wave" names ${wave.href} in this preparation, not ${String(Other.file)}: give each file its own name, made once as a value`,
       )
     }).pipe(Effect.provide(services)),
   )
@@ -141,30 +143,162 @@ describe("Asset handles", () => {
   const Gallop = Assets.video("Bars", gallop)
 
   const box = { at: { x: 0, y: 0 }, width: 40, height: 40 }
-  const drawing = (file: Assets.ImageFile | Assets.VideoFile) =>
+  const drawing = (file: Assets.ImageFile | Assets.VideoFile, name = "Card") =>
     Video.view({
-      name: "Card",
+      name,
       view: (h) =>
         Assets.isImageFile(file) ? h.image.source(file).geometry(box) : h.video.source(file).time(0).geometry(box),
     })
   const firstFrame = <E, R>(
-    assets: Pick<Assets.Options, "images" | "videos">,
+    first: Assets.ImageFile | Assets.VideoFile | undefined,
     timeline: () => Effect.Effect<void, E, R>,
   ) =>
     Effect.gen(function* () {
       const film = Film.make({
         video: { width: 40, height: 40, fps: 10 },
-        assets: { fonts: [Assets.font("Inter", inter)], ...assets },
-        timeline,
+        assets: { fonts: [Assets.font("Inter", inter)] },
+        timeline: () =>
+          Effect.gen(function* () {
+            if (first !== undefined) yield* Assets.info(first)
+            yield* timeline()
+          }),
       })
       const { sceneAt } = yield* Film.prepare(film)
       return yield* sceneAt(Film.FrameIndex.make(0))
     }).pipe(Effect.scoped)
   const shows = (file: Assets.ImageFile | Assets.VideoFile) => () => Film.shot(drawing(file), Effect.sleep("1 second"))
 
+  it.effect("passes files from a timeline to a reusable view and preserves paths and URLs", () =>
+    Effect.gen(function* () {
+      const Pair = Video.view({
+        name: "Pair",
+        props: Schema.Struct({ image: Assets.ImageFile, video: Assets.VideoFile }),
+        view: (h) =>
+          h.group(h.image.source(h.props.image).geometry(box), h.video.source(h.props.video).time(0).geometry(box)),
+      })
+      const scene = yield* firstFrame(undefined, () =>
+        Film.shot(Pair, Effect.succeed({ image: Moon, video: Bars }), { length: "1 second" }),
+      )
+      expect(images(scene.root)).toMatchObject([{ asset: "Card" }])
+      expect(JSON.stringify(scene.root)).toContain('"asset":"Bars"')
+      const codec = Schema.toCodecJson(Assets.ImageFile)
+      const again = (value: Assets.ImageFile) => Schema.decodeEffect(codec)(Schema.encodeSync(codec)(value))
+      expect((yield* again(Moon)).file).toBeInstanceOf(URL)
+      expect((yield* again(Assets.image("Path", moon.href))).file).toBe(moon.href)
+    }).pipe(Effect.scoped, Effect.provide(services)),
+  )
+
+  it("rejects file lists even in saved settings, while raw scenes can still load them", () => {
+    const video = { width: 40, height: 40, fps: 10 }
+    const timeline = shows(Wave)
+    const images = { fonts: [], images: [Wave] }
+    const videos = { fonts: [], videos: [Bars] }
+    // @ts-expect-error Films load images from the view or timeline.
+    Film.make({ video, timeline, assets: images })
+    // @ts-expect-error Films load videos from the view or timeline.
+    Film.make({ video, timeline, assets: videos })
+    expect(Assets.load(images, video)).toBeDefined()
+    expect(Assets.load(videos, video)).toBeDefined()
+  })
+
+  it.effect("reports an unreadable file when the timeline or a view first asks for it", () =>
+    Effect.gen(function* () {
+      const missing = Assets.image("Missing", new URL("./fixtures/no-such-image.png", import.meta.url))
+      const failure = { _tag: "AssetError", reason: { _tag: "AssetUnreadableError", asset: "Missing" } }
+      expect(yield* Effect.flip(firstFrame(missing, shows(Wave)))).toMatchObject(failure)
+      expect(yield* Effect.flip(firstFrame(undefined, shows(missing)))).toMatchObject({
+        _tag: "SceneTreeError",
+        reason: failure,
+      })
+    }).pipe(Effect.scoped, Effect.provide(services)),
+  )
+
+  it.effect("draws a late frame first on an already prepared canvas and can seek back", () =>
+    Effect.gen(function* () {
+      const picture = Video.view({
+        name: "Picture",
+        reads: { time: Video.Time },
+        view: (h) =>
+          Video.frame(h.reads.time) < 5
+            ? h.image.source(Moon).geometry(box)
+            : h.video.source(Bars).time(0).geometry(box),
+      })
+      const prepared = yield* Film.prepare(
+        Film.make({
+          video: { width: 40, height: 40, fps: 10 },
+          assets: { fonts: [Assets.font("Inter", inter)] },
+          timeline: () => Film.shot(picture, { length: "1 second" }),
+        }),
+      )
+      const { look } = yield* skiaOver(prepared.assets)
+      const draw = Effect.fnUntraced(function* (index: number) {
+        const frame = yield* prepared.sceneAt(Film.FrameIndex.make(index))
+        return (yield* look(frame)).pixels
+      })
+      expect(prepared.assets.videos.size).toBe(0)
+      const late = yield* draw(7)
+      expect(prepared.assets.videos.size).toBe(1)
+      expect(prepared.assets.images.size).toBe(0)
+      const early = yield* draw(0)
+      expect(prepared.assets.images.size).toBe(1)
+      expect(early).not.toEqual(late)
+      expect(yield* draw(7)).toEqual(late)
+    }).pipe(Effect.scoped, Effect.provide(services)),
+  )
+
+  it.effect("shares a file across concurrent frames and reports the conflicting view on a later frame", () =>
+    Effect.gen(function* () {
+      const picture = Video.view({
+        name: "Changing",
+        reads: { time: Video.Time },
+        view: (h) =>
+          h.image.source(Assets.image("Card", Video.frame(h.reads.time) === 0 ? valley : moon)).geometry(box),
+      })
+      const prepared = yield* Film.prepare(
+        Film.make({
+          video: { width: 40, height: 40, fps: 10 },
+          assets: { fonts: [Assets.font("Inter", inter)] },
+          timeline: () => Film.shot(picture, { length: "1 second" }),
+        }),
+      )
+      yield* Effect.forEach([7, 3, 8], (index) => prepared.sceneAt(Film.FrameIndex.make(index)), {
+        concurrency: "unbounded",
+      })
+      expect(prepared.assets.images.size).toBe(1)
+      const error = yield* Effect.flip(prepared.sceneAt(Film.FrameIndex.make(0)))
+      expect(error).toMatchObject({ reason: { view: "Changing", file: valley.href, declared: moon.href } })
+    }).pipe(Effect.scoped, Effect.provide(services)),
+  )
+
+  it.effect("reads several files in the timeline, including in a nest, without advancing film time", () =>
+    Effect.gen(function* () {
+      const film = Film.make({
+        video: { width: 40, height: 40, fps: 10 },
+        assets: { fonts: [Assets.font("Inter", inter)] },
+        timeline: () =>
+          Effect.gen(function* () {
+            const { width } = yield* Assets.info(Wave)
+            yield* Film.nest(
+              "nested",
+              Effect.gen(function* () {
+                const { length } = yield* Assets.info(Bars)
+                yield* Film.shot(drawing(Bars, "Screen"), { length })
+              }),
+              { size: { width, height: 40 } },
+            )
+            yield* Film.shot(drawing(Wave), { length: "1 second" })
+          }),
+      })
+      const prepared = yield* Film.prepare(film)
+      expect(prepared.video.durationInFrames).toBe(10)
+      expect(prepared.assets.images.size).toBe(1)
+      expect(prepared.assets.videos.size).toBe(1)
+    }).pipe(Effect.scoped, Effect.provide(services)),
+  )
+
   it.effect("refuses a view that draws another file under a name the film's assets hold", () =>
     Effect.gen(function* () {
-      const image = yield* Effect.flip(firstFrame({ images: [Moon] }, shows(Valley)))
+      const image = yield* Effect.flip(firstFrame(Moon, shows(Valley)))
       expect(image).toMatchObject({
         _tag: "SceneTreeError",
         reason: {
@@ -177,9 +311,9 @@ describe("Asset handles", () => {
         },
       })
       expect(image.message).toBe(
-        `The view "Card" draws ${valley.href} as "Card", which names ${moon.href} in assets.images: give each file its own name, made once as a value`,
+        `The view "Card" draws ${valley.href} as "Card", which names ${moon.href} in this preparation: give each file its own name, made once as a value`,
       )
-      const video = yield* Effect.flip(firstFrame({ videos: [Bars] }, shows(Gallop)))
+      const video = yield* Effect.flip(firstFrame(Bars, shows(Gallop)))
       expect(video).toMatchObject({
         _tag: "SceneTreeError",
         reason: {
@@ -194,17 +328,15 @@ describe("Asset handles", () => {
     }).pipe(Effect.provide(services)),
   )
 
-  it.effect("names the view that draws the file, and leaves one the assets don't hold to the frame's draw", () =>
+  it.effect("names the view that draws the conflicting file and loads a new file at first use", () =>
     Effect.gen(function* () {
       // The view that draws the file is the one named, not the one that holds it.
       const Card = drawing(Valley)
       const Wall = Video.view({ name: "Wall", view: (h) => h.group(Card(h, {})) })
-      const inside = yield* Effect.flip(firstFrame({ images: [Moon] }, () => Film.shot(Wall, Effect.sleep("1 second"))))
+      const inside = yield* Effect.flip(firstFrame(Moon, () => Film.shot(Wall, Effect.sleep("1 second"))))
       expect(inside).toMatchObject({ reason: { _tag: "UndeclaredAssetError", view: "Card" } })
-      // A name the assets don't hold has no other file to draw: the frame is built, its draw fails
-      // with `MissingAsset`, and `corte check` lists it with every other missing name.
-      const missing = yield* firstFrame({}, shows(Wave))
-      expect(images(missing.root)).toMatchObject([{ _tag: "Image", asset: "Wave" }])
+      const drawn = yield* firstFrame(undefined, shows(Wave))
+      expect(images(drawn.root)).toMatchObject([{ _tag: "Image", asset: "Wave" }])
     }).pipe(Effect.provide(services)),
   )
 
@@ -217,7 +349,7 @@ describe("Asset handles", () => {
         reads: { time: Video.Time },
         view: (h) => h.video.source(Gallop).time(0).clip(h.props.clip, h.reads.time).geometry(box),
       })
-      const scene = yield* firstFrame({ videos: [Bars] }, () =>
+      const scene = yield* firstFrame(undefined, () =>
         Film.shot(
           Clipped,
           Effect.gen(function* () {
@@ -235,8 +367,8 @@ describe("Asset handles", () => {
     Effect.gen(function* () {
       // The same file made again is the same file, and each film holds its own under the name.
       const AgainMoon = Assets.image("Card", moon)
-      const first = yield* firstFrame({ images: [Moon] }, shows(AgainMoon))
-      const second = yield* firstFrame({ images: [Valley] }, shows(Valley))
+      const first = yield* firstFrame(Moon, shows(AgainMoon))
+      const second = yield* firstFrame(Valley, shows(Valley))
       expect(images(first.root)).toMatchObject([{ _tag: "Image", asset: "Card" }])
       expect(images(second.root)).toMatchObject([{ _tag: "Image", asset: "Card" }])
     }).pipe(Effect.provide(services)),

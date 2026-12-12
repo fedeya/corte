@@ -34,7 +34,7 @@ const Retro = Video.view({
 export default Film.entry(
   Film.make({
     video: { width: 1280, height: 720, fps: 30 },
-    assets: { fonts: [Mono], images: [ClacPlays] },
+    assets: { fonts: [Mono] },
     timeline: () => Film.shot(Retro, Effect.void, { length: "2 seconds" }),
   }),
 )

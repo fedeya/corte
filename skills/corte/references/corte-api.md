@@ -226,7 +226,7 @@ export default Film.make({
 | `h.path.source("M 0 0 L 100 0")` | SVG path data, a measured `Path.Path`, or a filled `Path.Region`, in its own box from (0, 0) |
 | `h.path.moveTo(from).lineTo(to)` | A path in the parent group's coordinates after layout. Its points can come from `Video.ref` |
 | `h.label.children("text", h.span.style({...}).children("styled"))` | Text in lines, or along a curve with `geometry({ path: { d, offset } })` |
-| `h.image.source(Logo)` | An `Assets.image` declared in `assets.images`; `style({ fit, sampling })` |
+| `h.image.source(Logo)` | An `Assets.image` loaded on first use; `style({ fit, sampling })` |
 | `h.video.source(Demo).time(seconds)` | A frame of an `Assets.video` you time yourself, silent |
 | `h.video.clip(clip, h.reads.time)` | The picture of a clip `Footage.play` placed, in step with its sound (see Footage) |
 | `h.pixels.source(Source.with(params))` | A pixel source, 3D included; pass named drawings as a second argument, e.g. `{ picture: scene }` |
@@ -283,8 +283,8 @@ Every node's style also takes, applied to it and its children after layout: `opa
   reveals a pressure stroke. Widths are pixels at fractions of total length. A number is a fixed width.
   Use `paintSpace: "stroke"` to run x along the path and y across it. The default is the shape's box.
   `Path.outline(path, { width: 12 })` gives the ink as a region in a Result.
-- An image or a video is a value made once, declared, and drawn by value:
-  `const Logo = Assets.image("Logo", new URL("./logo.png", import.meta.url))`, `assets: { images: [Logo] }`,
+- Make an image or video once and draw it directly. The film opens it on first use.
+  `const Logo = Assets.image("Logo", new URL("./logo.png", import.meta.url))`, then
   `h.image.source(Logo)`. An SVG file is an image too, drawn as vectors: don't redraw it with
   `h.path`. Its text uses the film's fonts: declare the one it names, `GoogleFonts.Arimo({ weight: 700, name: "Arial" })`
   (`corte check` warns `svg_font_missing`).
@@ -507,7 +507,7 @@ export const payoff = Effect.gen(function* () {
 import { Assets, Film, Footage, Video } from "corte-video"
 import { Effect, Schema } from "effect"
 
-const Demo = Assets.video("Demo", new URL("./demo.mp4", import.meta.url)) // in assets.videos
+const Demo = Assets.video("Demo", new URL("./demo.mp4", import.meta.url))
 
 const Screen = Video.view({
   name: "Screen",
@@ -828,8 +828,8 @@ Every error says what's wrong and what to change; under `--json` it's a `code`, 
 | `WaitsOutsideError`, `WaitsForeverError` | The timeline waited on a file or a promise (load it in a Layer), or on something that never happens |
 | `UnsaidError` | A voice couldn't say its lines: its model isn't installed, or failed |
 | `SceneTreeError` | A view drew a `NaN` (often a division by a length that can be 0), or threw; it names the view |
-| `SceneTreeError` with `UndeclaredAssetError` | A view draws another file than the one `assets` declares under that name; it names the view and both files. Give each file its own name |
-| `AssetError`, `MissingAsset` | A declared file can't load, or a view draws one `assets` doesn't declare; `corte check` names each |
+| `SceneTreeError` with `UndeclaredAssetError` | Two files share a name. The error names the view and both files. Give each file its own name |
+| `AssetError`, `MissingAsset` | A file failed to load during preparation or on the first frame that draws it, or a raw scene names a missing asset |
 | `SourceError`, `SpaceError` | A pixel source or 3D world failed, or a model file can't be read |
 | `RasterError`, `EncoderError` | Skia or FFmpeg is missing or failed: `corte doctor` says which |
 

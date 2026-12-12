@@ -141,8 +141,8 @@ export type PlayRange =
  *
  * It plays until its end or until the Scope it was started in closes, as `Sound.loop` plays: a shot
  * cut before the clip ends cuts its sound there too. Its sound is the video's first; a video
- * without one plays silent, as `Assets.info(Video).sound` says. The video is one the film declares in
- * `assets.videos`, and its sound is decoded once the film is laid out, only when a clip plays it.
+ * without one plays silent, as `Assets.info(Video).sound` says. The film probes the video on first use
+ * and decodes its sound once the film is laid out, only when a clip plays it.
  *
  * ```ts
  * import { Assets, Film, Footage, Video } from "corte-video"
@@ -167,7 +167,6 @@ export type PlayRange =
  *
  * export default Film.make({
  *   video: { width: 1920, height: 1080, fps: 30 },
- *   assets: { videos: [Demo] },
  *   timeline: () =>
  *     Effect.gen(function* () {
  *       // Three seconds of the video, from 2 s in, as they were shot.
@@ -193,7 +192,7 @@ export type PlayRange =
  * }).pipe(Film.entry)
  * ```
  *
- * A range, a rate, a gain or a filter a film can't keep, or a video the film doesn't declare, fails
+ * A range, a rate, a gain or a filter a film can't keep, or a file name already in use by another video, fails
  * it with `Film.InvalidValueError`, and nothing plays.
  *
  * @category playing
@@ -205,7 +204,6 @@ export function play(
 /**
  * Plays a nest, a cut the film edits itself with `Film.nest`, as it plays a video: its picture, drawn
  * with `h.video.clip`, and its own mix, made once, a stem for each role, mapped as its picture is.
- * It needs no `assets.videos` entry.
  */
 export function play(
   nest: Nest<unknown>,

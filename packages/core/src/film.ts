@@ -30,7 +30,7 @@ import {
 } from "./internal/film-value.ts"
 import * as Cut from "./cut.ts"
 import type { Elements } from "./effect-ui/elements.ts"
-import { PictureSizes, type SceneTreeError } from "./effect-ui/renderer.ts"
+import { PictureSizes, SceneTreeError } from "./effect-ui/renderer.ts"
 import * as Internal from "./internal/film-impl.ts"
 import * as Decoded from "./internal/decoded.ts"
 import * as Tiles from "./internal/tiles.ts"
@@ -50,6 +50,7 @@ import {
 import { nestFrame } from "./internal/footage-clip.ts"
 import { findNest, outsideShot, overlayFrames } from "./internal/shots.ts"
 import { captionsOf, unheard } from "./internal/film-sound.ts"
+import * as Files from "./internal/files.ts"
 import * as FilmTime from "./internal/film-time.ts"
 import { layoutAt } from "./internal/cut.ts"
 import { bounds, contains, endFrame, framesBefore, onLine, spanAt } from "./internal/frames.ts"
@@ -1119,7 +1120,9 @@ const runs = 8
  *   the same on every layout.
  * - A wait on the real world, a file, a request or a promise, never ends in film time: the layout
  *   fails with `WaitsOutsideError`, naming the shot it waited in.
- * - The timeline may run more than once, up to eight times, while its voices say lines it met
+ * - `Film.prepare` reads files needed by `Assets.info` or `Footage.play` between timeline runs.
+ *   With `Film.layout` alone, provide the loaded files through `Assets.Assets` before layout.
+ * - The timeline may run up to eight times while its voices say lines it met
  *   without a take: each run lays out with what the last one learned, and the last is the layout.
  *   What it places, shots, sounds and lines, is kept from the last run only; anything else it does,
  *   a counter, a log, a write, happens once a run.
@@ -1136,11 +1139,17 @@ export const layout = <E, R>(
 // Lays a film out, and keeps what draws each of its shots, for `Film.make`. A line lasts as
 // long as its take, which its voice says between runs: a run that meets lines without takes guesses
 // how long they last, and the layout asks for them and runs the timeline again, until one meets none.
-const run = Effect.fnUntraced(function* <E, R>(timeline: Effect.Effect<void, E, R>) {
+const run = Effect.fnUntraced(function* <E, R, Failure = never>(
+  timeline: Effect.Effect<void, E, R>,
+  read?: () => Effect.Effect<boolean, Failure>,
+) {
   const context = yield* Effect.context<Exclude<Exclude<R, Scope.Scope>, Timeline>>()
   const takes = new Map<string, Take>()
-  for (let round = 1; ; round++) {
+  for (let round = 1; ;) {
     const { recorder, outcome } = yield* once(timeline, context, takes)
+    // Durations and dimensions have no placeholder. Read the files before
+    // asking for takes, without using up a round of speech synthesis.
+    if (read !== undefined && (yield* read())) continue
     // A run that met every take is the layout; so is one that can't be a film whatever its takes, so
     // a voice isn't asked for takes for nothing. What a run refused after a line it met without its
     // take may be the guess's, timed from it: say the takes and run again.
@@ -1152,6 +1161,7 @@ const run = Effect.fnUntraced(function* <E, R>(timeline: Effect.Effect<void, E, 
       )
     }
     yield* sayRequested(requests, takes)
+    round++
   }
 })
 
@@ -1861,6 +1871,14 @@ type CheckCaptions<T extends Captions.Options> = {
   readonly captions?: (T & Types.NoExcessProperties<Captions.Options, T>) | undefined
 }
 
+type FilmAssets = Pick<Assets.Options, "fonts" | "sounds"> & {
+  readonly images?: { readonly "Remove assets.images and pass the file to h.image.source or Assets.info": never }
+  readonly videos?: {
+    readonly "Remove assets.videos and pass the file to h.video.source, Assets.info or Footage.play": never
+  }
+  readonly sources?: never
+}
+
 interface Settings<Props, E, R> {
   /**
    * Its size and frame rate, and nothing else: it lasts as long as its timeline keeps a shot on
@@ -1874,9 +1892,9 @@ interface Settings<Props, E, R> {
       | undefined
   }
   /**
-   * The fonts, images, videos and sounds it draws with. Views bring their own pixel sources and filters.
+   * The fonts and sounds it uses. Images and videos load when the timeline or a view first uses them.
    */
-  readonly assets?: Assets.Options | undefined
+  readonly assets?: FilmAssets | undefined
   /** The film's timeline, laid out once a preparation, with the film's props. */
   readonly timeline: (props: Props) => Effect.Effect<void, E, R>
   /**
@@ -1900,9 +1918,9 @@ export type Needs<R> = Exclude<Exclude<Exclude<Exclude<R, Assets.Assets>, Source
  * their cut, and plays what the timeline plays. A shot is on screen from the frame its start falls
  * in, so what starts with it is heard on its first frame. Every shot's view reads the moment, the fonts and
  * the cut (`Cut.Cut`). What the timeline needs, such as a `Tempo`, goes in `R`, for
- * `Film.provide`. The timeline runs in film time, and may run more than once while its lines
- * are said, as `Film.layout` says: what it reads from outside, a file or a request, is prepared in a
- * Layer the film provides, built once.
+ * `Film.provide`. The timeline can run again while the film prepares speech and the files
+ * requested by `Assets.info` and `Footage.play`. A view loads an image or video the first time
+ * it draws it. Prepare other external data in a Layer given with `Film.provide`, built once.
  *
  * ```ts
  * import { Effect, Schema } from "effect"
@@ -2121,7 +2139,7 @@ const withFootage = Effect.fnUntraced(function* (layout: Layout, footage: Readon
 const prepare = Effect.fnUntraced(function* <E, R>(
   options: {
     readonly video: typeof Format.Encoded
-    readonly assets?: Assets.Options | undefined
+    readonly assets?: FilmAssets | undefined
     readonly captions?: Captions.Options | undefined
   },
   timeline: Effect.Effect<void, E, R>,
@@ -2151,9 +2169,20 @@ const prepare = Effect.fnUntraced(function* <E, R>(
     )
   }
   const lingerFrames = Math.round(Duration.toSeconds(lingering.value) * fps)
-  const assets = yield* Assets.load(options.assets ?? {}, format)
+  const assets = yield* Assets.load({ fonts: options.assets?.fonts, sounds: options.assets?.sounds }, format)
   const context = yield* Effect.context<Pixels.Platform | Scope.Scope>()
-  const bind = Effect.provideService(Sources.Using, assets[Sources.UseId])
+  const use = assets[Sources.UseId]
+  const requested = new Map<string, Files.Picture>()
+  const read = Effect.fnUntraced(function* () {
+    if (requested.size === 0) return false
+    for (const file of requested.values()) {
+      yield* use(file).pipe(
+        Effect.catchTag("UndeclaredAssetError", (reason) => Effect.fail(new SceneTreeError({ reason }))),
+      )
+    }
+    requested.clear()
+    return true
+  })
   const {
     layout: timed,
     drawers,
@@ -2165,18 +2194,31 @@ const prepare = Effect.fnUntraced(function* <E, R>(
     timeline.pipe(
       Effect.provideService(Assets.Assets, assets),
       Effect.provideService(Sources.Preparation, { context }),
+      Effect.provideService(Files.Requested, { image: assets.images, video: assets.videos, files: requested }),
     ),
+    read,
   ).pipe(Effect.withSpan(Measure.preparing.timeline))
-  // A nest is drawn where a picture names it, so no video the film declares may have its name.
-  for (const { id } of assets.videos.values()) {
+  const bind = Effect.provideService(Sources.Using, (value) => {
+    if ((Assets.isImageFile(value) || Assets.isVideoFile(value)) && nests.has(value.name)) {
+      return Effect.fail(
+        new Assets.UndeclaredAssetError({
+          kind: Assets.isImageFile(value) ? "image" : "video",
+          asset: value.name,
+          file: String(value.file),
+          declared: "a nest",
+        }),
+      )
+    }
+    return use(value)
+  })
+  // A nest is drawn where a picture names it, so no file the film uses may have its name.
+  for (const { id } of [...assets.images.values(), ...assets.videos.values()]) {
     if (nests.has(id)) return yield* fail(new DuplicateNameError({ kind: "nest", named: id }))
   }
   const laidOut = layoutAt(yield* withFootage(timed, footage).pipe(Effect.withSpan(Measure.preparing.footage)), fps)
-  // The natural sizes layout sizes pictures by: the declared images' and videos', and each nest's.
-  const sizes: Laying.Sizes = new Map([
-    ...Laying.sizesOf(assets),
-    ...[...nests].map(([name, laid]) => [name, laid.size] as const),
-  ])
+  // The natural sizes layout sizes pictures by: each file's as it loads, and each nest's.
+  const pictures = Laying.sizesOf(assets)
+  const sizes: Laying.Sizes = { get: (name) => nests.get(name)?.size ?? pictures.get(name) }
   const { timing } = laidOut
   const video: Spec = Object.freeze({ ...format, durationInFrames: framesBefore(timing.end, fps) })
   // Each line with a caption, from the frame it's heard on, while it's heard and a little after: from

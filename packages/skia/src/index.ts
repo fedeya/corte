@@ -408,7 +408,10 @@ const prepare = (binding: Binding, assets: Assets.Loaded, onGpu: boolean) =>
         }),
     )
     const fonts = new Map(assets.files.map(({ name }, index) => [name, index]))
-    for (const [id, image] of assets.images) {
+    // The canvas may outlive the first frame to draw a file.
+    const registeredImages = new Set<string>()
+    const register = Effect.fnUntraced(function* (id: string, image: Assets.Image) {
+      if (registeredImages.has(id)) return
       const href = `corte:image:${id}`
       if (image.type === "image/svg+xml") {
         const prepared = Vector.preparedOf(image)
@@ -429,7 +432,8 @@ const prepare = (binding: Binding, assets: Assets.Loaded, onGpu: boolean) =>
           catch: failed("registerImage"),
         })
       }
-    }
+      registeredImages.add(id)
+    })
     // A frame as the native side draws it: its commands, the pixels they show, and its 3D.
     const described = (
       scene: Drawn.Frame,
@@ -600,9 +604,11 @@ const prepare = (binding: Binding, assets: Assets.Loaded, onGpu: boolean) =>
               return Effect.gen(function* () {
                 let href = `corte:image:${node.asset}`
                 if (node._tag === "Image") {
-                  if (!assets.images.has(node.asset)) {
+                  const image = assets.images.get(node.asset)
+                  if (image === undefined) {
                     return yield* new MissingAsset({ kind: "image", key: node.asset })
                   }
+                  yield* register(node.asset, image)
                 } else {
                   const clip = assets.videos.get(node.asset)
                   if (clip === undefined) return yield* new MissingAsset({ kind: "video", key: node.asset })

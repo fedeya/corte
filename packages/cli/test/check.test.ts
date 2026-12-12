@@ -39,7 +39,7 @@ const Busy = Video.view({
   },
 })
 
-const prepare = (declared: Assets.Options) =>
+const prepare = (declared: Film.Options["assets"]) =>
   Film.prepare(
     Film.make({
       video: { width: 80, height: 40, fps: 10 },
@@ -49,7 +49,7 @@ const prepare = (declared: Assets.Options) =>
   )
 
 describe("corte check", () => {
-  it.effect("resolves pixel calls and names each undeclared font, image and broken frame", () =>
+  it.effect("resolves images and pixel calls and names each undeclared font and broken frame", () =>
     Effect.gen(function* () {
       const report = yield* Check.check(yield* prepare(assets))
       expect(report.frames).toBe(10)
@@ -61,13 +61,7 @@ describe("corte check", () => {
           lastFrame,
           frames,
         ]),
-      ).toEqual([
-        ["font", "Mono", 0, 9, 9],
-        ["image", "Wave", 0, 4, 5],
-      ])
-      expect(report.undeclared[1]?.message).toBe(
-        'Image "Wave" isn\'t declared: add the value Assets.image("Wave", …) makes to assets.images',
-      )
+      ).toEqual([["font", "Mono", 0, 9, 9]])
       expect(report.broken).toHaveLength(1)
       expect(report.broken[0]).toMatchObject({ firstFrame: 7, frames: 1 })
       expect(report.broken[0]?.message).toContain("The pen ran dry")
@@ -163,7 +157,7 @@ describe("corte check", () => {
 
   it.effect("finds nothing once all of it is declared", () =>
     Effect.gen(function* () {
-      const declared = { fonts: [...(assets.fonts ?? []), Mono], images: [Wave] }
+      const declared = { fonts: [...(assets.fonts ?? []), Mono] }
       const report = yield* Check.check(yield* prepare(declared))
       expect(report.undeclared).toEqual([])
       expect(report.broken.map(({ firstFrame }) => firstFrame)).toEqual([7])
@@ -543,7 +537,7 @@ describe("corte check", () => {
       return yield* Film.prepare(
         Film.make({
           video: { width: 320, height: 180, fps: 10 },
-          assets: { fonts: [Assets.font("Body", inter), ...fonts], images: logos },
+          assets: { fonts: [Assets.font("Body", inter), ...fonts] },
           timeline: () => Film.shot(Card, Effect.sleep("1 second")),
         }),
       )

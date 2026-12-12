@@ -870,10 +870,9 @@ const nestFootage = Effect.fnUntraced(function* <E>(
 
 const declare = {
   font: (key: string) => `Font "${key}" isn't declared: add a file for it to assets.fonts, under "${key}"`,
-  image: (key: string) =>
-    `Image "${key}" isn't declared: add the value Assets.image("${key}", …) makes to assets.images`,
+  image: (key: string) => `Image "${key}" is missing: draw the file with h.image.source`,
   video: (key: string) =>
-    `Video "${key}" isn't declared: add the value Assets.video("${key}", …) makes to assets.videos`,
+    `Video "${key}" is missing: draw the file with h.video.source or a playing clip with h.video.clip`,
   source: (key: string) =>
     `Source of pixels "${key}" isn't declared: use the source’s .with(params) in h.pixels.source`,
   filter: (key: string) => `Filter "${key}" isn't declared: use the filter’s .with(params) in the layer`,
@@ -886,10 +885,10 @@ export const check = Effect.fnUntraced(function* <E>(prepared: Film.Prepared<E>,
   const durationInFrames = selected?.durationInFrames ?? prepared.video.durationInFrames
   const endFrame = startFrame + durationInFrames
   const { assets } = prepared
-  const declared = {
+  const declared: Readonly<Record<Undeclared["kind"], { has(key: string): boolean }>> = {
     font: new Set(Object.keys(assets.fonts.families)),
-    image: new Set<string>(assets.images.keys()),
-    video: new Set<string>(assets.videos.keys()),
+    image: assets.images,
+    video: assets.videos,
     source: assets.sources,
     filter: assets.filters,
   }

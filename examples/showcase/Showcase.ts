@@ -95,8 +95,8 @@ export const Input = Schema.Struct({
 
 export const video = { width: 1920, height: 1080, fps: 30 }
 
-/** The showcase's files, for a program that draws its frames itself. */
-export const files = { fonts: assets.fonts, images: [Wave] }
+/** The fonts shared with the benchmark. */
+export const files = assets
 
 /** The showcase's shot, ten seconds long. A film that plays it more than once gives each a `key`. */
 export const shot = ({ title, titleEdits }: typeof Input.Type, options?: { readonly key: string }) =>

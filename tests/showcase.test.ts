@@ -2,7 +2,7 @@ import { expect, it } from "@effect/vitest"
 import { Effect } from "effect"
 import showcase, { files } from "../examples/showcase/Showcase.ts"
 import { Film, type Scene } from "corte-video"
-import { provided, skia, services } from "./support.ts"
+import { provided, skia, services, skiaOver } from "./support.ts"
 
 const labels = (node: Scene.Node): ReadonlyArray<string> => {
   switch (node._tag) {
@@ -43,9 +43,9 @@ it.effect("replays frozen title edits when seeking the showcase out of order", (
 
 it.effect("rasterizes the bundled image and reports undeclared image IDs", () =>
   Effect.gen(function* () {
-    const { sceneAt } = yield* Film.prepare(showcase, undefined)
+    const { sceneAt, assets } = yield* Film.prepare(showcase, undefined)
+    const { look } = yield* skiaOver(assets)
     const scene = yield* sceneAt(Film.FrameIndex.make(150))
-    const { look } = yield* skia(files)
     const raster = yield* look(scene)
     const center = (540 * scene.width + 1435) * 4
     expect([...raster.pixels.subarray(center, center + 4)]).not.toEqual([11, 18, 29, 255])

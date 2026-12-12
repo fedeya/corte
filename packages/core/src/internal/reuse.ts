@@ -18,7 +18,7 @@ import * as Digest from "effect/crypto/Digest"
 import * as Tiles from "./tiles.ts"
 import * as Scene from "../scene.ts"
 import type * as Pixels from "../pixels.ts"
-import type { Loaded } from "../render/assets.ts"
+import type { DecodedVideo, Loaded } from "../render/assets.ts"
 import {
   type Canvas,
   type DrawError,
@@ -311,10 +311,6 @@ const codeIdentity = Effect.gen(function* () {
 const assetDigests = Effect.fnUntraced(function* (assets: Loaded) {
   const images = new Map<string, string>()
   const vectors = new Set<string>()
-  for (const [id, image] of assets.images) {
-    images.set(id, yield* sha256(joined([encoder.encode(image.type), image.bytes])))
-    if (image.type === "image/svg+xml") vectors.add(id)
-  }
   const fonts = yield* sha256(joined(assets.files.flatMap((font) => [encoder.encode(font.name), font.bytes])))
   return { images, vectors, fonts }
 })
@@ -698,6 +694,7 @@ export const make = Effect.fnUntraced(function* (drawnOn: string, options: Optio
     // A prepared film can encounter another source on any frame. Wrap each drawer
     // once, including ones discovered after the rasterizer was prepared.
     const sources = new Map<string, Pixels.Drawer>()
+    const videos = new Map<Scene.AssetId, DecodedVideo>()
     return {
       ...assets,
       get sources() {
@@ -741,10 +738,11 @@ export const make = Effect.fnUntraced(function* (drawnOn: string, options: Optio
         }
         return sources
       },
-      videos: new Map(
-        Array.from(assets.videos, ([id, video]) => [
-          id,
-          {
+      get videos() {
+        if (videos.size === assets.videos.size) return videos
+        for (const [id, video] of assets.videos) {
+          if (videos.has(id)) continue
+          videos.set(id, {
             ...video,
             frameAt: (at) =>
               Effect.tap(video.frameAt(at), (p) =>
@@ -764,9 +762,10 @@ export const make = Effect.fnUntraced(function* (drawnOn: string, options: Optio
                   }
                 }),
               ),
-          },
-        ]),
-      ),
+          })
+        }
+        return videos
+      },
     }
   }
 
@@ -860,17 +859,25 @@ export const make = Effect.fnUntraced(function* (drawnOn: string, options: Optio
       const known = digested.get(assets)
       const digests = known ?? (yield* assetDigests(assets).pipe(Effect.provideService(Digest.Digest, digest)))
       digested.set(assets, digests)
-      return (frame, background) => {
-        const needs = needsOf(frame)
-        const ids = Array.from(needs.images).sort()
-        const images = ids.map((id) => [id, digests.images.get(id) ?? "missing"] as const)
-        const text = needs.text || ids.some((id) => digests.vectors.has(id))
-        return hash(
-          encoder.encode(
-            JSON.stringify([format, code, drawnOn, background ?? null, text ? digests.fonts : null, images, frame]),
-          ),
-        )
-      }
+      return (frame, background) =>
+        Effect.gen(function* () {
+          const needs = needsOf(frame)
+          for (const id of needs.images) {
+            if (digests.images.has(id)) continue
+            const image = assets.images.get(Scene.AssetId.make(id))
+            if (image === undefined) continue
+            digests.images.set(id, yield* hash(joined([encoder.encode(image.type), image.bytes])))
+            if (image.type === "image/svg+xml") digests.vectors.add(id)
+          }
+          const ids = Array.from(needs.images).sort()
+          const images = ids.map((id) => [id, digests.images.get(id) ?? "missing"] as const)
+          const text = needs.text || ids.some((id) => digests.vectors.has(id))
+          return yield* hash(
+            encoder.encode(
+              JSON.stringify([format, code, drawnOn, background ?? null, text ? digests.fonts : null, images, frame]),
+            ),
+          )
+        })
     })
 
   const through = (rasterizer: Rasterizer["Service"]): Rasterizer["Service"] =>

@@ -548,7 +548,7 @@ The pixel grid belongs to the layer, so it moves with the layer and holds still 
 
 ## Images
 
-An image is a value: make it once with `Assets.image`, declare it in the film's `assets.images`, and draw it with `h.image.source(...)`. A misspelled name can't happen, since you pass the value.
+Make an image once with `Assets.image` and draw it with `h.image.source(...)`. The film loads it the first time a view or the timeline uses it. Give each file its own name.
 
 ```ts
 import { Effect } from "effect"
@@ -568,7 +568,6 @@ const Title = Video.view({
 export default Film.entry(
   Film.make({
     video: { width: 1920, height: 1080, fps: 30 },
-    assets: { images: [Logo] },
     timeline: () => Film.shot(Title, Effect.void, { length: "2 seconds" }),
   }),
 )
@@ -578,11 +577,24 @@ export default Film.entry(
 - `sampling: "pixelated"` scales pixel art as hard squares.
 - `Assets.info(Logo)`, from the timeline, gives the image's `width` and `height`.
 
+For a reusable view, pass the file in its props. The timeline can choose a different image for each shot. `Assets.VideoFile` works the same way for a video.
+
+```ts
+import { Assets, Video } from "corte-video"
+import { Schema } from "effect"
+
+export const Portrait = Video.view({
+  name: "Portrait",
+  props: Schema.Struct({ photo: Assets.ImageFile }),
+  view: (h) => h.image.source(h.props.photo).geometry({ width: 240 }),
+})
+```
+
 SVG files are drawn as vectors, sharp at any size. Their text is set in the film's own fonts, never the machine's: declare a font under the family name the SVG asks for, such as `GoogleFonts.Arimo({ name: "Arial" })`. `corte check` warns when one is missing. Scripts and animations inside an SVG don't run.
 
 ## Video
 
-`Assets.video` declares a video file. `h.video.source(Demo).time(seconds)` draws the frame at that time. Past the end, the last frame holds.
+Make a video file with `Assets.video`. The film opens it on first use, including when the timeline calls `Assets.info` or `Footage.play`. `h.video.source(Demo).time(seconds)` draws the frame at that time. Past the end, the last frame holds.
 
 ```ts
 import { Assets, Video } from "corte-video"

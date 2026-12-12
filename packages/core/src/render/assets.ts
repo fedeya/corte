@@ -9,6 +9,7 @@ import type * as PlatformError from "effect/PlatformError"
 import * as Predicate from "effect/Predicate"
 import * as Result from "effect/Result"
 import * as Schema from "effect/Schema"
+import * as SchemaTransformation from "effect/SchemaTransformation"
 import * as Scope from "effect/Scope"
 import * as Exit from "effect/Exit"
 import * as Stream from "effect/Stream"
@@ -417,39 +418,50 @@ export interface FontOptions {
   readonly face?: string | undefined
 }
 
+// A string path can itself look like a URL. Keep the distinction when a shot
+// encodes its props as JSON, so the view opens the same file as the timeline.
+const PictureFile = Schema.Union([
+  Schema.String,
+  Schema.Struct({ url: Schema.URLFromString }).pipe(
+    Schema.decodeTo(
+      Schema.URL,
+      SchemaTransformation.transform({ decode: ({ url }) => url, encode: (url) => ({ url }) }),
+    ),
+  ),
+])
+
 const ImageFileTypeId = "~corte/Assets/ImageFile"
 
 /**
  * An image file a film draws: its name, which its frames name it by, and its file. It's
- * declared in `assets.images`, read when the assets load, and drawn with `h.image.source(Logo)`.
+ * loaded on first use by a view or the timeline. Use this Schema for a view’s props and
+ * draw the file with `h.image.source(Logo)`.
  *
  * @category models
  */
-export interface ImageFile {
-  readonly [ImageFileTypeId]: typeof ImageFileTypeId
-  readonly name: string
-  readonly file: Source
-}
+export const ImageFile = Schema.Struct({
+  [ImageFileTypeId]: Schema.Literal(ImageFileTypeId),
+  name: Schema.String,
+  file: PictureFile,
+})
+export type ImageFile = typeof ImageFile.Type
 
 /**
  * Whether a value is an `Assets.ImageFile`.
  *
  * @category guards
  */
-export const isImageFile = (u: unknown): u is ImageFile => Predicate.hasProperty(u, ImageFileTypeId)
+export const isImageFile = Schema.is(ImageFile)
 
 /**
  * An image file, a PNG, JPEG, WebP, GIF or SVG, for a film to draw. An SVG, a logo or an
  * icon, is drawn as vectors, sharp at any size, its text with the film's fonts; one that
  * links to a picture outside it fails to load with `UnsupportedSvgError`. Make it once, as a value,
- * declare it in the film's `assets.images`, and draw it, `h.image.source(Logo)`: a view names
- * it by its value, so a misspelled name doesn't compile. Its size is read when the assets load,
- * `yield* Assets.info(Logo)`. Its name is letters, digits, `_` and `-`, its binding's, as a sound's
- * is, and its own among the film's images and videos: a name is one file, so two values made
- * of one name and one file are the same file, and another file under a declared name fails to load.
- * A view draws that file, not whichever one has its name: drawing a file the assets don't declare
- * fails at the frame that draws it, with `MissingAsset`, and drawing another file than the one they
- * declare under its name with `UndeclaredAssetError`, which names the view and both files.
+ * and draw it with `h.image.source(Logo)`. To read its size in the timeline use
+ * `yield* Assets.info(Logo)`. The film opens the file on first use, even when the first frame
+ * you draw is halfway through a shot. Its name uses letters, digits, `_` and `-`. Within a film,
+ * one name identifies one file. A view drawing another file under that name fails with
+ * `UndeclaredAssetError`, which names the view and both files.
  *
  * ```ts
  * import { Assets, Film, Video } from "corte-video"
@@ -468,7 +480,6 @@ export const isImageFile = (u: unknown): u is ImageFile => Predicate.hasProperty
  *
  * export default Film.make({
  *   video: { width: 1920, height: 1080, fps: 30 },
- *   assets: { images: [Logo] },
  *   timeline: () => Film.shot(Card, Effect.sleep("2 seconds")),
  * }).pipe(Film.entry)
  * ```
@@ -481,28 +492,30 @@ const VideoFileTypeId = "~corte/Assets/VideoFile"
 
 /**
  * A video file a film draws frames of: its name, which its frames name it by, and its file.
- * It's declared in `assets.videos`, probed when the assets load, and drawn with
+ * The film probes it on first use by a view or the timeline. Use this Schema for a view’s props
+ * and draw the file with
  * `h.video.source(Demo).time(seconds)`.
  *
  * @category models
  */
-export interface VideoFile {
-  readonly [VideoFileTypeId]: typeof VideoFileTypeId
-  readonly name: string
-  readonly file: Source
-}
+export const VideoFile = Schema.Struct({
+  [VideoFileTypeId]: Schema.Literal(VideoFileTypeId),
+  name: Schema.String,
+  file: PictureFile,
+})
+export type VideoFile = typeof VideoFile.Type
 
 /**
  * Whether a value is an `Assets.VideoFile`.
  *
  * @category guards
  */
-export const isVideoFile = (u: unknown): u is VideoFile => Predicate.hasProperty(u, VideoFileTypeId)
+export const isVideoFile = Schema.is(VideoFile)
 
 /**
  * A video file, anything FFmpeg reads, for a film to draw frames of. Make it once, as a
- * value, declare it in the film's `assets.videos`, and draw a frame of it,
- * `h.video.source(Demo).time(seconds)`. Its size and length are read when the assets load,
+ * value, and draw a frame of it,
+ * `h.video.source(Demo).time(seconds)`. Read its size and length in the timeline with
  * `yield* Assets.info(Demo)`. A clip of it, its picture and its sound together, is
  * `Footage.play`'s, which a view draws with `h.video.clip`.
  *
@@ -597,13 +610,13 @@ export const sound = <const P extends Points = Record<never, never>>(
 const identity = <A>(a: A) => a
 
 /**
- * Everything a film draws besides its shapes, and the sound files its timeline plays, read
- * once before rendering:
+ * Files and pixel sources that `Assets.load` prepares for a raw scene. In `Film.make`, list only
+ * fonts and sounds. A film gets each image or video from the value the view or timeline uses.
  *
  * ```ts
  * import { Assets, GoogleFonts } from "corte-video"
  *
- * // Made once, as values: the timeline plays this one, `Sound.play(Crowd)`, and views draw the others.
+ * // A raw scene references its assets by name.
  * export const Crowd = Assets.sound("Crowd", new URL("./crowd.wav", import.meta.url))
  * export const Orbit = Assets.image("Orbit", new URL("./orbit.png", import.meta.url))
  * export const Footage = Assets.video("Footage", new URL("./crowd.mp4", import.meta.url))
@@ -629,9 +642,9 @@ export interface Options<Sources extends Pixels.Any = never> {
    * download fails it renders all the same.
    */
   readonly fonts?: ReadonlyArray<FontFile> | undefined
-  /** Image files the film draws, made with `Assets.image`: `h.image.source(Logo)` draws one. */
+  /** Image files a raw scene names, made with `Assets.image`. */
   readonly images?: ReadonlyArray<ImageFile> | undefined
-  /** Video files the film draws frames of, made with `Assets.video`, decoded with FFmpeg. */
+  /** Video files a raw scene names, made with `Assets.video`, decoded with FFmpeg. */
   readonly videos?: ReadonlyArray<VideoFile> | undefined
   /** Sound files a film's timeline plays, made with `Assets.sound`, decoded with FFmpeg. */
   readonly sounds?: ReadonlyArray<SoundFile> | undefined
@@ -640,7 +653,7 @@ export interface Options<Sources extends Pixels.Any = never> {
    * `pixels` node names a `Pixels.source` and a layer's `filters` a `Pixels.filter`. What any of them
    * needs to get ready, such as a service of your own, loading needs,
    * `Pixels.Services<Sources>`, `Sources` being the union of the list's sources, inferred: a
-   * plain `Assets.Options` describes the files a film declares. The same one declared twice
+   * plain `Assets.Options` describes files alone. The same one declared twice
    * gets ready once. corte's own filters need no declaring, and their names, `corte/Dither` and the
    * others, are taken.
    */
@@ -796,8 +809,8 @@ export interface DecodedSound extends Samples {
 }
 
 /**
- * A film's assets, loaded: the fonts' metrics and files, the images, the videos, the sounds,
- * and the pixel sources and filters prepared so far. A view adds its definitions on first use.
+ * The fonts and sounds loaded at preparation and the images, videos, pixel sources and filters
+ * loaded so far. In a film, drawing another frame can add entries to these maps.
  *
  * @category models
  */
@@ -1410,14 +1423,16 @@ const loadAll = Effect.fn("Assets.load")(function* <R, E>(options: Options<Sourc
   const fs = yield* FileSystem.FileSystem
   const { fonts: measured, files } = yield* fonts(options)
   const images = new Map<AssetId, Image>()
-  for (const handle of options.images ?? []) {
+  const videos = new Map<AssetId, DecodedVideo>()
+  const readImage = Effect.fnUntraced(function* (handle: ImageFile) {
     const id = yield* decodeAssetId(handle.name).pipe(
       Effect.mapError(() => new AssetError({ reason: new InvalidAssetNameError({ kind: "image", key: handle.name }) })),
     )
+    if (videos.has(id)) return yield* fail(new AssetNameTakenError({ key: id, first: "video", second: "image" }))
     const declared = images.get(id)
     // A name is one file: the same file declared twice, even as two values, is loaded once, and
     // another under its name takes it.
-    if (declared !== undefined && declared.from === String(handle.file)) continue
+    if (declared !== undefined && declared.from === String(handle.file)) return
     if (declared !== undefined) {
       return yield* fail(new AssetNameTakenError({ key: id, first: "image", second: "image" }))
     }
@@ -1466,18 +1481,17 @@ const loadAll = Effect.fn("Assets.load")(function* <R, E>(options: Options<Sourc
         prepared,
       )
       images.set(id, image)
-      continue
+      return
     }
     const { width, height } = yield* Effect.try({ try: () => imageSize(bytes), catch: () => notAnImage })
     images.set(id, { id, from: String(handle.file), type, width, height, bytes })
-  }
-  const videos = new Map<AssetId, DecodedVideo>()
-  for (const handle of options.videos ?? []) {
+  })
+  const readVideo = Effect.fnUntraced(function* (handle: VideoFile) {
     const id = yield* decodeAssetId(handle.name).pipe(
       Effect.mapError(() => new AssetError({ reason: new InvalidAssetNameError({ kind: "video", key: handle.name }) })),
     )
     const declared = videos.get(id)
-    if (declared !== undefined && declared.from === String(handle.file)) continue
+    if (declared !== undefined && declared.from === String(handle.file)) return
     if (declared !== undefined) {
       return yield* fail(new AssetNameTakenError({ key: id, first: "video", second: "video" }))
     }
@@ -1493,7 +1507,9 @@ const loadAll = Effect.fn("Assets.load")(function* <R, E>(options: Options<Sourc
         Effect.withSpan(Measure.preparing.video, { attributes: { [Measure.name]: id } }),
       ),
     )
-  }
+  })
+  for (const handle of options.images ?? []) yield* readImage(handle)
+  for (const handle of options.videos ?? []) yield* readVideo(handle)
   const sounds = new Map<string, DecodedSound>()
   for (const sound of options.sounds ?? []) {
     const declared = sounds.get(sound.name)
@@ -1544,19 +1560,29 @@ const loadAll = Effect.fn("Assets.load")(function* <R, E>(options: Options<Sourc
   })
   for (const made of [...Filters.builtIn, ...(options.sources ?? [])]) yield* install(made)
   const context = yield* Effect.context<Pixels.Platform | Scope.Scope>()
-  // A view draws a source, a filter or a file by its value. A source gets ready the first time one
-  // does. A file is checked against the one these assets hold under its name: another file there
-  // fails, where the name alone would draw it. A name they don't hold is left to the frame's draw
-  // and to `corte check`, which name every one a film is missing and not only the first.
+  // Two frames may ask for distinct values naming the same file at once. Reserve
+  // the name before the first read, then share that read for the life of this film.
+  const opening = new Map<string, Effect.Effect<void, AssetError>>()
+  const open = Effect.fnUntraced(function* (file: ImageFile | VideoFile) {
+    const kind = ImageFileTypeId in file ? "image" : "video"
+    const other = kind === "image" ? "video" : "image"
+    let ready = opening.get(file.name)
+    if (ready === undefined) {
+      const read = ImageFileTypeId in file ? readImage(file) : readVideo(file)
+      const shared = yield* Effect.cached(read.pipe(Effect.provide(context)))
+      ready = opening.get(file.name) ?? shared
+      opening.set(file.name, ready)
+    }
+    yield* ready
+    const held: ReadonlyMap<string, Image | DecodedVideo> = ImageFileTypeId in file ? images : videos
+    if (!held.has(file.name)) {
+      return yield* fail(new AssetNameTakenError({ key: file.name, first: other, second: kind }))
+    }
+    yield* heldIn({ images, videos }, file)
+  })
   const use: Sources.Use = Sources.memoize((made: Sources.Bound): ReturnType<Sources.Use> =>
     ImageFileTypeId in made || VideoFileTypeId in made
-      ? heldIn({ images, videos }, made).pipe(
-          Effect.asVoid,
-          Effect.catchIf(
-            (error) => error.declared === undefined,
-            () => Effect.void,
-          ),
-        )
+      ? open(made)
       : install<never, never>(made).pipe(Effect.provide(context)),
   )
   const loaded: Loaded = { fonts: measured, files, images, videos, sounds, sources, filters, [Sources.UseId]: use }
@@ -1594,11 +1620,12 @@ const heldIn = (
   ImageFileTypeId in file ? Files.declared("image", loaded.images, file) : Files.declared("video", loaded.videos, file)
 
 /**
- * What loading a declared image or video read of it: an image's size, a video's size as it's drawn
+ * What an image or video contains, read on first use: an image's size, a video's size as it's drawn
  * and its length. A film's timeline reads it to lay out what draws the file, and gives it to a view
  * as props, `ImageInfo` and `VideoInfo` being Schemas: `const { width, height } = yield*
- * Assets.info(Logo)`. A file is its name and its path: one the assets don't declare, or another
- * under a name they do, fails with `UndeclaredAssetError`.
+ * Assets.info(Logo)`. In a film, preparation reads the file between timeline runs. With
+ * `Assets.load` alone, include the file in its options. A missing entry there or a different
+ * file under the same name fails with `UndeclaredAssetError`.
  *
  * @category loading
  */

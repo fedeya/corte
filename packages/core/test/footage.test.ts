@@ -151,9 +151,8 @@ const shotOf = (
   )
 
 const prepare = (
-  videos: ReadonlyArray<Assets.VideoFile>,
   timeline: () => Effect.Effect<void, Film.InvalidValueError, Film.Timeline | Assets.Assets | Scope.Scope>,
-) => Film.prepare(Film.make({ video, assets: { ...assets, videos }, timeline }), undefined)
+) => Film.prepare(Film.make({ video, assets, timeline }), undefined)
 
 const seconds = (moment: Moment.Moment) => Number(Moment.toSeconds(moment).toFixed(6))
 
@@ -188,7 +187,7 @@ describe("Footage", () => {
           { first: { from: "0.6 seconds", to: "1.6 seconds" }, before: "0.37 seconds", heard: [23, 53] },
         ]
         for (const options of cases) {
-          const prepared = yield* prepare([Demo], film(options))
+          const prepared = yield* prepare(film(options))
           const { timing } = prepared.layout
           // Where each clip's flash falls in the film: its start, plus the video's time to it at its rate.
           const flashAt = timing.sounds.map(
@@ -211,7 +210,7 @@ describe("Footage", () => {
         const directory = yield* fs.makeTempDirectoryScoped()
         const { file } = yield* recording(directory, "ntsc", { rate: "30000/1001" })
         const Ntsc = Assets.video("Ntsc", file)
-        const prepared = yield* prepare([Ntsc], () =>
+        const prepared = yield* prepare(() =>
           Effect.gen(function* () {
             yield* Film.shot(Black, Effect.sleep("0.25 seconds"))
             yield* shotOf(Footage.play(Ntsc, { from: "0.4 seconds", to: "3.5 seconds" }), "ntsc")
@@ -267,7 +266,7 @@ describe("Footage", () => {
           file,
         ])
         const Offset = Assets.video("Offset", file)
-        const prepared = yield* prepare([Offset], () => shotOf(Footage.play(Offset, { to: "4 seconds" }), "offset"))
+        const prepared = yield* prepare(() => shotOf(Footage.play(Offset, { to: "4 seconds" }), "offset"))
         // Each flash at 1.2 s and 3.2 s of the file, seen and heard on the same frame.
         expect(yield* seenAndHeard(prepared, directory)).toEqual({ seen: [36, 96], heard: [36, 96] })
       }).pipe(Effect.scoped, Effect.provide(services)),
@@ -281,7 +280,7 @@ describe("Footage", () => {
       const { file } = yield* recording(directory, "mute", { rate: "30", silent: true })
       const Mute = Assets.video("Mute", file)
       let info: Assets.VideoInfo | undefined
-      const prepared = yield* prepare([Mute], () =>
+      const prepared = yield* prepare(() =>
         Effect.gen(function* () {
           info = yield* Effect.orDie(Assets.info(Mute))
           yield* shotOf(Footage.play(Mute, { from: "0.5 seconds", to: "1.5 seconds" }), "mute")
@@ -302,7 +301,7 @@ describe("Footage", () => {
       const { file } = yield* recording(directory, "demo", { rate: "30" })
       const Demo = Assets.video("Demo", file)
       const ended: Array<number> = []
-      const prepared = yield* prepare([Demo], () =>
+      const prepared = yield* prepare(() =>
         Effect.gen(function* () {
           // Stopped a second in: what waits for its end wakes there.
           yield* Film.shot(
@@ -357,7 +356,7 @@ describe("Footage", () => {
       expect(yield* Effect.forEach([0, 15, 29, 31], timeOn)).toEqual(["1", "1.75", "2.45", "0.03333333333333333"])
       // Its sound has the video's name, which no other sound of the film may have.
       const clash = yield* Effect.flip(
-        prepare([Demo], () =>
+        prepare(() =>
           Effect.gen(function* () {
             yield* Sound.play(Sound.synth("Demo", { length: "0.1 seconds", render: () => 0 }))
             yield* shotOf(Footage.play(Demo, { length: "0.2 seconds" }), "clash")
@@ -374,7 +373,7 @@ describe("Footage", () => {
       const directory = yield* fs.makeTempDirectoryScoped()
       const { file } = yield* recording(directory, "demo", { rate: "30" })
       const Demo = Assets.video("Demo", file)
-      const prepared = yield* prepare([Demo], () =>
+      const prepared = yield* prepare(() =>
         Effect.gen(function* () {
           // Cut at its out point, a second in, of a four-second recording: its fade ends there.
           yield* shotOf(Footage.play(Demo, { to: "1 second", fadeOut: "0.4 seconds" }), "trimmed")
@@ -449,11 +448,8 @@ describe("Footage", () => {
       const directory = yield* fs.makeTempDirectoryScoped()
       const { file } = yield* recording(directory, "demo", { rate: "30", silent: true })
       const Demo = Assets.video("Demo", file)
-      const refused = (options: Footage.PlayOptions, videos: ReadonlyArray<Assets.VideoFile> = [Demo]) =>
-        Effect.map(
-          Effect.flip(prepare(videos, () => shotOf(Footage.play(Demo, options), "refused"))),
-          (error) => error.message,
-        )
+      const refused = (options: Footage.PlayOptions) =>
+        Effect.map(Effect.flip(prepare(() => shotOf(Footage.play(Demo, options), "refused"))), (error) => error.message)
       expect(yield* refused({ from: "4 seconds" })).toBe(
         `"Demo" plays from 4 seconds: a clip starts from 0 up to before its video's end, 4s (in the shot "refused", at 0 s)`,
       )
@@ -468,9 +464,6 @@ describe("Footage", () => {
       )
       expect(yield* refused({ rate: -1 })).toContain("a rate is from 0.1 to 10")
       expect(yield* refused({ gain: -1 })).toContain("a gain is a number from 0 up")
-      expect(yield* refused({}, [])).toBe(
-        `The video file "Demo" isn't in the film's assets: declare it in assets.videos (in the shot "refused", at 0 s)`,
-      )
       // @ts-expect-error a clip ends at its out point or lasts its length, not both
       const both: Footage.PlayOptions = { to: "1 second", length: "1 second" }
       expect(both).toBeDefined()
@@ -478,7 +471,7 @@ describe("Footage", () => {
       const bare: Footage.PlayOptions = { from: 2 }
       expect(bare).toBeDefined()
       // Caught, it's a value the timeline can recover from.
-      const caught = yield* prepare([Demo], () =>
+      const caught = yield* prepare(() =>
         Effect.gen(function* () {
           const recovered = yield* Effect.option(Footage.play(Demo, { rate: 100 }))
           yield* Film.shot(Black, Effect.sleep("0.5 seconds"))
@@ -501,7 +494,7 @@ describe("Footage", () => {
           timeline: () => Effect.Effect<void, Film.InvalidValueError, Film.Timeline | Assets.Assets | Scope.Scope>,
         ) =>
           Effect.map(
-            Effect.flatMap(prepare([Demo], timeline), (prepared) => Check.check(prepared)),
+            Effect.flatMap(prepare(timeline), (prepared) => Check.check(prepared)),
             ({ footage }) =>
               footage.map(({ code, video, shot, firstFrame, frames }) => ({ code, video, shot, firstFrame, frames })),
           )
@@ -552,7 +545,7 @@ describe("Footage", () => {
           Film.prepare(
             Film.make({
               video,
-              assets: { ...assets, videos: [Demo] },
+              assets,
               timeline: () =>
                 Effect.gen(function* () {
                   const inset = yield* Film.nest(
@@ -581,7 +574,7 @@ describe("Footage", () => {
           Film.prepare(
             Film.make({
               video,
-              assets: { ...assets, videos: [Demo] },
+              assets,
               timeline: () =>
                 Effect.gen(function* () {
                   const inset = yield* Film.nest("inset", shotOf(Footage.play(Demo, { to: "1 second" }), "inside"), {
@@ -610,7 +603,7 @@ describe("Footage", () => {
           Film.prepare(
             Film.make({
               video,
-              assets: { ...assets, videos: [Demo] },
+              assets,
               timeline: () =>
                 Effect.gen(function* () {
                   const inset = yield* Film.nest(
@@ -641,7 +634,7 @@ describe("Footage", () => {
           Film.prepare(
             Film.make({
               video,
-              assets: { ...assets, videos: [Demo] },
+              assets,
               timeline: () =>
                 Effect.gen(function* () {
                   const inset = yield* Film.nest("inset", shotOf(Footage.play(Demo, { to: "1 second" }), "inside"), {
@@ -679,7 +672,7 @@ describe("Footage", () => {
           Film.prepare(
             Film.make({
               video,
-              assets: { ...assets, videos: [Demo] },
+              assets,
               timeline: () =>
                 Effect.gen(function* () {
                   const inset = yield* Film.nest(
@@ -886,7 +879,7 @@ describe("Footage", () => {
         const nestedScoped = yield* Film.prepare(
           Film.make({
             video,
-            assets: { ...assets, videos: [Demo] },
+            assets,
             timeline: () =>
               Effect.gen(function* () {
                 const inset = yield* Film.nest(

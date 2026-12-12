@@ -156,6 +156,28 @@ it.live("keeps CPU and GPU frames separate", () =>
   }).pipe(Effect.scoped, Effect.provide(services)),
 )
 
+it.live("tracks image bytes and decoded video frames first seen after the cache opened", () =>
+  Effect.gen(function* () {
+    const directory = yield* temporary
+    const { rasterizer } = yield* counting
+    const render = Effect.fnUntraced(function* (shade: number, shown: number) {
+      const loaded = yield* loadedWith()
+      loaded.videos.clear()
+      const { cache, canvas } = yield* through(directory, rasterizer, loaded)
+      const image = png(shade)
+      loaded.images.set(image.id, image)
+      for (const [id, video] of drawers(1, shown).videos) loaded.videos.set(id, video)
+      yield* canvas.rgba(frameOf(logo))
+      yield* canvas.rgba(frameOf(Scene.Video({ asset: Scene.AssetId.make("clip"), time: 0, width: 8, height: 8 })))
+      return yield* cache.stats
+    })
+    expect(yield* render(1, 1)).toMatchObject({ hits: 0, misses: 2 })
+    expect(yield* render(1, 1)).toMatchObject({ hits: 2, misses: 0 })
+    expect(yield* render(2, 1)).toMatchObject({ hits: 1, misses: 1 })
+    expect(yield* render(2, 2)).toMatchObject({ hits: 1, misses: 1, changed: 1 })
+  }).pipe(Effect.scoped, Effect.provide(services)),
+)
+
 it.live("draws again the frames an image's new bytes change, under the same name, and only those", () =>
   Effect.gen(function* () {
     const directory = yield* temporary
