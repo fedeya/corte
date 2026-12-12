@@ -398,9 +398,9 @@ export class Group<Msg, R = never> extends Holder<Msg, R> {
 
   /** Warp the group's box, including its background and children. The layout stays at rest.
    * Fields sample the centered unit square, y up. A drawing ignores depth. */
-  deform(grid: Deform.Grid): this
+  deform(sheet: Deform.Grid | Deform.Perspective): this
   deform(field: Deform.Call, resolution: typeof Deform.Resolution.Encoded): this
-  deform(value: Deform.Grid | Deform.Call, resolution?: typeof Deform.Resolution.Encoded): this {
+  deform(value: Deform.Grid | Deform.Perspective | Deform.Call, resolution?: typeof Deform.Resolution.Encoded): this {
     if (!(definition in value)) return merge(this.prop("deformationError", undefined), { deformation: value })
     const owner = value[definition]
     if (resolution === undefined) return this.prop("deformationError", "Supply the field's columns and rows")

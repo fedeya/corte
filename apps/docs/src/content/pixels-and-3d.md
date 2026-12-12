@@ -429,6 +429,68 @@ export const banner = (h: Video.H, phase: number) => Result.gen(function* () {
 })
 ```
 
+### Moving a few controls or pinning four corners
+
+For cloth or an illustration, put independent controls on a sparse grid. `Deform.smooth` passes
+a Catmull–Rom curve through them in both directions and samples the result into a denser grid.
+Choose a multiple of each original cell count to keep every handle on a vertex. A straight edge
+stays straight when its controls stay put. Between controls the curve can overshoot. Use the
+dense grid to position a label with `Deform.sample`, or let `Video.ref` follow the drawing directly.
+
+```ts
+import { Deform, Video } from "corte-video"
+import { Result } from "effect"
+
+export const Flag = Video.view({
+  name: "Flag",
+  reads: { time: Video.Time },
+  view: h => {
+    const phase = h.reads.time.age * Math.PI
+    const cloth = Deform.grid({ columns: 4, rows: 2 }, ({ u, v }) => ({
+      across: u,
+      down: v + u * 0.12 * Math.sin(phase - 5 * u + v),
+      depth: 0,
+    })).pipe(Result.flatMap(Deform.smooth({ columns: 48, rows: 24 })))
+    return Result.match(cloth, {
+      onFailure: error => h.label.children(error.message),
+      onSuccess: sheet => h.group.geometry({ width: 480, height: 240 }).deform(sheet)
+        .children(h.label.style({ fontSize: 60 }).children("PORT")),
+    })
+  },
+})
+```
+
+For a flat sign, pin its four corners with `Deform.perspective`. A single projection keeps straight
+lines straight through the entire design, including the diagonal. Use `Deform.Perspective.make`
+for known fixed corners. For animated input, handle `InvalidDeformation` when the corners cross,
+collapse or form a concave shape. The example draws the failure message so a bad frame is visible.
+
+```ts
+import { Deform, Video } from "corte-video"
+import { Result } from "effect"
+
+export const Poster = Video.view({
+  name: "Poster",
+  reads: { time: Video.Time },
+  view: h => {
+    const inset = 0.2 + 0.1 * Math.sin(h.reads.time.age)
+    const sign = Deform.perspective({
+      topLeft: { across: inset, down: 0 }, topRight: { across: 1 - inset, down: 0 },
+      bottomLeft: { across: 0, down: 1 }, bottomRight: { across: 1, down: 1 },
+    })
+    return Result.match(sign, {
+      onFailure: error => h.label.children(error.message),
+      onSuccess: plane => h.group.deform(plane).children(h.label.children("Departures")),
+    })
+  },
+})
+```
+
+For a character, a joint from `Rig2D.pose` can drive a control in the drawing's local box.
+Use `Path.warp` when you need the resulting vector outline. Group deformation works on the
+composed picture, including text, images and nested views. A spatial field gives identical
+rest positions the same destination, so it cannot separate two coincident parts by their identity.
+
 ### Repeating a 3D component
 
 Inside a Space view, give `h.instances` the placements and put the parts to repeat in its children. A single mesh, a group with lamps, or a component with moving parts all work. For a shower of sparks, use the births from `Animation.emit` to write the placements.

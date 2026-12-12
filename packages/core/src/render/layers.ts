@@ -69,6 +69,7 @@ type Placement =
       readonly path: string
       /** From the layer's own coordinates to the frame's pixels. */
       readonly toFrame: Geometry.Affine
+      readonly viewport: Geometry.Bounds
     }
   | { readonly kind: "textures"; readonly node: Drawn.Instances; readonly path: string }
   | {
@@ -77,21 +78,28 @@ type Placement =
       readonly path: string
       /** From the coordinates the node's box is in to the frame's pixels. */
       readonly toFrame: Geometry.Affine
+      readonly viewport: Geometry.Bounds
     }
 
 /** The layers and pixels a frame draws itself. The ones inside its layers are theirs to draw. */
-const layersIn = (root: Drawn.Group, fonts: Metrics.Fonts): ReadonlyArray<Placement> => {
+const layersIn = ({ root, width, height }: Drawn.Frame, fonts: Metrics.Fonts): ReadonlyArray<Placement> => {
   const found: Array<Placement> = []
   // `seen`: what the groups above let show, in the frame's pixels. What shows nothing isn't drawn,
   // nor what it holds, as scene inspection passes it by: faded out, clipped away, or under a mask
   // that paints nothing.
-  const visit = (node: Drawn.Node, path: string, outside: Geometry.Affine, seen: Geometry.Bounds | undefined): void => {
+  const visit = (
+    node: Drawn.Node,
+    path: string,
+    outside: Geometry.Affine,
+    seen: Geometry.Bounds | undefined,
+    viewport: Geometry.Bounds,
+  ): void => {
     if (Geometry.fadedOut(node)) return
     if (node._tag === "Instances" && node.placements.length > 0) found.push({ kind: "textures", node, path })
     if (node._tag !== "Group" || node.layer === undefined) {
       for (const tile of Tiles.of(node)) found.push({ kind: "pattern", tile, path })
     }
-    if (node._tag === "Pixels") found.push({ kind: "pixels", node, path, toFrame: outside })
+    if (node._tag === "Pixels") found.push({ kind: "pixels", node, path, toFrame: outside, viewport })
     if (node._tag !== "Group") return
     const inside = Geometry.compose(outside, Geometry.affineOf(node))
     const sight = Geometry.sightOf(node, inside, seen, fonts)
@@ -100,14 +108,21 @@ const layersIn = (root: Drawn.Group, fonts: Metrics.Fonts): ReadonlyArray<Placem
       return
     }
     // A layer's mask is drawn in the frame, over its pixels.
-    node.mask?.forEach((child, index) => visit(child, Geometry.maskPath(path, index), inside, sight.mask))
+    node.mask?.forEach((child, index) => visit(child, Geometry.maskPath(path, index), inside, sight.mask, viewport))
+    // Draw the whole rest box into the sheet, even when it starts outside the frame.
+    // Its mask is applied afterwards, so it keeps the enclosing viewport.
+    const rest = node.deformation === undefined ? viewport : (sight.rest ?? viewport)
     if (node.layer !== undefined) {
-      found.push({ kind: "layer", node, layer: node.layer, path, toFrame: inside })
+      found.push({ kind: "layer", node, layer: node.layer, path, toFrame: inside, viewport: rest })
       return
     }
-    node.children.forEach((child, index) => visit(child, Geometry.childPath(node, path, index), inside, sight.rest))
+    node.children.forEach((child, index) =>
+      visit(child, Geometry.childPath(node, path, index), inside, sight.rest, rest),
+    )
   }
-  if (hasBitmaps(root)) visit(root, Geometry.rootPath, Geometry.identity, undefined)
+  if (hasBitmaps(root)) {
+    visit(root, Geometry.rootPath, Geometry.identity, undefined, { left: 0, top: 0, right: width, bottom: height })
+  }
   return found
 }
 
@@ -137,7 +152,7 @@ const offsetOf = ({ a, b, c, d, e, f }: Geometry.Affine, resolution: number) => 
  * pixels are the frame's, from the frame pixel the origin falls in, so they land on the frame's.
  */
 const planLayer = (
-  { node, layer, toFrame }: Extract<Placement, { readonly kind: "layer" }>,
+  { node, layer, toFrame, viewport }: Extract<Placement, { readonly kind: "layer" }>,
   { width, height }: Drawn.Viewport,
   reach: number,
 ) => {
@@ -145,12 +160,12 @@ const planLayer = (
   const determinant = a * d - b * c
   // Scaled to nothing, the layer shows nothing.
   if (!(Math.abs(determinant) > 1e-12)) return undefined
-  // The frame's corners in the layer's own coordinates.
+  // The source viewport in the layer's own coordinates. Keep the frame's raster budget.
   const corners = [
-    [0, 0],
-    [width, 0],
-    [0, height],
-    [width, height],
+    [viewport.left, viewport.top],
+    [viewport.right, viewport.top],
+    [viewport.left, viewport.bottom],
+    [viewport.right, viewport.bottom],
   ].map(
     ([x = 0, y = 0]) => [(d * (x - e) - c * (y - f)) / determinant, (a * (y - f) - b * (x - e)) / determinant] as const,
   )
@@ -244,10 +259,7 @@ const largestCanvas = 4096
  * How many pixels a source draws its box with: as many as the frame shows the box with in its
  * most stretched direction, or a `resolution` share of them. Nothing for a box out of the frame.
  */
-const planPixels = (
-  { node, toFrame }: Extract<Placement, { readonly kind: "pixels" }>,
-  { width, height }: Drawn.Viewport,
-) => {
+const planPixels = ({ node, toFrame, viewport }: Extract<Placement, { readonly kind: "pixels" }>) => {
   const { x, y, width: across, height: down, resolution = 1 } = node
   const { a, b, c, d, e, f } = toFrame
   const corners = [
@@ -257,10 +269,10 @@ const planPixels = (
     [x + across, y + down],
   ].map(([px = 0, py = 0]) => [a * px + c * py + e, b * px + d * py + f] as const)
   const outside =
-    corners.every(([cx]) => cx < 0) ||
-    corners.every(([cx]) => cx > width) ||
-    corners.every(([, cy]) => cy < 0) ||
-    corners.every(([, cy]) => cy > height)
+    corners.every(([cx]) => cx < viewport.left) ||
+    corners.every(([cx]) => cx > viewport.right) ||
+    corners.every(([, cy]) => cy < viewport.top) ||
+    corners.every(([, cy]) => cy > viewport.bottom)
   const share = Math.min(resolution, Geometry.stretchOf(toFrame))
   if (outside || across === 0 || down === 0 || !(share > 0)) return undefined
   const size = (length: number) => Math.min(largestCanvas, Math.max(1, Math.ceil(length * share - tolerance)))
@@ -384,7 +396,7 @@ interface Resolver<A, E> {
 const resolveWith = <A, E>(scene: Drawn.Frame, fonts: Metrics.Fonts, resolver: Resolver<A, E>) => {
   const resolve: (frame: Drawn.Frame) => Effect.Effect<Layers, E | TextWithoutFontError> = Effect.fnUntraced(
     function* (frame) {
-      const placements = layersIn(frame.root, fonts)
+      const placements = layersIn(frame, fonts)
       if (placements.length === 0) return noLayers
       // A frame drawn for a layer or an input names text without a font in it where it is in this one.
       const inPlace = (inner: Drawn.Frame, within: Within) =>
@@ -411,7 +423,7 @@ const resolveWith = <A, E>(scene: Drawn.Frame, fonts: Metrics.Fonts, resolver: R
           continue
         }
         if (placement.kind !== "layer") {
-          const plan = placement.kind === "pixels" ? planPixels(placement, frame) : undefined
+          const plan = placement.kind === "pixels" ? planPixels(placement) : undefined
           if (placement.kind === "pixels" && plan === undefined) continue
           const inputs = (placement.node.inputs ?? []).map((input, index) => {
             // Only the raster changes. Text, alignment and Video.Size stay in the layout box.

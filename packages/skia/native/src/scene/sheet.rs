@@ -1,5 +1,5 @@
-//! Record the group's resting box once. Skia maps it across the two triangles of
-//! each cell, using the same top-right to bottom-left diagonal as Deform.sample.
+//! Record the group's resting box once. Use a single projective transform
+//! for a plane, or the same triangles as Deform.sample for a flexible sheet.
 use anyhow::{Context, Result, ensure};
 use serde::Deserialize;
 use skia_safe::{
@@ -17,8 +17,12 @@ pub struct Destination {
 pub struct Sheet {
     width: f32,
     height: f32,
+    projection: Option<[f32; 8]>,
+    #[serde(default)]
     columns: usize,
+    #[serde(default)]
     rows: usize,
+    #[serde(default)]
     points: Vec<Destination>,
 }
 
@@ -28,16 +32,6 @@ impl Sheet {
         if w <= 0. || h <= 0. {
             return Ok(());
         }
-        let (cols, rows) = (self.columns, self.rows);
-        ensure!(
-            cols > 0
-                && rows > 0
-                && cols < (1 << 21)
-                && rows < (1 << 21)
-                && (cols + 1) * (rows + 1) == self.points.len()
-                && self.points.len() <= 1 << 21,
-            "invalid drawing grid"
-        );
         let rect = Rect::from_wh(w, h);
         let mut recorder = PictureRecorder::new();
         draw(recorder.begin_recording(rect, false))?;
@@ -51,6 +45,36 @@ impl Sheet {
             None,
             &rect,
         ));
+        if let Some([a, b, c, d, e, f, g, k]) = self.projection {
+            // The homography works in fractions of the drawing's box.
+            let matrix = skia_safe::Matrix::new_all(
+                a,
+                b * w / h,
+                c * w,
+                d * h / w,
+                e,
+                f * h,
+                g / w,
+                k / h,
+                1.,
+            );
+            let saved = canvas.save();
+            canvas.concat(&matrix);
+            ink.set_anti_alias(true);
+            canvas.draw_rect(rect, &ink);
+            canvas.restore_to_count(saved);
+            return Ok(());
+        }
+        let (cols, rows) = (self.columns, self.rows);
+        ensure!(
+            cols > 0
+                && rows > 0
+                && cols < (1 << 21)
+                && rows < (1 << 21)
+                && (cols + 1) * (rows + 1) == self.points.len()
+                && self.points.len() <= 1 << 21,
+            "invalid drawing grid"
+        );
         // No 16-bit index limit on large drawings. Stream bounded batches of triangles.
         let count = cols * rows;
         for first in (0..count).step_by(8192) {

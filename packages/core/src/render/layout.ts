@@ -1,3 +1,4 @@
+import { projection } from "../internal/deformation.ts"
 // Layout: where every node of a frame goes, and how big it is. A pure pass from the Scene IR, which
 // says what a view means, to the laid tree Skia draws, which says where each thing is.
 //
@@ -2006,7 +2007,21 @@ const layFrame = (frame: Scene.Frame, fonts: Metrics.Fonts, sizes: Sizes): Laid 
             : layInside(node.mask, width, height, { at: `${here.at} › mask`, node: here.node }, "~").children
         return Drawn.Group({
           ...effectsOf(node, { width, height }, x, y),
-          ...(node.deformation === undefined ? {} : { deformation: { ...node.deformation, width, height } }),
+          ...(node.deformation === undefined
+            ? {}
+            : {
+                deformation: {
+                  ...("points" in node.deformation
+                    ? {
+                        columns: node.deformation.columns,
+                        rows: node.deformation.rows,
+                        points: node.deformation.points,
+                      }
+                    : { projection: projection(node.deformation) }),
+                  width,
+                  height,
+                },
+              }),
           ...(mask === undefined ? {} : { mask }),
           ...(node.layer === undefined ? {} : { layer: node.layer, size: { width, height } }),
           ...(fill === undefined && stroke === undefined

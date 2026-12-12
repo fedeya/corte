@@ -1494,7 +1494,7 @@ export const Thing = Schema.Struct({
   mesh: Schema.NonEmptyString,
   /** Rest-space field and its encoded parameters, or destinations for a matching plane. */
   deformation: Schema.optionalKey(
-    Schema.Union([Deform.Grid, Schema.Struct({ name: Schema.NonEmptyString, params: Schema.Json })]),
+    Schema.Union([Schema.toType(Deform.Grid), Schema.Struct({ name: Schema.NonEmptyString, params: Schema.Json })]),
   ),
   ...placed,
   color: Color,

@@ -3,7 +3,7 @@ import { source as spaceSource } from "../src/internal/space-source.ts"
 import { PrepareId } from "../src/internal/sources.ts"
 import { expect, it } from "@effect/vitest"
 import { Effect, Result, Schema } from "effect"
-import { Deform, Space, Video, VideoUI } from "corte-video"
+import { Deform, Pixels, Space, Video, VideoUI } from "corte-video"
 import { owner } from "../src/effect-ui/space.ts"
 import { fonts, services, skia } from "../../../tests/support.ts"
 import * as Inspect from "../src/render/inspect.ts"
@@ -250,3 +250,139 @@ it.effect("keeps translucent artwork continuous across a translated sheet's inte
     expect(moved[4 * (24 * viewport.width + 16) + 3]).toBe(0)
   }).pipe(Effect.provide(services)),
 )
+
+it.effect("keeps pixels and layers that move in from outside the frame", () =>
+  Effect.gen(function* () {
+    const Ink = Pixels.source("Ink", {
+      params: Schema.Struct({}),
+      draw: ({ rgba }) => {
+        for (let i = 0; i < rgba.length; i += 4) rgba.set([255, 0, 0, 255], i)
+      },
+    })
+    const { look } = yield* skia({ ...fonts, sources: [Ink] })
+    const shift = Shift.with({ by: -2.5 })
+    const Art = Video.view({
+      name: "Art",
+      view: (h) =>
+        h.group(
+          h.group
+            .geometry({ at: { x: 200, y: 10 }, width: 80, height: 40 })
+            .deform(shift, size)
+            .children(
+              h.group(h.pixels.source(Ink.with({})).geometry({ width: 40, height: 40 })),
+              h.layer
+                .geometry({ at: { x: 40, y: 0 }, width: 40, height: 40 })
+                .children(h.rect.style({ fill: "#00ff00" })),
+            ),
+          h.layer
+            .geometry({ at: { x: 200, y: 60 }, width: 80, height: 40 })
+            .deform(shift, size)
+            .children(h.rect.style({ fill: "#0000ff" })),
+        ),
+    })
+    const { at } = yield* look((yield* VideoUI.prerender(Art, {}, viewport)).scene)
+    expect(at(20, 30)).toEqual([255, 0, 0])
+    expect(at(60, 30)).toEqual([0, 255, 0])
+    expect(at(40, 80)).toEqual([0, 0, 255])
+  }).pipe(Effect.provide(services)),
+)
+
+it("interpolates independent controls while preserving the pinned edge and the original handles", () => {
+  const handles = Result.getOrThrow(
+    Deform.grid({ columns: 4, rows: 2 }, ({ u, v }) => ({
+      across: u,
+      down: v + (v === 0.5 && u === 0.5 ? 0.2 : 0),
+      depth: v === 0.5 && u === 0.75 ? 0.3 : 0,
+    })),
+  )
+  const fine = Result.getOrThrow(Deform.smooth(handles, { columns: 64, rows: 16 }))
+  for (let j = 0; j <= 2; j++) {
+    for (let i = 0; i <= 4; i++) {
+      expect(fine.points[j * 8 * 65 + i * 16]).toEqual(handles.points[j * 5 + i])
+    }
+  }
+  for (let j = 0; j <= 16; j++) expect(fine.points[j * 65]).toEqual({ across: 0, down: j / 16, depth: 0 })
+  const pin = (u: number) => Result.getOrThrow(Deform.sample(fine, { u, v: 0.5 }))
+  expect(pin(0.375).down).toBeCloseTo(0.6125, 8)
+  expect(pin(0.5 - 1 / 64).down).toBeCloseTo(pin(0.5 + 1 / 64).down, 8)
+  expect(Result.isFailure(Deform.smooth(handles, { columns: 7, rows: 16 }))).toBe(true)
+})
+
+const corners = {
+  topLeft: { across: 0.25, down: 0 },
+  topRight: { across: 0.75, down: 0 },
+  bottomLeft: { across: 0, down: 1 },
+  bottomRight: { across: 1, down: 1 },
+}
+const poster = Result.getOrThrow(Deform.perspective(corners))
+it("rejects a crossing, a concave corner and a collapsed projection", () => {
+  for (const bottomRight of [{ across: -1, down: 1 }, { across: 0.45, down: 0.1 }, corners.topRight]) {
+    expect(Result.isFailure(Deform.perspective({ ...corners, bottomRight }))).toBe(true)
+  }
+  expect(Result.getOrThrow(Deform.sample(poster, { u: 0.5, v: 0.5 }))).toEqual({ across: 0.5, down: 1 / 3, depth: 0 })
+})
+
+it.effect("pins a checkerboard in perspective without a diagonal kink and keeps a label on its center", () =>
+  Effect.gen(function* () {
+    const { look, loaded } = yield* skia()
+    const Board = Video.view({
+      name: "Board",
+      view: (h) =>
+        h.group(
+          h.group
+            .id("board")
+            .geometry({ at: { x: 20, y: 12 }, width: 120, height: 96 })
+            .deform(poster)
+            .children(
+              ...Array.from({ length: 16 }, (_, i) =>
+                h.rect
+                  .geometry({ at: { x: (i % 4) * 30, y: Math.floor(i / 4) * 24 }, width: 30, height: 24 })
+                  .style({ fill: ((i % 4) + Math.floor(i / 4)) % 2 === 0 ? "#ff0000" : "#0000ff" }),
+              ),
+            ),
+          h.rect
+            .geometry({
+              at: Video.ref("board").point({ x: "center", y: "center" }),
+              anchor: "center",
+              width: 4,
+              height: 4,
+            })
+            .style({ fill: "#00ff00" }),
+        ),
+    })
+    const { scene } = yield* VideoUI.prerender(Board, {}, viewport)
+    const { at } = yield* look(scene)
+    expect(at(80, 44)).toEqual([0, 255, 0])
+    // For this trapezoid the receding edge halves the width. Invert the
+    // perspective independently at the center of every checker.
+    for (let j = 0; j < 4; j++) {
+      for (let i = 0; i < 4; i++) {
+        const u = (i + 0.5) / 4,
+          v = (j + 0.5) / 4
+        expect(at(Math.floor(80 + (120 * (u - 0.5)) / (2 - v)), Math.floor(12 + (96 * v) / (2 - v)))).toEqual(
+          (i + j) % 2 === 0 ? [255, 0, 0] : [0, 0, 255],
+        )
+      }
+    }
+    expect(Inspect.layout(scene, loaded.fonts, new Map()).find((i) => i.id === "board")?.geometry?.corners).toEqual([
+      { x: 50, y: 12 },
+      { x: 110, y: 12 },
+      { x: 140, y: 108 },
+      { x: 20, y: 108 },
+    ])
+  }).pipe(Effect.provide(services)),
+)
+
+it("keeps bad edits out of the projection and reports the failed operation to the view", () => {
+  const copied = {
+    topLeft: poster.bottomRight,
+    topRight: poster.topRight,
+    bottomLeft: poster.bottomLeft,
+    bottomRight: poster.bottomRight,
+  }
+  const edited = Deform.perspective(copied)
+  expect(Result.isFailure(edited) && edited.failure._tag).toBe("InvalidDeformation")
+  const uv = { u: 0.5, v: 0.5 }
+  const pin = Result.flatMap(Deform.smooth({ columns: 16, rows: 8 })(sheet), Deform.sample(uv))
+  expect(Result.getOrThrow(pin)).toEqual({ across: 0.5, down: 0.75, depth: 0.25 })
+})
