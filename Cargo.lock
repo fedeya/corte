@@ -231,10 +231,12 @@ name = "corte-native"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "cc",
  "corte-space",
  "napi",
  "napi-build",
  "napi-derive",
+ "pkg-config",
  "serde_json",
  "skrifa",
  "video-skia",

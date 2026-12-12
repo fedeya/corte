@@ -247,6 +247,51 @@ impl Context {
         Ok(())
     }
 
+    /// Read only the planes the encoder needs. SyncCpu completes the work on this
+    /// context before we return its worker (and release any borrowed Metal textures).
+    pub(crate) fn read_yuv420(&self, surface: &mut Surface, planes: &mut [u8]) -> Result<()> {
+        use skia_safe::surface::{RescaleGamma, RescaleMode};
+        use skia_safe::{IRect, YUVColorSpace};
+
+        let (w, h) = (surface.width(), surface.height());
+        let result = Rc::new(RefCell::new(None));
+        let ready = Rc::clone(&result);
+        surface.async_rescale_and_read_pixels_yuv420(
+            YUVColorSpace::Rec709_Limited,
+            None,
+            IRect::from_wh(w, h),
+            (w, h),
+            RescaleGamma::Src,
+            RescaleMode::Nearest,
+            move |read| *ready.borrow_mut() = read,
+        );
+        let mut direct = self.0.direct.borrow_mut();
+        direct.flush_and_submit_surface(surface, gpu::SyncCpu::Yes)
+            .context("Skia could not submit the YUV read")?;
+        direct.check_async_work_completion();
+        let read = result.borrow_mut().take().context("Skia could not convert the GPU frame to BT.709 YUV")?;
+        ensure!(read.count() == 3, "Skia returned {} YUV planes", read.count());
+        let (w, h) = (w as usize, h as usize);
+        let mut rest = planes;
+        for (plane, (width, height)) in [(w, h), (w / 2, h / 2), (w / 2, h / 2)].into_iter().enumerate() {
+            let stride = read.row_bytes(plane);
+            let data = read.data(plane).cast::<u8>();
+            ensure!(!data.is_null() && stride >= width, "invalid GPU plane {plane}");
+            let (packed, tail) = rest.split_at_mut(width * height);
+            // SAFETY: the read owns these rows until it drops, with its context
+            // still live. Only the visible bytes of each row are initialized.
+            if stride == width {
+                packed.copy_from_slice(unsafe { std::slice::from_raw_parts(data, packed.len()) });
+            } else {
+                for (y, row) in packed.chunks_exact_mut(width).enumerate() {
+                    row.copy_from_slice(unsafe { std::slice::from_raw_parts(data.add(y * stride), width) });
+                }
+            }
+            rest = tail;
+        }
+        Ok(())
+    }
+
     /// A surface of this size to draw frames on, with no multisampling: Skia's GPU paths smooth
     /// their own edges, as its CPU ones do.
     pub(crate) fn surface(&self, width: i32, height: i32) -> Result<Surface> {

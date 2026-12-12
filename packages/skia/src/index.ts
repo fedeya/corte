@@ -39,6 +39,7 @@ import {
 import type * as Pixels from "@corte/core/Pixels"
 import * as Scene from "@corte/core/Scene"
 import type * as Drawn from "@corte/core/internal/drawn"
+import { videoOf } from "@corte/core/internal/encoding"
 import * as Layers from "@corte/core/internal/layers"
 import * as Layout from "@corte/core/internal/layout"
 import * as Native from "@corte/core/internal/native"
@@ -680,10 +681,11 @@ const prepare = (binding: Binding, assets: Assets.Loaded, onGpu: boolean) =>
                     height: options.height,
                     yuv: options.pixels === "yuv420p",
                     background,
-                    parts: options.parts.map(({ startFrame, durationInFrames, command }) => ({
-                      start: startFrame,
-                      frames: durationInFrames,
-                      command,
+                    parts: options.parts.map((part) => ({
+                      start: part.startFrame,
+                      frames: part.durationInFrames,
+                      command: part.command,
+                      h264: videoOf(part),
                     })),
                     encoding: options.encoding,
                     // A GPU draws fast with few frames at once; a CPU needs about half the cores.

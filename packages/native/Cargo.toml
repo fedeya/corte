@@ -19,3 +19,5 @@ yuvutils-rs = { version = "0.8", features = ["professional_mode"] }
 
 [build-dependencies]
 napi-build = "=2.7.0"
+cc = "1"
+pkg-config = "0.3"

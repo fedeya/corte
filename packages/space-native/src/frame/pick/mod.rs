@@ -23,10 +23,12 @@ impl Pick {
         }
     }
 
-    pub(super) fn run(&self, post: &Post, encoder: &mut wgpu::CommandEncoder) {
+    pub(super) fn run(&self, post: &Post, encoder: &mut wgpu::CommandEncoder, depth: bool) {
         let targets = post.targets;
         let samples = [&targets.drawn_depth, &targets.drawn_normal];
         post.run_in(encoder, "pick normal", &self.normal, &self.layout, &targets.normal, &samples, CLEARED, false);
-        post.run_in(encoder, "pick depth", &self.depth, &self.layout, &targets.depth_view, &samples, CLEARED, false);
+        if depth {
+            post.run_in(encoder, "pick depth", &self.depth, &self.layout, &targets.depth_view, &samples, CLEARED, false);
+        }
     }
 }
