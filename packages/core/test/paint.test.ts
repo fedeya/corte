@@ -113,6 +113,38 @@ it.effect("maps length and width independently and keeps the original coordinate
   }).pipe(Effect.provide(services)),
 )
 
+it.effect("multiplies alpha through fills, pattern tiles, stroke opacity and the whole layer", () =>
+  Effect.gen(function* () {
+    const Drawing = Video.view({
+      name: "Alpha",
+      view: (h) =>
+        h.group(
+          h.rect
+            .geometry({ width: 40, height: 40 })
+            .style({ fill: "rgb(255 0 0 / 50%)", fillOpacity: 0.5, opacity: 0.5 }),
+          h.rect
+            .geometry({ at: { x: 60, y: 0 }, width: 40, height: 40 })
+            .style({
+              fill: h.pattern.geometry({ width: 8, height: 8 }).children(h.rect.style({ fill: "#00FF0080" })),
+              fillOpacity: 0.5,
+            }),
+          h.path
+            .source("M10 80H150")
+            .style({
+              stroke: { paint: "rgba(0, 0, 255, 0.5)", width: 12, opacity: 0.5, paintSpace: "stroke" },
+              opacity: 0.5,
+            }),
+        ),
+    })
+    const { canvas } = yield* skia({})
+    const { scene } = yield* VideoUI.prerender(Drawing, {}, size)
+    const at = read(yield* canvas.rgba(scene))
+    expect(at(20, 20)).toEqual([255, 0, 0, 32])
+    expect(at(80, 20)).toEqual([0, 255, 0, 64])
+    expect(at(80, 80)).toEqual([0, 0, 255, 32])
+  }).pipe(Effect.provide(services)),
+)
+
 it.effect("repeats one drawing in local boxes and along a stroke, with independent layout and an explicit repeat", () =>
   Effect.gen(function* () {
     const Stripe = Video.view({

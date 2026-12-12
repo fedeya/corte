@@ -246,7 +246,7 @@ export interface Part {
  * follow each other: a render that kept some of its pieces records the rest, and a recording
  * whose parts aren't so fails with a `RasterError`. Each process is fed `pixels`:
  * `yuv420p`, planar YUV 4:2:0 with BT.709's matrix in the limited range, which has no
- * transparency, so its frames are drawn over `background`; or `rgba`, straight RGBA as
+ * transparency, so its frames require an opaque `background`; or `rgba`, straight RGBA as
  * `Canvas.rgba` gives it, over `background` or transparent without one.
  *
  * @category models

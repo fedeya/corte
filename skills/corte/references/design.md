@@ -6,8 +6,8 @@ subject — not one house style.
 
 ## Mandatory constraints (safety & delivery)
 
-- **Colors in corte**: any opaque CSS Color 4 (`#RRGGBB`, `#RGB`, `oklch(...)`, `rgb(...)`, CSS
-  names); transparency is always `opacity`.
+- **Paint colors** accept CSS colors with alpha, including `#RRGGBBAA`, `rgba(...)`,
+  `rgb(0 0 0 / 50%)` and `transparent`. Opacity multiplies the color's alpha.
 - **Contrast for readable text** (WCAG 2.1 SC 1.4.3): keep informational text and captions at
   ≥ 4.5:1 contrast (≥ 3:1 for large display type) across every frame they show — use a scrim or
   padded backdrop (`fill` or `h.span` `box`) over moving footage. Decorative/atmospheric text and

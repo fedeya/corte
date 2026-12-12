@@ -29,30 +29,14 @@ const Unit = Schema.Finite.pipe(
 const Positive = Schema.Finite.check(Schema.isGreaterThan(0))
 const Dimension = Schema.Int.check(Schema.isGreaterThan(0))
 /**
- * A color, as CSS Color 4 writes opaque ones: `#rrggbb`, `#rgb`, a name such as `tomato`,
- * `rgb(255 100 0)`, `hsl(320 90% 60%)`, `oklch(70% 0.15 200)`, `lab(…)`, `hwb(…)` or
- * `color(display-p3 1 0 0)`, commas or not. Decoding turns each into `#rrggbb`, which is what every
- * renderer draws, so a view can turn a hue with the frame: `oklch(70% 0.15 ${frame * 3})`. A color
- * past sRGB is brought into it as a browser does, keeping its lightness and hue. Transparency is
- * `opacity`'s, so a color with alpha under 1 isn't one.
+ * A CSS color such as `tomato`, `#F0D8`, `rgba(255, 0, 0, 0.5)`, `rgb(255 0 0 / 50%)`,
+ * `oklch(70% 0.15 200)` or `transparent`. Decodes to sRGB `#RRGGBB`, with a trailing
+ * alpha byte (`#RRGGBBAA`) for translucent colors. Colors outside sRGB keep their
+ * lightness and hue as chroma comes down to fit. A paint's opacity multiplies its alpha.
  *
  * @category style
  */
-export const Color = Schema.String.check(
-  Schema.makeFilter(
-    (input) =>
-      Css.parse(input) !== undefined ||
-      `Expected an opaque CSS color, such as #FF00DC, #F0D, tomato, rgb(255 0 220), hsl(308 100% 50%) or oklch(70% 0.15 200); got ${JSON.stringify(input)}. For transparency, set opacity`,
-  ),
-).pipe(
-  Schema.decodeTo(
-    Schema.String,
-    SchemaTransformation.transform({
-      decode: (input: string) => Css.parse(input) ?? input,
-      encode: (color: string) => color,
-    }),
-  ),
-)
+export const Color = Css.Color
 
 // XML 1.0 text characters; markup is escaped separately by the SVG renderer.
 /**

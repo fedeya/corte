@@ -54,7 +54,11 @@ Text without a style is 16 pixels and black, as in CSS. The frame's ground is it
 
 ## Fills and strokes
 
-Colors are written as in CSS: `#FF00DC`, `#F0D`, `tomato`, `rgb(255 0 220)`, `hsl(308 100% 50%)`, `oklch(70% 0.15 200)` or any other opaque CSS color. A color past sRGB, such as a vivid `oklch(…)`, is brought into it as a browser does, keeping its lightness and hue. For transparency, use `fillOpacity`, `stroke.opacity` or `opacity`; a color with alpha fails.
+Write colors as in CSS. Try `tomato`, `#F0D`, `rgb(255 0 220)`, `hsl(308 100% 50%)` or `oklch(70% 0.15 200)`. A color past sRGB is brought into it as a browser does, keeping its lightness and hue.
+
+For translucent paint use `rgba(255, 0, 0, 0.5)`, `rgb(255 0 0 / 50%)`, `#F008` or `#FF000080`. The last hex digits give the alpha. A gradient can fade from a color to `transparent` without going dark along the way.
+
+The color's alpha multiplies with `fillOpacity`, `stroke.opacity` and the opacity of a gradient stop or shadow. For example, `{ fill: "rgb(255 0 0 / 50%)", fillOpacity: 0.5 }` paints red at 25% opacity. Animate the node's `opacity` to fade its fill and stroke together after they overlap.
 
 A shape without `fill` has a clear inside, and without `stroke` no outline. A fill and a stroke both take a paint. Use a color, a repeating drawing or one of these gradients.
 
@@ -76,8 +80,8 @@ export const Vignette = Video.view({
         radius: 1200,
         radiusY: 675,
         stops: [
-          { offset: 0.45, color: "#0D0A14", opacity: 0 },
-          { offset: 1, color: "#0D0A14", opacity: 0.4 },
+          { offset: 0.45, color: "transparent" },
+          { offset: 1, color: "rgb(13 10 20 / 40%)" },
         ],
       }),
     }),
@@ -508,10 +512,10 @@ export const Retro = Video.view({
 
 | Filter | Does |
 |---|---|
-| `Filters.Dither.with({ palette, pattern, bias })` | Draws with only the palette's colors, mixing the two closest in an ordered pattern (`bayer2`, `bayer4`, `bayer8`, or `none`). `bias` pushes every pixel toward the first or the last color |
+| `Filters.Dither.with({ palette, pattern, bias })` | Draws with only the palette's opaque colors, mixing the two closest in an ordered pattern (`bayer2`, `bayer4`, `bayer8`, or `none`). `bias` pushes every pixel toward the first or the last color |
 | `Filters.Grain.with({ amount, size, seed })` | Film grain from 0 to 1, `size` pixels across (2 by default, classic 35 mm at 1080p; `1` for fine static, `3` for 16 mm). Keep `seed` fixed for paper texture, or step it every 2–3 frames (or use `Look.grain`) for live grain without bloating MP4 files |
 | `Filters.Posterize.with({ levels })` | Keeps `levels` even steps of each of red, green and blue: banded poster colors |
-| `Filters.GradientMap.with({ colors })` | Colors each pixel by how light it is, along `colors`, darkest first: a duotone, sepia, a thermal camera |
+| `Filters.GradientMap.with({ colors })` | Colors each pixel by how light it is, along the opaque `colors`, darkest first: a duotone, sepia, a thermal camera |
 | `Filters.Displace.with({ amount, size, detail, seed, offset })` | Moves each pixel by a smooth noise, up to `amount` of the layer's units, so edges waver. The noise's waves are `size` units across, with `detail` finer layers from 1 to 6. An animated `offset` makes the waves flow, as heat rises; a new `seed` a few times a second makes a line boil |
 | `Filters.Holes.with({ amount, softness, size, detail, seed, offset })` | Clears `amount` of the layer, from 0 to 1, in holes where a smooth noise falls low, their edges hard at `softness` 0 and soft at 1. Animated from 0 to 1, the layer crumbles away |
 

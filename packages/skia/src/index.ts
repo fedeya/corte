@@ -181,13 +181,13 @@ const deviceOf = Effect.fnUntraced(function* (binding: Binding, mode: "gpu" | "a
   })
 })
 
-// A background as Skia takes it, 0xRRGGBB, from any color `Scene.Color` reads.
+// A background as Skia takes it, 0xRRGGBBAA, from any color `Scene.Color` reads.
 const decodeColor = Schema.decodeUnknownEffect(Scene.Color)
 const backgroundOf = (background: string | undefined): Effect.Effect<number | undefined, RasterError> =>
   background === undefined
     ? Effect.undefined
     : decodeColor(background).pipe(
-        Effect.map((hex) => Number.parseInt(hex.slice(1), 16)),
+        Effect.map((hex) => Number.parseInt(hex.slice(1).padEnd(8, "F"), 16)),
         Effect.mapError(failed("draw")),
       )
 
@@ -683,6 +683,9 @@ const prepare = (binding: Binding, assets: Assets.Loaded, onGpu: boolean) =>
       Stream.callback<Recorded | Encoded, E | DrawError | PartError, R>(
         Effect.fnUntraced(function* (queue) {
           const background = yield* backgroundOf(options.background)
+          if (options.pixels === "yuv420p" && background !== undefined && (background & 0xff) !== 0xff) {
+            return yield* failed("draw")(new Error("Use an opaque background for yuv420p or record rgba to keep alpha"))
+          }
           const recording = yield* Effect.acquireRelease(
             Effect.try({
               try: (): unknown =>

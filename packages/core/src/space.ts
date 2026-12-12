@@ -8,6 +8,7 @@ import * as Schema from "effect/Schema"
 import * as Stream from "effect/Stream"
 import * as ChildProcess from "effect/process/ChildProcess"
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner"
+import { Opaque as Color } from "./internal/color.ts"
 import { FfmpegUnavailableError } from "./internal/ffmpeg.ts"
 import { nativeSpaceBinders } from "./internal/gpu.ts"
 import * as Sources from "./internal/sources.ts"
@@ -28,7 +29,6 @@ import * as Gpu from "./internal/space-gpu.ts"
 import * as M from "./internal/space-math.ts"
 import { materialOver, runsOf, surfaceOf } from "./internal/space-surfaces.ts"
 import * as Pixels from "./pixels.ts"
-import { Color } from "./scene.ts"
 
 // 3D as a source of pixels: meshes made in TypeScript, a world of them described per frame as
 // data, drawn on the GPU by a renderer corte ships for each platform, light, shadows and all.

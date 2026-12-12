@@ -128,6 +128,10 @@ it.live("records over a background, and as YUV what the frames over black conver
     const { canvas } = yield* skia()
     const over = yield* recorded(canvas, "rgba", { background: "#204060" })
     expect(Buffer.compare(over.bytes, joined(yield* drawn(canvas, "#204060")))).toBe(0)
+    const tinted = yield* recorded(canvas, "rgba", { background: "#20406080" })
+    expect(Buffer.compare(tinted.bytes, joined(yield* drawn(canvas, "#20406080")))).toBe(0)
+    const error = yield* Effect.flip(recorded(canvas, "yuv420p", { background: "#20406080" }))
+    expect(error.message).toContain("opaque background")
     const convert = Option.getOrThrow(yield* toYuv420)
     const planes = yield* Effect.forEach(yield* drawn(canvas, "#000000"), (rgba) =>
       convert(rgba, size.width, size.height),

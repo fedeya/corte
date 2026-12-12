@@ -5,6 +5,7 @@ import * as Schema from "effect/Schema"
 import * as SchemaTransformation from "effect/SchemaTransformation"
 import * as Pixels from "../pixels.ts"
 import * as Scene from "../scene.ts"
+import * as Css from "./color.ts"
 import * as Native from "./native.ts"
 import * as Sources from "./sources.ts"
 
@@ -36,7 +37,7 @@ const atLeast = (minimum: number) =>
 /** How many octaves `Displace` and `Holes` noise sums at most. */
 const finestNoiseDetail = 6
 
-const Colors = Schema.Array(Scene.Color).check(Schema.isMinLength(2))
+const Colors = Schema.Array(Css.Opaque).check(Schema.isMinLength(2))
 
 export const DitherParams = Schema.Struct({
   /** Two colors or more, darkest to lightest: an array, so a palette worked out in code needs no tuple. */

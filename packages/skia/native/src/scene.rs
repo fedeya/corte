@@ -243,7 +243,7 @@ fn solid_paint(hex: &str, opacity: Option<f32>) -> Result<Paint> {
     let rgb: svgtypes::Color = hex
         .parse()
         .map_err(|_| anyhow::anyhow!("invalid color {hex}"))?;
-    let alpha = (255. * opacity.unwrap_or(1.)).round() as u8;
+    let alpha = (f32::from(rgb.alpha) * opacity.unwrap_or(1.)).round() as u8;
     let mut paint = Paint::default();
     paint.set_color(Color::from_argb(alpha, rgb.red, rgb.green, rgb.blue));
     paint.set_anti_alias(true);
@@ -395,7 +395,11 @@ impl Fill {
         }
         let gradient = gradient::Gradient::new(
             gradient::Colors::new(&colors, Some(&positions), TileMode::Clamp, None),
-            gradient::Interpolation::default(),
+            // A transparent stop contributes no hue, even when its RGB is black.
+            gradient::Interpolation {
+                in_premul: gradient::interpolation::InPremul::Yes,
+                ..Default::default()
+            },
         );
         let shader = match g {
             Gradient::Linear { from, to, .. } => {
