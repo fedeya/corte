@@ -24,7 +24,7 @@ import {
 } from "./space-errors.ts"
 import { load } from "./mesh-files.ts"
 import * as Gpu from "./space-gpu.ts"
-import { instances } from "./space-instances.ts"
+import { type Capture, instances } from "./space-instances.ts"
 import * as M from "./space-math.ts"
 import { runsOf } from "./space-surfaces.ts"
 import * as Pixels from "../pixels.ts"
@@ -303,14 +303,17 @@ export const source = <
      */
     readonly panoramas?: Readonly<Record<Panoramas, Panorama | Texture | ImageFile>>
   },
-): Pixels.Source<World<Names, Panoramas> | Exposures<Names, Panoramas>, Sources.InputKeys<A>> => {
+): Pixels.Source<World<Names, Panoramas> | Exposures<Names, Panoramas>, Sources.InputKeys<A>> & {
+  readonly capture: Capture
+} => {
   const check = declared === undefined ? undefined : Sources.checkInputs(name, declared)
   // Encoded and decoded by shape, so a world that doesn't encode or decode is told what's wrong with
   // it as a world, not also that it lacks the exposures it never meant to have.
   const encodeExposures = Schema.encodeSync(Exposures)
   const decodeWorld = Schema.decodeUnknownEffect(World)
   const decodeExposures = Schema.decodeUnknownEffect(Exposures)
-  const { encode, frames } = instances(World, toJson)
+  const encodeWorld = Schema.encodeSync(World)
+  const { capture, frames } = instances()
   const decode = (
     input: unknown,
   ): Effect.Effect<World<string, string> | Exposures<string, string>, Schema.SchemaError> => {
@@ -319,9 +322,9 @@ export const source = <
     if (known !== undefined) return Effect.succeed(known.world)
     return decodeWorld(input)
   }
-  return Sources.picture(
+  const picture = Sources.picture<World<Names, Panoramas> | Exposures<Names, Panoramas>, Sources.InputKeys<A>>(
     name,
-    (value) => ("exposures" in value ? toJson(encodeExposures(value)) : encode(value)),
+    (value) => toJson("exposures" in value ? encodeExposures(value) : capture(encodeWorld(value))),
     Effect.gen(function* () {
       const loaded: Record<string, Mesh> = {}
       const parts: Readonly<Record<string, Mesh | MeshFile | TextShape>> = meshes
@@ -436,4 +439,5 @@ export const source = <
     }),
     check,
   )
+  return Object.assign(picture, { capture })
 }

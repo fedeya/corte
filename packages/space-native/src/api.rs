@@ -91,6 +91,28 @@ pub struct MeshSurface {
     pub blend: bool,
 }
 
+/// An immutable hierarchy owned by the snapshot that staged its surfaces.
+#[napi]
+pub struct PlacementTree {
+    tree: crate::placement::Tree,
+}
+
+#[napi]
+impl PlacementTree {
+    #[napi(constructor)]
+    pub fn new(nodes: Float64Array) -> Result<Self> {
+        Ok(Self { tree: crate::placement::Tree::new(&nodes).map_err(failure)? })
+    }
+
+    #[napi]
+    pub fn place(&self, rows: Float32Array, changes: Float64Array) -> Result<Float32Array> {
+        let mut data = rows.to_vec();
+        let instances = bytemuck::try_cast_slice_mut::<f32, Instance>(&mut data).map_err(|_| failure("incomplete instance rows"))?;
+        self.tree.place(instances, &changes).map_err(failure)?;
+        Ok(data.into())
+    }
+}
+
 /// The meshes and textures one source of 3D draws with, on the process's GPU.
 #[napi]
 pub struct Renderer {
@@ -151,15 +173,6 @@ impl Renderer {
     #[napi]
     pub fn add_panorama(&self, width: u32, height: u32, rgb: Float32Array) -> Result<u32> {
         self.stage.add_panorama(width, height, &rgb)
-    }
-
-    /// Copy an immutable frame's instance rows, updating just the things that moved.
-    #[napi]
-    pub fn place(&self, rows: Float32Array, changes: Float64Array) -> Result<Float32Array> {
-        let mut data = rows.to_vec();
-        let instances = bytemuck::try_cast_slice_mut::<f32, Instance>(&mut data).map_err(|_| failure("incomplete instance rows"))?;
-        crate::placement::place(instances, &changes).map_err(failure)?;
-        Ok(data.into())
     }
 
     /// Draws `worlds`, each the JSON of a frame with its instances and its skins' joints, averaged
