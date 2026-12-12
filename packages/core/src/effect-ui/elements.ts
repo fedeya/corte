@@ -930,7 +930,9 @@ class VideoClip<Msg, R = never> extends View.ElementBuilder<Msg, R> {
    * the box as `.style({ fit, opacity })` say; it's drawn as shapes, so `sampling` doesn't apply.
    */
   clip(clip: Clip, now: Now): this {
-    return merge(this, { asset: clip.video, time: timeAt(clip, now) })
+    // The clip gives the video, by the name `Footage.play` found it under: a file an earlier
+    // `source` asked for is no longer what's drawn, so it's no longer what's checked.
+    return merge(this, { asset: clip.video, time: timeAt(clip, now) }).prop("corte/bindings", undefined)
   }
 
   /** Where it goes and how big it is: without a size, its natural size, scaled down into its room. */

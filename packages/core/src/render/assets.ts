@@ -447,8 +447,9 @@ export const isImageFile = (u: unknown): u is ImageFile => Predicate.hasProperty
  * `yield* Assets.info(Logo)`. Its name is letters, digits, `_` and `-`, its binding's, as a sound's
  * is, and its own among the film's images and videos: a name is one file, so two values made
  * of one name and one file are the same file, and another file under a declared name fails to load.
- * A view keeps only the name, so drawing a file the assets don't declare fails at the frame that
- * draws it, with `MissingAsset`.
+ * A view draws that file, not whichever one has its name: drawing a file the assets don't declare
+ * fails at the frame that draws it, with `MissingAsset`, and drawing another file than the one they
+ * declare under its name with `UndeclaredAssetError`, which names the view and both files.
  *
  * ```ts
  * import { Assets, Film, Video } from "corte-video"

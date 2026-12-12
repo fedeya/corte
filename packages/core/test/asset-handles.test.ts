@@ -1,8 +1,8 @@
 import { describe, expect, it } from "@effect/vitest"
-import { Duration, Effect, FileSystem, Path } from "effect"
+import { Duration, Effect, FileSystem, Path, Schema } from "effect"
 import { ChildProcess, ChildProcessSpawner } from "effect/process"
 import { inter } from "../../../examples/hello-video/settings.ts"
-import { Assets, Film, type Scene, Video } from "corte-video"
+import { Assets, Film, Footage, type Scene, Video } from "corte-video"
 import { services } from "../../../tests/support.ts"
 
 // An image or a clip is a value made once with its name and its file: declared in the assets,
@@ -205,6 +205,29 @@ describe("Asset handles", () => {
       // with `MissingAsset`, and `corte check` lists it with every other missing name.
       const missing = yield* firstFrame({}, shows(Wave))
       expect(images(missing.root)).toMatchObject([{ _tag: "Image", asset: "Wave" }])
+    }).pipe(Effect.provide(services)),
+  )
+
+  it.effect("checks the file a video draws last: a clip after a source draws the clip's", () =>
+    Effect.gen(function* () {
+      // Another file under the name, then a clip of the declared one: the clip is what's drawn.
+      const Clipped = Video.view({
+        name: "Clipped",
+        props: Schema.Struct({ clip: Footage.Clip }),
+        reads: { time: Video.Time },
+        view: (h) => h.video.source(Gallop).time(0).clip(h.props.clip, h.reads.time).geometry(box),
+      })
+      const scene = yield* firstFrame({ videos: [Bars] }, () =>
+        Film.shot(
+          Clipped,
+          Effect.gen(function* () {
+            const playing = yield* Footage.play(Bars, { length: "1 second" })
+            yield* Film.until(playing.end)
+            return { clip: playing }
+          }),
+        ),
+      )
+      expect(JSON.stringify(scene.root)).toContain('"asset":"Bars"')
     }).pipe(Effect.provide(services)),
   )
 
