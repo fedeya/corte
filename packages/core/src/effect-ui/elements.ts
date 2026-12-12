@@ -981,8 +981,20 @@ interface PixelsStart<Msg> {
   ): Pixels<Msg, TextureRequirements<X>>
 }
 
-class Pixels<Msg, R = never> extends View.ElementBuilder<Msg, R> {
-  declare readonly "~With"?: Pixels<Msg, R | this["~Add"]>
+interface Batch<Msg> {
+  key(key: string): this
+  id(id: string): this
+  geometry(geometry: GeometryInput): this
+  style(style: EffectsInput & Input<typeof Scene.InstancesStyle>): this
+  /** Each copy is centered at its position. Supply one fixed-size Video.texture per name. */
+  placements<const X extends Readonly<Record<string, FixedTexture<DrawnInput<Msg, unknown>>>>>(
+    placements: ReadonlyArray<Scene.Placement>,
+    inputs: keyof X extends never ? never : X,
+  ): Instances<Msg, TextureRequirements<X>>
+}
+
+class Textured<Msg, R = never> extends View.ElementBuilder<Msg, R> {
+  declare readonly "~With"?: Textured<Msg, R | this["~Add"]>
 
   /** Identifies its box for `Video.ref`. */
   id(id: string): this {
@@ -1001,6 +1013,26 @@ class Pixels<Msg, R = never> extends View.ElementBuilder<Msg, R> {
   geometry(geometry: GeometryInput): this {
     return place(this, geometry)
   }
+}
+
+class Instances<Msg, R = never> extends Textured<Msg, R> {
+  declare readonly "~With"?: Instances<Msg, R | this["~Add"]>
+  style(style: EffectsInput & Input<typeof Scene.InstancesStyle>): this {
+    return merge(this, style)
+  }
+}
+
+class InstancesBuilder<Msg> extends Instances<Msg> {
+  placements(
+    placements: ReadonlyArray<Scene.Placement>,
+    inputs: Readonly<Record<string, FixedTexture<DrawnInput<Msg, unknown>>>> = {},
+  ) {
+    return withInputs(merge(this, { placements }), "instances", inputs)
+  }
+}
+
+class Pixels<Msg, R = never> extends Textured<Msg, R> {
+  declare readonly "~With"?: Pixels<Msg, R | this["~Add"]>
 
   /** How finely the source draws (`resolution`), how its pixels scale (`sampling`), and how they fade and move. */
   style(style: EffectsInput & Input<typeof Scene.PixelsStyle>): this {
@@ -1011,18 +1043,7 @@ class Pixels<Msg, R = never> extends View.ElementBuilder<Msg, R> {
 class PixelsBuilder<Msg> extends Pixels<Msg> {
   source<K extends string>(call: Pixel.SourceCall<K>, inputs: Readonly<Record<string, Texture<Msg, unknown>>> = {}) {
     const node = merge(this, call).prop("corte/bindings", new Sources.Bindings([call[Sources.Owner]]))
-    const entries = Object.entries(inputs)
-    if (entries.length === 0) return node
-    // A helper can add .key after .source. Effect UI forwards the key to the
-    // wrapper, leaving the finished builder's own key in its paint.
-    return node.forward((finished) => {
-      const paint = finished.elementProps["paint"]
-      const owner = typeof paint === "object" && paint !== null && "key" in paint ? paint.key : undefined
-      return View.withContent(
-        finished,
-        entries.map(([name, input]) => inputNode(name, input, JSON.stringify([call.source, owner, name]))),
-      )
-    })
+    return withInputs(node, call.source, inputs)
   }
 }
 
@@ -1065,29 +1086,41 @@ class SpaceBuilder<Msg> extends SpacePicture<Msg> {
   ) {
     const binding = world[Spatial.owner]
     const node = merge(this, { source: binding.name }).prop("corte/bindings", new Sources.Bindings([binding]))
-    const held = world[Spatial.content]
-    return node.forward((finished) => {
-      const paint = finished.elementProps["paint"]
-      const key = typeof paint === "object" && paint !== null && "key" in paint ? paint.key : undefined
-      const sample = finished.elementProps["exposure"]
-      const scene =
-        sample === undefined
-          ? held
-          : WorldSamples.view(null, {
-              name: binding.name,
-              held,
-              options: decodeShutter(sample),
-              key: typeof key === "string" ? key : "",
-            })
-      return View.withContent(finished, [
-        scene,
-        ...Object.entries(inputs).map(([name, input]) =>
-          inputNode(name, input, JSON.stringify([binding.name, key, name])),
-        ),
-      ])
-    })
+    return withInputs(node, binding.name, inputs, world[Spatial.content])
   }
 }
+
+const withInputs = <Msg, B extends View.ElementBuilder<Msg, unknown>>(
+  node: B,
+  source: string,
+  inputs: Readonly<Record<string, Texture<Msg, unknown>>>,
+  world?: Drawn<unknown, unknown>,
+) => {
+  const entries = Object.entries(inputs)
+  if (entries.length === 0 && world === undefined) return node
+  // A helper can add .key after binding the inputs. Effect UI forwards the key to the
+  // wrapper, leaving the finished builder's own key in its paint.
+  return node.forward((finished) => {
+    const paint = finished.elementProps["paint"]
+    const owner = typeof paint === "object" && paint !== null && "key" in paint ? paint.key : undefined
+    const textures = entries.map(([name, input]) =>
+      inputNode(name, input, JSON.stringify([node.tag, source, owner, name])),
+    )
+    if (world === undefined) return View.withContent(finished, textures)
+    const exposure = finished.elementProps["exposure"]
+    const scene =
+      exposure === undefined
+        ? world
+        : WorldSamples.view(null, {
+            name: source,
+            held: world,
+            options: decodeShutter(exposure),
+            key: typeof owner === "string" ? owner : "",
+          })
+    return View.withContent(finished, [scene, ...textures])
+  })
+}
+
 // The texture element is private to the UI adapter. Its children see the local size.
 class InputNode<Msg> extends View.ElementBuilder<Msg> {}
 
@@ -1121,6 +1154,7 @@ interface Tags<Msg> {
   readonly span: Span<Msg>
   readonly image: Needs<Image<Msg>, "source">
   readonly video: Needs<VideoClip<Msg>, "source" | "time", { readonly clip: "source" | "time" }>
+  readonly instances: Batch<Msg>
   readonly pixels: PixelsStart<Msg>
   readonly space: SpaceTag<Msg>
   readonly pattern: PatternStart<Msg>
@@ -1149,6 +1183,7 @@ const vocabulary: View.Vocabulary<Elements> = {
     span: new Span("tspan"),
     image: new Image("image"),
     video: new VideoClip("video"),
+    instances: new InstancesBuilder("instances"),
     pixels: new PixelsBuilder("pixels"),
     space: View.shorthand(new SpaceBuilder("space")),
     pattern: new PatternBuilder(),

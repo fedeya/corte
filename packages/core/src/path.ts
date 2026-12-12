@@ -156,6 +156,10 @@ class FilledRegion {
     this.#geometry = geometry
   }
 
+  [Regions.membership](points: Float64Array): Uint8Array {
+    return this.#geometry.membership(points)
+  }
+
   static geometry(region: FilledRegion): Regions.Region {
     return region.#geometry
   }

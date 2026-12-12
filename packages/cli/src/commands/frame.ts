@@ -49,7 +49,9 @@ export const frame = Command.make(
       const index = yield* Shots.globalFrame(selected, yield* Position.toFrame(at, fps))
       const whole = yield* prepared.sceneAt(index)
       // Where each view landed, after every transform, in the frame's pixels.
-      const views = Focus.placed(Inspect.layout(whole, prepared.assets.fonts, Layout.sizesOf(prepared.assets)))
+      const layout = Inspect.layout(whole, prepared.assets.fonts, Layout.sizesOf(prepared.assets))
+      const views = Focus.placed(layout)
+      const batches = layout.flatMap(({ node, copies, box }) => (copies === undefined ? [] : [{ node, copies, box }]))
       const names = Option.isSome(focus) ? focus.value.split(",").map((name) => name.trim()) : []
       const focused = names.length === 0 ? undefined : yield* Focus.focus(whole, views, names, index)
       const picture = focused?.picture ?? whole
@@ -86,6 +88,7 @@ export const frame = Command.make(
           width,
           height,
           views,
+          ...(batches.length === 0 ? {} : { batches }),
           ...(crop === undefined ? {} : { focus: { views: names, crop, scale } }),
           ...(took === undefined
             ? {}
@@ -103,6 +106,7 @@ export const frame = Command.make(
         },
         [
           `${output} · ${Position.describe(index, fps)} · ${width}×${height}`,
+          ...batches.map(({ node, copies }) => `${node} · ${copies} copies`),
           ...(crop === undefined
             ? []
             : [

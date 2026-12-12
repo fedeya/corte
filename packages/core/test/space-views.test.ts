@@ -197,3 +197,30 @@ it.effect("keeps a moving world's shutter when a layout helper wraps the drawing
     expect(screen.params).toEqual((yield* draw(1, 2)).params)
   }).pipe(Effect.provide(services)),
 )
+
+it.effect("uses a spatial world as a texture for repeated video drawings", () =>
+  Effect.gen(function* () {
+    const Copies = Video.view({
+      name: "HarborCopies",
+      view: (h) =>
+        h.instances.placements(
+          [
+            { x: 20, y: 20 },
+            { x: 60, y: 20 },
+          ],
+          { scene: Video.texture({ width: 40, height: 40 }, h.space(Harbor(h, {}), { sign: h.rect })) },
+        ),
+    })
+    const { scene } = yield* VideoUI.prerender(Copies, {}, viewport, {
+      shared: [[Video.Time, Video.makeNow({ age: 1, fps: 10, length: "4 seconds" })]],
+    })
+    expect(scene.root.children[0]).toMatchObject({
+      _tag: "Instances",
+      placements: [
+        { x: 20, y: 20 },
+        { x: 60, y: 20 },
+      ],
+      inputs: [{ name: "scene", children: [{ _tag: "Pixels", source: "Port", inputs: [{ name: "sign" }] }] }],
+    })
+  }).pipe(Effect.provide(services)),
+)

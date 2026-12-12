@@ -492,6 +492,8 @@ const ownReferences = (node: Scene.Node): ReadonlyArray<Reference> => {
       return [{ kind: "image", key: node.asset }]
     case "Video":
       return [{ kind: "video", key: node.asset }]
+    case "Instances":
+      return node.inputs.flatMap((input) => input.children.flatMap(references))
     case "Pixels":
       return [
         { kind: "source", key: node.source },
@@ -535,6 +537,7 @@ const ownVideos = (node: Scene.Node): ReadonlyArray<{ readonly asset: string; re
       return [...(node.mask ?? []), ...node.children].flatMap(videosIn)
     case "Video":
       return [{ asset: node.asset, time: node.time }]
+    case "Instances":
     case "Pixels":
       return (node.inputs ?? []).flatMap((input) => input.children.flatMap(videosIn))
     default:

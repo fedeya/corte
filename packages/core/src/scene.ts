@@ -601,6 +601,7 @@ export type Shadow = typeof Shadow.Type
  */
 export const BlendMode = Schema.Literals([
   "normal",
+  "plus",
   "multiply",
   "screen",
   "overlay",
@@ -1308,6 +1309,50 @@ export type PixelsInput<Child = Node> =
   | { readonly name: string; readonly width: number; readonly height: number; readonly children: ReadonlyArray<Child> }
   | { readonly name: string; readonly width: "fill"; readonly height: "fill"; readonly children: ReadonlyArray<Child> }
 
+/**
+ * One copy, centered at (x, y) in the batch's local coordinates. A point can keep its
+ * id and tangent for inspection. Only rotation turns the copy. Scale is uniform, rotation clockwise in degrees. Tint multiplies
+ * the texture's colors, white by default. Its alpha multiplies the copy's opacity.
+ * Omit texture when there is just one.
+ *
+ * @category models
+ */
+export const Placement = Schema.Struct({
+  ...Translation.fields,
+  id: Schema.optional(Schema.Natural),
+  tangent: Schema.optional(Translation),
+  texture: Schema.optional(Schema.NonEmptyString),
+  scale: Schema.optional(Schema.Finite),
+  rotation: Schema.optional(Schema.Finite),
+  opacity: Schema.optional(Unit),
+  tint: Schema.optional(Color),
+})
+export type Placement = typeof Placement.Type
+
+/** Sampling of each texture and how copies blend with each other, in placement order. @category style */
+export const InstancesStyle = Schema.Struct({
+  sampling: Schema.optional(Sampling),
+  blendCopies: Schema.optional(BlendMode),
+})
+export type InstancesStyle = typeof InstancesStyle.Type
+
+type FixedInput<Child> = Extract<PixelsInput<Child>, { readonly width: number }>
+
+interface InstancesOf<Child> extends NodeOf, InstancesStyle {
+  readonly _tag: "Instances"
+  readonly inputs: readonly [FixedInput<Child>, ...Array<FixedInput<Child>>]
+  readonly placements: ReadonlyArray<Placement>
+}
+
+/**
+ * A batch of texture copies in one box, clipped to that box. Each input is drawn once at its
+ * own size. Copies share its pixels. The batch's opacity and blend apply to the result as a whole.
+ * Empty placements draw nothing. Built with `Scene.Instances({ inputs, placements })`.
+ *
+ * @category nodes
+ */
+export type Instances = InstancesOf<Node>
+
 interface PixelsOf<Child> extends NodeOf, PixelsSource, PixelsStyle {
   readonly _tag: "Pixels"
   readonly inputs?: ReadonlyArray<PixelsInput<Child>> | undefined
@@ -1340,6 +1385,7 @@ export type Pixels = PixelsOf<Node>
  *   TextPath: ({ text }) => `the text ${text} along a curve`,
  *   Image: ({ asset }) => `the image ${asset}`,
  *   Video: ({ asset }) => `the video ${asset}`,
+ *   Instances: ({ placements }) => `${placements.length} copies`,
  *   Pixels: ({ source }) => `the source ${source}`,
  * })
  * const along = (group: Scene.Group) => group.children.filter(Scene.Node.isAnyOf(["TextPath"]))
@@ -1350,12 +1396,13 @@ export type Pixels = PixelsOf<Node>
  *
  * @category nodes
  */
-export type Node = Group | Rect | Ellipse | Path | LinkedPath | Text | TextPath | Image | Video | Pixels
+export type Node = Group | Rect | Ellipse | Path | LinkedPath | Text | TextPath | Image | Video | Pixels | Instances
 type EncodedShape = typeof ShapeStyle.Encoded
 interface EncodedGroup extends Omit<GroupOf<EncodedNode>, keyof ShapeStyle>, EncodedShape {}
 type EncodedNode =
   | EncodedGroup
   | PixelsOf<EncodedNode>
+  | InstancesOf<EncodedNode>
   | (typeof RectSchema)["Encoded"]
   | (typeof EllipseSchema)["Encoded"]
   | (typeof PathSchema)["Encoded"]
@@ -1367,6 +1414,40 @@ type EncodedNode =
 
 const Child = Schema.suspend((): Schema.Codec<Node, EncodedNode> => Node)
 
+const Texture = Schema.Struct({
+  name: Schema.NonEmptyString,
+  width: Dimension,
+  height: Dimension,
+  children: Schema.Array(Child),
+})
+
+const InstancesSchema = Schema.TaggedStruct("Instances", {
+  ...NodeFields,
+  ...InstancesStyle.fields,
+  inputs: Schema.NonEmptyArray(Texture),
+  placements: Schema.Array(Placement),
+}).check(
+  placedOnce,
+  Schema.makeFilter(({ inputs, placements }) => {
+    const names = new Set<string>()
+    for (const input of inputs) {
+      if (names.has(input.name)) return `Each texture in a batch needs its own name, got "${input.name}" twice`
+      names.add(input.name)
+    }
+    for (const [index, { texture }] of placements.entries()) {
+      if (texture === undefined ? names.size !== 1 : !names.has(texture)) {
+        return `Placement ${index} needs a texture from ${[...names].join(", ")}, got ${String(texture)}`
+      }
+    }
+    return true
+  }),
+)
+
+export const Instances: typeof InstancesSchema & ((fields: Omit<Instances, "_tag">) => Instances) = callable(
+  InstancesSchema,
+  (fields: Omit<Instances, "_tag">): Instances => ({ ...fields, _tag: "Instances" }),
+)
+
 const PixelsSchema = Schema.TaggedStruct("Pixels", {
   ...NodeFields,
   ...PixelsSource.fields,
@@ -1374,12 +1455,7 @@ const PixelsSchema = Schema.TaggedStruct("Pixels", {
   inputs: Schema.optional(
     Schema.Array(
       Schema.Union([
-        Schema.Struct({
-          name: Schema.NonEmptyString,
-          width: Dimension,
-          height: Dimension,
-          children: Schema.Array(Child),
-        }),
+        Texture,
         Schema.Struct({
           name: Schema.NonEmptyString,
           width: Schema.Literal("fill"),
@@ -1421,7 +1497,8 @@ export const Group: typeof GroupSchema & ((fields: Omit<Group, "_tag">) => Group
 type Equals<A, B> = (<T>() => T extends A ? 1 : 2) extends <T>() => T extends B ? 1 : 2 ? true : false
 const groupIsItsSchema: Equals<Group, (typeof GroupSchema)["Type"]> = true
 const pixelsIsItsSchema: Equals<Pixels, (typeof PixelsSchema)["Type"]> = true
-void [groupIsItsSchema, pixelsIsItsSchema]
+const instancesIsItsSchema: Equals<Instances, (typeof InstancesSchema)["Type"]> = true
+void [groupIsItsSchema, pixelsIsItsSchema, instancesIsItsSchema]
 
 // A node with a tag no node has fails with the tags it could have; one with a tag a node has fails
 // with what's wrong in it.
@@ -1436,9 +1513,11 @@ export const Node = Schema.Union([
   ImageSchema,
   VideoSchema,
   PixelsSchema,
+  InstancesSchema,
 ])
   .annotate({
-    expected: "a node, whose _tag is Group, Rect, Ellipse, Path, LinkedPath, Text, TextPath, Image, Video or Pixels",
+    expected:
+      "a node, whose _tag is Group, Rect, Ellipse, Path, LinkedPath, Text, TextPath, Image, Video, Pixels or Instances",
   })
   .pipe(
     sameByTag({
@@ -1452,6 +1531,7 @@ export const Node = Schema.Union([
       Image: ImageSchema,
       Video: VideoSchema,
       Pixels: PixelsSchema,
+      Instances: InstancesSchema,
     }),
     Schema.toTaggedUnion("_tag"),
   )

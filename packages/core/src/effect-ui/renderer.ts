@@ -502,6 +502,7 @@ const sceneNodeOf = Effect.fnUntraced(function* (
         _tag: leafTags[node.tag],
       }
     case "space":
+    case "instances":
     case "pixels": {
       let params: unknown
       const inputs: Array<unknown> = []
@@ -512,7 +513,7 @@ const sceneNodeOf = Effect.fnUntraced(function* (
           continue
         }
         if (child._tag !== "Element" || child.tag !== "texture") {
-          return yield* treeError("A video pixels element can only contain textures")
+          return yield* treeError(`A video ${node.tag} element can only contain textures`)
         }
         const paint: unknown = child.props["paint"]
         if (Predicate.hasProperty(paint, "name") && typeof paint.name === "string") names.push(paint.name)
@@ -526,6 +527,10 @@ const sceneNodeOf = Effect.fnUntraced(function* (
         drawers.set(input, { node: child, path: texture })
         inputs.push(input)
       }
+      if (node.tag === "instances") {
+        if (inputs.length === 0) return yield* treeError("Give h.instances at least one named Video.texture")
+        return { ...fieldsOf(node.props["paint"]), _tag: "Instances", inputs }
+      }
       const check = Sources.isBindings(bindings) ? bindings.values[0]?.[Sources.CheckInputs] : undefined
       if (check !== undefined) yield* check(names).pipe(Effect.mapError((reason) => new SceneTreeError({ reason })))
       if (node.tag === "space" && params === undefined) return yield* treeError("h.space needs one world")
@@ -537,7 +542,7 @@ const sceneNodeOf = Effect.fnUntraced(function* (
       }
     }
     case "texture":
-      return yield* treeError("A video texture belongs directly inside a pixels element")
+      return yield* treeError("A video texture belongs directly inside h.pixels, h.space or h.instances")
     case "text": {
       const runs: Array<Record<string, unknown> & { readonly text: string }> = []
       let styled = false
@@ -779,13 +784,13 @@ const substituteNode = (
 ): Scene.Node => {
   if (decoded._tag === "Group") return substituteGroup(raw, decoded, placed, slots)
   if (
-    decoded._tag === "Pixels" &&
+    (decoded._tag === "Pixels" || decoded._tag === "Instances") &&
     decoded.inputs !== undefined &&
     Predicate.hasProperty(raw, "inputs") &&
     Array.isArray(raw.inputs)
   ) {
     const rawInputs: ReadonlyArray<unknown> = raw.inputs
-    const inputs = decoded.inputs.map((input, index) => {
+    const replace = (input: Scene.PixelsInput, index: number) => {
       const rawInput = rawInputs[index]
       const rawChildren =
         Predicate.hasProperty(rawInput, "children") && Array.isArray(rawInput.children) ? rawInput.children : undefined
@@ -796,8 +801,8 @@ const substituteNode = (
           substituteNode(rawChildren[childIndex], child, placed, slots),
         ),
       }
-    })
-    return DrawnBy.carry(decoded, { ...decoded, inputs })
+    }
+    return DrawnBy.withInputs(decoded, decoded.inputs.map(replace))
   }
   return substituteTiles(raw, decoded, placed, slots)
 }
@@ -938,7 +943,7 @@ const roomBoxesIn = (
     for (const child of node.children) roomBoxesIn(child, found, settled)
     for (const child of node.mask ?? []) roomBoxesIn(child, found, settled)
   }
-  if (node._tag === "Pixels") {
+  if (node._tag === "Pixels" || node._tag === "Instances") {
     for (const input of node.inputs ?? []) for (const child of input.children) roomBoxesIn(child, found, settled)
   }
   return found
