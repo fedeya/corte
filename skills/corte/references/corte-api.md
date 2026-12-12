@@ -111,7 +111,7 @@ export default Film.make({
   video: { width: 1920, height: 1080, fps: 30 },
   assets: { fonts: [GoogleFonts.Inter({ weight: 600 })] },
   timeline,
-  captions: { linger: "0.4 seconds", draw: Captions.box({ fontSize: 46 }) },
+  captions: { linger: "0.4 seconds", view: Captions.box({ fontSize: 46 }) },
 }).pipe(
   Film.provide([Tempo.layer({ bpm: 120 }), Narrator.toLayer(Speech.model("kokoro", { voice: "bm_george" }))]),
   Film.entry,
@@ -494,9 +494,10 @@ export const payoff = Effect.gen(function* () {
   Install with `corte install speech kokoro` and `bun add onnxruntime-node phonemizer`
   (chatterbox needs `@huggingface/tokenizers`). Supertonic's license asks you to say the voice is
   machine-generated.
-- **Captions** come from the lines: `captions: { linger, draw: Captions.box({ fontSize, ... }) }`
-  burns them in, or `draw: Captions.view(Caption)` with a view of your own whose props are
-  `{ caption: Captions.Active }`. `corte captions Film.ts --output film.srt` writes SRT or VTT.
+- **Captions** come from the lines. Burn them in with `captions: { linger: "0.4 seconds", view: Captions.box({ fontSize: 46 }) }`
+  or `view: Caption` with a view of your own. Give it `props: Captions.Cue` for `h.props.text` and
+  `h.props.speaker`. Its `Video.Time` starts at zero with each caption. `now.at` stays in film time.
+  `corte captions Film.ts --output film.srt` writes SRT or VTT with or without a view.
 - The mix alone: `corte render Film.ts --output out/mix.wav`, or `Movie.soundtrack` in a script;
   `--loudness -14` (or `loudness: -14`) delivers it at that loudness.
 
@@ -825,7 +826,6 @@ Every error says what's wrong and what to change; under `--json` it's a `code`, 
 | `DuplicateNameError` | Two views, sounds or voices share a name: make each once, as a value |
 | `WaitsOutsideError`, `WaitsForeverError` | The timeline waited on a file or a promise (load it in a Layer), or on something that never happens |
 | `UnsaidError` | A voice couldn't say its lines: its model isn't installed, or failed |
-| `FrameError` with `InvalidSceneError` | A field has the wrong shape: a malformed color, a `NaN`, broken path data. It names the field |
 | `SceneTreeError` | A view drew a `NaN` (often a division by a length that can be 0), or threw; it names the view |
 | `AssetError`, `MissingAsset` | A declared file can't load, or a view draws one `assets` doesn't declare; `corte check` names each |
 | `SourceError`, `SpaceError` | A pixel source or 3D world failed, or a model file can't be read |

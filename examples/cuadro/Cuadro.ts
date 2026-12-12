@@ -1,5 +1,5 @@
-import { type Assets, Captions, Cut, Film, Moment, Tempo, Transition, Video, type Scene } from "corte-video"
-import { Effect, Option, Schema } from "effect"
+import { Animation, type Assets, Captions, Cut, Film, Moment, Tempo, Transition, Video, type Scene } from "corte-video"
+import { Effect, Option } from "effect"
 import { Demo, DemoMarks, PixelEra, PixelMarks, TriangleMarks, Triangles } from "./digital.ts"
 import { Corte, CorteMarks, Now, NowMarks } from "./finale.ts"
 import type { Ctx } from "./look.ts"
@@ -295,16 +295,18 @@ const boxPaint = ({ padding: _, opacity = 1, stroke, ...paint }: Scene.TextBox) 
 /** A subtitle, in the look of the era it's said in: it rises in, and fades out. */
 const Caption = Video.view({
   name: "Caption",
-  props: Schema.Struct({ caption: Captions.Active }),
+  props: Captions.Cue,
   reads: { time: Video.Time, cut: Cut.Cut },
   view: (h) => {
-    const { caption } = h.props
-    const look = looks[eraAt(h.reads.cut, h.reads.time.at)]
-    const rise = Math.min(1, caption.age / 6)
+    const caption = h.props
+    const now = h.reads.time
+    const look = looks[eraAt(h.reads.cut, now.at)]
+    const rise = Animation.progress(now, { length: "0.2 seconds" })
+    const fade = 1 - Animation.progress(now, { last: "133 millis" })
     // At the foot of the frame, in the middle.
     return h.group
       .overlap({ padding: { bottom: 42 }, align: { x: "center", y: "end" } })
-      .style({ opacity: Math.min(rise, caption.remaining / 4), translate: { x: 0, y: 14 * (1 - rise) } })
+      .style({ opacity: Math.min(rise, fade), translate: { x: 0, y: 14 * (1 - rise) } })
       .children(
         h.group
           .overlap({ padding: look.box.padding ?? 0 })
@@ -334,5 +336,5 @@ export default Film.make({
   video: { width, height, fps },
   assets,
   timeline,
-  captions: { linger: "0.2 seconds", draw: Captions.view(Caption) },
+  captions: { linger: "0.2 seconds", view: Caption },
 }).pipe(Film.provide([Tempo.layer({ bpm }), ...cast]), Film.entry)

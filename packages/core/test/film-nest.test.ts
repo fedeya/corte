@@ -3,7 +3,7 @@ import { Duration, Effect, FileSystem, Option, Path, Schema } from "effect"
 import { ChildProcess, ChildProcessSpawner } from "effect/process"
 import { stereoPcm16 } from "../../../tests/fixtures/wav.ts"
 import { assets } from "../../../examples/hello-video/settings.ts"
-import { Assets, Cut, Film, Footage, Mix, Moment, type Scene, Sound, Speech, Tempo, Video } from "corte-video"
+import { Assets, Captions, Cut, Film, Footage, Mix, Moment, type Scene, Sound, Speech, Tempo, Video } from "corte-video"
 import { clipsOf } from "../../../tests/fixtures/mix.ts"
 import { services, skiaOver } from "../../../tests/support.ts"
 
@@ -472,6 +472,7 @@ describe("Film.nest", () => {
       const film = Film.make({
         video,
         assets,
+        captions: { view: Captions.box({ bottom: 5, fontSize: 4 }) },
         timeline: () =>
           Effect.gen(function* () {
             // 12 characters: 1.2 s of the nest.
@@ -524,8 +525,15 @@ describe("Film.nest", () => {
       expect(view.getUint32(40, true) / 4 / 24_000).toBeCloseTo(2.4, 3)
       // Captioned where it's heard.
       expect(prepared.captions.map(({ text }) => text)).toEqual(["Hello there."])
-      // Alone, the nest captions it in its own time.
+      // Only the outer film draws it, once, including beyond the end of the unretimed take.
+      const labels = (node: Scene.Node): ReadonlyArray<string> =>
+        node._tag === "Group" ? node.children.flatMap(labels) : node._tag === "Text" ? [node.text] : []
+      for (const frame of [0, 23]) {
+        expect(labels((yield* prepared.sceneAt(Film.FrameIndex.make(frame))).root)).toEqual(["Hello there."])
+      }
+      // Alone, the nest exports it in its own time.
       const alone = yield* Film.nestOf(prepared, "said")
+      expect(labels((yield* alone.sceneAt(Film.FrameIndex.make(0))).root)).toEqual([])
       expect(alone.captions.map(({ text, startFrame }) => [text, startFrame])).toEqual([["Hello there.", 0]])
     }).pipe(Effect.provide(services)),
   )

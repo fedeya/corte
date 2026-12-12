@@ -399,23 +399,9 @@ export class OutsideShotError extends Schema.TaggedError<OutsideShotError>("cort
 }
 
 /**
- * A frame drawn by hand, as a film's `captions.draw` returns one, is not a valid scene frame.
- *
- * @category errors
- */
-export class InvalidSceneError extends Schema.TaggedError<InvalidSceneError>("corte/Film/InvalidSceneError")(
-  "InvalidSceneError",
-  { frame: Schema.Int, cause: Schema.Defect() },
-) {
-  override get message(): string {
-    return `Frame ${this.frame} is not a valid scene: ${this.cause instanceof Error ? this.cause.message : String(this.cause)}`
-  }
-}
-
-/**
  * What was asked of a prepared film isn't there or can't be drawn: a frame number out of range, a
- * shot or a nest it doesn't have, a frame outside the shot it's counted in, a nest drawn inside
- * itself, or a frame that isn't a valid scene frame. `reason` says which.
+ * shot or a nest it doesn't have, a frame outside the shot it's counted in, or a nest drawn inside
+ * itself. `reason` says which.
  *
  * @category errors
  */
@@ -426,7 +412,6 @@ export class FrameError extends Schema.TaggedError<FrameError>("corte/Film/Frame
     UnknownNestError,
     NestInsideItselfError,
     OutsideShotError,
-    InvalidSceneError,
   ]),
 }) {
   override readonly cause = this.reason

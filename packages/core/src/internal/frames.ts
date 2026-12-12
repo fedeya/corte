@@ -33,3 +33,20 @@ export const contains = (span: Span, frame: number) => span.startFrame <= frame 
 /** The shot that owns the frame, including when a transition blends it with its neighbour. */
 export const shotAt = <S extends Span>(shots: ReadonlyArray<S>, frame: number) =>
   shots.find((shot) => contains(shot, frame))
+
+/** Seek a track of ordered, non-overlapping overlays, even when frames are drawn out of order. */
+export const spanAt = <A extends { readonly first: number; readonly last: number }>(
+  track: ReadonlyArray<A>,
+  frame: number,
+): A | undefined => {
+  let low = 0
+  let high = track.length
+  while (low < high) {
+    const mid = Math.floor((low + high) / 2)
+    const span = track[mid]
+    if (span === undefined || frame < span.first) high = mid
+    else if (frame >= span.last) low = mid + 1
+    else return span
+  }
+  return undefined
+}

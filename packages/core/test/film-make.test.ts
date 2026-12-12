@@ -314,6 +314,25 @@ describe("Film.make", () => {
     }).pipe(Effect.provide(services)),
   )
 
+  it.effect("accepts stored film options and requires a schema when the timeline takes props", () =>
+    Effect.gen(function* () {
+      type Input = Film.Options<{ seconds: number }, Film.InvalidValueError, Film.Timeline>
+      const fixed: Film.Options<Film.NoProps, Film.InvalidValueError, Film.Timeline> = {
+        video,
+        timeline: () => Film.shot(Red, Effect.sleep("1 second")),
+      }
+      // @ts-expect-error The film takes input but has no schema for it.
+      const missing: Input = { video, timeline: fixed.timeline }
+      const options: Input = {
+        ...missing,
+        props: Schema.Struct({ seconds: Schema.Finite }),
+        timeline: ({ seconds }) => Film.shot(Red, Effect.sleep(Duration.seconds(seconds))),
+      }
+      expect((yield* Film.prepare(Film.make(fixed))).video.durationInFrames).toBe(10)
+      expect((yield* Film.prepare(Film.make(options), { seconds: 0.5 })).video.durationInFrames).toBe(5)
+    }).pipe(Effect.provide(services)),
+  )
+
   it.effect("takes props for its timeline from the film's input", () =>
     Effect.gen(function* () {
       const film = Film.make({
