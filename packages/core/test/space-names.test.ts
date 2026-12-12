@@ -23,6 +23,18 @@ const Cow = Farm.view({
 const Field = Farm.view({
   name: "Field",
   view: (h) => {
+    const dots = [{ x: 1, y: 2, tint: "red" }]
+    const things: ReadonlyArray<Space.Thing> = [{ mesh: "cow", color: "red" }]
+    // @ts-expect-error An instance batch requires placements.
+    h.group(h.instances.children(h.mesh("cow")))
+    // @ts-expect-error A world isn't a piece.
+    h.instances.placements([]).children(h.world.camera(camera))
+    // @ts-expect-error Pieces must share their catalog.
+    h.instances.placements([{}]).children(Other.mesh("cow"))
+    // @ts-expect-error A video placement is not a spatial placement.
+    h.instances.placements(dots)
+    // @ts-expect-error Put the mesh under children, not in the placement list.
+    h.instances.placements(things)
     // @ts-expect-error Choose a mesh before placing it.
     h.mesh()
     // @ts-expect-error A mesh takes exactly one catalog name.
@@ -90,6 +102,15 @@ const full = Farm.world
   .environment({ background: "#111111" })
   .children(Farm.pointLight.style({ color: "#FFFFFF", range: 5 }).position([0, 1, 0]).key("lamp"))
 export const checkCatalogs = (h: Video.H, flag: boolean) => {
+  const span = Space.between([0, 0, 0], [0, 1, 0], 1)
+  const herd = Farm.instances
+    .rotation([0, 45, 0])
+    .children(Cow(h, { props: { x: 1 } }))
+    .placements([span])
+  h.space(Farm.world.camera(camera).children(herd), { sign: h.rect }).shutter({ samples: 2 })
+  const still = SameName.instances.placements([span]).children(SameName.mesh("cow"))
+  // @ts-expect-error Static copies cannot add a clock.
+  void h.space(SameName.world.camera(camera).children(still)).shutter
   // @ts-expect-error Different input requirements under the same catalog name.
   SameName.group(Farm.mesh("cow"))
   // @ts-expect-error This branch needs sign. Bind inputs before choosing the picture.

@@ -1,0 +1,154 @@
+import { expect, it } from "@effect/vitest"
+import { Effect, Schema } from "effect"
+import { Space, Video, VideoUI } from "corte-video"
+import * as Inspect from "../src/render/inspect.ts"
+import * as Metrics from "../src/text/metrics.ts"
+import { services } from "../../../tests/support.ts"
+
+const Rig = Space.make("Rig", { meshes: { lens: Space.sphere() } })
+const camera: Space.Camera = { position: [0, 0, 10], projection: { kind: "perspective", fov: 45 } }
+const viewport = { width: 160, height: 90 }
+const Head = Rig.view({
+  name: "Head",
+  reads: { time: Video.Time },
+  slots: ["body"],
+  view: (h) =>
+    h.group.position([h.reads.time.age, 0, 0]).children(
+      h.slots.body,
+      h.spotLight
+        .position([0, 1, 0])
+        .target({ local: [0, 2, 0] })
+        .style({ range: 6, angle: 30, color: "white", intensity: 4 }),
+      h.spotLight
+        .position([0, 1, 0])
+        .target({ world: [0, 0, 0] })
+        .style({ range: 6, angle: 30, color: "white" }),
+    ),
+})
+const copies: ReadonlyArray<Space.Instance> = [
+  { position: [1, 0, 0], scale: 2, tint: "red", opacity: 0.5 },
+  { position: [0, 2, 0] },
+  { opacity: 0 },
+  { tint: "transparent" },
+]
+const Lamps = Rig.view({
+  name: "Lamps",
+  view: (h) =>
+    h.world.camera(camera).children(
+      h.instances
+        .children(
+          h.instances
+            .placements([{ position: [0, 1, 0], opacity: 0.5 }, { position: [0, 3, 0] }])
+            .children(Head(h, { slots: { body: h.mesh("lens") } })),
+        )
+        .placements([])
+        .position([2, 0, 0])
+        .placements(copies),
+      h.instances.placements([]).children(h.pointLight.position([0, 1, 0]).style({ color: "red", range: 5 })),
+    ),
+})
+const Shot = Video.view({
+  name: "RigShot",
+  props: Schema.Struct({ age: Schema.Finite, samples: Schema.Finite }),
+  view: (h) =>
+    Video.at(h, { now: Video.makeNow({ age: h.props.age, fps: 10, length: "4 seconds" }) }, () => {
+      const screen = h.space(Lamps(h, {}))
+      return h.props.samples === 1 ? screen : screen.shutter({ samples: h.props.samples, open: 1 })
+    }),
+})
+it.effect("repeats one template including its slot and local lamps, and counts nested placements before fading", () =>
+  Effect.gen(function* () {
+    const { scene } = yield* VideoUI.prerender(Shot, { age: 1, samples: 1 }, viewport)
+    const screen = scene.root.children[0]
+    if (screen?._tag !== "Pixels") return yield* Effect.die("Expected a world")
+    const world = yield* Schema.decodeUnknownEffect(Space.World)(screen.params)
+    expect(world.things).toMatchObject([
+      { things: [{ things: [{ things: [{ mesh: "lens" }] }] }] },
+      { things: [], placements: [] },
+    ])
+    expect(world.lights).toHaveLength(8)
+    expect(world.lights?.[0]).toMatchObject({ position: [5, 4, 0], target: [5, 6, 0], intensity: 1 })
+    expect(world.lights?.[0]?.color.toLowerCase()).toBe("#ff0000")
+    expect(world.lights?.[1]).toMatchObject({ position: [5, 8, 0], target: [5, 10, 0], intensity: 2 })
+    expect(world.lights?.[2]).toMatchObject({ position: [3, 4, 0], target: [3, 5, 0] })
+    expect(world.lights?.[4]).toMatchObject({ position: [5, 4, 0], target: [0, 0, 0] })
+    expect(Inspect.layout(scene, Metrics.empty(), new Map()).find((n) => n.kind === "Pixels")?.spatialBatches).toEqual([
+      { at: "things[0]", copies: 4 },
+      { at: "things[0].things[0]", copies: 8 },
+      { at: "things[1]", copies: 0 },
+    ])
+  }).pipe(Effect.provide(services)),
+)
+
+it.effect("samples a repeated component at each shutter time and seeks without retaining previous placements", () =>
+  Effect.gen(function* () {
+    const live = yield* VideoUI.mount(Shot, { age: 0, samples: 2 }, viewport)
+    for (const age of [1, 0, 1]) {
+      const props = { age, samples: 2 }
+      const { scene } = yield* live.capture({ props })
+      const screen = scene.root.children[0]
+      if (screen?._tag !== "Pixels") return yield* Effect.die("Expected a world")
+      expect(screen).toEqual((yield* VideoUI.prerender(Shot, props, viewport)).scene.root.children[0])
+      const { exposures } = yield* Schema.decodeUnknownEffect(Space.Exposures)(screen.params)
+      expect(exposures).toHaveLength(2)
+      expect(exposures[0].lights?.[0]?.position[0]).toBeLessThan(exposures[1]?.lights?.[0]?.position[0] ?? 0)
+    }
+  }).pipe(Effect.scoped, Effect.provide(services)),
+)
+
+it.effect("rejects invalid rows at the spatial element, including excess fields from untyped callers", () =>
+  Effect.gen(function* () {
+    const wrong = { tint: "red", x: 1 }
+    for (const row of [{ opacity: -1 }, { scale: Number.NaN }, { tint: "bad-color" }, wrong]) {
+      const rows: ReadonlyArray<Space.Instance> = [{}, row]
+      const Bad = Video.view({
+        name: "BadRows",
+        view: (h) =>
+          h.space(Rig.world.camera(camera).children(Rig.instances.placements(rows).children(Rig.mesh("lens")))),
+      })
+      const error = yield* Effect.flip(VideoUI.prerender(Bad, {}, viewport))
+      expect(String(error)).toContain("space-instances")
+      expect(String(error)).toContain("[1]")
+    }
+  }).pipe(Effect.provide(services)),
+)
+
+it.effect("rejects oversized nested light batches before expanding them", () =>
+  Effect.gen(function* () {
+    const rows = Array.from({ length: 2048 }, () => ({}))
+    const lamps = Rig.instances
+      .placements(rows)
+      .children(Rig.pointLight.position([0, 0, 0]).style({ range: 5, color: "white" }))
+    const Bad = Video.view({
+      name: "TooManyLights",
+      view: (h) => h.space(Rig.world.camera(camera).children(Rig.instances.placements(rows).children(lamps))),
+    })
+    const error = yield* Effect.flip(VideoUI.prerender(Bad, {}, viewport))
+    expect(String(error)).toContain("lamp placements")
+  }).pipe(Effect.provide(services)),
+)
+
+it.effect("keeps one mesh template when a mounted batch grows to ten thousand copies and shrinks to zero", () =>
+  Effect.gen(function* () {
+    const Field = Video.view({
+      name: "FieldOfLenses",
+      props: Schema.Struct({ count: Schema.Finite }),
+      view: (h) => {
+        const rows = Array.from({ length: h.props.count }, (_, i): Space.Instance => ({ position: [i, 0, 0] }))
+        return h.space(Rig.world.camera(camera).children(Rig.instances.placements(rows).children(Rig.mesh("lens"))))
+      },
+    })
+    const live = yield* VideoUI.mount(Field, { count: 0 }, viewport)
+    for (const count of [10_000, 0, 1]) {
+      const { scene } = yield* live.capture({ props: { count } })
+      const screen = scene.root.children[0]
+      if (screen?._tag !== "Pixels") return yield* Effect.die("Expected a world")
+      const world = yield* Schema.decodeUnknownEffect(Space.World)(screen.params)
+      const [batch] = world.things
+      if (batch === undefined || !("things" in batch)) return yield* Effect.die("Expected a repeated group")
+      expect(world.things).toHaveLength(1)
+      expect(batch.placements).toHaveLength(count)
+      expect(batch.things).toEqual([{ mesh: "lens", color: "#FFFFFF" }])
+    }
+  }).pipe(Effect.scoped, Effect.provide(services)),
+)

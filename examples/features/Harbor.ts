@@ -100,17 +100,20 @@ const Harbor = Port.view({
         h.group
           .position([2.35, 0, -0.65])
           .children(Lighthouse(h, { key: "east", props: { stripe: "#249699", phase: -25 } })),
-        Array.from({ length: 240 }, (_, i) => {
-          const x = 18 * (Animation.random(32, i, 0) - 0.5)
-          const z = 15 * Animation.random(32, i, 1) - 10
-          const wave = Math.sin(2 * z + Math.PI * t)
-          return h
-            .mesh("block")
-            .position([x, 0.018 + 0.012 * wave, z])
-            .scale([0.12 + 0.55 * Animation.random(32, i, 2), 0.02, 0.055])
-            .shadow(false)
-            .material({ color: i % 5 === 0 ? "#80BBC2" : "#347D94" })
-        }),
+        h.instances
+          .placements(
+            Array.from({ length: 240 }, (_, i): Space.Instance => {
+              const x = 18 * (Animation.random(32, i, 0) - 0.5)
+              const z = 15 * Animation.random(32, i, 1) - 10
+              const wave = Math.sin(2 * z + Math.PI * t)
+              return {
+                position: [x, 0.018 + 0.012 * wave, z],
+                scale: [0.12 + 0.55 * Animation.random(32, i, 2), 0.02, 0.055],
+                tint: i % 5 === 0 ? "#80BBC2" : "#347D94",
+              }
+            }),
+          )
+          .children(h.mesh("block").shadow(false)),
       )
   },
 })

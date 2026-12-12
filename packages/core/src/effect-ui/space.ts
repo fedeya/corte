@@ -99,6 +99,19 @@ interface Group<T extends Catalog, R = never, Clock extends boolean = never>
   extends Entry<T, "node", R, Clock>, Placement {
   children<const C extends Children<T>>(...xs: C): Group<T, R | Needs<C[number]>, Clock | ClockOf<C[number]>>
 }
+// Copies share the children's clock and requirements. Like a light, the batch
+// becomes a spatial part only once its required field has been supplied.
+type Repeated<
+  T extends Catalog,
+  R = never,
+  Clock extends boolean = never,
+  Ready extends boolean = false,
+> = Placement & {
+  placements<const Rows extends ReadonlyArray<Space.Instance>>(
+    copies: Rows & ReadonlyArray<Record<Exclude<Names<Rows[number]>, keyof Space.Instance>, never>>,
+  ): Repeated<T, R, Clock, true>
+  children<const C extends Children<T>>(...xs: C): Repeated<T, R | Needs<C[number]>, Clock | ClockOf<C[number]>, Ready>
+} & (Ready extends true ? Entry<T, "node", R, Clock> : unknown)
 interface World<T extends Catalog, R = never, Clock extends boolean = never> extends Entry<T, "world", R, Clock> {
   camera(value: Space.Camera): this
   environment(value: Environment<T>): this
@@ -118,6 +131,8 @@ interface Tags<T extends Catalog> {
   readonly group: Omit<Group<T>, never> & {
     <const C extends Children<T>>(...xs: C): Group<T, Needs<C[number]>, ClockOf<C[number]>>
   }
+  /** Repeat the same parts at every placement, with a single evaluation per sample. */
+  readonly instances: Repeated<T>
   readonly mesh: (name: T["meshes"]) => Model<T>
   readonly pointLight: Light<T, { position: Space.Vec3; style: Point }>
   readonly spotLight: Light<T, { position: Space.Vec3; target: Target; style: Spot }>
@@ -239,8 +254,13 @@ export const catalog = <T extends Catalog>(binding: Binding): Library<T> => {
   }
   class Cluster extends Placed {
     declare readonly "~With"?: Cluster
-    children<const C extends Children<T>>(...xs: C): Cluster {
+    children<const C extends Children<T>>(...xs: C): this {
       return View.withContent(this, children(xs))
+    }
+  }
+  class Instances extends Cluster {
+    placements(copies: ReadonlyArray<Space.Instance>) {
+      return this.prop("placements", copies)
     }
   }
   class PointLight extends Element<"node"> {
@@ -275,6 +295,7 @@ export const catalog = <T extends Catalog>(binding: Binding): Library<T> => {
   }
   const tags = {
     group: View.shorthand(new Cluster("space-group")),
+    instances: new Instances("space-instances"),
     mesh: View.shorthand(new Mesh("space-mesh")),
     pointLight: new PointLight("space-point"),
     spotLight: new SpotLight("space-spot"),

@@ -1,4 +1,4 @@
-import type { Camera } from "../space.ts"
+import type { Camera, Group, Instance } from "../space.ts"
 import * as Color from "./color.ts"
 
 // The math Space shares between building meshes, placing things and projecting points: vectors,
@@ -40,6 +40,43 @@ export const linear = (color: string): Vec => {
   const [r, g, b] = Color.channels(color)
   return [decoded(r), decoded(g), decoded(b)]
 }
+
+/** A copy's color multiplier in linear light and its share of the surface or lamp. */
+export interface Modulation {
+  readonly tint: Vec
+  readonly opacity: number
+}
+export const unchanged: Modulation = { tint: [1, 1, 1], opacity: 1 }
+
+export const tinted = (color: Vec, tint: Vec): Vec => [color[0] * tint[0], color[1] * tint[1], color[2] * tint[2]]
+
+// Space.Instance normalizes CSS to #RRGGBB or #RRGGBBAA.
+const coverage = (copy: Instance) =>
+  (copy.opacity ?? 1) * (copy.tint?.length === 9 ? Number.parseInt(copy.tint.slice(7), 16) / 255 : 1)
+
+export const visibleCopies = (group: Omit<Group, "things">) =>
+  group.placements?.reduce((total, row) => total + (coverage(row) > 0 ? 1 : 0), 0) ?? 1
+
+const modulate = (parent: Modulation, copy: Instance): Modulation => {
+  if (copy.tint === undefined && copy.opacity === undefined) return parent
+  return {
+    tint: copy.tint === undefined ? parent.tint : tinted(parent.tint, linear(copy.tint)),
+    opacity: parent.opacity * coverage(copy),
+  }
+}
+
+/** Resolve a lamp back to the RGB representation in the frame's world. */
+export const lampColor = (color: string, tint: Vec) =>
+  tint === unchanged.tint
+    ? color
+    : "#" +
+      tinted(linear(color), tint)
+        .map((channel) =>
+          Math.round(255 * Color.fromLinear(channel))
+            .toString(16)
+            .padStart(2, "0"),
+        )
+        .join("")
 
 // The camera's view: where it is, which way is right, up and forward, and how it projects.
 
@@ -188,7 +225,10 @@ export const facing = (forward: Vec, up: Vec): Basis => {
  * own `rotation` and `scale` come first, in its own axes.
  */
 export const placeIn = (parent: Affine, placed: Placed): Affine => {
-  if (placed.target === undefined) return compose(parent, affine(placed))
+  if (placed.target === undefined) {
+    if (placed.position === undefined && placed.rotation === undefined && placed.scale === undefined) return parent
+    return compose(parent, affine(placed))
+  }
   const p = (index: number) => parent[index] ?? 0
   const [x, y, z] = placed.position ?? [0, 0, 0]
   const at: Vec = [
@@ -213,6 +253,30 @@ export const placeIn = (parent: Affine, placed: Placed): Affine => {
   // Its own turn and size, without its move, which `at` already holds.
   const own = affine(placed).map((value, index) => (index % 4 === 3 ? 0 : value))
   return compose(faced, own)
+}
+
+/** The same order for a whole subtree, including its local lights: parent, group, copy, child. */
+export const visitGroup = (
+  group: Omit<Group, "things">,
+  parent: Affine,
+  paint: Modulation,
+  visit: (matrix: Affine, paint: Modulation) => void,
+) => {
+  const base = placeIn(parent, group)
+  if (group.placements === undefined) return visit(base, paint)
+  for (const copy of group.placements) {
+    const next = modulate(paint, copy)
+    if (next.opacity > 0) visit(placeIn(base, copy), next)
+  }
+}
+
+export const point = (matrix: Affine, [x, y, z]: Vec): Vec => {
+  const m = (index: number) => matrix[index] ?? 0
+  return [
+    m(0) * x + m(1) * y + m(2) * z + m(3),
+    m(4) * x + m(5) * y + m(6) * z + m(7),
+    m(8) * x + m(9) * y + m(10) * z + m(11),
+  ]
 }
 
 /** `a` after `b`: a point placed by `b`, then by `a`. */
