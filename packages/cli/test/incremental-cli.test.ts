@@ -128,6 +128,52 @@ const film = (card: string, closing = false) =>
 
 describe("corte render --incremental", () => {
   it.live(
+    "delivers the same selected audio with cached frames and multiple processes",
+    () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem
+        const spawner = yield* ChildProcessSpawner.ChildProcessSpawner
+        yield* fs.makeDirectory(`${root}/out`, { recursive: true })
+        const folder = yield* fs.makeTempDirectoryScoped({ directory: `${root}/out` })
+        yield* fs.writeFileString(`${folder}/Film.ts`, film("#2060C0"))
+        const render = Effect.fnUntraced(function* (name: string, flags: ReadonlyArray<string>) {
+          const output = `${folder}/${name}.mp4`
+          const run = yield* corte(folder, `${folder}/cache`, [
+            "render",
+            "Film.ts",
+            "--output",
+            output,
+            "--range",
+            "18:90",
+            ...flags,
+          ])
+          expect(run.code, JSON.stringify(run.answer)).toBe(0)
+          return yield* spawner.string(
+            ChildProcess.make("ffmpeg", [
+              "-v",
+              "error",
+              "-i",
+              output,
+              "-map",
+              "0:a:0",
+              "-c:a",
+              "copy",
+              "-f",
+              "hash",
+              "-",
+            ]),
+          )
+        })
+        const level = ["--loudness", "-23"]
+        const expected = yield* render("plain", level)
+        expect(yield* render("first", ["--incremental"])).not.toEqual(expected)
+        expect(yield* render("cached", ["--incremental", ...level])).toEqual(expected)
+        expect(yield* render("workers", ["--processes", "2", ...level])).toEqual(expected)
+      }).pipe(Effect.scoped, Effect.provide(services)),
+    120_000,
+  )
+
+  it.live(
     "checks a shader filter's bound program and reach before reusing a segment",
     () =>
       Effect.gen(function* () {

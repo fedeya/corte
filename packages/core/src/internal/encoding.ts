@@ -344,6 +344,13 @@ export const shares = (concurrency: number, pieces: number, encoder: H264Encoder
 
 const { sampleRate } = Soundtrack
 
+// Keep the declared bitrate when copying an encoded track. The movie's edit
+// list counts in samples so it can trim the last AAC packet exactly.
+export const audioArgs = (format: Format, copy = false) =>
+  format === "webm"
+    ? ["-c:a", copy ? "copy" : "libopus", "-b:a", "160k"]
+    : ["-c:a", copy ? "copy" : "aac", "-b:a", "192k", "-movie_timescale", String(sampleRate)]
+
 /** The FFmpeg that encodes a piece from the frames on its standard input. */
 export const commandOf = ({
   video: { width, height, fps },
@@ -380,10 +387,7 @@ export const commandOf = ({
             "1:a:0",
             "-af",
             `aresample=${sampleRate},apad=whole_len=${samples},atrim=end_sample=${samples}`,
-            ...(format === "webm"
-              ? ["-c:a", "libopus", "-b:a", "160k"]
-              : // Preserve sample-accurate audio duration in the MP4 and MOV edit lists.
-                ["-c:a", "aac", "-b:a", "192k", "-movie_timescale", String(sampleRate)]),
+            ...audioArgs(format),
           ],
         }
   // A GIF needs a palette made from all its frames, so FFmpeg holds them until the end.
