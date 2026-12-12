@@ -25,6 +25,8 @@ import * as Measure from "../internal/measure.ts"
 import * as Rate from "../internal/rate.ts"
 import * as Fonts from "../internal/fonts.ts"
 import { FontDownloadError, isFontFile, type FontFile } from "../internal/fonts.ts"
+import * as Files from "../internal/files.ts"
+import { UndeclaredAssetError } from "../internal/files.ts"
 import * as Vector from "../internal/vector.ts"
 import * as FontFiles from "../internal/font-files.ts"
 import type * as Timeline from "../internal/timeline.ts"
@@ -39,7 +41,7 @@ import * as Metrics from "../text/metrics.ts"
 // Why the assets can't load: each reason names the asset and what was wrong with it.
 
 export { FfmpegUnavailableError }
-export { FontDownloadError, isFontFile }
+export { FontDownloadError, isFontFile, UndeclaredAssetError }
 export type { FontFile }
 
 /**
@@ -1541,35 +1543,24 @@ const loadAll = Effect.fn("Assets.load")(function* <R, E>(options: Options<Sourc
   })
   for (const made of [...Filters.builtIn, ...(options.sources ?? [])]) yield* install(made)
   const context = yield* Effect.context<Pixels.Platform | Scope.Scope>()
-  const use: Sources.Use = Sources.memoize((made: Sources.Ready) =>
-    install<never, never>(made).pipe(Effect.provide(context)),
+  // A view draws a source, a filter or a file by its value. A source gets ready the first time one
+  // does. A file is checked against the one these assets hold under its name: another file there
+  // fails, where the name alone would draw it. A name they don't hold is left to the frame's draw
+  // and to `corte check`, which name every one a film is missing and not only the first.
+  const use: Sources.Use = Sources.memoize((made: Sources.Bound): ReturnType<Sources.Use> =>
+    ImageFileTypeId in made || VideoFileTypeId in made
+      ? heldIn({ images, videos }, made).pipe(
+          Effect.asVoid,
+          Effect.catchIf(
+            (error) => error.declared === undefined,
+            () => Effect.void,
+          ),
+        )
+      : install<never, never>(made).pipe(Effect.provide(context)),
   )
   const loaded: Loaded = { fonts: measured, files, images, videos, sounds, sources, filters, [Sources.UseId]: use }
   return loaded
 })
-
-/**
- * An image or a video a film's timeline asks `Assets.info` about that the film's assets don't
- * declare, or that names another file than the one they declare under its name: declare it, or use
- * the one they declare.
- *
- * @category errors
- */
-export class UndeclaredAssetError extends Schema.TaggedError<UndeclaredAssetError>("corte/Assets/UndeclaredAssetError")(
-  "UndeclaredAssetError",
-  {
-    kind: Schema.Literals(["image", "video"]),
-    asset: Schema.String,
-    /** The file the assets declare under its name, when they declare another. */
-    declared: Schema.optionalKey(Schema.String),
-  },
-) {
-  override get message(): string {
-    return this.declared === undefined
-      ? `The ${this.kind} file "${this.asset}" isn't in the film's assets: declare it in assets.${this.kind}s`
-      : `"${this.asset}" names ${this.declared} in assets.${this.kind}s, not this file: give each file its own name, made once as a value`
-  }
-}
 
 /**
  * What loading an image file read: its size in pixels. A Schema, for the props of a view drawn by it.
@@ -1594,20 +1585,12 @@ export const VideoInfo = Schema.Struct({
 })
 export type VideoInfo = typeof VideoInfo.Type
 
-const lookUp = Effect.fnUntraced(function* (file: ImageFile | VideoFile) {
-  const loaded = yield* Assets
-  const kind = ImageFileTypeId in file ? "image" : "video"
-  const found = [...(kind === "image" ? loaded.images : loaded.videos).values()].find(({ id }) => id === file.name)
-  if (found === undefined) return yield* new UndeclaredAssetError({ kind, asset: file.name })
-  if (found.from !== String(file.file)) {
-    return yield* new UndeclaredAssetError({
-      kind,
-      asset: file.name,
-      declared: found.from ?? "a picture made in memory",
-    })
-  }
-  return found
-})
+/** The image or video `file` names, as `loaded` holds it. */
+const heldIn = (
+  loaded: Pick<Loaded, "images" | "videos">,
+  file: ImageFile | VideoFile,
+): Effect.Effect<Image | DecodedVideo, UndeclaredAssetError> =>
+  ImageFileTypeId in file ? Files.declared("image", loaded.images, file) : Files.declared("video", loaded.videos, file)
 
 /**
  * What loading a declared image or video read of it: an image's size, a video's size as it's drawn
@@ -1622,7 +1605,7 @@ export function info(file: ImageFile): Effect.Effect<ImageInfo, UndeclaredAssetE
 export function info(file: VideoFile): Effect.Effect<VideoInfo, UndeclaredAssetError, Assets>
 export function info(file: ImageFile | VideoFile): Effect.Effect<ImageInfo | VideoInfo, UndeclaredAssetError, Assets>
 export function info(file: ImageFile | VideoFile): Effect.Effect<ImageInfo | VideoInfo, UndeclaredAssetError, Assets> {
-  return lookUp(file).pipe(
+  return Effect.flatMap(Assets, (loaded) => heldIn(loaded, file)).pipe(
     Effect.map((found): ImageInfo | VideoInfo =>
       "seconds" in found
         ? {

@@ -828,6 +828,7 @@ Every error says what's wrong and what to change; under `--json` it's a `code`, 
 | `WaitsOutsideError`, `WaitsForeverError` | The timeline waited on a file or a promise (load it in a Layer), or on something that never happens |
 | `UnsaidError` | A voice couldn't say its lines: its model isn't installed, or failed |
 | `SceneTreeError` | A view drew a `NaN` (often a division by a length that can be 0), or threw; it names the view |
+| `SceneTreeError` with `UndeclaredAssetError` | A view draws another file than the one `assets` declares under that name; it names the view and both files. Give each file its own name |
 | `AssetError`, `MissingAsset` | A declared file can't load, or a view draws one `assets` doesn't declare; `corte check` names each |
 | `SourceError`, `SpaceError` | A pixel source or 3D world failed, or a model file can't be read |
 | `RasterError`, `EncoderError` | Skia or FFmpeg is missing or failed: `corte doctor` says which |

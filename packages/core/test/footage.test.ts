@@ -469,7 +469,7 @@ describe("Footage", () => {
       expect(yield* refused({ rate: -1 })).toContain("a rate is from 0.1 to 10")
       expect(yield* refused({ gain: -1 })).toContain("a gain is a number from 0 up")
       expect(yield* refused({}, [])).toBe(
-        `The video "Demo" isn't in the film's assets: declare it in assets.videos (in the shot "refused", at 0 s)`,
+        `The video file "Demo" isn't in the film's assets: declare it in assets.videos (in the shot "refused", at 0 s)`,
       )
       // @ts-expect-error a clip ends at its out point or lasts its length, not both
       const both: Footage.PlayOptions = { to: "1 second", length: "1 second" }

@@ -20,6 +20,7 @@ import * as Cut from "../cut.ts"
 import { CutProvider } from "../internal/cut-provider.ts"
 import type { ReadsOnly } from "../internal/reads.ts"
 import * as Sources from "../internal/sources.ts"
+import * as Files from "../internal/files.ts"
 import * as Pixels from "../pixels.ts"
 import * as Assets from "../render/assets.ts"
 import * as Scene from "../scene.ts"
@@ -156,6 +157,7 @@ export class SceneTreeError extends Schema.TaggedError<SceneTreeError>("corte/Vi
       InvalidSharedValueError,
       Pixels.SourceError,
       Assets.AssetError,
+      Assets.UndeclaredAssetError,
     ]),
   },
 ) {
@@ -243,11 +245,16 @@ const sceneNode = Effect.fnUntraced(function* (
   const at = drawnIn(node, view)
   const built = yield* sceneNodeOf(node, at, drawers, starts, placedSlots, slots).pipe(
     // What's wrong where it's drawn is the innermost view's: a view inside it named it already.
-    Effect.mapError((error) =>
-      error.reason._tag === "InvalidTreeError" && error.reason.view === undefined
-        ? treeError(error.reason.problem, viewName(drawnIn(node, Host.ownerOf(node) ?? at)))
-        : error,
-    ),
+    Effect.mapError((error) => {
+      const { reason } = error
+      if ((reason._tag !== "InvalidTreeError" && reason._tag !== "UndeclaredAssetError") || reason.view !== undefined) {
+        return error
+      }
+      const view = viewName(drawnIn(node, Host.ownerOf(node) ?? at))
+      return reason._tag === "InvalidTreeError"
+        ? treeError(reason.problem, view)
+        : new SceneTreeError({ reason: Files.drawnBy(reason, view) })
+    }),
   )
   if (typeof built === "object" && built !== null) {
     drawers.set(built, { node, path: at })
@@ -632,7 +639,8 @@ const sceneNodeOf = Effect.fnUntraced(function* (
         drawers.set(input, { node: child, path: texture })
         inputs.push(input)
       }
-      const check = Sources.isBindings(bindings) ? bindings.values[0]?.[Sources.CheckInputs] : undefined
+      const source = Sources.isBindings(bindings) ? bindings.values[0] : undefined
+      const check = source !== undefined && Sources.CheckInputs in source ? source[Sources.CheckInputs] : undefined
       if (check !== undefined) yield* check(names).pipe(Effect.mapError((reason) => new SceneTreeError({ reason })))
       if (node.tag === "space" && shot === undefined) return yield* treeError("h.space needs one world")
       const params =
@@ -1291,6 +1299,7 @@ const alone =
       case "PreviewUnavailableError":
       case "SourceError":
       case "AssetError":
+      case "UndeclaredAssetError":
       case "InvalidSharedValueError":
         return error
     }

@@ -208,6 +208,18 @@ function merge(builder: View.ElementBuilder<unknown, unknown>, fields: object): 
 }
 
 /**
+ * The builder with the file it draws kept by its value, beside the name the frame keeps: the film
+ * it's drawn for checks that its assets hold that file under the name, where a name alone would
+ * draw whichever file they hold.
+ */
+// Any builder: its handlers and host node are invariant, so only any matches every kind.
+// oxlint-disable-next-line typescript/no-explicit-any
+const bound = <B extends View.ElementBuilder<unknown, unknown, any, any>>(
+  builder: B,
+  file: Assets.ImageFile | Assets.VideoFile,
+): B => builder.prop("corte/bindings", new Sources.Bindings([file]))
+
+/**
  * Where a node goes and how big it is, in its group: pinned at a point (`at`) or aligned
  * (`align`), each with an `anchor`; its size in pixels, a percentage of its group's inside, or
  * `"fill"`; its least and most; its `grow` in a row or a column; its `span` in a grid; its `aspect`. A node is pinned at
@@ -857,9 +869,13 @@ class Image<Msg, R = never> extends View.ElementBuilder<Msg, R> {
     return merge(super.key(key), { key })
   }
 
-  /** The picture: an image file made with `Assets.image`, declared in the film's `assets.images`. */
+  /**
+   * The picture: an image file made with `Assets.image`, declared in the film's `assets.images`.
+   * It's that file, not its name alone: where the assets declare another file under the name, the
+   * frame fails with `Assets.UndeclaredAssetError`, which names this view and both files.
+   */
   source(file: Assets.ImageFile): this {
-    return merge(this, { asset: file.name })
+    return bound(merge(this, { asset: file.name }), file)
   }
 
   /** Where it goes and how big it is: without a size, its natural size, scaled down into its room. */
@@ -890,9 +906,13 @@ class VideoClip<Msg, R = never> extends View.ElementBuilder<Msg, R> {
     return merge(super.key(key), { key })
   }
 
-  /** The video: a file made with `Assets.video`, declared in the film's `assets.videos`. */
+  /**
+   * The video: a file made with `Assets.video`, declared in the film's `assets.videos`. It's that
+   * file, not its name alone: where the assets declare another file under the name, the frame fails
+   * with `Assets.UndeclaredAssetError`, which names this view and both files.
+   */
   source(file: Assets.VideoFile): this {
-    return merge(this, { asset: file.name })
+    return bound(merge(this, { asset: file.name }), file)
   }
 
   /** Seconds into the video: `frame / fps` plays it from the start. Past its end, the last frame holds. */
