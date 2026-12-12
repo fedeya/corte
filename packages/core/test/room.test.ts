@@ -312,7 +312,7 @@ it.effect("gives a burned-in caption's room what a picture beside it leaves", ()
   Effect.gen(function* () {
     const Caption = Video.view({
       name: "Caption",
-      props: Schema.Struct({ caption: Captions.Active }),
+      props: Captions.Cue,
       view: (h) =>
         h.group
           .row()
@@ -333,7 +333,7 @@ it.effect("gives a burned-in caption's room what a picture beside it leaves", ()
         video: { width: 1000, height: 100, fps: 10 },
         assets: { images: [Stick] },
         timeline: () => Film.shot(Blank, Effect.andThen(Voice.say("hi", { wait: false }), Effect.sleep("0.6 seconds"))),
-        captions: { draw: Captions.view(Caption) },
+        captions: { view: Caption },
       }).pipe(Film.provide(hush)),
       undefined,
     )

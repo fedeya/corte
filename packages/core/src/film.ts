@@ -13,15 +13,15 @@ import * as Schema from "effect/Schema"
 import * as SchemaAST from "effect/SchemaAST"
 import * as Scope from "effect/Scope"
 import * as Struct from "effect/Struct"
+import type * as Types from "effect/Types"
 import * as Easing from "./easing.ts"
-import * as Captions from "./captions.ts"
+import type * as Captions from "./captions.ts"
 import {
   type Film,
   Format,
   FrameError,
   FrameIndex,
   FrameOutOfRangeError,
-  InvalidSceneError,
   NestInsideItselfError,
   NoProps,
   type Prepared,
@@ -31,7 +31,6 @@ import {
 import * as Cut from "./cut.ts"
 import type { Elements } from "./effect-ui/elements.ts"
 import { PictureSizes, type SceneTreeError } from "./effect-ui/renderer.ts"
-import type { Provided } from "./effect-ui/shared.ts"
 import * as Internal from "./internal/film-impl.ts"
 import * as Decoded from "./internal/decoded.ts"
 import * as Tiles from "./internal/tiles.ts"
@@ -39,13 +38,21 @@ import * as DrawnBy from "./internal/drawn-by.ts"
 import * as Measure from "./internal/measure.ts"
 import { type Nest, NestTypeId } from "./internal/nest.ts"
 import * as Nests from "./internal/nests.ts"
-import { type Draw, type Drawer, drawerOf, type TransitionDraw, type TransitionDrawer } from "./internal/film-render.ts"
+import {
+  type Given,
+  type Draw,
+  type Drawer,
+  drawerOf,
+  drawWithProps,
+  type TransitionDraw,
+  type TransitionDrawer,
+} from "./internal/film-render.ts"
 import { nestFrame } from "./internal/footage-clip.ts"
 import { findNest, outsideShot, overlayFrames } from "./internal/shots.ts"
 import { captionsOf, unheard } from "./internal/film-sound.ts"
 import * as FilmTime from "./internal/film-time.ts"
 import { layoutAt } from "./internal/cut.ts"
-import { bounds, contains, endFrame, framesBefore, onLine } from "./internal/frames.ts"
+import { bounds, contains, endFrame, framesBefore, onLine, spanAt } from "./internal/frames.ts"
 import * as Rate from "./internal/rate.ts"
 import type { ReadsOnly } from "./internal/reads.ts"
 import { idleChanges } from "./internal/changes.ts"
@@ -159,7 +166,7 @@ export type View<Name extends string, Props, Model, Msg, Events, S = never> = Co
   Model,
   Msg,
   Events,
-  Provided | Component.Shared<"CutProvider"> | S,
+  Given | S,
   Elements
 >
 
@@ -188,9 +195,6 @@ export type WithoutProps<Props> =
   FieldlessProps<Props> extends true
     ? unknown
     : { readonly "a shot that shares a value draws a view without props": never }
-
-// What every shot's view is given.
-type Given = Provided | Component.Shared<"CutProvider">
 
 /**
  * How a shot is told apart, how it transitions in and how long it lasts: its `key`, its
@@ -1834,11 +1838,30 @@ const placement = (video: Scene.Video, box: Laying.Box, size: Scene.Viewport, ro
 
 /**
  * What a film is made from: its size and frame rate, what it draws with, and its timeline, which
- * gets the film's props.
+ * gets the film's props. A film taking input declares its `props` schema. Without one, use
+ * `Film.NoProps`. Set `captions: { view: Captions.box() }` to draw subtitles.
  *
  * @category models
  */
-export interface Options<Props, E, R, C = never> {
+export type Options<Props = NoProps, E = never, R = never> = Types.EqualsWith<
+  Props,
+  NoProps,
+  FixedOptions<E, R>,
+  InputOptions<Props, E, R>
+>
+
+type FixedOptions<E, R> = Settings<Record<never, never>, E, R> & { readonly props?: undefined }
+type InputOptions<Props, E, R> = Settings<Props, E, R> & {
+  /** The props `--input` gives as JSON, decoded with this Schema's JSON form. */
+  readonly props: Schema.Codec<Props, unknown>
+}
+
+// Catch misspelled fields even in settings saved in a variable. Missing `view` means export only.
+type CheckCaptions<T extends Captions.Options> = {
+  readonly captions?: (T & Types.NoExcessProperties<Captions.Options, T>) | undefined
+}
+
+interface Settings<Props, E, R> {
   /**
    * Its size and frame rate, and nothing else: it lasts as long as its timeline keeps a shot on
    * screen, so a `Film.Spec`, which has a length, isn't one. Plain numbers, decoded when the
@@ -1851,22 +1874,16 @@ export interface Options<Props, E, R, C = never> {
       | undefined
   }
   /**
-   * The props `--input` gives, as JSON, decoded with this Schema's JSON form. A film without them
-   * takes no `--input`.
-   */
-  readonly props?: Schema.Codec<Props, unknown> | undefined
-  /**
    * The fonts, images, videos and sounds it draws with. Views bring their own pixel sources and filters.
    */
   readonly assets?: Assets.Options | undefined
   /** The film's timeline, laid out once a preparation, with the film's props. */
   readonly timeline: (props: Props) => Effect.Effect<void, E, R>
   /**
-   * Its captions, from the lines said with a caption: how long each stays after its line ends, and
-   * how it's burned in over the picture, such as `Captions.view(Caption)`. Without `draw`,
-   * captions are only exported, by `corte captions`. What drawing one fails with is in `C`.
+   * How long each caption stays after its line and the view that draws it above the picture,
+   * `captions: { view: Captions.box() }`. Leave out the view to export subtitles only.
    */
-  readonly captions?: Captions.Options<C> | undefined
+  readonly captions?: Captions.Options | undefined
 }
 
 /**
@@ -1946,36 +1963,34 @@ export type Needs<R> = Exclude<Exclude<Exclude<Exclude<R, Assets.Assets>, Source
  *
  * @category constructors
  */
-export function make<E = never, R = never, C = never>(
-  options: Options<Record<never, never>, E, R, C> & { readonly props?: undefined },
-): Film<NoProps, Exclude<E, InvalidValueError> | C | LayoutError | ShotBetweenFramesError | SceneTreeError, Needs<R>>
+export function make<E = never, R = never, const T extends Captions.Options = Captions.Options>(
+  options: FixedOptions<E, R> & CheckCaptions<T>,
+): Film<NoProps, Exclude<E, InvalidValueError> | LayoutError | ShotBetweenFramesError | SceneTreeError, Needs<R>>
 /**
  * A film that takes props: `--input` holds them as JSON, decoded with `props`, and its timeline gets them.
  *
  * @category constructors
  */
-export function make<Props, E = never, R = never, C = never>(
-  options: Options<Props, E, R, C> & { readonly props: Schema.Codec<Props, unknown> },
-): Film<Props, Exclude<E, InvalidValueError> | C | LayoutError | ShotBetweenFramesError | SceneTreeError, Needs<R>>
-export function make<Props, E, R, C>(
-  options:
-    | (Options<Record<never, never>, E, R, C> & { readonly props?: undefined })
-    | (Options<Props, E, R, C> & { readonly props: Schema.Codec<Props, unknown> }),
+export function make<Props, E = never, R = never, const T extends Captions.Options = Captions.Options>(
+  options: InputOptions<Props, E, R> & CheckCaptions<T>,
+): Film<Props, Exclude<E, InvalidValueError> | LayoutError | ShotBetweenFramesError | SceneTreeError, Needs<R>>
+export function make<Props, E, R>(
+  options: FixedOptions<E, R> | InputOptions<Props, E, R>,
 ):
-  | Film<NoProps, Exclude<E, InvalidValueError> | C | LayoutError | ShotBetweenFramesError | SceneTreeError, Needs<R>>
-  | Film<Props, Exclude<E, InvalidValueError> | C | LayoutError | ShotBetweenFramesError | SceneTreeError, Needs<R>> {
+  | Film<NoProps, Exclude<E, InvalidValueError> | LayoutError | ShotBetweenFramesError | SceneTreeError, Needs<R>>
+  | Film<Props, Exclude<E, InvalidValueError> | LayoutError | ShotBetweenFramesError | SceneTreeError, Needs<R>> {
   if (options.props === undefined) {
     const { timeline } = options
     return new Internal.FilmImpl<
       NoProps,
-      Exclude<E, InvalidValueError> | C | LayoutError | ShotBetweenFramesError | SceneTreeError,
+      Exclude<E, InvalidValueError> | LayoutError | ShotBetweenFramesError | SceneTreeError,
       Needs<R>
     >({ video: options.video, props: NoProps, prepare: (props) => prepare(options, timeline(props)) })
   }
   const { timeline } = options
   return new Internal.FilmImpl<
     Props,
-    Exclude<E, InvalidValueError> | C | LayoutError | ShotBetweenFramesError | SceneTreeError,
+    Exclude<E, InvalidValueError> | LayoutError | ShotBetweenFramesError | SceneTreeError,
     Needs<R>
   >({ video: options.video, props: options.props, prepare: (props) => prepare(options, timeline(props)) })
 }
@@ -2103,16 +2118,39 @@ const withFootage = Effect.fnUntraced(function* (layout: Layout, footage: Readon
   return withSound
 })
 
-const prepare = Effect.fnUntraced(function* <E, R, C>(
+const prepare = Effect.fnUntraced(function* <E, R>(
   options: {
     readonly video: typeof Format.Encoded
     readonly assets?: Assets.Options | undefined
-    readonly captions?: Captions.Options<C> | undefined
+    readonly captions?: Captions.Options | undefined
   },
   timeline: Effect.Effect<void, E, R>,
 ) {
   const format = Object.freeze({ ...(yield* decodeFormat(options.video)) })
   const { fps } = format
+  // Reject settings that would silently leave the picture without subtitles before making any takes.
+  for (const field of Object.keys(options.captions ?? {})) {
+    if (field !== "linger" && field !== "view") {
+      return yield* fail(
+        new InvalidValueError({
+          what: "caption",
+          detail: `Unknown caption setting "${field}". Use view to draw captions and linger to keep them on after speech`,
+        }),
+      )
+    }
+  }
+  const { linger = "250 millis" } = options.captions ?? {}
+  const lingering =
+    typeof linger === "string" || Duration.isDuration(linger) ? Duration.fromInput(linger) : Option.none()
+  if (Option.isNone(lingering) || !Duration.isFinite(lingering.value) || Duration.isNegative(lingering.value)) {
+    return yield* fail(
+      new InvalidValueError({
+        what: "caption",
+        detail: `Captions linger for ${String(linger)}. Give linger a finite, non-negative duration such as "0.2 seconds"`,
+      }),
+    )
+  }
+  const lingerFrames = Math.round(Duration.toSeconds(lingering.value) * fps)
   const assets = yield* Assets.load(options.assets ?? {}, format)
   const context = yield* Effect.context<Pixels.Platform | Scope.Scope>()
   const bind = Effect.provideService(Sources.Using, assets[Sources.UseId])
@@ -2143,18 +2181,13 @@ const prepare = Effect.fnUntraced(function* <E, R, C>(
   const video: Spec = Object.freeze({ ...format, durationInFrames: framesBefore(timing.end, fps) })
   // Each line with a caption, from the frame it's heard on, while it's heard and a little after: from
   // the timeline's lines, so neither burning them in nor exporting them waits for the mix.
-  const linger = options.captions?.linger
-  const lingering = linger === undefined ? Option.some(Duration.millis(250)) : Duration.fromInput(linger)
-  if (Option.isNone(lingering) || !Duration.isFinite(lingering.value) || Duration.isNegative(lingering.value)) {
-    return yield* fail(
-      new InvalidValueError({
-        what: "caption",
-        detail: `Captions linger for ${String(linger)}: a caption lingers for some time, finite, or for none`,
-      }),
-    )
-  }
-  const lingerFrames = Math.round(Duration.toSeconds(lingering.value) * fps)
   const cues = captionsOf(laidOut, fps, video.durationInFrames, lingerFrames)
+  // The cues already have their final frames, including placements of nests. Draw them just
+  // once on the outer film, last among its overlays.
+  const captionView = options.captions?.view
+  const drawCue = captionView === undefined ? undefined : drawWithProps(captionView)
+  const captions =
+    drawCue === undefined ? [] : cues.map((cue) => ({ first: cue.startFrame, last: cue.endFrame, draw: drawCue(cue) }))
   // Every nest's cut, by name, for `Cut.nested`: in the film's cut and in each nest's; and what the
   // film and each nest heard of what they listened to.
   const laidCut = yield* Effect.sync(() => Cut.fromLayout(laidOut, fps)).pipe(
@@ -2241,7 +2274,7 @@ const prepare = Effect.fnUntraced(function* <E, R, C>(
         until: seen && !Moment.isLessThan(overlay.end, own.end) ? Infinity : span.last,
       }))
     })
-    type Over = (typeof overlays)[number]
+    type Over = Pick<(typeof overlays)[number], "first" | "last" | "draw">
     // The overlays of `shot`, or over the film with none, on at a frame, in the order they started.
     const onAt = (shot: string | undefined, frame: number) =>
       overlays.filter(({ overlay, from, until }) => overlay.shot === shot && from <= frame && frame < until)
@@ -2340,8 +2373,13 @@ const prepare = Effect.fnUntraced(function* <E, R, C>(
     })
 
     // The shots, and the overlays over the film on at the frame over them, outside the shots' transitions.
-    const withOverlays = (frame: FrameIndex) =>
-      Effect.flatMap(pictureAt(frame), (picture) => over(picture, onAt(undefined, frame), frame))
+    const withOverlays = (frame: FrameIndex, top: ReadonlyArray<Over> = []) =>
+      Effect.flatMap(pictureAt(frame), (picture) => {
+        const on: Array<Over> = onAt(undefined, frame)
+        const above = spanAt(top, frame)
+        if (above !== undefined) on.push(above)
+        return over(picture, on, frame)
+      })
 
     return { cut, shots, overlays, drawShot, withOverlays }
   })
@@ -2354,7 +2392,7 @@ const prepare = Effect.fnUntraced(function* <E, R, C>(
     video.durationInFrames,
     laidCut,
   )
-  const { cut, overlays } = film
+  const { overlays } = film
 
   // Each nest's picture, at its own size, from its own zero.
   type Picture = Effect.Success<ReturnType<typeof pictureOf>>
@@ -2617,31 +2655,10 @@ const prepare = Effect.fnUntraced(function* <E, R, C>(
     return [...ownWarnings(cut.timing, cut.overlays, frameOf, last), ...inNests]
   }
   const warnings = warningsOf({ timing, durationInFrames: video.durationInFrames, overlays }, true)
-  const drawCaption = options.captions?.draw
-  const sceneAt = Effect.fnUntraced(function* (frame: FrameIndex) {
-    const picture = yield* Effect.flatMap(film.withOverlays(frame), withNests)
-    const caption = drawCaption === undefined ? undefined : Captions.at(cues, frame)
-    if (drawCaption === undefined || caption === undefined) return picture
-    const drawn = yield* drawCaption(caption, { frame, video, fonts: assets.fonts, cut }).pipe(
-      Effect.provideService(PictureSizes, sizes),
-    )
-    const overlay = Decoded.has(drawn)
-      ? drawn
-      : yield* Scene.decode(drawn).pipe(
-          Effect.mapError((cause) => new FrameError({ reason: new InvalidSceneError({ frame, cause }) })),
-        )
-    return Decoded.mark(
-      Scene.Frame({
-        width: video.width,
-        height: video.height,
-        root: whole(video, { children: [picture.root, overlay.root] }),
-      }),
-    )
-  })
   // Each nest prepared on its own, at its size, in its own time, for `Film.nestOf` and the
   // command: its picture with the nests it places, its sound in its layout, its captions and what its
   // layout found likely wrong, on its own frames. Its captions aren't drawn on it: the film's are.
-  const nestFilms = new Map<string, Prepared<SceneTreeError | C>>()
+  const nestFilms = new Map<string, Prepared<SceneTreeError>>()
   for (const [name, laid] of laidOut.nests) {
     const nested = nestPictures.get(name)
     if (nested === undefined) continue
@@ -2688,10 +2705,10 @@ const prepare = Effect.fnUntraced(function* <E, R, C>(
     })
   }
 
-  const prepared: Prepared<SceneTreeError | C> = {
+  const prepared: Prepared<SceneTreeError> = {
     video,
     assets,
-    sceneAt: (frame) => bind(sceneAt(frame)),
+    sceneAt: (frame) => bind(Effect.flatMap(film.withOverlays(frame, captions), withNests)),
     shots: timing.shots,
     layout: laidOut,
     captions: cues,

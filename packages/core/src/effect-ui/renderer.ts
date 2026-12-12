@@ -15,16 +15,13 @@ import * as SchemaIssue from "effect/SchemaIssue"
 import type * as Scope from "effect/Scope"
 import * as Semaphore from "effect/Semaphore"
 import * as Tiles from "../internal/tiles.ts"
-import type * as Captions from "../captions.ts"
 import * as Cut from "../cut.ts"
-import type { View } from "../film.ts"
 import { CutProvider } from "../internal/cut-provider.ts"
 import type { ReadsOnly } from "../internal/reads.ts"
 import * as Sources from "../internal/sources.ts"
 import * as Pixels from "../pixels.ts"
 import * as Assets from "../render/assets.ts"
 import * as Scene from "../scene.ts"
-import * as Clock from "../internal/clock.ts"
 import * as DrawnBy from "../internal/drawn-by.ts"
 import * as Decoded from "../internal/decoded.ts"
 import * as Metrics from "../text/metrics.ts"
@@ -34,7 +31,6 @@ import * as Laying from "../render/layout.ts"
 import {
   Fonts,
   FontsProvider,
-  Now,
   RoomsProvider,
   roomPrefix,
   Size,
@@ -1105,46 +1101,6 @@ type Rooted<Name extends string, Props, Model, Msg, Events, R> = Component.Compo
   Elements
 >
 
-// The root of a frame VideoUI draws: the component under the frame's moment, the fonts and its size.
-const provided = <Name extends string, Props, Model, Msg, Events, R>(
-  component: Rooted<Name, Props, Model, Msg, Events, R>,
-) =>
-  define({
-    name: "Frame",
-    props: Schema.Struct({ now: Now, fonts: Metrics.Fonts, size: Scene.Viewport, props: component.props }),
-    model: Schema.Struct({}),
-    message: Schema.Never,
-  }).make({
-    init: () => ({}),
-    update: {},
-    view: (h) =>
-      TimeAt(h, {
-        props: { now: h.props.now },
-        view: () =>
-          FontsProvider(h, {
-            props: { fonts: h.props.fonts },
-            view: () =>
-              SizeProvider(h, { props: { size: h.props.size }, view: () => component(h, { props: h.props.props }) }),
-          }),
-      }),
-  })
-
-// A component under the film's cut, which it reads with `Cut.Cut`, as a film draws its shots and
-// its captions.
-const cutUnder = <Name extends string, Props, Model, Msg, Events, R>(
-  component: Rooted<Name, Props, Model, Msg, Events, R>,
-) =>
-  define({
-    name: "Cut",
-    props: Schema.Struct({ cut: Cut.Shape, props: component.props }),
-    model: Schema.Struct({}),
-    message: Schema.Never,
-  }).make({
-    init: () => ({}),
-    update: {},
-    view: (h) => CutProvider(h, { props: { cut: h.props.cut }, view: () => component(h, { props: h.props.props }) }),
-  })
-
 // Shared values given by key, as Effect UI's `Steps.given` gives them: `[[Key, value], …]`.
 
 type Keyed = Component.SharedKey<string, unknown>
@@ -1385,28 +1341,6 @@ export function prerender<Name extends string, Props, Model, Msg, Events, R>(
     )
     return { scene, model: yield* modelAt(component, models, path) }
   }).pipe(Effect.mapError(alone(path, component.definition.name)))
-}
-
-// Burned-in captions drawn by a component, for `Captions.view`, which checks what it reads: the caption
-// on screen, through the component's own Schema or `props`, under the film's moment, fonts and cut.
-export function drawCaption<Props>(
-  component: View<string, Props, unknown, unknown, unknown>,
-  props?: (caption: Captions.Active) => Props,
-): (caption: Captions.Active, at: Captions.CaptionFrame) => Effect.Effect<Scene.Frame, SceneTreeError> {
-  const decode = Schema.decodeSync(component.props)
-  const propsOf = props ?? ((caption: Captions.Active) => decode({ caption }))
-  const root = provided(cutUnder(component))
-  return (caption, at) =>
-    render(
-      root,
-      {
-        now: Clock.ofFrames(at.frame, { first: 0, last: at.video.durationInFrames }, at.video.fps),
-        fonts: at.fonts,
-        size: { width: at.video.width, height: at.video.height },
-        props: { cut: at.cut, props: propsOf(caption) },
-      },
-      at.video,
-    ).pipe(Effect.map(({ scene }) => scene))
 }
 
 // Root.send and Root.setProps queue the flush as a microtask. Yield on the same queue to

@@ -5,7 +5,7 @@ import { Shape } from "../cut.ts"
 import { component } from "../effect-ui/elements.ts"
 import { prerender, prerenderWithSlots, type SceneTreeError } from "../effect-ui/renderer.ts"
 import { whole } from "./whole.ts"
-import { type Fonts, FontsProvider, Now, SizeProvider, TimeAt } from "../effect-ui/shared.ts"
+import { type Provided, type Fonts, FontsProvider, Now, SizeProvider, TimeAt } from "../effect-ui/shared.ts"
 import * as Metrics from "../text/metrics.ts"
 import { CutProvider } from "./cut-provider.ts"
 import type { View } from "../film.ts"
@@ -105,6 +105,46 @@ export const transitionDrawerOf = <Props, Model, Msg, Events>(
     )
 }
 
+/** What a film gives every shot and overlay. */
+export type Given = Provided | Component.Shared<"CutProvider">
+
+/** Mountable erases the vocabulary. Keep both places a component carries it, including the
+ * required `head`, so even a child widened to a host-independent Mountable can't slip through. */
+export type OverlayView<Props> = Component.Mountable<Props, unknown, Given> &
+  Pick<View<string, Props, never, never, unknown>, "head" | "~V">
+
+/** A view under the film's providers, ready to take the props of each shot or overlay. */
+export const drawWithProps = <Props>(view: OverlayView<Props>): ((props: Props) => Draw) => {
+  const Shot = component({
+    name: "Shot",
+    props: Schema.Struct({ now: Now, fonts: Metrics.Fonts, size: Scene.Viewport, cut: Shape, props: view.props }),
+    model: Schema.Null,
+    message: Schema.Never,
+  }).make({
+    init: () => null,
+    update: {},
+    view: (h) =>
+      TimeAt(h, {
+        props: { now: h.props.now },
+        view: () =>
+          FontsProvider(h, {
+            props: { fonts: h.props.fonts },
+            view: () =>
+              SizeProvider(h, {
+                props: { size: h.props.size },
+                view: () =>
+                  CutProvider(h, { props: { cut: h.props.cut }, view: () => view(h, { props: h.props.props }) }),
+              }),
+          }),
+      }),
+  })
+  return (props) => (at) =>
+    Effect.map(
+      prerender(Shot, { now: at.now, fonts: at.fonts, size: at.viewport, cut: at.cut, props }, at.viewport),
+      ({ scene }) => scene,
+    )
+}
+
 /**
  * What draws the shots of `view`, and, with `shares`, under an owner of that key. A layout makes one
  * when a shot starts. The view reads what every shot has, and the key's value is anything its Schema
@@ -118,38 +158,8 @@ export const drawerOf = <Props>(
 ): Drawer => {
   const decodeProps = Schema.decodeUnknownEffect(Schema.toCodecJson(view.props))
   if (shares === undefined || schema === undefined) {
-    const Shot = component({
-      name: "Shot",
-      props: Schema.Struct({ now: Now, fonts: Metrics.Fonts, size: Scene.Viewport, cut: Shape, props: view.props }),
-      model: Schema.Struct({}),
-      message: Schema.Never,
-    }).make({
-      init: () => ({}),
-      update: {},
-      view: (h) =>
-        TimeAt(h, {
-          props: { now: h.props.now },
-          view: () =>
-            FontsProvider(h, {
-              props: { fonts: h.props.fonts },
-              view: () =>
-                SizeProvider(h, {
-                  props: { size: h.props.size },
-                  view: () =>
-                    CutProvider(h, { props: { cut: h.props.cut }, view: () => view(h, { props: h.props.props }) }),
-                }),
-            }),
-        }),
-    })
-    return (recorded) =>
-      Effect.map(
-        decodeProps("props" in recorded ? recorded.props : {}),
-        (props) => (at) =>
-          Effect.map(
-            prerender(Shot, { now: at.now, fonts: at.fonts, size: at.viewport, cut: at.cut, props }, at.viewport),
-            ({ scene }) => scene,
-          ),
-      )
+    const draw = drawWithProps(view)
+    return (recorded) => Effect.map(decodeProps("props" in recorded ? recorded.props : {}), draw)
   }
   const Owner = component({
     name: shares.name,

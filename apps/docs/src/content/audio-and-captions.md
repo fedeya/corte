@@ -551,22 +551,22 @@ Every line is captioned with its text, its `caption` if it has one, or nothing w
 
 A voice's `speaker` names who says its lines. `Captions.box` shows it before the text, WebVTT tags it (`<v DIRECTOR>`) and SRT prefixes it (`DIRECTOR: Cut!`).
 
-To burn captions into the picture, give the film `captions.draw`. `Captions.box()` is a standard subtitle: the text, wrapped, on a rounded box near the bottom. For your own style, draw it with a view:
+To burn captions into the picture, set `captions: { view: Captions.box() }`. It wraps each line on a rounded box near the bottom. For your own style, pass a view that takes the cue as its props.
 
 ```ts
-import { Effect, Schema } from "effect"
 import { Animation, Captions, Film, Speech, Video } from "corte-video"
 
 class Narrator extends Speech.Voice<Narrator>()("film/Narrator") {}
 
 const Caption = Video.view({
   name: "Caption",
-  props: Schema.Struct({ caption: Captions.Active }),
+  props: Captions.Cue,
+  reads: { time: Video.Time },
   view: (h) => {
-    const { caption } = h.props
+    const caption = h.props
     return h.group
       .overlap({ padding: 40, align: { x: "center", y: "end" } })
-      .style({ opacity: Animation.progress(caption.age, { from: 0, to: 6 }) })
+      .style({ opacity: Animation.progress(h.reads.time, { length: "0.2 seconds" }) })
       .children(
         h.group
           .overlap({ padding: { x: 20, y: 14 } })
@@ -584,11 +584,13 @@ const Stage = Video.view({
 export default Film.make({
   video: { width: 1280, height: 720, fps: 30 },
   timeline: () => Film.shot(Stage, Narrator.say("Every line gets a caption.")),
-  captions: { linger: "0.4 seconds", draw: Captions.view(Caption) },
+  captions: { linger: "0.4 seconds", view: Caption },
 }).pipe(Film.provide(Narrator.toLayer(Speech.model("kokoro", { voice: "af_heart" }))), Film.entry)
 ```
 
-The view gets the caption's `text`, `speaker`, `age` (frames since it appeared) and `remaining` frames. A caption view can also read `Video.Time` and `Cut.Cut`, for example to style captions differently over one shot with `Cut.at` and `Cut.is`. If your view takes other props, map the caption to them: `Captions.view(Caption, (caption) => ({ caption, size: 44 }))`.
+The view gets the same cue that goes into the subtitle file, including its `text` and optional `speaker`. Its `Video.Time` starts at zero for each cue. `now.age` and `now.remaining` count seconds, including the linger. For a fade out, use `1 - Animation.progress(now, { last: "0.2 seconds" })`.
+
+The caption stays above the picture through transitions. `now.at` is still the moment in the whole film, so `Cut.at(h.reads.cut, now.at)` tells you which shot is underneath. To reuse a component with different props, call it inside the view, for example `Title(h, { props: { title: h.props.text, size: 44 } })`.
 
 To export captions as a file to upload next to the video:
 

@@ -644,15 +644,16 @@ it.effect("finds a view's shot as corte frame --shot does: keyed by its name, el
   }).pipe(Effect.scoped, Effect.provide(services)),
 )
 
-it.effect("hands burned-in captions the film's moment", () =>
+it.effect("starts a caption clock at its cue and keeps the film moment", () =>
   Effect.gen(function* () {
     const Caption = Video.view({
       name: "Caption",
-      props: Schema.Struct({ caption: Captions.Active }),
+      props: Captions.Cue,
       reads: { time: Video.Time },
       view: (h) => {
-        const { caption } = h.props
-        return Line(h, `${caption.text} at ${Video.frame(h.reads.time)}`)
+        const caption = h.props
+        const now = h.reads.time
+        return Line(h, `${caption.text} ${now.age}/${now.remaining} at ${Moment.toSeconds(now.at)}`)
       },
     })
     // A voice that says anything in a tenth of a second of silence.
@@ -664,11 +665,23 @@ it.effect("hands burned-in captions the film's moment", () =>
     const whole = Film.make({
       video: format,
       assets,
-      timeline: () => Film.shot(Reel, Effect.andThen(Voice.say("hi", { wait: false }), Effect.sleep("0.6 seconds"))),
-      captions: { draw: Captions.view(Caption) },
+      timeline: () =>
+        Film.shot(
+          Reel,
+          Effect.gen(function* () {
+            yield* Effect.sleep("0.2 seconds")
+            yield* Voice.say("hi")
+            yield* Effect.sleep("0.5 seconds")
+          }),
+        ),
+      captions: { view: Caption, linger: "0.3 seconds" },
     }).pipe(Film.provide(hush))
     const prepared = yield* Film.prepare(whole, undefined)
-    expect(texts((yield* prepared.sceneAt(Film.FrameIndex.make(1))).root)).toContain("hi at 1")
+    const at = (frame: number) =>
+      Effect.map(prepared.sceneAt(Film.FrameIndex.make(frame)), (scene) => texts(scene.root))
+    expect(yield* at(5)).toContain("hi 0.3/0.1 at 0.5")
+    expect(yield* at(2)).toContain("hi 0/0.4 at 0.2")
+    expect(yield* at(6)).not.toContainEqual(expect.stringContaining("hi "))
   }).pipe(Effect.provide(services)),
 )
 
@@ -678,10 +691,10 @@ it.effect("hands burned-in captions the film's cut, to style one by the shot it'
     const Night = Video.view({ name: "Night", view: (h) => h.group() })
     const Caption = Video.view({
       name: "Caption",
-      props: Schema.Struct({ caption: Captions.Active }),
+      props: Captions.Cue,
       reads: { time: Video.Time, cut: Cut.Cut },
       view: (h) => {
-        const { caption } = h.props
+        const caption = h.props
         const shot = Cut.at(h.reads.cut, h.reads.time.at)
         const over = Option.match(shot, { onNone: () => "nothing", onSome: ({ view }) => view })
         const night = Option.exists(shot, Cut.is(Night))
@@ -694,9 +707,6 @@ it.effect("hands burned-in captions the film's cut, to style one by the shot it'
       speak: (lines) =>
         Effect.succeed(lines.map(() => Speech.wav({ sampleRate: 48_000, channels: [new Float32Array(24_000)] }))),
     })
-    // What each caption is drawn with, to draw another caption with.
-    const frames: Array<Captions.CaptionFrame> = []
-    const draw = Captions.view(Caption)
     const whole = Film.make({
       video: format,
       assets,
@@ -705,59 +715,65 @@ it.effect("hands burned-in captions the film's cut, to style one by the shot it'
           yield* Film.shot(Day, Effect.andThen(Voice.say("hi", { wait: false }), Effect.sleep("0.3 seconds")))
           yield* Film.shot(Night, Effect.sleep("0.5 seconds"))
         }),
-      captions: {
-        draw: (caption, at) => {
-          frames.push(at)
-          return draw(caption, at)
-        },
-      },
+      captions: { view: Caption },
     }).pipe(Film.provide(hush))
     const prepared = yield* Film.prepare(whole, undefined)
     const at = (frame: number) =>
       Effect.map(prepared.sceneAt(Film.FrameIndex.make(frame)), (scene) => texts(scene.root))
     expect(yield* at(1)).toContain("hi over Day")
     expect(yield* at(4)).toContain("hi over Night, in gold")
-    const [frame] = frames
-    if (frame === undefined) return yield* Effect.die("no caption was drawn")
+    const cut = Cut.fromLayout(prepared.layout, prepared.video.fps)
     // A shot is told by its view, typed by the view's name.
-    expectTypeOf(Option.filter(Cut.at(frame.cut, frame.cut.end), Cut.is(Night))).toEqualTypeOf<
+    expectTypeOf(Option.filter(Cut.at(cut, cut.end), Cut.is(Night))).toEqualTypeOf<
       Option.Option<Cut.Shot & { readonly view: "Night" }>
     >()
     // @ts-expect-error A view's name alone cannot stand in for a component.
     Cut.is({ definition: { name: "Nigth" } })
     // @ts-expect-error Every view in the list must be a component.
     Cut.isAnyOf([Day, { definition: { name: "Nigth" } }])
-    // A caption reads what a shot's view reads, and takes the caption alone unless it's mapped.
+    // A caption reads what an overlay reads and takes the cue as props.
     const Mood = Component.sharedKey({ name: "MoodProvider", schema: Schema.String })
     const Moody = Video.view({
       name: "Moody",
-      props: Schema.Struct({ caption: Captions.Active }),
+      props: Captions.Cue,
       reads: { mood: Mood },
       view: (h) => {
-        const { caption } = h.props
+        const caption = h.props
         return Line(h, `${h.reads.mood} ${caption.text}`)
       },
     })
     const Sized = Video.view({
       name: "Sized",
-      props: Schema.Struct({ caption: Captions.Active, size: Schema.Finite }),
+      props: Schema.Struct({ caption: Captions.Cue, size: Schema.Finite }),
       view: (h) => {
         const { caption, size } = h.props
         return Line(h, `${caption.text} ${size}`)
       },
     })
-    const misuses = [
-      // @ts-expect-error A caption reads only Video.Time, Video.Fonts, Video.Size and Cut.Cut.
-      Captions.view(Moody),
-      // @ts-expect-error A caption with props of its own needs them mapped from the caption.
-      Captions.view(Sized),
+    const misuses: Array<Captions.Options> = [
+      // @ts-expect-error The film supplies no MoodProvider.
+      { view: Moody },
+      // @ts-expect-error The film supplies no size prop.
+      { view: Sized },
+      // @ts-expect-error A length needs a unit.
+      { linger: 2 },
     ]
-    expect(misuses).toHaveLength(2)
-    const sized = yield* Captions.view(Sized, (caption) => ({ caption, size: 44 }))(
-      { text: "hi", age: 0, remaining: 3 },
-      frame,
+    expect(misuses).toHaveLength(3)
+    const Mapped = Video.view({
+      name: "Mapped",
+      props: Captions.Cue,
+      view: (h) => Sized(h, { props: { caption: h.props, size: 44 } }),
+    })
+    const erased: Component.Mountable<Captions.Cue, never> = Mapped
+    // @ts-expect-error A host-independent child may belong to another vocabulary.
+    const untyped: Captions.Options = { view: erased }
+    expect(untyped.view).toBe(Mapped)
+    const sized = yield* VideoUI.prerender(
+      Mapped,
+      { text: "hi", startFrame: Film.FrameIndex.make(0), endFrame: Film.FrameIndex.make(3) },
+      viewport,
     )
-    expect(texts(sized.root)).toEqual(["hi 44"])
+    expect(texts(sized.scene.root)).toEqual(["hi 44"])
   }).pipe(Effect.provide(services)),
 )
 

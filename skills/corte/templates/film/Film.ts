@@ -59,7 +59,7 @@ export default Film.make({
   timeline,
   captions: {
     linger: "0.4 seconds",
-    draw: Captions.box({
+    view: Captions.box({
       fontSize: 44,
       font: font.body,
       fill: color.ink,
