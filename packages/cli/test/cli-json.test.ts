@@ -656,6 +656,7 @@ describe.concurrent("the CLI answers in JSON", { timeout: 60_000 }, () => {
               key: "Red",
               view: "Red",
               startFrame: 0,
+              endFrame: 10,
               durationInFrames: 10,
               startSeconds: 0,
               endSeconds: 1.05,
@@ -665,6 +666,7 @@ describe.concurrent("the CLI answers in JSON", { timeout: 60_000 }, () => {
               key: "Blue",
               view: "Blue",
               startFrame: 10,
+              endFrame: 14,
               durationInFrames: 4,
               transition: { name: "fade", startFrame: 8, durationInFrames: 4 },
               startSeconds: 1.05,
@@ -764,8 +766,8 @@ describe.concurrent("the CLI answers in JSON", { timeout: 60_000 }, () => {
         expect(nest.answer).toMatchObject({
           video: { width: 20, height: 20, fps: 10, durationInFrames: 15 },
           shots: [
-            { key: "Red", startFrame: 0, durationInFrames: 10 },
-            { key: "Blue", startFrame: 10, durationInFrames: 5 },
+            { key: "Red", startFrame: 0, endFrame: 10, durationInFrames: 10 },
+            { key: "Blue", startFrame: 10, endFrame: 15, durationInFrames: 5 },
           ],
           nests: [],
         })

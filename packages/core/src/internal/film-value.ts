@@ -13,12 +13,12 @@ import type * as Scope from "effect/Scope"
 import type * as Types from "effect/Types"
 import type * as ChildProcessSpawner from "effect/process/ChildProcessSpawner"
 import type * as Captions from "../captions.ts"
-import type { Layout } from "../film.ts"
+import type * as Cut from "../cut.ts"
+import type { FramedLayout } from "./cut.ts"
 import * as Internal from "./film-impl.ts"
 import type { Gpu } from "./gpu.ts"
 import type * as Pixels from "../pixels.ts"
 import { FrameRate } from "./rate.ts"
-import * as Moment from "../moment.ts"
 import type * as Assets from "../render/assets.ts"
 import * as Scene from "../scene.ts"
 import type * as Speech from "../speech/speech.ts"
@@ -51,44 +51,6 @@ export type Spec = typeof Spec.Type
 
 export { FrameIndex } from "./frame.ts"
 import { FrameIndex } from "./frame.ts"
-
-/**
- * A shot of a prepared film: the key `Film.shot` gave it, which `--shot` takes, its view's name,
- * and where it is, twice. `start` and `end` are the exact moments the timeline placed it at, so
- * it's a `Cut.Placement`, and `Cut.is` tells whose shot it is; `startFrame` and `durationInFrames`
- * are the frames that show it, which a render and `--shot` count in.
- *
- * ```ts
- * import { Cut, Film, Video } from "corte-video"
- *
- * const Night = Video.view({ name: "Night", view: (h) => h.group.style({ fill: "#0B0B1E" }) })
- *
- * // The frames the night shots are on.
- * export const nights = <E>(prepared: Film.Prepared<E>) =>
- *   prepared.shots.filter(Cut.is(Night)).map(({ startFrame, durationInFrames }) => [startFrame, durationInFrames])
- * ```
- *
- * @category models
- */
-export const ShotSpan = Schema.Struct({
-  key: Schema.String,
-  view: Schema.String,
-  start: Moment.Moment,
-  end: Moment.Moment,
-  /** The first frame that shows it: the one its start falls in. */
-  startFrame: FrameIndex,
-  durationInFrames: PositiveInt,
-  /**
-   * How it enters over the end of the shot before it, in frames, as its `Transition` says in time:
-   * the transition's name (such as `"fade"`, `"iris"`, or one made with `Transition.make`), the
-   * first frame that blends and how many do. A transition is centred on the cut, so it starts
-   * before the shot does.
-   */
-  transition: Schema.optionalKey(
-    Schema.Struct({ name: Schema.NonEmptyString, startFrame: FrameIndex, durationInFrames: PositiveInt }),
-  ),
-})
-export type ShotSpan = typeof ShotSpan.Type
 
 /**
  * The key that marks a film, for `isFilm`.
@@ -512,13 +474,13 @@ export interface Prepared<E> {
   readonly assets: Assets.Loaded
   readonly sceneAt: (frame: FrameIndex) => Effect.Effect<Scene.Frame, E | FrameError>
   /** Its shots in order, each where the timeline placed it and on the frames that show it. */
-  readonly shots: ReadonlyArray<ShotSpan>
+  readonly shots: ReadonlyArray<Cut.Shot>
   /**
    * Its sound, laid out: when each shot, sound and line starts and ends, exact to the flick, the
    * sounds and takes they play, which `Movie` mixes, and the nests it lays out, for
    * `Cut.fromLayout`.
    */
-  readonly layout: Pick<Layout, "timing" | "sounds" | "takes" | "nests">
+  readonly layout: FramedLayout
   /** Its subtitles, from its lines with a caption, timed as they show on screen. */
   readonly captions: ReadonlyArray<Captions.Cue>
   /**

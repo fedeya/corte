@@ -25,7 +25,6 @@ import {
   NestInsideItselfError,
   NoProps,
   type Prepared,
-  type ShotSpan,
   type Spec,
   UnknownShotError,
 } from "./internal/film-value.ts"
@@ -44,7 +43,8 @@ import { nestFrame } from "./internal/footage-clip.ts"
 import { findNest, outsideShot, overlayFrames } from "./internal/shots.ts"
 import { captionsOf, unheard } from "./internal/film-sound.ts"
 import * as FilmTime from "./internal/film-time.ts"
-import { framesBefore, onLine } from "./internal/frames.ts"
+import { layoutAt } from "./internal/cut.ts"
+import { bounds, contains, endFrame, framesBefore, onLine } from "./internal/frames.ts"
 import * as Rate from "./internal/rate.ts"
 import type { ReadsOnly } from "./internal/reads.ts"
 import { idleChanges } from "./internal/changes.ts"
@@ -2145,7 +2145,7 @@ const prepare = Effect.fnUntraced(function* <E, R, Sources extends Pixels.Any, C
   for (const { id } of assets.videos.values()) {
     if (nests.has(id)) return yield* fail(new DuplicateNameError({ kind: "nest", named: id }))
   }
-  const laidOut = yield* withFootage(timed, footage).pipe(Effect.withSpan(Measure.preparing.footage))
+  const laidOut = layoutAt(yield* withFootage(timed, footage).pipe(Effect.withSpan(Measure.preparing.footage)), fps)
   // The natural sizes layout sizes pictures by: the declared images' and videos', and each nest's.
   const sizes: Laying.Sizes = new Map([
     ...Laying.sizesOf(assets),
@@ -2182,56 +2182,26 @@ const prepare = Effect.fnUntraced(function* <E, R, Sources extends Pixels.Any, C
     transitionDrawers: ReadonlyMap<string, TransitionDrawer>,
     viewport: Scene.Viewport,
     durationInFrames: number,
-    heard: Cut.Shape["heard"],
+    cut: Cut.Shape,
   ) {
-    const cut: Cut.Shape = {
-      ...Cut.fromTiming(timing, fps),
-      nests: nestCuts,
-      ...(heard === undefined || Object.keys(heard).length === 0 ? {} : { heard }),
-    }
-    const ordered = [...timing.shots].sort((a, b) => Moment.Order(a.start, b.start))
-    // A shot is on screen from the frame its start falls in, so a cut shows on the frame it happens in,
-    // and what starts with the shot is heard in that frame; the last shot runs to the film's last frame.
-    const frames = ordered.map((shot, index) => ({
-      first: Moment.toFrame(shot.start, fps),
-      last: index === ordered.length - 1 ? durationInFrames : Moment.toFrame(shot.end, fps),
-    }))
-    for (const [index, shot] of ordered.entries()) {
-      const span = frames[index]
-      if (span !== undefined && span.first >= span.last) {
+    const ordered = cut.shots
+    for (const shot of ordered) {
+      if (shot.durationInFrames === 0) {
         return yield* new ShotBetweenFramesError({ key: shot.key, length: Moment.distance(shot.start, shot.end), fps })
       }
     }
-
-    // A shot's transition is the frames that blend: centred on its cut, the start of its first frame.
-    const blended = (cutAt: Moment.Moment, transition: Transition) => {
-      const half = Duration.divideUnsafe(transition.over, 2)
-      const from = framesBefore(Moment.subtract(cutAt, half), fps)
-      return { from, frames: framesBefore(Moment.add(cutAt, half), fps) - from }
-    }
-    // Each shot's transition, on the frames it blends.
-    const entrances = ordered.map((shot, index) => {
-      const span = frames[index]
-      return shot.transition === undefined || span === undefined
-        ? undefined
-        : blended(Moment.fromFrameUnsafe(span.first, fps), shot.transition)
-    })
     // Cut on frames, a shot can be shorter than it was laid out, by less than a frame: its own transition
     // and the next one's have to fit in the frames it's on, one after the other, or a frame would show
     // two transitions, and one of them would lose it.
     for (const [index, shot] of ordered.entries()) {
-      const span = frames[index]
-      if (span === undefined) continue
-      const entered = entrances[index]
-      const leaving = entrances[index + 1]
       const next = ordered[index + 1]
-      const enteredUntil = entered === undefined ? span.first : entered.from + entered.frames
-      const leavingFrom = leaving === undefined ? span.last : leaving.from
+      const enteredUntil = shot.transition === undefined ? shot.startFrame : endFrame(shot.transition)
+      const leavingFrom = next?.transition?.startFrame ?? endFrame(shot)
       if (enteredUntil > leavingFrom) {
         return yield* new LayoutError({
           reason: new TransitionTooLongError({
             key: shot.key,
-            length: Duration.seconds((span.last - span.first) / fps),
+            length: Duration.seconds(shot.durationInFrames / fps),
             entering: shot.transition === undefined ? Duration.zero : Duration.divideUnsafe(shot.transition.over, 2),
             leaving: next?.transition === undefined ? Duration.zero : Duration.divideUnsafe(next.transition.over, 2),
             ...(next?.transition === undefined ? {} : { next: next.key }),
@@ -2241,11 +2211,10 @@ const prepare = Effect.fnUntraced(function* <E, R, Sources extends Pixels.Any, C
     }
 
     // Each shot's drawing, its props or the value it shares decoded once, and the frames it's on screen.
-    const shots = yield* Effect.forEach(ordered, (shot, index) => {
+    const shots = yield* Effect.forEach(ordered, (shot) => {
       const drawer = drawers.get(shot.key)
-      const span = frames[index]
-      // `Film.shot` makes one for each key it records, and every shot has its frames.
-      if (drawer === undefined || span === undefined) return Effect.die(`No drawing for the shot "${shot.key}"`)
+      // `Film.shot` makes one for each key it records.
+      if (drawer === undefined) return Effect.die(`No drawing for the shot "${shot.key}"`)
       const transition = shot.transition
       const transitionDrawEffect: Effect.Effect<TransitionDraw | undefined, Schema.SchemaError> =
         transition !== undefined
@@ -2260,16 +2229,7 @@ const prepare = Effect.fnUntraced(function* <E, R, Sources extends Pixels.Any, C
       return Effect.all({
         draw: drawer(shot._tag === "Props" ? { props: shot.props } : { value: shot.value }),
         transitionDraw: transitionDrawEffect,
-      }).pipe(
-        Effect.map(({ draw, transitionDraw }) => ({
-          shot,
-          draw,
-          transitionDraw,
-          ...span,
-          // Where its cut is drawn: the start of the frame it shows on. A transition is centred there.
-          cut: Moment.fromFrameUnsafe(span.first, fps).flicks,
-        })),
-      )
+      }).pipe(Effect.map(({ draw, transitionDraw }) => ({ shot, draw, transitionDraw })))
     })
     type Placed = (typeof shots)[number]
 
@@ -2305,7 +2265,7 @@ const prepare = Effect.fnUntraced(function* <E, R, Sources extends Pixels.Any, C
       inShot: boolean = false,
     ) {
       if (on.length === 0) return picture
-      const drawn = yield* Effect.forEach(on, (overlay) => draw(overlay, frame))
+      const drawn = yield* Effect.forEach(on, (overlay) => draw(overlay.draw, overlay, frame))
       // An overlay belonging to this shot keeps its own IDs and can see the picture's IDs.
       // Each shot keeps that scope when two pictures are assembled into a transition.
       const shareAnchors = inShot && drawn.some(({ root }) => root.anchorScope !== undefined)
@@ -2327,13 +2287,15 @@ const prepare = Effect.fnUntraced(function* <E, R, Sources extends Pixels.Any, C
     })
     // A shot at a frame, with the overlays that are part of it.
     const drawShot = (placed: Placed, frame: number) =>
-      Effect.flatMap(draw(placed, frame), (picture) => over(picture, onAt(placed.shot.key, frame), frame, true))
+      Effect.flatMap(draw(placed.draw, bounds(placed.shot), frame), (picture) =>
+        over(picture, onAt(placed.shot.key, frame), frame, true),
+      )
 
     // Layout measures `Video.room`s by the same natural sizes it lays the frame out by.
-    const draw = (placed: { readonly draw: Draw; readonly first: number; readonly last: number }, frame: number) =>
-      placed
-        .draw({ now: Clock.ofFrames(frame, placed, fps), fonts: assets.fonts, cut, viewport })
-        .pipe(Effect.provideService(PictureSizes, sizes))
+    const draw = (drawView: Draw, span: { readonly first: number; readonly last: number }, frame: number) =>
+      drawView({ now: Clock.ofFrames(frame, span, fps), fonts: assets.fonts, cut, viewport }).pipe(
+        Effect.provideService(PictureSizes, sizes),
+      )
 
     // Two shots over a transition centred on their cut, the incoming one over the outgoing one as the
     // frame goes through it: every frame of it shows both.
@@ -2341,12 +2303,11 @@ const prepare = Effect.fnUntraced(function* <E, R, Sources extends Pixels.Any, C
     const across = Effect.fnUntraced(function* (
       outgoing: Placed,
       incoming: Placed,
-      transition: Transition,
-      span: { readonly from: number; readonly frames: number } | undefined,
+      transition: NonNullable<Cut.Shot["transition"]>,
       frame: number,
     ) {
       const over = Duration.toSeconds(transition.over) * Moment.flicksPerSecond
-      const from = incoming.cut - over / 2
+      const from = Moment.fromFrameUnsafe(incoming.shot.startFrame, fps).flicks - over / 2
       const at = Moment.fromFrameUnsafe(frame, fps).flicks
       const raw = Math.min(1, Math.max(0, (at - from + frameLength) / (over + frameLength)))
       const [before, after] = yield* Effect.all([drawShot(outgoing, frame), drawShot(incoming, frame)], {
@@ -2356,11 +2317,7 @@ const prepare = Effect.fnUntraced(function* <E, R, Sources extends Pixels.Any, C
       if (drawTransition === undefined) return yield* Effect.die(`No drawing for the transition "${transition.name}"`)
       const progress = Easing.evaluate(transition.easing ?? Easing.linear, raw)
       const blended = yield* drawTransition({
-        now: Clock.ofFrames(
-          frame,
-          span === undefined ? { first: frame, last: frame + 1 } : { first: span.from, last: span.from + span.frames },
-          fps,
-        ),
+        now: Clock.ofFrames(frame, bounds(transition), fps),
         fonts: assets.fonts,
         cut,
         viewport,
@@ -2377,35 +2334,19 @@ const prepare = Effect.fnUntraced(function* <E, R, Sources extends Pixels.Any, C
           reason: new FrameOutOfRangeError({ frame, durationInFrames: durationInFrames }),
         })
       }
-      const index = shots.findIndex(({ first, last }) => first <= frame && frame < last)
+      const index = ordered.findIndex((shot) => contains(shot, frame))
       const current = shots[index]
       // Shots cover the film from its start to its end, and frames past it fail above.
       if (current === undefined) return yield* Effect.die(`No shot covers frame ${frame}`)
       const previous = shots[index - 1]
       const entering = current.shot.transition
-      const entered = entrances[index]
-      if (
-        previous !== undefined &&
-        entering !== undefined &&
-        entered !== undefined &&
-        entered.frames > 0 &&
-        frame >= entered.from &&
-        frame < entered.from + entered.frames
-      ) {
-        return yield* across(previous, current, entering, entered, frame)
+      if (previous !== undefined && entering !== undefined && contains(entering, frame)) {
+        return yield* across(previous, current, entering, frame)
       }
       const next = shots[index + 1]
       const leaving = next?.shot.transition
-      const exited = entrances[index + 1]
-      if (
-        next !== undefined &&
-        leaving !== undefined &&
-        exited !== undefined &&
-        exited.frames > 0 &&
-        frame >= exited.from &&
-        frame < exited.from + exited.frames
-      ) {
-        return yield* across(current, next, leaving, exited, frame)
+      if (next !== undefined && leaving !== undefined && contains(leaving, frame)) {
+        return yield* across(current, next, leaving, frame)
       }
       return yield* drawShot(current, frame)
     })
@@ -2414,7 +2355,7 @@ const prepare = Effect.fnUntraced(function* <E, R, Sources extends Pixels.Any, C
     const withOverlays = (frame: FrameIndex) =>
       Effect.flatMap(pictureAt(frame), (picture) => over(picture, onAt(undefined, frame), frame))
 
-    return { cut, ordered, shots, entrances, overlays, drawShot, withOverlays }
+    return { cut, shots, overlays, drawShot, withOverlays }
   })
   const film = yield* pictureOf(
     timing,
@@ -2423,7 +2364,7 @@ const prepare = Effect.fnUntraced(function* <E, R, Sources extends Pixels.Any, C
     transitionDrawers,
     { width: format.width, height: format.height },
     video.durationInFrames,
-    laidCut.heard,
+    laidCut,
   )
   const { cut, overlays } = film
 
@@ -2436,6 +2377,8 @@ const prepare = Effect.fnUntraced(function* <E, R, Sources extends Pixels.Any, C
   >()
   for (const [name, laid] of nests) {
     const frames = Math.max(1, framesBefore(laid.timing.end, fps))
+    const nested = nestCuts[name]
+    if (nested === undefined) return yield* Effect.die(`No cut for the nest "${name}"`)
     const picture = yield* pictureOf(
       laid.timing,
       laid.drawers,
@@ -2443,7 +2386,7 @@ const prepare = Effect.fnUntraced(function* <E, R, Sources extends Pixels.Any, C
       laid.transitionDrawers,
       laid.size,
       frames,
-      nestCuts[name]?.heard,
+      { ...nested, nests: nestCuts },
     )
     nestPictures.set(name, { size: laid.size, end: laid.timing.end, frames, picture })
   }
@@ -2537,13 +2480,13 @@ const prepare = Effect.fnUntraced(function* <E, R, Sources extends Pixels.Any, C
   // picture doesn't have.
   const withShot = (name: string, key: string | undefined) => {
     const holding = [...nestPictures].flatMap(([nest, { picture }]) =>
-      pickShot(picture.ordered, name, key) === undefined ? [] : [nest],
+      pickShot(picture.cut.shots, name, key) === undefined ? [] : [nest],
     )
     return holding.length === 0 ? {} : { nests: holding }
   }
   // One shot of a picture alone, `at` into it, on the frame that shows it there, as that frame draws it.
   const stillOf =
-    ({ ordered, shots, drawShot }: Picture) =>
+    ({ cut: { shots: ordered }, shots, drawShot }: Picture) =>
     (name: string, key: string | undefined, at: Duration.Input) => {
       const picked = pickShot(ordered, name, key)
       const placed = picked === undefined ? undefined : shots[ordered.indexOf(picked)]
@@ -2563,41 +2506,13 @@ const prepare = Effect.fnUntraced(function* <E, R, Sources extends Pixels.Any, C
         onNone: () => Number.MAX_SAFE_INTEGER,
         onSome: (moment) => Moment.toFrame(moment, fps),
       })
-      const durationInFrames = placed.last - placed.first
-      if (frame < 0 || frame >= durationInFrames) {
-        return Effect.fail(
-          new FrameError({
-            reason: outsideShot({ key: placed.shot.key, startFrame: placed.first, durationInFrames }, frame),
-          }),
-        )
+      if (frame < 0 || frame >= placed.shot.durationInFrames) {
+        return Effect.fail(new FrameError({ reason: outsideShot(placed.shot, frame) }))
       }
-      return Effect.flatMap(drawShot(placed, placed.first + frame), withNests)
+      return Effect.flatMap(drawShot(placed, placed.shot.startFrame + frame), withNests)
     }
 
-  // A picture's shots on its frames, with the frames each one's entrance blends.
-  const spansOf = ({ shots, entrances }: Picture): ReadonlyArray<ShotSpan> =>
-    shots.map(({ shot, first, last }, index) => {
-      const blend = entrances[index]
-      return {
-        key: shot.key,
-        view: shot.view,
-        start: shot.start,
-        end: shot.end,
-        startFrame: FrameIndex.make(first),
-        durationInFrames: last - first,
-        ...(shot.transition === undefined || blend === undefined || blend.frames === 0
-          ? {}
-          : {
-              transition: {
-                name: shot.transition.name,
-                startFrame: FrameIndex.make(blend.from),
-                durationInFrames: blend.frames,
-              },
-            }),
-      }
-    })
   const still = stillOf(film)
-  const spans = spansOf(film)
 
   // What the layout found likely wrong, at the frame it's heard: what runs past the end, on the last.
   // A problem's warning, in a cut that ends at `end`, its moments on the film's frames `frameOf` gives,
@@ -2727,7 +2642,7 @@ const prepare = Effect.fnUntraced(function* <E, R, Sources extends Pixels.Any, C
   // command: its picture with the nests it places, its sound in its layout, its captions and what its
   // layout found likely wrong, on its own frames. Its captions aren't drawn on it: the film's are.
   const nestFilms = new Map<string, Prepared<SceneTreeError | C>>()
-  for (const [name, laid] of nests) {
+  for (const [name, laid] of laidOut.nests) {
     const nested = nestPictures.get(name)
     if (nested === undefined) continue
     const nest = Scene.AssetId.make(name)
@@ -2738,7 +2653,7 @@ const prepare = Effect.fnUntraced(function* <E, R, Sources extends Pixels.Any, C
       durationInFrames: nested.frames,
     })
     // The film's names and sounds, with the nest's timing and only the nests it places, at any depth.
-    const nestLayout: Layout = {
+    const nestLayout = {
       ...laidOut,
       timing: laid.timing,
       nests: new Map(
@@ -2757,7 +2672,7 @@ const prepare = Effect.fnUntraced(function* <E, R, Sources extends Pixels.Any, C
               new FrameError({ reason: new FrameOutOfRangeError({ frame, durationInFrames: nested.frames }) }),
             )
           : Effect.flatMap(nested.picture.withOverlays(frame), (picture) => withNests(picture, [{ nest, frame }])),
-      shots: spansOf(nested.picture),
+      shots: nestLayout.timing.shots,
       layout: nestLayout,
       captions: captionsOf(nestLayout, fps, nested.frames, lingerFrames),
       warnings: warningsOf(
@@ -2775,7 +2690,7 @@ const prepare = Effect.fnUntraced(function* <E, R, Sources extends Pixels.Any, C
     video,
     assets,
     sceneAt,
-    shots: spans,
+    shots: timing.shots,
     layout: laidOut,
     captions: cues,
     warnings,

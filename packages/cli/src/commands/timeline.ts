@@ -40,9 +40,6 @@ const targetLabel = (target: Film.Change["target"]) =>
 // Seconds to the microsecond, as a timeline gives them, and a span of them as text.
 const interval = (start: number, end: number) => `${start.toFixed(3)}–${end.toFixed(3)} s`
 const secondsOf = (moment: Moment.Moment) => Number(Moment.toSeconds(moment).toFixed(6))
-// The frames that start before a moment: the first frame at or after it is where something past it is gone.
-const framesBefore = (moment: Moment.Moment, fps: Moment.FrameRate) =>
-  moment.flicks <= 0 ? 0 : Moment.toFrame(Moment.fromFlicksUnsafe(moment.flicks - 1), fps) + 1
 
 // A film's sounds and lines, its nests' included where each placement plays them, exactly: from the
 // frame each starts in to the first frame it's over by, and the seconds between. One the film doesn't
@@ -84,7 +81,7 @@ const filmAudio = (layout: Pick<Film.Layout, "timing" | "nests">, video: Film.Sp
   ).map(({ start, end, cut: _, through: __, ...clip }) => ({
     ...clip,
     startFrame: Math.max(0, Moment.toFrame(start, video.fps)),
-    endFrame: Math.min(video.durationInFrames, framesBefore(end, video.fps)),
+    endFrame: Math.min(video.durationInFrames, Shots.framesBefore(end, video.fps)),
     startSeconds: secondsOf(start),
     endSeconds: secondsOf(end),
   }))
@@ -237,17 +234,26 @@ export const timeline = Command.make(
       const { video } = prepared
       const { timing } = prepared.layout
       // Every shot with its frames, its seconds and the length it was given.
-      const shots = prepared.shots.map(({ key, view, start, end, startFrame, durationInFrames, transition }) => {
-        const given = timing.shots.find((placed) => placed.key === key)?.length
+      const shots = prepared.shots.map((shot) => {
+        const { key, view, start, end, startFrame, durationInFrames, transition, length } = shot
         return {
           key,
           view,
           startFrame,
+          endFrame: Shots.endFrame(shot),
           durationInFrames,
-          ...(transition === undefined ? {} : { transition }),
+          ...(transition === undefined || transition.durationInFrames === 0
+            ? {}
+            : {
+                transition: {
+                  name: transition.name,
+                  startFrame: transition.startFrame,
+                  durationInFrames: transition.durationInFrames,
+                },
+              }),
           startSeconds: secondsOf(start),
           endSeconds: secondsOf(end),
-          ...(given === undefined ? {} : { length: lengthOf(given, start, end) }),
+          ...(length === undefined ? {} : { length: lengthOf(length, start, end) }),
         }
       })
       // Every overlay, in the order they started, with the frames it's on, as the film draws it, and the
@@ -275,7 +281,7 @@ export const timeline = Command.make(
           target: change.target,
           change: change._tag,
           startFrame: Math.max(0, Moment.toFrame(change.start, video.fps)),
-          endFrame: Math.min(video.durationInFrames, framesBefore(change.end, video.fps)),
+          endFrame: Math.min(video.durationInFrames, Shots.framesBefore(change.end, video.fps)),
           startSeconds: secondsOf(change.start),
           endSeconds: secondsOf(change.end),
           does: describeChange(change),
@@ -310,12 +316,12 @@ export const timeline = Command.make(
           (shot) =>
             shot.key +
             (shot.view === shot.key ? "" : ` (${shot.view})`) +
-            ` · [${shot.startFrame}, ${shot.startFrame + shot.durationInFrames}) · ${shot.durationInFrames} frames` +
+            ` · [${shot.startFrame}, ${shot.endFrame}) · ${shot.durationInFrames} frames` +
             ` · ${interval(shot.startSeconds, shot.endSeconds)}` +
             (shot.length === undefined ? "" : ` · ${describeLength(shot.length)}`) +
             (shot.transition === undefined
               ? ""
-              : ` · ${shot.transition.name} over [${shot.transition.startFrame}, ${shot.transition.startFrame + shot.transition.durationInFrames})`),
+              : ` · ${shot.transition.name} over [${shot.transition.startFrame}, ${Shots.endFrame(shot.transition)})`),
         ),
         ...(overlays.length > 0 ? ["\nOverlays"] : []),
         ...overlays.map(
@@ -384,11 +390,7 @@ export const timeline = Command.make(
           file,
           frames: video.durationInFrames,
           fps: video.fps,
-          shots: shots.map((shot) => ({
-            startFrame: shot.startFrame,
-            endFrame: shot.startFrame + shot.durationInFrames,
-            label: shot.key,
-          })),
+          shots: shots.map((shot) => ({ startFrame: shot.startFrame, endFrame: shot.endFrame, label: shot.key })),
           overlays: overlays.map((overlay) => ({
             startFrame: overlay.startFrame,
             endFrame: overlay.endFrame,

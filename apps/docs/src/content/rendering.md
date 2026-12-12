@@ -28,6 +28,8 @@ order: 7
 
 Every command takes `--json` and then prints one JSON object on stdout: `ok` and what it made, or `ok: false` with a `code`, a `message` and, when there is one, `next`, a command that fixes the problem. Progress goes to stderr. That's how an agent or a script reads corte's output.
 
+In `corte timeline Film.ts --json`, each shot has a `startFrame` and an exclusive `endFrame`, just like sounds and overlays. To collect the last frame of each shot for a contact sheet, use `shots[].endFrame - 1`. At 10 fps a cut at 1.05 seconds gives the outgoing shot `endFrame: 10` and the incoming shot `startFrame: 10`. A fade can blend both pictures across that cut.
+
 Positions take a frame (`--at 45`), seconds (`--at 1.5s`) or a timecode (`--at 00:00:01:15`). `--range 4s:16s` renders part of a film, and `--silent` leaves the sound out. `--loudness -14` delivers the sound at that integrated loudness, in LUFS: −14 as video platforms play it, −16 for podcasts, −23 for broadcast. The whole mix is turned by one gain before its limiter, measured over the whole film, so a `--shot` sounds as it does in the film; it's turned up no further than where the limiter would pull the peaks down more than 3 dB, and `corte listen --loudness -14` says how far short that leaves it. `--nest <name>` works on one of the film's nests on its own.
 
 ### corte check

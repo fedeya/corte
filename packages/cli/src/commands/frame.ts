@@ -127,9 +127,7 @@ export const frame = Command.make(
           ...facts.warnings.map((warning) => `Warning: ${warning}`),
         ],
         Effect.gen(function* () {
-          const shot = prepared.shots.find(
-            ({ startFrame, durationInFrames }) => index >= startFrame && index < startFrame + durationInFrames,
-          )
+          const shot = Shots.shotAt(prepared.shots, index)
           // The file as written, decoded: a card without it if it can't be.
           const shown = yield* Effect.option(drawn.preview)
           const card: Cards.Shown = {

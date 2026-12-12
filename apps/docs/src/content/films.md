@@ -410,6 +410,8 @@ export const Pulse = Video.view({
 - `Cut.at(cut, moment)` gives the shot on screen at a moment.
 - `Cut.is(View)` tells a shot by its view.
 
+The shots in `prepared.shots` and the ones a view reads in `cut.shots` have the same shape, `Cut.Shot`. Each keeps its exact `start` and `end` alongside `startFrame` and `durationInFrames`. A transition has its own frame range centred on the cut. If it spans zero frames, the picture cuts straight to the next shot.
+
 `Video.since(now, moment)` is the seconds since a moment, as the picture shows them: 0 on the frame the moment falls in, and below 0 before it.
 
 ## Windows inside a view

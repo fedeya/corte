@@ -102,11 +102,7 @@ const snapshotSave = Command.make(
             const index = yield* Shots.globalFrame(selected, yield* Position.toFrame(position, fps))
             const picture = yield* prepared.sceneAt(index)
             // Each frame by the shot it's in, so a shot added before it doesn't lose it.
-            const shot =
-              selected ??
-              prepared.shots.find(
-                ({ startFrame, durationInFrames }) => index >= startFrame && index < startFrame + durationInFrames,
-              )
+            const shot = selected ?? Shots.shotAt(prepared.shots, index)
             const at = { ...(shot === undefined ? {} : { shot: shot.key }), frame: index - (shot?.startFrame ?? 0) }
             const png = yield* canvas
               .png(picture)

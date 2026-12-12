@@ -18,3 +18,18 @@ export const frameEnd = (moment: Moment.Moment, fps: Moment.FrameRate) =>
  * line falls between them.
  */
 export const onLine = Moment.flicksPerSecond / 1_000_000
+
+type Span = { readonly startFrame: number; readonly durationInFrames: number }
+
+/** The first frame past a shot or transition. */
+export const endFrame = (span: Span) => span.startFrame + span.durationInFrames
+
+/** A shot or transition's frames, up to but excluding the last bound, as a view's clock takes them. */
+export const bounds = (span: Span) => ({ first: span.startFrame, last: endFrame(span) })
+
+/** Whether a shot or transition is on at a frame. */
+export const contains = (span: Span, frame: number) => span.startFrame <= frame && frame < endFrame(span)
+
+/** The shot that owns the frame, including when a transition blends it with its neighbour. */
+export const shotAt = <S extends Span>(shots: ReadonlyArray<S>, frame: number) =>
+  shots.find((shot) => contains(shot, frame))
