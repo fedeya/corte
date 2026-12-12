@@ -1,7 +1,7 @@
 import { source as spaceSource } from "../src/internal/space-source.ts"
 import { expect, it } from "@effect/vitest"
 import { Effect, Schema } from "effect"
-import { Space } from "corte-video"
+import { Space, Video, VideoUI } from "corte-video"
 import { spaceReady } from "../../../tests/space-support.ts"
 import { services } from "../../../tests/support.ts"
 import { nativeSpaceBinders } from "../src/internal/gpu.ts"
@@ -16,6 +16,37 @@ const pair = Space.combine([
 const source = () => spaceSource("Stage", { meshes: { cube, pair, empty: Space.combine([]) } })
 const box = { mesh: "cube", color: "#D32080", position: [0, 0, 0] } as const
 const encode = Schema.encodeSync(Space.World)
+
+it.effect("reuses the static mesh when a film draws a moving world with h.space", () =>
+  Effect.gen(function* () {
+    const Stage = Space.make("Moving", { meshes: { cube } })
+    const view = Video.view({
+      name: "MovingView",
+      props: Schema.Struct({ x: Schema.Finite }),
+      view: (h) =>
+        h.space(
+          Stage.world
+            .camera(camera)
+            .children(Stage.mesh("cube").material({ color: "tomato" }), Stage.mesh("cube").position([h.props.x, 0, 0])),
+        ),
+    })
+    const capture = Effect.fnUntraced(function* (x: number) {
+      const { scene } = yield* VideoUI.prerender(view, { x }, { width: 80, height: 80 })
+      const screen = scene.root.children[0]
+      const params = screen?._tag === "Pixels" ? screen.params : undefined
+      if (!Schema.is(Space.World)(params)) {
+        return yield* Effect.die("Expected the spatial view to produce a world")
+      }
+      return params.things
+    })
+    const first = yield* capture(0)
+    const next = yield* capture(1)
+    expect(next[0]).toBe(first[0])
+    expect(next[0]).toMatchObject({ color: "#FF6347" })
+    expect(first[1]).toMatchObject({ position: [0, 0, 0] })
+    expect(next[1]).toMatchObject({ position: [1, 0, 0] })
+  }).pipe(Effect.provide(services)),
+)
 
 it("keeps complete snapshots when the film edits its inputs in place", () => {
   const stage = source()
