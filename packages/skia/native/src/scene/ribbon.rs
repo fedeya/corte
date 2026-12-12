@@ -9,7 +9,7 @@ use lyon_tessellation::{
 };
 use skia_safe::{
     BlendMode, Canvas, ContourMeasure, ContourMeasureIter, FilterMode, IRect, Paint, Path,
-    PathBuilder, Point, Rect, RoundOut, surfaces,
+    PathBuilder, PathContourIter, PathVerb, Point, Rect, RoundOut, surfaces,
     vertices::{Builder, BuilderFlags, VertexMode},
 };
 
@@ -146,7 +146,17 @@ impl StrokeShape {
                 (r.to * total - start).min(len),
             )
         });
-        if hi <= lo {
+        if len == 0. {
+            // Match Path.trim: a dot appears as the advancing end reaches it.
+            // A dot at the very start belongs to the first nonempty reveal.
+            if self.range.as_ref().is_some_and(|r| {
+                r.to <= r.from
+                    || start > r.to * total
+                    || (start <= r.from * total && !(start == 0. && r.from == 0.))
+            }) {
+                return Ok(Vec::new());
+            }
+        } else if hi <= lo {
             return Ok(Vec::new());
         }
         let Some(dash) = &self.dash else {
@@ -161,10 +171,10 @@ impl StrokeShape {
         let mut at = lo - (lo + self.dash_offset.unwrap_or(0.)).rem_euclid(cycle);
         let mut spans = Vec::new();
         let mut index = 0;
-        while at < hi {
+        while at < hi || (len == 0. && at == 0.) {
             ensure!(index < 1_000_000, "too many dashes in stroke");
             let end = at + dash[index % count];
-            if index % 2 == 0 && end >= lo {
+            if index % 2 == 0 && (end > lo || (end == lo && at == lo)) {
                 spans.push((at.max(lo), end.min(hi)));
             }
             at = end;
@@ -278,29 +288,80 @@ fn split_wrap(
     mesh.indices[next..].copy_from_slice(&last);
 }
 
+enum Contour {
+    Curve(ContourMeasure),
+    Dot(Point),
+}
+
+impl Contour {
+    fn length(&self) -> f32 {
+        match self {
+            Self::Curve(curve) => curve.length(),
+            Self::Dot(_) => 0.,
+        }
+    }
+}
+
+// Skia measuring skips zero-length contours. Only split the path into its
+// original contours when a cap could paint a missing segment. A move on its
+// own contributes no ink, even when the pen has a round cap.
+fn contours(path: &Path, shape: &StrokeShape) -> Vec<Contour> {
+    let measured: Vec<_> = ContourMeasureIter::new(path, false, Some(16.))
+        .map(Contour::Curve)
+        .collect();
+    if !matches!(shape.cap, Some(Cap::Round | Cap::Square))
+        || path
+            .verbs()
+            .iter()
+            .filter(|&&v| v == PathVerb::Move)
+            .count()
+            == measured.len()
+    {
+        return measured;
+    }
+    PathContourIter::new(path.points(), path.verbs(), path.conic_weights())
+        .filter_map(|part| {
+            let points = part.points();
+            let first = *points.first()?;
+            if points.len() < 2 {
+                return None;
+            }
+            if points.iter().all(|&p| p == first) {
+                return Some(Contour::Dot(first));
+            }
+            let subpath = Path::raw(points, part.verbs(), part.conics(), path.fill_type(), None);
+            ContourMeasureIter::new(&subpath, false, Some(16.))
+                .next()
+                .map(Contour::Curve)
+        })
+        .collect()
+}
+
 pub(super) fn build(path: &Path, shape: &StrokeShape) -> Result<Ribbon> {
-    let curves: Vec<_> = ContourMeasureIter::new(path, false, Some(16.)).collect();
-    let length = curves.iter().map(|c| c.length()).sum::<f32>();
+    let curves = contours(path, shape);
+    let length = curves.iter().map(Contour::length).sum::<f32>();
     ensure!(
         length.is_finite() && shape.width.is_finite(),
         "stroke dimensions exceed the drawing range"
     );
     let mut mesh = VertexBuffers::new();
-    if length == 0. || shape.width == 0. {
+    if shape.width == 0. {
         return Ok(Ribbon { mesh, length });
     }
 
+    let fraction = |distance: f32| if length > 0. { distance / length } else { 0. };
     let mut start = 0.;
-    for curve in curves {
+    for contour in curves {
         let mut builder = path::Path::builder_with_attributes(4);
-        let len = curve.length();
+        let len = contour.length();
+        let is_closed = matches!(&contour,Contour::Curve(curve) if curve.is_closed());
         let mut spans = shape.intervals(start, len, length)?;
-        let closed = curve.is_closed() && spans.as_slice() == [(0., len)];
+        let closed = is_closed && spans.as_slice() == [(0., len)];
         // If both sides of the seam carry ink, the last dash continues into
         // the first. Give Lyon one subpath with an interior join at distance 0.
         let wrap = match spans.as_slice() {
             [(0., head), .., (tail, end)]
-                if curve.is_closed() && *head > 0. && *tail < len && *end == len =>
+                if is_closed && *head > 0. && *tail < len && *end == len =>
             {
                 Some(start + tail)
             }
@@ -310,11 +371,13 @@ pub(super) fn build(path: &Path, shape: &StrokeShape) -> Result<Ribbon> {
             spans.rotate_right(1);
         }
         let mut steps = vec![0.];
-        let mut a = 0.;
-        for b in curve.verbs().map(|v| v.distance()).chain([len]) {
-            if b > a {
-                flatten(&curve, a, b, &mut steps, 0)?;
-                a = b;
+        if let Contour::Curve(curve) = &contour {
+            let mut a = 0.;
+            for b in curve.verbs().map(|v| v.distance()).chain([len]) {
+                if b > a {
+                    flatten(curve, a, b, &mut steps, 0)?;
+                    a = b;
+                }
             }
         }
         if let Some(knots) = &shape.profile {
@@ -365,17 +428,19 @@ pub(super) fn build(path: &Path, shape: &StrokeShape) -> Result<Ribbon> {
                 .chain((ends && !closed).then_some(hi))
                 .enumerate()
             {
-                let p = position(&curve, d)?;
-                // Round caps need the projection on the pen's axis, including
-                // intermediate vertices between its left and right edges.
-                let normal = if !closed && ((begins && d == lo) || (ends && d == hi)) {
-                    let dir = curve.pos_tan(d).context("missing tangent")?.1;
-                    Point::new(-dir.y, dir.x)
-                } else {
-                    Point::default()
+                // An empty segment still makes Lyon emit the pen's cap.
+                // Its paint stays at this distance, with y across the dot.
+                let cap = !closed && ((begins && d == lo) || (ends && d == hi));
+                let (p, normal) = match &contour {
+                    Contour::Dot(p) => (*p, Point::new(0., 1.)),
+                    Contour::Curve(curve) if cap => {
+                        let (p, dir) = curve.pos_tan(d).context("missing tangent")?;
+                        (p, Point::new(-dir.y, dir.x))
+                    }
+                    Contour::Curve(curve) => (position(curve, d)?, Point::default()),
                 };
                 let attrs = [
-                    shape.width_at((start + d) / length),
+                    shape.width_at(fraction(start + d)),
                     start + d,
                     normal.x,
                     normal.y,
@@ -409,7 +474,7 @@ pub(super) fn build(path: &Path, shape: &StrokeShape) -> Result<Ribbon> {
             width: shape.width,
             start,
             end: start + len,
-            end_width: shape.width_at((start + len) / length),
+            end_width: shape.width_at(fraction(start + len)),
             closed,
             next: mesh.vertices.len() as u32,
             incoming: wrap.map(|_| &mut incoming),

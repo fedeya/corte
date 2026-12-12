@@ -361,3 +361,90 @@ it.effect("joins a dash across a closed contour's seam without interpolating pai
     }
   }).pipe(Effect.provide(services)),
 )
+
+it.effect("keeps zero-length contours at their original pressure and reveal distance", () =>
+  Effect.gen(function* () {
+    const d = "M10 30H20 M60 80L60 80 M100 30H110"
+    const path = yield* Schema.decodeEffect(Path.Path)(d)
+    const { canvas } = yield* skia({})
+    const cases = [
+      [{ width: 10 }, true],
+      [
+        {
+          width: [
+            [0, 10],
+            [1, 10],
+          ],
+        },
+        true,
+      ],
+      [{ width: 10, range: { from: 0, to: 1 } }, true],
+      [{ width: 10, range: { from: 0, to: 0.49 } }, false],
+      [{ width: 10, range: { from: 0, to: 0.5 } }, true],
+      [{ width: 10, range: { from: 0.5, to: 1 } }, false],
+    ] as const
+    for (const [geometry, visible] of cases) {
+      const pen: Scene.StrokeGeometry = { ...geometry, cap: "round" }
+      const outline = yield* Effect.fromResult(Path.outline(path, pen))
+      const Drawing = Video.view({
+        name: "Dot",
+        props: Schema.Struct({ area: Schema.Boolean }),
+        view: (h) =>
+          h.props.area
+            ? h.path.source(outline).style({ fill: "red" })
+            : h.path.source(d).style({ stroke: { ...pen, paint: "red" } }),
+      })
+      for (const area of [false, true]) {
+        const { scene } = yield* VideoUI.prerender(Drawing, { area }, size)
+        const at = read(yield* canvas.rgba(scene))
+        expect(at(60, 80)[3]).toBe(visible ? 255 : 0)
+        expect(at(64, 84)[3]).toBe(0)
+      }
+    }
+    const Ink = Video.view({
+      name: "PressureDot",
+      view: (h) =>
+        h.group(
+          h.path.source(d).style({
+            stroke: {
+              width: [
+                [0, 2],
+                [0.5, 20],
+                [1, 2],
+              ],
+              cap: "round",
+              paint: along,
+              paintSpace: "stroke",
+            },
+          }),
+          h.path.source("M30 80L30 80").style({
+            stroke: {
+              width: [
+                [0, 10],
+                [1, 12],
+              ],
+              cap: "square",
+              paint: "red",
+            },
+          }),
+          h.path.source("M90 80L90 80").style({
+            stroke: {
+              width: [
+                [0, 10],
+                [1, 12],
+              ],
+              cap: "butt",
+              paint: "red",
+            },
+          }),
+        ),
+    })
+    const { scene } = yield* VideoUI.prerender(Ink, {}, size)
+    const at = read(yield* canvas.rgba(scene))
+    expect(at(60, 87)[3]).toBe(255)
+    expect(at(60, 80)[0]).toBeCloseTo(128, -1)
+    expect(at(60, 80)[2]).toBeCloseTo(128, -1)
+    expect(at(34, 84)[3]).toBe(255)
+    expect(at(90, 80)[3]).toBe(0)
+  }).pipe(Effect.provide(services)),
+)
