@@ -12,11 +12,14 @@ const FRAMES_IN_FLIGHT: usize = 3;
 /// Idle target sets kept warm across distinct sizes (e.g. recursive 2D/3D nesting levels) so
 /// switching sizes within a frame does not thrash allocations.
 const MAX_CACHED_SETS: usize = 12;
-const MAX_CACHED_BYTES: u64 = 256 * 1024 * 1024;
+// Budget active and idle sets together. Admitting more than can stay warm makes every
+// burst of frames allocate and then immediately discard the same textures.
+const TARGET_BYTES: u64 = 256 * 1024 * 1024;
 
 struct PoolState {
     free: Vec<Targets>,
     in_flight: usize,
+    active_bytes: u64,
 }
 
 /// The sets of targets: idle sets kept warm by size, and how many are currently in flight.
@@ -28,53 +31,59 @@ pub(crate) struct Pool {
 impl Pool {
     pub(crate) fn new() -> Self {
         Self {
-            state: Mutex::new(PoolState { free: Vec::new(), in_flight: 0 }),
+            state: Mutex::new(PoolState { free: Vec::new(), in_flight: 0, active_bytes: 0 }),
             freed: Condvar::new(),
         }
     }
 
-    /// A set of this size: a warm idle one if present, otherwise a new one once fewer than
-    /// `FRAMES_IN_FLIGHT` sets are actively drawing.
+    /// Always admit one frame, even if its targets alone exceed the budget.
     pub(crate) fn take(&self, device: &wgpu::Device, size: Size) -> Result<Targets> {
         let unusable = || failure("the GPU's targets are unusable after a panic");
         let mut state = self.state.lock().map_err(|_| unusable())?;
-        loop {
-            if state.in_flight < FRAMES_IN_FLIGHT {
-                state.in_flight += 1;
-                if let Some(index) = state.free.iter().position(|targets| targets.size == size) {
-                    return Ok(state.free.remove(index));
-                }
-                let incoming = size.estimated_bytes();
-                let mut cached: u64 = state.free.iter().map(|t| t.size.estimated_bytes()).sum();
-                while !state.free.is_empty()
-                    && (state.free.len() >= MAX_CACHED_SETS || cached + incoming > MAX_CACHED_BYTES)
-                {
-                    let evicted = state.free.remove(0);
-                    cached = cached.saturating_sub(evicted.size.estimated_bytes());
-                }
-                drop(state);
-                return Ok(Targets::new(device, size));
-            }
+        while !state.reserve(size) {
             state = self.freed.wait(state).map_err(|_| unusable())?;
         }
+        if let Some(index) = state.free.iter().position(|targets| targets.size == size) {
+            return Ok(state.free.remove(index));
+        }
+        let mut cached: u64 = state.free.iter().map(|t| t.size.estimated_bytes()).sum();
+        while !state.free.is_empty() && cached + state.active_bytes > TARGET_BYTES {
+            cached -= state.free.remove(0).size.estimated_bytes();
+        }
+        drop(state);
+        Ok(Targets::new(device, size))
     }
 
-    /// Gives a set back for the next frame; a set that held a frame that failed is let go.
-    pub(crate) fn give(&self, targets: Option<Targets>) {
+    /// A failed draw gives back its reservation too, but drops its targets.
+    pub(crate) fn give(&self, targets: Targets, succeeded: bool) {
         if let Ok(mut state) = self.state.lock() {
-            state.in_flight = state.in_flight.saturating_sub(1);
-            if let Some(targets) = targets {
+            state.release(targets.size);
+            if succeeded {
                 state.free.push(targets);
-                let mut cached: u64 = state.free.iter().map(|t| t.size.estimated_bytes()).sum();
-                while state.free.len() > MAX_CACHED_SETS
-                    || (state.free.len() > 1 && cached > MAX_CACHED_BYTES)
-                {
-                    let evicted = state.free.remove(0);
-                    cached = cached.saturating_sub(evicted.size.estimated_bytes());
+                if state.free.len() > MAX_CACHED_SETS {
+                    state.free.remove(0);
                 }
             }
         }
-        self.freed.notify_one();
+        // Waiters can have different sizes. A smaller one may fit before a larger one.
+        self.freed.notify_all();
+    }
+}
+
+impl PoolState {
+    fn reserve(&mut self, size: Size) -> bool {
+        let bytes = size.estimated_bytes();
+        if self.in_flight >= FRAMES_IN_FLIGHT || (self.in_flight > 0 && self.active_bytes + bytes > TARGET_BYTES) {
+            return false;
+        }
+        self.in_flight += 1;
+        self.active_bytes += bytes;
+        true
+    }
+
+    fn release(&mut self, size: Size) {
+        self.in_flight -= 1;
+        self.active_bytes -= size.estimated_bytes();
     }
 }
 
@@ -233,5 +242,39 @@ impl Targets {
             spot_layers,
             readback: OnceLock::new(),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn size(width: u32, height: u32) -> Size {
+        Size { width, height, samples: 4, shadow: 1, spots: 0 }
+    }
+
+    #[test]
+    fn admits_only_as_many_frames_as_can_stay_warm() {
+        for (frame, count) in [(size(640, 360), 3), (size(1280, 720), 2), (size(1920, 1080), 1), (size(3840, 2160), 1)] {
+            let mut state = Pool::new().state.into_inner().unwrap();
+            for _ in 0..count {
+                assert!(state.reserve(frame));
+            }
+            assert!(!state.reserve(frame));
+            state.release(frame);
+            assert!(state.reserve(frame));
+        }
+    }
+
+    #[test]
+    fn accounts_for_different_sizes_and_shadow_maps_until_release() {
+        let mut state = Pool::new().state.into_inner().unwrap();
+        let frame = size(1280, 720);
+        let shadowed = Size { shadow: 4096, ..frame };
+        assert!(state.reserve(frame));
+        assert!(!state.reserve(shadowed));
+        assert!(state.reserve(size(640, 360)));
+        state.release(frame);
+        assert!(state.reserve(shadowed));
     }
 }

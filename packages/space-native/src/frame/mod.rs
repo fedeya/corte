@@ -353,7 +353,7 @@ impl Stage {
         }
         let mut targets = gpu.targets.take(device, size)?;
         let drawn = self.draw(gpu, &mut targets, exposures, frame_textures, output);
-        gpu.targets.give(drawn.is_ok().then_some(targets));
+        gpu.targets.give(targets, drawn.is_ok());
         drawn
     }
 

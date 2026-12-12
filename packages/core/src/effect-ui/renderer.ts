@@ -1,5 +1,5 @@
 import * as Space from "../space.ts"
-import { name as spaceName } from "./space.ts"
+import { name as spaceName, WorldBindings } from "./space.ts"
 import type * as Component from "effect/ui/Component"
 import * as MessageLog from "effect/ui/MessageLog"
 import * as Renderer from "effect/ui/Renderer"
@@ -301,6 +301,7 @@ const decodeMesh = Schema.decodeUnknownEffect(Space.Thing)
 const decodePoint = Schema.decodeUnknownEffect(Space.PointLight)
 const decodeSpot = Schema.decodeUnknownEffect(Space.SpotLight)
 const decodeAim = Schema.decodeUnknownEffect(Aim)
+const isWorldBindings = Schema.is(Schema.instanceOf(WorldBindings))
 const decodeWorld = Schema.decodeUnknownEffect(Space.World)
 const decodeExposures = Schema.decodeUnknownEffect(Space.Exposures)
 // Mesh groups stay nested for the GPU. Lights share the very same placements,
@@ -505,7 +506,11 @@ const sceneNodeOf = Effect.fnUntraced(function* (
       const names: Array<string> = []
       for (const [child, at] of visible(node.children, view)) {
         if (node.tag === "space" && params === undefined) {
-          params = yield* spatialParams(child, at)
+          const shot = yield* spatialParams(child, at)
+          params =
+            isWorldBindings(bindings) && !("exposures" in shot) && shot.things.every((part) => "mesh" in part)
+              ? bindings.source.with(shot).params
+              : shot
           continue
         }
         if (child._tag !== "Element" || child.tag !== "texture") {
