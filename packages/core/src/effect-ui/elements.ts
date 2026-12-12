@@ -1097,7 +1097,7 @@ class SpaceBuilder<Msg> extends SpacePicture<Msg> {
     inputs: Readonly<Record<string, Texture<Msg, unknown>>> = {},
   ) {
     const binding = world[Spatial.owner]
-    const node = merge(this, { source: binding.name }).prop("corte/bindings", new Sources.Bindings([binding]))
+    const node = merge(this, { source: binding.name }).prop("corte/bindings", new Spatial.WorldBindings(binding))
     return withInputs(node, binding.name, inputs, world[Spatial.content])
   }
 }

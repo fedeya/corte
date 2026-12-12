@@ -99,6 +99,8 @@ export interface Line {
 }
 
 const encoder = new TextEncoder()
+// A character UTF-8 writes in more than one byte.
+const beyondOneByte = /[\u0080-\u{10FFFF}]/u
 
 /** Each UTF-8 byte offset of `text`, up to its length, as an index into the string. */
 export const offsetsOf = (text: string): ReadonlyArray<number> => {
@@ -143,8 +145,12 @@ export const layoutText = (node: Drawn.Text, fonts: Metrics.Fonts) => {
   const runs: ReadonlyArray<Drawn.Run> = node.runs ?? [{ text: node.text }]
   const input = runsOf(node, fonts)
   const paragraph = Metrics.lay(fonts, input, letterSpacing, { width: maxWidth })
-  const offsets = offsetsOf(paragraph.text)
-  const textAt = (start: number, end: number) => paragraph.text.slice(offsets[start] ?? 0, offsets[end] ?? 0)
+  // Text of one byte a character, as most is, is cut where the engine says, without a table.
+  const offsets = beyondOneByte.test(paragraph.text) ? offsetsOf(paragraph.text) : undefined
+  const textAt = (start: number, end: number) =>
+    offsets === undefined
+      ? paragraph.text.slice(start, end)
+      : paragraph.text.slice(offsets[start] ?? 0, offsets[end] ?? 0)
   const laidLines = paragraph.lines.length === 0 ? [undefined] : paragraph.lines
   // Text that grows upward puts its last line on `y`.
   const y = node.y - (from === "last" ? (laidLines.length - 1) * fontSize * lineHeight : 0)
@@ -160,10 +166,7 @@ export const layoutText = (node: Drawn.Text, fonts: Metrics.Fonts) => {
       if (run === undefined || given === undefined) return []
       const pad = paddingOf(run.box)
       const badge = run.box !== undefined
-      const clusters = laidLine?.clusters.filter((cluster) => cluster.run === piece.run) ?? []
-      const text = badge
-        ? given.text
-        : textAt(Math.min(...clusters.map(({ start }) => start)), Math.max(...clusters.map(({ end }) => end)))
+      const text = badge ? given.text : textAt(piece.start, piece.end)
       const extent = extentOf(given.key, given.size)
       return [
         {

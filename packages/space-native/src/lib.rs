@@ -26,6 +26,7 @@ mod api;
 mod frame;
 mod gpu;
 mod layout;
+mod placement;
 mod sky;
 mod store;
 mod tangents;

@@ -7,6 +7,7 @@ import * as Predicate from "effect/Predicate"
 import type * as Schema from "effect/Schema"
 import type * as Space from "../space.ts"
 import type * as Pixels from "../pixels.ts"
+import * as Sources from "../internal/sources.ts"
 import type { Drawn } from "./elements.ts"
 import type { ViewReads } from "./vocabulary.ts"
 import { stateless } from "./stateless.ts"
@@ -33,6 +34,16 @@ type Paint<T extends Catalog> = Space.Material & {
 type Environment<T extends Catalog> = Omit<Space.World<T["meshes"], T["panoramas"]>, "camera" | "things" | "lights">
 type Kind = "node" | "world"
 type Binding = Pixels.Source<Space.World<string, string> | Space.Exposures<string, string>>
+// A spatial call gets its world when the UI tree is captured, after its children
+// have been evaluated. Keep its catalog available to take the same snapshot as .with.
+export class WorldBindings extends Sources.Bindings {
+  readonly source: Binding
+  constructor(source: Binding) {
+    super([source])
+    this.source = source
+  }
+}
+
 export const content = Symbol.for("corte/Space/content")
 export const owner = Symbol.for("corte/Space/owner")
 declare const type: unique symbol

@@ -20,6 +20,7 @@ import {
   InvalidSurfacesError,
   SpaceError,
 } from "./space-errors.ts"
+import type { Instances } from "./space-instances.ts"
 import * as M from "./space-math.ts"
 import { pose } from "./space-skin.ts"
 import { materialOver, pieceOf, runsOf } from "./space-surfaces.ts"
@@ -458,6 +459,70 @@ const checkRows = (count: number, buffers: number) => {
   }
 }
 
+interface Surfaces {
+  readonly rows: Float32Array
+  readonly offsets: ReadonlyArray<number>
+}
+
+// Only rows whose order and material are independent of placement can be kept. Groups,
+// aimed things and fitted or skinned meshes need their full composed placement.
+const surfacesOf = (
+  things: ReadonlyArray<Thing>,
+  meshes: ReadonlyMap<string, Staged>,
+  pictures: Pictures,
+): Surfaces | null => {
+  const offsets = [0]
+  let count = 0
+  for (const thing of things) {
+    const staged = meshes.get(thing.mesh)
+    if (
+      thing.target !== undefined ||
+      staged === undefined ||
+      staged.mesh.placed !== undefined ||
+      staged.mesh.skin !== undefined
+    ) {
+      return null
+    }
+    count += staged.pieces.length
+    offsets.push(count)
+  }
+  checkRows(count, 2)
+  const rows = new Float32Array(count * INSTANCE_FLOATS)
+  let written = 0
+  let translucent = false
+  const place: Frame["place"] = (row, _matrix, _piece, _casts, clear) => {
+    if (clear) translucent = true
+    writeInstance(rows, written++, row)
+  }
+  prepare(things, meshes, pictures, { palette: [], place }, "things").draw(M.identity, M.unchanged)
+  if (translucent) return null
+  checkRows(count, 1)
+  return { rows, offsets }
+}
+
+// One half-open range of surface rows and nine doubles per moved thing (placement.rs).
+const placements = ({ world: { things }, moved }: Instances, offsets: ReadonlyArray<number>) => {
+  const changes = new Float64Array(11 * moved.length)
+  let at = 0
+  for (const index of moved) {
+    const thing = things[index]
+    const start = offsets[index]
+    const end = offsets[index + 1]
+    if (thing === undefined || start === undefined || end === undefined) {
+      throw new Error("Missing surfaces for a moved thing")
+    }
+    changes[at++] = start
+    changes[at++] = end
+    if (thing.position !== undefined) changes.set(thing.position, at)
+    if (thing.rotation !== undefined) changes.set(thing.rotation, at + 3)
+    const scale = thing.scale ?? 1
+    if (typeof scale === "number") changes.fill(scale, at + 6, at + 9)
+    else changes.set(scale, at + 6)
+    at += 9
+  }
+  return changes
+}
+
 /** A frame as the renderer reads it: its settings, a row of floats a thing, and its joints. */
 const frameOf = (
   world: World<string, string>,
@@ -466,6 +531,7 @@ const frameOf = (
   meshes: ReadonlyMap<string, Staged>,
   pictures: Pictures,
   prefix: string,
+  retained: Float32Array | undefined,
 ) => {
   const view = M.viewOf(world.camera)
   const { eye, right, up, forward } = view
@@ -526,15 +592,17 @@ const frameOf = (
       }
     }
     if (clear) {
-      const index = plan.count - 1 - transparent.length
+      const index = count - 1 - transparent.length
       writeInstance(rows, index, row)
       transparent.push({ index, depth: M.dot(M.subtract([cx, cy, cz], eye), forward) })
     } else writeInstance(rows, written++, row)
   }
-  const plan = prepare(world.things, meshes, pictures, { palette, place }, `${prefix}things`)
-  checkRows(plan.count, 2)
-  const rows = new Float32Array(plan.count * INSTANCE_FLOATS)
-  plan.draw(M.identity, M.unchanged)
+  const plan =
+    retained === undefined ? prepare(world.things, meshes, pictures, { palette, place }, `${prefix}things`) : undefined
+  const count = plan?.count ?? 0
+  checkRows(count, 2)
+  const rows = retained ?? new Float32Array(count * INSTANCE_FLOATS)
+  plan?.draw(M.identity, M.unchanged)
   checkRows(Math.max(transparent.length, written, casters), 1)
   if (transparent.length > 0) {
     // Rows for transparent surfaces grow from the end. Sort only their indices,
@@ -764,7 +832,7 @@ const frameOf = (
   }
   return {
     json: JSON.stringify(settings),
-    rows: rows.subarray(0, written * INSTANCE_FLOATS),
+    rows: retained ?? rows.subarray(0, written * INSTANCE_FLOATS),
     palette: Float32Array.from(palette),
   }
 }
@@ -782,6 +850,7 @@ export const stage = Effect.fnUntraced(function* (
   normalMaps: Readonly<Record<string, Texture>>,
   held: ReadonlyMap<Uint8Array, Texture>,
   panoramas: Readonly<Record<string, Panorama>>,
+  instances: WeakMap<object, Instances>,
   roles: Readonly<Record<string, "texture" | "normalMap">> = {},
 ) {
   const failed = failedSource(source)
@@ -883,6 +952,29 @@ export const stage = Effect.fnUntraced(function* (
     }
     staged.set(name, { mesh, pieces, names })
   }
+  const nativeStage = nativeStages.get(staging)
+  const surfaces = new WeakMap<ReadonlyArray<Thing>, Surfaces | null>()
+  const retained = (world: World<string, string>, used: Pictures) => {
+    // Orthographic depth and sun shadows depend on the transformed bounds. Frame textures
+    // have their own numbering and usage checks, and must be resolved on each draw.
+    if (
+      nativeStage === undefined ||
+      world.camera.projection.kind !== "perspective" ||
+      world.light?.shadow !== undefined ||
+      used.inputs.size !== 0
+    ) {
+      return undefined
+    }
+    const frame = instances.get(world)
+    if (frame === undefined) return undefined
+    let held = surfaces.get(frame.base)
+    if (held === undefined) {
+      held = surfacesOf(frame.base, staged, used)
+      surfaces.set(frame.base, held)
+    }
+    if (held === null) return undefined
+    return frame.moved.length === 0 ? held.rows : nativeStage.place(held.rows, placements(frame, held.offsets))
+  }
   type Shot = World<string, string> | Exposures<string, string>
   const prepareFrame = Effect.fnUntraced(function* (
     canvas: Pick<Pixels.Canvas, "width" | "height">,
@@ -912,7 +1004,7 @@ export const stage = Effect.fnUntraced(function* (
       uses: new Map(Object.entries(roles)),
     }
     const draw = (world: World<string, string>, prefix: string) =>
-      frameOf(world, canvas.width, canvas.height, staged, used, prefix)
+      frameOf(world, canvas.width, canvas.height, staged, used, prefix, retained(world, used))
     const frames = yield* Effect.try({
       try: () =>
         "exposures" in shot
@@ -929,7 +1021,6 @@ export const stage = Effect.fnUntraced(function* (
     const colors = inputNames.map((name) => used.uses.get(name) !== "normalMap")
     return { frames, colors }
   })
-  const nativeStage = nativeStages.get(staging)
   return {
     fill: (canvas: Pixels.Canvas, shot: Shot, inputs: Pixels.Inputs) => {
       const entries = [...inputs.entries()]
@@ -954,7 +1045,7 @@ export const stage = Effect.fnUntraced(function* (
         ? undefined
         : (size: Pick<Pixels.Canvas, "width" | "height">, shot: Shot, inputNames: ReadonlyArray<string>) =>
             prepareFrame(size, shot, inputNames).pipe(
-              Effect.map(({ frames, colors }) => ({ stage: nativeStage, frames, colors })),
+              Effect.map(({ frames, colors }) => ({ stage: nativeStage.renderer, frames, colors })),
             ),
   }
 })

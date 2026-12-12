@@ -1,7 +1,7 @@
 import * as Copies from "../internal/instances.ts"
 import * as Space from "../space.ts"
 import * as Spatial from "../internal/space-math.ts"
-import { name as spaceName } from "./space.ts"
+import { name as spaceName, WorldBindings } from "./space.ts"
 import type * as Component from "effect/ui/Component"
 import * as MessageLog from "effect/ui/MessageLog"
 import * as Renderer from "effect/ui/Renderer"
@@ -334,6 +334,7 @@ const decodeMesh = Schema.decodeUnknownEffect(Space.Thing)
 const decodePoint = Schema.decodeUnknownEffect(Space.PointLight)
 const decodeSpot = Schema.decodeUnknownEffect(Space.SpotLight)
 const decodeAim = Schema.decodeUnknownEffect(Aim)
+const isWorldBindings = Schema.is(Schema.instanceOf(WorldBindings))
 const decodeWorld = Schema.decodeUnknownEffect(Space.World)
 const decodeExposures = Schema.decodeUnknownEffect(Space.Exposures)
 // The world carries its lamps in world coordinates. Only walk a placement path for
@@ -603,12 +604,12 @@ const sceneNodeOf = Effect.fnUntraced(function* (
     }
     case "space":
     case "pixels": {
-      let params: Space.World<string, string> | Space.Exposures<string, string> | undefined
+      let shot: Space.World<string, string> | Space.Exposures<string, string> | undefined
       const inputs: Array<unknown> = []
       const names: Array<string> = []
       for (const [child, at] of visible(node.children, view)) {
-        if (node.tag === "space" && params === undefined) {
-          params = yield* spatialParams(child, at)
+        if (node.tag === "space" && shot === undefined) {
+          shot = yield* spatialParams(child, at)
           continue
         }
         if (child._tag !== "Element" || child.tag !== "texture") {
@@ -628,14 +629,21 @@ const sceneNodeOf = Effect.fnUntraced(function* (
       }
       const check = Sources.isBindings(bindings) ? bindings.values[0]?.[Sources.CheckInputs] : undefined
       if (check !== undefined) yield* check(names).pipe(Effect.mapError((reason) => new SceneTreeError({ reason })))
-      if (node.tag === "space" && params === undefined) return yield* treeError("h.space needs one world")
+      if (node.tag === "space" && shot === undefined) return yield* treeError("h.space needs one world")
+      const params =
+        shot !== undefined &&
+        isWorldBindings(bindings) &&
+        !("exposures" in shot) &&
+        shot.things.every((part) => "mesh" in part)
+          ? bindings.source.with(shot).params
+          : shot
       const pixels = {
         ...fieldsOf(node.props["paint"]),
         ...(params === undefined ? {} : { params }),
         _tag: "Pixels",
         ...(inputs.length === 0 ? {} : { inputs }),
       }
-      if (params !== undefined) DrawnBy.worlds.set(pixels, "exposures" in params ? params.exposures[0] : params)
+      if (shot !== undefined) DrawnBy.worlds.set(pixels, "exposures" in shot ? shot.exposures[0] : shot)
       return pixels
     }
     case "texture":

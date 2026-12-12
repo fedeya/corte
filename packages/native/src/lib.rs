@@ -1,3 +1,5 @@
+#[cfg(libav)]
+mod av;
 mod font;
 mod record;
 mod region;
@@ -20,7 +22,7 @@ use napi_derive::napi;
 use video_skia::layer_filters::{LayerFilter, Placement};
 use video_skia::runtime_shader;
 use video_skia::{
-    Assets, Color, Drawing, Gpu, GpuContext, Picture, Rasterizer, SpaceBridge, SpaceInputImage,
+    Assets, Color, Drawing, Gpu, GpuContext, Picture, Rasterizer, Readback, SpaceBridge, SpaceInputImage,
     scene,
 };
 
@@ -53,7 +55,7 @@ impl Surfaces {
         size: Size,
         make: impl FnOnce() -> anyhow::Result<Rasterizer>,
         drawing: Drawing<'_>,
-        background: Option<Color>,
+        readback: Readback,
         mut pixels: Vec<u8>,
     ) -> Result<Vec<u8>> {
         let mut renderer = match self.0.iter().position(|(cached, _)| *cached == size) {
@@ -61,9 +63,13 @@ impl Surfaces {
             None => make().map_err(failure)?,
         };
         // Every pixel is read over: a buffer used before needs no clearing.
-        pixels.resize(renderer.frame_bytes(), 0);
+        let bytes = match readback {
+            Readback::Rgba(_) => renderer.frame_bytes(),
+            Readback::Yuv420(_) => yuv420_bytes(size.0 as u32, size.1 as u32),
+        };
+        pixels.resize(bytes, 0);
         renderer
-            .draw(drawing, &mut pixels, background)
+            .draw(drawing, &mut pixels, readback)
             .map_err(failure)?;
         const BUDGET: usize = 32 * 1024 * 1024;
         if renderer.frame_bytes() <= BUDGET {
@@ -219,16 +225,18 @@ pub fn open_gpu() -> AsyncTask<OpenGpu> {
 
 #[derive(Clone, Copy)]
 enum Output {
-    Rgba { background: Option<Color> },
+    Pixels(Readback),
     Png,
+}
+
+// CSS packs alpha last, Skia takes ARGB. Both readback formats use the same background.
+fn background_color(rgba: u32) -> Color {
+    Color::new(rgba.rotate_right(8))
 }
 
 impl Output {
     fn rgba(rgba: Option<u32>) -> Self {
-        Self::Rgba {
-            // CSS packs alpha last, Skia takes ARGB.
-            background: rgba.map(|c| Color::new(c.rotate_right(8))),
-        }
+        Self::Pixels(Readback::Rgba(rgba.map(background_color)))
     }
 }
 
@@ -609,9 +617,9 @@ impl Task for Render {
             space_inputs_cpu: &space_inputs_cpu,
         };
         let (width, height) = self.size;
-        let background = match self.output {
-            Output::Rgba { background } => background,
-            Output::Png => None,
+        let readback = match self.output {
+            Output::Pixels(readback) => readback,
+            Output::Png => Readback::Rgba(None),
         };
         let buffer = std::mem::take(&mut self.buffer);
         let pixels = if let Some(worker) = worker {
@@ -619,7 +627,7 @@ impl Task for Render {
                 self.size,
                 || Rasterizer::gpu(&worker.context, width, height),
                 drawing,
-                background,
+                readback,
                 buffer,
             )
         } else {
@@ -628,7 +636,7 @@ impl Task for Render {
                     self.size,
                     || Rasterizer::cpu(width, height),
                     drawing,
-                    background,
+                    readback,
                     buffer,
                 )
             })
@@ -636,7 +644,7 @@ impl Task for Render {
         // Return the worker before CPU-only PNG encoding runs.
         drop(lent);
         let bytes = match self.output {
-            Output::Rgba { .. } => pixels,
+            Output::Pixels(_) => pixels,
             Output::Png => {
                 video_skia::encode_png(&pixels, width as u32, height as u32).map_err(failure)?
             }
@@ -689,10 +697,11 @@ impl SkiaText {
         Ok(Self { assets })
     }
 
-    /// Text laid out as a paragraph, as it's drawn: its lines, broken no wider than `width`, each
-    /// run's piece of each line and each cluster, in bytes of the laid text. With `inspect`, where
-    /// each line puts ink; with `origins`, where each line starts on its baseline, each cluster's
-    /// outline there.
+    /// Text laid out as a paragraph, as it's drawn: its lines, broken no wider than `width`, and
+    /// each run's piece of each line, in bytes of the laid text. With `inspect`, each cluster and
+    /// where each line puts ink; with `origins`, where each line starts on its baseline, each
+    /// cluster and its outline there. Without either it gives no clusters: a paragraph is laid out
+    /// for its lines many times a frame, and a cluster each is most of what that would cost.
     #[napi]
     pub fn lay(
         &self,
@@ -722,11 +731,8 @@ impl SkiaText {
                 .collect()
         });
         let sizes: Vec<f32> = runs.iter().map(|run| run.size as f32).collect();
-        let detail = if inspect || origins.is_some() {
-            Some(self.assets.text_detail(&laid, &sizes, origins.as_deref()))
-        } else {
-            None
-        };
+        let detailed = inspect || origins.is_some();
+        let detail = detailed.then(|| self.assets.text_detail(&laid, &sizes, origins.as_deref()));
         let lines = laid
             .lines
             .iter()
@@ -742,6 +748,8 @@ impl SkiaText {
                         .iter()
                         .map(|piece| LaidPiece {
                             run: piece.run as u32,
+                            start: piece.text.start as u32,
+                            end: piece.text.end as u32,
                             x: f64::from(piece.x),
                             width: f64::from(piece.width),
                             advance: f64::from(piece.advance),
@@ -750,6 +758,7 @@ impl SkiaText {
                     clusters: line
                         .clusters
                         .iter()
+                        .filter(|_| detailed)
                         .enumerate()
                         .map(|(at, cluster)| LaidCluster {
                             run: cluster.run as u32,
@@ -793,6 +802,9 @@ pub struct LayRun {
 #[napi(object, object_from_js = false)]
 pub struct LaidPiece {
     pub run: u32,
+    /// Its stretch of the laid text, in bytes.
+    pub start: u32,
+    pub end: u32,
     pub x: f64,
     pub width: f64,
     pub advance: f64,
