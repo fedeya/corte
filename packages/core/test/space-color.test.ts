@@ -1,8 +1,9 @@
+import { source as spaceSource } from "../src/internal/space-source.ts"
 import { expect, it } from "@effect/vitest"
 import { Effect } from "effect"
 import { Space } from "corte-video"
 import { services } from "../../../tests/support.ts"
-import { spaceReady } from "../../../tests/space-support.ts"
+import { spaceReady, shutter } from "../../../tests/space-support.ts"
 import { PrepareId } from "../src/internal/sources.ts"
 
 // Color in 3D: every color named comes in as sRGB and is lit as linear light, then encoded back
@@ -20,7 +21,7 @@ const checker = (size: number): Space.Texture => {
 
 const gray: Space.Texture = { width: 1, height: 1, rgba: new Uint8Array([128, 64, 200, 255]) }
 
-const World = Space.source("World", {
+const World = spaceSource("World", {
   meshes: { card: Space.plane({ width: 2, height: 2 }) },
   textures: { checker: checker(64), gray },
 })
@@ -157,7 +158,7 @@ it.effect.skipIf(!spaceReady)("refuses a shutter whose moments ask for different
     const canvas = { width: 4, height: 4, rgba: new Uint8Array(64) }
     const source = yield* World[PrepareId]
     for (const look of [{ tone: "agx" as const }, { exposure: 1 }]) {
-      const mixed = Space.shutter({ samples: 2 }, (offset) => ({ camera, things: [], ...(offset > 0 ? look : {}) }))
+      const mixed = shutter({ samples: 2 }, (offset) => ({ camera, things: [], ...(offset > 0 ? look : {}) }))
       const refused = yield* Effect.flip(source.fill(canvas, mixed))
       expect(refused.message).toContain("same tone and exposure")
     }

@@ -1,3 +1,4 @@
+import { source as spaceSource } from "../src/internal/space-source.ts"
 import { expect, it } from "@effect/vitest"
 import { Effect, Exit, Schema } from "effect"
 import { Scene, Space } from "corte-video"
@@ -119,7 +120,7 @@ it.effect("takes gradient stops and dither palettes made in a loop, and needs a 
   }),
 )
 
-const Card = Space.source("Card", { meshes: { card: Space.plane({ width: 4, height: 4 }) } })
+const Card = spaceSource("Card", { meshes: { card: Space.plane({ width: 4, height: 4 }) } })
 
 it.effect.skipIf(!spaceReady)("colors things in 3D the same way", () =>
   Effect.gen(function* () {

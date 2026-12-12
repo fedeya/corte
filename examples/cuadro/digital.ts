@@ -362,36 +362,51 @@ export const Triangles: Part<typeof TriangleMarks.Type> = (h, now, ctx, marks) =
   const box = { x: 0, y: 0, width, height }
   // The teapot pops in where the facets go smooth.
   const appear = Animation.progress(now, { start: marks.smooth, length: "0.91 seconds" }, { easing: teapotPop })
-  const floor: ReadonlyArray<StageThing> = Array.from({ length: 144 }, (_, index) => ({
-    mesh: "box",
-    position: [(index % 12) - 5.5, -0.1, Math.floor(index / 12) - 5.5],
-    scale: [1, 0.2, 1],
-    color: ((index % 12) + Math.floor(index / 12)) % 2 === 0 ? red : yellow,
-  }))
+  const floor: ReadonlyArray<StageThing> = Array.from({ length: 144 }, (_, index) =>
+    Stage.mesh
+      .source("box")
+      .position([(index % 12) - 5.5, -0.1, Math.floor(index / 12) - 5.5])
+      .scale([1, 0.2, 1])
+      .material({ color: ((index % 12) + Math.floor(index / 12)) % 2 === 0 ? red : yellow }),
+  )
   const things: ReadonlyArray<StageThing> = [
     ...floor,
     ...(!smooth
       ? []
       : [
-          {
-            mesh: "teapot",
-            position: [0, 0, 0],
-            rotation: [0, 160 + seconds * 18, 0],
-            scale: Math.max(0.001, 1.25 * appear),
-            color: "#FFFFFF",
-          } satisfies StageThing,
+          Stage.mesh
+            .source("teapot")
+            .position([0, 0, 0])
+            .rotation([0, 160 + seconds * 18, 0])
+            .scale(Math.max(0.001, 1.25 * appear)) satisfies StageThing,
         ]),
-    { mesh: smooth ? "ball" : "ballLow", position: sphere, scale: 2.2, color: "#3D8BFF" },
-    { mesh: smooth ? "ball" : "ballLow", position: [-3.1, 0.45, 0.9], scale: 0.9, color: "#FF4F5E" },
-    { mesh: smooth ? "vase" : "vaseLow", position: [-1.9, 0, 3.2], scale: 1.4, color: "#2BD47D" },
-    {
-      mesh: "star",
-      position: [3.4, 2.3 + 0.25 * Math.sin(seconds * 2.5), 1.0],
-      rotation: [0, seconds * 90, 0],
-      scale: 1.4,
-      color: "#A970FF",
-    },
-    { mesh: "box", position: [0.3, 0.45, 4.8], rotation: [0, 30 + seconds * 15, 0], scale: 0.9, color: "#FF9F1C" },
+    Stage.mesh
+      .source(smooth ? "ball" : "ballLow")
+      .position(sphere)
+      .scale(2.2)
+      .material({ color: "#3D8BFF" }),
+    Stage.mesh
+      .source(smooth ? "ball" : "ballLow")
+      .position([-3.1, 0.45, 0.9])
+      .scale(0.9)
+      .material({ color: "#FF4F5E" }),
+    Stage.mesh
+      .source(smooth ? "vase" : "vaseLow")
+      .position([-1.9, 0, 3.2])
+      .scale(1.4)
+      .material({ color: "#2BD47D" }),
+    Stage.mesh
+      .source("star")
+      .position([3.4, 2.3 + 0.25 * Math.sin(seconds * 2.5), 1.0])
+      .rotation([0, seconds * 90, 0])
+      .scale(1.4)
+      .material({ color: "#A970FF" }),
+    Stage.mesh
+      .source("box")
+      .position([0.3, 0.45, 4.8])
+      .rotation([0, 30 + seconds * 15, 0])
+      .scale(0.9)
+      .material({ color: "#FF9F1C" }),
   ]
   const label = (point: readonly [number, number, number], text: string, preferred: 1 | -1, shown: number) => {
     let side = preferred
@@ -464,8 +479,13 @@ export const Triangles: Part<typeof TriangleMarks.Type> = (h, now, ctx, marks) =
         }),
       })
       .geometry(full),
-    h.pixels
-      .source(Stage.with({ camera, light: { direction: [-0.9, 1.4, -0.5], ambient: 0.17 }, things }))
+    h.space
+      .source(
+        Stage.world
+          .camera(camera)
+          .environment({ light: { direction: [-0.9, 1.4, -0.5], ambient: 0.17 } })
+          .children(things),
+      )
       .geometry(full),
     ...label(
       [0, 1.45, 0],

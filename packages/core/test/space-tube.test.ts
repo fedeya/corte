@@ -1,3 +1,4 @@
+import { source as spaceSource } from "../src/internal/space-source.ts"
 import { expect, it } from "@effect/vitest"
 import { Effect } from "effect"
 import { Space } from "corte-video"
@@ -449,7 +450,7 @@ const quarters: Space.Texture = {
   sampling: "pixelated",
 }
 
-const Tubes = Space.source("tubes", {
+const Tubes = spaceSource("tubes", {
   meshes: {
     rail: Space.tube({
       points: [

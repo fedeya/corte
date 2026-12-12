@@ -1,3 +1,4 @@
+import { source as spaceSource } from "../src/internal/space-source.ts"
 import { expect, it } from "@effect/vitest"
 import { Effect } from "effect"
 import { Space } from "corte-video"
@@ -192,7 +193,7 @@ it.effect.skipIf(!spaceReady)(
       const { surfaces: _filed, ...filed } = yield* MeshFiles.glb(relieved({ tangents: true }))
       const { surfaces: _made, ...made } = yield* MeshFiles.glb(relieved())
       const vertices = card.positions.length / 3
-      const World = Space.source("Relief", {
+      const World = spaceSource("Relief", {
         // A card whose own surface says to lay its map at no depth.
         meshes: {
           card,
@@ -293,7 +294,7 @@ it.effect.skipIf(!spaceReady)(
       expect(yield* lit(right, { normalMap: "ripples" }, ripples)).toBe(yield* lit(right, { normalMap: "right" }))
       expect(yield* lit(right, { texture: "ripples" }, ripples)).toBeGreaterThan(0)
       // So it is in a source that holds no normal map of its own: its meshes have tangents anyway.
-      const plain = yield* Space.source("Plain", { meshes: { card } })[PrepareId]
+      const plain = yield* spaceSource("Plain", { meshes: { card } })[PrepareId]
       const plainLit = (thing: Partial<Space.Thing>) =>
         Effect.gen(function* () {
           const canvas = { width: 40, height: 40, rgba: new Uint8Array(40 * 40 * 4) }
@@ -357,7 +358,7 @@ it.effect.skipIf(!spaceReady)("refuses tangents that aren't four numbers a verte
   Effect.gen(function* () {
     const card = Space.plane()
     const wrong = (tangents: Float32Array) =>
-      Effect.flip(Space.source("Tangents", { meshes: { card: { ...card, tangents } } })[PrepareId])
+      Effect.flip(spaceSource("Tangents", { meshes: { card: { ...card, tangents } } })[PrepareId])
     const three = yield* wrong(new Float32Array(12).fill(1))
     expect(three.message).toContain("Its tangents are 12 numbers; its 4 vertices need four each")
     const none = yield* wrong(new Float32Array(16))
@@ -372,6 +373,6 @@ it.effect.skipIf(!spaceReady)("refuses tangents that aren't four numbers a verte
     expect(upright.message).toContain("not along its normal")
     // Four a vertex, each a direction and a side, draw.
     const given = Float32Array.from({ length: 16 }, (_, index) => (index % 4 === 1 ? 0 : 1))
-    yield* Space.source("Tangents", { meshes: { card: { ...card, tangents: given } } })[PrepareId]
+    yield* spaceSource("Tangents", { meshes: { card: { ...card, tangents: given } } })[PrepareId]
   }).pipe(Effect.provide(services)),
 )

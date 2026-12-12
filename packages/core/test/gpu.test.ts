@@ -1,3 +1,5 @@
+import { shutter } from "../../../tests/space-support.ts"
+import { source as spaceSource } from "../src/internal/space-source.ts"
 import * as Gpu from "../../core/src/internal/gpu.ts"
 import { expect, it } from "@effect/vitest"
 import { Effect } from "effect"
@@ -36,7 +38,7 @@ const recording = (color: readonly [number, number, number, number]) => {
   return { gpu, asked }
 }
 
-const Room = Space.source("Room", { meshes: { cube: Space.box(), floor: Space.plane() } })
+const Room = spaceSource("Room", { meshes: { cube: Space.box(), floor: Space.plane() } })
 
 it.effect("fails a world with why, when the GPU it's given has nothing to draw on", () =>
   Effect.gen(function* () {
@@ -53,7 +55,7 @@ it.effect("stages a world's meshes on the GPU it's given, and hands it each expo
   Effect.gen(function* () {
     const { gpu, asked } = recording([10, 20, 30, 255])
     const canvas = { width: 3, height: 2, rgba: new Uint8Array(24) }
-    const world: Space.World<Space.MeshName<typeof Room>> = {
+    const world: Space.World<"cube" | "floor"> = {
       camera: { position: [0, 2, 6], target: [0, 0, 0], projection: { kind: "perspective", fov: 40 } },
       things: [
         { mesh: "cube", color: "#FFFFFF" },
@@ -61,7 +63,7 @@ it.effect("stages a world's meshes on the GPU it's given, and hands it each expo
       ],
     }
     yield* Effect.gen(function* () {
-      yield* (yield* Room[PrepareId]).fill(canvas, Room.with(Space.shutter({ samples: 3 }, () => world)).params)
+      yield* (yield* Room[PrepareId]).fill(canvas, Room.with(shutter({ samples: 3 }, () => world)).params)
     }).pipe(Effect.provideService(Gpu.Gpu, gpu))
     expect(asked.meshes).toBe(2)
     expect(asked.frames[0]?.length).toBe(3)

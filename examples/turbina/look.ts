@@ -1,6 +1,6 @@
 import { Cut, Moment, Scene, type Space, Video } from "corte-video"
 import { Duration, Option } from "effect"
-import { type Mesh, Pampa } from "./world.ts"
+import type { Pampa } from "./world.ts"
 import { Viaje, type Trip } from "./shaders.ts"
 import { height, width } from "./timeline.ts"
 import { Bungee, Inter } from "./fonts.ts"
@@ -107,15 +107,15 @@ export const Vane = (h: Video.H) =>
  * A world of the pampa, with the textures its frame paints: Spot's skin, the vane, and any screens.
  * It fills what holds it, or stands in `box`, as a screen in the picture does.
  */
-export const PampaView = (
+export const PampaView = <R, Clock extends boolean>(
   h: Video.H,
-  world: Space.World<Mesh> | Space.Exposures<Mesh>,
+  world: Space.Picture<typeof Pampa, R, Clock>,
   textures: { readonly skin: Video.Texture },
   box?: typeof frameBox,
 ) =>
-  h.pixels
-    .source(Pampa.with(world), { vane: Vane(h), ...textures })
+  h.space
     .geometry(box === undefined ? full : { at: { x: box.x, y: box.y }, width: box.width, height: box.height })
+    .source(world, { vane: Vane(h), ...textures })
 
 /** `content` seen through the trip: drawn first to a texture, then bent by `Viaje`. */
 export const TripView = (h: Video.H, params: Trip, content: ReadonlyArray<Video.Content>, resolution = 1) =>

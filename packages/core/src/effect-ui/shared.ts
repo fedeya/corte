@@ -1,9 +1,8 @@
+import { Time, TimeAt, Shutter, decodeShutter, type ShutterOptions } from "./samples.ts"
 import * as Component from "effect/ui/Component"
 import type * as View from "effect/ui/View"
 import * as Schema from "effect/Schema"
 import * as Clock from "../internal/clock.ts"
-import * as Rate from "../internal/rate.ts"
-import * as MomentValue from "../moment.ts"
 import * as Metrics from "../text/metrics.ts"
 import { component, type Drawn, type Group, type H, type Size, SizeProvider, measured } from "./elements.ts"
 
@@ -18,15 +17,7 @@ export { type Edge, frame, makeNow, Now, posterize, since, type Window, within }
 type Now = Clock.Now
 const Now = Clock.Now
 
-/**
- * The moment of the stretch a component is in: `reads: { time: Video.Time }`, then `h.reads.time`.
- * VideoUI puts one above everything it draws, and `Video.during` and `Video.at` give a part of the
- * tree a moment of its own. Rendering a reader with no moment above it doesn't type-check.
- *
- * @category shared state
- */
-export const Time = Component.sharedKey({ name: "TimeProvider", schema: Now })
-
+export { Time, TimeAt } from "./samples.ts"
 /**
  * The film's loaded fonts, to lay text out with `Text.layout`: `reads: { fonts: Video.Fonts }`,
  * then `h.reads.fonts`. VideoUI shares them with every frame. When drawing a view alone, pass the value
@@ -53,15 +44,6 @@ export type Timed = Component.Shared<"TimeProvider">
 export type Provided = Timed | Component.Shared<"FontsProvider"> | Component.Shared<"SizeProvider">
 
 // The owners, each named for the key it adopts, so a reader finds the nearest one, whichever.
-
-/** Starts a timeline of its own at `now`: the root of a frame, or a part drawn at another moment. */
-export const TimeAt = component({
-  name: "TimeProvider",
-  props: Schema.Struct({ now: Now }),
-  model: Schema.Struct({}),
-  message: Schema.Never,
-  shares: { key: Time, schema: Now, value: ({ props }) => props.now },
-}).make({ init: () => ({}), update: {}, parts: (p) => ({ now: p.props.now }) })
 
 // A window's props, as they cross the runtime: the window read once, and for `Video.at`, how far
 // into it to draw.
@@ -292,44 +274,6 @@ export function at<Msg, R = never>(
     key: keyOf(options, "at", read),
     props: age === undefined ? read : { ...read, age },
     view: ({ now }) => draw(now),
-  })
-}
-
-const ShutterOptions = Schema.Struct({
-  open: Schema.optional(Schema.Finite.check(Schema.isBetween({ minimum: 0, maximum: 1 }))),
-  samples: Schema.optional(Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 64 }))),
-})
-const decodeShutter = Schema.decodeUnknownSync(ShutterOptions)
-
-const Shutter = component({
-  name: "Shutter",
-  props: ShutterOptions,
-  model: Schema.Null,
-  message: Schema.Never,
-  reads: { time: Time },
-}).make({
-  init: () => null,
-  update: {},
-  parts: ({ reads: { time }, props: { open = 0.5, samples = 8 } }) => ({ exposures: exposuresAt(time, open, samples) }),
-})
-
-// The samples of an exposure centered on the frame, each a moment between two frames: counted in
-// frames, as a shutter's opening is a share of one, and kept inside the stretch.
-const exposuresAt = (time: Now, open: number, samples: number): ReadonlyArray<Now> => {
-  const { fps, at } = time
-  const frame = time.age * fps
-  const left = time.remaining * fps
-  if (open === 0 || samples === 1 || frame < 0 || left <= 0) return [time]
-  const first = Math.max(0, frame - open / 2)
-  const last = frame + Math.min(left, open / 2)
-  return Array.from({ length: samples }, (_, index) => {
-    const moved = first + ((last - first) * (index + 0.5)) / samples - frame
-    return {
-      age: time.age + moved / fps,
-      remaining: time.remaining - moved / fps,
-      fps,
-      at: MomentValue.fromFlicksUnsafe(Rate.shift(at.flicks, moved, fps)),
-    }
   })
 }
 

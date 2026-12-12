@@ -1,9 +1,10 @@
+import { source as spaceSource } from "../src/internal/space-source.ts"
 import { expect, it } from "@effect/vitest"
 import { Effect, FileSystem, Path } from "effect"
 import { ChildProcess, ChildProcessSpawner } from "effect/process"
 import { Space } from "corte-video"
 import { services } from "../../../tests/support.ts"
-import { spaceReady } from "../../../tests/space-support.ts"
+import { spaceReady, shutter } from "../../../tests/space-support.ts"
 import * as MeshFiles from "../src/internal/mesh-files.ts"
 import { PrepareId } from "../src/internal/sources.ts"
 
@@ -24,7 +25,7 @@ const meshes = {
   floor: Space.plane({ width: 20, height: 20 }),
   card: Space.plane({ width: 2, height: 2 }),
 }
-const World = Space.source("World", { meshes, textures: { flag } })
+const World = spaceSource("World", { meshes, textures: { flag } })
 
 /** A world drawn into a fresh canvas `width` by `height`. */
 const drawn = (shot: Space.World | Space.Exposures, width = 100, height = width) =>
@@ -243,7 +244,7 @@ it.effect.skipIf(!spaceReady)("reads image files into textures with FFmpeg", () 
         file,
       ]),
     )
-    const Pictured = Space.source("Pictured", {
+    const Pictured = spaceSource("Pictured", {
       meshes,
       textures: { green: Space.image(file), gone: Space.image(path.join(directory, "gone.png")) },
     })
@@ -254,7 +255,7 @@ it.effect.skipIf(!spaceReady)("reads image files into textures with FFmpeg", () 
       reason: { _tag: "PartUnreadableError", part: "gone", cause: { reason: { _tag: "TextureUnreadableError" } } },
     })
     expect(failed.message).toContain('Cannot load "gone"')
-    const Green = Space.source("Green", { meshes, textures: { green: Space.image(file) } })
+    const Green = spaceSource("Green", { meshes, textures: { green: Space.image(file) } })
     const canvas = { width: 10, height: 10, rgba: new Uint8Array(400) }
     yield* (yield* Green[PrepareId]).fill(canvas, {
       camera: { position: [0, 0, 5], projection: { kind: "orthographic", height: 2 } },
@@ -312,7 +313,7 @@ it.effect.skipIf(!spaceReady)("averages exposures, so what moves blurs along its
       things: [{ mesh: "cube", position: [offset * 0.8, 0, 0], color: "#FFFFFF" }],
     })
     const still = yield* drawn(at(0))
-    const moving = yield* drawn(Space.shutter({ samples: 8, open: 1 }, at))
+    const moving = yield* drawn(shutter({ samples: 8, open: 1 }, at))
     const alphas = (rgba: Uint8Array) => rgba.filter((_, index) => index % 4 === 3)
     // Wider, and partly clear at the ends of its path.
     expect(alphas(moving.canvas.rgba).filter((alpha) => alpha > 0).length).toBeGreaterThan(

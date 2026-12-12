@@ -1,3 +1,5 @@
+import * as Space from "../space.ts"
+import { name as spaceName } from "./space.ts"
 import type * as Component from "effect/ui/Component"
 import * as MessageLog from "effect/ui/MessageLog"
 import * as Renderer from "effect/ui/Renderer"
@@ -284,6 +286,108 @@ const leafTags = {
 // What an element's methods set, such as its geometry and its style: the fields of its node.
 const fieldsOf = (paint: unknown): object => (typeof paint === "object" && paint !== null ? paint : {})
 
+const Placement = Schema.Struct({
+  position: Space.Thing.fields.position,
+  rotation: Space.Thing.fields.rotation,
+  scale: Space.Thing.fields.scale,
+  target: Space.Thing.fields.target,
+  up: Space.Thing.fields.up,
+})
+const Aim = Schema.Union([
+  Schema.Struct({ local: Space.PointLight.fields.position, world: Schema.optionalKey(Schema.Never) }),
+  Schema.Struct({ world: Space.PointLight.fields.position, local: Schema.optionalKey(Schema.Never) }),
+])
+type Light = NonNullable<Space.World["lights"]>[number]
+type SpatialPart = Space.Thing | Space.Group
+const decodePlacement = Schema.decodeEffect(Placement)
+const decodeMesh = Schema.decodeUnknownEffect(Space.Thing)
+const decodePoint = Schema.decodeUnknownEffect(Space.PointLight)
+const decodeSpot = Schema.decodeUnknownEffect(Space.SpotLight)
+const decodeAim = Schema.decodeUnknownEffect(Aim)
+const decodeWorld = Schema.decodeUnknownEffect(Space.World)
+const decodeExposures = Schema.decodeUnknownEffect(Space.Exposures)
+// Mesh groups stay nested for the GPU. Lights share the very same placements,
+// including nonuniform scales and a group's world-facing target.
+const spatialParts = Effect.fnUntraced(function* (
+  nodes: ReadonlyArray<Renderer.ServerNode>,
+  parent: string,
+  placements: ReadonlyArray<Space.Placement>,
+  lights: Array<Light>,
+): Effect.fn.Return<Array<SpatialPart>, SceneTreeError> {
+  const things: Array<SpatialPart> = []
+  for (const [node, at] of visible(nodes, parent)) {
+    if (node._tag !== "Element") return yield* treeError("A Space group takes meshes, lights and groups", at)
+    const here = drawnIn(node, at)
+    const invalid = (e: Schema.SchemaError) => treeError(`${node.tag}: ${e.message}`, Host.ownerOf(node) ?? here)
+    if (node.tag !== "space-group" && node.children.length > 0) {
+      return yield* treeError("Only a Space group can have parts", here)
+    }
+    const props = node.props
+    switch (node.tag) {
+      case "space-group": {
+        const placement = yield* decodePlacement(props).pipe(Effect.mapError(invalid))
+        const nested = yield* spatialParts(node.children, here, [...placements, placement], lights)
+        things.push({ ...placement, things: nested })
+        break
+      }
+      case "space-mesh": {
+        const paint = fieldsOf(props["material"])
+        const value = {
+          ...props,
+          color: "color" in paint ? paint.color : "#FFFFFF",
+          ...("texture" in paint ? { texture: paint.texture } : {}),
+          ...("normalMap" in paint ? { normalMap: paint.normalMap } : {}),
+        }
+        things.push(yield* decodeMesh(value).pipe(Effect.mapError(invalid)))
+        break
+      }
+      case "space-point": {
+        const lamp = yield* decodePoint({ ...props, kind: "point" }).pipe(Effect.mapError(invalid))
+        lights.push({ ...lamp, position: Space.placement(placements)(lamp.position) })
+        break
+      }
+      case "space-spot": {
+        const lamp = yield* decodeSpot({ ...props, kind: "spot" }).pipe(Effect.mapError(invalid))
+        const aim = yield* decodeAim(props["point"]).pipe(Effect.mapError(invalid))
+        const place = Space.placement(placements)
+        const position = place(lamp.position)
+        const target = aim.world ?? place(aim.local)
+        if (position.every((x, i) => x === target[i])) {
+          return yield* treeError("Aim the spot light at a point other than its position", here)
+        }
+        lights.push({ ...lamp, position, target })
+        break
+      }
+      default:
+        return yield* treeError(
+          `A Space group can't contain ${node.tag}. Use a mesh, light or group from its catalog`,
+          here,
+        )
+    }
+  }
+  return things
+})
+
+const spatialWorld = Effect.fnUntraced(function* (node: VisibleNode, view: string) {
+  if (node._tag !== "Element" || node.tag !== "space-world") {
+    return yield* treeError("h.space.source takes a world with a camera", view)
+  }
+  const lights: Array<Light> = []
+  const at = drawnIn(node, view)
+  const things = yield* spatialParts(node.children, at, [], lights)
+  return { ...fieldsOf(node.props["environment"]), camera: node.props["camera"], things, lights }
+})
+
+const spatialParams = Effect.fnUntraced(function* (node: VisibleNode, view: string) {
+  const invalid = (e: Schema.SchemaError) => treeError(e.message, drawnIn(node, view))
+  if (node._tag === "Element" && node.tag === "space-samples") {
+    const exposures = []
+    for (const [world, at] of visible(node.children, view)) exposures.push(yield* spatialWorld(world, at))
+    return yield* decodeExposures({ exposures }).pipe(Effect.mapError(invalid))
+  }
+  return yield* decodeWorld(yield* spatialWorld(node, view)).pipe(Effect.mapError(invalid))
+})
+
 const sceneNodeOf = Effect.fnUntraced(function* (
   node: VisibleNode,
   view: string,
@@ -356,10 +460,16 @@ const sceneNodeOf = Effect.fnUntraced(function* (
         ...(node.tag === "linked-path" ? { commands: node.props["pathCommands"] } : {}),
         _tag: leafTags[node.tag],
       }
+    case "space":
     case "pixels": {
+      let params: unknown
       const inputs: Array<unknown> = []
       const names: Array<string> = []
       for (const [child, at] of visible(node.children, view)) {
+        if (node.tag === "space" && params === undefined) {
+          params = yield* spatialParams(child, at)
+          continue
+        }
         if (child._tag !== "Element" || child.tag !== "texture") {
           return yield* treeError("A video pixels element can only contain textures")
         }
@@ -377,7 +487,13 @@ const sceneNodeOf = Effect.fnUntraced(function* (
       }
       const check = Sources.isBindings(bindings) ? bindings.values[0]?.[Sources.CheckInputs] : undefined
       if (check !== undefined) yield* check(names).pipe(Effect.mapError((reason) => new SceneTreeError({ reason })))
-      return { ...fieldsOf(node.props["paint"]), _tag: "Pixels", ...(inputs.length === 0 ? {} : { inputs }) }
+      if (node.tag === "space" && params === undefined) return yield* treeError("h.space.source needs one world")
+      return {
+        ...fieldsOf(node.props["paint"]),
+        ...(params === undefined ? {} : { params }),
+        _tag: "Pixels",
+        ...(inputs.length === 0 ? {} : { inputs }),
+      }
     }
     case "texture":
       return yield* treeError("A video texture belongs directly inside a pixels element")
@@ -667,7 +783,7 @@ const compile = Effect.fnUntraced(function* (
   return Scene.Frame({ width, height, root: scoped(substituteGroup(group, decoded.root, placedSlots, slots)) })
 })
 
-const options = { budget: 0, elements: [name] } as const
+const options = { budget: 0, elements: [name, spaceName] } as const
 
 // What the message log says went wrong in a render: an instance that failed, and the Commands
 // instances issued from `init` or `update`, which a frame must not run.

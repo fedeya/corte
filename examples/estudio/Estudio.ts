@@ -42,7 +42,7 @@ const studio = (width: number, height: number): Space.Panorama => {
   return { width, height, rgb }
 }
 
-const Studio = Space.source("Studio", {
+const Studio = Space.make("Studio", {
   meshes: {
     table: Space.cylinder({ radius: 2.4, height: 0.2, segments: 96 }),
     ball: Space.sphere({ radius: 0.55, segments: 96, rings: 48 }),
@@ -51,44 +51,37 @@ const Studio = Space.source("Studio", {
   panoramas: { studio: studio(1024, 512) },
 })
 
-const Turntable = Video.view({
-  name: "Turntable",
+const Table = Studio.view({
+  name: "Table",
   reads: { time: Video.Time },
   view: (h) => {
     // A quarter turn over the shot.
     const turn = Animation.progress(h.reads.time) * 90
-    return h.pixels
-      .source(
-        Studio.with({
-          camera: { position: [0, 2.1, 6.2], target: [0, 0.55, 0], projection: { kind: "perspective", fov: 32 } },
-          sky: { kind: "panorama", panorama: "studio", blur: 0.5 },
-          occlusion: { radius: 0.5 },
-          tone: "neutral",
-          things: [
-            {
-              rotation: [0, turn, 0],
-              things: [
-                { mesh: "table", position: [0, -0.1, 0], color: "#77716B", material: { roughness: 0.45 } },
-                {
-                  mesh: "ball",
-                  position: [-1.35, 0.55, 0.5],
-                  color: "#FFFFFF",
-                  material: { roughness: 0.02, metalness: 1 },
-                },
-                {
-                  mesh: "ball",
-                  position: [1.35, 0.55, 0.5],
-                  color: "#E8B04A",
-                  material: { roughness: 0.3, metalness: 1 },
-                },
-                { mesh: "teapot", position: [0, 0, -0.7], color: "#D8CCBE" },
-              ],
-            },
-          ],
-        }),
+    return h.world
+      .camera({ position: [0, 2.1, 6.2], target: [0, 0.55, 0], projection: { kind: "perspective", fov: 32 } })
+      .environment({
+        sky: { kind: "panorama", panorama: "studio", blur: 0.5 },
+        occlusion: { radius: 0.5 },
+        tone: "neutral",
+      })
+      .children(
+        h.group
+          .rotation([0, turn, 0])
+          .children(
+            h.mesh.source("table").position([0, -0.1, 0]).material({ color: "#77716B", roughness: 0.45 }),
+            h.mesh.source("ball").position([-1.35, 0.55, 0.5]).material({ roughness: 0.02, metalness: 1 }),
+            h.mesh
+              .source("ball")
+              .position([1.35, 0.55, 0.5])
+              .material({ color: "#E8B04A", roughness: 0.3, metalness: 1 }),
+            h.mesh.source("teapot").position([0, 0, -0.7]).material({ color: "#D8CCBE" }),
+          ),
       )
-      .geometry({ width: "fill", height: "fill" })
   },
+})
+const Turntable = Video.view({
+  name: "Turntable",
+  view: (h) => h.space.source(Table(h, {})).geometry({ width: "fill", height: "fill" }),
 })
 
 export default Film.entry(

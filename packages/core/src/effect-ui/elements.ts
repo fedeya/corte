@@ -1,3 +1,5 @@
+import * as Spatial from "./space.ts"
+import { ShutterOptions, Shutter, TimeAt, decodeShutter } from "./samples.ts"
 import * as Component from "effect/ui/Component"
 import * as View from "effect/ui/View"
 import * as Schema from "effect/Schema"
@@ -895,6 +897,67 @@ class PixelsBuilder<Msg> extends Pixels<Msg> {
   }
 }
 
+interface SpaceStart<Msg> {
+  key(key: string): this
+  geometry(geometry: GeometryInput): this
+  id(id: string): this
+  style(style: EffectsInput & Input<typeof Scene.PixelsStyle>): this
+  /** A spatial world, with a video drawing for each of its catalog's inputs. */
+  source<
+    T extends Spatial.Catalog,
+    R,
+    Clock extends boolean,
+    const X extends { readonly [N in keyof X]: Texture<Msg, unknown> } = Record<never, never>,
+  >(
+    world: Spatial.Entry<T, "world", R, Clock>,
+    ...args: [keyof T["inputs"]] extends [never]
+      ? []
+      : string extends keyof T["inputs"]
+        ? [inputs?: X]
+        : [inputs: InputsOf<keyof NoInfer<T>["inputs"] & string, X> & Record<keyof NoInfer<T>["inputs"], unknown>]
+  ): [Clock] extends [never]
+    ? Pixels<Msg, R | TextureRequirements<X>>
+    : [Clock] extends [true]
+      ? SpacePicture<Msg, R | TextureRequirements<X>>
+      : Pixels<Msg, R | TextureRequirements<X>>
+}
+class SpacePicture<Msg, R = never> extends Pixels<Msg, R> {
+  declare readonly "~With"?: SpacePicture<Msg, R | this["~Add"]>
+  /** Sample the 3D subtree at the film's exposure times before tone mapping. Texture drawings are shared across samples. */
+  shutter(options: typeof ShutterOptions.Encoded): SpacePicture<Msg, R | Component.Shared<"TimeProvider">> {
+    return this.prop("exposure", decodeShutter(options))
+  }
+}
+class SpaceBuilder<Msg> extends SpacePicture<Msg> {
+  source<T extends Spatial.Catalog, R>(
+    world: Spatial.Entry<T, "world", R, boolean>,
+    inputs: Readonly<Record<string, Texture<Msg, unknown>>> = {},
+  ) {
+    const binding = world[Spatial.owner]
+    const node = merge(this, { source: binding.name }).prop("corte/bindings", new Sources.Bindings([binding]))
+    const held = world[Spatial.content]
+    return node.forward((finished) => {
+      const paint = finished.elementProps["paint"]
+      const key = typeof paint === "object" && paint !== null && "key" in paint ? paint.key : undefined
+      const sample = finished.elementProps["exposure"]
+      const scene =
+        sample === undefined
+          ? held
+          : WorldSamples.view(null, {
+              name: binding.name,
+              held,
+              options: decodeShutter(sample),
+              key: typeof key === "string" ? key : "",
+            })
+      return View.withContent(finished, [
+        scene,
+        ...Object.entries(inputs).map(([name, input]) =>
+          inputNode(name, input, JSON.stringify([binding.name, key, name])),
+        ),
+      ])
+    })
+  }
+}
 // The texture element is private to the UI adapter. Its children see the local size.
 class InputNode<Msg> extends View.ElementBuilder<Msg> {}
 
@@ -929,6 +992,7 @@ interface Tags<Msg> {
   readonly image: Needs<Image<Msg>, "source">
   readonly video: Needs<VideoClip<Msg>, "source" | "time", { readonly clip: "source" | "time" }>
   readonly pixels: PixelsStart<Msg>
+  readonly space: SpaceStart<Msg>
 }
 
 /**
@@ -955,6 +1019,7 @@ const vocabulary: View.Vocabulary<Elements> = {
     image: new Image("image"),
     video: new VideoClip("video"),
     pixels: new PixelsBuilder("pixels"),
+    space: new SpaceBuilder("space"),
   },
   textParents,
 }
@@ -1101,8 +1166,39 @@ const InputScope = component({
   },
 })
 
+// A camera samples the world under the same bounded clock as a video shutter.
+// The GPU combines those worlds before applying the exposure curve once.
+const WorldSamples = component({
+  name: "WorldSamples",
+  model: Schema.Null,
+  message: Schema.Never,
+  props: Schema.Struct({
+    name: Schema.String,
+    key: Schema.String,
+    options: ShutterOptions,
+    held: Schema.declare(isContent),
+  }),
+}).make({
+  init: () => null,
+  update: {},
+  view: (h) => {
+    const { name, key, held, options } = h.props
+    return Shutter<never, unknown>(h, {
+      key: JSON.stringify([name, key]),
+      props: options,
+      view: ({ exposures }) =>
+        View.withContent(
+          new View.ElementBuilder<never>("space-samples"),
+          exposures.map((now, index) =>
+            TimeAt<unknown, unknown>(h, { key: String(index), props: { now }, view: () => held }),
+          ),
+        ),
+    })
+  },
+})
+
 // The prop a view's root element carries its name in, to name the view in an error about what it drew.
-export const viewProp = "corte/view"
+export { viewProp } from "./stateless.ts"
 // The prop a transition's root element carries its name in, for error attribution without listing it as a view.
 export const transitionProp = "corte/transition"
 

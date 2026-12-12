@@ -149,7 +149,7 @@ const star = Space.extrude({
 const letter = (name: string) => Space.file(new URL(`./assets/logo/${name}.glb`, import.meta.url))
 
 /** Every 3D thing in the film, in one set: each era places what it needs. */
-export const Stage = Space.source("Stage", {
+export const Stage = Space.make("Stage", {
   meshes: {
     box: Space.box(),
     ball: Space.sphere({ radius: 0.5 }),
@@ -171,4 +171,4 @@ export const Stage = Space.source("Stage", {
 })
 
 /** A thing on the Stage: its mesh one of the Stage's. */
-export type StageThing = Space.Thing<Space.MeshName<typeof Stage>>
+export type StageThing = Space.Content<typeof Stage>

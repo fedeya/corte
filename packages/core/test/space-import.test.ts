@@ -1,3 +1,4 @@
+import { source as spaceSource } from "../src/internal/space-source.ts"
 import { expect, it } from "@effect/vitest"
 import { Effect, FileSystem, Path, Result } from "effect"
 import { ChildProcess, ChildProcessSpawner } from "effect/process"
@@ -189,7 +190,7 @@ it.effect.skipIf(!spaceReady)(
         depth: 0,
       })
       const back: Space.Mesh = { ...away, triangles: away.triangles.slice(0, 6) }
-      const World = Space.source("World", { meshes: { one: back, two: { ...back, doubleSided: true } } })
+      const World = spaceSource("World", { meshes: { one: back, two: { ...back, doubleSided: true } } })
       const drawer = yield* World[PrepareId]
       const covered = Effect.fnUntraced(function* (mesh: string) {
         const canvas = { width: 40, height: 40, rgba: new Uint8Array(40 * 40 * 4) }
@@ -214,7 +215,7 @@ it.effect.skipIf(!spaceReady)("loads models from files with the film's assets, a
     yield* fs.writeFileString(path.join(directory, "quad.gltf"), JSON.stringify(document("quad.bin")))
     yield* fs.writeFile(path.join(directory, "quad.bin"), binary)
     yield* fs.writeFile(path.join(directory, "quad.glb"), glbOf(JSON.stringify(document()), binary))
-    const Models = Space.source("Models", {
+    const Models = spaceSource("Models", {
       meshes: {
         cube: Space.file(path.join(directory, "cube.obj"), { size: 1 }),
         split: Space.file(path.join(directory, "quad.gltf")),
@@ -249,7 +250,7 @@ it.effect.skipIf(!spaceReady)("loads models from files with the film's assets, a
       expect(pixels[(50 * 120 + 62) * 4 + 3]).toBe(255)
     }
 
-    const Missing = Space.source("Missing", { meshes: { ghost: Space.file(path.join(directory, "ghost.obj")) } })
+    const Missing = spaceSource("Missing", { meshes: { ghost: Space.file(path.join(directory, "ghost.obj")) } })
     const failed = yield* Effect.flip(Assets.load({ ...fonts, sources: [Missing] }, { fps: 30, width: 120 }))
     expect(failed).toMatchObject({
       _tag: "SourceError",
@@ -333,7 +334,7 @@ it.effect("reads a glTF skin: its joints, weights and bones, and its animations 
 
 it.effect.skipIf(!spaceReady)("bends a skinned mesh as its clip says, at the time a thing plays it", () =>
   Effect.gen(function* () {
-    const Bent = Space.source("Bent", { meshes: { strip: yield* MeshFiles.glb(bending()) } })
+    const Bent = spaceSource("Bent", { meshes: { strip: yield* MeshFiles.glb(bending()) } })
     const drawer = yield* Bent[PrepareId]
     const draw = (time: number) =>
       Effect.gen(function* () {
@@ -600,7 +601,7 @@ it.effect.skipIf(!spaceReady)(
         { mesh: pane, position: [0, 0, 0.5], color: "#FF0000", material: { roughness: 0.5 } },
         { mesh: pane, position: [0, 0, -0.5], color: "#0000FF", material: { roughness: 0.5 } },
       ])
-      const World = Space.source("World", { meshes: { ball, split, strip, skinned, glowing, panes, sheets } })
+      const World = spaceSource("World", { meshes: { ball, split, strip, skinned, glowing, panes, sheets } })
       const drawer = yield* World[PrepareId]
       const draw = (things: ReadonlyArray<Space.Thing>) =>
         Effect.gen(function* () {
@@ -667,7 +668,7 @@ it.effect.skipIf(!spaceReady)(
       // Surfaces that count more triangles than the mesh has say so, and so does a material that
       // isn't one, which no type checker saw.
       const refused = (surfaces: ReadonlyArray<Space.Surface>) =>
-        Effect.flip(Space.source("Broken", { meshes: { ball: { ...ball, surfaces } } })[PrepareId])
+        Effect.flip(spaceSource("Broken", { meshes: { ball: { ...ball, surfaces } } })[PrepareId])
       const broken = yield* refused([{ triangles: 10_000 }])
       expect(broken.reason).toMatchObject({ _tag: "PartUnreadableError", part: "ball" })
       expect(broken.message).toContain(`Cannot load "ball": Its surfaces count 10000 triangles`)
@@ -709,7 +710,7 @@ it.effect.skipIf(!spaceReady)(
         [true, "Paint"],
         [false, "Tires"],
       ])
-      const World = Space.source("Finished", {
+      const World = spaceSource("Finished", {
         meshes: {
           card,
           even: { ...card, surfaces: [{ triangles: 2, material: made, finish: even }] },

@@ -7,35 +7,22 @@ const toon = { toon: 3, roughness: 0.6 } as const
 const flat = { unlit: true } as const
 
 // Rubber-hose arms and legs, and white gloves and shoes.
-const limb = (x: number, y: number, tilt: number, length: number) => ({
-  mesh: "limb" as const,
-  color: ink,
-  material: toon,
-  position: [x, y, 0] as const,
-  rotation: [0, 0, tilt] as const,
-  scale: [1, length, 1] as const,
-})
-const ball = (x: number, y: number, z: number, scale: Vec3) => ({
-  mesh: "ball" as const,
-  color: paper,
-  material: toon,
-  position: [x, y, z] as const,
-  scale,
-})
+const limb = (x: number, y: number, tilt: number, length: number) =>
+  Clac3D.mesh
+    .source("limb")
+    .position([x, y, 0])
+    .rotation([0, 0, tilt])
+    .scale([1, length, 1])
+    .material({ color: ink, ...toon })
+const ball = (x: number, y: number, z: number, scale: Vec3) =>
+  Clac3D.mesh
+    .source("ball")
+    .position([x, y, z])
+    .scale(scale)
+    .material({ color: paper, ...toon })
 type Vec3 = readonly [number, number, number]
-const limbs = [
-  limb(-1.85, 2.6, -20, 1.5),
-  limb(1.85, 2.6, 20, 1.5),
-  ball(-2.1, 1.85, 0.15, [0.8, 0.8, 0.7]),
-  ball(2.1, 1.85, 0.15, [0.8, 0.8, 0.7]),
-  limb(-0.65, 0.95, 0, 1.3),
-  limb(0.65, 0.95, 0, 1.3),
-  ball(-0.8, 0.3, 0.35, [1.25, 0.62, 1.7]),
-  ball(0.8, 0.3, 0.35, [1.25, 0.62, 1.7]),
-]
-
 // #region show
-const Clac3D = Space.source("Clac3D", {
+const Clac3D = Space.make("Clac3D", {
   meshes: {
     slate: Space.box({ width: 3.3, height: 2.6, depth: 0.7, radius: 0.14 }),
     face: Space.plane({ width: 3, height: 2.3 }),
@@ -52,74 +39,78 @@ const Clac3D = Space.source("Clac3D", {
   textures: { face, stick },
 })
 
-const Turn = Video.view({
-  name: "Turn",
+const limbs = [
+  limb(-1.85, 2.6, -20, 1.5),
+  limb(1.85, 2.6, 20, 1.5),
+  ball(-2.1, 1.85, 0.15, [0.8, 0.8, 0.7]),
+  ball(2.1, 1.85, 0.15, [0.8, 0.8, 0.7]),
+  limb(-0.65, 0.95, 0, 1.3),
+  limb(0.65, 0.95, 0, 1.3),
+  ball(-0.8, 0.3, 0.35, [1.25, 0.62, 1.7]),
+  ball(0.8, 0.3, 0.35, [1.25, 0.62, 1.7]),
+]
+
+const Puppet = Clac3D.view({
+  name: "Puppet",
   reads: { time: Video.Time },
   view: (h) => {
     const seconds = h.reads.time.age
     const angle = 0.6 * Math.sin(seconds)
     // The clap stick opens and snaps shut, three times a second.
     const jaw = 24 * Math.abs(Math.sin(3 * Math.PI * seconds))
-    return h.pixels
-      .source(
-        Clac3D.with({
-          camera: {
-            position: [16 * Math.sin(angle), 3.6, 16 * Math.cos(angle)],
-            target: [0, 2.5, 0],
-            projection: { kind: "perspective", fov: 28 },
-          },
-          light: { direction: [-0.5, 0.9, 0.8], ambient: 0.45 },
-          background: light,
-          outline: { color: ink, width: 3 },
-          things: [
-            { mesh: "floor", color: mid, rotation: [-90, 0, 0] },
-            {
-              mesh: "slate",
-              color: dark,
-              material: toon,
-              position: [0, 2.95, 0],
-            },
-            {
-              mesh: "face",
-              color: paper,
-              texture: "face",
-              material: flat,
-              position: [0, 2.95, 0.36],
-            },
-            {
-              mesh: "stick",
-              color: paper,
-              texture: "stick",
-              material: flat,
-              position: [0, 4.5, 0],
-            },
-            // The top stick hinges at its left end, and the beret rides on it.
-            {
-              position: [-1.62, 4.74, 0],
-              rotation: [0, 0, jaw],
-              things: [
-                {
-                  mesh: "stick",
-                  color: paper,
-                  texture: "stick",
-                  material: flat,
-                  position: [1.7, 0.24, 0],
-                },
-                {
-                  mesh: "ball",
-                  color: ink,
-                  material: toon,
-                  position: [1.75, 0.62, 0],
-                  scale: [2, 0.62, 1.8],
-                },
-              ],
-            },
-            ...limbs,
-          ],
-        }),
+    return h.world
+      .camera({
+        position: [16 * Math.sin(angle), 3.6, 16 * Math.cos(angle)],
+        target: [0, 2.5, 0],
+        projection: { kind: "perspective", fov: 28 },
+      })
+      .environment({
+        light: { direction: [-0.5, 0.9, 0.8], ambient: 0.45 },
+        background: light,
+        outline: { color: ink, width: 3 },
+      })
+      .children(
+        h.mesh
+          .source("floor")
+          .rotation([-90, 0, 0])
+          .material({ color: mid }),
+        h.mesh
+          .source("slate")
+          .position([0, 2.95, 0])
+          .material({ color: dark, ...toon }),
+        h.mesh
+          .source("face")
+          .position([0, 2.95, 0.36])
+          .material({ color: paper, texture: "face", ...flat }),
+        h.mesh
+          .source("stick")
+          .position([0, 4.5, 0])
+          .material({ color: paper, texture: "stick", ...flat }),
+        // The top stick hinges at its left end, and the beret rides on it.
+        h.group
+          .position([-1.62, 4.74, 0])
+          .rotation([0, 0, jaw])
+          .children(
+            h.mesh
+              .source("stick")
+              .position([1.7, 0.24, 0])
+              .material({ color: paper, texture: "stick", ...flat }),
+            h.mesh
+              .source("ball")
+              .position([1.75, 0.62, 0])
+              .scale([2, 0.62, 1.8])
+              .material({ color: ink, ...toon }),
+          ),
+        ...limbs,
       )
-      .geometry({ width: "fill", height: "fill" })
   },
+})
+const Turn = Video.view({
+  name: "Turn",
+  view: (h) =>
+    h.space
+      .source(Puppet(h, {}))
+      .geometry({ width: "fill", height: "fill" }),
 })
 // #endregion
 
