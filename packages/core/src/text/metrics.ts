@@ -2,6 +2,7 @@ import * as Effect from "effect/Effect"
 import * as Predicate from "effect/Predicate"
 import * as Schema from "effect/Schema"
 import * as Native from "../internal/native.ts"
+import * as Quick from "../internal/quick.ts"
 
 /** The face renderers select from a font file. The film can declare it under any name. */
 export const Face = Schema.Struct({
@@ -129,7 +130,7 @@ interface Engine {
 const decodeHandle = Schema.decodeUnknownSync(
   Schema.declare((value): value is Engine => Predicate.hasProperty(value, "lay") && Predicate.isFunction(value.lay)),
 )
-const decodeLaid = Schema.decodeUnknownSync(Laid)
+const decodeLaid = Quick.decodeUnknownSync(Laid)
 
 export const prepare = Effect.fnUntraced(function* (
   files: ReadonlyArray<{ readonly name: string; readonly bytes: Uint8Array; readonly metrics: Metrics }>,
