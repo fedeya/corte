@@ -83,6 +83,7 @@ it("combines filled areas, closes open contours, and represents edge-only contac
   expect(Path.bounds(edge(value(Path.intersect(left, right))))).toEqual({ x: 10, y: 5, width: 10, height: 15 })
   expect(Option.isNone(Path.boundary(value(Path.intersect(left, touching))))).toBe(true)
   expect(Option.isNone(Path.boundary(value(Path.region(path("M0 0 H10")))))).toBe(true)
+  expect(Path.toSvg(region("M10 10"))).toBe(Path.toSvg(region("M0 0")))
   expect(Schema.encodeSync(Path.Region)(left)).toEqual(Path.toSvg(left))
   const big = path("M1e39 0 V10 H2e39 V0 Z")
   expect(Result.isFailure(Path.region(big))).toBe(true)
@@ -108,6 +109,70 @@ it("offsets both edges of a ring, grows away holes, and can erase an area", () =
     width: 26,
     height: 26,
   })
+})
+
+it("keeps sub-resolution offsets at the original boundary in either direction", () => {
+  const spark = region(
+    "M390 108 C411 240 457 281 603 314 C470 344 416 388 390 520 C359 391 312 344 176 314 C316 285 365 236 390 108 Z",
+  )
+  for (const sign of [-1, 1]) {
+    for (const distance of [0.00001, 0.00025, 0.0003, 0.0005]) {
+      expect(Path.toSvg(value(Path.offset(spark, { distance: sign * distance })))).toBe(Path.toSvg(spark))
+    }
+    const moved = edge(value(Path.offset(spark, { distance: sign * 0.01 })))
+    expect(Path.resample(moved, { maxSpacing: 2 })).toHaveLength(1)
+    expect(sign * (Path.bounds(moved).width - 427)).toBeGreaterThan(0)
+  }
+  const translated = region("M0.0001 0 C1.28828 4 50.124 45 106 3 V40H100Z")
+  expect(Path.toSvg(value(Path.offset(translated, { distance: 1e-8 })))).toBe(Path.toSvg(translated))
+  const small = region("M0 0H1V1H0Z")
+  expect(Path.bounds(edge(value(Path.offset(small, { distance: 0.0003, join: "miter" })))).width).toBeCloseTo(1.0006, 6)
+})
+
+it.effect("keeps circular cuts across a gap, at contact, overlapping and repeated", () =>
+  Effect.gen(function* () {
+    const size = { width: 1800, height: 900 }
+    const Plate = Video.view({
+      name: "Bites",
+      props: Schema.Struct({ area: Path.Region }),
+      view: (h) => h.path.geometry(size).source(h.props.area).style({ fill: "#FFFFFF" }),
+    })
+    const { canvas } = yield* skia({})
+    const render = (area: Path.Region) =>
+      VideoUI.prerender(Plate, { area }, size).pipe(Effect.flatMap(({ scene }) => canvas.rgba(scene)))
+    const bite = (x: number) => region(`M${x} 405a122 122 0 1 0 244 0a122 122 0 1 0 -244 0Z`)
+    const once = value(Path.subtract(region("M100 100H1700V820H100Z"), bite(1288)))
+    const original = yield* render(once)
+    for (const x of [1043, 1044, 1045, 1288]) {
+      const cut = value(Path.subtract(once, bite(x)))
+      const pixels = yield* render(cut)
+      const covered = (bytes: Uint8Array, index: number) => (bytes[index] ?? 0) >= 128
+      const filled = (x: number, y: number) => covered(pixels, (y * size.width + x) * 4 + 3)
+      if (x === 1288) {
+        let changed = 0
+        for (let i = 3; i < pixels.length; i += 4) {
+          if (covered(pixels, i) !== covered(original, i)) changed++
+        }
+        expect(changed).toBe(0)
+        continue
+      }
+      expect(filled(1410, 405)).toBe(false)
+      expect(filled(1166, 405)).toBe(false)
+      expect(filled(1286, 405)).toBe(false)
+      expect(filled(1287, 405)).toBe(x === 1043)
+      expect(filled(1289, 405)).toBe(false)
+      expect(filled(1288, 380)).toBe(true)
+      expect(filled(1288, 430)).toBe(true)
+    }
+  }).pipe(Effect.provide(services)),
+)
+
+it("still rejects collapsed vertices across regions and collapsed handles within a curve", () => {
+  const flat = path("M0 0 Q100.000001 100 100 100 L0 100Z")
+  expect(Result.isFailure(Path.region(flat))).toBe(true)
+  const left = region("M0 0 H100 V100 H0 Z")
+  const right = region("M100.000001 0 H200 V100 H100.000001 Z")
+  expect(Result.isFailure(Path.union(left, right))).toBe(true)
 })
 
 it("preserves thin shapes authored far from the origin", () => {

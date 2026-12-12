@@ -185,7 +185,7 @@ const regionResult = (
   )
 
 const makeRegion = (svg: string, evenOdd: boolean) =>
-  regionResult("region", (binding) => Regions.inLocalSpace(svg, (local) => binding.pathRegion(local(svg), evenOdd)))
+  regionResult("region", (binding) => Regions.inLocalSpace(svg, (first) => binding.pathRegion(first, evenOdd)))
 
 /**
  * A filled area in local coordinates, possibly empty. The codec reads and writes SVG path data
@@ -370,7 +370,7 @@ const combine = (left: Region, right: Region, operation: Regions.Operation): Res
   if (a === Regions.empty) return Result.succeed(operation === "union" ? right : left)
   if (b === Regions.empty) return Result.succeed(operation === "intersect" ? right : left)
   return regionResult(operation, (binding) =>
-    Regions.inLocalSpace(a, (local) => binding.combinePathRegions(local(a), local(b), operation)),
+    Regions.inLocalSpace(a, (first, local) => binding.combinePathRegions(first, local(b), operation)),
   )
 }
 
@@ -394,7 +394,8 @@ export const intersect = (left: Region, right: Region): Result.Result<Region, Ge
 /**
  * Move the filled boundary by a signed distance in local units. Positive grows the area and
  * shrinks its holes, and can join islands. Negative shrinks the area and can split or erase it.
- * Zero returns the same region. Join defaults to `round`. A `miter` join bevels when its length
+ * Distances up to 1/131072 of the longer side of the region's control-point bounds count as
+ * zero in either direction. Join defaults to `round`. A `miter` join bevels when its length
  * exceeds the four-to-one limit.
  * Animate from the original region on each frame to preserve details when the distance reverses.
  *
@@ -411,8 +412,8 @@ export const offset = (
   return options.distance === 0 || svg === Regions.empty
     ? Result.succeed(area)
     : regionResult("offset", (binding) =>
-        Regions.inLocalSpace(svg, (local) =>
-          binding.offsetPathRegion(local(svg), options.distance, options.join ?? "round"),
+        Regions.inLocalSpace(svg, (first) =>
+          binding.offsetPathRegion(first, options.distance, options.join ?? "round"),
         ),
       )
 }

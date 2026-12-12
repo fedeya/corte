@@ -36,12 +36,16 @@ export const binding = Effect.runSync(
 export const empty = "M0 0"
 
 /** Work near the artwork's origin before Skia narrows coordinates to floats. */
-export const inLocalSpace = (d: string, compute: (local: (d: string) => string) => string): string => {
+export const inLocalSpace = (d: string, compute: (first: string, local: (d: string) => string) => string): string => {
   const move = SvgPath.read(d)?.segments[0]
   const x = move?.[0] === "M" || move?.[0] === "m" ? move[1] : 0
   const y = move?.[0] === "M" || move?.[0] === "m" ? move[2] : 0
   const translate = (data: string, moveX: number, moveY: number) =>
     SvgPath.mapped(data, { scaleX: 1, scaleY: 1, moveX, moveY })
-  const result = compute((data) => translate(data, -x, -y))
-  return result === empty ? result : translate(result, x, y)
+  const local = (data: string) => translate(data, -x, -y)
+  const first = local(d)
+  const result = compute(first, local)
+  if (result === empty) return empty
+  // A sub-resolution offset leaves the region alone. Undoing a translation can lose low bits.
+  return result === first ? d : translate(result, x, y)
 }

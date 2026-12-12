@@ -629,16 +629,21 @@ fn rectangle(
 }
 
 pub(crate) fn path_data(d: &str, fill_rule: Option<&FillRule>) -> Path {
-    path_builder(d, fill_rule, false, |x, y| (x as f32, y as f32))
+    path_builder(d, fill_rule, false, |x, y, _| (x as f32, y as f32))
         .0
         .detach()
+}
+
+pub(crate) enum PathPoint {
+    Vertex,
+    Control,
 }
 
 pub(crate) fn path_builder(
     d: &str,
     fill_rule: Option<&FillRule>,
     close_contours: bool,
-    mut point: impl FnMut(f64, f64) -> (f32, f32),
+    mut point: impl FnMut(f64, f64, PathPoint) -> (f32, f32),
 ) -> (PathBuilder, bool) {
     let mut builder = PathBuilder::new();
     if matches!(fill_rule, Some(FillRule::Evenodd)) {
@@ -656,12 +661,13 @@ pub(crate) fn path_builder(
                 if close_contours {
                     builder.close();
                 }
-                builder.move_to(point(x, y))
+                builder.move_to(point(x, y, PathPoint::Vertex))
             }
-            SimplePathSegment::LineTo { x, y } => builder.line_to(point(x, y)),
-            SimplePathSegment::Quadratic { x1, y1, x, y } => {
-                builder.quad_to(point(x1, y1), point(x, y))
-            }
+            SimplePathSegment::LineTo { x, y } => builder.line_to(point(x, y, PathPoint::Vertex)),
+            SimplePathSegment::Quadratic { x1, y1, x, y } => builder.quad_to(
+                point(x1, y1, PathPoint::Control),
+                point(x, y, PathPoint::Vertex),
+            ),
             SimplePathSegment::CurveTo {
                 x1,
                 y1,
@@ -669,7 +675,11 @@ pub(crate) fn path_builder(
                 y2,
                 x,
                 y,
-            } => builder.cubic_to(point(x1, y1), point(x2, y2), point(x, y)),
+            } => builder.cubic_to(
+                point(x1, y1, PathPoint::Control),
+                point(x2, y2, PathPoint::Control),
+                point(x, y, PathPoint::Vertex),
+            ),
             SimplePathSegment::ClosePath => builder.close(),
         };
     }
