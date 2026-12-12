@@ -6,7 +6,7 @@ import { Animation, Space } from "corte-video"
 export type Vec3 = readonly [number, number, number]
 /** A mesh of the pampa's, by name. */
 export type Mesh = Space.MeshName<typeof Pampa>
-export type Entry = Space.Thing<Mesh> | Space.Group<Mesh>
+export type Entry = Space.Content<typeof Pampa>
 
 const degrees = 180 / Math.PI
 const asset = (path: string) => new URL(`./assets/${path}`, import.meta.url)
@@ -308,8 +308,8 @@ const cowl = Space.lathe({
 // ---------------------------------------------------------------------------------------------
 // The source.
 
-export const Pampa = Space.source("Pampa", {
-  inputs: ["vane", "skin"],
+export const Pampa = Space.make("Pampa", {
+  inputs: { vane: "texture", skin: "texture" },
   meshes: {
     spot: Space.file(asset("spot/spot_triangulated.obj"), { size: 1.75 }),
     fox: Space.file(asset("Fox.glb"), { size: 1.45 }),
@@ -350,7 +350,7 @@ export interface Cow {
   readonly roll?: number
   readonly scale?: number | Vec3
   readonly color?: string
-  readonly texture?: string
+  readonly texture?: "spot" | "skin" | "checker"
   readonly material?: Space.Material
 }
 
@@ -364,14 +364,16 @@ export const cow = ({
   color = "#FFFFFF",
   texture = "spot",
   material,
-}: Cow): Space.Group<Mesh> => ({
-  position,
-  rotation: [0, turn, 0],
-  scale,
-  things: [
-    { mesh: "spot", rotation: [-graze, 0, roll], color, texture, ...(material === undefined ? {} : { material }) },
-  ],
-})
+}: Cow): Entry =>
+  Pampa.group
+    .position(position)
+    .rotation([0, turn, 0])
+    .scale(scale)
+    .children(
+      Pampa.mesh("spot")
+        .rotation([-graze, 0, roll])
+        .material({ color, texture, ...material }),
+    )
 
 /** The windmill at `position`, its fan turned `spin` degrees, facing `facing` degrees round y. */
 export const windmill = ({
@@ -379,70 +381,58 @@ export const windmill = ({
   facing,
   spin,
   vane = "vane",
+  fan = true,
 }: {
   readonly position: Vec3
   readonly facing: number
   readonly spin: number
-  readonly vane?: string
-}): Space.Group<Mesh> => ({
-  position,
-  rotation: [0, facing, 0],
-  things: [
-    { mesh: "tower", color: "#FFFFFF", material: { roughness: 0.55, metalness: 0.6 } },
-    {
-      mesh: "fan",
-      position: [0, 8.05, 0.55],
-      rotation: [0, 0, spin],
-      color: "#FFFFFF",
-      material: { roughness: 0.4, metalness: 0.7 },
-    },
-    { mesh: "boom", position: [0, 8.05, 0.1], color: "#FFFFFF", material: { roughness: 0.5, metalness: 0.6 } },
-    {
-      mesh: "card",
-      position: [0, 8.2, -2.3],
-      rotation: [0, 90, 0],
-      scale: [1.5, 0.75, 1],
-      color: "#FFFFFF",
-      texture: vane,
-      material: { roughness: 0.6, metalness: 0.3 },
-    },
-  ],
-})
+  readonly fan?: boolean
+  readonly vane?: "vane"
+}): Entry =>
+  Pampa.group
+    .position(position)
+    .rotation([0, facing, 0])
+    .children(
+      Pampa.mesh("tower").material({ roughness: 0.55, metalness: 0.6 }),
+      fan &&
+        Pampa.mesh("fan").position([0, 8.05, 0.55]).rotation([0, 0, spin]).material({ roughness: 0.4, metalness: 0.7 }),
+      Pampa.mesh("boom").position([0, 8.05, 0.1]).material({ roughness: 0.5, metalness: 0.6 }),
+      Pampa.mesh("card")
+        .position([0, 8.2, -2.3])
+        .rotation([0, 90, 0])
+        .scale([1.5, 0.75, 1])
+        .material({ texture: vane, roughness: 0.6, metalness: 0.3 }),
+    )
 
 export const tankAt = (position: Vec3): Array<Entry> => [
-  { mesh: "tank", position, color: "#FFFFFF", texture: "corrugated", material: { roughness: 0.35, metalness: 0.8 } },
-  {
-    mesh: "water",
-    position: [position[0], position[1] + 1.15, position[2]],
-    color: "#3B5F78",
-    material: { roughness: 0.04, metalness: 0.1 },
-    shadow: false,
-  },
+  Pampa.mesh("tank").position(position).material({ texture: "corrugated", roughness: 0.35, metalness: 0.8 }),
+  Pampa.mesh("water")
+    .position([position[0], position[1] + 1.15, position[2]])
+    .shadow(false)
+    .material({ color: "#3B5F78", roughness: 0.04, metalness: 0.1 }),
 ]
 
 /** A fence along x at depth `z`, from `from` to `to`. */
 export const fenceAlong = (z: number, from: number, to: number): Array<Entry> =>
-  Array.from({ length: Math.floor((to - from) / 3) }, (_, index) => ({
-    mesh: "fence",
-    position: [from + index * 3, 0, z] as Vec3,
-    color: "#FFFFFF",
-  }))
+  Array.from({ length: Math.floor((to - from) / 3) }, (_, index) =>
+    Pampa.mesh("fence").position([from + index * 3, 0, z] as Vec3),
+  )
 
 /** Tufts and cortaderas scattered round `center`, not within `clear` of it, seeded. */
-export const scatter = (center: Vec3, radius: number, count: number, clear: number, seed = 1): Array<Entry> => {
-  const out: Array<Entry> = []
+export const scatter = (center: Vec3, radius: number, count: number, clear: number, seed = 1) => {
+  const out: Array<{ readonly position: Vec3; readonly part: Entry }> = []
   for (let index = 0; index < count; index++) {
     const angle = Animation.random(seed, index, 0) * Math.PI * 2
     const distance = clear + (radius - clear) * Math.sqrt(Animation.random(seed, index, 1))
     const position: Vec3 = [center[0] + Math.cos(angle) * distance, 0, center[2] + Math.sin(angle) * distance]
     const big = Animation.random(seed, index, 2) > 0.94
     out.push({
-      mesh: big ? "cortadera" : "tuft",
       position,
-      rotation: [0, Animation.random(seed, index, 3) * 360, 0],
-      scale: big ? 0.8 + 0.6 * Animation.random(seed, index, 4) : 0.8 + 0.9 * Animation.random(seed, index, 4),
-      color: "#FFFFFF",
-      shadow: big,
+      part: Pampa.mesh(big ? "cortadera" : "tuft")
+        .position(position)
+        .rotation([0, Animation.random(seed, index, 3) * 360, 0])
+        .scale(big ? 0.8 + 0.6 * Animation.random(seed, index, 4) : 0.8 + 0.9 * Animation.random(seed, index, 4))
+        .shadow(big),
     })
   }
   return out
@@ -500,28 +490,28 @@ export const air = (
   sky: Sky,
   camera: Space.Camera,
   things: ReadonlyArray<Entry>,
-  extra: Partial<Space.World<Mesh>> = {},
-): Space.World<Mesh> => ({
-  camera,
-  light: { direction: sky.sun, color: sky.sunColor, ambient: 0.21, shadow: { softness: 0.06 } },
-  sky: {
-    kind: "gradient",
-    zenith: sky.zenith,
-    horizon: sky.horizon,
-    ground: sky.ground,
-    sun: { size: 2.2, glow: sky.glow },
-  },
-  fog: { color: sky.fog, near: 25, far: 260, height: { base: 0.3, falloff: 0.35 } },
-  occlusion: { radius: 0.4, strength: 0.7 },
-  rays: { strength: 0.35 },
-  ...extra,
-  things,
-})
+  {
+    lights = [],
+    ...extra
+  }: Omit<Space.World, "lights" | "camera" | "things"> & { readonly lights?: ReadonlyArray<Entry> } = {},
+) =>
+  Pampa.world
+    .camera(camera)
+    .environment({
+      light: { direction: sky.sun, color: sky.sunColor, ambient: 0.21, shadow: { softness: 0.06 } },
+      sky: {
+        kind: "gradient",
+        zenith: sky.zenith,
+        horizon: sky.horizon,
+        ground: sky.ground,
+        sun: { size: 2.2, glow: sky.glow },
+      },
+      fog: { color: sky.fog, near: 25, far: 260, height: { base: 0.3, falloff: 0.35 } },
+      occlusion: { radius: 0.4, strength: 0.7 },
+      rays: { strength: 0.35 },
+      ...extra,
+    })
+    .children(things, lights)
 
-export const groundAt = (color = "#FFFFFF"): Entry => ({
-  mesh: "ground",
-  rotation: [-90, 0, 0],
-  color,
-  texture: "grass",
-  shadow: false,
-})
+export const groundAt = (color = "#FFFFFF"): Entry =>
+  Pampa.mesh("ground").rotation([-90, 0, 0]).shadow(false).material({ color, texture: "grass" })

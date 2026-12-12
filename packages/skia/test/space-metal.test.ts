@@ -1,3 +1,4 @@
+import { source as spaceSource } from "../../core/src/internal/space-source.ts"
 import { expect, it } from "@effect/vitest"
 import { Effect, FileSystem, Layer, Tracer } from "effect"
 import { Filters, Assets, Rasterizer, Scene, Skia, Space } from "corte-video"
@@ -6,10 +7,10 @@ import { services } from "../../../tests/support.ts"
 import { spaceReady } from "../../../tests/space-support.ts"
 import { PrepareId } from "../../core/src/internal/sources.ts"
 
-const Room = Space.source("Room", { meshes: { box: Space.box() } })
+const Room = spaceSource("Room", { meshes: { box: Space.box() } })
 const RgbaRoom = { ...Room, [PrepareId]: Room[PrepareId].pipe(Effect.map(({ fill }) => ({ fill }))) }
 
-const CubeStage = Space.source("CubeStage", { meshes: { face: Space.plane() } })
+const CubeStage = spaceSource("CubeStage", { meshes: { face: Space.plane() } })
 const RgbaCubeStage = { ...CubeStage, [PrepareId]: CubeStage[PrepareId].pipe(Effect.map(({ fill }) => ({ fill }))) }
 
 type FaceSpec = {

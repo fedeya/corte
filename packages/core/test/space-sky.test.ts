@@ -1,3 +1,4 @@
+import { source as spaceSource } from "../src/internal/space-source.ts"
 import { expect, it } from "@effect/vitest"
 import { Effect, FileSystem, Path } from "effect"
 import { Space } from "corte-video"
@@ -56,7 +57,7 @@ const red = (direction: Rgb): Rgb => (direction[0] > 0 ? [255, 0, 0] : [0, 0, 0]
 
 const meshes = { ball: Space.sphere({ radius: 1, segments: 64, rings: 32 }) }
 
-const Studio = Space.source("Studio", {
+const Studio = spaceSource("Studio", {
   meshes,
   panoramas: {
     // Red all over the side toward +x, black toward -x.
@@ -220,7 +221,7 @@ it.effect.skipIf(!spaceReady)("reads an HDR file's light brighter than white", (
         file,
         radiance(() => [4, 4, 4]),
       )
-      const Bright = Space.source("Bright", { meshes, panoramas: { bright: Space.image(file) } })
+      const Bright = spaceSource("Bright", { meshes, panoramas: { bright: Space.image(file) } })
       const { at } = yield* drawn(Bright, {
         camera: front,
         sky: { kind: "panorama", panorama: "bright", strength: 0.125, shown: false },
@@ -245,8 +246,8 @@ it.effect.skipIf(!spaceReady)("names the panoramas a source has when a world nam
 )
 
 it("takes a panorama sky only from a source with that panorama", () => {
-  const Bare = Space.source("Bare", { meshes })
-  const world: Space.World<Space.MeshName<typeof Studio>, Space.PanoramaName<typeof Studio>> = {
+  const Bare = spaceSource("Bare", { meshes })
+  const world: Space.World<keyof typeof meshes, "black" | "half" | "grey"> = {
     camera: front,
     sky: { kind: "panorama", panorama: "grey" },
     things: [],
@@ -294,7 +295,7 @@ it.effect.skipIf(!spaceReady)("refuses a panorama sky it can't draw as written, 
 it.effect.skipIf(!spaceReady)("refuses a panorama that isn't all round, and an HDR as a texture", () =>
   Effect.scoped(
     Effect.gen(function* () {
-      const square = Space.source("Square", { meshes, panoramas: { square: painted(() => [9, 9, 9], 32, 32) } })
+      const square = spaceSource("Square", { meshes, panoramas: { square: painted(() => [9, 9, 9], 32, 32) } })
       const stretched = yield* square[PrepareId].pipe(Effect.flip)
       expect(stretched.message).toContain("twice as wide as it's high")
       expect(stretched.message).toContain("32 by 32")
@@ -306,7 +307,7 @@ it.effect.skipIf(!spaceReady)("refuses a panorama that isn't all round, and an H
         file,
         radiance(() => [4, 4, 4]),
       )
-      const Painted = Space.source("Painted", { meshes, textures: { bright: Space.image(file) } })
+      const Painted = spaceSource("Painted", { meshes, textures: { bright: Space.image(file) } })
       const clipped = yield* Painted[PrepareId].pipe(Effect.flip)
       expect(clipped.message).toContain("give it to the source's panoramas")
     }),

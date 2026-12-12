@@ -1,8 +1,10 @@
+import { owner } from "../src/effect-ui/space.ts"
+import { source as spaceSource } from "../src/internal/space-source.ts"
 import { expect, it } from "@effect/vitest"
 import { Effect } from "effect"
 import { Filters, Scene, Space, Video, VideoUI } from "corte-video"
 import { fonts, skia, services } from "../../../tests/support.ts"
-import { spaceReady } from "../../../tests/space-support.ts"
+import { spaceReady, shutter as sampleWorlds } from "../../../tests/space-support.ts"
 import { PrepareId } from "../src/internal/sources.ts"
 
 const meshes = {
@@ -33,7 +35,7 @@ const meshes = {
     depth: 0.2,
   }),
 }
-const World = Space.source("World", { meshes })
+const World = spaceSource("World", { meshes })
 
 const front: Space.Camera = { position: [0, 0, 5], projection: { kind: "orthographic", height: 2 } }
 
@@ -163,7 +165,7 @@ it.effect.skipIf(!spaceReady)(
       expect(alphas(hard.canvas.rgba)).toEqual(new Set([0, 255]))
       // A shutter's moments are averaged into one picture, so they draw their edges alike.
       const canvas = { width: 10, height: 10, rgba: new Uint8Array(400) }
-      const mixed = Space.shutter({ samples: 2 }, (offset) => ({ ...world, antialias: offset > 0 }))
+      const mixed = sampleWorlds({ samples: 2 }, (offset) => ({ ...world, antialias: offset > 0 }))
       const disagree = yield* Effect.flip((yield* World[PrepareId]).fill(canvas, mixed))
       expect(disagree).toMatchObject({ _tag: "SourceError", reason: { _tag: "InvalidParamsError" } })
       expect(disagree.message).toContain("same antialias")
@@ -190,7 +192,7 @@ it.effect.skipIf(!spaceReady)(
         }),
       )
       expect(grouped.reason).toMatchObject({ at: "things[0].things[1].mesh", named: "teapot" })
-      const shutter = Space.shutter({ samples: 2 }, (offset) => ({
+      const shutter = sampleWorlds({ samples: 2 }, (offset) => ({
         camera: front,
         things: [{ mesh: offset < 0 ? "pawn" : "teapot", color: "#FFFFFF" }],
       }))
@@ -325,14 +327,16 @@ it("fills an extruded shape's face whole, a corner given twice or a spiral of hu
 
 it.effect.skipIf(!spaceReady)("draws a named video input on a 3D screen at its own size", () =>
   Effect.gen(function* () {
-    const TV = Space.source("Television", {
-      meshes: { screen: Space.plane({ width: 1.6, height: 1.6 }) },
-      inputs: ["program"],
+    const TV = Space.make("Television", {
+      meshes: { screen: Space.combine([{ name: "Glass", mesh: Space.plane({ width: 1.6, height: 1.6 }) }]) },
+      inputs: { program: "texture" },
     })
-    const world = TV.with({
-      camera: front,
-      things: [{ mesh: "screen", color: "#FFFFFF", material: { unlit: true }, texture: "program" }],
-    })
+    const world = TV.world.camera(front).children(
+      TV.mesh("screen")
+        .material({ color: "#00FF00" })
+        .materials({ Glass: { color: "#FFFFFF", unlit: true } })
+        .materials({ Glass: { texture: "program" } }),
+    )
     const Program = Video.view({
       name: "Program",
       reads: { size: Video.Size },
@@ -344,12 +348,12 @@ it.effect.skipIf(!spaceReady)("draws a named video input on a 3D screen at its o
     const Shot = Video.view({
       name: "TelevisionShot",
       view: (h) =>
-        h.pixels
-          .source(world, { program: Video.texture({ width: 32, height: 16 }, Program(h, {})) })
+        h
+          .space(world, { program: Video.texture({ width: 32, height: 16 }, Program(h, {})) })
           .style({ resolution: 0.5 }),
     })
     const { scene } = yield* VideoUI.prerender(Shot, {}, { width: 80, height: 80 })
-    const { look } = yield* skia({ ...fonts, sources: [TV] })
+    const { look } = yield* skia({ ...fonts, sources: [world[owner]] })
     const shown = yield* look(scene)
     const [r, g, b] = shown.at(40, 40)
     expect(r).toBeGreaterThan(200)

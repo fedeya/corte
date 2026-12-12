@@ -11,6 +11,7 @@ import {
   air,
   cow,
   dawn,
+  Pampa,
   type Entry,
   fenceAlong,
   groundAt,
@@ -76,9 +77,10 @@ export const landscape = (
   ...(clear.length === 0
     ? grassNear
     : grassNear.filter((entry) => {
-        const at = entry.position ?? [0, 0, 0]
+        const at = entry.position
         return clear.every(([x, z, radius]) => Math.hypot(at[0] - x, at[2] - z) > radius)
-      })),
+      })
+  ).map(({ part }) => part),
   ...herdFar,
   ...extra,
 ]
@@ -250,16 +252,15 @@ export const missing = (seconds: number, at: Vec3 = cubeAt): Entry => {
   const glitch = glitching(seconds)
   // While it glitches it twitches: somewhere new on every frame of the film.
   const jitter = glitch ? 0.04 * (Animation.random(89, Math.round(seconds * fps)) - 0.5) : 0
-  return {
-    mesh: "cube",
-    position: [at[0] + jitter, at[1] + 0.03 * Math.sin(seconds * 2.1), at[2]],
-    rotation: [0, seconds * 48, glitch ? 8 : 0],
-    scale: glitch ? [1.15, 0.9, 1.1] : 1,
-    color: "#FFFFFF",
-    texture: "checker",
-    // Unlit, as engines draw what they couldn't load: flat, the same in any light, and glowing.
-    material: { unlit: true, emission: 0.15 + 0.35 * Math.abs(Math.sin(seconds * 4.3)) + (glitch ? 0.6 : 0) },
-  }
+  return Pampa.mesh("cube")
+    .position([at[0] + jitter, at[1] + 0.03 * Math.sin(seconds * 2.1), at[2]])
+    .rotation([0, seconds * 48, glitch ? 8 : 0])
+    .scale(glitch ? [1.15, 0.9, 1.1] : 1)
+    .material({
+      texture: "checker",
+      unlit: true,
+      emission: 0.15 + 0.35 * Math.abs(Math.sin(seconds * 4.3)) + (glitch ? 0.6 : 0),
+    })
 }
 
 const startHeading = spotHeading

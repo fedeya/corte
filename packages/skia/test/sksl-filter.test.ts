@@ -1,3 +1,4 @@
+import { source as spaceSource } from "../../core/src/internal/space-source.ts"
 import { expect, it } from "@effect/vitest"
 import { Effect, Layer, Schema, Tracer } from "effect"
 import { Filters, Assets, Pixels, Rasterizer, Scene, Skia, Space } from "corte-video"
@@ -117,7 +118,7 @@ it.effect("updates the shader's local layer size when the layer is laid out agai
   }).pipe(Effect.provide(Skia.layer.pipe(Layer.provideMerge(services)))),
 )
 
-const Room = Space.source("Room", { meshes: { box: Space.box() } })
+const Room = spaceSource("Room", { meshes: { box: Space.box() } })
 const Copy = Pixels.source("Copy", {
   params: Schema.Struct({}),
   inputs: ["picture"],

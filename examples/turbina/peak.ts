@@ -7,7 +7,7 @@ import { Skin } from "./skin.ts"
 import { Tele } from "./tele.ts"
 import { avance } from "./timeline.ts"
 import { acidSky, Bit, Manada, Muuu } from "./trip.ts"
-import { air, type Entry, fenceAlong, groundAt, type Mesh, type Vec3, windmill } from "./world.ts"
+import { air, Pampa, type Entry, fenceAlong, groundAt, type Vec3, windmill } from "./world.ts"
 
 // The peak. The windmill spins up until it's a turbine, the turbine says its name where it's heard,
 // and every look of the trip comes back a beat at a time, until the turbine swallows all of it, on
@@ -28,7 +28,7 @@ const lerp = (a: number, b: number, t: number) => a + (b - a) * t
 /**
  * How far the fan has turned, in degrees, `seconds` into the shot: a third of a turn a second as it
  * starts, then faster and faster, five turns in its first second and hundreds a second by its
- * last. The shutter asks from a little before 0.
+ * last.
  */
 const spinAt = (seconds: number) => {
   const s = Math.max(0, seconds)
@@ -50,74 +50,56 @@ const turbineThings = (seconds: number, dropped: number, kick: number, time: num
   const spin = spinAt(seconds)
   const title = Animation.progress(dropped, { from: 0, to: 0.85 }, { easing: slam })
   const out: Array<Entry> = [
-    {
-      mesh: "turbine",
-      position: hub,
-      rotation: [0, facing, spin * 1.3],
-      scale: Math.max(0.001, morph * 1.25),
-      color: "#E9E4F2",
-      material: { roughness: 0.12, metalness: 1 },
-    },
-    {
-      mesh: "cowl",
-      position: along(hub, front, -0.3),
-      rotation: [0, facing, 0],
-      scale: Math.max(0.001, morph * 1.25),
-      color: "#B9B2C8",
-      material: { roughness: 0.2, metalness: 1 },
-    },
-    {
-      mesh: "ball",
-      position: along(hub, front, 0.3),
-      scale: 0.5 * morph,
-      color: `hsl(${time * 210} 100% 60%)`,
-      material: { emission: 3 + 4 * kick },
-      shadow: false,
-    },
+    Pampa.mesh("turbine")
+      .position(hub)
+      .rotation([0, facing, spin * 1.3])
+      .scale(Math.max(0.001, morph * 1.25))
+      .material({ color: "#E9E4F2", roughness: 0.12, metalness: 1 }),
+    Pampa.mesh("cowl")
+      .position(along(hub, front, -0.3))
+      .rotation([0, facing, 0])
+      .scale(Math.max(0.001, morph * 1.25))
+      .material({ color: "#B9B2C8", roughness: 0.2, metalness: 1 }),
+    Pampa.mesh("ball")
+      .position(along(hub, front, 0.3))
+      .scale(0.5 * morph)
+      .shadow(false)
+      .material({ color: `hsl(${time * 210} 100% 60%)`, emission: 3 + 4 * kick }),
   ]
   if (dropped >= 0) {
-    out.push({
-      position: along([hub[0], hub[1] - 1.55, hub[2]], front, 5.2),
-      rotation: [4 * Math.sin(seconds / 0.3), facing + 4 * Math.sin(seconds * 2.3), 2 * Math.sin(seconds * 4.3)],
-      scale: Math.max(0.001, 1.35 * title * (1 + 0.06 * kick)),
-      things: [
-        { mesh: "title", color: "#FFC93C", material: { roughness: 0.22, metalness: 1, emission: 0.08 + 0.35 * kick } },
-      ],
-    })
+    out.push(
+      Pampa.group
+        .position(along([hub[0], hub[1] - 1.55, hub[2]], front, 5.2))
+        .rotation([4 * Math.sin(seconds / 0.3), facing + 4 * Math.sin(seconds * 2.3), 2 * Math.sin(seconds * 4.3)])
+        .scale(Math.max(0.001, 1.35 * title * (1 + 0.06 * kick)))
+        .children(
+          Pampa.mesh("title").material({
+            color: "#FFC93C",
+            roughness: 0.22,
+            metalness: 1,
+            emission: 0.08 + 0.35 * kick,
+          }),
+        ),
+    )
   }
   return out
 }
 
 /** The peak's world `seconds` into its shot, `dropped` seconds since the turbine's name is heard. */
-const peakWorld = (
-  seconds: number,
-  dropped: number,
-  kick: number,
-  time: number,
-  camera: Space.Camera,
-): Space.World<Mesh> => {
+const peakWorld = (seconds: number, dropped: number, kick: number, time: number, camera: Space.Camera) => {
   const morph = Animation.progress(seconds, { from: 2, to: 3.2 }, { easing: Easing.easeInOut })
-  const tower = windmill({ ...mill, spin: spinAt(seconds) })
+  const tower = windmill({ ...mill, spin: spinAt(seconds), fan: morph < 1 })
   return air(
     acidSky(1),
     camera,
-    [
-      groundAt("#C86FD8"),
-      // A plain object, typed by a Schema: the rule takes it for a class instance.
-      // oxlint-disable-next-line typescript/no-misused-spread
-      morph >= 1 ? { ...tower, things: tower.things.filter((_, index) => index !== 1) } : tower,
-      ...fenceAlong(-22, -60, 60),
-      ...turbineThings(seconds, dropped, kick, time),
-    ],
+    [groundAt("#C86FD8"), tower, ...fenceAlong(-22, -60, 60), ...turbineThings(seconds, dropped, kick, time)],
     {
       bloom: { strength: 1.2, threshold: 0.79, radius: 40 },
-      lights: Array.from({ length: 4 }, (_, index) => ({
-        kind: "point" as const,
-        position: along(along(hub, front, 3), side, (index - 1.5) * 4),
-        color: `hsl(${index * 90 + time * 270} 100% 60%)`,
-        intensity: 2 + 6 * kick,
-        range: 14,
-      })),
+      lights: Array.from({ length: 4 }, (_, index) =>
+        Pampa.pointLight
+          .position(along(along(hub, front, 3), side, (index - 1.5) * 4))
+          .style({ color: `hsl(${index * 90 + time * 270} 100% 60%)`, intensity: 2 + 6 * kick, range: 14 }),
+      ),
     },
   )
 }
@@ -166,6 +148,14 @@ const cameraAt = (now: Video.Now, beats: number, kick: number, drop: Moment.Mome
   }
 }
 
+const Turbine = Pampa.view({
+  name: "Turbine",
+  props: Schema.Struct({ drop: Moment.Moment, kick: Schema.Finite, time: Schema.Finite, camera: Space.Camera }),
+  reads: { time: Video.Time },
+  view: (h) =>
+    peakWorld(h.reads.time.age, Video.since(h.reads.time, h.props.drop), h.props.kick, h.props.time, h.props.camera),
+})
+
 /** The turbine and its name, with the fan blurred as it spins. */
 const Peak = (h: Video.H, now: Video.Now, cut: Cut.Shape, drop: Moment.Moment) => {
   const time = filmTime(now)
@@ -175,10 +165,7 @@ const Peak = (h: Video.H, now: Video.Now, cut: Cut.Shape, drop: Moment.Moment) =
   const dropped = Video.since(now, drop)
   // The camera shakes on the beat, for less than the lights flash.
   const camera = cameraAt(now, beats, pulse(cut, now, 0.1), drop)
-  // The shutter asks for the world a part of a frame before and after this one.
-  const world = Space.shutter({ samples: 5, open: 0.7 }, (offset) =>
-    peakWorld(now.age + offset / now.fps, dropped + offset / now.fps, kick, time, camera),
-  )
+  const world = Turbine(h, { props: { drop, kick, time, camera } })
   const swirl =
     beats >= swallow ? 6 * Animation.progress(beats, { from: swallow, to: white }, { easing: Easing.easeIn }) ** 2 : 0
   return TripView(
@@ -197,7 +184,7 @@ const Peak = (h: Video.H, now: Video.Now, cut: Cut.Shape, drop: Moment.Moment) =
     [
       PampaView(h, world, {
         skin: Skin(h, { seconds: now.age, missing: 1, rainbow: 0.8, hue: time * 240, eyes: "spiral" }),
-      }),
+      }).shutter({ samples: 5, open: 0.7 }),
     ],
   )
 }

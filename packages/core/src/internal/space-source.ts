@@ -1,0 +1,434 @@
+import * as Effect from "effect/Effect"
+import * as FileSystem from "effect/FileSystem"
+import * as Path from "effect/Path"
+import * as Predicate from "effect/Predicate"
+import * as Result from "effect/Result"
+import * as Schema from "effect/Schema"
+import * as Stream from "effect/Stream"
+import * as ChildProcess from "effect/process/ChildProcess"
+import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner"
+import { FfmpegUnavailableError } from "./ffmpeg.ts"
+import { nativeSpaceBinders } from "./gpu.ts"
+import * as Sources from "./sources.ts"
+import {
+  PartUnreadableError,
+  InvalidPanoramaError,
+  InvalidSurfacesError,
+  InvalidTangentsError,
+  MeshUnreadableError,
+  SpaceError,
+  TextureDecodeError,
+  TextureRangeError,
+  TextureSizeError,
+  TextureUnreadableError,
+} from "./space-errors.ts"
+import { load } from "./mesh-files.ts"
+import * as Gpu from "./space-gpu.ts"
+import * as M from "./space-math.ts"
+import { runsOf } from "./space-surfaces.ts"
+import * as Pixels from "../pixels.ts"
+import {
+  Material,
+  World,
+  Exposures,
+  type Mesh,
+  type MeshFile,
+  type TextShape,
+  type ImageFile,
+  type Texture,
+  type Panorama,
+  type Surface,
+} from "../space.ts"
+const spaceError = (reason: SpaceError["reason"]) => new SpaceError({ reason })
+
+/** The pictures a surface holds, and what an error that one can't be read calls it. */
+const surfacePictures = [
+  ["image", "texture"],
+  ["finish", "finish"],
+  ["normalMap", "normal map"],
+  ["glowMap", "glow map"],
+  ["coatMap", "coat map"],
+  ["coatRoughnessMap", "coat roughness map"],
+] as const satisfies ReadonlyArray<readonly [keyof Surface, string]>
+
+/**
+ * What's wrong with a mesh's surfaces, if anything: their count, a material that isn't one, a
+ * glow that isn't a color, an alpha that isn't one, or a picture with no texture coordinates to be
+ * laid by.
+ */
+const surfacesIssue = (mesh: Mesh): string | undefined => {
+  const runs = runsOf(mesh)
+  if (Result.isFailure(runs)) return runs.failure
+  for (const [index, surface] of (mesh.surfaces ?? []).entries()) {
+    const { material, glow, alpha } = surface
+    if (material !== undefined) {
+      const decoded = Schema.decodeResult(Material)(material)
+      if (Result.isFailure(decoded)) return `Surface ${index}'s material is wrong: ${decoded.failure.message}`
+    }
+    if (glow !== undefined && (glow.length !== 3 || !glow.every((value) => Number.isFinite(value) && value >= 0))) {
+      return `Surface ${index} glows in [${glow.join(", ")}]: it needs three numbers of linear light, 0 or more`
+    }
+    if (
+      alpha !== undefined &&
+      alpha !== "opaque" &&
+      alpha !== "blend" &&
+      !(typeof alpha === "object" && alpha !== null && alpha.cutoff >= 0 && alpha.cutoff <= 1)
+    ) {
+      return `Surface ${index}'s alpha is ${JSON.stringify(alpha)}: it needs "opaque", "blend", or { cutoff } from 0 to 1, below which it's cut out`
+    }
+    if (mesh.uvs === undefined) {
+      for (const [field, what] of surfacePictures) {
+        if (surface[field] !== undefined) {
+          return `Surface ${index} has a ${what}, and its mesh has no uvs to lay it by`
+        }
+      }
+    }
+  }
+  return undefined
+}
+
+/**
+ * What's wrong with a mesh's tangents, if anything: four numbers a vertex, a direction and a side
+ * of 1 or -1.
+ */
+const tangentsIssue = ({ tangents, positions, normals }: Mesh): string | undefined => {
+  if (tangents === undefined) return undefined
+  const vertices = positions.length / 3
+  if (tangents.length !== vertices * 4) {
+    return `Its tangents are ${tangents.length} numbers; its ${vertices} vertices need four each, x, y, z and a side of 1 or -1`
+  }
+  for (let vertex = 0; vertex < vertices; vertex++) {
+    const t = (k: number) => tangents[vertex * 4 + k] ?? 0
+    const n = (k: number) => normals[vertex * 3 + k] ?? 0
+    if (!M.laysBy([t(0), t(1), t(2), t(3)], [n(0), n(1), n(2)])) {
+      return `Vertex ${vertex}'s tangent is [${[0, 1, 2, 3].map(t).join(", ")}]: it needs a direction along the surface, the way its texture's u grows, not along its normal, and a side of 1 or -1. Leave tangents out to have them made`
+    }
+  }
+  return undefined
+}
+const shapeText = Effect.fnUntraced(function* (source: string, shape: TextShape) {
+  const fs = yield* FileSystem.FileSystem
+  const path = yield* Path.Path
+  const location =
+    typeof shape.font === "string"
+      ? path.resolve(shape.font)
+      : yield* path
+          .fromFileUrl(shape.font)
+          .pipe(Effect.mapError((cause) => spaceError(new MeshUnreadableError({ path: String(shape.font), cause }))))
+  const font = yield* fs
+    .readFile(location)
+    .pipe(Effect.mapError((cause) => spaceError(new MeshUnreadableError({ path: location, cause }))))
+  return yield* Gpu.textMesh(source, font, shape.text, shape.depth ?? 0.2, shape.spacing ?? 0)
+})
+
+const Probe = Schema.fromJsonString(
+  Schema.Struct({
+    streams: Schema.NonEmptyArray(Schema.Struct({ width: Schema.Int, height: Schema.Int, codec_name: Schema.String })),
+  }),
+)
+const decodeProbe = Schema.decodeUnknownEffect(Probe)
+const toJson = Schema.decodeUnknownSync(Schema.Json)
+
+/**
+ * An image file's first picture, as FFmpeg gives it in `format`, `bytes` a texel: its size and
+ * codec from ffprobe, its pixels raw.
+ */
+const readImage = Effect.fnUntraced(function* (reference: ImageFile, format: "rgba" | "gbrpf32le", bytes: number) {
+  const path = yield* Path.Path
+  const spawner = yield* ChildProcessSpawner.ChildProcessSpawner
+  const file =
+    typeof reference.path === "string"
+      ? path.resolve(reference.path)
+      : yield* path
+          .fromFileUrl(reference.path)
+          .pipe(
+            Effect.mapError((cause) => spaceError(new TextureUnreadableError({ path: String(reference.path), cause }))),
+          )
+  const unavailable = (tool: FfmpegUnavailableError["tool"]) => (cause: unknown) =>
+    spaceError(new FfmpegUnavailableError({ tool, cause }))
+  const probed = yield* spawner
+    .string(
+      ChildProcess.make("ffprobe", [
+        "-v",
+        "error",
+        "-select_streams",
+        "v:0",
+        "-show_entries",
+        "stream=width,height,codec_name",
+        "-of",
+        "json",
+        file,
+      ]),
+    )
+    .pipe(
+      Effect.mapError(unavailable("ffprobe")),
+      Effect.flatMap((json) =>
+        decodeProbe(json).pipe(
+          Effect.mapError((cause) => spaceError(new TextureUnreadableError({ path: file, cause }))),
+        ),
+      ),
+    )
+  const [{ width, height, codec_name: codec }] = probed.streams
+  const pixels = yield* Effect.scoped(
+    Effect.gen(function* () {
+      const handle = yield* spawner.spawn(
+        ChildProcess.make("ffmpeg", [
+          "-v",
+          "error",
+          "-nostdin",
+          "-i",
+          file,
+          "-frames:v",
+          "1",
+          "-f",
+          "rawvideo",
+          "-pix_fmt",
+          format,
+          "-",
+        ]),
+      )
+      const [chunks, exitCode] = yield* Effect.all([Stream.runCollect(handle.stdout), handle.exitCode], {
+        concurrency: 2,
+      }).pipe(Effect.mapError(unavailable("ffmpeg")))
+      if (exitCode !== 0) return yield* spaceError(new TextureDecodeError({ path: file, exitCode }))
+      const joined = new Uint8Array(chunks.reduce((sum, chunk) => sum + chunk.length, 0))
+      let offset = 0
+      for (const chunk of chunks) {
+        joined.set(chunk, offset)
+        offset += chunk.length
+      }
+      return joined
+    }),
+  ).pipe(Effect.mapError((cause) => (Schema.is(SpaceError)(cause) ? cause : unavailable("ffmpeg")(cause))))
+  if (pixels.length !== width * height * bytes) {
+    return yield* spaceError(
+      new TextureSizeError({ path: file, bytes: pixels.length, expected: width * height * bytes }),
+    )
+  }
+  return { width, height, codec, pixels }
+})
+
+/** The codecs whose pictures hold light brighter than white, as it was: a panorama's, not a texture's. */
+const highRange = new Set(["hdr", "exr"])
+
+/** Reads an image file into a texture, its pixels as RGBA; an HDR or an EXR is refused, as it'd clip. */
+const decodeImage = Effect.fnUntraced(function* (reference: ImageFile) {
+  const { width, height, codec, pixels } = yield* readImage(reference, "rgba", 4)
+  if (highRange.has(codec)) {
+    return yield* spaceError(new TextureRangeError({ path: String(reference.path), codec }))
+  }
+  const texture: Texture = {
+    width,
+    height,
+    rgba: pixels,
+    ...(reference.sampling === undefined ? {} : { sampling: reference.sampling }),
+  }
+  return texture
+})
+
+/** A texture's colors as linear light. */
+const panoramaOf = ({ width, height, rgba }: Texture): Panorama => {
+  const rgb = new Float32Array(width * height * 3)
+  for (let texel = 0; texel < width * height; texel++) {
+    for (let channel = 0; channel < 3; channel++) {
+      rgb[texel * 3 + channel] = M.decoded((rgba[texel * 4 + channel] ?? 0) / 255)
+    }
+  }
+  return { width, height, rgb }
+}
+
+/**
+ * Reads an image file into a panorama of linear light: an HDR or EXR as it holds it, any other
+ * picture's sRGB colors decoded. Its size and codec from ffprobe, its pixels from FFmpeg as
+ * planar floats.
+ */
+const decodePanorama = Effect.fnUntraced(function* (reference: ImageFile) {
+  const { width, height, codec, pixels } = yield* readImage(reference, "gbrpf32le", 12)
+  const texels = width * height
+  // Three planes, green, blue and red, each a float a texel, little-endian.
+  const planes = new DataView(pixels.buffer, pixels.byteOffset, pixels.byteLength)
+  const linear = highRange.has(codec)
+  const rgb = new Float32Array(texels * 3)
+  for (let texel = 0; texel < texels; texel++) {
+    const [g, b, r] = [0, 1, 2].map((plane) => planes.getFloat32((plane * texels + texel) * 4, true))
+    ;[r, g, b].forEach((value = 0, channel) => {
+      rgb[texel * 3 + channel] = linear ? value : M.decoded(Math.min(Math.max(value, 0), 1))
+    })
+  }
+  const panorama: Panorama = { width, height, rgb }
+  return panorama
+})
+
+/** What keeps a panorama from being all round, if anything. */
+const panoramaIssue = ({ width, height, rgb }: Panorama): string | undefined =>
+  !Number.isInteger(width) || !Number.isInteger(height) || width < 2 || height < 1
+    ? `A panorama's width and height are whole numbers of texels; this one is ${width} by ${height}`
+    : width !== height * 2
+      ? `A panorama is twice as wide as it's high, equirectangular, as HDRI sites give them; this one is ${width} by ${height}, so it would be drawn stretched`
+      : rgb.length !== width * height * 3
+        ? `A panorama ${width} by ${height} holds ${width * height * 3} floats, three a texel; this one holds ${rgb.length}`
+        : undefined
+
+export const source = <
+  const Names extends string,
+  const Panoramas extends string = never,
+  const A extends ReadonlyArray<string> = ReadonlyArray<string>,
+>(
+  name: string,
+  {
+    meshes,
+    inputs: declared,
+    roles,
+    textures = {},
+    normalMaps = {},
+    panoramas,
+  }: {
+    readonly meshes: Readonly<Record<Names, Mesh | MeshFile | TextShape>>
+    /** Names of drawings supplied on every call. Omit for worlds whose inputs vary from frame to frame. */
+    readonly inputs?: A
+    readonly roles?: Readonly<Record<string, "texture" | "normalMap">>
+    readonly textures?: Readonly<Record<string, Texture | ImageFile>>
+    /**
+     * Normal maps, by the name a thing's `normalMap` gives: pictures whose pixels are read as
+     * directions, as they are, where a texture's are colors. Their alpha goes unread: a normal map
+     * makes no holes. Take a map made green up, OpenGL's way, as `_NormalGL` files are.
+     */
+    readonly normalMaps?: Readonly<Record<string, Texture | ImageFile>>
+    /**
+     * Pictures of all round, by the name a world's panorama `sky` gives: twice as wide as they're
+     * high, equirectangular, as HDRI sites such as Poly Haven give them. An HDR or an EXR file, or a
+     * `Space.Panorama` made in code, lights a world as the place was; a PNG, a JPEG or a texture
+     * holds no light brighter than white, so it lights more flatly.
+     */
+    readonly panoramas?: Readonly<Record<Panoramas, Panorama | Texture | ImageFile>>
+  },
+): Pixels.Source<World<Names, Panoramas> | Exposures<Names, Panoramas>, Sources.InputKeys<A>> => {
+  const check = declared === undefined ? undefined : Sources.checkInputs(name, declared)
+  // Encoded and decoded by shape, so a world that doesn't encode or decode is told what's wrong with
+  // it as a world, not also that it lacks the exposures it never meant to have.
+  const encodeWorld = Schema.encodeSync(World)
+  const encodeExposures = Schema.encodeSync(Exposures)
+  const decodeWorld = Schema.decodeUnknownEffect(World)
+  const decodeExposures = Schema.decodeUnknownEffect(Exposures)
+  const decode = (
+    input: unknown,
+  ): Effect.Effect<World<string, string> | Exposures<string, string>, Schema.SchemaError> =>
+    Predicate.hasProperty(input, "exposures") ? decodeExposures(input) : decodeWorld(input)
+  return Sources.picture(
+    name,
+    (value) => toJson("exposures" in value ? encodeExposures(value) : encodeWorld(value)),
+    Effect.gen(function* () {
+      const loaded: Record<string, Mesh> = {}
+      const parts: Readonly<Record<string, Mesh | MeshFile | TextShape>> = meshes
+      for (const [key, mesh] of Object.entries(parts)) {
+        const failed = (cause: SpaceError | Pixels.SourceError) =>
+          Schema.is(Pixels.SourceError)(cause)
+            ? cause
+            : new Pixels.SourceError({ source: name, reason: new PartUnreadableError({ part: key, cause }) })
+        loaded[key] = !("kind" in mesh)
+          ? mesh
+          : mesh.kind === "file"
+            ? yield* load(mesh).pipe(Effect.mapError(failed))
+            : yield* shapeText(name, mesh).pipe(Effect.mapError(failed))
+      }
+      const decodeAll = Effect.fnUntraced(function* (given: Readonly<Record<string, Texture | ImageFile>>) {
+        const decoded: Record<string, Texture> = {}
+        for (const [key, texture] of Object.entries(given)) {
+          decoded[key] =
+            "kind" in texture
+              ? yield* decodeImage(texture).pipe(
+                  Effect.mapError(
+                    (cause) =>
+                      new Pixels.SourceError({ source: name, reason: new PartUnreadableError({ part: key, cause }) }),
+                  ),
+                )
+              : texture
+        }
+        return decoded
+      })
+      const pictures = yield* decodeAll(textures)
+      const reliefs = yield* decodeAll(normalMaps)
+      // A picture a mesh holds, encoded as its file held it, decoded as images are.
+      const decodeHeld = (part: string, bytes: Uint8Array) =>
+        Effect.scoped(
+          Effect.gen(function* () {
+            const fs = yield* FileSystem.FileSystem
+            const path = yield* Path.Path
+            const file = yield* fs.makeTempDirectoryScoped({ prefix: "corte-texture-" }).pipe(
+              Effect.map((directory) => path.join(directory, "image")),
+              Effect.tap((file) => fs.writeFile(file, bytes)),
+              Effect.mapError((cause) => spaceError(new TextureUnreadableError({ path: part, cause }))),
+            )
+            return yield* decodeImage({ kind: "image", path: file })
+          }),
+        ).pipe(
+          Effect.mapError(
+            (cause) => new Pixels.SourceError({ source: name, reason: new PartUnreadableError({ part, cause }) }),
+          ),
+        )
+      const held = new Map<Uint8Array, Texture>()
+      for (const [key, mesh] of Object.entries(loaded)) {
+        const surfaces = surfacesIssue(mesh)
+        const tangents = tangentsIssue(mesh)
+        const wrong =
+          surfaces !== undefined
+            ? new InvalidSurfacesError({ issue: surfaces })
+            : tangents !== undefined
+              ? new InvalidTangentsError({ issue: tangents })
+              : undefined
+        if (wrong !== undefined) {
+          return yield* new Pixels.SourceError({
+            source: name,
+            reason: new PartUnreadableError({ part: key, cause: spaceError(wrong) }),
+          })
+        }
+        // Each picture its surfaces hold, decoded once however many read it.
+        for (const surface of mesh.surfaces ?? []) {
+          for (const [field, what] of surfacePictures) {
+            const bytes = surface[field]
+            if (bytes !== undefined && !held.has(bytes)) held.set(bytes, yield* decodeHeld(`${key}'s ${what}`, bytes))
+          }
+        }
+      }
+      const allRound: Record<string, Panorama> = {}
+      const given: Readonly<Record<string, Panorama | Texture | ImageFile>> = panoramas ?? {}
+      for (const [key, picture] of Object.entries(given)) {
+        const unreadable = (cause: SpaceError) =>
+          new Pixels.SourceError({ source: name, reason: new PartUnreadableError({ part: key, cause }) })
+        const panorama =
+          "kind" in picture
+            ? yield* decodePanorama(picture).pipe(Effect.mapError(unreadable))
+            : "rgb" in picture
+              ? picture
+              : panoramaOf(picture)
+        const issue = panoramaIssue(panorama)
+        if (issue !== undefined) return yield* unreadable(spaceError(new InvalidPanoramaError({ issue })))
+        allRound[key] = panorama
+      }
+      const draw = yield* Gpu.stage(name, loaded, pictures, reliefs, held, allRound, roles)
+      const shot = (input: unknown) =>
+        decode(input).pipe(
+          Effect.mapError(
+            ({ message }) =>
+              new Pixels.SourceError({ source: name, reason: new Pixels.InvalidParamsError({ issue: message }) }),
+          ),
+        )
+      const drawer: Pixels.Drawer = {
+        fill: (canvas, input, inputs = new Map()) =>
+          (check === undefined ? shot(input) : Effect.andThen(check([...inputs.keys()]), shot(input))).pipe(
+            Effect.flatMap((world) => draw.fill(canvas, world, inputs)),
+          ),
+      }
+      const bind = draw.bind
+      if (bind !== undefined) {
+        nativeSpaceBinders.set(drawer, (size, input, inputNames) =>
+          (check === undefined ? shot(input) : Effect.andThen(check(inputNames), shot(input))).pipe(
+            Effect.flatMap((world) => bind(size, world, inputNames)),
+          ),
+        )
+      }
+      return drawer
+    }),
+    check,
+  )
+}

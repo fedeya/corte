@@ -461,19 +461,17 @@ export const Corte: Part<typeof CorteMarks.Type> = (h, now, ctx, marks) => {
   // Each letter passes its place where its sound is, and settles there.
   const landings = marks.letters.map(({ land }) => land)
   const things: ReadonlyArray<StageThing> = [
-    { mesh: "box", position: [0, -0.06, 0], scale: [60, 0.1, 60], color: "#1A1430" },
+    Stage.mesh("box").position([0, -0.06, 0]).scale([60, 0.1, 60]).material({ color: "#1A1430" }),
     ...letters.flatMap((mesh, index): ReadonlyArray<StageThing> => {
       const letter = marks.letters[index]
       if (letter === undefined) return []
       const fall = Animation.progress(now, { start: letter.drop, length: "0.77 seconds" }, { easing: letterDrop })
       return [
-        {
-          mesh,
-          position: [0, 4.5 * (1 - fall), 0],
-          rotation: [-30 * (1 - fall), 0, 0],
-          scale: letterScale,
-          color: cream,
-        },
+        Stage.mesh(mesh)
+          .position([0, 4.5 * (1 - fall), 0])
+          .rotation([-30 * (1 - fall), 0, 0])
+          .scale(letterScale)
+          .material({ color: cream }),
       ]
     }),
   ]
@@ -568,8 +566,13 @@ export const Corte: Part<typeof CorteMarks.Type> = (h, now, ctx, marks) => {
       .geometry(full)
       .style({ translate: { x: shake * Animation.noise(frame, 84), y: shake * Animation.noise(frame, 85) } })
       .children(
-        h.pixels
-          .source(Stage.with({ camera, light: { direction: [-0.45, 0.8, 1.2], ambient: 0.21 }, things }))
+        h
+          .space(
+            Stage.world
+              .camera(camera)
+              .environment({ light: { direction: [-0.45, 0.8, 1.2], ambient: 0.21 } })
+              .children(things),
+          )
           .geometry(full),
         ...dust,
       ),

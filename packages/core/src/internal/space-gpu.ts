@@ -207,52 +207,6 @@ const flatten = (
       throw invalid(here, "mesh", thing.mesh, `No mesh is named "${thing.mesh}"; ${holding(meshes.keys(), "meshes")}`)
     }
     const { mesh } = staged
-    // The thing's own texture, over each surface's.
-    let texture: number | undefined
-    if (thing.texture !== undefined) {
-      texture = usedAs(pictures, thing.texture, "texture", here) ?? textures.get(thing.texture)
-      if (texture === undefined) {
-        throw invalid(
-          here,
-          "texture",
-          thing.texture,
-          normalMaps.has(thing.texture)
-            ? `"${thing.texture}" is a normal map, which tilts a surface's light, not a texture of colors: give it as the thing's normalMap`
-            : `No texture is named "${thing.texture}"; ${holding(textures.keys(), "textures")}`,
-        )
-      }
-      if (mesh.uvs === undefined) {
-        throw invalid(
-          here,
-          "texture",
-          thing.texture,
-          `The mesh "${thing.mesh}" has no texture coordinates to paint "${thing.texture}" by`,
-        )
-      }
-    }
-    // A normal map the source holds, or one drawn for the frame in a texture input.
-    let normalMap: number | undefined
-    if (thing.normalMap !== undefined) {
-      normalMap = normalMaps.get(thing.normalMap) ?? usedAs(pictures, thing.normalMap, "normalMap", here)
-      if (normalMap === undefined) {
-        throw invalid(
-          here,
-          "normalMap",
-          thing.normalMap,
-          textures.has(thing.normalMap)
-            ? `"${thing.normalMap}" is a texture of colors; a normal map goes in the source's normalMaps, which read its pixels as directions`
-            : `No normal map is named "${thing.normalMap}"; ${holding(normalMaps.keys(), "normal maps")}, and the frame draws none of its own of that name`,
-        )
-      }
-      if (mesh.uvs === undefined) {
-        throw invalid(
-          here,
-          "normalMap",
-          thing.normalMap,
-          `The mesh "${thing.mesh}" has no texture coordinates to lay "${thing.normalMap}" by`,
-        )
-      }
-    }
     // A skinned mesh is bent by its joints first, then placed where `fit` put it, then where the thing is.
     const matrix = mesh.placed === undefined ? placement : M.compose(placement, mesh.placed)
     let skinBase = 0
@@ -282,7 +236,6 @@ const flatten = (
     const { normal, mirrored } = M.normalsOf(matrix)
     const m = (index: number) => matrix[index] ?? 0
     const n = (index: number) => normal[index] ?? 0
-    const [r, g, b] = M.linear(thing.color)
     const named = thing.materials ?? {}
     for (const key of Object.keys(named)) {
       if (staged.names.has(key)) continue
@@ -306,7 +259,57 @@ const flatten = (
         (sum, [x, y, z]) => [sum[0] + x / 8, sum[1] + y / 8, sum[2] + z / 8],
         [0, 0, 0],
       )
-      const outer = materialOver(piece.name === undefined ? undefined : named[piece.name], thing.material)
+      const override = piece.name === undefined || !Object.hasOwn(named, piece.name) ? undefined : named[piece.name]
+      const [r, g, b] = M.linear(override?.color ?? thing.color)
+      const chosenTexture = override?.texture ?? thing.texture
+      const chosenMap = override?.normalMap ?? thing.normalMap
+      // Each named surface can override the mesh's pictures independently.
+      let texture: number | undefined
+      if (chosenTexture !== undefined) {
+        texture = usedAs(pictures, chosenTexture, "texture", here) ?? textures.get(chosenTexture)
+        if (texture === undefined) {
+          throw invalid(
+            here,
+            "texture",
+            chosenTexture,
+            normalMaps.has(chosenTexture)
+              ? `"${chosenTexture}" is a normal map, which tilts a surface's light, not a texture of colors: give it as the thing's normalMap`
+              : `No texture is named "${chosenTexture}"; ${holding(textures.keys(), "textures")}`,
+          )
+        }
+        if (mesh.uvs === undefined) {
+          throw invalid(
+            here,
+            "texture",
+            chosenTexture,
+            `The mesh "${thing.mesh}" has no texture coordinates to paint "${chosenTexture}" by`,
+          )
+        }
+      }
+      // A normal map the source holds, or one drawn for the frame in a texture input.
+      let normalMap: number | undefined
+      if (chosenMap !== undefined) {
+        normalMap = normalMaps.get(chosenMap) ?? usedAs(pictures, chosenMap, "normalMap", here)
+        if (normalMap === undefined) {
+          throw invalid(
+            here,
+            "normalMap",
+            chosenMap,
+            textures.has(chosenMap)
+              ? `"${chosenMap}" is a texture of colors; a normal map goes in the source's normalMaps, which read its pixels as directions`
+              : `No normal map is named "${chosenMap}"; ${holding(normalMaps.keys(), "normal maps")}, and the frame draws none of its own of that name`,
+          )
+        }
+        if (mesh.uvs === undefined) {
+          throw invalid(
+            here,
+            "normalMap",
+            chosenMap,
+            `The mesh "${thing.mesh}" has no texture coordinates to lay "${chosenMap}" by`,
+          )
+        }
+      }
+      const outer = materialOver(override, thing.material)
       const material = materialOver(outer, piece.material)
       const matte = material?.matte === true
       // The surface's pictures are read for what the thing doesn't say itself, times the surface's
@@ -698,6 +701,7 @@ export const stage = Effect.fnUntraced(function* (
   normalMaps: Readonly<Record<string, Texture>>,
   held: ReadonlyMap<Uint8Array, Texture>,
   panoramas: Readonly<Record<string, Panorama>>,
+  roles: Readonly<Record<string, "texture" | "normalMap">> = {},
 ) {
   const failed = failedSource(source)
   const gpu = yield* current
@@ -808,10 +812,24 @@ export const stage = Effect.fnUntraced(function* (
     const named = new Map(pictures)
     const drawn = new Map<string, number>()
     for (const [index, name] of inputNames.entries()) {
+      if (pictures.has(name) || reliefs.has(name)) {
+        return yield* new Pixels.SourceError({
+          source,
+          reason: new Pixels.InvalidParamsError({
+            issue: `The drawing "${name}" has the same name as a stored texture or normal map. Give it a separate name.`,
+          }),
+        })
+      }
       named.set(name, statics + index)
       drawn.set(name, statics + index)
     }
-    const used: Pictures = { textures: named, normalMaps: reliefs, panoramas: allRound, inputs: drawn, uses: new Map() }
+    const used: Pictures = {
+      textures: named,
+      normalMaps: reliefs,
+      panoramas: allRound,
+      inputs: drawn,
+      uses: new Map(Object.entries(roles)),
+    }
     const draw = (world: World<string, string>, prefix: string) =>
       frameOf(world, canvas.width, canvas.height, staged, used, prefix)
     const frames = yield* Effect.try({

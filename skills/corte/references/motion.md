@@ -90,7 +90,7 @@ export const shown = (now: Video.Now, enter: Moment.Moment, index: number, step 
 | Follow-through / overlap | The same curve on child parts, each window starting 0.07–0.13 s later: `{ start: Moment.add(mark, "0.1 seconds"), length: "0.4 seconds" }` |
 | Squash & stretch | `.style({ transform: { scaleX: 1 + s, scaleY: 1 / (1 + s), origin: { x: "center", y: "end" } } })` |
 | Camera push / pan / drift / shake | Wrapper `h.group.style({ transform: { scale, translate, origin } })`; handheld drift/shake via `Animation.noise` |
-| Motion blur | `Video.shutter(h, { open: 0.5, samples: 8 }, (now) => …)` for a moving part of a view, using `now` to animate it. `Space.shutter` for a world in 3D. |
+| Motion blur | `Video.shutter(h, { open: 0.5, samples: 8 }, (now) => …)` for a moving part of a view, using `now` to animate it. `h.space(World(h, {})).shutter({ samples: 8 })` for a moving 3D world. |
 
 ## Choosing a timing regime (match material & genre)
 

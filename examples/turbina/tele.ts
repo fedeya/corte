@@ -3,7 +3,7 @@ import { landscape } from "./act1.ts"
 import { type Beat, beatNow, filmTime, frameBox, full, ink, PampaView, pulse, TripView, Vignette } from "./look.ts"
 import { Skin } from "./skin.ts"
 import { acidSky } from "./trip.ts"
-import { air, cow, type Entry, heading, type Vec3 } from "./world.ts"
+import { air, cow, Pampa, type Entry, heading, type Vec3 } from "./world.ts"
 
 // Spot finds herself on television, watching herself on television. The camera dollies into the
 // screen until the screen is the frame, and the frame is where it started: a loop with no seam.
@@ -42,13 +42,11 @@ const set = (seconds: number, beat: Beat): Array<Entry> => {
       : heading([1.25, 0, 0.25], [0, 0.7, 0.4])
   return landscape(
     [
-      { mesh: "television", position: [0, 0, 0], color: "#FFFFFF", material: { roughness: 0.6 } },
-      {
-        mesh: "card",
-        position: [0, screen.center[1], screen.center[2] - 0.002],
-        scale: [screen.width + 0.04, screen.height + 0.04, 1],
-        color: "#0C0E12",
-      },
+      Pampa.mesh("television").position([0, 0, 0]).material({ roughness: 0.6 }),
+      Pampa.mesh("card")
+        .position([0, screen.center[1], screen.center[2] - 0.002])
+        .scale([screen.width + 0.04, screen.height + 0.04, 1])
+        .material({ color: "#0C0E12" }),
       cow({ position: [1.25, 0.08 * (1 - beat.phase) ** 2, 0.25], heading: look, texture: "skin" }),
     ],
     { ground: "#E58AD6", spin: seconds * 270 },

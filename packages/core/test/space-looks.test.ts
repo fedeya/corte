@@ -1,3 +1,4 @@
+import { source as spaceSource } from "../src/internal/space-source.ts"
 import { expect, it } from "@effect/vitest"
 import { Effect } from "effect"
 import { Pixels, Scene, Space } from "corte-video"
@@ -10,7 +11,7 @@ import { PrepareId } from "../src/internal/sources.ts"
 
 const inter = new URL("../../../examples/cuadro/assets/fonts/Inter-Bold.otf", import.meta.url)
 
-const World = Space.source("World", {
+const World = spaceSource("World", {
   meshes: {
     floor: Space.plane({ width: 40, height: 40 }),
     ball: Space.sphere({ radius: 0.5, segments: 48, rings: 24 }),

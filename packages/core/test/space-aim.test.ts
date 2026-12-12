@@ -1,3 +1,4 @@
+import { source as spaceSource } from "../src/internal/space-source.ts"
 import { expect, it } from "@effect/vitest"
 import { Effect } from "effect"
 import { Space } from "corte-video"
@@ -199,7 +200,7 @@ const cone = Space.lathe({
     [0, 1],
   ],
 })
-const Aimed = Space.source("aimed", { meshes: { ball: Space.sphere(), cone, rod: Space.cylinder() } })
+const Aimed = spaceSource("aimed", { meshes: { ball: Space.sphere(), cone, rod: Space.cylinder() } })
 
 it.effect.skipIf(!spaceReady)(
   "draws cones pointed at a mark from every side, one in a turned group, and a rod between two points",

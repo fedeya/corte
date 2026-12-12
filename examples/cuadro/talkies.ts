@@ -206,36 +206,29 @@ export const Talkie: Part<typeof TalkieMarks.Type> = (h, now, ctx, marks) => {
             }),
           ]
         : []),
-      h.pixels
-        .source(
-          Stage.with({
-            camera,
-            light: { direction: [-0.8, 1.2, 1], ambient: 0.05 },
-            things: [
-              { mesh: "stand", position: [0, 0, 0], color: "#6E6E6E" },
-              {
-                mesh: "capsule",
-                position: [0, 3.05, 0],
-                rotation: [0, spin, 0],
-                scale: [1, 1, 0.78],
-                color: "#D9D9D9",
-              },
-              {
-                mesh: "can",
-                position: [0, 3.65, 0],
-                rotation: [0, spin, 0],
-                scale: [0.9, 0.08, 0.72],
-                color: "#4A4A4A",
-              },
-              {
-                mesh: "box",
-                position: [0, 3.0, 0],
-                rotation: [0, spin, 0],
-                scale: [1.08, 0.08, 0.12],
-                color: "#8C8C8C",
-              },
-            ],
-          }),
+      h
+        .space(
+          Stage.world
+            .camera(camera)
+            .environment({ light: { direction: [-0.8, 1.2, 1], ambient: 0.05 } })
+            .children(
+              Stage.mesh("stand").position([0, 0, 0]).material({ color: "#6E6E6E" }),
+              Stage.mesh("capsule")
+                .position([0, 3.05, 0])
+                .rotation([0, spin, 0])
+                .scale([1, 1, 0.78])
+                .material({ color: "#D9D9D9" }),
+              Stage.mesh("can")
+                .position([0, 3.65, 0])
+                .rotation([0, spin, 0])
+                .scale([0.9, 0.08, 0.72])
+                .material({ color: "#4A4A4A" }),
+              Stage.mesh("box")
+                .position([0, 3.0, 0])
+                .rotation([0, spin, 0])
+                .scale([1.08, 0.08, 0.12])
+                .material({ color: "#8C8C8C" }),
+            ),
         )
         .geometry({ at: { x: box.x, y: box.y }, width: box.width, height: box.height }),
       ...rings,
@@ -436,45 +429,52 @@ const Broadcast = (h: Video.H, now: Video.Now, marks: typeof TvMarks.Type) => {
     target: [0, 1.2, 0],
     projection: { kind: "perspective", fov: 40 },
   }
-  const craters: ReadonlyArray<StageThing> = Array.from({ length: 14 }, (_, index) => ({
-    mesh: "ball",
-    position: [(Animation.random(43, index, 0) - 0.5) * 24, -0.06, -Animation.random(43, index, 1) * 18 + 3],
-    scale: [1 + Animation.random(43, index, 2) * 3, 0.22, 1 + Animation.random(43, index, 2) * 3],
-    color: index % 2 === 0 ? "#9A9A9A" : "#6C6C6C",
-  }))
+  const craters: ReadonlyArray<StageThing> = Array.from({ length: 14 }, (_, index) =>
+    Stage.mesh("ball")
+      .position([(Animation.random(43, index, 0) - 0.5) * 24, -0.06, -Animation.random(43, index, 1) * 18 + 3])
+      .scale([1 + Animation.random(43, index, 2) * 3, 0.22, 1 + Animation.random(43, index, 2) * 3])
+      .material({ color: index % 2 === 0 ? "#9A9A9A" : "#6C6C6C" }),
+  )
   const legs: ReadonlyArray<StageThing> = [
     [1, 1],
     [1, -1],
     [-1, 1],
     [-1, -1],
   ].flatMap(([x = 0, z = 0]): ReadonlyArray<StageThing> => [
-    {
-      mesh: "can",
-      position: [x * 1.05, 0.6, z * 1.05],
-      rotation: [z * 18, 0, -x * 18],
-      scale: [0.08, 1.3, 0.08],
-      color: "#CFCFCF",
-    },
-    { mesh: "can", position: [x * 1.32, 0.03, z * 1.32], scale: [0.42, 0.06, 0.42], color: "#CFCFCF" },
+    Stage.mesh("can")
+      .position([x * 1.05, 0.6, z * 1.05])
+      .rotation([z * 18, 0, -x * 18])
+      .scale([0.08, 1.3, 0.08])
+      .material({ color: "#CFCFCF" }),
+    Stage.mesh("can")
+      .position([x * 1.32, 0.03, z * 1.32])
+      .scale([0.42, 0.06, 0.42])
+      .material({ color: "#CFCFCF" }),
   ])
-  const world = Stage.with({
-    camera,
-    light: { direction: [-1, 0.55, 0.5], ambient: 0.013 },
-    background: "#000000",
-    things: [
-      { mesh: "box", position: [0, -0.05, -6], scale: [80, 0.1, 60], color: "#8E8E8E" },
+  const world = Stage.world
+    .camera(camera)
+    .environment({ light: { direction: [-1, 0.55, 0.5], ambient: 0.013 }, background: "#000000" })
+    .children(
+      Stage.mesh("box").position([0, -0.05, -6]).scale([80, 0.1, 60]).material({ color: "#8E8E8E" }),
       ...craters,
-      { mesh: "octagon", position: [0, 1.15, 0], rotation: [0, 24, 0], scale: [2.2, 0.95, 2.2], color: "#C9C9C9" },
-      { mesh: "box", position: [0, 1.95, 0], rotation: [0, 24, 0], scale: [1.15, 0.75, 1.05], color: "#E2E2E2" },
-      { mesh: "ball", position: [0.55, 2.55, 0.15], scale: [0.55, 0.14, 0.55], color: "#F0F0F0" },
+      Stage.mesh("octagon")
+        .position([0, 1.15, 0])
+        .rotation([0, 24, 0])
+        .scale([2.2, 0.95, 2.2])
+        .material({ color: "#C9C9C9" }),
+      Stage.mesh("box")
+        .position([0, 1.95, 0])
+        .rotation([0, 24, 0])
+        .scale([1.15, 0.75, 1.05])
+        .material({ color: "#E2E2E2" }),
+      Stage.mesh("ball").position([0.55, 2.55, 0.15]).scale([0.55, 0.14, 0.55]).material({ color: "#F0F0F0" }),
       ...legs,
-      { mesh: "can", position: [-2.4, 1.0, 1.0], scale: [0.04, 2.0, 0.04], color: "#DADADA" },
-      { mesh: "box", position: [-1.95, 1.72, 1.0], scale: [0.9, 0.55, 0.03], color: "#F4F4F4" },
-      { mesh: "ball", position: [-1.3, 1.5, 1.7], scale: 0.42, color: "#F6F6F6" },
-      { mesh: "capsule", position: [-1.3, 0.25, 1.7], scale: [0.6, 0.95, 0.5], color: "#EDEDED" },
-      { mesh: "ball", position: [7, 6.5, -22], scale: 4, color: "#E0E0E0" },
-    ],
-  })
+      Stage.mesh("can").position([-2.4, 1.0, 1.0]).scale([0.04, 2.0, 0.04]).material({ color: "#DADADA" }),
+      Stage.mesh("box").position([-1.95, 1.72, 1.0]).scale([0.9, 0.55, 0.03]).material({ color: "#F4F4F4" }),
+      Stage.mesh("ball").position([-1.3, 1.5, 1.7]).scale(0.42).material({ color: "#F6F6F6" }),
+      Stage.mesh("capsule").position([-1.3, 0.25, 1.7]).scale([0.6, 0.95, 0.5]).material({ color: "#EDEDED" }),
+      Stage.mesh("ball").position([7, 6.5, -22]).scale(4).material({ color: "#E0E0E0" }),
+    )
   const scanlines = Array.from({ length: 96 }, (_, index) =>
     h.rect
       .geometry({ at: { x: 0, y: index * 4 }, width: "fill", height: 1.6 })
@@ -491,12 +491,12 @@ const Broadcast = (h: Video.H, now: Video.Now, marks: typeof TvMarks.Type) => {
         color: { saturate: 0, contrast: 1.25, brightness: 1.1 },
       })
       .children(
-        h.pixels.source(world).geometry(full),
+        h.space(world).geometry(full),
         // A ghost of the picture, a little to the right, as a weak signal shows.
         h.group
           .geometry(full)
           .style({ opacity: 0.22, blend: "screen", translate: { x: 7, y: 0 } })
-          .children(h.pixels.source(world).geometry(full)),
+          .children(h.space(world).geometry(full)),
       ),
     h.rect.geometry({ at: { x: 0, y: hum }, width: "fill", height: 60 }).style({
       fill: Scene.Paint.Linear({

@@ -1,3 +1,4 @@
+import { name as spaceName } from "./space.ts"
 import * as Renderer from "effect/ui/Renderer"
 import { name } from "./vocabulary.ts"
 
@@ -67,7 +68,7 @@ export const make = () => {
   }
 
   const host: Renderer.Host<Node> = {
-    elements: [name],
+    elements: [name, spaceName],
     controlled: new Set(),
     runsMounts: false,
     createElement,

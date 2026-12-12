@@ -1,34 +1,16 @@
 import earcut from "earcut"
-import * as Effect from "effect/Effect"
-import * as FileSystem from "effect/FileSystem"
-import * as Path from "effect/Path"
-import * as Predicate from "effect/Predicate"
+import type * as Effect from "effect/Effect"
+import type * as FileSystem from "effect/FileSystem"
+import type * as Path from "effect/Path"
 import * as Result from "effect/Result"
 import * as Schema from "effect/Schema"
-import * as Stream from "effect/Stream"
-import * as ChildProcess from "effect/process/ChildProcess"
-import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner"
-import { Opaque as Color } from "./internal/color.ts"
-import { FfmpegUnavailableError } from "./internal/ffmpeg.ts"
-import { nativeSpaceBinders } from "./internal/gpu.ts"
-import * as Sources from "./internal/sources.ts"
-import {
-  PartUnreadableError,
-  InvalidPanoramaError,
-  InvalidSurfacesError,
-  InvalidTangentsError,
-  MeshUnreadableError,
-  SpaceError,
-  TextureDecodeError,
-  TextureRangeError,
-  TextureSizeError,
-  TextureUnreadableError,
-} from "./internal/space-errors.ts"
 import { load } from "./internal/mesh-files.ts"
-import * as Gpu from "./internal/space-gpu.ts"
+import type { SpaceError } from "./internal/space-errors.ts"
+import * as Spatial from "./effect-ui/space.ts"
+import { source } from "./internal/space-source.ts"
 import * as M from "./internal/space-math.ts"
 import { materialOver, runsOf, surfaceOf } from "./internal/space-surfaces.ts"
-import * as Pixels from "./pixels.ts"
+import { Opaque as Color } from "./internal/color.ts"
 
 // 3D as a source of pixels: meshes made in TypeScript, a world of them described per frame as
 // data, drawn on the GPU by a renderer corte ships for each platform, light, shadows and all.
@@ -1127,74 +1109,6 @@ export {
 } from "./internal/space-errors.ts"
 export { FfmpegUnavailableError } from "./internal/ffmpeg.ts"
 
-const spaceError = (reason: SpaceError["reason"]) => new SpaceError({ reason })
-
-/** The pictures a surface holds, and what an error that one can't be read calls it. */
-const surfacePictures = [
-  ["image", "texture"],
-  ["finish", "finish"],
-  ["normalMap", "normal map"],
-  ["glowMap", "glow map"],
-  ["coatMap", "coat map"],
-  ["coatRoughnessMap", "coat roughness map"],
-] as const satisfies ReadonlyArray<readonly [keyof Surface, string]>
-
-/**
- * What's wrong with a mesh's surfaces, if anything: their count, a material that isn't one, a
- * glow that isn't a color, an alpha that isn't one, or a picture with no texture coordinates to be
- * laid by.
- */
-const surfacesIssue = (mesh: Mesh): string | undefined => {
-  const runs = runsOf(mesh)
-  if (Result.isFailure(runs)) return runs.failure
-  for (const [index, surface] of (mesh.surfaces ?? []).entries()) {
-    const { material, glow, alpha } = surface
-    if (material !== undefined) {
-      const decoded = Schema.decodeResult(Material)(material)
-      if (Result.isFailure(decoded)) return `Surface ${index}'s material is wrong: ${decoded.failure.message}`
-    }
-    if (glow !== undefined && (glow.length !== 3 || !glow.every((value) => Number.isFinite(value) && value >= 0))) {
-      return `Surface ${index} glows in [${glow.join(", ")}]: it needs three numbers of linear light, 0 or more`
-    }
-    if (
-      alpha !== undefined &&
-      alpha !== "opaque" &&
-      alpha !== "blend" &&
-      !(typeof alpha === "object" && alpha !== null && alpha.cutoff >= 0 && alpha.cutoff <= 1)
-    ) {
-      return `Surface ${index}'s alpha is ${JSON.stringify(alpha)}: it needs "opaque", "blend", or { cutoff } from 0 to 1, below which it's cut out`
-    }
-    if (mesh.uvs === undefined) {
-      for (const [field, what] of surfacePictures) {
-        if (surface[field] !== undefined) {
-          return `Surface ${index} has a ${what}, and its mesh has no uvs to lay it by`
-        }
-      }
-    }
-  }
-  return undefined
-}
-
-/**
- * What's wrong with a mesh's tangents, if anything: four numbers a vertex, a direction and a side
- * of 1 or -1.
- */
-const tangentsIssue = ({ tangents, positions, normals }: Mesh): string | undefined => {
-  if (tangents === undefined) return undefined
-  const vertices = positions.length / 3
-  if (tangents.length !== vertices * 4) {
-    return `Its tangents are ${tangents.length} numbers; its ${vertices} vertices need four each, x, y, z and a side of 1 or -1`
-  }
-  for (let vertex = 0; vertex < vertices; vertex++) {
-    const t = (k: number) => tangents[vertex * 4 + k] ?? 0
-    const n = (k: number) => normals[vertex * 3 + k] ?? 0
-    if (!M.laysBy([t(0), t(1), t(2), t(3)], [n(0), n(1), n(2)])) {
-      return `Vertex ${vertex}'s tangent is [${[0, 1, 2, 3].map(t).join(", ")}]: it needs a direction along the surface, the way its texture's u grows, not along its normal, and a side of 1 or -1. Leave tangents out to have them made`
-    }
-  }
-  return undefined
-}
-
 /**
  * A mesh in a file, read when its source gets ready: OBJ, glTF or GLB, by its extension.
  *
@@ -1266,21 +1180,6 @@ export const text = (
   options: { readonly font: string | URL; readonly depth?: number; readonly spacing?: number },
 ): TextShape => ({ kind: "text", text, ...options })
 
-const shapeText = Effect.fnUntraced(function* (source: string, shape: TextShape) {
-  const fs = yield* FileSystem.FileSystem
-  const path = yield* Path.Path
-  const location =
-    typeof shape.font === "string"
-      ? path.resolve(shape.font)
-      : yield* path
-          .fromFileUrl(shape.font)
-          .pipe(Effect.mapError((cause) => spaceError(new MeshUnreadableError({ path: String(shape.font), cause }))))
-  const font = yield* fs
-    .readFile(location)
-    .pipe(Effect.mapError((cause) => spaceError(new MeshUnreadableError({ path: location, cause }))))
-  return yield* Gpu.textMesh(source, font, shape.text, shape.depth ?? 0.2, shape.spacing ?? 0)
-})
-
 // Textures: pictures painted over meshes by their texture coordinates.
 
 /**
@@ -1322,111 +1221,6 @@ export const image = (path: string | URL, options: { readonly sampling?: "smooth
   ...options,
 })
 
-const Probe = Schema.fromJsonString(
-  Schema.Struct({
-    streams: Schema.NonEmptyArray(Schema.Struct({ width: Schema.Int, height: Schema.Int, codec_name: Schema.String })),
-  }),
-)
-const decodeProbe = Schema.decodeUnknownEffect(Probe)
-const toJson = Schema.decodeUnknownSync(Schema.Json)
-
-/**
- * An image file's first picture, as FFmpeg gives it in `format`, `bytes` a texel: its size and
- * codec from ffprobe, its pixels raw.
- */
-const readImage = Effect.fnUntraced(function* (reference: ImageFile, format: "rgba" | "gbrpf32le", bytes: number) {
-  const path = yield* Path.Path
-  const spawner = yield* ChildProcessSpawner.ChildProcessSpawner
-  const file =
-    typeof reference.path === "string"
-      ? path.resolve(reference.path)
-      : yield* path
-          .fromFileUrl(reference.path)
-          .pipe(
-            Effect.mapError((cause) => spaceError(new TextureUnreadableError({ path: String(reference.path), cause }))),
-          )
-  const unavailable = (tool: FfmpegUnavailableError["tool"]) => (cause: unknown) =>
-    spaceError(new FfmpegUnavailableError({ tool, cause }))
-  const probed = yield* spawner
-    .string(
-      ChildProcess.make("ffprobe", [
-        "-v",
-        "error",
-        "-select_streams",
-        "v:0",
-        "-show_entries",
-        "stream=width,height,codec_name",
-        "-of",
-        "json",
-        file,
-      ]),
-    )
-    .pipe(
-      Effect.mapError(unavailable("ffprobe")),
-      Effect.flatMap((json) =>
-        decodeProbe(json).pipe(
-          Effect.mapError((cause) => spaceError(new TextureUnreadableError({ path: file, cause }))),
-        ),
-      ),
-    )
-  const [{ width, height, codec_name: codec }] = probed.streams
-  const pixels = yield* Effect.scoped(
-    Effect.gen(function* () {
-      const handle = yield* spawner.spawn(
-        ChildProcess.make("ffmpeg", [
-          "-v",
-          "error",
-          "-nostdin",
-          "-i",
-          file,
-          "-frames:v",
-          "1",
-          "-f",
-          "rawvideo",
-          "-pix_fmt",
-          format,
-          "-",
-        ]),
-      )
-      const [chunks, exitCode] = yield* Effect.all([Stream.runCollect(handle.stdout), handle.exitCode], {
-        concurrency: 2,
-      }).pipe(Effect.mapError(unavailable("ffmpeg")))
-      if (exitCode !== 0) return yield* spaceError(new TextureDecodeError({ path: file, exitCode }))
-      const joined = new Uint8Array(chunks.reduce((sum, chunk) => sum + chunk.length, 0))
-      let offset = 0
-      for (const chunk of chunks) {
-        joined.set(chunk, offset)
-        offset += chunk.length
-      }
-      return joined
-    }),
-  ).pipe(Effect.mapError((cause) => (Schema.is(SpaceError)(cause) ? cause : unavailable("ffmpeg")(cause))))
-  if (pixels.length !== width * height * bytes) {
-    return yield* spaceError(
-      new TextureSizeError({ path: file, bytes: pixels.length, expected: width * height * bytes }),
-    )
-  }
-  return { width, height, codec, pixels }
-})
-
-/** The codecs whose pictures hold light brighter than white, as it was: a panorama's, not a texture's. */
-const highRange = new Set(["hdr", "exr"])
-
-/** Reads an image file into a texture, its pixels as RGBA; an HDR or an EXR is refused, as it'd clip. */
-const decodeImage = Effect.fnUntraced(function* (reference: ImageFile) {
-  const { width, height, codec, pixels } = yield* readImage(reference, "rgba", 4)
-  if (highRange.has(codec)) {
-    return yield* spaceError(new TextureRangeError({ path: String(reference.path), codec }))
-  }
-  const texture: Texture = {
-    width,
-    height,
-    rgba: pixels,
-    ...(reference.sampling === undefined ? {} : { sampling: reference.sampling }),
-  }
-  return texture
-})
-
 /**
  * A picture of all round, for one of a source's `panoramas`, made in code: equirectangular, twice
  * as wide as it's high, of linear light, where 1 is white and more is brighter, three floats a
@@ -1445,7 +1239,7 @@ const decodeImage = Effect.fnUntraced(function* (reference: ImageFile) {
  * for (let y = 0; y < 16; y++) rgb.fill(4, y * width * 3, (y + 1) * width * 3)
  * const studio: Space.Panorama = { width, height, rgb }
  *
- * export const Studio = Space.source("Studio", {
+ * export const Studio = Space.make("Studio", {
  *   meshes: { ball: Space.sphere() },
  *   panoramas: { studio },
  * })
@@ -1458,49 +1252,6 @@ export interface Panorama {
   readonly height: number
   readonly rgb: Float32Array
 }
-
-/** A texture's colors as linear light. */
-const panoramaOf = ({ width, height, rgba }: Texture): Panorama => {
-  const rgb = new Float32Array(width * height * 3)
-  for (let texel = 0; texel < width * height; texel++) {
-    for (let channel = 0; channel < 3; channel++) {
-      rgb[texel * 3 + channel] = M.decoded((rgba[texel * 4 + channel] ?? 0) / 255)
-    }
-  }
-  return { width, height, rgb }
-}
-
-/**
- * Reads an image file into a panorama of linear light: an HDR or EXR as it holds it, any other
- * picture's sRGB colors decoded. Its size and codec from ffprobe, its pixels from FFmpeg as
- * planar floats.
- */
-const decodePanorama = Effect.fnUntraced(function* (reference: ImageFile) {
-  const { width, height, codec, pixels } = yield* readImage(reference, "gbrpf32le", 12)
-  const texels = width * height
-  // Three planes, green, blue and red, each a float a texel, little-endian.
-  const planes = new DataView(pixels.buffer, pixels.byteOffset, pixels.byteLength)
-  const linear = highRange.has(codec)
-  const rgb = new Float32Array(texels * 3)
-  for (let texel = 0; texel < texels; texel++) {
-    const [g, b, r] = [0, 1, 2].map((plane) => planes.getFloat32((plane * texels + texel) * 4, true))
-    ;[r, g, b].forEach((value = 0, channel) => {
-      rgb[texel * 3 + channel] = linear ? value : M.decoded(Math.min(Math.max(value, 0), 1))
-    })
-  }
-  const panorama: Panorama = { width, height, rgb }
-  return panorama
-})
-
-/** What keeps a panorama from being all round, if anything. */
-const panoramaIssue = ({ width, height, rgb }: Panorama): string | undefined =>
-  !Number.isInteger(width) || !Number.isInteger(height) || width < 2 || height < 1
-    ? `A panorama's width and height are whole numbers of texels; this one is ${width} by ${height}`
-    : width !== height * 2
-      ? `A panorama is twice as wide as it's high, equirectangular, as HDRI sites give them; this one is ${width} by ${height}, so it would be drawn stretched`
-      : rgb.length !== width * height * 3
-        ? `A panorama ${width} by ${height} holds ${width * height * 3} floats, three a texel; this one holds ${rgb.length}`
-        : undefined
 
 // The world: a camera, a light and the things in it, as data a frame holds.
 
@@ -1725,13 +1476,13 @@ export const Thing = Schema.Struct({
   color: Color,
   /**
    * A texture by name, painted over the mesh by its texture coordinates and tinted by `color`:
-   * one the source holds, or one of the frame's own, a named input of `h.pixels.source`.
+   * one the source holds, or one of the frame's own, a named input of `h.space`.
    */
   texture: Schema.optionalKey(Schema.NonEmptyString),
   /**
    * A normal map by name, laid over the mesh by its texture coordinates as `texture` is: one the
    * source holds in its `normalMaps`, or one of the frame's own, a named input of
-   * `h.pixels.source`, for relief that moves, as ripples on water. It's the fine relief of a surface, its
+   * `h.space`, for relief that moves, as ripples on water. It's the fine relief of a surface, its
    * weave, grain, scratches or brushing, as light falls on it, without the triangles to make it.
    * Each pixel is a direction, red across the picture, green up it and blue out of the surface, as
    * glTF, three.js and Blender's maps hold them: the flat blue of `#8080FF` leaves the surface as
@@ -1766,7 +1517,17 @@ export const Thing = Schema.Struct({
    * export const parts = Effect.map(Space.read(car), (mesh) => new Set(mesh.surfaces?.flatMap(({ name }) => name ?? [])))
    * ```
    */
-  materials: Schema.optionalKey(Schema.Record(Schema.String, Material)),
+  materials: Schema.optionalKey(
+    Schema.Record(
+      Schema.String,
+      Schema.Struct({
+        ...Material.fields,
+        color: Schema.optionalKey(Color),
+        texture: Schema.optionalKey(Schema.NonEmptyString),
+        normalMap: Schema.optionalKey(Schema.NonEmptyString),
+      }),
+    ),
+  ),
   /**
    * For a mesh with a skin: the clip its skeleton plays, by name, and how far into it, in
    * seconds; it loops. Without it the mesh stands as it was bound.
@@ -1907,27 +1668,17 @@ const GradientSky = Schema.Struct({
  *
  * // A chrome ball in a studio, lit by the studio's own light, and shown in front of it, blurred,
  * // the studio turning round it ten degrees a second.
- * const Studio = Space.source("Studio", {
+ * const Studio = Space.make("Studio", {
  *   meshes: { ball: Space.sphere({ radius: 1, segments: 64, rings: 32 }) },
  *   panoramas: { studio: Space.image(new URL("./studio.hdr", import.meta.url)) },
  * })
  *
- * const Ball = Video.view({
+ * const Ball = Studio.view({
  *   name: "Ball",
  *   reads: { time: Video.Time },
- *   view: (h) => {
- *     const seconds = h.reads.time.age
- *     return h.pixels
- *       .source(
- *         Studio.with({
- *           camera: { position: [0, 0, 5], projection: { kind: "perspective", fov: 35 } },
- *           sky: { kind: "panorama", panorama: "studio", rotation: [0, seconds * 10, 0], blur: 0.4 },
- *           things: [{ mesh: "ball", color: "#FFFFFF", material: { roughness: 0.05, metalness: 1 } }],
- *           tone: "neutral",
- *         }),
- *       )
- *       .geometry({ width: "fill", height: "fill" })
- *   },
+ *   view: h => h.world.camera({ position: [0, 0, 5], projection: { kind: "perspective", fov: 35 } })
+ *     .environment({ sky: { kind: "panorama", panorama: "studio", rotation: [0, h.reads.time.age * 10, 0], blur: 0.4 }, tone: "neutral" })
+ *     .children(h.mesh("ball").material({ roughness: 0.05, metalness: 1 })),
  * })
  * ```
  *
@@ -2045,10 +1796,7 @@ export const World = Schema.Struct({
   ),
 )
 /**
- * A world for a source whose meshes are `Names` and whose panoramas are `Panoramas`, as its `with`
- * takes it: `Space.World<"cow", "studio">`. Without `Names`, a world of any meshes, which a source
- * whose meshes have names doesn't take; without `Panoramas`, a world with no panorama sky, which
- * every source takes. `Space.MeshName` and `Space.PanoramaName` give a source's.
+ * A decoded world in a frame. Use `Space.Picture<typeof Set>` for the input of `h.space`.
  */
 export type World<Names extends string = string, Panoramas extends string = never> = Omit<
   typeof World.Type,
@@ -2077,70 +1825,6 @@ export const Exposures = Schema.Struct({ exposures: Schema.NonEmptyArray(World) 
 /** A world for a source whose meshes are `Names` and whose panoramas are `Panoramas`, seen at several moments. */
 export interface Exposures<Names extends string = string, Panoramas extends string = never> {
   readonly exposures: readonly [World<Names, Panoramas>, ...Array<World<Names, Panoramas>>]
-}
-
-/**
- * The names of a 3D source's meshes, for a world or a thing built apart from its `with`:
- * `const cow: Space.Thing<Space.MeshName<typeof Farm>> = { mesh: "cow", color: "#FFFFFF" }`.
- * `Space.Thing<"cow">` fits every source with a `cow`; a plain `Space.Thing` names any mesh, which
- * a source with names refuses. Meshes made in a loop go in a record typed by its keys,
- * `Record<"c" | "o", Space.Mesh>`: a `Record<string, Space.Mesh>` spread into `meshes` loses its
- * names. `never` for a source that doesn't draw worlds.
- *
- * @category type-level
- */
-export type MeshName<S> =
-  S extends Pixels.Source<World<infer Names, infer _P> | Exposures<infer Names, infer _P>, infer _K> ? Names : never
-
-/**
- * The names of a 3D source's panoramas, for a world or a sky built apart from its `with`:
- * `const world: Space.World<Space.MeshName<typeof Studio>, Space.PanoramaName<typeof Studio>>`.
- * `never` for a source without panoramas, or one that doesn't draw worlds.
- *
- * @category type-level
- */
-export type PanoramaName<S> =
-  S extends Pixels.Source<World<infer _N, infer Panoramas> | Exposures<infer _N, infer Panoramas>, infer _K>
-    ? Panoramas
-    : never
-
-/**
- * Motion blur: the world as a camera sees it with its shutter open for `open` of a frame, half by
- * default. `world` is asked for the world at `samples` moments, 8 by default, each as an offset in
- * frames from the frame's own moment, from `-open / 2` to `open / 2`; the source averages them.
- *
- * ```ts
- * import { Space, Video } from "corte-video"
- *
- * const Fan = Space.source("Fan", { meshes: { blade: Space.box({ width: 3, height: 0.2, depth: 0.4 }) } })
- *
- * // The blade at any moment, in seconds: 900 degrees a second is fast enough to blur.
- * const worldAt = (seconds: number): Space.World<Space.MeshName<typeof Fan>> => ({
- *   camera: { position: [0, 0, 6], projection: { kind: "perspective", fov: 40 } },
- *   things: [{ mesh: "blade", color: "#FF6443", rotation: [0, 0, seconds * 900] }],
- * })
- *
- * const Spinning = Video.view({
- *   name: "Spinning",
- *   reads: { time: Video.Time },
- *   view: (h) => {
- *     const now = h.reads.time
- *     return h.pixels
- *       .source(Fan.with(Space.shutter({ samples: 8 }, (offset) => worldAt(now.age + offset / now.fps))))
- *       .geometry({ width: "fill", height: "fill" })
- *   },
- * })
- * ```
- *
- * @category motion blur
- */
-export const shutter = <Names extends string = string, Panoramas extends string = never>(
-  { samples = 8, open = 0.5 }: { readonly samples?: number; readonly open?: number },
-  world: (offset: number) => World<Names, Panoramas>,
-): Exposures<Names, Panoramas> => {
-  const count = Math.max(1, Math.round(samples))
-  const at = (index: number) => world(open * ((index + 0.5) / count - 0.5))
-  return { exposures: [at(0), ...Array.from({ length: count - 1 }, (_, index) => at(index + 1))] }
 }
 
 /**
@@ -2282,202 +1966,90 @@ export const project = (
 }
 
 /**
- * A source of pixels that draws a 3D world of these meshes, by name: made in TypeScript, or read
- * from files with `Space.file` on first use, textures to paint them with,
- * made in code or read with `Space.image`, and panoramas to light them, as `Space.Sky` says.
- * Show a world with `h.pixels.source(Table.with(world)).geometry(box)`; give it
- * `Space.shutter`'s exposures instead for motion blur.
+ * The typed 3D builders on a catalog's view helper. Use it to draw a reusable part.
+ *
+ * @category views
+ */
+export type H<A> = A extends Spatial.Library<infer T> ? Spatial.Helper<T> : never
+
+/**
+ * The mesh names available in a catalog.
+ *
+ * @category type-level
+ */
+export type MeshName<A> = A extends Spatial.Library<infer T> ? T["meshes"] : never
+
+/**
+ * The panorama names available in a catalog.
+ *
+ * @category type-level
+ */
+export type PanoramaName<A> = A extends Spatial.Library<infer T> ? T["panoramas"] : never
+
+/**
+ * The objects and pictures available to a family of spatial views. Declare meshes once.
+ * Each view reads the movie's clock and places meshes, groups and lights in local coordinates.
+ * The catalog also carries the builders for parts that need no props or shared state.
  *
  * ```ts
  * import { Space, Video } from "corte-video"
  *
- * const Table = Space.source("Table", {
- *   meshes: {
- *     top: Space.box({ width: 4, height: 0.2, depth: 4 }),
- *     cow: Space.file(new URL("./spot.obj", import.meta.url), { size: 1 }),
- *   },
- *   textures: { wood: Space.image(new URL("./wood.jpg", import.meta.url)) },
- * })
- *
- * // A cow turning on a wooden table.
- * const Still = Video.view({
- *   name: "Still",
+ * const Port = Space.make("Port", { meshes: { lens: Space.sphere() } })
+ * const Beacon = Port.view({
+ *   name: "Beacon",
  *   reads: { time: Video.Time },
- *   view: (h) =>
- *     h.pixels
- *       .source(
- *         Table.with({
- *           camera: { position: [0, 4, 8], projection: { kind: "perspective", fov: 35 } },
- *           things: [
- *             { mesh: "top", color: "#FFFFFF", texture: "wood" },
- *             { mesh: "cow", color: "#FFFFFF", position: [0, 0.1, 0], rotation: [0, h.reads.time.age * 60, 0] },
- *           ],
- *         }),
- *       )
- *       .geometry({ width: "fill", height: "fill" }),
+ *   view: h => h.group.rotation([0, h.reads.time.age * 90, 0]).children(
+ *     h.mesh("lens").material({ color: "#FFE5AC", emission: 2 }),
+ *     h.spotLight.position([0, 0, 1]).target({ local: [0, -1, 5] })
+ *       .style({ color: "#FFE5AC", range: 12, angle: 30 }),
+ *   ),
  * })
+ * const Harbor = Port.view({
+ *   name: "Harbor",
+ *   view: h => h.world.camera({ position: [0, 3, 8], projection: { kind: "perspective", fov: 42 } })
+ *     .children(Beacon(h, {})),
+ * })
+ * export const Shot = Video.view({ name: "Shot", view: h => h.space(Harbor(h, {})) })
  * ```
  *
- * @category sources
+ * @category constructors
  */
-export const source = <
-  const Names extends string,
-  const Panoramas extends string = never,
-  const A extends ReadonlyArray<string> = ReadonlyArray<string>,
+export const make = <
+  const N extends string,
+  const M extends string,
+  const I extends Spatial.Inputs = Record<never, never>,
+  const A extends string = never,
+  const B extends string = never,
+  const P extends string = never,
 >(
-  name: string,
-  {
-    meshes,
-    inputs: declared,
-    textures = {},
-    normalMaps = {},
-    panoramas,
-  }: {
-    readonly meshes: Readonly<Record<Names, Mesh | MeshFile | TextShape>>
-    /** Names of drawings supplied on every call. Omit for worlds whose inputs vary from frame to frame. */
-    readonly inputs?: A
-    readonly textures?: Readonly<Record<string, Texture | ImageFile>>
-    /**
-     * Normal maps, by the name a thing's `normalMap` gives: pictures whose pixels are read as
-     * directions, as they are, where a texture's are colors. Their alpha goes unread: a normal map
-     * makes no holes. Take a map made green up, OpenGL's way, as `_NormalGL` files are.
-     */
-    readonly normalMaps?: Readonly<Record<string, Texture | ImageFile>>
-    /**
-     * Pictures of all round, by the name a world's panorama `sky` gives: twice as wide as they're
-     * high, equirectangular, as HDRI sites such as Poly Haven give them. An HDR or an EXR file, or a
-     * `Space.Panorama` made in code, lights a world as the place was; a PNG, a JPEG or a texture
-     * holds no light brighter than white, so it lights more flatly.
-     */
-    readonly panoramas?: Readonly<Record<Panoramas, Panorama | Texture | ImageFile>>
+  name: N,
+  options: {
+    readonly meshes: Readonly<Record<M, Mesh | MeshFile | TextShape>>
+    readonly textures?: Readonly<Record<A, Texture | ImageFile>>
+    readonly normalMaps?: Readonly<Record<B, Texture | ImageFile>>
+    readonly panoramas?: Readonly<Record<P, Panorama | Texture | ImageFile>>
+    /** Drawings supplied to h.space on every call, each read as colors or as directions. Use "dynamic" only for names that change per frame. */
+    readonly inputs?: I & Spatial.Checked<I>
   },
-): Pixels.Source<World<Names, Panoramas> | Exposures<Names, Panoramas>, Sources.InputKeys<A>> => {
-  const check = declared === undefined ? undefined : Sources.checkInputs(name, declared)
-  // Encoded and decoded by shape, so a world that doesn't encode or decode is told what's wrong with
-  // it as a world, not also that it lacks the exposures it never meant to have.
-  const encodeWorld = Schema.encodeSync(World)
-  const encodeExposures = Schema.encodeSync(Exposures)
-  const decodeWorld = Schema.decodeUnknownEffect(World)
-  const decodeExposures = Schema.decodeUnknownEffect(Exposures)
-  const decode = (
-    input: unknown,
-  ): Effect.Effect<World<string, string> | Exposures<string, string>, Schema.SchemaError> =>
-    Predicate.hasProperty(input, "exposures") ? decodeExposures(input) : decodeWorld(input)
-  return Sources.picture(
-    name,
-    (value) => toJson("exposures" in value ? encodeExposures(value) : encodeWorld(value)),
-    Effect.gen(function* () {
-      const loaded: Record<string, Mesh> = {}
-      const parts: Readonly<Record<string, Mesh | MeshFile | TextShape>> = meshes
-      for (const [key, mesh] of Object.entries(parts)) {
-        const failed = (cause: SpaceError | Pixels.SourceError) =>
-          Schema.is(Pixels.SourceError)(cause)
-            ? cause
-            : new Pixels.SourceError({ source: name, reason: new PartUnreadableError({ part: key, cause }) })
-        loaded[key] = !("kind" in mesh)
-          ? mesh
-          : mesh.kind === "file"
-            ? yield* load(mesh).pipe(Effect.mapError(failed))
-            : yield* shapeText(name, mesh).pipe(Effect.mapError(failed))
-      }
-      const decodeAll = Effect.fnUntraced(function* (given: Readonly<Record<string, Texture | ImageFile>>) {
-        const decoded: Record<string, Texture> = {}
-        for (const [key, texture] of Object.entries(given)) {
-          decoded[key] =
-            "kind" in texture
-              ? yield* decodeImage(texture).pipe(
-                  Effect.mapError(
-                    (cause) =>
-                      new Pixels.SourceError({ source: name, reason: new PartUnreadableError({ part: key, cause }) }),
-                  ),
-                )
-              : texture
-        }
-        return decoded
-      })
-      const pictures = yield* decodeAll(textures)
-      const reliefs = yield* decodeAll(normalMaps)
-      // A picture a mesh holds, encoded as its file held it, decoded as images are.
-      const decodeHeld = (part: string, bytes: Uint8Array) =>
-        Effect.scoped(
-          Effect.gen(function* () {
-            const fs = yield* FileSystem.FileSystem
-            const path = yield* Path.Path
-            const file = yield* fs.makeTempDirectoryScoped({ prefix: "corte-texture-" }).pipe(
-              Effect.map((directory) => path.join(directory, "image")),
-              Effect.tap((file) => fs.writeFile(file, bytes)),
-              Effect.mapError((cause) => spaceError(new TextureUnreadableError({ path: part, cause }))),
-            )
-            return yield* decodeImage({ kind: "image", path: file })
-          }),
-        ).pipe(
-          Effect.mapError(
-            (cause) => new Pixels.SourceError({ source: name, reason: new PartUnreadableError({ part, cause }) }),
-          ),
-        )
-      const held = new Map<Uint8Array, Texture>()
-      for (const [key, mesh] of Object.entries(loaded)) {
-        const surfaces = surfacesIssue(mesh)
-        const tangents = tangentsIssue(mesh)
-        const wrong =
-          surfaces !== undefined
-            ? new InvalidSurfacesError({ issue: surfaces })
-            : tangents !== undefined
-              ? new InvalidTangentsError({ issue: tangents })
-              : undefined
-        if (wrong !== undefined) {
-          return yield* new Pixels.SourceError({
-            source: name,
-            reason: new PartUnreadableError({ part: key, cause: spaceError(wrong) }),
-          })
-        }
-        // Each picture its surfaces hold, decoded once however many read it.
-        for (const surface of mesh.surfaces ?? []) {
-          for (const [field, what] of surfacePictures) {
-            const bytes = surface[field]
-            if (bytes !== undefined && !held.has(bytes)) held.set(bytes, yield* decodeHeld(`${key}'s ${what}`, bytes))
-          }
-        }
-      }
-      const allRound: Record<string, Panorama> = {}
-      const given: Readonly<Record<string, Panorama | Texture | ImageFile>> = panoramas ?? {}
-      for (const [key, picture] of Object.entries(given)) {
-        const unreadable = (cause: SpaceError) =>
-          new Pixels.SourceError({ source: name, reason: new PartUnreadableError({ part: key, cause }) })
-        const panorama =
-          "kind" in picture
-            ? yield* decodePanorama(picture).pipe(Effect.mapError(unreadable))
-            : "rgb" in picture
-              ? picture
-              : panoramaOf(picture)
-        const issue = panoramaIssue(panorama)
-        if (issue !== undefined) return yield* unreadable(spaceError(new InvalidPanoramaError({ issue })))
-        allRound[key] = panorama
-      }
-      const draw = yield* Gpu.stage(name, loaded, pictures, reliefs, held, allRound)
-      const shot = (input: unknown) =>
-        decode(input).pipe(
-          Effect.mapError(
-            ({ message }) =>
-              new Pixels.SourceError({ source: name, reason: new Pixels.InvalidParamsError({ issue: message }) }),
-          ),
-        )
-      const drawer: Pixels.Drawer = {
-        fill: (canvas, input, inputs = new Map()) =>
-          (check === undefined ? shot(input) : Effect.andThen(check([...inputs.keys()]), shot(input))).pipe(
-            Effect.flatMap((world) => draw.fill(canvas, world, inputs)),
-          ),
-      }
-      const bind = draw.bind
-      if (bind !== undefined) {
-        nativeSpaceBinders.set(drawer, (size, input, inputNames) =>
-          (check === undefined ? shot(input) : Effect.andThen(check(inputNames), shot(input))).pipe(
-            Effect.flatMap((world) => bind(size, world, inputNames)),
-          ),
-        )
-      }
-      return drawer
-    }),
-    check,
-  )
+): Spatial.Library<{ name: N; meshes: M; inputs: Spatial.InputMap<I>; textures: A; normals: B; panoramas: P }> => {
+  const { inputs = {}, ...resources } = options
+  const roles = inputs === "dynamic" ? {} : { inputs: Object.keys(inputs), roles: inputs }
+  return Spatial.catalog(source<string, string>(name, { ...resources, ...roles }))
 }
+
+/**
+ * A part of a catalog, suitable for a group's children. Give R for shared values it needs.
+ *
+ * @category views
+ */
+export type Content<A, R = never, Clock extends boolean = boolean> =
+  A extends Spatial.Library<infer T> ? Spatial.Entry<T, "node", R, Clock> : never
+
+/**
+ * A world with its camera, ready for h.space. R carries the requirements of its views.
+ * A generic helper can forward Clock to preserve whether the world reads time during an exposure.
+ *
+ * @category views
+ */
+export type Picture<A, R = never, Clock extends boolean = boolean> =
+  A extends Spatial.Library<infer T> ? Spatial.Entry<T, "world", R, Clock> : never

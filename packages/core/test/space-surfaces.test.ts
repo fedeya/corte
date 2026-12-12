@@ -1,3 +1,4 @@
+import { source as spaceSource } from "../src/internal/space-source.ts"
 import { expect, it } from "@effect/vitest"
 import { Document, type Material, WebIO } from "@gltf-transform/core"
 import {
@@ -279,7 +280,7 @@ it.effect.skipIf(!spaceReady)(
         { mesh: made({ image: rubber }), position: [1, 0, 0] },
       ])
       const half = png([255, 0, 0, 255], [255, 0, 0, 100])
-      const World = Space.source("Surfaced", {
+      const World = spaceSource("Surfaced", {
         meshes: {
           card,
           painted,
@@ -468,9 +469,7 @@ it.effect.skipIf(!spaceReady)(
       // A picture on a mesh with no texture coordinates to lay it by is refused, not left unread.
       const { uvs: _, ...bare } = card
       const unlaid = yield* Effect.flip(
-        Space.source("Unlaid", { meshes: { bare: { ...bare, surfaces: [{ triangles: 2, image: paint }] } } })[
-          PrepareId
-        ],
+        spaceSource("Unlaid", { meshes: { bare: { ...bare, surfaces: [{ triangles: 2, image: paint }] } } })[PrepareId],
       )
       expect(unlaid.reason).toMatchObject({ _tag: "PartUnreadableError", part: "bare" })
       expect(String(unlaid.reason.cause)).toContain("has a texture, and its mesh has no uvs")

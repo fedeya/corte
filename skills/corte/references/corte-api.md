@@ -609,20 +609,13 @@ export const Swirl = Video.view({
   `main(float2 p)` receives raster pixels from the top left and returns premultiplied RGBA.
   Declare uniforms for params and `canvasSize` for the output size. Sample each input in its
   own pixels with `picture.eval(p)`. A drawing follows the source box and resolution.
-  Declare fixed input names with `inputs: ["picture"]` on JavaScript or SkSL sources and 3D worlds.
+  Declare fixed input names with `inputs: ["picture"]` on JavaScript or SkSL sources.
   Use distinct `.key(...)` values for repeated instances of a source with the same input names.
   For an independent size, pass `{ screen: Video.texture({ width: 640, height: 360 }, scene) }`. A compile error names the line in `sksl`.
-- **`Space.source(name, { meshes, textures, normalMaps, panoramas })` is a 3D world** drawn on the
-  GPU. Meshes: `Space.box`, `plane`, `sphere`, `cylinder`, `lathe`, `extrude`, `tube` (one mesh
-  along a path: rails, cables, a horn), `sweep`, `combine`, `text`, and `file(url)` for OBJ, glTF
-  and GLB with their skins, animations and materials. A thing's `mesh` must be one of the source's
-  keys, checked by the compiler: a helper typed `Space.World<Space.MeshName<typeof Stage>>`
-  keeps them; a `Record<string, Space.Mesh>` loses them.
-- Each frame passes a `World`: `camera` (with its `projection`), `light`, `things` (each
-  `{ mesh, color, position, rotation, scale, material, animation, … }`, or a group of them),
-  `lights`, `sky`, `fog`, `bloom`, `outline`, `tone`, `exposure`. A sky is `{ kind: "gradient", … }`
-  or `{ kind: "panorama", panorama }`, an HDRI that lights everything; under one, add a `light`
-  toward its sun for shadows.
+- **`const Set = Space.make(name, { meshes, textures, normalMaps, panoramas })`** names the resources shared by 3D components. Use `Space.box`, `plane`, `sphere`, `cylinder`, `lathe`, `extrude`, `tube`, `sweep`, `combine`, `text` and `file(url)` for OBJ, glTF and GLB.
+- `Set.view({ name, props, reads, slots, view })` defines a piece or a world. In its view use `h.mesh("car").position(p).material({ color })` and `h.group.rotation(turn).children(...parts)`. Helpers take `Space.H<typeof Set>`. Use the catalog's own builders for static parts.
+- `h.world.camera(camera).environment({ light, sky, fog, bloom, outline, tone, exposure }).children(...parts)` draws a world. Put `h.pointLight.position(p).style({ color, range })` or `h.spotLight.position(p).target({ local: q }).style({ color, range, angle })` in any group. Use `{ world: q }` when the target stays fixed.
+- In a Video view use `h.space(World(h, {}))`. For live textures declare `inputs: { screen: "texture" }` in `Space.make`, then `.material({ texture: "screen" })` and `h.space(World(h, {}), { screen: drawing })`. A map of normals takes `"normalMap"`. If the set of names varies by frame, use `inputs: "dynamic"`.
 - **Color is linear light**, as in Blender: half the light shows as `#BCBCBC`, so `ambient` (0.07)
   and bloom's `threshold` are small. Light past white clips: `tone: "agx"` with `exposure` in
   stops, or `"neutral"`, rolls it off.
@@ -635,13 +628,13 @@ export const Swirl = Video.view({
   cel shading `{ toon: 3 }` with `outline`, clay `{ matte: true }` whatever else says it shines,
   under whatever coat it has.
 - A glTF model is drawn as its materials say, part by part: its pictures, metal, roughness, glow,
-  coat, alpha and sides. A thing's `materials: { Tires: { matte: true, coat: { strength: 0 } } }`
+  coat, alpha and sides. A thing's `.materials({ Tires: { matte: true, coat: { strength: 0 } } })`
   restyles the parts of one name, here rubber tires under a lacquered body's
-  `material: { coat: {} }`; `Space.read(file)` lists the names in its mesh's `surfaces`, and a
+  `.material({ coat: {} })`; `Space.read(file)` lists the names in its mesh's `surfaces`, and a
   misspelled one fails with `InvalidPartError`, naming the ones there are. A model with holes
-  where its faces point the wrong way: `material: { doubleSided: true }`, or a leaf's
-  `materials: { Leaves: { doubleSided: true } }`.
-- `Space.shutter` is motion blur; `Space.project(camera, box, point)` pins a sharp 2D label to a 3D
+  where its faces point the wrong way can take `.material({ doubleSided: true })`, or
+  `.materials({ Leaves: { doubleSided: true } })` just for the leaves.
+- Use `.shutter({ samples: 8, open: 0.5 })` on `h.space(...)` to sample views reading `Video.Time` before tone mapping. `Space.project(camera, box, point)` pins a sharp 2D label to a 3D
   point. A world with `antialias: false` in a pixelated, dithered `h.layer` is a 1-bit world.
 
 ## The moment and marks

@@ -1,3 +1,4 @@
+import { source as spaceSource } from "../src/internal/space-source.ts"
 import { expect, it } from "@effect/vitest"
 import { Effect, Exit, Schema } from "effect"
 import { Scene, Space } from "corte-video"
@@ -160,7 +161,7 @@ it("keeps RGB inputs from silently dropping alpha", () => {
   expect(Schema.decodeExit(Space.Thing)({ mesh: "card", color: "red" })._tag).toBe("Success")
 })
 
-const Card = Space.source("Card", { meshes: { card: Space.plane({ width: 4, height: 4 }) } })
+const Card = spaceSource("Card", { meshes: { card: Space.plane({ width: 4, height: 4 }) } })
 
 it.effect.skipIf(!spaceReady)("colors things in 3D the same way", () =>
   Effect.gen(function* () {

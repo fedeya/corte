@@ -17,7 +17,7 @@ import {
   Vignette,
 } from "./look.ts"
 import { Skin } from "./skin.ts"
-import { air, cow, type Entry, groundAt, heading, type Mesh, morning, type Sky, type Vec3, windmill } from "./world.ts"
+import { air, cow, Pampa, type Entry, groundAt, heading, morning, type Sky, type Vec3, windmill } from "./world.ts"
 import { Mono, Shrikhand } from "./fonts.ts"
 
 // Act two: the trip, on the beat. Each shot reads the moment it's drawn at and the cut, so the peak
@@ -229,23 +229,13 @@ export const Bit = Video.view({
       {
         rays: { strength: 0 },
         lights: [
-          {
-            kind: "spot",
-            position: [1.5, 4, 2.5],
-            target: [0, 0.6, 0],
-            color: "#FFFFFF",
-            intensity: 3,
-            range: 12,
-            angle: 45,
-            shadow: true,
-          },
-          {
-            kind: "point",
-            position: [camera.position[0] * 0.8, 1.6, camera.position[2] * 0.8],
-            color: "#FFFFFF",
-            intensity: 1.5,
-            range: 8,
-          },
+          Pampa.spotLight
+            .position([1.5, 4, 2.5])
+            .target({ world: [0, 0.6, 0] })
+            .style({ color: "#FFFFFF", intensity: 3, range: 12, angle: 45, shadow: true }),
+          Pampa.pointLight
+            .position([camera.position[0] * 0.8, 1.6, camera.position[2] * 0.8])
+            .style({ color: "#FFFFFF", intensity: 1.5, range: 8 }),
         ],
       },
     )
@@ -323,24 +313,20 @@ const mandala = (beat: Beat, time: number, chrome = 1): Array<Entry> => {
   return out
 }
 
-const night: Partial<Space.World<Mesh>> = {
+const night: Partial<Space.World> = {
   sky: { kind: "gradient", zenith: "#06020F", horizon: "#3A0B5A", ground: "#0A0410", sun: { size: 1.2, glow: 0.3 } },
   light: { direction: [0.3, 1, 0.4], color: "#F5E9FF", ambient: 0.1, shadow: { softness: 0.04 } },
   bloom: { strength: 1.1, threshold: 0.69, radius: 36 },
 }
 
-type Lamp = NonNullable<Space.World["lights"]>[number]
+type Lamp = Entry
 
 const lamps = (time: number): Array<Lamp> =>
   Array.from({ length: 6 }, (_, index) => {
     const angle = (index / 6) * Math.PI * 2 + time * 0.75
-    return {
-      kind: "point" as const,
-      position: [Math.cos(angle) * 14, 4, Math.sin(angle) * 14] as Vec3,
-      color: `hsl(${index * 60 + time * 90} 100% 60%)`,
-      intensity: 3,
-      range: 26,
-    }
+    return Pampa.pointLight
+      .position([Math.cos(angle) * 14, 4, Math.sin(angle) * 14])
+      .style({ color: `hsl(${index * 60 + time * 90} 100% 60%)`, intensity: 3, range: 26 })
   })
 
 /** The herd notices: seen from above, in rings that turn on the beat. */
@@ -361,19 +347,20 @@ export const Manada = Video.view({
       up: [Math.sin(turn), 0, Math.cos(turn)],
       projection: perspective(50 - 6 * kick),
     }
-    const world: Space.World<Mesh> = {
-      ...night,
-      camera,
-      lights: lamps(time),
-      things: [
-        {
-          mesh: "checkerfloor",
-          rotation: [-90, 0, 0],
-          color: "#6A3A6A",
-          texture: "checker",
-          material: { roughness: 0.25, metalness: 0.3, emission: 0.04 + 0.12 * kick },
-          shadow: false,
-        },
+    const world = Pampa.world
+      .camera(camera)
+      .environment({ ...night })
+      .children(
+        Pampa.mesh("checkerfloor")
+          .rotation([-90, 0, 0])
+          .shadow(false)
+          .material({
+            color: "#6A3A6A",
+            texture: "checker",
+            roughness: 0.25,
+            metalness: 0.3,
+            emission: 0.04 + 0.12 * kick,
+          }),
         cow({
           position: [0, 0.3 * (1 - beat.phase) ** 2, 0],
           heading: time * 180,
@@ -382,8 +369,8 @@ export const Manada = Video.view({
           material: { emission: 0.15 },
         }),
         ...mandala(beat, time),
-      ],
-    }
+        lamps(time),
+      )
     const kaleido = now.age < 5.6 ? 0 : now.age < 8.8 ? 6 : 10
     return h.group(
       TripView(
@@ -482,11 +469,13 @@ export const Muuu = Video.view({
       34,
       10 * Math.sin(now.age * 1.75),
     )
-    const world: Space.World<Mesh> = {
-      camera,
-      light: { direction: [-0.4, 0.8, 1], color: "#FFFFFF", ambient: 0.26 },
-      outline: { color: "#140A1E", width: 3 },
-      things: [
+    const world = Pampa.world
+      .camera(camera)
+      .environment({
+        light: { direction: [-0.4, 0.8, 1], color: "#FFFFFF", ambient: 0.26 },
+        outline: { color: "#140A1E", width: 3 },
+      })
+      .children(
         cow({
           position: [0, 0, 0],
           heading: heading([0, 0, 0], [0, 0, 3]),
@@ -494,8 +483,7 @@ export const Muuu = Video.view({
           texture: "skin",
           material: { toon: 3 },
         }),
-      ],
-    }
+      )
     const colors: readonly [string, string] = beat.index % 8 < 4 ? [magenta, "#1A0024"] : ["#FFE14D", "#FF3C7E"]
     const word = "MUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUU"
     return h.group(
