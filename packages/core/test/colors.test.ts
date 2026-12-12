@@ -10,7 +10,7 @@ import { PrepareId } from "../src/internal/sources.ts"
 // worked out in loops.
 
 const viewport = { width: 40, height: 20 }
-const filled = (fill: Scene.Fill) =>
+const filled = (fill: Scene.Paint) =>
   Scene.Frame({
     width: viewport.width,
     height: viewport.height,
@@ -99,7 +99,7 @@ it.effect("takes gradient stops and dither palettes made in a loop, and needs a 
     const stops = Array.from({ length: 7 }, (_, index) => ({ offset: index / 6, color: `hsl(${index * 60} 100% 50%)` }))
     const rainbow = yield* Scene.decode(filled({ _tag: "Linear", from: { x: 0, y: 0 }, to: { x: 40, y: 0 }, stops }))
     const fill = fillOf(rainbow)
-    expect(typeof fill === "object" ? fill.stops.map(({ color }) => color) : []).toEqual([
+    expect(typeof fill === "object" && "stops" in fill ? fill.stops.map(({ color }) => color) : []).toEqual([
       "#FF0000",
       "#FFFF00",
       "#00FF00",

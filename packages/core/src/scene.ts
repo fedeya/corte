@@ -2,6 +2,7 @@ import * as Effect from "effect/Effect"
 import * as Record from "effect/Record"
 import * as Schema from "effect/Schema"
 import * as SchemaTransformation from "effect/SchemaTransformation"
+import * as Animation from "./animation.ts"
 import * as Css from "./internal/color.ts"
 import * as Decoded from "./internal/decoded.ts"
 import * as SvgPath from "./internal/path-data.ts"
@@ -205,16 +206,46 @@ const Stop = Schema.Struct({ offset: Unit, color: Color, opacity: Schema.optiona
  */
 const Stops = Schema.Array(Stop).check(Schema.isMinLength(1))
 
+type TileChildren = ReadonlyArray<Node>
+type EncodedTileChildren = ReadonlyArray<EncodedNode>
+const tileChildren: Schema.Codec<TileChildren, EncodedTileChildren> = Schema.suspend(() => Schema.Array(Node))
+
+const Repeat = Coordinate.check(
+  Schema.makeFilter((n) => (typeof n === "number" ? n : shareOf(n)) > 0 || "A pattern repeat must be positive"),
+)
+const PaintCases = taggedEnum(
+  {
+    Linear: { from: Position, to: Position, stops: Stops },
+    Radial: {
+      center: Position,
+      radius: Length,
+      /** Vertical radius for an elliptical gradient, such as a vignette on a wide frame. */
+      radiusY: Schema.optional(Length),
+      stops: Stops,
+    },
+    Conic: { center: Position, angle: Schema.optional(Schema.Finite), stops: Stops },
+    Pattern: {
+      width: Dimension,
+      height: Dimension,
+      transform: Schema.optional(Transform),
+      repeat: Schema.optional(Schema.Struct({ width: Repeat, height: Repeat })),
+      children: tileChildren,
+    },
+  },
+  "a Linear, Radial or Conic gradient, or a Pattern",
+)
 /**
- * A gradient, along a line from `from` to `to` or out from a `center`, in the painted node's own
- * box: (0, 0) is its top-left corner, and each coordinate is pixels or a share of the box, as CSS
- * places one. A card that fades from its top to its bottom does so at any size. Each is built with
- * its constructor, which doesn't check it, or written with its `_tag`:
+ * A color, gradient or repeating drawing for a fill or a stroke. Positions are local to the
+ * painted box by default. Conic starts on the right and turns clockwise by `angle` degrees.
+ * A pattern lays its children out once in its tile, then transforms the repeating plane.
+ * Its repeat size defaults to the tile size. Percentages use the paint space, so a repeat
+ * height of `"100%"` in stroke space fits one tile across the pen, even as it tapers.
+ * In a view use `h.pattern.geometry({ width, height }).children(...)`.
  *
  * ```ts
  * import { Scene } from "corte-video"
  *
- * const sky = Scene.Gradient.Linear({
+ * const sky = Scene.Paint.Linear({
  *   from: { x: 0, y: 0 },
  *   to: { x: 0, y: "100%" },
  *   stops: [
@@ -222,7 +253,7 @@ const Stops = Schema.Array(Stop).check(Schema.isMinLength(1))
  *     { offset: 1, color: "#FF77A8" },
  *   ],
  * })
- * const vignette: Scene.Gradient = {
+ * const vignette: Scene.Paint = {
  *   _tag: "Radial",
  *   center: { x: "50%", y: "50%" },
  *   radius: 1100,
@@ -233,37 +264,33 @@ const Stops = Schema.Array(Stop).check(Schema.isMinLength(1))
  *
  * @category style
  */
-export const Gradient = taggedEnum(
-  {
-    Linear: { from: Position, to: Position, stops: Stops },
-    Radial: {
-      center: Position,
-      radius: Length,
-      /** Vertical radius for an elliptical gradient, such as a vignette on a wide frame. */
-      radiusY: Schema.optional(Length),
-      stops: Stops,
-    },
-  },
-  "a gradient, whose _tag is Linear or Radial",
-)
-export type Gradient = typeof Gradient.Type
+export const Paint = Object.assign(Schema.Union([Color, PaintCases]), {
+  is: PaintCases.is,
+  Linear: PaintCases.Linear,
+  Radial: PaintCases.Radial,
+  Conic: PaintCases.Conic,
+  Pattern: PaintCases.Pattern,
+})
+export type Paint = typeof Paint.Type
 
 /**
- * What fills a shape or text: a color or a gradient.
+ * The geometry shared by `Path.outline` and a painted stroke. Width is a constant in pixels or
+ * a track of [fraction of total length, width] points, with optional easing. A range reveals
+ * part of the original stroke without restarting its profile, paint or dash phase.
  *
- * @category style
+ * @category geometry
  */
-export const Fill = Schema.Union([Color, Gradient])
-export type Fill = typeof Fill.Type
-
-/**
- * An outline: its color and width, its ends, its corners and its dashes.
- *
- * @category style
- */
-export const Stroke = Schema.Struct({
-  color: Color,
-  width: Length,
+export const StrokeGeometry = Schema.Struct({
+  width: Schema.Union([
+    Length,
+    Animation.Track.check(
+      Schema.makeFilter(
+        (track) =>
+          track.every(([at]) => at >= 0 && at <= 1) || "Stroke width positions are fractions of length from 0 to 1",
+      ),
+    ),
+  ]),
+  range: Schema.optional(Schema.Struct({ from: Unit, to: Unit })),
   cap: Schema.optional(Schema.Literals(["butt", "round", "square"])),
   join: Schema.optional(Schema.Literals(["miter", "round", "bevel"])),
   /** How far a miter join can extend, as a multiple of the stroke width. Defaults to 4. */
@@ -273,12 +300,31 @@ export const Stroke = Schema.Struct({
     ),
   ),
   /** Dash and gap lengths, repeated along the stroke: `[12, 8]`. */
-  dash: Schema.optional(Schema.Array(Length).check(Schema.isMinLength(1))),
+  dash: Schema.optional(
+    Schema.Array(Length).check(
+      Schema.isMinLength(1),
+      Schema.makeFilter((dash) => dash.some((value) => value > 0) || "A dash pattern needs a positive length"),
+    ),
+  ),
   /**
-   * Where the dash pattern starts. Animate it with a single dash as long as the path to draw a
-   * line on: `dash: [length, length], dashOffset: length * (1 - progress)`.
+   * Where the dash pattern starts, in pixels. Animate it to move the dashes.
+   * Use `range` to draw a stroke on without measuring it.
    */
   dashOffset: Schema.optional(Schema.Finite),
+})
+export type StrokeGeometry = typeof StrokeGeometry.Type
+
+/**
+ * Paint an outline. In `"box"` space (the default), paint uses the same coordinates as fill.
+ * In `"stroke"` space x follows the entire path and y runs across its width, from left to
+ * right in the drawing direction. A dash or a range leaves these coordinates in place.
+ *
+ * @category style
+ */
+export const Stroke = Schema.Struct({
+  ...StrokeGeometry.fields,
+  paint: Paint,
+  paintSpace: Schema.optional(Schema.Literals(["box", "stroke"])),
   opacity: Schema.optional(Unit),
 })
 export type Stroke = typeof Stroke.Type
@@ -622,7 +668,7 @@ export type Effects = typeof Effects.Type
  */
 export const ShapeStyle = Schema.Struct({
   /** Omit to leave the interior unpainted. */
-  fill: Schema.optional(Fill),
+  fill: Schema.optional(Paint),
   /** Fades the fill without fading the stroke. Defaults to 1. */
   fillOpacity: Schema.optional(Unit),
   /** Omit to leave the outline unpainted. */
@@ -663,7 +709,7 @@ export type ViewBox = typeof ViewBox.Type
  * @category style
  */
 export const TextBox = Schema.Struct({
-  fill: Fill,
+  fill: Paint,
   /** Space around the text: one value for every side, or `{ x, y }`. */
   padding: Schema.optional(Schema.Union([Length, Schema.Struct({ x: Length, y: Length })])),
   radius: Schema.optional(Length),
@@ -680,7 +726,7 @@ export type TextBox = typeof TextBox.Type
  */
 export const GlyphStyle = Schema.Struct({
   fontSize: Length.pipe(Schema.withDecodingDefaultType(Effect.succeed(16))),
-  fill: Fill.pipe(Schema.withDecodingDefaultType(Effect.succeed<Fill>("#000000"))),
+  fill: Paint.pipe(Schema.withDecodingDefaultType(Effect.succeed<Paint>("#000000"))),
   /** A font key declared in the film assets. Text without one uses the default font. */
   family: Schema.optional(Schema.NonEmptyString),
   /**
@@ -753,7 +799,7 @@ export type TextCurve = typeof TextCurve.Type
  * @category style
  */
 export const RunStyle = Schema.Struct({
-  fill: Schema.optional(Fill),
+  fill: Schema.optional(Paint),
   family: Schema.optional(Schema.NonEmptyString),
   /** Fades the stretch as one layer. */
   opacity: Schema.optional(Unit),
@@ -1321,8 +1367,10 @@ export type Pixels = PixelsOf<Node>
  * @category nodes
  */
 export type Node = Group | Rect | Ellipse | Path | LinkedPath | Text | TextPath | Image | Video | Pixels
+type EncodedShape = typeof ShapeStyle.Encoded
+interface EncodedGroup extends Omit<GroupOf<EncodedNode>, keyof ShapeStyle>, EncodedShape {}
 type EncodedNode =
-  | GroupOf<EncodedNode>
+  | EncodedGroup
   | PixelsOf<EncodedNode>
   | (typeof RectSchema)["Encoded"]
   | (typeof EllipseSchema)["Encoded"]
@@ -1433,16 +1481,16 @@ export const Viewport = Schema.Struct({ width: Dimension, height: Dimension })
 export type Viewport = typeof Viewport.Type
 
 // The root as the type written out above, rather than as its Schema's own.
-const GroupCodec: Schema.Codec<Group, GroupOf<EncodedNode>> = GroupSchema
+const GroupCodec: Schema.Codec<Group, EncodedGroup> = GroupSchema
 
-const Version = Schema.Literal(3).annotate({
-  message: "This frame is of another version of the Scene IR than corte draws, 3: build it again with this corte",
+const Version = Schema.Literal(4).annotate({
+  message: "This frame is of another version of the Scene IR than corte draws, 4: build it again with this corte",
 })
 
 const FrameSchema = Schema.Struct({ version: Version, ...Viewport.fields, root: GroupCodec })
 
 /**
- * One frame of a scene: its size, and the group at its root, which gets that size, in version 3
+ * One frame of a scene: its size, and the group at its root, which gets that size, in version 4
  * of the Scene IR. Built with `Scene.Frame({ width, height, root })`, which fills in the version
  * and checks nothing; `Scene.decode` checks it.
  *
@@ -1460,7 +1508,7 @@ const FrameSchema = Schema.Struct({ version: Version, ...Viewport.fields, root: 
  */
 export const Frame: typeof FrameSchema & ((fields: Omit<Frame, "version">) => Frame) = callable(
   FrameSchema,
-  (fields: Omit<Frame, "version">): Frame => ({ ...fields, version: 3 }),
+  (fields: Omit<Frame, "version">): Frame => ({ ...fields, version: 4 }),
 )
 export type Frame = (typeof FrameSchema)["Type"]
 

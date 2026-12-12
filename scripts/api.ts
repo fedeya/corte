@@ -145,7 +145,7 @@ const program = Effect.gen(function* () {
   }
 
   // The types corte exports, by identity, and the module whose export is being described: a type is
-  // called by its name, qualified when it's another module's, `Scene.Fill`, instead of spelled out.
+  // called by its name, qualified when it's another module's, `Scene.Paint`, instead of spelled out.
   const known = new Map<ts.Type, { readonly module: string; readonly name: string }>()
   let describing = ""
   const nameOf = (type: ts.Type) => {

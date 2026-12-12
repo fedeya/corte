@@ -43,7 +43,7 @@ it("builds each node with its tag, its fields side by side", () => {
     "Video",
     "Pixels",
   ])
-  expect(Scene.Frame({ width: 320, height: 180, root })).toEqual({ version: 3, width: 320, height: 180, root })
+  expect(Scene.Frame({ width: 320, height: 180, root })).toEqual({ version: 4, width: 320, height: 180, root })
   // The constructors are the Schemas too.
   expect(Schema.decodeSync(Scene.Rect)({ _tag: "Rect", at: { x: 0, y: 0 }, width: -1, height: 2 })).toEqual({
     _tag: "Rect",
@@ -96,11 +96,11 @@ it.effect("refuses a frame of another version, and names the tags a node could h
       }),
     )
     expect(old.message).toBe(
-      'This frame is of another version of the Scene IR than corte draws, 3: build it again with this corte\n  at ["version"]',
+      'This frame is of another version of the Scene IR than corte draws, 4: build it again with this corte\n  at ["version"]',
     )
 
     const decode = (node: unknown) =>
-      Effect.flip(Scene.decode({ version: 3, width: 8, height: 8, root: { _tag: "Group", children: [node] } }))
+      Effect.flip(Scene.decode({ version: 4, width: 8, height: 8, root: { _tag: "Group", children: [node] } }))
     expect((yield* decode({ kind: "rect", paint: { x: 0, y: 0, width: 8, height: 8 } })).message).toBe(
       "Expected a node, whose _tag is Group, Rect, Ellipse, Path, LinkedPath, Text, TextPath, Image, Video or Pixels\n" +
         '  at ["root"]["children"][0]',
@@ -117,12 +117,12 @@ it.effect("refuses a frame of another version, and names the tags a node could h
         height: 8,
         fill: { kind: "linear", from: { x: 0, y: 0 }, to: { x: 8, y: 0 }, stops: [{ offset: 0, color: "#000000" }] },
       })).message,
-    ).toBe('Expected a gradient, whose _tag is Linear or Radial\n  at ["root"]["children"][0]["fill"]')
+    ).toBe('Expected a Linear, Radial or Conic gradient, or a Pattern\n  at ["root"]["children"][0]["fill"]')
   }),
 )
 
 it("decodes gradients and filters by tag, and clamps them", () => {
-  const gradient = Schema.decodeSync(Scene.Gradient)({
+  const gradient = Schema.decodeSync(Scene.Paint)({
     _tag: "Radial",
     center: { x: 0, y: 0 },
     radius: -4,
@@ -134,9 +134,9 @@ it("decodes gradients and filters by tag, and clamps them", () => {
     radius: 0,
     stops: [{ offset: 1, color: "#FF0000", opacity: 0 }],
   })
-  expect(Scene.Gradient.is("Radial")(gradient)).toBe(true)
+  expect(Scene.Paint.is("Radial")(gradient)).toBe(true)
   expect(
-    Scene.Gradient.Linear({ from: { x: 0, y: 0 }, to: { x: 0, y: 10 }, stops: [{ offset: 0, color: "#000000" }] }),
+    Scene.Paint.Linear({ from: { x: 0, y: 0 }, to: { x: 0, y: 10 }, stops: [{ offset: 0, color: "#000000" }] }),
   ).toEqual({ _tag: "Linear", from: { x: 0, y: 0 }, to: { x: 0, y: 10 }, stops: [{ offset: 0, color: "#000000" }] })
 
   // A filter is its name and its params as data: they're decoded as it draws.
@@ -182,7 +182,7 @@ it.effect("draws a shape whose fill is undefined without a fill", () =>
       width: 40,
       height: 40,
       fill: selected ? "#FFFFFF" : undefined,
-      stroke: { color: "#FFFFFF", width: 4 },
+      stroke: { paint: "#FFFFFF", width: 4 },
     })
     const backdrop = Scene.Rect({ at: { x: 0, y: 0 }, width: 60, height: 60, fill: "#000000" })
     const drawn = yield* look(Scene.Frame({ width: 60, height: 60, root: Scene.Group({ children: [backdrop, ring] }) }))

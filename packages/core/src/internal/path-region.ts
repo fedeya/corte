@@ -2,7 +2,9 @@ import * as BunPath from "@effect/platform-bun/BunPath"
 import * as Effect from "effect/Effect"
 import * as Predicate from "effect/Predicate"
 import * as Schema from "effect/Schema"
+import type * as Scene from "../scene.ts"
 import * as Native from "./native.ts"
+import type { profile } from "./stroke.ts"
 
 export type Operation = "union" | "subtract" | "intersect"
 export type Join = "round" | "bevel" | "miter"
@@ -13,10 +15,18 @@ export interface Region {
   readonly offset: (distance: number, join: Join) => Region
 }
 
-type Constructor = new (svg: string, evenOdd: boolean) => Region
+interface Constructor {
+  new (svg: string, evenOdd: boolean): Region
+  readonly outline: (d: string, geometry: Scene.StrokeGeometry & ReturnType<typeof profile>) => Region
+}
 
 const decode = Schema.decodeUnknownEffect(
-  Schema.Struct({ PathRegion: Schema.declare((value): value is Constructor => Predicate.isFunction(value)) }),
+  Schema.Struct({
+    PathRegion: Schema.declare(
+      (value): value is Constructor =>
+        Predicate.isFunction(value) && Predicate.hasProperty(value, "outline") && Predicate.isFunction(value.outline),
+    ),
+  }),
 )
 
 // A frame view can resolve its first region before a renderer is open. BunPath supplies the

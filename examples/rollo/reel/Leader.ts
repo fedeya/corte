@@ -42,10 +42,10 @@ const Countdown = (
       h.rect.geometry({ align: { x: "center" }, width: 4, height: "fill" }).style({ fill: color.ink }),
       h.ellipse
         .geometry({ align: "center", width: 2 * r, height: 2 * r })
-        .style({ stroke: { color: color.paper, width: 14 } }),
+        .style({ stroke: { paint: color.paper, width: 14 } }),
       h.ellipse
         .geometry({ align: "center", width: 2 * (r - 40), height: 2 * (r - 40) })
-        .style({ stroke: { color: color.ink, width: 6 } }),
+        .style({ stroke: { paint: color.ink, width: 6 } }),
       h.group
         .geometry({ at: { x: numberAt[0], y: numberAt[1] } })
         .style({ transform: { origin: { x: 0, y: 0 }, rotation: numberTurn } })

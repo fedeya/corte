@@ -28,7 +28,7 @@ const sceneOf = (frame: number) =>
       children: [
         Scene.Rect({
           ...size,
-          fill: Scene.Gradient.Linear({
+          fill: Scene.Paint.Linear({
             from: { x: 0, y: 0 },
             to: { x: "100%", y: "100%" },
             stops: [

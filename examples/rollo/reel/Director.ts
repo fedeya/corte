@@ -96,7 +96,7 @@ const Built = (h: Video.H, f: Format, at: Staging, t: number, now: Video.Now, cl
               .source(
                 `M ${stands.x + 120 + index * 40} ${stands.ground - 650 * stands.size - index * 20} q 40 -30 80 0`,
               )
-              .style({ stroke: { color: "#141311", width: 6, cap: "round" } }),
+              .style({ stroke: { paint: "#141311", width: 6, cap: "round" } }),
           ),
         )
       : idle(stands),

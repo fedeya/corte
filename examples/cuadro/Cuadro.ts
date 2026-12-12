@@ -215,7 +215,7 @@ const intertitle: Look = {
     opacity: 0.88,
     padding: { x: 28, y: 12 },
     radius: 2,
-    stroke: { color: "#F4EAD5", width: 2, opacity: 0.7 },
+    stroke: { paint: "#F4EAD5", width: 2, opacity: 0.7 },
   },
 }
 const deco: Look = {
@@ -229,7 +229,7 @@ const deco: Look = {
     opacity: 0.82,
     padding: { x: 26, y: 14 },
     radius: 4,
-    stroke: { color: "#E6C36A", width: 1.5, opacity: 0.8 },
+    stroke: { paint: "#E6C36A", width: 1.5, opacity: 0.8 },
   },
 }
 const modern: Look = {
@@ -278,7 +278,7 @@ const looks: Readonly<Record<Era, Look>> = {
       opacity: 0.85,
       padding: { x: 22, y: 12 },
       radius: 4,
-      stroke: { color: "#FFFFFF", width: 2, opacity: 0.6 },
+      stroke: { paint: "#FFFFFF", width: 2, opacity: 0.6 },
     },
   },
   now: modern,

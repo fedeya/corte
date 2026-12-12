@@ -488,7 +488,7 @@ const Pulse = Video.view({
       .children(
         h.ellipse
           .geometry({ width: 2 * r, height: 2 * r })
-          .style(flash ? { fill: "#FFFFFF" } : { stroke: { width: 8, color: "#FFFFFF" } }),
+          .style(flash ? { fill: "#FFFFFF" } : { stroke: { width: 8, paint: "#FFFFFF" } }),
         h.group
           .row({ gap: 6, align: "end" })
           .geometry({ height: 200, align: { x: "center", y: "end" } })

@@ -275,9 +275,13 @@ Every node's style also takes, applied to it and its children after layout: `opa
   `#RRGGBBAA`, `rgb(0 0 0 / 50%)` and `transparent` fail. Transparency is `opacity`, on a node, a
   gradient stop or a stroke, and `fillOpacity` for a shape's inside.
 - A shape without `fill` is clear inside; with only a `stroke`, an outline.
-- Gradients, `Scene.Gradient.Linear({ from, to, stops })` and `Radial({ center, radius, stops })`,
-  are in the painted node's own box: `to: { x: 0, y: "100%" }` fades top to bottom at any size.
-- A line draws on with `stroke: { dash: [length, length], dashOffset: length * (1 - progress) }`.
+- `fill` and `stroke.paint` take a CSS color, `Scene.Paint.Linear({ from, to, stops })`,
+  `Scene.Paint.Radial({ center, radius, stops })`, `Scene.Paint.Conic({ center, angle, stops })`
+  or a drawing such as `h.pattern.geometry({ width: 24, height: 24 }).children(dot)`.
+- `stroke: { paint: ink, width: [[0, 0], [0.4, 28], [1, 2]], range: { from: 0, to: progress } }`
+  reveals a pressure stroke. Widths are pixels at fractions of total length. A number is a fixed width.
+  Use `paintSpace: "stroke"` to run x along the path and y across it. The default is the shape's box.
+  `Path.outline(path, { width: 12 })` gives the ink as a region in a Result.
 - An image or a video is a value made once, declared, and drawn by value:
   `const Logo = Assets.image("Logo", new URL("./logo.png", import.meta.url))`, `assets: { images: [Logo] }`,
   `h.image.source(Logo)`. An SVG file is an image too, drawn as vectors: don't redraw it with

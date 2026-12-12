@@ -20,7 +20,7 @@ const shape = (h: Video.H, path: Path.Path | Path.Region | string) =>
   h.path.geometry({ ...panel, at: origin, anchor: "start" }).source(path)
 
 const stroke = (h: Video.H, path: Path.Path | string, color: string, width: number) =>
-  shape(h, path).style({ stroke: { color, width, cap: "round", join: "round" } })
+  shape(h, path).style({ stroke: { paint: color, width, cap: "round", join: "round" } })
 
 const window = (h: Video.H, fill: string) =>
   h.group
@@ -106,7 +106,7 @@ const Route = Video.view({
         h.path
           .source("M 37 14 L 0 0 L 6 14 L 0 28 Z")
           .geometry({ at: position, anchor: "center", width: 37, height: 28 })
-          .style({ fill: "#FFF1C5", stroke: { color: "#10292D", width: 3 }, transform: { rotation } }),
+          .style({ fill: "#FFF1C5", stroke: { paint: "#10292D", width: 3 }, transform: { rotation } }),
         text(h, "REFUGIO", 77, 535, 22, "#F7F5DA"),
         text(h, "MIRADOR", 602, 67, 22, "#F7F5DA", 145),
         text(h, `${Math.round(progress * 100)}% DE LA RUTA`, 31, 26, 22, "#FFCF79"),
@@ -197,7 +197,7 @@ const Lights = Video.view({
       window(h, "#203756").children(
         h.rect
           .geometry({ at: { x, y }, width, height })
-          .style({ stroke: { color: "#8EAECB", width: 1, dash: [5, 7] } }),
+          .style({ stroke: { paint: "#8EAECB", width: 1, dash: [5, 7] } }),
         stroke(h, cable, "#769CAF", 3),
         lights.map((at) =>
           h.ellipse

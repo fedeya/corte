@@ -42,7 +42,7 @@ it.effect("paints a gradient in the curve's own coordinates, wherever `at` puts 
   Effect.gen(function* () {
     const { look } = yield* skia()
     // Red at the letters' tops, 28 above the curve, to blue on it: moved down 150, still so.
-    const fill = Scene.Gradient.Linear({
+    const fill = Scene.Paint.Linear({
       from: { x: 0, y: -28 },
       to: { x: 0, y: 0 },
       stops: [
@@ -113,7 +113,7 @@ it.effect("compiles a label with a path, and refuses spans on one, or the fields
 
     const curved = { at: { x: 0, y: 0 }, fontSize: 20, fill: "#FFFFFF", path: { d: arch } }
     const decode = (node: unknown) =>
-      Scene.decode({ version: 3, width: 8, height: 8, root: { _tag: "Group", children: [node] } })
+      Scene.decode({ version: 4, width: 8, height: 8, root: { _tag: "Group", children: [node] } })
     expect((yield* decode({ _tag: "TextPath", ...curved, text: "a" })).root.children[0]).toMatchObject({
       _tag: "TextPath",
       path: { d: arch },
@@ -140,7 +140,7 @@ it.effect("spaces the letters along a curve, and strokes them", () =>
     // Under the arch, a white word with a red outline 3 wide: red around it, white inside.
     const under = { d: "M 400 0 Q 200 -150 0 0", offset: 0.5 }
     const bare = yield* look(frame(along(under, { textAlign: "center" })))
-    const stroked = yield* look(frame(along(under, { textAlign: "center", stroke: { color: "#FF0000", width: 3 } })))
+    const stroked = yield* look(frame(along(under, { textAlign: "center", stroke: { paint: "#FF0000", width: 3 } })))
     const count = (pixels: Uint8Array, [red, green, blue]: readonly [number, number, number]) => {
       let found = 0
       for (let index = 0; index < pixels.length; index += 4) {

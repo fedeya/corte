@@ -447,7 +447,7 @@ const Sunburst = (h: Video.H, time: number, colors: readonly [string, string]) =
           }),
         ),
       h.ellipse.geometry({ align: "center", width: 2600, height: 2600 }).style({
-        fill: Scene.Gradient.Radial({
+        fill: Scene.Paint.Radial({
           center: { x: "50%", y: "50%" },
           radius: 1100,
           stops: [
@@ -518,7 +518,7 @@ export const Muuu = Video.view({
                     fontSize: 104 + 16 * kick,
                     fill: arm % 2 === 0 ? cream : "#FFE14D",
                     font: Shrikhand,
-                    stroke: { color: ink, width: 9, join: "round" },
+                    stroke: { paint: ink, width: 9, join: "round" },
                   })
                   .children(word),
               ),

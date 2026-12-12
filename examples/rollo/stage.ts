@@ -47,7 +47,7 @@ export const Stage = (h: Video.H, f: Format, boards = true) =>
     .geometry({ width: "fill", height: "fill" })
     .children(
       h.rect.geometry({ width: "fill", height: boards ? f.floor : "fill" }).style({
-        fill: Scene.Gradient.Linear({
+        fill: Scene.Paint.Linear({
           from: { x: 0, y: 0 },
           to: { x: 0, y: "100%" },
           stops: [
@@ -62,11 +62,11 @@ export const Stage = (h: Video.H, f: Format, boards = true) =>
               .geometry({ width: "fill", height: "fill" })
               .style({ fill: color.mid })
               .children(
-                h.path.source(`M 0 0 L ${f.width} 0`).style({ stroke: { color: color.ink, width: 4 } }),
+                h.path.source(`M 0 0 L ${f.width} 0`).style({ stroke: { paint: color.ink, width: 4 } }),
                 ...seams(f).map((below) =>
                   h.path
                     .source(`M 0 ${below} L ${f.width} ${below}`)
-                    .style({ stroke: { color: color.dark, width: 2, opacity: 0.5 } }),
+                    .style({ stroke: { paint: color.dark, width: 2, opacity: 0.5 } }),
                 ),
               ),
           ]
@@ -88,7 +88,7 @@ export const Burst = (h: Video.H, x: number, y: number, from: number, to: number
       .source(
         `M ${x + Math.cos(a) * near} ${y + Math.sin(a) * near} L ${x + Math.cos(a) * far} ${y + Math.sin(a) * far}`,
       )
-      .style({ stroke: { color: color.ink, width: 8, cap: "round" } })
+      .style({ stroke: { paint: color.ink, width: 8, cap: "round" } })
   })
 
 /** A key drawing standing at (`x`, `ground`), squashed or stretched from its feet. */
@@ -203,7 +203,7 @@ export const Card = (h: Video.H, f: Format, lines: ReadonlyArray<string>, asked 
       .source("M 0 70 Q 0 0 70 0 M 18 50 Q 18 18 50 18")
       .geometry({ align: { x, y } })
       .style({
-        stroke: { color: color.paper, width: 4, cap: "round" },
+        stroke: { paint: color.paper, width: 4, cap: "round" },
         transform: { scaleX: x === "end" ? -1 : 1, scaleY: y === "end" ? -1 : 1 },
       })
   // Rows stand `rowHeight` apart, baseline to baseline; a label is 1.2 of its size tall.
@@ -217,11 +217,11 @@ export const Card = (h: Video.H, f: Format, lines: ReadonlyArray<string>, asked 
       h.group
         .geometry({ width: "fill", height: "fill" })
         .overlap({ padding: 18 })
-        .style({ stroke: { color: color.paper, width: 5 }, radius: 6 })
+        .style({ stroke: { paint: color.paper, width: 5 }, radius: 6 })
         .children(
           h.rect
             .geometry({ width: "fill", height: "fill" })
-            .style({ stroke: { color: color.paper, width: 2 }, radius: 4 }),
+            .style({ stroke: { paint: color.paper, width: 2 }, radius: 4 }),
           h.group
             .geometry({ width: "fill", height: "fill" })
             .overlap({ padding: 22 })
@@ -249,7 +249,7 @@ export const Iris = (h: Video.H, f: Format, x: number, y: number, radius: number
   const ring = Math.hypot(f.width, f.height) * 1.2
   return h.ellipse
     .geometry({ at: { x: x, y: y }, anchor: "center", width: 2 * (radius + ring / 2), height: 2 * (radius + ring / 2) })
-    .style({ stroke: { color: "#050505", width: ring } })
+    .style({ stroke: { paint: "#050505", width: ring } })
 }
 
 /** The whole frame in one flat color: a white flash, a black cut. */

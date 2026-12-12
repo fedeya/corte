@@ -195,7 +195,7 @@ it.effect("draws a prepared path as a brush mask and keeps the picture hidden be
                 h.path
                   .geometry({ at: { x: 0, y: 0 }, ...size })
                   .source(visible.value)
-                  .style({ stroke: { color: "#FFFFFF", width: 8, cap: "round" } }),
+                  .style({ stroke: { paint: "#FFFFFF", width: 8, cap: "round" } }),
               ),
               h.rect.geometry(size).style({ fill: "#FF0000" }),
             ),

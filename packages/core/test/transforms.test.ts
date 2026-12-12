@@ -130,7 +130,7 @@ it.effect("stretches a layer's pixels with the transforms on it", () =>
 it.effect("clamps a slant short of a right angle, and refuses a transform that is both parts and a matrix", () =>
   Effect.gen(function* () {
     const root = (transform: unknown) => ({
-      version: 3,
+      version: 4,
       width: 8,
       height: 8,
       root: { _tag: "Group", transform: transform, children: [] },

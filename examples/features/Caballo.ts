@@ -210,13 +210,13 @@ const Caballo = Video.view({
             return [
               h.path
                 .source(`M ${from.x} ${from.y} L ${to.x} ${to.y}`)
-                .style({ stroke: { color: ink, width: 6, dash: [length, length], dashOffset: length * (1 - drawn) } }),
+                .style({ stroke: { paint: ink, width: 6, dash: [length, length], dashOffset: length * (1 - drawn) } }),
               h.group
                 .style({ opacity: drawn })
                 .children(
                   h.ellipse
                     .geometry({ at: { x: to.x, y: to.y }, anchor: "center", width: 32, height: 32 })
-                    .style({ fill: paper, stroke: { color: ink, width: 6 } }),
+                    .style({ fill: paper, stroke: { paint: ink, width: 6 } }),
                 ),
             ]
           })
@@ -229,7 +229,7 @@ const Caballo = Video.view({
             h.group.style({ opacity: shown }).children(
               h.path
                 .source(`M ${spot.x} ${spot.y} L ${spot.x + 44} ${spot.y - 52}`)
-                .style({ stroke: { color: ink, width: 4 } }),
+                .style({ stroke: { paint: ink, width: 4 } }),
               h.group
                 .geometry({ at: { x: spot.x + 50 - 14, y: spot.y - 58 }, anchor: { y: "baseline" } })
                 .overlap({ padding: { x: 14, y: 9 } })
@@ -291,7 +291,7 @@ const Caballo = Video.view({
           h.group
             .geometry({ align: { x: "center", y: "end" } })
             .overlap({ padding: { x: 28, y: 16 } })
-            .style({ fill: paper, stroke: { color: ink, width: 4 } })
+            .style({ fill: paper, stroke: { paint: ink, width: 4 } })
             .children(h.label.style({ fontSize: 46, fill: ink }).children(caption)),
         ),
     )

@@ -3,6 +3,7 @@
 // from `geometry.ts`.
 import * as Effect from "effect/Effect"
 import type * as Schema from "effect/Schema"
+import * as Tiles from "../internal/tiles.ts"
 import * as Color from "../internal/color.ts"
 import { FilterTrace } from "../internal/filter-trace.ts"
 import * as Filters from "../internal/filters.ts"
@@ -45,12 +46,14 @@ export const noLayers: Layers = new Map()
 // Layers: groups drawn to pixels of their own, which the frame then shows as images.
 
 const hasBitmaps = (node: Drawn.Node): boolean =>
+  Tiles.of(node).length > 0 ||
   node._tag === "Pixels" ||
   (node._tag === "Group" &&
     (node.layer !== undefined || node.children.some(hasBitmaps) || (node.mask?.some(hasBitmaps) ?? false)))
 
 /** What a frame draws to pixels before compositing: a layer group, or pixels from a source. */
 type Placement =
+  | { readonly kind: "pattern"; readonly tile: Drawn.Pattern; readonly path: string }
   | {
       readonly kind: "layer"
       readonly node: Drawn.Group
@@ -75,6 +78,9 @@ const layersIn = (root: Drawn.Group, fonts: Metrics.Fonts): ReadonlyArray<Placem
   // that paints nothing.
   const visit = (node: Drawn.Node, path: string, outside: Geometry.Affine, seen: Geometry.Bounds | undefined): void => {
     if (Geometry.fadedOut(node)) return
+    if (node._tag !== "Group" || node.layer === undefined) {
+      for (const tile of Tiles.of(node)) found.push({ kind: "pattern", tile, path })
+    }
     if (node._tag === "Pixels") found.push({ kind: "pixels", node, path, toFrame: outside })
     if (node._tag !== "Group") return
     const inside = Geometry.compose(outside, Geometry.affineOf(node))
@@ -321,6 +327,7 @@ export type { NativeFilter } from "../internal/filters.ts"
  * `layer` and `pixels` make the href of a layer's picture and of a pixels node's from what it gave.
  */
 interface Resolver<A, E> {
+  readonly pattern: (tile: Drawn.Pattern, pixels: A) => Effect.Effect<string, E>
   readonly frame: (frame: Drawn.Frame, layers: Layers) => Effect.Effect<A, E>
   readonly exposures: (
     frame: Drawn.Frame,
@@ -373,6 +380,18 @@ const resolveWith = <A, E>(scene: Drawn.Frame, fonts: Metrics.Fonts, resolver: R
         )
       const drawn = new Map<string, Layer>()
       for (const placement of placements) {
+        if (placement.kind === "pattern") {
+          const { tile } = placement
+          const { name, width, height, children, order } = tile
+          if (drawn.has(name)) continue
+          const pixels = yield* inPlace(
+            Drawn.Frame({ width, height, root: Drawn.Group({ children, order }) }),
+            (inner) => name + inner.slice(1),
+          )
+          const href = yield* resolver.pattern(tile, pixels)
+          drawn.set(name, { href, x: 0, y: 0, width, height, sampling: "smooth" })
+          continue
+        }
         if (placement.kind === "pixels") {
           const { node } = placement
           const plan = planPixels(placement, frame)
@@ -602,6 +621,7 @@ export const resolveLayers = <E>({
 }): Effect.Effect<Layers, E | MissingAsset | Pixels.SourceError | TextWithoutFontError> =>
   resolveWith<Uint8Array, E | MissingAsset | Pixels.SourceError | TextWithoutFontError>(scene, fonts, {
     frame: draw,
+    pattern: ({ width, height }, rgba) => register({ width, height, rgba }),
     exposures: averageExposures,
     reach: reachOf(filters),
     ...(nativeShader === undefined
@@ -731,6 +751,7 @@ export const resolveLayers = <E>({
   })
 
 const hasText = (node: Drawn.Node): boolean => {
+  if (Tiles.of(node).some((tile) => tile.children.some(hasText))) return true
   if (node.opacity === 0) return false
   switch (node._tag) {
     case "Text":
@@ -858,6 +879,7 @@ export const checkTextWithoutFont = Effect.fnUntraced(function* ({
     }).pipe(Effect.asVoid)
   const layers = yield* resolveWith<void, FontCheckError | Pixels.SourceError>(scene, fonts, {
     frame: check,
+    pattern: () => Effect.succeed(""),
     exposures: (_, samples) => Effect.all(samples, { discard: true }),
     reach: reachOf(filters),
     layer: () => Effect.succeed(""),
